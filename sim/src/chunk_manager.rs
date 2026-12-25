@@ -29,13 +29,14 @@ use crate::players::chunks_from;
 use crate::store::Shelf;
 use crate::torus::wrap_chunk;
 use crate::world::Restored;
-use crate::{Block, Land, Sim};
+use crate::{Block, Land, Sim, metrics};
 use glam::IVec3;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::{Bound, Index};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 mod filed;
 // Private, and it has to stay that way.
@@ -267,6 +268,8 @@ impl AllChunks {
 struct Asked {
     pos: ChunkPos,
     what: Wanted,
+    /// When it was first needed.
+    since: Instant,
 }
 
 enum Wanted {
@@ -330,10 +333,11 @@ impl Todo {
                 Some(group.remove(i))
             })
         });
-        if found.is_some() {
-            self.near.push_back(Asked { pos, what: Wanted::There { packs: false } });
+        let is_left = found.is_some();
+        if let Some(asked) = found {
+            self.near.push_back(Asked { what: Wanted::There { packs: false }, ..asked });
         }
-        found.is_some()
+        is_left
     }
 }
 
@@ -350,10 +354,12 @@ enum Done {
     Whole,
 }
 
-/// Generate a chunk. Rivers go on as they do in those beside it that are in the file: to read all of those would take a tick
+/// Generate a chunk, and count how long that takes. Rivers go on as they do in those beside it that are in the file: to read all of those would take a tick
 /// too long.
 fn make(land: &Land, pos: ChunkPos, packs: bool) -> Result<Made, String> {
+    let start = Instant::now();
     let mut made = generator::make(land, pos, packs);
+    metrics::CHUNK_MAKING.add(start.elapsed());
     if let Some(shelf) = land.filed.shelf() {
         for (side, border) in made.borders.iter_mut().enumerate() {
             if let Some(known) = shelf.borders(wrap_chunk(beside(pos, side)))? {
@@ -365,21 +371,24 @@ fn make(land: &Land, pos: ChunkPos, packs: bool) -> Result<Made, String> {
 }
 
 /// What a generator thread does.
-fn do_it(land: &Land, Asked { pos, what }: Asked) -> Done {
+fn do_it(land: &Land, Asked { pos, what, since }: Asked) -> Done {
     let shelf = land.filed.shelf();
     // While it's asked for, `Land` doesn't let go of it.
     let read = |packs: bool| shelf.map(|shelf| shelf.restored(pos, packs, !land.has(pos)));
-    let make = |packs: bool| make(land, pos, packs).map_or_else(Done::Failed, |made| Done::Made(Box::new(made)));
+    let new = |packs: bool| {
+        metrics::CHUNK_WAIT.add(since.elapsed());
+        make(land, pos, packs).map_or_else(Done::Failed, |made| Done::Made(Box::new(made)))
+    };
     let (read, absent): (_, &dyn Fn() -> Done) = match &what {
         Wanted::Unpacked(Stored::Packed(packed)) => return Done::Unpacked(packed.clone(), packed.unpack()),
         Wanted::Unpacked(Stored::Whole(_)) => return Done::Whole,
         Wanted::Kept => (read(true), &|| Done::Absent),
-        Wanted::There { packs } => (read(*packs), &|| make(*packs)),
+        Wanted::There { packs } => (read(*packs), &|| new(*packs)),
         Wanted::Seen => {
             return match shelf.map(|shelf| shelf.far(pos)) {
                 Some(Ok(Some(surveyed))) => Done::Seen(surveyed),
                 Some(Err(error)) => Done::Failed(error),
-                Some(Ok(None)) | None => make(true),
+                Some(Ok(None)) | None => new(true),
             };
         }
     };
@@ -525,6 +534,8 @@ pub struct ChunkManager {
     by_kept: HashSet<ChunkPos>,
     /// Still to be asked for, farthest first.
     wanted: Vec<ChunkPos>,
+    /// Since when those of them are needed that aren't in memory or asked for.
+    since: HashMap<ChunkPos, Instant>,
     /// Asked of the generator threads, but not back yet.
     pending: HashSet<ChunkPos>,
     /// What's only for the far view.
@@ -591,6 +602,7 @@ impl ChunkManager {
             by_kept: HashSet::default(),
             keeps_others: false,
             wanted: Vec::new(),
+            since: HashMap::default(),
             pending: HashSet::default(),
             far: FarAsked::default(),
             unseen: Unseen::default(),
@@ -734,7 +746,7 @@ impl ChunkManager {
             return true;
         }
         if !self.pending.contains(&pos) && self.far.pending.insert(pos) {
-            self.todo.lock().unwrap().far.push_back(vec![Asked { pos, what: Wanted::Kept }]);
+            self.todo.lock().unwrap().far.push_back(vec![Asked { pos, what: Wanted::Kept, since: Instant::now() }]);
             self.requests.send(()).expect("the generator threads outlive the world");
         }
         false
@@ -1001,8 +1013,18 @@ impl ChunkManager {
         }
         self.wanted.extend(&self.kept);
         self.wanted.reverse();
+        let (now, before) = (Instant::now(), std::mem::take(&mut self.since));
+        let is_asked = |pos: &ChunkPos| self.pending.contains(pos) || self.far.pending.contains(pos);
+        let missing = self.wanted.iter().filter(|pos| !self.has(pos) && !is_asked(pos));
+        self.since = missing.map(|pos| (*pos, before.get(pos).copied().unwrap_or(now))).collect();
         self.far.next = 0;
         true
+    }
+
+    /// Count what's waiting from now on: until now, nobody was there to wait for it.
+    pub(crate) fn wait_from_now(&mut self) {
+        let now = Instant::now();
+        self.since.values_mut().for_each(|since| *since = now);
     }
 
     /// Have there be chunks this far around the players, in chunks, though they aren't loaded.
@@ -1044,7 +1066,7 @@ impl ChunkManager {
                         Vec::new()
                     });
                     let what = if is_near { Wanted::There { packs: true } } else { Wanted::Seen };
-                    all.push(Asked { pos, what });
+                    all.push(Asked { pos, what, since: Instant::now() });
                 }
             }
         }
@@ -1059,6 +1081,7 @@ impl ChunkManager {
         self.pack(PACKS.max(self.unpacked.len() / PACK_WITHIN));
         while self.pending.len() < MAX_PENDING {
             let Some(pos) = self.wanted.pop() else { break };
+            let since = self.since.remove(&pos).unwrap_or_else(Instant::now);
             if self.is_loaded(&pos) || !self.pending.insert(pos) {
                 continue;
             }
@@ -1068,13 +1091,17 @@ impl ChunkManager {
                 }
             } else {
                 let what = self.stored.get(&pos).cloned().map_or(Wanted::There { packs: false }, Wanted::Unpacked);
-                self.todo.lock().unwrap().near.push_back(Asked { pos, what });
+                self.todo.lock().unwrap().near.push_back(Asked { pos, what, since });
                 self.requests.send(()).expect("the generator threads outlive the world");
             }
         }
         if self.wanted.is_empty() {
             self.ask_far();
         }
+        let todo = self.todo.lock().unwrap();
+        let far: usize = todo.far.iter().map(Vec::len).sum();
+        let begun: usize = todo.begun.iter().map(VecDeque::len).sum();
+        metrics::CHUNKS_WAITING.set((self.since.len() + todo.near.len() + far + begun) as u64);
     }
 
     /// Whether all that's near the players is loaded.
@@ -1225,7 +1252,8 @@ mod tests {
     #[test]
     fn what_is_near_is_done_before_what_is_far() {
         let mut todo = Todo::default();
-        let ask = |x: i32| Asked { pos: ChunkPos::new(x, 0), what: Wanted::There { packs: true } };
+        let since = Instant::now();
+        let ask = |x: i32| Asked { pos: ChunkPos::new(x, 0), what: Wanted::There { packs: true }, since };
         todo.far.push_back([7, 8].map(ask).into());
         todo.far.push_back(vec![ask(9)]);
         todo.near.push_back(ask(1));
@@ -1239,7 +1267,8 @@ mod tests {
     #[test]
     fn what_comes_near_is_done_first_though_a_thread_began_with_what_is_by_it() {
         let mut todo = Todo::default();
-        let ask = |x: i32| Asked { pos: ChunkPos::new(x, 0), what: Wanted::There { packs: true } };
+        let ask =
+            |x: i32| Asked { pos: ChunkPos::new(x, 0), what: Wanted::There { packs: true }, since: Instant::now() };
         todo.far.push_back([1, 2, 3].map(ask).into());
         todo.far.push_back([4, 5].map(ask).into());
         assert_eq!(todo.next(0).unwrap().pos.x, 1);
@@ -1248,6 +1277,17 @@ mod tests {
         // Any thread can do that. What isn't near is left to the one that began with it.
         let mut next = |thread| todo.next(thread).map(|asked| asked.pos.x);
         assert_eq!([1, 1, 0, 1, 0].map(&mut next), [Some(3), Some(4), Some(2), Some(5), None]);
+    }
+
+    #[test]
+    fn chunks_do_not_wait_while_nobody_is_there() {
+        let mut world = made::world(1, 3);
+        world.chunks.move_to(&[HERE]);
+        assert!(!world.chunks.since.is_empty(), "there's nothing here yet");
+        let (count, joined) = (world.chunks.since.len(), Instant::now());
+        world.chunks.wait_from_now();
+        assert_eq!(world.chunks.since.len(), count);
+        assert!(world.chunks.since.values().all(|since| *since >= joined));
     }
 
     #[test]
