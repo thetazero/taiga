@@ -20,6 +20,8 @@ How fast land is made, as far as so many chunks around a few places, and how lon
 cargo run --release -p taiga-sim --example land -- [SEED] [RADIUS]
 ```
 
+`cargo run --release -p taiga-sim --example known FILE` does the same for land that's known already: how long it takes to see all of it, how much memory it takes then, and how long the ticks are while someone flies over it. If there's no such file, it's made first, which tells how long saving takes and how big the file is.
+
 What it's like to fly over it as a spectator, so many blocks per second:
 
 ```

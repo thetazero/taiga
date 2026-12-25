@@ -13,7 +13,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::lairs::{self, Lair};
 use crate::overview::Progress;
 use crate::rivers::{Deep, STANDS};
-use crate::save::{self, FAR_VERSION, out_of, within};
+use crate::save::{self, out_of, within};
 use crate::terrain::{Generated, Terrain, Unknown};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
@@ -139,7 +139,7 @@ impl Surveyed {
 
     /// As it's saved.
     pub fn saved(&self) -> save::Far {
-        let mut far = save::Far { version: FAR_VERSION, dens: self.dens.clone(), ..Default::default() };
+        let mut far = save::Far { dens: self.dens.clone(), ..Default::default() };
         let mut numbers: HashMap<Block, u16> = HashMap::default();
         let mut number = |block: Block| {
             *numbers.entry(block).or_insert_with(|| {
@@ -168,14 +168,13 @@ impl Surveyed {
         far
     }
 
-    /// What was saved, unless it's of another version, or has something in it that's no longer in the game. Then it's to be
-    /// made again from the chunk.
+    /// What was saved, unless it has something in it that's no longer in the game. Then it has to be made from the chunk.
     pub fn of_saved(pos: ChunkPos, far: save::Far) -> Option<Self> {
         let pos = wrap_chunk(pos);
         let blocks = far.names.iter().map(|name| Block::named(name)).collect::<Option<Vec<_>>>()?;
         let block = |number: u16| blocks.get(usize::from(number)).copied();
         let all = [&far.ys, &far.tops, &far.grounds, &far.levels];
-        if far.version != FAR_VERSION || all.iter().any(|all| all.len() != (SIZE * SIZE) as usize) {
+        if all.iter().any(|all| all.len() != (SIZE * SIZE) as usize) {
             return None;
         }
         let column = |i: usize| {
@@ -504,14 +503,32 @@ impl<'a> Reader<'a> {
         Some(self.bytes(1)?[0])
     }
 
-    fn names(&mut self) -> Option<Vec<Block>> {
+    fn names(&mut self) -> Option<Vec<&'a str>> {
         let count = self.u8()?;
         let name = |_| {
             let len = self.u8()?;
-            let name = std::str::from_utf8(self.bytes(len.into())?).ok()?;
-            Some(Block::named(name).unwrap_or(Block::Dirt))
+            std::str::from_utf8(self.bytes(len.into())?).ok()
         };
         (0..count).map(name).collect()
+    }
+
+    /// Go past runs of so many in all, of numbers below this. Returns whether they're there.
+    fn skip_runs(&mut self, count: usize, below: usize) -> bool {
+        let mut left = count;
+        while left > 0 {
+            let (Some(number), Some(more)) = (self.u8(), self.u8()) else { return false };
+            let run = usize::from(more) + 1;
+            if usize::from(number) >= below || run > left {
+                return false;
+            }
+            left -= run;
+        }
+        true
+    }
+
+    /// What's no longer in the game is air.
+    fn blocks(&mut self) -> Option<Vec<Block>> {
+        Some(self.names()?.into_iter().map(|name| Block::named(name).unwrap_or_default()).collect())
     }
 }
 
@@ -556,8 +573,22 @@ pub(crate) fn pack(chunk: &Chunk) -> Vec<u8> {
 
 /// The blocks that are in a chunk that was packed.
 pub(crate) fn blocks_in(packed: &[u8]) -> Option<Vec<Block>> {
+    Reader(packed).blocks()
+}
+
+/// What those are called.
+pub(crate) fn names_in(packed: &[u8]) -> Option<Vec<&str>> {
+    Reader(packed).names()
+}
+
+/// Whether that's all of a chunk, without unpacking it.
+pub(crate) fn is_whole(packed: &[u8]) -> bool {
     let mut read = Reader(packed);
-    read.names()
+    let Some(names) = read.names() else { return false };
+    let columns = (SIZE * SIZE) as usize;
+    read.skip_runs(columns, 256)
+        && read.skip_runs(columns * HEIGHT as usize, names.len())
+        && (read.0.is_empty() || read.skip_runs(columns, 256))
 }
 
 pub(crate) fn unpack(packed: &[u8]) -> Option<Chunk> {
@@ -571,7 +602,7 @@ pub(crate) fn unpack(packed: &[u8]) -> Option<Chunk> {
         (all.len() <= len).then_some(all)
     }
     let mut read = Reader(packed);
-    let names = read.names()?;
+    let names = read.blocks()?;
     let columns = (SIZE * SIZE) as usize;
     let low = runs(&mut read, columns, Some)?;
     let blocks = runs(&mut read, columns * HEIGHT as usize, |i| names.get(usize::from(i)).copied())?;
@@ -666,6 +697,12 @@ impl Land {
         if !dens.is_empty() {
             kept.dens.insert(pos, dens);
         }
+    }
+
+    /// What's kept here of a chunk, if anything is.
+    pub(crate) fn surveyed(&self, pos: ChunkPos) -> Option<Surveyed> {
+        let survey = self.kept.read().unwrap().surveys.get(&wrap_chunk(pos))?.survey.clone();
+        Some(Surveyed { survey, dens: self.dens_in(pos) })
     }
 
     /// The ways into caves with their mouth in a chunk.
@@ -1145,6 +1182,14 @@ mod tests {
     }
 
     #[test]
+    fn a_chunk_is_only_whole_with_all_of_its_blocks() {
+        let packed = pack(&generated_for_a_test(1, ChunkPos::new(0, 0)));
+        assert!(is_whole(&packed) && unpack(&packed).is_some());
+        assert!(!is_whole(&packed[..packed.len() - 2]) && !is_whole(&packed[1..]) && !is_whole(&[]));
+        assert!(!is_whole(&[&packed[..], &[0, 0]].concat()));
+    }
+
+    #[test]
     fn what_a_chunk_looks_like_from_afar_is_read_as_it_was_written() {
         let chunk = generated_for_a_test(1, ChunkPos::new(2, 3));
         let trees = trees_of(ChunkPos::new(2, 3), &chunk);
@@ -1174,14 +1219,13 @@ mod tests {
         let back = Surveyed::of_saved(pos, saved.clone()).unwrap();
         assert!(back.survey == surveyed.survey && back.dens == surveyed.dens);
 
-        // It's made again if there's something in it that nobody knows, or if it was made otherwise.
+        // It has to be made again if there's something in it that nobody knows.
         let of_saved = |change: &dyn Fn(&mut save::Far)| {
             let mut far = saved.clone();
             change(&mut far);
             Surveyed::of_saved(pos, far).is_some()
         };
         assert!(!of_saved(&|far| far.names[0] = "cheese".into()));
-        assert!(!of_saved(&|far| far.version += 1));
         assert!(!of_saved(&|far| _ = far.levels.pop()));
     }
 

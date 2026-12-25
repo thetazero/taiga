@@ -504,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn known_land_is_seen_from_afar_without_its_blocks_in_old_worlds_too() {
+    fn known_land_is_seen_from_afar_without_its_blocks() {
         const FAR: i32 = 12;
         let folder = folder("afar");
         let path = folder.join("world.taiga");
@@ -532,29 +532,12 @@ mod tests {
         assert!(sim.world.land.has(at) && !sim.world.chunks.has(&at));
         drop((sim, saver));
 
-        let again = |converts: bool| {
-            let (mut sim, mut saver) = open(&path, 2).unwrap();
-            see(&mut sim);
-            assert!(looks(&sim) == before);
-            assert!(sim.world.land.has(at) && !sim.world.chunks.has(&at));
-            assert_eq!(sim.world.known_block(glam::IVec3::new(x, 300, z)), Some(Block::Planks));
-            let snapshot = sim.snapshot(false);
-            assert_eq!(snapshot.far.iter().any(|(pos, _)| *pos == at), converts);
-            saver.finish(&mut sim).unwrap();
-            snapshot
-        };
-        again(false);
-        // One that was saved before there was any of that.
-        let file = redb::Database::open(&path).unwrap();
-        let write = file.begin_write().unwrap();
-        write.delete_table(redb::TableDefinition::<(i32, i32), &[u8]>::new("far")).unwrap();
-        write.commit().unwrap();
-        drop(file);
-        let snapshot = again(true);
-        let mut store = Store::open(&path).unwrap();
-        store.write(&snapshot).unwrap();
-        drop(store);
-        again(false);
+        let (mut sim, saver) = open(&path, 2).unwrap();
+        see(&mut sim);
+        assert!(looks(&sim) == before);
+        assert!(sim.world.land.has(at) && !sim.world.chunks.has(&at));
+        assert_eq!(sim.world.known_block(glam::IVec3::new(x, 300, z)), Some(Block::Planks));
+        drop((sim, saver));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
