@@ -1979,7 +1979,7 @@ impl Sim {
         if self.finds_way(animal, Aim::Crop, (Through::Nothing, false), near) != Some(true) {
             return None;
         }
-        let end = animal.route.as_ref()?.end()?;
+        let end = animal.route.as_ref()?.goal()?;
         self.crops_near(at, SMELLS_CROPS).find(|p| p.xz() == end.xz() && (end.y - p.y).abs() <= 1)
     }
 
@@ -2040,7 +2040,7 @@ impl Sim {
                 animal.looked[aim as usize] = gives_up;
             }
             if gets_there? {
-                let end = animal.route.as_ref()?.end()?;
+                let end = animal.route.as_ref()?.goal()?;
                 let is_beside =
                     |p: &IVec3, far: i32| (p.xz() - end.xz()).abs().element_sum() == far && (p.y - end.y).abs() <= 1;
                 let is_there = |p: &&IVec3| match meal {
@@ -2278,7 +2278,7 @@ impl Sim {
             return None;
         }
         // It has moved on a bit since.
-        let end = paths::center(hunter.route.as_ref()?.end()?);
+        let end = paths::center(hunter.route.as_ref()?.goal()?);
         let nearest = near.into_iter().min_by(|a, b| a.seen_at.distance(end).total_cmp(&b.seen_at.distance(end)))?;
         hunter.hunts = Some(nearest.who);
         Some((nearest.index?, nearest.seen_at))

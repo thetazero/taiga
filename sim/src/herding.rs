@@ -56,14 +56,15 @@ impl Headway {
         Self { spot, around: Vec::new(), nearest: f32::INFINITY, since: ticks, went_around: false }
     }
 
-    /// The middle of the herd is here now. While it `rests`, it isn't held up. `looks` looks for a way around.
+    /// The middle of the herd is here now. While it `rests`, it isn't held up. `looks` looks for a way around, or returns
+    /// nothing if that has to wait.
     /// Returns whether it gives up on its spot: there's none, or that didn't help.
     fn go_on(
         &mut self,
         middle: Flat,
         room: f32,
         (rests, ticks): (bool, u32),
-        looks: impl FnOnce(Flat) -> Option<Vec<Flat>>,
+        looks: impl FnOnce(Flat) -> Option<Option<Vec<Flat>>>,
     ) -> bool {
         // It cuts corners, but not by as much as it's wide.
         if self.around.last().is_some_and(|to| to.distance(middle) <= room / 2.0) {
@@ -81,7 +82,8 @@ impl Headway {
         if ((ticks - self.since) as f32) < HELD_UP * crate::TICK_RATE {
             return false;
         }
-        let way = if self.went_around { None } else { looks(self.spot) };
+        let looked = if self.went_around { Some(None) } else { looks(self.spot) };
+        let Some(way) = looked else { return false };
         let gives_up = way.is_none();
         self.around = way.unwrap_or_default();
         self.around.reverse();
@@ -170,9 +172,16 @@ impl Sim {
                 // The middle itself may be in a cliff.
                 let room = room_for(all.len());
                 let looks = |to| {
+                    // One at a time, as it takes long.
+                    if self.has_to_wait() || self.world.awaits_footing() {
+                        return None;
+                    }
                     let far = |p: &&Point| p.distance(middle);
                     let from = all.iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(&middle);
-                    self.world.way_over_land(&Animal::at(Kind::Deer, *from).gait(), *from, to, room)
+                    let (way, looked) =
+                        self.world.way_over_land(&Animal::at(Kind::Deer, *from).gait(), *from, to, room);
+                    self.animals.looks.set(self.animals.looks.get() + looked);
+                    Some(way)
                 };
                 if headway.go_on(middle.xz(), room, (2 * rest > all.len(), ticks), looks) {
                     lost.push(tag);
@@ -274,26 +283,36 @@ mod tests {
         let late = (HELD_UP * crate::TICK_RATE) as u32;
         let (spot, room) = (at(500.0, 0.0), 10.0);
         let mut begun = Headway::new(spot, 0);
-        begun.go_on(at(0.0, 0.0), room, (false, 0), |_| None);
+        begun.go_on(at(0.0, 0.0), room, (false, 0), |_| Some(None));
         // Where it goes once it's here then, if it finds this way.
         let goes = |x: f32, when, way: Option<Vec<Flat>>| {
             let mut headway = begun.clone();
-            headway.go_on(at(x, 0.0), room, when, |_| way);
+            headway.go_on(at(x, 0.0), room, when, |_| Some(way));
             headway
         };
         assert_eq!(goes(1.0, (false, late - 1), None).goal(), spot);
         assert_eq!(goes(2.0 * GAINS, (false, late), None).goal(), spot, "it gets nearer");
         assert_eq!(goes(1.0, (true, late), None).goal(), spot, "it sleeps");
         let mut fled = goes(-200.0, (true, late), None);
-        fled.go_on(at(-200.0 + 2.0 * GAINS, 0.0), room, (false, 2 * late), |_| None);
+        fled.go_on(at(-200.0 + 2.0 * GAINS, 0.0), room, (false, 2 * late), |_| Some(None));
         assert_eq!(fled.goal(), spot, "it comes back");
         let way: Vec<_> = (1..3).map(|i| at(1.0, 30.0 * i as f32)).collect();
         let mut around = goes(1.0, (false, late), Some(way.clone()));
         for to in way {
             assert_eq!(around.goal(), to);
-            around.go_on(to, room, (false, late + 1), |_| None);
+            around.go_on(to, room, (false, late + 1), |_| Some(None));
         }
         assert_eq!(around.goal(), spot);
+    }
+
+    #[test]
+    fn a_herd_thats_held_up_waits_until_it_can_look() {
+        let late = (HELD_UP * crate::TICK_RATE) as u32;
+        let (middle, spot): (Flat, Flat) = (Vec2::ZERO.into(), Vec2::new(100.0, 0.0).into());
+        let mut headway = Headway::new(spot, 0);
+        headway.go_on(middle, 10.0, (false, 0), |_| None);
+        assert!(!headway.go_on(middle, 10.0, (false, late), |_| None) && !headway.went_around);
+        assert!(!headway.go_on(middle, 10.0, (false, late + 1), |to| Some(Some(vec![to]))) && headway.went_around);
     }
 
     #[test]
@@ -302,7 +321,8 @@ mod tests {
         let late = (HELD_UP * crate::TICK_RATE) as u32;
         let held_up = |way: Option<Vec<Flat>>| {
             let mut headway = Headway::new(at(500.0), 0);
-            [0, late, late + 1, 2 * late + 1].map(|ticks| headway.go_on(at(0.0), 10.0, (false, ticks), |_| way.clone()))
+            [0, late, late + 1, 2 * late + 1]
+                .map(|ticks| headway.go_on(at(0.0), 10.0, (false, ticks), |_| Some(way.clone())))
         };
         assert_eq!(held_up(None), [false, true, false, true]);
         assert_eq!(held_up(Some((1..9).map(|i| at(10.0 * i as f32)).collect())), [false, false, false, true]);

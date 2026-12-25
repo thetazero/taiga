@@ -10,14 +10,15 @@ use crate::animals::{Animal, Kind, RAIDS, SWIMS};
 use crate::body::{GAP, STEP, cells_between, columns_between};
 use crate::digging::Claws;
 use crate::footing::{self, Spot, Treads, fits};
-use crate::hash::HashSet;
+use crate::hash::{HashMap, HashSet};
 use crate::overland::{Key, apart};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
+use crate::snow::DEEPEST;
 use crate::torus::{near, off};
 use crate::world::Lookup;
 use crate::{Block, FLAT_SIDES, Flat, Point, Sim, World};
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::cmp::Reverse;
@@ -29,14 +30,17 @@ const MOST: usize = 2000;
 const AROUND_IT: usize = 250;
 /// How many areas one looks at, at most.
 const MOST_AREAS: usize = 1000;
+/// And around what it wants, to tell whether that's shut in.
+const MOST_AROUND: usize = 200;
+/// The same for a herd that's held up, which goes farther: areas, and cells on the way through those.
+const MOST_AREAS_FAR: usize = 10_000;
+const MOST_FAR: usize = 10_000;
 /// Up to how many areas far it looks all around for the way, and through how many of them it plans it at a time. By the time
 /// it's through those, it has looked again.
 const NEARBY: usize = 3;
 const PLANS: usize = 6;
 /// Every how many cells of a long way are places to go by.
 const PLACES: usize = 12;
-/// How deep the snow can be that something lies on, or floats in, in blocks.
-const DEEPEST: i32 = 64;
 /// Ticks between looking for a way, also for whoever is after someone that moves.
 const LOOKS: u32 = 60;
 pub(crate) const LOOKS_QUICKLY: u32 = 20;
@@ -149,6 +153,9 @@ pub(crate) struct Route {
     at: usize,
     /// Where the line to the next of them starts.
     from: Point,
+    /// What it's for, if it gets there. The route may end on the way to that, if it's far.
+    #[serde(skip)]
+    goal: Option<IVec3>,
     /// Whether it gets there, and doesn't just get closer.
     pub arrives: bool,
     /// The tick when it looks again whether it's still the best.
@@ -163,6 +170,11 @@ impl Route {
 
     pub fn end(&self) -> Option<IVec3> {
         self.points.last().copied()
+    }
+
+    /// What it's on its way to, however far that is, or where it ends if it gets to none.
+    pub fn goal(&self) -> Option<IVec3> {
+        self.goal.or_else(|| self.end())
     }
 
     /// Finish the block that it digs before it looks again, or it would begin another hole each time that who it's after
@@ -361,7 +373,7 @@ impl Treads<'_> {
     /// The spot to stand on for what's in a cell: that one, or the one under the loose snow that it's on.
     fn spot_for(&self, p: IVec3) -> Option<IVec3> {
         // Nobody stands in what's solid.
-        if self.world.at(p).is_none_or(|b| footing::filled(b) >= 1.0) {
+        if self.world.at(p).is_none_or(|b| !b.is_flap() && footing::filled(b) >= 1.0) {
             return None;
         }
         let snowy = (1..DEEPEST).map(|down| p - IVec3::Y * down).take_while(|p| self.world.is_full_of_loose_snow(*p));
@@ -499,35 +511,56 @@ impl Reach {
         let Some((goal, first)) = goal.zip(treads.area(start)) else {
             return spread(goal, &is_goal, None);
         };
-        let mut wanted: HashSet<Key> = ends.keys().filter_map(|p| treads.area(*p)).collect();
+        // The areas that those are in, or get at from beside them, each with the nearest of them.
+        let mut wanted: HashMap<Key, IVec3> = HashMap::default();
+        let mut want = |spot: IVec3, goal: IVec3| {
+            let far = |goal: IVec3| (off(goal, start).length_squared(), goal.to_array());
+            if let Some(area) = treads.area(spot) {
+                let nearest = wanted.entry(area).or_insert(goal);
+                *nearest = if far(goal) < far(*nearest) { goal } else { *nearest };
+            }
+        };
+        ends.iter().for_each(|(spot, goal)| want(*spot, *goal));
         if gait.reaches_in {
-            let out_of_way = goals.iter().filter(|goal| treads.at(**goal).is_none());
-            wanted.extend(out_of_way.flat_map(|goal| ground.reaches_from(*goal)).filter_map(|p| treads.area(p)));
+            for goal in goals.iter().filter(|goal| treads.at(**goal).is_none()) {
+                ground.reaches_from(*goal, goals).for_each(|spot| want(spot, *goal));
+            }
         }
         let left = |key: Key, area: &footing::Area| apart(area.bounds(key.0), goal);
-        let crossing = ground.world.cross(gait, first, |key, _| wanted.contains(&key), left, MOST_AREAS);
+        let crossing = ground.world.cross(gait, first, |key, _| wanted.contains_key(&key), left, MOST_AREAS);
         let way = &crossing.way;
+        // If it's far, it only goes to the last of the areas that it plans through, or one after that.
         let is_far = crossing.arrives && way.len() > PLANS;
-        let mut reach = if is_far {
-            let (corridor, end) = (way[..PLANS].iter().copied().collect(), way[PLANS - 1]);
-            let bounds = ground.world.area(end).map(|area| area.bounds(end.0));
-            let bounds = bounds.map(|(lo, hi)| (near(lo, start), near(lo, start) + (hi - lo)));
-            spread(bounds, &|p| treads.area(p) == Some(end), Some(&corridor))
-        } else if crossing.arrives && way.len() <= NEARBY {
-            spread(Some(goal), &is_goal, None)
-        } else {
-            spread(Some(goal), &is_goal, Some(&way.iter().take(PLANS).copied().collect()))
+        let after: HashSet<Key> = if is_far { way[PLANS - 1..].iter().copied().collect() } else { HashSet::default() };
+        let box_of = |key: Key| {
+            let (lo, hi) = ground.world.area(key)?.bounds(key.0);
+            Some((near(lo, start), near(lo, start) + (hi - lo)))
         };
-        if is_far {
-            // The nearest of those in the area that it's on its way to.
-            let last = way.last().copied();
-            let there = ends.iter().filter(|(spot, _)| treads.area(**spot) == last).map(|(_, goal)| *goal);
-            reach.goal = there.min_by_key(|goal| (off(*goal, start).length_squared(), goal.to_array()));
-        } else {
-            reach.goal = reach.found.map(|p| ends.get(&p).copied().unwrap_or(p));
+        let toward = if is_far { box_of(way[PLANS - 1]).unwrap_or(goal) } else { goal };
+        let is_there = |p: IVec3| is_goal(p) || is_far && treads.area(p).is_some_and(|area| after.contains(&area));
+        let corridor: Option<HashSet<Key>> =
+            (!crossing.arrives || way.len() > NEARBY).then(|| way.iter().take(PLANS).copied().collect());
+        let mut reach = spread(Some(toward), &is_there, corridor.as_ref());
+        let mut looked = crossing.looked + reach.looked;
+        // The areas don't tell of all that may be in the way, as fires, or a river that runs too fast.
+        if reach.found.is_none() && crossing.arrives && corridor.is_some() {
+            reach = spread(Some(toward), &is_there, None);
+            looked += reach.looked;
         }
-        reach.knows = reach.found.is_some() || crossing.knows;
-        reach.looked += crossing.looked;
+        reach.goal = reach.found.and_then(|p| match ends.get(&p) {
+            Some(goal) => Some(*goal),
+            None if is_goal(p) => Some(p),
+            None => wanted.get(way.last()?).copied(),
+        });
+        if !crossing.arrives {
+            reach.knows = crossing.knows;
+            if !crossing.knows {
+                // What it wants may be shut in, though there's no end to the land around it.
+                let (is_shut, more) = ground.world.is_shut_off(gait, wanted.keys().copied(), first, MOST_AROUND);
+                (reach.knows, looked) = (is_shut, looked + more);
+            }
+        }
+        reach.looked = looked;
         Self { ends, ..reach }
     }
 
@@ -586,9 +619,12 @@ impl Reach {
         let from = if ground.is_level(here, first) { here } else { center(self.start) };
         points.pop();
         let is_walked = !gait.swims && !gait.flies;
-        let end = || if is_walked { ground.treads.afloat(to, gait.tall) } else { to };
+        // What it wants may be deep in the snow.
+        let floats = is_walked && self.goal != Some(to);
+        let end = || if floats { ground.treads.afloat(to, gait.tall) } else { to };
         points.push(self.ends.get(&to).copied().unwrap_or_else(end));
-        Route { aim, points, at: 0, from, arrives: self.found == Some(to), until }
+        let arrives = self.found == Some(to);
+        Route { aim, points, at: 0, from, goal: self.goal.filter(|_| arrives), arrives, until }
     }
 }
 
@@ -614,13 +650,22 @@ impl Ground<'_> {
         }
     }
 
+    /// Whether it gets from a spot at one of the `goals` beside it that it can't stand in: it's not too high, and nothing else
+    /// is in between.
+    fn gets_at(&self, from: IVec3, here: Spot, goal: IVec3, goals: &PlaceSet<IVec3>) -> bool {
+        let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
+        let (height, to) = (here.height(), goal.y as f32);
+        to - height <= leaps && self.in_the_way((from, height), (goal, to)).all(|p| goals.contains(&p))
+    }
+
     /// Where one stands that gets at what's in a cell from beside it.
-    fn reaches_from(&self, goal: IVec3) -> impl Iterator<Item = IVec3> {
+    fn reaches_from(&self, goal: IVec3, goals: &PlaceSet<IVec3>) -> impl Iterator<Item = IVec3> {
         let ys = goal.y - self.gait.leaps.ceil() as i32..=goal.y + DOWN;
         FLAT_SIDES.into_iter().flat_map(move |side| {
             let (p, ys) = (goal + side, ys.clone());
-            let spots = self.treads.column(p.x, p.z).iter().map(|spot| spot.y());
-            spots.filter(move |y| ys.contains(y)).map(move |y| p.with_y(y))
+            let spots = self.treads.column(p.x, p.z).iter().filter(move |spot| ys.contains(&spot.y()));
+            let spots = spots.map(move |spot| (p.with_y(spot.y()), *spot));
+            spots.filter(move |(p, spot)| self.gets_at(*p, *spot, goal, goals)).map(|(p, _)| p)
         })
     }
 
@@ -674,7 +719,7 @@ impl Ground<'_> {
                 .into_iter()
                 .flat_map(|side| (-DOWN..=gait.leaps.ceil() as i32).map(move |dy| from + side + IVec3::Y * dy))
             {
-                if goals.contains(&goal) && treads.at(goal).is_none() {
+                if goals.contains(&goal) && treads.at(goal).is_none() && self.gets_at(from, here, goal, goals) {
                     go(goal, 10 + 8 * (goal.y - from.y).unsigned_abs());
                 }
             }
@@ -730,24 +775,45 @@ impl Ground<'_> {
 }
 
 impl World {
-    /// The way on foot from a point to so near another, by a place every few blocks: see `cross_to`.
-    pub(crate) fn way_over_land(&self, gait: &Gait, from: Point, to: Flat, near_it: f32) -> Option<Vec<Flat>> {
+    /// The way on foot from a point to so near another, by a place every few blocks, if there's one: see `cross_to`. Also
+    /// returns how many cells and areas were looked at.
+    pub(crate) fn way_over_land(&self, gait: &Gait, from: Point, to: Flat, near_it: f32) -> (Option<Vec<Flat>>, usize) {
         let ground = Ground::new(self, gait);
-        let (start, none) = (ground.start(from, 0.0)?, PlaceSet::default());
-        let way = self.cross_to(gait, ground.treads.area(start)?, to, near_it)?;
-        let end = *way.last()?;
-        let (lo, hi) = self.area(end)?.bounds(end.0);
+        let treads = &ground.treads;
+        let Some(start) = ground.start(from, 0.0) else { return (None, 0) };
+        let Some(first) = treads.area(start) else { return (None, 0) };
+        let crossing = self.cross_to(gait, first, to, near_it, MOST_AREAS_FAR);
+        let mut looked = crossing.looked;
+        let end = crossing.way.last().copied().filter(|_| crossing.arrives);
+        let Some((end, area)) = end.and_then(|end| Some((end, self.area(end)?))) else { return (None, looked) };
+        let (lo, hi) = area.bounds(end.0);
         let bounds = (near(lo, start), near(lo, start) + (hi - lo));
-        let corridor = way.into_iter().collect();
-        let steps = |from, go: &mut dyn FnMut(IVec3, u32)| ground.steps(from, &none, Some(&corridor), go);
+        let corridor: HashSet<Key> = crossing.way.into_iter().collect();
         let far = |p: IVec3| center(p).xz().distance(to);
-        let reach = Reach::spread(gait, (from, start), (Some(bounds), 1), |p| far(p) <= near_it, usize::MAX, steps);
-        // Or as near as those areas get.
-        let cells = reach.cells(reach.found.or_else(|| reach.best(|p, _| -far(p)))?);
+        let leaves = !self.is_loaded_at(to.floor().as_ivec2());
+        let is_there = |p: IVec3| {
+            let is_out = |side: IVec3| !self.is_loaded_at((p + side).xz());
+            if leaves { FLAT_SIDES.into_iter().any(is_out) } else { far(p) <= near_it }
+        };
+        let none = PlaceSet::default();
+        let mut look = |corridor: Option<&HashSet<Key>>| {
+            let steps = |from, go: &mut dyn FnMut(IVec3, u32)| ground.steps(from, &none, corridor, go);
+            let reach = Reach::spread(gait, (from, start), (Some(bounds), 1), is_there, MOST_FAR, steps);
+            looked += reach.looked;
+            // Or as near as the last area gets.
+            let last = reach.seen.iter().copied().filter(|p| treads.area(*p) == Some(end));
+            let nearest = || last.min_by(|a, b| far(*a).total_cmp(&far(*b)));
+            let to = reach.found.or_else(nearest)?;
+            Some(reach.cells(to))
+        };
+        let cells = look(Some(&corridor)).or_else(|| look(None));
         // The end is always one of them.
-        let mut places: Vec<_> = cells.iter().rev().step_by(PLACES).map(|p| center(*p).xz()).collect();
-        places.reverse();
-        Some(places)
+        let places = cells.map(|cells| {
+            let mut places: Vec<_> = cells.iter().rev().step_by(PLACES).map(|p| center(*p).xz()).collect();
+            places.reverse();
+            places
+        });
+        (places, looked)
     }
 
     /// Where something stands, floats or is about to land: the cell that others go to.
@@ -763,7 +829,13 @@ impl World {
             return p;
         }
         // It may hang over an edge.
-        Treads::new(self).under(pos, STANDS).unwrap_or(p)
+        let treads = Treads::new(self);
+        let Some((under, spot)) = treads.under(pos, STANDS).and_then(|under| Some((under, treads.at(under)?))) else {
+            return p;
+        };
+        // On top of the loose snow there, or as deep in it as it is.
+        let up = (pos.y + 0.1).min(snow_top(self, under, spot)).floor() as i32;
+        under.with_y(up.max(under.y))
     }
 }
 
@@ -820,8 +892,9 @@ impl Animal {
             return ((center(next) - self.pos).with_y(0.0) * 4.0).clamp_length_max(speed);
         }
         self.level = self.ducks(world, way);
-        if self.level.is_some() {
-            self.hops = false;
+        if let Some(level) = self.level {
+            // Nothing else lifts it if it isn't in the snow yet.
+            self.hops = level > self.pos.y + STEP;
             return way * speed;
         }
         self.hops = next.y as f32 > self.pos.y + STEP || self.can_get_over(world, way);
@@ -919,20 +992,32 @@ impl Animal {
 }
 
 impl Sim {
+    /// Whether so many looked for a way in this tick that the rest have to wait for the next.
+    pub(crate) fn has_to_wait(&self) -> bool {
+        self.animals.looks.get() >= MOST
+    }
+
     /// What's in an animal's way to the cell it goes to next.
     pub(crate) fn obstacle(&self, animal: &Animal, next: IVec3) -> Option<IVec3> {
         let gait = animal.gait();
         let ground = Ground::new(&self.world, &gait);
         let here = (animal.pos + Vec3::Y * 0.1).floor().as_ivec3();
-        let height = ground.floor(next).filter(|h| h - animal.pos.y <= gait.leaps).unwrap_or(next.y as f32);
-        let mut in_the_way = ground.in_the_way((here, animal.pos.y), (next, height));
+        // Its way goes along the ground under the snow that it floats in, and it goes down where it has to: see `ducks`.
+        let under = || {
+            let p = ground.treads.under(animal.pos, 0.0)?;
+            Some((p, ground.treads.at(p)?.height()))
+        };
+        let floats = self.world.floats_at(here, 0).or_else(|| self.world.floats_at(here - IVec3::Y, 0)).is_some();
+        let from = if floats { under() } else { None }.unwrap_or((here, animal.pos.y));
+        let height = ground.floor(next).filter(|h| h - from.1 <= gait.leaps).unwrap_or(next.y as f32);
+        let mut in_the_way = ground.in_the_way(from, (next, height));
         in_the_way.find(|p| ground.work(*p).is_some())
     }
 
     /// The nearest by foot of some cells that an animal gets to. If it's too far to tell, it's the nearest one.
     pub(crate) fn nearest_reached(&self, animal: &Animal, goals: &PlaceSet<IVec3>) -> Option<IVec3> {
         let looks = &self.animals.looks;
-        if looks.get() >= MOST || animal.is_in_the_air() {
+        if self.has_to_wait() || animal.is_in_the_air() {
             return None;
         }
         let reach = Reach::look(&self.world, &animal.gait(), (animal.pos, animal.size().0), goals, MOST)?;
@@ -973,7 +1058,7 @@ impl Sim {
             return Some(false);
         }
         let looks = &self.animals.looks;
-        if looks.get() >= MOST {
+        if self.has_to_wait() {
             return is_on_it.then_some(true);
         }
         animal.looked[aim as usize] = self.ticks + apart + gives_up_for(aim);
@@ -990,8 +1075,8 @@ impl Sim {
             reach
         };
         let mut reach = if goals.is_empty() { None } else { look(false) };
-        // Only if it can't walk there, however far that is.
-        if reaches_in && reach.as_ref().is_some_and(|r| r.found.is_none()) {
+        // Only if it knows that it can't walk there, however far that is.
+        if reaches_in && reach.as_ref().is_some_and(|r| r.found.is_none() && r.knows) {
             reach = look(true).filter(|r| r.found.is_some()).or(reach);
         }
         let closest = |reach: &Reach| if closer { reach.closest(&goals) } else { None };
@@ -1061,8 +1146,15 @@ mod tests {
     fn it_finishes_a_block_unless_who_it_is_after_is_gone() {
         let end = IVec3::new(3, 20, 3);
         let until = |after: IVec3| {
-            let mut route =
-                Route { points: vec![end], at: 0, from: center(end), aim: Aim::Prey, until: 10, arrives: true };
+            let mut route = Route {
+                points: vec![end],
+                at: 0,
+                from: center(end),
+                aim: Aim::Prey,
+                until: 10,
+                goal: None,
+                arrives: true,
+            };
             route.keep_digging(center(after), 50);
             route.until
         };
@@ -1153,6 +1245,7 @@ mod tests {
         // It plans only some of the way at a time.
         let plans = (1..200).find(|_| {
             let route = way(&sim, &mut hare, Through::Nothing, goal).expect("there's a way");
+            assert_eq!(route.goal(), Some(goal));
             hare.pos = center(route.end().unwrap());
             route.end() == Some(goal)
         });
@@ -1204,5 +1297,104 @@ mod tests {
             (deer.pos - center(top)).length() < 0.5
         });
         assert!(gets_there && lowest < 0.6 && highest > 2.5, "{} {lowest} {highest}", deer.pos);
+    }
+
+    #[test]
+    fn rats_get_at_no_food_through_a_floor_or_on_a_high_shelf() {
+        let (mut sim, middle) = bare();
+        let mut rat = Animal::at(Kind::Rat, center(middle));
+        let mut finds = |foot: Block, up: i32| {
+            let goal = middle + IVec3::new(5, up, 0);
+            sim.world.put(goal - IVec3::Y, foot);
+            sim.world.put(goal, Block::Crate);
+            let finds = way(&sim, &mut rat, Through::Soft, goal).is_some();
+            sim.world.put(goal, Block::Air);
+            finds
+        };
+        assert!(finds(Block::Stone, 0));
+        assert!(!finds(Block::Stone, 4) && !finds(Block::Stone, -3));
+    }
+
+    /// Looks for a way to a goal from a point, among at most so many cells.
+    fn look(sim: &Sim, gait: &Gait, from: IVec3, goal: IVec3, most: usize) -> Reach {
+        Reach::look(&sim.world, gait, (center(from), 0.5), &PlaceSet::from_iter([goal]), most).unwrap()
+    }
+
+    #[test]
+    fn it_goes_another_way_if_a_fire_is_in_the_shortest() {
+        let (mut sim, middle) = bare();
+        wall(&mut sim, middle, -WIDE..=WIDE, 3, Block::Stone);
+        [4, 28].into_iter().for_each(|z| wall(&mut sim, middle, z..=z, 3, Block::Air));
+        let (from, goal) = (middle + IVec3::new(-26, 0, 4), middle + IVec3::new(26, 0, 4));
+        let fires = |zs: &[i32]| zs.iter().map(|z| center(middle + IVec3::Z * *z)).collect();
+        let gait = |zs: &[i32]| Gait { fires: fires(zs), ..Animal::at(Kind::Wolf, center(from)).gait() };
+        assert!([&[][..], &[4]].into_iter().all(|zs| look(&sim, &gait(zs), from, goal, MOST).goal == Some(goal)));
+        assert!(look(&sim, &gait(&[4, 28]), from, goal, MOST).found.is_none());
+    }
+
+    #[test]
+    fn it_does_not_know_that_there_is_no_way_if_it_stopped_looking() {
+        let (mut sim, middle) = bare();
+        let (goal, gait) = (middle + IVec3::X * 20, Animal::at(Kind::Hare, center(middle)).gait());
+        let reach = look(&sim, &gait, middle, goal, 5);
+        assert!(reach.found.is_none() && !reach.knows);
+        columns(FLAT_SIDES.map(|side| goal + side), 0, 2).into_iter().for_each(|p| sim.world.put(p, Block::Stone));
+        let reach = look(&sim, &gait, middle, goal, MOST);
+        assert!(reach.found.is_none() && reach.knows);
+    }
+
+    #[test]
+    fn a_rat_digs_its_way_to_food_deep_in_the_snow() {
+        let (mut sim, middle) = bare();
+        wall(&mut sim, middle + IVec3::X * 3, -WIDE..=WIDE, 3, Block::Dirt);
+        (4..8).for_each(|x| wall(&mut sim, middle + IVec3::X * x, -3..=3, 3, Block::Snow));
+        let goal = middle + IVec3::X * 5;
+        let mut rat = Animal::at(Kind::Rat, center(middle));
+        let route = way(&sim, &mut rat, Through::Soft, goal).expect("it digs");
+        assert_eq!((route.end(), route.goal()), (Some(goal), Some(goal)));
+    }
+
+    #[test]
+    fn what_floats_on_snow_is_in_the_cell_on_top_of_it() {
+        let (mut sim, middle) = bare();
+        (-2..=2).for_each(|x| wall(&mut sim, middle + IVec3::X * x, -2..=2, 3, Block::Snow));
+        let under = |up: f32| sim.world.cell_under(center(middle) + Vec3::Y * up).y - middle.y;
+        assert_eq!([0.0, 1.5, 2.95, 3.0].map(under), [0, 1, 3, 3]);
+        let hare = Animal::at(Kind::Hare, center(middle + IVec3::X * 6));
+        assert!(hare.could_reach(&sim.world, &PlaceSet::from_iter([middle + IVec3::Y * 3])));
+    }
+
+    #[test]
+    fn it_jumps_into_a_low_opening_with_snow_in_it() {
+        let (mut sim, middle) = bare();
+        // Only through there, a step up, with 2 blocks of room.
+        (0..3).for_each(|x| wall(&mut sim, middle + IVec3::X * x, -WIDE..=WIDE, 5, Block::Stone));
+        for x in 0..3 {
+            sim.world.put(middle + IVec3::new(x, 1, 0), Block::Snow5);
+            sim.world.put(middle + IVec3::new(x, 2, 0), Block::Air);
+        }
+        let mut deer = Animal::at(Kind::Deer, center(middle - IVec3::X * 4));
+        let goal = middle + IVec3::X * 6;
+        let gets_there = (0..20 * 60).any(|_| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.finds_way(&mut deer, Aim::Meal, (Through::Nothing, false), || PlaceSet::from_iter([goal]));
+            let wanted = deer.walk(&sim.world, 2.0);
+            deer.step(&sim.world, wanted, deer.hops);
+            deer.pos.distance(center(goal)) < 0.5
+        });
+        assert!(gets_there, "{}", deer.pos);
+    }
+
+    #[test]
+    fn nobody_digs_out_what_is_over_a_doorway_that_it_can_duck_through() {
+        let (mut sim, middle) = bare();
+        wall(&mut sim, middle, -3..=3, 4, Block::Dirt);
+        wall(&mut sim, middle, 0..=0, 2, Block::Air);
+        (-4..0).for_each(|x| wall(&mut sim, middle + IVec3::X * x, -3..=3, 2, Block::Snow));
+        let wolf = Animal::at(Kind::Wolf, center(middle + IVec3::new(-1, 2, 0)));
+        assert_eq!(sim.obstacle(&wolf, middle), None);
+        sim.world.put(middle, Block::Dirt);
+        assert_eq!(sim.obstacle(&wolf, middle), Some(middle));
     }
 }

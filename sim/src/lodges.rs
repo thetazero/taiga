@@ -1044,7 +1044,7 @@ impl Sim {
             if self.finds_way(animal, Aim::Tree, (Through::Nothing, false), goals) != Some(true) {
                 return None;
             }
-            let end = animal.route.as_ref()?.end()?;
+            let end = animal.route.as_ref()?.goal()?;
             animal.felling = logs.iter().copied().find(|p| paths::beside(*p).contains(&end));
         }
         let tree = animal.felling?;

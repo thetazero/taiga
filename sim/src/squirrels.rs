@@ -466,7 +466,7 @@ impl Sim {
         let known =
             if squirrel.looks_again(Aim::Store, self.ticks) { hoards(self, squirrel) } else { PlaceSet::default() };
         let is_near = |p: IVec3| (paths::center(p) - squirrel.pos).length() < REACH;
-        let end = squirrel.route.as_ref().filter(|r| r.aim == Aim::Store).and_then(|r| r.end());
+        let end = squirrel.route.as_ref().filter(|r| r.aim == Aim::Store).and_then(|r| r.goal());
         let there = end.into_iter().chain(known.iter().copied()).find(|p| is_near(*p));
         squirrel.asleep = false;
         if there.is_some() {

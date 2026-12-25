@@ -235,9 +235,9 @@ impl Area {
     }
 }
 
-/// Whether something this tall fits under so much room, in `TIERS`. If it's taller than those go, it may.
+/// Whether something this tall may fit under so much room, in `TIERS`: that's rounded down, and doesn't go up to the tallest.
 fn is_roomy(room: u8, tall: f32) -> bool {
-    room == MOST_ROOM || fits(f32::from(room) / TIERS, tall)
+    room == MOST_ROOM || fits(f32::from(room + 1) / TIERS, tall)
 }
 
 /// All in a chunk.
@@ -398,6 +398,11 @@ impl World {
         }
     }
 
+    /// Whether nobody has looked yet at some that were loaded.
+    pub(crate) fn awaits_footing(&self) -> bool {
+        !self.footing.next.is_empty()
+    }
+
     /// Look at some chunks that were loaded, before anyone has to wait for that.
     pub(crate) fn look_for_footing(&mut self) {
         for _ in 0..AHEAD {
@@ -511,6 +516,16 @@ mod tests {
         let round = |v: f32| (v * 100.0).round() / 100.0;
         let all = spots_in(blocks).into_iter();
         all.map(|s| (round(s.height()), round(s.ceiling().min(20.0)), s.is_wet())).collect()
+    }
+
+    #[test]
+    fn whoever_fits_exactly_may_fit_by_the_rough_room() {
+        // As a bear under a bridge over water. Much lower, it doesn't.
+        for tall in [0.5, 1.0, 1.4, 1.5, 1.9] {
+            let rooms = [tall, tall + 0.05, tall + 0.2, tall + 1.0];
+            assert!(rooms.into_iter().all(|room| is_roomy(tier(room), tall)), "{tall}");
+            assert!(!is_roomy(tier(tall - 0.4), tall), "{tall}");
+        }
     }
 
     #[test]
