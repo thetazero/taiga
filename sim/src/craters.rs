@@ -11,7 +11,7 @@ use glam::{Vec2, Vec3};
 use std::cell::RefCell;
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// How many there are in the world.
 const COUNT: RangeInclusive<u32> = 5..=10;
@@ -60,7 +60,8 @@ pub struct Crater {
 
 /// All that there are in the world.
 pub fn all(seed: u32) -> Arc<Vec<Crater>> {
-    type Known = Vec<(u32, Arc<Vec<Crater>>)>;
+    /// Whoever needs those of one world doesn't wait for those of another.
+    type Known = Vec<(u32, Arc<OnceLock<Arc<Vec<Crater>>>>)>;
     static KNOWN: Mutex<Known> = Mutex::new(Vec::new());
     thread_local! {
         static LAST: RefCell<Option<(u32, Arc<Vec<Crater>>)>> = const { RefCell::new(None) };
@@ -69,13 +70,15 @@ pub fn all(seed: u32) -> Arc<Vec<Crater>> {
         if let Some((_, craters)) = last.as_ref().filter(|l| l.0 == seed) {
             return craters.clone();
         }
-        let mut known = KNOWN.lock().unwrap();
-        let found = known.iter().find(|k| k.0 == seed).map(|k| k.1.clone());
-        let craters = found.unwrap_or_else(|| {
-            let craters = Arc::new(scatter(seed));
-            known.push((seed, craters.clone()));
-            craters
-        });
+        let slot = {
+            let mut known = KNOWN.lock().unwrap();
+            let found = known.iter().find(|k| k.0 == seed).map(|k| k.1.clone());
+            found.unwrap_or_else(|| {
+                known.push((seed, Arc::default()));
+                known[known.len() - 1].1.clone()
+            })
+        };
+        let craters = slot.get_or_init(|| Arc::new(scatter(seed))).clone();
         *last = Some((seed, craters.clone()));
         craters
     })
@@ -271,11 +274,14 @@ mod tests {
     use super::*;
     use crate::{Block, ChunkPos};
 
+    /// Fewer than there are plans kept of, so that other tests needn't plan their world again.
+    const SEEDS: std::ops::Range<u32> = 1..4;
+
     /// Animals far away go by a quicker look, which has to be right about craters and islands.
     #[test]
     fn what_seems_deep_is() {
         let (mut flooded, mut islands) = (0, 0);
-        for seed in 1..7 {
+        for seed in SEEDS {
             let plan = plan(seed);
             let middles = plan.lakes.iter().filter(|l| l.lake.is_huge()).map(|l| (l.lake.middle, 700));
             let middles = middles.map(|(q, far)| (crate::plan::unbend(seed, q, None), far, false));
@@ -328,7 +334,7 @@ mod tests {
 
     #[test]
     fn there_are_a_few_in_each_world() {
-        for seed in 1..9 {
+        for seed in SEEDS {
             let craters = all(seed);
             assert!((5..=10).contains(&craters.len()), "{} in {seed}", craters.len());
             let radii = craters.iter().map(|c| c.radius);

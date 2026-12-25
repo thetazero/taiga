@@ -1,6 +1,6 @@
 //! News as bytes, for a client elsewhere: only how it differs from what that was told last, which both sides keep.
 
-use super::{Answer, ChunkNews, News, Same, SameKnown};
+use super::{Answer, ChunkNews, News, Same, SameKnown, Shown};
 use crate::air::Near;
 use crate::animals::{ANIMAL, Animal};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
@@ -300,7 +300,7 @@ impl Message for News {
         others.iter().zip(&mut known.others).for_each(|(look, known)| out.news(look, known));
         parts.push(("others", out.0.len()));
 
-        known.animals.write(&mut out, animals.iter().map(Animal::row).collect());
+        known.animals.write(&mut out, animals.rows());
         parts.push(("animals", out.0.len()));
         known.geese.write(&mut out, flocks.iter().flat_map(|f| &f.geese).map(Animal::row).collect());
         let counts: Vec<_> = flocks.iter().map(|f| f.geese.len()).collect();
@@ -362,7 +362,7 @@ impl Message for News {
         known.others.resize(from.count()?, Vec::new());
         let others = known.others.iter_mut().map(|known| from.news(known)).collect::<Option<_>>()?;
 
-        let animals = known.animals.read(from)?.iter().map(Animal::of_row).collect::<Option<_>>()?;
+        let animals = Shown::Whole(known.animals.read(from)?.iter().map(Animal::of_row).collect::<Option<_>>()?);
         let mut geese = known.geese.read(from)?.into_iter();
         let counts: Vec<usize> = from.news(&mut known.flocks)?;
         let flock = |count| geese.by_ref().take(count).map(|row| Animal::of_row(&row)).collect::<Option<Vec<_>>>();
