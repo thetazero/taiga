@@ -786,7 +786,7 @@ impl Server {
     /// Tell everyone what's new, but those who are still busy with what was.
     pub fn tell(&mut self, noises: &[Noise]) {
         if self.connections.iter().any(|c| c.client != HERE) {
-            self.roll.update(&self.sim.animals.all);
+            self.roll.update(&self.sim.animals.all, self.sim.ticks);
         }
         for i in (0..self.connections.len()).rev() {
             if self.connections[i].unseen() < MAX_UNSEEN {

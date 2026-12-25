@@ -99,6 +99,8 @@ struct Slot {
     tag: u32,
     pos: Point,
     undergoes: Undergoes,
+    /// As `Animal::skipped`, then.
+    skipped: u32,
     is: Believed,
     /// When it was last there, and last did something else than was believed.
     there: u64,
@@ -114,8 +116,9 @@ pub(crate) struct Roll {
     /// By tag, and by where it was in `Animals::all`, as they mostly stay in the same order.
     places: HashMap<u32, usize>,
     order: Vec<usize>,
-    /// How many times it was brought up to date.
+    /// How many times it was brought up to date, and in which tick of the world last.
     times: u64,
+    ticks: u32,
     packed: Arc<Vec<u8>>,
 }
 
@@ -128,15 +131,17 @@ impl Default for Roll {
             places: HashMap::default(),
             order: Vec::new(),
             times: 0,
+            ticks: 0,
             packed: Arc::default(),
         }
     }
 }
 
 impl Roll {
-    /// Bring it up to date, once in each tick. Those without a tag yet are in it from the next.
-    pub fn update(&mut self, all: &[Animal]) {
+    /// Bring it up to date, by how many ticks there were in the world. Those without a tag yet are in it from the next time.
+    pub fn update(&mut self, all: &[Animal], ticks: u32) {
         self.times += 1;
+        let passed = ticks.wrapping_sub(std::mem::replace(&mut self.ticks, ticks));
         let (now, mut out) = (self.times, Out::default());
         let mut order = Vec::with_capacity(all.len());
         for (i, animal) in all.iter().enumerate().filter(|(_, a)| a.tag != 0) {
@@ -150,8 +155,11 @@ impl Roll {
             order.push(at);
             let slot = &mut self.slots[at];
             (slot.there, slot.part) = (now, 0..0);
-            // Most do nothing in most ticks, so there's no need to look at all of it.
-            let is_idle = animal.skipped > 0
+            // Most do nothing in most ticks, so there's no need to look at all of it. One that did anything since, even if it
+            // only turned, skipped fewer.
+            let was_idle = animal.skipped == slot.skipped.wrapping_add(passed);
+            slot.skipped = animal.skipped;
+            let is_idle = was_idle
                 && !animal.is_dead()
                 && animal.since_hit >= LOOKS_HIT
                 && animal.pos == slot.pos
@@ -185,6 +193,7 @@ impl Roll {
             tag: animal.tag,
             pos: animal.pos,
             undergoes: undergoes(animal),
+            skipped: animal.skipped,
             is: Believed::new(animal.row()),
             there: self.times,
             changed: self.times,
@@ -406,7 +415,7 @@ mod tests {
                 720 => all.swap(0, 3),
                 _ => {}
             }
-            roll.update(&all);
+            roll.update(&all, tick as u32 + 1);
             near.is_told(&roll);
             far.is_told(&roll);
             near.has_all(&all);
@@ -427,11 +436,36 @@ mod tests {
         let mut quiet = 0;
         for tick in 0..WHOLE + 2 {
             all.iter_mut().for_each(idle);
-            roll.update(&all);
+            roll.update(&all, tick as u32 + 1);
             client.is_told(&roll);
             quiet += u64::from(tick > 1 && client.bytes == 4);
         }
         // Each took its turn.
         assert_eq!(quiet, WHOLE - 40);
+    }
+
+    #[test]
+    fn one_that_was_idle_is_seen_to_turn_on_the_spot() {
+        let (mut roll, mut client) = (Roll::default(), Client::new(1000.0));
+        let mut all = [animal(1, 5.0)];
+        let mut ticks = 0;
+        let mut goes_on = |all: &mut [Animal], passed: u32| {
+            ticks += passed;
+            roll.update(all, ticks);
+            client.is_told(&roll);
+            client.has_all(all);
+        };
+        for _ in 0..5 {
+            idle(&mut all[0]);
+            goes_on(&mut all, 1);
+        }
+        // It doesn't start over with what it skipped, as it's about to catch up with that.
+        all[0].yaw += 0.5;
+        goes_on(&mut all, 1);
+        // The same while time goes by faster, and it's idle again after that.
+        all[0].yaw += 0.5;
+        all[0].skipped = 0;
+        (0..3).for_each(|_| idle(&mut all[0]));
+        goes_on(&mut all, 9);
     }
 }
