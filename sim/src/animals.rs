@@ -673,6 +673,10 @@ pub struct Animal {
     meal: Option<(IVec3, Meal)>,
     #[serde(skip)]
     checked_at: Option<Point>,
+    /// How many of the kinds of food that it goes for it has looked for in vain, while it waits for its turn to look on, and
+    /// the tick when it last had to wait.
+    #[serde(skip)]
+    pub(crate) looked_for: (usize, u32),
     /// The bees' nest that a bear is eating from, or just was.
     #[serde(skip)]
     raids: Option<Raid>,
@@ -822,6 +826,12 @@ impl Meal {
 /// Whether an animal that went so many blocks since the last look goes on to its meal. It stands still to eat.
 fn gets_on(eats: bool, went: f32) -> bool {
     eats || went >= GETS_ON
+}
+
+/// How many kinds of food an animal needn't look for again that looked for so many in vain until a tick. If that was a while
+/// ago, it did something else since, and may be elsewhere.
+fn looks_on((looked_for, at): (usize, u32), ticks: u32) -> usize {
+    if ticks.saturating_sub(at) <= 2 * CHOOSES { looked_for } else { 0 }
 }
 
 /// A bear at a nest of bees.
@@ -1030,6 +1040,7 @@ impl Animal {
             did_at: 0,
             meal: None,
             checked_at: None,
+            looked_for: (0, 0),
             raids: None,
             grazed: 0.0,
             until_meal: 0.0,
@@ -2147,7 +2158,9 @@ impl Sim {
             (true, Meal::Plant, &deep_plants),
         ];
         let gives_up = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
-        for (_, meal, find) in far.chain(choices).filter(|c| c.0) {
+        // It looks on where it was when it had to wait, or it would never get to the last of them, and so never give up.
+        let looked_for = looks_on(std::mem::take(&mut animal.looked_for), self.ticks);
+        for (i, (_, meal, find)) in far.chain(choices).enumerate().skip(looked_for).filter(|(_, c)| c.0) {
             let aim = if meal == Meal::Nest { Aim::Honey } else { Aim::Meal };
             if aim == Aim::Honey && self.ticks < animal.looked[aim as usize] {
                 continue;
@@ -2155,6 +2168,7 @@ impl Sim {
             animal.looked[aim as usize] = 0;
             // Before it looks for food, as that takes long, and it would do so again each tick until it's its turn.
             if self.has_to_wait(animal) {
+                animal.looked_for = (i, self.ticks);
                 return None;
             }
             let found: Vec<_> = find().into_iter().filter(by_water).collect();
@@ -3195,5 +3209,10 @@ mod tests {
         assert_eq!(tick(&mut deer), Some(Doing::Flees));
         deer.fear = 0.0;
         assert_eq!(tick(&mut deer), Some(Doing::Eats));
+    }
+
+    #[test]
+    fn it_looks_for_all_food_again_if_it_did_something_else_meanwhile() {
+        assert_eq!([100, 100 + CHOOSES, 100 + 10 * CHOOSES].map(|ticks| looks_on((2, 100), ticks)), [2, 2, 0]);
     }
 }

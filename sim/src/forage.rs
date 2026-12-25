@@ -762,6 +762,28 @@ mod tests {
     }
 
     #[test]
+    fn who_cant_get_to_any_food_gives_up_though_each_look_takes_all_that_one_tick_has() {
+        let mut sim = made::sim(1, 2);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        // Up in the air.
+        let p = top + IVec3::new(2, 2, 0);
+        sim.world.set(p, Block::Shrub);
+        sim.world.forage.plants.clear();
+        let growth = Growth { p, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth);
+        let mut deer = Animal::at(Kind::Deer, center(top));
+        deer.food = 0.9;
+        assert_eq!(sim.find_meal(&mut deer), None);
+        assert!(sim.has_to_wait(&deer) && !deer.finds_nothing, "it has looked as far as it may in one tick");
+        for tick in 1..5 {
+            sim.ticks = tick;
+            sim.animals.looks.set(0);
+            assert_eq!(sim.find_meal(&mut deer), None);
+        }
+        assert!(deer.finds_nothing);
+    }
+
+    #[test]
     fn food_is_only_there_for_whoever_gets_to_it_first() {
         let mut sim = made::sim(1, 1);
         let p = sim.world.prepare(0, 0).floor().as_ivec3();
