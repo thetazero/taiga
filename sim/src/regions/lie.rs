@@ -38,7 +38,7 @@ const LOOKS: i32 = 4;
 /// The same where all of those are in water, though something can walk there: it's a small island, or a bit of shore.
 const LOOKS_CLOSER: i32 = 16;
 /// Those plants and the honey in bees' nests, which are all that's seen but for what's in caves.
-const GROW: [Food; 5] = [Food::Grass, Food::Twigs, Food::Bark, Food::Berries, Food::Honey];
+const GROW: [Food; 5] = [Food::Grass, Food::Twigs, Food::Trees, Food::Berries, Food::Honey];
 const HONEY: usize = 4;
 const _: () = assert!(matches!(GROW[HONEY], Food::Honey));
 
@@ -273,7 +273,7 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
         Food::ALL.map(|food| match food {
             Food::Grass | Food::Twigs | Food::Berries | Food::Honey => grown(food),
             // Only by water that beavers live in.
-            Food::Bark => yes(fresh) * grown(food),
+            Food::Trees => yes(fresh) * grown(food),
             Food::SmallSeeds => bare * (1.0 - 0.6 * woods),
             Food::Buds | Food::Nuts | Food::Acorns | Food::Caterpillars => low * woods,
             Food::Roots | Food::Worms => bare,
@@ -369,7 +369,7 @@ mod tests {
         for (food, has) in grown {
             assert!((kcal(7, food) / has - 1.0).abs() < 1e-3, "{food:?}");
         }
-        assert!(kcal(7, Food::Bark) == 0.0, "there's no water");
+        assert!(kcal(7, Food::Trees) == 0.0, "there's no water");
     }
 
     #[test]
