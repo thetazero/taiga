@@ -24,8 +24,6 @@ const WALKS: f32 = 500.0;
 const FLIES: f32 = 2000.0;
 /// Which share of them leaves in a night at most, if what's in reach is far better.
 const LEAVE: f32 = 0.3;
-/// How far those get whose cave is gone, in chunks.
-const FLEE: i32 = 12;
 /// How many cells this wide there are around the world: those in reach are in the ones beside one's own.
 const CELLS: i32 = AROUND / FLIES as i32;
 
@@ -471,8 +469,8 @@ impl Regions {
 
     /// So many of each kind have no cave anymore, and go to the nearest one, if any is near enough.
     fn flee(&mut self, from: ChunkPos, without: &[f32]) {
-        // The nearest chunks are first.
-        let mut chunks = from.within(FLEE).into_iter().map(|pos| index(pos.x, pos.z));
+        // The nearest chunks are first. It may have no way out: while a cave is loaded, parts of it are cut off from it.
+        let mut chunks = from.within(WALKS as i32 / SIZE).into_iter().map(|pos| index(pos.x, pos.z));
         if let Some((i, cave)) = chunks.find_map(|i| Some((i, self.region_of(Layer::Caves, (i, 0))?))) {
             self.all[cave].has[FOOD..].iter_mut().zip(without).for_each(|(has, more)| *has += more);
             self.unsaved.insert(square_of(i) as u32);

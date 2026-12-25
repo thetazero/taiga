@@ -408,6 +408,11 @@ fn way_in(seed: u32, mouth: IVec2, ground: impl Fn(i32, i32) -> i32) -> Vec2 {
     (Vec2::new(rise(IVec2::X * UPHILL), rise(IVec2::Y * UPHILL)) + anywhere * FLAT).normalize_or(anywhere)
 }
 
+/// Which way it is from a mouth to the hall, given which way is in.
+fn to_hall(seed: u32, mouth: IVec2, inward: Vec2) -> Vec2 {
+    Vec2::from_angle(place_hash01(seed ^ 0xCA2, mouth.x, mouth.y) * 0.6 - 0.3).rotate(inward)
+}
+
 /// Whether something that grows or lies here would be in the mouth of a cave.
 pub(crate) fn opens_at(seed: u32, x: i32, z: i32) -> bool {
     opens_near(seed, x, z, 0.0)
@@ -421,7 +426,7 @@ pub(crate) fn opens_near(seed: u32, x: i32, z: i32, reach: f32) -> bool {
     let at = Vec2::new(x as f32, z as f32);
     cells(x).flat_map(|x| cells(z).map(move |z| (x, z))).filter_map(|(x, z)| planned(seed, x, z)).any(|mouth| {
         let from = mouth.as_vec2();
-        let way = || way_in(seed, mouth, |x, z| bare_ground(seed, x, z)) * (OPEN - 4.0);
+        let way = || to_hall(seed, mouth, way_in(seed, mouth, |x, z| bare_ground(seed, x, z))) * OPEN;
         from.distance(at) < OPEN + wide && {
             let ends = [from, from + way()];
             at.distance(ends[0].lerp(ends[1], along(ends, at))) < wide
@@ -468,7 +473,7 @@ impl Shape {
         };
 
         // A hall, a room to one side of it, and maybe one more, to the other side or farther in.
-        let way = turned(random(1) * 0.6 - 0.3);
+        let way = to_hall(seed, mouth, inward);
         let far = 17.0 + random(2) * 3.0;
         let is_steep = |far: &f32| highest(at + way * *far, random(7)) < floor - ((far - LEVELS) * STEEP) as i32;
         let far = [far, far + FARTHER / 2.0].into_iter().find(|far| !is_steep(far)).unwrap_or(far + FARTHER);
@@ -554,7 +559,10 @@ impl Shape {
             }
         }
         // A lake or river over a roof stays where it is, but not beside what's open.
-        let open = hollows.iter().filter(|(_, h)| h.open).map(|(at, _)| *at);
+        let is_open = |(x, z): (i32, i32), h: &Hollow| {
+            h.open || AROUND.iter().any(|(dx, dz)| bare_ground(seed, x + dx, z + dz) < h.ceiling)
+        };
+        let open = hollows.iter().filter(|(at, h)| is_open(**at, h)).map(|(at, _)| *at);
         let is_wet = |(x, z): (i32, i32)| {
             generate::is_wet(seed, x, z)
                 || AROUND.iter().any(|(dx, dz)| generate::is_wet(seed, x + dx, z + dz))
@@ -576,9 +584,12 @@ impl Hollow {
             generate::under_bridge(seed, x, z).map_or_else(|| bare_ground(seed, x, z), |[low, _]| low - 1)
         };
         let here = top(x, z);
-        let walls = AROUND.iter().map(|(dx, dz)| top(x + dx, z + dz)).min().unwrap_or(here);
+        // One may come in from the side by the mouth.
+        let walls = AROUND.iter().map(|(dx, dz)| top(x + dx, z + dz)).min().filter(|_| !may_open).unwrap_or(here);
         let ceiling = self.ceiling.min(here - ROOF).min(walls);
-        if ceiling - self.floor + 1 >= if may_open { ENTRY } else { 2 } {
+        // It may be low there anyway, as by the walls.
+        let least = if may_open { ENTRY.min(self.ceiling - self.floor + 1) } else { 2 };
+        if ceiling - self.floor + 1 >= least {
             self.ceiling = ceiling;
             return true;
         }
@@ -751,8 +762,18 @@ mod tests {
     }
 
     #[test]
+    fn it_is_only_open_where_the_ground_is_low() {
+        for cave in (0..400).filter_map(|i| find(1, i % 20, i / 20)) {
+            for ((x, z), hollow) in cave.hollows.iter().filter(|(_, h)| h.open) {
+                let over = bare_ground(1, *x, *z) - hollow.floor;
+                assert!(over <= ENTRY + ROOF + 1, "{over} blocks over {x} {z}, of {}", cave.mouth);
+            }
+        }
+    }
+
+    #[test]
     fn no_trees_grow_in_mouths() {
-        let caves = (0..100).filter_map(|i| find(1, i % 10, i / 10));
+        let caves = (0..400).filter_map(|i| find(1, i % 20, i / 20));
         let open = caves.flat_map(|cave| cave.hollows.into_iter().filter(|(_, h)| h.open).map(|(at, _)| at));
         let open: Vec<_> = open.collect();
         assert!(open.len() > 100 && open.iter().all(|(x, z)| opens_at(1, *x, *z)));
