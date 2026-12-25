@@ -2,6 +2,8 @@
 
 A world is a `.taiga` file, which keeps its land when world generation changes. To have a house on new land, Claude moves it, and the player, to a new world by hand when asked to, with the commands in `docs/editing-worlds.md`. None of it opens a window, and none of it changes the old save: work on a copy anyway, outside of the folder that the game has its worlds in: `saves` in the one that the README gives.
 
+A version of the game may not open worlds of older ones. Then steps 1 and 2 are done with the version that the world is from, and the schematic is pasted with the new one. `bring-player` can't open that world either, so nobody comes along.
+
 `taiga` below is `cargo run --release --`.
 
 ## 1. Look
