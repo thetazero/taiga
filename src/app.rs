@@ -27,7 +27,7 @@ use taiga_sim::{
     Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim,
     UNNAMED,
 };
-use taiga_sim::{Store, kept, worlds};
+use taiga_sim::{Store, crash, kept, worlds};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -53,6 +53,7 @@ pub fn run(world: Option<&Path>) {
     // Before it goes to another folder.
     let world = world.map(|file| std::path::absolute(file).expect("it's the name of a file"));
     kept::go_there();
+    crash::report_to(crash::FOLDER.into(), "taiga");
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
     let settings = Settings::load(Path::new(settings::FILE));
@@ -63,8 +64,15 @@ pub fn run(world: Option<&Path>) {
         eprintln!("couldn't open {}: {error}", file.display());
         std::process::exit(1);
     }
-    if app.joining.is_none() && app.identity.character.is_none() {
-        app.show(Page::Character { paused: false }, None);
+    if app.joining.is_none() {
+        if let Some(report) = crash::take_new(Path::new(crash::FOLDER)) {
+            app.show(Page::Crashed, None);
+            if let hud::Screen::Menu(menu) = &mut app.mode {
+                menu.report = report;
+            }
+        } else if app.identity.character.is_none() {
+            app.show(Page::Character { paused: false }, None);
+        }
     }
     event_loop.run_app(&mut app).expect("the window failed");
 }
@@ -482,6 +490,13 @@ impl App {
                     (menu.copied, menu.error) = (id.ok(), copied.err());
                 }
             }
+            menu::Action::CopyReport => {
+                let hud::Screen::Menu(menu) = &self.mode else { return };
+                let copied = self.copy(menu.report.clone()).map_err(|error| format!("Couldn't copy it: {error}"));
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    (menu.has_copied_report, menu.error) = (copied.is_ok(), copied.err());
+                }
+            }
             menu::Action::Visit(address) => self.join(address, None),
             menu::Action::Open => {
                 if let hud::Screen::Menu(menu) = &mut self.mode {
@@ -541,6 +556,7 @@ impl App {
             return;
         }
         let (key, was) = (self.identity.key.clone(), self.identity.was);
+        password.iter().for_each(|password| crash::hide(password));
         let to = address.clone();
         let (news, _) = load_apart(move |tell| Client::join_telling(&to, &key, was, password.as_deref(), tell));
         self.joining = Some(Joining { address: Some(address), from: Page::Join, failed: "Couldn't join".into(), news });
