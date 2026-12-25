@@ -2673,12 +2673,7 @@ impl Sim {
             young.nest = Some(at.floor().as_ivec3());
             young.herd = mother.and_then(|m| m.herd);
             young
-        } else if let Some(mother) = self.animals.ecology.dragons.iter().find(is_mother) {
-            // It hatched where no player is.
-            let mut young = Animal::at(kind, mother.lair.map_or(mother.pos, |l| l.middle()));
-            (young.food, young.health, young.life) = (Newborn::FOOD, life.health(kind), life);
-            young.lair = mother.lair;
-            self.animals.ecology.dragons.push(young);
+        } else if self.animals.ecology.bear_away(new) {
             return;
         } else if let Some(mother) = mother {
             let mut young = Animal::at(kind, mother.pos);

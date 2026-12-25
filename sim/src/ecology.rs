@@ -476,6 +476,33 @@ impl Ecology {
         born
     }
 
+    /// Let a step pass for dragons where there are no players. Returns how many hatched.
+    pub(crate) fn step_away(&mut self, time: f64) -> usize {
+        let nobody = Crowd::default();
+        let around = Around {
+            players: &nobody,
+            hunted: &nobody,
+            is_loaded: &|_| false,
+            left: &|_, _| 0.0,
+            grows: &|_, _| None,
+            nest_place: &|_, _, _, _| None,
+            alone: false,
+        };
+        let born = self.step(&mut [], &around, time);
+        born.iter().filter(|new| self.bear_away(new)).count()
+    }
+
+    /// Let a dragon hatch where no player is, if that's where its mother is.
+    pub(crate) fn bear_away(&mut self, new: &Newborn) -> bool {
+        let is_mother = |a: &&Animal| a.life.id > 0 && a.life.id == new.life.mother && !a.is_dead();
+        let Some(mother) = self.dragons.iter().find(is_mother) else { return false };
+        let mut young = Animal::at(new.kind, mother.lair.map_or(mother.pos, |l| l.middle()));
+        (young.food, young.health, young.life) = (Newborn::FOOD, new.life.health(new.kind), new.life);
+        young.lair = mother.lair;
+        self.dragons.push(young);
+        true
+    }
+
     /// Let one use up food, and eat what isn't really there. It goes and eats the rest by itself.
     fn feed(&mut self, animal: &mut Animal, around: &Around, time: f64) {
         let (autumn, winter) = (season(time) == Season::Autumn, season(time) == Season::Winter);
