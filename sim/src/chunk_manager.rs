@@ -296,23 +296,39 @@ fn in_groups(all: Vec<ChunkPos>, center: ChunkPos) -> Vec<ChunkPos> {
 #[derive(Default)]
 struct Todo {
     near: VecDeque<Asked>,
-    /// Only seen from afar. These are done when there's nothing near.
+    /// Only seen from afar. These are done when there's nothing near. Those in a group are by each other, and for the same
+    /// thread.
     far: VecDeque<Vec<Asked>>,
+    /// What's left of the group that each thread is on.
+    begun: [VecDeque<Asked>; GENERATOR_THREADS],
 }
 
 impl Todo {
-    /// What to do next, if anything's left. Several are by each other, and for the same thread.
-    fn next(&mut self) -> Vec<Asked> {
-        let near = self.near.pop_front().map(|asked| vec![asked]);
-        near.or_else(|| self.far.pop_front()).unwrap_or_default()
+    /// What this thread is to do next, if anything's left.
+    fn next(&mut self, thread: usize) -> Option<Asked> {
+        if let Some(near) = self.near.pop_front() {
+            return Some(near);
+        }
+        let begun = &mut self.begun[thread];
+        // All of a group may be near by now.
+        while begun.is_empty() {
+            *begun = self.far.pop_front()?.into();
+        }
+        begun.pop_front()
     }
 
     /// One that was only seen from afar is now near, unless it's being done already.
     /// Returns whether it was still to be done.
     fn hurry(&mut self, pos: ChunkPos) -> bool {
-        let found = self.far.iter_mut().find_map(|group| {
+        let begun = self.begun.iter_mut().find_map(|group| {
             let i = group.iter().position(|asked| asked.pos == pos)?;
-            Some(group.remove(i))
+            group.remove(i)
+        });
+        let found = begun.or_else(|| {
+            self.far.iter_mut().find_map(|group| {
+                let i = group.iter().position(|asked| asked.pos == pos)?;
+                Some(group.remove(i))
+            })
         });
         if found.is_some() {
             self.near.push_back(Asked { pos, what: Wanted::There { packs: false } });
@@ -534,22 +550,15 @@ impl ChunkManager {
     pub fn new(land: Arc<Land>, load_radius: i32) -> Self {
         let (manager, requests, done) = Self::idle(land, load_radius);
         let requests = Arc::new(Mutex::new(requests));
-        for _ in 0..GENERATOR_THREADS {
+        for thread in 0..GENERATOR_THREADS {
             let (rx, tx, land, todo) = (requests.clone(), done.clone(), manager.land.clone(), manager.todo.clone());
             crate::background::spawn("generator", move || {
-                // These don't hold on to it: a tick may wait for it.
-                let next = || todo.lock().unwrap().next();
-                let next_near = || todo.lock().unwrap().near.pop_front();
+                // This doesn't hold on to it: a tick may wait for it.
+                let next = || todo.lock().unwrap().next(thread);
                 // Until nobody's there for it.
                 while rx.lock().unwrap().recv().is_ok() {
-                    for Asked { pos, what } in next() {
-                        // What's near meanwhile doesn't wait for the rest.
-                        while let Some(near) = next_near() {
-                            if tx.send((near.pos, do_it(&land, near))).is_err() {
-                                return;
-                            }
-                        }
-                        if tx.send((pos, do_it(&land, Asked { pos, what }))).is_err() {
+                    while let Some(asked) = next() {
+                        if tx.send((asked.pos, do_it(&land, asked))).is_err() {
                             return;
                         }
                     }
@@ -1223,11 +1232,22 @@ mod tests {
         // It came near meanwhile. The other one was already done.
         todo.hurry(ChunkPos::new(9, 0));
         todo.hurry(ChunkPos::new(6, 0));
-        let done: Vec<_> = std::iter::from_fn(|| Some(todo.next()).filter(|some| !some.is_empty()))
-            .flatten()
-            .map(|asked| asked.pos.x)
-            .collect();
-        assert_eq!(done, [1, 9, 7, 8]);
+        let mut next = |thread| todo.next(thread).map(|asked| asked.pos.x);
+        assert_eq!([0, 0, 0, 0, 0].map(&mut next), [Some(1), Some(9), Some(7), Some(8), None]);
+    }
+
+    #[test]
+    fn what_comes_near_is_done_first_though_a_thread_began_with_what_is_by_it() {
+        let mut todo = Todo::default();
+        let ask = |x: i32| Asked { pos: ChunkPos::new(x, 0), what: Wanted::There { packs: true } };
+        todo.far.push_back([1, 2, 3].map(ask).into());
+        todo.far.push_back([4, 5].map(ask).into());
+        assert_eq!(todo.next(0).unwrap().pos.x, 1);
+        assert!(todo.hurry(ChunkPos::new(3, 0)));
+        assert!(!todo.hurry(ChunkPos::new(1, 0)), "it's being done");
+        // Any thread can do that. What isn't near is left to the one that began with it.
+        let mut next = |thread| todo.next(thread).map(|asked| asked.pos.x);
+        assert_eq!([1, 1, 0, 1, 0].map(&mut next), [Some(3), Some(4), Some(2), Some(5), None]);
     }
 
     #[test]
