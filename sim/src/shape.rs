@@ -451,9 +451,10 @@ fn cones(count: u8, at: IVec3) -> Vec<Part> {
     let random = |salt: u32| place_hash01(0xC04E ^ salt << 8, at.x, at.z);
     // The middle of each, and whether it lies along x.
     let places =
-        [((0.34, 0.0, 0.4), true), ((0.68, 0.0, 0.44), false), ((0.42, 0.0, 0.7), true), ((0.5, 0.17, 0.52), false)];
+        [((0.34, 0.0, 0.4), true), ((0.68, 0.0, 0.44), false), ((0.42, 0.0, 0.7), true), ((0.5, 0.15, 0.52), false)];
     let cone = |(i, ((x, y, z), along_x)): (usize, ((f32, f32, f32), bool))| {
-        let size = 0.9 + 0.2 * random(i as u32);
+        // Not so different that the top of one is level with some layers of snow, which would flicker.
+        let size = 0.95 + 0.08 * random(i as u32);
         let turned = if random(i as u32 + 8) < 0.5 { -1.0 } else { 1.0 };
         let middle = Vec3::new(x, y + 0.1 * size, z);
         // How wide it is, from its stalk to its tip.
@@ -463,7 +464,7 @@ fn cones(count: u8, at: IVec3) -> Vec<Part> {
             (0.085, -0.04, 0.0),
             (0.095, 0.0, 0.07),
             (0.065, 0.07, 0.13),
-            (0.035, 0.13, 0.18),
+            (0.04, 0.13, 0.18),
         ];
         scales.map(|(half, from, to)| {
             let part = |along: f32, side: f32| {
