@@ -675,6 +675,9 @@ pub struct Animal {
     is_idle: bool,
     #[serde(skip)]
     skipped: u32,
+    /// The tick when it last did that.
+    #[serde(skip)]
+    did_at: u32,
     /// What it's about to eat, and where it was when it last made sure of that.
     meal: Option<(IVec3, Meal)>,
     #[serde(skip)]
@@ -1077,6 +1080,7 @@ impl Animal {
             doing: None,
             is_idle: false,
             skipped: 0,
+            did_at: 0,
             meal: None,
             checked_at: None,
             looked_for: (0, 0),
@@ -2016,6 +2020,11 @@ impl Sim {
         if threat.is_some() || !afraid {
             animal.warned_of = None;
         }
+        // What it did before it was up to something else, such as flying, is over.
+        if self.ticks.saturating_sub(animal.did_at) > 1 {
+            animal.doing = None;
+        }
+        animal.did_at = self.ticks;
         let scene = Scene { threats, felling, was_up };
         let goes_on = animal.doing.filter(|&doing| !doing.chooses((animal.kind, animal.habit), afraid, self.ticks));
         let mut now = goes_on.and_then(|doing| Some((doing, self.does(animal, doing, scene)?)));
@@ -2153,7 +2162,8 @@ impl Sim {
     /// An animal eats a plant, or the bark of a tree. Returns how much that feeds.
     fn eat_growth(&mut self, animal: &mut Animal, p: IVec3, is_tree: bool) -> f32 {
         // Others may have been there first.
-        if is_tree && !self.world.has_bark_left(p) {
+        let is_there = if is_tree { self.world.has_bark_left(p) } else { self.world.has_plant(p, f32::INFINITY) };
+        if !is_there {
             return 0.0;
         }
         let plant = self.world.plant_at(p);
