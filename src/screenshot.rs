@@ -524,7 +524,7 @@ impl Options {
                             Screen::Menu(menu)
                         }
                         "loading" => {
-                            let mut menu = Menu::new(Page::Loading, Settings::default());
+                            let mut menu = Menu::new(Page::Loading { here: true }, Settings::default());
                             menu.loaded = 40;
                             Screen::Menu(menu)
                         }

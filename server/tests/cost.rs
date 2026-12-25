@@ -110,7 +110,7 @@ fn join(players: i32) -> Vec<Client> {
         .map(|n| {
             let key = Key::from_secret([n as u8 + 1; 32]);
             let join = || Client::join(&address, &key, PlayerId(n as u128 + 1), None).ok();
-            let mut tries = (0..100).map(|_| join().or_else(|| (std::thread::sleep(FRAME * 12), None).1));
+            let mut tries = (0..1000).map(|_| join().or_else(|| (std::thread::sleep(FRAME * 12), None).1));
             tries.find_map(|client| client).expect("it lets them in")
         })
         .collect()

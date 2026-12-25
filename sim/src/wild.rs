@@ -7,7 +7,7 @@
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::{YEAR, under_clouds};
-use crate::dark::bears_fungus;
+use crate::dark::{Hole, bears_fungus};
 use crate::generate::{MUSHROOM_SHARE, reed_share, sedge_share, shrub_share};
 use crate::grass::goes_in_snow;
 use crate::noise::place_hash01;
@@ -123,7 +123,8 @@ impl World {
     pub(crate) fn grow_wild(&mut self, pos: ChunkPos, from: f64, to: f64) {
         self.grown.insert(pos, to);
         self.know_soils(&[pos]);
-        let mut canopy = None;
+        // Both take a while to find, and nothing that grows changes them.
+        let (mut canopy, mut holes) = (None, None);
         let mut changed = false;
         for step in self.parts_of_turns(pos, from, to) {
             if step.froze {
@@ -139,7 +140,10 @@ impl World {
             let fungi = by(step.all.0, plants::FUNGI.days)..by(step.all.1, plants::FUNGI.days);
             let is_due = |&(x, z): &(i32, i32)| fungi.contains(&place_hash01(seed ^ 0xF1, x, z));
             let columns: Vec<_> = pos.columns().filter(is_due).collect();
-            changed |= self.come_up_below(pos, &columns);
+            if !columns.is_empty() {
+                let holes = holes.get_or_insert_with(|| self.holes(pos));
+                changed |= self.come_up_below(pos, &columns, holes);
+            }
         }
         if changed {
             // One for all of it: the middle, as chunks around it needn't be drawn anew.
@@ -302,8 +306,7 @@ impl World {
     }
 
     /// Fungi come up on dark floor in some columns of a chunk, wherever they have their spots there.
-    fn come_up_below(&mut self, pos: ChunkPos, columns: &[(i32, i32)]) -> bool {
-        let holes = if columns.is_empty() { return false } else { self.holes(pos) };
+    fn come_up_below(&mut self, pos: ChunkPos, columns: &[(i32, i32)], holes: &[Hole]) -> bool {
         let mut comes = false;
         for floor in holes.iter().flat_map(|hole| &hole.floors) {
             let p = IVec3::new(pos.x * SIZE + i32::from(floor[0]), floor[1].into(), pos.z * SIZE + i32::from(floor[2]));

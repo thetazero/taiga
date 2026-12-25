@@ -98,7 +98,7 @@ fn run(options: Options) -> Result<(), String> {
         }
         Start::Load(file.clone())
     } else if file.extension().is_some_and(|e| e == worlds::EXTENSION) {
-        eprintln!("Starting a new world in {}.", file.display());
+        eprintln!("Starting a new world in {}. That can take a minute.", file.display());
         Start::New(file.clone(), options.seed.unwrap_or_else(worlds::new_seed), options.rules)
     } else {
         // It's more likely a typo.

@@ -9,11 +9,14 @@ use crate::chunk::SIZE;
 use crate::key::{Key, Me};
 use crate::net::{self, Door, Guard, Joined, Refusal};
 use crate::news::{News, Question, Teller};
+use crate::overview::Progress;
+use crate::regions::Regions;
 use crate::worlds::{self, Saver};
 use crate::{Action, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -40,6 +43,8 @@ const LOADS_AHEAD: u64 = 8;
 /// ticks, from here or from afar, they're taken too. More than so many are never left.
 const SPARE_TICKS: (u32, u32) = (8, 45);
 const MAX_LEFT: usize = 30;
+/// Why there's no world if whoever wanted it didn't wait.
+pub(crate) const GIVEN_UP: &str = "they didn't wait";
 /// As much as the main thread has on most systems.
 const STACK: usize = 8 << 20;
 
@@ -87,7 +92,8 @@ pub(crate) enum Heard {
 
 /// The world that a server is to run.
 pub enum Start {
-    /// One that isn't saved.
+    /// One that isn't saved, to look at behind the main menu. It only has a few animals, which
+    /// are in view.
     Unsaved(u32),
     /// One on `made` land that isn't saved, which starts far sooner: neither the snow nor the animals of the whole world are
     /// worked out. For tests.
@@ -97,6 +103,8 @@ pub enum Start {
     Load(PathBuf),
 }
 
+/// How often whoever waits for a world hears how far it is.
+const TELLS: Duration = Duration::from_millis(50);
 /// How long to wait for a server elsewhere to say that it has heard everything.
 const PATIENCE: Duration = Duration::from_secs(3);
 
@@ -237,14 +245,21 @@ impl Drop for Link {
     }
 }
 
-/// Run a world from now on. Waits until it's there. The first news is all that's known of it.
-/// `player` is who plays it.
-pub(crate) fn start(start: Start, load_radius: i32, player: Me) -> Result<Link, String> {
+/// Run a world from now on. Waits until it's there, with its animals. The first news is all that's known of it.
+/// `player` is who plays it. `tell` is told how far it is, of 100, and returns whether to go on.
+pub(crate) fn start(
+    start: Start,
+    load_radius: i32,
+    player: Me,
+    mut tell: impl FnMut(u8) -> bool,
+) -> Result<Link, String> {
+    let progress = Arc::new(Progress::default());
+    let seen = progress.clone();
     let (requests, heard) = channel();
     let (told, news) = channel();
     let (opened, opening) = channel();
     let door = requests.clone();
-    let run = move || match open(start, load_radius) {
+    let run = move || match open(start, load_radius, &progress) {
         Ok((mut sim, saver)) => {
             sim.claim(player);
             sim.start_as(player.id);
@@ -261,9 +276,14 @@ pub(crate) fn start(start: Start, load_radius: i32, player: Me) -> Result<Link, 
     };
     let thread = spawn(run)?;
     let mut link = Link::of(To::Here(requests), news, Some(thread));
-    match opening.recv() {
-        Ok(opened) => opened.map(|()| link),
-        Err(_) => link.fail(),
+    loop {
+        match opening.recv_timeout(TELLS) {
+            Ok(opened) => return opened.map(|()| link),
+            Err(RecvTimeoutError::Timeout) if tell(seen.percent()) => {}
+            // It still ends by itself, so that the file can be opened again.
+            Err(RecvTimeoutError::Timeout) => seen.cancel(),
+            Err(RecvTimeoutError::Disconnected) => link.fail(),
+        }
     }
 }
 
@@ -272,10 +292,16 @@ fn spawn<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Result<
     thread.map_err(|error| error.to_string())
 }
 
-/// If less of it is to be loaded than usual, as in tests, there's no far view either.
-fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> {
+/// If less of it is to be loaded than usual, as in tests, there's no far view either, and no wild animals.
+fn open(start: Start, load_radius: i32, progress: &Progress) -> Result<(Sim, Option<Saver>), String> {
+    let is_played = !matches!(start, Start::Unsaved(_));
+    let new = if let Start::New(file, ..) = &start { Some(file.clone()) } else { None };
     let (mut sim, saver) = match start {
-        Start::Unsaved(seed) => (Sim::to_play(seed, load_radius), None),
+        Start::Unsaved(seed) => {
+            let mut sim = Sim::to_play(seed, load_radius);
+            sim.put_some_in_view();
+            (sim, None)
+        }
         Start::Made(seed) => return Ok((made::sim(seed, load_radius), None)),
         Start::New(file, seed, rules) => {
             let mut sim = Sim::to_play(seed, load_radius);
@@ -290,6 +316,13 @@ fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> 
     sim.keep_weather();
     if load_radius >= LOAD_RADIUS {
         sim.world.see_far(FAR_VIEW / SIZE);
+        if is_played && sim.set_up_animals(progress).is_none() {
+            // That's all that there may be of a new one yet.
+            for file in new.iter().flat_map(|file| [Rules::file(file), Regions::beside(file)]) {
+                let _ = std::fs::remove_file(file);
+            }
+            return Err(GIVEN_UP.into());
+        }
     }
     Ok((sim, saver))
 }
@@ -306,14 +339,14 @@ pub struct Host {
 }
 
 impl Host {
-    /// Waits until others can join.
+    /// Waits until others can join, which is once the world has its animals.
     pub fn start(start: Start, load_radius: i32, port: u16, guard: Guard) -> Result<Self, String> {
         let (to, heard) = channel();
         let (opened, opening) = channel();
         let door = to.clone();
         let run = move || {
             let begin = || -> Result<Server, String> {
-                let (mut sim, mut saver) = open(start, load_radius)?;
+                let (mut sim, mut saver) = open(start, load_radius, &Progress::default())?;
                 // Better to know now if it can't be.
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 let mut server = Server::apart(sim, saver);
