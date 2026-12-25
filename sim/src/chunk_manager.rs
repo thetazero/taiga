@@ -811,6 +811,12 @@ impl ChunkManager {
         true
     }
 
+    /// Count what's waiting from now on: until now, nobody was there to wait for it.
+    pub(crate) fn wait_from_now(&mut self) {
+        let now = Instant::now();
+        self.since.values_mut().for_each(|since| *since = now);
+    }
+
     /// Have there be chunks this far around the players, in chunks, though they aren't loaded.
     pub fn see_far(&mut self, radius: i32) {
         let around = if radius > 0 { ChunkPos::new(0, 0).within(radius) } else { Vec::new() };
@@ -1017,6 +1023,17 @@ mod tests {
         todo.hurry(ChunkPos::new(6, 0));
         let done: Vec<_> = std::iter::from_fn(|| todo.next()).map(|asked| asked.pos.x).collect();
         assert_eq!(done, [1, 9, 7, 8]);
+    }
+
+    #[test]
+    fn chunks_do_not_wait_while_nobody_is_there() {
+        let mut world = made::world(1, 3);
+        world.chunks.move_to(&[HERE]);
+        assert!(!world.chunks.since.is_empty(), "there's nothing here yet");
+        let (count, joined) = (world.chunks.since.len(), Instant::now());
+        world.chunks.wait_from_now();
+        assert_eq!(world.chunks.since.len(), count);
+        assert!(world.chunks.since.values().all(|since| *since >= joined));
     }
 
     #[test]

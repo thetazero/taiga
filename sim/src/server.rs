@@ -715,6 +715,9 @@ impl Server {
                 self.sim.join(player);
                 // Until they have all that's around them, even if it's loaded here.
                 self.sim.as_player(player, |sim| sim.arriving = true);
+                if self.connections.is_empty() {
+                    self.sim.world.chunks.wait_from_now();
+                }
                 self.connections.push(Connection::new(client, player, news));
                 metrics::PLAYERS.set(self.connections.len() as u64);
                 self.tell_one(self.connections.len() - 1, &[], None);
