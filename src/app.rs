@@ -336,6 +336,12 @@ impl App {
         self.set_mode(hud::Screen::Menu(menu));
     }
 
+    /// Where to go instead of a page. Who has read about a crash may be new, and then says who they are first.
+    fn after_crash(&self, page: Page) -> Page {
+        let has_read = matches!(&self.mode, hud::Screen::Menu(menu) if menu.page() == Page::Crashed);
+        if has_read && self.identity.character.is_none() { Page::Character { paused: false } } else { page }
+    }
+
     /// Who's here may change while it's open.
     fn tell_menu(&mut self, menu: &mut Menu) {
         (menu.is_guest, menu.is_paused) = (self.client.is_guest(), self.client.can_pause());
@@ -396,6 +402,7 @@ impl App {
     fn act(&mut self, action: menu::Action, event_loop: &ActiveEventLoop) {
         match action {
             menu::Action::Show(page) => {
+                let page = self.after_crash(page);
                 let error = self.save_character().or(self.save_settings());
                 self.show(page, error);
             }
@@ -1294,6 +1301,16 @@ mod tests {
 
     fn is_played(app: &App) -> bool {
         page(app).is_none() && app.is_playing
+    }
+
+    #[test]
+    fn who_is_new_makes_a_character_also_after_a_crash() {
+        let mut app = new_app(36);
+        assert_eq!(app.after_crash(Page::Main), Page::Main);
+        app.show(Page::Crashed, None);
+        assert_eq!(app.after_crash(Page::Main), Page::Character { paused: false });
+        app.identity.character = Some(Character::default());
+        assert_eq!(app.after_crash(Page::Main), Page::Main);
     }
 
     #[test]

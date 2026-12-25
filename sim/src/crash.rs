@@ -32,7 +32,10 @@ pub fn hide(secret: &str) {
 
 /// What a panic said, without any of these.
 fn without(secrets: &[String], message: &str) -> String {
-    secrets.iter().fold(message.into(), |message, secret| message.replace(secret, "<hidden>"))
+    let mut secrets: Vec<_> = secrets.iter().collect();
+    // One may be a part of another, as after a wrong try.
+    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    secrets.into_iter().fold(message.into(), |message, secret| message.replace(secret, "<hidden>"))
 }
 
 /// From now on, have a report in this folder of whatever crashes in this program.
@@ -149,6 +152,12 @@ mod tests {
         assert_eq!(date(951_782_400), "2000-02-29 00:00:00");
         assert_eq!(date(1_798_233_001), "2026-12-25 21:10:01");
         assert_eq!(date(1_798_761_600), "2027-01-01 00:00:00");
+    }
+
+    #[test]
+    fn no_part_of_a_password_is_left() {
+        let secrets = ["long", "long winter"].map(String::from);
+        assert_eq!(without(&secrets, "a long winter is long"), "a <hidden> is <hidden>");
     }
 
     #[test]
