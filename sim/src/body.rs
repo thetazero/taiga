@@ -415,11 +415,9 @@ impl Body {
         tops.map(|top| top - self.pos.y).fold(0.0, f32::max)
     }
 
-    /// How far it is under where it floats in the loose snow that its feet are in.
+    /// How far it is under where it floats in the loose snow that its feet are in, if it's one that wades or dives.
     pub fn under_snow(&self, world: &World) -> f32 {
-        if let InSnow::Swims(depth) = self.in_snow {
-            return (self.deep_in_snow(world) - depth).max(0.0);
-        }
+        debug_assert!(!matches!(self.in_snow, InSnow::Swims(_)), "that goes by how deep it is");
         let sinks = if let InSnow::Wades(sinks) = self.in_snow { sinks } else { 0 };
         let feet = self.pos.y;
         let (lo, hi) = self.cells();
