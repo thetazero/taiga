@@ -18,6 +18,13 @@ pub struct Me {
     pub was: PlayerId,
 }
 
+impl Me {
+    /// What someone is known by now, who's this player if it's either of theirs.
+    pub fn now(&self, id: PlayerId) -> PlayerId {
+        if id == self.was && id != UNNAMED { self.id } else { id }
+    }
+}
+
 impl From<PlayerId> for Me {
     fn from(id: PlayerId) -> Self {
         Self { id, was: UNNAMED }
