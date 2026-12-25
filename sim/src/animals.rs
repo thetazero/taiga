@@ -713,9 +713,8 @@ pub struct Animal {
     /// What it attacks with now, and seconds until it does again.
     pub attack: Option<Attack>,
     pub(crate) until_attack: f32,
-    /// Whether it fights up close, rather than from the air, and whether it's on its way into its cave.
+    /// Whether it fights up close, rather than from the air.
     pub(crate) closes_in: bool,
-    pub(crate) is_entering: bool,
     /// How a spider gets about.
     pub crawl: Crawl,
     /// How tall a frost walker stands, in blocks: less where it has to stoop.
@@ -975,7 +974,6 @@ impl Animal {
             attack: None,
             until_attack: 0.0,
             closes_in: false,
-            is_entering: false,
             crawl: Crawl::default(),
             stands: walker::TALL,
         }

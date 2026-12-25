@@ -4,7 +4,7 @@
 //! It goes wherever it finds something to eat the soonest, counting the way there and back. So it hunts close to home, and
 //! farther and farther only once there's too little left there. It never goes where it'd get too warm for it.
 
-use super::{FLIES, HUNTS, WARMEST, fits_in, melts, size};
+use super::{FLIES, HUNTS, WARMEST, melts};
 use crate::animals::{Animal, Kind, Random};
 use crate::climate::{Weather, YEAR, latitude, latitude_warmth};
 use crate::ecology::{feast, newcomer, would_hunt};
@@ -231,10 +231,6 @@ pub(crate) fn is_lair(land: &Land, lair: &Lair) -> bool {
     land.lair_near(lair.middle().xz(), 16.0).is_some()
 }
 
-fn suits(lair: &Lair, dragon: &Animal) -> bool {
-    lair.mouth.is_none() || fits_in(size(dragon.life.years()))
-}
-
 /// Somewhere in the far north to stay, not too close to where others live.
 pub(super) fn place_to_stay(land: &Land, lairs: &[Lair], from: Flat, random: &mut Random) -> Lair {
     let mut place = || from + Vec2::from_angle(random.between(0.0, TAU)) * random.between(STAYS.0, STAYS.1);
@@ -244,7 +240,7 @@ pub(super) fn place_to_stay(land: &Land, lairs: &[Lair], from: Flat, random: &mu
     };
     let first = place();
     let at = std::iter::repeat_with(place).take(40).find(is_free).unwrap_or(first).floor().as_ivec2();
-    Lair { at: IVec3::new(at.x, land.ground(at.x, at.y) + 1, at.y), mouth: None, age: 0.0 }
+    Lair { at: IVec3::new(at.x, land.rough_ground(at.x, at.y) + 1, at.y), age: 0.0 }
 }
 
 /// One lives there from now on, and so do its young.
@@ -290,9 +286,7 @@ pub(super) fn contend(
     let mut seek: Vec<usize> = (0..away.len())
         .filter(|&i| {
             let dragon = &away[i];
-            dragon.life.mother == 0
-                && !dragon.is_young()
-                && dragon.lair.is_none_or(|l| which(lairs, &l).is_none() || !suits(&l, dragon))
+            dragon.life.mother == 0 && !dragon.is_young() && dragon.lair.is_none_or(|l| which(lairs, &l).is_none())
         })
         .collect();
     // The biggest choose first.
@@ -300,11 +294,9 @@ pub(super) fn contend(
     for i in seek {
         let from = away[i].lair.map_or(away[i].pos.xz(), |l| l.middle().xz());
         let far = |l: &usize| lairs[*l].middle().xz().distance(from);
-        let good = (0..lairs.len()).filter(|&l| suits(&lairs[l], &away[i]));
-        let old = holds(&away[i]);
-        let mut moves_to = good.clone().filter(|&l| !held[l]).min_by(|a, b| far(a).total_cmp(&far(b)));
+        let mut moves_to = (0..lairs.len()).filter(|&l| !held[l]).min_by(|a, b| far(a).total_cmp(&far(b)));
         if moves_to.is_none() && random.next() < MEETS * days {
-            let others = good.filter(|&l| owners[l].is_some_and(|owner| owner != i));
+            let others = (0..lairs.len()).filter(|&l| owners[l].is_some_and(|owner| owner != i));
             let Some(lair) = others.min_by(|a, b| far(a).total_cmp(&far(b))) else { continue };
             let Some(owner) = owners[lair] else { continue };
             let sizes = [i, owner].map(|i| away[i].life.size(Kind::IceDragon));
@@ -321,9 +313,6 @@ pub(super) fn contend(
         if let Some(lair) = moves_to {
             settle(away, i, lairs[lair]);
             (held[lair], owners[lair]) = (true, Some(i));
-            if let Some(old) = old {
-                (held[old], owners[old]) = (false, None);
-            }
         }
     }
 }
@@ -360,7 +349,7 @@ mod tests {
     }
 
     fn lair(x: i32) -> Lair {
-        Lair { at: IVec3::new(x, 70, -8000), mouth: None, age: 100.0 }
+        Lair { at: IVec3::new(x, 70, -8000), age: 100.0 }
     }
 
     fn at(x: f32, z: f32) -> Flat {
@@ -496,7 +485,7 @@ mod tests {
         let mut regions = Regions::new(&land);
         let lairs = land.lairs();
         let mut random = Random(5);
-        let mut all: Vec<_> = lairs.iter().map(|l| dragon_of(l, 0.8, 0.0)).collect();
+        let mut all: Vec<_> = lairs.iter().filter(|l| l.is_first()).map(|l| dragon_of(l, 0.8, 0.0)).collect();
         (0..).zip(&mut all).for_each(|(i, d)| d.life.id = i + 1);
         let mut eggs: Vec<(f64, u32)> = Vec::new();
         let (mut time, mut last_id) = (0.0, all.len() as u32);

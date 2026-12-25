@@ -1,28 +1,28 @@
-//! Where ice dragons live: 20 to 30 places in the far north of the whole world, each on a mountain peak, or for the young,
-//! who fit in there, in a cave. A peak has spires of ice around it, from all the ice that was breathed there.
+//! Where ice dragons can nest: on mountain peaks all over the world, none too close to another. In a new world, 20 to 30 of
+//! those in the far north have a dragon, with spires of ice around it, from all the ice that was breathed there.
+//!
+//! They're picked once, by what mountains are like without rivers, as working those out takes long and much memory. From then
+//! on the world keeps them: see `Land::lairs`.
 
-use crate::caves::Cave;
 use crate::climate::latitude;
-use crate::dragons::{self, ROOMY};
+use crate::dragons;
 use crate::generate::{self, WATER_LEVEL};
 use crate::hash::HashMap;
 use crate::noise::{hash, hash01, noise_over, place_hash01};
 use crate::torus::{AROUND, closest};
-use crate::{Point, caves, torus};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use crate::{Land, Point, torus};
+use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 
-/// How many there are in the world.
+/// How many have a dragon in a new world.
 pub const COUNT: RangeInclusive<u32> = 20..=30;
-/// How far north they are: as `latitude`, with a minus sign.
+/// How far north those are: as `latitude`, with a minus sign.
 pub(crate) const NORTH: f32 = 0.75;
 /// And so by how much their z is, at least and at most.
 const ALONG: RangeInclusive<i32> = -10_700..=-5_300;
-/// How many places are tried for each.
-const TRIES: i32 = 400;
+/// How far apart the places are from where peaks are looked for, in blocks.
+const LOOKS: i32 = 400;
 /// How far apart two are, at least, in blocks: so that the one that's the closest to a dragon that's out is its own.
 const APART: f32 = 2.0 * dragons::RANGE + 50.0;
 /// How high over the lakes a peak is, at least, in blocks.
@@ -32,10 +32,7 @@ const STEPS: [f32; 6] = [64.0, 32.0, 16.0, 8.0, 4.0, 2.0];
 /// How far from the highest point of a mountain the most level place is looked for, and how uneven it may be, in blocks.
 const ASIDE: i32 = 9;
 const UNEVEN: i32 = 4;
-/// How far from a place a cave is looked for, in blocks, and how many places are tried before it's to be a peak.
-const CAVE_NEAR: i32 = 128;
-const CAVE_TRIES: i32 = 200;
-/// How wide the ring of ice around a lair on a peak is, how likely a column in it has a spire, and how high those are.
+/// How wide the ring of ice around a lair is, how likely a column in it has a spire, and how high those are.
 const RING: f32 = 3.5;
 const SPIRES: f32 = 0.38;
 const SPIRE: (f32, f32) = (1.0, 5.0);
@@ -44,75 +41,67 @@ const SPIRE: (f32, f32) = (1.0, 5.0);
 pub struct Lair {
     /// Where the dragon lies, on the ground.
     pub at: IVec3,
-    /// If it's in a cave, where to stand in front of that. It's a straight, level way from there.
-    pub mouth: Option<IVec3>,
-    /// How old its dragon is in a new world, in years.
+    /// How old its dragon is in a new world, in years, or 0 if it has none.
     pub age: f32,
 }
 
-/// All that there are in the world.
-pub fn all(seed: u32) -> Arc<Vec<Lair>> {
-    static KNOWN: Mutex<Vec<(u32, Arc<Vec<Lair>>)>> = Mutex::new(Vec::new());
-    let mut known = KNOWN.lock().unwrap();
-    if let Some((_, lairs)) = known.iter().find(|k| k.0 == seed) {
-        return lairs.clone();
-    }
-    let lairs = Arc::new(scatter(seed));
-    known.push((seed, lairs.clone()));
-    lairs
-}
-
-/// Whether there may be any within so many blocks of here. If not, there's no need to find out where they all are, which
-/// takes a while.
-pub(crate) fn may_be_near(z: i32, far: i32) -> bool {
+/// Whether any with ice may be within so many blocks of here. If not, there's no need to find out where they all are.
+fn may_be_near(z: i32, far: i32) -> bool {
     let z = torus::wrap(z);
     (ALONG.start() - far..=ALONG.end() + far).contains(&z)
 }
 
-fn scatter(seed: u32) -> Vec<Lair> {
-    let count = COUNT.start() + hash(seed ^ 0xD7A6, 0, 0) % (COUNT.end() - COUNT.start() + 1);
+/// Pick all that there are in a new world: the highest peaks first, and then those that are far enough from them.
+pub(crate) fn pick(seed: u32) -> Vec<Lair> {
+    let rows: Vec<i32> = (-AROUND / 2..AROUND / 2).step_by(LOOKS as usize).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut tops: Vec<(i32, IVec2)> = std::thread::scope(|scope| {
+        let look = |rows: &[i32]| -> Vec<_> {
+            let places = rows.iter().flat_map(|&z| places_in(z));
+            places.filter_map(|from| top(seed, from)).collect()
+        };
+        let all: Vec<_> = rows.chunks(rows.len().div_ceil(threads)).map(|r| scope.spawn(move || look(r))).collect();
+        all.into_iter().flat_map(|one| one.join().expect("looking at land doesn't panic")).collect()
+    });
+    // Not in an order that depends on how many threads there were.
+    tops.sort_unstable_by_key(|(high, at)| (-high, at.x, at.y));
+    tops.dedup();
     let mut lairs: Vec<Lair> = Vec::new();
-    // Which are left, and how many places were tried for each.
-    let mut left: Vec<(i32, i32)> = (0..count as i32).map(|i| (i, 0)).collect();
-    while !left.is_empty() {
-        // Looking at places is slow, so it's done for all at once. Those that are too close to others look on.
-        let found: Vec<_> = std::thread::scope(|scope| {
-            let look = |(i, tried): (i32, i32)| {
-                let age = age(seed, i, count);
-                (tried..TRIES).find_map(|t| Some((lair_at(seed, i, t, age)?, t + 1)))
-            };
-            let all: Vec<_> = left.iter().map(|&l| scope.spawn(move || look(l))).collect();
-            all.into_iter().map(|one| one.join().expect("looking at land doesn't panic")).collect()
-        });
-        let mut too_close = Vec::new();
-        for (&(i, _), found) in left.iter().zip(found) {
-            let Some((lair, tried)) = found else { continue };
-            if lairs.iter().all(|l| off(lair.at.as_vec3().xz(), l.at).length() > APART) {
-                lairs.push(lair);
-            } else {
-                too_close.push((i, tried));
-            }
+    for (_, top) in tops {
+        // Whether there's room is slower to tell, so that comes last.
+        if is_far(&lairs, top)
+            && let Some(at) = room(seed, top).filter(|at| is_far(&lairs, at.xz()))
+        {
+            lairs.push(Lair { at, age: 0.0 });
         }
-        left = too_close;
     }
+    settle(seed, &mut lairs);
     lairs
 }
 
-/// How old the dragon of one of so many is, in years. There are some of every age, and the older, the fewer.
-fn age(seed: u32, i: i32, count: u32) -> f32 {
-    let share = (i as f32 + hash01(seed ^ 0xD7A7, i, -1)) / count as f32;
-    dragons::YOUNGEST + (dragons::OLDEST - dragons::YOUNGEST) * share.powf(1.5)
+/// Where peaks are looked for from at one z.
+fn places_in(z: i32) -> impl Iterator<Item = Vec2> {
+    (-AROUND / 2..AROUND / 2).step_by(LOOKS as usize).map(move |x| Vec2::new(x as f32, z as f32))
 }
 
-/// The place that's tried for one at some try, if it's any good.
-fn lair_at(seed: u32, i: i32, t: i32, age: f32) -> Option<Lair> {
-    let random = |n: i32| hash01(seed ^ 0xD7A7, i, 2 * t + n);
-    let x = ((random(0) - 0.5) * AROUND as f32).floor();
-    let z = ALONG.start() + (random(1) * (ALONG.end() - ALONG.start()) as f32) as i32;
-    let at = Vec2::new(x, z as f32);
-    let is_small = dragons::size(age) < ROOMY;
-    let lair = if is_small && t < CAVE_TRIES { cave(seed, at, age) } else { peak(seed, at, age) };
-    lair.filter(|l| is_north(l.at))
+fn is_far(lairs: &[Lair], from: IVec2) -> bool {
+    lairs.iter().all(|l| off(from.as_vec2(), l.at).length() > APART)
+}
+
+/// Give some in the far north their first dragons.
+fn settle(seed: u32, lairs: &mut [Lair]) {
+    let count = COUNT.start() + hash(seed ^ 0xD7A6, 0, 0) % (COUNT.end() - COUNT.start() + 1);
+    let mut north: Vec<_> = lairs.iter_mut().filter(|l| is_north(l.at)).collect();
+    north.sort_by_key(|l| hash(seed ^ 0xD7A7, l.at.x, l.at.z));
+    north.truncate(count as usize);
+    let count = north.len();
+    (0..).zip(north).for_each(|(i, lair)| lair.age = age(seed, i, count));
+}
+
+/// How old the dragon of one of so many is, in years. There are some of every age, and the older, the fewer.
+fn age(seed: u32, i: i32, count: usize) -> f32 {
+    let share = (i as f32 + hash01(seed ^ 0xD7A7, i, -1)) / count as f32;
+    dragons::YOUNGEST + (dragons::OLDEST - dragons::YOUNGEST) * share.powf(1.5)
 }
 
 fn is_north(p: IVec3) -> bool {
@@ -124,13 +113,12 @@ fn off(p: Vec2, lair: IVec3) -> Vec2 {
     p - Vec2::new(closest(lair.x as f32, p.x), closest(lair.z as f32, p.y))
 }
 
-/// Without rivers, which takes far less time.
 fn height(seed: u32, p: Vec2) -> f32 {
-    generate::glimpse(seed, p.x as i32, p.y as i32).height
+    generate::rough_height(seed, p.x as i32, p.y as i32)
 }
 
-/// A lair at the top of the mountain that a place is on, if that's high enough, and there's room to lie.
-fn peak(seed: u32, from: Vec2, age: f32) -> Option<Lair> {
+/// The top of the mountain that a place is on, and its height, if that's high enough.
+fn top(seed: u32, from: Vec2) -> Option<(i32, IVec2)> {
     // Not from the lowlands: there are many of those. Whether it's in the mountains at all is much quicker to tell.
     if generate::range(seed, from.x, from.y) < 0.2 {
         return None;
@@ -149,16 +137,19 @@ fn peak(seed: u32, from: Vec2, age: f32) -> Option<Lair> {
             }
         }
     }
-    if at.0 - (WATER_LEVEL as f32) < HIGH {
-        return None;
-    }
-    let (x, z) = (at.1.x as i32, at.1.y as i32);
-    let reach = (dragons::size(age) * 1.2).ceil() as i32;
+    let is_high = at.0 - (WATER_LEVEL as f32) >= HIGH;
+    is_high.then(|| (at.0 as i32, at.1.as_ivec2().map(torus::wrap)))
+}
+
+/// The most level place by the top of a mountain, if there's room there for the biggest dragon.
+fn room(seed: u32, top: IVec2) -> Option<IVec3> {
+    let (x, z) = (top.x, top.y);
+    let reach = (dragons::size(dragons::OLDEST) * 1.2).ceil() as i32;
     let square = |far: i32| (-far..=far).flat_map(move |dx| (-far..=far).map(move |dz| (dx, dz)));
     // None is where there's a hole under a bridge: all of it has to be whole.
     let here = |(dx, dz): (i32, i32)| {
-        let is_whole = generate::under_bridge(seed, x + dx, z + dz).is_none();
-        ((dx, dz), is_whole.then(|| generate::ground(seed, x + dx, z + dz)))
+        let (height, is_bridge) = generate::rough_shape(seed, x + dx, z + dz);
+        ((dx, dz), (!is_bridge).then_some(height as i32))
     };
     let ground: HashMap<_, _> = square(ASIDE + reach).map(here).collect();
     let uneven = square(ASIDE / 3).filter_map(|(dx, dz)| {
@@ -169,21 +160,7 @@ fn peak(seed: u32, from: Vec2, age: f32) -> Option<Lair> {
         Some((high - low, -high, IVec3::new(x + dx, high + 1, z + dz)))
     });
     let (uneven, _, at) = uneven.min_by_key(|u| (u.0, u.1))?;
-    (uneven <= UNEVEN).then(|| Lair { at: at.with_x(torus::wrap(at.x)), mouth: None, age })
-}
-
-/// A lair in a cave by a place, if there's one.
-fn cave(seed: u32, near: Vec2, age: f32) -> Option<Lair> {
-    if height(seed, near) - (WATER_LEVEL as f32) < 30.0 {
-        return None;
-    }
-    let caves = caves::near(seed, near.x as i32, near.y as i32, CAVE_NEAR);
-    // A dragon wouldn't find the way out of a hall that's lower than the mouth.
-    let suits = |c: &Rc<Cave>| c.mouth.y - WATER_LEVEL > 20 && c.mouth.y - c.hall.y <= 1;
-    let cave = caves.into_iter().find(suits)?;
-    let wrap = |p: IVec3| p.with_x(torus::wrap(p.x));
-    // Right by the mouth it'd be in the wind.
-    Some(Lair { at: wrap(cave.hall), mouth: Some(wrap(cave.mouth)), age })
+    (uneven <= UNEVEN).then(|| IVec3::new(torus::wrap(at.x), at.y, torus::wrap(at.z)))
 }
 
 /// The middle of the bottom of a cell.
@@ -196,16 +173,19 @@ impl Lair {
         middle_of(self.at)
     }
 
-    /// How far from its dragon's middle there's room for a nest, in blocks: within the ice. See `ice`.
+    /// Whether one of the first dragons lives there in a new world.
+    pub(crate) fn is_first(&self) -> bool {
+        self.age > 0.0
+    }
+
+    /// How far from its dragon's middle there's room for a nest, in blocks: within the ice, if there's any. See `ice`.
     pub(crate) fn beside(&self) -> f32 {
-        1.2 + 0.75 * dragons::size(self.age)
+        // Without ice, there's room beside a dragon of any age.
+        1.2 + 0.75 * dragons::size(if self.is_first() { self.age } else { dragons::OLDEST })
     }
 
     /// How high the ice over a column of the ground is, in blocks, as if its dragon had always been this old.
     fn ice(&self, seed: u32, x: i32, z: i32) -> i32 {
-        if self.mouth.is_some() {
-            return 0;
-        }
         let far = off(Vec2::new(x as f32, z as f32), self.at).length();
         let inside = 2.0 + 1.5 * dragons::size(self.age);
         let (x, z) = (torus::wrap(x), torus::wrap(z));
@@ -221,14 +201,14 @@ impl Lair {
 
 /// The ice that dragons left in a square, given its lowest corner, its width and the y of the top of each column: how
 /// high it is over the ground, by column.
-pub(crate) fn ice(seed: u32, (x, z): (i32, i32), width: i32, top: impl Fn(i32, i32) -> i32) -> Vec<(i32, i32, i32)> {
+pub(crate) fn ice(land: &Land, (x, z): (i32, i32), width: i32, top: impl Fn(i32, i32) -> i32) -> Vec<(i32, i32, i32)> {
     const REACH: i32 = 16;
     if !may_be_near(z, REACH + width) {
         return Vec::new();
     }
     let middle = Vec2::new((x + width / 2) as f32, (z + width / 2) as f32);
-    let lairs = all(seed);
-    let near = lairs.iter().filter(|l| off(middle, l.at).abs().max_element() < (REACH + width) as f32);
+    let (seed, lairs) = (land.seed(), land.lairs());
+    let near = lairs.iter().filter(|l| l.is_first() && off(middle, l.at).abs().max_element() < (REACH + width) as f32);
     let columns = || (0..width).flat_map(move |dx| (0..width).map(move |dz| (x + dx, z + dz)));
     // Not down a cliff.
     let is_level = |l: &Lair, x: i32, z: i32| (top(x, z) + 1 - l.at.y).abs() <= UNEVEN;
@@ -240,62 +220,34 @@ pub(crate) fn ice(seed: u32, (x, z): (i32, i32), width: i32, top: impl Fn(i32, i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::{Animal, Kind};
-    use crate::{Block, ChunkPos, Player, Sim, TICK, World};
 
     #[test]
-    fn there_are_some_of_every_age_in_the_far_north() {
-        let lairs = all(1);
-        assert!(COUNT.contains(&(lairs.len() as u32)), "{}", lairs.len());
+    fn they_are_all_over_the_world_and_the_first_dragons_in_the_far_north() {
+        let lairs = pick(1);
         for (i, lair) in lairs.iter().enumerate() {
-            assert!(is_north(lair.at), "{lair:?}");
-            let p = lair.at.as_vec3().xz();
-            assert!(lairs[..i].iter().all(|l| off(p, l.at).length() > 2.0 * dragons::RANGE), "{lair:?}");
-            assert!(lair.mouth.is_none() || dragons::size(lair.age) < ROOMY, "{lair:?}");
+            assert!(is_far(&lairs[..i], lair.at.xz()), "{lair:?}");
+            assert!(lair.at.y as f32 > WATER_LEVEL as f32 + HIGH - 2.0 * UNEVEN as f32, "{lair:?}");
         }
-        let ages = |from: f32, to: f32| lairs.iter().filter(|l| (from..to).contains(&l.age)).count();
+        assert!(lairs.iter().any(|l| latitude(l.at.z as f32) > 0.0), "some are in the south");
+        let first: Vec<_> = lairs.iter().filter(|l| l.is_first()).collect();
+        assert!(COUNT.contains(&(first.len() as u32)) && first.iter().all(|l| is_north(l.at)), "{}", first.len());
+        let ages = |from: f32, to: f32| first.iter().filter(|l| (from..to).contains(&l.age)).count();
         assert!(ages(0.0, 30.0) > 2 && ages(30.0, 150.0) > 2 && ages(150.0, dragons::OLDEST) > 2);
-        assert!(lairs.iter().any(|l| l.mouth.is_some()) && lairs.iter().any(|l| l.mouth.is_none()));
     }
 
-    /// Only the dragon gets ticks, on land that's there from the start. If the whole world did, it would go on for longer the
-    /// busier the computer is, until all has loaded, and the dragon would be gone by then.
+    /// How many there are in some worlds, and how long picking them takes:
+    /// `cargo test --release report_lairs -- --ignored --nocapture`.
     #[test]
-    fn one_gets_out_of_its_cave_and_back() {
-        let home = IVec3::new(0, 100, 0);
-        let fill = |world: &mut World, from: [i32; 3], to: [i32; 3], block: Block| {
-            let (from, to) = (home + IVec3::from(from), home + IVec3::from(to));
-            let cells = (from.x..=to.x).flat_map(|x| (from.z..=to.z).map(move |z| (x, z)));
-            for p in cells.flat_map(|(x, z)| (from.y..=to.y).map(move |y| IVec3::new(x, y, z))) {
-                world.set(p, block);
-            }
-        };
-        let mut world = World::new(1, 2);
-        ChunkPos::of_block(0, 0).within(4).into_iter().for_each(|pos| world.chunks.load(pos, Arc::default()));
-        // A mountain with a hall in it, and a way there, like `caves` makes them, with snow in it.
-        fill(&mut world, [-6, -1, -8], [20, -1, 8], Block::Stone);
-        fill(&mut world, [-6, 0, -8], [10, 12, 8], Block::Stone);
-        fill(&mut world, [-2, 0, -2], [2, 4, 2], Block::Air);
-        fill(&mut world, [3, 0, -1], [10, 3, 1], Block::Air);
-        fill(&mut world, [8, 0, -1], [10, 2, 1], Block::Snow);
-
-        let lair = Lair { at: home, mouth: Some(home + IVec3::X * 12), age: dragons::YOUNGEST };
-        let mut sim = Sim::empty(world, Player::at(middle_of(home)));
-        // It stays in while it's warm.
-        sim.time = crate::climate::WINTER + 4.0 * crate::DAY;
-        let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
-        dragon.lair = Some(lair);
-        let mut reach = |sim: &mut Sim, food: f32, there: fn(f32) -> bool| {
-            dragon.food = food;
-            (0..(20.0 / TICK) as u32).any(|_| {
-                sim.tick_dragon(&mut dragon, &[], &[], &[]);
-                there(dragon.pos.distance(lair.middle()))
-            })
-        };
-        assert!(reach(&mut sim, 0.5, |far| far > 30.0), "it didn't get out to hunt");
-        // A boulder right where it comes down, and more snow.
-        fill(&mut sim.world, [14, 0, -1], [16, 5, 1], Block::Stone);
-        fill(&mut sim.world, [8, 0, -1], [13, 2, 1], Block::Snow);
-        assert!(reach(&mut sim, 1.0, |far| far < 1.5), "it didn't get back in");
+    #[ignore = "it's a report"]
+    fn report_lairs() {
+        for seed in 1..=8 {
+            let start = std::time::Instant::now();
+            let lairs = pick(seed);
+            let took = start.elapsed();
+            let north = lairs.iter().filter(|l| is_north(l.at)).count();
+            let south = lairs.iter().filter(|l| l.at.z > 0).count();
+            let first = lairs.iter().filter(|l| l.is_first()).count();
+            println!("seed {seed}: {} in {took:?}, {north} far north, {south} south, {first} first", lairs.len());
+        }
     }
 }

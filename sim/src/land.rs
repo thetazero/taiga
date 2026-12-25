@@ -26,6 +26,8 @@ pub struct Land {
     seed: Option<u32>,
     /// What it's like where there's no chunk yet.
     pub(crate) terrain: Box<dyn Terrain>,
+    /// As `lairs`, once they're picked or loaded.
+    lairs: OnceLock<Arc<Vec<Lair>>>,
     kept: RwLock<Kept>,
     /// Where the chunks are that aren't in memory, once the world is saved.
     shelf: OnceLock<Arc<Shelf>>,
@@ -559,7 +561,8 @@ impl Land {
     }
 
     fn with(seed: Option<u32>, terrain: Box<dyn Terrain>) -> Self {
-        Self { seed, terrain, kept: RwLock::default(), shelf: OnceLock::new(), afar: Mutex::default() }
+        let (lairs, shelf) = (OnceLock::new(), OnceLock::new());
+        Self { seed, terrain, lairs, kept: RwLock::default(), shelf, afar: Mutex::default() }
     }
 
     /// From now on, what isn't in memory is in this file.
@@ -761,7 +764,12 @@ impl Land {
         self.column(x, z).map_or_else(|| self.terrain.ground(x, z), |c| c.y.into())
     }
 
-    /// The same, but not of what's built on it.
+    /// About the same, without rivers or boulders where there's no chunk, as working those out takes long and much memory.
+    pub(crate) fn rough_ground(&self, x: i32, z: i32) -> i32 {
+        self.column(x, z).map_or_else(|| self.terrain.rough_ground(x, z), |c| c.y.into())
+    }
+
+    /// The same as `ground`, but not of what's built on it.
     pub(crate) fn bare_ground(&self, x: i32, z: i32) -> i32 {
         self.column(x, z).map_or_else(|| self.terrain.ground(x, z), |c| c.ground.into())
     }
@@ -842,14 +850,24 @@ impl Land {
         (currents::planned(pos, &runs, water), currents::planned_within(pos, &runs))
     }
 
-    /// All places where dragons live. Finding out takes a while the first time.
+    /// All places where dragons can nest, whether or not one does. They're picked the first time, unless the world was saved with them.
     pub(crate) fn lairs(&self) -> Arc<Vec<Lair>> {
-        self.terrain.lairs(0, crate::torus::AROUND)
+        self.lairs.get_or_init(|| Arc::new(self.terrain.pick_lairs())).clone()
     }
 
-    /// The closest place to a point where a dragon lives, if there's one within so many blocks.
+    /// The same, unless they're yet to be picked.
+    pub(crate) fn known_lairs(&self) -> Option<&[Lair]> {
+        self.lairs.get().map(|lairs| &lairs[..])
+    }
+
+    /// Those that the world was saved with. It keeps the ones it has, if it does already.
+    pub(crate) fn have_lairs(&self, saved: Vec<Lair>) {
+        self.lairs.get_or_init(|| Arc::new(saved));
+    }
+
+    /// The closest of those to a point, if there's one within so many blocks.
     pub(crate) fn lair_near(&self, at: Flat, far: f32) -> Option<Lair> {
-        let lairs = self.terrain.lairs(at.z.floor() as i32, far.ceil() as i32);
+        let lairs = self.lairs();
         let away = |l: &Lair| l.middle().xz().distance(at);
         lairs.iter().copied().filter(|l| away(l) < far).min_by(|a, b| away(a).total_cmp(&away(b)))
     }

@@ -393,6 +393,7 @@ impl Sim {
             }
         }
         let world = &self.world;
+        let lairs = world.land.known_lairs();
         // The rest have when that was in `Chunk::snowed`.
         let caught_up = world.caught_up.iter().filter(|pos| world.chunks.has(pos));
         let caught_up = caught_up.map(|pos| settle_chunk(*pos)).map(|pos| (pos.x, pos.z)).collect();
@@ -462,6 +463,7 @@ impl Sim {
             animals: animals(&all, &self.names),
             roamers,
             all_dragons: ecology.has_dragons,
+            lairs: lairs.map(|all| all.iter().map(|l| SavedLair { at: l.at, age: l.age }).collect()),
             numbers: self.saved_numbers(),
             burrows: self
                 .animals
@@ -597,6 +599,9 @@ impl Sim {
         if let Some(shelf) = shelf {
             land.keep_on(shelf);
         }
+        if let Some(lairs) = &state.lairs {
+            land.have_lairs(lairs.iter().map(|l| Lair { at: l.at, age: l.age }).collect());
+        }
         let mut sim = Self::empty(World::on_land(land, load_radius), Player::at(state.pos));
         let mut unclear = Vec::new();
         sim.load_state(state, &mut unclear);
@@ -714,10 +719,18 @@ impl Sim {
     }
 
     /// Where a dragon lives, if that's one of the world's lairs, or else just stays.
-    fn saved_lair(&self, at: DVec3) -> Lair {
+    fn saved_lair(&self, at: DVec3, state: &State) -> Lair {
+        let land = &self.world.land;
         let at = crate::Point::from(at);
-        let stays = Lair { at: at.floor().as_ivec3(), mouth: None, age: 0.0 };
-        self.world.land.lair_near(at.xz(), 16.0).unwrap_or(stays)
+        if let Some(lair) = land.lair_near(at.xz(), 16.0) {
+            return lair;
+        }
+        let mut at = at.floor().as_ivec3();
+        if state.lairs.is_none() {
+            // In older saves, the young lived in caves. Now they lie on top of the hill.
+            at.y = at.y.max(land.rough_ground(at.x, at.z) + 1);
+        }
+        Lair { at, age: 0.0 }
     }
 
     fn load_animals(&mut self, state: &State, unclear: &mut Vec<String>) {
@@ -734,7 +747,14 @@ impl Sim {
             if !a.name.is_empty() && animal.life.id > 0 {
                 self.names.insert(animal.life.id, a.name.clone());
             }
-            animal.lair = a.lair.map(|at| self.saved_lair(at));
+            animal.lair = a.lair.map(|at| self.saved_lair(at, state));
+            if kind == Kind::IceDragon && state.lairs.is_none() {
+                // Nor could it get out of there.
+                let p = animal.pos.floor().as_ivec3();
+                let top = self.world.land.rough_ground(p.x, p.z) + 1;
+                animal.pos.y = animal.pos.y.max(top as f32);
+                animal.previous_pos = animal.pos;
+            }
             (animal.carries, animal.herd) = (carried(&a.carries, unclear), a.herd);
             // In older saves, they were still in one.
             animal.leave_herd_if_tame();
@@ -753,7 +773,7 @@ impl Sim {
             let Some(kind) = known(Kind::named(&r.kind), &r.kind, unclear) else { continue };
             let mut animal = Animal::at(kind, DVec3::new(r.pos.x, 0.0, r.pos.y));
             (animal.food, animal.health, animal.life) = (r.food, r.health, self.load_life(&r.life));
-            animal.lair = r.lair.map(|at| self.saved_lair(at));
+            animal.lair = r.lair.map(|at| self.saved_lair(at, state));
             if let Some(prey) = r.prey.as_ref().and_then(|name| known(Kind::named(name), name, unclear)) {
                 let mut prey = Animal::at(prey, animal.pos);
                 prey.health = 0.0;
@@ -1309,6 +1329,7 @@ mod tests {
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
             all_dragons: false,
+            lairs: Some(vec![SavedLair { at, age: 90.0 }]),
             caught_up: vec![(0, 0)],
             caught_up_at: 12_345.5,
             guests: vec![],
@@ -1365,7 +1386,7 @@ mod tests {
     fn dragons_that_nobody_sees_keep_their_lair_and_their_kill() {
         let mut sim = made::sim(1, 1);
         let mut dragon = Animal::at(Kind::IceDragon, Vec3::new(3000.0, 0.0, 500.0));
-        let stays = Lair { at: IVec3::new(4000, 70, -7000), mouth: None, age: 0.0 };
+        let stays = Lair { at: IVec3::new(4000, 70, -7000), age: 0.0 };
         (dragon.life, dragon.lair) = (young::Life::aged(100.0), Some(stays));
         dragon.carcass = Some(Box::new(Animal::at(Kind::Bear, dragon.pos)));
         sim.animals.ecology.dragons = vec![dragon.clone()];
@@ -1374,6 +1395,34 @@ mod tests {
         let [d] = &again.dragons[..] else { panic!("{} dragons", again.dragons.len()) };
         assert!(again.has_dragons && d.lair.unwrap().middle() == stays.middle() && d.pos.xz() == dragon.pos.xz());
         assert!(d.carcass.as_ref().is_some_and(|c| c.kind == Kind::Bear && c.is_dead()));
+    }
+
+    #[test]
+    fn lairs_stay_where_they_were_picked() {
+        let mut sim = made::sim(1, 1);
+        let mut dragon = Animal::at(Kind::IceDragon, Vec3::new(3000.0, 0.0, -7000.0));
+        let stays = Lair { at: IVec3::new(4000, 5, -7000), age: 0.0 };
+        dragon.lair = Some(stays);
+        sim.animals.all = vec![Animal::at(Kind::IceDragon, stays.middle())];
+        sim.animals.ecology.dragons = vec![dragon];
+        let mut save = sim.save();
+        let lair = Lair { at: IVec3::new(1000, 150, -8000), age: 90.0 };
+        save.state.lairs = Some(vec![SavedLair { at: lair.at, age: lair.age }]);
+        let load = |save: &Save| Sim::load_on(save, 1, Some(made::land(1))).unwrap();
+        let again = load(&save);
+        assert_eq!(again.world.land.lairs()[..], [lair]);
+        assert_eq!(again.save().state.lairs, save.state.lairs);
+        assert!(again.animals.ecology.dragons[0].lair.unwrap().middle() == stays.middle());
+
+        assert_eq!(again.animals.all[0].pos.y.floor() as i32, stays.at.y);
+
+        // Older saves had none, and dragons in caves.
+        save.state.lairs = None;
+        let older = load(&save);
+        let at = older.animals.ecology.dragons[0].lair.unwrap().at;
+        let y = older.world.land.ground(at.x, at.z) + 1;
+        assert!(Lair { at, age: 0.0 }.middle() == Lair { at: stays.at.with_y(y), age: 0.0 }.middle());
+        assert_eq!(older.animals.all[0].pos.y.floor() as i32, y);
     }
 
     #[test]
@@ -1389,7 +1438,7 @@ mod tests {
         sim.animals.all = vec![dragon, deer];
         let mut sim = Sim::load_on(&sim.save().reread().unwrap(), 1, Some(made::land(1))).unwrap();
         sim.animals.spawning = false;
-        let home = crate::lairs::Lair { at: IVec3::new(60, 220, 8), mouth: None, age: 0.0 };
+        let home = crate::lairs::Lair { at: IVec3::new(60, 220, 8), age: 0.0 };
         sim.animals.all[0].lair = Some(home);
         let far = |sim: &Sim| sim.animals.all[0].pos.distance(home.middle());
         let before = far(&sim);

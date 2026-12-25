@@ -265,9 +265,9 @@ impl Animal {
     }
 }
 
-/// One that hatched in a lair lies where its nest was, beside its mother. In a cave there's only room in the middle.
+/// One that hatched in a lair lies where its nest was, beside its mother.
 pub(crate) fn lair_of_young(nests: &[Nest], life: &Life, lair: Lair) -> Lair {
-    let is_its = |n: &&Nest| life.mother > 0 && n.mother == life.mother && lair.mouth.is_none();
+    let is_its = |n: &&Nest| life.mother > 0 && n.mother == life.mother;
     let nest = nests.iter().find(is_its).and_then(|n| n.place);
     Lair { at: nest.unwrap_or(lair.at), ..lair }
 }
@@ -412,11 +412,12 @@ impl World {
 impl Sim {
     /// A place for a dragon's nest.
     fn place_in_lair(&self, nest: &Nest) -> Option<IVec3> {
-        let lair = self.world.land.lair_near(nest.pos, dragons::RANGE).or_else(|| {
+        // Any other peak that is near is not its own.
+        let lair = self.world.land.lair_near(nest.pos, 16.0).or_else(|| {
             let mother = self.animals.living().find(|a| a.life.id == nest.mother);
             mother.and_then(|m| m.lair)
         })?;
-        self.world.lair_site(&lair)
+        self.world.lair_site(&self.world.raised(lair))
     }
 
     /// See to all nests, and which birds near players have one.
@@ -764,7 +765,7 @@ mod tests {
             world.set(home + IVec3::new(x, 0, z), Block::Snow);
             world.set(home + IVec3::new(x, 1, z), Block::of_snow(3));
         }
-        let lair = Lair { at: home, mouth: None, age: 100.0 };
+        let lair = Lair { at: home, age: 100.0 };
         let mut sim = Sim::empty(world, Player::at(middle(home + IVec3::X * 60)));
         let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
         (dragon.life, dragon.lair) = (Life { id: 1, ..Life::aged(lair.age) }, Some(lair));
