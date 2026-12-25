@@ -14,7 +14,7 @@ use super::real::all_likes;
 use super::{ALL, CHUNKS, LEFT_OVER, NONE, Region, Regions, SQUARES, chunk, first_of};
 use crate::Land;
 use crate::hash::HashMap;
-use crate::overview::share;
+use crate::overview::{Progress, share};
 use crate::save::{SavedFits, SavedNumbers, SavedPiece, SavedSquare, Squares, from_bytes, to_bytes};
 use crate::ways::{MOST, Waters, Ways};
 use std::path::Path;
@@ -22,12 +22,19 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 impl Regions {
-    /// Those that a save has. It's `None` if it has none, as older ones, or if something about them is wrong.
-    pub(crate) fn opened(land: &Land, file: &Path, numbers: &SavedNumbers, squares: &Squares) -> Option<Self> {
+    /// Those that a save has. It's `None` if it has none, as older ones, or if something about them is wrong, or if it was
+    /// cancelled.
+    pub(crate) fn opened(
+        land: &Land,
+        file: &Path,
+        progress: &Progress,
+        numbers: &SavedNumbers,
+        squares: &Squares,
+    ) -> Option<Self> {
         if !numbers.mapped || squares.len() != SQUARES {
             return None;
         }
-        let fits = lie::fits(Survey::kept(land, file, |_| ())).1;
+        let fits = lie::fits(Survey::kept(land, file, progress, |_| ())?).1;
         let mut regions = Self::of_squares(fits, numbers, squares)?;
         regions.set_seed(land.seed());
         regions.pack();

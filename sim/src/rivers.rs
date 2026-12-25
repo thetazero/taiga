@@ -15,7 +15,7 @@ use crate::geothermal;
 use crate::hash::{HashMap, HashSet};
 use crate::lakes::{self, Basin, basin};
 use crate::noise::{along, hash, hash01, mix, noise_over};
-use crate::overview::share;
+use crate::overview::Progress;
 use crate::torus;
 use crate::water::{PART, spills, tilts};
 use crate::ways::SIDES;
@@ -23,7 +23,6 @@ use glam::{IVec2, Vec2};
 use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Width of the cells of the grid, in blocks.
@@ -1216,9 +1215,13 @@ pub struct Places {
     pub lakes: Vec<(i32, i32)>,
 }
 
-/// Work out all the rivers in the world, and return what `look` tells of those in each basin, by its id. It takes several
-/// seconds.
-fn all<T: Send>(seed: u32, look: impl Fn(Cell, &Rivers) -> T + Sync) -> Vec<T> {
+/// Work out all the rivers in the world, and return what `look` tells of those in each basin, by its id. It takes long.
+/// `progress` gets to the part `to`, and it's `None` if that was cancelled.
+fn all<T: Send>(
+    seed: u32,
+    (progress, to): (&Progress, f32),
+    look: impl Fn(Cell, &Rivers) -> T + Sync,
+) -> Option<Vec<T>> {
     // Big lakes are closer to each other than this.
     const STEP: usize = 1000;
     let corners = || (-torus::AROUND / 2..torus::AROUND / 2).step_by(STEP);
@@ -1231,13 +1234,13 @@ fn all<T: Send>(seed: u32, look: impl Fn(Cell, &Rivers) -> T + Sync) -> Vec<T> {
     // One after another from the north, so that those around are still known while one is looked at.
     let mut ids: Vec<_> = ids.into_iter().collect();
     ids.sort_unstable_by_key(|id| (id.1, id.0));
-    let found = share(ids.len(), &AtomicBool::new(false), |i| look(ids[i], &rivers_here(seed, ids[i])));
-    found.expect("it isn't cancelled")
+    progress.share(to, ids.len(), |i| look(ids[i], &rivers_here(seed, ids[i])))
 }
 
 /// All the springs in the world, for pictures.
 pub fn all_springs(seed: u32) -> Vec<Spring> {
-    all(seed, |_, rivers| rivers.springs.values().copied().collect::<Vec<_>>()).concat()
+    let springs = |_, rivers: &Rivers| rivers.springs.values().copied().collect::<Vec<_>>();
+    all(seed, (&Progress::default(), 1.0), springs).expect("it isn't cancelled").concat()
 }
 
 /// The chunks that rivers and ponds make deep: those where some of it is, and those where all of it is. Rivers can be shallow,
@@ -1274,9 +1277,9 @@ impl Deep {
 }
 
 /// That of the whole world, by basin. `meanwhile` is called with the id of each basin, from several threads, while the
-/// rivers there are known, so that asking for the ground there is quick.
-pub(crate) fn all_deep(seed: u32, meanwhile: &Meanwhile) -> Vec<Deep> {
-    all(seed, |id, rivers| {
+/// rivers there are known, so that asking for the ground there is quick. `progress` is as for `all`.
+pub(crate) fn all_deep(seed: u32, progress: (&Progress, f32), meanwhile: &Meanwhile) -> Option<Vec<Deep>> {
+    all(seed, progress, |id, rivers| {
         meanwhile(id);
         rivers.deep()
     })

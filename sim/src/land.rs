@@ -10,6 +10,7 @@ use crate::depths::SpiderNest;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
+use crate::overview::Progress;
 use crate::rivers::{Deep, Meanwhile, STANDS};
 use crate::store::Shelf;
 use crate::terrain::{Generated, Terrain, Unknown};
@@ -791,8 +792,8 @@ impl Land {
 
     /// Where that leaves out deep water, in the whole world. It takes several seconds. `meanwhile` is as for
     /// `Terrain::also_deep`.
-    pub(crate) fn also_deep(&self, meanwhile: &Meanwhile) -> Vec<Deep> {
-        self.terrain.also_deep(meanwhile)
+    pub(crate) fn also_deep(&self, progress: (&Progress, f32), meanwhile: &Meanwhile) -> Option<Vec<Deep>> {
+        self.terrain.also_deep(progress, meanwhile)
     }
 
     /// The trees that stand in a tree cell. There's one at most, unless more grew.

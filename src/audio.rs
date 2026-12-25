@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use taiga_sim::animals::Kind;
 use taiga_sim::news::{Answer, Question};
+use taiga_sim::overview::Progress;
 use taiga_sim::torus::near;
 use taiga_sim::{Block, DAY, Flat, Input, Point, Sim, Sound, TICK, climate};
 
@@ -415,10 +416,7 @@ fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]>
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     };
-    // It takes a while until the land has its animals.
-    while sim.populations.regions().is_none() {
-        settle(&mut sim);
-    }
+    sim.set_up_animals(&Progress::default()).expect("nobody cancels it");
     settle(&mut sim);
     let birds: Vec<_> = sim.animals.all.iter().filter(|a| a.kind == kind).map(|a| a.pos.xz()).collect();
     let near = |p: &Flat| birds.iter().filter(|b| b.distance(*p) < 60.0).count();

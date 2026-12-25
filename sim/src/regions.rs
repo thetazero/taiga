@@ -46,6 +46,7 @@ use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::{Season, Weather, YEAR, day_of_year, latitude_warmth, season};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
+use crate::overview::Progress;
 use crate::save::Squares;
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
@@ -306,7 +307,7 @@ fn each_piece(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool, m
 impl Regions {
     /// Those of a new world.
     pub fn new(land: &Land) -> Self {
-        Self::on(land, &Self::unsaved(land.seed()), |_| ())
+        Self::on(land, &Self::unsaved(land.seed()), &Progress::default(), |_| ()).expect("nobody cancels it")
     }
 
     /// Where what's found out about the land of a world that isn't saved is kept.
@@ -319,11 +320,12 @@ impl Regions {
         world.with_extension("survey")
     }
 
-    /// Those of a new world, once `see` has changed where animals can go. What takes long to find out is kept in a file.
-    pub fn on(land: &Land, file: &Path, see: impl FnOnce(&mut Ways)) -> Self {
-        let mut regions = Self::settled(land.seed(), Survey::kept(land, file, |_| ()), see);
+    /// Those of a new world, once `see` has changed where animals can go. What takes long to find out is kept in a file. It's
+    /// `None` if it was cancelled.
+    pub fn on(land: &Land, file: &Path, progress: &Progress, see: impl FnOnce(&mut Ways)) -> Option<Self> {
+        let mut regions = Self::settled(land.seed(), Survey::kept(land, file, progress, |_| ())?, see);
         regions.pack();
-        regions
+        Some(regions)
     }
 
     /// Those of a new world that's like this.

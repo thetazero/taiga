@@ -8,6 +8,7 @@ use crate::depths::{self, SpiderNest};
 use crate::fish::DEPTH;
 use crate::generate::{self, Tree, WATER_LEVEL};
 use crate::lairs::{self, Lair};
+use crate::overview::Progress;
 use crate::rivers::{self, Deep, Meanwhile, Run};
 use crate::{Block, rock};
 use std::rc::Rc;
@@ -33,10 +34,10 @@ pub(crate) trait Terrain: Send + Sync {
     fn seems_deep(&self, x: i32, z: i32) -> bool {
         self.ground(x, z) <= self.level(x, z) - DEPTH
     }
-    /// Where that leaves out deep water, in the whole world. It takes several seconds. `meanwhile` is as for
+    /// Where that leaves out deep water, in the whole world. It takes long. `progress` and `meanwhile` are as for
     /// `rivers::all_deep`, for all basins that are looked at for it.
-    fn also_deep(&self, _meanwhile: &Meanwhile) -> Vec<Deep> {
-        Vec::new()
+    fn also_deep(&self, _progress: (&Progress, f32), _meanwhile: &Meanwhile) -> Option<Vec<Deep>> {
+        Some(Vec::new())
     }
     /// The tree in a tree cell, if there is one.
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree>;
@@ -81,8 +82,8 @@ impl Terrain for Generated {
         generate::glimpse(self.0, x, z).height as i32 <= WATER_LEVEL - DEPTH
     }
 
-    fn also_deep(&self, meanwhile: &Meanwhile) -> Vec<Deep> {
-        rivers::all_deep(self.0, meanwhile)
+    fn also_deep(&self, progress: (&Progress, f32), meanwhile: &Meanwhile) -> Option<Vec<Deep>> {
+        rivers::all_deep(self.0, progress, meanwhile)
     }
 
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree> {

@@ -1,6 +1,7 @@
 //! How long ticks take in a saved world, which isn't changed. See `docs/timing.md`.
 
 use std::time::Instant;
+use taiga_sim::overview::Progress;
 use taiga_sim::{DAY, Input, LOAD_RADIUS, TICK_RATE, worlds};
 
 /// Seconds of the world in each line.
@@ -16,6 +17,8 @@ fn main() -> Result<(), String> {
     if let Some(hour) = hour {
         sim.time = ((sim.time / DAY).ceil() + hour / 24.0) * DAY;
     }
+    // As when it's played. That takes long the first time.
+    sim.set_up_animals(&Progress::default()).expect("nobody cancels it");
     println!("round  hour  animals  milliseconds: average, median, 95%, slowest");
     for round in 1..=rounds {
         let ticks = 0..(ROUND * TICK_RATE) as usize;

@@ -13,7 +13,7 @@ use crate::bees::honey_on_new_land;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::forage::{Plant, borne_on_new_land, new_land};
 use crate::hash::HashMap;
-use crate::overview::{overview, share};
+use crate::overview::{Progress, share};
 use crate::ways::{Bits, CHUNKS, Ways};
 use crate::{Land, caves, generate, lakes, torus};
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,11 @@ const HONEY: usize = 4;
 const _: () = assert!(matches!(GROW[HONEY], Food::Honey));
 /// How many places are looked at for a cave, to know if they're still the same. Tests can't wait for as many.
 const CAVES: usize = if cfg!(test) { 10 } else { 100 };
+
+/// How much of setting up a new world is done once each of these is found, about, by how long they take.
+const WATER_FOUND: f32 = 0.76;
+const CAVES_FOUND: f32 = 0.78;
+const GROUND_FOUND: f32 = 0.9;
 
 /// What the ground is like somewhere.
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -68,12 +73,12 @@ pub(super) struct Survey {
 type Cave = (u32, f32);
 
 impl Survey {
-    /// `done` is told what was found out.
-    pub fn of(land: &Land, mut done: impl FnMut(&str)) -> Self {
+    /// `done` is told what was found out. It's `None` if it was cancelled.
+    pub fn of(land: &Land, progress: &Progress, mut done: impl FnMut(&str)) -> Option<Self> {
         // Those of a basin are looked for while its rivers are known, as finding those takes the longest.
         let caves = CavesByBasin::new(land.seed());
-        let ways = Ways::guess_and(land, &|basin| caves.find(basin));
-        let caves = caves.finish();
+        let ways = Ways::guess_and(land, (progress, WATER_FOUND), &|basin| caves.find(basin))?;
+        let caves = caves.finish(progress)?;
         done("water and the caves");
         let n = (CHUNKS / EVERY) as usize;
         let look = |p: glam::IVec2| {
@@ -81,26 +86,26 @@ impl Survey {
             let plants = plants_around(land.seed(), p, &ways);
             Spot { height: lie.height, wooded: lie.wooded, grassy: lie.top.is_grassy(), wet: lie.is_wet(), plants }
         };
-        let spots = overview((n, n), &AtomicBool::new(false), look).expect("nobody cancels it");
+        let spots = progress.overview(GROUND_FOUND, (n, n), look)?;
         done("ground");
-        Self { version: VERSION.into(), sample: Sample::of(land), ways, spots, caves }
+        Some(Self { version: VERSION.into(), sample: Sample::of(land), ways, spots, caves })
     }
 
     /// The same, kept in a file, as it takes a while to find out.
-    pub fn kept(land: &Land, file: &Path, done: impl FnMut(&str)) -> Self {
+    pub fn kept(land: &Land, file: &Path, progress: &Progress, done: impl FnMut(&str)) -> Option<Self> {
         let kept = std::fs::read(file).ok().and_then(|bytes| Self::from_bytes(&bytes, land));
         if let Some(survey) = kept.as_ref().filter(|survey| survey.version == VERSION) {
-            return survey.clone();
+            return Some(survey.clone());
         }
         // One of another version that's still right is written again, so that it needn't be looked at as closely.
         let survey = kept.map(|kept| Self { version: VERSION.into(), ..kept });
-        let survey = survey.unwrap_or_else(|| Self::of(land, done));
+        let survey = survey.or_else(|| Self::of(land, progress, done))?;
         // If it can't be, it takes as long the next time. Another game may be reading it.
         let new = file.with_extension(std::process::id().to_string());
         if std::fs::write(&new, survey.to_bytes()).is_ok() {
             let _ = std::fs::rename(new, file);
         }
-        survey
+        Some(survey)
     }
 
     /// One that was kept, if it's still right.
@@ -348,15 +353,15 @@ impl CavesByBasin {
         self.found.lock().unwrap().extend(found);
     }
 
-    /// Look for the others, and return all.
-    fn finish(self) -> Vec<Cave> {
+    /// Look for the others, and return all, unless it's cancelled.
+    fn finish(self, progress: &Progress) -> Option<Vec<Cave>> {
         let mut found = self.found.into_inner().unwrap();
         let others = self.cells.into_inner().unwrap().into_values().flatten().collect::<Vec<_>>();
-        let others = share(others.len(), &AtomicBool::new(false), |i| cave_in(self.seed, others[i]));
-        found.extend(others.expect("nobody cancels it").into_iter().flatten());
+        let others = progress.share(CAVES_FOUND, others.len(), |i| cave_in(self.seed, others[i]));
+        found.extend(others?.into_iter().flatten());
         // Always in the same order.
         found.sort_unstable_by_key(|cave| cave.0);
-        found
+        Some(found)
     }
 }
 

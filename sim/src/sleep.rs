@@ -182,7 +182,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::regions::Regions;
+    use crate::overview::Progress;
     use crate::{DAY, LOAD_RADIUS};
     use std::time::{Duration, Instant};
 
@@ -194,8 +194,7 @@ mod tests {
         let path = std::env::var("WORLD").expect("which world");
         let radius = std::env::var("RADIUS").ok().and_then(|r| r.parse().ok()).unwrap_or(LOAD_RADIUS);
         let (mut sim, _saver) = crate::worlds::open(path.as_ref(), radius).unwrap();
-        let regions = Regions::on(&sim.world.land, &Regions::beside(path.as_ref()), |_| ());
-        sim.populations.set(regions, &sim.world.chunks);
+        sim.set_up_animals(&Progress::default()).unwrap();
         while !sim.world.is_settled() {
             sim.pass();
             std::thread::sleep(Duration::from_millis(1));

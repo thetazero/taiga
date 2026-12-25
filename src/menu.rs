@@ -24,7 +24,10 @@ pub enum Page {
     /// Where the password of that world is typed, if it has one.
     Password,
     /// While that world is told of, until the player can be in it.
-    Loading,
+    /// A world, which is here or elsewhere.
+    Loading {
+        here: bool,
+    },
     /// Opened from the pause menu, or else from the main one.
     Settings {
         paused: bool,
@@ -329,7 +332,7 @@ impl Menu {
                 ];
                 self.nearby.iter().map(world).chain(others).collect()
             }
-            Page::Loading => vec![button("Cancel", Action::Show(Page::Join))],
+            Page::Loading { here } => vec![button("Cancel", Action::Show(Self::before_loading(here)))],
             Page::Password => {
                 let stars = "*".repeat(self.password.chars().count().min(PASSWORD_SHOWN));
                 vec![
@@ -391,13 +394,19 @@ impl Menu {
         if paused { Page::Paused } else { Page::Main }
     }
 
+    /// Where to go if a world isn't waited for.
+    fn before_loading(here: bool) -> Page {
+        if here { Page::Main } else { Page::Join }
+    }
+
     /// What Escape does.
     pub fn back(&self) -> Option<Action> {
         match self.page {
             Page::Main => None,
             Page::New | Page::Load | Page::Join => Some(Action::Show(Page::Main)),
             Page::Release => Some(Action::Show(Page::Load)),
-            Page::Password | Page::Loading => Some(Action::Show(Page::Join)),
+            Page::Password => Some(Action::Show(Page::Join)),
+            Page::Loading { here } => Some(Action::Show(Self::before_loading(here))),
             Page::Settings { paused } | Page::Controls { paused } | Page::Character { paused } => {
                 Some(Action::Show(Self::before_settings(paused)))
             }
@@ -662,7 +671,7 @@ impl Menu {
             Page::Load => ("Load world", 2.0),
             Page::Release => ("Another version", 2.0),
             Page::Join | Page::Password => ("Join a world", 2.0),
-            Page::Loading => ("Loading...", 2.0),
+            Page::Loading { .. } => ("Loading...", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),
             Page::Character { .. } => ("Character", 2.0),
@@ -691,7 +700,7 @@ impl Menu {
         if self.page == Page::Join && self.nearby.is_empty() {
             ui.centered(top - 18.0, "No worlds open on your network yet", GRAY);
         }
-        if self.page == Page::Loading {
+        if let Page::Loading { .. } = self.page {
             let x = ((size.x - WIDTH) / 2.0).round();
             ui.rect(x, top - 14.0, WIDTH, 5.0, SHADE);
             ui.rect(x, top - 14.0, (WIDTH * f32::from(self.loaded) / 100.0).round(), 5.0, [150, 175, 120, 255]);
@@ -1010,9 +1019,11 @@ mod tests {
 
     #[test]
     fn loading_can_be_given_up() {
-        let menu = Menu::new(Page::Loading, Settings::default());
-        assert_eq!((menu.selected(), menu.back()), (Action::Show(Page::Join), Some(Action::Show(Page::Join))));
-        assert_eq!(menu.buttons().len(), 1);
+        for (here, before) in [(false, Page::Join), (true, Page::Main)] {
+            let menu = Menu::new(Page::Loading { here }, Settings::default());
+            assert_eq!((menu.selected(), menu.back()), (Action::Show(before), Some(Action::Show(before))));
+            assert_eq!(menu.buttons().len(), 1);
+        }
     }
 
     #[test]

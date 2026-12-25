@@ -12,6 +12,7 @@ use crate::ecology::{Ecology, newcomer, unhatched};
 use crate::forage::{PLANTS, Plant};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
+use crate::overview::Progress;
 use crate::players::Crowd;
 use crate::regions::fares::Fares;
 use crate::regions::kinds::{FOOD, Food};
@@ -136,11 +137,11 @@ impl Looks {
 /// The animals of a whole world that's being played.
 pub struct Populations {
     land: Arc<Land>,
+    /// There are none behind the main menu, in most tests, and in tools that don't need them. A world that's played has them
+    /// from the start: see `Sim::set_up_animals`.
     regions: Option<Regions>,
     /// Where what's found out about the land for them is kept.
     file: PathBuf,
-    /// Setting them up takes a while.
-    job: Option<JoinHandle<Regions>>,
     /// Working out what happens in their next step takes longer than there's time for in a tick.
     step: Option<JoinHandle<Passed>>,
     /// The chunks that loaded, or unloaded, since that was last seen to: those have what they were like.
@@ -156,7 +157,7 @@ pub struct Populations {
     /// Until when they've lived, and those on loaded land.
     time: Option<f64>,
     passed: Option<f64>,
-    /// What a save had, until they're set up.
+    /// What a save had, if they aren't set up. Tools change such worlds too, and save them again.
     saved: Option<SavedNumbers>,
     /// Whether some land that was loaded when it was saved is yet to load.
     loading: bool,
@@ -170,7 +171,6 @@ impl Populations {
             file: Regions::unsaved(land.seed_if_known()),
             land,
             regions: None,
-            job: None,
             step: None,
             changed: Vec::new(),
             looks: Looks::default(),
@@ -269,9 +269,9 @@ impl Populations {
     pub(crate) fn leave(&mut self, animal: &Animal) {
         match (&mut self.regions, &mut self.saved) {
             (Some(regions), _) => regions.leave(animal.head()),
-            // It's counted once they're set up.
+            // It's counted when it's played.
             (None, Some(saved)) => saved.heads.push(animal.head().saved()),
-            // A new world gets all of its animals then.
+            // A new world gets all of its animals only then.
             (None, None) => {}
         }
     }
@@ -330,32 +330,20 @@ impl Populations {
         self.regions.as_ref().map_or(1.0, |regions| regions.left_as_it_loads(pos, Food::Honey, time))
     }
 
-    /// Get on with setting them up.
-    fn prepare(&mut self, chunks: &ChunkManager) {
-        if self.regions.is_some() {
-            return;
+    /// Set them up: those of the save, or of a new world. That takes long the first time. It's `None` if it was cancelled.
+    fn set_up(&mut self, chunks: &ChunkManager, progress: &Progress) -> Option<()> {
+        let opened = self.saved.as_ref().filter(|saved| saved.mapped).and_then(|saved| {
+            Regions::opened(&self.land, &self.file, progress, saved, &self.all_squares(chunks.shelf()))
+        });
+        let regions =
+            opened.or_else(|| Regions::on(&self.land, &self.file, progress, |ways| Seen::of(chunks).change(ways)))?;
+        if self.saved.as_ref().is_none_or(|saved| !saved.mapped) {
+            // All chunks that there are were looked at now.
+            self.looks = Looks::default();
         }
-        if let Some(job) = self.job.take_if(|job| job.is_finished()) {
-            self.set(job.join().expect("setting up regions doesn't panic"), chunks);
-        } else if self.job.is_none() {
-            if self.saved.as_ref().is_none_or(|saved| !saved.mapped) {
-                // All chunks that there are are looked at now.
-                self.looks = Looks::default();
-            }
-            let (land, file, seen) = (self.land.clone(), self.file.clone(), Seen::of(chunks));
-            let (numbers, shelf) = (self.saved.clone(), chunks.shelf().cloned());
-            let (saving, squares) = (self.saving.clone(), self.squares.clone());
-            // It starts threads of its own.
-            let set_up = move || {
-                let opened = numbers.filter(|numbers| numbers.mapped).and_then(|numbers| {
-                    let mut all = read_squares(shelf.as_ref());
-                    all.extend(saving.into_iter().chain(squares));
-                    Regions::opened(&land, &file, &numbers, &all)
-                });
-                opened.unwrap_or_else(|| Regions::on(&land, &file, |ways| seen.change(ways)))
-            };
-            self.job = Some(crate::background::lead("regions", set_up));
-        }
+        progress.reach(1.0)?;
+        self.set(regions, chunks);
+        Some(())
     }
 
     /// Let time pass on land that isn't loaded. A step only passes once it's worked out, some ticks later, unless it `waits`.
@@ -469,8 +457,16 @@ fn who_is_real(animals: &Animals, waiting: &[Head]) -> impl Iterator<Item = (Kin
 }
 
 impl Sim {
-    /// The numbers, to save. Those that wait for room, or are flying off, are among them once they're loaded. A new world
-    /// has none until they're set up, and nothing is lost by that: nobody has met any of its animals yet.
+    /// Have the wild animals of the whole world be there. In a new world, it takes long to find out where they can live, so
+    /// `progress` tells how far that is. It's `None` if it was cancelled. Nobody plays in a world before that.
+    pub fn set_up_animals(&mut self, progress: &Progress) -> Option<()> {
+        self.populations.set_up(&self.world.chunks, progress)?;
+        self.settle_dragons();
+        Some(())
+    }
+
+    /// The numbers, to save. Those that wait for room, or are flying off, are among them once they're loaded. There are none
+    /// in a new world that wasn't played yet.
     pub(crate) fn saved_numbers(&self) -> Option<SavedNumbers> {
         let Populations { regions, waiting, saved, time, looks, .. } = &self.populations;
         let mut numbers = match regions {
@@ -526,10 +522,6 @@ impl Sim {
 
     /// Let animals become real where land loaded, and numbers where it isn't loaded anymore.
     pub(crate) fn tick_numbers(&mut self) {
-        // Tests have their own, as it would take too long. Some run a whole server, whose world doesn't wait.
-        if !self.world.waits && !cfg!(test) {
-            self.populations.prepare(&self.world.chunks);
-        }
         let passed = self.populations.pass(self.weather(), &self.animals, self.world.waits);
         if passed || self.populations.passed != self.populations.time {
             self.populations.passed = self.populations.time;
@@ -990,7 +982,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_world_has_no_wild_animals_to_lose_before_theyre_set_up() {
+    fn a_new_world_has_no_wild_animals_unless_theyre_set_up() {
         let mut sim = crate::made::sim(1, 2);
         for _ in 0..200 {
             sim.tick(&Input::default());
@@ -1001,7 +993,7 @@ mod tests {
     }
 
     #[test]
-    fn geese_that_leave_before_theyre_set_up_are_still_counted() {
+    fn geese_that_leave_while_a_tool_has_the_world_are_still_counted() {
         let regions = GOOD_LAND.clone();
         let mut sim = Sim::new(1, 2);
         let kind = number(Kind::Goose).unwrap();
@@ -1301,7 +1293,9 @@ mod tests {
             Some(path) => {
                 let path = std::path::PathBuf::from(path);
                 let sim = crate::worlds::read(&path, radius).unwrap();
-                let regions = Regions::on(&sim.world.land.clone(), &Regions::beside(&path), |_| ());
+                let regions =
+                    Regions::on(&sim.world.land.clone(), &Regions::beside(&path), &Progress::default(), |_| ())
+                        .unwrap();
                 (sim, regions)
             }
             None => {
