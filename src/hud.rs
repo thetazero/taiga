@@ -544,6 +544,9 @@ fn red_edges(ui: &mut Painter, pain: f32) {
 
 /// How far right and up the vitals, the pelts and the armor reach, with a gap, from the bottom left.
 pub const VITALS: Vec2 = Vec2::new(148.0, 100.0);
+/// The same with who's in bed above those, for up to 99 players. The map always keeps clear of it, so that nothing on it
+/// jumps as someone goes to bed.
+pub const VITALS_AND_BEDS: Vec2 = Vec2::new(184.0, VITALS.y + 22.0);
 /// How far down the time reaches, with a gap.
 pub const TIME: f32 = 41.0;
 
