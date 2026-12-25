@@ -48,7 +48,8 @@ use crate::vitals::death_named;
 use crate::wood::Wood;
 use crate::world::{Restored, START};
 use crate::{
-    Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables, young,
+    Block, ChunkPos, Flat, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables,
+    young,
 };
 use glam::{DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
@@ -320,7 +321,14 @@ fn slots(inventory: &Inventory) -> Slots {
 }
 
 fn life(life: young::Life) -> Life {
-    Life { age: life.age, id: life.id, mother: life.mother, tame: life.tame, milk: life.milk, rested: life.rested }
+    Life {
+        age: life.age,
+        id: life.id,
+        mother: life.mother,
+        tame: life.tame,
+        milk: life.milk,
+        rested: Some(life.rested),
+    }
 }
 
 /// Nothing is left of those that were eaten.
@@ -624,8 +632,9 @@ impl Sim {
         self.world.chunks.pack(usize::MAX);
     }
 
-    fn load_life(&mut self, saved: &Life) -> young::Life {
+    fn load_life(&mut self, saved: &Life, kind: Kind, at: Flat) -> young::Life {
         let Life { age, id, mother, tame, milk, rested } = *saved;
+        let rested = rested.unwrap_or_else(|| young::Life::rested(kind, at));
         let life = young::Life { age, id, mother, tame, milk, rested };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
@@ -730,7 +739,7 @@ impl Sim {
             (animal.food, animal.hibernating, animal.asleep) = (a.food, a.hibernating, a.asleep);
             (animal.pos, animal.previous_pos, animal.yaw, animal.health) =
                 (a.pos.into(), a.pos.into(), a.yaw, a.health);
-            (animal.life, animal.bed) = (self.load_life(&a.life), a.bed);
+            (animal.life, animal.bed) = (self.load_life(&a.life, kind, animal.pos.xz()), a.bed);
             if !a.name.is_empty() && animal.life.id > 0 {
                 self.names.insert(animal.life.id, a.name.clone());
             }
@@ -752,7 +761,8 @@ impl Sim {
         for r in &state.roamers {
             let Some(kind) = known(Kind::named(&r.kind), &r.kind, unclear) else { continue };
             let mut animal = Animal::at(kind, DVec3::new(r.pos.x, 0.0, r.pos.y));
-            (animal.food, animal.health, animal.life) = (r.food, r.health, self.load_life(&r.life));
+            (animal.food, animal.health, animal.life) =
+                (r.food, r.health, self.load_life(&r.life, kind, animal.pos.xz()));
             animal.lair = r.lair.map(|at| self.saved_lair(at));
             if let Some(prey) = r.prey.as_ref().and_then(|name| known(Kind::named(name), name, unclear)) {
                 let mut prey = Animal::at(prey, animal.pos);
@@ -1248,7 +1258,7 @@ mod tests {
         let seat = Fitting { seat: true, loaded: None };
         let section = Section { width: 2, hull: Some(n(Hull::Hide.name())), room: vec![Some(seat), None] };
         let out = IVec3::X;
-        let life = Life { age: 30.0, id: 5, mother: 2, tame: false, milk: 0.0, rested: 1.5 };
+        let life = Life { age: 30.0, id: 5, mother: 2, tame: false, milk: 0.0, rested: Some(1.5) };
         let state = State {
             version: VERSION,
             seed: 1,
@@ -1492,6 +1502,19 @@ mod tests {
         assert!(check_version(OLDEST).is_ok() && check_version(VERSION).is_ok());
         assert!(check_version(OLDEST - 1).unwrap_err().contains("older"));
         assert!(check_version(VERSION + 1).unwrap_err().contains("newer"));
+    }
+
+    #[test]
+    fn animals_of_older_saves_do_not_all_have_young_at_once() {
+        let mut sim = made::sim(1, 1);
+        let mut load = |rested, x| {
+            let saved = Life { age: 30.0, rested, ..Life::default() };
+            sim.load_life(&saved, Kind::Hare, Flat::new(x, 0.0)).rested
+        };
+        assert_eq!(load(Some(1.5), 0.0), 1.5);
+        let every = Kind::Hare.species().young.every;
+        let soon = (0..100).filter(|i| load(None, *i as f32) > every / 2.0).count();
+        assert!((30..70).contains(&soon), "{soon}");
     }
 
     #[test]

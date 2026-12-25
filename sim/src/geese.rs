@@ -8,6 +8,7 @@ use crate::paths::Aim;
 use crate::regions::real::Head;
 use crate::senses::Creature;
 use crate::tally::Why;
+use crate::young::Life;
 use crate::{Flat, Point, Sim, Sound, TICK, TICK_RATE, World, heading};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -314,7 +315,7 @@ impl Sim {
         }
         let geese = (0..count).map(|i| {
             let mut goose = Animal::at(Kind::Goose, flock.place(i));
-            goose.food = 0.9;
+            (goose.food, goose.life.rested) = (0.9, Life::rested(Kind::Goose, goose.pos.xz()));
             goose.yaw = heading::yaw(Vec3::new(flock.heading.x, 0.0, flock.heading.y));
             goose
         });
@@ -442,6 +443,15 @@ mod tests {
         let mut goose = Animal::at(Kind::Goose, p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         (goose.fear, goose.until_flight, goose.flees_from) = (2.0, 0.0, goose.pos + Vec3::X * 5.0);
         (sim, goose)
+    }
+
+    #[test]
+    fn geese_that_fly_in_do_not_all_lay_at_once() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.add_flock(sim.player.pos + Vec3::Y * 30.0, 20, false, None);
+        let every = Kind::Goose.species().young.every;
+        let soon = sim.animals.flocks[0].geese.iter().filter(|g| g.life.rested > every / 2.0).count();
+        assert!((4..=16).contains(&soon), "{soon}");
     }
 
     #[test]

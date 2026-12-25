@@ -1417,6 +1417,7 @@ mod tests {
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
+        use std::time::Duration;
         let env = |name: &str| std::env::var(name).ok();
         let number_of = |name: &str, or: f32| env(name).and_then(|v| v.parse().ok()).unwrap_or(or);
         let (days, radius) = (number_of("DAYS", 2.0), number_of("RADIUS", 10.0) as i32);
@@ -1462,7 +1463,8 @@ mod tests {
             (now - more, eggs - laid)
         };
         let first = Kind::ALL.map(|kind| since(&sim, kind));
-        let (mut last, mut longest) = (sim.populations.time, std::time::Duration::ZERO);
+        // The longest tick since that was last told, and of all.
+        let (mut last, mut longest, mut of_all) = (sim.populations.time, Duration::ZERO, Duration::ZERO);
         let roams = |k: &Kind| is_number(*k) && !k.lives_in_caves() && !matches!(k, Kind::Deer | Kind::Goose);
         let kinds: Vec<_> = Kind::ALL.into_iter().filter(roams).collect();
         let would_be = |sim: &Sim, regions: &Regions, kind: Kind| {
@@ -1546,7 +1548,7 @@ mod tests {
             }
             if step % every == 0 {
                 println!("longest {:.2} {:.1} ms", sim.time / DAY, longest.as_secs_f32() * 1000.0);
-                longest = std::time::Duration::ZERO;
+                longest = Duration::ZERO;
                 for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
                     let (now, eggs) = all_real(&sim, kind);
                     println!("count {:.2} {} {now} {eggs}", sim.time / DAY, kind.name().replace(' ', "_"));
@@ -1561,6 +1563,7 @@ mod tests {
                 // The world is still being set up at first.
                 if step > crate::TICK_RATE as u32 * 10 {
                     longest = longest.max(start.elapsed());
+                    of_all = of_all.max(longest);
                 }
             }
             if last.is_some() && sim.populations.time != last {
@@ -1569,7 +1572,7 @@ mod tests {
             }
             last = sim.populations.time;
         }
-        println!("the longest tick took {:.1} ms, but for the first 10 seconds", longest.as_secs_f32() * 1000.0);
+        println!("the longest tick took {:.1} ms, but for the first 10 seconds", of_all.as_secs_f32() * 1000.0);
         let nests: Vec<_> = sim.hives.iter().filter(|h| !h.gone).map(|h| format!("{:.1}", h.honey)).collect();
         println!("combs in each bees' nest: {}", nests.join(" "));
         let tally = &sim.animals.ecology.tally;

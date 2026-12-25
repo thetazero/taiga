@@ -996,6 +996,7 @@ mod tests {
             sim.animals.all.retain(|a| birds.contains(&a.life.id));
             for bird in &mut sim.animals.all {
                 (bird.food, bird.health) = (0.95, bird.kind.health());
+                bird.life.rested = bird.kind.species().young.every;
             }
             for egg in sim.animals.ecology.nests.iter_mut().flat_map(|n| &mut n.eggs) {
                 egg.warmed = egg.warmed.max(HATCHES - 0.25 * DAY);

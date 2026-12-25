@@ -51,7 +51,12 @@ impl Life {
     pub(crate) fn grown(kind: Kind, at: Flat) -> Self {
         let share = at.luck(0xA6E);
         let age = GROWN + (kind.species().lives * YEAR_DAYS - GROWN) * 0.6 * share;
-        Self { age, rested: at.luck(0x4E57) * kind.species().young.every, ..Self::default() }
+        Self { age, rested: Self::rested(kind, at), ..Self::default() }
+    }
+
+    /// How long ago one had young of which that isn't known. It's not the same for all, or they'd all have some at once.
+    pub(crate) fn rested(kind: Kind, at: Flat) -> f32 {
+        at.luck(0x4E57) * kind.species().young.every
     }
 
     /// Of one that was just born, or hatched.
