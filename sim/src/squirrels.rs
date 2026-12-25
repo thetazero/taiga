@@ -144,6 +144,15 @@ impl World {
         all
     }
 
+    /// The nearest side of a trunk where there's ground at its foot, and no drop or water.
+    fn way_down(&self, climb: &Climb) -> Option<f32> {
+        let stands = |p: IVec3| !self.stops_birds(p) && self.stops_birds(p - IVec3::Y);
+        let has_ground = |side: &IVec3| (-1..=1).any(|y| stands(climb.foot + *side + IVec3::Y * y));
+        let sides = FLAT_SIDES.into_iter().filter(has_ground).map(|side| heading::yaw(side.as_vec3()));
+        let far = |side: &f32| heading::angle(side - climb.side).abs();
+        sides.min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
     /// The hoards near a place that are like this.
     fn hoards_near(&self, at: Point, is: impl Fn(Block) -> bool) -> PlaceSet<IVec3> {
         let p = at.floor().as_ivec3();
@@ -171,7 +180,8 @@ impl Animal {
     fn jump_off(&mut self) {
         self.climb = None;
         self.crawl.up = Vec3::Y;
-        self.velocity = Vec3::ZERO;
+        // So it's known to fall on purpose, see `tick_squirrel`.
+        self.velocity = Vec3::NEG_Y;
     }
 
     /// Get on along the trunk for a tick, to a side and a height. Returns whether it's there. It lets go if the trunk is gone.
@@ -242,9 +252,11 @@ impl Sim {
         // One that was born on a trunk has it from its mother.
         squirrel.crawl.up = Vec3::Y;
         squirrel.until_errand -= TICK;
-        // It may have been loaded in a tree.
+        // It may have been loaded in a tree. But one that just let go is falling already.
+        let holds_on = squirrel.fear > 0.0 || squirrel.velocity.y == 0.0;
         let below = (squirrel.pos + Vec3::NEG_Y).floor().as_ivec3();
         if !squirrel.on_ground
+            && holds_on
             && !self.world.stops_birds(below)
             && let Some(tree) = self.world.climbable(squirrel.pos, 1).first()
             && self.grab(squirrel, tree)
@@ -339,6 +351,7 @@ impl Sim {
         } else if climb.stays <= 0.0 && !tired {
             // Down to where it can stand.
             up = -1.0;
+            side = self.world.way_down(&climb).unwrap_or(side);
         }
         let is_there = squirrel.climb_to(&self.world, &mut climb, side, up, speed);
         if squirrel.crawl.up == Vec3::Y {
@@ -377,21 +390,22 @@ impl Sim {
         let has_cones = self.world.tree_at(climb.foot).is_some_and(|t| bears_cones(&t));
         // As few as there are cones left on the land.
         let left = eats_most(squirrel.kind).map_or(0.0, |_| self.populations.left(squirrel.pos.xz(), squirrel.kind));
-        // From up there it doesn't see those on the ground, so it goes by the foot of the tree.
-        if has_cones && self.animals.random.next() < left && self.hoard_for(climb.middle(0.0)).is_some() {
+        // From up there it doesn't see those on the ground, so it goes by where it gets down.
+        let below = climb.middle(0.0) + heading::ahead(climb.side);
+        if has_cones && self.animals.random.next() < left && self.hoard_for(below).is_some() {
             let food = eats_most(squirrel.kind);
             self.populations.eaten(squirrel.kind, squirrel.pos, food, Item::Cone.feeds());
             squirrel.carries = Some(Block::of_cones(1));
         }
     }
 
-    /// The hoards near a place on the ground that a cone can go in, or else a new one.
+    /// The hoards near a place on the ground that a cone can go in, or else where one can be started.
     fn hoard_for(&self, at: Point) -> Option<PlaceSet<IVec3>> {
         let any = self.world.hoards_near(at, |_| true);
         if any.is_empty() {
-            let new = self.world.climbable(at, FINDS).into_iter().filter_map(|t| self.world.new_hoard(&t));
-            let far = |p: &IVec3| paths::center(*p).distance(at);
-            return new.min_by(|a, b| far(a).total_cmp(&far(b))).map(|p| PlaceSet::from_iter([p]));
+            let trees = self.world.climbable(at, FINDS);
+            let new: PlaceSet<_> = trees.iter().filter_map(|t| self.world.new_hoard(t)).collect();
+            return (!new.is_empty()).then_some(new);
         }
         let with_room: PlaceSet<_> =
             any.into_iter().filter(|&p| self.world.at(p).and_then(with_another).is_some()).collect();
@@ -411,11 +425,18 @@ impl Sim {
                 squirrel.route = None;
             }
             Some(None) => {}
+            // It doesn't get to any, so it has it now.
             None => {
-                self.drop_log(squirrel);
+                squirrel.carries = None;
+                self.eat_cone(squirrel);
                 self.tick_prey(squirrel, threats);
             }
         }
+    }
+
+    fn eat_cone(&mut self, squirrel: &mut Animal) {
+        self.make_noise(Sound::Eat, squirrel.middle());
+        squirrel.food = (squirrel.food + squirrel.kind.filled_by(Item::Cone.feeds())).min(1.0);
     }
 
     /// Eat a cone out of a hoard. Returns whether there's one that it gets to.
@@ -425,8 +446,7 @@ impl Sim {
                 if let Some(count) = self.world.at(p).and_then(Block::cones) {
                     let left = if count > 1 { Block::of_cones(count - 1) } else { self.world.left_without(p) };
                     self.world.set(p, left);
-                    self.make_noise(Sound::Eat, squirrel.middle());
-                    squirrel.food = (squirrel.food + squirrel.kind.filled_by(Item::Cone.feeds())).min(1.0);
+                    self.eat_cone(squirrel);
                 }
                 squirrel.route = None;
                 true
@@ -566,6 +586,63 @@ mod tests {
         sim.world.set(hoard, Block::Cones3);
         sim.take_cone(&mut squirrel, &climb);
         assert_eq!(squirrel.carries, Some(Block::Cones1));
+    }
+
+    #[test]
+    fn it_takes_a_cone_for_a_hoard_at_its_own_tree_if_no_other_has_room() {
+        let (mut sim, mut squirrel, tree, _) = beside_a_tree();
+        sim.time =
+            (0..(YEAR / DAY) as i32).map(|day| f64::from(day) * DAY).find(|t| season(*t) == Season::Autumn).unwrap();
+        squirrel.food = 1.0;
+        let climb = Climb::on(&sim.world, &tree, squirrel.pos, &mut sim.animals.random);
+        for other in sim.world.climbable(tree.foot().as_vec3().into(), 2 * FINDS) {
+            while let Some(p) = sim.world.new_hoard(&other).filter(|_| other.foot() != tree.foot()) {
+                sim.world.set(p, Block::Stone);
+            }
+        }
+        assert!(sim.world.new_hoard(&tree).is_some());
+        sim.take_cone(&mut squirrel, &climb);
+        assert_eq!(squirrel.carries, Some(Block::Cones1));
+    }
+
+    #[test]
+    fn one_that_gets_to_no_hoard_eats_its_cone() {
+        let (mut sim, mut squirrel, _, here) = beside_a_tree();
+        sim.world.set(here + IVec3::new(4, 0, 0), Block::Cones1);
+        for p in cells_between(here - IVec3::ONE, here + IVec3::new(1, 2, 1)) {
+            if (p.x, p.z) != (here.x, here.z) || p.y == here.y + 2 {
+                sim.world.set(p, Block::Stone);
+            }
+        }
+        (squirrel.carries, squirrel.food) = (Some(Block::Cones1), 0.6);
+        let drops = sim.drops.len();
+        sim.animals.looks.set(0);
+        sim.bring_cone(&mut squirrel, &[]);
+        assert!(squirrel.carries.is_none() && squirrel.food > 0.6 && sim.drops.len() == drops);
+    }
+
+    #[test]
+    fn it_gets_down_where_there_is_ground_and_lets_go_for_good() {
+        let (mut sim, mut squirrel, tree, _) = beside_a_tree();
+        let mut climb = Climb::on(&sim.world, &tree, squirrel.pos, &mut sim.animals.random);
+        let foot = tree.foot();
+        for side in FLAT_SIDES {
+            (-6..=2).for_each(|y| sim.world.set(foot + side + IVec3::Y * y, Block::Air));
+        }
+        climb.side = heading::yaw(Vec3::X);
+        assert_eq!(sim.world.way_down(&climb), None);
+        sim.world.set(foot + IVec3::new(0, -1, 1), Block::Dirt);
+        let down = sim.world.way_down(&climb).unwrap();
+        assert!(heading::ahead(down).distance(Vec3::Z) < 1e-5);
+        // Over the drop, it only falls if it let go.
+        squirrel.pos = climb.middle(0.0) + Vec3::X * 0.75;
+        squirrel.on_ground = false;
+        let mut loaded = squirrel.clone();
+        sim.tick_squirrel(&mut loaded, &[]);
+        assert!(loaded.climb.is_some());
+        squirrel.jump_off();
+        sim.tick_squirrel(&mut squirrel, &[]);
+        assert!(squirrel.climb.is_none());
     }
 
     #[test]

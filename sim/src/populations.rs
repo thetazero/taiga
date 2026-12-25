@@ -670,7 +670,7 @@ impl Sim {
             }
             // Nobody sees its log get to its pile.
             let lodges = &mut self.animals.ecology.lodges;
-            if let Some(home) = lodges.home(animal.pos.xz()).filter(|_| animal.carries.is_some()) {
+            if let Some(home) = lodges.home(animal.pos.xz()).filter(|_| animal.brings_log()) {
                 lodges.store_log(home);
             }
         }

@@ -1113,11 +1113,28 @@ impl Kind {
     }
 }
 
+impl Animal {
+    /// Whether it's on its way to the pile of its lodge with a log. Squirrels carry cones.
+    pub(crate) fn brings_log(&self) -> bool {
+        self.kind.has_lodge() && self.carries.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::made;
     use glam::Vec2;
+
+    #[test]
+    fn only_logs_get_to_the_pile_of_a_lodge() {
+        let carries = |kind, block| {
+            let mut animal = Animal::at(kind, Vec3::ZERO);
+            animal.carries = Some(block);
+            animal.brings_log()
+        };
+        assert!(carries(Kind::Beaver, Block::BirchLog) && !carries(Kind::Squirrel, Block::Cones1));
+    }
 
     /// How long it takes to go over lodges where nobody is, by season. `WORLD` is one that `cost_of_land` in
     /// `server/tests/cost.rs` made, with 2 far views. The lodges are in the one where nobody is:
