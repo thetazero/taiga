@@ -4,6 +4,7 @@
 use crate::animals::{Animal, Animals, Kind, Random};
 use crate::climate::day_of_year;
 use crate::hash::{HashMap, HashSet};
+use crate::herding;
 use crate::nests;
 use crate::noise::hash01;
 use crate::paths::{self, Aim};
@@ -56,12 +57,14 @@ const PLACES: u32 = 50;
 /// How near a flock that's down one has to be to join it, and how far off it's no longer of it, in blocks.
 const JOINS: f32 = 30.0;
 const STRAYS: f32 = 60.0;
-/// Two flocks this close are one from then on, if that isn't more than so many.
+/// Two flocks this close are one from then on. None has more than so many, unless it came like that.
 const MEETS: f32 = 12.0;
 const MOST: usize = 20;
 /// How far from its middle a flock reaches: at least this, and so much more the more there are.
 const ROOM: f32 = 2.0;
 const ROOM_EACH: f32 = 1.2;
+/// How far from its nest one goes along with its flock, in blocks.
+const BY_NEST: f32 = 30.0;
 /// How near its place in the flock one is there.
 const THERE: f32 = 1.5;
 /// Seconds that one keeps the same place in it, and that a flock stays somewhere, and how far it goes then.
@@ -260,15 +263,18 @@ impl Raft {
     fn mood(&self, geese: &HashMap<u32, &Animal>, threats: &[Creature], hour: f32) -> Option<Mood> {
         let its: Vec<&Animal> = self.geese.iter().filter_map(|tag| geese.get(tag).copied()).collect();
         let middle = Point::middle_of(its.iter().map(|g| g.pos))?;
-        // One that notices something is enough.
-        let fears = its.iter().filter(|g| g.flight.is_none()).filter_map(|g| match g.hears_any(threats) {
-            Some(threat) => Some((WARY.max(g.fear), threat.pos)),
-            None => (g.fear > 0.0).then(|| (g.fear, g.warned_of.unwrap_or(g.flees_from))),
+        let down = || its.iter().filter(|g| g.flight.is_none());
+        // One that notices something is enough. What's nearest is worse than what any of them only remembers.
+        let heard = down().filter_map(|g| {
+            let threat = g.hears_any(threats)?;
+            Some((threat.pos.distance(g.pos), (WARY.max(g.fear), threat.pos)))
         });
+        let heard = heard.min_by(|a, b| a.0.total_cmp(&b.0)).map(|h| h.1);
+        let fears = || down().filter(|g| g.fear > 0.0).map(|g| (g.fear, g.warned_of.unwrap_or(g.flees_from)));
         Some(Mood {
             middle,
             flies: its.iter().any(|g| g.flight.is_some()),
-            scared: fears.max_by(|a, b| a.0.total_cmp(&b.0)),
+            scared: heard.or_else(|| fears().max_by(|a, b| a.0.total_cmp(&b.0))),
             tired: 2 * its.iter().filter(|g| g.is_tired(hour)).count() > its.len(),
         })
     }
@@ -301,7 +307,7 @@ impl Raft {
     fn plan(&self) -> Plan {
         Plan {
             at: self.at,
-            room: ROOM + ROOM_EACH * (self.geese.len() as f32).sqrt(),
+            room: herding::room_for(self.geese.len(), (ROOM, ROOM_EACH)),
             flees_from: (self.fear > 0.0).then_some(self.flees_from),
             flies_to: self.flies_to,
             asleep: self.asleep,
@@ -334,9 +340,15 @@ fn gather(rafts: &mut Vec<Raft>, geese: &[&Animal], ids: &mut u32, ticks: u32) {
     }
     rafts.retain(|raft| !raft.geese.is_empty());
     let known: HashSet<u32> = rafts.iter().flat_map(|raft| raft.geese.iter().copied()).collect();
+    // Those in the air may only be passing over others.
+    let is_up = |raft: &Raft| raft.geese.iter().any(|tag| by_tag.get(tag).is_some_and(|g| g.flight.is_some()));
     for goose in geese.iter().filter(|g| !known.contains(&g.tag)) {
         let far = |raft: &Raft| raft.middle.xz().distance(goose.pos.xz());
-        match rafts.iter_mut().filter(|r| r.fear <= 0.0 && far(r) < JOINS).min_by(|a, b| far(a).total_cmp(&far(b))) {
+        match rafts
+            .iter_mut()
+            .filter(|r| r.fear <= 0.0 && r.geese.len() < MOST && !is_up(r) && far(r) < JOINS)
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+        {
             Some(raft) => raft.geese.push(goose.tag),
             None => {
                 *ids += 1;
@@ -350,6 +362,8 @@ fn gather(rafts: &mut Vec<Raft>, geese: &[&Animal], ids: &mut u32, ticks: u32) {
             let raft = &rafts[i];
             let meets = |other: &Raft| {
                 raft.fear.max(other.fear) <= 0.0
+                    && !is_up(raft)
+                    && !is_up(other)
                     && raft.geese.len() + other.geese.len() <= MOST
                     && raft.middle.xz().distance(other.middle.xz()) < MEETS
             };
@@ -365,6 +379,12 @@ fn gather(rafts: &mut Vec<Raft>, geese: &[&Animal], ids: &mut u32, ticks: u32) {
 }
 
 impl World {
+    /// The first of these places that's on water, and the first ashore.
+    fn water_or_land(&self, places: &[Flat]) -> (Option<Point>, impl Fn() -> Option<Point>) {
+        let stand = || places.iter().find_map(|at| self.place_to_stand(at.with_y(0.0)));
+        (places.iter().find_map(|at| self.place_to_float(*at)), stand)
+    }
+
     /// Where a flock that's here goes next: mostly on water.
     fn next_for_geese(&self, from: Point, random: &mut Random) -> Option<Point> {
         let mut near = || {
@@ -372,13 +392,18 @@ impl World {
             from.xz() + way * random.between(MOVES.0, MOVES.1)
         };
         let places: Vec<Flat> = (0..LOOKS).map(|_| near()).collect();
-        let float = || places.iter().find_map(|at| self.place_to_float(*at));
-        let stand = || places.iter().find_map(|at| self.place_to_stand(at.with_y(0.0)));
-        if random.next() < WET { float().or_else(stand) } else { stand() }
+        let (float, stand) = self.water_or_land(&places);
+        float.filter(|_| random.next() < WET).or_else(stand)
     }
 }
 
 impl Animal {
+    /// Where it goes instead of its place in its flock, if that's too far from its nest: its eggs would get cold.
+    fn by_its_nest(&self, place: Flat) -> Flat {
+        let nest = self.nest.filter(|_| !self.is_chick()).map(|p| nests::middle(p).xz());
+        nest.filter(|nest| nest.distance(place) > BY_NEST).unwrap_or(place)
+    }
+
     /// To its place in its flock, as far as it sees a way from where it is. It needn't get there.
     fn swim_to_place(&mut self, world: &World, ticks: u32, place: Flat) -> Vec3 {
         if self.pos.xz().distance(place) < THERE {
@@ -423,6 +448,8 @@ impl Sim {
         if goose.life.tame {
             return self.tick_tame_goose(goose, threats);
         }
+        // It may have been tame, and idle.
+        goose.skipped = 0;
         goose.fear -= TICK;
         if goose.fear <= 0.0 {
             goose.warned_of = None;
@@ -458,7 +485,7 @@ impl Sim {
         let calls = goose.until_voice <= 0.0;
         let wanted = match self.follow(goose) {
             Some(wanted) => wanted,
-            None => goose.swim_to_place(&self.world, self.ticks, place),
+            None => goose.swim_to_place(&self.world, self.ticks, goose.by_its_nest(place)),
         };
         goose.step(&self.world, wanted, goose.hops);
         if calls {
@@ -565,8 +592,7 @@ impl Sim {
         let random = &mut self.animals.random;
         let mut near = || about + Vec2::new(random.between(-APART, APART), random.between(-APART, APART));
         let places: Vec<Flat> = (0..LOOKS).map(|_| near()).collect();
-        let float = places.iter().find_map(|at| self.world.place_to_float(*at));
-        let stand = || places.iter().find_map(|at| self.world.place_to_stand(at.with_y(0.0)));
+        let (float, stand) = self.world.water_or_land(&places);
         let above = || places[0].with_y(self.flock_height(places[0]) - HIGH + 1.0).into();
         float.or_else(stand).unwrap_or_else(above)
     }
@@ -729,6 +755,9 @@ mod tests {
         // Once nothing scares them any more, they meet again.
         rafts.iter_mut().for_each(|raft| raft.fear = 0.0);
         gather(&mut rafts, &geese.iter().collect::<Vec<_>>(), &mut 1, 120);
+        assert_eq!(rafts.len(), 2, "not while they're in the air");
+        geese.iter_mut().for_each(|goose| goose.flight = None);
+        gather(&mut rafts, &geese.iter().collect::<Vec<_>>(), &mut 1, 120);
         assert_eq!(rafts.len(), 1);
     }
 
@@ -756,6 +785,28 @@ mod tests {
         assert_eq!(scared(&geese), None);
         geese[1].fear = 3.0;
         assert_eq!(scared(&geese), Some(3.0));
+    }
+
+    #[test]
+    fn what_a_flock_notices_is_worse_than_what_it_was_warned_of() {
+        let mut geese = [goose_at(1, 0.0), goose_at(2, 5.0)];
+        (geese[0].fear, geese[0].warned_of) = (5.0, Some(Point::from(Vec3::X * 40.0)));
+        let wolf = Animal::at(Kind::Wolf, geese[1].pos + Vec3::Z * 2.0);
+        let raft = Raft::new(1, vec![1, 2], geese[0].pos, 0);
+        let by_tag = geese.iter().map(|g| (g.tag, g)).collect();
+        let from = |threats: &[Creature]| raft.mood(&by_tag, threats, 12.0).unwrap().scared.unwrap().1;
+        assert!(from(&[]).distance(Point::from(Vec3::X * 40.0)) < 0.1);
+        assert!(from(&[Creature::animal(0, &wolf)]).distance(wolf.pos) < 2.0);
+    }
+
+    #[test]
+    fn one_with_a_nest_stays_near_that() {
+        let mut goose = goose_at(1, 0.0);
+        let (near, far) = (goose.pos.xz() + Vec2::X * 10.0, goose.pos.xz() + Vec2::X * 50.0);
+        assert!(goose.by_its_nest(far).distance(far) < 0.1);
+        goose.nest = Some(IVec3::ZERO);
+        assert!(goose.by_its_nest(near).distance(near) < 0.1);
+        assert!(goose.by_its_nest(far).distance(goose.pos.xz()) < 2.0);
     }
 
     #[test]
