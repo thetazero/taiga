@@ -72,7 +72,7 @@ impl Shelf {
         let file = match ReadOnlyDatabase::open(path) {
             Ok(file) => File::Read(file),
             // It wasn't closed.
-            Err(_) => File::Written(open(path)?),
+            Err(why) => File::Written(open(path).map_err(|error| format!("{error} (and to read it: {why})"))?),
         };
         Ok(Self::new(path, file))
     }
