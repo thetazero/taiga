@@ -3020,14 +3020,23 @@ impl Sim {
             }
             born.iter().for_each(|new| self.bear(new));
             self.contend_for_lairs(crate::ecology::DAYS);
-            self.populations.read_land(&self.world, &self.hives, &self.searched);
-            self.world.forage.shares = self.populations.shares(&crowd, self.world.load_radius());
+            // It's long done by now, unless time was changed.
+            self.read_land_on(true);
+            self.populations.begin_reading(&self.world, &crowd);
         }
+        // What's loaded first needs it right away.
+        self.read_land_on(self.world.forage.shares.is_empty());
         self.animals.ecology.prepare(&crowd, self.time);
         if self.ticks.is_multiple_of(COMES_TICKS) {
             self.tick_lodges();
             self.tick_dragons(&crowd);
             self.plan_hunts(COMES_TICKS as f32 * TICK);
+        }
+    }
+
+    fn read_land_on(&mut self, all: bool) {
+        if let Some(shares) = self.populations.read_on(&self.world, &self.hives, &self.searched, all) {
+            self.world.forage.shares = shares;
         }
     }
 
