@@ -648,7 +648,12 @@ impl World {
 
     /// All the water that moves.
     pub fn surfaces(&self) -> impl Iterator<Item = Surface> {
-        let pools = self.flow.pools.iter().filter(|p| p.kind == Kind::Free && p.cells > 0);
+        self.surfaces_in(|_| true)
+    }
+
+    /// The same, but only in some columns, as how warm it is takes a while to work out.
+    pub(crate) fn surfaces_in(&self, is_in: impl Fn(IVec2) -> bool) -> impl Iterator<Item = Surface> {
+        let pools = self.flow.pools.iter().filter(move |p| p.kind == Kind::Free && p.cells > 0 && is_in(p.column));
         pools.map(|p| {
             let at = IVec3::new(p.column.x, p.floor + p.cells - 1, p.column.y);
             Surface {
