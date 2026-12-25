@@ -309,6 +309,11 @@ impl Flow {
         self.busy
     }
 
+    /// Whether one was left for later.
+    pub(crate) fn is_unsurveyed(&self, pos: &ChunkPos) -> bool {
+        self.unsurveyed.contains(pos)
+    }
+
     pub(crate) fn pools_in(&self, column: IVec2) -> &[u32] {
         self.columns.get(&column).map_or(&[], |pools| pools)
     }

@@ -112,6 +112,22 @@ impl Species {
         (Species::BogSpruce, "bog"),
         (Species::Dead, "dead"),
     ];
+    const YOUNG: [(Species, &'static str); 4] = [
+        (Species::YoungSpruce, "young spruce"),
+        (Species::YoungBirch, "young birch"),
+        (Species::YoungPine, "young pine"),
+        (Species::YoungLarch, "young larch"),
+    ];
+
+    /// Of any, also of those that will be another.
+    pub(crate) fn name(self) -> &'static str {
+        let all = Self::GROWN.iter().chain(&Self::YOUNG);
+        all.clone().find(|s| s.0 == self).expect("all of them have a name").1
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::GROWN.iter().chain(&Self::YOUNG).find(|s| s.1 == name).map(|s| s.0)
+    }
 
     pub(crate) fn grown_name(self) -> &'static str {
         Self::GROWN.iter().find(|g| g.0 == self).map_or("spruce", |g| g.1)

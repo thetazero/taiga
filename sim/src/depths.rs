@@ -139,26 +139,26 @@ impl System {
             let (x, z) = (pos.x * SIZE + cx, pos.z * SIZE + cz);
             let Some(spans) = self.hollows.get(&(x, z)) else { continue };
             for &[floor, ceiling] in spans {
-                (floor..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Air));
+                (floor..=ceiling).for_each(|y| chunk.lay(cx, y, cz, Block::Air));
                 let (ground, lying) = self.floor_on(seed, (x, z), floor);
                 if ground != Block::Stone && self.gathers((x, z), floor) && chunk.get(cx, floor - 1, cz) == Block::Stone
                 {
-                    chunk.set(cx, floor - 1, cz, ground);
+                    chunk.lay(cx, floor - 1, cz, ground);
                 }
                 let filled = self.filled(seed, (x, z), [floor, ceiling]);
                 let Filled { on, up, layers } = filled;
                 let low = floor + up;
-                (floor..low).for_each(|y| chunk.set(cx, y, cz, on.unwrap_or_default()));
+                (floor..low).for_each(|y| chunk.lay(cx, y, cz, on.unwrap_or_default()));
                 if layers > 0 {
-                    chunk.set(cx, low, cz, Block::of_ice(layers));
+                    chunk.lay(cx, low, cz, Block::of_ice(layers));
                 }
                 if let Some(lying) = lying.filter(|_| filled.is_bare()) {
-                    chunk.set(cx, floor, cz, lying);
+                    chunk.lay(cx, floor, cz, lying);
                 }
                 for (y, block) in self.webs(seed, (x, z), floor, [low, ceiling]).into_iter().flatten() {
                     // Not in low ice.
                     if y > low || layers == 0 {
-                        chunk.set(cx, y, cz, block);
+                        chunk.lay(cx, y, cz, block);
                     }
                 }
             }

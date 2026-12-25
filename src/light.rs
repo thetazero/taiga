@@ -46,6 +46,18 @@ impl Cell {
         }
     }
 
+    /// What a block is, by itself, and how bright a fire is in it.
+    #[inline]
+    fn with_fire(block: Block) -> (Self, u8) {
+        // It's asked for every block around each chunk that's drawn.
+        static ALL: LazyLock<Vec<(Cell, u8)>> = LazyLock::new(|| {
+            // Light is squared when it's drawn.
+            let fire = |block: Block| (f32::from(FULL) * block.glow().sqrt()) as u8;
+            Block::ALL.iter().map(|&block| (Cell::of(block), fire(block))).collect()
+        });
+        ALL[block as usize]
+    }
+
     fn of(block: Block) -> Self {
         match block {
             _ if block.in_spruce() == Block::Window => Cell::Window,
@@ -144,14 +156,13 @@ impl Light {
         let mut fires = Vec::new();
         for (at_x, at_z) in columns() {
             let (chunk, x, z) = column(at_x, at_z);
-            for y in 0..height {
-                let block = chunk.get(x, y, z);
-                if block.glow() > 0.0 {
-                    // Light is squared when it's drawn.
-                    light.fire[cells.len()] = (f32::from(FULL) * block.glow().sqrt()) as u8;
+            let above = std::iter::repeat(&Block::Air);
+            for (y, &block) in (0..height).zip(chunk.column(x, z).iter().chain(above)) {
+                let (mut cell, fire) = Cell::with_fire(block);
+                if fire > 0 {
+                    light.fire[cells.len()] = fire;
                     fires.push(cells.len());
                 }
-                let mut cell = Cell::of(block);
                 if let Cell::Cut(alone) = &mut cell {
                     *alone = light.cut(chunks, IVec3::new(at_x, y, at_z), block);
                 }
