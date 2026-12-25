@@ -522,6 +522,11 @@ impl Shape {
             let far = Vec2::new(at.0 as f32, at.1 as f32).distance(way_in.ends[0]);
             hollow.fit(seed, *at, in_way.contains(at) && far < OPEN)
         });
+        // Only the mouth is a hole in the ground, and nothing past it.
+        let mut open = hollows.clone();
+        open.retain(|_, h| h.open);
+        keep_reached(&mut open, mouth);
+        hollows.retain(|at, h| !h.open || open.contains_key(at));
         keep_reached(&mut hollows, mouth);
         hollows.get(&mouth)?;
         // There's nothing to hold on to out in the open.
