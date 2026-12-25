@@ -1090,6 +1090,12 @@ fn level_at(sim: &Sim, lights: &Lights, at: Vec3) -> Level {
     Level { sky: from.sky + (to.sky - from.sky) * far, fire: from.fire + (to.fire - from.fire) * far }
 }
 
+/// Where the light on an animal is looked up, if that's not in the cell that its feet are in, even if they've sunk a bit. On a
+/// trunk, they may be in the wood for a moment as it goes around a corner, where it's dark. Its middle never is.
+fn lit_at(animal: &Animal, pos: Vec3) -> Option<Vec3> {
+    (animal.is_on_trunk() && !animal.is_dead()).then(|| pos + Vec3::Y * animal.size().1 / 2.0)
+}
+
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
     if animal.kind == Kind::IceDragon {
         return dragons::paint_one(out, sim, lights, animal, t);
@@ -1107,6 +1113,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let stays_on_top =
         matches!(animal.kind, Kind::Rat | Kind::Chipmunk | Kind::Squirrel | Kind::Beaver) || animal.kind.flies();
     let on_trunk = animal.is_on_trunk() && !animal.is_dead();
+    let lit_at = lit_at(animal, pos);
     if on_trunk {
         // Its feet are on the bark.
         let half = animal.size().1 / 2.0;
@@ -1130,9 +1137,9 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let turn = if on_trunk { Mat3::from_quat(animal.clings_as()) } else { Mat3::from_rotation_y(-animal.yaw) };
     // Onto its side, with its middle staying over where it stood.
     let aside = turn * Vec3::X * side * roll.sin() * middle / 16.0;
-    let shade = if sim.world.sees_sky(sim.world.over_loose_snow(pos.floor().as_ivec3())) { 1.0 } else { 0.72 };
-    // In the cell that its feet are in, even if they've sunk a bit.
-    let light = Lit { shade, level: level_at(sim, lights, pos + Vec3::Y * 0.1) };
+    let lit_at = lit_at.unwrap_or(pos + Vec3::Y * 0.1);
+    let shade = if sim.world.sees_sky(sim.world.over_loose_snow(lit_at.floor().as_ivec3())) { 1.0 } else { 0.72 };
+    let light = Lit { shade, level: level_at(sim, lights, lit_at) };
     let ground = pos.with_y(sim.world.on_snow(pos.into()));
     pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
     let mut level = turn * Mat3::from_rotation_z(roll * side);
@@ -1383,6 +1390,21 @@ mod tests {
     use super::*;
     use crate::flicker;
     use taiga_sim::Block;
+
+    #[test]
+    fn a_squirrel_is_lit_beside_the_trunk_however_it_turns_around_a_corner() {
+        // Its middle is just past the corner of a trunk in the cell at 0, 0.
+        let mut squirrel = Animal::at(Kind::Squirrel, Vec3::ZERO);
+        let half = squirrel.size().1 / 2.0;
+        let pos = Vec3::new(1.05, 3.4 - half, 0.95);
+        for turned in 0..=8 {
+            let angle = turned as f32 / 8.0 * FRAC_PI_2;
+            squirrel.crawl.up = Vec3::new(angle.cos(), 0.0, angle.sin());
+            assert_eq!(lit_at(&squirrel, pos).unwrap().floor(), Vec3::new(1.0, 3.0, 0.0));
+        }
+        squirrel.crawl.up = Vec3::Y;
+        assert_eq!(lit_at(&squirrel, pos), None);
+    }
 
     #[test]
     fn a_bears_mouth_gets_to_a_nest() {
