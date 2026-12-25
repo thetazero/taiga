@@ -675,12 +675,12 @@ pub struct Animal {
     pub(crate) doing: Option<Doing>,
     /// Whether it kept still in the last tick, with nothing to fear, and how many ticks it has done nothing in since.
     #[serde(skip)]
-    is_idle: bool,
+    pub(crate) is_idle: bool,
     #[serde(skip)]
-    skipped: u32,
+    pub(crate) skipped: u32,
     /// The tick when it last did that.
     #[serde(skip)]
-    did_at: u32,
+    pub(crate) did_at: u32,
     /// What it's about to eat, and where it was when it last made sure of that.
     meal: Option<(IVec3, Meal)>,
     #[serde(skip)]
@@ -1394,17 +1394,17 @@ impl Animal {
     }
 
     /// Whether it goes on doing nothing in this tick.
-    fn stays_idle(&self, ticks: u32) -> bool {
+    pub(crate) fn stays_idle(&self, ticks: u32) -> bool {
         self.is_idle && self.fear <= 0.0 && !is_turn(self.habit, ticks, LISTENS)
     }
 
     /// Whether it hasn't moved from there in this tick, or by so little that nobody sees it: it only ever slows down.
-    fn is_still_since(&self, before: Point) -> bool {
+    pub(crate) fn is_still_since(&self, before: Point) -> bool {
         self.pos.distance(before) < 1e-3 && self.velocity.length() < STILL
     }
 
     /// Do nothing for a tick.
-    fn idle(&mut self) {
+    pub(crate) fn idle(&mut self) {
         self.skipped += 1;
         self.previous_pos = self.pos;
         self.since_hit += TICK;
