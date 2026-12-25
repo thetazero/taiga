@@ -3,7 +3,7 @@
 //! The seed alone tells where they are and what shape they have: see `planned` and `Shape`. The ground only tells which way
 //! in and how far down that goes, so it's quick to `guess` all caves of the world from roughly how high it is. The land fits
 //! them, and not the other way around: soil by them is rock, and no trees grow in their mouths. Only where water would run
-//! in, there's none.
+//! in, or nobody could walk there, there's none.
 
 use crate::Block;
 use crate::dark;
@@ -39,6 +39,8 @@ const STEEP: f32 = 0.9;
 const FARTHER: f32 = 6.0;
 /// How far from the middle of a room the passages to it are level.
 const LEVELS: f32 = 2.5;
+/// How far from the mouth one must be able to walk, so that it's not up on a cliff.
+const WAY_OUT: i32 = 14;
 /// How much dark floor there is at least, or it's no cave.
 const FEWEST: usize = 40;
 /// How far around it a sleeping bear needs the floor to be level.
@@ -111,7 +113,7 @@ pub(crate) fn find_dark(hollows: &mut HashMap<(i32, i32), Hollow>, mouth: (i32, 
 pub struct Cave {
     /// Where to stand in front of it.
     pub mouth: IVec3,
-    /// The middle of the floor of its first room, which is as high. It's a straight way there from the mouth.
+    /// The middle of the floor of its first room, which may be lower. It's a straight way there from the mouth.
     pub hall: IVec3,
     /// The middle of the room that's the farthest in.
     pub back: IVec3,
@@ -318,11 +320,16 @@ pub(crate) fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
         return Some(find(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?.moved(laps));
     }
     let shape = Shape::new(seed, planned(seed, cell_x, cell_z)?, |x, z| bare_ground(seed, x, z));
-    let hollows = shape.hollows(seed)?;
+    let hollows = shape.hollows(seed).filter(|hollows| has_way_out(seed, shape.mouth, hollows))?;
     let Shape { mouth, parts } = shape;
-    let last = parts.last()?;
-    let [hall, back] = [(parts[1].ends[0], parts[1].floors[0]), (last.ends[1], last.floors[1])];
-    let [hall, back] = [hall, back].map(|(at, floor)| at.floor().as_ivec2().extend(floor).xzy());
+    // The ground may be too low over some of them.
+    let middles = parts.iter().filter(|part| !part.lobes.is_empty()).filter_map(|room| {
+        let at = room.ends[0].floor().as_ivec2();
+        let floor = hollows.get(&(at.x, at.y)).filter(|h| !h.open)?.floor;
+        Some(at.extend(floor).xzy())
+    });
+    let middles: Vec<_> = middles.collect();
+    let (hall, back) = (*middles.first()?, *middles.last()?);
     Some(Cave { mouth, hall, back, hollows })
 }
 
@@ -403,16 +410,21 @@ fn way_in(seed: u32, mouth: IVec2, ground: impl Fn(i32, i32) -> i32) -> Vec2 {
 
 /// Whether something that grows or lies here would be in the mouth of a cave.
 pub(crate) fn opens_at(seed: u32, x: i32, z: i32) -> bool {
-    const WIDE: f32 = 7.0;
-    let far = (OPEN + WIDE) as i32;
+    opens_near(seed, x, z, 0.0)
+}
+
+/// The same for what reaches this far.
+pub(crate) fn opens_near(seed: u32, x: i32, z: i32, reach: f32) -> bool {
+    let wide = 7.0 + reach;
+    let far = (OPEN + wide) as i32;
     let cells = |v: i32| (v - far - MOUTHS).div_euclid(CELL)..=(v + far).div_euclid(CELL);
     let at = Vec2::new(x as f32, z as f32);
     cells(x).flat_map(|x| cells(z).map(move |z| (x, z))).filter_map(|(x, z)| planned(seed, x, z)).any(|mouth| {
         let from = mouth.as_vec2();
         let way = || way_in(seed, mouth, |x, z| bare_ground(seed, x, z)) * (OPEN - 4.0);
-        from.distance(at) < OPEN + WIDE && {
+        from.distance(at) < OPEN + wide && {
             let ends = [from, from + way()];
-            at.distance(ends[0].lerp(ends[1], along(ends, at))) < WIDE
+            at.distance(ends[0].lerp(ends[1], along(ends, at))) < wide
         }
     })
 }
@@ -628,6 +640,28 @@ fn too_far(under: &HashSet<(i32, i32)>, here: &HashSet<(i32, i32)>) -> Vec<(i32,
     hanging
 }
 
+/// Whether one can walk away from the mouth, and back.
+fn has_way_out(seed: u32, mouth: IVec3, hollows: &HashMap<(i32, i32), Hollow>) -> bool {
+    let mut seen = HashSet::from_iter([(mouth.x, mouth.z)]);
+    let mut queue = VecDeque::from([(mouth.x, mouth.z, mouth.y - 1)]);
+    while let Some((x, z, y)) = queue.pop_front() {
+        if (x - mouth.x).abs().max((z - mouth.z).abs()) >= WAY_OUT {
+            return true;
+        }
+        for (x, z) in AROUND.map(|(dx, dz)| (x + dx, z + dz)) {
+            let next = match hollows.get(&(x, z)) {
+                Some(hollow) if hollow.open => generate::ground(seed, x, z).min(hollow.floor - 1),
+                Some(_) => continue,
+                None => generate::ground(seed, x, z),
+            };
+            if (next - y).abs() <= 1 && seen.insert((x, z)) {
+                queue.push_back((x, z, next));
+            }
+        }
+    }
+    false
+}
+
 /// What the floor of a cave is made of, and what lies on it, but for fungi: see `dark`. In some, it's mostly mud.
 pub(crate) fn floor(seed: u32, x: i32, z: i32, muddy: bool) -> (Block, Option<Block>) {
     if muddy {
@@ -722,6 +756,23 @@ mod tests {
         let open = caves.flat_map(|cave| cave.hollows.into_iter().filter(|(_, h)| h.open).map(|(at, _)| at));
         let open: Vec<_> = open.collect();
         assert!(open.len() > 100 && open.iter().all(|(x, z)| opens_at(1, *x, *z)));
+    }
+
+    #[test]
+    fn one_can_walk_there_and_stand_in_the_first_and_last_room() {
+        for cave in (0..200).filter_map(|i| find(1, i % 20, i / 20)) {
+            assert!(has_way_out(1, cave.mouth, &cave.hollows));
+            for at in [cave.hall, cave.back] {
+                assert!(cave.hollows.get(&(at.x, at.z)).is_some_and(|h| !h.open && h.floor == at.y), "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_boulder_is_cut_through_by_a_mouth() {
+        let caves = (0..200).filter_map(|i| find(1, i % 20, i / 20));
+        let mut open = caves.flat_map(|cave| cave.hollows.into_iter().filter(|(_, h)| h.open).map(|(at, _)| at));
+        assert!(open.all(|(x, z)| generate::boulder_at(1, x, z).is_none()));
     }
 
     #[test]
