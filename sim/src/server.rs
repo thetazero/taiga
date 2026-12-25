@@ -855,6 +855,8 @@ impl Server {
         for i in (0..self.connections.len()).rev() {
             if self.connections[i].unseen() < MAX_UNSEEN {
                 self.tell_one(i, noises);
+            } else {
+                self.connections[i].teller.miss(&self.roll);
             }
         }
     }

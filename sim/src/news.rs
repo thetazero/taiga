@@ -436,6 +436,11 @@ impl Teller {
         has == all && (world.covering.is_none() || world.cover.is_known()) && self.cover.has_all(&world.cover)
     }
 
+    /// The client is told nothing in this tick.
+    pub(crate) fn miss(&mut self, roll: &Roll) {
+        self.roll.miss(roll);
+    }
+
     /// Tell the client of the player whose turn it is. `noises` is what's been heard since the last time, and `most` is how
     /// many chunks it can be told of that it doesn't have yet.
     pub fn tell(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize) -> News {

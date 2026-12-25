@@ -16,6 +16,8 @@ const WHOLE: u64 = 20 * TICK_RATE as u64;
 const MOST: usize = 1 << 20;
 /// Who has had no news for this many ticks is told of all of them anew.
 const LONGEST: u64 = 1 << 12;
+/// Who missed no more than this many is told how animals differ from what it has them do meanwhile.
+const LATE: u64 = 2 * TICK_RATE as u64;
 
 type Row = [i32; ANIMAL];
 
@@ -59,9 +61,24 @@ impl Believed {
         })
     }
 
+    /// How far off it is from another: its numbers, and by how much those that go on by themselves changed.
+    fn unlike(&self, other: &Self, expect: &[Expect; ANIMAL]) -> (Row, Row) {
+        let step = |n: usize| self.step[n].wrapping_sub(other.step[n]);
+        let steps = from_fn(|n| if matches!(expect[n], Expect::Step) { step(n) } else { 0 });
+        (from_fn(|n| self.row[n].wrapping_sub(other.row[n])), steps)
+    }
+
+    fn change(&mut self, (row, step): (Row, Row)) {
+        for n in 0..ANIMAL {
+            self.row[n] = self.row[n].wrapping_add(row[n]);
+            self.step[n] = self.step[n].wrapping_add(step[n]);
+        }
+    }
+
     fn write(&self, out: &mut Out, expect: &[Expect; ANIMAL]) {
-        write_some(out, &self.row);
-        write_some(out, &from_fn(|n| if matches!(expect[n], Expect::Step) { self.step[n] } else { 0 }));
+        let (row, step) = self.unlike(&Self::new([0; ANIMAL]), expect);
+        write_some(out, &row);
+        write_some(out, &step);
     }
 
     fn read(from: &mut In) -> Option<Self> {
@@ -114,6 +131,9 @@ struct Slot {
     /// As `Animal::skipped`, then.
     skipped: u32,
     is: Believed,
+    /// What it was before it was last compared, and when that was.
+    was: Believed,
+    compared: u64,
     /// When it was last there, and last did something else than was believed.
     there: u64,
     changed: u64,
@@ -183,6 +203,7 @@ impl Roll {
             let row = animal.row();
             let off = slot.is.off(&row, &self.expect);
             (slot.pos, slot.undergoes) = (animal.pos, undergoes(animal));
+            (slot.was, slot.compared) = (slot.is.clone(), now);
             slot.is.become_row(row);
             if off != [0; ANIMAL] {
                 let start = out.0.len();
@@ -200,12 +221,15 @@ impl Roll {
     }
 
     fn add(&mut self, animal: &Animal) -> usize {
+        let is = Believed::new(animal.row());
         let slot = Slot {
             tag: animal.tag,
             pos: animal.pos,
             undergoes: undergoes(animal),
             skipped: animal.skipped,
-            is: Believed::new(animal.row()),
+            is: is.clone(),
+            was: is,
+            compared: self.times,
             there: self.times,
             changed: self.times,
             part: 0..0,
@@ -231,9 +255,23 @@ pub(super) struct RollTold {
     /// The tag of the animal at each place in the list that it sees, or 0.
     sees: Vec<u32>,
     times: u64,
+    /// What it believed of those when it began to miss ticks.
+    late: HashMap<usize, Believed>,
 }
 
 impl RollTold {
+    /// It's told nothing in this tick, as it's still busy.
+    pub fn miss(&mut self, roll: &Roll) {
+        // Only in the first of those is it still known what all of them were like in the one before.
+        if self.times == 0 || roll.times != self.times + 1 {
+            return;
+        }
+        let seen =
+            roll.slots.iter().zip(&self.sees).enumerate().filter(|(_, (slot, tag))| **tag != 0 && slot.tag == **tag);
+        let was = |slot: &Slot| if slot.compared == roll.times { slot.was.clone() } else { slot.is.clone() };
+        self.late = seen.map(|(at, (slot, _))| (at, was(slot))).collect();
+    }
+
     pub fn news(&mut self, roll: &Roll, is_seen: impl Fn(Point) -> bool) -> RollNews {
         // It may have missed some, while it was busy.
         let (last, times) = (self.times, roll.times);
@@ -243,8 +281,18 @@ impl RollTold {
         }
         self.times = times;
         self.sees.resize(roll.slots.len(), 0);
-        let mut news =
-            RollNews { passed, gone: Vec::new(), packed: roll.packed.clone(), parts: Vec::new(), whole: Vec::new() };
+        let mut late = std::mem::take(&mut self.late);
+        if passed > LATE {
+            late.clear();
+        }
+        let mut news = RollNews {
+            passed,
+            gone: Vec::new(),
+            packed: roll.packed.clone(),
+            parts: Vec::new(),
+            late: Vec::new(),
+            whole: Vec::new(),
+        };
         for (at, (slot, seen)) in roll.slots.iter().zip(&mut self.sees).enumerate() {
             let sees = if slot.tag != 0 && is_seen(slot.pos) { slot.tag } else { 0 };
             let is_new = *seen != sees;
@@ -256,10 +304,18 @@ impl RollTold {
                 continue;
             }
             let has_changed = slot.changed > last;
-            if is_new || passed > 0 && is_turn(at, times) || has_changed && passed != 1 {
+            if is_new || passed > 0 && is_turn(at, times) {
                 news.whole.push((at, slot.is.clone()));
-            } else if has_changed {
+            } else if has_changed && passed == 1 {
                 news.parts.push((at, slot.part.clone()));
+            } else if has_changed {
+                match late.remove(&at) {
+                    Some(mut has) => {
+                        (0..passed).for_each(|_| has.go_on(&[0; ANIMAL], &roll.expect));
+                        news.late.push((at, slot.is.unlike(&has, &roll.expect)));
+                    }
+                    None => news.whole.push((at, slot.is.clone())),
+                }
             }
         }
         news
@@ -274,6 +330,8 @@ pub(crate) struct RollNews {
     /// Those that did something else, as it was packed for everyone, and which parts of that it sees.
     packed: Arc<Vec<u8>>,
     parts: Vec<(usize, Range<usize>)>,
+    /// How others differ from what it has them do, if it missed ticks: see `Believed::unlike`.
+    late: Vec<(usize, (Row, Row))>,
     /// Those that it hasn't seen yet, or that are told anew.
     whole: Vec<(usize, Believed)>,
 }
@@ -282,7 +340,7 @@ impl RollNews {
     /// For a client that's told of all of them anew.
     pub fn all(all: &[Animal]) -> Self {
         let whole = all.iter().map(|a| Believed::new(a.row())).enumerate().collect();
-        Self { passed: LONGEST, gone: Vec::new(), packed: Arc::default(), parts: Vec::new(), whole }
+        Self { passed: LONGEST, gone: Vec::new(), packed: Arc::default(), parts: Vec::new(), late: Vec::new(), whole }
     }
 
     pub fn write(&self, out: &mut Out) {
@@ -296,6 +354,13 @@ impl RollNews {
         for (at, part) in &self.parts {
             write_place(out, *at, &mut next);
             out.0.extend(&self.packed[part.clone()]);
+        }
+        out.uint(self.late.len() as u64);
+        next = 0;
+        for (at, (row, step)) in &self.late {
+            write_place(out, *at, &mut next);
+            write_some(out, row);
+            write_some(out, step);
         }
         out.uint(self.whole.len() as u64);
         next = 0;
@@ -333,6 +398,11 @@ impl RollSeen {
         }
         for at in gone {
             *self.0.get_mut(at)? = None;
+        }
+        next = 0;
+        for _ in 0..from.count()? {
+            let at = read_place(from, &mut next)?;
+            self.0.get_mut(at)?.as_mut()?.change((read_some(from)?, read_some(from)?));
         }
         next = 0;
         for _ in 0..from.count()? {
@@ -440,6 +510,8 @@ mod tests {
             if tick % 7 == 0 {
                 slow.is_told(&roll);
                 slow.has_all(&all);
+            } else {
+                slow.told.miss(&roll);
             }
         }
     }
@@ -454,7 +526,7 @@ mod tests {
             all.iter_mut().for_each(idle);
             roll.update(&all, tick as u32 + 1);
             client.is_told(&roll);
-            quiet += u64::from(tick > 1 && client.bytes == 4);
+            quiet += u64::from(tick > 1 && client.bytes == 5);
         }
         // Each took its turn.
         assert_eq!(quiet, WHOLE - 40);
@@ -483,5 +555,24 @@ mod tests {
         all[0].skipped = 0;
         (0..3).for_each(|_| idle(&mut all[0]));
         goes_on(&mut all, 9);
+    }
+
+    #[test]
+    fn who_missed_ticks_is_told_only_how_animals_differ() {
+        let (mut roll, mut all) = (Roll::default(), [animal(1, 5.0)]);
+        // One of them never said that it's busy, so all is told anew.
+        let (mut late, mut anew) = (Client::new(1000.0), Client::new(1000.0));
+        for tick in 0..8 {
+            walk(&mut all[0], 0.05 * tick as f32);
+            roll.update(&all, tick + 1);
+            if tick % 4 == 3 || tick == 0 {
+                late.is_told(&roll);
+                anew.is_told(&roll);
+                late.has_all(&all);
+            } else {
+                late.told.miss(&roll);
+            }
+        }
+        assert!(late.bytes < anew.bytes, "{} and {} bytes", late.bytes, anew.bytes);
     }
 }
