@@ -415,6 +415,34 @@ pub(super) fn hoot(random: &mut Random) -> Vec<f32> {
     in_woods(&out, 1.6, 1200.0, 0.045)
 }
 
+/// Not a bird's, but as clear: a red squirrel scolds with a few sharp barks, and then a rattle that slows down.
+pub(super) fn chatter(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(3.5);
+    let pitch = random.between(1450.0, 1650.0);
+    let overtones: &Overtones =
+        &[(0.0, &[-9.0, 0.0, -8.0, -14.0, -22.0]), (0.4, &[-3.0, 0.0, -12.0, -18.0]), (1.0, &[-6.0, -10.0, -24.0])];
+    let mut at = 0.0;
+    let barks = random.between(1.0, 3.99) as usize;
+    let notes = random.between(12.0, 20.0) as usize;
+    for i in 0..barks + notes {
+        let is_bark = i < barks;
+        let (length, high) = if is_bark { (0.07, 1.25) } else { (0.038, 1.0) };
+        // Each falls.
+        let bend = [(0.0, 0.9), (0.2, 1.15), (1.0, 0.62)];
+        let of_all = i.saturating_sub(barks) as f32 / notes as f32;
+        let note = sing(random, length, |x| along(&bend, x) * pitch * high * (1.0 - 0.12 * of_all), overtones);
+        let loud = if is_bark { 1.0 } else { 0.5 + 0.35 * (of_all * 3.0).min(1.0) - 0.3 * of_all };
+        add(&mut out, at, &fade(note, 0.004, 0.018), loud);
+        at += if is_bark {
+            random.between(0.2, 0.28)
+        } else {
+            0.058 + 0.04 * of_all * of_all + random.between(0.0, 0.006)
+        };
+    }
+    out.truncate(((at + 0.1) * RATE) as usize);
+    in_woods(&out, 0.6, 5200.0, 0.04)
+}
+
 /// A white-tailed eagle's: many short yelps, each rising.
 pub(super) fn scream(random: &mut Random) -> Vec<f32> {
     let mut out = silence(4.0);

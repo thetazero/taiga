@@ -31,6 +31,7 @@ GOOD = {
     "Grass": 0.3, "Twigs": 0.4, "Trees": 0.15, "ShorePlants": 0.4, "Buds": 0.4, "Berries": 0.2, "Honey": 0.2,
     "Nuts": 0.4, "Acorns": 0.4, "SmallSeeds": 0.3, "Worms": 0.4, "Caterpillars": 0.4, "Flies": 0.65, "Roots": 0.4,
     "Fungi": 1, "Gnats": 1, "WaterLife": 1, "Shrimp": 1,
+    "Cones": 0.4,
 }
 
 # How much of what those that eat it would need it feeds, for food that's poorer than that. They find it just as easily.
@@ -95,7 +96,7 @@ KINDS = [
     dict(name="eagle", goes="Flies", kcal=7000, keeps=0.1, dies=0.02, grows=0.03, flows=4,
          starts=0.02,
          hunts={"perch": (0.45, 0.18), "salmon": (0.3, 0.1), "goose": (0.2, 0.05), "hare": (0.3, 0.2),
-                "grouse": (0.35, 0.11)}),
+                "grouse": (0.35, 0.11), "squirrel": (0.015, 0.1)}),
     dict(name="goose", goes="Flies", kcal=5000, keeps=0.5, dies=0.04, grows=0.05, flows=0,
          starts=86, supports=0.12,
          eats={"ShorePlants": 1}),
@@ -122,6 +123,10 @@ KINDS = [
     dict(name="cave spider", goes="Walks", kcal=24000, keeps=0.4, dies=0.0008, grows=0.01, flows=0,
          starts=0.3,
          hunts={"beetle": (1, 1.7), "bat": (0.02, 0.7), "salamander": (0.05, 0.35)}),
+    # Cones are only for them, or they and chipmunks couldn't both live in the same woods.
+    dict(name="squirrel", goes="Walks", kcal=500, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+         starts=0.6, supports=0.2,
+         eats={"Cones": 1}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
@@ -134,7 +139,7 @@ BURNS = {
     "deer": 1.11, "hare": 1.18, "wolf": 1.1, "bear": 1.1, "beaver": 1.06, "rat": 1.22, "chipmunk": 1.23, "grouse": 1.18,
     "jay": 1.14, "great tit": 1.14, "warbler": 1.14, "chaffinch": 1.12, "robin": 1.12, "owl": 1.09, "eagle": 1.1,
     "goose": 1.08, "perch": 1.07, "pike": 1.05, "salmon": 1.02, "bat": 1.02, "beetle": 1.02, "salamander": 1.01,
-    "cave spider": 1.01,
+    "cave spider": 1.01, "squirrel": 1.14,
 }
 
 

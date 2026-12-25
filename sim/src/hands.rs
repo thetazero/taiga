@@ -485,6 +485,7 @@ fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
             std::iter::once(built).chain(out_of_combs(combs.into())).collect()
         }
         Block::Mushroom | Block::CaveFungus => vec![(Item::Mushroom, 1)],
+        _ if let Some(count) = block.cones() => vec![(Item::Cone, count.into())],
         Block::Pebbles => vec![(Item::Rock, 2)],
         Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
         Block::IronNugget => vec![(Item::Nugget(Metal::Iron), 1)],

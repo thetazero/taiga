@@ -132,7 +132,7 @@ pub(crate) fn once_named(name: &str) -> Option<Item> {
     let meat = match of {
         "meat" => Meat::Game(Piece::Medium),
         "fish" => Meat::Fish(Piece::Medium),
-        "rat" | "chipmunk" | "bat" => Meat::Game(Piece::Small),
+        "rat" | "chipmunk" | "squirrel" | "bat" => Meat::Game(Piece::Small),
         _ => return None,
     };
     Some(Item::Meat(meat, cure))

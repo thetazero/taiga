@@ -961,10 +961,11 @@ impl Sim {
         self.tick_prey(animal, threats);
     }
 
-    /// A beaver lets go of the log that it carries, if it does.
+    /// An animal lets go of the log or the cone that it carries, if it does.
     pub(crate) fn drop_log(&mut self, animal: &mut Animal) {
         if let Some(log) = animal.carries.take() {
-            self.drop_item(Item::Block(log), Batch { rot: 0.0, count: 1 }, animal.middle());
+            let item = if log.cones().is_some() { Item::Cone } else { Item::Block(log) };
+            self.drop_item(item, Batch { rot: 0.0, count: 1 }, animal.middle());
         }
     }
 
@@ -1112,11 +1113,28 @@ impl Kind {
     }
 }
 
+impl Animal {
+    /// Whether it's on its way to the pile of its lodge with a log. Squirrels carry cones.
+    pub(crate) fn brings_log(&self) -> bool {
+        self.kind.has_lodge() && self.carries.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::made;
     use glam::Vec2;
+
+    #[test]
+    fn only_logs_get_to_the_pile_of_a_lodge() {
+        let carries = |kind, block| {
+            let mut animal = Animal::at(kind, Vec3::ZERO);
+            animal.carries = Some(block);
+            animal.brings_log()
+        };
+        assert!(carries(Kind::Beaver, Block::BirchLog) && !carries(Kind::Squirrel, Block::Cones1));
+    }
 
     /// How long it takes to go over lodges where nobody is, by season. `WORLD` is one that `cost_of_land` in
     /// `server/tests/cost.rs` made, with 2 far views. The lodges are in the one where nobody is:

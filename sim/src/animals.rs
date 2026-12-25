@@ -35,6 +35,7 @@ use crate::senses::{Creature, Foe, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
 use crate::spiders::{self, Crawl};
+use crate::squirrels::Climb;
 use crate::standoff::{self, CUB_CLOSE, LEAVES, Warned};
 use crate::tables::Laid;
 use crate::tally::Why;
@@ -184,10 +185,12 @@ pub enum Kind {
     Beetle,
     Salamander,
     FrostWalker,
+    /// A red one: see `squirrels`.
+    Squirrel,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 25] = [
+    pub const ALL: [Kind; 26] = [
         Kind::Hare,
         Kind::Rat,
         Kind::Deer,
@@ -213,6 +216,7 @@ impl Kind {
         Kind::Beetle,
         Kind::Salamander,
         Kind::FrostWalker,
+        Kind::Squirrel,
     ];
 
     pub const SONGBIRDS: [Kind; 4] = [Kind::GreatTit, Kind::Warbler, Kind::Chaffinch, Kind::Robin];
@@ -244,6 +248,7 @@ impl Kind {
             Kind::Beetle => "giant beetle",
             Kind::Salamander => "salamander",
             Kind::FrostWalker => "frost walker",
+            Kind::Squirrel => "squirrel",
         }
     }
 
@@ -276,6 +281,7 @@ impl Kind {
             Kind::Beetle => 22,
             Kind::Salamander => 23,
             Kind::FrostWalker => 24,
+            Kind::Squirrel => 25,
         }
     }
 
@@ -289,7 +295,7 @@ impl Kind {
             Kind::Hare => (0.4, 0.5),
             Kind::Grouse => (0.4, 0.6),
             // Taller than they look, so that they can be hit, also on top of snow.
-            Kind::Rat | Kind::Chipmunk | Kind::Jay => (0.4, 0.5),
+            Kind::Rat | Kind::Chipmunk | Kind::Squirrel | Kind::Jay => (0.4, 0.5),
             Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => (0.3, 0.4),
             Kind::Beaver => (0.5, 0.8),
             Kind::Owl => (0.5, 0.8),
@@ -319,7 +325,7 @@ impl Kind {
             Kind::Grouse => 6.0,
             Kind::Owl => 10.0,
             Kind::Eagle => 14.0,
-            Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Perch => 4.0,
+            Kind::Rat | Kind::Chipmunk | Kind::Squirrel | Kind::Jay | Kind::Perch => 4.0,
             Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 2.0,
             Kind::Goose | Kind::Salmon => 10.0,
             Kind::Beaver | Kind::Pike => 18.0,
@@ -343,7 +349,7 @@ impl Kind {
             Kind::FrostWalker => 0.0,
             Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.1,
             Kind::Jay | Kind::Chipmunk | Kind::Bat => 0.3,
-            Kind::Rat => 0.6,
+            Kind::Rat | Kind::Squirrel => 0.6,
             Kind::Grouse => 1.5,
             Kind::Owl => 2.0,
             Kind::Hare | Kind::Eagle | Kind::Goose => 3.0,
@@ -395,7 +401,7 @@ impl Kind {
     /// Its skin, and how many it gives: fur, of those that have the thickest. Of a spider, it's what it spins.
     fn skin(self) -> (Item, u32) {
         match self {
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay => (Item::Hide, 0),
+            Kind::Rat | Kind::Chipmunk | Kind::Squirrel | Kind::Grouse | Kind::Jay => (Item::Hide, 0),
             Kind::Perch | Kind::Pike | Kind::Salmon => (Item::Hide, 0),
             Kind::Owl | Kind::Eagle | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin | Kind::Goose => {
                 (Item::Hide, 0)
@@ -440,7 +446,7 @@ impl Kind {
         match self {
             Kind::Hare => 8.5,
             Kind::Rat => 6.5,
-            Kind::Chipmunk => 7.0,
+            Kind::Chipmunk | Kind::Squirrel => 7.0,
             Kind::Deer => 8.0,
             Kind::Wolf => 7.6,
             Kind::Grouse => 11.0,
@@ -493,7 +499,7 @@ impl Kind {
     /// How far off others scare it, of what they do a deer.
     pub(crate) fn wary(self) -> f32 {
         match self {
-            Kind::Hare | Kind::Jay | Kind::Beaver | Kind::Owl | Kind::Goose => 0.7,
+            Kind::Hare | Kind::Squirrel | Kind::Jay | Kind::Beaver | Kind::Owl | Kind::Goose => 0.7,
             // Grouse sit tight.
             Kind::Rat
             | Kind::Chipmunk
@@ -530,7 +536,7 @@ impl Kind {
     fn slowed(self) -> f32 {
         match self {
             Kind::Hare => 0.02,
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay => 0.02,
+            Kind::Rat | Kind::Chipmunk | Kind::Squirrel | Kind::Grouse | Kind::Jay => 0.02,
             Kind::Perch | Kind::Pike | Kind::Salmon => 0.02,
             Kind::Owl | Kind::Eagle | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin | Kind::Goose => {
                 0.02
@@ -682,7 +688,11 @@ pub struct Animal {
     /// The tree that it's felling, and seconds until it looks for one.
     pub(crate) felling: Option<IVec3>,
     pub(crate) until_fell: f32,
-    /// The log that a beaver has in its mouth, on the way to its pile.
+    /// The trunk that a squirrel is on, if it is.
+    pub(crate) climb: Option<Climb>,
+    /// Seconds until a squirrel goes up a tree again, though nothing scares it.
+    pub(crate) until_errand: f32,
+    /// The log that a beaver has in its mouth, or the cone that a squirrel has, on the way to its pile.
     pub carries: Option<Block>,
     /// Seconds until a wolf howls or growls, or a bird calls.
     pub(crate) until_voice: f32,
@@ -950,6 +960,8 @@ impl Animal {
             den: None,
             felling: None,
             until_fell: 0.0,
+            climb: None,
+            until_errand: 60.0 * pos.xz().luck(0x5C1),
             carries: None,
             // Birds don't all call at once.
             until_voice: if kind.flies() { UNTIL_CALL * pos.xz().luck(0xCA11) } else { 0.0 },
@@ -1739,6 +1751,8 @@ impl Sim {
                 self.tick_bird(animal, &feared);
             } else if animal.kind.has_lodge() {
                 self.tick_beaver(animal, &feared, &felling);
+            } else if animal.kind == Kind::Squirrel {
+                self.tick_squirrel(animal, &feared_by_small);
             } else if animal.kind.swims() {
                 let bites = self.tick_fish(animal, &players, &fish, &for_pike);
                 bitten.extend(bites.map(|i| (i, Biter::of(animal, PREY_BITE))));

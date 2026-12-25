@@ -100,6 +100,8 @@ mod tests {
             LoneStick,
             Mushroom,
             CaveFungus,
+            Cones1,
+            Cones4,
             BlueberryBush,
             RipeBlueberryBush,
             SpruceSapling,

@@ -276,7 +276,7 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
             // Only by water that beavers live in.
             Food::Trees => yes(fresh) * grown(food),
             Food::SmallSeeds => bare * (1.0 - 0.6 * woods),
-            Food::Buds | Food::Nuts | Food::Acorns | Food::Caterpillars => low * woods,
+            Food::Buds | Food::Nuts | Food::Acorns | Food::Cones | Food::Caterpillars => low * woods,
             Food::Roots | Food::Worms => bare,
             Food::Flies => (0.5 * low + yes(fresh)).min(1.0),
             Food::ShorePlants => yes(fresh) * low,

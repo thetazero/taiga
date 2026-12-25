@@ -38,7 +38,7 @@ COLORS = {
     "eagle": "#ef6c00", "deer": "#c77b30", "hare": "#b39d7a", "rat": "#78716c", "chipmunk": "#e59866",
     "beaver": "#212121", "grouse": "#9c6b9e", "jay": "#3f7fd9", "great tit": "#c0ca33", "warbler": "#9ccc65",
     "chaffinch": "#ec8f8f", "robin": "#e53935", "goose": "#8fa3ad", "perch": "#2e9e73", "pike": "#33691e",
-    "salmon": "#fa8072",
+    "salmon": "#fa8072", "squirrel": "#b7410e", "cones": "#7b4a2b",
 }
 
 
