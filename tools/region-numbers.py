@@ -6,7 +6,7 @@ Change the numbers here, never those there. To see what a change does: run this,
 
 A kind breaks even where how well it eats, times how much there is per chunk, is what one needs in a day: `dies` x `kcal` /
 `keeps`, and more in the cold: see `BURNS`. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
-animals should live on it. Only for food that isn't really there, though: of grass, twigs, bark, berries, honey and fungi,
+animals should live on it. Only for food that isn't really there, though: of grass, twigs, trees, berries, honey and fungi,
 there's as much as the plants and bees' nests are worth that world generation puts there, see `sim/src/regions/lie.rs`.
 
 In caves, a chunk is 256 blocks of dark floor, however many chunks those are in.
@@ -16,17 +16,19 @@ from pathlib import Path
 
 FILE = Path(__file__).parent.parent / "sim/src/regions/kinds.rs"
 # How much 1 kcal per square meter and year is at most in a chunk. A chunk is 256 square meters, a year is 13 days of summer
-# long, and what's eaten bare grows back in 8.
+# long, and what's eaten bare grows back in 8, but for what's in `SLOW`.
 AT_MOST = 256 * 8 / 13
 # How well things grow over a year, where they do best.
 SUMMER = 0.7
-# In caves, it's as warm all year, but what's eaten takes longer to grow back, by this many times.
-SLOWER = 1.5
+# In caves, it's as warm all year.
 BELOW = {"Fungi", "Gnats"}
+# What's eaten there takes longer to grow back, by this many times, and so do trees.
+SLOWER = 1.5
+SLOW = BELOW | {"Trees"}
 
 # How well each food grows on good land, of how well it does where it's best. All caves are as good.
 GOOD = {
-    "Grass": 0.3, "Twigs": 0.4, "Bark": 0.15, "ShorePlants": 0.4, "Buds": 0.4, "Berries": 0.2, "Honey": 0.2,
+    "Grass": 0.3, "Twigs": 0.4, "Trees": 0.15, "ShorePlants": 0.4, "Buds": 0.4, "Berries": 0.2, "Honey": 0.2,
     "Nuts": 0.4, "Acorns": 0.4, "SmallSeeds": 0.3, "Worms": 0.4, "Caterpillars": 0.4, "Flies": 0.65, "Roots": 0.4,
     "Fungi": 1, "Gnats": 1, "WaterLife": 1, "Shrimp": 1,
 }
@@ -61,7 +63,7 @@ KINDS = [
          hunts={"deer": (0.5, 0.05), "salmon": (0.6, 0.1)}),
     dict(name="beaver", goes="Walks", kcal=30000.0, keeps=0.5, dies=0.04, grows=0.05, flows=1.5,
          starts=0.34, supports=0.05,
-         eats={"Bark": 0.9, "ShorePlants": 0.1}),
+         eats={"Trees": 0.9, "ShorePlants": 0.1}),
     dict(name="rat", goes="Walks", kcal=390, keeps=0.5, dies=0.08, grows=0.07, flows=1.5,
          starts=0.71, supports=0.3,
          eats={"Roots": 0.97, "Berries": 0.03}),
@@ -123,7 +125,7 @@ KINDS = [
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
-COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Bark": 85.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 17.5}
+COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Trees": 56.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 17.5}
 # How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
 # `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
 # `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and
@@ -164,7 +166,7 @@ def row(kind, foods):
     eats, hunts = [], []
     for food, part in kind.get("eats", {}).items():
         part, there = part if isinstance(part, tuple) else (part, None)
-        there = there or foods[food] / FEEDS.get(food, 1) * AT_MOST * (SLOWER if food in BELOW else 1) * GOOD[food] * kind.get("scarce", SCARCE)
+        there = there or foods[food] / FEEDS.get(food, 1) * AT_MOST * (SLOWER if food in SLOW else 1) * GOOD[food] * kind.get("scarce", SCARCE)
         eats.append(f"(Food::{food}, {short(part * needs(kind) / there)})")
     for prey, (part, there) in kind.get("hunts", {}).items():
         hunts.append(f"({prey.upper().replace(' ', '_')}, {short(part * needs(kind) / (there * kcal[prey]))})")

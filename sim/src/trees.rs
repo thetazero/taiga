@@ -5,7 +5,7 @@ use crate::generate::Tree;
 use crate::noise::{hash, place_hash, place_hash01};
 use crate::players::chunks_from;
 use crate::torus::settle_chunk;
-use crate::{Block, ChunkPos, DAY, Flat, Sim, TICK, TICK_RATE, World};
+use crate::{Block, ChunkPos, DAY, FLAT_SIDES, Flat, Sim, TICK, TICK_RATE, World};
 use glam::{IVec2, IVec3};
 
 /// How far from players sticks fall, in chunks, squared.
@@ -108,6 +108,31 @@ impl World {
         }
         self.forget_tree(tree.x, tree.z);
     }
+
+    /// Beavers felled a tree while nobody was there, and took it away. The stump stays.
+    pub(crate) fn fell(&mut self, tree: &Tree) {
+        let foot = tree.foot();
+        let layers = self.snow_around_trunk(foot);
+        self.take_away(tree);
+        self.set(foot, Block::Stump);
+        self.set_stripped(foot, false);
+        // It's as deep there as before, or as beside it.
+        for up in 0..=layers / 8 {
+            self.set_layers(foot + IVec3::Y * up, (layers - up * 8).min(8) as u8);
+        }
+    }
+
+    /// How many layers of snow lie where a trunk stands. None can be in a cell with a thick one, so then it's the least that
+    /// lies beside it.
+    fn snow_around_trunk(&self, foot: IVec3) -> i32 {
+        let over = |p: IVec3| self.snow_above(p - IVec3::Y);
+        if self.at(foot).is_some_and(Block::is_thin_log) {
+            return over(foot);
+        }
+        let sides = FLAT_SIDES.into_iter().map(|side| foot + side);
+        let open = sides.filter(|&p| self.snow_at(p).is_some() || self.at(p).is_some_and(|b| !b.is_solid()));
+        open.map(over).min().unwrap_or(0)
+    }
 }
 
 impl Sim {
@@ -171,6 +196,7 @@ fn fall_rate(on_snow: bool, storm: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Input, made};
 
     #[test]
     fn each_chunk_near_anyone_drops_sticks_once() {
@@ -203,5 +229,32 @@ mod tests {
     fn more_sticks_fall_in_storms_and_fewer_on_snow() {
         assert_eq!([false, true].map(|snow| fall_rate(snow, 0.0)), [1.0, WINTER_FALL]);
         assert_eq!([false, true].map(|snow| fall_rate(snow, 1.0)), [STORM_FALL; 2]);
+    }
+
+    #[test]
+    fn snow_is_as_deep_around_a_stump_as_it_was_around_the_tree() {
+        let mut sim = made::sim(1, 3);
+        while !sim.world.is_settled() {
+            sim.tick(&Input::default());
+        }
+        let world = &mut sim.world;
+        let trees: Vec<_> = world.grown.keys().copied().flat_map(|pos| world.trees_in_chunk(pos)).collect();
+        for (thin, layers) in [(true, 5), (true, 8), (true, 10), (false, 0), (false, 3), (false, 11)] {
+            let is_one = |t: &&Tree| world.stands(t) && world.at(t.foot()).unwrap().is_thin_log() == thin;
+            let tree = trees.iter().find(is_one).unwrap();
+            let foot = tree.foot();
+            let sides = FLAT_SIDES.map(|side| foot + side);
+            for p in if thin { vec![foot] } else { sides.to_vec() } {
+                if !thin {
+                    world.set(p - IVec3::Y, Block::Dirt);
+                    (0..3).for_each(|up| world.set(p + IVec3::Y * up, Block::Air));
+                }
+                world.set_layers(p, layers.min(8));
+                world.set_layers(p + IVec3::Y, layers.saturating_sub(8));
+            }
+            world.fell(tree);
+            assert_eq!(world.at(foot), Some(Block::Stump));
+            assert_eq!(world.snow_above(foot - IVec3::Y), i32::from(layers), "thin: {thin}, {layers} layers");
+        }
     }
 }

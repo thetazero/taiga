@@ -503,7 +503,7 @@ impl World {
         self.snow_at(p).filter(|_| !self.has_step(p))
     }
 
-    fn set_layers(&mut self, p: IVec3, layers: u8) {
+    pub(crate) fn set_layers(&mut self, p: IVec3, layers: u8) {
         if self.at(p).is_some_and(Block::stands_in_snow) {
             self.bury(p, layers);
         } else {
