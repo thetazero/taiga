@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::thread::JoinHandle;
 use std::time::Instant;
 use taiga_sim::character::type_name;
 use taiga_sim::news::{Answer, Question};
@@ -113,14 +114,14 @@ enum Joined {
 /// Load a world in the background. `load` is given what to tell how far it is, which returns whether to go on.
 fn load_apart(
     load: impl FnOnce(&mut dyn FnMut(u8) -> bool) -> Result<Client, Refusal> + Send + 'static,
-) -> Receiver<Joined> {
+) -> (Receiver<Joined>, JoinHandle<()>) {
     let (joined, joining) = channel();
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         // Once nobody listens, they've given up.
         let client = load(&mut |part| joined.send(Joined::Loading(part)).is_ok());
         let _ = joined.send(Joined::Done(client));
     });
-    joining
+    (joining, thread)
 }
 
 struct App {
@@ -132,6 +133,8 @@ struct App {
     lookout: Option<Lookout>,
     /// The world that the player is about to be in, once it's there.
     joining: Option<Joining>,
+    /// What last loaded a world here. If it was given up on, that world's file is in use until this ends.
+    loader: Option<JoinHandle<()>>,
     /// What's being played, or just the view behind the main menu.
     client: Client,
     /// Whether it's the former, which is saved.
@@ -246,6 +249,7 @@ impl App {
             identity,
             lookout: None,
             joining: None,
+            loader: None,
             client: Client::start(behind, load_radius, UNNAMED).expect("couldn't start a world"),
             is_playing: false,
             audio,
@@ -510,7 +514,7 @@ impl App {
         }
         let player = self.identity.player;
         let to = address.clone();
-        let news = load_apart(move |tell| Client::join_telling(&to, player, password.as_deref(), tell));
+        let (news, _) = load_apart(move |tell| Client::join_telling(&to, player, password.as_deref(), tell));
         self.joining = Some(Joining { address: Some(address), from: Page::Join, failed: "Couldn't join".into(), news });
     }
 
@@ -536,6 +540,9 @@ impl App {
                 if is_new && let Err(error) = self.finish_saving() {
                     self.pause();
                     self.show(Page::Paused, Some(error));
+                } else if self.screen.as_ref().is_some_and(|screen| !screen.window.has_focus()) {
+                    // They went to another window meanwhile.
+                    self.pause();
                 }
             }
             Some(Ok(Joined::Done(Err(Refusal::Password { is_wrong })))) => {
@@ -578,7 +585,13 @@ impl App {
     fn start_from(&mut self, from: Page, failed: String, world: Start, load_radius: i32) {
         let player = self.identity.player;
         let start = move |tell: &mut dyn FnMut(u8) -> bool| Client::start_telling(world, load_radius, player, tell);
-        let news = load_apart(move |tell| start(tell).map_err(Refusal::Other));
+        let last = self.loader.take();
+        let (news, loader) = load_apart(move |tell| {
+            // It may be the same world.
+            last.map(JoinHandle::join);
+            start(tell).map_err(Refusal::Other)
+        });
+        self.loader = Some(loader);
         self.joining = Some(Joining { address: None, from, failed, news });
         self.show(Page::Loading { here: true }, None);
     }
@@ -1235,6 +1248,23 @@ mod tests {
             app.leave();
             pass_until(&mut app, |app| page(app) == Some((Page::Main, false)));
         }
+        drop(app);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_world_can_be_loaded_again_right_after_giving_up_on_it() {
+        let folder = std::env::temp_dir().join(format!("taiga-again-{}", std::process::id()));
+        let file = worlds::unused(&folder);
+        let mut client = start(Start::New(file.clone(), 1, Rules::default()));
+        client.leave().unwrap();
+        drop(client);
+        let mut app = new_app(37);
+        for _ in 0..3 {
+            app.show(Page::Main, None);
+            app.start_from(Page::Load, "Couldn't load it".into(), Start::Load(file.clone()), 1);
+        }
+        pass_until(&mut app, is_played);
         drop(app);
         std::fs::remove_dir_all(folder).unwrap();
     }
