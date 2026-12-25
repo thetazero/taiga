@@ -304,7 +304,13 @@ fn cost_of_one() {
 #[test]
 #[ignore = "it only measures"]
 fn cost_of_five_in_summer() {
-    measure("five far apart, summer", 5, FAR_APART, MORNING, true, &[false, true]);
+    measure("five far apart, summer", 5, FAR_APART, MORNING, true, &[false]);
+}
+
+#[test]
+#[ignore = "it only measures"]
+fn cost_of_five_who_walk() {
+    measure("five far apart, summer", 5, FAR_APART, MORNING, true, &[true]);
 }
 
 #[test]
