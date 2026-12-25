@@ -535,6 +535,13 @@ impl World {
         self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), is_bark)
     }
 
+    /// Whether a tree that an animal found is still there, with its bark.
+    pub(crate) fn has_bark_left(&self, p: IVec3) -> bool {
+        let trees = self.forage.trees.get(&ChunkPos::of_block(p.x, p.z));
+        let tree = trees.into_iter().flatten().find(|g| same(g.p, p));
+        tree.is_some_and(|g| !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block))
+    }
+
     /// Which plant grows here that an animal found.
     pub(crate) fn plant_at(&self, p: IVec3) -> Plant {
         Plant::of(self.at(p).unwrap_or_default())
@@ -744,6 +751,18 @@ mod tests {
             deer.looks_again(crate::paths::Aim::Meal, sim.ticks)
         };
         assert_eq!([1, 29, 61].map(&mut looks_after), [false, false, true]);
+    }
+
+    #[test]
+    fn a_tree_feeds_only_whoever_gets_to_its_bark_first() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        sim.world.set(p, Block::ThinBirchLog);
+        let growth = Growth { p, block: Block::ThinBirchLog, rank: 0.5 };
+        sim.world.forage.trees.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth);
+        assert!(sim.world.has_bark_left(p));
+        sim.world.eat(p, true);
+        assert!(!sim.world.has_bark_left(p));
     }
 
     #[test]

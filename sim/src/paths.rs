@@ -770,6 +770,11 @@ impl Animal {
         !on_it && ticks >= self.looked[aim as usize]
     }
 
+    /// Whether it's in the air, so that it goes on as it does.
+    fn cant_turn(&self) -> bool {
+        self.is_in_the_air() && !self.kind.swims()
+    }
+
     pub(crate) fn is_under_way(&self, aim: Aim) -> bool {
         self.next_to(aim).is_some()
     }
@@ -790,7 +795,7 @@ impl Sim {
     /// The nearest by foot of some cells that an animal gets to. If it's too far to tell, it's the nearest one.
     pub(crate) fn nearest_reached(&self, animal: &Animal, goals: &PlaceSet<IVec3>) -> Option<IVec3> {
         let looks = &self.animals.looks;
-        if looks.get() >= MOST || animal.is_in_the_air() {
+        if self.have_looked_enough() || animal.is_in_the_air() {
             return None;
         }
         let reach = Reach::look(&self.world, &animal.gait(), (animal.pos, animal.size().0), goals, MOST)?;
@@ -806,9 +811,14 @@ impl Sim {
         self.finds_way(animal, aim, (Through::Nothing, true), goal) == Some(true)
     }
 
+    /// Whether all animals have looked at so much in this tick that the rest have to wait for the next.
+    fn have_looked_enough(&self) -> bool {
+        self.animals.looks.get() >= MOST
+    }
+
     /// Whether an animal can't look for a new way in this tick: it's in the air, or others have looked at so much already.
     pub(crate) fn has_to_wait(&self, animal: &Animal) -> bool {
-        animal.is_in_the_air() && !animal.kind.swims() || self.animals.looks.get() >= MOST
+        animal.cant_turn() || self.have_looked_enough()
     }
 
     /// Set an animal on its way to the nearest of some goals. Returns whether it gets there, or at least `closer`, if it
@@ -825,7 +835,7 @@ impl Sim {
         let apart = (animal.habit * LOOKS_QUICKLY as f32) as u32;
         let until = self.ticks + apart + if quick { LOOKS_QUICKLY } else { LOOKS };
         let is_on_it = animal.route.as_ref().is_some_and(|r| r.aim == aim);
-        if animal.is_in_the_air() && !animal.kind.swims() {
+        if animal.cant_turn() {
             return is_on_it.then_some(true);
         }
         if let Some(route) = animal.route.as_ref().filter(|r| r.aim == aim && self.ticks < r.until) {
@@ -836,7 +846,7 @@ impl Sim {
             return Some(false);
         }
         let looks = &self.animals.looks;
-        if looks.get() >= MOST {
+        if self.have_looked_enough() {
             return is_on_it.then_some(true);
         }
         animal.looked[aim as usize] = self.ticks + apart + gives_up_for(aim);
