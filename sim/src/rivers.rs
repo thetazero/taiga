@@ -179,7 +179,9 @@ struct Rivers {
     /// By square, which is only worked out once a column is looked at closely: see `Rivers::squares`.
     squares: OnceLock<HashMap<Cell, Vec<Reach>>>,
     reaches: Vec<Reach>,
-    valleys: HashMap<Cell, Vec<Valley>>,
+    /// Those that get to any square by the tile, and by square, which of them do.
+    valleys: Vec<Valley>,
+    valleys_by: HashMap<Cell, Vec<u16>>,
     springs: HashMap<Cell, Spring>,
 }
 
@@ -305,7 +307,8 @@ impl Rivers {
             middle,
             squares: OnceLock::new(),
             reaches: Vec::new(),
-            valleys: HashMap::default(),
+            valleys: Vec::new(),
+            valleys_by: HashMap::default(),
             springs: HashMap::default(),
         };
         let is_near = |p: Vec2, far: f32| (p - middle).abs().max_element() < TILE as f32 / 2.0 + far;
@@ -340,13 +343,16 @@ impl Rivers {
                 let wide = course.half[1] + (course.valley * from_spring(i)).max(REACH + 4.0);
                 let [(from, a), (to, b)] = [i, (i + 3).min(last)].map(|i| course.points[i]);
                 let valley = Valley { ends: [from, to], levels: [a, b], half: course.half_at(i), wide };
-                for square in squares(from, to, wide, WIDE) {
-                    if is_near(corner_of(square, WIDE), WIDE as f32) {
-                        rivers.valleys.entry(square).or_default().push(valley);
-                    }
+                let nth = u16::try_from(rivers.valleys.len()).expect("a tile isn't that big");
+                let near = squares(from, to, wide, WIDE).filter(|&s| is_near(corner_of(s, WIDE), WIDE as f32));
+                let count = near.map(|square| rivers.valleys_by.entry(square).or_default().push(nth)).count();
+                if count > 0 {
+                    rivers.valleys.push(valley);
                 }
             }
         }
+        rivers.reaches.shrink_to_fit();
+        rivers.valleys.shrink_to_fit();
         rivers
     }
 
@@ -389,8 +395,9 @@ fn tile_of(x: i32, z: i32) -> Cell {
 
 /// The rivers by a tile.
 fn rivers(seed: u32, tile: Cell) -> Rc<Arc<Rivers>> {
-    /// All those of a world, as what looks at a whole new one does so several times.
-    const MOST_KEPT: usize = (AROUND / TILE * (AROUND / TILE)) as usize;
+    /// Enough for all that several players see, or for a few rows of them around the world: what looks at all of it goes
+    /// row by row, so it needn't work out any of them twice.
+    const MOST_KEPT: usize = 256;
     /// How many each thread remembers.
     const LAST_KEPT: usize = 6;
     type Key = (u32, Cell);
@@ -410,10 +417,8 @@ fn rivers(seed: u32, tile: Cell) -> Rc<Arc<Rivers>> {
             let (known, now) = known.get_or_insert_default();
             *now += 1;
             if known.len() >= MOST_KEPT && !known.contains_key(&key) {
-                let mut asked: Vec<_> = known.values().map(|k| k.1).collect();
-                let (_, middle, _) = asked.select_nth_unstable(MOST_KEPT / 2);
-                let middle = *middle;
-                known.retain(|_, k| k.1 > middle);
+                let oldest = known.iter().min_by_key(|(_, k)| k.1).map(|(key, _)| *key);
+                oldest.map(|key| known.remove(&key));
             }
             let (slot, asked) = known.entry(key).or_default();
             *asked = *now;
@@ -432,9 +437,10 @@ fn rivers(seed: u32, tile: Cell) -> Rc<Arc<Rivers>> {
 pub(crate) fn valley(seed: u32, p: Vec2) -> (f32, f32) {
     let at = p.floor().as_ivec2();
     let rivers = rivers(seed, tile_of(at.x, at.y));
-    let Some(valleys) = rivers.valleys.get(&(at.x.div_euclid(WIDE), at.y.div_euclid(WIDE))) else { return (0.0, 0.0) };
+    let square = (at.x.div_euclid(WIDE), at.y.div_euclid(WIDE));
+    let Some(valleys) = rivers.valleys_by.get(&square) else { return (0.0, 0.0) };
     let (mut most, mut sum, mut total) = (0.0_f32, 0.0, 0.0);
-    for valley in valleys {
+    for valley in valleys.iter().map(|&nth| &rivers.valleys[usize::from(nth)]) {
         let along = along(valley.ends, p);
         let away = p.distance(valley.ends[0].lerp(valley.ends[1], along));
         let near = 1.0 - smoothstep(valley.half + 5.0, valley.wide, away);
