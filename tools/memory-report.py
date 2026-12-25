@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Says in Markdown how much memory a server takes, from what `memory_of_five` in server/tests/cost.rs wrote.
+"""Says in Markdown how much memory a server takes, from what the tests called `memory_of_five` in
+server/tests/cost.rs wrote.
 
-usage: memory-report.py AFTER [BEFORE]
+usage: memory-report.py FOLDER
+
+In that are `after-apart.json`, `after-together.json`, and the same with `before`, as far as they could be measured.
 """
 
 import json
@@ -10,6 +13,10 @@ from pathlib import Path
 
 # How far apart the points of the plot are, in seconds.
 APART = 15
+PLAYERS = {
+    "apart": "They stand still, far apart, in explored land.",
+    "together": "They stand still, close together, in explored land.",
+}
 
 
 def grows(run):
@@ -47,7 +54,13 @@ def plot(runs):
     ])
 
 
-def report(after, before=None):
+def read(file):
+    return json.loads(file.read_text()) if file.exists() else None
+
+
+def report(what, after, before=None):
+    if not after:
+        return f"{what}\n\nThat couldn't be measured: see the run."
     runs = {"main": before, "this": after} if before else {"this": after}
     rows = [
         ("Memory", summary),
@@ -55,17 +68,18 @@ def report(after, before=None):
         ("Until all were in", lambda run: f"{run['joined']} s"),
         ("Ticks since the start", lambda run: run["ticks"]),
     ]
-    lines = ["### Memory of a server with 5 players", ""]
-    lines += ["They stand still, far apart, in explored land.", ""]
+    lines = [what, ""]
     lines += [f"| | {' | '.join(runs)} |", "|---" * (len(runs) + 1) + "|"]
     lines += [f"| {name} | {' | '.join(tell(run) for run in runs.values())} |" for name, tell in rows]
     lines += ["", plot(runs)]
     if before:
         lines += ["", "The first line is main, the second is this. Where one ends early, it had settled."]
-    lines += ["", "Ticks depend on the machine, so only compare them roughly."]
     return "\n".join(lines)
 
 
 if __name__ == "__main__":
-    files = [Path(name) for name in sys.argv[1:]]
-    print(report(*[json.loads(file.read_text()) for file in files if file.exists()]))
+    folder = Path(sys.argv[1])
+    sides = ["after", "before"]
+    parts = [report(what, *[read(folder / f"{side}-{players}.json") for side in sides]) for players, what in PLAYERS.items()]
+    end = "Ticks depend on the machine, so only compare them roughly."
+    print("\n\n".join(["### Memory of a server with 5 players", *parts, end]))
