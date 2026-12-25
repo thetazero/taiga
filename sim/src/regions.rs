@@ -69,6 +69,8 @@ const STEP: f32 = 1.0 / STEPS as f32;
 /// How many days of summer it takes for most food sources to grow as much as there can be of them, and how many a year has,
 /// about: see `grows_back`.
 pub(crate) const GROWS_BACK: f32 = 8.0;
+/// The same for grass.
+const GRASS_GROWS_BACK: f32 = GROWS_BACK / 1.5;
 /// The same in caves, where it's always as warm. It takes long, so that few animals live there, but big ones.
 pub(crate) const GROWS_BACK_BELOW: f32 = 12.0;
 const SUMMER: f32 = 13.0;
@@ -956,6 +958,7 @@ impl Region {
 fn grows_back(food: usize) -> f32 {
     match Food::ALL[food] {
         Food::Trees => TREE.days / 2.0,
+        Food::Grass => GRASS_GROWS_BACK,
         food if food.layer() == Layer::Caves => GROWS_BACK_BELOW,
         _ => GROWS_BACK,
     }
@@ -1289,7 +1292,9 @@ mod tests {
             };
             (1..100).find(grown).unwrap() as f32
         };
-        assert!((days(Food::Trees) - TREE.days / 2.0).abs() <= 1.0 && (days(Food::Grass) - GROWS_BACK).abs() <= 1.0);
+        assert!(
+            (days(Food::Trees) - TREE.days / 2.0).abs() <= 1.0 && (days(Food::Grass) - GRASS_GROWS_BACK).abs() <= 1.0
+        );
     }
 
     #[test]
