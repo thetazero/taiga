@@ -569,6 +569,25 @@ mod tests {
     }
 
     #[test]
+    fn rivers_go_on_into_new_land_as_they_do_in_land_that_is_only_in_the_file() {
+        let folder = folder("rivers-go-on");
+        let (mut sim, mut saver) = create(&folder.join("world.taiga"), 1);
+        let known = ChunkPos::new(40, 40);
+        sim.world.make_chunk(known);
+        let crossing = |flow: f32| crate::currents::Crossing { along: 3, y: 60, flow };
+        sim.world.borders.or_default(known)[0] = vec![crossing(5.0)];
+        saver.finish(&mut sim).unwrap();
+        sim.let_go_of_chunks();
+        assert!(!sim.world.chunks.has(&known));
+        let new = crate::currents::beside(known, 0);
+        sim.world.make_chunk(new);
+        assert_eq!(sim.world.borders.get(&new).unwrap()[1], [crossing(-5.0)]);
+        assert!(!sim.world.chunks.has(&known), "all of it was read for that");
+        drop((sim, saver));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_chunk_is_only_here_until_it_is_written_as_it_is_now() {
         let folder = folder("only-here");
         let (mut sim, mut saver) = create(&folder.join("world.taiga"), 1);
@@ -586,6 +605,13 @@ mod tests {
         assert!(sim.world.is_only_here(&pos), "that isn't done yet");
         wait(&mut saver, &mut sim);
         assert!(!sim.world.is_only_here(&pos));
+        // Water changed one, so that's looked at from afar later, from memory.
+        let watered = ChunkPos::of_block(0, 20);
+        assert!(!sim.world.is_only_here(&watered));
+        sim.world.flow.busy = true;
+        sim.world.flow.put_off_survey(watered);
+        sim.world.flow.busy = false;
+        assert!(sim.world.is_only_here(&watered));
         // It changes again while it's being written.
         sim.world.set(at, Block::Stone);
         saver.start(&mut sim);

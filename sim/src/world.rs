@@ -6,7 +6,7 @@ use crate::changes::{Log, LogReader};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, Stored, gone};
 use crate::cover::{self, Cover};
-use crate::currents::{Borders, Within, beside};
+use crate::currents::{Borders, Within};
 use crate::forage::Forage;
 use crate::generate::WATER_LEVEL;
 use crate::grass;
@@ -21,7 +21,6 @@ use crate::sleep::is_bed_head;
 use crate::soils::Soils;
 use crate::turning::Turners;
 use crate::water::Flow;
-use crate::ways::SIDES;
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -551,10 +550,6 @@ impl World {
         // Whoever guessed what's here from the seed is told of what beavers did as of an edit.
         let is_other = self.add_unmade(pos, &mut made.chunk);
         self.add_trees(pos, &made);
-        // Rivers go on as they do in those beside it.
-        if self.chunks.shelf().is_some() {
-            (0..SIDES.len()).for_each(|side| _ = self.fetch(beside(pos, side)));
-        }
         self.add_borders(pos, made.borders);
         self.currents.or_insert(pos, made.currents);
         if is_other {
@@ -590,9 +585,7 @@ impl World {
 
     /// Whether memory has the only copy of a chunk as it is now: it changed since the last save, or that isn't done.
     pub(crate) fn is_only_here(&mut self, pos: &ChunkPos) -> bool {
-        self.saving.contains(pos)
-            || self.unsurveyed.contains(pos)
-            || self.unsaved().iter().any(|some| some.contains(pos))
+        self.saving.contains(pos) || self.is_unsurveyed(pos) || self.unsaved().iter().any(|some| some.contains(pos))
     }
 
     /// Whether a chunk changed since `land` was told what it looks like.
