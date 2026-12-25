@@ -580,7 +580,7 @@ impl Sim {
         self.tick_boats();
         self.each(|sim| sim.since_hurt += TICK);
         self.fall_through_ice();
-        let loads = self.loads();
+        let loads = self.loads_that_strain();
         self.strain_rails(&loads);
         self.strain_ice(&loads);
         self.each_up(Self::land);
