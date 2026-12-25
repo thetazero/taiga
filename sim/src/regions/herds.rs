@@ -9,7 +9,7 @@
 //!
 //! Routes drift at random. Herds that get too big split, and small ones that meet become one.
 
-use super::kinds::{DEER, Food, GOOSE, Goes};
+use super::kinds::{DEER, Food, GOOSE, layer_of};
 use super::{CHUNKS, KINDS, NONE_LEFT, Regions, SIDE, YEAR_DAYS, chunk, index, warmth};
 use crate::Flat;
 use crate::chunk::SIZE;
@@ -143,7 +143,7 @@ impl Regions {
 
     /// The region of a chunk that a kind can be in. None of those in herds swim.
     pub(super) fn land_of(&self, kind: usize, i: usize) -> Option<usize> {
-        self.region_of(KINDS[kind].goes == Goes::Swims, (i, 0))
+        self.region_of(layer_of(kind), (i, 0))
     }
 
     /// The chunks of the square that a region is in, from its corner.

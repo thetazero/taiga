@@ -1263,11 +1263,11 @@ impl Animal {
         let gait = self.gait();
         // Of water, those that don't mind it have seen to that.
         let dreads = !matches!(self.kind, Kind::Beaver | Kind::Goose);
-        let in_cave = self.kind.lives_in_caves();
+        let stays_in = self.kind.lives_in_caves() && self.bound.is_none();
         self.pick(world, &gait, Aim::Anywhere, ticks + STROLL_TICKS, |p, way| {
             let to = (paths::center(p) - from).with_y(0.0);
             let wet = dreads && world.at(p).is_some_and(Block::is_water);
-            let outside = in_cave && world.sees_sky(p);
+            let outside = stays_in && world.sees_sky(p);
             -to.distance(ahead * far) - 0.3 * way - if wet || outside { 20.0 } else { 0.0 }
         });
         if let Some(end) = self.route.as_ref().and_then(Route::end) {
@@ -1609,6 +1609,7 @@ impl Sim {
     }
 
     pub(crate) fn tick_animals(&mut self) {
+        self.world.look_for_dark();
         if self.animals.spawning {
             if !self.animals.are_aside() {
                 self.tick_numbers();
@@ -1682,7 +1683,10 @@ impl Sim {
             } else if animal.kind == Kind::CaveSpider {
                 let bites = self.tick_spider(animal, &players, &for_spiders, &spiders);
                 bitten.extend(bites.map(|i| (i, Biter::of(animal, spiders::BITE))));
-            } else if animal.kind == Kind::Beetle && animal.fights() {
+            } else if animal.kind == Kind::Beetle && !animal.fights() {
+                let small = animal.kind.is_hunted_by(Kind::Eagle);
+                self.tick_shy(animal, if small { &feared_by_small } else { &feared });
+            } else if animal.kind == Kind::Beetle {
                 let bites = self.tick_beetle(animal, &fought_by_beetles);
                 bitten.extend(bites.map(|i| (i, Biter::of(animal, cave_life::BEETLE_BITE))));
             } else if animal.kind == Kind::Salamander {

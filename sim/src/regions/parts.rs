@@ -1,7 +1,7 @@
 //! Each region has a part that's loaded and one that isn't, which are like two regions beside each other: each has its own
 //! food, and its own animals, which are real in the one that's loaded. `Regions::all` has what isn't loaded.
 
-use super::kinds::{BAT, FOOD, Food, Goes, KINDS};
+use super::kinds::{FOOD, Food, Goes, KINDS, Layer, layer_of};
 use super::reading::Sight;
 use super::real::swims;
 use super::{ALL, Region, Regions, SIDE, beside, herds, regrown, spots, spots_beside};
@@ -42,7 +42,7 @@ impl Loaded {
         let unseen = Food::ALL.into_iter().filter(|food| !food.is_seen()).map(|food| food as usize);
         for food in unseen.filter(|food| self.full[*food] > 0.0) {
             let (has, full) = (&mut self.has[food], self.full[food]);
-            *has = (*has + regrown(full, *has, grows)).min(full);
+            *has = (*has + regrown(food, full, *has, grows)).min(full);
         }
     }
 }
@@ -70,8 +70,9 @@ fn is_seen(food: usize) -> bool {
 impl Regions {
     /// The regions that a chunk has some of.
     pub(super) fn all_in(&self, i: usize) -> Vec<usize> {
-        let waters = (0..crate::ways::MOST as u8).map_while(|water| self.region_of(true, (i, water)));
-        let mut all: Vec<_> = self.region_of(false, (i, 0)).into_iter().chain(waters).collect();
+        let waters = (0..crate::ways::MOST as u8).map_while(|water| self.region_of(Layer::Water, (i, water)));
+        let caves = (0..u8::MAX).map_while(|hole| self.region_of(Layer::Caves, (i, hole)));
+        let mut all: Vec<_> = self.region_of(Layer::Land, (i, 0)).into_iter().chain(waters).chain(caves).collect();
         all.sort_unstable();
         all.dedup();
         all
@@ -79,19 +80,38 @@ impl Regions {
 
     /// How much there can be of each food source in what a region has of a chunk.
     pub(super) fn grows_in(&self, region: usize, i: usize) -> [f32; FOOD] {
-        let swims = self.all[region].swims;
-        let waters = spots(&self.ways, swims, i);
-        let its = (0..waters).filter(|water| self.region_of(swims, (i, *water)) == Some(region)).count();
+        let layer = self.all[region].layer;
+        if layer == Layer::Caves {
+            return self.grown_in_cave(region, i);
+        }
+        let waters = spots(&self.ways, layer, i);
+        let its = (0..waters).filter(|water| self.region_of(layer, (i, *water)) == Some(region)).count();
         let share = its as f32 / f32::from(waters.max(1));
-        super::grows_on(&self.fits_at(i), swims, 1).map(|grows| grows * share)
+        super::grows_on(&self.fits_at(i), layer, 1).map(|grows| grows * share)
     }
 
     /// So much is left of a food in the loaded part of a region, 0 to 1, as if all of it had just loaded like that.
     pub(super) fn set_share(&mut self, region: usize, food: usize, share: f32) {
         let Some(here) = self.loaded.get_mut(&region) else { return };
         here.has[food] = here.full[food] * share;
-        let its = self.sights.iter_mut().filter(|(i, _)| self.of_chunk[0][**i] as usize == region);
-        its.for_each(|(_, sight)| sight.taken[food] = sight.full[food] * share);
+        for (i, part) in self.read_in(region) {
+            if let Some(sight) = self.sights.get_mut(&i) {
+                sight.taken[food] += part * (sight.full[food] * share - sight.taken[food]);
+            }
+        }
+    }
+
+    /// How much of what's seen in a chunk is in a region of its layer, 0 to 1. Caves in one chunk share its fungi.
+    fn part_seen(&self, region: usize, i: usize) -> f32 {
+        match self.all[region].layer {
+            Layer::Caves => self.part_of_fungi(region, i),
+            layer => f32::from(self.region_of(layer, (i, 0)) == Some(region)),
+        }
+    }
+
+    /// The loaded chunks that a region has any of what's seen in, and how much of it.
+    pub(super) fn read_in(&self, region: usize) -> Vec<(usize, f32)> {
+        self.sights.keys().map(|&i| (i, self.part_seen(region, i))).filter(|(_, part)| *part > 0.0).collect()
     }
 
     /// Food in a chunk that loads, or unloads, is part of what's loaded, or isn't anymore. As much is left of it as before,
@@ -100,7 +120,10 @@ impl Regions {
         let mut sight = if loads { Sight::default() } else { self.sights.remove(&i).unwrap_or_default() };
         for region in self.all_in(i) {
             let grows = self.grows_in(region, i);
-            let is_land = !self.all[region].swims;
+            let layer = self.all[region].layer;
+            let part = self.part_seen(region, i);
+            let others = if loads { Vec::new() } else { self.read_in(region) };
+            let is_read = |food: usize| is_seen(food) && Food::ALL[food].layer() == layer;
             let out = &mut self.all[region];
             let here = self.loaded.entry(region).or_default();
             let Region { full, has, size, .. } = out;
@@ -111,18 +134,18 @@ impl Regions {
             // The last chunk has all that's left.
             let is_last = if loads { here.size + 1 >= *size } else { here.size <= 1 };
             for food in 0..FOOD {
-                if is_land && !loads && is_seen(food) {
+                if !loads && is_read(food) {
                     // The land may have more or less by now than it brought along.
                     let (all, left) = sight.there(food);
+                    let [all, left] = [all, left].map(|kcal| kcal * part);
                     (from[food], from_has[food]) = ((from[food] - all).max(0.0), (from_has[food] - left).max(0.0));
-                    to[food] += sight.full[food];
-                    let has = to_has[food] + sight.gives_back(food);
+                    to[food] += sight.full[food] * part;
+                    let has = to_has[food] + sight.gives_back(food) * part;
                     to_has[food] = has.clamp(0.0, to[food]);
                     // What's more, or less than none, is up to the chunks of it that are still loaded.
                     let rest = has - to_has[food];
-                    let mut others = self.sights.iter_mut().filter(|(j, _)| self.of_chunk[0][**j] as usize == region);
                     if rest != 0.0
-                        && let Some((_, other)) = others.next()
+                        && let Some(other) = others.first().and_then(|(j, _)| self.sights.get_mut(j))
                     {
                         other.taken[food] += rest;
                     }
@@ -133,8 +156,8 @@ impl Regions {
                 (from[food], to[food]) = (from[food] - all, to[food] + all);
                 from_has[food] -= left;
                 to_has[food] += left;
-                if is_land && is_seen(food) {
-                    (sight.full[food], sight.taken[food]) = (all, left);
+                if is_read(food) {
+                    (sight.full[food], sight.taken[food]) = (sight.full[food] + all, sight.taken[food] + left);
                 }
             }
             here.size = if loads { here.size + 1 } else { here.size.saturating_sub(1) };
@@ -151,11 +174,12 @@ impl Regions {
         let mut borders = Borders::default();
         let mut real: Vec<_> = self.real.iter().copied().collect();
         real.sort_unstable();
-        for (i, swims) in real.into_iter().flat_map(|i| [(i, false), (i, true)]) {
-            for spot in (0..spots(&self.ways, swims, i)).map(|water| (i, water)) {
-                let Some(here) = self.region_of(swims, spot) else { continue };
-                for to in spots_beside(&self.ways, swims, spot) {
-                    let Some(there) = self.region_of(swims, to) else { continue };
+        // Caves have none.
+        for (i, layer) in real.into_iter().flat_map(|i| [(i, Layer::Land), (i, Layer::Water)]) {
+            for spot in (0..spots(&self.ways, layer, i)).map(|water| (i, water)) {
+                let Some(here) = self.region_of(layer, spot) else { continue };
+                for to in spots_beside(&self.ways, layer, spot) {
+                    let Some(there) = self.region_of(layer, to) else { continue };
                     let is_loaded = self.real.contains(&to.0);
                     if !is_loaded {
                         borders.edge.entry((here, there)).or_default().push((i, to.0));
@@ -273,7 +297,8 @@ impl Regions {
     /// Which chunks at the edge of loaded land a kind comes to from what isn't loaded: by the region that they're part of,
     /// where from, and how long the border is.
     pub(super) fn ways_in(&self, borders: &Borders, kind: usize) -> Vec<(usize, usize, u32, Vec<usize>)> {
-        if herds::is_in_herds(kind) || kind >= BAT {
+        if herds::is_in_herds(kind) || layer_of(kind) == Layer::Caves {
+            // See `Regions::cave_arrivals`.
             return Vec::new();
         }
         if KINDS[kind].goes != Goes::Flies {
@@ -285,7 +310,7 @@ impl Regions {
         }
         let mut edges: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for &i in self.real.iter().filter(|i| beside(**i).iter().any(|to| !self.real.contains(to))) {
-            if let Some(region) = self.region_of(false, (i, 0)) {
+            if let Some(region) = self.region_of(Layer::Land, (i, 0)) {
                 edges.entry(region).or_default().push(i);
             }
         }
@@ -318,7 +343,7 @@ impl Regions {
 impl Regions {
     /// How much of a food there is in the part of a region that a chunk of land is in, in kcal.
     pub(crate) fn food_at(&self, pos: ChunkPos, food: Food) -> f32 {
-        let region = self.region_of(false, (super::index(pos.x, pos.z), 0)).expect("it's land");
+        let region = self.region_of(Layer::Land, (super::index(pos.x, pos.z), 0)).expect("it's land");
         self.food_of(self.part_at(region, pos), food as usize).1
     }
 

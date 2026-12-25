@@ -147,7 +147,7 @@ fn fate(goes: &[Vec<bool>], share: f32, grows: &[f32; YEAR_DAYS]) -> Fate {
     // It isn't all back after a year, so it takes a few until each is like the last.
     for i in (0..YEAR_STEPS).cycle().take(5 * YEAR_STEPS) {
         fate.uneaten[i] = all(&spots);
-        spots.iter_mut().for_each(|has| *has += regrown(1.0, *has, grows[i / STEPS]));
+        spots.iter_mut().for_each(|has| *has += regrown(Food::Grass as usize, 1.0, *has, grows[i / STEPS]));
         let grown = all(&spots);
         spots.iter_mut().zip(goes).filter(|(_, goes)| goes[i]).for_each(|(has, _)| *has = 0.0);
         fate.keeps[i] = if grown > 0.0 { all(&spots) / grown } else { 1.0 };

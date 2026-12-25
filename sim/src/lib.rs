@@ -41,6 +41,7 @@ pub mod craters;
 pub mod crops;
 mod currents;
 mod damage;
+mod dark;
 pub mod depths;
 mod detours;
 mod digging;

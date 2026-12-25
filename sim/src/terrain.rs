@@ -1,15 +1,14 @@
 //! What land is like where there are no chunks yet, as far as can be told without making them: from the seed, or as it was
 //! made up for tests, or nothing at all for a client. Where there's a chunk, that's not to be used: `Land` and `World` know what's there.
 
-use crate::caves::{self, Cave, Floor};
+use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos};
 use crate::chunk_manager::Trees;
-use crate::depths::{self, SpiderNest};
 use crate::fish::DEPTH;
 use crate::generate::{self, Tree, WATER_LEVEL};
 use crate::lairs::{self, Lair};
 use crate::overview::Progress;
-use crate::rivers::{self, Deep, Meanwhile, Run};
+use crate::rivers::{self, Deep, Run};
 use crate::{Block, rock};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -34,9 +33,8 @@ pub(crate) trait Terrain: Send + Sync {
     fn seems_deep(&self, x: i32, z: i32) -> bool {
         self.ground(x, z) <= self.level(x, z) - DEPTH
     }
-    /// Where that leaves out deep water, in the whole world. It takes long. `progress` and `meanwhile` are as for
-    /// `rivers::all_deep`, for all basins that are looked at for it.
-    fn also_deep(&self, _progress: (&Progress, f32), _meanwhile: &Meanwhile) -> Option<Vec<Deep>> {
+    /// Where that leaves out deep water, in the whole world. It takes long. `progress` is as for `rivers::all_deep`.
+    fn also_deep(&self, _progress: (&Progress, f32)) -> Option<Vec<Deep>> {
         Some(Vec::new())
     }
     /// The tree in a tree cell, if there is one.
@@ -47,12 +45,8 @@ pub(crate) trait Terrain: Send + Sync {
     fn berries(&self, x: i32, z: i32, ground: Block) -> f32;
     /// The caves that may reach into a square, given its lowest corner and its width.
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>>;
-    /// The floors of caves in a square, given its lowest corner and its width.
-    fn cave_floors(&self, x: i32, z: i32, width: i32) -> Vec<Floor>;
     /// Where dragons live, if any of that may be within so many blocks of a column.
     fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>>;
-    /// Where cave spiders live in a square, given its lowest corner and its width.
-    fn nests(&self, x: i32, z: i32, width: i32) -> Vec<SpiderNest>;
     /// The rivers within so many blocks of a column, and some that are farther.
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run>;
 }
@@ -82,8 +76,8 @@ impl Terrain for Generated {
         generate::glimpse(self.0, x, z).height as i32 <= WATER_LEVEL - DEPTH
     }
 
-    fn also_deep(&self, progress: (&Progress, f32), meanwhile: &Meanwhile) -> Option<Vec<Deep>> {
-        rivers::all_deep(self.0, progress, meanwhile)
+    fn also_deep(&self, progress: (&Progress, f32)) -> Option<Vec<Deep>> {
+        rivers::all_deep(self.0, progress)
     }
 
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree> {
@@ -102,20 +96,8 @@ impl Terrain for Generated {
         caves::near(self.0, x, z, width)
     }
 
-    fn cave_floors(&self, x: i32, z: i32, width: i32) -> Vec<Floor> {
-        let mut floors: Vec<_> =
-            caves::near(self.0, x, z, width).iter().flat_map(|c| c.floors(self.0, x, z, width)).collect();
-        floors.extend(depths::near(self.0, x, z, width).iter().flat_map(|s| s.floors(self.0, x, z, width)));
-        floors
-    }
-
     fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>> {
         if lairs::may_be_near(z, far) { lairs::all(self.0) } else { Arc::default() }
-    }
-
-    fn nests(&self, x: i32, z: i32, width: i32) -> Vec<SpiderNest> {
-        let is_in = |n: &SpiderNest| (x..x + width).contains(&n.at.x) && (z..z + width).contains(&n.at.z);
-        depths::near(self.0, x, z, width).iter().flat_map(|s| s.nests.iter().copied()).filter(is_in).collect()
     }
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
@@ -159,16 +141,8 @@ impl Terrain for Unknown {
         Vec::new()
     }
 
-    fn cave_floors(&self, _: i32, _: i32, _: i32) -> Vec<Floor> {
-        Vec::new()
-    }
-
     fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
         Arc::default()
-    }
-
-    fn nests(&self, _: i32, _: i32, _: i32) -> Vec<SpiderNest> {
-        Vec::new()
     }
 
     fn runs_near(&self, _: i32, _: i32, _: i32) -> Vec<Run> {

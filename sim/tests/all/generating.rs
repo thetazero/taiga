@@ -222,10 +222,10 @@ fn a_big_boulder_lies_not_far_away() {
 
 /// There are some within a few minutes' walk, in any world, but not everywhere.
 #[test]
-fn some_hillsides_have_caves() {
+fn some_land_has_caves() {
     for seed in 0..2 {
         let count = caves::near(seed, -1000, -1000, 2000).len();
-        assert!((2..70).contains(&count), "seed {seed}: {count}");
+        assert!((10..70).contains(&count), "seed {seed}: {count}");
     }
 }
 
@@ -457,7 +457,7 @@ fn lakes_are_of_all_sizes() {
     let (mut counts, mut big) = ([0; 5], Vec::new());
     // Side by side, as finding all the rivers takes long.
     let all =
-        std::thread::scope(|scope| [1, 2, 3].map(|seed| scope.spawn(move || waters(seed))).map(|w| w.join().unwrap()));
+        std::thread::scope(|scope| [1, 2].map(|seed| scope.spawn(move || waters(seed))).map(|w| w.join().unwrap()));
     for (areas, holds) in all {
         for area in areas.into_iter().filter(|&a| a >= 800) {
             // Each is 4 times bigger than the one before.

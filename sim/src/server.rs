@@ -9,6 +9,7 @@ use crate::chunk::SIZE;
 use crate::net::{self, Door, Joined, Refusal};
 use crate::news::{News, Question, Teller};
 use crate::overview::Progress;
+use crate::regions::Regions;
 use crate::worlds::{self, Saver};
 use crate::{Action, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
 use serde::{Deserialize, Serialize};
@@ -307,8 +308,10 @@ fn open(start: Start, load_radius: i32, progress: &Progress) -> Result<(Sim, Opt
     if load_radius >= LOAD_RADIUS {
         sim.world.see_far(FAR_VIEW / SIZE);
         if is_played && sim.set_up_animals(progress).is_none() {
-            // Nothing else is there yet of a new one.
-            new.iter().for_each(|file| drop(std::fs::remove_file(Rules::file(file))));
+            // That's all that there may be of a new one yet.
+            for file in new.iter().flat_map(|file| [Rules::file(file), Regions::beside(file)]) {
+                let _ = std::fs::remove_file(file);
+            }
             return Err(GIVEN_UP.into());
         }
     }
