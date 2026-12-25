@@ -10,7 +10,7 @@ use taiga_sim::climate::{DAYS_IN_YEAR, time_of, year_and_day};
 use taiga_sim::save::Schematic;
 use taiga_sim::torus::near;
 use taiga_sim::{
-    Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Player, PlayerId, Point, Rules, Sim, Vitals, kept, worlds,
+    Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Me, Player, PlayerId, Point, Rules, Sim, Vitals, kept, worlds,
 };
 
 pub const USAGE: &str = "\
@@ -149,8 +149,7 @@ fn path(s: &str) -> Result<(PathBuf, &str), String> {
 }
 
 fn player_id(s: &str) -> Result<PlayerId, String> {
-    let id = u64::from_str_radix(s, 16).map_err(|_| format!("{s:?} isn't a player: `players` lists them"))?;
-    Ok(PlayerId(id))
+    s.parse().map_err(|()| format!("{s:?} isn't a player: `players` lists them"))
 }
 
 fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Result<[T; N], String> {
@@ -348,7 +347,7 @@ fn show(sim: &mut Sim, area: Area) {
 }
 
 fn tell_player(id: PlayerId, pos: Point, inventory: &Inventory) {
-    println!("player {:016x} at {pos}, with {:.1} in all:", id.0, inventory.weight().max(0.0));
+    println!("player {id} at {pos}, with {:.1} in all:", inventory.weight().max(0.0));
     for (item, count) in inventory.slots().iter().flatten() {
         println!("  {count} {}{}", item.name(), if inventory.wears(*item) { ", worn" } else { "" });
     }
@@ -420,7 +419,7 @@ fn paste(sim: &mut Sim, origin: IVec3, paste: &Paste) -> Result<(), String> {
     Ok(())
 }
 
-fn act(sim: &mut Sim, origin: &mut IVec3, command: Command) -> Result<(), String> {
+fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> Result<(), String> {
     let o = *origin;
     match command {
         Command::Origin(x, y, z) => {
@@ -504,11 +503,12 @@ fn act(sim: &mut Sim, origin: &mut IVec3, command: Command) -> Result<(), String
         Command::Export(area, file) => export(sim, area.at(o), &file)?,
         Command::Paste(what) => paste(sim, o, &what)?,
         Command::BringPlayer(id, file, at, look) => {
-            let from = open(&file.to_string_lossy())?;
+            let mut from = open(&file.to_string_lossy())?;
+            let id = claimed(&mut from, me, id);
             let look = look.map(|(yaw, pitch)| (yaw.to_radians(), pitch.to_radians()));
             sim.bring_player(&from, id, o.as_vec3() + at, look)?;
         }
-        Command::OwnBed(id, p) => sim.give_bed(id, o + p)?,
+        Command::OwnBed(id, p) => sim.give_bed(me.map_or(id, |me| me.now(id)), o + p)?,
         Command::Date(year, day, hour) => {
             let mut save = sim.save();
             save.set_time(time_of(year, day, hour.unwrap_or(sim.hour().into())));
@@ -537,7 +537,7 @@ impl Options {
                 "--save" => options.save = Some(path(value)?),
                 "--seed" => options.seed = Some(value.parse().ok()?),
                 "--out" => options.out = Some(path(value)?),
-                "--player" => options.player = Some(PlayerId(u64::from_str_radix(value, 16).ok()?)),
+                "--player" => options.player = Some(value.parse().ok()?),
                 "--script" => options.script = path(value)?,
                 _ => return None,
             }
@@ -563,6 +563,14 @@ pub fn run(args: &[String]) -> Option<Result<(), String>> {
     Options::parse(args).map(|options| edit(&options))
 }
 
+/// Have what whoever plays on this computer had in a world before there were keys be theirs, as when they join it. Returns
+/// what the player who's asked for is known by then, as it may be them, by their old number.
+fn claimed(from: &mut Sim, me: Option<Me>, id: PlayerId) -> PlayerId {
+    let Some(me) = me else { return id };
+    from.claim(me);
+    me.now(id)
+}
+
 /// Whoever is in a new world has no id yet. They're the one who plays, or they'd be gone once someone joins.
 fn name_player(sim: &mut Sim, player: PlayerId) {
     if sim.id == taiga_sim::UNNAMED && sim.known().all(|(id, ..)| id != player) {
@@ -586,21 +594,22 @@ fn edit(options: &Options) -> Result<(), String> {
         (Some(save), _) => open(&save.to_string_lossy())?,
         (None, seed) => Sim::new(seed.expect("it was checked"), LOAD_RADIUS),
     };
-    let player = match options.player {
-        Some(player) => player,
+    let (player, me) = match options.player {
+        Some(player) => (player, None),
         None => {
             // Whoever plays on this computer, or they'd come to the world as someone new, with nothing.
             kept::go_there();
             let identity = Identity::load();
             identity.save().map_err(|error| format!("couldn't save who you are: {error}"))?;
-            identity.player
+            sim.claim(identity.me());
+            (identity.key.id(), Some(identity.me()))
         }
     };
     name_player(&mut sim, player);
     sim.start_as(player);
     let mut origin = IVec3::ZERO;
     for (n, command) in commands {
-        act(&mut sim, &mut origin, command).map_err(|error| format!("{script}, line {n}: {error}"))?;
+        act(&mut sim, &mut origin, me, command).map_err(|error| format!("{script}, line {n}: {error}"))?;
     }
     if let Some(out) = &options.out {
         Rules::write(&sim.rules, out)?;
@@ -637,7 +646,7 @@ mod tests {
         assert_eq!(line("paste 1,-1,2 hut"), Command::Paste(whole));
         let bring =
             Command::BringPlayer(PlayerId(0x1f), path("\"World 1.taiga\"").unwrap().0, Vec3::new(0.5, 1.0, 2.0), None);
-        assert_eq!(line("bring-player 1f \"World 1.taiga\" 0.5,1,2"), bring);
+        assert_eq!(line("bring-player 000000000000001f \"World 1.taiga\" 0.5,1,2"), bring);
         assert_eq!(line("date 1,20 8.5"), Command::Date(1, 20, Some(8.5)));
         assert_eq!(Command::parse("  # nothing"), Ok(None));
     }
@@ -660,6 +669,24 @@ mod tests {
         assert_eq!((sim.id, sim.inventory.count(Item::Hatchet)), (PlayerId(5), 1));
         name_player(&mut sim, PlayerId(6));
         assert_eq!(sim.id, PlayerId(5), "they have a name");
+    }
+
+    #[test]
+    fn whoever_plays_is_brought_from_a_world_from_before_keys() {
+        let me = Me { id: taiga_sim::Key::from_secret([1; 32]).id(), was: PlayerId(7) };
+        // Either by their ID, or by the number they had.
+        for asked in [me.id, me.was] {
+            let mut from = Sim::new(1, 1);
+            from.start_as(me.was);
+            from.inventory.add(Item::Hatchet, 1);
+            let mut sim = Sim::new(2, 1);
+            name_player(&mut sim, me.id);
+            let id = claimed(&mut from, Some(me), asked);
+            sim.bring_player(&from, id, Vec3::new(0.5, 80.0, 0.5), None).unwrap();
+            assert_eq!((sim.id, sim.inventory.count(Item::Hatchet)), (me.id, 1));
+        }
+        // Someone else is who they are.
+        assert_eq!(claimed(&mut Sim::new(1, 1), Some(me), PlayerId(8)), PlayerId(8));
     }
 
     #[test]

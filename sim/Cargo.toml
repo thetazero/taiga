@@ -6,6 +6,8 @@ license = "AGPL-3.0-only"
 description = "The simulation: the world and the player. No graphics."
 
 [dependencies]
+# So that players can show who they are without telling their key.
+ed25519-dalek = "3"
 getrandom = "0.4.4"
 glam = { version = "0.34", features = ["serde"] }
 # So that a password can be proven without sending it, with `sha2`.

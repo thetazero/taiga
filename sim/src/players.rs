@@ -10,6 +10,7 @@ use crate::body::GAP;
 use crate::chunk::HEIGHT;
 use crate::hands::Use;
 use crate::heat::Here;
+use crate::key::Me;
 use crate::ladders::Hold;
 use crate::player::Input;
 use crate::sleds::Puller;
@@ -18,10 +19,39 @@ use crate::{
 };
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::str::FromStr;
 
-/// What a player is known by, so that they find their things again.
+/// What a player is known by, so that they find their things again. It's made from their `Key`, and safe to share.
+///
+/// Before there were keys, it was any number that fits in 64 bits, and whoever knew it could be them. Those are only good for
+/// `Sim::claim`. In tests, players have such numbers too.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, Serialize, Deserialize)]
-pub struct PlayerId(pub u64);
+pub struct PlayerId(pub u128);
+
+impl PlayerId {
+    /// Whether it's from before there were keys.
+    pub fn is_old(self) -> bool {
+        self.0 <= u64::MAX.into()
+    }
+}
+
+/// As players share it, and `FromStr` reads it.
+impl fmt::Display for PlayerId {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if self.is_old() { write!(f, "{:016x}", self.0) } else { write!(f, "{:032x}", self.0) }
+    }
+}
+
+impl FromStr for PlayerId {
+    type Err = ();
+
+    /// Only all of it, so that nobody is taken for someone else if some of it is missing.
+    fn from_str(s: &str) -> Result<Self, ()> {
+        let is_whole = [16, 32].contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit());
+        u128::from_str_radix(s, 16).ok().filter(|_| is_whole).map(Self).ok_or(())
+    }
+}
 
 /// Who's in a world that nobody has joined yet, as in tests and pictures. They aren't kept once someone does.
 pub const UNNAMED: PlayerId = PlayerId(0);
@@ -382,6 +412,34 @@ impl Sim {
         }
         self.is_empty = false;
         self.as_player(id, |sim| sim.arrive());
+    }
+
+    /// Someone who's yet to come was known by another number, from before there were keys: what was theirs is theirs under
+    /// their ID, unless that has something already. From then on, that number is of no use to anyone who knows it.
+    pub fn claim(&mut self, me: Me) {
+        let Me { id, was } = me;
+        if was == UNNAMED || !was.is_old() || self.known().any(|(known, ..)| known == id) {
+            return;
+        }
+        if let Some(person) = self.away.iter_mut().find(|p| p.id == was) {
+            person.id = id;
+        } else if self.id == was {
+            self.id = id;
+            // What they were doing when it was saved.
+            for sled in &mut self.sleds {
+                sled.rider = sled.rider.map(|rider| if rider == was { id } else { rider });
+                if sled.pulled == Some(Puller::Player(was)) {
+                    sled.pulled = Some(Puller::Player(id));
+                }
+            }
+            for boat in &mut self.boats {
+                let rowers = boat.rowers.iter_mut().map(|(rower, _)| rower);
+                rowers
+                    .chain(boat.dragged.as_mut().map(|(by, _)| by))
+                    .filter(|who| **who == was)
+                    .for_each(|who| *who = id);
+            }
+        }
     }
 
     /// For a world that was just loaded or made: only this one is here, and if it was them who was here last, they go on
@@ -762,6 +820,38 @@ mod tests {
             });
             assert!(same && loaded.others.len() == 1 && loaded.away.is_empty());
         }
+    }
+
+    #[test]
+    fn ids_are_read_as_theyre_shown() {
+        for id in [PlayerId(0x1f), PlayerId(u128::from(u64::MAX) + 1), PlayerId(u128::MAX)] {
+            assert_eq!(id.to_string().parse(), Ok(id));
+        }
+        assert!(["", "1f", "+000000000000001", &"f".repeat(31)].iter().all(|s| s.parse::<PlayerId>().is_err()));
+    }
+
+    #[test]
+    fn whoever_had_a_number_finds_their_things_by_their_id() {
+        let ids = [1, 2].map(|n| crate::Key::from_secret([n; 32]).id());
+        let sticks = |sim: &mut Sim, id| sim.as_player(id, |sim| sim.inventory.count(Item::Stick)).unwrap();
+        let mut sim = made::sim(1, 2);
+        sim.start_as(PlayerId(7));
+        sim.inventory.add(Item::Stick, 3);
+        sim.boats.push(crate::Boat::at(sim.player.pos, 0.0));
+        sim.boats[0].rowers = vec![(PlayerId(7), (0, 0))];
+        sim.join(FRIEND);
+        friend(&mut sim, |sim| sim.inventory.add(Item::Stick, 5));
+        sim.part(FRIEND);
+        for (id, was) in [(ids[0], PlayerId(7)), (ids[1], FRIEND)] {
+            sim.claim(Me { id, was });
+        }
+        sim.join(ids[1]);
+        assert_eq!(ids.map(|id| sticks(&mut sim, id)), [3, 5]);
+        assert_eq!(sim.boats[0].rowers, [(ids[0], (0, 0))]);
+        // Nobody else gets them by that number, nor by an ID, nor by none.
+        let thief = crate::Key::from_secret([3; 32]).id();
+        [PlayerId(7), FRIEND, ids[0], ids[1], UNNAMED].into_iter().for_each(|was| sim.claim(Me { id: thief, was }));
+        assert!(sim.known().count() == 2 && sim.known().all(|(id, ..)| ids.contains(&id)));
     }
 
     #[test]

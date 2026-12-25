@@ -155,7 +155,7 @@ saved! {
         caught_up: Vec<(i32, i32)>,
         caught_up_at: f64,
         /// Who's right here: one of those who were there when it was saved, or who left last.
-        player: u64,
+        player: u128,
         /// Everyone else who has played here.
         guests: Vec<Guest>,
     }
@@ -172,7 +172,7 @@ saved! {
 
     /// Another player.
     Guest {
-        id: u64,
+        id: u128,
         pos: DVec3,
         yaw: f32,
         pitch: f32,

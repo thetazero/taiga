@@ -129,6 +129,8 @@ struct App {
     /// As they are in the file.
     saved_settings: Settings,
     identity: Identity,
+    /// Once something was copied. On Linux, that's gone once this is.
+    clipboard: Option<arboard::Clipboard>,
     /// Looks for worlds that are open on this network, while they can be picked.
     lookout: Option<Lookout>,
     /// The world that the player is about to be in, once it's there.
@@ -247,6 +249,7 @@ impl App {
             settings,
             saved_settings: settings,
             identity,
+            clipboard: None,
             lookout: None,
             joining: None,
             loader: None,
@@ -469,6 +472,16 @@ impl App {
                     }
                 }
             }
+            menu::Action::CopyId => {
+                let id = self.identity.id_to_share();
+                let copied = match &id {
+                    Ok(id) => self.copy(id.to_string()).map_err(|error| format!("Couldn't copy it: {error}")),
+                    Err(error) => Err(format!("Couldn't save who you are: {error}")),
+                };
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    (menu.copied, menu.error) = (id.ok(), copied.err());
+                }
+            }
             menu::Action::Visit(address) => self.join(address, None),
             menu::Action::Open => {
                 if let hud::Screen::Menu(menu) = &mut self.mode {
@@ -480,6 +493,15 @@ impl App {
             menu::Action::Leave => self.leave(),
             menu::Action::Quit => event_loop.exit(),
         }
+    }
+
+    /// Have it be what's pasted next.
+    fn copy(&mut self, text: String) -> Result<(), arboard::Error> {
+        let clipboard = match &mut self.clipboard {
+            Some(clipboard) => clipboard,
+            none => none.insert(arboard::Clipboard::new()?),
+        };
+        clipboard.set_text(text)
     }
 
     /// Play in a saved world.
@@ -518,9 +540,9 @@ impl App {
             (menu.is_joining, menu.error) = (false, Some(format!("Couldn't save who you are: {error}")));
             return;
         }
-        let player = self.identity.player;
+        let (key, was) = (self.identity.key.clone(), self.identity.was);
         let to = address.clone();
-        let (news, _) = load_apart(move |tell| Client::join_telling(&to, player, password.as_deref(), tell));
+        let (news, _) = load_apart(move |tell| Client::join_telling(&to, &key, was, password.as_deref(), tell));
         self.joining = Some(Joining { address: Some(address), from: Page::Join, failed: "Couldn't join".into(), news });
     }
 
@@ -589,7 +611,7 @@ impl App {
     }
 
     fn start_from(&mut self, from: Page, failed: String, world: Start, load_radius: i32) {
-        let player = self.identity.player;
+        let player = self.identity.me();
         let start = move |tell: &mut dyn FnMut(u8) -> bool| Client::start_telling(world, load_radius, player, tell);
         let last = self.loader.take();
         let (news, loader) = load_apart(move |tell| {
@@ -1200,7 +1222,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use taiga_sim::server::Host;
-    use taiga_sim::{PlayerId, Rules};
+    use taiga_sim::{Guard, Key, Rules};
 
     /// Draw frames until something is so, and then some more, in which it has to stay like that. It waits for long, as worlds load
     /// slowly beside many other tests. Whether a test is too slow is up to `tools/time-tests.py`.
@@ -1227,10 +1249,14 @@ mod tests {
         Client::start(start, 1, UNNAMED).unwrap()
     }
 
-    fn new_app(player: u64) -> App {
+    fn key(n: u8) -> Key {
+        Key::from_secret([n; 32])
+    }
+
+    fn new_app(player: u8) -> App {
         App::new(
             Settings::default(),
-            Identity { player: PlayerId(player), address: String::new(), character: None },
+            Identity { key: key(player), was: UNNAMED, address: String::new(), character: None },
             Audio::silent(),
             Start::Made(1),
             1,
@@ -1281,7 +1307,8 @@ mod tests {
 
     /// A world elsewhere, and its address.
     fn elsewhere(password: Option<&str>) -> (Host, String) {
-        let host = Host::start(Start::Made(1), 1, 0, password.map(String::from)).unwrap();
+        let host =
+            Host::start(Start::Made(1), 1, 0, Guard { password: password.map(String::from), whitelist: None }).unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)
     }
@@ -1290,7 +1317,7 @@ mod tests {
     fn the_main_menu_is_there_after_leaving_a_world_elsewhere() {
         let mut app = new_app(31);
         let (host, address) = elsewhere(None);
-        let join = || Client::join(&address, PlayerId(31), None).unwrap();
+        let join = || Client::join(&address, &key(31), UNNAMED, None).unwrap();
         app.enter(join());
         pass_until(&mut app, is_played);
         app.pause();
@@ -1356,7 +1383,7 @@ mod tests {
     fn the_main_menu_is_there_after_losing_a_world_elsewhere() {
         let mut app = new_app(34);
         let (host, address) = elsewhere(None);
-        app.enter(Client::join(&address, PlayerId(34), None).unwrap());
+        app.enter(Client::join(&address, &key(34), UNNAMED, None).unwrap());
         pass_until(&mut app, is_played);
         host.stopper()();
         host.wait().unwrap();
@@ -1372,7 +1399,7 @@ mod tests {
             [(None, Some((Page::Password, false))), (Some("cat"), Some((Page::Password, true))), (Some("owl"), None)]
         {
             let (told, client) = channel();
-            let _ = told.send(Joined::Done(Client::join(&address, PlayerId(32), password)));
+            let _ = told.send(Joined::Done(Client::join(&address, &key(32), UNNAMED, password)));
             app.joining = Some(on_the_way(&address, client));
             app.watch_friends();
             assert_eq!(page(&app), asked);

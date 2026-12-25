@@ -1,9 +1,11 @@
 //! How clients elsewhere reach a server: over TCP, with each way one long compressed stream of messages.
 
+use crate::key::{Key, Me, Signed};
 use crate::nearby::Teller;
 use crate::news::News;
 use crate::players::PlayerId;
 use crate::server::{Heard, Request};
+use crate::whitelist::{Listed, Whitelist};
 use crate::wire::{self, In, Out};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::DeserializeOwned;
@@ -11,11 +13,12 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Where a server listens, unless another port is given.
 pub const PORT: u16 = 24_543;
@@ -30,6 +33,8 @@ const SILENCE: Duration = Duration::from_secs(20);
 const STILL_HERE: Duration = Duration::from_secs(4);
 /// How often to look whether anyone wants to come in. It goes on as long as the world is open, also when nobody is in it.
 const LOOKS: Duration = Duration::from_millis(100);
+/// How often to look whether the whitelist has changed.
+const READS: Duration = Duration::from_secs(1);
 /// The most bytes in a message.
 const MOST_ASKED: u32 = 1 << 20;
 const MOST_TOLD: u32 = 1 << 28;
@@ -41,7 +46,16 @@ const WINDOW: u32 = 22;
 struct Hello {
     /// From `told_version`. Other versions of the game have to understand this, so it stays one text.
     version: String,
-    player: PlayerId,
+    /// What they were known by before there were keys: see `Sim::claim`. Older versions have it here too.
+    was: u64,
+}
+
+/// What a client says to `Welcome::Prove`.
+#[derive(Serialize, Deserialize)]
+struct Proof {
+    player: Signed,
+    /// Of the password, if it has one.
+    password: Option<[u8; 32]>,
 }
 
 /// What a server says to that. Other versions of the game have to understand the first two.
@@ -50,9 +64,12 @@ enum Welcome {
     /// How far around players its world is loaded.
     In(i32),
     Refused(String),
-    /// It has a password, and wants `proof` of it, with this, which is never the same.
-    Prove([u8; 32]),
-    /// That wasn't it.
+    /// It wants a `Proof` with this, which is never the same.
+    Prove {
+        with: [u8; 32],
+        has_password: bool,
+    },
+    /// That wasn't the password.
     Wrong,
 }
 
@@ -82,6 +99,15 @@ fn wrong_version(said: &str, needed: &str, name: &str) -> Option<String> {
     // The first releases didn't say what they're called.
     let (version, theirs) = said.split_once(' ').unwrap_or((said, "an older one"));
     (version != needed).then(|| format!("it needs version {name}, and you have {theirs}"))
+}
+
+/// Who a server lets in. By default, that's anyone.
+#[derive(Default)]
+pub struct Guard {
+    /// Those who know this.
+    pub password: Option<String>,
+    /// Those whose ID is in this file. See `whitelist`.
+    pub whitelist: Option<PathBuf>,
 }
 
 /// How many letters a password can have.
@@ -227,21 +253,25 @@ fn prepare(stream: &TcpStream) -> io::Result<()> {
 pub(crate) struct Door {
     /// What they can reach it by.
     pub address: String,
+    /// Who may be in the world, if only some may.
+    pub listed: Option<Listed>,
     closed: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Door {
     /// For a world that's called this, and loaded this far around players. `inside` is who's in it by the
-    /// game it's part of. With a password, only those who know it are let in.
+    /// game it's part of. Whoever's taken off the whitelist has to be kicked by the server, which is told of it.
     pub fn open(
         port: u16,
         name: &str,
         load_radius: i32,
         inside: Option<PlayerId>,
-        password: Option<&str>,
+        guard: Guard,
         heard: Sender<Heard>,
     ) -> Result<Self, String> {
+        let mut whitelist = guard.whitelist.map(Whitelist::open).transpose()?;
+        let listed = whitelist.as_ref().map(|list| list.listed.clone());
         let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(|error| error.to_string())?;
         listener.set_nonblocking(true).map_err(|error| error.to_string())?;
         let port = listener.local_addr().map_or(port, |a| a.port());
@@ -250,25 +280,35 @@ impl Door {
         let mut teller = Teller::new(name, port).ok();
         let closed = Arc::new(AtomicBool::new(false));
         let is_closed = closed.clone();
-        let password: Option<Arc<str>> = password.map(Arc::from);
+        let password: Option<Arc<str>> = guard.password.map(Arc::from);
+        let known = listed.clone();
         let run = move || {
+            let mut last_read = Instant::now();
             while !is_closed.load(Ordering::Relaxed) {
                 if let Some(teller) = &mut teller {
                     teller.pass();
                 }
+                if let Some(list) = &mut whitelist
+                    && last_read.elapsed() > READS
+                {
+                    last_read = Instant::now();
+                    if list.look() {
+                        let _ = heard.send(Heard::Listed);
+                    }
+                }
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let (heard, password) = (heard.clone(), password.clone());
+                        let (heard, password, listed) = (heard.clone(), password.clone(), known.clone());
                         // It's fine if they leave again at once.
                         let _ = spawn("friend", move || {
-                            drop(let_in(stream, load_radius, inside, password.as_deref(), &heard))
+                            drop(let_in(stream, load_radius, inside, password.as_deref(), listed.as_ref(), &heard))
                         });
                     }
                     Err(_) => std::thread::sleep(LOOKS),
                 }
             }
         };
-        Ok(Self { address, closed, thread: Some(spawn("door", run).map_err(|error| error.to_string())?) })
+        Ok(Self { address, listed, closed, thread: Some(spawn("door", run).map_err(|error| error.to_string())?) })
     }
 }
 
@@ -311,6 +351,7 @@ fn let_in(
     load_radius: i32,
     inside: Option<PlayerId>,
     password: Option<&str>,
+    listed: Option<&Listed>,
     heard: &Sender<Heard>,
 ) -> io::Result<()> {
     static CLIENTS: AtomicU64 = AtomicU64::new(1);
@@ -322,16 +363,21 @@ fn let_in(
         return writer.send(&Welcome::Refused(why));
     }
     // Before anything else is told of the world.
-    if let Some(password) = password {
-        let mut with = [0; 32];
-        getrandom::fill(&mut with).map_err(io::Error::other)?;
-        writer.send(&Welcome::Prove(with))?;
-        // Those who don't know that there is one leave here, and come back with it.
-        if !is_proof(&reader.receive()?, password, &with) {
-            return writer.send(&Welcome::Wrong);
-        }
+    let mut with = [0; 32];
+    getrandom::fill(&mut with).map_err(io::Error::other)?;
+    writer.send(&Welcome::Prove { with, has_password: password.is_some() })?;
+    // Those who don't know that there's a password leave here, and come back with it.
+    let proof: Proof = reader.receive()?;
+    let Some(id) = proof.player.by(&with) else {
+        return writer.send(&Welcome::Refused("you couldn't show who you are".into()));
+    };
+    if password.is_some_and(|password| !proof.password.is_some_and(|proof| is_proof(&proof, password, &with))) {
+        return writer.send(&Welcome::Wrong);
     }
-    if hello.player == crate::UNNAMED || Some(hello.player) == inside {
+    if listed.is_some_and(|listed| !listed.has(id)) {
+        return writer.send(&Welcome::Refused("you aren't on its whitelist. Send its owner your ID".into()));
+    }
+    if Some(id) == inside {
         return writer.send(&Welcome::Refused("you're in that world already".into()));
     }
     writer.send(&Welcome::In(load_radius))?;
@@ -343,7 +389,8 @@ fn let_in(
         // Nothing they say counts any more.
         let _ = stream.shutdown(Shutdown::Both);
     })?;
-    if heard.send(Heard::Joined { client, player: hello.player, news }).is_ok() {
+    let player = Me { id, was: PlayerId(hello.was.into()) };
+    if heard.send(Heard::Joined { client, player, news }).is_ok() {
         let _ = reader
             .run(|all: Vec<Request>| all.into_iter().all(|request| heard.send(Heard::Said(client, request)).is_ok()));
     }
@@ -360,8 +407,9 @@ pub(crate) struct Joined {
     pub thread: JoinHandle<()>,
 }
 
-/// Connect to a server at an address, which may be a name, and have a port.
-pub(crate) fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<Joined, Refusal> {
+/// Connect to a server at an address, which may be a name, and have a port. `was` is what the player was known by before
+/// there were keys.
+pub(crate) fn join(address: &str, key: &Key, was: PlayerId, password: Option<&str>) -> Result<Joined, Refusal> {
     let address = address.trim();
     let found = address.to_socket_addrs().or_else(|_| (address, PORT).to_socket_addrs());
     let found: Vec<_> = found.map_err(|_| "there's no such address".to_string())?.collect();
@@ -376,11 +424,14 @@ pub(crate) fn join(address: &str, player: PlayerId, password: Option<&str>) -> R
     let greet = || -> io::Result<_> {
         prepare(&stream)?;
         let mut writer = Writer::new(stream.try_clone()?)?;
-        writer.send(&Hello { version: told_version(VERSION, VERSION_NAME), player })?;
+        writer.send(&Hello { version: told_version(VERSION, VERSION_NAME), was: was.0.try_into().unwrap_or(0) })?;
         let mut reader = Reader::new(stream.try_clone()?, MOST_TOLD)?;
         let mut welcome: Welcome = reader.receive()?;
-        if let (Welcome::Prove(with), Some(password)) = (&welcome, password) {
-            writer.send(&proof(password, with))?;
+        if let Welcome::Prove { with, has_password } = welcome
+            && (password.is_some() || !has_password)
+        {
+            let password = password.filter(|_| has_password).map(|password| proof(password, &with));
+            writer.send(&Proof { player: key.sign(&with), password })?;
             welcome = reader.receive()?;
         }
         stream.set_read_timeout(Some(SILENCE))?;
@@ -390,7 +441,7 @@ pub(crate) fn join(address: &str, player: PlayerId, password: Option<&str>) -> R
     let load_radius = match welcome {
         Welcome::In(load_radius) => load_radius,
         Welcome::Refused(why) => return Err(Refusal::Other(why)),
-        Welcome::Prove(_) => return Err(Refusal::Password { is_wrong: false }),
+        Welcome::Prove { .. } => return Err(Refusal::Password { is_wrong: false }),
         Welcome::Wrong => return Err(Refusal::Password { is_wrong: true }),
     };
     let (requests, asked) = std::sync::mpsc::channel();

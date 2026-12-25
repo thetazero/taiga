@@ -56,7 +56,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 /// Of saves that older versions of the game can't make sense of. New fields, blocks and so on don't need a new one.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// The oldest that can still be loaded.
 const OLDEST: u32 = 4;
 
