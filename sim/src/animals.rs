@@ -25,7 +25,7 @@ use crate::lodges::Den;
 use crate::meat::{Cure, Meat, Piece};
 use crate::metal::Tool;
 use crate::noise::{hash01, place_hash01, smoothstep};
-use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through};
+use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
@@ -107,6 +107,12 @@ const GETS_UP: f32 = 0.7;
 /// Through how much of the snow that it can dig through it goes for plants before bark, which is less work than those
 /// deeper down.
 const DIGS_GLADLY: f32 = 0.5;
+/// How far an animal gets at least between looks at whether it goes on to its meal, in blocks, or it's stuck.
+const GETS_ON: f32 = 0.3;
+/// Every how many ticks prey that keeps still listens, and goes on with what it does. `CHOOSES` is a multiple of it.
+const LISTENS: u32 = 10;
+/// Every how many ticks prey looks whether something matters more than what it does.
+const CHOOSES: u32 = 30;
 /// Ticks after it ate until it looks for more.
 const SWALLOWS: u32 = 90;
 /// How long until it looks again where there was nothing to eat, at least, in ticks.
@@ -115,7 +121,9 @@ const FINDS_NOTHING: f32 = 30.0 * crate::TICK_RATE;
 const FLEEING_TURNS: f32 = 0.3;
 /// How far it goes at a time with nothing to do, in blocks, and how many seconds it may stay there.
 const STROLLS: (f32, f32) = (3.0, 8.0);
-const RESTS: (f32, f32) = (2.2, 5.0);
+const RESTS: (f32, f32) = (5.0, 20.0);
+/// The same for those that look for food or for somewhere else to live, if they stay at all.
+const HALTS: (f32, f32) = (2.2, 5.0);
 /// Ticks until it gives up on getting there, as when it fell into a hole on the way.
 const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 /// How far from the player those that can't get to them wait.
@@ -661,8 +669,25 @@ pub struct Animal {
     #[serde(skip)]
     leaves: Option<(Point, f32)>,
     stamina: f32,
-    /// What it's about to eat.
+    /// What it does, if it lives like prey, once it has chosen.
+    #[serde(skip)]
+    pub(crate) doing: Option<Doing>,
+    /// Whether it kept still in the last tick, with nothing to fear, and how many ticks it has done nothing in since.
+    #[serde(skip)]
+    is_idle: bool,
+    #[serde(skip)]
+    skipped: u32,
+    /// The tick when it last did that.
+    #[serde(skip)]
+    did_at: u32,
+    /// What it's about to eat, and where it was when it last made sure of that.
     meal: Option<(IVec3, Meal)>,
+    #[serde(skip)]
+    checked_at: Option<Point>,
+    /// How many of the kinds of food that it goes for it has looked for in vain, while it waits for its turn to look on, and
+    /// the tick when it last had to wait.
+    #[serde(skip)]
+    pub(crate) looked_for: (usize, u32),
     /// The bees' nest that a bear is eating from, or just was.
     #[serde(skip)]
     raids: Option<Raid>,
@@ -704,6 +729,15 @@ pub struct Animal {
     pub(crate) lair: Option<Lair>,
     /// Where a dragon is off to hunt.
     pub(crate) hunts_at: Option<Flat>,
+    /// The nest that a dragon is off to, to drive out who lives there, and for how many more seconds it keeps out of the way
+    /// of others: see `dragons::territory`.
+    #[serde(skip)]
+    pub(crate) drives_out: Option<Lair>,
+    #[serde(skip)]
+    pub(crate) gives_way: f32,
+    /// Whether it gave way to one that came to drive it out of its nest.
+    #[serde(skip)]
+    pub(crate) gives_up_nest: bool,
     /// What it has in its claws where no player sees it. Otherwise, that's `kill`.
     pub(crate) carcass: Option<Box<Animal>>,
     /// Whether it's melting.
@@ -713,9 +747,8 @@ pub struct Animal {
     /// What it attacks with now, and seconds until it does again.
     pub attack: Option<Attack>,
     pub(crate) until_attack: f32,
-    /// Whether it fights up close, rather than from the air, and whether it's on its way into its cave.
+    /// Whether it fights up close, rather than from the air.
     pub(crate) closes_in: bool,
-    pub(crate) is_entering: bool,
     /// How a spider gets about.
     pub crawl: Crawl,
     /// How tall a frost walker stands, in blocks: less where it has to stoop.
@@ -734,6 +767,86 @@ pub(crate) const ANIMAL: usize = 42;
 const STEPS: f32 = 256.0;
 const TIME_STEPS: f32 = 960.0;
 
+/// What prey does. It goes on with it until that's over, or something matters more.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Doing {
+    /// To its lodge, or to the pile there with a log.
+    GoesToLodge,
+    FellsTree,
+    /// To a hoard.
+    BringsCone,
+    EatsFromHoard,
+    RunsUpTree,
+    /// To one that was made for it.
+    GoesToBed,
+    /// Also on its way to its burrow.
+    Sleeps,
+    LeavesBurrow,
+    Flees,
+    GoesToFeeder,
+    /// Its mother.
+    Follows,
+    KeepsToHerd,
+    EatsCrops,
+    /// What players stored.
+    Raids,
+    EatsFodder,
+    Eats,
+    Strolls,
+}
+
+impl Doing {
+    /// What one of a kind may do, from what matters the most. It can always do the last.
+    fn all(kind: Kind, afraid: bool) -> impl Iterator<Item = Self> {
+        use Doing::*;
+        let own: &[Self] = match (kind, afraid) {
+            (Kind::Beaver, false) => &[GoesToLodge, FellsTree],
+            (Kind::Beaver, true) => &[GoesToLodge],
+            (Kind::Squirrel, false) => &[BringsCone, EatsFromHoard, RunsUpTree],
+            (Kind::Squirrel, true) => &[RunsUpTree],
+            _ => &[],
+        };
+        let shared: &[Self] = if afraid {
+            &[LeavesBurrow, Flees]
+        } else {
+            &[
+                GoesToBed,
+                Sleeps,
+                LeavesBurrow,
+                GoesToFeeder,
+                Follows,
+                KeepsToHerd,
+                EatsCrops,
+                Raids,
+                EatsFodder,
+                Eats,
+                Strolls,
+            ]
+        };
+        own.iter().chain(shared).copied()
+    }
+
+    /// Whether one of a kind looks for what matters the most now, rather than go on with this. Each does so in another tick.
+    fn chooses(self, (kind, habit): (Kind, f32), afraid: bool, ticks: u32) -> bool {
+        !Self::all(kind, afraid).any(|doing| doing == self) || is_turn(habit, ticks, CHOOSES)
+    }
+}
+
+/// Whether it's the tick for something that an animal does every so many ticks. They don't all do it at once.
+fn is_turn(habit: f32, ticks: u32, every: u32) -> bool {
+    (ticks + (habit * CHOOSES as f32) as u32).is_multiple_of(every)
+}
+
+/// What's going on around an animal, for what it does.
+#[derive(Clone, Copy)]
+struct Scene<'a> {
+    threats: &'a [Creature],
+    /// The trees that beavers are felling.
+    felling: &'a [IVec3],
+    /// How it stood at a nest of bees until now.
+    was_up: Option<Raid>,
+}
+
 /// What an animal goes to eat.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Meal {
@@ -742,6 +855,24 @@ pub(crate) enum Meal {
     Tree,
     /// The honey in a nest of bees or a beehive.
     Nest,
+}
+
+impl Meal {
+    /// How close to it an animal has to be to eat, in blocks.
+    fn reach(self) -> f32 {
+        if self == Meal::Plant { 0.8 } else { 1.4 }
+    }
+}
+
+/// Whether an animal that went so many blocks since the last look goes on to its meal. It stands still to eat.
+fn gets_on(eats: bool, went: f32) -> bool {
+    eats || went >= GETS_ON
+}
+
+/// How many kinds of food an animal needn't look for again that looked for so many in vain until a tick. If that was a while
+/// ago, it did something else since, and may be elsewhere.
+fn looks_on((looked_for, at): (usize, u32), ticks: u32) -> usize {
+    if ticks.saturating_sub(at) <= 2 * CHOOSES { looked_for } else { 0 }
 }
 
 /// A bear at a nest of bees.
@@ -946,7 +1077,13 @@ impl Animal {
             warned: None,
             leaves: None,
             stamina: STAMINA,
+            doing: None,
+            is_idle: false,
+            skipped: 0,
+            did_at: 0,
             meal: None,
+            checked_at: None,
+            looked_for: (0, 0),
             raids: None,
             grazed: 0.0,
             until_meal: 0.0,
@@ -968,13 +1105,15 @@ impl Animal {
             alarmed: false,
             lair: None,
             hunts_at: None,
+            drives_out: None,
+            gives_way: 0.0,
+            gives_up_nest: false,
             carcass: None,
             too_warm: false,
             kill: None,
             attack: None,
             until_attack: 0.0,
             closes_in: false,
-            is_entering: false,
             crawl: Crawl::default(),
             stands: walker::TALL,
         }
@@ -1240,6 +1379,34 @@ impl Animal {
         }
     }
 
+    /// Whether it goes on doing nothing in this tick.
+    fn stays_idle(&self, ticks: u32) -> bool {
+        self.is_idle && self.fear <= 0.0 && !is_turn(self.habit, ticks, LISTENS)
+    }
+
+    /// Do nothing for a tick.
+    fn idle(&mut self) {
+        self.skipped += 1;
+        self.previous_pos = self.pos;
+        self.since_hit += TICK;
+    }
+
+    /// Seconds since the last tick in which it did something.
+    fn since_it_did(&self) -> f32 {
+        TICK * (self.skipped + 1) as f32
+    }
+
+    /// Whether it has something to do where it is for which it needn't move, and nothing goes on with it otherwise.
+    fn may_idle(&self) -> bool {
+        let stays = matches!(self.doing, Some(Doing::Sleeps | Doing::EatsCrops | Doing::Eats | Doing::Strolls));
+        stays
+            && self.on_ground
+            && self.fear <= 0.0
+            && self.raids.is_none()
+            && self.pull.is_none()
+            && self.climb.is_none()
+    }
+
     /// Whether it has been where it went for long enough, or where it gave up on getting there.
     pub(crate) fn sets_off(&mut self, ticks: u32) -> bool {
         if self.is_under_way(Aim::Anywhere) {
@@ -1250,7 +1417,7 @@ impl Animal {
             }
             self.route = None;
         }
-        self.until_turn -= TICK;
+        self.until_turn -= self.since_it_did();
         self.until_turn <= 0.0
     }
 
@@ -1280,7 +1447,11 @@ impl Animal {
             let to = paths::center(end) - self.pos;
             self.heading = heading::yaw(to);
         }
-        self.until_turn = if random.next() < 0.5 { 0.0 } else { random.between(RESTS.0, RESTS.1) };
+        self.until_turn = match self.bound.is_some() || self.finds_nothing {
+            true if random.next() < 0.5 => 0.0,
+            true => random.between(HALTS.0, HALTS.1),
+            false => random.between(RESTS.0, RESTS.1),
+        };
     }
 
     /// It was hurt from here: it fights who did it, if someone did, or runs. It's wild again if that was a player.
@@ -1339,7 +1510,7 @@ struct Others<'a> {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Biter {
     kind: Kind,
-    life: Life,
+    pub life: Life,
     pub who: Who,
     at: Point,
     /// How much health that takes.
@@ -1667,7 +1838,8 @@ impl Sim {
         let felling: Vec<_> = noted_as(|a| a.felling.is_some()).filter_map(|a| a.felling).collect();
         let warm = self.draws_walkers();
         let fires: Vec<_> = self.burning().collect();
-        let dragons: Vec<_> = noted_as(|a| a.kind == Kind::IceDragon).map(Rival::of).collect();
+        let dragons: Vec<_> =
+            noted.iter().filter(|n| n.1.kind == Kind::IceDragon).map(|&(i, a)| Rival::of(i, a)).collect();
         let mut bitten = Vec::new();
         self.forget_dug();
         let mut all = std::mem::take(&mut self.animals.all);
@@ -1812,10 +1984,23 @@ impl Sim {
     }
 
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, threats: &[Creature]) {
+        self.tick_among(animal, threats, &[]);
+    }
+
+    /// The same, where beavers are `felling` these trees.
+    pub(crate) fn tick_among(&mut self, animal: &mut Animal, threats: &[Creature], felling: &[IVec3]) {
+        // What it did before it was up to something else, such as flying, is over.
+        if self.ticks.saturating_sub(animal.did_at) > 1 {
+            (animal.doing, animal.is_idle, animal.skipped) = (None, false, 0);
+        }
+        animal.did_at = self.ticks;
+        if animal.stays_idle(self.ticks) {
+            return animal.idle();
+        }
         let was_up = animal.raids;
         animal.raids = Raid::next(was_up, None);
-        let eats_crops = animal.kind.eats(Food::Crops);
-        let wants_crops = eats_crops && animal.food < appetite(animal.kind, self.time);
+        let before = (animal.pos, animal.velocity);
+        let faced = animal.yaw;
         let threat = animal.hears_any(threats);
         if let Some(threat) = threat {
             animal.fear = animal.fear.max(3.0);
@@ -1830,130 +2015,152 @@ impl Sim {
             self.alarm(animal, Sound::Bark, !warned);
         }
         animal.fear -= TICK;
+        let afraid = animal.fear > 0.0;
         // It runs from what it notices itself.
-        if threat.is_some() || animal.fear <= 0.0 {
+        if threat.is_some() || !afraid {
             animal.warned_of = None;
         }
-        if animal.fear <= 0.0
-            && let Some(wanted) = self.come_home(animal, threats)
-        {
-            animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
-            return animal.step(&self.world, wanted, animal.hops);
+        let scene = Scene { threats, felling, was_up };
+        let goes_on = animal.doing.filter(|&doing| !doing.chooses((animal.kind, animal.habit), afraid, self.ticks));
+        let mut now = goes_on.and_then(|doing| Some((doing, self.does(animal, doing, scene)?)));
+        for doing in Doing::all(animal.kind, afraid) {
+            now = now.or_else(|| Some((doing, self.does(animal, doing, scene)?)));
         }
-        let tired = animal.is_tired(self.hour());
-        if animal.fear <= 0.0 && (tired || animal.hibernating) {
-            animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
-            let wanted = self.turn_in(animal);
-            return animal.step(&self.world, wanted, animal.hops);
-        }
-        animal.asleep = false;
-        if animal.kind == Kind::Deer && animal.fear <= 0.0 {
-            let autumn = season(self.time) == Season::Autumn;
-            let (sound, every) = if autumn { (Sound::Bellow, BELLOWS) } else { (Sound::Grunt, GRUNTS) };
-            self.speak_idly(animal, sound, every);
-        }
-        let speed = if animal.fear > 0.0 { animal.speed() } else { 1.5 };
-        // Its way may go through its burrow, and it isn't to be sent back then.
-        let knows_way = animal.fear <= 0.0 && animal.knows_way(self.ticks);
-        let leaving = if knows_way { None } else { self.turn_out(animal, speed) };
-        let calm = animal.fear <= 0.0 && leaving.is_none();
-        let follows = if calm {
-            self.follow_feeder(animal, threats).or_else(|| self.follow(animal)).or_else(|| self.keep_to_herd(animal))
-        } else {
-            None
-        };
-        let wants_crops = wants_crops && animal.fear <= 0.0 && leaving.is_none() && follows.is_none();
-        let crop = if wants_crops { self.find_crop(animal) } else { None };
-        let idle = animal.fear <= 0.0 && crop.is_none() && leaving.is_none() && follows.is_none();
-        let raid = if idle && animal.kind.eats(Food::Stores) && animal.food < appetite(animal.kind, self.time) {
-            self.raid(animal)
-        } else if idle && animal.life.tame {
-            self.eat_fodder(animal)
-        } else {
-            None
-        };
-        let full = match animal.kind {
-            // In winter, nothing that it eats is left.
-            kind if kind.species().fasts && season(self.time) == Season::Winter => 0.0,
-            kind if !kind.forages() => 0.0,
-            // In harness, it doesn't go off to eat until it has to.
-            _ if animal.pull.is_some() => HUNGRY,
-            kind => appetite(kind, self.time),
-        };
-        let meal = if idle && raid.is_none() && animal.food < full { self.find_meal(animal) } else { None };
-        // It stays where it is until it's down.
-        let gets_down =
-            was_up.is_some() && animal.fear <= 0.0 && meal.is_none_or(|m| Some(m.0) != was_up.map(|r| r.nest));
-        let random = &mut self.animals.random;
-        let wanted = if let Some(wanted) = leaving.or(raid).or(follows) {
-            wanted
-        } else if animal.fear > 0.0 {
-            animal.stamina = (animal.stamina - TICK).max(0.0);
-            let speed = flees_at(animal.kind, animal.speed(), animal.stamina);
-            animal.flee(&self.world, animal.warned_of.unwrap_or(animal.flees_from), speed, random)
-        } else if gets_down {
-            Vec3::ZERO
-        } else if let Some(crop) = crop {
-            animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
-            if (paths::center(crop) - animal.pos).with_y(0.0).length() > 0.9 {
-                animal.walk(&self.world, 1.2)
-            } else {
-                if random.next() < TICK / EATS_CROP {
-                    let feeds = self.world.at(crop).unwrap_or_default().worth();
-                    self.eat_crop(crop);
-                    animal.food = (animal.food + animal.kind.filled_by(feeds)).min(1.0);
-                }
-                Vec3::ZERO
+        animal.doing = now.map(|n| n.0);
+        if !afraid {
+            animal.stamina = (animal.stamina + 0.3 * animal.since_it_did()).min(STAMINA);
+            if animal.kind == Kind::Deer && !matches!(animal.doing, Some(Doing::GoesToBed | Doing::Sleeps)) {
+                let autumn = season(self.time) == Season::Autumn;
+                let (sound, every) = if autumn { (Sound::Bellow, BELLOWS) } else { (Sound::Grunt, GRUNTS) };
+                self.speak_idly(animal, sound, every * TICK / animal.since_it_did());
             }
-        } else if let Some((p, meal)) = meal {
-            animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
-            let to = toward(animal, p);
-            let (reach, time) = match meal {
-                Meal::Tree => (1.4, EATS_BARK),
-                Meal::Nest => (1.4, EATS_COMB),
-                Meal::Plant => {
-                    // Snow may have fallen since it was found.
-                    let finds = animal.kind.species().finds_under(f32::from(self.world.snow_hiding(p)));
-                    (0.8, EATS_PLANT / finds)
-                }
-            };
-            // It may pass under a nest on its way up to it.
-            let is_there = to.length() <= reach
-                && (meal != Meal::Nest
-                    || self.world.gets_at_nest(p, self.world.cell_under(animal.pos), animal.reaches_nests()));
-            if !is_there {
-                animal.walk(&self.world, 1.2)
-            } else {
-                animal.turn_to(to);
-                if meal == Meal::Nest {
-                    animal.raids = Raid::next(was_up, Some(p));
-                }
-                if random.next() < TICK / time {
-                    let feeds = if meal == Meal::Nest {
-                        self.make_noise(Sound::Eat, animal.middle());
-                        self.take_comb(p) as f32 * Item::Honey.feeds()
-                    } else {
-                        self.eat_growth(animal, p, meal == Meal::Tree)
-                    };
-                    animal.food = (animal.food + animal.kind.filled_by(feeds)).min(1.0);
-                    // It takes the next comb right away, if there's one.
-                    if meal != Meal::Nest || self.world.at(p).and_then(Block::combs).is_none_or(|n| n == 0) {
-                        animal.meal = None;
-                        animal.looked[Aim::Meal as usize] = self.ticks + SWALLOWS;
-                    }
-                }
-                Vec3::ZERO
+        }
+        // Not if it just got hold of a trunk.
+        if animal.climb.is_none() {
+            animal.step(&self.world, now.map_or(Vec3::ZERO, |n| n.1), animal.hops);
+        }
+        animal.is_idle =
+            animal.may_idle() && before == (animal.pos, animal.velocity) && (animal.yaw - faced).abs() < 1e-3;
+        animal.skipped = 0;
+    }
+
+    /// Prey does something for a tick: how it moves, or nothing if that's over, or it can't.
+    fn does(&mut self, animal: &mut Animal, doing: Doing, scene: Scene) -> Option<Vec3> {
+        let Scene { threats, felling, was_up } = scene;
+        animal.asleep &= matches!(doing, Doing::GoesToBed | Doing::Sleeps);
+        let is_hungry = animal.food < appetite(animal.kind, self.time);
+        match doing {
+            Doing::GoesToLodge => self.go_home(animal),
+            Doing::FellsTree => self.fell_for(animal, felling),
+            Doing::BringsCone => self.bring_cone(animal),
+            Doing::EatsFromHoard => self.eat_from_hoard(animal),
+            Doing::RunsUpTree => self.run_up_tree(animal),
+            Doing::GoesToBed => self.come_home(animal, threats),
+            Doing::Sleeps => {
+                let sleeps = animal.hibernating || animal.is_tired(self.hour());
+                sleeps.then(|| self.turn_in(animal))
             }
-        } else {
-            animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
+            Doing::LeavesBurrow => {
+                let afraid = animal.fear > 0.0;
+                // Its way may go through its burrow, and it isn't to be sent back then.
+                let knows_way = !afraid && animal.knows_way(self.ticks);
+                let speed = if afraid { animal.speed() } else { 1.5 };
+                if knows_way { None } else { self.turn_out(animal, speed) }
+            }
+            Doing::Flees => {
+                animal.stamina = (animal.stamina - TICK).max(0.0);
+                let speed = flees_at(animal.kind, animal.speed(), animal.stamina);
+                let from = animal.warned_of.unwrap_or(animal.flees_from);
+                Some(animal.flee(&self.world, from, speed, &mut self.animals.random))
+            }
+            Doing::GoesToFeeder => self.follow_feeder(animal, threats),
+            Doing::Follows => self.follow(animal),
+            Doing::KeepsToHerd => self.keep_to_herd(animal),
+            Doing::EatsCrops => {
+                let crop = if is_hungry && animal.kind.eats(Food::Crops) { self.find_crop(animal) } else { None }?;
+                Some(if was_up.is_some() { Vec3::ZERO } else { self.go_and_eat_crop(animal, crop) })
+            }
+            Doing::Raids if is_hungry && animal.kind.eats(Food::Stores) => self.raid(animal),
+            Doing::Raids => None,
+            Doing::EatsFodder => {
+                if animal.life.tame {
+                    self.eat_fodder(animal)
+                } else {
+                    None
+                }
+            }
+            Doing::Eats => {
+                let full = match animal.kind {
+                    // In winter, nothing that it eats is left.
+                    kind if kind.species().fasts && season(self.time) == Season::Winter => 0.0,
+                    kind if !kind.forages() => 0.0,
+                    // In harness, it doesn't go off to eat until it has to.
+                    _ if animal.pull.is_some() => HUNGRY,
+                    kind => appetite(kind, self.time),
+                };
+                let meal = if animal.food < full { self.find_meal(animal) } else { None }?;
+                // It stays where it is until it's down.
+                let gets_down = was_up.is_some_and(|r| r.nest != meal.0);
+                Some(if gets_down { Vec3::ZERO } else { self.go_and_eat(animal, meal, was_up) })
+            }
             // In harness, it stands and waits.
-            if animal.pull.is_some() { Vec3::ZERO } else { animal.wander(&self.world, self.ticks, 1.2, random) }
+            Doing::Strolls if was_up.is_some() || animal.pull.is_some() => Some(Vec3::ZERO),
+            Doing::Strolls => Some(animal.wander(&self.world, self.ticks, 1.2, &mut self.animals.random)),
+        }
+    }
+
+    /// An animal goes to a crop, and eats it once it's there: how it moves.
+    fn go_and_eat_crop(&mut self, animal: &mut Animal, crop: IVec3) -> Vec3 {
+        if (paths::center(crop) - animal.pos).with_y(0.0).length() > 0.9 {
+            return animal.walk(&self.world, 1.2);
+        }
+        if self.animals.random.next() < animal.since_it_did() / EATS_CROP {
+            let feeds = self.world.at(crop).unwrap_or_default().worth();
+            self.eat_crop(crop);
+            animal.food = (animal.food + animal.kind.filled_by(feeds)).min(1.0);
+        }
+        Vec3::ZERO
+    }
+
+    /// An animal goes to its meal, and eats it once it's there: how it moves.
+    fn go_and_eat(&mut self, animal: &mut Animal, (p, meal): (IVec3, Meal), was_up: Option<Raid>) -> Vec3 {
+        if !self.gets_at(animal, (p, meal)) {
+            return animal.walk(&self.world, 1.2);
+        }
+        let time = match meal {
+            Meal::Tree => EATS_BARK,
+            Meal::Nest => EATS_COMB,
+            // Snow may have fallen since it was found.
+            Meal::Plant => EATS_PLANT / animal.kind.species().finds_under(f32::from(self.world.snow_hiding(p))),
         };
-        animal.step(&self.world, wanted, animal.hops);
+        animal.turn_to(toward(animal, p));
+        if meal == Meal::Nest {
+            animal.raids = Raid::next(was_up, Some(p));
+        }
+        if self.animals.random.next() < animal.since_it_did() / time {
+            let feeds = if meal == Meal::Nest {
+                self.make_noise(Sound::Eat, animal.middle());
+                self.take_comb(p) as f32 * Item::Honey.feeds()
+            } else {
+                self.eat_growth(animal, p, meal == Meal::Tree)
+            };
+            animal.food = (animal.food + animal.kind.filled_by(feeds)).min(1.0);
+            // It takes the next comb right away, if there's one.
+            if meal != Meal::Nest || self.world.at(p).and_then(Block::combs).is_none_or(|n| n == 0) {
+                animal.meal = None;
+                animal.looked[Aim::Meal as usize] = self.ticks + SWALLOWS;
+            }
+        }
+        Vec3::ZERO
     }
 
     /// An animal eats a plant, or the bark of a tree. Returns how much that feeds.
     fn eat_growth(&mut self, animal: &mut Animal, p: IVec3, is_tree: bool) -> f32 {
+        // Others may have been there first.
+        let is_there = if is_tree { self.world.has_bark_left(p) } else { self.world.has_plant(p, f32::INFINITY) };
+        if !is_there {
+            return 0.0;
+        }
         let plant = self.world.plant_at(p);
         let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
         let uses = if animal.life.tame { 1.0 } else { animal.kind.uses_up() };
@@ -1977,11 +2184,38 @@ impl Sim {
         self.crops_near(at, SMELLS_CROPS).find(|p| p.xz() == end.xz() && (end.y - p.y).abs() <= 1)
     }
 
-    /// What an animal goes to eat, if it gets to anything.
+    /// Whether an animal is close enough to a meal to eat it.
+    fn gets_at(&self, animal: &Animal, (p, meal): (IVec3, Meal)) -> bool {
+        // It may pass under a nest on its way up to it.
+        let is_at_nest = || self.world.gets_at_nest(p, self.world.cell_under(animal.pos), animal.reaches_nests());
+        toward(animal, p).length() <= meal.reach() && (meal != Meal::Nest || is_at_nest())
+    }
+
+    /// Whether an animal goes on with the meal that it chose, rather than look for the best again.
+    fn keeps_meal(&self, animal: &Animal, (p, meal): (IVec3, Meal)) -> bool {
+        let went = animal.checked_at.map_or(0.0, |from| from.distance(animal.pos));
+        gets_on(self.gets_at(animal, (p, meal)), went)
+            && match meal {
+                Meal::Plant => self.world.has_plant(p, animal.kind.species().digs),
+                Meal::Tree => self.world.has_bark_left(p),
+                Meal::Nest => self.world.at(p).and_then(Block::combs).is_some_and(|n| n > 0),
+            }
+    }
+
+    /// What an animal goes to eat, if it gets to anything. Once it has chosen, it goes there and eats, unless that's gone, or
+    /// it's stuck on the way.
     pub(crate) fn find_meal(&self, animal: &mut Animal) -> Option<(IVec3, Meal)> {
         let on_it =
             animal.route.as_ref().is_some_and(|r| matches!(r.aim, Aim::Meal | Aim::Honey) && self.ticks < r.until);
         if on_it && animal.meal.is_some() {
+            return animal.meal;
+        }
+        let is_bound = animal.route.as_ref().is_some_and(|r| matches!(r.aim, Aim::Meal | Aim::Honey));
+        if let Some(meal) = animal.meal.filter(|_| is_bound)
+            && self.keeps_meal(animal, meal)
+        {
+            animal.checked_at = Some(animal.pos);
+            animal.go_on_until(self.ticks + LOOKS);
             return animal.meal;
         }
         animal.meal = None;
@@ -2016,13 +2250,20 @@ impl Sim {
             (true, Meal::Plant, &deep_plants),
         ];
         let gives_up = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
-        for (_, meal, find) in far.chain(choices).filter(|c| c.0) {
+        // It looks on where it was when it had to wait, or it would never get to the last of them, and so never give up.
+        let looked_for = looks_on(std::mem::take(&mut animal.looked_for), self.ticks);
+        for (i, (_, meal, find)) in far.chain(choices).enumerate().skip(looked_for).filter(|(_, c)| c.0) {
             let aim = if meal == Meal::Nest { Aim::Honey } else { Aim::Meal };
             if aim == Aim::Honey && self.ticks < animal.looked[aim as usize] {
                 continue;
             }
-            let found: Vec<_> = find().into_iter().filter(by_water).collect();
             animal.looked[aim as usize] = 0;
+            // Before it looks for food, as that takes long, and it would do so again each tick until it's its turn.
+            if self.has_to_wait(animal) {
+                animal.looked_for = (i, self.ticks);
+                return None;
+            }
+            let found: Vec<_> = find().into_iter().filter(by_water).collect();
             let goals = || match meal {
                 Meal::Plant => paths::columns(found.iter().copied(), 1, 1),
                 Meal::Tree => found.iter().flat_map(|p| paths::beside(*p)).collect(),
@@ -2043,6 +2284,7 @@ impl Sim {
                     Meal::Nest => world.gets_at_nest(**p, end, reaches),
                 };
                 animal.meal = found.iter().find(is_there).map(|p| (*p, meal));
+                animal.checked_at = Some(animal.pos);
                 animal.finds_nothing = false;
                 return animal.meal;
             }
@@ -2657,12 +2899,7 @@ impl Sim {
             young.nest = Some(at.floor().as_ivec3());
             young.herd = mother.and_then(|m| m.herd);
             young
-        } else if let Some(mother) = self.animals.ecology.dragons.iter().find(is_mother) {
-            // It hatched where no player is.
-            let mut young = Animal::at(kind, mother.lair.map_or(mother.pos, |l| l.middle()));
-            (young.food, young.health, young.life) = (Newborn::FOOD, life.health(kind), life);
-            young.lair = mother.lair;
-            self.animals.ecology.dragons.push(young);
+        } else if self.animals.ecology.bear_away(new) {
             return;
         } else if let Some(mother) = mother {
             let mut young = Animal::at(kind, mother.pos);
@@ -3033,5 +3270,67 @@ mod tests {
         sim.world.set(p, Block::Air);
         sim.tick(&Input::default());
         assert!(!sim.animals.dug.contains_key(&p));
+    }
+
+    #[test]
+    fn prey_goes_on_with_what_it_does_until_it_is_scared_or_its_time_to_choose() {
+        let chooses = |doing: Doing, afraid, ticks| doing.chooses((Kind::Deer, 0.5), afraid, ticks);
+        assert_eq!((1..=CHOOSES).filter(|t| chooses(Doing::Eats, false, *t)).count(), 1);
+        assert!(chooses(Doing::Eats, true, 1) && chooses(Doing::Flees, false, 1));
+        assert!(!chooses(Doing::Flees, true, 1) && !chooses(Doing::Eats, false, 1));
+        let first = |kind| Doing::all(kind, true).next();
+        assert_eq!(first(Kind::Squirrel), Some(Doing::RunsUpTree));
+        assert_eq!(first(Kind::Beaver), Some(Doing::GoesToLodge));
+    }
+
+    #[test]
+    fn a_hungry_deer_goes_to_eat_and_runs_as_soon_as_its_scared() {
+        let mut sim = crate::made::sim(1, 1);
+        (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let shrub = top + IVec3::X * 4;
+        sim.world.set(shrub, Block::Shrub);
+        sim.world.find_plants(ChunkPos::of_block(shrub.x, shrub.z));
+        let mut deer = Animal::at(Kind::Deer, paths::center(top));
+        deer.food = 0.1;
+        let mut tick = |deer: &mut Animal| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.tick_prey(deer, &[]);
+            deer.doing
+        };
+        assert_eq!(tick(&mut deer), Some(Doing::Eats));
+        deer.fear = 1.0;
+        assert_eq!(tick(&mut deer), Some(Doing::Flees));
+        deer.fear = 0.0;
+        assert_eq!(tick(&mut deer), Some(Doing::Eats));
+    }
+
+    #[test]
+    fn a_calm_deer_does_nothing_most_of_the_time_until_its_scared() {
+        assert!(CHOOSES.is_multiple_of(LISTENS));
+        let mut sim = crate::made::sim(1, 1);
+        (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let mut deer = Animal::at(Kind::Deer, paths::center(top));
+        deer.food = 1.0;
+        let mut tick = |deer: &mut Animal| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.tick_prey(deer, &[]);
+            deer.skipped > 0
+        };
+        let all = 60 * crate::TICK_RATE as u32;
+        let idle = (0..all).filter(|_| tick(&mut deer)).count() as u32;
+        assert!(idle > all / 3, "{idle} of {all} ticks");
+        while !tick(&mut deer) {}
+        deer.fear = 1.0;
+        tick(&mut deer);
+        assert_eq!(deer.doing, Some(Doing::Flees), "at once");
+    }
+
+    #[test]
+    fn it_looks_for_all_food_again_if_it_did_something_else_meanwhile() {
+        assert_eq!([100, 100 + CHOOSES, 100 + 10 * CHOOSES].map(|ticks| looks_on((2, 100), ticks)), [2, 2, 0]);
     }
 }

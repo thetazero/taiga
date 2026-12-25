@@ -510,12 +510,12 @@ mod tests {
             let count = new.iter().filter(|g| g.1 == Some(stage)).count();
             assert!(count > 2, "stage {stage}: {count} of {}", new.len());
         }
-        left.let_grow(2.0);
+        left.let_grow(1.25);
         assert!(new.iter().all(|&(p, was)| stage(&left, p) >= was));
         let can: Vec<_> = new.iter().filter(|g| g.1 < Some(grass::STAGES)).collect();
         let grew = can.iter().filter(|g| stage(&left, g.0) > g.1).count();
         assert!(grew * 3 > can.len(), "{grew} of {}", can.len());
-        (0..16).for_each(|_| stayed.let_grow(0.125));
+        (0..10).for_each(|_| stayed.let_grow(0.125));
         let grown =
             |world: &World| all(world, |b| b.is_plant()).into_iter().map(|p| (p, world.at(p))).collect::<Vec<_>>();
         assert!(grown(&left) != grown(&settled()));
@@ -629,7 +629,7 @@ mod tests {
             world.let_grow(12.0);
         }
         let grassy = all(&world, Block::is_grassy).len();
-        let share = all(&world, Block::is_tall_grass).len() as f32 / grassy as f32;
+        let share = all(&world, |b| b.grass_stage().is_some()).len() as f32 / grassy as f32;
         assert!((0.4..0.95).contains(&share), "{share}");
     }
 

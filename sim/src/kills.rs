@@ -3,6 +3,7 @@
 
 use crate::animals::{Animal, is_clear, share_catch};
 use crate::carcasses::EATEN;
+use crate::dragons::FLIES;
 use crate::dragons::{Strike, reach};
 use crate::lairs::Lair;
 use crate::{Point, Sim, Sound, TICK, World, eases};
@@ -130,9 +131,9 @@ impl Sim {
                     dragon.kill = None;
                     return;
                 }
-                self.go(dragon, lair, kill.at);
+                self.world.soar(dragon, kill.at, FLIES);
             }
-            Grip::Held if !dragon.is_at(lair.middle()) => self.go(dragon, lair, lair.middle()),
+            Grip::Held if !dragon.is_at(lair.middle()) => self.world.soar(dragon, lair.middle(), FLIES),
             Grip::Held => {
                 dragon.step(&self.world, Vec3::ZERO, false);
                 if dragon.on_ground {

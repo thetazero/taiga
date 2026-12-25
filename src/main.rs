@@ -84,7 +84,7 @@ usage: taiga
        taiga ways FILE.png [SEED]
        (draws where animals can walk in the whole world: each land that's cut off by water has a color)
        taiga regions FOLDER [SEED] [YEARS]
-       (runs the animals of a whole new world for some years, and writes tables of them)
+       (runs the animals of a whole new world for some years, or 3, and writes tables of them)
        taiga geothermal FILE.png [SEED]
        (draws how much heat there is under the whole world)
        taiga bench [--low-graphics true] [--view-distance BLOCKS] [--size WIDTH,HEIGHT] [--seconds SECONDS] [--warm-up SECONDS] [--seed SEED] [--save FILE] [--hour HOUR] [--storm true] [--walk false] [--known true]
@@ -154,7 +154,7 @@ fn main() {
     if let [command, folder, rest @ ..] = &args[..]
         && command == "regions"
     {
-        let (seed, years) = (number(rest, 0, SEED), number(rest, 1, 40));
+        let (seed, years) = (number(rest, 0, SEED), number(rest, 1, 3));
         taiga_sim::regions::record::record(folder.as_ref(), seed, years, rest.iter().any(|a| a == "trials"))
             .expect("the tables can be written");
         return;

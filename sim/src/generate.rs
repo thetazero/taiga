@@ -86,6 +86,24 @@ fn seabed(height: f32, sunk: f32) -> f32 {
     mix([height, level], smoothstep(0.0, 10.0, sunk))
 }
 
+/// How high the ground is where the land would be this high, given how far it has sunk.
+fn height_at(height: f32, sunk: f32) -> f32 {
+    seabed(height, sunk).clamp(8.0, HEIGHT as f32 - 24.0)
+}
+
+/// The opening under a bridge, given how far the land has sunk. It moves along with the ground, or in the ocean it could be under
+/// all of the world. There's none if nothing is left of it under enough rock.
+fn sunk_opening([low, high]: [i32; 2], top: f32, sunk: f32) -> Option<[i32; 2]> {
+    if sunk <= 0.0 {
+        return Some([low, high]);
+    }
+    let moved = |y: i32| height_at(y as f32, sunk) as i32;
+    // Lower where the rock over it would get too thin, so that the middle, where it's thinnest, doesn't close first.
+    let highest = height_at(top, sunk) as i32 - mountains::THIN as i32;
+    let (low, high) = (moved(low - 1) + 1, moved(high).min(highest));
+    (high > low).then_some([low, high])
+}
+
 /// The depth that the ocean gets close to, in blocks.
 const SEABED: f32 = 45.0;
 
@@ -139,6 +157,13 @@ pub fn under_bridge(seed: u32, x: i32, z: i32) -> Option<[i32; 2]> {
     column(seed, x, z).open
 }
 
+/// Whether there's water in a column, also if that's under a bridge of rock.
+pub(crate) fn has_water(seed: u32, x: i32, z: i32) -> bool {
+    let column = column(seed, x, z);
+    let lowest = column.open.map_or(column.height as i32 + 1, |[low, _]| low);
+    lowest <= column.level
+}
+
 #[derive(Clone, Copy)]
 struct Column {
     height: f32,
@@ -173,7 +198,8 @@ fn column(seed: u32, x: i32, z: i32) -> Column {
     if shaped.away > ISLAND_REACH {
         height = height.max(here.island);
     }
-    let height = seabed(height, here.sunk).clamp(8.0, HEIGHT as f32 - 24.0);
+    let open = open.and_then(|open| sunk_opening(open, height, here.sunk));
+    let height = height_at(height, here.sunk);
     let level = shaped.level.unwrap_or(WATER_LEVEL).max(WATER_LEVEL);
     let column = Column { height, level, away: shaped.away, spring: shaped.spring, open };
     KNOWN.with_borrow_mut(|known| known[index] = Some((key, column)));
@@ -681,7 +707,7 @@ impl Glimpse {
 /// How high the ground of a column is, as in `glimpse`.
 fn glimpse_height(seed: u32, x: i32, z: i32, lay: &Lay) -> f32 {
     let height = rugged(seed, x as f32, z as f32, lay, f32::INFINITY, lay.height).0.max(lay.island);
-    seabed(height, lay.sunk).clamp(8.0, HEIGHT as f32 - 24.0)
+    height_at(height, lay.sunk)
 }
 
 /// The same, as in `glimpse`.
@@ -1286,4 +1312,21 @@ pub(crate) fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVe
         tree(seed, x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL)).is_some_and(|t| t.is_at(x, z))
     };
     (cells.iter().all(lies) && !cells.iter().any(blocked)).then_some((cells, block))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_opening_under_a_bridge_sinks_no_deeper_than_the_seabed() {
+        assert_eq!(sunk_opening([20, 40], 50.0, 0.0), Some([20, 40]), "nothing sank here");
+        // It stands out of the water, and one can still pass.
+        let [low, high] = sunk_opening([10, 60], 66.0, 30.0).unwrap();
+        assert!(low > 10 && low < WATER_LEVEL && high == 60, "{low}, {high}");
+        assert_eq!(sunk_opening([-17, -9], -4.0, 60.0), None, "it's too thin there");
+        // The rock over the middle is the thinnest.
+        let [middle, side] = [36, 33].map(|high| sunk_opening([17, high], 40.5, 20.0));
+        assert!(middle.is_some() && side.is_some(), "{middle:?}, {side:?}");
+    }
 }

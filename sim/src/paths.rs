@@ -26,7 +26,7 @@ use std::collections::BinaryHeap;
 
 /// How many cells one looks at, at most: for something, and for somewhere around it to go. Once all have looked at as
 /// many for something in a tick, the rest have to wait for the next.
-const MOST: usize = 2000;
+pub(crate) const MOST: usize = 2000;
 const AROUND_IT: usize = 250;
 /// How many areas one looks at, at most.
 const MOST_AREAS: usize = 1000;
@@ -42,7 +42,7 @@ const PLANS: usize = 6;
 /// Every how many cells of a long way are places to go by.
 const PLACES: usize = 12;
 /// Ticks between looking for a way, also for whoever is after someone that moves.
-const LOOKS: u32 = 60;
+pub(crate) const LOOKS: u32 = 60;
 pub(crate) const LOOKS_QUICKLY: u32 = 20;
 /// And until the young that can't get to their mother look again: many can't for long, and finding that out takes the most.
 const LOOKS_FOR_MOTHER: u32 = 5 * LOOKS;
@@ -934,17 +934,24 @@ impl Animal {
         !on_it && ticks >= self.looked[aim as usize]
     }
 
+    /// Keep to the way it's on until this tick, before it looks for a better one.
+    pub(crate) fn go_on_until(&mut self, tick: u32) {
+        if let Some(route) = &mut self.route {
+            route.until = tick;
+        }
+    }
+
+    /// Whether it's in the air, so that it goes on as it does.
+    fn cant_turn(&self) -> bool {
+        self.is_in_the_air() && !self.kind.swims()
+    }
+
     pub(crate) fn is_under_way(&self, aim: Aim) -> bool {
         self.next_to(aim).is_some()
     }
 }
 
 impl Sim {
-    /// Whether so many looked for a way in this tick that the rest have to wait for the next.
-    pub(crate) fn has_to_wait(&self) -> bool {
-        self.animals.looks.get() >= MOST
-    }
-
     /// What's in an animal's way to the cell it goes to next.
     pub(crate) fn obstacle(&self, animal: &Animal, next: IVec3) -> Option<IVec3> {
         let gait = animal.gait();
@@ -965,7 +972,7 @@ impl Sim {
     /// The nearest by foot of some cells that an animal gets to. If it's too far to tell, it's the nearest one.
     pub(crate) fn nearest_reached(&self, animal: &Animal, goals: &PlaceSet<IVec3>) -> Option<IVec3> {
         let looks = &self.animals.looks;
-        if self.has_to_wait() || animal.is_in_the_air() {
+        if self.have_looked_enough() || animal.is_in_the_air() {
             return None;
         }
         let reach = Reach::look(&self.world, &animal.gait(), (animal.pos, animal.size().0), goals, MOST)?;
@@ -979,6 +986,16 @@ impl Sim {
     pub(crate) fn gets_to(&self, animal: &mut Animal, aim: Aim, at: Point) -> bool {
         let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);
         self.finds_way(animal, aim, (Through::Nothing, true), goal) == Some(true)
+    }
+
+    /// Whether all animals have looked at so much in this tick that the rest have to wait for the next.
+    pub(crate) fn have_looked_enough(&self) -> bool {
+        self.animals.looks.get() >= MOST
+    }
+
+    /// Whether an animal can't look for a new way in this tick: it's in the air, or others have looked at so much already.
+    pub(crate) fn has_to_wait(&self, animal: &Animal) -> bool {
+        animal.cant_turn() || self.have_looked_enough()
     }
 
     /// Set an animal on its way to the nearest of some goals. Returns whether it gets there, or at least `closer`, if it
@@ -995,7 +1012,7 @@ impl Sim {
         let apart = (animal.habit * LOOKS_QUICKLY as f32) as u32;
         let until = self.ticks + apart + if quick { LOOKS_QUICKLY } else { LOOKS };
         let is_on_it = animal.route.as_ref().is_some_and(|r| r.aim == aim);
-        if animal.is_in_the_air() && !animal.kind.swims() {
+        if animal.cant_turn() {
             return is_on_it.then_some(true);
         }
         if let Some(route) = animal.route.as_ref().filter(|r| r.aim == aim && self.ticks < r.until) {
@@ -1006,7 +1023,7 @@ impl Sim {
             return Some(false);
         }
         let looks = &self.animals.looks;
-        if self.has_to_wait() {
+        if self.have_looked_enough() {
             return is_on_it.then_some(true);
         }
         animal.looked[aim as usize] = self.ticks + apart + gives_up_for(aim);
