@@ -1426,7 +1426,11 @@ mod tests {
 
         fn add(&mut self, id: u64, told: Receiver<News>, delay: f64, uneven: f64) {
             let (link, sent, here, news) = Link::new(id != HERE);
-            news.send(told.recv().unwrap()).unwrap();
+            let (mut first, mut known) = (told.recv().unwrap(), Default::default());
+            if id != HERE {
+                first = over_network(&first, &mut known);
+            }
+            news.send(first).unwrap();
             let world = &self.server.sim.world;
             let client = Client::of(link, world.load_radius()).unwrap();
             self.all.push(Friend {
@@ -1440,7 +1444,7 @@ mod tests {
                 news,
                 to_server: VecDeque::new(),
                 to_client: VecDeque::new(),
-                known: Default::default(),
+                known,
                 input: Input::default(),
                 paused: false,
                 drawn: Vec::new(),
