@@ -19,7 +19,8 @@ use crate::wire::{self, In, Out};
 use crate::{Block, Flat};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, TryLockError, TryLockResult};
 
 pub struct Land {
@@ -176,17 +177,22 @@ impl Made {
 pub(crate) struct LandTold {
     /// The `Latest::number` that each chunk had when it was told of that.
     chunks: HashMap<ChunkPos, u64>,
-    /// Up to which number it was looked what's new, and what of that is still to be told, the nearest last.
+    /// Up to which number it was looked what's new, and what of that is still to be told, the nearest first.
     looked: u64,
-    left: Vec<ChunkPos>,
+    left: BinaryHeap<ByDistance>,
     /// What those are the nearest to.
     center: Option<ChunkPos>,
 }
 
 /// How far the player has to go for what's nearest to be worked out again, in chunks.
 const FAR_FROM_CENTER: i32 = 8;
-/// With more that's new than this, all of what's left to tell is sorted again.
-const FEW_NEW: usize = 64;
+
+/// A chunk's place, by how far it is from somewhere. The nearest is the greatest.
+type ByDistance = (Reverse<i32>, i32, i32);
+
+fn by_distance(pos: ChunkPos, from: ChunkPos) -> ByDistance {
+    (Reverse(pos.distance_squared(from)), pos.x, pos.z)
+}
 
 /// What chunks look like from afar that a client doesn't know of yet, or that changed since.
 #[derive(Default)]
@@ -682,22 +688,15 @@ impl Land {
     ) -> LandNews {
         let kept = self.kept.read().unwrap();
         let gone = kept.gone_for(told);
-        let new: Vec<_> = kept.since(told.looked).map(|(pos, _)| *pos).collect();
-        told.looked = kept.last;
-        let is_off = told.center.is_none_or(|was| !was.is_within(center, FAR_FROM_CENTER));
-        let from = if is_off { center } else { told.center.unwrap_or(center) };
-        let order = |pos: &ChunkPos| (std::cmp::Reverse(pos.distance_squared(from)), pos.x, pos.z);
-        if is_off || new.len() > FEW_NEW {
-            told.left.extend(new);
-            told.left.sort_by_cached_key(order);
-            told.center = Some(from);
-        } else {
-            // What's near doesn't wait for all that's far, and there may be a lot of that.
-            for pos in new {
-                let at = told.left.partition_point(|left| order(left) < order(&pos));
-                told.left.insert(at, pos);
-            }
+        if told.center.is_none_or(|was| !was.is_within(center, FAR_FROM_CENTER)) {
+            let left = std::mem::take(&mut told.left).into_iter();
+            told.left = left.map(|(_, x, z)| by_distance(ChunkPos::new(x, z), center)).collect();
+            told.center = Some(center);
         }
+        let from = told.center.unwrap_or(center);
+        // There may be a lot left that's far, so that isn't sorted again for each that's new.
+        told.left.extend(kept.since(told.looked).map(|(pos, _)| by_distance(*pos, from)));
+        told.looked = kept.last;
         let mut news = Vec::new();
         let mut tell = |pos: ChunkPos, latest: &Latest| {
             let is_new = told.chunks.insert(pos, latest.number) != Some(latest.number);
@@ -713,8 +712,9 @@ impl Land {
         }
         let mut count = 0;
         while count < most
-            && let Some(pos) = told.left.pop()
+            && let Some((_, x, z)) = told.left.pop()
         {
+            let pos = ChunkPos::new(x, z);
             // As it is by now, if it's still there.
             count += usize::from(kept.surveys.get(&pos).is_some_and(|latest| tell(pos, latest)));
         }
