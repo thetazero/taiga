@@ -7,7 +7,7 @@
 use crate::Block;
 use crate::animals::Random;
 use crate::areas::{self, Area};
-use crate::caves::{self, Cave};
+use crate::caves::{self, Cave, Guess};
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::dark;
 use crate::generate::{ground, under_bridge};
@@ -173,12 +173,6 @@ impl System {
         })
     }
 
-    /// What's dark of it, by column: all of it, as it starts far in.
-    pub(crate) fn dark(&self) -> impl Iterator<Item = ((i32, i32), dark::Span)> {
-        let spans = self.hollows.iter().flat_map(|(at, spans)| spans.iter().map(move |span| (*at, *span)));
-        spans.map(|(at, span)| (at, dark::Span::of(at, span, false)))
-    }
-
     /// The webs and eggs in a column that's hollow from `low` to `high`, with rock under and over that. There are none where
     /// one walks through.
     fn webs(&self, seed: u32, (x, z): (i32, i32), floor: i32, [low, high]: Span) -> [Option<(i32, Block)>; 3] {
@@ -267,17 +261,38 @@ fn luck(seed: u32, cell_x: i32, cell_z: i32) -> f32 {
     place_hash01(seed ^ 0xDEE9, cell_x * caves::CELL, cell_z * caves::CELL)
 }
 
-/// Whether another, that comes first, could reach as far as the one in a cell does.
+/// Whether another, that comes first, could reach as far as the one in a cell does. The seed alone tells.
 fn is_crowded(seed: u32, cell_x: i32, cell_z: i32) -> bool {
     let far = 2 * REACH / caves::CELL + 1;
     let around = (-far..=far).flat_map(|dx| (-far..=far).map(move |dz| (cell_x + dx, cell_z + dz)));
     let here = luck(seed, cell_x, cell_z);
-    around.filter(|&(x, z)| luck(seed, x, z) < here).any(|(x, z)| caves::find(seed, x, z).is_some())
+    around.filter(|&(x, z)| luck(seed, x, z) < here).any(|(x, z)| caves::planned(seed, x, z).is_some())
 }
 
 /// The one that starts in the cave in a cell, if it goes on.
 pub(crate) fn starting_in(seed: u32, cell_x: i32, cell_z: i32) -> Option<Arc<System>> {
     if luck(seed, cell_x, cell_z) < RARE { in_cell(seed, cell_x, cell_z) } else { None }
+}
+
+/// How much dark floor one has, and how far that spreads from the middle, which is this far from the mouth: on average.
+const FLOOR: f32 = 9400.0;
+const SPREADS: f32 = 95.0;
+const AWAY: f32 = 95.0;
+
+/// About where the one is that starts in a cave, before anyone looks: the chunks that it's in, and how much of its floor is in
+/// each of them. `None` if it doesn't go on.
+pub(crate) fn guess(seed: u32, (cell_x, cell_z): (i32, i32), cave: &Guess) -> Option<(Vec<ChunkPos>, u32)> {
+    if luck(seed, cell_x, cell_z) >= RARE || is_crowded(seed, cell_x, cell_z) {
+        return None;
+    }
+    let (dark, count) = (cave.dark.iter().map(|(at, _)| *at), cave.dark.len().max(1));
+    let way = (dark.sum::<IVec2>() / count as i32 - cave.mouth.xz()).as_vec2().normalize_or(Vec2::X);
+    let middle = cave.mouth.xz().as_vec2() + way * AWAY;
+    let around = ChunkPos::of_block(middle.x as i32, middle.y as i32).within(SPREADS as i32 / SIZE + 1);
+    let far = |pos: &ChunkPos| (IVec2::new(pos.x, pos.z) * SIZE + SIZE / 2).as_vec2().distance(middle);
+    let chunks: Vec<_> = around.into_iter().filter(|pos| far(pos) < SPREADS).collect();
+    let each = (FLOOR / chunks.len() as f32) as u32;
+    Some((chunks, each))
 }
 
 /// The one that starts in a cell, if there is one. Finding out takes a while, so all threads share it.

@@ -105,7 +105,7 @@ impl Holes {
         caves
     }
 
-    fn all(&self) -> Vec<Spot> {
+    pub(super) fn all(&self) -> Vec<Spot> {
         let holes = |i: usize| (0..self.of(i).len()).map(move |nth| (i, nth as u8));
         self.chunks().into_iter().flat_map(holes).collect()
     }
@@ -646,6 +646,46 @@ mod tests {
     fn counts(world: &Regions, i: usize) -> [f32; 4] {
         let cave = cave_at(world, i);
         ALL.map(|k| world.all[cave].count(k))
+    }
+
+    /// The holes in each chunk of what's generated of a cave.
+    fn generated(cave: &crate::caves::Cave) -> Vec<(ChunkPos, Vec<Hole>)> {
+        let mut chunks: std::collections::BTreeMap<(i32, i32), Vec<crate::dark::Span>> = Default::default();
+        for (&(x, z), hollow) in cave.hollows.iter().filter(|(_, h)| h.dark) {
+            let span = crate::dark::Span::of((x, z), [hollow.floor, hollow.ceiling], false);
+            chunks.entry((x.div_euclid(SIZE), z.div_euclid(SIZE))).or_default().push(span);
+        }
+        let holes = |((x, z), spans): ((i32, i32), Vec<_>)| {
+            let pos = ChunkPos::new(x, z);
+            (pos, crate::dark::holes(1, pos, &spans))
+        };
+        chunks.into_iter().map(holes).collect()
+    }
+
+    #[test]
+    fn those_in_caves_that_were_guessed_stay_once_real_ones_replace_them() {
+        // Not those that go on far down.
+        let both = |i: i32| {
+            let told = super::super::lie::cave_in(1, (i % 10, i / 10));
+            Some((told, crate::caves::find(1, i % 10, i / 10)?)).filter(|(told, _)| (1..9).contains(&told.len()))
+        };
+        let (mut stay, mut caves) = (0.0, 0);
+        for (told, cave) in (0..100).filter_map(both) {
+            let mut world = GOOD_LAND.clone();
+            CAVES.iter().flatten().for_each(|i| world.set_holes(chunk(*i), &[]));
+            told.iter().for_each(|(i, holes)| world.set_holes(chunk(*i as usize), holes));
+            let first = cave_at(&world, told[0].0 as usize);
+            world.all[first].set_count(BAT, 50.0);
+            let real = generated(&cave);
+            let gone = told.iter().map(|(i, _)| chunk(*i as usize)).filter(|pos| real.iter().all(|one| one.0 != *pos));
+            for (pos, holes) in real.iter().cloned().chain(gone.map(|pos| (pos, Vec::new()))) {
+                world.set_holes(pos, &holes);
+            }
+            // In all dark parts of the cave, if it has several.
+            let there = world.count(BAT) / 50.0;
+            (stay, caves) = (stay + there, caves + 1);
+        }
+        assert!(caves > 5 && stay > 0.9 * f64::from(caves), "{stay} of {caves}");
     }
 
     fn go(world: &mut Regions) {

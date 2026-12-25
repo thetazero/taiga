@@ -5,6 +5,7 @@
 //! Fungi grow on dark floors, on some spots that are always the same, so that there can only be so many.
 
 use crate::block::Table;
+use crate::caves::{Dark, GUESSED};
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns, in_chunk, nth_column};
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
@@ -13,7 +14,7 @@ use crate::places::PlaceSet;
 use crate::torus::off;
 use crate::ways::SIDES;
 use crate::{Block, World};
-use glam::IVec3;
+use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock};
 
@@ -47,6 +48,7 @@ pub(crate) struct Span {
 
 impl Span {
     /// What's dark in a column of the world as it's generated.
+    #[cfg(test)]
     pub fn of((x, z): (i32, i32), [low, high]: [i32; 2], mouth: bool) -> Self {
         Self { x: x.rem_euclid(SIZE), z: z.rem_euclid(SIZE), low, high, floor: true, mouth }
     }
@@ -69,26 +71,41 @@ pub struct Hole {
 }
 
 impl Hole {
+    /// One that's only known to have about so much floor, and to go on to all sides at these heights.
+    pub fn guessed(floor: u32, [low, high]: [i16; 2]) -> Self {
+        let edges = std::array::from_fn(|_| vec![[SIZE as i16 / 2, low, high]]);
+        Self { floor, floors: Vec::new(), fungi: (floor as f32 * FUNGI).round() as u32, mouth: None, edges }
+    }
+
+    /// So much of its chunk is part of it, too, as all that's dark of a guessed cave there is one hole.
+    pub(crate) fn add(&mut self, seed: u32, corner: IVec2, dark: Dark) {
+        for by in (0..GUESSED).flat_map(|x| (0..GUESSED).map(move |z| IVec2::new(x, z))) {
+            let at = corner + by;
+            let (x, z) = in_chunk(at.x, at.y);
+            let [low, high] = [dark.low as i16, dark.high as i16];
+            self.floor += 1;
+            self.fungi += u32::from(bears_fungus(seed, IVec3::new(at.x, dark.low, at.y)));
+            if dark.mouth {
+                self.mouth = self.mouth.or(Some([x as i16, low, z as i16]));
+            }
+            for (edge, (dx, dz)) in self.edges.iter_mut().zip(SIDES) {
+                if !(0..SIZE).contains(&(x + dx)) || !(0..SIZE).contains(&(z + dz)) {
+                    edge.push([if dx == 0 { x } else { z } as i16, low, high]);
+                }
+            }
+        }
+    }
+
+    /// It goes on to all sides at some other heights, too.
+    pub fn go_on(&mut self, [low, high]: [i16; 2]) {
+        self.edges.iter_mut().for_each(|edge| edge.push([SIZE as i16 / 2, low, high]));
+    }
+
     /// Whether one gets from here into another, in the chunk on one of `SIDES`.
     pub fn meets(&self, other: &Self, side: usize) -> bool {
         let across = &other.edges[(side + 2) % 4];
         self.edges[side].iter().any(|a| across.iter().any(|b| a[0] == b[0] && a[1] <= b[2] && b[1] <= a[2]))
     }
-}
-
-/// The same spans, with those that overlap in a column as one.
-pub(crate) fn merged(mut spans: Vec<Span>) -> Vec<Span> {
-    spans.sort_by_key(|s| (s.x, s.z, s.low));
-    let mut all: Vec<Span> = Vec::with_capacity(spans.len());
-    for span in spans {
-        match all.last_mut() {
-            Some(last) if (last.x, last.z) == (span.x, span.z) && span.low <= last.high + 1 => {
-                (last.high, last.mouth) = (last.high.max(span.high), last.mouth || span.mouth);
-            }
-            _ => all.push(span),
-        }
-    }
-    all
 }
 
 /// The holes that some spans in a chunk are, those with the most floor first.

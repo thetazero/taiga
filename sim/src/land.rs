@@ -9,7 +9,7 @@ use crate::currents::{self, Borders, Within};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
-use crate::rivers::{Deep, Meanwhile, STANDS};
+use crate::rivers::{Deep, STANDS};
 use crate::store::Shelf;
 use crate::terrain::{Generated, Terrain, Unknown};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
@@ -788,10 +788,9 @@ impl Land {
         self.terrain.seems_deep(x, z)
     }
 
-    /// Where that leaves out deep water, in the whole world. It takes several seconds. `meanwhile` is as for
-    /// `Terrain::also_deep`.
-    pub(crate) fn also_deep(&self, meanwhile: &Meanwhile) -> Vec<Deep> {
-        self.terrain.also_deep(meanwhile)
+    /// Where that leaves out deep water, in the whole world. It takes several seconds.
+    pub(crate) fn also_deep(&self) -> Vec<Deep> {
+        self.terrain.also_deep()
     }
 
     /// The trees that stand in a tree cell. There's one at most, unless more grew.
