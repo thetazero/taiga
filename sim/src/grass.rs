@@ -12,9 +12,9 @@ pub const STAGES: u8 = 5;
 /// The tallest that's only one block.
 pub(crate) const ONE_BLOCK: u8 = 3;
 /// How many warm days it takes on average until it's that high, by stage. It's also how long grass takes to spread by a block.
-pub const STAGE_DAYS: f32 = 0.3;
+pub const STAGE_DAYS: f32 = 0.2;
 /// The same for those above. So it's of all heights for most of a summer.
-const HIGHER_DAYS: f32 = 4.0;
+const HIGHER_DAYS: f32 = 8.0 / 3.0;
 
 impl Block {
     /// Tall grass at a stage from 1 up, and what's above it. None at all is air.

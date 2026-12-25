@@ -89,7 +89,7 @@ impl Food {
 /// water. Of food that's really there, see `Food::is_seen`, there's as much as that is
 /// worth: see `lie`. For that, the number here only tells how much animals like a place, and how many a new world has there.
 pub const FOODS: [(&str, f32, bool); FOOD] = [
-    ("grass", 280.0, false),
+    ("grass", 420.0, false),
     ("twigs", 110.0, false),
     ("trees by water", 56.0, false),
     ("plants by water", 18.0, false),
@@ -192,7 +192,7 @@ pub(super) fn layer_of(kind: usize) -> Layer {
 
 #[rustfmt::skip]
 pub static KINDS: [Kind; 24] = [
-    Kind { name: "deer", goes: Goes::Walks, kcal: 140000.0, keeps: 0.5, dies: 0.02, grows: 0.03, eats: &[(Food::Grass, 0.65), (Food::Twigs, 0.14)], hunts: &[],
+    Kind { name: "deer", goes: Goes::Walks, kcal: 140000.0, keeps: 0.5, dies: 0.01, grows: 0.03, eats: &[(Food::Grass, 0.65), (Food::Twigs, 0.14)], hunts: &[],
         flows: 0.0, starts: 130.0 },
     Kind { name: "hare", goes: Goes::Walks, kcal: 3600.0, keeps: 0.5, dies: 0.04, grows: 0.07, eats: &[(Food::Grass, 0.0073), (Food::Twigs, 0.13)], hunts: &[],
         flows: 1.5, starts: 2.1 },
