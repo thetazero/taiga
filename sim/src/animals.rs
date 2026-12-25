@@ -1227,6 +1227,11 @@ impl Animal {
 
     /// Whether it went into the water in this tick, so that it's heard.
     fn goes_in(&mut self, world: &World) -> bool {
+        // One that has done nothing is still where it was, so if it was ashore, it still is.
+        if self.skipped > 0 && !self.is_dead() {
+            self.ashore += if self.ashore > 0.0 { TICK } else { 0.0 };
+            return false;
+        }
         // Fish live there, and beavers swim out of their lodge underwater. Where it isn't loaded, nobody knows.
         if self.kind.swims() || self.den.is_some() || world.at(self.pos.floor().as_ivec3()).is_none() {
             self.ashore = 0.0;
@@ -1952,8 +1957,7 @@ impl Sim {
                 let small = animal.kind.is_hunted_by(Kind::Eagle);
                 self.tick_prey(animal, if small { &feared_by_small } else { &feared });
             }
-            // One that has done nothing is still where it was.
-            if animal.skipped == 0 && animal.goes_in(&self.world) {
+            if animal.goes_in(&self.world) {
                 self.make_noise(Sound::Leap, animal.pos);
             }
         }
