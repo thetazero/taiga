@@ -1,6 +1,6 @@
 name: Memory
 
-# How much memory a server settles at with 5 players, on main and with a PR. It takes long, so it only runs if someone adds
+# How much memory a server settles at with 5 players, far apart and close together, on main and with a PR. It takes long, so it only runs if someone adds
 # the "measure memory" label, or starts it by hand. Nothing waits for it.
 on:
   pull_request:
@@ -26,7 +26,8 @@ jobs:
       fail-fast: false
       matrix:
         side: ${{ fromJSON(github.event_name == 'pull_request' && '["before", "after"]' || '["after"]') }}
-    name: ${{ matrix.side }}
+        players: [apart, together]
+    name: ${{ matrix.side }}, ${{ matrix.players }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -40,7 +41,7 @@ jobs:
       - name: Can it be measured?
         id: can
         run: |
-          if grep -q "fn memory_of_five" server/tests/cost.rs; then echo "yes=true" >> "$GITHUB_OUTPUT"
+          if grep -q "fn memory_of_five_${{ matrix.players }}" server/tests/cost.rs; then echo "yes=true" >> "$GITHUB_OUTPUT"
           else echo "::notice::This is from before memory was measured, so there's nothing to compare with."; fi
           version=$(grep -oP "^(pub(\(crate\))? )?const VERSION: \w+ = \K\d+" sim/src/save/mod.rs)
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -51,12 +52,12 @@ jobs:
         if: steps.can.outputs.yes
         with:
           path: explored
-          key: ${{ env.WORLD }}-${{ steps.can.outputs.version }}
+          key: ${{ env.WORLD }}-${{ matrix.players }}-${{ steps.can.outputs.version }}
       - uses: Swatinem/rust-cache@v2
         if: steps.can.outputs.yes
         with:
           shared-key: memory
-          save-if: ${{ matrix.side == 'after' }}
+          save-if: ${{ matrix.side == 'after' && matrix.players == 'apart' }}
       - name: Build
         if: steps.can.outputs.yes
         run: cargo test --release --locked -p taiga-server --test cost --no-run
@@ -64,18 +65,18 @@ jobs:
         if: steps.can.outputs.yes && steps.world.outputs.cache-hit != 'true'
         run: |
           mkdir -p explored
-          cargo test --release --locked -p taiga-server --test cost -- --ignored --nocapture explored_for_five
+          cargo test --release --locked -p taiga-server --test cost -- --ignored --nocapture explored_for_five_${{ matrix.players }}
       - name: Measure
         if: steps.can.outputs.yes
         timeout-minutes: 12
         env:
-          TAIGA_MEMORY: ${{ github.workspace }}/${{ matrix.side }}.json
-        run: cargo test --release --locked -p taiga-server --test cost -- --ignored --nocapture memory_of_five
+          TAIGA_MEMORY: ${{ github.workspace }}/${{ matrix.side }}-${{ matrix.players }}.json
+        run: cargo test --release --locked -p taiga-server --test cost -- --ignored --nocapture memory_of_five_${{ matrix.players }}
       - uses: actions/upload-artifact@v4
         if: steps.can.outputs.yes
         with:
-          name: memory-${{ matrix.side }}
-          path: ${{ matrix.side }}.json
+          name: memory-${{ matrix.side }}-${{ matrix.players }}
+          path: ${{ matrix.side }}-${{ matrix.players }}.json
 
   report:
     needs: measure
@@ -98,8 +99,7 @@ jobs:
           merge-multiple: true
       - name: Tell what came of it
         run: |
-          if [ -f after.json ]; then python3 tools/memory-report.py after.json before.json > report.md
-          else echo "The server's memory couldn't be measured: see [the run]($RUN)." > report.md; fi
+          python3 tools/memory-report.py . > report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$PR" ]; then
             printf '\n[The run](%s)\n' "$RUN" >> report.md

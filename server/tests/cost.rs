@@ -26,6 +26,8 @@ static PORT: LazyLock<u16> =
 const FRAME: Duration = Duration::from_micros(16_667);
 /// How far apart the players are, in blocks, so that nothing is loaded for two of them.
 const APART: i32 = 900;
+/// The same, so that they all see the same land.
+const TOGETHER: i32 = 4;
 /// The same, so that they don't even see any of the same land.
 const FAR_APART: i32 = 2 * FAR_VIEW + 200;
 /// How long it's left alone first, and how long it's measured for, in seconds.
@@ -330,7 +332,7 @@ fn cost_of_five_in_winter() {
 #[test]
 #[ignore = "it only measures"]
 fn cost_of_five_together() {
-    measure("five together, summer", 5, 4, MORNING, true, &[false, true]);
+    measure("five together, summer", 5, TOGETHER, MORNING, true, &[false, true]);
 }
 
 #[test]
@@ -364,16 +366,14 @@ fn memory_is_steady_once_it_has_hardly_grown_for_a_minute() {
     assert!(is_steady(&[vec![10.0; 5], after(13, 0.0)].concat()));
 }
 
-/// What memory gets to with five players far apart who stand still. `.github/workflows/memory.yml` runs this, and
+/// What memory gets to with five players this far apart who stand still. `.github/workflows/memory.yml` runs this, and
 /// `tools/memory-report.py` reads what it writes to `TAIGA_MEMORY`: at each look, for how many seconds the server has run and
 /// how many MB it takes, and then the rest.
-#[test]
-#[ignore = "it only measures"]
-fn memory_of_five() {
+fn measure_memory(apart: i32) {
     let folder = std::env::temp_dir().join(format!("taiga-memory-{}", std::process::id()));
     let file = folder.join("memory.taiga");
     std::fs::create_dir_all(&folder).unwrap();
-    copy_explored(5, FAR_APART, MORNING, &file);
+    copy_explored(5, apart, MORNING, &file);
     let (server, start) = (Server::start(&file), Instant::now());
     let mut clients = join(5);
     let joined = start.elapsed().as_secs_f64();
@@ -398,12 +398,34 @@ fn memory_of_five() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
-/// Only make the world for that, to be kept.
 #[test]
-#[ignore = "it only makes a world"]
-fn explored_for_five() {
+#[ignore = "it only measures"]
+fn memory_of_five_apart() {
+    measure_memory(FAR_APART);
+}
+
+#[test]
+#[ignore = "it only measures"]
+fn memory_of_five_together() {
+    measure_memory(TOGETHER);
+}
+
+/// Only make the world for that, to be kept.
+fn make_explored(apart: i32) {
     let file = std::env::temp_dir().join(format!("taiga-explored-{}.taiga", std::process::id()));
-    copy_explored(5, FAR_APART, MORNING, &file);
+    copy_explored(5, apart, MORNING, &file);
     let _ = std::fs::remove_file(file.with_extension("survey"));
     let _ = std::fs::remove_file(file);
+}
+
+#[test]
+#[ignore = "it only makes a world"]
+fn explored_for_five_apart() {
+    make_explored(FAR_APART);
+}
+
+#[test]
+#[ignore = "it only makes a world"]
+fn explored_for_five_together() {
+    make_explored(TOGETHER);
 }
