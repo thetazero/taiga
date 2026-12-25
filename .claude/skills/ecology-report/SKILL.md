@@ -1,11 +1,13 @@
 ---
 name: ecology-report
-description: Makes the report that every PR tuning the ecology needs, with animal counts and plots, before and after. Use when a PR changes what animals eat, need, weigh or die of, how they have young or move, or how their food grows or goes, near players or far away.
+description: How to try out changes to the ecology with quick runs, and make the report that a major one needs, with animal counts and plots, before and after. Use when a PR changes what animals eat, need, weigh or die of, how they have young or move, or how their food grows or goes, near players or far away.
 ---
 
 # Ecology report
 
-The user wants a proper report in every PR that tunes the ecology, with animal counts and plots. #921 is the first one.
+Work with quick, cheap runs: about 3 years shows nearly every bug. A 40-year run is the last thing you do, once, when you feel good about a major change. Use your judgment on what a change needs.
+
+The user wants a proper report in every PR with a major change to the ecology, with animal counts and plots. #921 is the first one.
 
 ## Run both worlds
 
@@ -13,16 +15,15 @@ Only run what the change is about. If it only changes animals near players, don'
 
 Before is the commit your branch started from, in a worktree of its own. After is your branch. Use the same seed and years for both, and build both: an old binary writes tables that the plots can't read.
 
-    taiga regions FOLDER SEED YEARS         # 40 years: about 4 minutes
+    taiga regions FOLDER SEED YEARS
     tools/plot-regions.py FOLDER            # draws into FOLDER
 
-- After 10 years many kinds are still going up or down from the start of the world, so fewer than 40 is only for a first look.
+- After 10 years many kinds are still going up or down from the start of the world. That's why the last run is 40.
 - `FOLDER` goes under `~/.cache`, not `/tmp`, which is small. Don't commit the tables.
 - Add `trials` after the years if the change is about hunting, fishing or herds.
 - Add `OUT_FOLDER ROW` to the plot command to draw why numbers change in only one band: 0 is where players start, 20 the warm south, 70 the cold north.
-- Try a second seed if a kind's number moved a lot, to see that it isn't chance.
 
-This only covers animals far away, as numbers. If the change touches real ones near players, run this before and after:
+This only covers animals far away, as numbers. If the change touches real ones near players, run this before and after. It's far slower, so run days, not years:
 
     DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture
 
