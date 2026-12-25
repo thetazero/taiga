@@ -53,7 +53,7 @@ pub enum Sound {
     Shoot,
     /// The float of a fishing line falls into water, or comes out.
     Plop,
-    /// A salmon leaps out of the water, or falls back in. Fish don't mind.
+    /// An animal goes into the water, or a salmon leaps out of it. Fish don't mind.
     Leap,
     /// A fish pulls it down.
     Dip,
@@ -79,8 +79,6 @@ pub enum Sound {
     Grunt,
     /// A deer calls in autumn.
     Bellow,
-    /// A beaver that's scared slaps the water with its tail.
-    Slap,
     /// A bird takes off.
     Wings,
     JayCall,
