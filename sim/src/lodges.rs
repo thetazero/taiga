@@ -73,6 +73,8 @@ const UNTIL_NEXT: f32 = 45.0;
 const PICKS_UP: u32 = 21;
 /// How close they get to a log that's lying there to take it, in blocks.
 const TAKES_FROM: f32 = 1.2;
+/// And how far up or down: as high as two stumps, one on the other.
+const TAKES_UP: f32 = 1.8;
 /// How far off they flee into their lodge, in blocks.
 const FLEES_HOME: f32 = 30.0;
 
@@ -1076,10 +1078,7 @@ impl Sim {
         let middle = self.animals.ecology.lodges.all[i].xz();
         let is_log = |d: &Drop| matches!(d.item, Item::Block(b) if b.is_log());
         let wanted = |d: &Drop| is_log(d) && d.is_at_rest() && d.pos.xz().distance(middle) <= (FELLS + 8) as f32;
-        let near = |d: &Drop| {
-            let to = d.pos - animal.pos;
-            to.with_y(0.0).length() < TAKES_FROM && to.y.abs() < 1.5
-        };
+        let near = |d: &Drop| takes(animal.pos, d.pos, 0.0);
         if let Some(n) = self.drops.iter().position(|d| wanted(d) && near(d)) {
             // It takes a moment.
             if !self.ticks.is_multiple_of(PICKS_UP) {
@@ -1099,12 +1098,25 @@ impl Sim {
         if !self.drops.iter().any(wanted) {
             return None;
         }
-        let goals = || self.drops.iter().filter(|d| wanted(d)).map(Drop::cell).collect();
+        let goals = || self.drops.iter().filter(|d| wanted(d)).flat_map(|d| takes_from(d.pos)).collect();
         if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
             return None;
         }
         Some(animal.walk(&self.world, 1.5))
     }
+}
+
+/// Whether a beaver somewhere gets at a log that's lying there, with some room to spare.
+fn takes(from: Point, log: Point, spare: f32) -> bool {
+    let to = log - from;
+    to.with_y(0.0).length() < TAKES_FROM - spare && to.y.abs() < TAKES_UP - spare
+}
+
+/// The cells to take a log from: where it's lying, or beside that, as it may be on a stump that's too high to jump on.
+fn takes_from(log: Point) -> impl Iterator<Item = IVec3> {
+    let cell = log.floor().as_ivec3();
+    let beside = paths::beside(cell).into_iter().filter(move |p| takes(paths::center(*p), log, 0.2));
+    std::iter::once(cell).chain(beside)
 }
 
 impl Kind {
@@ -1126,6 +1138,16 @@ mod tests {
     use super::*;
     use crate::made;
     use glam::Vec2;
+
+    #[test]
+    fn it_takes_a_log_from_beside_two_stumps_but_not_from_farther() {
+        // On top of the second one, near one side.
+        let log = Point::from(Vec3::new(8.1, 52.501, 7.5));
+        let from: Vec<_> = takes_from(log).collect();
+        assert!(from.contains(&IVec3::new(8, 52, 7)) && from.contains(&IVec3::new(7, 51, 7)), "{from:?}");
+        assert!(!from.contains(&IVec3::new(9, 51, 7)), "{from:?}");
+        assert!(from.iter().skip(1).all(|p| takes(paths::center(*p), log, 0.0)));
+    }
 
     #[test]
     fn only_logs_get_to_the_pile_of_a_lodge() {
