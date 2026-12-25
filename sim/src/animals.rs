@@ -2611,8 +2611,12 @@ impl Sim {
         others: &[Creature],
         game: &[Creature],
     ) -> Option<usize> {
+        let gives_up = bear.health < BEAR_GIVES_UP;
+        // At night and in storms, it hunts players that it notices.
+        let hunting = hunting && bear.kind.eats(Food::Player);
+        let desperate = hunting && !gives_up && bear_is_desperate(bear.food, bear.hibernating, self.time);
         let is_calm = bear.foe.is_none() && bear.warned.is_none() && bear.leaves.is_none();
-        if is_calm && !hunting && bear.stays_idle(self.ticks) {
+        if is_calm && !desperate && bear.stays_idle(self.ticks) {
             bear.did_at = self.ticks;
             bear.idle();
             return None;
@@ -2622,10 +2626,6 @@ impl Sim {
         bear.fear -= TICK;
         // It starts over once it did anything else.
         let warned = bear.warned.take();
-        let gives_up = bear.health < BEAR_GIVES_UP;
-        // At night and in storms, it hunts players that it notices.
-        let hunting = hunting && bear.kind.eats(Food::Player);
-        let desperate = hunting && !gives_up && bear_is_desperate(bear.food, bear.hibernating, self.time);
         let fire = nearest(fires, bear.pos);
         let scary = self.scared_by(bear, fire, others);
         // Fires don't wake it.
@@ -3124,6 +3124,28 @@ mod tests {
 
     use crate::hash::HashSet;
     use crate::{DAY, Input, Metal, made};
+
+    #[test]
+    fn a_bear_that_sleeps_at_night_does_nothing_most_of_the_time() {
+        let mut sim = crate::made::sim(1, 1);
+        // In winter.
+        sim.time = 10.0 * crate::DAY;
+        let mut skips = |food: f32| {
+            let mut bear = Animal::at(Kind::Bear, sim.player.pos);
+            (bear.food, bear.asleep, bear.is_idle) = (food, true, true);
+            (0..LISTENS)
+                .filter(|tick| {
+                    sim.ticks = *tick;
+                    bear.is_idle = true;
+                    let before = bear.skipped;
+                    sim.tick_bear(&mut bear, true, false, &[], &[], &[]);
+                    bear.skipped > before
+                })
+                .count()
+        };
+        assert_eq!(skips(0.9), LISTENS as usize - 1);
+        assert_eq!(skips(0.0), 0, "it's starving, so it looks for whom to hunt");
+    }
 
     #[test]
     fn a_bear_gets_up_to_a_nest_and_down_again() {
