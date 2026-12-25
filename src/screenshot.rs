@@ -127,6 +127,8 @@ pub struct Options {
     /// How many more frames to draw, one after another at 60 per second, each to its own file, and how fast the player goes
     /// ahead meanwhile, in blocks per second.
     frames: Option<(f32, f32)>,
+    /// How many ticks pass from each of those to the next, for a clip that's longer, with fewer frames per second.
+    frame_ticks: Option<u32>,
     /// Whether nobody notices who's looking, as when spectating.
     unnoticed: bool,
     /// The inventory's recipe book, and where the cursor is, in pixels.
@@ -167,6 +169,8 @@ pub struct Options {
     dragons_laid: Option<f32>,
     /// What those attack with, how many seconds ago that started, and which way.
     dragons_attack: Option<Attack>,
+    /// Whether the last of `animals` is a dragon that comes to drive the one before it out of its nest, where that is.
+    dragons_raid: bool,
     /// How they have a deer that they killed.
     dragons_kill: Option<Grip>,
     /// What spiders hold on to best: floors, ceilings, or walls to the west, east, north and south.
@@ -352,6 +356,7 @@ impl Options {
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
                 "--dragons-age" => options.dragons_age = Some(value.parse().ok()?),
                 // "held" or "eaten".
+                "--dragons-raid" => options.dragons_raid = value.parse().ok()?,
                 "--dragons-kill" => {
                     options.dragons_kill = Some(match value.as_str() {
                         "held" => Grip::Held,
@@ -463,6 +468,7 @@ impl Options {
                 "--time" => options.time = value.parse().ok()?,
                 "--unnoticed" => options.unnoticed = value.parse().ok()?,
                 "--frames" => options.frames = Some(pair(value)?),
+                "--frame-ticks" => options.frame_ticks = Some(value.parse().ok()?),
                 "--low-graphics" => {
                     options.settings.set(Setting::LowGraphics, f32::from(u8::from(value.parse::<bool>().ok()?)))
                 }
@@ -1022,6 +1028,13 @@ pub fn take(options: &mut Options) {
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
     }
+    if let [.., lives, comes] = &mut sim.animals.all[..]
+        && options.dragons_raid
+    {
+        lives.be_raided_by(comes, 1500);
+        // Those that meet are looked for as others come and go.
+        sim.animals.spawning = true;
+    }
     for (i, name) in options.animals_named.iter().enumerate() {
         sim.animals.all[i].life.tame = true;
         sim.give_name(i, name);
@@ -1217,8 +1230,9 @@ pub fn take(options: &mut Options) {
         let view = texture.create_view(&Default::default());
         let name = options.file.strip_suffix(".png").unwrap_or(&options.file);
         for frame in 0..count as u32 {
-            let part = frame % FRAMES_PER_TICK;
-            if part == 0 {
+            let frames_per_tick = if options.frame_ticks.is_some() { 1 } else { FRAMES_PER_TICK };
+            let part = frame % frames_per_tick;
+            for _ in 0..if part == 0 { options.frame_ticks.unwrap_or(1) } else { 0 } {
                 pass(&mut sim, TICK);
                 // Where the eye was set to be, not where they fell to.
                 let way = sim.player.look_direction().with_y(0.0).normalize_or_zero();
@@ -1228,7 +1242,7 @@ pub fn take(options: &mut Options) {
                 viewer.update(&sim);
             }
             let Viewer { renderer, seen, .. } = &mut viewer;
-            let t = (part + 1) as f32 / FRAMES_PER_TICK as f32;
+            let t = (part + 1) as f32 / frames_per_tick as f32;
             let mut camera = renderer.camera(seen, t, false);
             camera.cold = Cold::default();
             renderer.show(&view, &camera, seen, None);
