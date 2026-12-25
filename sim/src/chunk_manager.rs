@@ -505,6 +505,8 @@ pub struct ChunkManager {
     /// These stay loaded however far away the players are, and whether they're others since chunks were last asked for.
     kept: HashSet<ChunkPos>,
     keeps_others: bool,
+    /// Those, and all within `MARGIN` of them. It's looked up for much of the far view in a tick.
+    by_kept: HashSet<ChunkPos>,
     /// Still to be asked for, farthest first.
     wanted: Vec<ChunkPos>,
     /// Asked of the generator threads, but not back yet.
@@ -577,6 +579,7 @@ impl ChunkManager {
             dirty: HashSet::default(),
             centers: Vec::new(),
             kept: HashSet::default(),
+            by_kept: HashSet::default(),
             keeps_others: false,
             wanted: Vec::new(),
             pending: HashSet::default(),
@@ -763,15 +766,13 @@ impl ChunkManager {
     /// Whether what's kept by chunk may be needed of one, as it's so close to those that are loaded: rivers and trees go on
     /// over borders.
     fn is_by_loaded(&self, centers: &[ChunkPos], pos: ChunkPos) -> bool {
-        let is_by_kept = || pos.within(MARGIN).iter().any(|by| self.kept.contains(by));
-        chunks_from(centers, pos) <= (self.load_radius + 2 * MARGIN).pow(2) || !self.kept.is_empty() && is_by_kept()
+        chunks_from(centers, pos) <= (self.load_radius + 2 * MARGIN).pow(2) || self.by_kept.contains(&pos)
     }
 
     /// Whether someone in these chunks sees one, if only from afar, or it's by one that's loaded for what's in it.
     fn is_seen(&self, centers: &[ChunkPos], pos: ChunkPos) -> bool {
         let radius = self.far.radius.max(self.load_radius) + MARGIN;
-        let is_by_kept = || pos.within(MARGIN).iter().any(|by| self.kept.contains(by));
-        chunks_from(centers, pos) <= radius.pow(2) || !self.kept.is_empty() && is_by_kept()
+        chunks_from(centers, pos) <= radius.pow(2) || self.by_kept.contains(&pos)
     }
 
     /// Look at a few chunks for whether someone in these can still see them. Returns some that nobody could for the longest,
@@ -902,6 +903,7 @@ impl ChunkManager {
     /// These stay loaded, and no others, but for those near players.
     pub fn keep(&mut self, kept: HashSet<ChunkPos>) {
         if self.kept != kept {
+            self.by_kept = kept.iter().flat_map(|pos| pos.within(MARGIN)).collect();
             (self.kept, self.keeps_others) = (kept, true);
         }
     }
@@ -1147,6 +1149,17 @@ mod tests {
     /// So far off that nothing around the other is loaded.
     const AWAY: ChunkPos = ChunkPos { x: 20, z: 0 };
     const NOTHING: [Vec<&str>; 2] = [Vec::new(), Vec::new()];
+
+    #[test]
+    fn what_is_by_those_that_stay_loaded_is_needed_too() {
+        let mut chunks = ChunkManager::told(Arc::new(Land::new(1)), 2);
+        let by = |chunks: &ChunkManager, x| chunks.is_by_loaded(&[HERE], ChunkPos::new(AWAY.x + x, AWAY.z));
+        assert!(!by(&chunks, 0));
+        chunks.keep(HashSet::from_iter([AWAY]));
+        assert!(by(&chunks, 0) && by(&chunks, MARGIN) && by(&chunks, -MARGIN) && !by(&chunks, MARGIN + 1));
+        chunks.keep(HashSet::default());
+        assert!(!by(&chunks, 0));
+    }
 
     /// Go somewhere, and wait until it's loaded. What happened to `HERE` meanwhile, in short.
     fn go(world: &mut World, to: ChunkPos) -> Vec<&'static str> {
