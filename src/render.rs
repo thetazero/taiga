@@ -4,6 +4,7 @@ use crate::bees;
 use crate::boats;
 use crate::cold::Cold;
 use crate::cover;
+use crate::debug::{self, Debug};
 use crate::dragons;
 use crate::far::{self, Far};
 use crate::flames;
@@ -38,6 +39,7 @@ use std::time::Instant;
 use taiga_sim::changes::LogReader;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::hitboxes::Hitbox;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::noise::smoothstep;
 use taiga_sim::torus::{closest, near};
@@ -177,6 +179,8 @@ pub struct Camera {
     pub creatures: Vec<Vertex>,
     /// What other players are called, over their heads.
     pub names: Vec<(Vec3, String)>,
+    /// Where things can be hit, if that's shown.
+    pub hitboxes: Vec<Hitbox>,
     /// What's in crates, and lying around, sleds, boats, lines, what turns, sparks, trees that are falling, and bees.
     pub items: Vec<Vertex>,
     /// What keeps water from being seen inside of boats.
@@ -245,6 +249,7 @@ impl Camera {
                 .chain(if playing { needs::names(sim, seen_from, t) } else { Vec::new() })
                 .map(|(from_eye, name)| (eye + from_eye, name))
                 .collect(),
+            hitboxes: Vec::new(),
             items: [
                 crates::paint(sim, lights, seen_from),
                 drops::paint(sim, lights, seen_from, t),
@@ -471,6 +476,7 @@ pub struct Renderer {
     /// Where the player is, counted on from where they were, also past the seam of the world.
     here: Vec3,
     pub sight: Sight,
+    pub debug: Debug,
     thermal: Thermal,
     stress: Stress,
     flow_texture: wgpu::Texture,
@@ -546,6 +552,7 @@ impl Renderer {
             cover_texture,
             here: Vec3::ZERO,
             sight: Sight::default(),
+            debug: Debug::default(),
             thermal,
             stress,
             flow_texture,
@@ -827,14 +834,23 @@ impl Renderer {
         let mut names = std::mem::take(&mut camera.names);
         names.retain(|&(at, _)| !camera.is_hidden((at, at)));
         camera.names = names;
+        if self.debug.hitboxes {
+            camera.hitboxes = sim.hitboxes(t);
+        }
         camera
     }
 
     /// Draw that, with what's on the screen on top, if anything is.
     pub fn show(&mut self, target: &wgpu::TextureView, camera: &Camera, sim: &Sim, screen: Option<&hud::Screen>) {
         let told = self.told(sim);
+        self.debug.frames.count(Instant::now());
+        let debug = self.debug;
         self.draw(target, camera, |size, view| {
-            screen.map_or_else(Vec::new, |screen| hud::paint(sim, screen, size, view, &camera.names, told))
+            let Some(screen) = screen else { return Vec::new() };
+            // Under all else.
+            let mut out = debug::paint(debug, sim, screen, size, view, &camera.hitboxes);
+            out.extend(hud::paint(sim, screen, size, view, &camera.names, told));
+            out
         });
     }
 

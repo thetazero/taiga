@@ -85,6 +85,9 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 | G | Stress view, on or off: blocks with something under them are gray, and those that reach out sideways go from green to yellow to orange, and are red if they fall |
 | V | With cheats on, leave your body behind and fly through anything, or go back to it. Scroll to change how fast |
 | Esc | Pause, or close or leave what's open |
+| F3 | Where you are, which way you look, frames per second and the block you look at, on or off |
+| F3 + B | Hitboxes, on or off: what can be hit of animals, players, sleds and boats |
+| F3 + G | Chunk borders, on or off: yellow around the chunk you're in, and red at the corners of those next to it |
 | F11 | Full screen |
 
 ## Release
