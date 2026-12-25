@@ -541,7 +541,7 @@ impl World {
         plants.into_iter().flatten().find(|g| same(g.p, p)).is_some_and(|g| self.is_edible(g, deepest))
     }
 
-    /// The same for the bark of a tree.
+    /// Whether a tree that an animal found is still there, with its bark.
     pub(crate) fn has_bark_left(&self, p: IVec3) -> bool {
         let trees = self.forage.trees.get(&ChunkPos::of_block(p.x, p.z));
         let tree = trees.into_iter().flatten().find(|g| same(g.p, p));
@@ -760,6 +760,18 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_feeds_only_whoever_gets_to_its_bark_first() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        sim.world.set(p, Block::ThinBirchLog);
+        let growth = Growth { p, block: Block::ThinBirchLog, rank: 0.5 };
+        sim.world.forage.trees.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth);
+        assert!(sim.world.has_bark_left(p));
+        sim.world.eat(p, true);
+        assert!(!sim.world.has_bark_left(p));
+    }
+
+    #[test]
     fn who_has_to_wait_for_their_turn_finds_food_right_after() {
         let mut sim = made::sim(1, 1);
         let top = sim.world.prepare(0, 0).floor().as_ivec3();
@@ -791,22 +803,22 @@ mod tests {
                 sim.world.set(p, Block::Shrub);
             }
         };
-        let goes_to = |sim: &mut Sim, deer: &mut Animal, tick: u32| {
+        let goes_to = |sim: &mut Sim, deer: &mut Animal, tick: u32, p: IVec3| {
             (sim.ticks, _) = (tick, sim.animals.looks.set(0));
-            sim.find_meal(deer).map(|m| m.0)
+            sim.find_meal(deer).is_some_and(|m| same(m.0, p))
         };
         let mut deer = Animal::at(Kind::Deer, center(top));
         deer.food = 0.9;
         grow(&mut sim, &[chosen]);
-        assert_eq!(goes_to(&mut sim, &mut deer, 0), Some(chosen));
+        assert!(goes_to(&mut sim, &mut deer, 0, chosen));
         grow(&mut sim, &[chosen, nearer]);
         deer.pos += Vec3::X;
-        assert_eq!(goes_to(&mut sim, &mut deer, 1000), Some(chosen), "it's on its way there");
-        assert_eq!(goes_to(&mut sim, &mut deer, 2000), Some(nearer), "it got no farther");
+        assert!(goes_to(&mut sim, &mut deer, 1000, chosen), "it's on its way there");
+        assert!(goes_to(&mut sim, &mut deer, 2000, nearer), "it got no farther");
         deer.pos = center(nearer);
-        assert_eq!(goes_to(&mut sim, &mut deer, 3000), Some(nearer), "it stands there and eats");
+        assert!(goes_to(&mut sim, &mut deer, 3000, nearer), "it stands there and eats");
         sim.world.set(nearer, Block::Air);
-        assert_eq!(goes_to(&mut sim, &mut deer, 4000), Some(chosen), "someone else ate it");
+        assert!(goes_to(&mut sim, &mut deer, 4000, chosen), "someone else ate it");
     }
 
     #[test]
