@@ -3,12 +3,14 @@
 use std::path::{Path, PathBuf};
 use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start};
-use taiga_sim::{LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, fits_password, kept, worlds};
+use taiga_sim::{Guard, LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, fits_password, kept, worlds};
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--seed SEED] [--cheats] [--hardcore]
+usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FILE] [--seed SEED] [--cheats] [--hardcore]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
+       --whitelist is a file that says who can join: an ID on each line, and a name after it. Players copy theirs under Join a
+       world. It's read again whenever it changes, and whoever's taken off it is kicked.
        --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it)";
 
 #[derive(PartialEq, Debug)]
@@ -18,6 +20,8 @@ struct Options {
     port: u16,
     /// What others need to join. Without one, anyone can.
     password: Option<String>,
+    /// The file that says who can. Without one, it's anyone.
+    whitelist: Option<PathBuf>,
     /// Of a new world.
     seed: Option<u32>,
     /// The same.
@@ -26,12 +30,14 @@ struct Options {
 
 impl Options {
     fn parse(args: &[String]) -> Option<Self> {
-        let mut options = Self { file: None, port: PORT, password: None, seed: None, rules: Rules::default() };
+        let mut options =
+            Self { file: None, port: PORT, password: None, whitelist: None, seed: None, rules: Rules::default() };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--port" => options.port = args.next()?.parse().ok()?,
                 "--password" => options.password = Some(args.next()?.clone()),
+                "--whitelist" => options.whitelist = Some(args.next()?.into()),
                 "--seed" => options.seed = Some(args.next()?.parse().ok()?),
                 "--cheats" => options.rules.cheats = true,
                 "--hardcore" => options.rules.hardcore = true,
@@ -65,6 +71,12 @@ fn run(options: Options) -> Result<(), String> {
     if options.password.as_ref().is_some_and(|password| !fits_password(password)) {
         return Err(format!("a password needs 1 to {LONGEST_PASSWORD} letters, digits or the like"));
     }
+    // Before it goes to another folder.
+    let whitelist = options.whitelist.map(std::path::absolute).transpose().map_err(|error| error.to_string())?;
+    // Better to know now if it isn't there than after starting a new world.
+    if let Some(Err(error)) = whitelist.as_ref().map(std::fs::File::open) {
+        return Err(format!("couldn't read the whitelist: {error}"));
+    }
     let file = match options.file {
         Some(file) if file.exists() || !is_name(&file) => file,
         name => {
@@ -92,8 +104,13 @@ fn run(options: Options) -> Result<(), String> {
         // It's more likely a typo.
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
     };
-    let who = if options.password.is_some() { "with its password" } else { "without a password" };
-    let host = Host::start(start, LOAD_RADIUS, options.port, options.password)
+    let who = match (options.password.is_some(), whitelist.is_some()) {
+        (true, true) => "with its password, if you're on its whitelist",
+        (true, false) => "with its password",
+        (false, true) => "if you're on its whitelist",
+        (false, false) => "without a password",
+    };
+    let host = Host::start(start, LOAD_RADIUS, options.port, Guard { password: options.password, whitelist })
         .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
     ctrlc::set_handler(host.stopper()).map_err(|error| error.to_string())?;
     let (year, day) = year_and_day(host.day);
@@ -141,18 +158,31 @@ mod tests {
         let parse = |text: &str| Options::parse(&text.split_whitespace().map(String::from).collect::<Vec<_>>());
         assert_eq!(
             parse(""),
-            Some(Options { file: None, port: PORT, password: None, seed: None, rules: Rules::default() })
+            Some(Options {
+                file: None,
+                port: PORT,
+                password: None,
+                whitelist: None,
+                seed: None,
+                rules: Rules::default()
+            })
         );
         let all = Options {
             file: Some("a.taiga".into()),
             port: 25000,
             password: Some("owl".into()),
+            whitelist: Some("friends.txt".into()),
             seed: Some(7),
             rules: Rules { cheats: true, hardcore: true },
         };
-        assert_eq!(parse("--port 25000 a.taiga --password owl --hardcore --cheats --seed 7"), Some(all));
+        assert_eq!(
+            parse("--port 25000 a.taiga --password owl --whitelist friends.txt --hardcore --cheats --seed 7"),
+            Some(all)
+        );
         assert!(
-            ["--port", "--port x", "--password", "a.taiga b.taiga", "--help"].iter().all(|text| parse(text).is_none())
+            ["--port", "--port x", "--password", "--whitelist", "a.taiga b.taiga", "--help"]
+                .iter()
+                .all(|text| parse(text).is_none())
         );
     }
 }

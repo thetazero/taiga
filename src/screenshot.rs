@@ -499,11 +499,20 @@ impl Options {
                             menu.error = Some("There's already a world called Long winter".into());
                             Screen::Menu(menu)
                         }
-                        "join" | "version" => {
+                        "join" | "copied" | "unlisted" | "version" => {
                             let mut menu = Menu::new(Page::Join, Settings::default());
                             if value == "version" {
                                 let why = "it needs version dev-1a2b3c4d, and you have dev-5e6f7a8b";
                                 menu.error = Some(format!("Couldn't join: {why}"));
+                            }
+                            let id = taiga_sim::Key::from_secret([1; 32]).id();
+                            match value.as_str() {
+                                "copied" => menu.copied = Some(id),
+                                "unlisted" => {
+                                    let why = "you aren't on its whitelist. Send its owner your ID";
+                                    menu.error = Some(format!("Couldn't join: {why}"));
+                                }
+                                _ => {}
                             }
                             menu.address = "example.org:25000".into();
                             let nearby = |(name, address): (&str, &str)| taiga_sim::Nearby {
@@ -1049,7 +1058,7 @@ pub fn take(options: &mut Options) {
         sim.act(&Action::Become(character.clone()));
     }
     for (n, ([x, z, yaw, pitch], height, _, has)) in options.friends.iter().enumerate() {
-        let id = PlayerId(n as u64 + 1);
+        let id = PlayerId(n as u128 + 1);
         sim.join(id);
         sim.as_player(id, |sim| {
             let ground = sim.world.prepare(x.floor() as i32, z.floor() as i32);
@@ -1069,7 +1078,7 @@ pub fn take(options: &mut Options) {
             }
         });
     }
-    let mut rowers = (1..=options.friends.len() as u64).map(PlayerId);
+    let mut rowers = (1..=options.friends.len() as u128).map(PlayerId);
     options.boats.iter().for_each(|boat| boat.launch(&mut sim, &mut rowers));
     if let Some(by_player) = options.carts_ridden {
         let mut riders = by_player.then_some(sim.id).into_iter().chain(&mut rowers);
@@ -1080,13 +1089,13 @@ pub fn take(options: &mut Options) {
     }
     for (n, (_, _, input, _)) in options.friends.iter().enumerate() {
         let ticks = (options.friends_do.unwrap_or(FRIENDS_DO) / TICK).round() as u32;
-        sim.as_player(PlayerId(n as u64 + 1), |sim| (0..ticks).for_each(|_| sim.tick(input)));
+        sim.as_player(PlayerId(n as u128 + 1), |sim| (0..ticks).for_each(|_| sim.tick(input)));
     }
     put(&mut sim, &options.last_put);
     if let Some(seconds) = options.friends_cast {
         let fishes = |has: &[Item]| has.contains(&Item::FishingRod);
         let who = options.friends.iter().enumerate().filter(|(_, f)| fishes(&f.3));
-        who.for_each(|(n, _)| staging::cast(&mut sim, PlayerId(n as u64 + 1), seconds));
+        who.for_each(|(n, _)| staging::cast(&mut sim, PlayerId(n as u128 + 1), seconds));
     }
     if let Some(seconds) = options.last_wait {
         pass(&mut sim, seconds);

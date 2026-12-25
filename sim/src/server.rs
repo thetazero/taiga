@@ -6,7 +6,8 @@
 //! only then does the client show the world. See `Connection::load`.
 
 use crate::chunk::SIZE;
-use crate::net::{self, Door, Joined, Refusal};
+use crate::key::{Key, Me};
+use crate::net::{self, Door, Guard, Joined, Refusal};
 use crate::news::{News, Question, Teller};
 use crate::worlds::{self, Saver};
 use crate::{Action, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
@@ -74,9 +75,11 @@ pub(crate) enum Heard {
     Said(ClientId, Request),
     Joined {
         client: ClientId,
-        player: PlayerId,
+        player: Me,
         news: Sender<News>,
     },
+    /// The whitelist has changed.
+    Listed,
     Gone(ClientId),
     /// Save, and stop. Only for a server without a game.
     Stop,
@@ -118,8 +121,8 @@ enum To {
 
 impl Link {
     /// Join a friend's world. Also returns how far around players it's loaded.
-    pub fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<(Self, i32), Refusal> {
-        let Joined { load_radius, requests, news, thread } = net::join(address, player, password)?;
+    pub fn join(address: &str, key: &Key, was: PlayerId, password: Option<&str>) -> Result<(Self, i32), Refusal> {
+        let Joined { load_radius, requests, news, thread } = net::join(address, key, was, password)?;
         Ok((Self::of(To::Far(requests), news, Some(thread)), load_radius))
     }
 
@@ -236,14 +239,15 @@ impl Drop for Link {
 
 /// Run a world from now on. Waits until it's there. The first news is all that's known of it.
 /// `player` is who plays it.
-pub(crate) fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<Link, String> {
+pub(crate) fn start(start: Start, load_radius: i32, player: Me) -> Result<Link, String> {
     let (requests, heard) = channel();
     let (told, news) = channel();
     let (opened, opening) = channel();
     let door = requests.clone();
     let run = move || match open(start, load_radius) {
         Ok((mut sim, saver)) => {
-            sim.start_as(player);
+            sim.claim(player);
+            sim.start_as(player.id);
             let mut server = Server::of(sim, saver, told);
             server.heard = Some(door);
             server.tell(&[]);
@@ -290,7 +294,7 @@ fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> 
     Ok((sim, saver))
 }
 
-/// A server without a game, which others can join by its address, and its password if it has one. While nobody's there,
+/// A server without a game, which others can join by its address, if its `Guard` lets them in. While nobody's there,
 /// the world stands still.
 pub struct Host {
     /// What others on the same network can reach it by.
@@ -303,7 +307,7 @@ pub struct Host {
 
 impl Host {
     /// Waits until others can join.
-    pub fn start(start: Start, load_radius: i32, port: u16, password: Option<String>) -> Result<Self, String> {
+    pub fn start(start: Start, load_radius: i32, port: u16, guard: Guard) -> Result<Self, String> {
         let (to, heard) = channel();
         let (opened, opening) = channel();
         let door = to.clone();
@@ -314,7 +318,7 @@ impl Host {
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 let mut server = Server::apart(sim, saver);
                 server.heard = Some(door);
-                server.open_door(port, password.as_deref())?;
+                server.open_door(port, guard)?;
                 Ok(server)
             };
             match begin() {
@@ -555,15 +559,20 @@ impl Server {
         self.saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut self.sim))
     }
 
-    fn open_door(&mut self, port: u16, password: Option<&str>) -> Result<(), String> {
+    fn open_door(&mut self, port: u16, guard: Guard) -> Result<(), String> {
         if self.door.is_none()
             && let Some(heard) = &self.heard
         {
             let name = self.saver.as_ref().map_or("", |saver| &saver.name);
             let inside = self.here().map(|c| c.player);
-            self.door = Some(Door::open(port, name, self.sim.world.load_radius(), inside, password, heard.clone())?);
+            self.door = Some(Door::open(port, name, self.sim.world.load_radius(), inside, guard, heard.clone())?);
         }
         Ok(())
+    }
+
+    /// Whether they're on the whitelist, if there is one.
+    fn lets_in(&self, player: PlayerId) -> bool {
+        self.door.as_ref().and_then(|door| door.listed.as_ref()).is_none_or(|listed| listed.has(player))
     }
 
     /// How long there's nothing to do for, unless a client says something.
@@ -606,7 +615,11 @@ impl Server {
                     self.answer(i, request);
                 }
             }
+            // They may have been taken off it since they were let in.
+            Heard::Joined { player, .. } if !self.lets_in(player.id) => {}
             Heard::Joined { client, player, news } => {
+                self.sim.claim(player);
+                let player = player.id;
                 // They may come back before it's known that they were gone.
                 if let Some(i) = self.connections.iter().position(|c| c.client != HERE && c.player == player) {
                     self.take_out(i);
@@ -619,6 +632,11 @@ impl Server {
                 self.log("Someone joined");
             }
             Heard::Gone(client) => self.part(client),
+            Heard::Listed => {
+                let off = |c: &&Connection| c.client != HERE && !self.lets_in(c.player);
+                let off: Vec<_> = self.connections.iter().filter(off).map(|c| c.client).collect();
+                off.into_iter().for_each(|client| self.part(client));
+            }
             // That's up to `run`.
             Heard::Stop => {}
         }
@@ -685,7 +703,7 @@ impl Server {
                 self.tell_one(i, &[]);
             }
             Request::Open if is_here => {
-                let opened = self.open_door(net::PORT, None);
+                let opened = self.open_door(net::PORT, Guard::default());
                 let address = self.door.as_ref().map(|door| door.address.clone()).unwrap_or_default();
                 self.connections[i].opened = Some(opened.map(|()| address));
             }

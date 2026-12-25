@@ -73,6 +73,7 @@ pub mod ice;
 pub mod iron;
 pub mod item;
 pub mod kept;
+mod key;
 pub mod kills;
 pub mod ladders;
 pub mod lairs;
@@ -150,6 +151,7 @@ pub mod walker;
 pub mod water;
 mod waypoints;
 pub mod ways;
+mod whitelist;
 mod wild;
 pub mod wind;
 mod wire;
@@ -177,6 +179,7 @@ pub use item::{
     LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
     TALLOW_CANDLE, TORCH,
 };
+pub use key::{Key, Me};
 pub use land::Land;
 pub use meat::{Cure, Meat, Piece};
 pub use metal::{Metal, Tool};
@@ -188,7 +191,7 @@ pub const LOAD_RADIUS: i32 = 16;
 pub const FAR_VIEW: i32 = 2048;
 
 pub use nearby::{Lookout, Nearby};
-pub use net::{LONGEST_PASSWORD, PORT, Refusal, fits_password};
+pub use net::{Guard, LONGEST_PASSWORD, PORT, Refusal, fits_password};
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use point::{Flat, Point};
 pub use rules::Rules;

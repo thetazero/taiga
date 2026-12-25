@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use taiga_sim::news::Question;
 use taiga_sim::worlds::Saver;
-use taiga_sim::{Client, DAY, FAR_VIEW, Input, LOAD_RADIUS, MORNING, PlayerId, Sim, climate};
+use taiga_sim::{Client, DAY, FAR_VIEW, Input, Key, LOAD_RADIUS, MORNING, PlayerId, Sim, climate};
 
 /// `TAIGA_PORT` is another, to measure two at a time.
 static PORT: LazyLock<u16> =
@@ -32,7 +32,7 @@ fn make(file: &Path, players: i32, time: f64) {
     let mut sim = Sim::new(1, LOAD_RADIUS);
     sim.time = time;
     for n in 0..players {
-        let id = PlayerId(n as u64 + 1);
+        let id = PlayerId(n as u128 + 1);
         sim.join(id);
         sim.as_player(id, |sim| {
             let at = sim.player.pos.floor().as_ivec3();
@@ -108,7 +108,8 @@ fn join(players: i32) -> Vec<Client> {
     let address = format!("127.0.0.1:{}", *PORT);
     (0..players)
         .map(|n| {
-            let join = || Client::join(&address, PlayerId(n as u64 + 1), None).ok();
+            let key = Key::from_secret([n as u8 + 1; 32]);
+            let join = || Client::join(&address, &key, PlayerId(n as u128 + 1), None).ok();
             let mut tries = (0..100).map(|_| join().or_else(|| (std::thread::sleep(FRAME * 12), None).1));
             tries.find_map(|client| client).expect("it lets them in")
         })

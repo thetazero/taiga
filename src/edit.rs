@@ -149,8 +149,7 @@ fn path(s: &str) -> Result<(PathBuf, &str), String> {
 }
 
 fn player_id(s: &str) -> Result<PlayerId, String> {
-    let id = u64::from_str_radix(s, 16).map_err(|_| format!("{s:?} isn't a player: `players` lists them"))?;
-    Ok(PlayerId(id))
+    s.parse().map_err(|()| format!("{s:?} isn't a player: `players` lists them"))
 }
 
 fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Result<[T; N], String> {
@@ -348,7 +347,7 @@ fn show(sim: &mut Sim, area: Area) {
 }
 
 fn tell_player(id: PlayerId, pos: Point, inventory: &Inventory) {
-    println!("player {:016x} at {pos}, with {:.1} in all:", id.0, inventory.weight().max(0.0));
+    println!("player {id} at {pos}, with {:.1} in all:", inventory.weight().max(0.0));
     for (item, count) in inventory.slots().iter().flatten() {
         println!("  {count} {}{}", item.name(), if inventory.wears(*item) { ", worn" } else { "" });
     }
@@ -537,7 +536,7 @@ impl Options {
                 "--save" => options.save = Some(path(value)?),
                 "--seed" => options.seed = Some(value.parse().ok()?),
                 "--out" => options.out = Some(path(value)?),
-                "--player" => options.player = Some(PlayerId(u64::from_str_radix(value, 16).ok()?)),
+                "--player" => options.player = Some(value.parse().ok()?),
                 "--script" => options.script = path(value)?,
                 _ => return None,
             }
@@ -593,7 +592,8 @@ fn edit(options: &Options) -> Result<(), String> {
             kept::go_there();
             let identity = Identity::load();
             identity.save().map_err(|error| format!("couldn't save who you are: {error}"))?;
-            identity.player
+            sim.claim(identity.me());
+            identity.key.id()
         }
     };
     name_player(&mut sim, player);

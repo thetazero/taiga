@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use taiga_sim::character::Feature;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::worlds::{self, Saved};
-use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, Rules};
+use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, PlayerId, Rules};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -79,6 +79,8 @@ pub enum Action {
     Join,
     /// Play in the one at this address, which is open on this network.
     Visit(String),
+    /// Copy what the player is known by, to send to whoever has a server.
+    CopyId,
     /// Let others on the local network join this world.
     Open,
     /// Nothing: it only tells the address.
@@ -119,6 +121,8 @@ pub struct Menu {
     pub password: String,
     /// Whether that's being done.
     pub is_joining: bool,
+    /// The player's ID, once they've copied it.
+    pub copied: Option<PlayerId>,
     /// How much of it is there, of 100.
     pub loaded: u8,
     /// Whether the world that's played is elsewhere.
@@ -243,6 +247,7 @@ impl Menu {
             address: String::new(),
             password: String::new(),
             is_joining: false,
+            copied: None,
             loaded: 0,
             is_guest: false,
             is_paused: true,
@@ -322,9 +327,16 @@ impl Menu {
                     note: w.address.clone(),
                     action: Action::Visit(w.address.clone()),
                 };
+                let copy = match self.copied {
+                    // It's still shown, so that it can be typed off.
+                    Some(id) if self.error.is_some() => format!("My ID: {id}"),
+                    Some(id) => format!("Copied {id}"),
+                    None => "Copy my ID".into(),
+                };
                 let others = [
                     Button { label: "Address".into(), note: self.shown_address(), action: Action::Address },
                     button(join, Action::Join),
+                    button(&copy, Action::CopyId),
                     button("Back", Action::Show(Page::Main)),
                 ];
                 self.nearby.iter().map(world).chain(others).collect()
@@ -1009,6 +1021,14 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_id_fits() {
+        let mut menu = Menu::new(Page::Join, Settings::default());
+        menu.copied = Some(PlayerId(u128::MAX));
+        let button = menu.buttons().into_iter().find(|b| b.action == Action::CopyId).unwrap();
+        assert!(button.label.ends_with(&"f".repeat(32)) && button.label.len() <= LETTERS);
+    }
+
+    #[test]
     fn loading_can_be_given_up() {
         let menu = Menu::new(Page::Loading, Settings::default());
         assert_eq!((menu.selected(), menu.back()), (Action::Show(Page::Join), Some(Action::Show(Page::Join))));
@@ -1054,7 +1074,7 @@ mod tests {
         for button in menu.buttons() {
             assert!((button.label.len() + button.note.len()) as f32 * LETTER <= WIDTH - 20.0);
         }
-        (0..12).for_each(|_| menu.step(1));
+        (0..13).for_each(|_| menu.step(1));
         assert_eq!((menu.selected(), menu.scrolled), (visit(110), 3));
         menu.list_nearby((108..120).map(world).collect());
         assert_eq!(menu.selected(), visit(110));
