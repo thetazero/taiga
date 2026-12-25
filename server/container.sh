@@ -26,9 +26,9 @@ fi
 
 # How many lines of its log have this.
 said() { docker logs "$name" 2>&1 | grep -c "$1" || true; }
-# Wait until it has said this so many times.
+# Wait until it has said this so many times. It takes a while until a new world has its animals.
 wait_for() {
-  for _ in $(seq 60); do
+  for _ in $(seq 120); do
     if [ "$(said "$1")" = "$2" ]; then return; fi
     sleep 1
   done

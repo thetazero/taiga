@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::thread::JoinHandle;
 use std::time::Instant;
 use taiga_sim::character::type_name;
 use taiga_sim::news::{Answer, Question};
@@ -62,7 +63,7 @@ pub fn run(world: Option<&Path>) {
         eprintln!("couldn't open {}: {error}", file.display());
         std::process::exit(1);
     }
-    if !app.is_playing && app.identity.character.is_none() {
+    if app.joining.is_none() && app.identity.character.is_none() {
         app.show(Page::Character { paused: false }, None);
     }
     event_loop.run_app(&mut app).expect("the window failed");
@@ -93,17 +94,34 @@ struct Screen {
     renderer: Renderer,
 }
 
-/// On the way to a world elsewhere.
+/// On the way to a world.
 struct Joining {
-    address: String,
+    /// If it's elsewhere.
+    address: Option<String>,
+    /// The page to go back to if that fails, and what to say then.
+    from: Page,
+    failed: String,
     news: Receiver<Joined>,
 }
 
 /// How that goes.
 enum Joined {
-    /// They're let in, and this much of what they need is there, of 100.
+    /// They're let in if it's elsewhere, and this much of what they need is there, of 100.
     Loading(u8),
     Done(Result<Client, Refusal>),
+}
+
+/// Load a world in the background. `load` is given what to tell how far it is, which returns whether to go on.
+fn load_apart(
+    load: impl FnOnce(&mut dyn FnMut(u8) -> bool) -> Result<Client, Refusal> + Send + 'static,
+) -> (Receiver<Joined>, JoinHandle<()>) {
+    let (joined, joining) = channel();
+    let thread = std::thread::spawn(move || {
+        // Once nobody listens, they've given up.
+        let client = load(&mut |part| joined.send(Joined::Loading(part)).is_ok());
+        let _ = joined.send(Joined::Done(client));
+    });
+    (joining, thread)
 }
 
 struct App {
@@ -113,8 +131,10 @@ struct App {
     identity: Identity,
     /// Looks for worlds that are open on this network, while they can be picked.
     lookout: Option<Lookout>,
-    /// The world elsewhere that the player is about to be in, once it's there, if they're joining one.
+    /// The world that the player is about to be in, once it's there.
     joining: Option<Joining>,
+    /// What last loaded a world here, and from which page. If it was given up on, that world's file is in use until this ends.
+    loader: Option<(Page, JoinHandle<()>)>,
     /// What's being played, or just the view behind the main menu.
     client: Client,
     /// Whether it's the former, which is saved.
@@ -229,6 +249,7 @@ impl App {
             identity,
             lookout: None,
             joining: None,
+            loader: None,
             client: Client::start(behind, load_radius, UNNAMED).expect("couldn't start a world"),
             is_playing: false,
             audio,
@@ -277,6 +298,14 @@ impl App {
 
     /// Open a page of the menu.
     fn show(&mut self, page: Page, error: Option<String>) {
+        // Going anywhere else gives up on it.
+        self.joining = self.joining.take().filter(|_| matches!(page, Page::Loading { .. }));
+        if page == Page::Load
+            && let Some((_, loader)) = self.loader.take_if(|(from, _)| *from == Page::Load)
+        {
+            // Or it couldn't be told when that world was last played, and on which release. It's done within a second or so.
+            let _ = loader.join();
+        }
         let mut menu = Menu::new(page, self.settings);
         menu.error = error;
         menu.address = self.identity.address.clone();
@@ -287,8 +316,6 @@ impl App {
                 new
             });
         }
-        // Going anywhere else gives up on it.
-        self.joining = self.joining.take().filter(|_| page == Page::Loading);
         self.lookout = self.lookout.take().filter(|_| page == Page::Join);
         if page == Page::Join && self.lookout.is_none() {
             // Without it, they can still type an address.
@@ -402,12 +429,6 @@ impl App {
                     if let hud::Screen::Menu(menu) = &mut self.mode {
                         menu.error = Some(error);
                     }
-                    return;
-                }
-                // It's a saved world from the start. If it can't be, better to know before playing it.
-                if let Err(error) = self.finish_saving() {
-                    self.pause();
-                    self.show(Page::Paused, Some(error));
                 }
             }
             menu::Action::Load(file) => self.load(file),
@@ -463,8 +484,8 @@ impl App {
 
     /// Play in a saved world.
     fn load(&mut self, file: PathBuf) {
-        if let Err(error) = self.start(Start::Load(file.clone())) {
-            self.show(Page::Load, Some(format!("Couldn't load {}: {error}", file.display())));
+        if let Err(error) = self.start(Start::Load(file)) {
+            self.show(Page::Load, Some(error));
         }
     }
 
@@ -497,24 +518,19 @@ impl App {
             (menu.is_joining, menu.error) = (false, Some(format!("Couldn't save who you are: {error}")));
             return;
         }
-        let (joined, joining) = channel();
         let player = self.identity.player;
         let to = address.clone();
-        std::thread::spawn(move || {
-            // Once nobody listens, they've given up.
-            let tell = |part| joined.send(Joined::Loading(part)).is_ok();
-            let client = Client::join_telling(&to, player, password.as_deref(), tell);
-            let _ = joined.send(Joined::Done(client));
-        });
-        self.joining = Some(Joining { address, news: joining });
+        let (news, _) = load_apart(move |tell| Client::join_telling(&to, player, password.as_deref(), tell));
+        self.joining = Some(Joining { address: Some(address), from: Page::Join, failed: "Couldn't join".into(), news });
     }
 
     /// See how that's going, and whether whoever's world it is is still there.
     fn watch_friends(&mut self) {
         let mut news = self.joining.as_ref().map(|joining| joining.news.try_recv());
         while let Some(Ok(Joined::Loading(part))) = news {
-            if !matches!(&self.mode, hud::Screen::Menu(menu) if menu.page() == Page::Loading) {
-                self.show(Page::Loading, None);
+            if !matches!(&self.mode, hud::Screen::Menu(menu) if matches!(menu.page(), Page::Loading { .. })) {
+                let here = self.joining.as_ref().is_some_and(|joining| joining.address.is_none());
+                self.show(Page::Loading { here }, None);
             }
             if let hud::Screen::Menu(menu) = &mut self.mode {
                 menu.loaded = part;
@@ -523,18 +539,27 @@ impl App {
         }
         match news {
             None | Some(Err(TryRecvError::Empty) | Ok(Joined::Loading(_))) => {}
-            Some(Ok(Joined::Done(Ok(client)))) => self.enter(client),
+            Some(Ok(Joined::Done(Ok(client)))) => {
+                let is_new = self.joining.as_ref().is_some_and(|joining| joining.from == Page::New);
+                self.enter(client);
+                // It's a saved world from the start. If it can't be, better to know before playing it.
+                if is_new && let Err(error) = self.finish_saving() {
+                    self.pause();
+                    self.show(Page::Paused, Some(error));
+                } else if self.screen.as_ref().is_some_and(|screen| !screen.window.has_focus()) {
+                    // They went to another window meanwhile.
+                    self.pause();
+                }
+            }
             Some(Ok(Joined::Done(Err(Refusal::Password { is_wrong })))) => {
-                let address = self.joining.take().map(|joining| joining.address);
+                let address = self.joining.take().and_then(|joining| joining.address);
                 self.show(Page::Password, is_wrong.then(|| "Wrong password".into()));
                 if let (hud::Screen::Menu(menu), Some(address)) = (&mut self.mode, address) {
                     menu.address = address;
                 }
             }
-            Some(Ok(Joined::Done(Err(Refusal::Other(error))))) => {
-                self.show(Page::Join, Some(format!("Couldn't join: {error}")))
-            }
-            Some(Err(TryRecvError::Disconnected)) => self.show(Page::Join, Some("Couldn't join".into())),
+            Some(Ok(Joined::Done(Err(Refusal::Other(error))))) => self.fail_to_join(Some(error)),
+            Some(Err(TryRecvError::Disconnected)) => self.fail_to_join(None),
         }
         if self.is_playing && self.client.is_lost() {
             let _ = self.client.leave();
@@ -542,13 +567,39 @@ impl App {
         }
     }
 
-    /// Start a world here, if it can be, and play it.
+    /// The world that the player was on the way to can't be played.
+    fn fail_to_join(&mut self, error: Option<String>) {
+        let Some(Joining { from, failed, .. }) = self.joining.take() else { return };
+        let error = error.map_or(failed.clone(), |error| format!("{failed}: {error}"));
+        eprintln!("{error}");
+        self.show(from, Some(error));
+    }
+
+    /// Start a world here, and play it once it's there. That goes on in the background.
     fn start(&mut self, world: Start) -> Result<(), String> {
         // They'd be someone else the next time, so it's better not to start.
         let saved = self.identity.save();
         saved.map_err(|error| format!("couldn't save who you are: {error}"))?;
-        self.enter(Client::start(world, LOAD_RADIUS, self.identity.player)?);
+        let (from, failed) = match &world {
+            Start::Load(file) => (Page::Load, format!("Couldn't load {}", file.display())),
+            _ => (Page::New, "Couldn't create that world".into()),
+        };
+        self.start_from(from, failed, world, LOAD_RADIUS);
         Ok(())
+    }
+
+    fn start_from(&mut self, from: Page, failed: String, world: Start, load_radius: i32) {
+        let player = self.identity.player;
+        let start = move |tell: &mut dyn FnMut(u8) -> bool| Client::start_telling(world, load_radius, player, tell);
+        let last = self.loader.take();
+        let (news, loader) = load_apart(move |tell| {
+            // It may be the same world.
+            last.map(|(_, loader)| loader.join());
+            start(tell).map_err(Refusal::Other)
+        });
+        self.loader = Some((from, loader));
+        self.joining = Some(Joining { address: None, from, failed, news });
+        self.show(Page::Loading { here: true }, None);
     }
 
     fn enter(&mut self, client: Client) {
@@ -1207,6 +1258,27 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    #[test]
+    fn a_world_can_be_loaded_again_right_after_giving_up_on_it() {
+        let folder = std::env::temp_dir().join(format!("taiga-again-{}", std::process::id()));
+        let file = worlds::unused(&folder);
+        let mut client = start(Start::New(file.clone(), 1, Rules::default()));
+        client.leave().unwrap();
+        drop(client);
+        let mut app = new_app(37);
+        for _ in 0..3 {
+            app.show(Page::Main, None);
+            app.start_from(Page::Load, "Couldn't load it".into(), Start::Load(file.clone()), 1);
+        }
+        // The list of worlds can tell of it at once, too.
+        app.show(Page::Load, None);
+        assert_eq!(Store::check(&file), Ok(()));
+        app.start_from(Page::Load, "Couldn't load it".into(), Start::Load(file), 1);
+        pass_until(&mut app, is_played);
+        drop(app);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// A world elsewhere, and its address.
     fn elsewhere(password: Option<&str>) -> (Host, String) {
         let host = Host::start(Start::Made(1), 1, 0, password.map(String::from)).unwrap();
@@ -1232,19 +1304,41 @@ mod tests {
         host.wait().unwrap();
     }
 
+    fn on_the_way(address: &str, news: Receiver<Joined>) -> Joining {
+        Joining { address: Some(address.into()), from: Page::Join, failed: "Couldn't join".into(), news }
+    }
+
+    #[test]
+    fn a_world_here_shows_that_it_loads_and_then_itself_or_what_went_wrong() {
+        let mut app = new_app(36);
+        let start = |app: &mut App, world| {
+            app.start_from(Page::Load, "Couldn't load it".into(), world, 1);
+            assert_eq!(page(app), Some((Page::Loading { here: true }, false)));
+            assert!(!app.is_playing);
+        };
+        start(&mut app, Start::Load("nothing/here.taiga".into()));
+        pass_until(&mut app, |app| page(app) == Some((Page::Load, true)));
+        // They change their mind, and then go after all.
+        start(&mut app, Start::Made(1));
+        app.show(Page::Main, None);
+        assert!(app.joining.is_none());
+        start(&mut app, Start::Made(1));
+        pass_until(&mut app, is_played);
+    }
+
     #[test]
     fn joining_shows_that_it_loads_and_then_the_world() {
         let mut app = new_app(35);
         let (host, address) = elsewhere(None);
         app.show(Page::Join, None);
         let (told, news) = channel();
-        app.joining = Some(Joining { address: address.clone(), news });
+        app.joining = Some(on_the_way(&address, news));
         app.watch_friends();
         assert_eq!(page(&app), Some((Page::Join, false)));
         for part in [0, 40] {
             told.send(Joined::Loading(part)).unwrap();
             app.watch_friends();
-            assert_eq!(page(&app), Some((Page::Loading, false)));
+            assert_eq!(page(&app), Some((Page::Loading { here: false }, false)));
             assert!(matches!(&app.mode, hud::Screen::Menu(menu) if menu.loaded == part));
             assert!(!app.is_playing && app.joining.is_some());
         }
@@ -1279,7 +1373,7 @@ mod tests {
         {
             let (told, client) = channel();
             let _ = told.send(Joined::Done(Client::join(&address, PlayerId(32), password)));
-            app.joining = Some(Joining { address: address.clone(), news: client });
+            app.joining = Some(on_the_way(&address, client));
             app.watch_friends();
             assert_eq!(page(&app), asked);
             if let hud::Screen::Menu(menu) = &app.mode {

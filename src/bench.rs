@@ -107,15 +107,17 @@ pub fn run(options: &Options) {
     let mut submitted = std::collections::VecDeque::new();
     let mut frames: Vec<Took> = Vec::new();
     let (mut settled, mut went) = (None, 0.0);
-    let mut last = Instant::now();
+    // Loading a new world takes far longer than the warm-up.
+    let first = Instant::now();
+    let mut last = first;
     let mut due = last + FRAME;
     let (mut counted_from, mut busy) = (None, HashMap::new());
     loop {
         let begun = Instant::now();
         let passed = (begun - last).as_secs_f32().min(0.1);
         last = begun;
-        let since_open = (begun - opened).as_secs_f32();
-        if counted_from.is_none() && since_open > options.warm_up {
+        let since_first = (begun - first).as_secs_f32();
+        if counted_from.is_none() && since_first > options.warm_up {
             counted_from = Some(begun);
             busy = busy_threads();
             frames.clear();
@@ -138,7 +140,7 @@ pub fn run(options: &Options) {
         let at = Instant::now();
         renderer.follow(&mut client);
         if settled.is_none() && renderer.is_settled() {
-            settled = Some(since_open);
+            settled = Some(since_first);
         }
         if client.is_answered() {
             let questions = renderer.ask(&client);
@@ -190,7 +192,7 @@ pub fn run(options: &Options) {
     println!("{} animals are near: {}", client.animals.all.len(), kinds.join(", "));
     report(&frames, options.seconds);
     report_worst(&frames);
-    println!("everything was there after {settled:.1?} s; the player went {went:.0} blocks");
+    println!("everything was there {settled:.1?} s after the first frame; the player went {went:.0} blocks");
     println!("memory: {} now, {} at most", status("VmRSS"), status("VmHWM"));
     let mut threads: Vec<_> = busy_threads()
         .into_iter()
