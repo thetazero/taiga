@@ -310,8 +310,7 @@ fn lay_without_craters(seed: u32, x: f32, z: f32) -> Lay {
     let by_water = by_lake.max(by_river);
 
     // What there'd be without all that.
-    let hilly = 0.45 + 1.0 * smoothstep(-0.3, 0.4, noise_over(seed ^ 0xE3, x, z, 1700.0));
-    let hills = fractal_over(seed, x, z, 130.0, 4) * 13.0 * hilly * smoothstep(0.0, 12.0, base.abs());
+    let hills = fractal_over(seed, x, z, 130.0, 4) * 13.0 * hilly(seed, x, z) * smoothstep(0.0, 12.0, base.abs());
     let mut land = base;
     // Neither by lakes nor by rivers. Those in the sea are smaller, so that islands are.
     let range = match range(seed, x, z) {
@@ -346,14 +345,16 @@ fn lay_without_craters(seed: u32, x: f32, z: f32) -> Lay {
     Lay { height, is_lake, pond, range, by_water, bog, island, sunk }
 }
 
-/// Whether there's a big lake or the ocean, and it's so deep, as far as can be told quickly. Islands may be left out.
+/// Whether there's a big lake, the ocean or a flooded crater, and it's so deep, as far as can be told quickly.
 pub(crate) fn is_deep_lake(seed: u32, x: i32, z: i32, deep: i32) -> bool {
     let (x, z) = (wrap(x) as f32, wrap(z) as f32);
     let q = bend(seed, Vec2::new(x, z));
-    if plan(seed).lakes_by(q).any(|(_, l, away)| l.lake.is_big() && l.lake.deep(away) >= deep as f32) {
-        return true;
+    if let Some((_, placed, away)) = plan(seed).lakes_by(q).find(|(_, l, away)| l.lake.is_big() && *away < 0.0) {
+        let bed = WATER_LEVEL as f32 - placed.lake.deep(away);
+        return bed.max(island(seed, x, z, &placed.lake, away)) as i32 <= WATER_LEVEL - deep;
     }
-    sunk(seed, x, z) > 0.0 && rough_height(seed, x as i32, z as i32) as i32 <= WATER_LEVEL - deep
+    (sunk(seed, x, z) > 0.0 || craters::is_in(seed, x, z))
+        && rough_height(seed, x as i32, z as i32) as i32 <= WATER_LEVEL - deep
 }
 
 /// The height of the land, before rivers and craters, unless it's in a big lake or the ocean.
@@ -375,6 +376,11 @@ fn island(seed: u32, x: f32, z: f32, lake: &Lake, away: f32) -> f32 {
         noise_over(seed ^ 0x151, x, z, 95.0) + 0.15 * fractal_over(seed ^ 0x152, x, z, 25.0, 2)
     };
     WATER_LEVEL as f32 - deep + (13.0 + deep) * smoothstep(0.28, 0.75, shape) * room
+}
+
+/// How much hillier than usual the land is, and how much steeper small rivers are there.
+pub(crate) fn hilly(seed: u32, x: f32, z: f32) -> f32 {
+    0.45 + smoothstep(-0.3, 0.4, noise_over(seed ^ 0xE3, x, z, 1700.0))
 }
 
 /// Ranges of mountains, 0 (lowland) to 1 (the middle of one).

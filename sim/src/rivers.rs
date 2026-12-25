@@ -980,6 +980,24 @@ mod tests {
         }
     }
 
+    /// Water that's in a big lake doesn't get out of it, so what's farther down would be dry.
+    #[test]
+    fn rivers_do_not_go_through_big_lakes() {
+        let mut bad = Vec::new();
+        for seed in 1..4 {
+            let plan = plan(seed);
+            // Others end in one.
+            let goes_on = |id: &u32| matches!(plan.nodes[*id as usize].down, Down::Node(_));
+            let ids = (0..plan.nodes.len() as u32).filter(goes_on);
+            for course in ids.filter_map(|id| Course::new(&plan, seed, id)) {
+                let is_in = |p: Vec2| plan.lakes_by(bend(seed, p)).any(|(_, l, away)| l.lake.is_big() && away < 0.0);
+                let first = course.points.iter().find(|(p, level)| *level > WATER_LEVEL as f32 + 1.0 && is_in(*p));
+                bad.extend(first.map(|(p, level)| (seed, p.as_ivec2(), *level, course.flow)));
+            }
+        }
+        assert!(bad.is_empty(), "{} {:?}", bad.len(), &bad[..bad.len().min(12)]);
+    }
+
     /// Those around the start of world 1.
     fn deep_around(far: f32) -> (Deep, Vec<u32>) {
         let plan = plan(1);

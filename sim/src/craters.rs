@@ -213,9 +213,14 @@ pub(crate) fn spares(seed: u32, x: f32, z: f32) -> f32 {
     at(seed, Vec2::new(x, z)).map_or(1.0, |(_, _, out)| smoothstep(1.1, OUT, out))
 }
 
+/// Whether a place is within the rim of one.
+pub(crate) fn is_in(seed: u32, x: f32, z: f32) -> bool {
+    at(seed, Vec2::new(x, z)).is_some_and(|(_, _, out)| out < 1.0)
+}
+
 /// Whether a place is in a crater and as low as the big lakes, given how high it is there. The water is level with them.
 pub(crate) fn is_flooded(seed: u32, x: f32, z: f32, height: f32) -> bool {
-    height < WATER_LEVEL as f32 && at(seed, Vec2::new(x, z)).is_some_and(|(_, _, out)| out < 1.0)
+    height < WATER_LEVEL as f32 && is_in(seed, x, z)
 }
 
 /// Whether a column is where the meteorite hit: it's bare rock.
@@ -250,6 +255,37 @@ pub(crate) fn ore(seed: u32, x: i32, z: i32, top: i32) -> Vec<i32> {
 mod tests {
     use super::*;
     use crate::{Block, ChunkPos};
+
+    /// Animals far away go by a quicker look, which has to be right about craters and islands.
+    #[test]
+    fn what_seems_deep_is() {
+        let (mut flooded, mut islands) = (0, 0);
+        for seed in 1..7 {
+            let plan = plan(seed);
+            let middles = plan.lakes.iter().filter(|l| l.lake.is_huge()).map(|l| (l.lake.middle, 700));
+            let middles = middles.map(|(q, far)| (crate::plan::unbend(seed, q, None), far, false));
+            let low = all(seed).iter().map(|c| (c.middle, c.radius as i32, true)).collect::<Vec<_>>();
+            for (middle, far, is_crater) in middles.chain(low) {
+                let steps = || (-far..=far).step_by(far as usize / 8);
+                for (dx, dz) in steps().flat_map(|x| steps().map(move |z| (x, z))) {
+                    let (x, z) = (middle.x as i32 + dx, middle.y as i32 + dz);
+                    let p = Vec2::new(x as f32, z as f32);
+                    let mut lakes = plan.lakes_by(crate::plan::bend(seed, p));
+                    // Not pools of bogs around them.
+                    if !is_in(seed, p.x, p.y) && !lakes.any(|(_, l, away)| l.lake.is_big() && away < 0.0) {
+                        continue;
+                    }
+                    let height = generate::rough_height(seed, x, z) as i32;
+                    let is_deep = height <= WATER_LEVEL - 3;
+                    let lay = generate::glimpse(seed, x, z);
+                    assert_eq!(generate::is_deep_lake(seed, x, z, 3), is_deep && lay.is_wet(), "{seed} {x} {z}");
+                    flooded += u32::from(is_crater && is_deep);
+                    islands += u32::from(!is_crater && !lay.is_wet());
+                }
+            }
+        }
+        assert!(flooded > 0 && islands > 0, "{flooded} {islands}");
+    }
 
     #[test]
     fn there_are_a_few_in_each_world() {

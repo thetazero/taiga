@@ -45,7 +45,8 @@ const SQUARE: i32 = 128;
 /// How much land there's at least between big lakes, and by smaller ones, in blocks.
 const BIG_APART: f32 = 120.0;
 const SMALL_APART: f32 = 60.0;
-/// Rivers that aren't a smaller lake's keep this far from it, in blocks.
+/// Rivers that aren't a smaller lake's keep this far from it, in blocks. Those that come this close to a big one end in it, as
+/// they wind, and would lose their water to it on their way by.
 const CLEAR: f32 = 18.0;
 /// How far out of a lake land is shaped by it, in blocks.
 pub(crate) const SHORES: f32 = 90.0;
@@ -217,7 +218,7 @@ fn wish(seed: u32, p: Vec2) -> Wish {
     let highland = 26.0 * smoothstep(0.24, 0.4, noise_over(seed ^ 0xE2, p.x, p.y, 3600.0));
     let rise = 2.5 + 33.0 * lowland.powf(1.3) + highland * (1.0 - range) + 10.0 * range;
     let plain = if range > 0.0 { mountains::plain(seed, p.x, p.y, range) } else { 0.0 };
-    let hilly = 0.6 + 0.9 * smoothstep(-0.3, 0.4, noise_over(seed ^ 0xE3, p.x, p.y, 1700.0));
+    let hilly = generate::hilly(seed, p.x, p.y);
     Wish { land: rise - generate::sunk(seed, p.x, p.y), plain, range, steep: STEEP * hilly + 0.003 * plain }
 }
 
@@ -245,6 +246,14 @@ fn off_guides(guides: &Guides, q: Vec2) -> f32 {
         to.distance(way * (to.dot(way) / way.length_squared()).clamp(0.0, 1.0))
     };
     guides.iter().map(off).fold(f32::INFINITY, f32::min)
+}
+
+/// The first place that's well in a lake, on the way to its middle from somewhere.
+fn into(lake: &Lake, from: Vec2) -> Vec2 {
+    let to = short(lake.middle - from);
+    let steps = (to.length() / 4.0) as i32;
+    let spots = (0..=steps).map(|i| from + to * i as f32 / steps.max(1) as f32);
+    spots.into_iter().find(|&q| lake.away(short(q - lake.middle)) < -4.0).unwrap_or(from + to)
 }
 
 /// What's in the way from one node to another.
@@ -544,7 +553,12 @@ impl Plan {
             let random = hash01(seed ^ 0x407, id as i32, 0);
             node.spring = Some(tier.heated(geothermal::chance(seed, at.x, at.y), random));
             let mut next = Some(id);
-            while let Some(id) = next.filter(|&id| !std::mem::replace(&mut has_water[id as usize], true)) {
+            while let Some(id) = next {
+                if std::mem::replace(&mut has_water[id as usize], true) {
+                    // It'd be in the middle of a river now.
+                    plan.nodes[id as usize].spring = None;
+                    break;
+                }
                 next = if let Down::Node(down) = plan.nodes[id as usize].down { Some(down) } else { None };
             }
         };
@@ -681,7 +695,7 @@ impl Finder<'_> {
                 let Way::Lake(to, lake) = way else { continue };
                 let placed = &self.plan.lakes[usize::from(lake)].lake;
                 // Some get more than others.
-                let shore = if placed.is_huge() && self.hard[id as usize] > EASIER * 20.0 {
+                let shore = if placed.is_huge() && self.hard[id as usize] >= 1.0 {
                     HUGE_SHORE
                 } else if placed.is_huge() {
                     0.0
@@ -755,12 +769,12 @@ impl Finder<'_> {
         let middles: Vec<_> =
             (0..self.plan.nodes.len() as Id).filter_map(|id| Some((id, self.plan.nodes[id as usize].lake?))).collect();
         let mut inside = vec![None; self.plan.nodes.len()];
+        let mut is_under = vec![false; self.plan.nodes.len()];
         for (id, node) in self.plan.nodes.iter().enumerate() {
             if let Some((lake, placed, _)) = self.plan.lakes_by(node.at).find(|l| l.2 < 0.0) {
                 inside[id] = Some(lake);
                 self.blocked[id] = true;
-                // It's under water.
-                let _ = placed;
+                is_under[id] = placed.lake.is_big();
             }
         }
         for (middle, lake) in middles {
@@ -772,10 +786,9 @@ impl Finder<'_> {
                 next.extend(beside(id).into_iter().filter(is_new));
             }
         }
-        for (id, node) in self.plan.nodes.iter_mut().enumerate() {
-            if self.blocked[id] {
-                node.land = node.land.min(3.0);
-            }
+        // Not where it's dry, as in craters, or in a smaller lake, which may be high up.
+        for (node, _) in self.plan.nodes.iter_mut().zip(is_under).filter(|(_, is_under)| *is_under) {
+            node.land = node.land.min(3.0);
         }
     }
 
@@ -795,8 +808,8 @@ impl Finder<'_> {
             }
             for (lake, placed, away) in self.plan.lakes_by(short(a.at + by)) {
                 if placed.lake.is_big() {
-                    if away < -4.0 {
-                        return Way::Lake(by, lake);
+                    if away < CLEAR {
+                        return Way::Lake(into(&placed.lake, a.at + by) - a.at, lake);
                     }
                 } else if away < CLEAR && a.lake != Some(lake) && b.lake != Some(lake) {
                     return Way::Blocked;
@@ -848,6 +861,7 @@ mod tests {
                     Down::Node(down) => {
                         let down = &plan.nodes[down as usize];
                         assert!(down.flow >= node.flow && down.level <= node.level || node.flow == 0);
+                        assert!(node.flow == 0 || down.spring.is_none(), "no spring is in the middle of a river");
                         arrives += if down.is_sea { node.flow } else { 0 };
                     }
                     Down::Lake(_) => arrives += node.flow,
@@ -858,13 +872,41 @@ mod tests {
         }
     }
 
+    /// Craters are as high as the land that they're in, not all by the level of the lakes.
+    #[test]
+    fn craters_are_as_high_as_the_land() {
+        for seed in 0..3 {
+            let plan = plan(seed);
+            for (node, dry) in plan.nodes.iter().map(|n| (n, craters::is_by(&plan.craters, n.at, 0.0))) {
+                let wish = wish(seed, node.at).land;
+                assert!(!dry || node.is_sea || node.land > wish - 1.0, "{} {wish}", node.land);
+            }
+        }
+    }
+
+    /// Only the valleys to a huge lake bring it much water.
+    #[test]
+    fn rivers_from_elsewhere_rarely_get_to_a_huge_lake() {
+        for seed in 0..3 {
+            let plan = plan(seed);
+            let huge: Vec<_> = plan.lakes.iter().filter(|l| l.lake.is_huge()).collect();
+            for lake in huge {
+                let is_there = |q: Vec2| lake.lake.away(short(q - lake.lake.middle)) < 5.0;
+                let gets_there = |n: &&Node| matches!(n.down, Down::Lake(to) if is_there(n.at + to));
+                let flows: Vec<_> = plan.nodes.iter().filter(gets_there).map(|n| n.flow).collect();
+                let (all, most) = (flows.iter().sum::<u32>(), flows.iter().max().copied().unwrap_or(0));
+                assert!(most * 10 > all * 6, "{most} of {all}");
+            }
+        }
+    }
+
     /// A few big rivers spill into huge lakes, each made of several that are big themselves.
     #[test]
     fn rivers_join_on_the_way_to_a_huge_lake() {
         for seed in 0..4 {
             let plan = plan(seed);
             let huge = plan.lakes.iter().filter(|l| l.lake.is_huge()).count();
-            assert!((2..=5).contains(&huge), "seed {seed}: {huge}");
+            assert!(HUGE.contains(&(huge as u32)), "seed {seed}: {huge}");
             // The most that comes by one place.
             let flows = |least: u32| plan.nodes.iter().filter(move |n| n.flow >= least);
             let mouths = flows(150).filter(|n| matches!(n.down, Down::Lake(_))).count();
