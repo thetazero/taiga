@@ -8,7 +8,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
 use crate::currents::{self, Borders, Within};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
-use crate::lairs::Lair;
+use crate::lairs::{self, Lair};
 use crate::overview::Progress;
 use crate::rivers::{Deep, STANDS};
 use crate::store::Shelf;
@@ -27,7 +27,7 @@ pub struct Land {
     /// What it's like where there's no chunk yet.
     pub(crate) terrain: Box<dyn Terrain>,
     /// As `lairs`, once they're picked or loaded.
-    lairs: OnceLock<Arc<Vec<Lair>>>,
+    lairs: OnceLock<RwLock<Arc<Vec<Lair>>>>,
     kept: RwLock<Kept>,
     /// Where the chunks are that aren't in memory, once the world is saved.
     shelf: OnceLock<Arc<Shelf>>,
@@ -850,19 +850,35 @@ impl Land {
         (currents::planned(pos, &runs, water), currents::planned_within(pos, &runs))
     }
 
-    /// All places where dragons can nest, whether or not one does. They're picked the first time, unless the world was saved with them.
+    /// All places where dragons can nest, whether or not one does. They're picked the first time, unless the world was saved
+    /// with them, and change as the real ground is known: see `correct_lairs`.
     pub(crate) fn lairs(&self) -> Arc<Vec<Lair>> {
-        self.lairs.get_or_init(|| Arc::new(self.terrain.pick_lairs())).clone()
+        self.lairs.get_or_init(|| RwLock::new(Arc::new(self.terrain.pick_lairs()))).read().unwrap().clone()
     }
 
     /// The same, unless they're yet to be picked.
-    pub(crate) fn known_lairs(&self) -> Option<&[Lair]> {
-        self.lairs.get().map(|lairs| &lairs[..])
+    pub(crate) fn known_lairs(&self) -> Option<Arc<Vec<Lair>>> {
+        self.lairs.get().map(|lairs| lairs.read().unwrap().clone())
     }
 
     /// Those that the world was saved with. It keeps the ones it has, if it does already.
     pub(crate) fn have_lairs(&self, saved: Vec<Lair>) {
-        self.lairs.get_or_init(|| Arc::new(saved));
+        self.lairs.get_or_init(|| RwLock::new(Arc::new(saved)));
+    }
+
+    /// Correct them by the ground of a chunk, once they're picked. Returns whether that left fewer.
+    pub(crate) fn correct_lairs(&self, pos: ChunkPos) -> bool {
+        let (Some(lairs), Some(survey)) = (self.lairs.get(), self.survey(pos)) else { return false };
+        let known = lairs.read().unwrap().clone();
+        // No dragon can lie where something is built.
+        let ground = |x: i32, z: i32| {
+            let column = survey.column(x, z);
+            if column.y == column.ground { column.y.into() } else { 0 }
+        };
+        let Some(now) = lairs::corrected(&known, pos, &ground) else { return false };
+        let fewer = now.len() < known.len();
+        *lairs.write().unwrap() = Arc::new(now);
+        fewer
     }
 
     /// The closest of those to a point, if there's one within so many blocks.

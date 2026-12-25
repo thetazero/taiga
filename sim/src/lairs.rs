@@ -1,13 +1,14 @@
-//! Where ice dragons can nest: on mountain peaks all over the world, none too close to another. In a new world, 20 to 30 of
+//! Where ice dragons can nest: on any level patch of high ground, none too close to another. In a new world, 20 to 30 of
 //! those in the far north have a dragon, with spires of ice around it, from all the ice that was breathed there.
 //!
-//! They're picked once, by what mountains are like without rivers, as working those out takes long and much memory. From then
-//! on the world keeps them: see `Land::lairs`.
+//! A new world starts with as many as fit, by what mountains are like without the beds of rivers or boulders, as working those out takes
+//! long and much memory. From then on the world keeps them, and corrects them by the real ground wherever that's loaded: see
+//! `corrected`.
 
+use crate::chunk::{ChunkPos, SIZE, in_chunk};
 use crate::climate::latitude;
 use crate::dragons;
-use crate::generate::{self, WATER_LEVEL};
-use crate::hash::HashMap;
+use crate::generate;
 use crate::noise::{hash, hash01, noise_over, place_hash01};
 use crate::torus::{AROUND, closest};
 use crate::{Land, Point, torus};
@@ -21,17 +22,16 @@ pub const COUNT: RangeInclusive<u32> = 20..=30;
 pub(crate) const NORTH: f32 = 0.75;
 /// And so by how much their z is, at least and at most.
 const ALONG: RangeInclusive<i32> = -10_700..=-5_300;
-/// How far apart the places are from where peaks are looked for, in blocks.
-const LOOKS: i32 = 400;
 /// How far apart two are, at least, in blocks: so that the one that's the closest to a dragon that's out is its own.
 const APART: f32 = 2.0 * dragons::RANGE + 50.0;
-/// How high over the lakes a peak is, at least, in blocks.
-const HIGH: f32 = 110.0;
-/// How far the way up a mountain goes at a time, in blocks.
-const STEPS: [f32; 6] = [64.0, 32.0, 16.0, 8.0, 4.0, 2.0];
-/// How far from the highest point of a mountain the most level place is looked for, and how uneven it may be, in blocks.
-const ASIDE: i32 = 9;
+/// How wide the patch of ground is that one needs, all of it in one chunk, how high its lowest column is at least, and how
+/// far the highest is over that at most, in blocks.
+const PATCH: i32 = 8;
+const HIGH: i32 = 160;
 const UNEVEN: i32 = 4;
+/// Where mountains are looked for in a new world: how far apart, in chunks, and how high the ground is there at least.
+const LOOKS: i32 = 4;
+const FOOTHILLS: i32 = 100;
 /// How wide the ring of ice around a lair is, how likely a column in it has a spire, and how high those are.
 const RING: f32 = 3.5;
 const SPIRES: f32 = 0.38;
@@ -51,41 +51,104 @@ fn may_be_near(z: i32, far: i32) -> bool {
     (ALONG.start() - far..=ALONG.end() + far).contains(&z)
 }
 
-/// Pick all that there are in a new world: the highest peaks first, and then those that are far enough from them.
+/// The y of the ground in each column of a chunk, by where that is in it.
+type Grounds<'a> = &'a dyn Fn(i32, i32) -> i32;
+
+/// How far it is from the lowest to the highest column of a patch, and the y of the highest, if a dragon can nest there.
+fn fits(ground: Grounds, (x, z): (i32, i32)) -> Option<(i32, i32)> {
+    let inside = 0..=SIZE - PATCH;
+    if !inside.contains(&x) || !inside.contains(&z) {
+        return None;
+    }
+    let (mut low, mut high) = (i32::MAX, i32::MIN);
+    for (dx, dz) in (0..PATCH).flat_map(|dx| (0..PATCH).map(move |dz| (dx, dz))) {
+        let y = ground(x + dx, z + dz);
+        (low, high) = (low.min(y), high.max(y));
+        if low < HIGH || high - low > UNEVEN {
+            return None;
+        }
+    }
+    Some((high - low, high))
+}
+
+/// The middle of the most level patch of a chunk where a dragon can nest. It's over the highest column there, as something
+/// that big can't get lower.
+fn site(pos: ChunkPos, ground: Grounds) -> Option<IVec3> {
+    let patches = (0..=SIZE - PATCH).flat_map(|x| (0..=SIZE - PATCH).map(move |z| (x, z)));
+    let fit = patches.filter_map(|p| Some((fits(ground, p)?, p)));
+    let ((_, high), (x, z)) = fit.min_by_key(|((uneven, _), _)| *uneven)?;
+    Some(IVec3::new(pos.x * SIZE + x + PATCH / 2, high + 1, pos.z * SIZE + z + PATCH / 2))
+}
+
+/// Pick all that there are in a new world: as many as fit, row by row, as that packs them closely.
 pub(crate) fn pick(seed: u32) -> Vec<Lair> {
-    let rows: Vec<i32> = (-AROUND / 2..AROUND / 2).step_by(LOOKS as usize).collect();
+    let rough = |pos: ChunkPos, x: i32, z: i32| generate::rough_height(seed, pos.x * SIZE + x, pos.z * SIZE + z) as i32;
+    let (half, step) = (AROUND / SIZE / 2, LOOKS as usize);
+    let rows: Vec<i32> = (-half..half).step_by(step).collect();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let mut tops: Vec<(i32, IVec2)> = std::thread::scope(|scope| {
+    // Every patch has one of the four columns in the middle of its chunk.
+    let is_high = |pos: &ChunkPos| {
+        let middle = SIZE / 2;
+        [(0, 0), (1, 0), (0, 1), (1, 1)].iter().any(|(x, z)| rough(*pos, middle - x, middle - z) >= HIGH)
+    };
+    let mut high: Vec<ChunkPos> = std::thread::scope(|scope| {
         let look = |rows: &[i32]| -> Vec<_> {
-            let places = rows.iter().flat_map(|&z| places_in(z));
-            places.filter_map(|from| top(seed, from)).collect()
+            let squares = rows.iter().flat_map(|&z| (-half..half).step_by(step).map(move |x| ChunkPos::new(x, z)));
+            let hilly = squares.filter(|p| rough(*p, LOOKS * SIZE / 2, LOOKS * SIZE / 2) >= FOOTHILLS);
+            let chunks = hilly
+                .flat_map(|p| (0..LOOKS).flat_map(move |x| (0..LOOKS).map(move |z| ChunkPos::new(p.x + x, p.z + z))));
+            chunks.filter(is_high).collect()
         };
         let all: Vec<_> = rows.chunks(rows.len().div_ceil(threads)).map(|r| scope.spawn(move || look(r))).collect();
         all.into_iter().flat_map(|one| one.join().expect("looking at land doesn't panic")).collect()
     });
-    // Not in an order that depends on how many threads there were.
-    tops.sort_unstable_by_key(|(high, at)| (-high, at.x, at.y));
-    tops.dedup();
+    high.sort_unstable_by_key(|p| (p.z, p.x));
     let mut lairs: Vec<Lair> = Vec::new();
-    for (_, top) in tops {
-        // Whether there's room is slower to tell, so that comes last.
-        if is_far(&lairs, top)
-            && let Some(at) = room(seed, top).filter(|at| is_far(&lairs, at.xz()))
-        {
-            lairs.push(Lair { at, age: 0.0 });
+    for pos in high {
+        // Whether the ground fits is slower to tell, so that comes last.
+        if has_room(&lairs, pos) {
+            let heights: Vec<i32> = (0..SIZE * SIZE).map(|i| rough(pos, i / SIZE, i % SIZE)).collect();
+            lairs.extend(new_in(&lairs, pos, &|x, z| heights[(x * SIZE + z) as usize]));
         }
     }
     settle(seed, &mut lairs);
     lairs
 }
 
-/// Where peaks are looked for from at one z.
-fn places_in(z: i32) -> impl Iterator<Item = Vec2> {
-    (-AROUND / 2..AROUND / 2).step_by(LOOKS as usize).map(move |x| Vec2::new(x as f32, z as f32))
+/// One in a chunk, if its ground fits and no other is too close.
+fn new_in(lairs: &[Lair], pos: ChunkPos, ground: Grounds) -> Option<Lair> {
+    let at = site(pos, ground).filter(|at| is_far(lairs, at.xz(), APART))?;
+    Some(Lair { at: IVec3::new(torus::wrap(at.x), at.y, torus::wrap(at.z)), age: 0.0 })
 }
 
-fn is_far(lairs: &[Lair], from: IVec2) -> bool {
-    lairs.iter().all(|l| off(from.as_vec2(), l.at).length() > APART)
+/// Whether some of a chunk may be far enough from all others.
+fn has_room(lairs: &[Lair], pos: ChunkPos) -> bool {
+    let middle = IVec2::new(pos.x, pos.z) * SIZE + SIZE / 2;
+    is_far(lairs, middle, APART - SIZE as f32)
+}
+
+fn is_far(lairs: &[Lair], from: IVec2, far: f32) -> bool {
+    lairs.iter().all(|l| off(from.as_vec2(), l.at).length() >= far)
+}
+
+/// What becomes of them once the real ground of a chunk is known, if anything does. One stays as long as its patch fits,
+/// and if there's none around, there's one here if the ground fits.
+pub(crate) fn corrected(lairs: &[Lair], pos: ChunkPos, ground: Grounds) -> Option<Vec<Lair>> {
+    let is_here = |l: &Lair| torus::wrap_chunk(ChunkPos::of_block(l.at.x, l.at.z)) == torus::wrap_chunk(pos);
+    if !lairs.iter().any(is_here) && !has_room(lairs, pos) {
+        return None;
+    }
+    let stays = |l: &Lair| {
+        if !is_here(l) {
+            return Some(*l);
+        }
+        let (x, z) = in_chunk(l.at.x, l.at.z);
+        let (_, high) = fits(ground, (x - PATCH / 2, z - PATCH / 2))?;
+        Some(Lair { at: l.at.with_y(high + 1), ..*l })
+    };
+    let mut now: Vec<_> = lairs.iter().filter_map(stays).collect();
+    now.extend(new_in(&now, pos, ground));
+    (now != lairs).then_some(now)
 }
 
 /// Give some in the far north their first dragons.
@@ -111,56 +174,6 @@ fn is_north(p: IVec3) -> bool {
 /// How far a place is from a lair along x and z, the short way around the world.
 fn off(p: Vec2, lair: IVec3) -> Vec2 {
     p - Vec2::new(closest(lair.x as f32, p.x), closest(lair.z as f32, p.y))
-}
-
-fn height(seed: u32, p: Vec2) -> f32 {
-    generate::rough_height(seed, p.x as i32, p.y as i32)
-}
-
-/// The top of the mountain that a place is on, and its height, if that's high enough.
-fn top(seed: u32, from: Vec2) -> Option<(i32, IVec2)> {
-    // Not from the lowlands: there are many of those. Whether it's in the mountains at all is much quicker to tell.
-    if generate::range(seed, from.x, from.y) < 0.2 {
-        return None;
-    }
-    let mut at = (height(seed, from), from);
-    if at.0 - (WATER_LEVEL as f32) < 20.0 {
-        return None;
-    }
-    for step in STEPS {
-        loop {
-            let ways = (0..8).map(|i| Vec2::from_angle(i as f32 * std::f32::consts::TAU / 8.0) * step);
-            let next = ways.map(|way| (at.1 + way).floor()).map(|p| (height(seed, p), p));
-            match next.max_by(|a, b| a.0.total_cmp(&b.0)).filter(|next| next.0 > at.0) {
-                Some(next) => at = next,
-                None => break,
-            }
-        }
-    }
-    let is_high = at.0 - (WATER_LEVEL as f32) >= HIGH;
-    is_high.then(|| (at.0 as i32, at.1.as_ivec2().map(torus::wrap)))
-}
-
-/// The most level place by the top of a mountain, if there's room there for the biggest dragon.
-fn room(seed: u32, top: IVec2) -> Option<IVec3> {
-    let (x, z) = (top.x, top.y);
-    let reach = (dragons::size(dragons::OLDEST) * 1.2).ceil() as i32;
-    let square = |far: i32| (-far..=far).flat_map(move |dx| (-far..=far).map(move |dz| (dx, dz)));
-    // None is where there's a hole under a bridge: all of it has to be whole.
-    let here = |(dx, dz): (i32, i32)| {
-        let (height, is_bridge) = generate::rough_shape(seed, x + dx, z + dz);
-        ((dx, dz), (!is_bridge).then_some(height as i32))
-    };
-    let ground: HashMap<_, _> = square(ASIDE + reach).map(here).collect();
-    let uneven = square(ASIDE / 3).filter_map(|(dx, dz)| {
-        let (dx, dz) = (3 * dx, 3 * dz);
-        let heights = square(reach).map(|(x, z)| ground[&(dx + x, dz + z)]);
-        let (low, high) =
-            heights.map(|y| y.map(|y| (y, y))).reduce(|a, b| Some((a?.0.min(b?.0), a?.1.max(b?.1))))??;
-        Some((high - low, -high, IVec3::new(x + dx, high + 1, z + dz)))
-    });
-    let (uneven, _, at) = uneven.min_by_key(|u| (u.0, u.1))?;
-    (uneven <= UNEVEN).then(|| IVec3::new(torus::wrap(at.x), at.y, torus::wrap(at.z)))
 }
 
 /// The middle of the bottom of a cell.
@@ -221,12 +234,59 @@ pub(crate) fn ice(land: &Land, (x, z): (i32, i32), width: i32, top: impl Fn(i32,
 mod tests {
     use super::*;
 
+    const HERE: ChunkPos = ChunkPos { x: 100, z: -500 };
+
+    #[test]
+    fn a_site_is_a_level_patch_that_is_high_and_all_in_one_chunk() {
+        // It's as high as this in so many columns, and far lower in the rest.
+        let patch = |wide: i32, y: i32| move |x: i32, z: i32| if x.max(z) < wide { y } else { 50 };
+        let corner = IVec3::new(HERE.x * SIZE, 0, HERE.z * SIZE);
+        assert_eq!(site(HERE, &patch(8, 160)), Some(corner + IVec3::new(4, 161, 4)));
+        assert_eq!(site(HERE, &patch(7, 160)), None);
+        assert_eq!(site(HERE, &patch(16, 159)), None);
+        // Up a slope, by so many blocks from one side of a patch to the other.
+        let slope = |up: i32| move |x: i32, _: i32| 200 + x * up / 7;
+        assert!(site(HERE, &slope(4)).is_some() && site(HERE, &slope(6)).is_none());
+        // It's over the highest column, also once that's known better.
+        let hollow = |x: i32, z: i32| if (6..10).contains(&x) && (6..10).contains(&z) { 200 } else { 204 };
+        assert_eq!(site(HERE, &hollow).unwrap().y, 205);
+        let flat = corrected(&[], HERE, &patch(8, 200)).unwrap();
+        let dip = |x: i32, z: i32| if (x, z) == (4, 4) { 200 } else { patch(8, 203)(x, z) };
+        assert_eq!(corrected(&flat, HERE, &dip).unwrap()[0].at, flat[0].at.with_y(204));
+        // The most level one, wherever that is.
+        let ledge = |x: i32, z: i32| if x >= 6 && z >= 5 && x < 14 && z < 13 { 200 } else { 200 + (x + z) % 2 };
+        assert_eq!(site(HERE, &ledge), Some(corner + IVec3::new(10, 201, 9)));
+    }
+
+    #[test]
+    fn the_real_ground_decides_where_they_are() {
+        let (high, low) = (|_: i32, _: i32| 200, |_: i32, _: i32| 100);
+        let new = corrected(&[], HERE, &high).unwrap();
+        assert_eq!(new.len(), 1);
+        assert_eq!(corrected(&new, HERE, &high), None, "it's right already");
+        assert_eq!(corrected(&new, HERE, &low), Some(Vec::new()));
+        assert_eq!(corrected(&[], HERE, &low), None);
+        // It lies on the real ground.
+        assert_eq!(corrected(&new, HERE, &|_, _| 190).unwrap()[0].at, new[0].at.with_y(191));
+        // Another place in the same chunk, if its own doesn't fit.
+        let aside = corrected(&new, HERE, &|x, _| if x < 7 { 0 } else { 200 }).unwrap();
+        assert!(aside.len() == 1 && aside[0].at.x > new[0].at.x);
+        // Only one that's far enough from all others is new, the short way around the world.
+        let chunks = (APART / SIZE as f32) as i32;
+        let around = AROUND / SIZE;
+        for (off, is_new) in [(1, false), (chunks - 1, false), (chunks + 2, true), (around - 1, false)] {
+            let now = corrected(&new, ChunkPos::new(HERE.x + off, HERE.z), &high);
+            assert_eq!(now.map(|now| now.len()), is_new.then_some(2), "{off}");
+        }
+        // From the other side of the world, it's the same chunk.
+        assert_eq!(corrected(&new, ChunkPos::new(HERE.x + around, HERE.z), &low), Some(Vec::new()));
+    }
+
     #[test]
     fn they_are_all_over_the_world_and_the_first_dragons_in_the_far_north() {
         let lairs = pick(1);
         for (i, lair) in lairs.iter().enumerate() {
-            assert!(is_far(&lairs[..i], lair.at.xz()), "{lair:?}");
-            assert!(lair.at.y as f32 > WATER_LEVEL as f32 + HIGH - 2.0 * UNEVEN as f32, "{lair:?}");
+            assert!(is_far(&lairs[..i], lair.at.xz(), APART) && lair.at.y > HIGH, "{lair:?}");
         }
         assert!(lairs.iter().any(|l| latitude(l.at.z as f32) > 0.0), "some are in the south");
         let first: Vec<_> = lairs.iter().filter(|l| l.is_first()).collect();

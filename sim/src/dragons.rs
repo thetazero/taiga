@@ -892,9 +892,21 @@ impl Sim {
         }
     }
 
+    /// Correct where dragons can nest by the ground of chunks that were just loaded.
+    pub(crate) fn correct_lairs(&self, new: impl Iterator<Item = ChunkPos>) {
+        let land = &self.world.land;
+        if new.filter(|pos| land.correct_lairs(*pos)).count() > 0 {
+            // Where one went, there may be room for one in what was loaded before.
+            self.world.chunks.loaded().for_each(|pos| _ = land.correct_lairs(*pos));
+        }
+    }
+
     /// In a new world, some lairs in the far north have one. Picking those takes a moment.
     pub(crate) fn settle_dragons(&mut self) {
         // Older saves have none, and no tick should have to wait for them.
+        self.world.land.lairs();
+        // What was loaded before that.
+        self.correct_lairs(self.world.chunks.loaded().copied());
         let lairs = self.world.land.lairs();
         if self.animals.ecology.has_dragons {
             return;
@@ -1051,6 +1063,7 @@ pub(crate) fn throw(to: Vec3) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec3Swizzles;
 
     #[test]
     fn one_is_there_only_while_a_player_could_see_it() {
@@ -1149,6 +1162,32 @@ mod tests {
             sim.tick_dragon(&mut dragon, &[], &[], &[]);
             assert_eq!(dragon.asleep, asleep, "{off} blocks away");
         }
+    }
+
+    #[test]
+    fn sites_go_and_come_with_the_ground_that_loads_and_a_dragon_moves_to_a_free_one() {
+        let mut sim = crate::made::sim(1, 3);
+        // Halfway up the mountain it's too steep, but there's room on top.
+        let top = crate::made::MOUNTAIN;
+        let slope = Lair { at: IVec3::new(top.x + 40, 170, top.y + 8), age: 0.0 };
+        sim.world.land.have_lairs(vec![slope]);
+        let mut dragon = Animal::at(Kind::IceDragon, slope.middle());
+        (dragon.life, dragon.lair) = (Life::aged(100.0), Some(slope));
+        sim.animals.ecology.dragons = vec![dragon];
+        sim.animals.ecology.has_dragons = true;
+        sim.player.pos = Point::from(Vec3::new(top.x as f32, 210.0, top.y as f32));
+        while sim.world.land.lairs()[..] == [slope] || !sim.world.is_settled() {
+            sim.stream();
+        }
+        let [site] = sim.world.land.lairs()[..] else { panic!("there's room for one") };
+        assert!(site.at.y > 160 && site.at.xz().as_vec2().distance(top.as_vec2()) < 40.0, "{site:?}");
+        sim.contend_for_lairs(0.0);
+        assert_eq!(sim.animals.ecology.dragons[0].lair, Some(site));
+        // Not where a player built something.
+        sim.world.set(site.at + IVec3::Y * 6, Block::Planks);
+        sim.world.survey(usize::MAX);
+        sim.correct_lairs(std::iter::once(ChunkPos::of_block(site.at.x, site.at.z)));
+        assert!(!sim.world.land.lairs().contains(&site));
     }
 
     #[test]
