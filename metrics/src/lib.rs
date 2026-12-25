@@ -226,9 +226,7 @@ fn response(asked: &[u8], page: &impl Fn() -> String) -> String {
     };
     let kind = "text/plain; version=0.0.4; charset=utf-8";
     let length = text.len();
-    format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{text}"
-    )
+    format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{text}")
 }
 
 #[cfg(test)]
