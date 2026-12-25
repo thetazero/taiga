@@ -1,6 +1,7 @@
 //! Where ice dragons live: 20 to 30 places in the far north of the whole world, each on a mountain peak, or for the young,
 //! who fit in there, in a cave. A peak has spires of ice around it, from all the ice that was breathed there.
 
+use crate::caves::Cave;
 use crate::climate::latitude;
 use crate::dragons::{self, ROOMY};
 use crate::generate::{self, WATER_LEVEL};
@@ -11,6 +12,7 @@ use crate::{Point, caves, torus};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 /// How many there are in the world.
@@ -173,7 +175,9 @@ fn cave(seed: u32, near: Vec2, age: f32) -> Option<Lair> {
         return None;
     }
     let caves = caves::near(seed, near.x as i32, near.y as i32, CAVE_NEAR);
-    let cave = caves.into_iter().find(|c| c.mouth.y - WATER_LEVEL > 20)?;
+    // A dragon wouldn't find the way out of a hall that's lower than the mouth.
+    let suits = |c: &Rc<Cave>| c.mouth.y - WATER_LEVEL > 20 && c.mouth.y - c.hall.y <= 1;
+    let cave = caves.into_iter().find(suits)?;
     let wrap = |p: IVec3| p.with_x(torus::wrap(p.x));
     // Right by the mouth it'd be in the wind.
     Some(Lair { at: wrap(cave.hall), mouth: Some(wrap(cave.mouth)), age })

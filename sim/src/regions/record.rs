@@ -58,7 +58,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     let mut world = Regions::settled(
         seed,
         Survey::kept(&Land::new(seed), &Regions::unsaved(seed), |what| {
-            println!("found the {what}, after {:.1} s", start.elapsed().as_secs_f32());
+            println!("found the {what}, after {:.2} s", start.elapsed().as_secs_f32());
         }),
         |_, _| (),
     );

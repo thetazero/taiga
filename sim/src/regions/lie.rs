@@ -9,25 +9,25 @@ use super::caves::Holes;
 use super::kinds::{FOOD, Food, Layer};
 use super::reading::seen;
 use super::real::all_likes;
-use super::{chunk, each_piece, most};
+use super::{chunk, each_piece, index, most};
 use crate::bees::honey_on_new_land;
 use crate::chunk::{ChunkPos, SIZE};
-use crate::dark::{self, Span};
+use crate::dark::Hole;
 use crate::forage::{borne_on_new_land, new_land};
 use crate::hash::HashMap;
 use crate::overview::{overview, share};
 use crate::ways::{Bits, CHUNKS, Ways};
-use crate::{Land, caves, depths, generate, lakes, torus};
+use crate::{Land, caves, depths, generate};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 /// What this version of the game is.
 const VERSION: &str = env!("TAIGA_VERSION");
 /// Goes up when a survey that's right by its `Sample` is still not what a new one would be.
-const FORMAT: u32 = 11;
+const FORMAT: u32 = 12;
 
 /// How big water is that's salty, in chunks, but for the rivers that flow into it.
 const SEA: usize = 5000;
@@ -41,8 +41,6 @@ const LOOKS_CLOSER: i32 = 16;
 const GROW: [Food; 5] = [Food::Grass, Food::Twigs, Food::Bark, Food::Berries, Food::Honey];
 const HONEY: usize = 4;
 const _: () = assert!(matches!(GROW[HONEY], Food::Honey));
-/// How many places are looked at for a cave, to know if they're still the same. Tests can't wait for as many.
-const CAVES: usize = if cfg!(test) { 10 } else { 100 };
 
 /// What the ground is like somewhere.
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -67,17 +65,14 @@ pub(super) struct Survey {
     pub holes: Holes,
 }
 
-/// What's dark in the chunk with this number, of one cave.
-type Dark = (u32, Vec<Span>);
-
 impl Survey {
     /// `done` is told what was found out.
     pub fn of(land: &Land, mut done: impl FnMut(&str)) -> Self {
-        // Those of a basin are looked for while its rivers are known, as finding those takes the longest.
-        let caves = CavesByBasin::new(land.seed());
-        let ways = Ways::guess_and(land, &|basin| caves.find(basin));
-        let holes = caves.finish();
-        done("water and the caves");
+        let ways = Ways::guess(land);
+        done("water");
+        // Where lakes are is known by now, which takes the longest.
+        let holes = caves_in_world(land.seed());
+        done("caves");
         let n = (CHUNKS / EVERY) as usize;
         let look = |p: glam::IVec2| {
             let lie = generate::glimpse(land.seed(), p.x, p.y);
@@ -110,8 +105,7 @@ impl Survey {
     fn from_bytes(bytes: &[u8], land: &Land) -> Option<Self> {
         let is_right = |survey: &Self| {
             let Sample { format, columns, caves } = &survey.sample;
-            // The same version finds the same caves. Looking for them takes a while.
-            *format == FORMAT && *columns == columns_of(land) && (survey.version == VERSION || *caves == caves_of(land))
+            *format == FORMAT && *columns == columns_of(land) && *caves == caves_of(land)
         };
         postcard::from_bytes(bytes).ok().filter(is_right)
     }
@@ -174,8 +168,8 @@ fn columns_of(land: &Land) -> String {
 }
 
 fn caves_of(land: &Land) -> String {
-    let cave = |i: usize| caves::find(land.seed(), i as i32 % 10 * 9 - 45, i as i32 / 10 * 9 - 45).map(|c| c.mouth);
-    format!("{:?}", share(CAVES, &AtomicBool::new(false), cave).expect("nobody cancels it"))
+    let cave = |i: i32| caves::guess(land.seed(), i % 10 * 9 - 45, i / 10 * 9 - 45).map(|c| (c.mouth, c.dark.len()));
+    format!("{:?}", (0..100).map(cave).collect::<Vec<_>>())
 }
 
 /// How much of each of `FOODS` there can be in a chunk, of what there is where it's best. Of plants that are counted, there
@@ -316,58 +310,39 @@ pub(super) fn joined_to(ways: &Ways, some: impl Fn(usize) -> bool) -> Vec<bool> 
     joined
 }
 
-/// The cells that caves are in, by the basin that their corner is in, until those were looked at.
-struct CavesByBasin {
-    seed: u32,
-    cells: Mutex<HashMap<(i32, i32), Vec<(i32, i32)>>>,
-    found: Mutex<Vec<Dark>>,
+/// How high up what goes on far down from a cave is said to be: as most of it is.
+const DEEP: [i16; 2] = [10, 30];
+
+/// About what's dark in the whole world. It's only guessed, so it takes a moment: once someone gets near, what's really there
+/// replaces it, see `Regions::set_holes`.
+fn caves_in_world(seed: u32) -> Holes {
+    let around = CHUNKS * SIZE / caves::CELL;
+    let row = |z: usize| {
+        let cells = (0..around).map(|x| (x - around / 2, z as i32 - around / 2));
+        cells.flat_map(|cell| cave_in(seed, cell)).collect::<Vec<_>>()
+    };
+    let rows = share(around as usize, &AtomicBool::new(false), row).expect("nobody cancels it");
+    let mut chunks: BTreeMap<u32, Vec<Hole>> = BTreeMap::new();
+    rows.into_iter().flatten().for_each(|(i, here)| chunks.entry(i).or_default().extend(here));
+    let mut holes = Holes::default();
+    chunks.into_iter().for_each(|(i, here)| holes.set(chunk(i as usize), &here));
+    holes
 }
 
-impl CavesByBasin {
-    fn new(seed: u32) -> Self {
-        let around = CHUNKS * SIZE / caves::CELL;
-        let mut cells: HashMap<_, Vec<_>> = HashMap::default();
-        for (x, z) in (-around / 2..around / 2).flat_map(|z| (-around / 2..around / 2).map(move |x| (x, z))) {
-            let id = lakes::basin(seed, (x * caves::CELL) as f32, (z * caves::CELL) as f32).id;
-            let laps = torus::laps(id.0, id.1);
-            cells.entry((id.0 - laps.x, id.1 - laps.y)).or_default().push((x, z));
-        }
-        Self { seed, cells: Mutex::new(cells), found: Mutex::default() }
+/// The dark holes of the cave in a cell, by the `index` of their chunk, and those of what goes on from it far down.
+pub(super) fn cave_in(seed: u32, cell: (i32, i32)) -> Vec<(u32, Vec<Hole>)> {
+    let Some(cave) = caves::guess(seed, cell.0, cell.1) else { return Vec::new() };
+    let mut chunks: BTreeMap<u32, Hole> = BTreeMap::new();
+    for &(corner, dark) in &cave.dark {
+        let pos = ChunkPos::of_block(corner.x, corner.y);
+        chunks.entry(index(pos.x, pos.z) as u32).or_default().add(seed, corner, dark);
     }
-
-    fn find(&self, basin: (i32, i32)) {
-        let cells = self.cells.lock().unwrap().remove(&basin).unwrap_or_default();
-        let found: Vec<_> = cells.into_iter().flat_map(|cell| cave_in(self.seed, cell)).collect();
-        self.found.lock().unwrap().extend(found);
+    let mut all: Vec<_> = chunks.into_iter().map(|(i, hole)| (i, vec![hole])).collect();
+    if let Some((chunks, floor)) = depths::guess(seed, cell, &cave) {
+        all.iter_mut().flat_map(|(_, holes)| holes).for_each(|hole| hole.go_on(DEEP));
+        all.extend(chunks.iter().map(|pos| (index(pos.x, pos.z) as u32, vec![Hole::guessed(floor, DEEP)])));
     }
-
-    /// Look for the others, and return the holes that all of them are.
-    fn finish(self) -> Holes {
-        let mut found = self.found.into_inner().unwrap();
-        let others = self.cells.into_inner().unwrap().into_values().flatten().collect::<Vec<_>>();
-        let others = share(others.len(), &AtomicBool::new(false), |i| cave_in(self.seed, others[i]));
-        found.extend(others.expect("nobody cancels it").into_iter().flatten());
-        let mut chunks: BTreeMap<u32, Vec<Span>> = BTreeMap::new();
-        found.into_iter().for_each(|(i, spans)| chunks.entry(i).or_default().extend(spans));
-        let mut holes = Holes::default();
-        for (i, spans) in chunks {
-            let pos = torus::wrap_chunk(chunk(i as usize));
-            holes.set(pos, &dark::holes(self.seed, pos, &dark::merged(spans)));
-        }
-        holes
-    }
-}
-
-/// What's dark of the cave in a cell, and of what goes on from it far down.
-fn cave_in(seed: u32, (x, z): (i32, i32)) -> Vec<Dark> {
-    let Some(cave) = caves::find(seed, x, z) else { return Vec::new() };
-    let deep = depths::starting_in(seed, x, z);
-    let mut chunks: BTreeMap<u32, Vec<Span>> = BTreeMap::new();
-    for ((x, z), span) in cave.dark().chain(deep.iter().flat_map(|system| system.dark())) {
-        let i = super::index(x.div_euclid(SIZE), z.div_euclid(SIZE)) as u32;
-        chunks.entry(i).or_default().push(span);
-    }
-    chunks.into_iter().collect()
+    all
 }
 
 #[cfg(test)]
@@ -395,26 +370,34 @@ mod tests {
     }
 
     #[test]
-    fn caves_far_away_have_about_the_floor_and_ways_out_of_real_ones() {
-        let mut sim = crate::Sim::new(1, 1);
-        let cells = (0..400).map(|i| (i % 20 - 10, i / 20 - 10));
-        let small = |cave: &Vec<Dark>| (2..5).contains(&cave.len());
-        let caves: Vec<_> = cells.map(|cell| cave_in(1, cell)).filter(small).take(2).collect();
-        let (mut told, mut real) = ([0, 0], [0, 0]);
-        for (i, spans) in caves.into_iter().flatten() {
-            let pos = torus::wrap_chunk(chunk(i as usize));
-            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
-                sim.world.prepare((pos.x + x) * SIZE, (pos.z + z) * SIZE);
+    fn caves_far_away_are_where_real_ones_are_and_about_as_big() {
+        let cells = || (0..100).map(|i| (i % 10 - 5, i / 10 - 5));
+        let of = |cell: (i32, i32)| (caves::guess(1, cell.0, cell.1), caves::find(1, cell.0, cell.1));
+        let (mut floor, mut mouths, mut both) = ([0, 0], [0, 0], 0);
+        for (told, real) in cells().map(of) {
+            let told = told.map(|cave| (cave.mouth, cave.dark.len() * (caves::GUESSED * caves::GUESSED) as usize));
+            let real = real.map(|cave| (cave.mouth, cave.hollows.values().filter(|h| h.dark).count()));
+            for (i, cave) in [told, real].into_iter().enumerate() {
+                floor[i] += cave.map_or(0, |cave| cave.1);
+                mouths[i] += usize::from(cave.is_some());
             }
-            let add = |all: &mut [u32; 2], holes: &[dark::Hole]| {
-                all[0] += holes.iter().map(|hole| hole.floor).sum::<u32>();
-                all[1] += holes.iter().filter(|hole| hole.mouth.is_some()).count() as u32;
-            };
-            add(&mut told, &dark::holes(1, pos, &dark::merged(spans)));
-            add(&mut real, &sim.world.holes_now(pos));
+            both += usize::from(told.zip(real).is_some_and(|(a, b)| (a.0 - b.0).with_y(0) == glam::IVec3::ZERO));
         }
-        assert!(told[0] > 100 && (0.8..1.25).contains(&(real[0] as f32 / told[0] as f32)), "{told:?} {real:?}");
-        assert!(told[1] > 0 && real[1] > 0, "{told:?} {real:?}");
+        assert!(both > 5 && mouths.iter().all(|count| both * 10 >= count * 8), "{both} of {mouths:?}");
+        assert!((0.75..1.33).contains(&(floor[0] as f32 / floor[1] as f32)), "{floor:?}");
+    }
+
+    #[test]
+    fn caves_of_the_whole_world_are_joined_and_have_ways_out() {
+        let holes = caves_in_world(1);
+        let all = holes.all();
+        let caves = holes.joined(all);
+        let floor = |cave: &Vec<(usize, u8)>| cave.iter().map(|s| holes.of(s.0)[usize::from(s.1)].floor).sum::<u32>();
+        let has_door = |cave: &&Vec<(usize, u8)>| cave.iter().any(|s| holes.of(s.0)[usize::from(s.1)].mouth.is_some());
+        let (out, deep) = (caves.iter().filter(has_door).count(), caves.iter().filter(|c| floor(c) > 5000).count());
+        assert!((5000..10_000).contains(&caves.len()), "{}", caves.len());
+        assert!(out * 100 >= caves.len() * 99, "{out} of {}", caves.len());
+        assert!((50..300).contains(&deep), "{deep}");
     }
 
     #[test]

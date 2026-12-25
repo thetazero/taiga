@@ -85,6 +85,21 @@ fn generate(seed: u32, pos: ChunkPos, trees: &Trees) -> Chunk {
 
     // Before anything grows, so that nothing does where the ground is gone.
     for cave in caves::near(seed, ox, oz, SIZE) {
+        // Soil wouldn't hold over it, or look like a cave beside it.
+        for (&(x, z), hollow) in &cave.hollows {
+            for (cx, cz) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (x + dx - ox, z + dz - oz))) {
+                if !(0..SIZE).contains(&cx) || !(0..SIZE).contains(&cz) {
+                    continue;
+                }
+                let high = if hollow.open { tops[(cx * SIZE + cz) as usize] } else { hollow.ceiling + 1 };
+                for y in hollow.floor - 1..=high.min(hollow.ceiling + 1) {
+                    let block = chunk.get(cx, y, cz);
+                    if block.is_solid() && !block.is_rock() {
+                        chunk.set(cx, y, cz, Block::Stone);
+                    }
+                }
+            }
+        }
         for (&(x, z), hollow) in &cave.hollows {
             let (cx, cz) = (x - ox, z - oz);
             if !(0..SIZE).contains(&cx) || !(0..SIZE).contains(&cz) {
@@ -274,7 +289,7 @@ mod tests {
     #[test]
     fn rare_caves_go_deep() {
         // There's one here. To look for it farther around takes seconds.
-        let systems = depths::near(1, 434, -2641, 1);
+        let systems = depths::near(1, 1585, 1840, 1);
         let system = systems.first().expect("there's one here");
         let mouth = system.mouth;
         // It's the same from the other way around the world.

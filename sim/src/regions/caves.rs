@@ -105,7 +105,7 @@ impl Holes {
         caves
     }
 
-    fn all(&self) -> Vec<Spot> {
+    pub(super) fn all(&self) -> Vec<Spot> {
         let holes = |i: usize| (0..self.of(i).len()).map(move |nth| (i, nth as u8));
         self.chunks().into_iter().flat_map(holes).collect()
     }
@@ -435,12 +435,16 @@ impl Regions {
             now.push((at, its));
             self.put_cave(at, new);
         }
+        let mut without = [0.0; KINDS.len()];
         for ((old, kept), here) in olds.iter().zip(&kept).zip(here) {
             let mut parts: Vec<f32> = now.iter().map(|(_, its)| its.iter().map(|nth| here[*nth]).sum()).collect();
             for (spot, floor) in kept {
                 let at = self.region_of(Layer::Caves, *spot);
                 let part = now.iter().position(|(cave, _)| Some(*cave) == at);
                 part.into_iter().for_each(|part| parts[part] += floor);
+            }
+            if parts.iter().all(|part| *part == 0.0) {
+                without.iter_mut().zip(&old.has[FOOD..]).for_each(|(all, here)| *all += here);
             }
             let all = parts.iter().sum::<f32>().max(f32::MIN_POSITIVE);
             for ((cave, _), part) in now.iter().zip(parts) {
@@ -457,7 +461,21 @@ impl Regions {
             // What was worked out for it meanwhile isn't about it anymore.
             self.remade.insert(cave);
         }
+        if without.iter().any(|count| *count > 0.0) {
+            self.flee(pos, &without);
+        }
         real.into_iter().for_each(|i| self.note_loaded(i));
+    }
+
+    /// So many of each kind have no cave anymore, and go to the nearest one, if any is near enough.
+    fn flee(&mut self, from: ChunkPos, without: &[f32]) {
+        // The nearest chunks are first. It may have no way out: while a cave is loaded, parts of it are cut off from it.
+        let mut chunks = from.within(WALKS as i32 / SIZE).into_iter().map(|pos| index(pos.x, pos.z));
+        if let Some((i, cave)) = chunks.find_map(|i| Some((i, self.region_of(Layer::Caves, (i, 0))?))) {
+            self.all[cave].has[FOOD..].iter_mut().zip(without).for_each(|(has, more)| *has += more);
+            self.unsaved.insert(square_of(i) as u32);
+            self.remade.insert(cave);
+        }
     }
 
     /// Before any of a cave is noted as loaded: how much room there is in it, and which is its first spot.
@@ -646,6 +664,46 @@ mod tests {
     fn counts(world: &Regions, i: usize) -> [f32; 4] {
         let cave = cave_at(world, i);
         ALL.map(|k| world.all[cave].count(k))
+    }
+
+    /// The holes in each chunk of what's generated of a cave.
+    fn generated(cave: &crate::caves::Cave) -> Vec<(ChunkPos, Vec<Hole>)> {
+        let mut chunks: std::collections::BTreeMap<(i32, i32), Vec<crate::dark::Span>> = Default::default();
+        for (&(x, z), hollow) in cave.hollows.iter().filter(|(_, h)| h.dark) {
+            let span = crate::dark::Span::of((x, z), [hollow.floor, hollow.ceiling], false);
+            chunks.entry((x.div_euclid(SIZE), z.div_euclid(SIZE))).or_default().push(span);
+        }
+        let holes = |((x, z), spans): ((i32, i32), Vec<_>)| {
+            let pos = ChunkPos::new(x, z);
+            (pos, crate::dark::holes(1, pos, &spans))
+        };
+        chunks.into_iter().map(holes).collect()
+    }
+
+    #[test]
+    fn those_in_caves_that_were_guessed_stay_once_real_ones_replace_them() {
+        // Not those that go on far down.
+        let both = |i: i32| {
+            let told = super::super::lie::cave_in(1, (i % 10, i / 10));
+            Some((told, crate::caves::find(1, i % 10, i / 10)?)).filter(|(told, _)| (1..9).contains(&told.len()))
+        };
+        let (mut stay, mut caves) = (0.0, 0);
+        for (told, cave) in (0..100).filter_map(both) {
+            let mut world = GOOD_LAND.clone();
+            CAVES.iter().flatten().for_each(|i| world.set_holes(chunk(*i), &[]));
+            told.iter().for_each(|(i, holes)| world.set_holes(chunk(*i as usize), holes));
+            let first = cave_at(&world, told[0].0 as usize);
+            world.all[first].set_count(BAT, 50.0);
+            let real = generated(&cave);
+            let gone = told.iter().map(|(i, _)| chunk(*i as usize)).filter(|pos| real.iter().all(|one| one.0 != *pos));
+            for (pos, holes) in real.iter().cloned().chain(gone.map(|pos| (pos, Vec::new()))) {
+                world.set_holes(pos, &holes);
+            }
+            // In all dark parts of the cave, if it has several.
+            let there = world.count(BAT) / 50.0;
+            (stay, caves) = (stay + there, caves + 1);
+        }
+        assert!(caves > 5 && stay > 0.99 * f64::from(caves), "{stay} of {caves}");
     }
 
     fn go(world: &mut Regions) {
