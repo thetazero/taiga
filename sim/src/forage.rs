@@ -74,6 +74,11 @@ pub(crate) fn has_bark(tree: &Tree) -> bool {
     !matches!(tree.species, Species::Spruce | Species::Dead)
 }
 
+/// Whether beavers fell a tree and eat it: any that's alive.
+fn is_for_beavers(tree: &Tree) -> bool {
+    tree.species != Species::Dead
+}
+
 /// How much of the food in a chunk was eaten while it wasn't loaded, 0 to 1.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Eaten {
@@ -173,7 +178,7 @@ fn is_there(growth: &Growth, now: Block) -> bool {
     if growth.block.is_tall_grass() { now.is_tall_grass() || now.snowy_grass().is_some() } else { now == growth.block }
 }
 
-/// So many trees, all but full-grown spruces: that's food for beavers, and those that have their bark are for others.
+/// So many living trees: that's food for beavers, and those with bark that animals eat are for others.
 fn add_trees(all: &mut [f32; FOOD], trees: f32, with_bark: f32) {
     all[Food::Trees as usize] += trees * TREE;
     all[Food::Twigs as usize] += with_bark * TREE;
@@ -268,7 +273,7 @@ pub(crate) fn borne_on_new_land(seed: u32, x: i32, z: i32) -> Option<[f32; FOOD]
 
 /// What's in a column of new land. It's `None` in water. Nothing is generated for that, and rivers and ponds are left out.
 pub(crate) fn new_land(seed: u32, x: i32, z: i32) -> Option<NewLand> {
-    let Lie { ground: (on, y), trees, barked } = lie_for_plants(seed, x, z);
+    let Lie { ground: (on, y), trees, living, barked } = lie_for_plants(seed, x, z);
     if y < WATER_LEVEL {
         return None;
     }
@@ -276,8 +281,8 @@ pub(crate) fn new_land(seed: u32, x: i32, z: i32) -> Option<NewLand> {
     let bushes = berries(seed, x, z, on);
     add_plants(&mut all, [(Plant::Berries, Plant::Berries.feeds())], bushes);
     add_plants(&mut all, borne_on(seed, (x, z), (on, y), WATER_LEVEL, trees), 1.0 - bushes);
-    let barked = barked / (TREE_CELL * TREE_CELL) as f32;
-    add_trees(&mut all, barked, barked);
+    let [living, barked] = [living, barked].map(|trees| trees / (TREE_CELL * TREE_CELL) as f32);
+    add_trees(&mut all, living, barked);
     Some(NewLand { borne: all, flowers: flowers_on(seed, (x, z), on), trees })
 }
 
@@ -328,9 +333,9 @@ impl World {
         for growth in found.iter().filter(|g| is_there(g, chunk.at(g.p))) {
             all[grows_as(Some(Plant::of(growth.block))) as usize] += growth.block.worth();
         }
-        let trees: Vec<_> = self.trees_in_chunk(pos).into_iter().filter(has_bark).collect();
-        let with_bark = trees.iter().filter(|t| !self.forage.is_stripped(t.foot())).count();
-        add_trees(&mut all, trees.len() as f32, with_bark as f32);
+        let trees = self.trees_in_chunk(pos);
+        let with_bark = trees.iter().filter(|t| has_bark(t) && !self.forage.is_stripped(t.foot())).count();
+        add_trees(&mut all, trees.iter().filter(|t| is_for_beavers(t)).count() as f32, with_bark as f32);
         all
     }
 
@@ -342,9 +347,11 @@ impl World {
             borne(self.seed(), at, column, chunk.level(x, z), &mut all);
             all[Food::Fungi as usize] += fungi_borne(self.seed(), at, column);
         }
-        let trees = self.trees_in_chunk(pos).iter().filter(|t| has_bark(t)).count() as f32;
+        let trees = self.trees_in_chunk(pos);
+        let count = |is: fn(&Tree) -> bool| trees.iter().filter(|t| is(t)).count() as f32;
         // Where beavers felled one, another can grow.
-        add_trees(&mut all, trees + stumps_in(pos, chunk).count() as f32, trees);
+        let stumps = stumps_in(pos, chunk).count() as f32;
+        add_trees(&mut all, count(is_for_beavers) + stumps, count(has_bark));
         all
     }
 
@@ -379,7 +386,7 @@ impl World {
     /// in the same places.
     fn trees_to_fell(&self, pos: ChunkPos) -> Vec<Tree> {
         let mut trees = self.trees_in_chunk(pos);
-        trees.retain(|t| has_bark(t) && self.stands(t));
+        trees.retain(|t| is_for_beavers(t) && self.stands(t));
         // Not in the order in which they lose their bark, or all that did would be felled.
         let seed = self.step_seed(steps(self.time)) ^ 0xFE11;
         trees.sort_by(|a, b| rank(seed, a.foot()).total_cmp(&rank(seed, b.foot())));
@@ -615,17 +622,19 @@ mod tests {
 
     #[test]
     fn about_as_many_trees_stand_on_new_land_as_it_seems() {
-        let (mut seems, mut barked, mut stand, mut with_bark) = (0.0, 0.0, 0.0, 0.0);
+        let (mut seems, mut stand) = ([0.0; 3], [0.0; 3]);
         for i in 0..1500 {
             let (cell_x, cell_z) = (i % 40 * 11, i / 40 * 13);
             let lie = lie_for_plants(1, cell_x * TREE_CELL + 1, cell_z * TREE_CELL + 1);
-            (seems, barked) = (seems + lie.trees, barked + lie.barked);
+            seems.iter_mut().zip([lie.trees, lie.living, lie.barked]).for_each(|(all, share)| *all += share);
             let Some(tree) = crate::generate::tree(1, cell_x, cell_z) else { continue };
-            stand += 1.0;
-            with_bark += if has_bark(&tree) { 1.0 } else { 0.0 };
+            let is = [true, is_for_beavers(&tree), has_bark(&tree)];
+            stand.iter_mut().zip(is).for_each(|(all, is)| *all += f32::from(is));
         }
-        assert!(stand > 100.0 && f32::abs(seems / stand - 1.0) < 0.2, "{seems} {stand}");
-        assert!(f32::abs(barked / with_bark - 1.0) < 0.3, "{barked} {with_bark}");
+        assert!(stand[0] > 100.0, "{stand:?}");
+        for (i, off) in [0.2, 0.2, 0.3].into_iter().enumerate() {
+            assert!(f32::abs(seems[i] / stand[i] - 1.0) < off, "{seems:?} {stand:?}");
+        }
     }
 
     #[test]

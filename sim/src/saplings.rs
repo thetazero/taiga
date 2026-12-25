@@ -387,7 +387,7 @@ impl World {
             }
             let seed = self.step_seed(step) ^ 0x5707;
             for p in stumps.extract_if(.., |p| place_hash01(seed, p.x, p.z) < rots(warmth)) {
-                self.rot(p, place_hash(seed ^ 1, p.x, p.z) as usize);
+                self.set(p, self.left_without(p));
             }
             if warmth >= SPRINGLIKE {
                 springlike.push(step);
@@ -491,7 +491,10 @@ impl World {
             let is_over = |b: &Block| b.has_room() || b.is_leaves();
             let Some(y) = column.iter().rposition(|b| !is_over(b)) else { continue };
             let foot = IVec3::new(x, y as i32 + 1, z);
-            if !self.at(foot).is_some_and(Block::has_room) || !self.can_sprout(foot) {
+            if !self.can_root(foot) || !self.at(foot).is_some_and(Block::has_room) {
+                continue;
+            }
+            if self.open_sky(foot + IVec3::Y * 2).is_none_or(|sky| sky < SPROUTS) {
                 continue;
             }
             let crowded = square(SPROUT_APART).any(|(dx, dz)| {
@@ -509,40 +512,18 @@ impl World {
                 let grown = self.growing_in(tree.x, tree.z).is_some_and(|g| g.stage == Stage::Full);
                 saplings.extend(tree.species.sapling().filter(|_| grown));
             }
-            self.sprout_one_of(saplings, foot, random(0x5EEF) as usize);
-        }
-    }
-
-    /// Whether there's soil and light for a new tree.
-    fn can_sprout(&self, foot: IVec3) -> bool {
-        self.can_root(foot) && self.open_sky(foot + IVec3::Y * 2).is_some_and(|sky| sky >= SPROUTS)
-    }
-
-    /// One of these comes up, by what's `random`, but none where it wouldn't grow.
-    fn sprout_one_of(&mut self, mut saplings: Vec<Block>, foot: IVec3, random: usize) {
-        let ground = foot - IVec3::Y;
-        saplings.retain(|&s| {
-            let species = self.at(ground).and_then(|on| Species::of_sapling(s, on));
-            species.is_some_and(|species| self.fit(species, ground, self.seed()) >= BARELY)
-        });
-        if !saplings.is_empty() {
-            let sapling = saplings[random % saplings.len()];
+            // Not where they wouldn't grow.
+            let ground = foot - IVec3::Y;
+            saplings.retain(|&s| {
+                let species = self.at(ground).and_then(|on| Species::of_sapling(s, on));
+                species.is_some_and(|species| self.fit(species, ground, self.seed()) >= BARELY)
+            });
+            if saplings.is_empty() {
+                continue;
+            }
+            let sapling = saplings[random(0x5EEF) as usize % saplings.len()];
             self.grow_block(foot, sapling);
             self.plant(foot, sapling);
-        }
-    }
-
-    /// A stump is gone, and another tree comes up from its roots if it's light, however close others are: there was room for
-    /// the last one. It's any but a spruce. Beavers don't eat those, so they'd take over.
-    fn rot(&mut self, foot: IVec3, random: usize) {
-        let layers = self.buried(foot);
-        self.set(foot, self.left_without(foot));
-        if self.can_sprout(foot) {
-            let on_bog = self.at(foot - IVec3::Y).is_some_and(|on| matches!(on, Block::BogMoss | Block::Peat));
-            let bog = on_bog.then_some(Block::SpruceSapling);
-            let saplings = [Block::BirchSapling, Block::PineSapling, Block::LarchSapling].into_iter().chain(bog);
-            self.sprout_one_of(saplings.collect(), foot, random);
-            self.set_layers(foot, layers);
         }
     }
 
@@ -784,27 +765,6 @@ mod tests {
         let left = |days: f64| (1.0 - rots(1.0)).powf((days * DAY / STEP) as f32);
         assert!((left(f64::from(ROTS)) - 1.0 / (1f32).exp()).abs() < 0.01 && left(13.0) < 0.15);
         assert!(rots(0.0) == 0.0 && rots(0.5) < rots(1.0));
-    }
-
-    #[test]
-    fn a_young_tree_that_beavers_eat_comes_up_where_a_stump_rots_also_in_snow() {
-        let mut world = crate::made::world(1, 1);
-        world.prepare(0, 0);
-        let foot = IVec3::new(8, 201, 8);
-        for layers in [0, 5, 8] {
-            for y in -8..20 {
-                let block = if y < 0 { Block::Dirt } else { Block::Air };
-                square(4).for_each(|(x, z)| world.set(foot + IVec3::new(x, y, z), block));
-            }
-            world.set(foot, Block::Stump);
-            world.set_layers(foot, layers);
-            world.rot(foot, 0);
-            let now = world.at(foot).unwrap();
-            assert!(now.is_sapling() && now != Block::SpruceSapling, "{now:?}");
-            assert_eq!(world.buried(foot), layers);
-            assert!(world.growing_in(foot.x, foot.z).is_some());
-            world.forget_tree(foot.x, foot.z);
-        }
     }
 
     #[test]
