@@ -769,7 +769,7 @@ impl Sim {
                 continue;
             }
             let is_loaded = self.world.chunks.is_loaded(&ChunkPos::of_block(at.x, at.z));
-            if !is_loaded && self.world.land.shelf().is_some() {
+            if !is_loaded && self.world.chunks.shelf().is_some() {
                 if is_busy {
                     continue;
                 }
@@ -821,12 +821,13 @@ impl Sim {
         }
         let (world, ecology) = (&mut self.world, &mut self.animals.ecology);
         let (land, random) = (world.land.clone(), &mut ecology.random);
+        let is_saved = world.chunks.shelf().is_some();
         let mut stock = || {
             let unseen = |at| players.distance(at) > UNSEEN;
             ecology.lodges.stock_next(&land, unseen, || random.next(), |pos| world.chunks.bring(pos))
         };
         // Where chunks may have to be read, one at a time.
-        while stock() && land.shelf().is_none() {}
+        while stock() && !is_saved {}
         self.show_lodges();
         self.keep_open();
     }

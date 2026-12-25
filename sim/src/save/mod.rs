@@ -1,8 +1,9 @@
 //! Saving: what a saved world is made of. `store` has the file it's in.
 //!
 //! A world is its `State`, and a `Chunk` for each chunk there is, whole. A world that's played only has the chunks in memory
-//! that someone can see, and reads others from its file once they're needed: see `Shelf`. Each is MessagePack with the names
-//! of its fields, compressed, so saves go on working when the game changes:
+//! that someone is near, and reads others from its file once they're needed: see `Shelf`. For what someone only sees from afar,
+//! there's a `Far` for each chunk, which is always written along with it. Each is MessagePack with the names of its fields,
+//! compressed, so saves go on working when the game changes:
 //!
 //! - A field that's new has its default when an older save is loaded, and one that's gone is ignored. So add and remove
 //!   them as needed, but never change what one means, or its type: add another instead.
@@ -56,7 +57,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 /// Of saves that older versions of the game can't make sense of. New fields, blocks and so on don't need a new one.
-const VERSION: u32 = 5;
+///
+/// Those before 6 write chunks without a `Far`, so they'd leave old ones there.
+const VERSION: u32 = 6;
 /// The oldest that can still be loaded.
 const OLDEST: u32 = 4;
 
@@ -112,6 +115,8 @@ pub struct Snapshot {
     pub(crate) rest: Option<Arc<Shelf>>,
     pub(crate) state: State,
     chunks: Vec<(ChunkPos, Parts)>,
+    /// What chunks look like from afar that were saved without that.
+    pub(crate) far: Vec<(ChunkPos, Far)>,
     /// The air of steps that are new.
     air: Vec<(i64, Arc<Frame>)>,
     pub(crate) weather: SavedWeather,
@@ -122,9 +127,12 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// The chunks that changed.
-    pub(crate) fn chunks(&self) -> impl Iterator<Item = ((i32, i32), Chunk)> {
-        self.chunks.iter().map(|(pos, parts)| ((pos.x, pos.z), parts.chunk()))
+    /// The chunks that changed, and what they look like from afar.
+    pub(crate) fn chunks(&self) -> impl Iterator<Item = ((i32, i32), Chunk, Far)> {
+        self.chunks.iter().map(|(pos, parts)| {
+            let blocks = parts.blocks.chunk();
+            ((pos.x, pos.z), parts.chunk(&blocks), parts.far(*pos, &blocks))
+        })
     }
 
     pub(crate) fn air(&self) -> impl Iterator<Item = SavedAir> {
@@ -153,13 +161,13 @@ struct Parts {
 }
 
 /// Where a block is in its chunk, as one number. Those up to a height of 256 are as they were when the world was that high.
-fn within(p: IVec3) -> u32 {
+pub(crate) fn within(p: IVec3) -> u32 {
     let (x, z) = in_chunk(p.x, p.z);
     ((p.y >> 8 << 16) | (x << 12) | (z << 8) | (p.y & 255)) as u32
 }
 
 /// The block that `within` is about.
-fn out_of(pos: ChunkPos, at: u32) -> IVec3 {
+pub(crate) fn out_of(pos: ChunkPos, at: u32) -> IVec3 {
     let at = at as i32;
     IVec3::new(pos.x * SIZE + (at >> 12 & 15), (at >> 16 << 8) | (at & 255), pos.z * SIZE + (at >> 8 & 15))
 }
@@ -170,7 +178,12 @@ fn wrapped(p: IVec3) -> IVec3 {
 }
 
 impl Parts {
-    fn chunk(&self) -> Chunk {
+    fn far(&self, pos: ChunkPos, blocks: &crate::chunk::Chunk) -> Far {
+        let trees = self.growing.iter().flat_map(|all| all.iter()).filter_map(saplings::Growing::tree).collect();
+        Surveyed::new(pos, blocks, trees, self.dens.clone()).saved()
+    }
+
+    fn chunk(&self, blocks: &crate::chunk::Chunk) -> Chunk {
         fn sorted<V: Copy>(map: &Option<Arc<Places<IVec3, V>>>) -> Vec<(u32, V)> {
             let mut all: Vec<_> = map.iter().flat_map(|m| m.iter()).map(|(p, v)| (within(*p), *v)).collect();
             all.sort_unstable_by_key(|v| v.0);
@@ -184,7 +197,6 @@ impl Parts {
                 names.len() as u16 - 1
             })
         };
-        let blocks = self.blocks.chunk();
         for (block, count) in blocks.runs() {
             let number = number(block, &mut chunk.names);
             let most = usize::from(u16::MAX);
@@ -524,13 +536,13 @@ impl Sim {
 
     /// All of it. That's a lot for a big world, as it has all of the chunks at once.
     pub fn save(&self) -> Save {
-        let shelf = self.world.land.shelf();
+        let shelf = self.world.chunks.shelf();
         let mut chunks = shelf.map(|shelf| shelf.all().expect("the world's file can be read")).unwrap_or_default();
         // They're newer than those.
         chunks.extend(self.world.chunks.in_memory().filter_map(|&pos| {
             let parts = self.world.parts(pos)?;
             let pos = settle_chunk(pos);
-            Some(((pos.x, pos.z), parts.chunk()))
+            Some(((pos.x, pos.z), parts.chunk(&parts.blocks.chunk())))
         }));
         let world = &self.world;
         let air = world.skies.kept().into_iter().flat_map(|kept| kept.frames());
@@ -552,6 +564,8 @@ impl Sim {
             dirty.extend(self.world.chunks.in_memory());
         }
         self.world.saving.extend(&dirty);
+        let far = self.world.chunks.take_unsaved_far();
+        let far = far.into_iter().map(|(pos, far)| (settle_chunk(pos), far)).collect();
         let air = self.world.skies.kept_mut().map(|kept| kept.take_unsaved(everything)).unwrap_or_default();
         let cover = self.world.covering.as_mut().and_then(|covering| covering.take_unsaved(everything));
         let cover = cover.map(|(until, numbers)| SavedCover { until, numbers });
@@ -559,7 +573,7 @@ impl Sim {
         let world = &self.world;
         let chunks = dirty.into_iter().filter_map(|pos| Some((settle_chunk(pos), world.parts(pos)?))).collect();
         let (state, weather) = (self.state(), world.saved_weather());
-        Snapshot { anew: false, rest: None, chunks, state, air, weather, cover, squares }
+        Snapshot { anew: false, rest: None, chunks, far, state, air, weather, cover, squares }
     }
 
     pub fn load(save: &Save, load_radius: i32) -> Result<Self, String> {
@@ -596,13 +610,13 @@ impl Sim {
             return Err("the land has another seed".into());
         }
         let land = land.unwrap_or_else(|| Arc::new(Land::new(state.seed)));
-        if let Some(shelf) = shelf {
-            land.keep_on(shelf);
-        }
         if let Some(lairs) = &state.lairs {
             land.have_lairs(lairs.iter().map(|l| Lair { at: l.at, age: l.age }).collect());
         }
         let mut sim = Self::empty(World::on_land(land, load_radius), Player::at(state.pos));
+        if let Some(shelf) = shelf {
+            sim.world.chunks.keep_on(shelf);
+        }
         let mut unclear = Vec::new();
         sim.load_state(state, &mut unclear);
         sim.world.load_weather(save);
@@ -829,7 +843,7 @@ impl Sim {
         let all = share(saved.len(), &AtomicBool::new(false), |i| {
             let (pos, chunk) = saved[i];
             let mut unclear = Vec::new();
-            (pos, Restored::of(pos, chunk, true, &mut unclear), unclear)
+            (pos, Restored::of(pos, chunk, true, true, &mut unclear), unclear)
         });
         for (pos, restored, left_out) in all.expect("nobody cancels it") {
             for what in left_out {
@@ -861,8 +875,9 @@ impl Sim {
 }
 
 impl Restored {
-    /// What a save has of a chunk, unless it's not whole. It's packed if it `packs`.
-    fn of(pos: ChunkPos, chunk: &Chunk, packs: bool, unclear: &mut Vec<String>) -> Option<Self> {
+    /// What a save has of a chunk, unless it's not whole. It's packed if it `packs`. What it looks like is only worked out if it's
+    /// `new` to `Land`.
+    fn of(pos: ChunkPos, chunk: &Chunk, packs: bool, new: bool, unclear: &mut Vec<String>) -> Option<Self> {
         let whole = blocks_of(pos, chunk, unclear)?;
         let trees: Vec<_> = growing(pos, chunk, unclear).collect();
         let mut borders = currents::Borders::default();
@@ -876,7 +891,7 @@ impl Restored {
         let waters: Vec<_> = runs.flat_map(|(n, water)| std::iter::repeat_n(water, n.into())).collect();
         let buried = chunk.buried.iter().filter(|(_, layers)| *layers > 0);
         Some(Self {
-            surveyed: surveyed(pos, &whole, &trees, chunk),
+            surveyed: new.then(|| surveyed(pos, &whole, &trees, chunk)),
             has_work: has_work(&whole),
             blocks: if packs { Kept::packed(&whole) } else { Kept::Whole(Arc::new(whole)) },
             trees,
@@ -892,10 +907,17 @@ impl Restored {
     }
 }
 
+/// What a chunk in the file is like from afar.
+pub(crate) struct SeenFar {
+    pub surveyed: Surveyed,
+    /// Whether the file says so itself.
+    pub is_saved: bool,
+}
+
 impl Shelf {
     /// A chunk that's in the file, to put it in the world. It's packed if it `packs`.
-    pub fn restored(&self, pos: ChunkPos, packs: bool) -> Result<Option<Restored>, String> {
-        self.look(pos, |pos, chunk, unclear| Restored::of(pos, chunk, packs, unclear))
+    pub fn restored(&self, pos: ChunkPos, packs: bool, new: bool) -> Result<Option<Restored>, String> {
+        self.look(pos, |pos, chunk, unclear| Restored::of(pos, chunk, packs, new, unclear))
     }
 
     /// Only its blocks.
@@ -903,8 +925,17 @@ impl Shelf {
         self.look(pos, blocks_of)
     }
 
-    /// What it's like from afar.
-    pub fn surveyed(&self, pos: ChunkPos) -> Result<Option<Surveyed>, String> {
+    /// What it's like from afar. Its blocks are only read if the file doesn't say, as in older ones.
+    pub fn far(&self, pos: ChunkPos) -> Result<Option<SeenFar>, String> {
+        let saved = self.saved_far(pos)?.and_then(|far| Surveyed::of_saved(pos, far));
+        if let Some(surveyed) = saved {
+            return Ok(Some(SeenFar { surveyed, is_saved: true }));
+        }
+        Ok(self.surveyed(pos)?.map(|surveyed| SeenFar { surveyed, is_saved: false }))
+    }
+
+    /// The same, from its blocks.
+    fn surveyed(&self, pos: ChunkPos) -> Result<Option<Surveyed>, String> {
         self.look(pos, |pos, chunk, unclear| {
             let whole = blocks_of(pos, chunk, unclear)?;
             let trees: Vec<_> = growing(pos, chunk, unclear).collect();
