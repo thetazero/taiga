@@ -393,9 +393,6 @@ fn write(file: &Database, snapshot: &Snapshot) -> Result<(), String> {
                 }
             }
         }
-        for (pos, looks) in &snapshot.far {
-            far.insert((pos.x, pos.z), &to_bytes(looks)?[..]).map_err(text)?;
-        }
         // They're newer than those.
         for (pos, chunk, looks) in snapshot.chunks() {
             chunks.insert(pos, &to_bytes(&chunk)?[..]).map_err(text)?;

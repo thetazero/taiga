@@ -37,7 +37,7 @@ impl Filed {
             return known.clone();
         }
         // Meanwhile, others can look at the rest.
-        let read = shelf.far(pos).unwrap_or_else(|error| panic!("{error}")).map(|far| far.surveyed.survey);
+        let read = shelf.far(pos).unwrap_or_else(|error| panic!("{error}")).map(|surveyed| surveyed.survey);
         let mut afar = self.afar.lock().unwrap();
         if afar.len() >= AFAR {
             afar.clear();
