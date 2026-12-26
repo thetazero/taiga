@@ -1408,7 +1408,7 @@ fn some_chat() -> Vec<Said> {
     vec![
         event("Zoë joined."),
         message("Zoë", "Hello! Where is everyone?"),
-        message("Bo", "At the lake east of the start, by the two big spruces. Bring some wood, it's getting cold out here"),
+        message("Bo", "At the lake east of the start, by the two big spruces. Bring some wood, it's getting cold"),
         event("A bear killed Bo."),
         event("Ida left."),
     ]
