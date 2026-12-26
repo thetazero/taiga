@@ -44,6 +44,10 @@ impl World {
 
     /// A block changed. If something else took the place of what was here, that isn't lost.
     pub(crate) fn crush(&mut self, p: IVec3, before: Block, after: Block) {
+        if after.is_water() && before.holds_water() {
+            // It was taken out of the water around it, which didn't break it.
+            return;
+        }
         let washes = after.is_water() && before.needs_floor();
         let grew = before.is_sapling() && after.is_log();
         if washes {

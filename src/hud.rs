@@ -10,6 +10,7 @@ use crate::menu::{Menu, Page};
 use crate::mesh::{self, FACES};
 use crate::models::Model;
 use crate::perspective::Viewpoint;
+use crate::signs::Writing;
 use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 use taiga_sim::character::LONGEST_NAME;
@@ -46,6 +47,7 @@ pub enum Screen {
     Inventory(Open),
     Map(Map),
     Naming(Naming),
+    Writing(Writing),
     Command(Command),
     /// What's being typed to say to everyone.
     Chat(String),
@@ -233,23 +235,8 @@ impl Painter {
     /// With letters this many times the size.
     pub fn big_text(&mut self, x: f32, y: f32, size: f32, text: &str, color: Color) {
         for (i, c) in text.chars().enumerate() {
-            let code = c as usize;
-            let rows = match code {
-                0..0x80 => font8x8::legacy::BASIC_LEGACY[code],
-                0xA0..0x100 => font8x8::legacy::LATIN_LEGACY[code - 0xA0],
-                _ => continue,
-            };
-            for (row, bits) in rows.into_iter().enumerate() {
-                // Pixels in a row are one box.
-                let mut from = 0;
-                while from < 8 {
-                    let length = (bits >> from).trailing_ones() as usize;
-                    if length > 0 {
-                        let left = x + (i as f32 * LETTER + from as f32) * size;
-                        self.rect(left, y + row as f32 * size, length as f32 * size, size, color);
-                    }
-                    from += length.max(1);
-                }
+            for [from, row, length] in strokes(c) {
+                self.rect(x + (i as f32 * LETTER + from) * size, y + row * size, length * size, size, color);
             }
         }
     }
@@ -260,6 +247,28 @@ impl Painter {
         self.rect(x - 4.0, y - 3.0, width + 8.0, LETTER + 6.0, SHADE);
         self.text(x, y, text, color);
     }
+}
+
+/// The pixels of a letter, of which those in a row are one: how far right and down that begins, and how long it is.
+pub fn strokes(c: char) -> Vec<[f32; 3]> {
+    let code = c as usize;
+    let rows = match code {
+        0..0x80 => font8x8::legacy::BASIC_LEGACY[code],
+        0xA0..0x100 => font8x8::legacy::LATIN_LEGACY[code - 0xA0],
+        _ => return Vec::new(),
+    };
+    let mut strokes = Vec::new();
+    for (row, bits) in rows.into_iter().enumerate() {
+        let mut from = 0;
+        while from < 8 {
+            let length = (bits >> from).trailing_ones() as usize;
+            if length > 0 {
+                strokes.push([from as f32, row as f32, length as f32]);
+            }
+            from += length.max(1);
+        }
+    }
+    strokes
 }
 
 /// `named` is what other players are called and where that goes, `told` is what's told about what's looked at, and `chat` is
@@ -355,6 +364,7 @@ pub fn paint(
         Screen::Playing => chat.paint(&mut ui, None),
         Screen::Chat(typed) => chat.paint(&mut ui, Some(typed)),
         Screen::Naming(naming) => naming.paint(&mut ui),
+        Screen::Writing(writing) => writing.paint(&mut ui),
         Screen::Command(command) => command.paint(&mut ui),
         Screen::Menu(menu) => menu.paint(&mut ui),
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
@@ -410,7 +420,10 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4, from: &Viewpoint) {
             outline_litter(ui, eye, litter, view_proj);
         }
         let is_boxy = |b: Block| {
-            !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
+            !b.is_campfire()
+                && b.torch().is_none()
+                && !b.is_sign()
+                && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
         };
         if sim.world.at(target.pos).is_some_and(|b| b == Block::Rug || b.is_animal_bed()) {
             // Not each of its rows, or boards.

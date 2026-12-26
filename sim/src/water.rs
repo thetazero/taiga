@@ -112,7 +112,7 @@ impl Block {
     /// What's new goes by its shape: see `shape::parts`.
     fn find_in_water(self) -> InWater {
         match self {
-            _ if self.is_opened() || self.is_ladder() => InWater::Holds,
+            _ if self.is_opened() || self.is_ladder() || self.is_sign() => InWater::Holds,
             _ if !self.is_solid() => InWater::Breaks,
             // They're there to be shut.
             _ if self.is_door() || self.is_shut_trapdoor() => InWater::Stops,
@@ -1321,7 +1321,10 @@ mod tests {
         };
         all(&[Air, TallGrass3, Torch, LitCampfire, Rails, Rug, Snow3, LooseDirt, Web], InWater::Breaks);
         all(&[Slab, TopSlab, Stairs, UpsideDownStairs, ThatchSlab, Fence, StoneWall, Gate, OpenGate], InWater::Holds);
-        all(&[ThinSpruceLog, ThinBirchLogX, Ladder, OpenDoor, OpenTrapdoor, Table, WaterWheel, Flap], InWater::Holds);
+        all(
+            &[ThinSpruceLog, ThinBirchLogX, Ladder, OpenDoor, OpenTrapdoor, Sign, Table, WaterWheel, Flap],
+            InWater::Holds,
+        );
         all(
             &[Stone, Planks, SpruceLog, SpruceLeaves, Glass, Crate, Snow, Lodge, Door, DoorTop, Trapdoor],
             InWater::Stops,

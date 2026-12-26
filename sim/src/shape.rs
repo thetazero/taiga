@@ -6,6 +6,7 @@ use crate::chairs::SEAT;
 use crate::driving::driven_from;
 use crate::noise::place_hash01;
 use crate::rails::{RAIL, Route, Track};
+use crate::signs::Sign;
 use crate::torches::TorchKind;
 use crate::{Berry, Block, Bush, World};
 use glam::{IVec3, Mat3, Vec2, Vec3};
@@ -165,6 +166,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
         _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
         _ if let Some(back) = block.chair() => chair(back),
+        _ if let Some(sign) = block.sign() => self::sign(sign),
         _ if block.is_door() => door(block, next),
         Block::Flap => {
             let flap = Flap::new(next);
@@ -732,6 +734,43 @@ fn chair(back: IVec3) -> Vec<Part> {
     // Thinner than the posts, or they'd flicker.
     let slats = [(0.64, 0.73), (0.8, 0.93)].map(|up| part((0.3, 0.35), up, (-0.25, 0.25), up.1 > 0.9));
     legs.chain([seat]).chain(slats).collect()
+}
+
+/// Half of how big the board of a sign is: across, up and thick.
+pub const SIGN_BOARD: Vec3 = Vec3::new(0.46, 0.25, 0.04);
+/// The same for what's written on, inside of its frame. That's thicker, so that its front sticks out a bit.
+pub const SIGN_FACE: Vec3 = Vec3::new(0.435, 0.225, 0.05);
+/// Half of how thick its post is.
+const SIGN_POST: f32 = 0.05;
+/// How many boxes a board that's turned is pointed at as.
+const SIGN_PIECES: usize = 8;
+
+/// The middle of the board of a sign, from the corner of its cell, and how it's turned: its front is along z.
+pub fn sign_board(sign: Sign) -> (Vec3, Mat3) {
+    // Neither is level with snow around it, which would flicker.
+    let middle = sign.on.map_or(Vec3::new(0.5, 0.72, 0.5), |on| out_from(on, 0.02 + SIGN_BOARD.z, 0.52, 0.0));
+    (middle, Mat3::from_rotation_y(-sign.angle()))
+}
+
+/// What a sign stands on, unless it's on a wall.
+pub fn sign_post(sign: Sign) -> Option<Part> {
+    let top = sign_board(sign).0.y - SIGN_BOARD.y;
+    let (min, max) = (0.5 - SIGN_POST, 0.5 + SIGN_POST);
+    sign.on.is_none().then(|| Part::new(Vec3::new(min, 0.0, min), Vec3::new(max, top, max)))
+}
+
+fn sign(sign: Sign) -> Vec<Part> {
+    let (middle, turn) = sign_board(sign);
+    let [along, front] = [turn.x_axis, turn.z_axis].map(Vec3::abs);
+    let is_straight = along.x.min(along.z) < 0.01;
+    let pieces = if is_straight { 1 } else { SIGN_PIECES };
+    let half = SIGN_BOARD.x / pieces as f32;
+    let reach = along * half + front * SIGN_BOARD.z + Vec3::Y * SIGN_BOARD.y;
+    let board = (0..pieces).map(|i| {
+        let at = middle + turn.x_axis * ((2 * i + 1) as f32 * half - SIGN_BOARD.x);
+        Part::new(at - reach, at + reach)
+    });
+    board.chain(sign_post(sign)).collect()
 }
 
 /// How high the top of a table is. Like that of a crate, it isn't level with snow around it, which would flicker.

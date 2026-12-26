@@ -54,7 +54,7 @@ impl Model {
             Item::Block(Block::WaterWheel | Block::WaterWheelX | Block::Windmill | Block::WindmillX) => None,
             Item::Block(block) if block.in_engine() => None,
             Item::Block(block) if block.is_solid() || block.is_snow() || block.is_campfire() => Some(block),
-            Item::Block(block) if block == Block::Rug || block.is_animal_bed() => Some(block),
+            Item::Block(block) if block == Block::Rug || block.is_animal_bed() || block.is_sign() => Some(block),
             _ => None,
         };
         let faces = block.map_or_else(|| thick_picture(textures::icon(item)), block_faces);

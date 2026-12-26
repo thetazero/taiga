@@ -265,6 +265,8 @@ enum Click {
     UseStored(IVec3, Block),
     Sleep(IVec3),
     Sit(IVec3),
+    /// On a sign.
+    Write(IVec3),
     /// With what's in this slot.
     Tend(usize, IVec3, Block, Tending),
     PickUp(IVec3),
@@ -325,7 +327,7 @@ impl Block {
     /// Whether it takes a press of the button for each: what was just pulled up, or made in a fire, shouldn't be placed
     /// right away.
     fn is_put_singly(self) -> bool {
-        self.has_to_root() || self == Block::Pot || self.lone().is_some()
+        self.has_to_root() || self == Block::Pot || self.lone().is_some() || self.is_sign()
     }
 
     /// What's taken from the inventory to place it.
@@ -413,6 +415,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug || block.is_animal_bed() => {
             (0.4, None)
         }
+        _ if block.is_sign() => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
@@ -825,17 +828,19 @@ impl Sim {
             || self.boat_in_reach().is_some()
     }
 
-    /// For a client: place what the server is about to.
-    pub(crate) fn place_ahead(&mut self, used: &Use, from: Motion) {
+    /// For a client: place what the server is about to. Returns where, if it's a sign.
+    pub(crate) fn place_ahead(&mut self, used: &Use, from: Motion) -> Option<IVec3> {
         self.standing(from, used, |sim| {
-            let Some((block, target)) = sim.to_place(Some(used.target), used.pressed) else { return };
+            let (block, target) = sim.to_place(Some(used.target), used.pressed)?;
             // How it floats up is only known to the server.
             let floats = |(p, _): (IVec3, Block)| sim.world.at(p).is_some_and(Block::is_water);
             if Item::Block(block) == ICE && sim.placed_ice(target).is_some_and(floats) {
-                return;
+                return None;
             }
+            let sign = if block.is_sign() { sim.placed(block, target).first().map(|&(p, _)| p) } else { None };
             sim.put(block, target);
-        });
+            sign
+        })
     }
 
     /// What would light the campfire or the engine that the player looks at, or that of an engine car that they're in or
@@ -1053,6 +1058,14 @@ impl Sim {
             .or_else(|| self.click_with(self.inventory.off_hand()?, target, pressed))
     }
 
+    /// The sign that the button would write on now.
+    pub(crate) fn clicked_sign(&self) -> Option<IVec3> {
+        match self.click(self.target(), true)? {
+            Click::Write(pos) => Some(pos),
+            _ => None,
+        }
+    }
+
     /// What the button does with the block that's looked at, rather than with what's in hand by itself.
     fn click_on_block(&self, pos: IVec3, pressed: bool) -> Option<Click> {
         let block = self.world.at(pos)?;
@@ -1073,6 +1086,7 @@ impl Sim {
             _ if self.holds_things_at(pos) && in_sight => Click::UseStored(pos, block),
             _ if block.bed().is_some() && !covers => Click::Sleep(pos),
             _ if block.is_chair() && !covers => Click::Sit(pos),
+            _ if block.is_sign() && in_sight => Click::Write(pos),
             _ if let Some(click) = self.hand_slots().into_iter().find_map(tends) => click,
             _ if block.is_litter() && picks => Click::PickUp(pos),
             // The nest stays, and something is only placed there with another click.
@@ -1190,6 +1204,8 @@ impl Sim {
             Click::UseTable(pos) => self.use_table(pos),
             Click::Sleep(pos) => self.go_to_sleep(pos),
             Click::Sit(pos) => self.sit_down(pos),
+            // Whoever clicked says what, once they've typed it.
+            Click::Write(_) => {}
             Click::TakeEggs(pos, block) => {
                 self.block_noise(Sound::PickUp, block, pos);
                 let (eggs, feathers) = self.take_eggs(pos);
@@ -1425,6 +1441,7 @@ impl Sim {
         match block {
             _ if block.is_ladder() => return self.placed_ladder(block, target, pos).into_iter().collect(),
             _ if !self.has_room(pos) => return Vec::new(),
+            _ if block.is_sign() => return self.placed_sign(block, target, pos).into_iter().collect(),
             Block::Bed => return self.placed_bed(pos),
             Block::LargeBed => return self.placed_large_bed(pos),
             _ if block.in_spruce() == Block::Door => return self.placed_door(block, pos),

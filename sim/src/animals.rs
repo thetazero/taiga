@@ -3346,7 +3346,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wolf_bites_through_the_loose_snow_it_floats_in_but_not_through_packed_snow() {
+    fn a_wolf_bites_through_armor_and_the_loose_snow_it_floats_in_but_not_through_packed_snow() {
         let mut sim = made::sim(1, 1);
         let foot = sim.world.prepare(0, 0).floor().as_ivec3();
         let there = foot + IVec3::X;
@@ -3355,9 +3355,18 @@ mod tests {
         }
         let mut wolf = Animal::at(Kind::Wolf, paths::center(foot));
         wolf.pos.y += 2.0 - wolf.floats_deep();
-        sim.player.pos = paths::center(there) + Vec3::Y * 2.0;
-        assert!(sim.bite(&wolf));
-        sim.player.pos = paths::center(there) + Vec3::Y * 2.0;
+        let hurts = |sim: &mut Sim| {
+            sim.player.pos = paths::center(there) + Vec3::Y * 2.0;
+            sim.vitals.health = 100.0;
+            assert!(sim.bite(&wolf));
+            100.0 - sim.vitals.health
+        };
+        let bare = hurts(&mut sim);
+        sim.inventory.add(Item::Armor(Metal::Copper), 1);
+        sim.inventory.send_across(0);
+        let armored = hurts(&mut sim);
+        assert!((bare / armored - 1.2).abs() < 0.01, "{bare} {armored}");
+        assert!(sim.inventory.condition_in(crate::item::ARMOR) < Some(1.0));
         sim.world.set(there + IVec3::Y, Block::PackedSnow);
         assert!(!sim.bite(&wolf));
     }
@@ -3388,9 +3397,22 @@ mod tests {
         assert_eq!([Kind::Robin, Kind::Bat].map(gives), [game(Piece::Tiny, 3), game(Piece::Tiny, 4)]);
         assert_eq!([Kind::Jay, Kind::Rat].map(gives), [game(Piece::Small, 1), game(Piece::Small, 4)]);
         assert_eq!([Kind::Salamander, Kind::Hare].map(gives), [game(Piece::Medium, 4); 2]);
-        assert_eq!([Kind::Beetle, Kind::Deer].map(gives), [game(Piece::Large, 1), game(Piece::Large, 14)]);
+        let large = [Kind::Beetle, Kind::Beaver, Kind::Deer].map(gives);
+        assert_eq!(large, [1, 3, 14].map(|count| game(Piece::Large, count)));
+        assert_eq!(gives(Kind::Chipmunk).0, game(Piece::Small, 1).0);
         assert_eq!(gives(Kind::Salmon), (Item::Meat(Meat::Fish(Piece::Medium), Cure::Raw), 8));
         assert!(Kind::ALL.into_iter().all(|kind| kind.has_meat() != (kind == Kind::FrostWalker)));
+    }
+
+    #[test]
+    fn bears_give_a_lot_of_fur_and_the_fatter_the_more_fat() {
+        let gives = |kind, food, item| {
+            let all = Animal { food, ..Animal::at(kind, Vec3::ZERO) }.gives();
+            all.iter().filter(|g| g.0 == item).map(|g| g.1).sum::<u32>()
+        };
+        let skins = |kind| [Item::Fur, Item::Hide].map(|item| gives(kind, 0.5, item));
+        assert_eq!([Kind::Bear, Kind::Beaver].map(skins), [[5, 0], [1, 0]]);
+        assert!(gives(Kind::Bear, 1.0, Item::Fat) >= 2 * gives(Kind::Bear, 0.2, Item::Fat));
     }
 
     #[test]
@@ -3434,6 +3456,7 @@ mod tests {
         let [spear, sword] = [Tool::Spear, Tool::Sword].map(|tool| hit_with(Some(Item::Tool(tool, Metal::Copper))));
         let stone = hit_with(Some(Item::Spear));
         assert!(spear.0 > stone.0 && spear.1 == stone.1 && spear.1 > sword.1 + 0.5);
+        assert_eq!(hits_to_kill(Kind::Beaver, Item::Spear), 1);
     }
 
     #[test]
@@ -3534,7 +3557,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bear_without_a_cub_warns_and_then_leaves() {
+    fn a_bear_without_a_cub_warns_and_then_leaves_unless_its_starving() {
         let mut sim = made::sim(1, 3);
         (sim.animals.spawning, sim.time) = (false, DAY / 2.0);
         while !sim.world.is_settled() {
@@ -3544,6 +3567,12 @@ mod tests {
         let is_shy = |n: &u32| !standoff::attacks(false, Random(*n).next());
         sim.animals.random = Random((0..).find(is_shy).expect("most are"));
         let at = sim.world.place_to_stand(sim.player.pos + Vec3::X * 9.0).expect("there's room");
+        let close = Creature::player(sim.those_up().next().expect("there's a player"));
+        let warns = |food| {
+            let mut bear = Animal { food, ..Animal::at(Kind::Bear, at) };
+            matches!(sim.bear_does(&mut bear, (None, Some(close), false), &[], &[]), BearDoes::Warns(_))
+        };
+        assert_eq!([0.6, 0.1].map(warns), [true, false]);
         sim.animals.all.push(Animal { food: 0.6, ..Animal::at(Kind::Bear, at) });
         let mut far_after = |seconds: u32| {
             (0..seconds * 60).for_each(|_| sim.tick(&Input::default()));
@@ -3613,7 +3642,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hungry_deer_goes_to_eat_and_runs_as_soon_as_its_scared() {
+    fn a_hungry_deer_goes_to_eat_crops_first_and_runs_as_soon_as_its_scared() {
         let mut sim = crate::made::sim(1, 1);
         (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
         let top = sim.world.prepare(0, 0).floor().as_ivec3();
@@ -3633,6 +3662,18 @@ mod tests {
         assert_eq!(tick(&mut deer), Some(Doing::Flees));
         deer.fear = 0.0;
         assert_eq!(tick(&mut deer), Some(Doing::Eats));
+        let crop = top - IVec3::X * 4;
+        sim.world.set(crop - IVec3::Y, Block::Soil);
+        sim.world.set(crop, Block::Barley1);
+        sim.crops.insert(crop, Default::default());
+        let goes_for_crops = |food| {
+            let mut deer = Animal { food, ..Animal::at(Kind::Deer, paths::center(top)) };
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.tick_prey(&mut deer, &[]);
+            deer.doing == Some(Doing::EatsCrops)
+        };
+        assert_eq!([0.5, 1.0].map(goes_for_crops), [true, false]);
     }
 
     #[test]
