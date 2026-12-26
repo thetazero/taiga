@@ -66,6 +66,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
     "max_players": 8
   }
   ```
+- **While it starts**, which takes longest with a new world, whoever joins is told that it's starting up, and how far it is.
 - **With an opening time**, nobody gets in before it. In the same file, it's like `"opens": "2026-12-31T18:00:00Z"`, or `"2026-12-31T19:00:00+01:00"`, which is the same time. The world is ready before then, but its time stands still. Whoever joins early sees how long it still is and who else is waiting, and gets in by themselves when it opens. They need the password and to be on the whitelist, if there are any, to wait too, and count for the limit of players. After that time, it changes nothing, so it can stay there.
 - **Stop** it with Ctrl+C. It saves the world then, every minute, and when the last player leaves. Don't have the same world open in the game meanwhile.
 - **While nobody's there**, the world stands still. While anyone is, it goes on, even if they pause.

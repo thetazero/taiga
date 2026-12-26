@@ -107,6 +107,16 @@ pub enum Start {
     Load(PathBuf),
 }
 
+impl Start {
+    /// What the world is called.
+    fn name(&self) -> String {
+        match self {
+            Self::Unsaved(_) | Self::Made(_) => String::new(),
+            Self::New(file, ..) | Self::Load(file) => worlds::name(file),
+        }
+    }
+}
+
 /// How often whoever waits for a world hears how far it is.
 const TELLS: Duration = Duration::from_millis(50);
 /// How long to wait for a server elsewhere to say that it has heard everything.
@@ -343,14 +353,16 @@ fn open(start: Start, load_radius: i32, progress: &Progress) -> Result<(Sim, Opt
 pub struct Host {
     /// What others on the same network can reach it by.
     pub address: String,
-    /// The world's, as `Sim::day`.
-    pub day: u32,
     to: Sender<Heard>,
+    /// How far the world is with getting ready.
+    progress: Arc<Progress>,
+    /// Says what day it is, as `Sim::day`, once it's ready, or why it can't be.
+    opening: Receiver<Result<u32, String>>,
     thread: JoinHandle<Result<(), String>>,
 }
 
 impl Host {
-    /// Waits until others can join, which is once the world has its animals.
+    /// Whoever comes before the world is ready, which can take long, is told that it's starting up: see `ready`.
     /// `ticks` is what to do with how long ticks took, every few seconds.
     pub fn start(
         start: Start,
@@ -362,39 +374,52 @@ impl Host {
         let (to, heard) = channel();
         let (opened, opening) = channel();
         let door = to.clone();
+        let progress = Arc::new(Progress::default());
+        let door = Door::open(port, &start.name(), load_radius, None, guard, Some(progress.clone()), door)?;
+        let address = door.address.clone();
+        let (heard_by, seen) = (to.clone(), progress.clone());
         let run = move || {
             let begin = || -> Result<Server, String> {
-                let (mut sim, mut saver) = open(start, load_radius, &Progress::default())?;
+                let (mut sim, mut saver) = open(start, load_radius, &seen)?;
                 // Better to know now if it can't be.
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 let mut server = Server::apart(sim, saver);
-                server.heard = Some(door);
+                server.heard = Some(heard_by);
                 server.tells_ticks = ticks;
-                server.open_door(port, guard)?;
+                door.let_in();
+                server.door = Some(door);
                 Ok(server)
             };
             match begin() {
                 Ok(server) => {
-                    let address = server.door.as_ref().map(|door| door.address.clone()).unwrap_or_default();
-                    let _ = opened.send(Ok((address, server.sim.day())));
+                    let _ = opened.send(Ok(server.sim.day()));
                     server.run(&heard)
                 }
                 Err(error) => {
-                    let _ = opened.send(Err(error));
+                    let was_stopped = error == GIVEN_UP;
+                    let why = if was_stopped { "it was stopped before its world was ready".into() } else { error };
+                    let _ = opened.send(Err(why));
                     Ok(())
                 }
             }
         };
         let thread = spawn(run)?;
-        let (address, day) = opening.recv().map_err(|_| "it crashed")??;
-        Ok(Self { address, day, to, thread })
+        Ok(Self { address, to, progress, opening, thread })
     }
 
-    /// Call this to have everyone leave, save the world, and stop.
+    /// Wait until others can join, which is once the world has its animals. Call it once. Returns what day it is there.
+    pub fn ready(&self) -> Result<u32, String> {
+        self.opening.recv().map_err(|_| "it crashed")?
+    }
+
+    /// Call this to have everyone leave, save the world, and stop. If the world isn't ready yet, it's given up.
     pub fn stopper(&self) -> impl Fn() + Send + 'static {
-        let to = self.to.clone();
-        // It may have stopped already.
-        move || drop(to.send(Heard::Stop))
+        let (to, progress) = (self.to.clone(), self.progress.clone());
+        move || {
+            progress.cancel();
+            // It may have stopped already.
+            drop(to.send(Heard::Stop));
+        }
     }
 
     /// Wait until it has stopped. Returns how saving went.
@@ -651,7 +676,7 @@ impl Server {
         {
             let name = self.saver.as_ref().map_or("", |saver| &saver.name);
             let inside = self.here().map(|c| c.player);
-            self.door = Some(Door::open(port, name, self.sim.world.load_radius(), inside, guard, heard.clone())?);
+            self.door = Some(Door::open(port, name, self.sim.world.load_radius(), inside, guard, None, heard.clone())?);
         }
         Ok(())
     }
