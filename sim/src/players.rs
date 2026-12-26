@@ -13,6 +13,7 @@ use crate::heat::Here;
 use crate::key::Me;
 use crate::ladders::Hold;
 use crate::player::Input;
+use crate::shape::in_snow;
 use crate::sleds::Puller;
 use crate::{
     Character, ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals,
@@ -319,10 +320,14 @@ impl Sim {
         let hit = |(p, enters): (IVec3, f32)| {
             // Nobody knows what's there.
             let Some(block) = self.world.at(p) else { return Some(enters) };
-            if !block.is_solid() && self.world.snow_at(p).is_none() {
-                return None;
-            }
-            self.world.shape(p).into_iter().filter_map(|part| Some(part.hit(from, way)?.0)).min_by(f32::total_cmp)
+            let parts = if block.is_solid() {
+                self.world.shape(p)
+            } else {
+                // Only the snow around it, if there's any.
+                let layers = self.world.snow_at(p).map_or(0, |snow| snow.0);
+                in_snow(vec![], layers).into_iter().map(|snow| snow.moved(p.as_vec3())).collect()
+            };
+            parts.into_iter().filter_map(|part| Some(part.hit(from, way)?.0)).min_by(f32::total_cmp)
         };
         let entered = march(from, way, reach).map(|step| (step.pos, step.enters));
         std::iter::once((from.floor().as_ivec3(), 0.0)).chain(entered).find_map(hit).map_or(reach, |far| far.min(reach))
@@ -697,6 +702,18 @@ mod tests {
             sim.world.set(cell + IVec3::X * 3, block);
             let room = sim.room_toward(from, Vec3::X, 4.0, 0.1);
             assert!((room - far).abs() < 1e-3, "{room} to {block:?}");
+        }
+        // Neither is what's in snow, over that.
+        let over_snow = from + Vec3::Y * 0.2;
+        for block in [Block::SnowyGrass2, Block::Torch] {
+            sim.world.set(cell + IVec3::X * 3, block);
+            if block == Block::Torch {
+                sim.world.bury(cell + IVec3::X * 3, 2);
+            }
+            assert!(sim.world.snow_at(cell + IVec3::X * 3).is_some());
+            assert_eq!(sim.room_toward(over_snow, Vec3::X, 4.0, 0.1), 4.0, "over {block:?}");
+            let into_snow = sim.room_toward(from + Vec3::Y * -0.3, Vec3::X, 4.0, 0.1);
+            assert!((into_snow - 2.4).abs() < 1e-3, "{into_snow} to the snow around {block:?}");
         }
         // It isn't straight ahead, but too close to get by.
         sim.world.set(cell + IVec3::X * 3, Block::Air);
