@@ -5,9 +5,10 @@ use crate::hand;
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_beam, add_box, wave};
 use crate::models::Model;
+use crate::perspective::Viewpoint;
 use crate::textures;
 use glam::{Quat, Vec3};
-use taiga_sim::{Block, Line, Point, Sim, TICK};
+use taiga_sim::{Block, Line, Sim, TICK};
 
 /// How far its tip is from where it's held, in blocks.
 pub const TIP: f32 = 1.35;
@@ -42,9 +43,9 @@ fn paint_float(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     add(0.15, 0.3, 0.03, dark);
 }
 
-/// The player's line, if it's out, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
-    let from = || hand::in_world(sim, eye, hand::rod_tip(sim, t), wider, t);
+/// The player's line, if it's out, as seen from their own eyes, `t` (0 to 1) of the way from the last tick to this one.
+pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex> {
+    let from = || hand::in_world(sim, view.eye, hand::rod_tip(sim, t), view.wider, t);
     let line = sim.line.as_ref().filter(|_| sim.death.is_none());
     line.map(|line| paint_line(sim, lights, line, from(), t)).unwrap_or_default()
 }
