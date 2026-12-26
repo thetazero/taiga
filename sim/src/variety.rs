@@ -1,7 +1,8 @@
 //! How the land differs from one region to the next: how steep and how jagged it is, how wet, and how deep its rivers cut.
 //! Those are four numbers that change slowly from place to place, none of them by any other.
 
-use crate::noise::{fractal_over, hash01, mix, smoothstep};
+use crate::noise::{fractal_over, hash, hash01, mix, smoothstep};
+use std::cell::RefCell;
 
 /// About how wide regions are, in blocks. One sees 2048 blocks far, so it takes a journey to get to another.
 const REGION: f32 = 5000.0;
@@ -67,8 +68,38 @@ pub(crate) struct Form {
 }
 
 impl Form {
+    /// Every column needs it, and it changes slowly, so it's worked out at the corners of squares, and goes evenly from one to
+    /// another in between.
     pub fn at(seed: u32, x: f32, z: f32) -> Self {
-        Self::new(steepness(seed, x, z), frequency(seed, x, z))
+        /// How wide those are, in blocks.
+        const SQUARE: f32 = 32.0;
+        /// How many each thread remembers. A power of 2.
+        const SQUARES: usize = 256;
+        /// Steepness and frequency at the corners, by x and then z.
+        type Corners = [[f32; 2]; 4];
+        thread_local! {
+            static KNOWN: RefCell<Vec<Option<((u32, i32, i32), Corners)>>> = RefCell::new(vec![None; SQUARES]);
+        }
+        let (across, down) = (x / SQUARE, z / SQUARE);
+        let key = (seed, across.floor() as i32, down.floor() as i32);
+        let index = hash(seed, key.1, key.2) as usize % SQUARES;
+        let corners = KNOWN.with_borrow_mut(|known| match known[index] {
+            Some((k, corners)) if k == key => corners,
+            _ => {
+                let corners = [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(dx, dz)| {
+                    let (x, z) = ((key.1 + dx) as f32 * SQUARE, (key.2 + dz) as f32 * SQUARE);
+                    [steepness(seed, x, z), frequency(seed, x, z)]
+                });
+                known[index] = Some((key, corners));
+                corners
+            }
+        });
+        let (along_x, along_z) = (across - across.floor(), down - down.floor());
+        let [steepness, frequency] = [0, 1].map(|i| {
+            let [a, b, c, d] = corners.map(|corner| corner[i]);
+            mix([mix([a, b], along_z), mix([c, d], along_z)], along_x)
+        });
+        Self::new(steepness, frequency)
     }
 
     fn new(steepness: f32, jagged: f32) -> Self {
@@ -174,6 +205,15 @@ mod tests {
             let line: Vec<_> = (0..=AROUND / 100).map(|i| field(3, i as f32 * 100.0, 700.0)).collect();
             assert!(line.windows(2).all(|w| (w[0] - w[1]).abs() < 0.15));
             assert!((line[0] - line[line.len() - 1]).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn what_is_kept_of_squares_is_as_good_as_exact() {
+        for i in -500..500 {
+            let (x, z) = (i as f32 * 31.7, i as f32 * -17.3);
+            let (kept, exact) = (Form::at(5, x, z), Form::new(steepness(5, x, z), frequency(5, x, z)));
+            assert!((kept.steep - exact.steep).abs() < 0.002 && (kept.jagged - exact.jagged).abs() < 0.002, "{x} {z}");
         }
     }
 
