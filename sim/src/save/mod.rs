@@ -24,7 +24,6 @@ use crate::chunk_manager::{Packed, Stored as Kept};
 use crate::climate::{Forced, YEAR};
 use crate::cover;
 use crate::currents;
-use crate::ecology::AreaPos;
 use crate::food::{self, Hung};
 use crate::generate::Species;
 use crate::hash::HashSet;
@@ -33,7 +32,6 @@ use crate::ice::Melting;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
 use crate::land::Surveyed;
-use crate::lodges::Shown;
 use crate::overview::share;
 use crate::places::{PlaceSet, Places};
 use crate::plants::Growth;
@@ -480,19 +478,11 @@ impl Sim {
                     tunnel: b.tunnel,
                 })
                 .collect(),
-            areas: ecology.known.iter().map(|pos| Area { at: pos.saved() }).collect(),
             lodges: ecology
                 .lodges
                 .all
                 .iter()
-                .map(|l| Lodge {
-                    middle: l.middle,
-                    out: l.out,
-                    pile: l.pile,
-                    felled: l.felled.clone(),
-                    outdated: ecology.lodges.dirty.contains(&l.middle),
-                    shown: l.shown.map(|shown| (shown.pile as u32, shown.felled as u32)),
-                })
+                .map(|l| Lodge { middle: l.middle, out: l.out, eaten: Some(l.eaten), left: l.left, ..Lodge::default() })
                 .collect(),
             nests: ecology
                 .nests
@@ -621,10 +611,10 @@ impl Sim {
         self.world.time = self.time;
         self.clear_cursor();
         self.keep_loaded();
-        let land = self.world.land.clone();
         self.world.survey(usize::MAX);
-        self.animals.ecology.lodges.look_around(&land);
-        self.show_lodges_loaded();
+        // Not all land of some in older saves was made yet, so they aren't whole.
+        let exists = |l: &crate::lodges::Lodge| l.chunks().all(|pos| self.world.exists(pos));
+        self.animals.ecology.lodges.all.retain(exists);
         // What's as it was saved took nothing's place just now.
         self.world.broken.clear();
         self.world.beds_gone.clear();
@@ -792,17 +782,17 @@ impl Sim {
             self.animals.burrows.push(burrow);
         }
         let ecology = &mut self.animals.ecology;
-        for a in &state.areas {
-            ecology.known.insert(AreaPos::new(a.at.0, a.at.1));
-        }
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
-            let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
-            (lodge.pile, lodge.felled) = (l.pile, l.felled.clone());
-            lodge.shown = l.shown.map(|(pile, felled)| Shown { pile: pile as usize, felled: felled as usize });
-            ecology.lodges.all.push(lodge);
-            if l.outdated {
-                ecology.lodges.dirty.insert(l.middle);
+            if l.eaten.is_none() && l.shown.is_none() && l.outdated {
+                // It was never put into the world.
+                continue;
             }
+            let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
+            let not_there = || l.shown.map_or(0.0, |shown| shown.0 as f32 - l.pile);
+            lodge.eaten = l.eaten.unwrap_or_else(not_there);
+            // It looks around once its land is loaded.
+            lodge.left = Some(l.left.unwrap_or(state.time));
+            ecology.lodges.all.push(lodge);
         }
         for n in &state.nests {
             let Some(kind) = known(Kind::named(&n.kind).filter(|k| k.nests().is_some()), &n.kind, unclear) else {
@@ -1314,14 +1304,14 @@ mod tests {
             numbers: None,
             roamers: vec![SavedRoamer { kind: n("ice dragon"), pos: DVec2::splat(900.0), life, ..Default::default() }],
             burrows: vec![Burrow { kind: n("rat"), way: vec![at], cave: Some(false), tunnel: true }],
-            areas: vec![Area { at: (0, 0) }],
             lodges: vec![Lodge {
                 middle: at + IVec3::X * 500,
                 out,
                 pile: 2.0,
-                felled: vec![at.truncate()],
-                outdated: true,
+                outdated: false,
                 shown: Some((1, 0)),
+                eaten: Some(0.5),
+                left: Some(300.0),
             }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],

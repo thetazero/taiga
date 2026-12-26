@@ -10,7 +10,6 @@ use crate::currents::{Borders, Within};
 use crate::footing::Footing;
 use crate::forage::Forage;
 use crate::generate::WATER_LEVEL;
-use crate::grass;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Far, Ground, Water};
 use crate::ice::Melting;
@@ -91,8 +90,6 @@ pub struct World {
     pub(crate) broken: Vec<(IVec3, Block)>,
     /// Where the heads of players' beds were that are gone since the last tick.
     pub(crate) beds_gone: Vec<IVec3>,
-    /// What beavers did where there's no chunk yet, to be put in once there is.
-    pub(crate) unmade: HashMap<ChunkPos, Places<IVec3, Block>>,
     /// All trees that stand, by the chunk they stand in, and saplings.
     pub(crate) growing: ByChunk<Vec<Growing>>,
     /// How far along trees were when they were last brought up to date. Kept like `buried`.
@@ -176,7 +173,6 @@ const _: fn(World) = |world| {
         unhung: _,
         broken: _,
         beds_gone: _,
-        unmade: _,
         growing: _,
         tended: _,
         bodies: _,
@@ -320,7 +316,6 @@ impl World {
             borders: ByChunk::default(),
             currents: ByChunk::default(),
             disturbed: HashSet::default(),
-            unmade: HashMap::default(),
             growing: ByChunk::default(),
             tended: ByChunk::default(),
             bodies: Vec::new(),
@@ -408,6 +403,7 @@ impl World {
     }
 
     /// The same, if there's a chunk, loaded or not.
+    #[cfg(test)]
     pub(crate) fn known_block(&self, p: IVec3) -> Option<Block> {
         self.at(p).or_else(|| Some(self.known_chunk(ChunkPos::of_block(p.x, p.z))?.at(p)))
     }
@@ -553,16 +549,9 @@ impl World {
     /// A chunk was just generated, so there's one now.
     fn add_made(&mut self, pos: ChunkPos, mut made: Made) {
         self.chunks.know(pos, made.surveyed.take().expect("it's put in its place once"), true);
-        // Whoever guessed what's here from the seed is told of what beavers did as of an edit.
-        let is_other = self.add_unmade(pos, &mut made.chunk);
         self.add_trees(pos, &made);
         self.add_borders(pos, made.borders);
         self.currents.or_insert(pos, made.currents);
-        if is_other {
-            self.unsurveyed.insert(pos);
-            grass::sow(self.seed(), pos, &mut made.chunk);
-            made.sown = Stored::Whole(Arc::new(made.chunk));
-        }
         self.chunks.add(pos, made.sown);
     }
 
