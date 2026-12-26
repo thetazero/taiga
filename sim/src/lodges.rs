@@ -710,10 +710,12 @@ impl Sim {
 
     /// See to the lodges on loaded land.
     pub(crate) fn tick_lodges(&mut self) {
+        // Those that doze aren't known while they're aside.
+        let is_aside = self.animals.are_aside();
         for i in 0..self.animals.ecology.lodges.all.len() {
             let lodge = &mut self.animals.ecology.lodges.all[i];
             match (self.world.has_land_around(lodge.middle.xz(), REACHES), lodge.left) {
-                (true, Some(left)) => self.come_back_to(i, left),
+                (true, Some(left)) if !is_aside => self.come_back_to(i, left),
                 (false, None) => lodge.left = Some(self.time),
                 _ => {}
             }
