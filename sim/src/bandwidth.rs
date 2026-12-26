@@ -118,9 +118,7 @@ struct Guest {
 impl Guest {
     fn join(mut sim: Sim) -> Self {
         sim.start_as(HOST);
-        while !sim.world.is_settled() {
-            sim.tick(&Input::default());
-        }
+        crate::made::settle(&mut sim);
         let (load_radius, (here, _)) = (sim.world.load_radius(), channel());
         let mut server = Server::of(sim, None, here);
         let (telling, told) = channel();

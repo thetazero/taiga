@@ -1,7 +1,7 @@
-//! Beds of tame animals, which players make: small ones for geese, and large ones, two blocks long, for deer. A tame
+//! Beds of tame animals, which players make: small ones for geese and hares, and large ones, two blocks long, for deer. A tame
 //! animal claims the nearest free one that it gets to, and has it for as long as both are there. By day it goes where it
 //! likes. When the sun is down, or when it's too cold outside for it, it comes home and lies down in it, unless it's too
-//! hungry to sleep. Until it's late, it still gets up to eat, or for someone who holds out food.
+//! hungry to sleep. A hare whose bed is too cold for it sleeps in a burrow, as wild ones do, if it can dig one: see `cold`. Until it's late, it still gets up to eat, or for someone who holds out food.
 //!
 //! Tame animals only have young if there's another free bed that fits, close to the mother or to the nest: the young has that
 //! from then on. `ecology` tells who expects some, and they look for one here, one after the other, so that no tick takes long
@@ -42,6 +42,8 @@ impl Kind {
     fn fits_in(self, bed: Block) -> bool {
         match self {
             Kind::Goose => bed.is_small_bed(),
+            // Not on the eggs of a goose.
+            Kind::Hare => bed == Block::SmallBed,
             Kind::Deer => bed.large_bed().is_some(),
             _ => false,
         }
@@ -191,7 +193,8 @@ impl Sim {
     /// Whether a tame animal that has a bed would be in it now.
     pub(crate) fn is_bedtime(&self, animal: &Animal) -> bool {
         // In harness, it stays with the sled.
-        let may = animal.life.tame && animal.bed.is_some() && animal.pull.is_none() && animal.food > RESTLESS;
+        let has_bed = animal.life.tame && animal.bed.is_some() && !animal.shuns_bed;
+        let may = has_bed && animal.pull.is_none() && animal.food > RESTLESS;
         may && (self.is_night() || animal.keeps_in || animal.kind.sleeps(self.hour(), animal.habit))
     }
 
@@ -211,6 +214,8 @@ impl Sim {
             if !animal.asleep {
                 return Some(to.clamp_length_max(0.25) * 4.0);
             }
+            // It gives up its burrow, and is as easy to find as any that sleeps above ground.
+            animal.home = None;
             // That keeps its eggs warm: see `nests`.
             animal.in_nest = self.world.at(bed).and_then(Block::eggs).is_some_and(|eggs| eggs > 0);
             // Along it, whichever way around is nearer.
@@ -411,6 +416,33 @@ mod tests {
         assert!(sim.animals.all[1].life.tame && sim.animals.all[1].is_young());
         sim.animals.all[0].food = 0.9;
         assert_eq!(born(&mut sim, Expected::Of(1)), [], "the first one has it");
+    }
+
+    #[test]
+    fn a_tame_hare_has_a_young_if_there_is_another_small_bed_without_eggs() {
+        let (mut sim, p) = bare(NOON);
+        let [its, near] = [2, 4].map(|x| p + IVec3::X * x);
+        sim.world.set(its, Block::SmallBed);
+        let mut hare = tame(Kind::Hare, p);
+        hare.life.id = 1;
+        sim.animals.all = vec![hare];
+        assert_eq!(claimed(&mut sim), [Some(its)]);
+        assert_eq!(born(&mut sim, Expected::Of(1)), []);
+        sim.world.set(near, Block::SmallBed2);
+        assert_eq!(born(&mut sim, Expected::Of(1)), [], "a goose laid there");
+        sim.world.set(near, Block::SmallBed);
+        assert_eq!(born(&mut sim, Expected::Of(1)), [Some(near)]);
+    }
+
+    #[test]
+    fn a_hare_that_lies_down_in_its_bed_gives_up_its_burrow() {
+        let (mut sim, p) = bare(NOON);
+        sim.world.set(p, Block::SmallBed);
+        let mut hare = tame(Kind::Hare, p);
+        (hare.pos, hare.bed, hare.home, hare.keeps_in) = (sim.world.animal_bed(p).1.into(), Some(p), Some(p), true);
+        sim.come_home(&mut hare, &[]);
+        assert!(hare.asleep);
+        assert_eq!(hare.home, None);
     }
 
     #[test]

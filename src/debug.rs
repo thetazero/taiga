@@ -1,4 +1,4 @@
-//! What F3 shows: where the player is, what can be hit, and where chunks end.
+//! What F3 shows: how fast it all goes, where the player is, what can be hit, and where chunks end.
 
 use crate::hud::{self, Color, LETTER, Painter, SHADE, Screen, WHITE};
 use glam::{IVec3, Mat4, Vec3};
@@ -7,6 +7,7 @@ use std::time::Instant;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::heading::angle;
 use taiga_sim::hitboxes::Hitbox;
+use taiga_sim::rate::Rate;
 use taiga_sim::{ChunkPos, Sim};
 use winit::keyboard::KeyCode;
 
@@ -28,6 +29,8 @@ pub struct Debug {
     /// Whether another key was pressed along with F3, so that letting go of it does nothing.
     is_combined: bool,
     pub frames: Frames,
+    /// How many ticks a second the server says it runs.
+    pub ticks: Option<u32>,
 }
 
 impl Debug {
@@ -55,24 +58,14 @@ impl Debug {
 /// Counts them.
 #[derive(Clone, Copy, Default)]
 pub struct Frames {
-    /// Since when, and how many.
-    since: Option<Instant>,
-    count: u32,
-    /// How many there were in the last second.
-    per_second: u32,
+    start: Option<Instant>,
+    rate: Rate,
 }
 
 impl Frames {
     /// One is drawn now.
     pub fn count(&mut self, now: Instant) {
-        let since = *self.since.get_or_insert(now);
-        self.count += 1;
-        let passed = (now - since).as_secs_f32();
-        if passed >= 1.0 {
-            // The first began it.
-            self.per_second = ((self.count - 1) as f32 / passed).round() as u32;
-            (self.since, self.count) = (Some(now), 1);
-        }
+        self.rate.count(now - *self.start.get_or_insert(now));
     }
 }
 
@@ -105,7 +98,7 @@ pub fn paint(
     }
     // The map would hide it.
     if debug.text && !matches!(screen, Screen::Map(_)) {
-        for (i, line) in lines(sim, debug.frames.per_second).iter().enumerate() {
+        for (i, line) in lines(sim, debug).iter().enumerate() {
             let y = 11.0 + i as f32 * 13.0;
             ui.rect(6.0, y - 3.0, line.chars().count() as f32 * LETTER + 10.0, 13.0, SHADE);
             ui.text(11.0, y, line, WHITE);
@@ -114,18 +107,23 @@ pub fn paint(
     ui.out
 }
 
-fn lines(sim: &Sim, frames: u32) -> [String; 4] {
+fn lines(sim: &Sim, debug: Debug) -> [String; 5] {
     let player = &sim.player;
     let at = player.pos.raw();
     let looked_at = sim.looked_at(LOOKS).and_then(|p| Some((p, sim.world.at(p)?)));
     [
-        format!("FPS: {frames}"),
+        rate("FPS", debug.frames.rate.per_second()),
+        rate("Server TPS", debug.ticks),
         format!("XYZ: {:.2} / {:.2} / {:.2}", at.x, at.y, at.z),
         facing(player.yaw, player.pitch),
         looked_at.map_or("Block: none".into(), |(p, block)| {
             format!("Block: {} at {} / {} / {}", block.name(), p.x, p.y, p.z)
         }),
     ]
+}
+
+fn rate(name: &str, per_second: Option<u32>) -> String {
+    per_second.map_or_else(|| format!("{name}: ..."), |count| format!("{name}: {count}"))
 }
 
 /// Which way someone looks, and how far that's turned from north to the right, and up, in degrees.
@@ -166,7 +164,6 @@ fn borders(eye: Vec3) -> Vec<([Vec3; 2], Color)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     /// Press F3 along with these, and let go of it. Returns whether the text, hitboxes and chunks are shown then.
     fn press_f3(debug: &mut Debug, with: &[KeyCode]) -> [bool; 3] {
@@ -195,12 +192,9 @@ mod tests {
     }
 
     #[test]
-    fn frames_are_counted_each_second() {
-        let (mut frames, start) = (Frames::default(), Instant::now());
-        for i in 0..=125 {
-            frames.count(start + Duration::from_millis(i * 16));
-        }
-        assert!((62..=63).contains(&frames.per_second), "{}", frames.per_second);
+    fn a_rate_that_is_not_known_yet_is_not_made_up() {
+        assert_eq!(rate("Server TPS", Some(60)), "Server TPS: 60");
+        assert_eq!(rate("Server TPS", None), "Server TPS: ...");
     }
 
     #[test]
