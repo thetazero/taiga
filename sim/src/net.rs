@@ -289,14 +289,14 @@ pub(crate) struct Door {
 impl Door {
     /// For a world that's called this, and loaded this far around players. `inside` is who's in it by the
     /// game it's part of. Whoever's taken off the whitelist has to be kicked by the server, which is told of it.
-    /// `starting` is how far the world is with getting ready, if it isn't: until `let_in`, whoever comes is only told that.
+    /// `starting` is how far the world is with getting ready: until `let_in`, whoever comes is only told that.
     pub fn open(
         port: u16,
         name: &str,
         load_radius: i32,
         inside: Option<PlayerId>,
         guard: Guard,
-        starting: Option<Arc<Progress>>,
+        starting: Arc<Progress>,
         heard: Sender<Heard>,
     ) -> Result<Self, String> {
         let mut whitelist = guard.whitelist.map(Whitelist::open).transpose()?;
@@ -309,7 +309,7 @@ impl Door {
         let mut teller = Teller::new(name, port).ok();
         let closed = Arc::new(AtomicBool::new(false));
         let is_closed = closed.clone();
-        let ready = Arc::new(AtomicBool::new(starting.is_none()));
+        let ready = Arc::new(AtomicBool::new(false));
         let outs = Outs::default();
         let check = Arc::new(Check {
             load_radius,
@@ -317,7 +317,7 @@ impl Door {
             password: guard.password,
             listed: listed.clone(),
             seats: Seats::new(guard.most),
-            progress: starting.unwrap_or_default(),
+            progress: starting,
             ready: ready.clone(),
             outs: outs.clone(),
             opens: guard.opens,
@@ -624,7 +624,7 @@ mod tests {
         progress.reach(0.4);
         let (heard, _server) = std::sync::mpsc::channel();
         let guard = Guard { password: Some("owl".into()), ..Guard::default() };
-        let door = Door::open(0, "", 1, None, guard, Some(progress), heard).unwrap();
+        let door = Door::open(0, "", 1, None, guard, progress, heard).unwrap();
         let address = format!("127.0.0.1:{}", door.address.rsplit_once(':').unwrap().1);
         let why =
             |password| join(&address, &Key::from_secret([41; 32]), PlayerId(0), Some(password), "", |_| true).err();
@@ -639,7 +639,7 @@ mod tests {
     fn those_who_wait_for_the_opening_need_the_world_to_be_ready_only_then() {
         let (heard, _server) = std::sync::mpsc::channel();
         let guard = Guard { opens: Some(SystemTime::now() + Duration::from_millis(500)), ..Guard::default() };
-        let door = Door::open(0, "", 1, None, guard, Some(Arc::default()), heard).unwrap();
+        let door = Door::open(0, "", 1, None, guard, Arc::default(), heard).unwrap();
         let address = format!("127.0.0.1:{}", door.address.rsplit_once(':').unwrap().1);
         let mut waited = false;
         let tell = |_| {

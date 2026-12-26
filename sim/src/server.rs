@@ -380,7 +380,7 @@ impl Host {
         let (opened, opening) = channel();
         let door = to.clone();
         let progress = Arc::new(Progress::default());
-        let door = Door::open(port, &start.name(), load_radius, None, guard, Some(progress.clone()), door)?;
+        let door = Door::open(port, &start.name(), load_radius, None, guard, progress.clone(), door)?;
         let address = door.address.clone();
         let (heard_by, seen) = (to.clone(), progress.clone());
         let run = move || {
@@ -391,9 +391,8 @@ impl Host {
                 let mut server = Server::apart(sim, saver);
                 server.heard = Some(heard_by);
                 server.tells_ticks = ticks;
-                door.let_in();
                 server.door = Some(door);
-                server.tell_door();
+                server.let_in();
                 Ok(server)
             };
             match begin() {
@@ -704,8 +703,16 @@ impl Server {
         {
             let name = self.saver.as_ref().map_or("", |saver| &saver.name);
             let inside = self.here().map(|c| c.player);
-            self.door = Some(Door::open(port, name, self.sim.world.load_radius(), inside, guard, None, heard.clone())?);
-            self.tell_door();
+            self.door = Some(Door::open(
+                port,
+                name,
+                self.sim.world.load_radius(),
+                inside,
+                guard,
+                Arc::default(),
+                heard.clone(),
+            )?);
+            self.let_in();
         }
         Ok(())
     }
@@ -817,6 +824,14 @@ impl Server {
         connection.player
     }
 
+    /// The world is ready, so whoever comes from now on can be let in. The door has to know before that who's out.
+    fn let_in(&self) {
+        self.tell_door();
+        if let Some(door) = &self.door {
+            door.let_in();
+        }
+    }
+
     /// Tell whoever lets players in who's out.
     fn tell_door(&self) {
         if let Some(door) = &self.door {
@@ -911,7 +926,7 @@ impl Server {
     pub fn tick(&mut self) {
         // Someone alone in a world of their own sees what became of them.
         let is_alone = self.connections.len() == 1 && self.here().is_some();
-        let mut said = Vec::new();
+        let (mut said, mut has_died) = (Vec::new(), false);
         for connection in &mut self.connections {
             let death = self.sim.as_player(connection.player, |sim| {
                 // Before they start again.
@@ -929,7 +944,12 @@ impl Server {
             if let Some(death) = death.filter(|_| connection.death.is_none() && !is_alone) {
                 said.push(Said::Event(died(&name(), death)));
             }
+            has_died |= death.is_some() && connection.death.is_none();
             connection.death = death;
+        }
+        if has_died {
+            // Those whose connection is stuck aren't sent away yet, but may already be coming back.
+            self.tell_door();
         }
         said.into_iter().for_each(|said| self.say(said));
         let mut noises = Vec::new();
