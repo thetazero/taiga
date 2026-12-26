@@ -25,7 +25,7 @@ use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
     Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim,
-    UNNAMED,
+    UNNAMED, Wait,
 };
 use taiga_sim::{Store, crash, kept, worlds};
 use winit::application::ApplicationHandler;
@@ -114,19 +114,19 @@ struct Joining {
 
 /// How that goes.
 enum Joined {
-    /// They're let in if it's elsewhere, and this much of what they need is there, of 100.
-    Loading(u8),
+    /// What they wait for now.
+    Waiting(Wait),
     Done(Result<Client, Refusal>),
 }
 
 /// Load a world in the background. `load` is given what to tell how far it is, which returns whether to go on.
 fn load_apart(
-    load: impl FnOnce(&mut dyn FnMut(u8) -> bool) -> Result<Client, Refusal> + Send + 'static,
+    load: impl FnOnce(&mut dyn FnMut(Wait) -> bool) -> Result<Client, Refusal> + Send + 'static,
 ) -> (Receiver<Joined>, JoinHandle<()>) {
     let (joined, joining) = channel();
     let thread = std::thread::spawn(move || {
         // Once nobody listens, they've given up.
-        let client = load(&mut |part| joined.send(Joined::Loading(part)).is_ok());
+        let client = load(&mut |wait| joined.send(Joined::Waiting(wait)).is_ok());
         let _ = joined.send(Joined::Done(client));
     });
     (joining, thread)
@@ -310,7 +310,7 @@ impl App {
     /// Open a page of the menu.
     fn show(&mut self, page: Page, error: Option<String>) {
         // Going anywhere else gives up on it.
-        self.joining = self.joining.take().filter(|_| matches!(page, Page::Loading { .. }));
+        self.joining = self.joining.take().filter(|_| matches!(page, Page::Loading { .. } | Page::Opening));
         if page == Page::Load
             && let Some((_, loader)) = self.loader.take_if(|(from, _)| *from == Page::Load)
         {
@@ -572,18 +572,25 @@ impl App {
     /// See how that's going, and whether whoever's world it is is still there.
     fn watch_friends(&mut self) {
         let mut news = self.joining.as_ref().map(|joining| joining.news.try_recv());
-        while let Some(Ok(Joined::Loading(part))) = news {
-            if !matches!(&self.mode, hud::Screen::Menu(menu) if matches!(menu.page(), Page::Loading { .. })) {
-                let here = self.joining.as_ref().is_some_and(|joining| joining.address.is_none());
-                self.show(Page::Loading { here }, None);
+        while let Some(Ok(Joined::Waiting(wait))) = news {
+            let here = self.joining.as_ref().is_some_and(|joining| joining.address.is_none());
+            let page = match wait {
+                Wait::Opens(_) => Page::Opening,
+                Wait::Loads(_) => Page::Loading { here },
+            };
+            if !matches!(&self.mode, hud::Screen::Menu(menu) if menu.page() == page) {
+                self.show(page, None);
             }
             if let hud::Screen::Menu(menu) = &mut self.mode {
-                menu.loaded = part;
+                match wait {
+                    Wait::Opens(left) => menu.opens = Some(Instant::now() + left),
+                    Wait::Loads(part) => menu.loaded = part,
+                }
             }
             news = self.joining.as_ref().map(|joining| joining.news.try_recv());
         }
         match news {
-            None | Some(Err(TryRecvError::Empty) | Ok(Joined::Loading(_))) => {}
+            None | Some(Err(TryRecvError::Empty) | Ok(Joined::Waiting(_))) => {}
             Some(Ok(Joined::Done(Ok(client)))) => {
                 let is_new = self.joining.as_ref().is_some_and(|joining| joining.from == Page::New);
                 self.enter(client);
@@ -640,7 +647,7 @@ impl App {
         let (news, loader) = load_apart(move |tell| {
             // It may be the same world.
             last.map(|(_, loader)| loader.join());
-            start(tell).map_err(Refusal::Other)
+            start(&mut |part| tell(Wait::Loads(part))).map_err(Refusal::Other)
         });
         self.loader = Some((from, loader));
         self.joining = Some(Joining { address: None, from, failed, news });
@@ -1354,7 +1361,7 @@ mod tests {
     /// A world elsewhere, and its address.
     fn elsewhere(password: Option<&str>) -> (Host, String) {
         let host =
-            Host::start(Start::Made(1), 1, 0, Guard { password: password.map(String::from), whitelist: None }, None)
+            Host::start(Start::Made(1), 1, 0, Guard { password: password.map(String::from), ..Guard::default() }, None)
                 .unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)
@@ -1409,8 +1416,13 @@ mod tests {
         app.joining = Some(on_the_way(&address, news));
         app.watch_friends();
         assert_eq!(page(&app), Some((Page::Join, false)));
+        // It hasn't opened yet.
+        told.send(Joined::Waiting(Wait::Opens(Duration::from_secs(90)))).unwrap();
+        app.watch_friends();
+        assert_eq!(page(&app), Some((Page::Opening, false)));
+        assert!(matches!(&app.mode, hud::Screen::Menu(menu) if menu.opens.is_some()) && app.joining.is_some());
         for part in [0, 40] {
-            told.send(Joined::Loading(part)).unwrap();
+            told.send(Joined::Waiting(Wait::Loads(part))).unwrap();
             app.watch_friends();
             assert_eq!(page(&app), Some((Page::Loading { here: false }, false)));
             assert!(matches!(&app.mode, hud::Screen::Menu(menu) if menu.loaded == part));
@@ -1418,7 +1430,7 @@ mod tests {
         }
         // They change their mind, which whoever loads it hears of, and then go after all.
         app.show(Page::Join, None);
-        assert!(app.joining.is_none() && told.send(Joined::Loading(50)).is_err());
+        assert!(app.joining.is_none() && told.send(Joined::Waiting(Wait::Loads(50))).is_err());
         app.join(address, None);
         pass_until(&mut app, is_played);
         drop(app);

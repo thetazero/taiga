@@ -3,15 +3,19 @@
 use std::path::{Path, PathBuf};
 use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start, Took};
-use taiga_sim::{Guard, LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, crash, fits_password, kept, metrics, worlds};
+use taiga_sim::{
+    Guard, LOAD_RADIUS, LONGEST_PASSWORD, Opening, PORT, Rules, countdown, crash, fits_password, kept, metrics, worlds,
+};
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FILE] [--seed SEED] [--cheats] [--hardcore]
-       [--ticks] [--metrics PORT]
+usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FILE] [--opens TIME] [--seed SEED] [--cheats]
+       [--hardcore] [--ticks] [--metrics PORT]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
        --whitelist is a file that says who can join: an ID on each line, and a name after it. Players copy theirs under Join a
        world. It's read again whenever it changes, and whoever's taken off it is kicked.
+       --opens is when it lets players in, like 2026-12-31T18:00:00Z, or 2026-12-31T19:00:00+01:00. Those who come earlier
+       see how long it still is, and get in by themselves then.
        --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it.
        --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
        --metrics is another port than 24544 for http://.../metrics, which tells Prometheus how the server is doing)";
@@ -25,6 +29,8 @@ struct Options {
     password: Option<String>,
     /// The file that says who can. Without one, it's anyone.
     whitelist: Option<PathBuf>,
+    /// When it lets them in. Without that, at once.
+    opens: Option<Opening>,
     /// Of a new world.
     seed: Option<u32>,
     /// The same.
@@ -42,6 +48,7 @@ impl Options {
             port: PORT,
             password: None,
             whitelist: None,
+            opens: None,
             seed: None,
             rules: Rules::default(),
             ticks: false,
@@ -53,6 +60,7 @@ impl Options {
                 "--port" => options.port = args.next()?.parse().ok()?,
                 "--password" => options.password = Some(args.next()?.clone()),
                 "--whitelist" => options.whitelist = Some(args.next()?.into()),
+                "--opens" => options.opens = Some(Opening::parse(args.next()?)?),
                 "--seed" => options.seed = Some(args.next()?.parse().ok()?),
                 "--cheats" => options.rules.cheats = true,
                 "--metrics" => options.metrics = args.next()?.parse().ok()?,
@@ -140,7 +148,7 @@ fn run(options: Options) -> Result<(), String> {
         start,
         LOAD_RADIUS,
         options.port,
-        Guard { password: options.password, whitelist },
+        Guard { password: options.password, whitelist, opens: options.opens },
         options.ticks.then_some(tell_ticks),
     )
     .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
@@ -156,6 +164,9 @@ fn run(options: Options) -> Result<(), String> {
         file.display(),
         host.address
     );
+    if let Some(left) = options.opens.and_then(Opening::left) {
+        eprintln!("It opens in {}. Until then, whoever joins waits.", countdown(left));
+    }
     host.wait().map_err(|error| format!("couldn't save: {error}"))?;
     eprintln!("Saved.");
     Ok(())
@@ -200,6 +211,7 @@ mod tests {
                 port: PORT,
                 password: None,
                 whitelist: None,
+                opens: None,
                 seed: None,
                 rules: Rules::default(),
                 ticks: false,
@@ -211,6 +223,7 @@ mod tests {
             port: 25000,
             password: Some("owl".into()),
             whitelist: Some("friends.txt".into()),
+            opens: Opening::parse("2026-12-31T18:00:00Z"),
             seed: Some(7),
             rules: Rules { cheats: true, hardcore: true },
             ticks: true,
@@ -218,15 +231,24 @@ mod tests {
         };
         assert_eq!(
             parse(
-                "--port 25000 a.taiga --password owl --whitelist friends.txt --hardcore --cheats --ticks --seed 7 \
-                 --metrics 25001"
+                "--port 25000 a.taiga --password owl --whitelist friends.txt --opens 2026-12-31T18:00:00Z \
+                 --hardcore --cheats --ticks --seed 7 --metrics 25001"
             ),
             Some(all)
         );
         assert!(
-            ["--port", "--port x", "--password", "--whitelist", "a.taiga b.taiga", "--help"]
-                .iter()
-                .all(|text| parse(text).is_none())
+            [
+                "--port",
+                "--port x",
+                "--password",
+                "--whitelist",
+                "--opens",
+                "--opens 18:00",
+                "a.taiga b.taiga",
+                "--help"
+            ]
+            .iter()
+            .all(|text| parse(text).is_none())
         );
     }
 }
