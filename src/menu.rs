@@ -131,7 +131,7 @@ pub struct Menu {
     dragged: Option<Setting>,
     /// Which button.
     selected: usize,
-    /// How many worlds are scrolled past.
+    /// How many rows of the list are scrolled past.
     scrolled: usize,
     /// Of the world to join.
     pub address: String,
@@ -207,8 +207,8 @@ const CONTROLS_INDENT: f32 = 140.0;
 const CONTROLS_ROW: f32 = 13.0;
 /// With the gap below them.
 const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
-/// How many worlds are shown at once.
-const MAX_WORLDS: usize = 8;
+/// How many rows of the list are shown at once, with its headings.
+const ROWS: usize = 8;
 /// Which button creates a new world, and which joins one elsewhere.
 const CREATE: usize = 5;
 const JOIN: usize = 1;
@@ -230,10 +230,10 @@ const ADDRESS_SHOWN: usize = 22;
 /// How much of the end of a password is shown, as stars.
 const PASSWORD_SHOWN: usize = 20;
 
-/// What's said on the right of what's elsewhere, and of a server that's selected.
-const SERVER: &str = "Server";
-const NEARBY: &str = "On your network";
-const FORGET: &str = "Delete to forget";
+/// How much of the end of an address is on the right of a name. The longest name of a world fits next to it.
+const ADDRESS_NOTED: usize = LETTERS - NAME - 1;
+/// What's said below the buttons while a server that they've joined is selected.
+const FORGET: &str = "Press Delete to forget this server";
 /// While they're on the way there.
 const JOINING: &str = "Joining...";
 
@@ -271,13 +271,21 @@ fn last_seconds(left: Duration) -> Option<(String, f32, f32)> {
 /// What's shown of the name of a world elsewhere: what there are letters for, and what fits. None if that's nothing.
 fn shown_name(name: &str) -> Option<String> {
     let drawn = name.chars().filter(|&c| c < '\u{100}' && !c.is_control());
-    let shown: String = drawn.take(LETTERS - FORGET.len() - 1).collect();
+    let shown: String = drawn.take(NAME).collect();
     (!shown.trim().is_empty()).then_some(shown)
 }
 
 /// This many letters of an address, which may have a port at the end.
 fn end(address: &str, letters: usize) -> String {
     address.chars().skip(address.chars().count().saturating_sub(letters)).collect()
+}
+
+/// What's in a row of the menu.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Row {
+    Heading(&'static str),
+    /// The button with this number.
+    Button(usize),
 }
 
 impl Menu {
@@ -452,8 +460,8 @@ impl Menu {
         }
     }
 
-    /// What there is to play in: worlds here and servers, last played first, and then what else is open on this network.
-    fn list(&self) -> Vec<Button> {
+    /// What there is to play in, last played first under each heading. A heading with nothing under it is left out.
+    fn sections(&self) -> [(&'static str, Vec<Button>); 3] {
         let date = |day| {
             let (year, day) = year_and_day(day);
             format!("Year {year}, day {day}")
@@ -463,33 +471,66 @@ impl Menu {
             note: w.day.map_or_else(String::new, date),
             action: if w.is_of_this_release() { Action::Load(w.path.clone()) } else { Action::Ask(w.path.clone()) },
         };
-        let is_new = |w: &&Nearby| self.servers.iter().all(|s| s.address != w.address);
-        let new = || self.nearby.iter().filter(is_new);
-        let nearby = |s: &Server| self.nearby.iter().find(|w| w.address == s.address);
-        let name = |s: &Server| nearby(s).map(|w| &w.name).or(s.name.as_ref()).and_then(|name| shown_name(name));
-        let names: Vec<_> =
-            self.servers.iter().filter_map(name).chain(new().filter_map(|w| shown_name(&w.name))).collect();
-        let elsewhere = |name: Option<String>, address: &str, note: &str| {
-            let is_shared = name.as_ref().is_some_and(|name| names.iter().filter(|n| *n == name).count() > 1);
-            let note = if self.joins.as_deref() == Some(address) {
-                JOINING.into()
-            } else if is_shared {
-                // Or nobody could tell which is which.
-                end(address, ADDRESS_SHOWN)
-            } else {
-                note.into()
+        let elsewhere = |name: Option<&String>, address: &str| {
+            let is_joining = self.joins.as_deref() == Some(address);
+            let (label, note) = match name.and_then(|name| shown_name(name)) {
+                // Two may have the same name.
+                Some(name) => (name, end(address, ADDRESS_NOTED)),
+                None => (end(address, LETTERS - JOINING.len() - 1), String::new()),
             };
-            let room = LETTERS - note.chars().count().max(FORGET.len()) - 1;
-            let label = name.map_or_else(|| end(address, room), |name| name.chars().take(room).collect());
-            Button { label, note, action: Action::Visit(address.into()) }
+            Button {
+                label,
+                note: if is_joining { JOINING.into() } else { note },
+                action: Action::Visit(address.into()),
+            }
         };
-        let server = |s: &Server| elsewhere(name(s), &s.address, if nearby(s).is_some() { NEARBY } else { SERVER });
-        let mut played: Vec<_> = self.worlds.iter().map(|w| (w.changed, world(w))).collect();
-        played.extend(self.servers.iter().map(|s| (Some(s.joined), server(s))));
+        let mut worlds: Vec<_> = self.worlds.iter().collect();
+        let mut servers: Vec<_> = self.servers.iter().collect();
         // Those of the same time stay in order.
-        played.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let new = new().map(|w| elsewhere(shown_name(&w.name), &w.address, NEARBY));
-        played.into_iter().map(|(_, button)| button).chain(new).collect()
+        worlds.sort_by_key(|w| std::cmp::Reverse(w.changed));
+        servers.sort_by_key(|s| std::cmp::Reverse(s.joined));
+        let nearby = |s: &Server| self.nearby.iter().find(|w| w.address == s.address);
+        let is_new = |w: &&Nearby| self.servers.iter().all(|s| s.address != w.address);
+        let joined = servers.iter().filter_map(|s| nearby(s));
+        let here = joined.chain(self.nearby.iter().filter(is_new)).map(|w| elsewhere(Some(&w.name), &w.address));
+        let far = servers.iter().filter(|s| nearby(s).is_none()).map(|s| elsewhere(s.name.as_ref(), &s.address));
+        [
+            ("Your worlds", worlds.into_iter().map(world).collect()),
+            ("Servers", far.collect()),
+            ("On your network", here.collect()),
+        ]
+    }
+
+    fn list(&self) -> Vec<Button> {
+        self.sections().into_iter().flat_map(|(_, buttons)| buttons).collect()
+    }
+
+    /// The rows of the list, of which only some are shown at once.
+    fn rows(&self) -> Vec<Row> {
+        if self.page != Page::Play {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        let mut next = 0;
+        for (heading, buttons) in self.sections().into_iter().filter(|(_, buttons)| !buttons.is_empty()) {
+            rows.push(Row::Heading(heading));
+            rows.extend((next..next + buttons.len()).map(Row::Button));
+            next += buttons.len();
+        }
+        rows
+    }
+
+    /// Select what was played last, wherever it's listed.
+    pub fn select_last_played(&mut self) {
+        let world = self.worlds.iter().max_by_key(|w| w.changed);
+        let server = self.servers.iter().max_by_key(|s| s.joined);
+        let action = match (world, server) {
+            (world, Some(s)) if world.is_none_or(|w| w.changed < Some(s.joined)) => Action::Visit(s.address.clone()),
+            (Some(w), _) if w.is_of_this_release() => Action::Load(w.path.clone()),
+            (Some(w), _) => Action::Ask(w.path.clone()),
+            (None, _) => return,
+        };
+        self.select(&action);
     }
 
     fn copy_id(&self) -> String {
@@ -572,9 +613,11 @@ impl Menu {
     }
 
     fn scroll_to_selected(&mut self) {
-        if self.selected < self.listed() {
-            self.scrolled = self.scrolled.clamp((self.selected + 1).saturating_sub(MAX_WORLDS), self.selected);
-        }
+        let rows = self.rows();
+        let Some(row) = rows.iter().position(|row| *row == Row::Button(self.selected)) else { return };
+        // With the heading, if it's right above.
+        let first = if let Row::Heading(_) = rows[row - 1] { row - 1 } else { row };
+        self.scrolled = self.scrolled.clamp((row + 1).saturating_sub(ROWS), first);
     }
 
     /// How many worlds and servers there are to pick from. They're the first buttons.
@@ -602,7 +645,7 @@ impl Menu {
         // The same as before. If it's gone, not whichever is there now.
         let same = self.buttons().iter().position(|b| b.action == selected);
         self.selected = same.unwrap_or(self.listed());
-        self.scrolled = self.scrolled.min(self.listed().saturating_sub(MAX_WORLDS));
+        self.scrolled = self.scrolled.min(self.rows().len().saturating_sub(ROWS));
         self.scroll_to_selected();
     }
 
@@ -739,10 +782,14 @@ impl Menu {
         if let Some(globe) = &mut self.globe {
             return globe.zoom(by);
         }
-        let most = self.listed().saturating_sub(MAX_WORLDS);
-        self.scrolled = self.scrolled.saturating_add_signed(by as isize).min(most);
+        let rows = self.rows();
+        self.scrolled = self.scrolled.saturating_add_signed(by as isize).min(rows.len().saturating_sub(ROWS));
         if self.selected < self.listed() {
-            self.selected = self.selected.clamp(self.scrolled, self.scrolled + MAX_WORLDS - 1);
+            let button = |row: &Row| if let Row::Button(i) = row { Some(*i) } else { None };
+            let mut shown = rows.iter().skip(self.scrolled).take(ROWS).filter_map(button);
+            if let Some(first) = shown.next() {
+                self.selected = self.selected.clamp(first, shown.last().unwrap_or(first));
+            }
         }
     }
 
@@ -768,15 +815,22 @@ impl Menu {
 
     /// The buttons that are shown, and their top left corners.
     fn places(&self, size: Vec2) -> Vec<(usize, Vec2)> {
-        let worlds = self.listed();
-        let shown = (self.scrolled..worlds.min(self.scrolled + MAX_WORLDS)).chain(worlds..self.buttons().len());
-        let shown: Vec<_> = shown.collect();
+        let button = |(row, p)| if let Row::Button(i) = row { Some((i, p)) } else { None };
+        self.shown(size).into_iter().filter_map(button).collect()
+    }
+
+    /// The same with the headings between them.
+    fn shown(&self, size: Vec2) -> Vec<(Row, Vec2)> {
+        let rows = self.rows();
+        let listed = rows.len().min(ROWS);
+        let others = (self.listed()..self.buttons().len()).map(Row::Button);
+        let shown: Vec<_> = rows.into_iter().skip(self.scrolled).take(ROWS).chain(others).collect();
         let left = size.y - shown.len() as f32 * ROW;
         // Below the world, if one is shown.
         let top = match self.page {
             Page::New => left - 6.0,
             // As if the list were full. Or what's in it would move while it's clicked on, whenever a world is found.
-            Page::Play => (left - (MAX_WORLDS - worlds.min(MAX_WORLDS)) as f32 * ROW) / 2.0 + 20.0,
+            Page::Play => (left - (ROWS - listed) as f32 * ROW) / 2.0 + 20.0,
             // Below those.
             Page::Controls { .. } => (left + CONTROLS_HEIGHT) / 2.0 + 20.0,
             _ => left / 2.0 + 20.0,
@@ -784,7 +838,7 @@ impl Menu {
         // On the right of whom they're about.
         let beside = if let Page::Character { .. } = self.page { MIRROR } else { 0.0 };
         let corner = Vec2::new((size.x - WIDTH + beside) / 2.0, top).round();
-        shown.into_iter().enumerate().map(|(row, i)| (i, corner + Vec2::new(0.0, row as f32 * ROW))).collect()
+        shown.into_iter().enumerate().map(|(i, row)| (row, corner + Vec2::new(0.0, i as f32 * ROW))).collect()
     }
 
     pub fn paint(&self, ui: &mut Painter) {
@@ -794,7 +848,8 @@ impl Menu {
         }
         let buttons = self.buttons();
         let places = self.places(size);
-        let mut top = places[0].1.y;
+        let shown = self.shown(size);
+        let mut top = shown[0].1.y;
         if let Page::Controls { .. } = self.page {
             top -= CONTROLS_HEIGHT;
             let x = ((size.x - CONTROLS_WIDTH) / 2.0).round();
@@ -874,13 +929,16 @@ impl Menu {
         if self.page == Page::Password {
             ui.centered(top - 18.0, &format!("{} has a password", self.shown_address()), GRAY);
         }
+        for &(row, p) in &shown {
+            if let Row::Heading(heading) = row {
+                ui.text(p.x + 1.0, p.y + 11.0, heading, [0, 0, 0, 200]);
+                ui.text(p.x, p.y + 10.0, heading, hud::YELLOW);
+            }
+        }
         for &(i, p) in &places {
             let color = if i == self.selected { [70, 80, 60, 255] } else { SHADE };
             ui.rect(p.x, p.y, WIDTH, BUTTON_HEIGHT, color);
             let Button { label, note, action } = &buttons[i];
-            // But not over what they'd have to know first.
-            let can_say = [SERVER, NEARBY].contains(&note.as_str());
-            let note = if i == self.selected && can_say && self.forget().is_some() { FORGET } else { note };
             let is_slider = if let Action::Slide(setting) = action {
                 let part = self.settings.part(*setting);
                 // Below the text.
@@ -931,11 +989,12 @@ impl Menu {
                 if (is_slider || is_typed || is_told) && !is_unnamed { WHITE } else { GRAY },
             );
         }
-        if self.listed() > MAX_WORLDS {
+        let rows = self.rows().len();
+        if rows > ROWS {
             // Where in the list this is.
-            let (per_world, p) = (MAX_WORLDS as f32 * ROW / self.listed() as f32, places[0].1);
-            let length = MAX_WORLDS as f32 * per_world - (ROW - BUTTON_HEIGHT);
-            ui.rect(p.x + WIDTH + 4.0, p.y + self.scrolled as f32 * per_world, 3.0, length, GRAY);
+            let (per_row, p) = (ROWS as f32 * ROW / rows as f32, shown[0].1);
+            let length = ROWS as f32 * per_row - (ROW - BUTTON_HEIGHT);
+            ui.rect(p.x + WIDTH + 4.0, p.y + self.scrolled as f32 * per_row, 3.0, length, GRAY);
         }
         if let Some(error) = &self.error {
             // There's no room below the buttons that are under a world.
@@ -943,6 +1002,8 @@ impl Menu {
             // What fits across.
             let fit = ((size.x / LETTER) as usize).saturating_sub(4);
             ui.centered(y, &error.chars().take(fit).collect::<String>(), RED);
+        } else if self.forget().is_some() {
+            ui.centered(places.last().map_or(top, |p| p.1.y) + ROW + 8.0, FORGET, GRAY);
         }
     }
 }
@@ -1256,63 +1317,74 @@ mod tests {
         Server { address: address.into(), name: None, password: None, joined }
     }
 
-    #[test]
-    fn worlds_and_servers_are_listed_together() {
-        let mut menu = with_worlds(2);
-        for (world, saved) in menu.worlds.iter_mut().zip([30, 10]) {
-            world.changed = Some(server("", saved).joined);
-        }
-        menu.list_servers(vec![server("example.org", 40), server("192.168.1.5", 20)]);
-        let nearby = |name: &str, address: &str| Nearby { name: name.into(), address: address.into() };
-        let first = menu.places(Vec2::new(640.0, 400.0))[0];
-        menu.list_nearby(vec![nearby("Zoë's world", "192.168.1.5"), nearby("Home", "192.168.1.6")]);
-        // What's listed stays where it is, under the mouse.
-        assert_eq!(menu.places(Vec2::new(640.0, 400.0))[0], first);
-        let shown = |menu: &Menu| menu.list().into_iter().map(|b| (b.label, b.note)).collect::<Vec<_>>();
-        // Last played first, each once, and those that are new at the end.
-        let all =
-            [("example.org", SERVER), ("World 0", ""), ("Zoë's world", NEARBY), ("World 1", ""), ("Home", NEARBY)];
-        assert_eq!(shown(&menu), all.map(|(label, note)| (label.to_string(), note.to_string())));
-        // Only servers that they've joined can be forgotten.
-        assert_eq!(menu.forget(), Some(Action::Forget("example.org".into())));
-        for (action, can) in [(Action::Visit("192.168.1.6".into()), false), (Action::Visit("192.168.1.5".into()), true)]
-        {
-            menu.select(&action);
-            assert_eq!((menu.selected(), menu.forget().is_some()), (action, can));
-        }
-        menu.select(&Action::Load("World 0".into()));
-        assert_eq!(menu.forget(), None);
-        // It fits, whatever is on its right.
-        menu.list_servers(vec![server(&"w".repeat(ADDRESS), 40)]);
-        let label = menu.list().swap_remove(0).label;
-        assert!(label.len() + 1 + SERVER.len().max(FORGET.len()) <= LETTERS, "{label}");
+    /// The headings, and what's under them.
+    fn told(menu: &Menu) -> Vec<String> {
+        let buttons = menu.buttons();
+        let told = |row| match row {
+            Row::Heading(heading) => format!("# {heading}"),
+            Row::Button(i) => format!("{} {}", buttons[i].label, buttons[i].note).trim().to_string(),
+        };
+        menu.rows().into_iter().map(told).collect()
     }
 
     #[test]
-    fn servers_of_the_same_name_are_told_apart() {
-        let mut menu = with_worlds(0);
-        let named = |address: &str| Server { name: Some("Server".into()), ..server(address, 1) };
-        let long = format!("{}.example.org:25000", "w".repeat(30));
-        menu.list_servers(vec![named("192.168.1.5"), named("192.168.1.6:25000"), server(&long, 1)]);
-        let shown = menu.list();
-        assert_eq!((shown[0].note.as_str(), shown[1].note.as_str()), ("192.168.1.5", "192.168.1.6:25000"));
-        // Its port may be all that's different.
-        assert!(shown[2].label.ends_with(".example.org:25000") && shown[2].note == SERVER);
-        // So are those that only look the same, and one with a name that can't be drawn goes by its address.
-        let long = |end: &str| Some("A world with quite a long name".to_string() + end);
-        for (one, other, notes) in [
-            (long("1"), long("2"), ["192.168.1.5", "192.168.1.6"]),
-            (Some("Home".into()), Some("Зима".into()), [SERVER, SERVER]),
-        ] {
-            let mut menu = with_worlds(0);
-            let called = |name, address| Server { name, ..server(address, 1) };
-            menu.list_servers(vec![called(one, "192.168.1.5"), called(other, "192.168.1.6")]);
-            assert_eq!(menu.list().iter().map(|b| b.note.clone()).collect::<Vec<_>>(), notes);
-            assert!(notes[0] != SERVER || menu.list()[1].label == "192.168.1.6");
+    fn worlds_and_servers_have_headings() {
+        let mut menu = with_worlds(2);
+        for (world, saved) in menu.worlds.iter_mut().zip([10, 30]) {
+            world.changed = Some(server("", saved).joined);
         }
+        menu.list_servers(vec![server("192.168.1.5", 20), server("example.org", 40)]);
+        // Last played first. The very last is selected.
+        let worlds = ["# Your worlds", "World 1", "World 0"];
+        assert_eq!(told(&menu), [&worlds[..], &["# Servers", "example.org", "192.168.1.5"]].concat());
+        menu.select_last_played();
+        assert_eq!(menu.selected(), Action::Visit("example.org".into()));
+        let first = menu.places(Vec2::new(640.0, 400.0))[0];
+        let nearby = |name: &str, address: &str| Nearby { name: name.into(), address: address.into() };
+        menu.list_nearby(vec![nearby("Home", "192.168.1.6"), nearby("Zoë's world", "192.168.1.5")]);
+        // Each is there once, and what they've joined before comes first.
+        let here = ["# Servers", "example.org", "# On your network", "Zoë's world 192.168.1.5", "Home 192.168.1.6"];
+        assert_eq!(told(&menu), [&worlds[..], &here].concat());
+        // What's above stays where it is, under the mouse.
+        assert_eq!(menu.places(Vec2::new(640.0, 400.0))[0], first);
+        assert_eq!(menu.selected(), Action::Visit("example.org".into()));
+        // Only servers that they've joined can be forgotten.
+        for (action, can) in [
+            (Action::Visit("example.org".into()), true),
+            (Action::Visit("192.168.1.6".into()), false),
+            (Action::Visit("192.168.1.5".into()), true),
+            (Action::Load("World 0".into()), false),
+        ] {
+            menu.select(&action);
+            assert_eq!((menu.selected(), menu.forget().is_some()), (action, can));
+        }
+        menu.worlds[0].changed = Some(server("", 50).joined);
+        menu.select_last_played();
+        assert_eq!(menu.selected(), Action::Load("World 0".into()));
+    }
+
+    #[test]
+    fn servers_are_told_apart_by_their_addresses() {
+        let long = format!("{}.example.org:25000", "w".repeat(ADDRESS));
+        let called = |name: &str, address: &str| Server { name: Some(name.into()), ..server(address, 1) };
+        let mut menu = with_worlds(0);
+        // One with a name that can't be drawn goes by its address.
+        let name = "A world with quite a long name";
+        menu.list_servers(vec![
+            called(name, "192.168.1.5"),
+            called(name, &long),
+            server(&long, 1),
+            called("Зима", "a.org"),
+        ]);
+        let shown = menu.list();
+        assert_eq!((shown[0].note.as_str(), shown[3].label.as_str()), ("192.168.1.5", "a.org"));
+        // Its port may be all that's different.
+        assert!(shown[1].note.ends_with(".org:25000") && shown[2].label.ends_with(".example.org:25000"));
         // The one that they're on the way to says so.
-        menu.joins = Some("192.168.1.5".into());
-        assert_eq!(menu.list().iter().map(|b| b.note == JOINING).collect::<Vec<_>>(), [true, false, false]);
+        menu.joins = Some(long);
+        let joins = menu.list();
+        assert_eq!(joins.iter().map(|b| b.note == JOINING).collect::<Vec<_>>(), [false, true, true, false]);
+        assert!(shown.iter().chain(&joins).all(|b| b.label.chars().count() + 1 + b.note.chars().count() <= LETTERS));
     }
 
     #[test]
@@ -1346,7 +1418,7 @@ mod tests {
         }
         // Past the other buttons.
         (0..13).for_each(|_| menu.step(1));
-        assert_eq!((menu.selected(), menu.scrolled), (visit(110), 3));
+        assert_eq!((menu.selected(), menu.scrolled), (visit(110), 4));
         menu.list_nearby((108..120).map(world).collect());
         assert_eq!(menu.selected(), visit(110));
         assert!(menu.places(Vec2::new(560.0, 400.0)).iter().any(|p| p.0 == menu.selected));
