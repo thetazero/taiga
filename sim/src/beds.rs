@@ -214,6 +214,8 @@ impl Sim {
             if !animal.asleep {
                 return Some(to.clamp_length_max(0.25) * 4.0);
             }
+            // It gives up its burrow, and is as easy to find as any that sleeps above ground.
+            animal.home = None;
             // That keeps its eggs warm: see `nests`.
             animal.in_nest = self.world.at(bed).and_then(Block::eggs).is_some_and(|eggs| eggs > 0);
             // Along it, whichever way around is nearer.
@@ -430,6 +432,17 @@ mod tests {
         assert_eq!(born(&mut sim, Expected::Of(1)), [], "a goose laid there");
         sim.world.set(near, Block::SmallBed);
         assert_eq!(born(&mut sim, Expected::Of(1)), [Some(near)]);
+    }
+
+    #[test]
+    fn a_hare_that_lies_down_in_its_bed_gives_up_its_burrow() {
+        let (mut sim, p) = bare(NOON);
+        sim.world.set(p, Block::SmallBed);
+        let mut hare = tame(Kind::Hare, p);
+        (hare.pos, hare.bed, hare.home, hare.keeps_in) = (sim.world.animal_bed(p).1.into(), Some(p), Some(p), true);
+        sim.come_home(&mut hare, &[]);
+        assert!(hare.asleep);
+        assert_eq!(hare.home, None);
     }
 
     #[test]

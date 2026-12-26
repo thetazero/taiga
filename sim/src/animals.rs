@@ -1511,6 +1511,12 @@ impl Animal {
         }
     }
 
+    /// Whether it's in the air from a leap for joy, by how fast it must have left the ground, and doesn't only drop off something.
+    pub fn leaps_for_joy(&self) -> bool {
+        let left = self.velocity.y + GRAVITY * self.airborne;
+        self.kind == Kind::Hare && self.airborne > 0.0 && (left - JUMPS_FOR_JOY).abs() < 1.0
+    }
+
     /// Whether it goes on doing nothing in this tick.
     pub(crate) fn stays_idle(&self, ticks: u32) -> bool {
         self.is_idle && self.fear <= 0.0 && !is_turn(self.habit, ticks, LISTENS)
@@ -3355,6 +3361,29 @@ mod tests {
 
     use crate::hash::HashSet;
     use crate::{DAY, Input, Metal, made};
+
+    #[test]
+    fn a_hare_that_drops_off_something_does_not_leap_for_joy() {
+        let sim = made::sim(1, 1);
+        let mut hare = Animal::at(Kind::Hare, sim.player.pos);
+        hare.on_ground = true;
+        hare.jump_for_joy(&sim.world);
+        let mut leaps = 0;
+        for _ in 0..60 {
+            hare.step(&sim.world, Vec3::ZERO, false);
+            assert_eq!(hare.leaps_for_joy(), hare.airborne > 0.0);
+            leaps += u32::from(hare.airborne > 0.0);
+        }
+        assert!(leaps > 10);
+        hare.pos.y += 1.0;
+        let mut falls = 0;
+        for _ in 0..60 {
+            hare.step(&sim.world, Vec3::ZERO, false);
+            assert!(!hare.leaps_for_joy());
+            falls += u32::from(hare.airborne > 0.0);
+        }
+        assert!(falls > 5);
+    }
 
     #[test]
     fn only_hares_that_are_well_fed_leap_for_joy_and_the_young_more_often() {

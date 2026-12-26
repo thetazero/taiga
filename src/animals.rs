@@ -1172,8 +1172,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let middle = Vec3::Y * middle * size / 16.0;
         pos += level * middle - turn * middle;
     }
-    if animal.kind == Kind::Hare && !animal.is_dead() {
-        // It twists in the air as it leaps.
+    if animal.leaps_for_joy() && !animal.is_dead() {
+        // It twists in the air.
         let twist = twist(animal.airborne - TICK * (1.0 - t));
         turn = level * Mat3::from_rotation_y(twist) * Mat3::from_rotation_z(twist * TILTS);
     }
