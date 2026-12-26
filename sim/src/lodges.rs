@@ -530,6 +530,7 @@ impl World {
         let count = (3 + (luck * 6.0) as usize).min(lodge.trees.as_ref().map_or(0, Vec::len) / 2);
         let trees: Vec<_> = lodge.standing(self).filter(|t| is_unseen(t.foot(), players)).take(count).collect();
         trees.iter().for_each(|tree| self.fell(tree));
+        lodge.residents = residents;
         lodge.pile = usual_pile(self.time, residents, lodge.stack.len());
         self.show_pile(lodge);
         true
@@ -676,7 +677,7 @@ impl Sim {
         let residents = self.beavers_by(&self.animals.ecology.lodges.all[i]);
         let lodge = &mut self.animals.ecology.lodges.all[i];
         lodge.look_around(&self.world.land);
-        lodge.left = None;
+        (lodge.left, lodge.residents) = (None, residents);
         lodge.pile = caught_up(lodge.pile, (left, self.time), residents, lodge.stack.len());
     }
 
@@ -1108,6 +1109,7 @@ mod tests {
         let (middle, pile) = (lodge.middle, lodge.stacked());
         let stumps = lodge.trees.iter().flatten().filter(|p| sim.world.at(**p) == Some(Block::Stump)).count();
         assert!(sim.is_open(lodge) && sim.world.at(middle + IVec3::Y * 2) == Some(Block::Lodge));
+        assert_eq!(lodge.residents, 3, "they fell trees right away if they need to");
         assert!(stumps >= 3 && pile > 0 && branches(&sim) == pile, "{stumps} stumps, {pile} branches");
     }
 
