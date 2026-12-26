@@ -869,14 +869,10 @@ impl World {
         turn: u32,
         now: bool,
     ) {
-        // What fell or melted the last time may have left some that nothing holds.
-        if !self.unsettled.is_empty() {
-            self.settle_snow();
-            lie.tops = pos.columns().map(|(x, z)| self.highest(x, z)).collect();
-        }
-        if lie.openings.over.iter().any(|&(p, shut)| self.is_snowed_shut(p) != shut) {
-            lie.openings = self.openings(pos, &Heights::new(self, pos));
-            self.windswept.insert(pos, lie.openings.windswept.clone());
+        // What fell or melted the last time may have left some that nothing holds, as a roof of snow.
+        let falls_in = !self.unsettled.is_empty();
+        if falls_in || lie.openings.over.iter().any(|&(p, shut)| self.is_snowed_shut(p) != shut) {
+            *lie = self.lie(pos);
         }
         // None lands over the clouds.
         let gets_snow = |ground: IVec3| (ground.y + 1) as f32 <= CLOUDS.start;
@@ -966,21 +962,10 @@ impl World {
         }
     }
 
-<<<<<<< HEAD
-    /// The ground in a chunk that the wind keeps open: see `openings`. None is, as far as is known, before what's around it
-    /// is loaded.
-    pub(crate) fn find_windswept(&self, pos: ChunkPos) -> PlaceSet<IVec3> {
-        if self.is_surrounded(pos) {
-            self.openings(pos, &Heights::new(self, pos)).windswept
-        } else {
-            PlaceSet::default()
-        }
-=======
     /// The ground in a chunk that the wind keeps open: see `openings`. It isn't known before what's around it is
     /// loaded.
     pub(crate) fn find_windswept(&self, pos: ChunkPos) -> Option<PlaceSet<IVec3>> {
         self.is_surrounded(pos).then(|| self.openings(pos, &Heights::new(self, pos)).windswept)
->>>>>>> vibrant/tab-744-snow
     }
 
     /// Where snow blows in under roofs in and around a chunk, and the ground in front of openings where it
@@ -1096,7 +1081,7 @@ impl World {
 
     /// Which columns get part of a layer first, where snow isn't in the open, 0 to 1.
     fn patch_inside(&self, p: IVec3, turn: u32) -> f32 {
-        (place_hash01(self.seed() ^ 0x1CF, p.x, p.z) + turn as f32 * 0.618_034).rem_euclid(1.0)
+        on_turn(place_hash01(self.seed() ^ 0x1CF, p.x, p.z), turn)
     }
 
     /// Melt the snow in a chunk that's under something, from the top of each pile of it. Returns whether there was any.
@@ -1344,8 +1329,8 @@ mod tests {
         assert!(forgets(winter, winter + YEAR / DAY));
     }
 
-    /// A chunk with a roof on posts, over a floor that's a step up, so that snow fills what's open.
-    fn with_low_roof() -> (World, ChunkPos) {
+    /// A chunk with a roof of something on posts, over a floor that's a step up, so that snow fills what's open.
+    fn with_low_roof(roof: Block) -> (World, ChunkPos) {
         let mut world = made::world(1, 2);
         let p = world.prepare(0, 0).floor().as_ivec3();
         let pos = ChunkPos::of_block(p.x, p.z);
@@ -1353,33 +1338,49 @@ mod tests {
         for (x, z) in (-2..9).flat_map(|x| (-2..9).map(move |z| (x, z))) {
             let (is_under, is_post) = ((0..7).contains(&x) && (0..7).contains(&z), x % 6 == 0 && z % 6 == 0);
             for y in -8..=8 {
-                let is_stone = y <= 0 || (is_under && (y == 1 || y == 4 || (y < 4 && is_post)));
-                world.set(corner + IVec3::new(x, y, z), if is_stone { Block::Stone } else { Block::Air });
+                let block = match y {
+                    ..=0 => Block::Stone,
+                    4 if is_under => roof,
+                    1..4 if is_under && (y == 1 || is_post) => Block::Stone,
+                    _ => Block::Air,
+                };
+                world.set(corner + IVec3::new(x, y, z), block);
             }
         }
         (world, pos)
     }
 
-    #[test]
-    fn it_piles_up_the_same_looked_for_once_or_every_time() {
-        let (mut once, pos) = with_low_roof();
+    /// Let layers fall in the open, or melt, in some turns, with what snow goes by looked for once, and every time. Returns
+    /// whether it's the same after each, and whether any opening was filled.
+    fn both_ways(roof: Block, falls: &[f32]) -> (bool, bool) {
+        let ((mut once, pos), (mut every, _)) = (with_low_roof(roof), with_low_roof(roof));
+        let cells = || pos.columns().flat_map(|(x, z)| (0..HEIGHT).map(move |y| IVec3::new(x, y, z)));
         let mut lie = once.lie(pos);
-        let mut filled = false;
-        for turn in 0..30 {
-            once.snow_once(pos, &mut lie, |_| 3.0, None, 1.0, Vec2::X, turn, false);
+        let (mut same, mut filled) = (true, false);
+        for (turn, &falls) in (0..).zip(falls) {
+            let melts = |_: &World, _: IVec3| (-falls).max(0.0);
+            once.snow_once(pos, &mut lie, |_| falls.max(0.0), Some(&melts), 1.0, Vec2::X, turn, false);
+            every.snow_on_chunk(pos, |_| falls.max(0.0), Some(&melts), 1.0, Vec2::X, turn, false);
+            same &= cells().all(|p| once.at(p) == every.at(p) && once.buried(p) == every.buried(p));
             filled |= lie.openings.over.iter().any(|o| o.1);
         }
-        assert!(filled, "none of what's open got filled");
-        let (mut every, _) = with_low_roof();
-        (0..30).for_each(|turn| every.snow_on_chunk(pos, |_| 3.0, None, 1.0, Vec2::X, turn, false));
-        let mut cells = pos.columns().flat_map(|(x, z)| (0..HEIGHT).map(move |y| IVec3::new(x, y, z)));
-        assert!(cells.all(|p| once.at(p) == every.at(p) && once.buried(p) == every.buried(p)));
+        (same, filled)
+    }
+
+    #[test]
+    fn it_piles_up_the_same_looked_for_once_or_every_time() {
+        assert_eq!(both_ways(Block::Stone, &[3.0; 20]), (true, true));
+    }
+
+    #[test]
+    fn it_piles_up_the_same_once_a_roof_of_snow_fell_in() {
+        let melts_then_falls = [[-2.0; 6], [3.0; 6]].concat();
+        assert!(both_ways(Block::of_snow(8), &melts_then_falls).0);
     }
 
     /// Layers under a roof after some turns, in which as many fall in the open.
     fn inside_after(turns: u32, falls: f32, share: f32, keep: f32, lying: i32) -> i32 {
-        let patch = |turn: u32| (turn as f32 * 0.618_034).rem_euclid(1.0);
-        (0..turns).fold(lying, |lying, turn| lying + more_inside(falls, share, keep, lying, patch(turn)))
+        (0..turns).fold(lying, |lying, turn| lying + more_inside(falls, share, keep, lying, on_turn(0.0, turn)))
     }
 
     #[test]
