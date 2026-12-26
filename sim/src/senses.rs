@@ -4,7 +4,7 @@
 
 use crate::animals::{Animal, Kind};
 use crate::players::PlayerId;
-use crate::{Item, Point, Sim, Someone, TICK};
+use crate::{Item, Point, Sim, Someone};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -180,7 +180,7 @@ impl Sim {
     /// Keep an eye on whom it's angry at. Returns it if it's noticed.
     pub(crate) fn watch_foe(&self, animal: &mut Animal, others: &[Creature]) -> Option<Creature> {
         let mut foe = animal.foe?;
-        foe.left -= TICK;
+        foe.left -= animal.since_it_decided();
         let there = others.iter().find(|c| c.who == foe.who).copied();
         let Some(there) = there.filter(|_| foe.left > 0.0) else {
             animal.foe = None;

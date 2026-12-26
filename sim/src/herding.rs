@@ -455,7 +455,8 @@ mod tests {
         let foot = sim.player.pos.floor().as_ivec3() + IVec3::new(8, 0, 0);
         // It's at the end of a gorge, which is only open far behind it.
         let ends = (-14..=14).map(|z| (0, z));
-        let sides = (0..30).flat_map(|x| [(x, -14), (x, 14)]);
+        // Not up to where the land that's loaded ends, or it leaves that on its way out.
+        let sides = (0..22).flat_map(|x| [(x, -14), (x, 14)]);
         for (x, z) in ends.chain(sides) {
             (-4..6).for_each(|y| sim.world.set(foot + IVec3::new(x, y, z), Block::Stone));
         }

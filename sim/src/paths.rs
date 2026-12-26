@@ -6,7 +6,7 @@
 //! and only go down in it where there's no room over it, or if that's where what they want is. Only those that can't walk
 //! somewhere look at the blocks around them, for where to dig.
 
-use crate::animals::{Animal, Kind, RAIDS, SWIMS};
+use crate::animals::{Animal, DECIDES, Kind, RAIDS, SWIMS};
 use crate::body::{GAP, STEP, cells_between, columns_between};
 use crate::digging::Claws;
 use crate::footing::{self, Spot, Treads, fits};
@@ -193,7 +193,7 @@ impl Route {
     /// moves. Not if they're somewhere else by now.
     pub fn keep_digging(&mut self, after: Point, ticks: u32) {
         if self.end().is_some_and(|end| center(end).distance(after) < KEEPS_DIGGING) {
-            self.until = self.until.max(ticks + 2);
+            self.until = self.until.max(ticks + DECIDES + 1);
         }
     }
 
