@@ -196,7 +196,7 @@ fn fall_rate(on_snow: bool, storm: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Input, made};
+    use crate::made;
 
     #[test]
     fn each_chunk_near_anyone_drops_sticks_once() {
@@ -234,9 +234,7 @@ mod tests {
     #[test]
     fn snow_is_as_deep_around_a_stump_as_it_was_around_the_tree() {
         let mut sim = made::sim(1, 3);
-        while !sim.world.is_settled() {
-            sim.tick(&Input::default());
-        }
+        made::settle(&mut sim);
         let world = &mut sim.world;
         let trees: Vec<_> = world.grown.keys().copied().flat_map(|pos| world.trees_in_chunk(pos)).collect();
         for (thin, layers) in [(true, 5), (true, 8), (true, 10), (false, 0), (false, 3), (false, 11)] {
