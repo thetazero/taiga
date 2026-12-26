@@ -806,6 +806,12 @@ impl Menu {
         self.back.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()))
     }
 
+    /// Whether they should have been let in by now, but the server isn't back.
+    pub fn is_late(&self) -> bool {
+        let left = if self.page == Page::Out { self.back_in() } else { self.opens_in };
+        self.is_returning && left.is_zero()
+    }
+
     pub fn paint(&self, ui: &mut Painter) {
         let size = ui.size;
         if self.globe.is_none() {
@@ -849,6 +855,7 @@ impl Menu {
             }
             top -= LETTER * letter + 16.0;
             let x = ((size.x - shown.len() as f32 * LETTER * letter) / 2.0).round();
+            let shown = if self.is_late() { String::new() } else { shown };
             ui.big_text(x + letter / 2.0, top + letter / 2.0, letter, &shown, [0, 0, 0, 200]);
             let color = std::array::from_fn(|i| {
                 let [from, to] = [if is_out { WHITE } else { hud::YELLOW }, WHITE].map(|color| f32::from(color[i]));
@@ -863,6 +870,7 @@ impl Menu {
             Page::Play => ("Play", 2.0),
             Page::Release => ("Another version", 2.0),
             Page::Join | Page::Password => ("Join a server", 2.0),
+            Page::Opening | Page::Out if self.is_late() => ("Waiting for the server", 2.0),
             Page::Opening => ("Opens in", 2.0),
             Page::Out => ("You can come back in", 2.0),
             Page::Loading { .. } => ("Loading...", 2.0),
@@ -995,6 +1003,20 @@ mod tests {
             worlds: (0..count).map(world).collect(),
             ..Menu { page: Page::Play, ..Menu::new(Page::Main, Settings::default()) }
         }
+    }
+
+    #[test]
+    fn a_server_is_late_if_it_is_not_back_when_it_opens() {
+        let mut menu = Menu::new(Page::Opening, Settings::default());
+        for (left, is_returning, is_late) in [(9, true, false), (0, false, false), (0, true, true)] {
+            (menu.opens_in, menu.is_returning) = (Duration::from_secs(left), is_returning);
+            assert_eq!(menu.is_late(), is_late);
+        }
+        // The same for who's out.
+        (menu.page, menu.back) = (Page::Out, Some(Instant::now() + Duration::from_secs(60)));
+        assert!(!menu.is_late());
+        menu.back = None;
+        assert!(menu.is_late());
     }
 
     #[test]

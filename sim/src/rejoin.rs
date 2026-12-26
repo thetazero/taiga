@@ -32,10 +32,13 @@ pub(crate) fn keep_joining<T>(
         if Instant::now() >= until {
             return Err(Refusal::Gone(NOT_BACK.into()));
         }
-        if !tell(Wait::Returns) {
-            return Err(Refusal::Other(GIVEN_UP.into()));
+        // Again after the pause: who gave up meanwhile may be in there already, from another try, which this one would end.
+        for pause in [BETWEEN, Duration::ZERO] {
+            if !tell(Wait::Returns) {
+                return Err(Refusal::Other(GIVEN_UP.into()));
+            }
+            std::thread::sleep(pause);
         }
-        std::thread::sleep(BETWEEN);
     }
 }
 
@@ -66,7 +69,7 @@ mod tests {
             }
         });
         assert_eq!((joined, tries), (Ok(()), 2));
-        assert_eq!(heard, [opens, Wait::Returns]);
+        assert_eq!(heard, [opens, Wait::Returns, Wait::Returns]);
     }
 
     #[test]
@@ -80,6 +83,18 @@ mod tests {
             gone()
         });
         assert_eq!(left, Err(Refusal::Other(GIVEN_UP.into())));
+        // Or while it waits before the next try.
+        let (mut returns, mut tries) = (0, 0);
+        let mut tell = |wait| {
+            returns += u32::from(wait == Wait::Returns);
+            returns < 2
+        };
+        let left = keep_joining(&mut tell, |tell| {
+            tries += 1;
+            tell(Wait::Opens(Duration::from_secs(60), Crowd::default()));
+            gone()
+        });
+        assert_eq!((left, tries), (Err(Refusal::Other(GIVEN_UP.into())), 1));
         // It's back, and doesn't let them in, as when it's another version now.
         let refused = || Err::<(), _>(Refusal::Other("it needs version 12".into()));
         let joined = keep_joining(&mut |_| true, |tell| {
