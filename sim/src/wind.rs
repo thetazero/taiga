@@ -156,12 +156,11 @@ pub struct Leaf {
 
 /// Where in a column the tree that bends in the wind is, if there's one: its lowest log, and how many there are.
 fn trunk(column: &[Block]) -> Option<(usize, usize)> {
-    let is_log = |b: &Block| b.is_log() && b.axis() == IVec3::Y;
     // Walls of logs don't have leaves on top.
     let crown = column.iter().rposition(|b| b.is_leaves())?;
-    let top = column[..crown].iter().rposition(is_log)?;
+    let top = column[..crown].iter().rposition(|b| b.is_upright_log())?;
     let covered = column[top + 1..crown].iter().all(|b| b.is_leaves());
-    let logs = column[..=top].iter().rev().take_while(|b| is_log(b)).count();
+    let logs = column[..=top].iter().rev().take_while(|b| b.is_upright_log()).count();
     (covered && logs >= TALL).then(|| (top + 1 - logs, logs))
 }
 
