@@ -43,9 +43,10 @@ impl Sim {
             let moved = animal.previous_pos.lerp(animal.pos, t) - animal.pos;
             animal.bodies().map(move |body| Hitbox::of(body, moved))
         });
-        let players = self.others().filter(|p| p.is_up).map(|p| {
-            let moved = p.player.previous_pos.lerp(p.player.pos, t) - p.player.pos;
-            Hitbox::of(p.player.body(), moved)
+        let players = self.others().filter(|p| p.is_up).flat_map(|p| {
+            let pos = p.body().pos;
+            let moved = p.was_at().lerp(pos, t) - pos;
+            p.bodies().map(|body| Hitbox::of(body, moved)).collect::<Vec<_>>()
         });
         let sleds = self.sleds.iter().flat_map(|sled| {
             let (at, turn) = (sled.drawn(t).0, sled.turned(t));

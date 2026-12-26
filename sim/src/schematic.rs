@@ -359,6 +359,7 @@ impl Sim {
         person.player.look(yaw, pitch);
         (person.vitals, person.inventory) = (was.vitals, was.inventory.clone());
         (person.winters, person.won, person.death, person.died_at) = (was.winters, was.won, was.death, was.died_at);
+        person.killer = was.killer.clone();
         if self.id == id {
             self.trade(&mut person);
         } else {

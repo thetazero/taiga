@@ -12,7 +12,8 @@ use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns, nth_column};
 use crate::chunk_manager::{ChunkEvent, ChunkListener};
 use crate::hash::HashMap;
-use crate::paths::{DOWN, Gait};
+use crate::paths::Gait;
+use crate::vitals::SAFE_FALL;
 use crate::ways::SIDES;
 use glam::IVec3;
 use std::cell::Cell;
@@ -455,7 +456,7 @@ impl World {
                     for (j, b) in spots_there.iter().enumerate() {
                         let (from, to) = (here.1.of[first + i], areas.of[first_there + j]);
                         let (rise, room) = (a.rise(*b), tier(a.clearance(*b)));
-                        let gets_there = b.y() - a.y() >= -DOWN && rise <= HIGHEST && room > 0;
+                        let gets_there = rise >= -SAFE_FALL && rise <= HIGHEST && room > 0;
                         if is_same && from == to || !gets_there {
                             continue;
                         }

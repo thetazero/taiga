@@ -1156,7 +1156,7 @@ macro_rules! shared {
 }
 
 shared! {
-    pos yaw pitch falling health warmth food death died_at winters won bed inventory selected waypoints deaths
+    pos yaw pitch falling health warmth food death killer died_at winters won bed inventory selected waypoints deaths
     times_died
 }
 
@@ -1174,6 +1174,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
         warmth: p.vitals.warmth,
         food: p.vitals.food,
         death: p.death.map(Into::into),
+        killer: p.killer.clone().filter(|_| p.death.is_some()),
         died_at: p.died_at,
         winters: p.winters,
         won: p.won,
@@ -1200,7 +1201,7 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     (p.vitals.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
     if let Some(death) = &g.death {
         p.vitals.health = 0.0;
-        (p.death, p.died_at) = (Some(death_named(death)), g.died_at);
+        (p.death, p.killer, p.died_at) = (Some(death_named(death)), g.killer.clone(), g.died_at);
     }
     (p.winters, p.won, p.bed) = (g.winters, g.won, g.bed);
     fill(&mut p.inventory, &g.inventory, usize::MAX, unclear);
@@ -1306,6 +1307,7 @@ mod tests {
             warmth: 60.0,
             food: 70.0,
             death: None,
+            killer: None,
             died_at: None,
             winters: 2,
             won: true,

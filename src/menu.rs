@@ -159,7 +159,7 @@ pub struct Menu {
     /// When they're let back in, if they're out.
     pub back: Option<Instant>,
     /// What they died of, if that's why they're out of the world that they were in.
-    pub died: Option<&'static str>,
+    pub died: Option<String>,
     /// Whether it's gone, or not ready, and they're trying to get back to it.
     pub is_returning: bool,
     /// Whether the world that's played is elsewhere.
@@ -897,8 +897,8 @@ impl Menu {
         }
         let warning = match self.page {
             Page::Crashed => CRASHED.map(String::from).to_vec(),
-            _ => match self.died {
-                Some(death) => vec![death.into(), come_back(self.back_in())],
+            _ => match &self.died {
+                Some(death) => vec![death.clone(), come_back(self.back_in())],
                 None => self.asked.as_ref().map_or_else(Vec::new, warning),
             },
         };

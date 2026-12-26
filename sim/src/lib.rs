@@ -69,6 +69,7 @@ pub mod hands;
 pub mod hardcore;
 pub mod hash;
 pub mod heading;
+pub mod hearing;
 pub mod heat;
 mod herding;
 pub mod hitboxes;
@@ -277,6 +278,8 @@ pub struct Sim {
     pub since_hurt: f32,
     /// What they die of if that was too much.
     pub(crate) hurt_by: &'static str,
+    /// What the other player is called who hurt them then, if one did.
+    pub(crate) killer: Option<String>,
     pub inventory: Inventory,
     pub heat: Heat,
     pub hands: Hands,
@@ -438,6 +441,7 @@ impl Sim {
             vitals,
             since_hurt,
             hurt_by,
+            killer,
             inventory,
             hands,
             open_chest,
@@ -479,6 +483,7 @@ impl Sim {
             vitals,
             since_hurt,
             hurt_by,
+            killer,
             inventory,
             heat: Heat::default(),
             hands,
@@ -867,7 +872,7 @@ impl Sim {
         self.hands = Hands::default();
         self.let_go();
         self.give_up_seat();
-        (self.death, self.died_at, self.out_for) = (None, None, 0);
+        (self.death, self.killer, self.died_at, self.out_for) = (None, None, None, 0);
         self.sleep = None;
     }
 }

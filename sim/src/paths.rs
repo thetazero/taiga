@@ -17,6 +17,7 @@ use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::snow::DEEPEST;
 use crate::torus::{near, off};
+use crate::vitals::SAFE_FALL;
 use crate::world::Lookup;
 use crate::{Block, FLAT_SIDES, Flat, Point, Sim, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
@@ -326,6 +327,10 @@ impl<'a> Ground<'a> {
             return None;
         }
         let nears = self.gait.flees.is_some_and(|(from, far)| from.distance(at) < far - 1.0);
+        // Nobody walks into a fire.
+        if self.world.at(p).is_some_and(|b| b.fire() > 0.0) {
+            return None;
+        }
         let is_wet = self.is_water(p);
         let runs = || self.world.flowing(p).map_or(0.0, |f| f.velocity.length());
         if is_wet && self.gait.stems.is_some_and(|most| runs() > most) {
@@ -751,7 +756,7 @@ impl Ground<'_> {
             let beside = from + side;
             for spot in treads.column(beside.x, beside.z) {
                 let (to, dy) = (beside.with_y(spot.y()), spot.y() - from.y);
-                if dy < -DOWN || !gets_to(*spot, leaps) {
+                if here.rise(*spot) < -SAFE_FALL || !gets_to(*spot, leaps) {
                     continue;
                 }
                 let Some(cost) = self.cost(to) else { continue };
@@ -807,7 +812,7 @@ impl Ground<'_> {
                     None if self.filled(to - IVec3::Y) == 0.0 && !in_column(to) => continue,
                     None => to.y as f32,
                 };
-                if h - height > leaps {
+                if h - height > leaps || h - height < -SAFE_FALL {
                     continue;
                 }
                 let Some(cost) = self.cost(to) else { continue };
@@ -1653,6 +1658,18 @@ mod tests {
         let shuns = |zs: &[i32]| Gait { shuns: gait(zs).fires.into_iter().map(|p| (p, 7.0)).collect(), ..gait(&[]) };
         assert_eq!(look(&sim, &shuns(&[4]), from, goal, MOST).goal, Some(goal));
         assert!(look(&sim, &shuns(&[4, 28]), from, goal, MOST).found.is_none());
+    }
+
+    #[test]
+    fn it_only_goes_down_what_does_not_hurt() {
+        let goes_down = |top: Block| {
+            let (mut sim, middle) = bare();
+            (0..4).for_each(|y| sim.world.set(middle + IVec3::Y * y, Block::Stone));
+            sim.world.set(middle + IVec3::Y * 4, top);
+            let (from, goal) = (middle + IVec3::Y * 4, middle + IVec3::X * 6);
+            look(&sim, &Animal::at(Kind::Hare, center(from)).gait(), from, goal, MOST).goal == Some(goal)
+        };
+        assert_eq!([Block::Air, Block::Slab].map(goes_down), [true, false]);
     }
 
     #[test]

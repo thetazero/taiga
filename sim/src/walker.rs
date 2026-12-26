@@ -9,8 +9,8 @@ use crate::animals::{Animal, Kind};
 use crate::body::Body;
 use crate::heat::{FIRE_HEAT, Warm};
 use crate::noise::hash01;
-use crate::paths::Aim;
-use crate::{Block, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
+use crate::paths::{Aim, Through};
+use crate::{Block, FLAT_SIDES, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
 use glam::{IVec3, Vec3};
 
 /// It appears where it's colder than this outdoors, and melts where it's warmer than the second.
@@ -152,7 +152,9 @@ impl Sim {
     }
 
     fn walk_to_warmth(&mut self, walker: &mut Animal, warmth: f32, goal: Point) {
-        self.gets_to(walker, Aim::Warmth, goal);
+        // Beside it, as nobody walks into a fire.
+        let beside = || FLAT_SIDES.map(|side| self.world.cell_under(goal + side.as_vec3())).into_iter().collect();
+        self.finds_way(walker, Aim::Warmth, (Through::Nothing, true), beside);
         let on = walker.walk(&self.world, SPEED);
         let to = (goal - walker.pos).with_y(0.0);
         if warmth > MELTS - UNEASY {

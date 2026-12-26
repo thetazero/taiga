@@ -344,11 +344,11 @@ pub fn paint(
         describe_stored(&mut ui, &layout, block, stored);
     }
     let middle = (ui.size.y / 2.0).round();
-    if let Some(death) = sim.death
+    if let Some(death) = sim.died_of()
         && !matches!(screen, Screen::Menu(_))
     {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [60, 0, 0, 110]);
-        ui.centered(middle - 20.0, death, WHITE);
+        ui.centered(middle - 20.0, &death, WHITE);
         match sim.out_for {
             0 => ui.centered(middle, "Enter: start again", GRAY),
             seconds => ui.centered(middle, &countdown(seconds), WHITE),
@@ -407,8 +407,8 @@ fn countdown(seconds: u32) -> String {
 /// The crosshair, and an outline of what it's on. Seen from the front, the player looks at something else than the middle.
 fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4, from: &Viewpoint) {
     let middle = (ui.size / 2.0).floor();
-    if sim.animal_in_reach().is_some() {
-        // It would be hit, rather than what's behind it.
+    if sim.victim_in_reach().is_some() {
+        // They would be hit, rather than what's behind them.
         if !from.is_aimed() {
             return;
         }
