@@ -1422,6 +1422,7 @@ fn menu_with_servers(value: &str) -> Menu {
         "unlisted" => NOT_LISTED,
         "full" => "it's full (8 of 8 players). Try again later",
         "version" => "it needs version dev-1a2b3c4d, and you have dev-5e6f7a8b",
+        "full" => "it's full (8 of 8 players). Try again later",
         _ => return menu,
     };
     (menu.error, menu.needs_id) = (Some(format!("Couldn't join: {why}")), value == "unlisted");
