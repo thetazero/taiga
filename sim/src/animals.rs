@@ -3,7 +3,7 @@
 //! farther away.
 
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
-use crate::body::{Body, GAP, InSnow, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
+use crate::body::{Body, GAP, InSnow, Surroundings, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
 use crate::burrows::{Burrows, toward};
 use crate::cave_life::{self, KILLED_BY_BEETLE};
 use crate::climate::{Season, season};
@@ -165,6 +165,8 @@ pub(crate) const SWIMS: f32 = 0.35;
 /// How deep they're in the water then, in blocks, and how much of a small one is at most.
 const DEEP: f32 = 0.3;
 const SUBMERGED: f32 = 0.4;
+/// How far over its feet the water is that carries an animal along, in blocks.
+const AT_FEET: f32 = 0.15;
 /// How much of one that floats in loose snow is in it: all but its head.
 const HEAD_OUT: f32 = 0.8;
 /// After how many seconds out of the water one is heard as it goes in: not each time that it bobs up at the shore.
@@ -1287,16 +1289,17 @@ impl Animal {
         if world.at(cell).is_none() {
             return;
         }
-        self.climb_out(world);
+        let around = self.look_around(world, wanted);
         let level = self.level.take();
-        let deep = self.body().deep_in_snow(world);
-        let under = self.body().under_snow(world);
-        let is_held = self.kind != Kind::CaveSpider && world.is_webbed(&self.body());
+        let deep = if around.has_loose_snow { self.body().deep_in_snow(world) } else { 0.0 };
+        let under = (deep - self.floats_deep()).max(0.0);
+        let is_held = around.has_web && self.kind != Kind::CaveSpider && world.is_webbed(&self.body());
         let (wanted, may_jump) = if is_held { (wanted * spiders::HELD, false) } else { (wanted, may_jump) };
-        let swimming = self.is_deep_in(world);
-        let layers = [self.pos, self.pos + Vec3::NEG_Y * 0.1]
+        let swimming = around.has_water && self.is_deep_in(world);
+        let near_feet = if around.has_loose_snow { &[0.0, -0.1][..] } else { &[] };
+        let layers = near_feet
             .iter()
-            .find_map(|p| world.snow_at(p.floor().as_ivec3()).filter(|s| !s.1))
+            .find_map(|&up| world.snow_at((self.pos + Vec3::Y * up).floor().as_ivec3()).filter(|s| !s.1))
             .map_or(0.0, |s| f32::from(s.0));
         let floats = swimming && matches!(self.kind, Kind::Beaver | Kind::Goose) && !self.is_dead();
         let slow = if floats {
@@ -1308,7 +1311,8 @@ impl Animal {
         };
         let slow = slow * self.pull.map_or(1.0, load::deer_speed);
         let blend = 1.0 - (-TICK * if self.on_ground || under > 0.0 { 12.0 } else { 6.0 }).exp();
-        let change = (wanted * slow + world.current(self.pos + Vec3::Y * 0.15) - self.velocity) * blend;
+        let current = if around.has_water { world.current(self.pos + Vec3::Y * AT_FEET) } else { Vec3::ZERO };
+        let change = (wanted * slow + current - self.velocity) * blend;
         self.velocity += change.with_y(0.0);
         let plunges = plunges(self.velocity.y) && !swimming;
         if self.blocked && may_jump && (self.on_ground || swimming) {
@@ -1336,7 +1340,7 @@ impl Animal {
         self.blocked = false;
         self.hops = false;
         for axis in [1, 0, 2] {
-            let mut free = self.body().free_distance(world, axis, moving[axis]);
+            let mut free = around.free_distance(world, &self.body(), axis, moving[axis]);
             if axis != 1 && free != moving[axis] && (self.on_ground || swimming) {
                 let body = self.body();
                 let from = |pos, axis, distance| Body { pos, ..body }.free_distance(world, axis, distance);
@@ -1359,6 +1363,21 @@ impl Animal {
         if wanted.length() > 0.1 {
             self.turn_to(wanted);
         }
+    }
+
+    /// What's around it as it moves for a tick, once it got out of what it was stuck in.
+    fn look_around(&mut self, world: &World, wanted: Vec3) -> Surroundings {
+        // Mostly it goes no faster than it did or wants to. If it does, that's looked up again.
+        let (goes, falls) = (self.velocity * TICK, Vec3::NEG_Y * GRAVITY * TICK * TICK);
+        let low = Vec3::ZERO.min(goes + falls).min(wanted * TICK);
+        let high = (Vec3::Y * AT_FEET).max(goes).max(wanted * TICK);
+        let look = |animal: &Self| Surroundings::new(world, &animal.body(), low, high);
+        let around = look(self);
+        if around.touches(&self.body()) == Some(false) {
+            return around;
+        }
+        self.climb_out(world);
+        look(self)
     }
 
     /// Out of snow that fell on it, or anything else it ended up in.
