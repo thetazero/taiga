@@ -234,11 +234,19 @@ impl Past {
     }
 }
 
+/// Where snow blows in under roofs in a chunk.
+#[derive(Default)]
+struct Openings {
+    insides: Vec<Inside>,
+    windswept: PlaceSet<IVec3>,
+    /// The cells that it blows in by, and whether snow filled them. Once that changes for any, so may all of this.
+    over: Vec<(IVec3, bool)>,
+}
+
 /// What snow in a chunk goes by that's the same however much of it there is, so that it's only looked for once while a lot
 /// falls and melts. Columns are as in `all_columns`.
 struct Lie {
-    insides: Vec<Inside>,
-    windswept: PlaceSet<IVec3>,
+    openings: Openings,
     /// How much less than a whole layer each column needs to get its next one, on turn 0.
     patches: Vec<f32>,
     /// How high each reaches, with its snow.
@@ -705,7 +713,7 @@ impl World {
     /// How much of the snow that falls gets to the ground in each column of a chunk, 0 to 1, by where that is: all in the open,
     /// and some near it under a roof or a tree. Where it isn't, none does.
     pub(crate) fn snow_reaches(&self, pos: ChunkPos) -> Places<IVec3, f32> {
-        let (insides, _) = self.openings(pos, &Heights::new(self, pos));
+        let insides = self.openings(pos, &Heights::new(self, pos)).insides;
         let open = pos.columns().map(|(x, z)| (IVec3::new(x, self.highest(x, z), z), 1.0));
         open.chain(insides.into_iter().map(|inside| (inside.floor, inside.share))).collect()
     }
@@ -836,11 +844,10 @@ impl World {
             self.sink(x, z);
         }
         let heights = Heights::new(self, pos);
-        let (insides, windswept) = self.openings(pos, &heights);
-        self.windswept.insert(pos, windswept.clone());
+        let openings = self.openings(pos, &heights);
+        self.windswept.insert(pos, openings.windswept.clone());
         Lie {
-            insides,
-            windswept,
+            openings,
             patches: pos.columns().map(|(x, z)| self.first_patch(x, z)).collect(),
             tops: pos.columns().map(|(x, z)| heights.at(IVec3::new(x, 0, z))).collect(),
             drifts: vec![None; (SIZE * SIZE) as usize],
@@ -864,6 +871,10 @@ impl World {
         if !self.unsettled.is_empty() {
             self.settle_snow();
             lie.tops = pos.columns().map(|(x, z)| self.highest(x, z)).collect();
+        }
+        if lie.openings.over.iter().any(|&(p, shut)| self.is_snowed_shut(p) != shut) {
+            lie.openings = self.openings(pos, &Heights::new(self, pos));
+            self.windswept.insert(pos, lie.openings.windswept.clone());
         }
         // None lands over the clouds.
         let gets_snow = |ground: IVec3| (ground.y + 1) as f32 <= CLOUDS.start;
@@ -900,7 +911,7 @@ impl World {
                 self.pile(top, on_top);
                 lie.tops[column] = self.highest(x, z);
             } else if block.is_solid() {
-                let open = lie.windswept.contains(&under);
+                let open = lie.openings.windswept.contains(&under);
                 let known = lie.drifts[column].filter(|&(at, _)| at == under).map(|(_, drift)| drift);
                 let (factor, most) =
                     if open { (1.0, MAX_COVER) } else { known.unwrap_or_else(|| self.drift(under, way)) };
@@ -923,7 +934,7 @@ impl World {
             fell.into_iter().for_each(|(under, layers)| slopes.fall(self, under, layers));
             self.put_slid(slopes);
         }
-        self.snow_inside(&lie.insides, falls, keep, turn);
+        self.snow_inside(&lie.openings.insides, falls, keep, turn);
         if let Some(melt) = melt {
             self.melt_covered(pos, melt, turn);
         }
@@ -955,7 +966,7 @@ impl World {
 
     /// Where snow blows in under roofs in and around a chunk, and the ground in front of openings where it
     /// doesn't drift. It's all the same whether they're caves, houses or holes that were dug.
-    fn openings(&self, pos: ChunkPos, heights: &Heights) -> (Vec<Inside>, PlaceSet<IVec3>) {
+    fn openings(&self, pos: ChunkPos, heights: &Heights) -> Openings {
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let is_near = |p: IVec3, margin: i32| {
             let p = p - corner;
@@ -991,11 +1002,13 @@ impl World {
         // In order, so that it's the same every time.
         edge.sort_unstable_by_key(|s| (s.floor.x, s.floor.z));
         let mut seen = PlaceSet::default();
-        let (mut insides, mut windswept) = (Vec::new(), PlaceSet::default());
+        let mut found = Openings::default();
         for (i, share) in UNDER_ROOFS.into_iter().enumerate() {
             let mut next = Vec::new();
             for step in edge {
                 for side in FLAT_SIDES.into_iter().filter(|&side| may_be_roofed(step.floor, side)) {
+                    let over = step.floor + side + IVec3::Y * 2;
+                    found.over.push((over, self.is_snowed_shut(over)));
                     let Some((floor, door)) = self.floor_beside(step.floor, side) else { continue };
                     let roofed = ground(floor).is_some_and(|ground| floor.y < ground.y);
                     // Hardly any stays where it's steep, as on the tips of branches, so none blows in from there.
@@ -1004,14 +1017,14 @@ impl World {
                     }
                     let shut = step.shut || door;
                     if is_near(floor, 0) {
-                        insides.push(Inside { floor, share, shut });
+                        found.insides.push(Inside { floor, share, shut });
                     }
                     if i + 1 == UNDER_ROOFS.len() && !shut {
                         let around = || -WINDSWEPT..=WINDSWEPT;
                         for (dx, dz) in around().flat_map(|dx| around().map(move |dz| (dx, dz))) {
                             let ground = ground(step.from + IVec3::new(dx, 0, dz));
                             // Not on top of the roof.
-                            windswept.extend(ground.filter(|g| (g.y - step.from.y).abs() <= 2));
+                            found.windswept.extend(ground.filter(|g| (g.y - step.from.y).abs() <= 2));
                         }
                     }
                     next.push(Step { floor, shut, ..step });
@@ -1019,7 +1032,12 @@ impl World {
             }
             edge = next;
         }
-        (insides, windswept)
+        found
+    }
+
+    /// Whether snow fills a cell, so that none blows in there.
+    fn is_snowed_shut(&self, p: IVec3) -> bool {
+        self.at(p).and_then(Block::snow).is_some_and(|(layers, _)| layers == 8)
     }
 
     /// The floor that wind gets to from over the one beside it, at most a block higher or lower, and whether
@@ -1028,7 +1046,7 @@ impl World {
         let mut p = floor + side + IVec3::Y * 2;
         let mut door = false;
         // Snow that's up to here closes it, but not what lies below.
-        if self.at(p)?.snow().is_some_and(|(layers, _)| layers == 8) {
+        if self.is_snowed_shut(p) {
             return None;
         }
         while p.y >= floor.y - 1 {
