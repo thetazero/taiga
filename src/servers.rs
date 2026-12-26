@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-use taiga_sim::{keep_secret, kept};
+use taiga_sim::{PORT, keep_secret, kept};
 
 const FILE: &str = "servers.txt";
 
@@ -21,6 +21,16 @@ pub struct Server {
 /// Next to who the player is, so every version of the game has the same.
 pub fn file() -> PathBuf {
     kept::folder().unwrap_or_default().join(FILE)
+}
+
+/// An address the way that it's listed, however it was typed: worlds on the network have it without the usual port, too.
+pub fn plain(address: &str) -> String {
+    let address = address.to_ascii_lowercase();
+    match address.rsplit_once(':') {
+        // With more of those, it's an IPv6 address, and that may be a part of it.
+        Some((host, port)) if !host.contains(':') && port == PORT.to_string() => host.into(),
+        _ => address,
+    }
 }
 
 /// Last joined first. None, if there's no such file yet.
@@ -100,6 +110,19 @@ mod tests {
         forget(&file, "example.org:25000").unwrap();
         assert_eq!(list(&file).unwrap(), [again]);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_address_is_the_same_however_it_is_typed() {
+        for (typed, listed) in [
+            ("Example.org:24543", "example.org"),
+            ("192.168.1.5", "192.168.1.5"),
+            ("example.org:25000", "example.org:25000"),
+            ("fe80::24543", "fe80::24543"),
+            ("[::1]:24543", "[::1]:24543"),
+        ] {
+            assert_eq!(plain(typed), listed);
+        }
     }
 
     #[test]

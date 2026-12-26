@@ -740,6 +740,8 @@ impl Menu {
         // Below the world, if one is shown.
         let top = match self.page {
             Page::New => left - 6.0,
+            // As if the list were full. Or what's in it would move while it's clicked on, whenever a world is found.
+            Page::Play => (left - (MAX_WORLDS - worlds.min(MAX_WORLDS)) as f32 * ROW) / 2.0 + 20.0,
             // Below those.
             Page::Controls { .. } => (left + CONTROLS_HEIGHT) / 2.0 + 20.0,
             // As high as the main menu. Or its last button would be about where the one that goes there is, and clicking
@@ -1206,7 +1208,10 @@ mod tests {
         }
         menu.list_servers(vec![server("example.org", 40), server("192.168.1.5", 20)]);
         let nearby = |name: &str, address: &str| Nearby { name: name.into(), address: address.into() };
+        let first = menu.places(Vec2::new(640.0, 400.0))[0];
         menu.list_nearby(vec![nearby("Zoë's world", "192.168.1.5"), nearby("Home", "192.168.1.6")]);
+        // What's listed stays where it is, under the mouse.
+        assert_eq!(menu.places(Vec2::new(640.0, 400.0))[0], first);
         let shown = |menu: &Menu| menu.list().into_iter().map(|b| (b.label, b.note)).collect::<Vec<_>>();
         // Last played first, each once, and those that are new at the end.
         let all =

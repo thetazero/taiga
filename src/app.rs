@@ -534,7 +534,7 @@ impl App {
                     && !menu.is_joining
                     && !menu.address.is_empty()
                 {
-                    let address = menu.address.clone();
+                    let address = servers::plain(&menu.address);
                     if menu.page() != Page::Password {
                         self.identity.address = address.clone();
                         self.join(address, None);
@@ -565,6 +565,10 @@ impl App {
             menu::Action::Forget(address) => {
                 let forgotten = servers::forget(&self.servers, &address);
                 self.show(Page::Play, forgotten.err().map(|error| format!("Couldn't forget it: {error}")));
+                // Not another server, or pressing it twice would forget that one as well.
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.select(&menu::Action::Show(Page::New));
+                }
             }
             menu::Action::Open => {
                 if let hud::Screen::Menu(menu) = &mut self.mode {
