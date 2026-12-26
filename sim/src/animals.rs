@@ -1527,6 +1527,14 @@ impl Animal {
         self.goes_on.filter(|_| moves && !is_timed && !self.is_idle && !self.is_dead() && !decides(self.habit, ticks))
     }
 
+    /// How it moves so that it isn't right in others of its pack. It may have been somewhere else itself when they were
+    /// looked at.
+    fn keeps_apart(&self, pack: &[(u32, Point)]) -> Vec3 {
+        let others = pack.iter().filter(|(tag, _)| *tag != self.tag);
+        let apart = others.map(|(_, at)| (self.pos - *at).with_y(0.0)).filter(|apart| apart.length() < 0.9);
+        apart.map(|apart| apart.normalize_or_zero() * 2.0).sum()
+    }
+
     /// Go on for a tick.
     fn go_on(&mut self, world: &World, on: GoesOn, ticks: u32) {
         self.went_on += 1;
@@ -1651,7 +1659,8 @@ const HUNTERS: [Kind; 7] =
 pub(crate) struct Others {
     /// Of all animals, in their order, who each was, and whether it was dead.
     were: Vec<(u32, bool)>,
-    wolves: Vec<Point>,
+    /// Where each wolf is, by its tag.
+    wolves: Vec<(u32, Point)>,
     /// Wolves, and bears and the like that are up.
     fighters: Vec<Creature>,
     /// Raptors that are up, and not young: those that sit, and those that fly.
@@ -1684,7 +1693,7 @@ impl Others {
     fn note(&mut self, i: usize, animal: &Animal) {
         let (kind, it) = (animal.kind, Creature::animal(i, animal));
         if kind == Kind::Wolf && animal.fights() {
-            self.wolves.push(animal.pos);
+            self.wolves.push((animal.tag, animal.pos));
         }
         if animal.is_feared() && (kind == Kind::Wolf || !animal.asleep) {
             self.fighters.push(it);
@@ -2682,7 +2691,7 @@ impl Sim {
         hunting: bool,
         fires: &[Point],
         others: &[Creature],
-        pack: &[Point],
+        pack: &[(u32, Point)],
         prey: &[Creature],
     ) -> Option<usize> {
         if wolf.asleep && !hunting && wolf.foe.is_none() && wolf.stays_idle(self.ticks) {
@@ -2761,7 +2770,7 @@ impl Sim {
         animal: &mut Animal,
         foe: Option<Creature>,
         fire: Option<Point>,
-        pack: &[Point],
+        pack: &[(u32, Point)],
     ) -> Option<usize> {
         let at = foe.map(|f| f.pos).or(animal.foe.map(|f| f.at))?;
         // It isn't here any more, or out of reach.
@@ -2970,7 +2979,7 @@ impl Sim {
         hunter: &mut Animal,
         quarry: Quarry,
         fire: Option<Point>,
-        pack: &[Point],
+        pack: &[(u32, Point)],
     ) -> Option<usize> {
         let Quarry { who, aim, at, seen_at } = quarry;
         // It doesn't bite back.
@@ -3013,12 +3022,7 @@ impl Sim {
             // It can't get there, so it prowls around, waiting.
             self.prowl(hunter, at)
         };
-        for other in pack {
-            let apart = (hunter.pos - *other).with_y(0.0);
-            if apart.length() < 0.9 {
-                wanted += apart.normalize_or_zero() * 2.0;
-            }
-        }
+        wanted += hunter.keeps_apart(pack);
         // Along the edge of where a fire scares it, but not in.
         if let Some(fire) = fire.filter(|f| f.distance(hunter.pos) < FEARS_FIRE + 0.5) {
             let inward = (fire - hunter.pos).with_y(0.0).normalize_or_zero();
@@ -3730,6 +3734,16 @@ mod tests {
         assert_eq!(tick(|all, _| all[0].health = 0.0), (true, vec![1, 2]));
         while !tick(|_, _| ()).0 {}
         assert_eq!(tick(|all, _| all.swap(0, 2)), (true, vec![0, 1]));
+    }
+
+    #[test]
+    fn a_wolf_keeps_apart_from_others_but_not_from_where_it_just_was() {
+        let mut wolf = Animal::at(Kind::Wolf, Vec3::ZERO);
+        wolf.tag = 7;
+        let behind = wolf.pos + Vec3::NEG_X * 0.2;
+        assert_eq!(wolf.keeps_apart(&[(7, behind)]), Vec3::ZERO);
+        assert!((wolf.keeps_apart(&[(7, behind), (8, behind)]) - Vec3::X * 2.0).length() < 1e-4);
+        assert_eq!(wolf.keeps_apart(&[(8, wolf.pos + Vec3::NEG_X)]), Vec3::ZERO);
     }
 
     #[test]
