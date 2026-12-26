@@ -9,6 +9,7 @@ use crate::debug::Debug;
 use crate::hud::{self, Naming, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
+use crate::perspective::Perspective;
 use crate::render::{Renderer, open_gpu};
 use crate::scout;
 use crate::servers::Server;
@@ -118,6 +119,7 @@ pub struct Options {
     /// What was said just before.
     said: Vec<Said>,
     sight: Sight,
+    perspective: Perspective,
     debug: Debug,
     lists_players: bool,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
@@ -455,6 +457,13 @@ impl Options {
                             "chunks" => options.debug.chunks = true,
                             _ => return None,
                         }
+                    }
+                }
+                "--perspective" => {
+                    options.perspective = match value.as_str() {
+                        "behind" => Perspective::Behind,
+                        "facing" => Perspective::Facing,
+                        _ => return None,
                     }
                 }
                 "--stress" => options.see(Sight::Stress, value)?,
@@ -1205,6 +1214,7 @@ pub fn take(options: &mut Options) {
     sim.notice_move();
     let renderer = &mut viewer.renderer;
     renderer.sight = options.sight;
+    renderer.perspective = options.perspective;
     renderer.debug = options.debug;
     renderer.lists_players = options.lists_players;
     renderer.flow.renew();

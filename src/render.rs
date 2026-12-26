@@ -18,6 +18,7 @@ use crate::map::{self, Cartographer};
 use crate::menu::Menu;
 use crate::mesh::{FACES, Mesh, Neighborhood, Vertex};
 use crate::needs;
+use crate::perspective::{Perspective, Viewpoint};
 use crate::precipitation::{self, Precipitation};
 use crate::roster;
 use crate::settings::Settings;
@@ -141,8 +142,7 @@ impl Medium {
 pub struct Camera {
     /// It goes on past the seam of the world, or patterns that go by where they are, like clouds, would change there.
     pub eye: Vec3,
-    raw_eye: Vec3,
-    pub direction: Vec3,
+    from: Viewpoint,
     pub medium: Medium,
     pub sky: Sky,
     /// The color of daylight, or at night, of what there is instead.
@@ -175,7 +175,7 @@ pub struct Camera {
     /// How thick smoke is where the eye is, 0 to 1, and how much firelight there is.
     pub in_smoke: f32,
     pub firelight: f32,
-    /// Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at the eye.
+    /// Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at their eyes.
     pub torches: [Vec4; friends::TORCHES],
     /// Other players, animals, and what those throw.
     pub creatures: Vec<Vertex>,
@@ -201,12 +201,19 @@ impl Camera {
         flow: &Flow,
         from: Vec3,
         field_of_view: f32,
+        perspective: Perspective,
         t: f32,
         playing: bool,
     ) -> Self {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
-        let seen_from = sim.eye(t);
+        let view = Viewpoint::new(sim, perspective, wider, t);
+        let seen_from = view.eye;
         let eye = going_on(from, seen_from);
+        let mut cold = Cold::of_player(sim, t);
+        if !view.is_first() {
+            // It's right in front of their own eyes.
+            cold.breath = 0.0;
+        }
         let medium = Medium::at(&sim.world, eye);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
@@ -217,8 +224,6 @@ impl Camera {
         let sky = Sky::at(sim.world.aurora(), sim.time + f64::from(t * TICK), clouds);
         Self {
             eye,
-            raw_eye: seen_from.raw(),
-            direction: sim.look_direction(t),
             medium,
             daylight: sky.light
                 * (1.0
@@ -235,17 +240,17 @@ impl Camera {
             bareness: climate::bareness(sim.time, eye.z),
             leaf_turn: climate::leaf_turn(sim.time, eye.z),
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
-            cold: Cold::of_player(sim, t),
+            cold,
             wind: here.way * here.wind,
             gusts: wind::waves(sim.time + f64::from(t * TICK), here.way),
             doors: sim.swung_doors(t),
             precipitation: Precipitation::around(sim, lights, eye, t, medium != Medium::Air),
-            flames: flames::paint(sim, seen_from, wider, t),
-            smoke: smoke::paint(sim, lights, &flow.warm, seen_from, wider, t),
+            flames: flames::paint(sim, &view, t),
+            smoke: smoke::paint(sim, lights, &flow.warm, &view, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
             torches: friends::torches(sim, seen_from, playing, t),
-            creatures: [friends::paint(sim, lights, seen_from, t), dragons::bolts(sim, lights, t)].concat(),
+            creatures: [friends::paint(sim, lights, &view, t), dragons::bolts(sim, lights, t)].concat(),
             names: friends::names(sim, seen_from, t)
                 .into_iter()
                 .chain(if playing { needs::names(sim, seen_from, t) } else { Vec::new() })
@@ -256,8 +261,8 @@ impl Camera {
                 crates::paint(sim, lights, seen_from),
                 drops::paint(sim, lights, seen_from, t),
                 sleds::paint(sim, lights, seen_from, t),
-                if playing { fishing::paint(sim, lights, seen_from, wider, t) } else { Vec::new() },
-                friends::lines(sim, lights, t),
+                if playing && view.is_first() { fishing::paint(sim, lights, &view, t) } else { Vec::new() },
+                friends::lines(sim, lights, view.shows_player, t),
                 boats::paint(sim, lights, seen_from, t),
                 turning::paint(sim, lights, seen_from, t),
                 flames::sparks(sim, seen_from, t),
@@ -267,7 +272,8 @@ impl Camera {
             ]
             .concat(),
             lids: boats::lids(sim, seen_from, t),
-            hand: if playing { hand::paint(sim, lights, wider, t) } else { Vec::new() },
+            hand: if playing && view.is_first() { hand::paint(sim, lights, wider, t) } else { Vec::new() },
+            from: view,
         }
     }
 
@@ -288,7 +294,7 @@ impl Camera {
         // Depth is 1 up close and 0 infinitely far, which keeps it precise in the distance.
         let projection =
             glam::camera::rh::proj::directx::perspective_infinite_reverse(field_of_view.to_radians(), aspect, 0.05);
-        let turn = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, self.direction, Vec3::Y);
+        let turn = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, self.from.direction, Vec3::Y);
         View {
             view_proj: projection * turn * Mat4::from_translation(-self.eye),
             from_eye: projection * turn,
@@ -478,6 +484,7 @@ pub struct Renderer {
     /// Where the player is, counted on from where they were, also past the seam of the world.
     here: Vec3,
     pub sight: Sight,
+    pub perspective: Perspective,
     pub debug: Debug,
     /// Whether to show who's on the server.
     pub lists_players: bool,
@@ -556,6 +563,7 @@ impl Renderer {
             cover_texture,
             here: Vec3::ZERO,
             sight: Sight::default(),
+            perspective: Perspective::default(),
             debug: Debug::default(),
             lists_players: false,
             thermal,
@@ -830,9 +838,10 @@ impl Renderer {
     /// What the player sees, `t` (0 to 1) of the way from the last tick to this one. `playing` as in `Camera::of_player`.
     pub fn camera(&self, sim: &Sim, t: f32, playing: bool) -> Camera {
         let field_of_view = self.settings.field_of_view();
-        let mut camera = Camera::of_player(sim, &self.lights, &self.flow, self.here, field_of_view, t, playing);
+        let mut camera =
+            Camera::of_player(sim, &self.lights, &self.flow, self.here, field_of_view, self.perspective, t, playing);
         let View { from_eye, .. } = camera.view(field_of_view, self.aspect());
-        let eye = Point::from(camera.raw_eye);
+        let eye = camera.from.eye;
         let is_seen = |animal: &Animal| {
             let (at, reach) = (animal.pos - eye, Vec3::splat(animals::reach(animal)));
             let (min, max) = (at - reach, at + reach);
@@ -866,7 +875,7 @@ impl Renderer {
             let Some(screen) = screen else { return Vec::new() };
             // Under all else.
             let mut out = debug::paint(debug, sim, screen, size, view, &camera.hitboxes);
-            out.extend(hud::paint(sim, screen, size, view, &camera.names, told, chat));
+            out.extend(hud::paint(sim, screen, size, view, &camera.from, &camera.names, told, chat));
             if lists_players {
                 let mut ui = hud::Painter::new(size);
                 roster::paint(&mut ui, sim);
@@ -961,7 +970,7 @@ impl Renderer {
             write_map(&self.queue, &self.ground, bytemuck::cast_slice(&camera.precipitation.ground));
         }
         // What's around the player is told from where they are, not from where the camera has gone on to.
-        let hud = hud(self.size, &(from_eye * Mat4::from_translation(-camera.raw_eye)));
+        let hud = hud(self.size, &(from_eye * Mat4::from_translation(-camera.from.raw_eye)));
         let hud = self.upload(&hud);
 
         let flames = self.upload(&camera.flames);
