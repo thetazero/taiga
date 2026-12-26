@@ -64,8 +64,9 @@ fn plain_at(range: f32, away: f32, form: &Form) -> f32 {
 
 /// `lies` is for any column: `range` as in `plain`, and the form of the land.
 pub(crate) fn shape(seed: u32, x: f32, z: f32, lies: impl Fn(f32, f32) -> (f32, Form)) -> Mountain {
-    let (plain, rise) = whole(seed, x, z, lies(x, z));
-    let floor = floor(plain);
+    let here = lies(x, z);
+    let (plain, rise) = whole(seed, x, z, here);
+    let floor = floor(plain, &here.1);
     if rise <= floor + 6.0 {
         return Mountain { rise, open: None };
     }
@@ -75,9 +76,9 @@ pub(crate) fn shape(seed: u32, x: f32, z: f32, lies: impl Fn(f32, f32) -> (f32, 
     Mountain { rise: top.max(floor), open: (ceiling > floor + 1.0).then_some([floor, ceiling]) }
 }
 
-/// The bottom of clefts. It's level where they get into the mountain.
-fn floor(plain: f32) -> f32 {
-    plain * (1.0 - 0.55 * smoothstep(45.0, 95.0, plain))
+/// The bottom of clefts. It's level where they get into the mountain, and gentle ones have none.
+fn floor(plain: f32, form: &Form) -> f32 {
+    plain * (1.0 - 0.55 * smoothstep(45.0, 95.0, plain) * form.rugged())
 }
 
 /// How high it is as `plain`, and how high it'd be without clefts.
@@ -201,8 +202,9 @@ fn bridge(seed: u32, x: f32, z: f32, lies: impl Fn(f32, f32) -> (f32, Form)) -> 
                 lowest = lowest.min(whole(seed, p.x, p.y, lies(p.x, p.y)).1);
             }
             // High enough over the middle of the cleft to walk under it.
-            let (plain, _) = whole(seed, middle.x, middle.y, lies(middle.x, middle.y));
-            Some(lowest).filter(|top| *top > floor(plain) + CLEAR)
+            let there = lies(middle.x, middle.y);
+            let (plain, _) = whole(seed, middle.x, middle.y, there);
+            Some(lowest).filter(|top| *top > floor(plain, &there.1) + CLEAR)
         });
     tops.max_by(f32::total_cmp)
 }

@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn smooth_land_is_higher_than_jagged_land_that_is_as_steep() {
         let [smooth, jagged] = [0.0, 1.0].map(|jagged| Form::new(0.5, jagged));
-        assert!(smooth.steep == jagged.steep && smooth.tall > 1.0 + 0.5 * jagged.tall);
+        assert!(smooth.steep == jagged.steep && smooth.tall > 2.0 * jagged.tall);
         assert!(Form::new(1.0, 0.0).tall <= TALLEST);
     }
 }

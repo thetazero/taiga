@@ -591,9 +591,12 @@ fn stays_as_it_is(from: (i32, i32)) {
     let count = before.iter().filter(generated).count();
     assert!(count * 100 > before.len() * 97, "{count} of {}", before.len());
     run(&mut sim, 30);
-    let after: std::collections::HashSet<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
-    let same = before.iter().filter(|s| after.contains(s)).count();
-    assert!(same * 100 > before.len() * 98, "{same} of {}", before.len());
+    let after: HashSet<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
+    // There are waves where a big one steps down.
+    let stays = |&&(x, y, z): &&(i32, i32, i32)| (y - 1..=y + 1).any(|y| after.contains(&(x, y, z)));
+    let same = before.iter().filter(stays).count();
+    assert!(same * 100 > before.len() * 99, "{same} of {}", before.len());
+    assert!(after.len() * 100 < before.len() * 101, "{} of {}", after.len(), before.len());
 }
 
 #[test]
