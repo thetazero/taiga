@@ -4,7 +4,7 @@
 use crate::animals::{ANIMAL, Animal, LOOKS_HIT};
 use crate::hash::HashMap;
 use crate::wire::{Expect, In, Out};
-use crate::{Block, Point, TICK_RATE};
+use crate::{Block, ChunkPos, Point, TICK_RATE};
 use glam::IVec3;
 use std::array::from_fn;
 use std::ops::Range;
@@ -18,6 +18,9 @@ const MOST: usize = 1 << 20;
 const LONGEST: u64 = 1 << 12;
 /// Who missed no more than this many is told how animals differ from what it has them do meanwhile.
 const LATE: u64 = 2 * TICK_RATE as u64;
+/// Every so many ticks, and when its player gets into another chunk, it's looked at which animals each client sees. In
+/// between, they only come and go where the land ends.
+const LOOKS: u64 = 20;
 
 type Row = [i32; ANIMAL];
 
@@ -137,6 +140,7 @@ struct Slot {
     /// When it was last there, and last did something else than was believed.
     there: u64,
     changed: u64,
+    came: u64,
     /// How that's told, if it was just now.
     part: Range<usize>,
 }
@@ -148,6 +152,9 @@ pub(crate) struct Roll {
     /// By tag, and by where it was in `Animals::all`, as they mostly stay in the same order.
     places: HashMap<u32, usize>,
     order: Vec<usize>,
+    /// Those that there's something to tell of since the last time, by place: they did something, came, are gone, or have
+    /// their turn. With whether it just came, so that nobody knows yet if they see it.
+    fresh: Vec<(usize, bool)>,
     /// How many times it was brought up to date, and in which tick of the world last.
     times: u64,
     ticks: u32,
@@ -162,6 +169,7 @@ impl Default for Roll {
             free: Vec::new(),
             places: HashMap::default(),
             order: Vec::new(),
+            fresh: Vec::new(),
             times: 0,
             ticks: 0,
             packed: Arc::default(),
@@ -212,10 +220,16 @@ impl Roll {
             }
         }
         self.order = order;
-        for (at, slot) in self.slots.iter_mut().enumerate().filter(|(_, s)| s.tag != 0 && s.there != now) {
-            self.places.remove(&slot.tag);
-            slot.tag = 0;
-            self.free.push(at);
+        self.fresh.clear();
+        for (at, slot) in self.slots.iter_mut().enumerate().filter(|(_, s)| s.tag != 0) {
+            if slot.there != now {
+                self.places.remove(&slot.tag);
+                slot.tag = 0;
+                self.free.push(at);
+                self.fresh.push((at, false));
+            } else if slot.changed == now || is_turn(at, now) {
+                self.fresh.push((at, slot.came == now));
+            }
         }
         self.packed = Arc::new(out.0);
     }
@@ -232,6 +246,7 @@ impl Roll {
             compared: self.times,
             there: self.times,
             changed: self.times,
+            came: self.times,
             part: 0..0,
         };
         let at = self.free.pop().unwrap_or(self.slots.len());
@@ -255,6 +270,10 @@ pub(super) struct RollTold {
     /// The tag of the animal at each place in the list that it sees, or 0.
     sees: Vec<u32>,
     times: u64,
+    /// When all of them were last looked at.
+    looked: u64,
+    /// In which chunk its player was then.
+    here: Option<ChunkPos>,
     /// What it believed of those when it began to miss ticks.
     late: HashMap<usize, Believed>,
 }
@@ -272,7 +291,8 @@ impl RollTold {
         self.late = seen.map(|(at, (slot, _))| (at, was(slot))).collect();
     }
 
-    pub fn news(&mut self, roll: &Roll, is_seen: impl Fn(Point) -> bool) -> RollNews {
+    /// `here` is the chunk that its player is in.
+    pub fn news(&mut self, roll: &Roll, here: ChunkPos, is_seen: impl Fn(Point) -> bool) -> RollNews {
         // It may have missed some, while it was busy.
         let (last, times) = (self.times, roll.times);
         let passed = if last == 0 { 0 } else { (times - last).min(LONGEST) };
@@ -293,8 +313,19 @@ impl RollTold {
             late: Vec::new(),
             whole: Vec::new(),
         };
-        for (at, (slot, seen)) in roll.slots.iter().zip(&mut self.sees).enumerate() {
-            let sees = if slot.tag != 0 && is_seen(slot.pos) { slot.tag } else { 0 };
+        let looks = passed != 1 || times - self.looked >= LOOKS || self.here != Some(here);
+        if looks {
+            (self.looked, self.here) = (times, Some(here));
+        }
+        let (all, fresh) = if looks { (0..roll.slots.len(), &[][..]) } else { (0..0, &roll.fresh[..]) };
+        for (at, may_come) in all.map(|at| (at, true)).chain(fresh.iter().copied()) {
+            let seen = &mut self.sees[at];
+            if *seen == 0 && !may_come {
+                continue;
+            }
+            let slot = &roll.slots[at];
+            let is_in_sight = slot.tag != 0 && (!may_come || is_seen(slot.pos));
+            let sees = if is_in_sight { slot.tag } else { 0 };
             let is_new = *seen != sees;
             if is_new && *seen != 0 {
                 news.gone.push(at);
@@ -422,24 +453,26 @@ mod tests {
     use crate::animals::Kind;
     use glam::Vec3;
 
-    /// A client that sees as far as this to the east.
+    /// A client that sees as far as this from where its player is.
     struct Client {
         told: RollTold,
         seen: RollSeen,
         sees: f32,
+        at: Point,
         rows: Vec<Row>,
         bytes: usize,
     }
 
     impl Client {
         fn new(sees: f32) -> Self {
-            Self { told: RollTold::default(), seen: RollSeen::default(), sees, rows: Vec::new(), bytes: 0 }
+            let at = Point::from(Vec3::ZERO);
+            Self { told: RollTold::default(), seen: RollSeen::default(), sees, at, rows: Vec::new(), bytes: 0 }
         }
 
         fn is_told(&mut self, roll: &Roll) {
             let mut out = Out::default();
-            let zero = Point::from(Vec3::ZERO);
-            self.told.news(roll, |p| p.distance(zero) < self.sees).write(&mut out);
+            let (at, here) = (self.at, ChunkPos::containing(self.at));
+            self.told.news(roll, here, |p| p.distance(at) < self.sees).write(&mut out);
             let mut from = In(&out.0);
             self.rows = self.seen.read(&mut from).expect("it can be read");
             assert!(from.0.is_empty());
@@ -447,11 +480,22 @@ mod tests {
         }
 
         fn has_all(&self, all: &[Animal]) {
-            let zero = Point::from(Vec3::ZERO);
-            let mut real: Vec<_> = all.iter().filter(|a| a.pos.distance(zero) < self.sees).map(Animal::row).collect();
+            let mut real: Vec<_> =
+                all.iter().filter(|a| a.pos.distance(self.at) < self.sees).map(Animal::row).collect();
             let mut rows = self.rows.clone();
             (real.sort_unstable(), rows.sort_unstable());
             assert!(rows == real, "{} of {}", rows.len(), real.len());
+        }
+    }
+
+    impl Client {
+        /// The same, but for those that came in sight or went out of it since it was last looked, when none goes farther than this.
+        fn has_about_all(&self, all: &[Animal], far: f32) {
+            let away = |a: &Animal| a.pos.distance(self.at);
+            let has = |a: &&Animal| self.rows.contains(&a.row());
+            let near: Vec<_> = all.iter().filter(|a| away(a) < self.sees + far).collect();
+            assert!(near.iter().filter(|a| away(a) < self.sees - far).all(has), "it sees those that are near");
+            assert_eq!(near.iter().copied().filter(has).count(), self.rows.len(), "and nothing that's gone or far");
         }
     }
 
@@ -504,7 +548,7 @@ mod tests {
             roll.update(&all, tick as u32 + 1);
             near.is_told(&roll);
             far.is_told(&roll);
-            near.has_all(&all);
+            near.has_about_all(&all, 0.5 * LOOKS as f32);
             far.has_all(&all);
             // This one is busy for most of the time.
             if tick % 7 == 0 {
@@ -530,6 +574,22 @@ mod tests {
         }
         // Each took its turn.
         assert_eq!(quiet, WHOLE - 40);
+    }
+
+    #[test]
+    fn who_jumps_elsewhere_sees_the_animals_there_at_once() {
+        let (mut roll, mut client) = (Roll::default(), Client::new(35.0));
+        let mut all = [animal(1, 5.0), animal(2, 1000.0)];
+        for tick in 0..10 {
+            all.iter_mut().for_each(idle);
+            if tick == 5 {
+                client.at = Point::from(Vec3::X * 1000.0);
+            }
+            roll.update(&all, tick + 1);
+            client.is_told(&roll);
+            client.has_all(&all);
+            assert_eq!(client.rows.len(), 1);
+        }
     }
 
     #[test]
