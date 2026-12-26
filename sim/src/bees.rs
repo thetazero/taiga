@@ -375,11 +375,11 @@ impl Sim {
         closest.map(|(who, at, _)| (who, at))
     }
 
-    /// Whether bees can fly straight from their hive to someone. The hive itself isn't in the way, nor what they're on part of,
-    /// like a slab.
+    /// Whether bees can fly straight from their hive to someone. Leaves aren't in the way, nor is the hive itself, or what
+    /// they're on part of, like a slab.
     fn bees_get_to(&self, hive: Point, at: Point) -> bool {
         let ends = [hive, at].map(|end| end.floor().as_ivec3());
-        let stops = |p: IVec3| !ends.iter().any(|end| same(*end, p)) && self.world.at(p).is_none_or(Block::is_solid);
+        let stops = |p: IVec3| !ends.iter().any(|end| same(*end, p)) && self.world.stops_birds(p);
         !march(hive, (at - hive).normalize_or_zero(), hive.distance(at)).any(|step| stops(step.pos))
     }
 

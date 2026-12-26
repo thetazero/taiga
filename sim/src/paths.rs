@@ -7,7 +7,7 @@
 //! somewhere look at the blocks around them, for where to dig.
 
 use crate::animals::{Animal, DECIDES, Kind, RAIDS, SWIMS};
-use crate::body::{GAP, STEP, cells_between, columns_between};
+use crate::body::{Body, GAP, STEP, cells_between, columns_between};
 use crate::digging::Claws;
 use crate::footing::{self, Spot, Treads, fits};
 use crate::hash::{HashMap, HashSet};
@@ -76,6 +76,8 @@ const KEEPS_DIGGING: f32 = 5.0;
 /// far they check, in blocks.
 const CLEAR_AHEAD: [f32; 2] = [3.0, 1.0];
 const CHECKS: f32 = 0.5;
+/// How many times as often it looks for fires, so that it doesn't cut the corner of one.
+const FIRE_CHECKS: i32 = 10;
 /// By how much they turn aside for that, in radians: never back to what they run from.
 const TURNS_ASIDE: [f32; 5] = [0.0, 0.4, 0.8, 1.2, FRAC_PI_2];
 /// How close they come to the middle of a cell before they go on.
@@ -372,11 +374,13 @@ impl<'a> Ground<'a> {
     }
 
     /// Whether something this wide gets straight on this way for so many blocks, and if so, whether it goes
-    /// into water there, or doesn't get out if it's in some.
-    fn runs_on(&self, pos: Point, width: f32, way: Vec3, far: f32) -> Option<bool> {
+    /// into water there, or doesn't get out if it's in some. It doesn't run into a fire, only out of one.
+    fn runs_on(&self, body: &Body, way: Vec3, far: f32) -> Option<bool> {
+        let Body { pos, width, .. } = *body;
         let start = self.treads.at(self.start(pos, width)?)?;
         let aside = aside(way, width);
         let (mut here, mut meets_water) = (start, false);
+        let starts_in = self.world.fire_at(body);
         for i in 1..=(far / CHECKS) as i32 {
             let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
             let next = |side: Vec3, falls: f32| {
@@ -391,6 +395,15 @@ impl<'a> Ground<'a> {
             // Its sides may be over a drop, however deep, as its middle holds it up.
             let sides = [next(aside, f32::INFINITY)?, next(-aside, f32::INFINITY)?];
             here = next(Vec3::ZERO, DOWN as f32)?;
+            let burns = |j: i32| {
+                let mut there = pos + way * ((i as f32 - j as f32 / FIRE_CHECKS as f32) * CHECKS);
+                there.y = here.height();
+                let fire = self.world.fire_at(&Body { pos: there, ..*body });
+                fire.is_some_and(|fire| starts_in.is_none_or(|p| !same(p, fire)))
+            };
+            if (0..FIRE_CHECKS).any(burns) {
+                return None;
+            }
             meets_water |= here.is_wet() || sides.into_iter().any(Spot::is_wet);
         }
         Some(if start.is_wet() { here.is_wet() } else { meets_water })
@@ -988,10 +1001,10 @@ impl Animal {
     pub(crate) fn run_from(&mut self, world: &World, from: Point, speed: f32) -> Vec3 {
         self.route = None;
         let away = (self.pos - from).with_y(0.0).try_normalize().unwrap_or(heading::ahead(self.heading));
-        let (gait, width) = (self.gait(), self.size().0);
+        let (gait, body, width) = (self.gait(), self.body(), self.size().0);
         let ground = Ground::new(world, &gait);
         let find = |wet: bool| {
-            let is_open = |way: Vec3, far| ground.runs_on(self.pos, width, way, far) == Some(wet);
+            let is_open = |way: Vec3, far| ground.runs_on(&body, way, far) == Some(wet);
             CLEAR_AHEAD.into_iter().find_map(|far| ways_off(away, self.velocity).find(|way| is_open(*way, far)))
         };
         // Only into water if there's nowhere else to go.
@@ -1463,6 +1476,30 @@ mod tests {
     }
 
     #[test]
+    fn a_deer_runs_around_a_fire_and_out_of_one() {
+        let (mut sim, middle) = bare();
+        let mut meets_fire = |ahead: i32, x: f32| {
+            sim.world.put(middle + IVec3::X * ahead, Block::LitCampfire);
+            let mut deer = Animal::at(Kind::Deer, center(middle) + Vec3::X * x);
+            let burned = (0..3 * crate::TICK_RATE as u32).filter(|_| {
+                let wanted = deer.run_from(&sim.world, center(middle - IVec3::X * 5), 6.0);
+                deer.step(&sim.world, wanted, deer.hops);
+                sim.world.fire_at(&deer.body()).is_some()
+            });
+            let burned = burned.count();
+            sim.world.put(middle + IVec3::X * ahead, Block::Air);
+            (burned, (deer.pos - center(middle)).x)
+        };
+        // From afar, and from right beside it.
+        for (ahead, x) in [(6, 0.0), (1, 0.2)] {
+            let (burned, x) = meets_fire(ahead, x);
+            assert!(burned == 0 && x > 10.0, "{ahead}: {burned} {x}");
+        }
+        let (_, x) = meets_fire(0, 0.0);
+        assert!(x > 10.0, "it doesn't stay in one: {x}");
+    }
+
+    #[test]
     fn a_deer_jumps_onto_what_only_its_side_runs_into() {
         let (mut sim, middle) = bare();
         // It runs along the middle of the cells at z = 0, half a block from this.
@@ -1488,6 +1525,8 @@ mod tests {
         // One that's a block wide, over a floor far below, and only under its side.
         sim.world.put(middle + IVec3::new(2, -1, 1), Block::Air);
         sim.world.put(middle + IVec3::new(2, -9, 1), Block::Stone);
+        // A fire down there is no danger.
+        sim.world.put(middle + IVec3::new(2, -8, 1), Block::LitCampfire);
         let mut deer = Animal::at(Kind::Deer, center(middle) + Vec3::Z * 0.3);
         let way = deer.run_from(&sim.world, deer.pos + Vec3::X * -5.0, 6.0);
         assert!(way.x > 5.9, "{way}");
