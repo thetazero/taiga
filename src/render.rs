@@ -20,6 +20,7 @@ use crate::mesh::{FACES, Mesh, Neighborhood, Vertex};
 use crate::needs;
 use crate::perspective::{Perspective, Viewpoint};
 use crate::precipitation::{self, Precipitation};
+use crate::rooms;
 use crate::roster;
 use crate::settings::Settings;
 use crate::shader;
@@ -490,6 +491,8 @@ pub struct Renderer {
     pub lists_players: bool,
     thermal: Thermal,
     stress: Stress,
+    /// What thermal vision shows of a room.
+    room: Vec<far::Vertex>,
     flow_texture: wgpu::Texture,
     pub flow: Flow,
     map_texture: wgpu::Texture,
@@ -568,6 +571,7 @@ impl Renderer {
             lists_players: false,
             thermal,
             stress,
+            room: Vec::new(),
             flow_texture,
             flow: Flow::default(),
             map_texture,
@@ -713,6 +717,7 @@ impl Renderer {
         }
 
         self.update_breaking(sim);
+        self.room = if self.sight == Sight::Thermal { rooms::paint(sim) } else { Vec::new() };
 
         for pos in nearby {
             if self.meshing.len() >= MAX_MESHING {
@@ -980,6 +985,7 @@ impl Renderer {
         let items = self.upload(&camera.items);
         let lids = self.upload(&camera.lids);
         let ghost = upload(&self.device, &mut self.indices, &mut self.index_faces, &self.stress.ghost);
+        let room = upload(&self.device, &mut self.indices, &mut self.index_faces, &self.room);
         let hand = self.upload(&camera.hand);
 
         // Those past where the far view starts wouldn't show.
@@ -1099,6 +1105,8 @@ impl Renderer {
             }
             pass.set_pipeline(self.pipelines.of(Kind::Ghost));
             draw(&mut pass, &ghost);
+            pass.set_pipeline(self.pipelines.of(Kind::Room));
+            draw(&mut pass, &room);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1519,6 +1527,8 @@ enum Kind {
     Rain,
     Smoke,
     Ghost,
+    /// What thermal vision shows of a room.
+    Room,
     Sky,
     Far,
     /// The far view where there are no chunks for it to give way to, which is faster.
@@ -1531,7 +1541,7 @@ enum Kind {
 
 impl Kind {
     /// As they're listed above.
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Solid,
         Self::Held,
         Self::Water,
@@ -1541,6 +1551,7 @@ impl Kind {
         Self::Rain,
         Self::Smoke,
         Self::Ghost,
+        Self::Room,
         Self::Sky,
         Self::Far,
         Self::Farther,
@@ -1613,6 +1624,7 @@ impl<'a> PipelineMaker<'a> {
             Kind::Snow | Kind::Rain => ("fall_vertex", "fall_fragment"),
             Kind::Smoke => ("block_vertex", "smoke_fragment"),
             Kind::Ghost => ("block_vertex", "ghost_fragment"),
+            Kind::Room => ("room_vertex", "room_fragment"),
             Kind::Far => ("far_vertex", "far_fragment"),
             Kind::Farther => ("far_vertex", "farther_fragment"),
             Kind::Sky => ("sky_vertex", "sky_fragment"),
@@ -1621,7 +1633,7 @@ impl<'a> PipelineMaker<'a> {
             Kind::Globe => ("globe_vertex", "globe_fragment"),
         };
         let (array_stride, attributes): (_, &[wgpu::VertexAttribute]) = match kind {
-            Kind::Far | Kind::Farther => {
+            Kind::Far | Kind::Farther | Kind::Room => {
                 (size_of::<far::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4])
             }
             Kind::Hud => {
@@ -1683,7 +1695,10 @@ impl<'a> PipelineMaker<'a> {
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.format,
                     blend: (on_top
-                        || matches!(kind, Kind::Water | Kind::Flame | Kind::Rain | Kind::Smoke | Kind::Ghost))
+                        || matches!(
+                            kind,
+                            Kind::Water | Kind::Flame | Kind::Rain | Kind::Smoke | Kind::Ghost | Kind::Room
+                        ))
                     .then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: if kind == Kind::Lid { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL },
                 })],
