@@ -496,7 +496,7 @@ impl Sled {
     /// The water that it floats in, if it does.
     fn floats_in(&self, world: &World) -> Option<IVec3> {
         let surface = self.waterline();
-        (!self.sinks() && world.has_water(surface)).then_some(surface)
+        (!self.sinks() && world.reaches_water(surface, self.pos.y)).then_some(surface)
     }
 
     /// How much of its weight is felt here.
@@ -559,7 +559,7 @@ impl Sled {
             let up = (surface.y as f32 + world.fill(surface) - UNDER - self.pos.y) * 4.0;
             let deep = world.has_water(surface + IVec3::Y);
             self.falling = if deep { -FLOATS } else { -up.clamp(-FLOATS, FLOATS) };
-        } else if world.has_water(self.waterline()) {
+        } else if world.reaches_water(self.waterline(), self.pos.y) {
             self.falling = SINKS;
         } else {
             self.falling = (self.falling + GRAVITY * TICK).min(50.0);

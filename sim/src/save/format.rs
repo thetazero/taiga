@@ -106,6 +106,8 @@ saved! {
         waters: Vec<Water>,
         buried: Vec<(u32, u8)>,
         fills: Vec<(u32, u8)>,
+        /// Whether water is around blocks in it. It wasn't in older versions of the game.
+        soaks: bool,
         /// Where water goes over its borders.
         borders: Vec<Crossing>,
         /// As `currents::Within`.

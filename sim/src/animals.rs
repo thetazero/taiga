@@ -1927,7 +1927,7 @@ impl Sim {
     fn look_around(&self) -> Others<'_> {
         let mut around = Others::default();
         // Those in the water aren't in reach.
-        let swims = |a: &Animal| self.world.has_water((a.pos + Vec3::Y * 0.3).floor().as_ivec3());
+        let swims = |a: &Animal| self.world.is_swimming(a.pos);
         for (i, animal) in self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead()) {
             let kind = animal.kind;
             if animal.is_noted() {

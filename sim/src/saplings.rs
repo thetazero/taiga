@@ -651,8 +651,7 @@ impl World {
     /// Change a block because a tree grew.
     pub(crate) fn grow_block(&mut self, p: IVec3, block: Block) {
         let Some(old) = self.at(p) else { return };
-        // The water that was around it stays.
-        let block = if block == Block::Air && self.is_soaked(p) { Block::Water } else { self.in_season(p, block) };
+        let block = self.left_by(p, self.in_season(p, block));
         // Water goes through thin logs, but not through whole ones. Few others matter to it, and there are many.
         if old.holds_water() || old.is_water() {
             self.touch_water(p, Some(old), block);
