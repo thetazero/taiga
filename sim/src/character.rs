@@ -182,20 +182,30 @@ impl Character {
 
 /// Add to a name, of a player or an animal, what can be in one, and fits.
 pub fn type_name(name: &mut String, text: &str) {
-    let room = LONGEST_NAME.saturating_sub(name.chars().count());
-    name.extend(text.chars().filter(|&c| fits_name(c)).take(room));
+    type_up_to(LONGEST_NAME, name, text);
+}
+
+/// Add to something of at most so many letters what can be in it, and fits.
+pub(crate) fn type_up_to(longest: usize, typed: &mut String, text: &str) {
+    let room = longest.saturating_sub(typed.chars().count());
+    typed.extend(text.chars().filter(|&c| fits_name(c)).take(room));
 }
 
 /// A name as it may be in a world, whatever a client says.
 pub(crate) fn checked_name(name: &str) -> String {
+    checked_up_to(LONGEST_NAME, name)
+}
+
+/// The same for anything of at most so many letters.
+pub(crate) fn checked_up_to(longest: usize, text: &str) -> String {
     let mut checked = String::new();
-    type_name(&mut checked, name.trim());
+    type_up_to(longest, &mut checked, text.trim());
     checked.truncate(checked.trim_end().len());
     checked
 }
 
 /// Only what there are letters for.
-pub(crate) fn fits_name(c: char) -> bool {
+fn fits_name(c: char) -> bool {
     !c.is_control() && c < '\u{100}'
 }
 

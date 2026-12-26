@@ -73,17 +73,17 @@ impl Naming {
         ui.boxed(at - 1.0, size + 2.0, None, GRAY);
         let [r, g, b, _] = PANEL;
         ui.boxed(at, size, None, [r, g, b, 255]);
-        text_field(ui, at + Vec2::new(4.0, 5.0), &self.name);
+        text_field(ui, at + Vec2::new(4.0, 5.0), "Name", &self.name);
     }
 }
 
-/// A name that's being typed, and where the next letter goes.
-pub fn text_field(ui: &mut Painter, at: Vec2, name: &str) {
-    if name.is_empty() {
-        ui.text(at.x + 4.0, at.y, "Name", GRAY);
+/// What's being typed, and where the next letter goes. Until there's one, it says what it's for.
+pub fn text_field(ui: &mut Painter, at: Vec2, what: &str, typed: &str) {
+    if typed.is_empty() {
+        ui.text(at.x + 4.0, at.y, what, GRAY);
     }
-    ui.text(at.x, at.y, name, WHITE);
-    let end = at.x + name.chars().count() as f32 * LETTER;
+    ui.text(at.x, at.y, typed, WHITE);
+    let end = at.x + typed.chars().count() as f32 * LETTER;
     ui.rect(end, at.y - 1.0, 1.0, LETTER + 2.0, WHITE);
 }
 

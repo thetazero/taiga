@@ -1,7 +1,7 @@
 //! What players say to each other, and who came, left or died. Everyone hears all of it, however far away, and it's not saved.
 
 use crate::Character;
-use crate::character::fits_name;
+use crate::character::{checked_up_to, type_up_to};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -27,15 +27,12 @@ impl fmt::Display for Said {
 
 /// Add to a message what can be in one, and fits.
 pub fn type_message(message: &mut String, text: &str) {
-    let room = LONGEST_MESSAGE.saturating_sub(message.chars().count());
-    message.extend(text.chars().filter(|&c| fits_name(c)).take(room));
+    type_up_to(LONGEST_MESSAGE, message, text);
 }
 
 /// A message as others may get it, whatever a client says. None if there's nothing in it.
 pub(crate) fn checked_message(text: &str) -> Option<String> {
-    let mut checked = String::new();
-    type_message(&mut checked, text.trim());
-    checked.truncate(checked.trim_end().len());
+    let checked = checked_up_to(LONGEST_MESSAGE, text);
     (!checked.is_empty()).then_some(checked)
 }
 

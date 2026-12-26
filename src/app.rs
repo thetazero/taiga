@@ -1168,10 +1168,12 @@ impl App {
 
     fn frame(&mut self) {
         let in_menu = matches!(self.mode, hud::Screen::Menu(_));
-        let is_open = matches!(
-            self.mode,
-            hud::Screen::Inventory(_) | hud::Screen::Map(_) | hud::Screen::Naming(_) | hud::Screen::Command(_)
-        );
+        let is_open = match self.mode {
+            hud::Screen::Inventory(_) | hud::Screen::Map(_) | hud::Screen::Naming(_) | hud::Screen::Command(_) => true,
+            // Enter is to go on then. Who's out can only wait, and talk meanwhile.
+            hud::Screen::Chat(_) => self.client.out_for == 0,
+            _ => false,
+        };
         let is_gone = matches!(&self.mode, hud::Screen::Naming(naming) if !self.client.is_nameable(naming.animal));
         if ((self.client.death.is_some() || self.client.won) && is_open) || is_gone {
             self.play();
