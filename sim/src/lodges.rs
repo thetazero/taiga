@@ -555,15 +555,18 @@ impl World {
         lodge.is_here().then(|| (blocks as f32 - lodge.eaten).clamp(0.0, lodge.stack.len() as f32))
     }
 
-    /// Have so many blocks of branches be on its pile, from the bottom up.
+    /// Have so many blocks of branches be on its pile, from the bottom up, but for where something else is.
     fn lay(&mut self, lodge: &mut Lodge, stored: f32) {
         let (blocks, mut laid) = (stored.ceil() as usize, 0);
-        for (i, &p) in lodge.stack.iter().enumerate() {
-            let wanted = if i < blocks { Block::Branches } else { Block::Water };
-            if self.at(p).is_some_and(|here| (here == Block::Branches) != (i < blocks)) {
+        for &p in &lodge.stack {
+            let Some(here) = self.at(p).filter(|&b| b == Block::Branches || gives_way(b, Block::Branches)) else {
+                continue;
+            };
+            let wanted = if laid < blocks { Block::Branches } else { Block::Water };
+            if (here == Block::Branches) != (laid < blocks) {
                 self.rework(p, wanted);
             }
-            laid += usize::from(self.at(p) == Some(Block::Branches));
+            laid += usize::from(laid < blocks);
         }
         // What there's no room for is lost.
         lodge.eaten = (laid as f32 - stored).max(0.0);
@@ -1285,6 +1288,21 @@ mod tests {
         let stores = STORES * BRANCHES_FEED;
         assert!((needs..needs * 1.1).contains(&stores), "{stores} for {needs}");
         assert!(4.0 * STORES < BIGGEST_PILE as f32);
+    }
+
+    #[test]
+    fn a_block_in_a_pile_takes_nothing_from_what_is_above_it() {
+        let mut sim = lake(1.5, 1);
+        let mut lodge = lodges(&mut sim).remove(0);
+        assert!(lodge.stack.len() > 4);
+        sim.world.set(lodge.stack[1], Block::Stone);
+        sim.world.lay(&mut lodge, 3.0);
+        for _ in 0..5 {
+            let stored = sim.world.stored(&lodge).expect("it's loaded");
+            sim.world.lay(&mut lodge, stored);
+        }
+        assert_eq!(sim.world.stored(&lodge), Some(3.0));
+        assert_eq!(sim.world.at(lodge.stack[1]), Some(Block::Stone));
     }
 
     #[test]
