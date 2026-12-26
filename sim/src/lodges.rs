@@ -825,7 +825,8 @@ impl Sim {
     /// All that moves about, which nothing is to be built into.
     fn those_around(&self) -> Crowd {
         let mut all = self.whereabouts();
-        all.0.extend(self.animals.all.iter().map(|a| a.pos.xz()));
+        // Those that doze are aside while everyone sleeps.
+        all.0.extend(self.animals.all.iter().chain(&self.animals.aside).map(|a| a.pos.xz()));
         // They're long.
         let sections = self.boats.iter().flat_map(|b| (0..b.len()).map(|i| b.place(b.room_at(i, 0)).xz()));
         all.0.extend(sections);
@@ -1450,6 +1451,15 @@ mod tests {
         beavers(&mut sim, 1);
         sim.find_squares();
         assert!(lodges(&mut sim).is_empty());
+    }
+
+    #[test]
+    fn animals_that_doze_are_still_in_the_way() {
+        let mut sim = begun();
+        let by = sim.animals.all[0].pos.xz();
+        assert!(sim.those_around().distance(by) < 1.0);
+        sim.animals.aside = std::mem::take(&mut sim.animals.all);
+        assert!(sim.those_around().distance(by) < 1.0);
     }
 
     #[test]
