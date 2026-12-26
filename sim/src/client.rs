@@ -1,6 +1,7 @@
 //! The client's side: what it knows of a world, and what it tells the server that runs it. What's drawn and heard goes by
 //! this.
 
+use crate::chat::Said;
 use crate::hands::{Button, Use};
 use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
@@ -268,6 +269,7 @@ pub struct Client {
     asked: usize,
     not_saved: Option<String>,
     opened: Option<Result<String, String>>,
+    said: Vec<Said>,
     /// How far it is with loading, of 100, until the player is there.
     loading: Option<u8>,
 }
@@ -369,6 +371,7 @@ impl Client {
             asked: 0,
             not_saved: None,
             opened: None,
+            said: Vec::new(),
             loading: None,
         };
         client.learn(first);
@@ -380,6 +383,7 @@ impl Client {
         self.answers.append(&mut news.answers);
         self.not_saved = news.not_saved.take().or(self.not_saved.take());
         self.opened = news.opened.take().or(self.opened.take());
+        self.said.append(&mut news.said);
         self.loading = news.loading;
         let before = self.seen.time;
         self.seen.learn(news);
@@ -488,6 +492,17 @@ impl Client {
     /// Those that came since this was last asked.
     pub fn answers(&mut self) -> Vec<Answer> {
         std::mem::take(&mut self.answers)
+    }
+
+    /// Say something to everyone.
+    pub fn say(&mut self, text: String) {
+        self.link.send(Request::Say(text));
+        self.link.flush();
+    }
+
+    /// What was said since this was last asked, also by the player.
+    pub fn said(&mut self) -> Vec<Said> {
+        std::mem::take(&mut self.said)
     }
 
     /// Save the world, in the background.
@@ -2070,6 +2085,27 @@ mod tests {
         let time = party.server.sim.time;
         party.play(1.0);
         assert_eq!(party.server.sim.time, time);
+    }
+
+    #[test]
+    fn everyone_hears_what_is_said_and_who_comes_leaves_or_dies() {
+        let mut party = Party::of_two(calm(), 0.05, 0.0);
+        party.play(0.5);
+        let event = |what: &str| Said::Event(what.into());
+        // They hadn't said what they're called.
+        assert!(party.all.iter_mut().all(|friend| friend.client.said() == [event("Someone joined.")]));
+        party.all[1].client.act(Action::Become(Character { name: "Zoë".into(), ..Character::default() }));
+        party.play(0.5);
+        party.all[1].client.say(" Hello\n".into());
+        party.all[1].client.say(" ".into());
+        party.play(0.5);
+        party.server.sim.as_player(PlayerId(1), |sim| (sim.vitals.health, sim.hurt_by) = (0.0, crate::vitals::FELL));
+        party.play(0.5);
+        let all = [Said::Message { name: "Zoë".into(), text: "Hello".into() }, event("Zoë fell to their death.")];
+        assert!(party.all.iter_mut().all(|friend| friend.client.said() == all));
+        party.leave(1);
+        party.play(0.5);
+        assert_eq!(party.all[0].client.said(), [event("Zoë left.")]);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use crate::SEED;
 use crate::book::Book;
+use crate::chat::Chat;
 use crate::cold::Cold;
 use crate::command::Command;
 use crate::debug::Debug;
@@ -20,6 +21,7 @@ use std::time::{Duration, Instant, SystemTime};
 use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
 use taiga_sim::character::Feature;
+use taiga_sim::chat::Said;
 use taiga_sim::client::Seen;
 use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::food::{Batch, Stored};
@@ -113,6 +115,8 @@ pub struct Options {
     out_for: Option<u32>,
     settings: Settings,
     hud: Option<Screen>,
+    /// What was said, with some of it.
+    chat: Chat,
     sight: Sight,
     debug: Debug,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
@@ -496,6 +500,11 @@ impl Options {
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
                         // Of what's looked at.
                         "naming" => Screen::Naming(Naming::default()),
+                        // What was said shows, and in the first, more is typed.
+                        "chat" | "said" => {
+                            options.chat.hear(some_chat());
+                            if value == "chat" { Screen::Chat("On my way".into()) } else { Screen::Playing }
+                        }
                         "command" => Screen::Command(Command::of("/weather s")),
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
@@ -1247,7 +1256,7 @@ pub fn take(options: &mut Options) {
             let t = (part + 1) as f32 / frames_per_tick as f32;
             let mut camera = renderer.camera(seen, t, false);
             camera.cold = Cold::default();
-            renderer.show(&view, &camera, seen, None);
+            renderer.show(&view, &camera, seen, None, &options.chat);
             develop(&format!("{name}-{frame:03}.png"), &device, &queue, &texture);
         }
     }
@@ -1259,7 +1268,7 @@ pub fn take(options: &mut Options) {
             // It isn't the player who's looking.
             camera.cold = Cold::default();
         }
-        renderer.show(&view, &camera, &seen, options.hud.as_ref());
+        renderer.show(&view, &camera, &seen, options.hud.as_ref(), &options.chat);
     };
     draw();
     if options.time > 0 {
@@ -1391,6 +1400,20 @@ pub fn write(file: &str, (width, height): (u32, u32), pixels: &[u8]) {
     let mut writer = encoder.write_header().expect("couldn't write the file");
     writer.write_image_data(pixels).expect("couldn't write the file");
 }
+
+/// Some of all that can be said.
+fn some_chat() -> Vec<Said> {
+    let event = |what: &str| Said::Event(what.into());
+    let message = |name: &str, text: &str| Said::Message { name: name.into(), text: text.into() };
+    vec![
+        event("Zoë joined."),
+        message("Zoë", "Hello! Where is everyone?"),
+        message("Bo", "At the lake east of the start, by the two big spruces. Bring some wood, it's getting cold out here"),
+        event("A bear killed Bo."),
+        event("Ida left."),
+    ]
+}
+
 /// Where a world is picked, with some of each kind, and what may go wrong.
 fn menu_with_servers(value: &str) -> Menu {
     let ago = |hours: u64| SystemTime::now() - Duration::from_secs(hours * 3600);

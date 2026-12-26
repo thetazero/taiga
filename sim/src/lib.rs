@@ -28,6 +28,7 @@ mod chairs;
 pub mod changes;
 pub mod character;
 pub mod charcoal;
+pub mod chat;
 pub mod chests;
 pub mod chunk;
 pub mod chunk_manager;
