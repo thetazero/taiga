@@ -1990,7 +1990,6 @@ mod tests {
     fn a_head_in_a_block_suffocates() {
         for delay in [None, Some(0.15)] {
             let (mut party, who) = builder(delay);
-            let id = PlayerId(party.all[who].id.into());
             let feet = party.pos(party.all[who].id).floor().as_ivec3();
             // There's no way up.
             (1..5).for_each(|up| party.server.sim.world.set(feet + IVec3::Y * up, Block::Stone));

@@ -407,8 +407,8 @@ fn countdown(seconds: u32) -> String {
 /// The crosshair, and an outline of what it's on. Seen from the front, the player looks at something else than the middle.
 fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4, from: &Viewpoint) {
     let middle = (ui.size / 2.0).floor();
-    if sim.animal_in_reach().is_some() {
-        // It would be hit, rather than what's behind it.
+    if sim.victim_in_reach().is_some() {
+        // They would be hit, rather than what's behind them.
         if !from.is_aimed() {
             return;
         }

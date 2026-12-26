@@ -5,6 +5,7 @@ use crate::food::Batch;
 use crate::item::Item;
 use crate::noise::hash01;
 use crate::player::{GRAVITY, HEIGHT};
+use crate::players::PlayerId;
 use crate::{Block, ON_CURSOR, Player, Point, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,9 @@ pub struct Drop {
     pub points: Option<Vec3>,
     /// Whether it was thrown or shot and hasn't hit anything yet.
     pub flying: bool,
+    /// By whom, until it's loaded from a save.
+    #[serde(skip)]
+    pub(crate) thrown_by: Option<PlayerId>,
     pub(crate) velocity: Vec3,
     /// Seconds it has been lying where it's loaded. Less than 0 is until it can be picked up, if it was thrown.
     pub(crate) age: f32,
@@ -96,6 +100,7 @@ impl Drop {
             yaw,
             points: None,
             flying: false,
+            thrown_by: None,
             velocity: Vec3::ZERO,
             age: 0.0,
             landed: false,

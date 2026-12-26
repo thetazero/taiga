@@ -26,6 +26,16 @@ pub struct Sleep {
     health: f32,
 }
 
+impl Sleep {
+    /// How high someone in bed reaches from the floor, in blocks.
+    pub(crate) const LIES: f32 = 0.9;
+
+    /// The middles of the bottoms of its two cells, the head first.
+    pub(crate) fn halves(&self) -> [Point; 2] {
+        [self.head, self.head - self.way].map(|p| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).into())
+    }
+}
+
 /// Where the eyes of someone are who sleeps in the bed with this head.
 pub fn sleep_eye(head: IVec3) -> Vec3 {
     head.as_vec3() + Vec3::new(0.5, EYES, 0.5)

@@ -356,9 +356,11 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::birds::Alarm;
+    use crate::damage::{Damage, Harm, Victim};
     use crate::ecology::Newborn;
     use crate::food::{Batch, Stored};
     use crate::made;
+    use crate::vitals::CRUSHED;
     use crate::young::Life;
 
     /// Someone's tame animal, next to where the player starts.
@@ -430,9 +432,10 @@ mod tests {
         let (mut sim, deer) = with(Kind::Deer, 0.6);
         sim.animals.all = vec![deer.clone(), deer];
         let tame = |sim: &Sim| [0, 1].map(|i| sim.animals.all[i].life.tame);
-        sim.hurt(0, 0.1, Vec3::X, None, sim.player.pos);
+        let falls = Harm::accident(Damage::Physical, 0.1, CRUSHED, Some(sim.player.pos));
+        sim.harm(Victim::Animal(0), falls);
         assert_eq!(tame(&sim), [true, true], "something fell on it");
-        sim.hurt_as_player(0, 0.1, Vec3::X);
+        sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.id, sim.player.pos, Vec3::X));
         assert_eq!(tame(&sim), [false, true]);
         assert!(sim.animals.all[0].fear > 0.0);
     }
@@ -446,7 +449,7 @@ mod tests {
         sim.animals.all = vec![deer];
         sim.tick_sleds();
         assert!(sim.sleds[0].pulled.is_some());
-        sim.hurt_as_player(0, 0.1, Vec3::X);
+        sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.id, sim.player.pos, Vec3::X));
         sim.tick_sleds();
         assert!(sim.sleds[0].pulled.is_none());
     }

@@ -15,6 +15,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - Show, don't tell: no explanatory text on screen. Cold is shown on the view itself, besides the warmth bar.
 - Simulate things for real. Behavior follows from a few uniform rules, not from scripts.
 - The player is just another animal.
+- Whatever hurts, hurts any living thing the same way, players too. No weapon or danger has a rule of its own for whom it can hurt.
 - Fix root causes. No special cases, magic thresholds, timers or hand-kept lists to hide a problem.
 
 ## Systems
