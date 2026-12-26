@@ -142,16 +142,16 @@ enum To {
 }
 
 impl Link {
-    /// Join a friend's world. Also returns how far around players it's loaded. `tell` is told what they wait
-    /// for until they're let in, and returns whether to go on.
+    /// Join a friend's world. Also returns how far around players it's loaded. `name` and `tell` are as for `net::join`.
     pub fn join(
         address: &str,
         key: &Key,
         was: PlayerId,
         password: Option<&str>,
+        name: &str,
         tell: impl FnMut(Wait) -> bool,
     ) -> Result<(Self, i32), Refusal> {
-        let Joined { load_radius, requests, news, thread } = net::join(address, key, was, password, tell)?;
+        let Joined { load_radius, requests, news, thread } = net::join(address, key, was, password, name, tell)?;
         Ok((Self::of(To::Far(requests), news, Some(thread)), load_radius))
     }
 
