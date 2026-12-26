@@ -99,6 +99,8 @@ pub(crate) struct Gait {
     digs_up: bool,
     /// What it doesn't go near.
     fires: Vec<Point>,
+    /// And whom it keeps farther away from, and how far.
+    shuns: Vec<(Point, f32)>,
     /// What it doesn't run into while it flees.
     flees: Option<(Point, f32)>,
 }
@@ -311,7 +313,8 @@ impl<'a> Ground<'a> {
     /// What it costs to be somewhere, if it would be.
     fn cost(&self, p: IVec3) -> Option<u32> {
         let at = center(p);
-        if self.gait.fires.iter().any(|f| f.distance(at) < FEARS_FIRE) {
+        let shuns = self.gait.shuns.iter().any(|(p, far)| p.distance(at) < *far);
+        if shuns || self.gait.fires.iter().any(|f| f.distance(at) < FEARS_FIRE) {
             return None;
         }
         let nears = self.gait.flees.is_some_and(|(from, far)| from.distance(at) < far - 1.0);
@@ -1079,6 +1082,20 @@ impl Sim {
         animal.cant_turn() || self.have_looked_enough()
     }
 
+    /// Whom an animal keeps away from on its way to something, or it would go by them and be scared off again and again.
+    /// If one is right by its lodge, it gets by them anyway. If one is close to it already, it can still go away from them.
+    fn shunned_by(&self, animal: &Animal, aim: Aim, goals: &PlaceSet<IVec3>) -> Vec<(Point, f32)> {
+        let works = animal.kind.has_lodge() && animal.fear <= 0.0 && matches!(aim, Aim::Tree | Aim::Store | Aim::Home);
+        if !works || animal.life.tame {
+            return Vec::new();
+        }
+        let far = animal.kind.keeps_off();
+        let is_by_goal = |at: Point| goals.iter().any(|g| center(*g).distance(at) < far);
+        let players = self.those_up().map(|p| p.player.pos);
+        let shunned = players.filter(|&at| aim != Aim::Home || !is_by_goal(at));
+        shunned.map(|at| (at, far.min(at.distance(animal.pos) - 1.0))).collect()
+    }
+
     /// Set an animal on its way to the nearest of some goals. Returns whether it gets there, or at least `closer`, if it
     /// can tell already.
     pub(crate) fn finds_way(
@@ -1113,8 +1130,13 @@ impl Sim {
         let fires = if animal.fights() { self.burning().collect() } else { Vec::new() };
         // Those that would work their way to something also get at it without.
         let reaches_in = through != Through::Nothing;
-        let gait =
-            Gait { fires, reaches_in, digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe), ..animal.gait() };
+        let gait = Gait {
+            fires,
+            shuns: self.shunned_by(animal, aim, &goals),
+            reaches_in,
+            digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe),
+            ..animal.gait()
+        };
         let at = (if gait.flies { animal.middle() } else { animal.pos }, animal.size().0);
         let look = |digs: bool| {
             let reach = if digs { Reach::dig } else { Reach::look }(&self.world, &gait, at, &goals, MOST);
@@ -1449,6 +1471,28 @@ mod tests {
         let gait = |zs: &[i32]| Gait { fires: fires(zs), ..Animal::at(Kind::Wolf, center(from)).gait() };
         assert!([&[][..], &[4]].into_iter().all(|zs| look(&sim, &gait(zs), from, goal, MOST).goal == Some(goal)));
         assert!(look(&sim, &gait(&[4, 28]), from, goal, MOST).found.is_none());
+        // And by whom it shuns.
+        let shuns = |zs: &[i32]| Gait { shuns: gait(zs).fires.into_iter().map(|p| (p, 7.0)).collect(), ..gait(&[]) };
+        assert_eq!(look(&sim, &shuns(&[4]), from, goal, MOST).goal, Some(goal));
+        assert!(look(&sim, &shuns(&[4, 28]), from, goal, MOST).found.is_none());
+    }
+
+    #[test]
+    fn a_wild_beaver_at_work_shuns_players() {
+        let sim = made::sim(1, 1);
+        let mut beaver = Animal::at(Kind::Beaver, sim.player.pos);
+        let here = PlaceSet::from_iter([sim.player.pos.floor().as_ivec3()]);
+        let shuns = |beaver: &Animal, aim| !sim.shunned_by(beaver, aim, &here).is_empty();
+        assert!(shuns(&beaver, Aim::Tree) && !shuns(&beaver, Aim::Meal));
+        assert!(!shuns(&beaver, Aim::Home), "it still gets home");
+        assert_eq!(sim.shunned_by(&beaver, Aim::Home, &PlaceSet::default()).len(), 1);
+        let far_at = |away: f32| {
+            let beaver = Animal::at(Kind::Beaver, sim.player.pos + Vec3::X * away);
+            sim.shunned_by(&beaver, Aim::Tree, &here)[0].1
+        };
+        assert!(far_at(5.0) < 5.0 && far_at(20.0) == Kind::Beaver.keeps_off(), "it can always leave");
+        beaver.life.tame = true;
+        assert!(!shuns(&beaver, Aim::Tree));
     }
 
     #[test]
