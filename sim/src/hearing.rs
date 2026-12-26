@@ -1,0 +1,469 @@
+//! How sounds get to someone's ears: straight there, through what's between, or around it.
+//!
+//! Rays go out from the ears every way and bounce off what they hit. Each place that they get to is one that could be heard
+//! from. So something behind a wall is heard from wherever a ray came by that it can get to, like a corner or a door, unless
+//! more of it comes through the wall. A storm is all over the open air, and heard from where rays get out to that. And how
+//! long rays go on between walls is how long sounds do, as an echo.
+//!
+//! It's all in two parts, low and high, as walls and corners take more of what's high.
+
+use crate::block::Table;
+use crate::hands::march;
+use crate::heat::lets_air_by;
+use crate::noise::hash01;
+use crate::world::Lookup;
+use crate::{Block, Material, Point, World};
+use glam::{IVec3, Vec2, Vec3};
+use std::sync::LazyLock;
+
+/// How many rays go out from the ears, and how far each goes in all, in blocks.
+const RAYS: usize = 192;
+const REACH: f32 = 64.0;
+/// Something may be heard from places on one in so many of them, which are so far apart. Looking from each is what takes the
+/// longest.
+const HEARD_FROM: usize = 3;
+const APART: f32 = 4.0;
+/// What has lost this much isn't heard anymore.
+const LOST: f32 = 6.0;
+/// How rough walls are: 0 is a mirror.
+const ROUGH: f32 = 0.3;
+/// What a sound loses by turning right around. It's half of that by turning a corner.
+const TURN: Loss = Loss::new(1.0, 2.4);
+
+/// How much quieter something gets, its low part and its high one. Losses add up: with each 1 of it, it's e times quieter.
+type Loss = Vec2;
+
+/// What a block does to sound.
+#[derive(Clone, Copy)]
+struct Stuff {
+    /// What's lost through a block of it.
+    through: Loss,
+    /// What's lost by bouncing off it. Nothing does off what's not a wall, like leaves.
+    bounce: Option<Loss>,
+}
+
+/// `None` is air, or lets it by.
+#[inline]
+fn stuff(block: Block) -> Option<Stuff> {
+    static STUFF: LazyLock<Table<Option<Stuff>>> = LazyLock::new(|| Block::table(find_stuff));
+    STUFF[block as usize]
+}
+
+fn find_stuff(block: Block) -> Option<Stuff> {
+    let material = Material::of(block).filter(|_| !lets_air_by(block))?;
+    let (through, bounce) = match material {
+        Material::Leaves => ((0.02, 0.06), None),
+        Material::Water => ((0.1, 0.6), None),
+        Material::Snow => ((0.8, 2.2), Some((0.6, 1.2))),
+        Material::Grass => ((0.7, 1.8), Some((0.5, 0.9))),
+        Material::Earth => ((1.6, 3.2), Some((0.25, 0.45))),
+        Material::Wood => ((0.9, 2.2), Some((0.18, 0.22))),
+        Material::Stone => ((1.7, 3.5), Some((0.06, 0.14))),
+    };
+    Some(Stuff { through: through.into(), bounce: bounce.map(Loss::from) })
+}
+
+/// The way that a sound takes to the ears.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Way {
+    /// Where it seems to be: as far as its way is long, and to the side that it comes from.
+    pub from: Vec3,
+    /// What's left of its low part and of its high one, 0 to 1, besides what's lost by how far that is.
+    pub left: [f32; 2],
+}
+
+impl Way {
+    pub fn straight(from: Vec3) -> Self {
+        Self { from, left: [1.0; 2] }
+    }
+}
+
+/// How loud something is by how far away it is, if it's heard as far as `reach`.
+pub fn fades(distance: f32, reach: f32) -> f32 {
+    (1.0 - distance / reach).max(0.0).powi(2)
+}
+
+/// What's heard of what's everywhere in the open air, next to standing there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outside {
+    /// How much gets in, 0 to 1.
+    pub all: f32,
+    /// And from where: the more, the more of it comes from one side.
+    pub from: Vec3,
+}
+
+impl Outside {
+    pub const OPEN: Self = Self { all: 1.0, from: Vec3::ZERO };
+}
+
+/// Where on a ray something could be heard from.
+struct Place {
+    at: Vec3,
+    /// The way that the ray goes on from there, and the one that it left the ears.
+    heading: Vec3,
+    left_ears: Vec3,
+    distance: f32,
+    loss: Loss,
+    /// How much is left with that, on average.
+    left: f32,
+}
+
+/// What a ray found.
+#[derive(Default)]
+struct Found {
+    /// How far it was to the open air, along the ray and straight through what was in its way, and what that lost.
+    around: Option<(f32, Loss)>,
+    through: Option<(f32, Loss)>,
+    /// How far it went to each wall, times what was left after that, for the low part and the high one.
+    echo: Vec2,
+    /// What was left in the end, if it's still between walls.
+    left: Vec2,
+}
+
+/// What can be heard from where someone is.
+pub struct Hearing {
+    ears: Vec3,
+    places: Vec<Place>,
+    found: Vec<(Vec3, Found)>,
+}
+
+impl Hearing {
+    pub fn new(world: &World, ears: Point) -> Self {
+        let mut hearing = Self::begin(ears);
+        hearing.go_on(world, 1);
+        hearing
+    }
+
+    /// One that's not of use until it's done.
+    pub fn begin(ears: Point) -> Self {
+        Self { ears: ears.raw(), places: Vec::new(), found: Vec::new() }
+    }
+
+    /// Do one of so many parts of it. Returns whether it's done.
+    pub fn go_on(&mut self, world: &World, parts: usize) -> bool {
+        let blocks = Lookup::new(world);
+        for i in (self.found.len()..RAYS).take(RAYS.div_ceil(parts)) {
+            let way = spread(i);
+            let found = self.follow(world, &blocks, i, way);
+            self.found.push((way, found));
+        }
+        self.found.len() == RAYS
+    }
+
+    /// Follow a ray as it bounces.
+    fn follow(&mut self, world: &World, blocks: &Lookup, ray: usize, left_ears: Vec3) -> Found {
+        let mut found = Found::default();
+        let is_heard_from = ray.is_multiple_of(HEARD_FROM);
+        let (mut at, mut way) = (self.ears, left_ears);
+        let (mut distance, mut loss) = (0.0, Loss::ZERO);
+        if world.is_outdoors(cell(at)) {
+            found.around = Some((0.0, Loss::ZERO));
+        }
+        for bounce in 0.. {
+            let mut next = APART;
+            let mut hit = None;
+            for step in march(at, way, REACH - distance) {
+                while next < step.enters {
+                    let there = at + way * next;
+                    let far = distance + next;
+                    if is_heard_from {
+                        self.places.push(Place {
+                            at: there,
+                            heading: way,
+                            left_ears,
+                            distance: far,
+                            loss,
+                            left: left(loss),
+                        });
+                    }
+                    if found.around.is_none() && world.is_outdoors(cell(there)) {
+                        found.around = Some((far, loss));
+                    }
+                    next += APART;
+                }
+                // Where nothing's loaded, it doesn't come back from.
+                let Some(block) = blocks.at(step.pos) else { return found };
+                let Some(stuff) = stuff(block) else { continue };
+                if let Some(back) = stuff.bounce {
+                    hit = Some((step, back));
+                    break;
+                }
+                loss += stuff.through * (step.leaves - step.enters);
+            }
+            let Some((step, back)) = hit else {
+                let is_out = found.around.is_some() && world.is_outdoors(cell(at + way * (REACH - distance)));
+                if !is_out {
+                    found.left = (loss * -2.0).exp();
+                }
+                return found;
+            };
+            // A bit before the wall.
+            let there = at + way * (step.enters - 0.01).max(0.0);
+            distance += step.enters;
+            if bounce == 0 && found.around.is_none() {
+                found.through = straight_out(world, blocks, at, way);
+            }
+            if found.around.is_none() && world.is_outdoors(step.front) {
+                found.around = Some((distance, loss));
+            }
+            loss += back;
+            // Its energy, which is what adds up.
+            found.echo += step.enters * (loss * -2.0).exp();
+            let normal = (step.front - step.pos).as_vec3();
+            (at, way) = (there, scatter(way.reflect(normal), normal, ray, bounce));
+            if loss.x > LOST || distance >= REACH {
+                return found;
+            }
+            if is_heard_from {
+                self.places.push(Place { at, heading: way, left_ears, distance, loss, left: left(loss) });
+            }
+        }
+        found
+    }
+
+    /// The way that most of something gets here, if it's heard as far as `reach`. Nothing, if it can't be heard.
+    pub fn way(&self, world: &World, from: Point, reach: f32) -> Option<Way> {
+        let from = from.near(Point::from(self.ears));
+        let blocks = Lookup::new(world);
+        let straight = between(&blocks, self.ears, from, LOST).unwrap_or(Loss::INFINITY);
+        let heard = |distance: f32, loss: Loss| fades(distance, reach) * left(loss);
+        let mut best = (heard(from.distance(self.ears), straight), Way { from, left: (-straight).exp().into() });
+        // Nothing's in its way.
+        if straight.x < 0.1 {
+            return Some(best.1);
+        }
+        for place in &self.places {
+            let on = from - place.at;
+            let distance = place.distance + on.length();
+            // Most of them can't be louder even with nothing in the way, and are quickly passed over.
+            if fades(distance, reach) * place.left <= best.0 {
+                continue;
+            }
+            let loss = place.loss + turn(place.heading, on.normalize_or(place.heading));
+            let most = heard(distance, loss);
+            if most <= best.0 {
+                continue;
+            }
+            // What loses more than that is less loud than the best.
+            let spare = (most / best.0).ln().min(LOST);
+            let Some(rest) = between(&blocks, place.at, from, spare) else { continue };
+            let loss = loss + rest;
+            let loud = heard(distance, loss);
+            if loud > best.0 {
+                let way = Way { from: self.ears + place.left_ears * distance, left: (-loss).exp().into() };
+                best = (loud, way);
+            }
+        }
+        (best.0 > (-LOST).exp()).then_some(best.1)
+    }
+
+    /// What's heard of something that's all over the open air: its low part, and its high one. Each place there is heard as
+    /// far as `reach`.
+    pub fn outside(&self, reach: f32) -> [Outside; 2] {
+        let mut all = Vec2::ZERO;
+        let mut from = [Vec3::ZERO; 2];
+        for (way, found) in &self.found {
+            let ways = [found.around, found.through].into_iter().flatten();
+            let energy = ways.map(|(distance, loss)| fades(distance, reach).powi(2) * (loss * -2.0).exp());
+            let energy = energy.sum::<Vec2>().min(Vec2::ONE) / RAYS as f32;
+            all += energy;
+            from[0] += *way * energy.x;
+            from[1] += *way * energy.y;
+        }
+        [Outside { all: all.x, from: from[0] }, Outside { all: all.y, from: from[1] }]
+    }
+
+    /// How far sounds go on between walls until they're e times weaker, in blocks: their low part, and their high one.
+    pub fn echo(&self) -> [f32; 2] {
+        let sum = |of: fn(&Found) -> Vec2| self.found.iter().map(|(_, f)| of(f)).sum::<Vec2>() / RAYS as f32;
+        // Rays end before all of that's gone. What's left goes on like that.
+        (sum(|f| f.echo) / (1.0 - sum(|f| f.left)).max(Vec2::splat(0.05))).into()
+    }
+}
+
+/// How much of a sound is left on average, 0 to 1.
+fn left(loss: Loss) -> f32 {
+    (-loss).exp().element_sum() / 2.0
+}
+
+fn cell(p: Vec3) -> IVec3 {
+    p.floor().as_ivec3()
+}
+
+/// One of the ways that rays go out, evenly spread.
+fn spread(i: usize) -> Vec3 {
+    let y = 1.0 - (2 * i + 1) as f32 / RAYS as f32;
+    let (sin, cos) = (i as f32 * 2.399_963).sin_cos();
+    let flat = (1.0 - y * y).sqrt();
+    Vec3::new(cos * flat, y, sin * flat)
+}
+
+/// Where a ray goes on from a wall that would mirror it that way, but is rough. It's the same each time, or what's heard would
+/// waver.
+fn scatter(mirrored: Vec3, normal: Vec3, ray: usize, bounce: i32) -> Vec3 {
+    let random = |i: u32| hash01(0x5C47 + i, ray as i32, bounce) * 2.0 - 1.0;
+    let way = mirrored + Vec3::new(random(0), random(1), random(2)) * ROUGH;
+    // Never into it.
+    (way + normal * (0.05 - way.dot(normal)).max(0.0)).normalize()
+}
+
+/// What's lost by turning from one way to another.
+fn turn(from: Vec3, to: Vec3) -> Loss {
+    TURN * (1.0 - from.dot(to)).max(0.0) / 2.0
+}
+
+/// What's lost from one place straight to another. What's in the same block as either isn't in the way. Nothing, if more than
+/// `most` is.
+fn between(blocks: &Lookup, from: Vec3, to: Vec3, most: f32) -> Option<Loss> {
+    let by = to - from;
+    let (length, last) = (by.length(), cell(to));
+    let mut loss = Loss::ZERO;
+    if length < 1e-3 {
+        return Some(loss);
+    }
+    for step in march(from, by / length, length).take_while(|step| step.pos != last) {
+        // What isn't loaded is unknown, not a wall.
+        if let Some(stuff) = blocks.at(step.pos).and_then(stuff) {
+            loss += stuff.through * (step.leaves.min(length) - step.enters);
+            if loss.x > most {
+                return None;
+            }
+        }
+    }
+    Some(loss)
+}
+
+/// How far it is straight through walls to the open air, and what that loses, if anything is left.
+fn straight_out(world: &World, blocks: &Lookup, from: Vec3, way: Vec3) -> Option<(f32, Loss)> {
+    let mut loss = Loss::ZERO;
+    for step in march(from, way, REACH) {
+        match stuff(blocks.at(step.pos)?) {
+            Some(stuff) => loss += stuff.through * (step.leaves - step.enters),
+            None if loss != Loss::ZERO && world.is_outdoors(step.pos) => return Some((step.enters, loss)),
+            None => {}
+        }
+        if loss.x > LOST {
+            return None;
+        }
+    }
+    None
+}
+
+impl World {
+    /// Whether a cell is out in the open air: nothing's over it but leaves.
+    fn is_outdoors(&self, p: IVec3) -> bool {
+        let Some(chunk) = self.chunk(crate::ChunkPos::of_block(p.x, p.z)) else { return true };
+        let (x, z) = crate::chunk::in_chunk(p.x, p.z);
+        let above = chunk.under_sky(x, z).get(p.y.max(0) as usize..).unwrap_or_default();
+        above.iter().all(|&b| stuff(b).is_none_or(|stuff| stuff.bounce.is_none() && !b.is_water()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made;
+
+    /// Where the houses and caves of these tests are, high up in the air, and someone's ears in there.
+    const MIDDLE: IVec3 = IVec3::new(0, made::GROUND + 12, 0);
+
+    fn ears() -> Point {
+        Point::from(MIDDLE.as_vec3() + 0.5)
+    }
+
+    /// A world with a box of a block around the middle. It's hollow this far to each side, and its walls are so thick.
+    fn boxed(block: Block, hollow: i32, thick: i32) -> World {
+        let mut world = made::world(1, 3);
+        world.prepare(0, 0);
+        let all = hollow + thick;
+        for (x, y, z) in (-all..=all).flat_map(|x| (-all..=all).flat_map(move |y| (-all..=all).map(move |z| (x, y, z))))
+        {
+            let p = IVec3::new(x, y, z);
+            world.set(MIDDLE + p, if p.abs().max_element() > hollow { block } else { Block::Air });
+        }
+        world
+    }
+
+    #[test]
+    fn walls_make_sounds_quieter_and_duller() {
+        let from = ears() + Vec3::X * 6.0;
+        let left = |block| {
+            let world = boxed(block, 2, 1);
+            Hearing::new(&world, ears()).way(&world, from, 32.0).map_or([0.0; 2], |way| way.left)
+        };
+        let [air, wood, stone] = [Block::Air, Block::Planks, Block::Stone].map(left);
+        assert_eq!(air, [1.0; 2]);
+        for [low, high] in [wood, stone] {
+            assert!(low < 0.5 && high < 0.5 * low, "{low} {high}");
+        }
+        assert!(stone[0] < 0.6 * wood[0], "{stone:?} {wood:?}");
+        // And nothing gets through a lot of it.
+        let world = boxed(Block::Stone, 2, 5);
+        assert_eq!(Hearing::new(&world, ears()).way(&world, ears() + Vec3::X * 10.0, 32.0), None);
+    }
+
+    #[test]
+    fn what_is_around_a_corner_is_heard_from_there() {
+        // A tunnel goes along x, and then along z.
+        let mut world = boxed(Block::Stone, 0, 9);
+        for (i, y) in (0..=7).flat_map(|i| [0, 1].map(|y| (i, y))) {
+            world.set(MIDDLE + IVec3::new(i, y, 0), Block::Air);
+            world.set(MIDDLE + IVec3::new(7, y, i), Block::Air);
+        }
+        let from = ears() + Vec3::new(7.0, 0.0, 6.0);
+        let way = Hearing::new(&world, ears()).way(&world, from, 32.0).expect("it's heard");
+        let by = Point::from(way.from) - ears();
+        assert!(by.normalize().x > 0.95, "{by}");
+        assert!((9.0..16.0).contains(&by.length()), "as far as the way around: {by}");
+        assert!(way.left[0] > 0.3 && way.left[1] < 0.7 * way.left[0], "{:?}", way.left);
+    }
+
+    #[test]
+    fn storms_are_heard_from_where_it_is_open() {
+        let outside = |world: &World| Hearing::new(world, ears()).outside(48.0);
+        let mut world = made::world(1, 3);
+        world.prepare(0, 0);
+        for heard in outside(&world) {
+            assert!(heard.all > 0.99 && heard.from.length() < 0.05, "{heard:?}");
+        }
+        let mut world = boxed(Block::Planks, 2, 1);
+        let shut = outside(&world);
+        assert!((0.02..0.25).contains(&shut[0].all) && shut[1].all < 0.3 * shut[0].all, "{shut:?}");
+        world.set(MIDDLE + IVec3::X * 3, Block::Air);
+        let open = outside(&world);
+        assert!(open[1].all > 2.0 * shut[1].all, "{open:?} {shut:?}");
+        assert!(open[1].from.x > 0.5 * open[1].all, "{open:?}");
+        // Deep in rock, there's none.
+        assert_eq!(outside(&boxed(Block::Stone, 2, 7))[0].all, 0.0);
+    }
+
+    #[test]
+    fn big_caves_echo_and_houses_do_not() {
+        let echo = |block, hollow| Hearing::new(&boxed(block, hollow, 1), ears()).echo()[0];
+        let (cave, house, snow) = (echo(Block::Stone, 9), echo(Block::Planks, 2), echo(Block::PackedSnow, 9));
+        assert!(cave > 50.0, "{cave}");
+        assert!(house < 0.2 * cave && snow < 0.2 * cave, "{house} {snow} {cave}");
+        let world = made::world(1, 3);
+        assert!(Hearing::new(&world, ears()).echo()[0] < 0.1 * cave);
+    }
+
+    /// How long it takes: `cargo test -p taiga-sim --lib report_hearing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "it's a report"]
+    fn report_hearing() {
+        let time = |what: &str, work: &dyn Fn()| {
+            let start = std::time::Instant::now();
+            (0..100).for_each(|_| work());
+            println!("{what}: {:.3} ms", start.elapsed().as_secs_f32() * 10.0);
+        };
+        let far = ears() + Vec3::new(9.0, 9.0, 13.0);
+        let worlds = [(Block::Air, 2, 1), (Block::Planks, 2, 1), (Block::Stone, 9, 3)];
+        for (block, hollow, thick) in worlds {
+            let world = boxed(block, hollow, thick);
+            let hearing = Hearing::new(&world, ears());
+            println!("{} {hollow}: {} places", block.name(), hearing.places.len());
+            time("  rays", &|| _ = Hearing::new(&world, ears()));
+            time("  a sound", &|| _ = hearing.way(&world, far, 32.0));
+        }
+    }
+}

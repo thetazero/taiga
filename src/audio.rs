@@ -1,7 +1,9 @@
 //! Plays what there is to hear in the sim, if there's something to play it on.
 
 use crate::SEED;
-use crate::mixer::{FIRES, GAPS, Message, Mixer, Play, Scene, WATERS};
+use crate::mixer::{
+    FIRE_REACH, FIRES, GAP_REACH, GAPS, Message, Mixer, Play, STORM_REACH, Scene, Source, WATER_REACH, WATERS,
+};
 use crate::sounds::{Library, RATE, Random, VARIANTS, is_composed, loudness, make};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
@@ -9,30 +11,33 @@ use glam::{IVec3, Vec2, Vec3};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use taiga_sim::animals::Kind;
+use taiga_sim::depths::{self, System};
+use taiga_sim::hearing::{Hearing, Way};
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::overview::Progress;
-use taiga_sim::torus::near;
-use taiga_sim::{Block, DAY, Flat, Input, Point, Sim, Sound, TICK, climate};
+use taiga_sim::places::Places;
+use taiga_sim::torus::{near, off};
+use taiga_sim::{Block, DAY, Flat, Input, Material, Noise, Point, Sim, Sound, TICK, TICK_RATE, climate};
 
 /// How many messages may wait. If nothing plays them anymore, more are dropped.
 const MESSAGES: usize = 256;
 /// And how many songs, until they're composed.
 const SONGS: usize = 16;
-/// Fires farther than this aren't heard.
-const FIRE_REACH: f32 = 16.0;
-/// Nor gaps in walls.
-const GAP_REACH: f32 = 14.0;
 /// How far to each side gusts are heard from, in blocks.
 const GUST_APART: f32 = 10.0;
 /// Ticks between looking for running water.
 const WATER_TICKS: u32 = 20;
+/// How many ticks it takes to look how sounds get to the player, so that none takes long. They don't get far in that time.
+const HEARING_TICKS: u32 = 6;
+/// How long those that are composed are at most, about, in ticks.
+const LONGEST: u32 = 10 * TICK_RATE as u32;
 
 pub struct Audio {
     library: Library,
-    random: Random,
-    waters: [Option<(IVec3, f32)>; WATERS],
+    listener: Listener,
+    waters: Waters,
     until_water: u32,
     /// Nothing if there's nothing to play it on.
     output: Option<(cpal::Stream, SyncSender<Message>)>,
@@ -44,9 +49,10 @@ pub struct Audio {
 
 /// Something that's heard from now on.
 struct Heard {
+    id: u32,
     sound: Sound,
     variant: usize,
-    at: Vec3,
+    way: Way,
     gain: f32,
     reach: f32,
     pitch: f32,
@@ -54,14 +60,125 @@ struct Heard {
 
 impl Heard {
     fn play(&self, samples: Arc<[f32]>) -> Message {
-        let Self { at, gain, reach, pitch, .. } = *self;
-        Message::Play(Play { samples, at, gain, reach, pitch })
+        let Self { id, way, gain, reach, pitch, .. } = *self;
+        Message::Play(Play { id, samples, way, gain, reach, pitch })
     }
+}
+
+/// Where water runs, and how loud: up to 1.
+type Waters = [Option<(IVec3, f32)>; WATERS];
+
+/// One that may still be playing.
+struct Playing {
+    id: u32,
+    at: Point,
+    reach: f32,
+    /// How long it still may, in ticks.
+    left: u32,
+}
+
+/// Works out how what there is to hear gets to the player.
+struct Listener {
+    random: Random,
+    /// Not known before the first tick.
+    hearing: Option<Hearing>,
+    /// The one that comes after it, which isn't done.
+    next: Hearing,
+    scene: Scene,
+    playing: Vec<Playing>,
+    /// How many sounds there were.
+    count: u32,
+}
+
+impl Listener {
+    fn new() -> Self {
+        Self {
+            random: Random::new(1),
+            hearing: None,
+            next: Hearing::begin(Point::ZERO),
+            scene: Scene::default(),
+            playing: Vec::new(),
+            count: 0,
+        }
+    }
+
+    /// After each tick. Returns what began to sound in it. `change` gets how what still sounds is heard from now on.
+    fn listen(&mut self, sim: &Sim, library: &Library, waters: &Waters, mut change: impl FnMut(Message)) -> Vec<Heard> {
+        self.playing.iter_mut().for_each(|playing| playing.left -= 1);
+        self.playing.retain(|playing| playing.left > 0);
+        let ears = sim.player.eye(1.0);
+        let (hearing, is_new) = match self.hearing.take() {
+            Some(_) if self.next.go_on(&sim.world, HEARING_TICKS as usize) => {
+                (std::mem::replace(&mut self.next, Hearing::begin(ears)), true)
+            }
+            Some(old) => (old, false),
+            None => {
+                self.next = Hearing::begin(ears);
+                (Hearing::new(&sim.world, ears), true)
+            }
+        };
+        if is_new {
+            self.scene = scene(sim, &hearing, waters);
+        }
+        // Each in one of the ticks.
+        for &Playing { id, at, reach, left } in &self.playing {
+            if left.is_multiple_of(HEARING_TICKS) {
+                change(Message::Way(id, way(sim, &hearing, at, reach)));
+            }
+        }
+        let heard = self.noises(sim, library, &hearing);
+        self.hearing = Some(hearing);
+        heard
+    }
+
+    /// What's heard all the time, from where the player is now.
+    fn scene(&self, sim: &Sim, volume: f32) -> Scene {
+        Scene { ears: sim.player.eye(1.0).raw(), yaw: sim.player.yaw, volume, ..self.scene }
+    }
+
+    /// What made a sound in the last tick and is close enough.
+    fn noises(&mut self, sim: &Sim, library: &Library, hearing: &Hearing) -> Vec<Heard> {
+        let ears = sim.player.eye(1.0);
+        let mut all = Vec::new();
+        for noise in &sim.noises {
+            let (gain, reach) = loudness(noise.sound);
+            if noise.at.distance(ears) >= reach {
+                continue;
+            }
+            self.count = self.count.wrapping_add(1);
+            let variant = self.random.between(0.0, 10_000.0) as usize;
+            // Birds have a voice of their own.
+            let (pitch, left) = if is_composed(noise.sound) {
+                (1.0, LONGEST)
+            } else {
+                let pitch = self.random.between(0.93, 1.07);
+                let seconds = library.get(noise.sound, variant).len() as f32 / RATE / pitch;
+                (pitch, (seconds / TICK).ceil() as u32)
+            };
+            self.playing.push(Playing { id: self.count, at: noise.at, reach, left });
+            all.push(Heard {
+                id: self.count,
+                sound: noise.sound,
+                variant,
+                way: way(sim, hearing, noise.at, reach),
+                gain: gain * noise.loud * self.random.between(0.85, 1.0),
+                reach,
+                pitch,
+            });
+        }
+        all
+    }
+}
+
+/// How something's heard. If it can't be now, it may be later, as when a door opens.
+fn way(sim: &Sim, hearing: &Hearing, at: Point, reach: f32) -> Way {
+    let nothing = Way { left: [0.0; 2], ..Way::straight(at.near(sim.player.eye(1.0))) };
+    hearing.way(&sim.world, at, reach).unwrap_or(nothing)
 }
 
 /// Something that's as loud wherever the player is, or goes.
 fn all_around(samples: Arc<[f32]>, gain: f32) -> Message {
-    Message::Play(Play { samples, at: Vec3::ZERO, gain, reach: f32::INFINITY, pitch: 1.0 })
+    Message::Play(Play { id: 0, samples, way: Way::straight(Vec3::ZERO), gain, reach: f32::INFINITY, pitch: 1.0 })
 }
 
 /// Returns where to send what's to be composed and then played.
@@ -88,7 +205,7 @@ impl Audio {
     pub fn silent() -> Self {
         Self {
             library: Library::new(),
-            random: Random::new(1),
+            listener: Listener::new(),
             waters: [None; WATERS],
             until_water: 0,
             output: None,
@@ -107,13 +224,15 @@ impl Audio {
     /// After each tick: play what made a sound.
     pub fn play(&mut self, sim: &Sim) {
         self.until_water = self.until_water.saturating_sub(1);
-        for heard in noises(sim, &mut self.random) {
+        let mut changes = Vec::new();
+        for heard in self.listener.listen(sim, &self.library, &self.waters, |change| changes.push(change)) {
             if !is_composed(heard.sound) {
                 self.tell(heard.play(self.library.get(heard.sound, heard.variant)));
             } else if let Some(composer) = &self.composer {
                 let _ = composer.try_send(heard);
             }
         }
+        changes.into_iter().for_each(|change| self.tell(change));
     }
 
     /// What to ask the server now, if anything.
@@ -157,7 +276,7 @@ impl Audio {
 
     /// Each frame.
     pub fn update(&self, sim: &Sim, volume: f32) {
-        self.tell(Message::Scene(Scene { waters: self.waters, ..scene(sim, volume) }));
+        self.tell(Message::Scene(self.listener.scene(sim, volume)));
     }
 }
 
@@ -176,27 +295,6 @@ fn rises(left: Duration) -> f32 {
     (1.0 - left.as_secs_f32() / LAST as f32).max(0.0)
 }
 
-/// What made a sound in the last tick and is close enough.
-fn noises(sim: &Sim, random: &mut Random) -> Vec<Heard> {
-    let ears = sim.player.eye(1.0);
-    let mut all = Vec::new();
-    for noise in &sim.noises {
-        let (gain, reach) = loudness(noise.sound);
-        if noise.at.distance(ears) < reach {
-            all.push(Heard {
-                sound: noise.sound,
-                variant: random.between(0.0, 10_000.0) as usize,
-                at: noise.at.near(ears),
-                gain: gain * noise.loud * random.between(0.85, 1.0),
-                reach,
-                // Birds have a voice of their own.
-                pitch: if is_composed(noise.sound) { 1.0 } else { random.between(0.93, 1.07) },
-            });
-        }
-    }
-    all
-}
-
 fn distance(p: IVec3, ears: Point) -> f32 {
     ears.distance(p.as_vec3() + 0.5)
 }
@@ -207,29 +305,28 @@ fn nearest<const N: usize>(mut all: Vec<(IVec3, f32)>, ears: Point) -> [Option<(
     std::array::from_fn(|i| all.get(i).map(|&(p, loud)| (near(p, here), loud)))
 }
 
-fn scene(sim: &Sim, volume: f32) -> Scene {
+fn scene(sim: &Sim, hearing: &Hearing, waters: &Waters) -> Scene {
     let ears = sim.player.eye(1.0);
-    let mut near: Vec<_> = sim.fires.keys().map(|&p| (p, sim.flames(p) * (1.0 + 1.5 * sim.blown(p)))).collect();
-    near.retain(|f| distance(f.0, ears) < FIRE_REACH && f.1 > 0.0);
-    let fires = nearest(near, ears);
+    let mut fires: Vec<_> = sim.fires.keys().map(|&p| (p, sim.flames(p) * (1.0 + 1.5 * sim.blown(p)))).collect();
+    fires.retain(|f| distance(f.0, ears) < FIRE_REACH && f.1 > 0.0);
+    let source = |at: IVec3, loud, pitch, reach| {
+        let way = hearing.way(&sim.world, Point::from(at.as_vec3() + 0.5), reach)?;
+        Some(Source { at, way, loud, pitch })
+    };
     let weather = sim.weather().at(sim.player.pos);
-    let (wind, rain, under_roof) = (weather.wind, weather.rain, sim.is_under_roof());
-    let indoors = sim.heat.room().is_some();
     let (sin, cos) = sim.player.yaw.sin_cos();
     let right = Vec3::new(cos, 0.0, sin) * GUST_APART;
-    let gust = [-right, right].map(|side| sim.weather().gust_part(ears + side));
-    let gaps = gaps(sim, ears);
     Scene {
-        ears: ears.raw(),
-        yaw: sim.player.yaw,
-        wind,
-        gust,
-        gaps,
-        indoors,
-        rain,
-        under_roof,
-        fires,
-        volume,
+        wind: weather.wind,
+        gust: [-right, right].map(|side| sim.weather().gust_part(ears + side)),
+        rain: weather.rain,
+        outside: hearing.outside(STORM_REACH),
+        echo: hearing.echo(),
+        // A fire that's blown on roars and crackles faster.
+        fires: nearest(fires, ears)
+            .map(|f| f.and_then(|(p, loud)| source(p, loud, loud.max(1.0).powf(0.3), FIRE_REACH))),
+        waters: waters.map(|w| w.and_then(|(p, loud)| source(p, loud, 1.0, WATER_REACH))),
+        gaps: gaps(sim, ears).map(|g| g.and_then(|(p, loud, pitch)| source(p, loud, pitch, GAP_REACH))),
         ..Scene::default()
     }
 }
@@ -311,11 +408,18 @@ fn start<T: SizedSample + FromSample<f32>>(
     Ok(stream)
 }
 
-/// Write every sound to a folder, and a few scenes, to listen to without playing.
-pub fn write_all(folder: &str) -> std::io::Result<()> {
+/// Write every sound to a folder, and a few scenes, to listen to without playing: those with this in their names.
+pub fn write_all(folder: &str, named: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
     let library = Library::new();
+    let record = |name: String, frames: &dyn Fn() -> Vec<[f32; 2]>| {
+        let is_wanted = name.contains(named);
+        if is_wanted { std::fs::write(format!("{folder}/{name}.wav"), wav(&frames())) } else { Ok(()) }
+    };
     let save = |name: &str, scene: Scene, seconds: f32, plays: Vec<Play>| {
+        if !name.contains(named) {
+            return Ok(());
+        }
         let mut mixer = Mixer::of(RATE, &library);
         mixer.tell(Message::Scene(scene));
         // Let the wind settle.
@@ -338,24 +442,32 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
             let samples = library.get(sound, i);
             let seconds = samples.len() as f32 / RATE + 0.1;
             let name = if i > 0 { format!("{name}-{}", i + 1) } else { name.clone() };
-            save(&name, calm, seconds, vec![Play { samples, at: Vec3::NEG_Z, gain, reach, pitch: 1.0 }])?;
+            save(
+                &name,
+                calm,
+                seconds,
+                vec![Play { id: 0, samples, way: Way::straight(Vec3::NEG_Z), gain, reach, pitch: 1.0 }],
+            )?;
         }
     }
     let mut fires = [None; FIRES];
-    fires[0] = Some((IVec3::new(0, -1, -2), 1.0));
+    let at = IVec3::new(0, -1, -2);
+    let source = Some(Source { at, way: Way::straight(at.as_vec3() + 0.5), loud: 1.0, pitch: 1.0 });
+    fires[0] = source;
     let mut waters = [None; WATERS];
-    waters[0] = Some((IVec3::new(0, -1, -2), 1.0));
+    waters[0] = source;
     save("scene-water", Scene { waters, ..calm }, 12.0, vec![])?;
     save("scene-calm", calm, 10.0, vec![])?;
     save("scene-rain", Scene { rain: 1.0, ..calm }, 10.0, vec![])?;
-    save("scene-rain-indoors", Scene { rain: 1.0, under_roof: true, ..calm }, 10.0, vec![])?;
     save("scene-fire", Scene { fires, ..calm }, 12.0, vec![])?;
-    std::fs::write(format!("{folder}/opening.wav"), wav(&opening(&library)))?;
+    record("opening".into(), &|| opening(&library))?;
+    record("walk-house".into(), &|| walk_through_house(&library))?;
+    record("walk-cave".into(), &|| walk_into_cave(&library, false))?;
+    record("walk-hall".into(), &|| walk_into_cave(&library, true))?;
     for (strength, wind) in [("mild", 0.9..1.2), ("worst", 1.8..9.0)] {
         for indoors in [false, true] {
             let place = if indoors { "indoors" } else { "outdoors" };
-            let frames = storm(&library, wind.clone(), indoors);
-            std::fs::write(format!("{folder}/storm-{strength}-{place}.wav"), wav(&frames))?;
+            record(format!("storm-{strength}-{place}"), &|| storm(&library, wind.clone(), indoors))?;
         }
     }
     // At sunrise in spring, at noon in summer, and in winter.
@@ -368,7 +480,7 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
         ("winter", Kind::GreatTit, winter, false),
         ("running-through", Kind::Robin, dawn, true),
     ] {
-        std::fs::write(format!("{folder}/woods-{name}.wav"), wav(&woods(&library, kind, time, walks)))?;
+        record(format!("woods-{name}"), &|| woods(&library, kind, time, walks))?;
     }
     Ok(())
 }
@@ -401,43 +513,180 @@ fn opening(library: &Library) -> Vec<[f32; 2]> {
 /// How long storms are listened to, in seconds.
 const STORM: f32 = 40.0;
 
-/// What's heard in a storm in the forest, with wind about this strong. There's a house: with an open door as heard from
-/// outdoors; or from inside, with a closed one, and a hole in the roof for smoke.
-fn storm(library: &Library, wind: Range<f32>, indoors: bool) -> Vec<[f32; 2]> {
-    let mut sim = Sim::new(SEED, 4);
+/// Have a tick go by in which nothing happens to the player.
+fn calmly(sim: &mut Sim) {
+    sim.vitals = taiga_sim::Vitals::default();
+    sim.tick(&Input::default());
+}
+
+/// Have the land around the player load, and make it storm there, with wind about this strong, for as long as it's listened
+/// to.
+fn stormy(sim: &mut Sim, wind: Range<f32>) {
     let here = sim.player.pos;
     let mut times = (0..).map(|i| climate::WINTER + f64::from(i) * 20.0).take_while(|&t| t < climate::SPRING);
-    let blows = |t: f64| wind.contains(&taiga_sim::Weather::new(SEED, t).at(here).wind);
-    // For as long as it's listened to.
+    let blows = |t: f64| wind.contains(&taiga_sim::Weather::new(sim.world.seed(), t).at(here).wind);
     sim.time = times.find(|&t| [0.0, 30.0, 60.0].iter().all(|s| blows(t + s))).expect("there are such storms");
     sim.animals.spawning = false;
-    let calmly = |sim: &mut Sim| {
-        sim.vitals = taiga_sim::Vitals::default();
-        sim.tick(&Input::default());
-    };
     while !sim.world.is_settled() {
-        calmly(&mut sim);
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        calmly(sim);
+        std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// Build a house of planks with an open door to the west, a fire, and a hole in the roof for its smoke. Returns the middle of
+/// its floor.
+fn house(sim: &mut Sim) -> IVec3 {
     let floor = sim.player.pos.floor().as_ivec3() - IVec3::Y;
     for (x, y, z) in (0..6 * 5 * 6).map(|i| (i / 30, i / 6 % 5, i % 6)) {
         let is_inside = (1..5).contains(&x) && (1..4).contains(&y) && (1..5).contains(&z);
         sim.world.set(floor + IVec3::new(x - 2, y, z - 2), if is_inside { Block::Air } else { Block::Planks });
     }
-    let door = floor + IVec3::new(-2, 1, 0);
-    let halves = if indoors { [Block::Door, Block::DoorTop] } else { [Block::OpenDoor, Block::OpenDoorTop] };
-    sim.world.set(door, halves[0]);
-    sim.world.set(door + IVec3::Y, halves[1]);
+    set_door(sim, floor, [Block::OpenDoor, Block::OpenDoorTop]);
+    sim.world.set(floor + IVec3::new(2, 4, 2), Block::Air);
+    let fire = floor + IVec3::new(2, 1, 2);
+    sim.world.set(fire, Block::LitCampfire);
+    sim.fires.insert(fire, 300.0);
+    floor
+}
+
+fn set_door(sim: &mut Sim, floor: IVec3, halves: [Block; 2]) {
+    for (y, half) in (1..).zip(halves) {
+        sim.world.set(floor + IVec3::new(-2, y, 0), half);
+    }
+}
+
+/// Where someone's feet are who stands in a cell.
+fn standing(cell: IVec3) -> Vec3 {
+    cell.as_vec3() + Vec3::new(0.5, 0.01, 0.5)
+}
+
+/// What's heard in a storm in the forest, with wind about this strong. There's a house: with an open door as heard from
+/// outdoors; or from inside, with a closed one.
+fn storm(library: &Library, wind: Range<f32>, indoors: bool) -> Vec<[f32; 2]> {
+    let mut sim = Sim::new(SEED, 4);
+    stormy(&mut sim, wind);
+    let floor = house(&mut sim);
     if indoors {
-        sim.world.set(floor + IVec3::new(2, 4, 2), Block::Air);
-        let fire = floor + IVec3::new(2, 1, 2);
-        sim.world.set(fire, Block::LitCampfire);
-        sim.fires.insert(fire, 300.0);
-        sim.player.pos = Point::from((floor + IVec3::Y).as_vec3() + Vec3::new(0.5, 0.01, 0.5));
+        set_door(&mut sim, floor, [Block::Door, Block::DoorTop]);
+        sim.player.pos = standing(floor + IVec3::Y).into();
     } else {
-        sim.player.pos = sim.world.prepare(door.x - 7, door.z + 3);
+        sim.player.pos = sim.world.prepare(floor.x - 9, floor.z + 3);
     }
     record(library, &mut sim, 5.0, STORM, |sim, _| calmly(sim))
+}
+
+/// How fast someone walks who's listened to, in blocks per second, and how far they get with a step.
+const WALKS: f32 = 3.0;
+const STEPS: f32 = 1.9;
+
+/// Have the player be so far along a way, looking on along it, as each tick goes by. Their steps are heard.
+fn walk_on(sim: &mut Sim, way: &[IVec3], blocks: f32) {
+    calmly(sim);
+    let at = |blocks: f32| {
+        let along = blocks.clamp(0.0, (way.len() - 1) as f32);
+        let i = along as usize;
+        standing(way[i]).lerp(standing(way[(i + 1).min(way.len() - 1)]), along.fract())
+    };
+    let (feet, ahead) = (at(blocks), at(blocks + 3.0) - at(blocks));
+    sim.player.pos = feet.into();
+    sim.player.velocity = Vec3::ZERO;
+    if ahead.length() > 0.5 {
+        let turn = (ahead.x.atan2(-ahead.z) - sim.player.yaw).sin();
+        sim.player.yaw += turn * 0.05;
+    }
+    let steps = |blocks: f32| (blocks.clamp(0.0, (way.len() - 1) as f32) / STEPS) as i32;
+    if steps(blocks) > steps(blocks - WALKS * TICK) {
+        let ground = sim.world.at(way[blocks as usize] - IVec3::Y).and_then(Material::of);
+        noise(sim, Sound::Step(ground.unwrap_or(Material::Earth)), feet);
+    }
+}
+
+fn noise(sim: &mut Sim, sound: Sound, at: impl Into<Point>) {
+    sim.noises.push(Noise { sound, at: at.into(), loud: 1.0 });
+}
+
+/// Someone comes to a house in the worst storm, goes in, closes the door after them, and later opens it again.
+fn walk_through_house(library: &Library) -> Vec<[f32; 2]> {
+    let mut sim = Sim::new(SEED, 4);
+    stormy(&mut sim, 1.8..9.0);
+    let floor = house(&mut sim);
+    let way: Vec<_> = (-10..=0).map(|x| floor + IVec3::new(x, 1, 0)).collect();
+    // Nothing's in their way.
+    way.iter()
+        .flat_map(|&p| [p, p + IVec3::Y])
+        .filter(|p| p.x < floor.x - 2)
+        .for_each(|p| sim.world.set(p, Block::Air));
+    let second = |s: f32| (s / TICK) as i32;
+    record(library, &mut sim, 5.0, STORM, move |sim, tick| {
+        walk_on(sim, &way, (tick as f32 * TICK - 6.0) * WALKS);
+        let halves = if tick == second(14.0) {
+            [Block::Door, Block::DoorTop]
+        } else if tick == second(30.0) {
+            [Block::OpenDoor, Block::OpenDoorTop]
+        } else {
+            return;
+        };
+        set_door(sim, floor, halves);
+        noise(sim, Sound::Door, (floor + IVec3::new(-2, 1, 0)).as_vec3() + 0.5);
+    })
+}
+
+/// Someone goes into a deep cave from the worst storm, or down there into its first hall. They dig, and hear a bear growl
+/// where they came from.
+fn walk_into_cave(library: &Library, in_hall: bool) -> Vec<[f32; 2]> {
+    let systems = depths::near(SEED, -4000, -4000, 8000);
+    let hall = |s: &System| s.hall_middles.iter().copied().min_by_key(|h| off(*h, s.mouth).length_squared());
+    let nearest = systems.iter().filter_map(|s| Some((s.mouth, hall(s)?)));
+    let (mouth, hall) = nearest.min_by_key(|(mouth, hall)| off(*hall, *mouth).length_squared()).expect("there's one");
+    let mut sim = Sim::new(SEED, 8);
+    sim.player.pos = sim.world.prepare(mouth.x, mouth.z);
+    stormy(&mut sim, 1.8..9.0);
+    let mut way = way_down(&sim, mouth, hall);
+    println!("{} blocks from {mouth} down to {hall}", way.len());
+    if in_hall {
+        way.drain(..way.len() - 40)
+    } else {
+        way.drain(way.len().min(100)..)
+    };
+    let walk = way.len() as f32 / WALKS;
+    let second = |s: f32| (s / TICK) as i32;
+    let bear = way[way.len() - 18].as_vec3() + 0.5;
+    record(library, &mut sim, 5.0, walk + 17.0, move |sim, tick| {
+        walk_on(sim, &way, (tick as f32 * TICK - 5.0) * WALKS);
+        let there = tick - second(5.0 + walk);
+        if [2.0, 2.6, 3.2, 3.8].map(second).contains(&there) {
+            noise(sim, Sound::Dig(Material::Stone), sim.player.pos + Vec3::new(1.0, 1.0, 0.5));
+        }
+        if there == second(8.0) {
+            noise(sim, Sound::BearGrowl, bear);
+        }
+    })
+}
+
+/// The shortest way for someone who walks.
+fn way_down(sim: &Sim, from: IVec3, to: IVec3) -> Vec<IVec3> {
+    let is_free = |p: IVec3| sim.world.at(p).is_some_and(|b| !b.is_solid());
+    let stands = |p: IVec3| is_free(p) && is_free(p + IVec3::Y) && !is_free(p - IVec3::Y);
+    let on_ground =
+        |p: IVec3| (-4..=4).map(|y| p + IVec3::Y * y).filter(|&p| stands(p)).min_by_key(|q| (q.y - p.y).abs());
+    let (from, to) = (on_ground(from).expect("it's loaded"), on_ground(to).expect("it's loaded"));
+    let mut came_from = Places::default();
+    came_from.insert(to, to);
+    let mut next = std::collections::VecDeque::from([to]);
+    while let Some(p) = next.pop_front().filter(|&p| p != from) {
+        for (y, way) in (-2..=2).flat_map(|y| taiga_sim::FLAT_SIDES.map(|way| (y, way))) {
+            let there = p + way + IVec3::Y * y;
+            if stands(there) && !came_from.contains_key(&there) {
+                came_from.insert(there, p);
+                next.push_back(there);
+            }
+        }
+    }
+    let mut way = vec![from];
+    while let Some(&p) = way.last().and_then(|p| came_from.get(p)).filter(|_| way.last() != Some(&to)) {
+        way.push(p);
+    }
+    way
 }
 
 /// What's heard for so many seconds, after so many for everything to get going. `go_on` has a tick go by: those that are
@@ -450,23 +699,34 @@ fn record(
     mut go_on: impl FnMut(&mut Sim, i32),
 ) -> Vec<[f32; 2]> {
     let mut mixer = Mixer::of(RATE, library);
-    let mut random = Random::new(1);
+    let mut listener = Listener::new();
+    let (mut took, mut mixing) = (Vec::new(), Duration::ZERO);
     let mut frames = Vec::new();
     for tick in -(before / TICK) as i32..(seconds / TICK) as i32 {
         go_on(sim, tick);
-        mixer.tell(Message::Scene(scene(sim, 1.0)));
-        hear(&mut mixer, sim, library, &mut random);
-        let heard = (0..(RATE * TICK) as usize).map(|_| mixer.frame());
-        if tick < 0 { heard.for_each(drop) } else { frames.extend(heard) }
+        let waters = nearest(sim.world.running_water(sim.player.pos), sim.player.eye(1.0));
+        let start = Instant::now();
+        let all = listener.listen(sim, library, &waters, |change| mixer.tell(change));
+        took.push(start.elapsed());
+        for heard in all {
+            mixer.tell(heard.play(library.get(heard.sound, heard.variant)));
+        }
+        mixer.tell(Message::Scene(listener.scene(sim, 1.0)));
+        let start = Instant::now();
+        let heard: Vec<_> = (0..(RATE * TICK) as usize).map(|_| mixer.frame()).collect();
+        mixing += start.elapsed();
+        if tick >= 0 {
+            frames.extend(heard);
+        }
     }
+    let (all, longest) = (took.iter().sum::<Duration>(), took.iter().max().copied().unwrap_or_default());
+    let share = |time: Duration| 100.0 * time.as_secs_f32() / (took.len() as f32 * TICK);
+    println!(
+        "listening took {:.2}% of a core, and {longest:.2?} in the longest tick; mixing took {:.2}%",
+        share(all),
+        share(mixing)
+    );
     frames
-}
-
-/// Have a mixer play what made a sound in the last tick.
-fn hear(mixer: &mut Mixer, sim: &Sim, library: &Library, random: &mut Random) {
-    for heard in noises(sim, random) {
-        mixer.tell(heard.play(library.get(heard.sound, heard.variant)));
-    }
 }
 
 /// How long woods are listened to, in seconds.
@@ -477,16 +737,16 @@ fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]>
     let mut sim = Sim::new(SEED, 5);
     sim.time = time;
     sim.player.pos = sim.world.prepare(0, 0);
-    let calmly = |sim: &mut Sim, input: &Input| {
+    let go_on = |sim: &mut Sim, input: &Input| {
         sim.vitals = taiga_sim::Vitals::default();
         sim.tick(input);
     };
     let settle = |sim: &mut Sim| {
         for _ in 0..60 {
-            calmly(sim, &Input::default());
+            go_on(sim, &Input::default());
         }
         while !sim.world.is_settled() {
-            calmly(sim, &Input::default());
+            go_on(sim, &Input::default());
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     };
@@ -504,7 +764,7 @@ fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]>
     record(library, &mut sim, 20.0, WOODS, |sim, tick| {
         let on = walks && (0..(WOODS / 3.0 / TICK) as i32).contains(&(tick - (10.0 / TICK) as i32));
         let walk = if on { Vec2::Y } else { Vec2::ZERO };
-        calmly(sim, &Input { walk, run: on, jump: on, ..Default::default() });
+        go_on(sim, &Input { walk, run: on, jump: on, ..Default::default() });
     })
 }
 
