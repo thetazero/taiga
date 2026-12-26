@@ -1334,6 +1334,11 @@ impl Block {
         self.is_full_log() || self.is_thin_log()
     }
 
+    /// Whether it's one that a trunk is made of.
+    pub(crate) fn is_upright_log(self) -> bool {
+        self.is_log() && self.axis() == IVec3::Y
+    }
+
     pub fn is_full_log(self) -> bool {
         use Block::*;
         matches!(self.upright(), SpruceLog | BirchLog | PineLog | LarchLog | DeadLog)
