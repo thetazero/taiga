@@ -83,10 +83,25 @@ impl Columns {
             let along_x = (i + width < self.columns.len()).then_some(i + width);
             let along_z = ((i + 1) % width != 0).then_some(i + 1);
             for there in along_x.into_iter().chain(along_z) {
-                for (a, b) in here.clone().flat_map(|a| self.columns[there].clone().map(move |b| (a, b))) {
-                    let passes = touching(&self.parts[a], &self.parts[b]);
-                    if passes > 0.0 {
-                        links.push(Link { parts: [a, b], passes });
+                let there = self.columns[there].clone();
+                // The layers of ground go down, so those before the first that touches one don't touch the next either.
+                let ground = there.end.min(there.start + LAYERS);
+                let mut first = there.start;
+                for a in here.clone() {
+                    let part = &self.parts[a];
+                    if a == here.start + LAYERS {
+                        // The water starts from the top again.
+                        first = there.start;
+                    }
+                    while first < ground && self.parts[first].low >= part.high {
+                        first += 1;
+                    }
+                    let layers = (first..ground).take_while(|&b| self.parts[b].high > part.low);
+                    for b in layers.chain(ground..there.end) {
+                        let passes = touching(part, &self.parts[b]);
+                        if passes > 0.0 {
+                            links.push(Link { parts: [a, b], passes });
+                        }
                     }
                 }
             }
@@ -323,6 +338,22 @@ mod tests {
         // What's only higher up doesn't touch it.
         let apart = Part { low: 11, high: 12, ..columns.parts[LAYERS] };
         assert_eq!(touching(&apart, &columns.parts[LAYERS]), 0.0);
+    }
+
+    #[test]
+    fn all_that_touches_is_linked() {
+        // Steps, cliffs and water, deep and shallow.
+        let of = [(3, None), (4, None), (9, None), (40, None), (2, Some(0.0)), (-30, Some(0.0)), (9, Some(0.0))];
+        let columns = rows(&of.map(|(top, wet)| (ground(top, 0.0), wet)));
+        let mut all = Vec::new();
+        for (i, here) in columns.columns.iter().enumerate() {
+            let beside = [(i + of.len(), i + of.len() < columns.columns.len()), (i + 1, (i + 1) % of.len() != 0)];
+            for (there, _) in beside.into_iter().filter(|b| b.1) {
+                let pairs = here.clone().flat_map(|a| columns.columns[there].clone().map(move |b| [a, b]));
+                all.extend(pairs.filter(|&[a, b]| touching(&columns.parts[a], &columns.parts[b]) > 0.0));
+            }
+        }
+        assert_eq!(columns.links().into_iter().map(|l| l.parts).collect::<Vec<_>>(), all);
     }
 
     #[test]
