@@ -1251,7 +1251,7 @@ impl Animal {
     }
 
     /// Have it be told apart from others, if it can't be yet. `tags` is the last `tag` that was given.
-    fn tag_from(&mut self, tags: &mut u32) {
+    pub(crate) fn tag_from(&mut self, tags: &mut u32) {
         if self.tag == 0 {
             *tags += 1;
             self.tag = *tags;
