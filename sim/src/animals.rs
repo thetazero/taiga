@@ -725,6 +725,8 @@ pub struct Animal {
     ashore: f32,
     /// Where a beaver is in its lodge, if it is.
     pub(crate) den: Option<Den>,
+    /// The `middle` of the lodge that it fells trees for, or brings a log to.
+    pub(crate) works_on: Option<IVec3>,
     /// The tree that it's felling, and seconds until it looks for one.
     pub(crate) felling: Option<IVec3>,
     pub(crate) until_fell: f32,
@@ -1165,6 +1167,7 @@ impl Animal {
             rest: Rest::default(),
             ashore: 0.0,
             den: None,
+            works_on: None,
             felling: None,
             until_fell: 0.0,
             climb: None,

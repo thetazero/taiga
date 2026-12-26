@@ -405,8 +405,8 @@ saved! {
         pile: f32, shown: Option<(u32, u32)>, outdated: bool,
         /// How much of the top block of its pile is eaten.
         eaten: Option<f32>,
-        /// Whether they're still building it.
-        unfinished: bool,
+        /// Whether they're still building it, and for how many blocks they brought enough that aren't there yet.
+        unfinished: bool, brought: u32,
         /// When its land was last loaded, unless it was as this was saved.
         left: Option<f64>, }
     Nest {
