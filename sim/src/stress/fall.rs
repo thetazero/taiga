@@ -88,7 +88,9 @@ impl FallingBlock {
     fn hits(&self, animal: &Animal) -> bool {
         let overlap = |pos: Point, body: Body| body.touches(pos, Vec3::ONE);
         let before = Body { pos: animal.previous_pos, ..animal.body() };
-        !animal.is_dead() && overlap(self.pos, animal.body()) && !overlap(self.previous_pos, before)
+        // Beavers know how to stay clear of a tree that comes down.
+        let dodges = animal.kind.has_lodge() && (self.block.is_log() || self.block.is_leaves());
+        !dodges && !animal.is_dead() && overlap(self.pos, animal.body()) && !overlap(self.previous_pos, before)
     }
 
     fn touches(&self, player: &player::Player) -> bool {
@@ -229,5 +231,26 @@ impl Sim {
         for (item, batch) in falling.gives {
             self.drop_item(item, batch, p.as_vec3() + 0.5);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animals::Kind;
+
+    #[test]
+    fn a_tree_that_comes_down_hurts_all_but_beavers() {
+        let falls = |block| FallingBlock {
+            block,
+            pos: Vec3::Y.into(),
+            previous_pos: (Vec3::Y * 9.0).into(),
+            speed: 1.0,
+            gives: Vec::new(),
+            has_hurt: Vec::new(),
+        };
+        let at = |kind| Animal::at(kind, Point::from(Vec3::Y + 0.5));
+        assert!(falls(Block::BirchLog).hits(&at(Kind::Wolf)) && falls(Block::Stone).hits(&at(Kind::Beaver)));
+        assert!(!falls(Block::BirchLog).hits(&at(Kind::Beaver)));
     }
 }

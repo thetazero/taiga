@@ -65,9 +65,10 @@ const FELLS_ONE: f32 = 0.1;
 const STOCKS: f32 = FELLS_ONE * TREE_GIVES / DAYS;
 const TWIGS: f32 = 0.03;
 /// How many logs a tree is that nobody sees them fell, and how many blocks of a lodge they make of one, with mud and sticks:
-/// it takes a beaver a day or two to build all of it.
+/// all of it takes about 13 logs, which even a lake with
+/// few trees has.
 const TREE_LOGS: usize = 8;
-const LOG_BUILDS: usize = 8;
+const LOG_BUILDS: usize = 16;
 /// How close to a block that they add nothing that moves may be, in blocks.
 const BUILDS_FROM: f32 = 2.0;
 const BRANCHES_FEED: f32 = 7300.0;
