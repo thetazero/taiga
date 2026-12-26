@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>taiga server</title>
+<style>
+  :root { color-scheme: dark; --page: #0b0b0b; --card: #191919; --ink: #efefef; --dim: #9c9c9c; --grid: #303030; --axis: #474747; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--page); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; padding: 20px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 16px; }
+  h1 { font-size: 18px; }
+  #now { color: var(--dim); margin-right: auto; }
+  button { padding: 6px 12px; border: 0; border-radius: 6px; background: var(--card); color: var(--dim); font: inherit; cursor: pointer; }
+  button[aria-pressed=true] { background: var(--grid); color: var(--ink); }
+  button:focus-visible { outline: 2px solid #338ced; }
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 16px; }
+  section { background: var(--card); border-radius: 8px; padding: 14px 16px 8px; min-width: 0; }
+  h2 { font-size: 14px; }
+  h2 span { color: var(--dim); font-weight: 400; }
+  .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; min-height: 20px; color: var(--dim); font-size: 12px; }
+  .key::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; background: var(--color); }
+  .limit::before { content: ""; display: inline-block; width: 16px; margin-right: 5px; border-top: 2px dashed var(--dim); vertical-align: middle; }
+  svg { display: block; width: 100%; height: 200px; }
+  svg text { fill: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+  #tip { position: fixed; z-index: 1; pointer-events: none; padding: 8px 10px; border-radius: 6px; background: #000d; border: 1px solid var(--axis); font-size: 12px; white-space: nowrap; }
+  #tip div { display: flex; gap: 16px; justify-content: space-between; }
+  #tip b { font-variant-numeric: tabular-nums; }
+  details { margin-top: 16px; color: var(--dim); }
+  summary { cursor: pointer; }
+  .wide { overflow-x: auto; }
+  table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 3px 12px; text-align: right; border-bottom: 1px solid var(--grid); font-weight: 400; white-space: nowrap; }
+</style>
+<header>
+  <h1>taiga server</h1>
+  <p id="now"></p>
+  <div id="spans"></div>
+</header>
+<main></main>
+<details>
+  <summary>As a table, newest first</summary>
+  <div class="wide"><table></table></div>
+</details>
+<div id="tip" hidden></div>
+<script>
+  const COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+  const SPANS = { '10 min': 600, '1 hour': 3600, '6 hours': 21600, '1 day': 86400, '1 week': 604800 };
+  const number = (v) => v >= 100 ? Math.round(v).toLocaleString('en') : v >= 10 ? v.toFixed(1) : v.toFixed(v ? 2 : 0);
+  const whole = (v) => String(Math.round(v));
+  const ms = (v) => `${number(v)} ms`, mb = (v) => `${whole(v)} MB`, percent = (v) => `${number(v)}%`;
+  const CHARTS = [
+    { title: 'Players', show: whole, least: 4, lines: [['Players', 'players']] },
+    { title: 'How long ticks take', note: 'ms, each line 10 times the last', show: ms, log: true, limit: () => [1000 / 60, 'Time for one'],
+      lines: [['Half are under', 'half'], ['99% are under', 'most'], ['Longest', 'longest']] },
+    { title: 'Late ticks', note: '% of all ticks', show: percent, least: 5, lines: [['Late', 'late']] },
+    { title: 'Where a tick\'s time goes', note: 'ms, on average', show: ms, least: 4, stacked: true },
+    { title: 'Memory', note: 'in MB', show: mb, least: 500, limit: () => data.cap && [data.cap, 'Most it may use'], lines: [['Memory', 'memory']] },
+    { title: 'Chunks waiting', show: whole, least: 10, lines: [['Waiting', 'waiting']] },
+  ];
+  const H = 200, LEFT = 46, RIGHT = 10, TOP = 12, BOTTOM = 22;
+  const main = document.querySelector('main'), tip = document.querySelector('#tip');
+  let W = 640, data, span = 3600, timer, pointed = null;
+
+  const make = (tag, text = '', attributes = {}) => {
+    const made = document.createElement(tag);
+    made.textContent = text;
+    for (const [name, value] of Object.entries(attributes)) made.setAttribute(name, value);
+    return made;
+  };
+  const clock = (at, exact) => new Date(at * 1000).toLocaleString('en', {
+    ...(data.end - data.start > 90000 && { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit', ...(exact && { second: '2-digit' }) });
+  const series = (chart) => chart.stacked ? data.parts.map((name, i) => [name, (p) => p.parts?.[i], COLORS[i]])
+    : chart.lines.map(([name, key], i) => [name, (p) => p[key], COLORS[i]]);
+  const x = (at) => LEFT + (at - data.start) / (data.end - data.start) * (W - LEFT - RIGHT);
+
+  // A round number, so that a few steps of it reach the top.
+  const stepTo = (top) => {
+    const size = 10 ** Math.floor(Math.log10(top / 4));
+    return [1, 2, 5, 10].find((n) => n * size >= top / 4) * size;
+  };
+
+  function draw(chart) {
+    W = chart.svg.clientWidth;
+    const lines = series(chart), limit = chart.limit?.();
+    const tops = data.points.flatMap((p) => chart.stacked ? [lines.reduce((sum, [, of]) => sum + (of(p) ?? 0), 0)] : lines.map(([, of]) => of(p) ?? 0));
+    let top = Math.max(chart.least ?? 0, limit ? limit[0] * 1.1 : 0, ...tops), marks = [], y;
+    if (chart.log) {
+      const most = Math.max(2, Math.ceil(Math.log10(top)));
+      for (let i = -1; i <= most; i++) marks.push(10 ** i);
+      y = (v) => TOP + (1 - (Math.log10(Math.max(v, .1)) + 1) / (most + 1)) * (H - TOP - BOTTOM);
+    } else {
+      const step = stepTo(top);
+      top = Math.ceil(top / step) * step;
+      for (let v = 0; v <= top + step / 2; v += step) marks.push(v);
+      y = (v) => TOP + (1 - v / top) * (H - TOP - BOTTOM);
+    }
+    chart.svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    let svg = '';
+    for (const v of marks) svg += `<line x1="${LEFT}" x2="${W - RIGHT}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${LEFT - 6}" y="${y(v) + 4}" text-anchor="end">${+v.toPrecision(3)}</text>`;
+    for (let i = 0; i <= 4; i++) {
+      const at = data.start + (data.end - data.start) * i / 4;
+      svg += `<text x="${x(at)}" y="${H - 5}" text-anchor="${['start', 'middle', 'middle', 'middle', 'end'][i]}">${clock(at)}</text>`;
+    }
+    // Where the server didn't answer, or nobody was there, there's a gap.
+    const runs = (of) => {
+      const all = [];
+      let run, last;
+      for (const p of data.points) {
+        if (of(p) == null) { run = null; continue; }
+        if (!run || p.at - last > data.step * 2.5) all.push(run = []);
+        run.push(p);
+        last = p.at;
+      }
+      return all;
+    };
+    const path = (run, of) => run.map((p, i) => `${i ? 'L' : 'M'}${x(p.at).toFixed(1)} ${y(of(p)).toFixed(1)}`).join('');
+    if (chart.stacked) {
+      const upTo = (n) => (p) => p.parts?.slice(0, n).reduce((a, b) => a + b, 0);
+      for (const run of runs(upTo(1))) for (let i = 0; i < lines.length; i++) {
+        svg += `<path d="${path(run, upTo(i + 1))}${path([...run].reverse(), upTo(i)).replace('M', 'L')}Z" fill="${lines[i][2]}" stroke="var(--card)" stroke-width=".7"/>`;
+      }
+    }
+    if (limit) svg += `<line x1="${LEFT}" x2="${W - RIGHT}" y1="${y(limit[0])}" y2="${y(limit[0])}" stroke="var(--dim)" stroke-width="1.5" stroke-dasharray="6 4"/>`;
+    if (!chart.stacked) for (const [, of, color] of lines) for (const run of runs(of)) {
+      svg += run.length > 1 ? `<path d="${path(run, of)}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
+        : `<circle cx="${x(run[0].at)}" cy="${y(of(run[0]))}" r="3" fill="${color}"/>`;
+    }
+    if (!data.points.some((p) => lines.some(([, of]) => of(p) != null))) svg += `<text x="${W / 2}" y="${H / 2 - 20}" text-anchor="middle">Nobody was there</text>`;
+    if (pointed) svg += `<line x1="${x(pointed.at)}" x2="${x(pointed.at)}" y1="${TOP}" y2="${H - BOTTOM}" stroke="var(--ink)" opacity=".6"/>`;
+    chart.svg.innerHTML = svg;
+  }
+
+  function drawAll() {
+    CHARTS.forEach(draw);
+    const last = data.points.at(-1);
+    document.querySelector('#now').textContent = !last ? 'Nothing read yet' : last.players == null ? 'The server doesn\'t answer'
+      : `${last.players} playing${last.longest ? `, longest tick ${ms(last.longest)}` : ''}, ${mb(last.memory)}`;
+    if (document.querySelector('details').open) fillTable();
+  }
+
+  function fillTable() {
+    const columns = CHARTS.flatMap((chart) => series(chart).map(([name, of]) => [name, of, chart.show]));
+    const row = (tag, cells) => { const made = make('tr'); made.append(...cells.map((c) => make(tag, c))); return made; };
+    document.querySelector('table').replaceChildren(row('th', ['Time', ...columns.map(([name]) => name)]),
+      ...data.points.slice(-120).reverse().map((p) => row('td', [clock(p.at, true), ...columns.map(([, of, show]) => of(p) == null ? '' : show(of(p)))])));
+  }
+
+  function point(chart, event) {
+    if (!data?.points.length) return;
+    const box = chart.svg.getBoundingClientRect();
+    W = box.width;
+    const at = data.start + (event.clientX - box.left - LEFT) / (W - LEFT - RIGHT) * (data.end - data.start);
+    pointed = data.points.reduce((a, b) => Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a);
+    CHARTS.forEach(draw);
+    const rows = series(chart).filter(([, of]) => of(pointed) != null).map(([name, of, color]) => {
+      const line = make('div');
+      line.append(make('span', name, { class: 'key', style: `--color: ${color}` }), make('b', chart.show(of(pointed))));
+      return line;
+    });
+    tip.replaceChildren(make('span', clock(pointed.at, true)), ...(rows.length ? rows : [make('div', pointed.players == null ? 'No answer' : 'Nobody was there')]));
+    tip.hidden = false;
+    tip.style.left = `${Math.min(event.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${Math.min(event.clientY + 14, innerHeight - tip.offsetHeight - 8)}px`;
+  }
+
+  async function load() {
+    clearTimeout(timer);
+    const wanted = span;
+    try {
+      const answer = await (await fetch(`points?seconds=${wanted}`)).json();
+      if (wanted !== span) return;
+      data = answer;
+      for (const chart of CHARTS) {
+        const lines = series(chart), limit = chart.limit?.();
+        chart.legend.replaceChildren(...(lines.length > 1 ? lines.map(([name, , color]) => make('span', name, { class: 'key', style: `--color: ${color}` })) : []),
+          ...(limit ? [make('span', `${limit[1]}: ${chart.show(limit[0])}`, { class: 'limit' })] : []));
+      }
+      drawAll();
+    } catch {
+      document.querySelector('#now').textContent = 'server-charts.py isn\'t running';
+    }
+    clearTimeout(timer);
+    timer = setTimeout(load, Math.max(5, data?.step ?? 5) * 1000);
+  }
+
+  for (const chart of CHARTS) {
+    const section = make('section'), title = make('h2', chart.title);
+    if (chart.note) title.append(make('span', `, ${chart.note}`));
+    chart.legend = make('div', '', { class: 'legend' });
+    chart.svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    chart.svg.setAttribute('role', 'img');
+    chart.svg.setAttribute('aria-label', chart.title);
+    chart.svg.addEventListener('pointermove', (event) => point(chart, event));
+    chart.svg.addEventListener('pointerleave', () => { pointed = null; tip.hidden = true; CHARTS.forEach(draw); });
+    section.append(title, chart.legend, chart.svg);
+    main.append(section);
+  }
+  for (const [name, seconds] of Object.entries(SPANS)) {
+    const button = make('button', name, { 'aria-pressed': seconds === span });
+    button.addEventListener('click', () => {
+      span = seconds;
+      for (const other of document.querySelectorAll('#spans button')) other.setAttribute('aria-pressed', other === button);
+      load();
+    });
+    document.querySelector('#spans').append(button);
+  }
+  document.querySelector('details').addEventListener('toggle', () => data && fillTable());
+  addEventListener('resize', () => data && drawAll());
+  load();
+</script>
+</html>
