@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use taiga_sim::character::type_name;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::player::FASTEST_FLIGHT;
@@ -96,6 +96,12 @@ fn whole_steps(left_over: &mut f32, by: f32) -> i32 {
     steps as i32
 }
 
+/// Whether a click this long after a page of the menu was opened, and this many pixels from where the cursor was, is the
+/// rest of a double click on the page before. Something else may be there now, like a world, or the button that quits.
+fn is_double_click(after: Duration, moved: f32) -> bool {
+    after < Duration::from_millis(500) && moved < 5.0
+}
+
 struct Screen {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -146,6 +152,8 @@ struct App {
     /// As they are in the file.
     saved_settings: Settings,
     identity: Identity,
+    /// When the page of the menu was opened, and where the cursor was then.
+    shown: Option<(Instant, Vec2)>,
     /// The file with the servers that they've joined.
     servers: PathBuf,
     /// Once something was copied. On Linux, that's gone once this is.
@@ -268,6 +276,7 @@ impl App {
             settings,
             saved_settings: settings,
             identity,
+            shown: None,
             servers: servers::file(),
             clipboard: None,
             lookout: None,
@@ -354,6 +363,7 @@ impl App {
             self.lookout = Lookout::new().inspect_err(|e| eprintln!("Couldn't look for worlds nearby: {e}")).ok();
         }
         self.tell_menu(&mut menu);
+        self.shown = Some((Instant::now(), self.cursor));
         self.set_mode(hud::Screen::Menu(menu));
     }
 
@@ -392,6 +402,7 @@ impl App {
     fn tell_menu(&mut self, menu: &mut Menu) {
         (menu.is_guest, menu.is_paused) = (self.client.is_guest(), self.client.can_pause());
         menu.is_joining = self.joining.is_some();
+        menu.joins = self.joining.as_ref().and_then(|joining| Some(joining.to.as_ref()?.address.clone()));
         if let Some(lookout) = &mut self.lookout {
             menu.list_nearby(lookout.look());
         }
@@ -1035,6 +1046,12 @@ impl App {
         if !pressed {
             self.buttons.remove(&button);
         }
+        if pressed
+            && matches!(self.mode, hud::Screen::Menu(_))
+            && self.shown.is_some_and(|(at, cursor)| is_double_click(at.elapsed(), cursor.distance(self.cursor)))
+        {
+            return;
+        }
         let on_button = pressed && button == MouseButton::Left && self.point();
         let window = self.screen.as_ref().map_or((1, 1), |s| (s.config.width, s.config.height));
         if let hud::Screen::Menu(menu) = &mut self.mode
@@ -1323,7 +1340,6 @@ impl ApplicationHandler for App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     use taiga_sim::server::Host;
     use taiga_sim::{Guard, Key, Rules};
 
@@ -1556,6 +1572,14 @@ mod tests {
         std::fs::remove_file(file).unwrap();
         host.stopper()();
         host.wait().unwrap();
+    }
+
+    #[test]
+    fn a_double_click_does_not_click_on_the_next_page() {
+        let ms = Duration::from_millis;
+        assert!(is_double_click(ms(0), 0.0) && is_double_click(ms(300), 2.0));
+        // Slower, or on something else.
+        assert!(!is_double_click(ms(700), 0.0) && !is_double_click(ms(300), 30.0));
     }
 
     #[test]

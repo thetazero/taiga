@@ -134,6 +134,8 @@ pub struct Menu {
     pub password: String,
     /// Whether that's being done.
     pub is_joining: bool,
+    /// The address of the one that they're on the way to, if it's elsewhere.
+    pub joins: Option<String>,
     /// Whether they weren't let in because their ID isn't on a whitelist.
     pub needs_id: bool,
     /// The player's ID, once they've copied it.
@@ -225,6 +227,8 @@ const PASSWORD_SHOWN: usize = 20;
 const SERVER: &str = "Server";
 const NEARBY: &str = "On your network";
 const FORGET: &str = "Delete to forget";
+/// While they're on the way there.
+const JOINING: &str = "Joining...";
 
 const WARNING_ROW: f32 = 18.0;
 
@@ -244,6 +248,11 @@ fn warning(world: &Saved) -> Vec<String> {
         "Playing it here may change or break things in it.".into(),
         "If you open it, a copy of it as it is now is kept.".into(),
     ]
+}
+
+/// This many letters of an address, which may have a port at the end.
+fn end(address: &str, letters: usize) -> String {
+    address.chars().skip(address.chars().count().saturating_sub(letters)).collect()
 }
 
 impl Menu {
@@ -281,6 +290,7 @@ impl Menu {
             address: String::new(),
             password: String::new(),
             is_joining: false,
+            joins: None,
             needs_id: false,
             copied: None,
             report: String::new(),
@@ -309,7 +319,7 @@ impl Menu {
             let note = if on { "On" } else { "Off" };
             Button { label: label.into(), note: note.into(), action }
         };
-        let join = if self.is_joining { "Joining..." } else { "Join" };
+        let join = if self.is_joining { JOINING } else { "Join" };
         match self.page {
             Page::Main => vec![
                 button("Play", Action::Show(Page::Play)),
@@ -424,22 +434,31 @@ impl Menu {
             note: w.day.map_or_else(String::new, date),
             action: if w.is_of_this_release() { Action::Load(w.path.clone()) } else { Action::Ask(w.path.clone()) },
         };
-        let elsewhere = |name: &str, address: &str, note: &str| Button {
-            label: name.chars().take(LETTERS - FORGET.len() - 1).collect(),
-            note: note.into(),
-            action: Action::Visit(address.into()),
+        let is_new = |w: &&Nearby| self.servers.iter().all(|s| s.address != w.address);
+        let new = || self.nearby.iter().filter(is_new);
+        let nearby = |s: &Server| self.nearby.iter().find(|w| w.address == s.address);
+        let name = |s: &Server| nearby(s).map(|w| w.name.clone()).or_else(|| s.name.clone());
+        let names: Vec<_> = self.servers.iter().filter_map(name).chain(new().map(|w| w.name.clone())).collect();
+        let elsewhere = |name: Option<String>, address: &str, note: &str| {
+            let is_shared = name.as_ref().is_some_and(|name| names.iter().filter(|n| *n == name).count() > 1);
+            let note = if self.joins.as_deref() == Some(address) {
+                JOINING.into()
+            } else if is_shared {
+                // Or nobody could tell which is which.
+                end(address, ADDRESS_SHOWN)
+            } else {
+                note.into()
+            };
+            let room = LETTERS - note.chars().count().max(FORGET.len()) - 1;
+            let label = name.map_or_else(|| end(address, room), |name| name.chars().take(room).collect());
+            Button { label, note, action: Action::Visit(address.into()) }
         };
-        let server = |s: &Server| {
-            let nearby = self.nearby.iter().find(|w| w.address == s.address);
-            let name = nearby.map(|w| &w.name).or(s.name.as_ref()).unwrap_or(&s.address);
-            elsewhere(name, &s.address, if nearby.is_some() { NEARBY } else { SERVER })
-        };
+        let server = |s: &Server| elsewhere(name(s), &s.address, if nearby(s).is_some() { NEARBY } else { SERVER });
         let mut played: Vec<_> = self.worlds.iter().map(|w| (w.changed, world(w))).collect();
         played.extend(self.servers.iter().map(|s| (Some(s.joined), server(s))));
         // Those of the same time stay in order.
         played.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let is_new = |w: &&Nearby| self.servers.iter().all(|s| s.address != w.address);
-        let new = self.nearby.iter().filter(is_new).map(|w| elsewhere(&w.name, &w.address, NEARBY));
+        let new = new().map(|w| elsewhere(Some(w.name.clone()), &w.address, NEARBY));
         played.into_iter().map(|(_, button)| button).chain(new).collect()
     }
 
@@ -454,8 +473,7 @@ impl Menu {
 
     /// What fits of it.
     fn shown_address(&self) -> String {
-        let letters = self.address.chars().count();
-        self.address.chars().skip(letters.saturating_sub(ADDRESS_SHOWN)).collect()
+        end(&self.address, ADDRESS_SHOWN)
     }
 
     fn before_settings(paused: bool) -> Page {
@@ -810,7 +828,9 @@ impl Menu {
             let color = if i == self.selected { [70, 80, 60, 255] } else { SHADE };
             ui.rect(p.x, p.y, WIDTH, BUTTON_HEIGHT, color);
             let Button { label, note, action } = &buttons[i];
-            let note = if i == self.selected && self.forget().is_some() { FORGET } else { note };
+            // But not over what they'd have to know first.
+            let can_say = [SERVER, NEARBY].contains(&note.as_str());
+            let note = if i == self.selected && can_say && self.forget().is_some() { FORGET } else { note };
             let is_slider = if let Action::Slide(setting) = action {
                 let part = self.settings.part(*setting);
                 // Below the text.
@@ -1205,6 +1225,21 @@ mod tests {
         menu.list_servers(vec![server(&"w".repeat(ADDRESS), 40)]);
         let label = menu.list().swap_remove(0).label;
         assert!(label.len() + 1 + SERVER.len().max(FORGET.len()) <= LETTERS, "{label}");
+    }
+
+    #[test]
+    fn servers_of_the_same_name_are_told_apart() {
+        let mut menu = with_worlds(0);
+        let named = |address: &str| Server { name: Some("Server".into()), ..server(address, 1) };
+        let long = format!("{}.example.org:25000", "w".repeat(30));
+        menu.list_servers(vec![named("192.168.1.5"), named("192.168.1.6:25000"), server(&long, 1)]);
+        let shown = menu.list();
+        assert_eq!((shown[0].note.as_str(), shown[1].note.as_str()), ("192.168.1.5", "192.168.1.6:25000"));
+        // Its port may be all that's different.
+        assert!(shown[2].label.ends_with(".example.org:25000") && shown[2].note == SERVER);
+        // The one that they're on the way to says so.
+        menu.joins = Some("192.168.1.5".into());
+        assert_eq!(menu.list().iter().map(|b| b.note == JOINING).collect::<Vec<_>>(), [true, false, false]);
     }
 
     #[test]
