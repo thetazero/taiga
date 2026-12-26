@@ -223,7 +223,13 @@ impl World {
 
     /// How much of the sky around a plant isn't behind leaves, 0 to 1. `None` if it's under a roof.
     pub fn open_sky(&self, p: IVec3) -> Option<f32> {
-        (!self.has_roof(p)).then(|| Canopy::over(self, (p.x, p.z), 1).open(p))
+        // Only leaves that are higher count, and most of a column isn't.
+        let from = (p.y + 1).clamp(0, HEIGHT) as usize;
+        let has_leaves = |x: i32, z: i32| {
+            let column = self.chunk(ChunkPos::of_block(x, z)).map(|chunk| chunk.under_sky(x, z));
+            column.and_then(|column| column.get(from..)).is_some_and(|over| over.iter().any(|b| b.is_leaves()))
+        };
+        (!self.has_roof(p)).then(|| open_sky(p, &|x, z| if has_leaves(x, z) { i32::MAX } else { i32::MIN }))
     }
 }
 
