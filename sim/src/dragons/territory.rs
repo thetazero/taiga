@@ -5,8 +5,6 @@
 //!   loses the nest, and moves to a free one farther off. So the more there are, the farther south some have to live, where
 //!   it's too warm for them.
 //!
-//! That's what limits how many there are, and how slowly they breed.
-//!
 //! What they decide is the same everywhere. Only the fights differ: those that are real fight for real, and of the others,
 //! it's told by the same blows how a fight ends.
 
