@@ -400,7 +400,10 @@ saved! {
         /// Older saves don't say. A cave must not cave in, so any den of a bear is taken for one then.
         cave: Option<bool>, tunnel: bool, }
     Lodge { middle: IVec3, out: IVec3, pile: f32,
-        /// How many blocks of its pile are in the world, if it's there at all. The other number means nothing any more.
+        /// Only of older saves: whether it was yet to be put into the world, or changed there.
+        outdated: bool,
+        /// How many blocks of its pile are in the world, if it's there at all. Older saves may not say. The other number
+        /// means nothing any more.
         shown: Option<(u32, u32)>,
         /// When its land was last loaded, unless it was as this was saved.
         left: Option<f64>, }

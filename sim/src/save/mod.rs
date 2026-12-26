@@ -486,6 +486,7 @@ impl Sim {
                     middle: l.middle,
                     out: l.out,
                     pile: l.pile,
+                    outdated: false,
                     shown: Some((l.shown as u32, 0)),
                     left: l.left,
                 })
@@ -618,7 +619,7 @@ impl Sim {
         self.clear_cursor();
         self.keep_loaded();
         self.world.survey(usize::MAX);
-        // In older saves, some were yet to be put into the world. Beavers get others there.
+        // The land of some in older saves wasn't even made yet.
         let exists = |l: &crate::lodges::Lodge| self.world.exists(ChunkPos::of_block(l.middle.x, l.middle.z));
         self.animals.ecology.lodges.all.retain(exists);
         // What's as it was saved took nothing's place just now.
@@ -789,7 +790,11 @@ impl Sim {
         }
         let ecology = &mut self.animals.ecology;
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
-            let Some((shown, _)) = l.shown else { continue };
+            if l.shown.is_none() && l.outdated {
+                // It was never put into the world. Beavers get others there.
+                continue;
+            }
+            let shown = l.shown.map_or(l.pile.ceil() as u32, |shown| shown.0);
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
             (lodge.pile, lodge.shown) = (l.pile, shown as usize);
             // It looks around once its land is loaded.
@@ -1306,7 +1311,14 @@ mod tests {
             numbers: None,
             roamers: vec![SavedRoamer { kind: n("ice dragon"), pos: DVec2::splat(900.0), life, ..Default::default() }],
             burrows: vec![Burrow { kind: n("rat"), way: vec![at], cave: Some(false), tunnel: true }],
-            lodges: vec![Lodge { middle: at + IVec3::X * 500, out, pile: 2.0, shown: Some((1, 0)), left: Some(300.0) }],
+            lodges: vec![Lodge {
+                middle: at + IVec3::X * 500,
+                out,
+                pile: 2.0,
+                outdated: false,
+                shown: Some((1, 0)),
+                left: Some(300.0),
+            }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],

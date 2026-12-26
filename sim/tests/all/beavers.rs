@@ -2,7 +2,7 @@ use crate::common::{self, butcher};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Point, Sim, Sound};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Point, Sim, Sound, made};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Point) {
@@ -111,12 +111,12 @@ fn beavers_can_be_hunted() {
 /// A lodge on a day of the year, with the player some blocks behind it, and no animals but a beaver
 /// that's just come up in front of it.
 fn lodge(day: f64, far: f32) -> (Sim, usize) {
-    let mut sim = common::new(6);
+    let mut sim = common::new(8);
     sim.animals.spawning = false;
     sim.time = day * DAY;
     // One that lives at the shore of a lake gets a lodge there once that's loaded.
-    let shore = common::shallows();
-    sim.player.pos = sim.world.prepare(shore.x - 30, shore.z);
+    let shore = common::lake() + IVec3::X * (made::LAKE as i32 - 4);
+    sim.player.pos = sim.world.prepare(shore.x + 30, shore.z);
     common::settle(&mut sim);
     sim.animals.all = vec![Animal::at(Kind::Beaver, shore.as_vec3() + Vec3::new(0.5, 0.0, 0.5))];
     for _ in 0..20 * 60 {
