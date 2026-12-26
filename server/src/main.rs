@@ -134,7 +134,7 @@ fn run(options: Options) -> Result<(), String> {
         // It's more likely a typo.
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
     };
-    let settings_file = Settings::file(&file);
+    let settings_file = Settings::file(&file)?;
     let settings = Settings::load(&settings_file)?;
     let who = match (options.password.is_some(), whitelist.is_some()) {
         (true, true) => "with its password, if you're on its whitelist",

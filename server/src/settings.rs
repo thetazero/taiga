@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use taiga_sim::Rules;
 
 /// Not `server.json`: that's where the rules of a world called Server are, on systems where case doesn't matter.
 const FILE: &str = "taiga-server.json";
@@ -19,9 +20,12 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Where those of a server that runs the world in this file are.
-    pub fn file(world: &Path) -> PathBuf {
-        world.with_file_name(FILE)
+    /// Where those of a server that runs the world in this file are. A world whose rules would be there can't be run.
+    pub fn file(world: &Path) -> Result<PathBuf, String> {
+        if Rules::file(world).file_name().is_some_and(|rules| rules.eq_ignore_ascii_case(FILE)) {
+            return Err(format!("{} needs another name: {FILE} is for the server's settings", world.display()));
+        }
+        Ok(world.with_file_name(FILE))
     }
 
     /// Those in this file. If it isn't there, it's written, so that it shows what can be set.
@@ -48,13 +52,20 @@ mod tests {
     #[test]
     fn settings_are_written_once_and_then_read() {
         let folder = std::env::temp_dir().join(format!("taiga-server-settings-{}", std::process::id()));
-        let file = Settings::file(&folder.join("Server.taiga"));
+        let file = Settings::file(&folder.join("Server.taiga")).unwrap();
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"max_players\": null\n}\n");
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
         std::fs::write(&file, r#"{"max_players": 8}"#).unwrap();
         assert_eq!(Settings::load(&file), Ok(Settings { max_players: NonZeroUsize::new(8) }));
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_world_cannot_have_its_rules_where_the_settings_are() {
+        for world in ["saves/taiga-server.taiga", "Taiga-Server.taiga"] {
+            assert!(Settings::file(Path::new(world)).is_err(), "{world}");
+        }
     }
 
     #[test]
