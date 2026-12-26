@@ -166,13 +166,17 @@ impl Animal {
     /// The nearest that scares it. It doesn't mind its own kind, nor whoever holds out something for it to eat. Tame ones
     /// don't mind players.
     pub(crate) fn hears_any(&self, threats: &[Creature]) -> Option<Creature> {
-        self.hears_any_so_well(threats, 1.0)
+        self.nearest(threats, |c| self.minds(c) && self.fears(c))
     }
 
-    /// The same if it noticed them from this many times as far.
-    pub(crate) fn hears_any_so_well(&self, threats: &[Creature], well: f32) -> Option<Creature> {
-        let minds = |c: &Creature| !(c.offers_to(self.kind) || (self.life.tame && c.kind.is_none()));
-        self.nearest(threats, |c| minds(c) && self.hears_from(c, self.kind.wary() * well))
+    /// All that would, if it noticed them from this many times as far.
+    pub(crate) fn hears_all_so_well(&self, threats: &[Creature], well: f32) -> impl Iterator<Item = Creature> {
+        let others = threats.iter().filter(|c| c.kind != Some(self.kind));
+        others.filter(move |c| self.minds(c) && self.hears_from(c, self.kind.wary() * well)).copied()
+    }
+
+    fn minds(&self, other: &Creature) -> bool {
+        !(other.offers_to(self.kind) || (self.life.tame && other.kind.is_none()))
     }
 
     /// The nearest that's like this, and not of its own kind.

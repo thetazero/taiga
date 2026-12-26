@@ -10,7 +10,7 @@ use crate::nests;
 use crate::noise::{hash01, place_hash};
 use crate::paths::{self, Aim};
 use crate::regions::real::Head;
-use crate::senses::Creature;
+use crate::senses::{Creature, Who};
 use crate::tally::Why;
 use crate::{ChunkPos, DAY, Flat, Point, Sim, Sound, TICK, TICK_RATE, World, heading};
 use glam::{IVec3, Vec2, Vec3};
@@ -82,6 +82,8 @@ const RELIEVED: f32 = 40.0;
 /// calm down.
 const CLOSER: f32 = 3.0;
 const CALMS: f32 = 6.0;
+/// Seconds that they know where something was that they calmed down about.
+const FORGETS: f32 = 60.0;
 /// Seconds that one has its head down or up while it feeds, how often it's down, and how much of the way it gets in a second.
 const DIPS: f32 = 4.0;
 const DOWN: f32 = 0.7;
@@ -385,11 +387,11 @@ pub(crate) struct Raft {
     /// The tag of the one that keeps watch, and the tick when another takes over.
     sentry: Option<u32>,
     relieved: u32,
-    /// What that one noticed, while they all have their heads up.
-    alert: Option<Alert>,
-    /// Whether it calls out in this tick, and where what it noticed last was.
+    /// What that one noticed, and where the nearest of that is while they all have their heads up.
+    noticed: Vec<Noticed>,
+    alert: Option<Point>,
+    /// Whether it calls out in this tick.
     warns: bool,
-    saw: Option<Point>,
     /// The last tick in which more of it were still in the air, to land here.
     more_land: Option<u32>,
     outing: Outing,
@@ -397,9 +399,10 @@ pub(crate) struct Raft {
 
 /// Something that isn't close enough to flee from.
 #[derive(Clone, Copy)]
-struct Alert {
+struct Noticed {
+    who: Who,
     at: Point,
-    /// How far off it was when it was noticed, in blocks, and the tick when they calm down.
+    /// How far off it was when they were warned of it, in blocks, and the tick when they calm down.
     far: f32,
     until: u32,
 }
@@ -411,8 +414,8 @@ struct Mood {
     flies: bool,
     /// For how long any of it is afraid, and of what's where.
     scared: Option<(f32, Point)>,
-    /// What the one that keeps watch notices, and how far off.
-    seen: Option<(Point, f32)>,
+    /// What the one that keeps watch notices, where, and how far off.
+    seen: Vec<(Who, Point, f32)>,
     tired: bool,
 }
 
@@ -444,9 +447,9 @@ impl Raft {
             asleep: false,
             sentry: None,
             relieved: ticks,
+            noticed: Vec::new(),
             alert: None,
             warns: false,
-            saw: None,
             more_land: None,
             outing: Outing::default(),
         }
@@ -466,17 +469,33 @@ impl Raft {
         self.relieved = ticks + if self.sentry.is_some() { in_ticks(RELIEVED) } else { TICK_RATE as u32 };
     }
 
-    /// Keep an eye on what the one on watch notices. Returns whether that came closer, so that they leave. They get used to
-    /// what stays where it is.
-    fn look_out(&mut self, seen: Option<(Point, f32)>, ticks: u32) -> bool {
+    /// Keep an eye on what the one on watch notices. Returns where the nearest of that is that came closer, so that they
+    /// leave. They get used to what stays where it is.
+    fn look_out(&mut self, seen: &[(Who, Point, f32)], ticks: u32) -> Option<Point> {
         self.warns = false;
-        if let Some((at, far)) = seen.filter(|(at, _)| self.saw != Some(*at)) {
-            self.warns = self.alert.is_none();
-            let far = self.alert.map_or(far, |alert| alert.far);
-            (self.saw, self.alert) = (Some(at), Some(Alert { at, far, until: ticks + in_ticks(CALMS) }));
+        let until = ticks + in_ticks(CALMS);
+        let mut closer: Option<(Point, f32)> = None;
+        for &(who, at, far) in seen {
+            let known = self.noticed.iter_mut().find(|n| n.who == who);
+            let stirs = known.as_ref().is_none_or(|n| n.at != at);
+            let was = known.as_ref().filter(|n| ticks < n.until).map(|n| n.far);
+            if stirs {
+                self.warns |= was.is_none();
+                let now = Noticed { who, at, far: was.unwrap_or(far), until };
+                match known {
+                    Some(known) => *known = now,
+                    None => self.noticed.push(now),
+                }
+            }
+            if was.is_some_and(|was| far <= was - CLOSER) && closer.is_none_or(|c| far < c.1) {
+                closer = Some((at, far));
+            }
         }
-        self.alert = self.alert.filter(|alert| ticks < alert.until);
-        seen.zip(self.alert).is_some_and(|((_, far), alert)| far <= alert.far - CLOSER)
+        self.noticed.retain(|n| ticks < n.until + in_ticks(FORGETS));
+        let far = |n: &&Noticed| n.at.distance(self.middle);
+        let near = self.noticed.iter().filter(|n| ticks < n.until).min_by(|a, b| far(a).total_cmp(&far(b)));
+        self.alert = near.map(|n| n.at);
+        closer.map(|c| c.0)
     }
 
     /// Whether it goes for a swim elsewhere now, or back from there, in this `twilight`.
@@ -485,7 +504,8 @@ impl Raft {
         let luck = |salt: u32| hash01(0x0D45 + salt, self.id as i32, which as i32);
         // It always goes back, and not all go at once.
         let wants = self.outing.home.is_some() || luck(0) < GOES_OUT;
-        calm && wants && self.geese.len() > 1 && self.outing.thought != Some(which) && over > luck(1) * 0.7
+        let lonely = self.geese.len() < 2 && self.outing.home.is_none();
+        calm && wants && !lonely && self.outing.thought != Some(which) && over > luck(1) * 0.7
     }
 
     /// If it just burst up, those that couldn't, like goslings, or that sit on eggs, are a flock of their own from then on.
@@ -501,7 +521,13 @@ impl Raft {
         self.geese = up;
         *ids += 1;
         let left = Self::new(*ids, left, middle, ticks);
-        Some(Self { fear: self.fear, flees_from: self.flees_from, flies_again: self.flies_again, ..left })
+        Some(Self {
+            fear: self.fear,
+            flees_from: self.flees_from,
+            flies_again: self.flies_again,
+            outing: self.outing,
+            ..left
+        })
     }
 
     /// Of those of it that there are.
@@ -520,10 +546,13 @@ impl Raft {
             middle,
             flies: its.iter().any(|g| g.flight.is_some()),
             scared: heard.or_else(|| fears().max_by(|a, b| a.0.total_cmp(&b.0))),
-            seen: self.sentry.and_then(|tag| geese.get(&tag)).filter(|g| g.flight.is_none()).and_then(|g| {
-                let threat = g.hears_any_so_well(threats, WATCHES)?;
-                Some((threat.pos, threat.pos.distance(g.pos)))
-            }),
+            seen: match self.sentry.and_then(|tag| geese.get(&tag)).filter(|g| g.flight.is_none()) {
+                Some(sentry) => {
+                    let all = sentry.hears_all_so_well(threats, WATCHES);
+                    all.map(|c| (c.who, c.pos, c.pos.distance(sentry.pos))).collect()
+                }
+                None => Vec::new(),
+            },
             tired: 2 * its.iter().filter(|g| g.is_tired(hour)).count() > its.len(),
         })
     }
@@ -534,13 +563,14 @@ impl Raft {
         if let Some((fear, from)) = mood.scared {
             (self.fear, self.flees_from) = (self.fear.max(fear), from);
         }
-        let closer = self.look_out(mood.seen.filter(|_| self.fear <= 0.0), ticks);
-        let closer = mood.seen.filter(|_| closer).map(|(at, _)| (WARY, at));
+        let seen: &[_] = if self.fear <= 0.0 { &mood.seen } else { &[] };
+        let closer = self.look_out(seen, ticks).map(|at| (WARY, at));
         if let Some((fear, from)) = closer {
             (self.fear, self.flees_from) = (fear, from);
         }
         if self.fear > 0.0 {
             self.alert = None;
+            self.noticed.iter_mut().for_each(|n| n.until = n.until.min(ticks));
         }
         self.asleep = mood.tired && self.fear <= 0.0 && self.alert.is_none();
         if self.fear > 0.0 {
@@ -571,7 +601,7 @@ impl Raft {
             flies_to: self.flies_to,
             asleep: self.asleep,
             sentry: self.sentry,
-            looks_at: self.alert.map(|alert| alert.at),
+            looks_at: self.alert,
         }
     }
 }
@@ -616,6 +646,7 @@ fn gather(rafts: &mut Vec<Raft>, geese: &[&Animal], aside: &[Animal], ids: &mut 
         let far = |raft: &Raft| raft.middle.xz().distance(goose.pos.xz());
         match rafts
             .iter_mut()
+            .filter(|r| r.outing.home.is_none())
             .filter(|r| r.fear <= 0.0 && r.geese.len() < MOST && !is_up(r) && far(r) < JOINS)
             .min_by(|a, b| far(a).total_cmp(&far(b)))
         {
@@ -1149,12 +1180,14 @@ mod tests {
         }
         let mut rafts =
             vec![Raft { fear: 1.0, flies_to: Some(geese[0].pos), ..Raft::new(1, vec![1, 2, 3], geese[0].pos, 0) }];
+        rafts[0].outing.home = Some(Vec3::X.into());
         for tick in [59, 60] {
             gather(&mut rafts, &geese.iter().collect::<Vec<_>>(), &[], &mut 1, tick);
             assert_eq!(rafts.iter().map(|r| r.geese.clone()).collect::<Vec<_>>(), [vec![1, 2], vec![3]]);
         }
-        // Once nothing scares them any more, they meet again.
-        rafts.iter_mut().for_each(|raft| raft.fear = 0.0);
+        assert!(rafts.iter().all(|raft| raft.outing.home.is_some()), "they all know their home");
+        // Once nothing scares them any more, they meet again, if they don't fly home.
+        rafts.iter_mut().for_each(|raft| (raft.fear, raft.outing.home) = (0.0, None));
         gather(&mut rafts, &geese.iter().collect::<Vec<_>>(), &[], &mut 1, 120);
         assert_eq!(rafts.len(), 2, "not while they're in the air");
         geese.iter_mut().for_each(|goose| goose.flight = None);
@@ -1286,22 +1319,44 @@ mod tests {
         assert!(flock.sends_one_down(true));
     }
 
+    /// What the one on watch notices of someone who's this far off.
+    fn seen(who: u32, far: f32) -> (Who, Point, f32) {
+        (Who::Animal(who), (Vec3::X * far).into(), far)
+    }
+
     #[test]
     fn they_only_leave_if_what_they_noticed_comes_closer() {
         let mut raft = Raft::new(1, vec![1, 2], Vec3::ZERO.into(), 0);
-        let seen = |far: f32| Some((Point::from(Vec3::X * far), far));
-        assert!(!raft.look_out(seen(12.0), 1) && raft.warns && raft.plan().looks_at.is_some());
-        assert!(!raft.look_out(seen(12.0 - CLOSER + 0.1), 2) && !raft.warns, "it calls once");
-        assert!(raft.look_out(seen(12.0 - CLOSER), 3));
+        assert!(raft.look_out(&[seen(1, 12.0)], 1).is_none() && raft.warns && raft.plan().looks_at.is_some());
+        assert!(raft.look_out(&[seen(1, 12.1 - CLOSER)], 2).is_none() && !raft.warns, "it calls once");
+        assert!(raft.look_out(&[seen(1, 12.0 - CLOSER)], 3).is_some());
         // They calm down a while after it's gone.
-        assert!(!raft.look_out(None, 4) && raft.alert.is_some());
-        assert!(!raft.look_out(None, 4 + in_ticks(CALMS)) && raft.alert.is_none());
+        assert!(raft.look_out(&[], 4).is_none() && raft.alert.is_some());
+        assert!(raft.look_out(&[], 4 + in_ticks(CALMS)).is_none() && raft.alert.is_none());
         // Or while it stands there, until it moves again.
-        let later = 1000;
-        assert!(!raft.look_out(seen(8.0), later) && raft.warns);
-        assert!(!raft.look_out(seen(8.0), later + in_ticks(CALMS)) && raft.alert.is_none());
-        assert!(!raft.look_out(seen(8.0), later + 2 * in_ticks(CALMS)) && !raft.warns && raft.alert.is_none());
-        assert!(!raft.look_out(seen(7.5), later + 2 * in_ticks(CALMS)) && raft.warns);
+        let later = |times: u32| 1000 + times * in_ticks(CALMS);
+        assert!(raft.look_out(&[seen(1, 8.0)], later(0)).is_none() && raft.warns);
+        for times in 1..3 {
+            assert!(raft.look_out(&[seen(1, 8.0)], later(times)).is_none() && !raft.warns && raft.alert.is_none());
+        }
+        assert!(raft.look_out(&[seen(1, 7.5)], later(3)).is_none() && raft.warns);
+    }
+
+    #[test]
+    fn they_tell_apart_what_they_noticed() {
+        let mut raft = Raft::new(1, vec![1, 2], Vec3::ZERO.into(), 0);
+        // One stands near, and they're used to it.
+        raft.look_out(&[seen(1, 6.0)], 1);
+        let later = 1 + in_ticks(CALMS);
+        raft.look_out(&[seen(1, 6.0)], later);
+        assert!(raft.alert.is_none());
+        // Another that comes up from farther off is noticed nevertheless.
+        assert!(raft.look_out(&[seen(1, 6.0), seen(2, 12.0)], later + 1).is_none() && raft.warns);
+        assert!(raft.look_out(&[seen(1, 6.0), seen(2, 9.0)], later + 2).is_some());
+        // One that turns up nearer than that didn't come closer.
+        let mut raft = Raft::new(1, vec![1, 2], Vec3::ZERO.into(), 0);
+        raft.look_out(&[seen(1, 12.0)], 1);
+        assert!(raft.look_out(&[seen(1, 12.0), seen(2, 8.0)], 2).is_none() && raft.warns);
     }
 
     #[test]
@@ -1313,11 +1368,11 @@ mod tests {
         let threats = [Creature::animal(0, &wolf)];
         let mut raft = Raft::new(1, vec![1, 2], geese[0].pos, 0);
         let mood = raft.mood(&by_tag, &threats, 12.0).unwrap();
-        assert!(mood.scared.is_none() && mood.seen.is_none());
+        assert!(mood.scared.is_none() && mood.seen.is_empty());
         raft.post(&by_tag, 0);
         let sentry = raft.sentry.expect("one of two does");
         let mood = raft.mood(&by_tag, &threats, 12.0).unwrap();
-        assert!(mood.scared.is_none() && mood.seen.is_some());
+        assert!(mood.scared.is_none() && mood.seen.len() == 1);
         let plan = raft.plan();
         let dips = |tag: u32| (0..40).any(|i| plan.dips(&geese[tag as usize - 1], i * in_ticks(DIPS)));
         assert!(!dips(sentry) && dips(3 - sentry));
@@ -1352,6 +1407,15 @@ mod tests {
         assert_eq!(left(|raft| raft.outing.home = Some(Vec3::X.into())), 2);
         assert_eq!(left(|raft| raft.more_land = Some(60)), 2);
         assert_eq!(left(|raft| raft.more_land = Some(59)), 1);
+        // Nor does one without a flock join them.
+        let joins = |home: Option<Point>| {
+            let mut raft = Raft::new(1, vec![1], geese[0].pos, 0);
+            raft.outing.home = home;
+            let mut rafts = vec![raft];
+            gather(&mut rafts, &geese, &[], &mut 1, 59);
+            rafts.len() == 1
+        };
+        assert!(joins(None) && !joins(Some(Vec3::X.into())));
     }
 
     #[test]
@@ -1418,6 +1482,9 @@ mod tests {
         let goes = |raft: &Raft| (0..100).filter(|which| raft.goes_out((*which, 0.99))).count();
         assert!((20..60).contains(&goes(&raft)), "{}", goes(&raft));
         raft.outing.home = Some(Vec3::ZERO.into());
+        assert_eq!(goes(&raft), 100);
+        // Even the last one of them.
+        raft.geese.pop();
         assert_eq!(goes(&raft), 100);
         raft.outing.thought = Some(7);
         assert!(!raft.goes_out((7, 0.99)) && raft.goes_out((8, 0.99)));
