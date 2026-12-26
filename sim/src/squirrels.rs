@@ -243,9 +243,10 @@ enum Hoard {
 }
 
 impl Animal {
-    /// Whether it can begin something for which it has to be on the ground, or was at it already. The young only do to eat.
+    /// Whether it can begin something for which it has to be on the ground, or was at it already. The young only do to eat,
+    /// and go to their mother first.
     fn may_set_off(&self, doing: Doing) -> bool {
-        let eats = doing != Doing::BringsCone && is_hungry(self.food);
+        let eats = doing != Doing::BringsCone && is_hungry(self.food) && self.strayed_from().is_none();
         (!self.is_young() || eats) && (self.on_ground || self.doing == Some(doing))
     }
 }
@@ -681,6 +682,20 @@ mod tests {
             sim.animals.all[0].food > 0.5
         });
         assert!(eats && sim.animals.all[0].is_on_trunk(), "at {}", sim.animals.all[0].pos);
+    }
+
+    #[test]
+    fn a_hungry_young_one_looks_for_cones_only_near_its_mother() {
+        let mut young = Animal::at(Kind::Squirrel, Point::default());
+        (young.life.age, young.food, young.on_ground) = (0.0, 0.5, true);
+        for (far, sets_off) in [(1.0, true), (12.0, false)] {
+            young.mother_at = Some(young.pos + Vec3::X * far);
+            assert_eq!(young.may_set_off(Doing::RunsUpTree), sets_off, "{far}");
+        }
+        assert!(!young.may_set_off(Doing::BringsCone));
+        young.food = 1.0;
+        young.mother_at = None;
+        assert!(!young.may_set_off(Doing::RunsUpTree), "it isn't hungry");
     }
 
     #[test]
