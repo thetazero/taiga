@@ -189,7 +189,7 @@ pub struct Crop {
 
 /// The chunks that stay loaded for a crop in a room, or for a tame animal.
 pub(crate) fn kept_around(p: IVec3) -> impl Iterator<Item = ChunkPos> {
-    ChunkPos::of_block(p.x, p.z).within(KEPT).into_iter()
+    ChunkPos::of_block(p.x, p.z).around(KEPT)
 }
 
 impl Block {
