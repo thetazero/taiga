@@ -684,6 +684,8 @@ impl World {
         if self.caught_up.remove(&pos) {
             self.turnover += 1;
             self.snowed.insert(pos, self.time);
+            // Something may be built or dug there before it has caught up.
+            self.windswept.remove(&pos);
         }
     }
 
@@ -964,6 +966,7 @@ impl World {
         }
     }
 
+<<<<<<< HEAD
     /// The ground in a chunk that the wind keeps open: see `openings`. None is, as far as is known, before what's around it
     /// is loaded.
     pub(crate) fn find_windswept(&self, pos: ChunkPos) -> PlaceSet<IVec3> {
@@ -972,6 +975,12 @@ impl World {
         } else {
             PlaceSet::default()
         }
+=======
+    /// The ground in a chunk that the wind keeps open: see `openings`. It isn't known before what's around it is
+    /// loaded.
+    pub(crate) fn find_windswept(&self, pos: ChunkPos) -> Option<PlaceSet<IVec3>> {
+        self.is_surrounded(pos).then(|| self.openings(pos, &Heights::new(self, pos)).windswept)
+>>>>>>> vibrant/tab-744-snow
     }
 
     /// Where snow blows in under roofs in and around a chunk, and the ground in front of openings where it
