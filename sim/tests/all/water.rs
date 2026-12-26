@@ -166,6 +166,27 @@ fn doors_hold_water_until_opened() {
     assert_eq!(at(&sim, p + IVec3::X), Block::Water);
 }
 
+/// Water gets past what doesn't fill its cell, and stands around it, also in a world that's loaded again.
+#[test]
+fn water_flows_through_slabs_stairs_and_fences() {
+    let (mut sim, p) = shore();
+    let row = [Block::Fence, Block::Slab, Block::Stairs, Block::ThinSpruceLog, Block::Ladder];
+    let cells: Vec<_> = (0..row.len() as i32).map(|x| p + IVec3::X * x).collect();
+    let end = p + IVec3::X * row.len() as i32;
+    cells.iter().zip(row).for_each(|(&q, block)| sim.world.set(q, block));
+    dig(&mut sim, end);
+    let is_there = |sim: &Sim| cells.iter().zip(row).all(|(&q, block)| at(sim, q) == block && sim.world.has_water(q));
+    assert!(is_there(&sim));
+    assert_eq!(at(&sim, end), Block::Water);
+    assert!(sim.world.fill(cells[1]) > 0.7, "it's level with the rest");
+    assert!(is_there(&common::load(&sim.save(), 3).unwrap()));
+    // It runs off again.
+    sim.world.set(cells[0], Block::Stone);
+    (1..=7).for_each(|y| sim.world.set(end - IVec3::Y * y, Block::Air));
+    flow(&mut sim);
+    assert!(cells[1..].iter().all(|&q| !sim.world.has_water(q)));
+}
+
 #[test]
 fn water_puts_out_fires() {
     let (mut sim, p) = shore();

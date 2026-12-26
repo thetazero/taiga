@@ -195,7 +195,8 @@ impl World {
     /// How deep the water in a column is, frozen or not, if it's open to the air. Snow doesn't matter.
     pub(crate) fn open_water(&self, p: IVec3) -> Option<i32> {
         self.at(p).filter(|b| b.is_wet())?;
-        self.at(p + IVec3::Y).filter(|&b| lets_air_by(b) || b.is_snow())?;
+        // Around what stands in it, it stays open.
+        self.at(p + IVec3::Y).filter(|&b| (lets_air_by(b) || b.is_snow()) && !self.is_soaked_with(p + IVec3::Y, b))?;
         let below = (1..DEEPEST).take_while(|&y| self.at(p - IVec3::Y * y).is_some_and(Block::is_wet));
         Some(1 + below.count() as i32)
     }

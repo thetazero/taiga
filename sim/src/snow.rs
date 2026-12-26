@@ -367,6 +367,11 @@ impl World {
         self.unsettle(p);
     }
 
+    /// Whether what stands in a cell is in water, so that snow that gets there melts.
+    fn melts_snow(&self, p: IVec3, block: Block) -> bool {
+        block.stands_in_snow() && self.is_soaked_with(p, block)
+    }
+
     /// Whether snow can lie on top of a cell.
     fn carries_snow(&self, p: IVec3) -> bool {
         match (self.snow_at(p), self.at(p)) {
@@ -539,10 +544,11 @@ impl World {
         let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return 0 };
         let column = chunk.under_sky(x, z);
         let stops = |(y, &block): (usize, &Block)| {
+            let p = IVec3::new(x, y as i32, z);
             // Most of it is air.
             block != Block::Air
                 && (!falls_past(block, column.get(y + 1).copied())
-                    || (block.stands_in_snow() && self.buried(IVec3::new(x, y as i32, z)) > 0))
+                    || (block.stands_in_snow() && (self.buried(p) > 0 || self.melts_snow(p, block))))
         };
         let mut down = column.iter().enumerate().rev();
         down.find(|&at| stops(at)).map_or(0, |(y, _)| y as i32)
@@ -820,7 +826,7 @@ impl World {
                     let room = (most.ceil() as i32 - self.snow_on(under)).max(0);
                     more(amount * factor).min(room)
                 };
-                if block.is_spring() {
+                if block.is_spring() || self.melts_snow(under, block) {
                     // It melts.
                 } else if block == Block::RockSalt {
                     // Hardly any stays on salt.
@@ -1063,7 +1069,7 @@ impl World {
     /// Add layers on top of a block, or of the snow there, or take them away.
     pub(crate) fn pile(&mut self, mut top: IVec3, layers: i32) {
         for _ in 0..layers.abs() {
-            let Some(block) = self.at(top) else { return };
+            let Some(block) = self.at(top).filter(|&block| !self.melts_snow(top, block)) else { return };
             if let Some(n) = block.snowy_grass() {
                 self.set_snow(top, Block::of_snowy_grass(if layers < 0 { n - 1 } else { n + 1 }));
                 top.y -= i32::from(layers < 0 && n == 1);
@@ -1113,7 +1119,7 @@ impl World {
 
     /// Whether snow that gets to a cell from above falls on.
     pub(crate) fn lets_fall_past(&self, p: IVec3) -> bool {
-        self.at(p).is_some_and(|block| falls_past(block, self.at(p + IVec3::Y)))
+        self.at(p).is_some_and(|block| falls_past(block, self.at(p + IVec3::Y)) && !self.melts_snow(p, block))
     }
 
     /// What's below a cell, past what snow falls past.

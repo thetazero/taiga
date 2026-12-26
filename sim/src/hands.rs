@@ -1463,7 +1463,7 @@ impl Sim {
     }
 
     /// Whether a block could be built here, if nobody is in the way.
-    fn has_room(&self, p: IVec3) -> bool {
+    pub(crate) fn has_room(&self, p: IVec3) -> bool {
         (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(|b| b.is_water() || b.has_room())
     }
 

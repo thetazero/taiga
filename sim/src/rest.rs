@@ -3,7 +3,7 @@
 
 use crate::animals::Animal;
 use crate::body::cells_between;
-use crate::{Block, ChunkPos, Point, World};
+use crate::{ChunkPos, Point, World};
 use glam::{IVec3, Vec3};
 
 /// How an animal was when a step changed nothing about it, if one did, so the next one doesn't either.
@@ -53,7 +53,7 @@ impl Still {
         if chunk != ChunkPos::of_block(high.x, high.z) {
             return None;
         }
-        if cells_between(low, high).any(|p| world.at(p).is_some_and(Block::is_wet)) {
+        if cells_between(low, high).any(|p| world.is_wet_at(p)) {
             return None;
         }
         let like = like(world, chunk)?;
@@ -71,7 +71,7 @@ impl Still {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::made;
+    use crate::{Block, made};
 
     /// A hare that lies still in the middle of a chunk, and the cell it's in.
     fn lying() -> (World, Animal, IVec3) {

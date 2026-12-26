@@ -239,9 +239,9 @@ impl World {
     /// The same, by how warm it is outdoors there.
     pub(super) fn unheated_by(&self, outdoors: impl Fn() -> f32, p: IVec3) -> f32 {
         match self.at(p) {
-            Some(block) if block.is_water() => {
+            Some(block) if block.is_water() || self.is_soaked_with(p, block) => {
                 let water = self.water_in(p);
-                let is_top = !self.at(p + IVec3::Y).is_some_and(Block::is_wet);
+                let is_top = !self.is_wet_at(p + IVec3::Y);
                 self.warm_at(p) + if is_top { water.top } else { water.bottom }
             }
             Some(block) if block.is_ice() => {

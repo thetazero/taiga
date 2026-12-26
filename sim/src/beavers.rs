@@ -51,7 +51,7 @@ impl World {
 impl Animal {
     /// How fast it goes up in water, where it's in this cell.
     pub(crate) fn float(&self, world: &World, cell: IVec3) -> f32 {
-        let under = world.at(cell + IVec3::Y).is_some_and(Block::is_water);
+        let under = world.has_water(cell + IVec3::Y);
         let level = if under { f32::INFINITY } else { cell.y as f32 + world.fill(cell) - crate::water::FULL + FLOATS };
         ((level - self.pos.y) * 5.0).clamp(-1.5, 1.5)
     }

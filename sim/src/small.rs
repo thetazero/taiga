@@ -44,7 +44,7 @@ impl World {
 
     /// A block changed. If something else took the place of what was here, that isn't lost.
     pub(crate) fn crush(&mut self, p: IVec3, before: Block, after: Block) {
-        let washes = after.is_water() && (before.is_ladder() || before.needs_floor());
+        let washes = after.is_water() && before.needs_floor();
         let grew = before.is_sapling() && after.is_log();
         if washes {
             self.broken.push((p, before));
@@ -141,7 +141,7 @@ mod tests {
             assert_eq!(broken(before, after), [], "{before:?}");
         }
         let fire = Block::of_fire(100.0);
-        for built in [SteelRails, PineLadder.hung_on(IVec3::X), fire, Rug] {
+        for built in [SteelRails, fire, Rug] {
             assert_eq!(broken(built, Water), [built]);
         }
     }

@@ -387,7 +387,7 @@ impl Player {
     /// something they can climb out onto is in the way.
     fn bank(&self, world: &World, direction: Vec3) -> Option<f32> {
         let head = (self.pos + Vec3::Y * EYE_HEIGHT).floor().as_ivec3();
-        if world.at(head).is_some_and(Block::is_water) {
+        if world.has_water(head) {
             return None;
         }
         let up = self.free_distance(world, 1, CLIMB_OUT);

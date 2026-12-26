@@ -1,7 +1,6 @@
 //! Ladders: they hang on a wall, and are climbed by walking into it.
 
 use crate::block::WAYS;
-use crate::chunk::HEIGHT;
 use crate::food::Batch;
 use crate::hands::REACH;
 use crate::player::Player;
@@ -121,7 +120,7 @@ impl Sim {
     /// The ladder there would be if one is placed: on the wall that's looked at, or else the one ahead. One that's used
     /// on another makes that longer: up, or else down.
     pub(crate) fn placed_ladder(&self, held: Block, target: Target, pos: IVec3) -> Option<(IVec3, Block)> {
-        let room = |p: IVec3| (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(Block::has_room);
+        let room = |p: IVec3| self.has_room(p);
         let holds = |p: IVec3, on: IVec3| self.world.at(p + on).is_some_and(Block::holds_ladder);
         // Those who are on one look past it, at the wall.
         let ladder = [target.pos, pos].into_iter().find_map(|p| Some((p, self.world.at(p).filter(|b| b.is_ladder())?)));

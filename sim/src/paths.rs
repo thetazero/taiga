@@ -844,8 +844,8 @@ impl World {
     pub(crate) fn cell_under(&self, pos: Point) -> IVec3 {
         let p = (pos + Vec3::Y * 0.1).floor().as_ivec3();
         let p = if self.at(p).is_some_and(Block::has_step) { p + IVec3::Y } else { p };
-        if self.at(p).is_some_and(Block::is_water) {
-            let up = (0..8).find(|y| !self.at(p + IVec3::Y * (y + 1)).is_some_and(Block::is_water));
+        if self.has_water(p) {
+            let up = (0..8).find(|y| !self.has_water(p + IVec3::Y * (y + 1)));
             return p + IVec3::Y * up.unwrap_or(0);
         }
         // As deep in loose snow as it is, or on top of that.

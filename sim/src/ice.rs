@@ -365,7 +365,7 @@ impl Sim {
             let layers = block.ice_layers().unwrap_or(1);
             // Snow would be left floating, and water doesn't get into a part of a cell.
             let snowy = self.world.at(top + IVec3::Y).is_some_and(|b| b.lying_snow().is_some());
-            let wet = SIDES.iter().any(|&side| self.world.at(top + side).is_some_and(Block::is_wet));
+            let wet = SIDES.iter().any(|&side| self.world.is_wet_at(top + side));
             let melts = if snowy || wet { layers } else { 1 };
             if heat < LAYER * f32::from(melts) {
                 break;

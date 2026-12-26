@@ -7,7 +7,7 @@ use crate::heading;
 use crate::item::{CHEST_FROM, Inventory, Item, ON_CURSOR};
 use crate::players::PlayerId;
 use crate::species::Food;
-use crate::{Block, Point, Sim, Sound, TICK, World};
+use crate::{Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -98,7 +98,7 @@ impl Line {
     fn bait(&self, world: &World) -> Option<(Item, Point)> {
         let (item, _) = self.on.filter(|_| self.floats && self.pulled.is_none())?;
         let cell = self.pos.floor().as_ivec3();
-        let wet = |y: &i32| world.at(cell.with_y(*y)).is_some_and(Block::is_water);
+        let wet = |y: &i32| world.has_water(cell.with_y(*y));
         let bottom = (0..=cell.y).rev().take_while(wet).last()? as f32;
         let y = (cell.y as f32 + world.fill(cell) - HANGS).max(bottom + OVER_BOTTOM);
         Some((item, self.pos.with_y(y)))
@@ -137,8 +137,8 @@ impl Line {
             (self.velocity, self.floats) = (Vec3::ZERO, false);
             return false;
         }
-        if block.is_water() {
-            let deep = world.at(cell + IVec3::Y).is_some_and(Block::is_water);
+        if block.is_water() || world.is_soaked_with(cell, block) {
+            let deep = world.has_water(cell + IVec3::Y);
             let up = if deep { 1.0 } else { cell.y as f32 + world.fill(cell) - self.pos.y };
             self.pos.y += up * (8.0 * TICK);
             self.velocity = world.current(self.pos + Vec3::NEG_Y * DRAFT);

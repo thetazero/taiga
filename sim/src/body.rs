@@ -200,7 +200,7 @@ impl Surroundings {
             if block == Some(Block::Air) && p.y >= 0 {
                 continue;
             }
-            around.has_water |= block.is_some_and(Block::is_water);
+            around.has_water |= block.is_some_and(|b| b.is_water() || world.is_soaked_with(p, b));
             around.has_web |= block == Some(Block::Web);
             let may_have_snow = |b: Block| b.stands_in_snow() || b.lying_snow().is_some();
             around.has_loose_snow |= !around.has_loose_snow

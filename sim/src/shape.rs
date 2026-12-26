@@ -112,6 +112,14 @@ pub fn in_snow(mut parts: Vec<Part>, layers: u8) -> Vec<Part> {
     parts
 }
 
+/// Whether there's no room around a block in its cell, by itself.
+pub(crate) fn fills_cell(block: Block) -> bool {
+    /// How far from the sides it may still be, as crates are.
+    const NEARLY: f32 = 0.02;
+    let is_whole = |part: &Part| part.min.max_element() <= NEARLY && part.max.min_element() >= 1.0 - NEARLY;
+    parts(block, IVec3::ZERO, |_| Block::Air).iter().any(is_whole)
+}
+
 /// The parts of a block at a position. `next` is the block that's some way from it. New blocks fill their cell until
 /// it's said here that they don't, and a test compares that with how they're drawn.
 pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {

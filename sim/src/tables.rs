@@ -331,10 +331,11 @@ impl Sim {
             {
                 let over = on.over(p);
                 let rained_on = is_wet(&weather.at(over.as_vec3())) && !self.is_covered(over);
+                let in_water = [p, over].into_iter().any(|p| self.world.has_water(p));
                 for slot in 0..TABLE_SLOTS {
                     let layers = self.snow_around(p, on, slot);
                     let candle = self.thing(p, slot).and_then(|thing| thing.candle);
-                    if candle.is_some_and(|c| rained_on || layers >= c.kind.buried()) {
+                    if candle.is_some_and(|c| rained_on || in_water || layers >= c.kind.buried()) {
                         self.set_candle_lit(p, slot, false);
                     }
                 }

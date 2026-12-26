@@ -458,7 +458,7 @@ impl Boat {
 
     /// The topmost cell of the water that a section is in or over.
     fn water_at(&self, world: &World, section: usize) -> Option<IVec3> {
-        let is_water = |p: IVec3| world.at(p).is_some_and(Block::is_water);
+        let is_water = |p: IVec3| world.has_water(p);
         let along = Quat::from_rotation_y(-self.yaw) * Vec3::Z * self.along(section);
         let p = (self.pos + along + Vec3::Y * 0.05).floor().as_ivec3();
         let is_open = |p: &IVec3| world.at(*p).is_some_and(|b| !b.is_solid());
@@ -1180,8 +1180,7 @@ impl Sim {
         let is_dry = |p: &Point| {
             let cell = p.floor().as_ivec3();
             let below = cell - IVec3::Y;
-            self.world.standing_height(below.x, below.y, below.z) == 1.0
-                && !self.world.at(cell).is_some_and(Block::is_water)
+            self.world.standing_height(below.x, below.y, below.z) == 1.0 && !self.world.has_water(cell)
         };
         let middle = Point::from(around.floor()) + Vec3::new(0.5, 0.0, 0.5);
         let cells = (-3..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-3..=3).map(move |z| IVec3::new(x, y, z))));
