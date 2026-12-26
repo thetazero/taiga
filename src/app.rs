@@ -353,7 +353,7 @@ impl App {
     /// Open a page of the menu.
     fn show(&mut self, page: Page, error: Option<String>) {
         // Going anywhere else gives up on it.
-        self.joining = self.joining.take().filter(|_| matches!(page, Page::Loading { .. } | Page::Opening));
+        self.joining = self.joining.take().filter(|_| matches!(page, Page::Loading { .. } | Page::Opening | Page::Out));
         self.opens = self.opens.filter(|_| page == Page::Opening);
         if page == Page::Play
             && let Some((_, loader)) = self.loader.take_if(|(from, _)| *from == Page::Play)
@@ -379,7 +379,8 @@ impl App {
             });
         }
         // On the way to one, it still knows what that's called.
-        let is_on_the_way = matches!(page, Page::Join | Page::Password | Page::Opening | Page::Loading { here: false });
+        let is_on_the_way =
+            matches!(page, Page::Join | Page::Password | Page::Opening | Page::Out | Page::Loading { here: false });
         self.lookout = self.lookout.take().filter(|_| page == Page::Play || is_on_the_way);
         if page == Page::Play && self.lookout.is_none() {
             // Without it, they can still type an address.
@@ -672,13 +673,17 @@ impl App {
         let mut news = self.joining.as_ref().map(|joining| joining.news.try_recv());
         while let Some(Ok(Joined::Waiting(wait))) = news {
             let here = self.joining.as_ref().is_some_and(|joining| joining.to.is_none());
+            let is_out = matches!(&self.mode, hud::Screen::Menu(menu) if menu.page() == Page::Out);
             let page = match wait {
+                Wait::Out(_) => Page::Out,
+                Wait::Returns if is_out => Page::Out,
                 Wait::Opens(..) | Wait::Returns => Page::Opening,
                 Wait::Loads(_) => Page::Loading { here },
             };
             let shown = if let hud::Screen::Menu(menu) = &self.mode { Some(menu.page()) } else { None };
             if shown != Some(page) {
-                if shown == Some(Page::Opening) {
+                // Not for those who are still out.
+                if shown == Some(Page::Opening) && page != Page::Out {
                     self.audio.open();
                     self.opened = Some(Instant::now());
                 }
@@ -688,6 +693,7 @@ impl App {
                 menu.is_returning = wait == Wait::Returns;
                 match wait {
                     Wait::Returns => {}
+                    Wait::Out(left) => menu.back = Some(Instant::now() + left),
                     Wait::Opens(left, crowd) => {
                         menu.crowd = crowd;
                         self.opens = Some(opens_at(self.opens, Instant::now() + left));
@@ -726,8 +732,13 @@ impl App {
             Some(Err(TryRecvError::Disconnected)) => self.fail_to_join(None),
         }
         if self.is_playing && self.client.is_lost() {
+            let died = self.client.death.filter(|_| self.client.out_for > 0);
+            let back = Instant::now() + Duration::from_secs(self.client.out_for.into());
             let _ = self.client.leave();
-            self.stop_playing(Some("The connection to that world was lost".into()));
+            self.stop_playing(died.is_none().then(|| "The connection to that world was lost".into()));
+            if let (hud::Screen::Menu(menu), Some(death)) = (&mut self.mode, died) {
+                (menu.died, menu.back) = (Some(death), Some(back));
+            }
         }
     }
 
@@ -1652,6 +1663,20 @@ mod tests {
         drop(app);
         host.stopper()();
         host.wait().unwrap();
+    }
+
+    #[test]
+    fn who_died_is_told_how_long_they_are_out() {
+        let mut app = new_app(40);
+        app.show(Page::Play, None);
+        let (told, news) = channel();
+        app.joining = Some(on_the_way("127.0.0.1", news));
+        for (wait, is_returning) in [(Wait::Out(Duration::from_secs(90)), false), (Wait::Returns, true)] {
+            told.send(Joined::Waiting(wait)).unwrap();
+            app.watch_friends();
+            assert_eq!(page(&app), Some((Page::Out, false)));
+            assert!(matches!(&app.mode, hud::Screen::Menu(m) if m.back.is_some() && m.is_returning == is_returning));
+        }
     }
 
     #[test]
