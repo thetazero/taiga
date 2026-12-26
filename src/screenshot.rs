@@ -119,6 +119,7 @@ pub struct Options {
     said: Vec<Said>,
     sight: Sight,
     debug: Debug,
+    lists_players: bool,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     /// What to put in crates, racks, casts and pots after that, or on tables and shelves, where each goes in the next slot: how many of what, and where those are. Charcoal may go
@@ -496,6 +497,11 @@ impl Options {
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
+                        // Who's on the server, as with Tab held.
+                        "players" => {
+                            options.lists_players = true;
+                            Screen::Playing
+                        }
                         "inventory" => Screen::Inventory(Open::default()),
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
                         // Of what's looked at.
@@ -1100,6 +1106,8 @@ pub fn take(options: &mut Options) {
             if let Some(character) = options.characters.get(n) {
                 sim.act(&Action::Become(character.clone()));
             }
+            // To have something in the list.
+            sim.times_died = [2, 0, 14][n % 3];
             // So that they can eat.
             sim.vitals.food = 50.0;
             for &item in has {
@@ -1198,6 +1206,7 @@ pub fn take(options: &mut Options) {
     let renderer = &mut viewer.renderer;
     renderer.sight = options.sight;
     renderer.debug = options.debug;
+    renderer.lists_players = options.lists_players;
     renderer.flow.renew();
     let updates = match options.sight {
         Sight::Stress => Stress::UPDATES,
