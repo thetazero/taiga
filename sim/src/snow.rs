@@ -1,5 +1,8 @@
 //! Snow: where it falls, and where it ends up. In the chunks that are loaded, it falls by the weather there, and melts
 //! by how warm it is where it lies. Those that weren't loaded catch up once they are, because the past year's weather is still known.
+//!
+//! Loose snow works like thick water, for players and animals alike: they float near its surface, get through it any way, and
+//! are slower the more of them is in it. Players go down by crouching. Only crafting packs it, into a solid block.
 
 use crate::FLAT_SIDES;
 use crate::block::Table;

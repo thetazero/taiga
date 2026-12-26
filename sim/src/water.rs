@@ -9,7 +9,11 @@
 //!
 //! Past the edge of where it moves, water is frozen in place: it stands as high as it did, and as much goes over the
 //! border at each of its cells, in or out. Where water on this side gets over half a block higher or lower, more goes over to
-//! where it's lower. That changes nothing on the other side, so it never fills up or runs out.
+//! where it's lower. That changes nothing on the other side, so it never fills up or runs out. So a river that's dammed runs
+//! on farther down until someone follows it from the dam: that's accepted, to keep this simple.
+//!
+//! Players can flood a valley, but generated rivers don't flood, because their beds are right: nothing here is to hide it if
+//! they aren't.
 //!
 //! Water from hot springs takes its heat along, and is only warm where that really flowed. It mixes with what's there, and
 //! loses it to the air or to the ice on it.
