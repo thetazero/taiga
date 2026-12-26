@@ -1,6 +1,7 @@
 //! What's drawn over the world: how the player is doing, what they carry, and the inventory.
 
 use crate::book::Book;
+use crate::chat::Chat;
 use crate::clicks::Clicks;
 use crate::command::Command;
 use crate::figure;
@@ -45,6 +46,8 @@ pub enum Screen {
     Map(Map),
     Naming(Naming),
     Command(Command),
+    /// What's being typed to say to everyone.
+    Chat(String),
 }
 
 /// What a tame animal is about to be called.
@@ -70,17 +73,17 @@ impl Naming {
         ui.boxed(at - 1.0, size + 2.0, None, GRAY);
         let [r, g, b, _] = PANEL;
         ui.boxed(at, size, None, [r, g, b, 255]);
-        text_field(ui, at + Vec2::new(4.0, 5.0), &self.name);
+        text_field(ui, at + Vec2::new(4.0, 5.0), "Name", &self.name);
     }
 }
 
-/// A name that's being typed, and where the next letter goes.
-pub fn text_field(ui: &mut Painter, at: Vec2, name: &str) {
-    if name.is_empty() {
-        ui.text(at.x + 4.0, at.y, "Name", GRAY);
+/// What's being typed, and where the next letter goes. Until there's one, it says what it's for.
+pub fn text_field(ui: &mut Painter, at: Vec2, what: &str, typed: &str) {
+    if typed.is_empty() {
+        ui.text(at.x + 4.0, at.y, what, GRAY);
     }
-    ui.text(at.x, at.y, name, WHITE);
-    let end = at.x + name.chars().count() as f32 * LETTER;
+    ui.text(at.x, at.y, typed, WHITE);
+    let end = at.x + typed.chars().count() as f32 * LETTER;
     ui.rect(end, at.y - 1.0, 1.0, LETTER + 2.0, WHITE);
 }
 
@@ -258,7 +261,8 @@ impl Painter {
     }
 }
 
-/// `named` is what other players are called and where that goes, and `told` is what's told about what's looked at.
+/// `named` is what other players are called and where that goes, `told` is what's told about what's looked at, and `chat` is
+/// what was said.
 pub fn paint(
     sim: &Sim,
     screen: &Screen,
@@ -266,6 +270,7 @@ pub fn paint(
     view_proj: &Mat4,
     named: &[(Vec3, String)],
     told: Option<String>,
+    chat: &Chat,
 ) -> Vec<Vertex> {
     let layout = Layout { chest: sim.open_chest.is_some(), ..Layout::new(size) };
     let mut ui = Painter::new(size);
@@ -341,7 +346,10 @@ pub fn paint(
         ui.centered(middle, "Enter: keep playing", GRAY);
     }
     match screen {
-        Screen::Playing | Screen::Map(_) => {}
+        // What's open would cover it, or be covered.
+        Screen::Map(_) => {}
+        Screen::Playing => chat.paint(&mut ui, None),
+        Screen::Chat(typed) => chat.paint(&mut ui, Some(typed)),
         Screen::Naming(naming) => naming.paint(&mut ui),
         Screen::Command(command) => command.paint(&mut ui),
         Screen::Menu(menu) => menu.paint(&mut ui),

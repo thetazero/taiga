@@ -96,6 +96,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 | R | Flow view of water, on or off |
 | G | Stress view, on or off: blocks with something under them are gray, and those that reach out sideways go from green to yellow to orange, and are red if they fall |
 | V | With cheats on, leave your body behind and fly through anything, or go back to it. Scroll to change how fast |
+| Enter | Say something to everyone in the world, however far away. It shows in the bottom left, with who joined, left or died, for 10 seconds, or as long as you type. Nothing of it is saved |
 | Esc | Pause, or close or leave what's open |
 | F3 | Where you are, which way you look, frames per second and the block you look at, on or off |
 | F3 + B | Hitboxes, on or off: what can be hit of animals, players, sleds and boats |
