@@ -72,6 +72,9 @@ pub(crate) struct Warm {
     pub smoke: f32,
     /// Frost walkers don't notice what's in one.
     pub in_burrow: bool,
+    /// It's on its way through, like an animal that walks in the woods. So it only warms a room that's simulated anyway: to
+    /// look for one wherever any of them goes takes long.
+    pub passes: bool,
 }
 
 /// How warm it is where a player is, and why.
@@ -261,7 +264,13 @@ impl Heat {
             air.copied().take_while(|&p| found.add(surveys, world, p).is_some()).for_each(drop);
         }
         let mut open_fires = Vec::new();
-        for w in warm.iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
+        let (passing, staying): (Vec<_>, Vec<_>) =
+            warm.iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)).partition(|w| w.passes);
+        // Those who stay first, as it's by them that rooms are found.
+        for w in staying.into_iter().chain(passing) {
+            if w.passes && found.at(w.pos).is_none() {
+                continue;
+            }
             if let Some(room) = found.add(surveys, world, w.pos) {
                 room.heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
                 if w.smoke > 0.0 {
@@ -505,7 +514,13 @@ mod tests {
         let (mut sim, pos) = closed();
         for in_burrow in [false, true] {
             let mut heat = Heat::default();
-            pass(&mut heat, &sim, 60, &[], &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow }]);
+            pass(
+                &mut heat,
+                &sim,
+                60,
+                &[],
+                &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow, passes: false }],
+            );
             assert_eq!(heat.rooms().iter().map(|r| r.heat).collect::<Vec<_>>(), [5.0]);
             let wall = pos + IVec3::X * 2;
             let warmer =
@@ -517,11 +532,31 @@ mod tests {
         let mut warmth = |snow: Block| {
             cells(-2, 3).filter(|c| c.y == 2).for_each(|c| sim.world.set(pos + c + IVec3::Y, snow));
             let mut heat = Heat::default();
-            pass(&mut heat, &sim, 1500, &[], &[Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false }]);
+            pass(
+                &mut heat,
+                &sim,
+                1500,
+                &[],
+                &[Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, passes: false }],
+            );
             heat.rooms()[0].temperature
         };
         let (bare, snowed) = (warmth(Block::Air), warmth(Block::of_snow(5)));
         assert!(snowed > bare + 0.1, "{bare} {snowed}");
+    }
+
+    #[test]
+    fn who_passes_through_only_warms_a_room_that_is_there_for_another() {
+        let (sim, pos) = closed();
+        let warm = |passes| Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow: false, passes };
+        let heats = |heads: &[IVec3], warm: &[Warm]| {
+            let mut heat = Heat::default();
+            pass(&mut heat, &sim, 1, heads, warm);
+            heat.rooms().iter().map(|r| r.heat).collect::<Vec<_>>()
+        };
+        assert_eq!(heats(&[], &[warm(true)]), []);
+        assert_eq!(heats(&[pos], &[warm(true)]), [5.0]);
+        assert_eq!(heats(&[], &[warm(true), warm(false)]), [10.0]);
     }
 
     #[test]
@@ -545,7 +580,7 @@ mod tests {
     #[test]
     fn it_comes_to_the_same_however_much_of_it_each_tick_does() {
         let (sim, pos) = closed();
-        let warm = [Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false }];
+        let warm = [Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false, passes: false }];
         let after = |ticks: usize| {
             let mut heat = Heat::default();
             for _ in 0..5 {
