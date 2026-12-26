@@ -52,6 +52,8 @@ pub struct Seen {
     /// Where the player really is, and was a tick ago, while they're somewhere else to be drawn: see `show`. Adding to that
     /// and taking it off again would round, which could put them over an edge that they're right at.
     real: Option<(Point, Point)>,
+    /// Where the player just put up a sign.
+    new_sign: Option<IVec3>,
 }
 
 /// What `Sim::foresee` and `Sim::place_ahead` can change.
@@ -66,6 +68,7 @@ struct Own {
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
     torches: Places<IVec3, Placed>,
+    signs: Places<IVec3, String>,
     /// The chunks that something was placed in.
     chunks: Vec<ChunkNews>,
 }
@@ -82,6 +85,7 @@ impl Own {
             waypoints: sim.waypoints.clone(),
             deaths: sim.deaths.clone(),
             torches: sim.torches.clone(),
+            signs: sim.signs.clone(),
             chunks: Vec::new(),
         }
     }
@@ -95,17 +99,18 @@ impl Own {
         }
         (sim.open_chest, sim.chests) = (self.open_chest, self.chests);
         (sim.waypoints, sim.deaths, sim.torches) = (self.waypoints, self.deaths, self.torches);
+        sim.signs = self.signs;
         self.chunks.into_iter().for_each(|chunk| sim.world.learn_chunk(chunk));
     }
 
-    /// Place something here already.
-    fn place(&mut self, sim: &mut Sim, used: &Use, from: Motion) {
+    /// Place something here already. Returns where, if it's a sign.
+    fn place(&mut self, sim: &mut Sim, used: &Use, from: Motion) -> Option<IVec3> {
         for pos in used.chunks() {
             if !self.chunks.iter().any(|chunk| chunk.pos == pos) {
                 self.chunks.extend(sim.world.tell_chunk(pos));
             }
         }
-        sim.place_ahead(used, from);
+        sim.place_ahead(used, from)
     }
 }
 
@@ -132,6 +137,7 @@ impl Seen {
             button: Button::default(),
             ahead: Vec::new(),
             real: None,
+            new_sign: None,
         }
     }
 
@@ -182,7 +188,7 @@ impl Seen {
             *used = self.sim.places_now(&mut self.button, input);
             if let Some(used) = used {
                 let logged = self.sim.world.log().len();
-                own.place(&mut self.sim, used, *went);
+                self.new_sign = own.place(&mut self.sim, used, *went).or(self.new_sign);
                 self.ahead.extend_from_slice(&self.sim.world.log()[logged..]);
             }
         }
@@ -408,6 +414,11 @@ impl Client {
         self.seen.learn(news);
         self.is_still = self.seen.time == before;
         self.count += 1;
+    }
+
+    /// Where the player put up a sign since this was last asked.
+    pub fn take_new_sign(&mut self) -> Option<IVec3> {
+        self.seen.new_sign.take()
     }
 
     /// For each frame: what the player does, and how many seconds it has been. With others, the world goes on even if it's
@@ -1776,7 +1787,12 @@ mod tests {
         use crate::item::{ICE, LIT_TORCH, TORCH};
 
         let blocks = [Block::Chest, Block::Door, Block::Bed, Block::Snow1, Block::Campfire, Block::SpruceSapling];
-        for item in blocks.map(Item::Block).into_iter().chain([Item::Block(Block::Ladder), ICE, TORCH, LIT_TORCH]) {
+        for item in blocks
+            .map(Item::Block)
+            .into_iter()
+            .chain([Block::Ladder, Block::Sign].map(Item::Block))
+            .chain([ICE, TORCH, LIT_TORCH])
+        {
             let mut sim = calm();
             let middle = sim.player.pos.floor().as_ivec3();
             let (from, to) = ((-4, -1, -4), (4, 3, 4));
@@ -1807,6 +1823,65 @@ mod tests {
                 assert_eq!(sim.inventory.count(item), if item == ICE { 0 } else { 2 }, "{item:?}");
             }
         }
+    }
+
+    #[test]
+    fn everyone_sees_what_is_written_on_a_sign() {
+        let mut sim = calm();
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::X;
+        sim.world.set(p, Block::BirchSign);
+        let mut test = Test::new(sim);
+        test.tick(Input::default());
+        for text in ["To the lake", "To the\nmill", ""] {
+            test.act(Action::Write(p, text.into()));
+            (0..3).for_each(|_| test.tick(Input::default()));
+            for sim in [&test.server.sim, &test.seen.sim, &test.far.sim] {
+                assert_eq!(sim.signs.get(&p).map_or("", String::as_str), text);
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_written_shows_at_once() {
+        let (mut party, who) = builder(Some(0.15));
+        let p = party.pos(who as u64).floor().as_ivec3() + IVec3::X;
+        party.server.sim.world.set(p, Block::BirchSign);
+        party.play(1.0);
+        party.all[who].client.act(Action::Write(p, "Mill".into()));
+        for _ in 0..60 {
+            assert_eq!(party.all[who].client.signs.get(&p).map(String::as_str), Some("Mill"));
+            party.play(1.0 / 60.0);
+        }
+        // It's gone before the server hears what to write.
+        party.server.sim.world.set(p, Block::Air);
+        party.all[who].client.act(Action::Write(p, "Lake".into()));
+        party.play(1.0);
+        assert_eq!(party.all[who].client.signs.get(&p), None);
+    }
+
+    #[test]
+    fn it_is_known_where_a_sign_was_put_up_on_the_way() {
+        let (mut party, who) = builder(Some(0.05));
+        let id = PlayerId(party.all[who].id.into());
+        party.server.sim.as_player(id, |sim| {
+            sim.inventory = Inventory::default();
+            sim.inventory.add(Item::Block(Block::Sign), 20);
+        });
+        party.all[who].client.act(Action::Look { right: 0.0, up: -0.9 });
+        party.play(1.0);
+        let mut put = 0;
+        for i in 0..120 {
+            party.all[who].input = Input { use_held: i % 20 < 2, ..WALK };
+            party.play(1.0 / 60.0);
+            let client = &mut party.all[who].client;
+            if let Some(at) = client.take_new_sign() {
+                assert!(client.world.at(at).is_some_and(Block::is_sign), "there's none at {at}");
+                put += 1;
+            }
+        }
+        party.does(who, Input::default(), 1.0);
+        let left = party.all[who].client.inventory.count(Item::Block(Block::Sign));
+        assert!(put > 1 && left == 20 - put, "{put} put up, {left} left");
     }
 
     #[test]

@@ -125,6 +125,7 @@ mod seats;
 mod senses;
 pub mod server;
 pub mod shape;
+pub mod signs;
 mod skies;
 pub mod sleds;
 mod sleep;
@@ -297,6 +298,8 @@ pub struct Sim {
     pub chests: Places<IVec3, Chest>,
     /// What's on the tables and shelves that aren't empty.
     pub tables: Places<IVec3, tables::Laid>,
+    /// What's written on the signs that aren't empty.
+    pub signs: Places<IVec3, String>,
     /// The one that the player has open. It's closed if they can't reach it anymore.
     pub open_chest: Option<OpenChest>,
     pub sleds: Vec<Sled>,
@@ -486,6 +489,7 @@ impl Sim {
             crates: Places::default(),
             chests: Places::default(),
             tables: Places::default(),
+            signs: Places::default(),
             open_chest,
             sleds: Vec::new(),
             hives: Vec::new(),
@@ -635,6 +639,7 @@ impl Sim {
         self.drop_broken();
         self.lose_beds();
         self.tick_ladders();
+        self.tick_signs();
         self.ticks = self.ticks.wrapping_add(1);
         let wears = self.ticks.is_multiple_of(TICK_RATE as u32);
         let spring = season == Season::Winter && self.season() == Season::Spring;

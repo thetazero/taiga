@@ -205,7 +205,7 @@ pub(crate) fn checked_up_to(longest: usize, text: &str) -> String {
 }
 
 /// Only what there are letters for.
-fn fits_name(c: char) -> bool {
+pub(crate) fn fits_name(c: char) -> bool {
     !c.is_control() && c < '\u{100}'
 }
 

@@ -26,6 +26,7 @@ use crate::settings::Settings;
 use crate::shader;
 use crate::shelter::Shelter;
 use crate::sight::Sight;
+use crate::signs;
 use crate::sky::{self, Sky};
 use crate::sleds;
 use crate::smoke;
@@ -260,6 +261,7 @@ impl Camera {
             hitboxes: Vec::new(),
             items: [
                 crates::paint(sim, lights, seen_from),
+                signs::paint(sim, lights, seen_from),
                 drops::paint(sim, lights, seen_from, t),
                 sleds::paint(sim, lights, seen_from, t),
                 if playing && view.is_first() { fishing::paint(sim, lights, &view, t) } else { Vec::new() },
