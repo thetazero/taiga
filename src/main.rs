@@ -46,6 +46,7 @@ mod models;
 mod needs;
 mod precipitation;
 mod render;
+mod rooms;
 mod roster;
 mod scenes;
 mod scout;
