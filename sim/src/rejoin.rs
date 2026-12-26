@@ -21,7 +21,7 @@ pub(crate) fn keep_joining<T>(
     let mut until = None;
     loop {
         let joined = join(&mut |wait| {
-            if let Wait::Opens(left) = wait {
+            if let Wait::Opens(left, _) = wait {
                 until = Some(Instant::now() + left + PATIENCE);
             }
             tell(wait)
@@ -42,6 +42,7 @@ pub(crate) fn keep_joining<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::opening::Crowd;
 
     fn gone() -> Result<(), Refusal> {
         Err(Refusal::Gone("nobody's there".into()))
@@ -54,11 +55,11 @@ mod tests {
             heard.push(wait);
             true
         };
-        let opens = Wait::Opens(Duration::from_secs(60));
+        let opens = Wait::Opens(Duration::from_secs(60), Crowd::default());
         let joined = keep_joining(&mut tell, |tell| {
             tries += 1;
             if tries == 1 {
-                tell(opens);
+                tell(opens.clone());
                 gone()
             } else {
                 Ok(())
@@ -75,14 +76,14 @@ mod tests {
         // They don't want to any more.
         let mut tell = |wait| wait != Wait::Returns;
         let left = keep_joining(&mut tell, |tell| {
-            tell(Wait::Opens(Duration::from_secs(60)));
+            tell(Wait::Opens(Duration::from_secs(60), Crowd::default()));
             gone()
         });
         assert_eq!(left, Err(Refusal::Other(GIVEN_UP.into())));
         // It's back, and doesn't let them in, as when it's another version now.
         let refused = || Err::<(), _>(Refusal::Other("it needs version 12".into()));
         let joined = keep_joining(&mut |_| true, |tell| {
-            tell(Wait::Opens(Duration::from_secs(60)));
+            tell(Wait::Opens(Duration::from_secs(60), Crowd::default()));
             refused()
         });
         assert_eq!(joined, refused());
