@@ -24,13 +24,14 @@ use crate::hash::HashMap;
 use crate::heat::SIDES;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::center;
-use crate::places::{PlaceSet, Places, same};
+use crate::places::{Places, same};
 use crate::players::chunks_from;
 use crate::torus::{near, off};
 use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 /// The most combs of honey in a hive that someone built, and how many steps nests and hives look fuller in.
 pub const COMBS: u8 = 3;
@@ -67,6 +68,8 @@ const COLD: f32 = 1.0;
 /// How many seconds they're angry for, how far they follow the player, and how often and how badly they sting.
 const ANGRY: f32 = 12.0;
 const FOLLOW: f32 = 16.0;
+/// How many cells they look at for a way to someone at most, so that one behind a closed door doesn't make a tick long.
+const MOST: usize = 2000;
 const STING_INTERVAL: f32 = 1.0;
 const STING: f32 = 3.0;
 /// How far below a nest smoke that calms them can come out of a fire, and how far to its side, in blocks.
@@ -379,7 +382,11 @@ impl Sim {
         let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && !a.is_underground());
         let animals = animals.map(|(i, a)| (Victim::Animal(i), a.middle(), a.middle()));
         let players = self.those_up();
-        let players = players.map(|p| (Victim::Player(p.id), p.player.pos + Vec3::Y, p.player.eye(1.0)));
+        let players = players.map(|p| {
+            // In bed, that's right over them, as the bed fills its cell.
+            let at = p.body().pos + Vec3::Y;
+            (Victim::Player(p.id), at, if p.sleep.is_some() { at } else { p.player.eye(1.0) })
+        });
         let around = animals
             .chain(players)
             .filter(|(_, at, head)| hive.distance(*at) < FOLLOW && !self.world.is_in_water(*head))
@@ -388,20 +395,27 @@ impl Sim {
         if around.is_empty() {
             return None;
         }
+        // Toward the nearest of them first, but never past a shorter way.
+        let left = |p: IVec3| around.keys().map(|to| off(*to, p).abs().element_sum()).min().unwrap_or(0);
         let start = hive.floor().as_ivec3();
-        let (mut seen, mut next) = (PlaceSet::from_iter([start]), VecDeque::from([start]));
-        while let Some(p) = next.pop_front() {
+        let mut steps_to: Places<IVec3, i32> = Places::from_iter([(start, 0)]);
+        let mut next = BinaryHeap::from([(Reverse(left(start)), 0, start.to_array())]);
+        for _ in 0..MOST {
+            let (_, steps, cell) = next.pop()?;
+            let p = IVec3::from_array(cell);
+            if let Some(found) = around.get(&p) {
+                return Some(*found);
+            }
             for to in SIDES.map(|side| p + side) {
-                if hive.distance(center(to)) > FOLLOW + 1.0 || !seen.insert(to) {
+                let is_longer = steps_to.get(&to).is_some_and(|before| *before <= steps + 1);
+                if is_longer || hive.distance(center(to)) > FOLLOW + 1.0 {
                     continue;
                 }
                 let Some(block) = self.world.at(to) else { continue };
                 // Some are on part of a block, like a slab.
-                if let Some(found) = around.get(&to).filter(|_| filled(block) < 1.0) {
-                    return Some(*found);
-                }
-                if !block.is_solid() {
-                    next.push_back(to);
+                if !block.is_solid() || (around.contains_key(&to) && filled(block) < 1.0) {
+                    steps_to.insert(to, steps + 1);
+                    next.push((Reverse(steps + 1 + left(to)), steps + 1, to.to_array()));
                 }
             }
         }

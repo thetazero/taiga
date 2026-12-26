@@ -3,7 +3,7 @@
 //! A wild egg counts as a bird from when it's laid until it dies or is taken. Numbers have no eggs: those on land that
 //! unloads become birds, and some of the birds on land that loads are eggs, while they lay any.
 
-use crate::animals::{Animal, Animals, Kind, TURNS_UP};
+use crate::animals::{Animal, Animals, DECIDES, Kind, TURNS_UP};
 use crate::bees::{Hive, honey_by_chunk};
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
@@ -57,6 +57,7 @@ const IN_VIEW: [(Kind, usize); 10] = [
 const VIEW: (f32, f32) = (10.0, 36.0);
 /// Ticks between looking for room for those that had none.
 const TRIES: u32 = 60;
+const _: () = assert!(TRIES.is_multiple_of(DECIDES));
 /// How many chunks are looked at in a tick for whether animals can still go the same ways.
 const LOOKS: usize = 4;
 
@@ -674,6 +675,15 @@ impl Sim {
             self.rob_nests();
         }
         self.populations.look(&mut self.world.chunks);
+        if let Some(regions) = &mut self.populations.regions {
+            for (pos, holes) in self.world.news_of_dark() {
+                regions.set_holes(pos, &holes);
+            }
+        }
+        // To look at who leaves takes going over all of them. Where land came or went, that can't wait.
+        if self.populations.changed.is_empty() && !self.ticks.is_multiple_of(DECIDES) {
+            return;
+        }
         let weather = self.weather();
         // Those that leave a cave are gone at once if no player would see them go.
         let leaves = |a: &&Animal| a.kind.lives_in_caves() && a.bound.is_some() && !self.would_see(a.middle());
@@ -681,9 +691,6 @@ impl Sim {
         let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
         let Some(regions) = regions else { return };
-        for (pos, holes) in self.world.news_of_dark() {
-            regions.set_holes(pos, &holes);
-        }
         let (chunks, time) = (&self.world.chunks, self.time);
         let tally = &mut self.animals.ecology.tally;
         let tries = !changed.is_empty() || self.ticks.is_multiple_of(TRIES);
