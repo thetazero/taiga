@@ -1073,7 +1073,7 @@ impl Sim {
         let near = |d: &Drop| takes(animal.pos, d.pos, 0.0);
         if let Some(n) = self.drops.iter().position(|d| wanted(d) && near(d)) {
             // It takes a moment.
-            if !self.ticks.is_multiple_of(PICKS_UP) {
+            if self.ticks % PICKS_UP > animal.went_on() {
                 return Some(Vec3::ZERO);
             }
             self.drops[n].batch.count -= 1;

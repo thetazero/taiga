@@ -869,7 +869,7 @@ fn is_turn(habit: f32, ticks: u32, every: u32) -> bool {
     (ticks + (habit * CHOOSES as f32) as u32).is_multiple_of(every)
 }
 
-/// What a wolf does. It looks at what matters the most on every tick, but for when it sleeps.
+/// What a wolf does. It looks at what matters the most whenever it `decides`, but for when it sleeps.
 enum WolfDoes {
     /// From a fire, or a frost walker.
     Flees(Point),
