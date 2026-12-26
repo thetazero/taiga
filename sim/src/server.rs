@@ -6,6 +6,7 @@
 //! only then does the client show the world. See `Connection::load`.
 
 use crate::chunk::SIZE;
+use crate::client::Wait;
 use crate::key::{Key, Me};
 use crate::metrics;
 use crate::net::{self, Door, Guard, Joined, Refusal};
@@ -141,14 +142,14 @@ enum To {
 }
 
 impl Link {
-    /// Join a friend's world. Also returns how far around players it's loaded. `tell` is told how long it is until it opens,
-    /// if it hasn't, and returns whether to go on.
+    /// Join a friend's world. Also returns how far around players it's loaded. `tell` is told what they wait
+    /// for until they're let in, and returns whether to go on.
     pub fn join(
         address: &str,
         key: &Key,
         was: PlayerId,
         password: Option<&str>,
-        tell: impl FnMut(Duration) -> bool,
+        tell: impl FnMut(Wait) -> bool,
     ) -> Result<(Self, i32), Refusal> {
         let Joined { load_radius, requests, news, thread } = net::join(address, key, was, password, tell)?;
         Ok((Self::of(To::Far(requests), news, Some(thread)), load_radius))
@@ -387,6 +388,7 @@ impl Host {
                 server.tells_ticks = ticks;
                 door.let_in();
                 server.door = Some(door);
+                server.tell_door();
                 Ok(server)
             };
             match begin() {
@@ -676,6 +678,7 @@ impl Server {
             let name = self.saver.as_ref().map_or("", |saver| &saver.name);
             let inside = self.here().map(|c| c.player);
             self.door = Some(Door::open(port, name, self.sim.world.load_radius(), inside, guard, None, heard.clone())?);
+            self.tell_door();
         }
         Ok(())
     }
@@ -748,7 +751,10 @@ impl Server {
                 }
                 self.sim.join(player);
                 // Until they have all that's around them, even if it's loaded here.
-                self.sim.as_player(player, |sim| sim.arriving = true);
+                self.sim.as_player(player, |sim| {
+                    sim.come_back();
+                    sim.arriving = true;
+                });
                 if self.connections.is_empty() {
                     self.sim.world.chunks.wait_from_now();
                 }
@@ -780,8 +786,17 @@ impl Server {
         connection.player
     }
 
-    /// A friend is gone.
+    /// Tell whoever lets players in who's out.
+    fn tell_door(&self) {
+        if let Some(door) = &self.door {
+            door.outs.set(self.sim.deaths_of_players());
+        }
+    }
+
+    /// A friend is gone, or has to go.
     fn part(&mut self, client: ClientId) {
+        // They may try to come back as soon as they hear of it.
+        self.tell_door();
         let Some(i) = self.connections.iter().position(|c| c.client == client && client != HERE) else { return };
         let player = self.take_out(i);
         self.sim.part(player);
@@ -902,7 +917,9 @@ impl Server {
                 sim.touch_down();
                 connection.loading = sim.arriving;
             }
-            connection.tell(sim, noises, roll)
+            // Who dies in a hardcore world has to go, unless it's run by their game. They hear what of first.
+            let is_out = sim.out_for > 0 && connection.client != HERE && !connection.loading;
+            connection.tell(sim, noises, roll) && !is_out
         });
         if is_there != Some(true) {
             self.part(self.connections[i].client);

@@ -287,7 +287,9 @@ impl Deref for Client {
 pub enum Wait {
     /// It opens after this long.
     Opens(Duration),
-    /// It was to open, but it's gone, or not ready. They're trying to get back to it.
+    /// They died in a hardcore world, and are out for this much longer.
+    Out(Duration),
+    /// They waited there, but it's gone, or not ready. They're trying to get back to it.
     Returns,
     /// They're let in, and this much of what they need is there, of 100.
     Loads(u8),
@@ -336,7 +338,7 @@ impl Client {
         mut tell: impl FnMut(Wait) -> bool,
     ) -> Result<Self, Refusal> {
         let (link, load_radius) =
-            keep_joining(&mut tell, |tell| Link::join(address, key, was, password, |left| tell(Wait::Opens(left))))?;
+            keep_joining(&mut tell, |tell| Link::join(address, key, was, password, |wait| tell(wait)))?;
         let mut client = Self::of(link, load_radius)?;
         client.wait(|part| tell(Wait::Loads(part)))?;
         Ok(client)
@@ -2256,6 +2258,64 @@ mod tests {
         drop((a, b));
         host.stopper()();
         host.wait().unwrap();
+    }
+
+    #[test]
+    fn who_dies_in_a_hardcore_world_elsewhere_has_to_go() {
+        let mut sim = made::sim(1, 1);
+        sim.rules.hardcore = true;
+        let mut server = Server::apart(sim, None);
+        let id = PlayerId(5);
+        let (link, asked, _heard, news) = Link::new(true);
+        server.hear(Heard::Joined { client: 1, player: Me { id, was: UNNAMED }, news });
+        let mut client = Client::of(link, 1).unwrap();
+        let mut pass_until = |client: &mut Client, server: &mut Server, is_so: fn(&Client) -> bool| {
+            for _ in 0..2000 {
+                server.tick();
+                client.frame(Input::default(), false, TICK, |_| ());
+                asked.try_iter().flatten().for_each(|request| server.hear(Heard::Said(1, request)));
+                if is_so(client) {
+                    return;
+                }
+            }
+            panic!("it never happened");
+        };
+        pass_until(&mut client, &mut server, |client| client.loading.is_none());
+        server.sim.as_player(id, |sim| sim.vitals.health = 0.0);
+        pass_until(&mut client, &mut server, Client::is_lost);
+        // They know why.
+        assert!(client.death.is_some() && (590..=600).contains(&client.out_for));
+    }
+
+    #[test]
+    fn who_is_out_waits_and_then_starts_again() {
+        let folder = std::env::temp_dir().join(format!("taiga-out-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = crate::worlds::unused(&folder);
+        let me = key(65);
+        let mut sim = made::sim(1, 1);
+        sim.rules.hardcore = true;
+        sim.rules.write(&file).unwrap();
+        sim.join(me.id());
+        sim.as_player(me.id(), |sim| {
+            sim.vitals.health = 0.0;
+            sim.death = Some(crate::vitals::FELL);
+            sim.died_at = Some(crate::hardcore::now() - 597.0);
+        });
+        crate::worlds::Saver::new(file.clone(), None).finish(&mut sim).unwrap();
+        let (host, address) = serve(Start::Load(file));
+        let mut heard = Vec::new();
+        let tell = |wait| {
+            heard.push(wait);
+            true
+        };
+        let client = Client::join_telling(&address, &me, UNNAMED, None, tell).unwrap();
+        assert!(matches!(heard[0], Wait::Out(left) if left <= Duration::from_secs(3)), "{:?}", heard[0]);
+        assert!(client.death.is_none() && client.out_for == 0);
+        drop(client);
+        host.stopper()();
+        host.wait().unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

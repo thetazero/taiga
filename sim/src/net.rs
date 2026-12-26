@@ -1,5 +1,7 @@
 //! How clients elsewhere reach a server: over TCP, with each way one long compressed stream of messages.
 
+use crate::client::Wait;
+use crate::hardcore::Outs;
 use crate::key::{Key, Me, Signed};
 use crate::nearby::Teller;
 use crate::news::News;
@@ -79,6 +81,8 @@ enum Welcome {
     Opens(Duration),
     /// They'd be let in, but its world is only this far with getting ready, of 100.
     Starting(u8),
+    /// They died, and can only come in after this long. It says so again and again until then.
+    Out(Duration),
 }
 
 /// Why someone can't join a world.
@@ -272,6 +276,8 @@ pub(crate) struct Door {
     pub address: String,
     /// Who may be in the world, if only some may.
     pub listed: Option<Listed>,
+    /// Who's out for a while. The server says so.
+    pub outs: Outs,
     /// Whether the world is ready.
     ready: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
@@ -302,6 +308,7 @@ impl Door {
         let closed = Arc::new(AtomicBool::new(false));
         let is_closed = closed.clone();
         let ready = Arc::new(AtomicBool::new(starting.is_none()));
+        let outs = Outs::default();
         let check = Arc::new(Check {
             load_radius,
             inside,
@@ -310,6 +317,7 @@ impl Door {
             seats: Seats::new(guard.most),
             progress: starting.unwrap_or_default(),
             ready: ready.clone(),
+            outs: outs.clone(),
             opens: guard.opens,
             closed: closed.clone(),
         });
@@ -338,7 +346,7 @@ impl Door {
             }
         };
         let thread = Some(spawn("door", run).map_err(|error| error.to_string())?);
-        Ok(Self { address, listed, ready, closed, thread })
+        Ok(Self { address, listed, outs, ready, closed, thread })
     }
 
     /// The world is ready.
@@ -390,6 +398,7 @@ struct Check {
     /// How far the world is with getting ready, until it is.
     progress: Arc<Progress>,
     ready: Arc<AtomicBool>,
+    outs: Outs,
     opens: Option<SystemTime>,
     /// Whether the door is.
     closed: Arc<AtomicBool>,
@@ -415,11 +424,25 @@ impl Check {
 
     /// Have them wait until it opens, if it hasn't. Returns whether it has: the door may be closed before that.
     fn wait(&self, writer: &mut Writer<TcpStream>) -> io::Result<bool> {
-        while let Some(left) = self.opens.and_then(|at| opening::left(at, SystemTime::now())) {
+        self.wait_for(writer, Welcome::Opens, || self.opens.and_then(|at| opening::left(at, SystemTime::now())))
+    }
+
+    /// The same until they're no longer out.
+    fn wait_out(&self, id: PlayerId, writer: &mut Writer<TcpStream>) -> io::Result<bool> {
+        self.wait_for(writer, Welcome::Out, || self.outs.left(id))
+    }
+
+    fn wait_for(
+        &self,
+        writer: &mut Writer<TcpStream>,
+        says: impl Fn(Duration) -> Welcome,
+        left: impl Fn() -> Option<Duration>,
+    ) -> io::Result<bool> {
+        while let Some(left) = left() {
             if self.closed.load(Ordering::Relaxed) {
                 return Ok(false);
             }
-            writer.send(&Welcome::Opens(left))?;
+            writer.send(&says(left))?;
             std::thread::sleep(opening::pause(left));
         }
         Ok(!self.closed.load(Ordering::Relaxed))
@@ -465,6 +488,13 @@ fn let_in(stream: TcpStream, check: &Check, heard: &Sender<Heard>) -> io::Result
     if let Some(why) = check.refuses(id).map(Welcome::Refused).or_else(|| check.starting()) {
         return writer.send(&why);
     }
+    // That's only known once the world is ready.
+    if !check.wait_out(id, &mut writer)? {
+        return Ok(());
+    }
+    if let Some(why) = check.refuses(id) {
+        return writer.send(&Welcome::Refused(why));
+    }
     writer.send(&Welcome::In(check.load_radius))?;
     stream.set_read_timeout(Some(SILENCE))?;
     let client = CLIENTS.fetch_add(1, Ordering::Relaxed);
@@ -493,14 +523,14 @@ pub(crate) struct Joined {
 }
 
 /// Connect to a server at an address, which may be a name, and have a port. `was` is what the player was known by before
-/// there were keys. If it isn't open yet, this waits until it is. `tell` is told how long that still is, and returns whether
-/// to go on.
+/// there were keys. If it isn't open yet, or they're out, this waits until they're let in. `tell` is told how long that still
+/// is, and returns whether to go on.
 pub(crate) fn join(
     address: &str,
     key: &Key,
     was: PlayerId,
     password: Option<&str>,
-    mut tell: impl FnMut(Duration) -> bool,
+    mut tell: impl FnMut(Wait) -> bool,
 ) -> Result<Joined, Refusal> {
     let address = address.trim();
     let found = address.to_socket_addrs().or_else(|_| (address, PORT).to_socket_addrs());
@@ -530,11 +560,16 @@ pub(crate) fn join(
         Ok((writer, reader, welcome))
     };
     let (writer, mut reader, mut welcome) = greet().map_err(|_| Refusal::Gone("there's no world there".into()))?;
-    while let Welcome::Opens(left) = welcome {
-        if !tell(left) {
+    loop {
+        let wait = match welcome {
+            Welcome::Opens(left) => Wait::Opens(left),
+            Welcome::Out(left) => Wait::Out(left),
+            _ => break,
+        };
+        if !tell(wait) {
             return Err(GIVEN_UP.to_string().into());
         }
-        welcome = reader.receive().map_err(|_| Refusal::Gone("the server stopped before it opened".into()))?;
+        welcome = reader.receive().map_err(|_| Refusal::Gone("the server stopped before it let you in".into()))?;
     }
     let load_radius = match welcome {
         Welcome::In(load_radius) => load_radius,
@@ -544,7 +579,7 @@ pub(crate) fn join(
         }
         Welcome::Prove { .. } => return Err(Refusal::Password { is_wrong: false }),
         Welcome::Wrong => return Err(Refusal::Password { is_wrong: true }),
-        Welcome::Opens(_) => unreachable!("it was waited for"),
+        Welcome::Opens(_) | Welcome::Out(_) => unreachable!("it was waited for"),
     };
     let (requests, asked) = std::sync::mpsc::channel();
     let (told, news) = std::sync::mpsc::channel();

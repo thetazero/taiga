@@ -26,7 +26,7 @@ use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
     Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, NOT_LISTED, OFF_HAND, ON_CURSOR,
-    Refusal, Sim, UNNAMED, Wait,
+    Refusal, Sim, UNNAMED, Wait, countdown,
 };
 use taiga_sim::{Store, crash, kept, worlds};
 use winit::application::ApplicationHandler;
@@ -121,6 +121,16 @@ struct Joining {
     from: Page,
     failed: String,
     news: Receiver<Joined>,
+}
+
+/// Why the player is no longer in a world elsewhere: they died of this, and are out for so many seconds, or it's gone.
+pub fn why_gone(death: Option<&str>, out_for: u32) -> String {
+    match death {
+        Some(death) if out_for > 0 => {
+            format!("{death} You can come back in {}", countdown(Duration::from_secs(out_for.into())))
+        }
+        _ => "The connection to that world was lost".into(),
+    }
 }
 
 /// A world elsewhere.
@@ -335,7 +345,7 @@ impl App {
     /// Open a page of the menu.
     fn show(&mut self, page: Page, error: Option<String>) {
         // Going anywhere else gives up on it.
-        self.joining = self.joining.take().filter(|_| matches!(page, Page::Loading { .. } | Page::Opening));
+        self.joining = self.joining.take().filter(|_| matches!(page, Page::Loading { .. } | Page::Opening | Page::Out));
         if page == Page::Play
             && let Some((_, loader)) = self.loader.take_if(|(from, _)| *from == Page::Play)
         {
@@ -360,7 +370,8 @@ impl App {
             });
         }
         // On the way to one, it still knows what that's called.
-        let is_on_the_way = matches!(page, Page::Join | Page::Password | Page::Opening | Page::Loading { here: false });
+        let is_on_the_way =
+            matches!(page, Page::Join | Page::Password | Page::Opening | Page::Out | Page::Loading { here: false });
         self.lookout = self.lookout.take().filter(|_| page == Page::Play || is_on_the_way);
         if page == Page::Play && self.lookout.is_none() {
             // Without it, they can still type an address.
@@ -650,7 +661,10 @@ impl App {
         let mut news = self.joining.as_ref().map(|joining| joining.news.try_recv());
         while let Some(Ok(Joined::Waiting(wait))) = news {
             let here = self.joining.as_ref().is_some_and(|joining| joining.to.is_none());
+            let is_out = matches!(&self.mode, hud::Screen::Menu(menu) if menu.page() == Page::Out);
             let page = match wait {
+                Wait::Out(_) => Page::Out,
+                Wait::Returns if is_out => Page::Out,
                 Wait::Opens(_) | Wait::Returns => Page::Opening,
                 Wait::Loads(_) => Page::Loading { here },
             };
@@ -661,6 +675,7 @@ impl App {
                 menu.is_returning = wait == Wait::Returns;
                 match wait {
                     Wait::Returns => {}
+                    Wait::Out(left) => menu.back = Some(Instant::now() + left),
                     Wait::Opens(left) => menu.opens = Some(Instant::now() + left),
                     Wait::Loads(part) => menu.loaded = part,
                 }
@@ -696,8 +711,9 @@ impl App {
             Some(Err(TryRecvError::Disconnected)) => self.fail_to_join(None),
         }
         if self.is_playing && self.client.is_lost() {
+            let why = why_gone(self.client.death, self.client.out_for);
             let _ = self.client.leave();
-            self.stop_playing(Some("The connection to that world was lost".into()));
+            self.stop_playing(Some(why));
         }
     }
 
@@ -1559,6 +1575,22 @@ mod tests {
         drop(app);
         host.stopper()();
         host.wait().unwrap();
+    }
+
+    #[test]
+    fn who_died_is_told_how_long_they_are_out() {
+        assert_eq!(why_gone(Some("You were crushed."), 600), "You were crushed. You can come back in 10:00");
+        assert_eq!(why_gone(Some("You were crushed."), 0), "The connection to that world was lost");
+        let mut app = new_app(40);
+        app.show(Page::Play, None);
+        let (told, news) = channel();
+        app.joining = Some(on_the_way("127.0.0.1", news));
+        for (wait, is_returning) in [(Wait::Out(Duration::from_secs(90)), false), (Wait::Returns, true)] {
+            told.send(Joined::Waiting(wait)).unwrap();
+            app.watch_friends();
+            assert_eq!(page(&app), Some((Page::Out, false)));
+            assert!(matches!(&app.mode, hud::Screen::Menu(m) if m.back.is_some() && m.is_returning == is_returning));
+        }
     }
 
     #[test]

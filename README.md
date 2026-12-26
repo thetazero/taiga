@@ -26,7 +26,7 @@ Your worlds, a file each in `saves`, your settings and who you are are in one fo
 
 If a world was last played on another release, the game asks before opening it, and first keeps a copy of it as it was in `saves/before`. To go back to that one, move it, and the `.json` file next to it, up into `saves`, and play it on the release it's from. A world from a release that's too old can't be opened: the game says so, and leaves its file as it is.
 
-A new world can be hardcore, where whoever dies is out for 10 minutes, and have cheats on, which let you leave your body behind and fly around with V. Both are off unless you turn them on. To change them later, edit the small file next to the world in that folder, like `saves/World 1.json`, and load the world again:
+A new world can be hardcore, where whoever dies is out for 10 minutes, and has to leave if it's someone else's or on a server, and have cheats on, which let you leave your body behind and fly around with V. Both are off unless you turn them on. To change them later, edit the small file next to the world in that folder, like `saves/World 1.json`, and load the world again:
 
 ```json
 {

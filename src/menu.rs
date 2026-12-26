@@ -30,6 +30,8 @@ pub enum Page {
     Password,
     /// Until that world opens, if they're early.
     Opening,
+    /// Until they're let back in, if they died in a hardcore one.
+    Out,
     /// While a world is told of, which is here or elsewhere, until the player can be in it.
     Loading {
         here: bool,
@@ -151,6 +153,8 @@ pub struct Menu {
     pub loaded: u8,
     /// When the world opens that they wait for.
     pub opens: Option<Instant>,
+    /// When they're let back in, if they're out.
+    pub back: Option<Instant>,
     /// Whether it's gone, or not ready, and they're trying to get back to it.
     pub is_returning: bool,
     /// Whether the world that's played is elsewhere.
@@ -313,6 +317,7 @@ impl Menu {
             has_copied_report: false,
             loaded: 0,
             opens: None,
+            back: None,
             is_returning: false,
             is_guest: false,
             is_paused: true,
@@ -387,7 +392,7 @@ impl Menu {
                 button(&self.copy_id(), Action::CopyId),
                 button("Back", Action::Show(Page::Play)),
             ],
-            Page::Opening => vec![button("Cancel", Action::Show(Page::Play))],
+            Page::Opening | Page::Out => vec![button("Cancel", Action::Show(Page::Play))],
             Page::Loading { here } => vec![button("Cancel", Action::Show(Self::before_loading(here)))],
             Page::Password => {
                 let stars = "*".repeat(self.password.chars().count().min(PASSWORD_SHOWN));
@@ -514,7 +519,9 @@ impl Menu {
         match self.page {
             Page::Main => None,
             Page::Crashed | Page::Play => Some(Action::Show(Page::Main)),
-            Page::New | Page::Join | Page::Release | Page::Password | Page::Opening => Some(Action::Show(Page::Play)),
+            Page::New | Page::Join | Page::Release | Page::Password | Page::Opening | Page::Out => {
+                Some(Action::Show(Page::Play))
+            }
             Page::Loading { here } => Some(Action::Show(Self::before_loading(here))),
             Page::Controls { paused } => Some(Action::Show(Self::before_controls(paused))),
             Page::Settings { paused } | Page::Character { paused } => Some(Action::Show(Self::before_settings(paused))),
@@ -802,14 +809,15 @@ impl Menu {
         if !warning.is_empty() {
             top -= warning.len() as f32 * WARNING_ROW + 10.0;
         }
-        if self.page == Page::Opening {
-            let left = self.opens.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
+        if matches!(self.page, Page::Opening | Page::Out) {
+            let (until, color) = if self.page == Page::Out { (self.back, WHITE) } else { (self.opens, hud::YELLOW) };
+            let left = until.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
             let shown = countdown(left);
             let x = ((size.x - shown.len() as f32 * LETTER * COUNTDOWN) / 2.0).round();
             top -= LETTER * COUNTDOWN + 24.0;
             let shadow = COUNTDOWN / 2.0;
             ui.big_text(x + shadow, top + shadow, COUNTDOWN, &shown, [0, 0, 0, 200]);
-            ui.big_text(x, top, COUNTDOWN, &shown, hud::YELLOW);
+            ui.big_text(x, top, COUNTDOWN, &shown, color);
             if self.is_returning {
                 ui.centered(
                     top + LETTER * COUNTDOWN + 8.0,
@@ -826,6 +834,7 @@ impl Menu {
             Page::Release => ("Another version", 2.0),
             Page::Join | Page::Password => ("Join a server", 2.0),
             Page::Opening => ("Opens in", 2.0),
+            Page::Out => ("You can come back in", 2.0),
             Page::Loading { .. } => ("Loading...", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),

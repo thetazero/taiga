@@ -545,6 +545,17 @@ impl Options {
                             menu.is_returning = value == "returning";
                             Screen::Menu(menu)
                         }
+                        // Kicked, who died in a hardcore world, and joining it again.
+                        "kicked" => {
+                            let mut menu = Menu::new(Page::Main, Settings::default());
+                            menu.error = Some(crate::app::why_gone(Some("You were crushed."), 600));
+                            Screen::Menu(menu)
+                        }
+                        "out" => {
+                            let mut menu = Menu::new(Page::Out, Settings::default());
+                            menu.back = Some(std::time::Instant::now() + std::time::Duration::from_secs(9 * 60 + 49));
+                            Screen::Menu(menu)
+                        }
                         "password" | "wrong" => {
                             let mut menu = Menu::new(Page::Password, Settings::default());
                             menu.address = "example.org:25000".into();

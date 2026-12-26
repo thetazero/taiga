@@ -1,4 +1,4 @@
-//! Whoever waits for a server to open goes on doing so if it's gone for a while, as when it's restarted, or isn't ready by then.
+//! Whoever waits for a server to open, or to be let back in, goes on doing so if it's gone for a while, as when it's restarted, or isn't ready by then.
 
 use crate::client::Wait;
 use crate::net::Refusal;
@@ -12,7 +12,7 @@ const PATIENCE: Duration = Duration::from_secs(5 * 60);
 /// It shows after "Couldn't join: ", and has to fit in the smallest window.
 const NOT_BACK: &str = "the server still isn't ready. Try again later";
 
-/// `join`, and again for as long as the server is gone, if it was heard from before that it will open. `tell` is told what's
+/// `join`, and again for as long as the server is gone, if they waited there before. `tell` is told what's
 /// waited for, and returns whether to go on.
 pub(crate) fn keep_joining<T>(
     tell: &mut impl FnMut(Wait) -> bool,
@@ -21,7 +21,7 @@ pub(crate) fn keep_joining<T>(
     let mut until = None;
     loop {
         let joined = join(&mut |wait| {
-            if let Wait::Opens(left) = wait {
+            if let Wait::Opens(left) | Wait::Out(left) = wait {
                 until = Some(Instant::now() + left + PATIENCE);
             }
             tell(wait)
