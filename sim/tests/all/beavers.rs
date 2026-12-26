@@ -368,6 +368,41 @@ fn beavers_carry_logs_to_their_pile() {
 }
 
 #[test]
+fn beavers_that_settle_somewhere_build_a_lodge_there() {
+    let mut sim = common::new(10);
+    sim.time = 6.5 * DAY;
+    let shore = common::lake() + IVec3::X * (made::LAKE as i32 - 4);
+    sim.player.pos = sim.world.prepare(shore.x + 3, shore.z);
+    sim.animals.all.clear();
+    common::settle(&mut sim);
+    assert!(until(&mut sim, 60, |sim| sim.world.is_settled()));
+    sim.animals.all.clear();
+    until(&mut sim, 5, |_| false);
+    // They come once the land is loaded.
+    let around = (-2..=2).map(|z| shore + IVec3::new(0, 0, z * 24));
+    sim.animals.all = around.map(|p| Animal::at(Kind::Beaver, p.as_vec3() + Vec3::new(0.5, 0.0, 0.5))).collect();
+    let begun = |sim: &Sim| sim.animals.ecology.lodges.all.iter().any(|l| l.unfinished);
+    assert!(until(&mut sim, 5, begun), "they never began");
+    sim.animals.spawning = false;
+    let i = sim.animals.ecology.lodges.all.iter().position(|l| l.unfinished).unwrap();
+    let (middle, out) = (sim.animals.ecology.lodges.all[i].middle, sim.animals.ecology.lodges.all[i].out);
+    sim.animals.all = vec![Animal::at(Kind::Beaver, (middle + out * 6).as_vec3() + Vec3::new(0.5, 0.0, 0.5))];
+    let (x, z) = (middle.x - out.x * 45, middle.z - out.z * 45);
+    sim.player.pos = sim.world.prepare(x, z);
+    let land = sim.world.land.clone();
+    let at = (12..30).map(|far| middle - out * far).find(|p| !land.is_wet(p.x, p.z)).expect("there's land behind it");
+    sim.inventory.add(LOG, 1);
+    sim.throw(true);
+    let log = sim.drops.len() - 1;
+    sim.drops[log].pos = sim.world.prepare(at.x, at.z) + Vec3::Y * 0.1;
+    let is_built = |sim: &Sim| {
+        let cells = (-4..=4).flat_map(|x| (-4..=4).flat_map(move |z| (-6..5).map(move |y| IVec3::new(x, y, z))));
+        cells.filter(|d| sim.world.at(middle + *d) == Some(Block::Lodge)).count() >= 8
+    };
+    assert!(!is_built(&sim) && until(&mut sim, 240, is_built), "it brought no log");
+}
+
+#[test]
 fn beavers_that_are_killed_drop_their_log() {
     let (mut sim, _) = lodge_with_logs(1);
     assert!(until(&mut sim, 120, carries) && lying(&sim) == 0);

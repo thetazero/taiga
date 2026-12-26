@@ -482,7 +482,14 @@ impl Sim {
                 .lodges
                 .all
                 .iter()
-                .map(|l| Lodge { middle: l.middle, out: l.out, eaten: Some(l.eaten), left: l.left, ..Lodge::default() })
+                .map(|l| Lodge {
+                    middle: l.middle,
+                    out: l.out,
+                    eaten: Some(l.eaten),
+                    unfinished: l.unfinished,
+                    left: l.left,
+                    ..Lodge::default()
+                })
                 .collect(),
             nests: ecology
                 .nests
@@ -790,6 +797,7 @@ impl Sim {
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
             let not_there = || l.shown.map_or(0.0, |shown| shown.0 as f32 - l.pile);
             lodge.eaten = l.eaten.unwrap_or_else(not_there);
+            lodge.unfinished = l.unfinished;
             // It looks around once its land is loaded.
             lodge.left = Some(l.left.unwrap_or(state.time));
             ecology.lodges.all.push(lodge);
@@ -1311,6 +1319,7 @@ mod tests {
                 outdated: false,
                 shown: Some((1, 0)),
                 eaten: Some(0.5),
+                unfinished: true,
                 left: Some(300.0),
             }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
