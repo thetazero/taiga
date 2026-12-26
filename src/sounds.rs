@@ -734,6 +734,16 @@ pub fn water() -> Vec<f32> {
 }
 
 /// To a peak of 1.
+/// A big drum, for the last seconds before a server opens.
+pub fn drum() -> Vec<f32> {
+    let random = &mut Random::new(97);
+    let mut out = thump(52.0, 0.28);
+    add(&mut out, 0.0, &thump(104.0, 0.07), 0.5);
+    add(&mut out, 0.0, &swish(random, 0.05, 700.0), 0.5);
+    normalize(&mut out);
+    out
+}
+
 fn normalize(sound: &mut [f32]) {
     let peak = sound.iter().fold(0.0f32, |peak, x| peak.max(x.abs()));
     sound.iter_mut().for_each(|x| *x /= peak.max(1e-6));
@@ -877,6 +887,7 @@ pub struct Library {
     pub fire: Arc<[f32]>,
     pub water: Arc<[f32]>,
     pub gap: Arc<[f32]>,
+    pub drum: Arc<[f32]>,
 }
 
 impl Library {
@@ -884,7 +895,7 @@ impl Library {
         let variants = |sound| (0..VARIANTS).map(|i| make(sound, i).into()).collect();
         let kept = all().into_iter().filter(|s| !is_composed(*s));
         let sounds = kept.map(|sound| (sound, variants(sound))).collect();
-        Self { sounds, fire: fire().into(), water: water().into(), gap: gap().into() }
+        Self { sounds, fire: fire().into(), water: water().into(), gap: gap().into(), drum: drum().into() }
     }
 
     pub fn get(&self, sound: Sound, variant: usize) -> Arc<[f32]> {

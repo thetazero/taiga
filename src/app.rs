@@ -1,7 +1,7 @@
 //! The window, the input and the game loop.
 
 use crate::SEED;
-use crate::audio::Audio;
+use crate::audio::{AFTER, Audio};
 use crate::book::Book;
 use crate::clicks::Button;
 use crate::command::Command;
@@ -97,6 +97,12 @@ fn whole_steps(left_over: &mut f32, by: f32) -> i32 {
     steps as i32
 }
 
+/// When a server opens, if it was believed to be then, and it now says that it's at `told`. What it says always comes a bit
+/// late, so the earliest is right, unless its clock was changed.
+fn opens_at(believed: Option<Instant>, told: Instant) -> Instant {
+    believed.filter(|&at| at < told && told - at < Duration::from_secs(2)).unwrap_or(told)
+}
+
 /// For how long after what's in the menu has changed a click may still be meant for what was there before.
 const TOO_SOON: Duration = Duration::from_millis(500);
 
@@ -167,6 +173,10 @@ struct App {
     lookout: Option<Lookout>,
     /// The world that the player is about to be in, once it's there.
     joining: Option<Joining>,
+    /// When that opens, while they wait for it.
+    opens: Option<Instant>,
+    /// When it did, if they waited.
+    opened: Option<Instant>,
     /// What last loaded a world here, and from which page. If it was given up on, that world's file is in use until this ends.
     loader: Option<(Page, JoinHandle<()>)>,
     /// What's being played, or just the view behind the main menu.
@@ -286,6 +296,8 @@ impl App {
             clipboard: None,
             lookout: None,
             joining: None,
+            opens: None,
+            opened: None,
             loader: None,
             client: Client::start(behind, load_radius, UNNAMED).expect("couldn't start a world"),
             is_playing: false,
@@ -337,6 +349,7 @@ impl App {
     fn show(&mut self, page: Page, error: Option<String>) {
         // Going anywhere else gives up on it.
         self.joining = self.joining.take().filter(|_| matches!(page, Page::Loading { .. } | Page::Opening));
+        self.opens = self.opens.filter(|_| page == Page::Opening);
         if page == Page::Play
             && let Some((_, loader)) = self.loader.take_if(|(from, _)| *from == Page::Play)
         {
@@ -409,6 +422,7 @@ impl App {
     fn tell_menu(&mut self, menu: &mut Menu) {
         (menu.is_guest, menu.is_paused) = (self.client.is_guest(), self.client.can_pause());
         menu.is_joining = self.joining.is_some();
+        menu.opens_in = self.opens.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
         menu.joins = self.joining.as_ref().and_then(|joining| Some(joining.to.as_ref()?.address.clone()));
         if let Some(lookout) = &mut self.lookout {
             menu.list_nearby(lookout.look());
@@ -642,8 +656,10 @@ impl App {
         let from = if is_known || is_listed { Page::Play } else { Page::Join };
         let (address, password) = (to.address.clone(), to.password.clone());
         let (key, was) = (self.identity.key.clone(), self.identity.was);
+        let name = self.identity.character.as_ref().map(|character| character.name.clone()).unwrap_or_default();
         password.iter().for_each(|password| crash::hide(password));
-        let (news, _) = load_apart(move |tell| Client::join_telling(&address, &key, was, password.as_deref(), tell));
+        let (news, _) =
+            load_apart(move |tell| Client::join_telling(&address, &key, was, password.as_deref(), &name, tell));
         self.joining = Some(Joining { to: Some(to), from, failed: "Couldn't join".into(), news });
     }
 
@@ -653,15 +669,23 @@ impl App {
         while let Some(Ok(Joined::Waiting(wait))) = news {
             let here = self.joining.as_ref().is_some_and(|joining| joining.to.is_none());
             let page = match wait {
-                Wait::Opens(_) => Page::Opening,
+                Wait::Opens(..) => Page::Opening,
                 Wait::Loads(_) => Page::Loading { here },
             };
-            if !matches!(&self.mode, hud::Screen::Menu(menu) if menu.page() == page) {
+            let shown = if let hud::Screen::Menu(menu) = &self.mode { Some(menu.page()) } else { None };
+            if shown != Some(page) {
+                if shown == Some(Page::Opening) {
+                    self.audio.open();
+                    self.opened = Some(Instant::now());
+                }
                 self.show(page, None);
             }
             if let hud::Screen::Menu(menu) = &mut self.mode {
                 match wait {
-                    Wait::Opens(left) => menu.opens = Some(Instant::now() + left),
+                    Wait::Opens(left, crowd) => {
+                        menu.crowd = crowd;
+                        self.opens = Some(opens_at(self.opens, Instant::now() + left));
+                    }
                     Wait::Loads(part) => menu.loaded = part,
                 }
             }
@@ -1164,7 +1188,14 @@ impl App {
         }
         // With others, or on a server, the world goes on behind the menu.
         let is_heard = self.is_playing && (!in_menu || !self.client.can_pause());
-        self.audio.update(&self.client, if is_heard { self.settings.volume() } else { 0.0 });
+        let volume = self.settings.volume();
+        match self.opens {
+            Some(at) => self.audio.count_down(at.saturating_duration_since(now), volume),
+            _ if !self.is_playing && self.opened.is_some_and(|at| at.elapsed() < AFTER) => {
+                self.audio.after_opening(volume);
+            }
+            _ => self.audio.update(&self.client, if is_heard { volume } else { 0.0 }),
+        }
         self.watch_saving();
         let layout = self.layout();
         if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
@@ -1371,7 +1402,7 @@ impl ApplicationHandler for App {
 mod tests {
     use super::*;
     use taiga_sim::server::Host;
-    use taiga_sim::{Guard, Key, Rules};
+    use taiga_sim::{Guard, Key, Rules, Waiting};
 
     /// Draw frames until something is so, and then some more, in which it has to stay like that. It waits for long, as worlds load
     /// slowly beside many other tests. Whether a test is too slow is up to `tools/time-tests.py`.
@@ -1538,15 +1569,16 @@ mod tests {
         app.watch_friends();
         assert_eq!(page(&app), Some((Page::Join, false)));
         // It hasn't opened yet.
-        told.send(Joined::Waiting(Wait::Opens(Duration::from_secs(90)))).unwrap();
+        told.send(Joined::Waiting(Wait::Opens(Duration::from_secs(90), Waiting::default()))).unwrap();
         app.watch_friends();
         assert_eq!(page(&app), Some((Page::Opening, false)));
-        assert!(matches!(&app.mode, hud::Screen::Menu(menu) if menu.opens.is_some()) && app.joining.is_some());
+        assert!(app.opens.is_some() && app.joining.is_some());
         for part in [0, 40] {
             told.send(Joined::Waiting(Wait::Loads(part))).unwrap();
             app.watch_friends();
             assert_eq!(page(&app), Some((Page::Loading { here: false }, false)));
             assert!(matches!(&app.mode, hud::Screen::Menu(menu) if menu.loaded == part));
+            assert!(app.opens.is_none() && app.opened.is_some());
             assert!(!app.is_playing && app.joining.is_some());
         }
         // They change their mind, which whoever loads it hears of, and then go after all.
@@ -1607,6 +1639,15 @@ mod tests {
         std::fs::remove_file(file).unwrap();
         host.stopper()();
         host.wait().unwrap();
+    }
+
+    #[test]
+    fn a_countdown_does_not_jump_back_when_news_is_late() {
+        let (at, ms) = (Instant::now() + Duration::from_secs(60), Duration::from_millis);
+        assert_eq!(opens_at(None, at), at);
+        assert_eq!([at + ms(300), at - ms(300)].map(|told| opens_at(Some(at), told)), [at, at - ms(300)]);
+        // It was put off.
+        assert_eq!(opens_at(Some(at), at + ms(60_000)), at + ms(60_000));
     }
 
     #[test]

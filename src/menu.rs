@@ -1,5 +1,6 @@
 //! The main menu and its pages, and the one shown while paused.
 
+use crate::audio::LAST;
 use crate::globe::Globe;
 use crate::hud::{self, GRAY, LETTER, Painter, RED, SHADE, WHITE};
 use crate::servers::Server;
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 use taiga_sim::character::Feature;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::worlds::{self, Saved};
-use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, PlayerId, Rules, countdown};
+use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, PlayerId, Rules, Waiting, countdown};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -149,8 +150,10 @@ pub struct Menu {
     pub has_copied_report: bool,
     /// How much of the world is there, of 100.
     pub loaded: u8,
-    /// When the world opens that they wait for.
-    pub opens: Option<Instant>,
+    /// How long it is until the world opens that they wait for.
+    pub opens_in: Duration,
+    /// Who else waits for that.
+    pub crowd: Waiting,
     /// Whether the world that's played is elsewhere.
     pub is_guest: bool,
     /// Whether time stands still there.
@@ -257,6 +260,15 @@ fn warning(world: &Saved) -> Vec<String> {
     ]
 }
 
+/// What's said in the last seconds before a world opens, how big, and how much it flashes, as it does with each drumbeat.
+fn last_seconds(left: Duration) -> Option<(String, f32, f32)> {
+    let seconds = left.as_secs_f32().ceil() as u64;
+    (1..=LAST).contains(&seconds).then(|| {
+        let since = seconds as f32 - left.as_secs_f32();
+        (seconds.to_string(), COUNTDOWN + (LAST + 1 - seconds) as f32, (1.0 - since * 2.5).max(0.0))
+    })
+}
+
 /// What's shown of the name of a world elsewhere: what there are letters for, and what fits. None if that's nothing.
 fn shown_name(name: &str) -> Option<String> {
     let drawn = name.chars().filter(|&c| c < '\u{100}' && !c.is_control());
@@ -311,7 +323,8 @@ impl Menu {
             report: String::new(),
             has_copied_report: false,
             loaded: 0,
-            opens: None,
+            opens_in: Duration::ZERO,
+            crowd: Waiting::default(),
             is_guest: false,
             is_paused: true,
             opened: None,
@@ -801,13 +814,21 @@ impl Menu {
             top -= warning.len() as f32 * WARNING_ROW + 10.0;
         }
         if self.page == Page::Opening {
-            let left = self.opens.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
-            let shown = countdown(left);
-            let x = ((size.x - shown.len() as f32 * LETTER * COUNTDOWN) / 2.0).round();
-            top -= LETTER * COUNTDOWN + 24.0;
-            let shadow = COUNTDOWN / 2.0;
-            ui.big_text(x + shadow, top + shadow, COUNTDOWN, &shown, [0, 0, 0, 200]);
-            ui.big_text(x, top, COUNTDOWN, &shown, hud::YELLOW);
+            let left = self.opens_in;
+            let (shown, letter, flash) = last_seconds(left).unwrap_or_else(|| (countdown(left), COUNTDOWN, 0.0));
+            top -= 24.0;
+            // It keeps its place while nobody's there, so that nothing jumps once someone comes.
+            if let Some(who) = self.crowd.told() {
+                ui.centered(top, &who, WHITE);
+            }
+            top -= LETTER * letter + 16.0;
+            let x = ((size.x - shown.len() as f32 * LETTER * letter) / 2.0).round();
+            ui.big_text(x + letter / 2.0, top + letter / 2.0, letter, &shown, [0, 0, 0, 200]);
+            let color = std::array::from_fn(|i| {
+                let [from, to] = [hud::YELLOW, WHITE].map(|color| f32::from(color[i]));
+                (from + (to - from) * flash) as u8
+            });
+            ui.big_text(x, top, letter, &shown, color);
         }
         let (title, letter) = match self.page {
             Page::Main => ("TAIGA", 6.0),
@@ -975,6 +996,22 @@ mod tests {
     fn the_countdown_fits() {
         let shown = countdown(Duration::from_secs(999 * 86_400 - 1));
         assert!(shown.len() as f32 * LETTER * COUNTDOWN <= 560.0, "{shown}");
+        // Also with the longest names, and with the title above the biggest number.
+        let crowd = Waiting { names: vec!["W".repeat(16); 2], more: 1000 };
+        assert!((crowd.told().unwrap().len() + 2) as f32 * LETTER <= 560.0);
+        let (_, letter, _) = last_seconds(Duration::from_secs(1)).unwrap();
+        let top = Menu::new(Page::Opening, Settings::default()).places(Vec2::new(560.0, 400.0))[0].1.y;
+        assert!(top - 40.0 - LETTER * letter - 24.0 - 2.0 * LETTER > 0.0);
+    }
+
+    #[test]
+    fn the_last_seconds_grow_and_flash() {
+        let at = |ms| last_seconds(Duration::from_millis(ms));
+        assert!(at(10_001).is_none() && at(0).is_none());
+        let [first, later, last] = [10_000, 9_100, 1_000].map(|ms| at(ms).unwrap());
+        assert_eq!((first.0.as_str(), later.0.as_str(), last.0.as_str()), ("10", "10", "1"));
+        assert!(first.1 == later.1 && last.1 > 2.0 * first.1);
+        assert!(first.2 == 1.0 && later.2 == 0.0);
     }
 
     #[test]
