@@ -586,7 +586,8 @@ impl Lodge {
 fn gives_way(here: Block, work: Block) -> bool {
     let tree = here.is_leaves() || here.is_log();
     match work {
-        Block::Air => tree || here.is_plant(),
+        // It may have snowed where a room is to be.
+        Block::Air => tree || here.is_plant() || here.is_ice() || here.is_snow(),
         Block::Stump => here.is_log(),
         Block::Water => here == Block::Branches,
         _ => !here.is_solid() || here.is_leaves() || here.is_ice() || here.is_snow(),
@@ -1261,6 +1262,13 @@ mod tests {
         };
         assert_ne!(felled(true), gone.xz());
         assert_eq!(felled(false), gone.xz());
+    }
+
+    #[test]
+    fn there_is_no_snow_or_ice_in_the_room_of_a_new_lodge() {
+        for block in [Block::Snow, Block::Snow5, Block::ThickIce, Block::BirchLog] {
+            assert!(gives_way(block, Block::Air) && !gives_way(Block::Stone, Block::Air), "{block:?}");
+        }
     }
 
     /// Load all that's to change for the first lodge.
