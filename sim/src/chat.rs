@@ -2,6 +2,7 @@
 
 use crate::Character;
 use crate::character::{checked_up_to, type_up_to};
+use crate::damage::ANOTHER_PLAYER;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -41,8 +42,22 @@ pub(crate) fn called(character: &Character) -> &str {
     if character.name.is_empty() { "Someone" } else { &character.name }
 }
 
-/// What others are told when someone with this name died, from what that one is told, as in `vitals`.
-pub(crate) fn died(name: &str, death: &str) -> String {
+/// What someone died of, with what the player who killed them is called, if one did and that's known.
+pub(crate) fn with_killer(death: &str, killer: Option<&str>) -> String {
+    match (death.strip_prefix(ANOTHER_PLAYER), killer) {
+        (Some(did), Some(killer)) => format!("{killer}{did}"),
+        _ => death.into(),
+    }
+}
+
+/// What others are told when someone with this name died, from what that one is told, as in `vitals`, and who killed them, as
+/// in `with_killer`.
+pub(crate) fn died(name: &str, death: &str, killer: Option<&str>) -> String {
+    // Any of the names may have a "you" in it.
+    with_killer(&someone_died(name, death), killer)
+}
+
+fn someone_died(name: &str, death: &str) -> String {
     let Some(what) = death.strip_prefix("You ") else { return death.replace("you", name) };
     let what = what.replace("your", "their");
     match what.strip_prefix("were ") {
@@ -72,8 +87,11 @@ mod tests {
             (KILLED_BY_OWN, "Zoë died of their own weapon."),
             (STUNG, "Bees stung Zoë to death."),
         ] {
-            assert_eq!(died("Zoë", death), told);
+            assert_eq!(died("Zoë", death, None), told);
         }
+        assert_eq!(died("Zoë", KILLED_BY_PLAYER, Some("Your youth")), "Your youth killed Zoë.");
+        assert_eq!(with_killer(KILLED_BY_PLAYER, Some("Your youth")), "Your youth killed you.");
+        assert_eq!(with_killer(FELL, None), FELL);
     }
 
     #[test]

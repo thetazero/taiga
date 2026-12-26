@@ -156,6 +156,8 @@ saved! {
         warmth: f32,
         food: f32,
         death: Option<Name>,
+        /// What the player who killed them is called. Older saves don't say.
+        killer: Option<String>,
         /// When that was, in real seconds since 1970.
         died_at: Option<f64>,
         winters: u32,
@@ -228,6 +230,8 @@ saved! {
         warmth: f32,
         food: f32,
         death: Option<Name>,
+        /// What the player who killed them is called. Older saves don't say.
+        killer: Option<String>,
         /// When that was, in real seconds since 1970.
         died_at: Option<f64>,
         winters: u32,

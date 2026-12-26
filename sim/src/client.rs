@@ -2409,7 +2409,7 @@ mod tests {
         // They know why, and so do others.
         let client = &party.all[1].client;
         assert!((590..=600).contains(&client.out_for));
-        let last = [crate::chat::died("Someone", client.death.unwrap()), "Someone left.".into()].map(Said::Event);
+        let last = [crate::chat::died("Someone", client.death.unwrap(), None), "Someone left.".into()].map(Said::Event);
         assert_eq!(party.all[0].client.said(), last);
     }
 
