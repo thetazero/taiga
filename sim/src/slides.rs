@@ -57,8 +57,9 @@ pub(crate) struct Slopes {
     added: Places<IVec3, i32>,
     /// The chunks that some would go on from, once the next has its snow.
     waiting: HashSet<ChunkPos>,
-    /// The same as `World::windswept`, for chunks where it wasn't known, as no snow lay or fell there.
-    windswept: HashMap<ChunkPos, PlaceSet<IVec3>>,
+    /// The same as `World::windswept`, for chunks where it wasn't known, as no snow lay or fell there. There's none where
+    /// it can't be known yet.
+    windswept: HashMap<ChunkPos, Option<PlaceSet<IVec3>>>,
 }
 
 fn index(p: IVec3) -> usize {
@@ -105,7 +106,8 @@ impl Slopes {
     fn is_windswept(&mut self, world: &World, under: IVec3) -> bool {
         let pos = ChunkPos::of_block(under.x, under.z);
         let known = world.windswept.get(&pos);
-        known.unwrap_or_else(|| self.windswept.entry(pos).or_insert_with(|| world.find_windswept(pos))).contains(&under)
+        let found = known.or_else(|| self.windswept.entry(pos).or_insert_with(|| world.find_windswept(pos)).as_ref());
+        found.is_some_and(|open| open.contains(&under))
     }
 
     /// Change what's known of a column that was looked at.
@@ -325,7 +327,7 @@ impl World {
     pub(crate) fn put_slid(&mut self, slopes: Slopes) {
         let Slopes { added, waiting, windswept, .. } = slopes;
         self.unslid.extend(waiting);
-        self.windswept.extend(windswept);
+        self.windswept.extend(windswept.into_iter().filter_map(|(pos, open)| Some((pos, open?))));
         // In order, so that it's the same every time.
         let mut added: Vec<_> = added.into_iter().filter(|a| a.1 != 0).collect();
         added.sort_unstable_by_key(|(p, _)| (p.x, p.z, p.y));
@@ -396,6 +398,20 @@ mod tests {
         // It's only looked for once.
         world.put_slid(slopes);
         assert!(world.windswept[&pos].contains(&before));
+        // But again after something may have changed.
+        world.fall_behind(pos);
+        assert!(!world.windswept.contains_key(&pos));
+    }
+
+    #[test]
+    fn what_the_wind_keeps_open_is_not_known_before_what_is_around_is_loaded() {
+        let (mut world, pos, before) = bare_with_a_house();
+        let edge = world.chunks.loaded().copied().find(|&p| !world.is_surrounded(p)).expect("the land ends somewhere");
+        let mut slopes = Slopes::default();
+        slopes.is_windswept(&world, before);
+        slopes.is_windswept(&world, IVec3::new(edge.x * SIZE, before.y, edge.z * SIZE));
+        world.put_slid(slopes);
+        assert!(world.windswept.contains_key(&pos) && !world.windswept.contains_key(&edge));
     }
 
     #[test]
