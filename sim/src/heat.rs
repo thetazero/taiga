@@ -366,7 +366,7 @@ impl Heat {
     /// The same, by how warm it is outdoors there.
     pub(crate) fn temperature_by(&self, world: &World, outdoors: impl Fn() -> f32, p: IVec3) -> f32 {
         let known = match world.at(p) {
-            Some(block) if block.is_water() => None,
+            Some(block) if block.is_water() || world.is_soaked_with(p, block) => None,
             Some(block) if !lets_air_by(block) => self.blocks.at(p),
             _ => self.room_temperature(p),
         };
@@ -385,7 +385,8 @@ impl Heat {
         }
         let see = |c: IVec3| {
             let p = origin + c;
-            if lets_air_by(chunk.get(c.x, p.y, c.z)) {
+            let block = chunk.get(c.x, p.y, c.z);
+            if lets_air_by(block) && !world.is_soaked_with(p, block) {
                 return indoors.get(&p).copied();
             }
             Some(self.temperature(world, weather, p))
@@ -522,6 +523,18 @@ mod tests {
         };
         let (bare, snowed) = (warmth(Block::Air), warmth(Block::of_snow(5)));
         assert!(snowed > bare + 0.1, "{bare} {snowed}");
+    }
+
+    #[test]
+    fn water_around_a_block_is_not_as_warm_as_the_room() {
+        let (mut sim, pos) = closed();
+        let mut heat = Heat::default();
+        let feels = |sim: &Sim, heat: &Heat| heat.temperature(&sim.world, &sim.weather(), pos);
+        sim.world.set(pos, Block::Ladder);
+        pass(&mut heat, &sim, 60, &[], &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow: false }]);
+        assert_eq!(Some(feels(&sim, &heat)), heat.room_temperature(pos));
+        sim.world.wet(pos);
+        assert_eq!(feels(&sim, &heat), sim.world.unheated(&sim.weather(), pos));
     }
 
     #[test]
