@@ -1514,8 +1514,13 @@ impl Animal {
     /// timed to the tick, or rest, which is cheaper still.
     fn goes_on(&self, ticks: u32) -> Option<GoesOn> {
         let walks = matches!(self.kind, Kind::Hare | Kind::Rat | Kind::Deer | Kind::Chipmunk | Kind::Wolf | Kind::Bear);
+        // To fly along a way that's planned takes no deciding.
+        let sits = self.kind.flies() && self.kind != Kind::Bat && self.flight.is_none() && self.airborne == 0.0;
+        // Wild geese do what their flock plans for that very tick.
+        let sits = sits && (self.kind != Kind::Goose || self.life.tame);
         let is_timed = self.raids.is_some() || self.warned.is_some();
-        self.goes_on.filter(|_| walks && !is_timed && !self.is_idle && !self.is_dead() && !decides(self.habit, ticks))
+        self.goes_on
+            .filter(|_| (walks || sits) && !is_timed && !self.is_idle && !self.is_dead() && !decides(self.habit, ticks))
     }
 
     /// Go on for a tick.
