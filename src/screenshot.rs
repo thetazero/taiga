@@ -115,8 +115,8 @@ pub struct Options {
     out_for: Option<u32>,
     settings: Settings,
     hud: Option<Screen>,
-    /// What was said, with some of it.
-    chat: Chat,
+    /// What was said just before.
+    said: Vec<Said>,
     sight: Sight,
     debug: Debug,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
@@ -502,7 +502,7 @@ impl Options {
                         "naming" => Screen::Naming(Naming::default()),
                         // What was said shows, and in the first, more is typed.
                         "chat" | "said" => {
-                            options.chat.hear(some_chat());
+                            options.said = some_chat();
                             if value == "chat" { Screen::Chat("On my way".into()) } else { Screen::Playing }
                         }
                         "command" => Screen::Command(Command::of("/weather s")),
@@ -1256,19 +1256,22 @@ pub fn take(options: &mut Options) {
             let t = (part + 1) as f32 / frames_per_tick as f32;
             let mut camera = renderer.camera(seen, t, false);
             camera.cold = Cold::default();
-            renderer.show(&view, &camera, seen, None, &options.chat);
+            renderer.show(&view, &camera, seen, None, &Chat::default());
             develop(&format!("{name}-{frame:03}.png"), &device, &queue, &texture);
         }
     }
     let Viewer { mut renderer, seen, .. } = viewer;
     let view = texture.create_view(&Default::default());
+    // Not before all that takes long, or it would have faded.
+    let mut chat = Chat::default();
+    chat.hear(std::mem::take(&mut options.said));
     let mut draw = || {
         let mut camera = renderer.camera(&seen, 1.0, options.hud.as_ref().is_some_and(Screen::is_in_world));
         if options.eye.is_some() {
             // It isn't the player who's looking.
             camera.cold = Cold::default();
         }
-        renderer.show(&view, &camera, &seen, options.hud.as_ref(), &options.chat);
+        renderer.show(&view, &camera, &seen, options.hud.as_ref(), &chat);
     };
     draw();
     if options.time > 0 {
