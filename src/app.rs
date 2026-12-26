@@ -25,7 +25,7 @@ use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
     Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim,
-    UNNAMED, Wait, Waiting,
+    UNNAMED, Wait,
 };
 use taiga_sim::{Store, crash, kept, worlds};
 use winit::application::ApplicationHandler;
@@ -1294,7 +1294,7 @@ impl ApplicationHandler for App {
 mod tests {
     use super::*;
     use taiga_sim::server::Host;
-    use taiga_sim::{Guard, Key, Rules};
+    use taiga_sim::{Guard, Key, Rules, Waiting};
 
     /// Draw frames until something is so, and then some more, in which it has to stay like that. It waits for long, as worlds load
     /// slowly beside many other tests. Whether a test is too slow is up to `tools/time-tests.py`.
