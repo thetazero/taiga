@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn rare_caves_go_deep() {
         // There's one here. To look for it farther around takes seconds.
-        let systems = depths::near(1, 1585, 1840, 1);
+        let systems = depths::near(1, 577, 1822, 1);
         let system = systems.first().expect("there's one here");
         let mouth = system.mouth;
         // It's the same from the other way around the world.
@@ -371,7 +371,8 @@ mod tests {
     fn berries_grow_in_rich_patches() {
         let mut bushes = Vec::new();
         for (seed, x, z) in (1..=2).flat_map(|seed| (-6..6).flat_map(move |x| (-6..6).map(move |z| (seed, x, z)))) {
-            let chunk = generate_new(seed, ChunkPos::new(x * 6, z * 6));
+            // Not by where players start, as making the deep caves there takes seconds.
+            let chunk = generate_new(seed, ChunkPos::new(250 + x * 6, z * 6));
             let columns = all_columns();
             let is_bush = |(x, z): &(i32, i32)| (0..crate::chunk::HEIGHT).any(|y| chunk.get(*x, y, *z).is_ripe_bush());
             bushes.push(columns.filter(is_bush).count());

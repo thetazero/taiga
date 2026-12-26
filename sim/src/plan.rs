@@ -20,6 +20,7 @@ use crate::mountains;
 use crate::noise::{self, fractal_over, hash, hash01, noise_over, smoothstep};
 use crate::rivers::{Tier, least_fall};
 use crate::torus::AROUND;
+use crate::variety::{self, Form};
 use glam::Vec2;
 use std::cell::RefCell;
 use std::cmp::Reverse;
@@ -54,6 +55,8 @@ pub(crate) const SHORES: f32 = 90.0;
 /// How many huge lakes there are in the world, and how far apart they are at least, in blocks.
 const HUGE: std::ops::RangeInclusive<u32> = 3..=5;
 const HUGE_APART: f32 = 7000.0;
+/// How wet the land is around them, at least.
+const HUGE_WET: f32 = 0.35;
 /// How far they are from where players start, at least.
 const FROM_START: f32 = 1500.0;
 /// How much dry land there is around that, in blocks.
@@ -70,9 +73,7 @@ const HUGE_SHORE: f32 = 1500.0;
 
 /// How far over the lakes springs are at least, in blocks.
 const HILLS: f32 = 6.0;
-/// How many of the nodes that no water comes to have a spring.
-const SPRINGS: f32 = 0.62;
-/// The most that a small river rises for each block.
+/// The most that a small river rises for each block, where land is as steep as usual.
 const STEEP: f32 = 0.11;
 
 type Id = u32;
@@ -207,19 +208,28 @@ struct Wish {
     plain: f32,
     /// How much of a mountain range it's in, 0 to 1.
     range: f32,
-    /// How steep small rivers may be.
+    /// How much steeper than usual land is, how steep small rivers may be, and how deep they cut, in blocks.
+    steepness: f32,
     steep: f32,
+    cut: f32,
 }
 
 fn wish(seed: u32, p: Vec2) -> Wish {
-    let range = generate::range(seed, p.x, p.y);
+    let form = Form::at(seed, p.x, p.y);
+    let range = generate::range(seed, p.x, p.y, &form);
     let lowland = smoothstep(-0.3, 0.42, fractal_over(seed ^ 0xE1, p.x, p.y, 2300.0, 3));
     // Here and there, there's a high plain.
     let highland = 26.0 * smoothstep(0.24, 0.4, noise_over(seed ^ 0xE2, p.x, p.y, 3600.0));
     let rise = 2.5 + 33.0 * lowland.powf(1.3) + highland * (1.0 - range) + 10.0 * range;
-    let plain = if range > 0.0 { mountains::plain(seed, p.x, p.y, range) } else { 0.0 };
-    let hilly = generate::hilly(seed, p.x, p.y);
-    Wish { land: rise - generate::sunk(seed, p.x, p.y), plain, range, steep: STEEP * hilly + 0.003 * plain }
+    let sunk = generate::sunk(seed, p.x, p.y);
+    let plain = match range * generate::at_sea(&form, sunk) {
+        0.0 => 0.0,
+        range => mountains::plain(seed, p.x, p.y, range, &form),
+    };
+    let land = rise - sunk;
+    // Not under mountains, which are high enough.
+    let cut = variety::cut(variety::river_deepness(seed, p.x, p.y), land) * (1.0 - range);
+    Wish { land, plain, range, steepness: form.steep, steep: STEEP * form.steep + 0.003 * plain, cut }
 }
 
 /// Do something for each number up to `count`, in several threads, and return what came of it, in order. Whoever waits for
@@ -283,7 +293,8 @@ impl Plan {
             let way = Vec2::from_angle(hash01(seed ^ 0xF1A7, column, row) * TAU);
             let at = short(even(column, row) + way * JITTER * hash01(seed ^ 0xF1A8, column, row).sqrt());
             let wish = wish(seed, at);
-            let land = wish.land;
+            // Where no river can get to, it stays about like that: see `lower_dry`.
+            let land = wish.land + wish.cut;
             // Not if mountains may stick out of it.
             let is_sea = land + wish.plain + 3.0 < 0.0;
             let (level, down) = (0.0, Down::Nowhere);
@@ -338,6 +349,9 @@ impl Plan {
                 break;
             }
             let middle = ((Vec2::new(random(0), random(1)) - 0.5) * AROUND as f32).floor();
+            if variety::wetness(seed, middle.x, middle.y) < HUGE_WET {
+                continue;
+            }
             let is_land = |q: Vec2| self.wished(short(q)) > 0.0;
             let ring = |far: f32| (0..12).map(move |i| Vec2::from_angle(i as f32 / 12.0 * TAU) * far);
             let is_near = |p: &Placed| short(p.lake.middle - middle).length() < HUGE_APART;
@@ -422,9 +436,11 @@ impl Plan {
             if are_big && !lake.is_big() {
                 are_big = false;
                 let lie = |q: Vec2| {
-                    let (p, land) = (unbend(seed, q, None), wish(seed, q).land);
-                    let is_level = generate::range(seed, p.x, p.y) < 0.05;
-                    is_level.then(|| land + generate::hills(seed, p.x, p.y, land))
+                    let (p, wish) = (unbend(seed, q, None), wish(seed, q));
+                    let land = wish.land + wish.cut;
+                    let form = Form::at(seed, p.x, p.y);
+                    let is_level = generate::range(seed, p.x, p.y, &form) < 0.05;
+                    is_level.then(|| land + generate::hills(seed, p.x, p.y, land, &form))
                 };
                 self.craters = craters::sites(seed, lie, |q| {
                     let away = |p: &Placed| p.lake.smooth(short(q - p.lake.middle));
@@ -569,9 +585,13 @@ impl Plan {
             let node = &plan.nodes[id as usize];
             node.level >= HILLS && node.lake.is_none() && node.down != Down::Nowhere
         };
+        let springs = |plan: &Self, id: Id| {
+            let Vec2 { x, y: z } = plan.nodes[id as usize].at;
+            variety::springs(variety::wetness(seed, x, z))
+        };
         for &id in order.iter().rev() {
             let random = |salt: u32| hash01(seed ^ salt, id as i32, 0);
-            if !has_water[id as usize] && random(0x5B21) < SPRINGS && is_good(self, id) {
+            if !has_water[id as usize] && random(0x5B21) < springs(self, id) && is_good(self, id) {
                 let tier = match random(0x5B22) {
                     r if r < 0.125 => Tier::Large,
                     r if r < 0.4 => Tier::Medium,
@@ -628,6 +648,35 @@ impl Plan {
         }
         let flows: Vec<_> = self.nodes.iter().map(|n| n.flow as f32).collect();
         self.raise(order, wishes, |id| flows[id as usize]);
+        self.lower_dry(order);
+    }
+
+    /// Where no river can get to, as in craters, land would stay as high as it would like to be. Have it no higher than what's
+    /// around it, which can only be so high over the water that it's by.
+    fn lower_dry(&mut self, order: &[Id]) {
+        let mut is_known = vec![false; self.nodes.len()];
+        order.iter().for_each(|&id| is_known[id as usize] = !self.nodes[id as usize].is_sea);
+        let is_left = |id: &Id| !is_known[*id as usize] && !self.nodes[*id as usize].is_sea;
+        let mut left: Vec<Id> = (0..self.nodes.len() as Id).filter(is_left).collect();
+        // From the edges in.
+        loop {
+            let around = |&id: &Id| {
+                let known = beside(id).into_iter().filter(|&n| is_known[n as usize]);
+                let (sum, count) =
+                    known.fold((0.0, 0.0), |(sum, count), n| (sum + self.nodes[n as usize].land, count + 1.0));
+                (count > 0.0).then_some((id, sum / count))
+            };
+            let found: Vec<_> = left.iter().filter_map(around).collect();
+            if found.is_empty() {
+                break;
+            }
+            for (id, land) in found {
+                let node = &mut self.nodes[id as usize];
+                node.land = node.land.min(land);
+                is_known[id as usize] = true;
+            }
+            left.retain(|&id| !is_known[id as usize]);
+        }
     }
 
     /// Forget lakes that aren't fed.
@@ -667,13 +716,14 @@ impl Plan {
             // Between rivers, land is higher, but for low plains, which are flat, and under mountains, which are high enough.
             let ridge = (3.0 + 9.0 * hash01(seed ^ 0xE4, id as i32, 0))
                 * smoothstep(4.0, 18.0, wish.land)
+                * wish.steepness
                 * (1.0 - 0.8 * wish.range);
             let node = &mut self.nodes[id as usize];
             node.level = level;
             node.land = match () {
                 _ if node.is_sea => wish.land,
-                _ if flow(id) < 1.0 => level + ridge,
-                _ => level + 1.5,
+                _ if flow(id) < 1.0 => level + ridge + wish.cut,
+                _ => level + 1.5 + wish.cut,
             };
         }
     }
@@ -877,16 +927,27 @@ mod tests {
         }
     }
 
-    /// Craters are as high as the land that they're in, not all by the level of the lakes.
+    /// Craters are as high as the land that they're in: neither on a mound, nor all by the level of the lakes.
     #[test]
     fn craters_are_as_high_as_the_land() {
-        for seed in 0..3 {
+        let mut count = 0;
+        for seed in 0..5 {
             let plan = plan(seed);
-            for (node, dry) in plan.nodes.iter().map(|n| (n, craters::is_by(&plan.craters, n.at, 0.0))) {
-                let wish = wish(seed, node.at).land;
-                assert!(!dry || node.is_sea || node.land > wish - 1.0, "{} {wish}", node.land);
+            let is_dry = |id: Id| craters::is_by(&plan.craters, plan.nodes[id as usize].at, 0.0);
+            for id in (0..plan.nodes.len() as Id).filter(|&id| is_dry(id) && !plan.nodes[id as usize].is_sea) {
+                let around = beside(id).into_iter().filter(|&n| plan.nodes[n as usize].down != Down::Nowhere);
+                let around: Vec<_> = around.map(|n| plan.nodes[n as usize].land).collect();
+                let (land, highest) = (plan.nodes[id as usize].land, around.iter().copied().fold(0.0, f32::max));
+                let wish = wish(seed, plan.nodes[id as usize].at);
+                let lowest = around.iter().copied().fold(wish.land + wish.cut, f32::min);
+                count += around.len();
+                assert!(
+                    around.is_empty() || (lowest - 0.1..highest + 0.1).contains(&land),
+                    "{seed}: {land} {around:?}"
+                );
             }
         }
+        assert!(count > 20, "{count}");
     }
 
     /// Only the valleys to a huge lake bring it much water.

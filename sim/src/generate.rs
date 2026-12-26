@@ -18,6 +18,7 @@ use crate::rivers::{self, Lies, Tier};
 use crate::rock;
 use crate::soil::{self, BARELY, Soil};
 use crate::torus::{self, AROUND, wrap};
+use crate::variety::{self, Form};
 use crate::{Berry, Block, Bush};
 use glam::{IVec3, Vec2};
 use serde::{Deserialize, Serialize};
@@ -250,6 +251,8 @@ struct Lay {
     pond: Option<(f32, f32)>,
     /// How much of a mountain range it's in, 0 to 1.
     range: f32,
+    /// Only known where that's more than 0.
+    form: Form,
     /// How much it's shaped by lakes and rivers, 0 to 1.
     by_water: f32,
     /// How boggy it is, 0 to 1.
@@ -310,7 +313,18 @@ fn lay_without_craters(seed: u32, x: f32, z: f32) -> Lay {
             if away < 0.0 {
                 island = island.max(self::island(seed, x, z, lake, away));
                 let height = level - lake.deep(away);
-                return Lay { height, is_lake: true, pond: None, range: 0.0, by_water: 1.0, bog: 0.0, island, sunk };
+                let form = Form::default();
+                return Lay {
+                    height,
+                    is_lake: true,
+                    pond: None,
+                    range: 0.0,
+                    form,
+                    by_water: 1.0,
+                    bog: 0.0,
+                    island,
+                    sunk,
+                };
             }
             shore = shore.min(away);
         } else if pond.is_none_or(|p| away < p.0) {
@@ -319,7 +333,8 @@ fn lay_without_craters(seed: u32, x: f32, z: f32) -> Lay {
         if away < 0.0 {
             // Water is a block deep at least.
             let height = level.floor() - lake.deep(away);
-            return Lay { height, is_lake: false, pond, range: 0.0, by_water: 1.0, bog: 0.0, island, sunk };
+            let form = Form::default();
+            return Lay { height, is_lake: false, pond, range: 0.0, form, by_water: 1.0, bog: 0.0, island, sunk };
         }
         // Some shores are steeper than others.
         let far = 35.0 + (SHORES - 35.0) * noise::hash01(lake.salt, 1, 0x540);
@@ -336,20 +351,24 @@ fn lay_without_craters(seed: u32, x: f32, z: f32) -> Lay {
     let by_water = by_lake.max(by_river);
 
     // What there'd be without all that.
-    let hills = hills(seed, x, z, base);
+    let form = Form::at(seed, x, z);
+    let hills = hills(seed, x, z, base, &form);
     let mut land = base;
     // Neither by lakes nor by rivers. Those in the sea are smaller, so that islands are.
-    let range = match range(seed, x, z) {
+    let range = match range(seed, x, z, &form) {
         0.0 => 0.0,
-        range => range * (1.0 - by_water) * (1.0 - 0.6 * smoothstep(8.0, 60.0, sunk)),
+        range => {
+            let small = 1.0 - 0.6 * smoothstep(8.0, 60.0, sunk);
+            range * (1.0 - by_water) * small * at_sea(&form, sunk)
+        }
     };
-    let plain = if range > 0.0 { mountains::plain(seed, x, z, range) } else { 0.0 };
+    let plain = if range > 0.0 { mountains::plain(seed, x, z, range, &form) } else { 0.0 };
     land += hills * (1.0 - 0.6 * range);
     if sunk == 0.0 || base > 0.5 {
         // Only lakes are as low as lakes.
         land = land.max(0.5 + 0.1 * land.max(0.0));
     }
-    let bog = bog(seed, x, z, base, shore, range) * smoothstep(2.0, 0.0, sunk);
+    let bog = bog(seed, x, z, (base, shore, range), &form) * smoothstep(2.0, 0.0, sunk);
     if bog > 0.0 {
         // Pools in the middle of it, and away from those, so that they're easy to get out of, hummocks.
         let wet = noise_over(seed ^ 0xB07, x, z, 17.0);
@@ -368,7 +387,7 @@ fn lay_without_craters(seed: u32, x: f32, z: f32) -> Lay {
     }
     let height = height + plain;
     let is_lake = sunk > 0.0 && height < WATER_LEVEL as f32;
-    Lay { height, is_lake, pond, range, by_water, bog, island, sunk }
+    Lay { height, is_lake, pond, range, form, by_water, bog, island, sunk }
 }
 
 /// Whether there's a big lake, the ocean or a flooded crater, and it's so deep, as far as can be told quickly.
@@ -405,18 +424,24 @@ fn island(seed: u32, x: f32, z: f32, lake: &Lake, away: f32) -> f32 {
 }
 
 /// How much higher hills make land that's so high over the lakes.
-pub(crate) fn hills(seed: u32, x: f32, z: f32, base: f32) -> f32 {
-    fractal_over(seed, x, z, 130.0, 4) * 13.0 * hilly(seed, x, z) * smoothstep(0.0, 12.0, base.abs())
+pub(crate) fn hills(seed: u32, x: f32, z: f32, base: f32, form: &Form) -> f32 {
+    ups(seed, x, z, form, 4) * 13.0 * form.tall * smoothstep(0.0, 12.0, base.abs())
 }
 
-/// How much hillier than usual the land is, and how much steeper small rivers are there.
-pub(crate) fn hilly(seed: u32, x: f32, z: f32) -> f32 {
-    0.45 + smoothstep(-0.3, 0.4, noise_over(seed ^ 0xE3, x, z, 1700.0))
+/// Where hills are, more than 0, and where hollows are, in so many octaves.
+fn ups(seed: u32, x: f32, z: f32, form: &Form, octaves: u32) -> f32 {
+    form.noise(seed, 130.0, |seed, across| fractal_over(seed, x, z, across, octaves))
 }
 
 /// Ranges of mountains, 0 (lowland) to 1 (the middle of one).
-pub(crate) fn range(seed: u32, x: f32, z: f32) -> f32 {
-    smoothstep(0.02, 0.42, fractal_over(seed ^ 0x51, x, z, 1000.0, 2))
+pub(crate) fn range(seed: u32, x: f32, z: f32, form: &Form) -> f32 {
+    smoothstep(0.02, 0.42, form.noise(seed ^ 0x51, 1000.0, |seed, across| fractal_over(seed, x, z, across, 2)))
+}
+
+/// How much of a range there still is where land has sunk so far. In the open sea, mountains are no higher than usual, or where
+/// land is steep and smooth they'd stick out all over it.
+pub(crate) fn at_sea(form: &Form, sunk: f32) -> f32 {
+    mix([1.0, 1.0 / form.tall.max(1.0)], smoothstep(8.0, 60.0, sunk))
 }
 
 /// Make mountains rugged, so far from water, given how high it is without that. Also returns from which y up to which
@@ -426,8 +451,11 @@ fn rugged(seed: u32, x: f32, z: f32, lay: &Lay, away: f32, height: f32) -> (f32,
     if near == 0.0 || lay.range == 0.0 {
         return (height, None);
     }
-    let foot = height - mountains::plain(seed, x, z, lay.range);
-    let Mountain { rise, open } = mountains::shape(seed, x, z, |x, z| self::lay(seed, x, z).range);
+    let foot = height - mountains::plain(seed, x, z, lay.range, &lay.form);
+    let Mountain { rise, open } = mountains::shape(seed, x, z, |x, z| {
+        let lay = self::lay(seed, x, z);
+        (lay.range, lay.form)
+    });
     // Where the land under them is steep, bridges wouldn't hold.
     let open =
         open.filter(|_| near == 1.0 && lay.by_water == 0.0).map(|o| [(foot + o[0]) as i32 + 1, (foot + o[1]) as i32]);
@@ -436,17 +464,17 @@ fn rugged(seed: u32, x: f32, z: f32, lay: &Lay, away: f32, height: f32) -> (f32,
 
 /// How boggy it is, 0 to 1: in lowland that's hardly hilly, not right by big lakes, given how high the land is over those, how
 /// far from one, and how mountainous.
-fn bog(seed: u32, x: f32, z: f32, height: f32, shore: f32, range: f32) -> f32 {
+fn bog(seed: u32, x: f32, z: f32, (height, shore, range): (f32, f32, f32), form: &Form) -> f32 {
     let mut bog = smoothstep(20.0, 13.0, height) * smoothstep(10.0, 50.0, shore);
     if bog > 0.0 {
         // Water stays on clay, and drains away through sand.
-        let stays = 0.36 - 0.75 * drainage(seed, x, z);
+        let stays = 0.36 - 0.75 * drainage(seed, x, z) + variety::bogs(variety::wetness(seed, x, z));
         bog *= smoothstep(-0.1, 0.1, fractal_over(seed ^ 0xB06, x, z, 260.0, 2) + stays);
     }
     if bog > 0.0 {
         bog *= smoothstep(0.15, 0.0, range);
         // The hills there'd be.
-        bog *= smoothstep(0.5, 0.25, noise_over(seed, x, z, 130.0));
+        bog *= smoothstep(0.5, 0.25, ups(seed, x, z, form, 1));
     }
     bog
 }
@@ -556,7 +584,7 @@ fn earth(seed: u32, x: i32, z: i32, lies: &Slopes, forest: f32, patch: f32, blen
     let (fx, fz) = (x as f32, z as f32);
     let drainage = drainage(seed, fx, fz);
     // What `hills` adds: soil and water gather in hollows.
-    let ridge = fractal_over(seed, fx, fz, 130.0, 2);
+    let ridge = ups(seed, fx, fz, &Form::at(seed, fx, fz), 2);
     let ragged = patch + 0.4 * blend;
     let deep = 2.2 + 5.0 * cover(seed, fx, fz) - 3.5 * ridge - 0.35 * lies.steep - lies.up / 60.0 + 1.5 * ragged;
     let wet = 0.95 - 0.9 * drainage - 0.5 * ridge + 0.25 * smoothstep(6.0, 0.0, lies.above_water) - lies.up / 150.0

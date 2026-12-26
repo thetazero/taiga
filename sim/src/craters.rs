@@ -320,8 +320,9 @@ mod tests {
                     let q = bend(seed, *p);
                     plan.land(q) < 0.0 || plan.lakes_by(q).any(|(_, l, away)| l.lake.is_big() && away < 0.0)
                 };
-                // In bogs, there may be pools.
-                let height = |p: &Vec2| generate::dry_land(seed, p.x, p.y).unwrap_or(WATER_LEVEL as f32);
+                // In bogs, there may be pools, which are as good as level.
+                let level = WATER_LEVEL as f32;
+                let height = |p: &Vec2| generate::dry_land(seed, p.x, p.y).unwrap_or(level).max(level);
                 let (low, high) =
                     rim.iter().map(height).fold((f32::INFINITY, 0.0_f32), |(a, b), h| (a.min(h), b.max(h)));
                 if rim.iter().any(is_wet) || high - low > c.deep * 1.6 {
