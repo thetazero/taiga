@@ -387,10 +387,10 @@ mod tests {
     }
 
     #[test]
-    fn bees_sting_whoever_they_get_to_first() {
+    fn bees_sting_the_closest_that_nothing_is_in_the_way_to() {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
-        let mut hive = Hive::built(sim.player.pos.floor().as_ivec3() + IVec3::new(5, 2, 0));
+        let mut hive = Hive::built(sim.player.pos.floor().as_ivec3() + IVec3::new(5, 2, 3));
         hive.angry = 5.0;
         sim.hives = vec![hive];
         let mut hare = Animal::at(Kind::Hare, sim.player.pos + Vec3::X);

@@ -17,21 +17,18 @@ use crate::damage::{Damage, Harm, Victim};
 use crate::fires::Fire;
 use crate::flowers::{self, bloom};
 use crate::food::Batch;
-use crate::footing::filled;
 use crate::forage::{FINDS_BERRIES, FINDS_BERRIES_UP};
 use crate::generate::{Species, Tree};
+use crate::hands::march;
 use crate::hash::HashMap;
-use crate::heat::SIDES;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::center;
-use crate::places::{Places, same};
+use crate::places::same;
 use crate::players::chunks_from;
 use crate::torus::{near, off};
 use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 
 /// The most combs of honey in a hive that someone built, and how many steps nests and hives look fuller in.
 pub const COMBS: u8 = 3;
@@ -68,8 +65,6 @@ const COLD: f32 = 1.0;
 /// How many seconds they're angry for, how far they follow the player, and how often and how badly they sting.
 const ANGRY: f32 = 12.0;
 const FOLLOW: f32 = 16.0;
-/// How many cells they look at for a way to someone at most, so that one behind a closed door doesn't make a tick long.
-const MOST: usize = 2000;
 const STING_INTERVAL: f32 = 1.0;
 const STING: f32 = 3.0;
 /// How far below a nest smoke that calms them can come out of a fire, and how far to its side, in blocks.
@@ -357,7 +352,7 @@ impl Sim {
         self.hives = hives;
     }
 
-    /// Bees that are angry sting whoever is the closest of those they get to.
+    /// Bees that are angry sting whoever is the closest of those they can fly straight to.
     fn sting(&mut self) {
         let mut stinging = Vec::new();
         for hive in self.hives.iter_mut().filter(|h| h.angry > 0.0) {
@@ -376,50 +371,30 @@ impl Sim {
         }
     }
 
-    /// Whom bees get to first from their hive, through the air, and where that is. They don't get into burrows and lodges, and
-    /// don't follow anyone under water.
+    /// Whom angry bees go for, and where that is: the closest that nothing solid is in the way to. They don't get into burrows
+    /// and lodges, and don't follow anyone under water.
     fn closest_to_bees(&self, hive: Point) -> Option<(Victim, Point)> {
         let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && !a.is_underground());
         let animals = animals.map(|(i, a)| (Victim::Animal(i), a.middle(), a.middle()));
-        let players = self.those_up();
-        let players = players.map(|p| {
+        let players = self.those_up().map(|p| {
             // In bed, that's right over them, as the bed fills its cell.
             let at = p.body().pos + Vec3::Y;
             (Victim::Player(p.id), at, if p.sleep.is_some() { at } else { p.player.eye(1.0) })
         });
-        let around = animals
+        let in_reach = animals
             .chain(players)
             .filter(|(_, at, head)| hive.distance(*at) < FOLLOW && !self.world.is_in_water(*head))
-            .map(|(who, at, _)| (at.floor().as_ivec3(), (who, at)));
-        let around: Places<IVec3, _> = around.collect();
-        if around.is_empty() {
-            return None;
-        }
-        // Toward the nearest of them first, but never past a shorter way.
-        let left = |p: IVec3| around.keys().map(|to| off(*to, p).abs().element_sum()).min().unwrap_or(0);
-        let start = hive.floor().as_ivec3();
-        let mut steps_to: Places<IVec3, i32> = Places::from_iter([(start, 0)]);
-        let mut next = BinaryHeap::from([(Reverse(left(start)), 0, start.to_array())]);
-        for _ in 0..MOST {
-            let (_, steps, cell) = next.pop()?;
-            let p = IVec3::from_array(cell);
-            if let Some(found) = around.get(&p) {
-                return Some(*found);
-            }
-            for to in SIDES.map(|side| p + side) {
-                let is_longer = steps_to.get(&to).is_some_and(|before| *before <= steps + 1);
-                if is_longer || hive.distance(center(to)) > FOLLOW + 1.0 {
-                    continue;
-                }
-                let Some(block) = self.world.at(to) else { continue };
-                // Some are on part of a block, like a slab.
-                if !block.is_solid() || (around.contains_key(&to) && filled(block) < 1.0) {
-                    steps_to.insert(to, steps + 1);
-                    next.push((Reverse(steps + 1 + left(to)), steps + 1, to.to_array()));
-                }
-            }
-        }
-        None
+            .filter(|(_, at, _)| self.bees_get_to(hive, *at));
+        let closest = in_reach.min_by(|a, b| hive.distance(a.1).total_cmp(&hive.distance(b.1)));
+        closest.map(|(who, at, _)| (who, at))
+    }
+
+    /// Whether bees can fly straight from their hive to someone. The hive itself isn't in the way, nor what they're on part of,
+    /// like a slab.
+    fn bees_get_to(&self, hive: Point, at: Point) -> bool {
+        let ends = [hive, at].map(|end| end.floor().as_ivec3());
+        let stops = |p: IVec3| !ends.iter().any(|end| same(*end, p)) && self.world.at(p).is_none_or(Block::is_solid);
+        !march(hive, (at - hive).normalize_or_zero(), hive.distance(at)).any(|step| stops(step.pos))
     }
 
     /// Find the nests in some of the chunks that weren't searched yet. Returns whether there were any.
