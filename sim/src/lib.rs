@@ -199,7 +199,7 @@ pub const FAR_VIEW: i32 = 2048;
 
 pub use nearby::{Lookout, Nearby};
 pub use net::{Guard, LONGEST_PASSWORD, PORT, Refusal, fits_password};
-pub use opening::{Opening, countdown};
+pub use opening::{Crowd as Waiting, Opening, countdown};
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use point::{Flat, Point};
 pub use rules::Rules;

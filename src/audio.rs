@@ -9,6 +9,7 @@ use glam::{IVec3, Vec2, Vec3};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::time::Duration;
 use taiga_sim::animals::Kind;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::overview::Progress;
@@ -35,6 +36,8 @@ pub struct Audio {
     until_water: u32,
     /// Nothing if there's nothing to play it on.
     output: Option<(cpal::Stream, SyncSender<Message>)>,
+    /// The second that the drum last beat for, before a server opens.
+    beat: Option<u64>,
     /// Composes what birds sing, which takes too long to do between two frames.
     composer: Option<SyncSender<Heard>>,
 }
@@ -54,6 +57,11 @@ impl Heard {
         let Self { at, gain, reach, pitch, .. } = *self;
         Message::Play(Play { samples, at, gain, reach, pitch })
     }
+}
+
+/// Something that's as loud wherever the player is, or goes.
+fn all_around(samples: Arc<[f32]>, gain: f32) -> Message {
+    Message::Play(Play { samples, at: Vec3::ZERO, gain, reach: f32::INFINITY, pitch: 1.0 })
 }
 
 /// Returns where to send what's to be composed and then played.
@@ -84,6 +92,7 @@ impl Audio {
             waters: [None; WATERS],
             until_water: 0,
             output: None,
+            beat: None,
             composer: None,
         }
     }
@@ -122,10 +131,49 @@ impl Audio {
         }
     }
 
+    /// Each frame while the player waits for a server that opens after this long: a drum beats the last seconds, and the wind
+    /// rises.
+    pub fn count_down(&mut self, left: Duration, volume: f32) {
+        let seconds = left.as_secs_f32().ceil() as u64;
+        if beats(self.beat, seconds) {
+            let gain = 0.5 + 0.5 * rises(left);
+            self.tell(all_around(self.library.drum.clone(), gain));
+        }
+        self.beat = (seconds <= LAST).then_some(self.beat.map_or(seconds, |last| last.min(seconds)));
+        let wind = rises(left);
+        self.tell(Message::Scene(Scene { wind: 1.8 * wind, gust: [wind; 2], volume, ..Scene::default() }));
+    }
+
+    /// It opens: a wolf howls.
+    pub fn open(&mut self) {
+        self.beat = None;
+        self.tell(all_around(self.library.get(Sound::Howl, 0), 1.0));
+    }
+
+    /// Each frame after that, while the world loads: only what's still heard of it.
+    pub fn after_opening(&self, volume: f32) {
+        self.tell(Message::Scene(Scene { volume, ..Scene::default() }));
+    }
+
     /// Each frame.
     pub fn update(&self, sim: &Sim, volume: f32) {
         self.tell(Message::Scene(Scene { waters: self.waters, ..scene(sim, volume) }));
     }
+}
+
+/// How long before a server opens it's more than a timer, in seconds.
+pub const LAST: u64 = 10;
+/// How long after that is heard, until the world that it opened is.
+pub const AFTER: Duration = Duration::from_secs(5);
+
+/// Whether the drum beats now, if there are so many seconds left, and it last beat for that one.
+fn beats(last: Option<u64>, left: u64) -> bool {
+    (1..=LAST).contains(&left) && last.is_none_or(|last| left < last)
+}
+
+/// How hard the wind blows this long before a server opens, 0 to 1.
+fn rises(left: Duration) -> f32 {
+    (1.0 - left.as_secs_f32() / LAST as f32).max(0.0)
 }
 
 /// What made a sound in the last tick and is close enough.
@@ -302,6 +350,7 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
     save("scene-rain", Scene { rain: 1.0, ..calm }, 10.0, vec![])?;
     save("scene-rain-indoors", Scene { rain: 1.0, under_roof: true, ..calm }, 10.0, vec![])?;
     save("scene-fire", Scene { fires, ..calm }, 12.0, vec![])?;
+    std::fs::write(format!("{folder}/opening.wav"), wav(&opening(&library)))?;
     for (strength, wind) in [("mild", 0.9..1.2), ("worst", 1.8..9.0)] {
         for indoors in [false, true] {
             let place = if indoors { "indoors" } else { "outdoors" };
@@ -322,6 +371,31 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
         std::fs::write(format!("{folder}/woods-{name}.wav"), wav(&woods(&library, kind, time, walks)))?;
     }
     Ok(())
+}
+
+/// The last seconds before a server opens, and what comes after.
+fn opening(library: &Library) -> Vec<[f32; 2]> {
+    let (to, messages) = sync_channel(MESSAGES);
+    let mut mixer = Mixer::of(RATE, library);
+    let mut last = None;
+    let (frame, before) = (1.0 / 60.0, LAST as f32 + 2.0);
+    let mut out = Vec::new();
+    for i in 0..((before + AFTER.as_secs_f32()) / frame) as usize {
+        let left = before - i as f32 * frame;
+        let wind = if left > 0.0 { rises(Duration::from_secs_f32(left)) } else { 0.0 };
+        let _ = to.send(Message::Scene(Scene { wind: 1.8 * wind, gust: [wind; 2], volume: 1.0, ..Scene::default() }));
+        let seconds = left.max(0.0).ceil() as u64;
+        if beats(last, seconds) {
+            let _ = to.send(all_around(library.drum.clone(), 0.5 + 0.5 * wind));
+        }
+        if left <= 0.0 && left > -frame {
+            let _ = to.send(all_around(library.get(Sound::Howl, 0), 1.0));
+        }
+        last = (seconds <= LAST).then_some(seconds);
+        messages.try_iter().for_each(|message| mixer.tell(message));
+        out.extend((0..(frame * RATE) as usize).map(|_| mixer.frame()));
+    }
+    out
 }
 
 /// How long storms are listened to, in seconds.
@@ -457,6 +531,22 @@ fn wav(frames: &[[f32; 2]]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drum_beats_once_for_each_of_the_last_seconds() {
+        let mut last = None;
+        let mut beaten = Vec::new();
+        // What a server says may come a bit late, so that a second seems to be there again.
+        for left in [12, 11, 10, 10, 9, 10, 9, 8, 0] {
+            if beats(last, left) {
+                beaten.push(left);
+            }
+            last = (left <= LAST).then_some(last.map_or(left, |last: u64| last.min(left)));
+        }
+        assert_eq!(beaten, [10, 9, 8]);
+        let rises = [60, 10, 5, 0].map(|left| rises(Duration::from_secs(left)));
+        assert_eq!(rises, [0.0, 0.0, 0.5, 1.0]);
+    }
 
     #[test]
     fn it_works_without_a_device() {

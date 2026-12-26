@@ -10,6 +10,7 @@ use crate::key::{Key, Me};
 use crate::metrics;
 use crate::net::{self, Door, Guard, Joined, Refusal};
 use crate::news::{News, Question, Roll, Teller};
+use crate::opening::Crowd;
 use crate::overview::Progress;
 use crate::regions::Regions;
 use crate::worlds::{self, Saver};
@@ -131,16 +132,16 @@ enum To {
 }
 
 impl Link {
-    /// Join a friend's world. Also returns how far around players it's loaded. `tell` is told how long it is until it opens,
-    /// if it hasn't, and returns whether to go on.
+    /// Join a friend's world. Also returns how far around players it's loaded. `name` and `tell` are as for `net::join`.
     pub fn join(
         address: &str,
         key: &Key,
         was: PlayerId,
         password: Option<&str>,
-        tell: impl FnMut(Duration) -> bool,
+        name: &str,
+        tell: impl FnMut(Duration, Crowd) -> bool,
     ) -> Result<(Self, i32), Refusal> {
-        let Joined { load_radius, requests, news, thread } = net::join(address, key, was, password, tell)?;
+        let Joined { load_radius, requests, news, thread } = net::join(address, key, was, password, name, tell)?;
         Ok((Self::of(To::Far(requests), news, Some(thread)), load_radius))
     }
 

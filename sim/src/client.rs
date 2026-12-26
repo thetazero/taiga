@@ -4,6 +4,7 @@
 use crate::hands::{Button, Use};
 use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
+use crate::opening::Crowd;
 use crate::places::Places;
 use crate::players::Motion;
 use crate::server::{self, Link, Request, Start};
@@ -282,10 +283,10 @@ impl Deref for Client {
 }
 
 /// What someone who joins a world elsewhere waits for.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Wait {
-    /// It opens after this long.
-    Opens(Duration),
+    /// It opens after this long, and these wait for it too.
+    Opens(Duration, Crowd),
     /// They're let in, and this much of what they need is there, of 100.
     Loads(u8),
 }
@@ -320,18 +321,21 @@ impl Client {
     /// all that's around the player is there, or it's clear that it won't be. They find their things again by their
     /// key, or by what they `were` before there were keys. Without the right password, if it has one, it refuses.
     pub fn join(address: &str, key: &Key, was: PlayerId, password: Option<&str>) -> Result<Self, Refusal> {
-        Self::join_telling(address, key, was, password, |_| true)
+        Self::join_telling(address, key, was, password, "", |_| true)
     }
 
-    /// The same. `tell` is told what it waits for, and returns whether to go on.
+    /// The same. `tell` is told what it waits for, and returns whether to go on. If it isn't open yet, others who wait for that
+    /// are told their `name`.
     pub fn join_telling(
         address: &str,
         key: &Key,
         was: PlayerId,
         password: Option<&str>,
+        name: &str,
         mut tell: impl FnMut(Wait) -> bool,
     ) -> Result<Self, Refusal> {
-        let (link, load_radius) = Link::join(address, key, was, password, |left| tell(Wait::Opens(left)))?;
+        let (link, load_radius) =
+            Link::join(address, key, was, password, name, |left, crowd| tell(Wait::Opens(left, crowd)))?;
         let mut client = Self::of(link, load_radius)?;
         client.wait(|part| tell(Wait::Loads(part)))?;
         Ok(client)
@@ -2220,7 +2224,7 @@ mod tests {
         let guard = Guard { opens: Some(crate::Opening::after(wait)), ..Guard::default() };
         let (host, address) = serve_guarded(Start::Made(1), guard);
         // Someone doesn't wait for it.
-        let left = Client::join_telling(&address, &key(63), UNNAMED, None, |_| false);
+        let left = Client::join_telling(&address, &key(63), UNNAMED, None, "", |_| false);
         assert!(matches!(left, Err(Refusal::Other(why)) if why == server::GIVEN_UP));
         let join = |n: u8| {
             let mut heard = Vec::new();
@@ -2228,14 +2232,15 @@ mod tests {
                 heard.push((began.elapsed(), wait));
                 true
             };
-            let client = Client::join_telling(&address, &key(n), UNNAMED, None, tell).unwrap();
+            let client = Client::join_telling(&address, &key(n), UNNAMED, None, &format!("P{n}"), tell).unwrap();
             (client, heard)
         };
         let join = &join;
         let [(mut a, heard), (mut b, also_heard)] =
             std::thread::scope(|all| [61, 62].map(|n| all.spawn(move || join(n))).map(|joined| joined.join().unwrap()));
-        for heard in [heard, also_heard] {
-            assert!(matches!(heard[0].1, Wait::Opens(left) if left <= wait));
+        for (heard, other) in [(heard, "P62"), (also_heard, "P61")] {
+            assert!(heard.iter().any(|(_, wait)| matches!(wait, Wait::Opens(_, crowd) if crowd.names == [other])));
+            assert!(matches!(heard[0].1, Wait::Opens(left, _) if left <= wait));
             let let_in = heard.iter().find(|(_, wait)| matches!(wait, Wait::Loads(_))).unwrap();
             assert!(let_in.0 >= wait, "let in after {:?}", let_in.0);
         }
