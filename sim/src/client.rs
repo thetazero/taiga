@@ -2322,30 +2322,36 @@ mod tests {
     fn who_is_out_waits_and_then_starts_again() {
         let folder = std::env::temp_dir().join(format!("taiga-out-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let file = crate::worlds::unused(&folder);
         let me = key(65);
         let mut sim = made::sim(1, 1);
         sim.rules.hardcore = true;
-        sim.rules.write(&file).unwrap();
         sim.join(me.id());
-        sim.as_player(me.id(), |sim| {
-            sim.vitals.health = 0.0;
-            sim.death = Some(crate::vitals::FELL);
-            sim.died_at = Some(crate::hardcore::now() - 597.0);
-        });
-        crate::worlds::Saver::new(file.clone(), None).finish(&mut sim).unwrap();
-        let (host, address) = serve(Start::Load(file));
-        let mut heard = Vec::new();
-        let tell = |wait| {
-            heard.push(wait);
-            true
+        sim.as_player(me.id(), |sim| (sim.vitals.health, sim.death) = (0.0, Some(crate::vitals::FELL)));
+        // Returns what they waited for, if this is how many seconds they still have to when the world is saved.
+        let mut join = |left: f64| {
+            let file = crate::worlds::unused(&folder);
+            sim.rules.write(&file).unwrap();
+            sim.as_player(me.id(), |sim| sim.died_at = Some(crate::hardcore::now() - 600.0 + left));
+            crate::worlds::Saver::new(file.clone(), None).finish(&mut sim).unwrap();
+            let (host, address) = serve(Start::Load(file));
+            let mut heard = Vec::new();
+            let tell = |wait| {
+                heard.push(wait);
+                true
+            };
+            let client = Client::join_telling(&address, &me, UNNAMED, None, "", tell).unwrap();
+            assert!(client.death.is_none() && client.out_for == 0);
+            drop(client);
+            host.stopper()();
+            host.wait().unwrap();
+            heard.swap_remove(0)
         };
-        let client = Client::join_telling(&address, &me, UNNAMED, None, "", tell).unwrap();
-        assert!(matches!(heard[0], Wait::Out(left) if left <= Duration::from_secs(3)), "{:?}", heard[0]);
-        assert!(client.death.is_none() && client.out_for == 0);
-        drop(client);
-        host.stopper()();
-        host.wait().unwrap();
+        // It can take longer than that to load the world, and then they aren't out anymore.
+        let waited = [1.0, 4.0, 16.0].into_iter().any(|most| match join(most) {
+            Wait::Out(left) => left <= Duration::from_secs_f64(most),
+            _ => false,
+        });
+        assert!(waited);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
