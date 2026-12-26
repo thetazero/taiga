@@ -295,7 +295,7 @@ impl World {
         let kind = match self.at(under) {
             _ if !self.is_snowed(pos) => Kind::Unknown,
             Some(b) if b.is_water() || b.is_spring() || b == Block::RockSalt => Kind::Melts,
-            Some(b) if b.is_solid() || b.is_ice() => Kind::Ground,
+            Some(b) if b.is_solid() || b.is_ice() || self.is_iced_with(under, b) => Kind::Ground,
             _ => Kind::Wall,
         };
         let cells = (1..=DEEPEST).map_while(|y| self.covering(under + IVec3::Y * y));

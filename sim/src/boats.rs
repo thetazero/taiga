@@ -444,8 +444,7 @@ impl Boat {
         let y = self.pos.y.floor() as i32;
         let is_icy = |b: &Body| {
             let (lo, hi) = b.cells();
-            columns_between(lo, hi)
-                .any(|(x, z)| world.block(x, y, z).is_some_and(|b| b == Block::ThinIce || b.is_ice()))
+            columns_between(lo, hi).any(|(x, z)| world.ice_in(IVec3::new(x, y, z)).is_some())
         };
         self.bodies().iter().filter(|(_, b)| is_icy(b)).map(|(i, _)| *i).collect()
     }

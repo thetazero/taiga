@@ -44,6 +44,7 @@ use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
+use crate::water::sixteenths;
 use crate::wood::Wood;
 use crate::world::{Restored, START};
 use crate::{
@@ -198,7 +199,8 @@ impl Parts {
             chunk.waters.push(Water { columns: run.len() as u16, top, bottom, ice, warm });
         }
         chunk.buried = sorted(&self.buried);
-        chunk.fills = sorted(&self.fills);
+        // Ice is put back by how thick it is.
+        chunk.fills = sorted(&self.fills).into_iter().map(|(at, fill)| (at, sixteenths(fill))).collect();
         chunk.currents = self.currents.as_deref().cloned().unwrap_or_default();
         let borders = (0..).zip(self.borders.iter().flat_map(|b| b.iter()));
         let numbered = borders.flat_map(|(side, all)| all.iter().map(move |c| (side, c)));

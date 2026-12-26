@@ -20,7 +20,7 @@ use crate::skies::Skies;
 use crate::sleep::is_bed_head;
 use crate::soils::Soils;
 use crate::turning::Turners;
-use crate::water::Flow;
+use crate::water::{FULL, Flow};
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -414,8 +414,9 @@ impl World {
             return;
         }
         self.make_chunk(ChunkPos::of_block(p.x, p.z));
-        // The water that was around it stays.
-        let block = if block == Block::Air && self.is_soaked(p) { Block::Water } else { block };
+        // The water that was around it stays, or the ice.
+        let around = self.at(p).filter(|_| block == Block::Air).and_then(|b| self.around(p, b));
+        let block = around.unwrap_or(block);
         if block.ice_layers().is_some() {
             self.melting.entry(p).or_insert(Melting { heat: 0.0, until: self.time });
         } else {
@@ -743,7 +744,8 @@ impl World {
                 // Only into the topmost.
                 let sinks = if sinks > 0 && self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
                 let snow = Block::of_snow(self.buried(p));
-                block.standing_height_with(sinks).max(snow.standing_height_with(sinks))
+                let ice = if self.is_iced_with(p, block) { FULL } else { 0.0 };
+                block.standing_height_with(sinks).max(snow.standing_height_with(sinks)).max(ice)
             }
             _ => 1.0,
         }

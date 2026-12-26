@@ -137,7 +137,7 @@ impl Line {
             (self.velocity, self.floats) = (Vec3::ZERO, false);
             return false;
         }
-        if block.is_water() || world.is_soaked_with(cell, block) {
+        if world.has_water_with(cell, block) {
             let deep = world.has_water(cell + IVec3::Y);
             let up = if deep { 1.0 } else { cell.y as f32 + world.fill(cell) - self.pos.y };
             self.pos.y += up * (8.0 * TICK);

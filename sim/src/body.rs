@@ -2,6 +2,7 @@
 
 use crate::block::Table;
 use crate::shape::{self, Part, Steps};
+use crate::water::FULL;
 use crate::world::Lookup;
 use crate::{Block, Point, World};
 use glam::{IVec3, Vec3};
@@ -102,7 +103,9 @@ impl World {
             (None, _) => (self.all_but_loose_snow(block, p, body), None),
         };
         let snow = snow.map(|height| Part { min: Vec3::ZERO, max: Vec3::ONE.with_y(height), capped: false });
-        parts.into_iter().chain([snow]).flatten().map(move |part| part.moved(at))
+        let ice = block.is_some_and(|b| self.is_iced_with(p, b));
+        let ice = ice.then_some(Part { min: Vec3::ZERO, max: Vec3::ONE.with_y(FULL), capped: false });
+        parts.into_iter().chain([snow, ice]).flatten().map(move |part| part.moved(at))
     }
 
     /// How high in a cell those float who wade through the loose snow in it, if there's any.
@@ -200,7 +203,7 @@ impl Surroundings {
             if block == Some(Block::Air) && p.y >= 0 {
                 continue;
             }
-            around.has_water |= block.is_some_and(|b| b.is_water() || world.is_soaked_with(p, b));
+            around.has_water |= block.is_some_and(|b| world.has_water_with(p, b));
             around.has_web |= block == Some(Block::Web);
             let may_have_snow = |b: Block| b.stands_in_snow() || b.lying_snow().is_some();
             around.has_loose_snow |= !around.has_loose_snow

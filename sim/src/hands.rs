@@ -644,7 +644,7 @@ impl Sim {
 
     /// Whether someone who looks into a cell sees water there, and not what's in it first.
     fn is_water_hit(&self, p: IVec3, block: Block, eye: crate::Point, dir: Vec3, reach: f32) -> bool {
-        if !self.world.is_soaked_with(p, block) {
+        if block.is_water() || !self.world.has_water_with(p, block) {
             return block.is_water();
         }
         let water = Part::between(Vec3::ZERO, Vec3::ONE.with_y(self.world.fill(p))).moved(p.as_vec3());
@@ -1592,7 +1592,8 @@ impl Sim {
     }
 
     fn carries_snow(&self, p: IVec3) -> bool {
-        self.world.buried(p) == 8 || self.world.at(p).is_some_and(|b| b.is_solid() && !b.stands_in_snow())
+        self.world.buried(p) == 8
+            || self.world.at(p).is_some_and(|b| (b.is_solid() && !b.stands_in_snow()) || self.world.is_iced_with(p, b))
     }
 
     /// Add a layer of snow to what's there.
