@@ -202,7 +202,9 @@ fn area(s: &str) -> Result<(Area, &str), String> {
 impl Command {
     /// Nothing, if the line is empty or a comment.
     fn parse(line: &str) -> Result<Option<Self>, String> {
-        let line = line.split('#').next().unwrap_or_default().trim();
+        // That can be on a sign.
+        let has_comment = word(line.trim()).0 != "write";
+        let line = if has_comment { line.split('#').next().unwrap_or_default() } else { line }.trim();
         if line.is_empty() {
             return Ok(None);
         }
@@ -657,7 +659,7 @@ mod tests {
         let items = vec![(2, Item::Coal), (1, Item::Bow)];
         assert_eq!(line("chest 0,0,0 2 coal, bow"), Command::Chest(Block::Chest, IVec3::ZERO, items));
         assert_eq!(line("stone-chest 0,0,0"), Command::Chest(Block::StoneChest, IVec3::ZERO, vec![]));
-        assert_eq!(line("write 1,2,3 To the | lake"), Command::Write(IVec3::new(1, 2, 3), "To the\nlake".into()));
+        assert_eq!(line("write 1,2,3 To the | lake #2"), Command::Write(IVec3::new(1, 2, 3), "To the\nlake #2".into()));
         let skip = vec![Block::Air, Block::Snow];
         let paste = Paste { at: IVec3::new(1, -1, 2), file: path("hut").unwrap().0, turns: 3, skip };
         assert_eq!(line("paste 1,-1,2 hut turns 3 skip air, snow"), Command::Paste(paste.clone()));

@@ -350,6 +350,7 @@ impl App {
             menu.release();
             return;
         }
+        self.write_down();
         self.client.act(Action::LowerHands);
         self.save();
         self.show(Page::Paused, None);
@@ -864,11 +865,16 @@ impl App {
         self.set_mode(hud::Screen::Writing(Writing::of(&self.client, at)));
     }
 
-    /// Have the sign say what was typed.
-    fn finish_writing(&mut self) {
+    /// Have the sign say what was typed, if one is being written on.
+    fn write_down(&mut self) {
         let hud::Screen::Writing(writing) = &mut self.mode else { return };
-        let action = Action::Write(writing.at, std::mem::take(&mut writing.text));
-        self.client.act(action);
+        if let Some(text) = writing.changed() {
+            self.client.act(Action::Write(writing.at, text));
+        }
+    }
+
+    fn finish_writing(&mut self) {
+        self.write_down();
         self.play();
     }
 
@@ -1025,6 +1031,9 @@ impl App {
         if let hud::Screen::Writing(writing) = &mut self.mode {
             if !event.state.is_pressed() {
                 return false;
+            }
+            if !writing.takes(event.repeat) {
+                return true;
             }
             match &event.logical_key {
                 Key::Named(NamedKey::Backspace) => drop(writing.text.pop()),
@@ -1461,7 +1470,10 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                self.write_down();
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => {
                 if let Some(screen) = &mut self.screen {
                     screen.resize(size.width, size.height);

@@ -64,12 +64,30 @@ const HINT: &str = "Enter: next row   Esc: done";
 pub struct Writing {
     pub at: IVec3,
     pub text: String,
+    /// What it said before.
+    was: String,
+    /// Whether a key was pressed since this opened.
+    is_typed: bool,
 }
 
 impl Writing {
     /// On the sign that's here. It starts with what that says now.
     pub fn of(sim: &Sim, at: IVec3) -> Self {
-        Self { at, text: sim.signs.get(&at).cloned().unwrap_or_default() }
+        let was = sim.signs.get(&at).cloned().unwrap_or_default();
+        Self { at, text: was.clone(), was, is_typed: false }
+    }
+
+    /// Whether a key that's pressed, or that repeats as it's held, is for this. One that's held since before isn't: it may
+    /// be for walking.
+    pub fn takes(&mut self, repeats: bool) -> bool {
+        self.is_typed |= !repeats;
+        self.is_typed
+    }
+
+    /// What it says now, if that's something else than before. Or else someone who only looks would undo what others write
+    /// meanwhile.
+    pub fn changed(&self) -> Option<String> {
+        (self.text != self.was).then(|| self.text.clone())
     }
 
     pub fn type_in(&mut self, text: &str) {
@@ -100,6 +118,20 @@ impl Writing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_held_since_before_are_not_typed() {
+        let mut writing = Writing::default();
+        assert_eq!([true, true, false, true].map(|repeats| writing.takes(repeats)), [false, false, true, true]);
+    }
+
+    #[test]
+    fn only_what_was_changed_is_written() {
+        let mut writing = Writing { text: "Home".into(), was: "Home".into(), ..Writing::default() };
+        assert_eq!(writing.changed(), None);
+        writing.type_in("s");
+        assert_eq!(writing.changed().as_deref(), Some("Homes"));
+    }
 
     #[test]
     fn all_that_fits_is_on_the_board() {
