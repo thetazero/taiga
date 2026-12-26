@@ -624,6 +624,10 @@ impl World {
         if poured || before.lets_water_by() != after.lets_water_by() {
             self.flow.touched.push((p, poured));
         }
+        if before.is_frozen() && !after.is_frozen() {
+            // The next one down is the topmost now, if there's any.
+            self.flow.frozen.push(p);
+        }
         if poured && !self.flow.near.contains(&ChunkPos::of_block(p.x, p.z)) {
             // Once it moves there, it's not to be taken for a river that nothing has happened to.
             self.set_fill(p, Some((FULL * 16.0) as u8));
@@ -633,6 +637,54 @@ impl World {
         } else if after.holds_water() && !self.has_fill(p) {
             self.set_fill(p, Some((FULL * 16.0) as u8));
         }
+    }
+
+    /// Have water around a block that holds it, this many sixteenths of the cell, or none.
+    fn soak(&mut self, p: IVec3, fill: Option<u8>) {
+        self.set_fill(p, fill);
+        if fill.is_some() {
+            // Snow around it is gone.
+            self.bury(p, 0);
+        }
+        // The block is the same, so nothing else tells what rests there.
+        *self.stirred.entry(ChunkPos::of_block(p.x, p.z)).or_default() += 1;
+        self.log_change(p, false);
+    }
+
+    /// Put a block somewhere, with as much water around it as this, or none, whatever was there.
+    pub(crate) fn set_soaked(&mut self, p: IVec3, block: Block, fill: Option<u8>) {
+        self.set(p, block);
+        if block == Block::Air && self.at(p) == Some(Block::Water) {
+            // That's what was around the last one.
+            self.set(p, block);
+        }
+        if block.holds_water() && (fill.is_some() || self.has_fill(p)) {
+            self.soak(p, fill);
+            self.flow.touched.push((p, fill.is_some()));
+        }
+    }
+
+    /// How many sixteenths of a cell the water around a block fills, if there is any.
+    pub(crate) fn soaked_by(&self, p: IVec3) -> Option<u8> {
+        let fills = self.fills.get(&ChunkPos::of_block(p.x, p.z)).filter(|_| self.is_soaked(p))?;
+        fills.get(&p).copied()
+    }
+
+    /// Water stood on some blocks before it could be around them. Let it in, or it'd hang in the air.
+    fn soak_under_water(&mut self, pos: ChunkPos) {
+        let Some(chunk) = self.chunks.get(&pos) else { return };
+        let mut dry = Vec::new();
+        for (x, z) in all_columns() {
+            let column = chunk.column(x, z);
+            let mut under_water = false;
+            for (y, &block) in column.iter().enumerate().rev() {
+                let p = IVec3::new(pos.x * SIZE + x, y as i32, pos.z * SIZE + z);
+                let is_dry = under_water && block.holds_water() && !self.has_fill(p);
+                dry.extend(is_dry.then_some(p));
+                under_water = is_dry || block.is_water() || self.is_soaked_with(p, block);
+            }
+        }
+        dry.into_iter().for_each(|p| self.soak(p, Some((FULL * 16.0) as u8)));
     }
 
     /// How full a cell of water is, 0 to 1.
@@ -820,6 +872,8 @@ impl World {
         }
         let mut new: Vec<_> = flow.near.iter().copied().filter(|pos| !before.contains(pos)).collect();
         new.sort_by_key(|pos| (pos.x, pos.z));
+        // First, as they go by each other.
+        new.iter().for_each(|&pos| self.soak_under_water(pos));
         for pos in new {
             let fills = self.fills.get(&pos).into_iter().flatten();
             let soaked: HashSet<_> = fills.filter(|f| self.is_soaked(*f.0)).map(|(p, _)| in_chunk(p.x, p.z)).collect();
@@ -1165,12 +1219,7 @@ impl World {
     /// Let water into a cell. It goes under ice, and washes away what doesn't hold it.
     fn wet(&mut self, p: IVec3) {
         match self.at(p) {
-            Some(block) if block.holds_water() => {
-                self.set_fill(p, Some((FULL * 16.0) as u8));
-                // Snow around it is gone.
-                self.bury(p, 0);
-                self.log_change(p, false);
-            }
+            Some(block) if block.holds_water() => self.soak(p, Some((FULL * 16.0) as u8)),
             Some(block) if block == Block::Water || block.is_frozen() => {}
             _ => self.set(p, Block::Water),
         }
@@ -1178,11 +1227,12 @@ impl World {
 
     /// Take the water out of a cell, but for ice.
     fn dry(&mut self, p: IVec3) {
+        if self.is_soaked(p) {
+            return self.soak(p, None);
+        }
         self.set_fill(p, None);
-        match self.at(p) {
-            Some(Block::Water) => self.set(p, Block::Air),
-            Some(block) if block.holds_water() => self.log_change(p, false),
-            _ => {}
+        if self.at(p) == Some(Block::Water) {
+            self.set(p, Block::Air);
         }
     }
 
@@ -1293,6 +1343,41 @@ mod tests {
     }
 
     #[test]
+    fn a_block_put_into_thin_ice_stays_as_the_water_rises() {
+        let mut sim = made::sim(1, 1);
+        sim.world.prepare(0, 0);
+        let p = IVec3::Y * (made::GROUND + 20);
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            (-1..=3).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
+        }
+        (1..=3).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
+        sim.world.set(p, Block::Water);
+        let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
+        tick(&mut sim);
+        sim.world.freeze(p, Block::ThinIce);
+        tick(&mut sim);
+        assert_eq!(sim.world.at(p), Some(Block::ThinIce));
+        sim.world.set(p, Block::Fence);
+        sim.world.set(p + IVec3::Y, Block::Water);
+        tick(&mut sim);
+        assert_eq!(sim.world.at(p), Some(Block::Fence));
+        assert!(sim.world.has_water(p) && sim.world.has_water(p + IVec3::Y));
+    }
+
+    #[test]
+    fn water_that_stood_on_a_slab_gets_around_it() {
+        let mut sim = made::sim(1, 1);
+        sim.world.prepare(0, 0);
+        let p = IVec3::Y * (made::GROUND + 20);
+        sim.world.set(p - IVec3::Y, Block::Slab);
+        sim.world.set(p, Block::Slab);
+        sim.world.set(p + IVec3::Y, Block::Water);
+        sim.world.soak_under_water(ChunkPos::new(0, 0));
+        assert!(sim.world.is_soaked(p) && sim.world.is_soaked(p - IVec3::Y));
+        assert!(!sim.world.has_water(p - IVec3::Y * 2));
+    }
+
+    #[test]
     fn no_snow_lies_around_what_stands_in_water() {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
@@ -1304,6 +1389,8 @@ mod tests {
             assert_eq!(world.buried(p), 6);
             world.wet(p);
             world.pile(p, 3);
+            world.pile(p - IVec3::Y, 3);
+            world.bury(p, 3);
             world.pile(world.floor_below(p + IVec3::Y * 3), 2);
             assert_eq!((world.buried(p), world.at(p + IVec3::Y)), (0, Some(Block::Air)), "{block:?}");
             world.dry(p);

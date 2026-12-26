@@ -212,6 +212,8 @@ saved! {
         names: Vec<Name>,
         /// All of its blocks, by their number in `names`: that, and how many in a row, along x, then z, then up.
         runs: Vec<(u16, u32)>,
+        /// Where there's water around a block, and how many sixteenths of the cell it fills.
+        soaked: Vec<(IVec3, u8)>,
         /// Only what's there. It's all from the lowest corner.
         things: State,
     }

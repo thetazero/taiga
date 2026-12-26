@@ -350,6 +350,7 @@ impl World {
     /// Set how many layers high the snow is around something.
     pub(crate) fn bury(&mut self, p: IVec3, layers: u8) {
         let layers = match layers {
+            _ if self.at(p).is_some_and(|block| self.melts_snow(p, block)) => 0,
             // The first is on the step, and so is the last.
             1..LOWER_STEP if self.has_step(p) => LOWER_STEP + 1,
             LOWER_STEP if self.has_step(p) => 0,

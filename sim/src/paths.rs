@@ -846,7 +846,11 @@ impl World {
         let p = if self.at(p).is_some_and(Block::has_step) { p + IVec3::Y } else { p };
         if self.has_water(p) {
             let up = (0..8).find(|y| !self.has_water(p + IVec3::Y * (y + 1)));
-            return p + IVec3::Y * up.unwrap_or(0);
+            let top = p + IVec3::Y * up.unwrap_or(0);
+            // Around some blocks, like ladders, nothing can stay, as their cells count as if they were dry.
+            if !self.is_soaked(top) || Treads::new(self).at(top).is_some() {
+                return top;
+            }
         }
         // As deep in loose snow as it is, or on top of that.
         if [p, p - IVec3::Y].into_iter().any(|p| self.is_full_of_loose_snow(p)) {
@@ -1541,6 +1545,17 @@ mod tests {
         assert_eq!([0.0, 1.5, 2.95, 3.0].map(under), [0, 1, 3, 3]);
         let hare = Animal::at(Kind::Hare, center(middle + IVec3::X * 6));
         assert!(hare.could_reach(&sim.world, &PlaceSet::from_iter([middle + IVec3::Y * 3])));
+    }
+
+    #[test]
+    fn it_finds_the_way_to_someone_at_a_ladder_in_deep_water() {
+        let (mut sim, middle) = bare();
+        for y in 0..3 {
+            sim.world.set(middle + IVec3::Y * y, Block::Water);
+            sim.world.set(middle + IVec3::Y * y, Block::Ladder);
+        }
+        let under = sim.world.cell_under(center(middle) + Vec3::Y * 2.0);
+        assert!(Treads::new(&sim.world).at(under).is_some(), "{}", under - middle);
     }
 
     #[test]
