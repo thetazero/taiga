@@ -303,6 +303,10 @@ impl Lodge {
         Flat::from(self.middle.as_vec3().xz() + 0.5)
     }
 
+    fn square(&self) -> Square {
+        square_of(ChunkPos::of_block(self.middle.x, self.middle.z))
+    }
+
     /// Whether beavers here could live in it.
     pub(crate) fn is_home(&self, pos: Flat) -> bool {
         self.xz().distance(pos) < HOME
@@ -474,9 +478,14 @@ impl Lodges {
         near.min_by(|&a, &b| rank(a).0.cmp(&rank(b).0).then(rank(a).1.total_cmp(&rank(b).1)))
     }
 
-    /// Whether a new one would be far enough from all others.
+    /// Whether a beaver here has no lodge, or lives in this one and not in another that's nearer.
+    fn could_live_in(&self, lodge: &Lodge, pos: Flat) -> bool {
+        lodge.is_home(pos) && self.home(pos).is_none_or(|i| self.all[i].middle == lodge.middle)
+    }
+
+    /// Whether there may be a new lodge: beavers live in no other so close, nor in one in the same square.
     fn is_apart(&self, new: &Lodge) -> bool {
-        self.all.iter().all(|l| !l.is_home(new.xz()))
+        self.all.iter().all(|l| l.dry || !l.is_home(new.xz()) && l.square() != new.square())
     }
 
     /// Land has changed in a chunk: there may be no water for one anymore, or again.
@@ -508,9 +517,10 @@ impl Lodges {
     }
 }
 
-/// The same for a new lodge, which isn't built over what somebody made or planted.
+/// The same for a new lodge, which isn't built over what somebody made or planted. Its walls go around trunks, stumps and
+/// the bank.
 fn makes_room(here: Block, work: Block) -> bool {
-    !is_work(here) && (here == work || gives_way(here, work))
+    !is_work(here) && (work == Block::Lodge || here == work || gives_way(here, work))
 }
 
 /// Whether a player isn't so close that what turns up or goes would be right by them.
@@ -574,7 +584,7 @@ impl World {
         blocks.sort_by_key(|(p, _)| (p.y, -(*p - lodge.middle).with_y(0).length_squared()));
         lodge.unfinished = false;
         for (p, block) in blocks {
-            if self.at(p).is_some_and(|here| here == block || !makes_room(here, block)) {
+            if self.at(p).is_some_and(|here| here == block || is_work(here) || !gives_way(here, block)) {
                 continue;
             }
             if left == 0 || around.distance(Flat::from(p.as_vec3().xz() + 0.5)) < BUILDS_FROM {
@@ -613,15 +623,18 @@ impl World {
         lodge.is_here().then(|| (blocks as f32 - lodge.eaten).clamp(0.0, lodge.stack.len() as f32))
     }
 
-    /// Have so many blocks of branches be on its pile, from the bottom up.
+    /// Have so many blocks of branches be on its pile, from the bottom up, but for where something else is.
     fn lay(&mut self, lodge: &mut Lodge, stored: f32) {
         let (blocks, mut laid) = (stored.ceil() as usize, 0);
-        for (i, &p) in lodge.stack.iter().enumerate() {
-            let wanted = if i < blocks { Block::Branches } else { Block::Water };
-            if self.at(p).is_some_and(|here| (here == Block::Branches) != (i < blocks)) {
+        for &p in &lodge.stack {
+            let Some(here) = self.at(p).filter(|&b| b == Block::Branches || gives_way(b, Block::Branches)) else {
+                continue;
+            };
+            let wanted = if laid < blocks { Block::Branches } else { Block::Water };
+            if (here == Block::Branches) != (laid < blocks) {
                 self.rework(p, wanted);
             }
-            laid += usize::from(self.at(p) == Some(Block::Branches));
+            laid += usize::from(laid < blocks);
         }
         // What there's no room for is lost.
         lodge.eaten = (laid as f32 - stored).max(0.0);
@@ -700,10 +713,14 @@ impl Sim {
         lodges.all.iter().position(same).or_else(|| lodges.home(animal.pos.xz()))
     }
 
-    /// How many beavers live where a lodge is, or would be: also those that are yet to have room.
+    /// How many beavers live in a lodge, or would in a new one: also those that are yet to have room.
     fn beavers_by(&self, lodge: &Lodge) -> usize {
+        let lodges = &self.animals.ecology.lodges;
         let living = self.animals.living().filter(|a| a.kind.has_lodge()).map(|a| a.pos.xz());
-        living.chain(self.populations.waiting_for_room(Kind::Beaver)).filter(|at| lodge.is_home(*at)).count()
+        living
+            .chain(self.populations.waiting_for_room(Kind::Beaver))
+            .filter(|at| lodges.could_live_in(lodge, *at))
+            .count()
     }
 
     /// See whether there's a lodge in the next square whose land was loaded, or in all of them where only animals live on:
@@ -1390,6 +1407,29 @@ mod tests {
     }
 
     #[test]
+    fn lodges_are_apart_but_for_dry_ones() {
+        let middle = middle_of(square_of(chunk_at(shore())));
+        let at = |x: i32| Lodge::new(IVec3::new(middle.x + x, 60, middle.y), IVec3::X);
+        let mut lodges = Lodges { all: vec![at(-30)], ..Default::default() };
+        assert!(!lodges.is_apart(&at(10)), "it's near");
+        assert!(!lodges.is_apart(&at(29)), "it's in the same square");
+        assert!(lodges.is_apart(&at(40)));
+        lodges.all[0].dry = true;
+        assert!(lodges.is_apart(&at(10)));
+    }
+
+    #[test]
+    fn a_beaver_between_two_lodges_lives_in_the_nearer_one() {
+        let at = |x: i32| Lodge::new(IVec3::new(x, 60, 0), IVec3::X);
+        let mut lodges = Lodges { all: vec![at(0), at(60)], ..Default::default() };
+        let beaver = Flat::from(glam::Vec2::new(25.0, 0.0));
+        assert!(lodges.could_live_in(&at(0), beaver) && !lodges.could_live_in(&at(60), beaver));
+        assert!(!lodges.could_live_in(&at(30), beaver), "it has one already");
+        lodges.all[0].dry = true;
+        assert!(lodges.could_live_in(&at(60), beaver));
+    }
+
+    #[test]
     fn a_square_is_the_same_from_anywhere_in_it() {
         for square in [(0, 0), (7, 3)] {
             let middle = middle_of(square);
@@ -1497,6 +1537,21 @@ mod tests {
     }
 
     #[test]
+    fn a_block_in_a_pile_takes_nothing_from_what_is_above_it() {
+        let mut sim = lake(1.5, 1);
+        let mut lodge = lodges(&mut sim).remove(0);
+        assert!(lodge.stack.len() > 4);
+        sim.world.set(lodge.stack[1], Block::Stone);
+        sim.world.lay(&mut lodge, 3.0);
+        for _ in 0..5 {
+            let stored = sim.world.stored(&lodge).expect("it's loaded");
+            sim.world.lay(&mut lodge, stored);
+        }
+        assert_eq!(sim.world.stored(&lodge), Some(3.0));
+        assert_eq!(sim.world.at(lodge.stack[1]), Some(Block::Stone));
+    }
+
+    #[test]
     fn a_pile_goes_by_the_ground_as_it_is_now() {
         let mut sim = lake(1.5, 1);
         let land = sim.world.land.clone();
@@ -1522,6 +1577,9 @@ mod tests {
             assert!(!makes_room(block, Block::Lodge) && !makes_room(block, Block::Air), "{block:?}");
         }
         assert!([Block::Air, Block::Water, Block::Snow, Block::Lodge].iter().all(|b| makes_room(*b, Block::Lodge)));
+        // Its walls go around what grew there, but its room has to be open.
+        assert!([Block::SpruceLog, Block::Stump, Block::Mud].iter().all(|b| makes_room(*b, Block::Lodge)));
+        assert!(!makes_room(Block::Mud, Block::Air));
     }
 
     #[test]
