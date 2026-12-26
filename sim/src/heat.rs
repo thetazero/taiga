@@ -72,6 +72,9 @@ pub(crate) struct Warm {
     pub smoke: f32,
     /// Frost walkers don't notice what's in one.
     pub in_burrow: bool,
+    /// It's an animal whose turn it isn't. It warms the room that it's in like any other, but where there was none before,
+    /// nobody looks for one yet, as that takes long.
+    pub waits: bool,
 }
 
 /// How warm it is where a player is, and why.
@@ -119,6 +122,8 @@ pub struct Heat {
     /// How many of those there are. The rest are behind their walls, which heat gets through, so they're found again
     /// for each sweep, from a cell in each.
     main_rooms: usize,
+    /// The cells of all rooms.
+    in_rooms: Places<IVec3, usize>,
     behind: Vec<IVec3>,
     blocks: Blocks,
     /// Where the player is.
@@ -143,6 +148,7 @@ impl Default for Heat {
         Self {
             rooms: Rooms::default(),
             main_rooms: 0,
+            in_rooms: Places::default(),
             behind: Vec::new(),
             blocks: Blocks::default(),
             here: Here::default(),
@@ -262,6 +268,9 @@ impl Heat {
         }
         let mut open_fires = Vec::new();
         for w in warm.iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
+            if w.waits && found.at(w.pos).is_none() && !self.in_rooms.contains_key(&w.pos) {
+                continue;
+            }
             if let Some(room) = found.add(surveys, world, w.pos) {
                 room.heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
                 if w.smoke > 0.0 {
@@ -290,6 +299,7 @@ impl Heat {
                 found.add(surveys, world, start);
             }
         }
+        self.in_rooms = found.of;
         let mut rooms = found.rooms;
         if self.unswept >= SWEEP {
             self.blocks.finish(world, weather);
@@ -506,7 +516,13 @@ mod tests {
         let (mut sim, pos) = closed();
         for in_burrow in [false, true] {
             let mut heat = Heat::default();
-            pass(&mut heat, &sim, 60, &[], &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow }]);
+            pass(
+                &mut heat,
+                &sim,
+                60,
+                &[],
+                &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow, waits: false }],
+            );
             assert_eq!(heat.rooms().iter().map(|r| r.heat).collect::<Vec<_>>(), [5.0]);
             let wall = pos + IVec3::X * 2;
             let warmer =
@@ -518,7 +534,13 @@ mod tests {
         let mut warmth = |snow: Block| {
             cells(-2, 3).filter(|c| c.y == 2).for_each(|c| sim.world.set(pos + c + IVec3::Y, snow));
             let mut heat = Heat::default();
-            pass(&mut heat, &sim, 1500, &[], &[Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false }]);
+            pass(
+                &mut heat,
+                &sim,
+                1500,
+                &[],
+                &[Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, waits: false }],
+            );
             heat.rooms()[0].temperature
         };
         let (bare, snowed) = (warmth(Block::Air), warmth(Block::of_snow(5)));
@@ -531,10 +553,40 @@ mod tests {
         let mut heat = Heat::default();
         let feels = |sim: &Sim, heat: &Heat| heat.temperature(&sim.world, &sim.weather(), pos);
         sim.world.set(pos, Block::Ladder);
-        pass(&mut heat, &sim, 60, &[], &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow: false }]);
+        pass(
+            &mut heat,
+            &sim,
+            60,
+            &[],
+            &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow: false, waits: false }],
+        );
         assert_eq!(Some(feels(&sim, &heat)), heat.room_temperature(pos));
         sim.world.wet(pos);
         assert_eq!(feels(&sim, &heat), sim.world.unheated(&sim.weather(), pos));
+    }
+
+    #[test]
+    fn a_deer_that_never_stops_walking_keeps_its_barn_as_warm_as_one_that_stands() {
+        let warmth = |walks: bool| {
+            let (mut sim, middle) = closed();
+            let at = |x: i32| crate::Point::from((middle + IVec3::X * x).as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5));
+            let mut deer = crate::animals::Animal::at(crate::animals::Kind::Deer, at(0));
+            deer.tag = 7;
+            sim.animals.all = vec![deer];
+            for i in 0..1200 {
+                sim.ticks += crate::HEAT_TICKS;
+                let deer = &mut sim.animals.all[0];
+                deer.previous_pos = deer.pos;
+                if walks {
+                    deer.pos = at(i % 2);
+                }
+                sim.pass_heat(crate::HEAT_TICKS as f32 * crate::TICK);
+            }
+            let outdoors = sim.weather().outdoors(middle.as_vec3());
+            sim.heat.room_temperature(middle).expect("it's a room") - outdoors
+        };
+        let [stands, walks] = [false, true].map(warmth);
+        assert!(stands > 0.0 && (walks / stands - 1.0).abs() < 0.05, "{stands} and {walks}");
     }
 
     #[test]
@@ -558,7 +610,7 @@ mod tests {
     #[test]
     fn it_comes_to_the_same_however_much_of_it_each_tick_does() {
         let (sim, pos) = closed();
-        let warm = [Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false }];
+        let warm = [Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false, waits: false }];
         let after = |ticks: usize| {
             let mut heat = Heat::default();
             for _ in 0..5 {
