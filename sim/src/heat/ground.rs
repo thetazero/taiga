@@ -186,6 +186,42 @@ impl Past {
     }
 }
 
+/// The ground in a column, to ask about many places in it: what's around it is only looked up once.
+pub(super) struct GroundIn<'a> {
+    world: &'a World,
+    /// In the column, at the bottom of the world.
+    foot: IVec3,
+    column: &'a Column,
+    /// The tops of those on each side of it, by how far away they are, once they're known.
+    around: [Option<[Option<i32>; 4]>; ASIDE as usize],
+}
+
+impl GroundIn<'_> {
+    /// How warm it is in a place, if that's in the ground. In a cliff or a boulder, it's as deep as it's far from the side.
+    pub(super) fn at(&mut self, y: i32) -> Option<f32> {
+        Some(self.column.at_depth(self.depth(y)?))
+    }
+
+    fn depth(&mut self, y: i32) -> Option<f32> {
+        let depth = self.column.top - y;
+        if depth < 0 {
+            return None;
+        }
+        let depth = (1..=depth.min(ASIDE)).find(|&d| self.is_open(y, d)).map_or(depth, |d| d - 1);
+        Some(depth as f32 + 0.5)
+    }
+
+    /// Whether there's air this far beside it. Water doesn't count: the ground beside it has its heat from `sideways.rs`.
+    fn is_open(&mut self, y: i32, far: i32) -> bool {
+        let (world, foot) = (self.world, self.foot);
+        let beside = FLAT_SIDES.map(|side| foot + side * far);
+        let tops =
+            self.around[far as usize - 1].get_or_insert_with(|| beside.map(|p| world.column(p.x, p.z).map(|c| c.top)));
+        let is_dry = |p: IVec3| !world.at(p.with_y(y)).is_some_and(Block::is_wet);
+        tops.iter().zip(beside).any(|(top, p)| top.is_some_and(|top| top < y) && is_dry(p))
+    }
+}
+
 impl World {
     /// The ground in a column, if it's known.
     pub(super) fn column(&self, x: i32, z: i32) -> Option<&Column> {
@@ -195,22 +231,19 @@ impl World {
         }
     }
 
-    /// How warm the ground is in a place, if there is any. In a cliff or a boulder, it's as deep as it's far from the side.
+    /// How warm the ground is in a place, if there is any.
     pub(super) fn ground_at(&self, p: IVec3) -> Option<f32> {
-        Some(self.column(p.x, p.z)?.at_depth(self.ground_depth(p)?))
+        self.ground_in(p.x, p.z)?.at(p.y)
     }
 
     fn ground_depth(&self, p: IVec3) -> Option<f32> {
-        let column = self.column(p.x, p.z).filter(|c| p.y <= c.top)?;
-        // Water doesn't count: the ground beside it has its heat from `sideways.rs`.
-        let is_open = |d: i32| {
-            let around = FLAT_SIDES.map(|side| p + side * d);
-            let is_dry = |p: IVec3| !self.at(p).is_some_and(Block::is_wet);
-            around.into_iter().any(|p| self.column(p.x, p.z).is_some_and(|c| c.top < p.y) && is_dry(p))
-        };
-        let depth = column.top - p.y;
-        let depth = (1..=depth.min(ASIDE)).find(|&d| is_open(d)).map_or(depth, |d| d - 1);
-        Some(depth as f32 + 0.5)
+        self.ground_in(p.x, p.z)?.depth(p.y)
+    }
+
+    /// The same for a whole column, if it's known.
+    pub(super) fn ground_in(&self, x: i32, z: i32) -> Option<GroundIn<'_>> {
+        let column = self.column(x, z)?;
+        Some(GroundIn { world: self, foot: IVec3::new(x, 0, z), column, around: [None; ASIDE as usize] })
     }
 
     /// Where there's air underground, how warm that is, unless something heats it.
@@ -388,5 +421,26 @@ mod tests {
         });
         assert!(top.0 > 2.0 * middle.0 && middle.0 > 2.0 * deep.0 && top.0 > 15.0, "{top:?} {middle:?} {deep:?}");
         assert!(top.1 < middle.1, "{top:?} {middle:?}");
+    }
+
+    #[test]
+    fn ground_beside_a_pit_is_as_deep_as_it_is_far_from_that_unless_there_is_water() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(8, 8);
+        let top = world.column(8, 8).unwrap().top;
+        // A pit with some water at the bottom.
+        for y in top - 5..=top {
+            world.set(IVec3::new(8, y, 8), if y < top - 3 { Block::Water } else { Block::Air });
+        }
+        world.change_ground(ChunkPos::new(0, 0));
+        // How deep each place is, from the top down.
+        let depths = |x: i32| {
+            let mut ground = world.ground_in(x, 8).unwrap();
+            [0, 1, 2, 3, 4, 5].map(|down| ground.depth(top - down).unwrap())
+        };
+        assert_eq!(depths(9), [0.5, 0.5, 0.5, 0.5, 4.5, 5.5]);
+        assert_eq!(depths(10), [0.5, 1.5, 1.5, 1.5, 4.5, 5.5]);
+        assert_eq!(depths(12), [0.5, 1.5, 2.5, 3.5, 4.5, 5.5]);
+        assert!(world.ground_in(9, 8).unwrap().at(top + 1).is_none());
     }
 }

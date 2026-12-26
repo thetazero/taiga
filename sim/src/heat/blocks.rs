@@ -287,6 +287,7 @@ impl Blocks {
             let blocks = chunk.map(|c| c.column(bottom.x, bottom.z));
             let section = self.sections.get(&section_of(bottom));
             let ground = world.column(bottom.x, bottom.z);
+            let mut in_ground = world.ground_in(bottom.x, bottom.z);
             let first = index(bottom);
             for y in ys {
                 let p = bottom + IVec3::Y * y;
@@ -315,7 +316,7 @@ impl Blocks {
                     true => section.map(|s| unpack(s.temperatures[first + y as usize])),
                     false => self.at(p),
                 };
-                let temperature = stored.or_else(|| world.ground_at(p)).unwrap_or(outdoors);
+                let temperature = stored.or_else(|| in_ground.as_mut()?.at(p.y)).unwrap_or(outdoors);
                 let temperature = if block.is_any_ice() { temperature.min(0.0) } else { temperature };
                 grid.set(IVec3::new(x, y, z), m.mass, m.resistance(), temperature);
             }
