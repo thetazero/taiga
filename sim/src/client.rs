@@ -565,7 +565,6 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc::TryRecvError;
     use crate::boats::{Boat, Fitting, Hull, Section};
     use crate::changes::LogReader;
     use crate::cover::Cover;
@@ -575,7 +574,7 @@ mod tests {
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
     use crate::{Block, ChunkPos, Guard, Item, Move, Rules, UNNAMED, climate, made};
     use glam::{Vec2, Vec3};
-    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
     use std::time::Instant;
 
     /// A world where no animals come up.
