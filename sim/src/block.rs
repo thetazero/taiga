@@ -829,6 +829,11 @@ blocks! {
     Cones2 = "2 hoarded cones",
     Cones3 = "3 hoarded cones",
     Cones4 = "heap of hoarded cones",
+    /// Leaves with cones on them, and larch twigs: see `cones`.
+    SpruceCones = "spruce leaves with cones",
+    PineCones = "pine leaves with cones",
+    LarchCones = "larch leaves with cones",
+    LarchTwigCones = "larch twigs with cones",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1306,7 +1311,8 @@ impl Block {
 
     /// Whether it's the leaves of a tree, or the twigs that they are in winter.
     pub fn is_leaves(self) -> bool {
-        matches!(self.in_leaf(), Block::SpruceLeaves | Block::BirchLeaves | Block::PineLeaves | Block::LarchLeaves)
+        let leaves = self.without_cones().in_leaf();
+        matches!(leaves, Block::SpruceLeaves | Block::BirchLeaves | Block::PineLeaves | Block::LarchLeaves)
     }
 
     /// Whether rain lands on it, rather than on what's below.

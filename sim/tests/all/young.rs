@@ -48,6 +48,8 @@ fn the_young_follow_their_mother() {
         let (mut sim, middle) = flat(if matches!(kind, Kind::Rat | Kind::Wolf) { 19.0 } else { 12.0 }, true);
         add(&mut sim, kind, middle + Vec3::X * 12.0, MOTHER);
         add(&mut sim, kind, Point::from(middle - Vec3::new(8.0, 0.0, 8.0).into()), YOUNG);
+        // Or a squirrel goes up a tree for cones once it's with her.
+        sim.animals.all[1].food = 1.0;
         // A wolf's mother would leave.
         for _ in 0..40 {
             sim.animals.all[0].pos = middle + Vec3::X * 12.0;

@@ -153,7 +153,10 @@ impl Sim {
     }
 
     fn let_fall(&mut self, p: IVec3) {
-        let Some(block) = self.world.at(p).filter(|b| b.holds()) else { return };
+        let Some(whole) = self.world.at(p).filter(|b| b.holds()) else { return };
+        // Gathering cones leaves the leaves that they were on.
+        let cones = if whole.has_cones() { self.gather(p, whole) } else { Vec::new() };
+        let block = whole.without_cones();
         self.crash(block, p);
         if let Some((layers, _)) = block.snow() {
             self.world.set(p, Block::Air);
@@ -163,7 +166,8 @@ impl Sim {
         }
         let mut snow = p;
         snow.y = self.world.door_at(p).map_or(p.y, |other| p.y.max(other.y));
-        let gives = self.gather(p, block);
+        let mut gives = self.gather(p, block);
+        gives.extend(cones);
         self.world.drop_snow(snow);
         let pos = p.as_vec3();
         self.falling_blocks.push(FallingBlock { block, pos: pos.into(), previous_pos: pos.into(), speed: 0.0, gives });
@@ -225,6 +229,18 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaves_with_cones_come_down_whole() {
+        let mut sim = crate::made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 9;
+        sim.world.set(p, Block::PineCones);
+        sim.let_fall(p);
+        assert_eq!(sim.world.at(p), Some(Block::Air));
+        let falling = &sim.falling_blocks[0];
+        assert_eq!(falling.block, Block::PineLeaves);
+        assert!(falling.gives.iter().any(|(item, batch)| *item == crate::Item::Cone && batch.count == 1));
+    }
 
     #[test]
     fn heavier_and_faster_blocks_hurt_more_but_a_tree_does_not_kill() {

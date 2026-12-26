@@ -69,6 +69,8 @@ pub(crate) const BUSH_DIES: f32 = 12.0;
 pub(crate) const BUSH_ROTS: f32 = 6.0;
 pub(crate) const BUSH_RECOVERS: f32 = 4.0;
 pub(crate) const BARK: Needs = needs(4.0, HARDY, Light::Shade);
+/// As fast as they grow back far away.
+pub(crate) const CONES: Needs = needs(crate::regions::GROWS_BACK, HARDY, Light::Shade);
 /// It takes two of those years.
 pub(crate) const TREE: Needs = needs(24.0, HARDY, Light::Sky(0.45, 0.75));
 pub(crate) const TURNIP: Needs = crop(1.5);

@@ -36,6 +36,7 @@ pub mod client;
 pub mod climate;
 mod coal;
 mod cold;
+mod cones;
 pub mod copper;
 pub mod cover;
 pub mod crash;

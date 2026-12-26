@@ -456,6 +456,28 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
     sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
 }
 
+/// Cones that hang on leaves, given what's around those: out of the bottom, and out of the sides, where there's room. They
+/// aren't in the way of anything.
+pub fn hanging_cones(at: IVec3, around: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let is_free = |to: IVec3| !around(to).is_solid() && !around(to).is_leaves();
+    let random = |salt: u32| place_hash01(salt ^ (at.y as u32) << 8, at.x, at.z);
+    let cone =
+        |middle: Vec3, long: f32| Part::new(middle - Vec3::new(0.08, long, 0.08), middle + Vec3::new(0.08, 0.0, 0.08));
+    let mut cones = Vec::new();
+    if is_free(IVec3::NEG_Y) {
+        for (i, (x, z)) in [(0.25, 0.3), (0.7, 0.65)].into_iter().enumerate() {
+            let off = |salt| (random(salt + i as u32) - 0.5) * 0.2;
+            cones.push(cone(Vec3::new(x + off(0xC1), 0.02, z + off(0xC3)), 0.28));
+        }
+    }
+    for (i, side) in FLAT_SIDES.into_iter().enumerate().filter(|(_, side)| is_free(*side)) {
+        let along = IVec3::new(side.z, 0, side.x).as_vec3() * (random(0xC5 + i as u32) - 0.5) * 0.6;
+        let up = 0.45 + 0.4 * random(0xCB + i as u32);
+        cones.push(cone(Vec3::new(0.5, up, 0.5) + side.as_vec3() * 0.57 + along, 0.28));
+    }
+    cones
+}
+
 /// Cones that a squirrel hoarded, which lie next to each other and on top, not the same everywhere.
 fn cones(count: u8, at: IVec3) -> Vec<Part> {
     let random = |salt: u32| place_hash01(0xC04E ^ salt << 8, at.x, at.z);
