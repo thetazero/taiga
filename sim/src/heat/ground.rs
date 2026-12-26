@@ -191,7 +191,7 @@ pub(super) struct GroundIn<'a> {
     world: &'a World,
     /// In the column, at the bottom of the world.
     foot: IVec3,
-    column: &'a Column,
+    pub(super) column: &'a Column,
     /// The tops of those on each side of it, by how far away they are, once they're known.
     around: [Option<[Option<i32>; 4]>; ASIDE as usize],
 }
