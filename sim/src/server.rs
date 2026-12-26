@@ -122,6 +122,8 @@ impl Start {
 
 /// How often whoever waits for a world hears how far it is.
 const TELLS: Duration = Duration::from_millis(50);
+/// How much of what was said someone is told at once. That's far more than the game shows.
+const MOST_SAID: usize = 50;
 /// How long to wait for a server elsewhere to say that it has heard everything.
 const PATIENCE: Duration = Duration::from_secs(3);
 
@@ -434,6 +436,14 @@ impl Host {
 /// Whether a tick took longer than there is for one, so that the next is late.
 fn is_late(tick: Duration) -> bool {
     tick.as_secs_f32() > TICK
+}
+
+/// Add what was said to what someone is yet to be told. If that's a lot, the oldest is dropped, or it could take all memory.
+fn hear(untold: &mut Vec<Said>, said: Said) {
+    if untold.len() >= MOST_SAID {
+        untold.remove(0);
+    }
+    untold.push(said);
 }
 
 /// How long some ticks took.
@@ -823,7 +833,7 @@ impl Server {
 
     /// Tell everyone who's here.
     fn say(&mut self, said: Said) {
-        self.connections.iter_mut().for_each(|c| c.said.push(said.clone()));
+        self.connections.iter_mut().for_each(|c| hear(&mut c.said, said.clone()));
     }
 
     /// Say what happened, if it's a server without a game.
@@ -981,6 +991,14 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_last_that_was_said_waits_for_who_is_behind() {
+        let mut untold = Vec::new();
+        (0..1000).for_each(|i| hear(&mut untold, Said::Event(i.to_string())));
+        assert_eq!(untold.len(), MOST_SAID);
+        assert_eq!(untold.last(), Some(&Said::Event("999".into())));
+    }
 
     #[test]
     fn ticks_are_late_once_they_take_longer_than_there_is() {
