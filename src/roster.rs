@@ -12,7 +12,7 @@ const ROW: f32 = 13.0;
 const COLUMN: f32 = (LONGEST_NAME + 1) as f32 * LETTER;
 
 pub fn paint(ui: &mut Painter, sim: &Sim) {
-    let names = sorted(sim.everyone().map(|p| p.character.name.clone()).collect());
+    let names = names(sim);
     let rows = rows(names.len());
     let columns = names.len().div_ceil(rows) as f32;
     let (width, height) = (columns * COLUMN + LETTER, rows.min(names.len()) as f32 * ROW + 6.0);
@@ -22,6 +22,11 @@ pub fn paint(ui: &mut Painter, sim: &Sim) {
         let (column, row) = ((i / rows) as f32, (i % rows) as f32);
         ui.text(left + LETTER + column * COLUMN, TIME + 5.0 + row * ROW, name, WHITE);
     }
+}
+
+/// What everyone's called who's there, in order.
+pub fn names(sim: &Sim) -> Vec<String> {
+    sorted(sim.everyone().map(|p| p.character.name.clone()).collect())
 }
 
 /// By name, whatever the case. Those who haven't chosen one come last.
