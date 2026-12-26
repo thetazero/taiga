@@ -5,6 +5,7 @@
 use crate::generate::lift;
 use crate::noise::{mix, smoothstep};
 use crate::veins::{Veins, region};
+use std::ops::Range;
 
 /// Where there starts to be iron, and from where on there's as much as the region has, by `generate::lift`. All of it is
 /// tundra, even where the edge of that is ragged.
@@ -32,11 +33,16 @@ pub(crate) fn nuggets(seed: u32, x: i32, z: i32) -> f32 {
     NUGGETS * richness(seed, x, z)
 }
 
-/// The heights at which what's rock in a column is ore, up to the top of the ground.
-pub(crate) fn ore(seed: u32, x: i32, z: i32, top: i32) -> Vec<i32> {
+/// Between which heights there may be any in a patch of columns: see `Veins::near`.
+pub(crate) fn near(seed: u32, x: i32, z: i32) -> Vec<Range<i32>> {
+    VEINS.near(seed, (x, z))
+}
+
+/// The heights at which what's rock in a column is ore, up to the top of the ground, from what's `near` its patch.
+pub(crate) fn ore(seed: u32, x: i32, z: i32, top: i32, near: &[Range<i32>]) -> Vec<i32> {
     match richness(seed, x, z) {
         0.0 => Vec::new(),
-        rich => VEINS.at(seed, x, z, top, mix(THICK, rich)),
+        rich => VEINS.at(seed, (x, z), top, mix(THICK, rich), near),
     }
 }
 

@@ -3,6 +3,7 @@
 
 use crate::noise::mix;
 use crate::veins::{Veins, region};
+use std::ops::Range;
 
 /// How likely a nugget lies in a column, where there's the least copper and the most.
 const NUGGETS: [f32; 2] = [1.0 / 14_000.0, 1.0 / 7_000.0];
@@ -22,7 +23,12 @@ pub(crate) fn nuggets(seed: u32, x: i32, z: i32) -> f32 {
     mix(NUGGETS, richness(seed, x, z))
 }
 
-/// The heights at which what's rock in a column is ore, up to the top of the ground.
-pub(crate) fn ore(seed: u32, x: i32, z: i32, top: i32) -> Vec<i32> {
-    VEINS.at(seed, x, z, top, mix(THICK, richness(seed, x, z)))
+/// Between which heights there may be any in a patch of columns: see `Veins::near`.
+pub(crate) fn near(seed: u32, x: i32, z: i32) -> Vec<Range<i32>> {
+    VEINS.near(seed, (x, z))
+}
+
+/// The heights at which what's rock in a column is ore, up to the top of the ground, from what's `near` its patch.
+pub(crate) fn ore(seed: u32, x: i32, z: i32, top: i32, near: &[Range<i32>]) -> Vec<i32> {
+    VEINS.at(seed, (x, z), top, mix(THICK, richness(seed, x, z)), near)
 }

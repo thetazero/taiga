@@ -10,6 +10,7 @@ use crate::land::Made;
 use crate::noise::place_hash01;
 use crate::plants::{is_deep_shade, open_sky};
 use crate::torus::{self, wrap_chunk};
+use crate::veins::PATCH;
 use crate::{Block, Land, boulders, caves, coal, copper, craters, dark, depths, grass, iron, lairs, rock};
 use glam::IVec3;
 use std::sync::Arc;
@@ -52,6 +53,11 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
     let mut chunk = Chunk::default();
     let (ox, oz) = (pos.x * SIZE, pos.z * SIZE);
     let mut tops = Vec::with_capacity((SIZE * SIZE) as usize);
+    // Along x, then z.
+    let patches: Vec<_> = (0..SIZE / PATCH)
+        .flat_map(|x| (0..SIZE / PATCH).map(move |z| (ox + x * PATCH, oz + z * PATCH)))
+        .map(|(x, z)| (copper::near(seed, x, z), iron::near(seed, x, z)))
+        .collect();
     for x in 0..SIZE {
         for z in 0..SIZE {
             let top = bare_ground(seed, ox + x, oz + z);
@@ -72,8 +78,9 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
                 let filled = |y: i32| if y <= level { Block::Water } else { Block::Air };
                 (low..=high).for_each(|y| chunk.lay(x, y, z, filled(y)));
             }
-            let copper = copper::ore(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CopperOre));
-            let iron = iron::ore(seed, ox + x, oz + z, top).into_iter();
+            let (near_copper, near_iron) = &patches[(x / PATCH * (SIZE / PATCH) + z / PATCH) as usize];
+            let copper = copper::ore(seed, ox + x, oz + z, top, near_copper).into_iter().map(|y| (y, Block::CopperOre));
+            let iron = iron::ore(seed, ox + x, oz + z, top, near_iron).into_iter();
             let iron = iron.chain(craters::ore(seed, ox + x, oz + z, top));
             let coal = coal::seams(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CoalSeam));
             for (y, ore) in copper.chain(iron.map(|y| (y, Block::IronOre))).chain(coal) {
