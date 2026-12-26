@@ -1133,8 +1133,8 @@ mod tests {
     fn cones_that_are_eaten_are_gone_near_and_far_and_going_back_and_forth_changes_nothing() {
         const CONES: usize = Food::Cones as usize;
         let mut sim = crate::made::sim(1, 3);
-        // In the middle of winter, which takes none.
-        sim.time = 20.5 * DAY;
+        // In winter, which takes none.
+        sim.time = 14.5 * DAY;
         sim.animals.spawning = false;
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
         let x = sim.player.pos.x.raw();
@@ -1177,7 +1177,7 @@ mod tests {
         }
         // And what's eaten far away is missing where a player gets to.
         let mut sim = crate::made::sim(1, 3);
-        (sim.time, sim.animals.spawning) = (20.5 * DAY, false);
+        (sim.time, sim.animals.spawning) = (14.5 * DAY, false);
         let mut regions = GOOD_LAND.clone();
         // Its whole region is eaten from.
         let bite = regions.food_at(there, Food::Cones);
