@@ -584,6 +584,10 @@ impl World {
     fn raise(&mut self, lodge: &mut Lodge, count: usize, around: &Crowd) -> bool {
         let mut left = count;
         let mut blocks = lodge.blocks(&self.land);
+        if blocks.iter().any(|(p, _)| self.at(*p).is_none()) {
+            // Not all of its land is loaded, so there's no telling what's missing.
+            return false;
+        }
         // From the sides, as it's hollow.
         blocks.sort_by_key(|(p, _)| (p.y, -(*p - lodge.middle).with_y(0).length_squared()));
         lodge.unfinished = false;
@@ -1446,6 +1450,14 @@ mod tests {
         beavers(&mut sim, 1);
         sim.find_squares();
         assert!(lodges(&mut sim).is_empty());
+    }
+
+    #[test]
+    fn nothing_is_built_where_land_is_not_loaded() {
+        let mut sim = begun();
+        let mut lodge = Lodge::new(sim.animals.ecology.lodges.all[0].middle + IVec3::X * 2000, IVec3::X);
+        lodge.unfinished = true;
+        assert!(!sim.world.raise(&mut lodge, 1000, &Crowd::default()) && lodge.unfinished);
     }
 
     #[test]

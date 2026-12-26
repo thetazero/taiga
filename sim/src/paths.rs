@@ -1083,7 +1083,7 @@ impl Sim {
     }
 
     /// Whom an animal keeps away from on its way to something, or it would go by them and be scared off again and again.
-    /// If one is right by its lodge, it gets by them anyway.
+    /// If one is right by its lodge, it gets by them anyway. If one is close to it already, it can still go away from them.
     fn shunned_by(&self, animal: &Animal, aim: Aim, goals: &PlaceSet<IVec3>) -> Vec<(Point, f32)> {
         let works = animal.kind.has_lodge() && animal.fear <= 0.0 && matches!(aim, Aim::Tree | Aim::Store | Aim::Home);
         if !works || animal.life.tame {
@@ -1092,7 +1092,8 @@ impl Sim {
         let far = animal.kind.keeps_off();
         let is_by_goal = |at: Point| goals.iter().any(|g| center(*g).distance(at) < far);
         let players = self.those_up().map(|p| p.player.pos);
-        players.filter(|&at| aim != Aim::Home || !is_by_goal(at)).map(|at| (at, far)).collect()
+        let shunned = players.filter(|&at| aim != Aim::Home || !is_by_goal(at));
+        shunned.map(|at| (at, far.min(at.distance(animal.pos) - 1.0))).collect()
     }
 
     /// Set an animal on its way to the nearest of some goals. Returns whether it gets there, or at least `closer`, if it
@@ -1485,6 +1486,11 @@ mod tests {
         assert!(shuns(&beaver, Aim::Tree) && !shuns(&beaver, Aim::Meal));
         assert!(!shuns(&beaver, Aim::Home), "it still gets home");
         assert_eq!(sim.shunned_by(&beaver, Aim::Home, &PlaceSet::default()).len(), 1);
+        let far_at = |away: f32| {
+            let beaver = Animal::at(Kind::Beaver, sim.player.pos + Vec3::X * away);
+            sim.shunned_by(&beaver, Aim::Tree, &here)[0].1
+        };
+        assert!(far_at(5.0) < 5.0 && far_at(20.0) == Kind::Beaver.keeps_off(), "it can always leave");
         beaver.life.tame = true;
         assert!(!shuns(&beaver, Aim::Tree));
     }
