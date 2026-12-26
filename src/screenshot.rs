@@ -1106,6 +1106,8 @@ pub fn take(options: &mut Options) {
             if let Some(character) = options.characters.get(n) {
                 sim.act(&Action::Become(character.clone()));
             }
+            // To have something in the list.
+            sim.times_died = [2, 0, 14][n % 3];
             // So that they can eat.
             sim.vitals.food = 50.0;
             for &item in has {

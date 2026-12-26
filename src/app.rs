@@ -1650,7 +1650,8 @@ mod tests {
             friend
         });
         app.enter(Client::join(&address, &key(37), UNNAMED, None).unwrap());
-        pass_until(&mut app, |app| is_played(app) && roster::names(&app.client) == ["Ida", "Zoë", "Someone"]);
+        let all = ["Ida", "Zoë", "Someone"].map(|name| (name.to_string(), 0));
+        pass_until(&mut app, |app| is_played(app) && roster::players(&app.client) == all);
         assert!(!app.lists_players());
         let tab = PhysicalKey::Code(KeyCode::Tab);
         app.keys.insert(tab, KeyCode::Tab);

@@ -344,6 +344,8 @@ pub struct Sim {
     pub waypoints: Vec<Waypoint>,
     /// Where the player died, along x and z.
     pub deaths: Vec<IVec2>,
+    /// How often they did. They can take those off the map, but this stays.
+    pub times_died: u32,
     /// What the player did since the last tick, what they did in the last of those steps, and what that all comes to for
     /// this tick.
     steps: Vec<players::Step>,
@@ -442,6 +444,7 @@ impl Sim {
             bed,
             waypoints,
             deaths,
+            times_died,
             steps,
             uses,
             told_uses,
@@ -507,6 +510,7 @@ impl Sim {
             bed,
             waypoints,
             deaths,
+            times_died,
             steps,
             uses,
             told_uses,
@@ -683,6 +687,7 @@ impl Sim {
         if self.death.is_some() {
             let p = self.player.pos.floor().as_ivec3();
             self.deaths.push(IVec2::new(p.x, p.z));
+            self.times_died += 1;
             self.died_at = Some(hardcore::now());
             // Others go on without them, and may want their seat, or what they pulled.
             self.take_in_line();

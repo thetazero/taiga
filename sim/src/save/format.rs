@@ -170,6 +170,8 @@ saved! {
         ecology_time: Option<f64>,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
+        /// Older saves don't say.
+        times_died: Option<u32>,
         fires: Vec<Fire>,
         engines: Vec<Engine>,
         torches: Vec<Torch>,
@@ -234,6 +236,8 @@ saved! {
         selected: u32,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
+        /// Older saves don't say.
+        times_died: Option<u32>,
     }
 
     Slots { slots: Vec<Slot>, old: Vec<OldFood>, }
