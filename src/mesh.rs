@@ -448,7 +448,9 @@ impl Looseness {
 /// But not under one that's down in it: water is pressed against that, unless it's known to be less full.
 fn is_surface(blocks: &Padded, p: IVec3) -> bool {
     let above = blocks.get(p + IVec3::Y);
-    let is_part_full = blocks.fills.get(&p).is_some_and(|&fill| fill < 16);
+    // Water around a block is always recorded, as `FULL` if nothing happened to it, however deep it is.
+    let usual = if blocks.is_soaked(p) { (FULL * 16.0) as u8 } else { 16 };
+    let is_part_full = blocks.fills.get(&p).is_some_and(|&fill| fill < 16 && fill != usual);
     // Big lakes are always as high, also if water that was poured on one once stood higher.
     let is_lake = p.y == WATER_LEVEL;
     let is_pressed = above.is_opaque() && !is_lake && !is_part_full && p.y < blocks.levels[Padded::column(p) as usize];
@@ -1885,8 +1887,9 @@ mod tests {
     fn a_lake_has_a_surface_under_what_is_built_over_it() {
         const TOP: i32 = WATER_LEVEL;
         let middle = IVec3::new(8, 0, 8);
-        // How high the parts of the surface in the middle are, with stone there and the water under it so full.
-        let surfaces = |stone: std::ops::RangeInclusive<i32>, fill: Option<u8>| {
+        // How high the parts of the surface in the middle are, with stone there, and the water under it so full, maybe
+        // around another block.
+        let surfaces_around = |under: Option<Block>, stone: std::ops::RangeInclusive<i32>, fill: Option<u8>| {
             let mut chunk = Chunk::default();
             for (x, z) in all_columns() {
                 (TOP - 4..=TOP).for_each(|y| chunk.set(x, y, z, Block::Water));
@@ -1897,6 +1900,9 @@ mod tests {
                 chunk.set(x, TOP + 1, z, Block::Air);
             }
             for (x, z) in (7..10).flat_map(|x| (7..10).map(move |z| (x, z))) {
+                if let Some(under) = under {
+                    chunk.set(x, stone.start() - 1, z, under);
+                }
                 stone.clone().for_each(|y| chunk.set(x, y, z, Block::Stone));
             }
             let air = &*AIR;
@@ -1917,6 +1923,7 @@ mod tests {
             };
             faces.filter(is_there).map(|face| face[0].y).collect::<Vec<_>>()
         };
+        let surfaces = |stone, fill| surfaces_around(None, stone, fill);
         let open = TOP as f32 + FULL;
         assert_eq!(surfaces(TOP + 5..=TOP + 5, None), [open]);
         assert_eq!(surfaces(TOP + 1..=TOP + 1, None), [open]);
@@ -1927,6 +1934,10 @@ mod tests {
         assert_eq!(surfaces(TOP - 1..=TOP - 1, Some(16)), [open]);
         // It sank, and there's air between them.
         assert_eq!(surfaces(TOP - 1..=TOP - 1, Some(4)), [TOP as f32 - 1.75, open]);
+        // The same with a fence in the water, where it's always known how full that is.
+        assert_eq!(surfaces_around(Some(Block::Fence), TOP - 1..=TOP - 1, Some(14)), [open]);
+        assert_eq!(surfaces_around(Some(Block::Fence), TOP - 1..=TOP - 1, Some(4)), [TOP as f32 - 1.75, open]);
+        assert_eq!(surfaces_around(Some(Block::Fence), TOP + 1..=TOP + 1, Some(14)), [open]);
     }
 
     /// Water looks the same with a fence or a slab in it, and it ends where that's dry.
