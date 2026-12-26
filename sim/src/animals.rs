@@ -2,6 +2,7 @@
 //! the player, owls and eagles, pike that hunt perch, and bears that hunt deer and don't like company. `ecology` has those
 //! farther away.
 
+use crate::FLAT_SIDES;
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
 use crate::body::{Body, GAP, InSnow, Surroundings, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
 use crate::burrows::{Burrows, toward};
@@ -919,6 +920,25 @@ pub(crate) enum Meal {
     Nest,
     /// On a tree or in a squirrel's hoard.
     Cones,
+}
+
+impl World {
+    /// Where one gets at a nest or cones if it reaches so far up, with nothing solid in between: from beside it, and also from
+    /// right below cones.
+    pub(crate) fn below(&self, meal: Meal, p: IVec3, reach: i32) -> Vec<IVec3> {
+        let is_open = |p: &IVec3| self.at(*p).is_some_and(|b| !b.is_solid());
+        let down =
+            |(side, first): (IVec3, i32)| (first..=reach).map(move |y| p + side - IVec3::Y * y).take_while(is_open);
+        let right_below = (meal == Meal::Cones).then_some((IVec3::ZERO, 1));
+        // Or from a step up.
+        let up = FLAT_SIDES.map(|side| p + side + IVec3::Y);
+        FLAT_SIDES.map(|side| (side, 0)).into_iter().chain(right_below).flat_map(down).chain(up).collect()
+    }
+
+    /// Whether one that stands in a cell gets at a nest or cones.
+    pub(crate) fn gets_at(&self, meal: Meal, p: IVec3, from: IVec3, reach: i32) -> bool {
+        self.below(meal, p, reach).into_iter().any(|cell| same(cell, from))
+    }
 }
 
 impl Meal {
@@ -2393,18 +2413,13 @@ impl Sim {
     /// Whether an animal is close enough to a meal to eat it.
     fn gets_at(&self, animal: &Animal, (p, meal): (IVec3, Meal)) -> bool {
         // It may pass under a nest on its way up to it.
-        let is_at_nest = || self.world.gets_at_nest(p, self.world.cell_under(animal.pos), animal.reaches_nests());
         let is_there = || match meal {
-            Meal::Nest => is_at_nest(),
-            Meal::Cones => self.gets_at_cones(p, self.world.cell_under(animal.pos), animal.reaches_nests()),
+            Meal::Nest | Meal::Cones => {
+                self.world.gets_at(meal, p, self.world.cell_under(animal.pos), animal.reaches_nests())
+            }
             Meal::Plant | Meal::Tree => true,
         };
         toward(animal, p).length() <= meal.reach() && is_there()
-    }
-
-    /// Whether one that stands in a cell gets at cones: see `World::below_cones`.
-    fn gets_at_cones(&self, p: IVec3, from: IVec3, reaches: i32) -> bool {
-        self.world.below_cones(p, reaches).into_iter().any(|cell| same(cell, from))
     }
 
     /// Whether an animal goes on with the meal that it chose, rather than look for the best again.
@@ -2427,8 +2442,7 @@ impl Sim {
         match meal {
             Meal::Plant => paths::columns(found.iter().copied(), 1, 1),
             Meal::Tree => found.iter().flat_map(|p| paths::beside(*p)).collect(),
-            Meal::Nest => found.iter().flat_map(|p| self.world.below_nest(*p, reaches)).collect(),
-            Meal::Cones => found.iter().flat_map(|p| self.world.below_cones(*p, reaches)).collect(),
+            Meal::Nest | Meal::Cones => found.iter().flat_map(|p| self.world.below(meal, *p, reaches)).collect(),
         }
     }
 
@@ -2534,8 +2548,7 @@ impl Sim {
                 let is_there = |p: &&IVec3| match meal {
                     Meal::Plant => is_beside(p, 0),
                     Meal::Tree => is_beside(p, 1),
-                    Meal::Nest => world.gets_at_nest(**p, end, reaches),
-                    Meal::Cones => self.gets_at_cones(**p, end, reaches),
+                    Meal::Nest | Meal::Cones => world.gets_at(meal, **p, end, reaches),
                 };
                 animal.meal = found.iter().find(is_there).map(|p| (*p, meal));
                 animal.checked_at = Some(animal.pos);

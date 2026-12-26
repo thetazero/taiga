@@ -7,7 +7,7 @@ use crate::generate::{Species, TREE_REACH, Tree};
 use crate::noise::place_hash01;
 use crate::saplings::around;
 use crate::torus::wrap;
-use crate::{Block, ChunkPos, FLAT_SIDES, World};
+use crate::{Block, ChunkPos, World};
 use glam::IVec3;
 
 /// How many of the leaves of a tree that bears cones can have some.
@@ -136,17 +136,6 @@ impl World {
             self.set(p, left);
         }
         self.log_change(p, false);
-    }
-
-    /// Where one stands on the ground to get at cones, if it reaches so many blocks up: under them, or beside.
-    pub(crate) fn below_cones(&self, p: IVec3, reach: i32) -> Vec<IVec3> {
-        let is_open = |p: &IVec3| self.at(*p).is_some_and(|b| !b.is_solid());
-        let down = |side: IVec3| {
-            let first = i32::from(side == IVec3::ZERO);
-            (first..=reach.max(1)).map(move |y| p + side - IVec3::Y * y).take_while(is_open)
-        };
-        let up = FLAT_SIDES.map(|side| p + side + IVec3::Y);
-        std::iter::once(IVec3::ZERO).chain(FLAT_SIDES).flat_map(down).chain(up).collect()
     }
 }
 

@@ -438,6 +438,9 @@ impl Sim {
     /// to put it.
     fn take_cone(&mut self, squirrel: &mut Animal, climb: &Climb) {
         let (eats, brings) = (is_hungry(squirrel.food), hoards(self.season(), squirrel.food));
+        if eats && squirrel.carries.take().is_some() {
+            return self.eat_cone(squirrel);
+        }
         if squirrel.carries.is_some() || !(eats || brings) {
             return;
         }
@@ -763,6 +766,16 @@ mod tests {
         young.food = 1.0;
         young.mother_at = None;
         assert!(!young.may_set_off(Doing::RunsUpTree), "it isn't hungry");
+    }
+
+    #[test]
+    fn a_hungry_one_in_a_tree_eats_the_cone_that_it_carries() {
+        let (mut sim, mut squirrel, tree, _) = beside_a_tree();
+        let climb = Climb::on(&sim.world, &tree, squirrel.pos, &mut sim.animals.random);
+        (squirrel.carries, squirrel.food) = (Some(Block::Cones1), 0.5);
+        let before = sim.world.cones_on(&tree).len();
+        sim.take_cone(&mut squirrel, &climb);
+        assert!(squirrel.carries.is_none() && squirrel.food > 0.5 && sim.world.cones_on(&tree).len() == before);
     }
 
     #[test]

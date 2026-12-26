@@ -267,20 +267,6 @@ impl World {
         self.log_change(p, false);
     }
 
-    /// Where one that's beside a nest gets at it if it reaches so far up, with nothing solid in between.
-    pub(crate) fn below_nest(&self, p: IVec3, reach: i32) -> Vec<IVec3> {
-        let is_open = |p: &IVec3| self.at(*p).is_some_and(|b| !b.is_solid());
-        let down = |side: IVec3| (0..=reach).map(move |y| p + side - IVec3::Y * y).take_while(is_open);
-        // Or from a step up.
-        let up = FLAT_SIDES.map(|side| p + side + IVec3::Y);
-        FLAT_SIDES.into_iter().flat_map(down).chain(up).collect()
-    }
-
-    /// Whether one that stands in a cell gets at a nest.
-    pub(crate) fn gets_at_nest(&self, p: IVec3, from: IVec3, reach: i32) -> bool {
-        self.below_nest(p, reach).into_iter().any(|cell| same(cell, from))
-    }
-
     /// Where bees would nest on a tree, and which way its trunk is from there.
     fn hive_site(&self, tree: &Tree) -> Option<(IVec3, IVec3)> {
         if !matches!(tree.species, Species::Spruce | Species::Pine | Species::Larch | Species::Dead) {
@@ -620,7 +606,8 @@ mod tests {
         sim.world.set(lower, Block::Beehive2);
         sim.hives.push(Hive { honey: 2.0, bees: true, ..Hive::built(lower) });
         assert!(
-            !sim.world.gets_at_nest(upper, lower - IVec3::X, 3) && sim.world.gets_at_nest(lower, lower - IVec3::X, 3)
+            !sim.world.gets_at(Meal::Nest, upper, lower - IVec3::X, 3)
+                && sim.world.gets_at(Meal::Nest, lower, lower - IVec3::X, 3)
         );
         assert_eq!(sim.find_meal(&mut bear), Some((lower, Meal::Nest)));
     }

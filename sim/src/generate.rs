@@ -785,22 +785,19 @@ pub(crate) fn lie_for_plants(seed: u32, x: i32, z: i32) -> Lie {
     }
     let dead = if ground.top == Block::BogMoss { DEAD_IN_BOGS } else { DEAD };
     for (species, share) in trees_on(seed, x, z, &ground, up, forest(seed, x, z, y)).into_iter().flatten() {
-        let barked = match species {
+        // Of spruces, only the bark of young ones is eaten, and only the others have cones.
+        let young = match species {
             Species::Spruce if ground.top == Block::BogMoss => 1.0,
             Species::Spruce if ground.top == Block::Lichen => 0.0,
             Species::Spruce => YOUNG,
-            _ => 1.0,
+            _ => 0.0,
         };
+        let barked = if species == Species::Spruce { young } else { 1.0 };
+        let living = share * APART * (1.0 - dead);
         lie.trees += share * APART;
-        lie.living += share * APART * (1.0 - dead);
-        lie.barked += share * APART * barked * (1.0 - dead);
-        let grown = match species {
-            Species::Spruce if ground.top == Block::BogMoss => 0.0,
-            Species::Spruce if ground.top == Block::Lichen => 1.0,
-            Species::Spruce => 1.0 - YOUNG,
-            _ => 1.0,
-        };
-        lie.cones += share * APART * grown * (1.0 - dead) * species.usual_cones();
+        lie.living += living;
+        lie.barked += living * barked;
+        lie.cones += living * (1.0 - young) * species.usual_cones();
     }
     lie
 }
