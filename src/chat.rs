@@ -6,6 +6,7 @@ use glam::Vec2;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use taiga_sim::chat::Said;
+use taiga_sim::signs::rows;
 
 /// How long something shows, and how much of that it fades for.
 const SHOWS: Duration = Duration::from_secs(10);
@@ -46,7 +47,7 @@ impl Chat {
         for (at, said) in self.0.iter().rev() {
             let shown = if typed.is_some() { 1.0 } else { shown(at.elapsed()) };
             let color = if matches!(said, Said::Event(_)) { YELLOW } else { WHITE };
-            for row in rows(&said.to_string()).iter().rev() {
+            for row in rows(&said.to_string(), LETTERS).iter().rev() {
                 if left == 0 || shown == 0.0 {
                     return;
                 }
@@ -73,20 +74,6 @@ fn faded([r, g, b, a]: Color, shown: f32) -> Color {
     [r, g, b, (f32::from(a) * shown) as u8]
 }
 
-/// What goes in each row: whole words, unless one is longer than that.
-fn rows(text: &str) -> Vec<String> {
-    let letters: Vec<char> = text.chars().collect();
-    let (mut rest, mut rows) = (&letters[..], Vec::new());
-    while rest.len() > LETTERS {
-        let space = rest[..=LETTERS].iter().rposition(|&c| c == ' ').filter(|&i| i > 0);
-        let (row, after) = rest.split_at(space.unwrap_or(LETTERS));
-        rows.push(row.iter().collect());
-        rest = if space.is_some() { &after[1..] } else { after };
-    }
-    rows.push(rest.iter().collect());
-    rows
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,13 +85,13 @@ mod tests {
 
     #[test]
     fn long_messages_take_more_rows() {
-        assert_eq!(rows("Hello"), ["Hello"]);
+        assert_eq!(rows("Hello", LETTERS), ["Hello"]);
         let text = "wolves ".repeat(14);
-        let split = rows(text.trim());
+        let split = rows(text.trim(), LETTERS);
         assert!(split.len() == 3 && split.iter().all(|row| row.len() <= LETTERS && !row.starts_with(' ')), "{split:?}");
         assert_eq!(split.join(" "), text.trim());
         let word = "a".repeat(LETTERS + 1);
-        assert_eq!(rows(&word), [&word[1..], "a"]);
+        assert_eq!(rows(&word, LETTERS), [&word[1..], "a"]);
     }
 
     #[test]

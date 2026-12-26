@@ -27,6 +27,9 @@ const EDGE: f32 = 8.0;
 /// From how far off one hears its herd's warning.
 pub(crate) const WARNS: f32 = 60.0;
 
+/// How far from danger a herd's next spot is at least, in blocks: farther than its real ones reach, and they hear.
+const SAFE: f32 = 80.0;
+
 /// Where a herd's real ones keep to, and how far from there they may be.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Gathering {
@@ -130,6 +133,13 @@ impl Gathering {
         let way = self.at.xz() - animal.pos.xz();
         animal.keeps_to_herd() && !is_loaded(self.at.xz()) && !is_loaded(animal.pos.xz() + way.clamp_length_max(EDGE))
     }
+}
+
+/// Whether a herd that's here, and reaches so far, gets away from danger if it goes to a spot, and doesn't have to come by
+/// it. If that's among them, any way is as good, and if they're there already, they stay.
+fn is_safe((here, room): (Flat, f32), danger: Flat, spot: Flat) -> bool {
+    let is_near = |at: Flat| here.distance(at) < room;
+    spot.distance(danger) > SAFE && (is_near(danger) || is_near(spot) || (spot - here).dot(here - danger) >= 0.0)
 }
 
 impl Animal {
@@ -252,6 +262,22 @@ impl Sim {
             self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
                 (a.finds_nothing, a.looked[Aim::Meal as usize], a.looked_for) = (false, 0, (0, 0));
             });
+        }
+    }
+
+    /// A herd that's warned goes on to a spot away from the danger, once it has run far enough, unless it's on its way to
+    /// one already.
+    pub(crate) fn leave_danger(&mut self, alarm: &Alarm) {
+        let Some((tag, regions)) = alarm.herd.zip(self.populations.regions_mut()) else { return };
+        let (Some(herd), Some(last)) = (self.animals.herds.get(&tag), regions.herd_spot(tag)) else { return };
+        let (here, was_there, danger) = ((herd.middle.xz(), herd.room), herd.arrived, alarm.danger.xz());
+        if is_safe(here, danger, last) {
+            return;
+        }
+        let finds_safe = regions.move_to(tag, was_there, |spot| is_safe(here, danger, spot));
+        // Where its region ends, it has to come by, and keeps to that.
+        if !finds_safe && last.distance(danger) <= SAFE {
+            regions.move_to(tag, was_there, |spot| spot.distance(danger) > SAFE);
         }
     }
 
@@ -403,6 +429,34 @@ mod tests {
         sim.animals.all.iter_mut().for_each(|a| a.hear_alarm(world, &alarm));
         let scared: Vec<_> = sim.animals.all.iter().map(|a| a.fear > 0.0).collect();
         assert_eq!(scared, [true, true, true, true, false]);
+    }
+
+    #[test]
+    fn a_spot_is_safe_if_its_far_from_danger_and_not_beyond_it() {
+        let at = |x: f32| Flat::from(Vec2::new(x, 0.0));
+        let safe = |spot: f32| is_safe((at(20.0), 10.0), at(0.0), at(spot));
+        assert_eq!([-200.0, 0.0, 40.0, 200.0].map(safe), [false, false, false, true]);
+        assert!([-200.0, 200.0].iter().all(|spot| is_safe((at(5.0), 10.0), at(0.0), at(*spot))), "it's among them");
+        assert!(is_safe((at(150.0), 10.0), at(0.0), at(145.0)), "it's there, and far off");
+    }
+
+    #[test]
+    fn a_herd_thats_warned_goes_on_to_a_spot_away_from_the_danger_once() {
+        let (mut sim, tag) = walk(herd(3.0), 0.0, 0.0);
+        sim.gather_herds();
+        let spot = |sim: &Sim| sim.populations.regions().unwrap().herd_spot(tag).unwrap();
+        let first = spot(&sim);
+        let mut warned = |danger: Vec3| {
+            let deer = &sim.animals.all[0];
+            let alarm = deer.warns(deer.pos + danger).unwrap();
+            sim.leave_danger(&alarm);
+            assert!(spot(&sim).distance(alarm.danger.xz()) > SAFE);
+            spot(&sim)
+        };
+        let next = warned(Vec3::X * 10.0);
+        assert_ne!(next, first);
+        assert_eq!(warned(Vec3::X * 12.0), next, "it's on its way");
+        assert_eq!(warned(Vec3::X * 8.0), next);
     }
 
     /// Let a herd go to a spot this far east, until it's there or none of it is real anymore.

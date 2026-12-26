@@ -3,7 +3,7 @@
 use crate::SEED;
 use crate::book::Book;
 use crate::chat::Chat;
-use crate::cold::Cold;
+use crate::cold::{Cold, Glow};
 use crate::command::Command;
 use crate::debug::Debug;
 use crate::hud::{self, Naming, Open, Screen};
@@ -15,6 +15,7 @@ use crate::scout;
 use crate::servers::Server;
 use crate::settings::{Setting, Settings};
 use crate::sight::Sight;
+use crate::signs::Writing;
 use crate::staging::{self, Moored, full_crate};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
@@ -98,7 +99,7 @@ pub struct Options {
     clear: Option<[i32; 3]>,
     /// Trees to grow before then: from which saplings, where, to which stage, and how high, or 0 for as high as it is then.
     grow: Vec<(Block, i32, i32, Stage, i32)>,
-    /// How warm the player is, 0 to 100.
+    /// How warm the player is, 0 to 100. With `--frames`, they stay that warm, and it shows.
     warmth: Option<f32>,
     /// How long the player has slept in the bed they look at, in seconds.
     asleep: Option<f32>,
@@ -515,6 +516,8 @@ impl Options {
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
                         // Of what's looked at.
                         "naming" => Screen::Naming(Naming::default()),
+                        // The sign that's looked at.
+                        "writing" => Screen::Writing(Writing::default()),
                         // What was said shows, and in the first, more is typed.
                         "chat" | "said" => {
                             options.said = some_chat();
@@ -1232,6 +1235,8 @@ pub fn take(options: &mut Options) {
     renderer.debug = options.debug;
     renderer.lists_players = options.lists_players;
     renderer.flow.renew();
+    // It has no time to fade.
+    renderer.glow = Glow::default();
     let updates = match options.sight {
         Sight::Stress => Stress::UPDATES,
         Sight::Thermal => Thermal::UPDATES,
@@ -1279,6 +1284,9 @@ pub fn take(options: &mut Options) {
     if let Some(Screen::Naming(naming)) = &mut options.hud {
         *naming = Naming::of(&sim).expect("no animal is looked at that can be named");
     }
+    if let Some(Screen::Writing(writing)) = &mut options.hud {
+        *writing = Writing::of(&sim, sim.sign_to_write().expect("no sign is looked at"));
+    }
     viewer.update(&sim);
     if let Some((count, speed)) = options.frames {
         let view = texture.create_view(&Default::default());
@@ -1288,6 +1296,7 @@ pub fn take(options: &mut Options) {
             let part = frame % frames_per_tick;
             for _ in 0..if part == 0 { options.frame_ticks.unwrap_or(1) } else { 0 } {
                 pass(&mut sim, TICK);
+                sim.vitals.warmth = options.warmth.unwrap_or(sim.vitals.warmth);
                 // Where the eye was set to be, not where they fell to.
                 let way = sim.player.look_direction().with_y(0.0).normalize_or_zero();
                 sim.player.pos = sim.player.previous_pos;
@@ -1298,7 +1307,9 @@ pub fn take(options: &mut Options) {
             let Viewer { renderer, seen, .. } = &mut viewer;
             let t = (part + 1) as f32 / frames_per_tick as f32;
             let mut camera = renderer.camera(seen, t, false);
-            camera.cold = Cold::default();
+            if options.warmth.is_none() {
+                camera.cold = Cold::default();
+            }
             renderer.show(&view, &camera, seen, None, &Chat::default());
             develop(&format!("{name}-{frame:03}.png"), &device, &queue, &texture);
         }

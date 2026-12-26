@@ -16,7 +16,7 @@ use crate::food::Holder;
 use crate::forage::Plant;
 use crate::geese::{Flock, Plan, Raft};
 use crate::hands::march;
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::herding::{Gathering, Headway};
 use crate::item::Item;
 use crate::kills::{Grip, Kill};
@@ -1359,7 +1359,7 @@ impl Animal {
         };
     }
 
-    /// Run from a point.
+    /// Run from a point, to the best place around. See `run_from` for those that don't look for one.
     fn flee(&mut self, world: &World, from: Point, speed: f32, random: &mut Random) -> Vec3 {
         if self.kind == Kind::Beaver {
             return self.flee_to_water(world, self.pos - from, speed, random);
@@ -1845,8 +1845,13 @@ impl Sim {
                 self.make_noise(Sound::Leap, animal.pos);
             }
         }
+        let mut warned = HashSet::default();
         for alarm in std::mem::take(&mut self.animals.alarms) {
             all.iter_mut().for_each(|a| a.hear_alarm(&self.world, &alarm));
+            // Many of a herd may notice the same at once.
+            if alarm.herd.is_some_and(|tag| warned.insert(tag)) {
+                self.leave_danger(&alarm);
+            }
         }
         self.hear_songs(&mut all);
         for (i, biter) in bitten {
@@ -1997,7 +2002,11 @@ impl Sim {
                 animal.stamina = (animal.stamina - animal.since_it_decided()).max(0.0);
                 let speed = flees_at(animal.kind, animal.speed(), animal.stamina);
                 let from = animal.warned_of.unwrap_or(animal.flees_from);
-                Some(animal.flee(&self.world, from, speed, &mut self.animals.random))
+                Some(match animal.kind {
+                    // Whole herds run at once, and it would take too long if each looked for a way.
+                    Kind::Deer => animal.run_from(&self.world, from, speed),
+                    _ => animal.flee(&self.world, from, speed, &mut self.animals.random),
+                })
             }
             Doing::GoesToFeeder => self.follow_feeder(animal, threats),
             Doing::Follows => self.follow(animal),
@@ -3030,7 +3039,6 @@ fn flees_at(kind: Kind, speed: f32, stamina: f32) -> f32 {
 mod tests {
     use super::*;
 
-    use crate::hash::HashSet;
     use crate::{DAY, Input, Metal, made};
 
     /// With no other animals, and the top of the ground in the middle.
