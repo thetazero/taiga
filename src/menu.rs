@@ -7,6 +7,7 @@ use crate::settings::{Setting, Settings};
 use glam::Vec2;
 use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use taiga_sim::character::Feature;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::worlds::{self, Saved};
@@ -111,6 +112,8 @@ pub struct Menu {
     servers: Vec<Server>,
     /// Those that are open on this network.
     nearby: Vec<Nearby>,
+    /// When that last changed where the buttons are.
+    pub moved: Option<Instant>,
     /// The world that would be created.
     pub globe: Option<Globe>,
     /// What it's called, as far as it's typed.
@@ -275,6 +278,7 @@ impl Menu {
             asked: None,
             servers: Vec::new(),
             nearby: Vec::new(),
+            moved: None,
             globe,
             name: String::new(),
             unnamed,
@@ -561,7 +565,12 @@ impl Menu {
             return;
         }
         let selected = self.selected();
+        let actions = |menu: &Self| menu.buttons().into_iter().map(|b| b.action).collect::<Vec<_>>();
+        let before = actions(self);
         self.nearby = worlds;
+        if actions(self) != before {
+            self.moved = Some(Instant::now());
+        }
         // The same as before. If it's gone, not whichever is there now.
         let same = self.buttons().iter().position(|b| b.action == selected);
         self.selected = same.unwrap_or(self.listed());
@@ -1245,8 +1254,13 @@ mod tests {
             |i: usize| Nearby { name: "A world with quite a long name".into(), address: format!("192.168.100.{i}") };
         let visit = |i: usize| Action::Visit(world(i).address);
         menu.list_nearby((100..120).map(world).collect());
-        // What was selected still is.
+        // What was selected still is, but it's elsewhere.
         assert_eq!(menu.selected(), Action::Show(Page::New));
+        assert!(menu.moved.take().is_some());
+        // Only another name moves nothing.
+        menu.list_nearby((100..120).map(|i| Nearby { name: "Home".into(), ..world(i) }).collect());
+        assert_eq!(menu.moved, None);
+        menu.list_nearby((100..120).map(world).collect());
         for button in menu.buttons() {
             assert!((button.label.len() + button.note.len()) as f32 * LETTER <= WIDTH - 20.0);
         }

@@ -96,10 +96,14 @@ fn whole_steps(left_over: &mut f32, by: f32) -> i32 {
     steps as i32
 }
 
-/// Whether a click this long after a page of the menu was opened, and this many pixels from where the cursor was, is the
-/// rest of a double click on the page before. Something else may be there now, like a world, or the button that quits.
+/// For how long after what's in the menu has changed a click may still be meant for what was there before.
+const TOO_SOON: Duration = Duration::from_millis(500);
+
+/// Whether a click this long after a page of the menu was opened, and this far from where the cursor was, is the rest of a
+/// double click on the page before. Something else may be there now, like a world, or the button that quits. How far is in
+/// the menu's own pixels, as a screen may have many more.
 fn is_double_click(after: Duration, moved: f32) -> bool {
-    after < Duration::from_millis(500) && moved < 5.0
+    after < TOO_SOON && moved < 8.0
 }
 
 struct Screen {
@@ -363,6 +367,8 @@ impl App {
             self.lookout = Lookout::new().inspect_err(|e| eprintln!("Couldn't look for worlds nearby: {e}")).ok();
         }
         self.tell_menu(&mut menu);
+        // They haven't seen it any other way.
+        menu.moved = None;
         self.shown = Some((Instant::now(), self.cursor));
         self.set_mode(hud::Screen::Menu(menu));
     }
@@ -1050,14 +1056,19 @@ impl App {
         if !pressed {
             self.buttons.remove(&button);
         }
+        let window = self.screen.as_ref().map_or((1, 1), |s| (s.config.width, s.config.height));
+        let moved = |from: Vec2| from.distance(self.cursor) / hud::scale(window);
         if pressed
             && matches!(self.mode, hud::Screen::Menu(_))
-            && self.shown.is_some_and(|(at, cursor)| is_double_click(at.elapsed(), cursor.distance(self.cursor)))
+            && self.shown.is_some_and(|(at, cursor)| is_double_click(at.elapsed(), moved(cursor)))
         {
             return;
         }
+        // A world was just found, and what they were about to click on isn't there anymore.
+        if pressed && matches!(&self.mode, hud::Screen::Menu(m) if m.moved.is_some_and(|at| at.elapsed() < TOO_SOON)) {
+            return;
+        }
         let on_button = pressed && button == MouseButton::Left && self.point();
-        let window = self.screen.as_ref().map_or((1, 1), |s| (s.config.width, s.config.height));
         if let hud::Screen::Menu(menu) = &mut self.mode
             && button == MouseButton::Left
         {
