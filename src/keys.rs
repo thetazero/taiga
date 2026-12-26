@@ -15,6 +15,8 @@ pub fn meaning(key: &Key, location: KeyLocation, physical: PhysicalKey) -> Optio
         Key::Named(named) => match named {
             NamedKey::Escape => Some(KeyCode::Escape),
             NamedKey::Enter => Some(KeyCode::Enter),
+            NamedKey::Delete => Some(KeyCode::Delete),
+            NamedKey::Backspace => Some(KeyCode::Backspace),
             NamedKey::Space => Some(KeyCode::Space),
             NamedKey::F3 => Some(KeyCode::F3),
             NamedKey::F11 => Some(KeyCode::F11),

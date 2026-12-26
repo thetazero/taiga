@@ -110,6 +110,9 @@ pub struct Guard {
     pub whitelist: Option<PathBuf>,
 }
 
+/// What those hear who aren't on a whitelist.
+pub const NOT_LISTED: &str = "you aren't on its whitelist. Send its owner your ID";
+
 /// How many letters a password can have.
 pub const LONGEST_PASSWORD: usize = 100;
 
@@ -375,7 +378,7 @@ fn let_in(
         return writer.send(&Welcome::Wrong);
     }
     if listed.is_some_and(|listed| !listed.has(id)) {
-        return writer.send(&Welcome::Refused("you aren't on its whitelist. Send its owner your ID".into()));
+        return writer.send(&Welcome::Refused(NOT_LISTED.into()));
     }
     if Some(id) == inside {
         return writer.send(&Welcome::Refused("you're in that world already".into()));

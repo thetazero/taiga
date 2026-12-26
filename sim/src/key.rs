@@ -88,11 +88,7 @@ impl Key {
             return if is_same { Ok(()) } else { Err(io::Error::other(format!("{} is another", file.display()))) };
         }
         let text: String = self.0.to_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
-        // All at once, or half a key could be left.
-        let unfinished = file.with_extension("key.new");
-        let _ = std::fs::remove_file(&unfinished);
-        write_secret(&unfinished, &(text + "\n"))?;
-        std::fs::rename(unfinished, file)
+        keep_secret(file, &(text + "\n"))
     }
 
     pub(crate) fn sign(&self, with: &[u8; 32]) -> Signed {
@@ -117,7 +113,15 @@ fn id_of(public: &[u8; 32]) -> PlayerId {
     PlayerId(hash.iter().take(16).fold(0, |id, &byte| id << 8 | u128::from(byte)))
 }
 
-/// Nobody else who uses this computer may read it.
+/// Have a file say this, all at once, or half of it could be left. Nobody else who uses this computer may read it.
+pub fn keep_secret(file: &Path, text: &str) -> io::Result<()> {
+    let mut unfinished = file.as_os_str().to_owned();
+    unfinished.push(".new");
+    let _ = std::fs::remove_file(&unfinished);
+    write_secret(Path::new(&unfinished), text)?;
+    std::fs::rename(unfinished, file)
+}
+
 fn write_secret(file: &Path, text: &str) -> io::Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
