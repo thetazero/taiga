@@ -169,7 +169,7 @@ impl Sim {
 
     fn tick_falling_blocks(&mut self) {
         let mut hit = Vec::new();
-        let players = self.those_up().map(|p| (Victim::Player(p.id), p.body(), p.player.previous_pos));
+        let players = self.those_up().map(|p| (Victim::Player(p.id), p.body(), p.was_at()));
         let players: Vec<_> = players.collect();
         let world = &self.world;
         for falling in &mut self.falling_blocks {

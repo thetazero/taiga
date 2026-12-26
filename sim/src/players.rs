@@ -200,9 +200,39 @@ fn is_up(is_dead: bool, won: bool, arriving: bool, player: &Player) -> bool {
 }
 
 impl Someone<'_> {
-    /// Their body, where that is, also in a seat.
+    /// Their body, where that is, also in a seat. In bed, it's the half with their head.
     pub(crate) fn body(&self) -> Body {
-        Body { pos: self.player.stands_at(), ..self.player.body() }
+        let up = Body { pos: self.player.stands_at(), ..self.player.body() };
+        self.sleep.map_or(up, |sleep| Body { pos: sleep.halves()[0], width: 0.8, height: Sleep::LIES, ..up })
+    }
+
+    /// Where that was a tick ago.
+    pub(crate) fn was_at(&self) -> Point {
+        if self.sleep.is_some() { self.body().pos } else { self.player.previous_pos }
+    }
+
+    /// All that can be hit of them. In bed, that's all of the two cells of it, or the bed would be in the way.
+    fn bodies(&self) -> impl Iterator<Item = Body> {
+        let up = self.body();
+        let (first, second) = match self.sleep.map(|sleep| sleep.halves()) {
+            Some(halves) => {
+                let [head, foot] = halves.map(|pos| Body { pos, width: 1.02, height: 1.01, ..up });
+                (head, Some(foot))
+            }
+            None => (up, None),
+        };
+        std::iter::once(first).chain(second)
+    }
+
+    /// How far along a ray they're hit, if they are.
+    pub(crate) fn hit(&self, from: Point, direction: Vec3) -> Option<f32> {
+        self.bodies().filter_map(|b| b.hit(from, direction)).min_by(f32::total_cmp)
+    }
+
+    /// The point of them that's the closest to another.
+    pub(crate) fn nearest(&self, to: Point) -> Point {
+        let points = self.bodies().map(|b| b.nearest(to));
+        points.min_by(|a, b| a.distance(to).total_cmp(&b.distance(to))).expect("they have a body")
     }
 }
 
@@ -803,6 +833,27 @@ mod tests {
     }
 
     #[test]
+    fn who_sleeps_is_hit_in_their_bed_and_not_where_they_got_in() {
+        let mut sim = two(3.0);
+        let stood = friend(&mut sim, |sim| sim.player.pos);
+        let foot = sim.player.pos.floor().as_ivec3() - IVec3::X * 2;
+        let head = foot + IVec3::Z;
+        for (p, is_head) in [(foot, false), (head, true)] {
+            sim.world.set(p, Block::of_bed(is_head, IVec3::Z));
+            sim.world.set(p + IVec3::Y, Block::Air);
+        }
+        sim.time = 0.95 * DAY;
+        friend(&mut sim, |sim| sim.go_to_sleep(head));
+        assert!(friend(&mut sim, |sim| sim.sleep.is_some()));
+        sim.player.look_at(stood + Vec3::Y);
+        assert_eq!(sim.victim_in_reach(), None);
+        for p in [head, foot] {
+            sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.4, 0.5));
+            assert_eq!(sim.victim_in_reach(), Some(crate::damage::Victim::Player(FRIEND)), "{p}");
+        }
+    }
+
+    #[test]
     fn an_arrow_can_come_down_on_who_shot_it() {
         let mut sim = two(5.0);
         sim.inventory.add(Item::Arrow, 1);
@@ -812,6 +863,7 @@ mod tests {
         assert_eq!(sim.vitals.health, 100.0);
         ticks(&mut sim, 60 * 8);
         assert!(sim.vitals.health < 100.0);
+        assert_eq!(sim.hurt_by, crate::damage::KILLED_BY_OWN);
     }
 
     #[test]

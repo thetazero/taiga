@@ -408,7 +408,7 @@ impl Sim {
         let Some(id) = prey.as_player() else { return false };
         let from = spider.middle();
         let Some(body) = self.someone(id).map(|p| p.body()) else { return false };
-        let nearest = body.nearest(from);
+        let Some(nearest) = self.someone(id).map(|p| p.nearest(from)) else { return false };
         if from.distance(nearest) < REACH && is_clear(&self.world, from, nearest) {
             if spider.until_attack <= 0.0 {
                 spider.until_attack = BITES;

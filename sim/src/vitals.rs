@@ -2,7 +2,7 @@ use crate::TICK;
 use crate::animals::{KILLED_BY_BEAR, KILLED_BY_WOLVES};
 use crate::bees::STUNG;
 use crate::cave_life::KILLED_BY_BEETLE;
-use crate::damage::KILLED_BY_PLAYER;
+use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::spiders::KILLED_BY_SPIDER;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,7 @@ pub(crate) fn death_named(death: &str) -> &'static str {
         KILLED_BY_SPIDER,
         KILLED_BY_BEETLE,
         KILLED_BY_PLAYER,
+        KILLED_BY_OWN,
         STUNG,
     ];
     let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRUSHED].into_iter().chain(attacked);
@@ -51,7 +52,7 @@ const SUFFOCATING_HURTS: f32 = 10.0;
 /// The same for breathing smoke.
 const SMOKE_HURTS: f32 = 2.0;
 /// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
-const SAFE_FALL: f32 = 4.0;
+pub(crate) const SAFE_FALL: f32 = 4.0;
 const FALL_HURTS: f32 = 7.0;
 
 /// How much health a fall takes, from how many blocks: or that would end as fast as this one, if water or snow broke it.

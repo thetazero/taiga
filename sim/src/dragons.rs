@@ -178,14 +178,11 @@ pub struct Bolt {
     age: f32,
     #[serde(skip)]
     by: Option<Biter>,
-    /// Whether it shoves whoever it hits, as in a fight.
-    #[serde(skip)]
-    shoves: bool,
 }
 
 impl Bolt {
     pub(crate) fn new(what: Thrown, from: Point, velocity: Vec3, size: f32, by: Biter) -> Self {
-        Self { what, pos: from, previous_pos: from, velocity, size, age: 0.0, by: Some(by), shoves: false }
+        Self { what, pos: from, previous_pos: from, velocity, size, age: 0.0, by: Some(by) }
     }
 
     pub(crate) fn hold_still(&mut self) {
@@ -680,8 +677,6 @@ impl Sim {
     ) -> Vec<(Victim, Harm)> {
         let size = dragon.life.size(dragon.kind);
         let hurts = damage(attack.strike, size);
-        // Whoever it fights is thrown back, but game isn't.
-        let fights = dragon.foe.is_some() || target.index.is_none();
         match attack.strike {
             Strike::Claws | Strike::Tail => {
                 let is_tail = attack.strike == Strike::Tail;
@@ -694,17 +689,16 @@ impl Sim {
                 let hit = std::iter::once(target).chain(more).filter(|t| !t.lost && in_reach(t));
                 let hit: Vec<_> = hit.filter(|t| is_clear(&self.world, dragon.middle(), t.at)).collect();
                 self.make_noise(Sound::Throw, dragon.middle());
-                let push = |t: &Target| match flat(t.at - dragon.pos).normalize_or_zero() {
-                    away if fights => away * if is_tail { 11.0 } else { 5.0 } + Vec3::Y * 3.0,
-                    _ => Vec3::ZERO,
+                let push = |t: &Target| {
+                    let away = flat(t.at - dragon.pos).normalize_or_zero();
+                    away * if is_tail { 11.0 } else { 5.0 } + Vec3::Y * 3.0
                 };
                 hit.iter().map(|t| (t.victim(), Harm::bite(Biter::of(dragon, hurts), push(t)))).collect()
             }
             Strike::Ice => {
                 let (from, size) = (dragon.mouth(), 0.8 + 0.3 * size);
                 let velocity = throw(target.at - from);
-                let ice = Bolt::new(Thrown::Ice, from, velocity, size, Biter::of(dragon, hurts));
-                self.bolts.push(Bolt { shoves: fights, ..ice });
+                self.bolts.push(Bolt::new(Thrown::Ice, from, velocity, size, Biter::of(dragon, hurts)));
                 self.make_noise(Sound::Throw, from);
                 Vec::new()
             }
@@ -779,8 +773,7 @@ impl Sim {
             return false;
         }
         if let (Some((who, _)), Some(by)) = (hit, &bolt.by) {
-            let push = if bolt.shoves { flat(direction) * 4.0 } else { Vec3::ZERO };
-            self.harm(who, Harm::bite(by.clone(), push));
+            self.harm(who, Harm::bite(by.clone(), flat(direction) * 4.0));
         }
         // Around whoever it hit, so it's at their feet.
         let middle = match hit {

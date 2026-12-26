@@ -1221,7 +1221,12 @@ impl Animal {
 
     /// Whether predators hunt it. Those in burrows are safe.
     fn is_prey(&self) -> bool {
-        self.kind.is_hunted() && !(self.asleep && self.home.is_some()) && self.den.is_none()
+        self.kind.is_hunted() && !self.is_underground()
+    }
+
+    /// Whether it's in its lodge or burrow, where nobody gets at it.
+    pub(crate) fn is_underground(&self) -> bool {
+        self.asleep && self.home.is_some() || self.den.is_some()
     }
 
     /// Whether others look out for its kind, or go by where it is: only a few are.
@@ -1394,7 +1399,9 @@ impl Animal {
             if free != moving[axis] {
                 if axis == 1 && moving.y < 0.0 {
                     self.on_ground = true;
-                    self.fell = self.velocity.y.powi(2) / (2.0 * GRAVITY);
+                    // Those with wings come down as softly as they like.
+                    let has_wings = !self.is_dead() && (self.kind.flies() || self.kind == Kind::IceDragon);
+                    self.fell = if has_wings { 0.0 } else { self.velocity.y.powi(2) / (2.0 * GRAVITY) };
                 }
                 // Not for brushing along something.
                 self.blocked |= axis != 1 && wanted[axis].abs() > 0.4 * wanted.length();
@@ -1428,7 +1435,7 @@ impl Animal {
     /// of blocks.
     pub(crate) fn is_smothered(&self, world: &World) -> bool {
         let is_in = |animal: &Self| world.has_no_air(animal.middle(), &animal.body());
-        if self.den.is_some() || self.in_nest || !is_in(self) {
+        if self.is_underground() || self.in_nest || !is_in(self) {
             return false;
         }
         let mut out = self.clone();
@@ -1694,15 +1701,24 @@ pub(crate) struct Biter {
     pub at: Point,
     /// How much health that takes.
     pub hurts: f32,
+    /// Whether it's in a fight, and doesn't hunt.
+    pub fights: bool,
 }
 
 impl Biter {
     pub fn of(animal: &Animal, hurts: f32) -> Self {
-        Self { kind: animal.kind, life: animal.life, who: Who::Animal(animal.tag), at: animal.pos, hurts }
+        Self {
+            kind: animal.kind,
+            life: animal.life,
+            who: Who::Animal(animal.tag),
+            at: animal.pos,
+            hurts,
+            fights: animal.foe.is_some(),
+        }
     }
 }
 
-/// What the bite of an animal does to another one that it caught.
+/// What the bite of an animal does to another one.
 fn caught(animal: &Animal, i: usize, hurts: f32) -> (Victim, Harm) {
     (Victim::Animal(i), Harm::bite(Biter::of(animal, hurts), Vec3::ZERO))
 }
@@ -3027,15 +3043,13 @@ impl Sim {
 
     /// Bite a player, if they're in reach. Returns whether they were.
     fn bite(&mut self, wolf: &Animal, id: PlayerId) -> bool {
-        let Some(body) = self.someone(id).map(|p| p.body()) else { return false };
         let from = wolf.middle();
+        let Some(nearest) = self.someone(id).map(|p| p.nearest(from)) else { return false };
         let (hurts, reach) = wolf.kind.bite();
-        let nearest = body.nearest(from);
         if from.distance(nearest) > reach || !bites_through(&self.world, from, nearest) {
             return false;
         }
-        let push = (body.pos - wolf.pos).with_y(0.0).normalize_or_zero() * 4.0;
-        self.harm(Victim::Player(id), Harm::bite(Biter::of(wolf, hurts), push));
+        self.harm(Victim::Player(id), Harm::bite(Biter::of(wolf, hurts), Vec3::ZERO));
         true
     }
 

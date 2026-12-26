@@ -15,6 +15,7 @@ use crate::{Point, Sim, TICK, TICK_RATE};
 use glam::Vec3;
 
 pub(crate) const KILLED_BY_PLAYER: &str = "Another player killed you.";
+pub(crate) const KILLED_BY_OWN: &str = "You died of your own weapon.";
 
 /// Someone who's alive, and can be hurt.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -56,9 +57,10 @@ impl By {
         }
     }
 
-    /// What a player is told if they die of it.
-    fn death(&self) -> &'static str {
+    /// What this player is told if they die of it.
+    fn death(&self, dies: PlayerId) -> &'static str {
         match self {
+            Self::Player(id) if *id == dies => KILLED_BY_OWN,
             Self::Accident(death) => death,
             Self::Player(_) => KILLED_BY_PLAYER,
             Self::Animal(biter) => match biter.kind {
@@ -92,7 +94,9 @@ impl Harm {
         Self { damage: Damage::Physical, amount, by: By::Player(by), from: Some(from), push }
     }
 
+    /// Teeth hold on, so only other blows `push`, and only whom it fights: game isn't thrown out of its reach, whoever that is.
     pub fn bite(biter: Biter, push: Vec3) -> Self {
+        let push = if biter.fights { push } else { Vec3::ZERO };
         let (amount, from) = (biter.hurts, Some(biter.at));
         Self { damage: Damage::Physical, amount, by: By::Animal(biter), from, push }
     }
@@ -146,7 +150,7 @@ impl Sim {
     ) -> Option<(Victim, f32)> {
         let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
         let animals = animals.filter_map(|(i, a)| Some((Victim::Animal(i), a.hit(from, direction)?)));
-        let players = self.those_up().filter_map(|p| Some((Victim::Player(p.id), p.body().hit(from, direction)?)));
+        let players = self.those_up().filter_map(|p| Some((Victim::Player(p.id), p.hit(from, direction)?)));
         animals.chain(players).filter(|(who, _)| !spared(*who)).min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
@@ -197,7 +201,7 @@ impl Sim {
         if self.vitals.health <= 0.0 {
             return;
         }
-        self.damage_player(harm.damage, harm.amount, harm.by.death());
+        self.damage_player(harm.damage, harm.amount, harm.by.death(self.id));
         self.player.velocity += harm.push;
         let sound = match harm.by {
             By::Animal(_) => Sound::Bite,
@@ -346,14 +350,53 @@ mod tests {
     }
 
     #[test]
+    fn dragons_come_down_softly_unless_they_are_dead() {
+        let falls = |kind: Kind| {
+            let mut world = made::world(1, 1);
+            let ground = world.prepare(0, 0);
+            let mut animal = Animal::at(kind, ground + Vec3::Y * 12.0);
+            let mut fell: f32 = 0.0;
+            for _ in 0..360 {
+                animal.step(&world, Vec3::ZERO, false);
+                fell = fell.max(animal.fell);
+            }
+            assert!(animal.on_ground, "{kind:?}");
+            fell
+        };
+        assert!([Kind::IceDragon, Kind::Eagle].map(falls) == [0.0; 2] && falls(Kind::Deer) > 10.0);
+    }
+
+    #[test]
+    fn blows_shove_in_a_fight_but_not_in_a_hunt_whoever_it_is() {
+        let shoves = |fights: bool| {
+            let mut sim = made::sim(1, 1);
+            let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::NEG_X);
+            let deer = Animal::at(Kind::Deer, sim.player.pos);
+            if fights {
+                dragon.anger_at(Who::Player(sim.id), sim.player.pos, 5.0);
+            }
+            sim.animals.all = vec![deer];
+            (sim.player.velocity, sim.animals.all[0].velocity) = (Vec3::ZERO, Vec3::ZERO);
+            for victim in [Victim::Animal(0), Victim::Player(sim.id)] {
+                sim.harm(victim, Harm::bite(Biter::of(&dragon, 1.0), Vec3::X * 4.0));
+            }
+            [sim.animals.all[0].velocity.x, sim.player.velocity.x]
+        };
+        assert_eq!([shoves(true), shoves(false)], [[4.0; 2], [0.0; 2]]);
+    }
+
+    #[test]
     fn bees_sting_animals_too() {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
         let mut hive = Hive::built(sim.player.pos.floor().as_ivec3() + IVec3::X * 3);
         hive.angry = 5.0;
         sim.hives = vec![hive];
-        sim.animals.all = vec![Animal::at(Kind::Deer, sim.player.pos + Vec3::X)];
+        let mut hare = Animal::at(Kind::Hare, sim.player.pos + Vec3::X);
+        (hare.asleep, hare.home) = (true, Some(hare.pos.floor().as_ivec3()));
+        sim.animals.all = vec![Animal::at(Kind::Deer, sim.player.pos + Vec3::X), hare];
         (0..90).for_each(|_| sim.tick_bees());
         assert!(sim.vitals.health < 100.0 && sim.animals.all[0].health < Kind::Deer.health());
+        assert_eq!(sim.animals.all[1].health, Kind::Hare.health(), "it's in its burrow");
     }
 }
