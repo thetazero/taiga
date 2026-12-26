@@ -3,7 +3,7 @@
 use crate::bees;
 use crate::boats;
 use crate::chat::Chat;
-use crate::cold::Cold;
+use crate::cold::{Cold, Glow};
 use crate::cover;
 use crate::debug::{self, Debug};
 use crate::dragons;
@@ -511,6 +511,7 @@ pub struct Renderer {
     chunks: HashMap<ChunkPos, ChunkBuffers>,
     lights: Lights,
     pub settings: Settings,
+    pub glow: Glow,
     far: Far<Option<FarTile>>,
     cover: cover::Around,
     /// Where chunks give way to the far view, in blocks from the eye.
@@ -587,6 +588,7 @@ impl Renderer {
             chunks: HashMap::new(),
             lights: Lights::default(),
             settings: Settings::default(),
+            glow: Glow::default(),
             far: Far::new(land.clone()),
             cover: cover::Around::default(),
             near_distance: 0.0,
@@ -616,6 +618,7 @@ impl Renderer {
         self.drawn_anew.clear();
         self.log = LogReader::default();
         self.breaking = None;
+        self.glow = Glow::default();
         // Meshes of the old world that are still being made go nowhere.
         self.meshes = start_meshing();
     }
@@ -719,6 +722,7 @@ impl Renderer {
         }
 
         self.update_breaking(sim);
+        self.glow.update(sim);
         self.room = if self.sight == Sight::Thermal { rooms::paint(sim) } else { Vec::new() };
 
         for pos in nearby {
@@ -847,6 +851,7 @@ impl Renderer {
         let field_of_view = self.settings.field_of_view();
         let mut camera =
             Camera::of_player(sim, &self.lights, &self.flow, self.here, field_of_view, self.perspective, t, playing);
+        camera.cold.glow = self.glow.shown;
         let View { from_eye, .. } = camera.view(field_of_view, self.aspect());
         let eye = camera.from.eye;
         let is_seen = |animal: &Animal| {
