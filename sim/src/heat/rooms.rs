@@ -53,6 +53,11 @@ pub struct Room {
 }
 
 impl Room {
+    /// The room around a block of air, also if it isn't simulated. That's only its cells and holes.
+    pub fn around(world: &World, start: IVec3) -> Option<Self> {
+        survey(world, start).ok()
+    }
+
     /// Something in it makes this much smoke, next to a campfire.
     pub(super) fn add_smoke(&mut self, from: IVec3, makes: f32) {
         if !self.fires.contains(&from) {
@@ -220,7 +225,6 @@ pub(crate) fn is_same_wall(a: Block, b: Block) -> bool {
 }
 
 /// The room around a block of air, or else cells there that aren't in one. That's only its cells and holes.
-#[cfg(test)]
 fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3>> {
     survey_until(world, start, |_| false)
 }

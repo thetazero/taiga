@@ -25,10 +25,13 @@ const HOLE: [u8; 4] = [255, 30, 230, 150];
 /// The room that the player is in, or else the one that they look into.
 pub fn paint(sim: &Sim) -> Vec<Vertex> {
     let looked_into = || {
-        let at = sim.looked_at(SHOWN)?;
-        SIDES.iter().find_map(|side| sim.heat.room_at(at + side))
+        let (at, look) = (sim.looked_at(SHOWN)?, sim.player.look_direction());
+        // Whether anything warms it or not.
+        let mut seen = SIDES.iter().filter(|side| side.as_vec3().dot(look) < 0.0);
+        seen.find_map(|side| Room::around(&sim.world, at + side))
     };
-    sim.heat.room().or_else(looked_into).map_or(Vec::new(), |room| faces(room, sim.player.pos))
+    let room = sim.heat.room().cloned().or_else(looked_into);
+    room.map_or(Vec::new(), |room| faces(&room, sim.player.pos))
 }
 
 fn faces(room: &Room, player: Point) -> Vec<Vertex> {
@@ -77,10 +80,11 @@ fn is_edge(cells: &PlaceSet<IVec3>, p: IVec3, side: IVec3, way: IVec3) -> bool {
     !cells.contains(&(p + way)) || cells.contains(&(p + way + side))
 }
 
-/// Whether a cell that's open on a side is only as deep as a hole in a wall: there's room behind it, and it's narrow.
+/// Whether a cell that's open on a side is in a wall: it's narrow, and there's a wider place behind it.
 fn is_in_wall(room: &Room, p: IVec3, side: IVec3) -> bool {
-    let reaches = |way: IVec3| (1..=WIDE).take_while(|&i| room.cells.contains(&(p + way * i))).count() as i32;
-    let is_narrow = |way: IVec3| reaches(way) + 1 + reaches(-way) <= WIDE;
+    let reaches = |p: IVec3, way: IVec3| (1..=WIDE).take_while(|&i| room.cells.contains(&(p + way * i))).count() as i32;
+    let width = |p: IVec3, way: IVec3| reaches(p, way) + 1 + reaches(p, -way);
+    let is_narrow = |way| width(p, way) <= WIDE.min(width(p - side, way) - 1);
     room.cells.contains(&(p - side)) && along(side).into_iter().any(is_narrow)
 }
 
@@ -94,7 +98,8 @@ mod tests {
 
     /// How many faces there are of each: walls, edges and holes.
     fn count(cells: &[IVec3], holes: &[(IVec3, IVec3)]) -> [usize; 3] {
-        let room = Room { cells: cells.iter().copied().collect(), holes: holes.to_vec(), ..Room::default() };
+        let mut room = Room::default();
+        (room.cells, room.holes) = (cells.iter().copied().collect(), holes.to_vec());
         let faces = faces(&room, Vec3::ZERO.into());
         [WALL, EDGE, HOLE].map(|color| faces.iter().filter(|v| v.color == color).count() / 4)
     }
@@ -118,5 +123,13 @@ mod tests {
         let with_hole: Vec<_> = room.iter().copied().chain([hole]).collect();
         let [walls, edges, holes] = count(&room, &[]);
         assert_eq!((count(&with_hole, &[(hole, IVec3::Y)]), holes), ([walls - 1, edges, 1], 0));
+    }
+
+    #[test]
+    fn the_pane_by_a_slab_is_at_the_wall_in_a_low_room_too() {
+        let room: Vec<_> = (0..50).map(|i| IVec3::new(i / 10, i % 2, i / 2 % 5)).collect();
+        let [walls, edges, _] = count(&room, &[]);
+        // It's at the floor, where the pane has no line.
+        assert_eq!(count(&room, &[(IVec3::new(4, 0, 2), IVec3::X)]), [walls - 1, edges - 1, 1]);
     }
 }

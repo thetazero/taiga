@@ -1474,13 +1474,18 @@ fn fall_fragment(in: FallVertex) -> @location(0) vec4f {
 // What thermal vision shows of a room.
 struct RoomVertex {
     @builtin(position) clip: vec4f,
-    @location(0) @interpolate(flat) color: vec4f,
+    @location(0) color: vec4f,
 }
 
 @vertex
 fn room_vertex(@location(0) at: vec3f, @location(1) color: vec4f) -> RoomVertex {
-    let clip = globals.view_proj * vec4f(near_eye(at) - globals.eye, 1.0);
-    return RoomVertex(clip, vec4f(pow(color.rgb, vec3f(2.2)), color.a));
+    let from_eye = near_eye(at) - globals.eye;
+    // What hides the walls hides this too.
+    var seen = 1.0 - snow_veil(from_eye);
+    if globals.medium != 0u {
+        seen *= 1.0 - murk(from_eye);
+    }
+    return RoomVertex(globals.view_proj * vec4f(from_eye, 1.0), vec4f(pow(color.rgb, vec3f(2.2)), color.a * seen));
 }
 
 @fragment
