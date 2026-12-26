@@ -3,7 +3,7 @@
 
 use crate::far::Vertex;
 use glam::{IVec3, Vec3};
-use taiga_sim::heat::Room;
+use taiga_sim::heat::{Room, lets_air_by};
 use taiga_sim::places::PlaceSet;
 use taiga_sim::torus::near;
 use taiga_sim::{Point, Sim};
@@ -31,12 +31,15 @@ pub fn paint(sim: &Sim) -> Vec<Vertex> {
         seen.find_map(|side| Room::around(&sim.world, at + side))
     };
     let room = sim.heat.room().cloned().or_else(looked_into);
-    room.map_or(Vec::new(), |room| faces(&room, sim.player.pos))
+    let is_open = |p| sim.world.at(p).is_none_or(lets_air_by);
+    room.map_or(Vec::new(), |room| faces(&room, is_open, sim.player.pos))
 }
 
-fn faces(room: &Room, player: Point) -> Vec<Vertex> {
+/// `is_open` is whether air gets through a block outside: there's a gap over or under a slab, but that's a wall otherwise.
+fn faces(room: &Room, is_open: impl Fn(IVec3) -> bool, player: Point) -> Vec<Vertex> {
     let here = player.floor().as_ivec3();
-    let in_walls: Vec<_> = room.holes.iter().filter(|&&(p, side)| is_in_wall(room, p, side)).collect();
+    let is_deep = |&&(p, side): &&(IVec3, IVec3)| is_open(p + side) && is_in_wall(room, p, side);
+    let in_walls: Vec<_> = room.holes.iter().filter(is_deep).collect();
     let mut cells = room.cells.clone();
     in_walls.iter().for_each(|(p, _)| _ = cells.remove(p));
     let is_hole = |p, side| room.holes.contains(&(p, side)) || in_walls.contains(&&(p + side, side));
@@ -98,9 +101,14 @@ mod tests {
 
     /// How many faces there are of each: walls, edges and holes.
     fn count(cells: &[IVec3], holes: &[(IVec3, IVec3)]) -> [usize; 3] {
+        count_with(cells, holes, true)
+    }
+
+    /// `is_open` is whether they're open, rather than a slab.
+    fn count_with(cells: &[IVec3], holes: &[(IVec3, IVec3)], is_open: bool) -> [usize; 3] {
         let mut room = Room::default();
         (room.cells, room.holes) = (cells.iter().copied().collect(), holes.to_vec());
-        let faces = faces(&room, Vec3::ZERO.into());
+        let faces = faces(&room, |_| is_open, Vec3::ZERO.into());
         [WALL, EDGE, HOLE].map(|color| faces.iter().filter(|v| v.color == color).count() / 4)
     }
 
@@ -126,10 +134,12 @@ mod tests {
     }
 
     #[test]
-    fn the_pane_by_a_slab_is_at_the_wall_in_a_low_room_too() {
-        let room: Vec<_> = (0..50).map(|i| IVec3::new(i / 10, i % 2, i / 2 % 5)).collect();
+    fn the_pane_by_a_slab_is_at_the_wall_under_a_sloped_roof_too() {
+        let all = (0..75).map(|i| IVec3::new(i / 15, i % 3, i / 3 % 5));
+        // It's lower along the wall.
+        let room: Vec<_> = all.filter(|p| p.x < 4 || p.y < 2).collect();
         let [walls, edges, _] = count(&room, &[]);
         // It's at the floor, where the pane has no line.
-        assert_eq!(count(&room, &[(IVec3::new(4, 0, 2), IVec3::X)]), [walls - 1, edges - 1, 1]);
+        assert_eq!(count_with(&room, &[(IVec3::new(4, 0, 2), IVec3::X)], false), [walls - 1, edges - 1, 1]);
     }
 }
