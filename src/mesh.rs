@@ -8,6 +8,7 @@ use taiga_sim::Sim;
 use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE, in_chunk};
 use taiga_sim::driving::driven_from;
+use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
@@ -249,6 +250,8 @@ struct Padded {
     /// under it.
     tops: Vec<i32>,
     shade: Vec<i32>,
+    /// How high water ever was in each column.
+    levels: Vec<i32>,
     light: Light,
     /// These are as in `Neighborhood`, but relative to the chunk.
     fills: Places<IVec3, u8>,
@@ -259,7 +262,7 @@ impl Padded {
 
     fn new(around: &Neighborhood, light: Light) -> Self {
         let mut blocks = Vec::with_capacity((Self::WIDTH * Self::WIDTH * HEIGHT) as usize);
-        let (mut tops, mut shade) = (Vec::new(), Vec::new());
+        let (mut tops, mut shade, mut levels) = (Vec::new(), Vec::new(), Vec::new());
         let origin = IVec3::new(around.pos.x * SIZE, 0, around.pos.z * SIZE);
         let fills = around.fills.iter().map(|(p, &fill)| (p - origin, fill)).collect();
         for x in -1..=SIZE {
@@ -275,10 +278,11 @@ impl Padded {
                     |b: Block| b.torch().is_some() || b.is_ladder() || b.is_sign() || b.is_hive() || b.is_opened();
                 let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
                 tops.push(hung.unwrap_or(top));
+                levels.push(chunk.level(x, z));
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
             }
         }
-        Self { blocks, tops, shade, light, fills }
+        Self { blocks, tops, shade, levels, light, fills }
     }
 
     /// Nothing but a block, and those under and over it.
@@ -288,7 +292,9 @@ impl Padded {
         for (y, block) in (p.y - 1..).zip(column).filter(|(y, _)| (0..HEIGHT).contains(y)) {
             blocks[(Self::column(p) * HEIGHT + y) as usize] = block;
         }
-        Self { blocks, tops: vec![0; area], shade: vec![0; area], light: Light::default(), fills: Places::default() }
+        let flat = || vec![0; area];
+        let (light, fills) = (Light::default(), Places::default());
+        Self { blocks, tops: flat(), shade: flat(), levels: flat(), light, fills }
     }
 
     /// What there is around the block in a cell, if that's in water: that, or some kind of ice.
@@ -454,10 +460,17 @@ impl Looseness {
     }
 }
 
-/// Whether there's air over water.
+/// Whether there's air over water. Also under a block that's right over a lake, as the surface is a bit lower than that.
+/// But not under one that's down in it: water is pressed against that, unless it's known to be less full.
 fn is_surface(blocks: &Padded, p: IVec3) -> bool {
-    let above = p + IVec3::Y;
-    blocks.has_water(p) && !blocks.has_water(above) && !blocks.has_ice(above)
+    let above = blocks.get(p + IVec3::Y);
+    // Water around a block is always recorded, as `FULL` if nothing happened to it, however deep it is.
+    let usual = if blocks.around(p).is_some() { (FULL * 16.0) as u8 } else { 16 };
+    let is_part_full = blocks.fills.get(&p).map(|&f| sixteenths(f)).is_some_and(|fill| fill < 16 && fill != usual);
+    // Big lakes are always as high, also if water that was poured on one once stood higher.
+    let is_lake = p.y == WATER_LEVEL;
+    let is_pressed = above.is_opaque() && !is_lake && !is_part_full && p.y < blocks.levels[Padded::column(p) as usize];
+    blocks.has_water(p) && !blocks.has_water(p + IVec3::Y) && !blocks.has_ice(p + IVec3::Y) && !is_pressed
 }
 
 /// How full a cell of water at the surface is.
@@ -513,6 +526,12 @@ fn water_height(blocks: &Padded, p: IVec3, corner: IVec3) -> f32 {
         }
     }
     sum / count
+}
+
+/// Whether what's right over a cell of water doesn't touch it everywhere, so that its surface shows between them.
+fn has_gap_over(blocks: &Padded, p: IVec3) -> bool {
+    let corners = [IVec3::new(-1, 0, -1), IVec3::new(1, 0, -1), IVec3::new(1, 0, 1), IVec3::new(-1, 0, 1)];
+    is_surface(blocks, p) && corners.into_iter().any(|corner| water_height(blocks, p, corner) < 1.0)
 }
 
 fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: Block, buried: u8) {
@@ -678,8 +697,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         let into = lowest.filter(|&y| blocks.has_water(p + out - IVec3::Y * y));
         // Those who are down in loose snow see what's in it.
         let hidden = front.is_opaque() && (front != Block::Snow || block == Block::Snow);
+        let shows_under = is_water && out.y > 0 && front.is_opaque() && has_gap_over(blocks, p);
         let in_pane = block == Block::Glass && front == Block::Glass;
-        if hidden || in_pane || (is_by_water && !steps) {
+        if (hidden && !shows_under) || in_pane || (is_by_water && !steps) {
             continue;
         }
         // The surface goes on over there.
@@ -736,7 +756,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
                 if is_bottom && let Some(down) = into {
                     pos.y -= down as f32 - water_height(blocks, p + out - IVec3::Y * down, right * r - out);
                 }
-                Lit { shade: face_light, level: blocks.light.get(p + out) }
+                // There's no light in the block over it, only what gets under that.
+                Lit { shade: face_light, level: blocks.light.get(if shows_under { p } else { p + out }) }
             } else {
                 corner_light(blocks, p + out, out, right * r, up * u).times(face_light)
             };
@@ -1877,6 +1898,64 @@ mod tests {
         assert!(level > 10 && sloping > 10, "{level} {sloping}");
     }
 
+    /// The surface of a lake goes on under what's built right over it, but what's down in the lake has none under it.
+    #[test]
+    fn a_lake_has_a_surface_under_what_is_built_over_it() {
+        const TOP: i32 = WATER_LEVEL;
+        let middle = IVec3::new(8, 0, 8);
+        // How high the parts of the surface in the middle are, with stone there, and the water under it so full, maybe
+        // around another block.
+        let surfaces_around = |under: Option<Block>, stone: std::ops::RangeInclusive<i32>, fill: Option<u8>| {
+            let mut chunk = Chunk::default();
+            for (x, z) in all_columns() {
+                (TOP - 4..=TOP).for_each(|y| chunk.set(x, y, z, Block::Water));
+            }
+            // Some was poured on it, and ran off.
+            for (x, z) in all_columns() {
+                chunk.set(x, TOP + 1, z, Block::Water);
+                chunk.set(x, TOP + 1, z, Block::Air);
+            }
+            for (x, z) in (7..10).flat_map(|x| (7..10).map(move |z| (x, z))) {
+                if let Some(under) = under {
+                    chunk.set(x, stone.start() - 1, z, under);
+                }
+                stone.clone().for_each(|y| chunk.set(x, y, z, Block::Stone));
+            }
+            let air = &*AIR;
+            let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
+            chunks[4] = Arc::new(chunk);
+            let around = Neighborhood {
+                pos: ChunkPos::new(0, 0),
+                chunks,
+                buried: Places::default(),
+                fills: all_columns().filter_map(|(x, z)| Some((IVec3::new(x, stone.start() - 1, z), fill?))).collect(),
+                stripped: PlaceSet::default(),
+            };
+            let water = around.mesh_in(Light::unlit(&around.chunks)).water;
+            let faces = water.chunks(4).map(|face| [0, 1, 2, 3].map(|i| Vec3::from(face[i].pos)));
+            let is_there = |face: &[Vec3; 4]| {
+                let (low, high) = (face[0].min(face[2]), face[0].max(face[2]));
+                low.y == high.y && low.y > (TOP - 4) as f32 && low.x == middle.x as f32 && low.z == middle.z as f32
+            };
+            faces.filter(is_there).map(|face| face[0].y).collect::<Vec<_>>()
+        };
+        let surfaces = |stone, fill| surfaces_around(None, stone, fill);
+        let open = TOP as f32 + FULL;
+        assert_eq!(surfaces(TOP + 5..=TOP + 5, None), [open]);
+        assert_eq!(surfaces(TOP + 1..=TOP + 1, None), [open]);
+        // It touches the stone, and would flicker.
+        assert!(surfaces(TOP + 1..=TOP + 1, Some(16)).is_empty());
+        // Only the one over it.
+        assert_eq!(surfaces(TOP - 1..=TOP - 1, None), [open]);
+        assert_eq!(surfaces(TOP - 1..=TOP - 1, Some(16)), [open]);
+        // It sank, and there's air between them.
+        assert_eq!(surfaces(TOP - 1..=TOP - 1, Some(4)), [TOP as f32 - 1.75, open]);
+        // The same with a fence in the water, where it's always known how full that is.
+        assert_eq!(surfaces_around(Some(Block::Fence), TOP - 1..=TOP - 1, Some(14)), [open]);
+        assert_eq!(surfaces_around(Some(Block::Fence), TOP - 1..=TOP - 1, Some(4)), [TOP as f32 - 1.75, open]);
+        assert_eq!(surfaces_around(Some(Block::Fence), TOP + 1..=TOP + 1, Some(14)), [open]);
+    }
+
     /// Water looks the same with a fence or a slab in it, and it ends where that's dry.
     #[test]
     fn water_goes_on_around_what_stands_in_it() {
@@ -2054,7 +2133,7 @@ mod tests {
     }
 
     /// Up to where water could be, everything is drawn anyway.
-    const OVER_WATER: i32 = taiga_sim::generate::WATER_LEVEL;
+    const OVER_WATER: i32 = WATER_LEVEL;
 
     #[test]
     fn open_gates_and_doors_are_seen_however_high_they_are_stacked() {
