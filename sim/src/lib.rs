@@ -97,6 +97,7 @@ pub mod nests;
 pub(crate) mod net;
 pub mod news;
 pub mod noise;
+pub mod opening;
 mod overland;
 pub mod overview;
 mod paths;
@@ -118,6 +119,7 @@ pub mod rules;
 pub mod saplings;
 pub mod save;
 pub mod schematic;
+mod seats;
 mod senses;
 pub mod server;
 pub mod shape;
@@ -173,7 +175,7 @@ pub use boats::Boat;
 pub use character::Character;
 pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest, OpenChest};
 pub use chunk::{Chunk, ChunkPos};
-pub use client::Client;
+pub use client::{Client, Wait};
 pub use climate::{Forced, Season, Weather};
 pub use crops::{Berry, Bush, Crop, Sown};
 pub use drops::Drop;
@@ -185,7 +187,7 @@ pub use item::{
     LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
     TALLOW_CANDLE, TORCH,
 };
-pub use key::{Key, Me};
+pub use key::{Key, Me, keep_secret};
 pub use land::Land;
 pub use meat::{Cure, Meat, Piece};
 pub use metal::{Metal, Tool};
@@ -197,7 +199,8 @@ pub const LOAD_RADIUS: i32 = 16;
 pub const FAR_VIEW: i32 = 2048;
 
 pub use nearby::{Lookout, Nearby};
-pub use net::{Guard, LONGEST_PASSWORD, PORT, Refusal, fits_password};
+pub use net::{Guard, LONGEST_PASSWORD, NOT_LISTED, PORT, Refusal, fits_password};
+pub use opening::{Opening, countdown};
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use point::{Flat, Point};
 pub use rules::Rules;

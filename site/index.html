@@ -37,6 +37,10 @@
 
   .version { --dot: round(down, 4px, var(--pixel)); font-size: calc(8 * var(--dot)); margin-top: calc(4 * var(--dot)); text-indent: var(--dot); color: var(--yellow); text-shadow: calc(var(--dot) / 2) calc(var(--dot) / 2) #000c; }
 
+  /* Only until the server opens, in place of the version. */
+  .opens { white-space: nowrap; }
+  .opens:not([hidden]) + p { display: none; }
+
   /* Heat is on the left of the bar. */
   .heat { --at: 50%; }
   .heat img + img { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--at)) 0 0); }
@@ -66,6 +70,19 @@
   li a { padding: 8px 0; color: inherit; }
   li.live b { color: var(--yellow); }
 
+  /* What a Mac needs to run it. */
+  dialog { --dot: round(down, 2px, var(--pixel)); width: min(calc(340 * var(--dot)), 100vw - 32px); max-height: calc(100vh - 32px); margin: auto; padding: 28px; border: 0; overflow: auto; background: #14171b; color: var(--white); font: inherit; font-size: calc(8 * var(--dot)); line-height: 1.6; }
+  dialog::backdrop { background: #000a; }
+  dialog h2 { font: inherit; color: var(--yellow); }
+  dialog p { margin: 16px 0; }
+  dialog code { display: block; padding: 12px; background: var(--space); font: 14px/1.5 monospace; overflow-wrap: anywhere; user-select: all; }
+  dialog div { display: flex; flex-wrap: wrap; gap: var(--gap); margin: var(--gap) 0 24px; }
+  dialog button { padding: 12px 16px; border: 0; background: var(--button); color: inherit; font: inherit; cursor: pointer; }
+  dialog button:hover { background: var(--pointed-at); }
+  dialog button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+  dialog a { color: inherit; }
+  dialog a:hover { color: var(--yellow); }
+
   @media (min-width: 1100px) {
     body { --dot: round(down, 3px, var(--pixel)); }
     h1 { --dot: round(down, 16px, var(--pixel)); }
@@ -82,6 +99,8 @@
     .pair, .pair + .pair { grid-template-columns: 1fr; height: auto; }
     .pair figure, .whole { aspect-ratio: 4 / 3; }
     .space { padding: 10vh 16px 7vh; }
+    .opens { --dot: round(down, 3px, var(--pixel)); }
+    .opens time { display: block; margin-top: calc(2 * var(--dot)); }
     nav { flex-direction: column; align-items: center; }
     h1 { --dot: round(down, 8px, var(--pixel)); }
     .tall { aspect-ratio: 3 / 4; }
@@ -99,6 +118,7 @@
     </video>
     <div>
       <h1>TAIGA</h1>
+      <div class="version opens" role="timer" hidden>Opens in <time></time></div>
       <p class="version">{version}</p>
     </div>
     <nav aria-label="Download">
@@ -140,11 +160,61 @@
     </details>
   </footer>
 </main>
+<dialog aria-labelledby="mac">
+  <h2 id="mac">Your Mac won't trust this</h2>
+  <p>Apple wants $99 a year to call an app trusted. I'm not paying that, so your Mac blocks the game if your browser downloads it.</p>
+  <p>This gets around it. Open Terminal, paste this and press Enter. It downloads the game to your home folder and starts it:</p>
+  <code></code>
+  <div><button type="button" class="copy">Copy</button><button type="button" class="close">Close</button></div>
+  <p>Or <a>download it</a> anyway: open it once, then choose "Open Anyway" in System Settings, under Privacy &amp; Security.</p>
+</dialog>
 <script>
   // Zooming, or going to another screen, changes it.
   const measure = () => document.documentElement.style.setProperty('--pixel', `${1 / devicePixelRatio}px`);
   measure();
   addEventListener('resize', measure);
+
+  // The same countdown as in the game, by the clock of whoever sent the page, as this one's may be wrong.
+  const countdown = (seconds) => {
+    const [days, hours, minutes] = [86400, 3600, 60].map((unit) => Math.floor(seconds / unit));
+    const two = (number) => String(number).padStart(2, '0');
+    const time = `${hours ? `${hours % 24}:` : ''}${two(minutes % 60)}:${two(seconds % 60)}`;
+    return days ? `${days} ${days === 1 ? 'day' : 'days'} ${time}` : time;
+  };
+  (async () => {
+    const answer = await fetch('opens', { cache: 'no-store' }).catch(() => null);
+    const at = Date.parse(answer?.ok ? (await answer.text()).trim() : '');
+    if (Number.isNaN(at)) return;
+    const ahead = Date.now() - (Date.parse(answer.headers.get('date')) || Date.now());
+    const opens = document.querySelector('.opens');
+    opens.title = new Date(at).toLocaleString('en', { dateStyle: 'full', timeStyle: 'short' });
+    const show = () => {
+      const left = Math.ceil((at - (Date.now() - ahead)) / 1000);
+      opens.hidden = left <= 0;
+      opens.querySelector('time').textContent = countdown(left);
+      if (left > 0) setTimeout(show, 200);
+    };
+    show();
+  })();
+
+  // Macs block what a browser downloaded, but not what curl did.
+  const mac = document.querySelector('dialog'), command = mac.querySelector('code'), copy = mac.querySelector('.copy');
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[href$="-mac.zip"]');
+    if (!link || mac.contains(link) || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    const folder = link.href.split('/').pop().replace('.zip', '');
+    command.textContent = `cd ~ && curl -fL ${link.href} -o taiga.zip && unzip -oq taiga.zip && ./${folder}/taiga`;
+    mac.querySelector('a').href = link.href;
+    copy.textContent = 'Copy';
+    mac.showModal();
+  });
+  copy.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(command.textContent);
+    copy.textContent = 'Copied';
+  });
+  mac.querySelector('.close').addEventListener('click', () => mac.close());
+  mac.addEventListener('click', ({ target }) => { if (target === mac) mac.close(); });
 
   const heat = document.querySelector('.heat');
   heat.querySelector('input').addEventListener('input', ({ target }) => heat.style.setProperty('--at', `${target.value}%`));
