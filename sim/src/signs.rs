@@ -233,8 +233,11 @@ mod tests {
     fn one_is_put_up_written_on_and_forgotten_when_it_comes_down() {
         let (mut sim, p) = builder();
         let bottom = p.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        sim.player.look_at(bottom);
+        assert_eq!((sim.sign_to_put(), sim.sign_to_write()), (Some(p), None));
         click(&mut sim, bottom);
         assert_eq!(sim.world.at(p), Some(Block::LarchSign));
+        assert!(sim.is_writable(p));
         // A click on it is for writing, whatever is in hand.
         sim.player.look_at(bottom + Vec3::Y * 0.7);
         assert_eq!(sim.sign_to_write(), Some(p));
