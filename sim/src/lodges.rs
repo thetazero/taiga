@@ -1331,8 +1331,9 @@ mod tests {
         let mut sim = lake(12.5, 0);
         assert!(lodges(&mut sim).is_empty(), "nobody lives there");
         beavers(&mut sim, 3);
-        // As if the land loads again.
+        // As if the land loads again: what was known of it went with it, or they'd build one.
         sim.animals.ecology.lodges.squares.clear();
+        sim.animals.ecology.lodges.places.clear();
         settle(&mut sim);
         let [lodge] = &sim.animals.ecology.lodges.all[..] else { panic!("they share one") };
         let (middle, pile) = (lodge.middle, stored(&sim).ceil() as usize);
