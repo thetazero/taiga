@@ -535,7 +535,29 @@ impl World {
         if !blocks.iter().all(|&(p, block)| self.at(p).is_some_and(|here| makes_room(here, block))) {
             return false;
         }
+        // The snow that lay there lies on top of it.
+        let mut tops: HashMap<(i32, i32), i32> = HashMap::default();
+        for (p, _) in blocks.iter().filter(|b| b.1 == Block::Lodge) {
+            let top = tops.entry((p.x, p.z)).or_insert(p.y);
+            *top = p.y.max(*top);
+        }
+        let layers = |x: i32, z: i32| -> i32 {
+            let cells = (lodge.middle.y - 1..lodge.middle.y + 8).filter_map(|y| self.snow_at(IVec3::new(x, y, z)));
+            cells.map(|(layers, _)| i32::from(layers)).sum()
+        };
+        let snow: Vec<_> = tops.into_iter().map(|((x, z), y)| (IVec3::new(x, y, z), layers(x, z))).collect();
         blocks.into_iter().for_each(|(p, block)| self.rework(p, block));
+        for (top, layers) in snow {
+            if layers == 0 || self.at(top) != Some(Block::Lodge) {
+                continue;
+            }
+            for up in 0..=layers / 8 {
+                let p = top + IVec3::Y * (up + 1);
+                if self.at(p).is_some_and(|b| b == Block::Air || b.is_snow()) {
+                    self.set_layers(p, (layers - up * 8).min(8) as u8);
+                }
+            }
+        }
         let luck = place_hash01(self.seed() ^ 0xBEA, lodge.middle.x, lodge.middle.z);
         // Some are left.
         let count = (3 + (luck * 6.0) as usize).min(lodge.trees.len() / 2);
@@ -1349,6 +1371,21 @@ mod tests {
         // Its walls go around what grew there, but its room has to be open.
         assert!([Block::SpruceLog, Block::Stump, Block::Mud].iter().all(|b| makes_room(*b, Block::Lodge)));
         assert!(!makes_room(Block::Mud, Block::Air));
+    }
+
+    #[test]
+    fn snow_lies_on_a_lodge_that_turns_up_in_winter() {
+        for (day, snowy) in [(1.5, false), (14.5, true)] {
+            let mut sim = lake(day, 1);
+            let lodge = lodges(&mut sim).remove(0);
+            let blocks = lodge.blocks(&sim.world.land);
+            let tops = blocks.iter().filter(|(p, b)| {
+                *b == Block::Lodge && !blocks.contains(&(*p + IVec3::Y, Block::Lodge)) && p.y >= lodge.middle.y
+            });
+            let (all, under) =
+                tops.fold((0, 0), |(all, under), (p, _)| (all + 1, under + i32::from(sim.world.snow_above(*p) > 0)));
+            assert!(if snowy { under > all / 2 } else { under == 0 }, "day {day}: snow on {under} of {all}");
+        }
     }
 
     #[test]
