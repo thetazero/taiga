@@ -279,6 +279,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::bees::Hive;
+    use crate::heat::SIDES;
     use crate::item::{ARMOR, Item};
     use crate::metal::Metal;
     use crate::{Block, Input, made};
@@ -386,17 +387,31 @@ mod tests {
     }
 
     #[test]
-    fn bees_sting_animals_too() {
+    fn bees_sting_whoever_they_get_to_first() {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
-        let mut hive = Hive::built(sim.player.pos.floor().as_ivec3() + IVec3::X * 3);
+        let mut hive = Hive::built(sim.player.pos.floor().as_ivec3() + IVec3::new(5, 2, 0));
         hive.angry = 5.0;
         sim.hives = vec![hive];
         let mut hare = Animal::at(Kind::Hare, sim.player.pos + Vec3::X);
         (hare.asleep, hare.home) = (true, Some(hare.pos.floor().as_ivec3()));
-        sim.animals.all = vec![Animal::at(Kind::Deer, sim.player.pos + Vec3::X), hare];
-        (0..90).for_each(|_| sim.tick_bees());
-        assert!(sim.vitals.health < 100.0 && sim.animals.all[0].health < Kind::Deer.health());
-        assert_eq!(sim.animals.all[1].health, Kind::Hare.health(), "it's in its burrow");
+        let deer = Animal::at(Kind::Deer, sim.player.pos + Vec3::X * 3.0);
+        let cell = deer.middle().floor().as_ivec3();
+        sim.animals.all = vec![deer, hare];
+        // Who lost health in a while: the player, the deer, and the hare, which is in its burrow.
+        let stings = |sim: &mut Sim| {
+            sim.vitals.health = 100.0;
+            sim.animals.all[0].health = Kind::Deer.health();
+            sim.hives[0].angry = 5.0;
+            (0..90).for_each(|_| sim.tick_bees());
+            let [deer, hare] = [0, 1].map(|i| &sim.animals.all[i]).map(|a| a.health < a.kind.health());
+            [sim.vitals.health < 100.0, deer, hare]
+        };
+        assert_eq!(stings(&mut sim), [false, true, false], "the deer is closer");
+        // With walls all around it.
+        for side in SIDES {
+            sim.world.set(cell + side, Block::Stone);
+        }
+        assert_eq!(stings(&mut sim), [true, false, false]);
     }
 }

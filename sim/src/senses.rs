@@ -246,6 +246,10 @@ mod tests {
         assert!(wolf.notices(&deer) && !wolf.fears(&deer));
         wolf.asleep = true;
         assert!(!wolf.notices(&deer));
+        wolf.asleep = false;
+        let still = |at: glam::Vec3| Creature::animal(0, &Animal::at(Kind::Deer, Point::from(at)));
+        assert!(wolf.notices(&still(glam::Vec3::X * 9.0)));
+        assert!(!wolf.notices(&still(glam::Vec3::new(9.0, -20.0, 0.0))), "it's in a mine far below");
     }
 
     #[test]

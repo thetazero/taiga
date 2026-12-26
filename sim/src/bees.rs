@@ -17,17 +17,20 @@ use crate::damage::{Damage, Harm, Victim};
 use crate::fires::Fire;
 use crate::flowers::{self, bloom};
 use crate::food::Batch;
+use crate::footing::filled;
 use crate::forage::{FINDS_BERRIES, FINDS_BERRIES_UP};
 use crate::generate::{Species, Tree};
 use crate::hash::HashMap;
+use crate::heat::SIDES;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::center;
-use crate::places::same;
+use crate::places::{PlaceSet, Places, same};
 use crate::players::chunks_from;
 use crate::torus::{near, off};
 use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 /// The most combs of honey in a hive that someone built, and how many steps nests and hives look fuller in.
 pub const COMBS: u8 = 3;
@@ -351,7 +354,7 @@ impl Sim {
         self.hives = hives;
     }
 
-    /// Bees that are angry sting everyone around, but for those in a burrow or a lodge.
+    /// Bees that are angry sting whoever is the closest of those they get to.
     fn sting(&mut self) {
         let mut stinging = Vec::new();
         for hive in self.hives.iter_mut().filter(|h| h.angry > 0.0) {
@@ -362,19 +365,47 @@ impl Sim {
         if stinging.is_empty() {
             return;
         }
+        for hive in stinging {
+            if let Some((who, at)) = self.closest_to_bees(hive) {
+                self.harm(who, Harm::accident(Damage::Physical, STING, STUNG, Some(hive)));
+                self.make_noise(Sound::Buzz, at);
+            }
+        }
+    }
+
+    /// Whom bees get to first from their hive, through the air, and where that is. They don't get into burrows and lodges, and
+    /// don't follow anyone under water.
+    fn closest_to_bees(&self, hive: Point) -> Option<(Victim, Point)> {
         let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && !a.is_underground());
         let animals = animals.map(|(i, a)| (Victim::Animal(i), a.middle(), a.middle()));
         let players = self.those_up();
         let players = players.map(|p| (Victim::Player(p.id), p.player.pos + Vec3::Y, p.player.eye(1.0)));
-        let stung = animals.chain(players).filter_map(|(who, at, head)| {
-            let hive = stinging.iter().find(|hive| hive.distance(at) < FOLLOW)?;
-            // Nor do they follow anyone under water.
-            (!self.world.is_in_water(head)).then_some((who, at, *hive))
-        });
-        for (who, at, hive) in stung.collect::<Vec<_>>() {
-            self.harm(who, Harm::accident(Damage::Physical, STING, STUNG, Some(hive)));
-            self.make_noise(Sound::Buzz, at);
+        let around = animals
+            .chain(players)
+            .filter(|(_, at, head)| hive.distance(*at) < FOLLOW && !self.world.is_in_water(*head))
+            .map(|(who, at, _)| (at.floor().as_ivec3(), (who, at)));
+        let around: Places<IVec3, _> = around.collect();
+        if around.is_empty() {
+            return None;
         }
+        let start = hive.floor().as_ivec3();
+        let (mut seen, mut next) = (PlaceSet::from_iter([start]), VecDeque::from([start]));
+        while let Some(p) = next.pop_front() {
+            for to in SIDES.map(|side| p + side) {
+                if hive.distance(center(to)) > FOLLOW + 1.0 || !seen.insert(to) {
+                    continue;
+                }
+                let Some(block) = self.world.at(to) else { continue };
+                // Some are on part of a block, like a slab.
+                if let Some(found) = around.get(&to).filter(|_| filled(block) < 1.0) {
+                    return Some(*found);
+                }
+                if !block.is_solid() {
+                    next.push_back(to);
+                }
+            }
+        }
+        None
     }
 
     /// Find the nests in some of the chunks that weren't searched yet. Returns whether there were any.

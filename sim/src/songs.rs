@@ -418,14 +418,16 @@ mod tests {
     }
 
     #[test]
-    fn they_sing_most_at_dawn_and_not_when_hungry() {
+    fn they_sing_most_at_dawn_little_in_winter_and_not_at_night_or_when_hungry() {
         for kind in Kind::SONGBIRDS {
-            let urge = |hour: f64, food| {
+            let on = |day: f64, hour: f64, food| {
                 let mut bird = Animal::at(kind, Vec3::ZERO);
                 bird.food = food;
-                urge(&bird, (23.0 + hour / 24.0) * DAY)
+                urge(&bird, (day + hour / 24.0) * DAY)
             };
+            let urge = |hour, food| on(23.0, hour, food);
             let (dawn, noon, hungry) = (urge(6.5, 0.9), urge(12.0, 0.9), urge(6.5, 0.1));
+            assert!(urge(23.0, 0.9) == 0.0 && on(14.0, 12.0, 0.9) * 4.0 < noon, "{kind:?}");
             assert!(dawn > noon && noon > LEAST_URGE && hungry < LEAST_URGE, "{kind:?} {dawn} {noon} {hungry}");
         }
     }
@@ -449,9 +451,7 @@ mod tests {
     fn rivals_that_are_close_get_heated_until_one_leaves() {
         let mut sim = crate::made::sim(1, 4);
         sim.animals.spawning = false;
-        while !sim.world.is_settled() {
-            sim.tick(&crate::Input::default());
-        }
+        crate::made::settle(&mut sim);
         sim.time = (23.0 + 7.0 / 24.0) * DAY;
         let near = sim.player.pos.xz();
         let mut columns = (0..1600).map(|i| near + Vec2::new((i % 40) as f32 - 20.0, (i / 40) as f32 - 20.0));
