@@ -730,6 +730,8 @@ pub struct Animal {
     /// The tree that it's felling, and seconds until it looks for one.
     pub(crate) felling: Option<IVec3>,
     pub(crate) until_fell: f32,
+    /// Seconds that it does something else first, as there was no room for its log.
+    pub(crate) keeps_log: f32,
     /// The trunk that a squirrel is on, if it is.
     pub(crate) climb: Option<Climb>,
     /// Seconds until a squirrel goes up a tree again, though nothing scares it.
@@ -1170,6 +1172,7 @@ impl Animal {
             works_on: None,
             felling: None,
             until_fell: 0.0,
+            keeps_log: 0.0,
             climb: None,
             until_errand: 60.0 * pos.xz().luck(0x5C1),
             carries: None,
@@ -2017,6 +2020,7 @@ impl Sim {
         let mut bitten = Vec::new();
         self.forget_dug();
         self.tick_rafts(&feared);
+        self.note_who_is_by_lodges();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
             let was_dead = animal.is_dead();

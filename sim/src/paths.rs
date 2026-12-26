@@ -30,8 +30,6 @@ pub(crate) const MOST: usize = 2000;
 const AROUND_IT: usize = 250;
 /// How many cells one looks at to stroll somewhere, at most.
 const STROLLS_OVER: usize = 60;
-/// How far from players a wild beaver keeps on its way to a tree, a log or its lodge: they'd scare it off if they walked.
-const SHUNS: f32 = 7.0;
 /// How many areas one looks at, at most.
 const MOST_AREAS: usize = 1000;
 /// And around what it wants, to tell whether that's shut in.
@@ -101,8 +99,8 @@ pub(crate) struct Gait {
     digs_up: bool,
     /// What it doesn't go near.
     fires: Vec<Point>,
-    /// And whom it keeps farther away from.
-    shuns: Vec<Point>,
+    /// And whom it keeps farther away from, and how far.
+    shuns: Vec<(Point, f32)>,
     /// What it doesn't run into while it flees.
     flees: Option<(Point, f32)>,
 }
@@ -315,8 +313,8 @@ impl<'a> Ground<'a> {
     /// What it costs to be somewhere, if it would be.
     fn cost(&self, p: IVec3) -> Option<u32> {
         let at = center(p);
-        let is_by = |of: &[Point], far: f32| of.iter().any(|p| p.distance(at) < far);
-        if is_by(&self.gait.fires, FEARS_FIRE) || is_by(&self.gait.shuns, SHUNS) {
+        let shuns = self.gait.shuns.iter().any(|(p, far)| p.distance(at) < *far);
+        if shuns || self.gait.fires.iter().any(|f| f.distance(at) < FEARS_FIRE) {
             return None;
         }
         let nears = self.gait.flees.is_some_and(|(from, far)| from.distance(at) < far - 1.0);
@@ -1085,12 +1083,16 @@ impl Sim {
     }
 
     /// Whom an animal keeps away from on its way to something, or it would go by them and be scared off again and again.
-    fn shunned_by(&self, animal: &Animal, aim: Aim) -> Vec<Point> {
+    /// If one is right by its lodge, it gets by them anyway.
+    fn shunned_by(&self, animal: &Animal, aim: Aim, goals: &PlaceSet<IVec3>) -> Vec<(Point, f32)> {
         let works = animal.kind.has_lodge() && animal.fear <= 0.0 && matches!(aim, Aim::Tree | Aim::Store | Aim::Home);
         if !works || animal.life.tame {
             return Vec::new();
         }
-        self.everyone().map(|p| p.player.pos).collect()
+        let far = animal.kind.keeps_off();
+        let is_by_goal = |at: Point| goals.iter().any(|g| center(*g).distance(at) < far);
+        let players = self.those_up().map(|p| p.player.pos);
+        players.filter(|&at| aim != Aim::Home || !is_by_goal(at)).map(|at| (at, far)).collect()
     }
 
     /// Set an animal on its way to the nearest of some goals. Returns whether it gets there, or at least `closer`, if it
@@ -1129,7 +1131,7 @@ impl Sim {
         let reaches_in = through != Through::Nothing;
         let gait = Gait {
             fires,
-            shuns: self.shunned_by(animal, aim),
+            shuns: self.shunned_by(animal, aim, &goals),
             reaches_in,
             digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe),
             ..animal.gait()
@@ -1469,7 +1471,7 @@ mod tests {
         assert!([&[][..], &[4]].into_iter().all(|zs| look(&sim, &gait(zs), from, goal, MOST).goal == Some(goal)));
         assert!(look(&sim, &gait(&[4, 28]), from, goal, MOST).found.is_none());
         // And by whom it shuns.
-        let shuns = |zs: &[i32]| Gait { shuns: fires(zs), ..gait(&[]) };
+        let shuns = |zs: &[i32]| Gait { shuns: gait(zs).fires.into_iter().map(|p| (p, 7.0)).collect(), ..gait(&[]) };
         assert_eq!(look(&sim, &shuns(&[4]), from, goal, MOST).goal, Some(goal));
         assert!(look(&sim, &shuns(&[4, 28]), from, goal, MOST).found.is_none());
     }
@@ -1478,10 +1480,13 @@ mod tests {
     fn a_wild_beaver_at_work_shuns_players() {
         let sim = made::sim(1, 1);
         let mut beaver = Animal::at(Kind::Beaver, sim.player.pos);
-        assert_eq!(sim.shunned_by(&beaver, Aim::Tree).len(), 1);
-        assert!(sim.shunned_by(&beaver, Aim::Meal).is_empty());
+        let here = PlaceSet::from_iter([sim.player.pos.floor().as_ivec3()]);
+        let shuns = |beaver: &Animal, aim| !sim.shunned_by(beaver, aim, &here).is_empty();
+        assert!(shuns(&beaver, Aim::Tree) && !shuns(&beaver, Aim::Meal));
+        assert!(!shuns(&beaver, Aim::Home), "it still gets home");
+        assert_eq!(sim.shunned_by(&beaver, Aim::Home, &PlaceSet::default()).len(), 1);
         beaver.life.tame = true;
-        assert!(sim.shunned_by(&beaver, Aim::Tree).is_empty());
+        assert!(!shuns(&beaver, Aim::Tree));
     }
 
     #[test]
