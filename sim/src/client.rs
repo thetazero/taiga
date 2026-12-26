@@ -565,6 +565,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::TryRecvError;
     use crate::boats::{Boat, Fitting, Hull, Section};
     use crate::changes::LogReader;
     use crate::cover::Cover;
@@ -2301,39 +2302,21 @@ mod tests {
 
     #[test]
     fn who_dies_in_a_hardcore_world_elsewhere_has_to_go() {
-        let mut sim = made::sim(1, 1);
+        let mut sim = calm();
         sim.rules.hardcore = true;
-        let mut server = Server::apart(sim, None);
-        let id = PlayerId(5);
-        let (link, asked, _heard, news) = Link::new(true);
-        server.hear(Heard::Joined { client: 1, player: Me { id, was: UNNAMED }, news });
-        let mut client = Client::of(link, 1).unwrap();
-        let (link, friend_asked, _friend_heard, news) = Link::new(true);
-        server.hear(Heard::Joined { client: 2, player: Me { id: PlayerId(6), was: UNNAMED }, news });
-        let mut friend = Client::of(link, 1).unwrap();
-        let mut pass_until = |client: &mut Client, server: &mut Server, is_so: fn(&Client) -> bool| {
-            for _ in 0..2000 {
-                server.tick();
-                client.frame(Input::default(), false, TICK, |_| ());
-                asked.try_iter().flatten().for_each(|request| server.hear(Heard::Said(1, request)));
-                friend.frame(Input::default(), false, TICK, |_| ());
-                friend_asked.try_iter().flatten().for_each(|request| server.hear(Heard::Said(2, request)));
-                if is_so(client) {
-                    return;
-                }
-            }
-            panic!("it never happened");
-        };
-        pass_until(&mut client, &mut server, |client| client.loading.is_none());
-        server.sim.as_player(id, |sim| sim.vitals.health = 0.0);
-        pass_until(&mut client, &mut server, Client::is_lost);
-        // They know why.
-        assert!(client.death.is_some() && (590..=600).contains(&client.out_for));
-        // So do others.
-        server.tick();
-        friend.frame(Input::default(), false, TICK, |_| ());
+        let mut party = Party::of_two(sim, 0.05, 0.0);
+        party.play(0.5);
+        party.all[0].client.said();
+        let id = party.server.sim.others().next().unwrap().id;
+        party.server.sim.as_player(id, |sim| sim.vitals.health = 0.0);
+        party.play(0.5);
+        assert!(party.server.sim.is_alone());
+        assert_eq!(party.all[1].told.try_recv().err(), Some(TryRecvError::Disconnected));
+        // They know why, and so do others.
+        let client = &party.all[1].client;
+        assert!((590..=600).contains(&client.out_for));
         let last = [crate::chat::died("Someone", client.death.unwrap()), "Someone left.".into()].map(Said::Event);
-        assert!(friend.said().ends_with(&last));
+        assert_eq!(party.all[0].client.said(), last);
     }
 
     #[test]
