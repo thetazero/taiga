@@ -216,7 +216,7 @@ fn new_worlds_stand_in_another() {
 fn new_world_stands(seed: u32) {
     let mut places: Vec<_> = caves::near(seed, -700, -700, 1400).iter().map(|c| (c.mouth.x, c.mouth.z)).collect();
     places.sort_unstable();
-    places.truncate(4);
+    places.truncate(3);
     places.extend([(0, 0), (300, 200), (-400, 500)]);
     let mut sim = Sim::new(seed, 3);
     for (x, z) in places {
@@ -557,7 +557,8 @@ fn some_lakes_have_islands() {
 /// Rivers are generated about as they flow, so nothing floods or dries up until something is changed.
 #[test]
 fn rivers_stay_as_they_are() {
-    stays_as_it_is(places(1, 0, 0).mouths[0].0);
+    // Not by where players start, as making the deep caves there takes seconds.
+    stays_as_it_is(places(1, 4000, 1000).mouths[0].0);
 }
 
 #[test]

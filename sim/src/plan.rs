@@ -221,8 +221,12 @@ fn wish(seed: u32, p: Vec2) -> Wish {
     // Here and there, there's a high plain.
     let highland = 26.0 * smoothstep(0.24, 0.4, noise_over(seed ^ 0xE2, p.x, p.y, 3600.0));
     let rise = 2.5 + 33.0 * lowland.powf(1.3) + highland * (1.0 - range) + 10.0 * range;
-    let plain = if range > 0.0 { mountains::plain(seed, p.x, p.y, range, &form) } else { 0.0 };
-    let land = rise - generate::sunk(seed, p.x, p.y);
+    let sunk = generate::sunk(seed, p.x, p.y);
+    let plain = match range * generate::at_sea(&form, sunk) {
+        0.0 => 0.0,
+        range => mountains::plain(seed, p.x, p.y, range, &form),
+    };
+    let land = rise - sunk;
     let cut = variety::cut(variety::river_deepness(seed, p.x, p.y), land);
     Wish { land, plain, range, steepness: form.steep, steep: STEEP * form.steep + 0.003 * plain, cut }
 }

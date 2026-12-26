@@ -357,7 +357,10 @@ fn lay_without_craters(seed: u32, x: f32, z: f32) -> Lay {
     // Neither by lakes nor by rivers. Those in the sea are smaller, so that islands are.
     let range = match range(seed, x, z, &form) {
         0.0 => 0.0,
-        range => range * (1.0 - by_water) * (1.0 - 0.6 * smoothstep(8.0, 60.0, sunk)),
+        range => {
+            let small = 1.0 - 0.6 * smoothstep(8.0, 60.0, sunk);
+            range * (1.0 - by_water) * small * at_sea(&form, sunk)
+        }
     };
     let plain = if range > 0.0 { mountains::plain(seed, x, z, range, &form) } else { 0.0 };
     land += hills * (1.0 - 0.6 * range);
@@ -433,6 +436,12 @@ fn ups(seed: u32, x: f32, z: f32, form: &Form, octaves: u32) -> f32 {
 /// Ranges of mountains, 0 (lowland) to 1 (the middle of one).
 pub(crate) fn range(seed: u32, x: f32, z: f32, form: &Form) -> f32 {
     smoothstep(0.02, 0.42, form.noise(seed ^ 0x51, 1000.0, |seed, across| fractal_over(seed, x, z, across, 2)))
+}
+
+/// How much of a range there still is where land has sunk so far. In the open sea, mountains are no higher than usual, or where
+/// land is steep and smooth they'd stick out all over it.
+pub(crate) fn at_sea(form: &Form, sunk: f32) -> f32 {
+    mix([1.0, 1.0 / form.tall.max(1.0)], smoothstep(8.0, 60.0, sunk))
 }
 
 /// Make mountains rugged, so far from water, given how high it is without that. Also returns from which y up to which
