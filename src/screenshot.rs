@@ -205,6 +205,8 @@ pub struct Options {
     animals_leap: Option<f32>,
     /// Where a flock of geese is that flies south.
     flock: Option<glam::Vec3>,
+    /// The water where it lands instead, if it does.
+    flock_lands: Option<(f32, f32)>,
     /// Look at the nest of this kind of bird, after waiting: the one with the most in it.
     nest: Option<Kind>,
     /// Look at the nearest bees' nest from so many blocks away, after waiting, and for how many seconds its bees are angry.
@@ -275,6 +277,7 @@ impl Options {
                 "--look" => options.look = pair(value)?,
                 "--save" => options.save = Some(value.clone()),
                 "--eye" => options.eye = Some(numbers::<f32, 3>(value)?.into()),
+                "--flock-lands" => options.flock_lands = Some(pair(value)?),
                 "--flock" => options.flock = Some(numbers::<f32, 3>(value)?.into()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--wait" => options.wait = Some(value.parse().ok()?),
@@ -1008,7 +1011,8 @@ pub fn take(options: &mut Options) {
         (sim.since_hurt, sim.vitals.health) = (ago, health);
     }
     if let Some(at) = options.flock {
-        sim.add_flock(at.into(), 11, true, None);
+        let goal = options.flock_lands.map(|(x, z)| sim.world.place_to_float(glam::Vec2::new(x, z).into()));
+        sim.add_flock(at.into(), 11, true, goal.map(|goal| goal.expect("there's open water")));
     }
     // Now, so that they're where they were put.
     for (&(kind, [x, z, yaw, health, since_hit], height), young) in options.animals.iter().zip(&options.young) {

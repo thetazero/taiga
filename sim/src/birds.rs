@@ -422,6 +422,12 @@ impl Animal {
 
     /// A flight to somewhere, if it gets there: in an arc, if that's free.
     pub(crate) fn plan_flight(&self, world: &World, to: Point) -> Option<Flight> {
+        let around = || Some(Flight::along(to, self.middle(), self.way_by_air(world, self.middle_at(to))?, false));
+        self.plan_arc(world, to).or_else(around)
+    }
+
+    /// A flight to somewhere in an arc, if that's free. This takes far less long to tell than whether there's any way.
+    pub(crate) fn plan_arc(&self, world: &World, to: Point) -> Option<Flight> {
         let (from, end) = (self.middle(), self.middle_at(to));
         let highest = if self.kind == Kind::Eagle { 10.0 } else { 4.0 };
         let next = |at: &Point| {
@@ -434,8 +440,7 @@ impl Animal {
         arc.push(end);
         let mut legs = std::iter::once(&from).chain(&arc).zip(&arc);
         let is_free = legs.all(|(a, b)| world.is_open(*a, *b, self.size()));
-        let path = if is_free { Some(arc) } else { self.way_by_air(world, end) };
-        Some(Flight::along(to, from, path?, false))
+        is_free.then(|| Flight::along(to, from, arc, false))
     }
 
     /// Fly for a tick.

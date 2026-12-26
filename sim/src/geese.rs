@@ -849,8 +849,11 @@ impl Sim {
         let Some(mut goose) = flock.geese.pop() else { return };
         goose.flight = (0..8).find_map(|_| {
             let spot = self.landing_spot(goal)?;
-            goose.plan_flight(&self.world, spot)
+            goose.plan_arc(&self.world, spot)
         });
+        if goose.flight.is_none() && flock.gives_up() {
+            goose.flight = self.landing_spot(goal).and_then(|spot| goose.plan_flight(&self.world, spot));
+        }
         if goose.flight.is_none() && !flock.gives_up() {
             // It tries again from elsewhere.
             return flock.geese.push(goose);
