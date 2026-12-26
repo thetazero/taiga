@@ -1464,6 +1464,7 @@ mod tests {
     fn elsewhere(password: Option<&str>) -> (Host, String) {
         let guard = Guard { password: password.map(String::from), ..Guard::default() };
         let host = Host::start(Start::Made(1), 1, 0, guard, None).unwrap();
+        host.ready().unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)
     }

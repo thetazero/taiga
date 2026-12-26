@@ -4,6 +4,7 @@ use crate::key::{Key, Me, Signed};
 use crate::nearby::Teller;
 use crate::news::News;
 use crate::opening;
+use crate::overview::Progress;
 use crate::players::PlayerId;
 use crate::seats::Seats;
 use crate::server::{GIVEN_UP, Heard, Request};
@@ -267,6 +268,8 @@ pub(crate) struct Door {
     pub address: String,
     /// Who may be in the world, if only some may.
     pub listed: Option<Listed>,
+    /// Whether the world is ready.
+    ready: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -274,12 +277,14 @@ pub(crate) struct Door {
 impl Door {
     /// For a world that's called this, and loaded this far around players. `inside` is who's in it by the
     /// game it's part of. Whoever's taken off the whitelist has to be kicked by the server, which is told of it.
+    /// `starting` is how far the world is with getting ready, if it isn't: until `let_in`, whoever comes is only told that.
     pub fn open(
         port: u16,
         name: &str,
         load_radius: i32,
         inside: Option<PlayerId>,
         guard: Guard,
+        starting: Option<Arc<Progress>>,
         heard: Sender<Heard>,
     ) -> Result<Self, String> {
         let mut whitelist = guard.whitelist.map(Whitelist::open).transpose()?;
@@ -292,12 +297,15 @@ impl Door {
         let mut teller = Teller::new(name, port).ok();
         let closed = Arc::new(AtomicBool::new(false));
         let is_closed = closed.clone();
+        let ready = Arc::new(AtomicBool::new(starting.is_none()));
         let check = Arc::new(Check {
             load_radius,
             inside,
             password: guard.password,
             listed: listed.clone(),
             seats: Seats::new(guard.most),
+            progress: starting.unwrap_or_default(),
+            ready: ready.clone(),
             opens: guard.opens,
             closed: closed.clone(),
         });
@@ -325,7 +333,13 @@ impl Door {
                 }
             }
         };
-        Ok(Self { address, listed, closed, thread: Some(spawn("door", run).map_err(|error| error.to_string())?) })
+        let thread = Some(spawn("door", run).map_err(|error| error.to_string())?);
+        Ok(Self { address, listed, ready, closed, thread })
+    }
+
+    /// The world is ready.
+    pub fn let_in(&self) {
+        self.ready.store(true, Ordering::Relaxed);
     }
 }
 
@@ -369,6 +383,9 @@ struct Check {
     password: Option<String>,
     listed: Option<Listed>,
     seats: Seats,
+    /// How far the world is with getting ready, until it is.
+    progress: Arc<Progress>,
+    ready: Arc<AtomicBool>,
     opens: Option<SystemTime>,
     /// Whether the door is.
     closed: Arc<AtomicBool>,
@@ -384,6 +401,12 @@ impl Check {
         } else {
             None
         }
+    }
+
+    /// What to tell them while the world isn't ready.
+    fn starting(&self) -> Option<String> {
+        let is_ready = self.ready.load(Ordering::Relaxed);
+        (!is_ready).then(|| format!("it's still starting up ({}%). Try again soon", self.progress.percent()))
     }
 
     /// Have them wait until it opens, if it hasn't. Returns whether it has: the door may be closed before that.
@@ -434,8 +457,8 @@ fn let_in(stream: TcpStream, check: &Check, heard: &Sender<Heard>) -> io::Result
     if !check.wait(&mut writer)? {
         return Ok(());
     }
-    // They may have been taken off the whitelist meanwhile.
-    if let Some(why) = check.refuses(id) {
+    // They may have been taken off the whitelist meanwhile. The world only has to be ready now, not while they wait.
+    if let Some(why) = check.refuses(id).or_else(|| check.starting()) {
         return writer.send(&Welcome::Refused(why));
     }
     writer.send(&Welcome::In(check.load_radius))?;
@@ -544,6 +567,37 @@ mod tests {
         assert_eq!(why("11").unwrap(), "it needs version 0.4.0, and you have an older one");
         // Only what's in it counts, not what it's called.
         assert!(why(&told_version("12", "dev-1a2b3c4d")).is_none());
+    }
+
+    #[test]
+    fn a_world_that_is_not_ready_only_says_how_far_it_is() {
+        let progress = Arc::new(Progress::default());
+        progress.reach(0.4);
+        let (heard, _server) = std::sync::mpsc::channel();
+        let guard = Guard { password: Some("owl".into()), ..Guard::default() };
+        let door = Door::open(0, "", 1, None, guard, Some(progress), heard).unwrap();
+        let address = format!("127.0.0.1:{}", door.address.rsplit_once(':').unwrap().1);
+        let why = |password| join(&address, &Key::from_secret([41; 32]), PlayerId(0), Some(password), |_| true).err();
+        // Those who can't come in anyway hear that first.
+        assert_eq!(why("elk"), Some(Refusal::Password { is_wrong: true }));
+        assert_eq!(why("owl"), Some(Refusal::Other("it's still starting up (40%). Try again soon".into())));
+        door.let_in();
+        assert_eq!(why("owl"), None);
+    }
+
+    #[test]
+    fn those_who_wait_for_the_opening_need_the_world_to_be_ready_only_then() {
+        let (heard, _server) = std::sync::mpsc::channel();
+        let guard = Guard { opens: Some(SystemTime::now() + Duration::from_millis(500)), ..Guard::default() };
+        let door = Door::open(0, "", 1, None, guard, Some(Arc::default()), heard).unwrap();
+        let address = format!("127.0.0.1:{}", door.address.rsplit_once(':').unwrap().1);
+        let mut waited = false;
+        let tell = |_| {
+            waited = true;
+            true
+        };
+        let why = join(&address, &Key::from_secret([42; 32]), PlayerId(0), None, tell).err();
+        assert!(waited && matches!(why, Some(Refusal::Other(why)) if why.contains("starting up")));
     }
 
     #[test]
