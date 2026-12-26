@@ -369,23 +369,24 @@ impl<'a> Ground<'a> {
     fn runs_on(&self, pos: Point, width: f32, way: Vec3, far: f32) -> Option<bool> {
         let start = self.treads.at(self.start(pos, width)?)?;
         let aside = aside(way, width);
-        let (mut meets_water, mut ends_wet) = (false, false);
-        for (side, falls) in [(Vec3::ZERO, DOWN as f32), (aside, f32::INFINITY), (-aside, f32::INFINITY)] {
-            let mut here = start;
-            for i in 1..=(far / CHECKS) as i32 {
+        let (mut here, mut meets_water) = (start, false);
+        for i in 1..=(far / CHECKS) as i32 {
+            let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
+            let next = |side: Vec3, falls: f32| {
                 let p = (pos + side + way * (i as f32 * CHECKS)).floor().as_ivec3();
-                let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
                 let gets_to = |spot: &&Spot| {
                     (-falls..=leaps).contains(&here.rise(**spot))
                         && fits(here.clearance(**spot), self.gait.tall)
                         && (self.gait.fits_flaps || !spot.is_flap())
                 };
-                here = *self.treads.column(p.x, p.z).iter().rev().find(gets_to)?;
-                meets_water |= here.is_wet();
-            }
-            ends_wet |= side == Vec3::ZERO && here.is_wet();
+                self.treads.column(p.x, p.z).iter().rev().find(gets_to).copied()
+            };
+            // Its sides may be over a drop, however deep, as its middle holds it up.
+            let sides = [next(aside, f32::INFINITY)?, next(-aside, f32::INFINITY)?];
+            here = next(Vec3::ZERO, DOWN as f32)?;
+            meets_water |= here.is_wet() || sides.into_iter().any(Spot::is_wet);
         }
-        Some(if start.is_wet() { ends_wet } else { meets_water })
+        Some(if start.is_wet() { here.is_wet() } else { meets_water })
     }
 
     /// The cell that an animal here counts as in: the one it stands on most.
@@ -1468,6 +1469,17 @@ mod tests {
         deer.pos += Vec3::X * (0.5 - deer.size().0 / 2.0 - GAP);
         let way = deer.run_from(&sim.world, deer.pos + Vec3::X * -5.0, 6.0);
         assert!(way.z.abs() > 5.9, "{way}");
+    }
+
+    #[test]
+    fn a_deer_runs_on_past_a_drop_beside_it() {
+        let (mut sim, middle) = bare();
+        // One that's a block wide, over a floor far below, and only under its side.
+        sim.world.put(middle + IVec3::new(2, -1, 1), Block::Air);
+        sim.world.put(middle + IVec3::new(2, -9, 1), Block::Stone);
+        let mut deer = Animal::at(Kind::Deer, center(middle) + Vec3::Z * 0.3);
+        let way = deer.run_from(&sim.world, deer.pos + Vec3::X * -5.0, 6.0);
+        assert!(way.x > 5.9, "{way}");
     }
 
     #[test]

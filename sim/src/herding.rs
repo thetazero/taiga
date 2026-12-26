@@ -136,9 +136,10 @@ impl Gathering {
 }
 
 /// Whether a herd that's here, and reaches so far, gets away from danger if it goes to a spot, and doesn't have to come by
-/// it. If that's among them, any way is as good.
+/// it. If that's among them, any way is as good, and if they're there already, they stay.
 fn is_safe((here, room): (Flat, f32), danger: Flat, spot: Flat) -> bool {
-    spot.distance(danger) > SAFE && (here.distance(danger) < room || (spot - here).dot(here - danger) >= 0.0)
+    let is_near = |at: Flat| here.distance(at) < room;
+    spot.distance(danger) > SAFE && (is_near(danger) || is_near(spot) || (spot - here).dot(here - danger) >= 0.0)
 }
 
 impl Animal {
@@ -436,6 +437,7 @@ mod tests {
         let safe = |spot: f32| is_safe((at(20.0), 10.0), at(0.0), at(spot));
         assert_eq!([-200.0, 0.0, 40.0, 200.0].map(safe), [false, false, false, true]);
         assert!([-200.0, 200.0].iter().all(|spot| is_safe((at(5.0), 10.0), at(0.0), at(*spot))), "it's among them");
+        assert!(is_safe((at(150.0), 10.0), at(0.0), at(145.0)), "it's there, and far off");
     }
 
     #[test]
