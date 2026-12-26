@@ -77,6 +77,8 @@ enum Welcome {
     Wrong,
     /// They'll be let in, but it only opens after this long. It says so again and again until then.
     Opens(Duration),
+    /// They'd be let in, but its world is only this far with getting ready, of 100.
+    Starting(u8),
 }
 
 /// Why someone can't join a world.
@@ -86,7 +88,7 @@ pub enum Refusal {
     Password {
         is_wrong: bool,
     },
-    /// It can't be reached, or no longer.
+    /// It can't be reached, or no longer, or it isn't ready yet. It may be later.
     Gone(String),
     Other(String),
 }
@@ -406,9 +408,9 @@ impl Check {
     }
 
     /// What to tell them while the world isn't ready.
-    fn starting(&self) -> Option<String> {
+    fn starting(&self) -> Option<Welcome> {
         let is_ready = self.ready.load(Ordering::Relaxed);
-        (!is_ready).then(|| format!("it's still starting up ({}%). Try again soon", self.progress.percent()))
+        (!is_ready).then(|| Welcome::Starting(self.progress.percent()))
     }
 
     /// Have them wait until it opens, if it hasn't. Returns whether it has: the door may be closed before that.
@@ -460,8 +462,8 @@ fn let_in(stream: TcpStream, check: &Check, heard: &Sender<Heard>) -> io::Result
         return Ok(());
     }
     // They may have been taken off the whitelist meanwhile. The world only has to be ready now, not while they wait.
-    if let Some(why) = check.refuses(id).or_else(|| check.starting()) {
-        return writer.send(&Welcome::Refused(why));
+    if let Some(why) = check.refuses(id).map(Welcome::Refused).or_else(|| check.starting()) {
+        return writer.send(&why);
     }
     writer.send(&Welcome::In(check.load_radius))?;
     stream.set_read_timeout(Some(SILENCE))?;
@@ -537,6 +539,9 @@ pub(crate) fn join(
     let load_radius = match welcome {
         Welcome::In(load_radius) => load_radius,
         Welcome::Refused(why) => return Err(Refusal::Other(why)),
+        Welcome::Starting(part) => {
+            return Err(Refusal::Gone(format!("it's still starting up ({part}%). Try again soon")));
+        }
         Welcome::Prove { .. } => return Err(Refusal::Password { is_wrong: false }),
         Welcome::Wrong => return Err(Refusal::Password { is_wrong: true }),
         Welcome::Opens(_) => unreachable!("it was waited for"),
@@ -582,7 +587,7 @@ mod tests {
         let why = |password| join(&address, &Key::from_secret([41; 32]), PlayerId(0), Some(password), |_| true).err();
         // Those who can't come in anyway hear that first.
         assert_eq!(why("elk"), Some(Refusal::Password { is_wrong: true }));
-        assert_eq!(why("owl"), Some(Refusal::Other("it's still starting up (40%). Try again soon".into())));
+        assert_eq!(why("owl"), Some(Refusal::Gone("it's still starting up (40%). Try again soon".into())));
         door.let_in();
         assert_eq!(why("owl"), None);
     }
@@ -599,7 +604,7 @@ mod tests {
             true
         };
         let why = join(&address, &Key::from_secret([42; 32]), PlayerId(0), None, tell).err();
-        assert!(waited && matches!(why, Some(Refusal::Other(why)) if why.contains("starting up")));
+        assert!(waited && matches!(why, Some(Refusal::Gone(why)) if why.contains("starting up")));
     }
 
     #[test]

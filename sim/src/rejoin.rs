@@ -1,4 +1,4 @@
-//! Whoever waits for a server to open goes on doing so if it's gone for a while, as when it's restarted.
+//! Whoever waits for a server to open goes on doing so if it's gone for a while, as when it's restarted, or isn't ready by then.
 
 use crate::client::Wait;
 use crate::net::Refusal;
@@ -10,7 +10,7 @@ const BETWEEN: Duration = Duration::from_secs(1);
 /// For how long to go on after it should have opened.
 const PATIENCE: Duration = Duration::from_secs(5 * 60);
 /// It shows after "Couldn't join: ", and has to fit in the smallest window.
-const NOT_BACK: &str = "the server stopped and isn't back. Try again later";
+const NOT_BACK: &str = "the server still isn't ready. Try again later";
 
 /// `join`, and again for as long as the server is gone, if it was heard from before that it will open. `tell` is told what's
 /// waited for, and returns whether to go on.

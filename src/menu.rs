@@ -151,7 +151,7 @@ pub struct Menu {
     pub loaded: u8,
     /// When the world opens that they wait for.
     pub opens: Option<Instant>,
-    /// Whether it's gone, and they're trying to get back to it.
+    /// Whether it's gone, or not ready, and they're trying to get back to it.
     pub is_returning: bool,
     /// Whether the world that's played is elsewhere.
     pub is_guest: bool,
@@ -813,7 +813,7 @@ impl Menu {
             if self.is_returning {
                 ui.centered(
                     top + LETTER * COUNTDOWN + 8.0,
-                    "The server stopped. Joining again once it's back...",
+                    "The server isn't ready. Trying again until it is...",
                     WHITE,
                 );
             }

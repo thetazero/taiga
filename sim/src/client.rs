@@ -287,7 +287,7 @@ impl Deref for Client {
 pub enum Wait {
     /// It opens after this long.
     Opens(Duration),
-    /// It was to open, but it's gone. They're trying to get back to it.
+    /// It was to open, but it's gone, or not ready. They're trying to get back to it.
     Returns,
     /// They're let in, and this much of what they need is there, of 100.
     Loads(u8),
