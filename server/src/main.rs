@@ -161,7 +161,9 @@ fn run(options: Options) -> Result<(), String> {
         Err(error) => eprintln!("Couldn't open port {} for /metrics: {error}", options.metrics),
     }
     ctrlc::set_handler(host.stopper()).map_err(|error| error.to_string())?;
-    let (year, day) = year_and_day(host.day);
+    eprintln!("Until its world is ready, whoever joins at {} is told that it's starting up.", host.address);
+    let day = host.ready().map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
+    let (year, day) = year_and_day(day);
     eprintln!(
         "{} is in year {year}, on day {day}. Join it at {}, {who}. Ctrl+C saves and stops it.",
         file.display(),
