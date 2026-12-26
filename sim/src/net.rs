@@ -3,8 +3,9 @@
 use crate::key::{Key, Me, Signed};
 use crate::nearby::Teller;
 use crate::news::News;
-use crate::opening::{self, Opening};
+use crate::opening;
 use crate::players::PlayerId;
+use crate::seats::Seats;
 use crate::server::{GIVEN_UP, Heard, Request};
 use crate::whitelist::{Listed, Whitelist};
 use crate::wire::{self, In, Out};
@@ -14,12 +15,13 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Where a server listens, unless another port is given.
 pub const PORT: u16 = 24_543;
@@ -111,8 +113,10 @@ pub struct Guard {
     pub password: Option<String>,
     /// Those whose ID is in this file. See `whitelist`.
     pub whitelist: Option<PathBuf>,
+    /// Only so many at once.
+    pub most: Option<NonZeroUsize>,
     /// Nobody before this. They can wait for it.
-    pub opens: Option<Opening>,
+    pub opens: Option<SystemTime>,
 }
 
 /// How many letters a password can have.
@@ -290,6 +294,7 @@ impl Door {
             inside,
             password: guard.password,
             listed: listed.clone(),
+            seats: Seats::new(guard.most),
             opens: guard.opens,
             closed: closed.clone(),
         });
@@ -360,7 +365,8 @@ struct Check {
     inside: Option<PlayerId>,
     password: Option<String>,
     listed: Option<Listed>,
-    opens: Option<Opening>,
+    seats: Seats,
+    opens: Option<SystemTime>,
     /// Whether the door is.
     closed: Arc<AtomicBool>,
 }
@@ -379,7 +385,7 @@ impl Check {
 
     /// Have them wait until it opens, if it hasn't. Returns whether it has: the door may be closed before that.
     fn wait(&self, writer: &mut Writer<TcpStream>) -> io::Result<bool> {
-        while let Some(left) = self.opens.and_then(Opening::left) {
+        while let Some(left) = self.opens.and_then(|at| opening::left(at, SystemTime::now())) {
             if self.closed.load(Ordering::Relaxed) {
                 return Ok(false);
             }
@@ -417,6 +423,11 @@ fn let_in(stream: TcpStream, check: &Check, heard: &Sender<Heard>) -> io::Result
     if let Some(why) = check.refuses(id) {
         return writer.send(&Welcome::Refused(why));
     }
+    // It's theirs until the server has been told that they're gone, also while they wait.
+    let _seat = match check.seats.take(id) {
+        Ok(seat) => seat,
+        Err(why) => return writer.send(&Welcome::Refused(why)),
+    };
     if !check.wait(&mut writer)? {
         return Ok(());
     }

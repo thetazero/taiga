@@ -1,24 +1,28 @@
 //! A separate server: runs a world with nobody's game open, for players to join by address.
 
+mod settings;
+
+use settings::Settings;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start, Took};
 use taiga_sim::{
-    Guard, LOAD_RADIUS, LONGEST_PASSWORD, Opening, PORT, Rules, countdown, crash, fits_password, kept, metrics, worlds,
+    Guard, LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, countdown, crash, fits_password, kept, metrics, opening, worlds,
 };
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FILE] [--opens TIME] [--seed SEED] [--cheats]
+usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FILE] [--seed SEED] [--cheats]
        [--hardcore] [--ticks] [--metrics PORT]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
        --whitelist is a file that says who can join: an ID on each line, and a name after it. Players copy theirs under Join a
        world. It's read again whenever it changes, and whoever's taken off it is kicked.
-       --opens is when it lets players in, like 2026-12-31T18:00:00Z, or 2026-12-31T19:00:00+01:00. Those who come earlier
-       see how long it still is, and get in by themselves then.
        --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it.
        --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
-       --metrics is another port than 24544 for http://.../metrics, which tells Prometheus how the server is doing)";
+       --metrics is another port than 24544 for http://.../metrics, which tells Prometheus how the server is doing.
+       How many can play at once, and when it opens, is in taiga-server.json next to the world, which is written when it
+       first starts)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
@@ -29,8 +33,6 @@ struct Options {
     password: Option<String>,
     /// The file that says who can. Without one, it's anyone.
     whitelist: Option<PathBuf>,
-    /// When it lets them in. Without that, at once.
-    opens: Option<Opening>,
     /// Of a new world.
     seed: Option<u32>,
     /// The same.
@@ -48,7 +50,6 @@ impl Options {
             port: PORT,
             password: None,
             whitelist: None,
-            opens: None,
             seed: None,
             rules: Rules::default(),
             ticks: false,
@@ -60,7 +61,6 @@ impl Options {
                 "--port" => options.port = args.next()?.parse().ok()?,
                 "--password" => options.password = Some(args.next()?.clone()),
                 "--whitelist" => options.whitelist = Some(args.next()?.into()),
-                "--opens" => options.opens = Some(Opening::parse(args.next()?)?),
                 "--seed" => options.seed = Some(args.next()?.parse().ok()?),
                 "--cheats" => options.rules.cheats = true,
                 "--metrics" => options.metrics = args.next()?.parse().ok()?,
@@ -138,6 +138,9 @@ fn run(options: Options) -> Result<(), String> {
         // It's more likely a typo.
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
     };
+    let settings_file = Settings::file(&file)?;
+    let settings = Settings::load(&settings_file)?;
+    let opens = settings.opens.map(|opening| opening.at);
     let who = match (options.password.is_some(), whitelist.is_some()) {
         (true, true) => "with its password, if you're on its whitelist",
         (true, false) => "with its password",
@@ -148,7 +151,7 @@ fn run(options: Options) -> Result<(), String> {
         start,
         LOAD_RADIUS,
         options.port,
-        Guard { password: options.password, whitelist, opens: options.opens },
+        Guard { password: options.password, whitelist, most: settings.max_players, opens },
         options.ticks.then_some(tell_ticks),
     )
     .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
@@ -164,7 +167,9 @@ fn run(options: Options) -> Result<(), String> {
         file.display(),
         host.address
     );
-    if let Some(left) = options.opens.and_then(Opening::left) {
+    let most = settings.max_players.map_or("any number of".into(), |most| format!("up to {most}"));
+    eprintln!("It takes {most} players at once. Change that in {}, and start it again.", settings_file.display());
+    if let Some(left) = opens.and_then(|at| opening::left(at, SystemTime::now())) {
         eprintln!("It opens in {}. Until then, whoever joins waits.", countdown(left));
     }
     host.wait().map_err(|error| format!("couldn't save: {error}"))?;
@@ -211,7 +216,6 @@ mod tests {
                 port: PORT,
                 password: None,
                 whitelist: None,
-                opens: None,
                 seed: None,
                 rules: Rules::default(),
                 ticks: false,
@@ -223,7 +227,6 @@ mod tests {
             port: 25000,
             password: Some("owl".into()),
             whitelist: Some("friends.txt".into()),
-            opens: Opening::parse("2026-12-31T18:00:00Z"),
             seed: Some(7),
             rules: Rules { cheats: true, hardcore: true },
             ticks: true,
@@ -231,24 +234,15 @@ mod tests {
         };
         assert_eq!(
             parse(
-                "--port 25000 a.taiga --password owl --whitelist friends.txt --opens 2026-12-31T18:00:00Z \
+                "--port 25000 a.taiga --password owl --whitelist friends.txt \
                  --hardcore --cheats --ticks --seed 7 --metrics 25001"
             ),
             Some(all)
         );
         assert!(
-            [
-                "--port",
-                "--port x",
-                "--password",
-                "--whitelist",
-                "--opens",
-                "--opens 18:00",
-                "a.taiga b.taiga",
-                "--help"
-            ]
-            .iter()
-            .all(|text| parse(text).is_none())
+            ["--port", "--port x", "--password", "--whitelist", "a.taiga b.taiga", "--help"]
+                .iter()
+                .all(|text| parse(text).is_none())
         );
     }
 }
