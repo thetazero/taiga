@@ -636,6 +636,8 @@ pub struct Animal {
     pub(crate) until_nest: f32,
     /// Whether it sits in it.
     pub in_nest: bool,
+    /// How far down a goose has its head to feed, 0 to 1.
+    pub bows: f32,
     /// Whether it has chicks that walk after it.
     pub(crate) leads_chicks: bool,
     /// How long a salmon has been leaping out of the water, in seconds, if it is, and how long until it does.
@@ -782,7 +784,7 @@ const STRAYS: f32 = 0.7;
 
 /// How many numbers a client elsewhere is told of one. How exact those are, a part of 1, and of a second: a tick is a whole
 /// number of the latter.
-pub(crate) const ANIMAL: usize = 42;
+pub(crate) const ANIMAL: usize = 43;
 const STEPS: f32 = 256.0;
 const TIME_STEPS: f32 = 960.0;
 
@@ -1013,7 +1015,8 @@ impl Animal {
         let mut all = [0; ANIMAL];
         all[..36].copy_from_slice(row.as_flattened());
         (all[36], all[37]) = (fine(self.cut), fine(self.stands));
-        all[38..].copy_from_slice(&raid);
+        all[38..42].copy_from_slice(&raid);
+        all[42] = fine(self.bows);
         all
     }
 
@@ -1021,7 +1024,7 @@ impl Animal {
     pub(crate) fn of_row(row: &[i32; ANIMAL]) -> Option<Self> {
         let fine = |v: i32| v as f32 / STEPS;
         let time = |v: i32| v as f32 / TIME_STEPS;
-        let (row, &[cut, stands, nest_x, nest_y, nest_z, raids_for]) = row.split_first_chunk::<36>()? else {
+        let (row, &[cut, stands, nest_x, nest_y, nest_z, raids_for, bows]) = row.split_first_chunk::<36>()? else {
             return None;
         };
         let (parts, []) = row.as_chunks::<3>() else { return None };
@@ -1065,6 +1068,7 @@ impl Animal {
             },
             crawl: Crawl::held(Vec3::from_array(up.map(fine))),
             stands: fine(stands),
+            bows: fine(bows),
             raids: is(11).then(|| Raid {
                 nest: IVec3::new(nest_x, nest_y, nest_z),
                 eats: is(12),
@@ -1129,6 +1133,7 @@ impl Animal {
             nest: None,
             until_nest: UNTIL_FLIGHT * pos.xz().luck(0x2E57),
             in_nest: false,
+            bows: 0.0,
             leads_chicks: false,
             leap: None,
             until_leap: fish::LEAPS.1 * pos.xz().luck(0x1EA9),
