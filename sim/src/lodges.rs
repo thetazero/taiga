@@ -737,6 +737,21 @@ impl Sim {
         }
     }
 
+    /// So many beavers live at the place for a lodge in the square of a column, whose land is loaded just now, as far as the
+    /// lodge needs it: for tests, which would otherwise wait for all of the square's.
+    pub(crate) fn settle_beavers(&mut self, near: IVec2, count: usize) {
+        // As a tick would.
+        self.world.time = self.time;
+        let square = square_of(ChunkPos::of_block(near.x, near.y));
+        let place = place_in(&self.world.land, square).expect("there's a place").middle;
+        for pos in ChunkPos::of_block(place.x, place.z).within(REACHES) {
+            self.world.prepare(pos.x * SIZE, pos.z * SIZE);
+        }
+        let at = Point::from(place.as_vec3());
+        self.animals.all = (0..count).map(|_| Animal::at(Kind::Beaver, at)).collect();
+        self.look_at_square(square);
+    }
+
     /// There's a lodge if beavers live where the place for one is, unless there's one near, or a player is or has been. If
     /// there's none, some can build one later.
     fn look_at_square(&mut self, square: Square) {
