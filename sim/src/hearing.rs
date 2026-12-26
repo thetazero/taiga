@@ -14,6 +14,7 @@ use crate::noise::hash01;
 use crate::world::Lookup;
 use crate::{Block, Material, Point, World};
 use glam::{IVec3, Vec2, Vec3};
+use std::ops::Range;
 use std::sync::LazyLock;
 
 /// How many rays go out from the ears, and how far each goes in all, in blocks.
@@ -357,6 +358,14 @@ fn surface(blocks: &Lookup, at: Vec3) -> Vec3 {
     if is_top { at.with_y(p.y as f32 + 1.01) } else { at }
 }
 
+/// From where to where the trunk goes that a cell is in: none, if it's in none.
+fn trunk_at(blocks: &Lookup, p: IVec3) -> Range<i32> {
+    let is_log = |y: &i32| blocks.at(p.with_y(*y)).is_some_and(Block::is_upright_log);
+    let below = (0..=p.y).rev().take_while(is_log).count() as i32;
+    let above = (p.y..).take_while(is_log).count() as i32;
+    p.y - (below - 1).max(0)..p.y + above
+}
+
 /// What's lost from one place straight to another. What's in the same block as either isn't in the way, and neither is the rest
 /// of a trunk that something sounds in, like one that groans. Nothing, if more than `most` is lost.
 fn between(blocks: &Lookup, from: Vec3, to: Vec3, most: f32) -> Option<Loss> {
@@ -367,9 +376,8 @@ fn between(blocks: &Lookup, from: Vec3, to: Vec3, most: f32) -> Option<Loss> {
         return Some(loss);
     }
     let way = by / length;
-    let is_log = |p: IVec3| blocks.at(p).is_some_and(Block::is_log);
-    let in_trunk = is_log(last);
-    let is_its_trunk = |p: IVec3| in_trunk && (p.x, p.z) == (last.x, last.z) && is_log(p);
+    let trunk = trunk_at(blocks, last);
+    let is_its_trunk = |p: IVec3| (p.x, p.z) == (last.x, last.z) && trunk.contains(&p.y);
     for mut step in march(from, way, length).take_while(|step| step.pos != last) {
         if is_its_trunk(step.pos) {
             continue;
@@ -574,6 +582,19 @@ mod tests {
             assert_eq!(left(logs, &[3]), [1.0; 2], "{logs}");
         }
         assert!(left(10, &[2, 3])[1] < 0.9, "another trunk still is");
+    }
+
+    #[test]
+    fn a_trunk_is_of_upright_logs_without_gaps() {
+        let mut world = boxed(Block::Air, 6, 0);
+        let mut put = |y: i32, block| world.set(MIDDLE + IVec3::Y * y, block);
+        (0..=3).for_each(|y| put(y, Block::SpruceLog));
+        // A floor of lying logs over it, and one more log after a gap below.
+        put(4, Block::SpruceLog.turned(IVec3::X));
+        put(-2, Block::SpruceLog);
+        let trunk = |y| trunk_at(&Lookup::new(&world), MIDDLE + IVec3::Y * y);
+        assert_eq!([0, 2, 3].map(trunk), [0, 0, 0].map(|_| MIDDLE.y..MIDDLE.y + 4));
+        assert!(trunk(4).is_empty() && trunk(-1).is_empty());
     }
 
     #[test]
