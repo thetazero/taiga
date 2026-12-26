@@ -140,6 +140,7 @@ struct Slot {
     /// When it was last there, and last did something else than was believed.
     there: u64,
     changed: u64,
+    came: u64,
     /// How that's told, if it was just now.
     part: Range<usize>,
 }
@@ -152,8 +153,8 @@ pub(crate) struct Roll {
     places: HashMap<u32, usize>,
     order: Vec<usize>,
     /// Those that there's something to tell of since the last time, by place: they did something, came, are gone, or have
-    /// their turn.
-    fresh: Vec<usize>,
+    /// their turn. With whether it just came, so that nobody knows yet if they see it.
+    fresh: Vec<(usize, bool)>,
     /// How many times it was brought up to date, and in which tick of the world last.
     times: u64,
     ticks: u32,
@@ -225,9 +226,9 @@ impl Roll {
                 self.places.remove(&slot.tag);
                 slot.tag = 0;
                 self.free.push(at);
-                self.fresh.push(at);
+                self.fresh.push((at, false));
             } else if slot.changed == now || is_turn(at, now) {
-                self.fresh.push(at);
+                self.fresh.push((at, slot.came == now));
             }
         }
         self.packed = Arc::new(out.0);
@@ -245,6 +246,7 @@ impl Roll {
             compared: self.times,
             there: self.times,
             changed: self.times,
+            came: self.times,
             part: 0..0,
         };
         let at = self.free.pop().unwrap_or(self.slots.len());
@@ -316,9 +318,23 @@ impl RollTold {
             (self.looked, self.here) = (times, Some(here));
         }
         let (all, fresh) = if looks { (0..roll.slots.len(), &[][..]) } else { (0..0, &roll.fresh[..]) };
-        for at in all.chain(fresh.iter().copied()) {
-            let (slot, seen) = (&roll.slots[at], &mut self.sees[at]);
-            let sees = if slot.tag != 0 && is_seen(slot.pos) { slot.tag } else { 0 };
+        for (at, may_come) in all.map(|at| (at, true)).chain(fresh.iter().copied()) {
+            let seen = &mut self.sees[at];
+            if *seen == 0 && !may_come {
+                continue;
+            }
+            let slot = &roll.slots[at];
+            let sees = match slot.tag {
+                0 => 0,
+                tag if may_come => {
+                    if is_seen(slot.pos) {
+                        tag
+                    } else {
+                        0
+                    }
+                }
+                _ => *seen,
+            };
             let is_new = *seen != sees;
             if is_new && *seen != 0 {
                 news.gone.push(at);
