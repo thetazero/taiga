@@ -1161,8 +1161,12 @@ mod tests {
 
     #[test]
     fn beavers_that_become_real_have_a_lodge_as_if_they_had_long_lived_there() {
-        assert!(lodges(&mut lake(12.5, 0)).is_empty(), "nobody lives there");
-        let sim = lake(12.5, 3);
+        let mut sim = lake(12.5, 0);
+        assert!(lodges(&mut sim).is_empty(), "nobody lives there");
+        beavers(&mut sim, 3);
+        // As if the land loads again.
+        sim.animals.ecology.lodges.squares.clear();
+        settle(&mut sim);
         let [lodge] = &sim.animals.ecology.lodges.all[..] else { panic!("they share one") };
         let (middle, pile) = (lodge.middle, stored(&sim).ceil() as usize);
         let stumps = lodge.trees.iter().filter(|p| sim.world.at(**p) == Some(Block::Stump)).count();
