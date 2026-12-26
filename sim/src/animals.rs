@@ -689,7 +689,7 @@ pub struct Animal {
     pub(crate) did_at: u32,
     /// How it goes on until it decides again, if it can, and how many ticks it has since it last did.
     #[serde(skip)]
-    goes_on: Option<GoesOn>,
+    pub(crate) goes_on: Option<GoesOn>,
     #[serde(skip)]
     went_on: u32,
     /// Which way it turns meanwhile, if it stands.
@@ -855,12 +855,13 @@ fn decides(habit: f32, ticks: u32) -> bool {
 
 /// What an animal goes on with until it decides again.
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct GoesOn {
-    /// The horizontal velocity it wants.
-    wanted: Vec3,
-    may_jump: bool,
-    /// As in `Animal::level`.
-    level: Option<f32>,
+pub(crate) enum GoesOn {
+    /// With the horizontal velocity it wants, whether it may jump, and `Animal::level`.
+    Walks(Vec3, bool, Option<f32>),
+    /// With the velocity it wants.
+    Swims(Vec3),
+    /// To a side of the trunk that it's on, and a height, this fast.
+    Climbs(f32, f32, f32),
 }
 
 /// Whether it's the tick for something that an animal does every so many ticks. They don't all do it at once.
@@ -868,7 +869,7 @@ fn is_turn(habit: f32, ticks: u32, every: u32) -> bool {
     (ticks + (habit * CHOOSES as f32) as u32).is_multiple_of(every)
 }
 
-/// What a wolf does. It looks at what matters the most on every tick, but for when it sleeps.
+/// What a wolf does. It looks at what matters the most whenever it `decides`, but for when it sleeps.
 enum WolfDoes {
     /// From a fire, or a frost walker.
     Flees(Point),
@@ -1275,7 +1276,7 @@ impl Animal {
     pub(crate) fn step(&mut self, world: &World, wanted: Vec3, may_jump: bool) {
         self.previous_pos = self.pos;
         self.since_hit += TICK;
-        self.goes_on = Some(GoesOn { wanted, may_jump, level: self.level });
+        self.goes_on = Some(GoesOn::Walks(wanted, may_jump, self.level));
         let stays = wanted == Vec3::ZERO && self.level.is_none();
         if stays && self.rest.goes_on(world, self) {
             (self.blocked, self.hops, self.airborne) = (false, false, 0.0);
@@ -1518,9 +1519,12 @@ impl Animal {
         let sits = self.kind.flies() && self.kind != Kind::Bat && self.flight.is_none() && self.airborne == 0.0;
         // Wild geese do what their flock plans for that very tick.
         let sits = sits && (self.kind != Kind::Goose || self.life.tame);
-        let is_timed = self.raids.is_some() || self.warned.is_some();
-        self.goes_on
-            .filter(|_| (walks || sits) && !is_timed && !self.is_idle && !self.is_dead() && !decides(self.habit, ticks))
+        // It holds on to trees that it falls past.
+        let climbs = self.kind == Kind::Squirrel && (self.climb.is_some() || self.on_ground);
+        let swims = self.kind.swims() && self.leap.is_none() || self.kind == Kind::Beaver;
+        let moves = walks || sits || climbs || swims;
+        let is_timed = self.raids.is_some() || self.warned.is_some() || self.bites.is_some();
+        self.goes_on.filter(|_| moves && !is_timed && !self.is_idle && !self.is_dead() && !decides(self.habit, ticks))
     }
 
     /// Go on for a tick.
@@ -1530,11 +1534,19 @@ impl Animal {
         if ticks.saturating_sub(self.did_at) <= 1 {
             self.did_at = ticks;
         }
-        self.level = on.level;
-        if let Some(faces) = self.faces.filter(|_| on.wanted.length() <= 0.1) {
-            self.turn_to(faces);
+        match on {
+            GoesOn::Walks(wanted, may_jump, level) => {
+                self.level = level;
+                if let Some(faces) = self.faces.filter(|_| wanted.length() <= 0.1) {
+                    self.turn_to(faces);
+                }
+                self.step(world, wanted, may_jump);
+            }
+            GoesOn::Swims(wanted) => {
+                self.swim(world, wanted);
+            }
+            GoesOn::Climbs(side, up, speed) => self.climb_on(world, side, up, speed),
         }
-        self.step(world, on.wanted, on.may_jump);
     }
 
     /// Whether it has something to do where it is for which it needn't move, and nothing goes on with it otherwise.
@@ -2009,6 +2021,9 @@ impl Sim {
             animal.mother_at = mother.map(|m| m.0);
             animal.mother_home = mother.and_then(|m| m.1);
             let walked = animal.walked;
+            if animal.kind.swims() && !animal.is_dead() {
+                self.startle(animal);
+            }
             if let Some(on) = animal.goes_on(self.ticks) {
                 animal.go_on(&self.world, on, self.ticks);
                 self.hear_paws(animal, walked);

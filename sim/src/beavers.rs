@@ -4,7 +4,7 @@ use crate::animals::{Animal, Kind, Random};
 use crate::fish;
 use crate::heading::ahead;
 use crate::paths::{self, Aim};
-use crate::{Block, Flat, Land, Point, TICK, World};
+use crate::{Block, Flat, Land, Point, World};
 use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
 
@@ -122,7 +122,7 @@ impl Animal {
 
     /// Get into water, or farther out, and away from something.
     pub(crate) fn flee_to_water(&mut self, world: &World, away: Vec3, speed: f32, random: &mut Random) -> Vec3 {
-        self.until_turn -= TICK;
+        self.until_turn -= self.since_it_decided();
         if !self.is_under_way(Aim::Away) || self.until_turn <= 0.0 {
             let way_off = away.with_y(0.0).normalize_or_zero();
             let score = |way: f32| {

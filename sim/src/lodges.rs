@@ -938,7 +938,7 @@ impl Sim {
             animal.fear = animal.fear.max(3.0);
         }
         if hidden {
-            animal.fear -= TICK;
+            animal.fear -= animal.since_it_decided();
         }
         if self.tick_den(animal) {
             animal.felling = None;
@@ -948,7 +948,7 @@ impl Sim {
             // There's no pile for it anymore.
             self.drop_log(animal);
         }
-        animal.until_fell -= TICK;
+        animal.until_fell -= animal.since_it_decided();
         self.tick_among(animal, threats, felling);
         if animal.doing != Some(Doing::FellsTree) {
             animal.felling = None;
@@ -1073,7 +1073,7 @@ impl Sim {
         let near = |d: &Drop| takes(animal.pos, d.pos, 0.0);
         if let Some(n) = self.drops.iter().position(|d| wanted(d) && near(d)) {
             // It takes a moment.
-            if !self.ticks.is_multiple_of(PICKS_UP) {
+            if self.ticks % PICKS_UP > animal.went_on() {
                 return Some(Vec3::ZERO);
             }
             self.drops[n].batch.count -= 1;
