@@ -115,6 +115,8 @@ const STILL: f32 = 0.02;
 const LISTENS: u32 = 10;
 /// Every how many ticks prey looks whether something matters more than what it does.
 const CHOOSES: u32 = 30;
+/// Ticks between those in which an animal decides what to do. It moves in all of them.
+pub(crate) const DECIDES: u32 = 3;
 /// Ticks after it ate until it looks for more.
 const SWALLOWS: u32 = 90;
 /// How long until it looks again where there was nothing to eat, at least, in ticks.
@@ -685,6 +687,14 @@ pub struct Animal {
     /// The tick when it last did that.
     #[serde(skip)]
     pub(crate) did_at: u32,
+    /// How it goes on until it decides again, if it can, and how many ticks it has since it last did.
+    #[serde(skip)]
+    goes_on: Option<GoesOn>,
+    #[serde(skip)]
+    went_on: u32,
+    /// Which way it turns meanwhile, if it stands.
+    #[serde(skip)]
+    faces: Option<Vec3>,
     /// What it's about to eat, and where it was when it last made sure of that.
     meal: Option<(IVec3, Meal)>,
     #[serde(skip)]
@@ -835,6 +845,22 @@ impl Doing {
     fn chooses(self, (kind, habit): (Kind, f32), afraid: bool, ticks: u32) -> bool {
         !Self::all(kind, afraid).any(|doing| doing == self) || is_turn(habit, ticks, CHOOSES)
     }
+}
+
+/// Whether an animal decides what to do in this tick, rather than go on as it does. That's a lot of work, and nobody sees a
+/// difference. All else that they do every so many ticks is in one of these.
+fn decides(habit: f32, ticks: u32) -> bool {
+    is_turn(habit, ticks, DECIDES)
+}
+
+/// What an animal goes on with until it decides again.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct GoesOn {
+    /// The horizontal velocity it wants.
+    wanted: Vec3,
+    may_jump: bool,
+    /// As in `Animal::level`.
+    level: Option<f32>,
 }
 
 /// Whether it's the tick for something that an animal does every so many ticks. They don't all do it at once.
@@ -1122,6 +1148,9 @@ impl Animal {
             is_idle: false,
             skipped: 0,
             did_at: 0,
+            goes_on: None,
+            went_on: 0,
+            faces: None,
             meal: None,
             checked_at: None,
             looked_for: (0, 0),
@@ -1246,6 +1275,7 @@ impl Animal {
     pub(crate) fn step(&mut self, world: &World, wanted: Vec3, may_jump: bool) {
         self.previous_pos = self.pos;
         self.since_hit += TICK;
+        self.goes_on = Some(GoesOn { wanted, may_jump, level: self.level });
         let stays = wanted == Vec3::ZERO && self.level.is_none();
         if stays && self.rest.goes_on(world, self) {
             (self.blocked, self.hops, self.airborne) = (false, false, 0.0);
@@ -1409,6 +1439,7 @@ impl Animal {
     }
 
     pub(crate) fn turn_to(&mut self, direction: Vec3) {
+        self.faces = Some(direction);
         self.yaw += heading::angle(heading::yaw(direction) - self.yaw) * eases(10.0);
     }
 
@@ -1466,7 +1497,39 @@ impl Animal {
 
     /// Seconds since the last tick in which it did something.
     pub(crate) fn since_it_did(&self) -> f32 {
-        TICK * (self.skipped + 1) as f32
+        TICK * (self.skipped + self.went_on + 1) as f32
+    }
+
+    /// For how many ticks it went on since it last decided.
+    pub(crate) fn went_on(&self) -> u32 {
+        self.went_on
+    }
+
+    /// Seconds that what it decides now is for, as it went on by itself before that.
+    pub(crate) fn since_it_decided(&self) -> f32 {
+        TICK * (self.went_on + 1) as f32
+    }
+
+    /// How it goes on in this tick, unless it has to decide. Only those that walk do, and not while they do something that's
+    /// timed to the tick, or rest, which is cheaper still.
+    fn goes_on(&self, ticks: u32) -> Option<GoesOn> {
+        let walks = matches!(self.kind, Kind::Hare | Kind::Rat | Kind::Deer | Kind::Chipmunk | Kind::Wolf | Kind::Bear);
+        let is_timed = self.raids.is_some() || self.warned.is_some();
+        self.goes_on.filter(|_| walks && !is_timed && !self.is_idle && !self.is_dead() && !decides(self.habit, ticks))
+    }
+
+    /// Go on for a tick.
+    fn go_on(&mut self, world: &World, on: GoesOn, ticks: u32) {
+        self.went_on += 1;
+        // It's still at what it did, if it was.
+        if ticks.saturating_sub(self.did_at) <= 1 {
+            self.did_at = ticks;
+        }
+        self.level = on.level;
+        if let Some(faces) = self.faces.filter(|_| on.wanted.length() <= 0.1) {
+            self.turn_to(faces);
+        }
+        self.step(world, on.wanted, on.may_jump);
     }
 
     /// Whether it has something to do where it is for which it needn't move, and nothing goes on with it otherwise.
@@ -1550,7 +1613,7 @@ impl Animal {
         if self.kind == Kind::Beaver {
             return self.flee_to_water(world, self.pos - from, speed, random);
         }
-        self.until_turn -= TICK;
+        self.until_turn -= self.since_it_decided();
         if !self.is_under_way(Aim::Away) || self.until_turn <= 0.0 {
             let gait = self.gait().fleeing(from, self.pos);
             let score = |p: IVec3, way: f32| paths::center(p).xz().distance(from.xz()) - 0.3 * way;
@@ -1938,9 +2001,18 @@ impl Sim {
             // They all get here once they're dead, before they're gone.
             self.animals.ecology.tally.note_death(animal, was_dead);
             let mother = mothers.get(&animal.life.mother);
-            animal.in_nest = false;
             animal.mother_at = mother.map(|m| m.0);
             animal.mother_home = mother.and_then(|m| m.1);
+            let walked = animal.walked;
+            if let Some(on) = animal.goes_on(self.ticks) {
+                animal.go_on(&self.world, on, self.ticks);
+                self.hear_paws(animal, walked);
+                if animal.goes_in(&self.world) {
+                    self.make_noise(Sound::Leap, animal.pos);
+                }
+                continue;
+            }
+            (animal.goes_on, animal.faces, animal.in_nest) = (None, None, false);
             if animal.is_dead() {
                 animal.dead_for += TICK;
                 self.drop_log(animal);
@@ -1966,7 +2038,6 @@ impl Sim {
             } else if animal.kind == Kind::FrostWalker {
                 self.tick_walker(animal, &warm);
             } else if animal.fights() {
-                let walked = animal.walked;
                 if animal.kind == Kind::IceDragon {
                     let hits = self.tick_dragon(animal, &feared, &for_dragons, &dragons);
                     bitten.extend(hits.into_iter().map(|(i, hurts)| (i, Biter::of(animal, hurts))));
@@ -1985,11 +2056,7 @@ impl Sim {
                     let bites = self.tick_wolf(animal, is_hunted_by(animal), &fires, &feared, &wolves, &game);
                     bitten.extend(bites.map(|i| (i, Biter::of(animal, PREY_BITE))));
                 }
-                if (walked / WOLF_STRIDE).floor() != (animal.walked / WOLF_STRIDE).floor()
-                    && let Some(material) = Material::underfoot(&self.world, animal.pos)
-                {
-                    self.make_noise(Sound::Paw(material), animal.pos);
-                }
+                self.hear_paws(animal, walked);
             } else if animal.is_chick() && animal.kind != Kind::Goose {
                 self.tick_chick(animal, &feared);
             } else if animal.kind == Kind::Goose {
@@ -2016,6 +2083,7 @@ impl Sim {
                 let small = animal.kind.is_hunted_by(Kind::Eagle);
                 self.tick_prey(animal, if small { &feared_by_small } else { &feared });
             }
+            animal.went_on = 0;
             if animal.goes_in(&self.world) {
                 self.make_noise(Sound::Leap, animal.pos);
             }
@@ -2072,6 +2140,16 @@ impl Sim {
         }
     }
 
+    /// Those that fight are heard as they walk, from how far they had when the tick began.
+    fn hear_paws(&mut self, animal: &Animal, walked: f32) {
+        if animal.fights()
+            && (walked / WOLF_STRIDE).floor() != (animal.walked / WOLF_STRIDE).floor()
+            && let Some(material) = Material::underfoot(&self.world, animal.pos)
+        {
+            self.make_noise(Sound::Paw(material), animal.pos);
+        }
+    }
+
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, threats: &[Creature]) {
         self.tick_among(animal, threats, &[]);
     }
@@ -2103,7 +2181,7 @@ impl Sim {
             let warned = animal.warned_of.is_some() && threat.is_none();
             self.alarm(animal, Sound::Bark, !warned);
         }
-        animal.fear -= TICK;
+        animal.fear -= animal.since_it_decided();
         let afraid = animal.fear > 0.0;
         // It runs from what it notices itself.
         if threat.is_some() || !afraid {
@@ -2159,7 +2237,7 @@ impl Sim {
                 if knows_way { None } else { self.turn_out(animal, speed) }
             }
             Doing::Flees => {
-                animal.stamina = (animal.stamina - TICK).max(0.0);
+                animal.stamina = (animal.stamina - animal.since_it_decided()).max(0.0);
                 let speed = flees_at(animal.kind, animal.speed(), animal.stamina);
                 let from = animal.warned_of.unwrap_or(animal.flees_from);
                 Some(animal.flee(&self.world, from, speed, &mut self.animals.random))
@@ -2516,7 +2594,7 @@ impl Sim {
 
     /// Whether an animal is done with a piece of food that takes it about so many seconds to eat, which then feeds it.
     pub(crate) fn finishes(&mut self, animal: &mut Animal, seconds: f32, item: Item) -> bool {
-        let done = self.animals.random.next() < TICK / seconds;
+        let done = self.animals.random.next() < animal.since_it_decided() / seconds;
         if done {
             animal.food = (animal.food + animal.kind.filled_by(item.feeds())).min(1.0);
         }
@@ -2537,19 +2615,23 @@ impl Sim {
             wolf.idle();
             return None;
         }
+        wolf.is_idle = false;
         let (speed, was_at) = (wolf.speed(), wolf.pos);
-        wolf.fear -= TICK;
+        wolf.fear -= wolf.since_it_decided();
         let fire = nearest(fires, wolf.pos);
         let scary = self.scared_by(wolf, fire, others);
         let danger = wolf.nearest(others, |c| c.pos.distance(wolf.pos) < SHUNS && wolf.notices(c));
         // Even by day, or when they're fed, those that were just hurt or cornered fight back.
         if let Some(close) = danger.filter(|c| scary.is_none() && c.pos.distance(wolf.pos) <= WOLF_CHARGES) {
-            wolf.anger_at(close.who, close.pos, TICK * 2.0);
+            wolf.anger_at(close.who, close.pos, wolf.since_it_decided() + TICK * DECIDES as f32);
         }
         let foe = self.watch_foe(wolf, others);
         // One that wakes up to hunt notices prey right away.
         wolf.asleep = false;
         let does = self.wolf_does(wolf, hunting, (scary, danger), others, prey);
+        if matches!(does, WolfDoes::Fights | WolfDoes::Hunts(_)) {
+            wolf.skipped = 0;
+        }
         let random = &mut self.animals.random;
         let wanted = match does {
             WolfDoes::Fights => return self.fight(wolf, foe, fire, pack),
@@ -2699,7 +2781,7 @@ impl Sim {
         }
         bear.is_idle = false;
         let speed = bear.speed();
-        bear.fear -= TICK;
+        bear.fear -= bear.since_it_decided();
         // It starts over once it did anything else.
         let warned = bear.warned.take();
         let fire = nearest(fires, bear.pos);
@@ -2728,7 +2810,7 @@ impl Sim {
             BearDoes::RunsAway(from) => self.run_from(bear, from, speed),
             BearDoes::Fights => return self.fight(bear, foe, fire, &[]),
             BearDoes::Leaves(from, left) => {
-                bear.leaves = Some((from, left - TICK));
+                bear.leaves = Some((from, left - bear.since_it_decided()));
                 self.run_from(bear, from, speed);
             }
             BearDoes::Hunts(quarry) => {
@@ -2894,7 +2976,7 @@ impl Sim {
 
     /// Now and then, at whom it's after, this far away.
     fn speak(&mut self, wolf: &mut Animal, distance: f32) {
-        wolf.until_voice -= TICK;
+        wolf.until_voice -= wolf.since_it_decided();
         if wolf.until_voice > 0.0 {
             return;
         }
@@ -3520,6 +3602,51 @@ mod tests {
         assert_eq!(tick(&mut deer), Some(Doing::Flees));
         deer.fear = 0.0;
         assert_eq!(tick(&mut deer), Some(Doing::Eats));
+    }
+
+    #[test]
+    fn an_animal_that_decides_less_often_is_afraid_for_as_long_and_moves_in_every_tick() {
+        assert!(CHOOSES.is_multiple_of(DECIDES));
+        let mut sim = crate::made::sim(1, 1);
+        (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let mut deer = Animal::at(Kind::Deer, paths::center(top) + Vec3::Y);
+        (deer.food, deer.fear, deer.flees_from) = (1.0, 2.0, paths::center(top) + Vec3::X);
+        sim.animals.all = vec![deer];
+        // Nobody else is there to run from.
+        sim.player.pos.x -= 40.0;
+        let all = 1.5 * crate::TICK_RATE;
+        let (mut decided, mut stood) = (0, 0);
+        for _ in 0..all as u32 {
+            sim.ticks += 1;
+            sim.tick_animals();
+            let deer = &sim.animals.all[0];
+            decided += u32::from(deer.went_on == 0);
+            stood += u32::from(deer.pos == deer.previous_pos);
+        }
+        let left = sim.animals.all[0].fear;
+        assert!((left - 0.5).abs() < 2.5 * TICK, "it's afraid for {left} s more");
+        assert!(decided <= all as u32 / DECIDES + 2, "it decided {decided} times in {all} ticks");
+        assert!(stood < 10, "it stood in {stood} of {all} ticks");
+    }
+
+    #[test]
+    fn a_wolf_that_wakes_up_to_hunt_decides_less_often_too() {
+        let mut sim = crate::made::sim(1, 1);
+        (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
+        let middle = paths::center(sim.world.prepare(0, 0).floor().as_ivec3());
+        sim.player.pos.x -= 40.0;
+        let mut wolf = Animal::at(Kind::Wolf, middle);
+        (wolf.food, wolf.asleep, wolf.is_idle) = (0.1, true, true);
+        sim.animals.all = vec![wolf, Animal::at(Kind::Hare, middle + Vec3::X * 4.0)];
+        let decided = (0..30).filter(|_| {
+            sim.ticks += 1;
+            sim.tick_animals();
+            sim.animals.all[0].went_on == 0
+        });
+        let decided = decided.count();
+        assert!(sim.animals.all[0].hunts.is_some());
+        assert!(decided < 20, "it decided {decided} times in 30 ticks");
     }
 
     #[test]

@@ -5,7 +5,7 @@
 use crate::animals::{Animal, Kind};
 use crate::hands::stone_tool_time;
 use crate::sound::Material;
-use crate::{Block, Sim, Sound, TICK, World};
+use crate::{Block, Sim, Sound, World};
 use glam::IVec3;
 
 /// Ticks between the sounds of digging.
@@ -105,6 +105,11 @@ impl World {
     }
 }
 
+/// Whether digging is heard in this tick, or would have been in one of so many before it.
+fn sounds_in(ticks: u32, before: u32) -> bool {
+    ticks % SOUNDS <= before
+}
+
 impl Animal {
     /// Whether it has dug in this tick or the last.
     pub(crate) fn is_digging(&self, ticks: u32) -> bool {
@@ -130,12 +135,13 @@ impl Sim {
         let Some(time) = animal.kind.claws().time(block) else { return Dug::Never };
         // One that's big digs at several at once, which is only heard once.
         let is_heard = animal.dug_at != Some(self.ticks);
+        let is_time = sounds_in(self.ticks, animal.went_on());
         animal.dug_at = Some(self.ticks);
         let (what, progress) = self.animals.dug.entry(p).or_insert((block, 0.0));
         if *what != block {
             (*what, *progress) = (block, 0.0);
         }
-        *progress += TICK / time;
+        *progress += animal.since_it_decided() / time;
         let is_done = *progress >= 1.0;
         // Spiders don't mind this from each other, so it isn't `Sound::Dig`.
         let sounds: [fn(Material) -> Sound; 2] = match animal.kind {
@@ -143,7 +149,7 @@ impl Sim {
             _ => [Sound::Dig, Sound::Break],
         };
         if !is_done {
-            if is_heard && self.ticks.is_multiple_of(SOUNDS) {
+            if is_heard && is_time {
                 self.block_noise(sounds[0], block, p);
             }
             return Dug::NotYet;
@@ -157,7 +163,7 @@ impl Sim {
         }
         if self.world.outermost(p).is_some_and(Block::is_in_the_way) {
             // There's more of the snow, which would rattle.
-            if is_heard && self.ticks.is_multiple_of(SOUNDS) {
+            if is_heard && is_time {
                 self.block_noise(sounds[0], block, p);
             }
             return Dug::NotYet;
@@ -178,10 +184,21 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::DECIDES;
     use crate::paths::center;
     use crate::places::PlaceSet;
-    use crate::{Item, made};
+    use crate::{Item, TICK, made};
     use glam::Vec3;
+
+    #[test]
+    fn digging_sounds_as_often_however_often_an_animal_decides() {
+        let ticks = 0..10 * SOUNDS;
+        let each = ticks.clone().filter(|&t| sounds_in(t, 0)).count();
+        for turn in 0..DECIDES {
+            let decides = ticks.clone().filter(|t| t % DECIDES == turn);
+            assert_eq!(decides.filter(|&t| sounds_in(t, DECIDES - 1)).count(), each);
+        }
+    }
 
     const WALKERS: [Kind; 9] = [
         Kind::Hare,
