@@ -1,10 +1,11 @@
-//! Tame deer and geese, and how they get through a winter.
+//! Tame deer, geese and hares, and how they get through a winter.
 
 use crate::common::{self, load};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::nests::{Egg, HATCHES, Nest};
+use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim};
 
@@ -55,10 +56,17 @@ fn tame(animal: &mut Animal) {
 
 #[test]
 fn one_that_is_fed_once_is_tame() {
-    for (kind, item) in [(Kind::Deer, common::BERRIES), (Kind::Goose, Item::Grain), (Kind::Deer, Item::Fiber)] {
+    for (kind, item) in [
+        (Kind::Deer, common::BERRIES),
+        (Kind::Goose, Item::Grain),
+        (Kind::Deer, Item::Fiber),
+        (Kind::Hare, Item::Fiber),
+    ] {
         let (mut sim, _) = with(kind, NOON, 2.0);
         sim.inventory.add(item, 5);
         (sim.vitals.food, sim.animals.all[0].food) = (50.0, 0.5);
+        // At its middle, however small it is.
+        sim.player.pitch = -((EYE_HEIGHT - kind.size().1 / 2.0) / 2.0).atan();
         sim.tick(&Input { use_held: true, ..Input::default() });
         assert!(sim.animals.all[0].life.tame, "{kind:?}");
         assert_eq!(sim.inventory.count(item), 4);
@@ -300,4 +308,32 @@ fn they_come_home_to_their_beds_at_night() {
         wait(&mut sim, 1.0);
     }
     assert!(is_home(&sim), "{:?}", sim.animals.all.iter().map(|a| (a.pos, a.asleep)).collect::<Vec<_>>());
+}
+
+/// Whether a tame hare that has a bed on bare ground in a storm sleeps in that before long, or in a burrow, on such ground.
+fn sleeps_in_a_storm(ground: Block, in_bed: bool) -> bool {
+    let storm = common::worst_storm(&common::new(3));
+    let (mut sim, feet) = with(Kind::Hare, storm, 0.0);
+    common::level(&mut sim, feet, 14, -4..12, ground);
+    let bed = feet + IVec3::X * 2;
+    sim.world.set(bed, Block::SmallBed);
+    tame(&mut sim.animals.all[0]);
+    sim.player.pos += Vec3::Z * 12.0;
+    (0..120).any(|_| {
+        wait(&mut sim, 1.0);
+        sim.time = storm;
+        let hare = &sim.animals.all[0];
+        let is_there = if in_bed {
+            hare.pos.distance(bed.as_vec3() + Vec3::new(0.5, 0.0, 0.5)) < 0.6
+        } else {
+            hare.pos.y < feet.y as f32 - 0.5
+        };
+        hare.asleep && !hare.wants_bed() && is_there
+    })
+}
+
+#[test]
+fn a_hare_whose_bed_is_too_cold_sleeps_in_a_burrow_if_it_can_dig_one() {
+    assert!(sleeps_in_a_storm(Block::Dirt, false));
+    assert!(sleeps_in_a_storm(Block::Stone, true));
 }
