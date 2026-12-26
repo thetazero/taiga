@@ -72,9 +72,9 @@ pub(crate) struct Warm {
     pub smoke: f32,
     /// Frost walkers don't notice what's in one.
     pub in_burrow: bool,
-    /// It's an animal on its way through somewhere. It warms the room that it's in like any other, but where there was none
-    /// before, nobody looks for one yet, as that takes long.
-    pub passes: bool,
+    /// It's an animal whose turn it isn't. It warms the room that it's in like any other, but where there was none before,
+    /// nobody looks for one yet, as that takes long.
+    pub waits: bool,
 }
 
 /// How warm it is where a player is, and why.
@@ -268,7 +268,7 @@ impl Heat {
         }
         let mut open_fires = Vec::new();
         for w in warm.iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
-            if w.passes && found.at(w.pos).is_none() && !self.in_rooms.contains_key(&w.pos) {
+            if w.waits && found.at(w.pos).is_none() && !self.in_rooms.contains_key(&w.pos) {
                 continue;
             }
             if let Some(room) = found.add(surveys, world, w.pos) {
@@ -520,7 +520,7 @@ mod tests {
                 &sim,
                 60,
                 &[],
-                &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow, passes: false }],
+                &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow, waits: false }],
             );
             assert_eq!(heat.rooms().iter().map(|r| r.heat).collect::<Vec<_>>(), [5.0]);
             let wall = pos + IVec3::X * 2;
@@ -538,7 +538,7 @@ mod tests {
                 &sim,
                 1500,
                 &[],
-                &[Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, passes: false }],
+                &[Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, waits: false }],
             );
             heat.rooms()[0].temperature
         };
@@ -591,7 +591,7 @@ mod tests {
     #[test]
     fn it_comes_to_the_same_however_much_of_it_each_tick_does() {
         let (sim, pos) = closed();
-        let warm = [Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false, passes: false }];
+        let warm = [Warm { pos, heat: 50.0, flame: None, smoke: 0.0, in_burrow: false, waits: false }];
         let after = |ticks: usize| {
             let mut heat = Heat::default();
             for _ in 0..5 {
