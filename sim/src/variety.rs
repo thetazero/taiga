@@ -8,11 +8,11 @@ const REGION: f32 = 5000.0;
 /// How far all of a world may lean one way, in what noise gets to.
 const LEAN: f32 = 0.12;
 /// How much steeper than usual land is, from the gentlest to the steepest.
-const STEEP: [f32; 2] = [0.3, 1.7];
+const STEEP: [f32; 2] = [0.2, 1.8];
 /// How much wider than usual hills and mountains are where land is smoothest, and where it's the most jagged.
 const WIDE: [f32; 2] = [1.6, 0.6];
-/// How much higher than usual land gets at most, so that the highest peaks still fit in the world.
-const TALLEST: f32 = 1.9;
+/// How much higher than usual land gets at most, so that the highest peaks are still under the clouds.
+const TALLEST: f32 = 1.45;
 /// How many of the nodes of the plan that no water comes to have a spring, from the driest land to the wettest.
 const SPRINGS: [f32; 2] = [0.2, 1.0];
 /// How much more there is of lakes, as a power of e, and of bogs, in what noise gets to.
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn smooth_land_is_higher_than_jagged_land_that_is_as_steep() {
         let [smooth, jagged] = [0.0, 1.0].map(|jagged| Form::new(0.5, jagged));
-        assert!(smooth.steep == jagged.steep && smooth.tall > 2.0 * jagged.tall);
+        assert!(smooth.steep == jagged.steep && smooth.tall > 1.0 + 0.5 * jagged.tall);
         assert!(Form::new(1.0, 0.0).tall <= TALLEST);
     }
 }

@@ -208,7 +208,8 @@ struct Wish {
     plain: f32,
     /// How much of a mountain range it's in, 0 to 1.
     range: f32,
-    /// How steep small rivers may be, and how deep they cut, in blocks.
+    /// How much steeper than usual land is, how steep small rivers may be, and how deep they cut, in blocks.
+    steepness: f32,
     steep: f32,
     cut: f32,
 }
@@ -223,7 +224,7 @@ fn wish(seed: u32, p: Vec2) -> Wish {
     let plain = if range > 0.0 { mountains::plain(seed, p.x, p.y, range, &form) } else { 0.0 };
     let land = rise - generate::sunk(seed, p.x, p.y);
     let cut = variety::cut(variety::river_deepness(seed, p.x, p.y), land);
-    Wish { land, plain, range, steep: STEEP * form.steep + 0.003 * plain, cut }
+    Wish { land, plain, range, steepness: form.steep, steep: STEEP * form.steep + 0.003 * plain, cut }
 }
 
 /// Do something for each number up to `count`, in several threads, and return what came of it, in order. Whoever waits for
@@ -681,6 +682,7 @@ impl Plan {
             // Between rivers, land is higher, but for low plains, which are flat, and under mountains, which are high enough.
             let ridge = (3.0 + 9.0 * hash01(seed ^ 0xE4, id as i32, 0))
                 * smoothstep(4.0, 18.0, wish.land)
+                * wish.steepness
                 * (1.0 - 0.8 * wish.range);
             let node = &mut self.nodes[id as usize];
             node.level = level;
