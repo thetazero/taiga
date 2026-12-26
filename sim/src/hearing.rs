@@ -8,7 +8,7 @@
 //! It's all in two parts, low and high, as walls and corners take more of what's high.
 
 use crate::block::Table;
-use crate::hands::march;
+use crate::hands::{Step, march};
 use crate::heat::lets_air_by;
 use crate::noise::hash01;
 use crate::world::Lookup;
@@ -45,6 +45,27 @@ struct Stuff {
     through: Loss,
     /// What's lost by bouncing off it. Nothing does off what's not a wall, like leaves.
     bounce: Option<Loss>,
+    /// From where to where it fills its cell, from the bottom up.
+    fills: [f32; 2],
+}
+
+impl Stuff {
+    /// What's lost on the way through its cell. There's air over a low slab.
+    fn lost(&self, from: Vec3, way: Vec3, step: &Step) -> Loss {
+        self.through * within(self.fills, from.y - step.pos.y as f32, way.y, [step.enters, step.leaves])
+    }
+}
+
+/// How much of a ray is between two heights, from one distance along it to another. It starts at a height, and rises by so much
+/// with each block.
+fn within([bottom, top]: [f32; 2], height: f32, rises: f32, [mut enters, mut leaves]: [f32; 2]) -> f32 {
+    if rises.abs() < 1e-6 {
+        return if (bottom..top).contains(&height) { leaves - enters } else { 0.0 };
+    }
+    let (a, b) = ((bottom - height) / rises, (top - height) / rises);
+    enters = enters.max(a.min(b));
+    leaves = leaves.min(a.max(b));
+    (leaves - enters).max(0.0)
 }
 
 /// `None` is air, or lets it by.
@@ -65,7 +86,13 @@ fn find_stuff(block: Block) -> Option<Stuff> {
         Material::Wood => ((0.9, 2.2), Some((0.18, 0.22))),
         Material::Stone => ((1.7, 3.5), Some((0.06, 0.14))),
     };
-    Some(Stuff { through: through.into(), bounce: bounce.map(Loss::from) })
+    let fills = match block {
+        _ if block.is_top_slab() => [0.5, 1.0],
+        _ if block.is_low_slab() => [0.0, 0.5],
+        _ if block.is_low_ice() => [0.0, block.height()],
+        _ => [0.0, 1.0],
+    };
+    Some(Stuff { through: through.into(), bounce: bounce.map(Loss::from), fills })
 }
 
 /// The way that a sound takes to the ears.
@@ -233,8 +260,8 @@ impl Hearing {
 
     /// The way that most of something gets here, if it's heard as far as `reach`. Nothing, if it can't be heard.
     pub fn way(&self, world: &World, from: Point, reach: f32) -> Option<Way> {
-        let from = from.near(Point::from(self.ears));
         let blocks = Lookup::new(world);
+        let from = surface(&blocks, from.near(Point::from(self.ears)));
         let straight = between(&blocks, self.ears, from, LOST).unwrap_or(Loss::INFINITY);
         let heard = |distance: f32, loss: Loss| fades(distance, reach) * left(loss);
         let mut best = (heard(from.distance(self.ears), straight), Way { from, left: (-straight).exp().into() });
@@ -322,6 +349,14 @@ fn turn(from: Vec3, to: Vec3) -> Loss {
     TURN * (1.0 - from.dot(to)).max(0.0) / 2.0
 }
 
+/// Where something's heard from: in the topmost water, it's right over that. Else what's level with it would be in the way.
+fn surface(blocks: &Lookup, at: Vec3) -> Vec3 {
+    let p = cell(at);
+    let is_wet = blocks.at(p).is_some_and(|b| b.is_water() || b.is_spring());
+    let is_top = is_wet && blocks.at(p + IVec3::Y).is_some_and(|b| stuff(b).is_none());
+    if is_top { at.with_y(p.y as f32 + 1.01) } else { at }
+}
+
 /// What's lost from one place straight to another. What's in the same block as either isn't in the way. Nothing, if more than
 /// `most` is.
 fn between(blocks: &Lookup, from: Vec3, to: Vec3, most: f32) -> Option<Loss> {
@@ -331,10 +366,12 @@ fn between(blocks: &Lookup, from: Vec3, to: Vec3, most: f32) -> Option<Loss> {
     if length < 1e-3 {
         return Some(loss);
     }
-    for step in march(from, by / length, length).take_while(|step| step.pos != last) {
+    let way = by / length;
+    for mut step in march(from, way, length).take_while(|step| step.pos != last) {
         // What isn't loaded is unknown, not a wall.
         if let Some(stuff) = blocks.at(step.pos).and_then(stuff) {
-            loss += stuff.through * (step.leaves.min(length) - step.enters);
+            step.leaves = step.leaves.min(length);
+            loss += stuff.lost(from, way, &step);
             if loss.x > most {
                 return None;
             }
@@ -348,7 +385,7 @@ fn straight_out(world: &World, blocks: &Lookup, from: Vec3, way: Vec3) -> Option
     let mut loss = Loss::ZERO;
     for step in march(from, way, REACH) {
         match stuff(blocks.at(step.pos)?) {
-            Some(stuff) => loss += stuff.through * (step.leaves - step.enters),
+            Some(stuff) => loss += stuff.lost(from, way, &step),
             None if loss != Loss::ZERO && world.is_outdoors(step.pos) => return Some((step.enters, loss)),
             None => {}
         }
@@ -373,7 +410,12 @@ impl World {
         let Some(chunk) = self.chunk(crate::ChunkPos::of_block(p.x, p.z)) else { return true };
         let (x, z) = crate::chunk::in_chunk(p.x, p.z);
         let above = chunk.under_sky(x, z).get(p.y.max(0) as usize..).unwrap_or_default();
-        above.iter().all(|&b| stuff(b).is_none_or(|stuff| stuff.bounce.is_none() && !b.is_water()))
+        // Snow that lies on leaves is no more of a roof than they are.
+        let mut on_leaves = false;
+        above.iter().all(|&b| {
+            on_leaves = b.is_leaves() || on_leaves && b == Block::Snow;
+            on_leaves || stuff(b).is_none_or(|stuff| stuff.bounce.is_none() && !b.is_water())
+        })
     }
 }
 
@@ -465,6 +507,57 @@ mod tests {
         assert!(outside(&world)[0].all > 0.99);
         // Deep in rock, there's none.
         assert_eq!(outside(&boxed(Block::Stone, 2, 7))[0].all, 0.0);
+    }
+
+    #[test]
+    fn snow_on_treetops_is_no_roof_but_snow_on_roofs_is() {
+        let is_open = |under: Block| {
+            let mut world = boxed(Block::Air, 5, 0);
+            for (x, z) in (-5..=5).flat_map(|x| (-5..=5).map(move |z| (x, z))) {
+                for (y, block) in [(3, under), (4, Block::Snow), (5, Block::Snow)] {
+                    world.set(MIDDLE + IVec3::new(x, y, z), block);
+                }
+            }
+            world.is_outdoors(MIDDLE)
+        };
+        assert!(is_open(Block::SpruceLeaves));
+        assert!(!is_open(Block::Planks));
+        assert!(!is_open(Block::Air), "as in a hole dug in the snow");
+    }
+
+    /// How something is heard that's 10 blocks away and so high, on or in a floor of a block that's as high as `MIDDLE`.
+    fn over_floor(floor: Block, high: f32) -> Way {
+        let mut world = boxed(Block::Air, 12, 0);
+        for (x, z) in (-12..=12).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+            world.set(MIDDLE + IVec3::new(x, 0, z), floor);
+        }
+        let ears = ears() + Vec3::Y * 1.62;
+        let from = Point::from(MIDDLE.as_vec3() + Vec3::new(10.5, high, 0.5));
+        Hearing::new(&world, ears).way(&world, from, 32.0).expect("it's heard")
+    }
+
+    #[test]
+    fn a_floor_is_not_in_the_way_of_what_is_on_it() {
+        for (floor, high) in [(Block::Slab, 0.5), (Block::IceLayer1, 0.13)] {
+            assert_eq!(over_floor(floor, high).left, [1.0; 2], "{floor:?}");
+        }
+        // It is, of what's under it.
+        assert!(over_floor(Block::TopSlab, 0.1).left[1] < 0.5);
+    }
+
+    #[test]
+    fn rivers_are_heard_from_their_surface() {
+        for water in [Block::Water, Block::ThinIce] {
+            assert_eq!(over_floor(water, 0.5).left, [1.0; 2], "{water:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_part_of_a_ray_at_the_height_of_something_goes_through_it() {
+        let low = |height, rises| within([0.0, 0.5], height, rises, [1.0, 2.0]);
+        assert_eq!([low(0.2, 0.0), low(0.7, 0.0)], [1.0, 0.0]);
+        // Down into it halfway, and up out of it.
+        assert_eq!([low(1.25, -0.5), low(-0.25, 0.5)], [0.5, 0.5]);
     }
 
     #[test]
