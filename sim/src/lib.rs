@@ -69,6 +69,7 @@ pub mod hands;
 pub mod hardcore;
 pub mod hash;
 pub mod heading;
+pub mod hearing;
 pub mod heat;
 mod herding;
 pub mod hitboxes;
