@@ -544,6 +544,12 @@ impl Options {
                             menu.loaded = 40;
                             Screen::Menu(menu)
                         }
+                        "opening" => {
+                            let mut menu = Menu::new(Page::Opening, Settings::default());
+                            let left = std::time::Duration::from_secs(3 * 3600 + 25 * 60 + 7);
+                            menu.opens = Some(std::time::Instant::now() + left);
+                            Screen::Menu(menu)
+                        }
                         "password" | "wrong" => {
                             let mut menu = Menu::new(Page::Password, Settings::default());
                             menu.address = "example.org:25000".into();
@@ -1440,6 +1446,7 @@ fn menu_with_servers(value: &str) -> Menu {
     menu.list_nearby(vec![Nearby { name: "Long winter".into(), address: "192.168.1.24".into() }]);
     let why = match value {
         "unlisted" => NOT_LISTED,
+        "full" => "it's full (8 of 8 players). Try again later",
         "version" => "it needs version dev-1a2b3c4d, and you have dev-5e6f7a8b",
         "full" => "it's full (8 of 8 players). Try again later",
         _ => return menu,

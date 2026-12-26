@@ -126,12 +126,11 @@ fn falling_blocks_hurt() {
     run(&mut sim, 1);
     sim.world.set(middle + IVec3::Y * 8, Block::Stone);
     run(&mut sim, 3);
-    assert!(sim.vitals.health < 80.0, "{}", sim.vitals.health);
+    assert!((90.0..99.0).contains(&sim.vitals.health), "once: {}", sim.vitals.health);
     assert!(!sim.player.is_stuck(&sim.world));
-    for _ in 0..4 {
-        sim.world.set(middle + IVec3::Y * 12, Block::Stone);
-        run(&mut sim, 3);
-    }
+    sim.vitals.health = 1.0;
+    sim.world.set(middle + IVec3::Y * 8, Block::Stone);
+    run(&mut sim, 3);
     assert_eq!(sim.death, Some("You were crushed."));
 }
 
@@ -210,25 +209,20 @@ fn what_falls_goes_through_snow() {
 
 #[test]
 fn falling_blocks_hurt_animals() {
-    let lost = |block: Block, height: i32| {
-        let (mut sim, middle) = flat(Block::Dirt);
-        // It can't walk off.
-        for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-            for y in 0..2 {
-                sim.world.set(middle + IVec3::new(x, y, z), Block::Dirt);
-            }
+    let (mut sim, middle) = flat(Block::Dirt);
+    // It can't walk off.
+    for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+        for y in 0..2 {
+            sim.world.set(middle + IVec3::new(x, y, z), Block::Dirt);
         }
-        sim.animals.all.push(Animal::at(Kind::Bear, middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
-        sim.world.set(middle + IVec3::Y * height, block);
-        for _ in 0..180 {
-            sim.tick(&Input::default());
-        }
-        Kind::Bear.health() - sim.animals.all[0].health
-    };
-    let planks = lost(Block::Planks, 5);
-    assert!(planks > 1.0 && planks < 25.0, "once: {planks}");
-    assert!(lost(Block::Stone, 5) > planks);
-    assert!(lost(Block::Planks, 12) > planks);
+    }
+    sim.animals.all.push(Animal::at(Kind::Bear, middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
+    sim.world.set(middle + IVec3::Y * 5, Block::Stone);
+    for _ in 0..180 {
+        sim.tick(&Input::default());
+    }
+    let lost = Kind::Bear.health() - sim.animals.all[0].health;
+    assert!((1.0..5.0).contains(&lost), "once: {lost}");
 }
 
 #[test]

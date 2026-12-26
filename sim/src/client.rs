@@ -17,6 +17,7 @@ use crate::{
 use glam::{IVec2, IVec3};
 use std::collections::VecDeque;
 use std::ops::Deref;
+use std::time::Duration;
 
 const LOST: &str = "the connection broke";
 /// How much of the time to catch up by for each tick that the client is behind the news.
@@ -282,6 +283,15 @@ impl Deref for Client {
     }
 }
 
+/// What someone who joins a world elsewhere waits for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Wait {
+    /// It opens after this long.
+    Opens(Duration),
+    /// They're let in, and this much of what they need is there, of 100.
+    Loads(u8),
+}
+
 impl Client {
     /// Have a server run a world here, and play it. Waits until it's there. `player` is who to be there, so that
     /// they find their things again, wherever the world is run.
@@ -315,21 +325,21 @@ impl Client {
         Self::join_telling(address, key, was, password, |_| true)
     }
 
-    /// The same. `tell` is told how far it is with loading, of 100, and returns whether to go on.
+    /// The same. `tell` is told what it waits for, and returns whether to go on.
     pub fn join_telling(
         address: &str,
         key: &Key,
         was: PlayerId,
         password: Option<&str>,
-        tell: impl FnMut(u8) -> bool,
+        mut tell: impl FnMut(Wait) -> bool,
     ) -> Result<Self, Refusal> {
-        let (link, load_radius) = Link::join(address, key, was, password)?;
+        let (link, load_radius) = Link::join(address, key, was, password, |left| tell(Wait::Opens(left)))?;
         let mut client = Self::of(link, load_radius)?;
-        client.wait(tell)?;
+        client.wait(|part| tell(Wait::Loads(part)))?;
         Ok(client)
     }
 
-    /// Wait until it's done with loading. `tell` is as for `join_telling`.
+    /// Wait until it's done with loading. `tell` is as for `start_telling`.
     fn wait(&mut self, mut tell: impl FnMut(u8) -> bool) -> Result<(), String> {
         while let Some(part) = self.loading {
             if !tell(part) {
@@ -556,7 +566,7 @@ mod tests {
     use crate::{Block, ChunkPos, Guard, Item, Move, Rules, UNNAMED, climate, made};
     use glam::{Vec2, Vec3};
     use std::sync::mpsc::{Receiver, Sender, channel};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     /// A world where no animals come up.
     fn calm() -> Sim {
@@ -2234,6 +2244,42 @@ mod tests {
         let a = Client::join(&address, &me, UNNAMED, None).unwrap();
         assert!(a.time < time + 0.7, "{} from {time}", a.time);
         drop(a);
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
+    fn those_who_are_early_wait_and_get_in_once_a_server_opens() {
+        let starts = crate::made::sim(1, 1).time;
+        let began = Instant::now();
+        let wait = Duration::from_secs(2);
+        let guard = Guard { opens: Some(std::time::SystemTime::now() + wait), ..Guard::default() };
+        let (host, address) = serve_guarded(Start::Made(1), guard);
+        // Someone doesn't wait for it.
+        let left = Client::join_telling(&address, &key(63), UNNAMED, None, |_| false);
+        assert!(matches!(left, Err(Refusal::Other(why)) if why == server::GIVEN_UP));
+        let join = |n: u8| {
+            let mut heard = Vec::new();
+            let tell = |wait| {
+                heard.push((began.elapsed(), wait));
+                true
+            };
+            let client = Client::join_telling(&address, &key(n), UNNAMED, None, tell).unwrap();
+            (client, heard)
+        };
+        let join = &join;
+        let [(mut a, heard), (mut b, also_heard)] =
+            std::thread::scope(|all| [61, 62].map(|n| all.spawn(move || join(n))).map(|joined| joined.join().unwrap()));
+        for heard in [heard, also_heard] {
+            assert!(matches!(heard[0].1, Wait::Opens(left) if left <= wait));
+            let let_in = heard.iter().find(|(_, wait)| matches!(wait, Wait::Loads(_))).unwrap();
+            assert!(let_in.0 >= wait, "let in after {:?}", let_in.0);
+        }
+        // No time went by before that.
+        let since = (began.elapsed() - wait).as_secs_f64();
+        assert!(a.time - starts <= since + 0.1, "{} in {since} seconds", a.time - starts);
+        play_all(&mut [&mut a, &mut b], IDLE, |all| all.iter().all(|c| c.others().count() == 1));
+        drop((a, b));
         host.stopper()();
         host.wait().unwrap();
     }
