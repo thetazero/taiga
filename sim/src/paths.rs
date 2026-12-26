@@ -318,6 +318,10 @@ impl<'a> Ground<'a> {
             return None;
         }
         let nears = self.gait.flees.is_some_and(|(from, far)| from.distance(at) < far - 1.0);
+        // Nobody walks into a fire.
+        if self.world.at(p).is_some_and(|b| b.fire() > 0.0) {
+            return None;
+        }
         let is_wet = self.is_water(p);
         let runs = || self.world.flowing(p).map_or(0.0, |f| f.velocity.length());
         if is_wet && self.gait.stems.is_some_and(|most| runs() > most) {

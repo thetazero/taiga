@@ -700,10 +700,10 @@ impl Sim {
         self.hands.lifted &= input.dig;
         // They aren't dug with, as the button is held to throw or shoot.
         let dig = if aims { stab } else { input.dig };
-        // Going over all animals takes long, so only if it matters.
-        let animal = if dig { self.animal_in_reach() } else { None };
-        let strikes = animal.filter(|_| self.hands.until_next_hit <= 0.0);
-        self.hands.keep_swinging(if animal.is_some() {
+        // Going over everyone takes long, so only if it matters.
+        let victim = if dig { self.victim_in_reach() } else { None };
+        let strikes = victim.filter(|_| self.hands.until_next_hit <= 0.0);
+        self.hands.keep_swinging(if victim.is_some() {
             strikes.is_some()
         } else {
             dig || (throw && aims_with.is_some_and(Item::is_spear))
@@ -713,14 +713,14 @@ impl Sim {
             Some(spear) if throw => self.throw_spear(spear),
             _ => {}
         }
-        if let Some(i) = strikes {
+        if let Some(victim) = strikes {
             self.hands.until_next_hit = HIT_INTERVAL;
-            self.strike(i);
+            self.strike(victim);
         }
         self.hands.needs = None;
         let digs = dig && !aims;
         match target {
-            _ if animal.is_some() || self.hands.lifted => self.hands.stop_digging(),
+            _ if victim.is_some() || self.hands.lifted => self.hands.stop_digging(),
             _ if let Some(i) = self.carcass_in_reach().filter(|_| digs) => {
                 self.hands.stop_digging();
                 let slices = self.hands.until_dig_sound <= 0.0;

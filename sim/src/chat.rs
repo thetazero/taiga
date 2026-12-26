@@ -56,6 +56,7 @@ mod tests {
     use super::*;
     use crate::animals::{KILLED_BY_BEAR, KILLED_BY_WOLVES};
     use crate::bees::STUNG;
+    use crate::damage::KILLED_BY_PLAYER;
     use crate::vitals::{CHOKED, CRUSHED, FELL, FROZE};
 
     #[test]
@@ -67,6 +68,7 @@ mod tests {
             (CHOKED, "Zoë choked on smoke."),
             (KILLED_BY_WOLVES, "Wolves killed Zoë."),
             (KILLED_BY_BEAR, "A bear killed Zoë."),
+            (KILLED_BY_PLAYER, "Another player killed Zoë."),
             (STUNG, "Bees stung Zoë to death."),
         ] {
             assert_eq!(died("Zoë", death), told);

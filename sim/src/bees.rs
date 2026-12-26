@@ -13,7 +13,7 @@ use crate::chunk::ChunkPos;
 #[cfg(test)]
 use crate::chunk::SIZE;
 use crate::climate::{self, Season, WINTER, withers};
-use crate::damage::Damage;
+use crate::damage::{Damage, Harm, Victim};
 use crate::fires::Fire;
 use crate::flowers::{self, bloom};
 use crate::food::Batch;
@@ -351,7 +351,7 @@ impl Sim {
         self.hives = hives;
     }
 
-    /// Bees that are angry sting players.
+    /// Bees that are angry sting everyone around, but for those in a burrow.
     fn sting(&mut self) {
         let mut stinging = Vec::new();
         for hive in self.hives.iter_mut().filter(|h| h.angry > 0.0) {
@@ -362,15 +362,19 @@ impl Sim {
         if stinging.is_empty() {
             return;
         }
-        self.each_up(|sim| {
-            let player = sim.player.pos + Vec3::Y;
-            let stung = stinging.iter().any(|hive| hive.distance(player) < FOLLOW);
+        let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && a.den.is_none());
+        let animals = animals.map(|(i, a)| (Victim::Animal(i), a.middle(), a.middle()));
+        let players = self.those_up();
+        let players = players.map(|p| (Victim::Player(p.id), p.player.pos + Vec3::Y, p.player.eye(1.0)));
+        let stung = animals.chain(players).filter_map(|(who, at, head)| {
+            let hive = stinging.iter().find(|hive| hive.distance(at) < FOLLOW)?;
             // Nor do they follow anyone under water.
-            if stung && !sim.world.is_in_water(sim.player.eye(1.0)) {
-                sim.damage_player(Damage::Physical, STING, STUNG);
-                sim.make_noise(Sound::Buzz, player);
-            }
+            (!self.world.is_in_water(head)).then_some((who, at, *hive))
         });
+        for (who, at, hive) in stung.collect::<Vec<_>>() {
+            self.harm(who, Harm::accident(Damage::Physical, STING, STUNG, Some(hive)));
+            self.make_noise(Sound::Buzz, at);
+        }
     }
 
     /// Find the nests in some of the chunks that weren't searched yet. Returns whether there were any.

@@ -6,7 +6,7 @@
 //! goes by `Sim::everyone`, or by who's the `nearest`.
 
 use crate::animals::is_clear;
-use crate::body::GAP;
+use crate::body::{Body, GAP};
 use crate::chunk::HEIGHT;
 use crate::hands::Use;
 use crate::heat::Here;
@@ -196,6 +196,13 @@ pub struct Someone<'a> {
 /// Whether someone is alive and has arrived, and is neither looking at the end of the winter nor only around.
 fn is_up(is_dead: bool, won: bool, arriving: bool, player: &Player) -> bool {
     !is_dead && !won && !arriving && !player.is_spectating()
+}
+
+impl Someone<'_> {
+    /// Their body, where that is, also in a seat.
+    pub(crate) fn body(&self) -> Body {
+        Body { pos: self.player.stands_at(), ..self.player.body() }
+    }
 }
 
 impl Person {
@@ -705,6 +712,50 @@ mod tests {
 
     fn friend<T>(sim: &mut Sim, what: impl FnOnce(&mut Sim) -> T) -> T {
         sim.as_player(FRIEND, what).expect("they're here")
+    }
+
+    #[test]
+    fn players_can_hit_shoot_and_kill_each_other() {
+        let mut sim = two(2.0);
+        let health = |sim: &mut Sim| friend(sim, |sim| sim.vitals.health);
+        let at = friend(&mut sim, |sim| sim.player.pos) + Vec3::Y;
+        sim.player.look_at(at.raw());
+        let dig = Input { dig: true, ..Input::default() };
+        sim.tick(&dig);
+        let hit = health(&mut sim);
+        assert!(hit < 100.0 && friend(&mut sim, |sim| sim.player.velocity.x > 0.0), "{hit}");
+        for (item, throws) in [(Item::Arrow, false), (Item::Spear, true)] {
+            let before = health(&mut sim);
+            sim.inventory.add(item, 1);
+            let at = friend(&mut sim, |sim| sim.player.pos) + Vec3::Y;
+            sim.player.look_at(at.raw());
+            if throws {
+                sim.throw_spear(item)
+            } else {
+                sim.shoot(1.0)
+            }
+            ticks(&mut sim, 30);
+            assert!(health(&mut sim) < before - 10.0, "{item:?}");
+        }
+        assert_eq!(sim.vitals.health, 100.0, "neither hit who let it go");
+        friend(&mut sim, |sim| sim.vitals.health = 1.0);
+        let Some(who) = sim.victim_in_reach() else { panic!("they're still close") };
+        sim.strike(who);
+        ticks(&mut sim, 1);
+        assert_eq!(friend(&mut sim, |sim| sim.death), Some(crate::damage::KILLED_BY_PLAYER));
+        assert_eq!(sim.victim_in_reach(), None, "nothing is left of the dead");
+    }
+
+    #[test]
+    fn an_arrow_can_come_down_on_who_shot_it() {
+        let mut sim = two(5.0);
+        sim.inventory.add(Item::Arrow, 1);
+        sim.player.pitch = std::f32::consts::FRAC_PI_2;
+        sim.shoot(0.0);
+        ticks(&mut sim, 30);
+        assert_eq!(sim.vitals.health, 100.0);
+        ticks(&mut sim, 60 * 8);
+        assert!(sim.vitals.health < 100.0);
     }
 
     #[test]
