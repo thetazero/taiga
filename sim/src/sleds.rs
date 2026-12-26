@@ -19,7 +19,7 @@ use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::rails::{Rolled, holds, pulls_down};
 use crate::shape::Part;
-use crate::stress::Loads;
+use crate::stress::Load;
 use crate::trains::{Link, Motor};
 use crate::wood::Wood;
 use crate::{Block, Player, Point, Sim, Sound, TICK, Target, World, eases};
@@ -768,9 +768,11 @@ impl Sim {
     }
 
     /// Rails break under more than they hold.
-    pub(crate) fn strain_rails(&mut self, loads: &Loads) {
-        for (&cell, &load) in &loads.rails {
-            let Some(rails) = self.world.at(cell).filter(|rails| load > holds(rails.rail_metal())) else { continue };
+    pub(crate) fn strain_rails(&mut self, loads: &[Load]) {
+        for &(cell, load) in loads.iter().flat_map(|load| &load.rails) {
+            // Something else may have broken them just now.
+            let rails = self.world.at(cell).filter(|b| b.rails().is_some() && load > holds(b.rail_metal()));
+            let Some(rails) = rails else { continue };
             self.block_noise(Sound::Break, rails, cell);
             self.break_block(cell, rails);
         }
