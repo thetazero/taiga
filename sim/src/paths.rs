@@ -11,6 +11,7 @@ use crate::body::{GAP, STEP, cells_between, columns_between};
 use crate::digging::Claws;
 use crate::footing::{self, Spot, Treads, fits};
 use crate::hash::{HashMap, HashSet};
+use crate::heading;
 use crate::overland::{Key, apart};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
@@ -69,6 +70,11 @@ const AHEAD: f32 = 0.7;
 const STRAIGHT: usize = 8;
 /// How far someone may get from where a way to them ends for a digger to finish the block it's at.
 const KEEPS_DIGGING: f32 = 5.0;
+/// How far ahead those that run without looking for a way see what's in it, and every how far they check, in blocks.
+const SEES_AHEAD: f32 = 3.0;
+const CHECKS: f32 = 0.5;
+/// By how much they turn aside for that, in radians: never back to what they run from.
+const TURNS_ASIDE: [f32; 5] = [0.0, 0.4, 0.8, 1.2, 1.55];
 /// How close they come to the middle of a cell before they go on.
 const ARRIVES: f32 = 0.3;
 
@@ -354,6 +360,28 @@ impl<'a> Ground<'a> {
                 same && fits(before.clearance(spot), self.gait.tall)
             })
         })
+    }
+
+    /// Whether something this wide gets straight on this way for a bit, and if so, whether it goes into water there.
+    fn runs_on(&self, pos: Point, width: f32, way: Vec3) -> Option<bool> {
+        let start = self.treads.at(self.start(pos, width)?)?;
+        let aside = Vec3::new(-way.z, 0.0, way.x) * (width / 2.0 - GAP);
+        let mut is_wet = false;
+        for (side, falls) in [(Vec3::ZERO, DOWN as f32), (aside, f32::INFINITY), (-aside, f32::INFINITY)] {
+            let mut here = start;
+            for i in 1..=(SEES_AHEAD / CHECKS) as i32 {
+                let p = (pos + side + way * (i as f32 * CHECKS)).floor().as_ivec3();
+                let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
+                let gets_to = |spot: &&Spot| {
+                    (-falls..=leaps).contains(&here.rise(**spot))
+                        && fits(here.clearance(**spot), self.gait.tall)
+                        && (self.gait.fits_flaps || !spot.is_flap())
+                };
+                here = *self.treads.column(p.x, p.z).iter().rev().find(gets_to)?;
+                is_wet |= here.is_wet();
+            }
+        }
+        Some(is_wet)
     }
 
     /// The cell that an animal here counts as in: the one it stands on most.
@@ -861,6 +889,18 @@ impl World {
     }
 }
 
+/// The ways that lead away from something, the straightest first. Of two that are as good, it's the one on the side that
+/// it's `going` to already.
+fn ways_off(away: Vec3, going: Vec3) -> impl Iterator<Item = Vec3> {
+    let yaw = heading::yaw(away);
+    let side = if heading::angle(heading::yaw(going) - yaw) < 0.0 { -1.0 } else { 1.0 };
+    TURNS_ASIDE
+        .into_iter()
+        .flat_map(move |turn| [turn * side, -turn * side])
+        .skip(1)
+        .map(move |by| heading::ahead(yaw + by))
+}
+
 /// How many ticks it takes until one that found no way looks for one again.
 fn gives_up_for(aim: Aim) -> u32 {
     if aim == Aim::Mother { LOOKS_FOR_MOTHER } else { LOOKS }
@@ -919,6 +959,31 @@ impl Animal {
             return ((center(next) - self.pos).with_y(0.0) * 4.0).clamp_length_max(speed);
         }
         self.hops = self.rise_to(world, next) > STEP || self.can_get_over(world, way);
+        way * speed
+    }
+
+    /// Run straight away from a point, and only aside for what's right ahead: how it moves. It doesn't look for a way, so it
+    /// may get cornered.
+    pub(crate) fn run_from(&mut self, world: &World, from: Point, speed: f32) -> Vec3 {
+        self.route = None;
+        let away = (self.pos - from).with_y(0.0).try_normalize().unwrap_or(heading::ahead(self.heading));
+        let (gait, width) = (self.gait(), self.size().0);
+        let ground = Ground::new(world, &gait);
+        let open = |way: Vec3| Some((way, ground.runs_on(self.pos, width, way)?));
+        // Only into water if there's nowhere else to go.
+        let mut wet = None;
+        let dry = ways_off(away, self.velocity).filter_map(open).find(|&(way, is_wet)| {
+            wet = wet.or(is_wet.then_some(way));
+            !is_wet
+        });
+        let Some(way) = dry.map(|d| d.0).or(wet) else { return Vec3::ZERO };
+        // As in `walk`: what's in its way over the snow may not be on the ground.
+        if self.blocked
+            && let Some(under) = ground.start(self.pos, width).filter(|p| self.pos.y > p.y as f32)
+        {
+            self.level = Some(under.y as f32);
+        }
+        self.hops = self.can_get_over(world, way);
         way * speed
     }
 
@@ -1341,6 +1406,48 @@ mod tests {
     /// Put something in all columns of a line along z, so many blocks high.
     fn wall(sim: &mut Sim, foot: IVec3, zs: std::ops::RangeInclusive<i32>, high: i32, block: Block) {
         zs.flat_map(|z| (0..high).map(move |y| foot + IVec3::new(0, y, z))).for_each(|p| sim.world.put(p, block));
+    }
+
+    #[test]
+    fn it_turns_aside_as_little_as_it_can_and_never_back() {
+        let ways: Vec<_> = ways_off(Vec3::X, Vec3::new(0.5, 0.0, 1.0)).collect();
+        assert!(ways[0].distance(Vec3::X) < 1e-5);
+        assert!(ways.windows(2).all(|w| w[0].x >= w[1].x - 1e-5) && ways.iter().all(|w| w.x > 0.0));
+        assert!(ways[1].z > 0.0 && ways[2].z < 0.0, "first the way it's going");
+    }
+
+    /// Where a deer gets to from the middle of a floor in some seconds, as it runs from what's west of it.
+    fn runs(sim: &Sim, middle: IVec3, seconds: f32) -> Vec3 {
+        let mut deer = Animal::at(Kind::Deer, center(middle));
+        let from = center(middle - IVec3::X * 5);
+        for _ in 0..(seconds * crate::TICK_RATE) as u32 {
+            let wanted = deer.run_from(&sim.world, from, 6.0);
+            deer.step(&sim.world, wanted, deer.hops);
+        }
+        assert!(deer.route.is_none(), "it plans nothing");
+        deer.pos - center(middle)
+    }
+
+    #[test]
+    fn a_deer_runs_straight_away_and_around_whats_ahead() {
+        let (mut sim, middle) = bare();
+        let open = runs(&sim, middle, 3.0);
+        assert!(open.x > 12.0 && open.z.abs() < 0.1, "{open}");
+        // A trunk, and something to jump onto.
+        wall(&mut sim, middle + IVec3::X * 6, 0..=0, 4, Block::Stone);
+        wall(&mut sim, middle + IVec3::X * 10, -20..=20, 1, Block::Stone);
+        let past = runs(&sim, middle, 4.0);
+        assert!(past.x > 12.0, "{past}");
+    }
+
+    #[test]
+    fn a_deer_runs_along_a_wall_and_not_off_a_cliff() {
+        let (mut sim, middle) = bare();
+        wall(&mut sim, middle + IVec3::X * 6, -6..=6, 4, Block::Stone);
+        let past = runs(&sim, middle, 5.0);
+        assert!(past.x > 7.0, "{past}");
+        let edge = runs(&sim, middle, 15.0);
+        assert!(edge.y > -1.0, "{edge}");
     }
 
     /// The way that an animal finds, after looking once.
