@@ -357,8 +357,8 @@ fn surface(blocks: &Lookup, at: Vec3) -> Vec3 {
     if is_top { at.with_y(p.y as f32 + 1.01) } else { at }
 }
 
-/// What's lost from one place straight to another. What's in the same block as either isn't in the way. Nothing, if more than
-/// `most` is.
+/// What's lost from one place straight to another. What's in the same block as either isn't in the way, and neither is the rest
+/// of a trunk that something sounds in, like one that groans. Nothing, if more than `most` is lost.
 fn between(blocks: &Lookup, from: Vec3, to: Vec3, most: f32) -> Option<Loss> {
     let by = to - from;
     let (length, last) = (by.length(), cell(to));
@@ -367,7 +367,13 @@ fn between(blocks: &Lookup, from: Vec3, to: Vec3, most: f32) -> Option<Loss> {
         return Some(loss);
     }
     let way = by / length;
+    let is_log = |p: IVec3| blocks.at(p).is_some_and(Block::is_log);
+    let in_trunk = is_log(last);
+    let is_its_trunk = |p: IVec3| in_trunk && (p.x, p.z) == (last.x, last.z) && is_log(p);
     for mut step in march(from, way, length).take_while(|step| step.pos != last) {
+        if is_its_trunk(step.pos) {
+            continue;
+        }
         // What isn't loaded is unknown, not a wall.
         if let Some(stuff) = blocks.at(step.pos).and_then(stuff) {
             step.leaves = step.leaves.min(length);
@@ -550,6 +556,24 @@ mod tests {
         for water in [Block::Water, Block::ThinIce] {
             assert_eq!(over_floor(water, 0.5).left, [1.0; 2], "{water:?}");
         }
+    }
+
+    #[test]
+    fn a_trunk_that_groans_is_not_in_its_own_way() {
+        let left = |logs: i32, trunks: &[i32]| {
+            let mut world = boxed(Block::Air, 12, 0);
+            let foot = MIDDLE - IVec3::Y;
+            for (x, y) in trunks.iter().flat_map(|x| (0..logs).map(move |y| (*x, y))) {
+                world.set(foot + IVec3::new(x, y, 0), Block::SpruceLog);
+            }
+            // As in `tick_wind`.
+            let from = Point::from(foot.as_vec3() + Vec3::new(3.5, logs as f32 / 2.0, 0.5));
+            Hearing::new(&world, ears()).way(&world, from, 48.0).expect("it's heard").left
+        };
+        for logs in [10, 11] {
+            assert_eq!(left(logs, &[3]), [1.0; 2], "{logs}");
+        }
+        assert!(left(10, &[2, 3])[1] < 0.9, "another trunk still is");
     }
 
     #[test]
