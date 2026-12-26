@@ -100,7 +100,7 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, spider: &Ani
     let off = up.abs().dot(spider.off_wall());
     // A dead one lies on its back.
     let turn = spider.clings_as() * Quat::from_rotation_z(curled * TAU / 2.0);
-    let size = spider.life.size(spider.kind);
+    let size = spider.life.looks(spider.kind);
     let rises = mix(HIGH, 4.6, curled) / 16.0 * size;
     let foot = if spider.is_dead() { middle - Vec3::Y * half } else { middle - up * off };
     let pos = foot + if spider.is_dead() { Vec3::Y * rises } else { up * rises };

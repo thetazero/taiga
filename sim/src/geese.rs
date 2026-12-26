@@ -577,7 +577,9 @@ impl Sim {
             goose.yaw = heading::yaw(Vec3::new(flock.heading.x, 0.0, flock.heading.y));
             goose
         });
-        let geese = geese.collect();
+        let mut geese: Vec<_> = geese.collect();
+        // Now, or they'd look another size once they're down.
+        geese.iter_mut().for_each(|g| g.tag_from(&mut self.animals.tags));
         self.animals.flocks.push(Flock::new(geese, from, flock.heading, SPEED, goal));
     }
 
@@ -724,6 +726,17 @@ mod tests {
         let mut goose = Animal::at(Kind::Goose, Vec3::X * x);
         goose.tag = tag;
         goose
+    }
+
+    #[test]
+    fn geese_in_a_flock_have_the_size_that_they_keep_once_they_are_down() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.add_flock(Vec3::Y.into(), 5, true, None);
+        let flying = std::mem::take(&mut sim.animals.flocks[0].geese);
+        sim.animals.all = flying.clone();
+        sim.animals.tag_all();
+        assert!(flying.iter().all(|g| g.life.build != 0.0));
+        assert!(flying.iter().zip(&sim.animals.all).all(|(a, b)| a.life.build == b.life.build));
     }
 
     #[test]

@@ -158,7 +158,7 @@ impl Newborn {
     pub const FOOD: f32 = BORN_WITH;
 
     fn new(kind: Kind, pos: Flat, mother: u32, tame: bool) -> Self {
-        Self { kind, pos, life: Life { age: 0.0, id: 0, mother, tame, milk: 0.0 }, bed: None }
+        Self { kind, pos, life: Life { age: 0.0, mother, tame, ..Life::default() }, bed: None }
     }
 }
 

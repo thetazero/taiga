@@ -782,7 +782,7 @@ const STRAYS: f32 = 0.7;
 
 /// How many numbers a client elsewhere is told of one. How exact those are, a part of 1, and of a second: a tick is a whole
 /// number of the latter.
-pub(crate) const ANIMAL: usize = 42;
+pub(crate) const ANIMAL: usize = 43;
 const STEPS: f32 = 256.0;
 const TIME_STEPS: f32 = 960.0;
 
@@ -1013,7 +1013,8 @@ impl Animal {
         let mut all = [0; ANIMAL];
         all[..36].copy_from_slice(row.as_flattened());
         (all[36], all[37]) = (fine(self.cut), fine(self.stands));
-        all[38..].copy_from_slice(&raid);
+        all[38..42].copy_from_slice(&raid);
+        all[42] = fine(life.build);
         all
     }
 
@@ -1021,7 +1022,7 @@ impl Animal {
     pub(crate) fn of_row(row: &[i32; ANIMAL]) -> Option<Self> {
         let fine = |v: i32| v as f32 / STEPS;
         let time = |v: i32| v as f32 / TIME_STEPS;
-        let (row, &[cut, stands, nest_x, nest_y, nest_z, raids_for]) = row.split_first_chunk::<36>()? else {
+        let (row, &[cut, stands, nest_x, nest_y, nest_z, raids_for, build]) = row.split_first_chunk::<36>()? else {
             return None;
         };
         let (parts, []) = row.as_chunks::<3>() else { return None };
@@ -1047,7 +1048,14 @@ impl Animal {
             dead_for: time(*dead_for),
             health: fine(*health),
             food: fine(*food),
-            life: Life { age: fine(*age), id: *id as u32, mother: *mother as u32, tame: is(3), milk: fine(*milk) },
+            life: Life {
+                age: fine(*age),
+                id: *id as u32,
+                mother: *mother as u32,
+                tame: is(3),
+                milk: fine(*milk),
+                build: fine(build),
+            },
             asleep: is(0),
             hibernating: is(1),
             in_nest: is(2),
@@ -1261,6 +1269,10 @@ impl Animal {
         if self.tag == 0 {
             *tags += 1;
             self.tag = *tags;
+            // One that was saved, or was somewhere else, has it already.
+            if self.life.build == 0.0 {
+                self.life.build = crate::young::build(self.tag);
+            }
         }
     }
 
@@ -1715,7 +1727,7 @@ pub struct Animals {
     pub(crate) raft_ids: u32,
     pub(crate) plans: HashMap<u32, Plan>,
     /// The last `tag` that was given.
-    tags: u32,
+    pub(crate) tags: u32,
     pub(crate) random: Random,
     /// For sounds, so that they change nothing else.
     pub(crate) voices: Random,
@@ -1764,6 +1776,11 @@ impl Animals {
     pub(crate) fn tagged(&mut self, i: usize) -> &Animal {
         self.all[i].tag_from(&mut self.tags);
         &self.all[i]
+    }
+
+    /// The same for all of them.
+    pub fn tag_all(&mut self) {
+        self.all.iter_mut().for_each(|a| a.tag_from(&mut self.tags));
     }
 
     pub(crate) fn living(&self) -> impl Iterator<Item = &Animal> {
@@ -1987,8 +2004,7 @@ impl Sim {
             let far = |p: &&(Point, bool)| p.0.distance_squared(a.pos);
             hunted.iter().min_by(|p, q| far(p).total_cmp(&far(q))).is_some_and(|p| p.1)
         };
-        let Animals { all, tags, .. } = &mut self.animals;
-        all.iter_mut().for_each(|a| a.tag_from(tags));
+        self.animals.tag_all();
         let players: Vec<_> = self.those_up().map(Creature::player).collect();
         // Going over all of them takes long, so that's done once.
         let Others { noted, prey, mothers, cubs, for_spiders, for_beetles } = self.look_around();

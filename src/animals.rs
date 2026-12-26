@@ -743,7 +743,7 @@ fn wing(kind: Kind) -> Option<Wing> {
 /// how far snow lifts it.
 pub fn reach(animal: &Animal) -> f32 {
     let stretches = if animal.kind == Kind::IceDragon { DRAGON_STRETCHES } else { STRETCHES };
-    REACHES + stretches * animal.life.size(animal.kind)
+    REACHES + stretches * animal.life.looks(animal.kind)
 }
 
 /// Where the animals are that may be seen, `t` (0 to 1) of the way from the last tick to this one.
@@ -787,7 +787,7 @@ pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
     }
     let half = trunk(deer.kind).0 * girth(deer.kind, fatness(deer)) + STRAP_THICK;
     let turn = Mat3::from_rotation_y(-deer.yaw);
-    let at = |side: f32| Vec3::new(side * half, TIED, (STRAP.0 + STRAP.1) / 2.0) * deer.life.size(deer.kind) / 16.0;
+    let at = |side: f32| Vec3::new(side * half, TIED, (STRAP.0 + STRAP.1) / 2.0) * deer.life.looks(deer.kind) / 16.0;
     [-1.0, 1.0].map(|side| pos + turn * at(side))
 }
 
@@ -1123,7 +1123,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     let floats = animal.kind == Kind::Goose && !animal.is_dead() && sim.world.is_in_water(pos + Vec3::Y * 0.3);
     if floats {
-        pos.y += (AFLOAT + DRAFT * (1.0 - animal.life.size(animal.kind))) / 16.0;
+        pos.y += (AFLOAT + DRAFT * (1.0 - animal.life.looks(animal.kind))) / 16.0;
     }
     let dead_for = if animal.is_dead() { (animal.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
     // It tips over faster and faster.
@@ -1133,7 +1133,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let fat = fatness(animal);
     let (half, middle) = trunk(animal.kind);
     let half = half * girth(animal.kind, fat);
-    let size = animal.life.size(animal.kind);
+    let size = animal.life.looks(animal.kind);
     let turn = if on_trunk { Mat3::from_quat(animal.clings_as()) } else { Mat3::from_rotation_y(-animal.yaw) };
     // Onto its side, with its middle staying over where it stood.
     let aside = turn * Vec3::X * side * roll.sin() * middle / 16.0;
@@ -1205,7 +1205,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         _ => true,
     };
     let head = head(animal.kind);
-    let big_head = 1.0 + (YOUNG_HEAD - 1.0) * if animal.is_young() { (1.0 - size) / 0.55 } else { 0.0 };
+    let big_head =
+        1.0 + (YOUNG_HEAD - 1.0) * if animal.is_young() { (1.0 - animal.life.size(animal.kind)) / 0.55 } else { 0.0 };
     let is_chick = animal.is_chick();
     let mut boxes = Boxes::default();
     if is_chick {
@@ -1473,7 +1474,7 @@ mod tests {
                 let mut out = Vec::new();
                 paint_one(&mut out, &sim, &Lights::default(), &animal, 1.0);
                 for (at, way, layers) in flicker::find(&out, vec![]) {
-                    let at = (at - animal.pos) * 16.0 / animal.life.size(animal.kind);
+                    let at = (at - animal.pos) * 16.0 / animal.life.looks(animal.kind);
                     found
                         .push(format!("{kind:?} {pose}, {age} days old, {fed} fed: at {at}, facing {way}, {layers:?}"));
                 }

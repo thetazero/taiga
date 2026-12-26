@@ -1077,6 +1077,8 @@ pub fn take(options: &mut Options) {
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
     }
+    // So that they aren't all the same size.
+    sim.animals.tag_all();
     if let [.., lives, comes] = &mut sim.animals.all[..]
         && options.dragons_raid
     {

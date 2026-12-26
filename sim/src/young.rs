@@ -3,6 +3,7 @@
 use crate::animals::Kind;
 use crate::climate::YEAR;
 use crate::dragons;
+use crate::noise::hash01;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::{Animal, DAY, Flat, Point, Sim};
@@ -18,6 +19,8 @@ const BORN_SIZE: f32 = 0.45;
 const BORN_SPEED: f32 = 0.65;
 /// How wide and how high it is at least, so that it can be hit.
 const SMALLEST: Vec2 = Vec2::new(0.3, 0.35);
+/// How much bigger or smaller than others of its kind and age one looks, at most, as a share. Most are far closer.
+const VARIES: f32 = 0.15;
 /// How far from its mother it gets, in blocks, how close it comes then, and how much farther it gets until it runs to her.
 const STAYS_CLOSE: f32 = 3.5;
 const COMES_CLOSE: f32 = 2.0;
@@ -36,11 +39,13 @@ pub struct Life {
     pub tame: bool,
     /// How much milk it has to give, of the most it can: see `milk`.
     pub milk: f32,
+    /// How big it looks among its kind, -1 to 1, for as long as it lives. 0 until it's told apart from others.
+    pub build: f32,
 }
 
 impl Default for Life {
     fn default() -> Self {
-        Self { age: GROWN, id: 0, mother: 0, tame: false, milk: 0.0 }
+        Self { age: GROWN, id: 0, mother: 0, tame: false, milk: 0.0, build: 0.0 }
     }
 }
 
@@ -82,6 +87,13 @@ impl Life {
         BORN_SIZE + (1.0 - BORN_SIZE) * self.grown_up()
     }
 
+    /// How big it's drawn, of a grown one that's as big as most. Nothing else may go by this: it's only looks. How big a
+    /// dragon is says how strong it is, and frost walkers aren't born, so those are drawn as they are.
+    pub fn looks(&self, kind: Kind) -> f32 {
+        let varies = if matches!(kind, Kind::IceDragon | Kind::FrostWalker) { 0.0 } else { VARIES };
+        self.size(kind) * (1.0 + varies * self.build)
+    }
+
     /// How far it is from being born to grown, 0 to 1.
     pub(crate) fn grown_up(&self) -> f32 {
         (self.age / GROWN).clamp(0.0, 1.0)
@@ -92,6 +104,11 @@ impl Life {
         let size = self.size(kind);
         kind.health() * if kind == Kind::IceDragon { dragons::toughness(size) } else { size }
     }
+}
+
+/// The `Life::build` of one with this tag. The sum of two is mostly near the middle, as in nature.
+pub(crate) fn build(tag: u32) -> f32 {
+    [0, 1].map(|n| hash01(0xB01D, tag as i32, n)).iter().sum::<f32>() - 1.0
 }
 
 impl Animal {
@@ -174,6 +191,30 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::{Block, made};
+
+    #[test]
+    fn those_of_a_kind_differ_a_bit_and_only_in_looks() {
+        let deer = |tag| Life { build: build(tag), ..Life::default() };
+        let looks: Vec<_> = (1..=1000).map(|tag| deer(tag).looks(Kind::Deer)).collect();
+        assert!(looks.iter().all(|l| (l - 1.0).abs() <= VARIES));
+        let share = |is: fn(f32) -> bool| looks.iter().filter(|l| is(**l)).count() as f32 / looks.len() as f32;
+        assert!((0.1..0.3).contains(&share(|l| l < 0.93)) && (0.1..0.3).contains(&share(|l| l > 1.07)));
+        // Its real size is the same, and a dragon's is what's seen.
+        assert!((1..100).map(deer).all(|life| life.size(Kind::Deer) == 1.0));
+        assert!((1..100).map(deer).all(|life| life.looks(Kind::IceDragon) == life.size(Kind::IceDragon)));
+    }
+
+    #[test]
+    fn one_keeps_its_build_when_it_gets_another_tag() {
+        let (mut deer, mut tags) = (Animal::at(Kind::Deer, Vec3::ZERO), 0);
+        deer.tag_from(&mut tags);
+        let was = deer.life.build;
+        assert_ne!(was, 0.0);
+        // As when a world is loaded.
+        (deer.tag, tags) = (0, 70);
+        deer.tag_from(&mut tags);
+        assert_eq!((deer.tag, deer.life.build), (71, was));
+    }
 
     #[test]
     fn chicks_wait_under_a_mother_who_is_in_a_tree() {
