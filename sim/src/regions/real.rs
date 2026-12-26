@@ -340,7 +340,9 @@ impl Regions {
     /// The herds that are around a chunk have their share of it there.
     fn load_herds(&mut self, kind: usize, i: usize, heads: &mut Vec<Head>) {
         for herd in 0..self.herds.len() {
-            if self.herds[herd].kind != kind || self.herds[herd].size <= 0.0 {
+            let Herd { kind: its, size, spot, .. } = self.herds[herd];
+            // Nearly all of the world's herds are far from here, so that's to be quick to tell.
+            if its != kind || size <= 0.0 || !herds::reaches(spot, i) {
                 continue;
             }
             let around = self.gathers_in(&self.herds[herd]);
