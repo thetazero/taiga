@@ -97,10 +97,10 @@ impl Site {
     }
 
     fn pass(&mut self, seconds: u32, heat: f32) {
-        let inside = Warm { pos: self.inside(), heat, flame: None, smoke: 0.0, in_burrow: false };
+        let inside = Warm { pos: self.inside(), heat, flame: None, smoke: 0.0, in_burrow: false, waits: false };
         let fires = self.fires.iter().map(|&pos| {
             let flame = Some(Point::from(pos.as_vec3() + 0.5));
-            Warm { pos, heat: FIRE_HEAT * self.burns, flame, smoke: self.burns, in_burrow: false }
+            Warm { pos, heat: FIRE_HEAT * self.burns, flame, smoke: self.burns, in_burrow: false, waits: false }
         });
         let warm: Vec<_> = fires.chain([inside]).collect();
         for _ in 0..seconds {

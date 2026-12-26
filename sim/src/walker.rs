@@ -9,8 +9,8 @@ use crate::animals::{Animal, Kind};
 use crate::body::Body;
 use crate::heat::{FIRE_HEAT, Warm};
 use crate::noise::hash01;
-use crate::paths::Aim;
-use crate::{Block, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
+use crate::paths::{Aim, Through};
+use crate::{Block, FLAT_SIDES, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
 use glam::{IVec3, Vec3};
 
 /// It appears where it's colder than this outdoors, and melts where it's warmer than the second.
@@ -78,7 +78,8 @@ impl Animal {
     /// The heat that a frost walker takes, less of it while there's less of it.
     pub(crate) fn radiates_cold(&self) -> Option<Warm> {
         let (at, heat) = (self.middle(), HEAT * self.formed());
-        let cold = Warm { pos: at.floor().as_ivec3(), heat, flame: Some(at), smoke: 0.0, in_burrow: false };
+        let cold =
+            Warm { pos: at.floor().as_ivec3(), heat, flame: Some(at), smoke: 0.0, in_burrow: false, waits: false };
         (self.kind == Kind::FrostWalker).then_some(cold)
     }
 
@@ -151,7 +152,9 @@ impl Sim {
     }
 
     fn walk_to_warmth(&mut self, walker: &mut Animal, warmth: f32, goal: Point) {
-        self.gets_to(walker, Aim::Warmth, goal);
+        // Beside it, as nobody walks into a fire.
+        let beside = || FLAT_SIDES.map(|side| self.world.cell_under(goal + side.as_vec3())).into_iter().collect();
+        self.finds_way(walker, Aim::Warmth, (Through::Nothing, true), beside);
         let on = walker.walk(&self.world, SPEED);
         let to = (goal - walker.pos).with_y(0.0);
         if warmth > MELTS - UNEASY {
@@ -211,7 +214,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::climate::YEAR;
-    use crate::{Input, Weather, made};
+    use crate::{Weather, made};
 
     #[test]
     fn the_colder_it_is_the_more_appear() {
@@ -243,9 +246,7 @@ mod tests {
         sim.time = times(&sim, -60.0..-41.0).next().expect("it's that cold at some time");
         let mut sim = made::load(&sim.save(), 4).expect("it was just saved");
         sim.animals.spawning = false;
-        while !sim.world.is_settled() {
-            sim.tick(&Input::default());
-        }
+        made::settle(&mut sim);
         for time in times(&sim, -39.0..-20.0).take(200) {
             sim.time = time;
             sim.raise_walker();

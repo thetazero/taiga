@@ -6,7 +6,7 @@ use crate::FLAT_SIDES;
 use crate::body::{Body, columns_between};
 use crate::chunk::{ChunkPos, SIZE, in_chunk, nth_column};
 use crate::hash::HashMap;
-use crate::heat::{DEEPEST, MELTING, SIDES, UNFROZEN, Water};
+use crate::heat::{DEEPEST, MELTING, UNFROZEN, Water};
 use crate::noise::noise_over;
 use crate::snow::Past;
 use crate::stress::Load;
@@ -363,10 +363,9 @@ impl Sim {
                 block = self.world.at(top).unwrap_or(block);
             }
             let layers = block.ice_layers().unwrap_or(1);
-            // Snow would be left floating, and water doesn't get into a part of a cell.
+            // Snow would be left floating.
             let snowy = self.world.at(top + IVec3::Y).is_some_and(|b| b.lying_snow().is_some());
-            let wet = SIDES.iter().any(|&side| self.world.at(top + side).is_some_and(Block::is_wet));
-            let melts = if snowy || wet { layers } else { 1 };
+            let melts = if snowy { layers } else { 1 };
             if heat < LAYER * f32::from(melts) {
                 break;
             }

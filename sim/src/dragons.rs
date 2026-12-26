@@ -13,7 +13,7 @@
 mod away;
 mod territory;
 
-use crate::damage::Damage;
+use crate::damage::{Harm, Victim};
 pub(crate) use away::{Colony, Ground};
 use away::{Forecast, Wilds};
 pub(crate) use territory::is_lair;
@@ -290,6 +290,13 @@ impl Target {
         Self { who: c.who, index: c.index, at: c.seen_at, lost: false, rival: None }
     }
 
+    fn victim(&self) -> Victim {
+        match self.who {
+            Who::Player(id) => Victim::Player(id),
+            Who::Animal(_) => Victim::Animal(self.index.expect("it's an animal")),
+        }
+    }
+
     /// How far it is from a dragon's body.
     fn away_from(&self, dragon: &Animal) -> f32 {
         (dragon.away_from(self.at) - self.rival.unwrap_or(0.0)).max(0.0)
@@ -359,7 +366,7 @@ impl Animal {
             let share = (f32::from(i) + 0.5) / f32::from(COLDS);
             let at = from + way * far * share;
             let pos = at.floor().as_ivec3();
-            Some(Warm { pos, heat, flame: Some(at), smoke: 0.0, in_burrow: false })
+            Some(Warm { pos, heat, flame: Some(at), smoke: 0.0, in_burrow: false, waits: false })
         })
     }
 }
@@ -421,14 +428,14 @@ impl Sim {
         lair
     }
 
-    /// What it does in a tick. Returns which animals it hit, and how much that hurts them.
+    /// What it does in a tick. Returns whom it hit, and what that does to them.
     pub(crate) fn tick_dragon(
         &mut self,
         dragon: &mut Animal,
         others: &[Creature],
         prey: &[Creature],
         rivals: &[Rival],
-    ) -> Vec<(usize, f32)> {
+    ) -> Vec<(Victim, Harm)> {
         let lair = self.lair_of(dragon);
         let home = lair.middle();
         let size = dragon.life.size(dragon.kind);
@@ -577,8 +584,8 @@ impl Sim {
         self.world.soar(dragon, ahead.with_y(ground + CRUISES), FLIES);
     }
 
-    /// Fight someone, or hunt them. Returns which animals it hit, and how much that hurts them.
-    fn attack(&mut self, dragon: &mut Animal, target: Target, others: &[Creature]) -> Vec<(usize, f32)> {
+    /// Fight someone, or hunt them. Returns whom it hit, and what that does to them.
+    fn attack(&mut self, dragon: &mut Animal, target: Target, others: &[Creature]) -> Vec<(Victim, Harm)> {
         let size = dragon.life.size(dragon.kind);
         let (from, to) = (dragon.mouth(), target.at - dragon.middle());
         // It's quiet while it hunts animals.
@@ -667,7 +674,7 @@ impl Sim {
         attack: Attack,
         target: Target,
         others: &[Creature],
-    ) -> Vec<(usize, f32)> {
+    ) -> Vec<(Victim, Harm)> {
         let size = dragon.life.size(dragon.kind);
         let hurts = damage(attack.strike, size);
         match attack.strike {
@@ -682,15 +689,11 @@ impl Sim {
                 let hit = std::iter::once(target).chain(more).filter(|t| !t.lost && in_reach(t));
                 let hit: Vec<_> = hit.filter(|t| is_clear(&self.world, dragon.middle(), t.at)).collect();
                 self.make_noise(Sound::Throw, dragon.middle());
-                for id in hit.iter().filter_map(|t| if let Who::Player(id) = t.who { Some(id) } else { None }) {
-                    self.as_player(id, |sim| {
-                        sim.damage_player(Damage::Physical, hurts, KILLED_BY_DRAGON);
-                        let away = flat(sim.player.pos - dragon.pos).normalize_or_zero();
-                        sim.player.velocity += away * if is_tail { 11.0 } else { 5.0 } + Vec3::Y * 3.0;
-                        sim.make_noise(Sound::Bite, sim.player.pos);
-                    });
-                }
-                hit.iter().filter_map(|t| Some((t.index?, hurts))).collect()
+                let push = |t: &Target| {
+                    let away = flat(t.at - dragon.pos).normalize_or_zero();
+                    away * if is_tail { 11.0 } else { 5.0 } + Vec3::Y * 3.0
+                };
+                hit.iter().map(|t| (t.victim(), Harm::bite(Biter::of(dragon, hurts), push(t)))).collect()
             }
             Strike::Ice => {
                 let (from, size) = (dragon.mouth(), 0.8 + 0.3 * size);
@@ -743,26 +746,22 @@ impl Sim {
             Thrown::Web => a.kind == Kind::CaveSpider,
             Thrown::Ice => a.kind == Kind::IceDragon && lives_with(a),
         };
-        let mine = |a: &Animal| passes(a) || bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.tag));
-        let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && !mine(a));
-        let animals = animals.filter_map(|(i, a)| Some((a.hit(from, direction)?, None, Some(i))));
-        let players = self.those_up().filter_map(|p| Some((p.player.body().hit(from, direction)?, Some(p.id), None)));
-        let who = animals.chain(players).filter(|h| h.0 <= far).min_by(|a, b| a.0.total_cmp(&b.0));
+        let mine = |a: &Animal| passes(a) || bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.tag()));
+        let who = self.hit_between(from, to, |sim, who| who.as_animal().is_some_and(|i| mine(&sim.animals.all[i])));
         let stops = |p: IVec3| self.world.at(p).is_none_or(|b| b.is_solid() && !b.is_leaves() || b.is_water());
         let stops = |p: IVec3| stops(p) || self.world.snow_at(p).is_some_and(|s| s.0 >= 4);
         let ground = march(from, direction, far).find(|s| stops(s.pos)).map(|s| (s.enters, s.pos, s.front));
-        let hit = who.filter(|w| ground.is_none_or(|g| w.0 <= g.0));
-        let Some(at) = hit.map(|h| h.0).or(ground.map(|g| g.0)) else {
+        let hit = who.filter(|w| ground.is_none_or(|g| w.1 <= g.0));
+        let Some(at) = hit.map(|h| h.1).or(ground.map(|g| g.0)) else {
             bolt.pos = to;
             return bolt.age < GONE;
         };
         let at = from + direction * (at - 0.05).max(0.0);
         if bolt.what == Thrown::Web {
-            let caught = match hit {
-                Some((_, Some(id), _)) => self.someone(id).map(|p| p.player.body()),
-                Some((_, _, Some(i))) => Some(self.animals.all[i].body()),
-                _ => None,
-            };
+            let caught = hit.and_then(|(who, _)| match who {
+                Victim::Player(id) => self.someone(id).map(|p| p.body()),
+                Victim::Animal(i) => Some(self.animals.all[i].body()),
+            });
             // From its feet to its head.
             let held = caught.map(|body| {
                 let feet = (body.pos + Vec3::Y * 0.1).floor().as_ivec3();
@@ -773,21 +772,8 @@ impl Sim {
             self.weave(held.into_iter().flatten().chain(empty));
             return false;
         }
-        if let Some(by) = &bolt.by {
-            match hit {
-                Some((_, Some(id), _)) => {
-                    self.as_player(id, |sim| {
-                        sim.damage_player(Damage::Physical, by.hurts, KILLED_BY_DRAGON);
-                        sim.player.velocity += flat(direction) * 4.0;
-                    });
-                }
-                Some((_, _, Some(i))) => {
-                    let mut all = std::mem::take(&mut self.animals.all);
-                    self.be_bitten(&mut all, i, by.clone());
-                    self.animals.all = all;
-                }
-                _ => {}
-            }
+        if let (Some((who, _)), Some(by)) = (hit, &bolt.by) {
+            self.harm(who, Harm::bite(by.clone(), flat(direction) * 4.0));
         }
         // Around whoever it hit, so it's at their feet.
         let middle = match hit {

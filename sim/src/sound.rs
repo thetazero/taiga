@@ -169,7 +169,7 @@ impl Material {
             _ if block.torch().is_some() || block.rails().is_some() || block.is_ladder() || block.is_cut() => {
                 Material::Wood
             }
-            _ if block.turner().is_some() || block.is_chair() => Material::Wood,
+            _ if block.turner().is_some() || block.is_chair() || block.is_sign() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,
             // As soft.
@@ -192,7 +192,7 @@ impl Material {
     pub(crate) fn underfoot(world: &World, pos: Point) -> Option<Self> {
         let feet = pos.floor().as_ivec3();
         let on = (pos + Vec3::NEG_Y * 0.1).floor().as_ivec3();
-        if world.at(feet).is_some_and(Block::is_water) {
+        if world.reaches_water(feet, pos.y) {
             return Some(Material::Water);
         }
         if world.snow_at(feet).is_some() {
@@ -233,11 +233,11 @@ impl World {
         let top = |p: IVec3| p.with_y(self.water_top(p.x, p.z));
         let columns = (0..SQUARE * SQUARE).map(|i| top(start + IVec3::new(i / SQUARE, 0, i % SQUARE)));
         // Lakes lie still.
-        let is_wet = |p: &IVec3| p.y > WATER_LEVEL && self.at(*p).is_some_and(|b| b.is_water() || b.is_spring());
+        let is_wet = |p: &IVec3| p.y > WATER_LEVEL && (self.has_water(*p) || self.at(*p).is_some_and(Block::is_spring));
         let wet: Vec<_> = columns.filter(is_wet).collect();
         let is_lower = |p: IVec3, way: IVec3| {
             let there = top(p + way);
-            there.y < p.y && self.at(there).is_some_and(Block::is_water)
+            there.y < p.y && self.has_water(there)
         };
         let ways = FLAT_SIDES;
         let is_loud =

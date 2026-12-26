@@ -26,6 +26,16 @@ pub struct Sleep {
     health: f32,
 }
 
+impl Sleep {
+    /// How high someone in bed reaches from the floor, in blocks.
+    pub(crate) const LIES: f32 = 0.9;
+
+    /// The middles of the bottoms of its two cells, the head first.
+    pub(crate) fn halves(&self) -> [Point; 2] {
+        [self.head, self.head - self.way].map(|p| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).into())
+    }
+}
+
 /// Where the eyes of someone are who sleeps in the bed with this head.
 pub fn sleep_eye(head: IVec3) -> Vec3 {
     head.as_vec3() + Vec3::new(0.5, EYES, 0.5)
@@ -59,7 +69,9 @@ impl Sim {
 
     /// Whether they could sleep in the bed with this head now, or go on sleeping.
     fn can_sleep(&self, head: IVec3) -> bool {
-        let is_bed = |p: IVec3| self.world.at(p).is_some_and(|b| b.bed().is_some()) && self.world.buried(p) <= BURIED;
+        let is_free =
+            |p: IVec3, bed: Block| self.world.buried(p) <= BURIED && !self.world.is_flooded(p, bed.standing_height());
+        let is_bed = |p: IVec3| self.world.at(p).is_some_and(|b| b.bed().is_some() && is_free(p, b));
         let foot = self.world.bed_at(head);
         let freezing = self.vitals.warmth < TOO_COLD && self.warming() < 0.0;
         self.is_night() && is_bed(head) && foot.is_some_and(is_bed) && !freezing
@@ -191,6 +203,21 @@ mod tests {
     use crate::overview::Progress;
     use crate::{DAY, LOAD_RADIUS};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn nobody_sleeps_in_a_flooded_bed() {
+        let mut sim = crate::made::sim(1, 1);
+        while !sim.is_night() {
+            sim.time += DAY / 240.0;
+        }
+        let foot = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
+        let head = foot - IVec3::Z;
+        sim.world.set(foot, Block::Bed);
+        sim.world.set(head, Block::BedHead);
+        assert!(sim.can_sleep(head));
+        sim.world.wet(head);
+        assert!(!sim.can_sleep(head));
+    }
 
     /// How long the player has to wait for a night in a real world to go by, in `WORLD`, a copy of a save,
     /// or only for the first `HOURS` of it: `WORLD=copy.taiga cargo test --release report_night -- --ignored --nocapture`.

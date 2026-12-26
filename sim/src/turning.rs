@@ -263,7 +263,7 @@ impl World {
 
     /// How water goes in a cell, and how full of it that is. None where it isn't known, as that's too far from players.
     fn water_past(&self, p: IVec3) -> Option<(Vec3, f32)> {
-        if !self.at(p).is_some_and(Block::is_water) {
+        if !self.has_water(p) {
             return Some((Vec3::ZERO, 0.0));
         }
         self.flow.pool_at(p)?;

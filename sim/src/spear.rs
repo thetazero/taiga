@@ -2,6 +2,7 @@
 
 use crate::body::GAP;
 use crate::bow::arrow_damage;
+use crate::damage::{Harm, Victim};
 use crate::food::Batch;
 use crate::item::Item;
 use crate::{Drop, Material, Sim, Sound, TICK};
@@ -17,6 +18,8 @@ const SLOW: f32 = 6.0;
 const DAMAGE: f32 = 30.0;
 /// How many steps they move in each tick, so that they hit what they should.
 const STEPS: u32 = 4;
+/// Seconds until one is clear of whoever threw or shot it, and could come down on them.
+const LEAVES: f32 = 0.5;
 /// How far down one that's stuck in the ground points, at least, of 1.
 const STEEP: f32 = 0.8;
 /// How fast they sink, in blocks per second, and how much of the way their heads tip down each tick.
@@ -33,6 +36,7 @@ impl Sim {
         spear.velocity = self.player.look_direction() * SPEED;
         spear.points = Some(self.player.look_direction());
         spear.flying = true;
+        spear.thrown_by = Some(self.id);
         self.drops.push(spear);
         self.make_noise(Sound::Throw, eye);
     }
@@ -68,11 +72,15 @@ impl Sim {
         for _ in 0..STEPS {
             let from = drop.pos;
             let to = from + drop.velocity * TICK / STEPS as f32;
-            self.animals.single_out(from, to);
-            if let Some(i) = self.animals.hit_between(from, to) {
+            // It starts out inside of whoever let it go.
+            let thrower = drop.thrown_by.filter(|_| drop.age < LEAVES).map(Victim::Player);
+            if let Some((victim, _)) = self.hit_between(from, to, |_, who| Some(who) == thrower) {
                 let is_arrow = drop.item == Item::Arrow;
                 let damage = if is_arrow { arrow_damage(drop.velocity) } else { DAMAGE * drop.item.sharpness() };
-                self.hurt_as_player(i, damage, direction);
+                // Whoever let it go may have left by now.
+                let by = drop.thrown_by.unwrap_or(self.id);
+                let at = self.someone(by).map_or(from, |p| p.player.pos);
+                self.harm(victim, Harm::weapon(damage, by, at, direction));
                 drop.stop(direction * -1.5);
                 // Arrows don't wear.
                 let Some(most) = drop.item.durability() else { return true };

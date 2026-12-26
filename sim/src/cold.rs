@@ -6,6 +6,7 @@
 
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::ecology::HEALS;
+use crate::paths;
 use crate::vitals::COMFORTABLE;
 use crate::{DAY, Point, Sim, TICK, TICK_RATE};
 
@@ -72,9 +73,10 @@ impl Animal {
     }
 
     /// Whether it would rest now: if it's that late, or too cold outside, unless it's hungry. When it's cold, one with a
-    /// bed only does so in that: see `beds`.
+    /// bed only does so in that, unless that's too cold: see `beds`.
     pub(crate) fn is_tired(&self, hour: f32) -> bool {
-        self.food > RESTLESS && (self.keeps_in && self.bed.is_none() || self.kind.sleeps(hour, self.habit))
+        self.food > RESTLESS
+            && (self.keeps_in && (self.bed.is_none() || self.shuns_bed) || self.kind.sleeps(hour, self.habit))
     }
 }
 
@@ -89,6 +91,7 @@ impl Sim {
         let has_bed = animal.life.tame && animal.bed.is_some();
         animal.keeps_in = (has_bed || animal.kind.shelters()) && self.is_colder_out(animal.kind, animal.pos);
         self.hole_up(animal);
+        self.mind_cold_bed(animal);
         let days = TICK_RATE as f32 * TICK / DAY as f32;
         animal.chill(self.feels(animal.middle()), days);
         self.scorch(animal);
@@ -97,6 +100,27 @@ impl Sim {
     /// A beaver finds out whether it's too cold to cut trees.
     pub(crate) fn hole_up(&self, animal: &mut Animal) {
         animal.holes_up = animal.kind.has_lodge() && animal.kind.lives_on_bank(self.weather().outdoors(animal.pos));
+    }
+
+    /// Have a tame animal that digs burrows leave its bed for one if it's too cold for it there. If it can't dig one, the bed is
+    /// still better than nothing, and it tries again some time later: see `turn_in`.
+    fn mind_cold_bed(&self, animal: &mut Animal) {
+        let bed = animal.bed.filter(|_| animal.life.tame && animal.kind.sleeps_in_burrow(false));
+        let stands = animal.kind.species().stands;
+        // One that isn't loaded may well be warm.
+        let is_cold = |bed| self.world.at(bed).is_some() && self.feels(paths::center(bed)) < stands;
+        if !bed.is_some_and(is_cold) {
+            animal.shuns_bed = false;
+            return;
+        }
+        if animal.home.is_none() {
+            animal.until_home -= TICK_RATE as f32 * TICK;
+        }
+        let was = std::mem::replace(&mut animal.shuns_bed, animal.home.is_some() || animal.until_home <= 0.0);
+        if animal.shuns_bed && !was && animal.home.is_none() {
+            // It has to be up to look for one.
+            (animal.asleep, animal.is_idle) = (false, false);
+        }
     }
 
     /// Whether an animal stays in its shelter because of the weather.
@@ -125,6 +149,25 @@ mod tests {
         }
         for kind in [Kind::Hare, Kind::Rat, Kind::Bear, Kind::Beaver, Kind::Grouse, Kind::Perch] {
             assert_eq!(kind.freezes(-200.0, 10.0), 0.0, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_hare_only_shuns_a_bed_that_it_can_tell_is_cold() {
+        let mut sim = crate::made::sim(1, 1);
+        let here = sim.player.pos.floor().as_ivec3();
+        let is_cold = |sim: &Sim| sim.feels(paths::center(here)) < Kind::Hare.species().stands - 1.0;
+        while !is_cold(&sim) {
+            sim.time += DAY / 8.0;
+            assert!(sim.time < 200.0 * DAY);
+        }
+        let far = here + glam::IVec3::X * 200;
+        assert!(sim.world.at(far).is_none());
+        for (bed, shuns) in [(here, true), (far, false)] {
+            let mut hare = Animal::at(Kind::Hare, sim.player.pos);
+            (hare.life.tame, hare.bed, hare.home) = (true, Some(bed), Some(here));
+            sim.mind_cold_bed(&mut hare);
+            assert_eq!(hare.shuns_bed, shuns);
         }
     }
 

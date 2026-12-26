@@ -213,7 +213,7 @@ impl Sim {
         let burning: Vec<_> = burning.collect();
         if !burning.is_empty() {
             let rained_on = look_at_weather && is_wet(&self.weather().at(self.player.pos)) && !self.is_under_roof();
-            if rained_on || self.world.at(self.player.head()).is_some_and(Block::is_water) {
+            if rained_on || self.world.has_water(self.player.head()) {
                 self.inventory.douse_torches();
             } else if self.ticks.is_multiple_of(TICK_RATE as u32) {
                 burning.into_iter().for_each(|lit| self.inventory.wear(lit, 1));

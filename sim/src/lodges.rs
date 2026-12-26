@@ -1101,7 +1101,7 @@ impl Sim {
         let lodge = &self.animals.ecology.lodges.all[i];
         let surface = lodge.surface();
         let to = toward(animal, surface);
-        let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
+        let swims = self.world.is_swimming(animal.pos);
         let flees = animal.fear > 0.0 && swims && to.length() < FLEES_HOME;
         let tired = animal.kind.sleeps(self.hour(), animal.habit) && animal.fear <= 0.0;
         let cold = animal.holes_up && animal.fear <= 0.0;
@@ -1582,6 +1582,18 @@ mod tests {
         assert!(sim.animals.ecology.lodges.home(pos).is_none());
         fill(&mut sim, Block::Water);
         assert!(sim.animals.ecology.lodges.home(pos).is_some());
+    }
+
+    #[test]
+    fn what_players_put_where_a_pile_goes_stays() {
+        let mut sim = lake(1.5, 1);
+        let lodge = lodges(&mut sim).remove(0);
+        assert!(lodge.stack.len() > 4);
+        let put = [Block::Ladder, Block::Sign, Block::Stone];
+        put.iter().zip(&lodge.stack).for_each(|(&block, &p)| sim.world.set(p, block));
+        while sim.world.add_branches(&lodge) {}
+        assert!(put.iter().zip(&lodge.stack).all(|(&block, &p)| sim.world.at(p) == Some(block)));
+        assert!(sim.world.pile_of(&lodge) > 0);
     }
 
     #[test]

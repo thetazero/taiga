@@ -4,7 +4,7 @@
 //! Those that doze come first in `Animals::all`. They're put aside for most ticks, so that nothing goes over them, and are
 //! there again in each that's a multiple of `ROUND`, for all that's done now and then, and between ticks.
 
-use crate::animals::{Animal, Animals, Kind};
+use crate::animals::{Animal, Animals, DECIDES, Kind};
 use crate::ecology::wants_player;
 use crate::players::Crowd;
 use crate::{Sim, TICK_RATE};
@@ -12,6 +12,8 @@ use crate::{Sim, TICK_RATE};
 /// How many ticks there are from one in which all animals are there to the next. What's done every so often with all of
 /// them has to be done in a multiple of that.
 pub(crate) const ROUND: u32 = TICK_RATE as u32 / 2;
+// Animals that are put aside are gone from what others know of them in that same tick: see `Sim::looks_again`.
+const _: () = assert!(ROUND.is_multiple_of(DECIDES));
 /// Animals this close to a player who sleeps go on as always, in blocks.
 const NEAR: f32 = 32.0;
 

@@ -15,6 +15,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - Show, don't tell: no explanatory text on screen. Cold is shown on the view itself, besides the warmth bar.
 - Simulate things for real. Behavior follows from a few uniform rules, not from scripts.
 - The player is just another animal.
+- Whatever hurts, hurts any living thing the same way, players too. No weapon or danger has a rule of its own for whom it can hurt.
 - Fix root causes. No special cases, magic thresholds, timers or hand-kept lists to hide a problem.
 
 ## Systems
@@ -33,7 +34,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Herds:** some animals live in herds, which stay together and travel with the seasons.
 - **Ice dragons:** at the top of what eats what, and animals, not evil. They melt above 0°C, so they keep away from warmth. They hunt as far from home as they need to. Their number is limited by how they defend territory, and by how slowly they breed. They mostly avoid each other, and fight a little.
 - **Digging:** animals break blocks in one way, as the player does: as fast as their strength allows, and what's dug drops its item. Most get through soft things: snow, leaves, thin ice and earth. Cave spiders get through all that's softer than stone. Small ones that fit within a block burrow. Only beavers fell trees.
-- **Beavers** build their lodges themselves, log by log, where players can see it. On land that isn't loaded, they do nothing: as it loads, all is as if they had lived there meanwhile.
+- **Beavers** build their lodges themselves, log by log, where players can see it. On land that isn't loaded, they do nothing: as it loads, all is as if they had lived there meanwhile. When it's too cold, they don't cut trees. Otherwise, a fixed share of what they cut goes to their bank, until that has one usual winter's worth of food for each. When they can't cut, they eat from it.
 - **Food:** scarce, and it spoils. Getting through winter means storing it. Each food has one number for how much it feeds, for players and all animals, wherever they get it.
 - **Dangers:** the strongest creatures live where you choose to go, like dragons in the far north, and what lives in rare, deep caves.
 - **Progress:** stone, then metals.

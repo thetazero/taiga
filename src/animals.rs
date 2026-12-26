@@ -71,8 +71,13 @@ const TIED: f32 = 14.0;
 /// The collar of a tame animal: from where to where along its neck, 0 to 1, and how far it sticks out, in sixteenths of a
 /// block. A chick has it under its head.
 const COLLAR_ALONG: (f32, f32) = (0.42, 0.62);
+const HARE_COLLAR_ALONG: (f32, f32) = (0.24, 0.4);
 const COLLAR_THICK: f32 = 0.45;
 const CHICK_COLLAR: ([f32; 3], [f32; 3]) = ([-1.75, 2.9, -3.25], [1.75, 3.6, 0.05]);
+
+/// How far a hare turns aside in a leap, in radians, for how many seconds, and how much it tilts, of that.
+const TWISTS: (f32, f32) = (0.8, 0.42);
+const TILTS: f32 = 0.5;
 
 /// Seconds that all of an animal is red after a hit, fading.
 const FLASH: f32 = 0.3;
@@ -969,6 +974,11 @@ fn fatness(animal: &Animal) -> f32 {
     ((animal.food - THIN) / (1.0 - THIN)).clamp(0.0, 1.0)
 }
 
+/// How far a hare has turned aside that's been in the air for so many seconds, in radians. It lands as it leapt.
+fn twist(airborne: f32) -> f32 {
+    TWISTS.0 * (PI * (airborne / TWISTS.1).clamp(0.0, 1.0)).sin()
+}
+
 /// How wide an animal is that's this fat, of what's in `shape`.
 fn girth(kind: Kind, fat: f32) -> f32 {
     mix(if kind == Kind::Bear { BEAR_GIRTH } else { GIRTH }, fat)
@@ -1008,20 +1018,23 @@ fn enlarge(main: &Part, (min, max): ([f32; 3], [f32; 3]), by: f32) -> ([f32; 3],
     (bigger(min), bigger(max))
 }
 
-/// Which part is the neck of one that can be tame.
-fn neck(kind: Kind) -> Option<usize> {
+/// Which part is the neck of one that can be tame, or what comes closest, and from where to where along
+/// that its collar is.
+fn neck(kind: Kind) -> Option<(usize, (f32, f32))> {
     match kind {
-        Kind::Deer => Some(1),
-        Kind::Goose => Some(3),
+        Kind::Deer => Some((1, COLLAR_ALONG)),
+        Kind::Goose => Some((3, COLLAR_ALONG)),
+        // It's all head, so that's behind the eyes.
+        Kind::Hare => Some((1, HARE_COLLAR_ALONG)),
         _ => None,
     }
 }
 
 /// The collar around a neck, whichever way that is stretched.
-fn collar(min: Vec3, max: Vec3) -> (Vec3, Vec3) {
+fn collar(min: Vec3, max: Vec3, (from, to): (f32, f32)) -> (Vec3, Vec3) {
     let along = if max.y - min.y > max.z - min.z { Vec3::Y } else { Vec3::Z };
     // From the shoulders to the head, which is up or ahead.
-    let (from, to) = if along == Vec3::Y { COLLAR_ALONG } else { (1.0 - COLLAR_ALONG.1, 1.0 - COLLAR_ALONG.0) };
+    let (from, to) = if along == Vec3::Y { (from, to) } else { (1.0 - to, 1.0 - from) };
     let out = (Vec3::ONE - along) * COLLAR_THICK;
     let long = (max - min) * along;
     (min - out + long * from, max + out - long * (1.0 - to))
@@ -1159,6 +1172,11 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let middle = Vec3::Y * middle * size / 16.0;
         pos += level * middle - turn * middle;
     }
+    if animal.leaps_for_joy() && !animal.is_dead() {
+        // It twists in the air.
+        let twist = twist(animal.airborne - TICK * (1.0 - t));
+        turn = level * Mat3::from_rotation_y(twist) * Mat3::from_rotation_z(twist * TILTS);
+    }
     let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
     let rears = animal.reaches(t).map(|(up, to)| Rears::to(to / size, up));
     if let Some(rears) = &rears {
@@ -1264,8 +1282,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         };
         let (min, max) = boxes.add(min, max, joint);
         add_box(out, min / 16.0, max / 16.0, part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
-        if animal.life.tame && neck(animal.kind) == Some(i) {
-            let (min, max) = collar(min, max);
+        if let Some((_, along)) = neck(animal.kind).filter(|n| animal.life.tame && n.0 == i) {
+            let (min, max) = collar(min, max, along);
             let (min, max) = boxes.add(min.into(), max.into(), joint);
             add_box(out, min / 16.0, max / 16.0, COLLAR, light, |p| pos - lower + turn * p);
         }

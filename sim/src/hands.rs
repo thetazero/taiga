@@ -265,6 +265,8 @@ enum Click {
     UseStored(IVec3, Block),
     Sleep(IVec3),
     Sit(IVec3),
+    /// On a sign.
+    Write(IVec3),
     /// With what's in this slot.
     Tend(usize, IVec3, Block, Tending),
     PickUp(IVec3),
@@ -325,7 +327,7 @@ impl Block {
     /// Whether it takes a press of the button for each: what was just pulled up, or made in a fire, shouldn't be placed
     /// right away.
     fn is_put_singly(self) -> bool {
-        self.has_to_root() || self == Block::Pot || self.lone().is_some()
+        self.has_to_root() || self == Block::Pot || self.lone().is_some() || self.is_sign()
     }
 
     /// What's taken from the inventory to place it.
@@ -401,6 +403,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         // As long as all of its layers would take.
         Block::PackedSnow => (2.0, Some((Tool::Shovel, 0.56))),
         _ if block.is_snow() => (0.25, Some((Tool::Shovel, 0.07))),
+        _ if block.has_cones() => (0.05, None),
         _ if block.is_leaves() => (0.25, None),
         _ if block.is_campfire() || (block.is_bush() && !block.is_ripe_bush()) => (0.6, None),
         Block::Lodge => (2.0, Some((Tool::Axe, 0.8))),
@@ -413,6 +416,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug || block.is_animal_bed() => {
             (0.4, None)
         }
+        _ if block.is_sign() => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
@@ -468,6 +472,7 @@ fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         Block::RockSalt => vec![(Item::Salt, 2)],
         Block::CoalSeam => vec![(Item::Coal, 2)],
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
+        _ if block.has_cones() => vec![(Item::Cone, 1)],
         // They'd be no use to build with: they let snow through.
         _ if block.is_shed() => vec![(Item::Stick, twig())],
         Block::Reeds => vec![(Item::Reeds, 3)],
@@ -494,10 +499,11 @@ fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
     }
 }
 
-/// The same for all of it: also the bush that berries were picked from.
+/// The same for all of it: also the bush that berries were picked from, or the leaves that cones were.
 pub(crate) fn all_drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
-    let bush = block.bush().filter(|b| b.1 == Bush::Ripe).map(|(berry, _)| drops(berry.bush(Bush::Bare), p, now));
-    drops(block, p, now).into_iter().chain(bush.into_iter().flatten()).collect()
+    let bush = block.bush().filter(|b| b.1 == Bush::Ripe).map(|(berry, _)| berry.bush(Bush::Bare));
+    let left = bush.or_else(|| block.has_cones().then(|| block.without_cones()));
+    drops(block, p, now).into_iter().chain(left.into_iter().flat_map(|left| drops(left, p, now))).collect()
 }
 
 impl Block {
@@ -507,7 +513,7 @@ impl Block {
             || self.snowy_grass().is_some()
             || (self.is_crop() && !self.is_ripe_crop())
             || (self.is_bush() && !self.is_ripe_bush());
-        self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
+        self.has_cones() || self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
     }
 }
 
@@ -583,7 +589,7 @@ impl Sim {
     /// front of it.
     pub fn looked_at(&self, reach: f32) -> Option<IVec3> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
-        let in_water = self.world.at(eye.floor().as_ivec3()).is_some_and(Block::is_water);
+        let in_water = self.world.has_water(eye.floor().as_ivec3());
         let target = self.look(reach, !in_water)?;
         let pos = target.pos;
         let distance = eye.distance(pos.as_vec3() + 0.5);
@@ -598,7 +604,7 @@ impl Sim {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
         for Step { mut front, pos, .. } in march(eye, dir, reach) {
             let block = self.world.at(pos)?;
-            if water && block.is_water() {
+            if water && self.is_water_hit(pos, block, eye, dir, reach) {
                 return Some(Target { pos, front });
             }
             // Rocks or sticks on snow that's less than a block.
@@ -637,6 +643,17 @@ impl Sim {
             }
         }
         None
+    }
+
+    /// Whether someone who looks into a cell sees water there, and not what's in it first.
+    fn is_water_hit(&self, p: IVec3, block: Block, eye: crate::Point, dir: Vec3, reach: f32) -> bool {
+        if !self.world.is_soaked_with(p, block) {
+            return block.is_water();
+        }
+        let water = Part::between(Vec3::ZERO, Vec3::ONE.with_y(self.world.fill(p))).moved(p.as_vec3());
+        let hit = |part: &Part| part.hit(eye, dir).map(|(at, _)| at);
+        let is_first = |at: f32| self.world.aimed_at(p).iter().filter_map(hit).all(|block| at < block);
+        hit(&water).is_some_and(|at| at <= reach && is_first(at))
     }
 
     /// Take in hand what the block that's looked at is made with, or what it gives, if the player has any.
@@ -700,10 +717,10 @@ impl Sim {
         self.hands.lifted &= input.dig;
         // They aren't dug with, as the button is held to throw or shoot.
         let dig = if aims { stab } else { input.dig };
-        // Going over all animals takes long, so only if it matters.
-        let animal = if dig { self.animal_in_reach() } else { None };
-        let strikes = animal.filter(|_| self.hands.until_next_hit <= 0.0);
-        self.hands.keep_swinging(if animal.is_some() {
+        // Going over everyone takes long, so only if it matters.
+        let victim = if dig { self.victim_in_reach() } else { None };
+        let strikes = victim.filter(|_| self.hands.until_next_hit <= 0.0);
+        self.hands.keep_swinging(if victim.is_some() {
             strikes.is_some()
         } else {
             dig || (throw && aims_with.is_some_and(Item::is_spear))
@@ -713,14 +730,14 @@ impl Sim {
             Some(spear) if throw => self.throw_spear(spear),
             _ => {}
         }
-        if let Some(i) = strikes {
+        if let Some(victim) = strikes {
             self.hands.until_next_hit = HIT_INTERVAL;
-            self.strike(i);
+            self.strike(victim);
         }
         self.hands.needs = None;
         let digs = dig && !aims;
         match target {
-            _ if animal.is_some() || self.hands.lifted => self.hands.stop_digging(),
+            _ if victim.is_some() || self.hands.lifted => self.hands.stop_digging(),
             _ if let Some(i) = self.carcass_in_reach().filter(|_| digs) => {
                 self.hands.stop_digging();
                 let slices = self.hands.until_dig_sound <= 0.0;
@@ -824,17 +841,19 @@ impl Sim {
             || self.boat_in_reach().is_some()
     }
 
-    /// For a client: place what the server is about to.
-    pub(crate) fn place_ahead(&mut self, used: &Use, from: Motion) {
+    /// For a client: place what the server is about to. Returns where, if it's a sign.
+    pub(crate) fn place_ahead(&mut self, used: &Use, from: Motion) -> Option<IVec3> {
         self.standing(from, used, |sim| {
-            let Some((block, target)) = sim.to_place(Some(used.target), used.pressed) else { return };
+            let (block, target) = sim.to_place(Some(used.target), used.pressed)?;
             // How it floats up is only known to the server.
             let floats = |(p, _): (IVec3, Block)| sim.world.at(p).is_some_and(Block::is_water);
             if Item::Block(block) == ICE && sim.placed_ice(target).is_some_and(floats) {
-                return;
+                return None;
             }
+            let sign = if block.is_sign() { sim.placed(block, target).first().map(|&(p, _)| p) } else { None };
             sim.put(block, target);
-        });
+            sign
+        })
     }
 
     /// What would light the campfire or the engine that the player looks at, or that of an engine car that they're in or
@@ -990,6 +1009,7 @@ impl Sim {
             (Some((layers, false)), _) => Block::of_snow(layers - 1),
             (_, Some(layers)) => Block::of_snow(layers),
             _ if let Some((berry, Bush::Ripe)) = block.bush() => berry.bush(Bush::Bare),
+            _ if block.has_cones() => block.without_cones(),
             _ => self.world.left_without(pos),
         };
         if block.is_ice() {
@@ -1052,6 +1072,14 @@ impl Sim {
             .or_else(|| self.click_with(self.inventory.off_hand()?, target, pressed))
     }
 
+    /// The sign that the button would write on now.
+    pub(crate) fn clicked_sign(&self) -> Option<IVec3> {
+        match self.click(self.target(), true)? {
+            Click::Write(pos) => Some(pos),
+            _ => None,
+        }
+    }
+
     /// What the button does with the block that's looked at, rather than with what's in hand by itself.
     fn click_on_block(&self, pos: IVec3, pressed: bool) -> Option<Click> {
         let block = self.world.at(pos)?;
@@ -1072,6 +1100,7 @@ impl Sim {
             _ if self.holds_things_at(pos) && in_sight => Click::UseStored(pos, block),
             _ if block.bed().is_some() && !covers => Click::Sleep(pos),
             _ if block.is_chair() && !covers => Click::Sit(pos),
+            _ if block.is_sign() && in_sight => Click::Write(pos),
             _ if let Some(click) = self.hand_slots().into_iter().find_map(tends) => click,
             _ if block.is_litter() && picks => Click::PickUp(pos),
             // The nest stays, and something is only placed there with another click.
@@ -1189,6 +1218,8 @@ impl Sim {
             Click::UseTable(pos) => self.use_table(pos),
             Click::Sleep(pos) => self.go_to_sleep(pos),
             Click::Sit(pos) => self.sit_down(pos),
+            // Whoever clicked says what, once they've typed it.
+            Click::Write(_) => {}
             Click::TakeEggs(pos, block) => {
                 self.block_noise(Sound::PickUp, block, pos);
                 let (eggs, feathers) = self.take_eggs(pos);
@@ -1235,8 +1266,11 @@ impl Sim {
 
     /// Whether water is in reach, in front of anything else.
     fn looks_at_water(&self) -> bool {
-        let water = self.look(REACH, true).filter(|t| self.world.at(t.pos).is_some_and(Block::is_water));
-        water.is_some()
+        let is_water = |t: Target| {
+            let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
+            self.world.at(t.pos).is_some_and(|block| self.is_water_hit(t.pos, block, eye, dir, REACH))
+        };
+        self.look(REACH, true).is_some_and(is_water)
     }
 
     /// Make dough of flour and water: of snow that's melted, if that's given.
@@ -1425,6 +1459,7 @@ impl Sim {
         match block {
             _ if block.is_ladder() => return self.placed_ladder(block, target, pos).into_iter().collect(),
             _ if !self.has_room(pos) => return Vec::new(),
+            _ if block.is_sign() => return self.placed_sign(block, target, pos).into_iter().collect(),
             Block::Bed => return self.placed_bed(pos),
             Block::LargeBed => return self.placed_large_bed(pos),
             _ if block.in_spruce() == Block::Door => return self.placed_door(block, pos),
@@ -1463,7 +1498,7 @@ impl Sim {
     }
 
     /// Whether a block could be built here, if nobody is in the way.
-    fn has_room(&self, p: IVec3) -> bool {
+    pub(crate) fn has_room(&self, p: IVec3) -> bool {
         (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(|b| b.is_water() || b.has_room())
     }
 
@@ -1570,7 +1605,8 @@ impl Sim {
             let room = self.world.at(p).is_some_and(Block::stands_in_snow) && self.world.buried(p) < 8;
             let ground = p - IVec3::Y;
             let on_step = self.world.at(p).is_some_and(Block::has_step);
-            room && (on_step || self.world.at(ground).is_some_and(Block::is_solid) || self.world.buried(ground) == 8)
+            room && !self.world.is_soaked(p)
+                && (on_step || self.world.at(ground).is_some_and(Block::is_solid) || self.world.buried(ground) == 8)
         });
         if let Some(p) = around {
             if !self.inventory.take(Item::Block(Block::Snow1), 1) {
@@ -1630,6 +1666,42 @@ mod tests {
     use super::*;
     use crate::milk::Vessel;
     use crate::{Cure, Meat, Piece};
+
+    #[test]
+    fn water_around_a_block_is_seen_past_it_and_not_from_within() {
+        let mut sim = crate::made::sim(1, 1);
+        let eye = sim.player.eye(1.0).floor().as_ivec3();
+        (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+        let ahead = sim.player.look_direction().round().as_ivec3();
+        for y in -1..=1 {
+            (0..4).for_each(|far| sim.world.set(eye + ahead * far + IVec3::Y * y, Block::Air));
+        }
+        sim.world.set(eye + ahead * 3, Block::Stone);
+        // It's under or over where they look.
+        let slab = if sim.player.eye(1.0).y.fract() > 0.5 { Block::Slab } else { Block::TopSlab };
+        sim.world.set_soaked(eye + ahead * 2, slab, Some(14));
+        assert!(sim.looks_at_water());
+        assert_eq!(sim.looked_at(9.0), Some(eye + ahead * 2));
+        sim.world.set_soaked(eye, Block::OpenDoor, Some(14));
+        assert_eq!(sim.looked_at(9.0), Some(eye + ahead * 3), "it's in the water itself");
+    }
+
+    /// A slab that's looked at from above, under as much water as that.
+    fn over_slab(fill: u8) -> bool {
+        let mut sim = crate::made::sim(1, 1);
+        let p = sim.player.eye(1.0).floor().as_ivec3() - IVec3::Y * 2;
+        (0..=2).for_each(|up| sim.world.set(p + IVec3::Y * up, Block::Air));
+        sim.world.set_soaked(p, Block::Slab, Some(fill));
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
+        assert_eq!(sim.target().map(|t| t.pos), Some(p));
+        sim.looks_at_water()
+    }
+
+    #[test]
+    fn a_block_comes_before_the_water_at_its_foot_but_not_before_what_covers_it() {
+        assert!(over_slab(14));
+        assert!(!over_slab(1));
+    }
 
     #[test]
     fn every_wood_takes_as_long_to_break() {

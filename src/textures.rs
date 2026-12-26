@@ -259,6 +259,11 @@ layers! {
     BirchShingles,
     DeadShingles,
     Thatch,
+    SpruceFace,
+    PineFace,
+    LarchFace,
+    BirchFace,
+    DeadFace,
     // From here on, only pictures of items.
     DoorIcon,
     Stick,
@@ -392,6 +397,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
     };
     let layer = match block.upright().whole() {
         Block::Air | Block::Water => Water,
+        _ if block.has_cones() => return self::layer(block.without_cones(), up),
         Block::ThinIce => ThinIce,
         Block::Ice => Ice,
         Block::ThickIce => ThickIce,
@@ -554,6 +560,11 @@ fn trim_layer(wood: Wood) -> Layer {
 /// The posts of crates and the straps of chests that are made of it.
 pub fn trim(wood: Wood) -> u16 {
     trim_layer(wood) as u16
+}
+
+/// What signs that are made of it are written on.
+pub fn sign_face(wood: Wood) -> u16 {
+    [SpruceFace, PineFace, LarchFace, BirchFace, DeadFace][wood as usize] as u16
 }
 
 /// The texture of a block that is so many blocks across and down a wall or floor, if it's not the same everywhere.
@@ -1799,6 +1810,12 @@ const DEAD: Boards = Boards {
     split: 0.07,
 };
 
+/// One board of it, planed smooth to be written on: with no gaps or knots, and hardly any grain.
+fn planed(wood: &Boards, seed: u32, x: i32, y: i32) -> [u8; 3] {
+    let light = 1.04 + 0.1 * (hash01(seed, x / 6, y) - 0.5);
+    std::array::from_fn(|c| ((wood.colors[0][c] + wood.colors[1][c]) / 2.0 * light).min(255.0) as u8)
+}
+
 /// Boards over `RUN` blocks each way. Each block is whole boards high, or wide if they're upright.
 fn boards(wood: &Boards, seed: u32, x: i32, y: i32) -> [u8; 3] {
     const ACROSS: i32 = RUN * SIZE as i32;
@@ -1990,6 +2007,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             }
         }
         // Streaked along the grain.
+        SpruceFace => planed(&SPRUCE, seed, x, y),
+        PineFace => planed(&PINE, seed, x, y),
+        LarchFace => planed(&LARCH, seed, x, y),
+        BirchFace => planed(&BIRCH, seed, x, y),
+        DeadFace => planed(&DEAD, seed, x, y),
         PineTrim | LarchTrim | BirchTrim | DeadTrim => {
             let color = match layer {
                 PineTrim => [150, 104, 54],

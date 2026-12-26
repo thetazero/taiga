@@ -19,7 +19,7 @@ pub enum Wood {
 }
 
 /// What there is of each wood but the planks, of spruce. The blocks of every other wood follow each other in this order.
-const MADE: [Block; 59] = [
+const MADE: [Block; 79] = [
     Block::Stairs,
     Block::StairsEast,
     Block::StairsSouth,
@@ -79,6 +79,26 @@ const MADE: [Block; 59] = [
     Block::ShingleSlab,
     Block::ShingleTopSlab,
     Block::Flap,
+    Block::Sign,
+    Block::SignSsw,
+    Block::SignSw,
+    Block::SignWsw,
+    Block::SignWest,
+    Block::SignWnw,
+    Block::SignNw,
+    Block::SignNnw,
+    Block::SignNorth,
+    Block::SignNne,
+    Block::SignNe,
+    Block::SignEne,
+    Block::SignEast,
+    Block::SignEse,
+    Block::SignSe,
+    Block::SignSse,
+    Block::SignOnNorth,
+    Block::SignOnEast,
+    Block::SignOnSouth,
+    Block::SignOnWest,
 ];
 
 impl Wood {
@@ -165,7 +185,14 @@ mod tests {
             let light = (block.is_opaque(), block.blocks_light(), block.is_wall());
             let holds = (block.is_solid(), block.standing_height(), block.stands_in_snow(), block.holds_things());
             let parts = (block.stairs(), block.is_low_slab(), block.is_top_slab(), block.in_fence(), block.is_fence());
-            let looks = (block.ladder(), block.is_door(), block.is_door_top(), block.is_open_door(), block.trapdoor());
+            let looks = (
+                block.ladder(),
+                block.is_door(),
+                block.is_door_top(),
+                block.is_open_door(),
+                block.trapdoor(),
+                block.sign(),
+            );
             (burns, light, holds, parts, looks, Material::of(block))
         };
         for &block in Block::ALL {

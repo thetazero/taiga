@@ -7,7 +7,7 @@
 
 use crate::animals::{Animal, Biter, Kind, Random, is_clear};
 use crate::body::{Body, cells_between};
-use crate::damage::Damage;
+use crate::damage::{Harm, Victim};
 use crate::digging::Dug;
 use crate::dragons::{Bolt, Thrown, throw};
 use crate::ecology::would_hunt;
@@ -407,13 +407,12 @@ impl Sim {
     fn attack_from(&mut self, spider: &mut Animal, prey: &Creature) -> bool {
         let Some(id) = prey.as_player() else { return false };
         let from = spider.middle();
-        let Some(body) = self.someone(id).map(|p| p.player.body()) else { return false };
-        let nearest = body.nearest(from);
+        let Some(body) = self.someone(id).map(|p| p.body()) else { return false };
+        let Some(nearest) = self.someone(id).map(|p| p.nearest(from)) else { return false };
         if from.distance(nearest) < REACH && is_clear(&self.world, from, nearest) {
             if spider.until_attack <= 0.0 {
                 spider.until_attack = BITES;
-                self.as_player(id, |sim| sim.damage_player(Damage::Physical, BITE, KILLED_BY_SPIDER));
-                self.make_noise(Sound::Bite, from);
+                self.harm(Victim::Player(id), Harm::bite(Biter::of(spider, BITE), Vec3::ZERO));
             }
             return true;
         }
@@ -600,9 +599,7 @@ mod tests {
         let mut sim = made::sim(1, 3);
         sim.animals.spawning = false;
         (sim.collapses, sim.flows) = (false, false);
-        while !sim.world.is_settled() {
-            sim.tick(&Input::default());
-        }
+        made::settle(&mut sim);
         let middle = sim.player.pos.floor().as_ivec3().with_y(20);
         for p in cells_between(middle - reach - 3, middle + reach + 3) {
             let off = p - middle;
