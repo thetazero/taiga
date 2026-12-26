@@ -355,6 +355,7 @@ impl Ecology {
         // How much it eats, of what it needs.
         let mut gains = 0.0;
         let lodge = if winter && kind.eats(Food::Branches) { self.lodges.home(at) } else { None };
+        let lodge = lodge.filter(|&i| !self.lodges.all[i].unfinished);
         if let Some(i) = lodge {
             // Under the ice.
             let wanted = needs * burns;
