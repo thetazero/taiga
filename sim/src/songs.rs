@@ -233,7 +233,7 @@ impl Singer {
 impl Sim {
     /// From a tree, if it's time to.
     pub(crate) fn sing(&mut self, bird: &mut Animal, aloft: bool) {
-        bird.until_voice -= TICK;
+        bird.until_voice -= bird.since_it_decided();
         if bird.until_voice > 0.0 {
             return;
         }
@@ -276,13 +276,15 @@ impl Sim {
         flying: &[Creature],
         sitting: &[Creature],
     ) {
+        let (since, went_on) = (bird.since_it_decided(), bird.went_on());
         let singer = &mut bird.singer;
-        singer.quiet = (singer.quiet - TICK).max(0.0);
-        singer.until_scold -= TICK;
-        singer.scolded = (singer.scolded - TICK / USED_TO).max(0.0);
-        singer.heat = (singer.heat - TICK / CALMS).max(0.0);
-        // Each at another time.
-        if !self.ticks.wrapping_add(bird.tag).is_multiple_of(LOOKS) || bird.asleep || bird.flight.is_some() {
+        singer.quiet = (singer.quiet - since).max(0.0);
+        singer.until_scold -= since;
+        singer.scolded = (singer.scolded - since / USED_TO).max(0.0);
+        singer.heat = (singer.heat - since / CALMS).max(0.0);
+        // Each at another time, or as soon as it decides after that.
+        let looks = self.ticks.wrapping_add(bird.tag) % LOOKS <= went_on;
+        if !looks || bird.asleep || bird.flight.is_some() {
             return;
         }
         let eye = bird.middle();

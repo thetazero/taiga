@@ -256,12 +256,12 @@ impl Sim {
 
     /// Tame geese stay on land, and for the winter, and lay all year.
     pub(crate) fn tick_tame_goose(&mut self, goose: &mut Animal, threats: &[Creature]) {
-        let chance = goose.lays(TICK / DAY as f32);
+        let chance = goose.lays(goose.since_it_decided() / DAY as f32);
         if chance > 0.0 && self.animals.random.next() < chance && self.is_home_loaded(goose) {
             self.lay(goose);
         }
         if !goose.asleep && !goose.is_tired(self.hour()) {
-            self.speak_idly(goose, Sound::Honk, HONKS);
+            self.speak_idly(goose, Sound::Honk, HONKS * TICK / goose.since_it_decided());
         }
         if self.tend_nest(goose, threats) {
             return;

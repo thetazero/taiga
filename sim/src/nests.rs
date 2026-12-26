@@ -650,7 +650,7 @@ impl Sim {
         let at = middle(p);
         let distance = bird.pos.distance(at);
         if distance < IN {
-            bird.until_flight -= TICK;
+            bird.until_flight -= bird.since_it_decided();
             if bird.until_flight > 0.0 || tired {
                 bird.asleep = tired;
                 bird.step(&self.world, Vec3::ZERO, false);
@@ -659,7 +659,7 @@ impl Sim {
             }
             return false;
         }
-        bird.until_nest -= TICK;
+        bird.until_nest -= bird.since_it_decided();
         if tired {
             bird.until_nest = bird.until_nest.min(TURNS_IN);
         }
@@ -688,14 +688,15 @@ impl Sim {
         }
         let at = middle(p);
         let tired = is_bedtime || goose.is_tired(self.hour());
-        goose.until_nest = (goose.until_nest - TICK).min(if tired { TURNS_IN } else { f32::INFINITY });
+        goose.until_nest =
+            (goose.until_nest - goose.since_it_decided()).min(if tired { TURNS_IN } else { f32::INFINITY });
         let is_there = goose.pos.distance(at) < IN;
         let random = &mut self.animals.random;
         if is_there && goose.until_nest <= 0.0 {
             goose.until_flight = random.between(SITS.0, SITS.1);
             goose.until_nest = goose.until_flight + random.between(RETURNS.0, RETURNS.1);
         }
-        goose.until_flight = (goose.until_flight - TICK).max(0.0);
+        goose.until_flight = (goose.until_flight - goose.since_it_decided()).max(0.0);
         let sits = is_there && (tired || goose.until_flight > 0.0);
         if !sits && (is_there || goose.until_nest > 0.0) {
             return false;
