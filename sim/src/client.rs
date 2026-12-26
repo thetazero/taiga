@@ -2272,7 +2272,7 @@ mod tests {
         let (link, asked, _heard, news) = Link::new(true);
         server.hear(Heard::Joined { client: 1, player: Me { id, was: UNNAMED }, news });
         let mut client = Client::of(link, 1).unwrap();
-        let mut pass_until = |client: &mut Client, server: &mut Server, is_so: fn(&Client) -> bool| {
+        let pass_until = |client: &mut Client, server: &mut Server, is_so: fn(&Client) -> bool| {
             for _ in 0..2000 {
                 server.tick();
                 client.frame(Input::default(), false, TICK, |_| ());
