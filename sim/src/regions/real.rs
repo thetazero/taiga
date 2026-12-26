@@ -68,6 +68,7 @@ pub(crate) fn goes_in_herds(kind: Kind) -> bool {
 pub fn grows_as(plant: Option<Plant>) -> Food {
     match plant {
         Some(Plant::Berries) => Food::Berries,
+        Some(Plant::Cones) => Food::Cones,
         Some(Plant::Fungi) => Food::Fungi,
         None | Some(Plant::Shrubs) => Food::Twigs,
         Some(Plant::Grass | Plant::Moss | Plant::Mushrooms) => Food::Grass,

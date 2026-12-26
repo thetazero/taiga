@@ -565,6 +565,14 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Web {
         return add_web(mesh, blocks, origin, p);
     }
+    if block.has_cones() {
+        let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+        for Part { min, max, .. } in shape::hanging_cones(origin + p, |to| blocks.get(p + to)) {
+            add_box(&mut mesh.solid, min, max, textures::CONE, light, |p| base + p);
+        }
+        // And the leaves that they're among.
+        return add_block(mesh, blocks, chunk, p, block.without_cones(), 0);
+    }
     if block.is_plant() {
         if let Some(layers) = block.snowy_grass() {
             add_layers(mesh, blocks, origin, p, Block::of_snow(layers));
@@ -1697,6 +1705,8 @@ mod tests {
                 || block.is_litter()
                 || block.turner().is_some()
                 || block.in_engine()
+                // Cones hang out of leaves, and pointing at those is enough.
+                || block.has_cones()
             {
                 continue;
             }

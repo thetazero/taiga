@@ -81,7 +81,10 @@ impl Food {
     /// Whether plants of it, or bees' nests, are really there on loaded land, so that those tell how much there is: see
     /// `reading`. None of those are in water.
     pub fn is_seen(self) -> bool {
-        matches!(self, Food::Grass | Food::Twigs | Food::Trees | Food::Berries | Food::Honey | Food::Fungi)
+        matches!(
+            self,
+            Food::Grass | Food::Twigs | Food::Trees | Food::Berries | Food::Honey | Food::Fungi | Food::Cones
+        )
     }
 }
 
@@ -107,7 +110,7 @@ pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("gnats in caves", 1.1, false),
     ("small water life", 24.0, true),
     ("shrimp", 21.0, true),
-    ("cones", 3.8, false),
+    ("cones", 13.0, false),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -198,7 +201,7 @@ pub static KINDS: [Kind; 24] = [
         flows: 1.5, starts: 2.1 },
     Kind { name: "wolf", goes: Goes::Walks, kcal: 58000.0, keeps: 0.12, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(DEER, 0.38), (HARE, 6.6), (BEAVER, 0.59)],
         flows: 12.0, starts: 0.016 },
-    Kind { name: "bear", goes: Goes::Walks, kcal: 300000.0, keeps: 0.45, dies: 0.015, grows: 0.03, eats: &[(Food::Berries, 130.0), (Food::Honey, 11.0), (Food::Grass, 0.14)], hunts: &[(DEER, 0.79), (SALMON, 8.2)],
+    Kind { name: "bear", goes: Goes::Walks, kcal: 300000.0, keeps: 0.45, dies: 0.015, grows: 0.03, eats: &[(Food::Berries, 130.0), (Food::Honey, 11.0), (Food::Cones, 5.8), (Food::Grass, 0.14)], hunts: &[(DEER, 0.79), (SALMON, 8.2)],
         flows: 5.0, starts: 0.034 },
     Kind { name: "beaver", goes: Goes::Walks, kcal: 30000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Trees, 3.3), (Food::ShorePlants, 0.64)], hunts: &[],
         flows: 1.5, starts: 0.34 },
@@ -238,7 +241,7 @@ pub static KINDS: [Kind; 24] = [
         flows: 0.0, starts: 0.9 },
     Kind { name: "cave spider", goes: Goes::Walks, kcal: 24000.0, keeps: 0.4, dies: 0.0008, grows: 0.01, eats: &[], hunts: &[(BEETLE, 0.0029), (BAT, 0.035), (SALAMANDER, 0.0017)],
         flows: 0.0, starts: 0.3 },
-    Kind { name: "squirrel", goes: Goes::Walks, kcal: 500.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Cones, 0.82)], hunts: &[],
+    Kind { name: "squirrel", goes: Goes::Walks, kcal: 500.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Cones, 0.24)], hunts: &[],
         flows: 1.5, starts: 0.6 },
 ];
 

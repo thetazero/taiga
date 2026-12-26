@@ -2,6 +2,7 @@
 //! the player, owls and eagles, pike that hunt perch, and bears that hunt deer and don't like company. `ecology` has those
 //! farther away.
 
+use crate::FLAT_SIDES;
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
 use crate::body::{Body, GAP, InSnow, Surroundings, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
 use crate::burrows::{Burrows, toward};
@@ -13,7 +14,7 @@ use crate::ecology::{Around, Ecology, HUNGRY, Newborn, PECKISH, appetite, bear_i
 use crate::feeding::TREE;
 use crate::fires::Fire;
 use crate::food::Holder;
-use crate::forage::Plant;
+use crate::forage::{Plant, eaten_at_once};
 use crate::geese::{Flock, Plan, Raft};
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
@@ -747,6 +748,27 @@ pub(crate) enum Meal {
     Tree,
     /// The honey in a nest of bees or a beehive.
     Nest,
+    /// On a tree or in a squirrel's hoard.
+    Cones,
+}
+
+impl World {
+    /// Where one gets at a nest or cones if it reaches so far up, with nothing solid in between: from beside it, and also from
+    /// right below cones.
+    pub(crate) fn below(&self, meal: Meal, p: IVec3, reach: i32) -> Vec<IVec3> {
+        let is_open = |p: &IVec3| self.at(*p).is_some_and(|b| !b.is_solid());
+        let down =
+            |(side, first): (IVec3, i32)| (first..=reach).map(move |y| p + side - IVec3::Y * y).take_while(is_open);
+        let right_below = (meal == Meal::Cones).then_some((IVec3::ZERO, 1));
+        // Or from a step up.
+        let up = FLAT_SIDES.map(|side| p + side + IVec3::Y);
+        FLAT_SIDES.map(|side| (side, 0)).into_iter().chain(right_below).flat_map(down).chain(up).collect()
+    }
+
+    /// Whether one that stands in a cell gets at a nest or cones.
+    pub(crate) fn gets_at(&self, meal: Meal, p: IVec3, from: IVec3, reach: i32) -> bool {
+        self.below(meal, p, reach).into_iter().any(|cell| same(cell, from))
+    }
 }
 
 impl Meal {
@@ -757,7 +779,17 @@ impl Meal {
 
     /// What it's on its way to then.
     fn aim(self) -> Aim {
-        if self == Meal::Nest { Aim::Honey } else { Aim::Meal }
+        match self {
+            Meal::Nest => Aim::Honey,
+            Meal::Cones => Aim::Cones,
+            Meal::Plant | Meal::Tree => Aim::Meal,
+        }
+    }
+
+    /// Whether it doesn't look for more of it for a while if it got to none, though it looks for other food. There's often
+    /// some that's too high up, and it takes long to find out that no way leads there.
+    fn is_given_up(self) -> bool {
+        self.aim() != Aim::Meal
     }
 }
 
@@ -1385,8 +1417,9 @@ impl Animal {
 
     /// Whether it's on its way somewhere since it got up, or was until just now, when it has to look again.
     fn knows_way(&self, ticks: u32) -> bool {
-        let goes =
-            |r: &Route| matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Mother) && r.next().is_some();
+        let goes = |r: &Route| {
+            matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Cones | Aim::Mother) && r.next().is_some()
+        };
         let is_new = |r: &Route| ticks < r.until.saturating_add(LOOKS_QUICKLY);
         self.route.as_ref().is_some_and(|r| goes(r) && is_new(r))
     }
@@ -2149,6 +2182,8 @@ impl Sim {
                 let full = match animal.kind {
                     // In winter, nothing that it eats is left.
                     kind if kind.species().fasts && season(self.time) == Season::Winter => 0.0,
+                    // It climbs for its food: see `squirrels`.
+                    Kind::Squirrel => 0.0,
                     kind if !kind.forages() => 0.0,
                     // In harness, it doesn't go off to eat until it has to.
                     _ if animal.pull.is_some() => HUNGRY,
@@ -2187,10 +2222,13 @@ impl Sim {
             Meal::Tree => EATS_BARK,
             Meal::Nest => EATS_COMB,
             // Snow may have fallen since it was found.
-            Meal::Plant => EATS_PLANT / animal.kind.species().finds_under(f32::from(self.world.snow_hiding(p))),
+            Meal::Plant | Meal::Cones => {
+                EATS_PLANT / animal.kind.species().finds_under(f32::from(self.world.snow_hiding(p)))
+            }
         };
         animal.turn_to(toward(animal, p));
-        if meal == Meal::Nest {
+        // It gets up for what's over it.
+        if meal == Meal::Nest || (meal == Meal::Cones && p.y as f32 > animal.pos.y + 1.0) {
             animal.raids = Raid::next(was_up, Some(p));
         }
         if self.animals.random.next() < animal.since_it_did() / time {
@@ -2218,7 +2256,7 @@ impl Sim {
             return 0.0;
         }
         let plant = self.world.plant_at(p);
-        let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
+        let feeds = if is_tree { TREE } else { eaten_at_once(self.world.at(p).unwrap_or_default()) };
         if self.animals.random.next() < animal.kind.uses_up() {
             self.world.eat(p, is_tree);
         }
@@ -2242,8 +2280,13 @@ impl Sim {
     /// Whether an animal is close enough to a meal to eat it.
     fn gets_at(&self, animal: &Animal, (p, meal): (IVec3, Meal)) -> bool {
         // It may pass under a nest on its way up to it.
-        let is_at_nest = || self.world.gets_at_nest(p, self.world.cell_under(animal.pos), animal.reaches_nests());
-        toward(animal, p).length() <= meal.reach() && (meal != Meal::Nest || is_at_nest())
+        let is_there = || match meal {
+            Meal::Nest | Meal::Cones => {
+                self.world.gets_at(meal, p, self.world.cell_under(animal.pos), animal.reaches_nests())
+            }
+            Meal::Plant | Meal::Tree => true,
+        };
+        toward(animal, p).length() <= meal.reach() && is_there()
     }
 
     /// Whether an animal goes on with the meal that it chose, rather than look for the best again.
@@ -2254,7 +2297,7 @@ impl Sim {
 
     fn has_meal_left(&self, animal: &Animal, (p, meal): (IVec3, Meal)) -> bool {
         match meal {
-            Meal::Plant => self.world.has_plant(p, animal.kind.species().digs),
+            Meal::Plant | Meal::Cones => self.world.has_plant(p, animal.kind.species().digs),
             Meal::Tree => self.world.has_bark_left(p),
             Meal::Nest => self.world.at(p).and_then(Block::combs).is_some_and(|n| n > 0),
         }
@@ -2266,7 +2309,7 @@ impl Sim {
         match meal {
             Meal::Plant => paths::columns(found.iter().copied(), 1, 1),
             Meal::Tree => found.iter().flat_map(|p| paths::beside(*p)).collect(),
-            Meal::Nest => found.iter().flat_map(|p| self.world.below_nest(*p, reaches)).collect(),
+            Meal::Nest | Meal::Cones => found.iter().flat_map(|p| self.world.below(meal, *p, reaches)).collect(),
         }
     }
 
@@ -2286,7 +2329,7 @@ impl Sim {
     /// What an animal goes to eat, if it gets to anything. Once it has chosen, it goes there and eats, unless that's gone, or
     /// it's stuck on the way.
     pub(crate) fn find_meal(&self, animal: &mut Animal) -> Option<(IVec3, Meal)> {
-        let route = animal.route.as_ref().filter(|r| matches!(r.aim, Aim::Meal | Aim::Honey));
+        let route = animal.route.as_ref().filter(|r| matches!(r.aim, Aim::Meal | Aim::Honey | Aim::Cones));
         let is_bound = route.is_some();
         let is_through = route.is_some_and(|r| r.is_through_a_part());
         let is_partway = route.is_some_and(|r| r.ends_partway());
@@ -2316,13 +2359,15 @@ impl Sim {
         let grazed = animal.grazed;
         let wants = |plant: Plant| {
             let food = Food::of(plant);
-            kind.eats(food) && (grazed <= 0.0 || kind.fattens_on(food))
+            // It gets at cones in another way.
+            kind.eats(food) && food != Food::Cones && (grazed <= 0.0 || kind.fattens_on(food))
         };
         let by_water = |p: &IVec3| kind != Kind::Beaver || world.is_by_water(*p);
         let wants_bark = kind.wants_bark(animal.food);
         let plants = || world.plants_near(pos, deepest * DIGS_GLADLY, wants);
         let deep_plants = || world.plants_near(pos, deepest, wants);
         let berries = || world.berries_near(pos, deepest);
+        let cones = || world.cones_near(pos, deepest);
         let bark = || world.bark_near(pos, false);
         let best_bark = || world.bark_near(pos, true);
         let nests = || self.combs_near(pos);
@@ -2330,7 +2375,11 @@ impl Sim {
         type Search<'a> = &'a dyn Fn() -> Vec<IVec3>;
         // What it likes best comes first.
         let far = kind.goes_far_for().map(|food| -> (bool, Meal, Search) {
-            if food == Food::Honey { (true, Meal::Nest, &nests) } else { (true, Meal::Plant, &berries) }
+            match food {
+                Food::Honey => (true, Meal::Nest, &nests),
+                Food::Cones => (true, Meal::Cones, &cones),
+                _ => (true, Meal::Plant, &berries),
+            }
         });
         let choices: [(bool, Meal, Search); 4] = [
             (kind.prefers_bark() && wants_bark, Meal::Tree, &best_bark),
@@ -2343,7 +2392,7 @@ impl Sim {
         let looked_for = looks_on(std::mem::take(&mut animal.looked_for), self.ticks);
         for (i, (_, meal, find)) in far.chain(choices).enumerate().skip(looked_for).filter(|(_, c)| c.0) {
             let aim = meal.aim();
-            if aim == Aim::Honey && self.ticks < animal.looked[aim as usize] {
+            if meal.is_given_up() && self.ticks < animal.looked[aim as usize] {
                 continue;
             }
             animal.looked[aim as usize] = 0;
@@ -2356,7 +2405,7 @@ impl Sim {
             let goals = self.cells_for(animal, meal, &found);
             let gets_there = self.finds_way(animal, aim, (Through::Nothing, false), || goals);
             // The search for a way takes long if there's none, and others have to look for theirs too.
-            if aim == Aim::Honey && gets_there == Some(false) {
+            if meal.is_given_up() && gets_there == Some(false) {
                 animal.looked[aim as usize] = gives_up;
             }
             if gets_there? {
@@ -2366,7 +2415,7 @@ impl Sim {
                 let is_there = |p: &&IVec3| match meal {
                     Meal::Plant => is_beside(p, 0),
                     Meal::Tree => is_beside(p, 1),
-                    Meal::Nest => world.gets_at_nest(**p, end, reaches),
+                    Meal::Nest | Meal::Cones => world.gets_at(meal, **p, end, reaches),
                 };
                 animal.meal = found.iter().find(is_there).map(|p| (*p, meal));
                 animal.checked_at = Some(animal.pos);

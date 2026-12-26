@@ -1137,6 +1137,69 @@ mod tests {
     }
 
     #[test]
+    fn cones_that_are_eaten_are_gone_near_and_far_and_going_back_and_forth_changes_nothing() {
+        const CONES: usize = Food::Cones as usize;
+        let mut sim = crate::made::sim(1, 3);
+        // In winter, which takes none.
+        sim.time = 14.5 * DAY;
+        sim.animals.spawning = false;
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        let x = sim.player.pos.x.raw();
+        let here = chunk_of(sim.player.pos.xz());
+        let there = ChunkPos::of_block((x + 2000.0) as i32, 0);
+        let comes = |sim: &mut Sim, x: f32| {
+            go(sim, x);
+            sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
+        };
+        // How many hang there of how many can.
+        let hang = |sim: &Sim, around: ChunkPos| {
+            let chunks = around.within(1).into_iter().map(|pos| (pos, &sim.world.chunks[&pos]));
+            let all = |of: &dyn Fn(ChunkPos, &crate::chunk::Chunk) -> [f32; FOOD]| {
+                chunks.clone().map(|(pos, chunk)| of(pos, chunk)[CONES]).sum::<f32>()
+            };
+            (all(&|pos, chunk| sim.world.standing_in(pos, chunk)), all(&|pos, chunk| sim.world.borne_in(pos, chunk)))
+        };
+        let has = |sim: &Sim| sim.populations.regions().unwrap().food_at(here, Food::Cones);
+        comes(&mut sim, x);
+        let (stood, borne) = hang(&sim, here);
+        assert!(stood > 1000.0 && stood == borne, "{stood} of {borne}");
+        go(&mut sim, x + 2000.0);
+        let whole = has(&sim);
+        // Some are eaten where the player is.
+        comes(&mut sim, x);
+        for pos in here.within(1) {
+            sim.world.graze(pos, Food::Cones, f32::INFINITY, || 0.0);
+        }
+        assert_eq!(hang(&sim, here).0, 0.0);
+        sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
+        go(&mut sim, x + 2000.0);
+        assert!(((whole - has(&sim)) / stood - 1.0).abs() < 0.1, "{stood} eaten: {whole} {}", has(&sim));
+        // None of that changes by coming and going.
+        let left = has(&sim);
+        for _ in 0..2 {
+            comes(&mut sim, x);
+            assert_eq!(hang(&sim, here).0, 0.0);
+            go(&mut sim, x + 2000.0);
+            assert!((has(&sim) / left - 1.0).abs() < 0.01, "{left} {}", has(&sim));
+        }
+        // And what's eaten far away is missing where a player gets to.
+        let mut sim = crate::made::sim(1, 3);
+        (sim.time, sim.animals.spawning) = (14.5 * DAY, false);
+        let mut regions = GOOD_LAND.clone();
+        // Its whole region is eaten from.
+        let bite = regions.food_at(there, Food::Cones);
+        while regions.left(there, Food::Cones).unwrap() > 0.5 {
+            regions.eaten(there, Food::Cones, bite);
+        }
+        sim.populations.set(regions, &sim.world.chunks);
+        // As ticks do for the land around players.
+        sim.world.forage.shares = sim.populations.shares(&there.within(4));
+        go(&mut sim, x + 2000.0);
+        let (some, all) = hang(&sim, there);
+        assert!(all > 1000.0 && (0.3..0.7).contains(&(some / all)), "{some} of {all}");
+    }
+
+    #[test]
     fn honey_is_only_missing_from_a_nest_and_the_numbers_if_someone_ate_it() {
         let mut sim = crate::made::sim(1, 3);
         sim.time = 1.5 * DAY;
