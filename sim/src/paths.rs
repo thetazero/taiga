@@ -17,6 +17,7 @@ use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::snow::DEEPEST;
 use crate::torus::{near, off};
+use crate::vitals::SAFE_FALL;
 use crate::world::Lookup;
 use crate::{Block, FLAT_SIDES, Flat, Point, Sim, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
@@ -152,9 +153,11 @@ pub(crate) enum Aim {
     Honey,
     /// The nearest dark, or the way out of it.
     Dark,
+    /// On a tree or in a hoard, for a bear.
+    Cones,
 }
 
-pub(crate) const AIMS: usize = Aim::Dark as usize + 1;
+pub(crate) const AIMS: usize = Aim::Cones as usize + 1;
 
 /// The way an animal goes.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -326,6 +329,10 @@ impl<'a> Ground<'a> {
             return None;
         }
         let nears = self.gait.flees.is_some_and(|(from, far)| from.distance(at) < far - 1.0);
+        // Nobody walks into a fire.
+        if self.world.at(p).is_some_and(|b| b.fire() > 0.0) {
+            return None;
+        }
         let is_wet = self.is_water(p);
         let runs = || self.world.flowing(p).map_or(0.0, |f| f.velocity.length());
         if is_wet && self.gait.stems.is_some_and(|most| runs() > most) {
@@ -751,7 +758,7 @@ impl Ground<'_> {
             let beside = from + side;
             for spot in treads.column(beside.x, beside.z) {
                 let (to, dy) = (beside.with_y(spot.y()), spot.y() - from.y);
-                if dy < -DOWN || !gets_to(*spot, leaps) {
+                if here.rise(*spot) < -SAFE_FALL || !gets_to(*spot, leaps) {
                     continue;
                 }
                 let Some(cost) = self.cost(to) else { continue };
@@ -807,7 +814,7 @@ impl Ground<'_> {
                     None if self.filled(to - IVec3::Y) == 0.0 && !in_column(to) => continue,
                     None => to.y as f32,
                 };
-                if h - height > leaps {
+                if h - height > leaps || h - height < -SAFE_FALL {
                     continue;
                 }
                 let Some(cost) = self.cost(to) else { continue };
@@ -877,9 +884,13 @@ impl World {
     pub(crate) fn cell_under(&self, pos: Point) -> IVec3 {
         let p = (pos + Vec3::Y * 0.1).floor().as_ivec3();
         let p = if self.at(p).is_some_and(Block::has_step) { p + IVec3::Y } else { p };
-        if self.at(p).is_some_and(Block::is_water) {
-            let up = (0..8).find(|y| !self.at(p + IVec3::Y * (y + 1)).is_some_and(Block::is_water));
-            return p + IVec3::Y * up.unwrap_or(0);
+        if self.has_water(p) {
+            let up = (0..8).find(|y| !self.has_water(p + IVec3::Y * (y + 1)));
+            let top = p + IVec3::Y * up.unwrap_or(0);
+            // Around some blocks, like ladders, nothing can stay, as their cells count as if they were dry.
+            if !self.is_soaked(top) || Treads::new(self).at(top).is_some() {
+                return top;
+            }
         }
         // As deep in loose snow as it is, or on top of that.
         if [p, p - IVec3::Y].into_iter().any(|p| self.is_full_of_loose_snow(p)) {
@@ -1652,6 +1663,18 @@ mod tests {
     }
 
     #[test]
+    fn it_only_goes_down_what_does_not_hurt() {
+        let goes_down = |top: Block| {
+            let (mut sim, middle) = bare();
+            (0..4).for_each(|y| sim.world.set(middle + IVec3::Y * y, Block::Stone));
+            sim.world.set(middle + IVec3::Y * 4, top);
+            let (from, goal) = (middle + IVec3::Y * 4, middle + IVec3::X * 6);
+            look(&sim, &Animal::at(Kind::Hare, center(from)).gait(), from, goal, MOST).goal == Some(goal)
+        };
+        assert_eq!([Block::Air, Block::Slab].map(goes_down), [true, false]);
+    }
+
+    #[test]
     fn a_wild_beaver_at_work_shuns_players() {
         let sim = made::sim(1, 1);
         let mut beaver = Animal::at(Kind::Beaver, sim.player.pos);
@@ -1715,6 +1738,17 @@ mod tests {
         assert_eq!([0.0, 1.5, 2.95, 3.0].map(under), [0, 1, 3, 3]);
         let hare = Animal::at(Kind::Hare, center(middle + IVec3::X * 6));
         assert!(hare.could_reach(&sim.world, &PlaceSet::from_iter([middle + IVec3::Y * 3])));
+    }
+
+    #[test]
+    fn it_finds_the_way_to_someone_at_a_ladder_in_deep_water() {
+        let (mut sim, middle) = bare();
+        for y in 0..3 {
+            sim.world.set(middle + IVec3::Y * y, Block::Water);
+            sim.world.set(middle + IVec3::Y * y, Block::Ladder);
+        }
+        let under = sim.world.cell_under(center(middle) + Vec3::Y * 2.0);
+        assert!(Treads::new(&sim.world).at(under).is_some(), "{}", under - middle);
     }
 
     #[test]

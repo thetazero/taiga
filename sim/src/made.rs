@@ -288,7 +288,7 @@ impl Terrain for Made {
         }
         // Those outside of it can reach into it.
         for tree in cells_of(pos).flat_map(|(x, z)| trees(x, z)) {
-            tree.put(SALT, &mut |x, y, z, block| {
+            tree.put_with_cones(SALT, &mut |x, y, z, block| {
                 let (x, z) = (x - ox, z - oz);
                 if inside(x, z) && (0..HEIGHT).contains(&y) {
                     let old = chunk.get(x, y, z);

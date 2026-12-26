@@ -6,7 +6,7 @@ Change the numbers here, never those there. To see what a change does: run this,
 
 A kind breaks even where how well it eats, times how much there is per chunk, is what one needs in a day: `dies` x `kcal` /
 `keeps`, and more in the cold: see `BURNS`. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
-animals should live on it. Only for food that isn't really there, though: of grass, twigs, trees, berries, honey and fungi,
+animals should live on it. Only for food that isn't really there, though: of grass, twigs, trees, berries, honey, fungi and cones,
 there's as much as the plants and bees' nests are worth that world generation puts there, see `sim/src/regions/lie.rs`.
 
 In caves, a chunk is 256 blocks of dark floor, however many chunks those are in.
@@ -55,11 +55,11 @@ KINDS = [
     # Like brown bears in Sweden, which get about 45% of their energy from berries, 14-30% from moose, mostly calves and
     # carcasses, 14-22% from insects and 12-18% from greens (Dahle et al. 1998), but with salmon, as in Alaska. Honey stands
     # for insects, too. They find less of each than these parts say, so those add up to over 1: `taiga regions` tells what
-    # they eat in the end. One needs 10,000 kcal a day. It lives mostly on plants, so it keeps nearly as much of what it eats
+    # they eat in the end. Where there are pines, bears eat a lot of their seeds, mostly out of what squirrels stored. One needs 10,000 kcal a day. It lives mostly on plants, so it keeps nearly as much of what it eats
     # as those that only do.
     dict(name="bear", goes="Walks", kcal=300000.0, keeps=0.45, dies=0.015, grows=0.03, flows=5,
          starts=0.034, supports=0.015,
-         eats={"Berries": (0.45, 37), "Honey": 0.12, "Grass": 0.06},
+         eats={"Berries": (0.45, 37), "Honey": 0.12, "Cones": 0.15, "Grass": 0.06},
          hunts={"deer": (0.5, 0.05), "salmon": (0.6, 0.1)}),
     dict(name="beaver", goes="Walks", kcal=30000.0, keeps=0.5, dies=0.04, grows=0.05, flows=1.5,
          starts=0.34, supports=0.05,
@@ -122,14 +122,14 @@ KINDS = [
     dict(name="cave spider", goes="Walks", kcal=24000, keeps=0.4, dies=0.0008, grows=0.01, flows=0,
          starts=0.3,
          hunts={"beetle": (1, 1.7), "bat": (0.02, 0.7), "salamander": (0.05, 0.35)}),
-    # Cones are only for them, or they and chipmunks couldn't both live in the same woods.
+    # Only bears eat cones too, or squirrels and chipmunks couldn't both live in the same woods.
     dict(name="squirrel", goes="Walks", kcal=500, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.6, supports=0.2,
          eats={"Cones": 1}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
-COUNTED = {"Grass": 420.0, "Twigs": 110.0, "Trees": 56.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 17.5}
+COUNTED = {"Grass": 420.0, "Twigs": 110.0, "Trees": 56.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 17.5, "Cones": 13.0}
 # How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
 # `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
 # `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and

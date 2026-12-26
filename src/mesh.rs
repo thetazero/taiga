@@ -152,6 +152,9 @@ impl Neighborhood {
                     let block = blocks.get(p);
                     if block != Block::Air {
                         let at = IVec3::new(self.pos.x * SIZE, 0, self.pos.z * SIZE) + p;
+                        if blocks.is_soaked(p) {
+                            add_block(&mut mesh, &blocks, self.pos, p, Block::Water, 0);
+                        }
                         let start = mesh.solid.len();
                         let buried = if block.stands_in_snow() { self.buried.get(&at).copied() } else { None };
                         add_block(&mut mesh, &blocks, self.pos, p, block, buried.unwrap_or(0));
@@ -281,6 +284,16 @@ impl Padded {
         let flat = || vec![0; area];
         let (light, fills) = (Light::default(), Places::default());
         Self { blocks, tops: flat(), shade: flat(), levels: flat(), light, fills }
+    }
+
+    /// Whether there's water in a cell along with a block.
+    fn is_soaked(&self, p: IVec3) -> bool {
+        self.get(p).holds_water() && self.fills.contains_key(&p)
+    }
+
+    /// Whether there's water in a cell that isn't frozen, with a block in it or not.
+    fn has_water(&self, p: IVec3) -> bool {
+        self.get(p).is_water() || self.is_soaked(p)
     }
 
     /// Whether a block moves in the wind: leaves do, and what lies on them. Logs don't, nor do the hives on them.
@@ -439,7 +452,7 @@ fn is_surface(blocks: &Padded, p: IVec3) -> bool {
     // Big lakes are always as high, also if water that was poured on one once stood higher.
     let is_lake = p.y == WATER_LEVEL;
     let is_pressed = above.is_opaque() && !is_lake && !is_part_full && p.y < blocks.levels[Padded::column(p) as usize];
-    blocks.get(p).is_water() && !above.is_water() && !above.is_ice() && !is_pressed
+    blocks.has_water(p) && !blocks.has_water(p + IVec3::Y) && !above.is_ice() && !is_pressed
 }
 
 /// How full a cell of water at the surface is.
@@ -457,7 +470,7 @@ fn goes_on(blocks: &Padded, p: IVec3, beside: IVec3) -> Option<IVec3> {
     [IVec3::Y, IVec3::NEG_Y].into_iter().find_map(|up| {
         let q = beside + up;
         // All the way between them, there's water in the higher one's column.
-        let deep = blocks.get(if up.y > 0 { beside } else { p - IVec3::Y }).is_water();
+        let deep = blocks.has_water(if up.y > 0 { beside } else { p - IVec3::Y });
         let rise = up.y as f32 + fill(blocks, q) - here;
         (deep && is_surface(blocks, q) && rise.abs() < 0.5).then_some(q)
     })
@@ -482,12 +495,12 @@ fn water_height(blocks: &Padded, p: IVec3, corner: IVec3) -> f32 {
         sum += up + fill(blocks, q);
         count += 1.0;
         for beside in [(i + 1) % 4, (i + 3) % 4].map(|i| columns[i].with_y(q.y)) {
-            if blocks.get(beside).is_water() && blocks.get(beside + IVec3::Y).is_ice() {
+            if blocks.has_water(beside) && blocks.get(beside + IVec3::Y).is_ice() {
                 // It's up against the ice over there.
                 return up + 1.0;
             }
-            let dry = !blocks.get(beside).is_water() && !blocks.get(beside).is_opaque();
-            if dry && blocks.get(beside - IVec3::Y).is_water() && goes_on(blocks, q, beside).is_none() {
+            let dry = !blocks.has_water(beside) && !blocks.get(beside).is_opaque();
+            if dry && blocks.has_water(beside - IVec3::Y) && goes_on(blocks, q, beside).is_none() {
                 // It runs over an edge.
                 sum += up + 0.4 * fill(blocks, q);
                 count += 1.0;
@@ -554,6 +567,14 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if block == Block::Web {
         return add_web(mesh, blocks, origin, p);
+    }
+    if block.has_cones() {
+        let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+        for Part { min, max, .. } in shape::hanging_cones(origin + p, |to| blocks.get(p + to)) {
+            add_box(&mut mesh.solid, min, max, textures::CONE, light, |p| base + p);
+        }
+        // And the leaves that they're among.
+        return add_block(mesh, blocks, chunk, p, block.without_cones(), 0);
     }
     if block.is_plant() {
         if let Some(layers) = block.snowy_grass() {
@@ -640,26 +661,27 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     let dark = block == Block::Water
         && (0..p.y)
             .rev()
-            .map(|y| blocks.get(p.with_y(y)))
-            .find(|&b| b != Block::Water)
-            .is_some_and(Block::darkens_water);
+            .map(|y| p.with_y(y))
+            .find(|&p| blocks.get(p) != Block::Water && !blocks.is_soaked(p))
+            .is_some_and(|p| blocks.get(p).darkens_water());
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
+        let is_by_water = is_water && blocks.has_water(p + out);
         // Where it's a step down to other water, that's a bit lower than its block.
         let steps = is_water && out.y == 0 && is_surface(blocks, p + out) && !is_surface(blocks, p);
         // And where it runs over an edge, down to whatever is below that. If there's water under it, that has sides too.
-        let falls = is_water && out.y == 0 && !front.is_water() && !front.is_wall();
-        let lowest = if falls && !blocks.get(p - IVec3::Y).is_water() {
+        let falls = is_water && out.y == 0 && !is_by_water && !front.is_wall();
+        let lowest = if falls && !blocks.has_water(p - IVec3::Y) {
             (1..p.y).find(|&y| blocks.get(p + out - IVec3::Y * y) != Block::Air)
         } else {
             None
         };
-        let into = lowest.filter(|&y| blocks.get(p + out - IVec3::Y * y).is_water());
+        let into = lowest.filter(|&y| blocks.has_water(p + out - IVec3::Y * y));
         // Those who are down in loose snow see what's in it.
         let hidden = front.is_opaque() && (front != Block::Snow || block == Block::Snow);
         let shows_under = is_water && out.y > 0 && front.is_opaque() && has_gap_over(blocks, p);
         let in_pane = block == Block::Glass && front == Block::Glass;
-        if (hidden && !shows_under) || in_pane || (is_water && front.is_water() && !steps) {
+        if (hidden && !shows_under) || in_pane || (is_by_water && !steps) {
             continue;
         }
         // The surface goes on over there.
@@ -1688,6 +1710,8 @@ mod tests {
                 || block.is_litter()
                 || block.turner().is_some()
                 || block.in_engine()
+                // Cones hang out of leaves, and pointing at those is enough.
+                || block.has_cones()
             {
                 continue;
             }
@@ -1903,6 +1927,37 @@ mod tests {
         assert_eq!(surfaces(TOP - 1..=TOP - 1, Some(16)), [open]);
         // It sank, and there's air between them.
         assert_eq!(surfaces(TOP - 1..=TOP - 1, Some(4)), [TOP as f32 - 1.75, open]);
+    }
+
+    /// Water looks the same with a fence or a slab in it, and it ends where that's dry.
+    #[test]
+    fn water_goes_on_around_what_stands_in_it() {
+        let middle = IVec3::new(8, 5, 8);
+        let water = |block: Block, fill: Option<u8>| {
+            let mut chunk = Chunk::default();
+            for (x, z) in all_columns() {
+                (0..5).for_each(|y| chunk.set(x, y, z, Block::Stone));
+                chunk.set(x, 5, z, Block::Water);
+            }
+            chunk.set(middle.x, middle.y, middle.z, block);
+            let air = &*AIR;
+            let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
+            chunks[4] = Arc::new(chunk);
+            let around = Neighborhood {
+                pos: ChunkPos::new(0, 0),
+                chunks,
+                buried: Places::default(),
+                fills: fill.map(|fill| (middle, fill)).into_iter().collect(),
+                stripped: PlaceSet::default(),
+            };
+            let mesh = around.mesh_in(Light::unlit(&around.chunks));
+            mesh.water.iter().map(|v| v.pos.map(|a| (a * 100.0).round() as i32)).collect::<Vec<_>>()
+        };
+        let open = water(Block::Water, None);
+        for block in [Block::Fence, Block::Slab, Block::Stairs, Block::ThinSpruceLog, Block::Ladder, Block::Table] {
+            assert_eq!(water(block, Some(14)), open, "{block:?}");
+            assert_ne!(water(block, None), open, "{block:?}");
+        }
     }
 
     /// Blocks next to all sorts of others, and in snow.

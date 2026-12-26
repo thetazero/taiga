@@ -28,7 +28,7 @@ use std::sync::atomic::AtomicBool;
 /// What this version of the game is.
 const VERSION: &str = env!("TAIGA_VERSION");
 /// Goes up when a survey that's right by its `Sample` is still not what a new one would be.
-const FORMAT: u32 = 13;
+const FORMAT: u32 = 14;
 
 /// How big water is that's salty, in chunks, but for the rivers that flow into it.
 const SEA: usize = 5000;
@@ -39,7 +39,7 @@ const LOOKS: i32 = 4;
 /// The same where all of those are in water, though something can walk there: it's a small island, or a bit of shore.
 const LOOKS_CLOSER: i32 = 16;
 /// Those plants and the honey in bees' nests, which are all that's seen but for what's in caves.
-const GROW: [Food; 5] = [Food::Grass, Food::Twigs, Food::Trees, Food::Berries, Food::Honey];
+const GROW: [Food; 6] = [Food::Grass, Food::Twigs, Food::Trees, Food::Berries, Food::Honey, Food::Cones];
 const HONEY: usize = 4;
 const _: () = assert!(matches!(GROW[HONEY], Food::Honey));
 
@@ -278,11 +278,11 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
             of_most(food, kcal)
         };
         Food::ALL.map(|food| match food {
-            Food::Grass | Food::Twigs | Food::Berries | Food::Honey => grown(food),
+            Food::Grass | Food::Twigs | Food::Berries | Food::Honey | Food::Cones => grown(food),
             // Only by water that beavers live in.
             Food::Trees => yes(fresh) * grown(food),
             Food::SmallSeeds => bare * (1.0 - 0.6 * woods),
-            Food::Buds | Food::Nuts | Food::Acorns | Food::Cones | Food::Caterpillars => low * woods,
+            Food::Buds | Food::Nuts | Food::Acorns | Food::Caterpillars => low * woods,
             Food::Roots | Food::Worms => bare,
             Food::Flies => (0.5 * low + yes(fresh)).min(1.0),
             Food::ShorePlants => yes(fresh) * low,
@@ -378,9 +378,15 @@ mod tests {
 
     #[test]
     fn food_far_away_is_its_plants_times_what_each_is_worth() {
-        let fits = fits_with([18000.0, 12000.0, 6000.0, 1080.0, 900.0]);
+        let fits = fits_with([18000.0, 12000.0, 6000.0, 1080.0, 900.0, 700.0]);
         let kcal = |chunk: usize, food: Food| fits.at(chunk, false)[food as usize] * most(food as usize);
-        let grown = [(Food::Grass, 18000.0), (Food::Twigs, 12000.0), (Food::Berries, 1080.0), (Food::Honey, 900.0)];
+        let grown = [
+            (Food::Grass, 18000.0),
+            (Food::Twigs, 12000.0),
+            (Food::Berries, 1080.0),
+            (Food::Honey, 900.0),
+            (Food::Cones, 700.0),
+        ];
         for (food, has) in grown {
             assert!((kcal(7, food) / has - 1.0).abs() < 1e-3, "{food:?}");
         }

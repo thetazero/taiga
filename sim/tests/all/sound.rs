@@ -58,7 +58,7 @@ fn digging_and_placing() {
 fn wolves_and_fights() {
     let (mut sim, feet) = flat(Block::Dirt);
     sim.time = 23.0 / 24.0 * DAY;
-    sim.animals.all.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5)));
+    sim.animals.all.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(0.5, 0.0, -13.5)));
     let mut bitten = 0;
     let mut heard = Vec::new();
     for _ in 0..600 {
@@ -74,7 +74,8 @@ fn wolves_and_fights() {
     }
     let count = |sound| heard.iter().filter(|&&s| s == sound).count() as u32;
     assert!(bitten > 0 && count(Sound::Bite) == bitten);
-    assert!(count(Sound::Growl) > 0 && count(Sound::Paw(Material::Earth)) > 3);
+    let (growls, paws) = (count(Sound::Growl), count(Sound::Paw(Material::Earth)));
+    assert!(growls > 0 && paws > 3, "{growls} {paws}, bitten {bitten}");
     assert!(count(Sound::Strike) > 0 && count(Sound::Strike) == count(Sound::Yelp));
 }
 

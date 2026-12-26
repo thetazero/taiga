@@ -217,7 +217,7 @@ impl GroundIn<'_> {
         let beside = FLAT_SIDES.map(|side| foot + side * far);
         let tops =
             self.around[far as usize - 1].get_or_insert_with(|| beside.map(|p| world.column(p.x, p.z).map(|c| c.top)));
-        let is_dry = |p: IVec3| !world.at(p.with_y(y)).is_some_and(Block::is_wet);
+        let is_dry = |p: IVec3| !world.is_wet_at(p.with_y(y));
         tops.iter().zip(beside).any(|(top, p)| top.is_some_and(|top| top < y) && is_dry(p))
     }
 }
@@ -272,9 +272,9 @@ impl World {
     /// The same, by how warm it is outdoors there.
     pub(super) fn unheated_by(&self, outdoors: impl Fn() -> f32, p: IVec3) -> f32 {
         match self.at(p) {
-            Some(block) if block.is_water() => {
+            Some(block) if block.is_water() || self.is_soaked_with(p, block) => {
                 let water = self.water_in(p);
-                let is_top = !self.at(p + IVec3::Y).is_some_and(Block::is_wet);
+                let is_top = !self.is_wet_at(p + IVec3::Y);
                 self.warm_at(p) + if is_top { water.top } else { water.bottom }
             }
             Some(block) if block.is_ice() => {
@@ -295,7 +295,7 @@ impl World {
             return self.change_ground(pos);
         }
         let height = self.ground_height(pos);
-        let is_wet = |p: IVec3| self.at(p + IVec3::Y).is_some_and(Block::is_wet);
+        let is_wet = |p: IVec3| self.is_wet_at(p + IVec3::Y);
         // That there's water next to it counts too.
         let found = past.ground(height, true);
         let columns = self.settle_ground(pos, found.water, |p| {
@@ -334,10 +334,8 @@ impl World {
                 let (x, z) = (pos.x * SIZE + i / SIZE, pos.z * SIZE + i % SIZE);
                 let top = IVec3::new(x, self.ground(x, z).unwrap_or(0), z);
                 column.move_top(top.y);
-                let wet = self
-                    .at(top + IVec3::Y)
-                    .is_some_and(Block::is_wet)
-                    .then(|| self.water_in(top).bottom + self.warm_at(top + IVec3::Y));
+                let wet =
+                    self.is_wet_at(top + IVec3::Y).then(|| self.water_in(top).bottom + self.warm_at(top + IVec3::Y));
                 (wet, self.snow_on(top) as f32, altitude_chill(top.y as f32) - altitude_chill(height.y))
             })
             .collect();

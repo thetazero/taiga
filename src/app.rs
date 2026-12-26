@@ -743,7 +743,7 @@ impl App {
             Some(Err(TryRecvError::Disconnected)) => self.fail_to_join(None),
         }
         if self.is_playing && self.client.is_lost() {
-            let died = self.client.death.filter(|_| self.client.out_for > 0);
+            let died = self.client.died_of().filter(|_| self.client.out_for > 0);
             let back = Instant::now() + Duration::from_secs(self.client.out_for.into());
             let _ = self.client.leave();
             self.stop_playing(died.is_none().then(|| "The connection to that world was lost".into()));
@@ -798,6 +798,7 @@ impl App {
 
     fn enter(&mut self, client: Client) {
         self.client = client;
+        self.audio.enter();
         self.chat = Chat::default();
         (self.joining, self.lookout) = (None, None);
         self.is_playing = true;

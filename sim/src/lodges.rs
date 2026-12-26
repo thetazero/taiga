@@ -542,6 +542,11 @@ fn gives_way(here: Block, work: Block) -> bool {
     }
 }
 
+/// Whether branches can be on a pile where this is now, or are there already. What players put in the water stays.
+fn takes_branches(here: Block) -> bool {
+    here == Block::Branches || (gives_way(here, Block::Branches) && !is_work(here))
+}
+
 impl World {
     /// Beavers change a block, if their work can be there.
     fn rework(&mut self, p: IVec3, block: Block) {
@@ -658,9 +663,7 @@ impl World {
     fn lay(&mut self, lodge: &mut Lodge, stored: f32) {
         let (blocks, mut laid) = (stored.ceil() as usize, 0);
         for &p in &lodge.stack {
-            let Some(here) = self.at(p).filter(|&b| b == Block::Branches || gives_way(b, Block::Branches)) else {
-                continue;
-            };
+            let Some(here) = self.at(p).filter(|&b| takes_branches(b)) else { continue };
             let wanted = if laid < blocks { Block::Branches } else { Block::Water };
             if (here == Block::Branches) != (laid < blocks) {
                 self.rework(p, wanted);
@@ -1089,7 +1092,7 @@ impl Sim {
         let lodge = &self.animals.ecology.lodges.all[i];
         let surface = lodge.surface();
         let to = toward(animal, surface);
-        let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
+        let swims = self.world.is_swimming(animal.pos);
         let flees = animal.fear > 0.0 && swims && to.length() < FLEES_HOME;
         let tired = animal.kind.sleeps(self.hour(), animal.habit) && animal.fear <= 0.0;
         let winter = self.season() == Season::Winter && animal.fear <= 0.0;
@@ -1664,6 +1667,8 @@ mod tests {
 
     #[test]
     fn a_block_in_a_pile_takes_nothing_from_what_is_above_it() {
+        assert!(takes_branches(Block::Water) && takes_branches(Block::Branches));
+        assert!(![Block::Ladder, Block::Sign, Block::OpenDoor, Block::Stone].into_iter().any(takes_branches));
         let mut sim = lake(1.5, 1);
         let mut lodge = lodges(&mut sim).remove(0);
         assert!(lodge.stack.len() > 4);

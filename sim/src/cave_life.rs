@@ -353,6 +353,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::body::cells_between;
+    use crate::damage::{Harm, Victim};
     use crate::{DAY, Input, made};
 
     /// An empty hall in stone, 4 high, with the player in one corner of it. Returns the middle of its floor.
@@ -523,7 +524,7 @@ mod tests {
         sim.player.pos = center(middle - IVec3::X);
         sim.animals.all.push(Animal::at(Kind::Beetle, center(middle + IVec3::X)));
         assert!(!until(&mut sim, 5.0, |sim| sim.vitals.health < 100.0 || sim.animals.all[0].foe.is_some()));
-        sim.hurt_as_player(0, 5.0, Vec3::X);
+        sim.harm(Victim::Animal(0), Harm::weapon(5.0, sim.id, sim.player.pos, Vec3::X));
         assert!(until(&mut sim, 10.0, |sim| sim.vitals.health < 100.0));
     }
 
