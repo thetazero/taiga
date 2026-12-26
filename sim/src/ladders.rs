@@ -138,7 +138,7 @@ impl Sim {
         room(pos).then(|| (pos, held.hung_on(on)))
     }
 
-    /// Ladders come down when their wall is gone, and what water took floats up.
+    /// Ladders come down when their wall is gone.
     pub(crate) fn tick_ladders(&mut self) {
         for p in std::mem::take(&mut self.world.unhung) {
             let Some(block) = self.world.at(p) else { continue };
