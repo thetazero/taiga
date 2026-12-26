@@ -147,6 +147,7 @@ own! {
     vitals: Vitals = Vitals::default(),
     since_hurt: f32 = f32::MAX,
     hurt_by: &'static str = vitals::FROZE,
+    killer: Option<String> = None,
     inventory: Inventory = Inventory::default(),
     hands: Hands = Hands::default(),
     open_chest: Option<OpenChest> = None,
@@ -803,6 +804,7 @@ mod tests {
     #[test]
     fn players_can_hit_shoot_and_kill_each_other() {
         let mut sim = two(2.0);
+        sim.character.name = "Max".into();
         let health = |sim: &mut Sim| friend(sim, |sim| sim.vitals.health);
         let at = friend(&mut sim, |sim| sim.player.pos) + Vec3::Y;
         sim.player.look_at(at);
@@ -828,7 +830,10 @@ mod tests {
         let Some(who) = sim.victim_in_reach() else { panic!("they're still close") };
         sim.strike(who);
         ticks(&mut sim, 1);
-        assert_eq!(friend(&mut sim, |sim| sim.death), Some(crate::damage::KILLED_BY_PLAYER));
+        assert_eq!(friend(&mut sim, |sim| sim.died_of()).as_deref(), Some("Max killed you."));
+        let loaded = made::load(&sim.save(), 1).expect("it was just saved");
+        let dead = loaded.away.iter().chain(&loaded.others).find(|p| p.id == FRIEND).expect("they were there");
+        assert_eq!(dead.killer.as_deref(), Some("Max"));
         assert_eq!(sim.victim_in_reach(), None, "nothing is left of the dead");
     }
 

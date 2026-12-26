@@ -3,6 +3,7 @@
 
 use crate::animals::{Animal, Biter, KILLED_BY_BEAR, KILLED_BY_WOLVES, Kind, is_clear};
 use crate::cave_life::KILLED_BY_BEETLE;
+use crate::chat::{called, with_killer};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::item::Inventory;
 use crate::players::PlayerId;
@@ -14,6 +15,8 @@ use crate::vitals::{self, BURNED, FELL, FROZE, STARVED};
 use crate::{Point, Sim, TICK, TICK_RATE};
 use glam::Vec3;
 
+/// What `KILLED_BY_PLAYER` starts with, in place of what they're called.
+pub(crate) const ANOTHER_PLAYER: &str = "Another player";
 pub(crate) const KILLED_BY_PLAYER: &str = "Another player killed you.";
 pub(crate) const KILLED_BY_OWN: &str = "You died of your own weapon.";
 
@@ -202,6 +205,11 @@ impl Sim {
             return;
         }
         self.damage_player(harm.damage, harm.amount, harm.by.death(self.id));
+        if let By::Player(id) = harm.by
+            && id != self.id
+        {
+            self.killer = self.someone(id).map(|p| called(p.character).into());
+        }
         self.player.velocity += harm.push;
         let sound = match harm.by {
             By::Animal(_) => Sound::Bite,
@@ -256,6 +264,11 @@ impl Sim {
         }
     }
 
+    /// What the player is told that they died of, if they're dead.
+    pub fn died_of(&self) -> Option<String> {
+        Some(with_killer(self.death?, self.killer.as_deref()))
+    }
+
     /// Take some of the player's health, before armor. If that's too much for them, `by` is what they died of. Nothing
     /// else may take any.
     pub(crate) fn damage_player(&mut self, damage: Damage, amount: f32, by: &'static str) {
@@ -268,7 +281,7 @@ impl Sim {
             self.make_noise(Sound::Snap, self.player.pos + glam::Vec3::Y);
         }
         self.vitals.health = (self.vitals.health - hurts).max(0.0);
-        self.hurt_by = by;
+        (self.hurt_by, self.killer) = (by, None);
         if is_felt(by) {
             self.since_hurt = 0.0;
         }

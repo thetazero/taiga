@@ -344,11 +344,11 @@ pub fn paint(
         describe_stored(&mut ui, &layout, block, stored);
     }
     let middle = (ui.size.y / 2.0).round();
-    if let Some(death) = sim.death
+    if let Some(death) = sim.died_of()
         && !matches!(screen, Screen::Menu(_))
     {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [60, 0, 0, 110]);
-        ui.centered(middle - 20.0, death, WHITE);
+        ui.centered(middle - 20.0, &death, WHITE);
         match sim.out_for {
             0 => ui.centered(middle, "Enter: start again", GRAY),
             seconds => ui.centered(middle, &countdown(seconds), WHITE),
