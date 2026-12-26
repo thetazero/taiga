@@ -5,9 +5,10 @@
 
 use crate::noise::{fractal_over, hash01, mix, noise_over, place_hash, place_hash01, smoothstep};
 use crate::torus::AROUND;
+use crate::variety::Form;
 use glam::Vec2;
 
-/// How high ridges are over the foot of a range, and how much higher their tops are.
+/// How high ridges are over the foot of a range, and how much higher their tops are, where land is as steep as usual.
 const FOOT: f32 = 25.0;
 const RIDGE: f32 = 150.0;
 /// How much of a ridge is its top, where that's sharpest and broadest: 1 is as far as the foot.
@@ -47,30 +48,29 @@ pub(crate) struct Mountain {
 }
 
 /// How far from the top of a ridge it is, from 0 to 1 at its foot.
-fn away(seed: u32, x: f32, z: f32) -> f32 {
-    (fractal_over(seed ^ 0x52, x, z, 480.0, 4).abs() * 2.2).min(1.0)
+fn away(seed: u32, x: f32, z: f32, form: &Form) -> f32 {
+    (form.noise(seed ^ 0x52, 480.0, |seed, across| fractal_over(seed, x, z, across, 4)).abs() * 2.2).min(1.0)
 }
 
 /// How high it'd be without any of the rest. `range` is from 0, lowland, to 1, the middle of a range.
-pub(crate) fn plain(seed: u32, x: f32, z: f32, range: f32) -> f32 {
-    plain_at(range, away(seed, x, z))
+pub(crate) fn plain(seed: u32, x: f32, z: f32, range: f32, form: &Form) -> f32 {
+    plain_at(range, away(seed, x, z, form), form)
 }
 
 /// The same, this far from the top of a ridge.
-fn plain_at(range: f32, away: f32) -> f32 {
-    range * (FOOT + RIDGE * (1.0 - away).powi(2))
+fn plain_at(range: f32, away: f32, form: &Form) -> f32 {
+    range * form.tall * (FOOT + RIDGE * (1.0 - away).powi(2))
 }
 
-/// `range` is for any column, as in `plain`.
-pub(crate) fn shape(seed: u32, x: f32, z: f32, range: impl Fn(f32, f32) -> f32) -> Mountain {
-    let here = range(x, z);
-    let (plain, rise) = whole(seed, x, z, here);
+/// `lies` is for any column: `range` as in `plain`, and the form of the land.
+pub(crate) fn shape(seed: u32, x: f32, z: f32, lies: impl Fn(f32, f32) -> (f32, Form)) -> Mountain {
+    let (plain, rise) = whole(seed, x, z, lies(x, z));
     let floor = floor(plain);
     if rise <= floor + 6.0 {
         return Mountain { rise, open: None };
     }
     let Some(off) = cleft(seed, x, z) else { return Mountain { rise, open: None } };
-    let Some(top) = bridge(seed, x, z, range) else { return Mountain { rise: floor, open: None } };
+    let Some(top) = bridge(seed, x, z, lies) else { return Mountain { rise: floor, open: None } };
     let ceiling = top - BRIDGE[0] - BRIDGE[1] * off * off;
     Mountain { rise: top.max(floor), open: (ceiling > floor + 1.0).then_some([floor, ceiling]) }
 }
@@ -81,11 +81,11 @@ fn floor(plain: f32) -> f32 {
 }
 
 /// How high it is as `plain`, and how high it'd be without clefts.
-fn whole(seed: u32, x: f32, z: f32, range: f32) -> (f32, f32) {
-    let away = away(seed, x, z);
-    let plain = plain_at(range, away);
+fn whole(seed: u32, x: f32, z: f32, (range, form): (f32, Form)) -> (f32, f32) {
+    let away = away(seed, x, z, &form);
+    let plain = plain_at(range, away, &form);
     // It starts gently, so that the foot is where it'd be.
-    let rugged = smoothstep(14.0, 45.0, plain);
+    let rugged = smoothstep(14.0, 45.0, plain) * form.rugged();
     if rugged == 0.0 {
         return (plain, plain);
     }
@@ -94,12 +94,12 @@ fn whole(seed: u32, x: f32, z: f32, range: f32) -> (f32, f32) {
     let ridge = ((1.0 - away) / (1.0 - broad)).min(1.0).powi(2);
     let pass = PASS * smoothstep(0.1, 0.5, noise(0x302, 210.0));
     let gully = 20.0 * smoothstep(0.16, 0.0, noise(0x303, 85.0).abs()) * smoothstep(1.0, 0.7, ridge);
-    let smooth = range * (FOOT + (RIDGE - pass) * ridge) - gully * range;
+    let smooth = range * form.tall * (FOOT + (RIDGE - pass) * ridge) - gully * range;
 
     // Not by the top, so that there's room on what's highest.
     let tower = tower(seed, x, z) * smoothstep(45.0, 60.0, smooth) * smoothstep(0.75, 0.55, ridge);
     // No higher than without ledges.
-    let rise = (ledges(seed, x, z, smooth, ridge) + tower).min(range * (FOOT + RIDGE));
+    let rise = (ledges(seed, x, z, smooth, ridge) + tower).min(range * form.tall * (FOOT + RIDGE));
     (plain, mix([plain, rise], rugged))
 }
 
@@ -167,7 +167,7 @@ fn cleft(seed: u32, x: f32, z: f32) -> Option<f32> {
 }
 
 /// How high a bridge over a cleft is, if there's one here. It's level, and as high as the lowest of what it rests on.
-fn bridge(seed: u32, x: f32, z: f32, range: impl Fn(f32, f32) -> f32) -> Option<f32> {
+fn bridge(seed: u32, x: f32, z: f32, lies: impl Fn(f32, f32) -> (f32, Form)) -> Option<f32> {
     let here = Vec2::new(x, z);
     let cells = |v: f32| (-1..=1).map(move |d| ((v as i32).div_euclid(BRIDGE_CELL) + d) * BRIDGE_CELL);
     let tops =
@@ -198,10 +198,10 @@ fn bridge(seed: u32, x: f32, z: f32, range: impl Fn(f32, f32) -> f32) -> Option<
                 if cleft(seed, p.x, p.y).is_some() {
                     return None;
                 }
-                lowest = lowest.min(whole(seed, p.x, p.y, range(p.x, p.y)).1);
+                lowest = lowest.min(whole(seed, p.x, p.y, lies(p.x, p.y)).1);
             }
             // High enough over the middle of the cleft to walk under it.
-            let (plain, _) = whole(seed, middle.x, middle.y, range(middle.x, middle.y));
+            let (plain, _) = whole(seed, middle.x, middle.y, lies(middle.x, middle.y));
             Some(lowest).filter(|top| *top > floor(plain) + CLEAR)
         });
     tops.max_by(f32::total_cmp)

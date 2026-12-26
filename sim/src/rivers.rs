@@ -14,6 +14,7 @@ use crate::noise::{along, hash01, mix, noise, noise_over, smoothstep};
 use crate::overview::Progress;
 use crate::plan::{self, Down, Plan, bend, plan, short, unbend};
 use crate::torus::{AROUND, wrap};
+use crate::variety;
 use crate::water::{PART, spills, tilts};
 use crate::ways::SIDES;
 use glam::{IVec2, Vec2};
@@ -328,6 +329,8 @@ impl Course {
             points[0].0 = points[0].0.floor() + 0.5;
         }
         let broad = smoothstep(-0.25, 0.4, noise_over(seed ^ 0x4AA, node.at.x, node.at.y, 1300.0));
+        // Where they cut deep, that's a gorge.
+        let broad = broad * (1.0 - variety::river_deepness(seed, node.at.x, node.at.y));
         let flow = node.flow;
         let after = below.filter(|_| goes_on.is_some()).map_or(flow, |(_, below)| below.flow);
         // Where another comes in, it gets wider.

@@ -6,6 +6,7 @@
 //! They're in the coordinates of the plan, which land is bent from: see `plan::bend`.
 
 use crate::noise::{along, fractal, fractal_over, hash, hash01, mix, smoothstep};
+use crate::variety;
 use glam::Vec2;
 use std::f32::consts::{PI, TAU};
 
@@ -158,7 +159,7 @@ pub(crate) fn scattered(seed: u32, x: i32, z: i32) -> Vec<Lake> {
     let corner = Vec2::new(x as f32, z as f32) * SQUARE as f32;
     let middle = corner + SQUARE as f32 / 2.0;
     let clump = fractal_over(seed ^ 0x1A7F, middle.x, middle.y, 2400.0, 3);
-    let dense = (clump * 3.6 - 0.25).exp();
+    let dense = (clump * 3.6 - 0.25).exp() * variety::lakes(variety::wetness(seed, middle.x, middle.y));
     for _ in 0..(COUNT * CLUMPS) as usize {
         let at = (corner + Vec2::new(random(), random()) * SQUARE as f32).floor();
         let (is_here, size) = (random() * CLUMPS < dense, random());

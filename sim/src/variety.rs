@@ -1,0 +1,165 @@
+//! How the land differs from one region to the next: how steep and how jagged it is, how wet, and how deep its rivers cut.
+//! Those are four numbers that change slowly from place to place, none of them by any other.
+
+use crate::noise::{fractal_over, hash01, mix, smoothstep};
+
+/// About how wide regions are, in blocks. One sees 2048 blocks far, so it takes a journey to get to another.
+const REGION: f32 = 5000.0;
+/// How far all of a world may lean one way, in what noise gets to.
+const LEAN: f32 = 0.12;
+/// How much steeper than usual land is, from the gentlest to the steepest.
+const STEEP: [f32; 2] = [0.3, 1.7];
+/// How much wider than usual hills and mountains are where land is smoothest, and where it's the most jagged.
+const WIDE: [f32; 2] = [1.6, 0.6];
+/// How much higher than usual land gets at most, so that the highest peaks still fit in the world.
+const TALLEST: f32 = 1.9;
+/// How many of the nodes of the plan that no water comes to have a spring, from the driest land to the wettest.
+const SPRINGS: [f32; 2] = [0.2, 1.0];
+/// How much more there is of lakes, as a power of e, and of bogs, in what noise gets to.
+const LAKES: [f32; 2] = [-2.6, 1.6];
+const BOGS: [f32; 2] = [-0.9, 0.5];
+/// How far under the land around them rivers run where they cut the deepest, in blocks.
+const CUT: f32 = 26.0;
+
+/// One of the numbers, 0 to 1. All of that is about as common.
+fn field(seed: u32, salt: u32, x: f32, z: f32) -> f32 {
+    let lean = LEAN * (2.0 * hash01(seed ^ salt, 0, 0) - 1.0);
+    smoothstep(-0.32, 0.32, fractal_over(seed ^ salt, x, z, REGION, 2) + lean)
+}
+
+fn steepness(seed: u32, x: f32, z: f32) -> f32 {
+    field(seed, 0x7A1, x, z)
+}
+
+fn frequency(seed: u32, x: f32, z: f32) -> f32 {
+    field(seed, 0x7A2, x, z)
+}
+
+pub(crate) fn wetness(seed: u32, x: f32, z: f32) -> f32 {
+    field(seed, 0x7A3, x, z)
+}
+
+pub(crate) fn river_deepness(seed: u32, x: f32, z: f32) -> f32 {
+    field(seed, 0x7A4, x, z)
+}
+
+/// How hills and mountains are formed somewhere.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Form {
+    /// How much steeper than usual they are.
+    pub steep: f32,
+    /// How much higher: as steep, but wider ones are higher.
+    pub tall: f32,
+    /// From smooth, 0, to jagged, 1.
+    jagged: f32,
+}
+
+impl Form {
+    pub fn at(seed: u32, x: f32, z: f32) -> Self {
+        Self::new(steepness(seed, x, z), frequency(seed, x, z))
+    }
+
+    fn new(steepness: f32, jagged: f32) -> Self {
+        let steep = mix(STEEP, steepness);
+        Self { steep, tall: (steep * mix(WIDE, jagged)).min(TALLEST), jagged }
+    }
+
+    /// Noise with features as wide as they are here, given that with some seed and features about so many blocks across.
+    /// Stretching one noise would tear it apart far from the middle of the world, so this goes over from one to another.
+    pub fn noise(&self, seed: u32, across: f32, noise: impl Fn(u32, f32) -> f32) -> f32 {
+        let smooth = || noise(seed, across * WIDE[0]);
+        let jagged = || noise(seed ^ 0x7A50_0000, across * WIDE[1]);
+        match self.jagged {
+            0.0 => smooth(),
+            1.0 => jagged(),
+            // So that it gets as far from 0 in between.
+            t => mix([smooth(), jagged()], t) / t.hypot(1.0 - t),
+        }
+    }
+
+    /// How much of cliffs, clefts and towers there is, 0 to 1: gentle mountains are only high hills.
+    pub fn rugged(&self) -> f32 {
+        smoothstep(0.45, 0.85, self.steep)
+    }
+}
+
+/// The share of places without water that have a spring.
+pub(crate) fn springs(wetness: f32) -> f32 {
+    mix(SPRINGS, wetness)
+}
+
+/// How many times more lakes than usual there are.
+pub(crate) fn lakes(wetness: f32) -> f32 {
+    mix(LAKES, wetness).exp()
+}
+
+/// How much more of the land is bog.
+pub(crate) fn bogs(wetness: f32) -> f32 {
+    mix(BOGS, wetness)
+}
+
+/// How far under the land around it a river runs, in blocks, where that's so high over the lakes. By the coast, it can't.
+pub(crate) fn cut(deepness: f32, land: f32) -> f32 {
+    CUT * deepness * deepness * smoothstep(2.0, 14.0, land)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::torus::AROUND;
+
+    type Field = fn(u32, f32, f32) -> f32;
+    const FIELDS: [Field; 4] = [steepness, frequency, wetness, river_deepness];
+
+    /// All over a world.
+    fn all(seed: u32, field: Field) -> Vec<f32> {
+        let places = (0..32).flat_map(|x| (0..32).map(move |z| (x as f32 * 1000.0, z as f32 * 1000.0)));
+        places.map(|(x, z)| field(seed, x, z)).collect()
+    }
+
+    fn mean(all: &[f32]) -> f32 {
+        all.iter().sum::<f32>() / all.len() as f32
+    }
+
+    #[test]
+    fn every_world_has_regions_of_all_kinds() {
+        for (seed, field) in (0..8).flat_map(|seed| FIELDS.map(|field| (seed, field))) {
+            let all = all(seed, field);
+            let share = |is: fn(f32) -> bool| all.iter().filter(|v| is(**v)).count() as f32 / all.len() as f32;
+            assert!(share(|v| v < 0.2) > 0.08 && share(|v| v > 0.8) > 0.08, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn they_do_not_go_by_each_other() {
+        for (i, a) in FIELDS.into_iter().enumerate() {
+            for b in &FIELDS[..i] {
+                // Over several worlds, as there are few regions in one.
+                let [a, b] = [a, *b].map(|field| (0..12).flat_map(|seed| all(seed, field)).collect::<Vec<_>>());
+                let (mean_a, mean_b) = (mean(&a), mean(&b));
+                let both = |a: &[f32], ma: f32, b: &[f32], mb: f32| {
+                    a.iter().zip(b).map(|(a, b)| (a - ma) * (b - mb)).sum::<f32>()
+                };
+                let spread = both(&a, mean_a, &a, mean_a) * both(&b, mean_b, &b, mean_b);
+                let together = both(&a, mean_a, &b, mean_b) / spread.sqrt();
+                assert!(together.abs() < 0.25, "{together}");
+            }
+        }
+    }
+
+    #[test]
+    fn they_change_slowly_also_across_the_seam() {
+        for field in FIELDS {
+            let line: Vec<_> = (0..=AROUND / 100).map(|i| field(3, i as f32 * 100.0, 700.0)).collect();
+            assert!(line.windows(2).all(|w| (w[0] - w[1]).abs() < 0.15));
+            assert!((line[0] - line[line.len() - 1]).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn smooth_land_is_higher_than_jagged_land_that_is_as_steep() {
+        let [smooth, jagged] = [0.0, 1.0].map(|jagged| Form::new(0.5, jagged));
+        assert!(smooth.steep == jagged.steep && smooth.tall > 2.0 * jagged.tall);
+        assert!(Form::new(1.0, 0.0).tall <= TALLEST);
+    }
+}

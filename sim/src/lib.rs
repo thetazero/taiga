@@ -155,6 +155,7 @@ mod trees;
 pub mod turning;
 mod turns;
 mod twigs;
+mod variety;
 mod veins;
 pub mod vitals;
 pub mod walker;

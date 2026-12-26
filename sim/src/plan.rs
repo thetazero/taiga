@@ -20,6 +20,7 @@ use crate::mountains;
 use crate::noise::{self, fractal_over, hash, hash01, noise_over, smoothstep};
 use crate::rivers::{Tier, least_fall};
 use crate::torus::AROUND;
+use crate::variety::{self, Form};
 use glam::Vec2;
 use std::cell::RefCell;
 use std::cmp::Reverse;
@@ -54,6 +55,8 @@ pub(crate) const SHORES: f32 = 90.0;
 /// How many huge lakes there are in the world, and how far apart they are at least, in blocks.
 const HUGE: std::ops::RangeInclusive<u32> = 3..=5;
 const HUGE_APART: f32 = 7000.0;
+/// How wet the land is around them, at least.
+const HUGE_WET: f32 = 0.35;
 /// How far they are from where players start, at least.
 const FROM_START: f32 = 1500.0;
 /// How much dry land there is around that, in blocks.
@@ -70,9 +73,7 @@ const HUGE_SHORE: f32 = 1500.0;
 
 /// How far over the lakes springs are at least, in blocks.
 const HILLS: f32 = 6.0;
-/// How many of the nodes that no water comes to have a spring.
-const SPRINGS: f32 = 0.62;
-/// The most that a small river rises for each block.
+/// The most that a small river rises for each block, where land is as steep as usual.
 const STEEP: f32 = 0.11;
 
 type Id = u32;
@@ -207,19 +208,22 @@ struct Wish {
     plain: f32,
     /// How much of a mountain range it's in, 0 to 1.
     range: f32,
-    /// How steep small rivers may be.
+    /// How steep small rivers may be, and how deep they cut, in blocks.
     steep: f32,
+    cut: f32,
 }
 
 fn wish(seed: u32, p: Vec2) -> Wish {
-    let range = generate::range(seed, p.x, p.y);
+    let form = Form::at(seed, p.x, p.y);
+    let range = generate::range(seed, p.x, p.y, &form);
     let lowland = smoothstep(-0.3, 0.42, fractal_over(seed ^ 0xE1, p.x, p.y, 2300.0, 3));
     // Here and there, there's a high plain.
     let highland = 26.0 * smoothstep(0.24, 0.4, noise_over(seed ^ 0xE2, p.x, p.y, 3600.0));
     let rise = 2.5 + 33.0 * lowland.powf(1.3) + highland * (1.0 - range) + 10.0 * range;
-    let plain = if range > 0.0 { mountains::plain(seed, p.x, p.y, range) } else { 0.0 };
-    let hilly = generate::hilly(seed, p.x, p.y);
-    Wish { land: rise - generate::sunk(seed, p.x, p.y), plain, range, steep: STEEP * hilly + 0.003 * plain }
+    let plain = if range > 0.0 { mountains::plain(seed, p.x, p.y, range, &form) } else { 0.0 };
+    let land = rise - generate::sunk(seed, p.x, p.y);
+    let cut = variety::cut(variety::river_deepness(seed, p.x, p.y), land);
+    Wish { land, plain, range, steep: STEEP * form.steep + 0.003 * plain, cut }
 }
 
 /// Do something for each number up to `count`, in several threads, and return what came of it, in order. Whoever waits for
@@ -338,6 +342,9 @@ impl Plan {
                 break;
             }
             let middle = ((Vec2::new(random(0), random(1)) - 0.5) * AROUND as f32).floor();
+            if variety::wetness(seed, middle.x, middle.y) < HUGE_WET {
+                continue;
+            }
             let is_land = |q: Vec2| self.wished(short(q)) > 0.0;
             let ring = |far: f32| (0..12).map(move |i| Vec2::from_angle(i as f32 / 12.0 * TAU) * far);
             let is_near = |p: &Placed| short(p.lake.middle - middle).length() < HUGE_APART;
@@ -423,8 +430,9 @@ impl Plan {
                 are_big = false;
                 let lie = |q: Vec2| {
                     let (p, land) = (unbend(seed, q, None), wish(seed, q).land);
-                    let is_level = generate::range(seed, p.x, p.y) < 0.05;
-                    is_level.then(|| land + generate::hills(seed, p.x, p.y, land))
+                    let form = Form::at(seed, p.x, p.y);
+                    let is_level = generate::range(seed, p.x, p.y, &form) < 0.05;
+                    is_level.then(|| land + generate::hills(seed, p.x, p.y, land, &form))
                 };
                 self.craters = craters::sites(seed, lie, |q| {
                     let away = |p: &Placed| p.lake.smooth(short(q - p.lake.middle));
@@ -569,9 +577,13 @@ impl Plan {
             let node = &plan.nodes[id as usize];
             node.level >= HILLS && node.lake.is_none() && node.down != Down::Nowhere
         };
+        let springs = |plan: &Self, id: Id| {
+            let Vec2 { x, y: z } = plan.nodes[id as usize].at;
+            variety::springs(variety::wetness(seed, x, z))
+        };
         for &id in order.iter().rev() {
             let random = |salt: u32| hash01(seed ^ salt, id as i32, 0);
-            if !has_water[id as usize] && random(0x5B21) < SPRINGS && is_good(self, id) {
+            if !has_water[id as usize] && random(0x5B21) < springs(self, id) && is_good(self, id) {
                 let tier = match random(0x5B22) {
                     r if r < 0.125 => Tier::Large,
                     r if r < 0.4 => Tier::Medium,
@@ -672,8 +684,8 @@ impl Plan {
             node.level = level;
             node.land = match () {
                 _ if node.is_sea => wish.land,
-                _ if flow(id) < 1.0 => level + ridge,
-                _ => level + 1.5,
+                _ if flow(id) < 1.0 => level + ridge + wish.cut,
+                _ => level + 1.5 + wish.cut,
             };
         }
     }
