@@ -770,7 +770,9 @@ impl Sim {
     /// Rails break under more than they hold.
     pub(crate) fn strain_rails(&mut self, loads: &[Load]) {
         for &(cell, load) in loads.iter().flat_map(|load| &load.rails) {
-            let Some(rails) = self.world.at(cell).filter(|rails| load > holds(rails.rail_metal())) else { continue };
+            // Something else may have broken them just now.
+            let rails = self.world.at(cell).filter(|b| b.rails().is_some() && load > holds(b.rail_metal()));
+            let Some(rails) = rails else { continue };
             self.block_noise(Sound::Break, rails, cell);
             self.break_block(cell, rails);
         }

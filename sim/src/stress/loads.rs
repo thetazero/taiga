@@ -341,6 +341,18 @@ mod tests {
     }
 
     #[test]
+    fn rails_break_once_under_two_that_are_too_heavy() {
+        let mut sim = made::sim(1, 2);
+        sim.world = world_with(&[([0, 0, 0], Block::Planks), ([0, 1, 0], Block::Rails)]);
+        let rails = BASE + IVec3::Y;
+        let load = || Load { blocks: Vec::new(), rails: vec![(rails, 1000.0)], steps: false };
+        let before = sim.noises.len();
+        sim.strain_rails(&[load(), load()]);
+        assert_eq!(sim.world.at(rails), Some(Block::Air));
+        assert_eq!(sim.noises.len() - before, 1);
+    }
+
+    #[test]
     fn cars_weigh_on_the_rails_under_their_axles() {
         let along = |z: i32| [([0, 0, z], Block::Planks), ([0, 1, z], Block::Rails)];
         let world = world_with(&(-2..=2).flat_map(along).collect::<Vec<_>>());
