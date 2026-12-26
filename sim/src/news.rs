@@ -377,6 +377,8 @@ pub struct News {
     pub(crate) said: Vec<Said>,
     /// How far the client is with loading, of 100. None once it has all that it needs, and the player is there.
     pub(crate) loading: Option<u8>,
+    /// How many ticks a second the server runs, if that's news.
+    pub(crate) ticks_per_second: Option<u32>,
     same: Same,
     death: New<Option<&'static str>>,
     /// What's in the open chest, if there's anything.
@@ -484,6 +486,7 @@ impl Teller {
             opened: None,
             said: Vec::new(),
             loading: None,
+            ticks_per_second: None,
             same: self.same.news(sim),
             death: self.death.news(&sim.death),
             chest: self.chest.news(&chest),
