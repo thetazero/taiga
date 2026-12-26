@@ -30,6 +30,7 @@ One command per line, and `#` for comments. `A` and `B` are opposite corners, li
 | `door X,Y,Z` | Its bottom |
 | `fire X,Y,Z HOURS` | A campfire, and how long it burns. Indoors, it needs a hole in the roof for its smoke |
 | `chest X,Y,Z 8 coal, 2 torch` | Or `stone-chest` |
+| `write X,Y,Z To the \| lake` | On a sign that's there, like `pine sign facing west` or `birch sign on a wall to the north`. ` \| ` is where the next row starts. There can't be a comment after it, as `#` is written too |
 | `player X,Y,Z YAW,PITCH` | Where they stand, like `0.5,0,0.5`. The second part can be left out |
 | `give 12 arrow` | |
 | `wear fur coat` | |
@@ -40,7 +41,7 @@ One command per line, and `#` for comments. `A` and `B` are opposite corners, li
 | `cheats on` | |
 | `wait SECONDS` | Let it all go on for a while, which doesn't harm the player. Chunks load, and what can't stand falls |
 | `show A B` | Print what's there, layer by layer |
-| `list A B` | Print what's in chests, in crates, on tables and lying around, how long fires burn, sleds, boats and tame animals |
+| `list A B` | Print what's in chests, in crates, on tables and lying around, what's on signs, how long fires burn, sleds, boats and tame animals |
 | `find crate` | Print where in the whole world there are blocks with that in their name |
 | `who` | Print the seed, the date, where the player is, and what they have |
 | `players` | Print that of everyone who ever played there |
@@ -54,6 +55,7 @@ One command per line, and `#` for comments. `A` and `B` are opposite corners, li
 A schematic has all blocks between two corners, also air, ground and snow, and:
 
 - what's in chests, crates and beehives, and on racks, tables and shelves
+- what's written on signs
 - how long fires, torches and engines still burn, and how far crops have grown
 - items lying there, sleds, carts and boats
 - tame animals with their names, and the eggs in their beds

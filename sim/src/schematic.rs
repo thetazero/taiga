@@ -42,13 +42,16 @@ impl Block {
         if let Some(back) = self.shelf() {
             return self.shelf_on(spin(back, turns));
         }
+        if self.is_sign() {
+            return self.sign_spun(turns);
+        }
         let torch = self.torch().and_then(|t| Torch { on: spin(t.on, turns), ..t }.block());
         torch.unwrap_or_else(|| self.turned(spin(self.axis(), turns)))
     }
 }
 
 /// Turn a direction to the right, seen from above.
-fn spin(d: IVec3, turns: u8) -> IVec3 {
+pub(crate) fn spin(d: IVec3, turns: u8) -> IVec3 {
     (0..turns % 4).fold(d, |d, _| IVec3::new(-d.z, d.y, d.x))
 }
 
@@ -219,6 +222,7 @@ impl Sim {
             crates: part.keep(all.crates, |c| &mut c.at),
             chests: part.keep(all.chests, |c| &mut c.at),
             tables: part.keep(all.tables, |l| &mut l.at),
+            signs: part.keep(all.signs, |s| &mut s.at),
             hives: part.keep(hives, |h| &mut h.place),
             drops: part.keep_loose(all.drops, |d| &mut d.pos),
             sleds,
@@ -267,6 +271,7 @@ impl Sim {
         self.chests.remove(&p);
         self.crates.remove(&p);
         self.tables.remove(&p);
+        self.signs.remove(&p);
         self.crops.remove(&p);
         self.engines.remove(&p);
         self.hives.retain(|hive| !(hive.is_built() && same(hive.place, p)));
@@ -283,6 +288,7 @@ impl Sim {
         self.crops.extend(from.crops.into_iter().filter_map(|(p, crop)| Some((to(p)?, crop))));
         self.crates.extend(from.crates.into_iter().filter_map(|(p, food)| Some((to(p)?, food))));
         self.chests.extend(from.chests.into_iter().filter_map(|(p, chest)| Some((to(p)?, chest))));
+        self.signs.extend(from.signs.into_iter().filter_map(|(p, text)| Some((to(p)?, text))));
         let turned = |e: Engine| Engine::new(spin(e.way, spot.turns), e.fuel);
         self.engines.extend(from.engines.into_iter().filter_map(|(p, engine)| Some((to(p)?, turned(engine)))));
         for (p, laid) in from.tables {

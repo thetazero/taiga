@@ -179,6 +179,7 @@ saved! {
         crates: Vec<Crate>,
         chests: Vec<Chest>,
         tables: Vec<Laid>,
+        signs: Vec<Written>,
         sleds: Vec<Sled>,
         boats: Vec<Boat>,
         drops: Vec<Dropped>,
@@ -271,6 +272,8 @@ saved! {
     Chest { at: IVec3, items: Slots, room: Option<f32>, }
     /// On which table, and in which slot. If it's a candle, `left` is how long it can still burn, in seconds.
     Laid { at: IVec3, slot: u32, stored: Stored, left: Option<f32>, lit: bool, }
+    /// What's on a sign.
+    Written { at: IVec3, text: String, }
     /// A crate that's on something, or a chest, and the planks it's made of, unless that's spruce.
     Loaded { stored: Option<Stored>, chest: Option<Slots>, room: Option<f32>, planks: Option<Name>, }
     /// `kind` is what it's carried as. `coupled` is whether
@@ -471,7 +474,7 @@ impl Save {
             )*};
         }
         list! {
-            waypoints deaths fires engines torches crops crates chests tables sleds boats drops heat animals roamers burrows
+            waypoints deaths fires engines torches crops crates chests tables signs sleds boats drops heat animals roamers burrows
             lodges nests hives melting
         }
         lines.push(format!("state {rest:?}"));

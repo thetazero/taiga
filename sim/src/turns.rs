@@ -88,6 +88,10 @@ impl World {
             self.grow_wild(pos, bare.max(grew), self.time);
             self.eat_shares(pos);
             self.log_changes_since(pos, &before.0, &before.1);
+            if self.is_built_on(pos) {
+                // What held something up may have melted, or been taken away right before everyone left.
+                self.disturbed.insert(pos);
+            }
         }
         self.unslid.extend(chunks);
         self.shed_snow();
