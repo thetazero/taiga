@@ -10,4 +10,4 @@ mod weight;
 pub use fall::{Creak, FallingBlock};
 pub(crate) use loads::Load;
 pub use reach::{Failing, REACH};
-pub(crate) use weight::LAYER;
+pub(crate) use weight::{ICE_WEIGHS, LAYER};

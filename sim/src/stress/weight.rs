@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 
 /// The weight of a layer of snow. That of planks is 1.
 pub(crate) const LAYER: f32 = 0.1;
+/// The weight of a block of ice. As water weighs 1, it floats.
+pub(crate) const ICE_WEIGHS: f32 = 0.9;
 
 impl Block {
     /// It's 0 for what doesn't have to be held.
@@ -68,7 +70,7 @@ impl Block {
             Gravel => 1.8,
             _ if self.is_planks() || self.is_shingles() => 1.0,
             Snow => 8.0 * LAYER,
-            _ if self.is_any_ice() => 0.9 * f32::from(self.ice_layers().unwrap_or(8)) / 8.0,
+            _ if self.is_any_ice() => ICE_WEIGHS * f32::from(self.ice_layers().unwrap_or(8)) / 8.0,
             Lodge | Branches => 0.6,
             Stump => 0.4,
             // As much as the planks that they're cut up into.

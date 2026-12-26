@@ -354,6 +354,15 @@ pub(crate) enum Holder {
     Boat(usize, usize, usize),
 }
 
+/// How high in its cell what hangs on a rack gets, and what's in a pot, a cast, a crate or a chest lies.
+const HANGS: f32 = 0.5;
+const LIES: f32 = 0.25;
+
+/// How high water in the cell of what holds things has to be to get to those. On tables and shelves it's by the slot.
+fn floods_from(holder: Block) -> f32 {
+    if holder.in_spruce() == Block::Rack { HANGS } else { LIES }
+}
+
 /// What it's like where something is stored.
 #[derive(Clone, Copy, Debug)]
 struct Around {
@@ -365,6 +374,8 @@ struct Around {
     rain: f32,
     /// Whether nothing is over it.
     open: bool,
+    /// Whether it's under water.
+    flooded: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -495,7 +506,7 @@ impl Stored {
     /// Leave it in a crate, a cast or a pot, or on a rack, for a while.
     fn leave(&mut self, around: Around, dt: f32) {
         self.pile.spoil(self.item, around.temperature, dt);
-        if around.block == Some(Block::Rack) {
+        if around.block == Some(Block::Rack) && !around.flooded {
             self.smoke(around.smoke, dt);
         }
         if let Some(block) = around.block {
@@ -503,7 +514,7 @@ impl Stored {
                 self.heat(block, around.temperature, dt);
             }
             let hung = if around.open { Hung::InTheOpen } else { Hung::UnderRoof };
-            self.hung = (block == Block::Rack).then_some(hung);
+            self.hung = (block == Block::Rack && !around.flooded).then_some(hung);
         }
         match self.hung {
             Some(Hung::InTheOpen) if around.rain > 0.0 => {
@@ -570,21 +581,23 @@ impl Stored {
     }
 
     fn temperature(&mut self, p: IVec3, world: &World, heat: &Heat, fires: &[Fire], weather: &Weather) -> f32 {
-        temperature(&mut self.room, p, world, heat, fires, weather)
+        temperature(&mut self.room, p, None, world, heat, fires, weather)
     }
 }
 
-/// How warm it is in something. `room` is as in `Stored`.
+/// How warm it is in something, or on it, this high up in its cell. `room` is as in `Stored`.
 pub(crate) fn temperature(
     room: &mut Option<f32>,
     p: IVec3,
+    up: Option<f32>,
     world: &World,
     heat: &Heat,
     fires: &[Fire],
     weather: &Weather,
 ) -> f32 {
-    if world.at(p).is_some() {
-        *room = heat.room_temperature(p);
+    if let Some(holder) = world.at(p) {
+        // What's under water is as warm as that.
+        *room = heat.room_temperature(p).filter(|_| !world.is_flooded(p, up.unwrap_or_else(|| floods_from(holder))));
     } else if !fires.iter().any(|f| off(f.pos, p).as_vec3().length() < SAME_ROOM) {
         // Whatever kept it warm has burned down.
         *room = None;
@@ -607,13 +620,17 @@ impl Sim {
                 smoke: if block == Some(Block::Rack) { heat.smoke_passing(world, &fires, p) } else { 0.0 },
                 rain: weather.at(p.as_vec3()).rain,
                 open: block.is_some() && !world.is_covered(p),
+                flooded: world.is_flooded(p, HANGS),
             };
             stored.leave(around, dt);
             block.is_none_or(Block::holds_things)
         });
         for (&p, laid) in &mut self.tables {
-            for Stored { item, pile, room, .. } in laid.0.iter_mut().flatten().map(|thing| &mut thing.stored) {
-                pile.spoil(*item, temperature(room, p, world, heat, &fires, &weather), dt);
+            let on = world.at(p);
+            let things = laid.0.iter_mut().enumerate().filter_map(|(slot, thing)| Some((slot, thing.as_mut()?)));
+            for (slot, Stored { item, pile, room, .. }) in things.map(|(slot, thing)| (slot, &mut thing.stored)) {
+                let up = on.map(|on| on.spot(slot).y);
+                pile.spoil(*item, temperature(room, p, up, world, heat, &fires, &weather), dt);
             }
         }
         // There may be no slot for what has gone bad.
@@ -625,7 +642,7 @@ impl Sim {
                 stored.pile.spoil(stored.item, temperature, dt);
             }
             for chest in sled.crates.iter_mut().flatten().filter_map(|l| l.chest.as_mut()) {
-                let outdoors = temperature(&mut chest.room, p, world, heat, &fires, &weather);
+                let outdoors = temperature(&mut chest.room, p, None, world, heat, &fires, &weather);
                 chest.items.spoil(outdoors, dt);
                 spilled.extend(chest.items.take_spilled().into_iter().map(|(item, batch)| (item, batch, sled.pos)));
             }
@@ -810,7 +827,8 @@ mod tests {
     use crate::{LIT_TORCH, Meat, Piece, TORCH};
 
     /// On a rack under a roof, where it freezes.
-    const HUNG: Around = Around { block: Some(Block::Rack), temperature: -5.0, smoke: 0.0, rain: 0.0, open: false };
+    const HUNG: Around =
+        Around { block: Some(Block::Rack), temperature: -5.0, smoke: 0.0, rain: 0.0, open: false, flooded: false };
     const CRATE: Around = Around { block: Some(Block::Crate), ..HUNG };
     const RAW: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 
@@ -883,6 +901,18 @@ mod tests {
         assert!(thin.item == RAW && (thin.smoked - 0.5).abs() < 0.01, "{thin:?}");
         let stored = left(RAW, smoky(CRATE), SMOKING * 2.0);
         assert_eq!((stored.item, stored.smoked, stored.dried), (RAW, 0.0, 0.0), "it's in a crate");
+    }
+
+    #[test]
+    fn only_water_that_gets_to_it_makes_what_is_stored_as_cold() {
+        assert!(floods_from(Block::Pot) > 0.1 && floods_from(Block::Rack) > floods_from(Block::Pot));
+    }
+
+    #[test]
+    fn nothing_dries_or_smokes_under_water() {
+        let under = Around { smoke: 1.0, flooded: true, ..HUNG };
+        let stored = left(RAW, under, DRYING + 2.0);
+        assert_eq!((stored.item, stored.smoked, stored.dried), (RAW, 0.0, 0.0));
     }
 
     #[test]
