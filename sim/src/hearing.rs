@@ -25,6 +25,9 @@ const HEARD_FROM: usize = 3;
 const APART: f32 = 4.0;
 /// How far ears may be from where it was worked out what they hear, in blocks. Nothing gets that far in a few ticks by itself.
 const MOVED: f32 = 8.0;
+/// So many of the 8 columns this far around what's in the open air are clear too.
+const CLEAR: usize = 3;
+const WIDE: i32 = 3;
 /// What has lost this much isn't heard anymore.
 const LOST: f32 = 6.0;
 /// How rough walls are: 0 is a mirror.
@@ -357,8 +360,16 @@ fn straight_out(world: &World, blocks: &Lookup, from: Vec3, way: Vec3) -> Option
 }
 
 impl World {
-    /// Whether a cell is out in the open air: nothing's over it but leaves.
+    /// Whether a cell is out in the open air: nothing's over it but leaves, nor over enough of what's around. At the bottom of
+    /// a shaft or under a hole in a roof, it isn't, but by a wall or in the corner of two, it is.
     fn is_outdoors(&self, p: IVec3) -> bool {
+        let around =
+            || (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z))).filter(|by| *by != IVec3::ZERO);
+        let clear = || around().filter(|&by| self.is_under_sky(p + by * WIDE)).take(CLEAR).count();
+        self.is_under_sky(p) && clear() == CLEAR
+    }
+
+    fn is_under_sky(&self, p: IVec3) -> bool {
         let Some(chunk) = self.chunk(crate::ChunkPos::of_block(p.x, p.z)) else { return true };
         let (x, z) = crate::chunk::in_chunk(p.x, p.z);
         let above = chunk.under_sky(x, z).get(p.y.max(0) as usize..).unwrap_or_default();
@@ -440,6 +451,18 @@ mod tests {
         let open = outside(&world);
         assert!(open[1].all > 2.0 * shut[1].all, "{open:?} {shut:?}");
         assert!(open[1].from.x > 0.5 * open[1].all, "{open:?}");
+        // Right under a hole in the roof, it's still a house, and at the bottom of a deep shaft, there's nearly none.
+        let mut world = boxed(Block::Planks, 2, 1);
+        world.set(MIDDLE + IVec3::Y * 3, Block::Air);
+        let under_hole = outside(&world)[0].all;
+        assert!(under_hole > shut[0].all && under_hole < 0.4, "{under_hole} {shut:?}");
+        let mut world = boxed(Block::Stone, 1, 9);
+        (2..=10).for_each(|y| world.set(MIDDLE + IVec3::Y * y, Block::Air));
+        assert!(outside(&world)[0].all < 0.1);
+        // By a wall outdoors, it's not quieter.
+        let mut world = boxed(Block::Air, 5, 0);
+        (-5..=5).for_each(|i| (-5..=5).for_each(|y| world.set(MIDDLE + IVec3::new(1, y, i), Block::Stone)));
+        assert!(outside(&world)[0].all > 0.99);
         // Deep in rock, there's none.
         assert_eq!(outside(&boxed(Block::Stone, 2, 7))[0].all, 0.0);
     }
