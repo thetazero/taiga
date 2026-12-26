@@ -860,9 +860,9 @@ impl Server {
         let (has_come, death) = (self.connections[i].has_come, self.connections[i].death);
         let player = self.take_out(i);
         // Who has to go because of that is gone before the next tick would say it.
-        let died_of = self.sim.as_player(player, |sim| sim.death).flatten().filter(|_| death.is_none());
-        if let Some(death) = died_of.filter(|_| has_come) {
-            self.say(Said::Event(died(&name_of(&self.sim, player), death)));
+        let died_of = self.sim.as_player(player, |sim| Some((sim.death?, sim.killer.clone())));
+        if let Some((of, killer)) = died_of.flatten().filter(|_| death.is_none() && has_come) {
+            self.say(Said::Event(died(&name_of(&self.sim, player), of, killer.as_deref())));
         }
         if has_come {
             self.say(Said::Event(format!("{} left.", name_of(&self.sim, player))));
@@ -943,7 +943,7 @@ impl Server {
         for connection in &mut self.connections {
             let death = self.sim.as_player(connection.player, |sim| {
                 // Before they start again.
-                let death = sim.death;
+                let death = sim.death.map(|death| (death, sim.killer.clone()));
                 connection.take_steps(sim);
                 death
             });
@@ -954,11 +954,11 @@ impl Server {
                 said.push(Said::Event(format!("{} joined.", name())));
             }
             let death = death.flatten();
-            if let Some(death) = death.filter(|_| connection.death.is_none() && !is_alone) {
-                said.push(Said::Event(died(&name(), death)));
+            if let Some((of, killer)) = death.as_ref().filter(|_| connection.death.is_none() && !is_alone) {
+                said.push(Said::Event(died(&name(), of, killer.as_deref())));
             }
             has_died |= death.is_some() && connection.death.is_none();
-            connection.death = death;
+            connection.death = death.map(|d| d.0);
         }
         if has_died {
             // Those whose connection is stuck aren't sent away yet, but may already be coming back.

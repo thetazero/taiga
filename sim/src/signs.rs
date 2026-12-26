@@ -258,6 +258,22 @@ mod tests {
     }
 
     #[test]
+    fn in_water_it_stays_and_falls_once_without_its_ground() {
+        let (mut sim, p) = builder();
+        sim.world.set(p, Block::Water);
+        sim.world.set(p, Block::LarchSign);
+        sim.signs.insert(p, "Deep".into());
+        assert!(sim.world.has_water(p));
+        sim.tick_signs();
+        assert_eq!(sim.signs.len(), 1);
+        sim.break_block(p - IVec3::Y, Block::Stone);
+        sim.drop_broken();
+        assert_eq!(sim.world.at(p), Some(Block::Water));
+        let signs = sim.drops.iter().filter(|drop| drop.item == Item::Block(Block::LarchSign));
+        assert_eq!(signs.map(|drop| drop.batch.count).sum::<u32>(), 1);
+    }
+
+    #[test]
     fn on_a_wall_it_hangs_until_that_is_gone() {
         let (mut sim, p) = builder();
         let wall = p + IVec3::new(0, 1, -1);

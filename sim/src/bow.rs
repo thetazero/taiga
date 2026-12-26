@@ -27,6 +27,7 @@ impl Sim {
         arrow.velocity = way * SPEED * (WEAKEST + (1.0 - WEAKEST) * drawn);
         arrow.points = Some(way);
         arrow.flying = true;
+        arrow.thrown_by = Some(self.id);
         self.drops.push(arrow);
         self.wear_tool(Item::Bow, 1);
         self.make_noise(Sound::Shoot, eye);

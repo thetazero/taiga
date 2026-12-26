@@ -5,7 +5,7 @@
 use crate::animals::{Animal, Kind};
 use crate::players::PlayerId;
 use crate::{Item, Point, Sim, Someone};
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// How far off those are heard who walk, who run, and who stand still, in blocks, and how much less far when they're
@@ -67,9 +67,12 @@ impl Creature {
         let runs = walks && player.runs(&input);
         let noise = noise(walks, runs, player.crouched > 0.5);
         let offers = someone.inventory.held().filter(|_| !runs);
-        let (who, seen_at) = (Who::Player(id), player.eye(1.0));
+        let who = Who::Player(id);
+        // In bed, they're seen from over it.
+        let in_bed = someone.sleep.map(|sleep| sleep.halves()[0]);
+        let (pos, seen_at) = in_bed.map_or((player.pos, player.eye(1.0)), |bed| (bed, bed + Vec3::Y * 1.05));
         let moves = walks || input.jump;
-        Self { who, kind: None, index: None, pos: player.pos, seen_at, noise, moves, offers }
+        Self { who, kind: None, index: None, pos, seen_at, noise, moves, offers }
     }
 
     /// Which player it is, if it's one.

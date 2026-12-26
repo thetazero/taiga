@@ -332,9 +332,10 @@ impl Sim {
                 let over = on.over(p);
                 let rained_on = is_wet(&weather.at(over.as_vec3())) && !self.is_covered(over);
                 for slot in 0..TABLE_SLOTS {
+                    let in_water = self.world.is_in_water(p.as_vec3() + on.spot(slot));
                     let layers = self.snow_around(p, on, slot);
                     let candle = self.thing(p, slot).and_then(|thing| thing.candle);
-                    if candle.is_some_and(|c| rained_on || layers >= c.kind.buried()) {
+                    if candle.is_some_and(|c| rained_on || in_water || layers >= c.kind.buried()) {
                         self.set_candle_lit(p, slot, false);
                     }
                 }
@@ -522,6 +523,19 @@ mod tests {
             sim.world.set(p + IVec3::Y, Block::Air);
         }
         assert_eq!((sim.inventory.count(Item::Rock), sim.tables.len()), (TABLE_SLOTS as u32, 0));
+    }
+
+    #[test]
+    fn water_puts_out_only_the_candles_that_it_gets_to() {
+        let (mut sim, p) = at_table(0);
+        for (block, lit) in [(Block::PineTable, [true, true]), (Block::BirchShelf, [false, true])] {
+            sim.world.set(p, block);
+            [0, 2].map(|slot| assert!(sim.lay_on_table(p, slot, LIT_CANDLE, FRESH, 100)));
+            sim.world.set_soaked(p, sim.world.at(p).unwrap(), Some(6));
+            sim.tick_tables(true);
+            assert_eq!([0, 2].map(|slot| sim.thing(p, slot).unwrap().is_lit()), lit, "{block:?}");
+            sim.tables.clear();
+        }
     }
 
     #[test]

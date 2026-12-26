@@ -138,6 +138,16 @@ impl Animal {
         self.kind == Kind::Bear && self.is_young()
     }
 
+    /// Whether it needn't go to its mother, though it may be on its way closer to her.
+    pub(crate) fn is_near_mother(&self) -> bool {
+        self.is_within_of_mother(STAYS_CLOSE)
+    }
+
+    /// Whether its mother, if it has one, is at most so many blocks away.
+    pub(crate) fn is_within_of_mother(&self, far: f32) -> bool {
+        self.mother_at.is_none_or(|m| m.xz().distance(self.pos.xz()) <= far)
+    }
+
     /// Where its mother is, if it's young and too far from her.
     pub(crate) fn strayed_from(&self) -> Option<Point> {
         let close = if self.following { COMES_CLOSE } else { STAYS_CLOSE };
