@@ -449,7 +449,7 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
 /// Cones that hang on leaves, given what's around those: out of the bottom, and out of the sides, where there's room. They
 /// aren't in the way of anything.
 pub fn hanging_cones(at: IVec3, around: impl Fn(IVec3) -> Block) -> Vec<Part> {
-    let is_free = |to: IVec3| !around(to).is_solid();
+    let is_free = |to: IVec3| !around(to).is_solid() && !around(to).is_leaves();
     let random = |salt: u32| place_hash01(salt ^ (at.y as u32) << 8, at.x, at.z);
     let cone =
         |middle: Vec3, long: f32| Part::new(middle - Vec3::new(0.08, long, 0.08), middle + Vec3::new(0.08, 0.0, 0.08));

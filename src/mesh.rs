@@ -1664,6 +1664,8 @@ mod tests {
                 || block.is_litter()
                 || block.turner().is_some()
                 || block.in_engine()
+                // Cones hang out of leaves, and pointing at those is enough.
+                || block.has_cones()
             {
                 continue;
             }
