@@ -9,6 +9,7 @@ use crate::debug::Debug;
 use crate::hud::{self, Naming, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
+use crate::perspective::Perspective;
 use crate::render::{Renderer, open_gpu};
 use crate::scout;
 use crate::servers::Server;
@@ -118,6 +119,7 @@ pub struct Options {
     /// What was said just before.
     said: Vec<Said>,
     sight: Sight,
+    perspective: Perspective,
     debug: Debug,
     lists_players: bool,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
@@ -457,6 +459,13 @@ impl Options {
                         }
                     }
                 }
+                "--perspective" => {
+                    options.perspective = match value.as_str() {
+                        "behind" => Perspective::Behind,
+                        "facing" => Perspective::Facing,
+                        _ => return None,
+                    }
+                }
                 "--stress" => options.see(Sight::Stress, value)?,
                 "--flow" => options.see(Sight::Flow, value)?,
                 "--put" => options.put = boxes(value)?,
@@ -552,12 +561,26 @@ impl Options {
                             menu.loaded = 40;
                             Screen::Menu(menu)
                         }
-                        "opening" | "opens" => {
+                        // With the server gone meanwhile, or not.
+                        "opening" | "opens" | "returning" => {
                             let mut menu = Menu::new(Page::Opening, Settings::default());
                             let long = std::time::Duration::from_secs(3 * 3600 + 25 * 60 + 7);
                             let left = if value == "opens" { std::time::Duration::from_millis(2900) } else { long };
                             menu.crowd = taiga_sim::Waiting { names: vec!["Zoë".into(), "Max".into()], more: 3 };
                             menu.opens_in = left;
+                            menu.is_returning = value == "returning";
+                            Screen::Menu(menu)
+                        }
+                        // Kicked, who died in a hardcore world, and joining it again.
+                        "kicked" => {
+                            let mut menu = Menu::new(Page::Main, Settings::default());
+                            menu.died = Some("You were crushed.");
+                            menu.back = Some(std::time::Instant::now() + std::time::Duration::from_secs(9 * 60 + 49));
+                            Screen::Menu(menu)
+                        }
+                        "out" => {
+                            let mut menu = Menu::new(Page::Out, Settings::default());
+                            menu.back = Some(std::time::Instant::now() + std::time::Duration::from_secs(9 * 60 + 49));
                             Screen::Menu(menu)
                         }
                         "password" | "wrong" => {
@@ -1205,6 +1228,7 @@ pub fn take(options: &mut Options) {
     sim.notice_move();
     let renderer = &mut viewer.renderer;
     renderer.sight = options.sight;
+    renderer.perspective = options.perspective;
     renderer.debug = options.debug;
     renderer.lists_players = options.lists_players;
     renderer.flow.renew();
@@ -1454,9 +1478,10 @@ fn menu_with_servers(value: &str) -> Menu {
         password: None,
         joined: ago(hours),
     };
-    let servers = [("example.org", None, 1), ("192.168.1.30:25000", Some("Cabin"), 30)];
+    let servers = [("example.org", None, 1), ("203.0.113.7:25000", Some("Cabin"), 30)];
     menu.list_servers(servers.map(server).into());
     menu.list_nearby(vec![Nearby { name: "Long winter".into(), address: "192.168.1.24".into() }]);
+    menu.select_last_played();
     let why = match value {
         "unlisted" => NOT_LISTED,
         "full" => "it's full (8 of 8 players). Try again later",

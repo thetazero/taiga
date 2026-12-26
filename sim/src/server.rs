@@ -7,11 +7,11 @@
 
 use crate::chat::{Said, called, checked_message, died};
 use crate::chunk::SIZE;
+use crate::client::Wait;
 use crate::key::{Key, Me};
 use crate::metrics;
 use crate::net::{self, Door, Guard, Joined, Refusal};
 use crate::news::{News, Question, Roll, Teller};
-use crate::opening::Crowd;
 use crate::overview::Progress;
 use crate::regions::Regions;
 use crate::worlds::{self, Saver};
@@ -154,7 +154,7 @@ impl Link {
         was: PlayerId,
         password: Option<&str>,
         name: &str,
-        tell: impl FnMut(Duration, Crowd) -> bool,
+        tell: impl FnMut(Wait) -> bool,
     ) -> Result<(Self, i32), Refusal> {
         let Joined { load_radius, requests, news, thread } = net::join(address, key, was, password, name, tell)?;
         Ok((Self::of(To::Far(requests), news, Some(thread)), load_radius))
@@ -380,7 +380,7 @@ impl Host {
         let (opened, opening) = channel();
         let door = to.clone();
         let progress = Arc::new(Progress::default());
-        let door = Door::open(port, &start.name(), load_radius, None, guard, Some(progress.clone()), door)?;
+        let door = Door::open(port, &start.name(), load_radius, None, guard, progress.clone(), door)?;
         let address = door.address.clone();
         let (heard_by, seen) = (to.clone(), progress.clone());
         let run = move || {
@@ -391,8 +391,8 @@ impl Host {
                 let mut server = Server::apart(sim, saver);
                 server.heard = Some(heard_by);
                 server.tells_ticks = ticks;
-                door.let_in();
                 server.door = Some(door);
+                server.let_in();
                 Ok(server)
             };
             match begin() {
@@ -703,7 +703,16 @@ impl Server {
         {
             let name = self.saver.as_ref().map_or("", |saver| &saver.name);
             let inside = self.here().map(|c| c.player);
-            self.door = Some(Door::open(port, name, self.sim.world.load_radius(), inside, guard, None, heard.clone())?);
+            self.door = Some(Door::open(
+                port,
+                name,
+                self.sim.world.load_radius(),
+                inside,
+                guard,
+                Arc::default(),
+                heard.clone(),
+            )?);
+            self.let_in();
         }
         Ok(())
     }
@@ -779,6 +788,7 @@ impl Server {
                 self.sim.join(player);
                 // Until they have all that's around them, even if it's loaded here.
                 let death = self.sim.as_player(player, |sim| {
+                    sim.come_back();
                     sim.arriving = true;
                     sim.death
                 });
@@ -814,11 +824,33 @@ impl Server {
         connection.player
     }
 
-    /// A friend is gone.
+    /// The world is ready, so whoever comes from now on can be let in. The door has to know before that who's out.
+    fn let_in(&self) {
+        self.tell_door();
+        if let Some(door) = &self.door {
+            door.let_in();
+        }
+    }
+
+    /// Tell whoever lets players in who's out.
+    fn tell_door(&self) {
+        if let Some(door) = &self.door {
+            door.outs.set(self.sim.deaths_of_players());
+        }
+    }
+
+    /// A friend is gone, or has to go.
     fn part(&mut self, client: ClientId) {
+        // They may try to come back as soon as they hear of it.
+        self.tell_door();
         let Some(i) = self.connections.iter().position(|c| c.client == client && client != HERE) else { return };
-        let has_come = self.connections[i].has_come;
+        let (has_come, death) = (self.connections[i].has_come, self.connections[i].death);
         let player = self.take_out(i);
+        // Who has to go because of that is gone before the next tick would say it.
+        let died_of = self.sim.as_player(player, |sim| sim.death).flatten().filter(|_| death.is_none());
+        if let Some(death) = died_of.filter(|_| has_come) {
+            self.say(Said::Event(died(&name_of(&self.sim, player), death)));
+        }
         if has_come {
             self.say(Said::Event(format!("{} left.", name_of(&self.sim, player))));
         }
@@ -894,7 +926,7 @@ impl Server {
     pub fn tick(&mut self) {
         // Someone alone in a world of their own sees what became of them.
         let is_alone = self.connections.len() == 1 && self.here().is_some();
-        let mut said = Vec::new();
+        let (mut said, mut has_died) = (Vec::new(), false);
         for connection in &mut self.connections {
             let death = self.sim.as_player(connection.player, |sim| {
                 // Before they start again.
@@ -912,7 +944,12 @@ impl Server {
             if let Some(death) = death.filter(|_| connection.death.is_none() && !is_alone) {
                 said.push(Said::Event(died(&name(), death)));
             }
+            has_died |= death.is_some() && connection.death.is_none();
             connection.death = death;
+        }
+        if has_died {
+            // Those whose connection is stuck aren't sent away yet, but may already be coming back.
+            self.tell_door();
         }
         said.into_iter().for_each(|said| self.say(said));
         let mut noises = Vec::new();
@@ -971,7 +1008,9 @@ impl Server {
                 sim.touch_down();
                 connection.loading = sim.arriving;
             }
-            connection.tell(sim, noises, roll)
+            // Who dies in a hardcore world has to go, unless it's run by their game. They hear what of first.
+            let is_out = sim.out_for > 0 && connection.client != HERE && !connection.loading;
+            connection.tell(sim, noises, roll) && !is_out
         });
         if is_there != Some(true) {
             self.part(self.connections[i].client);

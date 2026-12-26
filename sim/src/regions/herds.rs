@@ -110,6 +110,11 @@ pub(super) fn middle(i: usize) -> Flat {
     (Vec2::new(pos.x as f32 + 0.5, pos.z as f32 + 0.5) * SIZE as f32).into()
 }
 
+/// Whether a chunk is among those that a herd around a spot is in, if its kind can be there: see `gathers_in`.
+pub(super) fn reaches(spot: usize, i: usize) -> bool {
+    chunk(spot).distance_squared(chunk(i)) <= GATHERS * GATHERS
+}
+
 impl Regions {
     /// Give a new world its herds.
     pub fn add_herds(&mut self) {
@@ -477,6 +482,18 @@ mod tests {
 
     const GRASS: usize = Food::Grass as usize;
     const TWIGS: usize = Food::Twigs as usize;
+
+    #[test]
+    fn a_herd_reaches_the_chunks_that_it_gathers_in() {
+        // Also around the edge of the world.
+        for spot in [chunk(0), ChunkPos::new(-1, 0), ChunkPos::new(40, -70)] {
+            let gathers: Vec<_> = spot.within(GATHERS).into_iter().map(|p| index(p.x, p.z)).collect();
+            let spot_at = index(spot.x, spot.z);
+            for i in spot.within(GATHERS + 3).into_iter().map(|p| index(p.x, p.z)) {
+                assert_eq!(reaches(spot_at, i), gathers.contains(&i), "{spot:?} {i}");
+            }
+        }
+    }
 
     /// A strip of good land, from the start's latitude south, with a herd at its northern end.
     fn strip(size: f32) -> Regions {
