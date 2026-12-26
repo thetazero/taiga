@@ -144,9 +144,11 @@ pub(crate) enum Aim {
     Honey,
     /// The nearest dark, or the way out of it.
     Dark,
+    /// On a tree or in a hoard, for a bear.
+    Cones,
 }
 
-pub(crate) const AIMS: usize = Aim::Dark as usize + 1;
+pub(crate) const AIMS: usize = Aim::Cones as usize + 1;
 
 /// The way an animal goes.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

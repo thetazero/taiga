@@ -949,7 +949,17 @@ impl Meal {
 
     /// What it's on its way to then.
     fn aim(self) -> Aim {
-        if self == Meal::Nest { Aim::Honey } else { Aim::Meal }
+        match self {
+            Meal::Nest => Aim::Honey,
+            Meal::Cones => Aim::Cones,
+            Meal::Plant | Meal::Tree => Aim::Meal,
+        }
+    }
+
+    /// Whether it doesn't look for more of it for a while if it got to none, though it looks for other food. There's often
+    /// some that's too high up, and it takes long to find out that no way leads there.
+    fn is_given_up(self) -> bool {
+        self.aim() != Aim::Meal
     }
 }
 
@@ -1608,8 +1618,9 @@ impl Animal {
 
     /// Whether it's on its way somewhere since it got up, or was until just now, when it has to look again.
     fn knows_way(&self, ticks: u32) -> bool {
-        let goes =
-            |r: &Route| matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Mother) && r.next().is_some();
+        let goes = |r: &Route| {
+            matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Cones | Aim::Mother) && r.next().is_some()
+        };
         let is_new = |r: &Route| ticks < r.until.saturating_add(LOOKS_QUICKLY);
         self.route.as_ref().is_some_and(|r| goes(r) && is_new(r))
     }
@@ -2462,7 +2473,7 @@ impl Sim {
     /// What an animal goes to eat, if it gets to anything. Once it has chosen, it goes there and eats, unless that's gone, or
     /// it's stuck on the way.
     pub(crate) fn find_meal(&self, animal: &mut Animal) -> Option<(IVec3, Meal)> {
-        let route = animal.route.as_ref().filter(|r| matches!(r.aim, Aim::Meal | Aim::Honey));
+        let route = animal.route.as_ref().filter(|r| matches!(r.aim, Aim::Meal | Aim::Honey | Aim::Cones));
         let is_bound = route.is_some();
         let is_through = route.is_some_and(|r| r.is_through_a_part());
         let is_partway = route.is_some_and(|r| r.ends_partway());
@@ -2525,7 +2536,7 @@ impl Sim {
         let looked_for = looks_on(std::mem::take(&mut animal.looked_for), self.ticks);
         for (i, (_, meal, find)) in far.chain(choices).enumerate().skip(looked_for).filter(|(_, c)| c.0) {
             let aim = meal.aim();
-            if aim == Aim::Honey && self.ticks < animal.looked[aim as usize] {
+            if meal.is_given_up() && self.ticks < animal.looked[aim as usize] {
                 continue;
             }
             animal.looked[aim as usize] = 0;
@@ -2538,7 +2549,7 @@ impl Sim {
             let goals = self.cells_for(animal, meal, &found);
             let gets_there = self.finds_way(animal, aim, (Through::Nothing, false), || goals);
             // The search for a way takes long if there's none, and others have to look for theirs too.
-            if aim == Aim::Honey && gets_there == Some(false) {
+            if meal.is_given_up() && gets_there == Some(false) {
                 animal.looked[aim as usize] = gives_up;
             }
             if gets_there? {

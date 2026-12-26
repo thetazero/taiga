@@ -28,6 +28,8 @@ const UP: (f32, f32) = (3.5, 6.5);
 const LEAST_TRUNK: usize = 4;
 /// How far off it looks for trees and hoards, in blocks.
 const FINDS: i32 = 10;
+/// How far from its mother a young one goes on to food that it set off to, in blocks.
+const STRAYS: f32 = 15.0;
 /// How near to the middle of a trunk it gets hold of it, in blocks.
 const GRABS: f32 = 1.3;
 /// How long it stays afraid after it noticed someone, in seconds, and between its scolding.
@@ -269,10 +271,13 @@ enum Hoard {
 
 impl Animal {
     /// Whether it can begin something for which it has to be on the ground, or was at it already. The young only do to eat,
-    /// and go to their mother first.
+    /// and go to their mother first. Once they're
+    /// on their way, they don't turn back halfway.
     fn may_set_off(&self, doing: Doing) -> bool {
-        let eats = doing != Doing::BringsCone && is_hungry(self.food) && self.is_near_mother();
-        (!self.is_young() || eats) && (self.on_ground || self.doing == Some(doing))
+        let is_at_it = self.doing == Some(doing);
+        let may_leave = self.is_near_mother() || is_at_it && self.is_within_of_mother(STRAYS);
+        let eats = doing != Doing::BringsCone && is_hungry(self.food) && may_leave;
+        (!self.is_young() || eats) && (self.on_ground || is_at_it)
     }
 }
 
@@ -317,7 +322,7 @@ impl Sim {
     }
 
     /// Go to a tree, and onto its trunk, if it's afraid or tired, as it sleeps there too, and now and then without a reason:
-    /// how it moves.
+    /// how it moves. If it's hungry and gets to no cones on trees, it eats what it hoarded, in any season.
     pub(crate) fn run_up_tree(&mut self, squirrel: &mut Animal) -> Option<Vec3> {
         let (tired, afraid) = (squirrel.is_tired(self.hour()), squirrel.fear > 0.0);
         if !squirrel.may_set_off(Doing::RunsUpTree) || !(afraid || tired || squirrel.until_errand <= 0.0) {
@@ -337,8 +342,10 @@ impl Sim {
             to = self.tree_for(squirrel, |t| !wants_cones || self.world.way_to_cones(t).is_some());
         }
         let goals = || to.map_or_else(PlaceSet::default, |t| beside(t.foot()));
-        if self.finds_way(squirrel, Aim::Tree, (Through::Nothing, false), goals) != Some(true) {
-            return None;
+        match self.finds_way(squirrel, Aim::Tree, (Through::Nothing, false), goals) {
+            Some(true) => {}
+            Some(false) if wants_cones && is_hungry(squirrel.food) => return self.eat_cone_there(squirrel),
+            _ => return None,
         }
         Some(squirrel.walk(&self.world, if afraid { squirrel.speed() } else { WALKS }))
     }
@@ -763,9 +770,32 @@ mod tests {
             assert_eq!(young.may_set_off(Doing::RunsUpTree), sets_off, "{far}");
         }
         assert!(!young.may_set_off(Doing::BringsCone));
+        // It doesn't turn back on its way.
+        young.doing = Some(Doing::RunsUpTree);
+        for (far, goes_on) in [(12.0, true), (20.0, false)] {
+            young.mother_at = Some(young.pos + Vec3::X * far);
+            assert_eq!(young.may_set_off(Doing::RunsUpTree), goes_on, "{far}");
+        }
         young.food = 1.0;
         young.mother_at = None;
         assert!(!young.may_set_off(Doing::RunsUpTree), "it isn't hungry");
+    }
+
+    #[test]
+    fn a_hungry_one_eats_from_a_hoard_in_summer_if_no_tree_has_cones() {
+        let (mut sim, mut squirrel, _, hoard) = beside_a_tree();
+        // At noon in summer.
+        sim.time = 2.5 * DAY;
+        for tree in sim.world.climbable(squirrel.pos, 2 * FINDS) {
+            sim.world.cones_on(&tree).into_iter().for_each(|p| sim.world.take_cones(p, 1));
+        }
+        // Right where it is.
+        sim.world.set(hoard, Block::Cones4);
+        (squirrel.food, squirrel.until_errand) = (0.5, 0.0);
+        sim.animals.looks.set(0);
+        assert_eq!(sim.eat_from_hoard(&mut squirrel), None, "it only does so first in winter");
+        assert!(sim.run_up_tree(&mut squirrel).is_some());
+        assert!(squirrel.food > 0.5 && squirrel.climb.is_none());
     }
 
     #[test]

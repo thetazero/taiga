@@ -774,6 +774,30 @@ mod tests {
         assert!(!Kind::Deer.eats(crate::species::Food::Cones));
     }
 
+    #[test]
+    fn a_bear_does_not_look_for_a_way_to_cones_that_are_too_high_each_time_it_ate() {
+        let mut sim = made::sim(1, 1);
+        (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let p = top + IVec3::new(3, 4, 0);
+        sim.world.set(p, Block::PineCones);
+        sim.world.forage.plants.values_mut().for_each(Vec::clear);
+        sim.world.note_cones(p, Block::PineCones);
+        assert_eq!(sim.world.cones_near(center(top), 0.0).len(), 1);
+        let mut bear = Animal::at(Kind::Bear, center(top));
+        (bear.food, bear.on_ground) = (0.5, true);
+        let mut looks = |bear: &mut Animal| {
+            sim.animals.looks.set(0);
+            assert_eq!(sim.find_meal(bear), None);
+            // It had another meal since.
+            bear.looked[crate::paths::Aim::Meal as usize] = 0;
+            sim.ticks += 5 * crate::TICK_RATE as u32;
+            sim.animals.looks.get()
+        };
+        assert!(looks(&mut bear) > 0);
+        assert_eq!(looks(&mut bear), 0);
+    }
+
     /// Those that beavers ate where nobody is.
     #[test]
     fn trees_eaten_far_away_are_felled_once_and_can_grow_back() {
