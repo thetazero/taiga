@@ -2,6 +2,7 @@
 
 use crate::bees;
 use crate::boats;
+use crate::chat::Chat;
 use crate::cold::Cold;
 use crate::cover;
 use crate::debug::{self, Debug};
@@ -854,8 +855,15 @@ impl Renderer {
         camera
     }
 
-    /// Draw that, with what's on the screen on top, if anything is.
-    pub fn show(&mut self, target: &wgpu::TextureView, camera: &Camera, sim: &Sim, screen: Option<&hud::Screen>) {
+    /// Draw that, with what's on the screen on top, if anything is, and what was said.
+    pub fn show(
+        &mut self,
+        target: &wgpu::TextureView,
+        camera: &Camera,
+        sim: &Sim,
+        screen: Option<&hud::Screen>,
+        chat: &Chat,
+    ) {
         let told = self.told(sim);
         self.debug.frames.count(Instant::now());
         let debug = self.debug;
@@ -863,7 +871,7 @@ impl Renderer {
             let Some(screen) = screen else { return Vec::new() };
             // Under all else.
             let mut out = debug::paint(debug, sim, screen, size, view, &camera.hitboxes);
-            out.extend(hud::paint(sim, screen, size, view, &camera.from, &camera.names, told));
+            out.extend(hud::paint(sim, screen, size, view, &camera.from, &camera.names, told, chat));
             out
         });
     }
