@@ -10,6 +10,10 @@ const CHILLED: f32 = 70.0;
 /// Seconds from one breath, or heartbeat, to the next.
 const BREATH: f64 = 3.2;
 const HEARTBEAT: f64 = 1.2;
+/// Seconds in which the glow gets most of the way (63%) to how strong it should be.
+const FADE: f32 = 1.5;
+/// The most seconds it fades by at once, or it would jump when time does, as while asleep.
+const FADE_STEP: f64 = 0.1;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Cold {
@@ -19,7 +23,7 @@ pub struct Cold {
     pub breath: f32,
     /// How far along that breath is, 0 to 1.
     pub breath_phase: f32,
-    /// How strongly the edges glow, 0 to 1.
+    /// How strongly the edges glow, 0 to 1. It jumps, as when a post hides a fire: `Glow` is what's shown of it.
     pub glow: f32,
 }
 
@@ -38,6 +42,27 @@ impl Cold {
             breath_phase: phase(BREATH),
             glow: (rate / 0.06).clamp(0.0, 1.0) * ((CHILLED - warmth) / 30.0).clamp(0.0, 1.0),
         }
+    }
+}
+
+/// How strongly the edges of the screen are shown to glow: that fades to how strongly they should.
+#[derive(Default)]
+pub struct Glow {
+    pub shown: f32,
+    /// The world's time as of that, once there's any.
+    as_of: Option<f64>,
+}
+
+impl Glow {
+    pub fn update(&mut self, sim: &Sim) {
+        self.fade_to(Cold::of_player(sim, 1.0).glow, sim.time);
+    }
+
+    /// At first, it's just as strong as it should be.
+    fn fade_to(&mut self, glow: f32, time: f64) {
+        let passed = self.as_of.map(|as_of| (time - as_of).clamp(0.0, FADE_STEP) as f32);
+        self.shown = passed.map_or(glow, |passed| glow + (self.shown - glow) * (-passed / FADE).exp());
+        self.as_of = Some(time);
     }
 }
 
@@ -71,6 +96,46 @@ mod tests {
     fn warming_up_from_a_slight_chill_does_not_glow() {
         for warmth in [75.0, 90.0, 99.0] {
             assert_eq!(cold(warmth, COMFORTABLE + 10.0, 1.0).glow, 0.0);
+        }
+    }
+
+    /// How strongly it's shown to glow after each tick, if it should as strongly as `glow` says for each.
+    fn shown(glow: impl IntoIterator<Item = f32>) -> Vec<f32> {
+        let mut shown = Glow::default();
+        shown.fade_to(0.0, 0.0);
+        let ticks = glow.into_iter().enumerate();
+        let mut after = |(n, glow)| {
+            shown.fade_to(glow, (n + 1) as f64 * f64::from(TICK));
+            shown.shown
+        };
+        ticks.map(&mut after).collect()
+    }
+
+    #[test]
+    fn the_glow_fades_in_and_out() {
+        let seconds = |glow: f32, seconds: f32| std::iter::repeat_n(glow, (seconds / TICK) as usize);
+        let glow = shown(seconds(1.0, 10.0).chain(seconds(0.0, 10.0)));
+        let (fades_in, fades_out) = glow.split_at(glow.len() / 2);
+        assert!(fades_in.is_sorted() && fades_in[fades_in.len() - 1] > 0.99);
+        assert!(fades_out.is_sorted_by(|a, b| a >= b) && fades_out[fades_out.len() - 1] < 0.01);
+        assert!(glow.windows(2).all(|w| (w[1] - w[0]).abs() < 0.02), "it jumps");
+    }
+
+    #[test]
+    fn the_glow_does_not_flash_when_warmth_comes_and_goes() {
+        // Every quarter of a second, as when walking past posts in front of a fire.
+        let glow = shown((0..600).map(|n| f32::from(n / 15 % 2 == 0)));
+        let settled = &glow[300..];
+        assert!(settled.iter().all(|g| (0.4..0.6).contains(g)), "{settled:?}");
+    }
+
+    #[test]
+    fn the_glow_does_not_jump_when_time_does() {
+        let mut glow = Glow::default();
+        glow.fade_to(0.0, 0.0);
+        for time in [DAY, 0.0] {
+            glow.fade_to(1.0, time);
+            assert!(glow.shown < 0.1);
         }
     }
 
