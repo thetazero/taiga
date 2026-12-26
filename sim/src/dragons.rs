@@ -359,7 +359,7 @@ impl Animal {
             let share = (f32::from(i) + 0.5) / f32::from(COLDS);
             let at = from + way * far * share;
             let pos = at.floor().as_ivec3();
-            Some(Warm { pos, heat, flame: Some(at), smoke: 0.0, in_burrow: false })
+            Some(Warm { pos, heat, flame: Some(at), smoke: 0.0, in_burrow: false, waits: false })
         })
     }
 }

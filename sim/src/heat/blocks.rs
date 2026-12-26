@@ -286,7 +286,7 @@ impl Blocks {
             let chunk = world.chunk(ChunkPos::of_block(bottom.x, bottom.z));
             let blocks = chunk.map(|c| c.column(bottom.x, bottom.z));
             let section = self.sections.get(&section_of(bottom));
-            let ground = world.column(bottom.x, bottom.z);
+            let mut ground = world.ground_in(bottom.x, bottom.z);
             let first = index(bottom);
             for y in ys {
                 let p = bottom + IVec3::Y * y;
@@ -300,7 +300,7 @@ impl Blocks {
                 let Some(m) = material(block) else {
                     let snow = block.lying_snow().map_or(0.0, |(layers, _)| f32::from(layers));
                     let resistance = under_snow(snow);
-                    let underground = ground.is_some_and(|g| g.at(p.y).is_some());
+                    let underground = ground.as_ref().is_some_and(|g| p.y <= g.column.top);
                     let air = if underground { world.air_underground(p) } else { None }.unwrap_or(outdoors);
                     grid.set(IVec3::new(x, y, z), f32::INFINITY, resistance, air);
                     continue;
@@ -315,7 +315,7 @@ impl Blocks {
                     true => section.map(|s| unpack(s.temperatures[first + y as usize])),
                     false => self.at(p),
                 };
-                let temperature = stored.or_else(|| world.ground_at(p)).unwrap_or(outdoors);
+                let temperature = stored.or_else(|| ground.as_mut()?.at(p.y)).unwrap_or(outdoors);
                 let temperature = if block.is_any_ice() { temperature.min(0.0) } else { temperature };
                 grid.set(IVec3::new(x, y, z), m.mass, m.resistance(), temperature);
             }

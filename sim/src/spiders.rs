@@ -600,9 +600,7 @@ mod tests {
         let mut sim = made::sim(1, 3);
         sim.animals.spawning = false;
         (sim.collapses, sim.flows) = (false, false);
-        while !sim.world.is_settled() {
-            sim.tick(&Input::default());
-        }
+        made::settle(&mut sim);
         let middle = sim.player.pos.floor().as_ivec3().with_y(20);
         for p in cells_between(middle - reach - 3, middle + reach + 3) {
             let off = p - middle;

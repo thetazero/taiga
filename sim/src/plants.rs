@@ -225,7 +225,13 @@ impl World {
 
     /// How much of the sky around a plant isn't behind leaves, 0 to 1. `None` if it's under a roof.
     pub fn open_sky(&self, p: IVec3) -> Option<f32> {
-        (!self.has_roof(p)).then(|| Canopy::over(self, (p.x, p.z), 1).open(p))
+        // Only leaves that are higher count, and most of a column isn't.
+        let from = (p.y + 1).clamp(0, HEIGHT) as usize;
+        let has_leaves = |x: i32, z: i32| {
+            let column = self.chunk(ChunkPos::of_block(x, z)).map(|chunk| chunk.under_sky(x, z));
+            column.and_then(|column| column.get(from..)).is_some_and(|over| over.iter().any(|b| b.is_leaves()))
+        };
+        (!self.has_roof(p)).then(|| open_sky(p, &|x, z| if has_leaves(x, z) { i32::MAX } else { i32::MIN }))
     }
 }
 
@@ -235,6 +241,18 @@ mod tests {
     use crate::climate::YEAR;
 
     const OPEN: Option<f32> = Some(1.0);
+
+    #[test]
+    fn the_open_sky_over_a_place_is_the_same_as_over_a_chunk() {
+        let mut world = crate::made::world(1, 2);
+        let at = world.prepare(-40, 0).floor().as_ivec3();
+        let pos = ChunkPos::of_block(at.x, at.z);
+        let canopy = Canopy::over_chunk(&world, pos);
+        let places = pos.columns().flat_map(|(x, z)| (-1..12).step_by(3).map(move |up| IVec3::new(x, at.y + up, z)));
+        let open: Vec<_> = places.filter_map(|p| Some((world.open_sky(p)?, canopy.open(p)))).collect();
+        assert!(open.iter().all(|(here, over)| here == over));
+        assert!(open.iter().any(|o| o.0 < 0.8) && open.iter().any(|o| o.0 == 1.0), "some trees, and some room");
+    }
 
     fn after(needs: Needs, soil: f32, sky: Option<f32>, days: f32) -> Growth {
         let mut growth = Growth::default();
