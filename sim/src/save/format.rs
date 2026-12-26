@@ -249,8 +249,17 @@ saved! {
     Fire { at: IVec3, fuel: f32, }
     Engine { at: IVec3, way: IVec3, fuel: f32, }
     Torch { at: IVec3, kind: Name, left: f32, lit: bool, }
-    /// `grown` is from 0 to 1.
-    Crop { at: IVec3, sown: Name, chill: f32, indoors: bool, dark: bool, shade: f32, grown: f32, }
+    /// `grown` is from 0 to 1. Older saves don't say what `ground` it's on.
+    Crop {
+        at: IVec3,
+        sown: Name,
+        chill: f32,
+        indoors: bool,
+        dark: bool,
+        shade: f32,
+        grown: f32,
+        ground: Option<Name>,
+    }
     Crate { at: IVec3, stored: Stored, }
     Stored {
         item: Name,
