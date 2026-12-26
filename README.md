@@ -94,7 +94,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 
 ## Release
 
-On GitHub, Actions → Release → Run workflow, and type in a new version. It builds the game for Windows, Mac and Linux, and publishes them if all three work, and the server and the site as containers. A release candidate, like `0.8.0-rc.1`, does the same.
+On GitHub, Actions → Release → Run workflow, and type in a new version. It builds the game for Windows, Mac and Linux, publishes Windows and Linux if both work, with the server and the site as containers, and adds the Mac download when that's built. A release candidate, like `0.8.0-rc.1`, does the same.
 
 ## Sound
 
