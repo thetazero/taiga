@@ -47,6 +47,7 @@ mod needs;
 mod perspective;
 mod precipitation;
 mod render;
+mod rooms;
 mod roster;
 mod scenes;
 mod scout;

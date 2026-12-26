@@ -53,6 +53,11 @@ pub struct Room {
 }
 
 impl Room {
+    /// The room around a cell, if there's air in it, also if it isn't simulated. That's only its cells and holes.
+    pub fn around(world: &World, start: IVec3) -> Option<Self> {
+        world.at(start).filter(|&block| lets_air_by(block)).and_then(|_| survey(world, start).ok())
+    }
+
     /// Something in it makes this much smoke, next to a campfire.
     pub(super) fn add_smoke(&mut self, from: IVec3, makes: f32) {
         if !self.fires.contains(&from) {
@@ -220,7 +225,6 @@ pub(crate) fn is_same_wall(a: Block, b: Block) -> bool {
 }
 
 /// The room around a block of air, or else cells there that aren't in one. That's only its cells and holes.
-#[cfg(test)]
 fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3>> {
     survey_until(world, start, |_| false)
 }
@@ -537,6 +541,13 @@ mod tests {
         let shell = cells(-2, 3).filter(|c| c.abs().max_element() == 2);
         shell.for_each(|c| world.set(middle + c, Block::Planks));
         (world, middle)
+    }
+
+    #[test]
+    fn a_room_is_around_air_but_not_around_a_block_in_its_wall() {
+        let (world, middle) = closed();
+        assert_eq!(Room::around(&world, middle).map(|room| room.cells.len()), Some(27));
+        assert_eq!(Room::around(&world, middle + IVec3::X * 2), None);
     }
 
     /// What's left after a minute in that room, with a hole there, of so much smoke, and how low that gets.
