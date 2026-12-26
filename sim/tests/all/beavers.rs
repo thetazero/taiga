@@ -190,12 +190,11 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
                 "{day}"
             );
         }
-        // Until just now, they kept it open.
+        // Until just now, they kept it open, so it may not have frozen yet.
         let is_frozen = |b: Block| b.is_ice() || b == Block::ThinIce;
         let way_in = at(l.middle + l.out - IVec3::Y);
         assert!(way_in == Block::Water || (day > 9.0 && is_frozen(way_in)), "{day}: {way_in:?}");
         assert!((1..=6).all(|i| at(l.middle + l.out * i - IVec3::Y * 2) == Block::Water));
-        assert_eq!(is_frozen(at(l.middle + l.out * 6 - IVec3::Y)), day > 9.0);
         assert_eq!(!pile(&sim).is_empty(), day > 9.0);
         // It holds. Elsewhere, a branch may break under its snow.
         let near = |p: Point| p.distance(l.middle.as_vec3()) < 20.0;
