@@ -1709,7 +1709,7 @@ pub struct Animals {
     pub(crate) raft_ids: u32,
     pub(crate) plans: HashMap<u32, Plan>,
     /// The last `tag` that was given.
-    pub(crate) tags: u32,
+    tags: u32,
     pub(crate) random: Random,
     /// For sounds, so that they change nothing else.
     pub(crate) voices: Random,
@@ -3130,6 +3130,7 @@ impl Sim {
                 left: &left,
                 grows: &grows,
                 nest_place: &nest_place,
+                stored: &|lodge| self.world.stored(lodge),
                 alone,
             };
             let Animals { all, ecology, .. } = &mut self.animals;
@@ -3145,6 +3146,7 @@ impl Sim {
                 }
             }
             born.iter().for_each(|new| self.bear(new));
+            self.tend_piles();
             self.contend_for_lairs(crate::ecology::DAYS);
             // It's long done by now, unless time was changed.
             self.read_land_on(true);
@@ -3152,12 +3154,12 @@ impl Sim {
         }
         // What's loaded first needs it right away.
         self.read_land_on(self.world.forage.shares.is_empty());
-        self.look_for_lodges();
         if self.ticks.is_multiple_of(COMES_TICKS) {
             self.tick_lodges();
             self.tick_dragons(&crowd);
             self.plan_hunts(COMES_TICKS as f32 * TICK);
         }
+        self.look_at_squares();
     }
 
     fn read_land_on(&mut self, all: bool) {

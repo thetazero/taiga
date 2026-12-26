@@ -482,14 +482,7 @@ impl Sim {
                 .lodges
                 .all
                 .iter()
-                .map(|l| Lodge {
-                    middle: l.middle,
-                    out: l.out,
-                    pile: l.pile,
-                    outdated: false,
-                    shown: Some((l.shown as u32, 0)),
-                    left: l.left,
-                })
+                .map(|l| Lodge { middle: l.middle, out: l.out, eaten: Some(l.eaten), left: l.left, ..Lodge::default() })
                 .collect(),
             nests: ecology
                 .nests
@@ -790,13 +783,13 @@ impl Sim {
         }
         let ecology = &mut self.animals.ecology;
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
-            if l.shown.is_none() && l.outdated {
-                // It was never put into the world. Beavers get others there.
+            if l.eaten.is_none() && l.shown.is_none() && l.outdated {
+                // It was never put into the world.
                 continue;
             }
-            let shown = l.shown.map_or(l.pile.ceil() as u32, |shown| shown.0);
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
-            (lodge.pile, lodge.shown) = (l.pile, shown as usize);
+            let not_there = || l.shown.map_or(0.0, |shown| shown.0 as f32 - l.pile);
+            lodge.eaten = l.eaten.unwrap_or_else(not_there);
             // It looks around once its land is loaded.
             lodge.left = Some(l.left.unwrap_or(state.time));
             ecology.lodges.all.push(lodge);
@@ -1317,6 +1310,7 @@ mod tests {
                 pile: 2.0,
                 outdated: false,
                 shown: Some((1, 0)),
+                eaten: Some(0.5),
                 left: Some(300.0),
             }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],

@@ -6,7 +6,7 @@ use crate::animals::{Animal, Kind, Random};
 use crate::climate::{Season, WINTER, YEAR, day_of_year, season};
 use crate::dragons::is_lair;
 use crate::hash::HashSet;
-use crate::lodges::Lodges;
+use crate::lodges::{Lodge, Lodges};
 use crate::nests::{Egg, Nest};
 use crate::places::same;
 use crate::players::Crowd;
@@ -184,6 +184,8 @@ pub(crate) struct Around<'a> {
     /// How many more of a kind there'd be in a day somewhere for each there is, if that's known.
     pub grows: &'a dyn Fn(Flat, Kind) -> Option<f32>,
     pub nest_place: &'a NestPlace<'a>,
+    /// How many blocks of branches are stored in a lodge, if its land is loaded.
+    pub stored: &'a dyn Fn(&Lodge) -> Option<f32>,
     /// Whether they get all that they eat here, as nothing walks to it: see `alone`.
     pub alone: bool,
 }
@@ -303,8 +305,6 @@ impl Ecology {
         away.retain(|a| !a.is_dead());
         self.dragons = away;
         self.count_residents(all);
-        self.lodges.lack(time);
-        self.lodges.rot(time);
         born
     }
 
@@ -317,6 +317,7 @@ impl Ecology {
             left: &|_, _| 0.0,
             grows: &|_, _| None,
             nest_place: &|_, _, _, _| None,
+            stored: &|_| None,
             alone: false,
         };
         let born = self.step(&mut [], &around, time);
@@ -357,7 +358,8 @@ impl Ecology {
         if let Some(i) = lodge {
             // Under the ice.
             let wanted = needs * burns;
-            gains = self.lodges.eat(i, if animal.food < 1.0 { wanted * STORED_FEAST } else { wanted }) / needs;
+            let wanted = if animal.food < 1.0 { wanted * STORED_FEAST } else { wanted };
+            gains = self.lodges.eat(i, wanted, (around.stored)(&self.lodges.all[i])) / needs;
         } else if !animal.hibernating && !animal.life.tame {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
@@ -620,6 +622,7 @@ mod tests {
     /// Loaded land with enough food, and a place for a nest wherever a bird is.
     fn around(nobody: &Crowd) -> Around<'_> {
         Around {
+            stored: &|_| None,
             hunted: nobody,
             is_loaded: &|_| true,
             left: &|_, _| 1.0,
