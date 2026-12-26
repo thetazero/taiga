@@ -938,7 +938,7 @@ impl Sim {
             animal.fear = animal.fear.max(3.0);
         }
         if hidden {
-            animal.fear -= TICK;
+            animal.fear -= animal.since_it_decided();
         }
         if self.tick_den(animal) {
             animal.felling = None;
@@ -948,7 +948,7 @@ impl Sim {
             // There's no pile for it anymore.
             self.drop_log(animal);
         }
-        animal.until_fell -= TICK;
+        animal.until_fell -= animal.since_it_decided();
         self.tick_among(animal, threats, felling);
         if animal.doing != Some(Doing::FellsTree) {
             animal.felling = None;
