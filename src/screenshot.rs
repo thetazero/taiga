@@ -543,10 +543,12 @@ impl Options {
                             menu.loaded = 40;
                             Screen::Menu(menu)
                         }
-                        "opening" => {
+                        "opening" | "opens" => {
                             let mut menu = Menu::new(Page::Opening, Settings::default());
-                            let left = std::time::Duration::from_secs(3 * 3600 + 25 * 60 + 7);
-                            menu.opens = Some(std::time::Instant::now() + left);
+                            let long = std::time::Duration::from_secs(3 * 3600 + 25 * 60 + 7);
+                            let left = if value == "opens" { std::time::Duration::from_millis(2900) } else { long };
+                            menu.crowd = taiga_sim::Waiting { names: vec!["Zoë".into(), "Max".into()], more: 3 };
+                            menu.opens_in = left;
                             Screen::Menu(menu)
                         }
                         "password" | "wrong" => {
