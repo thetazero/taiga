@@ -152,6 +152,7 @@ same! {
     sleep: Option<Sleep>,
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
+    times_died: u32,
 }
 
 /// A field of `Sim` that's new has to be told of too, unless clients needn't know it. Then it goes to the latter here.
@@ -200,6 +201,7 @@ const _: fn(Sim) = |sim| {
         sleep: _,
         waypoints: _,
         deaths: _,
+        times_died: _,
         // Not at all.
         crops: _,
         searched: _,
