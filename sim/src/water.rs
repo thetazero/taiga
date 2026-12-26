@@ -1397,6 +1397,33 @@ mod tests {
     }
 
     #[test]
+    fn a_trunk_that_got_thick_stays_as_water_rises() {
+        let mut sim = made::sim(1, 1);
+        sim.world.prepare(0, 0);
+        let p = IVec3::Y * (made::GROUND + 20);
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            (-1..=2).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
+        }
+        // A trunk and a column of water beside it, the lower half of both wet.
+        let (trunk, beside) = ([p, p + IVec3::Y], [p + IVec3::X, p + IVec3::new(1, 1, 0)]);
+        trunk.map(|p| sim.world.set(p, Block::ThinSpruceLog));
+        beside.map(|p| sim.world.set(p, Block::Air));
+        sim.world.set_soaked(trunk[0], Block::ThinSpruceLog, Some(14));
+        sim.world.set(beside[0], Block::Water);
+        let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
+        tick(&mut sim);
+        trunk.map(|p| sim.world.grow_block(p, Block::SpruceLog));
+        assert!(!sim.world.has_water(trunk[0]));
+        sim.world.set(beside[1], Block::Water);
+        tick(&mut sim);
+        assert_eq!(trunk.map(|p| sim.world.at(p)), [Some(Block::SpruceLog); 2]);
+        // One that's taken away leaves the water that was around it.
+        sim.world.set_soaked(trunk[0], Block::ThinSpruceLog, Some(14));
+        sim.world.grow_block(trunk[0], Block::Air);
+        assert_eq!(sim.world.at(trunk[0]), Some(Block::Water));
+    }
+
+    #[test]
     fn what_is_put_dry_into_moving_water_stays_dry() {
         for block in [Block::Fence, Block::Air] {
             let mut sim = made::sim(1, 1);
