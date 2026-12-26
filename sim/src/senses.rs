@@ -53,6 +53,13 @@ pub(crate) struct Creature {
     pub offers: Option<Item>,
 }
 
+impl Kind {
+    /// How far it keeps from players on its way somewhere: no one who walks there scares it.
+    pub(crate) fn keeps_off(self) -> f32 {
+        WALK_NOISE * self.wary() + 0.7
+    }
+}
+
 impl Creature {
     pub fn player(someone: Someone) -> Self {
         let Someone { id, player, input, .. } = someone;

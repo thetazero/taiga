@@ -170,6 +170,8 @@ saved! {
         ecology_time: Option<f64>,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
+        /// Older saves don't say.
+        times_died: Option<u32>,
         fires: Vec<Fire>,
         engines: Vec<Engine>,
         torches: Vec<Torch>,
@@ -234,6 +236,8 @@ saved! {
         selected: u32,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
+        /// Older saves don't say.
+        times_died: Option<u32>,
     }
 
     Slots { slots: Vec<Slot>, old: Vec<OldFood>, }
@@ -405,6 +409,8 @@ saved! {
         pile: f32, shown: Option<(u32, u32)>, outdated: bool,
         /// How much of the top block of its pile is eaten.
         eaten: Option<f32>,
+        /// Whether they're still building it.
+        unfinished: bool,
         /// When its land was last loaded, unless it was as this was saved.
         left: Option<f64>, }
     Nest {

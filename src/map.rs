@@ -341,7 +341,7 @@ impl Editor {
 
         let at = self.name();
         ui.boxed(at, Vec2::new(INSIDE, ROW), None, hud::CELL);
-        hud::text_field(ui, at + Vec2::new(4.0, 5.0), &waypoint.name);
+        hud::text_field(ui, at + Vec2::new(4.0, 5.0), "Name", &waypoint.name);
 
         for sign in Sign::ALL {
             let at = self.sign(sign);
@@ -518,13 +518,24 @@ const SKULL: Icon = Icon {
     up: 0.0,
 };
 
+/// How wide and high a small skull is.
+pub const SMALL: f32 = 9.0;
+
+/// A skull that's as big as a letter, for how often someone died.
+pub fn small_skull(ui: &mut Painter, corner: Vec2) {
+    paint_pixels(ui, corner, 1.0, &SKULL, SKULL.color);
+}
+
 fn paint_icon(ui: &mut Painter, middle: Vec2, icon: &Icon, color: Color) {
-    let corner = (middle - 4.5 * PIXEL).round();
+    paint_pixels(ui, (middle - 4.5 * PIXEL).round(), PIXEL, icon, color);
+}
+
+fn paint_pixels(ui: &mut Painter, corner: Vec2, pixel: f32, icon: &Icon, color: Color) {
     for (y, row) in icon.rows.iter().enumerate() {
         for (x, c) in row.chars().enumerate().filter(|&(_, c)| c != ' ') {
             let color = if c == '#' { color } else { DARK };
-            let at = corner + Vec2::new(x as f32, y as f32) * PIXEL;
-            ui.boxed(at, Vec2::splat(PIXEL), None, color);
+            let at = corner + Vec2::new(x as f32, y as f32) * pixel;
+            ui.boxed(at, Vec2::splat(pixel), None, color);
         }
     }
 }

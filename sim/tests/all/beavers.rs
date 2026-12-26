@@ -376,6 +376,23 @@ fn beavers_carry_logs_to_their_pile() {
 }
 
 #[test]
+fn beavers_bring_logs_to_a_lodge_that_they_build() {
+    let (mut sim, i) = lodge_with_logs(1);
+    let lodge = &mut sim.animals.ecology.lodges.all[i];
+    // As if they had only just begun it.
+    lodge.unfinished = true;
+    let middle = lodge.middle;
+    let cells = (-5..=5).flat_map(|x| (-5..=5).flat_map(move |z| (-8..6).map(move |y| middle + IVec3::new(x, y, z))));
+    let built = |sim: &Sim| cells.clone().filter(|p| sim.world.at(*p) == Some(Block::Lodge)).collect::<Vec<_>>();
+    for p in built(&sim) {
+        sim.world.set(p, if p.y <= WATER_LEVEL { Block::Water } else { Block::Air });
+    }
+    assert!(built(&sim).is_empty());
+    assert!(until(&mut sim, 240, |sim| built(sim).len() >= 8), "it brought no log");
+    assert!(sim.animals.ecology.lodges.all[i].unfinished && lying(&sim) == 0);
+}
+
+#[test]
 fn beavers_that_are_killed_drop_their_log() {
     let (mut sim, _) = lodge_with_logs(1);
     assert!(until(&mut sim, 120, carries) && lying(&sim) == 0);

@@ -12,6 +12,7 @@ pub(crate) use told::NewsKnown;
 use crate::air::Near;
 use crate::bees::Hive;
 use crate::changes::LogReader;
+use crate::chat::Said;
 use crate::chunk::{Chunk, SIZE};
 use crate::climate;
 use crate::cover::{CoverTold, RowNews};
@@ -152,6 +153,7 @@ same! {
     sleep: Option<Sleep>,
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
+    times_died: u32,
 }
 
 /// A field of `Sim` that's new has to be told of too, unless clients needn't know it. Then it goes to the latter here.
@@ -200,6 +202,7 @@ const _: fn(Sim) = |sim| {
         sleep: _,
         waypoints: _,
         deaths: _,
+        times_died: _,
         // Not at all.
         crops: _,
         searched: _,
@@ -368,6 +371,8 @@ pub struct News {
     pub(crate) finished: Option<Result<(), String>>,
     /// Where friends can join now, or why they can't.
     pub(crate) opened: Option<Result<String, String>>,
+    /// What was said since the last time.
+    pub(crate) said: Vec<Said>,
     /// How far the client is with loading, of 100. None once it has all that it needs, and the player is there.
     pub(crate) loading: Option<u8>,
     same: Same,
@@ -475,6 +480,7 @@ impl Teller {
             not_saved: None,
             finished: None,
             opened: None,
+            said: Vec::new(),
             loading: None,
             same: self.same.news(sim),
             death: self.death.news(&sim.death),

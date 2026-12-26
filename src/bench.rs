@@ -1,6 +1,7 @@
 //! Plays the game by itself without a window, as if on a screen that shows 60 frames per second, and tells how many of them
 //! come too late.
 
+use crate::chat::Chat;
 use crate::hud::Screen;
 use crate::render::{Renderer, open_gpu};
 use crate::settings::{Setting, Settings};
@@ -220,7 +221,7 @@ pub fn run(options: &Options) {
 
         let at = Instant::now();
         let camera = renderer.camera(&client, client.between(), true);
-        renderer.show(&view, &camera, &client, Some(&Screen::Playing));
+        renderer.show(&view, &camera, &client, Some(&Screen::Playing), &Chat::default());
         submitted.push_back(renderer.queue().submit([]));
         took.draw = at.elapsed();
 
