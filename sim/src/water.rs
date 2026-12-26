@@ -723,6 +723,7 @@ impl World {
     fn take_from_pool(&mut self, p: IVec3) {
         if self.is_wet_at(p) {
             self.flow.dried.entry(IVec2::new(p.x, p.z)).or_default().push(p.y);
+            self.flow.touched.push((p, false));
         }
     }
 
@@ -1207,7 +1208,8 @@ impl World {
             .filter(|pool| pool.kind == Kind::Free)
             .map(|pool| (pool.floor as f32, pool.level().min(pool.ceiling as f32)))
             .collect();
-        let mut was = without(was, flow.dried.get(&column).map_or(&[], |dried| dried));
+        // Only once: what's left comes down.
+        let mut was = without(was, &flow.dried.remove(&column).unwrap_or_default());
         was.extend(poured.then_some((p.y as f32, p.y as f32 + FULL)).filter(|_| known));
         let was = merged(was);
         let lost = self.make_column(flow, column, known.then_some(&was));
@@ -1490,6 +1492,8 @@ mod tests {
             cells.map(|p| sim.world.set_soaked(p, block, None));
             tick(&mut sim);
             assert!(cells.iter().all(|&p| !sim.world.is_wet_at(p)), "{block:?}, {is_icy}");
+            let left = sim.world.flow.pool_at(p).map_or(0.0, |i| sim.world.flow.pools[i as usize].water);
+            assert!(left < 0.01, "{block:?}, {is_icy}: {left}");
         }
     }
 
@@ -1511,6 +1515,27 @@ mod tests {
         tick(&mut sim);
         let wet = (0..DEEP).map(|y| sim.world.is_wet_at(p + IVec3::Y * y));
         assert_eq!(wet.collect::<Vec<_>>(), (0..DEEP).map(|y| y > 3).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn dry_cells_in_a_pond_take_only_their_own_water_away() {
+        for block in [Block::Fence, Block::Air] {
+            let mut sim = made::sim(1, 1);
+            sim.world.prepare(0, 0);
+            let p = IVec3::Y * (made::GROUND + 20);
+            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+                (-1..=9).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
+            }
+            let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
+            (0..9).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
+            (0..9).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Water));
+            tick(&mut sim);
+            let water = |sim: &Sim| sim.world.flow.pool_at(p).map_or(0.0, |i| sim.world.flow.pools[i as usize].water);
+            let before = water(&sim);
+            (0..2).for_each(|y| sim.world.set_soaked(p + IVec3::Y * y, block, None));
+            tick(&mut sim);
+            assert!((before - water(&sim) - 2.0).abs() < 0.05, "{block:?}: {before}, {}", water(&sim));
+        }
     }
 
     #[test]
