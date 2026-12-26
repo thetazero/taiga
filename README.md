@@ -14,7 +14,7 @@ cargo run --release
 
 It starts in late summer. Winter comes after nine days (a day is 16 minutes) and lasts ten more; get through it alive.
 
-Building it needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). Start a new world from the main menu, or load a saved one. Worlds are saved every minute and whenever the game is paused or closed.
+Building it needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). “Play” in the main menu has your worlds and the servers you've joined, and starts new worlds. Worlds are saved every minute and whenever the game is paused or closed.
 
 Your worlds, a file each in `saves`, your settings and who you are are in one folder, whichever version you play and wherever it is, so updating the game keeps them:
 
@@ -37,7 +37,7 @@ A new world can be hardcore, where whoever dies is out for 10 minutes, and have 
 
 ### Together
 
-Choose “Open to LAN” in the pause menu, and it shows up for others on your network under “Join a world”. If it doesn't, as some networks don't allow it, they can type in the address that the pause menu shows. A firewall has to let port 24543 through, UDP to see worlds and TCP to have others join yours. With `ufw` on Linux: `sudo ufw allow 24543`. They can play for as long as you're in the world. Until you open it, nobody can join, and it's closed again the next time you play it.
+Choose “Open to LAN” in the pause menu, and it shows up for others on your network under “Play”. If it doesn't, as some networks don't allow it, they can type in the address that the pause menu shows, under “Join a server”. A firewall has to let port 24543 through, UDP to see worlds and TCP to have others join yours. With `ufw` on Linux: `sudo ufw allow 24543`. They can play for as long as you're in the world. Until you open it, nobody can join, and it's closed again the next time you play it.
 
 To have a world that's there for everyone at any time, run it on a server.
 
@@ -51,13 +51,20 @@ taiga-server "World 1"
 
 That's a world you've played alone, by its name in the game. It can also be a file, like `worlds/Ours.taiga`, and if that isn't there yet, it starts a new world in it. Without either, it's a world called Server, which is with your others. A new one is hardcore with `--hardcore`, and has cheats on with `--cheats`. Later, change those in the `.json` file next to it, like `Server.json`, and start the server again. To build and run it: `cargo run --release -p taiga-server -- "World 1"`.
 
-- **Join** it under “Join a world”, where it's listed on the same network. From elsewhere, type in its address. Everyone needs the same version of the game as the server.
+- **Join** it under “Play”, where it's listed on the same network. From elsewhere, choose “Join a server” there, and type in its address. Once you've joined it, it stays in the list, with its password, so the next time takes one click. To take it off, select it and press Delete. The passwords are in `servers.txt`, next to the folder with your worlds, as plain text. Everyone needs the same version of the game as the server.
 - **With a password**, only those who know it can join: `taiga-server --password "long winter"`. The game asks for it. It isn't saved, so give it each time you start the server. Others who use that computer may see it among the running programs.
-- **With a whitelist**, only those on it can join: `taiga-server --whitelist friends.txt`. That's a file with an ID on each line, and a name after it, so that you know whose it is. Everyone finds theirs in the game under “Join a world”, with “Copy my ID”, and sends it to you: it's safe to share, as nobody can join with only that. The file is read again whenever it changes, and whoever you take off it is kicked. If the file is gone, the server goes on with what it said last. It works with a password, or without one.
+- **With a whitelist**, only those on it can join: `taiga-server --whitelist friends.txt`. That's a file with an ID on each line, and a name after it, so that you know whose it is. Everyone finds theirs in the game under “Join a server”, with “Copy my ID”, and sends it to you: it's safe to share, as nobody can join with only that. The file is read again whenever it changes, and whoever you take off it is kicked. If the file is gone, the server goes on with what it said last. It works with a password, or without one.
 
   ```
   34750f98bd59fcfc946da45aaabe933b Zoë
   # This is only a note.
+  ```
+- **With a limit of players**, only so many can play at once. Whoever comes when it's full is told so, and what the limit is. Set it in `taiga-server.json`, which the server writes next to the world when it first starts, and start the server again. `null` is no limit:
+
+  ```json
+  {
+    "max_players": 8
+  }
   ```
 - **Stop** it with Ctrl+C. It saves the world then, every minute, and when the last player leaves. Don't have the same world open in the game meanwhile.
 - **While nobody's there**, the world stands still. While anyone is, it goes on, even if they pause.
@@ -65,7 +72,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 - **Your things** are saved with the world, wherever it's run. Every version of the game on your computer is the same player, so they're still yours after an update. What makes you that player is the secret key in `player.key`, next to the folder with your worlds. Never send it to anyone. To be the same player on another computer, copy it there together with `player.txt`, before you play there: worlds that you haven't been in since there were keys know you by the number in that one. Keep a copy of both: without the key, you'd be someone new.
 - **How it's doing** is at `/metrics` on TCP port 24544, like `http://example.org:24544/metrics`, for [Prometheus](https://prometheus.io): `rate(taiga_tick_seconds_count[1m])` is the ticks per second, of which there should be 60 while anyone is there. It also tells how long ticks and new chunks take, where the time of a tick goes, and how many players there are. Anyone who can reach that port can read it. `--metrics` picks another.
 - **If it crashes**, it leaves a report in the folder `crashes` next to the world, which says what went wrong and in which version, but not the password. It also writes that to its log. In the container, that's `/data/crashes`, so it's still there after a restart.
-- **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0` or `:0.8.0-rc.2`. It needs a password in the environment variable `TAIGA_PASSWORD`, listens on TCP port 24543, with `/metrics` on 24544, and keeps its world in `/data`, which has to belong to user 1000. For a whitelist too, put it there, and its path in `TAIGA_WHITELIST`, like `/data/whitelist.txt`.
+- **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0` or `:0.8.0-rc.2`. It needs a password in the environment variable `TAIGA_PASSWORD`, listens on TCP port 24543, with `/metrics` on 24544, and keeps its world in `/data`, which has to belong to user 1000. For a whitelist too, put it there, and its path in `TAIGA_WHITELIST`, like `/data/whitelist.txt`. Its settings are in `/data/taiga-server.json`.
 
 | | |
 |---|---|
@@ -94,7 +101,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 
 ## Release
 
-On GitHub, Actions → Release → Run workflow, and type in a new version. It builds the game for Windows, Mac and Linux, and publishes them if all three work, and the server and the site as containers. A release candidate, like `0.8.0-rc.1`, does the same.
+On GitHub, Actions → Release → Run workflow, and type in a new version. It builds the game for Windows, Mac and Linux, publishes Windows and Linux if both work, with the server and the site as containers, and adds the Mac download when that's built. A release candidate, like `0.8.0-rc.1`, does the same.
 
 ## Sound
 

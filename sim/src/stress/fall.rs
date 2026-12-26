@@ -22,9 +22,14 @@ const CREAK: f32 = 0.6;
 /// Those this close together are about the same thing, in blocks.
 const TOGETHER: f32 = 20.0;
 /// How much what falls hurts, for each of its weight and block per second.
-const HURTS: f32 = 1.0;
+const HURTS: f32 = 0.1;
 /// Slow enough to fall less than a block each tick.
 const MAX_SPEED: f32 = 40.0;
+
+/// How much health a block takes from whoever it falls on.
+fn hurts(block: Block, speed: f32) -> f32 {
+    block.weight() * speed * HURTS
+}
 
 impl Block {
     /// Whether it stops what falls. Only snow doesn't, unless it's been made into a block to build with.
@@ -88,9 +93,7 @@ impl FallingBlock {
     fn hits(&self, animal: &Animal) -> bool {
         let overlap = |pos: Point, body: Body| body.touches(pos, Vec3::ONE);
         let before = Body { pos: animal.previous_pos, ..animal.body() };
-        // Beavers know how to stay clear of a tree that comes down.
-        let dodges = animal.kind.has_lodge() && (self.block.is_log() || self.block.is_leaves());
-        !dodges && !animal.is_dead() && overlap(self.pos, animal.body()) && !overlap(self.previous_pos, before)
+        !animal.is_dead() && overlap(self.pos, animal.body()) && !overlap(self.previous_pos, before)
     }
 
     fn touches(&self, player: &player::Player) -> bool {
@@ -191,7 +194,7 @@ impl Sim {
             falling.hold_still();
             falling.speed = (falling.speed + GRAVITY * TICK).min(MAX_SPEED);
             falling.pos.y -= falling.speed * TICK;
-            let hurts = falling.block.weight() * falling.speed * HURTS;
+            let hurts = hurts(falling.block, falling.speed);
             let animals = self.animals.all.iter().enumerate().filter(|(_, a)| falling.hits(a));
             hit.extend(animals.map(|(i, _)| (i, hurts, falling.middle())));
             for (id, player) in &players {
@@ -237,20 +240,13 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::Kind;
 
     #[test]
-    fn a_tree_that_comes_down_hurts_all_but_beavers() {
-        let falls = |block| FallingBlock {
-            block,
-            pos: Vec3::Y.into(),
-            previous_pos: (Vec3::Y * 9.0).into(),
-            speed: 1.0,
-            gives: Vec::new(),
-            has_hurt: Vec::new(),
-        };
-        let at = |kind| Animal::at(kind, Point::from(Vec3::Y + 0.5));
-        assert!(falls(Block::BirchLog).hits(&at(Kind::Wolf)) && falls(Block::Stone).hits(&at(Kind::Beaver)));
-        assert!(!falls(Block::BirchLog).hits(&at(Kind::Beaver)));
+    fn heavier_and_faster_blocks_hurt_more_but_a_tree_does_not_kill() {
+        assert!(hurts(Block::Stone, 10.0) > hurts(Block::Planks, 10.0));
+        assert!(hurts(Block::Planks, 20.0) > hurts(Block::Planks, 10.0));
+        // All 8 logs of a thick tree, each as fast as after some 5 blocks.
+        let tree = 8.0 * hurts(Block::SpruceLog, 15.0);
+        assert!((20.0..60.0).contains(&tree), "{tree}");
     }
 }

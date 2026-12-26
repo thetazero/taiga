@@ -10,12 +10,13 @@ use crate::map::Map;
 use crate::menu::{Menu, Page};
 use crate::render::{Renderer, open_gpu};
 use crate::scout;
+use crate::servers::Server;
 use crate::settings::{Setting, Settings};
 use crate::sight::Sight;
 use crate::staging::{self, Moored, full_crate};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
 use taiga_sim::character::Feature;
@@ -32,10 +33,12 @@ use taiga_sim::tables::TABLE_SLOTS;
 use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
 use taiga_sim::trains::{ENGINE, Link, Motor};
+use taiga_sim::worlds::Saved;
 use taiga_sim::young::Life;
 use taiga_sim::{
     Action, Animal, Block, Character, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Waypoint,
 };
+use taiga_sim::{NOT_LISTED, Nearby};
 
 /// In pixels.
 const SIZE: (u32, u32) = (1600, 900);
@@ -518,28 +521,13 @@ impl Options {
                             menu.error = Some("There's already a world called Long winter".into());
                             Screen::Menu(menu)
                         }
-                        "join" | "copied" | "unlisted" | "version" => {
+                        "servers" | "unlisted" | "version" | "full" => Screen::Menu(menu_with_servers(value)),
+                        "join" | "copied" => {
                             let mut menu = Menu::new(Page::Join, Settings::default());
-                            if value == "version" {
-                                let why = "it needs version dev-1a2b3c4d, and you have dev-5e6f7a8b";
-                                menu.error = Some(format!("Couldn't join: {why}"));
-                            }
-                            let id = taiga_sim::Key::from_secret([1; 32]).id();
-                            match value.as_str() {
-                                "copied" => menu.copied = Some(id),
-                                "unlisted" => {
-                                    let why = "you aren't on its whitelist. Send its owner your ID";
-                                    menu.error = Some(format!("Couldn't join: {why}"));
-                                }
-                                _ => {}
+                            if value == "copied" {
+                                menu.copied = Some(taiga_sim::Key::from_secret([1; 32]).id());
                             }
                             menu.address = "example.org:25000".into();
-                            let nearby = |(name, address): (&str, &str)| taiga_sim::Nearby {
-                                name: name.into(),
-                                address: address.into(),
-                            };
-                            let all = [("World 1", "192.168.1.24"), ("Server", "192.168.1.30:25000")];
-                            menu.list_nearby(all.into_iter().map(nearby).collect());
                             Screen::Menu(menu)
                         }
                         "loading" => {
@@ -575,7 +563,6 @@ impl Options {
                         }
                         "crashed" => Screen::Menu(Menu::new(Page::Crashed, Settings::default())),
                         "character" => Screen::Menu(Menu::new(Page::Character { paused: false }, Settings::default())),
-                        "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
                         "controls" => Screen::Menu(Menu::new(Page::Controls { paused: false }, Settings::default())),
                         "settings" => Screen::Menu(Menu::new(Page::Settings { paused: false }, Settings::default())),
                         _ => return None,
@@ -1403,4 +1390,34 @@ pub fn write(file: &str, (width, height): (u32, u32), pixels: &[u8]) {
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().expect("couldn't write the file");
     writer.write_image_data(pixels).expect("couldn't write the file");
+}
+/// Where a world is picked, with some of each kind, and what may go wrong.
+fn menu_with_servers(value: &str) -> Menu {
+    let ago = |hours: u64| SystemTime::now() - Duration::from_secs(hours * 3600);
+    let mut menu = Menu::new(Page::Play, Settings::default());
+    let world = |(name, day, hours): (&str, u32, u64)| Saved {
+        path: name.into(),
+        name: name.into(),
+        day: Some(day),
+        changed: Some(ago(hours)),
+        release: None,
+    };
+    menu.worlds = [("Home", 37, 5), ("World 1", 2, 90)].map(world).into();
+    let server = |(address, name, hours): (&str, Option<&str>, u64)| Server {
+        address: address.into(),
+        name: name.map(String::from),
+        password: None,
+        joined: ago(hours),
+    };
+    let servers = [("example.org", None, 1), ("192.168.1.30:25000", Some("Cabin"), 30)];
+    menu.list_servers(servers.map(server).into());
+    menu.list_nearby(vec![Nearby { name: "Long winter".into(), address: "192.168.1.24".into() }]);
+    let why = match value {
+        "unlisted" => NOT_LISTED,
+        "version" => "it needs version dev-1a2b3c4d, and you have dev-5e6f7a8b",
+        "full" => "it's full (8 of 8 players). Try again later",
+        _ => return menu,
+    };
+    (menu.error, menu.needs_id) = (Some(format!("Couldn't join: {why}")), value == "unlisted");
+    menu
 }
