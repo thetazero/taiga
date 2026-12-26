@@ -31,6 +31,8 @@ pub enum Page {
     Password,
     /// Until that world opens, if they're early.
     Opening,
+    /// Until they're let back in, if they died in a hardcore one.
+    Out,
     /// While a world is told of, which is here or elsewhere, until the player can be in it.
     Loading {
         here: bool,
@@ -154,6 +156,12 @@ pub struct Menu {
     pub opens_in: Duration,
     /// Who else waits for that.
     pub crowd: Waiting,
+    /// When they're let back in, if they're out.
+    pub back: Option<Instant>,
+    /// What they died of, if that's why they're out of the world that they were in.
+    pub died: Option<&'static str>,
+    /// Whether it's gone, or not ready, and they're trying to get back to it.
+    pub is_returning: bool,
     /// Whether the world that's played is elsewhere.
     pub is_guest: bool,
     /// Whether time stands still there.
@@ -177,7 +185,7 @@ const LETTERS: usize = ((WIDTH - 20.0) / LETTER) as usize;
 const ROW: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = 22.0;
 /// What does what.
-const CONTROLS: [(&str, &str); 24] = [
+const CONTROLS: [(&str, &str); 25] = [
     ("Mouse", "Look around"),
     ("W A S D", "Walk"),
     ("Left Shift", "Run"),
@@ -207,7 +215,7 @@ const CONTROLS: [(&str, &str); 24] = [
 const CONTROLS_WIDTH: f32 = 340.0;
 /// How far from the left what a key does is.
 const CONTROLS_INDENT: f32 = 140.0;
-const CONTROLS_ROW: f32 = 13.0;
+const CONTROLS_ROW: f32 = 12.0;
 /// With the gap below them.
 const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
 /// How many rows of the list are shown at once, with its headings.
@@ -338,6 +346,9 @@ impl Menu {
             loaded: 0,
             opens_in: Duration::ZERO,
             crowd: Waiting::default(),
+            back: None,
+            died: None,
+            is_returning: false,
             is_guest: false,
             is_paused: true,
             opened: None,
@@ -411,7 +422,7 @@ impl Menu {
                 button(&self.copy_id(), Action::CopyId),
                 button("Back", Action::Show(Page::Play)),
             ],
-            Page::Opening => vec![button("Cancel", Action::Show(Page::Play))],
+            Page::Opening | Page::Out => vec![button("Cancel", Action::Show(Page::Play))],
             Page::Loading { here } => vec![button("Cancel", Action::Show(Self::before_loading(here)))],
             Page::Password => {
                 let stars = "*".repeat(self.password.chars().count().min(PASSWORD_SHOWN));
@@ -575,7 +586,9 @@ impl Menu {
         match self.page {
             Page::Main => None,
             Page::Crashed | Page::Play => Some(Action::Show(Page::Main)),
-            Page::New | Page::Join | Page::Release | Page::Password | Page::Opening => Some(Action::Show(Page::Play)),
+            Page::New | Page::Join | Page::Release | Page::Password | Page::Opening | Page::Out => {
+                Some(Action::Show(Page::Play))
+            }
             Page::Loading { here } => Some(Action::Show(Self::before_loading(here))),
             Page::Controls { paused } => Some(Action::Show(Self::before_controls(paused))),
             Page::Settings { paused } | Page::Character { paused } => Some(Action::Show(Self::before_settings(paused))),
@@ -852,6 +865,17 @@ impl Menu {
         shown.into_iter().enumerate().map(|(i, row)| (row, corner + Vec2::new(0.0, i as f32 * ROW))).collect()
     }
 
+    /// How long they're still out.
+    fn back_in(&self) -> Duration {
+        self.back.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()))
+    }
+
+    /// Whether they should have been let in by now, but the server isn't back.
+    pub fn is_late(&self) -> bool {
+        let left = if self.page == Page::Out { self.back_in() } else { self.opens_in };
+        self.is_returning && left.is_zero()
+    }
+
     pub fn paint(&self, ui: &mut Painter) {
         let size = ui.size;
         if self.globe.is_none() {
@@ -873,24 +897,33 @@ impl Menu {
         }
         let warning = match self.page {
             Page::Crashed => CRASHED.map(String::from).to_vec(),
-            _ => self.asked.as_ref().map_or_else(Vec::new, warning),
+            _ => match self.died {
+                Some(death) => vec![death.into(), come_back(self.back_in())],
+                None => self.asked.as_ref().map_or_else(Vec::new, warning),
+            },
         };
         if !warning.is_empty() {
             top -= warning.len() as f32 * WARNING_ROW + 10.0;
         }
-        if self.page == Page::Opening {
-            let left = self.opens_in;
-            let (shown, letter, flash) = last_seconds(left).unwrap_or_else(|| (countdown(left), COUNTDOWN, 0.0));
+        if matches!(self.page, Page::Opening | Page::Out) {
+            let is_out = self.page == Page::Out;
+            let left = if is_out { self.back_in() } else { self.opens_in };
+            // Being let back in is no event.
+            let last = last_seconds(left).filter(|_| !is_out);
+            let (shown, letter, flash) = last.unwrap_or_else(|| (countdown(left), COUNTDOWN, 0.0));
             top -= 24.0;
             // It keeps its place while nobody's there, so that nothing jumps once someone comes.
-            if let Some(who) = self.crowd.told() {
-                ui.centered(top, &who, WHITE);
+            let who = self.crowd.told().filter(|_| !self.is_returning);
+            let gone = self.is_returning.then(|| "The server isn't ready. Trying again until it is...".to_string());
+            if let Some(told) = gone.or(who) {
+                ui.centered(top, &told, WHITE);
             }
             top -= LETTER * letter + 16.0;
             let x = ((size.x - shown.len() as f32 * LETTER * letter) / 2.0).round();
+            let shown = if self.is_late() { String::new() } else { shown };
             ui.big_text(x + letter / 2.0, top + letter / 2.0, letter, &shown, [0, 0, 0, 200]);
             let color = std::array::from_fn(|i| {
-                let [from, to] = [hud::YELLOW, WHITE].map(|color| f32::from(color[i]));
+                let [from, to] = [if is_out { WHITE } else { hud::YELLOW }, WHITE].map(|color| f32::from(color[i]));
                 (from + (to - from) * flash) as u8
             });
             ui.big_text(x, top, letter, &shown, color);
@@ -902,7 +935,9 @@ impl Menu {
             Page::Play => ("Play", 2.0),
             Page::Release => ("Another version", 2.0),
             Page::Join | Page::Password => ("Join a server", 2.0),
+            Page::Opening | Page::Out if self.is_late() => ("Waiting for the server", 2.0),
             Page::Opening => ("Opens in", 2.0),
+            Page::Out => ("You can come back in", 2.0),
             Page::Loading { .. } => ("Loading...", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),
@@ -1019,6 +1054,11 @@ impl Menu {
     }
 }
 
+/// What those who died are told, if they're out for this much longer.
+fn come_back(left: Duration) -> String {
+    if left.is_zero() { "You can come back now".into() } else { format!("You can come back in {}", countdown(left)) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1034,6 +1074,20 @@ mod tests {
             worlds: (0..count).map(world).collect(),
             ..Menu { page: Page::Play, ..Menu::new(Page::Main, Settings::default()) }
         }
+    }
+
+    #[test]
+    fn a_server_is_late_if_it_is_not_back_when_it_opens() {
+        let mut menu = Menu::new(Page::Opening, Settings::default());
+        for (left, is_returning, is_late) in [(9, true, false), (0, false, false), (0, true, true)] {
+            (menu.opens_in, menu.is_returning) = (Duration::from_secs(left), is_returning);
+            assert_eq!(menu.is_late(), is_late);
+        }
+        // The same for who's out.
+        (menu.page, menu.back) = (Page::Out, Some(Instant::now() + Duration::from_secs(60)));
+        assert!(!menu.is_late());
+        menu.back = None;
+        assert!(menu.is_late());
     }
 
     #[test]
@@ -1326,6 +1380,12 @@ mod tests {
     fn server(address: &str, joined: u64) -> Server {
         let joined = SystemTime::UNIX_EPOCH + Duration::from_secs(joined);
         Server { address: address.into(), name: None, password: None, joined }
+    }
+
+    #[test]
+    fn who_died_is_told_when_they_can_come_back() {
+        assert_eq!(come_back(Duration::from_secs(600)), "You can come back in 10:00");
+        assert_eq!(come_back(Duration::ZERO), "You can come back now");
     }
 
     /// The headings, and what's under them.

@@ -561,12 +561,26 @@ impl Options {
                             menu.loaded = 40;
                             Screen::Menu(menu)
                         }
-                        "opening" | "opens" => {
+                        // With the server gone meanwhile, or not.
+                        "opening" | "opens" | "returning" => {
                             let mut menu = Menu::new(Page::Opening, Settings::default());
                             let long = std::time::Duration::from_secs(3 * 3600 + 25 * 60 + 7);
                             let left = if value == "opens" { std::time::Duration::from_millis(2900) } else { long };
                             menu.crowd = taiga_sim::Waiting { names: vec!["Zoë".into(), "Max".into()], more: 3 };
                             menu.opens_in = left;
+                            menu.is_returning = value == "returning";
+                            Screen::Menu(menu)
+                        }
+                        // Kicked, who died in a hardcore world, and joining it again.
+                        "kicked" => {
+                            let mut menu = Menu::new(Page::Main, Settings::default());
+                            menu.died = Some("You were crushed.");
+                            menu.back = Some(std::time::Instant::now() + std::time::Duration::from_secs(9 * 60 + 49));
+                            Screen::Menu(menu)
+                        }
+                        "out" => {
+                            let mut menu = Menu::new(Page::Out, Settings::default());
+                            menu.back = Some(std::time::Instant::now() + std::time::Duration::from_secs(9 * 60 + 49));
                             Screen::Menu(menu)
                         }
                         "password" | "wrong" => {
