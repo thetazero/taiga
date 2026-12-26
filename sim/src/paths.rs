@@ -76,6 +76,8 @@ const KEEPS_DIGGING: f32 = 5.0;
 /// far they check, in blocks.
 const CLEAR_AHEAD: [f32; 2] = [3.0, 1.0];
 const CHECKS: f32 = 0.5;
+/// How many times as often it looks for fires, so that it doesn't cut the corner of one.
+const FIRE_CHECKS: i32 = 10;
 /// By how much they turn aside for that, in radians: never back to what they run from.
 const TURNS_ASIDE: [f32; 5] = [0.0, 0.4, 0.8, 1.2, FRAC_PI_2];
 /// How close they come to the middle of a cell before they go on.
@@ -393,10 +395,13 @@ impl<'a> Ground<'a> {
             // Its sides may be over a drop, however deep, as its middle holds it up.
             let sides = [next(aside, f32::INFINITY)?, next(-aside, f32::INFINITY)?];
             here = next(Vec3::ZERO, DOWN as f32)?;
-            let mut there = pos + way * (i as f32 * CHECKS);
-            there.y = here.height();
-            let fire = self.world.fire_at(&Body { pos: there, ..*body });
-            if fire.is_some_and(|fire| starts_in.is_none_or(|p| !same(p, fire))) {
+            let burns = |j: i32| {
+                let mut there = pos + way * ((i as f32 - j as f32 / FIRE_CHECKS as f32) * CHECKS);
+                there.y = here.height();
+                let fire = self.world.fire_at(&Body { pos: there, ..*body });
+                fire.is_some_and(|fire| starts_in.is_none_or(|p| !same(p, fire)))
+            };
+            if (0..FIRE_CHECKS).any(burns) {
                 return None;
             }
             meets_water |= here.is_wet() || sides.into_iter().any(Spot::is_wet);
