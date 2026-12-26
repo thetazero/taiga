@@ -449,14 +449,15 @@ impl Options {
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
-                // Like `text,hitboxes,chunks`. With `--time`, it knows how many frames there are in a second.
+                // Like `text,hitboxes,chunks,ticks=60`. With `--time`, it knows how many frames there are in a second. There's
+                // no server here to say how many ticks.
                 "--debug" => {
                     for part in value.split(',') {
                         match part {
                             "text" => options.debug.text = true,
                             "hitboxes" => options.debug.hitboxes = true,
                             "chunks" => options.debug.chunks = true,
-                            _ => return None,
+                            _ => options.debug.ticks = Some(part.strip_prefix("ticks=")?.parse().ok()?),
                         }
                     }
                 }

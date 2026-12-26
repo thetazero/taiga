@@ -460,7 +460,9 @@ impl Boat {
         let is_water = |p: IVec3| world.has_water(p);
         let along = Quat::from_rotation_y(-self.yaw) * Vec3::Z * self.along(section);
         let p = (self.pos + along + Vec3::Y * 0.05).floor().as_ivec3();
-        let is_open = |p: &IVec3| is_water(*p) || world.at(*p).is_some_and(|b| !b.is_solid());
+        // Not past what sticks out of the water that's around it.
+        let is_covered = |p: IVec3| is_water(p) && world.fill(p) > world.standing_height(p.x, p.y, p.z);
+        let is_open = |p: &IVec3| is_covered(*p) || world.at(*p).is_some_and(|b| !b.is_solid());
         let start = (0..=LEDGE).map(|y| p - IVec3::Y * y).take_while(is_open).find(|&p| is_water(p))?;
         (start.y..).map(|y| start.with_y(y)).take_while(|&p| is_water(p)).last()
     }
@@ -1687,12 +1689,16 @@ mod tests {
     fn it_floats_in_the_water_over_slabs() {
         let mut sim = crate::made::sim(1, 1);
         let p = IVec3::Y * (crate::made::GROUND + 20);
-        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
-            sim.world.set(p + IVec3::new(x, 0, z), Block::Water);
-            sim.world.set(p + IVec3::new(x, 0, z), Block::Slab);
-        }
-        let boat = Boat { pos: (p.as_vec3() + Vec3::new(0.5, 0.8, 0.5)).into(), ..built(&[1; 3], Hull::Wood) };
-        assert_eq!(boat.surface(&sim.world), Some((p.y as f32 + sim.world.fill(p), true)));
+        let mut over = |block: Block, fill: u8, up: f32| {
+            for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+                sim.world.set_soaked(p + IVec3::new(x, 0, z), block, Some(fill));
+            }
+            let boat = Boat { pos: (p.as_vec3() + Vec3::new(0.5, up, 0.5)).into(), ..built(&[1; 3], Hull::Wood) };
+            boat.surface(&sim.world)
+        };
+        assert_eq!(over(Block::Slab, 14, 0.8), Some((p.y as f32 + 0.875, true)));
+        // Not on what's higher than the water.
+        assert_eq!((over(Block::Slab, 2, 0.5), over(Block::TopSlab, 14, 1.0)), (None, None));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use crate::heading::{self, ahead};
 use crate::paths::Aim;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
-use crate::senses::Creature;
+use crate::senses::{Creature, Who};
 use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec3};
 
@@ -432,8 +432,8 @@ impl Sim {
             fish.until_turn = random.between(0.5, 1.5);
         } else if fish.until_turn <= 0.0 {
             let distance = |p: &Point| p.distance(fish.pos);
-            let school = others.iter().filter(|c| c.kind == Some(fish.kind) && fish.kind != Kind::Pike).map(|c| c.pos);
-            // Not itself.
+            let is_like_it = |c: &&Creature| c.kind == Some(fish.kind) && c.who != Who::Animal(fish.tag);
+            let school = others.iter().filter(|c| is_like_it(c) && fish.kind != Kind::Pike).map(|c| c.pos);
             let near = school.filter(|p| (CLOSE..SCHOOL).contains(&distance(p)));
             let nearest = near.min_by(|a, b| distance(a).total_cmp(&distance(b)));
             fish.heading = match nearest {

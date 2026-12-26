@@ -392,6 +392,8 @@ mod tests {
             becomes(world, 0.0, 1.5);
             assert!(!world.has_water(p) && world.ice_in(p).is_some_and(Block::is_ice), "{block:?}");
             assert!(world.at(p) == Some(block) && world.standing_height(p.x, p.y, p.z) >= crate::water::FULL);
+            let on_top = world.top_of_item_holder(p.as_vec3().into()).map(|top| top - p.y as f32);
+            assert!(on_top.is_some_and(|up| up >= crate::water::FULL), "{block:?}: what lies there is on it");
             // Snow lies on it, and not in it.
             world.pile(p, 3);
             assert_eq!((world.buried(p), world.snow_on(p)), (0, 3), "{block:?}");

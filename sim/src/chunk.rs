@@ -86,12 +86,16 @@ impl ChunkPos {
 
     /// Every position within `radius`, nearest first.
     pub fn within(self, radius: i32) -> Vec<Self> {
-        let mut all: Vec<_> = (-radius..=radius)
-            .flat_map(|x| (-radius..=radius).map(move |z| Self::new(self.x + x, self.z + z)))
-            .filter(|p| p.distance_squared(self) <= radius * radius)
-            .collect();
+        let mut all: Vec<_> = self.around(radius).collect();
         all.sort_by_key(|p| p.distance_squared(self));
         all
+    }
+
+    /// The same in no particular order, which is quicker.
+    pub(crate) fn around(self, radius: i32) -> impl Iterator<Item = Self> {
+        (-radius..=radius)
+            .flat_map(move |x| (-radius..=radius).map(move |z| Self::new(self.x + x, self.z + z)))
+            .filter(move |p| p.distance_squared(self) <= radius * radius)
     }
 }
 

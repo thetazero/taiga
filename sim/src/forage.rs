@@ -619,9 +619,7 @@ mod tests {
     fn settled() -> Sim {
         let mut sim = made::sim(1, 4);
         sim.animals.spawning = false;
-        while !sim.world.is_settled() {
-            sim.tick(&Input::default());
-        }
+        made::settle(&mut sim);
         sim
     }
 

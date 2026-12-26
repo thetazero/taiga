@@ -137,8 +137,11 @@ impl Line {
             (self.velocity, self.floats) = (Vec3::ZERO, false);
             return false;
         }
-        if world.has_water_with(cell, block) {
-            let deep = world.has_water(cell + IVec3::Y);
+        let deep = world.has_water(cell + IVec3::Y);
+        // A block may hold it up over the water that's around that.
+        let surface = self.pos.with_y(cell.y as f32 + world.fill(cell));
+        let is_held = world.is_soaked_with(cell, block) && !deep && world.top_of_item_holder(surface).is_some();
+        if world.has_water(cell) && !is_held {
             let up = if deep { 1.0 } else { cell.y as f32 + world.fill(cell) - self.pos.y };
             self.pos.y += up * (8.0 * TICK);
             self.velocity = world.current(self.pos + Vec3::NEG_Y * DRAFT);
@@ -413,7 +416,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Berry, Cure, Meat, Piece};
+    use crate::{Berry, Block, Cure, Meat, Piece};
 
     const BERRIES: Item = Item::Berries(Berry::Blueberry);
 
@@ -478,6 +481,24 @@ mod tests {
         inventory.lift(CHEST_FROM, true);
         assert!(inventory.bait(CHEST_FROM).is_none());
         assert_eq!(inventory.on_cursor().unwrap().1 + inventory.slots()[0].unwrap().1, 1005);
+    }
+
+    #[test]
+    fn a_line_floats_over_a_slab_and_lies_on_one_with_little_water_at_its_foot() {
+        for (fill, floats) in [(14, true), (4, false)] {
+            let mut world = crate::made::world(1, 1);
+            let p = IVec3::Y * (crate::made::GROUND + 20);
+            world.prepare(0, 0);
+            world.set_soaked(p, Block::Slab, Some(fill));
+            let pos = Point::from(p.as_vec3() + Vec3::new(0.5, 1.5, 0.5));
+            let (on, bitten, pulled) = (None, None, None);
+            let mut line =
+                Line { pos, previous_pos: pos, velocity: Vec3::ZERO, on, caught: false, floats: false, bitten, pulled };
+            let plops = (0..200).filter(|_| line.step(&world, pos)).count();
+            assert_eq!((plops, line.floats), (usize::from(floats), floats));
+            let up = line.pos.y - p.y as f32;
+            assert!((up - if floats { 0.875 } else { 0.5 }).abs() < 0.02, "{up}");
+        }
     }
 
     #[test]

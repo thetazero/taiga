@@ -451,9 +451,7 @@ mod tests {
     fn rivals_that_are_close_get_heated_until_one_leaves() {
         let mut sim = crate::made::sim(1, 4);
         sim.animals.spawning = false;
-        while !sim.world.is_settled() {
-            sim.tick(&crate::Input::default());
-        }
+        crate::made::settle(&mut sim);
         sim.time = (23.0 + 7.0 / 24.0) * DAY;
         let near = sim.player.pos.xz();
         let mut columns = (0..1600).map(|i| near + Vec2::new((i % 40) as f32 - 20.0, (i / 40) as f32 - 20.0));

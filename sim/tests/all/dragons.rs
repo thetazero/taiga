@@ -13,9 +13,7 @@ fn field(years: f32, food: f32, off: f32) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     (sim.collapses, sim.flows) = (false, false);
     sim.time = 0.5 * DAY;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     sim.time = 0.5 * DAY;
     let feet = sim.player.pos.floor().as_ivec3();
     for (x, z) in (-60..=60).flat_map(|x| (-60..=60).map(move |z| (x, z))) {

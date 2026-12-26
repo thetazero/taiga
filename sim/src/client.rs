@@ -281,6 +281,7 @@ pub struct Client {
     said: Vec<Said>,
     /// How far it is with loading, of 100, until the player is there.
     loading: Option<u8>,
+    ticks_per_second: Option<u32>,
 }
 
 impl Deref for Client {
@@ -398,6 +399,7 @@ impl Client {
             opened: None,
             said: Vec::new(),
             loading: None,
+            ticks_per_second: None,
         };
         client.learn(first);
         Ok(client)
@@ -410,6 +412,7 @@ impl Client {
         self.opened = news.opened.take().or(self.opened.take());
         self.said.append(&mut news.said);
         self.loading = news.loading;
+        self.ticks_per_second = news.ticks_per_second.or(self.ticks_per_second);
         let before = self.seen.time;
         self.seen.learn(news);
         self.is_still = self.seen.time == before;
@@ -469,6 +472,11 @@ impl Client {
     /// Whether the world is elsewhere.
     pub fn is_guest(&self) -> bool {
         self.link.is_far()
+    }
+
+    /// How many ticks a second the server says it runs. None until it has for a second.
+    pub fn ticks_per_second(&self) -> Option<u32> {
+        self.ticks_per_second
     }
 
     /// Whether time stands still while they've paused: if nobody else is there, and not on a separate server.
@@ -597,9 +605,7 @@ mod tests {
 
     /// Let time pass until everything near the player is loaded.
     fn settle(mut sim: Sim) -> Sim {
-        while !sim.world.is_settled() {
-            sim.tick(&Input::default());
-        }
+        made::settle(&mut sim);
         sim
     }
 
@@ -1142,6 +1148,17 @@ mod tests {
     }
 
     #[test]
+    fn everyone_is_told_how_many_ticks_a_second_the_server_runs() {
+        let mut party = Party::of_two(calm(), 0.05, 0.0);
+        let told = |party: &Party| [0, 1].map(|i| party.all[i].client.ticks_per_second().unwrap());
+        party.play(2.5);
+        assert!(told(&party).iter().all(|rate| (59..=61).contains(rate)), "{:?}", told(&party));
+        party.takes = 0.05;
+        party.play(3.0);
+        assert!(told(&party).iter().all(|rate| (19..=21).contains(rate)), "{:?}", told(&party));
+    }
+
+    #[test]
     fn a_teller_says_little_when_little_changes() {
         let mut sim = settle(made::sim(1, 4));
         let mut teller = Teller::default();
@@ -1439,6 +1456,8 @@ mod tests {
         rate: f64,
         /// The server's tick takes until then.
         busy: f64,
+        /// How long each of them takes.
+        takes: f64,
         /// When each frame was.
         frames: Vec<f64>,
     }
@@ -1448,7 +1467,8 @@ mod tests {
             let (telling, told) = channel();
             let mut server = Server::of(settle(sim), None, telling);
             server.tell(&[]);
-            let mut party = Self { server, all: Vec::new(), now: 0.0, rate: 60.0, busy: 0.0, frames: Vec::new() };
+            let mut party =
+                Self { server, all: Vec::new(), now: 0.0, rate: 60.0, busy: 0.0, takes: 0.0, frames: Vec::new() };
             party.add(HERE, told, 0.0, 0.0);
             party
         }
@@ -1546,6 +1566,7 @@ mod tests {
                 if ticks {
                     // Rounded up, or it could be just before it's due.
                     assert!(self.server.pass(std::time::Duration::from_secs_f64(at + 1e-7)));
+                    self.busy = self.busy.max(self.now + self.takes);
                 } else {
                     self.server.hear(first.to_server.pop_front().unwrap().1);
                 }
