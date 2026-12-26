@@ -1,8 +1,11 @@
 //! Hardcore worlds, where dying keeps a player out for a while. That goes by the real time where the world runs, also while
 //! it doesn't.
 
-use crate::Sim;
-use std::time::SystemTime;
+use crate::players::PlayerId;
+use crate::{Action, Sim};
+use std::collections::HashMap;
+use std::sync::{Arc, PoisonError, RwLock};
+use std::time::{Duration, SystemTime};
 
 /// How long dying keeps a player out, in real seconds.
 const OUT: f64 = 10.0 * 60.0;
@@ -19,7 +22,37 @@ fn left(died_at: f64, now: f64) -> f64 {
     if since.abs() < OUT { (OUT - since).min(OUT) } else { 0.0 }
 }
 
+/// When those died who may still be out, for whoever lets players in. All copies are of the same one.
+#[derive(Clone, Default)]
+pub(crate) struct Outs(Arc<RwLock<HashMap<PlayerId, f64>>>);
+
+impl Outs {
+    pub fn set(&self, died: HashMap<PlayerId, f64>) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = died;
+    }
+
+    /// How much longer this player is out. None if they can come in.
+    pub fn left(&self, player: PlayerId) -> Option<Duration> {
+        let died_at = *self.0.read().unwrap_or_else(PoisonError::into_inner).get(&player)?;
+        Some(left(died_at, now())).filter(|left| *left > 0.0).map(Duration::from_secs_f64)
+    }
+}
+
 impl Sim {
+    /// When everyone died who's dead, in a hardcore world, also those who aren't here.
+    pub(crate) fn deaths_of_players(&self) -> HashMap<PlayerId, f64> {
+        let others = self.others.iter().chain(&self.away).map(|p| (p.id, p.death, p.died_at));
+        let all = std::iter::once((self.id, self.death, self.died_at)).chain(others);
+        all.filter_map(|(id, death, died_at)| Some((id, death.and(died_at)?))).filter(|_| self.rules.hardcore).collect()
+    }
+
+    /// Whoever comes back after they were out starts again at once.
+    pub(crate) fn come_back(&mut self) {
+        if self.rules.hardcore && self.death.is_some() {
+            self.act(&Action::Respawn);
+        }
+    }
+
     /// Find out how long the player is still out.
     pub(crate) fn count_down(&mut self) {
         let died_at = self.died_at.filter(|_| self.rules.hardcore && self.death.is_some());
@@ -31,7 +64,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::damage::Damage;
-    use crate::{Action, Input, made, vitals};
+    use crate::{Input, made, vitals};
 
     #[test]
     fn the_dead_are_out_for_ten_minutes() {
@@ -63,6 +96,33 @@ mod tests {
         *sim.died_at.as_mut().unwrap() -= OUT;
         sim.act(&Action::Respawn);
         assert!(sim.death.is_none() && sim.died_at.is_none());
+    }
+
+    #[test]
+    fn it_is_known_who_is_out_also_once_they_left() {
+        let (me, friend) = (PlayerId(4), PlayerId(5));
+        let outs = |sim: &Sim| {
+            let outs = Outs::default();
+            outs.set(sim.deaths_of_players());
+            [me, friend].map(|id| outs.left(id).map(|left| left.as_secs_f64().ceil()))
+        };
+        let mut sim = dead(true);
+        sim.id = me;
+        sim.join(friend);
+        assert_eq!(outs(&sim), [Some(OUT), None]);
+        sim.part(me);
+        assert_eq!(outs(&sim), [Some(OUT), None]);
+        // They start again once they're back, but not any earlier.
+        sim.join(me);
+        for (since, is_out) in [(0.0, true), (OUT, false)] {
+            sim.as_player(me, |sim| {
+                sim.died_at = sim.died_at.map(|at| at - since);
+                sim.come_back();
+                assert_eq!(sim.death.is_some(), is_out);
+            });
+            assert_eq!(outs(&sim)[0].is_some(), is_out);
+        }
+        assert_eq!(outs(&dead(false)), [None; 2]);
     }
 
     #[test]

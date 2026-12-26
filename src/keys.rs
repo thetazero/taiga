@@ -20,6 +20,7 @@ pub fn meaning(key: &Key, location: KeyLocation, physical: PhysicalKey) -> Optio
             NamedKey::Space => Some(KeyCode::Space),
             NamedKey::Tab => Some(KeyCode::Tab),
             NamedKey::F3 => Some(KeyCode::F3),
+            NamedKey::F5 => Some(KeyCode::F5),
             NamedKey::F11 => Some(KeyCode::F11),
             NamedKey::ArrowUp => Some(KeyCode::ArrowUp),
             NamedKey::ArrowDown => Some(KeyCode::ArrowDown),

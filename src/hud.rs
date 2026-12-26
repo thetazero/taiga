@@ -9,6 +9,7 @@ use crate::map::{self, Map};
 use crate::menu::{Menu, Page};
 use crate::mesh::{self, FACES};
 use crate::models::Model;
+use crate::perspective::Viewpoint;
 use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 use taiga_sim::character::LONGEST_NAME;
@@ -268,6 +269,7 @@ pub fn paint(
     screen: &Screen,
     size: (u32, u32),
     view_proj: &Mat4,
+    from: &Viewpoint,
     named: &[(Vec3, String)],
     told: Option<String>,
     chat: &Chat,
@@ -291,8 +293,10 @@ pub fn paint(
         let shut = (sleep.time / SHUT).min(1.0);
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [4, 5, 10, (shut * 215.0) as u8]);
     } else if is_aiming {
-        aim(&mut ui, sim, view_proj);
-        if let Some(text) = told.or_else(|| sim.boat_lacks()) {
+        aim(&mut ui, sim, view_proj, from);
+        if from.is_aimed()
+            && let Some(text) = told.or_else(|| sim.boat_lacks())
+        {
             beside_crosshair(&mut ui, &text);
         }
     }
@@ -390,15 +394,18 @@ fn countdown(seconds: u32) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// The crosshair, and an outline of what it's on.
-fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
+/// The crosshair, and an outline of what it's on. Seen from the front, the player looks at something else than the middle.
+fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4, from: &Viewpoint) {
     let middle = (ui.size / 2.0).floor();
     if sim.animal_in_reach().is_some() {
         // It would be hit, rather than what's behind it.
+        if !from.is_aimed() {
+            return;
+        }
         ui.rect(middle.x - 5.0, middle.y - 1.0, 11.0, 3.0, RED);
         ui.rect(middle.x - 1.0, middle.y - 5.0, 3.0, 11.0, RED);
     } else if let Some(target) = sim.target() {
-        let eye = sim.player.eye(1.0);
+        let eye = from.eye;
         if let Some(litter) = Litter::at(&sim.world, target.pos) {
             outline_litter(ui, eye, litter, view_proj);
         }
@@ -416,6 +423,9 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
                 outline(ui, eye, part, view_proj);
             }
         }
+    }
+    if !from.is_aimed() {
+        return;
     }
     ui.rect(middle.x - 4.0, middle.y, 9.0, 1.0, WHITE);
     ui.rect(middle.x, middle.y - 4.0, 1.0, 9.0, WHITE);
