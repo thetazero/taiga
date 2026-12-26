@@ -66,6 +66,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
     "max_players": 8
   }
   ```
+- **While it starts**, which takes longest with a new world, whoever joins is told that it's starting up, and how far it is.
 - **Stop** it with Ctrl+C. It saves the world then, every minute, and when the last player leaves. Don't have the same world open in the game meanwhile.
 - **While nobody's there**, the world stands still. While anyone is, it goes on, even if they pause.
 - **From the internet**, TCP port 24543 has to be open, or forwarded to that computer. `--port` picks another, which goes after the address: `example.org:25000`. Anyone who can reach it can join, so give it a whitelist, or a password, and a long one, as there's no limit to how often someone can guess. The password itself is never sent, but the connection isn't encrypted, so others on the way could still listen in, or take over. A VPN keeps them out. Only join servers whose owner you trust: while you join, they could pretend to be you on another server.

@@ -3,6 +3,7 @@
 use crate::key::{Key, Me, Signed};
 use crate::nearby::Teller;
 use crate::news::News;
+use crate::overview::Progress;
 use crate::players::PlayerId;
 use crate::seats::Seats;
 use crate::server::{Heard, Request};
@@ -262,6 +263,8 @@ pub(crate) struct Door {
     pub address: String,
     /// Who may be in the world, if only some may.
     pub listed: Option<Listed>,
+    /// Whether the world is ready.
+    ready: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -269,12 +272,14 @@ pub(crate) struct Door {
 impl Door {
     /// For a world that's called this, and loaded this far around players. `inside` is who's in it by the
     /// game it's part of. Whoever's taken off the whitelist has to be kicked by the server, which is told of it.
+    /// `starting` is how far the world is with getting ready, if it isn't: until `let_in`, whoever comes is only told that.
     pub fn open(
         port: u16,
         name: &str,
         load_radius: i32,
         inside: Option<PlayerId>,
         guard: Guard,
+        starting: Option<Arc<Progress>>,
         heard: Sender<Heard>,
     ) -> Result<Self, String> {
         let mut whitelist = guard.whitelist.map(Whitelist::open).transpose()?;
@@ -287,9 +292,16 @@ impl Door {
         let mut teller = Teller::new(name, port).ok();
         let closed = Arc::new(AtomicBool::new(false));
         let is_closed = closed.clone();
-        let password: Option<Arc<str>> = guard.password.map(Arc::from);
-        let known = listed.clone();
-        let seats = Seats::new(guard.most);
+        let ready = Arc::new(AtomicBool::new(starting.is_none()));
+        let check = Arc::new(Check {
+            load_radius,
+            inside,
+            password: guard.password,
+            listed: listed.clone(),
+            seats: Seats::new(guard.most),
+            progress: starting.unwrap_or_default(),
+            ready: ready.clone(),
+        });
         let run = move || {
             let mut last_read = Instant::now();
             while !is_closed.load(Ordering::Relaxed) {
@@ -306,19 +318,21 @@ impl Door {
                 }
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let (heard, password) = (heard.clone(), password.clone());
-                        let (listed, seats) = (known.clone(), seats.clone());
+                        let (heard, check) = (heard.clone(), check.clone());
                         // It's fine if they leave again at once.
-                        let _ = spawn("friend", move || {
-                            let (password, listed) = (password.as_deref(), listed.as_ref());
-                            drop(let_in(stream, load_radius, inside, password, listed, &seats, &heard))
-                        });
+                        let _ = spawn("friend", move || drop(let_in(stream, &check, &heard)));
                     }
                     Err(_) => std::thread::sleep(LOOKS),
                 }
             }
         };
-        Ok(Self { address, listed, closed, thread: Some(spawn("door", run).map_err(|error| error.to_string())?) })
+        let thread = Some(spawn("door", run).map_err(|error| error.to_string())?);
+        Ok(Self { address, listed, ready, closed, thread })
+    }
+
+    /// The world is ready.
+    pub fn let_in(&self) {
+        self.ready.store(true, Ordering::Relaxed);
     }
 }
 
@@ -355,16 +369,35 @@ fn here() -> Ipv4Addr {
     address().unwrap_or(Ipv4Addr::LOCALHOST)
 }
 
-/// Pass on what a client says to the server, until it's gone.
-fn let_in(
-    stream: TcpStream,
+/// What whoever wants in is told, and has to pass.
+struct Check {
     load_radius: i32,
     inside: Option<PlayerId>,
-    password: Option<&str>,
-    listed: Option<&Listed>,
-    seats: &Seats,
-    heard: &Sender<Heard>,
-) -> io::Result<()> {
+    password: Option<String>,
+    listed: Option<Listed>,
+    seats: Seats,
+    /// How far the world is with getting ready, until it is.
+    progress: Arc<Progress>,
+    ready: Arc<AtomicBool>,
+}
+
+impl Check {
+    /// Why someone who has shown who they are, and knows the password, can't come in. None if there's only to be a seat.
+    fn refuses(&self, id: PlayerId) -> Option<String> {
+        if self.listed.as_ref().is_some_and(|listed| !listed.has(id)) {
+            Some(NOT_LISTED.into())
+        } else if Some(id) == self.inside {
+            Some("you're in that world already".into())
+        } else if !self.ready.load(Ordering::Relaxed) {
+            Some(format!("it's still starting up ({}%). Try again soon", self.progress.percent()))
+        } else {
+            None
+        }
+    }
+}
+
+/// Pass on what a client says to the server, until it's gone.
+fn let_in(stream: TcpStream, check: &Check, heard: &Sender<Heard>) -> io::Result<()> {
     static CLIENTS: AtomicU64 = AtomicU64::new(1);
     prepare(&stream)?;
     let mut writer = Writer::new(stream.try_clone()?)?;
@@ -376,6 +409,7 @@ fn let_in(
     // Before anything else is told of the world.
     let mut with = [0; 32];
     getrandom::fill(&mut with).map_err(io::Error::other)?;
+    let password = check.password.as_deref();
     writer.send(&Welcome::Prove { with, has_password: password.is_some() })?;
     // Those who don't know that there's a password leave here, and come back with it.
     let proof: Proof = reader.receive()?;
@@ -385,18 +419,15 @@ fn let_in(
     if password.is_some_and(|password| !proof.password.is_some_and(|proof| is_proof(&proof, password, &with))) {
         return writer.send(&Welcome::Wrong);
     }
-    if listed.is_some_and(|listed| !listed.has(id)) {
-        return writer.send(&Welcome::Refused(NOT_LISTED.into()));
-    }
-    if Some(id) == inside {
-        return writer.send(&Welcome::Refused("you're in that world already".into()));
+    if let Some(why) = check.refuses(id) {
+        return writer.send(&Welcome::Refused(why));
     }
     // It's theirs until the server has been told that they're gone.
-    let _seat = match seats.take(id) {
+    let _seat = match check.seats.take(id) {
         Ok(seat) => seat,
         Err(why) => return writer.send(&Welcome::Refused(why)),
     };
-    writer.send(&Welcome::In(load_radius))?;
+    writer.send(&Welcome::In(check.load_radius))?;
     stream.set_read_timeout(Some(SILENCE))?;
     let client = CLIENTS.fetch_add(1, Ordering::Relaxed);
     let (news, told) = std::sync::mpsc::channel::<News>();
@@ -488,6 +519,22 @@ mod tests {
         assert_eq!(why("11").unwrap(), "it needs version 0.4.0, and you have an older one");
         // Only what's in it counts, not what it's called.
         assert!(why(&told_version("12", "dev-1a2b3c4d")).is_none());
+    }
+
+    #[test]
+    fn a_world_that_is_not_ready_only_says_how_far_it_is() {
+        let progress = Arc::new(Progress::default());
+        progress.reach(0.4);
+        let (heard, _server) = std::sync::mpsc::channel();
+        let guard = Guard { password: Some("owl".into()), ..Guard::default() };
+        let door = Door::open(0, "", 1, None, guard, Some(progress), heard).unwrap();
+        let address = format!("127.0.0.1:{}", door.address.rsplit_once(':').unwrap().1);
+        let why = |password| join(&address, &Key::from_secret([41; 32]), PlayerId(0), Some(password)).err();
+        // Those who can't come in anyway hear that first.
+        assert_eq!(why("elk"), Some(Refusal::Password { is_wrong: true }));
+        assert_eq!(why("owl"), Some(Refusal::Other("it's still starting up (40%). Try again soon".into())));
+        door.let_in();
+        assert_eq!(why("owl"), None);
     }
 
     #[test]
