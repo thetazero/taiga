@@ -19,7 +19,7 @@ use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::rails::{Rolled, holds, pulls_down};
 use crate::shape::Part;
-use crate::stress::Loads;
+use crate::stress::Load;
 use crate::trains::{Link, Motor};
 use crate::wood::Wood;
 use crate::{Block, Player, Point, Sim, Sound, TICK, Target, World, eases};
@@ -462,13 +462,20 @@ impl Sled {
                 .filter_map(|&(part, min, max)| Some((Part { min, max, capped: false }.hit(from, direction)?.0, part)));
             hits.min_by(|a, b| a.0.total_cmp(&b.0))
         };
+        let [on_it, frame] = self.boxes(links);
+        // What's in a car is behind its sides.
+        nearest(&on_it).or_else(|| nearest(&frame))
+    }
+
+    /// All that can be hit of it, and where that is before it's turned: what's on it, and the rest.
+    pub(crate) fn boxes(&self, links: [bool; 2]) -> [Vec<(SledPart, Vec3, Vec3)>; 2] {
         let size = self.crate_size();
         let half = Vec3::new(size / 2.0, 0.0, size / 2.0);
         let crates = (0..CRATES).filter(|&i| self.crates[i].is_some()).map(|i| {
             let at = self.crate_at(i);
             (SledPart::Crate(i), at - half, at + half + Vec3::Y * size)
         });
-        let on_it: Vec<_> = crates.chain(self.motor.map(|_| (SledPart::Motor, MOTOR.0, MOTOR.1))).collect();
+        let on_it = crates.chain(self.motor.map(|_| (SledPart::Motor, MOTOR.0, MOTOR.1))).collect();
         let (min, max) = self.frame();
         let top = if self.kind == SledKind::TrainCar { SIDES } else { max.y };
         let (near, far, high) = LINK;
@@ -476,10 +483,9 @@ impl Sled {
             let (from, to) = if end == 0 { (-far, -near) } else { (near, far) };
             (SledPart::Link(end), Vec3::new(min.x, 0.05, from), Vec3::new(max.x, high, to))
         };
-        let frame: Vec<_> =
+        let frame =
             (0..2).filter(|&end| links[end]).map(link).chain([(SledPart::Frame, min, max.with_y(top))]).collect();
-        // What's in a car is behind its sides.
-        nearest(&on_it).or_else(|| nearest(&frame))
+        [on_it, frame]
     }
 
     /// The cell that the surface is in when it floats.
@@ -762,9 +768,11 @@ impl Sim {
     }
 
     /// Rails break under more than they hold.
-    pub(crate) fn strain_rails(&mut self, loads: &Loads) {
-        for (&cell, &load) in &loads.rails {
-            let Some(rails) = self.world.at(cell).filter(|rails| load > holds(rails.rail_metal())) else { continue };
+    pub(crate) fn strain_rails(&mut self, loads: &[Load]) {
+        for &(cell, load) in loads.iter().flat_map(|load| &load.rails) {
+            // Something else may have broken them just now.
+            let rails = self.world.at(cell).filter(|b| b.rails().is_some() && load > holds(b.rail_metal()));
+            let Some(rails) = rails else { continue };
             self.block_noise(Sound::Break, rails, cell);
             self.break_block(cell, rails);
         }

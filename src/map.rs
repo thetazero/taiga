@@ -305,9 +305,9 @@ enum Spot {
 }
 
 impl Editor {
-    /// Beside a mark, but clear of the time and the vitals.
+    /// Beside a mark, but clear of the time, the vitals and who's in bed.
     fn new(layout: &Layout, mark: Vec2) -> Self {
-        let most = layout.size - EDITOR - Vec2::new(4.0, hud::VITALS.y);
+        let most = layout.size - EDITOR - Vec2::new(4.0, hud::VITALS_AND_BEDS.y);
         let right = mark.x + 14.0;
         // On the other side, if there's no room.
         let x = if right > most.x { mark.x - 14.0 - EDITOR.x } else { right };
@@ -341,7 +341,7 @@ impl Editor {
 
         let at = self.name();
         ui.boxed(at, Vec2::new(INSIDE, ROW), None, hud::CELL);
-        hud::text_field(ui, at + Vec2::new(4.0, 5.0), &waypoint.name);
+        hud::text_field(ui, at + Vec2::new(4.0, 5.0), "Name", &waypoint.name);
 
         for sign in Sign::ALL {
             let at = self.sign(sign);
@@ -518,13 +518,24 @@ const SKULL: Icon = Icon {
     up: 0.0,
 };
 
+/// How wide and high a small skull is.
+pub const SMALL: f32 = 9.0;
+
+/// A skull that's as big as a letter, for how often someone died.
+pub fn small_skull(ui: &mut Painter, corner: Vec2) {
+    paint_pixels(ui, corner, 1.0, &SKULL, SKULL.color);
+}
+
 fn paint_icon(ui: &mut Painter, middle: Vec2, icon: &Icon, color: Color) {
-    let corner = (middle - 4.5 * PIXEL).round();
+    paint_pixels(ui, (middle - 4.5 * PIXEL).round(), PIXEL, icon, color);
+}
+
+fn paint_pixels(ui: &mut Painter, corner: Vec2, pixel: f32, icon: &Icon, color: Color) {
     for (y, row) in icon.rows.iter().enumerate() {
         for (x, c) in row.chars().enumerate().filter(|&(_, c)| c != ' ') {
             let color = if c == '#' { color } else { DARK };
-            let at = corner + Vec2::new(x as f32, y as f32) * PIXEL;
-            ui.boxed(at, Vec2::splat(PIXEL), None, color);
+            let at = corner + Vec2::new(x as f32, y as f32) * pixel;
+            ui.boxed(at, Vec2::splat(pixel), None, color);
         }
     }
 }
@@ -542,17 +553,17 @@ fn ahead(player: &Player) -> Vec2 {
     Vec2::new(player.yaw.sin(), -player.yaw.cos())
 }
 
-/// Where on a screen of this size to show what's past its edge: on the way there from the middle, but clear of the time and
-/// the vitals. None if it isn't past it.
+/// Where on a screen of this size to show what's past its edge: on the way there from the middle, but clear of the time,
+/// the vitals and who's in bed. None if it isn't past it.
 fn at_edge(size: Vec2, p: Vec2) -> Option<Vec2> {
     let (middle, away) = (size / 2.0, p - size / 2.0);
     let past = (away.abs() / (middle - MARGIN)).max_element();
     (past > 1.0).then(|| {
         let at = middle + away / past;
-        let (top, bottom) = (hud::TIME + MARGIN, size.y - hud::VITALS.y - MARGIN);
+        let (top, bottom) = (hud::TIME + MARGIN, size.y - hud::VITALS_AND_BEDS.y - MARGIN);
         let y = if at.x > size.x - CLOCK {
             at.y.max(top)
-        } else if at.x < hud::VITALS.x + MARGIN {
+        } else if at.x < hud::VITALS_AND_BEDS.x + MARGIN {
             at.y.min(bottom)
         } else {
             at.y
@@ -1327,7 +1338,7 @@ mod tests {
 
         // Not under the time or the vitals.
         assert!(at_edge(size, Vec2::new(9000.0, -4500.0)).unwrap().y > hud::TIME);
-        assert!(at_edge(size, Vec2::new(-8000.0, 5100.0)).unwrap().y < 600.0 - hud::VITALS.y);
+        assert!(at_edge(size, Vec2::new(-8000.0, 5100.0)).unwrap().y < 600.0 - hud::VITALS_AND_BEDS.y);
     }
 
     #[test]
@@ -1341,7 +1352,7 @@ mod tests {
             let top = name_at_edge(size, edge, &name);
             assert!(top.x - half >= 2.0 && top.x + half <= size.x - 2.0, "{edge} {top}");
             assert!(top.y >= 2.0 && top.y + LETTER <= size.y - 2.0, "{edge} {top}");
-            let is_over_vitals = edge.x < hud::VITALS.x && top.y + LETTER > size.y - hud::VITALS.y;
+            let is_over_vitals = edge.x < hud::VITALS_AND_BEDS.x && top.y + LETTER > size.y - hud::VITALS_AND_BEDS.y;
             assert!(!is_over_vitals, "{edge} {top}");
         }
     }

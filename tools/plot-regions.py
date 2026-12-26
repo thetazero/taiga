@@ -38,7 +38,7 @@ COLORS = {
     "eagle": "#ef6c00", "deer": "#c77b30", "hare": "#b39d7a", "rat": "#78716c", "chipmunk": "#e59866",
     "beaver": "#212121", "grouse": "#9c6b9e", "jay": "#3f7fd9", "great tit": "#c0ca33", "warbler": "#9ccc65",
     "chaffinch": "#ec8f8f", "robin": "#e53935", "goose": "#8fa3ad", "perch": "#2e9e73", "pike": "#33691e",
-    "salmon": "#fa8072",
+    "salmon": "#fa8072", "squirrel": "#b7410e", "cones": "#7b4a2b",
 }
 
 
@@ -123,7 +123,7 @@ def eaten(folder, out, row=None):
         return total[0], total[-1]
 
     kinds = list(dict.fromkeys(r["animal"] for r in table(folder, "populations")))
-    parts = [("Hunters that nothing hunts", [k for k in kinds if k not in eaten_by]),
+    parts = [("Hunters that nothing hunts", [k for k in kinds if k in eats and k not in eaten_by]),
              ("Prey", [k for k in kinds if k in eaten_by]), ("What grows", [f for f in grows if f in eaten_by])]
     columns = 5
     count = sum(-(-len(names) // columns) for _, names in parts)
@@ -194,8 +194,8 @@ def places(folder, out):
 
 
 def year(folder, out):
-    """The same on each day of the last year, as an animation. What lives in caves isn't in it."""
-    days, squares, hidden = 24, 100, ("bat", "beetle", "salamander", "cave spider")
+    """The same on each day of the last year, as an animation. What lives in caves isn't in it, nor are dragons."""
+    days, squares, hidden = 24, 100, ("ice dragon", "bat", "beetle", "salamander", "cave spider")
     kinds = [k for k in dict.fromkeys(r["animal"] for r in table(folder, "populations")) if k not in hidden]
     grids = {k: np.zeros((days, squares, squares)) for k in kinds}
     for r in table(folder, "year"):
@@ -354,6 +354,29 @@ def herds(folder, out):
     plt.close(fig)
 
 
+def dragons(folder, out):
+    """How many ice dragons there are, and what became of them, by year."""
+    rows = table(folder, "dragons")
+    years = [int(r["year"]) for r in rows]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(13, 3.6))
+    for name, color in (("dragons", BLUE), ("nests", ORANGE)):
+        left.plot(years, [int(r[name]) for r in rows], color=color, lw=1.6, label=name if name == "dragons" else "with a nest")
+    for name, color in (("born", GREW), ("starved or old", DIM), ("killed", EATEN), ("melted", FROZE)):
+        right.plot(years[1:], np.cumsum([int(r[name]) for r in rows[1:]]), color=color, lw=1.6, label=name)
+    for ax, title in ((left, "Ice dragons"), (right, "Ice dragons: what became of them since the start")):
+        bare(ax)
+        ax.set_title(title, loc="left", fontsize=10)
+        ax.set_ylim(0)
+        ax.set_xlabel("years")
+        ax.xaxis.set_major_locator(plt.MaxNLocator(8, integer=True))
+        ax.grid(axis="y", color=GRID, lw=0.6)
+        ax.tick_params(length=0)
+        ax.legend(frameon=False, fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out / "dragons.png", dpi=110)
+    plt.close(fig)
+
+
 def refill(folder, out):
     if not (folder / "refill.csv").exists():
         return
@@ -387,7 +410,7 @@ if __name__ == "__main__":
     folder = Path(sys.argv[1])
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else folder
     out.mkdir(parents=True, exist_ok=True)
-    for draw in (populations, changes, eaten, places, year, bank, herds, refill):
+    for draw in (populations, changes, eaten, places, year, bank, herds, dragons, refill):
         draw(folder, out)
     if len(sys.argv) > 3:
         changes(folder, out, int(sys.argv[3]))

@@ -1,6 +1,7 @@
 //! Birds' nests, and the chicks in them. Nests and eggs are part of the populations in `ecology`: a bird that's fat
 //! enough lays an egg, and if it's kept warm and nobody takes it, it hatches. A bird of its kind that sits on it keeps it
-//! warm, whichever that is, and so does a warm room. One that got too cold never hatches, and goes bad.
+//! warm, whichever that is, and so does a warm room. One that got too cold never hatches, and goes bad. One
+//! that a tame goose laid only hatches once there's a free bed near for the gosling: see `beds`.
 //!
 //! A bird that finds no place for a nest, as where snow lies, lays no egg.
 //!
@@ -65,7 +66,7 @@ const ASHORE: i32 = 4;
 /// Ticks between seeing to all of them.
 const TICKS: u32 = 30;
 /// How far from its middle a bird is in it.
-const IN: f32 = 0.7;
+pub(crate) const IN: f32 = 0.7;
 /// How close to its nest a dragon is to see to it, and how much higher or lower than where it lies that may be, in blocks.
 const BESIDE: f32 = 4.0;
 const UNEVEN: i32 = 3;
@@ -151,6 +152,11 @@ impl Nest {
     /// Whether a bird sat on it not long ago, or it's in a warm room.
     pub(crate) fn is_warm(&self, time: f64) -> bool {
         time - self.warm_at < STAYS_WARM
+    }
+
+    /// Whether any of its eggs still has to be kept warm to be ready to hatch.
+    fn needs_warmth(&self) -> bool {
+        self.eggs.iter().any(|egg| egg.is_alive() && !egg.hatches(self.kind))
     }
 
     /// Whether there are eggs in it that become numbers once its land isn't loaded, or that died.
@@ -259,9 +265,9 @@ impl Animal {
     }
 }
 
-/// One that hatched in a lair lies where its nest was, beside its mother. In a cave there's only room in the middle.
+/// One that hatched in a lair lies where its nest was, beside its mother.
 pub(crate) fn lair_of_young(nests: &[Nest], life: &Life, lair: Lair) -> Lair {
-    let is_its = |n: &&Nest| life.mother > 0 && n.mother == life.mother && lair.mouth.is_none();
+    let is_its = |n: &&Nest| life.mother > 0 && n.mother == life.mother;
     let nest = nests.iter().find(is_its).and_then(|n| n.place);
     Lair { at: nest.unwrap_or(lair.at), ..lair }
 }
@@ -272,7 +278,7 @@ fn reach(kind: Kind) -> i32 {
 }
 
 /// The middle of a nest, where a bird sits.
-fn middle(p: IVec3) -> Point {
+pub(crate) fn middle(p: IVec3) -> Point {
     Point::from(p.as_vec3() + Vec3::new(0.5, 0.06, 0.5))
 }
 
@@ -406,11 +412,12 @@ impl World {
 impl Sim {
     /// A place for a dragon's nest.
     fn place_in_lair(&self, nest: &Nest) -> Option<IVec3> {
-        let lair = self.world.land.lair_near(nest.pos, dragons::RANGE).or_else(|| {
+        // Any other peak that is near is not its own.
+        let lair = self.world.land.lair_near(nest.pos, 16.0).or_else(|| {
             let mother = self.animals.living().find(|a| a.life.id == nest.mother);
             mother.and_then(|m| m.lair)
         })?;
-        self.world.lair_site(&lair)
+        self.world.lair_site(&self.world.raised(lair))
     }
 
     /// See to all nests, and which birds near players have one.
@@ -431,6 +438,7 @@ impl Sim {
         let sits = |a: &&Animal| !a.is_chick() && (a.in_nest || a.dozes && a.nest.is_some());
         let sitting: Vec<_> = self.animals.living().filter(sits).collect();
         nests.iter_mut().filter(|n| self.keeps_warm(n, &sitting)).for_each(|n| n.warm_at = self.time);
+        self.leave_ready_eggs(&mut nests);
         self.settle_in_beds(&mut nests);
         self.adopt_nests(&mut nests);
         let chicks = self.animals.all.iter().filter(|a| a.is_chick() && !a.is_dead());
@@ -465,14 +473,25 @@ impl Sim {
         sitting.iter().any(|a| a.kind == nest.kind && is_there(a)) || self.temperature(p) >= WARM
     }
 
+    /// Let geese leave eggs that only wait for a bed for the gosling: tame ones for a bed of their own, or they could never
+    /// sleep in it, and those that are wild again for good, or they could never go after their herd.
+    fn leave_ready_eggs(&self, nests: &mut [Nest]) {
+        let waits = |n: &&mut Nest| n.mother > 0 && n.eggs.iter().any(|egg| egg.tame) && !n.needs_warmth();
+        for nest in nests.iter_mut().filter(waits) {
+            let is_elsewhere = |bed: IVec3| nest.place.is_some_and(|p| !same(p, bed));
+            let leaves = |a: &Animal| !a.life.tame || a.bed.is_some_and(is_elsewhere);
+            if self.animals.living().any(|a| a.life.id == nest.mother && leaves(a)) {
+                nest.mother = 0;
+            }
+        }
+    }
+
     /// Eggs in a bed are for the goose that has it now, unless it has others.
     fn settle_in_beds(&mut self, nests: &mut [Nest]) {
         let Animals { all, ecology, .. } = &mut self.animals;
         for goose in all.iter_mut().filter(|a| a.life.tame && !a.is_dead() && !a.is_young()) {
-            let Some(i) = goose.bed.and_then(|bed| nests.iter().position(|n| n.place.is_some_and(|p| same(p, bed))))
-            else {
-                continue;
-            };
+            let Some(bed) = goose.bed else { continue };
+            let Some(i) = nests.iter().position(|n| n.place.is_some_and(|p| same(p, bed))) else { continue };
             let has_others = |n: &Nest| goose.life.id > 0 && n.mother == goose.life.id && !n.eggs.is_empty();
             if nests[i].eggs.is_empty() || nests.iter().any(has_others) {
                 continue;
@@ -502,7 +521,8 @@ impl Sim {
             };
             let has_none = |id: u32| id == 0 || nests.iter().all(|n| n.mother != id);
             let adopts = |a: &&mut &mut Animal| {
-                a.kind == nest.kind && a.pos.distance(middle(p)) < tame::NEST_LEFT && has_none(a.life.id)
+                let is_near = a.kind == nest.kind && a.pos.distance(middle(p)) < tame::NEST_LEFT;
+                is_near && has_none(a.life.id) && (a.bed.is_none() || nest.needs_warmth())
             };
             if let Some(goose) = tame.iter_mut().find(adopts) {
                 nests[i].mother = ecology.name(&mut goose.life);
@@ -630,7 +650,7 @@ impl Sim {
         let at = middle(p);
         let distance = bird.pos.distance(at);
         if distance < IN {
-            bird.until_flight -= TICK;
+            bird.until_flight -= bird.since_it_decided();
             if bird.until_flight > 0.0 || tired {
                 bird.asleep = tired;
                 bird.step(&self.world, Vec3::ZERO, false);
@@ -639,7 +659,7 @@ impl Sim {
             }
             return false;
         }
-        bird.until_nest -= TICK;
+        bird.until_nest -= bird.since_it_decided();
         if tired {
             bird.until_nest = bird.until_nest.min(TURNS_IN);
         }
@@ -668,14 +688,15 @@ impl Sim {
         }
         let at = middle(p);
         let tired = is_bedtime || goose.is_tired(self.hour());
-        goose.until_nest = (goose.until_nest - TICK).min(if tired { TURNS_IN } else { f32::INFINITY });
+        goose.until_nest =
+            (goose.until_nest - goose.since_it_decided()).min(if tired { TURNS_IN } else { f32::INFINITY });
         let is_there = goose.pos.distance(at) < IN;
         let random = &mut self.animals.random;
         if is_there && goose.until_nest <= 0.0 {
             goose.until_flight = random.between(SITS.0, SITS.1);
             goose.until_nest = goose.until_flight + random.between(RETURNS.0, RETURNS.1);
         }
-        goose.until_flight = (goose.until_flight - TICK).max(0.0);
+        goose.until_flight = (goose.until_flight - goose.since_it_decided()).max(0.0);
         let sits = is_there && (tired || goose.until_flight > 0.0);
         if !sits && (is_there || goose.until_nest > 0.0) {
             return false;
@@ -718,9 +739,10 @@ impl Sim {
     /// Where one that just hatched is in its nest, if that's loaded.
     pub(crate) fn in_nest(&self, chick: &Newborn) -> Option<Point> {
         chick.kind.nests()?;
-        // Not only its mother may have sat on it.
-        let is_its = |n: &&Nest| (n.mother > 0 && n.mother == chick.life.mother) || n.pos.distance(chick.pos) < 0.1;
-        let nest = self.animals.ecology.nests.iter().find(is_its)?;
+        // Not only its mother may have sat on it, and she may have another.
+        let nests = &self.animals.ecology.nests;
+        let is_mothers = |n: &&Nest| n.mother > 0 && n.mother == chick.life.mother;
+        let nest = nests.iter().find(|n| n.pos.distance(chick.pos) < 0.1).or_else(|| nests.iter().find(is_mothers))?;
         let p = nest.place.filter(|p| self.world.is(*p, Block::holds_eggs))?;
         let there = self.animals.all.iter().filter(|a| a.is_chick() && a.pos.distance(middle(p)) < IN).count();
         let aside = Vec2::from_angle(there as f32 * 2.1) * 0.13;
@@ -744,7 +766,7 @@ mod tests {
             world.set(home + IVec3::new(x, 0, z), Block::Snow);
             world.set(home + IVec3::new(x, 1, z), Block::of_snow(3));
         }
-        let lair = Lair { at: home, mouth: None, age: 100.0 };
+        let lair = Lair { at: home, age: 100.0 };
         let mut sim = Sim::empty(world, Player::at(middle(home + IVec3::X * 60)));
         let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
         (dragon.life, dragon.lair) = (Life { id: 1, ..Life::aged(lair.age) }, Some(lair));

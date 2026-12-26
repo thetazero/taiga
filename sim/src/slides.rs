@@ -358,7 +358,7 @@ mod tests {
     /// Nor does it at the edge of a cliff, or on narrow ledges.
     #[test]
     fn snow_does_not_stand_in_towers_on_mountains() {
-        has_no_towers(&[(1, 0.5, 700, -620)]);
+        has_no_towers(&[(1, 0.5, 700, -1000)]);
     }
 
     #[test]

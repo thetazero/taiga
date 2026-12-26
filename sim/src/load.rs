@@ -52,7 +52,12 @@ impl Item {
             Item::Cabbage | Item::Sauerkraut => 0.1,
             Item::Turnip | Item::RoastTurnip => 0.05,
             Item::Stick | Item::Charcoal => 0.05,
-            Item::Berries(_) | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
+            Item::Berries(_)
+            | Item::Mushroom
+            | Item::SmokedMushroom
+            | Item::SaltedMushroom
+            | Item::Grain
+            | Item::Cone => 0.02,
             Item::Flour => 0.02,
             Item::Egg | Item::RoastEgg | Item::Wax => 0.02,
             Item::DragonEgg | Item::RoastDragonEgg => 3.0,

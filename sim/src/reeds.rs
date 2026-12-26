@@ -1,6 +1,7 @@
 //! Reeds: two blocks high, in stands along banks and shores, and by the pools of bogs. They're generated, eaten and come
 //! up by their lower block, and the upper one follows it.
 
+use crate::chunk::{Chunk, HEIGHT};
 use crate::noise::smoothstep;
 use crate::{Block, World};
 use glam::IVec3;
@@ -15,6 +16,16 @@ pub(crate) fn root_in(ground: Block, above_water: i32) -> bool {
 /// How likely they are in a column by water. `stand` is noise: most shores are in between stands, which are dense.
 pub(crate) fn density(stand: f32) -> f32 {
     0.8 * smoothstep(0.05, 0.25, stand)
+}
+
+impl Chunk {
+    /// The upper block goes when what's under it isn't reeds anymore.
+    pub(crate) fn drop_reeds_top(&mut self, x: i32, y: i32, z: i32) {
+        let is_top = y + 1 < HEIGHT && self.get(x, y + 1, z) == Block::ReedsTop;
+        if is_top && self.get(x, y, z) != Block::Reeds {
+            self.set(x, y + 1, z, Block::Air);
+        }
+    }
 }
 
 impl World {

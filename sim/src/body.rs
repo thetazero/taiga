@@ -31,6 +31,9 @@ pub(crate) enum InSnow {
     Wades(u8),
     /// The same, but it's on its way down.
     Dives,
+    /// It goes through, and floats in it with its feet this many blocks under the top, or stands on the ground if that's
+    /// higher: as animals do.
+    Swims(f32),
 }
 
 /// How fast someone goes in loose snow who'd go this fast on top of it, when so much of them is under where they float.
@@ -93,8 +96,10 @@ impl World {
         let (parts, snow) = match (block.filter(|_| p.y >= 0).and_then(always_stops), body.in_snow) {
             (Some(part), _) => ([part, None, None], None),
             (None, InSnow::Solid) => (self.find_obstacles(p, body), None),
-            (None, InSnow::Wades(sinks)) if holds => (self.all_but_loose_snow(p, body), self.floats_at(p, sinks)),
-            (None, _) => (self.all_but_loose_snow(p, body), None),
+            (None, InSnow::Wades(sinks)) if holds => {
+                (self.all_but_loose_snow(block, p, body), self.floats_at(p, sinks))
+            }
+            (None, _) => (self.all_but_loose_snow(block, p, body), None),
         };
         let snow = snow.map(|height| Part { min: Vec3::ZERO, max: Vec3::ONE.with_y(height), capped: false });
         parts.into_iter().chain([snow]).flatten().map(move |part| part.moved(at))
@@ -113,11 +118,11 @@ impl World {
     }
 
     /// What of a cell stops those who wade through loose snow.
-    fn all_but_loose_snow(&self, p: IVec3, body: &Body) -> [Option<Part>; 3] {
-        let Some(block) = self.at(p).filter(|_| p.y >= 0) else {
+    fn all_but_loose_snow(&self, block: Option<Block>, p: IVec3, body: &Body) -> [Option<Part>; 3] {
+        let Some(block) = block.filter(|_| p.y >= 0) else {
             return [Some(Part { min: Vec3::ZERO, max: Vec3::ONE, capped: false }), None, None];
         };
-        match self.steps(p) {
+        match block.stairs().and_then(|_| self.steps(p)) {
             _ if body.fits_flaps && block.is_flap() => [None; 3],
             _ if block.lying_snow().is_some_and(|(_, packed)| !packed) => [None; 3],
             Some(steps) => steps.parts(),
@@ -164,6 +169,103 @@ impl World {
             self.at(p).is_some_and(|b| b.is_top_slab() || b.is_shut_trapdoor()) || self.steps(p).is_some_and(is_open);
         is_under && at.y < p.y as f32 + 0.5
     }
+}
+
+/// What's in the cells around a body as it moves for a tick, looked up once, as an animal needs it several times in a tick.
+pub(crate) struct Surroundings {
+    /// The lowest cell and the highest that were looked at.
+    lo: IVec3,
+    hi: IVec3,
+    /// What stops the body, from the corner of its cell, and which that is from `lo`.
+    stops: Vec<(IVec3, Part)>,
+    pub has_loose_snow: bool,
+    pub has_water: bool,
+    pub has_web: bool,
+}
+
+impl Surroundings {
+    /// Of a body that may go from `low` to `high` from where it is. It mustn't be one that wades, as what stops those depends
+    /// on where they go.
+    pub fn new(world: &World, body: &Body, low: Vec3, high: Vec3) -> Self {
+        debug_assert!(!matches!(body.in_snow, InSnow::Wades(_)));
+        // More than a sweep keeps free, so that rounding never makes it look anywhere else.
+        let (lo, hi) = body.cells_within(low - 2.0 * GAP, high + 2.0 * GAP);
+        // From one lower, because fences are higher than their block.
+        let lo = lo - IVec3::Y;
+        let blocks = Lookup::new(world);
+        let mut around =
+            Self { lo, hi, stops: Vec::with_capacity(16), has_loose_snow: false, has_water: false, has_web: false };
+        for p in cells_between(lo, hi) {
+            let block = blocks.at(p);
+            if block == Some(Block::Air) && p.y >= 0 {
+                continue;
+            }
+            around.has_water |= block.is_some_and(Block::is_water);
+            around.has_web |= block == Some(Block::Web);
+            let may_have_snow = |b: Block| b.stands_in_snow() || b.lying_snow().is_some();
+            around.has_loose_snow |= !around.has_loose_snow
+                && block.is_some_and(may_have_snow)
+                && world.snow_at(p).is_some_and(|(_, packed)| !packed);
+            let parts = world.obstacles(block, p, Vec3::ZERO, body, false);
+            around.stops.extend(parts.map(|part| (p - lo, part)));
+        }
+        around
+    }
+
+    /// Whether a body is inside of something solid. None if it's not all in what was looked at.
+    pub fn touches(&self, body: &Body) -> Option<bool> {
+        let (base, min, max) = body.local();
+        let mut parts = self.within(base, min, max)?;
+        Some(parts.any(|part| overlap(min, max, &part)))
+    }
+
+    /// The same as the body's `free_distance`.
+    pub fn free_distance(&self, world: &World, body: &Body, axis: usize, distance: f32) -> f32 {
+        if distance == 0.0 {
+            return 0.0;
+        }
+        let (base, min, max) = body.local();
+        let (swept_min, swept_max) = swept((min, max), axis, distance);
+        match self.within(base, swept_min, swept_max) {
+            Some(parts) => free_among(parts, (min, max), axis, distance),
+            None => body.free_distance(world, axis, distance),
+        }
+    }
+
+    /// What stops it, from `base`, if it was looked at everywhere in this box.
+    fn within(&self, base: IVec3, min: Vec3, max: Vec3) -> Option<impl Iterator<Item = Part>> {
+        // Across the seam of the world, or it'd be a long way.
+        let lo = Point::from(self.lo.as_vec3()) - Point::from(base.as_vec3());
+        let (lo, size) = (lo.as_ivec3(), self.hi - self.lo);
+        let (from, to) = (min.floor().as_ivec3() - IVec3::Y, max.floor().as_ivec3());
+        let is_known = from.cmpge(lo).all() && to.cmple(lo + size).all();
+        is_known.then(|| self.stops.iter().map(move |(cell, part)| part.moved((lo + cell).as_vec3())))
+    }
+}
+
+/// The box that something goes through on its way along an axis.
+fn swept((mut min, mut max): (Vec3, Vec3), axis: usize, distance: f32) -> (Vec3, Vec3) {
+    if distance < 0.0 {
+        min[axis] += distance - GAP;
+    } else {
+        max[axis] += distance + GAP;
+    }
+    (min, max)
+}
+
+/// How much of `distance` a box can go along an axis before it hits one of these.
+fn free_among(parts: impl Iterator<Item = Part>, (min, max): (Vec3, Vec3), axis: usize, distance: f32) -> f32 {
+    let (swept_min, swept_max) = swept((min, max), axis, distance);
+    let mut free = distance;
+    for part in parts.filter(|p| overlap(swept_min, swept_max, p)) {
+        // Never push backwards out of a block.
+        if distance < 0.0 {
+            free = free.max((part.max[axis] + GAP - min[axis]).min(0.0));
+        } else {
+            free = free.min((part.min[axis] - GAP - max[axis]).max(0.0));
+        }
+    }
+    free
 }
 
 /// Try to get further along an axis than `moved` by stepping up. `free` is how much of a distance along an axis it can go
@@ -223,7 +325,7 @@ pub(crate) fn columns_between(lo: IVec3, hi: IVec3) -> impl Iterator<Item = (i32
 
 impl Body {
     /// How far it reaches from its position, to both sides.
-    fn reaches(&self) -> (Vec3, Vec3) {
+    pub(crate) fn reaches(&self) -> (Vec3, Vec3) {
         let half = Vec3::new(self.width / 2.0, 0.0, self.width / 2.0);
         (-half, half.with_y(self.height))
     }
@@ -252,38 +354,13 @@ impl Body {
     /// Checks everything on the way, so no speed gets through a wall.
     pub fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {
         let (base, min, max) = self.local();
-        let (mut swept_min, mut swept_max) = (min, max);
-        if distance < 0.0 {
-            swept_min[axis] += distance - GAP;
-        } else {
-            swept_max[axis] += distance + GAP;
-        }
-        let (lo, hi) = (swept_min.floor().as_ivec3(), swept_max.floor().as_ivec3());
-        let (mut free, blocks) = (distance, Lookup::new(world));
-        for x in lo.x..=hi.x {
-            // From one lower, because fences are higher than their block.
-            for y in lo.y - 1..=hi.y {
-                for z in lo.z..=hi.z {
-                    let cell = IVec3::new(x, y, z);
-                    let parts = world.obstacles(
-                        blocks.at(base + cell),
-                        base + cell,
-                        cell.as_vec3(),
-                        self,
-                        axis == 1 && distance < 0.0,
-                    );
-                    for part in parts.filter(|p| overlap(swept_min, swept_max, p)) {
-                        // Never push backwards out of a block.
-                        if distance < 0.0 {
-                            free = free.max((part.max[axis] + GAP - min[axis]).min(0.0));
-                        } else {
-                            free = free.min((part.min[axis] - GAP - max[axis]).max(0.0));
-                        }
-                    }
-                }
-            }
-        }
-        free
+        let (swept_min, swept_max) = swept((min, max), axis, distance);
+        // From one lower, because fences are higher than their block.
+        let (lo, hi) = (swept_min.floor().as_ivec3() - IVec3::Y, swept_max.floor().as_ivec3());
+        let (blocks, holds) = (Lookup::new(world), axis == 1 && distance < 0.0);
+        let parts = cells_between(lo, hi)
+            .flat_map(|cell| world.obstacles(blocks.at(base + cell), base + cell, cell.as_vec3(), self, holds));
+        free_among(parts, (min, max), axis, distance)
     }
 
     /// The cells that what's right under it is in, and how much of it is on each.
@@ -303,11 +380,44 @@ impl Body {
                 }
             }
         }
+        if found.is_empty() && matches!(self.in_snow, InSnow::Swims(_)) {
+            // It floats in the snow that its feet are in.
+            for (x, z) in columns_between(lo, hi) {
+                let cell = IVec3::new(x, min.y.floor() as i32, z);
+                let over = (max.min(cell.as_vec3() + 1.0) - min.max(cell.as_vec3())).max(Vec3::ZERO);
+                if over.x * over.z > 0.0 && world.floats_at(base + cell, 0).is_some() {
+                    found.push((base + cell, over.x * over.z));
+                }
+            }
+        }
         found
     }
 
-    /// How far it is under where it floats in the loose snow that its feet are in.
+    /// How deep its feet are in loose snow, in blocks.
+    pub fn deep_in_snow(&self, world: &World) -> f32 {
+        let (lo, hi) = self.cells();
+        let tops = columns_between(lo, hi).filter_map(|(x, z)| {
+            let mut top = None;
+            // No deeper than matters.
+            for y in lo.y..=hi.y + 1 {
+                let p = IVec3::new(x, y, z);
+                if world.floats_at(p, 0).is_none() {
+                    break;
+                }
+                let layers = world.snow_at(p).map_or(0, |s| s.0);
+                top = Some(y as f32 + f32::from(layers) / 8.0);
+                if layers < 8 {
+                    break;
+                }
+            }
+            top
+        });
+        tops.map(|top| top - self.pos.y).fold(0.0, f32::max)
+    }
+
+    /// How far it is under where it floats in the loose snow that its feet are in, if it's one that wades or dives.
     pub fn under_snow(&self, world: &World) -> f32 {
+        debug_assert!(!matches!(self.in_snow, InSnow::Swims(_)), "that goes by how deep it is");
         let sinks = if let InSnow::Wades(sinks) = self.in_snow { sinks } else { 0 };
         let feet = self.pos.y;
         let (lo, hi) = self.cells();
@@ -384,13 +494,73 @@ mod tests {
             for fits_flaps in [false, true] {
                 let body =
                     Body { pos: top.as_vec3().into(), width: 0.8, height: 1.5, in_snow: InSnow::Solid, fits_flaps };
-                let stops = [world.find_obstacles(top, &body), world.all_but_loose_snow(top, &body)];
+                let stops = [world.find_obstacles(top, &body), world.all_but_loose_snow(Some(block), top, &body)];
                 assert_eq!(stops, [[always, None, None]; 2], "{block:?}");
             }
             known += 1;
         }
         assert!(known > 100 && always_stops(Block::Air) == Some(None), "{known}");
         assert!(always_stops(Block::Stone).is_some() && always_stops(Block::Snow1).is_none());
+    }
+
+    /// Blocks of all shapes around a cell high over the ground, at such an x, with some snow, and that cell.
+    fn clutter(x: i32) -> (World, IVec3) {
+        let mut world = made::world(1, 1);
+        let y = world.prepare(x, 8).floor().as_ivec3().y + 20;
+        let p = IVec3::new(x, y, 8);
+        let around = [Block::Stone, Block::Fence, Block::Slab, Block::Snow3, Block::Shrub];
+        for (i, cell) in cells_between(p - IVec3::new(2, 2, 2), p + IVec3::new(2, 3, 2)).enumerate() {
+            // Mostly air, or it'd be stuck everywhere.
+            world.set(cell, around.get(i * 7 % 31).copied().unwrap_or(Block::Air));
+        }
+        (world, p)
+    }
+
+    fn animal(pos: Point) -> Body {
+        Body { pos, width: 0.8, height: 0.9, in_snow: InSnow::Swims(0.6), fits_flaps: false }
+    }
+
+    #[test]
+    fn what_was_looked_up_once_stops_it_as_the_world_does() {
+        for x in [8, AROUND / 2] {
+            let (world, p) = clutter(x);
+            let (mut stopped, mut stuck) = (0, 0);
+            for i in 0..200 {
+                let part = |by: i32| (i * by % 17) as f32 / 17.0;
+                let body = animal(Point::from(p.as_vec3()) + Vec3::new(part(3), part(5), part(7)));
+                let around = Surroundings::new(&world, &body, Vec3::splat(-0.2), Vec3::splat(0.2));
+                let touches = !body.touched(&world).is_empty();
+                assert_eq!(around.touches(&body), Some(touches), "{:?}", body.pos);
+                stuck += i32::from(touches);
+                // The last is further than was looked at.
+                for (axis, distance) in (0..3).flat_map(|axis| [-0.2, 0.0, 0.1, 1.5].map(|d| (axis, d))) {
+                    let free = body.free_distance(&world, axis, distance);
+                    assert_eq!(around.free_distance(&world, &body, axis, distance), free, "{axis} {distance}");
+                    stopped += i32::from(free != distance);
+                }
+            }
+            assert!(stopped > 0 && (1..200).contains(&stuck), "{stopped} {stuck}");
+        }
+    }
+
+    #[test]
+    fn it_notices_snow_water_and_webs_around_it() {
+        let mut world = made::world(1, 1);
+        let p = world.prepare(8, 8).floor().as_ivec3() + IVec3::Y * 20;
+        let mut with = |block, layers| {
+            world.set(p, block);
+            world.bury(p, layers);
+            let body = animal(Point::from(p.as_vec3() + 0.5));
+            let around = Surroundings::new(&world, &body, Vec3::ZERO, Vec3::ZERO);
+            (around.has_loose_snow, around.has_water, around.has_web)
+        };
+        assert_eq!(with(Block::Air, 0), (false, false, false));
+        assert_eq!(with(Block::Snow3, 0), (true, false, false));
+        assert_eq!(with(Block::PackedSnow, 0), (false, false, false), "it's as solid as the ground");
+        assert_eq!(with(Block::Shrub, 0), (false, false, false));
+        assert_eq!(with(Block::Shrub, 3), (true, false, false));
+        assert_eq!(with(Block::Water, 0), (false, true, false));
+        assert_eq!(with(Block::Web, 0), (false, false, true));
     }
 
     #[test]

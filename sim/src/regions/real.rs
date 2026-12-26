@@ -46,6 +46,7 @@ pub(super) const REAL: [Kind; KINDS.len()] = [
     Kind::Beetle,
     Kind::Salamander,
     Kind::CaveSpider,
+    Kind::Squirrel,
 ];
 /// Of how many that could live in a chunk where one likes it best, how many are where it doesn't like it.
 const PASSING: f32 = 0.01;
@@ -122,7 +123,7 @@ impl Head {
 }
 
 /// How many that is, if it's about so many: at least that, and maybe one more.
-pub(crate) fn whole(about: f32, luck: f32) -> f32 {
+fn whole(about: f32, luck: f32) -> f32 {
     (about + luck).floor()
 }
 
@@ -351,7 +352,9 @@ impl Regions {
     /// The herds that are around a chunk have their share of it there.
     fn load_herds(&mut self, kind: usize, i: usize, heads: &mut Vec<Head>) {
         for herd in 0..self.herds.len() {
-            if self.herds[herd].kind != kind || self.herds[herd].size <= 0.0 {
+            let Herd { kind: its, size, spot, .. } = self.herds[herd];
+            // Nearly all of the world's herds are far from here, so that's to be quick to tell.
+            if its != kind || size <= 0.0 || !herds::reaches(spot, i) {
                 continue;
             }
             let around = self.gathers_in(&self.herds[herd]);
@@ -475,12 +478,6 @@ impl Regions {
         self.region_here(kind, at).or_else(|| (0..=NEAR).find_map(near))
     }
 
-    /// Whether any of a kind live in the region where this is, of those that are numbers.
-    pub(crate) fn lives_near(&self, kind: Kind, at: Flat) -> bool {
-        let count = |kind: usize| Some(self.all[self.region_near(kind, at)?].count(kind));
-        number(kind).and_then(count).is_some_and(|count| count > 0.0)
-    }
-
     /// One left loaded land, so it's a number.
     pub fn leave(&mut self, head: Head) {
         let Some(kind) = number(head.kind) else { return };
@@ -602,7 +599,7 @@ fn chunk_at(at: Flat) -> ChunkPos {
     ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32)
 }
 
-const _: () = assert!(STEPS == 8 && FOOD == 18);
+const _: () = assert!(STEPS == 8 && FOOD == 19);
 
 #[cfg(test)]
 mod tests {

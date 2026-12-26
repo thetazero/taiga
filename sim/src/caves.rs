@@ -560,12 +560,12 @@ impl Shape {
         }
         // A lake or river over a roof stays where it is, but not beside what's open.
         let is_open = |(x, z): (i32, i32), h: &Hollow| {
-            h.open || AROUND.iter().any(|(dx, dz)| bare_ground(seed, x + dx, z + dz) < h.ceiling)
+            h.open || AROUND.iter().any(|(dx, dz)| solid_ground(seed, x + dx, z + dz) < h.ceiling)
         };
         let open = hollows.iter().filter(|(at, h)| is_open(**at, h)).map(|(at, _)| *at);
         let is_wet = |(x, z): (i32, i32)| {
             generate::is_wet(seed, x, z)
-                || AROUND.iter().any(|(dx, dz)| generate::is_wet(seed, x + dx, z + dz))
+                || AROUND.iter().any(|(dx, dz)| generate::has_water(seed, x + dx, z + dz))
                 || generate::under_bridge(seed, x, z).is_some()
         };
         if open.into_iter().any(is_wet) {
@@ -576,16 +576,23 @@ impl Shape {
     }
 }
 
+/// The y of the highest ground block that nothing is open under: under a bridge of rock, that's the one below.
+fn solid_ground(seed: u32, x: i32, z: i32) -> i32 {
+    generate::under_bridge(seed, x, z).map_or_else(|| bare_ground(seed, x, z), |[low, _]| low - 1)
+}
+
 impl Hollow {
     /// Make room for a roof over it, and walls beside it. Returns whether there's any left. Only where it `may_open`, it's open
     /// if there isn't enough ground for that.
     fn fit(&mut self, seed: u32, (x, z): (i32, i32), may_open: bool) -> bool {
-        let top = |x: i32, z: i32| {
-            generate::under_bridge(seed, x, z).map_or_else(|| bare_ground(seed, x, z), |[low, _]| low - 1)
-        };
-        let here = top(x, z);
+        let here = solid_ground(seed, x, z);
         // One may come in from the side by the mouth.
-        let walls = AROUND.iter().map(|(dx, dz)| top(x + dx, z + dz)).min().filter(|_| !may_open).unwrap_or(here);
+        let walls = AROUND
+            .iter()
+            .map(|(dx, dz)| solid_ground(seed, x + dx, z + dz))
+            .min()
+            .filter(|_| !may_open)
+            .unwrap_or(here);
         let ceiling = self.ceiling.min(here - ROOF).min(walls);
         // It may be low there anyway, as by the walls.
         let least = if may_open { ENTRY.min(self.ceiling - self.floor + 1) } else { 2 };

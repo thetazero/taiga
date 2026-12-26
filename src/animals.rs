@@ -2,7 +2,7 @@
 
 use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
-use crate::textures::{COLLAR, FUR};
+use crate::textures::{COLLAR, CONE, FUR};
 use crate::thermal;
 use crate::{dragons, spiders, walker};
 use glam::{IVec3, Mat3, Vec3};
@@ -35,6 +35,7 @@ const PIKE: u16 = FUR[19];
 const SALMON: u16 = FUR[20];
 const BEETLE: u16 = FUR[21];
 const SALAMANDER: u16 = FUR[22];
+const SQUIRREL: u16 = FUR[23];
 
 /// How much higher than where it is a goose on the water is drawn, in sixteenths of a block.
 const AFLOAT: f32 = 0.5;
@@ -55,6 +56,8 @@ const OWL_LEANS: f32 = 0.8;
 
 /// How far back the tail of a fish starts to bend, in sixteenths of a block.
 const BENDS: f32 = 1.5;
+/// Where a squirrel's tail starts.
+const BRUSH: f32 = 3.0;
 const PIKE_BENDS: f32 = 5.2;
 const SALMON_BENDS: f32 = 3.5;
 const SALAMANDER_BENDS: f32 = 4.6;
@@ -239,6 +242,32 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
             },
             (1.4, 0.9, 1.2, 1.7),
             DEER,
+        ),
+        Kind::Squirrel => (
+            const {
+                &[
+                    part([-1.6, 1.3, -2.4], [1.6, 4.3, 1.2], SQUIRREL),
+                    // The haunches.
+                    part([-1.9, 1.0, 0.2], [1.9, 4.8, 3.2], SQUIRREL),
+                    part([-1.3, 1.1, -2.6], [1.3, 2.6, 1.4], PALE),
+                    part([-1.4, 3.0, -4.8], [1.4, 5.8, -2.0], SQUIRREL),
+                    part([-0.8, 3.1, -5.6], [0.8, 4.3, -4.6], PALE),
+                    part([-0.3, 3.9, -5.8], [0.3, 4.4, -5.4], DARK),
+                    part([-1.5, 4.4, -4.2], [1.5, 5.1, -3.5], DARK),
+                    // The ears, with tufts.
+                    part([-1.3, 5.7, -3.1], [-0.5, 7.0, -2.6], SQUIRREL),
+                    part([0.5, 5.7, -3.1], [1.3, 7.0, -2.6], SQUIRREL),
+                    part([-1.1, 7.0, -3.0], [-0.7, 7.8, -2.7], DARK),
+                    part([0.7, 7.0, -3.0], [1.1, 7.8, -2.7], DARK),
+                    // The tail, up behind its back, and bent away at the tip.
+                    part([-1.0, 1.8, 3.0], [1.0, 3.8, 5.0], SQUIRREL),
+                    part([-1.8, 2.6, 4.2], [1.8, 9.0, 7.4], SQUIRREL),
+                    part([-1.5, 8.6, 4.8], [1.5, 10.6, 8.2], SQUIRREL),
+                    part([-1.1, 8.2, 7.9], [1.1, 9.8, 9.0], SQUIRREL),
+                ]
+            },
+            (1.6, 1.0, 1.2, 1.8),
+            SQUIRREL,
         ),
         Kind::Grouse => (
             const {
@@ -768,6 +797,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Hare => (2.5, 4.5),
         Kind::Rat => (1.9, 2.3),
         Kind::Chipmunk => (1.7, 2.6),
+        Kind::Squirrel => (1.9, 3.0),
         Kind::Grouse => (2.6, 4.0),
         Kind::Jay => (1.8, 2.6),
         Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => (1.3, 1.9),
@@ -796,6 +826,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Hare => 1.8,
         Kind::Rat => 0.6,
         Kind::Chipmunk => 0.8,
+        Kind::Squirrel => 0.9,
         Kind::Grouse => 1.5,
         Kind::Jay => 1.0,
         Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.7,
@@ -822,6 +853,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Hare | Kind::Deer, 4)
         | (Kind::Rat, 5)
         | (Kind::Chipmunk, 10)
+        | (Kind::Squirrel, 6)
         | (Kind::Grouse, 6)
         | (Kind::Jay | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin, 5)
         | (Kind::Beaver, 7)
@@ -838,6 +870,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         // The tail is laid down.
         (Kind::Chipmunk, 15) => Some(([x, 1.6, 4.6], [x2, 3.3, 9.0])),
         (Kind::Chipmunk, 16) => Some(([x, 1.8, 9.0], [x2, 3.1, 9.8])),
+        (Kind::Squirrel, 3..=10) => down(1.2),
         (Kind::Grouse, 3..=7) => down(2.0),
         (Kind::Jay, 2..=4) => down(0.8),
         (Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin, 2..=4) => down(0.5),
@@ -948,6 +981,7 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
         Kind::Rat => 2..=7,
         Kind::Deer => 2..=6,
         Kind::Chipmunk => 7..=13,
+        Kind::Squirrel => 3..=10,
         Kind::Grouse => 4..=7,
         Kind::Jay | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 2..=5,
         Kind::Perch => 1..=3,
@@ -1008,6 +1042,7 @@ fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f
             kind if kind.is_songbird() => i <= 1,
             Kind::Beaver | Kind::Grouse | Kind::Goose => i <= 2,
             Kind::Chipmunk => i <= 6,
+            Kind::Squirrel => i <= 2,
             Kind::Wolf => matches!(i, 0 | 1 | 11),
             Kind::Pike => matches!(i, 0 | 1 | 6..=9),
             Kind::Salmon => matches!(i, 0..=2 | 7 | 8),
@@ -1055,6 +1090,12 @@ fn level_at(sim: &Sim, lights: &Lights, at: Vec3) -> Level {
     Level { sky: from.sky + (to.sky - from.sky) * far, fire: from.fire + (to.fire - from.fire) * far }
 }
 
+/// Where the light on an animal is looked up, if that's not in the cell that its feet are in, even if they've sunk a bit. On a
+/// trunk, they may be in the wood for a moment as it goes around a corner, where it's dark. Its middle never is.
+fn lit_at(animal: &Animal, pos: Vec3) -> Option<Vec3> {
+    (animal.is_on_trunk() && !animal.is_dead()).then(|| pos + Vec3::Y * animal.size().1 / 2.0)
+}
+
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
     if animal.kind == Kind::IceDragon {
         return dragons::paint_one(out, sim, lights, animal, t);
@@ -1069,8 +1110,15 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let mut pos = animal.previous_pos.lerp(animal.pos, t).raw();
     let flying = animal.kind.flies() && animal.airborne > 0.15 && !animal.is_dead();
     // Snow would hide it, and it's light enough to stay on top.
-    let stays_on_top = matches!(animal.kind, Kind::Rat | Kind::Chipmunk | Kind::Beaver) || animal.kind.flies();
-    if (stays_on_top || animal.asleep) && !flying {
+    let stays_on_top =
+        matches!(animal.kind, Kind::Rat | Kind::Chipmunk | Kind::Squirrel | Kind::Beaver) || animal.kind.flies();
+    let on_trunk = animal.is_on_trunk() && !animal.is_dead();
+    let lit_at = lit_at(animal, pos);
+    if on_trunk {
+        // Its feet are on the bark.
+        let half = animal.size().1 / 2.0;
+        pos += (Vec3::Y - animal.crawl.up) * half;
+    } else if (stays_on_top || animal.asleep) && !flying {
         pos.y = sim.world.on_snow(pos.into());
     }
     let floats = animal.kind == Kind::Goose && !animal.is_dead() && sim.world.is_in_water(pos + Vec3::Y * 0.3);
@@ -1086,12 +1134,12 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let (half, middle) = trunk(animal.kind);
     let half = half * girth(animal.kind, fat);
     let size = animal.life.size(animal.kind);
-    let turn = Mat3::from_rotation_y(-animal.yaw);
+    let turn = if on_trunk { Mat3::from_quat(animal.clings_as()) } else { Mat3::from_rotation_y(-animal.yaw) };
     // Onto its side, with its middle staying over where it stood.
     let aside = turn * Vec3::X * side * roll.sin() * middle / 16.0;
-    let shade = if sim.world.sees_sky(sim.world.over_loose_snow(pos.floor().as_ivec3())) { 1.0 } else { 0.72 };
-    // In the cell that its feet are in, even if they've sunk a bit.
-    let light = Lit { shade, level: level_at(sim, lights, pos + Vec3::Y * 0.1) };
+    let lit_at = lit_at.unwrap_or(pos + Vec3::Y * 0.1);
+    let shade = if sim.world.sees_sky(sim.world.over_loose_snow(lit_at.floor().as_ivec3())) { 1.0 } else { 0.72 };
+    let light = Lit { shade, level: level_at(sim, lights, lit_at) };
     let ground = pos.with_y(sim.world.on_snow(pos.into()));
     pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
     let mut level = turn * Mat3::from_rotation_z(roll * side);
@@ -1142,6 +1190,14 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     // A beaver's goes up and down while it walks or swims.
     let tail = Vec3::new(0.0, 2.0, TAIL) / 16.0;
     let flap = Mat3::from_rotation_x((animal.walked * 3.0).sin() * 0.12);
+    // A squirrel's lies flatter on a trunk, and flicks while it's afraid there.
+    let brush = Vec3::new(0.0, 2.8, BRUSH) / 16.0;
+    let flicks = wave(sim.time + f64::from(t * TICK), 11.0, 0.0).max(0.0) * 0.5;
+    let sweep = Mat3::from_rotation_x(match on_trunk {
+        true if animal.asleep => 1.2,
+        true => 0.9 - flicks,
+        false => wags * 0.06,
+    });
     // Fawns have no antlers, and the udder only shows with milk in it.
     let shown = |i: &usize| match (animal.kind, i) {
         (Kind::Deer, 7..=12) => !animal.is_young(),
@@ -1198,6 +1254,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         }
         let (bend, wag, joint) = match animal.kind {
             Kind::Beaver if min[2] >= TAIL => (tail, flap, Joint::Tail),
+            Kind::Squirrel if min[2] >= BRUSH => (brush, sweep, Joint::Tail),
             // Only as it walks.
             Kind::Salamander if min[2] >= bends => {
                 (bend, Mat3::from_rotation_y((animal.walked * 3.5).sin() * 0.35), Joint::Tail)
@@ -1221,7 +1278,12 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let (min, max) = boxes.add(min, max, Joint::Body);
         add_box(out, min / 16.0, max / 16.0, DARK, light, |p| pos - lower + turn * p);
     }
-    if let Some(log) = animal.carries {
+    let cone = animal.carries.filter(|b| b.cones().is_some());
+    if cone.is_some() {
+        let (min, max) = boxes.add([-1.7, 2.3, -7.0], [1.7, 3.7, -5.5], Joint::Body);
+        add_box(out, min / 16.0, max / 16.0, CONE, light, |p| pos - lower + turn * p);
+    }
+    if let Some(log) = animal.carries.filter(|_| cone.is_none()) {
         let half = Vec3::new(LOG_LONG, 0.0, 0.0) / 2.0
             + Vec3::new(0.0, 0.5, 0.5) * if log.is_thin_log() { LOG_THICK.1 } else { LOG_THICK.0 };
         let middle = Vec3::new(0.0, LOG_AT.0, LOG_AT.1);
@@ -1259,7 +1321,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             }
         }
     }
-    let pace = animal.velocity.with_y(0.0).length();
+    let pace = if on_trunk { animal.velocity } else { animal.velocity.with_y(0.0) }.length();
     let swing = (pace * 0.2).min(0.8);
     // Fish have no legs.
     let legs: &[_] = match animal.kind {
@@ -1330,6 +1392,21 @@ mod tests {
     use taiga_sim::Block;
 
     #[test]
+    fn a_squirrel_is_lit_beside_the_trunk_however_it_turns_around_a_corner() {
+        // Its middle is just past the corner of a trunk in the cell at 0, 0.
+        let mut squirrel = Animal::at(Kind::Squirrel, Vec3::ZERO);
+        let half = squirrel.size().1 / 2.0;
+        let pos = Vec3::new(1.05, 3.4 - half, 0.95);
+        for turned in 0..=8 {
+            let angle = turned as f32 / 8.0 * FRAC_PI_2;
+            squirrel.crawl.up = Vec3::new(angle.cos(), 0.0, angle.sin());
+            assert_eq!(lit_at(&squirrel, pos).unwrap().floor(), Vec3::new(1.0, 3.0, 0.0));
+        }
+        squirrel.crawl.up = Vec3::Y;
+        assert_eq!(lit_at(&squirrel, pos), None);
+    }
+
+    #[test]
     fn a_bears_mouth_gets_to_a_nest() {
         for up in 0..=3 {
             let nest = Vec3::new(0.0, up as f32 + 0.5, -1.1);
@@ -1389,6 +1466,7 @@ mod tests {
                     "flying" if kind.flies() => animal.airborne = 1.0,
                     "with a log" if kind == Kind::Beaver => animal.carries = Some(Block::BirchLog),
                     "with a thin log" if kind == Kind::Beaver => animal.carries = Some(Block::ThinBirchLog),
+                    "with a log" if kind == Kind::Squirrel => animal.carries = Some(Block::Cones1),
                     "in a nest" | "flying" | "with a log" | "with a thin log" => continue,
                     _ => {}
                 }

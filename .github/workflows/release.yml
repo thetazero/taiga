@@ -50,16 +50,14 @@ jobs:
       matrix:
         include:
           - { system: windows, runner: windows-2025, targets: x86_64-pc-windows-msvc }
-          # One program for both Apple's own processors and Intel's.
-          - { system: mac, runner: macos-15, targets: aarch64-apple-darwin x86_64-apple-darwin }
           - { system: linux, runner: ubuntu-24.04, targets: x86_64-unknown-linux-gnu }
     name: build (${{ matrix.system }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    env:
+    env: &build_env
       TARGETS: ${{ matrix.targets }}
       FOLDER: taiga-${{ inputs.version }}-${{ matrix.system }}
-    steps:
+    steps: &build_steps
       - uses: actions/checkout@v5
       - name: Install Rust
         run: |
@@ -110,7 +108,21 @@ jobs:
           name: picture-${{ matrix.system }}
           path: ${{ env.FOLDER }}.png
 
-  # Only when all of them have been built.
+  # On its own, as GitHub can take long to give us a Mac: the rest doesn't wait for it.
+  build-mac:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          # One program for both Apple's own processors and Intel's.
+          - { system: mac, runner: macos-15, targets: aarch64-apple-darwin x86_64-apple-darwin }
+    name: build (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env: *build_env
+    steps: *build_steps
+
+  # Only when both Windows and Linux have been built. The Mac download is added once it's there.
   publish:
     needs: build
     runs-on: ubuntu-24.04
@@ -120,7 +132,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: download-*
+          pattern: download-{windows,linux}
           merge-multiple: true
           path: downloads
       - name: Publish
@@ -137,11 +149,27 @@ jobs:
             To play together, everyone needs the same version. `taiga-server` runs a world without the game: see [how](https://github.com/thetazero/taiga#run-a-server).
         run: |
           ls -l downloads
-          test "$(ls downloads | wc -l)" = 3
+          test "$(ls downloads | wc -l)" = 2
           if [ -n "$NEWS" ]; then NOTES="$NEWS"$'\n\n'"$NOTES"; fi
           candidate=false
           if [[ "$VERSION" == *-rc.* ]]; then candidate=true; fi
           gh release create "$TAG" downloads/* --prerelease="$candidate" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "taiga $VERSION" --notes "$NOTES"
+
+  publish-mac:
+    needs: [build-mac, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: download-mac
+          path: downloads
+      - name: Add the Mac download to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" downloads/* --repo "$GITHUB_REPOSITORY"
 
   # The containers, tagged with the version. thetazero/box offers each to be put live.
   server:

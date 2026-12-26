@@ -721,6 +721,11 @@ blocks! {
     /// What the leaves of birches and larches are in winter: see `twigs`.
     BirchTwigs = "birch twigs",
     LarchTwigs = "larch twigs",
+    /// What squirrels hoard for winter, in order.
+    Cones1 = "hoarded cone",
+    Cones2 = "2 hoarded cones",
+    Cones3 = "3 hoarded cones",
+    Cones4 = "heap of hoarded cones",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1456,6 +1461,18 @@ impl Block {
         matches!(self, Block::Web | Block::SpiderEggs)
     }
 
+    /// How many cones a squirrel hoarded here, if any.
+    pub fn cones(self) -> Option<u8> {
+        Self::CONES.iter().position(|b| *b == self).map(|i| i as u8 + 1)
+    }
+
+    /// So many hoarded cones, up to `CONES`.
+    pub(crate) fn of_cones(count: u8) -> Self {
+        if count == 0 { Block::Air } else { Self::CONES[usize::from(count) - 1] }
+    }
+
+    pub(crate) const CONES: [Block; 4] = [Block::Cones1, Block::Cones2, Block::Cones3, Block::Cones4];
+
     /// Small things that lie or grow on the ground, nests, and webs.
     pub fn is_plant(self) -> bool {
         matches!(self, Block::Shrub | Block::Sedge | Block::Reeds | Block::ReedsTop)
@@ -1472,6 +1489,7 @@ impl Block {
                     | Block::LoneStick
             )
             || self.is_spun()
+            || self.cones().is_some()
             || self.is_sapling()
             || self.is_nest()
             || self.is_hive()

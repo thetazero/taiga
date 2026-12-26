@@ -128,6 +128,8 @@ pub enum Item {
     Bone,
     /// Any food that has gone bad.
     Rotten,
+    /// With seeds in it, out of a squirrel's hoard.
+    Cone,
 }
 
 impl Item {
@@ -220,6 +222,7 @@ impl Item {
             Item::Fat => "fat",
             Item::Bone => "bone",
             Item::Rotten => "rotten food",
+            Item::Cone => "cone",
         }
     }
 
@@ -304,6 +307,7 @@ impl Item {
             Item::Fat,
             Item::Bone,
             Item::Rotten,
+            Item::Cone,
         ];
         items
             .into_iter()
@@ -378,7 +382,7 @@ impl Item {
     /// How many kcal a player gets from it.
     pub fn food(self) -> Option<f32> {
         match self {
-            Item::Berries(_) | Item::DriedBerries(_) => Some(90.0),
+            Item::Berries(_) | Item::DriedBerries(_) | Item::Cone => Some(90.0),
             Item::Turnip => Some(420.0),
             Item::RoastTurnip => Some(840.0),
             Item::Cabbage | Item::Sauerkraut => Some(1080.0),

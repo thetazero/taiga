@@ -6,6 +6,7 @@ mod bench;
 mod boats;
 mod book;
 mod bow;
+mod chat;
 mod clicks;
 mod climbing;
 mod cogs;
@@ -13,6 +14,7 @@ mod cold;
 mod command;
 mod cover;
 mod crates;
+mod debug;
 mod depths;
 mod donut;
 mod dragons;
@@ -42,11 +44,15 @@ mod mesh;
 mod mixer;
 mod models;
 mod needs;
+mod perspective;
 mod precipitation;
 mod render;
+mod rooms;
+mod roster;
 mod scenes;
 mod scout;
 mod screenshot;
+mod servers;
 mod settings;
 mod shader;
 mod shelter;
@@ -71,7 +77,7 @@ const USAGE: &str = "\
 usage: taiga
        taiga play FILE.taiga
        (opens that world right away)
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--walk SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--out-for SECONDS] [--carry ITEM,...] [--wear ITEM,...] [--view-distance BLOCKS] [--field-of-view DEGREES] [--low-graphics true] [--time FRAMES] [--frames COUNT,SPEED] [--unnoticed true] [--hud play|inventory|map|naming|command|pause|menu|character|new|hardcore|cheats|named|taken|load|release|join|version|loading|password|wrong|open|settings|controls] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--zoom-out STEPS] [--waypoints X,Z,SIGN,NAME;...] [--edit-waypoint INDEX] [--size WIDTH,HEIGHT] [--animals KIND,X[@Y],Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...] [--animals-named NAME,...] [--friends X[@Y],Z,YAW,PITCH,stand|walk|crouch|creep|dig|use[,ITEM...];...] [--characters NAME[,SKIN,HAIR,HAIR COLOR,BEARD,SHIRT,TROUSERS];...] [--friends-cast SECONDS] [--boats X,Z,YAW,wood|hide,LAYOUT;...] [--last-put BLOCK,X,Y,Z,X,Y,Z;...|@FILE] [--last-wait SECONDS] [--moment HOUR] [--weather clear|cloudy|overcast|drizzle|rain|light snow|snow|storm|blizzard] [--conjure WEATHER] [--ground X,Z,X,Z] [--write FILE] [--globe-far DISTANCE]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--walk SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--out-for SECONDS] [--carry ITEM,...] [--wear ITEM,...] [--view-distance BLOCKS] [--field-of-view DEGREES] [--low-graphics true] [--perspective behind|facing] [--time FRAMES] [--frames COUNT,SPEED] [--unnoticed true] [--hud play|inventory|map|naming|command|chat|said|pause|menu|character|new|hardcore|cheats|named|taken|crashed|release|servers|join|copied|unlisted|version|full|players|starting|loading|opening|opens|returning|kicked|out|password|wrong|open|settings|controls] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--zoom-out STEPS] [--waypoints X,Z,SIGN,NAME;...] [--edit-waypoint INDEX] [--size WIDTH,HEIGHT] [--animals KIND,X[@Y],Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...] [--animals-named NAME,...] [--friends X[@Y],Z,YAW,PITCH,stand|walk|crouch|creep|dig|use[,ITEM...];...] [--characters NAME[,SKIN,HAIR,HAIR COLOR,BEARD,SHIRT,TROUSERS];...] [--friends-cast SECONDS] [--boats X,Z,YAW,wood|hide,LAYOUT;...] [--last-put BLOCK,X,Y,Z,X,Y,Z;...|@FILE] [--last-wait SECONDS] [--moment HOUR] [--weather clear|cloudy|overcast|drizzle|rain|light snow|snow|storm|blizzard] [--conjure WEATHER] [--ground X,Z,X,Z] [--write FILE] [--globe-far DISTANCE]
        (draws one frame without a window; look is in degrees, and progress from 0 to 1)
        taiga --sounds FOLDER
        (writes every sound to a file)
@@ -84,11 +90,11 @@ usage: taiga
        taiga ways FILE.png [SEED]
        (draws where animals can walk in the whole world: each land that's cut off by water has a color)
        taiga regions FOLDER [SEED] [YEARS]
-       (runs the animals of a whole new world for some years, and writes tables of them)
+       (runs the animals of a whole new world for some years, or 3, and writes tables of them)
        taiga geothermal FILE.png [SEED]
        (draws how much heat there is under the whole world)
-       taiga bench [--low-graphics true] [--view-distance BLOCKS] [--size WIDTH,HEIGHT] [--seconds SECONDS] [--warm-up SECONDS] [--seed SEED] [--save FILE] [--hour HOUR] [--storm true] [--walk false] [--known true]
-       (plays by itself without a window, and tells whether it's 60 frames per second)
+       taiga bench [--low-graphics true] [--view-distance BLOCKS] [--size WIDTH,HEIGHT] [--seconds SECONDS] [--warm-up SECONDS] [--seed SEED] [--save FILE] [--hour HOUR] [--storm true] [--walk false] [--known true] [--fly BLOCKS]
+       (plays by itself without a window, and tells whether it's 60 frames per second; with --fly, it flies straight on as a spectator, so many blocks per second, and tells how much of the land was there)
        taiga heat
        (prints a report on how heat behaves)
        taiga ecology FILE.svg
@@ -154,7 +160,7 @@ fn main() {
     if let [command, folder, rest @ ..] = &args[..]
         && command == "regions"
     {
-        let (seed, years) = (number(rest, 0, SEED), number(rest, 1, 40));
+        let (seed, years) = (number(rest, 0, SEED), number(rest, 1, 3));
         taiga_sim::regions::record::record(folder.as_ref(), seed, years, rest.iter().any(|a| a == "trials"))
             .expect("the tables can be written");
         return;

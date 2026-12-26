@@ -1,5 +1,5 @@
 [workspace]
-members = ["sim", "server"]
+members = ["metrics", "sim", "server"]
 
 [package]
 name = "taiga"
@@ -9,6 +9,7 @@ license = "AGPL-3.0-only"
 
 [dependencies]
 taiga-sim = { path = "sim" }
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 glam = { version = "0.34", features = ["bytemuck"] }
 png = "0.18"

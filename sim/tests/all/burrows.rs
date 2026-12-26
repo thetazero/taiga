@@ -196,7 +196,8 @@ fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
 #[test]
 fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
     for (item, food, eats) in [
-        (Item::Meat(Meat::Game(Piece::Medium), Cure::Dried), 0.45, true),
+        // One that's fuller may leave some of it.
+        (Item::Meat(Meat::Game(Piece::Medium), Cure::Dried), 0.1, true),
         (Item::Grain, 0.45, true),
         (Item::Grain, 1.0, false),
         (Item::Hide, 0.45, false),

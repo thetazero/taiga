@@ -1,21 +1,22 @@
 //! Craters, where meteorites hit: a handful in the whole world, each with a lot of iron ore in its middle.
 //!
-//! They're part of the land that rivers find their way over, so whether there's water in one comes of where it is. It's
-//! flooded if its floor is lower than the big lakes, or if a river happens to run into it.
+//! Rivers go around them, so whether there's water in one comes of where it is: it's flooded if its floor is lower than the
+//! big lakes.
 
 use crate::generate::{self, WATER_LEVEL};
 use crate::noise::{fractal, hash, hash01, place_hash01, smoothstep};
+use crate::plan::{bend, plan, short};
 use crate::torus::{AROUND, closest};
 use glam::{Vec2, Vec3};
 use std::cell::RefCell;
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// How many there are in the world.
 const COUNT: RangeInclusive<u32> = 5..=10;
 /// How many places are tried for each, until it fits one.
-const TRIES: u32 = 60;
+const TRIES: u32 = 200;
 /// How far it is from the middle to the rim, in blocks, of the smallest and the biggest.
 const RADII: [f32; 2] = [26.0, 120.0];
 /// How many times longer than wide one is at most: some came in at a slant.
@@ -36,6 +37,8 @@ pub struct Crater {
     /// Its middle, along x and z. It's a whole number of blocks, so that it's exactly as far from things as seen from
     /// around the world.
     pub middle: Vec2,
+    /// The same in the plan of the world's water.
+    planned: Vec2,
     /// How far it is from the middle to the rim, if it were round.
     pub radius: f32,
     /// How many times longer than wide it is, and which way that is.
@@ -57,7 +60,8 @@ pub struct Crater {
 
 /// All that there are in the world.
 pub fn all(seed: u32) -> Arc<Vec<Crater>> {
-    type Known = Vec<(u32, Arc<Vec<Crater>>)>;
+    /// Whoever needs those of one world doesn't wait for those of another.
+    type Known = Vec<(u32, Arc<OnceLock<Arc<Vec<Crater>>>>)>;
     static KNOWN: Mutex<Known> = Mutex::new(Vec::new());
     thread_local! {
         static LAST: RefCell<Option<(u32, Arc<Vec<Crater>>)>> = const { RefCell::new(None) };
@@ -66,19 +70,32 @@ pub fn all(seed: u32) -> Arc<Vec<Crater>> {
         if let Some((_, craters)) = last.as_ref().filter(|l| l.0 == seed) {
             return craters.clone();
         }
-        let mut known = KNOWN.lock().unwrap();
-        let found = known.iter().find(|k| k.0 == seed).map(|k| k.1.clone());
-        let craters = found.unwrap_or_else(|| {
-            let craters = Arc::new(scatter(seed));
-            known.push((seed, craters.clone()));
-            craters
-        });
+        let slot = {
+            let mut known = KNOWN.lock().unwrap();
+            let found = known.iter().find(|k| k.0 == seed).map(|k| k.1.clone());
+            found.unwrap_or_else(|| {
+                known.push((seed, Arc::default()));
+                known[known.len() - 1].1.clone()
+            })
+        };
+        let craters = slot.get_or_init(|| Arc::new(scatter(seed))).clone();
         *last = Some((seed, craters.clone()));
         craters
     })
 }
 
 fn scatter(seed: u32) -> Vec<Crater> {
+    plan(seed).craters.iter().map(|c| c.clone().settle(seed)).collect()
+}
+
+/// How high over the big lakes the land around one is at least, in blocks.
+const LOWEST: f32 = 3.0;
+/// How much higher its rim may be on one side than on another, for each block that it's deep.
+const STEEPEST: f32 = 0.8;
+
+/// Choose where they are, before there are rivers, given how much room there is around a place in the plan, in blocks. How
+/// high they are isn't known yet. `lie` is about how high the land will be somewhere, if that's no mountain.
+pub(crate) fn sites(seed: u32, lie: impl Fn(Vec2) -> Option<f32>, room: impl Fn(Vec2) -> f32) -> Vec<Crater> {
     let count = COUNT.start() + hash(seed ^ 0xC7A7, 0, 0) % (COUNT.end() - COUNT.start() + 1);
     let mut craters: Vec<Crater> = Vec::new();
     for i in 0..count as i32 {
@@ -88,10 +105,26 @@ fn scatter(seed: u32) -> Vec<Crater> {
         };
         let crater = Crater::new(hash(seed ^ 0xC7A9, i, 0));
         let is_apart = |p: &Vec2| craters.iter().all(|c| c.off(*p).length() > APART);
-        let fitted = (0..TRIES as i32).map(place).filter(is_apart).find_map(|p| crater.clone().fit(seed, p));
-        craters.extend(fitted);
+        let reach = crater.radius * crater.long.sqrt();
+        let fits = |&(_, q): &(Vec2, Vec2)| {
+            let ring = |far: f32| (0..16).map(move |i| q + Vec2::from_angle(i as f32 / 16.0 * TAU) * far * reach);
+            // Neither in the ocean, nor where that's too steep for it to hold together.
+            let is_dry = || ring(1.45).chain([q]).all(|q| lie(q).is_some_and(|l| l > LOWEST));
+            room(q) > 2.0 * reach && is_dry() && {
+                let rim = || ring(1.0).map(|q| lie(q).unwrap_or(0.0));
+                let (low, high) = (rim().fold(f32::INFINITY, f32::min), rim().fold(0.0, f32::max));
+                low > LOWEST && high - low < crater.deep * STEEPEST
+            }
+        };
+        let found = (0..TRIES as i32).map(place).filter(is_apart).map(|p| (p, bend(seed, p))).find(fits);
+        craters.extend(found.map(|(middle, planned)| Crater { middle, planned, ..crater.clone() }));
     }
     craters
+}
+
+/// Whether a place in the plan is in one of them, or this close.
+pub(crate) fn is_by(craters: &[Crater], q: Vec2, far: f32) -> bool {
+    craters.iter().any(|c| c.away(q) < far)
 }
 
 impl Crater {
@@ -104,6 +137,7 @@ impl Crater {
         let big = smoothstep(RADII[0], RADII[1], radius);
         Self {
             middle: Vec2::ZERO,
+            planned: Vec2::ZERO,
             radius,
             long: 1.0 + (LONGEST - 1.0) * random(2).powi(2),
             way: Vec2::from_angle(random(3) * TAU),
@@ -117,23 +151,20 @@ impl Crater {
         }
     }
 
-    /// Put it somewhere, if it fits: on land, and not where that's too steep for it to hold together.
-    fn fit(mut self, seed: u32, middle: Vec2) -> Option<Self> {
-        let mut rim = Vec::new();
-        for (far, is_rim) in [(0.0, false), (0.5, false), (1.0, true), (1.45, false)] {
-            for i in 0..16 {
-                let p = middle + Vec2::from_angle(i as f32 / 16.0 * TAU) * far * self.radius * self.long.sqrt();
-                let height = generate::dry_land(seed, p.x, p.y)?;
-                rim.extend(is_rim.then_some(height));
-            }
-        }
-        let (low, high) = rim.iter().fold((f32::INFINITY, 0.0_f32), |(a, b), &h| (a.min(h), b.max(h)));
-        if high - low > self.deep * 1.2 {
-            return None;
-        }
-        self.middle = middle;
-        self.floor = rim.iter().sum::<f32>() / rim.len() as f32 - self.deep;
-        Some(self)
+    /// Find how high it is.
+    fn settle(mut self, seed: u32) -> Self {
+        let rim = (0..16).filter_map(|i| {
+            let p = self.middle + Vec2::from_angle(i as f32 / 16.0 * TAU) * self.radius * self.long.sqrt();
+            generate::dry_land(seed, p.x, p.y)
+        });
+        let (sum, count) = rim.fold((0.0, 0.0), |(sum, count), height| (sum + height, count + 1.0));
+        self.floor = sum / f32::max(count, 1.0) - self.deep;
+        self
+    }
+
+    /// How far a place in the plan is from its rim, less than 0 inside.
+    pub(crate) fn away(&self, q: Vec2) -> f32 {
+        short(q - self.planned).length() - self.radius * self.long.sqrt() * (1.0 + RAGGED)
     }
 
     /// How far a place is from the middle along x and z, the short way around the world.
@@ -200,9 +231,14 @@ pub(crate) fn spares(seed: u32, x: f32, z: f32) -> f32 {
     at(seed, Vec2::new(x, z)).map_or(1.0, |(_, _, out)| smoothstep(1.1, OUT, out))
 }
 
+/// Whether a place is within the rim of one.
+pub(crate) fn is_in(seed: u32, x: f32, z: f32) -> bool {
+    at(seed, Vec2::new(x, z)).is_some_and(|(_, _, out)| out < 1.0)
+}
+
 /// Whether a place is in a crater and as low as the big lakes, given how high it is there. The water is level with them.
 pub(crate) fn is_flooded(seed: u32, x: f32, z: f32, height: f32) -> bool {
-    height < WATER_LEVEL as f32 && at(seed, Vec2::new(x, z)).is_some_and(|(_, _, out)| out < 1.0)
+    height < WATER_LEVEL as f32 && is_in(seed, x, z)
 }
 
 /// Whether a column is where the meteorite hit: it's bare rock.
@@ -238,9 +274,67 @@ mod tests {
     use super::*;
     use crate::{Block, ChunkPos};
 
+    /// Fewer than there are plans kept of, so that other tests needn't plan their world again.
+    const SEEDS: std::ops::Range<u32> = 1..4;
+
+    /// Animals far away go by a quicker look, which has to be right about craters and islands.
+    #[test]
+    fn what_seems_deep_is() {
+        let (mut flooded, mut islands) = (0, 0);
+        for seed in SEEDS {
+            let plan = plan(seed);
+            let middles = plan.lakes.iter().filter(|l| l.lake.is_huge()).map(|l| (l.lake.middle, 700));
+            let middles = middles.map(|(q, far)| (crate::plan::unbend(seed, q, None), far, false));
+            let low = all(seed).iter().map(|c| (c.middle, c.radius as i32, true)).collect::<Vec<_>>();
+            for (middle, far, is_crater) in middles.chain(low) {
+                let steps = || (-far..=far).step_by(far as usize / 8);
+                for (dx, dz) in steps().flat_map(|x| steps().map(move |z| (x, z))) {
+                    let (x, z) = (middle.x as i32 + dx, middle.y as i32 + dz);
+                    let p = Vec2::new(x as f32, z as f32);
+                    let mut lakes = plan.lakes_by(bend(seed, p));
+                    // Not pools of bogs around them.
+                    if !is_in(seed, p.x, p.y) && !lakes.any(|(_, l, away)| l.lake.is_big() && away < 0.0) {
+                        continue;
+                    }
+                    let height = generate::rough_height(seed, x, z) as i32;
+                    let is_deep = height <= WATER_LEVEL - 3;
+                    let lay = generate::glimpse(seed, x, z);
+                    assert_eq!(generate::is_deep_lake(seed, x, z, 3), is_deep && lay.is_wet(), "{seed} {x} {z}");
+                    flooded += u32::from(is_crater && is_deep);
+                    islands += u32::from(!is_crater && !lay.is_wet());
+                }
+            }
+        }
+        assert!(flooded > 0 && islands > 0, "{flooded} {islands}");
+    }
+
+    #[test]
+    fn they_are_on_dry_land_that_is_not_steep() {
+        let mut bad = Vec::new();
+        for seed in 0..5 {
+            let plan = plan(seed);
+            for c in all(seed).iter() {
+                let ring = (0..16).map(|i| Vec2::from_angle(i as f32 / 16.0 * TAU) * c.radius * c.long.sqrt());
+                let rim: Vec<_> = ring.map(|by| c.middle + by).collect();
+                let is_wet = |p: &Vec2| {
+                    let q = bend(seed, *p);
+                    plan.land(q) < 0.0 || plan.lakes_by(q).any(|(_, l, away)| l.lake.is_big() && away < 0.0)
+                };
+                // In bogs, there may be pools.
+                let height = |p: &Vec2| generate::dry_land(seed, p.x, p.y).unwrap_or(WATER_LEVEL as f32);
+                let (low, high) =
+                    rim.iter().map(height).fold((f32::INFINITY, 0.0_f32), |(a, b), h| (a.min(h), b.max(h)));
+                if rim.iter().any(is_wet) || high - low > c.deep * 1.6 {
+                    bad.push(format!("{seed}: at {}, {} deep, from {low} to {high}", c.middle, c.deep));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     #[test]
     fn there_are_a_few_in_each_world() {
-        for seed in 1..9 {
+        for seed in SEEDS {
             let craters = all(seed);
             assert!((5..=10).contains(&craters.len()), "{} in {seed}", craters.len());
             let radii = craters.iter().map(|c| c.radius);

@@ -16,14 +16,27 @@ It only has the land in memory that someone can see, or could until a moment ago
 - **South is a warm ocean.** The land sinks into it gradually, and the mountains that still stick out are scattered islands. On the way there, it gets milder: more meadows, birches and pines, and leaves that stay on in winter.
 - Past the coldest north or the middle of the ocean, it turns back, as the world is round.
 
+## Water comes first
+
+The water of the whole world is planned before any land, in `sim/src/plan.rs`: a net of places 128 blocks apart, which takes about a third of a second. The plan is made in this order:
+
+1. **The ocean**, with gulfs and headlands.
+2. **Lakes**, the biggest first: 3 to 5 huge ones, then big ones, and small ones that rivers run through.
+3. **Craters**, away from lakes.
+4. **Rivers**, from the lakes and the ocean up: each place finds the easiest way down. Where a huge lake is, a long valley with arms is easier to go through than all around it, so many rivers join there.
+5. **Springs** at the tops of those, and with them how much water each river has.
+6. **How high the land is** along all of that: each river falls all the way, big ones less steeply than small ones.
+
+The land is then shaped around it: hills and mountains stay out of lakes and the valleys of rivers. Everything goes by this one plan, so what animals far away can cross or swim in is where rivers really are.
+
 ## The shape of the land
 
-- **Lakes** are scattered in clumps, and the bigger, the rarer. Each big one is the middle of a basin, and the land rises from it to the basin's edge.
-- **Rivers** run from springs in the hills down to their basin's lake, filling hollows into ponds and smaller lakes on the way.
+- **Lakes** are scattered in clumps, and the bigger, the rarer. The huge ones have islands, and a river as wide as 40 blocks comes into each. Big lakes and the ocean are all level.
+- **Rivers** run from springs down to a big lake or the ocean. They join on the way, wind, and pass through smaller lakes. Some have wide valleys, others narrow ones, down to gorges in the mountains.
 - **Hot springs** are about 1 in 100 of those springs. Most are in clusters, where heat from deep in the ground peaks: see `sim/src/geothermal.rs`, and `taiga geothermal FILE SEED` draws where. Their water comes out hot, and cools on the way down, so it steams and stays open in winter. Worldgen only places the spring: farther down, it's cold until the heat has really flowed there.
 - **Mountains** come in ranges, with cliffs, ledges, towers of rock, and clefts with bridges over them. It's colder higher up, so trees stop, then meadows, then it's bare rock.
 - **Bogs** are in flat lowland near lakes, where water doesn't drain away.
-- **Caves** can be anywhere on land, one every few hundred blocks. The seed alone tells where they are and what shape they have, and the land fits them: one walks in from a slope, or down a hole where it's flat, and no trees grow there. Only where water would run in, or nobody could walk there, there's none. Their walls are uneven, with benches of rock by them, but the middle of each room is level, and so is the way in, so bears and young dragons fit. See `sim/src/caves.rs`.
+- **Caves** can be anywhere on land, one every few hundred blocks. The seed alone tells where they are and what shape they have, and the land fits them: one walks in from a slope, or down a hole where it's flat, and no trees grow there. Only where water would run in, or nobody could walk there, there's none. Their walls are uneven, with benches of rock by them, but the middle of each room is level, and so is the way in, so bears fit. See `sim/src/caves.rs`.
 - **Deep cave systems:** a few of those caves go on from the room at the back, down to galleries and halls near the bottom of the world. Their roofs hold by the same rule as everything else, and pillars stand in the wider parts. See `sim/src/depths.rs`, and `taiga depths FILE SEED X Z` draws the nearest. Tight ways lead down to them, and a few halls are huge. Their walls are worn unevenly in all directions, and hard layers of rock stick out as ledges.
 - **Areas of deep caves** have a character of their own, about 60 blocks across each. Some halls came down and are full of rocks, some parts are tall, narrow clefts, some are muddy, and where the ground never thaws, some are full of ice. See `sim/src/areas.rs`.
 - **Caves have a small ecology each.** A cave is one connected dark hole, whoever dug it: light doesn't get to it, by day or from a fire. Four rules decide what lives there, near players and far away:
@@ -35,8 +48,8 @@ It only has the land in memory that someone can see, or could until a moment ago
   See `sim/src/dark.rs` and `sim/src/regions/caves.rs`.
 - **Webs of cave spiders** are in some halls of deep caves. The spiders themselves live wherever there's enough for them to eat.
 - **Boulders** lie alone on dry, rather flat ground, where ice left them. Most are small, and a few are as big as a house. Some regions have more than others.
-- **Craters**, where meteorites hit: 5 to 10 in the whole world, of any size and shape, with a lot of iron ore in the middle. Nothing decides which are flooded: water is in those that are lower than the lakes, or that a river runs into.
-- **Lairs of ice dragons** are in the far north: 20 to 30 in the whole world. Young ones live in caves, and those too big for that on peaks, in a ring of ice. Whoever finds one free moves in.
+- **Craters**, where meteorites hit: 5 to 10 in the whole world, of any size and shape, with a lot of iron ore in the middle. Nothing decides which are flooded: water is in those that are lower than the big lakes. Rivers go around them.
+- **Nests of ice dragons** can be on any 8 × 8 patch of ground inside one chunk that's at y 160 or higher, with at most 4 blocks between its lowest and highest point. No two are closer than 1,250 blocks. A new world starts with as many as fit by its rough shape, and they're saved with it. When a chunk loads, its real ground decides: a site that doesn't fit goes, and where there's none around, one that fits is added. The first 20 to 30 dragons live in the far north, each in a ring of ice. Their young move to the closest site that's free.
 
 ## Soil, and what grows
 

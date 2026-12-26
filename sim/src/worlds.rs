@@ -224,7 +224,7 @@ impl Saver {
         let mut snapshot = sim.snapshot(self.everything);
         if self.shelf.is_none() {
             // What isn't in memory comes from where it was until now.
-            (snapshot.anew, snapshot.rest) = (true, sim.world.land.shelf().cloned());
+            (snapshot.anew, snapshot.rest) = (true, sim.world.chunks.shelf().cloned());
         }
         self.everything = false;
         // If that thread is gone, `poll` says so.
@@ -273,7 +273,7 @@ impl Saver {
 
     /// Whether this is the file that a world's chunks are read from. A copy of the world may be saved elsewhere.
     fn is_of(&self, sim: &Sim) -> bool {
-        self.shelf.as_ref().is_some_and(|shelf| sim.world.land.shelf().is_some_and(|of| Arc::ptr_eq(of, shelf)))
+        self.shelf.as_ref().is_some_and(|shelf| sim.world.chunks.shelf().is_some_and(|of| Arc::ptr_eq(of, shelf)))
     }
 
     /// Once chunks are in the world's file, they needn't be in memory any more.
@@ -281,9 +281,9 @@ impl Saver {
         self.busy = false;
         self.everything |= saved.is_err();
         let shelf = saved?;
-        let land = &sim.world.land;
-        if land.shelf().is_none() {
-            land.keep_on(shelf.clone());
+        let chunks = &sim.world.chunks;
+        if chunks.shelf().is_none() {
+            chunks.keep_on(shelf.clone());
         }
         self.shelf = Some(shelf);
         if self.is_of(sim) {
@@ -504,6 +504,44 @@ mod tests {
     }
 
     #[test]
+    fn known_land_is_seen_from_afar_without_its_blocks() {
+        const FAR: i32 = 12;
+        let folder = folder("afar");
+        let path = folder.join("world.taiga");
+        let (mut sim, mut saver) = create(&path, 1);
+        let center = sim.centers()[0];
+        let see = |sim: &mut Sim| {
+            sim.world.see_far(FAR);
+            while !(sim.world.is_settled() && sim.world.chunks.has_far()) {
+                sim.stream();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        see(&mut sim);
+        let at = ChunkPos::new(center.x + FAR - 1, center.z);
+        let (x, z) = (at.x * 16 + 8, at.z * 16 + 8);
+        sim.world.set(glam::IVec3::new(x, 300, z), Block::Planks);
+        sim.world.survey(usize::MAX);
+        let looks = |sim: &Sim| {
+            let columns = center.within(FAR).into_iter().map(|pos| (pos.x * 16 + 8, pos.z * 16 + 8));
+            columns.map(|(x, z)| (sim.world.land.seen(x, z), sim.world.land.tree_in(x, z))).collect::<Vec<_>>()
+        };
+        let before = looks(&sim);
+        saver.finish(&mut sim).unwrap();
+        // It let go of the blocks, but they still see it.
+        assert!(sim.world.land.has(at) && !sim.world.chunks.has(&at));
+        drop((sim, saver));
+
+        let (mut sim, saver) = open(&path, 2).unwrap();
+        see(&mut sim);
+        assert!(looks(&sim) == before);
+        assert!(sim.world.land.has(at) && !sim.world.chunks.has(&at));
+        assert_eq!(sim.world.known_block(glam::IVec3::new(x, 300, z)), Some(Block::Planks));
+        drop((sim, saver));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn caves_that_were_dug_on_land_that_is_only_in_the_file_are_found() {
         let folder = folder("caves");
         let (mut sim, mut saver) = create(&folder.join("world.taiga"), 1);
@@ -531,6 +569,25 @@ mod tests {
     }
 
     #[test]
+    fn rivers_go_on_into_new_land_as_they_do_in_land_that_is_only_in_the_file() {
+        let folder = folder("rivers-go-on");
+        let (mut sim, mut saver) = create(&folder.join("world.taiga"), 1);
+        let known = ChunkPos::new(40, 40);
+        sim.world.make_chunk(known);
+        let crossing = |flow: f32| crate::currents::Crossing { along: 3, y: 60, flow };
+        sim.world.borders.or_default(known)[0] = vec![crossing(5.0)];
+        saver.finish(&mut sim).unwrap();
+        sim.let_go_of_chunks();
+        assert!(!sim.world.chunks.has(&known));
+        let new = crate::currents::beside(known, 0);
+        sim.world.make_chunk(new);
+        assert_eq!(sim.world.borders.get(&new).unwrap()[1], [crossing(-5.0)]);
+        assert!(!sim.world.chunks.has(&known), "all of it was read for that");
+        drop((sim, saver));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_chunk_is_only_here_until_it_is_written_as_it_is_now() {
         let folder = folder("only-here");
         let (mut sim, mut saver) = create(&folder.join("world.taiga"), 1);
@@ -548,6 +605,13 @@ mod tests {
         assert!(sim.world.is_only_here(&pos), "that isn't done yet");
         wait(&mut saver, &mut sim);
         assert!(!sim.world.is_only_here(&pos));
+        // Water changed one, so that's looked at from afar later, from memory.
+        let watered = ChunkPos::of_block(0, 20);
+        assert!(!sim.world.is_only_here(&watered));
+        sim.world.flow.busy = true;
+        sim.world.flow.put_off_survey(watered);
+        sim.world.flow.busy = false;
+        assert!(sim.world.is_only_here(&watered));
         // It changes again while it's being written.
         sim.world.set(at, Block::Stone);
         saver.start(&mut sim);

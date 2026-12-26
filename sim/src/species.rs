@@ -237,7 +237,7 @@ const RAT: Species = Species {
 
 const DEER: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
-    endures: 6.5,
+    endures: 13.0,
     young: Young { a_day: 0.4, ..BORN },
     lives: 12.0,
     stands: -35.0,
@@ -264,6 +264,16 @@ const CHIPMUNK: Species = Species {
     fakes: &["needs less in autumn, as if it had a hoard"],
     stands: -15.0,
     claws: digs_at(0.1),
+    ..USUAL
+};
+
+const SQUIRREL: Species = Species {
+    // The seeds in cones, and buds.
+    eats: &[Food::Tidbits],
+    efficiency: 0.2,
+    young: Young { a_day: 0.8, ..BORN },
+    // In its thick winter coat.
+    stands: -35.0,
     ..USUAL
 };
 
@@ -356,6 +366,7 @@ const EAGLE: Species = Species {
         GROUSES,
         quick(Kind::Perch, 0.75),
         prey(Kind::Chipmunk),
+        quick(Kind::Squirrel, 0.5),
         JAYS,
         songbird(Kind::GreatTit),
         songbird(Kind::Warbler),
@@ -456,6 +467,7 @@ impl Kind {
             Kind::Deer => &DEER,
             Kind::Wolf => &WOLF,
             Kind::Chipmunk => &CHIPMUNK,
+            Kind::Squirrel => &SQUIRREL,
             Kind::Grouse => &GROUSE,
             Kind::Jay => &JAY,
             Kind::Bear => &BEAR,

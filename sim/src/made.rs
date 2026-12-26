@@ -10,7 +10,6 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns};
 use crate::chunk_manager::Trees;
 use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
-use crate::lairs::Lair;
 use crate::land::Land;
 use crate::noise::{hash, hash01};
 use crate::rivers::{Run, Spring, Tier, half};
@@ -76,6 +75,11 @@ pub fn sim(seed: u32, load_radius: i32) -> Sim {
     let mut sim = Sim::on_land(land(seed), load_radius);
     sim.world.waits = true;
     sim
+}
+
+/// Beavers have a lodge in the square of land that a column is on, as if they had long lived there. Nobody may be near.
+pub fn lodge(sim: &mut Sim, near: IVec2, beavers: usize) {
+    sim.settle_beavers(near, beavers);
 }
 
 /// Load a save of a world on such land.
@@ -387,10 +391,6 @@ impl Terrain for Made {
         if near(x, HILL.x) && near(z, HILL.y) { vec![Rc::new(cave())] } else { Vec::new() }
     }
 
-    fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
-        Arc::default()
-    }
-
     fn runs_near(&self, _: i32, _: i32, _: i32) -> Vec<Run> {
         let at = |z: i32| Vec2::new(river_x(z) as f32 + 0.5, z as f32 + 0.5);
         let starts: Vec<i32> = (RIVER_END..SPRINGS[0].0 + 1).rev().step_by(STRETCH).collect();
@@ -467,10 +467,6 @@ impl Terrain for Around {
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
         let by = laps(x, z);
         Made.caves(x - by.x, z - by.y, width).iter().map(|cave| Rc::new(cave.moved(by))).collect()
-    }
-
-    fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
-        Arc::default()
     }
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {

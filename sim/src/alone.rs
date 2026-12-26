@@ -40,6 +40,7 @@ impl Sim {
             self.live_bees(STEP as f32);
             self.tick_populations();
             self.tick_nests();
+            self.tick_lodges();
             self.bury_dead();
         }
         self.animals.all.iter_mut().for_each(|a| a.dozes = false);

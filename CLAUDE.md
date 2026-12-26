@@ -5,6 +5,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - Rust, wgpu and winit. No Bevy.
 - `sim/` has no graphics in it. It has the server, which runs the world and saves it, and the client's side of talking to it.
 - `server/` runs a world without a game, for others to join.
+- `metrics/` counts things and serves them to Prometheus, and knows nothing of the game. What a server counts is in `sim/src/metrics.rs`.
 - `site/` is the page at https://taiga.losha.dev: a container that `projects/taiga.yml` in thetazero/box runs, pinned by digest.
 - The server at taigaserver.losha.dev is a release's or release candidate's, as a container (`server/Dockerfile`), in `projects/taigaserver.yml` there. Its password is in that file, and may never be in this repo, its issues, PRs or logs, which are public.
 - `src/` draws what `Client` knows, and changes the world only through `Action`. Single player works the same way.
@@ -17,10 +18,11 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - Move a house, and the player, from an old world to a new one: `docs/moving-houses.md`.
 - Try something in a world, with things built and gear to wear: `taiga edit` and `taiga play`, in `docs/editing-worlds.md`. Don't write code for it.
 - Keep existing worlds working when that's simple, as when blocks or items are added or removed. Don't do anything crazy for it: major changes may break them.
-- Every PR that tunes the ecology has a report with animal counts and plots: use the `ecology-report` skill.
+- Try out changes to the ecology with quick, cheap runs. A PR with a major one ends with a report with animal counts and plots: use the `ecology-report` skill.
 - A PR that could make a tick longer gives the longest tick, before and after.
 - A PR that changes game mechanics a player can see shows them in pictures or videos.
 - Before marking a PR ready, look at its screenshots and fix anything obviously wrong, above all snow: floating, missing or in towers.
+- `README.md` is only for getting started: get the game, build it, run a server. New features don't go in it. A new server setting is a row in `docs/server.md`.
 - This file and `docs/design.md` hold only rules and the user's decisions. No lists of what's built, history, dates or suggestions.
 
 ## Working here

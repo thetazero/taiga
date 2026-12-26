@@ -1,22 +1,24 @@
 # taiga
 
-An open-world block game about surviving winter in the taiga, then expanding. Rust, wgpu and winit. `taiga` is a working name.
+A block game about surviving a taiga winter, alone or with friends. Download it for Windows, Mac or Linux from [taiga.losha.dev](https://taiga.losha.dev).
 
-What it is and what v0 contains: [`docs/design.md`](docs/design.md).
+## Build
 
-## Play
-
-Download it for Windows, Mac or Linux from [taiga.losha.dev](https://taiga.losha.dev) or [Releases](https://github.com/thetazero/taiga/releases), or build it:
+With [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu):
 
 ```
 cargo run --release
 ```
 
-It starts in late summer. Winter comes after nine days (a day is 16 minutes) and lasts ten more; get through it alive.
+## Run a server
 
-Building it needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). Start a new world from the main menu, or load a saved one. Worlds are saved every minute and whenever the game is paused or closed.
+```
+taiga-server "World 1"
+```
 
-Your worlds, a file each in `saves`, your settings and who you are are in one folder, whichever version you play and wherever it is, so updating the game keeps them:
+That's one of your worlds, or a new one. The server comes with the game; to build it, `cargo run --release -p taiga-server -- "World 1"`. A password and the like go in `taiga-server.json`, which it writes next to the world. For others to join from the internet, open TCP port 24543. More, and the container: [`docs/server.md`](docs/server.md).
+
+## Your files
 
 | | |
 |---|---|
@@ -24,67 +26,10 @@ Your worlds, a file each in `saves`, your settings and who you are are in one fo
 | Mac | `~/Library/Application Support/taiga` |
 | Linux | `~/.local/share/taiga` |
 
-If a world was last played on another release, the game asks before opening it, and first keeps a copy of it as it was in `saves/before`. To go back to that one, move it, and the `.json` file next to it, up into `saves`, and play it on the release it's from. A world from a release that's too old can't be opened: the game says so, and leaves its file as it is.
+Worlds are in `saves`. Never give anyone `player.key`: whoever has it can play as you.
 
-A new world can be hardcore, where whoever dies is out for 10 minutes, and have cheats on, which let you leave your body behind and fly around with V. Both are off unless you turn them on. To change them later, edit the small file next to the world in that folder, like `saves/World 1.json`, and load the world again:
+## More
 
-```json
-{
-  "cheats": false,
-  "hardcore": false
-}
-```
-
-### Together
-
-Choose “Open to LAN” in the pause menu, and it shows up for others on your network under “Join a world”. If it doesn't, as some networks don't allow it, they can type in the address that the pause menu shows. A firewall has to let port 24543 through, UDP to see worlds and TCP to have others join yours. With `ufw` on Linux: `sudo ufw allow 24543`. They can play for as long as you're in the world. Until you open it, nobody can join, and it's closed again the next time you play it.
-
-To have a world that's there for everyone at any time, run it on a server.
-
-## Run a server
-
-`taiga-server` runs a world without anyone's game. It comes with the game, and needs no graphics or sound, so it runs on any computer:
-
-```
-taiga-server "World 1"
-```
-
-That's a world you've played alone, by its name in the game. It can also be a file, like `worlds/Ours.taiga`, and if that isn't there yet, it starts a new world in it. Without either, it's a world called Server, which is with your others. A new one is hardcore with `--hardcore`, and has cheats on with `--cheats`. Later, change those in the `.json` file next to it, like `Server.json`, and start the server again. To build and run it: `cargo run --release -p taiga-server -- "World 1"`.
-
-- **Join** it under “Join a world”, where it's listed on the same network. From elsewhere, type in its address. Everyone needs the same version of the game as the server.
-- **With a password**, only those who know it can join: `taiga-server --password "long winter"`. The game asks for it. It isn't saved, so give it each time you start the server. Others who use that computer may see it among the running programs.
-- **Stop** it with Ctrl+C. It saves the world then, every minute, and when the last player leaves. Don't have the same world open in the game meanwhile.
-- **While nobody's there**, the world stands still. While anyone is, it goes on, even if they pause.
-- **From the internet**, TCP port 24543 has to be open, or forwarded to that computer. `--port` picks another, which goes after the address: `example.org:25000`. Anyone who can reach it can join, so give it a password, and a long one, as there's no limit to how often someone can guess. The password itself is never sent, but the connection isn't encrypted, so others on the way could still listen in. A VPN keeps them out.
-- **Your things** are saved with the world, wherever it's run. Every version of the game on your computer is the same player, so they're still yours after an update.
-- **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0` or `:0.8.0-rc.2`. It needs a password in the environment variable `TAIGA_PASSWORD`, listens on TCP port 24543, and keeps its world in `/data`, which has to belong to user 1000.
-
-| | |
-|---|---|
-| Mouse | Look |
-| W A S D | Walk |
-| Left Shift | Run |
-| Ctrl | Crouch: go slowly, not over edges, and into gaps 1.5 blocks tall. In water, dive |
-| Space | Jump, or swim up |
-| Left mouse button | Dig or hit, held down. With a spear or a bow, hold to aim and let go |
-| Right mouse button | Use or place what's in hand, or use what you look at. Hold to eat. With nothing in hand to use, name a tame animal |
-| Middle mouse button | Take in hand what you look at, if you have some |
-| Scroll, or 1 to 0 | Choose what's in hand from the hotbar |
-| E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Shift-click a thing to move it to or from the hotbar at once. Click outside to throw it, or with the right button, one of it. Click a recipe to make it, or Shift-click to make as many as you can. The check mark hides those you can't make |
-| F | Swap what's in the two hands. In the inventory, put what's pointed at in the off-hand |
-| Q | Throw one of what's in hand, or with Ctrl, all of it |
-| M | Map, with where the other players are: blue arrows with their names, at its edge if they're farther away. Click to place a waypoint, or on one to edit it: type a name, choose an icon, or remove it. Enter or a click elsewhere when done. Click on a skull to remove it. Drag to look around, and scroll to zoom |
-| T | Thermal vision, on or off |
-| R | Flow view of water, on or off |
-| G | Stress view, on or off: blocks with something under them are gray, and those that reach out sideways go from green to yellow to orange, and are red if they fall |
-| V | With cheats on, leave your body behind and fly through anything, or go back to it. Scroll to change how fast |
-| Esc | Pause, or close or leave what's open |
-| F11 | Full screen |
-
-## Release
-
-On GitHub, Actions → Release → Run workflow, and type in a new version. It builds the game for Windows, Mac and Linux, and publishes them if all three work, and the server and the site as containers. A release candidate, like `0.8.0-rc.1`, does the same.
-
-## Sound
-
-All sounds are made in code (`src/sounds.rs`), so there are no sound files to license. `cargo run --release -- --sounds FOLDER` writes them to a folder to listen to.
+- [`docs/design.md`](docs/design.md): what the game is
+- [`docs/editing-worlds.md`](docs/editing-worlds.md): try something out in a world
+- [`docs/releasing.md`](docs/releasing.md): make a release

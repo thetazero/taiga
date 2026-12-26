@@ -8,9 +8,8 @@ use crate::chunk::{ChunkPos, SIZE, in_chunk, nth_column};
 use crate::hash::HashMap;
 use crate::heat::{DEEPEST, MELTING, SIDES, UNFROZEN, Water};
 use crate::noise::noise_over;
-use crate::places::same;
 use crate::snow::Past;
-use crate::stress::Loads;
+use crate::stress::Load;
 use crate::water::FLOODS;
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
@@ -28,7 +27,7 @@ const PATCHY: f32 = 0.35;
 const EARLY: f32 = 0.06;
 /// The weight that any of it carries: a player with a bit on them. And how much thicker it has to be for each more than
 /// that. White ice carries anything.
-const UNNOTICED: f32 = 20.0;
+pub(crate) const UNNOTICED: f32 = 20.0;
 const CARRIES_LOAD: f32 = 0.004;
 /// How much thicker than it has to be it creaks, in blocks.
 const CREAKS: f32 = 0.08;
@@ -124,7 +123,9 @@ impl World {
         let set = |world: &mut Self, p: IVec3, block: Block| {
             if let Some(chunk) = world.chunks.edit(&pos) {
                 let (x, z) = in_chunk(p.x, p.z);
+                let was = chunk.get(x, p.y, z);
                 chunk.set(x, p.y, z, block);
+                world.tread(p, was, block);
                 // It may be at the edge of the chunk, where it hides what's in the next one.
                 world.log_change(p, false);
             }
@@ -291,28 +292,27 @@ impl Sim {
     }
 
     /// Ice that isn't thick creaks and then breaks under who and what rests on it. Call it after they moved.
-    pub(crate) fn strain_ice(&mut self, loads: &Loads) {
-        let mut creaks = Vec::new();
-        for (&p, &weight) in &loads.blocks {
-            // It may be on snow that's a whole block.
-            let mut ice = p;
-            while self.world.at(ice).is_some_and(Block::is_snow) {
-                ice.y -= 1;
+    pub(crate) fn strain_ice(&mut self, loads: &[Load]) {
+        for load in loads {
+            let mut creaks = None;
+            for &(p, weight) in &load.blocks {
+                // It may be on snow that's a whole block.
+                let mut ice = p;
+                while self.world.at(ice).is_some_and(Block::is_snow) {
+                    ice.y -= 1;
+                }
+                let thick = self.world.ice_thickness(ice).filter(|_| self.world.at(ice) == Some(Block::Ice));
+                let Some(thick) = thick else { continue };
+                let needed = carries(weight);
+                if thick < needed {
+                    self.block_noise(Sound::Break, Block::Ice, ice);
+                    self.world.break_ice(ice);
+                } else if weight > UNNOTICED && thick < needed + CREAKS {
+                    creaks = creaks.or(Some(ice));
+                }
             }
-            let Some(thick) = self.world.ice_thickness(ice).filter(|_| self.world.at(ice) == Some(Block::Ice)) else {
-                continue;
-            };
-            let needed = carries(weight);
-            if thick < needed {
-                self.block_noise(Sound::Break, Block::Ice, ice);
-                self.world.break_ice(ice);
-            } else if weight > UNNOTICED && thick < needed + CREAKS {
-                creaks.push((p, ice));
-            }
-        }
-        for under in &loads.stepped_on {
-            if let Some((_, ice)) = creaks.iter().find(|(p, _)| under.iter().any(|on| same(*on, *p))) {
-                self.block_noise(Sound::Creak, Block::Ice, *ice);
+            if let Some(ice) = creaks.filter(|_| load.steps) {
+                self.block_noise(Sound::Creak, Block::Ice, ice);
             }
         }
     }

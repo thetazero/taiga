@@ -4,7 +4,6 @@
 
 use crate::animals::{Animal, Kind};
 use crate::birds::Alarm;
-use crate::detours::{Looked, Search};
 use crate::hash::HashMap;
 use crate::paths::Aim;
 use crate::{Flat, Point, Sim};
@@ -23,8 +22,6 @@ const MOVES_ON: f32 = 0.25;
 /// A herd that got no nearer to where it goes by so many blocks, in so many seconds, goes around.
 const GAINS: f32 = 5.0;
 const HELD_UP: f32 = 40.0;
-/// It goes by every so many of the squares of a way that it found: see `detours`.
-const CORNERS: usize = 3;
 /// How near the edge of loaded land one leaves it, in blocks, if its herd goes on there.
 const EDGE: f32 = 8.0;
 /// From how far off one hears its herd's warning.
@@ -52,23 +49,22 @@ pub(crate) struct Headway {
     since: u32,
     /// Whether it was held up already on its way to this spot.
     went_around: bool,
-    /// How it looks for a way around, while it does.
-    search: Option<Search>,
 }
 
 impl Headway {
     fn new(spot: Flat, ticks: u32) -> Self {
-        Self { spot, around: Vec::new(), nearest: f32::INFINITY, since: ticks, went_around: false, search: None }
+        Self { spot, around: Vec::new(), nearest: f32::INFINITY, since: ticks, went_around: false }
     }
 
-    /// The middle of the herd is here now. While it `rests`, it isn't held up. `looks` looks on for a way around.
+    /// The middle of the herd is here now. While it `rests`, it isn't held up. `looks` looks for a way around, or returns
+    /// nothing if that has to wait.
     /// Returns whether it gives up on its spot: there's none, or that didn't help.
     fn go_on(
         &mut self,
         middle: Flat,
         room: f32,
         (rests, ticks): (bool, u32),
-        looks: impl FnOnce(Flat) -> Looked,
+        looks: impl FnOnce(Flat) -> Option<Option<Vec<Flat>>>,
     ) -> bool {
         // It cuts corners, but not by as much as it's wide.
         if self.around.last().is_some_and(|to| to.distance(middle) <= room / 2.0) {
@@ -86,14 +82,11 @@ impl Headway {
         if ((ticks - self.since) as f32) < HELD_UP * crate::TICK_RATE {
             return false;
         }
-        let looked = if self.went_around { Looked::NoWay } else { looks(self.spot) };
-        let gives_up = looked == Looked::NoWay;
-        self.around = match looked {
-            Looked::On => return false,
-            Looked::NoWay => Vec::new(),
-            // Without where it is already. The last is always one of them.
-            Looked::Way(way) => way.into_iter().skip(1).rev().step_by(CORNERS).collect(),
-        };
+        let looked = if self.went_around { Some(None) } else { looks(self.spot) };
+        let Some(way) = looked else { return false };
+        let gives_up = way.is_none();
+        self.around = way.unwrap_or_default();
+        self.around.reverse();
         (self.nearest, self.since, self.went_around) = (f32::INFINITY, ticks, true);
         gives_up
     }
@@ -106,7 +99,7 @@ impl Headway {
 impl Gathering {
     /// Of so many around a point, that go to `spot`.
     fn of(count: usize, middle: Point, spot: Option<Flat>) -> Self {
-        let room = room_for(count);
+        let room = room_for(count, (ROOM, ROOM_EACH));
         let way = spot.map(|spot| spot - middle.xz()).filter(|way| way.length() > room).unwrap_or_default();
         let ahead = way.clamp_length_max(room);
         Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: ahead == Vec2::ZERO }
@@ -114,15 +107,15 @@ impl Gathering {
 
     /// The same, for those that go around by here. However near that is, they don't stop there.
     fn by(count: usize, middle: Point, corner: Flat) -> Self {
-        let room = room_for(count);
+        let room = room_for(count, (ROOM, ROOM_EACH));
         let ahead = (corner - middle.xz()).normalize_or_zero() * room;
         Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: false }
     }
 }
 
-/// How far from its middle a herd of so many reaches.
-fn room_for(count: usize) -> f32 {
-    ROOM + ROOM_EACH * (count as f32).sqrt()
+/// How far from its middle a herd or flock of so many reaches: at least so far, and so much more the more there are.
+pub(crate) fn room_for(count: usize, (least, each): (f32, f32)) -> f32 {
+    least + each * (count as f32).sqrt()
 }
 
 impl Gathering {
@@ -145,15 +138,43 @@ impl Animal {
         self.herd.map(|herd| Alarm { at: self.pos, danger, herd: Some(herd) })
     }
 
-    /// Whether it goes where its herd does. Geese fly together instead, and swim by each other.
+    /// Whether it goes where its herd does. Geese keep to their flock instead: see `Raft`.
     fn keeps_to_herd(&self) -> bool {
         self.kind == Kind::Deer && !self.life.tame && !self.is_dead()
     }
 }
 
 impl Sim {
+    /// Of a herd that has too many, those nearest to where the new one goes are that. The young stay with their mothers.
+    fn split_herds(&mut self) {
+        let mut counts: HashMap<u32, u32> = HashMap::default();
+        let deer = self.animals.all.iter().filter(|a| a.keeps_to_herd());
+        deer.filter_map(|a| a.herd).for_each(|tag| *counts.entry(tag).or_default() += 1);
+        let Some(regions) = self.populations.regions_mut() else { return };
+        let mut counts: Vec<_> = counts.into_iter().collect();
+        // Always in the same order.
+        counts.sort_unstable();
+        for (tag, count) in counts {
+            let Some(new) = regions.split_real(tag, count) else { continue };
+            let Some(spot) = regions.herd_spot(new) else { continue };
+            let is_its = |a: &&mut Animal| a.keeps_to_herd() && a.herd == Some(tag);
+            let mut its: Vec<_> = self.animals.all.iter_mut().filter(is_its).collect();
+            its.sort_by(|a, b| a.pos.xz().distance(spot).total_cmp(&b.pos.xz().distance(spot)));
+            its.iter_mut().take(count as usize / 2).for_each(|a| a.herd = Some(new));
+            let herds: HashMap<_, _> =
+                its.iter().filter(|a| a.life.id > 0 && !a.is_young()).map(|a| (a.life.id, a.herd)).collect();
+            for young in its.into_iter().filter(|a| a.is_young()) {
+                young.herd = herds.get(&young.life.mother).copied().unwrap_or(young.herd);
+            }
+        }
+    }
+
     /// Where each herd goes from where it is now.
     pub(crate) fn gather_herds(&mut self) {
+        // Those that are aside are of some herd too.
+        if !self.animals.are_aside() {
+            self.split_herds();
+        }
         let mut herds: HashMap<u32, (Vec<Point>, usize)> = HashMap::default();
         for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
             if let Some(tag) = animal.herd {
@@ -177,23 +198,22 @@ impl Sim {
                 let last = before.remove(&tag).filter(|h| h.spot == spot && h.since <= ticks);
                 let mut headway = last.unwrap_or_else(|| Headway::new(spot, ticks));
                 // The middle itself may be in a cliff.
-                let room = room_for(all.len());
-                let begin = |to| {
+                let room = room_for(all.len(), (ROOM, ROOM_EACH));
+                let looks = |to| {
+                    // One at a time, as it takes long.
+                    if self.have_looked_enough() || self.world.awaits_footing() {
+                        return None;
+                    }
                     let far = |p: &&Point| p.distance(middle);
                     let from = all.iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(&middle);
-                    Search::new(from.xz(), to, room)
-                };
-                // Once it gets on again, it stops looking.
-                let (mut search, mut goes_on) = (headway.search.take(), false);
-                let looks = |to| {
-                    let looked = search.get_or_insert_with(|| begin(to)).go_on(&self.world);
-                    goes_on = looked == Looked::On;
-                    looked
+                    let (way, looked) =
+                        self.world.way_over_land(&Animal::at(Kind::Deer, *from).gait(), *from, to, room);
+                    self.animals.looks.set(self.animals.looks.get() + looked);
+                    Some(way)
                 };
                 if headway.go_on(middle.xz(), room, (2 * rest > all.len(), ticks), looks) {
                     lost.push(tag);
                 }
-                headway.search = search.filter(|_| goes_on);
                 headway
             });
             let corner = headway.as_ref().and_then(|h| h.around.last().copied());
@@ -230,7 +250,7 @@ impl Sim {
             self.populations.move_on(tag, true);
             // They look again where they get to.
             self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
-                (a.finds_nothing, a.looked[Aim::Meal as usize]) = (false, 0);
+                (a.finds_nothing, a.looked[Aim::Meal as usize], a.looked_for) = (false, 0, (0, 0));
             });
         }
     }
@@ -291,39 +311,49 @@ mod tests {
         let late = (HELD_UP * crate::TICK_RATE) as u32;
         let (spot, room) = (at(500.0, 0.0), 10.0);
         let mut begun = Headway::new(spot, 0);
-        begun.go_on(at(0.0, 0.0), room, (false, 0), |_| Looked::NoWay);
+        begun.go_on(at(0.0, 0.0), room, (false, 0), |_| Some(None));
         // Where it goes once it's here then, if it finds this way.
-        let goes = |x: f32, when, way: Looked| {
+        let goes = |x: f32, when, way: Option<Vec<Flat>>| {
             let mut headway = begun.clone();
-            headway.go_on(at(x, 0.0), room, when, |_| way);
+            headway.go_on(at(x, 0.0), room, when, |_| Some(way));
             headway
         };
-        assert_eq!(goes(1.0, (false, late - 1), Looked::NoWay).goal(), spot);
-        assert_eq!(goes(2.0 * GAINS, (false, late), Looked::NoWay).goal(), spot, "it gets nearer");
-        assert_eq!(goes(1.0, (true, late), Looked::NoWay).goal(), spot, "it sleeps");
-        let mut fled = goes(-200.0, (true, late), Looked::NoWay);
-        fled.go_on(at(-200.0 + 2.0 * GAINS, 0.0), room, (false, 2 * late), |_| Looked::NoWay);
+        assert_eq!(goes(1.0, (false, late - 1), None).goal(), spot);
+        assert_eq!(goes(2.0 * GAINS, (false, late), None).goal(), spot, "it gets nearer");
+        assert_eq!(goes(1.0, (true, late), None).goal(), spot, "it sleeps");
+        let mut fled = goes(-200.0, (true, late), None);
+        fled.go_on(at(-200.0 + 2.0 * GAINS, 0.0), room, (false, 2 * late), |_| Some(None));
         assert_eq!(fled.goal(), spot, "it comes back");
-        let way: Vec<_> = (0..=2 * CORNERS).map(|i| at(1.0, 10.0 * i as f32)).collect();
-        let mut around = goes(1.0, (false, late), Looked::Way(way.clone()));
-        for to in [way[CORNERS], way[2 * CORNERS]] {
+        let way: Vec<_> = (1..3).map(|i| at(1.0, 30.0 * i as f32)).collect();
+        let mut around = goes(1.0, (false, late), Some(way.clone()));
+        for to in way {
             assert_eq!(around.goal(), to);
-            around.go_on(to, room, (false, late + 1), |_| Looked::NoWay);
+            around.go_on(to, room, (false, late + 1), |_| Some(None));
         }
         assert_eq!(around.goal(), spot);
+    }
+
+    #[test]
+    fn a_herd_thats_held_up_waits_until_it_can_look() {
+        let late = (HELD_UP * crate::TICK_RATE) as u32;
+        let (middle, spot): (Flat, Flat) = (Vec2::ZERO.into(), Vec2::new(100.0, 0.0).into());
+        let mut headway = Headway::new(spot, 0);
+        headway.go_on(middle, 10.0, (false, 0), |_| None);
+        assert!(!headway.go_on(middle, 10.0, (false, late), |_| None) && !headway.went_around);
+        assert!(!headway.go_on(middle, 10.0, (false, late + 1), |to| Some(Some(vec![to]))) && headway.went_around);
     }
 
     #[test]
     fn a_herd_gives_up_on_a_spot_if_theres_no_way_or_that_doesnt_help() {
         let at = |x: f32| Flat::from(Vec2::new(x, 0.0));
         let late = (HELD_UP * crate::TICK_RATE) as u32;
-        let held_up = |way: Looked| {
+        let held_up = |way: Option<Vec<Flat>>| {
             let mut headway = Headway::new(at(500.0), 0);
-            [0, late, late + 1, 2 * late + 1].map(|ticks| headway.go_on(at(0.0), 10.0, (false, ticks), |_| way.clone()))
+            [0, late, late + 1, 2 * late + 1]
+                .map(|ticks| headway.go_on(at(0.0), 10.0, (false, ticks), |_| Some(way.clone())))
         };
-        assert_eq!(held_up(Looked::On), [false; 4], "it still looks");
-        assert_eq!(held_up(Looked::NoWay), [false, true, false, true]);
-        assert_eq!(held_up(Looked::Way((0..9).map(|i| at(10.0 * i as f32)).collect())), [false, false, false, true]);
+        assert_eq!(held_up(None), [false, true, false, true]);
+        assert_eq!(held_up(Some((1..9).map(|i| at(10.0 * i as f32)).collect())), [false, false, false, true]);
     }
 
     /// Some deer of a herd in a field, this far apart.
@@ -425,7 +455,8 @@ mod tests {
         let foot = sim.player.pos.floor().as_ivec3() + IVec3::new(8, 0, 0);
         // It's at the end of a gorge, which is only open far behind it.
         let ends = (-14..=14).map(|z| (0, z));
-        let sides = (0..30).flat_map(|x| [(x, -14), (x, 14)]);
+        // Not up to where the land that's loaded ends, or it leaves that on its way out.
+        let sides = (0..22).flat_map(|x| [(x, -14), (x, 14)]);
         for (x, z) in ends.chain(sides) {
             (-4..6).for_each(|y| sim.world.set(foot + IVec3::new(x, y, z), Block::Stone));
         }
@@ -446,6 +477,34 @@ mod tests {
             spot(&sim) != first
         };
         assert_eq!([1, 3].map(&mut hungry), [false, true]);
+    }
+
+    #[test]
+    fn a_herd_of_over_a_hundred_becomes_two_that_part() {
+        let split = |count: usize| {
+            let mut sim = herd(3.0);
+            let mut regions = GOOD_LAND.clone();
+            let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+            let tag = regions.add_real_herd(Kind::Deer, here, count as u32);
+            sim.populations.set(regions, &sim.world.chunks);
+            sim.animals.all[0].herd = Some(tag);
+            sim.animals.all[0].life.id = 1;
+            let deer = sim.animals.all[0].clone();
+            sim.animals.all = vec![deer; count];
+            // The last is a young one, of the first.
+            sim.animals.all[1..].iter_mut().for_each(|a| a.life.id = 0);
+            let young = &mut sim.animals.all[count - 1];
+            (young.life.age, young.life.mother) = (0.0, 1);
+            sim.gather_herds();
+            assert_eq!(sim.animals.all[count - 1].herd, sim.animals.all[0].herd);
+            let regions = sim.populations.regions().unwrap();
+            let all: Vec<_> = regions.herds.iter().map(|h| (of(&sim, h.tag).len(), h.spot)).collect();
+            all
+        };
+        assert_eq!(split(100).len(), 1);
+        let two = split(120);
+        assert!(two.len() == 2 && two[0].0 + two[1].0 == 120 && two[0].0.abs_diff(two[1].0) <= 2, "{two:?}");
+        assert_ne!(two[0].1, two[1].1);
     }
 
     #[test]

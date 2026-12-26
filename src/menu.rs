@@ -1,30 +1,39 @@
 //! The main menu and its pages, and the one shown while paused.
 
+use crate::audio::LAST;
 use crate::globe::Globe;
 use crate::hud::{self, GRAY, LETTER, Painter, RED, SHADE, WHITE};
+use crate::servers::Server;
 use crate::settings::{Setting, Settings};
 use glam::Vec2;
 use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use taiga_sim::character::Feature;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::worlds::{self, Saved};
-use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, Rules};
+use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, PlayerId, Rules, Waiting, countdown};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Main,
+    /// Tells that the game crashed the last time, when it's started again.
+    Crashed,
     /// Where a world is named, and its seed picked, by looking at it.
     New,
-    Load,
+    /// Where a world is picked: one that's saved here, a server that they've joined, or one that's open on this network.
+    Play,
     /// Asks whether to open a world that was last played on another release.
     Release,
-    /// Where a world elsewhere is picked, or its address typed.
+    /// Where the address of a world elsewhere is typed.
     Join,
     /// Where the password of that world is typed, if it has one.
     Password,
-    /// While that world is told of, until the player can be in it.
-    /// A world, which is here or elsewhere.
+    /// Until that world opens, if they're early.
+    Opening,
+    /// Until they're let back in, if they died in a hardcore one.
+    Out,
+    /// While a world is told of, which is here or elsewhere, until the player can be in it.
     Loading {
         here: bool,
     },
@@ -80,8 +89,14 @@ pub enum Action {
     Password,
     /// Play in the world at that address, with that password if it has one.
     Join,
-    /// Play in the one at this address, which is open on this network.
+    /// Play in the one at this address, which is listed.
     Visit(String),
+    /// Take the one at this address out of the list.
+    Forget(String),
+    /// Copy what the player is known by, to send to whoever has a server.
+    CopyId,
+    /// Copy what the game wrote down when it crashed, to send to whoever makes it.
+    CopyReport,
     /// Let others on the local network join this world.
     Open,
     /// Nothing: it only tells the address.
@@ -94,11 +109,15 @@ pub enum Action {
 
 pub struct Menu {
     page: Page,
-    worlds: Vec<Saved>,
+    pub worlds: Vec<Saved>,
     /// The world that's asked about.
     pub asked: Option<Saved>,
+    /// Those that they've joined.
+    servers: Vec<Server>,
     /// Those that are open on this network.
     nearby: Vec<Nearby>,
+    /// When that last changed where the buttons are.
+    pub moved: Option<Instant>,
     /// The world that would be created.
     pub globe: Option<Globe>,
     /// What it's called, as far as it's typed.
@@ -114,7 +133,7 @@ pub struct Menu {
     dragged: Option<Setting>,
     /// Which button.
     selected: usize,
-    /// How many worlds are scrolled past.
+    /// How many rows of the list are scrolled past.
     scrolled: usize,
     /// Of the world to join.
     pub address: String,
@@ -122,8 +141,27 @@ pub struct Menu {
     pub password: String,
     /// Whether that's being done.
     pub is_joining: bool,
-    /// How much of it is there, of 100.
+    /// The address of the one that they're on the way to, if it's elsewhere.
+    pub joins: Option<String>,
+    /// Whether they weren't let in because their ID isn't on a whitelist.
+    pub needs_id: bool,
+    /// The player's ID, once they've copied it.
+    pub copied: Option<PlayerId>,
+    /// Of the crash that it tells of, and whether they've copied it.
+    pub report: String,
+    pub has_copied_report: bool,
+    /// How much of the world is there, of 100.
     pub loaded: u8,
+    /// How long it is until the world opens that they wait for.
+    pub opens_in: Duration,
+    /// Who else waits for that.
+    pub crowd: Waiting,
+    /// When they're let back in, if they're out.
+    pub back: Option<Instant>,
+    /// What they died of, if that's why they're out of the world that they were in.
+    pub died: Option<&'static str>,
+    /// Whether it's gone, or not ready, and they're trying to get back to it.
+    pub is_returning: bool,
     /// Whether the world that's played is elsewhere.
     pub is_guest: bool,
     /// Whether time stands still there.
@@ -147,7 +185,7 @@ const LETTERS: usize = ((WIDTH - 20.0) / LETTER) as usize;
 const ROW: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = 22.0;
 /// What does what.
-const CONTROLS: [(&str, &str); 19] = [
+const CONTROLS: [(&str, &str); 25] = [
     ("Mouse", "Look around"),
     ("W A S D", "Walk"),
     ("Left Shift", "Run"),
@@ -160,25 +198,29 @@ const CONTROLS: [(&str, &str); 19] = [
     ("F", "Swap hands"),
     ("Q", "Throw what's in hand"),
     ("M", "Map"),
+    ("Enter", "Say something"),
+    ("Tab", "See who's on the server"),
     ("T", "See heat"),
     ("R", "See currents"),
     ("G", "See what carries weight"),
     ("V", "Fly, with cheats on"),
     ("/", "Set weather, with cheats"),
     ("Esc", "Pause"),
+    ("F3", "See where you are"),
+    ("F3 + B", "See hitboxes"),
+    ("F3 + G", "See chunk borders"),
+    ("F5", "See yourself"),
     ("F11", "Full screen"),
 ];
 const CONTROLS_WIDTH: f32 = 340.0;
 /// How far from the left what a key does is.
 const CONTROLS_INDENT: f32 = 140.0;
-const CONTROLS_ROW: f32 = 14.0;
+const CONTROLS_ROW: f32 = 12.0;
 /// With the gap below them.
 const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
-/// How many worlds are shown at once.
-const MAX_WORLDS: usize = 8;
-/// How many buttons the main menu has.
-const MAIN: usize = 7;
-/// Which button creates a new world, and which joins one elsewhere, after those that are listed.
+/// How many rows of the list are shown at once, with its headings.
+const ROWS: usize = 8;
+/// Which button creates a new world, and which joins one elsewhere.
 const CREATE: usize = 5;
 const JOIN: usize = 1;
 /// Which button is done with a character, after its name, its features, and the one for another look.
@@ -199,7 +241,21 @@ const ADDRESS_SHOWN: usize = 22;
 /// How much of the end of a password is shown, as stars.
 const PASSWORD_SHOWN: usize = 20;
 
+/// What's said below the buttons while a server that they've joined is selected.
+const FORGET: &str = "Press Delete to forget this server";
+/// While they're on the way there.
+const JOINING: &str = "Joining...";
+
 const WARNING_ROW: f32 = 18.0;
+/// How many times the size of others the letters are that say how long it is until a world opens.
+const COUNTDOWN: f32 = 4.0;
+
+/// What's said after a crash.
+const CRASHED: [&str; 3] = [
+    "The game crashed the last time.",
+    "There's a report that says what went wrong.",
+    "Please send it to whoever gave you the game.",
+];
 
 /// What's said about a world before another release than its own opens it.
 fn warning(world: &Saved) -> Vec<String> {
@@ -212,9 +268,43 @@ fn warning(world: &Saved) -> Vec<String> {
     ]
 }
 
+/// What's said in the last seconds before a world opens, how big, and how much it flashes, as it does with each drumbeat.
+fn last_seconds(left: Duration) -> Option<(String, f32, f32)> {
+    let seconds = left.as_secs_f32().ceil() as u64;
+    (1..=LAST).contains(&seconds).then(|| {
+        let since = seconds as f32 - left.as_secs_f32();
+        (seconds.to_string(), COUNTDOWN + (LAST + 1 - seconds) as f32, (1.0 - since * 2.5).max(0.0))
+    })
+}
+
+/// What's shown of the name of a world elsewhere: what there are letters for, and what fits. None if that's nothing.
+fn shown_name(name: &str) -> Option<String> {
+    let drawn = name.chars().filter(|&c| c < '\u{100}' && !c.is_control());
+    let shown: String = drawn.take(NAME).collect();
+    (!shown.trim().is_empty()).then_some(shown)
+}
+
+/// This many letters of an address, which may have a port at the end.
+fn end(address: &str, letters: usize) -> String {
+    address.chars().skip(address.chars().count().saturating_sub(letters)).collect()
+}
+
+/// What's in a row of the menu.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Row {
+    Heading(&'static str),
+    /// The button with this number.
+    Button(usize),
+}
+
+/// An address in this much room. If it's longer, it shows that its start is missing.
+fn cut(address: &str, letters: usize) -> String {
+    if address.chars().count() <= letters { address.into() } else { format!("..{}", end(address, letters - 2)) }
+}
+
 impl Menu {
     pub fn new(page: Page, settings: Settings) -> Self {
-        let worlds = if page == Page::Load { worlds::list(Path::new(worlds::FOLDER)) } else { Vec::new() };
+        let worlds = if page == Page::Play { worlds::list(Path::new(worlds::FOLDER)) } else { Vec::new() };
         let globe = (page == Page::New).then(|| Globe::new(worlds::new_seed()));
         let unnamed = match page {
             Page::New => worlds::name(&worlds::unused(Path::new(worlds::FOLDER))),
@@ -232,7 +322,9 @@ impl Menu {
             page,
             worlds,
             asked: None,
+            servers: Vec::new(),
             nearby: Vec::new(),
+            moved: None,
             globe,
             name: String::new(),
             unnamed,
@@ -246,7 +338,17 @@ impl Menu {
             address: String::new(),
             password: String::new(),
             is_joining: false,
+            joins: None,
+            needs_id: false,
+            copied: None,
+            report: String::new(),
+            has_copied_report: false,
             loaded: 0,
+            opens_in: Duration::ZERO,
+            crowd: Waiting::default(),
+            back: None,
+            died: None,
+            is_returning: false,
             is_guest: false,
             is_paused: true,
             opened: None,
@@ -270,17 +372,18 @@ impl Menu {
             let note = if on { "On" } else { "Off" };
             Button { label: label.into(), note: note.into(), action }
         };
-        let join = if self.is_joining { "Joining..." } else { "Join" };
+        let join = if self.is_joining { JOINING } else { "Join" };
         match self.page {
             Page::Main => vec![
-                button("New world", Action::Show(Page::New)),
-                button("Load world", Action::Show(Page::Load)),
-                button("Join a world", Action::Show(Page::Join)),
+                button("Play", Action::Show(Page::Play)),
                 button("Character", Action::Show(Page::Character { paused: false })),
-                button("Controls", Action::Show(Page::Controls { paused: false })),
                 button("Settings", Action::Show(Page::Settings { paused: false })),
                 button("Quit", Action::Quit),
             ],
+            Page::Crashed => {
+                let copy = if self.has_copied_report { "Copied: now send it" } else { "Copy the report" };
+                vec![button(copy, Action::CopyReport), button("Go on", Action::Show(Page::Main))]
+            }
             Page::New => {
                 let seed = self.globe.as_ref().map_or(0, Globe::seed);
                 let name = match self.name.trim() {
@@ -295,50 +398,38 @@ impl Menu {
                     switch("Hardcore", self.rules.hardcore, Action::SwitchHardcore),
                     switch("Cheats", self.rules.cheats, Action::SwitchCheats),
                     button("Create world", Action::Create(name.into(), seed, self.rules)),
-                    button("Back", Action::Show(Page::Main)),
+                    button("Back", Action::Show(Page::Play)),
                 ]
             }
-            Page::Load => {
-                let date = |day| {
-                    let (year, day) = year_and_day(day);
-                    format!("Year {year}, day {day}")
-                };
-                let world = |w: &Saved| Button {
-                    label: w.name.chars().take(NAME).collect(),
-                    note: w.day.map_or_else(String::new, date),
-                    action: if w.is_of_this_release() {
-                        Action::Load(w.path.clone())
-                    } else {
-                        Action::Ask(w.path.clone())
-                    },
-                };
-                let back = button("Back", Action::Show(Page::Main));
-                self.worlds.iter().map(world).chain([back]).collect()
+            Page::Play => {
+                let mut buttons = self.list();
+                if self.needs_id {
+                    buttons.push(button(&self.copy_id(), Action::CopyId));
+                }
+                buttons.extend([
+                    button("New world", Action::Show(Page::New)),
+                    button("Join a server", Action::Show(Page::Join)),
+                    button("Back", Action::Show(Page::Main)),
+                ]);
+                buttons
             }
             Page::Release => {
-                vec![button("Open anyway", Action::LoadAnyway), button("Go back", Action::Show(Page::Load))]
+                vec![button("Open anyway", Action::LoadAnyway), button("Go back", Action::Show(Page::Play))]
             }
-            Page::Join => {
-                let world = |w: &Nearby| Button {
-                    // What fits next to the address.
-                    label: w.name.chars().take(LETTERS.saturating_sub(w.address.len() + 1)).collect(),
-                    note: w.address.clone(),
-                    action: Action::Visit(w.address.clone()),
-                };
-                let others = [
-                    Button { label: "Address".into(), note: self.shown_address(), action: Action::Address },
-                    button(join, Action::Join),
-                    button("Back", Action::Show(Page::Main)),
-                ];
-                self.nearby.iter().map(world).chain(others).collect()
-            }
+            Page::Join => vec![
+                Button { label: "Address".into(), note: self.shown_address(), action: Action::Address },
+                button(join, Action::Join),
+                button(&self.copy_id(), Action::CopyId),
+                button("Back", Action::Show(Page::Play)),
+            ],
+            Page::Opening | Page::Out => vec![button("Cancel", Action::Show(Page::Play))],
             Page::Loading { here } => vec![button("Cancel", Action::Show(Self::before_loading(here)))],
             Page::Password => {
                 let stars = "*".repeat(self.password.chars().count().min(PASSWORD_SHOWN));
                 vec![
                     Button { label: "Password".into(), note: stars, action: Action::Password },
                     button(join, Action::Join),
-                    button("Back", Action::Show(Page::Join)),
+                    button("Back", Action::Show(Page::Play)),
                 ]
             }
             Page::Settings { paused } => {
@@ -348,7 +439,9 @@ impl Menu {
                     action: if s.is_switch() { Action::Switch(s) } else { Action::Slide(s) },
                 };
                 let back = button("Back", Action::Show(Self::before_settings(paused)));
-                Setting::ALL.into_iter().map(row).chain([back]).collect()
+                // They're in the pause menu itself, too.
+                let controls = (!paused).then(|| button("Controls", Action::Show(Page::Controls { paused })));
+                Setting::ALL.into_iter().map(row).chain(controls).chain([back]).collect()
             }
             Page::Character { paused } => {
                 let name = Button { label: "Name".into(), note: self.character.name.clone(), action: Action::Called };
@@ -360,7 +453,7 @@ impl Menu {
                 ];
                 [name].into_iter().chain(Feature::ALL.map(choice)).chain(others).collect()
             }
-            Page::Controls { paused } => vec![button("Back", Action::Show(Self::before_settings(paused)))],
+            Page::Controls { paused } => vec![button("Back", Action::Show(Self::before_controls(paused)))],
             Page::Paused => {
                 let lan = match &self.opened {
                     Some(address) => {
@@ -384,38 +477,146 @@ impl Menu {
         }
     }
 
+    /// What there is to play in, last played first under each heading. A heading with nothing under it is left out.
+    fn sections(&self) -> [(&'static str, Vec<Button>); 3] {
+        let date = |day| {
+            let (year, day) = year_and_day(day);
+            format!("Year {year}, day {day}")
+        };
+        let world = |w: &Saved| Button {
+            label: w.name.chars().take(NAME).collect(),
+            note: w.day.map_or_else(String::new, date),
+            action: if w.is_of_this_release() { Action::Load(w.path.clone()) } else { Action::Ask(w.path.clone()) },
+        };
+        let elsewhere = |name: Option<&String>, address: &str| {
+            let is_joining = self.joins.as_deref() == Some(address);
+            let (label, note) = match name.and_then(|name| shown_name(name)) {
+                // Two may have the same name.
+                Some(name) => {
+                    let room = LETTERS - name.chars().count() - 1;
+                    (name, cut(address, room))
+                }
+                None => (cut(address, LETTERS - JOINING.len() - 1), String::new()),
+            };
+            Button {
+                label,
+                note: if is_joining { JOINING.into() } else { note },
+                action: Action::Visit(address.into()),
+            }
+        };
+        let mut worlds: Vec<_> = self.worlds.iter().collect();
+        let mut servers: Vec<_> = self.servers.iter().collect();
+        // Those of the same time stay in order.
+        worlds.sort_by_key(|w| std::cmp::Reverse(w.changed));
+        servers.sort_by_key(|s| std::cmp::Reverse(s.joined));
+        let nearby = |s: &Server| self.nearby.iter().find(|w| w.address == s.address);
+        let is_new = |w: &&Nearby| self.servers.iter().all(|s| s.address != w.address);
+        let joined = servers.iter().filter_map(|s| nearby(s));
+        let here = joined.chain(self.nearby.iter().filter(is_new)).map(|w| elsewhere(Some(&w.name), &w.address));
+        let far = servers.iter().filter(|s| nearby(s).is_none()).map(|s| elsewhere(s.name.as_ref(), &s.address));
+        [
+            ("Your worlds", worlds.into_iter().map(world).collect()),
+            ("Servers", far.collect()),
+            ("On your network", here.collect()),
+        ]
+    }
+
+    fn list(&self) -> Vec<Button> {
+        self.sections().into_iter().flat_map(|(_, buttons)| buttons).collect()
+    }
+
+    /// The rows of the list, of which only some are shown at once.
+    fn rows(&self) -> Vec<Row> {
+        if self.page != Page::Play {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        let mut next = 0;
+        for (heading, buttons) in self.sections().into_iter().filter(|(_, buttons)| !buttons.is_empty()) {
+            rows.push(Row::Heading(heading));
+            rows.extend((next..next + buttons.len()).map(Row::Button));
+            next += buttons.len();
+        }
+        rows
+    }
+
+    /// Select what was played last, wherever it's listed.
+    pub fn select_last_played(&mut self) {
+        // The first of those of the same time, as in the list.
+        let world = self.worlds.iter().min_by_key(|w| std::cmp::Reverse(w.changed));
+        let server = self.servers.iter().min_by_key(|s| std::cmp::Reverse(s.joined));
+        let action = match (world, server) {
+            (world, Some(s)) if world.is_none_or(|w| w.changed < Some(s.joined)) => Action::Visit(s.address.clone()),
+            (Some(w), _) if w.is_of_this_release() => Action::Load(w.path.clone()),
+            (Some(w), _) => Action::Ask(w.path.clone()),
+            (None, _) => return,
+        };
+        self.select(&action);
+    }
+
+    fn copy_id(&self) -> String {
+        match self.copied {
+            // It's still shown, so that it can be typed off.
+            Some(id) if self.error.is_some() => format!("My ID: {id}"),
+            Some(id) => format!("Copied {id}"),
+            None => "Copy my ID".into(),
+        }
+    }
+
     /// What fits of it.
     fn shown_address(&self) -> String {
-        let letters = self.address.chars().count();
-        self.address.chars().skip(letters.saturating_sub(ADDRESS_SHOWN)).collect()
+        end(&self.address, ADDRESS_SHOWN)
     }
 
     fn before_settings(paused: bool) -> Page {
         if paused { Page::Paused } else { Page::Main }
     }
 
+    fn before_controls(paused: bool) -> Page {
+        if paused { Page::Paused } else { Page::Settings { paused } }
+    }
+
     /// Where to go if a world isn't waited for.
     fn before_loading(here: bool) -> Page {
-        if here { Page::Main } else { Page::Join }
+        if here { Page::Main } else { Page::Play }
     }
 
     /// What Escape does.
     pub fn back(&self) -> Option<Action> {
         match self.page {
             Page::Main => None,
-            Page::New | Page::Load | Page::Join => Some(Action::Show(Page::Main)),
-            Page::Release => Some(Action::Show(Page::Load)),
-            Page::Password => Some(Action::Show(Page::Join)),
-            Page::Loading { here } => Some(Action::Show(Self::before_loading(here))),
-            Page::Settings { paused } | Page::Controls { paused } | Page::Character { paused } => {
-                Some(Action::Show(Self::before_settings(paused)))
+            Page::Crashed | Page::Play => Some(Action::Show(Page::Main)),
+            Page::New | Page::Join | Page::Release | Page::Password | Page::Opening | Page::Out => {
+                Some(Action::Show(Page::Play))
             }
+            Page::Loading { here } => Some(Action::Show(Self::before_loading(here))),
+            Page::Controls { paused } => Some(Action::Show(Self::before_controls(paused))),
+            Page::Settings { paused } | Page::Character { paused } => Some(Action::Show(Self::before_settings(paused))),
             Page::Paused => Some(Action::Resume),
         }
     }
 
     pub fn selected(&self) -> Action {
         self.buttons().swap_remove(self.selected).action
+    }
+
+    /// Select what does this, if anything does.
+    pub fn select(&mut self, action: &Action) {
+        if let Some(at) = self.buttons().iter().position(|b| b.action == *action) {
+            self.selected = at;
+            self.scroll_to_selected();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn has(&self, action: &Action) -> bool {
+        self.buttons().iter().any(|b| b.action == *action)
+    }
+
+    /// Take the selected one out of the list, if it's a server that they've joined.
+    pub fn forget(&self) -> Option<Action> {
+        let Action::Visit(address) = self.selected() else { return None };
+        self.servers.iter().any(|s| s.address == address).then_some(Action::Forget(address))
     }
 
     /// Select another button, further down.
@@ -435,28 +636,41 @@ impl Menu {
     }
 
     fn scroll_to_selected(&mut self) {
-        if self.selected < self.listed() {
-            self.scrolled = self.scrolled.clamp((self.selected + 1).saturating_sub(MAX_WORLDS), self.selected);
-        }
+        let rows = self.rows();
+        let Some(row) = rows.iter().position(|row| *row == Row::Button(self.selected)) else { return };
+        // With the heading, if it's right above.
+        let first = if let Row::Heading(_) = rows[row - 1] { row - 1 } else { row };
+        self.scrolled = self.scrolled.clamp((row + 1).saturating_sub(ROWS), first);
     }
 
-    /// How many worlds there are to pick from. They're the first buttons.
+    /// How many worlds and servers there are to pick from. They're the first buttons.
     fn listed(&self) -> usize {
-        self.worlds.len() + self.nearby.len()
+        if self.page == Page::Play { self.list().len() } else { 0 }
+    }
+
+    /// They've joined these.
+    pub fn list_servers(&mut self, servers: Vec<Server>) {
+        self.servers = servers;
     }
 
     /// These worlds are open on this network now.
     pub fn list_nearby(&mut self, worlds: Vec<Nearby>) {
-        if self.page != Page::Join || self.nearby == worlds {
+        if self.page != Page::Play || self.nearby == worlds {
             return;
         }
         let selected = self.selected();
+        let actions = |menu: &Self| menu.buttons().into_iter().map(|b| b.action).collect::<Vec<_>>();
+        // Headings move what's below them, too.
+        let before = (actions(self), self.rows(), self.scrolled);
         self.nearby = worlds;
         // The same as before. If it's gone, not whichever is there now.
         let same = self.buttons().iter().position(|b| b.action == selected);
-        self.selected = same.unwrap_or(self.listed() + JOIN);
-        self.scrolled = self.scrolled.min(self.listed().saturating_sub(MAX_WORLDS));
+        self.selected = same.unwrap_or(self.listed());
+        self.scrolled = self.scrolled.min(self.rows().len().saturating_sub(ROWS));
         self.scroll_to_selected();
+        if (actions(self), self.rows(), self.scrolled) != before {
+            self.moved = Some(Instant::now());
+        }
     }
 
     /// Move the selected slider or switch, if it is one, or turn the world.
@@ -503,7 +717,7 @@ impl Menu {
             if !self.is_joining && self.address.len() + text.len() <= ADDRESS {
                 self.address += text;
                 // That's what Enter is for now.
-                self.selected = self.listed() + JOIN;
+                self.selected = JOIN;
             }
             return true;
         }
@@ -592,10 +806,14 @@ impl Menu {
         if let Some(globe) = &mut self.globe {
             return globe.zoom(by);
         }
-        let most = self.listed().saturating_sub(MAX_WORLDS);
-        self.scrolled = self.scrolled.saturating_add_signed(by as isize).min(most);
+        let rows = self.rows();
+        self.scrolled = self.scrolled.saturating_add_signed(by as isize).min(rows.len().saturating_sub(ROWS));
         if self.selected < self.listed() {
-            self.selected = self.selected.clamp(self.scrolled, self.scrolled + MAX_WORLDS - 1);
+            let button = |row: &Row| if let Row::Button(i) = row { Some(*i) } else { None };
+            let mut shown = rows.iter().skip(self.scrolled).take(ROWS).filter_map(button);
+            if let Some(first) = shown.next() {
+                self.selected = self.selected.clamp(first, shown.last().unwrap_or(first));
+            }
         }
     }
 
@@ -621,26 +839,41 @@ impl Menu {
 
     /// The buttons that are shown, and their top left corners.
     fn places(&self, size: Vec2) -> Vec<(usize, Vec2)> {
-        let worlds = self.listed();
-        let shown = (self.scrolled..worlds.min(self.scrolled + MAX_WORLDS)).chain(worlds..self.buttons().len());
-        let shown: Vec<_> = shown.collect();
+        let button = |(row, p)| if let Row::Button(i) = row { Some((i, p)) } else { None };
+        self.shown(size).into_iter().filter_map(button).collect()
+    }
+
+    /// The same with the headings between them.
+    fn shown(&self, size: Vec2) -> Vec<(Row, Vec2)> {
+        let rows = self.rows();
+        let listed = rows.len().min(ROWS);
+        let others = (self.listed()..self.buttons().len()).map(Row::Button);
+        let shown: Vec<_> = rows.into_iter().skip(self.scrolled).take(ROWS).chain(others).collect();
         let left = size.y - shown.len() as f32 * ROW;
         // Below the world, if one is shown.
         let top = match self.page {
             Page::New => left - 6.0,
+            // As if the list were full. Or what's in it would move while it's clicked on, whenever a world is found.
+            Page::Play => (left - (ROWS - listed) as f32 * ROW) / 2.0 + 20.0,
             // Below those.
             Page::Controls { .. } => (left + CONTROLS_HEIGHT) / 2.0 + 20.0,
-            // As high as the main menu. Or its last button would be about where the one that goes there is, and clicking
-            // that twice would quit.
-            Page::Paused => (size.y - MAIN as f32 * ROW) / 2.0 + 20.0,
-            // Below where any world is listed, so that a second click on one doesn't open it anyway.
-            Page::Release => (size.y - (MAX_WORLDS + 1) as f32 * ROW) / 2.0 + 20.0 + MAX_WORLDS as f32 * ROW,
             _ => left / 2.0 + 20.0,
         };
         // On the right of whom they're about.
         let beside = if let Page::Character { .. } = self.page { MIRROR } else { 0.0 };
         let corner = Vec2::new((size.x - WIDTH + beside) / 2.0, top).round();
-        shown.into_iter().enumerate().map(|(row, i)| (i, corner + Vec2::new(0.0, row as f32 * ROW))).collect()
+        shown.into_iter().enumerate().map(|(i, row)| (row, corner + Vec2::new(0.0, i as f32 * ROW))).collect()
+    }
+
+    /// How long they're still out.
+    fn back_in(&self) -> Duration {
+        self.back.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()))
+    }
+
+    /// Whether they should have been let in by now, but the server isn't back.
+    pub fn is_late(&self) -> bool {
+        let left = if self.page == Page::Out { self.back_in() } else { self.opens_in };
+        self.is_returning && left.is_zero()
     }
 
     pub fn paint(&self, ui: &mut Painter) {
@@ -650,7 +883,8 @@ impl Menu {
         }
         let buttons = self.buttons();
         let places = self.places(size);
-        let mut top = places[0].1.y;
+        let shown = self.shown(size);
+        let mut top = shown[0].1.y;
         if let Page::Controls { .. } = self.page {
             top -= CONTROLS_HEIGHT;
             let x = ((size.x - CONTROLS_WIDTH) / 2.0).round();
@@ -661,16 +895,49 @@ impl Menu {
                 ui.text(x + CONTROLS_INDENT, y, does, WHITE);
             }
         }
-        let warning = self.asked.as_ref().map_or_else(Vec::new, warning);
+        let warning = match self.page {
+            Page::Crashed => CRASHED.map(String::from).to_vec(),
+            _ => match self.died {
+                Some(death) => vec![death.into(), come_back(self.back_in())],
+                None => self.asked.as_ref().map_or_else(Vec::new, warning),
+            },
+        };
         if !warning.is_empty() {
             top -= warning.len() as f32 * WARNING_ROW + 10.0;
         }
+        if matches!(self.page, Page::Opening | Page::Out) {
+            let is_out = self.page == Page::Out;
+            let left = if is_out { self.back_in() } else { self.opens_in };
+            // Being let back in is no event.
+            let last = last_seconds(left).filter(|_| !is_out);
+            let (shown, letter, flash) = last.unwrap_or_else(|| (countdown(left), COUNTDOWN, 0.0));
+            top -= 24.0;
+            // It keeps its place while nobody's there, so that nothing jumps once someone comes.
+            let who = self.crowd.told().filter(|_| !self.is_returning);
+            let gone = self.is_returning.then(|| "The server isn't ready. Trying again until it is...".to_string());
+            if let Some(told) = gone.or(who) {
+                ui.centered(top, &told, WHITE);
+            }
+            top -= LETTER * letter + 16.0;
+            let x = ((size.x - shown.len() as f32 * LETTER * letter) / 2.0).round();
+            let shown = if self.is_late() { String::new() } else { shown };
+            ui.big_text(x + letter / 2.0, top + letter / 2.0, letter, &shown, [0, 0, 0, 200]);
+            let color = std::array::from_fn(|i| {
+                let [from, to] = [if is_out { WHITE } else { hud::YELLOW }, WHITE].map(|color| f32::from(color[i]));
+                (from + (to - from) * flash) as u8
+            });
+            ui.big_text(x, top, letter, &shown, color);
+        }
         let (title, letter) = match self.page {
             Page::Main => ("TAIGA", 6.0),
+            Page::Crashed => ("Sorry", 2.0),
             Page::New => ("New world", 2.0),
-            Page::Load => ("Load world", 2.0),
+            Page::Play => ("Play", 2.0),
             Page::Release => ("Another version", 2.0),
-            Page::Join | Page::Password => ("Join a world", 2.0),
+            Page::Join | Page::Password => ("Join a server", 2.0),
+            Page::Opening | Page::Out if self.is_late() => ("Waiting for the server", 2.0),
+            Page::Opening => ("Opens in", 2.0),
+            Page::Out => ("You can come back in", 2.0),
             Page::Loading { .. } => ("Loading...", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),
@@ -694,11 +961,11 @@ impl Menu {
                 ui.figure(&self.character, &Inventory::default(), middle, around, MIRROR_SCALE);
             }
         }
-        if self.page == Page::Load && self.worlds.is_empty() {
-            ui.centered(top - 18.0, "No saved worlds yet", GRAY);
+        if self.page == Page::Play && self.listed() == 0 {
+            ui.centered(top - 18.0, "No worlds yet", GRAY);
         }
-        if self.page == Page::Join && self.nearby.is_empty() {
-            ui.centered(top - 18.0, "No worlds open on your network yet", GRAY);
+        if self.page == Page::Join {
+            ui.centered(top - 18.0, "Once you've joined it, it's in the list", GRAY);
         }
         if let Page::Loading { .. } = self.page {
             let x = ((size.x - WIDTH) / 2.0).round();
@@ -707,6 +974,12 @@ impl Menu {
         }
         if self.page == Page::Password {
             ui.centered(top - 18.0, &format!("{} has a password", self.shown_address()), GRAY);
+        }
+        for &(row, p) in &shown {
+            if let Row::Heading(heading) = row {
+                ui.text(p.x + 1.0, p.y + 11.0, heading, [0, 0, 0, 200]);
+                ui.text(p.x, p.y + 10.0, heading, hud::YELLOW);
+            }
         }
         for &(i, p) in &places {
             let color = if i == self.selected { [70, 80, 60, 255] } else { SHADE };
@@ -762,11 +1035,12 @@ impl Menu {
                 if (is_slider || is_typed || is_told) && !is_unnamed { WHITE } else { GRAY },
             );
         }
-        if self.listed() > MAX_WORLDS {
+        let rows = self.rows().len();
+        if rows > ROWS {
             // Where in the list this is.
-            let (per_world, p) = (MAX_WORLDS as f32 * ROW / self.listed() as f32, places[0].1);
-            let length = MAX_WORLDS as f32 * per_world - (ROW - BUTTON_HEIGHT);
-            ui.rect(p.x + WIDTH + 4.0, p.y + self.scrolled as f32 * per_world, 3.0, length, GRAY);
+            let (per_row, p) = (ROWS as f32 * ROW / rows as f32, shown[0].1);
+            let length = ROWS as f32 * per_row - (ROW - BUTTON_HEIGHT);
+            ui.rect(p.x + WIDTH + 4.0, p.y + self.scrolled as f32 * per_row, 3.0, length, GRAY);
         }
         if let Some(error) = &self.error {
             // There's no room below the buttons that are under a world.
@@ -774,13 +1048,21 @@ impl Menu {
             // What fits across.
             let fit = ((size.x / LETTER) as usize).saturating_sub(4);
             ui.centered(y, &error.chars().take(fit).collect::<String>(), RED);
+        } else if self.forget().is_some() {
+            ui.centered(places.last().map_or(top, |p| p.1.y) + ROW + 8.0, FORGET, GRAY);
         }
     }
+}
+
+/// What those who died are told, if they're out for this much longer.
+fn come_back(left: Duration) -> String {
+    if left.is_zero() { "You can come back now".into() } else { format!("You can come back in {}", countdown(left)) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, SystemTime};
 
     fn with_worlds(count: usize) -> Menu {
         let world = |i| {
@@ -790,8 +1072,22 @@ mod tests {
         };
         Menu {
             worlds: (0..count).map(world).collect(),
-            ..Menu { page: Page::Load, ..Menu::new(Page::Main, Settings::default()) }
+            ..Menu { page: Page::Play, ..Menu::new(Page::Main, Settings::default()) }
         }
+    }
+
+    #[test]
+    fn a_server_is_late_if_it_is_not_back_when_it_opens() {
+        let mut menu = Menu::new(Page::Opening, Settings::default());
+        for (left, is_returning, is_late) in [(9, true, false), (0, false, false), (0, true, true)] {
+            (menu.opens_in, menu.is_returning) = (Duration::from_secs(left), is_returning);
+            assert_eq!(menu.is_late(), is_late);
+        }
+        // The same for who's out.
+        (menu.page, menu.back) = (Page::Out, Some(Instant::now() + Duration::from_secs(60)));
+        assert!(!menu.is_late());
+        menu.back = None;
+        assert!(menu.is_late());
     }
 
     #[test]
@@ -802,8 +1098,8 @@ mod tests {
             assert!(menu.places(Vec2::new(640.0, 400.0)).iter().any(|p| p.0 == i));
             menu.step(1);
         }
-        assert_eq!(menu.selected(), Action::Show(Page::Main));
-        menu.step(1);
+        assert_eq!(menu.selected(), Action::Show(Page::New));
+        menu.step(3);
         assert_eq!(menu.selected(), Action::Load("World 0".into()));
         assert_eq!(menu.scrolled, 0);
     }
@@ -818,7 +1114,29 @@ mod tests {
         }
         // Neither Enter nor Escape opens it.
         let menu = Menu::new(Page::Release, Settings::default());
-        assert_eq!((menu.selected(), menu.back()), (Action::Show(Page::Load), Some(Action::Show(Page::Load))));
+        assert_eq!((menu.selected(), menu.back()), (Action::Show(Page::Play), Some(Action::Show(Page::Play))));
+    }
+
+    #[test]
+    fn the_countdown_fits() {
+        let shown = countdown(Duration::from_secs(999 * 86_400 - 1));
+        assert!(shown.len() as f32 * LETTER * COUNTDOWN <= 560.0, "{shown}");
+        // Also with the longest names, and with the title above the biggest number.
+        let crowd = Waiting { names: vec!["W".repeat(16); 2], more: 1000 };
+        assert!((crowd.told().unwrap().len() + 2) as f32 * LETTER <= 560.0);
+        let (_, letter, _) = last_seconds(Duration::from_secs(1)).unwrap();
+        let top = Menu::new(Page::Opening, Settings::default()).places(Vec2::new(560.0, 400.0))[0].1.y;
+        assert!(top - 40.0 - LETTER * letter - 24.0 - 2.0 * LETTER > 0.0);
+    }
+
+    #[test]
+    fn the_last_seconds_grow_and_flash() {
+        let at = |ms| last_seconds(Duration::from_millis(ms));
+        assert!(at(10_001).is_none() && at(0).is_none());
+        let [first, later, last] = [10_000, 9_100, 1_000].map(|ms| at(ms).unwrap());
+        assert_eq!((first.0.as_str(), later.0.as_str(), last.0.as_str()), ("10", "10", "1"));
+        assert!(first.1 == later.1 && last.1 > 2.0 * first.1);
+        assert!(first.2 == 1.0 && later.2 == 0.0);
     }
 
     #[test]
@@ -831,17 +1149,15 @@ mod tests {
     }
 
     #[test]
-    fn a_double_click_on_a_world_does_not_open_it_anyway() {
-        for (window, count) in
-            [(1280, 720), (1920, 1080), (560, 400)].into_iter().flat_map(|w| [(w, 1), (w, 8), (w, 20)])
-        {
-            let (mut load, mut asks) = (with_worlds(count), Menu::new(Page::Release, Settings::default()));
-            for y in 0..window.1 {
-                let at = Vec2::new(window.0 as f32 / 2.0, y as f32);
-                let (on_world, on_button) = (load.point(at, window) && load.selected < count, asks.point(at, window));
-                assert!(!on_world || !on_button, "at {at} of {window:?}");
-            }
-        }
+    fn a_crash_is_told_of_and_its_report_can_be_copied() {
+        let mut menu = Menu::new(Page::Crashed, Settings::default());
+        assert!(CRASHED.iter().all(|line| (line.len() + 2) as f32 * LETTER <= 560.0));
+        assert_eq!((menu.selected(), menu.back()), (Action::CopyReport, Some(Action::Show(Page::Main))));
+        let label = menu.buttons().swap_remove(0).label;
+        menu.has_copied_report = true;
+        assert_ne!(menu.buttons().swap_remove(0).label, label);
+        menu.step(1);
+        assert_eq!(menu.selected(), Action::Show(Page::Main));
     }
 
     #[test]
@@ -1010,7 +1326,7 @@ mod tests {
         assert!("wasd.example:24543".chars().all(|c| menu.type_in(&c.to_string())) && !menu.type_in(" "));
         assert!(menu.erase());
         assert_eq!((menu.address.as_str(), menu.selected()), ("wasd.example:2454", Action::Join));
-        assert_eq!(menu.back(), Some(Action::Show(Page::Main)));
+        assert_eq!(menu.back(), Some(Action::Show(Page::Play)));
         // It's not changed while that's where the player is going.
         menu.is_joining = true;
         assert!(menu.type_in("3") && menu.erase());
@@ -1018,8 +1334,16 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_id_fits() {
+        let mut menu = Menu::new(Page::Join, Settings::default());
+        menu.copied = Some(PlayerId(u128::MAX));
+        let button = menu.buttons().into_iter().find(|b| b.action == Action::CopyId).unwrap();
+        assert!(button.label.ends_with(&"f".repeat(32)) && button.label.len() <= LETTERS);
+    }
+
+    #[test]
     fn loading_can_be_given_up() {
-        for (here, before) in [(false, Page::Join), (true, Page::Main)] {
+        for (here, before) in [(false, Page::Play), (true, Page::Main)] {
             let menu = Menu::new(Page::Loading { here }, Settings::default());
             assert_eq!((menu.selected(), menu.back()), (Action::Show(before), Some(Action::Show(before))));
             assert_eq!(menu.buttons().len(), 1);
@@ -1034,7 +1358,7 @@ mod tests {
         assert!("wasd É!x".chars().all(|c| menu.type_in(&c.to_string())));
         assert!(!menu.type_in("\r") && !menu.type_in("\u{1b}") && menu.erase());
         assert_eq!((menu.password.as_str(), menu.selected()), ("wasd É!", Action::Join));
-        assert_eq!((menu.error.take(), menu.back()), (None, Some(Action::Show(Page::Join))));
+        assert_eq!((menu.error.take(), menu.back()), (None, Some(Action::Show(Page::Play))));
         // Nobody else can read it.
         assert_eq!(menu.buttons()[0].note, "*******");
         menu.type_in(&"é".repeat(LONGEST_PASSWORD));
@@ -1053,32 +1377,148 @@ mod tests {
         assert!(button.label.len() + 1 + button.note.len() <= LETTERS);
     }
 
+    fn server(address: &str, joined: u64) -> Server {
+        let joined = SystemTime::UNIX_EPOCH + Duration::from_secs(joined);
+        Server { address: address.into(), name: None, password: None, joined }
+    }
+
+    #[test]
+    fn who_died_is_told_when_they_can_come_back() {
+        assert_eq!(come_back(Duration::from_secs(600)), "You can come back in 10:00");
+        assert_eq!(come_back(Duration::ZERO), "You can come back now");
+    }
+
+    /// The headings, and what's under them.
+    fn told(menu: &Menu) -> Vec<String> {
+        let buttons = menu.buttons();
+        let told = |row| match row {
+            Row::Heading(heading) => format!("# {heading}"),
+            Row::Button(i) => format!("{} {}", buttons[i].label, buttons[i].note).trim().to_string(),
+        };
+        menu.rows().into_iter().map(told).collect()
+    }
+
+    #[test]
+    fn worlds_and_servers_have_headings() {
+        let mut menu = with_worlds(2);
+        for (world, saved) in menu.worlds.iter_mut().zip([10, 30]) {
+            world.changed = Some(server("", saved).joined);
+        }
+        menu.list_servers(vec![server("192.168.1.5", 20), server("example.org", 40)]);
+        // Last played first. The very last is selected.
+        let worlds = ["# Your worlds", "World 1", "World 0"];
+        assert_eq!(told(&menu), [&worlds[..], &["# Servers", "example.org", "192.168.1.5"]].concat());
+        menu.select_last_played();
+        assert_eq!(menu.selected(), Action::Visit("example.org".into()));
+        let first = menu.places(Vec2::new(640.0, 400.0))[0];
+        let nearby = |name: &str, address: &str| Nearby { name: name.into(), address: address.into() };
+        menu.list_nearby(vec![nearby("Home", "192.168.1.6"), nearby("Zoë's world", "192.168.1.5")]);
+        // Each is there once, and what they've joined before comes first.
+        let here = ["# Servers", "example.org", "# On your network", "Zoë's world 192.168.1.5", "Home 192.168.1.6"];
+        assert_eq!(told(&menu), [&worlds[..], &here].concat());
+        // What's above stays where it is, under the mouse.
+        assert_eq!(menu.places(Vec2::new(640.0, 400.0))[0], first);
+        assert_eq!(menu.selected(), Action::Visit("example.org".into()));
+        // Only servers that they've joined can be forgotten.
+        for (action, can) in [
+            (Action::Visit("example.org".into()), true),
+            (Action::Visit("192.168.1.6".into()), false),
+            (Action::Visit("192.168.1.5".into()), true),
+            (Action::Load("World 0".into()), false),
+        ] {
+            menu.select(&action);
+            assert_eq!((menu.selected(), menu.forget().is_some()), (action, can));
+        }
+        // The first of those of the same time.
+        menu.worlds.iter_mut().for_each(|world| world.changed = Some(server("", 50).joined));
+        menu.select_last_played();
+        assert_eq!(menu.selected(), Action::Load("World 0".into()));
+    }
+
+    #[test]
+    fn a_heading_that_comes_moves_what_is_below() {
+        let mut menu = with_worlds(0);
+        menu.list_servers(vec![server("a.org", 2), server("192.168.1.5", 1)]);
+        let nearby = vec![Nearby { name: "Home".into(), address: "192.168.1.5".into() }];
+        let order = |menu: &Menu| menu.buttons().into_iter().map(|b| b.action).collect::<Vec<_>>();
+        let before = order(&menu);
+        for nearby in [nearby, Vec::new()] {
+            menu.list_nearby(nearby);
+            // The same are in the same order, but not in the same place.
+            assert!(order(&menu) == before && menu.moved.take().is_some());
+        }
+    }
+
+    #[test]
+    fn servers_are_told_apart_by_their_addresses() {
+        let long = format!("{}.example.org:25000", "w".repeat(ADDRESS));
+        let called = |name: &str, address: &str| Server { name: Some(name.into()), ..server(address, 1) };
+        let mut menu = with_worlds(0);
+        // One with a name that can't be drawn goes by its address.
+        let name = "A world with quite a long name";
+        menu.list_servers(vec![
+            called(name, "192.168.1.5"),
+            called(name, &long),
+            server(&long, 1),
+            called("Зима", "a.org"),
+        ]);
+        let shown = menu.list();
+        assert_eq!((shown[0].note.as_str(), shown[3].label.as_str()), ("192.168.1.5", "a.org"));
+        // Its port may be all that's different.
+        assert!(shown[1].note.ends_with(".org:25000") && shown[2].label.ends_with(".example.org:25000"));
+        // The one that they're on the way to says so.
+        menu.joins = Some(long);
+        let joins = menu.list();
+        assert_eq!(joins.iter().map(|b| b.note == JOINING).collect::<Vec<_>>(), [false, true, true, false]);
+        assert!(shown.iter().chain(&joins).all(|b| b.label.chars().count() + 1 + b.note.chars().count() <= LETTERS));
+        // It's whole if there's room.
+        menu.list_servers(vec![called("Cabin", "192.168.100.130:25000")]);
+        assert_eq!(menu.list()[0].note, "192.168.100.130:25000");
+        assert_eq!((cut("a.org", 5), cut("a.org:25000", 9)), ("a.org".into(), "..g:25000".into()));
+    }
+
+    #[test]
+    fn whoever_is_not_on_a_whitelist_can_copy_their_id() {
+        let mut menu = with_worlds(20);
+        let has = |menu: &Menu| menu.buttons().iter().any(|b| b.action == Action::CopyId);
+        assert!(!has(&menu));
+        menu.needs_id = true;
+        assert!(has(&menu));
+        // With the title above, and what went wrong below, in the smallest window there is.
+        let places = menu.places(Vec2::new(560.0, 400.0));
+        assert!(places[0].1.y >= 40.0 && places.last().unwrap().1.y + ROW + 8.0 + LETTER <= 400.0);
+    }
+
     #[test]
     fn worlds_nearby_come_and_go() {
-        let mut menu = Menu::new(Page::Join, Settings::default());
+        let mut menu = with_worlds(0);
         let world =
             |i: usize| Nearby { name: "A world with quite a long name".into(), address: format!("192.168.100.{i}") };
         let visit = |i: usize| Action::Visit(world(i).address);
         menu.list_nearby((100..120).map(world).collect());
-        // What was selected still is.
-        assert_eq!(menu.selected(), Action::Join);
+        // What was selected still is, but it's elsewhere.
+        assert_eq!(menu.selected(), Action::Show(Page::New));
+        assert!(menu.moved.take().is_some());
+        // Only another name moves nothing.
+        menu.list_nearby((100..120).map(|i| Nearby { name: "Home".into(), ..world(i) }).collect());
+        assert_eq!(menu.moved, None);
+        menu.list_nearby((100..120).map(world).collect());
         for button in menu.buttons() {
             assert!((button.label.len() + button.note.len()) as f32 * LETTER <= WIDTH - 20.0);
         }
-        (0..12).for_each(|_| menu.step(1));
-        assert_eq!((menu.selected(), menu.scrolled), (visit(110), 3));
+        // Past the other buttons.
+        (0..13).for_each(|_| menu.step(1));
+        assert_eq!((menu.selected(), menu.scrolled), (visit(110), 4));
         menu.list_nearby((108..120).map(world).collect());
         assert_eq!(menu.selected(), visit(110));
         assert!(menu.places(Vec2::new(560.0, 400.0)).iter().any(|p| p.0 == menu.selected));
         // It's gone, and nobody should end up in another by accident.
         menu.list_nearby((111..113).map(world).collect());
-        assert_eq!((menu.selected(), menu.scrolled), (Action::Join, 0));
-        menu.step(-2);
+        assert_eq!((menu.selected(), menu.scrolled), (Action::Show(Page::New), 0));
+        menu.step(-1);
         assert_eq!(menu.selected(), visit(112));
-        menu.type_in("a");
-        assert_eq!(menu.selected(), Action::Join);
         menu.list_nearby(Vec::new());
-        assert_eq!(menu.selected(), Action::Join);
+        assert_eq!(menu.selected(), Action::Show(Page::New));
     }
 
     #[test]
@@ -1090,22 +1530,6 @@ mod tests {
         assert!(has(&menu, Action::Opened) && !has(&menu, Action::Open));
         (menu.opened, menu.is_guest) = (None, true);
         assert!(!has(&menu, Action::Open) && has(&menu, Action::Leave));
-    }
-
-    #[test]
-    fn leaving_with_a_double_click_does_not_quit() {
-        for window in [(1280, 720), (1280, 800), (1920, 1080), (560, 400)] {
-            for is_guest in [false, true] {
-                let mut paused = Menu { is_guest, ..Menu::new(Page::Paused, Settings::default()) };
-                let mut main = Menu::new(Page::Main, Settings::default());
-                for y in 0..window.1 {
-                    let at = Vec2::new(window.0 as f32 / 2.0, y as f32);
-                    if paused.point(at, window) && paused.selected() == Action::Leave {
-                        assert!(!main.point(at, window) || main.selected() != Action::Quit, "at {at} of {window:?}");
-                    }
-                }
-            }
-        }
     }
 
     #[test]

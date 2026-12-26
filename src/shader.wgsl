@@ -44,7 +44,7 @@ struct Globals {
     sight: vec4i,
     // The temperature outdoors at the eye, and the height above which it gets colder.
     outdoor_heat: vec4f,
-    // Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at the eye.
+    // Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at their eyes.
     torches: array<vec4f, TORCHES>,
     // Which way the sun is, and how strong a sunrise or sunset is, 0 to 1.
     sun: vec4f,
@@ -925,8 +925,8 @@ fn normal_of(from_eye: vec3f) -> vec3f {
     return select(n, -n, dot(n, from_eye) > 0.0);
 }
 
-// How much firelight reaches something, 0 to 1, with that of torches in hands. The player's own is so near the eye that
-// whatever is seen is lit by it. The others' go through walls.
+// How much firelight reaches something, 0 to 1, with that of torches in hands. They go through walls,
+// which shows only where they aren't seen from the eyes of whoever holds them.
 fn fire_level(level: f32, from_eye: vec3f) -> f32 {
     var most = level;
     for (var i = 0; i < 4; i++) {
@@ -1468,6 +1468,28 @@ fn fall_vertex(@builtin(vertex_index) i: u32) -> FallVertex {
 
 @fragment
 fn fall_fragment(in: FallVertex) -> @location(0) vec4f {
+    return in.color;
+}
+
+// What thermal vision shows of a room.
+struct RoomVertex {
+    @builtin(position) clip: vec4f,
+    @location(0) color: vec4f,
+}
+
+@vertex
+fn room_vertex(@location(0) at: vec3f, @location(1) color: vec4f) -> RoomVertex {
+    let from_eye = near_eye(at) - globals.eye;
+    // What hides the walls hides this too.
+    var seen = 1.0 - snow_veil(from_eye);
+    if globals.medium != 0u {
+        seen *= 1.0 - murk(from_eye);
+    }
+    return RoomVertex(globals.view_proj * vec4f(from_eye, 1.0), vec4f(pow(color.rgb, vec3f(2.2)), color.a * seen));
+}
+
+@fragment
+fn room_fragment(in: RoomVertex) -> @location(0) vec4f {
     return in.color;
 }
 

@@ -15,7 +15,12 @@ pub fn meaning(key: &Key, location: KeyLocation, physical: PhysicalKey) -> Optio
         Key::Named(named) => match named {
             NamedKey::Escape => Some(KeyCode::Escape),
             NamedKey::Enter => Some(KeyCode::Enter),
+            NamedKey::Delete => Some(KeyCode::Delete),
+            NamedKey::Backspace => Some(KeyCode::Backspace),
             NamedKey::Space => Some(KeyCode::Space),
+            NamedKey::Tab => Some(KeyCode::Tab),
+            NamedKey::F3 => Some(KeyCode::F3),
+            NamedKey::F5 => Some(KeyCode::F5),
             NamedKey::F11 => Some(KeyCode::F11),
             NamedKey::ArrowUp => Some(KeyCode::ArrowUp),
             NamedKey::ArrowDown => Some(KeyCode::ArrowDown),
@@ -28,6 +33,7 @@ pub fn meaning(key: &Key, location: KeyLocation, physical: PhysicalKey) -> Optio
         Key::Character(text) if text.len() == 1 && text.as_bytes()[0].is_ascii_alphanumeric() => {
             match text.as_bytes()[0].to_ascii_lowercase() {
                 b'a' => Some(KeyCode::KeyA),
+                b'b' => Some(KeyCode::KeyB),
                 b'd' => Some(KeyCode::KeyD),
                 b'e' => Some(KeyCode::KeyE),
                 b'f' => Some(KeyCode::KeyF),

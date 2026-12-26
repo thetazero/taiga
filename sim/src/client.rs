@@ -1,20 +1,25 @@
 //! The client's side: what it knows of a world, and what it tells the server that runs it. What's drawn and heard goes by
 //! this.
 
+use crate::chat::Said;
 use crate::hands::{Button, Use};
 use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
+use crate::opening::Crowd;
 use crate::places::Places;
 use crate::players::Motion;
+use crate::rejoin::keep_joining;
 use crate::server::{self, Link, Request, Start};
 use crate::torches::Placed;
 use crate::world::Change;
 use crate::{
-    Action, Character, Chest, Forced, Input, Inventory, OpenChest, Player, PlayerId, Point, Sim, TICK, Waypoint,
+    Action, Character, Chest, Forced, Input, Inventory, Key, Me, OpenChest, Player, PlayerId, Point, Sim, TICK,
+    Waypoint,
 };
 use glam::{IVec2, IVec3};
 use std::collections::VecDeque;
 use std::ops::Deref;
+use std::time::Duration;
 
 const LOST: &str = "the connection broke";
 /// How much of the time to catch up by for each tick that the client is behind the news.
@@ -267,6 +272,7 @@ pub struct Client {
     asked: usize,
     not_saved: Option<String>,
     opened: Option<Result<String, String>>,
+    said: Vec<Said>,
     /// How far it is with loading, of 100, until the player is there.
     loading: Option<u8>,
 }
@@ -279,10 +285,23 @@ impl Deref for Client {
     }
 }
 
+/// What someone who joins a world elsewhere waits for.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Wait {
+    /// It opens after this long, and these wait for it too.
+    Opens(Duration, Crowd),
+    /// They died in a hardcore world, and are out for this much longer.
+    Out(Duration),
+    /// They waited there, but it's gone, or not ready. They're trying to get back to it.
+    Returns,
+    /// They're let in, and this much of what they need is there, of 100.
+    Loads(u8),
+}
+
 impl Client {
     /// Have a server run a world here, and play it. Waits until it's there. `player` is who to be there, so that
     /// they find their things again, wherever the world is run.
-    pub fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<Self, String> {
+    pub fn start(start: Start, load_radius: i32, player: impl Into<Me>) -> Result<Self, String> {
         Self::start_telling(start, load_radius, player, |_| true)
     }
 
@@ -290,7 +309,7 @@ impl Client {
     pub fn start_telling(
         start: Start,
         load_radius: i32,
-        player: PlayerId,
+        player: impl Into<Me>,
         mut tell: impl FnMut(u8) -> bool,
     ) -> Result<Self, String> {
         // The land around the player comes last. It's quick, and doesn't start over.
@@ -299,33 +318,37 @@ impl Client {
             most = most.max(part);
             tell(most)
         };
-        let link = server::start(start, load_radius, player, &mut tell)?;
+        let link = server::start(start, load_radius, player.into(), &mut tell)?;
         let mut client = Self::of(link, load_radius)?;
         client.wait(tell)?;
         Ok(client)
     }
 
     /// Play a world that's elsewhere, by its address: a friend's that's open, or one on a separate server. Waits until
-    /// all that's around the player is there, or it's clear that it won't be. `player` is who to be there, so that they
-    /// find their things again. Without the right password, if it has one, it refuses.
-    pub fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<Self, Refusal> {
-        Self::join_telling(address, player, password, |_| true)
+    /// all that's around the player is there, or it's clear that it won't be. They find their things again by their
+    /// key, or by what they `were` before there were keys. Without the right password, if it has one, it refuses.
+    pub fn join(address: &str, key: &Key, was: PlayerId, password: Option<&str>) -> Result<Self, Refusal> {
+        Self::join_telling(address, key, was, password, "", |_| true)
     }
 
-    /// The same. `tell` is told how far it is with loading, of 100, and returns whether to go on.
+    /// The same. `tell` is told what it waits for, and returns whether to go on. If it isn't open yet, others who wait for that
+    /// are told their `name`. If the server is restarted before then, it goes back there.
     pub fn join_telling(
         address: &str,
-        player: PlayerId,
+        key: &Key,
+        was: PlayerId,
         password: Option<&str>,
-        tell: impl FnMut(u8) -> bool,
+        name: &str,
+        mut tell: impl FnMut(Wait) -> bool,
     ) -> Result<Self, Refusal> {
-        let (link, load_radius) = Link::join(address, player, password)?;
+        let (link, load_radius) =
+            keep_joining(&mut tell, |tell| Link::join(address, key, was, password, name, |wait| tell(wait)))?;
         let mut client = Self::of(link, load_radius)?;
-        client.wait(tell)?;
+        client.wait(|part| tell(Wait::Loads(part)))?;
         Ok(client)
     }
 
-    /// Wait until it's done with loading. `tell` is as for `join_telling`.
+    /// Wait until it's done with loading. `tell` is as for `start_telling`.
     fn wait(&mut self, mut tell: impl FnMut(u8) -> bool) -> Result<(), String> {
         while let Some(part) = self.loading {
             if !tell(part) {
@@ -367,6 +390,7 @@ impl Client {
             asked: 0,
             not_saved: None,
             opened: None,
+            said: Vec::new(),
             loading: None,
         };
         client.learn(first);
@@ -378,6 +402,7 @@ impl Client {
         self.answers.append(&mut news.answers);
         self.not_saved = news.not_saved.take().or(self.not_saved.take());
         self.opened = news.opened.take().or(self.opened.take());
+        self.said.append(&mut news.said);
         self.loading = news.loading;
         let before = self.seen.time;
         self.seen.learn(news);
@@ -488,6 +513,17 @@ impl Client {
         std::mem::take(&mut self.answers)
     }
 
+    /// Say something to everyone.
+    pub fn say(&mut self, text: String) {
+        self.link.send(Request::Say(text));
+        self.link.flush();
+    }
+
+    /// What was said since this was last asked, also by the player.
+    pub fn said(&mut self) -> Vec<Said> {
+        std::mem::take(&mut self.said)
+    }
+
     /// Save the world, in the background.
     pub fn save(&mut self) {
         self.link.send(Request::Save);
@@ -533,13 +569,13 @@ mod tests {
     use crate::changes::LogReader;
     use crate::cover::Cover;
     use crate::net::Message;
-    use crate::news::{NewsKnown, Teller};
+    use crate::news::{NewsKnown, Roll, Teller};
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
-    use crate::{Block, ChunkPos, Item, Move, Rules, UNNAMED, climate, made};
+    use crate::{Block, ChunkPos, Guard, Item, Move, Rules, UNNAMED, climate, made};
     use glam::{Vec2, Vec3};
-    use std::sync::mpsc::{Receiver, Sender, channel};
-    use std::time::{Duration, Instant};
+    use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+    use std::time::Instant;
 
     /// A world where no animals come up.
     fn calm() -> Sim {
@@ -1099,11 +1135,16 @@ mod tests {
         let mut sim = settle(made::sim(1, 4));
         let mut teller = Teller::default();
         let mut known = NewsKnown::default();
-        let first = teller.tell(&sim, Vec::new(), usize::MAX).write(&mut known).len();
+        let mut roll = Roll::default();
+        let mut tell = |sim: &Sim| {
+            roll.update(&sim.animals.all, sim.ticks);
+            teller.tell_with(sim, Vec::new(), usize::MAX, Some(&roll)).write(&mut known).len()
+        };
+        let first = tell(&sim);
         sim.tick(&Input::default());
-        teller.tell(&sim, Vec::new(), usize::MAX).write(&mut known);
+        tell(&sim);
         sim.tick(&Input::default());
-        let next = teller.tell(&sim, Vec::new(), usize::MAX).write(&mut known).len();
+        let next = tell(&sim);
         assert!(next * 20 < first, "{next} bytes after {first}");
     }
 
@@ -1419,7 +1460,11 @@ mod tests {
 
         fn add(&mut self, id: u64, told: Receiver<News>, delay: f64, uneven: f64) {
             let (link, sent, here, news) = Link::new(id != HERE);
-            news.send(told.recv().unwrap()).unwrap();
+            let (mut first, mut known) = (told.recv().unwrap(), Default::default());
+            if id != HERE {
+                first = over_network(&first, &mut known);
+            }
+            news.send(first).unwrap();
             let world = &self.server.sim.world;
             let client = Client::of(link, world.load_radius()).unwrap();
             self.all.push(Friend {
@@ -1433,7 +1478,7 @@ mod tests {
                 news,
                 to_server: VecDeque::new(),
                 to_client: VecDeque::new(),
-                known: Default::default(),
+                known,
                 input: Input::default(),
                 paused: false,
                 drawn: Vec::new(),
@@ -1453,7 +1498,7 @@ mod tests {
 
         fn begin_to_join(&mut self, id: u64, delay: f64, uneven: f64) {
             let (news, told) = channel();
-            self.server.hear(Heard::Joined { client: id, player: PlayerId(id), news });
+            self.server.hear(Heard::Joined { client: id, player: PlayerId(id.into()).into(), news });
             self.add(id, told, delay, uneven);
         }
 
@@ -1513,13 +1558,13 @@ mod tests {
 
         /// Where the server has someone.
         fn pos(&self, id: u64) -> Point {
-            self.server.sim.someone(PlayerId(id)).unwrap().player.pos
+            self.server.sim.someone(PlayerId(id.into())).unwrap().player.pos
         }
 
         fn put(&mut self, id: u64, pos: impl Into<Point>) {
             let pos = pos.into();
             let sim = &mut self.server.sim;
-            sim.as_player(PlayerId(id), |sim| {
+            sim.as_player(PlayerId(id.into()), |sim| {
                 sim.player.pos = sim.world.prepare(pos.x.floor() as i32, pos.z.floor() as i32) + Vec3::Y * 0.01;
                 sim.player.previous_pos = sim.player.pos;
             });
@@ -1682,7 +1727,7 @@ mod tests {
             party.put(1, party.pos(0) + Vec3::X * 6.0);
             1
         });
-        let id = PlayerId(party.all[who].id);
+        let id = PlayerId(party.all[who].id.into());
         party.server.sim.as_player(id, |sim| sim.inventory.add(Item::Block(Block::Planks), 64));
         party.play(1.0 + 4.0 * delay.unwrap_or(0.0));
         (party, who)
@@ -1722,7 +1767,7 @@ mod tests {
                 assert_eq!((client.world.at(at), planks(client)), (Some(Block::Planks), 63), "{delay:?}");
             }
             assert_eq!(party.server.sim.world.at(at), Some(Block::Planks));
-            assert_eq!(party.server.sim.as_player(PlayerId(party.all[who].id), |sim| planks(sim)), Some(63));
+            assert_eq!(party.server.sim.as_player(PlayerId(party.all[who].id.into()), |sim| planks(sim)), Some(63));
         }
     }
 
@@ -1804,7 +1849,7 @@ mod tests {
         assert!(party.all[who].client.player.pos.distance(at) < 1e-3);
         party.does(who, Input { jump: true, walk: -Vec2::Y, ..Input::default() }, 1.0 + 4.0 * late);
         assert!(party.pos(party.all[who].id).distance(at) > 0.5, "{delay:?} late, {up} up: they can't leave {at}");
-        let id = PlayerId(party.all[who].id);
+        let id = PlayerId(party.all[who].id.into());
         64 - party.server.sim.as_player(id, |sim| planks(sim)).unwrap()
     }
 
@@ -1849,8 +1894,8 @@ mod tests {
     fn a_head_in_a_block_suffocates() {
         for delay in [None, Some(0.15)] {
             let (mut party, who) = builder(delay);
-            let id = PlayerId(party.all[who].id);
-            let feet = party.pos(id.0).floor().as_ivec3();
+            let id = PlayerId(party.all[who].id.into());
+            let feet = party.pos(party.all[who].id).floor().as_ivec3();
             // There's no way up.
             (1..5).for_each(|up| party.server.sim.world.set(feet + IVec3::Y * up, Block::Stone));
             party.play(3.0);
@@ -2009,7 +2054,7 @@ mod tests {
         party.put(1, party.pos(0) + Vec3::X * 4.0);
         party.play(1.0);
         for id in 0..=u64::from(friend_sleeps) {
-            party.server.sim.as_player(PlayerId(id), |sim| {
+            party.server.sim.as_player(PlayerId(id.into()), |sim| {
                 let foot = sim.player.pos.floor().as_ivec3() + IVec3::Z * 2;
                 sim.world.set(foot, Block::of_bed(false, IVec3::Z));
                 sim.world.set(foot + IVec3::Z, Block::of_bed(true, IVec3::Z));
@@ -2019,7 +2064,7 @@ mod tests {
         party.play(2.0);
         let asleep = |party: &Party| [0, 1].map(|id| party.server.sim.someone(PlayerId(id)).unwrap().sleep.is_some());
         assert_eq!(asleep(&party), [true, friend_sleeps]);
-        party.server.sim.as_player(PlayerId(hungry), |sim| sim.vitals.food = 0.0);
+        party.server.sim.as_player(PlayerId(hungry.into()), |sim| sim.vitals.food = 0.0);
         party.play(0.5);
         // Only they wake up.
         assert!(party.server.sim.is_night());
@@ -2062,6 +2107,27 @@ mod tests {
     }
 
     #[test]
+    fn everyone_hears_what_is_said_and_who_comes_leaves_or_dies() {
+        let mut party = Party::of_two(calm(), 0.05, 0.0);
+        party.play(0.5);
+        let event = |what: &str| Said::Event(what.into());
+        // They hadn't said what they're called.
+        assert!(party.all.iter_mut().all(|friend| friend.client.said() == [event("Someone joined.")]));
+        party.all[1].client.act(Action::Become(Character { name: "Zoë".into(), ..Character::default() }));
+        party.play(0.5);
+        party.all[1].client.say(" Hello\n".into());
+        party.all[1].client.say(" ".into());
+        party.play(0.5);
+        party.server.sim.as_player(PlayerId(1), |sim| (sim.vitals.health, sim.hurt_by) = (0.0, crate::vitals::FELL));
+        party.play(0.5);
+        let all = [Said::Message { name: "Zoë".into(), text: "Hello".into() }, event("Zoë fell to their death.")];
+        assert!(party.all.iter_mut().all(|friend| friend.client.said() == all));
+        party.leave(1);
+        party.play(0.5);
+        assert_eq!(party.all[0].client.said(), [event("Zoë left.")]);
+    }
+
+    #[test]
     fn the_world_goes_on_when_one_of_several_stalls() {
         let mut party = Party::of_two(made::sim(1, 2), 0.02, 0.0);
         party.play(1.0);
@@ -2073,18 +2139,22 @@ mod tests {
         assert!(host.told.try_iter().count() < 130);
     }
 
+    fn key(n: u8) -> Key {
+        Key::from_secret([n; 32])
+    }
+
     #[test]
     fn friends_join_over_the_network_and_find_their_things_again() {
         let folder = std::env::temp_dir().join(format!("taiga-friends-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
         let mut host = Client::start(Start::New(file.clone(), 1, Rules::default()), 1, UNNAMED).unwrap();
         // It's closed until then.
-        assert!(Client::join("127.0.0.1", PlayerId(11), None).is_err());
+        assert!(Client::join("127.0.0.1", &key(11), UNNAMED, None).is_err());
         host.open();
         play(&mut host, IDLE, |host| host.opened().is_some());
         host.opened().unwrap().clone().unwrap();
 
-        let friend = |id: u64| Client::join("127.0.0.1", PlayerId(id), None).unwrap();
+        let friend = |n: u8| Client::join("127.0.0.1", &key(n), UNNAMED, None).unwrap();
         let (mut a, mut b) = (friend(11), friend(12));
         play_all(&mut [&mut host, &mut a, &mut b], IDLE, |all| {
             all.iter().all(|c| c.others().count() == 2 && c.world.chunk(ChunkPos::containing(c.player.pos)).is_some())
@@ -2113,7 +2183,7 @@ mod tests {
         a.leave().unwrap();
         pause(&mut [&mut host, &mut a], 30);
         drop((host, a, b));
-        assert!(Client::join("127.0.0.1", PlayerId(11), None).is_err());
+        assert!(Client::join("127.0.0.1", &key(11), UNNAMED, None).is_err());
         let mut host = Client::start(Start::Load(file), 1, UNNAMED).unwrap();
         host.open();
         play_all(&mut [&mut host], IDLE, |all| all[0].opened().is_some());
@@ -2125,7 +2195,16 @@ mod tests {
 
     /// Run a world without a game, not at the usual port, which another test needs. Returns where it can be joined, too.
     fn serve(start: Start) -> (Host, String) {
-        let host = Host::start(start, 2, 0, None).unwrap();
+        serve_guarded(start, Guard::default())
+    }
+
+    fn serve_guarded(start: Start, guard: Guard) -> (Host, String) {
+        serve_at(0, start, guard)
+    }
+
+    fn serve_at(port: u16, start: Start, guard: Guard) -> (Host, String) {
+        let host = Host::start(start, 2, port, guard, None).unwrap();
+        host.ready().unwrap();
         let port = host.address.rsplit_once(':').unwrap().1.to_string();
         (host, format!("127.0.0.1:{port}"))
     }
@@ -2157,10 +2236,10 @@ mod tests {
 
     #[test]
     fn a_server_runs_a_world_while_anyone_is_there() {
-        let (me, friend) = (PlayerId(21), PlayerId(22));
+        let (me, friend) = (key(21), key(22));
         let (host, address) = serve(Start::Made(1));
-        let mut a = Client::join(&address, me, None).unwrap();
-        let mut b = Client::join(&address, friend, None).unwrap();
+        let mut a = Client::join(&address, &me, UNNAMED, None).unwrap();
+        let mut b = Client::join(&address, &friend, UNNAMED, None).unwrap();
         play_all(&mut [&mut a, &mut b], IDLE, |all| all.iter().all(|c| c.others().count() == 1));
         // The first one goes, and the other stays.
         drop(a);
@@ -2174,11 +2253,121 @@ mod tests {
         // Once nobody's there, no time goes by.
         drop(b);
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let time = Client::join(&address, me, None).unwrap().time;
+        let time = Client::join(&address, &me, UNNAMED, None).unwrap().time;
         std::thread::sleep(std::time::Duration::from_millis(1000));
-        let a = Client::join(&address, me, None).unwrap();
+        let a = Client::join(&address, &me, UNNAMED, None).unwrap();
         assert!(a.time < time + 0.7, "{} from {time}", a.time);
         drop(a);
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
+    fn those_who_are_early_wait_and_get_in_once_a_server_opens() {
+        let starts = crate::made::sim(1, 1).time;
+        let began = Instant::now();
+        let wait = Duration::from_secs(2);
+        let guard = Guard { opens: Some(std::time::SystemTime::now() + wait), ..Guard::default() };
+        let (host, address) = serve_guarded(Start::Made(1), guard);
+        // Someone doesn't wait for it.
+        let left = Client::join_telling(&address, &key(63), UNNAMED, None, "", |_| false);
+        assert!(matches!(left, Err(Refusal::Other(why)) if why == server::GIVEN_UP));
+        let join = |n: u8| {
+            let mut heard = Vec::new();
+            let tell = |wait| {
+                heard.push((began.elapsed(), wait));
+                true
+            };
+            let client = Client::join_telling(&address, &key(n), UNNAMED, None, &format!("P{n}"), tell).unwrap();
+            (client, heard)
+        };
+        let join = &join;
+        let [(mut a, heard), (mut b, also_heard)] =
+            std::thread::scope(|all| [61, 62].map(|n| all.spawn(move || join(n))).map(|joined| joined.join().unwrap()));
+        for (heard, other) in [(heard, "P62"), (also_heard, "P61")] {
+            assert!(heard.iter().any(|(_, wait)| matches!(wait, Wait::Opens(_, crowd) if crowd.names == [other])));
+            assert!(matches!(heard[0].1, Wait::Opens(left, _) if left <= wait));
+            let let_in = heard.iter().find(|(_, wait)| matches!(wait, Wait::Loads(_))).unwrap();
+            assert!(let_in.0 >= wait, "let in after {:?}", let_in.0);
+        }
+        // No time went by before that.
+        let since = (began.elapsed() - wait).as_secs_f64();
+        assert!(a.time - starts <= since + 0.1, "{} in {since} seconds", a.time - starts);
+        play_all(&mut [&mut a, &mut b], IDLE, |all| all.iter().all(|c| c.others().count() == 1));
+        drop((a, b));
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
+    fn who_dies_in_a_hardcore_world_elsewhere_has_to_go() {
+        let mut sim = calm();
+        sim.rules.hardcore = true;
+        let mut party = Party::of_two(sim, 0.05, 0.0);
+        party.play(0.5);
+        party.all[0].client.said();
+        let id = party.server.sim.others().next().unwrap().id;
+        party.server.sim.as_player(id, |sim| sim.vitals.health = 0.0);
+        party.play(0.5);
+        assert!(party.server.sim.is_alone());
+        assert_eq!(party.all[1].told.try_recv().err(), Some(TryRecvError::Disconnected));
+        // They know why, and so do others.
+        let client = &party.all[1].client;
+        assert!((590..=600).contains(&client.out_for));
+        let last = [crate::chat::died("Someone", client.death.unwrap()), "Someone left.".into()].map(Said::Event);
+        assert_eq!(party.all[0].client.said(), last);
+    }
+
+    #[test]
+    fn who_is_out_waits_and_then_starts_again() {
+        let folder = std::env::temp_dir().join(format!("taiga-out-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = crate::worlds::unused(&folder);
+        let me = key(65);
+        let mut sim = made::sim(1, 1);
+        sim.rules.hardcore = true;
+        sim.rules.write(&file).unwrap();
+        sim.join(me.id());
+        sim.as_player(me.id(), |sim| {
+            sim.vitals.health = 0.0;
+            sim.death = Some(crate::vitals::FELL);
+            sim.died_at = Some(crate::hardcore::now() - 597.0);
+        });
+        crate::worlds::Saver::new(file.clone(), None).finish(&mut sim).unwrap();
+        let (host, address) = serve(Start::Load(file));
+        let mut heard = Vec::new();
+        let tell = |wait| {
+            heard.push(wait);
+            true
+        };
+        let client = Client::join_telling(&address, &me, UNNAMED, None, "", tell).unwrap();
+        assert!(matches!(heard[0], Wait::Out(left) if left <= Duration::from_secs(3)), "{:?}", heard[0]);
+        assert!(client.death.is_none() && client.out_for == 0);
+        drop(client);
+        host.stopper()();
+        host.wait().unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn those_who_wait_get_in_even_if_the_server_restarts_before_it_opens() {
+        let opens = Some(std::time::SystemTime::now() + Duration::from_secs(2));
+        let guard = || Guard { opens, ..Guard::default() };
+        let (host, address) = serve_guarded(Start::Made(1), guard());
+        let port = address.rsplit_once(':').unwrap().1.parse().unwrap();
+        let (told, heard) = std::sync::mpsc::channel();
+        let joined = std::thread::spawn(move || {
+            Client::join_telling(&address, &key(64), UNNAMED, None, "", |wait| told.send(wait).is_ok())
+        });
+        assert!(matches!(heard.recv().unwrap(), Wait::Opens(..)));
+        host.stopper()();
+        host.wait().unwrap();
+        assert!(heard.iter().any(|wait| wait == Wait::Returns));
+        let (host, _) = serve_at(port, Start::Made(1), guard());
+        assert!(heard.iter().any(|wait| matches!(wait, Wait::Loads(_))));
+        // It only goes on while someone listens.
+        heard.iter().for_each(drop);
+        drop(joined.join().unwrap().unwrap());
         host.stopper()();
         host.wait().unwrap();
     }
@@ -2187,21 +2376,21 @@ mod tests {
     fn a_server_keeps_where_everyone_was_and_what_they_had() {
         let folder = std::env::temp_dir().join(format!("taiga-host-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let (me, friend) = (PlayerId(21), PlayerId(22));
+        let (me, friend) = (key(21), key(22));
         // It was played alone before.
-        let mut alone = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, me).unwrap();
+        let mut alone = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, me.id()).unwrap();
         alone.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
         alone.leave().unwrap();
         drop(alone);
 
         let (host, address) = serve(Start::Load(file.clone()));
         // Nobody else can open it meanwhile.
-        assert!(Client::start(Start::Load(file.clone()), 2, me).is_err());
-        let mut b = Client::join(&address, friend, None).unwrap();
+        assert!(Client::start(Start::Load(file.clone()), 2, me.id()).is_err());
+        let mut b = Client::join(&address, &friend, UNNAMED, None).unwrap();
         assert!(b.waypoints.is_empty() && b.is_alone());
         // Whoever joins has loaded only once it's known how much snow there is all over the world.
         assert!(b.world.cover.is_known());
-        let mut a = Client::join(&address, me, None).unwrap();
+        let mut a = Client::join(&address, &me, UNNAMED, None).unwrap();
         assert_eq!(a.waypoints, [Waypoint::new(IVec2::new(3, 4))]);
         let from = a.player.pos;
         play_all(&mut [&mut a, &mut b], Some(WALK), |all| all[0].player.pos.distance(from) > 3.0);
@@ -2212,7 +2401,7 @@ mod tests {
         let is_step = |(_, action): &(u64, Action)| matches!(action, Action::Step { .. });
         play_all(&mut [&mut b], IDLE, |all| all[0].unheard.iter().all(is_step));
         drop(b);
-        let mut a = Client::join(&address, me, None).unwrap();
+        let mut a = Client::join(&address, &me, UNNAMED, None).unwrap();
         assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
 
         // It's stopped, with someone in it, and started again.
@@ -2221,7 +2410,10 @@ mod tests {
         play_all(&mut [&mut a], IDLE, |all| all[0].is_lost());
         drop(a);
         let (host, address) = serve(Start::Load(file.clone()));
-        let (a, b) = (Client::join(&address, me, None).unwrap(), Client::join(&address, friend, None).unwrap());
+        let (a, b) = (
+            Client::join(&address, &me, UNNAMED, None).unwrap(),
+            Client::join(&address, &friend, UNNAMED, None).unwrap(),
+        );
         assert!(a.player.pos.distance(at) < 1.0 && a.waypoints.len() == 1);
         assert!(b.inventory.selected() == 4 && b.waypoints.is_empty());
         host.stopper()();
@@ -2229,9 +2421,53 @@ mod tests {
         drop((a, b));
 
         // Both find their things when they play it alone, too.
-        let b = Client::start(Start::Load(file.clone()), 2, friend).unwrap();
+        let b = Client::start(Start::Load(file.clone()), 2, friend.id()).unwrap();
         assert!(b.inventory.selected() == 4 && b.waypoints.is_empty());
         drop(b);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_full_server_says_so_until_someone_leaves() {
+        let guard = Guard { most: std::num::NonZeroUsize::new(1), ..Guard::default() };
+        let (host, address) = serve_guarded(Start::Made(1), guard);
+        let a = Client::join(&address, &key(51), UNNAMED, None).unwrap();
+        let join = || Client::join(&address, &key(52), UNNAMED, None);
+        assert!(matches!(join(), Err(Refusal::Other(why)) if why.contains("full (1 of 1 players)")));
+        drop(a);
+        // It takes a moment until the server knows.
+        let gets_in = |_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            join().is_ok()
+        };
+        assert!((0..60).any(gets_in));
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
+    fn only_those_on_the_whitelist_are_in_a_server() {
+        let folder = std::env::temp_dir().join(format!("taiga-whitelist-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("whitelist.txt");
+        let (me, friend) = (key(41), key(42));
+        std::fs::write(&file, format!("{} Me\n{} Friend\n", me.id(), friend.id())).unwrap();
+        let guard = Guard { whitelist: Some(file.clone()), ..Guard::default() };
+        let (host, address) = serve_guarded(Start::Made(1), guard);
+        let join = |key: &Key, was| Client::join(&address, key, was, None);
+        let mut a = join(&me, UNNAMED).unwrap();
+        let mut b = join(&friend, UNNAMED).unwrap();
+        // Someone else isn't let in, nor by saying that they were someone who is.
+        for was in [UNNAMED, me.id()] {
+            assert!(matches!(join(&key(43), was), Err(Refusal::Other(why)) if why.contains("whitelist")));
+        }
+        std::fs::write(&file, format!("{} Me\n", me.id())).unwrap();
+        play_all(&mut [&mut a, &mut b], IDLE, |all| all[1].is_lost());
+        assert!(join(&friend, UNNAMED).is_err());
+        play_all(&mut [&mut a], IDLE, |all| all[0].is_alone());
+        assert!(!a.is_lost());
+        host.stopper()();
+        host.wait().unwrap();
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

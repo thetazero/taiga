@@ -5,9 +5,13 @@
 //! so. Meanwhile, nothing happens to their player. Once they have everything, they're told that too, and play from then on:
 //! only then does the client show the world. See `Connection::load`.
 
+use crate::chat::{Said, called, checked_message, died};
 use crate::chunk::SIZE;
-use crate::net::{self, Door, Joined, Refusal};
-use crate::news::{News, Question, Teller};
+use crate::client::Wait;
+use crate::key::{Key, Me};
+use crate::metrics;
+use crate::net::{self, Door, Guard, Joined, Refusal};
+use crate::news::{News, Question, Roll, Teller};
 use crate::overview::Progress;
 use crate::regions::Regions;
 use crate::worlds::{self, Saver};
@@ -44,6 +48,8 @@ const SPARE_TICKS: (u32, u32) = (8, 45);
 const MAX_LEFT: usize = 30;
 /// Why there's no world if whoever wanted it didn't wait.
 pub(crate) const GIVEN_UP: &str = "they didn't wait";
+/// After how many ticks a server tells how long they took: 5 seconds of them.
+const TOLD_TICKS: u32 = 300;
 /// As much as the main thread has on most systems.
 const STACK: usize = 8 << 20;
 
@@ -69,6 +75,8 @@ pub enum Request {
     },
     /// Let others on the network in.
     Open,
+    /// Say this to everyone.
+    Say(String),
 }
 
 /// Which client it is: `HERE`, or a friend's.
@@ -79,9 +87,11 @@ pub(crate) enum Heard {
     Said(ClientId, Request),
     Joined {
         client: ClientId,
-        player: PlayerId,
+        player: Me,
         news: Sender<News>,
     },
+    /// The whitelist has changed.
+    Listed,
     Gone(ClientId),
     /// Save, and stop. Only for a server without a game.
     Stop,
@@ -100,8 +110,20 @@ pub enum Start {
     Load(PathBuf),
 }
 
+impl Start {
+    /// What the world is called.
+    fn name(&self) -> String {
+        match self {
+            Self::Unsaved(_) | Self::Made(_) => String::new(),
+            Self::New(file, ..) | Self::Load(file) => worlds::name(file),
+        }
+    }
+}
+
 /// How often whoever waits for a world hears how far it is.
 const TELLS: Duration = Duration::from_millis(50);
+/// How much of what was said someone is told at once. That's far more than the game shows.
+const MOST_SAID: usize = 50;
 /// How long to wait for a server elsewhere to say that it has heard everything.
 const PATIENCE: Duration = Duration::from_secs(3);
 
@@ -125,9 +147,16 @@ enum To {
 }
 
 impl Link {
-    /// Join a friend's world. Also returns how far around players it's loaded.
-    pub fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<(Self, i32), Refusal> {
-        let Joined { load_radius, requests, news, thread } = net::join(address, player, password)?;
+    /// Join a friend's world. Also returns how far around players it's loaded. `name` and `tell` are as for `net::join`.
+    pub fn join(
+        address: &str,
+        key: &Key,
+        was: PlayerId,
+        password: Option<&str>,
+        name: &str,
+        tell: impl FnMut(Wait) -> bool,
+    ) -> Result<(Self, i32), Refusal> {
+        let Joined { load_radius, requests, news, thread } = net::join(address, key, was, password, name, tell)?;
         Ok((Self::of(To::Far(requests), news, Some(thread)), load_radius))
     }
 
@@ -247,7 +276,7 @@ impl Drop for Link {
 pub(crate) fn start(
     start: Start,
     load_radius: i32,
-    player: PlayerId,
+    player: Me,
     mut tell: impl FnMut(u8) -> bool,
 ) -> Result<Link, String> {
     let progress = Arc::new(Progress::default());
@@ -258,7 +287,8 @@ pub(crate) fn start(
     let door = requests.clone();
     let run = move || match open(start, load_radius, &progress) {
         Ok((mut sim, saver)) => {
-            sim.start_as(player);
+            sim.claim(player);
+            sim.start_as(player.id);
             let mut server = Server::of(sim, saver, told);
             server.heard = Some(door);
             server.tell(&[]);
@@ -323,61 +353,121 @@ fn open(start: Start, load_radius: i32, progress: &Progress) -> Result<(Sim, Opt
     Ok((sim, saver))
 }
 
-/// A server without a game, which others can join by its address, and its password if it has one. While nobody's there,
+/// A server without a game, which others can join by its address, if its `Guard` lets them in. While nobody's there,
 /// the world stands still.
 pub struct Host {
     /// What others on the same network can reach it by.
     pub address: String,
-    /// The world's, as `Sim::day`.
-    pub day: u32,
     to: Sender<Heard>,
+    /// How far the world is with getting ready.
+    progress: Arc<Progress>,
+    /// Says what day it is, as `Sim::day`, once it's ready, or why it can't be.
+    opening: Receiver<Result<u32, String>>,
     thread: JoinHandle<Result<(), String>>,
 }
 
 impl Host {
-    /// Waits until others can join, which is once the world has its animals.
-    pub fn start(start: Start, load_radius: i32, port: u16, password: Option<String>) -> Result<Self, String> {
+    /// Whoever comes before the world is ready, which can take long, is told that it's starting up: see `ready`.
+    /// `ticks` is what to do with how long ticks took, every few seconds.
+    pub fn start(
+        start: Start,
+        load_radius: i32,
+        port: u16,
+        guard: Guard,
+        ticks: Option<fn(&Took)>,
+    ) -> Result<Self, String> {
         let (to, heard) = channel();
         let (opened, opening) = channel();
         let door = to.clone();
+        let progress = Arc::new(Progress::default());
+        let door = Door::open(port, &start.name(), load_radius, None, guard, progress.clone(), door)?;
+        let address = door.address.clone();
+        let (heard_by, seen) = (to.clone(), progress.clone());
         let run = move || {
             let begin = || -> Result<Server, String> {
-                let (mut sim, mut saver) = open(start, load_radius, &Progress::default())?;
+                let (mut sim, mut saver) = open(start, load_radius, &seen)?;
                 // Better to know now if it can't be.
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 let mut server = Server::apart(sim, saver);
-                server.heard = Some(door);
-                server.open_door(port, password.as_deref())?;
+                server.heard = Some(heard_by);
+                server.tells_ticks = ticks;
+                server.door = Some(door);
+                server.let_in();
                 Ok(server)
             };
             match begin() {
                 Ok(server) => {
-                    let address = server.door.as_ref().map(|door| door.address.clone()).unwrap_or_default();
-                    let _ = opened.send(Ok((address, server.sim.day())));
+                    let _ = opened.send(Ok(server.sim.day()));
                     server.run(&heard)
                 }
                 Err(error) => {
-                    let _ = opened.send(Err(error));
+                    let was_stopped = error == GIVEN_UP;
+                    let why = if was_stopped { "it was stopped before its world was ready".into() } else { error };
+                    let _ = opened.send(Err(why));
                     Ok(())
                 }
             }
         };
         let thread = spawn(run)?;
-        let (address, day) = opening.recv().map_err(|_| "it crashed")??;
-        Ok(Self { address, day, to, thread })
+        Ok(Self { address, to, progress, opening, thread })
     }
 
-    /// Call this to have everyone leave, save the world, and stop.
+    /// Wait until others can join, which is once the world has its animals. Call it once. Returns what day it is there.
+    pub fn ready(&self) -> Result<u32, String> {
+        self.opening.recv().map_err(|_| "it crashed")?
+    }
+
+    /// Call this to have everyone leave, save the world, and stop. If the world isn't ready yet, it's given up.
     pub fn stopper(&self) -> impl Fn() + Send + 'static {
-        let to = self.to.clone();
-        // It may have stopped already.
-        move || drop(to.send(Heard::Stop))
+        let (to, progress) = (self.to.clone(), self.progress.clone());
+        move || {
+            progress.cancel();
+            // It may have stopped already.
+            drop(to.send(Heard::Stop));
+        }
     }
 
     /// Wait until it has stopped. Returns how saving went.
     pub fn wait(self) -> Result<(), String> {
         self.thread.join().unwrap_or_else(|_| Err("it crashed".into()))
     }
+}
+
+/// Whether a tick took longer than there is for one, so that the next is late.
+fn is_late(tick: Duration) -> bool {
+    tick.as_secs_f32() > TICK
+}
+
+/// Add what was said to what someone is yet to be told. If that's a lot, the oldest is dropped, or it could take all memory.
+fn hear(untold: &mut Vec<Said>, said: Said) {
+    if untold.len() >= MOST_SAID {
+        untold.remove(0);
+    }
+    untold.push(said);
+}
+
+/// How long some ticks took.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Took {
+    pub ticks: u32,
+    pub total: Duration,
+    pub longest: Duration,
+    /// How many were late.
+    pub late: u32,
+}
+
+impl Took {
+    fn add(&mut self, tick: Duration) {
+        self.ticks += 1;
+        self.total += tick;
+        self.longest = self.longest.max(tick);
+        self.late += u32::from(is_late(tick));
+    }
+}
+
+/// What to call someone who's here.
+fn name_of(sim: &Sim, player: PlayerId) -> String {
+    sim.someone(player).map_or_else(String::new, |someone| called(someone.character).into())
 }
 
 /// What a server knows of a client.
@@ -405,6 +495,11 @@ struct Connection {
     not_saved: Option<String>,
     finished: Option<Result<(), String>>,
     opened: Option<Result<String, String>>,
+    said: Vec<Said>,
+    /// Whether others were told that they came.
+    has_come: bool,
+    /// What they had died of when it was last looked.
+    death: Option<&'static str>,
 }
 
 impl Connection {
@@ -427,6 +522,10 @@ impl Connection {
             not_saved: None,
             finished: None,
             opened: None,
+            said: Vec::new(),
+            // Whose world it is was there before anyone.
+            has_come: client == HERE,
+            death: None,
         }
     }
 
@@ -473,12 +572,14 @@ impl Connection {
 
     /// How far they are, of 100, if they aren't done with loading.
     fn load(&self, sim: &Sim) -> Option<u8> {
-        let (has, all) = self.teller.loaded(sim);
-        self.loading.then(|| (99 * has / all.max(1)) as u8)
+        self.loading.then(|| {
+            let (has, all) = self.teller.loaded(sim);
+            (99 * has / all.max(1)) as u8
+        })
     }
 
     /// Returns whether they're still there.
-    fn tell(&mut self, sim: &Sim, noises: &[Noise]) -> bool {
+    fn tell(&mut self, sim: &Sim, noises: &[Noise], roll: &Roll) -> bool {
         if self.finished.is_none() && self.takes_in(sim) {
             return true;
         }
@@ -490,11 +591,11 @@ impl Connection {
             _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
             _ => CHUNKS,
         };
-        let mut news = self.teller.tell(sim, noises.to_vec(), most);
+        let mut news = self.teller.tell_with(sim, noises.to_vec(), most, (self.client != HERE).then_some(roll));
         (news.heard, news.loading) = (self.heard, loading);
         news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
         (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
-        news.opened = self.opened.take();
+        (news.opened, news.said) = (self.opened.take(), std::mem::take(&mut self.said));
         if self.client != HERE {
             news.thin();
         }
@@ -511,11 +612,16 @@ pub(crate) struct Server {
     pub next: Duration,
     /// The first is the one here, if there is one.
     connections: Vec<Connection>,
+    /// What those elsewhere believe of the animals.
+    roll: Roll,
     /// How friends' clients can say something.
     heard: Option<Sender<Heard>>,
     door: Option<Door>,
     /// How long time may go by faster for in each tick while everyone sleeps.
     pub sleep_tick: Duration,
+    /// How long ticks took lately, and who's told of that.
+    took: Took,
+    tells_ticks: Option<fn(&Took)>,
 }
 
 impl Server {
@@ -539,9 +645,12 @@ impl Server {
             last_save: Instant::now(),
             next: Duration::ZERO,
             connections,
+            roll: Roll::default(),
             heard: None,
             door: None,
             sleep_tick: SLEEP_TICK,
+            took: Took::default(),
+            tells_ticks: None,
         }
     }
 
@@ -588,15 +697,29 @@ impl Server {
         self.saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut self.sim))
     }
 
-    fn open_door(&mut self, port: u16, password: Option<&str>) -> Result<(), String> {
+    fn open_door(&mut self, port: u16, guard: Guard) -> Result<(), String> {
         if self.door.is_none()
             && let Some(heard) = &self.heard
         {
             let name = self.saver.as_ref().map_or("", |saver| &saver.name);
             let inside = self.here().map(|c| c.player);
-            self.door = Some(Door::open(port, name, self.sim.world.load_radius(), inside, password, heard.clone())?);
+            self.door = Some(Door::open(
+                port,
+                name,
+                self.sim.world.load_radius(),
+                inside,
+                guard,
+                Arc::default(),
+                heard.clone(),
+            )?);
+            self.let_in();
         }
         Ok(())
+    }
+
+    /// Whether they're on the whitelist, if there is one.
+    fn lets_in(&self, player: PlayerId) -> bool {
+        self.door.as_ref().and_then(|door| door.listed.as_ref()).is_none_or(|listed| listed.has(player))
     }
 
     /// How long there's nothing to do for, unless a client says something.
@@ -610,7 +733,19 @@ impl Server {
             return false;
         }
         let tick = Duration::from_secs_f32(TICK);
+        let start = Instant::now();
         self.tick();
+        let took = start.elapsed();
+        metrics::TICK.add(took);
+        metrics::LATE.add(u64::from(is_late(took)));
+        metrics::ANIMALS_NOW.set(self.sim.animals.all.len() as u64);
+        metrics::CHUNKS_LOADED.set(self.sim.world.chunks.count() as u64);
+        if let Some(tell) = self.tells_ticks {
+            self.took.add(took);
+            if self.took.ticks == TOLD_TICKS {
+                tell(&std::mem::take(&mut self.took));
+            }
+        }
         self.next += tick;
         if now > self.next + tick * MAX_BEHIND as u32 {
             // Only as far as the client here has already gone.
@@ -639,19 +774,39 @@ impl Server {
                     self.answer(i, request);
                 }
             }
+            // They may have been taken off it since they were let in.
+            Heard::Joined { player, .. } if !self.lets_in(player.id) => {}
             Heard::Joined { client, player, news } => {
-                // They may come back before it's known that they were gone.
-                if let Some(i) = self.connections.iter().position(|c| c.client != HERE && c.player == player) {
+                self.sim.claim(player);
+                let player = player.id;
+                // They may come back before it's known that they were gone. Then, for others, they always were there.
+                let before = self.connections.iter().position(|c| c.client != HERE && c.player == player);
+                let has_come = before.is_some_and(|i| self.connections[i].has_come);
+                if let Some(i) = before {
                     self.take_out(i);
                 }
                 self.sim.join(player);
                 // Until they have all that's around them, even if it's loaded here.
-                self.sim.as_player(player, |sim| sim.arriving = true);
-                self.connections.push(Connection::new(client, player, news));
+                let death = self.sim.as_player(player, |sim| {
+                    sim.come_back();
+                    sim.arriving = true;
+                    sim.death
+                });
+                if self.connections.is_empty() {
+                    self.sim.world.chunks.wait_from_now();
+                }
+                let connection = Connection::new(client, player, news);
+                self.connections.push(Connection { has_come, death: death.flatten(), ..connection });
+                metrics::PLAYERS.set(self.connections.len() as u64);
                 self.tell_one(self.connections.len() - 1, &[]);
                 self.log("Someone joined");
             }
             Heard::Gone(client) => self.part(client),
+            Heard::Listed => {
+                let off = |c: &&Connection| c.client != HERE && !self.lets_in(c.player);
+                let off: Vec<_> = self.connections.iter().filter(off).map(|c| c.client).collect();
+                off.into_iter().for_each(|client| self.part(client));
+            }
             // That's up to `run`.
             Heard::Stop => {}
         }
@@ -660,14 +815,45 @@ impl Server {
     /// Forget a connection, once all that came from it is done. Returns whose it was.
     fn take_out(&mut self, i: usize) -> PlayerId {
         let mut connection = self.connections.remove(i);
+        metrics::PLAYERS.set(self.connections.len() as u64);
+        if self.connections.is_empty() {
+            // The world stands still, so nothing would tell that they're done.
+            metrics::CHUNKS_WAITING.set(0);
+        }
         self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
         connection.player
     }
 
-    /// A friend is gone.
+    /// The world is ready, so whoever comes from now on can be let in. The door has to know before that who's out.
+    fn let_in(&self) {
+        self.tell_door();
+        if let Some(door) = &self.door {
+            door.let_in();
+        }
+    }
+
+    /// Tell whoever lets players in who's out.
+    fn tell_door(&self) {
+        if let Some(door) = &self.door {
+            door.outs.set(self.sim.deaths_of_players());
+        }
+    }
+
+    /// A friend is gone, or has to go.
     fn part(&mut self, client: ClientId) {
+        // They may try to come back as soon as they hear of it.
+        self.tell_door();
         let Some(i) = self.connections.iter().position(|c| c.client == client && client != HERE) else { return };
+        let (has_come, death) = (self.connections[i].has_come, self.connections[i].death);
         let player = self.take_out(i);
+        // Who has to go because of that is gone before the next tick would say it.
+        let died_of = self.sim.as_player(player, |sim| sim.death).flatten().filter(|_| death.is_none());
+        if let Some(death) = died_of.filter(|_| has_come) {
+            self.say(Said::Event(died(&name_of(&self.sim, player), death)));
+        }
+        if has_come {
+            self.say(Said::Event(format!("{} left.", name_of(&self.sim, player))));
+        }
         self.sim.part(player);
         self.log("Someone left");
         if self.connections.is_empty()
@@ -675,6 +861,11 @@ impl Server {
         {
             eprintln!("Couldn't save: {error}");
         }
+    }
+
+    /// Tell everyone who's here.
+    fn say(&mut self, said: Said) {
+        self.connections.iter_mut().for_each(|c| hear(&mut c.said, said.clone()));
     }
 
     /// Say what happened, if it's a server without a game.
@@ -718,18 +909,49 @@ impl Server {
                 self.tell_one(i, &[]);
             }
             Request::Open if is_here => {
-                let opened = self.open_door(net::PORT, None);
+                let opened = self.open_door(net::PORT, Guard::default());
                 let address = self.door.as_ref().map(|door| door.address.clone()).unwrap_or_default();
                 self.connections[i].opened = Some(opened.map(|()| address));
+            }
+            Request::Say(text) => {
+                let name = name_of(&self.sim, connection.player);
+                if let Some(text) = checked_message(&text) {
+                    self.say(Said::Message { name, text });
+                }
             }
             Request::Save | Request::Open => {}
         }
     }
 
     pub fn tick(&mut self) {
+        // Someone alone in a world of their own sees what became of them.
+        let is_alone = self.connections.len() == 1 && self.here().is_some();
+        let (mut said, mut has_died) = (Vec::new(), false);
         for connection in &mut self.connections {
-            self.sim.as_player(connection.player, |sim| connection.take_steps(sim));
+            let death = self.sim.as_player(connection.player, |sim| {
+                // Before they start again.
+                let death = sim.death;
+                connection.take_steps(sim);
+                death
+            });
+            let name = || name_of(&self.sim, connection.player);
+            // What they're called is the first that their client says.
+            if !connection.has_come && connection.heard > 0 {
+                connection.has_come = true;
+                said.push(Said::Event(format!("{} joined.", name())));
+            }
+            let death = death.flatten();
+            if let Some(death) = death.filter(|_| connection.death.is_none() && !is_alone) {
+                said.push(Said::Event(died(&name(), death)));
+            }
+            has_died |= death.is_some() && connection.death.is_none();
+            connection.death = death;
         }
+        if has_died {
+            // Those whose connection is stuck aren't sent away yet, but may already be coming back.
+            self.tell_door();
+        }
+        said.into_iter().for_each(|said| self.say(said));
         let mut noises = Vec::new();
         if self.sim.is_alone() && self.here().is_some_and(|here| here.paused) && !self.sim.has_steps() {
             self.sim.pause();
@@ -751,25 +973,34 @@ impl Server {
                 self.save();
             }
         }
+        let mut lap = metrics::Lap::start();
         if let Some(Err(error)) = self.saver.as_mut().and_then(|saver| saver.poll(&mut self.sim)) {
             match self.connections.first_mut().filter(|c| c.client == HERE) {
                 Some(here) => here.not_saved = Some(error),
                 None => eprintln!("Couldn't save: {error}"),
             }
         }
+        lap.end(&metrics::SAVING);
         self.tell(&noises);
+        lap.end(&metrics::TELLING);
     }
 
     /// Tell everyone what's new, but those who are still busy with what was.
     pub fn tell(&mut self, noises: &[Noise]) {
+        if self.connections.iter().any(|c| c.client != HERE) {
+            self.roll.update(&self.sim.animals.all, self.sim.ticks);
+        }
         for i in (0..self.connections.len()).rev() {
             if self.connections[i].unseen() < MAX_UNSEEN {
                 self.tell_one(i, noises);
+            } else {
+                self.connections[i].teller.miss(&self.roll);
             }
         }
     }
 
     fn tell_one(&mut self, i: usize, noises: &[Noise]) {
+        let roll = &self.roll;
         let connection = &mut self.connections[i];
         let is_there = self.sim.as_player(connection.player, |sim| {
             sim.count_down();
@@ -777,7 +1008,9 @@ impl Server {
                 sim.touch_down();
                 connection.loading = sim.arriving;
             }
-            connection.tell(sim, noises)
+            // Who dies in a hardcore world has to go, unless it's run by their game. They hear what of first.
+            let is_out = sim.out_for > 0 && connection.client != HERE && !connection.loading;
+            connection.tell(sim, noises, roll) && !is_out
         });
         if is_there != Some(true) {
             self.part(self.connections[i].client);
@@ -786,8 +1019,31 @@ impl Server {
 
     fn save(&mut self) {
         self.last_save = Instant::now();
+        let mut lap = metrics::Lap::start();
         if let Some(saver) = &mut self.saver {
             saver.start(&mut self.sim);
         }
+        lap.end(&metrics::SAVING);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_last_that_was_said_waits_for_who_is_behind() {
+        let mut untold = Vec::new();
+        (0..1000).for_each(|i| hear(&mut untold, Said::Event(i.to_string())));
+        assert_eq!(untold.len(), MOST_SAID);
+        assert_eq!(untold.last(), Some(&Said::Event("999".into())));
+    }
+
+    #[test]
+    fn ticks_are_late_once_they_take_longer_than_there_is() {
+        let mut took = Took::default();
+        [4, 16, 17].into_iter().for_each(|ms| took.add(Duration::from_millis(ms)));
+        let ms = Duration::from_millis;
+        assert_eq!(took, Took { ticks: 3, total: ms(37), longest: ms(17), late: 1 });
     }
 }

@@ -1,14 +1,18 @@
 //! What a server tells a client after each tick, so that it knows as much of the world as it takes to draw and hear it:
 //! what changed since the last time. How that's turned into bytes is in `told`.
 
+mod roll;
 mod told;
 
+pub(crate) use roll::Roll;
+use roll::{RollNews, RollTold};
 #[cfg(test)]
 pub(crate) use told::NewsKnown;
 
 use crate::air::Near;
 use crate::bees::Hive;
 use crate::changes::LogReader;
+use crate::chat::Said;
 use crate::chunk::{Chunk, SIZE};
 use crate::climate;
 use crate::cover::{CoverTold, RowNews};
@@ -149,6 +153,7 @@ same! {
     sleep: Option<Sleep>,
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
+    times_died: u32,
 }
 
 /// A field of `Sim` that's new has to be told of too, unless clients needn't know it. Then it goes to the latter here.
@@ -197,6 +202,7 @@ const _: fn(Sim) = |sim| {
         sleep: _,
         waypoints: _,
         deaths: _,
+        times_died: _,
         // Not at all.
         crops: _,
         searched: _,
@@ -324,8 +330,8 @@ impl Sim {
             Question::Surfaces => {
                 let here = self.player.pos.floor().as_ivec3();
                 let is_seen =
-                    |s: &Surface| wrap(s.x - here.x).abs().max(wrap(s.z - here.z).abs()) <= water::SHOWN as i32 / 2;
-                Answer::Surfaces(self.world.surfaces().filter(is_seen).collect())
+                    |at: IVec2| wrap(at.x - here.x).abs().max(wrap(at.y - here.z).abs()) <= water::SHOWN as i32 / 2;
+                Answer::Surfaces(self.world.surfaces_in(is_seen).collect())
             }
             Question::Flowing(p) => {
                 // Snow may lie on the ice.
@@ -333,6 +339,24 @@ impl Sim {
             }
             Question::RunningWater => Answer::RunningWater(self.world.running_water(self.player.pos)),
             Question::Bed => Answer::Bed(self.bed()),
+        }
+    }
+}
+
+/// The animals that a client sees.
+pub(crate) enum Shown {
+    /// All of them, as they are, for one in the same place.
+    Whole(Vec<Animal>),
+    /// For one elsewhere, only what's new of them.
+    New(RollNews),
+}
+
+impl Shown {
+    /// What a client learns. What's new of them was made whole when it was read.
+    fn all(self) -> Vec<Animal> {
+        match self {
+            Self::Whole(all) => all,
+            Self::New(_) => unreachable!("only the bytes of these are sent"),
         }
     }
 }
@@ -347,6 +371,8 @@ pub struct News {
     pub(crate) finished: Option<Result<(), String>>,
     /// Where friends can join now, or why they can't.
     pub(crate) opened: Option<Result<String, String>>,
+    /// What was said since the last time.
+    pub(crate) said: Vec<Said>,
     /// How far the client is with loading, of 100. None once it has all that it needs, and the player is there.
     pub(crate) loading: Option<u8>,
     same: Same,
@@ -360,7 +386,7 @@ pub struct News {
     /// As `climate::aurora`.
     aurora: f32,
     /// These hardly ever stay the same.
-    animals: Vec<Animal>,
+    animals: Shown,
     flocks: Vec<Flock>,
     noises: Vec<Noise>,
     /// Other players.
@@ -396,6 +422,7 @@ pub struct Teller {
     land: LandTold,
     skies: SkiesTold,
     cover: CoverTold,
+    roll: RollTold,
 }
 
 impl Teller {
@@ -414,9 +441,19 @@ impl Teller {
         has == all && (world.covering.is_none() || world.cover.is_known()) && self.cover.has_all(&world.cover)
     }
 
+    /// The client is told nothing in this tick.
+    pub(crate) fn miss(&mut self, roll: &Roll) {
+        self.roll.miss(roll);
+    }
+
     /// Tell the client of the player whose turn it is. `noises` is what's been heard since the last time, and `most` is how
     /// many chunks it can be told of that it doesn't have yet.
     pub fn tell(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize) -> News {
+        self.tell_with(sim, noises, most, None)
+    }
+
+    /// The same, with what's known of the animals elsewhere, if the client is.
+    pub(crate) fn tell_with(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize, roll: Option<&Roll>) -> News {
         // Those on sleds are told of with them.
         let chest = sim.open_chest.and_then(|open| match open {
             OpenChest::At(p) => Some((p, sim.chests.get(&p)?.clone())),
@@ -443,6 +480,7 @@ impl Teller {
             not_saved: None,
             finished: None,
             opened: None,
+            said: Vec::new(),
             loading: None,
             same: self.same.news(sim),
             death: self.death.news(&sim.death),
@@ -451,7 +489,10 @@ impl Teller {
             here: self.here.news(&sim.heat.here),
             current: sim.player.current(&sim.world),
             aurora: climate::aurora(sim.world.seed(), sim.time),
-            animals: sim.animals.all.iter().filter(|a| is_seen(a.pos)).cloned().collect(),
+            animals: match roll {
+                Some(roll) => Shown::New(self.roll.news(roll, here, is_seen)),
+                None => Shown::Whole(sim.animals.all.iter().filter(|a| is_seen(a.pos)).cloned().collect()),
+            },
             flocks: sim.animals.flocks.clone(),
             noises,
             others: sim.looks(),
@@ -594,7 +635,7 @@ impl News {
         }
         seen.heat.learn(self.rooms.map(|new| new.0), self.here.map(|new| new.0));
         (seen.world.told_current, seen.world.told_aurora) = (self.current, self.aurora);
-        (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals, self.flocks, self.noises);
+        (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals.all(), self.flocks, self.noises);
         seen.moved.learn(self.swung);
     }
 }

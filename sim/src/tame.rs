@@ -7,8 +7,9 @@
 //!   very hungry, everyone sees that, and it goes back to the nearest crate with some, however far that is.
 //! - It doesn't know where to shelter from the cold, but for the bed that it has, if someone made one: see `beds`.
 //! - A goose that's fed lays eggs in its bed, or without one in a nest wherever it's kept, also in winter. Each
-//!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones: see
-//!   `nests`.
+//!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones, but
+//!   only if there's a free bed for the gosling: see `nests`.
+//! - A deer only has young if there's a free bed for it: see `beds`.
 //! - A grown deer can be harnessed to a sled. It pulls it wherever it goes, so also to who holds out something to eat,
 //!   and otherwise stands and waits with it.
 //! - A deer that's fed gives milk while it has young: see `milk`.
@@ -255,12 +256,12 @@ impl Sim {
 
     /// Tame geese stay on land, and for the winter, and lay all year.
     pub(crate) fn tick_tame_goose(&mut self, goose: &mut Animal, threats: &[Creature]) {
-        let chance = goose.lays(TICK / DAY as f32);
+        let chance = goose.lays(goose.since_it_decided() / DAY as f32);
         if chance > 0.0 && self.animals.random.next() < chance && self.is_home_loaded(goose) {
             self.lay(goose);
         }
         if !goose.asleep && !goose.is_tired(self.hour()) {
-            self.speak_idly(goose, Sound::Honk, HONKS);
+            self.speak_idly(goose, Sound::Honk, HONKS * TICK / goose.since_it_decided());
         }
         if self.tend_nest(goose, threats) {
             return;
@@ -484,7 +485,7 @@ mod tests {
         // She has gone off a bit since.
         goose.pos.x += 5.0;
         let life = Life { age: 0.0, id: 0, mother: goose.life.id, ..goose.life };
-        let chick = Newborn { kind: goose.kind, pos: goose.pos.xz(), life };
+        let chick = Newborn { kind: goose.kind, pos: goose.pos.xz(), life, bed: None };
         sim.animals.all = vec![goose];
         sim.bear(&chick);
         let chick = &sim.animals.all[1];
@@ -492,9 +493,21 @@ mod tests {
     }
 
     #[test]
+    fn a_chick_starts_in_the_nest_that_its_egg_was_in_also_if_another_goose_takes_it() {
+        let (mut sim, _) = with(Kind::Goose, 0.8);
+        let p = sim.player.pos.floor().as_ivec3();
+        let [hers, left] = [p, p + IVec3::X * 5];
+        [hers, left].into_iter().for_each(|p| sim.world.set(p, Block::Nest));
+        sim.animals.ecology.nests = vec![Nest::at(Kind::Goose, 7, hers), Nest::at(Kind::Goose, 0, left)];
+        let life = Life { age: 0.0, mother: 7, tame: true, ..Life::default() };
+        let chick = Newborn { kind: Kind::Goose, pos: paths::center(left).xz(), life, bed: None };
+        assert_eq!(sim.in_nest(&chick).map(|at| at.floor().as_ivec3()), Some(left));
+    }
+
+    #[test]
     fn small_animals_need_less_hay() {
         // What each needs in a day, in fibers.
-        for (kind, fibers) in [(Kind::Deer, 103.7), (Kind::Goose, 4.2)] {
+        for (kind, fibers) in [(Kind::Deer, 51.9), (Kind::Goose, 4.2)] {
             let a_day = 1.0 / kind.species().endures;
             assert!((a_day / kind.filled_by(Item::Fiber.feeds()) - fibers).abs() < 0.1, "{kind:?}");
         }

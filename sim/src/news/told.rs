@@ -1,6 +1,7 @@
 //! News as bytes, for a client elsewhere: only how it differs from what that was told last, which both sides keep.
 
-use super::{Answer, ChunkNews, News, Same, SameKnown};
+use super::roll::{RollNews, RollSeen};
+use super::{Answer, ChunkNews, News, Same, SameKnown, Shown};
 use crate::air::Near;
 use crate::animals::{ANIMAL, Animal};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
@@ -28,7 +29,7 @@ pub(crate) struct NewsKnown {
     aurora: Vec<u8>,
     centers: Vec<u8>,
     others: Vec<Vec<u8>>,
-    animals: Rows<ANIMAL>,
+    animals: RollSeen,
     geese: Rows<ANIMAL>,
     flocks: Vec<u8>,
     surfaces: Rows<7>,
@@ -53,7 +54,7 @@ impl Default for NewsKnown {
             aurora: Vec::new(),
             centers: Vec::new(),
             others: Vec::new(),
-            animals: Animal::rows(),
+            animals: RollSeen::default(),
             geese: Animal::rows(),
             flocks: Vec::new(),
             surfaces: Rows::new(2, [Expect::Same; 7]),
@@ -254,6 +255,7 @@ impl Message for News {
             not_saved,
             finished,
             opened,
+            said,
             loading,
             same,
             death,
@@ -281,7 +283,7 @@ impl Message for News {
         parts.clear();
         out.int(heard.wrapping_sub(known.heard) as i64);
         known.heard = *heard;
-        out.put(&(not_saved, finished, opened, loading));
+        out.put(&(not_saved, finished, opened, said, loading));
         out.news(current, &mut known.current);
         out.news(aurora, &mut known.aurora);
         out.news(centers, &mut known.centers);
@@ -300,7 +302,10 @@ impl Message for News {
         others.iter().zip(&mut known.others).for_each(|(look, known)| out.news(look, known));
         parts.push(("others", out.0.len()));
 
-        known.animals.write(&mut out, animals.iter().map(Animal::row).collect());
+        match animals {
+            Shown::Whole(all) => RollNews::all(all).write(&mut out),
+            Shown::New(news) => news.write(&mut out),
+        }
         parts.push(("animals", out.0.len()));
         known.geese.write(&mut out, flocks.iter().flat_map(|f| &f.geese).map(Animal::row).collect());
         let counts: Vec<_> = flocks.iter().map(|f| f.geese.len()).collect();
@@ -349,7 +354,7 @@ impl Message for News {
         let from = &mut In(bytes);
         known.heard = known.heard.wrapping_add(from.int()? as u64);
         let heard = known.heard;
-        let (not_saved, finished, opened, loading) = from.get()?;
+        let (not_saved, finished, opened, said, loading) = from.get()?;
         let (current, aurora) = (from.news(&mut known.current)?, from.news(&mut known.aurora)?);
         let centers = from.news(&mut known.centers)?;
         let death = read_new::<Option<String>>(from, &mut known.death)?;
@@ -362,7 +367,7 @@ impl Message for News {
         known.others.resize(from.count()?, Vec::new());
         let others = known.others.iter_mut().map(|known| from.news(known)).collect::<Option<_>>()?;
 
-        let animals = known.animals.read(from)?.iter().map(Animal::of_row).collect::<Option<_>>()?;
+        let animals = Shown::Whole(known.animals.read(from)?.iter().map(Animal::of_row).collect::<Option<_>>()?);
         let mut geese = known.geese.read(from)?.into_iter();
         let counts: Vec<usize> = from.news(&mut known.flocks)?;
         let flock = |count| geese.by_ref().take(count).map(|row| Animal::of_row(&row)).collect::<Option<Vec<_>>>();
@@ -400,6 +405,7 @@ impl Message for News {
             not_saved,
             finished,
             opened,
+            said,
             loading,
             same,
             death,

@@ -531,8 +531,23 @@ impl World {
     /// The trees around here with bark, or just those that beavers like.
     pub(crate) fn bark_near(&self, at: Point, best: bool) -> Vec<IVec3> {
         let liked = |g: &Growth| !best || matches!(g.block, Block::ThinBirchLog | Block::LarchLog);
-        let is_bark = |g: &Growth| liked(g) && !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block);
-        self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), is_bark)
+        self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), |g| liked(g) && self.is_bark(g))
+    }
+
+    /// Whether a plant that an animal found is still there, and not under more than so many layers of snow.
+    pub(crate) fn has_plant(&self, p: IVec3, deepest: f32) -> bool {
+        let plants = self.forage.plants.get(&ChunkPos::of_block(p.x, p.z));
+        plants.into_iter().flatten().find(|g| same(g.p, p)).is_some_and(|g| self.is_edible(g, deepest))
+    }
+
+    /// Whether a tree that an animal found is still there, with its bark.
+    pub(crate) fn has_bark_left(&self, p: IVec3) -> bool {
+        let trees = self.forage.trees.get(&ChunkPos::of_block(p.x, p.z));
+        trees.into_iter().flatten().find(|g| same(g.p, p)).is_some_and(|g| self.is_bark(g))
+    }
+
+    fn is_bark(&self, g: &Growth) -> bool {
+        !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block)
     }
 
     /// Which plant grows here that an animal found.
@@ -744,6 +759,100 @@ mod tests {
             deer.looks_again(crate::paths::Aim::Meal, sim.ticks)
         };
         assert_eq!([1, 29, 61].map(&mut looks_after), [false, false, true]);
+    }
+
+    #[test]
+    fn who_cant_get_to_any_food_gives_up_though_each_look_takes_all_that_one_tick_has() {
+        let mut sim = made::sim(1, 2);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        // Up in the air.
+        let p = top + IVec3::new(2, 2, 0);
+        sim.world.set(p, Block::Shrub);
+        sim.world.forage.plants.clear();
+        let growth = Growth { p, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth);
+        let mut deer = Animal::at(Kind::Deer, center(top));
+        deer.food = 0.9;
+        // Any look is the last in its tick.
+        sim.animals.looks.set(crate::paths::MOST - 1);
+        assert_eq!(sim.find_meal(&mut deer), None);
+        assert!(sim.has_to_wait(&deer) && !deer.finds_nothing, "it has looked as far as it may in one tick");
+        for tick in 1..5 {
+            sim.ticks = tick;
+            sim.animals.looks.set(crate::paths::MOST - 1);
+            assert_eq!(sim.find_meal(&mut deer), None);
+        }
+        assert!(deer.finds_nothing);
+    }
+
+    #[test]
+    fn food_is_only_there_for_whoever_gets_to_it_first() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        sim.world.set(p, Block::ThinBirchLog);
+        let growth = Growth { p, block: Block::ThinBirchLog, rank: 0.5 };
+        sim.world.forage.trees.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth);
+        assert!(sim.world.has_bark_left(p));
+        sim.world.eat(p, true);
+        assert!(!sim.world.has_bark_left(p));
+        let p = p + IVec3::X;
+        sim.world.set(p, Block::Shrub);
+        let growth = Growth { p, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants.clear();
+        sim.world.forage.plants.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth);
+        assert!(sim.world.has_plant(p, f32::INFINITY));
+        sim.world.eat(p, false);
+        assert!(!sim.world.has_plant(p, f32::INFINITY));
+    }
+
+    #[test]
+    fn who_has_to_wait_for_their_turn_finds_food_right_after() {
+        let mut sim = made::sim(1, 1);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let shrub = top + IVec3::X * 2;
+        let growth = Growth { p: shrub, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants = [(ChunkPos::of_block(top.x, top.z), vec![growth])].into_iter().collect();
+        sim.world.set(shrub, Block::Shrub);
+        let mut deer = Animal::at(Kind::Deer, center(top));
+        deer.food = 0.9;
+        let mut finds = |deer: &mut Animal, looks: usize, ticks: u32| {
+            (sim.ticks, _) = (ticks, sim.animals.looks.set(looks));
+            sim.find_meal(deer)
+        };
+        let meal = Some((shrub, Meal::Plant));
+        assert_eq!(finds(&mut deer, usize::MAX, 0), None);
+        assert_eq!(finds(&mut deer, 0, 1), meal);
+    }
+
+    #[test]
+    fn animals_go_on_to_the_meal_they_chose_unless_its_gone_or_they_are_stuck() {
+        let mut sim = made::sim(1, 1);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let (chosen, nearer) = (top + IVec3::X * 6, top - IVec3::X);
+        let growth = |p| Growth { p, block: Block::Shrub, rank: 0.5 };
+        let grow = |sim: &mut Sim, all: &[IVec3]| {
+            sim.world.forage.plants.clear();
+            for &p in all {
+                sim.world.forage.plants.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth(p));
+                sim.world.set(p, Block::Shrub);
+            }
+        };
+        let goes_to = |sim: &mut Sim, deer: &mut Animal, tick: u32, p: IVec3| {
+            (sim.ticks, _) = (tick, sim.animals.looks.set(0));
+            sim.find_meal(deer).is_some_and(|m| same(m.0, p))
+        };
+        let mut deer = Animal::at(Kind::Deer, center(top));
+        deer.food = 0.9;
+        grow(&mut sim, &[chosen]);
+        assert!(goes_to(&mut sim, &mut deer, 0, chosen));
+        grow(&mut sim, &[chosen, nearer]);
+        deer.pos += Vec3::X;
+        assert!(goes_to(&mut sim, &mut deer, 1000, chosen), "it's on its way there");
+        assert!(goes_to(&mut sim, &mut deer, 2000, nearer), "it got no farther");
+        deer.pos = center(nearer);
+        assert!(goes_to(&mut sim, &mut deer, 3000, nearer), "it stands there and eats");
+        sim.world.set(nearer, Block::Air);
+        assert!(goes_to(&mut sim, &mut deer, 4000, chosen), "someone else ate it");
     }
 
     #[test]

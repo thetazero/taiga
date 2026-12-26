@@ -4,10 +4,12 @@ use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
 use taiga_sim::character::Feature;
-use taiga_sim::{Character, PlayerId, UNNAMED, kept};
+use taiga_sim::{Character, Key, Me, PlayerId, UNNAMED, kept};
 
 pub const FILE: &str = "settings.txt";
 const IDENTITY_FILE: &str = "player.txt";
+/// Next to that, as older versions would leave it out when they write that one.
+const KEY_FILE: &str = "player.key";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Setting {
@@ -165,8 +167,10 @@ impl Settings {
 /// Who the player is, what they look like, and which world elsewhere they were in last.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Identity {
-    /// Their things are found by this, so nobody else may have the same.
-    pub player: PlayerId,
+    /// Their things are found by its ID, so nobody else may have the same.
+    pub key: Key,
+    /// What their things were found by before there were keys. Older versions still go by it.
+    pub was: PlayerId,
     pub address: String,
     /// None until they've made one.
     pub character: Option<Character>,
@@ -180,16 +184,29 @@ impl Identity {
     }
 
     fn load_from(file: &Path) -> Self {
-        let new = || PlayerId(RandomState::new().hash_one(0).max(1));
-        let someone_new = || Self { player: new(), address: String::new(), character: None };
-        Self::read(file).unwrap_or_else(someone_new)
+        let key = Key::load(&file.with_file_name(KEY_FILE)).unwrap_or_else(|error| {
+            // Saving won't work then, so they won't be anyone else in a world.
+            eprintln!("Couldn't load who you are: {error}");
+            Key::new().expect("the system has random numbers")
+        });
+        let new = || PlayerId(RandomState::new().hash_one(0).max(1).into());
+        Self::read(file, key.clone()).unwrap_or_else(|| Self {
+            key,
+            was: new(),
+            address: String::new(),
+            character: None,
+        })
+    }
+
+    pub fn me(&self) -> Me {
+        Me { id: self.key.id(), was: self.was }
     }
 
     /// Nobody, if the file isn't there or doesn't say.
-    fn read(file: &Path) -> Option<Self> {
+    fn read(file: &Path, key: Key) -> Option<Self> {
         let text = std::fs::read_to_string(file).ok()?;
         let find = |name: &str| text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(": "));
-        let player = u64::from_str_radix(find("Player")?.trim(), 16).ok().map(PlayerId)?;
+        let was = u64::from_str_radix(find("Player")?.trim(), 16).ok().map(|was| PlayerId(was.into()))?;
         let character = find("Name").map(|name| {
             let mut character = Character::default();
             character.type_in(name.trim());
@@ -199,7 +216,16 @@ impl Identity {
             character
         });
         let address = find("Address").unwrap_or_default().trim().into();
-        (player != UNNAMED).then_some(Self { player, address, character })
+        (was != UNNAMED).then_some(Self { key, was, address, character })
+    }
+
+    /// What others can know them by. Only once it's saved, or they'd be someone else the next time.
+    pub fn id_to_share(&self) -> io::Result<PlayerId> {
+        self.id_once_saved(&identity_file())
+    }
+
+    fn id_once_saved(&self, file: &Path) -> io::Result<PlayerId> {
+        self.save_to(file).map(|()| self.key.id())
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -210,8 +236,9 @@ impl Identity {
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder)?;
         }
+        self.key.save(&file.with_file_name(KEY_FILE))?;
         // All at once, as there's no other copy: with half a file, they'd be someone new.
-        let mut text = format!("Player: {:016x}\nAddress: {}\n", self.player.0, self.address);
+        let mut text = format!("Player: {}\nAddress: {}\n", self.was, self.address);
         if let Some(character) = &self.character {
             text += &format!("Name: {}\n", character.name);
             Feature::ALL.iter().for_each(|&f| text += &format!("{}: {}\n", f.name(), character.shown(f)));
@@ -245,10 +272,33 @@ mod tests {
         let file = folder.join("kept/player.txt");
         // It isn't there yet.
         let new = Identity::load_from(&file);
-        assert!(new.player != UNNAMED && new.player != Identity::load_from(&file).player);
+        let other = Identity::load_from(&file);
+        assert!(new.was != UNNAMED && new.was != other.was && new.key != other.key);
         let known = Identity { address: "192.168.1.5".into(), ..new };
         known.save_to(&file).unwrap();
         assert_eq!(Identity::load_from(&file), known);
+        // Whoever played before there were keys gets one, and keeps their number.
+        std::fs::remove_file(folder.join("kept/player.key")).unwrap();
+        let old = Identity::load_from(&file);
+        assert!(old.was == known.was && old.key != known.key);
+        // A key that can't be read isn't replaced by another.
+        std::fs::write(folder.join("kept/player.key"), "nonsense").unwrap();
+        assert!(Identity::load_from(&file).save_to(&file).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_shared_id_is_still_theirs_the_next_time() {
+        let folder = std::env::temp_dir().join(format!("taiga-shared-{}", std::process::id()));
+        let file = folder.join("player.txt");
+        // Also for someone who played before there were keys.
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&file, "Player: 0000000000000007\nAddress: \n").unwrap();
+        let id = Identity::load_from(&file).id_once_saved(&file).unwrap();
+        assert_eq!(Identity::load_from(&file).key.id(), id);
+        // One that can't be kept isn't told.
+        std::fs::write(folder.join("player.key"), "nonsense").unwrap();
+        assert!(Identity::load_from(&file).id_once_saved(&file).is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -259,9 +309,11 @@ mod tests {
         let mut character = Character::default();
         character.type_in("Zoë: 2");
         Feature::ALL.into_iter().for_each(|feature| character.step(feature, 2));
+        let key = Key::from_secret([7; 32]);
         // Also without a name, or they'd be asked again.
         for character in [character, Character::default()] {
-            let identity = Identity { player: PlayerId(7), address: String::new(), character: Some(character) };
+            let identity =
+                Identity { key: key.clone(), was: PlayerId(7), address: String::new(), character: Some(character) };
             identity.save_to(&file).unwrap();
             assert_eq!(Identity::load_from(&file), identity);
         }

@@ -4,7 +4,7 @@
 
 use crate::animals::{Animal, Kind};
 use crate::players::PlayerId;
-use crate::{Item, Point, Sim, Someone, TICK};
+use crate::{Item, Point, Sim, Someone};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +51,13 @@ pub(crate) struct Creature {
     pub moves: bool,
     /// What a player holds out, unless they run.
     pub offers: Option<Item>,
+}
+
+impl Kind {
+    /// How far it keeps from players on its way somewhere: no one who walks there scares it.
+    pub(crate) fn keeps_off(self) -> f32 {
+        WALK_NOISE * self.wary() + 0.7
+    }
 }
 
 impl Creature {
@@ -180,7 +187,7 @@ impl Sim {
     /// Keep an eye on whom it's angry at. Returns it if it's noticed.
     pub(crate) fn watch_foe(&self, animal: &mut Animal, others: &[Creature]) -> Option<Creature> {
         let mut foe = animal.foe?;
-        foe.left -= TICK;
+        foe.left -= animal.since_it_decided();
         let there = others.iter().find(|c| c.who == foe.who).copied();
         let Some(there) = there.filter(|_| foe.left > 0.0) else {
             animal.foe = None;

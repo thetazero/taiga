@@ -12,15 +12,14 @@
 //! It's saved along with the regions: see `regions::squares`.
 
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
-use crate::chunk_manager::{ChunkManager, Stored};
+use crate::chunk_manager::{AllChunks, ChunkManager};
 use crate::dark;
 use crate::fish::DEPTH;
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 use crate::overview::{Progress, share};
 use crate::regions::caves::Holes;
 use crate::rivers::Deep;
 use crate::save::{SavedEdge, SavedWaters};
-use crate::store::Shelf;
 use crate::torus::AROUND;
 use crate::{Block, Land, torus};
 use glam::IVec2;
@@ -33,8 +32,8 @@ pub const CHUNKS: i32 = AROUND / SIZE;
 /// How wide the squares are that it's guessed for, in chunks.
 const SQUARE: i32 = 4;
 /// How much of that is done once big lakes and the ocean are known, and once their shores are, about.
-const DEEP: f32 = 0.02;
-const SHORES: f32 = 0.05;
+const DEEP: f32 = 0.5;
+const SHORES: f32 = 0.8;
 const _: () = assert!(CHUNKS / 2 % SQUARE == 0);
 
 /// How many blocks high a fall is at most that fish get over. Nearly all of those that rivers are generated with are lower.
@@ -535,17 +534,17 @@ fn next_to(pos: ChunkPos, x: i32, z: i32) -> ChunkPos {
     torus::wrap_chunk(ChunkPos::new(pos.x + x, pos.z + z))
 }
 
-/// The chunks there are in a world: those in memory, and the file that has the rest.
-pub(crate) struct Seen(HashMap<ChunkPos, Stored>, Option<Arc<Shelf>>);
+/// All chunks there are in a world.
+pub(crate) struct Seen(AllChunks);
 
 impl Seen {
     pub fn of(chunks: &ChunkManager) -> Self {
-        Self(chunks.share_all(), chunks.shelf().cloned())
+        Self(chunks.all())
     }
 
     /// The same for what's dark in them. Only for those that are all around known, as light comes in from beside.
     pub fn change_holes(&self, seed: u32, holes: &mut Holes) {
-        let known: HashSet<ChunkPos> = self.0.keys().copied().chain(self.saved()).collect();
+        let known = self.0.places();
         let around = |pos: ChunkPos| (-1..=1).flat_map(move |x| (-1..=1).map(move |z| next_to(pos, x, z)));
         // Those near each other go together, as each needs those beside it. Only a few are ever in memory.
         let mut squares: HashMap<(i32, i32), Vec<ChunkPos>> = HashMap::default();
@@ -558,9 +557,9 @@ impl Seen {
             let mut found = Vec::new();
             for &pos in &squares[i] {
                 // Most have nothing under a roof, so what's around them isn't needed.
-                let here = chunks.entry(pos).or_insert_with(|| self.chunk(pos));
+                let here = chunks.entry(pos).or_insert_with(|| self.0.blocks(pos));
                 if here.as_ref().is_some_and(|chunk| dark::has_roofed(chunk)) {
-                    around(pos).for_each(|pos| _ = chunks.entry(pos).or_insert_with(|| self.chunk(pos)));
+                    around(pos).for_each(|pos| _ = chunks.entry(pos).or_insert_with(|| self.0.blocks(pos)));
                 }
                 let get = |x: i32, z: i32| chunks.get(&next_to(pos, x, z))?.as_deref();
                 found.push((pos, dark::holes_in(seed, pos, get)));
@@ -571,28 +570,12 @@ impl Seen {
         found.into_iter().flatten().for_each(|(pos, found)| holes.set(pos, &found));
     }
 
-    /// The chunks in the file.
-    fn saved(&self) -> Vec<ChunkPos> {
-        let Some(shelf) = &self.1 else { return Vec::new() };
-        shelf.places().unwrap_or_else(|error| panic!("{error}"))
-    }
-
-    fn chunk(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
-        if let Some(chunk) = self.0.get(&pos) {
-            return Some(chunk.chunk());
-        }
-        self.1.as_ref()?.blocks(pos).unwrap_or_else(|error| panic!("{error}")).map(Arc::new)
-    }
-
     /// Have the ways be as they are with those. Between them and others, it's still a guess. It starts threads of its own.
     pub fn change(&self, ways: &mut Ways) {
-        self.0.iter().for_each(|(pos, chunk)| ways.see(*pos, &chunk.chunk()));
-        let Some(shelf) = &self.1 else { return };
+        self.0.in_memory().for_each(|(pos, chunk)| ways.see(pos, &chunk));
         // They come in order by x, so only the last few aren't done yet, and those that are beside the first.
         let mut first = None;
-        let is_in_memory = |pos: ChunkPos| self.0.contains_key(&pos);
-        let looked = shelf.look_at_all(
-            is_in_memory,
+        self.0.look_at_rest(
             |pos, chunk| (pos, Look::at(&chunk)),
             |some| {
                 let Some(&(last, _)) = some.last() else { return };
@@ -603,7 +586,6 @@ impl Seen {
                 ways.thin(|pos| (1..far(last.x) - 1).contains(&far(pos.x)));
             },
         );
-        looked.unwrap_or_else(|error| panic!("{error}"));
         ways.thin(|_| true);
     }
 }

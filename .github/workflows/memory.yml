@@ -1,0 +1,111 @@
+name: Memory
+
+# How much memory a server settles at with 5 players, far apart and close together, on main and with a PR. It takes long, so it only runs if someone adds
+# the "measure memory" label, or starts it by hand. Nothing waits for it.
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memory-${{ github.event.pull_request.number || github.sha }}-${{ github.event.label.name }}
+
+env:
+  CARGO_TERM_COLOR: always
+  TAIGA_EXPLORED: ${{ github.workspace }}/explored
+  # Another number has the explored world made anew, as when land is made differently.
+  WORLD: explored-2
+
+jobs:
+  measure:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'measure memory'
+    strategy:
+      fail-fast: false
+      matrix:
+        side: ${{ fromJSON(github.event_name == 'pull_request' && '["before", "after"]' || '["after"]') }}
+        players: [apart, together]
+    name: ${{ matrix.side }}, ${{ matrix.players }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      # This is the PR merged into main, so main is its first parent.
+      - name: Go to main
+        if: matrix.side == 'before'
+        run: git checkout HEAD^1
+      - name: Can it be measured?
+        id: can
+        run: |
+          if grep -q "fn memory_of_five_${{ matrix.players }}" server/tests/cost.rs; then echo "yes=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::This is from before memory was measured, so there's nothing to compare with."; fi
+          version=$(grep -oP "^(pub(\(crate\))? )?const VERSION: \w+ = \K\d+" sim/src/save/mod.rs)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # The explored world takes minutes to make, so it's kept. One that's saved in another way may not open, so each such
+      # version has its own.
+      - uses: actions/cache@v4
+        id: world
+        if: steps.can.outputs.yes
+        with:
+          path: explored
+          key: ${{ env.WORLD }}-${{ matrix.players }}-${{ steps.can.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+        if: steps.can.outputs.yes
+        with:
+          shared-key: memory
+          save-if: ${{ matrix.side == 'after' && matrix.players == 'apart' }}
+      - name: Build
+        if: steps.can.outputs.yes
+        run: cargo test --release --locked -p taiga-server --test cost --no-run
+      - name: Make the world
+        if: steps.can.outputs.yes && steps.world.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p explored
+          cargo test --release --locked -p taiga-server --test cost -- --ignored --nocapture explored_for_five_${{ matrix.players }}
+      - name: Measure
+        if: steps.can.outputs.yes
+        timeout-minutes: 12
+        env:
+          TAIGA_MEMORY: ${{ github.workspace }}/${{ matrix.side }}-${{ matrix.players }}.json
+        run: cargo test --release --locked -p taiga-server --test cost -- --ignored --nocapture memory_of_five_${{ matrix.players }}
+      - uses: actions/upload-artifact@v4
+        if: steps.can.outputs.yes
+        with:
+          name: memory-${{ matrix.side }}-${{ matrix.players }}
+          path: ${{ matrix.side }}-${{ matrix.players }}.json
+
+  report:
+    needs: measure
+    if: always() && needs.measure.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: memory-*
+          merge-multiple: true
+      - name: Tell what came of it
+        run: |
+          python3 tools/memory-report.py . > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$PR" ]; then
+            printf '\n[The run](%s)\n' "$RUN" >> report.md
+            gh pr comment "$PR" --body-file report.md
+          fi
+      # So that it can be added again.
+      - name: Take the label off
+        if: always() && env.PR != ''
+        run: gh pr edit "$PR" --remove-label "measure memory"

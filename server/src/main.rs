@@ -1,39 +1,48 @@
 //! A separate server: runs a world with nobody's game open, for players to join by address.
 
+mod settings;
+
+use settings::Settings;
+use std::env::VarError;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use taiga_sim::climate::year_and_day;
-use taiga_sim::server::{Host, Start};
-use taiga_sim::{LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, fits_password, kept, worlds};
+use taiga_sim::server::{Host, Start, Took};
+use taiga_sim::{Guard, LOAD_RADIUS, Rules, countdown, crash, kept, metrics, opening, worlds};
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--seed SEED] [--cheats] [--hardcore]
+usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardcore] [--ticks]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
-       --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it)";
+       --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it.
+       --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
+       Its password, whitelist and ports, how many can play at once, and when it opens, are in taiga-server.json next to the
+       world, which is written when it first starts. Worlds in the same folder share it: with --settings, one has another)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
     /// Where the world is, or is to be, or what it's called in the game.
     file: Option<PathBuf>,
-    port: u16,
-    /// What others need to join. Without one, anyone can.
-    password: Option<String>,
+    /// The file with its settings, if it's another than the one next to the world.
+    settings: Option<PathBuf>,
     /// Of a new world.
     seed: Option<u32>,
     /// The same.
     rules: Rules,
+    /// Whether to tell how long ticks take.
+    ticks: bool,
 }
 
 impl Options {
     fn parse(args: &[String]) -> Option<Self> {
-        let mut options = Self { file: None, port: PORT, password: None, seed: None, rules: Rules::default() };
+        let mut options = Self { file: None, settings: None, seed: None, rules: Rules::default(), ticks: false };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
-                "--port" => options.port = args.next()?.parse().ok()?,
-                "--password" => options.password = Some(args.next()?.clone()),
+                "--settings" => options.settings = Some(args.next()?.into()),
                 "--seed" => options.seed = Some(args.next()?.parse().ok()?),
                 "--cheats" => options.rules.cheats = true,
+                "--ticks" => options.ticks = true,
                 "--hardcore" => options.rules.hardcore = true,
                 file if !file.starts_with('-') && options.file.is_none() => options.file = Some(file.into()),
                 _ => return None,
@@ -41,6 +50,13 @@ impl Options {
         }
         Some(options)
     }
+}
+
+/// `tests/cost.rs` reads this.
+fn tell_ticks(took: &Took) {
+    let ms = |time: std::time::Duration| time.as_secs_f64() * 1000.0;
+    let average = ms(took.total) / f64::from(took.ticks);
+    eprintln!("Ticks: {average:.2} ms on average, {:.1} ms the longest, {} late", ms(took.longest), took.late);
 }
 
 /// Whether it's what a world is called, and not a file.
@@ -61,10 +77,19 @@ fn saved(folder: &Path, name: &str) -> Result<PathBuf, String> {
     })
 }
 
-fn run(options: Options) -> Result<(), String> {
-    if options.password.as_ref().is_some_and(|password| !fits_password(password)) {
-        return Err(format!("a password needs 1 to {LONGEST_PASSWORD} letters, digits or the like"));
+/// What the environment says, which is how a container is told.
+fn told(name: &str) -> Result<Option<String>, String> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(VarError::NotPresent) => Ok(None),
+        // Going on without it could let everyone in.
+        Err(VarError::NotUnicode(_)) => Err(format!("{name} isn't text")),
     }
+}
+
+fn run(options: Options) -> Result<(), String> {
+    // Before it goes to another folder.
+    let settings_file = options.settings.map(std::path::absolute).transpose().map_err(|error| error.to_string())?;
     let file = match options.file {
         Some(file) if file.exists() || !is_name(&file) => file,
         name => {
@@ -76,6 +101,7 @@ fn run(options: Options) -> Result<(), String> {
             }
         }
     };
+    crash::report_to(file.with_file_name(crash::FOLDER), "taiga-server");
     let start = if file.exists() {
         if options.seed.is_some() {
             return Err(format!("{} has its seed already", file.display()));
@@ -92,16 +118,47 @@ fn run(options: Options) -> Result<(), String> {
         // It's more likely a typo.
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
     };
-    let who = if options.password.is_some() { "with its password" } else { "without a password" };
-    let host = Host::start(start, LOAD_RADIUS, options.port, options.password)
-        .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
+    let settings_file = match settings_file {
+        Some(named) => Settings::named(named, &file)?,
+        None => Settings::file(&file)?,
+    };
+    let settings = Settings::load(&settings_file)?.given(told("TAIGA_PASSWORD")?, told("TAIGA_WHITELIST")?);
+    settings.password.iter().for_each(|password| crash::hide(password));
+    let whitelist = settings.check(&settings_file)?;
+    let opens = settings.opens.map(|opening| opening.at);
+    let who = match (settings.password.is_some(), whitelist.is_some()) {
+        (true, true) => "with its password, if you're on its whitelist",
+        (true, false) => "with its password",
+        (false, true) => "if you're on its whitelist",
+        (false, false) => "without a password",
+    };
+    let host = Host::start(
+        start,
+        LOAD_RADIUS,
+        settings.port,
+        Guard { password: settings.password, whitelist, most: settings.max_players, opens },
+        options.ticks.then_some(tell_ticks),
+    )
+    .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
+    // Players can do without it.
+    match metrics::serve(settings.metrics_port) {
+        Ok(()) => eprintln!("How it's doing is on port {}, at /metrics.", settings.metrics_port),
+        Err(error) => eprintln!("Couldn't open port {} for /metrics: {error}", settings.metrics_port),
+    }
     ctrlc::set_handler(host.stopper()).map_err(|error| error.to_string())?;
-    let (year, day) = year_and_day(host.day);
+    eprintln!("Until its world is ready, whoever joins at {} is told that it's starting up.", host.address);
+    let day = host.ready().map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
+    let (year, day) = year_and_day(day);
     eprintln!(
         "{} is in year {year}, on day {day}. Join it at {}, {who}. Ctrl+C saves and stops it.",
         file.display(),
         host.address
     );
+    let most = settings.max_players.map_or("any number of".into(), |most| format!("up to {most}"));
+    eprintln!("It takes {most} players at once. Change that in {}, and start it again.", settings_file.display());
+    if let Some(left) = opens.and_then(|at| opening::left(at, SystemTime::now())) {
+        eprintln!("It opens in {}. Until then, whoever joins waits.", countdown(left));
+    }
     host.wait().map_err(|error| format!("couldn't save: {error}"))?;
     eprintln!("Saved.");
     Ok(())
@@ -141,18 +198,20 @@ mod tests {
         let parse = |text: &str| Options::parse(&text.split_whitespace().map(String::from).collect::<Vec<_>>());
         assert_eq!(
             parse(""),
-            Some(Options { file: None, port: PORT, password: None, seed: None, rules: Rules::default() })
+            Some(Options { file: None, settings: None, seed: None, rules: Rules::default(), ticks: false })
         );
         let all = Options {
             file: Some("a.taiga".into()),
-            port: 25000,
-            password: Some("owl".into()),
+            settings: Some("b.json".into()),
             seed: Some(7),
             rules: Rules { cheats: true, hardcore: true },
+            ticks: true,
         };
-        assert_eq!(parse("--port 25000 a.taiga --password owl --hardcore --cheats --seed 7"), Some(all));
+        assert_eq!(parse("--hardcore a.taiga --settings b.json --cheats --ticks --seed 7"), Some(all));
         assert!(
-            ["--port", "--port x", "--password", "a.taiga b.taiga", "--help"].iter().all(|text| parse(text).is_none())
+            ["--seed", "--seed x", "--settings", "--password owl", "a.taiga b.taiga", "--help"]
+                .iter()
+                .all(|text| parse(text).is_none())
         );
     }
 }

@@ -64,7 +64,7 @@ impl Item {
             // Longer than a year.
             Item::DriedGrain | Item::Flatbread | Item::Honey => 30.0,
             // Longer than a winter.
-            Item::Meat(_, Cure::Salted) | Item::SaltedMushroom | Item::Sauerkraut | Item::Cheese => 15.0,
+            Item::Meat(_, Cure::Salted) | Item::SaltedMushroom | Item::Sauerkraut | Item::Cheese | Item::Cone => 15.0,
             _ => return None,
         };
         Some(days * DAY as f32)

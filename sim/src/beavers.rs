@@ -1,17 +1,14 @@
 //! Beavers: they live at lakes and rivers, go in and out of the water, and flee into it.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::fish;
 use crate::heading::ahead;
 use crate::paths::{self, Aim};
-use crate::{Block, Flat, Land, Point, TICK, World};
+use crate::{Block, Flat, Point, World};
 use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
 
 /// How far their feet are above the bottom of the topmost block of water while they swim: their back is out of it.
 const FLOATS: f32 = 0.54;
-/// How far from the shore they live, in blocks.
-const SHORE: f32 = 8.0;
 /// How far from water they eat.
 const EATS: f32 = 10.0;
 /// How far ahead they look for water and land, in blocks.
@@ -21,43 +18,11 @@ const WAYS: usize = 16;
 /// Seconds until they go another way while they flee.
 const FLEEING_TURNS: f32 = 0.6;
 
-/// Land along an area is told apart from water at points this far from each other, in blocks.
-const EVERY: i32 = 8;
-
 /// How much one that's going somewhere likes the way there, of how it likes a bit of water.
 const GOES_ON: f32 = 6.0;
 /// Every way, as a heading.
 fn ways() -> impl Iterator<Item = f32> {
     (0..WAYS).map(|i| i as f32 / WAYS as f32 * TAU)
-}
-
-/// Whether they live in a column: by water that's deep enough not to freeze to the bottom.
-pub(crate) fn is_shore(land: &Land, x: i32, z: i32) -> bool {
-    let around = ways().step_by(2).flat_map(|way| [SHORE / 2.0, SHORE].map(|far| (ahead(way) * far).as_ivec3()));
-    let (mut wet, mut dry) = (false, false);
-    for p in around.chain([IVec3::ZERO]) {
-        let (x, z) = (x + p.x, z + p.z);
-        wet |= fish::is_deep(land, x, z);
-        dry |= !land.is_wet(x, z);
-        if wet && dry {
-            return true;
-        }
-    }
-    false
-}
-
-/// How much shore there is in a square this wide: 1 if it's a lot.
-pub(crate) fn shore(land: &Land, x: i32, z: i32, width: i32) -> f32 {
-    let count = width / EVERY;
-    let wet: Vec<bool> = (0..count * count)
-        .map(|i| fish::is_deep(land, x + i / count * EVERY + EVERY / 2, z + i % count * EVERY + EVERY / 2))
-        .collect();
-    let at = |x: i32, z: i32| wet[(x * count + z) as usize];
-    let differ = |x: i32, z: i32| {
-        usize::from(x + 1 < count && at(x, z) != at(x + 1, z)) + usize::from(z + 1 < count && at(x, z) != at(x, z + 1))
-    };
-    let edges: usize = (0..count).flat_map(|x| (0..count).map(move |z| (x, z))).map(|(x, z)| differ(x, z)).sum();
-    (edges as f32 / (2 * count) as f32).min(1.0)
 }
 
 impl World {
@@ -122,7 +87,7 @@ impl Animal {
 
     /// Get into water, or farther out, and away from something.
     pub(crate) fn flee_to_water(&mut self, world: &World, away: Vec3, speed: f32, random: &mut Random) -> Vec3 {
-        self.until_turn -= TICK;
+        self.until_turn -= self.since_it_decided();
         if !self.is_under_way(Aim::Away) || self.until_turn <= 0.0 {
             let way_off = away.with_y(0.0).normalize_or_zero();
             let score = |way: f32| {

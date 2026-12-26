@@ -1,23 +1,20 @@
-//! What presses on ice and rails: whatever moves around. It's no more while something jumps or lands. Nothing else feels
-//! weight.
+//! What presses on ice and rails: players, sleds, boats and big animals, each by its own weight, whatever else is there. It's
+//! no more while something jumps or lands. Nothing else feels weight.
 
 use crate::animals::{Animal, Kind};
 use crate::boats::Boat;
-use crate::body::Body;
-use crate::hash::HashMap;
+use crate::body::{Body, columns_between};
+use crate::ice::UNNOTICED;
 use crate::item::Item;
-use crate::kills::Grip;
-use crate::places::Places;
+use crate::places::same;
 use crate::players::Someone;
 use crate::sleds::Sled;
 use crate::walker;
-use crate::{Inventory, Point, Sim, World};
+use crate::{Block, Inventory, Point, Sim, World};
 use glam::IVec3;
 
 /// The weight of a player, without what they carry.
 const BODY: f32 = 8.0;
-/// What's lighter than this, like a songbird, weighs on nothing. A stick weighs as much.
-const LIGHTEST: f32 = 0.05;
 
 /// What something touches with its weight.
 pub(crate) enum Footing {
@@ -96,14 +93,7 @@ impl Heavy for Animal {
     }
 
     fn footing(&self, _: &World) -> Footing {
-        if self.eaten || self.airborne > 0.0 {
-            Footing::Nothing
-        } else if self.kind == Kind::CaveSpider && !self.is_dead() {
-            // It holds on to walls and ceilings as well.
-            Footing::In(vec![(self.middle() + -self.crawl.up).floor().as_ivec3()])
-        } else {
-            Footing::Under(vec![self.body()])
-        }
+        if self.eaten || self.airborne > 0.0 { Footing::Nothing } else { Footing::Under(vec![self.body()]) }
     }
 
     fn went(&self) -> [Point; 2] {
@@ -111,40 +101,46 @@ impl Heavy for Animal {
     }
 }
 
-/// What all that moves around presses on, in this tick.
-#[derive(Default)]
-pub(crate) struct Loads {
-    /// How much is on each block.
-    pub blocks: Places<IVec3, f32>,
-    /// And on rails, by what's on wheels. The block under them bears that too.
-    pub rails: Places<IVec3, f32>,
-    /// For each thing that got to another cell, the blocks under it.
-    pub stepped_on: Vec<Vec<IVec3>>,
+/// What one thing presses on, in this tick.
+pub(crate) struct Load {
+    /// How much of it is on each block.
+    pub blocks: Vec<(IVec3, f32)>,
+    /// And on rails, if it's on wheels. The block under them bears that too.
+    pub rails: Vec<(IVec3, f32)>,
+    /// Whether it got to another cell.
+    pub steps: bool,
 }
 
-impl Loads {
-    fn add(&mut self, world: &World, thing: &dyn Heavy, footing: Footing) {
+impl Load {
+    /// None if it's on nothing.
+    fn of(world: &World, thing: &dyn Heavy, footing: Footing) -> Option<Self> {
         let weight = thing.heaviness();
         let on: Vec<(IVec3, f32)> = match footing {
             Footing::Under(bodies) => bodies.iter().flat_map(|body| body.rests_on(world)).collect(),
             Footing::In(cells) => cells.into_iter().map(|p| (p, 1.0)).collect(),
-            Footing::Nothing => return,
+            Footing::Nothing => return None,
         };
         let all: f32 = on.iter().map(|on| on.1).sum();
         let [from, to] = thing.went();
-        let mut under = Vec::new();
+        let mut load = Self { blocks: Vec::new(), rails: Vec::new(), steps: from.floor() != to.floor() };
         for (p, part) in on {
             let weight = weight * part / all;
             if world.at(p).is_some_and(|b| b.rails().is_some()) {
-                *self.rails.entry(p).or_default() += weight;
+                press(&mut load.rails, p, weight);
             }
-            let Some(p) = world.bears(p) else { continue };
-            *self.blocks.entry(p).or_default() += weight;
-            under.push(p);
+            if let Some(p) = world.bears(p) {
+                press(&mut load.blocks, p, weight);
+            }
         }
-        if from.floor() != to.floor() {
-            self.stepped_on.push(under);
-        }
+        Some(load)
+    }
+}
+
+/// More of the same thing may be on the same block.
+fn press(on: &mut Vec<(IVec3, f32)>, p: IVec3, weight: f32) {
+    match on.iter_mut().find(|(at, _)| same(*at, p)) {
+        Some((_, all)) => *all += weight,
+        None => on.push((p, weight)),
     }
 }
 
@@ -163,7 +159,7 @@ impl Kind {
             Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.002,
             Kind::Bat => 0.002,
             Kind::Jay => 0.01,
-            Kind::Rat | Kind::Chipmunk => 0.03,
+            Kind::Rat | Kind::Chipmunk | Kind::Squirrel => 0.03,
             Kind::Perch => 0.05,
             Kind::Grouse | Kind::Owl => 0.1,
             Kind::Hare | Kind::Goose | Kind::Salamander => 0.4,
@@ -179,6 +175,11 @@ impl Kind {
             Kind::FrostWalker => walker::weight(),
         }
     }
+
+    /// Whether any of them weigh so much that ice may break. Only dragons get bigger than when they're grown.
+    fn may_be_heavy(self) -> bool {
+        self == Kind::IceDragon || self.weight() > UNNOTICED
+    }
 }
 
 impl Animal {
@@ -189,46 +190,64 @@ impl Animal {
     }
 }
 
+/// Whether what's on a block presses on the one under it: on snow, rails, rugs and beds of animals.
+fn only_lies(block: Block) -> bool {
+    let is_loose = block.is_solid() || block.is_snow() || block.is_plant();
+    !block.holds() && (is_loose || block.rails().is_some() || block == Block::Rug || block.is_animal_bed())
+}
+
 impl World {
-    /// The block that has to bear what's on a cell: snow, rails, rugs and beds of animals only lie on it.
+    /// The block that has to bear what's on a cell.
     fn bears(&self, mut p: IVec3) -> Option<IVec3> {
         loop {
             match self.at(p)? {
                 block if block.holds() => return Some(p),
-                block if block.is_solid() || block.is_snow() || block.is_plant() => p.y -= 1,
-                block if block.rails().is_some() || block == crate::Block::Rug || block.is_animal_bed() => p.y -= 1,
+                block if only_lies(block) => p.y -= 1,
                 _ => return None,
             }
         }
     }
+
+    /// Whether there's ice or rails that may break under a body, maybe with snow or plants on them. It's a lot faster to tell
+    /// than what the body rests on.
+    fn may_give_way(&self, body: &Body) -> bool {
+        let (lo, hi) = body.cells();
+        let gives_way = |mut p: IVec3| loop {
+            match self.at(p) {
+                Some(block) if block == Block::Ice || block.rails().is_some() => return true,
+                Some(block) if block.is_snow() || only_lies(block) => p.y -= 1,
+                _ => return false,
+            }
+        };
+        // Its feet may be in that cell, or on top of the next.
+        columns_between(lo, hi).any(|(x, z)| [lo.y, lo.y - 1].into_iter().any(|y| gives_way(IVec3::new(x, y, z))))
+    }
 }
 
 impl Sim {
-    /// All that moves around and has a weight.
-    fn each_heavy(&self, mut each: impl FnMut(&dyn Heavy, Footing)) {
-        let world = &self.world;
-        let mut add = |thing: &dyn Heavy, on: &dyn Heavy| {
-            if thing.heaviness() >= LIGHTEST {
-                each(thing, on.footing(world));
-            }
-        };
-        self.those_up().for_each(|p| add(&p, &p));
-        self.sleds.iter().for_each(|s| add(s, s));
-        self.boats.iter().for_each(|b| add(b, b));
-        // What a dragon has in its claws weighs on what that stands on.
-        let animals = &self.animals.all;
-        let held = |a: &Animal| a.kill.filter(|k| k.grip == Grip::Held).map(|k| k.tag);
-        let holders: HashMap<u32, &Animal> = animals.iter().filter_map(|a| Some((held(a)?, a))).collect();
-        for a in animals {
-            let holder = holders.get(&a.tag).filter(|_| a.is_dead() && !a.eaten);
-            add(a, holder.copied().unwrap_or(a));
-        }
+    /// All that's so heavy that ice or rails may break under it. There are thousands of animals, and hardly any are.
+    fn each_heavy(&self, mut each: impl FnMut(&dyn Heavy)) {
+        self.those_up().for_each(|p| each(&p));
+        self.sleds.iter().for_each(|s| each(s));
+        self.boats.iter().for_each(|b| each(b));
+        let animals = self.animals.all.iter().filter(|a| a.kind.may_be_heavy() && a.weight() > UNNOTICED);
+        animals.for_each(|a| each(a));
     }
 
-    /// What it all presses on.
-    pub(crate) fn loads(&self) -> Loads {
-        let mut loads = Loads::default();
-        self.each_heavy(|thing, footing| loads.add(&self.world, thing, footing));
+    /// What each of those presses on, without those that are only on what never breaks, as nearly all are.
+    pub(crate) fn loads_that_strain(&self) -> Vec<Load> {
+        let (world, mut loads) = (&self.world, Vec::new());
+        self.each_heavy(|thing| {
+            let footing = thing.footing(world);
+            let strains = match &footing {
+                Footing::Under(bodies) => bodies.iter().any(|body| world.may_give_way(body)),
+                Footing::In(_) => true,
+                Footing::Nothing => false,
+            };
+            if strains {
+                loads.extend(Load::of(world, thing, footing));
+            }
+        });
         loads
     }
 }
@@ -236,11 +255,9 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kills::Kill;
+    use crate::made;
     use crate::sleds::SledKind;
-    use crate::spiders::put_at;
     use crate::young::Life;
-    use crate::{Block, made};
     use glam::Vec3;
 
     const BASE: IVec3 = IVec3::new(0, 120, 0);
@@ -270,10 +287,9 @@ mod tests {
 
     /// How much of a thing's weight is on each of the blocks.
     fn parts(world: &World, thing: &dyn Heavy) -> Vec<([i32; 3], f32)> {
-        let mut loads = Loads::default();
-        loads.add(world, thing, thing.footing(world));
-        let part = |(p, weight): (&IVec3, &f32)| (crate::torus::off(*p, BASE).to_array(), weight / thing.heaviness());
-        let mut parts: Vec<_> = loads.blocks.iter().map(part).collect();
+        let load = Load::of(world, thing, thing.footing(world)).expect("it's not in the air");
+        let part = |(p, weight): &(IVec3, f32)| (crate::torus::off(*p, BASE).to_array(), weight / thing.heaviness());
+        let mut parts: Vec<_> = load.blocks.iter().map(part).collect();
         parts.sort_by_key(|part| part.0);
         parts
     }
@@ -299,6 +315,15 @@ mod tests {
     }
 
     #[test]
+    fn whoever_floats_in_snow_weighs_on_the_block_of_it_that_its_feet_are_in() {
+        let snowy = |y| ([0, y, 0], Block::Snow);
+        let world = world_with(&[([0, 0, 0], Block::Planks), snowy(1), snowy(2)]);
+        let bear = Animal::at(Kind::Bear, BASE.as_vec3() + Vec3::new(0.5, 1.9, 0.5));
+        let parts = parts(&world, &bear);
+        assert!(parts.len() == 1 && parts[0].0 == [0, 1, 0] && (parts[0].1 - 1.0).abs() < 0.01, "{parts:?}");
+    }
+
+    #[test]
     fn players_weigh_what_they_carry_too() {
         let mut inventory = Inventory::default();
         assert_eq!(inventory.weight_with_body(), BODY);
@@ -307,13 +332,24 @@ mod tests {
     }
 
     #[test]
-    fn what_is_on_the_same_block_adds_up() {
+    fn rails_bear_what_is_on_them_and_so_does_the_block_below() {
         let world = world_with(&[([0, 0, 0], Block::Planks), ([0, 1, 0], Block::Rails)]);
         let cart = sled([0.5, 1.0 + crate::rails::RAIL, 0.5], true);
-        let mut loads = Loads::default();
-        (0..2).for_each(|_| loads.add(&world, &cart, cart.footing(&world)));
-        assert_eq!(loads.blocks.get(&BASE), Some(&(2.0 * cart.weight())));
-        assert_eq!(loads.rails.get(&(BASE + IVec3::Y)), Some(&(2.0 * cart.weight())));
+        let load = Load::of(&world, &cart, cart.footing(&world)).unwrap();
+        assert_eq!(load.blocks, [(BASE, cart.weight())]);
+        assert_eq!(load.rails, [(BASE + IVec3::Y, cart.weight())]);
+    }
+
+    #[test]
+    fn rails_break_once_under_two_that_are_too_heavy() {
+        let mut sim = made::sim(1, 2);
+        sim.world = world_with(&[([0, 0, 0], Block::Planks), ([0, 1, 0], Block::Rails)]);
+        let rails = BASE + IVec3::Y;
+        let load = || Load { blocks: Vec::new(), rails: vec![(rails, 1000.0)], steps: false };
+        let before = sim.noises.len();
+        sim.strain_rails(&[load(), load()]);
+        assert_eq!(sim.world.at(rails), Some(Block::Air));
+        assert_eq!(sim.noises.len() - before, 1);
     }
 
     #[test]
@@ -340,44 +376,69 @@ mod tests {
         assert_eq!(beaver.weight(), alone + Item::Block(Block::SpruceLog).weight());
     }
 
-    #[test]
-    fn spiders_weigh_on_the_wall_that_they_hold_on_to() {
-        let world = world_with(&[([0, 0, 0], Block::Stone)]);
-        for (cell, up) in [([1, 0, 0], Vec3::X), ([0, -1, 0], Vec3::NEG_Y), ([0, 1, 0], Vec3::Y)] {
-            let spider = put_at(&world, BASE + IVec3::from(cell), up, Life::aged(5.0));
-            assert_eq!(parts(&world, &spider), [([0, 0, 0], 1.0)], "{up}");
-        }
+    /// A sim where each of these is on a block of this.
+    fn all_on(block: Block, animals: Vec<Animal>) -> Sim {
+        let mut sim = made::sim(1, 2);
+        sim.world = world_with(&[([0, 0, 0], block)]);
+        sim.animals.all = animals;
+        sim
+    }
+
+    /// One that's grown, on top of that.
+    fn grown(kind: Kind) -> Animal {
+        let mut animal = Animal::at(kind, BASE.as_vec3() + Vec3::new(0.5, 1.0 + crate::body::GAP, 0.5));
+        animal.life = Life::aged(5.0);
+        animal
     }
 
     #[test]
-    fn what_a_dragon_holds_weighs_on_what_that_stands_on() {
-        let mut sim = made::sim(1, 2);
-        sim.world = world_with(&[([0, 0, 0], Block::Stone)]);
-        let on = BASE.as_vec3() + Vec3::new(0.5, 1.0 + crate::body::GAP, 0.5);
-        let mut deer = Animal::at(Kind::Deer, on);
-        (deer.tag, deer.health) = (2, 0.0);
-        let mut dragon = Animal::at(Kind::IceDragon, on);
-        let both = dragon.weight() + deer.weight();
-        let weighs = |sim: &Sim| sim.loads().blocks.get(&BASE).copied();
-        for grip in [Grip::Lies, Grip::Held] {
-            dragon.kill = Some(Kill { grip, ..Kill::of(&deer) });
-            sim.animals.all = vec![deer.clone(), dragon.clone()];
-            assert!((weighs(&sim).unwrap() - both).abs() < 0.01);
+    fn only_big_animals_strain_ice() {
+        for kind in Kind::ALL {
+            let animal = grown(kind);
+            let is_heavy = animal.weight() > UNNOTICED;
+            assert_eq!(all_on(Block::Ice, vec![animal]).loads_that_strain().len(), usize::from(is_heavy), "{kind:?}");
         }
-        sim.animals.all[1].airborne = 1.0;
-        assert_eq!(weighs(&sim), None, "it flies off with it");
+        let weighs = |kind, years| {
+            let mut animal = grown(kind);
+            animal.life = Life::aged(years);
+            all_on(Block::Ice, vec![animal]).loads_that_strain().len() == 1
+        };
+        assert!(weighs(Kind::Bear, 5.0) && !weighs(Kind::Bear, 0.0) && !weighs(Kind::Deer, 5.0));
+        assert!(weighs(Kind::IceDragon, 100.0) && !weighs(Kind::IceDragon, 0.0));
     }
 
     #[test]
-    fn songbirds_weigh_on_nothing() {
-        let mut sim = made::sim(1, 2);
-        sim.world = world_with(&[([0, 0, 0], Block::SpruceLeaves)]);
-        let on = BASE.as_vec3() + Vec3::new(0.5, 1.0 + crate::body::GAP, 0.5);
-        for (kind, weighs) in [(Kind::Robin, false), (Kind::Owl, true)] {
-            let mut bird = Animal::at(kind, on);
-            bird.life = Life::aged(5.0);
-            sim.animals.all = vec![bird];
-            assert_eq!(sim.loads().blocks.get(&BASE).is_some(), weighs, "{kind:?}");
+    fn each_strains_ice_by_its_own_weight() {
+        let bear = || grown(Kind::Bear);
+        let on = |bears| {
+            let loads = all_on(Block::Ice, bears).loads_that_strain();
+            loads.iter().map(|load| load.blocks.clone()).collect::<Vec<_>>()
+        };
+        let [one, two] = [on(vec![bear()]), on(vec![bear(), bear()])];
+        assert_eq!(two, [one[0].clone(), one[0].clone()]);
+    }
+
+    #[test]
+    fn only_what_is_on_ice_or_rails_strains_anything() {
+        let snowy = Block::of_snow(4);
+        let cases: [(&[Block], f32, bool); 7] = [
+            (&[Block::Planks], 1.0, false),
+            (&[Block::Planks, snowy], 1.25, false),
+            (&[Block::Ice], 1.0, true),
+            (&[Block::Ice, snowy], 1.25, true),
+            (&[Block::Ice, Block::Snow, snowy], 2.25, true),
+            (&[Block::Planks, Block::Rails], 1.0, true),
+            (&[Block::Ice, Block::Planks], 2.0, false),
+        ];
+        for (blocks, up, strains) in cases {
+            let mut sim = made::sim(1, 2);
+            let column: Vec<_> = blocks.iter().enumerate().map(|(y, &block)| ([0, y as i32, 0], block)).collect();
+            sim.world = world_with(&column);
+            let bear = Animal::at(Kind::Bear, BASE.as_vec3() + Vec3::new(0.9, up, 0.5));
+            assert_eq!(parts(&sim.world, &bear).len(), 1, "it's on {blocks:?}");
+            sim.animals.all = vec![bear];
+            // The player is down on the ground.
+            assert_eq!(sim.loads_that_strain().len(), usize::from(strains), "{blocks:?}");
         }
     }
 }

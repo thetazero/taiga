@@ -734,6 +734,16 @@ pub fn water() -> Vec<f32> {
 }
 
 /// To a peak of 1.
+/// A big drum, for the last seconds before a server opens.
+pub fn drum() -> Vec<f32> {
+    let random = &mut Random::new(97);
+    let mut out = thump(52.0, 0.28);
+    add(&mut out, 0.0, &thump(104.0, 0.07), 0.5);
+    add(&mut out, 0.0, &swish(random, 0.05, 700.0), 0.5);
+    normalize(&mut out);
+    out
+}
+
 fn normalize(sound: &mut [f32]) {
     let peak = sound.iter().fold(0.0f32, |peak, x| peak.max(x.abs()));
     sound.iter_mut().for_each(|x| *x /= peak.max(1e-6));
@@ -745,7 +755,7 @@ pub fn all() -> Vec<Sound> {
         Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Leap, Dip, Strike, Bite, Cut, Eat, Snap, Howl,
         Growl, Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
-    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Roar, WingBeat, ColdBreath, Hiss]);
+    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Roar, WingBeat, ColdBreath, Hiss, Chatter]);
     all.push(Seet);
     for (i, kind) in Kind::SONGBIRDS.into_iter().enumerate() {
         all.extend([false, true].map(|rattled| Scold(kind, rattled)));
@@ -811,6 +821,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::WingBeat => dragon::wing_beat(random),
         Sound::ColdBreath => dragon::cold_breath(random),
         Sound::Hiss => spider::hiss(random),
+        Sound::Chatter => birds::chatter(random),
     };
     normalize(&mut out);
     out
@@ -866,6 +877,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::WingBeat => (0.6, 90.0),
         Sound::ColdBreath => (0.75, 70.0),
         Sound::Hiss => (0.6, 45.0),
+        Sound::Chatter => (0.45, 60.0),
     }
 }
 
@@ -875,6 +887,7 @@ pub struct Library {
     pub fire: Arc<[f32]>,
     pub water: Arc<[f32]>,
     pub gap: Arc<[f32]>,
+    pub drum: Arc<[f32]>,
 }
 
 impl Library {
@@ -882,7 +895,7 @@ impl Library {
         let variants = |sound| (0..VARIANTS).map(|i| make(sound, i).into()).collect();
         let kept = all().into_iter().filter(|s| !is_composed(*s));
         let sounds = kept.map(|sound| (sound, variants(sound))).collect();
-        Self { sounds, fire: fire().into(), water: water().into(), gap: gap().into() }
+        Self { sounds, fire: fire().into(), water: water().into(), gap: gap().into(), drum: drum().into() }
     }
 
     pub fn get(&self, sound: Sound, variant: usize) -> Arc<[f32]> {

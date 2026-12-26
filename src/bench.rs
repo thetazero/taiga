@@ -1,6 +1,7 @@
 //! Plays the game by itself without a window, as if on a screen that shows 60 frames per second, and tells how many of them
 //! come too late.
 
+use crate::chat::Chat;
 use crate::hud::Screen;
 use crate::render::{Renderer, open_gpu};
 use crate::settings::{Setting, Settings};
@@ -8,15 +9,21 @@ use crate::{SEED, screenshot};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use taiga_sim::chunk::SIZE;
 use taiga_sim::server::Start;
 use taiga_sim::worlds::{self, Saver};
-use taiga_sim::{Action, Client, DAY, FAR_VIEW, Input, LOAD_RADIUS, Sim, UNNAMED};
+use taiga_sim::{Action, ChunkPos, Client, DAY, FAR_VIEW, Input, LOAD_RADIUS, Sim, UNNAMED};
 
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// How many frames can be on their way to the screen.
 const QUEUED: usize = 2;
 /// How fast the player turns while walking, in radians per second, so that new land keeps coming into view.
 const TURN: f32 = 0.1;
+
+/// In how many frames to look once at how much land is there.
+const LOOKS: usize = 10;
+/// How far apart to look for land in the far view, in blocks.
+const STEP: i32 = 64;
 
 pub struct Options {
     settings: Settings,
@@ -27,6 +34,8 @@ pub struct Options {
     seed: u32,
     save: Option<PathBuf>,
     walks: bool,
+    /// How fast to fly as a spectator instead, in blocks a second.
+    flies: Option<f32>,
     hour: Option<f64>,
     /// Whether to wait for a strong storm, from that hour on.
     storm: bool,
@@ -46,6 +55,7 @@ impl Options {
             seed: SEED,
             save: None,
             walks: true,
+            flies: None,
             hour: None,
             storm: false,
             rain: false,
@@ -71,6 +81,7 @@ impl Options {
                 "--storm" => options.storm = value.parse().ok()?,
                 "--rain" => options.rain = value.parse().ok()?,
                 "--known" => options.known = value.parse().ok()?,
+                "--fly" => options.flies = Some(value.parse().ok()?),
                 "--walk" => options.walks = value.parse().ok()?,
                 _ => return None,
             }
@@ -91,6 +102,55 @@ struct Took {
     late: Duration,
 }
 
+/// How much of the land that should be there is.
+struct There {
+    /// The share of the chunks that should be loaded.
+    near: f32,
+    /// The share of those that are drawn.
+    drawn: f32,
+    /// The share of the far view that's known.
+    far: f32,
+    /// How far ahead of the player chunks are loaded without a gap, in chunks.
+    ahead: i32,
+}
+
+impl There {
+    fn now(client: &Client, renderer: &Renderer) -> Self {
+        let share = |all: Vec<bool>| all.iter().filter(|&&is| is).count() as f32 / all.len() as f32;
+        let pos = client.player.pos.floor().as_ivec3();
+        let center = ChunkPos::of_block(pos.x, pos.z);
+        let is_loaded = |pos: &ChunkPos| client.world.chunk(*pos).is_some();
+        let look = client.player.look_direction();
+        let is_ahead = |by: &i32| {
+            let at = pos + (look * (by * SIZE) as f32).as_ivec3();
+            is_loaded(&ChunkPos::of_block(at.x, at.z))
+        };
+        let along = || (-FAR_VIEW..=FAR_VIEW).step_by(STEP as usize);
+        let far = along().flat_map(|x| along().map(move |z| (x, z)));
+        let far = far.filter(|(x, z)| x * x + z * z <= FAR_VIEW * FAR_VIEW).map(|(x, z)| (pos.x + x, pos.z + z));
+        let land = &client.world.land;
+        Self {
+            near: share(center.within(LOAD_RADIUS).iter().map(is_loaded).collect()),
+            // Those at the edge wait for what's beside them.
+            drawn: share(center.within(LOAD_RADIUS - 1).iter().map(|pos| renderer.draws(pos)).collect()),
+            far: share(far.map(|(x, z)| land.seen(x, z).is_some()).collect()),
+            ahead: (0..=LOAD_RADIUS).take_while(is_ahead).count() as i32 - 1,
+        }
+    }
+
+    fn report(all: &[Self]) {
+        let tell = |name: &str, part: fn(&Self) -> f32| {
+            let average = all.iter().map(part).sum::<f32>() / all.len() as f32;
+            let least = all.iter().map(part).fold(f32::INFINITY, f32::min);
+            println!("{name}: {average:.0} on average, {least:.0} at least");
+        };
+        tell("% of near chunks that were there", |t| t.near * 100.0);
+        tell("% of near chunks that were drawn", |t| t.drawn * 100.0);
+        tell("% of the far view that was there", |t| t.far * 100.0);
+        tell("chunks loaded straight ahead", |t| t.ahead as f32);
+    }
+}
+
 pub fn run(options: &Options) {
     let file = std::env::temp_dir().join(format!("taiga-bench-{}.taiga", std::process::id()));
     prepare(options, &file);
@@ -107,6 +167,7 @@ pub fn run(options: &Options) {
     let mut submitted = std::collections::VecDeque::new();
     let mut frames: Vec<Took> = Vec::new();
     let (mut settled, mut went) = (None, 0.0);
+    let (mut spectates, mut there) = (false, Vec::new());
     // Loading a new world takes far longer than the warm-up.
     let first = Instant::now();
     let mut last = first;
@@ -128,14 +189,23 @@ pub fn run(options: &Options) {
         }
         let mut took = Took::default();
         let before = client.player.pos;
-        if options.walks {
+        if options.flies.is_some() && !client.player.is_spectating() && !spectates {
+            client.act(Action::Spectate);
+            spectates = true;
+        }
+        if options.walks && options.flies.is_none() {
             client.act(Action::Look { right: passed * TURN, up: 0.0 });
         }
         let walk = glam::Vec2::new(0.0, f32::from(u8::from(options.walks)));
-        let input = Input { walk, jump: options.walks, run: options.walks, ..Default::default() };
+        let flies = options.flies.unwrap_or_default();
+        let jump = options.walks && options.flies.is_none();
+        let input = Input { walk, jump, run: options.walks, flies, ..Default::default() };
         client.frame(input, false, passed, |_| {});
         went += (client.player.pos - before).with_y(0.0).length();
         took.client = begun.elapsed();
+        if counted_from.is_some() && frames.len().is_multiple_of(LOOKS) {
+            there.push(There::now(&client, &renderer));
+        }
 
         let at = Instant::now();
         renderer.follow(&mut client);
@@ -151,7 +221,7 @@ pub fn run(options: &Options) {
 
         let at = Instant::now();
         let camera = renderer.camera(&client, client.between(), true);
-        renderer.show(&view, &camera, &client, Some(&Screen::Playing));
+        renderer.show(&view, &camera, &client, Some(&Screen::Playing), &Chat::default());
         submitted.push_back(renderer.queue().submit([]));
         took.draw = at.elapsed();
 
@@ -192,6 +262,7 @@ pub fn run(options: &Options) {
     println!("{} animals are near: {}", client.animals.all.len(), kinds.join(", "));
     report(&frames, options.seconds);
     report_worst(&frames);
+    There::report(&there);
     println!("everything was there {settled:.1?} s after the first frame; the player went {went:.0} blocks");
     println!("memory: {} now, {} at most", status("VmRSS"), status("VmHWM"));
     let mut threads: Vec<_> = busy_threads()
@@ -225,9 +296,10 @@ fn prepare(options: &Options, file: &Path) {
         }
     }
     if options.known {
-        sim.world.see_far(FAR_VIEW / taiga_sim::chunk::SIZE);
+        sim.world.see_far(FAR_VIEW / SIZE);
         sim.finish_far_view();
     }
+    sim.rules.cheats |= options.flies.is_some();
     let begun = Instant::now();
     Saver::new(file.into(), None).finish(&mut sim).expect("couldn't save the world");
     let size = std::fs::metadata(file).map_or(0, |file| file.len() >> 20);

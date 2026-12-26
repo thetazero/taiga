@@ -1,7 +1,8 @@
 name: Server
 
 # The server of a release, or of a release candidate, as a container, which thetazero/box runs at taigaserver.losha.dev. Each
-# release does this. By hand, for one that's out already: `gh workflow run server.yml -f version=0.3.0`.
+# release does this. By hand, for one that's out already: `gh workflow run server.yml --ref v0.3.0 -f version=0.3.0`,
+# with the Dockerfile that goes with it.
 on:
   workflow_call:
     inputs:
