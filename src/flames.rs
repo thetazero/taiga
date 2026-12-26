@@ -2,6 +2,7 @@
 
 use crate::light::Level;
 use crate::mesh::{FACES, Lit, Vertex, add_box};
+use crate::perspective::Viewpoint;
 use crate::{friends, hand, held, textures};
 use glam::{IVec3, Vec3};
 use std::cmp::Reverse;
@@ -61,8 +62,9 @@ impl Flame {
 }
 
 /// The boxes that flames are in, `t` (0 to 1) of the way from the last tick to this one. The shader draws what's in
-/// them. `wider` is as in `hand::in_world`.
-pub fn paint(sim: &Sim, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
+/// them.
+pub fn paint(sim: &Sim, view: &Viewpoint, t: f32) -> Vec<Vertex> {
+    let &Viewpoint { eye, wider, .. } = view;
     let seed = |p: IVec3| (hash01(0xF1A, p.x, p.z) * 255.0) as u8;
     let campfire = |p: IVec3| {
         let (corner, high, blown) = (p.as_vec3(), sim.flames(p), sim.blown(p));
@@ -76,7 +78,8 @@ pub fn paint(sim: &Sim, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
             flames.push(Flame::of_torch(fire.at.raw(), fire.flames, TORCH_SIZE * size(kind), false, seed));
         }
     }
-    for (tip, kind, high) in friends::torch_tips(sim, t).filter(|(tip, ..)| tip.distance(eye) < SEEN) {
+    for (tip, kind, high) in friends::torch_tips(sim, view.shows_player, t).filter(|(tip, ..)| tip.distance(eye) < SEEN)
+    {
         // The same wherever they're carried.
         flames.push(Flame::of_torch(tip.raw(), high, TORCH_SIZE * held::TORCH_SCALE * size(kind), false, 0));
     }
@@ -86,7 +89,9 @@ pub fn paint(sim: &Sim, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
         let tip = hand::in_world(sim, eye, tip, wider, t);
         Flame::of_torch(tip, sim.inventory.flame(kind), HELD_SIZE * size(kind) * wider, true, 0)
     };
-    flames.extend(hand::torch_tips(sim, t).into_iter().map(held));
+    if view.is_first() {
+        flames.extend(hand::torch_tips(sim, t).into_iter().map(held));
+    }
     let mut out = Vec::new();
     for flame in flames {
         let [high, size] = [flame.high, flame.size].map(|v| (v * 255.0).ceil() as u8);

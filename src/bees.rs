@@ -20,14 +20,15 @@ const LENGTH: f32 = 0.13;
 /// Where they are, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
+    let head = sim.eye(t);
     let time = sim.time + f64::from(t * TICK);
     for hive in sim.hives.iter().filter(|h| h.middle().distance(eye) < SEEN) {
         let angry = hive.angry > 0.0;
         // They don't follow anyone under water.
-        let chases = angry && !sim.world.is_in_water(eye);
+        let chases = angry && !sim.world.is_in_water(head);
         let count = if angry { ANGRY_BEES } else { BEES };
         for i in 0..count {
-            let at = |time: f64| if chases { chasing(hive, eye, i, time) } else { foraging(hive, i, time) };
+            let at = |time: f64| if chases { chasing(hive, head, i, time) } else { foraging(hive, i, time) };
             let (Some(pos), Some(before)) = (at(time), at(time - 0.05)) else { continue };
             let lit = Lit { shade: 0.95, level: lights.at(pos) };
             let way = pos - before;
@@ -70,13 +71,13 @@ fn foraging(hive: &Hive, i: i32, time: f64) -> Option<Vec3> {
 }
 
 /// Around someone's head.
-fn chasing(hive: &Hive, eye: Point, i: i32, time: f64) -> Option<Vec3> {
+fn chasing(hive: &Hive, head: Point, i: i32, time: f64) -> Option<Vec3> {
     let random = |salt: u32| hash01(salt, i, 0xA);
     let speed = 2.0 + 2.5 * f64::from(random(1));
     let angle = (time * speed).rem_euclid(f64::from(TAU)) as f32 + TAU * random(2);
     let far = 0.8 + 0.9 * random(3);
-    let around = eye + Vec3::new(angle.cos() * far, random(4) * 0.9 - 0.6, angle.sin() * far) + wobble(i, time * 2.0);
-    (hive.middle().distance(eye) < 16.0).then_some(around.raw())
+    let around = head + Vec3::new(angle.cos() * far, random(4) * 0.9 - 0.6, angle.sin() * far) + wobble(i, time * 2.0);
+    (hive.middle().distance(head) < 16.0).then_some(around.raw())
 }
 
 fn paint_one(out: &mut Vec<Vertex>, pos: Vec3, yaw: f32, time: f64, lit: Lit) {

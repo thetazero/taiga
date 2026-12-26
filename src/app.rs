@@ -10,6 +10,7 @@ use crate::hud;
 use crate::keys;
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
+use crate::perspective::Perspective;
 use crate::render::Renderer;
 use crate::servers::{self, Server};
 use crate::settings::{self, Identity, Settings};
@@ -638,6 +639,7 @@ impl App {
         self.is_playing = false;
         if let Some(screen) = &mut self.screen {
             screen.renderer.sight = Sight::Plain;
+            screen.renderer.perspective = Perspective::First;
         }
         self.show(Page::Main, error);
     }
@@ -1375,6 +1377,11 @@ impl App {
             KeyCode::KeyT => self.toggle_sight(Sight::Thermal),
             KeyCode::KeyG => self.toggle_sight(Sight::Stress),
             KeyCode::KeyR => self.toggle_sight(Sight::Flow),
+            KeyCode::F5 => {
+                if let Some(Screen { renderer, .. }) = &mut self.screen {
+                    renderer.perspective = renderer.perspective.next();
+                }
+            }
             KeyCode::KeyV if !open && can_open => self.client.act(Action::Spectate),
             // The body is elsewhere.
             KeyCode::KeyE | KeyCode::KeyF | KeyCode::KeyQ if spectates => {}
