@@ -484,6 +484,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             sim.chests.insert(o + p, chest);
         }
         Command::Write(p, text) => {
+            sim.world.prepare(o.x + p.x, o.z + p.z);
             if !sim.world.at(o + p).is_some_and(Block::is_sign) {
                 return Err("there's no sign there".into());
             }
