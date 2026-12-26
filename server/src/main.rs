@@ -11,18 +11,20 @@ use taiga_sim::server::{Host, Start, Took};
 use taiga_sim::{Guard, LOAD_RADIUS, Rules, countdown, crash, kept, metrics, opening, worlds};
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD] [--seed SEED] [--cheats] [--hardcore] [--ticks]
+usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardcore] [--ticks]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
        --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it.
        --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
        Its password, whitelist and ports, how many can play at once, and when it opens, are in taiga-server.json next to the
-       world, which is written when it first starts)";
+       world, which is written when it first starts. Worlds in the same folder share it: with --settings, one has another)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
     /// Where the world is, or is to be, or what it's called in the game.
     file: Option<PathBuf>,
+    /// The file with its settings, if it's another than the one next to the world.
+    settings: Option<PathBuf>,
     /// Of a new world.
     seed: Option<u32>,
     /// The same.
@@ -33,10 +35,11 @@ struct Options {
 
 impl Options {
     fn parse(args: &[String]) -> Option<Self> {
-        let mut options = Self { file: None, seed: None, rules: Rules::default(), ticks: false };
+        let mut options = Self { file: None, settings: None, seed: None, rules: Rules::default(), ticks: false };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
+                "--settings" => options.settings = Some(args.next()?.into()),
                 "--seed" => options.seed = Some(args.next()?.parse().ok()?),
                 "--cheats" => options.rules.cheats = true,
                 "--ticks" => options.ticks = true,
@@ -85,6 +88,8 @@ fn told(name: &str) -> Result<Option<String>, String> {
 }
 
 fn run(options: Options) -> Result<(), String> {
+    // Before it goes to another folder.
+    let settings_file = options.settings.map(std::path::absolute).transpose().map_err(|error| error.to_string())?;
     let file = match options.file {
         Some(file) if file.exists() || !is_name(&file) => file,
         name => {
@@ -113,7 +118,7 @@ fn run(options: Options) -> Result<(), String> {
         // It's more likely a typo.
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
     };
-    let settings_file = Settings::file(&file)?;
+    let settings_file = settings_file.map_or_else(|| Settings::file(&file), Ok)?;
     let settings = Settings::load(&settings_file)?.given(told("TAIGA_PASSWORD")?, told("TAIGA_WHITELIST")?);
     settings.password.iter().for_each(|password| crash::hide(password));
     let whitelist = settings.check(&settings_file)?;
@@ -188,16 +193,20 @@ mod tests {
     #[test]
     fn options_are_understood() {
         let parse = |text: &str| Options::parse(&text.split_whitespace().map(String::from).collect::<Vec<_>>());
-        assert_eq!(parse(""), Some(Options { file: None, seed: None, rules: Rules::default(), ticks: false }));
+        assert_eq!(
+            parse(""),
+            Some(Options { file: None, settings: None, seed: None, rules: Rules::default(), ticks: false })
+        );
         let all = Options {
             file: Some("a.taiga".into()),
+            settings: Some("b.json".into()),
             seed: Some(7),
             rules: Rules { cheats: true, hardcore: true },
             ticks: true,
         };
-        assert_eq!(parse("--hardcore a.taiga --cheats --ticks --seed 7"), Some(all));
+        assert_eq!(parse("--hardcore a.taiga --settings b.json --cheats --ticks --seed 7"), Some(all));
         assert!(
-            ["--seed", "--seed x", "--password owl", "a.taiga b.taiga", "--help"]
+            ["--seed", "--seed x", "--settings", "--password owl", "a.taiga b.taiga", "--help"]
                 .iter()
                 .all(|text| parse(text).is_none())
         );

@@ -1,11 +1,11 @@
 //! How a server is run: a small JSON file next to its world, which is read when it starts. What's allowed in the world is in
 //! another, that goes with it: see `Rules`.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use taiga_sim::{LONGEST_PASSWORD, Opening, PORT, Rules, fits_password, metrics};
+use taiga_sim::{LONGEST_PASSWORD, Opening, PORT, Rules, fits_password, keep_secret, metrics};
 
 /// Not `server.json`: that's where the rules of a world called Server are, on systems where case doesn't matter.
 const FILE: &str = "taiga-server.json";
@@ -16,6 +16,7 @@ const FILE: &str = "taiga-server.json";
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// What others need to join. Without one, anyone can.
+    #[serde(deserialize_with = "password")]
     pub password: Option<String>,
     /// The file that says who can, from the folder that this is in. Without one, it's anyone.
     pub whitelist: Option<PathBuf>,
@@ -26,6 +27,11 @@ pub struct Settings {
     pub max_players: Option<NonZeroUsize>,
     /// Nobody gets in before this. Without it, it's open at once.
     pub opens: Option<Opening>,
+}
+
+/// What's wrong with one isn't said with what it is, which would end up in the log.
+fn password<'a, D: Deserializer<'a>>(from: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(from).map_err(|_| D::Error::custom("the password has to be in quotes"))
 }
 
 impl Default for Settings {
@@ -50,7 +56,8 @@ impl Settings {
         Ok(world.with_file_name(FILE))
     }
 
-    /// Those in this file. If it isn't there, it's written, so that it shows what can be set.
+    /// Those in this file. If it isn't there, it's written, so that it shows what can be set. Nobody else who uses this computer
+    /// may read it, as there may be a password in it.
     pub fn load(file: &Path) -> Result<Self, String> {
         let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
         match std::fs::read_to_string(file) {
@@ -60,7 +67,7 @@ impl Settings {
                 let settings = Self::default();
                 let text = serde_json::to_string_pretty(&settings).expect("it can all be written") + "\n";
                 let folder = file.parent().map_or(Ok(()), std::fs::create_dir_all);
-                folder.and_then(|()| std::fs::write(file, text)).map_err(|error| wrong(&error))?;
+                folder.and_then(|()| keep_secret(file, &text)).map_err(|error| wrong(&error))?;
                 Ok(settings)
             }
             Err(error) => Err(wrong(&error)),
@@ -151,6 +158,9 @@ mod tests {
     #[test]
     fn settings_that_make_no_sense_are_refused() {
         let read = |text: &str| serde_json::from_str::<Settings>(text);
+        let error = read(r#"{"password": 12345678}"#).unwrap_err().to_string();
+        assert!(error.contains("in quotes") && !error.contains("12345678"), "{error}");
+        assert_eq!(read(r#"{"password": "owl"}"#).unwrap().password.as_deref(), Some("owl"));
         assert_eq!(read("{}").unwrap(), Settings::default());
         for wrong in [
             "",

@@ -52,7 +52,7 @@ taiga-server "World 1"
 That's a world you've played alone, by its name in the game. It can also be a file, like `worlds/Ours.taiga`, and if that isn't there yet, it starts a new world in it. Without either, it's a world called Server, which is with your others. A new one is hardcore with `--hardcore`, and has cheats on with `--cheats`. Later, change those in the `.json` file next to it, like `Server.json`, and start the server again. To build and run it: `cargo run --release -p taiga-server -- "World 1"`.
 
 - **Join** it under “Play”, where it's listed on the same network. From elsewhere, choose “Join a server” there, and type in its address. Once you've joined it, it stays in the list, with its password, so the next time takes one click. To take it off, select it and press Delete. The passwords are in `servers.txt`, next to the folder with your worlds, as plain text. Everyone needs the same version of the game as the server.
-- **Its settings** are in `taiga-server.json`, which it writes next to the world when it first starts. Change them there, and start it again. What you leave out is as it is here:
+- **Its settings** are in `taiga-server.json`, which it writes next to the world when it first starts. Change them there, and start it again. Worlds in the same folder share that file: to give one its own, like to run two at once, start it with `--settings other.json`. What you leave out is as it is here:
 
   ```json
   {
@@ -64,7 +64,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
     "opens": null
   }
   ```
-- **With a password**, only those who know it can join: `"password": "long winter"`. The game asks for it. It's in that file as plain text.
+- **With a password**, only those who know it can join: `"password": "long winter"`. The game asks for it. It's in that file as plain text, which other users of that computer can't read if the server wrote the file.
 - **With a whitelist**, only those on it can join: `"whitelist": "friends.txt"`. That's a file next to the settings, with an ID on each line, and a name after it, so that you know whose it is. Everyone finds theirs in the game under “Join a server”, with “Copy my ID”, and sends it to you: it's safe to share, as nobody can join with only that. The file is read again whenever it changes, and whoever you take off it is kicked. If the file is gone, the server goes on with what it said last. It works with a password, or without one.
 
   ```
