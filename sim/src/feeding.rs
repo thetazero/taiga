@@ -72,6 +72,12 @@ impl Kind {
         kcal / (self.must_eat() * self.species().endures)
     }
 
+    /// How much fuller a piece of food that it's given makes it, 0 to 1. It eats all of that, where a small one leaves most of
+    /// a plant, so that it takes as much to keep one as what a wild one uses up.
+    pub(crate) fn filled_by_piece(self, kcal: f32) -> f32 {
+        self.filled_by(kcal) / self.uses_up()
+    }
+
     /// How much of food with so many kcal one that's this full eats, 0 to 1: a rat leaves most of a big piece.
     pub(crate) fn eats_of(self, kcal: f32, full: f32) -> f32 {
         ((1.0 - full) / self.filled_by(kcal)).clamp(0.0, 1.0)

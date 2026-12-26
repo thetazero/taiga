@@ -283,15 +283,22 @@ impl Animal {
 
 impl Sim {
     /// The best tree to climb from where it is: the nearest, but not past whom it runs from.
-    fn tree_for(&self, squirrel: &Animal, is: impl Fn(&Tree) -> bool) -> Option<Tree> {
+    fn tree_for(&self, squirrel: &Animal) -> Option<Tree> {
         let (at, from) = (squirrel.pos, squirrel.flees_from);
         let score = |t: &Tree| {
             let to = paths::center(t.foot());
             let far = to.distance(at);
             if squirrel.fear > 0.0 { dread(far, to.distance(from)) } else { far }
         };
-        let trees = self.world.climbable(at, FINDS).into_iter().filter(is);
+        let trees = self.world.climbable(at, FINDS).into_iter();
         trees.min_by(|a, b| score(a).total_cmp(&score(b)))
+    }
+
+    /// The trees near a squirrel with cones that it gets at once it's on them. It may not get to the foot of each.
+    fn trees_with_cones(&self, squirrel: &Animal) -> Vec<Tree> {
+        let mut trees = self.world.climbable(squirrel.pos, FINDS);
+        trees.retain(|t| self.world.way_to_cones(t).is_some());
+        trees
     }
 
     /// What a squirrel does in a tick.
@@ -337,11 +344,12 @@ impl Sim {
         {
             return Some(Vec3::ZERO);
         }
-        let mut to = None;
-        if squirrel.looks_again(Aim::Tree, self.ticks) {
-            to = self.tree_for(squirrel, |t| !wants_cones || self.world.way_to_cones(t).is_some());
-        }
-        let goals = || to.map_or_else(PlaceSet::default, |t| beside(t.foot()));
+        let to = match squirrel.looks_again(Aim::Tree, self.ticks) {
+            true if wants_cones => self.trees_with_cones(squirrel),
+            true => self.tree_for(squirrel).into_iter().collect(),
+            false => Vec::new(),
+        };
+        let goals = || to.iter().flat_map(|t| beside(t.foot())).collect();
         match self.finds_way(squirrel, Aim::Tree, (Through::Nothing, false), goals) {
             Some(true) => {}
             Some(false) if wants_cones && is_hungry(squirrel.food) => return self.eat_cone_there(squirrel),
@@ -757,6 +765,42 @@ mod tests {
             sim.animals.all[0].food > 0.5
         });
         assert!(eats && sim.animals.all[0].is_on_trunk(), "at {}", sim.animals.all[0].pos);
+    }
+
+    #[test]
+    fn a_hungry_one_goes_to_another_tree_if_it_cannot_get_to_the_nearest() {
+        let (mut sim, mut squirrel, ..) = beside_a_tree();
+        // At noon in summer.
+        sim.time = 2.5 * DAY;
+        (squirrel.food, squirrel.until_errand) = (0.5, 0.0);
+        // Next to none, so that it has to walk.
+        let trees = sim.trees_with_cones(&squirrel);
+        let is_open = |p: IVec3| sim.world.at(p) == Some(Block::Air) && sim.world.stops_birds(p - IVec3::Y);
+        let from = squirrel.pos.floor().as_ivec3();
+        let far = |p: IVec3, t: &Tree| (p - t.foot()).with_y(0).as_vec3().length();
+        let starts = cells_between(from - IVec3::new(8, 2, 8), from + IVec3::new(8, 2, 8)).filter(|p| is_open(*p));
+        let gets_to = |p: IVec3, t: &Tree| {
+            Animal::at(Kind::Squirrel, paths::center(p)).could_reach(&sim.world, &beside(t.foot()))
+        };
+        let find = |p: IVec3| {
+            let nearest = trees.iter().min_by(|a, b| far(p, a).total_cmp(&far(p, b)))?;
+            let other = trees.iter().find(|t| far(nearest.foot(), t) > 3.0 && far(p, t) < 9.0 && gets_to(p, t))?;
+            (far(p, nearest) > 3.0).then_some((p, *nearest, *other))
+        };
+        let (start, nearest, _) = starts.into_iter().find_map(find).unwrap();
+        // Nothing can stand beside it, but the way up from there is as free as before.
+        for p in beside(nearest.foot()) {
+            if sim.world.at(p - IVec3::Y).is_some_and(Block::is_solid) && !sim.world.stops_birds(p) {
+                sim.world.set(p, Block::Stone);
+            }
+        }
+        squirrel.pos = paths::center(start);
+        sim.animals.looks.set(0);
+        assert!(!squirrel.could_reach(&sim.world, &beside(nearest.foot())));
+        assert!(sim.world.way_to_cones(&nearest).is_some(), "it still seems worth going to");
+        assert!(sim.run_up_tree(&mut squirrel).is_some());
+        let goal = squirrel.route.as_ref().and_then(|r| r.goal()).unwrap();
+        assert!(!beside(nearest.foot()).contains(&goal), "{goal}");
     }
 
     #[test]

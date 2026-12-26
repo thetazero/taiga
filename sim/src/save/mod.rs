@@ -426,6 +426,7 @@ impl Sim {
                     indoors: c.indoors,
                     dark: c.sky.is_none(),
                     shade: c.sky.map_or(0.0, |sky| 1.0 - sky),
+                    ground: c.ground.map(|b| b.name().into()),
                 })
                 .collect(),
             crates: self.crates.iter().map(|(&at, s)| Crate { at, stored: stored(s) }).collect(),
@@ -656,7 +657,8 @@ impl Sim {
             let Some(sown) = known(Sown::named(&c.sown), &c.sown, unclear) else { continue };
             let sky = (!c.dark).then_some(1.0 - c.shade);
             let growth = Growth { grown: c.grown, chill: c.chill };
-            let crop = crate::Crop { sown, growth, indoors: c.indoors, sky };
+            let ground = c.ground.as_ref().and_then(|name| known(Block::named(name), name, unclear));
+            let crop = crate::Crop { sown, growth, indoors: c.indoors, sky, ground };
             self.crops.insert(c.at, crop);
         }
         for c in &state.crates {

@@ -149,7 +149,7 @@ blocks! {
     BedHeadEast = "head of a bed to the east",
     BedHeadSouth = "head of a bed to the south",
     BedHeadWest = "head of a bed to the west",
-    /// Straw for a tame goose to sleep on, which is also its nest: see `beds`. In order.
+    /// Straw for a tame goose or hare to sleep on, which is also the nest of a goose: see `beds`. In order.
     SmallBed = "small animal bed",
     SmallBed1 = "small animal bed with an egg",
     SmallBed2 = "small animal bed with 2 eggs",
