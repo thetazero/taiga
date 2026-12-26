@@ -192,11 +192,19 @@ impl World {
         Vec3::new((pos.x * SIZE + SIZE / 2) as f32, y as f32, (pos.z * SIZE + SIZE / 2) as f32)
     }
 
+    /// Whether there's air over a cell of water, or snow, and no more water.
+    pub(crate) fn has_air_over(&self, p: IVec3) -> bool {
+        let above = p + IVec3::Y;
+        self.at(above).is_some_and(|b| (lets_air_by(b) || b.is_snow()) && !self.is_soaked_with(above, b))
+    }
+
     /// How deep the water in a column is, frozen or not, if it's open to the air. Snow doesn't matter.
     pub(crate) fn open_water(&self, p: IVec3) -> Option<i32> {
         self.at(p).filter(|b| b.is_wet())?;
         // Around what stands in it, it stays open.
-        self.at(p + IVec3::Y).filter(|&b| (lets_air_by(b) || b.is_snow()) && !self.is_soaked_with(p + IVec3::Y, b))?;
+        if !self.has_air_over(p) {
+            return None;
+        }
         let below = (1..DEEPEST).take_while(|&y| self.is_wet_at(p - IVec3::Y * y));
         Some(1 + below.count() as i32)
     }
@@ -206,7 +214,9 @@ impl World {
     fn open_around(&self, p: IVec3) -> Option<(IVec3, i32)> {
         let up = (1..).take_while(|&y| self.is_soaked(p + IVec3::Y * y)).count() as i32;
         let top = p + IVec3::Y * up;
-        self.at(top + IVec3::Y).filter(|&b| self.is_soaked(top) && (lets_air_by(b) || b.is_snow()))?;
+        if !self.is_soaked(top) || !self.has_air_over(top) {
+            return None;
+        }
         self.at(p).filter(|b| !b.is_frozen())?;
         let below = (1..DEEPEST).take_while(|&y| self.is_wet_at(top - IVec3::Y * y));
         Some((top, 1 + below.count() as i32))

@@ -6,10 +6,10 @@ use crate::FLAT_SIDES;
 use crate::body::{Body, columns_between};
 use crate::chunk::{ChunkPos, SIZE, in_chunk, nth_column};
 use crate::hash::HashMap;
-use crate::heat::{DEEPEST, MELTING, UNFROZEN, Water, lets_air_by};
+use crate::heat::{DEEPEST, MELTING, UNFROZEN, Water};
 use crate::noise::noise_over;
 use crate::snow::Past;
-use crate::stress::Load;
+use crate::stress::{ICE_WEIGHS, Load};
 use crate::water::FLOODS;
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
@@ -227,9 +227,7 @@ impl World {
 
     /// Whether so many layers of ice lie in water that's deep enough for them to float, with air over it.
     fn is_sunk(&self, p: IVec3, layers: u8) -> bool {
-        let above = p + IVec3::Y;
-        let is_open = self.at(above).is_some_and(|b| lets_air_by(b) && !self.is_soaked_with(above, b));
-        is_open && self.is_soaked(p) && self.fill(p) >= f32::from(layers) / 8.0 * 0.9
+        self.is_soaked(p) && self.has_air_over(p) && self.fill(p) >= ICE_WEIGHS * f32::from(layers) / 8.0
     }
 
     /// Let ice float up in water.
