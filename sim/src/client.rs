@@ -2221,7 +2221,7 @@ mod tests {
         let starts = crate::made::sim(1, 1).time;
         let began = Instant::now();
         let wait = Duration::from_secs(2);
-        let guard = Guard { opens: Some(crate::Opening::after(wait)), ..Guard::default() };
+        let guard = Guard { opens: Some(std::time::SystemTime::now() + wait), ..Guard::default() };
         let (host, address) = serve_guarded(Start::Made(1), guard);
         // Someone doesn't wait for it.
         let left = Client::join_telling(&address, &key(63), UNNAMED, None, "", |_| false);
@@ -2306,6 +2306,24 @@ mod tests {
         assert!(b.inventory.selected() == 4 && b.waypoints.is_empty());
         drop(b);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_full_server_says_so_until_someone_leaves() {
+        let guard = Guard { most: std::num::NonZeroUsize::new(1), ..Guard::default() };
+        let (host, address) = serve_guarded(Start::Made(1), guard);
+        let a = Client::join(&address, &key(51), UNNAMED, None).unwrap();
+        let join = || Client::join(&address, &key(52), UNNAMED, None);
+        assert!(matches!(join(), Err(Refusal::Other(why)) if why.contains("full (1 of 1 players)")));
+        drop(a);
+        // It takes a moment until the server knows.
+        let gets_in = |_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            join().is_ok()
+        };
+        assert!((0..60).any(gets_in));
+        host.stopper()();
+        host.wait().unwrap();
     }
 
     #[test]

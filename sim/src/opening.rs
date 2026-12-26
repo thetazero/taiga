@@ -12,9 +12,28 @@ const NAMED: usize = 2;
 /// Whoever waits hears this often how long it still is, and it notices as often if they've gone.
 const TELLS: Duration = Duration::from_secs(1);
 
-/// When a server opens.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Opening(SystemTime);
+/// When a server opens, as its settings say it.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Opening {
+    text: String,
+    pub at: SystemTime,
+}
+
+impl From<Opening> for String {
+    fn from(opening: Opening) -> Self {
+        opening.text
+    }
+}
+
+impl TryFrom<String> for Opening {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        Self::parse(&text)
+            .ok_or_else(|| format!("{text} isn't a time like 2026-12-31T18:00:00Z, or 2026-12-31T19:00:00+01:00"))
+    }
+}
 
 impl Opening {
     /// From a time like `2026-12-31T18:00:00Z` or `2026-12-31T19:00+01:00`. It has to say how far from UTC it is, or it would be
@@ -48,22 +67,14 @@ impl Opening {
             let months: i64 = (1..month).map(|month| days_in(year, month)).sum();
             (((years + months + day - 1) * 24 + hour) * 60 + minute) * 60 + second - from_utc
         })?;
-        Some(Self(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.try_into().ok()?)))
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.try_into().ok()?);
+        Some(Self { text: text.into(), at })
     }
+}
 
-    /// This long from now.
-    pub fn after(wait: Duration) -> Self {
-        Self(SystemTime::now() + wait)
-    }
-
-    /// How long that still is. None once it's open.
-    pub fn left(self) -> Option<Duration> {
-        self.left_at(SystemTime::now())
-    }
-
-    fn left_at(self, now: SystemTime) -> Option<Duration> {
-        self.0.duration_since(now).ok().filter(|left| !left.is_zero())
-    }
+/// How long it still is until this. None once it's open.
+pub fn left(at: SystemTime, now: SystemTime) -> Option<Duration> {
+    at.duration_since(now).ok().filter(|left| !left.is_zero())
 }
 
 /// Who else waits for a server to open.
@@ -184,7 +195,7 @@ mod tests {
     #[test]
     fn times_are_understood_if_they_say_how_far_from_utc_they_are() {
         let at = |text: &str| {
-            Opening::parse(text).map(|opening| opening.0.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs())
+            Opening::parse(text).map(|opening| opening.at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs())
         };
         assert_eq!(at("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(at("2024-02-29T12:30:15Z"), Some(1_709_209_815));
@@ -214,8 +225,8 @@ mod tests {
 
     #[test]
     fn it_opens_at_its_time_and_stays_open() {
-        let opening = Opening::parse("2026-12-31T18:00Z").unwrap();
-        let left = |text: &str| opening.left_at(Opening::parse(text).unwrap().0);
+        let at = |text: &str| Opening::parse(text).unwrap().at;
+        let left = |now: &str| left(at("2026-12-31T18:00Z"), at(now));
         assert_eq!(left("2026-12-31T17:59:58Z"), Some(Duration::from_secs(2)));
         assert_eq!([left("2026-12-31T18:00Z"), left("2027-01-01T18:00Z")], [None; 2]);
     }

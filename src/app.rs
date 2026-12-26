@@ -10,6 +10,7 @@ use crate::keys;
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
 use crate::render::Renderer;
+use crate::servers::{self, Server};
 use crate::settings::{self, Identity, Settings};
 use crate::sight::Sight;
 use glam::Vec2;
@@ -18,14 +19,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use taiga_sim::character::type_name;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
-    Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim,
-    UNNAMED, Wait,
+    Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, NOT_LISTED, OFF_HAND, ON_CURSOR,
+    Refusal, Sim, UNNAMED, Wait,
 };
 use taiga_sim::{Store, crash, kept, worlds};
 use winit::application::ApplicationHandler;
@@ -101,6 +102,16 @@ fn opens_at(believed: Option<Instant>, told: Instant) -> Instant {
     believed.filter(|&at| at < told && told - at < Duration::from_secs(2)).unwrap_or(told)
 }
 
+/// For how long after what's in the menu has changed a click may still be meant for what was there before.
+const TOO_SOON: Duration = Duration::from_millis(500);
+
+/// Whether a click this long after a page of the menu was opened, and this far from where the cursor was, is the rest of a
+/// double click on the page before. Something else may be there now, like a world, or the button that quits. How far is in
+/// the menu's own pixels, as a screen may have many more.
+fn is_double_click(after: Duration, moved: f32) -> bool {
+    after < TOO_SOON && moved < 8.0
+}
+
 struct Screen {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -111,11 +122,19 @@ struct Screen {
 /// On the way to a world.
 struct Joining {
     /// If it's elsewhere.
-    address: Option<String>,
+    to: Option<Destination>,
     /// The page to go back to if that fails, and what to say then.
     from: Page,
     failed: String,
     news: Receiver<Joined>,
+}
+
+/// A world elsewhere.
+struct Destination {
+    address: String,
+    password: Option<String>,
+    /// Whether they typed that just now, or it was saved.
+    has_typed: bool,
 }
 
 /// How that goes.
@@ -143,6 +162,10 @@ struct App {
     /// As they are in the file.
     saved_settings: Settings,
     identity: Identity,
+    /// When the page of the menu was opened, and where the cursor was then.
+    shown: Option<(Instant, Vec2)>,
+    /// The file with the servers that they've joined.
+    servers: PathBuf,
     /// Once something was copied. On Linux, that's gone once this is.
     clipboard: Option<arboard::Clipboard>,
     /// Looks for worlds that are open on this network, while they can be picked.
@@ -267,6 +290,8 @@ impl App {
             settings,
             saved_settings: settings,
             identity,
+            shown: None,
+            servers: servers::file(),
             clipboard: None,
             lookout: None,
             joining: None,
@@ -324,15 +349,22 @@ impl App {
         // Going anywhere else gives up on it.
         self.joining = self.joining.take().filter(|_| matches!(page, Page::Loading { .. } | Page::Opening));
         self.opens = self.opens.filter(|_| page == Page::Opening);
-        if page == Page::Load
-            && let Some((_, loader)) = self.loader.take_if(|(from, _)| *from == Page::Load)
+        if page == Page::Play
+            && let Some((_, loader)) = self.loader.take_if(|(from, _)| *from == Page::Play)
         {
             // Or it couldn't be told when that world was last played, and on which release. It's done within a second or so.
             let _ = loader.join();
         }
         let mut menu = Menu::new(page, self.settings);
         menu.error = error;
-        menu.address = self.identity.address.clone();
+        let servers = self.list_servers();
+        // What's listed doesn't have to be typed.
+        if servers.iter().all(|server| server.address != self.identity.address) {
+            menu.address = self.identity.address.clone();
+        }
+        if page == Page::Play {
+            menu.list_servers(servers);
+        }
         if let Page::Character { .. } = page {
             menu.character = self.identity.character.clone().unwrap_or_else(|| {
                 let mut new = Character::default();
@@ -340,13 +372,43 @@ impl App {
                 new
             });
         }
-        self.lookout = self.lookout.take().filter(|_| page == Page::Join);
-        if page == Page::Join && self.lookout.is_none() {
+        // On the way to one, it still knows what that's called.
+        let is_on_the_way = matches!(page, Page::Join | Page::Password | Page::Opening | Page::Loading { here: false });
+        self.lookout = self.lookout.take().filter(|_| page == Page::Play || is_on_the_way);
+        if page == Page::Play && self.lookout.is_none() {
             // Without it, they can still type an address.
             self.lookout = Lookout::new().inspect_err(|e| eprintln!("Couldn't look for worlds nearby: {e}")).ok();
         }
         self.tell_menu(&mut menu);
+        // They haven't seen it any other way.
+        menu.moved = None;
+        self.shown = Some((Instant::now(), self.cursor));
         self.set_mode(hud::Screen::Menu(menu));
+    }
+
+    /// The servers that they've joined.
+    fn list_servers(&self) -> Vec<Server> {
+        let servers = servers::list(&self.servers);
+        servers.inspect_err(|e| eprintln!("Couldn't read the servers you've joined: {e}")).unwrap_or_default()
+    }
+
+    /// The world at this address, with the password to use there, and whether they've joined it before.
+    fn destination(&self, address: String, typed: Option<String>) -> (Destination, bool) {
+        let known = self.list_servers().into_iter().find(|server| server.address == address);
+        let (is_known, has_typed) = (known.is_some(), typed.is_some());
+        let password = typed.or(known.and_then(|server| server.password));
+        (Destination { address, password, has_typed }, is_known)
+    }
+
+    /// They're let in at this one.
+    fn remember(&mut self, to: Destination) {
+        let nearby = self.lookout.as_mut().map(Lookout::look).unwrap_or_default();
+        let name = nearby.into_iter().find(|world| world.address == to.address).map(|world| world.name);
+        let server = Server { address: to.address, name, password: to.password, joined: SystemTime::now() };
+        if let Err(error) = servers::remember(&self.servers, server) {
+            // They can still play.
+            eprintln!("Couldn't save that server: {error}");
+        }
     }
 
     /// Where to go instead of a page. Who has read about a crash may be new, and then says who they are first.
@@ -360,6 +422,7 @@ impl App {
         (menu.is_guest, menu.is_paused) = (self.client.is_guest(), self.client.can_pause());
         menu.is_joining = self.joining.is_some();
         menu.opens_in = self.opens.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
+        menu.joins = self.joining.as_ref().and_then(|joining| Some(joining.to.as_ref()?.address.clone()));
         if let Some(lookout) = &mut self.lookout {
             menu.list_nearby(lookout.look());
         }
@@ -482,7 +545,7 @@ impl App {
                 match worlds::keep(&world) {
                     Ok(()) => self.load(world.path),
                     Err(error) => {
-                        self.show(Page::Load, Some(format!("Couldn't keep a copy of {}: {error}", world.name)));
+                        self.show(Page::Play, Some(format!("Couldn't keep a copy of {}: {error}", world.name)));
                     }
                 }
             }
@@ -491,7 +554,7 @@ impl App {
                     && !menu.is_joining
                     && !menu.address.is_empty()
                 {
-                    let address = menu.address.clone();
+                    let address = servers::plain(&menu.address);
                     if menu.page() != Page::Password {
                         self.identity.address = address.clone();
                         self.join(address, None);
@@ -519,6 +582,14 @@ impl App {
                 }
             }
             menu::Action::Visit(address) => self.join(address, None),
+            menu::Action::Forget(address) => {
+                let forgotten = servers::forget(&self.servers, &address);
+                self.show(Page::Play, forgotten.err().map(|error| format!("Couldn't forget it: {error}")));
+                // Not another server, or pressing it twice would forget that one as well.
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.select(&menu::Action::Show(Page::New));
+                }
+            }
             menu::Action::Open => {
                 if let hud::Screen::Menu(menu) = &mut self.mode {
                     menu.error = None;
@@ -543,7 +614,7 @@ impl App {
     /// Play in a saved world.
     fn load(&mut self, file: PathBuf) {
         if let Err(error) = self.start(Start::Load(file)) {
-            self.show(Page::Load, Some(error));
+            self.show(Page::Play, Some(error));
         }
     }
 
@@ -564,8 +635,9 @@ impl App {
         self.show(Page::Main, error);
     }
 
-    /// Go to the world at this address. That takes a while, and goes on in the background.
-    fn join(&mut self, address: String, password: Option<String>) {
+    /// Go to the world at this address, with the password that was typed, or else the one that's saved. That takes a while,
+    /// and goes on in the background.
+    fn join(&mut self, address: String, typed: Option<String>) {
         let hud::Screen::Menu(menu) = &mut self.mode else { return };
         if menu.is_joining {
             return;
@@ -576,19 +648,24 @@ impl App {
             (menu.is_joining, menu.error) = (false, Some(format!("Couldn't save who you are: {error}")));
             return;
         }
+        let is_listed = menu.page() == Page::Play;
+        let (to, is_known) = self.destination(address, typed);
+        // Back to where it can be tried again.
+        let from = if is_known || is_listed { Page::Play } else { Page::Join };
+        let (address, password) = (to.address.clone(), to.password.clone());
         let (key, was) = (self.identity.key.clone(), self.identity.was);
         let name = self.identity.character.as_ref().map(|character| character.name.clone()).unwrap_or_default();
         password.iter().for_each(|password| crash::hide(password));
-        let to = address.clone();
-        let (news, _) = load_apart(move |tell| Client::join_telling(&to, &key, was, password.as_deref(), &name, tell));
-        self.joining = Some(Joining { address: Some(address), from: Page::Join, failed: "Couldn't join".into(), news });
+        let (news, _) =
+            load_apart(move |tell| Client::join_telling(&address, &key, was, password.as_deref(), &name, tell));
+        self.joining = Some(Joining { to: Some(to), from, failed: "Couldn't join".into(), news });
     }
 
     /// See how that's going, and whether whoever's world it is is still there.
     fn watch_friends(&mut self) {
         let mut news = self.joining.as_ref().map(|joining| joining.news.try_recv());
         while let Some(Ok(Joined::Waiting(wait))) = news {
-            let here = self.joining.as_ref().is_some_and(|joining| joining.address.is_none());
+            let here = self.joining.as_ref().is_some_and(|joining| joining.to.is_none());
             let page = match wait {
                 Wait::Opens(..) => Page::Opening,
                 Wait::Loads(_) => Page::Loading { here },
@@ -616,6 +693,9 @@ impl App {
             None | Some(Err(TryRecvError::Empty) | Ok(Joined::Waiting(_))) => {}
             Some(Ok(Joined::Done(Ok(client)))) => {
                 let is_new = self.joining.as_ref().is_some_and(|joining| joining.from == Page::New);
+                if let Some(to) = self.joining.take().and_then(|joining| joining.to) {
+                    self.remember(to);
+                }
                 self.enter(client);
                 // It's a saved world from the start. If it can't be, better to know before playing it.
                 if is_new && let Err(error) = self.finish_saving() {
@@ -627,10 +707,11 @@ impl App {
                 }
             }
             Some(Ok(Joined::Done(Err(Refusal::Password { is_wrong })))) => {
-                let address = self.joining.take().and_then(|joining| joining.address);
-                self.show(Page::Password, is_wrong.then(|| "Wrong password".into()));
-                if let (hud::Screen::Menu(menu), Some(address)) = (&mut self.mode, address) {
-                    menu.address = address;
+                let Some(to) = self.joining.take().and_then(|joining| joining.to) else { return };
+                let wrong = if to.has_typed { "Wrong password" } else { "The saved password is wrong now" };
+                self.show(Page::Password, is_wrong.then(|| wrong.into()));
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.address = to.address;
                 }
             }
             Some(Ok(Joined::Done(Err(Refusal::Other(error))))) => self.fail_to_join(Some(error)),
@@ -644,10 +725,18 @@ impl App {
 
     /// The world that the player was on the way to can't be played.
     fn fail_to_join(&mut self, error: Option<String>) {
-        let Some(Joining { from, failed, .. }) = self.joining.take() else { return };
+        let Some(Joining { to, from, failed, .. }) = self.joining.take() else { return };
+        let needs_id = error.as_ref().is_some_and(|error| error == NOT_LISTED);
         let error = error.map_or(failed.clone(), |error| format!("{failed}: {error}"));
         eprintln!("{error}");
         self.show(from, Some(error));
+        if let (hud::Screen::Menu(menu), Some(to)) = (&mut self.mode, to) {
+            menu.needs_id = needs_id;
+            // So that Enter tries it again, or if it's no longer listed, doesn't go to another.
+            menu.select(&menu::Action::Show(Page::New));
+            menu.select(&menu::Action::Visit(to.address.clone()));
+            menu.address = to.address;
+        }
     }
 
     /// Start a world here, and play it once it's there. That goes on in the background.
@@ -656,7 +745,7 @@ impl App {
         let saved = self.identity.save();
         saved.map_err(|error| format!("couldn't save who you are: {error}"))?;
         let (from, failed) = match &world {
-            Start::Load(file) => (Page::Load, format!("Couldn't load {}", file.display())),
+            Start::Load(file) => (Page::Play, format!("Couldn't load {}", file.display())),
             _ => (Page::New, "Couldn't create that world".into()),
         };
         self.start_from(from, failed, world, LOAD_RADIUS);
@@ -673,7 +762,7 @@ impl App {
             start(&mut |part| tell(Wait::Loads(part))).map_err(Refusal::Other)
         });
         self.loader = Some((from, loader));
-        self.joining = Some(Joining { address: None, from, failed, news });
+        self.joining = Some(Joining { to: None, from, failed, news });
         self.show(Page::Loading { here: true }, None);
     }
 
@@ -999,8 +1088,19 @@ impl App {
         if !pressed {
             self.buttons.remove(&button);
         }
-        let on_button = pressed && button == MouseButton::Left && self.point();
         let window = self.screen.as_ref().map_or((1, 1), |s| (s.config.width, s.config.height));
+        let moved = |from: Vec2| from.distance(self.cursor) / hud::scale(window);
+        if pressed
+            && matches!(self.mode, hud::Screen::Menu(_))
+            && self.shown.is_some_and(|(at, cursor)| is_double_click(at.elapsed(), moved(cursor)))
+        {
+            return;
+        }
+        // A world was just found, and what they were about to click on isn't there anymore.
+        if pressed && matches!(&self.mode, hud::Screen::Menu(m) if m.moved.is_some_and(|at| at.elapsed() < TOO_SOON)) {
+            return;
+        }
+        let on_button = pressed && button == MouseButton::Left && self.point();
         if let hud::Screen::Menu(menu) = &mut self.mode
             && button == MouseButton::Left
         {
@@ -1165,6 +1265,7 @@ impl App {
                 }
                 KeyCode::Enter | KeyCode::NumpadEnter => Some(menu.selected()),
                 KeyCode::Escape => menu.back(),
+                KeyCode::Delete | KeyCode::Backspace => menu.forget(),
                 _ => None,
             };
             self.apply_settings();
@@ -1326,13 +1427,16 @@ mod tests {
     }
 
     fn new_app(player: u8) -> App {
-        App::new(
+        let mut app = App::new(
             Settings::default(),
             Identity { key: key(player), was: UNNAMED, address: String::new(), character: None },
             Audio::silent(),
             Start::Made(1),
             1,
-        )
+        );
+        // Not the player's own.
+        app.servers = std::env::temp_dir().join(format!("taiga-servers-{player}-{}.txt", std::process::id()));
+        app
     }
 
     fn is_played(app: &App) -> bool {
@@ -1376,12 +1480,12 @@ mod tests {
         let mut app = new_app(37);
         for _ in 0..3 {
             app.show(Page::Main, None);
-            app.start_from(Page::Load, "Couldn't load it".into(), Start::Load(file.clone()), 1);
+            app.start_from(Page::Play, "Couldn't load it".into(), Start::Load(file.clone()), 1);
         }
         // The list of worlds can tell of it at once, too.
-        app.show(Page::Load, None);
+        app.show(Page::Play, None);
         assert_eq!(Store::check(&file), Ok(()));
-        app.start_from(Page::Load, "Couldn't load it".into(), Start::Load(file), 1);
+        app.start_from(Page::Play, "Couldn't load it".into(), Start::Load(file), 1);
         pass_until(&mut app, is_played);
         drop(app);
         std::fs::remove_dir_all(folder).unwrap();
@@ -1389,9 +1493,8 @@ mod tests {
 
     /// A world elsewhere, and its address.
     fn elsewhere(password: Option<&str>) -> (Host, String) {
-        let host =
-            Host::start(Start::Made(1), 1, 0, Guard { password: password.map(String::from), ..Guard::default() }, None)
-                .unwrap();
+        let guard = Guard { password: password.map(String::from), ..Guard::default() };
+        let host = Host::start(Start::Made(1), 1, 0, guard, None).unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)
     }
@@ -1415,19 +1518,31 @@ mod tests {
     }
 
     fn on_the_way(address: &str, news: Receiver<Joined>) -> Joining {
-        Joining { address: Some(address.into()), from: Page::Join, failed: "Couldn't join".into(), news }
+        going(address, None, true, news)
+    }
+
+    /// What's heard from a world with another password.
+    fn refused() -> Receiver<Joined> {
+        let (told, news) = channel();
+        told.send(Joined::Done(Err(Refusal::Password { is_wrong: true }))).unwrap();
+        news
+    }
+
+    fn going(address: &str, password: Option<&str>, has_typed: bool, news: Receiver<Joined>) -> Joining {
+        let to = Destination { address: address.into(), password: password.map(String::from), has_typed };
+        Joining { to: Some(to), from: Page::Join, failed: "Couldn't join".into(), news }
     }
 
     #[test]
     fn a_world_here_shows_that_it_loads_and_then_itself_or_what_went_wrong() {
         let mut app = new_app(36);
         let start = |app: &mut App, world| {
-            app.start_from(Page::Load, "Couldn't load it".into(), world, 1);
+            app.start_from(Page::Play, "Couldn't load it".into(), world, 1);
             assert_eq!(page(app), Some((Page::Loading { here: true }, false)));
             assert!(!app.is_playing);
         };
         start(&mut app, Start::Load("nothing/here.taiga".into()));
-        pass_until(&mut app, |app| page(app) == Some((Page::Load, true)));
+        pass_until(&mut app, |app| page(app) == Some((Page::Play, true)));
         // They change their mind, and then go after all.
         start(&mut app, Start::Made(1));
         app.show(Page::Main, None);
@@ -1489,7 +1604,7 @@ mod tests {
         {
             let (told, client) = channel();
             let _ = told.send(Joined::Done(Client::join(&address, &key(32), UNNAMED, password)));
-            app.joining = Some(on_the_way(&address, client));
+            app.joining = Some(going(&address, password, true, client));
             app.watch_friends();
             assert_eq!(page(&app), asked);
             if let hud::Screen::Menu(menu) = &app.mode {
@@ -1497,7 +1612,23 @@ mod tests {
             }
         }
         assert!(app.is_playing);
+        // Now it's saved, so it takes one click, also from another start of the game.
+        let file = app.servers.clone();
+        assert_eq!(app.list_servers()[0].password.as_deref(), Some("owl"));
         drop(app);
+        let mut app = new_app(32);
+        app.servers = file.clone();
+        app.show(Page::Play, None);
+        assert!(matches!(&app.mode, hud::Screen::Menu(menu) if menu.has(&menu::Action::Visit(address.clone()))));
+        let (to, is_known) = app.destination(address.clone(), None);
+        assert!(is_known && to.password.as_deref() == Some("owl"));
+        // Until that's no longer right.
+        app.joining = Some(Joining { to: Some(to), from: Page::Play, failed: String::new(), news: refused() });
+        app.watch_friends();
+        assert_eq!(page(&app), Some((Page::Password, true)));
+        assert_eq!(app.destination(address, Some("cat".into())).0.password.as_deref(), Some("cat"));
+        drop(app);
+        std::fs::remove_file(file).unwrap();
         host.stopper()();
         host.wait().unwrap();
     }
@@ -1509,6 +1640,14 @@ mod tests {
         assert_eq!([at + ms(300), at - ms(300)].map(|told| opens_at(Some(at), told)), [at, at - ms(300)]);
         // It was put off.
         assert_eq!(opens_at(Some(at), at + ms(60_000)), at + ms(60_000));
+    }
+
+    #[test]
+    fn a_double_click_does_not_click_on_the_next_page() {
+        let ms = Duration::from_millis;
+        assert!(is_double_click(ms(0), 0.0) && is_double_click(ms(300), 2.0));
+        // Slower, or on something else.
+        assert!(!is_double_click(ms(700), 0.0) && !is_double_click(ms(300), 30.0));
     }
 
     #[test]
