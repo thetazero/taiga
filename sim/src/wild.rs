@@ -136,13 +136,17 @@ impl World {
         let (mut canopy, mut holes) = (None, None);
         // Looked for again only once there's a new one, or one changed.
         let mut bushes = None;
+        // Whether all that frost kills is gone, and nothing grew since.
+        let mut frozen = false;
         let mut changed = false;
         for step in self.parts_of_turns(pos, from, to) {
-            if step.froze {
+            if step.froze && !frozen {
                 changed |= self.freeze_wild(pos);
+                frozen = true;
             }
             let seed = self.seed() ^ (step.turn as u32).wrapping_mul(0x9E37_79B1);
             if step.warm.0 < step.warm.1 {
+                frozen = false;
                 let canopy = canopy.get_or_insert_with(|| Canopy::over_chunk(self, pos));
                 changed |= self.grow_step(pos, seed, step.warm, canopy, &mut bushes);
                 self.heal_bark(pos, seed, step.warm);

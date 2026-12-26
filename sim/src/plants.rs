@@ -240,6 +240,18 @@ mod tests {
 
     const OPEN: Option<f32> = Some(1.0);
 
+    #[test]
+    fn the_open_sky_over_a_place_is_the_same_as_over_a_chunk() {
+        let mut world = crate::made::world(1, 2);
+        let at = world.prepare(-40, 0).floor().as_ivec3();
+        let pos = ChunkPos::of_block(at.x, at.z);
+        let canopy = Canopy::over_chunk(&world, pos);
+        let places = pos.columns().flat_map(|(x, z)| (-1..12).step_by(3).map(move |up| IVec3::new(x, at.y + up, z)));
+        let open: Vec<_> = places.filter_map(|p| Some((world.open_sky(p)?, canopy.open(p)))).collect();
+        assert!(open.iter().all(|(here, over)| here == over));
+        assert!(open.iter().any(|o| o.0 < 0.8) && open.iter().any(|o| o.0 == 1.0), "some trees, and some room");
+    }
+
     fn after(needs: Needs, soil: f32, sky: Option<f32>, days: f32) -> Growth {
         let mut growth = Growth::default();
         (0..100).for_each(|_| growth.pass(&needs, soil, sky, 1.0, days * DAY as f32 / 100.0));
