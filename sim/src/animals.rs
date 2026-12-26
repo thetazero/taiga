@@ -1251,7 +1251,7 @@ impl Animal {
     }
 
     /// Have it be told apart from others, if it can't be yet. `tags` is the last `tag` that was given.
-    fn tag_from(&mut self, tags: &mut u32) {
+    pub(crate) fn tag_from(&mut self, tags: &mut u32) {
         if self.tag == 0 {
             *tags += 1;
             self.tag = *tags;
@@ -2056,6 +2056,9 @@ impl Sim {
         self.tick_flocks();
         self.tick_burrows();
         self.tick_nests();
+        if self.ticks.is_multiple_of(COMES_TICKS) {
+            self.tick_lodges();
+        }
         self.animals.looks.set(0);
         self.find_bed_for_young();
         self.claim_beds();
@@ -3199,12 +3202,12 @@ impl Sim {
             };
             let alone = self.animals.alone;
             let around = Around {
-                players: &crowd,
                 hunted: &hunted,
                 is_loaded: &is_loaded,
                 left: &left,
                 grows: &grows,
                 nest_place: &nest_place,
+                stored: &|lodge| self.world.stored(lodge),
                 alone,
             };
             let Animals { all, ecology, .. } = &mut self.animals;
@@ -3220,6 +3223,7 @@ impl Sim {
                 }
             }
             born.iter().for_each(|new| self.bear(new));
+            self.tend_piles();
             self.contend_for_lairs(crate::ecology::DAYS);
             // It's long done by now, unless time was changed.
             self.read_land_on(true);
@@ -3227,12 +3231,12 @@ impl Sim {
         }
         // What's loaded first needs it right away.
         self.read_land_on(self.world.forage.shares.is_empty());
-        self.animals.ecology.prepare(&crowd, self.time);
         if self.ticks.is_multiple_of(COMES_TICKS) {
-            self.tick_lodges();
+            self.find_squares();
             self.tick_dragons(&crowd);
             self.plan_hunts(COMES_TICKS as f32 * TICK);
         }
+        self.look_at_squares();
     }
 
     fn read_land_on(&mut self, all: bool) {

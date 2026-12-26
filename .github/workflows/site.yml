@@ -49,14 +49,19 @@ jobs:
             --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
             --label "org.opencontainers.image.url="
       - name: It shows the page, its letters and every picture
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          docker run -d --name site -p 8080:8080 --read-only --tmpfs /tmp --cap-drop ALL "$IMAGE:$TAG"
+          docker run -d --name site -p 8080:8080 -e TAIGA_OPENS=2026-12-31T18:00:00Z --read-only --tmpfs /tmp --cap-drop ALL "$IMAGE:$TAG"
           curl -fsS --retry 10 --retry-all-errors --retry-delay 1 localhost:8080 -o page.html
           pictures=$(grep -o 'pictures/[a-z-]*\.[a-z0-9]*' page.html | sort -u)
           test "$(grep -c webp <<< "$pictures")" = "$(ls site/pictures/*.webp | wc -l)"
           for picture in font.woff2 $pictures; do curl -fsS "localhost:8080/$picture" -o /dev/null; done
+          test "$(curl -fsS localhost:8080/opens)" = 2026-12-31T18:00:00Z
           downloads=$(grep -o 'https://[^"]*/download/[^"]*' page.html | sort -u)
           test "$(wc -l <<< "$downloads")" = 3
+          # A new release gets its Mac download a bit later.
+          if [ -n "$VERSION" ]; then downloads=$(grep -v -- '-mac\.' <<< "$downloads"); fi
           for download in $downloads; do curl -fsSIL --retry 3 "$download" -o /dev/null; done
       - name: Publish
         if: github.event_name != 'pull_request'

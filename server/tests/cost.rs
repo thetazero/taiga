@@ -317,6 +317,19 @@ fn cost_of_five_in_summer() {
     measure("five far apart, summer", 5, FAR_APART, MORNING, true, &[false]);
 }
 
+/// Its longest tick while someone joins, and with them all while they load.
+#[test]
+#[ignore = "it only measures"]
+fn cost_of_one_who_joins() {
+    measure("one player joins, summer", 1, FAR_APART, MORNING, true, &[]);
+}
+
+#[test]
+#[ignore = "it only measures"]
+fn cost_of_five_who_join() {
+    measure("five far apart join, summer", 5, FAR_APART, MORNING, true, &[]);
+}
+
 #[test]
 #[ignore = "it only measures"]
 fn cost_of_five_who_walk() {

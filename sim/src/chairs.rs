@@ -172,8 +172,8 @@ mod tests {
     #[test]
     fn who_sits_weighs_on_the_chair() {
         let (sim, p) = sitting();
-        let on: Vec<_> = sim.loads().blocks.into_iter().collect();
-        assert_eq!(on, [(p, sim.inventory.weight_with_body())]);
+        let loads = sim.loads_that_strain();
+        assert_eq!(loads[0].blocks, [(p, sim.inventory.weight_with_body())]);
     }
 
     #[test]

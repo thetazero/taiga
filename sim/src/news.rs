@@ -484,7 +484,7 @@ impl Teller {
             current: sim.player.current(&sim.world),
             aurora: climate::aurora(sim.world.seed(), sim.time),
             animals: match roll {
-                Some(roll) => Shown::New(self.roll.news(roll, is_seen)),
+                Some(roll) => Shown::New(self.roll.news(roll, here, is_seen)),
                 None => Shown::Whole(sim.animals.all.iter().filter(|a| is_seen(a.pos)).cloned().collect()),
             },
             flocks: sim.animals.flocks.clone(),

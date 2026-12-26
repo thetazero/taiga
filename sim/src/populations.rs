@@ -317,6 +317,11 @@ impl Populations {
         self.waiting.extend(std::iter::repeat_n(Head { kind, at, herd: None, grown: 1.0 }, count));
     }
 
+    /// Where those of a kind are that are real, but have no room yet.
+    pub(crate) fn waiting_for_room(&self, kind: Kind) -> impl Iterator<Item = Flat> {
+        self.waiting.iter().filter(move |head| head.kind == kind).map(|head| head.at)
+    }
+
     /// How much is left where one is of what its kind eats that isn't really there, 0 to 1.
     pub(crate) fn left(&self, at: Flat, kind: Kind) -> f32 {
         let Some(regions) = &self.regions else { return 1.0 };
