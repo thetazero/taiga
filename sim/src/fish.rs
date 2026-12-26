@@ -253,14 +253,21 @@ impl Animal {
     }
 }
 
+/// Whether other fish have to look out for this one. There are few, so that each fish needn't look at all the others.
+pub(crate) fn hunts_fish(animal: &Animal) -> bool {
+    let hunts = || Kind::ALL.into_iter().any(|k| k.swims() && k.is_hunted_by(animal.kind));
+    animal.kind.swims() && !animal.asleep && !animal.is_young() && hunts()
+}
+
 impl Sim {
-    /// `others` is what fish there are, and whether they're
-    /// grown and awake, and `prey` is what pike hunt. Returns which of those it bit, if it did.
+    /// `others` is what fish there are, `hunters` is those of them that `hunts_fish`, and `prey` is what pike hunt. Returns
+    /// which of those it bit, if it did.
     pub(crate) fn tick_fish(
         &mut self,
         fish: &mut Animal,
         players: &[Creature],
-        others: &[(Creature, bool)],
+        others: &[Creature],
+        hunters: &[Creature],
         prey: &[Creature],
     ) -> Option<usize> {
         let world = &self.world;
@@ -299,7 +306,7 @@ impl Sim {
         let beside = |p: &Creature| p.pos.with_y(middle.y.clamp(p.pos.y, p.pos.y + 1.8));
         let players = players.iter().map(|p| Creature { pos: beside(p), ..*p });
         let hunts_it = |c: &Creature| c.kind.is_some_and(|k| k.preys_on(fish.kind, &fish.life).is_some());
-        let hunters = others.iter().filter(|o| o.1 && hunts_it(&o.0)).map(|o| o.0);
+        let hunters = hunters.iter().filter(|h| hunts_it(h)).copied();
         let far = |c: &Creature| c.pos.distance(fish.pos);
         let noticed = players.chain(hunters).filter(|c| fish.fears(c));
         if let Some(threat) = noticed.min_by(|a, b| far(a).total_cmp(&far(b))) {
@@ -391,7 +398,7 @@ impl Sim {
     }
 
     /// With others of its kind, or away from what it fears. Salmon leap.
-    fn swim_on(&mut self, fish: &mut Animal, water: &Water, scared: bool, others: &[(Creature, bool)]) {
+    fn swim_on(&mut self, fish: &mut Animal, water: &Water, scared: bool, others: &[Creature]) {
         let Water { middle, lowest, highest, .. } = *water;
         let world = &self.world;
         if fish.kind == Kind::Salmon {
@@ -419,11 +426,7 @@ impl Sim {
             fish.until_turn = random.between(0.5, 1.5);
         } else if fish.until_turn <= 0.0 {
             let distance = |p: &Point| p.distance(fish.pos);
-            let school = others
-                .iter()
-                .map(|o| o.0)
-                .filter(|c| c.kind == Some(fish.kind) && fish.kind != Kind::Pike)
-                .map(|c| c.pos);
+            let school = others.iter().filter(|c| c.kind == Some(fish.kind) && fish.kind != Kind::Pike).map(|c| c.pos);
             // Not itself.
             let near = school.filter(|p| (CLOSE..SCHOOL).contains(&distance(p)));
             let nearest = near.min_by(|a, b| distance(a).total_cmp(&distance(b)));
@@ -452,6 +455,15 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::made;
+
+    #[test]
+    fn fish_only_look_out_for_grown_pike_that_are_awake() {
+        let of = |kind| Animal::at(kind, Vec3::ZERO);
+        assert!(Kind::ALL.into_iter().all(|kind| hunts_fish(&of(kind)) == (kind == Kind::Pike)));
+        let (mut young, mut asleep) = (of(Kind::Pike), of(Kind::Pike));
+        (young.life.age, asleep.asleep) = (0.0, true);
+        assert!(!hunts_fish(&young) && !hunts_fish(&asleep));
+    }
 
     #[test]
     fn fish_go_over_an_edge_only_into_deep_enough_water() {
@@ -524,7 +536,7 @@ mod tests {
             // It was on its way elsewhere, and doesn't come by as it turns around.
             (fish.heading, fish.until_turn) = (heading::yaw(Vec3::NEG_X), 100.0);
             let gets_there = (0..6 * 60).any(|_| {
-                sim.tick_fish(&mut fish, &[], &[], &[]);
+                sim.tick_fish(&mut fish, &[], &[], &[], &[]);
                 fish.pos.x - 2 > 0.0 && sim.world.is_wet(fish.middle())
             });
             assert!(gets_there && !fish.is_dead(), "{left:?}: {}", fish.pos);
