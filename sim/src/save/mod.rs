@@ -441,6 +441,7 @@ impl Sim {
                     })
                 })
                 .collect(),
+            signs: self.signs.iter().map(|(&at, text)| Written { at, text: text.clone() }).collect(),
             sleds: self
                 .sleds
                 .iter()
@@ -673,6 +674,7 @@ impl Sim {
                 *slot = Some(tables::Thing { stored, candle });
             }
         }
+        self.signs.extend(state.signs.iter().map(|s| (s.at, s.text.clone())));
         for s in &state.sleds {
             let animal = (s.puller > 0).then_some(Puller::Animal(s.puller));
             let pulled = animal.or(s.pulled.then_some(Puller::Player(self.id)));
@@ -1313,6 +1315,7 @@ mod tests {
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
             tables: vec![],
+            signs: vec![Written { at, text: "Keep out".into() }],
             sleds: vec![Sled { pos: at.as_dvec3(), yaw: 1.0, crates: vec![Some(loaded), None], ..Sled::default() }],
             boats: vec![Boat { pos: at.as_dvec3(), water: 0.5, sections: vec![section; 3], ..Boat::default() }],
             drops: vec![Dropped { item: n("stick"), count: 3, pos: at.as_dvec3(), age: 4.0, ..Dropped::default() }],

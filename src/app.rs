@@ -15,7 +15,8 @@ use crate::render::Renderer;
 use crate::servers::{self, Server};
 use crate::settings::{self, Identity, Settings};
 use crate::sight::Sight;
-use glam::Vec2;
+use crate::signs::Writing;
+use glam::{IVec3, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -329,7 +330,10 @@ impl App {
 
     fn set_mode(&mut self, mode: hud::Screen) {
         // Those are only typed.
-        let types = matches!(mode, hud::Screen::Naming(_) | hud::Screen::Command(_) | hud::Screen::Chat(_));
+        let types = matches!(
+            mode,
+            hud::Screen::Naming(_) | hud::Screen::Writing(_) | hud::Screen::Command(_) | hud::Screen::Chat(_)
+        );
         self.capture_mouse(types || matches!(mode, hud::Screen::Playing));
         if let hud::Screen::Inventory(open) = std::mem::replace(&mut self.mode, mode) {
             self.book = open.book;
@@ -855,6 +859,19 @@ impl App {
         self.play();
     }
 
+    fn open_writing(&mut self, at: IVec3) {
+        self.let_go();
+        self.set_mode(hud::Screen::Writing(Writing::of(&self.client, at)));
+    }
+
+    /// Have the sign say what was typed.
+    fn finish_writing(&mut self) {
+        let hud::Screen::Writing(writing) = &mut self.mode else { return };
+        let action = Action::Write(writing.at, std::mem::take(&mut writing.text));
+        self.client.act(action);
+        self.play();
+    }
+
     /// Type a command, if the key that was pressed is for that. Returns whether it is.
     fn open_command(&mut self, event: &KeyEvent) -> bool {
         let is_up = self.client.death.is_none() && !self.client.won && self.client.sleep.is_none();
@@ -972,11 +989,11 @@ impl App {
                 self.flies = (self.flies * FASTER.powi(-by)).clamp(SLOWEST_FLIGHT, FASTEST_FLIGHT);
             }
             hud::Screen::Playing => self.client.act(Action::Move(Move::Scroll(by))),
-            hud::Screen::Naming(_) | hud::Screen::Command(_) | hud::Screen::Chat(_) => {}
+            hud::Screen::Naming(_) | hud::Screen::Writing(_) | hud::Screen::Command(_) | hud::Screen::Chat(_) => {}
         }
     }
 
-    /// Returns whether the key was for the recipe book's search bar, a name, a command, a message, or what's typed in the menu.
+    /// Returns whether the key was for the recipe book's search bar, a name, a sign, a command, a message, or what's typed in the menu.
     fn type_key(&mut self, event: &KeyEvent) -> bool {
         if self.open_command(event) {
             return true;
@@ -1002,6 +1019,18 @@ impl App {
                 Key::Named(NamedKey::Enter) => self.finish_naming(),
                 Key::Named(NamedKey::Escape) => self.play(),
                 _ => event.text.iter().for_each(|text| type_name(&mut naming.name, text)),
+            }
+            return true;
+        }
+        if let hud::Screen::Writing(writing) = &mut self.mode {
+            if !event.state.is_pressed() {
+                return false;
+            }
+            match &event.logical_key {
+                Key::Named(NamedKey::Backspace) => drop(writing.text.pop()),
+                Key::Named(NamedKey::Enter) => writing.type_in("\n"),
+                Key::Named(NamedKey::Escape) => self.finish_writing(),
+                _ => event.text.iter().for_each(|text| writing.type_in(text)),
             }
             return true;
         }
@@ -1175,12 +1204,16 @@ impl App {
         if uses && self.open_naming() {
             return;
         }
+        if uses && let Some(at) = self.client.sign_to_write() {
+            return self.open_writing(at);
+        }
         match &self.mode {
             hud::Screen::Menu(menu) if on_button => self.act(menu.selected(), event_loop),
             hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(Button::Left, pressed),
             hud::Screen::Inventory(_) if button == MouseButton::Right => self.click_inventory(Button::Right, pressed),
             hud::Screen::Map(_) if button == MouseButton::Left => self.click_map(pressed),
             hud::Screen::Naming(_) if pressed => self.finish_naming(),
+            hud::Screen::Writing(_) if pressed => self.finish_writing(),
             hud::Screen::Playing if pressed && button == MouseButton::Middle => self.client.act(Action::PickBlock),
             hud::Screen::Playing if pressed => {
                 self.buttons.insert(button);
@@ -1216,12 +1249,20 @@ impl App {
     fn frame(&mut self) {
         let in_menu = matches!(self.mode, hud::Screen::Menu(_));
         let is_open = match self.mode {
-            hud::Screen::Inventory(_) | hud::Screen::Map(_) | hud::Screen::Naming(_) | hud::Screen::Command(_) => true,
+            hud::Screen::Inventory(_)
+            | hud::Screen::Map(_)
+            | hud::Screen::Naming(_)
+            | hud::Screen::Writing(_)
+            | hud::Screen::Command(_) => true,
             // Enter is to go on then. Who's out can only wait, and talk meanwhile.
             hud::Screen::Chat(_) => self.client.out_for == 0,
             _ => false,
         };
-        let is_gone = matches!(&self.mode, hud::Screen::Naming(naming) if !self.client.is_nameable(naming.animal));
+        let is_gone = match &self.mode {
+            hud::Screen::Naming(naming) => !self.client.is_nameable(naming.animal),
+            hud::Screen::Writing(writing) => !self.client.is_writable(writing.at),
+            _ => false,
+        };
         if ((self.client.death.is_some() || self.client.won) && is_open) || is_gone {
             self.play();
         }
@@ -1236,7 +1277,12 @@ impl App {
         }
         self.last_frame = now;
         let input = self.input();
+        let sign = if input.use_held { self.client.sign_to_put() } else { None };
         self.client.frame(input, in_menu, passed, |sim| self.audio.play(sim));
+        // Once it's put up, it's written on.
+        if let Some(at) = sign.filter(|&at| self.client.is_writable(at)) {
+            self.open_writing(at);
+        }
         self.chat.hear(self.client.said());
         self.watch_friends();
         let mut mode = std::mem::replace(&mut self.mode, hud::Screen::Playing);

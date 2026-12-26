@@ -256,8 +256,9 @@ impl Padded {
                 let column = chunk.whole_column(x, z);
                 blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
-                // Torches, ladders and bees' nests can be high up on what's in another column, and what's open on each other.
-                let hangs = |b: Block| b.torch().is_some() || b.is_ladder() || b.is_hive() || b.is_opened();
+                // Torches, ladders, signs and bees' nests can be high up on what's in another column, and what's open on each other.
+                let hangs =
+                    |b: Block| b.torch().is_some() || b.is_ladder() || b.is_sign() || b.is_hive() || b.is_opened();
                 let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
                 tops.push(hung.unwrap_or(top));
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
@@ -574,6 +575,18 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             .chain(std::iter::repeat(textures::trim(wood)));
         for (part, layer) in shape::parts(block, origin + p, |to| blocks.get(p + to)).into_iter().zip(layers) {
             add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+        }
+        return;
+    }
+    if let Some(sign) = block.sign() {
+        let (base, light, wood) = ((origin + p).as_vec3(), plain_light(blocks, p), block.wood().unwrap_or_default());
+        let (middle, turn) = shape::sign_board(sign);
+        let place = |p| base + middle + turn * p;
+        let (board, face) = (shape::SIGN_BOARD, shape::SIGN_FACE);
+        add_box(&mut mesh.solid, -board, board, textures::trim(wood), light, place);
+        add_box(&mut mesh.solid, -face.with_z(0.0), face, textures::sign_face(wood), light, place);
+        if let Some(post) = shape::sign_post(sign) {
+            add_box(&mut mesh.solid, post.min, post.max, textures::trim(wood), light, |p| base + p);
         }
         return;
     }

@@ -1776,7 +1776,12 @@ mod tests {
         use crate::item::{ICE, LIT_TORCH, TORCH};
 
         let blocks = [Block::Chest, Block::Door, Block::Bed, Block::Snow1, Block::Campfire, Block::SpruceSapling];
-        for item in blocks.map(Item::Block).into_iter().chain([Item::Block(Block::Ladder), ICE, TORCH, LIT_TORCH]) {
+        for item in blocks
+            .map(Item::Block)
+            .into_iter()
+            .chain([Block::Ladder, Block::Sign].map(Item::Block))
+            .chain([ICE, TORCH, LIT_TORCH])
+        {
             let mut sim = calm();
             let middle = sim.player.pos.floor().as_ivec3();
             let (from, to) = ((-4, -1, -4), (4, 3, 4));
@@ -1805,6 +1810,22 @@ mod tests {
             for sim in [&test.server.sim, &test.seen.sim, &test.far.sim] {
                 assert!(look(sim) == ahead && sim.open_chest.is_none(), "{item:?} stays");
                 assert_eq!(sim.inventory.count(item), if item == ICE { 0 } else { 2 }, "{item:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn everyone_sees_what_is_written_on_a_sign() {
+        let mut sim = calm();
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::X;
+        sim.world.set(p, Block::BirchSign);
+        let mut test = Test::new(sim);
+        test.tick(Input::default());
+        for text in ["To the lake", "To the\nmill", ""] {
+            test.act(Action::Write(p, text.into()));
+            (0..3).for_each(|_| test.tick(Input::default()));
+            for sim in [&test.server.sim, &test.seen.sim, &test.far.sim] {
+                assert_eq!(sim.signs.get(&p).map_or("", String::as_str), text);
             }
         }
     }

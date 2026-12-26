@@ -6,7 +6,7 @@ use crate::hands::Use;
 use crate::places::same;
 use crate::players::{Motion, Step};
 use crate::{CHEST_FROM, CHEST_SLOTS, Character, Input, Inventory, RECIPES, Sign, Sim, Waypoint};
-use glam::IVec2;
+use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -50,6 +50,8 @@ pub enum Action {
     Become(Character),
     /// Call the tame animal with this `tag` that, or nothing if it's empty.
     NameAnimal(u32, String),
+    /// Have a sign say that, or nothing if it's empty.
+    Write(IVec3, String),
     AddWaypoint(Waypoint),
     /// Which one, and what's on it now.
     SetSign(usize, Sign),
@@ -137,6 +139,7 @@ impl Sim {
                 }
             }
             Action::NameAnimal(tag, ref name) => self.name_animal(tag, name),
+            Action::Write(p, ref text) => self.write_sign(p, text),
             Action::PickBlock => self.pick_block(),
             Action::LowerHands => self.hands.lower(),
             Action::CloseInventory => {

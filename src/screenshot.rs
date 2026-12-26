@@ -15,6 +15,7 @@ use crate::scout;
 use crate::servers::Server;
 use crate::settings::{Setting, Settings};
 use crate::sight::Sight;
+use crate::signs::Writing;
 use crate::staging::{self, Moored, full_crate};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
@@ -515,6 +516,8 @@ impl Options {
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
                         // Of what's looked at.
                         "naming" => Screen::Naming(Naming::default()),
+                        // The sign that's looked at.
+                        "writing" => Screen::Writing(Writing::default()),
                         // What was said shows, and in the first, more is typed.
                         "chat" | "said" => {
                             options.said = some_chat();
@@ -1278,6 +1281,9 @@ pub fn take(options: &mut Options) {
     }
     if let Some(Screen::Naming(naming)) = &mut options.hud {
         *naming = Naming::of(&sim).expect("no animal is looked at that can be named");
+    }
+    if let Some(Screen::Writing(writing)) = &mut options.hud {
+        *writing = Writing::of(&sim, sim.sign_to_write().expect("no sign is looked at"));
     }
     viewer.update(&sim);
     if let Some((count, speed)) = options.frames {

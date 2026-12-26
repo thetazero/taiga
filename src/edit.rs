@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use taiga_sim::climate::{DAYS_IN_YEAR, time_of, year_and_day};
 use taiga_sim::save::Schematic;
+use taiga_sim::signs::type_on;
 use taiga_sim::torus::near;
 use taiga_sim::{
     Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Me, Player, PlayerId, Point, Rules, Sim, Vitals, kept, worlds,
@@ -80,6 +81,8 @@ enum Command {
     Door(IVec3),
     Fire(IVec3, f32),
     Chest(Block, IVec3, Vec<(u32, Item)>),
+    /// On a sign that's there.
+    Write(IVec3, String),
     /// Where they stand, and which way they look, in degrees.
     Player(Vec3, Option<(f32, f32)>),
     Give(u32, Item),
@@ -242,6 +245,12 @@ impl Command {
                 let items = items.split(',').filter(|s| !s.trim().is_empty()).map(some).collect::<Result<_, _>>()?;
                 Self::Chest(kind, place(at)?, items)
             }
+            "write" => {
+                let (at, text) = word(rest);
+                let mut written = String::new();
+                type_on(&mut written, &text.trim().replace(" | ", "\n"));
+                Self::Write(place(at)?, written)
+            }
             "player" => {
                 let (at, look) = word(rest);
                 let look = (!look.is_empty()).then(|| numbers::<f32, 2>(look)).transpose()?;
@@ -364,6 +373,9 @@ fn list(sim: &Sim, area: Area) {
     for (p, laid) in sim.tables.iter().filter(|(p, _)| area.contains(**p)) {
         laid.0.iter().flatten().for_each(|thing| tell(p, thing.item().name().into()));
     }
+    for (p, text) in sim.signs.iter().filter(|(p, _)| area.contains(**p)) {
+        tell(p, format!("a sign that says {text:?}"));
+    }
     for (p, fuel) in sim.fires.iter().filter(|(p, _)| area.contains(**p)) {
         tell(p, format!("a fire that burns for {fuel:.0} more seconds"));
     }
@@ -468,6 +480,12 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             }
             put(sim, o + p, kind);
             sim.chests.insert(o + p, chest);
+        }
+        Command::Write(p, text) => {
+            if !sim.world.at(o + p).is_some_and(Block::is_sign) {
+                return Err("there's no sign there".into());
+            }
+            sim.signs.insert(o + p, text);
         }
         Command::Player(at, look) => {
             let pos = o.as_vec3() + at;
@@ -639,6 +657,7 @@ mod tests {
         let items = vec![(2, Item::Coal), (1, Item::Bow)];
         assert_eq!(line("chest 0,0,0 2 coal, bow"), Command::Chest(Block::Chest, IVec3::ZERO, items));
         assert_eq!(line("stone-chest 0,0,0"), Command::Chest(Block::StoneChest, IVec3::ZERO, vec![]));
+        assert_eq!(line("write 1,2,3 To the | lake"), Command::Write(IVec3::new(1, 2, 3), "To the\nlake".into()));
         let skip = vec![Block::Air, Block::Snow];
         let paste = Paste { at: IVec3::new(1, -1, 2), file: path("hut").unwrap().0, turns: 3, skip };
         assert_eq!(line("paste 1,-1,2 hut turns 3 skip air, snow"), Command::Paste(paste.clone()));

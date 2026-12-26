@@ -44,7 +44,7 @@ impl World {
 
     /// A block changed. If something else took the place of what was here, that isn't lost.
     pub(crate) fn crush(&mut self, p: IVec3, before: Block, after: Block) {
-        let washes = after.is_water() && (before.is_ladder() || before.needs_floor());
+        let washes = after.is_water() && (before.is_ladder() || before.is_sign() || before.needs_floor());
         let grew = before.is_sapling() && after.is_log();
         if washes {
             self.broken.push((p, before));
