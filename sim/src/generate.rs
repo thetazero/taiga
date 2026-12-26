@@ -314,7 +314,17 @@ fn lay_without_craters(seed: u32, x: f32, z: f32) -> Lay {
                 island = island.max(self::island(seed, x, z, lake, away));
                 let height = level - lake.deep(away);
                 let form = Form::default();
-                return Lay { height, is_lake: true, pond: None, range: 0.0, form, by_water: 1.0, bog: 0.0, island, sunk };
+                return Lay {
+                    height,
+                    is_lake: true,
+                    pond: None,
+                    range: 0.0,
+                    form,
+                    by_water: 1.0,
+                    bog: 0.0,
+                    island,
+                    sunk,
+                };
             }
             shore = shore.min(away);
         } else if pond.is_none_or(|p| away < p.0) {

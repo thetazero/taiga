@@ -287,7 +287,8 @@ impl Plan {
             let way = Vec2::from_angle(hash01(seed ^ 0xF1A7, column, row) * TAU);
             let at = short(even(column, row) + way * JITTER * hash01(seed ^ 0xF1A8, column, row).sqrt());
             let wish = wish(seed, at);
-            let land = wish.land;
+            // Where no river can get to stays like that, as in craters, and it's as high as what's around it.
+            let land = wish.land + wish.cut;
             // Not if mountains may stick out of it.
             let is_sea = land + wish.plain + 3.0 < 0.0;
             let (level, down) = (0.0, Down::Nowhere);
@@ -429,7 +430,8 @@ impl Plan {
             if are_big && !lake.is_big() {
                 are_big = false;
                 let lie = |q: Vec2| {
-                    let (p, land) = (unbend(seed, q, None), wish(seed, q).land);
+                    let (p, wish) = (unbend(seed, q, None), wish(seed, q));
+                    let land = wish.land + wish.cut;
                     let form = Form::at(seed, p.x, p.y);
                     let is_level = generate::range(seed, p.x, p.y, &form) < 0.05;
                     is_level.then(|| land + generate::hills(seed, p.x, p.y, land, &form))

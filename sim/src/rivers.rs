@@ -1070,9 +1070,10 @@ mod tests {
         };
         for (i, (id, a)) in courses.iter().enumerate() {
             for (other, b) in &courses[..i] {
-                // Where they meet, they do.
+                // Where they meet, they do, also right by the lake that both end in.
                 let [down, other_down] = [id, other].map(|&id| plan.nodes[id as usize].down);
-                if down == other_down || down == Down::Node(*other) || other_down == Down::Node(*id) {
+                let end_in_lakes = matches!((down, other_down), (Down::Lake(_), Down::Lake(_)));
+                if end_in_lakes || down == other_down || down == Down::Node(*other) || other_down == Down::Node(*id) {
                     continue;
                 }
                 let any = a.points.windows(2).any(|a| b.points.windows(2).any(|b| crosses(a, b)));

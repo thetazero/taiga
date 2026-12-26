@@ -43,6 +43,17 @@ pub(crate) fn river_deepness(seed: u32, x: f32, z: f32) -> f32 {
     field(seed, 0x7A4, x, z)
 }
 
+/// All four at a column, 0 to 1, by name: for whoever looks for places to take pictures of.
+pub fn all(seed: u32, x: i32, z: i32) -> [(&'static str, f32); 4] {
+    let (x, z) = (x as f32, z as f32);
+    [
+        ("steepness", steepness(seed, x, z)),
+        ("frequency", frequency(seed, x, z)),
+        ("wetness", wetness(seed, x, z)),
+        ("river deepness", river_deepness(seed, x, z)),
+    ]
+}
+
 /// How hills and mountains are formed somewhere.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Form {
@@ -111,8 +122,7 @@ mod tests {
     type Field = fn(u32, f32, f32) -> f32;
     const FIELDS: [Field; 4] = [steepness, frequency, wetness, river_deepness];
 
-    /// All over a world.
-    fn all(seed: u32, field: Field) -> Vec<f32> {
+    fn all_over(seed: u32, field: Field) -> Vec<f32> {
         let places = (0..32).flat_map(|x| (0..32).map(move |z| (x as f32 * 1000.0, z as f32 * 1000.0)));
         places.map(|(x, z)| field(seed, x, z)).collect()
     }
@@ -124,7 +134,7 @@ mod tests {
     #[test]
     fn every_world_has_regions_of_all_kinds() {
         for (seed, field) in (0..8).flat_map(|seed| FIELDS.map(|field| (seed, field))) {
-            let all = all(seed, field);
+            let all = all_over(seed, field);
             let share = |is: fn(f32) -> bool| all.iter().filter(|v| is(**v)).count() as f32 / all.len() as f32;
             assert!(share(|v| v < 0.2) > 0.08 && share(|v| v > 0.8) > 0.08, "seed {seed}");
         }
@@ -135,7 +145,7 @@ mod tests {
         for (i, a) in FIELDS.into_iter().enumerate() {
             for b in &FIELDS[..i] {
                 // Over several worlds, as there are few regions in one.
-                let [a, b] = [a, *b].map(|field| (0..12).flat_map(|seed| all(seed, field)).collect::<Vec<_>>());
+                let [a, b] = [a, *b].map(|field| (0..12).flat_map(|seed| all_over(seed, field)).collect::<Vec<_>>());
                 let (mean_a, mean_b) = (mean(&a), mean(&b));
                 let both = |a: &[f32], ma: f32, b: &[f32], mb: f32| {
                     a.iter().zip(b).map(|(a, b)| (a - ma) * (b - mb)).sum::<f32>()

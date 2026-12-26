@@ -5,8 +5,9 @@ use glam::Vec3;
 use std::collections::{HashMap, HashSet, VecDeque};
 use taiga_sim::caves;
 use taiga_sim::generate::{self, WATER_LEVEL, ground, is_wet, level};
-use taiga_sim::rivers::{Spring, Tier, places};
+use taiga_sim::rivers::{Spring, Tier, places, runs_near};
 use taiga_sim::snow::Past;
+use taiga_sim::variety;
 use taiga_sim::{Block, ChunkPos, DAY, Input, Sim};
 
 #[test]
@@ -138,6 +139,44 @@ fn the_taiga_has_everything() {
         snowy += u32::from(percent(snow) > 1.0);
     }
     assert!(snowy >= 4, "{snowy}");
+}
+
+/// The land goes by the numbers that differ from region to region.
+#[test]
+fn regions_differ_in_how_steep_and_wet_they_are_and_how_deep_rivers_cut() {
+    const SEED: u32 = 1;
+    // Where there's neither the ocean nor much of the start.
+    let spots: Vec<_> = (-12..12).flat_map(|x| (-8..2).map(move |z| (x * 1300, z * 1300))).collect();
+    // What something is on average, where one of the numbers is low, and where it's high.
+    let mean = |name: &str, of: &dyn Fn(i32, i32) -> f32| {
+        [0.0..0.15, 0.85..1.01].map(|some| {
+            let is_one = |&&(x, z): &&(i32, i32)| {
+                variety::all(SEED, x, z).iter().any(|(n, much)| *n == name && some.contains(much))
+            };
+            let found: Vec<_> = spots.iter().filter(is_one).take(10).map(|&(x, z)| of(x, z)).collect();
+            assert!(found.len() >= 5, "{name}: {}", found.len());
+            found.iter().sum::<f32>() / found.len() as f32
+        })
+    };
+    let around = |x: i32, z: i32| (-8..8).flat_map(move |a| (-8..8).map(move |b| (x + a * 40, z + b * 40)));
+    let height = |x: i32, z: i32| generate::glimpse(SEED, x, z).height;
+    let slope = |x, z| around(x, z).map(|(x, z)| (height(x + 8, z) - height(x, z)).abs()).sum::<f32>() / 256.0;
+    let water = |x, z| around(x, z).filter(|&(x, z)| generate::glimpse(SEED, x, z).is_wet()).count() as f32;
+    let banks = |x, z| {
+        let runs = runs_near(SEED, x, z, 200);
+        let all = runs.iter().step_by(8).map(|run| {
+            let beside = run.from + (run.to - run.from).perp().normalize_or_zero() * 40.0;
+            let [from, beside] = [run.from, beside].map(|p| p.as_ivec2());
+            (ground(SEED, beside.x, beside.y) - level(SEED, from.x, from.y)) as f32
+        });
+        all.sum::<f32>() / runs.len().div_ceil(8).max(1) as f32
+    };
+    let [gentle, steep] = mean("steepness", &slope);
+    assert!(steep > 1.8 * gentle, "{gentle} {steep}");
+    let [dry, wet] = mean("wetness", &water);
+    assert!(wet > 3.0 * dry, "{dry} {wet}");
+    let [shallow, deep] = mean("river deepness", &banks);
+    assert!(deep > shallow + 8.0, "{shallow} {deep}");
 }
 
 /// Dark pools are only in bogs: none is next to a river or lake, or on a slope.
