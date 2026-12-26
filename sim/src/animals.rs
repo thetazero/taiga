@@ -725,9 +725,13 @@ pub struct Animal {
     ashore: f32,
     /// Where a beaver is in its lodge, if it is.
     pub(crate) den: Option<Den>,
+    /// The `middle` of the lodge that it fells trees for, or brings a log to.
+    pub(crate) works_on: Option<IVec3>,
     /// The tree that it's felling, and seconds until it looks for one.
     pub(crate) felling: Option<IVec3>,
     pub(crate) until_fell: f32,
+    /// Seconds that it does something else first, as there was no room for its log.
+    pub(crate) keeps_log: f32,
     /// The trunk that a squirrel is on, if it is.
     pub(crate) climb: Option<Climb>,
     /// Seconds until a squirrel goes up a tree again, though nothing scares it.
@@ -1165,8 +1169,10 @@ impl Animal {
             rest: Rest::default(),
             ashore: 0.0,
             den: None,
+            works_on: None,
             felling: None,
             until_fell: 0.0,
+            keeps_log: 0.0,
             climb: None,
             until_errand: 60.0 * pos.xz().luck(0x5C1),
             carries: None,
@@ -2014,6 +2020,7 @@ impl Sim {
         let mut bitten = Vec::new();
         self.forget_dug();
         self.tick_rafts(&feared);
+        self.note_who_is_by_lodges();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
             let was_dead = animal.is_dead();
