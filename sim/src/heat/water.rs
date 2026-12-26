@@ -197,7 +197,7 @@ impl World {
         self.at(p).filter(|b| b.is_wet())?;
         // Around what stands in it, it stays open.
         self.at(p + IVec3::Y).filter(|&b| (lets_air_by(b) || b.is_snow()) && !self.is_soaked_with(p + IVec3::Y, b))?;
-        let below = (1..DEEPEST).take_while(|&y| self.at(p - IVec3::Y * y).is_some_and(Block::is_wet));
+        let below = (1..DEEPEST).take_while(|&y| self.is_wet_at(p - IVec3::Y * y));
         Some(1 + below.count() as i32)
     }
 
@@ -260,7 +260,7 @@ impl World {
                 // Roofed over, it stays as it is. Where there's no water yet, any that comes in is as warm as the rest.
                 if let Some(water) = waters.get_mut(nth_column(p.x, p.z)) {
                     water.warm = warm.unwrap_or(water.warm);
-                    if !self.at(p).is_some_and(Block::is_wet) {
+                    if !self.is_wet_at(p) {
                         *water = Water { ice: 0.0, warm: 0.0, ..becomes(self, p, 1, *water, 0.0) };
                     }
                 }
@@ -327,7 +327,7 @@ impl Sim {
         let rooms = self.heat.rooms().iter();
         let over = rooms.flat_map(|r| r.cells.iter().map(|&p| (p, r.temperature)));
         let world = &self.world;
-        let over = over.filter(|(p, _)| world.at(p - IVec3::Y).is_some_and(Block::is_wet)).collect();
+        let over = over.filter(|(p, _)| world.is_wet_at(p - IVec3::Y)).collect();
         self.world.air_over_water = over;
     }
 }

@@ -130,7 +130,7 @@ mod tests {
         world.set(p + IVec3::X, Block::Slab);
         hare.step(&world, Vec3::ZERO, false);
         assert!(hare.rest().goes_on(&world, &hare));
-        world.set_soaked(p + IVec3::X, Block::Slab, Some(14));
+        world.wet(p + IVec3::X);
         assert!(!hare.rest().goes_on(&world, &hare));
     }
 }

@@ -1217,7 +1217,7 @@ impl World {
     }
 
     /// Let water into a cell. It goes under ice, and washes away what doesn't hold it.
-    fn wet(&mut self, p: IVec3) {
+    pub(crate) fn wet(&mut self, p: IVec3) {
         match self.at(p) {
             Some(block) if block.holds_water() => self.soak(p, Some((FULL * 16.0) as u8)),
             Some(block) if block == Block::Water || block.is_frozen() => {}
@@ -1358,7 +1358,10 @@ mod tests {
         tick(&mut sim);
         assert_eq!(sim.world.at(p), Some(Block::ThinIce));
         sim.world.set(p, Block::Fence);
-        sim.world.set(p + IVec3::Y, Block::Water);
+        tick(&mut sim);
+        // As if it came in from beside it.
+        let i = sim.world.flow.pool_at(p).unwrap();
+        sim.world.flow.pools[i as usize].water += 1.5;
         tick(&mut sim);
         assert_eq!(sim.world.at(p), Some(Block::Fence));
         assert!(sim.world.has_water(p) && sim.world.has_water(p + IVec3::Y));

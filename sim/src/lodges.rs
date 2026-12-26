@@ -1089,7 +1089,7 @@ impl Sim {
         let lodge = &self.animals.ecology.lodges.all[i];
         let surface = lodge.surface();
         let to = toward(animal, surface);
-        let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
+        let swims = self.world.has_water((animal.pos + Vec3::Y * 0.3).floor().as_ivec3());
         let flees = animal.fear > 0.0 && swims && to.length() < FLEES_HOME;
         let tired = animal.kind.sleeps(self.hour(), animal.habit) && animal.fear <= 0.0;
         let winter = self.season() == Season::Winter && animal.fear <= 0.0;

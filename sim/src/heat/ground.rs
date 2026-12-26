@@ -205,7 +205,7 @@ impl World {
         // Water doesn't count: the ground beside it has its heat from `sideways.rs`.
         let is_open = |d: i32| {
             let around = FLAT_SIDES.map(|side| p + side * d);
-            let is_dry = |p: IVec3| !self.at(p).is_some_and(Block::is_wet);
+            let is_dry = |p: IVec3| !self.is_wet_at(p);
             around.into_iter().any(|p| self.column(p.x, p.z).is_some_and(|c| c.top < p.y) && is_dry(p))
         };
         let depth = column.top - p.y;
@@ -262,7 +262,7 @@ impl World {
             return self.change_ground(pos);
         }
         let height = self.ground_height(pos);
-        let is_wet = |p: IVec3| self.at(p + IVec3::Y).is_some_and(Block::is_wet);
+        let is_wet = |p: IVec3| self.is_wet_at(p + IVec3::Y);
         // That there's water next to it counts too.
         let found = past.ground(height, true);
         let columns = self.settle_ground(pos, found.water, |p| {
@@ -301,10 +301,8 @@ impl World {
                 let (x, z) = (pos.x * SIZE + i / SIZE, pos.z * SIZE + i % SIZE);
                 let top = IVec3::new(x, self.ground(x, z).unwrap_or(0), z);
                 column.move_top(top.y);
-                let wet = self
-                    .at(top + IVec3::Y)
-                    .is_some_and(Block::is_wet)
-                    .then(|| self.water_in(top).bottom + self.warm_at(top + IVec3::Y));
+                let wet =
+                    self.is_wet_at(top + IVec3::Y).then(|| self.water_in(top).bottom + self.warm_at(top + IVec3::Y));
                 (wet, self.snow_on(top) as f32, altitude_chill(top.y as f32) - altitude_chill(height.y))
             })
             .collect();

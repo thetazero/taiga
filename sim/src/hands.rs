@@ -583,7 +583,7 @@ impl Sim {
     /// front of it.
     pub fn looked_at(&self, reach: f32) -> Option<IVec3> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
-        let in_water = self.world.at(eye.floor().as_ivec3()).is_some_and(Block::is_water);
+        let in_water = self.world.has_water(eye.floor().as_ivec3());
         let target = self.look(reach, !in_water)?;
         let pos = target.pos;
         let distance = eye.distance(pos.as_vec3() + 0.5);
@@ -632,7 +632,8 @@ impl Sim {
                     front[axis] -= dir[axis].signum() as i32;
                 }
             }
-            if hit {
+            // The water around a block is what's seen past it.
+            if hit || (water && self.world.is_soaked_with(pos, block)) {
                 return Some(Target { pos, front });
             }
         }
@@ -1235,8 +1236,7 @@ impl Sim {
 
     /// Whether water is in reach, in front of anything else.
     fn looks_at_water(&self) -> bool {
-        let water = self.look(REACH, true).filter(|t| self.world.at(t.pos).is_some_and(Block::is_water));
-        water.is_some()
+        self.look(REACH, true).is_some_and(|t| self.world.has_water(t.pos))
     }
 
     /// Make dough of flour and water: of snow that's melted, if that's given.
@@ -1631,6 +1631,25 @@ mod tests {
     use super::*;
     use crate::milk::Vessel;
     use crate::{Cure, Meat, Piece};
+
+    #[test]
+    fn water_around_a_block_is_seen_past_it_and_not_from_within() {
+        let mut sim = crate::made::sim(1, 1);
+        let eye = sim.player.eye(1.0).floor().as_ivec3();
+        (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+        let ahead = sim.player.look_direction().round().as_ivec3();
+        for y in -1..=1 {
+            (0..4).for_each(|far| sim.world.set(eye + ahead * far + IVec3::Y * y, Block::Air));
+        }
+        sim.world.set(eye + ahead * 3, Block::Stone);
+        // It's under or over where they look.
+        let slab = if sim.player.eye(1.0).y.fract() > 0.5 { Block::Slab } else { Block::TopSlab };
+        sim.world.set_soaked(eye + ahead * 2, slab, Some(14));
+        assert!(sim.looks_at_water());
+        assert_eq!(sim.looked_at(9.0), Some(eye + ahead * 2));
+        sim.world.set_soaked(eye, Block::OpenDoor, Some(14));
+        assert_eq!(sim.looked_at(9.0), Some(eye + ahead * 3), "it's in the water itself");
+    }
 
     #[test]
     fn every_wood_takes_as_long_to_break() {
