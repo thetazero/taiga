@@ -537,7 +537,7 @@ impl Options {
                         }
                         "opening" => {
                             let mut menu = Menu::new(Page::Opening, Settings::default());
-                            let left = std::time::Duration::from_secs(2 * 86_400 + 3 * 3600 + 25 * 60 + 7);
+                            let left = std::time::Duration::from_secs(3 * 3600 + 25 * 60 + 7);
                             menu.opens = Some(std::time::Instant::now() + left);
                             Screen::Menu(menu)
                         }
