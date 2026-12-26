@@ -586,9 +586,7 @@ mod tests {
 
     /// Let time pass until everything near the player is loaded.
     fn settle(mut sim: Sim) -> Sim {
-        while !sim.world.is_settled() {
-            sim.tick(&Input::default());
-        }
+        made::settle(&mut sim);
         sim
     }
 

@@ -1,6 +1,7 @@
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, OnceLock};
 use taiga_sim::generate::WATER_LEVEL;
+pub use taiga_sim::made::settle;
 use taiga_sim::{Berry, Block, DAY, Input, Item, Land, Save, Sim, Weather, climate::YEAR, made};
 
 pub const BERRIES: Item = Item::Berries(Berry::Blueberry);
@@ -49,13 +50,6 @@ pub fn shallows() -> IVec3 {
 pub fn canal() -> [(IVec3, IVec3); 3] {
     let dig = |x: i32, from: i32, to: i32| (IVec3::new(184, 52, from), IVec3::new(x, 64, to));
     [dig(made::river_x(-43), -44, -42), dig(186, -72, -42), dig(made::river_x(-71), -72, -70)]
-}
-
-/// Let time pass until everything near the player is loaded.
-pub fn settle(sim: &mut Sim) {
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
 }
 
 /// Make level ground around a cell, this far to all sides: from how deep to how high up around it, with only air over it.
