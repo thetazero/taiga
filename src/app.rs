@@ -390,6 +390,9 @@ impl App {
         self.tell_menu(&mut menu);
         // They haven't seen it any other way.
         menu.moved = None;
+        if page == Page::Play {
+            menu.select_last_played();
+        }
         self.shown = Some((Instant::now(), self.cursor));
         self.set_mode(hud::Screen::Menu(menu));
     }

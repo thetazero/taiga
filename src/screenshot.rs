@@ -1478,9 +1478,10 @@ fn menu_with_servers(value: &str) -> Menu {
         password: None,
         joined: ago(hours),
     };
-    let servers = [("example.org", None, 1), ("192.168.1.30:25000", Some("Cabin"), 30)];
+    let servers = [("example.org", None, 1), ("203.0.113.7:25000", Some("Cabin"), 30)];
     menu.list_servers(servers.map(server).into());
     menu.list_nearby(vec![Nearby { name: "Long winter".into(), address: "192.168.1.24".into() }]);
+    menu.select_last_played();
     let why = match value {
         "unlisted" => NOT_LISTED,
         "full" => "it's full (8 of 8 players). Try again later",
