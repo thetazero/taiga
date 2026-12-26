@@ -230,8 +230,6 @@ const ADDRESS_SHOWN: usize = 22;
 /// How much of the end of a password is shown, as stars.
 const PASSWORD_SHOWN: usize = 20;
 
-/// How much of the end of an address is on the right of a name. The longest name of a world fits next to it.
-const ADDRESS_NOTED: usize = LETTERS - NAME - 1;
 /// What's said below the buttons while a server that they've joined is selected.
 const FORGET: &str = "Press Delete to forget this server";
 /// While they're on the way there.
@@ -286,6 +284,11 @@ enum Row {
     Heading(&'static str),
     /// The button with this number.
     Button(usize),
+}
+
+/// An address in this much room. If it's longer, it shows that its start is missing.
+fn cut(address: &str, letters: usize) -> String {
+    if address.chars().count() <= letters { address.into() } else { format!("..{}", end(address, letters - 2)) }
 }
 
 impl Menu {
@@ -475,8 +478,11 @@ impl Menu {
             let is_joining = self.joins.as_deref() == Some(address);
             let (label, note) = match name.and_then(|name| shown_name(name)) {
                 // Two may have the same name.
-                Some(name) => (name, end(address, ADDRESS_NOTED)),
-                None => (end(address, LETTERS - JOINING.len() - 1), String::new()),
+                Some(name) => {
+                    let room = LETTERS - name.chars().count() - 1;
+                    (name, cut(address, room))
+                }
+                None => (cut(address, LETTERS - JOINING.len() - 1), String::new()),
             };
             Button {
                 label,
@@ -522,8 +528,9 @@ impl Menu {
 
     /// Select what was played last, wherever it's listed.
     pub fn select_last_played(&mut self) {
-        let world = self.worlds.iter().max_by_key(|w| w.changed);
-        let server = self.servers.iter().max_by_key(|s| s.joined);
+        // The first of those of the same time, as in the list.
+        let world = self.worlds.iter().min_by_key(|w| std::cmp::Reverse(w.changed));
+        let server = self.servers.iter().min_by_key(|s| std::cmp::Reverse(s.joined));
         let action = match (world, server) {
             (world, Some(s)) if world.is_none_or(|w| w.changed < Some(s.joined)) => Action::Visit(s.address.clone()),
             (Some(w), _) if w.is_of_this_release() => Action::Load(w.path.clone()),
@@ -637,16 +644,17 @@ impl Menu {
         }
         let selected = self.selected();
         let actions = |menu: &Self| menu.buttons().into_iter().map(|b| b.action).collect::<Vec<_>>();
-        let before = actions(self);
+        // Headings move what's below them, too.
+        let before = (actions(self), self.rows(), self.scrolled);
         self.nearby = worlds;
-        if actions(self) != before {
-            self.moved = Some(Instant::now());
-        }
         // The same as before. If it's gone, not whichever is there now.
         let same = self.buttons().iter().position(|b| b.action == selected);
         self.selected = same.unwrap_or(self.listed());
         self.scrolled = self.scrolled.min(self.rows().len().saturating_sub(ROWS));
         self.scroll_to_selected();
+        if (actions(self), self.rows(), self.scrolled) != before {
+            self.moved = Some(Instant::now());
+        }
     }
 
     /// Move the selected slider or switch, if it is one, or turn the world.
@@ -1358,9 +1366,24 @@ mod tests {
             menu.select(&action);
             assert_eq!((menu.selected(), menu.forget().is_some()), (action, can));
         }
-        menu.worlds[0].changed = Some(server("", 50).joined);
+        // The first of those of the same time.
+        menu.worlds.iter_mut().for_each(|world| world.changed = Some(server("", 50).joined));
         menu.select_last_played();
         assert_eq!(menu.selected(), Action::Load("World 0".into()));
+    }
+
+    #[test]
+    fn a_heading_that_comes_moves_what_is_below() {
+        let mut menu = with_worlds(0);
+        menu.list_servers(vec![server("a.org", 2), server("192.168.1.5", 1)]);
+        let nearby = vec![Nearby { name: "Home".into(), address: "192.168.1.5".into() }];
+        let order = |menu: &Menu| menu.buttons().into_iter().map(|b| b.action).collect::<Vec<_>>();
+        let before = order(&menu);
+        for nearby in [nearby, Vec::new()] {
+            menu.list_nearby(nearby);
+            // The same are in the same order, but not in the same place.
+            assert!(order(&menu) == before && menu.moved.take().is_some());
+        }
     }
 
     #[test]
@@ -1385,6 +1408,10 @@ mod tests {
         let joins = menu.list();
         assert_eq!(joins.iter().map(|b| b.note == JOINING).collect::<Vec<_>>(), [false, true, true, false]);
         assert!(shown.iter().chain(&joins).all(|b| b.label.chars().count() + 1 + b.note.chars().count() <= LETTERS));
+        // It's whole if there's room.
+        menu.list_servers(vec![called("Cabin", "192.168.100.130:25000")]);
+        assert_eq!(menu.list()[0].note, "192.168.100.130:25000");
+        assert_eq!((cut("a.org", 5), cut("a.org:25000", 9)), ("a.org".into(), "..g:25000".into()));
     }
 
     #[test]
