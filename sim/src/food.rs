@@ -354,6 +354,9 @@ pub(crate) enum Holder {
     Boat(usize, usize, usize),
 }
 
+/// Water higher than this in the cell of a rack gets to what hangs there.
+const HANGS: f32 = 0.5;
+
 /// What it's like where something is stored.
 #[derive(Clone, Copy, Debug)]
 struct Around {
@@ -365,6 +368,8 @@ struct Around {
     rain: f32,
     /// Whether nothing is over it.
     open: bool,
+    /// Whether it's under water.
+    flooded: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -495,7 +500,7 @@ impl Stored {
     /// Leave it in a crate, a cast or a pot, or on a rack, for a while.
     fn leave(&mut self, around: Around, dt: f32) {
         self.pile.spoil(self.item, around.temperature, dt);
-        if around.block == Some(Block::Rack) {
+        if around.block == Some(Block::Rack) && !around.flooded {
             self.smoke(around.smoke, dt);
         }
         if let Some(block) = around.block {
@@ -503,7 +508,7 @@ impl Stored {
                 self.heat(block, around.temperature, dt);
             }
             let hung = if around.open { Hung::InTheOpen } else { Hung::UnderRoof };
-            self.hung = (block == Block::Rack).then_some(hung);
+            self.hung = (block == Block::Rack && !around.flooded).then_some(hung);
         }
         match self.hung {
             Some(Hung::InTheOpen) if around.rain > 0.0 => {
@@ -584,7 +589,8 @@ pub(crate) fn temperature(
     weather: &Weather,
 ) -> f32 {
     if world.at(p).is_some() {
-        *room = heat.room_temperature(p);
+        // What's under water is as warm as that.
+        *room = heat.room_temperature(p).filter(|_| !world.is_soaked(p));
     } else if !fires.iter().any(|f| off(f.pos, p).as_vec3().length() < SAME_ROOM) {
         // Whatever kept it warm has burned down.
         *room = None;
@@ -607,6 +613,7 @@ impl Sim {
                 smoke: if block == Some(Block::Rack) { heat.smoke_passing(world, &fires, p) } else { 0.0 },
                 rain: weather.at(p.as_vec3()).rain,
                 open: block.is_some() && !world.is_covered(p),
+                flooded: world.is_flooded(p, HANGS),
             };
             stored.leave(around, dt);
             block.is_none_or(Block::holds_things)
@@ -810,7 +817,8 @@ mod tests {
     use crate::{LIT_TORCH, Meat, Piece, TORCH};
 
     /// On a rack under a roof, where it freezes.
-    const HUNG: Around = Around { block: Some(Block::Rack), temperature: -5.0, smoke: 0.0, rain: 0.0, open: false };
+    const HUNG: Around =
+        Around { block: Some(Block::Rack), temperature: -5.0, smoke: 0.0, rain: 0.0, open: false, flooded: false };
     const CRATE: Around = Around { block: Some(Block::Crate), ..HUNG };
     const RAW: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 
@@ -883,6 +891,13 @@ mod tests {
         assert!(thin.item == RAW && (thin.smoked - 0.5).abs() < 0.01, "{thin:?}");
         let stored = left(RAW, smoky(CRATE), SMOKING * 2.0);
         assert_eq!((stored.item, stored.smoked, stored.dried), (RAW, 0.0, 0.0), "it's in a crate");
+    }
+
+    #[test]
+    fn nothing_dries_or_smokes_under_water() {
+        let under = Around { smoke: 1.0, flooded: true, ..HUNG };
+        let stored = left(RAW, under, DRYING + 2.0);
+        assert_eq!((stored.item, stored.smoked, stored.dried), (RAW, 0.0, 0.0));
     }
 
     #[test]

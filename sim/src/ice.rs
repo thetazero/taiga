@@ -6,7 +6,7 @@ use crate::FLAT_SIDES;
 use crate::body::{Body, columns_between};
 use crate::chunk::{ChunkPos, SIZE, in_chunk, nth_column};
 use crate::hash::HashMap;
-use crate::heat::{DEEPEST, MELTING, UNFROZEN, Water};
+use crate::heat::{DEEPEST, MELTING, UNFROZEN, Water, lets_air_by};
 use crate::noise::noise_over;
 use crate::snow::Past;
 use crate::stress::Load;
@@ -225,6 +225,13 @@ impl World {
         (column.into_iter().rev().find(|&p| !self.at(p).is_some_and(Block::is_ice)).unwrap_or(p), false)
     }
 
+    /// Whether so many layers of ice lie in water that's deep enough for them to float, with air over it.
+    fn is_sunk(&self, p: IVec3, layers: u8) -> bool {
+        let above = p + IVec3::Y;
+        let is_open = self.at(above).is_some_and(|b| lets_air_by(b) && !self.is_soaked_with(above, b));
+        is_open && self.is_soaked(p) && self.fill(p) >= f32::from(layers) / 8.0 * 0.9
+    }
+
     /// Let ice float up in water.
     pub fn float_ice(&mut self, p: IVec3, layers: u8) {
         let (to, joins) = self.floats_to(p);
@@ -333,6 +340,12 @@ impl Sim {
                 self.world.float_ice(p + IVec3::Y, layers);
                 continue;
             }
+            if self.world.is_sunk(p, layers) {
+                // That leaves the water.
+                self.world.set(p, Block::Air);
+                self.world.float_ice(p, layers);
+                continue;
+            }
             let seconds = self.time - until;
             heat += if seconds < AWAY {
                 let cold = self.temperature(p) < -0.05;
@@ -384,6 +397,25 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layers_that_water_flows_around_float_up_where_it_is_one_deep() {
+        for (fill, layers, floats) in [(14, 4, true), (4, 6, false)] {
+            let mut sim = crate::made::sim(1, 1);
+            sim.world.prepare(0, 0);
+            let p = IVec3::new(8, crate::made::GROUND + 20, 8);
+            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+                (-1..=1).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
+            }
+            sim.world.set(p + IVec3::Y, Block::Air);
+            sim.world.set(p, Block::Air);
+            sim.world.set_soaked(p, Block::of_ice(layers), Some(fill));
+            sim.time += 2.0 * MELT_EVERY;
+            sim.melt_ice();
+            assert_eq!(sim.world.is_soaked(p), !floats, "{:?}", sim.world.at(p));
+            assert_eq!(sim.world.at(p).is_some_and(Block::is_wet), floats, "{:?}", sim.world.at(p));
+        }
+    }
 
     #[test]
     fn it_has_to_be_thicker_for_more() {

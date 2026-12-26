@@ -682,7 +682,7 @@ impl World {
         if block == Block::Air {
             return self.empty(p);
         }
-        if fill.is_none() && block.holds_water() {
+        if fill.is_none() && !block.is_wet() {
             self.take_from_pool(p);
         }
         self.set(p, block);
@@ -1483,6 +1483,25 @@ mod tests {
             tick(&mut sim);
             assert!(cells.iter().all(|&p| !sim.world.is_wet_at(p)), "{block:?}, {is_icy}");
         }
+    }
+
+    #[test]
+    fn a_dry_room_put_into_a_pond_stays_dry() {
+        let mut sim = made::sim(1, 1);
+        sim.world.prepare(0, 0);
+        let p = IVec3::Y * (made::GROUND + 20);
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            (-1..=5).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
+        }
+        let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
+        (0..5).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
+        (0..5).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Water));
+        tick(&mut sim);
+        let room = [Block::Planks, Block::PineChair, Block::Air, Block::Planks];
+        (0..).zip(room).for_each(|(y, block)| sim.world.set_soaked(p + IVec3::Y * y, block, None));
+        tick(&mut sim);
+        let wet = [0, 1, 2, 3, 4].map(|y| sim.world.is_wet_at(p + IVec3::Y * y));
+        assert_eq!(wet, [false, false, false, false, true]);
     }
 
     #[test]
