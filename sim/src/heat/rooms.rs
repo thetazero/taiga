@@ -389,7 +389,7 @@ impl Surveyed {
 #[derive(Default)]
 pub(super) struct Found {
     pub(super) rooms: Vec<Room>,
-    of: Places<IVec3, usize>,
+    pub(super) of: Places<IVec3, usize>,
 }
 
 impl Found {

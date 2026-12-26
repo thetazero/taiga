@@ -245,6 +245,9 @@ pub const COALS: f32 = 60.0;
 pub const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Ticks between updates of rooms and their temperatures.
 const HEAT_TICKS: u32 = 15;
+/// Of how many times that heat passes, there's one in which it's looked up whether an animal is in a room that nothing warmed
+/// yet. That's every 5 seconds.
+const ROOM_TURNS: u32 = 5 * TICK_RATE as u32 / HEAT_TICKS;
 /// The four cells beside one.
 pub const FLAT_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 /// The middle of the player's body, from their feet.
@@ -827,14 +830,15 @@ impl Sim {
     fn warm(&self) -> impl Iterator<Item = Warm> {
         let players = self.those_up().map(|p| {
             let (pos, heat) = (p.player.head(), heat::PLAYER_HEAT);
-            Warm { pos, heat, flame: None, smoke: 0.0, in_burrow: false }
+            Warm { pos, heat, flame: None, smoke: 0.0, in_burrow: false, waits: false }
         });
         let burrows: PlaceSet<IVec3> =
             self.animals.burrows.iter().filter(|b| !b.tunnel).flat_map(|b| b.way.iter().copied()).collect();
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(move |a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = burrows.contains(&pos);
-            Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow }
+            let is_turn = a.tag.wrapping_add(self.ticks / HEAT_TICKS).is_multiple_of(ROOM_TURNS);
+            Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow, waits: !is_turn }
         });
         let colds = self.animals.all.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));
         let fires = self.all_fires().map(Warm::from);
