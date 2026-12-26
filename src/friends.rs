@@ -1,10 +1,11 @@
-//! The other players: what they look like, doing what they do. And the player, as they see themselves in bed.
+//! The other players: what they look like, doing what they do. And the player, as they see themselves in bed, or from outside.
 
 use crate::figure::{self, Limb};
 use crate::hand;
 use crate::held::{self, Held};
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex};
+use crate::perspective::Viewpoint;
 use crate::{climbing, fishing, textures, thermal};
 use glam::{IVec3, Mat3, Quat, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
@@ -286,10 +287,15 @@ pub fn seen(sim: &Sim) -> impl Iterator<Item = Someone<'_>> {
     sim.others().filter(|p| !p.is_dead && !p.player.is_spectating())
 }
 
-/// All of them, and the player if they're in bed, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
+/// The same with the player, if they're seen from outside: `shows_player` is as of `Viewpoint`.
+fn seen_with(sim: &Sim, shows_player: bool) -> impl Iterator<Item = Someone<'_>> {
+    seen(sim).chain(shows_player.then(|| sim.me()))
+}
+
+/// All of them, and the player if they're in bed or seen from outside, `t` (0 to 1) of the way from the last tick to this one.
+pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
-    for who in seen(sim).filter(|p| p.player.pos.distance(eye) < SEEN) {
+    for who in seen_with(sim, view.shows_player).filter(|p| p.player.pos.distance(view.eye) < SEEN) {
         paint_one(&mut out, sim, lights, &who, false, t);
     }
     if let Some(me) = sim.someone(sim.id).filter(|me| me.sleep.is_some() && !me.is_dead) {
@@ -369,8 +375,8 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
 }
 
 /// The tips of the burning torches and candles in their hands, and how high the flames are.
-pub fn torch_tips(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, TorchKind, f32)> {
-    seen(sim).filter(|p| p.sleep.is_none()).flat_map(move |who| {
+pub fn torch_tips(sim: &Sim, shows_player: bool, t: f32) -> impl Iterator<Item = (Point, TorchKind, f32)> {
+    seen_with(sim, shows_player).filter(|p| p.sleep.is_none()).flat_map(move |who| {
         let pose = Pose::of(sim, &who, t);
         let hands = [(false, who.inventory.held()), (true, who.inventory.off_hand())];
         let burning = hands.into_iter().filter_map(|(is_left, item)| match item?.torch()? {
@@ -381,12 +387,13 @@ pub fn torch_tips(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, TorchKind, 
     })
 }
 
-/// Where the nearest torches in hands are, from the eye, and how bright. The player's own is first, if they're `playing`.
+/// Where the nearest torches in hands are, from the eye, and how bright. The player's own is first, if they're `playing`, and
+/// always at their own eyes, so that it lights as much however they're seen.
 pub fn torches(sim: &Sim, eye: Point, playing: bool, t: f32) -> [Vec4; TORCHES] {
     let mut torches = [Vec4::ZERO; TORCHES];
-    torches[0].w = if playing { sim.held_flame() } else { 0.0 };
+    torches[0] = (sim.eye(t) - eye).extend(if playing { sim.held_flame() } else { 0.0 });
     let mut others: Vec<_> =
-        torch_tips(sim, t).map(|(tip, kind, high)| (tip - eye).extend(high * kind.brightness())).collect();
+        torch_tips(sim, false, t).map(|(tip, kind, high)| (tip - eye).extend(high * kind.brightness())).collect();
     others.sort_by(|a, b| a.truncate().length().total_cmp(&b.truncate().length()));
     for (torch, other) in torches[1..].iter_mut().zip(others) {
         *torch = other;
@@ -395,9 +402,9 @@ pub fn torches(sim: &Sim, eye: Point, playing: bool, t: f32) -> [Vec4; TORCHES] 
 }
 
 /// Their fishing lines.
-pub fn lines(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
+pub fn lines(sim: &Sim, lights: &Lights, shows_player: bool, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
-    for who in seen(sim) {
+    for who in seen_with(sim, shows_player) {
         if let Some(line) = who.line {
             let (hand, turn) = Pose::of(sim, &who, t).hand(false);
             out.extend(fishing::paint_line(sim, lights, line, hand + turn * Vec3::Y * fishing::TIP, t));
