@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::f32::consts::FRAC_PI_2;
 
 /// How many cells one looks at, at most: for something, and for somewhere around it to go. Once all have looked at as
 /// many for something in a tick, the rest have to wait for the next.
@@ -75,7 +76,7 @@ const KEEPS_DIGGING: f32 = 5.0;
 const CLEAR_AHEAD: [f32; 2] = [3.0, 1.0];
 const CHECKS: f32 = 0.5;
 /// By how much they turn aside for that, in radians: never back to what they run from.
-const TURNS_ASIDE: [f32; 5] = [0.0, 0.4, 0.8, 1.2, 1.55];
+const TURNS_ASIDE: [f32; 5] = [0.0, 0.4, 0.8, 1.2, FRAC_PI_2];
 /// How close they come to the middle of a cell before they go on.
 const ARRIVES: f32 = 0.3;
 
@@ -363,11 +364,12 @@ impl<'a> Ground<'a> {
         })
     }
 
-    /// Whether something this wide gets straight on this way for so many blocks, and if so, whether it goes into water there.
+    /// Whether something this wide gets straight on this way for so many blocks, and if so, whether it goes
+    /// into water there, or doesn't get out if it's in some.
     fn runs_on(&self, pos: Point, width: f32, way: Vec3, far: f32) -> Option<bool> {
         let start = self.treads.at(self.start(pos, width)?)?;
-        let aside = Vec3::new(-way.z, 0.0, way.x) * (width / 2.0 - GAP);
-        let mut is_wet = false;
+        let aside = aside(way, width);
+        let (mut meets_water, mut ends_wet) = (false, false);
         for (side, falls) in [(Vec3::ZERO, DOWN as f32), (aside, f32::INFINITY), (-aside, f32::INFINITY)] {
             let mut here = start;
             for i in 1..=(far / CHECKS) as i32 {
@@ -379,10 +381,11 @@ impl<'a> Ground<'a> {
                         && (self.gait.fits_flaps || !spot.is_flap())
                 };
                 here = *self.treads.column(p.x, p.z).iter().rev().find(gets_to)?;
-                is_wet |= here.is_wet();
+                meets_water |= here.is_wet();
             }
+            ends_wet |= side == Vec3::ZERO && here.is_wet();
         }
-        Some(is_wet)
+        Some(if start.is_wet() { ends_wet } else { meets_water })
     }
 
     /// The cell that an animal here counts as in: the one it stands on most.
@@ -890,6 +893,11 @@ impl World {
     }
 }
 
+/// How far it is from the middle of something this wide to its right side, as it goes this way.
+fn aside(way: Vec3, width: f32) -> Vec3 {
+    Vec3::new(-way.z, 0.0, way.x) * (width / 2.0 - GAP)
+}
+
 /// The ways that lead away from something, the straightest first. Of two that are as good, it's the one on the side that
 /// it's `going` to already.
 fn ways_off(away: Vec3, going: Vec3) -> impl Iterator<Item = Vec3> {
@@ -959,7 +967,7 @@ impl Animal {
             // Not onto the edge of what's next to it.
             return ((center(next) - self.pos).with_y(0.0) * 4.0).clamp_length_max(speed);
         }
-        self.hops = self.rise_to(world, next) > STEP || self.can_get_over(world, way);
+        self.hops = self.rise_to(world, next) > STEP || self.can_get_over(world, Vec3::ZERO, way);
         way * speed
     }
 
@@ -970,16 +978,12 @@ impl Animal {
         let away = (self.pos - from).with_y(0.0).try_normalize().unwrap_or(heading::ahead(self.heading));
         let (gait, width) = (self.gait(), self.size().0);
         let ground = Ground::new(world, &gait);
-        let way = CLEAR_AHEAD.into_iter().find_map(|far| {
-            let open = |way: Vec3| Some((way, ground.runs_on(self.pos, width, way, far)?));
-            // Only into water if there's nowhere else to go.
-            let mut wet = None;
-            let dry = ways_off(away, self.velocity).filter_map(open).find(|&(way, is_wet)| {
-                wet = wet.or(is_wet.then_some(way));
-                !is_wet
-            });
-            dry.map(|d| d.0).or(wet)
-        });
+        let find = |wet: bool| {
+            let is_open = |way: Vec3, far| ground.runs_on(self.pos, width, way, far) == Some(wet);
+            CLEAR_AHEAD.into_iter().find_map(|far| ways_off(away, self.velocity).find(|way| is_open(*way, far)))
+        };
+        // Only into water if there's nowhere else to go.
+        let way = find(false).or_else(|| find(true));
         let Some(way) = way else { return Vec3::ZERO };
         // As in `walk`: what's in its way over the snow may not be on the ground.
         if self.blocked
@@ -987,7 +991,9 @@ impl Animal {
         {
             self.level = Some(under.y as f32);
         }
-        self.hops = self.can_get_over(world, way);
+        // What only one side of it runs into is in its way too.
+        let aside = aside(way, width);
+        self.hops = [Vec3::ZERO, aside, -aside].into_iter().any(|side| self.can_get_over(world, side, way));
         way * speed
     }
 
@@ -1003,10 +1009,10 @@ impl Animal {
         if is_snowy { less_deep(up, self.floats_deep()) } else { up }
     }
 
-    /// Whether what's right ahead isn't too high.
-    fn can_get_over(&self, world: &World, way: Vec3) -> bool {
+    /// Whether what's right ahead isn't too high, as seen from so far to a side of its middle.
+    fn can_get_over(&self, world: &World, side: Vec3, way: Vec3) -> bool {
         let gait = self.gait();
-        let ahead = (self.pos + way * (self.size().0 / 2.0 + 0.3)).floor().as_ivec3();
+        let ahead = (self.pos + side + way * (self.size().0 / 2.0 + 0.3)).floor().as_ivec3();
         let ground = Ground::new(world, &gait);
         let top = |y: i32| y as f32 + ground.filled(ahead.with_y(y));
         let filled = |y: &i32| top(*y) > *y as f32;
@@ -1416,7 +1422,7 @@ mod tests {
     fn it_turns_aside_as_little_as_it_can_and_never_back() {
         let ways: Vec<_> = ways_off(Vec3::X, Vec3::new(0.5, 0.0, 1.0)).collect();
         assert!(ways[0].distance(Vec3::X) < 1e-5);
-        assert!(ways.windows(2).all(|w| w[0].x >= w[1].x - 1e-5) && ways.iter().all(|w| w.x > 0.0));
+        assert!(ways.windows(2).all(|w| w[0].x >= w[1].x - 1e-5) && ways.iter().all(|w| w.x > -1e-5));
         assert!(ways[1].z > 0.0 && ways[2].z < 0.0, "first the way it's going");
     }
 
@@ -1442,6 +1448,51 @@ mod tests {
         wall(&mut sim, middle + IVec3::X * 10, -20..=20, 1, Block::Stone);
         let past = runs(&sim, middle, 4.0);
         assert!(past.x > 12.0, "{past}");
+    }
+
+    #[test]
+    fn a_deer_jumps_onto_what_only_its_side_runs_into() {
+        let (mut sim, middle) = bare();
+        // It runs along the middle of the cells at z = 0, half a block from this.
+        wall(&mut sim, middle + IVec3::X * 4, 1..=1, 1, Block::Stone);
+        let mut deer = Animal::at(Kind::Deer, center(middle) + Vec3::new(3.0, 0.0, 0.3));
+        deer.run_from(&sim.world, deer.pos + Vec3::X * -5.0, 6.0);
+        assert!(deer.hops);
+    }
+
+    #[test]
+    fn a_deer_right_at_a_wall_runs_along_it() {
+        let (mut sim, middle) = bare();
+        wall(&mut sim, middle + IVec3::X, -10..=10, 4, Block::Stone);
+        let mut deer = Animal::at(Kind::Deer, center(middle));
+        deer.pos += Vec3::X * (0.5 - deer.size().0 / 2.0 - GAP);
+        let way = deer.run_from(&sim.world, deer.pos + Vec3::X * -5.0, 6.0);
+        assert!(way.z.abs() > 5.9, "{way}");
+    }
+
+    #[test]
+    fn a_deer_only_runs_into_water_if_it_has_to_and_gets_out_where_its_near() {
+        let (mut sim, middle) = bare();
+        // Water all along the east, over a floor.
+        for (x, z) in (2..=12).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+            sim.world.put(middle + IVec3::new(x, -2, z), Block::Stone);
+            sim.world.put(middle + IVec3::new(x, -1, z), Block::Water);
+        }
+        let way = |sim: &Sim, at: IVec3, from: IVec3| {
+            let mut deer = Animal::at(Kind::Deer, center(at));
+            deer.run_from(&sim.world, center(at + from), 1.0)
+        };
+        let along = way(&sim, middle + IVec3::X, IVec3::X * -5);
+        assert!(along.x < 0.1 && along.length() > 0.9, "{along}");
+        // The bank is only so long.
+        for z in [-2, 2] {
+            wall(&mut sim, middle + IVec3::X, z..=z, 4, Block::Stone);
+        }
+        let narrow = way(&sim, middle + IVec3::X, IVec3::X * -5);
+        assert!(narrow.x < 0.1 && narrow.length() > 0.9, "{narrow}");
+        // From in there, with the danger to the south, land is to the west.
+        let out = way(&sim, middle + IVec3::new(3, -1, 10), IVec3::Z * 5);
+        assert!(out.x < -0.5, "{out}");
     }
 
     #[test]

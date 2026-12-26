@@ -16,7 +16,7 @@ use crate::food::Holder;
 use crate::forage::Plant;
 use crate::geese::{Flock, Plan, Raft};
 use crate::hands::march;
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::herding::{Gathering, Headway};
 use crate::item::Item;
 use crate::kills::{Grip, Kill};
@@ -2118,9 +2118,13 @@ impl Sim {
                 self.make_noise(Sound::Leap, animal.pos);
             }
         }
+        let mut warned = HashSet::default();
         for alarm in std::mem::take(&mut self.animals.alarms) {
             all.iter_mut().for_each(|a| a.hear_alarm(&self.world, &alarm));
-            self.leave_danger(&alarm);
+            // Many of a herd may notice the same at once.
+            if alarm.herd.is_some_and(|tag| warned.insert(tag)) {
+                self.leave_danger(&alarm);
+            }
         }
         self.hear_songs(&mut all);
         for (i, biter) in bitten {
@@ -3325,7 +3329,6 @@ fn flees_at(kind: Kind, speed: f32, stamina: f32) -> f32 {
 mod tests {
     use super::*;
 
-    use crate::hash::HashSet;
     use crate::{DAY, Input, Metal, made};
 
     #[test]
