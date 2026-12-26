@@ -655,7 +655,7 @@ impl Sim {
     }
 
     /// Find out which squares have their land loaded by now.
-    fn find_squares(&mut self) {
+    pub(crate) fn find_squares(&mut self) {
         let mut here: HashSet<_> = self.world.chunks.loaded().map(|pos| square_of(*pos)).collect();
         here.retain(|square| self.world.has_land_around(middle_of(*square), SQUARE_REACHES));
         let lodges = &mut self.animals.ecology.lodges;
@@ -722,7 +722,6 @@ impl Sim {
                 self.world.lay(lodge, stored);
             }
         }
-        self.find_squares();
         self.keep_open();
     }
 
@@ -1080,6 +1079,7 @@ mod tests {
     /// See to the lodges, and to all squares that were loaded.
     fn settle(sim: &mut Sim) {
         sim.tick_lodges();
+        sim.find_squares();
         while !sim.animals.ecology.lodges.unseen.is_empty() {
             sim.look_at_squares();
         }

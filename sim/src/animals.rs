@@ -1966,6 +1966,9 @@ impl Sim {
         self.tick_flocks();
         self.tick_burrows();
         self.tick_nests();
+        if self.ticks.is_multiple_of(COMES_TICKS) {
+            self.tick_lodges();
+        }
         self.animals.looks.set(0);
         self.find_bed_for_young();
         self.claim_beds();
@@ -3155,7 +3158,7 @@ impl Sim {
         // What's loaded first needs it right away.
         self.read_land_on(self.world.forage.shares.is_empty());
         if self.ticks.is_multiple_of(COMES_TICKS) {
-            self.tick_lodges();
+            self.find_squares();
             self.tick_dragons(&crowd);
             self.plan_hunts(COMES_TICKS as f32 * TICK);
         }
