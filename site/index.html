@@ -37,9 +37,9 @@
 
   .version { --dot: round(down, 4px, var(--pixel)); font-size: calc(8 * var(--dot)); margin-top: calc(4 * var(--dot)); text-indent: var(--dot); color: var(--yellow); text-shadow: calc(var(--dot) / 2) calc(var(--dot) / 2) #000c; }
 
-  /* Only until the server opens. */
-  .opens { width: fit-content; max-width: 100%; margin: 0 auto var(--gap); padding: calc(7 * var(--dot)) calc(6 * var(--dot)); background: var(--button); line-height: 1.4; }
-  .opens time { --dot: round(down, 5px, var(--pixel)); display: block; font-size: calc(8 * var(--dot)); line-height: 1.6; text-indent: var(--dot); color: var(--yellow); }
+  /* Only until the server opens, in place of the version. */
+  .opens { white-space: nowrap; }
+  .opens:not([hidden]) + p { display: none; }
 
   /* Heat is on the left of the bar. */
   .heat { --at: 50%; }
@@ -99,7 +99,8 @@
     .pair, .pair + .pair { grid-template-columns: 1fr; height: auto; }
     .pair figure, .whole { aspect-ratio: 4 / 3; }
     .space { padding: 10vh 16px 7vh; }
-    .opens time { --dot: round(down, 2.5px, var(--pixel)); }
+    .opens { --dot: round(down, 3px, var(--pixel)); }
+    .opens time { display: block; margin-top: calc(2 * var(--dot)); }
     nav { flex-direction: column; align-items: center; }
     h1 { --dot: round(down, 8px, var(--pixel)); }
     .tall { aspect-ratio: 3 / 4; }
@@ -117,16 +118,14 @@
     </video>
     <div>
       <h1>TAIGA</h1>
+      <div class="version opens" role="timer" hidden>Opens in <time></time></div>
       <p class="version">{version}</p>
     </div>
-    <div>
-      <div class="opens" role="timer" hidden>Server opens in <time></time> <span></span></div>
-      <nav aria-label="Download">
-        <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-windows.zip">Windows</a>
-        <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-mac.zip">Mac</a>
-        <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-linux.tar.gz">Linux</a>
-      </nav>
-    </div>
+    <nav aria-label="Download">
+      <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-windows.zip">Windows</a>
+      <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-mac.zip">Mac</a>
+      <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-linux.tar.gz">Linux</a>
+    </nav>
   </header>
   <figure class="whole"><img src="pictures/rain.webp" srcset="pictures/rain-small.webp 1200w, pictures/rain.webp 2560w" alt="Two people row on a lake, in the rain, by a wooden house with a red roof, a greenhouse and a pier"></figure>
   <div class="pair">
@@ -188,8 +187,7 @@
     if (Number.isNaN(at)) return;
     const ahead = Date.now() - (Date.parse(answer.headers.get('date')) || Date.now());
     const opens = document.querySelector('.opens');
-    opens.querySelector('span').textContent =
-      new Date(at).toLocaleString('en', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    opens.title = new Date(at).toLocaleString('en', { dateStyle: 'full', timeStyle: 'short' });
     const show = () => {
       const left = Math.ceil((at - (Date.now() - ahead)) / 1000);
       opens.hidden = left <= 0;
