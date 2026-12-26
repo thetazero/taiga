@@ -201,7 +201,8 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
         assert!(sim.falling_blocks.iter().all(|f| f.block.is_leaves() && !near(f.pos)), "{day}");
         assert!(!sim.creaks.iter().any(|c| near(c.at.as_vec3().into())), "{day}");
 
-        let loaded = common::load(&sim.save(), 5).unwrap();
+        let mut loaded = common::load(&sim.save(), 5).unwrap();
+        common::settle(&mut loaded);
         let again = &loaded.animals.ecology.lodges.all[i];
         assert_eq!((again.middle, pile(&loaded)), (l.middle, pile(&sim)));
         assert_eq!(loaded.world.at(l.middle + IVec3::Y * 2), sim.world.at(l.middle + IVec3::Y * 2));
