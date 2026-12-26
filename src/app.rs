@@ -256,6 +256,7 @@ impl Screen {
             questions.extend(audio.ask());
             client.ask(questions);
         }
+        self.renderer.debug.ticks = client.ticks_per_second();
         let sim: &Sim = client;
         let frame = match self.surface.get_current_texture() {
             Frame::Success(frame) | Frame::Suboptimal(frame) => frame,
