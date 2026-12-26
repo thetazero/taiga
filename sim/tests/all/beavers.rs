@@ -112,11 +112,11 @@ fn beavers_can_be_hunted() {
 /// that's just come up in front of it.
 fn lodge(day: f64, far: f32) -> (Sim, usize) {
     let mut sim = common::new(8);
-    sim.animals.spawning = false;
     sim.time = day * DAY;
     // One that lives at the shore of a lake gets a lodge there once that's loaded.
     let shore = common::lake() + IVec3::X * (made::LAKE as i32 - 4);
-    sim.player.pos = sim.world.prepare(shore.x + 30, shore.z);
+    // All land that it looks at has to be loaded.
+    sim.player.pos = sim.world.prepare(shore.x + 3, shore.z);
     common::settle(&mut sim);
     sim.animals.all = vec![Animal::at(Kind::Beaver, shore.as_vec3() + Vec3::new(0.5, 0.0, 0.5))];
     for _ in 0..20 * 60 {
@@ -126,6 +126,7 @@ fn lodge(day: f64, far: f32) -> (Sim, usize) {
         sim.time = day * DAY;
         tick(&mut sim);
     }
+    sim.animals.spawning = false;
     let l = sim.animals.ecology.lodges.all.first().expect("it has one");
     let (x, z) = (l.middle.x - l.out.x * far as i32, l.middle.z - l.out.z * far as i32);
     let at = (l.middle + l.out * 6).as_vec3() + Vec3::new(0.5, 0.0, 0.5);

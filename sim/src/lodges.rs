@@ -631,6 +631,10 @@ impl Sim {
     /// Let the next beaver without a lodge look for a bit, and build one if it finds a place, but not right by a player. It
     /// waits until all land is loaded that it looks at.
     pub(crate) fn look_for_lodge(&mut self) {
+        if self.animals.are_aside() {
+            // It's to be known how many live there.
+            return;
+        }
         let lodges = &mut self.animals.ecology.lodges;
         let Some(mut search) = lodges.searches.pop_front() else { return };
         let from = search.pos.floor().as_ivec2();
@@ -1070,7 +1074,7 @@ mod tests {
         let mut sim = made::sim(1, 3);
         sim.time = day * DAY;
         sim.world.time = sim.time;
-        load(&mut sim, 4);
+        load(&mut sim, LOOKS_IN);
         for i in 0..beavers {
             sim.animals.all.push(Animal::at(Kind::Beaver, shore().with_y(65.0)));
             sim.animals.tagged(i);
@@ -1117,7 +1121,7 @@ mod tests {
         let before = count(&sim);
         settle(&mut sim);
         assert!(lodges(&mut sim).is_empty() && count(&sim) == before);
-        load(&mut sim, 4);
+        load(&mut sim, LOOKS_IN);
         settle(&mut sim);
         assert_eq!(lodges(&mut sim).len(), 1);
     }
