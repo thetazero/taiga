@@ -546,6 +546,9 @@ pub struct ChunkManager {
     stored: HashMap<ChunkPos, Stored>,
     /// Those of them whose blocks may be let go of, if they still can be by then.
     idle: Queue,
+    /// Those of them that are needed where the players are, as by `is_by_loaded`, so they aren't in `idle`: there can be more of
+    /// them than are kept there. Some may be gone since.
+    needed: HashSet<ChunkPos>,
     /// Those of them that are yet to be packed.
     unpacked: Vec<ChunkPos>,
     /// Whether it only has what a server told of. Then there are no others than those that are loaded.
@@ -622,6 +625,7 @@ impl ChunkManager {
             loaded: HashMap::default(),
             stored: HashMap::default(),
             idle: Queue::default(),
+            needed: HashSet::default(),
             unpacked: Vec::new(),
             is_told: false,
             dirty: HashSet::default(),
@@ -809,7 +813,20 @@ impl ChunkManager {
 
     fn store(&mut self, pos: ChunkPos, chunk: Stored) {
         self.stored.insert(pos, chunk);
-        self.idle.add(pos);
+        if self.is_by_loaded(&self.centers, pos) {
+            self.needed.insert(pos);
+        } else {
+            self.idle.add(pos);
+        }
+    }
+
+    /// Those that were needed may be idle, now that the players or what's kept are elsewhere.
+    fn sort_needed(&mut self) {
+        let needed = std::mem::take(&mut self.needed);
+        let there = needed.into_iter().filter(|pos| self.stored.contains_key(pos));
+        let (needed, idle): (_, HashSet<_>) = there.partition(|pos| self.is_by_loaded(&self.centers, *pos));
+        self.needed = needed;
+        self.stay_idle(idle);
     }
 
     /// Whether what's kept by chunk may be needed of one, as it's so close to those that are loaded: rivers and trees go on
@@ -860,8 +877,9 @@ impl ChunkManager {
     /// Those that are needed stay. All of them have to be in the world's file as they are now. Returns how many it let go of.
     pub(crate) fn let_go_of_blocks(&mut self, centers: &[ChunkPos], some: Vec<ChunkPos>) -> usize {
         let some = some.into_iter().filter(|pos| self.stored.contains_key(pos));
-        let (stay, go): (Vec<_>, Vec<_>) =
-            some.partition(|pos| self.is_on_way(pos) || self.is_by_loaded(centers, *pos));
+        let (needed, rest): (Vec<_>, Vec<_>) = some.partition(|pos| self.is_by_loaded(centers, *pos));
+        self.needed.extend(needed);
+        let (stay, go): (Vec<_>, Vec<_>) = rest.into_iter().partition(|pos| self.is_on_way(pos));
         self.stay_idle(stay);
         go.iter().for_each(|pos| self.drop_blocks(pos));
         go.len()
@@ -1030,6 +1048,7 @@ impl ChunkManager {
         self.centers = centers.to_vec();
         let gone: Vec<_> = self.loaded.keys().copied().filter(|pos| !self.stays(centers, pos)).collect();
         gone.iter().for_each(|pos| self.evict(pos));
+        self.sort_needed();
         for pos in std::mem::take(&mut self.noted) {
             if !self.is_loaded(&pos) {
                 self.events.push(ChunkEvent::Noted { pos, kept: self.has(&pos) });
@@ -1265,6 +1284,31 @@ mod tests {
         assert_eq!(queue.next(SPARE), (0..LEAVES).map(at).collect::<Vec<_>>());
         assert_eq!(queue.next(SPARE), [at(LEAVES), at(LEAVES + 1)]);
         assert!(queue.next(SPARE).is_empty());
+    }
+
+    #[test]
+    fn those_by_what_is_loaded_do_not_push_out_what_someone_brought() {
+        let mut chunks = ChunkManager::told(Arc::new(Land::new(1)), 20);
+        chunks.move_to(&[HERE]);
+        let blocks = Stored::Whole(Arc::new(Chunk::default()));
+        let needed = HERE.within(20 + 2 * MARGIN);
+        assert!(needed.len() > SPARE_BLOCKS);
+        let brought = ChunkPos::new(100, 0);
+        chunks.store(brought, blocks.clone());
+        needed.iter().for_each(|pos| chunks.store(*pos, blocks.clone()));
+        let let_go = |chunks: &mut ChunkManager, centers: &[ChunkPos]| {
+            (0..20).for_each(|_| {
+                let some = chunks.find_idle();
+                chunks.let_go_of_blocks(centers, some);
+            });
+        };
+        let_go(&mut chunks, &[HERE]);
+        assert!(chunks.has(&brought) && needed.iter().all(|pos| chunks.has(pos)));
+        // Once nobody is near those, they go like all others.
+        let away = [ChunkPos::new(200, 0)];
+        chunks.move_to(&away);
+        let_go(&mut chunks, &away);
+        assert_eq!((chunks.in_memory().count(), chunks.needed.len()), (SPARE_BLOCKS, 0));
     }
 
     #[test]
