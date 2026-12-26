@@ -1378,6 +1378,8 @@ fn a_bear_that_a_wolf_bit_does_not_blame_the_player() {
     let (mut sim, feet) = flat(DAYTIME, Block::Stone);
     add(&mut sim, Kind::Bear, feet, 0.0, 8.0);
     add(&mut sim, Kind::Wolf, feet, 0.0, 10.5);
+    // Whoever strikes first, it lives to bite back.
+    sim.animals.all[1].health = 10.0 * Kind::Wolf.health();
     let mut bitten = false;
     for _ in 0..20 {
         assert!(wait(&mut sim, 1));
