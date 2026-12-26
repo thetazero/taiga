@@ -1,7 +1,9 @@
 //! What a server counts of itself, and tells at `/metrics`: see `taiga-metrics` for how. The game counts it too, as that costs
 //! next to nothing, but tells nobody.
 
+use std::hash::{BuildHasher, RandomState};
 use std::net::{Ipv4Addr, TcpListener};
+use std::sync::LazyLock;
 use std::time::Instant;
 use taiga_metrics::{Counter, Gauge, Histogram, Page, Seconds};
 
@@ -31,6 +33,14 @@ pub(crate) static PLAYERS: Gauge = Gauge::new();
 pub(crate) static ANIMALS_NOW: Gauge = Gauge::new();
 pub(crate) static CHUNKS_LOADED: Gauge = Gauge::new();
 
+/// Which running server this is: another each time one starts, and the same until it stops.
+static POD: LazyLock<String> = LazyLock::new(new_pod);
+
+fn new_pod() -> String {
+    // Each `RandomState` is different.
+    format!("{:016x}", RandomState::new().hash_one(0))
+}
+
 /// Tells how long each part of something took, one after the other.
 pub(crate) struct Lap(Instant);
 
@@ -54,6 +64,8 @@ pub fn serve(port: u16) -> std::io::Result<()> {
 
 fn page() -> String {
     let mut page = Page::default();
+    let labels = [("version", env!("TAIGA_VERSION_NAME")), ("pod", POD.as_str())];
+    page.info("taiga_server_info", "Which version it runs, and which running server it is.", &labels);
     page.add("taiga_tick_seconds", "How long ticks took. 60 a second are due while anyone is there.", &TICK);
     page.add("taiga_late_ticks_total", "Ticks that took longer than there is for one.", &LATE);
     page.add("taiga_tick_weather_seconds_total", "Time in ticks for weather and snow.", &WEATHER);
@@ -95,6 +107,15 @@ mod tests {
     fn memory_is_read_from_what_linux_says() {
         assert_eq!(resident("Name:\ttaiga-server\nVmHWM:\t    9000 kB\nVmRSS:\t    2048 kB\n"), Some(2 << 20));
         assert_eq!(resident("Name:\ttaiga-server\n"), None);
+    }
+
+    #[test]
+    fn it_says_its_version_and_which_server_it_is_until_it_stops() {
+        let info = || page().lines().find(|line| line.starts_with("taiga_server_info{")).unwrap().to_string();
+        let told = info();
+        assert!(told.contains(concat!("version=\"", env!("TAIGA_VERSION_NAME"), "\"")), "{told}");
+        assert_eq!(told, info());
+        assert_ne!(new_pod(), new_pod());
     }
 
     #[test]
