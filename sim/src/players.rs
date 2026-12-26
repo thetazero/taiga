@@ -212,7 +212,7 @@ impl Someone<'_> {
     }
 
     /// All that can be hit of them. In bed, that's all of the two cells of it, or the bed would be in the way.
-    fn bodies(&self) -> impl Iterator<Item = Body> {
+    pub(crate) fn bodies(&self) -> impl Iterator<Item = Body> + use<> {
         let up = self.body();
         let (first, second) = match self.sleep.map(|sleep| sleep.halves()) {
             Some(halves) => {
@@ -832,24 +832,61 @@ mod tests {
         assert_eq!(sim.victim_in_reach(), None, "nothing is left of the dead");
     }
 
-    #[test]
-    fn who_sleeps_is_hit_in_their_bed_and_not_where_they_got_in() {
+    /// The friend sleeps, in a bed with this head and foot, away from where they got in.
+    fn friend_in_bed() -> (Sim, [IVec3; 2]) {
         let mut sim = two(3.0);
-        let stood = friend(&mut sim, |sim| sim.player.pos);
         let foot = sim.player.pos.floor().as_ivec3() - IVec3::X * 2;
         let head = foot + IVec3::Z;
         for (p, is_head) in [(foot, false), (head, true)] {
             sim.world.set(p, Block::of_bed(is_head, IVec3::Z));
-            sim.world.set(p + IVec3::Y, Block::Air);
+            (1..5).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
         }
         sim.time = 0.95 * DAY;
         friend(&mut sim, |sim| sim.go_to_sleep(head));
         assert!(friend(&mut sim, |sim| sim.sleep.is_some()));
+        (sim, [head, foot])
+    }
+
+    #[test]
+    fn who_sleeps_is_hit_in_their_bed_and_not_where_they_got_in() {
+        let (mut sim, bed) = friend_in_bed();
+        let stood = friend(&mut sim, |sim| sim.player.pos);
         sim.player.look_at(stood + Vec3::Y);
         assert_eq!(sim.victim_in_reach(), None);
-        for p in [head, foot] {
+        for p in bed {
             sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.4, 0.5));
             assert_eq!(sim.victim_in_reach(), Some(crate::damage::Victim::Player(FRIEND)), "{p}");
+        }
+        let shown: Vec<_> = sim.hitboxes(1.0).into_iter().map(|h| h.at).collect();
+        let at = |p: IVec3| Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        assert!(bed.iter().all(|&p| shown.iter().any(|h| h.distance(at(p)) < 0.01)), "{shown:?}");
+    }
+
+    #[test]
+    fn what_falls_on_a_bed_hurts_who_is_in_it_once() {
+        let lost = |half: usize, beside: IVec3, up: i32| {
+            let (mut sim, bed) = friend_in_bed();
+            let over = bed[half] + beside + IVec3::Y * (1 + up);
+            (0..4).for_each(|y| sim.world.set(bed[half] + beside + IVec3::Y * (y + 1), Block::Air));
+            if beside != IVec3::ZERO {
+                sim.world.set(bed[half] + beside, Block::Air);
+            }
+            let before = friend(&mut sim, |sim| sim.vitals.health);
+            sim.drop_block(Block::Stone, over);
+            let mut hits = 0;
+            let mut last = before;
+            for _ in 0..90 {
+                sim.tick_falling_blocks();
+                let health = friend(&mut sim, |sim| sim.vitals.health);
+                hits += u32::from(health < last);
+                last = health;
+            }
+            assert!(sim.falling_blocks.is_empty());
+            hits
+        };
+        for half in [0, 1] {
+            assert_eq!([1, 2, 3].map(|up| lost(half, IVec3::ZERO, up)), [1; 3], "{half}");
+            assert_eq!(lost(half, IVec3::X, 2), 0, "beside {half}");
         }
     }
 

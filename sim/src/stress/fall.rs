@@ -86,10 +86,12 @@ impl FallingBlock {
         self.pos + Vec3::splat(0.5)
     }
 
-    /// Whether it only now hits a body, which was there a tick ago, so that it hurts each once.
-    fn hits(&self, body: Body, was_at: Point) -> bool {
-        let overlap = |pos: Point, body: Body| body.touches(pos, Vec3::ONE);
-        overlap(self.pos, body) && !overlap(self.previous_pos, Body { pos: was_at, ..body })
+    /// Whether it only now hits any of someone's bodies, which have moved by this much since a tick ago, so that it hurts each
+    /// once.
+    fn hits(&self, bodies: &[Body], moved: Vec3) -> bool {
+        let overlap =
+            |pos: Point, moved: Vec3| bodies.iter().any(|b| Body { pos: b.pos + -moved, ..*b }.touches(pos, Vec3::ONE));
+        overlap(self.pos, Vec3::ZERO) && !overlap(self.previous_pos, moved)
     }
 }
 
@@ -167,9 +169,20 @@ impl Sim {
         self.falling_blocks.push(FallingBlock { block, pos: pos.into(), previous_pos: pos.into(), speed: 0.0, gives });
     }
 
-    fn tick_falling_blocks(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn drop_block(&mut self, block: Block, p: IVec3) {
+        self.world.set(p, block);
+        self.let_fall(p);
+    }
+
+    pub(crate) fn tick_falling_blocks(&mut self) {
         let mut hit = Vec::new();
-        let players = self.those_up().map(|p| (Victim::Player(p.id), p.body(), p.was_at()));
+        // Narrower than a cell, so that what falls beside a bed misses who's in it.
+        let narrow = |body: Body| Body { width: body.width.min(0.9), ..body };
+        let players = self.those_up().map(|p| {
+            let bodies: Vec<_> = p.bodies().map(narrow).collect();
+            (Victim::Player(p.id), bodies, p.body().pos - p.was_at())
+        });
         let players: Vec<_> = players.collect();
         let world = &self.world;
         for falling in &mut self.falling_blocks {
@@ -178,9 +191,10 @@ impl Sim {
             falling.pos.y -= falling.speed * TICK;
             let hurts = hurts(falling.block, falling.speed);
             let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
-            let animals = animals.map(|(i, a)| (Victim::Animal(i), a.body(), a.previous_pos));
-            let those = animals.chain(players.iter().copied()).filter(|(_, body, was_at)| falling.hits(*body, *was_at));
-            hit.extend(those.map(|(who, ..)| (who, hurts, falling.middle())));
+            let animals = animals.filter(|(_, a)| falling.hits(&[a.body()], a.pos - a.previous_pos));
+            let players = players.iter().filter(|(_, bodies, moved)| falling.hits(bodies, *moved));
+            let those = animals.map(|(i, _)| Victim::Animal(i)).chain(players.map(|(who, ..)| *who));
+            hit.extend(those.map(|who| (who, hurts, falling.middle())));
         }
         let holds = |f: &mut FallingBlock| {
             let cell = f.pos.floor().as_ivec3();
