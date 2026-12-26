@@ -327,8 +327,8 @@ impl Sim {
             Question::Surfaces => {
                 let here = self.player.pos.floor().as_ivec3();
                 let is_seen =
-                    |s: &Surface| wrap(s.x - here.x).abs().max(wrap(s.z - here.z).abs()) <= water::SHOWN as i32 / 2;
-                Answer::Surfaces(self.world.surfaces().filter(is_seen).collect())
+                    |at: IVec2| wrap(at.x - here.x).abs().max(wrap(at.y - here.z).abs()) <= water::SHOWN as i32 / 2;
+                Answer::Surfaces(self.world.surfaces_in(is_seen).collect())
             }
             Question::Flowing(p) => {
                 // Snow may lie on the ice.

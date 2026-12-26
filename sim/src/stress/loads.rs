@@ -3,7 +3,7 @@
 
 use crate::animals::{Animal, Kind};
 use crate::boats::Boat;
-use crate::body::Body;
+use crate::body::{Body, columns_between};
 use crate::hash::HashMap;
 use crate::item::Item;
 use crate::kills::Grip;
@@ -11,7 +11,7 @@ use crate::places::Places;
 use crate::players::Someone;
 use crate::sleds::Sled;
 use crate::walker;
-use crate::{Inventory, Point, Sim, World};
+use crate::{Block, Inventory, Point, Sim, World};
 use glam::IVec3;
 
 /// The weight of a player, without what they carry.
@@ -189,17 +189,37 @@ impl Animal {
     }
 }
 
+/// Whether what's on a block presses on the one under it: on snow, rails, rugs and beds of animals.
+fn only_lies(block: Block) -> bool {
+    let is_loose = block.is_solid() || block.is_snow() || block.is_plant();
+    !block.holds() && (is_loose || block.rails().is_some() || block == Block::Rug || block.is_animal_bed())
+}
+
 impl World {
-    /// The block that has to bear what's on a cell: snow, rails, rugs and beds of animals only lie on it.
+    /// The block that has to bear what's on a cell.
     fn bears(&self, mut p: IVec3) -> Option<IVec3> {
         loop {
             match self.at(p)? {
                 block if block.holds() => return Some(p),
-                block if block.is_solid() || block.is_snow() || block.is_plant() => p.y -= 1,
-                block if block.rails().is_some() || block == crate::Block::Rug || block.is_animal_bed() => p.y -= 1,
+                block if only_lies(block) => p.y -= 1,
                 _ => return None,
             }
         }
+    }
+
+    /// Whether there's ice or rails that may break under a body, maybe with snow or plants on them. It's a lot faster to tell
+    /// than what the body rests on.
+    fn may_give_way(&self, body: &Body) -> bool {
+        let (lo, hi) = body.cells();
+        let gives_way = |mut p: IVec3| loop {
+            match self.at(p) {
+                Some(block) if block == Block::Ice || block.rails().is_some() => return true,
+                Some(block) if block.is_snow() || only_lies(block) => p.y -= 1,
+                _ => return false,
+            }
+        };
+        // Its feet may be in that cell, or on top of the next.
+        columns_between(lo, hi).any(|(x, z)| [lo.y, lo.y - 1].into_iter().any(|y| gives_way(IVec3::new(x, y, z))))
     }
 }
 
@@ -226,9 +246,26 @@ impl Sim {
     }
 
     /// What it all presses on.
+    #[cfg(test)]
     pub(crate) fn loads(&self) -> Loads {
         let mut loads = Loads::default();
         self.each_heavy(|thing, footing| loads.add(&self.world, thing, footing));
+        loads
+    }
+
+    /// The same, without what only rests on what never breaks, as nearly all does.
+    pub(crate) fn loads_that_strain(&self) -> Loads {
+        let mut loads = Loads::default();
+        self.each_heavy(|thing, footing| {
+            let strains = match &footing {
+                Footing::Under(bodies) => bodies.iter().any(|body| self.world.may_give_way(body)),
+                Footing::In(_) => true,
+                Footing::Nothing => false,
+            };
+            if strains {
+                loads.add(&self.world, thing, footing);
+            }
+        });
         loads
     }
 }
@@ -237,10 +274,10 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::kills::Kill;
+    use crate::made;
     use crate::sleds::SledKind;
     use crate::spiders::put_at;
     use crate::young::Life;
-    use crate::{Block, made};
     use glam::Vec3;
 
     const BASE: IVec3 = IVec3::new(0, 120, 0);
@@ -387,6 +424,34 @@ mod tests {
             bird.life = Life::aged(5.0);
             sim.animals.all = vec![bird];
             assert_eq!(sim.loads().blocks.get(&BASE).is_some(), weighs, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn only_what_is_on_ice_or_rails_strains_anything() {
+        let snowy = Block::of_snow(4);
+        let cases: [(&[Block], f32, bool); 7] = [
+            (&[Block::Planks], 1.0, false),
+            (&[Block::Planks, snowy], 1.25, false),
+            (&[Block::Ice], 1.0, true),
+            (&[Block::Ice, snowy], 1.25, true),
+            (&[Block::Ice, Block::Snow, snowy], 2.25, true),
+            (&[Block::Planks, Block::Rails], 1.0, true),
+            (&[Block::Ice, Block::Planks], 2.0, false),
+        ];
+        for (blocks, up, strains) in cases {
+            let mut sim = made::sim(1, 2);
+            let column: Vec<_> = blocks.iter().enumerate().map(|(y, &block)| ([0, y as i32, 0], block)).collect();
+            sim.world = world_with(&column);
+            sim.animals.all = vec![Animal::at(Kind::Deer, BASE.as_vec3() + Vec3::new(0.9, up, 0.5))];
+            // Not what the player is on, down on the ground.
+            let here = |on: &Places<IVec3, f32>| {
+                let at = |(p, weight): (&IVec3, &f32)| (crate::torus::off(*p, BASE).to_array(), *weight);
+                on.iter().map(at).filter(|(at, _)| at[1] >= 0).collect::<Vec<_>>()
+            };
+            let [all, some] = [sim.loads(), sim.loads_that_strain()].map(|on| [here(&on.blocks), here(&on.rails)]);
+            assert_eq!(all[0].len(), 1, "it's on {blocks:?}");
+            assert_eq!(some, if strains { all } else { [vec![], vec![]] }, "{blocks:?}");
         }
     }
 }
