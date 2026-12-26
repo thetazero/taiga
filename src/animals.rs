@@ -892,6 +892,19 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
     }
 }
 
+/// Where a part of a goose is while it feeds, with its head this far down, 0 to 1.
+fn bowed(i: usize, part: &Part, down: f32) -> ([f32; 3], [f32; 3]) {
+    let (min, max) = match i {
+        3 => ([-1.1, 3.6, -8.4], [1.1, 9.0, -6.2]),
+        4 => ([-1.4, 1.0, -9.6], [1.4, 3.9, -6.0]),
+        5 => ([-0.8, 0.4, -11.2], [0.8, 1.6, -9.0]),
+        6 => ([-1.5, 1.2, -8.2], [1.5, 2.8, -6.8]),
+        _ => return (part.min, part.max),
+    };
+    let mix = |from: [f32; 3], to: [f32; 3]| Vec3::from(from).lerp(to.into(), down).to_array();
+    (mix(part.min, min), mix(part.max, max))
+}
+
 /// Where a part of `shape` is in flight: a goose stretches out its neck.
 fn in_flight(kind: Kind, i: usize, part: &Part) -> ([f32; 3], [f32; 3]) {
     match (kind, i) {
@@ -1248,13 +1261,17 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let place = match lying {
             true => asleep(animal.kind, i, part),
             false if flying => Some(in_flight(animal.kind, i, part)),
+            false if animal.bows > 0.0 && !animal.is_dead() => Some(bowed(i, part, animal.bows)),
             false => Some((part.min, part.max)),
         };
         let Some(place) = place else { continue };
         // A goose's is elsewhere in flight.
         let stretched = flying && animal.kind == Kind::Goose;
         let place = if head.contains(&i) && !lying && !stretched {
-            enlarge(&parts[*head.start()], place, big_head)
+            // A goose's may be down to feed.
+            let (min, max) = enlarge(&parts[*head.start()], (part.min, part.max), big_head);
+            let moved = |to: [f32; 3], from: [f32; 3], big: [f32; 3]| std::array::from_fn(|i| big[i] + to[i] - from[i]);
+            (moved(place.0, part.min, min), moved(place.1, part.max, max))
         } else {
             place
         };

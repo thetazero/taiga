@@ -162,3 +162,47 @@ fn goslings_swim_after_their_mother() {
         assert!(apart < 8.0, "{apart}");
     }
 }
+
+#[test]
+fn a_flock_goes_for_a_swim_elsewhere_and_comes_back() {
+    let (mut sim, middle) = pond();
+    // Another pond, with land between.
+    let other = middle + Vec3::X * -92.0;
+    let corner = other.floor().as_ivec3();
+    for (x, z) in (-14i32..=14).flat_map(|x| (-14i32..=14).map(move |z| (x, z))) {
+        for y in -5..24 {
+            let block = match y {
+                0.. => Block::Air,
+                -4..0 => Block::Water,
+                _ => Block::Dirt,
+            };
+            sim.world.set(corner + IVec3::new(x, y, z), block);
+        }
+    }
+    for i in 0..5 {
+        add(&mut sim, middle.xz() + Vec2::from_angle(i as f32) * 4.0);
+    }
+    // Late enough that each that goes is gone by then.
+    let is_out = |sim: &mut Sim, hour: f64| {
+        let day = (sim.time / DAY).floor() + 1.0;
+        sim.time = (day + hour / 24.0) * DAY;
+        (0..2 * 60).any(|_| {
+            tick(sim, 1);
+            !sim.animals.flocks.is_empty()
+        })
+    };
+    let lands = |sim: &mut Sim| {
+        let landed = (0..60 * 60).any(|_| {
+            tick(sim, 1);
+            sim.animals.flocks.is_empty() && geese(sim).all(|a| a.airborne == 0.0)
+        });
+        assert!(landed && geese(sim).count() == 5);
+        sim.animals.all.iter().find(|a| a.kind == Kind::Goose).unwrap().pos
+    };
+    assert!((0..12).any(|_| is_out(&mut sim, 19.6)), "it goes out now and then");
+    let there = lands(&mut sim);
+    assert!(there.distance(middle) > 50.0, "{there}");
+    assert!(is_out(&mut sim, 7.1), "it always comes back");
+    let back = lands(&mut sim);
+    assert!(back.distance(middle) < 45.0, "{back}");
+}
