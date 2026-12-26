@@ -967,7 +967,11 @@ impl World {
     /// The ground in a chunk that the wind keeps open: see `openings`. None is, as far as is known, before what's around it
     /// is loaded.
     pub(crate) fn find_windswept(&self, pos: ChunkPos) -> PlaceSet<IVec3> {
-        if self.is_surrounded(pos) { self.openings(pos, &Heights::new(self, pos)).1 } else { PlaceSet::default() }
+        if self.is_surrounded(pos) {
+            self.openings(pos, &Heights::new(self, pos)).windswept
+        } else {
+            PlaceSet::default()
+        }
     }
 
     /// Where snow blows in under roofs in and around a chunk, and the ground in front of openings where it
