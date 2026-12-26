@@ -21,26 +21,27 @@ const BOGS: [f32; 2] = [-0.9, 0.5];
 /// How far under the land around them rivers run where they cut the deepest, in blocks.
 const CUT: f32 = 26.0;
 
-/// One of the numbers, 0 to 1. All of that is about as common.
+/// One of the numbers, 0 to 1. All of that is about as common. With salts that are close to each other, one number in a world
+/// would be the same as another in the next.
 fn field(seed: u32, salt: u32, x: f32, z: f32) -> f32 {
     let lean = LEAN * (2.0 * hash01(seed ^ salt, 0, 0) - 1.0);
     smoothstep(-0.32, 0.32, fractal_over(seed ^ salt, x, z, REGION, 2) + lean)
 }
 
 fn steepness(seed: u32, x: f32, z: f32) -> f32 {
-    field(seed, 0x7A1, x, z)
+    field(seed, 0x51C6_3A9D, x, z)
 }
 
 fn frequency(seed: u32, x: f32, z: f32) -> f32 {
-    field(seed, 0x7A2, x, z)
+    field(seed, 0xA3E8_174B, x, z)
 }
 
 pub(crate) fn wetness(seed: u32, x: f32, z: f32) -> f32 {
-    field(seed, 0x7A3, x, z)
+    field(seed, 0xD90F_62E7, x, z)
 }
 
 pub(crate) fn river_deepness(seed: u32, x: f32, z: f32) -> f32 {
-    field(seed, 0x7A4, x, z)
+    field(seed, 0x2F74_C851, x, z)
 }
 
 /// All four at a column, 0 to 1, by name: for whoever looks for places to take pictures of.
@@ -154,6 +155,16 @@ mod tests {
                 let together = both(&a, mean_a, &b, mean_b) / spread.sqrt();
                 assert!(together.abs() < 0.25, "{together}");
             }
+        }
+    }
+
+    #[test]
+    fn no_world_has_the_numbers_of_another() {
+        let mut seen: Vec<Vec<f32>> = Vec::new();
+        for (seed, field) in (0..64).flat_map(|seed| FIELDS.map(|field| (seed, field))) {
+            let places = (1..12).map(|i| field(seed, i as f32 * 2300.0, i as f32 * 1700.0)).collect();
+            assert!(!seen.contains(&places), "seed {seed}");
+            seen.push(places);
         }
     }
 
