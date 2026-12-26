@@ -393,6 +393,13 @@ impl Chunk {
         top.map_or_else(|| self.level(x, z), |y| y as i32)
     }
 
+    /// The same, if the topmost water around a block in the column is that high up.
+    pub(crate) fn water_top_with(&self, x: i32, z: i32, soaked: Option<i32>) -> i32 {
+        let top = self.water_top(x, z);
+        let (x, z) = in_chunk(x, z);
+        soaked.map_or(top, |y| if self.get(x, top, z).is_wet() { top.max(y) } else { y })
+    }
+
     /// The highest there is.
     pub(crate) fn highest_level(&self) -> i32 {
         self.levels.iter().copied().max().map_or(WATER_LEVEL, i32::from)

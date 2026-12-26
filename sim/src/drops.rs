@@ -6,6 +6,7 @@ use crate::item::Item;
 use crate::noise::hash01;
 use crate::player::{GRAVITY, HEIGHT};
 use crate::players::PlayerId;
+use crate::water::FULL;
 use crate::{Block, ON_CURSOR, Player, Point, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -80,7 +81,8 @@ impl World {
             false if self.is_under_step(p, pos) => 0.0,
             false => self.holds_items(p),
         };
-        let tops = [cell, cell - IVec3::Y].map(|p| p.y as f32 + height(p));
+        let ice = |p: IVec3| if self.at(p).is_some_and(|b| self.is_iced_with(p, b)) { FULL } else { 0.0 };
+        let tops = [cell, cell - IVec3::Y].map(|p| p.y as f32 + height(p).max(ice(p)));
         tops.into_iter().find(|&top| top > pos.y)
     }
 }

@@ -272,12 +272,12 @@ impl World {
     /// The same, by how warm it is outdoors there.
     pub(super) fn unheated_by(&self, outdoors: impl Fn() -> f32, p: IVec3) -> f32 {
         match self.at(p) {
-            Some(block) if block.is_water() || self.is_soaked_with(p, block) => {
+            Some(block) if self.has_water_with(p, block) => {
                 let water = self.water_in(p);
                 let is_top = !self.is_wet_at(p + IVec3::Y);
                 self.warm_at(p) + if is_top { water.top } else { water.bottom }
             }
-            Some(block) if block.is_ice() => {
+            Some(block) if block.is_ice() || self.is_iced_with(p, block) => {
                 // In the middle of it, with water of 0 degrees below.
                 let ice = self.water_in(p).ice / ICE_CONDUCTIVITY;
                 outdoors().min(0.0) * 0.5 * ice * passes(ice, under_snow(self.snow_on(p) as f32))

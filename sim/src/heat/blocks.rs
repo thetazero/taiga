@@ -296,7 +296,8 @@ impl Blocks {
                     Err(_) => None,
                 };
                 let block = block.unwrap_or(Block::Stone);
-                let block = if world.is_soaked_with(p, block) { Block::Water } else { block };
+                let around = world.around(p, block);
+                let block = around.unwrap_or(block);
                 let outdoors = outdoors[(y + 1) as usize];
                 let Some(m) = material(block) else {
                     let snow = block.lying_snow().map_or(0.0, |(layers, _)| f32::from(layers));
@@ -306,7 +307,7 @@ impl Blocks {
                     grid.set(IVec3::new(x, y, z), f32::INFINITY, resistance, air);
                     continue;
                 };
-                if block.is_water() {
+                if block.is_water() || around.is_some() {
                     // That's up to `water.rs`.
                     let temperature = world.unheated(weather, p);
                     grid.set(IVec3::new(x, y, z), f32::INFINITY, m.resistance(), temperature);

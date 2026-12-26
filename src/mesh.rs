@@ -15,7 +15,7 @@ use taiga_sim::rails::Track;
 use taiga_sim::shape::{self, Beam, CROSS, Flap, Hung, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
-use taiga_sim::water::FULL;
+use taiga_sim::water::{FULL, around_block, sixteenths};
 use taiga_sim::{Block, Chunk, ChunkPos, Item, World};
 
 #[repr(C)]
@@ -152,8 +152,19 @@ impl Neighborhood {
                     let block = blocks.get(p);
                     if block != Block::Air {
                         let at = IVec3::new(self.pos.x * SIZE, 0, self.pos.z * SIZE) + p;
-                        if blocks.is_soaked(p) {
-                            add_block(&mut mesh, &blocks, self.pos, p, Block::Water, 0);
+                        match blocks.around(p) {
+                            Some(ice) if ice.is_ice() => {
+                                let base = at.as_vec3();
+                                // It's a bit lower than other ice, so that what's in it shows. Snow lies on both.
+                                let is_buried = self.buried.get(&(at + IVec3::Y)).is_some_and(|&layers| layers > 0);
+                                let is_under_snow = is_buried || blocks.get(p + IVec3::Y).snow().is_some();
+                                let high = if is_under_snow { 1.0 } else { FULL };
+                                let (light, layer) = (plain_light(&blocks, p + IVec3::Y), textures::layer(ice, 1));
+                                let to = Vec3::new(1.0, high, 1.0);
+                                add_box(&mut mesh.solid, Vec3::ZERO, to, layer, light, |p| base + p);
+                            }
+                            Some(water) => add_block(&mut mesh, &blocks, self.pos, p, water, 0),
+                            None => {}
                         }
                         let start = mesh.solid.len();
                         let buried = if block.stands_in_snow() { self.buried.get(&at).copied() } else { None };
@@ -286,14 +297,19 @@ impl Padded {
         Self { blocks, tops: flat(), shade: flat(), levels: flat(), light, fills }
     }
 
-    /// Whether there's water in a cell along with a block.
-    fn is_soaked(&self, p: IVec3) -> bool {
-        self.get(p).holds_water() && self.fills.contains_key(&p)
+    /// What there is around the block in a cell, if that's in water: that, or some kind of ice.
+    fn around(&self, p: IVec3) -> Option<Block> {
+        self.fills.get(&p).filter(|_| self.get(p).holds_water()).map(|&fill| around_block(fill))
     }
 
-    /// Whether there's water in a cell that isn't frozen, with a block in it or not.
+    /// Whether there's water in a cell, even if there's thin ice on it, with a block in it or not.
     fn has_water(&self, p: IVec3) -> bool {
-        self.get(p).is_water() || self.is_soaked(p)
+        self.around(p).unwrap_or(self.get(p)).is_water()
+    }
+
+    /// Whether there's ice that carries what's on it, with a block in it or not.
+    fn has_ice(&self, p: IVec3) -> bool {
+        self.around(p).unwrap_or(self.get(p)).is_ice()
     }
 
     /// Whether a block moves in the wind: leaves do, and what lies on them. Logs don't, nor do the hives on them.
@@ -449,17 +465,17 @@ impl Looseness {
 fn is_surface(blocks: &Padded, p: IVec3) -> bool {
     let above = blocks.get(p + IVec3::Y);
     // Water around a block is always recorded, as `FULL` if nothing happened to it, however deep it is.
-    let usual = if blocks.is_soaked(p) { (FULL * 16.0) as u8 } else { 16 };
-    let is_part_full = blocks.fills.get(&p).is_some_and(|&fill| fill < 16 && fill != usual);
+    let usual = if blocks.around(p).is_some() { (FULL * 16.0) as u8 } else { 16 };
+    let is_part_full = blocks.fills.get(&p).map(|&f| sixteenths(f)).is_some_and(|fill| fill < 16 && fill != usual);
     // Big lakes are always as high, also if water that was poured on one once stood higher.
     let is_lake = p.y == WATER_LEVEL;
     let is_pressed = above.is_opaque() && !is_lake && !is_part_full && p.y < blocks.levels[Padded::column(p) as usize];
-    blocks.has_water(p) && !blocks.has_water(p + IVec3::Y) && !above.is_ice() && !is_pressed
+    blocks.has_water(p) && !blocks.has_water(p + IVec3::Y) && !blocks.has_ice(p + IVec3::Y) && !is_pressed
 }
 
 /// How full a cell of water at the surface is.
 fn fill(blocks: &Padded, p: IVec3) -> f32 {
-    blocks.fills.get(&p).map_or(FULL, |&fill| f32::from(fill) / 16.0)
+    blocks.fills.get(&p).map_or(FULL, |&fill| f32::from(sixteenths(fill)) / 16.0)
 }
 
 /// Where the surface in a cell goes on in the column of another one beside it, at most a block higher or lower. Not if
@@ -497,11 +513,11 @@ fn water_height(blocks: &Padded, p: IVec3, corner: IVec3) -> f32 {
         sum += up + fill(blocks, q);
         count += 1.0;
         for beside in [(i + 1) % 4, (i + 3) % 4].map(|i| columns[i].with_y(q.y)) {
-            if blocks.has_water(beside) && blocks.get(beside + IVec3::Y).is_ice() {
+            if blocks.has_water(beside) && blocks.has_ice(beside + IVec3::Y) {
                 // It's up against the ice over there.
                 return up + 1.0;
             }
-            let dry = !blocks.has_water(beside) && !blocks.get(beside).is_opaque();
+            let dry = !blocks.has_water(beside) && !blocks.has_ice(beside) && !blocks.get(beside).is_opaque();
             if dry && blocks.has_water(beside - IVec3::Y) && goes_on(blocks, q, beside).is_none() {
                 // It runs over an edge.
                 sum += up + 0.4 * fill(blocks, q);
@@ -664,7 +680,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         && (0..p.y)
             .rev()
             .map(|y| p.with_y(y))
-            .find(|&p| blocks.get(p) != Block::Water && !blocks.is_soaked(p))
+            .find(|&p| blocks.get(p) != Block::Water && blocks.around(p).is_none())
             .is_some_and(|p| blocks.get(p).darkens_water());
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
@@ -672,7 +688,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         // Where it's a step down to other water, that's a bit lower than its block.
         let steps = is_water && out.y == 0 && is_surface(blocks, p + out) && !is_surface(blocks, p);
         // And where it runs over an edge, down to whatever is below that. If there's water under it, that has sides too.
-        let falls = is_water && out.y == 0 && !is_by_water && !front.is_wall();
+        let falls = is_water && out.y == 0 && !is_by_water && !front.is_wall() && !blocks.has_ice(p + out);
         let lowest = if falls && !blocks.has_water(p - IVec3::Y) {
             (1..p.y).find(|&y| blocks.get(p + out - IVec3::Y * y) != Block::Air)
         } else {

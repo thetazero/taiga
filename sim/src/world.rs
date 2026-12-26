@@ -20,7 +20,7 @@ use crate::skies::Skies;
 use crate::sleep::is_bed_head;
 use crate::soils::Soils;
 use crate::turning::Turners;
-use crate::water::Flow;
+use crate::water::{FULL, Flow};
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -742,7 +742,8 @@ impl World {
                 // Only into the topmost.
                 let sinks = if sinks > 0 && self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
                 let snow = Block::of_snow(self.buried(p));
-                block.standing_height_with(sinks).max(snow.standing_height_with(sinks))
+                let ice = if self.is_iced_with(p, block) { FULL } else { 0.0 };
+                block.standing_height_with(sinks).max(snow.standing_height_with(sinks)).max(ice)
             }
             _ => 1.0,
         }
