@@ -30,6 +30,8 @@ pub(crate) const MOST: usize = 2000;
 const AROUND_IT: usize = 250;
 /// How many cells one looks at to stroll somewhere, at most.
 const STROLLS_OVER: usize = 60;
+/// How far from players a wild beaver keeps on its way to a tree, a log or its lodge: they'd scare it off if they walked.
+const SHUNS: f32 = 7.0;
 /// How many areas one looks at, at most.
 const MOST_AREAS: usize = 1000;
 /// And around what it wants, to tell whether that's shut in.
@@ -99,6 +101,8 @@ pub(crate) struct Gait {
     digs_up: bool,
     /// What it doesn't go near.
     fires: Vec<Point>,
+    /// And whom it keeps farther away from.
+    shuns: Vec<Point>,
     /// What it doesn't run into while it flees.
     flees: Option<(Point, f32)>,
 }
@@ -311,7 +315,8 @@ impl<'a> Ground<'a> {
     /// What it costs to be somewhere, if it would be.
     fn cost(&self, p: IVec3) -> Option<u32> {
         let at = center(p);
-        if self.gait.fires.iter().any(|f| f.distance(at) < FEARS_FIRE) {
+        let is_by = |of: &[Point], far: f32| of.iter().any(|p| p.distance(at) < far);
+        if is_by(&self.gait.fires, FEARS_FIRE) || is_by(&self.gait.shuns, SHUNS) {
             return None;
         }
         let nears = self.gait.flees.is_some_and(|(from, far)| from.distance(at) < far - 1.0);
@@ -1079,6 +1084,15 @@ impl Sim {
         animal.cant_turn() || self.have_looked_enough()
     }
 
+    /// Whom an animal keeps away from on its way to something, or it would go by them and be scared off again and again.
+    fn shunned_by(&self, animal: &Animal, aim: Aim) -> Vec<Point> {
+        let works = animal.kind.has_lodge() && animal.fear <= 0.0 && matches!(aim, Aim::Tree | Aim::Store | Aim::Home);
+        if !works || animal.life.tame {
+            return Vec::new();
+        }
+        self.everyone().map(|p| p.player.pos).collect()
+    }
+
     /// Set an animal on its way to the nearest of some goals. Returns whether it gets there, or at least `closer`, if it
     /// can tell already.
     pub(crate) fn finds_way(
@@ -1113,8 +1127,13 @@ impl Sim {
         let fires = if animal.fights() { self.burning().collect() } else { Vec::new() };
         // Those that would work their way to something also get at it without.
         let reaches_in = through != Through::Nothing;
-        let gait =
-            Gait { fires, reaches_in, digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe), ..animal.gait() };
+        let gait = Gait {
+            fires,
+            shuns: self.shunned_by(animal, aim),
+            reaches_in,
+            digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe),
+            ..animal.gait()
+        };
         let at = (if gait.flies { animal.middle() } else { animal.pos }, animal.size().0);
         let look = |digs: bool| {
             let reach = if digs { Reach::dig } else { Reach::look }(&self.world, &gait, at, &goals, MOST);
@@ -1449,6 +1468,20 @@ mod tests {
         let gait = |zs: &[i32]| Gait { fires: fires(zs), ..Animal::at(Kind::Wolf, center(from)).gait() };
         assert!([&[][..], &[4]].into_iter().all(|zs| look(&sim, &gait(zs), from, goal, MOST).goal == Some(goal)));
         assert!(look(&sim, &gait(&[4, 28]), from, goal, MOST).found.is_none());
+        // And by whom it shuns.
+        let shuns = |zs: &[i32]| Gait { shuns: fires(zs), ..gait(&[]) };
+        assert_eq!(look(&sim, &shuns(&[4]), from, goal, MOST).goal, Some(goal));
+        assert!(look(&sim, &shuns(&[4, 28]), from, goal, MOST).found.is_none());
+    }
+
+    #[test]
+    fn a_wild_beaver_at_work_shuns_players() {
+        let sim = made::sim(1, 1);
+        let mut beaver = Animal::at(Kind::Beaver, sim.player.pos);
+        assert_eq!(sim.shunned_by(&beaver, Aim::Tree).len(), 1);
+        assert!(sim.shunned_by(&beaver, Aim::Meal).is_empty());
+        beaver.life.tame = true;
+        assert!(sim.shunned_by(&beaver, Aim::Tree).is_empty());
     }
 
     #[test]
