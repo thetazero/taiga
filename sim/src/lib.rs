@@ -112,6 +112,7 @@ pub mod rails;
 mod raptors;
 mod reeds;
 pub mod regions;
+mod rejoin;
 mod rest;
 pub mod rivers;
 pub mod rock;

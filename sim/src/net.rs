@@ -85,6 +85,8 @@ pub enum Refusal {
     Password {
         is_wrong: bool,
     },
+    /// It can't be reached, or no longer.
+    Gone(String),
     Other(String),
 }
 
@@ -395,7 +397,7 @@ impl Check {
             writer.send(&Welcome::Opens(left))?;
             std::thread::sleep(opening::pause(left));
         }
-        Ok(true)
+        Ok(!self.closed.load(Ordering::Relaxed))
     }
 }
 
@@ -477,10 +479,10 @@ pub(crate) fn join(
 ) -> Result<Joined, Refusal> {
     let address = address.trim();
     let found = address.to_socket_addrs().or_else(|_| (address, PORT).to_socket_addrs());
-    let found: Vec<_> = found.map_err(|_| "there's no such address".to_string())?.collect();
-    let mut connected = Err("there's no such address".to_string());
+    let found: Vec<_> = found.map_err(|_| Refusal::Gone("there's no such address".into()))?.collect();
+    let mut connected = Err(Refusal::Gone("there's no such address".into()));
     for at in found {
-        connected = TcpStream::connect_timeout(&at, GREETING).map_err(|_| "nobody's there".to_string());
+        connected = TcpStream::connect_timeout(&at, GREETING).map_err(|_| Refusal::Gone("nobody's there".into()));
         if connected.is_ok() {
             break;
         }
@@ -502,12 +504,12 @@ pub(crate) fn join(
         stream.set_read_timeout(Some(SILENCE))?;
         Ok((writer, reader, welcome))
     };
-    let (writer, mut reader, mut welcome) = greet().map_err(|_| "there's no world there".to_string())?;
+    let (writer, mut reader, mut welcome) = greet().map_err(|_| Refusal::Gone("there's no world there".into()))?;
     while let Welcome::Opens(left) = welcome {
         if !tell(left) {
             return Err(GIVEN_UP.to_string().into());
         }
-        welcome = reader.receive().map_err(|_| "it's gone, and hadn't opened yet".to_string())?;
+        welcome = reader.receive().map_err(|_| Refusal::Gone("the server stopped before it opened".into()))?;
     }
     let load_radius = match welcome {
         Welcome::In(load_radius) => load_radius,

@@ -151,6 +151,8 @@ pub struct Menu {
     pub loaded: u8,
     /// When the world opens that they wait for.
     pub opens: Option<Instant>,
+    /// Whether it's gone, and they're trying to get back to it.
+    pub is_returning: bool,
     /// Whether the world that's played is elsewhere.
     pub is_guest: bool,
     /// Whether time stands still there.
@@ -311,6 +313,7 @@ impl Menu {
             has_copied_report: false,
             loaded: 0,
             opens: None,
+            is_returning: false,
             is_guest: false,
             is_paused: true,
             opened: None,
@@ -807,6 +810,13 @@ impl Menu {
             let shadow = COUNTDOWN / 2.0;
             ui.big_text(x + shadow, top + shadow, COUNTDOWN, &shown, [0, 0, 0, 200]);
             ui.big_text(x, top, COUNTDOWN, &shown, hud::YELLOW);
+            if self.is_returning {
+                ui.centered(
+                    top + LETTER * COUNTDOWN + 8.0,
+                    "The server stopped. Joining again once it's back...",
+                    WHITE,
+                );
+            }
         }
         let (title, letter) = match self.page {
             Page::Main => ("TAIGA", 6.0),

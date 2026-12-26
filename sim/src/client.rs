@@ -6,6 +6,7 @@ use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
 use crate::places::Places;
 use crate::players::Motion;
+use crate::rejoin::keep_joining;
 use crate::server::{self, Link, Request, Start};
 use crate::torches::Placed;
 use crate::world::Change;
@@ -286,6 +287,8 @@ impl Deref for Client {
 pub enum Wait {
     /// It opens after this long.
     Opens(Duration),
+    /// It was to open, but it's gone. They're trying to get back to it.
+    Returns,
     /// They're let in, and this much of what they need is there, of 100.
     Loads(u8),
 }
@@ -323,7 +326,8 @@ impl Client {
         Self::join_telling(address, key, was, password, |_| true)
     }
 
-    /// The same. `tell` is told what it waits for, and returns whether to go on.
+    /// The same. `tell` is told what it waits for, and returns whether to go on. If the server is restarted before it opens,
+    /// it goes back there.
     pub fn join_telling(
         address: &str,
         key: &Key,
@@ -331,7 +335,8 @@ impl Client {
         password: Option<&str>,
         mut tell: impl FnMut(Wait) -> bool,
     ) -> Result<Self, Refusal> {
-        let (link, load_radius) = Link::join(address, key, was, password, |left| tell(Wait::Opens(left)))?;
+        let (link, load_radius) =
+            keep_joining(&mut tell, |tell| Link::join(address, key, was, password, |left| tell(Wait::Opens(left))))?;
         let mut client = Self::of(link, load_radius)?;
         client.wait(|part| tell(Wait::Loads(part)))?;
         Ok(client)
@@ -2154,7 +2159,11 @@ mod tests {
     }
 
     fn serve_guarded(start: Start, guard: Guard) -> (Host, String) {
-        let host = Host::start(start, 2, 0, guard, None).unwrap();
+        serve_at(0, start, guard)
+    }
+
+    fn serve_at(port: u16, start: Start, guard: Guard) -> (Host, String) {
+        let host = Host::start(start, 2, port, guard, None).unwrap();
         let port = host.address.rsplit_once(':').unwrap().1.to_string();
         (host, format!("127.0.0.1:{port}"))
     }
@@ -2244,6 +2253,29 @@ mod tests {
         assert!(a.time - starts <= since + 0.1, "{} in {since} seconds", a.time - starts);
         play_all(&mut [&mut a, &mut b], IDLE, |all| all.iter().all(|c| c.others().count() == 1));
         drop((a, b));
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
+    fn those_who_wait_get_in_even_if_the_server_restarts_before_it_opens() {
+        let opens = Some(std::time::SystemTime::now() + Duration::from_secs(2));
+        let guard = || Guard { opens, ..Guard::default() };
+        let (host, address) = serve_guarded(Start::Made(1), guard());
+        let port = address.rsplit_once(':').unwrap().1.parse().unwrap();
+        let (told, heard) = std::sync::mpsc::channel();
+        let joined = std::thread::spawn(move || {
+            Client::join_telling(&address, &key(64), UNNAMED, None, |wait| told.send(wait).is_ok())
+        });
+        assert!(matches!(heard.recv().unwrap(), Wait::Opens(_)));
+        host.stopper()();
+        host.wait().unwrap();
+        assert!(heard.iter().any(|wait| wait == Wait::Returns));
+        let (host, _) = serve_at(port, Start::Made(1), guard());
+        assert!(heard.iter().any(|wait| matches!(wait, Wait::Loads(_))));
+        // It only goes on while someone listens.
+        heard.iter().for_each(drop);
+        drop(joined.join().unwrap().unwrap());
         host.stopper()();
         host.wait().unwrap();
     }

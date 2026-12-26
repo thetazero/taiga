@@ -535,10 +535,12 @@ impl Options {
                             menu.loaded = 40;
                             Screen::Menu(menu)
                         }
-                        "opening" => {
+                        // With the server gone meanwhile, or not.
+                        "opening" | "returning" => {
                             let mut menu = Menu::new(Page::Opening, Settings::default());
                             let left = std::time::Duration::from_secs(3 * 3600 + 25 * 60 + 7);
                             menu.opens = Some(std::time::Instant::now() + left);
+                            menu.is_returning = value == "returning";
                             Screen::Menu(menu)
                         }
                         "password" | "wrong" => {

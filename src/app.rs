@@ -651,14 +651,16 @@ impl App {
         while let Some(Ok(Joined::Waiting(wait))) = news {
             let here = self.joining.as_ref().is_some_and(|joining| joining.to.is_none());
             let page = match wait {
-                Wait::Opens(_) => Page::Opening,
+                Wait::Opens(_) | Wait::Returns => Page::Opening,
                 Wait::Loads(_) => Page::Loading { here },
             };
             if !matches!(&self.mode, hud::Screen::Menu(menu) if menu.page() == page) {
                 self.show(page, None);
             }
             if let hud::Screen::Menu(menu) = &mut self.mode {
+                menu.is_returning = wait == Wait::Returns;
                 match wait {
+                    Wait::Returns => {}
                     Wait::Opens(left) => menu.opens = Some(Instant::now() + left),
                     Wait::Loads(part) => menu.loaded = part,
                 }
@@ -690,7 +692,7 @@ impl App {
                     menu.address = to.address;
                 }
             }
-            Some(Ok(Joined::Done(Err(Refusal::Other(error))))) => self.fail_to_join(Some(error)),
+            Some(Ok(Joined::Done(Err(Refusal::Gone(error) | Refusal::Other(error))))) => self.fail_to_join(Some(error)),
             Some(Err(TryRecvError::Disconnected)) => self.fail_to_join(None),
         }
         if self.is_playing && self.client.is_lost() {
@@ -1534,6 +1536,13 @@ mod tests {
         app.watch_friends();
         assert_eq!(page(&app), Some((Page::Opening, false)));
         assert!(matches!(&app.mode, hud::Screen::Menu(menu) if menu.opens.is_some()) && app.joining.is_some());
+        // It restarts meanwhile. How long it still is stays there.
+        for (wait, is_returning) in [(Wait::Returns, true), (Wait::Opens(Duration::from_secs(80)), false)] {
+            told.send(Joined::Waiting(wait)).unwrap();
+            app.watch_friends();
+            assert_eq!(page(&app), Some((Page::Opening, false)));
+            assert!(matches!(&app.mode, hud::Screen::Menu(m) if m.opens.is_some() && m.is_returning == is_returning));
+        }
         for part in [0, 40] {
             told.send(Joined::Waiting(Wait::Loads(part))).unwrap();
             app.watch_friends();
