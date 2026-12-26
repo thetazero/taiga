@@ -1250,7 +1250,10 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         // A goose's is elsewhere in flight.
         let stretched = flying && animal.kind == Kind::Goose;
         let place = if head.contains(&i) && !lying && !stretched {
-            enlarge(&parts[*head.start()], place, big_head)
+            // A goose's may be down to feed.
+            let (min, max) = enlarge(&parts[*head.start()], (part.min, part.max), big_head);
+            let moved = |to: [f32; 3], from: [f32; 3], big: [f32; 3]| std::array::from_fn(|i| big[i] + to[i] - from[i]);
+            (moved(place.0, part.min, min), moved(place.1, part.max, max))
         } else {
             place
         };

@@ -912,21 +912,23 @@ impl Sim {
         rafts.push(Raft { outing: flock.outing, ..Raft::new(*raft_ids, vec![tag], goal, self.ticks) });
     }
 
-    /// Now and then at dusk and dawn, let flocks fly to other water, and back from there the next time.
+    /// Now and then at dusk and dawn, let flocks fly to other water, and back from there the next time. Only one looks for
+    /// that at once, as it takes long.
     fn fly_out(&mut self) {
         let Some(now) = twilight(self.time) else { return };
         let going: Vec<u32> = self.animals.rafts.iter().filter(|raft| raft.goes_out(now)).map(|raft| raft.id).collect();
-        if going.is_empty() || self.storm() > CALM {
+        if going.is_empty() {
             return;
         }
-        let busy = self.busy_geese();
+        let (busy, weather) = (self.busy_geese(), self.weather());
         for id in going {
             let Some(raft) = self.animals.rafts.iter_mut().find(|raft| raft.id == id) else { continue };
             let (tags, home) = (raft.geese.clone(), raft.outing.home);
             let is_of_it = |a: &Animal| !a.is_dead() && !a.life.tame && tags.contains(&a.tag);
             let its: Vec<_> = self.animals.all.iter().filter(|a| is_of_it(a)).collect();
-            // If some aren't here, or are in the air, it may go once they are down.
-            if its.len() < tags.len() || its.iter().any(|a| a.flight.is_some()) {
+            // Later, maybe, if there's a storm, or some aren't here, or are in the air.
+            let is_calm = weather.at(raft.middle).storm <= CALM;
+            if !is_calm || its.len() < tags.len() || its.iter().any(|a| a.flight.is_some()) {
                 continue;
             }
             raft.outing.thought = Some(now.0);
@@ -949,14 +951,14 @@ impl Sim {
                 Some(home) => self.world.place_to_float(home.xz()).filter(|home| suits(*home)),
                 None => self.world.other_water(middle, suits),
             };
-            let Some(goal) = goal else { continue };
+            let Some(goal) = goal else { return };
             let geese = self.animals.all.extract_if(.., |a| is_of_it(a)).collect();
             let heading = (goal.xz() - middle.xz()).normalize_or(Vec2::Y);
             let outing = Outing { home: home.is_none().then_some(middle), thought: Some(now.0) };
             let flock = Flock::new(geese, middle, heading, START, Some(goal));
             self.animals.flocks.push(Flock { outing, high: OUT_HIGH, ..flock });
             self.make_noise(Sound::Wings, middle);
-            self.make_noise(Sound::Honk, middle);
+            return self.make_noise(Sound::Honk, middle);
         }
     }
 
@@ -1378,6 +1380,28 @@ mod tests {
         sim.fly_out();
         let outing = sim.animals.rafts[0].outing;
         assert!(sim.animals.flocks.is_empty() && outing.home == home && outing.thought.is_some());
+    }
+
+    #[test]
+    fn only_one_flock_leaves_at_once_and_none_in_a_storm() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.time = YEAR + (1.0 + 19.9 / 24.0) * DAY;
+        sim.animals.all = vec![Animal::at(Kind::Goose, sim.player.pos); 6];
+        gathered(&mut sim);
+        let home = Some(sim.player.pos + Vec3::X * 90.0);
+        let geese = sim.animals.rafts[0].geese.split_off(3);
+        sim.animals.rafts.push(Raft::new(9, geese, sim.player.pos, 0));
+        sim.animals.rafts.iter_mut().for_each(|raft| raft.outing.home = home);
+        let thought = |sim: &Sim| sim.animals.rafts.iter().filter(|raft| raft.outing.thought.is_some()).count();
+        sim.forced_weather = crate::Forced::named("storm");
+        assert!(sim.forced_weather.is_some());
+        sim.fly_out();
+        assert_eq!(thought(&sim), 0);
+        sim.forced_weather = crate::Forced::named("clear");
+        sim.fly_out();
+        assert_eq!(thought(&sim), 1);
+        sim.fly_out();
+        assert_eq!(thought(&sim), 2);
     }
 
     #[test]
