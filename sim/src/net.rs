@@ -119,6 +119,9 @@ pub struct Guard {
     pub opens: Option<SystemTime>,
 }
 
+/// What those hear who aren't on a whitelist.
+pub const NOT_LISTED: &str = "you aren't on its whitelist. Send its owner your ID";
+
 /// How many letters a password can have.
 pub const LONGEST_PASSWORD: usize = 100;
 
@@ -375,7 +378,7 @@ impl Check {
     /// Why someone who has shown who they are can't come in. None if they can.
     fn refuses(&self, id: PlayerId) -> Option<String> {
         if self.listed.as_ref().is_some_and(|listed| !listed.has(id)) {
-            Some("you aren't on its whitelist. Send its owner your ID".into())
+            Some(NOT_LISTED.into())
         } else if Some(id) == self.inside {
             Some("you're in that world already".into())
         } else {
