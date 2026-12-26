@@ -421,10 +421,12 @@ mod tests {
             [sim.vitals.health < 100.0, deer, hare]
         };
         assert_eq!(stings(&mut sim), [false, true, false], "the deer is closer");
-        // With walls all around it.
-        for side in SIDES {
-            sim.world.set(cell + side, Block::Stone);
+        // With leaves all around it, and then walls.
+        for (block, stung) in [(Block::SpruceLeaves, [false, true, false]), (Block::Stone, [true, false, false])] {
+            for side in SIDES {
+                sim.world.set(cell + side, block);
+            }
+            assert_eq!(stings(&mut sim), stung, "{block:?}");
         }
-        assert_eq!(stings(&mut sim), [true, false, false]);
     }
 }
