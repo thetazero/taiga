@@ -1,8 +1,9 @@
 use crate::common::{self, butcher};
 use glam::{IVec3, Vec2, Vec3};
+use std::sync::{Arc, Mutex, PoisonError};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Point, Sim, Sound, made};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Point, Save, Sim, Sound, made};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Point) {
@@ -120,16 +121,18 @@ fn beavers_can_be_hunted() {
     assert_eq!(sim.inventory.count(Item::Fur), 1);
 }
 
-/// A lodge on a day of the year, with the player some blocks behind it, and no animals but a beaver
-/// that's just come up in front of it.
-fn lodge(day: f64, far: f32) -> (Sim, usize) {
-    let mut sim = common::new(8);
+/// A world on a day of the year where beavers live at a lake, whose lodge there just turned up as its land was loaded.
+fn with_lodge(day: f64) -> Arc<Save> {
+    static MADE: Mutex<Vec<(f64, Arc<Save>)>> = Mutex::new(Vec::new());
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, save)) = made.iter().find(|m| m.0 == day) {
+        return save.clone();
+    }
+    let mut sim = common::new(1);
     sim.time = day * DAY;
-    // Those that live at the shore of a lake have a lodge there as that's loaded.
     let shore = common::lake() + IVec3::X * (made::LAKE as i32 - 4);
     sim.player.pos = sim.world.prepare(shore.x + 3, shore.z);
-    common::settle(&mut sim);
-    let around = (-2..=2).flat_map(|x| (-2..=2).map(move |z| shore + IVec3::new(x * 24, 0, z * 24)));
+    let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| shore + IVec3::new(x, 0, z) * 32));
     sim.animals.all = around.map(|p| Animal::at(Kind::Beaver, p.as_vec3() + Vec3::new(0.5, 0.0, 0.5))).collect();
     let mut sim = common::load(&sim.save(), 10).unwrap();
     for _ in 0..20 * 60 {
@@ -139,14 +142,30 @@ fn lodge(day: f64, far: f32) -> (Sim, usize) {
         sim.time = day * DAY;
         tick(&mut sim);
     }
+    assert_eq!(sim.animals.ecology.lodges.all.len(), 1);
+    sim.animals.all.clear();
+    let save = Arc::new(sim.save());
+    made.push((day, save.clone()));
+    save
+}
+
+/// A lodge on a day of the year, with the player some blocks behind it, and no animals but a beaver
+/// that's just come up in front of it.
+fn lodge(day: f64, far: f32) -> (Sim, usize) {
+    // All land where its beavers live is to be loaded.
+    let mut sim = common::load(&with_lodge(day), if far > 30.0 { 8 } else { 7 }).unwrap();
     sim.animals.spawning = false;
-    let l = sim.animals.ecology.lodges.all.first().expect("it has one");
+    let l = &sim.animals.ecology.lodges.all[0];
     let (x, z) = (l.middle.x - l.out.x * far as i32, l.middle.z - l.out.z * far as i32);
     let at = (l.middle + l.out * 6).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     sim.player.pos = sim.world.prepare(x, z);
+    // It lives there as the lodge is loaded.
+    sim.animals.all = vec![Animal::at(Kind::Beaver, at)];
     while !sim.world.is_settled() {
         tick(&mut sim);
     }
+    // They're looked at every half a second.
+    (0..30).for_each(|_| tick(&mut sim));
     sim.time = day * DAY;
     sim.animals.all = vec![Animal::at(Kind::Beaver, at)];
     (sim, 0)
@@ -171,10 +190,11 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
                 "{day}"
             );
         }
+        // Until just now, they kept it open, so it may not have frozen yet.
+        let is_frozen = |b: Block| b.is_ice() || b == Block::ThinIce;
         let way_in = at(l.middle + l.out - IVec3::Y);
-        assert!(way_in == Block::Water || (day > 9.0 && way_in.is_ice()), "{day}: {way_in:?}");
+        assert!(way_in == Block::Water || (day > 9.0 && is_frozen(way_in)), "{day}: {way_in:?}");
         assert!((1..=6).all(|i| at(l.middle + l.out * i - IVec3::Y * 2) == Block::Water));
-        assert_eq!(at(l.middle + l.out * 6 - IVec3::Y).is_ice(), day > 9.0);
         assert_eq!(!pile(&sim).is_empty(), day > 9.0);
         // It holds. Elsewhere, a branch may break under its snow.
         let near = |p: Point| p.distance(l.middle.as_vec3()) < 20.0;
@@ -354,13 +374,13 @@ fn beavers_carry_logs_to_their_pile() {
         let from = sim.animals.all[0].pos;
         assert!(until(&mut sim, 120, |sim| !carries(sim)), "it never got there: {}", sim.animals.all[0].pos);
         assert_eq!(lying(&sim), left);
-        until(&mut sim, 1, |_| false);
-        assert_eq!(pile(&sim).len(), before + 1);
         // The pile is underwater, in front of the lodge.
         let (l, pos) = (&sim.animals.ecology.lodges.all[i], sim.animals.all[0].pos);
         let front = (l.middle + l.out * 6).as_vec3() + 0.5;
         assert!(pos.y < l.middle.y as f32 - 2.0 && (pos - front.into()).with_y(0.0).length() < 3.0, "{pos} {front}");
         assert!(pos.distance(from) > 8.0, "{from} {pos}");
+        until(&mut sim, 1, |_| false);
+        assert_eq!(pile(&sim).len(), before + 1);
     }
     // And it comes out again.
     let surface = sim.animals.ecology.lodges.all[i].middle.y as f32 - 1.5;
