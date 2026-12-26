@@ -328,7 +328,7 @@ impl<'a> Ground<'a> {
         }
         let nears = self.gait.flees.is_some_and(|(from, far)| from.distance(at) < far - 1.0);
         // Nobody walks into a fire.
-        if self.world.at(p).is_some_and(|b| b.fire() > 0.0) {
+        if self.burns(p) {
             return None;
         }
         let is_wet = self.is_water(p);
@@ -338,6 +338,11 @@ impl<'a> Ground<'a> {
         }
         let wet = if is_wet { self.gait.wet? } else { 0 };
         Some(wet + if nears { NEARS } else { 0 })
+    }
+
+    /// Whether there's a fire in a cell.
+    fn burns(&self, p: IVec3) -> bool {
+        self.world.at(p).is_some_and(|b| b.fire() > 0.0)
     }
 
     /// Whether it walks straight from the bottom of one cell to another, without a jump.
@@ -370,11 +375,12 @@ impl<'a> Ground<'a> {
     }
 
     /// Whether something this wide gets straight on this way for so many blocks, and if so, whether it goes
-    /// into water there, or doesn't get out if it's in some.
+    /// into water there, or doesn't get out if it's in some. It doesn't run into a fire, only out of one.
     fn runs_on(&self, pos: Point, width: f32, way: Vec3, far: f32) -> Option<bool> {
         let start = self.treads.at(self.start(pos, width)?)?;
         let aside = aside(way, width);
         let (mut here, mut meets_water) = (start, false);
+        let starts_in = |p: IVec3| (center(p) - pos).with_y(0.0).abs().max_element() < 0.5 + width / 2.0;
         for i in 1..=(far / CHECKS) as i32 {
             let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
             let next = |side: Vec3, falls: f32| {
@@ -384,7 +390,8 @@ impl<'a> Ground<'a> {
                         && fits(here.clearance(**spot), self.gait.tall)
                         && (self.gait.fits_flaps || !spot.is_flap())
                 };
-                self.treads.column(p.x, p.z).iter().rev().find(gets_to).copied()
+                let burns = |spot: &Spot| self.burns(p.with_y(spot.y())) && !starts_in(p);
+                self.treads.column(p.x, p.z).iter().rev().find(gets_to).copied().filter(|spot| !burns(spot))
             };
             // Its sides may be over a drop, however deep, as its middle holds it up.
             let sides = [next(aside, f32::INFINITY)?, next(-aside, f32::INFINITY)?];
@@ -1454,6 +1461,27 @@ mod tests {
         wall(&mut sim, middle + IVec3::X * 10, -20..=20, 1, Block::Stone);
         let past = runs(&sim, middle, 4.0);
         assert!(past.x > 12.0, "{past}");
+    }
+
+    #[test]
+    fn a_deer_runs_around_a_fire_and_out_of_one() {
+        let (mut sim, middle) = bare();
+        let mut meets_fire = |ahead: i32| {
+            sim.world.put(middle + IVec3::X * ahead, Block::LitCampfire);
+            let mut deer = Animal::at(Kind::Deer, center(middle));
+            let burned = (0..3 * crate::TICK_RATE as u32).filter(|_| {
+                let wanted = deer.run_from(&sim.world, center(middle - IVec3::X * 5), 6.0);
+                deer.step(&sim.world, wanted, deer.hops);
+                sim.world.fire_at(&deer.body()).is_some()
+            });
+            let burned = burned.count();
+            sim.world.put(middle + IVec3::X * ahead, Block::Air);
+            (burned, (deer.pos - center(middle)).x)
+        };
+        let (burned, x) = meets_fire(6);
+        assert!(burned == 0 && x > 10.0, "{burned} {x}");
+        let (_, x) = meets_fire(0);
+        assert!(x > 10.0, "it doesn't stay in one: {x}");
     }
 
     #[test]
