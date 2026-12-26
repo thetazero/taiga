@@ -3,6 +3,7 @@
 
 use crate::light::Lights;
 use crate::mesh::{Vertex, wave};
+use crate::perspective::Viewpoint;
 use crate::{dragons, friends, hand};
 use glam::{IVec3, Vec3};
 use taiga_sim::FLAT_SIDES;
@@ -114,8 +115,9 @@ fn wind_at(sim: &Sim, at: Point) -> Vec3 {
     Vec3::new(here.way.x, 0.0, here.way.y) * (0.25 + here.wind)
 }
 
-/// Where the smoke is, `t` (0 to 1) of the way from the last tick to this one. `wider` is as in `hand::in_world`.
-pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
+/// Where the smoke is, `t` (0 to 1) of the way from the last tick to this one.
+pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: f32) -> Vec<Vertex> {
+    let &Viewpoint { eye, wider, .. } = view;
     let time = sim.time + f64::from(t * TICK);
     let mut puffs = Vec::new();
     for fire in sim.all_fires().filter(|fire| fire.is_there && fire.smoke > 0.0) {
@@ -133,10 +135,10 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
             _ => {}
         }
     }
-    let others = friends::torch_tips(sim, t).map(|(tip, kind, high)| (tip.raw(), kind, high));
-    let own = hand::torch_tips(sim, t)
-        .into_iter()
-        .map(|(tip, kind)| (hand::in_world(sim, eye, tip, wider, t), kind, sim.inventory.flame(kind)));
+    let others = friends::torch_tips(sim, view.shows_player, t).map(|(tip, kind, high)| (tip.raw(), kind, high));
+    let own = if view.is_first() { hand::torch_tips(sim, t) } else { Vec::new() };
+    let own =
+        own.into_iter().map(|(tip, kind)| (hand::in_world(sim, eye, tip, wider, t), kind, sim.inventory.flame(kind)));
     for (tip, _, high) in others.chain(own).filter(|(_, kind, _)| kind.smoke() > 0.0) {
         if eye.distance(tip) < CANDLE_SEEN {
             rise(&HELD_CANDLE, &above(sim, tip), IVec3::ZERO, time, high, &mut puffs);

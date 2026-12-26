@@ -8,7 +8,7 @@
 use crate::animals::is_clear;
 use crate::body::GAP;
 use crate::chunk::HEIGHT;
-use crate::hands::Use;
+use crate::hands::{Use, march};
 use crate::heat::Here;
 use crate::key::Me;
 use crate::ladders::Hold;
@@ -306,6 +306,26 @@ impl Sim {
     /// Whether nothing solid is between two points.
     pub fn is_clear(&self, from: Point, to: Point) -> bool {
         is_clear(&self.world, from, to)
+    }
+
+    /// How far one can go from a point that way, up to `reach`, before anything solid or snow is less than `room` away.
+    pub fn room_toward(&self, from: Point, way: Vec3, reach: f32, room: f32) -> f32 {
+        let corners = (0..8).map(|i| Vec3::from([1, 2, 4].map(|side| if i & side == 0 { -room } else { room })));
+        corners.map(|corner| self.free_toward(from + corner, way, reach)).fold(reach, f32::min)
+    }
+
+    /// The same without any room.
+    fn free_toward(&self, from: Point, way: Vec3, reach: f32) -> f32 {
+        let hit = |(p, enters): (IVec3, f32)| {
+            // Nobody knows what's there.
+            let Some(block) = self.world.at(p) else { return Some(enters) };
+            if !block.is_solid() && self.world.snow_at(p).is_none() {
+                return None;
+            }
+            self.world.shape(p).into_iter().filter_map(|part| Some(part.hit(from, way)?.0)).min_by(f32::total_cmp)
+        };
+        let entered = march(from, way, reach).map(|step| (step.pos, step.enters));
+        std::iter::once((from.floor().as_ivec3(), 0.0)).chain(entered).find_map(hit).map_or(reach, |far| far.min(reach))
     }
 
     /// Who's the closest to a point.
@@ -665,6 +685,25 @@ mod tests {
 
     fn ticks(sim: &mut Sim, count: u32) {
         (0..count).for_each(|_| sim.pass());
+    }
+
+    #[test]
+    fn walls_and_trees_are_in_the_way_but_grass_isnt() {
+        let mut sim = made::sim(1, 1);
+        let cell = sim.player.pos.floor().as_ivec3() + IVec3::Y * 40;
+        let from = Point::from(cell.as_vec3() + 0.5);
+        let blocks = [Block::Air, Block::TallGrass3, Block::Planks, Block::SpruceLeaves, Block::SpruceLog];
+        for (block, far) in blocks.into_iter().zip([4.0, 4.0, 2.4, 2.4, 2.4]) {
+            sim.world.set(cell + IVec3::X * 3, block);
+            let room = sim.room_toward(from, Vec3::X, 4.0, 0.1);
+            assert!((room - far).abs() < 1e-3, "{room} to {block:?}");
+        }
+        // It isn't straight ahead, but too close to get by.
+        sim.world.set(cell + IVec3::X * 3, Block::Air);
+        sim.world.set(cell + IVec3::new(2, 1, 0), Block::Planks);
+        let from = from + Vec3::Y * 0.3;
+        assert_eq!(sim.room_toward(from, Vec3::X, 4.0, 0.1), 4.0);
+        assert!(sim.room_toward(from, Vec3::X, 4.0, 0.3) < 1.5);
     }
 
     #[test]

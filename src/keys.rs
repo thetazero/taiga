@@ -19,6 +19,7 @@ pub fn meaning(key: &Key, location: KeyLocation, physical: PhysicalKey) -> Optio
             NamedKey::Backspace => Some(KeyCode::Backspace),
             NamedKey::Space => Some(KeyCode::Space),
             NamedKey::F3 => Some(KeyCode::F3),
+            NamedKey::F5 => Some(KeyCode::F5),
             NamedKey::F11 => Some(KeyCode::F11),
             NamedKey::ArrowUp => Some(KeyCode::ArrowUp),
             NamedKey::ArrowDown => Some(KeyCode::ArrowDown),

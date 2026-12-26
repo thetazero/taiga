@@ -98,6 +98,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 | F3 | Where you are, which way you look, frames per second and the block you look at, on or off |
 | F3 + B | Hitboxes, on or off: what can be hit of animals, players, sleds and boats |
 | F3 + G | Chunk borders, on or off: yellow around the chunk you're in, and red at the corners of those next to it |
+| F5 | See yourself from behind, then from the front, then look out of your own eyes again. You still hit and build from where your head is |
 | F11 | Full screen |
 
 ## Release

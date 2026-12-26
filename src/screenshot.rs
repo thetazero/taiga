@@ -8,6 +8,7 @@ use crate::debug::Debug;
 use crate::hud::{self, Naming, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
+use crate::perspective::Perspective;
 use crate::render::{Renderer, open_gpu};
 use crate::scout;
 use crate::servers::Server;
@@ -114,6 +115,7 @@ pub struct Options {
     settings: Settings,
     hud: Option<Screen>,
     sight: Sight,
+    perspective: Perspective,
     debug: Debug,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
@@ -450,6 +452,13 @@ impl Options {
                             "chunks" => options.debug.chunks = true,
                             _ => return None,
                         }
+                    }
+                }
+                "--perspective" => {
+                    options.perspective = match value.as_str() {
+                        "behind" => Perspective::Behind,
+                        "facing" => Perspective::Facing,
+                        _ => return None,
                     }
                 }
                 "--stress" => options.see(Sight::Stress, value)?,
@@ -1184,6 +1193,7 @@ pub fn take(options: &mut Options) {
     sim.notice_move();
     let renderer = &mut viewer.renderer;
     renderer.sight = options.sight;
+    renderer.perspective = options.perspective;
     renderer.debug = options.debug;
     renderer.flow.renew();
     let updates = match options.sight {
@@ -1422,7 +1432,6 @@ fn menu_with_servers(value: &str) -> Menu {
         "unlisted" => NOT_LISTED,
         "full" => "it's full (8 of 8 players). Try again later",
         "version" => "it needs version dev-1a2b3c4d, and you have dev-5e6f7a8b",
-        "full" => "it's full (8 of 8 players). Try again later",
         _ => return menu,
     };
     (menu.error, menu.needs_id) = (Some(format!("Couldn't join: {why}")), value == "unlisted");
