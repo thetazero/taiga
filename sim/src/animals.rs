@@ -2615,6 +2615,7 @@ impl Sim {
             wolf.idle();
             return None;
         }
+        wolf.is_idle = false;
         let (speed, was_at) = (wolf.speed(), wolf.pos);
         wolf.fear -= wolf.since_it_decided();
         let fire = nearest(fires, wolf.pos);
@@ -2628,6 +2629,9 @@ impl Sim {
         // One that wakes up to hunt notices prey right away.
         wolf.asleep = false;
         let does = self.wolf_does(wolf, hunting, (scary, danger), others, prey);
+        if matches!(does, WolfDoes::Fights | WolfDoes::Hunts(_)) {
+            wolf.skipped = 0;
+        }
         let random = &mut self.animals.random;
         let wanted = match does {
             WolfDoes::Fights => return self.fight(wolf, foe, fire, pack),
@@ -3624,6 +3628,25 @@ mod tests {
         assert!((left - 0.5).abs() < 2.5 * TICK, "it's afraid for {left} s more");
         assert!(decided <= all as u32 / DECIDES + 2, "it decided {decided} times in {all} ticks");
         assert!(stood < 10, "it stood in {stood} of {all} ticks");
+    }
+
+    #[test]
+    fn a_wolf_that_wakes_up_to_hunt_decides_less_often_too() {
+        let mut sim = crate::made::sim(1, 1);
+        (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
+        let middle = paths::center(sim.world.prepare(0, 0).floor().as_ivec3());
+        sim.player.pos.x -= 40.0;
+        let mut wolf = Animal::at(Kind::Wolf, middle);
+        (wolf.food, wolf.asleep, wolf.is_idle) = (0.1, true, true);
+        sim.animals.all = vec![wolf, Animal::at(Kind::Hare, middle + Vec3::X * 4.0)];
+        let decided = (0..30).filter(|_| {
+            sim.ticks += 1;
+            sim.tick_animals();
+            sim.animals.all[0].went_on == 0
+        });
+        let decided = decided.count();
+        assert!(sim.animals.all[0].hunts.is_some());
+        assert!(decided < 20, "it decided {decided} times in 30 ticks");
     }
 
     #[test]

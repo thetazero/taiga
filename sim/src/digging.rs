@@ -2,7 +2,7 @@
 //! how strong they are, and what's dug drops its item. Which block that is, and why, is up to each: it's in the way, it's
 //! a log for a beaver's pile, or it's where a den goes.
 
-use crate::animals::{Animal, DECIDES, Kind};
+use crate::animals::{Animal, Kind};
 use crate::hands::stone_tool_time;
 use crate::sound::Material;
 use crate::{Block, Sim, Sound, World};
@@ -111,9 +111,9 @@ fn sounds_in(ticks: u32, before: u32) -> bool {
 }
 
 impl Animal {
-    /// Whether it has dug when it last decided, or the time before.
+    /// Whether it has dug in this tick or the last.
     pub(crate) fn is_digging(&self, ticks: u32) -> bool {
-        self.dug_at.is_some_and(|at| ticks.saturating_sub(at) <= DECIDES)
+        self.dug_at.is_some_and(|at| ticks.saturating_sub(at) <= 1)
     }
 }
 
@@ -184,6 +184,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::DECIDES;
     use crate::paths::center;
     use crate::places::PlaceSet;
     use crate::{Item, TICK, made};
