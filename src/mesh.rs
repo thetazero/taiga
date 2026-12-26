@@ -431,10 +431,11 @@ impl Looseness {
 }
 
 /// Whether there's air over water. Also under a block that's right over a lake, as the surface is a bit lower than that.
-/// But not under one that's down in it: water is pressed against that.
+/// But not under one that's down in it: water is pressed against that, unless it's known to be less full.
 fn is_surface(blocks: &Padded, p: IVec3) -> bool {
     let above = blocks.get(p + IVec3::Y);
-    let is_pressed = above.is_opaque() && p.y < blocks.levels[Padded::column(p) as usize];
+    let is_part_full = blocks.fills.get(&p).is_some_and(|&fill| fill < 16);
+    let is_pressed = above.is_opaque() && !is_part_full && p.y < blocks.levels[Padded::column(p) as usize];
     blocks.get(p).is_water() && !above.is_water() && !above.is_ice() && !is_pressed
 }
 
@@ -1857,7 +1858,7 @@ mod tests {
     fn a_lake_has_a_surface_under_what_is_built_over_it() {
         const TOP: i32 = taiga_sim::generate::WATER_LEVEL;
         let middle = IVec3::new(8, 0, 8);
-        // How high the parts of the surface in the middle are, with stone in some places and the topmost water so full.
+        // How high the parts of the surface in the middle are, with stone there and the water under it so full.
         let surfaces = |stone: std::ops::RangeInclusive<i32>, fill: Option<u8>| {
             let mut chunk = Chunk::default();
             for (x, z) in all_columns() {
@@ -1873,7 +1874,7 @@ mod tests {
                 pos: ChunkPos::new(0, 0),
                 chunks,
                 buried: Places::default(),
-                fills: all_columns().filter_map(|(x, z)| Some((IVec3::new(x, TOP, z), fill?))).collect(),
+                fills: all_columns().filter_map(|(x, z)| Some((IVec3::new(x, stone.start() - 1, z), fill?))).collect(),
                 stripped: PlaceSet::default(),
             };
             let water = around.mesh_in(Light::unlit(&around.chunks)).water;
@@ -1891,6 +1892,9 @@ mod tests {
         assert!(surfaces(TOP + 1..=TOP + 1, Some(16)).is_empty());
         // Only the one over it.
         assert_eq!(surfaces(TOP - 1..=TOP - 1, None), [open]);
+        assert_eq!(surfaces(TOP - 1..=TOP - 1, Some(16)), [open]);
+        // It sank, and there's air between them.
+        assert_eq!(surfaces(TOP - 1..=TOP - 1, Some(4)), [TOP as f32 - 1.75, open]);
     }
 
     /// Blocks next to all sorts of others, and in snow.
