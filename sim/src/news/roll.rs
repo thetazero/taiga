@@ -324,17 +324,8 @@ impl RollTold {
                 continue;
             }
             let slot = &roll.slots[at];
-            let sees = match slot.tag {
-                0 => 0,
-                tag if may_come => {
-                    if is_seen(slot.pos) {
-                        tag
-                    } else {
-                        0
-                    }
-                }
-                _ => *seen,
-            };
+            let is_in_sight = slot.tag != 0 && (!may_come || is_seen(slot.pos));
+            let sees = if is_in_sight { slot.tag } else { 0 };
             let is_new = *seen != sees;
             if is_new && *seen != 0 {
                 news.gone.push(at);
