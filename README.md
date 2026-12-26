@@ -52,28 +52,34 @@ taiga-server "World 1"
 That's a world you've played alone, by its name in the game. It can also be a file, like `worlds/Ours.taiga`, and if that isn't there yet, it starts a new world in it. Without either, it's a world called Server, which is with your others. A new one is hardcore with `--hardcore`, and has cheats on with `--cheats`. Later, change those in the `.json` file next to it, like `Server.json`, and start the server again. To build and run it: `cargo run --release -p taiga-server -- "World 1"`.
 
 - **Join** it under “Play”, where it's listed on the same network. From elsewhere, choose “Join a server” there, and type in its address. Once you've joined it, it stays in the list, with its password, so the next time takes one click. To take it off, select it and press Delete. The passwords are in `servers.txt`, next to the folder with your worlds, as plain text. Everyone needs the same version of the game as the server.
-- **With a password**, only those who know it can join: `taiga-server --password "long winter"`. The game asks for it. It isn't saved, so give it each time you start the server. Others who use that computer may see it among the running programs.
-- **With a whitelist**, only those on it can join: `taiga-server --whitelist friends.txt`. That's a file with an ID on each line, and a name after it, so that you know whose it is. Everyone finds theirs in the game under “Join a server”, with “Copy my ID”, and sends it to you: it's safe to share, as nobody can join with only that. The file is read again whenever it changes, and whoever you take off it is kicked. If the file is gone, the server goes on with what it said last. It works with a password, or without one.
+- **Its settings** are in `taiga-server.json`, which it writes next to the world when it first starts. Change them there, and start it again. What you leave out is as it is here:
+
+  ```json
+  {
+    "password": null,
+    "whitelist": null,
+    "port": 24543,
+    "metrics_port": 24544,
+    "max_players": null,
+    "opens": null
+  }
+  ```
+- **With a password**, only those who know it can join: `"password": "long winter"`. The game asks for it. It's in that file as plain text.
+- **With a whitelist**, only those on it can join: `"whitelist": "friends.txt"`. That's a file next to the settings, with an ID on each line, and a name after it, so that you know whose it is. Everyone finds theirs in the game under “Join a server”, with “Copy my ID”, and sends it to you: it's safe to share, as nobody can join with only that. The file is read again whenever it changes, and whoever you take off it is kicked. If the file is gone, the server goes on with what it said last. It works with a password, or without one.
 
   ```
   34750f98bd59fcfc946da45aaabe933b Zoë
   # This is only a note.
   ```
-- **With a limit of players**, only so many can play at once. Whoever comes when it's full is told so, and what the limit is. Set it in `taiga-server.json`, which the server writes next to the world when it first starts, and start the server again. `null` is no limit:
-
-  ```json
-  {
-    "max_players": 8
-  }
-  ```
-- **With an opening time**, nobody gets in before it. In the same file, it's like `"opens": "2026-12-31T18:00:00Z"`, or `"2026-12-31T19:00:00+01:00"`, which is the same time. The world is ready before then, but its time stands still. Whoever joins early sees how long it still is, and gets in by themselves when it opens. They need the password and to be on the whitelist, if there are any, to wait too, and count for the limit of players. After that time, it changes nothing, so it can stay there.
+- **With a limit of players**, only so many can play at once. Whoever comes when it's full is told so, and what the limit is. Set it like `"max_players": 8`.
+- **With an opening time**, nobody gets in before it. It's like `"opens": "2026-12-31T18:00:00Z"`, or `"2026-12-31T19:00:00+01:00"`, which is the same time. The world is ready before then, but its time stands still. Whoever joins early sees how long it still is, and gets in by themselves when it opens. They need the password and to be on the whitelist, if there are any, to wait too, and count for the limit of players. After that time, it changes nothing, so it can stay there.
 - **Stop** it with Ctrl+C. It saves the world then, every minute, and when the last player leaves. Don't have the same world open in the game meanwhile.
 - **While nobody's there**, the world stands still. While anyone is, it goes on, even if they pause.
-- **From the internet**, TCP port 24543 has to be open, or forwarded to that computer. `--port` picks another, which goes after the address: `example.org:25000`. Anyone who can reach it can join, so give it a whitelist, or a password, and a long one, as there's no limit to how often someone can guess. The password itself is never sent, but the connection isn't encrypted, so others on the way could still listen in, or take over. A VPN keeps them out. Only join servers whose owner you trust: while you join, they could pretend to be you on another server.
+- **From the internet**, TCP port 24543 has to be open, or forwarded to that computer. `port` in its settings picks another, which goes after the address: `example.org:25000`. Anyone who can reach it can join, so give it a whitelist, or a password, and a long one, as there's no limit to how often someone can guess. The password itself is never sent, but the connection isn't encrypted, so others on the way could still listen in, or take over. A VPN keeps them out. Only join servers whose owner you trust: while you join, they could pretend to be you on another server.
 - **Your things** are saved with the world, wherever it's run. Every version of the game on your computer is the same player, so they're still yours after an update. What makes you that player is the secret key in `player.key`, next to the folder with your worlds. Never send it to anyone. To be the same player on another computer, copy it there together with `player.txt`, before you play there: worlds that you haven't been in since there were keys know you by the number in that one. Keep a copy of both: without the key, you'd be someone new.
-- **How it's doing** is at `/metrics` on TCP port 24544, like `http://example.org:24544/metrics`, for [Prometheus](https://prometheus.io): `rate(taiga_tick_seconds_count[1m])` is the ticks per second, of which there should be 60 while anyone is there. It also tells how long ticks and new chunks take, where the time of a tick goes, and how many players there are. Anyone who can reach that port can read it. `--metrics` picks another.
+- **How it's doing** is at `/metrics` on TCP port 24544, like `http://example.org:24544/metrics`, for [Prometheus](https://prometheus.io): `rate(taiga_tick_seconds_count[1m])` is the ticks per second, of which there should be 60 while anyone is there. It also tells how long ticks and new chunks take, where the time of a tick goes, and how many players there are. Anyone who can reach that port can read it. `metrics_port` in its settings picks another.
 - **If it crashes**, it leaves a report in the folder `crashes` next to the world, which says what went wrong and in which version, but not the password. It also writes that to its log. In the container, that's `/data/crashes`, so it's still there after a restart.
-- **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0` or `:0.8.0-rc.2`. It needs a password in the environment variable `TAIGA_PASSWORD`, listens on TCP port 24543, with `/metrics` on 24544, and keeps its world in `/data`, which has to belong to user 1000. For a whitelist too, put it there, and its path in `TAIGA_WHITELIST`, like `/data/whitelist.txt`. Its settings are in `/data/taiga-server.json`. The website, `ghcr.io/thetazero/taiga-site`, counts down to an opening time if it's given the same one in `TAIGA_OPENS`.
+- **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0` or `:0.8.0-rc.2`. It needs a password in the environment variable `TAIGA_PASSWORD`, listens on TCP port 24543, with `/metrics` on 24544, and keeps its world in `/data`, which has to belong to user 1000. For a whitelist too, put it there, and its path in `TAIGA_WHITELIST`, like `/data/whitelist.txt`. Those two go before what's in its settings, which are in `/data/taiga-server.json`. The website, `ghcr.io/thetazero/taiga-site`, counts down to an opening time if it's given the same one in `TAIGA_OPENS`.
 
 | | |
 |---|---|

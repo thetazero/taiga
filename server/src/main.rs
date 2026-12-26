@@ -3,67 +3,42 @@
 mod settings;
 
 use settings::Settings;
+use std::env::VarError;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start, Took};
-use taiga_sim::{
-    Guard, LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, countdown, crash, fits_password, kept, metrics, opening, worlds,
-};
+use taiga_sim::{Guard, LOAD_RADIUS, Rules, countdown, crash, kept, metrics, opening, worlds};
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FILE] [--seed SEED] [--cheats]
-       [--hardcore] [--ticks] [--metrics PORT]
+usage: taiga-server [WORLD] [--seed SEED] [--cheats] [--hardcore] [--ticks]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
-       --whitelist is a file that says who can join: an ID on each line, and a name after it. Players copy theirs under Join a
-       world. It's read again whenever it changes, and whoever's taken off it is kicked.
        --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it.
        --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
-       --metrics is another port than 24544 for http://.../metrics, which tells Prometheus how the server is doing.
-       How many can play at once, and when it opens, is in taiga-server.json next to the world, which is written when it
-       first starts)";
+       Its password, whitelist and ports, how many can play at once, and when it opens, are in taiga-server.json next to the
+       world, which is written when it first starts)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
     /// Where the world is, or is to be, or what it's called in the game.
     file: Option<PathBuf>,
-    port: u16,
-    /// What others need to join. Without one, anyone can.
-    password: Option<String>,
-    /// The file that says who can. Without one, it's anyone.
-    whitelist: Option<PathBuf>,
     /// Of a new world.
     seed: Option<u32>,
     /// The same.
     rules: Rules,
     /// Whether to tell how long ticks take.
     ticks: bool,
-    /// The port to tell how it's doing at.
-    metrics: u16,
 }
 
 impl Options {
     fn parse(args: &[String]) -> Option<Self> {
-        let mut options = Self {
-            file: None,
-            port: PORT,
-            password: None,
-            whitelist: None,
-            seed: None,
-            rules: Rules::default(),
-            ticks: false,
-            metrics: metrics::PORT,
-        };
+        let mut options = Self { file: None, seed: None, rules: Rules::default(), ticks: false };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
-                "--port" => options.port = args.next()?.parse().ok()?,
-                "--password" => options.password = Some(args.next()?.clone()),
-                "--whitelist" => options.whitelist = Some(args.next()?.into()),
                 "--seed" => options.seed = Some(args.next()?.parse().ok()?),
                 "--cheats" => options.rules.cheats = true,
-                "--metrics" => options.metrics = args.next()?.parse().ok()?,
                 "--ticks" => options.ticks = true,
                 "--hardcore" => options.rules.hardcore = true,
                 file if !file.starts_with('-') && options.file.is_none() => options.file = Some(file.into()),
@@ -99,16 +74,17 @@ fn saved(folder: &Path, name: &str) -> Result<PathBuf, String> {
     })
 }
 
+/// What the environment says, which is how a container is told.
+fn told(name: &str) -> Result<Option<String>, String> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(VarError::NotPresent) => Ok(None),
+        // Going on without it could let everyone in.
+        Err(VarError::NotUnicode(_)) => Err(format!("{name} isn't text")),
+    }
+}
+
 fn run(options: Options) -> Result<(), String> {
-    if options.password.as_ref().is_some_and(|password| !fits_password(password)) {
-        return Err(format!("a password needs 1 to {LONGEST_PASSWORD} letters, digits or the like"));
-    }
-    // Before it goes to another folder.
-    let whitelist = options.whitelist.map(std::path::absolute).transpose().map_err(|error| error.to_string())?;
-    // Better to know now if it isn't there than after starting a new world.
-    if let Some(Err(error)) = whitelist.as_ref().map(std::fs::File::open) {
-        return Err(format!("couldn't read the whitelist: {error}"));
-    }
     let file = match options.file {
         Some(file) if file.exists() || !is_name(&file) => file,
         name => {
@@ -120,7 +96,6 @@ fn run(options: Options) -> Result<(), String> {
             }
         }
     };
-    options.password.iter().for_each(|password| crash::hide(password));
     crash::report_to(file.with_file_name(crash::FOLDER), "taiga-server");
     let start = if file.exists() {
         if options.seed.is_some() {
@@ -139,9 +114,11 @@ fn run(options: Options) -> Result<(), String> {
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
     };
     let settings_file = Settings::file(&file)?;
-    let settings = Settings::load(&settings_file)?;
+    let settings = Settings::load(&settings_file)?.given(told("TAIGA_PASSWORD")?, told("TAIGA_WHITELIST")?);
+    settings.password.iter().for_each(|password| crash::hide(password));
+    let whitelist = settings.check(&settings_file)?;
     let opens = settings.opens.map(|opening| opening.at);
-    let who = match (options.password.is_some(), whitelist.is_some()) {
+    let who = match (settings.password.is_some(), whitelist.is_some()) {
         (true, true) => "with its password, if you're on its whitelist",
         (true, false) => "with its password",
         (false, true) => "if you're on its whitelist",
@@ -150,15 +127,15 @@ fn run(options: Options) -> Result<(), String> {
     let host = Host::start(
         start,
         LOAD_RADIUS,
-        options.port,
-        Guard { password: options.password, whitelist, most: settings.max_players, opens },
+        settings.port,
+        Guard { password: settings.password, whitelist, most: settings.max_players, opens },
         options.ticks.then_some(tell_ticks),
     )
     .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
     // Players can do without it.
-    match metrics::serve(options.metrics) {
-        Ok(()) => eprintln!("How it's doing is on port {}, at /metrics.", options.metrics),
-        Err(error) => eprintln!("Couldn't open port {} for /metrics: {error}", options.metrics),
+    match metrics::serve(settings.metrics_port) {
+        Ok(()) => eprintln!("How it's doing is on port {}, at /metrics.", settings.metrics_port),
+        Err(error) => eprintln!("Couldn't open port {} for /metrics: {error}", settings.metrics_port),
     }
     ctrlc::set_handler(host.stopper()).map_err(|error| error.to_string())?;
     let (year, day) = year_and_day(host.day);
@@ -209,38 +186,16 @@ mod tests {
     #[test]
     fn options_are_understood() {
         let parse = |text: &str| Options::parse(&text.split_whitespace().map(String::from).collect::<Vec<_>>());
-        assert_eq!(
-            parse(""),
-            Some(Options {
-                file: None,
-                port: PORT,
-                password: None,
-                whitelist: None,
-                seed: None,
-                rules: Rules::default(),
-                ticks: false,
-                metrics: metrics::PORT,
-            })
-        );
+        assert_eq!(parse(""), Some(Options { file: None, seed: None, rules: Rules::default(), ticks: false }));
         let all = Options {
             file: Some("a.taiga".into()),
-            port: 25000,
-            password: Some("owl".into()),
-            whitelist: Some("friends.txt".into()),
             seed: Some(7),
             rules: Rules { cheats: true, hardcore: true },
             ticks: true,
-            metrics: 25001,
         };
-        assert_eq!(
-            parse(
-                "--port 25000 a.taiga --password owl --whitelist friends.txt \
-                 --hardcore --cheats --ticks --seed 7 --metrics 25001"
-            ),
-            Some(all)
-        );
+        assert_eq!(parse("--hardcore a.taiga --cheats --ticks --seed 7"), Some(all));
         assert!(
-            ["--port", "--port x", "--password", "--whitelist", "a.taiga b.taiga", "--help"]
+            ["--seed", "--seed x", "--password owl", "a.taiga b.taiga", "--help"]
                 .iter()
                 .all(|text| parse(text).is_none())
         );

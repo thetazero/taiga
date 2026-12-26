@@ -89,7 +89,8 @@ impl Server {
             }
             Err(_) => Command::new(server),
         };
-        command.arg(file).args(["--port", &PORT.to_string(), "--ticks"]).stdout(Stdio::null()).stderr(Stdio::piped());
+        std::fs::write(file.with_file_name("taiga-server.json"), format!("{{\"port\": {}}}", *PORT)).unwrap();
+        command.arg(file).arg("--ticks").stdout(Stdio::null()).stderr(Stdio::piped());
         let mut child = command.spawn().unwrap();
         let (told, ticks) = channel();
         let lines = BufReader::new(child.stderr.take().unwrap()).lines().map_while(Result::ok);
