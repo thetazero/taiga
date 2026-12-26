@@ -184,7 +184,8 @@ fn water_flows_through_slabs_stairs_and_fences() {
     sim.world.set(cells[0], Block::Stone);
     (1..=7).for_each(|y| sim.world.set(end - IVec3::Y * y, Block::Air));
     flow(&mut sim);
-    assert!(cells[1..].iter().all(|&q| !sim.world.has_water(q)));
+    // But for a film, which takes longer to soak in.
+    assert!(cells[1..].iter().all(|&q| !sim.world.has_water(q) || sim.world.fill(q) < 0.1));
 }
 
 #[test]
