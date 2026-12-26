@@ -29,6 +29,23 @@ pub struct Settings {
     pub opens: Option<Opening>,
 }
 
+/// Have nobody else who uses this computer read this file.
+#[cfg(unix)]
+fn hide(file: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let permissions = std::fs::metadata(file)?.permissions();
+    if permissions.mode() & 0o077 == 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(file, PermissionsExt::from_mode(0o600))
+}
+
+/// The folders of others can't be read there anyway.
+#[cfg(not(unix))]
+fn hide(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// What's wrong with one isn't said with what it is, which would end up in the log.
 fn password<'a, D: Deserializer<'a>>(from: D) -> Result<Option<String>, D::Error> {
     Option::deserialize(from).map_err(|_| D::Error::custom("the password has to be in quotes"))
@@ -56,13 +73,38 @@ impl Settings {
         Ok(world.with_file_name(FILE))
     }
 
+    /// Another file, if the one that runs the world in this file says so.
+    pub fn named(file: PathBuf, world: &Path) -> Result<PathBuf, String> {
+        let lower = |path: &Path| std::path::absolute(path).map(|path| path.to_string_lossy().to_lowercase());
+        if lower(&file).ok() == lower(&Rules::file(world)).ok() {
+            return Err(format!(
+                "{} is for what's allowed in that world, not for the server's settings",
+                file.display()
+            ));
+        }
+        // It would be open to everyone, if they only mistyped it.
+        if !file.exists() {
+            return Err(format!("there's no {}. Make it, or copy {FILE}", file.display()));
+        }
+        Ok(file)
+    }
+
     /// Those in this file. If it isn't there, it's written, so that it shows what can be set. Nobody else who uses this computer
-    /// may read it, as there may be a password in it.
+    /// may read it, if there's a password in it.
     pub fn load(file: &Path) -> Result<Self, String> {
         let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
         match std::fs::read_to_string(file) {
             // Some editors on Windows put that at the start.
-            Ok(text) => serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| wrong(&error)),
+            Ok(text) => {
+                let settings: Self =
+                    serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| wrong(&error))?;
+                if settings.password.is_some()
+                    && let Err(error) = hide(file)
+                {
+                    eprintln!("Others who use this computer may be able to read {}: {error}", file.display());
+                }
+                Ok(settings)
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 let settings = Self::default();
                 let text = serde_json::to_string_pretty(&settings).expect("it can all be written") + "\n";
@@ -115,6 +157,38 @@ mod tests {
         let time = "2026-12-31T18:00:00Z";
         std::fs::write(&file, format!("{{\"opens\": \"{time}\"}}")).unwrap();
         assert_eq!(Settings::load(&file), Ok(Settings { opens: Opening::parse(time), ..Settings::default() }));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nobody_else_can_read_the_password() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("taiga-server-hidden-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join(FILE);
+        let mode = || std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        Settings::load(&file).unwrap();
+        assert_eq!(mode(), 0o600);
+        // As it was written before there were passwords in it.
+        std::fs::write(&file, r#"{"password": "owl"}"#).unwrap();
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o644)).unwrap();
+        Settings::load(&file).unwrap();
+        assert_eq!(mode(), 0o600);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn another_file_has_to_be_there_and_not_be_the_rules() {
+        let folder = std::env::temp_dir().join(format!("taiga-server-named-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let world = folder.join("Ours.taiga");
+        for name in ["Ours.json", "ours.json", "other.json"] {
+            std::fs::write(folder.join(name), "{}").unwrap();
+        }
+        let named = |name: &str| Settings::named(folder.join(name), &world);
+        assert!(["Ours.json", "ours.json", "typo.json"].iter().all(|name| named(name).is_err()));
+        assert_eq!(named("other.json"), Ok(folder.join("other.json")));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

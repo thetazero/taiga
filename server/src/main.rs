@@ -118,7 +118,10 @@ fn run(options: Options) -> Result<(), String> {
         // It's more likely a typo.
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
     };
-    let settings_file = settings_file.map_or_else(|| Settings::file(&file), Ok)?;
+    let settings_file = match settings_file {
+        Some(named) => Settings::named(named, &file)?,
+        None => Settings::file(&file)?,
+    };
     let settings = Settings::load(&settings_file)?.given(told("TAIGA_PASSWORD")?, told("TAIGA_WHITELIST")?);
     settings.password.iter().for_each(|password| crash::hide(password));
     let whitelist = settings.check(&settings_file)?;
