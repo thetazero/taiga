@@ -793,7 +793,7 @@ impl Sim {
         }
     }
 
-    /// A jay screams if it notices one of `hunters`, a player, or one of `sitting`, which are birds of prey.
+    /// A jay screams at danger.
     pub(crate) fn keep_watch(
         &mut self,
         jay: &mut Animal,
@@ -801,27 +801,7 @@ impl Sim {
         players: &[Creature],
         sitting: &[Creature],
     ) {
-        let since = jay.since_it_decided();
-        jay.until_scream = jay.until_scream.map(|t| t - since);
-        if jay.asleep {
-            return;
-        }
-        let mut danger = None;
-        for (i, calm) in [(2, sitting), (1, players)] {
-            if let Some(noticed) = calm.iter().find(|c| jay.notices(c)) {
-                if jay.until_scream[i] <= 0.0 {
-                    danger = Some(noticed.pos);
-                }
-                jay.until_scream[i] = USED_TO;
-            }
-        }
-        if jay.until_scream[0] <= 0.0
-            && let Some(hunter) = hunters.iter().find(|h| jay.notices(h))
-        {
-            danger = Some(hunter.pos);
-            jay.until_scream[0] = self.animals.voices.between(SCREAMS.0, SCREAMS.1);
-        }
-        if let Some(danger) = danger {
+        if let Some(danger) = jay.screams_at(hunters, players, sitting, &mut self.animals.voices) {
             // It doesn't call right after that.
             jay.until_voice = jay.until_voice.max(CALLS.0);
             self.make_noise(Sound::JayScream, jay.pos);
@@ -830,10 +810,57 @@ impl Sim {
     }
 }
 
+impl Animal {
+    /// Where the danger is that a jay screams at now: one of `hunters`, a player, or one of `sitting`, which are birds of
+    /// prey.
+    fn screams_at(
+        &mut self,
+        hunters: &[Creature],
+        players: &[Creature],
+        sitting: &[Creature],
+        voices: &mut Random,
+    ) -> Option<Point> {
+        let since = self.since_it_decided();
+        self.until_scream = self.until_scream.map(|t| t - since);
+        if self.asleep {
+            return None;
+        }
+        let mut danger = None;
+        for (i, calm) in [(2, sitting), (1, players)] {
+            if let Some(noticed) = calm.iter().find(|c| self.notices(c)) {
+                if self.until_scream[i] <= 0.0 {
+                    danger = Some(noticed.pos);
+                }
+                self.until_scream[i] = USED_TO;
+            }
+        }
+        if self.until_scream[0] <= 0.0
+            && let Some(hunter) = hunters.iter().find(|h| self.notices(h))
+        {
+            danger = Some(hunter.pos);
+            self.until_scream[0] = voices.between(SCREAMS.0, SCREAMS.1);
+        }
+        danger
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Block, made};
+
+    #[test]
+    fn jays_scream_at_danger_and_get_used_to_players() {
+        let near = [Creature::animal(0, &Animal::at(Kind::Deer, Vec3::X * 8.0))];
+        // How often within 20 seconds.
+        let screams = |[hunters, players, sitting]: [&[Creature]; 3]| {
+            let (mut jay, mut voices) = (Animal::at(Kind::Jay, Vec3::ZERO), Random(1));
+            let mut is_heard = || jay.screams_at(hunters, players, sitting, &mut voices).is_some();
+            (0..20 * crate::TICK_RATE as u32).filter(|_| is_heard()).count()
+        };
+        assert_eq!([[&[][..]; 3], [&[], &near, &[]], [&[], &[], &near]].map(screams), [0, 1, 1]);
+        assert!(screams([&near, &[], &[]]) > 1, "hunters stay dangerous");
+    }
 
     #[test]
     fn asleep_they_still_wait_no_longer_to_go_to_their_nests() {
