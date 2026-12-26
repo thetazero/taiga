@@ -4,13 +4,16 @@ mod settings;
 
 use settings::Settings;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start, Took};
-use taiga_sim::{Guard, LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, crash, fits_password, kept, metrics, worlds};
+use taiga_sim::{
+    Guard, LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, countdown, crash, fits_password, kept, metrics, opening, worlds,
+};
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FILE] [--seed SEED] [--cheats] [--hardcore]
-       [--ticks] [--metrics PORT]
+usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FILE] [--seed SEED] [--cheats]
+       [--hardcore] [--ticks] [--metrics PORT]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
        --whitelist is a file that says who can join: an ID on each line, and a name after it. Players copy theirs under Join a
@@ -18,7 +21,8 @@ usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FIL
        --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it.
        --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
        --metrics is another port than 24544 for http://.../metrics, which tells Prometheus how the server is doing.
-       How many can play at once is in taiga-server.json next to the world, which is written when it first starts)";
+       How many can play at once, and when it opens, is in taiga-server.json next to the world, which is written when it
+       first starts)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
@@ -136,6 +140,7 @@ fn run(options: Options) -> Result<(), String> {
     };
     let settings_file = Settings::file(&file)?;
     let settings = Settings::load(&settings_file)?;
+    let opens = settings.opens.map(|opening| opening.at);
     let who = match (options.password.is_some(), whitelist.is_some()) {
         (true, true) => "with its password, if you're on its whitelist",
         (true, false) => "with its password",
@@ -146,7 +151,7 @@ fn run(options: Options) -> Result<(), String> {
         start,
         LOAD_RADIUS,
         options.port,
-        Guard { password: options.password, whitelist, most: settings.max_players },
+        Guard { password: options.password, whitelist, most: settings.max_players, opens },
         options.ticks.then_some(tell_ticks),
     )
     .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
@@ -166,6 +171,9 @@ fn run(options: Options) -> Result<(), String> {
     );
     let most = settings.max_players.map_or("any number of".into(), |most| format!("up to {most}"));
     eprintln!("It takes {most} players at once. Change that in {}, and start it again.", settings_file.display());
+    if let Some(left) = opens.and_then(|at| opening::left(at, SystemTime::now())) {
+        eprintln!("It opens in {}. Until then, whoever joins waits.", countdown(left));
+    }
     host.wait().map_err(|error| format!("couldn't save: {error}"))?;
     eprintln!("Saved.");
     Ok(())
@@ -228,8 +236,8 @@ mod tests {
         };
         assert_eq!(
             parse(
-                "--port 25000 a.taiga --password owl --whitelist friends.txt --hardcore --cheats --ticks --seed 7 \
-                 --metrics 25001"
+                "--port 25000 a.taiga --password owl --whitelist friends.txt \
+                 --hardcore --cheats --ticks --seed 7 --metrics 25001"
             ),
             Some(all)
         );

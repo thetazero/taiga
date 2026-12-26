@@ -77,6 +77,11 @@ pub fn sim(seed: u32, load_radius: i32) -> Sim {
     sim
 }
 
+/// Beavers have a lodge in the square of land that a column is on, as if they had long lived there. Nobody may be near.
+pub fn lodge(sim: &mut Sim, near: IVec2, beavers: usize) {
+    sim.settle_beavers(near, beavers);
+}
+
 /// Load a save of a world on such land.
 pub fn load(save: &Save, load_radius: i32) -> Result<Sim, String> {
     let mut sim = Sim::load_on(&save.reread()?, load_radius, Some(land(save.state.seed)))?;

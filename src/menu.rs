@@ -7,11 +7,11 @@ use crate::settings::{Setting, Settings};
 use glam::Vec2;
 use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use taiga_sim::character::Feature;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::worlds::{self, Saved};
-use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, PlayerId, Rules};
+use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, PlayerId, Rules, countdown};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -28,8 +28,9 @@ pub enum Page {
     Join,
     /// Where the password of that world is typed, if it has one.
     Password,
-    /// While that world is told of, until the player can be in it.
-    /// A world, which is here or elsewhere.
+    /// Until that world opens, if they're early.
+    Opening,
+    /// While a world is told of, which is here or elsewhere, until the player can be in it.
     Loading {
         here: bool,
     },
@@ -148,6 +149,8 @@ pub struct Menu {
     pub has_copied_report: bool,
     /// How much of the world is there, of 100.
     pub loaded: u8,
+    /// When the world opens that they wait for.
+    pub opens: Option<Instant>,
     /// Whether the world that's played is elsewhere.
     pub is_guest: bool,
     /// Whether time stands still there.
@@ -232,6 +235,8 @@ const FORGET: &str = "Delete to forget";
 const JOINING: &str = "Joining...";
 
 const WARNING_ROW: f32 = 18.0;
+/// How many times the size of others the letters are that say how long it is until a world opens.
+const COUNTDOWN: f32 = 4.0;
 
 /// What's said after a crash.
 const CRASHED: [&str; 3] = [
@@ -305,6 +310,7 @@ impl Menu {
             report: String::new(),
             has_copied_report: false,
             loaded: 0,
+            opens: None,
             is_guest: false,
             is_paused: true,
             opened: None,
@@ -378,6 +384,7 @@ impl Menu {
                 button(&self.copy_id(), Action::CopyId),
                 button("Back", Action::Show(Page::Play)),
             ],
+            Page::Opening => vec![button("Cancel", Action::Show(Page::Play))],
             Page::Loading { here } => vec![button("Cancel", Action::Show(Self::before_loading(here)))],
             Page::Password => {
                 let stars = "*".repeat(self.password.chars().count().min(PASSWORD_SHOWN));
@@ -504,7 +511,7 @@ impl Menu {
         match self.page {
             Page::Main => None,
             Page::Crashed | Page::Play => Some(Action::Show(Page::Main)),
-            Page::New | Page::Join | Page::Release | Page::Password => Some(Action::Show(Page::Play)),
+            Page::New | Page::Join | Page::Release | Page::Password | Page::Opening => Some(Action::Show(Page::Play)),
             Page::Loading { here } => Some(Action::Show(Self::before_loading(here))),
             Page::Controls { paused } => Some(Action::Show(Self::before_controls(paused))),
             Page::Settings { paused } | Page::Character { paused } => Some(Action::Show(Self::before_settings(paused))),
@@ -792,6 +799,15 @@ impl Menu {
         if !warning.is_empty() {
             top -= warning.len() as f32 * WARNING_ROW + 10.0;
         }
+        if self.page == Page::Opening {
+            let left = self.opens.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
+            let shown = countdown(left);
+            let x = ((size.x - shown.len() as f32 * LETTER * COUNTDOWN) / 2.0).round();
+            top -= LETTER * COUNTDOWN + 24.0;
+            let shadow = COUNTDOWN / 2.0;
+            ui.big_text(x + shadow, top + shadow, COUNTDOWN, &shown, [0, 0, 0, 200]);
+            ui.big_text(x, top, COUNTDOWN, &shown, hud::YELLOW);
+        }
         let (title, letter) = match self.page {
             Page::Main => ("TAIGA", 6.0),
             Page::Crashed => ("Sorry", 2.0),
@@ -799,6 +815,7 @@ impl Menu {
             Page::Play => ("Play", 2.0),
             Page::Release => ("Another version", 2.0),
             Page::Join | Page::Password => ("Join a server", 2.0),
+            Page::Opening => ("Opens in", 2.0),
             Page::Loading { .. } => ("Loading...", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),
@@ -951,6 +968,12 @@ mod tests {
         // Neither Enter nor Escape opens it.
         let menu = Menu::new(Page::Release, Settings::default());
         assert_eq!((menu.selected(), menu.back()), (Action::Show(Page::Play), Some(Action::Show(Page::Play))));
+    }
+
+    #[test]
+    fn the_countdown_fits() {
+        let shown = countdown(Duration::from_secs(999 * 86_400 - 1));
+        assert!(shown.len() as f32 * LETTER * COUNTDOWN <= 560.0, "{shown}");
     }
 
     #[test]

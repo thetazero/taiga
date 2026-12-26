@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use taiga_sim::Rules;
+use taiga_sim::{Opening, Rules};
 
 /// Not `server.json`: that's where the rules of a world called Server are, on systems where case doesn't matter.
 const FILE: &str = "taiga-server.json";
@@ -17,6 +17,8 @@ const FILE: &str = "taiga-server.json";
 pub struct Settings {
     /// How many can play at once. Without one, there's no limit.
     pub max_players: Option<NonZeroUsize>,
+    /// Nobody gets in before this. Without it, it's open at once.
+    pub opens: Option<Opening>,
 }
 
 impl Settings {
@@ -55,10 +57,13 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("taiga-server-settings-{}", std::process::id()));
         let file = Settings::file(&folder.join("Server.taiga")).unwrap();
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"max_players\": null\n}\n");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"max_players\": null,\n  \"opens\": null\n}\n");
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
         std::fs::write(&file, "\u{feff}{\"max_players\": 8}").unwrap();
-        assert_eq!(Settings::load(&file), Ok(Settings { max_players: NonZeroUsize::new(8) }));
+        assert_eq!(Settings::load(&file), Ok(Settings { max_players: NonZeroUsize::new(8), opens: None }));
+        let time = "2026-12-31T18:00:00Z";
+        std::fs::write(&file, format!("{{\"opens\": \"{time}\"}}")).unwrap();
+        assert_eq!(Settings::load(&file), Ok(Settings { max_players: None, opens: Opening::parse(time) }));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -73,7 +78,9 @@ mod tests {
     fn settings_that_make_no_sense_are_refused() {
         let read = |text: &str| serde_json::from_str::<Settings>(text);
         assert_eq!(read("{}").unwrap(), Settings::default());
-        for wrong in ["", r#"{"max_players": 0}"#, r#"{"max_players": "8"}"#, r#"{"max_player": 8}"#] {
+        for wrong in
+            ["", r#"{"max_players": 0}"#, r#"{"max_players": "8"}"#, r#"{"max_player": 8}"#, r#"{"opens": "18:00"}"#]
+        {
             assert!(read(wrong).is_err(), "{wrong}");
         }
     }
