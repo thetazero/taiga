@@ -1238,6 +1238,10 @@ impl App {
         let is_heard = self.is_playing && (!in_menu || !self.client.can_pause());
         let volume = self.settings.volume();
         match self.opens {
+            // There's nothing to look forward to until it's back.
+            Some(_) if matches!(&self.mode, hud::Screen::Menu(menu) if menu.is_late()) => {
+                self.audio.after_opening(volume)
+            }
             Some(at) => self.audio.count_down(at.saturating_duration_since(now), volume),
             _ if !self.is_playing && self.opened.is_some_and(|at| at.elapsed() < AFTER) => {
                 self.audio.after_opening(volume);
