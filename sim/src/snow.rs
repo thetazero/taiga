@@ -234,6 +234,25 @@ impl Past {
     }
 }
 
+/// What snow in a chunk goes by that's the same however much of it there is, so that it's only looked for once while a lot
+/// falls and melts. Columns are as in `all_columns`.
+struct Lie {
+    insides: Vec<Inside>,
+    windswept: PlaceSet<IVec3>,
+    /// How much less than a whole layer each column needs to get its next one, on turn 0.
+    patches: Vec<f32>,
+    /// How high each reaches, with its snow.
+    tops: Vec<i32>,
+    /// What `drift` finds there, and at which ground. The wind has to blow the same way all along.
+    drifts: Vec<Option<(IVec3, (f32, f32))>>,
+    is_built_on: bool,
+}
+
+/// How much less than a whole layer it takes on some turn, from how much on turn 0: see `World::snow_patch`.
+fn on_turn(patch: f32, turn: u32) -> f32 {
+    (patch + turn as f32 * 0.618_034).rem_euclid(1.0)
+}
+
 /// Whether a spell was over by when open ground was last bare. Both are in seconds ago, and only known to about a step.
 fn ended_by_bare(ended: f64, bare_ago: f64) -> bool {
     ended > bare_ago - PAST_STEP
@@ -676,8 +695,11 @@ impl World {
     /// How much less than a whole layer a column needs to get its next one, 0 to 1. That's in patches, which move by the golden
     /// ratio so that every column gets as much.
     pub(crate) fn snow_patch(&self, x: i32, z: i32, turn: u32) -> f32 {
-        let patch = noise_over(self.seed() ^ 0x1CE, x as f32, z as f32, 6.0);
-        (patch + turn as f32 * 0.618_034).rem_euclid(1.0)
+        on_turn(self.first_patch(x, z), turn)
+    }
+
+    fn first_patch(&self, x: i32, z: i32) -> f32 {
+        noise_over(self.seed() ^ 0x1CE, x as f32, z as f32, 6.0)
     }
 
     /// How much of the snow that falls gets to the ground in each column of a chunk, 0 to 1, by where that is: all in the open,
@@ -715,8 +737,13 @@ impl World {
         let on_ice = self.snow_on_ice(pos, past);
         let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover.at(p.y));
         let way = past.blew(under_clouds(self.middle(pos).raw()));
-        for i in 0..(most / step).ceil() as u32 {
-            self.snow_on_chunk(pos, |p| part_of_snow(all(p), i, step), None, 1.0, way, i, false);
+        let times = (most / step).ceil() as u32;
+        if times == 0 || !self.is_surrounded(pos) {
+            return;
+        }
+        let mut lie = self.lie(pos);
+        for i in 0..times {
+            self.snow_once(pos, &mut lie, |p| part_of_snow(all(p), i, step), None, 1.0, way, i, false);
         }
     }
 
@@ -742,6 +769,7 @@ impl World {
         // Turns that differ, so that it isn't always the same columns that get more.
         let mut turn = self.snow_tick() / TURN;
         let mut began = self.time - from;
+        let mut lie = None;
         for Spell { keep, change, ended } in spells {
             let times = (change / step).ceil().max(1.0) as u32;
             // As in most of summer.
@@ -754,7 +782,11 @@ impl World {
                 for i in 0..times {
                     let falls = part_of_snow(change, i, step);
                     let (melts, keep) = if i == 0 { (Some(&melts as Melt), keep) } else { (None, 1.0) };
-                    self.snow_on_chunk(pos, |_| falls, melts, keep, way, turn + i, false);
+                    if lie.is_none() && !self.is_surrounded(pos) {
+                        return;
+                    }
+                    let lie = lie.get_or_insert_with(|| self.lie(pos));
+                    self.snow_once(pos, lie, |_| falls, melts, keep, way, turn + i, false);
                 }
             }
             turn += times;
@@ -791,73 +823,111 @@ impl World {
         turn: u32,
         now: bool,
     ) {
-        if !self.is_surrounded(pos) {
-            return;
+        if self.is_surrounded(pos) {
+            let mut lie = self.lie(pos);
+            self.snow_once(pos, &mut lie, falls, melt, keep, way, turn, now);
         }
+    }
+
+    /// What snow in a chunk goes by, once what lies there is where it can lie. What's around it has to be loaded.
+    fn lie(&mut self, pos: ChunkPos) -> Lie {
         self.settle_chunk(pos);
-        for (x, z) in all_columns() {
-            self.sink(pos.x * SIZE + x, pos.z * SIZE + z);
+        for (x, z) in pos.columns() {
+            self.sink(x, z);
+        }
+        let heights = Heights::new(self, pos);
+        let (insides, windswept) = self.openings(pos, &heights);
+        self.windswept.insert(pos, windswept.clone());
+        Lie {
+            insides,
+            windswept,
+            patches: pos.columns().map(|(x, z)| self.first_patch(x, z)).collect(),
+            tops: pos.columns().map(|(x, z)| heights.at(IVec3::new(x, 0, z))).collect(),
+            drifts: vec![None; (SIZE * SIZE) as usize],
+            is_built_on: self.is_built_on(pos),
+        }
+    }
+
+    /// The same as `snow_on_chunk`, one time of a few in a row.
+    fn snow_once(
+        &mut self,
+        pos: ChunkPos,
+        lie: &mut Lie,
+        falls: impl Fn(IVec3) -> f32,
+        melt: Option<Melt>,
+        keep: f32,
+        way: Vec2,
+        turn: u32,
+        now: bool,
+    ) {
+        // What fell or melted the last time may have left some that nothing holds.
+        if !self.unsettled.is_empty() {
+            self.settle_snow();
+            lie.tops = pos.columns().map(|(x, z)| self.highest(x, z)).collect();
         }
         // None lands over the clouds.
         let gets_snow = |ground: IVec3| (ground.y + 1) as f32 <= CLOUDS.start;
         let falls = |ground: IVec3| if gets_snow(ground) { falls(ground) } else { 0.0 };
-        let heights = Heights::new(self, pos);
-        let (insides, windswept) = self.openings(pos, &heights);
         let mut fell = Vec::new();
-        for x in pos.x * SIZE..(pos.x + 1) * SIZE {
-            for z in pos.z * SIZE..(pos.z + 1) * SIZE {
-                let top = IVec3::new(x, heights.at(IVec3::new(x, 0, z)), z);
-                let share = self.snow_patch(x, z, turn);
-                let under = self.under_snow(top);
-                let Some(block) = self.at(under) else { continue };
-                // How many more layers there are: fewer, if it's negative.
-                let more = |amount: f32| (amount - (1.0 - keep) * self.snow_on(under) as f32 + share).floor() as i32;
-                let amount = falls(under);
-                let lies = if self.snow_at(top).is_some() { top } else { top + IVec3::Y };
-                let left = amount - melt.map_or(0.0, |melt| melt(self, lies));
-                if left < 0.0 {
-                    let layers = more(left).min(0);
+        for (column, (x, z)) in pos.columns().enumerate() {
+            let top = IVec3::new(x, lie.tops[column], z);
+            let share = on_turn(lie.patches[column], turn);
+            let under = self.under_snow(top);
+            let Some(block) = self.at(under) else { continue };
+            // How many more layers there are: fewer, if it's negative.
+            let more = |amount: f32| (amount - (1.0 - keep) * self.snow_on(under) as f32 + share).floor() as i32;
+            let amount = falls(under);
+            let lies = if self.snow_at(top).is_some() { top } else { top + IVec3::Y };
+            let left = amount - melt.map_or(0.0, |melt| melt(self, lies));
+            if left < 0.0 {
+                let layers = more(left).min(0);
+                if layers < 0 {
                     self.pile(top, layers);
-                    continue;
+                    lie.tops[column] = self.highest(x, z);
                 }
-                // Not deeper than it gets.
-                let layers = |factor: f32, most: f32| {
-                    let room = (most.ceil() as i32 - self.snow_on(under)).max(0);
-                    more(amount * factor).min(room)
-                };
-                if block.is_spring() {
-                    // It melts.
-                } else if block == Block::RockSalt {
-                    // Hardly any stays on salt.
-                    let on_top = layers(0.35, ON_SALT);
-                    self.pile(top, on_top);
-                } else if block.is_solid() {
-                    let open = windswept.contains(&under);
-                    let (factor, most) = if open { (1.0, MAX_COVER) } else { self.drift(under, way) };
-                    let drifts = layers(factor, most);
-                    // A drift that's as high as it gets still keeps up with the snow around it.
-                    let lower = FLAT_SIDES.iter().any(|&side| self.snow_on(under + side) > self.snow_on(under));
-                    let keeps_up = layers(1.0, MAX_COVER);
-                    let layers = if lower { drifts.max(keeps_up) } else { drifts };
-                    if now && layers > 0 {
-                        fell.push((under, layers));
-                    } else {
-                        self.pile(top, layers);
-                    }
+                continue;
+            }
+            // Not deeper than it gets.
+            let layers = |factor: f32, most: f32| {
+                let room = (most.ceil() as i32 - self.snow_on(under)).max(0);
+                more(amount * factor).min(room)
+            };
+            if block.is_spring() {
+                // It melts.
+            } else if block == Block::RockSalt {
+                // Hardly any stays on salt.
+                let on_top = layers(0.35, ON_SALT);
+                self.pile(top, on_top);
+                lie.tops[column] = self.highest(x, z);
+            } else if block.is_solid() {
+                let open = lie.windswept.contains(&under);
+                let known = lie.drifts[column].filter(|&(at, _)| at == under).map(|(_, drift)| drift);
+                let (factor, most) =
+                    if open { (1.0, MAX_COVER) } else { known.unwrap_or_else(|| self.drift(under, way)) };
+                lie.drifts[column] = (!open).then_some((under, (factor, most)));
+                let drifts = layers(factor, most);
+                // A drift that's as high as it gets still keeps up with the snow around it.
+                let lower = FLAT_SIDES.iter().any(|&side| self.snow_on(under + side) > self.snow_on(under));
+                let keeps_up = layers(1.0, MAX_COVER);
+                let layers = if lower { drifts.max(keeps_up) } else { drifts };
+                if now && layers > 0 {
+                    fell.push((under, layers));
+                } else if layers != 0 {
+                    self.pile(top, layers);
+                    lie.tops[column] = self.highest(x, z);
                 }
             }
         }
-        self.windswept.insert(pos, windswept);
         if !fell.is_empty() {
             let mut slopes = Slopes::default();
             fell.into_iter().for_each(|(under, layers)| slopes.fall(self, under, layers));
             self.put_slid(slopes);
         }
-        self.snow_inside(&insides, falls, keep, turn);
+        self.snow_inside(&lie.insides, falls, keep, turn);
         if let Some(melt) = melt {
             self.melt_covered(pos, melt, turn);
         }
-        if self.is_built_on(pos) {
+        if lie.is_built_on {
             // What melted may have held something up.
             self.disturbed.insert(pos);
         }
