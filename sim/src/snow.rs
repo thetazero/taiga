@@ -1325,6 +1325,38 @@ mod tests {
         assert!(forgets(winter, winter + YEAR / DAY));
     }
 
+    /// A chunk with a roof on posts, over a floor that's a step up, so that snow fills what's open.
+    fn with_low_roof() -> (World, ChunkPos) {
+        let mut world = made::world(1, 2);
+        let p = world.prepare(0, 0).floor().as_ivec3();
+        let pos = ChunkPos::of_block(p.x, p.z);
+        let corner = IVec3::new(pos.x * SIZE + 4, world.highest(pos.x * SIZE + 7, pos.z * SIZE + 7), pos.z * SIZE + 4);
+        for (x, z) in (-2..9).flat_map(|x| (-2..9).map(move |z| (x, z))) {
+            let (is_under, is_post) = ((0..7).contains(&x) && (0..7).contains(&z), x % 6 == 0 && z % 6 == 0);
+            for y in -8..=8 {
+                let is_stone = y <= 0 || (is_under && (y == 1 || y == 4 || (y < 4 && is_post)));
+                world.set(corner + IVec3::new(x, y, z), if is_stone { Block::Stone } else { Block::Air });
+            }
+        }
+        (world, pos)
+    }
+
+    #[test]
+    fn it_piles_up_the_same_looked_for_once_or_every_time() {
+        let (mut once, pos) = with_low_roof();
+        let mut lie = once.lie(pos);
+        let mut filled = false;
+        for turn in 0..30 {
+            once.snow_once(pos, &mut lie, |_| 3.0, None, 1.0, Vec2::X, turn, false);
+            filled |= lie.openings.over.iter().any(|o| o.1);
+        }
+        assert!(filled, "none of what's open got filled");
+        let (mut every, _) = with_low_roof();
+        (0..30).for_each(|turn| every.snow_on_chunk(pos, |_| 3.0, None, 1.0, Vec2::X, turn, false));
+        let mut cells = pos.columns().flat_map(|(x, z)| (0..HEIGHT).map(move |y| IVec3::new(x, y, z)));
+        assert!(cells.all(|p| once.at(p) == every.at(p) && once.buried(p) == every.buried(p)));
+    }
+
     /// Layers under a roof after some turns, in which as many fall in the open.
     fn inside_after(turns: u32, falls: f32, share: f32, keep: f32, lying: i32) -> i32 {
         let patch = |turn: u32| (turn as f32 * 0.618_034).rem_euclid(1.0);
