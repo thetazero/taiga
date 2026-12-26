@@ -12,7 +12,7 @@ use crate::chunk::{SIZE, in_chunk};
 use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::digging::Dug;
 use crate::drops::Drop;
-use crate::ecology::{Ecology, UNSEEN};
+use crate::ecology::{DAYS, Ecology, UNSEEN};
 use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
@@ -20,6 +20,7 @@ use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, Aim, Through};
 use crate::players::Crowd;
 use crate::senses::Creature;
+use crate::snow::is_work;
 use crate::{Block, ChunkPos, DAY, FLAT_SIDES, Flat, Item, Land, Point, Sim, Sound, TICK, World, fish, heading};
 use glam::{IVec2, IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,8 @@ const LOG_GIVES: f32 = 0.75;
 const TREE_GIVES: f32 = 8.0 * LOG_GIVES;
 /// How likely they fell one in a step while nobody sees it, if they need more branches.
 const FELLS_ONE: f32 = 0.1;
+/// How many blocks of branches that makes in a day.
+const STOCKS: f32 = FELLS_ONE * TREE_GIVES / DAYS;
 const TWIGS: f32 = 0.03;
 const BRANCHES_FEED: f32 = 7300.0;
 /// The most blocks that a pile is.
@@ -176,11 +179,20 @@ fn usual_pile(time: f64, residents: usize, room: usize) -> f32 {
 }
 
 /// What a pile became while its land wasn't loaded, from one time to another: so many beavers added to it and ate from it as
-/// they usually do. What's left of it after a winter rots.
+/// they usually do. If there was less than usual, they made up for it in autumn, as fast as they do. What's left after a
+/// winter rots.
 fn caught_up(pile: f32, (from, to): (f64, f64), residents: usize, room: usize) -> f32 {
     let usual = |time| usual_pile(time, residents, room);
-    if from.div_euclid(YEAR) != to.div_euclid(YEAR) {
+    let year = from.div_euclid(YEAR) * YEAR;
+    if year != to.div_euclid(YEAR) * YEAR {
         return usual(to);
+    }
+    // The part of autumn that passed.
+    let (began, ended) = (from.max(year + AUTUMN), to.min(year + WINTER));
+    let (mut pile, mut from) = (pile, from);
+    if began < ended {
+        let brought = STOCKS * ((ended - began) / DAY) as f32;
+        (pile, from) = (pile.max(usual(ended).min(pile + brought)), ended);
     }
     (pile + usual(to) - usual(from)).clamp(0.0, room as f32)
 }
@@ -290,6 +302,13 @@ impl Lodge {
         (AUTUMN - DAY..WINTER).contains(&day)
             && self.residents > 0
             && self.pile < (self.residents as f32 * STORES).min(self.stack.len() as f32)
+    }
+
+    /// The chunks that those are in that it's made of.
+    pub(crate) fn chunks(&self) -> impl Iterator<Item = ChunkPos> {
+        let sides = [-4, 4];
+        let corners = sides.into_iter().flat_map(move |x| sides.map(|z| (x, z)));
+        corners.map(|(x, z)| ChunkPos::of_block(self.middle.x + x, self.middle.z + z))
     }
 
     /// The blocks that it's made of.
@@ -485,6 +504,11 @@ impl Lodges {
     }
 }
 
+/// The same for a new lodge, which isn't built over what somebody made or planted.
+fn makes_room(here: Block, work: Block) -> bool {
+    !is_work(here) && (here == work || gives_way(here, work))
+}
+
 /// Whether a player isn't so close that what turns up or goes would be right by them.
 fn is_unseen(p: IVec3, players: &Crowd) -> bool {
     players.distance(Flat::from(p.as_vec3().xz())) >= TURNS_UP
@@ -535,7 +559,7 @@ impl World {
     /// nothing was in its way.
     fn build_lodge(&mut self, lodge: &mut Lodge, residents: usize, players: &Crowd) -> bool {
         let blocks = lodge.blocks(&self.land);
-        if !blocks.iter().all(|&(p, block)| self.at(p).is_some_and(|here| here == block || gives_way(here, block))) {
+        if !blocks.iter().all(|&(p, block)| self.at(p).is_some_and(|here| makes_room(here, block))) {
             return false;
         }
         blocks.into_iter().for_each(|(p, block)| self.rework(p, block));
@@ -1193,6 +1217,11 @@ mod tests {
         assert_eq!(after(1.0, autumn, winter, 0), 1.0, "nobody added to it");
         let (early, late) = (after(full, winter, winter + 1.0, 2), after(full, winter, winter + 3.0, 2));
         assert!(full > early && early > late && late > 0.0, "{early} {late}");
+        // A player took all of it in autumn.
+        assert_eq!(after(0.0, winter - 1.0, winter, 2), full);
+        assert!((0.1..1.0).contains(&after(0.0, winter - 0.03, winter, 2)), "there was hardly time to make up for it");
+        assert_eq!(after(0.0, winter - 1.0, winter + 1.0, 2), early);
+        assert_eq!(after(0.0, winter, winter + 1.0, 2), 0.0, "not in winter");
         let year = YEAR / DAY;
         assert_eq!(after(full, winter, year + 2.0, 2), 0.0, "it rots");
         assert_eq!(after(0.0, winter, year + winter, 2), full, "a year passed");
@@ -1268,6 +1297,14 @@ mod tests {
         assert_eq!(lowest_after(floor, Block::Water), Some(floor));
         assert_eq!(lowest_after(floor, Block::Dirt), Some(first.y), "it was lower once");
         assert_eq!(lowest_after(first.y + 5, Block::Planks), Some(first.y), "a pier is over it");
+    }
+
+    #[test]
+    fn no_lodge_is_built_over_what_somebody_made() {
+        for block in [Block::Torch, Block::Planks] {
+            assert!(!makes_room(block, Block::Lodge) && !makes_room(block, Block::Air), "{block:?}");
+        }
+        assert!([Block::Air, Block::Water, Block::Snow, Block::Lodge].iter().all(|b| makes_room(*b, Block::Lodge)));
     }
 
     #[test]
