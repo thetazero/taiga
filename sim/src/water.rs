@@ -649,14 +649,28 @@ impl World {
 
     /// What there is around the block that's in a cell, if that's in water: that, or some kind of ice.
     pub(crate) fn around(&self, p: IVec3, block: Block) -> Option<Block> {
-        let fills = self.fills.get(&ChunkPos::of_block(p.x, p.z)).filter(|_| block.holds_water())?;
-        fills.get(&p).map(|&fill| around_block(fill))
+        // That's asked for every block around every body, so what's quick to tell comes first.
+        if !block.holds_water() {
+            return None;
+        }
+        self.fills.get(&ChunkPos::of_block(p.x, p.z))?.get(&p).map(|&fill| around_block(fill))
     }
 
     /// Whether there's ice around a block that carries what's on it.
     #[inline]
     pub(crate) fn is_iced_with(&self, p: IVec3, block: Block) -> bool {
         self.around(p, block).is_some_and(Block::is_ice)
+    }
+
+    /// The ice in a cell that something with its bottom this high up is in, rather than on top of.
+    pub(crate) fn ice_against(&self, p: IVec3, bottom: f32) -> Option<Block> {
+        let is_on_it = || bottom > p.y as f32 + FULL - 0.05 && self.at(p).is_some_and(|b| self.is_iced_with(p, b));
+        self.ice_in(p).filter(|_| !is_on_it())
+    }
+
+    /// Whether the block in a cell bears what's over that by itself, whatever is around it, as upper slabs do.
+    pub(crate) fn bears_over_water(&self, p: IVec3) -> bool {
+        self.at(p).is_some_and(|b| b.holds_water() && b.is_solid() && !b.stands_in_snow() && !b.is_twigs())
     }
 
     /// The ice in a cell, even if it's thin, with a block in it or not.

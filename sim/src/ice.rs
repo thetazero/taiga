@@ -102,6 +102,11 @@ impl World {
     fn freezes_at(&self, p: IVec3) -> IVec3 {
         let below = p - IVec3::Y;
         let is_open = |p: IVec3| self.has_water(p) && self.ice_in(p).is_none();
+        // It's there already. The water over it still shows where there's a block in that.
+        let stays_below = is_open(p) && self.ice_in(below).is_some() && (self.is_soaked(p) || self.is_soaked(below));
+        if stays_below && self.fill(p) < FLOODS {
+            return below;
+        }
         if !is_open(p) || !is_open(below) {
             return p;
         }
@@ -120,19 +125,6 @@ impl World {
     pub(crate) fn freeze(&mut self, p: IVec3, block: Block) {
         let pos = ChunkPos::of_block(p.x, p.z);
         let before = self.at(p);
-        if let Some(around) = before.and_then(|b| self.around(p, b)) {
-            if around != block {
-                self.freeze_around(p, block);
-            }
-            if !block.is_ice() {
-                self.drop_into_water(p);
-            }
-            // The water that it was ice on has sunk.
-            if block == Block::Water && around.is_frozen() && !self.flow.busy && self.is_over_water(p) {
-                self.soak(p, None);
-            }
-            return;
-        }
         let set = |world: &mut Self, p: IVec3, block: Block| {
             if let Some(chunk) = world.chunks.edit(&pos) {
                 let (x, z) = in_chunk(p.x, p.z);
@@ -143,6 +135,29 @@ impl World {
                 world.log_change(p, false);
             }
         };
+        // What's left of the water over it doesn't show.
+        let hide = |world: &mut Self| {
+            let above = p + IVec3::Y;
+            if block.is_frozen() && world.at(above) == Some(Block::Water) {
+                set(world, above, Block::Air);
+            } else if block == Block::Water && world.has_fill(above) && world.at(above) == Some(Block::Air) {
+                set(world, above, Block::Water);
+            }
+        };
+        if let Some(around) = before.and_then(|b| self.around(p, b)) {
+            if around != block {
+                self.freeze_around(p, block);
+                hide(self);
+            }
+            if !block.is_ice() && !self.bears_over_water(p) {
+                self.drop_into_water(p);
+            }
+            // The water that it was ice on has sunk.
+            if block == Block::Water && around.is_frozen() && !self.flow.busy && self.is_over_water(p) {
+                self.soak(p, None);
+            }
+            return;
+        }
         if before != Some(block) {
             set(self, p, block);
             self.flow.frozen.push(p);
@@ -150,13 +165,7 @@ impl World {
             if self.at(p + IVec3::Y).is_some_and(|b| b.holds()) {
                 self.disturb(p, before, block);
             }
-            // What's left of the water over it doesn't show.
-            let above = p + IVec3::Y;
-            if block.is_frozen() && self.at(above) == Some(Block::Water) {
-                set(self, above, Block::Air);
-            } else if block == Block::Water && self.has_fill(above) && self.at(above) == Some(Block::Air) {
-                set(self, above, Block::Water);
-            }
+            hide(self);
         }
         if !block.is_ice() {
             self.drop_into_water(p);
@@ -309,7 +318,7 @@ impl Sim {
             let (lo, hi) = body.cells();
             for p in surface_under(&self.world, &body) {
                 if (lo.y..=hi.y).contains(&p.y)
-                    && let Some(ice) = self.world.ice_in(p)
+                    && let Some(ice) = self.world.ice_against(p, body.pos.y)
                 {
                     self.block_noise(Sound::Break, ice, p);
                     self.world.break_ice(p);
@@ -328,7 +337,8 @@ impl Sim {
                 while self.world.at(ice).is_some_and(Block::is_snow) {
                     ice.y -= 1;
                 }
-                let thick = self.world.ice_thickness(ice).filter(|_| self.world.ice_in(ice) == Some(Block::Ice));
+                let strains = self.world.ice_in(ice) == Some(Block::Ice) && !self.world.bears_over_water(ice);
+                let thick = self.world.ice_thickness(ice).filter(|_| strains);
                 let Some(thick) = thick else { continue };
                 let needed = carries(weight);
                 if thick < needed {

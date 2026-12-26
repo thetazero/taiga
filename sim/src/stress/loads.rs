@@ -215,6 +215,7 @@ impl World {
         let gives_way = |mut p: IVec3| loop {
             match self.at(p) {
                 Some(block) if block == Block::Ice || block.rails().is_some() => return true,
+                Some(block) if self.around(p, block) == Some(Block::Ice) => return true,
                 Some(block) if block.is_snow() || only_lies(block) => p.y -= 1,
                 _ => return false,
             }

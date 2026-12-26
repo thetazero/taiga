@@ -403,6 +403,54 @@ mod tests {
     }
 
     #[test]
+    fn ice_around_a_block_carries_who_stands_on_it_until_it_is_too_thin() {
+        let (mut sim, p, becomes) = around(Block::Fence);
+        sim.world.set(p, Block::Slab);
+        sim.inventory.add(crate::Item::Block(Block::SpruceLog), 30);
+        sim.player = crate::Player::at(p.as_vec3() + Vec3::new(0.5, crate::water::FULL, 0.5));
+        let mut step = |ice: f32| {
+            becomes(&mut sim.world, 0.0, ice);
+            sim.fall_through_ice();
+            let loads = sim.loads_that_strain();
+            sim.strain_ice(&loads);
+            sim.world.ice_in(p).is_some()
+        };
+        assert!(step(1.5), "it carries");
+        assert!(!step(CARRIES), "it doesn't carry someone with a load");
+    }
+
+    #[test]
+    fn ice_stays_in_the_cell_it_formed_in_with_blocks_in_the_water() {
+        for (lower, upper) in [(Block::Fence, None), (Block::Air, Some(Block::Fence))] {
+            let (mut sim, p, becomes) = around(Block::Fence);
+            let (world, top) = (&mut sim.world, p + IVec3::Y);
+            world.set(p, lower);
+            world.set(top, Block::Water);
+            world.set_fill(top, Some(5));
+            if let Some(block) = upper {
+                world.set_soaked(top, block, Some(5));
+            }
+            for _ in 0..3 {
+                becomes(world, 0.0, 0.5);
+                let ice = [p, top].map(|p| world.ice_in(p));
+                assert_eq!(ice, [Some(Block::Ice), None], "{lower:?}, {upper:?}");
+            }
+            assert_eq!(world.has_water(top), upper.is_some());
+            becomes(world, 5.0, 0.0);
+            assert!(world.has_water(p) && world.has_water(top) && world.fill(top) < 0.5);
+        }
+    }
+
+    #[test]
+    fn what_a_block_in_water_bears_stays_when_that_changes() {
+        let (mut sim, p, becomes) = around(Block::TopSlab);
+        let world = &mut sim.world;
+        world.pile(p, 3);
+        becomes(world, 5.0, 0.0);
+        assert_eq!(world.snow_on(p), 3);
+    }
+
+    #[test]
     fn a_block_taken_out_of_ice_leaves_it_and_ice_that_breaks_leaves_the_block() {
         let (mut sim, p, becomes) = around(Block::Fence);
         becomes(&mut sim.world, 0.0, 1.5);

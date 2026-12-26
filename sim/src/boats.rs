@@ -444,7 +444,7 @@ impl Boat {
         let y = self.pos.y.floor() as i32;
         let is_icy = |b: &Body| {
             let (lo, hi) = b.cells();
-            columns_between(lo, hi).any(|(x, z)| world.ice_in(IVec3::new(x, y, z)).is_some())
+            columns_between(lo, hi).any(|(x, z)| world.ice_against(IVec3::new(x, y, z), self.pos.y).is_some())
         };
         self.bodies().iter().filter(|(_, b)| is_icy(b)).map(|(i, _)| *i).collect()
     }
@@ -1699,6 +1699,11 @@ mod tests {
         assert_eq!(over(Block::Slab, 14, 0.8), Some((p.y as f32 + 0.875, true)));
         // Not on what's higher than the water.
         assert_eq!((over(Block::Slab, 2, 0.5), over(Block::TopSlab, 14, 1.0)), (None, None));
+        // Nor is it stuck in the ice around them if it lies on that.
+        over(Block::Slab, 14, 0.8);
+        sim.world.freeze(p, Block::Ice);
+        let at = |up: f32| Boat { pos: (p.as_vec3() + Vec3::new(0.5, up, 0.5)).into(), ..built(&[1], Hull::Wood) };
+        assert!(at(0.875).in_ice(&sim.world).is_empty() && !at(0.4).in_ice(&sim.world).is_empty());
     }
 
     #[test]

@@ -155,7 +155,9 @@ impl Neighborhood {
                             Some(ice) if ice.is_ice() => {
                                 let base = at.as_vec3();
                                 // It's a bit lower than other ice, so that what's in it shows. Snow lies on both.
-                                let high = if blocks.get(p + IVec3::Y).snow().is_some() { 1.0 } else { FULL };
+                                let is_buried = self.buried.get(&(at + IVec3::Y)).is_some_and(|&layers| layers > 0);
+                                let is_under_snow = is_buried || blocks.get(p + IVec3::Y).snow().is_some();
+                                let high = if is_under_snow { 1.0 } else { FULL };
                                 let (light, layer) = (plain_light(&blocks, p + IVec3::Y), textures::layer(ice, 1));
                                 let to = Vec3::new(1.0, high, 1.0);
                                 add_box(&mut mesh.solid, Vec3::ZERO, to, layer, light, |p| base + p);
@@ -502,7 +504,7 @@ fn water_height(blocks: &Padded, p: IVec3, corner: IVec3) -> f32 {
                 // It's up against the ice over there.
                 return up + 1.0;
             }
-            let dry = !blocks.has_water(beside) && !blocks.get(beside).is_opaque();
+            let dry = !blocks.has_water(beside) && !blocks.has_ice(beside) && !blocks.get(beside).is_opaque();
             if dry && blocks.has_water(beside - IVec3::Y) && goes_on(blocks, q, beside).is_none() {
                 // It runs over an edge.
                 sum += up + 0.4 * fill(blocks, q);
@@ -667,7 +669,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         // Where it's a step down to other water, that's a bit lower than its block.
         let steps = is_water && out.y == 0 && is_surface(blocks, p + out) && !is_surface(blocks, p);
         // And where it runs over an edge, down to whatever is below that. If there's water under it, that has sides too.
-        let falls = is_water && out.y == 0 && !is_by_water && !front.is_wall();
+        let falls = is_water && out.y == 0 && !is_by_water && !front.is_wall() && !blocks.has_ice(p + out);
         let lowest = if falls && !blocks.has_water(p - IVec3::Y) {
             (1..p.y).find(|&y| blocks.get(p + out - IVec3::Y * y) != Block::Air)
         } else {
