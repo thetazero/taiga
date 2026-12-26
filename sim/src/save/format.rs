@@ -189,7 +189,6 @@ saved! {
         /// Where they can nest, whether or not one does now. Older saves don't say, so those are picked then.
         lairs: Option<Vec<SavedLair>>,
         burrows: Vec<Burrow>,
-        areas: Vec<Area>,
         lodges: Vec<Lodge>,
         nests: Vec<Nest>,
         hives: Vec<Hive>,
@@ -400,12 +399,11 @@ saved! {
     Burrow { kind: Name, way: Vec<IVec3>,
         /// Older saves don't say. A cave must not cave in, so any den of a bear is taken for one then.
         cave: Option<bool>, tunnel: bool, }
-    /// Whose lodges are known.
-    Area { at: (i32, i32), }
-    Lodge { middle: IVec3, out: IVec3, pile: f32, felled: Vec<IVec2>,
-        /// Whether the chunks it's in don't show it as it is yet, and how many blocks of its pile and how many of its felled
-        /// trees they do show, if it's there at all.
-        outdated: bool, shown: Option<(u32, u32)>, }
+    Lodge { middle: IVec3, out: IVec3, pile: f32,
+        /// How many blocks of its pile are in the world, if it's there at all. The other number means nothing any more.
+        shown: Option<(u32, u32)>,
+        /// When its land was last loaded, unless it was as this was saved.
+        left: Option<f64>, }
     Nest {
         kind: Name,
         mother: u32,
@@ -464,7 +462,7 @@ impl Save {
             )*};
         }
         list! {
-            waypoints deaths fires engines torches crops crates chests tables sleds boats drops heat animals roamers burrows areas
+            waypoints deaths fires engines torches crops crates chests tables sleds boats drops heat animals roamers burrows
             lodges nests hives melting
         }
         lines.push(format!("state {rest:?}"));

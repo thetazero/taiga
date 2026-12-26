@@ -3,34 +3,27 @@
 //! are, and ice dragons.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::beavers;
-use crate::chunk::SIZE;
-use crate::climate::{Season, WINTER, YEAR, day_of_year, latitude, season};
+use crate::climate::{Season, WINTER, YEAR, day_of_year, season};
 use crate::dragons::is_lair;
-use crate::hash::{HashMap, HashSet};
-use crate::lodges::{Lodges, Search};
+use crate::hash::HashSet;
+use crate::lodges::Lodges;
 use crate::nests::{Egg, Nest};
-use crate::noise::smoothstep;
 use crate::places::same;
 use crate::players::Crowd;
 use crate::species::{Food, Site};
 use crate::tally::{Tally, Why};
-use crate::torus::wrap_cell;
 use crate::young::Life;
 use crate::{DAY, Flat, Land, climate, heading};
-use glam::{IVec3, Vec2, Vec3Swizzles};
-use std::collections::{BTreeSet, VecDeque};
+use glam::{IVec3, Vec3Swizzles};
+use std::collections::VecDeque;
 use std::sync::Arc;
-use std::thread::JoinHandle;
 
 /// Seconds between steps.
 pub(crate) const STEP: f64 = DAY / 32.0;
 /// How many days that is.
 pub(crate) const DAYS: f32 = (STEP / DAY) as f32;
-/// What's on land that nobody was near yet is found in square areas this wide, in blocks.
+/// How far from a nest a bird may be to lay in it, in blocks.
 pub(crate) const AREA: f32 = 64.0;
-/// How far around players that is, in areas.
-const KNOWN: i32 = 7;
 
 /// How much of what they'd need otherwise fish use up in winter, when they're sluggish.
 const SLUGGISH: f32 = 0.5;
@@ -73,16 +66,10 @@ const EMPTY: f32 = 0.12;
 /// How well fed those are that were just born.
 const BORN_WITH: f32 = 0.6;
 
-/// How many lodges there are in an area with the most shore.
-const LODGES: f32 = 1.0;
-/// How many beavers live in a lodge on land that isn't loaded, where they're only numbers.
-const FAMILY: usize = 2;
 /// How many times what it needs a beaver eats of what it stored, at most, and how far from the player it fells trees
 /// without being seen, in blocks.
 const STORED_FEAST: f32 = 1.1;
 pub(crate) const UNSEEN: f32 = 100.0;
-/// How likely a beaver without a lodge looks for a place for one in a step.
-const LOOKS_FOR_HOME: f32 = 0.125;
 
 /// How fat bears usually are at a time of year. They don't eat more than it takes.
 fn usual_fat(time: f64) -> f32 {
@@ -121,53 +108,6 @@ pub(crate) fn feast<'a>(hunter: Kind, kcal: f32, eaters: impl Iterator<Item = &'
         let eats = left.min(hunter.holds() - *food).max(0.0);
         *food += eats;
         left -= eats;
-    }
-}
-
-/// Where an area is, counted in those from the start. However it's come by, it's the one in the middle of the world: see
-/// `torus`.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct AreaPos {
-    x: i32,
-    z: i32,
-}
-
-impl AreaPos {
-    pub fn new(x: i32, z: i32) -> Self {
-        let wrap = |v| wrap_cell(v, AREA as i32);
-        Self { x: wrap(x), z: wrap(z) }
-    }
-
-    pub fn saved(self) -> (i32, i32) {
-        (self.x, self.z)
-    }
-
-    fn beside(self, x: i32, z: i32) -> Self {
-        Self::new(self.x + x, self.z + z)
-    }
-
-    /// The middle of it.
-    fn middle(self) -> Flat {
-        ((Vec2::new(self.x as f32, self.z as f32) + 0.5) * AREA).into()
-    }
-}
-
-fn area_of(p: Flat) -> AreaPos {
-    AreaPos::new((p.x.raw() / AREA).floor() as i32, (p.z.raw() / AREA).floor() as i32)
-}
-
-/// What new land is like.
-struct Scouted {
-    /// How many lodges there are, about.
-    lodges: f32,
-}
-
-impl Scouted {
-    fn new(land: &Land, pos: AreaPos) -> Self {
-        let middle = pos.middle();
-        let warm = 1.0 - smoothstep(0.3, 0.7, -latitude(middle.z.raw()));
-        let shore = beavers::shore(land, pos.x * AREA as i32, pos.z * AREA as i32, AREA as i32);
-        Self { lodges: LODGES * shore * warm }
     }
 }
 
@@ -236,7 +176,6 @@ pub(crate) type NestPlace<'a> = dyn Fn(Kind, Flat, &[IVec3], &mut Random) -> Opt
 
 /// What's around the animals.
 pub(crate) struct Around<'a> {
-    pub players: &'a Crowd,
     /// The players that those that are hungry roam to.
     pub hunted: &'a Crowd,
     pub is_loaded: &'a dyn Fn(Flat) -> bool,
@@ -255,8 +194,6 @@ pub struct Ecology {
     edits: u64,
     /// When the last step was.
     pub(crate) time: Option<f64>,
-    /// The land that a player was near, whose lodges are known.
-    pub(crate) known: BTreeSet<AreaPos>,
     /// Ice dragons that no player is near enough to see: see `dragons::away`. Whether they were all put into the world, and
     /// until when they've flown about.
     pub(crate) dragons: Vec<Animal>,
@@ -269,11 +206,6 @@ pub struct Ecology {
     pub(crate) old_nests: Vec<IVec3>,
     /// The next to look for a bed for comes first.
     pub(crate) expected: VecDeque<Expected>,
-    /// What land is like that the player came near since the last step, and where they were when that was last looked
-    /// at. It's slow, so that's done in the background.
-    scouted: HashMap<AreaPos, Scouted>,
-    scouted_from: Vec<AreaPos>,
-    scout: Option<JoinHandle<Vec<(AreaPos, Scouted)>>>,
     /// Which kinds ate how many kcal where that aren't really there, since this was last taken.
     pub(crate) ate: Vec<(Kind, Flat, f32)>,
     pub tally: Tally,
@@ -298,7 +230,6 @@ impl Ecology {
             land,
             edits: 0,
             time: None,
-            known: BTreeSet::new(),
             dragons: Vec::new(),
             has_dragons: false,
             flew: None,
@@ -306,9 +237,6 @@ impl Ecology {
             nests: Vec::new(),
             old_nests: Vec::new(),
             expected: VecDeque::new(),
-            scouted: HashMap::default(),
-            scouted_from: Vec::new(),
-            scout: None,
             ate: Vec::new(),
             tally: Tally::default(),
             last_id: 0,
@@ -319,9 +247,7 @@ impl Ecology {
     /// Let time pass for all animals that are real. Returns those that were born.
     pub(crate) fn advance(&mut self, all: &mut [Animal], around: &Around, time: f64) -> Vec<Newborn> {
         self.notice_edits();
-        self.discover(around.players, time);
-        self.settle_beavers(all);
-        self.count_residents(all, around);
+        self.count_residents(all);
         let last = self.time.get_or_insert(time);
         if time < *last || time > *last + YEAR {
             *last = time;
@@ -342,13 +268,6 @@ impl Ecology {
         for &pos in &edits {
             self.lodges.notice_edit(&self.land, pos);
         }
-        let middle = |v: i32| (v * SIZE + SIZE / 2) as f32;
-        let changed: HashSet<_> =
-            edits.iter().map(|pos| area_of(Vec2::new(middle(pos.x), middle(pos.z)).into())).collect();
-        for pos in changed {
-            // It's left for the next step.
-            self.scouted.remove(&pos);
-        }
     }
 
     /// Whether `advance` has something to do.
@@ -356,97 +275,10 @@ impl Ecology {
         self.time.is_none_or(|last| time < last || time >= last + STEP)
     }
 
-    /// Areas around one that have no animals yet.
-    fn unknown(&self, pos: AreaPos) -> impl Iterator<Item = AreaPos> {
-        let within = (-KNOWN..=KNOWN).flat_map(|dx| (-KNOWN..=KNOWN).map(move |dz| (dx, dz)));
-        let within =
-            within.filter(|(dx, dz)| dx * dx + dz * dz <= KNOWN * KNOWN).map(move |(dx, dz)| pos.beside(dx, dz));
-        within.filter(|pos| !self.known.contains(pos))
-    }
-
-    /// Do a bit of what's slow, every tick, so that it isn't all in one.
-    pub(crate) fn prepare(&mut self, players: &Crowd, time: f64) {
-        self.lodges.search(&self.land, time, players);
-        // At first, it's all needed at once.
-        if self.known.is_empty() {
-            return;
-        }
-        if let Some(scout) = self.scout.take_if(|s| s.is_finished()) {
-            self.scouted.extend(scout.join().expect("looking at land doesn't panic"));
-        }
-        let here = players.0.iter().map(|p| area_of(*p));
-        if self.scout.is_none() && !here.clone().eq(self.scouted_from.iter().copied()) {
-            self.scouted_from = here.collect();
-            let unknown = self.scouted_from.iter().flat_map(|here| self.unknown(*here));
-            let new: HashSet<_> = unknown.filter(|pos| !self.scouted.contains_key(pos)).collect();
-            if !new.is_empty() {
-                let land = self.land.clone();
-                let scout = move || new.into_iter().map(|pos| (pos, Scouted::new(&land, pos))).collect();
-                self.scout = Some(crate::background::spawn("scout", scout));
-            }
-        }
-    }
-
-    /// Find the lodges on land around the players, if it's new.
-    fn discover(&mut self, players: &Crowd, time: f64) {
-        let mut scouted = std::mem::take(&mut self.scouted);
-        self.scouted_from.clear();
-        // Nobody has seen any of it yet.
-        let is_first = self.known.is_empty();
-        let mut new: Vec<AreaPos> = Vec::new();
-        for here in players.0.iter().map(|p| area_of(*p)) {
-            // What wasn't scouted yet is far off, and left for the next step.
-            let waits = self.known.contains(&here);
-            let unknown = self.unknown(here).filter(|pos| !waits || scouted.contains_key(pos));
-            let unknown: Vec<_> = unknown.filter(|pos| !new.contains(pos)).collect();
-            new.extend(unknown);
-        }
-        // Spread evenly, so that no land has none by chance.
-        let mut owed = self.random.next();
-        let mut searches = Vec::new();
-        for pos in new {
-            let Scouted { lodges } = scouted.remove(&pos).unwrap_or_else(|| Scouted::new(&self.land, pos));
-            self.known.insert(pos);
-            owed += lodges;
-            while owed >= 1.0 {
-                owed -= 1.0;
-                searches.push(Search::new(self.shore_in(pos), true));
-            }
-        }
-        if is_first {
-            self.lodges.search_all(&self.land, time, searches);
-        } else {
-            self.lodges.searches.extend(searches);
-        }
-    }
-
-    /// Somewhere in an area, by water if that's found.
-    fn shore_in(&mut self, area: AreaPos) -> Flat {
-        let mut place =
-            || area.middle() + Vec2::new(self.random.between(-0.5, 0.5), self.random.between(-0.5, 0.5)) * AREA;
-        let first = place();
-        let is_shore = |p: &Flat| beavers::is_shore(&self.land, p.x.floor() as i32, p.z.floor() as i32);
-        std::iter::once(first).chain(std::iter::repeat_with(place).take(40)).find(is_shore).unwrap_or(first)
-    }
-
-    /// Now and then, a beaver without a lodge looks for a place for one.
-    fn settle_beavers(&mut self, all: &[Animal]) {
-        for beaver in all.iter().filter(|a| a.kind == Kind::Beaver && !a.is_dead()) {
-            let at = beaver.pos.xz();
-            let looks = self.lodges.searches.is_empty() && self.lodges.home(at).is_none();
-            if looks && self.random.next() < LOOKS_FOR_HOME {
-                self.lodges.searches.push_back(Search::new(at, false));
-            }
-        }
-    }
-
-    fn count_residents(&mut self, all: &[Animal], around: &Around) {
-        for lodge in &mut self.lodges.all {
-            lodge.residents = if (around.is_loaded)(lodge.xz()) { 0 } else { FAMILY };
-        }
-        for beaver in all.iter().filter(|a| a.kind == Kind::Beaver && !a.is_dead()) {
-            if let Some(i) = self.lodges.home(beaver.pos.xz()).filter(|&i| (around.is_loaded)(self.lodges.all[i].xz()))
-            {
+    fn count_residents(&mut self, all: &[Animal]) {
+        self.lodges.all.iter_mut().for_each(|lodge| lodge.residents = 0);
+        for beaver in all.iter().filter(|a| a.kind.has_lodge() && !a.is_dead()) {
+            if let Some(i) = self.lodges.home(beaver.pos.xz()) {
                 self.lodges.all[i].residents += 1;
             }
         }
@@ -470,7 +302,7 @@ impl Ecology {
         born.extend(self.hatch(&mut living, around, time));
         away.retain(|a| !a.is_dead());
         self.dragons = away;
-        self.count_residents(all, around);
+        self.count_residents(all);
         self.lodges.lack(time);
         self.lodges.rot(time);
         born
@@ -480,7 +312,6 @@ impl Ecology {
     pub(crate) fn step_away(&mut self, time: f64) -> usize {
         let nobody = Crowd::default();
         let around = Around {
-            players: &nobody,
             hunted: &nobody,
             is_loaded: &|_| false,
             left: &|_, _| 0.0,
@@ -776,6 +607,7 @@ mod tests {
     use crate::climate::{AUTUMN, SPRING};
     use crate::made;
     use crate::nests::HATCHES;
+    use glam::Vec2;
 
     const SUMMER: f64 = 20.5 * DAY;
 
@@ -788,7 +620,6 @@ mod tests {
     /// Loaded land with enough food, and a place for a nest wherever a bird is.
     fn around(nobody: &Crowd) -> Around<'_> {
         Around {
-            players: nobody,
             hunted: nobody,
             is_loaded: &|_| true,
             left: &|_, _| 1.0,

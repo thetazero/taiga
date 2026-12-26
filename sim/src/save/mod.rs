@@ -24,7 +24,6 @@ use crate::chunk_manager::{Packed, Stored as Kept};
 use crate::climate::{Forced, YEAR};
 use crate::cover;
 use crate::currents;
-use crate::ecology::AreaPos;
 use crate::food::{self, Hung};
 use crate::generate::Species;
 use crate::hash::HashSet;
@@ -33,7 +32,6 @@ use crate::ice::Melting;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
 use crate::land::Surveyed;
-use crate::lodges::Shown;
 use crate::overview::share;
 use crate::places::{PlaceSet, Places};
 use crate::plants::Growth;
@@ -480,7 +478,6 @@ impl Sim {
                     tunnel: b.tunnel,
                 })
                 .collect(),
-            areas: ecology.known.iter().map(|pos| Area { at: pos.saved() }).collect(),
             lodges: ecology
                 .lodges
                 .all
@@ -489,9 +486,8 @@ impl Sim {
                     middle: l.middle,
                     out: l.out,
                     pile: l.pile,
-                    felled: l.felled.clone(),
-                    outdated: ecology.lodges.dirty.contains(&l.middle),
-                    shown: l.shown.map(|shown| (shown.pile as u32, shown.felled as u32)),
+                    shown: Some((l.shown as u32, 0)),
+                    left: l.left,
                 })
                 .collect(),
             nests: ecology
@@ -621,10 +617,10 @@ impl Sim {
         self.world.time = self.time;
         self.clear_cursor();
         self.keep_loaded();
-        let land = self.world.land.clone();
         self.world.survey(usize::MAX);
-        self.animals.ecology.lodges.look_around(&land);
-        self.show_lodges_loaded();
+        // In older saves, some were yet to be put into the world. Beavers get others there.
+        let exists = |l: &crate::lodges::Lodge| self.world.exists(ChunkPos::of_block(l.middle.x, l.middle.z));
+        self.animals.ecology.lodges.all.retain(exists);
         // What's as it was saved took nothing's place just now.
         self.world.broken.clear();
         self.world.beds_gone.clear();
@@ -792,17 +788,13 @@ impl Sim {
             self.animals.burrows.push(burrow);
         }
         let ecology = &mut self.animals.ecology;
-        for a in &state.areas {
-            ecology.known.insert(AreaPos::new(a.at.0, a.at.1));
-        }
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
+            let Some((shown, _)) = l.shown else { continue };
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
-            (lodge.pile, lodge.felled) = (l.pile, l.felled.clone());
-            lodge.shown = l.shown.map(|(pile, felled)| Shown { pile: pile as usize, felled: felled as usize });
+            (lodge.pile, lodge.shown) = (l.pile, shown as usize);
+            // It looks around once its land is loaded.
+            lodge.left = Some(l.left.unwrap_or(state.time));
             ecology.lodges.all.push(lodge);
-            if l.outdated {
-                ecology.lodges.dirty.insert(l.middle);
-            }
         }
         for n in &state.nests {
             let Some(kind) = known(Kind::named(&n.kind).filter(|k| k.nests().is_some()), &n.kind, unclear) else {
@@ -1314,15 +1306,7 @@ mod tests {
             numbers: None,
             roamers: vec![SavedRoamer { kind: n("ice dragon"), pos: DVec2::splat(900.0), life, ..Default::default() }],
             burrows: vec![Burrow { kind: n("rat"), way: vec![at], cave: Some(false), tunnel: true }],
-            areas: vec![Area { at: (0, 0) }],
-            lodges: vec![Lodge {
-                middle: at + IVec3::X * 500,
-                out,
-                pile: 2.0,
-                felled: vec![at.truncate()],
-                outdated: true,
-                shown: Some((1, 0)),
-            }],
+            lodges: vec![Lodge { middle: at + IVec3::X * 500, out, pile: 2.0, shown: Some((1, 0)), left: Some(300.0) }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],

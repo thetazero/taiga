@@ -3125,7 +3125,6 @@ impl Sim {
             };
             let alone = self.animals.alone;
             let around = Around {
-                players: &crowd,
                 hunted: &hunted,
                 is_loaded: &is_loaded,
                 left: &left,
@@ -3153,7 +3152,7 @@ impl Sim {
         }
         // What's loaded first needs it right away.
         self.read_land_on(self.world.forage.shares.is_empty());
-        self.animals.ecology.prepare(&crowd, self.time);
+        self.look_for_lodge();
         if self.ticks.is_multiple_of(COMES_TICKS) {
             self.tick_lodges();
             self.tick_dragons(&crowd);
