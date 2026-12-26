@@ -6,7 +6,7 @@
 //! the cones, which the squirrels then lack. What they hoard is gone from the food of the land, so none of it comes from
 //! nowhere.
 
-use crate::animals::{Animal, Doing, Kind, Random};
+use crate::animals::{Animal, Doing, GoesOn, Kind, Random};
 use crate::body::cells_between;
 use crate::climate::Season;
 use crate::ecology::PECKISH;
@@ -224,6 +224,14 @@ impl Animal {
         }
         there || is_stuck
     }
+
+    /// Climb on for a tick without deciding where to.
+    pub(crate) fn climb_on(&mut self, world: &World, side: f32, up: f32, speed: f32) {
+        let Some(mut climb) = self.climb.take() else { return };
+        self.climb_to(world, &mut climb, side, up, speed);
+        // Or it fell.
+        self.climb = Some(climb).filter(|_| self.crawl.up != Vec3::Y);
+    }
 }
 
 /// A hoard that a squirrel goes to.
@@ -266,7 +274,7 @@ impl Sim {
         }
         // One that was born on a trunk has it from its mother.
         squirrel.crawl.up = Vec3::Y;
-        squirrel.until_errand -= TICK;
+        squirrel.until_errand -= squirrel.since_it_decided();
         // It may have been loaded in a tree. But one that just let go is falling already.
         let holds_on = squirrel.fear > 0.0 || squirrel.velocity.y == 0.0;
         let below = (squirrel.pos + Vec3::NEG_Y).floor().as_ivec3();
@@ -325,20 +333,21 @@ impl Sim {
     /// It's on a trunk: it hides behind it, scolds, sleeps, or takes a cone, and gets down again.
     fn tick_on_trunk(&mut self, squirrel: &mut Animal, mut climb: Climb, threats: &[Creature]) {
         let tired = squirrel.is_tired(self.hour());
-        squirrel.fear -= TICK;
+        let since = squirrel.since_it_decided();
+        squirrel.fear -= since;
         if squirrel.fear > 0.0
             && climb.minds > 0.0
             && let Some(seen) = squirrel.nearest(threats, |c| c.pos.distance(squirrel.pos) < SEES)
         {
-            climb.minds -= TICK;
+            climb.minds -= since;
             (squirrel.fear, squirrel.flees_from) = (squirrel.fear.max(1.0), seen.pos);
         }
         let afraid = squirrel.fear > 0.0;
         let (mut side, mut up, mut speed) = (climb.side, climb.up, CLIMBS_CALMLY);
         if afraid {
             speed = CLIMBS;
-            squirrel.until_voice -= TICK;
-            climb.peeks -= TICK;
+            squirrel.until_voice -= since;
+            climb.peeks -= since;
             climb.stays = climb.stays.max(STAYS.0);
             side = far_side(climb.middle(0.0), squirrel.flees_from).unwrap_or(side);
             if climb.peeks > 0.0 {
@@ -370,13 +379,14 @@ impl Sim {
         if !afraid {
             squirrel.asleep = is_there && tired;
             if is_there && climb.stays > 0.0 {
-                climb.stays -= TICK;
+                climb.stays -= since;
                 if climb.stays <= 0.0 && !tired {
                     self.take_cone(squirrel, &climb);
                 }
             }
         }
         squirrel.climb = Some(climb);
+        squirrel.goes_on = Some(GoesOn::Climbs(side, up, speed));
     }
 
     /// Before it gets down from a tree with cones in autumn, it takes one along, if it has somewhere to put it.

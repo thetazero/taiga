@@ -111,7 +111,8 @@ fn beavers_can_be_hunted() {
 /// A lodge on a day of the year, with the player some blocks behind it, and no animals but a beaver
 /// that's just come up in front of it.
 fn lodge(day: f64, far: f32) -> (Sim, usize) {
-    let mut sim = common::new(5);
+    // All the trees that they fell are to be loaded, as the lodge is only there then.
+    let mut sim = common::new(if far > 30.0 { 6 } else { 5 });
     sim.time = day * DAY;
     sim.tick(&Input::default());
     let lodges = &sim.animals.ecology.lodges.all;
@@ -125,6 +126,8 @@ fn lodge(day: f64, far: f32) -> (Sim, usize) {
     while !sim.world.is_settled() {
         tick(&mut sim);
     }
+    // They're looked at every half a second.
+    (0..30).for_each(|_| tick(&mut sim));
     let l = &sim.animals.ecology.lodges.all[i];
     let at = (l.middle + l.out * 6).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     sim.animals.spawning = false;
@@ -288,7 +291,7 @@ fn trees_grow_back_where_beavers_felled_them() {
     };
     let before = tree(&sim);
     assert!(before.len() > 8, "{before:?}");
-    let mut loaded = common::load(&sim.save(), 5).unwrap();
+    let mut loaded = common::load(&sim.save(), 6).unwrap();
     tick(&mut loaded);
     while !loaded.world.is_settled() {
         tick(&mut loaded);
@@ -401,7 +404,7 @@ fn beavers_that_are_killed_drop_their_log() {
 fn logs_that_beavers_carry_are_not_lost() {
     let (mut sim, i) = lodge_with_logs(1);
     assert!(until(&mut sim, 120, carries));
-    let mut loaded = common::load(&sim.save(), 5).unwrap();
+    let mut loaded = common::load(&sim.save(), 6).unwrap();
     assert!(carries(&loaded) && lying(&loaded) == 0);
     loaded.animals.spawning = false;
     assert!(until(&mut loaded, 120, |sim| !carries(sim)));

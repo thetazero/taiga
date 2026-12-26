@@ -645,7 +645,7 @@ impl Sim {
             return true;
         }
         // If it was just scared, it sits in a tree for a while.
-        bird.until_flight -= TICK;
+        bird.until_flight -= bird.since_it_decided();
         if aloft && bird.until_flight > 0.0 {
             bird.step(&self.world, Vec3::ZERO, false);
             return true;
@@ -750,7 +750,7 @@ impl Sim {
 
     /// Fly elsewhere, once it has been here for long enough.
     fn move_on(&mut self, bird: &mut Animal, aloft: bool) -> bool {
-        bird.until_flight -= TICK;
+        bird.until_flight -= bird.since_it_decided();
         let raptor = bird.kind.is_raptor();
         if raptor && !aloft {
             bird.until_flight = bird.until_flight.min(2.0);
@@ -777,7 +777,7 @@ impl Sim {
 
     /// Now and then.
     fn call(&mut self, bird: &mut Animal) {
-        bird.until_voice -= TICK;
+        bird.until_voice -= bird.since_it_decided();
         let (sound, (least, most)) = match bird.kind {
             Kind::Jay => (Sound::JayCall, CALLS),
             Kind::Grouse => (Sound::GrouseCall, CALLS),
@@ -801,7 +801,8 @@ impl Sim {
         players: &[Creature],
         sitting: &[Creature],
     ) {
-        jay.until_scream = jay.until_scream.map(|t| t - TICK);
+        let since = jay.since_it_decided();
+        jay.until_scream = jay.until_scream.map(|t| t - since);
         if jay.asleep {
             return;
         }
@@ -841,6 +842,28 @@ mod tests {
         (0..30).for_each(|tick| robin.sit_idly(tick));
         assert!((robin.until_nest - 0.5).abs() < 1e-3, "{}", robin.until_nest);
         assert_eq!(robin.until_voice, 1.0);
+    }
+
+    #[test]
+    fn one_that_decides_less_often_waits_no_longer_to_fly_elsewhere() {
+        let mut sim = made::sim(1, 1);
+        (sim.animals.spawning, sim.time) = (false, 1.5 * crate::DAY);
+        let at = sim.world.prepare(0, 0);
+        // Nobody else is there to fly from.
+        sim.player.pos.x -= 40.0;
+        let mut grouse = Animal::at(Kind::Grouse, at + Vec3::Y * GAP);
+        (grouse.food, grouse.until_flight) = (0.3, 10.0);
+        sim.animals.all = vec![grouse];
+        let mut decided = 0;
+        for _ in 0..2 * crate::TICK_RATE as u32 {
+            sim.ticks += 1;
+            sim.tick_animals();
+            let grouse = &sim.animals.all[0];
+            decided += u32::from(grouse.went_on() == 0 && grouse.skipped == 0);
+        }
+        let left = sim.animals.all[0].until_flight;
+        assert!((left - 8.0).abs() < 0.1, "it stays for {left} s more");
+        assert!(decided < 60, "it decided {decided} times");
     }
 
     #[test]

@@ -450,7 +450,7 @@ impl Sim {
         }
         // It may have been tame, and idle.
         goose.skipped = 0;
-        goose.fear -= TICK;
+        goose.fear -= goose.since_it_decided();
         if goose.fear <= 0.0 {
             goose.warned_of = None;
         }
@@ -481,7 +481,7 @@ impl Sim {
         if goose.asleep {
             return goose.step(&self.world, Vec3::ZERO, false);
         }
-        goose.until_voice -= TICK;
+        goose.until_voice -= goose.since_it_decided();
         let calls = goose.until_voice <= 0.0;
         let wanted = match self.follow(goose) {
             Some(wanted) => wanted,
