@@ -2308,11 +2308,16 @@ mod tests {
         let (link, asked, _heard, news) = Link::new(true);
         server.hear(Heard::Joined { client: 1, player: Me { id, was: UNNAMED }, news });
         let mut client = Client::of(link, 1).unwrap();
-        let pass_until = |client: &mut Client, server: &mut Server, is_so: fn(&Client) -> bool| {
+        let (link, friend_asked, _friend_heard, news) = Link::new(true);
+        server.hear(Heard::Joined { client: 2, player: Me { id: PlayerId(6), was: UNNAMED }, news });
+        let mut friend = Client::of(link, 1).unwrap();
+        let mut pass_until = |client: &mut Client, server: &mut Server, is_so: fn(&Client) -> bool| {
             for _ in 0..2000 {
                 server.tick();
                 client.frame(Input::default(), false, TICK, |_| ());
                 asked.try_iter().flatten().for_each(|request| server.hear(Heard::Said(1, request)));
+                friend.frame(Input::default(), false, TICK, |_| ());
+                friend_asked.try_iter().flatten().for_each(|request| server.hear(Heard::Said(2, request)));
                 if is_so(client) {
                     return;
                 }
@@ -2324,6 +2329,11 @@ mod tests {
         pass_until(&mut client, &mut server, Client::is_lost);
         // They know why.
         assert!(client.death.is_some() && (590..=600).contains(&client.out_for));
+        // So do others.
+        server.tick();
+        friend.frame(Input::default(), false, TICK, |_| ());
+        let last = [crate::chat::died("Someone", client.death.unwrap()), "Someone left.".into()].map(Said::Event);
+        assert!(friend.said().ends_with(&last));
     }
 
     #[test]

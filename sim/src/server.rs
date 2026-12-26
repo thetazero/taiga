@@ -829,8 +829,13 @@ impl Server {
         // They may try to come back as soon as they hear of it.
         self.tell_door();
         let Some(i) = self.connections.iter().position(|c| c.client == client && client != HERE) else { return };
-        let has_come = self.connections[i].has_come;
+        let (has_come, death) = (self.connections[i].has_come, self.connections[i].death);
         let player = self.take_out(i);
+        // Who has to go because of that is gone before the next tick would say it.
+        let died_of = self.sim.as_player(player, |sim| sim.death).flatten().filter(|_| death.is_none());
+        if let Some(death) = died_of.filter(|_| has_come) {
+            self.say(Said::Event(died(&name_of(&self.sim, player), death)));
+        }
         if has_come {
             self.say(Said::Event(format!("{} left.", name_of(&self.sim, player))));
         }
