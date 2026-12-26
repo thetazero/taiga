@@ -518,7 +518,7 @@ impl Options {
                             menu.error = Some("There's already a world called Long winter".into());
                             Screen::Menu(menu)
                         }
-                        "join" | "copied" | "unlisted" | "version" => {
+                        "join" | "copied" | "unlisted" | "version" | "full" => {
                             let mut menu = Menu::new(Page::Join, Settings::default());
                             if value == "version" {
                                 let why = "it needs version dev-1a2b3c4d, and you have dev-5e6f7a8b";
@@ -529,6 +529,10 @@ impl Options {
                                 "copied" => menu.copied = Some(id),
                                 "unlisted" => {
                                     let why = "you aren't on its whitelist. Send its owner your ID";
+                                    menu.error = Some(format!("Couldn't join: {why}"));
+                                }
+                                "full" => {
+                                    let why = "it's full (8 of 8 players). Try again later";
                                     menu.error = Some(format!("Couldn't join: {why}"));
                                 }
                                 _ => {}

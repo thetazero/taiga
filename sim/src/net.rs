@@ -4,6 +4,7 @@ use crate::key::{Key, Me, Signed};
 use crate::nearby::Teller;
 use crate::news::News;
 use crate::players::PlayerId;
+use crate::seats::Seats;
 use crate::server::{Heard, Request};
 use crate::whitelist::{Listed, Whitelist};
 use crate::wire::{self, In, Out};
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -108,6 +110,8 @@ pub struct Guard {
     pub password: Option<String>,
     /// Those whose ID is in this file. See `whitelist`.
     pub whitelist: Option<PathBuf>,
+    /// Only so many at once.
+    pub most: Option<NonZeroUsize>,
 }
 
 /// How many letters a password can have.
@@ -282,6 +286,7 @@ impl Door {
         let is_closed = closed.clone();
         let password: Option<Arc<str>> = guard.password.map(Arc::from);
         let known = listed.clone();
+        let seats = Seats::new(guard.most);
         let run = move || {
             let mut last_read = Instant::now();
             while !is_closed.load(Ordering::Relaxed) {
@@ -298,10 +303,12 @@ impl Door {
                 }
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let (heard, password, listed) = (heard.clone(), password.clone(), known.clone());
+                        let (heard, password) = (heard.clone(), password.clone());
+                        let (listed, seats) = (known.clone(), seats.clone());
                         // It's fine if they leave again at once.
                         let _ = spawn("friend", move || {
-                            drop(let_in(stream, load_radius, inside, password.as_deref(), listed.as_ref(), &heard))
+                            let (password, listed) = (password.as_deref(), listed.as_ref());
+                            drop(let_in(stream, load_radius, inside, password, listed, &seats, &heard))
                         });
                     }
                     Err(_) => std::thread::sleep(LOOKS),
@@ -352,6 +359,7 @@ fn let_in(
     inside: Option<PlayerId>,
     password: Option<&str>,
     listed: Option<&Listed>,
+    seats: &Seats,
     heard: &Sender<Heard>,
 ) -> io::Result<()> {
     static CLIENTS: AtomicU64 = AtomicU64::new(1);
@@ -380,6 +388,11 @@ fn let_in(
     if Some(id) == inside {
         return writer.send(&Welcome::Refused("you're in that world already".into()));
     }
+    // It's theirs until the server has been told that they're gone.
+    let _seat = match seats.take(id) {
+        Ok(seat) => seat,
+        Err(why) => return writer.send(&Welcome::Refused(why)),
+    };
     writer.send(&Welcome::In(load_radius))?;
     stream.set_read_timeout(Some(SILENCE))?;
     let client = CLIENTS.fetch_add(1, Ordering::Relaxed);

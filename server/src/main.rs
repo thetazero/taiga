@@ -1,5 +1,8 @@
 //! A separate server: runs a world with nobody's game open, for players to join by address.
 
+mod settings;
+
+use settings::Settings;
 use std::path::{Path, PathBuf};
 use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start, Took};
@@ -14,7 +17,8 @@ usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FIL
        world. It's read again whenever it changes, and whoever's taken off it is kicked.
        --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it.
        --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
-       --metrics is another port than 24544 for http://.../metrics, which tells Prometheus how the server is doing)";
+       --metrics is another port than 24544 for http://.../metrics, which tells Prometheus how the server is doing.
+       How many can play at once is in taiga-server.json next to the world, which is written when it first starts)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
@@ -130,6 +134,8 @@ fn run(options: Options) -> Result<(), String> {
         // It's more likely a typo.
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
     };
+    let settings_file = Settings::file(&file);
+    let settings = Settings::load(&settings_file)?;
     let who = match (options.password.is_some(), whitelist.is_some()) {
         (true, true) => "with its password, if you're on its whitelist",
         (true, false) => "with its password",
@@ -140,7 +146,7 @@ fn run(options: Options) -> Result<(), String> {
         start,
         LOAD_RADIUS,
         options.port,
-        Guard { password: options.password, whitelist },
+        Guard { password: options.password, whitelist, most: settings.max_players },
         options.ticks.then_some(tell_ticks),
     )
     .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
@@ -156,6 +162,8 @@ fn run(options: Options) -> Result<(), String> {
         file.display(),
         host.address
     );
+    let most = settings.max_players.map_or("any number of".into(), |most| format!("up to {most}"));
+    eprintln!("It takes {most} players at once. Change that in {}, and start it again.", settings_file.display());
     host.wait().map_err(|error| format!("couldn't save: {error}"))?;
     eprintln!("Saved.");
     Ok(())
