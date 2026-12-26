@@ -70,6 +70,8 @@ const TREE_LOGS: usize = 8;
 const LOG_BUILDS: usize = 8;
 /// How close to a block that they add nothing that moves may be, in blocks.
 const BUILDS_FROM: f32 = 2.0;
+/// How far from players a tree or a log is that beavers go for, or they'd be scared off each time that they get there.
+const GNAWS_AWAY: f32 = 12.0;
 const BRANCHES_FEED: f32 = 7300.0;
 /// The most blocks that a pile is.
 const BIGGEST_PILE: usize = 14;
@@ -1065,7 +1067,8 @@ impl Sim {
                 return None;
             }
             animal.until_fell = UNTIL_NEXT * (0.5 + animal.habit);
-            let logs = self.world.logs_to_gnaw(middle, taken);
+            let mut logs = self.world.logs_to_gnaw(middle, taken);
+            logs.retain(|p| self.dares_to(animal, Flat::from(p.as_vec3().xz() + 0.5)));
             let goals = || logs.iter().flat_map(|p| paths::beside(*p)).collect();
             if self.finds_way(animal, Aim::Tree, (Through::Nothing, false), goals) != Some(true) {
                 return None;
@@ -1099,13 +1102,20 @@ impl Sim {
         Some(Vec3::ZERO)
     }
 
+    /// Whether a beaver goes somewhere for wood: only a tame one does right by a player.
+    fn dares_to(&self, animal: &Animal, at: Flat) -> bool {
+        animal.life.tame || self.whereabouts().distance(at) > GNAWS_AWAY
+    }
+
     /// Get to a log that's lying near its lodge and pick it up, if there's one: how it moves.
     fn collect_log(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
         let middle = self.animals.ecology.lodges.all[i].xz();
         let is_log = |d: &Drop| matches!(d.item, Item::Block(b) if b.is_log());
-        let wanted = |d: &Drop| is_log(d) && d.is_at_rest() && d.pos.xz().distance(middle) <= (FELLS + 8) as f32;
+        let is_near = |d: &Drop| d.is_at_rest() && d.pos.xz().distance(middle) <= (FELLS + 8) as f32;
+        let wanted: Vec<_> =
+            self.drops.iter().map(|d| is_log(d) && is_near(d) && self.dares_to(animal, d.pos.xz())).collect();
         let near = |d: &Drop| takes(animal.pos, d.pos, 0.0);
-        if let Some(n) = self.drops.iter().position(|d| wanted(d) && near(d)) {
+        if let Some(n) = (0..wanted.len()).find(|&n| wanted[n] && near(&self.drops[n])) {
             // It takes a moment.
             if self.ticks % PICKS_UP > animal.went_on() {
                 return Some(Vec3::ZERO);
@@ -1121,10 +1131,12 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
-        if !self.drops.iter().any(wanted) {
+        if !wanted.contains(&true) {
             return None;
         }
-        let goals = || self.drops.iter().filter(|d| wanted(d)).flat_map(|d| takes_from(d.pos)).collect();
+        let goals = || {
+            self.drops.iter().zip(&wanted).filter(|(_, wanted)| **wanted).flat_map(|(d, _)| takes_from(d.pos)).collect()
+        };
         if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
             return None;
         }
@@ -1366,6 +1378,16 @@ mod tests {
         beavers(&mut sim, 1);
         sim.find_squares();
         assert!(lodges(&mut sim).is_empty());
+    }
+
+    #[test]
+    fn beavers_leave_wood_right_by_a_player_alone() {
+        let sim = lake(1.5, 0);
+        let mut beaver = Animal::at(Kind::Beaver, sim.player.pos);
+        let by = |far: f32| (sim.player.pos + Vec3::X * far).xz();
+        assert!(!sim.dares_to(&beaver, by(GNAWS_AWAY - 1.0)) && sim.dares_to(&beaver, by(GNAWS_AWAY + 1.0)));
+        beaver.life.tame = true;
+        assert!(sim.dares_to(&beaver, by(0.0)));
     }
 
     #[test]
