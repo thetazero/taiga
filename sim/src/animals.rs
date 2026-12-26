@@ -780,9 +780,9 @@ pub struct Animal {
 /// For how many seconds after a hit it can be seen.
 pub(crate) const LOOKS_HIT: f32 = 5.0;
 
-/// About how many seconds it is between leaps for joy of a hare that's well fed, grown and young, and how fast it goes up, in
+/// About how many seconds a hare that's well fed stands around between leaps for joy, grown and young, and how fast it goes up, in
 /// blocks per second: over half a block high, so over no fence.
-const JOY: (f32, f32) = (40.0, 12.0);
+const JOY: (f32, f32) = (20.0, 8.0);
 const JUMPS_FOR_JOY: f32 = 6.0;
 
 /// How far to a side one strays that's going somewhere, in radians.

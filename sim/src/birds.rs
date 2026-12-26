@@ -78,6 +78,8 @@ pub(crate) struct Alarm {
     pub at: Point,
     /// Where the danger is.
     pub danger: Point,
+    /// Whether that's a player, whom tame ones don't mind.
+    pub is_player: bool,
     /// Which herd it's for, if it isn't for all.
     pub herd: Option<u32>,
 }
@@ -393,6 +395,7 @@ impl Animal {
     pub(crate) fn hear_alarm(&mut self, world: &World, alarm: &Alarm) {
         let deaf = self.kind.swims() || self.kind.fights() || self.hibernating || self.den.is_some();
         let deaf = deaf || self.kind.is_raptor() || world.is_under_snow(self);
+        let deaf = deaf || self.life.tame && alarm.is_player;
         let far = match alarm.herd {
             Some(_) if alarm.herd != self.herd => return,
             Some(_) => herding::WARNS,
@@ -810,7 +813,7 @@ impl Sim {
         for (i, calm) in [(2, sitting), (1, players)] {
             if let Some(noticed) = calm.iter().find(|c| jay.notices(c)) {
                 if jay.until_scream[i] <= 0.0 {
-                    danger = Some(noticed.pos);
+                    danger = Some(noticed);
                 }
                 jay.until_scream[i] = USED_TO;
             }
@@ -818,14 +821,15 @@ impl Sim {
         if jay.until_scream[0] <= 0.0
             && let Some(hunter) = hunters.iter().find(|h| jay.notices(h))
         {
-            danger = Some(hunter.pos);
+            danger = Some(hunter);
             jay.until_scream[0] = self.animals.voices.between(SCREAMS.0, SCREAMS.1);
         }
         if let Some(danger) = danger {
             // It doesn't call right after that.
             jay.until_voice = jay.until_voice.max(CALLS.0);
             self.make_noise(Sound::JayScream, jay.pos);
-            self.animals.alarms.push(Alarm { at: jay.pos, danger, herd: None });
+            let is_player = danger.as_player().is_some();
+            self.animals.alarms.push(Alarm { at: jay.pos, danger: danger.pos, is_player, herd: None });
         }
     }
 }

@@ -353,6 +353,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::birds::Alarm;
     use crate::ecology::Newborn;
     use crate::food::{Batch, Stored};
     use crate::made;
@@ -406,6 +407,20 @@ mod tests {
         let mut wolf = Animal::at(Kind::Wolf, fed.pos + Vec3::X * 3.0);
         wolf.velocity = Vec3::X * 5.0;
         assert!(fed.hears_any(&[Creature::animal(2, &wolf)]).is_some());
+    }
+
+    #[test]
+    fn a_jay_that_warns_of_a_player_does_not_scare_tame_ones() {
+        let (sim, hare) = with(Kind::Hare, 0.9);
+        for (tame, is_player, runs) in [(true, true, false), (true, false, true), (false, true, true)] {
+            let mut hare = hare.clone();
+            hare.life.tame = tame;
+            hare.hear_alarm(
+                &sim.world,
+                &Alarm { at: hare.pos, danger: hare.pos + Vec3::X * 3.0, is_player, herd: None },
+            );
+            assert_eq!(hare.fear > 0.0, runs, "tame: {tame}, of a player: {is_player}");
+        }
     }
 
     #[test]
