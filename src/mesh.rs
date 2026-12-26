@@ -8,6 +8,7 @@ use taiga_sim::Sim;
 use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE, in_chunk};
 use taiga_sim::driving::driven_from;
+use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
@@ -235,7 +236,7 @@ struct Padded {
     /// under it.
     tops: Vec<i32>,
     shade: Vec<i32>,
-    /// How high water ever was in each column.
+    /// How high water ever was in each column, or if it's of a big lake, how high that is.
     levels: Vec<i32>,
     light: Light,
     /// These are as in `Neighborhood`, but relative to the chunk.
@@ -263,7 +264,8 @@ impl Padded {
                     |b: Block| b.torch().is_some() || b.is_ladder() || b.is_sign() || b.is_hive() || b.is_opened();
                 let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
                 tops.push(hung.unwrap_or(top));
-                levels.push(chunk.level(x, z));
+                // Big lakes don't stay higher, whatever was poured on them.
+                levels.push(if chunk.is_lake(x, z) { WATER_LEVEL } else { chunk.level(x, z) });
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
             }
         }
@@ -1856,13 +1858,19 @@ mod tests {
     /// The surface of a lake goes on under what's built right over it, but what's down in the lake has none under it.
     #[test]
     fn a_lake_has_a_surface_under_what_is_built_over_it() {
-        const TOP: i32 = taiga_sim::generate::WATER_LEVEL;
+        const TOP: i32 = WATER_LEVEL;
         let middle = IVec3::new(8, 0, 8);
         // How high the parts of the surface in the middle are, with stone there and the water under it so full.
         let surfaces = |stone: std::ops::RangeInclusive<i32>, fill: Option<u8>| {
             let mut chunk = Chunk::default();
             for (x, z) in all_columns() {
                 (TOP - 4..=TOP).for_each(|y| chunk.set(x, y, z, Block::Water));
+            }
+            chunk.find_lakes();
+            // Some was poured on it, and ran off.
+            for (x, z) in all_columns() {
+                chunk.set(x, TOP + 1, z, Block::Water);
+                chunk.set(x, TOP + 1, z, Block::Air);
             }
             for (x, z) in (7..10).flat_map(|x| (7..10).map(move |z| (x, z))) {
                 stone.clone().for_each(|y| chunk.set(x, y, z, Block::Stone));
@@ -2043,7 +2051,7 @@ mod tests {
     }
 
     /// Up to where water could be, everything is drawn anyway.
-    const OVER_WATER: i32 = taiga_sim::generate::WATER_LEVEL;
+    const OVER_WATER: i32 = WATER_LEVEL;
 
     #[test]
     fn open_gates_and_doors_are_seen_however_high_they_are_stacked() {
