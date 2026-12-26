@@ -23,6 +23,8 @@ const REACH: f32 = 64.0;
 /// longest.
 const HEARD_FROM: usize = 3;
 const APART: f32 = 4.0;
+/// How far ears may be from where it was worked out what they hear, in blocks. Nothing gets that far in a few ticks by itself.
+const MOVED: f32 = 8.0;
 /// What has lost this much isn't heard anymore.
 const LOST: f32 = 6.0;
 /// How rough walls are: 0 is a mirror.
@@ -137,6 +139,11 @@ impl Hearing {
     /// One that's not of use until it's done.
     pub fn begin(ears: Point) -> Self {
         Self { ears: ears.raw(), places: Vec::new(), found: Vec::new() }
+    }
+
+    /// Whether it's still of use to ears that are here now, and weren't taken far away at once.
+    pub fn is_near(&self, ears: Point) -> bool {
+        ears.distance(self.ears) < MOVED
     }
 
     /// Do one of so many parts of it. Returns whether it's done.

@@ -792,6 +792,7 @@ impl App {
 
     fn enter(&mut self, client: Client) {
         self.client = client;
+        self.audio.enter();
         self.chat = Chat::default();
         (self.joining, self.lookout) = (None, None);
         self.is_playing = true;

@@ -2,7 +2,7 @@
 
 use crate::SEED;
 use crate::mixer::{
-    FIRE_REACH, FIRES, GAP_REACH, GAPS, Message, Mixer, Play, STORM_REACH, Scene, Source, WATER_REACH, WATERS,
+    FIRE_REACH, FIRES, GAP_REACH, Message, Mixer, Play, STORM_REACH, Scene, Source, WATER_REACH, WATERS,
 };
 use crate::sounds::{Library, RATE, Random, VARIANTS, is_composed, loudness, make};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -66,7 +66,7 @@ impl Heard {
 }
 
 /// Where water runs, and how loud: up to 1.
-type Waters = [Option<(IVec3, f32)>; WATERS];
+type Waters = Vec<(IVec3, f32)>;
 
 /// One that may still be playing.
 struct Playing {
@@ -107,7 +107,8 @@ impl Listener {
         self.playing.iter_mut().for_each(|playing| playing.left -= 1);
         self.playing.retain(|playing| playing.left > 0);
         let ears = sim.player.eye(1.0);
-        let (hearing, is_new) = match self.hearing.take() {
+        let is_of_use = self.next.is_near(ears);
+        let (hearing, is_new) = match self.hearing.take().filter(|old| is_of_use && old.is_near(ears)) {
             Some(_) if self.next.go_on(&sim.world, HEARING_TICKS as usize) => {
                 (std::mem::replace(&mut self.next, Hearing::begin(ears)), true)
             }
@@ -206,7 +207,7 @@ impl Audio {
         Self {
             library: Library::new(),
             listener: Listener::new(),
-            waters: [None; WATERS],
+            waters: Waters::new(),
             until_water: 0,
             output: None,
             beat: None,
@@ -235,6 +236,12 @@ impl Audio {
         changes.into_iter().for_each(|change| self.tell(change));
     }
 
+    /// The player is in another world now.
+    pub fn enter(&mut self) {
+        self.listener = Listener { count: self.listener.count, ..Listener::new() };
+        self.waters.clear();
+    }
+
     /// What to ask the server now, if anything.
     pub fn ask(&mut self) -> Option<Question> {
         let is_due = self.until_water == 0;
@@ -246,7 +253,7 @@ impl Audio {
 
     pub fn learn(&mut self, answer: &Answer, sim: &Sim) {
         if let Answer::RunningWater(all) = answer {
-            self.waters = nearest(all.clone(), sim.player.eye(1.0));
+            self.waters = all.iter().copied().filter(|w| distance(w.0, sim.player.eye(1.0)) < WATER_REACH).collect();
         }
     }
 
@@ -299,20 +306,29 @@ fn distance(p: IVec3, ears: Point) -> f32 {
     ears.distance(p.as_vec3() + 0.5)
 }
 
-fn nearest<const N: usize>(mut all: Vec<(IVec3, f32)>, ears: Point) -> [Option<(IVec3, f32)>; N] {
+/// The nearest of what can be heard, if there are more: where they are, how loud, and how fast they play.
+fn nearest<const N: usize>(
+    mut all: Vec<(IVec3, f32, f32)>,
+    ears: Point,
+    way: impl Fn(Point) -> Option<Way>,
+) -> [Option<Source>; N] {
     all.sort_by(|a, b| distance(a.0, ears).total_cmp(&distance(b.0, ears)));
     let here = ears.floor().as_ivec3();
-    std::array::from_fn(|i| all.get(i).map(|&(p, loud)| (near(p, here), loud)))
+    let mut heard = all.into_iter().filter_map(|(p, loud, pitch)| {
+        let at = near(p, here);
+        Some(Source { at, way: way(Point::from(at.as_vec3() + 0.5))?, loud, pitch })
+    });
+    std::array::from_fn(|_| heard.next())
 }
 
 fn scene(sim: &Sim, hearing: &Hearing, waters: &Waters) -> Scene {
     let ears = sim.player.eye(1.0);
-    let mut fires: Vec<_> = sim.fires.keys().map(|&p| (p, sim.flames(p) * (1.0 + 1.5 * sim.blown(p)))).collect();
-    fires.retain(|f| distance(f.0, ears) < FIRE_REACH && f.1 > 0.0);
-    let source = |at: IVec3, loud, pitch, reach| {
-        let way = hearing.way(&sim.world, Point::from(at.as_vec3() + 0.5), reach)?;
-        Some(Source { at, way, loud, pitch })
-    };
+    // A fire that's blown on roars and crackles faster.
+    let fires = sim.fires.keys().map(|&p| (p, sim.flames(p) * (1.0 + 1.5 * sim.blown(p))));
+    let fires = fires.filter(|f| distance(f.0, ears) < FIRE_REACH && f.1 > 0.0);
+    let fires = fires.map(|(p, loud)| (p, loud, loud.max(1.0).powf(0.3))).collect();
+    let waters = waters.iter().map(|&(p, loud)| (p, loud, 1.0)).collect();
+    let way = |reach| move |at| hearing.way(&sim.world, at, reach);
     let weather = sim.weather().at(sim.player.pos);
     let (sin, cos) = sim.player.yaw.sin_cos();
     let right = Vec3::new(cos, 0.0, sin) * GUST_APART;
@@ -322,18 +338,16 @@ fn scene(sim: &Sim, hearing: &Hearing, waters: &Waters) -> Scene {
         rain: weather.rain,
         outside: hearing.outside(STORM_REACH),
         echo: hearing.echo(),
-        // A fire that's blown on roars and crackles faster.
-        fires: nearest(fires, ears)
-            .map(|f| f.and_then(|(p, loud)| source(p, loud, loud.max(1.0).powf(0.3), FIRE_REACH))),
-        waters: waters.map(|w| w.and_then(|(p, loud)| source(p, loud, 1.0, WATER_REACH))),
-        gaps: gaps(sim, ears).map(|g| g.and_then(|(p, loud, pitch)| source(p, loud, pitch, GAP_REACH))),
+        fires: nearest(fires, ears, way(FIRE_REACH)),
+        waters: nearest(waters, ears, way(WATER_REACH)),
+        gaps: nearest(gaps(sim, ears), ears, way(GAP_REACH)),
         ..Scene::default()
     }
 }
 
 /// The gaps in the walls of rooms that the wind whistles in. What's next to each other is one gap: the bigger it is, the
 /// lower it sounds, and the less.
-fn gaps(sim: &Sim, ears: Point) -> [Option<(IVec3, f32, f32)>; GAPS] {
+fn gaps(sim: &Sim, ears: Point) -> Vec<(IVec3, f32, f32)> {
     let weather = sim.weather();
     let mut found = Vec::new();
     for room in sim.heat.rooms() {
@@ -356,8 +370,7 @@ fn gaps(sim: &Sim, ears: Point) -> [Option<(IVec3, f32, f32)>; GAPS] {
             }
         }
     }
-    found.sort_by(|a, b| distance(a.0, ears).total_cmp(&distance(b.0, ears)));
-    std::array::from_fn(|i| found.get(i).copied())
+    found
 }
 
 fn open(library: &Library) -> Result<(cpal::Stream, SyncSender<Message>), String> {
@@ -704,7 +717,8 @@ fn record(
     let mut frames = Vec::new();
     for tick in -(before / TICK) as i32..(seconds / TICK) as i32 {
         go_on(sim, tick);
-        let waters = nearest(sim.world.running_water(sim.player.pos), sim.player.eye(1.0));
+        let mut waters = sim.world.running_water(sim.player.pos);
+        waters.retain(|w| distance(w.0, sim.player.eye(1.0)) < WATER_REACH);
         let start = Instant::now();
         let all = listener.listen(sim, library, &waters, |change| mixer.tell(change));
         took.push(start.elapsed());
@@ -809,6 +823,27 @@ mod tests {
     }
 
     #[test]
+    fn what_cannot_be_heard_takes_no_place_of_what_can() {
+        let ears = Point::from(Vec3::splat(0.5));
+        let all = (1..=5).rev().map(|x| (IVec3::X * x, 1.0, 1.0)).collect();
+        // The nearest two are behind walls.
+        let way = |at: Point| (at.distance(ears) > 2.5).then(|| Way::straight(at.near(ears)));
+        let heard: [_; 2] = nearest(all, ears, way);
+        assert_eq!(heard.map(|s| s.unwrap().at.x), [3, 4]);
+    }
+
+    #[test]
+    fn it_listens_anew_where_the_player_is_put() {
+        let mut sim = taiga_sim::made::sim(1, 2);
+        let (mut listener, library) = (Listener::new(), Library::new());
+        for by in [0.0, 1.0, 20.0] {
+            sim.player.pos += Vec3::X * by;
+            listener.listen(&sim, &library, &Waters::new(), |_| {});
+            assert!(listener.hearing.as_ref().is_some_and(|h| h.is_near(sim.player.eye(1.0))), "{by}");
+        }
+    }
+
+    #[test]
     fn it_works_without_a_device() {
         let sim = taiga_sim::made::sim(1, 2);
         let mut audio = Audio::silent();
@@ -821,7 +856,7 @@ mod tests {
         let near = sim.player.pos.floor().as_ivec3();
         let answer = Answer::RunningWater(vec![(near + IVec3::X * 9, 0.2), (near, 0.5)]);
         audio.learn(&answer, &sim);
-        assert_eq!(audio.waters[..2], [Some((near, 0.5)), Some((near + IVec3::X * 9, 0.2))]);
+        assert_eq!(audio.waters, [(near + IVec3::X * 9, 0.2), (near, 0.5)]);
         (0..WATER_TICKS).for_each(|_| audio.play(&sim));
         assert_eq!(audio.ask(), Some(Question::RunningWater));
     }
