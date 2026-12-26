@@ -692,6 +692,9 @@ impl World {
     /// after that is under old snow. `anew` is as in `has_new_snow`.
     pub(crate) fn melt_old_snow(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>, anew: bool) {
         let Some(from) = from else { return };
+        if anew && !self.has_snow(pos) {
+            return;
+        }
         if anew {
             let thaw = past.ground(self.ground_height(pos), false).thaw(self.time - from, 0.0);
             let melts = |world: &Self, p: IVec3| world.depth(p).map_or(ALL_LAYERS, |depth| thaw(depth) * MELT_RATE);
@@ -741,7 +744,9 @@ impl World {
         let mut began = self.time - from;
         for Spell { keep, change, ended } in spells {
             let times = (change / step).ceil().max(1.0) as u32;
-            if ended_by_bare(ended, bare_ago) == until_bare {
+            // As in most of summer.
+            let is_nothing = change <= 0.0 && !self.has_snow(pos);
+            if ended_by_bare(ended, bare_ago) == until_bare && !is_nothing {
                 // Nothing heated it meanwhile, but underground it was as warm as the ground.
                 let thaw = ground.thaw(began, ended);
                 let melts =
