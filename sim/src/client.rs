@@ -2323,12 +2323,12 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("taiga-out-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let me = key(65);
-        let mut sim = made::sim(1, 1);
-        sim.rules.hardcore = true;
-        sim.join(me.id());
-        sim.as_player(me.id(), |sim| (sim.vitals.health, sim.death) = (0.0, Some(crate::vitals::FELL)));
         // Returns what they waited for, if this is how many seconds they still have to when the world is saved.
-        let mut join = |left: f64| {
+        let join = |left: f64| {
+            let mut sim = made::sim(1, 1);
+            sim.rules.hardcore = true;
+            sim.join(me.id());
+            sim.as_player(me.id(), |sim| (sim.vitals.health, sim.death) = (0.0, Some(crate::vitals::FELL)));
             let file = crate::worlds::unused(&folder);
             sim.rules.write(&file).unwrap();
             sim.as_player(me.id(), |sim| sim.died_at = Some(crate::hardcore::now() - 600.0 + left));
