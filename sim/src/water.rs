@@ -28,6 +28,7 @@ use crate::torus::near;
 use crate::{Block, Point, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+use std::thread::JoinHandle;
 
 /// Ticks between steps, and how long that is.
 const STEP_TICKS: u32 = 3;
@@ -121,6 +122,7 @@ pub(crate) enum Kind {
     Edge,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Pool {
     column: IVec2,
     pub(crate) kind: Kind,
@@ -131,7 +133,6 @@ pub(crate) struct Pool {
     pub(crate) water: f32,
     /// How much warmer it is than water that's always been there, as in `Water`.
     warm: f32,
-    links: Vec<u32>,
     /// How many of its cells are seen to have water in them, and how full the topmost is.
     cells: i32,
     fill: u8,
@@ -234,6 +235,10 @@ pub(crate) struct Flow {
     /// Those whose `floor` is `i32::MAX` are gone, and so are links whose ends are `NONE`.
     pub(crate) pools: Vec<Pool>,
     links: Vec<Link>,
+    /// The links of each pool.
+    linked: Vec<Vec<u32>>,
+    /// Another thread that takes them a step on. Until that's done, they stay as they were.
+    ahead: Option<JoinHandle<(Vec<Pool>, Vec<Link>)>>,
     unused_pools: Vec<u32>,
     unused_links: Vec<u32>,
     columns: Places<IVec2, Vec<u32>>,
@@ -337,6 +342,7 @@ impl Flow {
             }
             None => {
                 self.pools.push(pool);
+                self.linked.push(Vec::new());
                 self.pools.len() as u32 - 1
             }
         };
@@ -373,8 +379,8 @@ impl Flow {
                         self.links.len() as u32 - 1
                     }
                 };
-                self.pools[i as usize].links.push(id);
-                self.pools[other as usize].links.push(id);
+                self.linked[i as usize].push(id);
+                self.linked[other as usize].push(id);
             }
         }
     }
@@ -383,15 +389,14 @@ impl Flow {
     fn remove(&mut self, column: IVec2) -> Vec<Pool> {
         let mut removed = Vec::new();
         for i in self.columns.remove(&column).unwrap_or_default() {
-            for id in std::mem::take(&mut self.pools[i as usize].links) {
+            for id in std::mem::take(&mut self.linked[i as usize]) {
                 let link = &mut self.links[id as usize];
                 let other = if link.ends[0] == i { link.ends[1] } else { link.ends[0] };
                 link.ends = [NONE; 2];
                 (link.speed, link.flow, link.usual) = (0.0, 0.0, 0.0);
                 self.unused_links.push(id);
-                let other = &mut self.pools[other as usize];
-                other.links.retain(|&l| l != id);
-                other.surrounded = false;
+                self.linked[other as usize].retain(|&l| l != id);
+                self.pools[other as usize].surrounded = false;
             }
             let gone = Pool {
                 column,
@@ -400,7 +405,6 @@ impl Flow {
                 ceiling: i32::MAX,
                 water: 0.0,
                 warm: 0.0,
-                links: Vec::new(),
                 cells: 0,
                 fill: 0,
                 ice: None,
@@ -417,9 +421,24 @@ impl Flow {
         removed
     }
 
+    /// Begin to move water for a step, on another thread, as that takes a while.
+    fn begin_step(&mut self) {
+        let (mut pools, mut links) = (self.pools.clone(), self.links.clone());
+        self.ahead = Some(std::thread::spawn(move || {
+            Self::step(&mut pools, &mut links);
+            (pools, links)
+        }));
+    }
+
+    /// Wait for the step that was begun, if there is one. Nothing but that may change pools and links meanwhile.
+    fn finish_step(&mut self) {
+        if let Some(ahead) = self.ahead.take() {
+            (self.pools, self.links) = ahead.join().expect("water moves");
+        }
+    }
+
     /// Move water for a step.
-    fn step(&mut self) {
-        let Self { pools, links, .. } = self;
+    fn step(pools: &mut [Pool], links: &mut [Link]) {
         for link in links.iter().filter(|l| l.ends[0] != NONE) {
             pools[link.ends[0] as usize].gathers -= link.speed;
             pools[link.ends[1] as usize].gathers += link.speed;
@@ -671,6 +690,7 @@ impl World {
         let mut flow = std::mem::take(&mut self.flow);
         // What's changed meanwhile is by the water.
         self.flow.busy = true;
+        flow.finish_step();
         if flow.turnover != Some(self.turnover) {
             self.come_near(&mut flow, centers);
         }
@@ -684,8 +704,6 @@ impl World {
                 pool.ice = (pool.floor..pool.ceiling).rev().find(is_ice);
             }
         }
-        self.spring(&mut flow);
-        flow.step();
         self.surround(&mut flow);
         flow.steps = flow.steps.wrapping_add(1);
         if flow.steps.is_multiple_of(SHOW_STEPS) {
@@ -705,6 +723,8 @@ impl World {
         for &pos in flow.near.iter().filter(turn) {
             self.note_currents(&flow, pos);
         }
+        self.spring(&mut flow);
+        flow.begin_step();
         self.flow = flow;
     }
 
@@ -965,7 +985,6 @@ impl World {
                 ceiling: y,
                 water,
                 warm: if kind == Kind::Lake { 0.0 } else { self.water_in(IVec3::new(column.x, 0, column.y)).warm },
-                links: Vec::new(),
                 cells,
                 fill: (fill * 16.0) as u8,
                 ice: (floor..y).rev().find(|&y| blocks[y as usize].is_frozen()),
@@ -977,7 +996,7 @@ impl World {
                 gathers: 0.0,
             });
             flow.link(i);
-            for id in flow.pools[i as usize].links.clone() {
+            for id in flow.linked[i as usize].clone() {
                 let link = flow.links[id as usize];
                 let ends = link.ends.map(|i| &flow.pools[i as usize]);
                 let [from, to] = ends.map(|p| chunk_of(p.column));
