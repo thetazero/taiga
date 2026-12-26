@@ -251,6 +251,13 @@ fn warning(world: &Saved) -> Vec<String> {
     ]
 }
 
+/// What's shown of the name of a world elsewhere: what there are letters for, and what fits. None if that's nothing.
+fn shown_name(name: &str) -> Option<String> {
+    let drawn = name.chars().filter(|&c| c < '\u{100}' && !c.is_control());
+    let shown: String = drawn.take(LETTERS - FORGET.len() - 1).collect();
+    (!shown.trim().is_empty()).then_some(shown)
+}
+
 /// This many letters of an address, which may have a port at the end.
 fn end(address: &str, letters: usize) -> String {
     address.chars().skip(address.chars().count().saturating_sub(letters)).collect()
@@ -439,8 +446,9 @@ impl Menu {
         let is_new = |w: &&Nearby| self.servers.iter().all(|s| s.address != w.address);
         let new = || self.nearby.iter().filter(is_new);
         let nearby = |s: &Server| self.nearby.iter().find(|w| w.address == s.address);
-        let name = |s: &Server| nearby(s).map(|w| w.name.clone()).or_else(|| s.name.clone());
-        let names: Vec<_> = self.servers.iter().filter_map(name).chain(new().map(|w| w.name.clone())).collect();
+        let name = |s: &Server| nearby(s).map(|w| &w.name).or(s.name.as_ref()).and_then(|name| shown_name(name));
+        let names: Vec<_> =
+            self.servers.iter().filter_map(name).chain(new().filter_map(|w| shown_name(&w.name))).collect();
         let elsewhere = |name: Option<String>, address: &str, note: &str| {
             let is_shared = name.as_ref().is_some_and(|name| names.iter().filter(|n| *n == name).count() > 1);
             let note = if self.joins.as_deref() == Some(address) {
@@ -460,7 +468,7 @@ impl Menu {
         played.extend(self.servers.iter().map(|s| (Some(s.joined), server(s))));
         // Those of the same time stay in order.
         played.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let new = new().map(|w| elsewhere(Some(w.name.clone()), &w.address, NEARBY));
+        let new = new().map(|w| elsewhere(shown_name(&w.name), &w.address, NEARBY));
         played.into_iter().map(|(_, button)| button).chain(new).collect()
     }
 
@@ -1230,6 +1238,18 @@ mod tests {
         assert_eq!((shown[0].note.as_str(), shown[1].note.as_str()), ("192.168.1.5", "192.168.1.6:25000"));
         // Its port may be all that's different.
         assert!(shown[2].label.ends_with(".example.org:25000") && shown[2].note == SERVER);
+        // So are those that only look the same, and one with a name that can't be drawn goes by its address.
+        let long = |end: &str| Some("A world with quite a long name".to_string() + end);
+        for (one, other, notes) in [
+            (long("1"), long("2"), ["192.168.1.5", "192.168.1.6"]),
+            (Some("Home".into()), Some("Зима".into()), [SERVER, SERVER]),
+        ] {
+            let mut menu = with_worlds(0);
+            let called = |name, address| Server { name, ..server(address, 1) };
+            menu.list_servers(vec![called(one, "192.168.1.5"), called(other, "192.168.1.6")]);
+            assert_eq!(menu.list().iter().map(|b| b.note.clone()).collect::<Vec<_>>(), notes);
+            assert!(notes[0] != SERVER || menu.list()[1].label == "192.168.1.6");
+        }
         // The one that they're on the way to says so.
         menu.joins = Some("192.168.1.5".into());
         assert_eq!(menu.list().iter().map(|b| b.note == JOINING).collect::<Vec<_>>(), [true, false, false]);

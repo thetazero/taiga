@@ -701,7 +701,8 @@ impl App {
         self.show(from, Some(error));
         if let (hud::Screen::Menu(menu), Some(to)) = (&mut self.mode, to) {
             menu.needs_id = needs_id;
-            // So that Enter tries it again.
+            // So that Enter tries it again, or if it's no longer listed, doesn't go to another.
+            menu.select(&menu::Action::Show(Page::New));
             menu.select(&menu::Action::Visit(to.address.clone()));
             menu.address = to.address;
         }

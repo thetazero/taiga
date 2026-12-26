@@ -25,7 +25,9 @@ pub fn file() -> PathBuf {
 
 /// An address the way that it's listed, however it was typed: worlds on the network have it without the usual port, too.
 pub fn plain(address: &str) -> String {
-    let address = address.to_ascii_lowercase();
+    // After a % is the name of a network interface, where capitals matter.
+    let (host, interface) = address.split_at(address.find('%').unwrap_or(address.len()));
+    let address = host.to_ascii_lowercase() + interface;
     match address.rsplit_once(':') {
         // With more of those, it's an IPv6 address, and that may be a part of it.
         Some((host, port)) if !host.contains(':') && port == PORT.to_string() => host.into(),
@@ -119,6 +121,7 @@ mod tests {
             ("192.168.1.5", "192.168.1.5"),
             ("example.org:25000", "example.org:25000"),
             ("fe80::24543", "fe80::24543"),
+            ("FE80::1%enP4p65s0", "fe80::1%enP4p65s0"),
             ("[::1]:24543", "[::1]:24543"),
         ] {
             assert_eq!(plain(typed), listed);
