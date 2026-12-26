@@ -619,6 +619,9 @@ pub struct Animal {
     pub(crate) habit: f32,
     /// Whether it's too cold outside for it, and it has somewhere to go.
     pub(crate) keeps_in: bool,
+    /// Whether its bed is too cold for it, and it would rather be in a burrow: see `cold`.
+    #[serde(skip)]
+    pub(crate) shuns_bed: bool,
     /// How warm it feels where it is: see `cold`.
     #[serde(skip)]
     pub(crate) feels: f32,
@@ -776,6 +779,11 @@ pub struct Animal {
 
 /// For how many seconds after a hit it can be seen.
 pub(crate) const LOOKS_HIT: f32 = 5.0;
+
+/// About how many seconds it is between leaps for joy of a hare that's well fed, grown and young, and how fast it goes up, in
+/// blocks per second: over half a block high, so over no fence.
+const JOY: (f32, f32) = (40.0, 12.0);
+const JUMPS_FOR_JOY: f32 = 6.0;
 
 /// How far to a side one strays that's going somewhere, in radians.
 const STRAYS: f32 = 0.7;
@@ -1119,6 +1127,7 @@ impl Animal {
             until_home: 0.0,
             shuns_caves: false,
             keeps_in: false,
+            shuns_bed: false,
             feels: COMFORTABLE,
             bed: None,
             habit: pos.xz().luck(0x51EE),
@@ -1482,6 +1491,23 @@ impl Animal {
                 heading::yaw(Vec3::new(way.x, 0.0, way.y)) + random.between(-STRAYS, STRAYS)
             }
             None => self.heading + random.between(-turns, turns),
+        }
+    }
+
+    /// How likely it is to leap for joy within so many seconds, which are few. Hares do, wild and tame, if they're well fed.
+    fn enjoys(&self, seconds: f32) -> f32 {
+        if self.kind != Kind::Hare || self.food < self.kind.species().young.fat {
+            return 0.0;
+        }
+        seconds / if self.is_young() { JOY.1 } else { JOY.0 }
+    }
+
+    /// Leap up on the spot, if it's a hare that stands on something, and not in its burrow.
+    pub(crate) fn jump_for_joy(&mut self, world: &World) {
+        let over = (self.pos + Vec3::Y * 1.1).floor().as_ivec3();
+        let has_room = (0..2).all(|y| world.at(over + IVec3::Y * y).is_some_and(|b| !b.is_solid()));
+        if self.kind == Kind::Hare && self.on_ground && has_room && !self.is_dead() {
+            (self.velocity.y, self.is_idle) = (JUMPS_FOR_JOY, false);
         }
     }
 
@@ -2233,8 +2259,15 @@ impl Sim {
             }
         }
         // Not if it just got hold of a trunk.
+        let wanted = now.map_or(Vec3::ZERO, |n| n.1);
         if animal.climb.is_none() {
-            animal.step(&self.world, now.map_or(Vec3::ZERO, |n| n.1), animal.hops);
+            animal.step(&self.world, wanted, animal.hops);
+        }
+        // Not on its way somewhere, or it would stray from that.
+        let at_ease = matches!(animal.doing, Some(Doing::Strolls | Doing::GoesToFeeder)) && wanted == Vec3::ZERO;
+        let enjoys = if at_ease { animal.enjoys(animal.since_it_did()) } else { 0.0 };
+        if enjoys > 0.0 && self.animals.random.next() < enjoys {
+            animal.jump_for_joy(&self.world);
         }
         animal.is_idle = animal.may_idle() && animal.is_still_since(before) && (animal.yaw - faced).abs() < 1e-3;
         if animal.is_idle {
@@ -2362,8 +2395,7 @@ impl Sim {
         }
         let plant = self.world.plant_at(p);
         let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
-        let uses = if animal.life.tame { 1.0 } else { animal.kind.uses_up() };
-        if self.animals.random.next() < uses {
+        if self.animals.random.next() < animal.kind.uses_up() {
             self.world.eat(p, is_tree);
         }
         if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
@@ -2619,14 +2651,15 @@ impl Sim {
     /// much of it was eaten.
     fn finishes_piece(&mut self, rat: &mut Animal, item: Item) -> bool {
         let eaten = rat.kind.eats_of(item.feeds(), rat.food);
-        self.finishes(rat, EATS_FOOD, item) && self.animals.random.next() < eaten
+        self.finishes(rat, EATS_FOOD, rat.kind.filled_by(item.feeds())) && self.animals.random.next() < eaten
     }
 
-    /// Whether an animal is done with a piece of food that takes it about so many seconds to eat, which then feeds it.
-    pub(crate) fn finishes(&mut self, animal: &mut Animal, seconds: f32, item: Item) -> bool {
+    /// Whether an animal is done with a piece of food that takes it about so many seconds to eat, which then makes it so much
+    /// fuller.
+    pub(crate) fn finishes(&mut self, animal: &mut Animal, seconds: f32, fills: f32) -> bool {
         let done = self.animals.random.next() < animal.since_it_decided() / seconds;
         if done {
-            animal.food = (animal.food + animal.kind.filled_by(item.feeds())).min(1.0);
+            animal.food = (animal.food + fills).min(1.0);
         }
         done
     }
@@ -3322,6 +3355,20 @@ mod tests {
 
     use crate::hash::HashSet;
     use crate::{DAY, Input, Metal, made};
+
+    #[test]
+    fn only_hares_that_are_well_fed_leap_for_joy_and_the_young_more_often() {
+        let enjoys = |kind, food, age| {
+            let mut animal = Animal::at(kind, Vec3::ZERO);
+            (animal.food, animal.life.age) = (food, age);
+            animal.enjoys(0.1)
+        };
+        let [grown, young] = [1000.0, 1.0].map(|age| enjoys(Kind::Hare, 0.9, age));
+        assert!(0.0 < grown && grown < young, "{grown} {young}");
+        assert_eq!([enjoys(Kind::Hare, 0.5, 1.0), enjoys(Kind::Deer, 0.9, 1.0)], [0.0; 2]);
+        // It stays within a fence.
+        assert!(JUMPS_FOR_JOY.powi(2) / (2.0 * GRAVITY) < 0.8);
+    }
 
     #[test]
     fn a_bear_that_sleeps_at_night_does_nothing_most_of_the_time() {

@@ -6,6 +6,7 @@
 
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::ecology::HEALS;
+use crate::paths;
 use crate::vitals::COMFORTABLE;
 use crate::{DAY, Point, Sim, TICK, TICK_RATE};
 
@@ -72,9 +73,10 @@ impl Animal {
     }
 
     /// Whether it would rest now: if it's that late, or too cold outside, unless it's hungry. When it's cold, one with a
-    /// bed only does so in that: see `beds`.
+    /// bed only does so in that, unless that's too cold: see `beds`.
     pub(crate) fn is_tired(&self, hour: f32) -> bool {
-        self.food > RESTLESS && (self.keeps_in && self.bed.is_none() || self.kind.sleeps(hour, self.habit))
+        self.food > RESTLESS
+            && (self.keeps_in && (self.bed.is_none() || self.shuns_bed) || self.kind.sleeps(hour, self.habit))
     }
 }
 
@@ -88,9 +90,29 @@ impl Sim {
         }
         let has_bed = animal.life.tame && animal.bed.is_some();
         animal.keeps_in = (has_bed || animal.kind.shelters()) && self.is_colder_out(animal.kind, animal.pos);
+        self.mind_cold_bed(animal);
         let days = TICK_RATE as f32 * TICK / DAY as f32;
         animal.chill(self.feels(animal.middle()), days);
         self.scorch(animal);
+    }
+
+    /// Have a tame animal that digs burrows leave its bed for one if it's too cold for it there. If it can't dig one, the bed is
+    /// still better than nothing, and it tries again some time later: see `turn_in`.
+    fn mind_cold_bed(&self, animal: &mut Animal) {
+        let bed = animal.bed.filter(|_| animal.life.tame && animal.kind.sleeps_in_burrow(false));
+        let stands = animal.kind.species().stands;
+        if bed.is_none_or(|bed| self.feels(paths::center(bed)) >= stands) {
+            animal.shuns_bed = false;
+            return;
+        }
+        if animal.home.is_none() {
+            animal.until_home -= TICK_RATE as f32 * TICK;
+        }
+        let was = std::mem::replace(&mut animal.shuns_bed, animal.home.is_some() || animal.until_home <= 0.0);
+        if animal.shuns_bed && !was && animal.home.is_none() {
+            // It has to be up to look for one.
+            (animal.asleep, animal.is_idle) = (false, false);
+        }
     }
 
     /// Whether an animal stays in its shelter because of the weather.
