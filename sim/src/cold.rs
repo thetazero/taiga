@@ -101,7 +101,9 @@ impl Sim {
     fn mind_cold_bed(&self, animal: &mut Animal) {
         let bed = animal.bed.filter(|_| animal.life.tame && animal.kind.sleeps_in_burrow(false));
         let stands = animal.kind.species().stands;
-        if bed.is_none_or(|bed| self.feels(paths::center(bed)) >= stands) {
+        // One that isn't loaded may well be warm.
+        let is_cold = |bed| self.world.at(bed).is_some() && self.feels(paths::center(bed)) < stands;
+        if !bed.is_some_and(is_cold) {
             animal.shuns_bed = false;
             return;
         }
@@ -141,6 +143,25 @@ mod tests {
         }
         for kind in [Kind::Hare, Kind::Rat, Kind::Bear, Kind::Beaver, Kind::Grouse, Kind::Perch] {
             assert_eq!(kind.freezes(-200.0, 10.0), 0.0, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_hare_only_shuns_a_bed_that_it_can_tell_is_cold() {
+        let mut sim = crate::made::sim(1, 1);
+        let here = sim.player.pos.floor().as_ivec3();
+        let is_cold = |sim: &Sim| sim.feels(paths::center(here)) < Kind::Hare.species().stands - 1.0;
+        while !is_cold(&sim) {
+            sim.time += DAY / 8.0;
+            assert!(sim.time < 200.0 * DAY);
+        }
+        let far = here + glam::IVec3::X * 200;
+        assert!(sim.world.at(far).is_none());
+        for (bed, shuns) in [(here, true), (far, false)] {
+            let mut hare = Animal::at(Kind::Hare, sim.player.pos);
+            (hare.life.tame, hare.bed, hare.home) = (true, Some(bed), Some(here));
+            sim.mind_cold_bed(&mut hare);
+            assert_eq!(hare.shuns_bed, shuns);
         }
     }
 

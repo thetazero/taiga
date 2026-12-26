@@ -177,6 +177,8 @@ impl Sim {
             }
             let (kind, at) = (animal.kind, animal.middle());
             if !was_tame {
+                // It isn't led off only to go back to its old burrow.
+                (animal.home, animal.until_home) = (None, 0.0);
                 self.animals.ecology.tally.note(kind, Why::Tamed);
             }
             self.hands.swing = Some(0.0);
@@ -525,6 +527,18 @@ mod tests {
         let life = Life { age: 0.0, mother: 7, tame: true, ..Life::default() };
         let chick = Newborn { kind: Kind::Goose, pos: paths::center(left).xz(), life, bed: None };
         assert_eq!(sim.in_nest(&chick).map(|at| at.floor().as_ivec3()), Some(left));
+    }
+
+    #[test]
+    fn a_hare_leaves_its_burrow_for_good_once_it_is_tamed() {
+        let (mut sim, mut hare) = with(Kind::Hare, 0.5);
+        (hare.life.tame, hare.home) = (false, Some(hare.pos.floor().as_ivec3()));
+        sim.animals.all = vec![hare];
+        sim.inventory.add(Item::Fiber, 1);
+        sim.feed(0, Item::Fiber, true);
+        let hare = &sim.animals.all[0];
+        assert!(hare.life.tame);
+        assert_eq!(hare.home, None);
     }
 
     #[test]
