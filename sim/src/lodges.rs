@@ -273,6 +273,10 @@ impl Lodge {
         Flat::from(self.middle.as_vec3().xz() + 0.5)
     }
 
+    fn square(&self) -> Square {
+        square_of(ChunkPos::of_block(self.middle.x, self.middle.z))
+    }
+
     /// Whether beavers here could live in it.
     pub(crate) fn is_home(&self, pos: Flat) -> bool {
         self.xz().distance(pos) < HOME
@@ -435,6 +439,16 @@ impl Lodges {
         near.min_by(|&a, &b| self.all[a].xz().distance(pos).total_cmp(&self.all[b].xz().distance(pos)))
     }
 
+    /// Whether a beaver here has no lodge, or lives in this one and not in another that's nearer.
+    fn could_live_in(&self, lodge: &Lodge, pos: Flat) -> bool {
+        lodge.is_home(pos) && self.home(pos).is_none_or(|i| self.all[i].middle == lodge.middle)
+    }
+
+    /// Whether there may be a new lodge: beavers live in no other so close, nor in one in the same square.
+    fn is_apart(&self, new: &Lodge) -> bool {
+        self.all.iter().all(|l| l.dry || !l.is_home(new.xz()) && l.square() != new.square())
+    }
+
     /// Land has changed in a chunk: there may be no water for one anymore, or again.
     pub(crate) fn notice_edit(&mut self, land: &Land, pos: ChunkPos) {
         let middle = IVec2::new(pos.x, pos.z) * SIZE + SIZE / 2;
@@ -462,9 +476,10 @@ impl Lodges {
     }
 }
 
-/// The same for a new lodge, which isn't built over what somebody made or planted.
+/// The same for a new lodge, which isn't built over what somebody made or planted. Its walls go around trunks, stumps and
+/// the bank.
 fn makes_room(here: Block, work: Block) -> bool {
-    !is_work(here) && (here == work || gives_way(here, work))
+    !is_work(here) && (work == Block::Lodge || here == work || gives_way(here, work))
 }
 
 /// Whether a player isn't so close that what turns up or goes would be right by them.
@@ -619,10 +634,14 @@ impl Sim {
         }
     }
 
-    /// How many beavers live where a lodge is, or would be: also those that are yet to have room.
+    /// How many beavers live in a lodge, or would in a new one: also those that are yet to have room.
     fn beavers_by(&self, lodge: &Lodge) -> usize {
+        let lodges = &self.animals.ecology.lodges;
         let living = self.animals.living().filter(|a| a.kind.has_lodge()).map(|a| a.pos.xz());
-        living.chain(self.populations.waiting_for_room(Kind::Beaver)).filter(|at| lodge.is_home(*at)).count()
+        living
+            .chain(self.populations.waiting_for_room(Kind::Beaver))
+            .filter(|at| lodges.could_live_in(lodge, *at))
+            .count()
     }
 
     /// See whether there's a lodge in the next square whose land was loaded, or in all of them where only animals live on:
@@ -648,7 +667,7 @@ impl Sim {
         let mut left = self.boats.iter().map(|b| b.pos.xz()).chain(self.sleds.iter().map(|s| s.pos.xz()));
         let is_free = players.distance(at) >= TURNS_UP
             && left.all(|p| p.distance(at) >= CLEAR)
-            && self.animals.ecology.lodges.all.iter().all(|l| !l.is_home(at));
+            && self.animals.ecology.lodges.is_apart(&lodge);
         if residents > 0 && is_free && self.world.build_lodge(&mut lodge, residents, &players) {
             self.animals.ecology.lodges.all.push(lodge);
         }
@@ -1139,6 +1158,29 @@ mod tests {
     }
 
     #[test]
+    fn lodges_are_apart_but_for_dry_ones() {
+        let middle = middle_of(square_of(chunk_at(shore())));
+        let at = |x: i32| Lodge::new(IVec3::new(middle.x + x, 60, middle.y), IVec3::X);
+        let mut lodges = Lodges { all: vec![at(-30)], ..Default::default() };
+        assert!(!lodges.is_apart(&at(10)), "it's near");
+        assert!(!lodges.is_apart(&at(29)), "it's in the same square");
+        assert!(lodges.is_apart(&at(40)));
+        lodges.all[0].dry = true;
+        assert!(lodges.is_apart(&at(10)));
+    }
+
+    #[test]
+    fn a_beaver_between_two_lodges_lives_in_the_nearer_one() {
+        let at = |x: i32| Lodge::new(IVec3::new(x, 60, 0), IVec3::X);
+        let mut lodges = Lodges { all: vec![at(0), at(60)], ..Default::default() };
+        let beaver = Flat::from(glam::Vec2::new(25.0, 0.0));
+        assert!(lodges.could_live_in(&at(0), beaver) && !lodges.could_live_in(&at(60), beaver));
+        assert!(!lodges.could_live_in(&at(30), beaver), "it has one already");
+        lodges.all[0].dry = true;
+        assert!(lodges.could_live_in(&at(60), beaver));
+    }
+
+    #[test]
     fn a_square_is_the_same_from_anywhere_in_it() {
         for square in [(0, 0), (7, 3)] {
             let middle = middle_of(square);
@@ -1271,6 +1313,9 @@ mod tests {
             assert!(!makes_room(block, Block::Lodge) && !makes_room(block, Block::Air), "{block:?}");
         }
         assert!([Block::Air, Block::Water, Block::Snow, Block::Lodge].iter().all(|b| makes_room(*b, Block::Lodge)));
+        // Its walls go around what grew there, but its room has to be open.
+        assert!([Block::SpruceLog, Block::Stump, Block::Mud].iter().all(|b| makes_room(*b, Block::Lodge)));
+        assert!(!makes_room(Block::Mud, Block::Air));
     }
 
     #[test]
