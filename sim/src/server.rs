@@ -13,6 +13,7 @@ use crate::metrics;
 use crate::net::{self, Door, Guard, Joined, Refusal};
 use crate::news::{News, Question, Roll, Teller};
 use crate::overview::Progress;
+use crate::rate::Rate;
 use crate::regions::Regions;
 use crate::worlds::{self, Saver};
 use crate::{Action, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
@@ -491,6 +492,8 @@ struct Connection {
     /// How much news there was, and how much of that the client has taken in.
     told: u64,
     seen: Option<u64>,
+    /// How many ticks a second they were last told that there are.
+    told_rate: Option<u32>,
     /// What else to tell.
     not_saved: Option<String>,
     finished: Option<Result<(), String>>,
@@ -519,6 +522,7 @@ impl Connection {
             questions: Vec::new(),
             told: 0,
             seen: None,
+            told_rate: None,
             not_saved: None,
             finished: None,
             opened: None,
@@ -579,7 +583,7 @@ impl Connection {
     }
 
     /// Returns whether they're still there.
-    fn tell(&mut self, sim: &Sim, noises: &[Noise], roll: &Roll) -> bool {
+    fn tell(&mut self, sim: &Sim, noises: &[Noise], roll: &Roll, rate: Option<u32>) -> bool {
         if self.finished.is_none() && self.takes_in(sim) {
             return true;
         }
@@ -596,6 +600,9 @@ impl Connection {
         news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
         (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
         (news.opened, news.said) = (self.opened.take(), std::mem::take(&mut self.said));
+        if self.told_rate != rate {
+            (self.told_rate, news.ticks_per_second) = (rate, rate);
+        }
         if self.client != HERE {
             news.thin();
         }
@@ -622,6 +629,8 @@ pub(crate) struct Server {
     /// How long ticks took lately, and who's told of that.
     took: Took,
     tells_ticks: Option<fn(&Took)>,
+    /// How many there are a second, which everyone's told.
+    rate: Rate,
 }
 
 impl Server {
@@ -651,6 +660,7 @@ impl Server {
             sleep_tick: SLEEP_TICK,
             took: Took::default(),
             tells_ticks: None,
+            rate: Rate::default(),
         }
     }
 
@@ -733,6 +743,7 @@ impl Server {
             return false;
         }
         let tick = Duration::from_secs_f32(TICK);
+        self.rate.count(now);
         let start = Instant::now();
         self.tick();
         let took = start.elapsed();
@@ -794,6 +805,8 @@ impl Server {
                 });
                 if self.connections.is_empty() {
                     self.sim.world.chunks.wait_from_now();
+                    // There were no ticks while nobody was there.
+                    self.rate = Rate::default();
                 }
                 let connection = Connection::new(client, player, news);
                 self.connections.push(Connection { has_come, death: death.flatten(), ..connection });
@@ -847,9 +860,9 @@ impl Server {
         let (has_come, death) = (self.connections[i].has_come, self.connections[i].death);
         let player = self.take_out(i);
         // Who has to go because of that is gone before the next tick would say it.
-        let died_of = self.sim.as_player(player, |sim| sim.death).flatten().filter(|_| death.is_none());
-        if let Some(death) = died_of.filter(|_| has_come) {
-            self.say(Said::Event(died(&name_of(&self.sim, player), death)));
+        let died_of = self.sim.as_player(player, |sim| Some((sim.death?, sim.killer.clone())));
+        if let Some((of, killer)) = died_of.flatten().filter(|_| death.is_none() && has_come) {
+            self.say(Said::Event(died(&name_of(&self.sim, player), of, killer.as_deref())));
         }
         if has_come {
             self.say(Said::Event(format!("{} left.", name_of(&self.sim, player))));
@@ -930,7 +943,7 @@ impl Server {
         for connection in &mut self.connections {
             let death = self.sim.as_player(connection.player, |sim| {
                 // Before they start again.
-                let death = sim.death;
+                let death = sim.death.map(|death| (death, sim.killer.clone()));
                 connection.take_steps(sim);
                 death
             });
@@ -941,11 +954,11 @@ impl Server {
                 said.push(Said::Event(format!("{} joined.", name())));
             }
             let death = death.flatten();
-            if let Some(death) = death.filter(|_| connection.death.is_none() && !is_alone) {
-                said.push(Said::Event(died(&name(), death)));
+            if let Some((of, killer)) = death.as_ref().filter(|_| connection.death.is_none() && !is_alone) {
+                said.push(Said::Event(died(&name(), of, killer.as_deref())));
             }
             has_died |= death.is_some() && connection.death.is_none();
-            connection.death = death;
+            connection.death = death.map(|d| d.0);
         }
         if has_died {
             // Those whose connection is stuck aren't sent away yet, but may already be coming back.
@@ -1000,7 +1013,7 @@ impl Server {
     }
 
     fn tell_one(&mut self, i: usize, noises: &[Noise]) {
-        let roll = &self.roll;
+        let (roll, rate) = (&self.roll, self.rate.per_second());
         let connection = &mut self.connections[i];
         let is_there = self.sim.as_player(connection.player, |sim| {
             sim.count_down();
@@ -1010,7 +1023,7 @@ impl Server {
             }
             // Who dies in a hardcore world has to go, unless it's run by their game. They hear what of first.
             let is_out = sim.out_for > 0 && connection.client != HERE && !connection.loading;
-            connection.tell(sim, noises, roll) && !is_out
+            connection.tell(sim, noises, roll, rate) && !is_out
         });
         if is_there != Some(true) {
             self.part(self.connections[i].client);

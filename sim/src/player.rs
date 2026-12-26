@@ -97,6 +97,26 @@ pub struct Player {
     pub body: Option<Point>,
 }
 
+/// The cells that a fire burns a body from.
+fn burned_from(body: &Body) -> impl Iterator<Item = IVec3> + use<> {
+    let edge = Vec3::new(FIRE_EDGE, 0.0, FIRE_EDGE);
+    let (lo, hi) = body.cells_within(edge - Vec3::Y * 0.1, -edge);
+    columns_between(lo, hi).flat_map(move |(x, z)| (lo.y..=hi.y).map(move |y| IVec3::new(x, y, z)))
+}
+
+impl World {
+    /// Whether a point of someone with this body is inside of something solid. There's air between leaves.
+    pub(crate) fn has_no_air(&self, pos: Point, body: &Body) -> bool {
+        let there = Body { pos, width: 0.0, height: 0.0, ..*body };
+        there.touched(self).into_iter().any(|p| self.at(p).is_some_and(|b| !b.is_leaves()))
+    }
+
+    /// The fire that a body is in, if it is.
+    pub(crate) fn fire_at(&self, body: &Body) -> Option<IVec3> {
+        burned_from(body).find(|&p| self.at(p).is_some_and(|b| b.fire() > 0.0))
+    }
+}
+
 impl Player {
     pub fn at(pos: impl Into<Point>) -> Self {
         let pos = pos.into();
@@ -225,14 +245,7 @@ impl Player {
 
     /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
     pub(crate) fn in_fire(&self, world: &World) -> bool {
-        self.burned_from().any(|p| world.block(p.x, p.y, p.z).is_some_and(|b| b.fire() > 0.0))
-    }
-
-    /// The cells that a fire burns them from.
-    fn burned_from(&self) -> impl Iterator<Item = IVec3> {
-        let (body, edge) = (self.body(), Vec3::new(FIRE_EDGE, 0.0, FIRE_EDGE));
-        let (lo, hi) = body.cells_within(edge - Vec3::Y * 0.1, -edge);
-        columns_between(lo, hi).flat_map(move |(x, z)| (lo.y..=hi.y).map(move |y| IVec3::new(x, y, z)))
+        world.fire_at(&self.body()).is_some()
     }
 
     /// The loose snow under the player's feet, and how many layers it is.
@@ -387,7 +400,7 @@ impl Player {
     /// something they can climb out onto is in the way.
     fn bank(&self, world: &World, direction: Vec3) -> Option<f32> {
         let head = (self.pos + Vec3::Y * EYE_HEIGHT).floor().as_ivec3();
-        if world.at(head).is_some_and(Block::is_water) {
+        if world.has_water(head) {
             return None;
         }
         let up = self.free_distance(world, 1, CLIMB_OUT);
@@ -509,11 +522,10 @@ impl Player {
         out.is_head_in_block(world)
     }
 
-    /// Whether their eyes are inside of something solid.
+    /// Whether their eyes are inside of something without air.
     fn is_head_in_block(&self, world: &World) -> bool {
         let pos = self.pos + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched);
-        let eyes = Body { pos, width: 0.0, height: 0.0, ..self.body() };
-        eyes.touched(world).into_iter().any(|at| world.at(at).is_some())
+        world.has_no_air(pos, &self.body())
     }
 
     /// Whether any part of the player is inside a solid block.
@@ -562,7 +574,7 @@ mod tests {
         // Where they stand, from the corner of the fire's cell.
         for (x, burns) in [(0.5, true), (1.15, false), (1.5, false), (-0.15, false)] {
             let player = Player::at(Vec3::new(x, 0.01, 0.5));
-            assert_eq!(player.burned_from().any(|p| p == IVec3::ZERO), burns, "{x}");
+            assert_eq!(burned_from(&player.body()).any(|p| p == IVec3::ZERO), burns, "{x}");
         }
     }
 

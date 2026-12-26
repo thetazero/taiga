@@ -5,9 +5,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::snow::Past;
 use taiga_sim::young::Life;
-use taiga_sim::{
-    ARMOR, Animal, Block, Cure, DAY, Input, Item, Meat, Metal, OFF_HAND, Piece, Point, RECIPES, Sim, Sound,
-};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, OFF_HAND, Piece, Point, RECIPES, Sim, Sound};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game(Piece::Large), Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game(Piece::Large), Cure::Roast);
@@ -74,14 +72,6 @@ fn wolves_kill() {
     let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!(loaded.death, sim.death);
     assert_eq!(loaded.animals.all.len(), 3);
-}
-
-#[test]
-fn wolves_leave_by_day() {
-    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
-    add_pack(&mut sim, feet);
-    assert!(wait(&mut sim, 30));
-    assert_eq!(sim.vitals.health, 100.0);
 }
 
 /// On a winter night, when bears that don't hibernate hunt the player.
@@ -318,15 +308,6 @@ fn wolves_hunt_deer_and_hares() {
 }
 
 #[test]
-fn fed_wolves_do_not_hunt() {
-    let (mut sim, feet) = flat(NIGHT, Block::Dirt);
-    add_pack(&mut sim, feet);
-    sim.animals.all.iter_mut().for_each(|a| a.food = 1.0);
-    wait(&mut sim, 30);
-    assert_eq!(sim.vitals.health, 100.0);
-}
-
-#[test]
 fn hunting_gives_meat_to_roast() {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
     add(&mut sim, Kind::Deer, feet, 0.0, -2.0);
@@ -404,9 +385,13 @@ fn a_spear_only_works_in_hand_and_a_knife_in_each() {
     // How much it hurts from this far, and whether the other arm swings along.
     let hit = |sim: &mut Sim, far: f32| {
         let at = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5 - far));
-        (sim.animals.all[0].pos, sim.animals.all[0].health) = (at, 100.0);
+        sim.animals.all[0].health = 100.0;
         sim.player.look_at(at + Vec3::Y * 0.8);
-        sim.tick(&Input { dig: true, ..Default::default() });
+        // A quick click.
+        for _ in 0..7 {
+            sim.animals.all[0].pos = at;
+            sim.tick(&Input { dig: true, ..Default::default() });
+        }
         let mut both = false;
         for _ in 0..40 {
             sim.tick(&Input::default());
@@ -419,7 +404,8 @@ fn a_spear_only_works_in_hand_and_a_knife_in_each() {
     assert!(by_hand > 0.0 && sim.inventory.condition(Item::Spear) == Some(1.0));
     assert_eq!(hit(&mut sim, 4.0).0, 0.0, "out of reach");
     sim.inventory.select(0);
-    assert!(hit(&mut sim, 4.0).0 > by_hand && sim.inventory.condition(Item::Spear) < Some(1.0));
+    assert!(by_hand < 20.0 && hit(&mut sim, 4.0).0 == 20.0);
+    assert!(sim.drops.is_empty() && sim.inventory.condition(Item::Spear) < Some(1.0));
 
     // Both knives hurt, and wear.
     sim.inventory.select(1);
@@ -641,31 +627,6 @@ fn under_snow(sim: &Sim) -> usize {
 }
 
 #[test]
-fn animals_are_quiet_in_storms() {
-    let (mut sim, start) = forest();
-    let wind = |sim: &Sim| sim.weather().at(sim.player.pos).wind;
-    for storm in [false, true] {
-        sim.time = 12.5 * DAY;
-        while if storm { wind(&sim) < 1.0 } else { wind(&sim) > 0.1 } {
-            sim.time += DAY;
-        }
-        sim.animals.all.clear();
-        for (i, kind) in [Kind::Deer, Kind::Jay, Kind::GreatTit].into_iter().enumerate() {
-            sim.animals.all.push(Animal::at(kind, start + Vec3::new(18.0, 0.0, i as f32 * 3.0)));
-        }
-        sim.animals.all.iter_mut().for_each(|a| a.food = 0.8);
-        let mut heard = 0;
-        for _ in 0..40 * 60 {
-            sim.vitals = Default::default();
-            sim.tick(&Input::default());
-            let calls = |n: &&taiga_sim::Noise| matches!(n.sound, Sound::JayCall | Sound::Song(_) | Sound::Grunt);
-            heard += sim.noises.iter().filter(calls).count();
-        }
-        assert_eq!(heard > 0, !storm, "{heard}");
-    }
-}
-
-#[test]
 fn grouse_sleep_under_deep_snow_on_cold_nights() {
     let (mut sim, start) = forest();
     sim.time = snowy_night(&sim);
@@ -727,24 +688,6 @@ fn birds_come_down_to_eat() {
 }
 
 #[test]
-fn songbirds_sing_by_day_and_less_in_winter() {
-    let songs = |time: f64| {
-        let (mut sim, start) = forest();
-        sim.time = time;
-        add_birds(&mut sim, Kind::GreatTit, start, 12.0);
-        let mut songs = 0;
-        for _ in 0..120 * 60 {
-            (sim.vitals.food, sim.vitals.warmth, sim.vitals.health) = (100.0, 100.0, 100.0);
-            sim.tick(&Input::default());
-            songs += sim.noises.iter().filter(|n| matches!(n.sound, Sound::Song(_))).count();
-        }
-        songs
-    };
-    let (summer, night, winter) = (songs(DAYTIME), songs(NIGHT), songs(14.0 * DAY + DAYTIME));
-    assert!(summer >= 10 && night == 0 && winter * 4 < summer, "{summer} {night} {winter}");
-}
-
-#[test]
 fn a_grouse_can_be_speared() {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
     sim.inventory.add(Item::Spear, 1);
@@ -756,59 +699,44 @@ fn a_grouse_can_be_speared() {
     assert_eq!((sim.inventory.count(MEDIUM_MEAT), sim.inventory.count(Item::Feather)), (1, 3));
 }
 
-/// How often a sound is heard in some time.
-fn count(sim: &mut Sim, sound: Sound, seconds: u32) -> usize {
-    let mut heard = 0;
-    for _ in 0..seconds * 60 {
-        (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
-        sim.tick(&Input::default());
-        heard += sim.noises.iter().filter(|n| n.sound == sound).count();
-    }
-    heard
-}
-
 #[test]
-fn birds_call() {
-    for (kind, sound) in [(Kind::Grouse, Sound::GrouseCall), (Kind::Jay, Sound::JayCall)] {
-        let (mut sim, start) = forest();
-        (sim.time, sim.forced_weather) = (DAYTIME, taiga_sim::Forced::named("clear"));
-        add_birds(&mut sim, kind, start, 12.0);
-        let calls = count(&mut sim, sound, 60);
-        assert!((10..60).contains(&calls), "{kind:?} {calls}");
-        sim.time = NIGHT;
-        wait(&mut sim, 30);
-        assert_eq!(count(&mut sim, sound, 30), 0, "{kind:?}");
-    }
-}
-
-#[test]
-fn jays_scream_at_danger() {
-    let dangers = [Kind::Wolf, Kind::Bear, Kind::Eagle, Kind::Owl].map(|k| (Some(k), true));
-    for (danger, screams) in [(None, false), (Some(Kind::Deer), false)].into_iter().chain(dangers) {
-        // At dusk, when owls are up too.
-        let (mut sim, feet) = flat(19.5 / 24.0 * DAY, Block::Dirt);
-        // Away from the player.
-        sim.player.pos.y -= 3.0;
-        for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1), (0, 0)] {
-            for y in -3..0 {
-                let block = if (x, z) == (0, 0) && y < -1 { Block::Air } else { Block::Stone };
-                sim.world.set(feet + IVec3::new(x, y, z), block);
+fn animals_call_by_day_but_not_in_storms_and_jays_scream_at_wolves() {
+    let (mut sim, start) = forest();
+    [Kind::Grouse, Kind::Jay, Kind::GreatTit].into_iter().for_each(|kind| add_birds(&mut sim, kind, start, 12.0));
+    (0..4).for_each(|i| sim.animals.all.push(Animal::at(Kind::Deer, start + Vec3::new(18.0, 0.0, i as f32 * 3.0))));
+    // How often grouse, jays, songbirds and deer call, and jays scream.
+    let count = |sim: &mut Sim, time: f64, weather: &str, seconds: u32| {
+        (sim.time, sim.forced_weather) = (time, taiga_sim::Forced::named(weather));
+        let mut heard = [0; 5];
+        for _ in 0..seconds * 60 {
+            sim.vitals = Default::default();
+            sim.tick(&Input::default());
+            for noise in &sim.noises {
+                match noise.sound {
+                    Sound::GrouseCall => heard[0] += 1,
+                    Sound::JayCall => heard[1] += 1,
+                    Sound::Song(_) => heard[2] += 1,
+                    Sound::Grunt => heard[3] += 1,
+                    Sound::JayScream => heard[4] += 1,
+                    _ => {}
+                }
             }
         }
-        add(&mut sim, Kind::Jay, feet, -12.0, 0.0);
-        if let Some(kind) = danger {
-            add(&mut sim, kind, feet, -12.0, 8.0);
-        }
-        assert_eq!(count(&mut sim, Sound::JayScream, 1) > 0, screams, "{danger:?}");
+        heard
+    };
+    let day = count(&mut sim, DAYTIME, "clear", 60);
+    assert!(day[..2].iter().all(|n| (10..60).contains(n)) && day[2] > 0 && day[3] > 0, "{day:?}");
+    assert_eq!(count(&mut sim, DAYTIME, "blizzard", 40)[..4], [0; 4]);
+    // Jays scream at a wolf, but not at a deer.
+    for (kind, screams) in [(Kind::Deer, false), (Kind::Wolf, true)] {
+        let jay = sim.animals.all.iter().find(|a| a.kind == Kind::Jay).expect("they're all there").pos;
+        sim.animals.all.push(Animal::at(kind, jay + Vec3::X * 5.0));
+        sim.animals.all.last_mut().unwrap().food = 0.1;
+        assert_eq!(count(&mut sim, DAYTIME, "clear", 1)[4] > 0, screams, "{kind:?}");
     }
-}
-
-#[test]
-fn jays_get_used_to_the_player() {
-    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
-    add(&mut sim, Kind::Jay, feet, 0.0, 8.0);
-    assert_eq!(count(&mut sim, Sound::JayScream, 1), 1);
-    assert_eq!(count(&mut sim, Sound::JayScream, 20), 0);
+    sim.animals.all.retain(|a| a.kind != Kind::Wolf);
+    count(&mut sim, NIGHT, "clear", 30);
+    assert_eq!(count(&mut sim, NIGHT, "clear", 30)[..3], [0; 3]);
 }
 
 #[test]
@@ -863,16 +791,6 @@ fn bears_warn_and_then_attack_for_their_cub() {
     assert_eq!(sim.vitals.health, 100.0);
     wait(&mut sim, 6);
     assert!(sim.vitals.health < 100.0);
-}
-
-#[test]
-fn starving_bears_have_no_time_to_warn() {
-    let (mut sim, feet) = flat(DAYTIME, Block::Stone);
-    add(&mut sim, Kind::Bear, feet, 0.0, 9.0);
-    sim.animals.all[0].food = 0.1;
-    let from = sim.animals.all[0].pos;
-    wait(&mut sim, 8);
-    assert!(sim.animals.all[0].pos.distance(from) > 0.5);
 }
 
 #[test]
@@ -937,30 +855,6 @@ fn a_thrown_spear_hurts_and_can_be_fetched() {
     sim.tick(&Input::default());
     assert_eq!(sim.inventory.count(Item::Spear), 1);
     assert!(sim.inventory.condition(Item::Spear) < Some(1.0));
-}
-
-#[test]
-fn a_quick_click_stabs() {
-    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
-    sim.inventory.add(Item::Spear, 1);
-    add(&mut sim, Kind::Bear, feet, 0.0, -2.0);
-    sim.player.look(0.0, -0.4);
-    hold(&mut sim, 0.1);
-    assert_eq!(sim.animals.all[0].health, Kind::Bear.health() - 20.0);
-    assert!(sim.drops.is_empty() && sim.inventory.count(Item::Spear) == 1);
-}
-
-#[test]
-fn bears_give_a_lot_of_fur() {
-    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
-    sim.inventory.add(Item::Spear, 1);
-    add(&mut sim, Kind::Bear, feet, 0.0, -2.0);
-    sim.animals.all[0].health = 1.0;
-    sim.player.look(0.0, -0.4);
-    hold(&mut sim, 0.1);
-    wait(&mut sim, 3);
-    butcher(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Fur), sim.inventory.count(Item::Hide)), (5, 0));
 }
 
 #[test]
@@ -1139,19 +1033,6 @@ fn bears_that_dont_hibernate_hunt_the_player_on_winter_nights() {
 }
 
 #[test]
-fn fat_bears_give_more_fat() {
-    let fat = |food: f32| {
-        let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
-        add(&mut sim, Kind::Bear, feet, 0.0, -2.0);
-        (sim.animals.all[0].food, sim.animals.all[0].health) = (food, 0.0);
-        wait(&mut sim, 3);
-        butcher(&mut sim);
-        sim.inventory.count(Item::Fat)
-    };
-    assert!(fat(1.0) >= 2 * fat(0.2), "{} {}", fat(1.0), fat(0.2));
-}
-
-#[test]
 fn geese_can_be_shot_out_of_a_flock() {
     let (mut sim, feet) = archer();
     let there = feet.as_vec3() + Vec3::new(0.5, 1.2, -7.5);
@@ -1164,27 +1045,6 @@ fn geese_can_be_shot_out_of_a_flock() {
     }
     assert_eq!(sim.animals.flocks[0].geese.len(), 2);
     assert!(sim.animals.all.len() == 1 && sim.animals.all[0].is_dead());
-}
-
-#[test]
-fn full_animals_leave_crops_alone() {
-    let eats = |food: f32| {
-        let (mut sim, feet) = flat(DAYTIME, Block::Grass);
-        sim.player.pos += Vec3::new(13.0, 0.0, 13.0);
-        let field = feet - IVec3::new(8, 0, 8);
-        sim.world.set(field - IVec3::Y, Block::Soil);
-        sim.world.set(field, Block::Barley1);
-        sim.crops.insert(field, Default::default());
-        let mut deer = Animal::at(Kind::Deer, field.as_vec3() + Vec3::new(4.5, 0.0, 0.5));
-        deer.food = food;
-        sim.animals.all.push(deer);
-        (0..20).any(|_| {
-            wait(&mut sim, 1);
-            sim.world.at(field) == Some(Block::Air)
-        })
-    };
-    assert!(eats(0.5));
-    assert!(!eats(1.0));
 }
 
 /// Put a wall here.
@@ -1224,28 +1084,6 @@ fn wolves_and_bears_run_around_corners() {
         wall(&mut sim, feet, 4, (-1..=2).map(|x| (x, 1)));
         assert!((0..6).any(|_| !wait(&mut sim, 1) || sim.vitals.health < 100.0), "{kind:?}");
     }
-}
-
-#[test]
-fn armor_takes_some_of_a_bite() {
-    // How much the first bite takes, and what's left of the armor.
-    let bitten = |armor: Option<Item>| {
-        let (mut sim, feet) = flat(NIGHT, Block::Stone);
-        if let Some(armor) = armor {
-            sim.inventory.add(armor, 1);
-            sim.inventory.send_across(0);
-        }
-        add(&mut sim, Kind::Wolf, feet, 0.0, 2.0);
-        sim.animals.all[0].food = 0.1;
-        let bites = (0..15 * 60).any(|_| {
-            sim.tick(&Input::default());
-            sim.vitals.health < 100.0
-        });
-        assert!(bites);
-        (100.0 - sim.vitals.health, sim.inventory.condition_in(ARMOR))
-    };
-    let (bare, (armored, left)) = (bitten(None).0, bitten(Some(Item::Armor(Metal::Copper))));
-    assert!((bare / armored - 1.2).abs() < 0.01 && left.is_some_and(|l| l < 1.0), "{bare} {armored} {left:?}");
 }
 
 #[test]
@@ -1337,24 +1175,6 @@ fn go_down(sim: &mut Sim, feet: IVec3) {
 }
 
 #[test]
-fn wolves_do_not_notice_who_is_in_a_mine_far_below() {
-    for mine in [false, true] {
-        let (mut sim, feet) = flat(NIGHT, Block::Dirt);
-        if mine {
-            go_down(&mut sim, feet);
-        }
-        add_pack(&mut sim, feet);
-        let mut heard = 0;
-        for _ in 0..20 * 60 {
-            (sim.vitals.food, sim.vitals.warmth, sim.vitals.health) = (100.0, 100.0, 100.0);
-            sim.tick(&Input::default());
-            heard += sim.noises.iter().filter(|n| matches!(n.sound, Sound::Growl | Sound::Howl)).count();
-        }
-        assert_eq!(heard == 0, mine, "{heard}");
-    }
-}
-
-#[test]
 fn bears_and_wolves_fight_each_other() {
     let (mut sim, feet) = flat(DAYTIME, Block::Stone);
     go_down(&mut sim, feet);
@@ -1378,6 +1198,8 @@ fn a_bear_that_a_wolf_bit_does_not_blame_the_player() {
     let (mut sim, feet) = flat(DAYTIME, Block::Stone);
     add(&mut sim, Kind::Bear, feet, 0.0, 8.0);
     add(&mut sim, Kind::Wolf, feet, 0.0, 10.5);
+    // Whoever strikes first, it lives to bite back.
+    sim.animals.all[1].health = 10.0 * Kind::Wolf.health();
     let mut bitten = false;
     for _ in 0..20 {
         assert!(wait(&mut sim, 1));

@@ -13,12 +13,13 @@ use crate::chunk::ChunkPos;
 #[cfg(test)]
 use crate::chunk::SIZE;
 use crate::climate::{self, Season, WINTER, withers};
-use crate::damage::Damage;
+use crate::damage::{Damage, Harm, Victim};
 use crate::fires::Fire;
 use crate::flowers::{self, bloom};
 use crate::food::Batch;
 use crate::forage::{FINDS_BERRIES, FINDS_BERRIES_UP};
 use crate::generate::{Species, Tree};
+use crate::hands::march;
 use crate::hash::HashMap;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::center;
@@ -267,20 +268,6 @@ impl World {
         self.log_change(p, false);
     }
 
-    /// Where one that's beside a nest gets at it if it reaches so far up, with nothing solid in between.
-    pub(crate) fn below_nest(&self, p: IVec3, reach: i32) -> Vec<IVec3> {
-        let is_open = |p: &IVec3| self.at(*p).is_some_and(|b| !b.is_solid());
-        let down = |side: IVec3| (0..=reach).map(move |y| p + side - IVec3::Y * y).take_while(is_open);
-        // Or from a step up.
-        let up = FLAT_SIDES.map(|side| p + side + IVec3::Y);
-        FLAT_SIDES.into_iter().flat_map(down).chain(up).collect()
-    }
-
-    /// Whether one that stands in a cell gets at a nest.
-    pub(crate) fn gets_at_nest(&self, p: IVec3, from: IVec3, reach: i32) -> bool {
-        self.below_nest(p, reach).into_iter().any(|cell| same(cell, from))
-    }
-
     /// Where bees would nest on a tree, and which way its trunk is from there.
     fn hive_site(&self, tree: &Tree) -> Option<(IVec3, IVec3)> {
         if !matches!(tree.species, Species::Spruce | Species::Pine | Species::Larch | Species::Dead) {
@@ -351,7 +338,7 @@ impl Sim {
         self.hives = hives;
     }
 
-    /// Bees that are angry sting players.
+    /// Bees that are angry sting whoever is the closest of those they can fly straight to.
     fn sting(&mut self) {
         let mut stinging = Vec::new();
         for hive in self.hives.iter_mut().filter(|h| h.angry > 0.0) {
@@ -362,15 +349,38 @@ impl Sim {
         if stinging.is_empty() {
             return;
         }
-        self.each_up(|sim| {
-            let player = sim.player.pos + Vec3::Y;
-            let stung = stinging.iter().any(|hive| hive.distance(player) < FOLLOW);
-            // Nor do they follow anyone under water.
-            if stung && !sim.world.is_in_water(sim.player.eye(1.0)) {
-                sim.damage_player(Damage::Physical, STING, STUNG);
-                sim.make_noise(Sound::Buzz, player);
+        for hive in stinging {
+            if let Some((who, at)) = self.closest_to_bees(hive) {
+                self.harm(who, Harm::accident(Damage::Physical, STING, STUNG, Some(hive)));
+                self.make_noise(Sound::Buzz, at);
             }
+        }
+    }
+
+    /// Whom angry bees go for, and where that is: the closest that nothing solid is in the way to. They don't get into burrows
+    /// and lodges, and don't follow anyone under water.
+    fn closest_to_bees(&self, hive: Point) -> Option<(Victim, Point)> {
+        let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && !a.is_underground());
+        let animals = animals.map(|(i, a)| (Victim::Animal(i), a.middle(), a.middle()));
+        let players = self.those_up().map(|p| {
+            // In bed, that's right over them, as the bed fills its cell.
+            let at = p.body().pos + Vec3::Y;
+            (Victim::Player(p.id), at, if p.sleep.is_some() { at } else { p.player.eye(1.0) })
         });
+        let in_reach = animals
+            .chain(players)
+            .filter(|(_, at, head)| hive.distance(*at) < FOLLOW && !self.world.is_in_water(*head))
+            .filter(|(_, at, _)| self.bees_get_to(hive, *at));
+        let closest = in_reach.min_by(|a, b| hive.distance(a.1).total_cmp(&hive.distance(b.1)));
+        closest.map(|(who, at, _)| (who, at))
+    }
+
+    /// Whether bees can fly straight from their hive to someone. The hive itself isn't in the way, nor what they're on part of,
+    /// like a slab.
+    fn bees_get_to(&self, hive: Point, at: Point) -> bool {
+        let ends = [hive, at].map(|end| end.floor().as_ivec3());
+        let stops = |p: IVec3| !ends.iter().any(|end| same(*end, p)) && self.world.at(p).is_none_or(Block::is_solid);
+        !march(hive, (at - hive).normalize_or_zero(), hive.distance(at)).any(|step| stops(step.pos))
     }
 
     /// Find the nests in some of the chunks that weren't searched yet. Returns whether there were any.
@@ -620,7 +630,8 @@ mod tests {
         sim.world.set(lower, Block::Beehive2);
         sim.hives.push(Hive { honey: 2.0, bees: true, ..Hive::built(lower) });
         assert!(
-            !sim.world.gets_at_nest(upper, lower - IVec3::X, 3) && sim.world.gets_at_nest(lower, lower - IVec3::X, 3)
+            !sim.world.gets_at(Meal::Nest, upper, lower - IVec3::X, 3)
+                && sim.world.gets_at(Meal::Nest, lower, lower - IVec3::X, 3)
         );
         assert_eq!(sim.find_meal(&mut bear), Some((lower, Meal::Nest)));
     }

@@ -223,7 +223,7 @@ fn barley_in_the_dark_does_not_grow_while_the_player_is_away() {
     let seconds = |p: IVec3| sim.crops[&p].growth.grown * Sown::Barley.ripens();
     assert!((seconds(dark) - 100.0).abs() < 0.1);
     let grown = seconds(lit);
-    assert!((155.0..165.0).contains(&grown), "{grown}");
+    assert!((125.0..135.0).contains(&grown), "half as fast as in dark earth: {grown}");
 }
 
 #[test]

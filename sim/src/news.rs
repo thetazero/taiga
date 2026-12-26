@@ -134,6 +134,7 @@ same! {
     torches: Places<IVec3, torches::Placed>,
     crates: Places<IVec3, food::Stored>,
     tables: Places<IVec3, tables::Laid>,
+    signs: Places<IVec3, String>,
     open_chest: Option<OpenChest>,
     sleds: Vec<Sled>,
     bolts: Vec<Bolt>,
@@ -154,6 +155,7 @@ same! {
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
     times_died: u32,
+    killer: Option<String>,
 }
 
 /// A field of `Sim` that's new has to be told of too, unless clients needn't know it. Then it goes to the latter here.
@@ -183,6 +185,7 @@ const _: fn(Sim) = |sim| {
         torches: _,
         crates: _,
         tables: _,
+        signs: _,
         open_chest: _,
         sleds: _,
         bolts: _,
@@ -203,6 +206,7 @@ const _: fn(Sim) = |sim| {
         waypoints: _,
         deaths: _,
         times_died: _,
+        killer: _,
         // Not at all.
         crops: _,
         searched: _,
@@ -375,6 +379,8 @@ pub struct News {
     pub(crate) said: Vec<Said>,
     /// How far the client is with loading, of 100. None once it has all that it needs, and the player is there.
     pub(crate) loading: Option<u8>,
+    /// How many ticks a second the server runs, if that's news.
+    pub(crate) ticks_per_second: Option<u32>,
     same: Same,
     death: New<Option<&'static str>>,
     /// What's in the open chest, if there's anything.
@@ -482,6 +488,7 @@ impl Teller {
             opened: None,
             said: Vec::new(),
             loading: None,
+            ticks_per_second: None,
             same: self.same.news(sim),
             death: self.death.news(&sim.death),
             chest: self.chest.news(&chest),

@@ -39,6 +39,7 @@ impl Plant {
             Plant::Shrubs => HAY,
             Plant::Mushrooms | Plant::Fungi => Item::Mushroom.feeds(),
             Plant::Berries => Berry::Blueberry.bush(Bush::Ripe).harvested(),
+            Plant::Cones => Item::Cone.feeds(),
         }
     }
 }
@@ -46,6 +47,9 @@ impl Plant {
 impl Block {
     /// How many kcal are in a plant, for whatever eats it where it grows.
     pub(crate) fn worth(self) -> f32 {
+        if let Some(count) = self.cone_count() {
+            return f32::from(count) * Item::Cone.feeds();
+        }
         let harvested = self.harvested();
         if harvested > 0.0 { harvested } else { Plant::of(self).feeds() }
     }
@@ -66,6 +70,12 @@ impl Kind {
     /// How much fuller food with so many kcal makes it, 0 to 1: the bigger it is, the less.
     pub(crate) fn filled_by(self, kcal: f32) -> f32 {
         kcal / (self.must_eat() * self.species().endures)
+    }
+
+    /// How much fuller a piece of food that it's given makes it, 0 to 1. It eats all of that, where a small one leaves most of
+    /// a plant, so that it takes as much to keep one as what a wild one uses up.
+    pub(crate) fn filled_by_piece(self, kcal: f32) -> f32 {
+        self.filled_by(kcal) / self.uses_up()
     }
 
     /// How much of food with so many kcal one that's this full eats, 0 to 1: a rat leaves most of a big piece.

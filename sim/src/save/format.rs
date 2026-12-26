@@ -106,6 +106,8 @@ saved! {
         waters: Vec<Water>,
         buried: Vec<(u32, u8)>,
         fills: Vec<(u32, u8)>,
+        /// Whether water is around blocks in it. It wasn't in older versions of the game.
+        soaks: bool,
         /// Where water goes over its borders.
         borders: Vec<Crossing>,
         /// As `currents::Within`.
@@ -156,6 +158,8 @@ saved! {
         warmth: f32,
         food: f32,
         death: Option<Name>,
+        /// What the player who killed them is called. Older saves don't say.
+        killer: Option<String>,
         /// When that was, in real seconds since 1970.
         died_at: Option<f64>,
         winters: u32,
@@ -179,6 +183,7 @@ saved! {
         crates: Vec<Crate>,
         chests: Vec<Chest>,
         tables: Vec<Laid>,
+        signs: Vec<Written>,
         sleds: Vec<Sled>,
         boats: Vec<Boat>,
         drops: Vec<Dropped>,
@@ -212,6 +217,8 @@ saved! {
         names: Vec<Name>,
         /// All of its blocks, by their number in `names`: that, and how many in a row, along x, then z, then up.
         runs: Vec<(u16, u32)>,
+        /// Where there's water around a block, and how many sixteenths of the cell it fills.
+        soaked: Vec<(IVec3, u8)>,
         /// Only what's there. It's all from the lowest corner.
         things: State,
     }
@@ -227,6 +234,8 @@ saved! {
         warmth: f32,
         food: f32,
         death: Option<Name>,
+        /// What the player who killed them is called. Older saves don't say.
+        killer: Option<String>,
         /// When that was, in real seconds since 1970.
         died_at: Option<f64>,
         winters: u32,
@@ -248,8 +257,17 @@ saved! {
     Fire { at: IVec3, fuel: f32, }
     Engine { at: IVec3, way: IVec3, fuel: f32, }
     Torch { at: IVec3, kind: Name, left: f32, lit: bool, }
-    /// `grown` is from 0 to 1.
-    Crop { at: IVec3, sown: Name, chill: f32, indoors: bool, dark: bool, shade: f32, grown: f32, }
+    /// `grown` is from 0 to 1. Older saves don't say what `ground` it's on.
+    Crop {
+        at: IVec3,
+        sown: Name,
+        chill: f32,
+        indoors: bool,
+        dark: bool,
+        shade: f32,
+        grown: f32,
+        ground: Option<Name>,
+    }
     Crate { at: IVec3, stored: Stored, }
     Stored {
         item: Name,
@@ -271,6 +289,8 @@ saved! {
     Chest { at: IVec3, items: Slots, room: Option<f32>, }
     /// On which table, and in which slot. If it's a candle, `left` is how long it can still burn, in seconds.
     Laid { at: IVec3, slot: u32, stored: Stored, left: Option<f32>, lit: bool, }
+    /// What's on a sign.
+    Written { at: IVec3, text: String, }
     /// A crate that's on something, or a chest, and the planks it's made of, unless that's spruce.
     Loaded { stored: Option<Stored>, chest: Option<Slots>, room: Option<f32>, planks: Option<Name>, }
     /// `kind` is what it's carried as. `coupled` is whether
@@ -471,7 +491,7 @@ impl Save {
             )*};
         }
         list! {
-            waypoints deaths fires engines torches crops crates chests tables sleds boats drops heat animals roamers burrows
+            waypoints deaths fires engines torches crops crates chests tables signs sleds boats drops heat animals roamers burrows
             lodges nests hives melting
         }
         lines.push(format!("state {rest:?}"));

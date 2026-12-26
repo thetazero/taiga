@@ -24,6 +24,7 @@ impl Food {
         match self {
             Food::Greens => "greens",
             Food::Berries => "berries",
+            Food::Cones => "cones",
             Food::Honey => "honey",
             Food::Moss => "moss and lichen",
             Food::Fungi => "cave fungi",

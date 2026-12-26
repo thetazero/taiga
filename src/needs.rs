@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn only_tame_ones_that_are_hungry_need_food_and_that_comes_first() {
-        for kind in [Kind::Deer, Kind::Goose] {
+        for kind in [Kind::Deer, Kind::Goose, Kind::Hare] {
             assert!(kind.likes(Item::Fiber));
             assert_eq!(need(&of(kind, false, 0.1)), None, "it's wild");
             let mut animal = of(kind, true, 0.1);

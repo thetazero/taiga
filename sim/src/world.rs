@@ -84,7 +84,7 @@ pub struct World {
     pub(crate) currents: ByChunk<Within>,
     /// Where something may not be held up anymore, as blocks or snow changed.
     pub(crate) disturbed: HashSet<ChunkPos>,
-    /// Ladders whose wall may be gone.
+    /// Ladders and signs whose wall may be gone.
     pub(crate) unhung: PlaceSet<IVec3>,
     /// What broke because something took its place, or the floor under it is gone, and where. See `small`.
     pub(crate) broken: Vec<(IVec3, Block)>,
@@ -414,6 +414,7 @@ impl World {
             return;
         }
         self.make_chunk(ChunkPos::of_block(p.x, p.z));
+        let block = self.left_by(p, block);
         if block.ice_layers().is_some() {
             self.melting.entry(p).or_insert(Melting { heat: 0.0, until: self.time });
         } else {

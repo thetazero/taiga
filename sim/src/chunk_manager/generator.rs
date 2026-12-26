@@ -142,7 +142,7 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
     for cx in cells(ox) {
         for cz in cells(oz) {
             for tree in trees(cx, cz) {
-                tree.put(seed, &mut |x, y, z, block| {
+                tree.put_with_cones(seed, &mut |x, y, z, block| {
                     let (x, z) = (x - ox, z - oz);
                     if !(0..SIZE).contains(&x) || !(0..SIZE).contains(&z) || !(0..HEIGHT).contains(&y) {
                         return;

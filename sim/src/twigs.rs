@@ -7,7 +7,11 @@ use crate::{Block, ChunkPos, World, chunk::Chunk};
 use glam::IVec3;
 
 /// Leaves, and the twigs that they are in winter.
-const SHED: [(Block, Block); 2] = [(Block::BirchLeaves, Block::BirchTwigs), (Block::LarchLeaves, Block::LarchTwigs)];
+const SHED: [(Block, Block); 3] = [
+    (Block::BirchLeaves, Block::BirchTwigs),
+    (Block::LarchLeaves, Block::LarchTwigs),
+    (Block::LarchCones, Block::LarchTwigCones),
+];
 
 impl Block {
     /// Leaves that are gone in winter, but for the twigs, or those twigs.

@@ -44,6 +44,7 @@ use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
+use crate::water::{FULL, dry_under_water};
 use crate::wood::Wood;
 use crate::world::{Restored, START};
 use crate::{
@@ -191,7 +192,7 @@ impl Parts {
             all.sort_unstable_by_key(|v| v.0);
             all
         }
-        let mut chunk = Chunk { snowed: self.snowed, ..Chunk::default() };
+        let mut chunk = Chunk { snowed: self.snowed, soaks: true, ..Chunk::default() };
         (chunk.blocks, chunk.lakes) = self.blocks.to_saved();
         for run in self.waters.iter().flat_map(|w| w.chunk_by(|a, b| a == b)) {
             let heat::Water { top, bottom, ice, warm } = run[0];
@@ -426,6 +427,7 @@ impl Sim {
                     indoors: c.indoors,
                     dark: c.sky.is_none(),
                     shade: c.sky.map_or(0.0, |sky| 1.0 - sky),
+                    ground: c.ground.map(|b| b.name().into()),
                 })
                 .collect(),
             crates: self.crates.iter().map(|(&at, s)| Crate { at, stored: stored(s) }).collect(),
@@ -441,6 +443,7 @@ impl Sim {
                     })
                 })
                 .collect(),
+            signs: self.signs.iter().map(|(&at, text)| Written { at, text: text.clone() }).collect(),
             sleds: self
                 .sleds
                 .iter()
@@ -655,7 +658,8 @@ impl Sim {
             let Some(sown) = known(Sown::named(&c.sown), &c.sown, unclear) else { continue };
             let sky = (!c.dark).then_some(1.0 - c.shade);
             let growth = Growth { grown: c.grown, chill: c.chill };
-            let crop = crate::Crop { sown, growth, indoors: c.indoors, sky };
+            let ground = c.ground.as_ref().and_then(|name| known(Block::named(name), name, unclear));
+            let crop = crate::Crop { sown, growth, indoors: c.indoors, sky, ground };
             self.crops.insert(c.at, crop);
         }
         for c in &state.crates {
@@ -673,6 +677,7 @@ impl Sim {
                 *slot = Some(tables::Thing { stored, candle });
             }
         }
+        self.signs.extend(state.signs.iter().map(|s| (s.at, s.text.clone())));
         for s in &state.sleds {
             let animal = (s.puller > 0).then_some(Puller::Animal(s.puller));
             let pulled = animal.or(s.pulled.then_some(Puller::Player(self.id)));
@@ -883,6 +888,12 @@ impl Restored {
         let runs = chunk.waters.iter().map(|w| (w.columns, water(w)));
         let waters: Vec<_> = runs.flat_map(|(n, water)| std::iter::repeat_n(water, n.into())).collect();
         let buried = chunk.buried.iter().filter(|(_, layers)| *layers > 0);
+        let mut fills: Places<_, _> = chunk.fills.iter().map(|&(at, fill)| (out_of(pos, at), fill.min(16))).collect();
+        if !chunk.soaks && blocks.may_have(Block::holds_water) {
+            let whole = blocks.chunk();
+            let corner = IVec3::new(pos.x, 0, pos.z) * SIZE;
+            fills.extend(dry_under_water(&whole).map(|p| (corner + p, (FULL * 16.0) as u8)));
+        }
         Some(Self {
             surveyed: new.then(|| surveyed(pos, &blocks.chunk(), &trees, chunk)),
             has_work: blocks.may_have(|b| b != Block::Air && is_work(b)),
@@ -895,7 +906,7 @@ impl Restored {
             currents: within,
             waters: (waters.len() == (SIZE * SIZE) as usize).then_some(waters),
             buried: buried.map(|&(at, layers)| (out_of(pos, at), layers.min(8))).collect(),
-            fills: chunk.fills.iter().map(|&(at, fill)| (out_of(pos, at), fill.min(16))).collect(),
+            fills,
         })
     }
 }
@@ -1144,7 +1155,7 @@ macro_rules! shared {
 }
 
 shared! {
-    pos yaw pitch falling health warmth food death died_at winters won bed inventory selected waypoints deaths
+    pos yaw pitch falling health warmth food death killer died_at winters won bed inventory selected waypoints deaths
     times_died
 }
 
@@ -1162,6 +1173,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
         warmth: p.vitals.warmth,
         food: p.vitals.food,
         death: p.death.map(Into::into),
+        killer: p.killer.clone().filter(|_| p.death.is_some()),
         died_at: p.died_at,
         winters: p.winters,
         won: p.won,
@@ -1188,7 +1200,7 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     (p.vitals.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
     if let Some(death) = &g.death {
         p.vitals.health = 0.0;
-        (p.death, p.died_at) = (Some(death_named(death)), g.died_at);
+        (p.death, p.killer, p.died_at) = (Some(death_named(death)), g.killer.clone(), g.died_at);
     }
     (p.winters, p.won, p.bed) = (g.winters, g.won, g.bed);
     fill(&mut p.inventory, &g.inventory, usize::MAX, unclear);
@@ -1294,6 +1306,7 @@ mod tests {
             warmth: 60.0,
             food: 70.0,
             death: None,
+            killer: None,
             died_at: None,
             winters: 2,
             won: true,
@@ -1313,6 +1326,7 @@ mod tests {
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
             tables: vec![],
+            signs: vec![Written { at, text: "Keep out".into() }],
             sleds: vec![Sled { pos: at.as_dvec3(), yaw: 1.0, crates: vec![Some(loaded), None], ..Sled::default() }],
             boats: vec![Boat { pos: at.as_dvec3(), water: 0.5, sections: vec![section; 3], ..Boat::default() }],
             drops: vec![Dropped { item: n("stick"), count: 3, pos: at.as_dvec3(), age: 4.0, ..Dropped::default() }],

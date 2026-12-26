@@ -291,7 +291,7 @@ pub(crate) fn blocks_of(seed: u32, tree: &Tree) -> Places<IVec3, Block> {
     blocks
 }
 
-fn around(pos: ChunkPos) -> impl Iterator<Item = ChunkPos> {
+pub(crate) fn around(pos: ChunkPos) -> impl Iterator<Item = ChunkPos> {
     (-1..=1).flat_map(move |x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)))
 }
 
@@ -626,7 +626,7 @@ impl World {
         // Not the leaves of those around it.
         let others = self.trees_blocks_around(x, z);
         let is_own = |world: &World, p: &IVec3, block: &Block| {
-            world.at(*p).map(Block::in_leaf) == Some(*block) && !others.contains(p)
+            world.at(*p).map(|b| b.without_cones().in_leaf()) == Some(*block) && !others.contains(p)
         };
         let own: Vec<_> = old.iter().filter(|(p, b)| is_own(self, p, b)).map(|(p, _)| *p).collect();
         self.add_growing(to);
@@ -639,7 +639,9 @@ impl World {
         }
         for (&p, &block) in &new {
             let Some(here) = self.at(p) else { continue };
-            if own.contains(&p) || block.grows_over(here) || block.is_log() {
+            // The leaves that stay keep their cones.
+            let stays = here.has_cones() && here.without_cones().in_leaf() == block;
+            if !stays && (own.contains(&p) || block.grows_over(here) || block.is_log()) {
                 self.grow_block(p, block);
             }
         }
@@ -649,9 +651,13 @@ impl World {
     }
 
     /// Change a block because a tree grew.
-    fn grow_block(&mut self, p: IVec3, block: Block) {
+    pub(crate) fn grow_block(&mut self, p: IVec3, block: Block) {
         let Some(old) = self.at(p) else { return };
-        let block = self.in_season(p, block);
+        let block = self.left_by(p, self.in_season(p, block));
+        // Water goes through thin logs, but not through whole ones. Few others matter to it, and there are many.
+        if old.holds_water() || old.is_water() {
+            self.touch_water(p, Some(old), block);
+        }
         match old.snow() {
             Some((layers, _)) if old.is_thin_snow() && block.stands_in_snow() => self.bury(p, layers),
             _ if !block.stands_in_snow() => self.bury(p, 0),
@@ -844,6 +850,23 @@ mod tests {
         let birch =
             [Block::Air, Block::SpruceLeaves].map(|c| height_on(&mut world, Block::BirchSapling, Block::Dirt, 6, c));
         assert!(birch[0] > 0 && birch[1] == 0, "{birch:?}");
+    }
+
+    #[test]
+    fn a_tree_that_gets_higher_keeps_its_cones() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        height_on(&mut world, Block::SpruceSapling, Block::DarkEarth, 6, Block::Air);
+        let full = *world.growing_in(8, 8).unwrap();
+        // As if it was a block lower until now.
+        let lower = Growing { height: full.height - 1, ..full };
+        world.become_tree(&full, lower);
+        let (old, new) = (lower.blocks(world.land.tree_seed()), full.blocks(world.land.tree_seed()));
+        let stays = |p: &IVec3| old[p] == Block::SpruceLeaves && new.get(p) == old.get(p);
+        let stay: Vec<_> = old.keys().copied().filter(stays).collect();
+        stay.iter().for_each(|p| world.put(*p, Block::SpruceCones));
+        world.become_tree(&lower, full);
+        assert!(!stay.is_empty() && stay.iter().all(|p| world.at(*p) == Some(Block::SpruceCones)));
     }
 
     #[test]
