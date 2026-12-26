@@ -1657,8 +1657,8 @@ const HUNTERS: [Kind; 7] =
 /// it's only looked at again once any of them could have decided since, or if there are others now: see `Sim::looks_again`.
 #[derive(Default)]
 pub(crate) struct Others {
-    /// Of all animals, in their order, who each was, and whether it was dead.
-    were: Vec<(u32, bool)>,
+    /// How all animals were, in their order.
+    were: Vec<Known>,
     /// Where each wolf is, by its tag.
     wolves: Vec<(u32, Point)>,
     /// Wolves, and bears and the like that are up.
@@ -1686,6 +1686,17 @@ pub(crate) struct Others {
     cubs: Vec<(u32, Point)>,
     for_spiders: Vec<Creature>,
     for_beetles: Vec<Creature>,
+}
+
+/// Who an animal is, whether it's dead, and whether it's one to fear that sleeps. If any of that changes, others have to know
+/// at once: whoever is bitten by a bear that just woke up is angry at it.
+#[derive(PartialEq)]
+struct Known(u32, bool, bool);
+
+impl Known {
+    fn of(animal: &Animal) -> Self {
+        Self(animal.tag, animal.is_dead(), animal.asleep && animal.is_feared())
+    }
 }
 
 impl Others {
@@ -1719,9 +1730,9 @@ impl Others {
         self.felling.extend(animal.felling);
     }
 
-    /// Whether these are still the same animals, in the same order, and none has died.
+    /// Whether these are still the same animals, in the same order, and none has died, or is one to fear that woke up.
     fn are(&self, all: &[Animal]) -> bool {
-        self.were.len() == all.len() && self.were.iter().zip(all).all(|(was, a)| *was == (a.tag, a.is_dead()))
+        self.were.len() == all.len() && self.were.iter().zip(all).all(|(was, a)| *was == Known::of(a))
     }
 }
 
@@ -1994,7 +2005,7 @@ impl Sim {
     /// Everything that others have to know of the animals that live.
     fn look_around(&self) -> Others {
         let mut around = Others {
-            were: self.animals.all.iter().map(|a| (a.tag, a.is_dead())).collect(),
+            were: self.animals.all.iter().map(Known::of).collect(),
             warm: self.draws_walkers(),
             fires: self.burning().collect(),
             ..Others::default()
@@ -2063,9 +2074,10 @@ impl Sim {
             hunted.iter().min_by(|p, q| far(p).total_cmp(&far(q))).is_some_and(|p| p.1)
         };
         let players: Vec<_> = self.those_up().map(Creature::player).collect();
-        let known = if looks { self.look_around() } else { std::mem::take(&mut self.animals.others) };
+        let mut known = if looks { self.look_around() } else { std::mem::take(&mut self.animals.others) };
+        let mut felling = std::mem::take(&mut known.felling);
         let Others { wolves, fighters, sitting, flying, hunters, fish, fishers, .. } = &known;
-        let Others { spiders, felling, dragons, warm, fires, .. } = &known;
+        let Others { spiders, dragons, warm, fires, .. } = &known;
         let feared: Vec<_> = players.iter().chain(fighters).copied().collect();
         let hunters: Vec<_> = hunters.iter().chain(flying).copied().collect();
         let [game, for_bears, for_owls, for_eagles, for_pike, for_dragons, for_salamanders] = &known.prey;
@@ -2156,7 +2168,10 @@ impl Sim {
                 }
                 self.tick_bird(animal, &feared);
             } else if animal.kind.has_lodge() {
-                self.tick_beaver(animal, &feared, felling);
+                let fells = animal.felling;
+                self.tick_beaver(animal, &feared, &felling);
+                // So that no other picks the same tree before they're all looked at again.
+                felling.extend(animal.felling.filter(|_| animal.felling != fells));
             } else if animal.kind == Kind::Squirrel {
                 self.tick_squirrel(animal, &feared_by_small);
             } else if animal.kind.swims() {
@@ -2188,6 +2203,7 @@ impl Sim {
             let left: Vec<_> = all.extract_if(.., left).collect();
             left.into_iter().for_each(|dragon| self.dragon_leaves(&mut all, dragon));
         }
+        known.felling = felling;
         (self.animals.all, self.animals.others) = (all, known);
     }
 
@@ -3734,6 +3750,10 @@ mod tests {
         assert_eq!(tick(|all, _| all[0].health = 0.0), (true, vec![1, 2]));
         while !tick(|_, _| ()).0 {}
         assert_eq!(tick(|all, _| all.swap(0, 2)), (true, vec![0, 1]));
+        while !tick(|_, _| ()).0 {}
+        assert!(tick(|all, new| all.push(Animal { kind: Kind::Bear, asleep: true, ..new })).0);
+        while !tick(|_, _| ()).0 {}
+        assert!(tick(|all, _| all[3].asleep = false).0, "a bear woke up");
     }
 
     #[test]
