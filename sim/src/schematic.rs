@@ -5,7 +5,7 @@ use crate::bees::Hive;
 use crate::block::Torch;
 use crate::chunk::HEIGHT;
 use crate::engines::Engine;
-use crate::hash::HashSet;
+use crate::hash::{HashMap, HashSet};
 use crate::nests::Nest;
 use crate::places::same;
 use crate::save::{self, Name, Schematic, State};
@@ -184,6 +184,7 @@ impl Sim {
                 Some(run) => run.1 += 1,
                 None => all.runs.push((number, 1)),
             }
+            all.soaked.extend(self.world.soaked_by(a + cell).map(|fill| (cell, fill)));
         }
         all.things = self.things_in(&part);
         all
@@ -248,6 +249,9 @@ impl Sim {
             unclear.push(name.to_string());
         }
         let numbers = all.runs.iter().flat_map(|&(number, count)| std::iter::repeat_n(number, count as usize));
+        let soaked: HashMap<_, _> = all.soaked.iter().copied().collect();
+        // Without its air, it's put into what's there, as a jetty into a lake.
+        let stays_wet = is_skipped(Block::Air, skip);
         let mut skipped = HashSet::default();
         for (cell, number) in cells(all.size).zip(numbers) {
             let block = blocks.get(usize::from(number)).copied().flatten().unwrap_or_default();
@@ -256,7 +260,10 @@ impl Sim {
                 continue;
             }
             self.forget_things(spot.cell(cell));
-            self.world.set(spot.cell(cell), block.spun(turns));
+            let to = spot.cell(cell);
+            let was_wet = stays_wet && self.world.has_water(to);
+            let fill = soaked.get(&cell).copied().or_else(|| was_wet.then(|| (self.world.fill(to) * 16.0) as u8));
+            self.world.set_soaked(to, block.spun(turns), fill);
             // Snow that was there isn't around it now.
             self.world.bury(spot.cell(cell), 0);
         }
@@ -527,6 +534,30 @@ mod tests {
         sim.world.set(to, Block::Snow3);
         sim.paste(&all, to, 0, &[]).unwrap();
         assert_eq!((sim.world.at(to), sim.world.buried(to)), (Some(Block::Rack), 0));
+    }
+
+    #[test]
+    fn water_around_blocks_is_pasted_with_them_and_none_that_was_there() {
+        let mut sim = made::sim(1, 2);
+        let (from, to) = (IVec3::new(4, made::GROUND + 20, 4), IVec3::new(4, made::GROUND + 30, 4));
+        sim.world.prepare_all(from, to);
+        // Wet, dry, and nothing.
+        sim.world.set(from, Block::Water);
+        sim.world.set_fill(from, Some(9));
+        (0..2).for_each(|x| sim.world.set(from + IVec3::X * x, Block::Fence));
+        let all = reread(&sim.export(from, from + IVec3::X * 2));
+        let soak = |sim: &mut Sim| {
+            (0..3).for_each(|x| sim.world.set_soaked(to + IVec3::X * x, Block::Slab, Some(14)));
+        };
+        let now = |sim: &Sim| {
+            [0, 1, 2].map(|x| to + IVec3::X * x).map(|p| (sim.world.at(p).unwrap(), sim.world.soaked_by(p)))
+        };
+        soak(&mut sim);
+        sim.paste(&all, to, 0, &[]).unwrap();
+        assert_eq!(now(&sim), [(Block::Fence, Some(9)), (Block::Fence, None), (Block::Air, None)]);
+        soak(&mut sim);
+        sim.paste(&all, to, 0, &[Block::Air]).unwrap();
+        assert_eq!(now(&sim), [(Block::Fence, Some(9)), (Block::Fence, Some(14)), (Block::Slab, Some(14))]);
     }
 
     #[test]

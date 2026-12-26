@@ -329,6 +329,9 @@ fn parse(script: &str) -> Result<Vec<(usize, Command)>, String> {
 /// Put a block there, with what it needs to work. What was in the one before is gone.
 fn put(sim: &mut Sim, p: IVec3, block: Block) {
     sim.forget_things(p);
+    if block == Block::Air {
+        sim.world.empty(p);
+    }
     screenshot::put(sim, &[(block, p, p)]);
 }
 

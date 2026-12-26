@@ -121,8 +121,8 @@ impl Drop {
         let sinks = self.item.is_spear();
         if sinks && world.is_in_water(self.pos) {
             self.sink(world.current(self.pos));
-        } else if !sinks && world.at(cell).is_some_and(Block::is_water) {
-            let deep = world.at(cell + IVec3::Y).is_some_and(Block::is_water);
+        } else if !sinks && world.has_water(cell) {
+            let deep = world.has_water(cell + IVec3::Y);
             let up = if deep { RISES } else { (cell.y as f32 + world.fill(cell) - UNDER - self.pos.y) * 4.0 };
             self.velocity += (world.current(self.pos) - self.velocity) * 0.1;
             self.velocity = self.velocity.with_y(up.clamp(-RISES, RISES));

@@ -4,8 +4,8 @@
 use super::ground::{Column, Ground, LAYERS, THICK, between};
 use super::passing::{EARTH, EARTH_MASS, TOUCHING, WATER_MASS, passes};
 use super::water::{DEEPEST, Water, mass_below};
+use crate::World;
 use crate::chunk::{ChunkPos, SIZE, nth_column};
-use crate::{Block, World};
 use glam::IVec3;
 use std::ops::Range;
 
@@ -193,7 +193,7 @@ impl World {
         let pos = ChunkPos::of_block(x, z);
         let y = self.chunks.get(&pos)?.water_top(x, z);
         let p = IVec3::new(x, y, z);
-        if y <= ground || !self.at(p).is_some_and(Block::is_wet) {
+        if y <= ground || !self.is_wet_at(p) {
             return None;
         }
         let Water { top, bottom, ice, .. } = match self.waters.get(&pos).is_some_and(|w| !w.is_empty()) {

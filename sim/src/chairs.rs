@@ -31,10 +31,10 @@ impl Block {
 }
 
 impl World {
-    /// Whether someone can sit in a chair here: if it's there, not buried, and has room over it.
+    /// Whether someone can sit in a chair here: if it's there, not buried or under water, and has room over it.
     fn lets_sit(&self, p: IVec3) -> bool {
-        let has_room = self.at(p + IVec3::Y).is_none_or(|b| !b.is_solid() && !b.is_water());
-        self.at(p).is_some_and(Block::is_chair) && self.buried(p) <= BURIED && has_room
+        let has_room = self.at(p + IVec3::Y).is_none_or(|b| !b.is_solid()) && !self.has_water(p + IVec3::Y);
+        self.at(p).is_some_and(Block::is_chair) && self.buried(p) <= BURIED && has_room && !self.is_flooded(p, SEAT)
     }
 }
 
@@ -115,6 +115,15 @@ mod tests {
         assert!(!sim.player.seated && sim.player.chair.is_none());
         assert_eq!(sim.player.pos.floor().as_ivec3(), p + IVec3::Z);
         assert!(!sim.player.is_stuck(&sim.world));
+    }
+
+    #[test]
+    fn nobody_sits_in_water_that_gets_to_the_seat() {
+        let (mut sim, p) = sitting();
+        sim.world.set_soaked(p, Block::PineChair, Some(4));
+        assert!(!sim.lost_chair());
+        sim.world.set_soaked(p, Block::PineChair, Some(14));
+        assert!(sim.lost_chair());
     }
 
     #[test]

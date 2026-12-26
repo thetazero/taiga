@@ -106,6 +106,8 @@ saved! {
         waters: Vec<Water>,
         buried: Vec<(u32, u8)>,
         fills: Vec<(u32, u8)>,
+        /// Whether water is around blocks in it. It wasn't in older versions of the game.
+        soaks: bool,
         /// Where water goes over its borders.
         borders: Vec<Crossing>,
         /// As `currents::Within`.
@@ -215,6 +217,8 @@ saved! {
         names: Vec<Name>,
         /// All of its blocks, by their number in `names`: that, and how many in a row, along x, then z, then up.
         runs: Vec<(u16, u32)>,
+        /// Where there's water around a block, and how many sixteenths of the cell it fills.
+        soaked: Vec<(IVec3, u8)>,
         /// Only what's there. It's all from the lowest corner.
         things: State,
     }

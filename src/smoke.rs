@@ -11,7 +11,7 @@ use taiga_sim::fires::Burns;
 use taiga_sim::heat::{Room, lets_air_by, spread};
 use taiga_sim::noise::hash01;
 use taiga_sim::water::Surface;
-use taiga_sim::{Block, FADES, Point, Sim, TICK};
+use taiga_sim::{FADES, Point, Sim, TICK};
 
 /// Seconds between puffs.
 const EVERY: f64 = 0.12;
@@ -166,7 +166,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
     for water in warm {
         let at = IVec3::new(water.x, water.y, water.z);
         // It may have frozen or run off since.
-        if eye.distance(at.as_vec3()) > STEAM_SEEN || !sim.world.at(at).is_some_and(Block::is_water) {
+        if eye.distance(at.as_vec3()) > STEAM_SEEN || !sim.world.has_water(at) {
             continue;
         }
         let indoors = sim.heat.room_temperature(at + IVec3::Y);
@@ -275,6 +275,7 @@ fn rise(plume: &Plume, path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taiga_sim::Block;
     use taiga_sim::made;
 
     #[test]

@@ -1399,7 +1399,7 @@ impl Animal {
         let dreads = !matches!(self.kind, Kind::Beaver | Kind::Goose);
         let stays_in = self.kind.lives_in_caves() && self.bound.is_none();
         self.amble(world, from + ahead * far, ticks + STROLL_TICKS, |p| {
-            !(dreads && world.at(p).is_some_and(Block::is_water) || stays_in && world.sees_sky(p))
+            !(dreads && world.has_water(p) || stays_in && world.sees_sky(p))
         });
         if let Some(end) = self.route.as_ref().and_then(Route::end) {
             let to = paths::center(end) - self.pos;
@@ -1792,7 +1792,7 @@ impl Sim {
             ..Others::default()
         };
         // Those in the water aren't in reach.
-        let swims = |a: &Animal| self.world.at((a.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
+        let swims = |a: &Animal| self.world.is_swimming(a.pos);
         for (i, animal) in self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead()) {
             let kind = animal.kind;
             if animal.is_noted() {

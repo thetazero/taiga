@@ -414,6 +414,7 @@ impl World {
             return;
         }
         self.make_chunk(ChunkPos::of_block(p.x, p.z));
+        let block = self.left_by(p, block);
         if block.ice_layers().is_some() {
             self.melting.entry(p).or_insert(Melting { heat: 0.0, until: self.time });
         } else {

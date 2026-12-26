@@ -586,7 +586,7 @@ impl Sim {
     /// front of it.
     pub fn looked_at(&self, reach: f32) -> Option<IVec3> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
-        let in_water = self.world.at(eye.floor().as_ivec3()).is_some_and(Block::is_water);
+        let in_water = self.world.has_water(eye.floor().as_ivec3());
         let target = self.look(reach, !in_water)?;
         let pos = target.pos;
         let distance = eye.distance(pos.as_vec3() + 0.5);
@@ -601,7 +601,7 @@ impl Sim {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
         for Step { mut front, pos, .. } in march(eye, dir, reach) {
             let block = self.world.at(pos)?;
-            if water && block.is_water() {
+            if water && self.is_water_hit(pos, block, eye, dir, reach) {
                 return Some(Target { pos, front });
             }
             // Rocks or sticks on snow that's less than a block.
@@ -640,6 +640,17 @@ impl Sim {
             }
         }
         None
+    }
+
+    /// Whether someone who looks into a cell sees water there, and not what's in it first.
+    fn is_water_hit(&self, p: IVec3, block: Block, eye: crate::Point, dir: Vec3, reach: f32) -> bool {
+        if !self.world.is_soaked_with(p, block) {
+            return block.is_water();
+        }
+        let water = Part::between(Vec3::ZERO, Vec3::ONE.with_y(self.world.fill(p))).moved(p.as_vec3());
+        let hit = |part: &Part| part.hit(eye, dir).map(|(at, _)| at);
+        let is_first = |at: f32| self.world.aimed_at(p).iter().filter_map(hit).all(|block| at < block);
+        hit(&water).is_some_and(|at| at <= reach && is_first(at))
     }
 
     /// Take in hand what the block that's looked at is made with, or what it gives, if the player has any.
@@ -1251,8 +1262,11 @@ impl Sim {
 
     /// Whether water is in reach, in front of anything else.
     fn looks_at_water(&self) -> bool {
-        let water = self.look(REACH, true).filter(|t| self.world.at(t.pos).is_some_and(Block::is_water));
-        water.is_some()
+        let is_water = |t: Target| {
+            let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
+            self.world.at(t.pos).is_some_and(|block| self.is_water_hit(t.pos, block, eye, dir, REACH))
+        };
+        self.look(REACH, true).is_some_and(is_water)
     }
 
     /// Make dough of flour and water: of snow that's melted, if that's given.
@@ -1441,9 +1455,7 @@ impl Sim {
         match block {
             _ if block.is_ladder() => return self.placed_ladder(block, target, pos).into_iter().collect(),
             _ if !self.has_room(pos) => return Vec::new(),
-            _ if block.is_sign() => {
-                return self.placed_sign(block, target, pos).filter(|_| !in_water).into_iter().collect();
-            }
+            _ if block.is_sign() => return self.placed_sign(block, target, pos).into_iter().collect(),
             Block::Bed => return self.placed_bed(pos),
             Block::LargeBed => return self.placed_large_bed(pos),
             _ if block.in_spruce() == Block::Door => return self.placed_door(block, pos),
@@ -1482,7 +1494,7 @@ impl Sim {
     }
 
     /// Whether a block could be built here, if nobody is in the way.
-    fn has_room(&self, p: IVec3) -> bool {
+    pub(crate) fn has_room(&self, p: IVec3) -> bool {
         (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(|b| b.is_water() || b.has_room())
     }
 
@@ -1589,7 +1601,8 @@ impl Sim {
             let room = self.world.at(p).is_some_and(Block::stands_in_snow) && self.world.buried(p) < 8;
             let ground = p - IVec3::Y;
             let on_step = self.world.at(p).is_some_and(Block::has_step);
-            room && (on_step || self.world.at(ground).is_some_and(Block::is_solid) || self.world.buried(ground) == 8)
+            room && !self.world.is_soaked(p)
+                && (on_step || self.world.at(ground).is_some_and(Block::is_solid) || self.world.buried(ground) == 8)
         });
         if let Some(p) = around {
             if !self.inventory.take(Item::Block(Block::Snow1), 1) {
@@ -1649,6 +1662,42 @@ mod tests {
     use super::*;
     use crate::milk::Vessel;
     use crate::{Cure, Meat, Piece};
+
+    #[test]
+    fn water_around_a_block_is_seen_past_it_and_not_from_within() {
+        let mut sim = crate::made::sim(1, 1);
+        let eye = sim.player.eye(1.0).floor().as_ivec3();
+        (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+        let ahead = sim.player.look_direction().round().as_ivec3();
+        for y in -1..=1 {
+            (0..4).for_each(|far| sim.world.set(eye + ahead * far + IVec3::Y * y, Block::Air));
+        }
+        sim.world.set(eye + ahead * 3, Block::Stone);
+        // It's under or over where they look.
+        let slab = if sim.player.eye(1.0).y.fract() > 0.5 { Block::Slab } else { Block::TopSlab };
+        sim.world.set_soaked(eye + ahead * 2, slab, Some(14));
+        assert!(sim.looks_at_water());
+        assert_eq!(sim.looked_at(9.0), Some(eye + ahead * 2));
+        sim.world.set_soaked(eye, Block::OpenDoor, Some(14));
+        assert_eq!(sim.looked_at(9.0), Some(eye + ahead * 3), "it's in the water itself");
+    }
+
+    /// A slab that's looked at from above, under as much water as that.
+    fn over_slab(fill: u8) -> bool {
+        let mut sim = crate::made::sim(1, 1);
+        let p = sim.player.eye(1.0).floor().as_ivec3() - IVec3::Y * 2;
+        (0..=2).for_each(|up| sim.world.set(p + IVec3::Y * up, Block::Air));
+        sim.world.set_soaked(p, Block::Slab, Some(fill));
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
+        assert_eq!(sim.target().map(|t| t.pos), Some(p));
+        sim.looks_at_water()
+    }
+
+    #[test]
+    fn a_block_comes_before_the_water_at_its_foot_but_not_before_what_covers_it() {
+        assert!(over_slab(14));
+        assert!(!over_slab(1));
+    }
 
     #[test]
     fn every_wood_takes_as_long_to_break() {
