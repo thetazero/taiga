@@ -1888,7 +1888,7 @@ mod tests {
         assert_eq!(surfaces(TOP + 5..=TOP + 5, None), [open]);
         assert_eq!(surfaces(TOP + 1..=TOP + 1, None), [open]);
         // It touches the stone, and would flicker.
-        assert_eq!(surfaces(TOP + 1..=TOP + 1, Some(16)), []);
+        assert!(surfaces(TOP + 1..=TOP + 1, Some(16)).is_empty());
         // Only the one over it.
         assert_eq!(surfaces(TOP - 1..=TOP - 1, None), [open]);
     }
