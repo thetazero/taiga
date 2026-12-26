@@ -271,8 +271,7 @@ enum Hoard {
 
 impl Animal {
     /// Whether it can begin something for which it has to be on the ground, or was at it already. The young only do to eat,
-    /// and go to their mother first. Once they're
-    /// on their way, they don't turn back halfway.
+    /// and go to their mother first. Once they're on their way, they don't turn back halfway.
     fn may_set_off(&self, doing: Doing) -> bool {
         let is_at_it = self.doing == Some(doing);
         let may_leave = self.is_near_mother() || is_at_it && self.is_within_of_mother(STRAYS);
@@ -789,7 +788,10 @@ mod tests {
         };
         let (start, nearest, _) = starts.into_iter().find_map(find).unwrap();
         // Nothing can stand beside it, but the way up from there is as free as before.
-        for p in beside(nearest.foot()) {
+        let mut cells: Vec<_> = beside(nearest.foot()).into_iter().collect();
+        // From the bottom up, or it could stand on what was put there.
+        cells.sort_unstable_by_key(|p| p.y);
+        for p in cells {
             if sim.world.at(p - IVec3::Y).is_some_and(Block::is_solid) && !sim.world.stops_birds(p) {
                 sim.world.set(p, Block::Stone);
             }

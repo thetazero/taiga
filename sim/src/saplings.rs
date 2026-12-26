@@ -639,7 +639,9 @@ impl World {
         }
         for (&p, &block) in &new {
             let Some(here) = self.at(p) else { continue };
-            if own.contains(&p) || block.grows_over(here) || block.is_log() {
+            // The leaves that stay keep their cones.
+            let stays = here.has_cones() && here.without_cones().in_leaf() == block;
+            if !stays && (own.contains(&p) || block.grows_over(here) || block.is_log()) {
                 self.grow_block(p, block);
             }
         }
@@ -844,6 +846,23 @@ mod tests {
         let birch =
             [Block::Air, Block::SpruceLeaves].map(|c| height_on(&mut world, Block::BirchSapling, Block::Dirt, 6, c));
         assert!(birch[0] > 0 && birch[1] == 0, "{birch:?}");
+    }
+
+    #[test]
+    fn a_tree_that_gets_higher_keeps_its_cones() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        height_on(&mut world, Block::SpruceSapling, Block::DarkEarth, 6, Block::Air);
+        let full = *world.growing_in(8, 8).unwrap();
+        // As if it was a block lower until now.
+        let lower = Growing { height: full.height - 1, ..full };
+        world.become_tree(&full, lower);
+        let (old, new) = (lower.blocks(world.land.tree_seed()), full.blocks(world.land.tree_seed()));
+        let stays = |p: &IVec3| old[p] == Block::SpruceLeaves && new.get(p) == old.get(p);
+        let stay: Vec<_> = old.keys().copied().filter(stays).collect();
+        stay.iter().for_each(|p| world.put(*p, Block::SpruceCones));
+        world.become_tree(&lower, full);
+        assert!(!stay.is_empty() && stay.iter().all(|p| world.at(*p) == Some(Block::SpruceCones)));
     }
 
     #[test]
