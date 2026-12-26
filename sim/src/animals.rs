@@ -1916,7 +1916,8 @@ impl Sim {
         let flying: Vec<_> = creatures(|a| is_raptor_up(a) && a.airborne > 0.0).collect();
         let hunters: Vec<_> = creatures(|a| a.is_feared() && !a.asleep).chain(flying.iter().copied()).collect();
         let fish = noted.iter().filter(|n| n.1.kind.swims());
-        let fish: Vec<_> = fish.map(|&(i, a)| (Creature::animal(i, a), !a.asleep && !a.is_young())).collect();
+        let fish: Vec<_> = fish.map(|&(i, a)| Creature::animal(i, a)).collect();
+        let fishers: Vec<_> = creatures(fish::hunts_fish).collect();
         let [game, for_bears, for_owls, for_eagles, for_pike, for_dragons, for_salamanders] = prey;
         let fought_by_beetles: Vec<_> = players.iter().copied().chain(for_beetles).collect();
         let feared_by_small: Vec<_> = feared.iter().chain(&flying).copied().collect();
@@ -2009,7 +2010,7 @@ impl Sim {
             } else if animal.kind == Kind::Squirrel {
                 self.tick_squirrel(animal, &feared_by_small);
             } else if animal.kind.swims() {
-                let bites = self.tick_fish(animal, &players, &fish, &for_pike);
+                let bites = self.tick_fish(animal, &players, &fish, &fishers, &for_pike);
                 bitten.extend(bites.map(|i| (i, Biter::of(animal, PREY_BITE))));
             } else {
                 let small = animal.kind.is_hunted_by(Kind::Eagle);
