@@ -1709,7 +1709,7 @@ pub struct Animals {
     pub(crate) raft_ids: u32,
     pub(crate) plans: HashMap<u32, Plan>,
     /// The last `tag` that was given.
-    tags: u32,
+    pub(crate) tags: u32,
     pub(crate) random: Random,
     /// For sounds, so that they change nothing else.
     pub(crate) voices: Random,
@@ -3152,7 +3152,7 @@ impl Sim {
         }
         // What's loaded first needs it right away.
         self.read_land_on(self.world.forage.shares.is_empty());
-        self.look_for_lodge();
+        self.look_for_lodges();
         if self.ticks.is_multiple_of(COMES_TICKS) {
             self.tick_lodges();
             self.tick_dragons(&crowd);

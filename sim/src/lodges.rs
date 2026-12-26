@@ -38,6 +38,8 @@ const LOOKS_AT: usize = 64;
 /// for one has to know the land: `LOOKS`, and that around a lodge there.
 const REACHES: i32 = 3;
 const LOOKS_IN: i32 = 6;
+/// How far from its middle no boat or sled may be, in blocks: one would be stuck in it.
+const CLEAR: f32 = 9.0;
 /// Seconds until one that found no place looks again, or one that had a lodge looks for another.
 const LOOKS_AGAIN: f64 = DAY / 8.0;
 /// How far from a lodge they fell trees, and from water, in blocks.
@@ -657,9 +659,10 @@ impl Sim {
     /// or found none.
     fn settle_beavers(&mut self) {
         let time = self.time;
-        let Animals { all, ecology: Ecology { lodges, .. }, .. } = &mut self.animals;
+        let Animals { all, tags, ecology: Ecology { lodges, .. }, .. } = &mut self.animals;
         lodges.look_again.retain(|_, again| (time..=time + LOOKS_AGAIN).contains(again));
-        for beaver in all.iter().filter(|a| a.kind.has_lodge() && !a.is_dead() && a.tag() != 0) {
+        for beaver in all.iter_mut().filter(|a| a.kind.has_lodge() && !a.is_dead()) {
+            beaver.tag_from(tags);
             let (tag, pos) = (beaver.tag(), beaver.pos.xz());
             let waits = lodges.look_again.contains_key(&tag) || lodges.searches.iter().any(|s| s.beaver == tag);
             if lodges.home(pos).is_some() {
@@ -670,9 +673,17 @@ impl Sim {
         }
     }
 
+    /// Go on with that for a tick, or until all are done where only animals live on: see `alone`.
+    pub(crate) fn look_for_lodges(&mut self) {
+        let all = self.animals.ecology.lodges.searches.len() * PLACES.len();
+        for _ in 0..if self.animals.alone { all } else { 1 } {
+            self.look_for_lodge();
+        }
+    }
+
     /// Let the next beaver without a lodge look for a bit, and build one if it finds a place, but not right by a player. It
     /// waits until all land is loaded that it looks at.
-    pub(crate) fn look_for_lodge(&mut self) {
+    fn look_for_lodge(&mut self) {
         if self.animals.are_aside() {
             // It's to be known how many live there.
             return;
@@ -689,12 +700,15 @@ impl Sim {
         }
         let players = self.whereabouts();
         let land = self.world.land.clone();
+        let boats = self.boats.iter().map(|b| b.pos.xz());
+        let left: Vec<Flat> = boats.chain(self.sleds.iter().map(|s| s.pos.xz())).collect();
         for &d in PLACES.iter().skip(search.looked_at).take(LOOKS_AT) {
             search.looked_at += 1;
             let p = from + d;
             let far = |l: &Lodge| l.dry || l.xz().distance(p.as_vec2()) > APART;
-            let suits =
-                players.distance(p.as_vec2().into()) >= TURNS_UP && self.animals.ecology.lodges.all.iter().all(far);
+            let suits = left.iter().all(|at| at.distance(p.as_vec2()) >= CLEAR)
+                && players.distance(p.as_vec2().into()) >= TURNS_UP
+                && self.animals.ecology.lodges.all.iter().all(far);
             let Some(fits) = suits.then(|| Lodge::fits(&land, p.x, p.y)).flatten() else { continue };
             if let Some(mut lodge) = Lodge::at(&land, fits, &mut search.known) {
                 let residents = self.beavers_by(&lodge);
@@ -1170,6 +1184,7 @@ mod tests {
     #[test]
     fn beavers_that_lost_their_lodge_look_for_another_after_a_while() {
         let mut sim = lake(1.5, 1);
+        sim.tick_lodges();
         lodges(&mut sim).clear();
         settle(&mut sim);
         assert!(lodges(&mut sim).is_empty(), "or one that only walks by leaves many behind");

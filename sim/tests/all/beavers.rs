@@ -378,7 +378,7 @@ fn beavers_that_are_killed_drop_their_log() {
 fn logs_that_beavers_carry_are_not_lost() {
     let (mut sim, i) = lodge_with_logs(1);
     assert!(until(&mut sim, 120, carries));
-    let mut loaded = common::load(&sim.save(), 6).unwrap();
+    let mut loaded = common::load(&sim.save(), 8).unwrap();
     assert!(carries(&loaded) && lying(&loaded) == 0);
     loaded.animals.spawning = false;
     assert!(until(&mut loaded, 120, |sim| !carries(sim)));
