@@ -1190,6 +1190,11 @@ impl App {
         }
     }
 
+    /// Whether who's there shows.
+    fn lists_players(&self) -> bool {
+        matches!(self.mode, hud::Screen::Playing) && self.keys.values().any(|&key| key == KeyCode::Tab)
+    }
+
     fn frame(&mut self) {
         let in_menu = matches!(self.mode, hud::Screen::Menu(_));
         let is_open = match self.mode {
@@ -1242,7 +1247,9 @@ impl App {
         if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
             open.book.update(&self.client.inventory, &layout, open.cursor);
         }
+        let lists_players = self.lists_players();
         if let Some(screen) = &mut self.screen {
+            screen.renderer.lists_players = lists_players;
             if let hud::Screen::Map(map) = &mut self.mode {
                 screen.renderer.update_map(map, &self.client);
             } else if self.is_playing {
@@ -1340,6 +1347,8 @@ impl App {
             KeyCode::KeyM if !open && can_open => self.open_map(),
             KeyCode::Escape | KeyCode::KeyE if open => self.play(),
             KeyCode::Escape => self.pause(),
+            // It shows who's there for as long as it's held.
+            KeyCode::Tab => drop(self.keys.insert(event.physical_key, key)),
             // They're out: there's nothing to do but wait, and talk.
             KeyCode::Enter | KeyCode::NumpadEnter if self.client.out_for > 0 => self.open_chat(),
             _ if self.client.out_for > 0 => {}
@@ -1439,6 +1448,7 @@ impl ApplicationHandler for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::roster;
     use taiga_sim::server::Host;
     use taiga_sim::{Guard, Key, Rules, Waiting};
 
@@ -1625,6 +1635,34 @@ mod tests {
         app.join(address, None);
         pass_until(&mut app, is_played);
         drop(app);
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
+    fn holding_tab_lists_everyone_on_a_server() {
+        let mut app = new_app(37);
+        let (host, address) = elsewhere(None);
+        let mut friends = [(38, "Zoë"), (39, "Ida")].map(|(n, name)| {
+            let mut friend = Client::join(&address, &key(n), UNNAMED, None).unwrap();
+            friend.act(Action::Become(Character { name: name.into(), ..Character::default() }));
+            friend.frame(Input::default(), false, 0.1, |_| ());
+            friend
+        });
+        app.enter(Client::join(&address, &key(37), UNNAMED, None).unwrap());
+        pass_until(&mut app, |app| is_played(app) && roster::names(&app.client) == ["Ida", "Zoë", "Someone"]);
+        assert!(!app.lists_players());
+        let tab = PhysicalKey::Code(KeyCode::Tab);
+        app.keys.insert(tab, KeyCode::Tab);
+        assert!(app.lists_players());
+        app.keys.remove(&tab);
+        assert!(!app.lists_players());
+        // Not over something else that's open.
+        app.keys.insert(tab, KeyCode::Tab);
+        app.mode = hud::Screen::Inventory(hud::Open::default());
+        assert!(!app.lists_players());
+        friends.iter_mut().for_each(|friend| friend.leave().unwrap());
+        drop((app, friends));
         host.stopper()();
         host.wait().unwrap();
     }
