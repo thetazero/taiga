@@ -291,7 +291,7 @@ pub(crate) fn blocks_of(seed: u32, tree: &Tree) -> Places<IVec3, Block> {
     blocks
 }
 
-fn around(pos: ChunkPos) -> impl Iterator<Item = ChunkPos> {
+pub(crate) fn around(pos: ChunkPos) -> impl Iterator<Item = ChunkPos> {
     (-1..=1).flat_map(move |x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)))
 }
 
@@ -626,7 +626,7 @@ impl World {
         // Not the leaves of those around it.
         let others = self.trees_blocks_around(x, z);
         let is_own = |world: &World, p: &IVec3, block: &Block| {
-            world.at(*p).map(Block::in_leaf) == Some(*block) && !others.contains(p)
+            world.at(*p).map(|b| b.without_cones().in_leaf()) == Some(*block) && !others.contains(p)
         };
         let own: Vec<_> = old.iter().filter(|(p, b)| is_own(self, p, b)).map(|(p, _)| *p).collect();
         self.add_growing(to);

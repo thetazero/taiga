@@ -249,7 +249,7 @@ impl World {
         let top = top.floor().as_ivec3();
         // Under snow.
         let leaves = (0..=2).filter_map(|down| self.at(top - IVec3::Y * down)).find(|b| b.is_leaves());
-        leaves.is_some_and(|b| kind.lives_among().contains(&b.in_leaf()))
+        leaves.is_some_and(|b| kind.lives_among().contains(&b.without_cones().in_leaf()))
     }
 
     /// The top of the loose snow in a column, if it's deep enough for a grouse to sleep in.

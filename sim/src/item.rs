@@ -128,7 +128,7 @@ pub enum Item {
     Bone,
     /// Any food that has gone bad.
     Rotten,
-    /// With seeds in it, out of a squirrel's hoard.
+    /// With seeds in it, off a tree or out of a squirrel's hoard.
     Cone,
 }
 

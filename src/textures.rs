@@ -392,6 +392,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
     };
     let layer = match block.upright().whole() {
         Block::Air | Block::Water => Water,
+        _ if block.has_cones() => return self::layer(block.without_cones(), up),
         Block::ThinIce => ThinIce,
         Block::Ice => Ice,
         Block::ThickIce => ThickIce,

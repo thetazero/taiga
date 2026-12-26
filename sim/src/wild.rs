@@ -1,7 +1,7 @@
 //! What grows in the wild. The blocks that are there are all there is to it: what's gone is gone, and nothing remembers that
 //! it was there, or who planted it. New plants come up by chance wherever it's warm and light enough and the ground suits
-//! them. Bushes mostly do near others, and moss and lichen only spread from beside. Berries, bark and the height of grass
-//! come by chance as well.
+//! them. Bushes mostly do near others, and moss and lichen only spread from beside. Berries, cones, bark and the height of
+//! grass come by chance as well.
 //!
 //! What's random goes by the place and the time. So it's the same whether someone stays, or comes back later.
 
@@ -124,7 +124,7 @@ impl World {
         self.grown.insert(pos, to);
         self.know_soils(&[pos]);
         // Both take a while to find, and nothing that grows changes them.
-        let (mut canopy, mut holes) = (None, None);
+        let (mut canopy, mut holes, mut cones) = (None, None, None);
         let mut changed = false;
         for step in self.parts_of_turns(pos, from, to) {
             if step.froze {
@@ -135,6 +135,8 @@ impl World {
                 let canopy = canopy.get_or_insert_with(|| Canopy::over_chunk(self, pos));
                 changed |= self.grow_step(pos, seed, step.warm, canopy);
                 self.heal_bark(pos, seed, step.warm);
+                let spots = cones.get_or_insert_with(|| self.cones_missing(pos));
+                changed |= self.grow_cones(spots, seed, |chance| happens(chance, step.warm, plants::CONES.days));
             }
             // It's never too cold down there.
             let fungi = by(step.all.0, plants::FUNGI.days)..by(step.all.1, plants::FUNGI.days);

@@ -401,6 +401,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         // As long as all of its layers would take.
         Block::PackedSnow => (2.0, Some((Tool::Shovel, 0.56))),
         _ if block.is_snow() => (0.25, Some((Tool::Shovel, 0.07))),
+        _ if block.has_cones() => (0.05, None),
         _ if block.is_leaves() => (0.25, None),
         _ if block.is_campfire() || (block.is_bush() && !block.is_ripe_bush()) => (0.6, None),
         Block::Lodge => (2.0, Some((Tool::Axe, 0.8))),
@@ -468,6 +469,7 @@ fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         Block::RockSalt => vec![(Item::Salt, 2)],
         Block::CoalSeam => vec![(Item::Coal, 2)],
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
+        _ if block.has_cones() => vec![(Item::Cone, 1)],
         // They'd be no use to build with: they let snow through.
         _ if block.is_shed() => vec![(Item::Stick, twig())],
         Block::Reeds => vec![(Item::Reeds, 3)],
@@ -494,10 +496,11 @@ fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
     }
 }
 
-/// The same for all of it: also the bush that berries were picked from.
+/// The same for all of it: also the bush that berries were picked from, or the leaves that cones were.
 pub(crate) fn all_drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
-    let bush = block.bush().filter(|b| b.1 == Bush::Ripe).map(|(berry, _)| drops(berry.bush(Bush::Bare), p, now));
-    drops(block, p, now).into_iter().chain(bush.into_iter().flatten()).collect()
+    let bush = block.bush().filter(|b| b.1 == Bush::Ripe).map(|(berry, _)| berry.bush(Bush::Bare));
+    let left = bush.or_else(|| block.has_cones().then(|| block.without_cones()));
+    drops(block, p, now).into_iter().chain(left.into_iter().flat_map(|left| drops(left, p, now))).collect()
 }
 
 impl Block {
@@ -507,7 +510,7 @@ impl Block {
             || self.snowy_grass().is_some()
             || (self.is_crop() && !self.is_ripe_crop())
             || (self.is_bush() && !self.is_ripe_bush());
-        self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
+        self.has_cones() || self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
     }
 }
 
@@ -990,6 +993,7 @@ impl Sim {
             (Some((layers, false)), _) => Block::of_snow(layers - 1),
             (_, Some(layers)) => Block::of_snow(layers),
             _ if let Some((berry, Bush::Ripe)) = block.bush() => berry.bush(Bush::Bare),
+            _ if block.has_cones() => block.without_cones(),
             _ => self.world.left_without(pos),
         };
         if block.is_ice() {
