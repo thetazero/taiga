@@ -37,6 +37,8 @@ const VERSION_NAME: &str = env!("TAIGA_VERSION_NAME");
 const GREETING: Duration = Duration::from_secs(6);
 const SILENCE: Duration = Duration::from_secs(20);
 const STILL_HERE: Duration = Duration::from_secs(4);
+/// How long someone who has to go gets to hear the last of the news, and hang up.
+const HANGS_UP: Duration = Duration::from_secs(3);
 /// How often to look whether anyone wants to come in. It goes on as long as the world is open, also when nobody is in it.
 const LOOKS: Duration = Duration::from_millis(100);
 /// How often to look whether the whitelist has changed.
@@ -505,9 +507,14 @@ fn let_in(stream: TcpStream, check: &Check, heard: &Sender<Heard>) -> io::Result
     stream.set_read_timeout(Some(SILENCE))?;
     let client = CLIENTS.fetch_add(1, Ordering::Relaxed);
     let (news, told) = std::sync::mpsc::channel::<News>();
+    // Dropped once they're gone.
+    let (_here, is_here) = std::sync::mpsc::channel::<()>();
     spawn("friend's news", move || {
         writer.run(&told);
-        // Nothing they say counts any more.
+        // Nothing they say counts any more. But if it weren't read, that would throw away what's still on its way to them, like
+        // what they died of.
+        let _ = stream.shutdown(Shutdown::Write);
+        let _ = is_here.recv_timeout(HANGS_UP);
         let _ = stream.shutdown(Shutdown::Both);
     })?;
     let player = Me { id, was: PlayerId(hello.was.into()) };
