@@ -669,7 +669,8 @@ impl Sim {
             return Some((start, bed.into()));
         }
         // Not if something was built in there.
-        let free = |p: IVec3| self.world.at(p).is_some_and(|b| b.is_diggable() || b.is_snow() || b.is_floodable());
+        let is_free = |b: Block| b.is_diggable() || b.is_snow() || (!b.is_solid() && !b.is_water());
+        let free = |p: IVec3| self.world.at(p).is_some_and(is_free);
         let passages: Vec<_> = way.windows(2).flat_map(|w| passage(kind, w[0], w[1])).collect();
         if !passages.iter().all(|&p| free(p)) {
             return None;

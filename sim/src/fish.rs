@@ -285,7 +285,8 @@ impl Sim {
             return None;
         }
         let cell = middle.floor().as_ivec3();
-        if !world.is_in_water(middle) {
+        // There's no room to swim around a block, like over a slab, even with water there.
+        if !block.is_water() || !world.is_in_water(middle) {
             // Under the ice that formed around it, if there's water.
             let under = fish.pos.with_y(middle.y.floor() - fish.size().1 - 0.05);
             if block.is_solid() && fish.is_all_wet(world, under) {
@@ -542,6 +543,24 @@ mod tests {
         assert!(flew && world.is_wet(fish.middle()));
         fish.swim(&world, Vec3::ZERO);
         assert!(!fish.is_in_the_air());
+    }
+
+    #[test]
+    fn fish_do_not_stay_in_the_water_around_a_slab() {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        sim.world.prepare(0, 0);
+        let p = IVec3::Y * (made::GROUND + 20);
+        (0..5).for_each(|x| sim.world.set_soaked(p + IVec3::X * x, Block::Slab, Some(14)));
+        let fish = Animal::at(Kind::Perch, p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
+        assert!(sim.world.is_in_water(fish.pos + Vec3::Y * fish.size().1 / 2.0));
+        let health = fish.health;
+        sim.animals.all = vec![fish];
+        for _ in 0..60 {
+            sim.ticks += 1;
+            sim.tick_animals();
+        }
+        assert!(sim.animals.all.iter().all(|fish| fish.health < health));
     }
 
     #[test]

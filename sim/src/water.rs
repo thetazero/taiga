@@ -127,11 +127,6 @@ impl Block {
         self.in_water() == InWater::Holds
     }
 
-    /// Whether it's dry, but water could get in and take its place.
-    pub(crate) fn is_floodable(self) -> bool {
-        !self.is_water() && !self.is_solid()
-    }
-
     /// Water, frozen or not.
     pub fn is_wet(self) -> bool {
         self.is_water() || self.is_ice()
