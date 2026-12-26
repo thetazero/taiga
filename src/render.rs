@@ -18,6 +18,7 @@ use crate::menu::Menu;
 use crate::mesh::{FACES, Mesh, Neighborhood, Vertex};
 use crate::needs;
 use crate::precipitation::{self, Precipitation};
+use crate::roster;
 use crate::settings::Settings;
 use crate::shader;
 use crate::shelter::Shelter;
@@ -477,6 +478,8 @@ pub struct Renderer {
     here: Vec3,
     pub sight: Sight,
     pub debug: Debug,
+    /// Whether to show who's on the server.
+    pub lists_players: bool,
     thermal: Thermal,
     stress: Stress,
     flow_texture: wgpu::Texture,
@@ -553,6 +556,7 @@ impl Renderer {
             here: Vec3::ZERO,
             sight: Sight::default(),
             debug: Debug::default(),
+            lists_players: false,
             thermal,
             stress,
             flow_texture,
@@ -849,12 +853,17 @@ impl Renderer {
     pub fn show(&mut self, target: &wgpu::TextureView, camera: &Camera, sim: &Sim, screen: Option<&hud::Screen>) {
         let told = self.told(sim);
         self.debug.frames.count(Instant::now());
-        let debug = self.debug;
+        let (debug, lists_players) = (self.debug, self.lists_players);
         self.draw(target, camera, |size, view| {
             let Some(screen) = screen else { return Vec::new() };
             // Under all else.
             let mut out = debug::paint(debug, sim, screen, size, view, &camera.hitboxes);
             out.extend(hud::paint(sim, screen, size, view, &camera.names, told));
+            if lists_players {
+                let mut ui = hud::Painter::new(size);
+                roster::paint(&mut ui, sim);
+                out.extend(ui.out);
+            }
             out
         });
     }

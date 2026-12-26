@@ -1168,7 +1168,9 @@ impl App {
         if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
             open.book.update(&self.client.inventory, &layout, open.cursor);
         }
+        let holds_tab = self.keys.values().any(|&key| key == KeyCode::Tab);
         if let Some(screen) = &mut self.screen {
+            screen.renderer.lists_players = holds_tab && matches!(self.mode, hud::Screen::Playing);
             if let hud::Screen::Map(map) = &mut self.mode {
                 screen.renderer.update_map(map, &self.client);
             } else if self.is_playing {
@@ -1266,6 +1268,8 @@ impl App {
             KeyCode::KeyM if !open && can_open => self.open_map(),
             KeyCode::Escape | KeyCode::KeyE if open => self.play(),
             KeyCode::Escape => self.pause(),
+            // It shows who's there for as long as it's held.
+            KeyCode::Tab => drop(self.keys.insert(event.physical_key, key)),
             // They're out: there's nothing to do but wait.
             _ if self.client.out_for > 0 => {}
             KeyCode::Enter | KeyCode::NumpadEnter if self.client.death.is_some() => self.client.act(Action::Respawn),
