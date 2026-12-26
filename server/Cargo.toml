@@ -9,3 +9,5 @@ description = "Runs a world without a game, for players to join by address."
 taiga-sim = { path = "../sim" }
 # So that it also saves when the system stops it.
 ctrlc = { version = "3.5", features = ["termination"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1"

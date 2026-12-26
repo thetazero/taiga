@@ -118,6 +118,7 @@ pub mod rules;
 pub mod saplings;
 pub mod save;
 pub mod schematic;
+mod seats;
 mod senses;
 pub mod server;
 pub mod shape;

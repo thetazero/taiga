@@ -2258,6 +2258,24 @@ mod tests {
     }
 
     #[test]
+    fn a_full_server_says_so_until_someone_leaves() {
+        let guard = Guard { most: std::num::NonZeroUsize::new(1), ..Guard::default() };
+        let (host, address) = serve_guarded(Start::Made(1), guard);
+        let a = Client::join(&address, &key(51), UNNAMED, None).unwrap();
+        let join = || Client::join(&address, &key(52), UNNAMED, None);
+        assert!(matches!(join(), Err(Refusal::Other(why)) if why.contains("full (1 of 1 players)")));
+        drop(a);
+        // It takes a moment until the server knows.
+        let gets_in = |_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            join().is_ok()
+        };
+        assert!((0..60).any(gets_in));
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
     fn only_those_on_the_whitelist_are_in_a_server() {
         let folder = std::env::temp_dir().join(format!("taiga-whitelist-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();

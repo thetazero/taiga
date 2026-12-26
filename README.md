@@ -59,13 +59,20 @@ That's a world you've played alone, by its name in the game. It can also be a fi
   34750f98bd59fcfc946da45aaabe933b Zoë
   # This is only a note.
   ```
+- **With a limit of players**, only so many can play at once. Whoever comes when it's full is told so, and what the limit is. Set it in `taiga-server.json`, which the server writes next to the world when it first starts, and start the server again. `null` is no limit:
+
+  ```json
+  {
+    "max_players": 8
+  }
+  ```
 - **Stop** it with Ctrl+C. It saves the world then, every minute, and when the last player leaves. Don't have the same world open in the game meanwhile.
 - **While nobody's there**, the world stands still. While anyone is, it goes on, even if they pause.
 - **From the internet**, TCP port 24543 has to be open, or forwarded to that computer. `--port` picks another, which goes after the address: `example.org:25000`. Anyone who can reach it can join, so give it a whitelist, or a password, and a long one, as there's no limit to how often someone can guess. The password itself is never sent, but the connection isn't encrypted, so others on the way could still listen in, or take over. A VPN keeps them out. Only join servers whose owner you trust: while you join, they could pretend to be you on another server.
 - **Your things** are saved with the world, wherever it's run. Every version of the game on your computer is the same player, so they're still yours after an update. What makes you that player is the secret key in `player.key`, next to the folder with your worlds. Never send it to anyone. To be the same player on another computer, copy it there together with `player.txt`, before you play there: worlds that you haven't been in since there were keys know you by the number in that one. Keep a copy of both: without the key, you'd be someone new.
 - **How it's doing** is at `/metrics` on TCP port 24544, like `http://example.org:24544/metrics`, for [Prometheus](https://prometheus.io): `rate(taiga_tick_seconds_count[1m])` is the ticks per second, of which there should be 60 while anyone is there. It also tells how long ticks and new chunks take, where the time of a tick goes, and how many players there are. Anyone who can reach that port can read it. `--metrics` picks another.
 - **If it crashes**, it leaves a report in the folder `crashes` next to the world, which says what went wrong and in which version, but not the password. It also writes that to its log. In the container, that's `/data/crashes`, so it's still there after a restart.
-- **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0` or `:0.8.0-rc.2`. It needs a password in the environment variable `TAIGA_PASSWORD`, listens on TCP port 24543, with `/metrics` on 24544, and keeps its world in `/data`, which has to belong to user 1000. For a whitelist too, put it there, and its path in `TAIGA_WHITELIST`, like `/data/whitelist.txt`.
+- **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0` or `:0.8.0-rc.2`. It needs a password in the environment variable `TAIGA_PASSWORD`, listens on TCP port 24543, with `/metrics` on 24544, and keeps its world in `/data`, which has to belong to user 1000. For a whitelist too, put it there, and its path in `TAIGA_WHITELIST`, like `/data/whitelist.txt`. Its settings are in `/data/taiga-server.json`.
 
 | | |
 |---|---|

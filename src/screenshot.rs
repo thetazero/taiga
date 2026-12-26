@@ -521,7 +521,7 @@ impl Options {
                             menu.error = Some("There's already a world called Long winter".into());
                             Screen::Menu(menu)
                         }
-                        "servers" | "unlisted" | "version" => Screen::Menu(menu_with_servers(value)),
+                        "servers" | "unlisted" | "version" | "full" => Screen::Menu(menu_with_servers(value)),
                         "join" | "copied" => {
                             let mut menu = Menu::new(Page::Join, Settings::default());
                             if value == "copied" {
@@ -1415,6 +1415,7 @@ fn menu_with_servers(value: &str) -> Menu {
     let why = match value {
         "unlisted" => NOT_LISTED,
         "version" => "it needs version dev-1a2b3c4d, and you have dev-5e6f7a8b",
+        "full" => "it's full (8 of 8 players). Try again later",
         _ => return menu,
     };
     (menu.error, menu.needs_id) = (Some(format!("Couldn't join: {why}")), value == "unlisted");
