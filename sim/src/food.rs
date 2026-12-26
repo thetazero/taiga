@@ -354,8 +354,19 @@ pub(crate) enum Holder {
     Boat(usize, usize, usize),
 }
 
-/// Water higher than this in the cell of a rack gets to what hangs there.
+/// How high in its cell what hangs on a rack or is on a shelf gets, and what's in a pot, a cast, a crate or a chest lies.
 const HANGS: f32 = 0.5;
+const LIES: f32 = 0.25;
+
+/// How high water in the cell of what holds things has to be to get to those.
+fn floods_from(holder: Block) -> f32 {
+    match holder.in_spruce() {
+        Block::Rack => HANGS,
+        _ if holder.shelf().is_some() => HANGS,
+        _ if holder.is_table() => holder.standing_height(),
+        _ => LIES,
+    }
+}
 
 /// What it's like where something is stored.
 #[derive(Clone, Copy, Debug)]
@@ -588,9 +599,9 @@ pub(crate) fn temperature(
     fires: &[Fire],
     weather: &Weather,
 ) -> f32 {
-    if world.at(p).is_some() {
+    if let Some(holder) = world.at(p) {
         // What's under water is as warm as that.
-        *room = heat.room_temperature(p).filter(|_| !world.is_soaked(p));
+        *room = heat.room_temperature(p).filter(|_| !world.is_flooded(p, floods_from(holder)));
     } else if !fires.iter().any(|f| off(f.pos, p).as_vec3().length() < SAME_ROOM) {
         // Whatever kept it warm has burned down.
         *room = None;
@@ -891,6 +902,15 @@ mod tests {
         assert!(thin.item == RAW && (thin.smoked - 0.5).abs() < 0.01, "{thin:?}");
         let stored = left(RAW, smoky(CRATE), SMOKING * 2.0);
         assert_eq!((stored.item, stored.smoked, stored.dried), (RAW, 0.0, 0.0), "it's in a crate");
+    }
+
+    #[test]
+    fn only_water_that_gets_to_it_makes_what_is_stored_as_cold() {
+        for block in [Block::Rack, Block::Pot, Block::Cast, Block::Crate] {
+            assert!((0.2..=0.5).contains(&floods_from(block)), "{block:?}");
+        }
+        assert!(floods_from(Block::Rack) > floods_from(Block::Pot));
+        assert!(floods_from(Block::PineTable) > 0.6, "it's on top");
     }
 
     #[test]

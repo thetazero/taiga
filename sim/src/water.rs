@@ -277,6 +277,8 @@ pub(crate) struct Flow {
     steps: u32,
     /// Where something was changed that may let water by, or hold it, and whether water was put there.
     pub touched: Vec<(IVec3, bool)>,
+    /// How high up in each column cells were left without the water they had, since then.
+    dried: Places<IVec2, Vec<i32>>,
     /// Where ice formed, or went away.
     pub(crate) frozen: Vec<IVec3>,
     /// Whether it's the water itself that's changing blocks.
@@ -588,6 +590,16 @@ fn merged(mut ranges: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     merged
 }
 
+/// What's left of these ranges without some cells.
+fn without(mut ranges: Vec<(f32, f32)>, cells: &[i32]) -> Vec<(f32, f32)> {
+    for &y in cells {
+        let (floor, ceiling) = (y as f32, y as f32 + 1.0);
+        let around = |(from, to): (f32, f32)| [(from, to.min(floor)), (from.max(ceiling), to)];
+        ranges = ranges.into_iter().flat_map(around).filter(|(from, to)| from < to).collect();
+    }
+    ranges
+}
+
 /// The blocks in a chunk, by their place in it, that water stood on before it could be around them, in worlds from before
 /// that. Without water, it'd hang in the air over them.
 pub(crate) fn dry_under_water(chunk: &Chunk) -> impl Iterator<Item = IVec3> {
@@ -707,16 +719,10 @@ impl World {
         if block == Block::Air && self.is_soaked(p) { Block::Water } else { block }
     }
 
-    /// Have less water in a pool by what's in one of its cells, frozen or not, or it'd come back there.
+    /// Have the water of a cell gone, frozen or not, or it'd come back there.
     fn take_from_pool(&mut self, p: IVec3) {
-        if !self.is_wet_at(p) {
-            return;
-        }
-        let Some(i) = self.flow.pool_at(p) else { return };
-        let there = self.fill(p);
-        let pool = &mut self.flow.pools[i as usize];
-        if pool.kind == Kind::Free {
-            pool.water = (pool.water - there).max(0.0);
+        if self.is_wet_at(p) {
+            self.flow.dried.entry(IVec2::new(p.x, p.z)).or_default().push(p.y);
         }
     }
 
@@ -835,6 +841,7 @@ impl World {
         for (p, poured) in std::mem::take(&mut flow.touched) {
             self.change_column(&mut flow, p, poured);
         }
+        flow.dried = Places::default();
         for p in std::mem::take(&mut flow.frozen) {
             if let Some(i) = flow.pool_at(p) {
                 let pool = &mut flow.pools[i as usize];
@@ -1199,8 +1206,9 @@ impl World {
             .iter()
             .filter(|pool| pool.kind == Kind::Free)
             .map(|pool| (pool.floor as f32, pool.level().min(pool.ceiling as f32)))
-            .chain(poured.then_some((p.y as f32, p.y as f32 + FULL)).filter(|_| known))
             .collect();
+        let mut was = without(was, flow.dried.get(&column).map_or(&[], |dried| dried));
+        was.extend(poured.then_some((p.y as f32, p.y as f32 + FULL)).filter(|_| known));
         let was = merged(was);
         let lost = self.make_column(flow, column, known.then_some(&was));
         let here = flow.pools_in(column).to_vec();
@@ -1486,22 +1494,30 @@ mod tests {
     }
 
     #[test]
-    fn a_dry_room_put_into_a_pond_stays_dry() {
+    fn a_dry_room_put_into_a_pond_stays_dry_and_leaves_the_water_over_it() {
+        const DEEP: i32 = 9;
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let p = IVec3::Y * (made::GROUND + 20);
         for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
-            (-1..=5).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
+            (-1..=DEEP).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
         }
         let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
-        (0..5).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
-        (0..5).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Water));
+        (0..DEEP).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
+        (0..DEEP).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Water));
         tick(&mut sim);
         let room = [Block::Planks, Block::PineChair, Block::Air, Block::Planks];
         (0..).zip(room).for_each(|(y, block)| sim.world.set_soaked(p + IVec3::Y * y, block, None));
         tick(&mut sim);
-        let wet = [0, 1, 2, 3, 4].map(|y| sim.world.is_wet_at(p + IVec3::Y * y));
-        assert_eq!(wet, [false, false, false, false, true]);
+        let wet = (0..DEEP).map(|y| sim.world.is_wet_at(p + IVec3::Y * y));
+        assert_eq!(wet.collect::<Vec<_>>(), (0..DEEP).map(|y| y > 3).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn cells_are_left_out_of_what_was_full() {
+        assert_eq!(without(vec![(2.0, 6.5)], &[3, 4]), [(2.0, 3.0), (5.0, 6.5)]);
+        assert_eq!(without(vec![(2.0, 6.5)], &[2, 6]), [(3.0, 6.0)]);
+        assert_eq!(without(vec![(2.0, 2.5)], &[2]), []);
     }
 
     #[test]
