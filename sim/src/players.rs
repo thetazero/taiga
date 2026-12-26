@@ -775,7 +775,7 @@ mod tests {
         let mut sim = two(2.0);
         let health = |sim: &mut Sim| friend(sim, |sim| sim.vitals.health);
         let at = friend(&mut sim, |sim| sim.player.pos) + Vec3::Y;
-        sim.player.look_at(at.raw());
+        sim.player.look_at(at);
         let dig = Input { dig: true, ..Input::default() };
         sim.tick(&dig);
         let hit = health(&mut sim);
@@ -784,7 +784,7 @@ mod tests {
             let before = health(&mut sim);
             sim.inventory.add(item, 1);
             let at = friend(&mut sim, |sim| sim.player.pos) + Vec3::Y;
-            sim.player.look_at(at.raw());
+            sim.player.look_at(at);
             if throws {
                 sim.throw_spear(item)
             } else {

@@ -244,6 +244,8 @@ fn storm(sheltered: bool, days: f64) -> Sim {
     shelter(&mut sim, feet, Item::Fiber);
     let fire = feet + IVec3::new(-1, 0, -1);
     sim.world.set(fire, Block::LitCampfire);
+    // Or they'd choke on the smoke.
+    sim.world.set(fire + IVec3::Y * 3, Block::Air);
     let hold = |sim: &mut Sim, seconds: f64| {
         for _ in 0..(seconds / 4.0) as u32 {
             sim.fires.insert(fire, 300.0);
