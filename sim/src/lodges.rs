@@ -664,6 +664,8 @@ impl Sim {
     /// So many beavers live at the place for a lodge in the square of a column, whose land is loaded just now, as far as the
     /// lodge needs it: for tests, which would otherwise wait for all of the square's.
     pub(crate) fn settle_beavers(&mut self, near: IVec2, count: usize) {
+        // As a tick would.
+        self.world.time = self.time;
         let square = square_of(ChunkPos::of_block(near.x, near.y));
         let place = place_in(&self.world.land, square).expect("there's a place").middle;
         for pos in ChunkPos::of_block(place.x, place.z).within(REACHES) {
