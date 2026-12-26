@@ -158,6 +158,8 @@ pub struct Menu {
     pub crowd: Waiting,
     /// When they're let back in, if they're out.
     pub back: Option<Instant>,
+    /// What they died of, if that's why they're out of the world that they were in.
+    pub died: Option<&'static str>,
     /// Whether it's gone, or not ready, and they're trying to get back to it.
     pub is_returning: bool,
     /// Whether the world that's played is elsewhere.
@@ -331,6 +333,7 @@ impl Menu {
             opens_in: Duration::ZERO,
             crowd: Waiting::default(),
             back: None,
+            died: None,
             is_returning: false,
             is_guest: false,
             is_paused: true,
@@ -797,6 +800,11 @@ impl Menu {
         shown.into_iter().enumerate().map(|(row, i)| (i, corner + Vec2::new(0.0, row as f32 * ROW))).collect()
     }
 
+    /// How long they're still out.
+    fn back_in(&self) -> Duration {
+        self.back.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()))
+    }
+
     pub fn paint(&self, ui: &mut Painter) {
         let size = ui.size;
         if self.globe.is_none() {
@@ -817,15 +825,17 @@ impl Menu {
         }
         let warning = match self.page {
             Page::Crashed => CRASHED.map(String::from).to_vec(),
-            _ => self.asked.as_ref().map_or_else(Vec::new, warning),
+            _ => match self.died {
+                Some(death) => vec![death.into(), come_back(self.back_in())],
+                None => self.asked.as_ref().map_or_else(Vec::new, warning),
+            },
         };
         if !warning.is_empty() {
             top -= warning.len() as f32 * WARNING_ROW + 10.0;
         }
         if matches!(self.page, Page::Opening | Page::Out) {
             let is_out = self.page == Page::Out;
-            let back = self.back.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
-            let left = if is_out { back } else { self.opens_in };
+            let left = if is_out { self.back_in() } else { self.opens_in };
             // Being let back in is no event.
             let last = last_seconds(left).filter(|_| !is_out);
             let (shown, letter, flash) = last.unwrap_or_else(|| (countdown(left), COUNTDOWN, 0.0));
@@ -962,6 +972,11 @@ impl Menu {
             ui.centered(y, &error.chars().take(fit).collect::<String>(), RED);
         }
     }
+}
+
+/// What those who died are told, if they're out for this much longer.
+fn come_back(left: Duration) -> String {
+    if left.is_zero() { "You can come back now".into() } else { format!("You can come back in {}", countdown(left)) }
 }
 
 #[cfg(test)]
@@ -1271,6 +1286,12 @@ mod tests {
     fn server(address: &str, joined: u64) -> Server {
         let joined = SystemTime::UNIX_EPOCH + Duration::from_secs(joined);
         Server { address: address.into(), name: None, password: None, joined }
+    }
+
+    #[test]
+    fn who_died_is_told_when_they_can_come_back() {
+        assert_eq!(come_back(Duration::from_secs(600)), "You can come back in 10:00");
+        assert_eq!(come_back(Duration::ZERO), "You can come back now");
     }
 
     #[test]

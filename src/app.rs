@@ -26,7 +26,7 @@ use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
     Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, NOT_LISTED, OFF_HAND, ON_CURSOR,
-    Refusal, Sim, UNNAMED, Wait, countdown,
+    Refusal, Sim, UNNAMED, Wait,
 };
 use taiga_sim::{Store, crash, kept, worlds};
 use winit::application::ApplicationHandler;
@@ -127,16 +127,6 @@ struct Joining {
     from: Page,
     failed: String,
     news: Receiver<Joined>,
-}
-
-/// Why the player is no longer in a world elsewhere: they died of this, and are out for so many seconds, or it's gone.
-pub fn why_gone(death: Option<&str>, out_for: u32) -> String {
-    match death {
-        Some(death) if out_for > 0 => {
-            format!("{death} You can come back in {}", countdown(Duration::from_secs(out_for.into())))
-        }
-        _ => "The connection to that world was lost".into(),
-    }
 }
 
 /// A world elsewhere.
@@ -736,9 +726,13 @@ impl App {
             Some(Err(TryRecvError::Disconnected)) => self.fail_to_join(None),
         }
         if self.is_playing && self.client.is_lost() {
-            let why = why_gone(self.client.death, self.client.out_for);
+            let died = self.client.death.filter(|_| self.client.out_for > 0);
+            let back = Instant::now() + Duration::from_secs(self.client.out_for.into());
             let _ = self.client.leave();
-            self.stop_playing(Some(why));
+            self.stop_playing(died.is_none().then(|| "The connection to that world was lost".into()));
+            if let (hud::Screen::Menu(menu), Some(death)) = (&mut self.mode, died) {
+                (menu.died, menu.back) = (Some(death), Some(back));
+            }
         }
     }
 
@@ -1614,8 +1608,6 @@ mod tests {
 
     #[test]
     fn who_died_is_told_how_long_they_are_out() {
-        assert_eq!(why_gone(Some("You were crushed."), 600), "You were crushed. You can come back in 10:00");
-        assert_eq!(why_gone(Some("You were crushed."), 0), "The connection to that world was lost");
         let mut app = new_app(40);
         app.show(Page::Play, None);
         let (told, news) = channel();

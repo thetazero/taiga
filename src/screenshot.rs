@@ -550,7 +550,8 @@ impl Options {
                         // Kicked, who died in a hardcore world, and joining it again.
                         "kicked" => {
                             let mut menu = Menu::new(Page::Main, Settings::default());
-                            menu.error = Some(crate::app::why_gone(Some("You were crushed."), 600));
+                            menu.died = Some("You were crushed.");
+                            menu.back = Some(std::time::Instant::now() + std::time::Duration::from_secs(9 * 60 + 49));
                             Screen::Menu(menu)
                         }
                         "out" => {
