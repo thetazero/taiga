@@ -8,6 +8,7 @@ use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::shape::{SIGN_FACE, sign_board};
 use taiga_sim::signs::{LETTERS, ROWS, rows, type_on};
 use taiga_sim::{Point, Sim};
+use winit::keyboard::PhysicalKey;
 
 /// How far away it's drawn, in blocks. Farther off, the letters are too small to read.
 const SEEN: f32 = 32.0;
@@ -66,22 +67,24 @@ pub struct Writing {
     pub text: String,
     /// What it said before.
     was: String,
-    /// Whether a key was pressed since this opened.
-    is_typed: bool,
+    /// The keys that were pressed since this opened.
+    pressed: Vec<PhysicalKey>,
 }
 
 impl Writing {
     /// On the sign that's here. It starts with what that says now.
     pub fn of(sim: &Sim, at: IVec3) -> Self {
         let was = sim.signs.get(&at).cloned().unwrap_or_default();
-        Self { at, text: was.clone(), was, is_typed: false }
+        Self { at, text: was.clone(), was, pressed: Vec::new() }
     }
 
     /// Whether a key that's pressed, or that repeats as it's held, is for this. One that's held since before isn't: it may
     /// be for walking.
-    pub fn takes(&mut self, repeats: bool) -> bool {
-        self.is_typed |= !repeats;
-        self.is_typed
+    pub fn takes(&mut self, key: PhysicalKey, repeats: bool) -> bool {
+        if !repeats && !self.pressed.contains(&key) {
+            self.pressed.push(key);
+        }
+        self.pressed.contains(&key)
     }
 
     /// What it says now, if that's something else than before. Or else someone who only looks would undo what others write
@@ -118,11 +121,16 @@ impl Writing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use winit::keyboard::KeyCode;
 
     #[test]
     fn keys_held_since_before_are_not_typed() {
         let mut writing = Writing::default();
-        assert_eq!([true, true, false, true].map(|repeats| writing.takes(repeats)), [false, false, true, true]);
+        let [w, shift] = [KeyCode::KeyW, KeyCode::ShiftLeft].map(PhysicalKey::Code);
+        assert!(!writing.takes(w, true));
+        // That others are pressed changes nothing.
+        assert!(writing.takes(shift, false) && !writing.takes(w, true));
+        assert!(writing.takes(w, false) && writing.takes(w, true));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use taiga_sim::climate::{DAYS_IN_YEAR, time_of, year_and_day};
 use taiga_sim::save::Schematic;
-use taiga_sim::signs::type_on;
+use taiga_sim::signs::{LETTERS, ROWS, type_on};
 use taiga_sim::torus::near;
 use taiga_sim::{
     Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Me, Player, PlayerId, Point, Rules, Sim, Vitals, kept, worlds,
@@ -249,8 +249,13 @@ impl Command {
             }
             "write" => {
                 let (at, text) = word(rest);
-                let mut written = String::new();
-                type_on(&mut written, &text.trim().replace(" | ", "\n"));
+                let (mut written, text) = (String::new(), text.trim().replace(" | ", "\n"));
+                type_on(&mut written, &text);
+                if written != text {
+                    return Err(format!(
+                        "a sign has {ROWS} rows of {LETTERS} letters, and only letters that names can have"
+                    ));
+                }
                 Self::Write(place(at)?, written)
             }
             "player" => {
@@ -671,6 +676,9 @@ mod tests {
         assert_eq!(line("bring-player 000000000000001f \"World 1.taiga\" 0.5,1,2"), bring);
         assert_eq!(line("date 1,20 8.5"), Command::Date(1, 20, Some(8.5)));
         assert_eq!(Command::parse("  # nothing"), Ok(None));
+        for wrong in ["write 0,0,0 a | b | c | d | e", "write 0,0,0 Привет"] {
+            assert!(Command::parse(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

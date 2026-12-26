@@ -1032,7 +1032,7 @@ impl App {
             if !event.state.is_pressed() {
                 return false;
             }
-            if !writing.takes(event.repeat) {
+            if !writing.takes(event.physical_key, event.repeat) {
                 return true;
             }
             match &event.logical_key {
@@ -1286,10 +1286,9 @@ impl App {
         }
         self.last_frame = now;
         let input = self.input();
-        let sign = if input.use_held { self.client.sign_to_put() } else { None };
         self.client.frame(input, in_menu, passed, |sim| self.audio.play(sim));
         // Once it's put up, it's written on.
-        if let Some(at) = sign.filter(|&at| self.client.is_writable(at)) {
+        if let Some(at) = self.client.take_new_sign().filter(|&at| self.client.is_writable(at)) {
             self.open_writing(at);
         }
         self.chat.hear(self.client.said());

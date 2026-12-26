@@ -139,7 +139,6 @@ impl Sim {
                 }
             }
             Action::NameAnimal(tag, ref name) => self.name_animal(tag, name),
-            Action::Write(p, ref text) => self.write_sign(p, text),
             Action::PickBlock => self.pick_block(),
             Action::LowerHands => self.hands.lower(),
             Action::CloseInventory => {
@@ -196,6 +195,7 @@ impl Sim {
                 self.inventory.clear_cursor();
                 self.open_chest = None;
             }
+            Action::Write(p, ref text) => self.write_sign(p, text),
             Action::Become(ref character) => self.character = character.checked(),
             Action::AddWaypoint(ref waypoint) => {
                 let mut added = Waypoint { name: String::new(), ..*waypoint };

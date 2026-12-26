@@ -827,17 +827,19 @@ impl Sim {
             || self.boat_in_reach().is_some()
     }
 
-    /// For a client: place what the server is about to.
-    pub(crate) fn place_ahead(&mut self, used: &Use, from: Motion) {
+    /// For a client: place what the server is about to. Returns where, if it's a sign.
+    pub(crate) fn place_ahead(&mut self, used: &Use, from: Motion) -> Option<IVec3> {
         self.standing(from, used, |sim| {
-            let Some((block, target)) = sim.to_place(Some(used.target), used.pressed) else { return };
+            let (block, target) = sim.to_place(Some(used.target), used.pressed)?;
             // How it floats up is only known to the server.
             let floats = |(p, _): (IVec3, Block)| sim.world.at(p).is_some_and(Block::is_water);
             if Item::Block(block) == ICE && sim.placed_ice(target).is_some_and(floats) {
-                return;
+                return None;
             }
+            let sign = if block.is_sign() { sim.placed(block, target).first().map(|&(p, _)| p) } else { None };
             sim.put(block, target);
-        });
+            sign
+        })
     }
 
     /// What would light the campfire or the engine that the player looks at, or that of an engine car that they're in or
@@ -1061,12 +1063,6 @@ impl Sim {
             Click::Write(pos) => Some(pos),
             _ => None,
         }
-    }
-
-    /// Where a sign goes, if the button would put one there now.
-    pub fn sign_to_put(&self) -> Option<IVec3> {
-        let (block, target) = self.to_place(self.target(), true).filter(|(block, _)| block.is_sign())?;
-        self.placed(block, target).first().map(|&(p, _)| p)
     }
 
     /// What the button does with the block that's looked at, rather than with what's in hand by itself.
