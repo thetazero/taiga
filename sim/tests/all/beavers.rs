@@ -169,7 +169,7 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
         let way_in = at(l.middle + l.out - IVec3::Y);
         assert!(way_in == Block::Water || (day > 9.0 && is_frozen(way_in)), "{day}: {way_in:?}");
         assert!((1..=6).all(|i| at(l.middle + l.out * i - IVec3::Y * 2) == Block::Water));
-        assert_eq!(!pile(&sim).is_empty(), day > 9.0);
+        assert!(pile(&sim).is_empty(), "nobody brought any");
         // It holds. Elsewhere, a branch may break under its snow.
         let near = |p: Point| p.distance(l.middle.as_vec3()) < 20.0;
         assert!(sim.falling_blocks.iter().all(|f| f.block.is_leaves() && !near(f.pos)), "{day}");
@@ -226,7 +226,7 @@ fn beavers_sleep_in_their_lodge_and_come_out() {
 }
 
 #[test]
-fn beavers_fell_trees_in_autumn() {
+fn beavers_fell_trees_for_their_pile() {
     let day = 7.5;
     let (mut sim, i) = lodge(day, 45.0);
     take_pile(&mut sim);
@@ -239,7 +239,7 @@ fn beavers_fell_trees_in_autumn() {
     let before = stumps(&sim);
     let took_some = (0..600 * 60).any(|n| {
         sim.time = day * DAY;
-        sim.animals.all[0].food = 0.9;
+        (sim.animals.all[0].food, sim.animals.all[0].fetches) = (0.9, true);
         tick(&mut sim);
         n % 60 == 0 && !pile(&sim).is_empty()
     });
@@ -291,7 +291,7 @@ fn beavers_gnaw_at_houses() {
     }
     let gnawed = (0..600 * 60).any(|_| {
         sim.time = day * DAY;
-        sim.animals.all[0].food = 0.9;
+        (sim.animals.all[0].food, sim.animals.all[0].fetches) = (0.9, true);
         tick(&mut sim);
         posts.iter().any(|&p| sim.world.at(p) == Some(Block::Stump))
     });
@@ -321,11 +321,11 @@ fn lying(sim: &Sim) -> u32 {
     sim.drops.iter().filter(|d| d.item == LOG).map(|d| d.batch.count).sum()
 }
 
-/// Let time pass in autumn until something is so. Returns whether it is.
+/// Let time pass on a warm day until something is so, with beavers that want logs. Returns whether it is.
 fn until(sim: &mut Sim, seconds: u32, is: impl Fn(&Sim) -> bool) -> bool {
     (0..seconds * 60).any(|_| {
         sim.time = 6.5 * DAY;
-        sim.animals.all.iter_mut().for_each(|a| a.food = 0.9);
+        sim.animals.all.iter_mut().for_each(|a| (a.food, a.fetches) = (0.9, true));
         tick(sim);
         is(sim)
     })

@@ -3,6 +3,7 @@
 //! farther away.
 
 use crate::FLAT_SIDES;
+use crate::bank::{self, BANKED};
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
 use crate::body::{Body, GAP, InSnow, Surroundings, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
 use crate::burrows::{Burrows, toward};
@@ -439,6 +440,14 @@ pub struct Animal {
     pub(crate) habit: f32,
     /// Whether it's too cold outside for it, and it has somewhere to go.
     pub(crate) keeps_in: bool,
+    /// Whether it's too cold for a beaver to cut trees, so that it lives on what it banked: see `bank`.
+    #[serde(skip)]
+    pub(crate) holes_up: bool,
+    /// What a beaver banked that isn't on a pile yet, in kcal, and whether it's to get a log for that next.
+    #[serde(skip)]
+    pub(crate) banked: f32,
+    #[serde(skip)]
+    pub fetches: bool,
     /// Whether its bed is too cold for it, and it would rather be in a burrow: see `cold`.
     #[serde(skip)]
     pub(crate) shuns_bed: bool,
@@ -2238,6 +2247,7 @@ impl Sim {
             } else {
                 self.eat_growth(animal, p, meal == Meal::Tree)
             };
+            let feeds = self.bank_some(animal, feeds);
             animal.food = (animal.food + animal.kind.filled_by(feeds)).min(1.0);
             // It takes the next comb right away, if there's one.
             if meal != Meal::Nest || self.world.at(p).and_then(Block::combs).is_none_or(|n| n == 0) {
@@ -2264,6 +2274,21 @@ impl Sim {
             animal.grazed += feeds;
         }
         feeds
+    }
+
+    /// A beaver that cut something with so many kcal banks some of it, until its bank is full. With a pile, it gets a log for
+    /// that. Returns how many it eats.
+    fn bank_some(&mut self, animal: &mut Animal, kcal: f32) -> f32 {
+        let (lodges, at) = (&self.animals.ecology.lodges, animal.pos.xz());
+        if !animal.kind.has_lodge() || !lodges.has_room_for_more(at, animal.banked) {
+            return kcal;
+        }
+        if lodges.has_pile(at) {
+            animal.fetches |= self.animals.random.next() < bank::fetches_after(kcal);
+            return kcal;
+        }
+        animal.banked += animal.kind.counted(kcal * BANKED);
+        kcal * (1.0 - BANKED)
     }
 
     /// The crop that an animal goes to eat, if it gets to any.
@@ -2363,7 +2388,7 @@ impl Sim {
             kind.eats(food) && food != Food::Cones && (grazed <= 0.0 || kind.fattens_on(food))
         };
         let by_water = |p: &IVec3| kind != Kind::Beaver || world.is_by_water(*p);
-        let wants_bark = kind.wants_bark(animal.food);
+        let wants_bark = kind.wants_bark(animal.food) && !animal.holes_up;
         let plants = || world.plants_near(pos, deepest * DIGS_GLADLY, wants);
         let deep_plants = || world.plants_near(pos, deepest, wants);
         let berries = || world.berries_near(pos, deepest);
@@ -2994,7 +3019,6 @@ impl Sim {
                 left: &left,
                 grows: &grows,
                 nest_place: &nest_place,
-                stored: &|lodge| self.world.stored(lodge),
                 alone,
             };
             let Animals { all, ecology, .. } = &mut self.animals;
@@ -3010,7 +3034,7 @@ impl Sim {
                 }
             }
             born.iter().for_each(|new| self.bear(new));
-            self.tend_piles();
+            self.build_unseen();
             self.contend_for_lairs(crate::ecology::DAYS);
             // It's long done by now, unless time was changed.
             self.read_land_on(true);

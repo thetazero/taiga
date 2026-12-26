@@ -23,11 +23,13 @@ pub(super) struct Loaded {
     /// How much of each food source there can be, and like `Region::has`, how much there is, and how many animals.
     pub(super) full: [f32; FOOD],
     pub(super) has: [f32; ALL],
+    /// What beavers banked: see `Regions::read_banks`.
+    pub(super) bank: f32,
 }
 
 impl Default for Loaded {
     fn default() -> Self {
-        Self { size: 0, full: [0.0; FOOD], has: [0.0; ALL] }
+        Self { size: 0, full: [0.0; FOOD], has: [0.0; ALL], bank: 0.0 }
     }
 }
 
@@ -249,6 +251,7 @@ impl Regions {
             let here = self.loaded.get(&region).cloned().unwrap_or_default();
             new.full = here.full;
             new.has = here.has;
+            new.bank = here.bank;
         }
         let waters: Vec<Part> = new.waters.iter().map(|&w| (w as usize, is_loaded)).collect();
         let around = new.size + waters.iter().map(|w| self.size_of(*w)).sum::<u32>();
@@ -345,6 +348,16 @@ impl Regions {
     pub(crate) fn food_at(&self, pos: ChunkPos, food: Food) -> f32 {
         let region = self.region_of(Layer::Land, (super::index(pos.x, pos.z), 0)).expect("it's land");
         self.food_of(self.part_at(region, pos), food as usize).1
+    }
+
+    /// How much beavers banked on loaded land, in kcal.
+    pub(crate) fn banked_here(&self) -> f32 {
+        self.loaded.values().map(|here| here.bank).sum()
+    }
+
+    /// Take away all that beavers banked anywhere.
+    pub(crate) fn empty_banks(&mut self) {
+        self.all.iter_mut().for_each(|region| region.bank = 0.0);
     }
 
     /// How much of a food is left where the regions of loaded land aren't loaded, 0 to 1.

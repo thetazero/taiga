@@ -3,10 +3,11 @@
 //! are, and ice dragons.
 
 use crate::animals::{Animal, Kind, Random};
+use crate::bank::banked_per_eaten;
 use crate::climate::{Season, WINTER, YEAR, day_of_year, season};
 use crate::dragons::is_lair;
 use crate::hash::HashSet;
-use crate::lodges::{Lodge, Lodges};
+use crate::lodges::Lodges;
 use crate::nests::{Egg, Nest};
 use crate::places::same;
 use crate::players::Crowd;
@@ -66,9 +67,7 @@ const EMPTY: f32 = 0.12;
 /// How well fed those are that were just born.
 const BORN_WITH: f32 = 0.6;
 
-/// How many times what it needs a beaver eats of what it stored, at most, and how far from the player it fells trees
-/// without being seen, in blocks.
-const STORED_FEAST: f32 = 1.1;
+/// How far from the player beavers fell trees without being seen, in blocks.
 pub(crate) const UNSEEN: f32 = 100.0;
 
 /// How fat bears usually are at a time of year. They don't eat more than it takes.
@@ -184,8 +183,6 @@ pub(crate) struct Around<'a> {
     /// How many more of a kind there'd be in a day somewhere for each there is, if that's known.
     pub grows: &'a dyn Fn(Flat, Kind) -> Option<f32>,
     pub nest_place: &'a NestPlace<'a>,
-    /// How many blocks of branches are stored in a lodge, if its land is loaded.
-    pub stored: &'a dyn Fn(&Lodge) -> Option<f32>,
     /// Whether they get all that they eat here, as nothing walks to it: see `alone`.
     pub alone: bool,
 }
@@ -317,7 +314,6 @@ impl Ecology {
             left: &|_, _| 0.0,
             grows: &|_, _| None,
             nest_place: &|_, _, _, _| None,
-            stored: &|_| None,
             alone: false,
         };
         let born = self.step(&mut [], &around, time);
@@ -354,20 +350,23 @@ impl Ecology {
         let needs = kind.must_eat() * DAYS;
         // How much it eats, of what it needs.
         let mut gains = 0.0;
-        let lodge = if winter && kind.eats(Food::Branches) { self.lodges.home(at) } else { None };
-        let lodge = lodge.filter(|&i| !self.lodges.all[i].unfinished);
-        if let Some(i) = lodge {
-            // Under the ice.
-            let wanted = needs * burns;
-            let wanted = if animal.food < 1.0 { wanted * STORED_FEAST } else { wanted };
-            gains = self.lodges.eat(i, wanted, (around.stored)(&self.lodges.all[i])) / needs;
+        if animal.holes_up {
+            // What isn't on a pile. It goes and eats the rest by itself.
+            let wanted = kind.counted(uses * needs);
+            let eaten = animal.banked.min(wanted);
+            animal.banked -= eaten;
+            gains = if wanted > 0.0 { uses * eaten / wanted } else { 0.0 };
         } else if !animal.hibernating && !animal.life.tame {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
             let wanted = (room + uses).clamp(0.0, FEAST);
             if around.alone || species.eats.iter().any(|f| f.is_fake()) {
                 gains = wanted * finds((around.left)(at, kind));
-                self.ate.push((kind, at, gains * needs));
+                // A share of all that it cuts isn't eaten.
+                let banks = kind.has_lodge() && self.lodges.has_room_for_more(at, animal.banked);
+                let banked = if banks { gains * needs * banked_per_eaten() } else { 0.0 };
+                animal.banked += kind.counted(banked);
+                self.ate.push((kind, at, gains * needs + banked));
             }
         }
         animal.food = (animal.food + (gains - uses) * DAYS / species.endures).clamp(0.0, kind.holds());
@@ -623,7 +622,6 @@ mod tests {
     /// Loaded land with enough food, and a place for a nest wherever a bird is.
     fn around(nobody: &Crowd) -> Around<'_> {
         Around {
-            stored: &|_| None,
             hunted: nobody,
             is_loaded: &|_| true,
             left: &|_, _| 1.0,

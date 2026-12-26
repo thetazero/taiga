@@ -30,7 +30,7 @@ pub enum Food {
     Bark {
         below: f32,
     },
-    /// What it stored in the water by its lodge. It's all it eats in winter, if it has a lodge.
+    /// What it stored in the water by its lodge, for when it's too cold to cut trees: see `bank`.
     Branches,
     /// What the player sowed.
     Crops,
@@ -340,7 +340,6 @@ const BEAVER: Species = Species {
     full: 0.85,
     young: Young { a_day: 0.5, ..BORN },
     lives: 12.0,
-    fakes: &["stores twigs from nowhere once no trees are left"],
     claws: Claws { gnaws: true, ..digs_at(0.1) },
     ..USUAL
 };

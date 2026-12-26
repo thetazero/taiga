@@ -17,7 +17,7 @@
 //! Food that isn't really there, like insects, has no plants to look at, so it's a number on loaded land too. How hungry
 //! animals are isn't read.
 
-use super::kinds::{FOOD, Food, Layer};
+use super::kinds::{BEAVER, FOOD, Food, Layer};
 use super::real::number;
 use super::{Regions, SIDE, chunk, index, most, square_of};
 use crate::Flat;
@@ -183,6 +183,24 @@ impl Regions {
             None => self.left(pos, food).unwrap_or(1.0),
         };
         self.frost.left_by_animals(square_of(index(pos.x, pos.z)) / (CHUNKS / SIDE) as usize, time, food, left)
+    }
+
+    /// This is all that beavers banked on loaded land: where, and how many kcal.
+    pub(crate) fn read_banks(&mut self, banks: impl Iterator<Item = (Flat, f32)>) {
+        self.loaded.values_mut().for_each(|here| here.bank = 0.0);
+        for (at, kcal) in banks {
+            let region = self.region_near(BEAVER, at);
+            if let Some(here) = region.and_then(|region| self.loaded.get_mut(&region)) {
+                here.bank += kcal;
+            }
+        }
+    }
+
+    /// So many kcal are banked at a place on land that isn't loaded anymore.
+    pub(crate) fn add_to_bank(&mut self, at: Flat, kcal: f32) {
+        if let Some(region) = self.region_near(BEAVER, at) {
+            self.all[region].bank += kcal;
+        }
     }
 
     /// These are all animals on loaded land: each is told by its kind, where it is, and how much of a grown one it is.

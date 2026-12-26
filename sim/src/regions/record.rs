@@ -1,6 +1,6 @@
 //! What becomes of all animals over the years without players, as tables, and what happens to a lake that's fished empty.
 
-use super::kinds::{DEER, Layer, PERCH};
+use super::kinds::{BEAVER, DEER, Layer, PERCH};
 use super::lie::Survey;
 use super::{BAND, BANDS, FOOD, FOODS, KINDS, Regions, SIDE, Tally, YEAR_DAYS, chunk, grows_back, index};
 use crate::Land;
@@ -45,6 +45,8 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 /// - `eaten.csv`: how much each kind ate of what in each year, in kcal, for each band.
 /// - `burns.csv`: how many times as much food as where it's warm each kind used in each year, on average over all of them,
 ///   not counting that those that hibernate use less. `tools/region-numbers.py` needs those.
+/// - `bank.csv`: how much beavers have banked in each band on each day, in kcal, how much that is when it's full, and how many
+///   of them are where it's too cold to cut trees.
 /// - `grows.csv`: how much of each food source grows in a year in each band, in kcal, if it's all eaten as it grows.
 /// - `land.csv`: how much of each square is land.
 /// - `places.csv`: how many are in each square, by the end. x and z are in squares.
@@ -78,6 +80,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     let mut eaten = table(folder, "eaten.csv", "year,row,eater,food,kcal")?;
     let mut food = table(folder, "food.csv", "day,row,food,kcal,full")?;
     let mut burns = table(folder, "burns.csv", "year,animal,burns")?;
+    let mut bank = table(folder, "bank.csv", "day,row,has,full,holed_up")?;
     write_land(folder, &world)?;
     let mut by_dragons = vec![[0.0f64; KINDS.len()]; BANDS];
     let mut colony = Colony::new(seed);
@@ -103,6 +106,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
         if day / YEAR_DAYS + 1 == years {
             write_places(&mut last_year, &format!("{},", day % YEAR_DAYS), &world)?;
         }
+        write_bank(&mut bank, day, &world)?;
         let counts = by_band(&world);
         for (row, count) in dragons_in(&colony, |(_, z)| z / BAND * BAND) {
             writeln!(changes, "{day},{row},{DRAGON},{count},0,0,0,0")?;
@@ -205,6 +209,19 @@ fn write_food(table: &mut Table, day: usize, world: &Regions) -> Result<()> {
         for ((name, ..), [has, full]) in FOODS.iter().zip(foods) {
             writeln!(table, "{day},{},{name},{has:.0},{full:.0}", band * BAND)?;
         }
+    }
+    Ok(())
+}
+
+fn write_bank(table: &mut Table, day: usize, world: &Regions) -> Result<()> {
+    let mut bands = [[0.0f64; 3]; BANDS];
+    for region in &world.all {
+        let holed_up = if region.holed_up { region.count(BEAVER) } else { 0.0 };
+        let sums = bands[region.row() / BAND].iter_mut().zip([region.bank, region.full_bank(), holed_up]);
+        sums.for_each(|(sum, some)| *sum += f64::from(some));
+    }
+    for (band, [has, full, holed_up]) in bands.into_iter().enumerate() {
+        writeln!(table, "{day},{},{has:.0},{full:.0},{holed_up:.0}", band * BAND)?;
     }
     Ok(())
 }

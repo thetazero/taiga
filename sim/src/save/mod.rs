@@ -350,6 +350,7 @@ fn animals(all: &[Animal], names: &BTreeMap<u32, String>) -> Vec<SavedAnimal> {
         kill: a.kill.and_then(kill),
         lair: a.lair.map(|l| l.middle().into()),
         herd: a.herd,
+        banked: a.banked,
     });
     saved.collect()
 }
@@ -488,7 +489,7 @@ impl Sim {
                 .map(|l| Lodge {
                     middle: l.middle,
                     out: l.out,
-                    eaten: Some(l.eaten),
+                    is_banked: l.is_banked,
                     unfinished: l.unfinished,
                     left: l.left,
                     ..Lodge::default()
@@ -764,6 +765,7 @@ impl Sim {
             (animal.carries, animal.herd) = (carried(&a.carries, unclear), a.herd);
             // In older saves, they were still in one.
             animal.leave_herd_if_tame();
+            animal.banked = a.banked;
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
             *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());
             self.animals.all.push(animal);
@@ -795,14 +797,12 @@ impl Sim {
         }
         let ecology = &mut self.animals.ecology;
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
-            if l.eaten.is_none() && l.shown.is_none() && l.outdated {
+            if l.shown.is_none() && l.outdated {
                 // It was never put into the world.
                 continue;
             }
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
-            let not_there = || l.shown.map_or(0.0, |shown| shown.0 as f32 - l.pile);
-            lodge.eaten = l.eaten.unwrap_or_else(not_there);
-            lodge.unfinished = l.unfinished;
+            (lodge.unfinished, lodge.is_banked) = (l.unfinished, l.is_banked);
             // It looks around once its land is loaded.
             lodge.left = Some(l.left.unwrap_or(state.time));
             ecology.lodges.all.push(lodge);
@@ -1345,10 +1345,9 @@ mod tests {
             lodges: vec![Lodge {
                 middle: at + IVec3::X * 500,
                 out,
-                pile: 2.0,
                 outdated: false,
                 shown: Some((1, 0)),
-                eaten: Some(0.5),
+                is_banked: true,
                 unfinished: true,
                 left: Some(300.0),
             }],

@@ -83,6 +83,11 @@ impl Kind {
         ((1.0 - full) / self.filled_by(kcal)).clamp(0.0, 1.0)
     }
 
+    /// How many kcal food with so many counts as for those that are only numbers: as much as it gets from that.
+    pub(crate) fn counted(self, kcal: f32) -> f32 {
+        kcal * self.species().efficiency
+    }
+
     /// How likely a plant is gone once one ate from it: as much goes missing as it eats. A small one leaves most of it.
     pub(crate) fn uses_up(self) -> f32 {
         self.species().efficiency.min(1.0)

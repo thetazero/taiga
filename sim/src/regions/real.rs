@@ -6,7 +6,7 @@
 
 use super::fares::Fares;
 use super::herds::Herd;
-use super::kinds::{FOOD, Food, Goes, KINDS, Layer, layer_of};
+use super::kinds::{BEAVER, FOOD, Food, Goes, KINDS, Layer, layer_of};
 use super::{CHUNKS, Regions, STEPS, chunk, herds, hibernates, index, most};
 use crate::Flat;
 use crate::animals::Kind;
@@ -112,6 +112,15 @@ pub struct Head {
     pub herd: Option<u32>,
     /// How much of a grown one it is, 0 to 1. Otherwise, being born would make a grown one out of nothing.
     pub grown: f32,
+    /// Its share of what the beavers there banked, in kcal.
+    pub banked: f32,
+}
+
+impl Head {
+    /// A grown one, on its own.
+    pub fn new(kind: Kind, at: Flat) -> Self {
+        Self { kind, at, herd: None, grown: 1.0, banked: 0.0 }
+    }
 }
 
 /// How many that is, if it's about so many: at least that, and maybe one more.
@@ -314,11 +323,14 @@ impl Regions {
 
     /// So many of a kind in a region become real, in the part of a chunk that some region has: see `become_real`.
     pub(super) fn take(&mut self, kind: usize, region: usize, to: (usize, usize), count: f32, heads: &mut Vec<Head>) {
-        let (count, left) = become_real(self.all[region].count(kind), count, self.random.next());
+        let there = self.all[region].count(kind);
+        let (count, left) = become_real(there, count, self.random.next());
         self.all[region].set_count(kind, left);
+        let banked = if kind == BEAVER { self.all[region].bank / there.max(count as f32).max(1.0) } else { 0.0 };
+        self.all[region].bank -= banked * count as f32;
         for _ in 0..count {
             let at = self.somewhere_in(kind, to);
-            heads.push(Head { kind: REAL[kind], at, herd: None, grown: 1.0 });
+            heads.push(Head { banked, ..Head::new(REAL[kind], at) });
         }
     }
 
@@ -334,7 +346,7 @@ impl Regions {
         self.all[at].set_count(kind, all.max(0.0));
         for _ in 0..count {
             let at = self.somewhere_in(kind, (i, at));
-            heads.push(Head { kind: REAL[kind], at, herd: Some(tag), grown: 1.0 });
+            heads.push(Head { herd: Some(tag), ..Head::new(REAL[kind], at) });
         }
     }
 
@@ -476,6 +488,7 @@ impl Regions {
             true => self.give_to_herd(kind, region, head.herd, head.grown),
             false => region,
         };
+        self.all[region].bank += head.banked;
         let count = self.all[region].count(kind) + head.grown;
         self.all[region].set_count(kind, count);
     }
@@ -613,6 +626,18 @@ mod tests {
         let mut world = GOOD_LAND.clone();
         world.at(pos(0, 0), false).unwrap().set_count(kind, count);
         world
+    }
+
+    #[test]
+    fn beavers_bring_their_share_of_the_bank_along_and_take_it_back() {
+        let mut world = GOOD_LAND.clone();
+        world.all[0].set_count(BEAVER, 400.0);
+        world.all[0].bank = 4000.0;
+        let heads: Vec<_> = (0..5).flat_map(|x| world.load(pos(x, 0), |kind| kind == Kind::Beaver)).collect();
+        assert!(!heads.is_empty() && heads.iter().all(|head| (head.banked - 10.0).abs() < 0.01));
+        assert!((world.all[0].bank / world.all[0].count(BEAVER) - 10.0).abs() < 0.01);
+        heads.into_iter().for_each(|head| world.leave(head));
+        assert!((world.all[0].bank - 4000.0).abs() < 0.1 && world.all[0].count(BEAVER) == 400.0);
     }
 
     #[test]
