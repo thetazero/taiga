@@ -2,7 +2,7 @@
 
 use crate::common;
 use glam::{IVec2, IVec3};
-use taiga_sim::{Block, Input, Sign, Waypoint};
+use taiga_sim::{Action, Block, Input, Sign, Waypoint};
 
 #[test]
 fn deaths_and_waypoints_are_saved() {
@@ -22,7 +22,10 @@ fn deaths_and_waypoints_are_saved() {
     let mut loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!((&loaded.waypoints, &loaded.deaths), (&sim.waypoints, &sim.deaths));
     loaded.respawn();
-    assert_eq!(loaded.deaths.len(), 1);
+    assert_eq!((loaded.deaths.len(), loaded.times_died), (1, 1));
+    // Taking it off the map doesn't undo it.
+    loaded.act(&Action::RemoveDeath(loaded.deaths[0]));
+    assert_eq!((loaded.deaths.len(), loaded.times_died), (0, 1));
 }
 
 #[test]

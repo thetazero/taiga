@@ -20,6 +20,7 @@ use crate::mesh::{FACES, Mesh, Neighborhood, Vertex};
 use crate::needs;
 use crate::perspective::{Perspective, Viewpoint};
 use crate::precipitation::{self, Precipitation};
+use crate::roster;
 use crate::settings::Settings;
 use crate::shader;
 use crate::shelter::Shelter;
@@ -485,6 +486,8 @@ pub struct Renderer {
     pub sight: Sight,
     pub perspective: Perspective,
     pub debug: Debug,
+    /// Whether to show who's on the server.
+    pub lists_players: bool,
     thermal: Thermal,
     stress: Stress,
     flow_texture: wgpu::Texture,
@@ -562,6 +565,7 @@ impl Renderer {
             sight: Sight::default(),
             perspective: Perspective::default(),
             debug: Debug::default(),
+            lists_players: false,
             thermal,
             stress,
             flow_texture,
@@ -866,12 +870,17 @@ impl Renderer {
     ) {
         let told = self.told(sim);
         self.debug.frames.count(Instant::now());
-        let debug = self.debug;
+        let (debug, lists_players) = (self.debug, self.lists_players);
         self.draw(target, camera, |size, view| {
             let Some(screen) = screen else { return Vec::new() };
             // Under all else.
             let mut out = debug::paint(debug, sim, screen, size, view, &camera.hitboxes);
             out.extend(hud::paint(sim, screen, size, view, &camera.from, &camera.names, told, chat));
+            if lists_players {
+                let mut ui = hud::Painter::new(size);
+                roster::paint(&mut ui, sim);
+                out.extend(ui.out);
+            }
             out
         });
     }

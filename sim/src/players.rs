@@ -161,6 +161,7 @@ own! {
     bed: Option<IVec3> = None,
     waypoints: Vec<Waypoint> = Vec::new(),
     deaths: Vec<IVec2> = Vec::new(),
+    times_died: u32 = 0,
     steps: Vec<Step> = Vec::new(),
     /// What of those was placed, and from where.
     uses: Vec<(Use, Motion)> = Vec::new(),
@@ -188,6 +189,8 @@ pub struct Someone<'a> {
     /// Whether they're alive, and neither looking at the end of the winter nor only around.
     pub is_up: bool,
     pub is_dead: bool,
+    /// How often they died in this world.
+    pub times_died: u32,
     pub(crate) input: &'a Input,
 }
 
@@ -201,7 +204,8 @@ impl Person {
         let Self { id, character, player, inventory, hands, line, sleep, doing, .. } = self;
         let (is_dead, line, sleep) = (self.death.is_some(), line.as_ref(), sleep.as_ref());
         let is_up = is_up(is_dead, self.won, self.arriving, player);
-        Someone { id: *id, character, player, inventory, hands, line, sleep, is_up, is_dead, input: doing }
+        let times_died = self.times_died;
+        Someone { id: *id, character, player, inventory, hands, line, sleep, is_up, is_dead, times_died, input: doing }
     }
 }
 
@@ -216,12 +220,13 @@ pub(crate) struct Look {
     line: Option<Line>,
     sleep: Option<Sleep>,
     is_dead: bool,
+    times_died: u32,
     won: bool,
 }
 
 impl Look {
     fn of(someone: Someone) -> Self {
-        let Someone { id, character, player, inventory, hands, line, sleep, is_up, is_dead, .. } = someone;
+        let Someone { id, character, player, inventory, hands, line, sleep, is_up, is_dead, times_died, .. } = someone;
         let player_spectates = player.is_spectating();
         let (player, hands, inventory) = (player.clone(), hands.clone(), inventory.shown());
         Self {
@@ -233,6 +238,7 @@ impl Look {
             line: line.cloned(),
             sleep: sleep.cloned(),
             is_dead,
+            times_died,
             won: !is_up && !is_dead && !player_spectates,
         }
     }
@@ -243,10 +249,21 @@ impl Look {
 
     /// Someone of whom no more than this is known.
     pub fn person(self) -> Person {
-        let Self { id, character, player, hands, inventory, line, sleep, is_dead, won } = self;
+        let Self { id, character, player, hands, inventory, line, sleep, is_dead, times_died, won } = self;
         // It isn't told of what.
         let death = is_dead.then_some(vitals::FROZE);
-        Person { character, player, hands, inventory, line, sleep, death, won, ..Person::new(id, Vec3::ZERO) }
+        Person {
+            character,
+            player,
+            hands,
+            inventory,
+            line,
+            sleep,
+            death,
+            times_died,
+            won,
+            ..Person::new(id, Vec3::ZERO)
+        }
     }
 }
 
@@ -275,6 +292,7 @@ impl Sim {
             sleep,
             is_up: self.is_up(),
             is_dead,
+            times_died: self.times_died,
             input: doing,
         }
     }
