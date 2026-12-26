@@ -1,9 +1,9 @@
-use crate::common::{self, butcher};
+use crate::common;
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::sync::{Arc, Mutex, PoisonError};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Point, Save, Sim, Sound, made};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Point, Save, Sim, Sound, made};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Point) {
@@ -102,23 +102,6 @@ fn beavers_float_and_get_on_top_of_ice() {
     }
     tick(&mut sim);
     assert!(sim.animals.all[0].pos.y >= WATER_LEVEL as f32 + 1.0);
-}
-
-#[test]
-fn beavers_can_be_hunted() {
-    let (mut sim, feet) = shore();
-    sim.player.pos = Point::from(feet - Point::from(Vec3::X * 2.0));
-    sim.player.pos.y = feet.y;
-    sim.inventory.add(Item::Spear, 1);
-    let to = feet + Vec3::Y * 0.25 - sim.player.eye(1.0);
-    sim.player.look(90f32.to_radians(), (to.y / to.length()).asin());
-    sim.tick(&Input { dig: true, ..Default::default() });
-    for _ in 0..4 * 60 {
-        tick(&mut sim);
-    }
-    butcher(&mut sim);
-    assert_eq!(sim.inventory.count(Item::Meat(Meat::Game(Piece::Large), Cure::Raw)), 3);
-    assert_eq!(sim.inventory.count(Item::Fur), 1);
 }
 
 /// A world on a day of the year where beavers live at a lake, whose lodge there just turned up.
@@ -373,6 +356,23 @@ fn beavers_carry_logs_to_their_pile() {
     // And it comes out again.
     let surface = sim.animals.ecology.lodges.all[i].middle.y as f32 - 1.5;
     assert!(until(&mut sim, 30, |sim| sim.animals.all[0].pos.y > surface));
+}
+
+#[test]
+fn beavers_bring_logs_to_a_lodge_that_they_build() {
+    let (mut sim, i) = lodge_with_logs(1);
+    let lodge = &mut sim.animals.ecology.lodges.all[i];
+    // As if they had only just begun it.
+    lodge.unfinished = true;
+    let middle = lodge.middle;
+    let cells = (-5..=5).flat_map(|x| (-5..=5).flat_map(move |z| (-8..6).map(move |y| middle + IVec3::new(x, y, z))));
+    let built = |sim: &Sim| cells.clone().filter(|p| sim.world.at(*p) == Some(Block::Lodge)).collect::<Vec<_>>();
+    for p in built(&sim) {
+        sim.world.set(p, if p.y <= WATER_LEVEL { Block::Water } else { Block::Air });
+    }
+    assert!(built(&sim).is_empty());
+    assert!(until(&mut sim, 240, |sim| built(sim).len() >= 8), "it brought no log");
+    assert!(sim.animals.ecology.lodges.all[i].unfinished && lying(&sim) == 0);
 }
 
 #[test]

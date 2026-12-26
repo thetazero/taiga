@@ -22,6 +22,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - A PR that could make a tick longer gives the longest tick, before and after.
 - A PR that changes game mechanics a player can see shows them in pictures or videos.
 - Before marking a PR ready, look at its screenshots and fix anything obviously wrong, above all snow: floating, missing or in towers.
+- `README.md` is only for getting started: get the game, build it, run a server. New features don't go in it. A new server setting is a row in `docs/server.md`.
 - This file and `docs/design.md` hold only rules and the user's decisions. No lists of what's built, history, dates or suggestions.
 
 ## Working here

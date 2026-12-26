@@ -170,6 +170,8 @@ saved! {
         ecology_time: Option<f64>,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
+        /// Older saves don't say.
+        times_died: Option<u32>,
         fires: Vec<Fire>,
         engines: Vec<Engine>,
         torches: Vec<Torch>,
@@ -177,6 +179,7 @@ saved! {
         crates: Vec<Crate>,
         chests: Vec<Chest>,
         tables: Vec<Laid>,
+        signs: Vec<Written>,
         sleds: Vec<Sled>,
         boats: Vec<Boat>,
         drops: Vec<Dropped>,
@@ -234,6 +237,8 @@ saved! {
         selected: u32,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
+        /// Older saves don't say.
+        times_died: Option<u32>,
     }
 
     Slots { slots: Vec<Slot>, old: Vec<OldFood>, }
@@ -244,8 +249,17 @@ saved! {
     Fire { at: IVec3, fuel: f32, }
     Engine { at: IVec3, way: IVec3, fuel: f32, }
     Torch { at: IVec3, kind: Name, left: f32, lit: bool, }
-    /// `grown` is from 0 to 1.
-    Crop { at: IVec3, sown: Name, chill: f32, indoors: bool, dark: bool, shade: f32, grown: f32, }
+    /// `grown` is from 0 to 1. Older saves don't say what `ground` it's on.
+    Crop {
+        at: IVec3,
+        sown: Name,
+        chill: f32,
+        indoors: bool,
+        dark: bool,
+        shade: f32,
+        grown: f32,
+        ground: Option<Name>,
+    }
     Crate { at: IVec3, stored: Stored, }
     Stored {
         item: Name,
@@ -267,6 +281,8 @@ saved! {
     Chest { at: IVec3, items: Slots, room: Option<f32>, }
     /// On which table, and in which slot. If it's a candle, `left` is how long it can still burn, in seconds.
     Laid { at: IVec3, slot: u32, stored: Stored, left: Option<f32>, lit: bool, }
+    /// What's on a sign.
+    Written { at: IVec3, text: String, }
     /// A crate that's on something, or a chest, and the planks it's made of, unless that's spruce.
     Loaded { stored: Option<Stored>, chest: Option<Slots>, room: Option<f32>, planks: Option<Name>, }
     /// `kind` is what it's carried as. `coupled` is whether
@@ -405,6 +421,8 @@ saved! {
         pile: f32, shown: Option<(u32, u32)>, outdated: bool,
         /// How much of the top block of its pile is eaten.
         eaten: Option<f32>,
+        /// Whether they're still building it.
+        unfinished: bool,
         /// When its land was last loaded, unless it was as this was saved.
         left: Option<f64>, }
     Nest {
@@ -465,7 +483,7 @@ impl Save {
             )*};
         }
         list! {
-            waypoints deaths fires engines torches crops crates chests tables sleds boats drops heat animals roamers burrows
+            waypoints deaths fires engines torches crops crates chests tables signs sleds boats drops heat animals roamers burrows
             lodges nests hives melting
         }
         lines.push(format!("state {rest:?}"));

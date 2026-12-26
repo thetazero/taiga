@@ -53,6 +53,13 @@ pub(crate) struct Creature {
     pub offers: Option<Item>,
 }
 
+impl Kind {
+    /// How far it keeps from players on its way somewhere: no one who walks there scares it.
+    pub(crate) fn keeps_off(self) -> f32 {
+        WALK_NOISE * self.wary() + 0.7
+    }
+}
+
 impl Creature {
     pub fn player(someone: Someone) -> Self {
         let Someone { id, player, input, .. } = someone;
@@ -236,6 +243,10 @@ mod tests {
         assert!(wolf.notices(&deer) && !wolf.fears(&deer));
         wolf.asleep = true;
         assert!(!wolf.notices(&deer));
+        wolf.asleep = false;
+        let still = |at: glam::Vec3| Creature::animal(0, &Animal::at(Kind::Deer, Point::from(at)));
+        assert!(wolf.notices(&still(glam::Vec3::X * 9.0)));
+        assert!(!wolf.notices(&still(glam::Vec3::new(9.0, -20.0, 0.0))), "it's in a mine far below");
     }
 
     #[test]

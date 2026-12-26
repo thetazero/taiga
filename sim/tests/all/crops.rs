@@ -63,6 +63,19 @@ fn each_crop_is_sown_ripens_and_gives_more_seeds() {
 }
 
 #[test]
+fn a_crop_grows_faster_in_dark_earth() {
+    let grown = [Block::DarkSoil, Block::Soil].map(|ground| {
+        let (mut sim, feet) = field(ground);
+        let p = feet + IVec3::X * 2;
+        sim.world.set(p, Sown::Barley.stage(0));
+        sim.crops.insert(p, Crop::default());
+        run(&mut sim, 1.0);
+        sim.crops[&p].growth.grown
+    });
+    assert!(grown[1] > 0.0 && (1.9..2.1).contains(&(grown[0] / grown[1])), "{grown:?}");
+}
+
+#[test]
 fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
     for berry in Berry::ALL {
         let (bare, ripe, berries) = (berry.bush(Bush::Bare), berry.bush(Bush::Ripe), Item::Berries(berry));

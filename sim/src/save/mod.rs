@@ -426,6 +426,7 @@ impl Sim {
                     indoors: c.indoors,
                     dark: c.sky.is_none(),
                     shade: c.sky.map_or(0.0, |sky| 1.0 - sky),
+                    ground: c.ground.map(|b| b.name().into()),
                 })
                 .collect(),
             crates: self.crates.iter().map(|(&at, s)| Crate { at, stored: stored(s) }).collect(),
@@ -441,6 +442,7 @@ impl Sim {
                     })
                 })
                 .collect(),
+            signs: self.signs.iter().map(|(&at, text)| Written { at, text: text.clone() }).collect(),
             sleds: self
                 .sleds
                 .iter()
@@ -482,7 +484,14 @@ impl Sim {
                 .lodges
                 .all
                 .iter()
-                .map(|l| Lodge { middle: l.middle, out: l.out, eaten: Some(l.eaten), left: l.left, ..Lodge::default() })
+                .map(|l| Lodge {
+                    middle: l.middle,
+                    out: l.out,
+                    eaten: Some(l.eaten),
+                    unfinished: l.unfinished,
+                    left: l.left,
+                    ..Lodge::default()
+                })
                 .collect(),
             nests: ecology
                 .nests
@@ -648,7 +657,8 @@ impl Sim {
             let Some(sown) = known(Sown::named(&c.sown), &c.sown, unclear) else { continue };
             let sky = (!c.dark).then_some(1.0 - c.shade);
             let growth = Growth { grown: c.grown, chill: c.chill };
-            let crop = crate::Crop { sown, growth, indoors: c.indoors, sky };
+            let ground = c.ground.as_ref().and_then(|name| known(Block::named(name), name, unclear));
+            let crop = crate::Crop { sown, growth, indoors: c.indoors, sky, ground };
             self.crops.insert(c.at, crop);
         }
         for c in &state.crates {
@@ -666,6 +676,7 @@ impl Sim {
                 *slot = Some(tables::Thing { stored, candle });
             }
         }
+        self.signs.extend(state.signs.iter().map(|s| (s.at, s.text.clone())));
         for s in &state.sleds {
             let animal = (s.puller > 0).then_some(Puller::Animal(s.puller));
             let pulled = animal.or(s.pulled.then_some(Puller::Player(self.id)));
@@ -790,6 +801,7 @@ impl Sim {
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
             let not_there = || l.shown.map_or(0.0, |shown| shown.0 as f32 - l.pile);
             lodge.eaten = l.eaten.unwrap_or_else(not_there);
+            lodge.unfinished = l.unfinished;
             // It looks around once its land is loaded.
             lodge.left = Some(l.left.unwrap_or(state.time));
             ecology.lodges.all.push(lodge);
@@ -1137,6 +1149,7 @@ macro_rules! shared {
 
 shared! {
     pos yaw pitch falling health warmth food death died_at winters won bed inventory selected waypoints deaths
+    times_died
 }
 
 /// What's saved of any player. Also returns all that they have. There may have been no room for some of it.
@@ -1161,8 +1174,14 @@ fn guest(p: &Person) -> (Guest, Inventory) {
         selected: p.inventory.selected() as u32,
         waypoints: waypoints(&p.waypoints),
         deaths: p.deaths.clone(),
+        times_died: Some(p.times_died),
     };
     (guest, inventory)
+}
+
+/// At least as often as it's on their map, if it wasn't counted yet.
+fn times_died(g: &Guest) -> u32 {
+    g.times_died.unwrap_or(g.deaths.len() as u32)
 }
 
 fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
@@ -1181,6 +1200,7 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     p.inventory.select(g.selected as usize);
     p.waypoints = g.waypoints.iter().map(waypoint).collect();
     p.deaths = g.deaths.clone();
+    p.times_died = times_died(g);
     p
 }
 
@@ -1239,6 +1259,13 @@ mod tests {
     use crate::climate::WINTER;
     use crate::{DAY, made};
 
+    #[test]
+    fn older_saves_have_as_many_deaths_as_are_on_the_map() {
+        let old = Guest { deaths: vec![glam::IVec2::ZERO; 2], ..Guest::default() };
+        assert_eq!(times_died(&old), 2);
+        assert_eq!(times_died(&Guest { times_died: Some(5), ..old }), 5);
+    }
+
     /// Something of everything.
     fn everything() -> (State, Chunk) {
         let at = IVec3::new(3, 80, 5);
@@ -1282,6 +1309,7 @@ mod tests {
             ecology_time: Some(12_300.0),
             waypoints: vec![Waypoint { at: at.truncate(), sign: n("house"), name: "home sweet home".into() }],
             deaths: vec![at.truncate()],
+            times_died: Some(3),
             fires: vec![Fire { at, fuel: 100.0 }],
             engines: vec![],
             torches: vec![Torch { at, kind: n("torch"), left: 50.0, lit: true }],
@@ -1289,6 +1317,7 @@ mod tests {
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
             tables: vec![],
+            signs: vec![Written { at, text: "Keep out".into() }],
             sleds: vec![Sled { pos: at.as_dvec3(), yaw: 1.0, crates: vec![Some(loaded), None], ..Sled::default() }],
             boats: vec![Boat { pos: at.as_dvec3(), water: 0.5, sections: vec![section; 3], ..Boat::default() }],
             drops: vec![Dropped { item: n("stick"), count: 3, pos: at.as_dvec3(), age: 4.0, ..Dropped::default() }],
@@ -1311,6 +1340,7 @@ mod tests {
                 outdated: false,
                 shown: Some((1, 0)),
                 eaten: Some(0.5),
+                unfinished: true,
                 left: Some(300.0),
             }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],

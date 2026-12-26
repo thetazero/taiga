@@ -2,17 +2,20 @@
 
 use crate::SEED;
 use crate::book::Book;
-use crate::cold::Cold;
+use crate::chat::Chat;
+use crate::cold::{Cold, Glow};
 use crate::command::Command;
 use crate::debug::Debug;
 use crate::hud::{self, Naming, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
+use crate::perspective::Perspective;
 use crate::render::{Renderer, open_gpu};
 use crate::scout;
 use crate::servers::Server;
 use crate::settings::{Setting, Settings};
 use crate::sight::Sight;
+use crate::signs::Writing;
 use crate::staging::{self, Moored, full_crate};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
@@ -20,6 +23,7 @@ use std::time::{Duration, Instant, SystemTime};
 use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
 use taiga_sim::character::Feature;
+use taiga_sim::chat::Said;
 use taiga_sim::client::Seen;
 use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::food::{Batch, Stored};
@@ -95,7 +99,7 @@ pub struct Options {
     clear: Option<[i32; 3]>,
     /// Trees to grow before then: from which saplings, where, to which stage, and how high, or 0 for as high as it is then.
     grow: Vec<(Block, i32, i32, Stage, i32)>,
-    /// How warm the player is, 0 to 100.
+    /// How warm the player is, 0 to 100. With `--frames`, they stay that warm, and it shows.
     warmth: Option<f32>,
     /// How long the player has slept in the bed they look at, in seconds.
     asleep: Option<f32>,
@@ -113,8 +117,12 @@ pub struct Options {
     out_for: Option<u32>,
     settings: Settings,
     hud: Option<Screen>,
+    /// What was said just before.
+    said: Vec<Said>,
     sight: Sight,
+    perspective: Perspective,
     debug: Debug,
+    lists_players: bool,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     /// What to put in crates, racks, casts and pots after that, or on tables and shelves, where each goes in the next slot: how many of what, and where those are. Charcoal may go
@@ -452,6 +460,13 @@ impl Options {
                         }
                     }
                 }
+                "--perspective" => {
+                    options.perspective = match value.as_str() {
+                        "behind" => Perspective::Behind,
+                        "facing" => Perspective::Facing,
+                        _ => return None,
+                    }
+                }
                 "--stress" => options.see(Sight::Stress, value)?,
                 "--flow" => options.see(Sight::Flow, value)?,
                 "--put" => options.put = boxes(value)?,
@@ -492,10 +507,22 @@ impl Options {
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
+                        // Who's on the server, as with Tab held.
+                        "players" => {
+                            options.lists_players = true;
+                            Screen::Playing
+                        }
                         "inventory" => Screen::Inventory(Open::default()),
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
                         // Of what's looked at.
                         "naming" => Screen::Naming(Naming::default()),
+                        // The sign that's looked at.
+                        "writing" => Screen::Writing(Writing::default()),
+                        // What was said shows, and in the first, more is typed.
+                        "chat" | "said" => {
+                            options.said = some_chat();
+                            if value == "chat" { Screen::Chat("On my way".into()) } else { Screen::Playing }
+                        }
                         "command" => Screen::Command(Command::of("/weather s")),
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
@@ -537,10 +564,26 @@ impl Options {
                             menu.loaded = 40;
                             Screen::Menu(menu)
                         }
-                        "opening" => {
+                        // With the server gone meanwhile, or not.
+                        "opening" | "opens" | "returning" => {
                             let mut menu = Menu::new(Page::Opening, Settings::default());
-                            let left = std::time::Duration::from_secs(3 * 3600 + 25 * 60 + 7);
-                            menu.opens = Some(std::time::Instant::now() + left);
+                            let long = std::time::Duration::from_secs(3 * 3600 + 25 * 60 + 7);
+                            let left = if value == "opens" { std::time::Duration::from_millis(2900) } else { long };
+                            menu.crowd = taiga_sim::Waiting { names: vec!["Zoë".into(), "Max".into()], more: 3 };
+                            menu.opens_in = left;
+                            menu.is_returning = value == "returning";
+                            Screen::Menu(menu)
+                        }
+                        // Kicked, who died in a hardcore world, and joining it again.
+                        "kicked" => {
+                            let mut menu = Menu::new(Page::Main, Settings::default());
+                            menu.died = Some("You were crushed.");
+                            menu.back = Some(std::time::Instant::now() + std::time::Duration::from_secs(9 * 60 + 49));
+                            Screen::Menu(menu)
+                        }
+                        "out" => {
+                            let mut menu = Menu::new(Page::Out, Settings::default());
+                            menu.back = Some(std::time::Instant::now() + std::time::Duration::from_secs(9 * 60 + 49));
                             Screen::Menu(menu)
                         }
                         "password" | "wrong" => {
@@ -1089,6 +1132,8 @@ pub fn take(options: &mut Options) {
             if let Some(character) = options.characters.get(n) {
                 sim.act(&Action::Become(character.clone()));
             }
+            // To have something in the list.
+            sim.times_died = [2, 0, 14][n % 3];
             // So that they can eat.
             sim.vitals.food = 50.0;
             for &item in has {
@@ -1186,8 +1231,12 @@ pub fn take(options: &mut Options) {
     sim.notice_move();
     let renderer = &mut viewer.renderer;
     renderer.sight = options.sight;
+    renderer.perspective = options.perspective;
     renderer.debug = options.debug;
+    renderer.lists_players = options.lists_players;
     renderer.flow.renew();
+    // It has no time to fade.
+    renderer.glow = Glow::default();
     let updates = match options.sight {
         Sight::Stress => Stress::UPDATES,
         Sight::Thermal => Thermal::UPDATES,
@@ -1235,6 +1284,9 @@ pub fn take(options: &mut Options) {
     if let Some(Screen::Naming(naming)) = &mut options.hud {
         *naming = Naming::of(&sim).expect("no animal is looked at that can be named");
     }
+    if let Some(Screen::Writing(writing)) = &mut options.hud {
+        *writing = Writing::of(&sim, sim.sign_to_write().expect("no sign is looked at"));
+    }
     viewer.update(&sim);
     if let Some((count, speed)) = options.frames {
         let view = texture.create_view(&Default::default());
@@ -1244,6 +1296,7 @@ pub fn take(options: &mut Options) {
             let part = frame % frames_per_tick;
             for _ in 0..if part == 0 { options.frame_ticks.unwrap_or(1) } else { 0 } {
                 pass(&mut sim, TICK);
+                sim.vitals.warmth = options.warmth.unwrap_or(sim.vitals.warmth);
                 // Where the eye was set to be, not where they fell to.
                 let way = sim.player.look_direction().with_y(0.0).normalize_or_zero();
                 sim.player.pos = sim.player.previous_pos;
@@ -1254,20 +1307,25 @@ pub fn take(options: &mut Options) {
             let Viewer { renderer, seen, .. } = &mut viewer;
             let t = (part + 1) as f32 / frames_per_tick as f32;
             let mut camera = renderer.camera(seen, t, false);
-            camera.cold = Cold::default();
-            renderer.show(&view, &camera, seen, None);
+            if options.warmth.is_none() {
+                camera.cold = Cold::default();
+            }
+            renderer.show(&view, &camera, seen, None, &Chat::default());
             develop(&format!("{name}-{frame:03}.png"), &device, &queue, &texture);
         }
     }
     let Viewer { mut renderer, seen, .. } = viewer;
     let view = texture.create_view(&Default::default());
+    // Not before all that takes long, or it would have faded.
+    let mut chat = Chat::default();
+    chat.hear(std::mem::take(&mut options.said));
     let mut draw = || {
         let mut camera = renderer.camera(&seen, 1.0, options.hud.as_ref().is_some_and(Screen::is_in_world));
         if options.eye.is_some() {
             // It isn't the player who's looking.
             camera.cold = Cold::default();
         }
-        renderer.show(&view, &camera, &seen, options.hud.as_ref());
+        renderer.show(&view, &camera, &seen, options.hud.as_ref(), &chat);
     };
     draw();
     if options.time > 0 {
@@ -1399,6 +1457,20 @@ pub fn write(file: &str, (width, height): (u32, u32), pixels: &[u8]) {
     let mut writer = encoder.write_header().expect("couldn't write the file");
     writer.write_image_data(pixels).expect("couldn't write the file");
 }
+
+/// Some of all that can be said.
+fn some_chat() -> Vec<Said> {
+    let event = |what: &str| Said::Event(what.into());
+    let message = |name: &str, text: &str| Said::Message { name: name.into(), text: text.into() };
+    vec![
+        event("Zoë joined."),
+        message("Zoë", "Hello! Where is everyone?"),
+        message("Bo", "At the lake east of the start, by the two big spruces. Bring some wood, it's getting cold"),
+        event("A bear killed Bo."),
+        event("Ida left."),
+    ]
+}
+
 /// Where a world is picked, with some of each kind, and what may go wrong.
 fn menu_with_servers(value: &str) -> Menu {
     let ago = |hours: u64| SystemTime::now() - Duration::from_secs(hours * 3600);
@@ -1417,14 +1489,14 @@ fn menu_with_servers(value: &str) -> Menu {
         password: None,
         joined: ago(hours),
     };
-    let servers = [("example.org", None, 1), ("192.168.1.30:25000", Some("Cabin"), 30)];
+    let servers = [("example.org", None, 1), ("203.0.113.7:25000", Some("Cabin"), 30)];
     menu.list_servers(servers.map(server).into());
     menu.list_nearby(vec![Nearby { name: "Long winter".into(), address: "192.168.1.24".into() }]);
+    menu.select_last_played();
     let why = match value {
         "unlisted" => NOT_LISTED,
         "full" => "it's full (8 of 8 players). Try again later",
         "version" => "it needs version dev-1a2b3c4d, and you have dev-5e6f7a8b",
-        "full" => "it's full (8 of 8 players). Try again later",
         "starting" => "it's still starting up (40%). Try again soon",
         _ => return menu,
     };

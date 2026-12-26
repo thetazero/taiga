@@ -137,7 +137,8 @@ fn sways(sim: &Sim, is_left: bool, t: f32) -> Vec3 {
     Vec3::new(0.0, 0.25 - under, off) * SWAYS * climbing::smooth(hold.firm)
 }
 
-fn are_seen(sim: &Sim) -> bool {
+/// Whether the player is up, with a body whose hands they see.
+pub fn are_seen(sim: &Sim) -> bool {
     sim.sleep.is_none() && sim.death.is_none() && !sim.player.is_spectating()
 }
 

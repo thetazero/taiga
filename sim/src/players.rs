@@ -8,11 +8,12 @@
 use crate::animals::is_clear;
 use crate::body::GAP;
 use crate::chunk::HEIGHT;
-use crate::hands::Use;
+use crate::hands::{Use, march};
 use crate::heat::Here;
 use crate::key::Me;
 use crate::ladders::Hold;
 use crate::player::Input;
+use crate::shape::in_snow;
 use crate::sleds::Puller;
 use crate::{
     Character, ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals,
@@ -160,6 +161,7 @@ own! {
     bed: Option<IVec3> = None,
     waypoints: Vec<Waypoint> = Vec::new(),
     deaths: Vec<IVec2> = Vec::new(),
+    times_died: u32 = 0,
     steps: Vec<Step> = Vec::new(),
     /// What of those was placed, and from where.
     uses: Vec<(Use, Motion)> = Vec::new(),
@@ -187,6 +189,8 @@ pub struct Someone<'a> {
     /// Whether they're alive, and neither looking at the end of the winter nor only around.
     pub is_up: bool,
     pub is_dead: bool,
+    /// How often they died in this world.
+    pub times_died: u32,
     pub(crate) input: &'a Input,
 }
 
@@ -200,7 +204,8 @@ impl Person {
         let Self { id, character, player, inventory, hands, line, sleep, doing, .. } = self;
         let (is_dead, line, sleep) = (self.death.is_some(), line.as_ref(), sleep.as_ref());
         let is_up = is_up(is_dead, self.won, self.arriving, player);
-        Someone { id: *id, character, player, inventory, hands, line, sleep, is_up, is_dead, input: doing }
+        let times_died = self.times_died;
+        Someone { id: *id, character, player, inventory, hands, line, sleep, is_up, is_dead, times_died, input: doing }
     }
 }
 
@@ -215,12 +220,13 @@ pub(crate) struct Look {
     line: Option<Line>,
     sleep: Option<Sleep>,
     is_dead: bool,
+    times_died: u32,
     won: bool,
 }
 
 impl Look {
     fn of(someone: Someone) -> Self {
-        let Someone { id, character, player, inventory, hands, line, sleep, is_up, is_dead, .. } = someone;
+        let Someone { id, character, player, inventory, hands, line, sleep, is_up, is_dead, times_died, .. } = someone;
         let player_spectates = player.is_spectating();
         let (player, hands, inventory) = (player.clone(), hands.clone(), inventory.shown());
         Self {
@@ -232,6 +238,7 @@ impl Look {
             line: line.cloned(),
             sleep: sleep.cloned(),
             is_dead,
+            times_died,
             won: !is_up && !is_dead && !player_spectates,
         }
     }
@@ -242,10 +249,21 @@ impl Look {
 
     /// Someone of whom no more than this is known.
     pub fn person(self) -> Person {
-        let Self { id, character, player, hands, inventory, line, sleep, is_dead, won } = self;
+        let Self { id, character, player, hands, inventory, line, sleep, is_dead, times_died, won } = self;
         // It isn't told of what.
         let death = is_dead.then_some(vitals::FROZE);
-        Person { character, player, hands, inventory, line, sleep, death, won, ..Person::new(id, Vec3::ZERO) }
+        Person {
+            character,
+            player,
+            hands,
+            inventory,
+            line,
+            sleep,
+            death,
+            times_died,
+            won,
+            ..Person::new(id, Vec3::ZERO)
+        }
     }
 }
 
@@ -274,6 +292,7 @@ impl Sim {
             sleep,
             is_up: self.is_up(),
             is_dead,
+            times_died: self.times_died,
             input: doing,
         }
     }
@@ -306,6 +325,30 @@ impl Sim {
     /// Whether nothing solid is between two points.
     pub fn is_clear(&self, from: Point, to: Point) -> bool {
         is_clear(&self.world, from, to)
+    }
+
+    /// How far one can go from a point that way, up to `reach`, before anything solid or snow is less than `room` away.
+    pub fn room_toward(&self, from: Point, way: Vec3, reach: f32, room: f32) -> f32 {
+        let corners = (0..8).map(|i| Vec3::from([1, 2, 4].map(|side| if i & side == 0 { -room } else { room })));
+        corners.map(|corner| self.free_toward(from + corner, way, reach)).fold(reach, f32::min)
+    }
+
+    /// The same without any room.
+    fn free_toward(&self, from: Point, way: Vec3, reach: f32) -> f32 {
+        let hit = |(p, enters): (IVec3, f32)| {
+            // Nobody knows what's there.
+            let Some(block) = self.world.at(p) else { return Some(enters) };
+            let parts = if block.is_solid() {
+                self.world.shape(p)
+            } else {
+                // Only the snow around it, if there's any.
+                let layers = self.world.snow_at(p).map_or(0, |snow| snow.0);
+                in_snow(vec![], layers).into_iter().map(|snow| snow.moved(p.as_vec3())).collect()
+            };
+            parts.into_iter().filter_map(|part| Some(part.hit(from, way)?.0)).min_by(f32::total_cmp)
+        };
+        let entered = march(from, way, reach).map(|step| (step.pos, step.enters));
+        std::iter::once((from.floor().as_ivec3(), 0.0)).chain(entered).find_map(hit).map_or(reach, |far| far.min(reach))
     }
 
     /// Who's the closest to a point.
@@ -665,6 +708,37 @@ mod tests {
 
     fn ticks(sim: &mut Sim, count: u32) {
         (0..count).for_each(|_| sim.pass());
+    }
+
+    #[test]
+    fn walls_and_trees_are_in_the_way_but_grass_isnt() {
+        let mut sim = made::sim(1, 1);
+        let cell = sim.player.pos.floor().as_ivec3() + IVec3::Y * 40;
+        let from = Point::from(cell.as_vec3() + 0.5);
+        let blocks = [Block::Air, Block::TallGrass3, Block::Planks, Block::SpruceLeaves, Block::SpruceLog];
+        for (block, far) in blocks.into_iter().zip([4.0, 4.0, 2.4, 2.4, 2.4]) {
+            sim.world.set(cell + IVec3::X * 3, block);
+            let room = sim.room_toward(from, Vec3::X, 4.0, 0.1);
+            assert!((room - far).abs() < 1e-3, "{room} to {block:?}");
+        }
+        // Neither is what's in snow, over that.
+        let over_snow = from + Vec3::Y * 0.2;
+        for block in [Block::SnowyGrass2, Block::Torch] {
+            sim.world.set(cell + IVec3::X * 3, block);
+            if block == Block::Torch {
+                sim.world.bury(cell + IVec3::X * 3, 2);
+            }
+            assert!(sim.world.snow_at(cell + IVec3::X * 3).is_some());
+            assert_eq!(sim.room_toward(over_snow, Vec3::X, 4.0, 0.1), 4.0, "over {block:?}");
+            let into_snow = sim.room_toward(from + Vec3::Y * -0.3, Vec3::X, 4.0, 0.1);
+            assert!((into_snow - 2.4).abs() < 1e-3, "{into_snow} to the snow around {block:?}");
+        }
+        // It isn't straight ahead, but too close to get by.
+        sim.world.set(cell + IVec3::X * 3, Block::Air);
+        sim.world.set(cell + IVec3::new(2, 1, 0), Block::Planks);
+        let from = from + Vec3::Y * 0.3;
+        assert_eq!(sim.room_toward(from, Vec3::X, 4.0, 0.1), 4.0);
+        assert!(sim.room_toward(from, Vec3::X, 4.0, 0.3) < 1.5);
     }
 
     #[test]

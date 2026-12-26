@@ -1,6 +1,7 @@
 //! What's drawn over the world: how the player is doing, what they carry, and the inventory.
 
 use crate::book::Book;
+use crate::chat::Chat;
 use crate::clicks::Clicks;
 use crate::command::Command;
 use crate::figure;
@@ -8,6 +9,8 @@ use crate::map::{self, Map};
 use crate::menu::{Menu, Page};
 use crate::mesh::{self, FACES};
 use crate::models::Model;
+use crate::perspective::Viewpoint;
+use crate::signs::Writing;
 use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 use taiga_sim::character::LONGEST_NAME;
@@ -44,7 +47,10 @@ pub enum Screen {
     Inventory(Open),
     Map(Map),
     Naming(Naming),
+    Writing(Writing),
     Command(Command),
+    /// What's being typed to say to everyone.
+    Chat(String),
 }
 
 /// What a tame animal is about to be called.
@@ -70,17 +76,17 @@ impl Naming {
         ui.boxed(at - 1.0, size + 2.0, None, GRAY);
         let [r, g, b, _] = PANEL;
         ui.boxed(at, size, None, [r, g, b, 255]);
-        text_field(ui, at + Vec2::new(4.0, 5.0), &self.name);
+        text_field(ui, at + Vec2::new(4.0, 5.0), "Name", &self.name);
     }
 }
 
-/// A name that's being typed, and where the next letter goes.
-pub fn text_field(ui: &mut Painter, at: Vec2, name: &str) {
-    if name.is_empty() {
-        ui.text(at.x + 4.0, at.y, "Name", GRAY);
+/// What's being typed, and where the next letter goes. Until there's one, it says what it's for.
+pub fn text_field(ui: &mut Painter, at: Vec2, what: &str, typed: &str) {
+    if typed.is_empty() {
+        ui.text(at.x + 4.0, at.y, what, GRAY);
     }
-    ui.text(at.x, at.y, name, WHITE);
-    let end = at.x + name.chars().count() as f32 * LETTER;
+    ui.text(at.x, at.y, typed, WHITE);
+    let end = at.x + typed.chars().count() as f32 * LETTER;
     ui.rect(end, at.y - 1.0, 1.0, LETTER + 2.0, WHITE);
 }
 
@@ -229,23 +235,8 @@ impl Painter {
     /// With letters this many times the size.
     pub fn big_text(&mut self, x: f32, y: f32, size: f32, text: &str, color: Color) {
         for (i, c) in text.chars().enumerate() {
-            let code = c as usize;
-            let rows = match code {
-                0..0x80 => font8x8::legacy::BASIC_LEGACY[code],
-                0xA0..0x100 => font8x8::legacy::LATIN_LEGACY[code - 0xA0],
-                _ => continue,
-            };
-            for (row, bits) in rows.into_iter().enumerate() {
-                // Pixels in a row are one box.
-                let mut from = 0;
-                while from < 8 {
-                    let length = (bits >> from).trailing_ones() as usize;
-                    if length > 0 {
-                        let left = x + (i as f32 * LETTER + from as f32) * size;
-                        self.rect(left, y + row as f32 * size, length as f32 * size, size, color);
-                    }
-                    from += length.max(1);
-                }
+            for [from, row, length] in strokes(c) {
+                self.rect(x + (i as f32 * LETTER + from) * size, y + row * size, length * size, size, color);
             }
         }
     }
@@ -258,14 +249,39 @@ impl Painter {
     }
 }
 
-/// `named` is what other players are called and where that goes, and `told` is what's told about what's looked at.
+/// The pixels of a letter, of which those in a row are one: how far right and down that begins, and how long it is.
+pub fn strokes(c: char) -> Vec<[f32; 3]> {
+    let code = c as usize;
+    let rows = match code {
+        0..0x80 => font8x8::legacy::BASIC_LEGACY[code],
+        0xA0..0x100 => font8x8::legacy::LATIN_LEGACY[code - 0xA0],
+        _ => return Vec::new(),
+    };
+    let mut strokes = Vec::new();
+    for (row, bits) in rows.into_iter().enumerate() {
+        let mut from = 0;
+        while from < 8 {
+            let length = (bits >> from).trailing_ones() as usize;
+            if length > 0 {
+                strokes.push([from as f32, row as f32, length as f32]);
+            }
+            from += length.max(1);
+        }
+    }
+    strokes
+}
+
+/// `named` is what other players are called and where that goes, `told` is what's told about what's looked at, and `chat` is
+/// what was said.
 pub fn paint(
     sim: &Sim,
     screen: &Screen,
     size: (u32, u32),
     view_proj: &Mat4,
+    from: &Viewpoint,
     named: &[(Vec3, String)],
     told: Option<String>,
+    chat: &Chat,
 ) -> Vec<Vertex> {
     let layout = Layout { chest: sim.open_chest.is_some(), ..Layout::new(size) };
     let mut ui = Painter::new(size);
@@ -286,8 +302,10 @@ pub fn paint(
         let shut = (sleep.time / SHUT).min(1.0);
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [4, 5, 10, (shut * 215.0) as u8]);
     } else if is_aiming {
-        aim(&mut ui, sim, view_proj);
-        if let Some(text) = told.or_else(|| sim.boat_lacks()) {
+        aim(&mut ui, sim, view_proj, from);
+        if from.is_aimed()
+            && let Some(text) = told.or_else(|| sim.boat_lacks())
+        {
             beside_crosshair(&mut ui, &text);
         }
     }
@@ -341,8 +359,12 @@ pub fn paint(
         ui.centered(middle, "Enter: keep playing", GRAY);
     }
     match screen {
-        Screen::Playing | Screen::Map(_) => {}
+        // What's open would cover it, or be covered.
+        Screen::Map(_) => {}
+        Screen::Playing => chat.paint(&mut ui, None),
+        Screen::Chat(typed) => chat.paint(&mut ui, Some(typed)),
         Screen::Naming(naming) => naming.paint(&mut ui),
+        Screen::Writing(writing) => writing.paint(&mut ui),
         Screen::Command(command) => command.paint(&mut ui),
         Screen::Menu(menu) => menu.paint(&mut ui),
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
@@ -382,20 +404,26 @@ fn countdown(seconds: u32) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// The crosshair, and an outline of what it's on.
-fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
+/// The crosshair, and an outline of what it's on. Seen from the front, the player looks at something else than the middle.
+fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4, from: &Viewpoint) {
     let middle = (ui.size / 2.0).floor();
     if sim.animal_in_reach().is_some() {
         // It would be hit, rather than what's behind it.
+        if !from.is_aimed() {
+            return;
+        }
         ui.rect(middle.x - 5.0, middle.y - 1.0, 11.0, 3.0, RED);
         ui.rect(middle.x - 1.0, middle.y - 5.0, 3.0, 11.0, RED);
     } else if let Some(target) = sim.target() {
-        let eye = sim.player.eye(1.0);
+        let eye = from.eye;
         if let Some(litter) = Litter::at(&sim.world, target.pos) {
             outline_litter(ui, eye, litter, view_proj);
         }
         let is_boxy = |b: Block| {
-            !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
+            !b.is_campfire()
+                && b.torch().is_none()
+                && !b.is_sign()
+                && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
         };
         if sim.world.at(target.pos).is_some_and(|b| b == Block::Rug || b.is_animal_bed()) {
             // Not each of its rows, or boards.
@@ -408,6 +436,9 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
                 outline(ui, eye, part, view_proj);
             }
         }
+    }
+    if !from.is_aimed() {
+        return;
     }
     ui.rect(middle.x - 4.0, middle.y, 9.0, 1.0, WHITE);
     ui.rect(middle.x, middle.y - 4.0, 1.0, 9.0, WHITE);

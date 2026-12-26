@@ -110,6 +110,11 @@ pub(super) fn middle(i: usize) -> Flat {
     (Vec2::new(pos.x as f32 + 0.5, pos.z as f32 + 0.5) * SIZE as f32).into()
 }
 
+/// Whether a chunk is among those that a herd around a spot is in, if its kind can be there: see `gathers_in`.
+pub(super) fn reaches(spot: usize, i: usize) -> bool {
+    chunk(spot).distance_squared(chunk(i)) <= GATHERS * GATHERS
+}
+
 impl Regions {
     /// Give a new world its herds.
     pub fn add_herds(&mut self) {
@@ -157,13 +162,13 @@ impl Regions {
     /// Where in a region a herd goes: where the most is left to eat, of some chunks.
     pub(super) fn find_spot(&mut self, kind: usize, at: usize) -> usize {
         let corner = self.square_around(at).next().expect("squares have chunks");
-        self.other_spot(kind, at, None).unwrap_or(corner)
+        self.other_spot(kind, at, |_| true).unwrap_or(corner)
     }
 
-    /// The same, but for one chunk, if there's any other.
-    fn other_spot(&mut self, kind: usize, at: usize, but: Option<usize>) -> Option<usize> {
+    /// The same, but only of those that suit it, if there are any.
+    fn other_spot(&mut self, kind: usize, at: usize, suits: impl Fn(usize) -> bool) -> Option<usize> {
         let all = self.square_around(at);
-        let all = all.filter(|&i| self.land_of(kind, i) == Some(at) && Some(i) != but);
+        let all = all.filter(|&i| self.land_of(kind, i) == Some(at) && suits(i));
         let all: Vec<_> = all.map(|i| i as u32).collect();
         let some: Vec<_> = (0..LOOKS).filter_map(|_| self.pick(&all)).map(|i| i as usize).collect();
         let finds = some.into_iter().map(|i| (i, self.finds_around(kind, i)));
@@ -226,13 +231,19 @@ impl Regions {
     /// The herd with this tag goes to another spot in its region, if there's any. If it never `was_there`, at the last one, it
     /// still comes from where it did.
     pub(crate) fn move_on(&mut self, tag: u32, was_there: bool) {
-        let Some(i) = self.herds.iter().position(|h| h.tag == tag) else { return };
+        self.move_to(tag, was_there, |_| true);
+    }
+
+    /// The same, but only to a spot that suits it. Returns whether there's one.
+    pub(crate) fn move_to(&mut self, tag: u32, was_there: bool, suits: impl Fn(Flat) -> bool) -> bool {
+        let Some(i) = self.herds.iter().position(|h| h.tag == tag) else { return false };
         let (kind, at, last) = (self.herds[i].kind, self.herds[i].at(), self.herds[i].spot);
-        let Some(spot) = self.other_spot(kind, at, Some(last)) else { return };
+        let Some(spot) = self.other_spot(kind, at, |i| i != last && suits(middle(i))) else { return false };
         self.herds[i].spot = spot;
         if was_there {
             self.herds[i].from = last;
         }
+        true
     }
 
     /// How many of each herd are real, by its tag.
@@ -374,7 +385,7 @@ impl Regions {
     /// Returns its tag.
     fn split_off(&mut self, i: usize, size: f32, here: u32) -> u32 {
         let herd = self.herds[i].clone();
-        let spot = self.other_spot(herd.kind, herd.at(), Some(herd.spot)).unwrap_or(herd.spot);
+        let spot = self.other_spot(herd.kind, herd.at(), |i| i != herd.spot).unwrap_or(herd.spot);
         let tag = self.next_tag;
         self.herds.push(Herd { tag, size, here, spot, from: herd.spot, ..herd });
         self.next_tag += 1;
@@ -477,6 +488,18 @@ mod tests {
 
     const GRASS: usize = Food::Grass as usize;
     const TWIGS: usize = Food::Twigs as usize;
+
+    #[test]
+    fn a_herd_reaches_the_chunks_that_it_gathers_in() {
+        // Also around the edge of the world.
+        for spot in [chunk(0), ChunkPos::new(-1, 0), ChunkPos::new(40, -70)] {
+            let gathers: Vec<_> = spot.within(GATHERS).into_iter().map(|p| index(p.x, p.z)).collect();
+            let spot_at = index(spot.x, spot.z);
+            for i in spot.within(GATHERS + 3).into_iter().map(|p| index(p.x, p.z)) {
+                assert_eq!(reaches(spot_at, i), gathers.contains(&i), "{spot:?} {i}");
+            }
+        }
+    }
 
     /// A strip of good land, from the start's latitude south, with a herd at its northern end.
     fn strip(size: f32) -> Regions {

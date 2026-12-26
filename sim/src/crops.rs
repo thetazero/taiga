@@ -1,5 +1,6 @@
 //! Crops, which are sown on tilled soil. How they grow, and what frost does to them, is up to `plants`. All other plants are
 //! up to `wild`, also bushes that someone planted.
+//! They go by the kind of ground they're on, and nothing else about the soil: they ripen twice as fast in dark earth as in dirt.
 //! In winter, crops only grow in a room that keeps the soil warm, under a roof that lets daylight in.
 
 use crate::chunk::HEIGHT;
@@ -16,6 +17,9 @@ use serde::{Deserialize, Serialize};
 const LOOKS_UP: u32 = 5 * TICK_RATE as u32;
 /// How far around crops in a room chunks stay loaded, in chunks: enough for the whole room.
 const KEPT: i32 = 3;
+
+/// How well ground that wasn't seen yet suits crops: as well as dirt.
+const UNSEEN: f32 = 0.5;
 
 /// How many blocks there are of each crop that's sown: its stages, and frozen.
 const STATES: usize = 5;
@@ -179,6 +183,8 @@ pub struct Crop {
     pub indoors: bool,
     /// How much of the sky was open around it then, or `None` under a roof.
     pub sky: Option<f32>,
+    /// What it was on then, or `None` if it wasn't seen yet.
+    pub ground: Option<Block>,
 }
 
 /// The chunks that stay loaded for a crop in a room, or for a tame animal.
@@ -261,10 +267,16 @@ impl Crop {
         })
     }
 
+    /// How well the ground suits it, 0 to 1: by how much food is in that kind of ground, as for trees.
+    fn fit(&self) -> f32 {
+        self.ground.map_or(UNSEEN, |ground| ground.feeds().map_or(0.0, |(_, food)| food))
+    }
+
     fn tick(&mut self, world: &World, heat: &Heat, weather: &Weather, p: IVec3, looks: bool, dt: f32) {
         if (looks || self.sky.is_none()) && world.at(p).is_some() {
             self.sky = world.open_sky(p);
         }
+        self.ground = world.at(p - IVec3::Y).or(self.ground);
         let room = heat.room_temperature(p);
         if room.is_none() && self.indoors && !kept_around(p).all(|pos| world.chunk(pos).is_some()) {
             // After loading a save, its room isn't all there yet.
@@ -272,7 +284,7 @@ impl Crop {
         }
         self.indoors = room.is_some();
         let soil = heat.temperature(world, weather, p - IVec3::Y);
-        self.growth.pass(&self.sown.needs().at(p), soil, self.sky, 1.0, dt);
+        self.growth.pass(&self.sown.needs().at(p), soil, self.sky, self.fit(), dt);
     }
 }
 
@@ -379,6 +391,15 @@ mod tests {
             assert_eq!([0.0, 0.3, 0.7, 1.0].map(at), [0, 1, 2, 3].map(|stage| sown.stage(stage)));
             assert!(frozen(sown).block().is_frozen_crop());
         }
+    }
+
+    #[test]
+    fn crops_go_by_the_kind_of_ground() {
+        let on = |ground: Option<Block>| Crop { ground, ..crop(Sown::Barley) }.fit();
+        let tilled = |ground: Block| on(ground.tilled());
+        assert_eq!([Block::DarkEarth, Block::LushGrass].map(tilled), [1.0; 2]);
+        assert_eq!([Block::Dirt, Block::Grass, Block::Moss, Block::Mud].map(tilled), [0.5; 4]);
+        assert_eq!(on(None), tilled(Block::Dirt), "in an older save, until it's seen");
     }
 
     #[test]
