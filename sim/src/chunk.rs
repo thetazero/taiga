@@ -374,7 +374,7 @@ impl Chunk {
     }
 
     /// Note which columns are of big lakes.
-    pub fn find_lakes(&mut self) {
+    pub(crate) fn find_lakes(&mut self) {
         for (x, z) in all_columns() {
             if self.level(x, z) == WATER_LEVEL && self.get(x, WATER_LEVEL, z) == Block::Water {
                 self.lakes[x as usize] |= 1 << z;
@@ -382,7 +382,7 @@ impl Chunk {
         }
     }
 
-    pub fn is_lake(&self, x: i32, z: i32) -> bool {
+    pub(crate) fn is_lake(&self, x: i32, z: i32) -> bool {
         let (x, z) = in_chunk(x, z);
         self.lakes[x as usize] >> z & 1 == 1
     }

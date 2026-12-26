@@ -236,7 +236,7 @@ struct Padded {
     /// under it.
     tops: Vec<i32>,
     shade: Vec<i32>,
-    /// How high water ever was in each column, or if it's of a big lake, how high that is.
+    /// How high water ever was in each column.
     levels: Vec<i32>,
     light: Light,
     /// These are as in `Neighborhood`, but relative to the chunk.
@@ -264,8 +264,7 @@ impl Padded {
                     |b: Block| b.torch().is_some() || b.is_ladder() || b.is_sign() || b.is_hive() || b.is_opened();
                 let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
                 tops.push(hung.unwrap_or(top));
-                // Big lakes don't stay higher, whatever was poured on them.
-                levels.push(if chunk.is_lake(x, z) { WATER_LEVEL } else { chunk.level(x, z) });
+                levels.push(chunk.level(x, z));
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
             }
         }
@@ -437,7 +436,9 @@ impl Looseness {
 fn is_surface(blocks: &Padded, p: IVec3) -> bool {
     let above = blocks.get(p + IVec3::Y);
     let is_part_full = blocks.fills.get(&p).is_some_and(|&fill| fill < 16);
-    let is_pressed = above.is_opaque() && !is_part_full && p.y < blocks.levels[Padded::column(p) as usize];
+    // Big lakes are always as high, also if water that was poured on one once stood higher.
+    let is_lake = p.y == WATER_LEVEL;
+    let is_pressed = above.is_opaque() && !is_lake && !is_part_full && p.y < blocks.levels[Padded::column(p) as usize];
     blocks.get(p).is_water() && !above.is_water() && !above.is_ice() && !is_pressed
 }
 
@@ -1866,7 +1867,6 @@ mod tests {
             for (x, z) in all_columns() {
                 (TOP - 4..=TOP).for_each(|y| chunk.set(x, y, z, Block::Water));
             }
-            chunk.find_lakes();
             // Some was poured on it, and ran off.
             for (x, z) in all_columns() {
                 chunk.set(x, TOP + 1, z, Block::Water);
