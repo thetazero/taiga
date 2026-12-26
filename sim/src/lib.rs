@@ -112,6 +112,7 @@ pub mod point;
 pub mod populations;
 pub mod rails;
 mod raptors;
+pub mod rate;
 mod reeds;
 pub mod regions;
 mod rejoin;
