@@ -15,7 +15,7 @@ use crate::noise::{hash, hash01};
 use crate::rivers::{Run, Spring, Tier, half};
 use crate::terrain::Terrain;
 use crate::torus::{laps, wrap, wrap_chunk};
-use crate::{Berry, Block, Bush, Save, Sim, World};
+use crate::{Berry, Block, Bush, Input, Save, Sim, World};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock, RwLock};
@@ -75,6 +75,13 @@ pub fn sim(seed: u32, load_radius: i32) -> Sim {
     let mut sim = Sim::on_land(land(seed), load_radius);
     sim.world.waits = true;
     sim
+}
+
+/// Let time pass until all land near the player is there.
+pub fn settle(sim: &mut Sim) {
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+    }
 }
 
 /// Beavers have a lodge in the square of land that a column is on, as if they had long lived there. Nobody may be near.

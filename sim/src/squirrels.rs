@@ -553,9 +553,7 @@ mod tests {
     fn beside_a_tree() -> (Sim, Animal, Tree, IVec3) {
         let mut sim = made::sim(1, 3);
         sim.animals.spawning = false;
-        while !sim.world.is_settled() {
-            sim.tick(&Input::default());
-        }
+        made::settle(&mut sim);
         let trees = sim.world.climbable(sim.player.pos, 40);
         let has_room = |t: &&Tree| bears_cones(t) && t.trunk().count() > 7 && sim.world.new_hoard(t).is_some();
         let tree = *trees.iter().find(has_room).unwrap();

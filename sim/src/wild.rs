@@ -494,7 +494,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Input, made};
+    use crate::made;
 
     fn settled() -> World {
         let mut world = made::world(1, 4);
@@ -839,9 +839,7 @@ mod tests {
     fn bushes_under_glass_go_by_how_warm_it_is_there() {
         let mut sim = made::sim(1, 1);
         sim.collapses = false;
-        while !sim.world.is_settled() {
-            sim.tick(&Input::default());
-        }
+        made::settle(&mut sim);
         let p = sim.world.prepare(0, 0).floor().as_ivec3();
         let (bare, ripe) = (Berry::Raspberry.bush(Bush::Bare), Berry::Raspberry.bush(Bush::Ripe));
         sim.world.set(p - IVec3::Y, Block::Dirt);
