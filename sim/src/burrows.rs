@@ -708,7 +708,7 @@ impl Sim {
         }
         let Some(home) = animal.home else {
             // Where it is, once it's out of the water.
-            if animal.airborne > 0.0 || self.world.has_water(cell(animal.pos)) {
+            if animal.airborne > 0.0 || self.world.reaches_water(cell(animal.pos), animal.pos.y) {
                 return animal.wander(&self.world, self.ticks, 1.2, &mut self.animals.random);
             }
             animal.asleep = true;

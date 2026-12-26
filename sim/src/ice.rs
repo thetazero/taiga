@@ -211,9 +211,14 @@ impl World {
 
     /// The topmost cell with water in a column, frozen or not, with a block in it or not.
     pub(crate) fn surface_in(&self, x: i32, z: i32) -> IVec3 {
-        let top = IVec3::new(x, self.water_top(x, z), z);
-        let up = (1..).take_while(|&y| self.is_soaked(top + IVec3::Y * y)).count() as i32;
-        top + IVec3::Y * up
+        let pos = ChunkPos::of_block(x, z);
+        let Some(chunk) = self.chunks.get(&pos).filter(|_| self.fills.contains_key(&pos)) else {
+            return IVec3::new(x, self.water_top(x, z), z);
+        };
+        let column = chunk.under_sky(x, z);
+        let is_soaked = |y: &i32| self.is_soaked_with(IVec3::new(x, *y, z), column[*y as usize]);
+        let soaked = (0..column.len() as i32).rev().find(is_soaked);
+        IVec3::new(x, chunk.water_top_with(x, z, soaked), z)
     }
 
     /// Take a block of ice off water, or what there is of one. If there's more, that floats up. Returns how many layers

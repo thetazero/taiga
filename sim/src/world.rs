@@ -414,9 +414,7 @@ impl World {
             return;
         }
         self.make_chunk(ChunkPos::of_block(p.x, p.z));
-        // The water that was around it stays, or the ice.
-        let around = self.at(p).filter(|_| block == Block::Air).and_then(|b| self.around(p, b));
-        let block = around.unwrap_or(block);
+        let block = self.left_by(p, block);
         if block.ice_layers().is_some() {
             self.melting.entry(p).or_insert(Melting { heat: 0.0, until: self.time });
         } else {

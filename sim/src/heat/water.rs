@@ -177,11 +177,16 @@ impl World {
         self.waters.get_mut(&ChunkPos::of_block(p.x, p.z))?.get_mut(nth_column(p.x, p.z))
     }
 
-    /// The top of every column of water there could be in a chunk.
+    /// The top of every column of water there could be in a chunk, also if there's a block in that.
     fn surface(&self, pos: ChunkPos) -> impl Iterator<Item = IVec3> + use<> {
         let chunk = self.chunks.get(&pos).cloned();
+        let mut soaked = [None; (SIZE * SIZE) as usize];
+        for p in self.fills.get(&pos).into_iter().flat_map(|fills| fills.keys()).filter(|&&p| self.is_soaked(p)) {
+            let top = &mut soaked[nth_column(p.x, p.z)];
+            *top = (*top).max(Some(p.y));
+        }
         (0..SIZE * SIZE).map(|i| (i / SIZE, i % SIZE)).map(move |(x, z)| {
-            let y = chunk.as_ref().map_or(WATER_LEVEL, |c| c.water_top(x, z));
+            let y = chunk.as_ref().map_or(WATER_LEVEL, |c| c.water_top_with(x, z, soaked[nth_column(x, z)]));
             IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z)
         })
     }
@@ -194,21 +199,10 @@ impl World {
 
     /// How deep the water in a column is, frozen or not, if it's open to the air. Snow doesn't matter.
     pub(crate) fn open_water(&self, p: IVec3) -> Option<i32> {
-        self.at(p).filter(|b| b.is_wet())?;
-        // If there's something in its surface, that's higher up: see `open_around`.
+        self.at(p).filter(|_| self.is_wet_at(p))?;
         self.at(p + IVec3::Y).filter(|&b| (lets_air_by(b) || b.is_snow()) && !self.is_soaked_with(p + IVec3::Y, b))?;
         let below = (1..DEEPEST).take_while(|&y| self.is_wet_at(p - IVec3::Y * y));
         Some(1 + below.count() as i32)
-    }
-
-    /// Where water with blocks in its surface is open to the air, and how deep it is there. `p` is the topmost without a
-    /// block in it.
-    fn open_around(&self, p: IVec3) -> Option<(IVec3, i32)> {
-        let up = (1..).take_while(|&y| self.is_soaked(p + IVec3::Y * y)).count() as i32;
-        let top = p + IVec3::Y * up;
-        self.at(top + IVec3::Y).filter(|&b| self.is_soaked(top) && (lets_air_by(b) || b.is_snow()))?;
-        let below = (1..DEEPEST).take_while(|&y| self.is_wet_at(top - IVec3::Y * y));
-        Some((top, 1 + below.count() as i32))
     }
 
     /// Water in a chunk freezes or thaws, by the air outdoors or in a room over it, the sun, and the flames in sight of it.
@@ -245,7 +239,7 @@ impl World {
 
     /// How many layers of snow fell on each block of ice in a chunk since it was there.
     pub(crate) fn snow_on_ice(&self, pos: ChunkPos, past: &Past) -> Places<IVec3, f32> {
-        let ice: Vec<_> = self.surface(pos).filter(|&p| self.at(p).is_some_and(Block::is_ice)).collect();
+        let ice: Vec<_> = self.surface(pos).filter(|&p| self.ice_in(p).is_some_and(Block::is_ice)).collect();
         if ice.is_empty() {
             return Places::default();
         }
@@ -266,8 +260,7 @@ impl World {
         let springs: Vec<_> = around.flat_map(|pos| self.land.springs(pos)).collect();
         for p in self.surface(pos) {
             let warm = self.flow.warm(p);
-            let open = self.open_water(p).map(|depth| (p, depth)).or_else(|| self.open_around(p));
-            let Some((p, depth)) = open else {
+            let Some(depth) = self.open_water(p) else {
                 // Roofed over, it stays as it is. Where there's no water yet, any that comes in is as warm as the rest.
                 if let Some(water) = waters.get_mut(nth_column(p.x, p.z)) {
                     water.warm = warm.unwrap_or(water.warm);

@@ -44,7 +44,7 @@ use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
-use crate::water::sixteenths;
+use crate::water::{FULL, dry_under_water, sixteenths};
 use crate::wood::Wood;
 use crate::world::{Restored, START};
 use crate::{
@@ -192,7 +192,7 @@ impl Parts {
             all.sort_unstable_by_key(|v| v.0);
             all
         }
-        let mut chunk = Chunk { snowed: self.snowed, ..Chunk::default() };
+        let mut chunk = Chunk { snowed: self.snowed, soaks: true, ..Chunk::default() };
         (chunk.blocks, chunk.lakes) = self.blocks.to_saved();
         for run in self.waters.iter().flat_map(|w| w.chunk_by(|a, b| a == b)) {
             let heat::Water { top, bottom, ice, warm } = run[0];
@@ -887,6 +887,12 @@ impl Restored {
         let runs = chunk.waters.iter().map(|w| (w.columns, water(w)));
         let waters: Vec<_> = runs.flat_map(|(n, water)| std::iter::repeat_n(water, n.into())).collect();
         let buried = chunk.buried.iter().filter(|(_, layers)| *layers > 0);
+        let mut fills: Places<_, _> = chunk.fills.iter().map(|&(at, fill)| (out_of(pos, at), fill.min(16))).collect();
+        if !chunk.soaks && blocks.may_have(Block::holds_water) {
+            let whole = blocks.chunk();
+            let corner = IVec3::new(pos.x, 0, pos.z) * SIZE;
+            fills.extend(dry_under_water(&whole).map(|p| (corner + p, (FULL * 16.0) as u8)));
+        }
         Some(Self {
             surveyed: new.then(|| surveyed(pos, &blocks.chunk(), &trees, chunk)),
             has_work: blocks.may_have(|b| b != Block::Air && is_work(b)),
@@ -899,7 +905,7 @@ impl Restored {
             currents: within,
             waters: (waters.len() == (SIZE * SIZE) as usize).then_some(waters),
             buried: buried.map(|&(at, layers)| (out_of(pos, at), layers.min(8))).collect(),
-            fills: chunk.fills.iter().map(|&(at, fill)| (out_of(pos, at), fill.min(16))).collect(),
+            fills,
         })
     }
 }

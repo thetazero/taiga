@@ -192,7 +192,7 @@ impl Material {
     pub(crate) fn underfoot(world: &World, pos: Point) -> Option<Self> {
         let feet = pos.floor().as_ivec3();
         let on = (pos + Vec3::NEG_Y * 0.1).floor().as_ivec3();
-        if world.has_water(feet) {
+        if world.reaches_water(feet, pos.y) {
             return Some(Material::Water);
         }
         if world.snow_at(feet).is_some() {
