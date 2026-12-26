@@ -70,8 +70,9 @@ const AHEAD: f32 = 0.7;
 const STRAIGHT: usize = 8;
 /// How far someone may get from where a way to them ends for a digger to finish the block it's at.
 const KEEPS_DIGGING: f32 = 5.0;
-/// How far ahead those that run without looking for a way see what's in it, and every how far they check, in blocks.
-const SEES_AHEAD: f32 = 3.0;
+/// How far ahead those that run without looking for a way want it to be clear, or at least, where it's narrow, and every how
+/// far they check, in blocks.
+const CLEAR_AHEAD: [f32; 2] = [3.0, 1.0];
 const CHECKS: f32 = 0.5;
 /// By how much they turn aside for that, in radians: never back to what they run from.
 const TURNS_ASIDE: [f32; 5] = [0.0, 0.4, 0.8, 1.2, 1.55];
@@ -362,14 +363,14 @@ impl<'a> Ground<'a> {
         })
     }
 
-    /// Whether something this wide gets straight on this way for a bit, and if so, whether it goes into water there.
-    fn runs_on(&self, pos: Point, width: f32, way: Vec3) -> Option<bool> {
+    /// Whether something this wide gets straight on this way for so many blocks, and if so, whether it goes into water there.
+    fn runs_on(&self, pos: Point, width: f32, way: Vec3, far: f32) -> Option<bool> {
         let start = self.treads.at(self.start(pos, width)?)?;
         let aside = Vec3::new(-way.z, 0.0, way.x) * (width / 2.0 - GAP);
         let mut is_wet = false;
         for (side, falls) in [(Vec3::ZERO, DOWN as f32), (aside, f32::INFINITY), (-aside, f32::INFINITY)] {
             let mut here = start;
-            for i in 1..=(SEES_AHEAD / CHECKS) as i32 {
+            for i in 1..=(far / CHECKS) as i32 {
                 let p = (pos + side + way * (i as f32 * CHECKS)).floor().as_ivec3();
                 let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
                 let gets_to = |spot: &&Spot| {
@@ -969,14 +970,17 @@ impl Animal {
         let away = (self.pos - from).with_y(0.0).try_normalize().unwrap_or(heading::ahead(self.heading));
         let (gait, width) = (self.gait(), self.size().0);
         let ground = Ground::new(world, &gait);
-        let open = |way: Vec3| Some((way, ground.runs_on(self.pos, width, way)?));
-        // Only into water if there's nowhere else to go.
-        let mut wet = None;
-        let dry = ways_off(away, self.velocity).filter_map(open).find(|&(way, is_wet)| {
-            wet = wet.or(is_wet.then_some(way));
-            !is_wet
+        let way = CLEAR_AHEAD.into_iter().find_map(|far| {
+            let open = |way: Vec3| Some((way, ground.runs_on(self.pos, width, way, far)?));
+            // Only into water if there's nowhere else to go.
+            let mut wet = None;
+            let dry = ways_off(away, self.velocity).filter_map(open).find(|&(way, is_wet)| {
+                wet = wet.or(is_wet.then_some(way));
+                !is_wet
+            });
+            dry.map(|d| d.0).or(wet)
         });
-        let Some(way) = dry.map(|d| d.0).or(wet) else { return Vec3::ZERO };
+        let Some(way) = way else { return Vec3::ZERO };
         // As in `walk`: what's in its way over the snow may not be on the ground.
         if self.blocked
             && let Some(under) = ground.start(self.pos, width).filter(|p| self.pos.y > p.y as f32)
