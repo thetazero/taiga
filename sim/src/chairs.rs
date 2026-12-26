@@ -34,8 +34,7 @@ impl World {
     /// Whether someone can sit in a chair here: if it's there, not buried or under water, and has room over it.
     fn lets_sit(&self, p: IVec3) -> bool {
         let has_room = self.at(p + IVec3::Y).is_none_or(|b| !b.is_solid()) && !self.has_water(p + IVec3::Y);
-        let is_flooded = self.is_wet_at(p) && self.fill(p) > SEAT;
-        self.at(p).is_some_and(Block::is_chair) && self.buried(p) <= BURIED && has_room && !is_flooded
+        self.at(p).is_some_and(Block::is_chair) && self.buried(p) <= BURIED && has_room && !self.is_flooded(p, SEAT)
     }
 }
 

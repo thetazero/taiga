@@ -296,6 +296,7 @@ impl Blocks {
                     Err(_) => None,
                 };
                 let block = block.unwrap_or(Block::Stone);
+                let block = if world.is_soaked_with(p, block) { Block::Water } else { block };
                 let outdoors = outdoors[(y + 1) as usize];
                 let Some(m) = material(block) else {
                     let snow = block.lying_snow().map_or(0.0, |(layers, _)| f32::from(layers));
@@ -356,6 +357,27 @@ mod tests {
         assert_eq!((begun(&[], 1), begun(&[], 2)), (NEW, 2 * NEW));
         let everywhere: Vec<_> = burrows.iter().flat_map(|r| r.cells.iter().copied()).collect();
         assert_eq!(begun(&everywhere, 1), all);
+    }
+
+    #[test]
+    fn what_is_beside_water_with_a_block_in_it_touches_water() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(8, 8);
+        let weather = Weather::new(1, 0.0);
+        let p = IVec3::new(8, crate::made::GROUND + 20, 8);
+        let touches = |world: &World| {
+            let grid = Blocks::default().grid(world, &weather, section_of(p));
+            let i = padded(p - section_of(p) * SIZE);
+            (grid.mass[i], grid.resistance[i], grid.temperature[i])
+        };
+        world.set(p, Block::Water);
+        let water = touches(&world);
+        for block in [Block::Ladder, Block::Slab] {
+            world.set_soaked(p, block, None);
+            assert_ne!(touches(&world), water, "{block:?}");
+            world.wet(p);
+            assert_eq!(touches(&world), water, "{block:?}");
+        }
     }
 
     #[test]

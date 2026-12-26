@@ -625,6 +625,11 @@ impl World {
         self.has_water(p) && (!self.is_soaked(p) || y < p.y as f32 + self.fill(p))
     }
 
+    /// Whether there's water in a cell that's higher than this in it, frozen or not.
+    pub(crate) fn is_flooded(&self, p: IVec3, up: f32) -> bool {
+        self.is_wet_at(p) && self.fill(p) > up
+    }
+
     /// Whether an animal here swims, and doesn't stand on something over the water.
     pub(crate) fn is_swimming(&self, pos: Point) -> bool {
         let at = pos + Vec3::Y * 0.3;
