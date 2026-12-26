@@ -105,8 +105,6 @@ pub struct Lodge {
     pub(crate) eaten: f32,
     /// Whether it's yet to be built, or only partly. Until then, nobody can be in it, and it has no pile.
     pub unfinished: bool,
-    /// How many blocks of it they can make of what was brought, which are yet to be put there.
-    pub(crate) brought: usize,
     /// Whether its water is gone, so that nobody lives here.
     pub(crate) dry: bool,
     /// How many live here.
@@ -217,7 +215,7 @@ fn builds((from, to): (f64, f64)) -> usize {
     let winters =
         |time: f64| time.div_euclid(YEAR) * (SPRING - WINTER) + (time.rem_euclid(YEAR).clamp(WINTER, SPRING) - WINTER);
     let days = ((to - from) - (winters(to) - winters(from))).max(0.0) / DAY;
-    (days as f32 * FELLS_ONE / DAYS) as usize * TREE_LOGS * LOG_BUILDS
+    (days * f64::from(FELLS_ONE / DAYS) * (TREE_LOGS * LOG_BUILDS) as f64) as usize
 }
 
 impl Lodge {
@@ -227,7 +225,6 @@ impl Lodge {
             out,
             eaten: 0.0,
             unfinished: false,
-            brought: 0,
             dry: false,
             residents: 0,
             trees: Vec::new(),
@@ -491,14 +488,12 @@ impl Lodges {
         }
     }
 
-    /// A beaver brought a log to a lodge, to build it or for its pile. If that isn't loaded, it's part of what they did
-    /// meanwhile.
+    /// A beaver brought a log to a lodge's pile. If that isn't loaded, it's part of what they did meanwhile, and so it is for
+    /// one that they build: near players, it's put there at once.
     pub(crate) fn store_log(&mut self, i: usize) {
         let lodge = &mut self.all[i];
-        match lodge.is_here() {
-            true if lodge.unfinished => lodge.brought += LOG_BUILDS,
-            true => lodge.eaten -= LOG_GIVES,
-            false => {}
+        if lodge.is_here() && !lodge.unfinished {
+            lodge.eaten -= LOG_GIVES;
         }
     }
 
@@ -569,10 +564,10 @@ impl World {
         blocks.iter().all(|&(p, block)| self.at(p).is_some_and(|here| makes_room(here, block)))
     }
 
-    /// Beavers put what they brought on a lodge that they build, from the bottom up, but not right by those that are here:
-    /// what's left waits until they're gone.
-    /// It's done once all is there, but for what somebody's work is in the way of.
-    fn raise(&mut self, lodge: &mut Lodge, around: &Crowd) {
+    /// Beavers add so many blocks to a lodge that they build, from the bottom up, but not right by those that are here. It's
+    /// done once all is there, but for what somebody's work is in the way of. Returns whether there was room for any.
+    fn raise(&mut self, lodge: &mut Lodge, count: usize, around: &Crowd) -> bool {
+        let mut left = count;
         let mut blocks = lodge.blocks(&self.land);
         // From the sides, as it's hollow.
         blocks.sort_by_key(|(p, _)| (p.y, -(*p - lodge.middle).with_y(0).length_squared()));
@@ -581,13 +576,14 @@ impl World {
             if self.at(p).is_some_and(|here| here == block || !makes_room(here, block)) {
                 continue;
             }
-            if lodge.brought == 0 || around.distance(Flat::from(p.as_vec3().xz() + 0.5)) < BUILDS_FROM {
+            if left == 0 || around.distance(Flat::from(p.as_vec3().xz() + 0.5)) < BUILDS_FROM {
                 lodge.unfinished = true;
                 continue;
             }
             self.rework(p, block);
-            lodge.brought -= 1;
+            left -= 1;
         }
+        left < count
     }
 
     /// Beavers build a lodge, and it's as if they had long lived there, but for trees right by a player. Returns whether
@@ -749,15 +745,15 @@ impl Sim {
             if lodges.home(at).is_some() {
                 continue;
             }
-            let good = |l: &Lodge| l.is_home(at) && lodges.is_apart(l) && self.world.has_room_for(l);
-            if let Some(i) = lodges.places.iter().position(good) {
+            let near = |l: &Lodge| l.is_home(at) && lodges.is_apart(l);
+            if let Some(i) = lodges.places.iter().position(near) {
+                // If something is in the way, it's looked at again once its land is.
                 let mut lodge = lodges.places.swap_remove(i);
                 lodge.look_at_water(&self.world.land);
-                if lodge.dry {
-                    continue;
+                if !lodge.dry && self.world.has_room_for(&lodge) {
+                    (lodge.unfinished, lodge.residents) = (true, 1);
+                    lodges.all.push(lodge);
                 }
-                (lodge.unfinished, lodge.residents) = (true, 1);
-                lodges.all.push(lodge);
             }
         }
     }
@@ -790,15 +786,12 @@ impl Sim {
     /// The land of a lodge was loaded again: how much of it is built, and what's on its pile by now.
     fn come_back_to(&mut self, i: usize, left: f64) {
         let residents = self.beavers_by(&self.animals.ecology.lodges.all[i]);
-        let (around, is_aside) = (self.those_around(), self.animals.are_aside());
+        let around = self.those_around();
         let lodge = &mut self.animals.ecology.lodges.all[i];
         lodge.look_around(&self.world.land);
         (lodge.left, lodge.residents) = (None, residents);
         if lodge.unfinished && residents > 0 {
-            lodge.brought += builds((left, self.time));
-            if !is_aside {
-                self.world.raise(lodge, &around);
-            }
+            self.world.raise(lodge, builds((left, self.time)), &around);
         }
         if lodge.unfinished {
             return;
@@ -825,6 +818,7 @@ impl Sim {
 
     /// If no player sees them, they get some of a tree nearby. Where none are left, they gather twigs.
     fn stock(&mut self, i: usize, players: &Crowd) {
+        let around = if self.animals.ecology.lodges.all[i].unfinished { self.those_around() } else { Crowd::default() };
         let ecology = &mut self.animals.ecology;
         let lodge = &mut ecology.lodges.all[i];
         let tree = lodge.standing(&self.world).next();
@@ -834,7 +828,7 @@ impl Sim {
             _ => {
                 tree.iter().for_each(|tree| self.world.fell(tree));
                 if lodge.unfinished {
-                    lodge.brought += TREE_LOGS * LOG_BUILDS;
+                    self.world.raise(lodge, TREE_LOGS * LOG_BUILDS, &around);
                 } else {
                     lodge.eaten -= TREE_GIVES;
                 }
@@ -844,21 +838,17 @@ impl Sim {
 
     /// See to the lodges on loaded land.
     pub(crate) fn tick_lodges(&mut self) {
-        let (around, is_aside) = (self.those_around(), self.animals.are_aside());
+        // Those that doze aren't known while they're aside.
+        let is_aside = self.animals.are_aside();
         for i in 0..self.animals.ecology.lodges.all.len() {
             let lodge = &mut self.animals.ecology.lodges.all[i];
             match (self.world.has_land_around(lodge.middle.xz(), REACHES), lodge.left) {
-                (true, Some(left)) => self.come_back_to(i, left),
+                (true, Some(left)) if !is_aside => self.come_back_to(i, left),
                 (false, None) => lodge.left = Some(self.time),
                 _ => {}
             }
             let lodge = &mut self.animals.ecology.lodges.all[i];
-            if lodge.unfinished {
-                // Those that doze are there too.
-                if lodge.is_here() && lodge.brought > 0 && !is_aside {
-                    self.world.raise(lodge, &around);
-                }
-            } else if let Some(stored) = self.world.stored(lodge) {
+            if let Some(stored) = self.world.stored(lodge).filter(|_| !lodge.unfinished) {
                 self.world.lay(lodge, stored);
             }
         }
@@ -997,8 +987,13 @@ impl Sim {
         }
     }
 
-    /// Or puts it on the pile, where it is.
+    /// Or puts it on the pile, where it is, or on the lodge that it builds. If there's no room there yet, it keeps it.
     fn store_log(&mut self, animal: &mut Animal, i: usize) {
+        let around = self.those_around();
+        let lodge = &mut self.animals.ecology.lodges.all[i];
+        if animal.carries.is_none() || lodge.unfinished && !self.world.raise(lodge, LOG_BUILDS, &around) {
+            return;
+        }
         if let Some(log) = animal.carries.take() {
             self.animals.ecology.lodges.store_log(i);
             self.block_noise(Sound::Place, log, animal.pos.floor().as_ivec3());
@@ -1300,6 +1295,14 @@ mod tests {
         sim
     }
 
+    /// A beaver gets to the lodge with a log. Returns whether there was room for it.
+    fn bring_log(sim: &mut Sim) -> bool {
+        let mut beaver = sim.animals.all[0].clone();
+        beaver.carries = Some(Block::BirchLog);
+        sim.store_log(&mut beaver, 0);
+        beaver.carries.is_none()
+    }
+
     #[test]
     fn beavers_that_settle_on_loaded_land_build_a_lodge_log_by_log() {
         let mut sim = begun();
@@ -1307,8 +1310,7 @@ mod tests {
         let mut logs = 0;
         while lodges(&mut sim)[0].unfinished && logs < 100 {
             let before = built(&sim);
-            sim.animals.ecology.lodges.store_log(0);
-            sim.tick_lodges();
+            assert!(bring_log(&mut sim));
             logs += 1;
             assert!(before < built(&sim) && built(&sim) <= before + LOG_BUILDS, "{logs}");
         }
@@ -1336,12 +1338,12 @@ mod tests {
         let planks = middle + IVec3::Y * 2;
         sim.world.set(planks, Block::Planks);
         sim.player.pos = Point::from(middle.as_vec3() + 0.5);
-        lodges(&mut sim)[0].brought = 800;
-        sim.tick_lodges();
-        assert!(built(&sim) > 0 && lodges(&mut sim)[0].unfinished, "somebody is there");
-        // What they brought isn't lost.
+        assert!((0..100).any(|_| !bring_log(&mut sim)), "it keeps its log if somebody is there");
+        assert!(built(&sim) > 0 && lodges(&mut sim)[0].unfinished);
         sim.player.pos += Vec3::X * 20.0;
-        sim.tick_lodges();
+        while lodges(&mut sim)[0].unfinished {
+            assert!(bring_log(&mut sim));
+        }
         assert!(!lodges(&mut sim)[0].unfinished && sim.world.at(planks) == Some(Block::Planks));
     }
 
