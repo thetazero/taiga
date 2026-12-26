@@ -18,6 +18,8 @@ const MOST: usize = 1 << 20;
 const LONGEST: u64 = 1 << 12;
 /// Who missed no more than this many is told how animals differ from what it has them do meanwhile.
 const LATE: u64 = 2 * TICK_RATE as u64;
+/// Every so many ticks, it's looked at which animals each client sees. That's soon enough: they come and go where the land ends.
+const LOOKS: u64 = 20;
 
 type Row = [i32; ANIMAL];
 
@@ -148,6 +150,9 @@ pub(crate) struct Roll {
     /// By tag, and by where it was in `Animals::all`, as they mostly stay in the same order.
     places: HashMap<u32, usize>,
     order: Vec<usize>,
+    /// Those that there's something to tell of since the last time, by place: they did something, came, are gone, or have
+    /// their turn.
+    fresh: Vec<usize>,
     /// How many times it was brought up to date, and in which tick of the world last.
     times: u64,
     ticks: u32,
@@ -162,6 +167,7 @@ impl Default for Roll {
             free: Vec::new(),
             places: HashMap::default(),
             order: Vec::new(),
+            fresh: Vec::new(),
             times: 0,
             ticks: 0,
             packed: Arc::default(),
@@ -212,10 +218,16 @@ impl Roll {
             }
         }
         self.order = order;
-        for (at, slot) in self.slots.iter_mut().enumerate().filter(|(_, s)| s.tag != 0 && s.there != now) {
-            self.places.remove(&slot.tag);
-            slot.tag = 0;
-            self.free.push(at);
+        self.fresh.clear();
+        for (at, slot) in self.slots.iter_mut().enumerate().filter(|(_, s)| s.tag != 0) {
+            if slot.there != now {
+                self.places.remove(&slot.tag);
+                slot.tag = 0;
+                self.free.push(at);
+                self.fresh.push(at);
+            } else if slot.changed == now || is_turn(at, now) {
+                self.fresh.push(at);
+            }
         }
         self.packed = Arc::new(out.0);
     }
@@ -255,6 +267,8 @@ pub(super) struct RollTold {
     /// The tag of the animal at each place in the list that it sees, or 0.
     sees: Vec<u32>,
     times: u64,
+    /// When all of them were last looked at.
+    looked: u64,
     /// What it believed of those when it began to miss ticks.
     late: HashMap<usize, Believed>,
 }
@@ -293,7 +307,13 @@ impl RollTold {
             late: Vec::new(),
             whole: Vec::new(),
         };
-        for (at, (slot, seen)) in roll.slots.iter().zip(&mut self.sees).enumerate() {
+        let looks = passed != 1 || times - self.looked >= LOOKS;
+        if looks {
+            self.looked = times;
+        }
+        let (all, fresh) = if looks { (0..roll.slots.len(), &[][..]) } else { (0..0, &roll.fresh[..]) };
+        for at in all.chain(fresh.iter().copied()) {
+            let (slot, seen) = (&roll.slots[at], &mut self.sees[at]);
             let sees = if slot.tag != 0 && is_seen(slot.pos) { slot.tag } else { 0 };
             let is_new = *seen != sees;
             if is_new && *seen != 0 {
@@ -455,6 +475,17 @@ mod tests {
         }
     }
 
+    impl Client {
+        /// The same, but for those that came in sight or went out of it since it was last looked, when none goes farther than this.
+        fn has_about_all(&self, all: &[Animal], far: f32) {
+            let away = |a: &Animal| a.pos.distance(Point::from(Vec3::ZERO));
+            let has = |a: &&Animal| self.rows.contains(&a.row());
+            let near: Vec<_> = all.iter().filter(|a| away(a) < self.sees + far).collect();
+            assert!(near.iter().filter(|a| away(a) < self.sees - far).all(has), "it sees those that are near");
+            assert_eq!(near.iter().copied().filter(has).count(), self.rows.len(), "and nothing that's gone or far");
+        }
+    }
+
     fn animal(tag: u32, x: f32) -> Animal {
         let mut animal = Animal::at(Kind::Deer, Vec3::X * x);
         animal.tag = tag;
@@ -504,7 +535,7 @@ mod tests {
             roll.update(&all, tick as u32 + 1);
             near.is_told(&roll);
             far.is_told(&roll);
-            near.has_all(&all);
+            near.has_about_all(&all, 0.5 * LOOKS as f32);
             far.has_all(&all);
             // This one is busy for most of the time.
             if tick % 7 == 0 {
