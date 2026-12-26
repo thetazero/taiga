@@ -32,7 +32,8 @@ impl Settings {
     pub fn load(file: &Path) -> Result<Self, String> {
         let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
         match std::fs::read_to_string(file) {
-            Ok(text) => serde_json::from_str(&text).map_err(|error| wrong(&error)),
+            // Some editors on Windows put that at the start.
+            Ok(text) => serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| wrong(&error)),
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 let settings = Self::default();
                 let text = serde_json::to_string_pretty(&settings).expect("it can all be written") + "\n";
@@ -56,7 +57,7 @@ mod tests {
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"max_players\": null\n}\n");
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
-        std::fs::write(&file, r#"{"max_players": 8}"#).unwrap();
+        std::fs::write(&file, "\u{feff}{\"max_players\": 8}").unwrap();
         assert_eq!(Settings::load(&file), Ok(Settings { max_players: NonZeroUsize::new(8) }));
         std::fs::remove_dir_all(folder).unwrap();
     }
