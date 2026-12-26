@@ -12,8 +12,9 @@ const LEAN: f32 = 0.12;
 const STEEP: [f32; 2] = [0.2, 1.8];
 /// How much wider than usual hills and mountains are where land is smoothest, and where it's the most jagged.
 const WIDE: [f32; 2] = [1.6, 0.6];
-/// How much higher than usual land gets at most, so that the highest peaks are still under the clouds.
-const TALLEST: f32 = 1.45;
+/// How much higher than usual land gets at most, so that the highest peaks are still under the clouds, with all that the land
+/// under them can be raised by.
+const TALLEST: f32 = 1.35;
 /// How many of the nodes of the plan that no water comes to have a spring, from the driest land to the wettest.
 const SPRINGS: [f32; 2] = [0.2, 1.0];
 /// How much more there is of lakes, as a power of e, and of bogs, in what noise gets to.

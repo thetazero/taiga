@@ -300,7 +300,7 @@ mod tests {
     #[test]
     #[ignore = "it's a report"]
     fn report_lairs() {
-        for seed in 1..=8 {
+        for seed in 1..=24 {
             let start = std::time::Instant::now();
             let lairs = pick(seed);
             let took = start.elapsed();

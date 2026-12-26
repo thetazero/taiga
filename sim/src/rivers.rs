@@ -1068,12 +1068,18 @@ mod tests {
             let [a, b, c, d] = [a[0].0, a[1].0, b[0].0, b[1].0];
             side(a, b, c) != side(a, b, d) && side(c, d, a) != side(c, d, b)
         };
+        // The big lake that one ends in, if it does.
+        let lake = |id: u32| {
+            let node = &plan.nodes[id as usize];
+            let Down::Lake(to) = node.down else { return None };
+            plan.lakes_by(node.at + to).min_by(|a, b| a.2.total_cmp(&b.2)).map(|(lake, ..)| lake)
+        };
         for (i, (id, a)) in courses.iter().enumerate() {
             for (other, b) in &courses[..i] {
                 // Where they meet, they do, also right by the lake that both end in.
                 let [down, other_down] = [id, other].map(|&id| plan.nodes[id as usize].down);
-                let end_in_lakes = matches!((down, other_down), (Down::Lake(_), Down::Lake(_)));
-                if end_in_lakes || down == other_down || down == Down::Node(*other) || other_down == Down::Node(*id) {
+                let end_in_one = lake(*id).is_some() && lake(*id) == lake(*other);
+                if end_in_one || down == other_down || down == Down::Node(*other) || other_down == Down::Node(*id) {
                     continue;
                 }
                 let any = a.points.windows(2).any(|a| b.points.windows(2).any(|b| crosses(a, b)));

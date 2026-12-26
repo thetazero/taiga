@@ -227,7 +227,8 @@ fn wish(seed: u32, p: Vec2) -> Wish {
         range => mountains::plain(seed, p.x, p.y, range, &form),
     };
     let land = rise - sunk;
-    let cut = variety::cut(variety::river_deepness(seed, p.x, p.y), land);
+    // Not under mountains, which are high enough.
+    let cut = variety::cut(variety::river_deepness(seed, p.x, p.y), land) * (1.0 - range);
     Wish { land, plain, range, steepness: form.steep, steep: STEEP * form.steep + 0.003 * plain, cut }
 }
 
@@ -292,7 +293,7 @@ impl Plan {
             let way = Vec2::from_angle(hash01(seed ^ 0xF1A7, column, row) * TAU);
             let at = short(even(column, row) + way * JITTER * hash01(seed ^ 0xF1A8, column, row).sqrt());
             let wish = wish(seed, at);
-            // Where no river can get to stays like that, as in craters, and it's as high as what's around it.
+            // Where no river can get to, it stays about like that: see `lower_dry`.
             let land = wish.land + wish.cut;
             // Not if mountains may stick out of it.
             let is_sea = land + wish.plain + 3.0 < 0.0;
@@ -647,6 +648,35 @@ impl Plan {
         }
         let flows: Vec<_> = self.nodes.iter().map(|n| n.flow as f32).collect();
         self.raise(order, wishes, |id| flows[id as usize]);
+        self.lower_dry(order);
+    }
+
+    /// Where no river can get to, as in craters, land would stay as high as it would like to be. Have it no higher than what's
+    /// around it, which can only be so high over the water that it's by.
+    fn lower_dry(&mut self, order: &[Id]) {
+        let mut is_known = vec![false; self.nodes.len()];
+        order.iter().for_each(|&id| is_known[id as usize] = !self.nodes[id as usize].is_sea);
+        let is_left = |id: &Id| !is_known[*id as usize] && !self.nodes[*id as usize].is_sea;
+        let mut left: Vec<Id> = (0..self.nodes.len() as Id).filter(is_left).collect();
+        // From the edges in.
+        loop {
+            let around = |&id: &Id| {
+                let known = beside(id).into_iter().filter(|&n| is_known[n as usize]);
+                let (sum, count) =
+                    known.fold((0.0, 0.0), |(sum, count), n| (sum + self.nodes[n as usize].land, count + 1.0));
+                (count > 0.0).then_some((id, sum / count))
+            };
+            let found: Vec<_> = left.iter().filter_map(around).collect();
+            if found.is_empty() {
+                break;
+            }
+            for (id, land) in found {
+                let node = &mut self.nodes[id as usize];
+                node.land = node.land.min(land);
+                is_known[id as usize] = true;
+            }
+            left.retain(|&id| !is_known[id as usize]);
+        }
     }
 
     /// Forget lakes that aren't fed.
@@ -897,16 +927,27 @@ mod tests {
         }
     }
 
-    /// Craters are as high as the land that they're in, not all by the level of the lakes.
+    /// Craters are as high as the land that they're in: neither on a mound, nor all by the level of the lakes.
     #[test]
     fn craters_are_as_high_as_the_land() {
-        for seed in 0..3 {
+        let mut count = 0;
+        for seed in 0..5 {
             let plan = plan(seed);
-            for (node, dry) in plan.nodes.iter().map(|n| (n, craters::is_by(&plan.craters, n.at, 0.0))) {
-                let wish = wish(seed, node.at).land;
-                assert!(!dry || node.is_sea || node.land > wish - 1.0, "{} {wish}", node.land);
+            let is_dry = |id: Id| craters::is_by(&plan.craters, plan.nodes[id as usize].at, 0.0);
+            for id in (0..plan.nodes.len() as Id).filter(|&id| is_dry(id) && !plan.nodes[id as usize].is_sea) {
+                let around = beside(id).into_iter().filter(|&n| plan.nodes[n as usize].down != Down::Nowhere);
+                let around: Vec<_> = around.map(|n| plan.nodes[n as usize].land).collect();
+                let (land, highest) = (plan.nodes[id as usize].land, around.iter().copied().fold(0.0, f32::max));
+                let wish = wish(seed, plan.nodes[id as usize].at);
+                let lowest = around.iter().copied().fold(wish.land + wish.cut, f32::min);
+                count += around.len();
+                assert!(
+                    around.is_empty() || (lowest - 0.1..highest + 0.1).contains(&land),
+                    "{seed}: {land} {around:?}"
+                );
             }
         }
+        assert!(count > 20, "{count}");
     }
 
     /// Only the valleys to a huge lake bring it much water.
