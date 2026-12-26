@@ -341,7 +341,7 @@ impl Editor {
 
         let at = self.name();
         ui.boxed(at, Vec2::new(INSIDE, ROW), None, hud::CELL);
-        hud::text_field(ui, at + Vec2::new(4.0, 5.0), &waypoint.name);
+        hud::text_field(ui, at + Vec2::new(4.0, 5.0), "Name", &waypoint.name);
 
         for sign in Sign::ALL {
             let at = self.sign(sign);
