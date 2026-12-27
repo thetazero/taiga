@@ -78,6 +78,10 @@ fn main() {
         Some(Screenshot { file, size, scale, clicks, after }) => {
             app.skip(after);
             let picture = window::picture(&context, &mut app, size, scale, &clicks);
+            // A newer launcher draws it, if that runs now.
+            if app.is_replaced() {
+                return;
+            }
             picture.and_then(|picture| picture.save(file).map_err(|error| error.to_string()))
         }
         None => window::run(context, app),

@@ -1,5 +1,5 @@
-//! The launcher updates itself without ever changing the one that was downloaded: that one starts the newest it has got
-//! meanwhile. So a Mac only has to be told once to trust it, and there's always one that works to go back to.
+//! The launcher updates itself without ever changing the one that was downloaded: that one starts the newest there is, and
+//! whichever is running starts a newer one as soon as it has got it. So a Mac only has to be told once to trust it, and there's always one that works to go back to.
 //!
 //! Whoever downloaded the launcher keeps that one for good. So what's here has to work with every launcher to come:
 //!
@@ -35,7 +35,12 @@ pub struct Up {
 }
 
 impl Up {
-    /// It works. Only the first time does anything.
+    /// The one in this folder turned out not to work. It only counts with the next `tell`.
+    pub fn is_broken(&mut self, folder: PathBuf) {
+        self.broken.push(folder);
+    }
+
+    /// It works. Only the first time does anything, but for those found broken since.
     pub fn tell(&mut self) {
         for folder in self.broken.drain(..) {
             let _ = std::fs::write(folder.join("broken"), "");
@@ -57,15 +62,13 @@ pub fn newest(store: &Store) -> Option<Up> {
 
 fn newer_than(store: &Store, own: Version, too_long: Duration) -> Option<Up> {
     let mut up = Up::default();
-    let signal = store.0.join(format!("up-{}", std::process::id()));
+    let signal = signal(store);
     for version in store.installed(Kind::Launcher).into_iter().filter(|version| *version > own) {
         let folder = store.folder(Kind::Launcher, version);
         if folder.join("broken").exists() {
             continue;
         }
-        let works = works(&store.program(Kind::Launcher, version), &signal, too_long);
-        let _ = std::fs::remove_file(&signal);
-        if works {
+        if works(&store.program(Kind::Launcher, version), &signal, too_long) {
             up.tell();
             return None;
         }
@@ -74,8 +77,26 @@ fn newer_than(store: &Store, own: Version, too_long: Duration) -> Option<Up> {
     Some(up)
 }
 
+/// Start this newer launcher in place of the one that's running. Returns whether it works, and so whether this one can go.
+pub fn replace(store: &Store, version: Version) -> bool {
+    works(&store.program(Kind::Launcher, version), &signal(store), TOO_LONG)
+}
+
+/// The file that a launcher started by this one makes once it works.
+fn signal(store: &Store) -> PathBuf {
+    store.0.join(format!("up-{}", std::process::id()))
+}
+
 /// Start a launcher, and wait until it's known whether it works.
 fn works(program: &Path, signal: &Path, too_long: Duration) -> bool {
+    // One may be left from a launcher that was closed while it waited, and had the same number.
+    let _ = std::fs::remove_file(signal);
+    let works = comes_up(program, signal, too_long);
+    let _ = std::fs::remove_file(signal);
+    works
+}
+
+fn comes_up(program: &Path, signal: &Path, too_long: Duration) -> bool {
     let Ok(mut launcher) = Command::new(program).args(std::env::args_os().skip(1)).env(UP, signal).spawn() else {
         return false;
     };
@@ -197,6 +218,19 @@ mod tests {
         ran(store);
         assert!(newer_than(store, "1.0.0".parse().unwrap(), SOON).is_some());
         assert_eq!(ran(store), "");
+    }
+
+    #[test]
+    fn a_signal_that_was_left_does_not_count() {
+        let _alone = alone();
+        let temporary = Temporary::new();
+        let store = &temporary.0;
+        put(store, "1.1.0", "exit 101");
+        put(store, "1.2.0", WORKS);
+        std::fs::write(signal(store), "").unwrap();
+        assert!(!replace(store, "1.1.0".parse().unwrap()));
+        assert!(replace(store, "1.2.0".parse().unwrap()));
+        assert!(!signal(store).exists());
     }
 
     #[test]

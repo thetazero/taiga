@@ -47,8 +47,12 @@ enum News {
     Got(u64),
     /// The game has started, or not. With whether there may be another version installed now.
     Played(Result<(), String>),
-    /// A newer launcher is there, for the next time.
-    Launcher(Result<Version, String>),
+    /// How many bytes of a newer launcher there are.
+    GotLauncher(u64),
+    /// A newer launcher is there, or can't be had.
+    Launcher(Result<(), String>),
+    /// It was started, and works, or doesn't.
+    Replaced(bool),
 }
 
 /// A version that's on its way.
@@ -56,6 +60,14 @@ struct Busy {
     version: Version,
     got: u64,
     size: u64,
+}
+
+/// A newer launcher that's on its way, or that's starting once all of it is there.
+struct Update {
+    version: Version,
+    got: u64,
+    size: u64,
+    is_starting: bool,
 }
 
 struct Picture {
@@ -109,13 +121,14 @@ pub struct App {
     /// Why the releases couldn't be asked for.
     offline: Option<String>,
     has_asked: bool,
-    next_launcher: Option<Version>,
+    update: Option<Update>,
+    /// A newer launcher runs now, so this one is no longer needed.
+    is_replaced: bool,
     asked_github: Instant,
     /// The game has started, so there's nothing more to show.
     has_played: bool,
-    /// Whether GitHub is being asked for the releases, or a newer launcher is on its way.
+    /// Whether GitHub is being asked for the releases.
     is_asking: bool,
-    is_updating: bool,
     /// Whether the window has been drawn, and whether it has been told that this launcher works.
     is_drawn: bool,
     is_up: bool,
@@ -201,11 +214,11 @@ impl App {
             error: None,
             offline: None,
             has_asked: false,
-            next_launcher: None,
+            update: None,
+            is_replaced: false,
             asked_github: Instant::now(),
             has_played: false,
             is_asking: false,
-            is_updating: false,
             is_drawn: false,
             is_up: false,
             news,
@@ -227,10 +240,15 @@ impl App {
         self.has_played
     }
 
+    /// Whether a newer launcher runs in place of this one.
+    pub fn is_replaced(&self) -> bool {
+        self.is_replaced
+    }
+
     /// Whether there's nothing left to do. Without a window, it still gets a newer launcher: otherwise whoever always
     /// plays right away would never have one.
     pub fn is_done(&self) -> bool {
-        self.has_played && !self.is_asking && !self.is_updating
+        self.is_replaced || self.has_played && !self.is_asking && self.update.is_none()
     }
 
     /// Whether something has to be done soon, also if nothing is drawn.
@@ -240,12 +258,13 @@ impl App {
 
     /// Do what doesn't take a window that can be seen. Returns whether there may be something new to show.
     pub fn go_on(&mut self) -> bool {
-        let has_news = self.hear();
+        let mut has_news = self.hear();
         if self.asked_github.elapsed() > ASKS_GITHUB && !self.is_asking && !self.has_played {
             self.ask_github();
         }
         if !self.is_up && is_surely_up(self.is_drawn && self.has_asked, self.opened.map(|at| at.elapsed())) {
-            self.is_up = true;
+            // Now it can be played.
+            (self.is_up, has_news) = (true, true);
             self.up.tell();
             // One that isn't a release would never update itself.
             if self.own.is_some() {
@@ -304,7 +323,7 @@ impl App {
         let mut has_news = false;
         while let Ok(news) = self.news.try_recv() {
             has_news = true;
-            if !matches!(news, News::Got(_)) {
+            if !matches!(news, News::Got(_) | News::GotLauncher(_)) {
                 self.waiting -= 1;
             }
             match news {
@@ -315,7 +334,7 @@ impl App {
                         self.error = Some(format!("Couldn't save the list of releases: {error}"));
                     }
                     self.games = releases::games(&all, SYSTEM);
-                    self.update(&all);
+                    self.get_update(&all);
                 }
                 News::Releases(Err(error)) => {
                     (self.has_asked, self.is_asking, self.offline) = (true, false, Some(error));
@@ -341,11 +360,27 @@ impl App {
                     self.has_played = played.is_ok();
                     self.error = played.err();
                 }
-                News::Launcher(Ok(version)) => (self.is_updating, self.next_launcher) = (false, Some(version)),
-                // It's tried again the next time.
+                News::GotLauncher(bytes) => {
+                    if let Some(update) = &mut self.update {
+                        update.got = bytes;
+                    }
+                }
+                News::Launcher(Ok(())) => self.start_update(),
+                // It's tried again the next time that GitHub is asked.
                 News::Launcher(Err(error)) => {
-                    self.is_updating = false;
-                    eprintln!("Couldn't update the launcher: {error}");
+                    self.update = None;
+                    self.error = Some(format!("Couldn't update the launcher: {error}"));
+                }
+                News::Replaced(true) => self.is_replaced = true,
+                News::Replaced(false) => {
+                    if let Some(Update { version, .. }) = self.update.take() {
+                        self.up.is_broken(self.store.folder(Kind::Launcher, version));
+                        if self.is_up {
+                            self.up.tell();
+                        }
+                        self.error =
+                            Some(format!("Launcher {version} doesn't work here, so this is still the old one"));
+                    }
                 }
             }
         }
@@ -353,20 +388,33 @@ impl App {
     }
 
     /// Get a newer launcher, if there's one.
-    fn update(&mut self, all: &[Listed]) {
+    fn get_update(&mut self, all: &[Listed]) {
         let Some(own) = self.own else { return };
         start::tidy(&self.store, own);
         let Some((version, asset)) = releases::newer_launcher(all, own, SYSTEM) else { return };
         // Not one that has been tried, and is broken.
-        if self.is_updating
-            || self.next_launcher == Some(version)
-            || self.store.folder(Kind::Launcher, version).join("broken").exists()
-        {
+        if self.update.is_some() || self.store.folder(Kind::Launcher, version).join("broken").exists() {
             return;
         }
-        self.is_updating = true;
+        self.update = Some(Update { version, got: 0, size: asset.size, is_starting: false });
         let store = self.store.clone();
-        self.work(move |_| News::Launcher(store.install(Kind::Launcher, version, &asset, |_| {}).map(|()| version)));
+        self.work(move |say| {
+            let tell = in_steps(asset.size, |got| say(News::GotLauncher(got)));
+            News::Launcher(store.install(Kind::Launcher, version, &asset, tell))
+        });
+    }
+
+    /// Go on as the newer launcher, now that it's there. Not over a game that's starting or has started: then it's for the
+    /// next time.
+    fn start_update(&mut self) {
+        if self.busy.is_some() || self.has_played {
+            self.update = None;
+            return;
+        }
+        let Some(update) = &mut self.update else { return };
+        update.is_starting = true;
+        let (store, version) = (self.store.clone(), update.version);
+        self.work(move |_| News::Replaced(start::replace(&store, version)));
     }
 
     /// Start this version, and get it first if it isn't there.
@@ -385,13 +433,7 @@ impl App {
         let store = self.store.clone();
         self.work(move |say| {
             let get = |asset: &Asset| {
-                let mut told = 0;
-                store.install(Kind::Game, version, asset, |got| {
-                    if got - told > asset.size / 200 || got == asset.size {
-                        told = got;
-                        say(News::Got(got));
-                    }
-                })
+                store.install(Kind::Game, version, asset, in_steps(asset.size, |got| say(News::Got(got))))
             };
             let got = asset.as_ref().map_or(Ok(()), get);
             News::Played(got.and_then(|()| start::play(&store.program(Kind::Game, version))))
@@ -406,6 +448,11 @@ impl App {
         let window = ui.max_rect();
         let pictures = self.usable(game.map_or(&[][..], |game| &game.notes.pictures));
         self.draw_slides(ui, window, &pictures);
+        // Nothing else can be done until then. A game that's already on its way isn't held up, though.
+        if let Some(update) = self.update.as_ref().filter(|_| self.busy.is_none()) {
+            show_update(ui, window, update);
+            return;
+        }
         if let Some(game) = game.filter(|_| self.is_reading) {
             self.read(ui, window, game);
             return;
@@ -482,6 +529,11 @@ impl App {
         let size = game.and_then(|game| game.asset.as_ref()).filter(|_| !is_installed).map(|asset| asset.size);
         let can = is_installed || size.is_some();
         ui.painter().rect_filled(area, 0.0, GLASS);
+        // There may be a newer launcher, which comes first.
+        if self.own.is_some() && !self.is_up {
+            big("Checking", 2.0, 0.0, GRAY);
+            return;
+        }
         let button = button_at(ui, area, "play", can, [PINE, LIGHT_PINE]);
         big(
             "Play",
@@ -597,9 +649,8 @@ impl App {
         }
         self.application_button(ui, Rect::from_min_size(top.left_bottom() + vec2(12.0, 4.0), vec2(190.0, 30.0)));
         let own = self.own.map_or("dev".into(), |own| own.to_string());
-        let next = self.next_launcher.map(|next| format!(". {next} starts next time")).unwrap_or_default();
         let at = pos2(area.left() + 13.0, area.bottom() - 22.0);
-        line(ui.painter(), at, area.width() - 26.0, &format!("Launcher {own}{next}"), plain(13.0), GRAY);
+        line(ui.painter(), at, area.width() - 26.0, &format!("Launcher {own}"), plain(13.0), GRAY);
     }
 
     fn application_button(&mut self, ui: &Ui, area: Rect) {
@@ -795,6 +846,39 @@ impl App {
     }
 }
 
+/// Tells of a download of this size only so often that it can be seen.
+fn in_steps(size: u64, mut tell: impl FnMut(u64)) -> impl FnMut(u64) {
+    let mut told = 0;
+    move |got| {
+        if got - told > size / 200 || got == size {
+            told = got;
+            tell(got);
+        }
+    }
+}
+
+/// What's there in place of everything else while the launcher updates itself.
+fn show_update(ui: &Ui, window: Rect, update: &Update) {
+    let Update { version, got, size, is_starting } = update;
+    shade(ui, window);
+    shadowed(ui, window.min + vec2(EDGE, EDGE + 8.0), "TAIGA", dots(ui.ctx(), 3.0));
+    let area = Rect::from_min_max(
+        pos2(window.left() + EDGE, window.bottom() - EDGE - 12.0),
+        window.right_bottom() - Vec2::splat(EDGE),
+    );
+    let part = if *is_starting { 1.0 } else { *got as f32 / (*size).max(1) as f32 };
+    ui.painter().rect_filled(area, 0.0, GLASS);
+    ui.painter().rect_filled(area.with_max_x(area.left() + area.width() * part), 0.0, LIGHT_PINE);
+    let about = if *is_starting {
+        format!("Starting launcher {version}")
+    } else {
+        format!("Launcher {version}  ·  {} of {}", megabytes(*got), megabytes(*size))
+    };
+    let at = area.left_top() - vec2(0.0, 24.0);
+    ui.painter().text(at, Align2::LEFT_CENTER, about, plain(18.0), TEXT);
+    shadowed(ui, at - vec2(0.0, 40.0), "Updating the launcher", dots(ui.ctx(), 4.0));
+}
+
 const WHOLE: Rect = Rect { min: Pos2::ZERO, max: Pos2::new(1.0, 1.0) };
 
 fn pixels(size: Vec2, scale: f32) -> [u32; 2] {
@@ -933,6 +1017,16 @@ mod tests {
         assert!(!is_surely_up(false, None));
         // Long before whoever started it gives up.
         assert!(is_surely_up(false, Some(start::TOO_LONG / 4)));
+    }
+
+    #[test]
+    fn downloads_are_told_of_in_steps_and_at_the_end() {
+        let mut told = Vec::new();
+        let mut tell = in_steps(1000, |got| told.push(got));
+        (1..=1000).for_each(&mut tell);
+        drop(tell);
+        assert!((100..=200).contains(&told.len()));
+        assert_eq!(told.last(), Some(&1000));
     }
 
     #[test]

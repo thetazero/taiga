@@ -4,8 +4,8 @@
     launcher/try.py OLD NEW VERSION DOWNLOAD [--window]
 
 OLD is the program of a launcher that's version 0.0.1. NEW is that of a later VERSION, and DOWNLOAD is what's released of it.
-OLD has to get the game and play it, add itself to the applications, and from there update itself to NEW, and go on when
-that's broken. On a Mac, both are in an app. With --window, NEW also has to open one, which takes a screen."""
+OLD has to get the game and play it, add itself to the applications, and from there update itself to NEW and go on as that,
+and still work when the update can't be had or is broken. On a Mac, both are in an app. With --window, NEW also has to open one, which takes a screen."""
 
 import hashlib
 import http.server
@@ -33,11 +33,13 @@ PICK, APPLICATION = "330,638", "320,541"
 old, new, version, download = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4])
 folder = Path(tempfile.mkdtemp(prefix="taiga-launcher-"))
 served = {}
+asked = []
 
 
 class Server(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        answer = served.get(self.path.split("?")[0])
+        asked.append(self.path.split("?")[0])
+        answer = served.get(asked[-1])
         self.send_response(200 if answer else 404)
         self.send_header("Content-Length", str(len(answer or b"")))
         self.end_headers()
@@ -168,8 +170,21 @@ try:
     print("It adds itself to the applications once, and then only the button does")
 
     served["/releases"] = json.dumps([game(), release(f"launcher-v{version}", download.name, download.read_bytes())]).encode()
+    update = served.pop(f"/{download.name}")
+    (folder / "played").unlink(missing_ok=True)
+    subprocess.run(options, env=env, check=True, timeout=90)
+    assert f"/{download.name}" in asked, "it didn't try to update itself"
+    assert not launched.exists(), "it has an update that it can't have"
+    if SYSTEM != "windows":
+        assert (folder / "played").exists(), "it can't be played when there's no getting the update"
+    print("It can be played when an update can't be had")
+
+    served[f"/{download.name}"] = update
+    asked.clear()
     run(old)
     assert program_in(launched).is_file(), "it didn't update itself"
+    # The old one, and then the new one.
+    assert asked.count("/releases") == 2, "it didn't go on as the update"
     if SYSTEM == "mac":
         for path in [store / "games", launched]:
             told = subprocess.run(["xattr", "-r", path], check=True, capture_output=True, text=True).stdout
