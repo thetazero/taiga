@@ -36,6 +36,8 @@ pub(super) const THICKEST_ROOF: i32 = 4;
 const AIR_MASS: f32 = 5.0;
 /// The heat that a hole lets through per degree of difference. An open door is two.
 const HOLE: f32 = 4.0;
+/// How many rooms are simulated only because open doors lead to them.
+const MOST_BEYOND: usize = 32;
 /// How much more that is in wind of 1.
 const WIND_DRAFT: f32 = 1.0;
 
@@ -44,6 +46,8 @@ pub struct Room {
     pub cells: PlaceSet<IVec3>,
     /// Where it's open to the outdoors: cells of it, and a side of each that is.
     pub holes: Vec<(IVec3, IVec3)>,
+    /// Where it's open to other rooms, through open doors: cells of it, and those of the others that they touch.
+    pub(super) doors: Vec<(IVec3, IVec3)>,
     /// What makes smoke: those with flames, engines and tallow candles.
     pub fires: Vec<IVec3>,
     /// How much they make, next to one campfire.
@@ -74,16 +78,17 @@ impl Room {
         self.makes_smoke += makes;
     }
 
-    /// How smoke from a fire in it spreads, until it gets out.
-    fn spread(&self, fire: IVec3) -> Spread {
-        let outside: PlaceSet<_> = self.holes.iter().map(|&(p, side)| p + side).collect();
+    /// How smoke from a fire in it spreads, until it gets out, or through one of these doors.
+    fn spread(&self, fire: IVec3, doors: &[(IVec3, IVec3)]) -> Spread {
+        let beyond = doors.iter().map(|&(_, beyond)| beyond);
+        let outside: PlaceSet<_> = self.holes.iter().map(|&(p, side)| p + side).chain(beyond).collect();
         spread(fire, |p| self.cells.contains(&p) || outside.contains(&p), |p| outside.contains(&p), usize::MAX)
     }
 
     /// The cells that smoke from a fire in it goes through: to where it gathers, or once that's full, to the first one
     /// outside. The second is whether it gets there.
     pub fn smoke_way(&self, fire: IVec3) -> (Vec<IVec3>, bool) {
-        let spread = self.spread(fire);
+        let spread = self.spread(fire, &self.doors);
         let is_full = self.smoke > spread.trapped().len() as f32 - 0.5;
         match spread.out.filter(|_| is_full) {
             Some(out) => (spread.way_to(out), true),
@@ -112,8 +117,14 @@ impl Room {
         self.smoky.iter().map(move |&p| (p, thickness[&p.y])).filter(|s| s.1 > 0.0)
     }
 
-    /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some.
-    pub(super) fn fill(&mut self, before: impl Iterator<Item = IVec3>, dt: f32) {
+    /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some, and `doors` are those of
+    /// its own that lead to where there's less. Returns how much goes through each of them, and to where.
+    pub(super) fn fill(
+        &mut self,
+        before: impl Iterator<Item = IVec3>,
+        doors: &[(IVec3, IVec3)],
+        dt: f32,
+    ) -> Vec<(IVec3, f32)> {
         let before: Vec<_> = before.filter(|p| self.cells.contains(p)).collect();
         let (mut trapped, mut been) = (PlaceSet::default(), PlaceSet::default());
         // How low it gets, or the holes that it goes to first.
@@ -123,14 +134,17 @@ impl Room {
             if been.contains(&p) {
                 continue;
             }
-            let spread = self.spread(p);
+            let spread = self.spread(p, doors);
             lowest = lowest.min(spread.out_at().unwrap_or(i32::MAX));
             trapped.extend(spread.trapped());
             been.extend(spread.cells);
         }
-        let ways = self.holes.iter().filter(|&&(p, side)| p.y.min(p.y + side.y) >= lowest).count();
+        let holes = self.holes.iter().filter(|&&(p, side)| p.y.min(p.y + side.y) >= lowest).count();
+        let doors: Vec<_> = doors.iter().filter(|(p, _)| p.y >= lowest).collect();
+        let ways = holes + doors.len();
         let most = trapped.len() as f32;
         let smoke = smoke_after(self.smoke, self.makes_smoke, ways, most, dt);
+        let out = smoke_after(self.smoke, self.makes_smoke, 0, most, dt) - smoke;
         self.smoke = smoke.min(self.cells.len() as f32);
         self.smoky = trapped;
         if self.smoke > most {
@@ -141,6 +155,19 @@ impl Room {
             // More is made than gets out, so it backs up.
             self.smoky = self.cells.clone();
         }
+        let each = out / ways.max(1) as f32;
+        doors.into_iter().filter(|_| each > 0.0).map(|&(_, beyond)| (beyond, each)).collect()
+    }
+
+    /// Smoke comes in here from another room.
+    pub(super) fn let_in(&mut self, p: IVec3, smoke: f32) {
+        self.smoke = (self.smoke + smoke).min(self.cells.len() as f32);
+        self.smoky.insert(p);
+    }
+
+    /// How full of smoke it is, 0 to 1.
+    pub(super) fn smokiness(&self) -> f32 {
+        self.smoke / self.cells.len() as f32
     }
 
     /// The same smoke in the same cells, and nothing else: what's kept of it while its land isn't there.
@@ -166,7 +193,15 @@ impl Room {
 
     /// Heat the air, by what gives off heat in it and by what's around it. The blocks around get the opposite of that in their sweep.
     /// `sunlit` is the heat that blocks get from the sun.
-    pub(super) fn sweep(&mut self, world: &World, blocks: &Blocks, sunlit: &Places<IVec3, f32>, weather: &Weather) {
+    /// `next_door` is how warm the air is that `doors` lead to.
+    pub(super) fn sweep(
+        &mut self,
+        world: &World,
+        blocks: &Blocks,
+        sunlit: &Places<IVec3, f32>,
+        next_door: &Places<IVec3, f32>,
+        weather: &Weather,
+    ) {
         let mass = AIR_MASS * self.cells.len() as f32;
         // Solved for the temperature afterwards, because air changes too fast to go by the one before.
         let (mut heat, mut loss) = (mass * self.temperature + self.heat * SWEEP, mass);
@@ -192,10 +227,21 @@ impl Room {
             heat += draft * SWEEP * world.unheated(weather, outside);
             loss += draft * SWEEP;
         }
+        // It's a hole like any other, but with that room's air beyond.
+        for temperature in self.doors.iter().filter_map(|(_, beyond)| next_door.get(beyond)) {
+            heat += HOLE * SWEEP * temperature;
+            loss += HOLE * SWEEP;
+        }
         self.temperature = (heat / loss).max(ABSOLUTE_ZERO);
         let usual = self.cells.iter().map(|&p| world.unheated(weather, p)).sum::<f32>() / self.cells.len() as f32;
         self.extra = self.temperature - usual;
     }
+}
+
+/// How warm the air is that the `doors` of rooms lead to.
+pub(super) fn beyond_doors(rooms: &[Room]) -> Places<IVec3, f32> {
+    let own = rooms.iter().flat_map(|room| room.doors.iter().map(|&(p, _)| (p, room.temperature)));
+    own.collect()
 }
 
 /// The block that the sun shines on over a roof, from the lowest block of that, and about how much warmer that makes the
@@ -269,7 +315,7 @@ fn survey_until(
     let blocks = &Lookup::new(world);
     let mut beyond = PlaceSet::default();
     if is_open_door(blocks.at(start)) {
-        // It's in a room if that's on both sides.
+        // If there's a room on both sides, it's in one of them.
         for side in SIDES.into_iter().filter(|side| side.y == 0) {
             let beside = start + side;
             if blocks.at(beside).is_some_and(lets_air_by) && !is_open_door(blocks.at(beside)) {
@@ -288,42 +334,45 @@ fn survey_until(
         Err(cells) => return (Err(cells), beyond),
     };
     let mut room = Room { cells: part.cells, holes: part.holes, ..Default::default() };
-    let mut doors: VecDeque<_> = part.doors.into_iter().map(|door| (door, part.is_closed)).collect();
-    while let Some(((p, side), is_closed)) = doors.pop_front() {
+    let mut others = PlaceSet::default();
+    for (p, side) in part.doors {
         let door = p + side;
         let Some(other) = (1..=MAX_DOORS).map(|i| door + side * i).find(|&p| !is_open_door(blocks.at(p))) else {
             continue;
         };
-        if room.cells.contains(&door) || blocks.at(other).is_some_and(|b| !lets_air_by(b)) {
+        if blocks.at(other).is_some_and(|b| !lets_air_by(b)) {
             continue;
         }
-        if !room.cells.contains(&other) {
-            let part = part_around(blocks, other, &mut |_| false);
-            match part {
-                Ok(part) if is_closed && part.is_closed => {
-                    room.cells.extend(part.cells);
-                    room.holes.extend(part.holes);
-                    doors.extend(part.doors.into_iter().map(|door| (door, true)));
-                }
-                Ok(Part { cells, .. }) | Err(cells) => {
-                    beyond.extend(cells);
-                    room.holes.push((p, side));
-                    continue;
-                }
+        let between = (0..MAX_DOORS).map(|i| door + side * i).take_while(|&p| p != other);
+        if room.cells.contains(&other) {
+            // It stands in the middle of it.
+            room.cells.extend(between);
+            continue;
+        }
+        if !others.contains(&other) && !beyond.contains(&other) {
+            match part_around(blocks, other, &mut |_| false) {
+                Ok(found) if part.is_closed && found.is_closed => others.extend(found.cells),
+                Ok(Part { cells, .. }) | Err(cells) => beyond.extend(cells),
             }
         }
-        room.cells.extend((0..MAX_DOORS).map(|i| door + side * i).take_while(|&p| p != other));
-        if room.cells.len() > MAX_ROOM {
-            return (Err(room.cells), beyond);
+        if !others.contains(&other) {
+            room.holes.push((p, side));
+        } else if side.max_element() > 0 {
+            // The door has to be in one of the two.
+            room.cells.extend(between);
+            room.doors.push((other - side, other));
+        } else {
+            room.doors.push((p, door));
         }
     }
+    beyond.extend(others);
     (Ok(room), beyond)
 }
 
 /// How many open doors right behind each other are looked through.
 const MAX_DOORS: i32 = 4;
 
-/// An open door. That lets air by, but ends a room, unless there's another one beyond.
+/// An open door. That ends a room, but lets air by.
 fn is_open_door(block: Option<Block>) -> bool {
     block.is_some_and(Block::is_open_door)
 }
@@ -427,6 +476,7 @@ struct Surveyed {
     cells: PlaceSet<IVec3>,
     /// If it's a room.
     holes: Option<Vec<(IVec3, IVec3)>>,
+    doors: Vec<(IVec3, IVec3)>,
     /// Without any, it's only known until the next `pass`.
     stamps: Option<Stamps>,
     /// How many times `pass` was called since it was last asked for, if it was still the same then.
@@ -437,8 +487,8 @@ impl Surveys {
     /// The room around a block of air. What's in it and its temperature aren't known yet.
     pub(super) fn room(&mut self, world: &World, start: IVec3) -> Option<Room> {
         let i = self.known(world, start).unwrap_or_else(|| self.survey(world, start));
-        let Surveyed { cells, holes, .. } = &self.all[&i];
-        Some(Room { cells: cells.clone(), holes: holes.clone()?, ..Room::default() })
+        let Surveyed { cells, holes, doors, .. } = &self.all[&i];
+        Some(Room { cells: cells.clone(), holes: holes.clone()?, doors: doors.clone(), ..Room::default() })
     }
 
     /// Look at the blocks around there, and remember what it is.
@@ -449,9 +499,9 @@ impl Surveys {
             beside.is_some()
         };
         let (found, beyond) = survey_until(world, start, &mut is_no_room);
-        let (cells, holes) = match found {
-            Ok(room) => (room.cells, Some(room.holes)),
-            Err(cells) => (cells, None),
+        let (cells, holes, doors) = match found {
+            Ok(room) => (room.cells, Some(room.holes), room.doors),
+            Err(cells) => (cells, None, Vec::new()),
         };
         let mut stamps = looked_at(world, &cells.iter().chain(&beyond).copied().collect());
         if let Some(i) = beside {
@@ -465,7 +515,7 @@ impl Surveys {
         let stamps = stamps.filter(|s| s.len() <= MOST_CHUNKS);
         self.last = self.last.wrapping_add(1);
         cells.iter().for_each(|p| _ = self.of.insert(*p, self.last));
-        self.all.insert(self.last, Surveyed { cells, holes, stamps, unasked: 0 });
+        self.all.insert(self.last, Surveyed { cells, holes, doors, stamps, unasked: 0 });
         self.last
     }
 
@@ -529,6 +579,18 @@ impl Found {
             }
         };
         Some(&mut self.rooms[i])
+    }
+
+    /// Those beyond open doors are simulated too, and those beyond theirs.
+    pub(super) fn add_beyond_doors(&mut self, surveys: &mut Surveys, world: &World) {
+        let most = self.rooms.len() + MOST_BEYOND;
+        let mut next = 0;
+        while next < self.rooms.len().min(most) {
+            for (_, beyond) in self.rooms[next].doors.clone() {
+                self.add(surveys, world, beyond);
+            }
+            next += 1;
+        }
     }
 }
 
@@ -691,7 +753,7 @@ mod tests {
     }
 
     #[test]
-    fn open_doors_join_rooms_and_shut_ones_keep_the_cold_out() {
+    fn rooms_end_at_open_doors_and_know_what_is_beyond() {
         // A hall of 2 blocks between the room and the outdoors.
         let (mut world, middle) = closed();
         let inner = middle + IVec3::new(2, -1, 0);
@@ -706,12 +768,20 @@ mod tests {
         let mut found = |inner_open: bool, outer_open: bool| {
             put_door(&mut world, inner, inner_open);
             put_door(&mut world, inner + IVec3::X * 2, outer_open);
-            [middle, hall, inner].map(|p| size(&world, p))
+            [middle, hall].map(|p| {
+                let mut room = Room::around(&world, p).expect("it's a room");
+                room.doors.sort_by_key(|(p, _)| p.y);
+                (room.cells.len(), room.holes.len(), room.doors)
+            })
         };
-        let joined = |holes| Some((27 + 2 + 2, holes));
-        assert_eq!(found(true, false), [joined(0); 3]);
-        assert_eq!(found(true, true), [joined(2); 3]);
-        assert_eq!(found(false, true)[..2], [Some((27, 0)), Some((2, 2))]);
+        // The inner door is in the bigger room.
+        let up = |p: IVec3| [p, p + IVec3::Y];
+        let out: Vec<_> = up(inner).into_iter().map(|p| (p, p + IVec3::X)).collect();
+        let back: Vec<_> = out.iter().map(|&(a, b)| (b, a)).collect();
+        assert_eq!(found(false, true), [(27, 0, vec![]), (2, 2, vec![])]);
+        for (outer_open, holes) in [(false, 0), (true, 2)] {
+            assert_eq!(found(true, outer_open), [(29, 0, out.clone()), (2, holes, back.clone())]);
+        }
     }
 
     #[test]
@@ -733,7 +803,7 @@ mod tests {
         room.smoky = if smoke > 0.0 { room.cells.clone() } else { PlaceSet::default() };
         for _ in 0..240 {
             let before: Vec<_> = room.smoke().map(|s| s.0).collect();
-            room.fill(before.into_iter(), 0.25);
+            room.fill(before.into_iter(), &[], 0.25);
         }
         (room.smoke, room.smoke().map(|(p, _)| p.y - middle.y).min())
     }

@@ -290,6 +290,7 @@ impl Heat {
             self.sheltered = grows.filter(|&p| world.at(p).is_some()).collect();
         }
         self.sheltered.retain(|&p| found.add(surveys, world, p).is_some());
+        found.add_beyond_doors(surveys, world);
         self.main_rooms = found.rooms.len();
         if self.unswept >= SWEEP {
             self.behind.clear();
@@ -322,7 +323,16 @@ impl Heat {
             (room.temperature, room.extra) = (sum.0 / count, sum.1 / count);
             // So does its smoke.
             room.smoke = smoky.iter().map(|old| old.smoke_for(world, room)).sum();
-            room.fill(smoky.iter().flat_map(|old| old.smoky.iter().copied()), dt);
+        }
+        let smokiness: Vec<_> = rooms.iter().map(Room::smokiness).collect();
+        let mut goes = Vec::new();
+        for (room, &here) in rooms.iter_mut().zip(&smokiness) {
+            let is_less = |p: IVec3| self.in_rooms.get(&p).is_some_and(|&i| smokiness[i] < here);
+            let doors: Vec<_> = room.doors.iter().copied().filter(|&(_, beyond)| is_less(beyond)).collect();
+            goes.extend(room.fill(smoky.iter().flat_map(|old| old.smoky.iter().copied()), &doors, dt));
+        }
+        for (p, smoke) in goes {
+            rooms[self.in_rooms[&p]].let_in(p, smoke);
         }
         // A player notices those.
         let fires = warm.iter().filter(|w| w.flame.is_some()).map(|w| w.pos);
@@ -655,6 +665,57 @@ mod tests {
             (heat.rooms().len(), !heat.blocks.sections.is_empty())
         };
         assert_eq!((simulated(1.0), simulated(20.0)), ((1, false), (1, true)));
+    }
+
+    /// A closed room, and others like it in a row, with doors between them, of which these are open.
+    fn row(doors: &[bool]) -> (Sim, Vec<IVec3>) {
+        let (mut sim, first) = closed();
+        let rooms: Vec<_> = (0..=doors.len() as i32).map(|i| first + IVec3::X * 4 * i).collect();
+        for (&room, is_open) in rooms[1..].iter().zip(doors) {
+            for c in cells(-2, 3) {
+                let block = if c.abs().max_element() == 2 { Block::Planks } else { Block::Air };
+                sim.world.set(room + c, block);
+            }
+            let door = if *is_open { [Block::OpenDoor, Block::OpenDoorTop] } else { [Block::Door, Block::DoorTop] };
+            (-1..1).zip(door).for_each(|(y, block)| sim.world.set(room + IVec3::new(-2, y, 0), block));
+        }
+        (sim, rooms)
+    }
+
+    #[test]
+    fn heat_goes_through_open_doors_from_room_to_room() {
+        let warmth = |doors: &[bool]| {
+            let (sim, rooms) = row(doors);
+            let warm = Warm { pos: rooms[0], heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, waits: false };
+            let mut heat = Heat::default();
+            pass(&mut heat, &sim, 120, &rooms[..1], &[warm]);
+            let outdoors = sim.weather().outdoors(rooms[0].as_vec3());
+            let warmer = |&p: &IVec3| heat.room_temperature(p).map_or(0.0, |t| t - outdoors);
+            rooms.iter().map(warmer).collect::<Vec<_>>()
+        };
+        let (shut, open) = (warmth(&[false, false]), warmth(&[true, true]));
+        println!("{shut:?} {open:?}");
+        assert!(shut[0] > open[0] + 1.0 && open[1] > shut[1] + 2.0, "{shut:?} {open:?}");
+        assert!(open[0] > open[1] && open[1] > open[2] && open[2] > shut[2] + 0.5, "{shut:?} {open:?}");
+    }
+
+    #[test]
+    fn smoke_goes_through_an_open_door_and_out_of_the_next_room() {
+        let smoke = |is_open: bool, chimney: bool| {
+            let (mut sim, rooms) = row(&[is_open]);
+            if chimney {
+                (2..40).for_each(|y| sim.world.set(rooms[1] + IVec3::Y * y, Block::Air));
+            }
+            let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: 1.0, in_burrow: false, waits: false };
+            let mut heat = Heat::default();
+            pass(&mut heat, &sim, 150, &rooms[..1], &[warm]);
+            rooms.iter().map(|&p| heat.room_at(p).map_or(0.0, |r| r.smoke)).collect::<Vec<_>>()
+        };
+        let [shut, open, out] = [(false, false), (true, false), (true, true)].map(|(a, b)| smoke(a, b));
+        println!("{shut:?} {open:?} {out:?}");
+        assert!(shut[0] > 26.0 && shut[1] == 0.0, "{shut:?}");
+        assert!(open[1] > 20.0, "{open:?}");
+        assert!(out[0] < 15.0 && out[1] < 2.0, "{out:?}");
     }
 
     #[test]
