@@ -840,8 +840,10 @@ impl App {
 
     fn draw_slide(&self, ui: &Ui, window: Rect, at: &str, alpha: f32, zoom: f32) {
         if let Some(slide) = self.slides.get(at) {
-            let part =
-                Rect::from_center_size(pos2(0.5, 0.5), part_shown(slide.texture.size_vec2(), window.size()) / zoom);
+            let part = Rect::from_center_size(
+                pos2(0.5, 0.5),
+                part_shown(slide.texture.resolution_vec2(), window.size()) / zoom,
+            );
             ui.painter().image(slide.texture.id(), window, part, Color32::WHITE.gamma_multiply(alpha));
         }
     }
