@@ -1,4 +1,4 @@
-//! A bot that keeps a farm for a year, to see what of farming works: `farm_year SEED OUT [FIRST_DAY DAYS [walls]]`, where days are
+//! A bot that keeps a farm for a year, to see what of farming works: `farm_year SEED OUT [FIRST_DAY DAYS [walls] [shovel]]`, where days are
 //! counted from 0, and 0 is the first of late summer. It builds the farm right away, but tills, sows, harvests, feeds,
 //! stokes, milks and takes eggs as a player does, by looking at things and clicking, at 7:30 and at 17:30. It never
 //! starves or freezes.
@@ -79,6 +79,8 @@ struct Farm {
     fodder: BTreeMap<&'static str, u32>,
     /// Whether fields and pens have walls two blocks high, and not a fence.
     walled: bool,
+    /// Whether snow is taken off fields before sowing.
+    shovels: bool,
 }
 
 impl Farm {
@@ -220,6 +222,9 @@ impl Farm {
 
     /// Pull out what came up by itself, but not grass, which a hoe takes along.
     fn weed(&mut self, p: IVec3) {
+        while self.shovels && self.at(p).lying_snow().is_some() {
+            (0..4).rev().for_each(|y| self.set(p + IVec3::Y * y, Block::Air));
+        }
         let there = self.at(p);
         let is_weed = there != Block::Air && !there.is_crop() && !there.is_water() && !there.name().contains("grass");
         if is_weed && there.lying_snow().is_none() && self.look(p, Vec3::new(0.5, 0.2, 0.5)) {
@@ -239,7 +244,7 @@ impl Farm {
     /// Harvest what's ripe, or dig out what's frozen.
     fn clear(&mut self, p: IVec3) {
         let block = self.at(p);
-        let is_frozen = block.is_crop() && self.sim.crops.get(&(self.o + p)).is_some_and(|c| is_dead(c));
+        let is_frozen = block.is_crop() && self.sim.crops.get(&(self.o + p)).is_some_and(is_dead);
         if !block.is_ripe_crop() && !is_frozen {
             return;
         }
@@ -331,6 +336,24 @@ impl Farm {
             .collect();
         for line in news.into_iter().chain(lost) {
             self.tell(&line);
+        }
+        // Who hurts them.
+        let tame: Vec<_> = self.sim.animals.all.iter().filter(|a| a.life.tame && !a.is_dead()).map(|a| a.pos).collect();
+        let hunters = self
+            .sim
+            .animals
+            .all
+            .iter()
+            .filter(|a| matches!(a.kind, Kind::Wolf | Kind::Bear | Kind::Eagle | Kind::IceDragon));
+        let near: Vec<_> = hunters
+            .filter(|a| !a.is_dead() && tame.iter().any(|t| t.distance(a.pos) < 4.0))
+            .map(|a| {
+                let d = a.pos.near(self.o.as_vec3()) - self.o.as_vec3();
+                format!("{} at {:.0},{:.0},{:.0}", a.kind.name(), d.x, d.y, d.z)
+            })
+            .collect();
+        if !near.is_empty() {
+            self.tell(&format!("HUNTERS by tame animals: {near:?}"));
         }
         self.known = now;
     }
@@ -625,7 +648,7 @@ fn site(sim: &mut Sim) -> IVec3 {
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let usage = "farm_year SEED OUT [FIRST_DAY DAYS [walls]]";
+    let usage = "farm_year SEED OUT [FIRST_DAY DAYS [walls] [shovel]]";
     let seed: u32 = args.first().and_then(|s| s.parse().ok()).ok_or(usage)?;
     let out = Path::new(args.get(1).ok_or(usage)?).to_path_buf();
     let first: i32 = args.get(2).map_or(0, |s| s.parse().expect(usage));
@@ -658,7 +681,8 @@ fn main() -> Result<(), String> {
         harvests: BTreeMap::new(),
         logs: 0,
         fodder: BTreeMap::new(),
-        walled: args.get(4).is_some_and(|s| s == "walls"),
+        walled: args.iter().any(|s| s == "walls"),
+        shovels: args.iter().any(|s| s == "shovel"),
     };
     writeln!(
         farm.hours,
@@ -677,10 +701,10 @@ fn main() -> Result<(), String> {
             while farm.sim.time < until {
                 farm.tick(&Input::default());
                 let ticks = (farm.sim.time * 60.0).round() as u64;
-                if ticks % 60 == 0 {
+                if ticks.is_multiple_of(60) {
                     farm.watch();
                 }
-                if ticks % 2400 == 0 {
+                if ticks.is_multiple_of(2400) {
                     farm.hourly();
                 }
             }
