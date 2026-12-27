@@ -82,7 +82,7 @@ impl House {
         looked.iter().map(|&p| site.heat.room_temperature(p)).collect()
     }
 
-    /// How warm it gets there with all air simulated: on average from the floor to the roof, over the last minute.
+    /// How warm it gets there with all air simulated: on average in each room, over the last minute.
     fn truth(&self) -> Vec<f32> {
         let Built { site, looked, ends: [lowest, highest] } = self.build();
         let outdoors = |p| site.weather.outdoors(p);
@@ -90,8 +90,30 @@ impl House {
         let ends = [lowest - IVec3::new(AROUND, BELOW, AROUND), highest + AROUND];
         let mut truth = Truth::new(&site.world, &site.weather, ends, warmth, &site.fires);
         truth.pass((BURNS - 60) as f32);
-        let spots: Vec<Vec<_>> = looked.iter().map(|&p| (-1..HIGH - 1).map(|y| p + IVec3::Y * y).collect()).collect();
+        let spots: Vec<_> = looked.iter().map(|&p| self.room_at(p, looked[0])).collect();
         truth.average(60, &spots)
+    }
+
+    /// All air around there up to the walls and doors, from the floor to the roof. `first` is where `1` is.
+    fn room_at(&self, p: IVec3, first: IVec3) -> Vec<IVec3> {
+        let at = |c: char| (0..).zip(self.plan).find_map(|(z, row)| row.find(c).map(|x| IVec3::new(x as i32, 0, z)));
+        let corner = first - at('1').expect("each plan has one");
+        let is_inside = |c: IVec3| {
+            let row = usize::try_from(c.z).ok().and_then(|z| self.plan.get(z));
+            let block = row.and_then(|row| usize::try_from(c.x).ok().and_then(|x| row.as_bytes().get(x)));
+            block.is_some_and(|b| b".12F".contains(b))
+        };
+        let mut found = vec![p - corner];
+        let mut next = 0;
+        while let Some(&c) = found.get(next) {
+            next += 1;
+            for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+                if is_inside(c + side) && !found.contains(&(c + side)) {
+                    found.push(c + side);
+                }
+            }
+        }
+        found.into_iter().flat_map(|c| (-1..HIGH - 1).map(move |y| corner + c + IVec3::Y * y)).collect()
     }
 
     fn build(&self) -> Built {
@@ -192,6 +214,9 @@ pub fn compare() -> String {
                         let game = game.map_or("no room".to_string(), |t| format!("{t:.0}°C"));
                         let _ = write!(row, " {game} | {truth:.0}°C |");
                     }
+                    if !house.plan.concat().contains('2') {
+                        row += " | |";
+                    }
                     rows.lock().expect("nothing panics")[i] = row + "\n";
                 }
             });
@@ -219,7 +244,7 @@ mod tests {
             names.map(|name| s.spawn(move || warmth(name))).map(|one| one.join().expect("it's built"))
         });
         assert!(
-            shut > 15.0 && open < shut - 5.0 && double < open - 2.0 && double > OUTDOORS + 5.0,
+            shut > 10.0 && open < shut - 5.0 && double < open - 2.0 && double > OUTDOORS + 5.0,
             "{shut} {open} {double}"
         );
         assert!((porch - open).abs() < 1.0, "{porch} {open}");

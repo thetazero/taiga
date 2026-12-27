@@ -349,6 +349,7 @@ mod tests {
         };
         let (top, bottom) = (IVec3::Y * 2, IVec3::new(2, -1, 0));
         let [closed, one, both] = [&[][..], &[top], &[top, bottom]].map(warmth);
-        assert!(closed > one && one > both && both > 0.0, "{closed} {one} {both}");
+        // A hole at the top alone does little: nothing comes in for what would go out.
+        assert!((closed - one).abs() < 3.0 && both < one - 5.0 && both > 0.0, "{closed} {one} {both}");
     }
 }
