@@ -263,13 +263,12 @@ impl App {
 
     /// Do what doesn't take a window that can be seen. Returns whether there may be something new to show.
     pub fn go_on(&mut self) -> bool {
-        let mut has_news = self.hear();
+        let has_news = self.hear();
         if self.asked_github.elapsed() > ASKS_GITHUB && !self.is_asking && !self.has_played {
             self.ask_github();
         }
         if !self.is_up && is_surely_up(self.is_drawn && self.has_asked, self.opened.map(|at| at.elapsed())) {
-            // Now it can be played.
-            (self.is_up, has_news) = (true, true);
+            self.is_up = true;
             self.up.tell();
             // One that isn't a release would never update itself.
             if self.own.is_some() {
@@ -552,11 +551,6 @@ impl App {
         let size = game.and_then(|game| game.asset.as_ref()).filter(|_| !is_installed).map(|asset| asset.size);
         let can = is_installed || size.is_some();
         ui.painter().rect_filled(area, 0.0, GLASS);
-        // There may be a newer launcher, which comes first.
-        if self.own.is_some() && !self.is_up {
-            big("Checking", 2.0, 0.0, GRAY);
-            return;
-        }
         let button = button_at(ui, area, "play", can, [PINE, LIGHT_PINE]);
         big(
             "Play",
