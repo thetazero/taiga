@@ -7,6 +7,7 @@ It gets the game, keeps several versions of it, and starts the one that's picked
 - **Checks:** a download is only unpacked if it has the size and the SHA-256 that GitHub tells for it.
 - **Macs:** only what a browser downloads has to be allowed by hand, so only the launcher, once.
 - **Applications:** the first run adds a copy of it to the computer's applications, without asking: the Start menu on Windows, and `Applications` in the user's own folder on a Mac. From then on, only the button under the list of versions adds or removes it. See `launcher/src/applications.rs`.
+- **Its window** has no border: it draws its own buttons to hide, maximize and close it, and is moved by the picture and resized by its edges. A Mac puts its own buttons on it.
 - **Its files:** in `launcher` in the game's folder. See the top of `launcher/src/store.rs`.
 
 ## Try it out

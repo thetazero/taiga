@@ -2,7 +2,8 @@
 
 use crate::applications;
 use crate::look::{
-    self, DARK, GLASS, GRAY, ICE, LIGHT_PINE, LIT, PAGE, PINE, POINTED_AT, RAISED, RED, TEXT, WHITE, dots, plain,
+    self, DARK, EMBER, GLASS, GRAY, ICE, LIGHT_PINE, LIGHT_STONE, LIT, PAGE, PINE, POINTED_AT, RAISED, RED, STONE,
+    TEXT, WHITE, dots, plain,
 };
 use crate::notes::{Block, Notes, Span};
 use crate::releases::{self, Asset, Game, Listed, SYSTEM};
@@ -11,7 +12,11 @@ use crate::start::{self, Up};
 use crate::store::{Kind, Settings, Store};
 use crate::version::Version;
 use crate::web;
-use egui::{Align2, Color32, Context, CursorIcon, FontId, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
+use crate::window::HAS_OWN_BUTTONS;
+use egui::viewport::ResizeDirection;
+use egui::{
+    Align2, Color32, Context, CursorIcon, FontId, Pos2, Rect, Response, Sense, Ui, Vec2, ViewportCommand, pos2, vec2,
+};
 use image::RgbaImage;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,6 +33,10 @@ const NOTES_WIDTH: f32 = 140.0;
 /// A version in the list, and its picture.
 const ROW: f32 = 70.0;
 const THUMB: Vec2 = Vec2::new(96.0, 54.0);
+/// Each of the buttons that close the window and so on.
+const CONTROL: Vec2 = Vec2::new(46.0, 36.0);
+/// How close to the window's edge it's resized.
+const GRIP: f32 = 6.0;
 /// What's under the versions.
 const ABOUT: f32 = 124.0;
 /// How wide the patch notes are at most.
@@ -121,6 +130,8 @@ pub struct App {
     /// Whether the list of versions is open, and whether the patch notes are.
     is_picking: bool,
     is_reading: bool,
+    /// Whether the last click was on nothing.
+    is_ground_clicked: bool,
     busy: Option<Busy>,
     error: Option<String>,
     /// Why the releases couldn't be asked for.
@@ -219,6 +230,7 @@ impl App {
             on_top: String::new(),
             is_picking: false,
             is_reading: false,
+            is_ground_clicked: false,
             busy: None,
             error: None,
             offline: None,
@@ -489,11 +501,20 @@ impl App {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        let window = ui.max_rect();
+        move_window(ui, window, &mut self.is_ground_clicked);
+        self.show_page(ui, window);
+        if HAS_OWN_BUTTONS {
+            window_buttons(ui, window);
+            resize_window(ui, window);
+        }
+    }
+
+    fn show_page(&mut self, ui: &mut Ui, window: Rect) {
         let shown = shown(&self.games, &self.installed, self.settings.candidates);
         let is_there = |version: &Version| shown.iter().any(|game| game.version == *version);
         let selected = self.selected.filter(is_there).or_else(|| newest(&shown, &self.installed));
         let game = shown.iter().find(|game| Some(game.version) == selected);
-        let window = ui.max_rect();
         let pictures = self.usable(game.map_or(&[][..], |game| &game.notes.pictures));
         self.draw_slides(ui, window, &pictures);
         // Nothing else can be done until then.
@@ -514,8 +535,7 @@ impl App {
         let picker = self.picker(ui, play.right_top(), &shown, game);
         if game.is_some_and(|game| !game.notes.rest.is_empty()) {
             let area = Rect::from_min_size(picker.right_top() + vec2(12.0, 0.0), vec2(NOTES_WIDTH, TALL));
-            ui.painter().rect_filled(area, 0.0, GLASS);
-            self.is_reading = button_at(ui, area, "notes", true, [POINTED_AT, LIT]).clicked();
+            self.is_reading = block_button(ui, area, "notes", true, [STONE, LIGHT_STONE]).clicked();
             ui.painter().text(area.center(), Align2::CENTER_CENTER, "Patch notes", plain(16.0), WHITE);
         }
         self.slide_buttons(ui, pos2(window.right() - EDGE, play.center().y), pictures.len());
@@ -544,7 +564,9 @@ impl App {
         let Some(game) = game else { return };
         let (title, about) = titles(game, true);
         // As big as there's room for.
-        let fits = |size: &f32| title.chars().count() as f32 * dots(ui.ctx(), *size).size < room;
+        // A name is worth more room than a number.
+        let most = if game.name.is_some() { 7.0 } else { 5.0 };
+        let fits = |size: &f32| *size <= most && title.chars().count() as f32 * dots(ui.ctx(), *size).size < room;
         let font = dots(ui.ctx(), [7.0, 6.0, 5.0, 4.0, 3.0].into_iter().find(fits).unwrap_or(2.0));
         top.y -= font.size / 2.0;
         shadowed(ui, top, &title, font.clone());
@@ -576,12 +598,11 @@ impl App {
         let is_installed = game.is_some_and(|game| self.installed.contains(&game.version));
         let size = game.and_then(|game| game.asset.as_ref()).filter(|_| !is_installed).map(|asset| asset.size);
         let can = is_installed || size.is_some();
-        ui.painter().rect_filled(area, 0.0, GLASS);
-        let button = button_at(ui, area, "play", can, [PINE, LIGHT_PINE]);
+        let button = block_button(ui, area, "play", can, [PINE, LIGHT_PINE]);
         big(
             "Play",
             if size.is_some() { 3.0 } else { 4.0 },
-            if size.is_some() { 8.0 } else { 0.0 },
+            if size.is_some() { 6.0 } else { 0.0 },
             if can { WHITE } else { GRAY },
         );
         if let Some(size) = size {
@@ -599,8 +620,7 @@ impl App {
         let name = version.map(|version| version.to_string()).unwrap_or_default();
         let width = name.chars().count() as f32 * font.size + 60.0;
         let area = Rect::from_min_size(left_top + vec2(2.0, 0.0), vec2(width, TALL));
-        ui.painter().rect_filled(area, 0.0, GLASS);
-        let button = button_at(ui, area, "picker", true, [PINE, LIGHT_PINE]);
+        let button = block_button(ui, area, "picker", true, [STONE, LIGHT_STONE]);
         ui.painter().text(area.left_center() + vec2(16.0, 0.0), Align2::LEFT_CENTER, name, font, WHITE);
         // Up, as that's where the list is.
         let tip = area.right_center() - vec2(23.0, 4.0);
@@ -710,11 +730,13 @@ impl App {
     /// The patch notes, on a page of their own.
     fn read(&mut self, ui: &mut Ui, window: Rect, game: &Game) {
         ui.painter().rect_filled(window, 0.0, PAGE);
-        let back = Rect::from_min_size(window.min + vec2(EDGE, 20.0), vec2(100.0, 40.0));
+        let back = Rect::from_min_size(window.min + vec2(EDGE, EDGE), vec2(100.0, 40.0));
         let is_back = button_at(ui, back, "back", true, [RAISED, POINTED_AT]).clicked();
         ui.painter().text(back.center(), Align2::CENTER_CENTER, "Back", plain(16.0), WHITE);
         self.is_reading = !(is_back || ui.input(|input| input.key_pressed(egui::Key::Escape)));
-        let page = window.with_min_y(back.bottom() + 24.0);
+        // The window's edge is for resizing it, not for scrolling.
+        let edge = if HAS_OWN_BUTTONS { GRIP } else { 0.0 };
+        let page = window.with_min_y(back.bottom() + 24.0).with_max_x(window.right() - edge);
         ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
             // Each starts at its top.
             let scroll = egui::ScrollArea::vertical().id_salt(game.version.to_string()).auto_shrink(false);
@@ -948,7 +970,7 @@ fn titles(game: &Game, with_year: bool) -> (String, String) {
     }
 }
 
-/// Darker where there's text on a picture, which is at the bottom left.
+/// Darker where there's text on a picture, which is at the bottom left, and at the top.
 fn shade(ui: &Ui, window: Rect) {
     const STEPS: u32 = 12;
     let mut mesh = egui::Mesh::default();
@@ -956,7 +978,9 @@ fn shade(ui: &Ui, window: Rect) {
         for x in 0..=STEPS {
             let (across, down) = (x as f32 / STEPS as f32, y as f32 / STEPS as f32);
             let depth = ((down - 0.3) / 0.45).clamp(0.0, 1.0);
-            let dark = 0.78 * depth * depth * (3.0 - 2.0 * depth) * (1.0 - 0.8 * across);
+            let bottom = 0.85 * depth * depth * (3.0 - 2.0 * depth) * (1.0 - 0.7 * across);
+            let top = 0.4 * (1.0 - down / 0.25).max(0.0);
+            let dark = bottom.max(top);
             mesh.colored_vertex(window.min + window.size() * vec2(across, down), DARK.gamma_multiply(dark));
             if x < STEPS && y < STEPS {
                 let corner = y * (STEPS + 1) + x;
@@ -1017,6 +1041,121 @@ fn button_at(
     if can { button.on_hover_cursor(CursorIcon::PointingHand) } else { button }
 }
 
+/// A button like a block: lit from above, and pressed in while it's held.
+fn block_button(ui: &Ui, area: Rect, id: &str, can: bool, colors: [Color32; 2]) -> Response {
+    const RIM: f32 = 4.0;
+    ui.painter().rect_filled(area, 0.0, GLASS);
+    let button = button_at(ui, area, id, can, colors);
+    let is_down = button.is_pointer_button_down_on();
+    let (light, dark) = (Color32::from_white_alpha(if can { 50 } else { 15 }), Color32::from_black_alpha(90));
+    let (above, below) = if is_down { (dark, Color32::TRANSPARENT) } else { (light, dark) };
+    ui.painter().rect_filled(area.with_max_y(area.top() + RIM), 0.0, above);
+    ui.painter().rect_filled(area.with_min_y(area.bottom() - RIM), 0.0, below);
+    button
+}
+
+/// The window is moved by whatever isn't something else. As with other windows, twice makes it as big as the screen.
+fn move_window(ui: &Ui, window: Rect, is_ground_clicked: &mut bool) {
+    let ground = ui.interact(window.shrink(GRIP), ui.scope_id().with("ground"), Sense::click_and_drag());
+    // The first of the two may have been on a button that's gone since.
+    let was_ground_clicked = *is_ground_clicked;
+    if ui.input(|input| input.pointer.primary_clicked()) {
+        *is_ground_clicked = ground.clicked();
+    }
+    if ground.double_clicked() && was_ground_clicked {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!is_maximized(ui)));
+    } else if ground.drag_started_by(egui::PointerButton::Primary) {
+        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    }
+}
+
+fn is_maximized(ui: &Ui) -> bool {
+    ui.input(|input| input.viewport().maximized.unwrap_or(false))
+}
+
+/// At the top right: hide the window, make it as big as the screen, and close it.
+fn window_buttons(ui: &Ui, window: Rect) {
+    const HALF: f32 = 5.0;
+    let line = egui::Stroke::new(1.5, WHITE);
+    let place = |from_right: f32| Rect::from_min_size(window.right_top() - vec2(CONTROL.x * from_right, 0.0), CONTROL);
+    let clear = [Color32::TRANSPARENT, LIT];
+    let hide = button_at(ui, place(3.0), "hide", true, clear);
+    let middle = hide.rect.center();
+    ui.painter().line_segment([middle - vec2(HALF, 0.0), middle + vec2(HALF, 0.0)], line);
+    if hide.clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+    let grow = button_at(ui, place(2.0), "grow", true, clear);
+    let square = Rect::from_center_size(grow.rect.center(), Vec2::splat(2.0 * HALF));
+    if is_maximized(ui) {
+        let front = square.shrink2(vec2(1.0, 1.0)).translate(vec2(-1.0, 1.0));
+        ui.painter().rect_stroke(front, 0.0, line, egui::StrokeKind::Middle);
+        let back = [front.left_top() + vec2(3.0, -3.0), front.right_top() + vec2(3.0, -3.0)];
+        ui.painter().line_segment(back, line);
+        ui.painter().line_segment([back[1], front.right_bottom() + vec2(3.0, -3.0)], line);
+    } else {
+        ui.painter().rect_stroke(square, 0.0, line, egui::StrokeKind::Middle);
+    }
+    if grow.clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!is_maximized(ui)));
+    }
+    let close = button_at(ui, place(1.0), "close", true, [Color32::TRANSPARENT, EMBER]);
+    let middle = close.rect.center();
+    for side in [vec2(HALF, HALF), vec2(HALF, -HALF)] {
+        ui.painter().line_segment([middle - side, middle + side], line);
+    }
+    if close.clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+    }
+}
+
+/// Which edge or corner of the window this is at.
+fn edge_at(window: Rect, at: Pos2) -> Option<ResizeDirection> {
+    let (west, east) = (at.x < window.left() + GRIP, at.x >= window.right() - GRIP);
+    let (north, south) = (at.y < window.top() + GRIP, at.y >= window.bottom() - GRIP);
+    Some(match (north, south, west, east) {
+        (true, _, true, _) => ResizeDirection::NorthWest,
+        (true, _, _, true) => ResizeDirection::NorthEast,
+        (_, true, true, _) => ResizeDirection::SouthWest,
+        (_, true, _, true) => ResizeDirection::SouthEast,
+        (true, ..) => ResizeDirection::North,
+        (_, true, ..) => ResizeDirection::South,
+        (_, _, true, _) => ResizeDirection::West,
+        (_, _, _, true) => ResizeDirection::East,
+        _ => return None,
+    })
+}
+
+/// Resize the window by its edges, which nothing else does without a border. There's a thin line, to tell it from others.
+fn resize_window(ui: &Ui, window: Rect) {
+    if is_maximized(ui) {
+        return;
+    }
+    ui.painter().rect_stroke(window, 0.0, egui::Stroke::new(1.0, POINTED_AT), egui::StrokeKind::Inside);
+    // On top of everything else, so that a button there isn't pressed as well.
+    let sides = [
+        window.with_max_x(window.left() + GRIP),
+        window.with_min_x(window.right() - GRIP),
+        window.with_max_y(window.top() + GRIP),
+        window.with_min_y(window.bottom() - GRIP),
+    ];
+    let mut is_held = false;
+    for (index, side) in sides.into_iter().enumerate() {
+        let side = ui.interact(side, ui.scope_id().with(("side", index)), Sense::click_and_drag());
+        is_held |= side.is_pointer_button_down_on();
+    }
+    let Some(edge) = ui.input(|input| input.pointer.hover_pos()).and_then(|at| edge_at(window, at)) else { return };
+    ui.ctx().set_cursor_icon(match edge {
+        ResizeDirection::North | ResizeDirection::South => CursorIcon::ResizeVertical,
+        ResizeDirection::East | ResizeDirection::West => CursorIcon::ResizeHorizontal,
+        ResizeDirection::NorthWest | ResizeDirection::SouthEast => CursorIcon::ResizeNwSe,
+        ResizeDirection::NorthEast | ResizeDirection::SouthWest => CursorIcon::ResizeNeSw,
+    });
+    if is_held && ui.input(|input| input.pointer.primary_pressed()) {
+        ui.ctx().send_viewport_cmd(ViewportCommand::BeginResize(edge));
+    }
+}
+
 /// Text with links in it.
 fn text(ui: &mut Ui, spans: &[Span], font: &FontId, color: Color32) {
     ui.horizontal_wrapped(|ui| {
@@ -1070,6 +1209,77 @@ mod tests {
         drop(tell);
         assert!((100..=200).contains(&told.len()));
         assert_eq!(told.last(), Some(&1000));
+    }
+
+    #[test]
+    fn the_window_is_only_resized_at_its_edges() {
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        assert_eq!(edge_at(window, pos2(1.0, 1.0)), Some(ResizeDirection::NorthWest));
+        assert_eq!(edge_at(window, pos2(799.0, 599.0)), Some(ResizeDirection::SouthEast));
+        assert_eq!(edge_at(window, pos2(400.0, 598.0)), Some(ResizeDirection::South));
+        assert_eq!(edge_at(window, pos2(1.0, 300.0)), Some(ResizeDirection::West));
+        assert_eq!(edge_at(window, pos2(400.0, 300.0)), None);
+    }
+
+    /// What the window is told to do, frame by frame, with a button in its middle for as long as `has_button`.
+    fn told(frames: &[(Vec<egui::Event>, bool)]) -> Vec<ViewportCommand> {
+        let context = Context::default();
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let (mut is_ground_clicked, mut told) = (false, Vec::new());
+        // It has to have been drawn before anything in it can be clicked.
+        let frames = [(Vec::new(), frames[0].1)].iter().chain(frames).cloned().collect::<Vec<_>>();
+        for (index, (events, has_button)) in frames.into_iter().enumerate() {
+            let time = Some(index as f64 * 0.02);
+            let input = egui::RawInput { screen_rect: Some(window), time, events, ..Default::default() };
+            let mut output = context.run_ui(input, |ui| {
+                move_window(ui, window, &mut is_ground_clicked);
+                if has_button {
+                    button_at(ui, Rect::from_center_size(MIDDLE, Vec2::splat(50.0)), "it", true, [WHITE; 2]);
+                }
+                window_buttons(ui, window);
+                resize_window(ui, window);
+            });
+            output.textures_delta.clear();
+            told.extend(output.viewport_output.into_values().flat_map(|view| view.commands));
+        }
+        // egui's own.
+        told.retain(|command| !matches!(command, ViewportCommand::SetTheme(_)));
+        told
+    }
+
+    const MIDDLE: Pos2 = Pos2::new(400.0, 300.0);
+
+    fn mouse(pos: Pos2, pressed: bool) -> Vec<egui::Event> {
+        let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+        vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton { pos, button, pressed, modifiers }]
+    }
+
+    #[test]
+    fn only_clicking_twice_on_nothing_maximizes() {
+        let twice = |has_button| {
+            let again = [(mouse(MIDDLE, true), false), (mouse(MIDDLE, false), false)];
+            told(&[&[(mouse(MIDDLE, true), has_button), (mouse(MIDDLE, false), has_button)], &again[..]].concat())
+        };
+        assert_eq!(twice(false), [ViewportCommand::Maximized(true)]);
+        // The button is gone after the first click.
+        assert_eq!(twice(true), []);
+    }
+
+    #[test]
+    fn the_edge_of_a_button_only_resizes() {
+        let click = |at| told(&[(mouse(at, true), true), (mouse(at, false), true)]);
+        assert_eq!(click(pos2(780.0, 20.0)), [ViewportCommand::Close]);
+        assert_eq!(click(pos2(798.0, 2.0)), [ViewportCommand::BeginResize(ResizeDirection::NorthEast)]);
+        assert_eq!(click(pos2(780.0, 2.0)), [ViewportCommand::BeginResize(ResizeDirection::North)]);
+    }
+
+    #[test]
+    fn it_can_be_moved_again_though_the_desktop_keeps_the_release() {
+        let (from, to) = (pos2(200.0, 200.0), pos2(260.0, 200.0));
+        let once = [(mouse(from, true), true), (vec![egui::Event::PointerMoved(to)], true)];
+        let released = [(crate::window::released(to).to_vec(), true)];
+        let moves = told(&[&once[..], &released, &once].concat());
+        assert_eq!(moves, [ViewportCommand::StartDrag, ViewportCommand::StartDrag]);
     }
 
     #[test]
