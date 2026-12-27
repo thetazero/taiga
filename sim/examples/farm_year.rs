@@ -11,6 +11,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use taiga_sim::animals::Kind;
+use taiga_sim::climate::DAYS_IN_YEAR;
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::overview::Progress;
 use taiga_sim::worlds::Saver;
@@ -163,6 +164,14 @@ impl Farm {
             self.sim.respawn();
             self.sim.player = Player::at(self.o.as_vec3() + Vec3::new(-14.5, 0.01, 18.5));
         }
+        // Also during chores, which take a while.
+        let ticks = (self.sim.time * 60.0).round() as u64;
+        if ticks.is_multiple_of(60) {
+            self.watch();
+        }
+        if ticks.is_multiple_of(2400) {
+            self.hourly();
+        }
     }
 
     fn click(&mut self) {
@@ -181,10 +190,11 @@ impl Farm {
 
     /// Till if it has to be, and sow. Returns what kept it from that.
     fn sow(&mut self, group: &str, p: IVec3, sown: Sown) -> Result<(), String> {
-        let there = self.at(p);
-        if there.is_crop() {
+        if self.at(p).is_crop() {
             return Err("there's a crop".into());
         }
+        // What was here before may have just been eaten.
+        self.watch();
         self.weed(p);
         let there = self.at(p);
         let ground = p - IVec3::Y;
@@ -252,6 +262,8 @@ impl Farm {
             self.tell(&format!("can't get at {} at {p}", block.name()));
             return;
         }
+        // What the bot digs up isn't eaten.
+        let plot = self.plots.remove(&(self.o + p));
         let before: Vec<_> = CROPS.into_iter().map(|i| (i, self.sim.inventory.count(i))).collect();
         self.click();
         for _ in 0..90 {
@@ -261,7 +273,7 @@ impl Farm {
             self.tick(&Input { dig: true, ..Default::default() });
         }
         (0..20).for_each(|_| self.tick(&Input::default()));
-        if let Some(plot) = self.plots.remove(&(self.o + p)) {
+        if let Some(plot) = plot {
             let how = if is_frozen { "frozen, dug out" } else { "harvested" };
             self.note(&plot, how);
             if !is_frozen {
@@ -382,6 +394,8 @@ impl Farm {
             let hungry = tame.iter().filter(|a| a.wants_food()).count();
             line += &format!(",{},{},{least:.2},{hungry}", tame.len(), tame.iter().filter(|a| a.is_young()).count());
         }
+        let milk = self.sim.animals.all.iter().filter(|a| a.life.tame && !a.is_dead()).map(|a| a.life.milk);
+        line += &format!(",{:.2}", milk.fold(0.0, f32::max));
         writeln!(self.hours, "{line}").unwrap();
     }
 
@@ -490,16 +504,20 @@ impl Farm {
         }
     }
 
+    /// Far more than they need until the next time, so that nothing they do is for lack of food.
     fn restock(&mut self) {
-        let deer = DEER_CRATES.map(|p| ("deer", p, Item::Fiber));
-        let geese = GOOSE_CRATES.map(|p| ("geese", p, Item::Grain));
-        for (name, p, item) in deer.into_iter().chain(geese) {
+        let tame =
+            |kind| self.sim.animals.all.iter().filter(|a| a.kind == kind && a.life.tame && !a.is_dead()).count() as u32;
+        let (deer, geese) = (100 * tame(Kind::Deer), 50 * tame(Kind::Goose));
+        let deer = DEER_CRATES.map(|p| ("deer", p, Item::Fiber, deer));
+        let geese = GOOSE_CRATES.map(|p| ("geese", p, Item::Grain, geese));
+        for (name, p, item, full) in deer.into_iter().chain(geese) {
             let p = self.o + IVec3::from(p);
             let left = self.sim.crates.get(&p).map_or(0, |s| s.pile.count());
-            if left < 60 {
+            if left < full {
                 let stored = self.sim.crates.entry(p).or_insert_with(|| Stored::new(item));
-                stored.pile.add(Batch { rot: 0.0, count: 60 - left });
-                *self.fodder.entry(name).or_default() += 60 - left;
+                stored.pile.add(Batch { rot: 0.0, count: full - left });
+                *self.fodder.entry(name).or_default() += full - left;
             }
         }
     }
@@ -526,15 +544,20 @@ impl Farm {
             if a.kind != Kind::Deer || !a.life.tame || a.is_dead() || a.is_young() || a.life.milk < 0.5 {
                 continue;
             }
-            let (at, middle) = (a.pos, a.pos + Vec3::Y * a.size().1 * 0.5);
+            let (at, middle, tag) = (a.pos, a.pos + Vec3::Y * a.size().1 * 0.5, a.tag());
             self.sim.inventory = Default::default();
             self.sim.inventory.add(POT, 2);
             self.sim.inventory.take_in_hand(POT);
             for side in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
                 self.sim.player = Player::at(at + side * 1.6);
                 self.sim.player.look_at(middle);
-                self.click();
-                self.click();
+                for _ in 0..2 {
+                    // Otherwise it would put the pot down.
+                    let sees = self.sim.animal_in_reach().is_some_and(|i| self.sim.animals.all[i].tag() == tag);
+                    if sees {
+                        self.click();
+                    }
+                }
             }
             let got = self.sim.inventory.count(Item::Milk(Vessel::Pot));
             self.tell(&format!("milked {got} pots"));
@@ -574,7 +597,7 @@ impl Farm {
         for (group, places) in self.fields.clone() {
             let outdoors = group.starts_with("field") || group == "unfenced";
             // As a farmer would, not when it's nearly winter.
-            let sows = morning && (!outdoors || !(7..19).contains(&day));
+            let sows = morning && (!outdoors || !(7..19).contains(&day.rem_euclid(DAYS_IN_YEAR as i32)));
             for (p, sown) in places {
                 self.clear(p);
                 if sows
@@ -599,8 +622,8 @@ impl Farm {
         for (why, n) in wrong {
             self.tell(&format!("COULDN'T SOW {n} x {why}"));
         }
+        self.restock();
         if morning {
-            self.restock();
             self.eggs_and_milk();
         }
         self.sim.inventory = Default::default();
@@ -628,7 +651,10 @@ fn site(sim: &mut Sim) -> IVec3 {
     for (dx, dz) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x * 48, z * 48))) {
         let mut ys = Vec::new();
         for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x * 16, z * 13))) {
-            ys.push(sim.world.prepare(start.x + dx + x, start.z + dz + z).y);
+            let (x, z) = (start.x + dx + x, start.z + dz + z);
+            sim.world.prepare(x, z);
+            // Not the top of what's there, which may be a tree.
+            ys.push((sim.world.land.ground(x, z) + 1) as f32);
         }
         let mean = ys.iter().sum::<f32>() / ys.len() as f32;
         let rough = ys.iter().map(|y| (y - mean).abs()).sum::<f32>();
@@ -654,16 +680,21 @@ fn main() -> Result<(), String> {
     let first: i32 = args.get(2).map_or(0, |s| s.parse().expect(usage));
     let days: i32 = args.get(3).map_or(26, |s| s.parse().expect(usage));
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let base = out.join("start.taiga");
-    if !base.exists() {
+    let base = out.join(format!("start-{seed}-{first}.taiga"));
+    let place = base.with_extension("txt");
+    if !base.exists() || !place.exists() {
         let mut sim = Sim::new(seed, RADIUS);
         let o = site(&mut sim);
         sim.time = (f64::from(first) + 7.0 / 24.0) * DAY;
         sim.player = Player::at(o.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
         Saver::new(base.clone(), None).finish(&mut sim)?;
+        std::fs::write(&place, format!("{} {} {}", o.x, o.y, o.z)).map_err(|e| e.to_string())?;
     }
     let mut sim = worlds::read(&base, RADIUS)?;
-    let o = sim.player.pos.floor().as_ivec3() - v(0, 1, 0);
+    // Loading may move the player out of a tree.
+    let place = std::fs::read_to_string(&place).map_err(|e| e.to_string())?;
+    let o: Vec<i32> = place.split(' ').map(|n| n.parse().expect("it was written above")).collect();
+    let o = v(o[0], o[1], o[2]);
     println!("setting up animals");
     sim.set_up_animals(&Progress::default()).expect("nobody cancels it");
     sim.clear_trees(o.x, o.z, 48);
@@ -686,7 +717,7 @@ fn main() -> Result<(), String> {
     };
     writeln!(
         farm.hours,
-        "day,air,sunshine,soil,snow,{},deer,fawns,deerfood,deerhungry,geese,goslings,goosefood,geesehungry",
+        "day,air,sunshine,soil,snow,{},deer,fawns,deerfood,deerhungry,geese,goslings,goosefood,geesehungry,milk",
         HOUSES.map(|h| format!("{0} air,{0} dirt,{0} dark", h.0)).join(",")
     )
     .unwrap();
@@ -700,13 +731,6 @@ fn main() -> Result<(), String> {
             let until = (f64::from(day) + hour / 24.0) * DAY;
             while farm.sim.time < until {
                 farm.tick(&Input::default());
-                let ticks = (farm.sim.time * 60.0).round() as u64;
-                if ticks.is_multiple_of(60) {
-                    farm.watch();
-                }
-                if ticks.is_multiple_of(2400) {
-                    farm.hourly();
-                }
             }
             match what {
                 0 => farm.chores(day, true),
