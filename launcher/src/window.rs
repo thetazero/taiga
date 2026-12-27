@@ -10,10 +10,13 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Icon, Window, WindowId};
+use winit::window::{Icon, Window, WindowAttributes, WindowId};
 
 pub const SIZE: [f32; 2] = [1080.0, 700.0];
 const LEAST_SIZE: [f32; 2] = [760.0, 480.0];
+/// Whether the launcher draws the buttons that close the window and so on, and is moved and resized by what's in it. A Mac
+/// puts its own on top of what's drawn.
+pub const HAS_OWN_BUTTONS: bool = cfg!(not(target_os = "macos"));
 
 /// What draws: the graphics card, or what the system has in place of one.
 struct Painter {
@@ -72,6 +75,7 @@ impl Launcher {
             .with_window_icon(Icon::from_rgba(icon.into_raw(), width, height).ok())
             .with_inner_size(LogicalSize::new(SIZE[0], SIZE[1]))
             .with_min_inner_size(LogicalSize::new(LEAST_SIZE[0], LEAST_SIZE[1]));
+        let look = without_border(look);
         // The desktop finds the application, and its icon, by this name. It counts on Wayland, too.
         #[cfg(target_os = "linux")]
         let look =
@@ -124,12 +128,18 @@ impl Launcher {
                 return;
             }
         };
-        let asked = input.take_egui_input(window);
+        let mut asked = input.take_egui_input(window);
+        asked.viewports.entry(ViewportId::ROOT).or_default().maximized = Some(window.is_maximized());
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let output = painter.frame(&self.context, &mut self.app, asked, &view, [size.width, size.height]);
         window.pre_present_notify();
         painter.queue.present(texture);
-        let next = output.viewport_output.get(&ViewportId::ROOT).map_or(Duration::MAX, |view| view.repaint_delay);
+        let (mut next, mut told) = (Duration::MAX, egui::ViewportInfo::default());
+        if let Some(view) = output.viewport_output.get(&ViewportId::ROOT) {
+            next = view.repaint_delay;
+            let commands = view.commands.iter().cloned();
+            egui_winit::process_viewport_commands(&self.context, &mut told, commands, window, &mut Vec::new());
+        }
         input.handle_platform_output(window, output.platform_output);
         if next.is_zero() {
             window.request_redraw();
@@ -137,7 +147,28 @@ impl Launcher {
             self.next = Instant::now().checked_add(next);
         }
         self.app.was_shown();
+        if told.close_requested() {
+            self.close();
+        }
     }
+
+    /// Close the window. It ends once there's nothing left to do, such as to stop a newer launcher that's starting.
+    fn close(&mut self) {
+        self.app.close();
+        (self.shown, self.next) = (None, None);
+    }
+}
+
+/// Nothing around the picture, but for what the system does to tell windows apart.
+fn without_border(look: WindowAttributes) -> WindowAttributes {
+    #[cfg(target_os = "macos")]
+    let look = {
+        use winit::platform::macos::WindowAttributesExtMacOS;
+        look.with_titlebar_transparent(true).with_title_hidden(true).with_fullsize_content_view(true)
+    };
+    #[cfg(windows)]
+    let look = winit::platform::windows::WindowAttributesExtWindows::with_undecorated_shadow(look, true);
+    look.with_decorations(!HAS_OWN_BUTTONS)
 }
 
 /// Nothing here needs much of a graphics card, so it's the one that takes the least power.
@@ -293,18 +324,11 @@ impl ApplicationHandler<Changed> for Launcher {
         }
     }
 
-    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(Shown { window, input, .. }) = &mut self.shown else { return };
         match event {
             WindowEvent::RedrawRequested => self.draw(),
-            WindowEvent::CloseRequested => {
-                self.app.close();
-                // It goes on for a moment if it first has to stop a newer launcher.
-                (self.shown, self.next) = (None, None);
-                if self.app.is_done() {
-                    events.exit();
-                }
-            }
+            WindowEvent::CloseRequested => self.close(),
             event => {
                 if input.on_window_event(window, &event).repaint || matches!(event, WindowEvent::Resized(_)) {
                     window.request_redraw();
