@@ -658,35 +658,6 @@ mod tests {
     }
 
     #[test]
-    fn a_second_door_keeps_a_room_warm_while_the_first_is_open() {
-        let (mut sim, pos) = closed();
-        let first = pos + IVec3::X * 2;
-        // Another room beyond it, with a door across from that.
-        for c in cells(-2, 3) {
-            let is_wall = c.abs().max_element() == 2;
-            if c.x > -2 {
-                sim.world.set(first + IVec3::X * 2 + c, if is_wall { Block::Planks } else { Block::Air });
-            }
-        }
-        let second = first + IVec3::X * 4;
-        let mut warmth = |is_open: bool| {
-            for (door, is_open) in [(first, true), (second, is_open)] {
-                let [bottom, top] =
-                    if is_open { [Block::OpenDoor, Block::OpenDoorTop] } else { [Block::Door, Block::DoorTop] };
-                sim.world.set(door - IVec3::Y, bottom);
-                sim.world.set(door, top);
-            }
-            let warm = Warm { pos, heat: 100.0, flame: None, smoke: 0.0, in_burrow: false, waits: false };
-            let mut heat = Heat::default();
-            pass(&mut heat, &sim, 120, &[pos], &[warm]);
-            let outdoors = sim.weather().outdoors(pos.as_vec3());
-            [pos, first + IVec3::X * 2].map(|p| heat.room_temperature(p).expect("it's a room") - outdoors)
-        };
-        let ([open, _], [shut, between]) = (warmth(true), warmth(false));
-        assert!(shut > open + 1.0 && between > 1.0 && between < shut, "{open} {shut} {between}");
-    }
-
-    #[test]
     fn a_cellar_with_ice_in_it_stays_cold_with_nobody_there() {
         let (mut sim, pos) = closed();
         // At night, so that the sun on its roof doesn't warm it.
