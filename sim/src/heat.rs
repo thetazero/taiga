@@ -324,11 +324,13 @@ impl Heat {
             // So does its smoke.
             room.smoke = smoky.iter().map(|old| old.smoke_for(world, room)).sum();
         }
-        let smokiness: Vec<_> = rooms.iter().map(Room::smokiness).collect();
+        let lets_smoke_by = |room: &Room, &(p, beyond): &(IVec3, IVec3)| {
+            self.in_rooms.get(&beyond).is_some_and(|&i| rooms[i].smoke_by(beyond) < room.smoke_by(p))
+        };
+        let open = |room: &Room| room.doors.iter().copied().filter(|door| lets_smoke_by(room, door)).collect();
+        let doors: Vec<Vec<_>> = rooms.iter().map(open).collect();
         let mut goes = Vec::new();
-        for (room, &here) in rooms.iter_mut().zip(&smokiness) {
-            let is_less = |p: IVec3| self.in_rooms.get(&p).is_some_and(|&i| smokiness[i] < here);
-            let doors: Vec<_> = room.doors.iter().copied().filter(|&(_, beyond)| is_less(beyond)).collect();
+        for (room, doors) in rooms.iter_mut().zip(doors) {
             goes.extend(room.fill(smoky.iter().flat_map(|old| old.smoky.iter().copied()), &doors, dt));
         }
         for (p, smoke) in goes {
@@ -716,6 +718,29 @@ mod tests {
         assert!(shut[0] > 26.0 && shut[1] == 0.0, "{shut:?}");
         assert!(open[1] > 20.0, "{open:?}");
         assert!(out[0] < 15.0 && out[1] < 2.0, "{out:?}");
+    }
+
+    #[test]
+    fn smoke_under_a_high_ceiling_next_door_does_not_keep_more_from_coming() {
+        let (mut sim, rooms) = row(&[true]);
+        // It goes up to 4 blocks more, and has a window as high as the top of the door.
+        for c in cells(-2, 3).filter(|c| c.y == 0) {
+            let wall = if c.abs().max_element() == 2 { Block::Planks } else { Block::Air };
+            (2..6).for_each(|y| sim.world.set(rooms[1] + c + IVec3::Y * y, wall));
+            sim.world.set(rooms[1] + c + IVec3::Y * 6, Block::Planks);
+        }
+        for (x, y) in (3..12).flat_map(|x| (0..40).map(move |y| (x, y))) {
+            (-9..10).for_each(|z| sim.world.set(rooms[1] + IVec3::new(x, y, z), Block::Air));
+        }
+        sim.world.set(rooms[1] + IVec3::X * 2, Block::Air);
+        let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: 1.0, in_burrow: false, waits: false };
+        let mut heat = Heat::default();
+        pass(&mut heat, &sim, 200, &rooms[..1], &[warm]);
+        let [here, next] = [0, 1].map(|i| heat.room_at(rooms[i]).expect("it's a room"));
+        println!("{} of {}, {} of {}", here.smoke, here.cells.len(), next.smoke, next.cells.len());
+        // It fills what's over the door, and hardly more.
+        assert!(next.cells.len() > 40 && next.smoke > 20.0, "{} of {}", next.smoke, next.cells.len());
+        assert!(here.smoke < 12.0, "{}", here.smoke);
     }
 
     #[test]

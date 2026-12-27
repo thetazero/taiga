@@ -39,10 +39,13 @@ pub fn paint(sim: &Sim) -> Vec<Vertex> {
 fn faces(room: &Room, is_open: impl Fn(IVec3) -> bool, player: Point) -> Vec<Vertex> {
     let here = player.floor().as_ivec3();
     let is_deep = |&&(p, side): &&(IVec3, IVec3)| is_open(p + side) && is_in_wall(room, p, side);
-    let in_walls: Vec<_> = room.holes.iter().filter(is_deep).collect();
+    // Open doors to other rooms are holes too.
+    let doors = room.doors.iter().map(|&(p, beyond)| (p, beyond - p));
+    let openings: Vec<_> = room.holes.iter().copied().chain(doors).collect();
+    let in_walls: Vec<_> = openings.iter().filter(is_deep).collect();
     let mut cells = room.cells.clone();
     in_walls.iter().for_each(|(p, _)| _ = cells.remove(p));
-    let is_hole = |p, side| room.holes.contains(&(p, side)) || in_walls.contains(&&(p + side, side));
+    let is_hole = |p, side| openings.contains(&(p, side)) || in_walls.contains(&&(p + side, side));
     let (mut walls, mut edges, mut holes) = (Vec::new(), Vec::new(), Vec::new());
     for &p in &cells {
         let at = near(p, here).as_vec3() + 0.5;
@@ -122,6 +125,18 @@ mod tests {
     #[test]
     fn a_hole_has_a_pane_instead_of_a_wall() {
         assert_eq!(count(&[IVec3::ZERO], &[(IVec3::ZERO, IVec3::Y)]), [5, 20, 1]);
+    }
+
+    #[test]
+    fn an_open_door_to_another_room_has_a_pane_too() {
+        let mut room = Room { cells: [IVec3::ZERO].into_iter().collect(), ..Room::default() };
+        let panes = |room: &Room| {
+            let faces = faces(room, |_| true, Vec3::ZERO.into());
+            faces.iter().filter(|v| v.color == HOLE).count() / 4
+        };
+        assert_eq!(panes(&room), 0);
+        room.doors.push((IVec3::ZERO, IVec3::X));
+        assert_eq!(panes(&room), 1);
     }
 
     #[test]

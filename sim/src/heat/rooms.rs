@@ -47,7 +47,7 @@ pub struct Room {
     /// Where it's open to the outdoors: cells of it, and a side of each that is.
     pub holes: Vec<(IVec3, IVec3)>,
     /// Where it's open to other rooms, through open doors: cells of it, and those of the others that they touch.
-    pub(super) doors: Vec<(IVec3, IVec3)>,
+    pub doors: Vec<(IVec3, IVec3)>,
     /// What makes smoke: those with flames, engines and tallow candles.
     pub fires: Vec<IVec3>,
     /// How much they make, next to one campfire.
@@ -118,7 +118,7 @@ impl Room {
     }
 
     /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some, and `doors` are those of
-    /// its own that lead to where there's less. Returns how much goes through each of them, and to where.
+    /// its own that lead to where there's less at that height. Returns how much goes through each of them, and to where.
     pub(super) fn fill(
         &mut self,
         before: impl Iterator<Item = IVec3>,
@@ -165,9 +165,14 @@ impl Room {
         self.smoky.insert(p);
     }
 
-    /// How full of smoke it is, 0 to 1.
-    pub(super) fn smokiness(&self) -> f32 {
-        self.smoke / self.cells.len() as f32
+    /// How thick smoke is at the height of a cell once it has risen, 0 to 1.
+    pub(super) fn smoke_by(&self, p: IVec3) -> f32 {
+        if self.smoke == 0.0 {
+            return 0.0;
+        }
+        let count = |is_there: fn(i32, i32) -> bool| self.cells.iter().filter(|c| is_there(c.y, p.y)).count() as f32;
+        let (above, here) = (count(|y, at| y > at), count(|y, at| y == at));
+        ((self.smoke - above) / here.max(1.0)).clamp(0.0, 1.0)
     }
 
     /// The same smoke in the same cells, and nothing else: what's kept of it while its land isn't there.
@@ -228,7 +233,9 @@ impl Room {
             loss += draft * SWEEP;
         }
         // It's a hole like any other, but with that room's air beyond.
-        for temperature in self.doors.iter().filter_map(|(_, beyond)| next_door.get(beyond)) {
+        for (_, beyond) in &self.doors {
+            // It may not be simulated.
+            let temperature = next_door.get(beyond).copied().unwrap_or_else(|| world.unheated(weather, *beyond));
             heat += HOLE * SWEEP * temperature;
             loss += HOLE * SWEEP;
         }
@@ -585,8 +592,11 @@ impl Found {
     pub(super) fn add_beyond_doors(&mut self, surveys: &mut Surveys, world: &World) {
         let most = self.rooms.len() + MOST_BEYOND;
         let mut next = 0;
-        while next < self.rooms.len().min(most) {
+        while next < self.rooms.len() {
             for (_, beyond) in self.rooms[next].doors.clone() {
+                if self.rooms.len() >= most {
+                    return;
+                }
                 self.add(surveys, world, beyond);
             }
             next += 1;
