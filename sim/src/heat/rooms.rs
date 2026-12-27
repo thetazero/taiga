@@ -164,8 +164,15 @@ impl Room {
     }
 
     /// Heat the air, by what gives off heat in it and by what's around it. The blocks around get the opposite of that in their sweep.
-    /// `sunlit` is the heat that blocks get from the sun.
-    pub(super) fn sweep(&mut self, world: &World, blocks: &Blocks, sunlit: &Places<IVec3, f32>, weather: &Weather) {
+    /// `sunlit` is the heat that blocks get from the sun, and `next_door` how warm it is `beyond_doors` of rooms.
+    pub(super) fn sweep(
+        &mut self,
+        world: &World,
+        blocks: &Blocks,
+        sunlit: &Places<IVec3, f32>,
+        next_door: &Places<IVec3, f32>,
+        weather: &Weather,
+    ) {
         let mass = AIR_MASS * self.cells.len() as f32;
         // Solved for the temperature afterwards, because air changes too fast to go by the one before.
         let (mut heat, mut loss) = (mass * self.temperature + self.heat * SWEEP, mass);
@@ -189,13 +196,22 @@ impl Room {
         for &(p, side) in &self.holes {
             let outside = p + side;
             let draft = draft * (1.0 + WIND_DRAFT * weather.blowing(outside.as_vec3()));
-            heat += draft * SWEEP * world.unheated(weather, outside);
+            let next_door = next_door.get(&(outside + side)).filter(|_| is_open_door(world.at(outside)));
+            heat += draft * SWEEP * next_door.copied().unwrap_or_else(|| world.unheated(weather, outside));
             loss += draft * SWEEP;
         }
         self.temperature = (heat / loss).max(ABSOLUTE_ZERO);
         let usual = self.cells.iter().map(|&p| world.unheated(weather, p)).sum::<f32>() / self.cells.len() as f32;
         self.extra = self.temperature - usual;
     }
+}
+
+/// How warm it is in rooms right beyond the open doors of others.
+pub(super) fn beyond_doors(world: &World, rooms: &[Room]) -> Places<IVec3, f32> {
+    let holes = rooms.iter().flat_map(|r| &r.holes).filter(|&&(p, side)| is_open_door(world.at(p + side)));
+    let beyond = holes.map(|&(p, side)| p + side * 2);
+    let warmth = |p: &IVec3| rooms.iter().find(|r| r.cells.contains(p)).map(|r| r.temperature);
+    beyond.filter_map(|p| Some((p, warmth(&p)?))).collect()
 }
 
 /// The block that the sun shines on over a roof, from the lowest block of that, and about how much warmer that makes the
@@ -251,7 +267,12 @@ fn is_half(block: Block) -> bool {
 
 /// Whether rooms are the same with one block as with another there.
 pub(crate) fn is_same_wall(a: Block, b: Block) -> bool {
-    lets_air_by(a) == lets_air_by(b) && is_half(a) == is_half(b)
+    lets_air_by(a) == lets_air_by(b) && is_half(a) == is_half(b) && a.is_open_door() == b.is_open_door()
+}
+
+/// An open door is where a room ends, and a hole in it: what's beyond may be a porch, or another room.
+fn is_open_door(block: Option<Block>) -> bool {
+    block.is_some_and(Block::is_open_door)
 }
 
 /// The room around a block of air, or else cells there that aren't in one. That's only its cells and holes.
@@ -263,7 +284,7 @@ fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3>> {
 /// came through.
 fn survey_until(world: &World, start: IVec3, mut is_known: impl FnMut(IVec3) -> bool) -> Result<Room, PlaceSet<IVec3>> {
     let blocks = &Lookup::new(world);
-    if !has_walls(blocks, start) {
+    if is_open_door(blocks.at(start)) || !has_walls(blocks, start) {
         return Err(PlaceSet::from_iter([start]));
     }
     let mut room = Room { cells: PlaceSet::from_iter([start]), ..Default::default() };
@@ -283,10 +304,11 @@ fn survey_until(world: &World, start: IVec3, mut is_known: impl FnMut(IVec3) -> 
                 && side.y == 0
                 && blocks.at(beyond).is_some_and(lets_air_by)
                 && (outdoors.contains(&beyond) || !has_walls(blocks, beyond));
+            let is_door = is_open_door(Some(block));
             if material(block).is_some() && !gap {
                 walls += 1;
             } else if room.cells.contains(&next) {
-            } else if gap || outdoors.contains(&next) || !has_walls(blocks, next) {
+            } else if gap || is_door || outdoors.contains(&next) || !has_walls(blocks, next) {
                 outdoors.insert(if gap { beyond } else { next });
                 open += 1;
                 if room.holes.last().is_none_or(|&(last, _)| last != p) {
@@ -510,13 +532,13 @@ impl Spread {
     }
 }
 
-/// Air behind the walls of rooms: the gap in a double wall, the room next door, or just outdoors.
+/// Air behind the walls and open doors of rooms: the gap in a double wall, the room next door, or just outdoors.
 pub(super) fn behind_walls(world: &World, rooms: &[Room]) -> PlaceSet<IVec3> {
     let is_air = |p| world.at(p).is_some_and(lets_air_by);
     let mut found = PlaceSet::default();
     for room in rooms {
         for &p in &room.cells {
-            for side in SIDES.into_iter().filter(|&side| !is_air(p + side)) {
+            for side in SIDES.into_iter().filter(|&side| !is_air(p + side) || is_open_door(world.at(p + side))) {
                 let behind = (2..=MARGIN).map(|i| p + side * i);
                 found.extend(behind.filter(|b| is_air(*b) && !room.cells.contains(b)));
             }
@@ -572,6 +594,26 @@ mod tests {
         let shell = cells(-2, 3).filter(|c| c.abs().max_element() == 2);
         shell.for_each(|c| world.set(middle + c, Block::Planks));
         (world, middle)
+    }
+
+    #[test]
+    fn a_room_ends_at_an_open_door_even_if_theres_a_porch() {
+        let (mut world, middle) = closed();
+        let door = middle + IVec3::X * 2;
+        // It has a floor, a roof, and a wall at one side.
+        for (x, z) in (1..4).flat_map(|x| (-2..3).map(move |z| (x, z))) {
+            [-2, 2].map(|y| world.set(door + IVec3::new(x, y, z), Block::Planks));
+        }
+        (-1..2).for_each(|y| (1..4).for_each(|x| world.set(door + IVec3::new(x, y, 2), Block::Planks)));
+        assert!(is_indoors(&world, door + IVec3::X), "it would be in the room");
+        let mut room = |bottom: Block, top: Block| {
+            world.set(door - IVec3::Y, bottom);
+            world.set(door, top);
+            let room = Room::around(&world, middle).expect("it's a room");
+            (room.cells.len(), room.holes.len())
+        };
+        assert_eq!(room(Block::Door, Block::DoorTop), (27, 0));
+        assert_eq!(room(Block::OpenDoor, Block::OpenDoorTop), (27, 2));
     }
 
     #[test]
