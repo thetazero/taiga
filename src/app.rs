@@ -6,9 +6,11 @@ use crate::book::Book;
 use crate::chat::Chat;
 use crate::clicks::Button;
 use crate::command::Command;
+use crate::gpu_times::GpuTimes;
 use crate::graphics::Graphics;
 use crate::hud;
 use crate::keys;
+use crate::laps::{self, Laps, Part};
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
 use crate::pace::Pace;
@@ -18,6 +20,7 @@ use crate::servers::{self, Server};
 use crate::settings::{self, Identity, Settings};
 use crate::sight::Sight;
 use crate::signs::Writing;
+use crate::trial::{self, Trial};
 use glam::{IVec3, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,8 +34,8 @@ use taiga_sim::news::{Answer, Question};
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
-    Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, NOT_LISTED, OFF_HAND, ON_CURSOR,
-    Refusal, Sim, UNNAMED, Wait,
+    Action, Character, Client, HOTBAR, Input, Key as PlayerKey, LOAD_RADIUS, Land, Lookout, Move, NOT_LISTED, OFF_HAND,
+    ON_CURSOR, Refusal, Sim, UNNAMED, Wait,
 };
 use taiga_sim::{Store, crash, kept, worlds};
 use winit::application::ApplicationHandler;
@@ -84,6 +87,42 @@ pub fn run(world: Option<&Path>) {
     event_loop.run_app(&mut app).expect("the window failed");
 }
 
+/// Join a server in a window, play there by itself for a while, and tell how long frames took. Nothing that's the player's
+/// is touched.
+pub fn try_out(options: trial::Options, settings: Settings) {
+    if let Some(file) = options.key.as_ref().filter(|file| !file.is_file()) {
+        eprintln!("there's no {}", file.display());
+        std::process::exit(1);
+    }
+    let key = options.key.as_deref().map_or_else(PlayerKey::new, PlayerKey::load).expect("couldn't read that key");
+    // Which isn't there, and nothing is written to it.
+    let folder = std::env::temp_dir().join(format!("taiga-trial-{}", std::process::id()));
+    let mut character = Character::default();
+    character.type_in("Trial");
+    let identity = Identity {
+        key,
+        was: UNNAMED,
+        address: String::new(),
+        character: Some(character),
+        file: folder.join("player.txt"),
+    };
+    let event_loop = EventLoop::new().expect("couldn't connect to the display");
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = App::new(settings, identity, Audio::silent(), Start::Unsaved(SEED), LOAD_RADIUS);
+    app.servers = folder.join("servers.txt");
+    let (address, password) = (options.address.clone(), options.password.clone());
+    app.trial = Some(Trial::new(options));
+    app.join(address, password);
+    event_loop.run_app(&mut app).expect("the window failed");
+    let is_done = app.trial.as_ref().is_some_and(Trial::is_done);
+    app.trial.iter().for_each(Trial::report);
+    if !is_done {
+        let why = if app.client.death.is_some() { "the player died" } else { "it couldn't join, or didn't stay there" };
+        eprintln!("it ended early: {why}");
+        std::process::exit(1);
+    }
+}
+
 fn couldnt_save(error: String) -> String {
     let error = format!("Couldn't save: {error}");
     eprintln!("{error}");
@@ -125,6 +164,8 @@ struct Screen {
     renderer: Renderer,
     /// If it isn't the screen that says when a frame begins.
     pace: Option<Pace>,
+    /// What the frame that's being made has taken so far.
+    laps: Laps,
 }
 
 /// On the way to a world.
@@ -212,15 +253,21 @@ struct App {
     /// How fast the player flies when they only look around, in blocks a second.
     flies: f32,
     last_frame: Instant,
+    /// If it plays by itself, to be timed.
+    trial: Option<Trial>,
 }
 
 impl Screen {
-    fn open(event_loop: &ActiveEventLoop, land: &Arc<Land>) -> Self {
+    fn open(event_loop: &ActiveEventLoop, land: &Arc<Land>, trial: Option<&trial::Options>) -> Self {
         let (width, height) = hud::SMALLEST;
-        let attributes = Window::default_attributes()
+        let mut attributes = Window::default_attributes()
             .with_title("taiga")
             .with_inner_size(LogicalSize::new(1280, 720))
             .with_min_inner_size(PhysicalSize::new(width, height));
+        if let Some(trial) = trial {
+            let (width, height) = trial.size;
+            attributes = attributes.with_inner_size(PhysicalSize::new(width, height));
+        }
         let window = Arc::new(event_loop.create_window(attributes).expect("couldn't open a window"));
         let display = Box::new(event_loop.owned_display_handle());
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(display));
@@ -237,7 +284,11 @@ impl Screen {
         surface.configure(&device, &config);
         let mut renderer = Renderer::new(device, queue, land, config.format, config.width, config.height);
         renderer.graphics = Graphics::of(&instance, &adapter);
-        Self { window, surface, config, renderer, pace }
+        if trial.is_some() {
+            renderer.gpu_times = GpuTimes::new(renderer.device(), renderer.queue());
+            println!("on {}", renderer.graphics.card);
+        }
+        Self { window, surface, config, renderer, pace, laps: Laps::start() }
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -267,12 +318,14 @@ impl Screen {
         }
         self.renderer.debug.ticks = client.ticks_per_second();
         let sim: &Sim = client;
+        self.laps.done(Part::Update);
         let frame = match self.surface.get_current_texture() {
             Frame::Success(frame) | Frame::Suboptimal(frame) => frame,
             Frame::Outdated | Frame::Lost => return self.resize(self.config.width, self.config.height),
             // Such as while the window is hidden.
             _ => return self.renderer.finish_uploads(),
         };
+        self.laps.done(Part::Acquire);
         let view = frame.texture.create_view(&Default::default());
         if let hud::Screen::Menu(menu) = mode
             && menu.globe.is_some()
@@ -283,9 +336,12 @@ impl Screen {
             return;
         }
         let camera = self.renderer.camera(sim, client.between(), mode.is_in_world());
+        self.laps.done(Part::Camera);
         self.renderer.show(&view, &camera, sim, Some(mode), chat);
+        self.laps.done(Part::Draw);
         self.notify();
         self.renderer.queue().present(frame);
+        self.laps.done(Part::Present);
     }
 
     /// Before a picture goes to the screen. On Wayland, the next frame then only begins once that's shown.
@@ -337,11 +393,12 @@ impl App {
             book: Book::default(),
             cursor: Vec2::ZERO,
             last_frame: Instant::now(),
+            trial: None,
         }
     }
 
     fn capture_mouse(&mut self, capture: bool) {
-        if let Some(screen) = &self.screen {
+        if let Some(screen) = self.screen.as_ref().filter(|_| self.trial.is_none()) {
             self.mouse_captured = screen.capture_mouse(capture);
         }
     }
@@ -706,7 +763,10 @@ impl App {
             return;
         }
         (menu.is_joining, menu.error) = (true, None);
-        if let Err(error) = self.identity.save() {
+        // Who only tries it out leaves nothing behind.
+        if self.trial.is_none()
+            && let Err(error) = self.identity.save()
+        {
             // They'd be someone else the next time, so it's better not to go.
             (menu.is_joining, menu.error) = (false, Some(format!("Couldn't save who you are: {error}")));
             return;
@@ -762,7 +822,9 @@ impl App {
             None | Some(Err(TryRecvError::Empty) | Ok(Joined::Waiting(_))) => {}
             Some(Ok(Joined::Done(Ok(client)))) => {
                 let is_new = self.joining.as_ref().is_some_and(|joining| joining.from == Page::New);
-                if let Some(to) = self.joining.take().and_then(|joining| joining.to) {
+                if let Some(to) = self.joining.take().and_then(|joining| joining.to)
+                    && self.trial.is_none()
+                {
                     self.remember(to);
                 }
                 self.enter(client);
@@ -770,7 +832,8 @@ impl App {
                 if is_new && let Err(error) = self.finish_saving() {
                     self.pause();
                     self.show(Page::Paused, Some(error));
-                } else if self.screen.as_ref().is_some_and(|screen| !screen.window.has_focus()) {
+                } else if self.screen.as_ref().is_some_and(|screen| !screen.window.has_focus()) && self.trial.is_none()
+                {
                     // They went to another window meanwhile.
                     self.pause();
                 }
@@ -1291,6 +1354,9 @@ impl App {
         if !matches!(self.mode, hud::Screen::Playing) {
             return Input { crouch, ..Default::default() };
         }
+        if let Some(trial) = &self.trial {
+            return laps::input(trial.options.walks);
+        }
         let is_down = |key| self.keys.values().any(|&k| k == key);
         let axis = |negative, positive| f32::from(u8::from(is_down(positive))) - f32::from(u8::from(is_down(negative)));
         Input {
@@ -1307,6 +1373,16 @@ impl App {
     /// Whether who's there shows.
     fn lists_players(&self) -> bool {
         matches!(self.mode, hud::Screen::Playing) && self.keys.values().any(|&key| key == KeyCode::Tab)
+    }
+
+    /// Say that this part of a frame is done, or that a new one begins.
+    fn lap(&mut self, done: Option<Part>) {
+        if let Some(screen) = &mut self.screen {
+            match done {
+                Some(part) => screen.laps.done(part),
+                None => screen.laps = Laps::start(),
+            }
+        }
     }
 
     fn frame(&mut self) {
@@ -1339,8 +1415,13 @@ impl App {
             globe.pass(passed);
         }
         self.last_frame = now;
+        self.lap(None);
+        if let Some(trial) = self.trial.as_ref().filter(|_| self.is_playing) {
+            self.client.act(Action::Look { right: laps::turn(trial.options.walks, passed), up: 0.0 });
+        }
         let input = self.input();
         self.client.frame(input, in_menu, passed, |sim| self.audio.play(sim));
+        self.lap(Some(Part::Client));
         // Once it's put up, it's written on.
         if let Some(at) = self.client.take_new_sign().filter(|&at| self.client.is_writable(at)) {
             self.open_writing(at);
@@ -1387,6 +1468,7 @@ impl App {
             open.book.update(&self.client.inventory, &layout, open.cursor);
         }
         let lists_players = self.lists_players();
+        self.lap(Some(Part::Rest));
         if let Some(screen) = &mut self.screen {
             screen.renderer.lists_players = lists_players;
             if let hud::Screen::Map(map) = &mut self.mode {
@@ -1396,6 +1478,12 @@ impl App {
             }
             screen.draw(&mut self.client, &mut self.mode, &mut self.audio, &self.chat, passed);
             screen.window.request_redraw();
+            if let Some(trial) = self.trial.as_mut().filter(|_| self.is_playing) {
+                let gpu = screen.renderer.gpu_times.iter().flat_map(GpuTimes::take).collect();
+                trial.count(now, &screen.laps, gpu, (screen.config.width, screen.config.height));
+                // As if someone played.
+                screen.pace.iter_mut().for_each(Pace::touch);
+            }
             // Last, so that the next frame goes by what's pressed until then.
             if let Some(pace) = &mut screen.pace {
                 if !self.keys.is_empty() || !self.buttons.is_empty() {
@@ -1530,7 +1618,8 @@ impl App {
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.screen.is_none() {
-            self.screen = Some(Screen::open(event_loop, &self.client.world.land));
+            self.screen =
+                Some(Screen::open(event_loop, &self.client.world.land, self.trial.as_ref().map(|t| &t.options)));
             self.apply_settings();
             self.capture_mouse(self.is_playing);
             self.last_frame = Instant::now();
@@ -1538,6 +1627,18 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.trial.is_some()
+            && matches!(
+                event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::CursorMoved { .. }
+            )
+        {
+            // It plays by itself, whoever types meanwhile.
+            return;
+        }
         if let Some(pace) = self.screen.as_mut().and_then(|screen| screen.pace.as_mut()) {
             pace.hear(&event);
         }
@@ -1551,7 +1652,7 @@ impl ApplicationHandler for App {
                     screen.resize(size.width, size.height);
                 }
             }
-            WindowEvent::Focused(false) => {
+            WindowEvent::Focused(false) if self.trial.is_none() => {
                 self.pause();
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -1574,7 +1675,13 @@ impl ApplicationHandler for App {
                     self.key(&event, event_loop);
                 }
             }
-            WindowEvent::RedrawRequested => self.frame(),
+            WindowEvent::RedrawRequested => {
+                self.frame();
+                let gave_up = !self.is_playing && self.joining.is_none() || self.client.death.is_some();
+                if self.trial.as_ref().is_some_and(|trial| trial.is_done() || gave_up) {
+                    event_loop.exit();
+                }
+            }
             _ => {}
         }
     }

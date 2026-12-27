@@ -39,6 +39,7 @@ mod hand;
 mod held;
 mod hud;
 mod keys;
+mod laps;
 mod light;
 mod locomotive;
 mod map;
@@ -72,6 +73,7 @@ mod staging;
 mod stress;
 mod textures;
 mod thermal;
+mod trial;
 mod turning;
 mod walker;
 mod workers;
@@ -98,8 +100,8 @@ usage: taiga
        (runs the animals of a whole new world for some years, or 3, and writes tables of them)
        taiga geothermal FILE.png [SEED]
        (draws how much heat there is under the whole world)
-       taiga bench [--low-graphics true] [--view-distance BLOCKS] [--size WIDTH,HEIGHT] [--frame-rate FRAMES] [--seconds SECONDS] [--warm-up SECONDS] [--seed SEED] [--save FILE] [--hour HOUR] [--storm true] [--walk false] [--known true] [--fly BLOCKS]
-       (plays by itself without a window, and tells whether it's 60 frames per second, or as many as --frame-rate says; with --fly, it flies straight on as a spectator, so many blocks per second, and tells how much of the land was there)
+       taiga bench [--low-graphics true] [--view-distance BLOCKS] [--size WIDTH,HEIGHT] [--frame-rate FRAMES] [--seconds SECONDS] [--warm-up SECONDS] [--seed SEED] [--save FILE] [--hour HOUR] [--storm true] [--walk false] [--known true] [--fly BLOCKS] [--join ADDRESS] [--key FILE]
+       (plays by itself without a window, and tells whether it's 60 frames per second, or as many as --frame-rate says; with --fly, it flies straight on as a spectator, so many blocks per second, and tells how much of the land was there; with --join, it plays on that server in a window, as whose key is in that file)
        taiga heat
        (prints a report on how heat behaves)
        taiga ecology FILE.svg

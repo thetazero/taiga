@@ -52,3 +52,18 @@ cargo run --release -- bench --save SAVE --size 3840,2160 --view-distance 2048 -
 - It plays a copy, so the save stays as it is. The player walks in circles: `--walk false` has them stand still, and `--fly 6` takes them out over the land.
 - What the graphics card takes for each part of a frame is measured even when nothing waits for it. Frames are late once either it or the processor takes longer than a frame.
 - With `--frame-rate 1000`, nothing waits for the screen, which shows how many frames there could be.
+
+# Timing frames in a window
+
+`bench` without a window can't tell what waiting for the screen costs, nor what a separate server does. This can, on Linux with GNOME:
+
+```
+cargo build --release --workspace --bins --example walkers
+tools/window-bench.py SAVE
+```
+
+- It runs a server with a copy of the save, 2 others who run around in it, and the game in a 4K window, on a desktop that nobody sees. With `--here`, it's on your own screen, where the window has to stay in sight.
+- `shown on the screen` is what counts: some frames may be drawn, but too late to be seen.
+- `busy` is what the processor did in a frame. If frames are few while that and the graphics card are both quick, look at how one waits for the other.
+- To compare two versions, give `--game` for each: they take turns. Each needs the server and the walkers next to it, built from the same code, as a server only lets in its own version.
+- It's silent. On other systems, run a server and `taiga bench --join ADDRESS --size WIDTH,HEIGHT` by hand.
