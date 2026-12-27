@@ -70,7 +70,7 @@ const HOUSES: &[House] = &[
 
 impl House {
     /// How warm it gets at `1` and `2`, or none where there's no room.
-    fn warmth(&self) -> Vec<Option<f32>> {
+    fn warmth(&self, burns: u32) -> Vec<Option<f32>> {
         let (mut world, ground) = flat();
         let first = ground - IVec3::new(self.plan[0].len() as i32 / 2, 0, self.plan.len() as i32 / 2);
         let (mut built, mut fires, mut looked) = (Vec::new(), Vec::new(), Vec::new());
@@ -114,7 +114,7 @@ impl House {
         looked.sort_by_key(|&(c, _)| c);
         let mut site = Site::built(world, looked[0].1, IVec3::ONE, built);
         site.fires = fires;
-        site.pass(BURNS, 0.0);
+        site.pass(burns, 0.0);
         looked.iter().map(|&(_, p)| site.heat.room_temperature(p)).collect()
     }
 }
@@ -125,7 +125,7 @@ pub(super) fn report(out: &mut String) {
         BURNS / 60
     );
     let all = std::thread::scope(|s| {
-        let all: Vec<_> = HOUSES.iter().map(|house| s.spawn(|| house.warmth())).collect();
+        let all: Vec<_> = HOUSES.iter().map(|house| s.spawn(|| house.warmth(BURNS))).collect();
         all.into_iter().map(|one| one.join().expect("it's built")).collect::<Vec<_>>()
     });
     for (house, warmth) in HOUSES.iter().zip(all) {
@@ -143,12 +143,13 @@ pub(super) fn report(out: &mut String) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::OUTDOORS;
     use super::*;
 
-    /// How warm it is by the fire in one of them.
+    /// How warm it is by the fire in one of them, after a while.
     fn warmth(name: &str) -> f32 {
         let house = HOUSES.iter().find(|house| house.name == name).expect("it's one of them");
-        house.warmth()[0].expect("it's a room")
+        house.warmth(300)[0].expect("it's a room")
     }
 
     #[test]
@@ -157,7 +158,10 @@ mod tests {
         let [shut, open, double, porch] = std::thread::scope(|s| {
             names.map(|name| s.spawn(move || warmth(name))).map(|one| one.join().expect("it's built"))
         });
-        assert!(shut > 15.0 && open < shut - 5.0 && double < open - 2.0 && double > 0.0, "{shut} {open} {double}");
+        assert!(
+            shut > 15.0 && open < shut - 5.0 && double < open - 2.0 && double > OUTDOORS + 5.0,
+            "{shut} {open} {double}"
+        );
         assert!((porch - open).abs() < 1.0, "{porch} {open}");
     }
 
