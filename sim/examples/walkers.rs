@@ -40,6 +40,9 @@ fn walk(address: &str, n: u8) {
         last = Instant::now();
         // Each in circles of another size.
         client.act(Action::Look { right: passed * 0.1 * f32::from(n), up: 0.0 });
+        if client.death.is_some() {
+            client.act(Action::Respawn);
+        }
         let input = Input { walk: glam::Vec2::Y, jump: true, run: true, ..Default::default() };
         client.frame(input, false, passed, |_| {});
         std::thread::sleep(FRAME.saturating_sub(last.elapsed()));

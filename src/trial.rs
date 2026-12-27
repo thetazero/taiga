@@ -26,22 +26,27 @@ pub struct Trial {
     /// When the last frame began, and what it took.
     last: Option<(Instant, Frame)>,
     frames: Vec<Frame>,
+    /// How big the window was, one after the other. It's up to the desktop.
+    sizes: Vec<(u32, u32)>,
     gpu: Vec<[f32; PARTS.len()]>,
 }
 
 impl Trial {
     pub fn new(options: Options) -> Self {
-        Self { options, since: None, last: None, frames: Vec::new(), gpu: Vec::new() }
+        Self { options, since: None, last: None, frames: Vec::new(), sizes: Vec::new(), gpu: Vec::new() }
     }
 
     /// Count a frame in the world, that began then.
-    pub fn count(&mut self, began: Instant, laps: &Laps, gpu: Vec<[f32; PARTS.len()]>) {
+    pub fn count(&mut self, began: Instant, laps: &Laps, gpu: Vec<[f32; PARTS.len()]>, size: (u32, u32)) {
         let since = *self.since.get_or_insert(began);
         let before = self.last.replace((began, Frame { took: laps.took, whole: Default::default() }));
         if (began - since).as_secs_f32() < self.options.warm_up {
             return;
         }
         self.gpu.extend(gpu);
+        if self.sizes.last() != Some(&size) {
+            self.sizes.push(size);
+        }
         if let Some((before, frame)) = before {
             // From its start to that of the next.
             self.frames.push(Frame { whole: began - before, ..frame });
@@ -62,6 +67,11 @@ impl Trial {
             wholes.len(),
             1000.0 * wholes.len() as f32 / wholes.iter().sum::<f32>()
         );
+        let sizes: Vec<_> = self.sizes.iter().map(|(width, height)| format!("{width}x{height}")).collect();
+        println!("drawn at {}", sizes.join(", then "));
+        if self.sizes != [self.options.size] {
+            println!("that isn't the {}x{} asked for", self.options.size.0, self.options.size.1);
+        }
         let rates: Vec<String> = each_second(&wholes).iter().map(ToString::to_string).collect();
         println!("in each second: {}", rates.join(" "));
         laps::report(&self.frames);
@@ -105,7 +115,7 @@ mod tests {
         for (began, took) in [(0, 1), (10, 90), (110, 2), (120, 3)] {
             let mut laps = Laps::start();
             laps.took[0] = ms(took);
-            trial.count(start + ms(began), &laps, Vec::new());
+            trial.count(start + ms(began), &laps, Vec::new(), (1, 1));
         }
         let frames: Vec<_> = trial.frames.iter().map(|f| (f.took[0], f.whole)).collect();
         assert_eq!(frames, [(ms(1), ms(10)), (ms(90), ms(100)), (ms(2), ms(10))]);

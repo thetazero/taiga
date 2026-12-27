@@ -286,7 +286,7 @@ impl Screen {
         renderer.graphics = Graphics::of(&instance, &adapter);
         if trial.is_some() {
             renderer.gpu_times = GpuTimes::new(renderer.device(), renderer.queue());
-            println!("on {}, {}x{}", renderer.graphics.card, config.width, config.height);
+            println!("on {}", renderer.graphics.card);
         }
         Self { window, surface, config, renderer, pace, laps: Laps::start() }
     }
@@ -1480,7 +1480,7 @@ impl App {
             screen.window.request_redraw();
             if let Some(trial) = self.trial.as_mut().filter(|_| self.is_playing) {
                 let gpu = screen.renderer.gpu_times.iter().flat_map(GpuTimes::take).collect();
-                trial.count(now, &screen.laps, gpu);
+                trial.count(now, &screen.laps, gpu, (screen.config.width, screen.config.height));
                 // As if someone played.
                 screen.pace.iter_mut().for_each(Pace::touch);
             }
@@ -1627,6 +1627,18 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.trial.is_some()
+            && matches!(
+                event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::CursorMoved { .. }
+            )
+        {
+            // It plays by itself, whoever types meanwhile.
+            return;
+        }
         if let Some(pace) = self.screen.as_mut().and_then(|screen| screen.pace.as_mut()) {
             pace.hear(&event);
         }

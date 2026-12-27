@@ -133,7 +133,8 @@ def play(programs, folder, options, env):
     env, apart = {**env, **password}, {**os.environ, **password}
     release = options.game.parent
     server = programs.start([release / "taiga-server", world / options.save.name, "--ticks"], log, env=apart)
-    until(lambda: "Join it at" in log.read_text(), "the server", server, log)
+    # It may have to look at the whole world first.
+    until(lambda: "Join it at" in log.read_text(), "the server", server, log, seconds=900)
     address = f"127.0.0.1:{PORT}"
     walkers = [release / "examples/walkers", address, str(options.players)]
     walkers_log = folder / "walkers.log"
