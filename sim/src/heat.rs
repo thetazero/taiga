@@ -26,6 +26,7 @@ mod passing;
 pub mod report;
 mod rooms;
 mod sideways;
+mod truth;
 mod water;
 
 pub(crate) use flames::{FIRE_HEAT, PLAYER_HEAT, TORCH_HEAT};

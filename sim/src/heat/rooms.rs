@@ -33,7 +33,7 @@ const HOLE_CLEARS: f32 = 1.0;
 /// Through how many blocks of a roof the sun warms a room.
 pub(super) const THICKEST_ROOF: i32 = 4;
 /// Heat it takes to warm a block of air by a degree.
-const AIR_MASS: f32 = 5.0;
+pub(super) const AIR_MASS: f32 = 5.0;
 /// The heat that a hole lets through per degree of difference. An open door is two.
 const HOLE: f32 = 4.0;
 /// How much more that is in wind of 1.
