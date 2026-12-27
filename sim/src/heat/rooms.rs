@@ -324,8 +324,10 @@ fn survey_until(
     if is_open_door(blocks.at(start)) {
         // If there's a room on both sides, it's in one of them.
         for side in SIDES.into_iter().filter(|side| side.y == 0) {
-            let beside = start + side;
-            if blocks.at(beside).is_some_and(lets_air_by) && !is_open_door(blocks.at(beside)) {
+            // There may be more doors right behind it.
+            let past = (1..=MAX_DOORS).map(|i| start + side * i).find(|&p| !is_open_door(blocks.at(p)));
+            let Some(beside) = past else { continue };
+            if blocks.at(beside).is_some_and(lets_air_by) {
                 let (found, more) = survey_until(world, beside, &mut |_| false);
                 beyond.extend(more);
                 match found {
@@ -792,6 +794,22 @@ mod tests {
         for (outer_open, holes) in [(false, 0), (true, 2)] {
             assert_eq!(found(true, outer_open), [(29, 0, out.clone()), (2, holes, back.clone())]);
         }
+    }
+
+    #[test]
+    fn each_of_two_open_doors_right_behind_each_other_is_in_a_room() {
+        // The wall between two rooms is 2 blocks thick.
+        let (mut world, middle) = closed();
+        let other = middle + IVec3::X * 5;
+        for c in super::super::blocks::cells(-2, 3) {
+            world.set(other + c, if c.abs().max_element() == 2 { Block::Planks } else { Block::Air });
+        }
+        let doors = [2, 3].map(|x| middle + IVec3::new(x, -1, 0));
+        doors.iter().for_each(|&door| put_door(&mut world, door, true));
+        for p in [middle, doors[0], doors[1]] {
+            assert_eq!(size(&world, p), Some((27 + 4, 0)), "{p}");
+        }
+        assert_eq!(size(&world, other), Some((27, 0)));
     }
 
     #[test]
