@@ -8,6 +8,7 @@ use crate::climate::latitude;
 use crate::coal;
 use crate::copper;
 use crate::craters;
+use crate::giants;
 use crate::iron;
 use crate::lakes::Lake;
 use crate::mountains::{self, Mountain};
@@ -27,8 +28,9 @@ use std::cell::RefCell;
 pub const WATER_LEVEL: i32 = 48;
 /// Trees are kept apart by standing at most one per square cell this wide.
 pub const TREE_CELL: i32 = 4;
-/// How far leaves reach sideways from a trunk.
+/// How far leaves reach sideways from a trunk, but for those of giants, and how far those do.
 pub(crate) const TREE_REACH: i32 = 3;
+pub(crate) const GIANT_REACH: i32 = 7;
 
 /// How much of the ground under trees has sticks on it.
 pub(crate) const STICKS: f32 = 0.05;
@@ -952,10 +954,13 @@ pub enum Species {
     BogSpruce,
     /// Dead: a bare trunk, or a stump.
     Dead,
+    /// What pines and larches with lots of room and good soil become: see `giants`.
+    GiantPine,
+    GiantLarch,
 }
 
 impl Species {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Spruce,
         Self::Birch,
         Self::Pine,
@@ -966,14 +971,16 @@ impl Species {
         Self::YoungLarch,
         Self::BogSpruce,
         Self::Dead,
+        Self::GiantPine,
+        Self::GiantLarch,
     ];
 
     pub fn log(self) -> Block {
         match self {
             Species::Spruce => Block::SpruceLog,
             Species::Birch | Species::YoungBirch => Block::ThinBirchLog,
-            Species::Pine => Block::PineLog,
-            Species::Larch => Block::LarchLog,
+            Species::Pine | Species::GiantPine => Block::PineLog,
+            Species::Larch | Species::GiantLarch => Block::LarchLog,
             Species::YoungSpruce | Species::BogSpruce => Block::ThinSpruceLog,
             Species::YoungPine => Block::ThinPineLog,
             Species::YoungLarch => Block::ThinLarchLog,
@@ -985,8 +992,8 @@ impl Species {
         match self {
             Species::Spruce | Species::YoungSpruce | Species::BogSpruce => Some(Block::SpruceLeaves),
             Species::Birch | Species::YoungBirch => Some(Block::BirchLeaves),
-            Species::Pine | Species::YoungPine => Some(Block::PineLeaves),
-            Species::Larch | Species::YoungLarch => Some(Block::LarchLeaves),
+            Species::Pine | Species::YoungPine | Species::GiantPine => Some(Block::PineLeaves),
+            Species::Larch | Species::YoungLarch | Species::GiantLarch => Some(Block::LarchLeaves),
             Species::Dead => None,
         }
     }
@@ -1002,13 +1009,15 @@ impl Species {
             Species::Birch => 9 + size % 4,
             Species::Pine => 12 + size % 6,
             Species::Larch => 12 + size % 6,
+            Species::GiantPine => 23 + size % 6,
+            Species::GiantLarch => 28 + size % 7,
             Species::BogSpruce => 3 + size % 6,
             Species::Dead if size % 5 < 2 => 1,
             Species::Dead => 4 + size % 6,
         };
         // Smaller towards where none grow.
         match self {
-            Species::Spruce | Species::Pine | Species::Larch => {
+            Species::Spruce | Species::Pine | Species::Larch | Species::GiantPine | Species::GiantLarch => {
                 let up = (y - WATER_LEVEL) as f32 + lift(seed, x, z);
                 (height as f32 * (1.0 - 0.45 * smoothstep(TREE_LINE - 35.0, TREE_LINE - 5.0, up))) as i32
             }
@@ -1041,6 +1050,12 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
 }
 
 fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
+    let (tree, size, soil) = usual_tree(seed, cell_x, cell_z)?;
+    Some(giants::instead_of(seed, &tree, size, soil).unwrap_or(tree))
+}
+
+/// The same if there were no giants, with its `size` and the soil it's on.
+pub(crate) fn usual_tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Tree, i32, Soil)> {
     let h = place_hash(seed ^ 0x7EE, cell_x * TREE_CELL, cell_z * TREE_CELL);
     let place = |cell_x: i32, cell_z: i32| {
         let h = place_hash(seed ^ 0x7EE, cell_x * TREE_CELL, cell_z * TREE_CELL);
@@ -1115,7 +1130,7 @@ fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
         _ => 1.0,
     };
     let height = species.grown(species.height(seed, size, (x, y, z)), fit);
-    Some(Tree { x, y, z, height, species })
+    Some((Tree { x, y, z, height, species }, size, soil))
 }
 
 impl Species {
@@ -1126,14 +1141,17 @@ impl Species {
 
     /// Whether its leaves turn yellow, and fall before winter.
     pub fn loses_leaves(self) -> bool {
-        matches!(self, Species::Birch | Species::YoungBirch | Species::Larch | Species::YoungLarch)
+        matches!(
+            self,
+            Species::Birch | Species::YoungBirch | Species::Larch | Species::YoungLarch | Species::GiantLarch
+        )
     }
 
     /// How much of the top of one is only leaves.
     pub(crate) fn tip(self) -> i32 {
         match self {
-            Species::Spruce => 2,
-            Species::Pine | Species::Dead => 0,
+            Species::Spruce | Species::GiantLarch => 2,
+            Species::Pine | Species::GiantPine | Species::Dead => 0,
             _ => 1,
         }
     }
@@ -1153,26 +1171,29 @@ impl Tree {
         Self { x: self.x + by.x, z: self.z + by.y, ..self }
     }
 
-    /// Whether it stands in this column, of all those that have the same coordinates around the world.
+    /// Whether its trunk is in this column, of all those that have the same coordinates around the world.
     pub(crate) fn is_at(&self, x: i32, z: i32) -> bool {
-        (self.x, self.z) == (x, z)
+        self.stems().any(|(stem_x, stem_z, _)| (stem_x, stem_z) == (x, z))
     }
 
-    /// The lowest log.
+    /// The lowest log. Those of giants have three more beside it.
     pub(crate) fn foot(&self) -> IVec3 {
         IVec3::new(self.x, self.y + 1, self.z)
     }
 
-    /// From there up to its top, which may be only leaves.
-    pub(crate) fn column(&self) -> impl Iterator<Item = IVec3> {
-        let Self { x, y, z, height, .. } = *self;
-        (1..=height).map(move |dy| IVec3::new(x, y + dy, z))
+    /// The columns of its trunk, and how many logs are in each. The first is where it is.
+    pub fn stems(&self) -> impl Iterator<Item = (i32, i32, i32)> {
+        let Self { x, z, height, species, .. } = *self;
+        let logs = (height - species.tip()).max(1);
+        let is_giant = species.is_giant();
+        let rest = giants::beside(x, z).into_iter().zip(giants::LOWER).filter(move |_| is_giant);
+        std::iter::once((x, z, logs)).chain(rest.map(move |((x, z), lower)| (x, z, (logs - lower).max(1))))
     }
 
     /// The logs of its trunk.
     pub(crate) fn trunk(&self) -> impl Iterator<Item = IVec3> {
-        let Self { x, y, z, height, species } = *self;
-        (1..=(height - species.tip()).max(1)).map(move |dy| IVec3::new(x, y + dy, z))
+        let y = self.y;
+        self.stems().flat_map(move |(x, z, logs)| (1..=logs).map(move |dy| IVec3::new(x, y + dy, z)))
     }
 
     /// Put all its blocks. Its `height` is where the trunk ends, or what hides its end.
@@ -1306,12 +1327,12 @@ impl Tree {
                         }
                     }
                 }
+                Species::GiantPine => giants::pine(seed, self, put),
+                Species::GiantLarch => giants::larch(seed, self, put),
                 Species::Dead => {}
             }
         }
-        for dy in 1..=(height - tip).max(1) {
-            put(x, y + dy, z, species.log());
-        }
+        self.trunk().for_each(|p| put(p.x, p.y, p.z, species.log()));
     }
 }
 

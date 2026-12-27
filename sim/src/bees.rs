@@ -273,7 +273,8 @@ impl World {
 
     /// Where bees would nest on a tree, and which way its trunk is from there.
     fn hive_site(&self, tree: &Tree) -> Option<(IVec3, IVec3)> {
-        if !matches!(tree.species, Species::Spruce | Species::Pine | Species::Larch | Species::Dead) {
+        let nested = matches!(tree.species, Species::Spruce | Species::Pine | Species::Larch | Species::Dead);
+        if !nested && !tree.species.is_giant() {
             return None;
         }
         let trunk = IVec3::new(tree.x, tree.y, tree.z);

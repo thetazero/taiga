@@ -1030,7 +1030,7 @@ fn chunks(save: &Save) -> impl Iterator<Item = (ChunkPos, &Chunk)> {
 fn growing(pos: ChunkPos, chunk: &Chunk, unclear: &mut Vec<String>) -> impl Iterator<Item = saplings::Growing> {
     chunk.growing.iter().filter_map(move |g| {
         let species = known(Species::grown_named(&g.species), &g.species, unclear)?;
-        let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(usize::from(g.stage)).copied();
+        let stage = [Stage::Sapling, Stage::Young, Stage::Full, Stage::Giant].get(usize::from(g.stage)).copied();
         let (ground, stage) = (out_of(pos, g.ground), stage.unwrap_or(Stage::Full));
         Some(saplings::Growing { ground, species, stage, age: g.age, height: g.height, most: g.most })
     })

@@ -3,7 +3,7 @@
 use super::Stored;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{
-    Ground, LOG_CELL, LONGEST_LOG, STICKS, TREE_CELL, TREE_REACH, Tree, bare_ground, bare_surface, fallen_log, level,
+    GIANT_REACH, Ground, LOG_CELL, LONGEST_LOG, STICKS, TREE_CELL, Tree, bare_ground, bare_surface, fallen_log, level,
     plant, under_bridge,
 };
 use crate::land::Made;
@@ -138,7 +138,7 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
     }
 
     // Trees rooted outside the chunk can reach into it.
-    let cells = |o: i32| (o - TREE_REACH).div_euclid(TREE_CELL)..=(o + SIZE + TREE_REACH).div_euclid(TREE_CELL);
+    let cells = |o: i32| (o - GIANT_REACH).div_euclid(TREE_CELL)..=(o + SIZE + GIANT_REACH).div_euclid(TREE_CELL);
     for cx in cells(ox) {
         for cz in cells(oz) {
             for tree in trees(cx, cz) {

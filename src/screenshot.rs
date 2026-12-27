@@ -427,7 +427,8 @@ impl Options {
                         let parts = tree.split(',').collect::<Vec<_>>();
                         let (&[sapling, x, z, stage], height) = parts.split_first_chunk()?;
                         let height = height.first().map_or(Some(0), |h| h.parse().ok())?;
-                        let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(stage.parse::<usize>().ok()?)?;
+                        let stage = [Stage::Sapling, Stage::Young, Stage::Full, Stage::Giant]
+                            .get(stage.parse::<usize>().ok()?)?;
                         let sapling = Block::named(sapling).filter(|b| b.is_sapling())?;
                         options.grow.push((sapling, x.parse().ok()?, z.parse().ok()?, *stage, height));
                     }

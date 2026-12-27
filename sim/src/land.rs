@@ -10,6 +10,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
 use crate::chunk_manager::{Filed, Stored};
 use crate::currents::{self, Borders, Within};
 use crate::generate::{Species, TREE_CELL, Tree};
+use crate::giants;
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::{self, Lair};
 use crate::overview::Progress;
@@ -443,6 +444,10 @@ fn shows(chunk: &Chunk, x: i32, y: i32, z: i32, is_tree: bool) -> bool {
     if !block.is_log() {
         return stays(block);
     }
+    // They're too small, and giant trees have some for limbs.
+    if block.is_thin_log() {
+        return false;
+    }
     // Trunks stand alone, and so do logs that lie in the forest. Trees are known separately.
     let lies = block.axis() != IVec3::Y && y > 0 && chunk.get(x, y - 1, z).is_ground();
     !lies
@@ -514,7 +519,9 @@ impl Survey {
             let column = chunk.column(t.x, t.z);
             t.trunk().all(|p| column.get(p.y as usize).is_some_and(|b| b.is_log()))
         });
-        let is_tree = |x: i32, z: i32| trees.iter().any(|t| in_chunk(t.x, t.z) == (x, z));
+        let is_tree = |x: i32, z: i32| {
+            trees.iter().any(|t| t.stems().any(|(stem_x, stem_z, _)| in_chunk(stem_x, stem_z) == (x, z)))
+        };
         let columns = Self::columns(chunk, is_tree);
         // They stay where they came out, whatever's put on them.
         let springs = chunk.filled().filter(|(_, block)| block.is_spring());
@@ -573,6 +580,7 @@ fn trees_of(pos: ChunkPos, chunk: &Chunk) -> Vec<Tree> {
         let height = above.iter().take_while(|&&b| b == species.log()).count() as i32 + species.tip();
         trees.push(Tree { x: pos.x * SIZE + x, y: column.y.into(), z: pos.z * SIZE + z, height, species });
     }
+    giants::find(&mut trees);
     trees
 }
 

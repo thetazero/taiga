@@ -4,6 +4,7 @@ use crate::chunk::{HEIGHT, SIZE};
 use crate::generate::Tree;
 use crate::noise::{hash, place_hash, place_hash01};
 use crate::players::chunks_from;
+use crate::saplings::blocks_of;
 use crate::torus::settle_chunk;
 use crate::{Block, ChunkPos, DAY, FLAT_SIDES, Flat, Sim, TICK, TICK_RATE, World};
 use glam::{IVec2, IVec3};
@@ -95,7 +96,8 @@ impl World {
 
     /// Have a whole tree be gone.
     pub(crate) fn take_away(&mut self, tree: &Tree) {
-        let logs = tree.column();
+        let all = blocks_of(self.land.tree_seed(), tree);
+        let logs = all.into_iter().filter(|(_, block)| block.is_log()).map(|(p, _)| p);
         let cells: Vec<_> = logs.chain(self.leaves_of(tree)).collect();
         for p in cells {
             if self.at(p).is_some_and(|b| b.is_log() || b.is_leaves()) {

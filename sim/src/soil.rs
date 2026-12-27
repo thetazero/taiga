@@ -66,6 +66,9 @@ impl Species {
             }
             Species::Pine | Species::YoungPine => Needs { depth: 2.0, water: [0.1, 0.5], food: 0.2, reach: 4 },
             Species::Larch | Species::YoungLarch => Needs { depth: 2.0, water: [0.5, 0.9], food: 0.1, reach: 2 },
+            // As wet as the usual ones, but deep and rich: neither sand nor bog, nor a thin layer over rock.
+            Species::GiantPine => Needs { depth: 5.0, water: [0.1, 0.5], food: 0.5, reach: 6 },
+            Species::GiantLarch => Needs { depth: 5.0, water: [0.5, 0.9], food: 0.5, reach: 6 },
             Species::Birch | Species::YoungBirch => Needs { depth: 2.0, water: [0.3, 0.7], food: 0.6, reach: 2 },
         }
     }

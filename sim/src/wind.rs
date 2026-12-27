@@ -217,7 +217,10 @@ fn find(pos: ChunkPos, chunk: &Chunk) -> (Vec<IVec3>, Places<IVec3, usize>) {
             continue;
         }
         let at = |y: usize| IVec3::new(pos.x * SIZE + x, y as i32, pos.z * SIZE + z);
-        trunks.extend(trunk(column).map(|(y, logs)| (at(y), logs)));
+        // A thick trunk is one.
+        let beside = |x: i32, z: i32, y: usize| x >= 0 && z >= 0 && chunk.get(x, y as i32, z).is_upright_log();
+        let first = trunk(column).filter(|&(y, _)| !beside(x - 1, z, y) && !beside(x, z - 1, y));
+        trunks.extend(first.map(|(y, logs)| (at(y), logs)));
         let lower = |b: &Block| b.is_door() && !b.is_door_top();
         doors.extend(column.iter().enumerate().filter(|(_, b)| lower(b)).map(|(y, _)| at(y)));
     }

@@ -70,6 +70,7 @@ pub mod forage;
 mod geese;
 pub mod generate;
 pub mod geothermal;
+mod giants;
 pub mod grass;
 pub mod hands;
 pub mod hardcore;

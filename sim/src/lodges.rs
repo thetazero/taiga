@@ -127,7 +127,8 @@ fn dislikes(species: Species) -> f32 {
         Species::Larch | Species::YoungLarch => 8.0,
         Species::YoungSpruce | Species::BogSpruce => 18.0,
         Species::Spruce | Species::Pine | Species::YoungPine => 30.0,
-        Species::Dead => f32::INFINITY,
+        // Giants are too thick for them.
+        Species::Dead | Species::GiantPine | Species::GiantLarch => f32::INFINITY,
     }
 }
 
@@ -702,6 +703,7 @@ impl World {
                 if cost <= BOTHERS
                     && stands
                     && !taken.contains(&p)
+                    && !self.tree_at(p).is_some_and(|t| t.species.is_giant())
                     && FLAT_SIDES.iter().any(reached)
                     && is_by_water(&self.land, p)
                 {
