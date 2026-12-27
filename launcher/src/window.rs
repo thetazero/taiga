@@ -297,7 +297,14 @@ impl ApplicationHandler<Changed> for Launcher {
         let Some(Shown { window, input, .. }) = &mut self.shown else { return };
         match event {
             WindowEvent::RedrawRequested => self.draw(),
-            WindowEvent::CloseRequested => events.exit(),
+            WindowEvent::CloseRequested => {
+                self.app.close();
+                // It goes on for a moment if it first has to stop a newer launcher.
+                (self.shown, self.next) = (None, None);
+                if self.app.is_done() {
+                    events.exit();
+                }
+            }
             event => {
                 if input.on_window_event(window, &event).repaint || matches!(event, WindowEvent::Resized(_)) {
                     window.request_redraw();

@@ -27,6 +27,6 @@ A picture can be any that's in the repo. Of a GIF, the launcher only shows the f
 
 ## The launcher
 
-Actions → Launcher → Run workflow, with a new version, like `1.0.0`. Everyone's launcher gets it by itself the next time they open it, and uses it the time after that. How it works: [`launcher.md`](launcher.md).
+Actions → Launcher → Run workflow, with a new version, like `1.0.0`. Everyone's launcher gets it by itself the next time they open it, and goes on as the new one (1.1.0 and older only use it the time after that). How it works: [`launcher.md`](launcher.md).
 
 The website offers the newest launcher that there is when the site is built, which each release of the game does.

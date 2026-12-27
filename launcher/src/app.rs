@@ -15,6 +15,7 @@ use egui::{Align2, Color32, Context, CursorIcon, FontId, Pos2, Rect, Response, S
 use image::RgbaImage;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -37,6 +38,8 @@ const CHANGES: f32 = 0.4;
 const ASKS_GITHUB: Duration = Duration::from_secs(10 * 60);
 /// By then it works, also if GitHub hasn't answered yet.
 const SURELY_UP: Duration = Duration::from_secs(5);
+/// Surely enough for the launcher that started this one to see that it works.
+const MARKS_BROKEN: Duration = Duration::from_millis(500);
 
 enum News {
     Releases(Result<Vec<Listed>, String>),
@@ -47,8 +50,12 @@ enum News {
     Got(u64),
     /// The game has started, or not. With whether there may be another version installed now.
     Played(Result<(), String>),
-    /// A newer launcher is there, for the next time.
-    Launcher(Result<Version, String>),
+    /// How many bytes of a newer launcher there are.
+    GotLauncher(u64),
+    /// A newer launcher is there, or can't be had.
+    Launcher(Result<(), String>),
+    /// It was started, and works, or doesn't.
+    Replaced(bool),
 }
 
 /// A version that's on its way.
@@ -56,6 +63,16 @@ struct Busy {
     version: Version,
     got: u64,
     size: u64,
+}
+
+/// A newer launcher that's on its way, or that's starting once all of it is there.
+struct Update {
+    version: Version,
+    got: u64,
+    size: u64,
+    is_starting: bool,
+    /// A game was already on its way, or has started. So nothing is shown of it, and it's only used the next time.
+    is_for_later: bool,
 }
 
 struct Picture {
@@ -109,13 +126,18 @@ pub struct App {
     /// Why the releases couldn't be asked for.
     offline: Option<String>,
     has_asked: bool,
-    next_launcher: Option<Version>,
+    /// What GitHub has just told, in which there may be a newer launcher.
+    listed: Option<Vec<Listed>>,
+    update: Option<Update>,
+    /// A newer launcher runs now, so this one is no longer needed.
+    is_replaced: bool,
+    /// The window was closed. A newer launcher that's just starting has to know.
+    is_closed: Arc<AtomicBool>,
     asked_github: Instant,
     /// The game has started, so there's nothing more to show.
     has_played: bool,
-    /// Whether GitHub is being asked for the releases, or a newer launcher is on its way.
+    /// Whether GitHub is being asked for the releases.
     is_asking: bool,
-    is_updating: bool,
     /// Whether the window has been drawn, and whether it has been told that this launcher works.
     is_drawn: bool,
     is_up: bool,
@@ -201,11 +223,13 @@ impl App {
             error: None,
             offline: None,
             has_asked: false,
-            next_launcher: None,
+            listed: None,
+            update: None,
+            is_replaced: false,
+            is_closed: Arc::default(),
             asked_github: Instant::now(),
             has_played: false,
             is_asking: false,
-            is_updating: false,
             is_drawn: false,
             is_up: false,
             news,
@@ -227,10 +251,23 @@ impl App {
         self.has_played
     }
 
+    /// Whether a newer launcher runs in place of this one.
+    pub fn is_replaced(&self) -> bool {
+        self.is_replaced
+    }
+
+    /// The window was closed.
+    pub fn close(&self) {
+        self.is_closed.store(true, Ordering::Relaxed);
+    }
+
     /// Whether there's nothing left to do. Without a window, it still gets a newer launcher: otherwise whoever always
     /// plays right away would never have one.
     pub fn is_done(&self) -> bool {
-        self.has_played && !self.is_asking && !self.is_updating
+        let is_starting = self.update.as_ref().is_some_and(|update| update.is_starting);
+        self.is_replaced
+            || self.is_closed.load(Ordering::Relaxed) && !is_starting
+            || self.has_played && !self.is_asking && self.update.is_none()
     }
 
     /// Whether something has to be done soon, also if nothing is drawn.
@@ -255,12 +292,28 @@ impl App {
                 self.is_application = applications::is_there(&self.store);
             }
         }
+        // Only now is it known which ones are broken.
+        if let Some(all) = self.listed.take_if(|_| self.is_up) {
+            self.get_update(&all);
+        }
         has_news
     }
 
     /// Show the pictures as they are after so many seconds.
     pub fn skip(&mut self, seconds: f32) {
         self.clock = seconds;
+    }
+
+    /// Look as if this part of a newer launcher was there.
+    pub fn pretend_to_update(&mut self, part: f32) {
+        let (version, size) = ("9.9.9".parse().expect("it's a version"), 10_000_000);
+        self.update = Some(Update {
+            version,
+            got: (part * size as f32) as u64,
+            size,
+            is_starting: part >= 1.0,
+            is_for_later: false,
+        });
     }
 
     /// Let the pictures only change when one is picked.
@@ -304,7 +357,7 @@ impl App {
         let mut has_news = false;
         while let Ok(news) = self.news.try_recv() {
             has_news = true;
-            if !matches!(news, News::Got(_)) {
+            if !matches!(news, News::Got(_) | News::GotLauncher(_)) {
                 self.waiting -= 1;
             }
             match news {
@@ -315,7 +368,7 @@ impl App {
                         self.error = Some(format!("Couldn't save the list of releases: {error}"));
                     }
                     self.games = releases::games(&all, SYSTEM);
-                    self.update(&all);
+                    self.listed = Some(all);
                 }
                 News::Releases(Err(error)) => {
                     (self.has_asked, self.is_asking, self.offline) = (true, false, Some(error));
@@ -341,11 +394,34 @@ impl App {
                     self.has_played = played.is_ok();
                     self.error = played.err();
                 }
-                News::Launcher(Ok(version)) => (self.is_updating, self.next_launcher) = (false, Some(version)),
-                // It's tried again the next time.
+                News::GotLauncher(bytes) => {
+                    if let Some(update) = &mut self.update {
+                        update.got = bytes;
+                    }
+                }
+                News::Launcher(Ok(())) => self.start_update(),
+                // It's tried again the next time that GitHub is asked.
                 News::Launcher(Err(error)) => {
-                    self.is_updating = false;
-                    eprintln!("Couldn't update the launcher: {error}");
+                    let error = format!("Couldn't update the launcher: {error}");
+                    if self.update.take().is_some_and(|update| update.is_for_later) {
+                        // What there is to say of the game matters more.
+                        eprintln!("{error}");
+                    } else {
+                        self.error = Some(error);
+                    }
+                }
+                News::Replaced(true) => self.is_replaced = true,
+                // It was only stopped.
+                News::Replaced(false) if self.is_closed.load(Ordering::Relaxed) => self.update = None,
+                News::Replaced(false) => {
+                    if let Some(Update { version, .. }) = self.update.take() {
+                        self.up.is_broken(self.store.folder(Kind::Launcher, version));
+                        if self.is_up {
+                            self.up.tell();
+                        }
+                        self.error =
+                            Some(format!("Launcher {version} doesn't work here, so this is still the old one"));
+                    }
                 }
             }
         }
@@ -353,20 +429,40 @@ impl App {
     }
 
     /// Get a newer launcher, if there's one.
-    fn update(&mut self, all: &[Listed]) {
+    fn get_update(&mut self, all: &[Listed]) {
         let Some(own) = self.own else { return };
         start::tidy(&self.store, own);
         let Some((version, asset)) = releases::newer_launcher(all, own, SYSTEM) else { return };
         // Not one that has been tried, and is broken.
-        if self.is_updating
-            || self.next_launcher == Some(version)
-            || self.store.folder(Kind::Launcher, version).join("broken").exists()
-        {
+        if self.update.is_some() || self.store.folder(Kind::Launcher, version).join("broken").exists() {
             return;
         }
-        self.is_updating = true;
+        let is_for_later = self.busy.is_some() || self.has_played;
+        self.update = Some(Update { version, got: 0, size: asset.size, is_starting: false, is_for_later });
         let store = self.store.clone();
-        self.work(move |_| News::Launcher(store.install(Kind::Launcher, version, &asset, |_| {}).map(|()| version)));
+        self.work(move |say| {
+            let folder = store.folder(Kind::Launcher, version);
+            if folder.exists() {
+                // Whoever started this one may have tried it before, and only marks it as broken once this one works.
+                std::thread::sleep(MARKS_BROKEN);
+                if folder.join("broken").exists() {
+                    return News::Launcher(Err(format!("{version} doesn't work here")));
+                }
+            }
+            let tell = in_steps(asset.size, |got| say(News::GotLauncher(got)));
+            News::Launcher(store.install(Kind::Launcher, version, &asset, tell))
+        });
+    }
+
+    /// Go on as the newer launcher, now that it's there.
+    fn start_update(&mut self) {
+        let Some(update) = self.update.as_mut().filter(|update| !update.is_for_later) else {
+            self.update = None;
+            return;
+        };
+        update.is_starting = true;
+        let (store, version, is_closed) = (self.store.clone(), update.version, self.is_closed.clone());
+        self.work(move |_| News::Replaced(start::replace(&store, version, &is_closed)));
     }
 
     /// Start this version, and get it first if it isn't there.
@@ -385,13 +481,7 @@ impl App {
         let store = self.store.clone();
         self.work(move |say| {
             let get = |asset: &Asset| {
-                let mut told = 0;
-                store.install(Kind::Game, version, asset, |got| {
-                    if got - told > asset.size / 200 || got == asset.size {
-                        told = got;
-                        say(News::Got(got));
-                    }
-                })
+                store.install(Kind::Game, version, asset, in_steps(asset.size, |got| say(News::Got(got))))
             };
             let got = asset.as_ref().map_or(Ok(()), get);
             News::Played(got.and_then(|()| start::play(&store.program(Kind::Game, version))))
@@ -406,6 +496,11 @@ impl App {
         let window = ui.max_rect();
         let pictures = self.usable(game.map_or(&[][..], |game| &game.notes.pictures));
         self.draw_slides(ui, window, &pictures);
+        // Nothing else can be done until then.
+        if let Some(update) = self.update.as_ref().filter(|update| !update.is_for_later) {
+            show_update(ui, window, update);
+            return;
+        }
         if let Some(game) = game.filter(|_| self.is_reading) {
             self.read(ui, window, game);
             return;
@@ -597,9 +692,8 @@ impl App {
         }
         self.application_button(ui, Rect::from_min_size(top.left_bottom() + vec2(12.0, 4.0), vec2(190.0, 30.0)));
         let own = self.own.map_or("dev".into(), |own| own.to_string());
-        let next = self.next_launcher.map(|next| format!(". {next} starts next time")).unwrap_or_default();
         let at = pos2(area.left() + 13.0, area.bottom() - 22.0);
-        line(ui.painter(), at, area.width() - 26.0, &format!("Launcher {own}{next}"), plain(13.0), GRAY);
+        line(ui.painter(), at, area.width() - 26.0, &format!("Launcher {own}"), plain(13.0), GRAY);
     }
 
     fn application_button(&mut self, ui: &Ui, area: Rect) {
@@ -795,6 +889,39 @@ impl App {
     }
 }
 
+/// Tells of a download of this size only so often that it can be seen.
+fn in_steps(size: u64, mut tell: impl FnMut(u64)) -> impl FnMut(u64) {
+    let mut told = 0;
+    move |got| {
+        if got - told > size / 200 || got == size {
+            told = got;
+            tell(got);
+        }
+    }
+}
+
+/// What's there in place of everything else while the launcher updates itself.
+fn show_update(ui: &Ui, window: Rect, update: &Update) {
+    let Update { version, got, size, is_starting, .. } = update;
+    shade(ui, window);
+    shadowed(ui, window.min + vec2(EDGE, EDGE + 8.0), "TAIGA", dots(ui.ctx(), 3.0));
+    let area = Rect::from_min_max(
+        pos2(window.left() + EDGE, window.bottom() - EDGE - 12.0),
+        window.right_bottom() - Vec2::splat(EDGE),
+    );
+    let part = if *is_starting { 1.0 } else { *got as f32 / (*size).max(1) as f32 };
+    ui.painter().rect_filled(area, 0.0, GLASS);
+    ui.painter().rect_filled(area.with_max_x(area.left() + area.width() * part), 0.0, LIGHT_PINE);
+    let about = if *is_starting {
+        format!("Starting launcher {version}")
+    } else {
+        format!("Launcher {version}  ·  {} of {}", megabytes(*got), megabytes(*size))
+    };
+    let at = area.left_top() - vec2(0.0, 24.0);
+    ui.painter().text(at, Align2::LEFT_CENTER, about, plain(18.0), TEXT);
+    shadowed(ui, at - vec2(0.0, 40.0), "Updating the launcher", dots(ui.ctx(), 4.0));
+}
+
 const WHOLE: Rect = Rect { min: Pos2::ZERO, max: Pos2::new(1.0, 1.0) };
 
 fn pixels(size: Vec2, scale: f32) -> [u32; 2] {
@@ -933,6 +1060,16 @@ mod tests {
         assert!(!is_surely_up(false, None));
         // Long before whoever started it gives up.
         assert!(is_surely_up(false, Some(start::TOO_LONG / 4)));
+    }
+
+    #[test]
+    fn downloads_are_told_of_in_steps_and_at_the_end() {
+        let mut told = Vec::new();
+        let mut tell = in_steps(1000, |got| told.push(got));
+        (1..=1000).for_each(&mut tell);
+        drop(tell);
+        assert!((100..=200).contains(&told.len()));
+        assert_eq!(told.last(), Some(&1000));
     }
 
     #[test]
