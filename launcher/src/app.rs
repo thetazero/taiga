@@ -15,6 +15,7 @@ use egui::{Align2, Color32, Context, CursorIcon, FontId, Pos2, Rect, Response, S
 use image::RgbaImage;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -70,6 +71,8 @@ struct Update {
     got: u64,
     size: u64,
     is_starting: bool,
+    /// A game was already on its way, or has started. So nothing is shown of it, and it's only used the next time.
+    is_for_later: bool,
 }
 
 struct Picture {
@@ -128,6 +131,8 @@ pub struct App {
     update: Option<Update>,
     /// A newer launcher runs now, so this one is no longer needed.
     is_replaced: bool,
+    /// The window was closed. A newer launcher that's just starting has to know.
+    is_closed: Arc<AtomicBool>,
     asked_github: Instant,
     /// The game has started, so there's nothing more to show.
     has_played: bool,
@@ -221,6 +226,7 @@ impl App {
             listed: None,
             update: None,
             is_replaced: false,
+            is_closed: Arc::default(),
             asked_github: Instant::now(),
             has_played: false,
             is_asking: false,
@@ -250,10 +256,18 @@ impl App {
         self.is_replaced
     }
 
+    /// The window was closed.
+    pub fn close(&self) {
+        self.is_closed.store(true, Ordering::Relaxed);
+    }
+
     /// Whether there's nothing left to do. Without a window, it still gets a newer launcher: otherwise whoever always
     /// plays right away would never have one.
     pub fn is_done(&self) -> bool {
-        self.is_replaced || self.has_played && !self.is_asking && self.update.is_none()
+        let is_starting = self.update.as_ref().is_some_and(|update| update.is_starting);
+        self.is_replaced
+            || self.is_closed.load(Ordering::Relaxed) && !is_starting
+            || self.has_played && !self.is_asking && self.update.is_none()
     }
 
     /// Whether something has to be done soon, also if nothing is drawn.
@@ -293,7 +307,13 @@ impl App {
     /// Look as if this part of a newer launcher was there.
     pub fn pretend_to_update(&mut self, part: f32) {
         let (version, size) = ("9.9.9".parse().expect("it's a version"), 10_000_000);
-        self.update = Some(Update { version, got: (part * size as f32) as u64, size, is_starting: part >= 1.0 });
+        self.update = Some(Update {
+            version,
+            got: (part * size as f32) as u64,
+            size,
+            is_starting: part >= 1.0,
+            is_for_later: false,
+        });
     }
 
     /// Let the pictures only change when one is picked.
@@ -382,10 +402,17 @@ impl App {
                 News::Launcher(Ok(())) => self.start_update(),
                 // It's tried again the next time that GitHub is asked.
                 News::Launcher(Err(error)) => {
-                    self.update = None;
-                    self.error = Some(format!("Couldn't update the launcher: {error}"));
+                    let error = format!("Couldn't update the launcher: {error}");
+                    if self.update.take().is_some_and(|update| update.is_for_later) {
+                        // What there is to say of the game matters more.
+                        eprintln!("{error}");
+                    } else {
+                        self.error = Some(error);
+                    }
                 }
                 News::Replaced(true) => self.is_replaced = true,
+                // It was only stopped.
+                News::Replaced(false) if self.is_closed.load(Ordering::Relaxed) => self.update = None,
                 News::Replaced(false) => {
                     if let Some(Update { version, .. }) = self.update.take() {
                         self.up.is_broken(self.store.folder(Kind::Launcher, version));
@@ -410,7 +437,8 @@ impl App {
         if self.update.is_some() || self.store.folder(Kind::Launcher, version).join("broken").exists() {
             return;
         }
-        self.update = Some(Update { version, got: 0, size: asset.size, is_starting: false });
+        let is_for_later = self.busy.is_some() || self.has_played;
+        self.update = Some(Update { version, got: 0, size: asset.size, is_starting: false, is_for_later });
         let store = self.store.clone();
         self.work(move |say| {
             let folder = store.folder(Kind::Launcher, version);
@@ -426,17 +454,15 @@ impl App {
         });
     }
 
-    /// Go on as the newer launcher, now that it's there. Not over a game that's starting or has started: then it's for the
-    /// next time.
+    /// Go on as the newer launcher, now that it's there.
     fn start_update(&mut self) {
-        if self.busy.is_some() || self.has_played {
+        let Some(update) = self.update.as_mut().filter(|update| !update.is_for_later) else {
             self.update = None;
             return;
-        }
-        let Some(update) = &mut self.update else { return };
+        };
         update.is_starting = true;
-        let (store, version) = (self.store.clone(), update.version);
-        self.work(move |_| News::Replaced(start::replace(&store, version)));
+        let (store, version, is_closed) = (self.store.clone(), update.version, self.is_closed.clone());
+        self.work(move |_| News::Replaced(start::replace(&store, version, &is_closed)));
     }
 
     /// Start this version, and get it first if it isn't there.
@@ -470,8 +496,8 @@ impl App {
         let window = ui.max_rect();
         let pictures = self.usable(game.map_or(&[][..], |game| &game.notes.pictures));
         self.draw_slides(ui, window, &pictures);
-        // Nothing else can be done until then. A game that's already on its way isn't held up, though.
-        if let Some(update) = self.update.as_ref().filter(|_| self.busy.is_none()) {
+        // Nothing else can be done until then.
+        if let Some(update) = self.update.as_ref().filter(|update| !update.is_for_later) {
             show_update(ui, window, update);
             return;
         }
@@ -876,7 +902,7 @@ fn in_steps(size: u64, mut tell: impl FnMut(u64)) -> impl FnMut(u64) {
 
 /// What's there in place of everything else while the launcher updates itself.
 fn show_update(ui: &Ui, window: Rect, update: &Update) {
-    let Update { version, got, size, is_starting } = update;
+    let Update { version, got, size, is_starting, .. } = update;
     shade(ui, window);
     shadowed(ui, window.min + vec2(EDGE, EDGE + 8.0), "TAIGA", dots(ui.ctx(), 3.0));
     let area = Rect::from_min_max(

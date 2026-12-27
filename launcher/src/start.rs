@@ -13,6 +13,7 @@ use crate::store::{Kind, Store};
 use crate::version::Version;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const UP: &str = "TAIGA_LAUNCHER_UP";
@@ -68,7 +69,7 @@ fn newer_than(store: &Store, own: Version, too_long: Duration) -> Option<Up> {
         if folder.join("broken").exists() {
             continue;
         }
-        if works(&store.program(Kind::Launcher, version), &signal, too_long) {
+        if works(&store.program(Kind::Launcher, version), &signal, too_long, &AtomicBool::new(false)) {
             up.tell();
             return None;
         }
@@ -78,8 +79,9 @@ fn newer_than(store: &Store, own: Version, too_long: Duration) -> Option<Up> {
 }
 
 /// Start this newer launcher in place of the one that's running. Returns whether it works, and so whether this one can go.
-pub fn replace(store: &Store, version: Version) -> bool {
-    works(&store.program(Kind::Launcher, version), &signal(store), TOO_LONG)
+/// Once `is_closed`, it's stopped if it doesn't work yet.
+pub fn replace(store: &Store, version: Version, is_closed: &AtomicBool) -> bool {
+    works(&store.program(Kind::Launcher, version), &signal(store), TOO_LONG, is_closed)
 }
 
 /// The file that a launcher started by this one makes once it works.
@@ -88,20 +90,20 @@ fn signal(store: &Store) -> PathBuf {
 }
 
 /// Start a launcher, and wait until it's known whether it works.
-fn works(program: &Path, signal: &Path, too_long: Duration) -> bool {
+fn works(program: &Path, signal: &Path, too_long: Duration, is_closed: &AtomicBool) -> bool {
     // One may be left from a launcher that was closed while it waited, and had the same number.
     let _ = std::fs::remove_file(signal);
-    let works = comes_up(program, signal, too_long);
+    let works = comes_up(program, signal, too_long, is_closed);
     let _ = std::fs::remove_file(signal);
     works
 }
 
-fn comes_up(program: &Path, signal: &Path, too_long: Duration) -> bool {
+fn comes_up(program: &Path, signal: &Path, too_long: Duration, is_closed: &AtomicBool) -> bool {
     let Ok(mut launcher) = Command::new(program).args(std::env::args_os().skip(1)).env(UP, signal).spawn() else {
         return false;
     };
     let started = Instant::now();
-    while started.elapsed() < too_long {
+    while started.elapsed() < too_long && !is_closed.load(Ordering::Relaxed) {
         if signal.exists() {
             return true;
         }
@@ -228,9 +230,20 @@ mod tests {
         put(store, "1.1.0", "exit 101");
         put(store, "1.2.0", WORKS);
         std::fs::write(signal(store), "").unwrap();
-        assert!(!replace(store, "1.1.0".parse().unwrap()));
-        assert!(replace(store, "1.2.0".parse().unwrap()));
+        let is_closed = AtomicBool::new(false);
+        assert!(!replace(store, "1.1.0".parse().unwrap(), &is_closed));
+        assert!(replace(store, "1.2.0".parse().unwrap(), &is_closed));
         assert!(!signal(store).exists());
+    }
+
+    #[test]
+    fn one_that_is_starting_stops_when_this_one_is_closed() {
+        let _alone = alone();
+        let temporary = Temporary::new();
+        put(&temporary.0, "1.1.0", "exec sleep 5");
+        let started = Instant::now();
+        assert!(!replace(&temporary.0, "1.1.0".parse().unwrap(), &AtomicBool::new(true)));
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 
     #[test]
