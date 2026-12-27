@@ -34,8 +34,7 @@ const HOLE_CLEARS: f32 = 1.0;
 pub(super) const THICKEST_ROOF: i32 = 4;
 /// Heat it takes to warm a block of air by a degree.
 const AIR_MASS: f32 = 5.0;
-/// The heat that a hole lets through per degree of difference. Each lets through that again for every other, as
-/// there's a draft.
+/// The heat that a hole lets through per degree of difference. An open door is two.
 const HOLE: f32 = 4.0;
 /// How much more that is in wind of 1.
 const WIND_DRAFT: f32 = 1.0;
@@ -187,10 +186,9 @@ impl Room {
                 loss += passes * SWEEP;
             }
         }
-        let draft = HOLE * self.holes.len() as f32;
         for &(p, side) in &self.holes {
             let outside = p + side;
-            let draft = draft * (1.0 + WIND_DRAFT * weather.blowing(outside.as_vec3()));
+            let draft = HOLE * (1.0 + WIND_DRAFT * weather.blowing(outside.as_vec3()));
             heat += draft * SWEEP * world.unheated(weather, outside);
             loss += draft * SWEEP;
         }
