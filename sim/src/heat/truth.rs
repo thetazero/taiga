@@ -3,11 +3,11 @@
 //! too slow for the game. Blocks, fires and how much heat air holds are the game's own, a block is a meter, and nothing here is
 //! made to fit what the game does. There's no wind, sun or snow in it.
 
-use super::flames::{RADIATED, goes_into_of};
+use super::flames::{Flame, RADIATED};
 use super::passing::{AIR_RESISTANCE, material, passes};
 use super::rooms::AIR_MASS;
-use super::{ABSOLUTE_ZERO, FIRE_HEAT};
-use crate::{Weather, World};
+use super::{ABSOLUTE_ZERO, FIRE_HEAT, Heat};
+use crate::{Point, Weather, World};
 use glam::{IVec3, Vec3};
 
 const GRAVITY: f32 = 9.8;
@@ -17,8 +17,6 @@ const LEAVES: f32 = 0.8;
 /// How exactly air that comes into a block leaves it too, next to how much moves, and after how many tries it's good enough.
 const EXACT: f32 = 1e-3;
 const TRIES: usize = 200;
-/// Among how many blocks, or fewer, what a fire radiates is split.
-const RAYS: u32 = 4000;
 const AXES: [IVec3; 3] = [IVec3::X, IVec3::Y, IVec3::Z];
 
 pub(super) struct Truth {
@@ -95,9 +93,7 @@ impl Truth {
                 truth.is_open[axis][i] = truth.is_air[before] && truth.is_air[i] && is_inside;
             }
         }
-        for &fire in fires {
-            truth.light(world, fire);
-        }
+        truth.light(world, fires);
         truth
     }
 
@@ -110,34 +106,17 @@ impl Truth {
         (c.x + self.size.x * (c.y + self.size.y * c.z)) as usize
     }
 
-    /// The air there gets some of its heat, and the rest goes to what's in sight.
-    fn light(&mut self, world: &World, fire: IVec3) {
-        let at = self.index(fire - self.lowest);
-        self.gets[at] += FIRE_HEAT * (1.0 - RADIATED);
-        let from = (fire - self.lowest).as_vec3() + 0.5;
-        for ray in 0..RAYS {
-            // Evenly in all directions.
-            let y = 1.0 - (2 * ray + 1) as f32 / RAYS as f32;
-            let (sin, cos) = (ray as f32 * 2.399_963).sin_cos();
-            let direction = Vec3::new(cos * (1.0 - y * y).sqrt(), y, sin * (1.0 - y * y).sqrt());
-            let path = (0..).map(|i| (from + direction * i as f32 * 0.05).floor().as_ivec3());
-            let mut before = at;
-            let hit = path
-                .take_while(|c| c.min_element() >= 0 && (self.size - *c).min_element() > 0)
-                .map(|c| self.index(c))
-                .find(|&i| {
-                    let is_hit = !self.is_air[i];
-                    if !is_hit {
-                        before = i;
-                    }
-                    is_hit
-                });
-            if let Some(i) = hit {
-                // It warms the face, so the air there gets some of it.
-                let heat = FIRE_HEAT * RADIATED / RAYS as f32;
-                let into = goes_into_of(world.at(self.lowest + self.cell(i)).and_then(material));
-                self.gets[i] += heat * into;
-                self.gets[before] += heat * (1.0 - into);
+    /// The air there gets some of the heat of each fire, and what's in sight the rest, as in the game.
+    fn light(&mut self, world: &World, fires: &[IVec3]) {
+        let flame = |fire: &IVec3| Flame { at: Point::from(fire.as_vec3() + 0.5), radiates: FIRE_HEAT * RADIATED };
+        let mut heat = Heat { flames: fires.iter().map(flame).collect(), ..Heat::default() };
+        let airs = heat.shine(world);
+        let over = fires.iter().map(|&fire| (fire, FIRE_HEAT * (1.0 - RADIATED)));
+        for (p, gets) in heat.caught.iter().map(|(&p, &gets)| (p, gets)).chain(airs).chain(over) {
+            let c = p - self.lowest;
+            if c.min_element() >= 0 && (self.size - c).min_element() > 0 {
+                let i = self.index(c);
+                self.gets[i] += gets;
             }
         }
     }

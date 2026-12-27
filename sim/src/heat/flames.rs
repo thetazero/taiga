@@ -114,7 +114,7 @@ fn goes_into(world: &World, p: IVec3, snow: bool) -> f32 {
     goes_into_of(there.and_then(material).filter(|_| !snow))
 }
 
-pub(super) fn goes_into_of(material: Option<Material>) -> f32 {
+fn goes_into_of(material: Option<Material>) -> f32 {
     AIR_RESISTANCE / (AIR_RESISTANCE + material.map_or(0.0, Material::resistance))
 }
 
