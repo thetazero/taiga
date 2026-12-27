@@ -96,8 +96,7 @@ struct Picture {
 /// A picture that fills the window.
 #[derive(Clone)]
 struct Slide {
-    /// For a window of this size.
-    size: [u32; 2],
+    /// All of it, also what's outside of the window: then it's right while the window is resized, too.
     texture: egui::TextureHandle,
 }
 
@@ -841,7 +840,8 @@ impl App {
 
     fn draw_slide(&self, ui: &Ui, window: Rect, at: &str, alpha: f32, zoom: f32) {
         if let Some(slide) = self.slides.get(at) {
-            let part = Rect::from_center_size(pos2(0.5, 0.5), Vec2::splat(1.0 / zoom));
+            let part =
+                Rect::from_center_size(pos2(0.5, 0.5), part_shown(slide.texture.size_vec2(), window.size()) / zoom);
             ui.painter().image(slide.texture.id(), window, part, Color32::WHITE.gamma_multiply(alpha));
         }
     }
@@ -849,18 +849,18 @@ impl App {
     /// Have a picture be as big as the window, in the background. Until it's ready, the last one stays.
     fn make_slide(&mut self, ui: &Ui, at: &str, size: [u32; 2]) {
         self.fetch(at);
-        let is_right = self.slides.get(at).is_some_and(|slide| slide.size == size);
-        let Some(image) = self.pictures[at].image.clone().filter(|_| !is_right && !self.is_making_slide) else {
+        let Some(image) = self.pictures[at].image.clone().filter(|_| !self.is_making_slide) else { return };
+        // Sharp, also when it's closest.
+        let size = size.map(|side| (side as f32 * slides::ZOOM) as u32);
+        let size = at_most(cover(image.dimensions().into(), size), ui.input(|input| input.max_texture_side) as u32);
+        if self.slides.get(at).is_some_and(|slide| slide.texture.resolution() == size.map(|side| side as usize)) {
             return;
-        };
+        }
         self.is_making_slide = true;
-        let most = ui.input(|input| input.max_texture_side) as f32;
         let (at, context) = (at.to_string(), self.context.clone());
         self.work(move |_| {
-            // Sharp, also when it's closest.
-            let fitted = fit(&image, size.map(|side| (side as f32 * slides::ZOOM).min(most) as u32));
-            let texture = context.load_texture(&at, colors(&fitted), egui::TextureOptions::LINEAR);
-            News::Slide(at, Slide { size, texture })
+            let texture = context.load_texture(&at, colors(&fit(&image, size)), egui::TextureOptions::LINEAR);
+            News::Slide(at, Slide { texture })
         });
     }
 
@@ -948,6 +948,18 @@ const WHOLE: Rect = Rect { min: Pos2::ZERO, max: Pos2::new(1.0, 1.0) };
 
 fn pixels(size: Vec2, scale: f32) -> [u32; 2] {
     [size.x, size.y].map(|side| (side * scale).round().max(1.0) as u32)
+}
+
+/// How big a picture has to be to fill this size with its middle. Not bigger than it is, as that wouldn't be sharper.
+fn cover(picture: [u32; 2], [width, height]: [u32; 2]) -> [u32; 2] {
+    let scale = (width as f32 / picture[0] as f32).max(height as f32 / picture[1] as f32).min(1.0);
+    picture.map(|side| ((side as f32 * scale).round() as u32).max(1))
+}
+
+/// How much of a picture is seen when its middle fills a window, from 0 to 1 each way.
+fn part_shown(picture: Vec2, window: Vec2) -> Vec2 {
+    let scale = window / picture;
+    scale / scale.max_elem()
 }
 
 /// The same shape, but with no side longer than this.
@@ -1280,6 +1292,24 @@ mod tests {
         let released = [(crate::window::released(to).to_vec(), true)];
         let moves = told(&[&once[..], &released, &once].concat());
         assert_eq!(moves, [ViewportCommand::StartDrag, ViewportCommand::StartDrag]);
+    }
+
+    #[test]
+    fn pictures_fill_the_window_without_being_stretched() {
+        for window in [[800, 600], [1600, 500], [500, 900]] {
+            let shape = |[width, height]: [u32; 2]| vec2(width as f32, height as f32);
+            let covering = cover([1920, 1080], window);
+            assert!(covering[0] >= window[0] && covering[1] >= window[1]);
+            // One that was made for another size looks the same until there's a better one.
+            let [now, before] = [covering, cover([1920, 1080], [760, 480])].map(|size| {
+                let part = part_shown(shape(size), shape(window));
+                assert!(part.max_elem() == 1.0 && part.min_elem() > 0.0);
+                part
+            });
+            assert!((now - before).length() < 0.01);
+        }
+        // It's never made bigger than it is.
+        assert_eq!(cover([100, 50], [800, 600]), [100, 50]);
     }
 
     #[test]
