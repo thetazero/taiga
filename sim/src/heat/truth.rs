@@ -3,7 +3,7 @@
 //! too slow for the game. Blocks, fires and how much heat air holds are the game's own, a block is a meter, and nothing here is
 //! made to fit what the game does. There's no wind, sun or snow in it.
 
-use super::flames::RADIATED;
+use super::flames::{RADIATED, goes_into_of};
 use super::passing::{AIR_RESISTANCE, material, passes};
 use super::rooms::AIR_MASS;
 use super::{ABSOLUTE_ZERO, FIRE_HEAT};
@@ -96,7 +96,7 @@ impl Truth {
             }
         }
         for &fire in fires {
-            truth.light(fire);
+            truth.light(world, fire);
         }
         truth
     }
@@ -111,7 +111,7 @@ impl Truth {
     }
 
     /// The air there gets some of its heat, and the rest goes to what's in sight.
-    fn light(&mut self, fire: IVec3) {
+    fn light(&mut self, world: &World, fire: IVec3) {
         let at = self.index(fire - self.lowest);
         self.gets[at] += FIRE_HEAT * (1.0 - RADIATED);
         let from = (fire - self.lowest).as_vec3() + 0.5;
@@ -121,12 +121,23 @@ impl Truth {
             let (sin, cos) = (ray as f32 * 2.399_963).sin_cos();
             let direction = Vec3::new(cos * (1.0 - y * y).sqrt(), y, sin * (1.0 - y * y).sqrt());
             let path = (0..).map(|i| (from + direction * i as f32 * 0.05).floor().as_ivec3());
+            let mut before = at;
             let hit = path
                 .take_while(|c| c.min_element() >= 0 && (self.size - *c).min_element() > 0)
                 .map(|c| self.index(c))
-                .find(|&i| !self.is_air[i]);
+                .find(|&i| {
+                    let is_hit = !self.is_air[i];
+                    if !is_hit {
+                        before = i;
+                    }
+                    is_hit
+                });
             if let Some(i) = hit {
-                self.gets[i] += FIRE_HEAT * RADIATED / RAYS as f32;
+                // It warms the face, so the air there gets some of it.
+                let heat = FIRE_HEAT * RADIATED / RAYS as f32;
+                let into = goes_into_of(world.at(self.lowest + self.cell(i)).and_then(material));
+                self.gets[i] += heat * into;
+                self.gets[before] += heat * (1.0 - into);
             }
         }
     }
