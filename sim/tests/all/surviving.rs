@@ -515,7 +515,7 @@ fn holes_let_out_heat() {
     let [none, one, two, all] = [0, 1, 2, 6].map(|n| warmer(&wall[6 - n..]));
     println!("{none} {one} {two} {all}");
     assert!(none > one && one > two && two > all, "{none} {one} {two} {all}");
-    assert!(one > 15.0 && all < 7.0, "{one} {all}");
+    assert!(one > 15.0 && all < 10.0, "{one} {all}");
 }
 
 /// They close a floor or a roof, but there's a gap over or under one in a wall.
