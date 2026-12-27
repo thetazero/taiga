@@ -76,9 +76,9 @@ const HOUSES: &[House] = &[
 
 impl House {
     /// How warm it gets at `1` and `2`, or none where there's no room.
-    fn warmth(&self) -> Vec<Option<f32>> {
+    fn warmth(&self, burns: u32) -> Vec<Option<f32>> {
         let Built { mut site, looked, .. } = self.build();
-        site.pass(BURNS, 0.0);
+        site.pass(burns, 0.0);
         looked.iter().map(|&p| site.heat.room_temperature(p)).collect()
     }
 
@@ -158,7 +158,7 @@ pub(super) fn report(out: &mut String) {
         BURNS / 60
     );
     let all = std::thread::scope(|s| {
-        let all: Vec<_> = HOUSES.iter().map(|house| s.spawn(|| house.warmth())).collect();
+        let all: Vec<_> = HOUSES.iter().map(|house| s.spawn(|| house.warmth(BURNS))).collect();
         all.into_iter().map(|one| one.join().expect("it's built")).collect::<Vec<_>>()
     });
     for (house, warmth) in HOUSES.iter().zip(all) {
@@ -188,7 +188,7 @@ pub fn compare() -> String {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(house) = HOUSES.get(i) else { break };
                     let mut row = format!("| {} |", house.name);
-                    for (game, truth) in house.warmth().into_iter().zip(house.truth()) {
+                    for (game, truth) in house.warmth(BURNS).into_iter().zip(house.truth()) {
                         let game = game.map_or("no room".to_string(), |t| format!("{t:.0}°C"));
                         let _ = write!(row, " {game} | {truth:.0}°C |");
                     }
@@ -203,12 +203,13 @@ pub fn compare() -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::OUTDOORS;
     use super::*;
 
-    /// How warm it is by the fire in one of them.
+    /// How warm it is by the fire in one of them, after a while.
     fn warmth(name: &str) -> f32 {
         let house = HOUSES.iter().find(|house| house.name == name).expect("it's one of them");
-        house.warmth()[0].expect("it's a room")
+        house.warmth(300)[0].expect("it's a room")
     }
 
     #[test]
@@ -217,7 +218,10 @@ mod tests {
         let [shut, open, double, porch] = std::thread::scope(|s| {
             names.map(|name| s.spawn(move || warmth(name))).map(|one| one.join().expect("it's built"))
         });
-        assert!(shut > 15.0 && open < shut - 5.0 && double < open - 2.0 && double > 0.0, "{shut} {open} {double}");
+        assert!(
+            shut > 15.0 && open < shut - 5.0 && double < open - 2.0 && double > OUTDOORS + 5.0,
+            "{shut} {open} {double}"
+        );
         assert!((porch - open).abs() < 1.0, "{porch} {open}");
     }
 
