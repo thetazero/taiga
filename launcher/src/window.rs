@@ -3,7 +3,7 @@
 use crate::app::App;
 #[cfg(target_os = "linux")]
 use crate::applications;
-use egui::{Context, FullOutput, RawInput, ViewportId};
+use egui::{Context, FullOutput, RawInput, ViewportCommand, ViewportId};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -137,6 +137,14 @@ impl Launcher {
         let (mut next, mut told) = (Duration::MAX, egui::ViewportInfo::default());
         if let Some(view) = output.viewport_output.get(&ViewportId::ROOT) {
             next = view.repaint_delay;
+            let takes_mouse = |command: &ViewportCommand| {
+                matches!(command, ViewportCommand::StartDrag | ViewportCommand::BeginResize(_))
+            };
+            let at = self.context.input(|input| input.pointer.interact_pos());
+            if let Some(at) = at.filter(|_| view.commands.iter().any(takes_mouse)) {
+                input.egui_input_mut().events.extend(released(at));
+                window.request_redraw();
+            }
             let commands = view.commands.iter().cloned();
             egui_winit::process_viewport_commands(&self.context, &mut told, commands, window, &mut Vec::new());
         }
@@ -157,6 +165,13 @@ impl Launcher {
         self.app.close();
         (self.shown, self.next) = (None, None);
     }
+}
+
+/// The desktop has the mouse while it moves or resizes the window, and may not tell when it's released. Otherwise it would
+/// look as if it was still held afterwards.
+pub fn released(pos: egui::Pos2) -> [egui::Event; 2] {
+    let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+    [egui::Event::PointerButton { pos, button, pressed: false, modifiers }, egui::Event::PointerGone]
 }
 
 /// Nothing around the picture, but for what the system does to tell windows apart.

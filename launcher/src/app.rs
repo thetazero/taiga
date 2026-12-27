@@ -130,6 +130,8 @@ pub struct App {
     /// Whether the list of versions is open, and whether the patch notes are.
     is_picking: bool,
     is_reading: bool,
+    /// Whether the last click was on nothing.
+    is_ground_clicked: bool,
     busy: Option<Busy>,
     error: Option<String>,
     /// Why the releases couldn't be asked for.
@@ -228,6 +230,7 @@ impl App {
             on_top: String::new(),
             is_picking: false,
             is_reading: false,
+            is_ground_clicked: false,
             busy: None,
             error: None,
             offline: None,
@@ -499,7 +502,7 @@ impl App {
 
     pub fn show(&mut self, ui: &mut Ui) {
         let window = ui.max_rect();
-        move_window(ui, window);
+        move_window(ui, window, &mut self.is_ground_clicked);
         self.show_page(ui, window);
         if HAS_OWN_BUTTONS {
             window_buttons(ui, window);
@@ -731,7 +734,9 @@ impl App {
         let is_back = button_at(ui, back, "back", true, [RAISED, POINTED_AT]).clicked();
         ui.painter().text(back.center(), Align2::CENTER_CENTER, "Back", plain(16.0), WHITE);
         self.is_reading = !(is_back || ui.input(|input| input.key_pressed(egui::Key::Escape)));
-        let page = window.with_min_y(back.bottom() + 24.0);
+        // The window's edge is for resizing it, not for scrolling.
+        let edge = if HAS_OWN_BUTTONS { GRIP } else { 0.0 };
+        let page = window.with_min_y(back.bottom() + 24.0).with_max_x(window.right() - edge);
         ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
             // Each starts at its top.
             let scroll = egui::ScrollArea::vertical().id_salt(game.version.to_string()).auto_shrink(false);
@@ -1050,9 +1055,14 @@ fn block_button(ui: &Ui, area: Rect, id: &str, can: bool, colors: [Color32; 2]) 
 }
 
 /// The window is moved by whatever isn't something else. As with other windows, twice makes it as big as the screen.
-fn move_window(ui: &Ui, window: Rect) {
+fn move_window(ui: &Ui, window: Rect, is_ground_clicked: &mut bool) {
     let ground = ui.interact(window.shrink(GRIP), ui.scope_id().with("ground"), Sense::click_and_drag());
-    if ground.double_clicked() {
+    // The first of the two may have been on a button that's gone since.
+    let was_ground_clicked = *is_ground_clicked;
+    if ui.input(|input| input.pointer.primary_clicked()) {
+        *is_ground_clicked = ground.clicked();
+    }
+    if ground.double_clicked() && was_ground_clicked {
         ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!is_maximized(ui)));
     } else if ground.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
@@ -1122,6 +1132,18 @@ fn resize_window(ui: &Ui, window: Rect) {
         return;
     }
     ui.painter().rect_stroke(window, 0.0, egui::Stroke::new(1.0, POINTED_AT), egui::StrokeKind::Inside);
+    // On top of everything else, so that a button there isn't pressed as well.
+    let sides = [
+        window.with_max_x(window.left() + GRIP),
+        window.with_min_x(window.right() - GRIP),
+        window.with_max_y(window.top() + GRIP),
+        window.with_min_y(window.bottom() - GRIP),
+    ];
+    let mut is_held = false;
+    for (index, side) in sides.into_iter().enumerate() {
+        let side = ui.interact(side, ui.scope_id().with(("side", index)), Sense::click_and_drag());
+        is_held |= side.is_pointer_button_down_on();
+    }
     let Some(edge) = ui.input(|input| input.pointer.hover_pos()).and_then(|at| edge_at(window, at)) else { return };
     ui.ctx().set_cursor_icon(match edge {
         ResizeDirection::North | ResizeDirection::South => CursorIcon::ResizeVertical,
@@ -1129,7 +1151,7 @@ fn resize_window(ui: &Ui, window: Rect) {
         ResizeDirection::NorthWest | ResizeDirection::SouthEast => CursorIcon::ResizeNwSe,
         ResizeDirection::NorthEast | ResizeDirection::SouthWest => CursorIcon::ResizeNeSw,
     });
-    if ui.input(|input| input.pointer.primary_pressed()) {
+    if is_held && ui.input(|input| input.pointer.primary_pressed()) {
         ui.ctx().send_viewport_cmd(ViewportCommand::BeginResize(edge));
     }
 }
@@ -1197,6 +1219,67 @@ mod tests {
         assert_eq!(edge_at(window, pos2(400.0, 598.0)), Some(ResizeDirection::South));
         assert_eq!(edge_at(window, pos2(1.0, 300.0)), Some(ResizeDirection::West));
         assert_eq!(edge_at(window, pos2(400.0, 300.0)), None);
+    }
+
+    /// What the window is told to do, frame by frame, with a button in its middle for as long as `has_button`.
+    fn told(frames: &[(Vec<egui::Event>, bool)]) -> Vec<ViewportCommand> {
+        let context = Context::default();
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let (mut is_ground_clicked, mut told) = (false, Vec::new());
+        // It has to have been drawn before anything in it can be clicked.
+        let frames = [(Vec::new(), frames[0].1)].iter().chain(frames).cloned().collect::<Vec<_>>();
+        for (index, (events, has_button)) in frames.into_iter().enumerate() {
+            let time = Some(index as f64 * 0.02);
+            let input = egui::RawInput { screen_rect: Some(window), time, events, ..Default::default() };
+            let mut output = context.run_ui(input, |ui| {
+                move_window(ui, window, &mut is_ground_clicked);
+                if has_button {
+                    button_at(ui, Rect::from_center_size(MIDDLE, Vec2::splat(50.0)), "it", true, [WHITE; 2]);
+                }
+                window_buttons(ui, window);
+                resize_window(ui, window);
+            });
+            output.textures_delta.clear();
+            told.extend(output.viewport_output.into_values().flat_map(|view| view.commands));
+        }
+        // egui's own.
+        told.retain(|command| !matches!(command, ViewportCommand::SetTheme(_)));
+        told
+    }
+
+    const MIDDLE: Pos2 = Pos2::new(400.0, 300.0);
+
+    fn mouse(pos: Pos2, pressed: bool) -> Vec<egui::Event> {
+        let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+        vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton { pos, button, pressed, modifiers }]
+    }
+
+    #[test]
+    fn only_clicking_twice_on_nothing_maximizes() {
+        let twice = |has_button| {
+            let again = [(mouse(MIDDLE, true), false), (mouse(MIDDLE, false), false)];
+            told(&[&[(mouse(MIDDLE, true), has_button), (mouse(MIDDLE, false), has_button)], &again[..]].concat())
+        };
+        assert_eq!(twice(false), [ViewportCommand::Maximized(true)]);
+        // The button is gone after the first click.
+        assert_eq!(twice(true), []);
+    }
+
+    #[test]
+    fn the_edge_of_a_button_only_resizes() {
+        let click = |at| told(&[(mouse(at, true), true), (mouse(at, false), true)]);
+        assert_eq!(click(pos2(780.0, 20.0)), [ViewportCommand::Close]);
+        assert_eq!(click(pos2(798.0, 2.0)), [ViewportCommand::BeginResize(ResizeDirection::NorthEast)]);
+        assert_eq!(click(pos2(780.0, 2.0)), [ViewportCommand::BeginResize(ResizeDirection::North)]);
+    }
+
+    #[test]
+    fn it_can_be_moved_again_though_the_desktop_keeps_the_release() {
+        let (from, to) = (pos2(200.0, 200.0), pos2(260.0, 200.0));
+        let once = [(mouse(from, true), true), (vec![egui::Event::PointerMoved(to)], true)];
+        let released = [(crate::window::released(to).to_vec(), true)];
+        let moves = told(&[&once[..], &released, &once].concat());
+        assert_eq!(moves, [ViewportCommand::StartDrag, ViewportCommand::StartDrag]);
     }
 
     #[test]
