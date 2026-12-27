@@ -129,7 +129,8 @@ mod tests {
 
     #[test]
     fn an_open_door_to_another_room_has_a_pane_too() {
-        let mut room = Room { cells: [IVec3::ZERO].into_iter().collect(), ..Room::default() };
+        let mut room = Room::default();
+        room.cells.insert(IVec3::ZERO);
         let panes = |room: &Room| {
             let faces = faces(room, |_| true, Vec3::ZERO.into());
             faces.iter().filter(|v| v.color == HOLE).count() / 4
