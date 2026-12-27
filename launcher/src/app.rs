@@ -37,6 +37,8 @@ const CHANGES: f32 = 0.4;
 const ASKS_GITHUB: Duration = Duration::from_secs(10 * 60);
 /// By then it works, also if GitHub hasn't answered yet.
 const SURELY_UP: Duration = Duration::from_secs(5);
+/// Surely enough for the launcher that started this one to see that it works.
+const MARKS_BROKEN: Duration = Duration::from_millis(500);
 
 enum News {
     Releases(Result<Vec<Listed>, String>),
@@ -121,6 +123,8 @@ pub struct App {
     /// Why the releases couldn't be asked for.
     offline: Option<String>,
     has_asked: bool,
+    /// What GitHub has just told, in which there may be a newer launcher.
+    listed: Option<Vec<Listed>>,
     update: Option<Update>,
     /// A newer launcher runs now, so this one is no longer needed.
     is_replaced: bool,
@@ -214,6 +218,7 @@ impl App {
             error: None,
             offline: None,
             has_asked: false,
+            listed: None,
             update: None,
             is_replaced: false,
             asked_github: Instant::now(),
@@ -274,12 +279,22 @@ impl App {
                 self.is_application = applications::is_there(&self.store);
             }
         }
+        // Only now is it known which ones are broken.
+        if let Some(all) = self.listed.take_if(|_| self.is_up) {
+            self.get_update(&all);
+        }
         has_news
     }
 
     /// Show the pictures as they are after so many seconds.
     pub fn skip(&mut self, seconds: f32) {
         self.clock = seconds;
+    }
+
+    /// Look as if this part of a newer launcher was there.
+    pub fn pretend_to_update(&mut self, part: f32) {
+        let (version, size) = ("9.9.9".parse().expect("it's a version"), 10_000_000);
+        self.update = Some(Update { version, got: (part * size as f32) as u64, size, is_starting: part >= 1.0 });
     }
 
     /// Let the pictures only change when one is picked.
@@ -334,7 +349,7 @@ impl App {
                         self.error = Some(format!("Couldn't save the list of releases: {error}"));
                     }
                     self.games = releases::games(&all, SYSTEM);
-                    self.get_update(&all);
+                    self.listed = Some(all);
                 }
                 News::Releases(Err(error)) => {
                     (self.has_asked, self.is_asking, self.offline) = (true, false, Some(error));
@@ -399,6 +414,14 @@ impl App {
         self.update = Some(Update { version, got: 0, size: asset.size, is_starting: false });
         let store = self.store.clone();
         self.work(move |say| {
+            let folder = store.folder(Kind::Launcher, version);
+            if folder.exists() {
+                // Whoever started this one may have tried it before, and only marks it as broken once this one works.
+                std::thread::sleep(MARKS_BROKEN);
+                if folder.join("broken").exists() {
+                    return News::Launcher(Err(format!("{version} doesn't work here")));
+                }
+            }
             let tell = in_steps(asset.size, |got| say(News::GotLauncher(got)));
             News::Launcher(store.install(Kind::Launcher, version, &asset, tell))
         });

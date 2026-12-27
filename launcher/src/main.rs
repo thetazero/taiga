@@ -21,7 +21,9 @@ use store::Store;
 const USAGE: &str = "\
 usage: taiga-launcher
        taiga-launcher --screenshot FILE.png [--size WIDTH,HEIGHT] [--scale SCALE] [--click X,Y]... [--after SECONDS]
-       (draws the window without opening one, after clicking there, with the pictures as they are after so long)";
+                      [--updating PART]
+       (draws the window without opening one, after clicking there, with the pictures as they are after so long,
+       and as if this part of a newer launcher was there, from 0 to 1)";
 
 struct Screenshot {
     file: String,
@@ -29,6 +31,7 @@ struct Screenshot {
     scale: f32,
     clicks: Vec<egui::Pos2>,
     after: f32,
+    updating: Option<f32>,
 }
 
 fn pair(text: &str) -> Option<[f32; 2]> {
@@ -38,7 +41,14 @@ fn pair(text: &str) -> Option<[f32; 2]> {
 
 /// None if they make no sense.
 fn screenshot(args: &[String]) -> Option<Screenshot> {
-    let mut asked = Screenshot { file: String::new(), size: window::SIZE, scale: 1.0, clicks: Vec::new(), after: 0.0 };
+    let mut asked = Screenshot {
+        file: String::new(),
+        size: window::SIZE,
+        scale: 1.0,
+        clicks: Vec::new(),
+        after: 0.0,
+        updating: None,
+    };
     for option in args.chunks(2) {
         let [name, value] = option else { return None };
         match name.as_str() {
@@ -47,6 +57,7 @@ fn screenshot(args: &[String]) -> Option<Screenshot> {
             "--scale" => asked.scale = value.parse().ok()?,
             "--click" => asked.clicks.push(pair(value)?.into()),
             "--after" => asked.after = value.parse().ok()?,
+            "--updating" => asked.updating = Some(value.parse().ok()?),
             _ => return None,
         }
     }
@@ -75,8 +86,11 @@ fn main() {
     let context = egui::Context::default();
     let mut app = App::new(&context, store, up);
     let done = match asked {
-        Some(Screenshot { file, size, scale, clicks, after }) => {
+        Some(Screenshot { file, size, scale, clicks, after, updating }) => {
             app.skip(after);
+            if let Some(part) = updating {
+                app.pretend_to_update(part);
+            }
             let picture = window::picture(&context, &mut app, size, scale, &clicks);
             // A newer launcher draws it, if that runs now.
             if app.is_replaced() {

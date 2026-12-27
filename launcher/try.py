@@ -34,10 +34,14 @@ old, new, version, download = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).res
 folder = Path(tempfile.mkdtemp(prefix="taiga-launcher-"))
 served = {}
 asked = []
+is_offline = False
 
 
 class Server(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if is_offline:
+            self.close_connection = True
+            return
         asked.append(self.path.split("?")[0])
         answer = served.get(asked[-1])
         self.send_response(200 if answer else 404)
@@ -191,20 +195,26 @@ try:
             assert "com.apple.quarantine" not in told, f"a Mac wouldn't trust {path}"
         subprocess.run(["codesign", "--verify", "--deep", "--strict", launched / "Taiga Launcher.app"], check=True)
     # Without GitHub, too, and on a big screen.
-    server.shutdown()
+    is_offline = True
     run(old, "--size", "3840,2160")
     assert not (launched / "broken").exists(), "the update doesn't work"
     print("It updates itself")
 
+    # GitHub still has it, but it isn't tried a second time.
+    is_offline = False
+    tries = folder / "tries"
+    broken = b"nonsense" if SYSTEM == "windows" else f"#!/bin/sh\necho >> '{tries}'\nexit 1\n".encode()
     # It may still be closing.
     for _ in range(200):
         try:
-            program_in(launched).write_bytes(b"nonsense")
+            program_in(launched).write_bytes(broken)
             break
         except OSError:
             time.sleep(0.05)
     run(old)
     assert (launched / "broken").exists(), "it didn't see that the update is broken"
+    if SYSTEM != "windows":
+        assert tries.read_text() == "\n", "it tried the broken update again"
     print("It goes back when an update is broken")
 
     if "--window" in sys.argv:
