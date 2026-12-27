@@ -38,6 +38,9 @@ const HOUSES: [(&str, i32, bool, bool); 4] = [
     ("wood+fire", 10, false, true),
 ];
 const HOUSE_Z: i32 = 4;
+/// Crates with fodder. A deer eats about 100 fiber a day, so two need several.
+const DEER_CRATES: [[i32; 3]; 5] = [[32, 0, -18], [32, 0, -17], [32, 0, -16], [32, 0, -15], [32, 0, -14]];
+const GOOSE_CRATES: [[i32; 3]; 2] = [[32, 0, 11], [31, 0, 11]];
 
 fn v(x: i32, y: i32, z: i32) -> IVec3 {
     IVec3::new(x, y, z)
@@ -180,6 +183,8 @@ impl Farm {
         if there.is_crop() {
             return Err("there's a crop".into());
         }
+        self.weed(p);
+        let there = self.at(p);
         let ground = p - IVec3::Y;
         if !matches!(self.at(ground), Block::Soil | Block::DarkSoil) {
             // A hoe takes the grass along.
@@ -211,6 +216,20 @@ impl Farm {
         let at = self.sim.time;
         self.plots.insert(self.o + p, Plot { group: group.into(), sown, at, last: now });
         Ok(())
+    }
+
+    /// Pull out what came up by itself, but not grass, which a hoe takes along.
+    fn weed(&mut self, p: IVec3) {
+        let there = self.at(p);
+        let is_weed = there != Block::Air && !there.is_crop() && !there.is_water() && !there.name().contains("grass");
+        if is_weed && there.lying_snow().is_none() && self.look(p, Vec3::new(0.5, 0.2, 0.5)) {
+            for _ in 0..90 {
+                if self.at(p) != there {
+                    break;
+                }
+                self.tick(&Input { dig: true, ..Default::default() });
+            }
+        }
     }
 
     fn soil(&self, p: IVec3) -> f32 {
@@ -412,7 +431,7 @@ impl Farm {
                 self.set(v(x + 1, 0, z), Block::LargeBedWest);
             }
         }
-        self.set(v(32, 0, -14), Block::Crate);
+        DEER_CRATES.into_iter().for_each(|p| self.set(p.into(), Block::Crate));
         // Geese: the same with a flap.
         self.enclose(v(18, 0, 2), v(34, 0, 18));
         self.walls(v(26, 0, 10), v(33, 2, 17), Block::Planks);
@@ -423,7 +442,7 @@ impl Farm {
                 self.set(v(x, 0, z), Block::SmallBed);
             }
         }
-        self.set(v(32, 0, 11), Block::Crate);
+        GOOSE_CRATES.into_iter().for_each(|p| self.set(p.into(), Block::Crate));
     }
 
     /// Put wild ones in their pens, and feed them by hand.
@@ -449,8 +468,10 @@ impl Farm {
     }
 
     fn restock(&mut self) {
-        for (name, p, item) in [("deer", v(32, 0, -14), Item::Fiber), ("geese", v(32, 0, 11), Item::Grain)] {
-            let p = self.o + p;
+        let deer = DEER_CRATES.map(|p| ("deer", p, Item::Fiber));
+        let geese = GOOSE_CRATES.map(|p| ("geese", p, Item::Grain));
+        for (name, p, item) in deer.into_iter().chain(geese) {
+            let p = self.o + IVec3::from(p);
             let left = self.sim.crates.get(&p).map_or(0, |s| s.pile.count());
             if left < 60 {
                 let stored = self.sim.crates.entry(p).or_insert_with(|| Stored::new(item));
@@ -588,7 +609,12 @@ fn site(sim: &mut Sim) -> IVec3 {
         }
         let mean = ys.iter().sum::<f32>() / ys.len() as f32;
         let rough = ys.iter().map(|y| (y - mean).abs()).sum::<f32>();
-        let wet = ys.iter().any(|&y| y <= taiga_sim::generate::WATER_LEVEL as f32 + 1.0);
+        // Rivers would run into where it's leveled.
+        let base = mean.round() as i32;
+        let has_water =
+            |x: i32, z: i32| (base - 4..=base + 6).any(|y| sim.world.at(v(x, y, z)).is_some_and(Block::is_water));
+        let around = (-12..=12).flat_map(|x| (-10..=10).map(move |z| (start.x + dx + x * 4, start.z + dz + z * 4)));
+        let wet = around.into_iter().any(|(x, z)| has_water(x, z));
         if !wet && rough < best.0 {
             best = (rough, v(start.x + dx, mean.round() as i32, start.z + dz));
         }
