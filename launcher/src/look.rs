@@ -10,6 +10,11 @@ pub const TEXT: Color32 = Color32::from_rgb(0xd2, 0xd7, 0xd6);
 pub const GRAY: Color32 = Color32::from_rgb(0x9a, 0xa4, 0xa6);
 pub const PINE: Color32 = Color32::from_rgb(0x34, 0x78, 0x50);
 pub const LIGHT_PINE: Color32 = Color32::from_rgb(0x43, 0x94, 0x64);
+/// Buttons next to the green one.
+pub const STONE: Color32 = Color32::from_rgb(0x2c, 0x34, 0x38);
+pub const LIGHT_STONE: Color32 = Color32::from_rgb(0x3f, 0x4a, 0x4f);
+/// What closes the window, while it's pointed at.
+pub const EMBER: Color32 = Color32::from_rgb(0xb8, 0x3a, 0x2c);
 pub const ICE: Color32 = Color32::from_rgb(0xa3, 0xd3, 0xe6);
 pub const RED: Color32 = Color32::from_rgb(0xff, 0xa0, 0x90);
 /// Buttons on a panel, and those that are pointed at.
