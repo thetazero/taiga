@@ -2636,7 +2636,7 @@ impl Sim {
         let hunting = hunting && !wolf.life.tame;
         let (speed, was_at) = (wolf.speed(), wolf.pos);
         wolf.fear -= wolf.since_it_decided();
-        let fire = nearest(fires, wolf.pos);
+        let fire = nearest(fires, wolf.pos).filter(|_| wolf.fears_fires());
         let scary = self.scared_by(wolf, fire, others);
         let is_within = |c: &Creature, far: f32| c.pos.distance(wolf.pos) < far * wolf.shyness_of(c);
         let danger = wolf.nearest(others, |c| is_within(c, SHUNS) && wolf.notices(c));
@@ -2665,7 +2665,8 @@ impl Sim {
             WolfDoes::BacksOff(from) => wolf.flee(&self.world, from, speed * 0.8, random),
             // There may be something to hunt elsewhere.
             WolfDoes::Roams => {
-                wolf.wander(&self.world, self.ticks, if wolf.food < PECKISH { 3.0 } else { 1.8 }, random)
+                let looks = wolf.food < if wolf.life.tame { HUNGRY } else { PECKISH };
+                wolf.wander(&self.world, self.ticks, if looks { 3.0 } else { 1.8 }, random)
             }
             WolfDoes::Sleeps => self.turn_in(wolf),
             WolfDoes::GetsFed(wanted) => wanted,
@@ -2689,15 +2690,15 @@ impl Sim {
             return WolfDoes::Flees(from);
         }
         let gives_up = wolf.health < WOLF_GIVES_UP;
-        let tired = wolf.food >= PECKISH && wolf.kind.sleeps(self.hour(), wolf.habit);
+        let is_fed = wolf.food >= if wolf.life.tame { HUNGRY } else { PECKISH };
+        let tired = is_fed && wolf.kind.sleeps(self.hour(), wolf.habit);
         if tired && danger.is_none() && !hunting && !gives_up && wolf.foe.is_none() {
             return WolfDoes::Sleeps;
         }
         if !gives_up && wolf.foe.is_some() {
             return WolfDoes::Fights;
         }
-        // A tame one that finds enough fodder doesn't.
-        let hunts = if wolf.life.tame { wolf.food < HUNGRY } else { would_hunt(wolf.kind, wolf.food, self.time) };
+        let hunts = if wolf.life.tame { wolf.finds_no_fodder() } else { would_hunt(wolf.kind, wolf.food, self.time) };
         if !gives_up && hunts {
             let eats_player = hunting && wolf.food < HUNGRY && wolf.kind.eats(Food::Player);
             let players = if eats_player { others } else { &[] };

@@ -1214,7 +1214,7 @@ impl Sim {
         }
         animal.looked[aim as usize] = self.ticks + apart + gives_up_for(aim);
         let goals = goals();
-        let fires = if animal.fights() { self.burning().collect() } else { Vec::new() };
+        let fires = if animal.fears_fires() { self.burning().collect() } else { Vec::new() };
         // Those that would work their way to something also get at it without.
         let reaches_in = through != Through::Nothing;
         let gait = Gait {

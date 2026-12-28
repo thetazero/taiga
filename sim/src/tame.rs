@@ -21,8 +21,8 @@
 //! - A grown sheep can be shorn, and its wool grows back if it's fed: see `wool`.
 //! - A hare leaps for joy when it gets tame, and once it's full. It also does so now and then by itself if
 //!   it's well fed, as wild ones do.
-//! - A wolf eats meat and fish. When it's hungry and there's none, it hunts what wild ones hunt but for players, so also
-//!   other tame animals, and those fear it like any wolf. It needs no bed, and has no young.
+//! - A wolf eats meat and fish. When it's very hungry and gets to none, it hunts what wild ones hunt but for players, so also
+//!   other tame animals, and those fear it like any wolf. Fires and torches don't scare it. It needs no bed, and has no young.
 //! - Nothing but walls and fences keeps it from walking off, and predators out, who jump over what's low, and dig under it
 //!   where the ground is soft. Geese and hares get in and out through an animal flap, but so does a wolf: see `flaps`.
 //!
@@ -30,7 +30,7 @@
 
 use crate::animals::{Animal, Animals, EATS_PLANT, Kind};
 use crate::eating::{Larder, Mouthful, eat_from_hand};
-use crate::ecology::HUNGRY;
+use crate::ecology::{HUNGRY, PECKISH};
 use crate::food::Holder;
 use crate::milk::Vessel;
 use crate::nests::{CLUTCH, Egg, Nest};
@@ -101,6 +101,17 @@ impl Animal {
     pub fn wants_food(&self) -> bool {
         let wants = if self.life.tame { self.food < GOES_BACK } else { self.life.hearts > 0.0 && self.takes_food() };
         wants && !self.is_dead()
+    }
+
+    /// Whether a tame predator is so hungry that it has looked for fodder however far that is. If it isn't on its way to any,
+    /// it hunts.
+    pub(crate) fn finds_no_fodder(&self) -> bool {
+        self.food < GOES_BACK
+    }
+
+    /// Whether it keeps away from fires and torches. Tame ones live with people who have those.
+    pub(crate) fn fears_fires(&self) -> bool {
+        self.fights() && !self.life.tame
     }
 
     /// Those that are tame, or on the way to that, aren't in a herd, so they don't run or travel with one.
@@ -284,7 +295,8 @@ impl Sim {
 
     /// Get to fodder and eat it, if it's hungry and there's a way: how a tame animal moves.
     pub(crate) fn eat_fodder(&mut self, animal: &mut Animal) -> Option<Vec3> {
-        if animal.food >= HUNGRY {
+        // Others also graze. A wolf has nothing else to get fuller by, and heals only then.
+        if animal.food >= if animal.fights() { PECKISH } else { HUNGRY } {
             return None;
         }
         let (kind, pos) = (animal.kind, animal.pos);
@@ -443,6 +455,37 @@ mod tests {
         let mut animal = Animal::at(kind, sim.player.pos);
         (animal.life.tame, animal.food) = (true, food);
         (sim, animal)
+    }
+
+    #[test]
+    fn a_tame_wolf_only_hunts_when_it_is_very_hungry_and_gets_to_no_meat() {
+        let meat = Kind::Wolf.fodder();
+        for (food, away, bites) in [(0.6, None, false), (0.4, Some(20), false), (0.4, None, true)] {
+            let mut sim = made::sim(1, 2);
+            sim.animals.spawning = false;
+            let mut wolf = Animal::at(Kind::Wolf, sim.player.pos);
+            (wolf.life.tame, wolf.food) = (true, food);
+            let sheep = Animal::at(Kind::Sheep, wolf.pos + Vec3::Z * 5.0);
+            if let Some(away) = away {
+                let mut stored = Stored::new(meat);
+                stored.pile.add(Batch { rot: 0.0, count: 60 });
+                sim.crates.insert(wolf.pos.floor().as_ivec3() + IVec3::X * away, stored);
+            }
+            sim.animals.all = vec![wolf, sheep];
+            for _ in 0..30 {
+                sim.tick_animals();
+            }
+            assert_eq!(sim.animals.all[0].hunts.is_some(), bites, "{food}, with meat {away:?} away");
+        }
+    }
+
+    #[test]
+    fn only_wild_wolves_run_from_who_has_a_torch() {
+        for tame in [true, false] {
+            let (_, mut wolf) = with(Kind::Wolf, 0.8);
+            wolf.life.tame = tame;
+            assert_eq!(wolf.fears_fires(), !tame);
+        }
     }
 
     #[test]

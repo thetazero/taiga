@@ -1,6 +1,6 @@
 //! How animals get tame. A wild one only takes food from someone's hand when it's hungry, so whoever wants it pens it in where
 //! nothing grows, and waits. Each of its hearts takes a set amount of food to fill, and it's tame once they're all full: see
-//! `tame`. Most kinds have one, and those that are worth more have several. Once it's no longer hungry, it keeps what it has
+//! `tame`. However big a piece is, it fills no more than one. Most kinds have one, and those that are worth more have several. Once it's no longer hungry, it keeps what it has
 //! of them, and eats on when it's hungry again.
 //!
 //! From the first bite on, players see its hearts, and when it's hungry. The more of them are full, the closer it
@@ -51,7 +51,7 @@ impl Animal {
         if self.life.tame {
             return;
         }
-        self.life.hearts += fills * self.kind.species().endures / HEART;
+        self.life.hearts += (fills * self.kind.species().endures / HEART).min(1.0);
         if self.life.hearts >= self.kind.hearts().into() {
             (self.life.tame, self.life.hearts, self.foe) = (true, 0.0, None);
         }
@@ -61,8 +61,8 @@ impl Animal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::made;
     use crate::senses::Creature;
+    use crate::{Cure, Item, Meat, Piece, made};
     use glam::Vec3;
 
     fn wild(kind: Kind, food: f32) -> Animal {
@@ -97,6 +97,18 @@ mod tests {
             let pieces = feed(&mut animal);
             assert!(animal.life.tame && takes.contains(&pieces), "{kind:?} ate {pieces}");
         }
+    }
+
+    #[test]
+    fn the_biggest_piece_fills_only_one_heart() {
+        let mut wolf = wild(Kind::Wolf, 0.3);
+        let roast = Item::Meat(Meat::Game(Piece::Large), Cure::Roast);
+        for hearts in 1..5 {
+            wolf.trust(Kind::Wolf.filled_by_piece(roast.feeds()));
+            assert_eq!((wolf.life.hearts, wolf.life.tame), (hearts as f32, false));
+        }
+        wolf.trust(Kind::Wolf.filled_by_piece(roast.feeds()));
+        assert!(wolf.life.tame);
     }
 
     #[test]
