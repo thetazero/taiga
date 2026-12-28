@@ -1,6 +1,7 @@
 //! How the real ones of a herd stay together. Its spot is where the whole herd is, or goes to: see `regions::herds`. They
 //! keep to a place between them and that, so they walk there together, and off loaded land if it's elsewhere. They only see
-//! the way for a bit, so where they get no nearer, as under a cliff, they go around, or elsewhere: see `Headway`.
+//! the way for a bit, so where they get no nearer, as under a cliff, they go around, or elsewhere: see `Headway`. If some
+//! are shut in, as on a ledge, the rest go on without them.
 
 use crate::animals::{Animal, Doing, Kind};
 use crate::birds::Alarm;
@@ -189,7 +190,7 @@ impl Sim {
             self.split_herds();
         }
         let mut herds: HashMap<u32, (Vec<Point>, usize)> = HashMap::default();
-        for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
+        for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd() && !self.is_left_behind(a)) {
             if let Some(tag) = animal.herd {
                 let (all, rest) = herds.entry(tag).or_default();
                 all.push(animal.pos);
@@ -202,7 +203,7 @@ impl Sim {
         let (mut gathered, mut headways) = (HashMap::default(), HashMap::default());
         // Until all are there again, it's as it was.
         let waits = self.animals.are_aside();
-        let mut lost = Vec::new();
+        let (mut lost, mut shut_in) = (Vec::new(), Vec::new());
         for (tag, (all, rest)) in herds {
             let Some(middle) = Point::middle_of(all.iter().copied()) else { continue };
             let headway = spot(tag).map(|spot| {
@@ -217,6 +218,11 @@ impl Sim {
                     // One at a time, as it takes long.
                     if self.have_looked_enough() || self.world.awaits_footing() {
                         return None;
+                    }
+                    let shut = self.shut_in(tag);
+                    if self.animals.shut_in.get(&tag).map_or(!shut.is_empty(), |last| *last != shut) {
+                        shut_in.push((tag, shut));
+                        return Some(Some(Vec::new()));
                     }
                     let far = |p: &&Point| p.distance(middle);
                     let from = all.iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(&middle);
@@ -241,16 +247,35 @@ impl Sim {
         if waits {
             headways.extend(before);
         }
+        self.animals.shut_in.retain(|tag, _| headways.contains_key(tag));
+        self.animals.shut_in.extend(shut_in);
         (self.animals.herds, self.animals.headways) = (gathered, headways);
         // Always in the same order.
         lost.sort_unstable();
         lost.into_iter().for_each(|tag| self.populations.move_on(tag, false));
     }
 
+    /// Which of a herd can't walk away from where they are. Not if that's all of them.
+    fn shut_in(&self, tag: u32) -> Vec<u32> {
+        let its = self.animals.all.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
+        let (shut, free): (Vec<_>, Vec<_>) = its.partition(|a| {
+            let (is_shut_in, looked) = a.is_shut_in(&self.world);
+            self.animals.looks.set(self.animals.looks.get() + looked);
+            is_shut_in
+        });
+        if free.is_empty() { Vec::new() } else { shut.into_iter().map(|a| a.tag).collect() }
+    }
+
+    /// Whether its herd goes on without it.
+    fn is_left_behind(&self, animal: &Animal) -> bool {
+        let left = animal.herd.and_then(|tag| self.animals.shut_in.get(&tag));
+        left.is_some_and(|left| left.contains(&animal.tag))
+    }
+
     /// Herds go on from where they are once there's too little left to eat, to where there's more.
     pub(crate) fn move_herds_on(&mut self) {
         let mut herds: HashMap<u32, (u32, u32)> = HashMap::default();
-        for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
+        for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd() && !self.is_left_behind(a)) {
             if let Some(tag) = animal.herd.filter(|tag| self.animals.herds.get(tag).is_some_and(|h| h.arrived)) {
                 let (all, hungry) = herds.entry(tag).or_default();
                 (*all, *hungry) = (*all + 1, *hungry + u32::from(animal.finds_nothing));
@@ -565,6 +590,33 @@ mod tests {
         };
         assert_eq!([0.5, 1.0].map(|food| goes_on(food, 0.0)), [false, true]);
         assert!(goes_on(0.5, 25.0), "it's too far behind");
+    }
+
+    #[test]
+    fn a_herd_goes_on_without_those_that_are_shut_in() {
+        // Two of five stand on pillars.
+        let mut sim = herd(3.0);
+        for (i, deer) in sim.animals.all.iter_mut().enumerate() {
+            deer.tag = 100 + i as u32;
+            if i < 2 {
+                let foot = deer.pos.floor().as_ivec3();
+                (0..6).for_each(|y| sim.world.set(foot + IVec3::Y * y, Block::Stone));
+                deer.pos = crate::paths::center(foot + IVec3::Y * 6);
+            }
+        }
+        assert_eq!(sim.shut_in(3), [100, 101]);
+        let middle = |sim: &mut Sim| {
+            sim.gather_herds();
+            sim.animals.herds[&3].middle
+        };
+        let all = middle(&mut sim);
+        sim.animals.shut_in.insert(3, vec![100, 101]);
+        // Without a spot, it's of no herd that's held up.
+        sim.animals.headways.insert(3, Headway::new(all.xz(), 0));
+        let rest = middle(&mut sim);
+        assert!(rest.distance(sim.animals.all[3].pos) < 0.5 && all.distance(rest) > 2.0, "{all} {rest}");
+        sim.animals.all.truncate(2);
+        assert!(sim.shut_in(3).is_empty(), "nobody is left to go on");
     }
 
     #[test]

@@ -1106,6 +1106,12 @@ impl Animal {
         reach.is_some_and(|r| r.found.is_some() || !r.knows)
     }
 
+    /// Whether it can't walk away from here, as on a ledge. Also returns how many cells were looked at.
+    pub(crate) fn is_shut_in(&self, world: &World) -> (bool, usize) {
+        let reach = Reach::look(world, &self.gait(), (self.pos, self.size().0), &PlaceSet::default(), MOST_AROUND);
+        reach.map_or((false, 0), |r| (r.knows, r.looked))
+    }
+
     /// Whether it would look for a way now, rather than go on with the one it's on or wait.
     pub(crate) fn looks_again(&self, aim: Aim, ticks: u32) -> bool {
         let on_it = self.route.as_ref().is_some_and(|r| r.aim == aim && ticks < r.until && !r.is_through_a_part());
@@ -1785,6 +1791,18 @@ mod tests {
             assert!(arrives, "{kind:?}: {}", animal.pos);
             assert!(animal.rise_to_someone(&sim.world, center(top)).abs() < 0.1, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn who_is_on_a_ledge_or_in_a_pit_is_shut_in() {
+        let (mut sim, middle) = bare();
+        let is_shut_in =
+            |sim: &Sim, up: i32| Animal::at(Kind::Deer, center(middle + IVec3::Y * up)).is_shut_in(&sim.world).0;
+        assert!(!is_shut_in(&sim, 0));
+        wall(&mut sim, middle, 0..=0, DOWN + 1, Block::Stone);
+        assert!(is_shut_in(&sim, DOWN + 1));
+        sim.world.put(middle + IVec3::new(1, 1, 0), Block::Stone);
+        assert!(!is_shut_in(&sim, DOWN + 1), "it jumps down there");
     }
 
     #[test]

@@ -1649,6 +1649,8 @@ pub struct Animals {
     pub(crate) herds: HashMap<u32, Gathering>,
     /// And how it gets on.
     pub(crate) headways: HashMap<u32, Headway>,
+    /// Those of each herd that were shut in when it was last held up, which it goes on without.
+    pub(crate) shut_in: HashMap<u32, Vec<u32>>,
     /// The screams of jays, and what herds were warned of, in this tick.
     pub(crate) alarms: Vec<Alarm>,
     /// What songbirds sing right now, and what they just warned of.
@@ -1679,6 +1681,7 @@ impl Animals {
             voices: Random(0),
             herds: HashMap::default(),
             headways: HashMap::default(),
+            shut_in: HashMap::default(),
             alarms: Vec::new(),
             sung: Vec::new(),
             warnings: Vec::new(),
