@@ -1917,8 +1917,9 @@ impl Sim {
             let was_dead = animal.is_dead();
             self.chill_animal(animal);
             // They all get here once they're dead, before they're gone.
-            self.animals.ecology.tally.note_death(animal, was_dead);
-            self.tell_of_death(animal, was_dead);
+            if let Some(why) = Why::died(animal, was_dead) {
+                self.note_death(animal, why);
+            }
             let walked = animal.walked;
             if animal.kind.swims() && !animal.is_dead() {
                 self.startle(animal);

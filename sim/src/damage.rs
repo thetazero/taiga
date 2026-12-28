@@ -261,29 +261,20 @@ impl Sim {
         self.cry_out(animal.kind, at);
     }
 
-    /// Have everyone told of an animal that just died, if it was tame. Of one that a player killed, only if it has a name: it's
-    /// wild from their first blow, and many are kept to be eaten. If it wasn't dead already before it got colder, it froze.
-    pub(crate) fn tell_of_death(&mut self, animal: &mut Animal, was_dead: bool) {
-        if !animal.is_dead() || animal.dead_for > 0.0 {
-            return;
-        }
+    /// Count an animal that just died, and have everyone told, if it was tame. Of one that a player killed, only if it has a
+    /// name: it's wild from their first blow, and many are kept to be eaten.
+    pub(crate) fn note_death(&mut self, animal: &Animal, why: Why) {
+        self.animals.ecology.tally.note_death(animal, why);
+        let (death, killer) = match (why, &animal.died_of) {
+            (Why::Froze, _) => (FROZE, None),
+            (Why::Aged, _) => (AGED, None),
+            (Why::Starved, _) => (STARVED, None),
+            (_, Some((death, killer))) => (*death, killer.as_deref()),
+            _ => return,
+        };
         let name = self.names.get(&animal.life.id).map(String::as_str);
-        let (death, killer) = animal.died_of.take().unwrap_or_else(|| {
-            let is_old = animal.life.is_over(animal.kind);
-            (
-                if !was_dead {
-                    FROZE
-                } else if is_old {
-                    AGED
-                } else {
-                    STARVED
-                },
-                None,
-            )
-        });
-        let by_player = death == KILLED_BY_PLAYER;
-        if animal.life.tame || by_player && name.is_some() {
-            self.deaths_of_tame.push(animal_died(name, animal.kind, death, killer.as_deref()));
+        if animal.life.tame || death == KILLED_BY_PLAYER && name.is_some() {
+            self.deaths_of_tame.push(animal_died(name, animal.kind, death, killer));
         }
     }
 
