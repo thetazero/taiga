@@ -908,7 +908,10 @@ impl Sim {
         }
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
+        // As much time passed here as before.
+        let limits = std::mem::take(&mut self.hands.limits);
         self.hands = Hands::default();
+        self.hands.limits = limits;
         self.let_go();
         self.give_up_seat();
         (self.death, self.killer, self.died_at, self.out_for) = (None, None, None, 0);

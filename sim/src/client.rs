@@ -2216,6 +2216,24 @@ mod tests {
     }
 
     #[test]
+    fn digging_counts_while_the_server_itself_stalls() {
+        let (mut party, who, _) = digger(Some(0.05));
+        let feet = party.pos(party.all[who].id).floor().as_ivec3();
+        fill(&mut party.server.sim, feet, (0, -12, 0), (0, -1, 0), |_| Block::Dirt);
+        party.all[who].client.act(Action::Look { right: 0.0, up: -2.0 });
+        party.play(1.0);
+        let id = PlayerId(party.all[who].id.into());
+        // They have no time left from when they joined.
+        party.server.sim.as_player(id, |sim| sim.hands.limits = Default::default());
+        party.busy = party.now + 2.0;
+        party.does(who, Input { dig: true, ..Input::default() }, 2.5);
+        party.does(who, Input::default(), 2.0);
+        let left = |sim: &Sim| (1..=12).filter(|y| sim.world.at(feet - IVec3::Y * *y) == Some(Block::Dirt)).count();
+        let both = [left(&party.all[who].client), left(&party.server.sim)];
+        assert!(both[0] == both[1] && both[0] <= 10, "{both:?} are left");
+    }
+
+    #[test]
     fn what_cannot_be_dug_out_after_all_is_there_again() {
         let (mut party, who, at) = digger(Some(0.15));
         party.does(who, Input { dig: true, ..Input::default() }, 0.75);

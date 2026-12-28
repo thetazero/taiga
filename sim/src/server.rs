@@ -766,6 +766,20 @@ impl Server {
         }
         let tick = Duration::from_secs_f32(TICK);
         self.rate.count(now);
+        self.next += tick;
+        if now > self.next + tick * MAX_BEHIND as u32 {
+            // Only as far as the client here has already gone, after the step that this tick takes.
+            let next = now.saturating_sub(tick * self.steps_left().saturating_sub(1) as u32);
+            let late = std::mem::replace(&mut self.next, next);
+            let lost = self.next.saturating_sub(late).as_secs_f32();
+            // Before the tick, which takes the steps that came meanwhile.
+            for connection in &mut self.connections {
+                self.sim.as_player(connection.player, |sim| sim.hands.limits.wait(lost));
+                if connection.client != HERE {
+                    connection.lose(lost);
+                }
+            }
+        }
         let start = Instant::now();
         self.tick();
         let took = start.elapsed();
@@ -777,19 +791,6 @@ impl Server {
             self.took.add(took);
             if self.took.ticks == TOLD_TICKS {
                 tell(&std::mem::take(&mut self.took));
-            }
-        }
-        self.next += tick;
-        if now > self.next + tick * MAX_BEHIND as u32 {
-            // Only as far as the client here has already gone.
-            let next = now.saturating_sub(tick * self.steps_left() as u32);
-            let late = std::mem::replace(&mut self.next, next);
-            let lost = self.next.saturating_sub(late).as_secs_f32();
-            for connection in &mut self.connections {
-                self.sim.as_player(connection.player, |sim| sim.hands.limits.wait(lost));
-                if connection.client != HERE {
-                    connection.lose(lost);
-                }
             }
         }
         true
