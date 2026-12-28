@@ -17,6 +17,7 @@ use crate::players::chunks_from;
 use crate::snow::Past;
 use crate::{Berry, Block, Bush, DAY, Sim, World, flowers, grass};
 use glam::IVec3;
+use std::cell::{Cell, LazyCell};
 use std::sync::LazyLock;
 
 /// Each spot has one chance for something to happen in each of these, in seconds.
@@ -289,24 +290,29 @@ impl World {
             self.put(p, bush);
             return Some(bush);
         }
-        let mut left = place_hash01(seed ^ 0xC0F, x, z);
+        let left = Cell::new(place_hash01(seed ^ 0xC0F, x, z));
         // Of all that comes up as often as grass would if it grew everywhere.
-        let mut is_it = |share: f32, needs: &Needs| {
-            left -= share * needs.light.of(sky) * plants::GRASS.days / needs.days;
-            left < 0.0
+        let after =
+            |share: f32, needs: &Needs| left.get() - share * needs.light.of(sky) * plants::GRASS.days / needs.days;
+        let is_it = |share: f32, needs: &Needs| {
+            left.set(after(share, needs));
+            left.get() < 0.0
         };
         let world_seed = self.seed();
-        let over_water = self.height_over_water(ground);
+        let over_water = LazyCell::new(|| self.height_over_water(ground));
         let block = if on.is_grassy() && is_it(grass::density(world_seed, x, z), &plants::GRASS) {
             flowers::flower(world_seed, seed, x, z).unwrap_or(Block::TallGrass1)
         } else if is_it(if on.is_forest_floor() { MUSHROOM_SHARE } else { 0.0 }, &plants::MUSHROOMS) {
             Block::Mushroom
+        } else if after(3.0, &plants::REEDS) >= 0.0 {
+            // It's none of the 3 that are left, wherever they grow. How far the water is takes a while to tell.
+            return None;
         } else if self.at(p + IVec3::Y) == Some(Block::Air)
-            && over_water <= 1.0
-            && is_it(reed_share(world_seed, x, z, (on, ground.y), over_water as i32), &plants::REEDS)
+            && *over_water <= 1.0
+            && is_it(reed_share(world_seed, x, z, (on, ground.y), *over_water as i32), &plants::REEDS)
         {
             Block::Reeds
-        } else if is_it(sedge_share(world_seed, x, z, on, over_water <= 2.0), &plants::REEDS) {
+        } else if is_it(sedge_share(world_seed, x, z, on, *over_water <= 2.0), &plants::REEDS) {
             Block::Sedge
         } else if is_it(shrub_share(world_seed, x, z, on, false), &plants::REEDS) {
             Block::Shrub

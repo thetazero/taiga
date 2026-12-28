@@ -6,6 +6,7 @@
 //! was sent, and nothing of the rest.
 
 use crate::atlas::{CELL, Cell, IN_CHUNK};
+use crate::background;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
 use crate::chunk_manager::{Filed, Stored};
 use crate::currents::{self, Borders, Within};
@@ -915,6 +916,13 @@ impl Land {
     /// The y and the block of the top of the land in a column, or of what's built on it.
     pub fn top(&self, x: i32, z: i32) -> (i32, Block) {
         self.column(x, z).map_or_else(|| self.terrain.top(x, z), |c| (c.y.into(), c.top))
+    }
+
+    /// Work out ahead, in the background, what all of the land goes by. New land needs that at once, but in a saved world,
+    /// nothing may for long, and then a tick would have to wait for it.
+    pub(crate) fn plan_ahead(self: &Arc<Self>) {
+        let land = self.clone();
+        background::spawn("plan", move || _ = land.natural_top(0, 0));
     }
 
     /// What the top of the land was made of before anyone was there. That tells how damp it is.
