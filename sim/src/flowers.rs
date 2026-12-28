@@ -4,26 +4,14 @@
 use crate::Block;
 use crate::climate::{Season, season, withers};
 use crate::noise::{noise_over, place_hash01, smoothstep};
+pub use taiga_matter::flowers::*;
 
 /// How likely grass is to bloom in the middle of a patch of flowers, and between patches.
 const RICH: f32 = 0.5;
 const SPARSE: f32 = 0.02;
 
-pub const FLOWERS: [Block; 3] = [Block::Fireweed, Block::Buttercup, Block::Harebell];
-
-pub const WILD_CROPS: [Block; 3] = [Block::WildTurnip, Block::WildCabbage, Block::WildFlax];
-/// How much of the grass in the middle of a patch of them they are.
+/// How much of the grass in the middle of a patch of `WILD_CROPS` they are.
 const CROPS_RICH: f32 = 0.35;
-
-impl Block {
-    pub fn is_flower(self) -> bool {
-        FLOWERS.contains(&self) || self.is_wild_crop()
-    }
-
-    pub fn is_wild_crop(self) -> bool {
-        WILD_CROPS.contains(&self)
-    }
-}
 
 /// How much of the grass in a column's surroundings is each of `WILD_CROPS`.
 fn crop_shares(seed: u32, x: i32, z: i32) -> [f32; WILD_CROPS.len()] {

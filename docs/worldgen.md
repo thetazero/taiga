@@ -10,7 +10,7 @@ It only has the land in memory that someone can see, or could until a moment ago
 
 ## The whole world
 
-- **A torus**, 32,000 blocks around both ways. Keep walking and you come back to where you started. See `sim/src/torus.rs`.
+- **A torus**, 32,000 blocks around both ways. Keep walking and you come back to where you started. See `matter/src/torus.rs`.
 - **North is cold.** Taiga thins out into tundra, and the tree line comes down until no trees grow at all.
 - **The middle is taiga**, where you start.
 - **South is a warm ocean.** The land sinks into it gradually, and the mountains that still stick out are scattered islands. On the way there, it gets milder: more meadows, birches and pines, and leaves that stay on in winter.

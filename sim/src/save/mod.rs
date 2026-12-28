@@ -325,8 +325,8 @@ fn slots(inventory: &Inventory) -> Slots {
 }
 
 fn life(life: young::Life) -> Life {
-    let young::Life { age, id, mother, tame, milk, shorn, saddled } = life;
-    Life { age, id, mother, tame, milk, shorn, saddled }
+    let young::Life { age, id, mother, tame, milk, shorn, saddled, hearts } = life;
+    Life { age, id, mother, tame, milk, shorn, saddled, hearts }
 }
 
 /// Nothing is left of those that were eaten.
@@ -642,8 +642,8 @@ impl Sim {
     }
 
     fn load_life(&mut self, saved: &Life) -> young::Life {
-        let Life { age, id, mother, tame, milk, shorn, saddled } = *saved;
-        let life = young::Life { age, id, mother, tame, milk, shorn, saddled };
+        let Life { age, id, mother, tame, milk, shorn, saddled, hearts } = *saved;
+        let life = young::Life { age, id, mother, tame, milk, shorn, saddled, hearts };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
         life
@@ -1315,7 +1315,7 @@ mod tests {
         let seat = Fitting { seat: true, loaded: None };
         let section = Section { width: 2, hull: Some(n(Hull::Hide.name())), room: vec![Some(seat), None] };
         let out = IVec3::X;
-        let life = Life { age: 30.0, id: 5, mother: 2, tame: false, milk: 0.0, shorn: 0.5, saddled: true };
+        let life = Life { age: 30.0, id: 5, mother: 2, tame: false, milk: 0.0, shorn: 0.5, saddled: true, hearts: 2.5 };
         let state = State {
             version: VERSION,
             seed: 1,

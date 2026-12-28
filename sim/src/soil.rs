@@ -1,9 +1,9 @@
 //! What trees live off: how deep the soil is, how wet, and how much food is in it. Where land is generated, that comes
 //! from the same blocks that are there afterwards, so both go by the same rule: see `fit`.
 
+use crate::World;
 use crate::generate::{Species, Tree};
 use crate::torus::wrap;
-use crate::{Block, World};
 use glam::IVec3;
 
 /// How far down roots reach, in blocks.
@@ -33,24 +33,6 @@ struct Needs {
     food: f32,
     /// How far its roots reach sideways, in blocks.
     reach: i32,
-}
-
-impl Block {
-    /// How much water soil holds, and how much food is in it. Anything else is rock, or nothing.
-    pub(crate) fn feeds(self) -> Option<(f32, f32)> {
-        Some(match self.earth() {
-            Some(Block::Sand) => (0.2, 0.2),
-            Some(Block::DarkEarth) => (0.6, 1.0),
-            Some(_) => (0.5, 0.5),
-            None => match self {
-                Block::Clay => (0.9, 0.4),
-                Block::Mud => (0.8, 0.5),
-                Block::Peat | Block::BogMoss => (1.0, 0.1),
-                Block::Gravel => (0.2, 0.1),
-                _ => return None,
-            },
-        })
-    }
 }
 
 /// How much wetter it is this many blocks over water.
@@ -134,6 +116,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Block;
 
     /// A soil that's all of one block.
     fn of(block: Block, depth: f32) -> Soil {

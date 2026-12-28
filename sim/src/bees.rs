@@ -31,9 +31,8 @@ use crate::torus::{near, off};
 use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+pub use taiga_matter::bees::*;
 
-/// The most combs of honey in a hive that someone built, and how many steps nests and hives look fuller in.
-pub const COMBS: u8 = 3;
 /// The most in a nest of wild bees. Nests are rare, and bears all over the world live off them: how many bears there are far
 /// away goes by this.
 const NEST_COMBS: f32 = 26.0;
@@ -113,11 +112,6 @@ pub struct Hive {
     pub(crate) shown: bool,
     /// Whether its flowers were counted since its land was loaded.
     pub(crate) counted: bool,
-}
-
-/// What so many combs give.
-pub(crate) fn out_of_combs(combs: u32) -> [(Item, u32); 2] {
-    [(Item::Honey, combs), (Item::Wax, combs)]
 }
 
 impl Hive {
@@ -231,30 +225,6 @@ pub(crate) fn honey_by_chunk(hives: &[Hive]) -> HashMap<ChunkPos, (f32, f32)> {
         *holds += NEST_COMBS * Item::Honey.feeds();
     }
     all
-}
-
-impl Block {
-    /// How full of honey it looks, up to `COMBS`, if it's a nest of bees or a hive for them. In one that was built, that's
-    /// how many combs there are.
-    pub fn combs(self) -> Option<u8> {
-        self.nth(Block::Hive, Block::Hive3).or_else(|| self.nth(Block::Beehive, Block::Beehive3))
-    }
-
-    /// Whether it's a nest of wild bees.
-    pub fn is_hive(self) -> bool {
-        self.nth(Block::Hive, Block::Hive3).is_some()
-    }
-
-    /// Whether it's a hive that someone built.
-    pub fn is_beehive(self) -> bool {
-        self.nth(Block::Beehive, Block::Beehive3).is_some()
-    }
-
-    /// The same nest or hive, looking this full.
-    fn with_combs(self, combs: u8) -> Self {
-        let first = if self.is_beehive() { Block::Beehive } else { Block::Hive };
-        first.plus(combs.min(COMBS))
-    }
 }
 
 /// The columns around a place where flowers count for a nest.

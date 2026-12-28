@@ -2,7 +2,6 @@
 //! players from one world to another. For `taiga edit`: see `docs/editing-worlds.md`.
 
 use crate::bees::Hive;
-use crate::block::Torch;
 use crate::chunk::HEIGHT;
 use crate::engines::Engine;
 use crate::hash::{HashMap, HashSet};
@@ -14,49 +13,7 @@ use crate::young::Life;
 use crate::{Animal, Block, Boat, Drop, Person, Player, PlayerId, Point, Sim, Sled, World};
 use glam::{DVec3, IVec3, Vec3, Vec3Swizzles};
 use std::f32::consts::FRAC_PI_2;
-
-impl Block {
-    /// The same after some quarter turns to the right, seen from above.
-    fn spun(self, turns: u8) -> Self {
-        if let Some(bed) = self.bed() {
-            return Block::of_bed(bed.is_head, spin(bed.way, turns));
-        }
-        if let Some(to_other) = self.large_bed() {
-            return Block::of_large_bed(spin(to_other, turns));
-        }
-        if let Some(stairs) = self.stairs() {
-            return self.up_to(spin(stairs.way, turns));
-        }
-        if let Some(axis) = self.rails() {
-            return self.rails_along(spin(axis, turns));
-        }
-        if let Some(on) = self.ladder() {
-            return self.hung_on(spin(on, turns));
-        }
-        if let Some(trapdoor) = self.trapdoor() {
-            return self.hinged_on(spin(trapdoor.hinge, turns));
-        }
-        if let Some(back) = self.chair() {
-            return self.backed_to(spin(back, turns));
-        }
-        if let Some(back) = self.shelf() {
-            return self.shelf_on(spin(back, turns));
-        }
-        if let Some(on) = self.antlers() {
-            return Block::antlers_on(spin(on, turns));
-        }
-        if self.is_sign() {
-            return self.sign_spun(turns);
-        }
-        let torch = self.torch().and_then(|t| Torch { on: spin(t.on, turns), ..t }.block());
-        torch.unwrap_or_else(|| self.turned(spin(self.axis(), turns)))
-    }
-}
-
-/// Turn a direction to the right, seen from above.
-pub(crate) fn spin(d: IVec3, turns: u8) -> IVec3 {
-    (0..turns % 4).fold(d, |d, _| IVec3::new(-d.z, d.y, d.x))
-}
+pub(crate) use taiga_matter::spun::spin;
 
 /// Some of a world, from its lowest corner. Everything in a schematic is from there.
 struct Part {
@@ -393,6 +350,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::block::EngineSize;
+    use crate::block::Torch;
     use crate::food::{Batch, Hung, Stored};
     use crate::torches::{Placed, TorchKind};
     use crate::{Crop, Item, made};
@@ -435,7 +393,7 @@ mod tests {
         sim.put_engine(floor + IVec3::new(1, 5, 1), EngineSize::Large, Engine::new(IVec3::Z, 70.0));
         sim.crops.insert(
             floor + IVec3::new(4, 1, 1),
-            Crop { growth: crate::Sown::Barley.grown(700.0, 0.0), sky: Some(1.0), ..Crop::default() },
+            Crop { growth: crate::crops::grown(crate::Sown::Barley, 700.0, 0.0), sky: Some(1.0), ..Crop::default() },
         );
         for (x, item) in [(1, Item::Mushroom), (2, Item::Berries(crate::Berry::Blueberry))] {
             let mut stored = Stored::new(item);
@@ -497,7 +455,7 @@ mod tests {
             let on = to(3, 2, 0) - to(3, 2, 1);
             assert_eq!(at(3, 2, 1).torch(), Some(Torch { kind: TorchKind::Torch, lit: true, on }));
             assert_eq!(new.torches[&to(3, 2, 1)].left, 99.0);
-            let grown = crate::Sown::Barley.grown(700.0, 0.0);
+            let grown = crate::crops::grown(crate::Sown::Barley, 700.0, 0.0);
             assert_eq!((at(4, 1, 1), new.crops[&to(4, 1, 1)].growth), (Block::Barley2, grown));
             assert_eq!(at(3, 1, 1), crate::Berry::Raspberry.bush(crate::Bush::Bare));
             assert!(same(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));

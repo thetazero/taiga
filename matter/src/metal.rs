@@ -20,7 +20,7 @@ impl Tool {
     pub const ALL: [Self; 7] = [Tool::Axe, Tool::Pick, Tool::Shovel, Tool::Hoe, Tool::Spear, Tool::Knife, Tool::Sword];
 
     /// The one of stone.
-    pub(crate) fn of_stone(self) -> Option<Item> {
+    pub fn of_stone(self) -> Option<Item> {
         Some(match self {
             Tool::Axe => Item::Hatchet,
             Tool::Pick => Item::Pick,
@@ -33,7 +33,7 @@ impl Tool {
     }
 
     /// How many ingots one of metal takes, and how many sticks.
-    pub(crate) const fn ingots(self) -> u32 {
+    pub const fn ingots(self) -> u32 {
         match self {
             Tool::Axe | Tool::Pick => 3,
             Tool::Hoe | Tool::Sword => 2,
@@ -41,7 +41,7 @@ impl Tool {
         }
     }
 
-    pub(crate) const fn sticks(self) -> u32 {
+    pub const fn sticks(self) -> u32 {
         match self {
             Tool::Axe | Tool::Pick | Tool::Shovel | Tool::Hoe => 2,
             Tool::Spear => 3,
@@ -76,25 +76,25 @@ macro_rules! metals {
         impl Metal {
             pub const ALL: [Self; [$($name),*].len()] = [$(Metal::$metal),*];
 
-            pub(crate) fn ingot_name(self) -> &'static str {
+            pub fn ingot_name(self) -> &'static str {
                 match self {
                     $(Metal::$metal => concat!($name, " ingot"),)*
                 }
             }
 
-            pub(crate) fn nugget_name(self) -> &'static str {
+            pub fn nugget_name(self) -> &'static str {
                 match self {
                     $(Metal::$metal => concat!($name, " nugget"),)*
                 }
             }
 
-            pub(crate) fn armor_name(self) -> &'static str {
+            pub fn armor_name(self) -> &'static str {
                 match self {
                     $(Metal::$metal => concat!($name, " armor"),)*
                 }
             }
 
-            pub(crate) fn tool_name(self, tool: Tool) -> &'static str {
+            pub fn tool_name(self, tool: Tool) -> &'static str {
                 match (self, tool) {
                     $(
                         (Metal::$metal, Tool::Axe) => concat!($name, " axe"),
@@ -133,7 +133,7 @@ impl Metal {
     }
 
     /// At how many degrees, if it can be melted yet.
-    pub(crate) fn melts_at(self) -> Option<f32> {
+    pub fn melts_at(self) -> Option<f32> {
         match self {
             Metal::Copper => Some(1085.0),
             // With the carbon that it takes up from charcoal. By itself, it'd be 1538.
@@ -167,7 +167,7 @@ impl Block {
     }
 
     /// Hard, and in the ground.
-    pub(crate) fn is_rock(self) -> bool {
+    pub fn is_rock(self) -> bool {
         self.is_stone() || matches!(self, Block::RockSalt | Block::CoalSeam) || self.is_ore()
     }
 }
@@ -200,28 +200,28 @@ impl Item {
     }
 
     /// How fast a tool is, compared to one of stone.
-    pub(crate) fn speed(self) -> f32 {
+    pub fn speed(self) -> f32 {
         1.3_f32.powi(self.tier() as i32)
     }
 
     /// How much more a weapon hurts than one of stone.
-    pub(crate) fn sharpness(self) -> f32 {
+    pub fn sharpness(self) -> f32 {
         1.2_f32.powi(self.tier() as i32)
     }
 
     /// How much of what hits the player armor lets through, 0 to 1. Each metal makes up for how much sharper its weapons
     /// are.
-    pub(crate) fn lets_through(self) -> f32 {
+    pub fn lets_through(self) -> f32 {
         1.0 / self.sharpness()
     }
 
     /// How much damage armor takes, in tenths, before it takes any off: 600 bites of a wolf if it's of copper.
-    pub(crate) fn armor_lasts(self) -> u32 {
+    pub fn armor_lasts(self) -> u32 {
         48_000 << self.tier()
     }
 
     /// How often it can be used before it's worn out, if it's a tool.
-    pub(crate) fn tool_lasts(self) -> Option<u32> {
+    pub fn tool_lasts(self) -> Option<u32> {
         Some(self.tool()?.lasts() << self.tier())
     }
 
@@ -237,7 +237,7 @@ impl Item {
     }
 
     /// What's left of it when it's worn out.
-    pub(crate) fn remains(self) -> Option<Self> {
+    pub fn remains(self) -> Option<Self> {
         match self {
             Item::Tool(tool, metal) if tool.ingots() >= 2 => Some(Item::Ingot(metal)),
             Item::Armor(metal) => Some(Item::Ingot(metal)),

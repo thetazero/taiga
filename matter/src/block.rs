@@ -1,6 +1,5 @@
 use crate::chairs::SEAT;
-use crate::chests::CHEST_HOLDS;
-use crate::food::{CRATE_HOLDS, STONE_HOLDS};
+use crate::food::{CHEST_HOLDS, CRATE_HOLDS, STONE_HOLDS};
 use crate::torches::TorchKind;
 use crate::{COALS, FADES, Item};
 use glam::{IVec3, Vec3};
@@ -8,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 /// Something about each block, by its number. There's room for more of them.
-pub(crate) type Table<T> = [T; 1024];
+pub type Table<T> = [T; 1024];
 
 // More blocks than that need a bigger one.
 const _: () = assert!(Block::ALL.len() <= size_of::<Table<u8>>());
@@ -974,7 +973,7 @@ pub const AXLE: f32 = 0.25;
 pub const THIN_LOG: f32 = 6.0 / 16.0;
 
 /// North, east, south and west.
-pub(crate) const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
+pub const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
 
 /// How stairs are put. What shape that makes also depends on what's next to them: see `shape::Steps`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1048,7 +1047,7 @@ impl Torch {
     }
 
     /// None on a ceiling.
-    pub(crate) fn block(self) -> Option<Block> {
+    pub fn block(self) -> Option<Block> {
         let (ground, wall) = Self::blocks(self.kind)[usize::from(self.lit)];
         if self.on == IVec3::NEG_Y {
             return Some(ground);
@@ -1088,7 +1087,7 @@ impl Block {
     }
 
     /// Half of a bed whose head is that way from its foot.
-    pub(crate) fn of_bed(is_head: bool, way: IVec3) -> Self {
+    pub fn of_bed(is_head: bool, way: IVec3) -> Self {
         let first = if is_head { Block::BedHead } else { Block::Bed };
         let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
         Self::ALL[first as usize + i]
@@ -1138,7 +1137,7 @@ impl Block {
     }
 
     /// The slab that makes a whole block with this one. Anything else is as it is.
-    pub(crate) fn other_slab(self) -> Self {
+    pub fn other_slab(self) -> Self {
         let [low, top] = SHAPES.iter().map(|shapes| shapes.slabs).find(|s| s.contains(&self)).unwrap_or([self; 2]);
         if self == low { top } else { low }
     }
@@ -1157,7 +1156,7 @@ impl Block {
     }
 
     /// What's carried of what was made, whichever way it is, and whether it's open or burns. Anything else is as it is.
-    pub(crate) fn as_carried(self) -> Self {
+    pub fn as_carried(self) -> Self {
         self.in_its_wood(Self::find_carried)
     }
 
@@ -1194,13 +1193,13 @@ impl Block {
     }
 
     /// Whether snow lies on top of it, and not around it or in it.
-    pub(crate) fn bears_snow(self) -> bool {
+    pub fn bears_snow(self) -> bool {
         self.is_solid() && !self.stands_in_snow() && !self.is_twigs()
     }
 
     /// Whether what's put on it stands right on it, as its top is at the top of its cell, and stays there. Those with
     /// slots have things in them instead.
-    pub(crate) fn is_level(self) -> bool {
+    pub fn is_level(self) -> bool {
         self.is_solid()
             && !self.has_slots()
             && !self.has_step()
@@ -1226,17 +1225,17 @@ impl Block {
     }
 
     /// Something about each block, by its number.
-    pub(crate) fn table<T: Copy>(about: fn(Block) -> T) -> Table<T> {
+    pub fn table<T: Copy>(about: fn(Block) -> T) -> Table<T> {
         std::array::from_fn(|i| about(Self::ALL.get(i).copied().unwrap_or_default()))
     }
 
     /// How many after `first` it is, if it's from there to `last`, in the order they're defined in.
-    pub(crate) fn nth(self, first: Block, last: Block) -> Option<u8> {
+    pub fn nth(self, first: Block, last: Block) -> Option<u8> {
         (first as u16..=last as u16).contains(&(self as u16)).then(|| (self as u16 - first as u16) as u8)
     }
 
     /// The one that's so many after it, in the order they're defined in.
-    pub(crate) fn plus(self, n: u8) -> Self {
+    pub fn plus(self, n: u8) -> Self {
         Self::ALL[self as usize + usize::from(n)]
     }
 
@@ -1308,7 +1307,7 @@ impl Block {
     }
 
     /// The same, sinking this many more layers into loose snow.
-    pub(crate) fn standing_height_with(self, sinks: u8) -> f32 {
+    pub fn standing_height_with(self, sinks: u8) -> f32 {
         match self.lying_snow() {
             Some((layers, false)) if layers < 8 => f32::from(sunk(layers, sinks)) / 8.0,
             Some((8, false)) => f32::from(8 - sinks.min(7)) / 8.0,
@@ -1359,7 +1358,7 @@ impl Block {
     }
 
     /// Whether it's one that a trunk is made of.
-    pub(crate) fn is_upright_log(self) -> bool {
+    pub fn is_upright_log(self) -> bool {
         self.is_log() && self.axis() == IVec3::Y
     }
 
@@ -1412,7 +1411,7 @@ impl Block {
     }
 
     /// The same log, or what turns, along the axis that a direction is on. Anything else is as it is.
-    pub(crate) fn turned(self, direction: IVec3) -> Self {
+    pub fn turned(self, direction: IVec3) -> Self {
         if let Some((_, [along_z, along_x])) = TURNERS.iter().find(|t| t.1.contains(&self)) {
             return if direction.x != 0 { *along_x } else { *along_z };
         }
@@ -1531,7 +1530,7 @@ impl Block {
     }
 
     /// The same shelf, with its back that way.
-    pub(crate) fn shelf_on(self, back: IVec3) -> Self {
+    pub fn shelf_on(self, back: IVec3) -> Self {
         let i = WAYS.iter().position(|&way| way == back).expect("it's one of the four ways");
         let first = if self.has_lit_slots() { Block::LitShelf } else { Block::Shelf };
         self.in_its_wood(|_| first.plus(i as u8))
@@ -1549,7 +1548,7 @@ impl Block {
     }
 
     /// The same table or shelf, with a candle on it that burns, or not.
-    pub(crate) fn with_lit_slots(self, lit: bool) -> Self {
+    pub fn with_lit_slots(self, lit: bool) -> Self {
         self.in_its_wood(|block| match (block.shelf(), lit) {
             (Some(back), true) => Block::LitShelf.shelf_on(back),
             (Some(back), false) => Block::Shelf.shelf_on(back),
@@ -1563,7 +1562,7 @@ impl Block {
     }
 
     /// The campfire that has this much left of what's in `Sim::fires`.
-    pub(crate) fn of_fire(fuel: f32) -> Self {
+    pub fn of_fire(fuel: f32) -> Self {
         match fuel {
             f if f > FADES => Block::LitCampfire,
             f if f > FADES / 2.0 => Block::LowCampfire,
@@ -1592,7 +1591,7 @@ impl Block {
     }
 
     /// Whether it only lies on a floor, or stands there, which has to be level, and comes off when that's gone.
-    pub(crate) fn needs_floor(self) -> bool {
+    pub fn needs_floor(self) -> bool {
         self.is_campfire()
             || self.rails().is_some()
             || self == Block::Rug
@@ -1611,11 +1610,11 @@ impl Block {
     }
 
     /// So many hoarded cones, up to `CONES`.
-    pub(crate) fn of_cones(count: u8) -> Self {
+    pub fn of_cones(count: u8) -> Self {
         if count == 0 { Block::Air } else { Self::CONES[usize::from(count) - 1] }
     }
 
-    pub(crate) const CONES: [Block; 4] = [Block::Cones1, Block::Cones2, Block::Cones3, Block::Cones4];
+    pub const CONES: [Block; 4] = [Block::Cones1, Block::Cones2, Block::Cones3, Block::Cones4];
 
     /// Small things that lie or grow on the ground, nests, and webs.
     pub fn is_plant(self) -> bool {
@@ -1654,7 +1653,7 @@ impl Block {
     }
 
     /// What it's like once it's tilled, if it can be.
-    pub(crate) fn tilled(self) -> Option<Self> {
+    pub fn tilled(self) -> Option<Self> {
         match self.earth() {
             _ if self.is_tilled() => None,
             Some(Block::DarkEarth) => Some(Block::DarkSoil),
@@ -1663,7 +1662,7 @@ impl Block {
         }
     }
 
-    pub(crate) fn is_tilled(self) -> bool {
+    pub fn is_tilled(self) -> bool {
         matches!(self, Block::Soil | Block::DarkSoil) || self.is_frozen_soil()
     }
 
@@ -1673,7 +1672,7 @@ impl Block {
     }
 
     /// Whether it's what mushrooms grow on.
-    pub(crate) fn is_forest_floor(self) -> bool {
+    pub fn is_forest_floor(self) -> bool {
         matches!(self, Block::Needles | Block::Moss | Block::Lichen)
     }
 
@@ -1689,7 +1688,7 @@ impl Block {
     }
 
     /// The item that was put on the ground, if it's a single one.
-    pub(crate) fn lone(self) -> Option<Item> {
+    pub fn lone(self) -> Option<Item> {
         match self {
             Block::LoneRock => Some(Item::Rock),
             Block::LoneStick => Some(Item::Stick),
@@ -1698,7 +1697,7 @@ impl Block {
     }
 
     /// What a single rock or stick becomes when another is put there.
-    pub(crate) fn with_another(self) -> Option<Self> {
+    pub fn with_another(self) -> Option<Self> {
         match self {
             Block::LoneRock => Some(Block::Pebbles),
             Block::LoneStick => Some(Block::Sticks),
@@ -1707,7 +1706,7 @@ impl Block {
     }
 
     /// Whether it lies on top of snow that's less than a block, in the cell above, and comes down when what's under it goes.
-    pub(crate) fn lies_on_snow(self) -> bool {
+    pub fn lies_on_snow(self) -> bool {
         matches!(self, Block::Sticks | Block::Pebbles) || self.lone().is_some()
     }
 
@@ -1817,19 +1816,19 @@ pub fn sunk(layers: u8, sinks: u8) -> u8 {
 }
 
 impl Block {
-    pub(crate) fn is_ground(self) -> bool {
+    pub fn is_ground(self) -> bool {
         use Block::*;
         matches!(self, Gravel | Clay) || self.is_tilled() || self.is_rock() || self.is_spring() || self.is_soft_ground()
     }
 
     /// What animals and time turn into each other.
-    pub(crate) fn is_soft_ground(self) -> bool {
+    pub fn is_soft_ground(self) -> bool {
         use Block::*;
         (self.earth().is_some() && !self.is_tilled()) || matches!(self, BogMoss | Peat | Mud)
     }
 
     /// Whether it comes and goes without the player.
-    pub(crate) fn is_wild(self) -> bool {
+    pub fn is_wild(self) -> bool {
         (self == Block::Air || self.is_water() || self.is_frozen())
             || (self.lying_snow().is_some() && self != Block::PackedSnow)
             || (self.is_plant() && !self.is_crop() && self.lone().is_none())

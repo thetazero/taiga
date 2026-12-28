@@ -3,18 +3,13 @@
 
 use crate::food::{Batch, Stored};
 use crate::hands::REACH;
-use crate::shape::{Part, SHELF_BOARDS, SHELF_DEPTH, TABLE_TOP, out_from};
-use crate::torches::{Placed, TorchKind, is_wet};
+use crate::shape::Part;
+use crate::torches::{Placed, is_wet};
 use crate::{Block, Item, Point, Sim, Sound, TICK, Vessel};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+pub use taiga_matter::tables::*;
 
-/// How many slots a table has, two by two: along x first, and then along z. On a shelf, from left to right, and then up.
-pub const TABLE_SLOTS: usize = 4;
-/// How far the middles of slots are from the sides of the cell.
-const INSET: f32 = 0.26;
-/// How far they are from the middle of a shelf.
-const ASIDE: f32 = 0.235;
 const FLAT: f32 = 0.06;
 
 /// What's in a slot.
@@ -78,38 +73,6 @@ impl Thing {
     }
 }
 
-impl Block {
-    /// Where what's in a slot stands, from the corner of the cell of the table or shelf.
-    pub fn spot(self, slot: usize) -> Vec3 {
-        let (second, third) = (slot % 2 == 1, slot / 2 == 1);
-        if let Some(back) = self.shelf() {
-            let across = if second { ASIDE } else { -ASIDE };
-            return out_from(back, SHELF_DEPTH / 2.0, SHELF_BOARDS[usize::from(third)], across);
-        }
-        let at = |far: bool| if far { 1.0 - INSET } else { INSET };
-        Vec3::new(at(second), TABLE_TOP, at(third))
-    }
-
-    /// The slot that a place on it is in, from the corner of its cell.
-    fn slot_at(self, place: Vec3) -> usize {
-        if let Some(back) = self.shelf() {
-            let right = back.as_vec3().cross(Vec3::Y);
-            return usize::from((place - 0.5).dot(right) > 0.0) + 2 * usize::from(place.y >= SHELF_BOARDS[1] - 0.05);
-        }
-        usize::from(place.x > 0.5) + 2 * usize::from(place.z > 0.5)
-    }
-
-    /// The cell that things on it are in, when it's here.
-    pub fn over(self, p: IVec3) -> IVec3 {
-        if self.shelf().is_some() { p } else { p + IVec3::Y }
-    }
-
-    /// How wide things are there, at most, and how high.
-    pub fn thing_size(self) -> f32 {
-        if self.shelf().is_some() { 0.4 } else { 0.46 }
-    }
-}
-
 /// What's on a table or a shelf, by slot.
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 pub struct Laid(pub [Option<Thing>; TABLE_SLOTS]);
@@ -142,11 +105,6 @@ impl Laid {
         }
         self
     }
-}
-
-/// Whether things on a table have room, with this over it.
-fn has_room(over: Block) -> bool {
-    over == Block::Air || over.is_thin_snow() || over.torch().is_some()
 }
 
 impl Sim {
@@ -361,17 +319,11 @@ impl Sim {
     }
 }
 
-impl TorchKind {
-    /// Whether it stands on a table, rather than just lie there.
-    fn is_candle(self) -> bool {
-        self != TorchKind::Torch
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block::WAYS;
+    use crate::torches::TorchKind;
+
     use crate::{CANDLE, LIT_CANDLE, LIT_TORCH, TALLOW_CANDLE, TORCH, made};
 
     const FRESH: Batch = Batch { rot: 0.0, count: 1 };
@@ -395,15 +347,6 @@ mod tests {
         (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
         let ahead = sim.player.look_direction();
         sim.player.look(way.x.atan2(-way.z) - ahead.x.atan2(-ahead.z), way.y.asin() - ahead.y.asin());
-    }
-
-    #[test]
-    fn slots_are_where_they_are_pointed_at() {
-        for slot in 0..TABLE_SLOTS {
-            for on in WAYS.map(|way| Block::BirchShelf.shelf_on(way)).into_iter().chain([Block::Table]) {
-                assert_eq!(on.slot_at(on.spot(slot)), slot, "{on:?}");
-            }
-        }
     }
 
     #[test]
@@ -491,17 +434,6 @@ mod tests {
         // North-west, north-east, south-east and south-west.
         let turned = |turns| Laid([thing(), None, None, None]).turned(turns).0.iter().position(Option::is_some);
         assert_eq!([0, 1, 2, 3].map(turned), [Some(0), Some(1), Some(3), Some(2)]);
-    }
-
-    #[test]
-    fn shelves_know_their_back() {
-        for (way, lit) in WAYS.into_iter().flat_map(|way| [(way, false), (way, true)]) {
-            for shelf in [Block::Shelf, Block::LarchShelf] {
-                let put = shelf.shelf_on(way).with_lit_slots(lit);
-                assert_eq!((put.shelf(), put.glow() > 0.0, put.as_carried()), (Some(way), lit, shelf));
-                assert_eq!(put.shelf_on(IVec3::X), shelf.shelf_on(IVec3::X).with_lit_slots(lit));
-            }
-        }
     }
 
     #[test]

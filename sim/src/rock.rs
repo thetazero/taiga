@@ -17,13 +17,6 @@ const MASSES: f32 = 420.0;
 const GRANITE: f32 = 0.12;
 const NARROWS: f32 = 0.0012;
 
-impl Block {
-    /// Any of the rocks that the ground is made of. What's true of stone is true of all.
-    pub fn is_stone(self) -> bool {
-        matches!(self, Block::Stone | Block::Granite | Block::Slate | Block::Limestone)
-    }
-}
-
 /// The layers in a column.
 pub struct Column {
     seed: u32,
