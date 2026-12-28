@@ -463,7 +463,7 @@ mod tests {
             world.set(IVec3::new(0, made::GROUND + y, -6), Block::SpruceLog);
         }
         let (stopped, _, crashed, _) = ski(&world, start.clone(), 150);
-        assert!(crashed > 1.5 && stopped.pos.z.raw() > -5.1, "{crashed} {}", stopped.pos);
+        assert!(crashed > 1.5 && (start.pos - stopped.pos).z < 17.6, "{crashed} {}", stopped.pos);
 
         // Low things don't stop them.
         let (mut shrubs, start) = hill(Block::Snow);
@@ -471,8 +471,8 @@ mod tests {
             let y = made::GROUND + 12 + 5;
             shrubs.set(IVec3::new(x, y + 1, 10), Block::Stone);
         }
-        let (over, _, crashed, _) = ski(&shrubs, start, 90);
-        assert!(crashed == 0.0 && over.pos.z.raw() < 9.0, "{crashed} {}", over.pos);
+        let (over, _, crashed, _) = ski(&shrubs, start.clone(), 90);
+        assert!(crashed == 0.0 && (start.pos - over.pos).z > 3.5, "{crashed} {}", over.pos);
 
         // They keep their speed in a leap.
         let (mut leaps, from) = (skied.clone(), skied.velocity.with_y(0.0).length());
