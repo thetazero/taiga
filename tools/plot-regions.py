@@ -284,24 +284,22 @@ def bank(folder, out):
     """How full the banks of beavers are over the last year, from north to south, and how many of them are too cold to cut trees."""
     rows = table(folder, "bank")
     last = max(int(r["day"]) for r in rows) // 24 * 24
-    bands = defaultdict(lambda: np.zeros((3, 24)))
+    bands = defaultdict(lambda: np.zeros((4, 24)))
     for r in rows:
         if int(r["day"]) >= last:
-            bands[int(r["row"])][:, int(r["day"]) - last] = [float(r[k]) for k in ("has", "full", "holed_up")]
-    # The bank is full at the same for each of them.
-    one = 35259
-    bands = {row: b for row, b in bands.items() if b[1].max() > 50 * one}
+            bands[int(r["row"])][:, int(r["day"]) - last] = [float(r[k]) for k in ("beavers", "has", "full", "holed_up")]
+    bands = {row: b for row, b in bands.items() if b[0].max() > 50}
     high = -(-len(bands) // 4)
     fig, axes = plt.subplots(high, 4, figsize=(15, 2.6 * high), squeeze=False)
     for ax in axes.flat:
         ax.axis("off")
-    for ax, (row, (has, full, cold)) in zip(axes.flat, bands.items()):
+    for ax, (row, (beavers, has, full, cold)) in zip(axes.flat, bands.items()):
         ax.axis("on")
         bare(ax)
-        ax.bar(np.arange(24) + 0.5, cold * one / full, 1, color="#d6e6f5")
+        ax.bar(np.arange(24) + 0.5, cold / beavers, 1, color="#d6e6f5")
         ax.plot(np.arange(24) + 0.5, has / full, color=BLUE, lw=1.8)
         ax.axhline(1, color=DIM, lw=0.8, ls=(0, (4, 3)))
-        ax.set_title(f"rows {row} to {row + 9}: {short(full[0] / one)} beavers", loc="left", fontsize=10)
+        ax.set_title(f"rows {row} to {row + 9}: {short(beavers[0])} beavers", loc="left", fontsize=10)
         ax.set(ylim=(0, 1.25), xlim=(0, 24), yticks=[0, 0.5, 1], yticklabels=["0", "half", "full"])
         ax.tick_params(length=0)
     fig.suptitle("How full the banks of beavers are over the last year. Light blue: how many of them are where it's too cold to cut "

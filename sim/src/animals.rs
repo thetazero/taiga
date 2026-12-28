@@ -2191,7 +2191,8 @@ impl Sim {
             Doing::Follows => self.follow(animal),
             Doing::KeepsToHerd => self.keep_to_herd(animal),
             Doing::EatsCrops => {
-                let crop = if is_hungry && animal.kind.eats(Food::Crops) { self.find_crop(animal) } else { None }?;
+                let eats = is_hungry && animal.kind.eats(Food::Crops) && !animal.eats_only_from_bank();
+                let crop = if eats { self.find_crop(animal) } else { None }?;
                 Some(if was_up.is_some() { Vec3::ZERO } else { self.go_and_eat_crop(animal, crop) })
             }
             Doing::Raids if is_hungry && animal.kind.eats(Food::Stores) => self.raid(animal),
@@ -2204,6 +2205,7 @@ impl Sim {
                     // It climbs for its food: see `squirrels`.
                     Kind::Squirrel => 0.0,
                     kind if !kind.forages() => 0.0,
+                    _ if animal.eats_only_from_bank() => 0.0,
                     // In harness, it doesn't go off to eat until it has to.
                     _ if animal.pull.is_some() => HUNGRY,
                     kind => appetite(kind, self.time),
@@ -2279,10 +2281,10 @@ impl Sim {
         eaten
     }
 
-    /// A beaver banks some of what it cut, until its bank is full. With a pile, it gets a log for that. Returns what it eats.
+    /// A beaver banks some of what it cut, until its bank is full, unless it's too cold. With a pile, it gets a log for that. Returns what it eats.
     fn bank_some(&mut self, animal: &mut Animal, cut: Mouthful) -> Mouthful {
         let (lodges, at) = (&self.animals.ecology.lodges, animal.pos.xz());
-        if !animal.kind.has_lodge() || !lodges.has_room_for_more(at, animal.banked) {
+        if !animal.kind.has_lodge() || animal.holes_up || !lodges.has_room_for_more(at, animal.banked) {
             return cut;
         }
         if lodges.has_pile(at) {

@@ -4,7 +4,7 @@
 //! On land that isn't loaded, a region has one bank, in kcal. Near players, it's the piles of branches by their lodges, and
 //! what a beaver still has to put there: see `lodges`. One without a lodge has all of it with it.
 
-use crate::animals::Kind;
+use crate::animals::{Animal, Kind};
 
 /// How cold it has to be outdoors for them not to cut trees, in °C.
 const CUTS_ABOVE: f32 = -10.0;
@@ -19,6 +19,14 @@ impl Kind {
     /// Whether it doesn't cut trees, as it's this warm outdoors, and lives on what it banked.
     pub(crate) fn lives_on_bank(self, outdoors: f32) -> bool {
         self.has_lodge() && outdoors < CUTS_ABOVE
+    }
+}
+
+impl Animal {
+    /// Whether it looks for no food now, as it's too cold, and only eats what it banked, as those far away do. Tame ones still
+    /// eat what else there is.
+    pub(crate) fn eats_only_from_bank(&self) -> bool {
+        self.holes_up && !self.life.tame
     }
 }
 
@@ -59,6 +67,16 @@ mod tests {
     fn only_beavers_live_on_what_they_banked_and_only_in_the_cold() {
         assert!(Kind::Beaver.lives_on_bank(CUTS_ABOVE - 1.0) && !Kind::Beaver.lives_on_bank(CUTS_ABOVE + 1.0));
         assert!(Kind::ALL.into_iter().all(|kind| kind == Kind::Beaver || !kind.lives_on_bank(-60.0)));
+    }
+
+    #[test]
+    fn only_wild_ones_look_for_nothing_else_and_only_in_the_cold() {
+        let mut beaver = Animal::at(Kind::Beaver, glam::Vec3::ZERO);
+        assert!(!beaver.eats_only_from_bank());
+        beaver.holes_up = true;
+        assert!(beaver.eats_only_from_bank());
+        beaver.life.tame = true;
+        assert!(!beaver.eats_only_from_bank());
     }
 
     #[test]

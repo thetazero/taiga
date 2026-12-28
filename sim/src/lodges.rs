@@ -858,7 +858,19 @@ impl Sim {
         self.animals.all = all;
     }
 
-    /// See to the pile of a lodge as it's loaded, or have what was on it be banked elsewhere if it isn't anymore.
+    /// What was on the pile of a lodge that isn't loaded anymore goes to those that live there and are still real, each as much.
+    /// Returns whether there are any.
+    fn share_out(&mut self, i: usize, kcal: f32) -> bool {
+        let lodges = &self.animals.ecology.lodges;
+        let lives_here = |a: &&mut Animal| a.kind.has_lodge() && !a.is_dead() && lodges.home(a.pos.xz()) == Some(i);
+        let mut residents: Vec<_> = self.animals.all.iter_mut().filter(lives_here).collect();
+        let each = kcal / residents.len().max(1) as f32;
+        residents.iter_mut().for_each(|a| a.banked += each);
+        !residents.is_empty()
+    }
+
+    /// See to the pile of a lodge as it's loaded, or have what was on it be banked elsewhere if it isn't anymore: by those that
+    /// still live there, or else by the region.
     fn see_to_pile(&mut self, i: usize) {
         let lodge = &mut self.animals.ecology.lodges.all[i];
         let is_here = lodge.chunks().all(|pos| self.world.is_snowed(pos));
@@ -866,13 +878,14 @@ impl Sim {
         if !is_here {
             let (at, kcal) = (lodge.xz(), std::mem::take(&mut lodge.pile) as f32 * block_kcal());
             if was_here && !lodge.unfinished {
-                lodge.is_banked = self.populations.bank(at, kcal);
+                let is_banked = self.share_out(i, kcal) || self.populations.bank(at, kcal);
+                self.animals.ecology.lodges.all[i].is_banked = is_banked;
             }
             return;
         }
         if !was_here {
             lodge.look_around(&self.world.land);
-            // That went to the bank of the region, and beavers bring it back.
+            // Beavers have that with them, or it went to the bank of the region, and they bring it back.
             if std::mem::take(&mut lodge.is_banked) {
                 while self.world.take_branches(lodge) {}
             }
@@ -923,9 +936,14 @@ impl Sim {
                 (false, None) => lodge.left = Some(self.time),
                 _ => {}
             }
-            self.see_to_pile(i);
+            // It would seem that nobody lives there.
+            if !is_aside {
+                self.see_to_pile(i);
+            }
         }
-        self.read_banks();
+        if !is_aside {
+            self.read_banks();
+        }
         self.keep_open();
     }
 
@@ -1086,9 +1104,11 @@ impl Sim {
         self.block_noise(Sound::Place, log, animal.pos.floor().as_ivec3());
     }
 
-    /// One at the pile eats a block of it, once it has room for that.
+    /// One at the pile eats a block of it, once it has room for that. It has none while its land isn't all loaded, as that's
+    /// banked elsewhere then.
     fn eat_branches(&mut self, animal: &mut Animal, i: usize) {
-        if animal.food + animal.kind.filled_by(BRANCHES_FEED) <= 1.0 {
+        let has_pile = self.animals.ecology.lodges.all[i].takes_branches();
+        if has_pile && animal.food + animal.kind.filled_by(BRANCHES_FEED) <= 1.0 {
             animal.eats(self.world.eat_branches(&self.animals.ecology.lodges.all[i]));
         }
     }
@@ -1766,11 +1786,21 @@ mod tests {
         sim.tick_lodges();
         // Only once.
         sim.tick_lodges();
+        let (more, with_it) = ((banked(&sim) - before) / block_kcal(), sim.animals.all[0].banked / block_kcal());
+        assert!(more.abs() < 0.01 && (with_it - 2.5).abs() < 0.01, "it's still there, and keeps it: {more} {with_it}");
+        sim.world.catch_up(&[pos]);
+        sim.tick_lodges();
+        assert_eq!(branches(&sim), 2, "it puts it back");
+        // Once it's gone too, it's for others to bring.
+        sim.animals.all.clear();
+        sim.world.fall_behind(pos);
+        sim.tick_lodges();
+        sim.tick_lodges();
         let more = (banked(&sim) - before) / block_kcal();
         assert!(lodges(&mut sim)[0].is_banked && (more - 2.0).abs() < 0.01, "{more}");
         sim.world.catch_up(&[pos]);
         sim.tick_lodges();
-        assert_eq!((branches(&sim), lodges(&mut sim).len()), (0, 1), "it's for others to bring");
+        assert_eq!((branches(&sim), lodges(&mut sim).len()), (0, 1));
     }
 
     #[test]
@@ -1783,6 +1813,7 @@ mod tests {
     #[test]
     fn hungry_beavers_eat_blocks_of_their_pile() {
         let mut sim = lake(14.5, 1);
+        sim.tick_lodges();
         assert!(sim.world.add_branches(&sim.animals.ecology.lodges.all[0]));
         let mut beaver = Animal::at(Kind::Beaver, Point::from(Vec3::ZERO));
         beaver.food = 0.9;
