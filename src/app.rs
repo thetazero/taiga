@@ -34,7 +34,7 @@ use taiga_sim::news::{Answer, Question};
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
-    Action, Character, Client, HOTBAR, Input, Key as PlayerKey, LOAD_RADIUS, Land, Lookout, Move, NOT_LISTED, OFF_HAND,
+    Action, Character, Client, Input, Key as PlayerKey, LOAD_RADIUS, Land, Lookout, Move, NOT_LISTED, OFF_HAND,
     ON_CURSOR, Refusal, Sim, UNNAMED, Wait,
 };
 use taiga_sim::{Store, crash, kept, worlds};
