@@ -8,6 +8,8 @@ pub mod alone;
 pub mod animals;
 mod antlers;
 pub mod areas;
+#[cfg(test)]
+mod around;
 pub mod atlas;
 pub mod background;
 #[cfg(test)]
@@ -17,7 +19,6 @@ pub mod beds;
 pub mod bees;
 pub mod bellows;
 mod birds;
-pub mod block;
 mod blows;
 pub mod boats;
 mod body;
@@ -32,7 +33,6 @@ pub mod caves;
 mod chairs;
 pub mod changes;
 pub mod character;
-pub mod charcoal;
 pub mod chat;
 pub mod chests;
 pub mod chunk;
@@ -75,7 +75,6 @@ mod giants;
 pub mod grass;
 pub mod hands;
 pub mod hardcore;
-pub mod hash;
 pub mod heading;
 pub mod hearing;
 pub mod heat;
@@ -83,8 +82,8 @@ mod herding;
 mod hindsight;
 pub mod hitboxes;
 pub mod ice;
+pub mod inventory;
 pub mod iron;
-pub mod item;
 mod jobs;
 pub mod kept;
 mod key;
@@ -97,8 +96,6 @@ pub mod litter;
 mod load;
 pub mod lodges;
 pub mod made;
-mod meat;
-mod metal;
 pub mod methods;
 pub mod metrics;
 mod milk;
@@ -108,17 +105,14 @@ mod nearby;
 pub mod nests;
 pub(crate) mod net;
 pub mod news;
-pub mod noise;
 pub mod opening;
 mod overland;
 pub mod overview;
 mod paths;
-pub mod places;
 mod plan;
 pub mod plants;
 pub mod player;
 pub mod players;
-pub mod point;
 pub mod populations;
 pub mod rails;
 mod raptors;
@@ -140,6 +134,7 @@ pub mod server;
 pub mod shape;
 pub mod signs;
 mod skies;
+pub mod skis;
 pub mod sleds;
 mod sleep;
 mod slides;
@@ -160,9 +155,9 @@ pub mod sun;
 pub mod tables;
 pub mod tally;
 mod tame;
+mod taming;
 mod terrain;
 pub mod torches;
-pub mod torus;
 pub mod trains;
 pub mod trapdoors;
 mod trees;
@@ -179,7 +174,6 @@ mod whitelist;
 mod wild;
 pub mod wind;
 mod wire;
-pub mod wood;
 mod wool;
 pub mod world;
 pub mod worlds;
@@ -187,28 +181,22 @@ pub mod young;
 
 pub use action::{Action, Move};
 pub use animals::{Animal, Animals};
-pub use block::Block;
 pub use boats::Boat;
 pub use character::Character;
-pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest, OpenChest};
-pub use chunk::{Chunk, ChunkPos};
+pub use chests::{CHEST_SLOTS, Chest, OpenChest};
+pub use chunk::Chunk;
 pub use client::{Client, Wait};
 pub use climate::{Forced, Season, Weather};
-pub use crops::{Berry, Bush, Crop, Sown};
+pub use crops::Crop;
 pub use drops::Drop;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
-pub use item::{
-    ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
-    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
-    TALLOW_CANDLE, TORCH, WOOL_CLOTHES,
+pub use inventory::{
+    ALL_SLOTS, ARMOR, CHEST_FROM, CLOTHES_FROM, HOTBAR, Inventory, OFF_HAND, ON_CURSOR, SLOTS, worn_in,
 };
 pub use key::{Key, Me, keep_secret};
 pub use land::Land;
-pub use meat::{Cure, Meat, Piece};
-pub use metal::{Metal, Tool};
-pub use milk::Vessel;
 pub use player::{Input, Player};
 /// How far around players the game loads the world, in chunks.
 pub const LOAD_RADIUS: i32 = 16;
@@ -219,7 +207,6 @@ pub use nearby::{Lookout, Nearby};
 pub use net::{Guard, LONGEST_PASSWORD, NOT_LISTED, PORT, Refusal, fits_password};
 pub use opening::{Crowd as Waiting, Opening, countdown};
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
-pub use point::{Flat, Point};
 pub use rules::Rules;
 pub use saplings::Stage;
 pub use save::{Save, Schematic, Snapshot};
@@ -231,6 +218,15 @@ pub use stress::{Creak, FallingBlock};
 pub use vitals::Vitals;
 pub use waypoints::{MAX_NAME, MOST_PUBLIC, Sign, Theirs, Waypoint};
 pub use world::World;
+
+// What things are, with no world around them.
+pub use taiga_matter::food::CHEST_HOLDS;
+pub use taiga_matter::{
+    Berry, Block, Bush, CANDLE, CLOTHES, COALS, ChunkPos, Cure, DAY, FADES, FLAT_SIDES, FUR_CLOTHES, Flat, Group, Item,
+    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Piece, Point, RECIPES, Recipe, Sown,
+    TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, hash, item, meat, metal, noise, places, point,
+    ranks, torus, wood,
+};
 
 use crate::damage::Damage;
 use crate::hash::HashSet;
@@ -251,18 +247,11 @@ pub(crate) fn eases(quickness: f32) -> f32 {
     1.0 - (-quickness * TICK).exp()
 }
 
-/// Length of a day, in seconds.
-pub const DAY: f64 = 16.0 * 60.0;
-/// How long before a fire's fuel runs out it starts to fade, and how long its coals last after that, in seconds.
-pub const FADES: f32 = 30.0;
-pub const COALS: f32 = 60.0;
 /// The time of day the player starts.
 pub const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Of how many times that heat passes, there's one in which it's looked up whether an animal is in a room that nothing warmed
 /// yet. That's every 5 seconds.
 const ROOM_TURNS: u32 = 5 * TICK_RATE as u32 / Job::Heat.ticks();
-/// The four cells beside one.
-pub const FLAT_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 /// The middle of the player's body, from their feet.
 const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 
@@ -731,6 +720,9 @@ impl Sim {
                 self.make_noise(Sound::Tear, self.player.pos + glam::Vec3::Y);
             }
         }
+        if wears {
+            self.wear_skis();
+        }
         let exertion = match self.doing.walk {
             glam::Vec2::ZERO => 0.0,
             _ if self.is_carried() => 0.0,
@@ -773,9 +765,15 @@ impl Sim {
             && !self.sleds.iter().any(|sled| sled.rider == Some(self.id))
     }
 
+    /// Have the player be as slow, and stay as high up on snow, as what they carry and wear makes them.
+    pub(crate) fn notice_carried(&mut self) {
+        self.player.load = self.inventory.load();
+        self.player.skis = self.inventory.wears(Item::Skis);
+    }
+
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.
     pub(crate) fn walk(&mut self, input: &Input) {
-        self.player.load = self.inventory.load();
+        self.notice_carried();
         self.player.tick(&self.world, input);
     }
 
@@ -816,6 +814,7 @@ impl Sim {
     fn lie_still(&mut self) {
         self.steps.clear();
         (self.player.previous_pos, self.player.turned) = (self.player.pos, 0.0);
+        self.player.previous_rise = self.player.rise;
         self.hands.hold_still();
         self.line.iter_mut().for_each(Line::hold_still);
     }
@@ -858,6 +857,10 @@ impl Sim {
         let damage = vitals::fall_damage(self.player.fell);
         if damage > 0.0 {
             self.damage_player(Damage::Pure, damage, vitals::FELL);
+        }
+        let damage = vitals::crash_damage(self.player.crashed);
+        if damage > 0.0 {
+            self.damage_player(Damage::Physical, damage, vitals::CRASHED);
         }
     }
 

@@ -13,6 +13,7 @@ use crate::hash::HashMap;
 use crate::noise::place_hash01;
 use crate::paths::center;
 use crate::places::{PlaceSet, same};
+use crate::ranks::Sorts;
 use crate::regions::kinds::{FOOD, Food};
 use crate::regions::real::grows_as;
 use crate::saplings::steps;
@@ -20,58 +21,7 @@ use crate::torus::near;
 use crate::{Block, Bush, Point, World, grass};
 use glam::IVec3;
 use std::borrow::Cow;
-
-impl Block {
-    /// Ground that animals eat.
-    fn is_grazed(self) -> bool {
-        matches!(self, Block::Moss | Block::Lichen | Block::SandyLichen | Block::BogMoss)
-    }
-
-    /// What grows on the ground that animals eat, besides tall grass.
-    fn is_browsed(self) -> bool {
-        self.is_ripe_bush()
-            || matches!(self, Block::Mushroom | Block::CaveFungus | Block::Shrub | Block::Sedge | Block::Reeds)
-            || self.cones().is_some()
-    }
-}
-
-/// The kinds of plants that animals eat.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Plant {
-    /// And reeds.
-    Grass,
-    Berries,
-    /// And lichen.
-    Moss,
-    /// And sedge.
-    Shrubs,
-    Mushrooms,
-    /// Those in caves.
-    Fungi,
-    /// On trees, and in the hoards of squirrels.
-    Cones,
-}
-
-/// How many kinds there are.
-pub(crate) const PLANTS: usize = 7;
-
-impl Plant {
-    pub const ALL: [Plant; PLANTS] =
-        [Plant::Grass, Plant::Berries, Plant::Moss, Plant::Shrubs, Plant::Mushrooms, Plant::Fungi, Plant::Cones];
-
-    /// Which of them a block is that animals eat.
-    pub(crate) fn of(block: Block) -> Self {
-        match block {
-            _ if block.is_ripe_bush() => Plant::Berries,
-            _ if block.is_grazed() => Plant::Moss,
-            Block::Shrub | Block::Sedge => Plant::Shrubs,
-            Block::Mushroom => Plant::Mushrooms,
-            Block::CaveFungus => Plant::Fungi,
-            _ if block.cone_count().is_some() => Plant::Cones,
-            _ => Plant::Grass,
-        }
-    }
-}
+pub use taiga_matter::fodder::*;
 
 /// Whether animals eat the bark of a tree. That of giants is too thick.
 pub(crate) fn has_bark(tree: &Tree) -> bool {
@@ -157,18 +107,6 @@ impl ChunkListener for Forage {
         let kept: [&mut dyn ChunkListener; 4] =
             [&mut self.plants, &mut self.trees, &mut self.stripped, &mut self.roofed];
         kept.into_iter().for_each(|kept| kept.hear(events));
-    }
-}
-
-impl Block {
-    /// The ground that's left of moss or lichen when that's eaten.
-    pub(crate) fn when_grazed(self) -> Option<Block> {
-        match self {
-            Block::Moss | Block::Lichen => Some(Block::Needles),
-            Block::SandyLichen => Some(Block::Sand),
-            Block::BogMoss => Some(Block::Peat),
-            _ => None,
-        }
     }
 }
 
@@ -383,7 +321,7 @@ impl World {
             let barked = trees.filter(|g| chunk.at(g.p) == g.block && !self.forage.is_stripped(g.p));
             all.extend(barked.map(|g| (g.rank, g.p, TREE, true)));
         }
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.sort_by_rank(|a| a.0);
         for (_, p, worth, is_tree) in all {
             if kcal <= 0.0 {
                 break;
@@ -402,7 +340,7 @@ impl World {
         trees.retain(|t| is_for_beavers(t) && self.stands(t));
         // Not in the order in which they lose their bark, or all that did would be felled.
         let seed = self.step_seed(steps(self.time)) ^ 0xFE11;
-        trees.sort_by(|a, b| rank(seed, a.foot()).total_cmp(&rank(seed, b.foot())));
+        trees.sort_by_rank(|a| rank(seed, a.foot()));
         trees
     }
 

@@ -11,6 +11,7 @@ use crate::climate::{Weather, YEAR, latitude, latitude_warmth};
 use crate::eating::{Mouthful, eat_prey};
 use crate::ecology::{self, Ecology, feast, newcomer, would_hunt};
 use crate::lairs::Lair;
+use crate::ranks::Sorts;
 use crate::regions::Regions;
 use crate::young::Life;
 use crate::{DAY, Flat, Land, TICK};
@@ -333,7 +334,7 @@ impl Colony {
 fn bring(all: &mut [Animal], i: usize, eaten: Mouthful) {
     let life = all[i].life;
     let mut eat: Vec<_> = all.iter_mut().filter(|a| a.kind.shares(&life, &a.life)).collect();
-    eat.sort_by(|a, b| a.food.total_cmp(&b.food));
+    eat.sort_by_rank(|a| a.food);
     feast(Kind::IceDragon, eaten, eat.into_iter().map(|a| &mut a.food));
 }
 

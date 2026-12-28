@@ -496,7 +496,7 @@ fn a_gate_opens_and_closes() {
     assert_eq!(press(&mut sim), Some(Block::Gate));
     let start = sim.player.pos;
     assert!(walk(&mut sim) > 1.0);
-    sim.player.pos = start;
+    (sim.player.pos, sim.player.velocity) = (start, Vec3::ZERO);
     assert_eq!(press(&mut sim), Some(Block::OpenGate));
     // It doesn't close on the player, nor on one right over it.
     for y in [0.0, 1.2] {
@@ -505,14 +505,16 @@ fn a_gate_opens_and_closes() {
         press(&mut sim);
         assert_eq!(sim.world.at(gate), Some(Block::OpenGate));
     }
-    sim.player.pos = start;
+    (sim.player.pos, sim.player.velocity) = (start, Vec3::ZERO);
     assert!(walk(&mut sim) < -1.0);
     // It's taken whole.
-    sim.player.pos = start;
+    (sim.player.pos, sim.player.velocity) = (start, Vec3::ZERO);
     // At one of its posts.
     sim.player.look_at(gate.as_vec3() + Vec3::new(0.07, 0.5, 0.5));
     for _ in 0..90 {
-        sim.tick(&Input { dig: sim.world.at(gate) == Some(Block::OpenGate), ..Default::default() });
+        let stands = sim.world.at(gate) == Some(Block::OpenGate);
+        // They go and get it.
+        sim.tick(&Input { dig: stands, walk: if stands { Vec2::ZERO } else { Vec2::Y }, ..Default::default() });
     }
     assert_eq!(sim.inventory.count(Item::Block(Block::Gate)), 1);
 }

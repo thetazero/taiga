@@ -4,7 +4,7 @@
 
 use crate::FLAT_SIDES;
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
-use crate::body::{Body, GAP, InSnow, Surroundings, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
+use crate::body::{Body, GAP, InSnow, STEP, Surroundings, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
 use crate::burrows::{Burrows, toward};
 use crate::cave_life;
 use crate::climate::{Season, season};
@@ -32,6 +32,7 @@ use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS, LOOKS_QUICKLY, Route, Thr
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
+use crate::ranks::Sorts;
 use crate::regions::real;
 use crate::rest::Rest;
 use crate::senses::{Creature, Foe, Who};
@@ -624,7 +625,7 @@ const STRAYS: f32 = 0.7;
 
 /// How many numbers a client elsewhere is told of one. How exact those are, a part of 1, and of a second: a tick is a whole
 /// number of the latter.
-pub(crate) const ANIMAL: usize = 43;
+pub(crate) const ANIMAL: usize = 44;
 const STEPS: f32 = 256.0;
 const TIME_STEPS: f32 = 960.0;
 
@@ -889,6 +890,7 @@ impl Animal {
         (all[36], all[37]) = (fine(self.cut), fine(self.stands));
         all[38..42].copy_from_slice(&raid);
         all[42] = fine(life.shorn);
+        all[43] = fine(life.hearts);
         all
     }
 
@@ -896,7 +898,8 @@ impl Animal {
     pub(crate) fn of_row(row: &[i32; ANIMAL]) -> Option<Self> {
         let fine = |v: i32| v as f32 / STEPS;
         let time = |v: i32| v as f32 / TIME_STEPS;
-        let (row, &[cut, stands, nest_x, nest_y, nest_z, raids_for, shorn]) = row.split_first_chunk::<36>()? else {
+        let (row, &[cut, stands, nest_x, nest_y, nest_z, raids_for, shorn, hearts]) = row.split_first_chunk::<36>()?
+        else {
             return None;
         };
         let (parts, []) = row.as_chunks::<3>() else { return None };
@@ -927,6 +930,7 @@ impl Animal {
                 id: *id as u32,
                 mother: *mother as u32,
                 tame: is(3),
+                hearts: fine(hearts),
                 milk: fine(*milk),
                 shorn: fine(shorn),
                 saddled: is(13),
@@ -1202,11 +1206,11 @@ impl Animal {
             if axis != 1 && free != moving[axis] && (self.on_ground || swimming) {
                 let body = self.body();
                 let from = |pos, axis, distance| Body { pos, ..body }.free_distance(world, axis, distance);
-                free = step_up(&mut self.pos, (axis, moving[axis]), free, from);
+                free = step_up(&mut self.pos, (axis, moving[axis]), free, STEP, from);
             }
             self.pos.go(axis, free);
             if axis == 1 && plunges {
-                self.velocity.y = broken_fall(self.velocity.y, self.body().deep_in_snow(world) - deep);
+                self.velocity.y = broken_fall(self.velocity.y, self.body().deep_in_snow(world) - deep, false);
             }
             if free != moving[axis] {
                 if axis == 1 && moving.y < 0.0 {
@@ -1514,7 +1518,9 @@ impl Animal {
         self.since_hit = 0.0;
         self.warned_of = None;
         self.flees_from = at;
-        self.life.tame &= !matches!(who, Some(Who::Player(_)));
+        if matches!(who, Some(Who::Player(_))) {
+            self.life.turn_wild();
+        }
         if let Some(who) = who.filter(|_| self.fights()) {
             self.anger_at(who, at, HURT_ANGRY);
         }
@@ -1784,7 +1790,7 @@ pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), eat
     };
     let mut pack: Vec<_> = all.iter_mut().filter(pack).collect();
     // Those who need it most first.
-    pack.sort_by(|a, b| a.food.total_cmp(&b.food));
+    pack.sort_by_rank(|a| a.food);
     feast(hunter, eaten, pack.into_iter().map(|a| &mut a.food));
 }
 
@@ -3353,7 +3359,7 @@ mod tests {
         sim.inventory.send_across(0);
         let armored = hurts(&mut sim);
         assert!((bare / armored - 1.2).abs() < 0.01, "{bare} {armored}");
-        assert!(sim.inventory.condition_in(crate::item::ARMOR) < Some(1.0));
+        assert!(sim.inventory.condition_in(crate::ARMOR) < Some(1.0));
         sim.world.set(there + IVec3::Y, Block::PackedSnow);
         assert!(!sim.bite(&wolf, sim.id));
     }

@@ -14,6 +14,7 @@ use crate::heat::Here;
 use crate::key::Me;
 use crate::ladders::Hold;
 use crate::player::Input;
+use crate::ranks::Sorts;
 use crate::shape::in_snow;
 use crate::sleds::Puller;
 use crate::{
@@ -68,28 +69,35 @@ pub struct Motion {
     velocity: Vec3,
     on_ground: bool,
     fell: f32,
+    crashed: f32,
     rise: f32,
+    /// Without these, someone on skis would come down the same step again and again.
+    stood: f32,
+    came_down: f32,
     crouched: f32,
     hold: Option<Hold>,
 }
 
 impl Motion {
     pub(crate) fn of(player: &Player) -> Self {
-        let Player { pos, velocity, on_ground, fell, rise, crouched, hold, .. } = *player;
-        Self { pos, velocity, on_ground, fell, rise, crouched, hold }
+        let Player { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold, .. } = *player;
+        Self { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold }
     }
 
     pub(crate) fn give(self, player: &mut Player) {
-        let Self { pos, velocity, on_ground, fell, rise, crouched, hold } = self;
+        let Self { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold } = self;
         (player.pos, player.velocity, player.on_ground) = (pos, velocity, on_ground);
+        (player.crashed, player.stood, player.came_down) = (crashed, stood, came_down);
         (player.fell, player.rise, player.crouched, player.hold) = (fell, rise, crouched, hold);
     }
 }
 
 impl Motion {
     fn is_finite(&self) -> bool {
-        let Self { pos, velocity, fell, rise, crouched, .. } = self;
-        pos.raw().is_finite() && velocity.is_finite() && (fell + rise + crouched).is_finite()
+        let Self { pos, velocity, fell, crashed, rise, stood, came_down, crouched, .. } = self;
+        pos.raw().is_finite()
+            && velocity.is_finite()
+            && (fell + crashed + rise + stood + came_down + crouched).is_finite()
     }
 
     /// Whether that's somewhere a client may have its player, who was last known to be here.
@@ -424,7 +432,7 @@ impl Sim {
     pub(crate) fn centers(&self) -> Vec<ChunkPos> {
         let mut centers: Vec<_> = self.everyone().map(|p| ChunkPos::containing(p.player.pos)).collect();
         // The same whoever's turn it is.
-        centers.sort_unstable_by_key(|pos| (pos.x, pos.z));
+        centers.sort_by_rank(|pos| (pos.x, pos.z));
         centers.dedup();
         centers
     }
@@ -647,9 +655,9 @@ impl Sim {
     /// Where the player ended up after what they did since the last tick, and what they do in this one.
     pub(crate) fn take_steps(&mut self) {
         self.notice_move();
-        let from = self.player.pos;
-        let mut fell = 0.0_f32;
-        self.player.load = self.inventory.load();
+        let (from, risen) = (self.player.pos, self.player.rise);
+        let (mut fell, mut crashed) = (0.0_f32, 0.0_f32);
+        self.notice_carried();
         let steps = std::mem::take(&mut self.steps);
         if let Some(last) = steps.last() {
             self.told_uses = last.went.is_some();
@@ -665,15 +673,17 @@ impl Sim {
                     None => self.walk(&step.input),
                 }
                 fell = fell.max(self.player.fell);
+                crashed = crashed.max(self.player.crashed);
             }
         } else {
             let doing = self.doing;
             self.walk(&doing);
-            fell = self.player.fell;
+            (fell, crashed) = (self.player.fell, self.player.crashed);
             // Whatever their own computer has by now is of no use.
             self.moves += 1;
         }
-        (self.player.previous_pos, self.player.fell) = (from, fell);
+        (self.player.previous_pos, self.player.previous_rise) = (from, risen);
+        (self.player.fell, self.player.crashed) = (fell, crashed);
         self.left_at = Some((self.player.pos, self.player.velocity));
     }
 

@@ -13,6 +13,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::noise::{along, hash01, mix, noise, noise_over, smoothstep};
 use crate::overview::Progress;
 use crate::plan::{self, Down, Plan, bend, plan, short, unbend};
+use crate::ranks::Sorts;
 use crate::torus::{AROUND, wrap};
 use crate::water::{PART, spills, tilts};
 use crate::ways::SIDES;
@@ -778,8 +779,6 @@ pub fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
             }
         }
     }
-    // Always in the same order.
-    runs.sort_unstable_by(|a, b| (a.from.x, a.from.y).partial_cmp(&(b.from.x, b.from.y)).expect("they're numbers"));
     runs
 }
 
@@ -834,9 +833,9 @@ fn places_within(seed: u32, x: i32, z: i32, far: i32) -> Places {
         places.huge.extend(lake.is_huge().then_some(at));
     }
     let near = |&(a, b): &Cell| ((a - x) as i64).pow(2) + ((b - z) as i64).pow(2);
-    places.springs.sort_by_key(|s| near(&(s.x, s.z)));
-    places.mouths.sort_by_key(|m| near(&m.0));
-    [&mut places.ponds, &mut places.lakes, &mut places.huge].into_iter().for_each(|all| all.sort_by_key(near));
+    places.springs.sort_by_rank(|s| near(&(s.x, s.z)));
+    places.mouths.sort_by_rank(|m| near(&m.0));
+    [&mut places.ponds, &mut places.lakes, &mut places.huge].into_iter().for_each(|all| all.sort_by_rank(near));
     places
 }
 
@@ -1138,7 +1137,7 @@ mod tests {
         let is_deep = |p: (i32, i32)| crate::fish::is_deep(&land, p.0, p.1);
         let has_deep = |pos: &&ChunkPos| pos.columns().any(is_deep);
         let mut some: Vec<_> = deep.some.iter().collect();
-        some.sort_unstable_by_key(|pos| (pos.x, pos.z));
+        some.sort_by_rank(|pos| (pos.x, pos.z));
         let some: Vec<_> = some.into_iter().step_by(deep.some.len() / 10).collect();
         let right = some.iter().copied().filter(has_deep).count();
         assert!(right * 10 >= some.len() * 8, "{right} of {}", some.len());

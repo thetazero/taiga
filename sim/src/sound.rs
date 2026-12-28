@@ -124,6 +124,8 @@ pub struct Noise {
 /// How far the player gets with a step, in blocks, walking and running.
 const STRIDE: f32 = 1.9;
 const RUN_STRIDE: f32 = 2.4;
+/// How far apart swishes of skis are heard.
+const SKI_STRIDE: f32 = 5.0;
 /// How fast a fall has to be to be heard.
 const HEARD_FALL: f32 = 4.0;
 
@@ -326,7 +328,13 @@ impl Sim {
             return;
         }
         self.stride += moved;
-        if self.stride >= if running { RUN_STRIDE } else { STRIDE } {
+        let stride = match running {
+            // They swish.
+            _ if self.player.is_gliding(&self.world) => SKI_STRIDE,
+            true => RUN_STRIDE,
+            false => STRIDE,
+        };
+        if self.stride >= stride {
             self.stride = 0.0;
             self.make_noise(Sound::Step(material), at);
         }
@@ -341,5 +349,12 @@ mod tests {
     fn each_ground_sounds_like_itself() {
         let grounds = [Block::Planks, Block::Stone, Block::PackedSnow].map(Material::of);
         assert_eq!(grounds, [Material::Wood, Material::Stone, Material::Snow].map(Some));
+    }
+
+    #[test]
+    fn every_kind_of_wood_sounds_the_same() {
+        for &block in Block::ALL {
+            assert_eq!(Material::of(block), Material::of(block.in_spruce()), "{block:?}");
+        }
     }
 }

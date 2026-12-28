@@ -10,6 +10,7 @@ use crate::FLAT_SIDES;
 use crate::chunk::{ChunkPos, SIZE, nth_column};
 use crate::hash::{HashMap, HashSet};
 use crate::places::{PlaceSet, Places, same};
+use crate::ranks::Sorts;
 use crate::snow::{DEEPEST, STEEPEST, lets_snow_by};
 use crate::{Block, World};
 use glam::IVec3;
@@ -207,7 +208,7 @@ impl Slopes {
             .map(|p| self.top(world, p))
             .filter(|c| c.kind == Kind::Ground && c.snow > STICKS.max(c.built))
             .collect();
-        deep.sort_unstable_by_key(|c| (c.ground, c.under.x, c.under.z));
+        deep.sort_by_rank(|c| (c.ground, c.under.x, c.under.z));
         for Column { under: p, built, .. } in deep {
             if self.is_steep(world, p) {
                 let loose = self.at(world, p).snow - STICKS.max(built);
@@ -222,7 +223,7 @@ impl Slopes {
             around.map(|p| self.top(world, p)).filter(|c| c.kind == Kind::Ground).map(|c| c.under).collect();
         let mut known: HashSet<_> = leaning.iter().copied().collect();
         loop {
-            leaning.sort_by_cached_key(|&p| (self.at(world, p).ground, p.x, p.z));
+            leaning.sort_by_rank(|&p| (self.at(world, p).ground, p.x, p.z));
             let mut slumped = Vec::new();
             for &p in &leaning {
                 if self.slump(world, p) {
@@ -332,7 +333,7 @@ impl World {
         self.windswept.extend(windswept.into_iter().filter_map(|(pos, open)| Some((pos, open?))));
         // In order, so that it's the same every time.
         let mut added: Vec<_> = added.into_iter().filter(|a| a.1 != 0).collect();
-        added.sort_unstable_by_key(|(p, _)| (p.x, p.z, p.y));
+        added.sort_by_rank(|(p, _)| (p.x, p.z, p.y));
         let changed: HashSet<_> = added.iter().map(|(p, _)| ChunkPos::of_block(p.x, p.z)).collect();
         for &pos in &changed {
             self.note_before_snow(pos);
@@ -351,8 +352,7 @@ impl World {
             let around = FLAT_SIDES.map(|side| ChunkPos::new(pos.x + side.x, pos.z + side.z));
             self.is_surrounded(*pos) && self.is_snowed(*pos) && around.iter().all(|p| self.is_snowed(*p))
         };
-        let mut ready: Vec<_> = self.unslid.iter().copied().filter(has_all).collect();
-        ready.sort_unstable_by_key(|pos| (pos.x, pos.z));
+        let ready: Vec<_> = self.unslid.iter().copied().filter(has_all).collect();
         for pos in ready {
             self.unslid.remove(&pos);
             let mut slopes = Slopes::default();

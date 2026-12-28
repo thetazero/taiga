@@ -13,10 +13,10 @@ use crate::sun::feels_like;
 use crate::world::Lookup;
 use crate::{Block, ChunkPos, Point, Weather, World};
 use glam::{IVec3, Vec3};
+pub(crate) use taiga_matter::FIRE_HEAT;
+pub(crate) use taiga_matter::torches::TORCH_HEAT;
 
-/// The heat that a fire gives off, per second, and a torch, and the player. Animals are in `Kind::heat`.
-pub(crate) const FIRE_HEAT: f32 = 700.0;
-pub(crate) const TORCH_HEAT: f32 = 50.0;
+/// The heat that the player gives off, per second. Animals are in `Kind::heat`.
 pub(crate) const PLAYER_HEAT: f32 = 20.0;
 /// How much of the heat of flames and coals they radiate. The rest goes into the air.
 pub(super) const RADIATED: f32 = 0.5;

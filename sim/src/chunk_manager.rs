@@ -27,6 +27,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::land::{Made, Surveyed, blocks_in, is_whole, names_in, pack, unpack};
 use crate::places::PlaceSet;
 use crate::players::chunks_from;
+use crate::ranks::Sorts;
 use crate::store::Shelf;
 use crate::torus::wrap_chunk;
 use crate::world::Restored;
@@ -295,7 +296,7 @@ fn in_groups(all: Vec<ChunkPos>, center: ChunkPos) -> Vec<ChunkPos> {
         nearest.entry(group(pos)).or_insert(i);
     }
     let mut all = all;
-    all.sort_by_cached_key(|pos| (nearest[&group(pos)], pos.x, pos.z));
+    all.sort_by_rank(|pos| (nearest[&group(pos)], pos.x, pos.z));
     all
 }
 
@@ -1020,9 +1021,9 @@ impl ChunkManager {
                 }
             }
         }
-        let from = |pos: &ChunkPos| (chunks_from(centers, *pos), pos.x, pos.z);
-        arrived.new.sort_by_key(|(pos, _)| from(pos));
-        arrived.wanted.sort_by_key(from);
+        let from = |pos: &ChunkPos| chunks_from(centers, *pos);
+        arrived.new.sort_by_rank(|(pos, _)| from(pos));
+        arrived.wanted.sort_by_rank(from);
         arrived.wanted.retain(|pos| self.stays(centers, pos) && !self.is_loaded(pos));
         arrived
     }
@@ -1045,7 +1046,7 @@ impl ChunkManager {
         }
         self.wanted = centers.iter().flat_map(|center| center.within(self.load_radius)).collect();
         if centers.len() > 1 {
-            self.wanted.sort_by_key(|pos| chunks_from(centers, *pos));
+            self.wanted.sort_by_rank(|pos| chunks_from(centers, *pos));
         }
         self.wanted.extend(&self.kept);
         self.wanted.reverse();
@@ -1162,9 +1163,7 @@ impl ChunkManager {
     pub fn take_events(&mut self) -> Vec<ChunkEvent> {
         self.told_world = 0;
         let mut events = std::mem::take(&mut self.events);
-        let mut changed: Vec<_> = self.changed.drain().collect();
-        // Always in the same order.
-        changed.sort_unstable_by_key(|pos| (pos.x, pos.z));
+        let changed: Vec<_> = self.changed.drain().collect();
         events.extend(changed.into_iter().map(ChunkEvent::Changed));
         events
     }

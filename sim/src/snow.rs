@@ -9,6 +9,7 @@ use crate::hash::HashSet;
 use crate::heat::Heat;
 use crate::noise::{noise_over, place_hash01};
 use crate::places::{PlaceSet, Places};
+use crate::ranks::Sorts;
 use crate::skies::Skies;
 use crate::slides::Slopes;
 use crate::turns::TURN;
@@ -446,7 +447,7 @@ impl World {
                 break;
             }
             let mut cells: Vec<_> = std::mem::take(&mut self.unsettled).into_iter().collect();
-            cells.sort_unstable_by_key(|p| (p.y, p.x, p.z));
+            cells.sort_by_rank(|p| (p.y, p.x, p.z));
             for p in cells {
                 if self.floats(p) {
                     self.drop_layers(p);
@@ -842,8 +843,7 @@ impl World {
     /// Add this many layers of snow everywhere under the clouds that's loaded, or melt them if it's negative.
     pub fn add_snow(&mut self, layers: f32) {
         let steps = layers.abs().ceil() as u32;
-        let mut chunks: Vec<_> = self.chunks.loaded().copied().collect();
-        chunks.sort_unstable_by_key(|pos| (pos.x, pos.z));
+        let chunks: Vec<_> = self.chunks.loaded().copied().collect();
         let before: Vec<_> = chunks.iter().map(|&pos| (self.chunks[&pos].clone(), self.buried_in(pos))).collect();
         // Everywhere at once, or else it would slide to where it's yet to fall.
         for (i, &pos) in (0..steps).flat_map(|i| chunks.iter().map(move |pos| (i, pos))) {
@@ -1040,7 +1040,7 @@ impl World {
         let starts = grounds.iter().filter(|&&ground| self.is_firm(ground));
         let mut edge: Vec<_> = starts.map(|&floor| Step { floor, from: floor, shut: false }).collect();
         // In order, so that it's the same every time.
-        edge.sort_unstable_by_key(|s| (s.floor.x, s.floor.z));
+        edge.sort_by_rank(|s| (s.floor.x, s.floor.z));
         let mut seen = PlaceSet::default();
         let mut found = Openings::default();
         for (i, share) in UNDER_ROOFS.into_iter().enumerate() {

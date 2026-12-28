@@ -6,6 +6,7 @@ use crate::animals::{Animal, Kind};
 use crate::birds::Alarm;
 use crate::hash::HashMap;
 use crate::paths::Aim;
+use crate::ranks::Sorts;
 use crate::{Flat, Point, Sim};
 use glam::{Vec2, Vec3};
 
@@ -157,7 +158,7 @@ impl Animal {
 
     /// Whether it goes where its herd does. Geese keep to their flock instead: see `Raft`.
     fn keeps_to_herd(&self) -> bool {
-        self.kind.walks_in_herds() && !self.life.tame && !self.is_dead()
+        self.kind.walks_in_herds() && !self.life.is_kept() && !self.is_dead()
     }
 }
 
@@ -168,15 +169,13 @@ impl Sim {
         let its = self.animals.all.iter().filter(|a| a.keeps_to_herd());
         its.filter_map(|a| a.herd).for_each(|tag| *counts.entry(tag).or_default() += 1);
         let Some(regions) = self.populations.regions_mut() else { return };
-        let mut counts: Vec<_> = counts.into_iter().collect();
-        // Always in the same order.
-        counts.sort_unstable();
+        let counts: Vec<_> = counts.into_iter().collect();
         for (tag, count) in counts {
             let Some(new) = regions.split_real(tag, count) else { continue };
             let Some(spot) = regions.herd_spot(new) else { continue };
             let is_its = |a: &&mut Animal| a.keeps_to_herd() && a.herd == Some(tag);
             let mut its: Vec<_> = self.animals.all.iter_mut().filter(is_its).collect();
-            its.sort_by(|a, b| a.pos.xz().distance(spot).total_cmp(&b.pos.xz().distance(spot)));
+            its.sort_by_rank(|a| a.pos.xz().distance(spot));
             its.iter_mut().take(count as usize / 2).for_each(|a| a.herd = Some(new));
             let herds: HashMap<_, _> =
                 its.iter().filter(|a| a.life.id > 0 && !a.is_young()).map(|a| (a.life.id, a.herd)).collect();
@@ -244,8 +243,6 @@ impl Sim {
             headways.extend(before);
         }
         (self.animals.herds, self.animals.headways) = (gathered, headways);
-        // Always in the same order.
-        lost.sort_unstable();
         lost.into_iter().for_each(|tag| self.populations.move_on(tag, false));
     }
 
@@ -259,9 +256,7 @@ impl Sim {
             }
         }
         let is_bare = |(all, hungry): (u32, u32)| hungry as f32 > MOVES_ON * all as f32;
-        let mut on: Vec<_> = herds.into_iter().filter(|h| is_bare(h.1)).map(|h| h.0).collect();
-        // Always in the same order.
-        on.sort_unstable();
+        let on: Vec<_> = herds.into_iter().filter(|h| is_bare(h.1)).map(|h| h.0).collect();
         for tag in on {
             self.populations.move_on(tag, true);
             // They look again where they get to.

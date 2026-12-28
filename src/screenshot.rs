@@ -204,6 +204,8 @@ pub struct Options {
     /// Whether the player rides the first moose that's grown, and the first friends the others, or friends all of them. They're
     /// tame then, and saddled.
     animals_ridden: Option<bool>,
+    /// How many hearts those have, with a part of one for what they had of the next, while they aren't tame.
+    animals_hearts: Option<f32>,
     /// Whether grown moose are tame, and have a saddle on.
     animals_saddled: bool,
     /// What those are called, in order. Then they're tame.
@@ -420,6 +422,7 @@ impl Options {
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
                 "--animals-shorn" => options.animals_shorn = Some(value.parse().ok()?),
                 "--animals-named" => options.animals_named = value.split(',').map(Into::into).collect(),
+                "--animals-hearts" => options.animals_hearts = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-carry" => options.animals_carry = Some(Block::named(value)?),
                 "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
@@ -1095,6 +1098,7 @@ pub fn take(options: &mut Options) {
             animal.leap = Some(0.5);
             animal.velocity = (taiga_sim::heading::ahead(animal.yaw) * 3.0).with_y(rises);
         }
+        animal.life.hearts = options.animals_hearts.unwrap_or(0.0);
         if let Some(milk) = options.animals_milk {
             (animal.life.tame, animal.life.milk) = (true, if *young { 0.0 } else { milk });
         }
@@ -1193,7 +1197,7 @@ pub fn take(options: &mut Options) {
             for &item in has {
                 let slot = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");
                 sim.inventory.add(item, 1);
-                if item.worn_in().is_some() {
+                if taiga_sim::worn_in(item).is_some() {
                     sim.inventory.send_across(slot);
                 }
             }

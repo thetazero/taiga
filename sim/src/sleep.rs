@@ -2,6 +2,7 @@
 //! `doze`.
 
 use crate::places::same;
+use crate::ranks::Sorts;
 use crate::{Block, ChunkPos, Input, Player, Point, Sim, TICK, climate};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -173,7 +174,7 @@ impl Sim {
         let range = |r: i32| -r..=r;
         let around = range(4).flat_map(|x| range(3).flat_map(move |y| range(4).map(move |z| IVec3::new(x, y, z))));
         let mut around: Vec<IVec3> = around.map(|d| head + d).collect();
-        around.sort_by_key(|&p| {
+        around.sort_by_rank(|&p| {
             let far = |half: IVec3| (p - half).abs().element_sum();
             // Right next to it, where there's no wall in between, or else on it.
             match far(head).min(far(foot)) {

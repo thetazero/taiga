@@ -3,7 +3,7 @@
 use crate::common::{self, click};
 use taiga_sim::{
     ALL_SLOTS, ARMOR, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, Input, Inventory, Item, LINEN_CLOTHES, Metal, RECIPES,
-    SLOTS, Sim, Sound, WOOL_CLOTHES, vitals,
+    SLOTS, Sim, Sound, WOOL_CLOTHES, vitals, worn_in,
 };
 
 fn dressed() -> Inventory {
@@ -28,7 +28,7 @@ fn a_set_is_made_of_a_few_leather_fur_wool_or_linen() {
     inventory.add(Item::Wool, 7);
     inventory.add(Item::Flax, 14);
     inventory.craft_all(RECIPES.iter().find(|r| r.makes.0 == Item::Linen).unwrap());
-    let is_worn = |item: Item| item.worn_in().is_some_and(|i| i != ARMOR);
+    let is_worn = |item: Item| item != Item::Skis && worn_in(item).is_some_and(|i| i != ARMOR);
     for recipe in RECIPES.iter().filter(|r| r.group == Group::Clothes && is_worn(r.makes.0)) {
         assert!(inventory.craft(recipe));
     }
@@ -73,7 +73,7 @@ fn fur_is_warmer_than_leather_and_enough_above_minus_7() {
             inventory.heat_lost()
         };
         assert!(lost(fur) < lost(leather));
-        assert_eq!(fur.worn_in(), leather.worn_in());
+        assert_eq!(worn_in(fur), worn_in(leather));
         assert!(fur.durability() >= leather.durability());
     }
 }

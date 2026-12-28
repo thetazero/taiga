@@ -30,13 +30,6 @@ fn hurts(block: Block, speed: f32) -> f32 {
     block.weight() * speed * HURTS
 }
 
-impl Block {
-    /// Whether it stops what falls. Only snow doesn't, unless it's been made into a block to build with.
-    fn stops_falling(self) -> bool {
-        self.is_solid() && self != Block::Snow
-    }
-}
-
 impl World {
     /// Whether what falls stops at what's in a cell, which may be ice around a block that wouldn't stop it.
     pub(crate) fn stops_falling(&self, p: IVec3) -> bool {

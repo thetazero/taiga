@@ -15,6 +15,7 @@ use crate::giants;
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::{self, Lair};
 use crate::overview::Progress;
+use crate::ranks::Sorts;
 use crate::rivers::{Deep, STANDS};
 use crate::save::{self, out_of, within};
 use crate::terrain::{Generated, Terrain, Unknown};
@@ -1077,7 +1078,7 @@ impl Land {
             Some(way.iter().map(|p| p + IVec3::new(by.x, 0, by.y)).collect::<Vec<_>>())
         };
         dens.extend(kept.dens.values().flatten().filter_map(nearest).filter(|way| far(way) < distance));
-        dens.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        dens.sort_by_rank(far);
         dens
     }
 }
