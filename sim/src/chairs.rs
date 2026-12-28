@@ -87,7 +87,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Action, Item, Player, made};
+    use crate::{Action, Input, Item, Player, made};
 
     /// A chair with its back to the north, on a floor in the air, and the player in it.
     fn sitting() -> (Sim, IVec3) {
