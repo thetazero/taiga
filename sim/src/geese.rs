@@ -660,7 +660,9 @@ impl Sim {
             self.make_noise(Sound::Wings, middle);
             let heading = (to - middle.xz()).normalize_or(Vec2::Y);
             let flock = Flock::new(geese, middle, heading, START, None);
-            self.animals.flocks.push(Flock { lives_here: true, ..flock });
+            // They climb from the start.
+            let cruise = self.flock_height(middle.xz());
+            self.animals.flocks.push(Flock { lives_here: true, cruise, ..flock });
         }
     }
 
@@ -851,6 +853,7 @@ mod tests {
         gathered(&mut sim);
         sim.send_off();
         assert!(sim.animals.flocks.iter().all(|f| f.lives_here && f.heading.y > 0.9));
+        assert!(sim.animals.flocks.iter().all(|f| f.cruise > f.lead.y + HIGH / 2.0), "they climb at once");
         (sim.animals.flocks.iter().map(|f| f.geese.len()).sum(), sim.animals.all.len())
     }
 
