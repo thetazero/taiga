@@ -24,9 +24,9 @@ fn a_sheep_is_fed_shorn_again_and_again_and_its_wool_is_worn() {
     sim.inventory.add(Item::Shears, 1);
     click(&mut sim);
     assert_eq!(sim.inventory.count(Item::Wool), 0);
-    sim.inventory.add(Item::Fiber, 1);
+    sim.inventory.add(Item::Fiber, 15);
     sim.inventory.select(1);
-    click(&mut sim);
+    (0..15).for_each(|_| click(&mut sim));
     assert!(sim.animals.all[0].life.tame);
     sim.inventory.select(2);
     assert!(sim.to_name().is_some());
