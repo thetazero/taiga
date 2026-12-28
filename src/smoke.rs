@@ -215,7 +215,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
 fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     let middle = |p: IVec3| p.as_vec3() + 0.5;
     let is_free = |p: IVec3| sim.world.at(p).is_some_and(lets_air_by);
-    let (mut way, gets_out) = sim.heat.room_at(fire).map_or((vec![fire], true), |room| room.smoke_way(fire));
+    let (mut way, gets_out) = sim.heat.smoke_way(fire).unwrap_or((vec![fire], true));
     if !gets_out {
         return way.into_iter().map(middle).collect();
     }

@@ -13,7 +13,7 @@ pub(crate) const BANKED: f32 = 0.5;
 /// How many blocks of branches are in a full bank for each beaver: as much as it needs in one usual winter. And how many kcal
 /// are in one. A log makes one.
 pub(crate) const STORES: f32 = 2.3;
-pub(crate) const BRANCHES_FEED: f32 = 7300.0;
+pub(crate) const BRANCHES_FEED: f32 = 14600.0;
 
 impl Kind {
     /// Whether it doesn't cut trees, as it's this warm outdoors, and lives on what it banked.

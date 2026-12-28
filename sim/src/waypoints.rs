@@ -1,5 +1,8 @@
 //! What the player marks on the map.
 
+use crate::Sim;
+use crate::chat::called;
+use crate::players::Person;
 use glam::IVec2;
 use serde::{Deserialize, Serialize};
 
@@ -46,7 +49,20 @@ pub struct Waypoint {
     pub sign: Sign,
     /// May be empty.
     pub name: String,
+    /// Whether everyone sees it.
+    pub public: bool,
 }
+
+/// A public waypoint of someone else.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Theirs {
+    /// What they're called.
+    pub by: String,
+    pub waypoint: Waypoint,
+}
+
+/// How many public ones each player can have, unless a server's settings say otherwise.
+pub const MOST_PUBLIC: u32 = 10;
 
 /// The most letters in the name of a waypoint.
 pub const MAX_NAME: usize = 24;
@@ -58,6 +74,43 @@ impl Waypoint {
 
     pub(crate) fn rename(&mut self, name: &str) {
         self.name = name.chars().take(MAX_NAME).collect();
+    }
+}
+
+/// Those of a player's waypoints that everyone sees. They may have made more public back when they could have more.
+fn seen_by_all(waypoints: &[Waypoint], most: u32) -> impl Iterator<Item = &Waypoint> {
+    waypoints.iter().filter(|w| w.public).take(most as usize)
+}
+
+impl Sim {
+    pub fn public_waypoints(&self) -> usize {
+        self.waypoints.iter().filter(|w| w.public).count()
+    }
+
+    pub fn can_have_more_public(&self) -> bool {
+        self.public_waypoints() < self.most_public as usize
+    }
+
+    pub(crate) fn add_waypoint(&mut self, waypoint: &Waypoint) {
+        let mut added = Waypoint { name: String::new(), public: false, ..*waypoint };
+        added.rename(&waypoint.name);
+        self.waypoints.push(added);
+    }
+
+    pub(crate) fn set_public(&mut self, i: usize, public: bool) {
+        if !public || self.can_have_more_public() {
+            self.waypoints.get_mut(i).into_iter().for_each(|w| w.public = public);
+        }
+    }
+
+    /// Those of everyone else that the player sees, with who placed them, also if they aren't here now.
+    pub(crate) fn waypoints_of_others<'a>(&'a self) -> Vec<(&'a str, &'a Waypoint)> {
+        let mut all: Vec<_> = self.others.iter().chain(&self.away).filter(|p| !p.waypoints.is_empty()).collect();
+        // They come and go.
+        all.sort_unstable_by_key(|p| p.id.0);
+        let most = self.most_public;
+        let seen = |p: &'a Person| seen_by_all(&p.waypoints, most).map(|w| (called(&p.character), w));
+        all.into_iter().flat_map(seen).collect()
     }
 }
 
@@ -82,5 +135,42 @@ mod tests {
             waypoint.rename(name);
             assert_eq!(waypoint.name.chars().count(), kept);
         }
+    }
+
+    #[test]
+    fn others_see_who_placed_a_public_one_also_without_a_name() {
+        let mut sim = crate::made::sim(1, 1);
+        for (id, name) in [(7, "Ida"), (8, "")] {
+            let mut person = Person::new(crate::PlayerId(id), sim.player.pos);
+            person.character.name = name.into();
+            let public = Waypoint { public: true, ..Waypoint::new(IVec2::ZERO) };
+            person.waypoints = vec![public, Waypoint::new(IVec2::ONE)];
+            sim.away.push(person);
+        }
+        let seen = sim.waypoints_of_others();
+        assert_eq!(
+            seen.iter().map(|(by, w)| (*by, w.at)).collect::<Vec<_>>(),
+            [("Ida", IVec2::ZERO), ("Someone", IVec2::ZERO)]
+        );
+    }
+
+    #[test]
+    fn only_so_many_can_be_public() {
+        let mut sim = crate::made::sim(1, 1);
+        assert_eq!(sim.most_public, MOST_PUBLIC);
+        sim.most_public = 2;
+        // They all start as private.
+        (0..4).for_each(|x| sim.add_waypoint(&Waypoint { public: true, ..Waypoint::new(IVec2::new(x, 0)) }));
+        assert_eq!(sim.public_waypoints(), 0);
+        let public = |sim: &Sim| sim.waypoints.iter().map(|w| w.public).collect::<Vec<_>>();
+        (0..4).for_each(|i| sim.set_public(i, true));
+        assert_eq!(public(&sim), [true, true, false, false]);
+        sim.set_public(0, false);
+        sim.set_public(3, true);
+        sim.set_public(9, true);
+        assert_eq!(public(&sim), [false, true, false, true]);
+        // A server can have fewer from then on.
+        assert_eq!(seen_by_all(&sim.waypoints, 1).map(|w| w.at.x).collect::<Vec<_>>(), [1]);
+        assert_eq!(seen_by_all(&sim.waypoints, 0).count(), 0);
     }
 }

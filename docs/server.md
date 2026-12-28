@@ -15,6 +15,7 @@ They're in `taiga-server.json`, next to the world. Restart the server after chan
 | `port` | `24543` | TCP |
 | `metrics_port` | `24544` | For Prometheus, at `/metrics`. Anyone who can reach it can read it |
 | `max_players` | `8` | |
+| `public_waypoints` | `10` | How many waypoints each player can show everyone. `0` for none |
 | `opens` | `"2026-12-31T18:00:00Z"` | Whoever joins before then waits, and time stands still |
 
 ## On the internet

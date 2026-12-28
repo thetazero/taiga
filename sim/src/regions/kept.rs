@@ -108,6 +108,7 @@ impl Regions {
             steps: self.steps as u32,
             mapped: true,
             rules: self.fits.rules,
+            halved: true,
             ..SavedNumbers::default()
         }
     }

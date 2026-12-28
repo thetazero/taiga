@@ -5,7 +5,7 @@
 //! farther and farther only once there's too little left there. It never goes where it'd get too warm for it.
 
 use super::territory::which;
-use super::{FLIES, HUNTS, WARMEST, melts, territory};
+use super::{FLIES, HUNTS, KILLED_BY_DRAGON, WARMEST, melts, territory};
 use crate::animals::{Animal, Kind, Random};
 use crate::climate::{Weather, YEAR, latitude, latitude_warmth};
 use crate::eating::{Mouthful, eat_prey};
@@ -13,13 +13,13 @@ use crate::ecology::{self, Ecology, feast, newcomer, would_hunt};
 use crate::lairs::Lair;
 use crate::regions::Regions;
 use crate::young::Life;
-use crate::{DAY, Flat, Land};
+use crate::{DAY, Flat, Land, TICK};
 use std::sync::Arc;
 
 /// How much of what it flies over it sees, 0 to 1: most hides under trees.
-const FINDS: f32 = 0.1;
+const FINDS: f32 = 0.2;
 /// How many blocks of land there are for each large animal that's real, as far as it knows: it doesn't know where they are.
-const LONE: f32 = 320.0 * 320.0;
+const LONE: f32 = 450.0 * 450.0;
 /// How close to where it hunts it starts to look around, in blocks, and how far from there it finds something.
 const THERE: f32 = 30.0;
 pub(super) const LOOKS: f32 = 300.0;
@@ -108,6 +108,8 @@ pub(super) struct Wilds<'a> {
     pub random: &'a mut Random,
     /// Whether one may still think about where to hunt. It's slow, so they don't all do so at once.
     pub may_choose: bool,
+    /// Those that were real, and that they caught.
+    pub caught: Vec<Animal>,
 }
 
 fn is_game(animal: &Animal) -> bool {
@@ -134,13 +136,20 @@ impl Wilds<'_> {
             return Some(None);
         }
         let mut caught = match near {
-            Some(i) => self.real.remove(i),
+            Some(i) => {
+                let mut caught = self.real.remove(i);
+                (caught.health, caught.died_of) = (0.0, Some((KILLED_BY_DRAGON, None)));
+                self.caught.push(caught.clone());
+                caught
+            }
             None => {
                 let kind = self.regions.as_mut()?.lose_game(at)?;
                 newcomer(kind, at, self.time, self.random)
             }
         };
         (caught.health, caught.asleep, caught.hibernating) = (0.0, false, false);
+        // It's not one that just died if players get to see it.
+        caught.dead_for = TICK;
         Some(Some(caught))
     }
 }
@@ -289,6 +298,7 @@ impl Colony {
                 time,
                 random: &mut self.ecology.random,
                 may_choose: true,
+                caught: Vec::new(),
             };
             let more = live_all(&mut self.ecology.dragons, STEP, &mut wilds, &self.land);
             self.became.melted += more.melted;
@@ -317,6 +327,7 @@ fn bring(all: &mut [Animal], i: usize, eaten: Mouthful) {
 mod tests {
     use super::*;
     use crate::climate::WINTER;
+    use crate::tally::Why;
     use glam::IVec3;
 
     fn dragon(years: f32, food: f32, lair: Lair) -> Animal {
@@ -372,7 +383,7 @@ mod tests {
         let forecast = Forecast::new(&Weather::new(1, WINTER + 4.0 * DAY), WINTER + 4.0 * DAY);
         let mut real = vec![prey];
         let mut random = Random(1);
-        let mut far = 0.0f32;
+        let (mut far, mut caught) = (0.0f32, Vec::new());
         let brought = (0..200).find_map(|_| {
             let mut wilds = Wilds {
                 regions: None,
@@ -382,13 +393,20 @@ mod tests {
                 time: WINTER + 4.0 * DAY,
                 random: &mut random,
                 may_choose: true,
+                caught: Vec::new(),
             };
             let brought = live(&mut one, 10.0, &mut wilds);
+            caught.append(&mut wilds.caught);
+            // It'd be told of twice.
+            assert!(one.carcass.as_ref().is_none_or(|c| Why::died(c, true).is_none()));
             far = far.max(one.pos.distance(lair(0).middle()));
             brought
         });
         assert!(brought.is_some_and(|eaten| eaten.kcal() > 0.0) && real.is_empty() && far > 1200.0, "{far}");
         assert!(one.pos.distance(lair(0).middle()) < 2.0 * THERE && one.carcass.is_none());
+        let [deer] = &caught[..] else { panic!("it caught {}", caught.len()) };
+        assert_eq!(Why::died(deer, true), Some(Why::Killed));
+        assert_eq!(deer.died_of, Some((KILLED_BY_DRAGON, None)));
     }
 
     #[test]

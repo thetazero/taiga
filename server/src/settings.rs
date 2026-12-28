@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use taiga_sim::{LONGEST_PASSWORD, Opening, PORT, Rules, fits_password, keep_secret, metrics};
+use taiga_sim::{LONGEST_PASSWORD, MOST_PUBLIC, Opening, PORT, Rules, fits_password, keep_secret, metrics};
 
 /// Not `server.json`: that's where the rules of a world called Server are, on systems where case doesn't matter.
 const FILE: &str = "taiga-server.json";
@@ -25,6 +25,8 @@ pub struct Settings {
     pub metrics_port: u16,
     /// How many can play at once. Without one, there's no limit.
     pub max_players: Option<NonZeroUsize>,
+    /// How many waypoints that everyone sees each of them can have.
+    pub public_waypoints: u32,
     /// Nobody gets in before this. Without it, it's open at once.
     pub opens: Option<Opening>,
 }
@@ -59,6 +61,7 @@ impl Default for Settings {
             port: PORT,
             metrics_port: metrics::PORT,
             max_players: None,
+            public_waypoints: MOST_PUBLIC,
             opens: None,
         }
     }
@@ -148,7 +151,7 @@ mod tests {
         let file = Settings::file(&folder.join("Server.taiga")).unwrap();
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
         let written = std::fs::read_to_string(&file).unwrap();
-        for setting in ["password", "whitelist", "port", "metrics_port", "max_players", "opens"] {
+        for setting in ["password", "whitelist", "port", "metrics_port", "max_players", "public_waypoints", "opens"] {
             assert!(written.contains(&format!("\"{setting}\": ")), "{setting}");
         }
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
@@ -241,6 +244,7 @@ mod tests {
             r#"{"max_players": 0}"#,
             r#"{"max_players": "8"}"#,
             r#"{"max_player": 8}"#,
+            r#"{"public_waypoints": -1}"#,
             r#"{"opens": "18:00"}"#,
             r#"{"port": 70000}"#,
         ] {

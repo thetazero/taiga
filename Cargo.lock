@@ -3022,6 +3022,7 @@ dependencies = [
  "tar",
  "ureq",
  "wgpu",
+ "windows",
  "winit",
  "winresource",
  "zip",

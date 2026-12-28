@@ -6,6 +6,7 @@
 //! goes by `Sim::everyone`, or by who's the `nearest`.
 
 use crate::animals::is_clear;
+use crate::blows::Told;
 use crate::body::{Body, GAP};
 use crate::chunk::HEIGHT;
 use crate::hands::{Use, march};
@@ -93,7 +94,7 @@ impl Motion {
 
     /// Whether that's somewhere a client may have its player, who was last known to be here.
     pub(crate) fn is_near(&self, pos: Point) -> bool {
-        self.pos.distance(pos) < AHEAD
+        self.is_finite() && self.pos.distance(pos) < AHEAD
     }
 }
 
@@ -105,6 +106,8 @@ pub(crate) struct Step {
     pub went: Option<(Motion, u64)>,
     /// What they placed then, if their client says that.
     pub used: Option<Use>,
+    /// Whom they hit then, or what they threw or shot.
+    pub blow: Option<Told>,
 }
 
 macro_rules! own {
@@ -166,7 +169,8 @@ own! {
     steps: Vec<Step> = Vec::new(),
     /// What of those was placed, and from where.
     uses: Vec<(Use, Motion)> = Vec::new(),
-    /// Whether their client says what they place, so it's not for the server to find out.
+    blows: Vec<Told> = Vec::new(),
+    /// Whether their client says what they place and hit, so it's not for the server to find out.
     told_uses: bool = false,
     held: Input = Input::default(),
     doing: Input = Input::default(),
@@ -650,6 +654,7 @@ impl Sim {
         if let Some(last) = steps.last() {
             self.told_uses = last.went.is_some();
         }
+        self.blows = self.told_blows(&steps);
         self.uses = steps.iter().filter_map(|step| Some((step.used?, step.went?.0))).collect();
         if self.walks() {
             for step in steps {
@@ -819,9 +824,9 @@ mod tests {
             let at = friend(&mut sim, |sim| sim.player.pos) + Vec3::Y;
             sim.player.look_at(at);
             if throws {
-                sim.throw_spear(item)
+                sim.throw_spear(item, 0)
             } else {
-                sim.shoot(1.0)
+                sim.shoot(1.0, 0)
             }
             ticks(&mut sim, 30);
             assert!(health(&mut sim) < before - 10.0, "{item:?}");
@@ -901,7 +906,7 @@ mod tests {
         let mut sim = two(5.0);
         sim.inventory.add(Item::Arrow, 1);
         sim.player.pitch = std::f32::consts::FRAC_PI_2;
-        sim.shoot(0.0);
+        sim.shoot(0.0, 0);
         ticks(&mut sim, 30);
         assert_eq!(sim.vitals.health, 100.0);
         ticks(&mut sim, 60 * 8);

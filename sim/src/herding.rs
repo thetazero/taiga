@@ -534,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn a_herd_of_over_a_hundred_becomes_two_that_part() {
+    fn a_herd_of_over_fifty_becomes_two_that_part() {
         let split = |count: usize| {
             let mut sim = herd(3.0);
             let mut regions = GOOD_LAND.clone();
@@ -555,9 +555,9 @@ mod tests {
             let all: Vec<_> = regions.herds.iter().map(|h| (of(&sim, h.tag).len(), h.spot)).collect();
             all
         };
-        assert_eq!(split(100).len(), 1);
-        let two = split(120);
-        assert!(two.len() == 2 && two[0].0 + two[1].0 == 120 && two[0].0.abs_diff(two[1].0) <= 2, "{two:?}");
+        assert_eq!(split(50).len(), 1);
+        let two = split(60);
+        assert!(two.len() == 2 && two[0].0 + two[1].0 == 60 && two[0].0.abs_diff(two[1].0) <= 2, "{two:?}");
         assert_ne!(two[0].1, two[1].1);
     }
 

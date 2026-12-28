@@ -2,6 +2,7 @@
 
 use crate::bees::out_of_combs;
 use crate::block::Stairs;
+use crate::blows::{Arm, Moved, Owes, SWING, go_on};
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
 use crate::engines::Engine;
@@ -33,16 +34,9 @@ const TOLD_REACH: f32 = 12.0;
 const TAKE_MORE: f32 = 0.4;
 /// Seconds between hits.
 pub(crate) const HIT_INTERVAL: f32 = 0.5;
-/// Seconds that the button is held to throw a spear or shoot rather than stab or hit, and after which the arm is raised.
-const AIM: f32 = 0.3;
-const RAISE: f32 = 0.1;
-/// Seconds until a bow is drawn all the way.
-const DRAW: f32 = 1.0;
 /// Seconds between the sounds of digging, and the least from one to that of something breaking.
-const DIG_SOUND: f32 = 0.25;
+pub(crate) const DIG_SOUND: f32 = 0.25;
 const BREAK_SOUND: f32 = 0.1;
-/// Seconds that a swing of the arm takes: one to each sound of digging.
-const SWING: f32 = DIG_SOUND;
 /// How much flour dough takes, for one flatbread. A grain gives one.
 pub(crate) const FLOUR_PER_DOUGH: u32 = 2;
 /// Seconds between grains ground while the button is held: one to each swing of the arm.
@@ -74,12 +68,8 @@ pub struct Hands {
     /// Whether the button was down.
     pub(crate) use_held: bool,
     pub(crate) until_next_use: f32,
-    /// Whether the other button was down.
-    pub(crate) dig_held: bool,
-    /// Seconds that a spear has been held ready to throw, or a bow has been drawn, if it is.
-    aim: Option<f32>,
-    /// Which of those it is.
-    aims_with: Option<Item>,
+    /// What the other button is for.
+    pub(crate) arm: Arm,
     /// The crate or rack that things are being taken from, for as long as the button is held.
     taking_from: Option<Holder>,
     /// Whether a crate was put on a sled or in a boat or taken out, or a sled or part of a boat taken, for as long as
@@ -99,12 +89,11 @@ pub struct Hands {
     pub eats_from_off_hand: bool,
     /// How far that hand is raised to the mouth, 0 to 1, at the last tick and at this one.
     at_mouth: [f32; 2],
-    until_next_hit: f32,
+    /// How soon the player's client can say that they hit, throw or shoot again.
+    pub(crate) owes: Owes,
     until_dig_sound: f32,
-    /// Seconds since the arm began to swing, if it's swinging.
+    /// Seconds since the arm began to swing to use something, if it's swinging for that.
     pub(crate) swing: Option<f32>,
-    /// Whether the other arm swings along, to hit with a knife in each hand.
-    pub(crate) both_swing: bool,
 }
 
 /// How many of something with so many kcal are eaten at once.
@@ -115,7 +104,8 @@ fn mouthful(kcal: f32) -> u32 {
 impl Hands {
     /// Leave out what only the server goes by, and changes all the time.
     pub(crate) fn thin(&mut self) {
-        (self.until_next_use, self.until_next_hit, self.until_dig_sound) = (0.0, 0.0, 0.0);
+        (self.until_next_use, self.until_dig_sound, self.owes) = (0.0, 0.0, Owes::default());
+        self.arm.until_next_hit = 0.0;
     }
 
     /// What's being dug, and how far along that is, 0 to 1.
@@ -125,22 +115,23 @@ impl Hands {
 
     /// How far along the swing of the arm is, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
     pub fn swing(&self, t: f32) -> f32 {
-        self.swing.map_or(0.0, |time| (time - TICK * (1.0 - t)).max(0.0) / SWING)
+        let uses = || self.swing.map_or(0.0, |time| (time - TICK * (1.0 - t)).max(0.0) / SWING);
+        self.arm.swing(t).unwrap_or_else(uses)
     }
 
     /// The same, of the other arm.
     pub fn off_hand_swing(&self, t: f32) -> f32 {
-        if self.both_swing { self.swing(t) } else { 0.0 }
+        if self.arm.both_swing() { self.swing(t) } else { 0.0 }
     }
 
     /// How far the arm is raised to throw, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
     pub fn aim(&self, t: f32) -> f32 {
-        self.aim.map_or(0.0, |time| ((time - TICK * (1.0 - t) - RAISE) / (AIM - RAISE)).clamp(0.0, 1.0))
+        self.arm.aim(t)
     }
 
     /// How far the bow is drawn, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
     pub fn draw(&self, t: f32) -> f32 {
-        self.aim.map_or(0.0, |time| ((time - TICK * (1.0 - t) - RAISE) / (DRAW - RAISE)).clamp(0.0, 1.0))
+        self.arm.draw(t)
     }
 
     /// How far a hand is raised to the mouth, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
@@ -158,28 +149,12 @@ impl Hands {
 
     /// Whether they're about to throw or shoot.
     pub(crate) fn takes_aim(&self) -> bool {
-        self.aim.is_some()
+        self.arm.takes_aim()
     }
 
     /// Don't throw or shoot after all.
     pub fn lower(&mut self) {
-        self.aim = None;
-    }
-
-    /// With a spear, or a bow and arrows. Returns whether to stab or hit, and whether to throw it or shoot.
-    fn take_aim(&mut self, input: &Input, with: Item) -> (bool, bool) {
-        if self.aims_with.replace(with) != Some(with) {
-            self.lower();
-        }
-        if input.dig {
-            self.aim = match self.aim {
-                _ if !self.dig_held => Some(0.0),
-                aim => aim.map(|time| time + TICK),
-            };
-            return (false, false);
-        }
-        // Float sums fall a little short.
-        self.aim.take().map_or((false, false), |time| (time < AIM - TICK / 2.0, time >= AIM - TICK / 2.0))
+        self.arm.lower();
     }
 
     fn stop_digging(&mut self) {
@@ -197,17 +172,6 @@ impl Hands {
             self.stop_digging();
         }
         is_done
-    }
-
-    /// `again` is whether to start over once it's done.
-    fn keep_swinging(&mut self, again: bool) {
-        self.swing = match self.swing {
-            Some(time) if time + TICK < SWING => Some(time + TICK),
-            _ => {
-                self.both_swing = false;
-                again.then_some(0.0)
-            }
-        };
     }
 
     /// Go on eating what's `in_hand`, which is none if the button isn't held for that. Returns how that sounds, once for each
@@ -238,7 +202,7 @@ impl Hands {
         self.swing = None;
         self.eating = None;
         self.at_mouth = [0.0; 2];
-        self.lower();
+        self.arm.hold_still();
     }
 }
 
@@ -689,50 +653,32 @@ impl Sim {
 
     pub(crate) fn use_hands(&mut self, input: &Input) {
         self.eat(input);
+        self.hands.swing = go_on(self.hands.swing);
+        // Or it would keep them from hitting with what they hold by now.
+        if self.inventory.held() != Some(Item::FishingRod) {
+            self.take_in_line();
+        }
         // Any click pulls out a fishing line, and does nothing else.
         if self.line.is_some() {
-            let pressed = (input.dig && !self.hands.dig_held) || (input.use_held && !self.hands.use_held);
-            (self.hands.dig_held, self.hands.use_held) = (input.dig, input.use_held);
+            let pressed = (input.dig && !self.hands.arm.dig_held) || (input.use_held && !self.hands.use_held);
+            (self.hands.arm.dig_held, self.hands.use_held) = (input.dig, input.use_held);
             self.hands.stop_digging();
             self.hands.needs = None;
-            self.hands.keep_swinging(false);
+            self.hands.arm.keep_swinging(false);
             if pressed {
                 self.pull_line();
             }
             return;
         }
         let target = self.target();
-        self.hands.until_next_hit -= TICK;
         self.hands.until_dig_sound -= TICK;
-        // Without arrows, a bow is like anything else.
-        let has_arrows = self.inventory.count(Item::Arrow) > 0;
-        let aims_with = self.inventory.held().filter(|&held| held.is_spear() || (held == Item::Bow && has_arrows));
-        let aims = aims_with.is_some();
-        let drawn = self.hands.draw(1.0);
-        let (stab, throw) = aims_with.map_or((false, false), |with| self.hands.take_aim(input, with));
-        if !aims || input.use_held {
-            self.hands.lower();
-        }
-        self.hands.dig_held = input.dig;
+        let Moved { aims, digs: dig, victim, blow } = self.move_arm(input);
         self.hands.lifted &= input.dig;
-        // They aren't dug with, as the button is held to throw or shoot.
-        let dig = if aims { stab } else { input.dig };
-        // Going over everyone takes long, so only if it matters.
-        let victim = if dig { self.victim_in_reach() } else { None };
-        let strikes = victim.filter(|_| self.hands.until_next_hit <= 0.0);
-        self.hands.keep_swinging(if victim.is_some() {
-            strikes.is_some()
-        } else {
-            dig || (throw && aims_with.is_some_and(Item::is_spear))
-        });
-        match aims_with {
-            Some(Item::Bow) if throw => self.shoot(drawn),
-            Some(spear) if throw => self.throw_spear(spear),
-            _ => {}
-        }
-        if let Some(victim) = strikes {
-            self.hands.until_next_hit = HIT_INTERVAL;
-            self.strike(victim);
+        // What the player's client says goes, as that's what they saw.
+        if self.told_uses {
+            self.deal_told();
+        } else if let Some(blow) = blow {
+            self.deal(&blow, 0);
         }
         self.hands.needs = None;
         let digs = dig && !aims;
@@ -789,11 +735,11 @@ impl Sim {
         }
     }
 
-    /// Do something as if the player stood there and looked that way.
-    fn standing<T>(&mut self, from: Motion, used: &Use, what: impl FnOnce(&mut Self) -> T) -> T {
+    /// Do something as if the player stood there and looked that way: their yaw and pitch.
+    pub(crate) fn standing<T>(&mut self, from: Motion, way: (f32, f32), what: impl FnOnce(&mut Self) -> T) -> T {
         let (now, yaw, pitch) = (Motion::of(&self.player), self.player.yaw, self.player.pitch);
         from.give(&mut self.player);
-        (self.player.yaw, self.player.pitch) = (used.yaw, used.pitch);
+        (self.player.yaw, self.player.pitch) = way;
         let done = what(self);
         now.give(&mut self.player);
         (self.player.yaw, self.player.pitch) = (yaw, pitch);
@@ -807,7 +753,7 @@ impl Sim {
         if !from.is_near(self.player.pos) || is_far(pos) || is_far(front) {
             return;
         }
-        self.standing(from, &used, |sim| {
+        self.standing(from, (used.yaw, used.pitch), |sim| {
             let told = std::mem::take(&mut sim.told_uses);
             sim.use_held(Some(used.target), used.pressed);
             sim.told_uses = told;
@@ -843,7 +789,7 @@ impl Sim {
 
     /// For a client: place what the server is about to. Returns where, if it's a sign.
     pub(crate) fn place_ahead(&mut self, used: &Use, from: Motion) -> Option<IVec3> {
-        self.standing(from, used, |sim| {
+        self.standing(from, (used.yaw, used.pitch), |sim| {
             let (block, target) = sim.to_place(Some(used.target), used.pressed)?;
             // How it floats up is only known to the server.
             let floats = |(p, _): (IVec3, Block)| sim.world.at(p).is_some_and(Block::is_water);

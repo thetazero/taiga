@@ -155,7 +155,8 @@ fn clothes_wear_out_in_the_cold() {
     assert_eq!(worn(&common::load(&sim.save(), 1).unwrap()), worn(&sim));
 
     let mut save = sim.save();
-    save.state.inventory.slots.iter_mut().find(|s| s.slot == CLOTHES_FROM as u32).unwrap().worn = 2399;
+    save.state.inventory.slots.iter_mut().find(|s| s.slot == CLOTHES_FROM as u32).unwrap().worn =
+        Item::LeatherHat.durability().unwrap() - 1;
     let mut sim = common::load(&save, 1).unwrap();
     soak(&mut sim);
     // The spare is put on.

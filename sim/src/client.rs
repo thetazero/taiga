@@ -1,6 +1,7 @@
 //! The client's side: what it knows of a world, and what it tells the server that runs it. What's drawn and heard goes by
 //! this.
 
+use crate::ahead::Ahead;
 use crate::chat::Said;
 use crate::hands::{Button, Use};
 use crate::net::Refusal;
@@ -52,6 +53,8 @@ pub struct Seen {
     /// Where the player really is, and was a tick ago, while they're somewhere else to be drawn: see `show`. Adding to that
     /// and taking it off again would round, which could put them over an edge that they're right at.
     real: Option<(Point, Point)>,
+    /// What the player hit, threw and shot, as far as that's `unheard`.
+    blows: Ahead,
     /// Where the player just put up a sign.
     new_sign: Option<IVec3>,
 }
@@ -137,12 +140,14 @@ impl Seen {
             button: Button::default(),
             ahead: Vec::new(),
             real: None,
+            blows: Ahead::default(),
             new_sign: None,
         }
     }
 
     pub fn learn(&mut self, news: News) {
         self.put_back();
+        self.blows.take_back(&mut self.sim);
         let before = (self.sim.moves, Motion::of(&self.sim.player), self.sim.player.previous_pos);
         if let Some(own) = self.own.take() {
             own.put_back(&mut self.sim);
@@ -150,17 +155,25 @@ impl Seen {
         while self.unheard.front().is_some_and(|(number, _)| *number <= news.heard) {
             self.unheard.pop_front();
         }
+        let (time, done, arm) = (self.sim.time, news.heard, self.sim.hands.arm.clone());
         news.learn(&mut self.sim);
+        // That's for this side to say.
+        self.sim.hands.arm = arm;
         let stays = self.sim.moves == before.0 && self.sim.walks();
         let logged = self.sim.world.log().len();
         if !self.unheard.is_empty() {
             let mut own = Own::of(&self.sim);
             for (_, action) in &self.unheard {
-                if !(stays && matches!(action, Action::Step { .. })) {
+                // The arm wasn't put back, and may be raised again since it was lowered.
+                let is_done = stays && matches!(action, Action::Step { .. }) || *action == Action::LowerHands;
+                if !is_done {
                     self.sim.foresee(action);
                 }
                 if let Action::Step { went, used: Some(used), .. } = action {
                     own.place(&mut self.sim, used, *went);
+                }
+                if let Action::Step { blow: Some(blow), .. } = action {
+                    self.sim.spend(blow);
                 }
             }
             self.own = Some(own);
@@ -176,6 +189,8 @@ impl Seen {
             before.1.give(&mut self.sim.player);
             self.sim.player.previous_pos = before.2;
         }
+        let passes = self.sim.time != time;
+        self.blows.go_on(&mut self.sim, done, passes);
     }
 
     /// Do as much of this as can be foreseen, until the server does it. Returns what to tell that.
@@ -183,13 +198,17 @@ impl Seen {
         self.put_back();
         let own = self.own.get_or_insert_with(|| Own::of(&self.sim));
         self.sim.foresee(&action);
-        if let Action::Step { input, went, moves, used } = &mut action {
+        if let Action::Step { input, went, moves, used, blow } = &mut action {
             (*went, *moves) = (Motion::of(&self.sim.player), self.sim.moves);
             *used = self.sim.places_now(&mut self.button, input);
             if let Some(used) = used {
                 let logged = self.sim.world.log().len();
                 self.new_sign = own.place(&mut self.sim, used, *went).or(self.new_sign);
                 self.ahead.extend_from_slice(&self.sim.world.log()[logged..]);
+            }
+            *blow = self.sim.blow_now(input);
+            if let Some(blow) = blow {
+                self.blows.deal(&mut self.sim, blow, self.actions + 1);
             }
         }
         self.actions += 1;
@@ -199,7 +218,7 @@ impl Seen {
 
     /// The next step that the player takes. `act` finds out where that goes.
     fn step(&self, input: Input) -> Action {
-        Action::Step { input, went: Motion::of(&self.sim.player), moves: self.sim.moves, used: None }
+        Action::Step { input, went: Motion::of(&self.sim.player), moves: self.sim.moves, used: None, blow: None }
     }
 
     fn steps_ahead(&self) -> usize {
@@ -218,10 +237,12 @@ impl Seen {
             player.pos += by;
             player.previous_pos += by;
         }
+        self.sim.hands.arm.later = (step - between) * TICK;
     }
 
     /// Have the player be where they really are.
     fn put_back(&mut self) {
+        self.sim.hands.arm.later = 0.0;
         if let Some((pos, previous_pos)) = self.real.take() {
             (self.sim.player.pos, self.sim.player.previous_pos) = (pos, previous_pos);
         }
@@ -440,6 +461,8 @@ impl Client {
         // What couldn't be learned with the news.
         self.seen.sim.world.learn_land();
         let stands = paused && self.can_pause();
+        // First, so that the server knows what the player saw when they took the next steps.
+        self.tell(stands);
         // What else there is to say goes with the next step, which is soon.
         let mut waits = false;
         if !stands {
@@ -457,7 +480,6 @@ impl Client {
             self.since_step = self.since_step.min(TICK);
         }
         self.seen.show(self.since_step / TICK, self.between());
-        self.tell(stands);
         if !waits {
             self.link.flush();
         }
@@ -584,6 +606,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::{Animal, Kind};
     use crate::boats::{Boat, Fitting, Hull, Section};
     use crate::changes::LogReader;
     use crate::cover::Cover;
@@ -591,7 +614,7 @@ mod tests {
     use crate::news::{NewsKnown, Roll, Teller};
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
-    use crate::{Block, ChunkPos, Guard, Item, Move, Rules, UNNAMED, climate, made};
+    use crate::{Block, ChunkPos, Guard, Item, Move, Rules, Theirs, UNNAMED, climate, made};
     use glam::{Vec2, Vec3};
     use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
     use std::time::Instant;
@@ -678,6 +701,7 @@ mod tests {
         fn act(&mut self, action: Action) {
             let action = self.seen.act(action);
             self.far.act(action.clone());
+            self.hear(Request::Frame { paused: false, seen: self.ticks });
             self.hear(Request::Act(action));
         }
 
@@ -1018,6 +1042,7 @@ mod tests {
             Action::Move(Move::Craft { recipe: usize::MAX, all: true }),
             Action::ThrowFrom { slot: crate::CHEST_FROM, all: true },
             Action::SetSign(3, crate::Sign::ALL[0]),
+            Action::SetPublic(0, true),
             Action::RemoveWaypoint(0),
             Action::RemoveDeath(IVec2::ZERO),
             Action::Respawn,
@@ -1350,7 +1375,7 @@ mod tests {
         for _ in 0..12 {
             party.frame(1.0 / 144.0);
             let sim = &party.server.sim;
-            assert!(sim.time == time || !sim.hands.dig_held, "they still dig");
+            assert!(sim.time == time || !sim.hands.arm.dig_held, "they still dig");
         }
         // They only slide to a halt.
         let moved = party.pos(0).distance(before);
@@ -1405,6 +1430,7 @@ mod tests {
         /// Where they were in each frame, and where the others were.
         drawn: Vec<Point>,
         others: Vec<Vec<Point>>,
+        heard: Vec<crate::Sound>,
     }
 
     /// News as it gets to a client elsewhere, by what both sides know.
@@ -1435,7 +1461,9 @@ mod tests {
                 self.news.send(self.to_client.pop_front().unwrap().1).unwrap();
             }
             // As the app has it.
-            self.client.frame(self.input, self.paused, seconds.min(0.1) as f32, |_| ());
+            self.client.frame(self.input, self.paused, seconds.min(0.1) as f32, |sim| {
+                self.heard.extend(sim.noises.iter().map(|noise| noise.sound));
+            });
             let said = self.sent.try_iter().flatten().map(|request| Heard::Said(self.id, request));
             for heard in said.chain(self.here.try_iter()) {
                 let after = self.to_server.back().map_or(0.0, |r| r.0);
@@ -1514,6 +1542,7 @@ mod tests {
                 paused: false,
                 drawn: Vec::new(),
                 others: Vec::new(),
+                heard: Vec::new(),
             });
         }
 
@@ -1667,6 +1696,129 @@ mod tests {
             let seen: Vec<_> = party.all[0].others[from + 120..].iter().map(|o| o[0]).collect();
             assert!(fastest(&seen) < usual * 4.0, "{delay}: {} in a frame, {usual} usually", fastest(&seen));
         }
+    }
+
+    /// A friend this far from the server throws a spear at a deer that goes by, and aims ahead of where they see it. If it
+    /// `stalls`, the server just did for 0.3 seconds. Returns after how long they see it fly, how far it goes in a frame at
+    /// most, and whether it hit.
+    fn spear_a_deer(delay: f64, stalls: bool) -> (f64, f32, bool) {
+        const SPEED: f32 = 6.0;
+        const FAR: f32 = 7.0;
+        let mut party = Party::of_two(calm(), delay, 0.0);
+        let feet = party.pos(1).floor().as_ivec3();
+        fill(&mut party.server.sim, feet, (-9, -1, -12), (9, 5, 3), on_dirt);
+        party.put(HERE, party.pos(1) + Vec3::Z * 12.0);
+        let start = party.pos(1) + Vec3::new(-7.0, 0.0, -FAR);
+        let mut deer = crate::Animal::at(crate::animals::Kind::Deer, start);
+        // It goes nowhere by itself.
+        (deer.asleep, deer.life.tame) = (true, true);
+        party.server.sim.animals.all = vec![deer];
+        party.server.sim.as_player(PlayerId(1), |sim| {
+            sim.inventory = Inventory::default();
+            sim.inventory.add(Item::Spear, 1);
+        });
+        let frame = |party: &mut Party, dig: bool| {
+            if let Some(deer) = party.server.sim.animals.all.first_mut().filter(|deer| !deer.is_dead()) {
+                deer.pos += Vec3::X * SPEED * TICK;
+            }
+            party.does(1, Input { dig, ..Input::default() }, 1.01 / 60.0);
+        };
+        (0..30).for_each(|_| frame(&mut party, false));
+        if stalls {
+            party.busy = party.now + 0.3;
+        }
+        (0..60).for_each(|i| frame(&mut party, i > 30));
+        let client = &mut party.all[1].client;
+        let (eye, seen) = (client.player.eye(1.0), client.animals.all[0].middle());
+        let ahead = Vec3::X * SPEED * FAR / 28.0 + Vec3::Y * 0.2;
+        let mut aimed = client.player.clone();
+        aimed.look_at(seen + ahead);
+        assert!(eye.distance(seen) < 9.0);
+        client.act(Action::Look { right: aimed.yaw - client.player.yaw, up: aimed.pitch - client.player.pitch });
+        let from = party.now;
+        let (mut flew, mut at) = (None, Vec::new());
+        for _ in 0..90 {
+            frame(&mut party, false);
+            let client = &party.all[1].client;
+            assert!(client.drops.len() <= 1 && client.inventory.count(Item::Spear) == 0, "there's only one");
+            if let Some(drop) = client.drops.iter().find(|drop| drop.flying) {
+                flew = flew.or(Some(party.now - from));
+                at.push(drop.previous_pos.lerp(drop.pos, client.between()));
+            }
+        }
+        let heard = |sound: crate::Sound| party.all[1].heard.iter().filter(|s| **s == sound).count();
+        let hits = heard(crate::Sound::Strike);
+        assert!(heard(crate::Sound::Throw) == 1 && hits <= 1, "{hits} hits are heard after {delay} s");
+        let whole = crate::animals::Kind::Deer.health();
+        let farthest = at.windows(2).map(|w| w[0].distance(w[1])).fold(0.0, f32::max);
+        (
+            flew.unwrap_or(f64::INFINITY),
+            farthest,
+            party.server.sim.animals.all.first().is_none_or(|deer| deer.health < whole),
+        )
+    }
+
+    #[test]
+    fn a_spear_flies_at_once_and_hits_what_was_aimed_at_however_late_the_server_is() {
+        let all = [(0.0, false), (0.04, false), (0.04, true), (0.12, true)]
+            .map(|(delay, stalls)| (delay, stalls, spear_a_deer(delay, stalls)));
+        // It flies 28 blocks a second, evenly, also once the server tells of it.
+        assert!(all.iter().all(|(_, _, (after, far, hit))| *after < 0.04 && *far < 1.0 && *hit), "{all:?}");
+    }
+
+    #[test]
+    fn every_hit_counts_even_if_the_server_is_always_slow() {
+        for who in [HERE, 1] {
+            let mut party = Party::of_two(calm(), 0.02, 0.0);
+            let feet = party.pos(who).floor().as_ivec3();
+            fill(&mut party.server.sim, feet, (-4, -1, -4), (4, 4, 4), on_dirt);
+            party.put(1 - who, party.pos(who) + Vec3::Z * 12.0);
+            let mut deer = crate::Animal::at(crate::animals::Kind::Deer, party.pos(who) + Vec3::NEG_Z * 1.8);
+            let (whole, at) = (deer.health, deer.pos);
+            (deer.asleep, deer.life.tame) = (true, true);
+            party.server.sim.animals.all = vec![deer];
+            party.play(0.5);
+            // 30 ticks a second.
+            party.takes = 1.0 / 30.0;
+            let friend = &mut party.all[who as usize];
+            let mut aimed = friend.client.player.clone();
+            aimed.look_at(at + Vec3::Y);
+            let (right, up) = (aimed.yaw - friend.client.player.yaw, aimed.pitch - friend.client.player.pitch);
+            friend.client.act(Action::Look { right, up });
+            let mut hits = 0;
+            for i in 0..900 {
+                party.does(who as usize, Input { dig: i < 870, ..Input::default() }, 1.01 / 60.0);
+                let deer = &mut party.server.sim.animals.all[0];
+                hits += usize::from(deer.health < whole);
+                // It gets well at once, and stays there.
+                (deer.health, deer.pos, deer.velocity, deer.asleep, deer.fear) = (whole, at, Vec3::ZERO, true, 0.0);
+            }
+            let shown = party.all[who as usize].heard.iter().filter(|s| **s == crate::Sound::Strike).count();
+            assert!(shown > 20 && hits + 1 >= shown, "{hits} of {shown} hits of {who} count");
+        }
+    }
+
+    #[test]
+    fn a_spear_is_raised_right_after_it_was_lowered() {
+        let mut sim = calm();
+        sim.inventory = Inventory::default();
+        sim.inventory.add(Item::Spear, 1);
+        let mut test = Test::new(sim);
+        test.tick(Input::default());
+        let dig = |test: &mut Test| {
+            let step = test.seen.step(Input { dig: true, ..Input::default() });
+            test.seen.act(step);
+        };
+        test.seen.act(Action::LowerHands);
+        dig(&mut test);
+        assert!(test.seen.hands.takes_aim());
+        // The server hasn't heard of any of that.
+        test.learn();
+        assert!(test.seen.hands.takes_aim());
+        dig(&mut test);
+        test.seen.act(Action::LowerHands);
+        test.learn();
+        assert!(!test.seen.hands.takes_aim());
     }
 
     #[test]
@@ -2220,6 +2372,12 @@ mod tests {
         party.leave(1);
         party.play(0.5);
         assert_eq!(party.all[0].client.said(), [event("Zoë left.")]);
+        // Who's alone hears of their animals, too.
+        let mut deer = Animal::at(Kind::Deer, party.server.sim.player.pos);
+        (deer.life.tame, deer.food, deer.health) = (true, 0.0, 0.0);
+        party.server.sim.animals.all.push(deer);
+        party.play(0.5);
+        assert_eq!(party.all[0].client.said(), [event("A tame deer starved.")]);
     }
 
     #[test]
@@ -2255,6 +2413,16 @@ mod tests {
             all.iter().all(|c| c.others().count() == 2 && c.world.chunk(ChunkPos::containing(c.player.pos)).is_some())
         });
         a.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
+        a.act(Action::AddWaypoint(Waypoint::new(IVec2::new(50, 60))));
+        a.act(Action::SetPublic(1, true));
+        a.act(Action::Become(Character { name: "Ida".into(), ..Character::default() }));
+        // Everyone sees that one, from now on.
+        let shown =
+            Theirs { by: "Ida".into(), waypoint: Waypoint { public: true, ..Waypoint::new(IVec2::new(50, 60)) } };
+        let sees = |client: &Client| client.theirs == [shown.clone()];
+        play_all(&mut [&mut host, &mut a, &mut b], IDLE, |all| sees(all[0]) && sees(all[2]));
+        assert!(a.theirs.is_empty());
+        let marks = a.waypoints.clone();
         a.act(Action::Move(Move::Select(4)));
         let from = a.player.pos;
         play_all(&mut [&mut host, &mut a, &mut b], Some(WALK), |all| all[1].player.pos.distance(from) > 3.0);
@@ -2263,9 +2431,10 @@ mod tests {
         // Whoever leaves is gone for the others.
         drop(a);
         play_all(&mut [&mut host, &mut b], IDLE, |all| all.iter().all(|c| c.others().count() == 1));
+        assert!(sees(&host) && sees(&b));
         let mut a = friend(11);
         assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
-        assert!(a.waypoints == [Waypoint::new(IVec2::new(3, 4))] && a.inventory.selected() == 4);
+        assert!(a.waypoints == marks && a.inventory.selected() == 4);
         assert!(
             a.vitals.food <= food && a.vitals.food > food - 2.0 && b.waypoints.is_empty() && host.waypoints.is_empty()
         );
@@ -2281,9 +2450,9 @@ mod tests {
         assert!(Client::join("127.0.0.1", &key(11), UNNAMED, None).is_err());
         let mut host = Client::start(Start::Load(file), 1, UNNAMED).unwrap();
         host.open();
-        play_all(&mut [&mut host], IDLE, |all| all[0].opened().is_some());
+        play_all(&mut [&mut host], IDLE, |all| all[0].opened().is_some() && sees(all[0]));
         let a = friend(11);
-        assert!(a.player.pos.distance(at) < 1.0 && a.waypoints.len() == 1, "{} from {at}", a.player.pos);
+        assert!(a.player.pos.distance(at) < 1.0 && a.waypoints == marks, "{} from {at}", a.player.pos);
         drop((host, a));
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -2298,7 +2467,7 @@ mod tests {
     }
 
     fn serve_at(port: u16, start: Start, guard: Guard) -> (Host, String) {
-        let host = Host::start(start, 2, port, guard, None).unwrap();
+        let host = Host::start(start, 2, port, guard, crate::MOST_PUBLIC, None).unwrap();
         host.ready().unwrap();
         let port = host.address.rsplit_once(':').unwrap().1.to_string();
         (host, format!("127.0.0.1:{port}"))

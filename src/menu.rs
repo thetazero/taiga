@@ -27,6 +27,11 @@ pub enum Page {
     Release,
     /// Where the address of a world elsewhere is typed.
     Join,
+    /// Where a player without a name says what others are to call them, before they join a world elsewhere.
+    Called {
+        /// Whether they picked that world from the list, and didn't type its address.
+        is_listed: bool,
+    },
     /// Where the password of that world is typed, if it has one.
     Password,
     /// Until that world opens, if they're early.
@@ -128,6 +133,8 @@ pub struct Menu {
     /// Whether typing goes to its seed, rather than its name.
     types_seed: bool,
     pub settings: Settings,
+    /// What the main menu says if a faster graphics card isn't used.
+    pub slow_card: Vec<String>,
     pub character: Character,
     /// The slider that's being dragged.
     dragged: Option<Setting>,
@@ -313,7 +320,7 @@ impl Menu {
         // Creating a world doesn't take naming it or picking a seed.
         let selected = match page {
             Page::New => CREATE,
-            Page::Join | Page::Password => JOIN,
+            Page::Join | Page::Called { .. } | Page::Password => JOIN,
             Page::Release => GO_BACK,
             Page::Character { .. } => DONE,
             _ => 0,
@@ -331,6 +338,7 @@ impl Menu {
             rules: Rules::default(),
             types_seed: false,
             settings,
+            slow_card: Vec::new(),
             character: Character::default(),
             dragged: None,
             selected,
@@ -422,6 +430,11 @@ impl Menu {
                 button(&self.copy_id(), Action::CopyId),
                 button("Back", Action::Show(Page::Play)),
             ],
+            Page::Called { is_listed } => vec![
+                Button { label: "Name".into(), note: self.character.name.clone(), action: Action::Called },
+                button(join, Action::Join),
+                button("Back", Action::Show(Self::before_called(is_listed))),
+            ],
             Page::Opening | Page::Out => vec![button("Cancel", Action::Show(Page::Play))],
             Page::Loading { here } => vec![button("Cancel", Action::Show(Self::before_loading(here)))],
             Page::Password => {
@@ -441,7 +454,7 @@ impl Menu {
                 let back = button("Back", Action::Show(Self::before_settings(paused)));
                 // They're in the pause menu itself, too.
                 let controls = (!paused).then(|| button("Controls", Action::Show(Page::Controls { paused })));
-                Setting::ALL.into_iter().map(row).chain(controls).chain([back]).collect()
+                Setting::in_menu().map(row).chain(controls).chain([back]).collect()
             }
             Page::Character { paused } => {
                 let name = Button { label: "Name".into(), note: self.character.name.clone(), action: Action::Called };
@@ -576,6 +589,11 @@ impl Menu {
         if paused { Page::Paused } else { Page::Settings { paused } }
     }
 
+    /// Where they were when they were asked for their name.
+    fn before_called(is_listed: bool) -> Page {
+        if is_listed { Page::Play } else { Page::Join }
+    }
+
     /// Where to go if a world isn't waited for.
     fn before_loading(here: bool) -> Page {
         if here { Page::Main } else { Page::Play }
@@ -589,6 +607,7 @@ impl Menu {
             Page::New | Page::Join | Page::Release | Page::Password | Page::Opening | Page::Out => {
                 Some(Action::Show(Page::Play))
             }
+            Page::Called { is_listed } => Some(Action::Show(Self::before_called(is_listed))),
             Page::Loading { here } => Some(Action::Show(Self::before_loading(here))),
             Page::Controls { paused } => Some(Action::Show(Self::before_controls(paused))),
             Page::Settings { paused } | Page::Character { paused } => Some(Action::Show(Self::before_settings(paused))),
@@ -721,6 +740,17 @@ impl Menu {
             }
             return true;
         }
+        if let Page::Called { .. } = self.page {
+            if text.is_empty() || text.contains(char::is_control) {
+                return false;
+            }
+            if !self.is_joining {
+                self.character.type_in(text);
+                self.error = None;
+                self.selected = JOIN;
+            }
+            return true;
+        }
         if self.page == Page::Password {
             if text.is_empty() || text.contains(char::is_control) {
                 return false;
@@ -763,6 +793,13 @@ impl Menu {
         if self.page == Page::Join {
             if !self.is_joining {
                 self.address.pop();
+            }
+            return true;
+        }
+        if let Page::Called { .. } = self.page {
+            if !self.is_joining {
+                self.character.name.pop();
+                self.error = None;
             }
             return true;
         }
@@ -876,6 +913,16 @@ impl Menu {
         self.is_returning && left.is_zero()
     }
 
+    /// What it says over the buttons, if anything.
+    fn warned(&self) -> Vec<String> {
+        match (self.page, &self.died) {
+            (Page::Crashed, _) => CRASHED.map(String::from).to_vec(),
+            (_, Some(death)) => vec![death.clone(), come_back(self.back_in())],
+            (Page::Main, None) => self.slow_card.clone(),
+            (_, None) => self.asked.as_ref().map_or_else(Vec::new, warning),
+        }
+    }
+
     pub fn paint(&self, ui: &mut Painter) {
         let size = ui.size;
         if self.globe.is_none() {
@@ -895,13 +942,7 @@ impl Menu {
                 ui.text(x + CONTROLS_INDENT, y, does, WHITE);
             }
         }
-        let warning = match self.page {
-            Page::Crashed => CRASHED.map(String::from).to_vec(),
-            _ => match &self.died {
-                Some(death) => vec![death.clone(), come_back(self.back_in())],
-                None => self.asked.as_ref().map_or_else(Vec::new, warning),
-            },
-        };
+        let warning = self.warned();
         if !warning.is_empty() {
             top -= warning.len() as f32 * WARNING_ROW + 10.0;
         }
@@ -934,7 +975,7 @@ impl Menu {
             Page::New => ("New world", 2.0),
             Page::Play => ("Play", 2.0),
             Page::Release => ("Another version", 2.0),
-            Page::Join | Page::Password => ("Join a server", 2.0),
+            Page::Join | Page::Called { .. } | Page::Password => ("Join a server", 2.0),
             Page::Opening | Page::Out if self.is_late() => ("Waiting for the server", 2.0),
             Page::Opening => ("Opens in", 2.0),
             Page::Out => ("You can come back in", 2.0),
@@ -966,6 +1007,9 @@ impl Menu {
         }
         if self.page == Page::Join {
             ui.centered(top - 18.0, "Once you've joined it, it's in the list", GRAY);
+        }
+        if let Page::Called { .. } = self.page {
+            ui.centered(top - 18.0, "What should others call you?", GRAY);
         }
         if let Page::Loading { .. } = self.page {
             let x = ((size.x - WIDTH) / 2.0).round();
@@ -1140,6 +1184,15 @@ mod tests {
     }
 
     #[test]
+    fn a_death_is_told_of_before_a_slow_card() {
+        let mut menu = Menu::new(Page::Main, Settings::default());
+        menu.slow_card = vec!["Slow".into()];
+        assert_eq!(menu.warned(), ["Slow"]);
+        menu.died = Some("You froze".into());
+        assert_eq!(menu.warned()[0], "You froze");
+    }
+
+    #[test]
     fn the_warning_fits() {
         let mut world = with_worlds(1).worlds.remove(0);
         (world.name, world.release) = ("W".repeat(NAME * 2), Some("10.10.10+".into()));
@@ -1165,7 +1218,7 @@ mod tests {
         let mut menu = Menu::new(Page::Settings { paused: true }, Settings::default());
         let window = (1280, 800);
         let pixel = |x: f32, p: Vec2| (p + Vec2::new(x, 5.0)) * hud::scale(window);
-        for (setting, (_, p)) in Setting::ALL.into_iter().zip(menu.places(Painter::new(window).size)) {
+        for (setting, (_, p)) in Setting::in_menu().zip(menu.places(Painter::new(window).size)) {
             if setting.is_switch() {
                 menu.step(1);
                 assert_eq!(menu.selected(), Action::Switch(setting));
@@ -1347,6 +1400,21 @@ mod tests {
             let menu = Menu::new(Page::Loading { here }, Settings::default());
             assert_eq!((menu.selected(), menu.back()), (Action::Show(before), Some(Action::Show(before))));
             assert_eq!(menu.buttons().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_name_is_typed_before_joining() {
+        for (is_listed, before) in [(true, Page::Play), (false, Page::Join)] {
+            let mut menu = Menu::new(Page::Called { is_listed }, Settings::default());
+            assert!("Ada w".chars().all(|c| menu.type_in(&c.to_string())) && menu.erase() && menu.erase());
+            assert_eq!((menu.character.name.as_str(), menu.selected()), ("Ada", Action::Join));
+            assert!(!menu.type_in("\r"), "Enter joins");
+            assert_eq!(menu.back(), Some(Action::Show(before)));
+            // It's what they're on the way with.
+            menu.is_joining = true;
+            assert!(menu.type_in("m") && menu.erase());
+            assert_eq!(menu.character.name, "Ada");
         }
     }
 

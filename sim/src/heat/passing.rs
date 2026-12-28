@@ -77,6 +77,12 @@ fn find_material(block: Block) -> Option<Material> {
     Some(Material { conductivity, mass })
 }
 
+/// Whether what passes heat to a block doesn't change how warm it is: water is up to `water.rs`, also around something, and a
+/// hot spring is as warm as what comes out of it.
+pub(super) fn stays_as_warm(block: Block, is_in_water: bool) -> bool {
+    block.is_water() || is_in_water || block == Block::HotSpring
+}
+
 /// Whether air and smoke get through a block.
 pub fn lets_air_by(block: Block) -> bool {
     material(block).is_none()

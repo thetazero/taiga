@@ -6,6 +6,7 @@ use crate::animals::Kind;
 use crate::ecology::PECKISH;
 use crate::forage::Plant;
 use crate::hands::FLOUR_PER_DOUGH;
+use crate::regions::kinds::GETS;
 use crate::regions::real;
 use crate::torches::BARK;
 use crate::young::Life;
@@ -64,7 +65,7 @@ impl Block {
 impl Kind {
     /// How many kcal of food it has to eat in a day, if it catches nothing.
     pub(crate) fn must_eat(self) -> f32 {
-        real::needs(self) / self.species().efficiency
+        real::needs(self) / (self.species().efficiency * GETS)
     }
 
     /// How much fuller food with so many kcal makes it, 0 to 1: the bigger it is, the less.
@@ -85,7 +86,7 @@ impl Kind {
 
     /// How many kcal food with so many counts as for those that are only numbers: as much as it gets from that.
     pub(crate) fn counted(self, kcal: f32) -> f32 {
-        kcal * self.species().efficiency
+        kcal * self.species().efficiency * GETS
     }
 
     /// How likely a plant is gone once one ate from it: as much goes missing as it eats. A small one leaves most of it.
@@ -132,7 +133,7 @@ mod tests {
     #[test]
     fn small_animals_eat_only_some_of_a_big_piece() {
         let rat = 1.0 / Kind::Rat.filled_by(1.0);
-        assert!((Kind::Rat.eats_of(10_000.0, 0.0) - rat / 10_000.0).abs() < 1e-5 && rat < 1000.0);
+        assert!((Kind::Rat.eats_of(10_000.0, 0.0) - rat / 10_000.0).abs() < 1e-5 && rat < 2000.0);
         assert!((Kind::Rat.eats_of(rat, 0.5) - 0.5).abs() < 1e-5);
         assert_eq!([(10.0, 0.0), (rat, 1.0)].map(|(kcal, full)| Kind::Rat.eats_of(kcal, full)), [1.0, 0.0]);
     }

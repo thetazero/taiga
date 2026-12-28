@@ -369,12 +369,14 @@ pub struct Host {
 
 impl Host {
     /// Whoever comes before the world is ready, which can take long, is told that it's starting up: see `ready`.
-    /// `ticks` is what to do with how long ticks took, every few seconds.
+    /// `most_public` is how many public waypoints each player can have, and `ticks` is what to do with how long ticks took,
+    /// every few seconds.
     pub fn start(
         start: Start,
         load_radius: i32,
         port: u16,
         guard: Guard,
+        most_public: u32,
         ticks: Option<fn(&Took)>,
     ) -> Result<Self, String> {
         let (to, heard) = channel();
@@ -387,6 +389,7 @@ impl Host {
         let run = move || {
             let begin = || -> Result<Server, String> {
                 let (mut sim, mut saver) = open(start, load_radius, &seen)?;
+                sim.most_public = most_public;
                 // Better to know now if it can't be.
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 let mut server = Server::apart(sim, saver);
@@ -466,6 +469,12 @@ impl Took {
     }
 }
 
+/// What the log says when someone came or left, with how many play now. The world also goes on for those who still load.
+fn logged(what: &str, playing: usize, waits: bool) -> String {
+    let now = if waits { "The world waits until someone's there.".into() } else { format!("Playing now: {playing}.") };
+    format!("{what} {now}").trim_start().into()
+}
+
 /// What to call someone who's here.
 fn name_of(sim: &Sim, player: PlayerId) -> String {
     sim.someone(player).map_or_else(String::new, |someone| called(someone.character).into())
@@ -479,14 +488,16 @@ struct Connection {
     /// Whether they don't have all that they need yet.
     loading: bool,
     teller: Teller,
-    /// What the player does that's yet to be done.
-    todo: VecDeque<Action>,
+    /// What the player does that's yet to be done, and how much news they had seen then.
+    todo: VecDeque<(Action, u64)>,
     /// How many actions have been done.
     heard: u64,
     /// How many steps were left at least in the last so many ticks, and how many to take besides the next.
     least: usize,
     ticks: u32,
     spare: usize,
+    /// Seconds that were skipped here, of less than a tick.
+    skipped: f32,
     paused: bool,
     questions: Vec<Question>,
     /// How much news there was, and how much of that the client has taken in.
@@ -518,6 +529,7 @@ impl Connection {
             least: usize::MAX,
             ticks: 0,
             spare: 0,
+            skipped: 0.0,
             paused: false,
             questions: Vec::new(),
             told: 0,
@@ -538,17 +550,26 @@ impl Connection {
     }
 
     fn steps_left(&self) -> usize {
-        self.todo.iter().filter(|action| matches!(action, Action::Step { .. })).count()
+        self.todo.iter().filter(|(action, _)| matches!(action, Action::Step { .. })).count()
+    }
+
+    /// So many seconds were skipped here. They went on meanwhile, and would be that much ahead from then on.
+    fn lose(&mut self, seconds: f32) {
+        self.skipped += seconds;
+        let ticks = (self.skipped / TICK) as usize;
+        self.skipped -= ticks as f32 * TICK;
+        self.spare += ticks;
     }
 
     /// Do what the player did up to and with their next so many steps. They take those in the next tick.
     fn act(&mut self, sim: &mut Sim, mut steps: usize) {
         while steps > 0
-            && let Some(action) = self.todo.pop_front()
+            && let Some((action, seen)) = self.todo.pop_front()
         {
             self.heard += 1;
             steps -= usize::from(matches!(action, Action::Step { .. }));
-            sim.act(&action);
+            // There's news for each tick.
+            sim.act_seeing(&action, self.told.saturating_sub(seen) as u32);
         }
     }
 
@@ -760,7 +781,15 @@ impl Server {
         self.next += tick;
         if now > self.next + tick * MAX_BEHIND as u32 {
             // Only as far as the client here has already gone.
-            self.next = now.saturating_sub(tick * self.steps_left() as u32);
+            let next = now.saturating_sub(tick * self.steps_left() as u32);
+            let late = std::mem::replace(&mut self.next, next);
+            let lost = self.next.saturating_sub(late).as_secs_f32();
+            for connection in &mut self.connections {
+                self.sim.as_player(connection.player, |sim| sim.hands.owes.wait(lost));
+                if connection.client != HERE {
+                    connection.lose(lost);
+                }
+            }
         }
         true
     }
@@ -812,7 +841,6 @@ impl Server {
                 self.connections.push(Connection { has_come, death: death.flatten(), ..connection });
                 metrics::PLAYERS.set(self.connections.len() as u64);
                 self.tell_one(self.connections.len() - 1, &[]);
-                self.log("Someone joined");
             }
             Heard::Gone(client) => self.part(client),
             Heard::Listed => {
@@ -864,11 +892,15 @@ impl Server {
         if let Some((of, killer)) = died_of.flatten().filter(|_| death.is_none() && has_come) {
             self.say(Said::Event(died(&name_of(&self.sim, player), of, killer.as_deref())));
         }
-        if has_come {
-            self.say(Said::Event(format!("{} left.", name_of(&self.sim, player))));
-        }
+        let left = has_come.then(|| format!("{} left.", name_of(&self.sim, player)));
         self.sim.part(player);
-        self.log("Someone left");
+        if let Some(left) = left {
+            self.log(&left);
+            self.say(Said::Event(left));
+        } else if self.connections.is_empty() {
+            // The last to go was still loading, so it wasn't said that they came.
+            self.log("");
+        }
         if self.connections.is_empty()
             && let Err(error) = self.finish_saving()
         {
@@ -884,10 +916,8 @@ impl Server {
     /// Say what happened, if it's a server without a game.
     fn log(&self, what: &str) {
         if self.here().is_none() {
-            match self.connections.len() {
-                0 => eprintln!("{what}. The world waits until someone's there."),
-                count => eprintln!("{what}. Playing now: {count}."),
-            }
+            let playing = self.connections.iter().filter(|c| c.has_come).count();
+            eprintln!("{}", logged(what, playing, self.connections.is_empty()));
         }
     }
 
@@ -899,7 +929,7 @@ impl Server {
             Request::Frame { paused, seen } => {
                 (connection.paused, connection.seen) = (paused, Some(seen.min(connection.told)))
             }
-            Request::Act(action) => connection.todo.push_back(action),
+            Request::Act(action) => connection.todo.push_back((action, connection.seen.unwrap_or(connection.told))),
             Request::Ask(question) => connection.questions.push(question),
             Request::Finish { .. } if !is_here => {
                 connection.finished = Some(Ok(()));
@@ -939,7 +969,7 @@ impl Server {
     pub fn tick(&mut self) {
         // Someone alone in a world of their own sees what became of them.
         let is_alone = self.connections.len() == 1 && self.here().is_some();
-        let (mut said, mut has_died) = (Vec::new(), false);
+        let (mut said, mut joined, mut has_died) = (Vec::new(), Vec::new(), false);
         for connection in &mut self.connections {
             let death = self.sim.as_player(connection.player, |sim| {
                 // Before they start again.
@@ -951,7 +981,9 @@ impl Server {
             // What they're called is the first that their client says.
             if !connection.has_come && connection.heard > 0 {
                 connection.has_come = true;
-                said.push(Said::Event(format!("{} joined.", name())));
+                let what = format!("{} joined.", name());
+                joined.push(what.clone());
+                said.push(Said::Event(what));
             }
             let death = death.flatten();
             if let Some((of, killer)) = death.as_ref().filter(|_| connection.death.is_none() && !is_alone) {
@@ -964,6 +996,7 @@ impl Server {
             // Those whose connection is stuck aren't sent away yet, but may already be coming back.
             self.tell_door();
         }
+        joined.iter().for_each(|what| self.log(what));
         said.into_iter().for_each(|said| self.say(said));
         let mut noises = Vec::new();
         if self.sim.is_alone() && self.here().is_some_and(|here| here.paused) && !self.sim.has_steps() {
@@ -981,6 +1014,9 @@ impl Server {
                 if !self.sim.all_sleep() {
                     noises.extend_from_slice(&self.sim.noises);
                 }
+            }
+            for death in std::mem::take(&mut self.sim.deaths_of_tame) {
+                self.say(Said::Event(death));
             }
             if self.last_save.elapsed() > SAVE_INTERVAL {
                 self.save();
@@ -1050,6 +1086,15 @@ mod tests {
         (0..1000).for_each(|i| hear(&mut untold, Said::Event(i.to_string())));
         assert_eq!(untold.len(), MOST_SAID);
         assert_eq!(untold.last(), Some(&Said::Event("999".into())));
+    }
+
+    #[test]
+    fn the_log_says_who_came_or_left_and_how_many_are_there() {
+        assert_eq!(logged("Zoë joined.", 2, false), "Zoë joined. Playing now: 2.");
+        assert_eq!(logged("Zoë left.", 0, true), "Zoë left. The world waits until someone's there.");
+        // Someone else still loads, and then gives up.
+        assert_eq!(logged("Zoë left.", 0, false), "Zoë left. Playing now: 0.");
+        assert_eq!(logged("", 0, true), "The world waits until someone's there.");
     }
 
     #[test]

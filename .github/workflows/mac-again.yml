@@ -1,0 +1,38 @@
+name: Mac again
+
+# GitHub gives up on a job that it finds no Mac for within 15 minutes, and then nothing of the release is published.
+# A job can't ask for another try by itself, so this does, until there's a Mac. Anything else that fails is left alone.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  again:
+    # Only after the first try, as this one sees to all those after it.
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Build for Mac again, while there was no Mac
+        shell: bash
+        run: |
+          for _ in {1..15}; do
+            job=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.name == "build (mac)" and .conclusion == "cancelled") | .id')
+            if [ -z "$job" ]; then echo "It wasn't for want of a Mac, or it's built now."; exit 0; fi
+            why=$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')
+            if [[ "$why" != *"not acquired by Runner"* ]]; then echo "Someone cancelled it."; exit 0; fi
+            gh run rerun "$RUN" --failed
+            sleep 60
+            until [ "$(gh run view "$RUN" --json status --jq .status || true)" = completed ]; do sleep 30; done
+          done
+          echo "::error::GitHub still has no Mac for the release."
+          exit 1

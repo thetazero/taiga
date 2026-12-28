@@ -7,6 +7,8 @@ use glam::Vec3;
 const GAP: f32 = 0.001;
 /// How much of them may be in the same place, in square blocks.
 const AREA: f32 = 1e-5;
+/// How far apart to look at whether something hides them, at most. A gap narrower than this may be missed.
+const APART: f32 = 0.02;
 
 type Face = [Vec3; 4];
 
@@ -130,15 +132,21 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u1
             }
             // Where any of it is seen.
             let hiding: Vec<_> = solids.iter().filter(|solid| touch(bounds[i], solid.bounds())).collect();
-            const STEPS: usize = 8;
+            let hides = |solid: &Solid, point: Vec3| solid.contains(point + n * GAP * 1.5);
+            // What hides all corners hides all between them.
+            if hiding.iter().any(|solid| shared.iter().all(|&p| hides(solid, p))) {
+                continue;
+            }
             let (mut area, mut seen) = (0.0, None);
+            let across = shared.iter().map(|p| p.distance(shared[0])).fold(0.0, f32::max);
+            let steps = ((across / APART).ceil() as usize).max(8);
             for k in 1..shared.len() - 1 {
                 let (p, q, r) = (shared[0], shared[k], shared[k + 1]);
-                let each = (q - p).cross(r - p).length() / 2.0 / (STEPS * STEPS) as f32;
-                for (s, t) in (0..STEPS).flat_map(|s| (0..STEPS - s).map(move |t| (s, t))) {
-                    let at = |v: usize| (v as f32 + 0.33) / STEPS as f32;
+                let each = (q - p).cross(r - p).length() / 2.0 / (steps * steps) as f32;
+                for (s, t) in (0..steps).flat_map(|s| (0..steps - s).map(move |t| (s, t))) {
+                    let at = |v: usize| (v as f32 + 0.33) / steps as f32;
                     let point = p + (q - p) * at(s) + (r - p) * at(t);
-                    if !hiding.iter().any(|solid| solid.contains(point + n * GAP * 1.5)) {
+                    if !hiding.iter().any(|solid| hides(solid, point)) {
                         area += each * 2.0;
                         seen = Some(point);
                     }
@@ -179,5 +187,17 @@ mod tests {
         assert_eq!(find(&two(0.01), vec![]), []);
         let lid = Solid::new(Vec3::new(-1.0, 0.9, -1.0), Vec3::new(2.0, 1.1, 2.0));
         assert_eq!(on_top(&find(&two(0.0005), vec![lid])), 0);
+    }
+
+    #[test]
+    fn a_narrow_strip_that_is_not_hidden_is_found() {
+        let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
+        let mut out = Vec::new();
+        for (min, max) in [(Vec3::ZERO, Vec3::ONE), (Vec3::new(0.2, 0.5, -0.1), Vec3::new(0.3, 1.0, 1.1))] {
+            add_box(&mut out, min, max, 0, lit, |p| p);
+        }
+        // All but a strip at either end, like under the lid of a chest.
+        let lid = Solid::new(Vec3::new(0.0, 1.0, 0.03), Vec3::new(1.0, 1.1, 0.97));
+        assert!(find(&out, vec![lid]).iter().any(|f| f.1.y > 0.9));
     }
 }

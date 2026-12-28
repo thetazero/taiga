@@ -21,8 +21,8 @@ const WARY: f32 = 3.0;
 const UNEASY: f32 = 1.0;
 /// The colder it is, the more of them appear: about one in this many seconds for each player, by how many degrees colder it is
 /// than that.
-const UNTIL: f32 = 3000.0;
-/// Each that's already this near to the player, in blocks, makes that half as likely. It's about as far as they walk from: what's
+const UNTIL: f32 = 6000.0;
+/// Each that's already this near to the player, in blocks, makes that a quarter as likely. It's about as far as they walk from: what's
 /// farther away isn't loaded.
 const NEARBY: f32 = 256.0;
 /// How near and far from the player that is, in blocks.
@@ -99,7 +99,7 @@ impl Animal {
 
 /// How many appear around each player per second when it's this cold outdoors, and there are already so many nearby.
 fn appear(outdoors: f32, nearby: usize) -> f32 {
-    (APPEARS - outdoors).max(0.0) / UNTIL * 0.5f32.powi(nearby as i32)
+    (APPEARS - outdoors).max(0.0) / UNTIL * 0.25f32.powi(nearby as i32)
 }
 
 /// Something that gives off heat: where it is, and how much.
@@ -225,12 +225,12 @@ mod tests {
     #[test]
     fn the_more_there_are_the_fewer_appear() {
         assert!((0..20).all(|n| appear(-60.0, n + 1) < appear(-60.0, n)));
-        // If it stayed this cold for a whole year, it'd be 150 without that.
+        // If it stayed this cold for a whole year, it'd be 77 without that.
         let mut there = 0.0;
         for _ in 0..crate::climate::YEAR as u32 {
             there += appear(-60.0, there as usize);
         }
-        assert!((4.0..10.0).contains(&there), "{there}");
+        assert!((3.0..5.0).contains(&there), "{there}");
     }
 
     #[test]

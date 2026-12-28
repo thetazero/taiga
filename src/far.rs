@@ -327,7 +327,7 @@ impl Cell {
         let (x, z) = (x + width / 2, z + width / 2);
         if trees
             && let Some(tree) = land.tree(x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL))
-            && tree.height >= FULL_GROWN
+            && tree.shows_afar()
             && let Some(color) = leaves(tree.species)
         {
             let ground = (tree.y + 1) as f32;
@@ -631,9 +631,6 @@ fn layers(top: f32, bottom: f32, thick: f32, rock: &Rock) -> Vec<(f32, f32, Bloc
     }
     layers
 }
-
-/// Trees that are shorter than this don't show from very far away.
-pub const FULL_GROWN: i32 = 8;
 
 /// The color of a tree's leaves, if it has any.
 pub fn leaves(species: Species) -> Option<[u8; 4]> {

@@ -20,6 +20,7 @@ use crate::geese::{Flock, Plan, Raft};
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::herding::{Gathering, Headway};
+use crate::hindsight::flown_since;
 use crate::item::Item;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
@@ -55,6 +56,9 @@ use std::sync::Arc;
 
 pub const KILLED_BY_WOLVES: &str = "Wolves killed you.";
 pub const KILLED_BY_BEAR: &str = "A bear killed you.";
+/// These only kill animals.
+pub(crate) const KILLED_BY_EAGLE: &str = "An eagle killed you.";
+pub(crate) const KILLED_BY_OWL: &str = "An owl killed you.";
 
 /// How much lower than its size an animal is for what it bumps into, so that it fits where `paths` has it go.
 const DUCKS: f32 = 0.01;
@@ -451,6 +455,9 @@ pub struct Animal {
     /// Whether its bed is too cold for it, and it would rather be in a burrow: see `cold`.
     #[serde(skip)]
     pub(crate) shuns_bed: bool,
+    /// What it was wounded to death by, and what the player who did that is called, until others are told.
+    #[serde(skip)]
+    pub(crate) died_of: Option<(&'static str, Option<String>)>,
     /// How warm it feels where it is: see `cold`.
     #[serde(skip)]
     pub(crate) feels: f32,
@@ -1703,10 +1710,10 @@ impl Animals {
         self.flocks.iter_mut().for_each(Flock::hold_still);
     }
 
-    /// Take a goose that's between two points out of its flock, to be hit like any other.
-    pub(crate) fn single_out(&mut self, from: Point, to: Point) {
+    /// Take a goose that was between two points so many ticks ago out of its flock, to be hit like any other.
+    pub(crate) fn single_out(&mut self, from: Point, to: Point, ago: u32) {
         let (direction, far) = ((to - from).normalize_or_zero(), from.distance(to));
-        let is_hit = |g: &Animal| g.hit(from, direction).is_some_and(|d| d <= far);
+        let is_hit = |g: &Animal| g.hit(from + flown_since(g.velocity, ago), direction).is_some_and(|d| d <= far);
         for flock in &mut self.flocks {
             if let Some(i) = flock.geese.iter().position(is_hit) {
                 self.all.push(flock.geese.remove(i));
@@ -1919,7 +1926,9 @@ impl Sim {
             let was_dead = animal.is_dead();
             self.chill_animal(animal);
             // They all get here once they're dead, before they're gone.
-            self.animals.ecology.tally.note_death(animal, was_dead);
+            if let Some(why) = Why::died(animal, was_dead) {
+                self.note_death(animal, why);
+            }
             let walked = animal.walked;
             if animal.kind.swims() && !animal.is_dead() {
                 self.startle(animal);
@@ -2965,7 +2974,6 @@ impl Sim {
         if let Some(weapon) = weapon {
             self.wear_tool(weapon, 1);
         }
-        self.hands.both_swing = second.is_some();
         if let Some(knife) = second {
             damage += second_hurts(knife);
             // What's worn is the one in the main hand, if they're the same.

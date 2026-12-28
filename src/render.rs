@@ -12,6 +12,8 @@ use crate::flames;
 use crate::flow::{self, Flow};
 use crate::friends;
 use crate::globe;
+use crate::gpu_times::GpuTimes;
+use crate::graphics::Graphics;
 use crate::hud;
 use crate::light::{self, Lights};
 use crate::map::{self, Cartographer};
@@ -114,6 +116,7 @@ pub fn open_gpu(
     }))
     .expect("no usable GPU");
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: adapter.features() & GpuTimes::FEATURES,
         // There are more than the 256 of the defaults, which any GPU for desktops has room for.
         required_limits: wgpu::Limits { max_texture_array_layers: textures::LAYER_COUNT, ..Default::default() },
         ..Default::default()
@@ -196,7 +199,7 @@ pub struct Camera {
 impl Camera {
     /// What the player sees, `t` (0 to 1) of the way from the last tick to this one. `playing` is whether they're
     /// in the world, rather than its being only the view behind a menu. `flow` is what's known of the water around, and
-    /// `from` is as of `Renderer::here`.
+    /// `from` is as of `Renderer::here`. The size of the window is in pixels.
     pub fn of_player(
         sim: &Sim,
         lights: &Lights,
@@ -206,10 +209,12 @@ impl Camera {
         perspective: Perspective,
         t: f32,
         playing: bool,
+        window: (u32, u32),
     ) -> Self {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
         let view = Viewpoint::new(sim, perspective, wider, t);
         let seen_from = view.eye;
+        let screen = needs::Screen::new(&view, field_of_view, window);
         let eye = going_on(from, seen_from);
         let mut cold = Cold::of_player(sim, t);
         if !view.is_first() {
@@ -255,7 +260,7 @@ impl Camera {
             creatures: [friends::paint(sim, lights, &view, t), dragons::bolts(sim, lights, t)].concat(),
             names: friends::names(sim, seen_from, t)
                 .into_iter()
-                .chain(if playing { needs::names(sim, seen_from, t) } else { Vec::new() })
+                .chain(if playing { needs::names(sim, &screen, t) } else { Vec::new() })
                 .map(|(from_eye, name)| (eye + from_eye, name))
                 .collect(),
             hitboxes: Vec::new(),
@@ -271,7 +276,7 @@ impl Camera {
                 flames::sparks(sim, seen_from, t),
                 falling::paint(sim, lights, seen_from, t),
                 bees::paint(sim, lights, seen_from, t),
-                if playing { needs::paint(sim, lights, seen_from, t) } else { Vec::new() },
+                if playing { needs::paint(sim, lights, &screen, t) } else { Vec::new() },
             ]
             .concat(),
             lids: boats::lids(sim, seen_from, t),
@@ -489,6 +494,7 @@ pub struct Renderer {
     pub sight: Sight,
     pub perspective: Perspective,
     pub debug: Debug,
+    pub graphics: Graphics,
     /// Whether to show who's on the server.
     pub lists_players: bool,
     thermal: Thermal,
@@ -526,6 +532,8 @@ pub struct Renderer {
     /// Of the world's changes.
     log: LogReader,
     meshes: Meshing,
+    /// Only while someone wants to know.
+    pub gpu_times: Option<GpuTimes>,
 }
 
 impl Renderer {
@@ -571,6 +579,7 @@ impl Renderer {
             sight: Sight::default(),
             perspective: Perspective::default(),
             debug: Debug::default(),
+            graphics: Graphics::default(),
             lists_players: false,
             thermal,
             stress,
@@ -578,7 +587,7 @@ impl Renderer {
             flow_texture,
             flow: Flow::default(),
             map_texture,
-            cartographer: Cartographer::new(land.clone()),
+            cartographer: Cartographer::new(),
             bind_group,
             depth_bind_group,
             layout,
@@ -599,6 +608,7 @@ impl Renderer {
             breaking: None,
             log: LogReader::default(),
             meshes: start_meshing(),
+            gpu_times: None,
             device,
             queue,
         }
@@ -610,7 +620,7 @@ impl Renderer {
         self.lights.0.clear();
         self.far = Far::new(land.clone());
         self.cover = cover::Around::default();
-        self.cartographer = Cartographer::new(land.clone());
+        self.cartographer = Cartographer::new();
         self.near_distance = 0.0;
         self.near_settled = false;
         self.meshing.clear();
@@ -753,7 +763,7 @@ impl Renderer {
         answers
     }
 
-    /// What to ask about the world, for the views of what can't be seen. Only once the answers to the last questions are
+    /// What to ask about the world, for the map and the views of what can't be seen. Only once the answers to the last questions are
     /// there: see `learn`.
     pub fn ask(&mut self, sim: &Sim) -> Vec<Question> {
         let mut questions = self.flow.ask(sim, self.sight == Sight::Flow);
@@ -767,6 +777,7 @@ impl Renderer {
         } else {
             self.stress.forget(&self.queue);
         }
+        questions.extend(self.cartographer.ask());
         questions
     }
 
@@ -779,6 +790,9 @@ impl Renderer {
         }
         if let Some(columns) = self.flow.learn(answer) {
             write_map(&self.queue, &self.flow_texture, bytemuck::cast_slice(&columns));
+        }
+        if let Answer::Map(news) = answer {
+            self.cartographer.learn(news);
         }
     }
 
@@ -797,7 +811,7 @@ impl Renderer {
 
     /// Draw the land that the map will show when it's opened here, unless that's done already. Doesn't block.
     pub fn prepare_map(&mut self, sim: &Sim) {
-        let map = map::Map::new(sim.player.pos.raw(), glam::Vec2::ZERO);
+        let map = map::Map::new(sim.player.pos.raw(), glam::Vec2::ZERO, self.settings);
         self.draw_land(map.seen(&hud::Layout::new(self.size)), sim, false);
     }
 
@@ -849,18 +863,21 @@ impl Renderer {
     /// What the player sees, `t` (0 to 1) of the way from the last tick to this one. `playing` as in `Camera::of_player`.
     pub fn camera(&self, sim: &Sim, t: f32, playing: bool) -> Camera {
         let field_of_view = self.settings.field_of_view();
+        let (lights, flow, perspective) = (&self.lights, &self.flow, self.perspective);
         let mut camera =
-            Camera::of_player(sim, &self.lights, &self.flow, self.here, field_of_view, self.perspective, t, playing);
+            Camera::of_player(sim, lights, flow, self.here, field_of_view, perspective, t, playing, self.size);
         camera.cold.glow = self.glow.shown;
         let View { from_eye, .. } = camera.view(field_of_view, self.aspect());
         let eye = camera.from.eye;
+        let mut creatures = std::mem::take(&mut camera.creatures);
         let is_seen = |animal: &Animal| {
             let (at, reach) = (animal.pos - eye, Vec3::splat(animals::reach(animal)));
             let (min, max) = (at - reach, at + reach);
             is_visible((min, max), &from_eye) && !camera.is_hidden((camera.eye + min, camera.eye + max))
         };
-        let animals = animals::paint(sim, &self.lights, t, is_seen);
-        camera.creatures.extend(animals);
+        let pixel = 2.0 * (field_of_view.to_radians() / 2.0).tan() / self.size.1 as f32;
+        animals::paint(&mut creatures, sim, &self.lights, (eye, camera.from.direction), pixel, t, is_seen);
+        camera.creatures = creatures;
         // Nor can names be read where snow hides who has them.
         let mut names = std::mem::take(&mut camera.names);
         names.retain(|&(at, _)| !camera.is_hidden((at, at)));
@@ -882,11 +899,11 @@ impl Renderer {
     ) {
         let told = self.told(sim);
         self.debug.frames.count(Instant::now());
-        let (debug, lists_players) = (self.debug, self.lists_players);
+        let (debug, lists_players, card) = (self.debug, self.lists_players, self.graphics.card.clone());
         self.draw(target, camera, |size, view| {
             let Some(screen) = screen else { return Vec::new() };
             // Under all else.
-            let mut out = debug::paint(debug, sim, screen, size, view, &camera.hitboxes);
+            let mut out = debug::paint(debug, &card, sim, screen, size, view, &camera.hitboxes);
             out.extend(hud::paint(sim, screen, size, view, &camera.from, &camera.names, told, chat));
             if lists_players {
                 let mut ui = hud::Painter::new(size);
@@ -1009,6 +1026,11 @@ impl Renderer {
         let plain = self.sight == Sight::Plain;
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        let done = |pass: &mut wgpu::RenderPass, parts: u32| {
+            if let Some(times) = &self.gpu_times {
+                times.done(pass, parts);
+            }
+        };
         let start = |pass: &mut wgpu::RenderPass| {
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -1038,19 +1060,24 @@ impl Renderer {
                 ..Default::default()
             });
             start(&mut pass);
+            done(&mut pass, 0);
             // First, because it hides what's behind it.
             pass.set_pipeline(self.pipelines.of(Kind::Held));
             draw(&mut pass, &hand);
+            done(&mut pass, 1);
             pass.set_pipeline(self.pipelines.of(Kind::Solid));
             for (_, chunk) in &visible {
                 draw(&mut pass, &chunk.solid);
             }
+            done(&mut pass, 2);
             draw(&mut pass, &creatures);
             draw(&mut pass, &items);
+            done(&mut pass, 3);
             if plain {
                 pass.set_pipeline(self.pipelines.of(Kind::Snow));
                 camera.precipitation.vertices(precipitation::SNOW).for_each(|flakes| pass.draw(flakes, 0..1));
             }
+            done(&mut pass, 4);
             let is_shown = |bounds| is_visible(bounds, &view_proj) && !camera.is_hidden(bounds);
             for (pos, tile) in self.far.shown().filter(|(pos, _)| is_shown(pos.bounds())) {
                 let Some(FarTile { faces, counts }) = tile else { continue };
@@ -1071,8 +1098,10 @@ impl Renderer {
                     start += count;
                 }
             }
+            done(&mut pass, 5);
             pass.set_pipeline(self.pipelines.of(Kind::Sky));
             pass.draw(0..3, 0..1);
+            done(&mut pass, 6);
             pass.set_pipeline(self.pipelines.of(Kind::Lid));
             draw(&mut pass, &lids);
         }
@@ -1114,6 +1143,7 @@ impl Renderer {
             draw(&mut pass, &ghost);
             pass.set_pipeline(self.pipelines.of(Kind::Room));
             draw(&mut pass, &room);
+            done(&mut pass, 7);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1126,11 +1156,16 @@ impl Renderer {
                 ..Default::default()
             });
             start(&mut pass);
+            done(&mut pass, 8);
             pass.set_pipeline(self.pipelines.of(Kind::Cold));
             pass.draw(0..3, 0..1);
             pass.set_bind_group(1, &self.depth_bind_group, &[]);
             pass.set_pipeline(self.pipelines.of(Kind::Hud));
             draw(&mut pass, &hud);
+            done(&mut pass, 9);
+        }
+        if let Some(times) = &self.gpu_times {
+            times.finish(&self.device, &mut encoder);
         }
         self.queue.submit([encoder.finish()]);
     }

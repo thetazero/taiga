@@ -364,7 +364,9 @@ impl World {
         for pos in self.unsurveyed.iter().copied().take(most).collect::<Vec<_>>() {
             self.unsurveyed.remove(&pos);
             if let Some(chunk) = self.known_chunk(pos) {
-                self.land.resurvey(pos, &chunk, self.trees_in_chunk(pos));
+                if let Some(survey) = self.land.resurvey(pos, &chunk, self.trees_in_chunk(pos)) {
+                    self.chunks.atlas.put(pos, &survey.cells());
+                }
             }
         }
     }
@@ -775,6 +777,7 @@ impl World {
         wanted.into_iter().for_each(|pos| self.load_chunk(pos));
         self.tell_of_chunks();
         self.survey(SURVEYS);
+        self.chunks.atlas.go_on();
         self.catch_up_near(centers);
         self.grow_near(centers);
         if self.chunks.move_to(centers) {

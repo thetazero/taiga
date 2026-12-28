@@ -44,7 +44,7 @@ impl Item {
             Item::Coal => 0.65,
             // As a nugget makes an ingot.
             Item::Nugget(_) | Item::Ingot(_) => INGOT,
-            Item::Hide | Item::Fur | Item::Fat | Item::Bone | Item::Reeds => 0.1,
+            Item::Fur | Item::Fat | Item::Bone | Item::Reeds => 0.1,
             Item::Meat(meat, cure) => meat.weight(cure),
             Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
             Item::Dough | Item::Honey | Item::Cheese => 0.05,

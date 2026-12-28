@@ -28,6 +28,8 @@ pub(crate) const SUFFOCATED: &str = "You suffocated.";
 pub(crate) const FELL: &str = "You fell to your death.";
 pub(crate) const CRUSHED: &str = "You were crushed.";
 pub(crate) const STARVED: &str = "You starved.";
+/// Only animals do.
+pub(crate) const AGED: &str = "You died of old age.";
 
 /// What the player died of, from a save or a server. If it's no longer in the game, they froze.
 pub(crate) fn death_named(death: &str) -> &'static str {
