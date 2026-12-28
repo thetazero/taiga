@@ -8,7 +8,7 @@ use crate::animals::{Animal, Kind, flees_at};
 use crate::body::{Body, GAP};
 use crate::food::Batch;
 use crate::sound::Material;
-use crate::{Item, Player, Point, Sim, Sound, TICK, heading, load};
+use crate::{Input, Item, Player, Point, Sim, Sound, TICK, heading, load};
 use glam::Vec3;
 
 /// How fast it trots, in blocks per second.
@@ -20,8 +20,9 @@ const RESTS: f32 = 0.3;
 const SADDLE: f32 = 0.63;
 /// How far behind its middle that is, in blocks.
 const BACK: f32 = 0.2;
-/// How far over that their head reaches, and how wide they are, in blocks.
-const RIDER: (f32, f32) = (0.5, 1.25);
+/// How wide the room is that they need, around its middle, and how far over the saddle their head reaches, in blocks. It's wide
+/// enough for them however it turns, but no wider than the animal, or they'd hold on to walls.
+const RIDER: (f32, f32) = (0.9, 1.25);
 /// Who gets off isn't put any nearer to its middle than that, if there's room elsewhere.
 const ASIDE: f32 = 0.9;
 
@@ -41,9 +42,11 @@ impl Animal {
         self.pos + (Vec3::Y * SADDLE * self.size().1 - heading::ahead(self.yaw) * BACK)
     }
 
-    /// All of who rides it but their legs.
+    /// The room that all of who rides it needs but their legs, whichever way it faces: or it couldn't turn around under
+    /// something low.
     fn rider(&self) -> Body {
-        Body { pos: self.saddle() + Vec3::Y * 0.4, width: RIDER.0, height: RIDER.1 - 0.4, ..self.body() }
+        let up = SADDLE * self.size().1 + 0.4;
+        Body { pos: self.pos + Vec3::Y * up, width: RIDER.0, height: RIDER.1 - 0.4, ..self.body() }
     }
 }
 
@@ -120,10 +123,12 @@ impl Sim {
         true
     }
 
-    /// What the player rides goes where they want, before they're put on its back.
+    /// What the player rides goes where they want, before they're put on its back. It stands still for one who isn't up, like at
+    /// the end of the winter.
     pub(crate) fn ride(&mut self) {
         let Some(i) = self.mount() else { return };
-        let (input, load) = (self.doing, self.inventory.load());
+        let input = if self.is_up() { self.doing } else { Input::default() };
+        let load = self.inventory.load();
         let way = self.player.heads(input.walk);
         let animal = &mut self.animals.all[i];
         let gallops = input.run && way != Vec3::ZERO;
@@ -176,8 +181,9 @@ mod tests {
     use crate::damage::{Damage, Harm, Victim};
     use crate::made;
     use crate::player::WALK_SPEED;
+    use crate::sleds::Puller;
     use crate::tame::AnimalClick;
-    use crate::{Block, Input, TICK_RATE};
+    use crate::{Block, TICK_RATE};
     use glam::{IVec3, Vec2};
 
     /// Someone who looks at a tame moose, on open ground.
@@ -287,6 +293,49 @@ mod tests {
         (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
         assert!((sim.animals.all[0].pos - Point::from(p.as_vec3())).z > 1.0, "{}", sim.animals.all[0].pos);
         assert!(sim.player.rides.is_some());
+    }
+
+    #[test]
+    fn it_turns_around_under_something_low() {
+        let mut sim = riding();
+        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -3);
+        (-3..=3).for_each(|x| sim.world.set(p + IVec3::X * x, Block::Planks));
+        [-3, 3].iter().flat_map(|&x| [1, 2].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
+            sim.world.set(p + d, Block::Planks);
+        });
+        (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
+        let before = sim.animals.all[0].pos;
+        sim.player.yaw += std::f32::consts::PI;
+        (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
+        let went = (sim.animals.all[0].pos - before).z;
+        assert!(went > 2.0, "{went}");
+    }
+
+    #[test]
+    fn it_stands_still_at_the_end_of_the_winter() {
+        let mut sim = riding();
+        // Someone else plays on, or it would all stop.
+        sim.join(crate::PlayerId(9));
+        (0..30).for_each(|_| sim.tick(&walk()));
+        sim.won = true;
+        (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
+        let moose = &sim.animals.all[0];
+        assert!(moose.previous_pos.distance(moose.pos) < 0.001 && sim.player.rides.is_some());
+        // It dies meanwhile.
+        sim.harm(Victim::Animal(0), Harm::accident(Damage::Pure, 1000.0, crate::vitals::FELL, None));
+        (0..3).for_each(|_| sim.tick(&Input::default()));
+        assert_eq!((sim.player.rides, sim.player.seated), (None, false));
+    }
+
+    #[test]
+    fn one_that_pulls_a_sled_can_be_saddled() {
+        let mut sim = before();
+        sim.sleds.push(crate::Sled::at(sim.player.pos.raw() + Vec3::X * 3.0, 0.0));
+        sim.inventory.add(Item::Saddle, 1);
+        for puller in [Puller::Animal(77), Puller::Player(sim.id)] {
+            sim.sleds[0].pulled = Some(puller);
+            assert_eq!(sim.click_on_animal(), Some(AnimalClick::PutSaddleOn(0)));
+        }
     }
 
     #[test]

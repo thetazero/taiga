@@ -1034,8 +1034,8 @@ impl Sim {
             if leaves && sim.player.seated {
                 sim.leave_seat();
             }
-            sim.ride();
         });
+        self.each(Self::ride);
         for i in 0..self.boats.len() {
             let boat = &self.boats[i];
             let (mut bears, mut standing, mut input) = (Vec::new(), Vec::new(), Input::default());
@@ -1133,6 +1133,9 @@ impl Sim {
         let seat = self.boats.iter().find_map(|b| b.seat_of(self.id).map(|(s, n)| b.place(b.room_at(s, n))));
         let in_cart = self.cart_seat();
         let seat = seat.or(in_cart).or_else(|| self.chair_seat()).or_else(|| self.saddle_seat());
+        if self.lost_mount() {
+            self.player.rides = None;
+        }
         // Their chair may not be loaded yet.
         self.player.seated = seat.is_some() || self.player.chair.is_some();
         if let Some(seat) = seat {

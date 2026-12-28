@@ -141,8 +141,11 @@ impl Sim {
 
     /// What a click does with the animal that's looked at, if anything. The first of these that there is comes first.
     pub(crate) fn click_on_animal(&self) -> Option<AnimalClick> {
+        // Whoever has a saddle in hand means that, whatever it pulls.
+        let saddle = self.to_saddle().filter(|click| matches!(click, AnimalClick::PutSaddleOn(_)));
         let harness = self.to_harness().map(|(i, sled, ties)| AnimalClick::Harness(i, sled, ties));
-        harness
+        saddle
+            .or(harness)
             .or_else(|| self.to_feed().map(|(i, item)| AnimalClick::Feed(i, item)))
             .or_else(|| self.to_milk().map(|(i, vessel)| AnimalClick::Milk(i, vessel)))
             .or_else(|| self.to_saddle())
