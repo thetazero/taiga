@@ -513,11 +513,12 @@ impl Sim {
 
     #[cfg(test)]
     pub(crate) fn use_hands(&mut self, input: &Input) {
-        self.use_hands_as(input, &Did::default(), 0);
+        self.use_hands_as(input, &Did::default(), Motion::of(&self.player), 0);
     }
 
-    /// What the player's hands do in a step, of which their client may have said some. What they saw then was so many ticks ago.
-    pub(crate) fn use_hands_as(&mut self, input: &Input, did: &Did, ago: u32) {
+    /// What the player's hands do in a step. Their client may have said some of it, which they did from there. What they saw
+    /// then was so many ticks ago.
+    pub(crate) fn use_hands_as(&mut self, input: &Input, did: &Did, from: Motion, ago: u32) {
         self.eat(input);
         self.hands.swing = go_on(self.hands.swing);
         // Or it would keep them from hitting with what they hold by now.
@@ -544,7 +545,7 @@ impl Sim {
         if !self.told_uses {
             blow.iter().for_each(|blow| self.deal(blow, 0));
         } else if let Some(blow) = &did.blow {
-            self.deal_told(blow, ago);
+            self.deal_told(blow, from, ago);
         }
         self.hands.needs = None;
         let digs = dig && !aims;
@@ -583,7 +584,7 @@ impl Sim {
             _ => self.hands.stop_digging(),
         }
         if let Some(pos) = did.dug {
-            self.dig_as_told(pos);
+            self.dig_as_told(pos, from);
         }
 
         if input.use_held {
@@ -595,7 +596,7 @@ impl Sim {
         self.hands.picking &= input.use_held && !pressed;
         self.hands.feeding &= input.use_held && !pressed;
         self.hands.until_next_use -= TICK;
-        if did.used.is_some_and(|used| self.use_as_told(used)) {
+        if did.used.is_some_and(|used| self.use_as_told(used, from)) {
             self.hands.until_next_use = PLACE_INTERVAL;
             return;
         }
@@ -630,9 +631,10 @@ impl Sim {
     }
 
     /// The player dug that out, as their client says.
-    fn dig_as_told(&mut self, pos: IVec3) {
+    fn dig_as_told(&mut self, pos: IVec3, from: Motion) {
         let time = self.world.outermost(pos).map(|dug| time_with(dug, self.inventory.held()).0);
-        let may = reaches(self.player.eye(1.0), pos)
+        let way = (self.player.yaw, self.player.pitch);
+        let may = reaches(self.standing(from, way, |sim| sim.player.eye(1.0)), pos)
             && self.is_dug_ahead(pos)
             && time.is_some_and(|time| self.hands.limits.allow(Doing::Dig, time));
         if may {
@@ -644,11 +646,11 @@ impl Sim {
 
     /// What's in hand was used, or a door, as the player's client says. Returns whether it's still for that to say: something else
     /// may be there by now.
-    fn use_as_told(&mut self, used: Use) -> bool {
+    fn use_as_told(&mut self, used: Use, from: Motion) -> bool {
         if !(used.yaw + used.pitch).is_finite() {
             return false;
         }
-        self.standing(Motion::of(&self.player), (used.yaw, used.pitch), |sim| {
+        self.standing(from, (used.yaw, used.pitch), |sim| {
             let is_told = sim.click(Some(used.target), used.pressed).is_some_and(|click| click.is_done_ahead());
             if !is_told {
                 return false;
@@ -1609,7 +1611,8 @@ mod tests {
         let mut sim = crate::made::sim(1, 1);
         let pos = sim.player.pos.floor().as_ivec3() - IVec3::Y;
         let target = Target { pos, front: pos + IVec3::Y };
-        assert!(!sim.use_as_told(Use { target, pressed: true, yaw: f32::NAN, pitch: 0.0 }));
+        let from = Motion::of(&sim.player);
+        assert!(!sim.use_as_told(Use { target, pressed: true, yaw: f32::NAN, pitch: 0.0 }, from));
         assert!(sim.player.yaw.is_finite());
     }
 

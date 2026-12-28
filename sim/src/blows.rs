@@ -198,7 +198,7 @@ impl Sim {
     }
 
     /// The same as `deal` for what the player's client said, if that can be.
-    pub(crate) fn deal_told(&mut self, blow: &Blow, ago: u32) {
+    pub(crate) fn deal_told(&mut self, blow: &Blow, from: Motion, ago: u32) {
         let (is_right, (doing, takes)) = match blow.what {
             What::Strike => (true, (Doing::Hit, HIT_INTERVAL)),
             What::Throw(item) => (item.is_spear(), (Doing::Aim, AIM)),
@@ -210,7 +210,7 @@ impl Sim {
         };
         let way = (blow.yaw, blow.pitch);
         if is_right && (way.0 + way.1).is_finite() && self.hands.limits.allow(doing, takes) {
-            self.standing(Motion::of(&self.player), way, |sim| sim.deal(blow, ago));
+            self.standing(from, way, |sim| sim.deal(blow, ago));
         }
     }
 }
@@ -248,7 +248,8 @@ mod tests {
         sim.inventory.select(1);
         let blow = Blow { what: What::Throw(Item::Spear), yaw: 0.0, pitch: 0.0 };
         sim.told_uses = true;
-        sim.use_hands_as(&Input::default(), &Did { blow: Some(blow), ..Did::default() }, 0);
+        let from = Motion::of(&sim.player);
+        sim.use_hands_as(&Input::default(), &Did { blow: Some(blow), ..Did::default() }, from, 0);
         assert!(sim.line.is_none() && sim.drops.iter().any(|drop| drop.flying));
     }
 

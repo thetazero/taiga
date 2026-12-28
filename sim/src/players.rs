@@ -718,13 +718,17 @@ impl Sim {
             let now = (Motion::of(&self.player), (self.player.yaw, self.player.pitch));
             // If something else moved them since, like a chair that they sat down on, their client didn't know.
             let told = went.map(|w| w.0).filter(|w| !is_moved && (w.is_near(last) || w.is_near(self.player.pos)));
-            let from = told.unwrap_or(now.0);
-            last = from.pos;
+            let theirs = told.unwrap_or(now.0);
+            last = theirs.pos;
+            // As with their steps, only the server knows where a ride has them by now, and what else is on it.
+            let from = if self.walks() { theirs } else { now.0 };
             let is_known = went.is_some() && !is_moved;
             // Whoever says that they took more steps than there was time for does nothing in those.
             let has_time = self.hands.limits.step(input.dig);
             if has_time && self.is_up() && !self.sleeps_on(&input) {
-                self.standing(from, if is_known { way } else { now.1 }, |sim| sim.use_hands_as(&input, &did, ago));
+                self.standing(from, if is_known { way } else { now.1 }, |sim| {
+                    sim.use_hands_as(&input, &did, theirs, ago);
+                });
             }
             for Later { action, way, ago } in then {
                 let from = if Motion::of(&self.player) == now.0 { from } else { Motion::of(&self.player) };
@@ -793,6 +797,25 @@ mod tests {
     use crate::{Block, DAY, Item, made};
 
     const FRIEND: PlayerId = PlayerId(5);
+
+    #[test]
+    fn what_someone_does_on_a_ride_is_done_where_that_is_by_now() {
+        for seated in [false, true] {
+            let mut sim = made::sim(1, 1);
+            sim.inventory = Inventory::default();
+            sim.inventory.add(Item::Rock, 1);
+            sim.drops.clear();
+            sim.player.seated = seated;
+            sim.hands.limits.wait(TICK);
+            let behind = Motion { pos: sim.player.pos + Vec3::NEG_X * 2.0, ..Motion::of(&sim.player) };
+            let throw = Later { action: Action::Throw { all: true }, way: (0.0, 0.0), ago: 0 };
+            sim.steps =
+                vec![Step { went: Some((behind, sim.moves)), then: vec![throw], ..Step::here(Input::default()) }];
+            sim.do_steps();
+            let from = if seated { sim.player.pos } else { behind.pos };
+            assert!(sim.drops[0].pos.xz().distance(from.xz()) < 1.0, "seated: {seated}");
+        }
+    }
 
     /// Two on flat land, this far from each other.
     fn two(apart: f32) -> Sim {
