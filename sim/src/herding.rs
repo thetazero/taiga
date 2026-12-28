@@ -287,11 +287,7 @@ impl Sim {
                     if self.have_looked_enough() || self.world.awaits_footing() {
                         return None;
                     }
-                    let far = |p: &&Point| p.distance(middle);
-                    let from = all.iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(&middle);
-                    let (way, looked) = self.world.way_over_land(&Animal::at(kind, *from).gait(), *from, to, room);
-                    self.animals.looks.set(self.animals.looks.get() + looked);
-                    Some(way)
+                    self.way_for_herd(kind, (&all, middle), to, room)
                 };
                 if headway.go_on(middle.xz(), room, (2 * rest > all.len(), ticks), looks) {
                     lost.push(tag);
@@ -314,6 +310,28 @@ impl Sim {
         // Always in the same order.
         lost.sort_unstable();
         lost.into_iter().for_each(|tag| self.populations.move_on(tag, false));
+    }
+
+    /// The way for a herd to so near a point: from whoever is nearest to its middle and gets there. The rest may be stuck, as on
+    /// a ledge. Returns `Some(None)` if there's none, or `None` if it has to look on later.
+    fn way_for_herd(
+        &self,
+        kind: Kind,
+        (all, middle): (&[Point], Point),
+        to: Flat,
+        room: f32,
+    ) -> Option<Option<Vec<Flat>>> {
+        let mut all = all.to_vec();
+        all.sort_by(|a, b| a.distance(middle).total_cmp(&b.distance(middle)));
+        for from in all {
+            let (way, looked) = self.world.way_over_land(&Animal::at(kind, from).gait(), from, to, room);
+            self.animals.looks.set(self.animals.looks.get() + looked);
+            // It isn't stuck if it looked far, so the others won't get there either.
+            if way.is_some() || self.have_looked_enough() {
+                return Some(way);
+            }
+        }
+        Some(None)
     }
 
     /// A herd that finds nothing where it is goes to where it gets at the most near there. If there isn't enough, as under deep
@@ -710,6 +728,26 @@ mod tests {
         };
         assert_eq!([0.7, 1.0].map(|food| goes_on(&mut sim, food, 0.0)), [false, true]);
         assert!(goes_on(&mut sim, 0.7, 25.0), "it's too far behind");
+    }
+
+    #[test]
+    fn a_herd_finds_its_way_though_the_one_in_its_middle_is_stuck() {
+        let (mut sim, _) = walk(herd(3.0), 400.0, 1.0 / crate::TICK_RATE);
+        while sim.world.awaits_footing() {
+            sim.world.look_for_footing();
+        }
+        let free = sim.animals.all[0].pos;
+        let on_ground = |at: Point| sim.world.place_to_stand(at).expect("it's a field");
+        let (stuck, to) = (on_ground(free + Vec3::X * 5.0), on_ground(free + Vec3::X * 15.0));
+        // Up on a pillar.
+        let foot = stuck.floor().as_ivec3();
+        (0..8).for_each(|y| sim.world.put(foot + IVec3::Y * y, Block::Stone));
+        let stuck = stuck + Vec3::Y * 8.0;
+        let finds = |all: &[Point]| {
+            sim.animals.looks.set(0);
+            sim.way_for_herd(Kind::Deer, (all, stuck), to.xz(), 2.0).unwrap().is_some()
+        };
+        assert_eq!([finds(&[stuck]), finds(&[stuck, free])], [false, true]);
     }
 
     #[test]

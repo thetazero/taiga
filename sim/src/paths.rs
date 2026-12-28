@@ -217,7 +217,8 @@ impl Route {
             // It falls the rest of the way. In loose snow, it floats over where it goes, but for the end.
             let lowest = match world.is_full_of_loose_snow(p) {
                 true if self.goal == Some(p) => -2.0 * GAP,
-                true => f32::NEG_INFINITY,
+                // Not while it's still on a branch over that.
+                true => -0.3 - world.loose_snow_over(p, pos.y) as f32,
                 false => -1.3,
             };
             if to.with_y(0.0).length() > ARRIVES || !(lowest..0.7).contains(&rise(world, pos, p, deep)) {
@@ -231,6 +232,13 @@ impl Route {
         let flat = |p: Point| p.with_y(0.0);
         let aim = along(flat(self.from), flat(center(next)), flat(pos), AHEAD);
         Some((next, (aim - flat(pos)).normalize_or_zero()))
+    }
+}
+
+impl World {
+    /// How many cells are full of loose snow from this one on, up to a height.
+    fn loose_snow_over(&self, p: IVec3, up_to: f32) -> i32 {
+        (p.y..=up_to.floor() as i32).take_while(|y| self.is_full_of_loose_snow(p.with_y(*y))).count() as i32
     }
 }
 
@@ -538,7 +546,35 @@ impl Reach {
             let steps = |from, go: &mut dyn FnMut(IVec3, u32)| ground.free_steps(from, go);
             return Some(Self::spread(gait, (pos, start), (goal, 1), |p| goals.contains(&p), most, steps));
         }
-        Some(Self::walk(&ground, (pos, start), goals, most))
+        let reach = Self::walk(&ground, (pos, start), goals, most);
+        if reach.found.is_some() || !reach.knows {
+            return Some(reach);
+        }
+        // It may be up on a branch or a ledge, over deep snow.
+        let Some(mut off) = Self::off_into_snow(&ground, (pos, start)) else { return Some(reach) };
+        let landing = off.found.expect("it found one");
+        let on = Self::walk(&ground, (center(landing), landing), goals, most);
+        off.looked += reach.looked + on.looked;
+        // It has to look on from there.
+        off.goal = on.goal.or_else(|| goals.iter().next().copied());
+        Some(if on.found.is_some() || !on.knows { off } else { Self { looked: off.looked, ..reach } })
+    }
+
+    /// The way to the nearest place where it can drop into deep snow that it doesn't get to otherwise, if there's one near.
+    /// Areas don't know of those, as snow comes and goes.
+    fn off_into_snow(ground: &Ground, at: (Point, IVec3)) -> Option<Self> {
+        let none = PlaceSet::default();
+        let landings = RefCell::new(PlaceSet::default());
+        let steps = |from, go: &mut dyn FnMut(IVec3, u32)| {
+            ground.steps(from, &none, None, go);
+            ground.drops_into_snow(from, &mut |to, cost| {
+                landings.borrow_mut().insert(to);
+                go(to, cost);
+            });
+        };
+        let is_landing = |p: IVec3| landings.borrow().contains(&p);
+        let reach = Self::spread(ground.gait, at, (None, 1), is_landing, AROUND_IT, steps);
+        reach.found.is_some().then_some(reach)
     }
 
     fn walk(ground: &Ground, (pos, start): (Point, IVec3), goals: &PlaceSet<IVec3>, most: usize) -> Self {
@@ -790,6 +826,25 @@ impl Ground<'_> {
         }
     }
 
+    /// Every spot beside another that's too far down to jump to, but for the loose snow over it, and what it costs to get there.
+    fn drops_into_snow(&self, from: IVec3, go: &mut dyn FnMut(IVec3, u32)) {
+        let Some(here) = self.treads.at(from) else { return };
+        for beside in FLAT_SIDES.into_iter().map(|side| from + side) {
+            for spot in self.treads.column(beside.x, beside.z) {
+                let down = -here.rise(*spot);
+                if down <= SAFE_FALL || !fits(here.clearance(*spot), self.gait.tall) {
+                    continue;
+                }
+                let to = beside.with_y(spot.y());
+                if down - self.world.loose_snow_over(to, here.height()) as f32 <= SAFE_FALL
+                    && let Some(cost) = self.cost(to)
+                {
+                    go(to, cost + 10 + 8 * down as u32);
+                }
+            }
+        }
+    }
+
     /// Every cell that it gets to from another in a step if it digs, and what that costs.
     fn digs(&self, from: IVec3, goals: &PlaceSet<IVec3>, go: &mut dyn FnMut(IVec3, u32)) {
         // Those it brings down, or digs up, whoever is over or under it.
@@ -844,10 +899,20 @@ impl World {
     pub(crate) fn way_over_land(&self, gait: &Gait, from: Point, to: Flat, near_it: f32) -> (Option<Vec<Flat>>, usize) {
         let ground = Ground::new(self, gait);
         let treads = &ground.treads;
-        let Some(start) = ground.start(from, 0.0) else { return (None, 0) };
+        let Some(mut start) = ground.start(from, 0.0) else { return (None, 0) };
         let Some(first) = treads.area(start) else { return (None, 0) };
-        let crossing = self.cross_to(gait, first, to, near_it, MOST_AREAS_FAR);
+        let mut crossing = self.cross_to(gait, first, to, near_it, MOST_AREAS_FAR);
         let mut looked = crossing.looked;
+        if !crossing.arrives
+            && crossing.knows
+            && let Some(off) = Reach::off_into_snow(&ground, (from, start))
+            && let Some(landing) = off.found
+            && let Some(first) = treads.area(landing)
+        {
+            // The one it looks from is stuck on a branch or a ledge, over deep snow.
+            (start, crossing) = (landing, self.cross_to(gait, first, to, near_it, MOST_AREAS_FAR));
+            looked += off.looked + crossing.looked;
+        }
         let end = crossing.way.last().copied().filter(|_| crossing.arrives);
         let Some((end, area)) = end.and_then(|end| Some((end, self.area(end)?))) else { return (None, looked) };
         let (lo, hi) = area.bounds(end.0);
@@ -1807,6 +1872,31 @@ mod tests {
         assert_eq!([(4, true), (3, false), (1, false)].map(|(up, blocked)| goes_down(up, blocked)), [true; 3]);
         assert!(!goes_down(0, false), "it's down");
         assert!(!goes_down(3, false));
+    }
+
+    #[test]
+    fn it_drops_into_deep_snow_but_not_off_a_high_ledge() {
+        let gets_down = |deep: i32| {
+            let (mut sim, middle) = bare();
+            // Up on a pillar.
+            wall(&mut sim, middle, 0..=0, 7, Block::Stone);
+            for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))).filter(|at| *at != (0, 0)) {
+                (0..deep).for_each(|y| sim.world.put(middle + IVec3::new(x, y, z), Block::Snow));
+            }
+            let mut deer = Animal::at(Kind::Deer, center(middle + IVec3::Y * 7));
+            let goal = middle + IVec3::X * 6;
+            let plans = sim.world.way_over_land(&deer.gait(), deer.pos, center(goal).xz(), 1.0).0.is_some();
+            let gets_there = (0..30 * 60).any(|_| {
+                sim.ticks += 1;
+                sim.animals.looks.set(0);
+                sim.finds_way(&mut deer, Aim::Meal, (Through::Nothing, false), || PlaceSet::from_iter([goal]));
+                let wanted = deer.walk(&sim.world, 2.0);
+                deer.step(&sim.world, wanted, deer.hops);
+                deer.pos.distance(center(goal)) < 0.5
+            });
+            (plans, gets_there)
+        };
+        assert_eq!([0, 2, 4, 6].map(gets_down), [(false, false), (false, false), (true, true), (true, true)]);
     }
 
     #[test]

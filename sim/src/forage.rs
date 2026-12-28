@@ -937,7 +937,8 @@ mod tests {
             sim.world.bury(top, snow);
             sim.animals.looks.set(0);
             // Not so hungry that it eats bark.
-            let mut deer = Animal { food: 0.7, ..Animal::at(Kind::Deer, center(top)) };
+            let mut deer = Animal::at(Kind::Deer, center(top));
+            deer.food = 0.7;
             (sim.stops_to_eat(&mut deer), deer.looked[crate::paths::Aim::Meal as usize] > sim.ticks)
         };
         assert_eq!([0, 3, 6].map(&mut stops), [(true, false), (true, false), (false, true)]);
