@@ -373,7 +373,7 @@ impl Farm {
     fn hourly(&mut self) {
         let field = self.o + v(-29, 0, -19);
         let weather = self.sim.weather().at(field.as_vec3());
-        let snow = (0..8).take_while(|&y| self.at(v(-15, y, -10)) != Block::Air).count();
+        let snow = (0..8).take_while(|&y| self.at(v(-15, y, -10)).lying_snow().is_some()).count();
         let mut line = format!(
             "{:.4},{:.2},{:.2},{:.2},{snow}",
             self.sim.time / DAY,
