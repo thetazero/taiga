@@ -42,6 +42,9 @@ impl Block {
         if let Some(back) = self.shelf() {
             return self.shelf_on(spin(back, turns));
         }
+        if let Some(on) = self.antlers() {
+            return Block::antlers_on(spin(on, turns));
+        }
         if self.is_sign() {
             return self.sign_spun(turns);
         }

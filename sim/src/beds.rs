@@ -46,7 +46,7 @@ impl Kind {
             Kind::Goose => bed.is_small_bed(),
             // Not on the eggs of a goose.
             Kind::Hare => bed == Block::SmallBed,
-            Kind::Deer | Kind::Sheep => bed.large_bed().is_some(),
+            Kind::Deer | Kind::Sheep | Kind::Moose => bed.large_bed().is_some(),
             _ => false,
         }
     }

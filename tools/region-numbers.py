@@ -54,7 +54,8 @@ KINDS = [
          eats={"Grass": 0.1, "Twigs": 0.9}),
     dict(name="wolf", goes="Walks", kcal=58000.0, keeps=0.12, dies=0.02, grows=0.03, flows=12,
          starts=0.008,
-         hunts={"deer": (0.5, 0.05), "hare": (1, 0.225), "beaver": (0.05, 0.015), "sheep": (0.3, 0.05)}),
+         hunts={"deer": (0.5, 0.05), "hare": (1, 0.225), "beaver": (0.05, 0.015), "sheep": (0.3, 0.05),
+                "moose": (0.05, 0.006)}),
     # Like brown bears in Sweden, which get about 45% of their energy from berries, 14-30% from moose, mostly calves and
     # carcasses, 14-22% from insects and 12-18% from greens (Dahle et al. 1998), but with salmon, as in Alaska. Honey stands
     # for insects, too. They find less of each than these parts say, so those add up to over 1: `taiga regions` tells what
@@ -63,7 +64,7 @@ KINDS = [
     dict(name="bear", goes="Walks", kcal=300000.0, keeps=0.45, dies=0.015, grows=0.03, flows=5,
          starts=0.017, supports=0.0075,
          eats={"Berries": (0.45, 37), "Honey": 0.12, "Cones": 0.15, "Grass": 0.06},
-         hunts={"deer": (0.5, 0.025), "salmon": (0.6, 0.05)}),
+         hunts={"deer": (0.5, 0.025), "salmon": (0.6, 0.05), "moose": (0.05, 0.006)}),
     dict(name="beaver", goes="Walks", kcal=30000.0, keeps=0.5, dies=0.04, grows=0.05, flows=1.5,
          starts=0.17, supports=0.025,
          eats={"Trees": 0.9, "ShorePlants": 0.1}),
@@ -134,6 +135,11 @@ KINDS = [
     dict(name="sheep", goes="Walks", kcal=50000.0, keeps=0.5, dies=0.015, grows=0.03, flows=0,
          starts=12, supports=0.06, scarce=0.6,
          eats={"Grass": 1}),
+    # It eats what deer do, but more of it is twigs, as they grow where few deer come through. One is worth four deer.
+    # These add up to less than 1, as it only does well where little else eats them: or it crowds out hares.
+    dict(name="moose", goes="Walks", kcal=560000.0, keeps=0.5, dies=0.01, grows=0.02, flows=5,
+         starts=0.012, supports=0.006,
+         eats={"Grass": 0.22, "Twigs": 0.41}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
@@ -146,7 +152,7 @@ BURNS = {
     "deer": 1.11, "hare": 1.18, "wolf": 1.1, "bear": 1.1, "beaver": 1.06, "rat": 1.22, "chipmunk": 1.23, "grouse": 1.18,
     "jay": 1.14, "great tit": 1.14, "warbler": 1.14, "chaffinch": 1.12, "robin": 1.12, "owl": 1.09, "eagle": 1.1,
     "goose": 1.08, "perch": 1.07, "pike": 1.05, "salmon": 1.02, "bat": 1.02, "beetle": 1.02, "salamander": 1.01,
-    "cave spider": 1.01, "squirrel": 1.14, "sheep": 1.12,
+    "cave spider": 1.01, "squirrel": 1.14, "sheep": 1.12, "moose": 1.11,
 }
 
 

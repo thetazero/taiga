@@ -6,7 +6,6 @@
 //! `heat.rs`.
 
 use crate::animals::{Animal, Kind};
-use crate::body::Body;
 use crate::heat::{FIRE_HEAT, Warm};
 use crate::jobs::Job;
 use crate::noise::hash01;
@@ -65,15 +64,6 @@ impl Animal {
             return 1.0;
         }
         (self.health / self.life.health(self.kind)).clamp(0.0, 1.0)
-    }
-
-    /// Its body as others see it: a frost walker only stoops to get through somewhere.
-    pub(crate) fn upright(&self) -> Body {
-        let body = self.body();
-        if self.kind != Kind::FrostWalker {
-            return body;
-        }
-        Body { height: self.stands * self.formed(), ..body }
     }
 
     /// The heat that a frost walker takes, less of it while there's less of it.

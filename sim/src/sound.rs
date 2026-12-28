@@ -26,7 +26,7 @@ pub enum Sound {
     /// The player's.
     Step(Material),
     Land(Material),
-    /// A step of a wolf, a bear, a dragon or a frost walker, or a spider that digs.
+    /// A step of a wolf, a bear, a dragon, a frost walker or a moose that's ridden, or a spider that digs.
     Paw(Material),
     /// Still digging, or gnawing.
     Dig(Material),
@@ -76,8 +76,9 @@ pub enum Sound {
     Huff,
     /// A deer is scared.
     Bark,
+    /// A deer's or a moose's.
     Grunt,
-    /// A deer calls in autumn.
+    /// They call in autumn.
     Bellow,
     /// A sheep does.
     Bleat,
@@ -171,7 +172,9 @@ impl Material {
             _ if block.torch().is_some() || block.rails().is_some() || block.is_ladder() || block.is_cut() => {
                 Material::Wood
             }
-            _ if block.turner().is_some() || block.is_chair() || block.is_sign() => Material::Wood,
+            _ if block.turner().is_some() || block.is_chair() || block.is_sign() || block.is_antlers() => {
+                Material::Wood
+            }
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,
             // As soft.

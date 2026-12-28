@@ -51,6 +51,17 @@ pub(crate) struct Creature {
     pub moves: bool,
     /// What a player holds out, unless they run.
     pub offers: Option<Item>,
+    /// What a player rides.
+    pub mount: Option<Mount>,
+}
+
+/// An animal that someone rides.
+#[derive(Clone, Copy)]
+pub(crate) struct Mount {
+    /// Which of all animals it is.
+    pub index: usize,
+    pub pos: Point,
+    pub middle: Point,
 }
 
 impl Kind {
@@ -72,7 +83,7 @@ impl Creature {
         let in_bed = someone.sleep.map(|sleep| sleep.halves()[0]);
         let (pos, seen_at) = in_bed.map_or((player.pos, player.eye(1.0)), |bed| (bed, bed + Vec3::Y * 1.05));
         let moves = walks || input.jump;
-        Self { who, kind: None, index: None, pos, seen_at, noise, moves, offers }
+        Self { who, kind: None, index: None, pos, seen_at, noise, moves, offers, mount: None }
     }
 
     /// Which player it is, if it's one.
@@ -95,6 +106,7 @@ impl Creature {
             noise: animal.noise(),
             moves: animal.moves(),
             offers: None,
+            mount: None,
         }
     }
 }
