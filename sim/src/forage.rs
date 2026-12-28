@@ -1,5 +1,6 @@
 //! What animals eat: plants, moss and lichen, cones, and the bark and twigs of trees. How that grows is up to `wild`.
 
+use crate::animals::Kind;
 use crate::bees::flowers_on;
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
@@ -585,6 +586,18 @@ impl World {
         self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), |g| liked(g) && self.is_bark(g))
     }
 
+    /// How many kcal a kind gets at in a chunk, under no more snow than it digs through, with or without the bark of trees.
+    pub(crate) fn within_reach(&self, kind: Kind, pos: ChunkPos, bark: bool) -> f32 {
+        let deepest = kind.species().digs;
+        let eats = |g: &&Growth| {
+            let food = crate::species::Food::of(Plant::of(g.block));
+            kind.eats(food) && food != crate::species::Food::Cones && self.is_edible(g, deepest)
+        };
+        let plants = self.forage.plants.get(&pos).into_iter().flatten().filter(eats).map(|g| g.block.worth());
+        let trees = self.forage.trees.get(&pos).into_iter().flatten().filter(|g| bark && self.is_bark(g));
+        plants.sum::<f32>() + trees.count() as f32 * TREE
+    }
+
     /// Whether a plant that an animal found is still there, and not under more than so many layers of snow.
     pub(crate) fn has_plant(&self, p: IVec3, deepest: f32) -> bool {
         let plants = self.forage.plants.get(&ChunkPos::of_block(p.x, p.z));
@@ -891,6 +904,25 @@ mod tests {
     }
 
     #[test]
+    fn only_what_isnt_too_deep_in_snow_is_within_reach() {
+        let mut sim = made::sim(1, 1);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let (pos, tree) = (ChunkPos::of_block(top.x, top.z), top + IVec3::new(3, 0, 3));
+        let growth = |p, block| Growth { p, block, rank: 0.5 };
+        sim.world.forage.plants = [(pos, vec![growth(top, Block::Shrub)])].into_iter().collect();
+        sim.world.forage.trees = [(pos, vec![growth(tree, Block::ThinBirchLog)])].into_iter().collect();
+        sim.world.set(top, Block::Shrub);
+        sim.world.set(tree, Block::ThinBirchLog);
+        let mut finds = |snow: u8| {
+            sim.world.bury(top, snow);
+            [false, true].map(|bark| sim.world.within_reach(Kind::Deer, pos, bark))
+        };
+        let shrub = Plant::Shrubs.feeds();
+        assert_eq!([0, 6].map(&mut finds), [[shrub, shrub + TREE]; 2]);
+        assert_eq!(finds(7), [0.0, TREE], "bark is over the snow");
+    }
+
+    #[test]
     fn food_is_only_there_for_whoever_gets_to_it_first() {
         let mut sim = made::sim(1, 1);
         let p = sim.world.prepare(0, 0).floor().as_ivec3();
@@ -1037,6 +1069,62 @@ mod tests {
             }
             assert!(sim.animals.all[0].food > 0.2);
             assert_eq!(stripped(&sim) == 0, plants_left);
+        }
+    }
+
+    /// How much deer could eat on wild land by latitude over autumn and winter, in kcal a chunk: what stands there, and what
+    /// isn't under too much snow, for `ROWS` of squares:
+    /// `ROWS=0,5,10 PLACES=4 cargo test --release report_reachable -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "it's a report"]
+    fn report_reachable() {
+        let env = |name: &str, or: &str| std::env::var(name).unwrap_or(or.into());
+        println!("reach row warmer day stands reachable gladly bark snow");
+        for row in env("ROWS", "0,5,10").split(',').map(|row| row.parse::<i32>().unwrap()) {
+            let z = ((row * 20 + 10) * SIZE) as f32;
+            let mut sums = vec![[0.0f32; 5]; 20];
+            let mut lands = 0.0;
+            for place in 0..env("PLACES", "4").parse().unwrap() {
+                let mut sim = Sim::new(1 + place, 4);
+                sim.time = 5.0 * crate::DAY;
+                (sim.player.pos.x, sim.player.pos.z) = ((place as f32 * 3000.0 + 100.0).into(), z.into());
+                let middle = ChunkPos::containing(sim.player.pos);
+                for _ in 0..2 {
+                    sim.world.stream(&[middle]);
+                    while !sim.world.is_settled() {
+                        sim.world.stream(&[middle]);
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+                let world = &mut sim.world;
+                let land: Vec<_> = middle.within(3).into_iter().filter(|&pos| world.is_snowed(pos)).collect();
+                lands += land.len() as f32;
+                let kind = Kind::Deer;
+                let digs = kind.species().digs;
+                for sums in &mut sums {
+                    for &pos in &land {
+                        for g in world.forage.plants.get(&pos).into_iter().flatten() {
+                            let plant = Plant::of(g.block);
+                            if !kind.eats(crate::species::Food::of(plant)) || !world.is_edible(g, f32::INFINITY) { continue }
+                            let snow = f32::from(world.snow_hiding(g.p));
+                            let worth = g.block.worth();
+                            sums[0] += worth;
+                            if snow <= digs { sums[1] += worth }
+                            if snow <= digs * 0.5 { sums[2] += worth }
+                            sums[4] += snow * worth;
+                        }
+                        let bark = world.forage.trees.get(&pos).into_iter().flatten().filter(|g| world.is_bark(g));
+                        sums[3] += bark.count() as f32 * TREE;
+                    }
+                    land.iter().for_each(|&pos| world.fall_behind(pos));
+                    world.time += crate::DAY;
+                    world.catch_up(&land);
+                }
+            }
+            for (i, s) in sums.iter().enumerate() {
+                println!("reach {row} {:.0} {} {:.0} {:.0} {:.0} {:.0} {:.1}", crate::climate::latitude_warmth(z), 5 + i,
+                    s[0] / lands, s[1] / lands, s[2] / lands, s[3] / lands, s[4] / s[0].max(1.0));
+            }
         }
     }
 }

@@ -2,10 +2,13 @@
 //! keep to a place between them and that, so they walk there together, and off loaded land if it's elsewhere. They only see
 //! the way for a bit, so where they get no nearer, as under a cliff, they go around, or elsewhere: see `Headway`.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::{Animal, Doing, Kind};
 use crate::birds::Alarm;
+use crate::chunk::{ChunkPos, SIZE};
+use crate::ecology::appetite;
 use crate::hash::HashMap;
 use crate::paths::Aim;
+use crate::populations::chunk_of;
 use crate::{Flat, Point, Sim};
 use glam::{Vec2, Vec3};
 
@@ -16,9 +19,17 @@ const ROOM_EACH: f32 = 2.0;
 const COMES: f32 = 0.7;
 /// How fast it goes there, in blocks per second, and how fast if it's far off, of how fast it can.
 const WALKS: f32 = 1.6;
+/// The same if it's far to where they all go.
+const TREKS: f32 = 3.0;
 const HURRIES: f32 = 0.5;
+/// How far behind one may be that grazes on the way, of how far it may be from where they keep to.
+const STRAGGLES: f32 = 2.0;
 /// The share of a herd that finds nothing to eat for all of it to move on.
 const MOVES_ON: f32 = 0.25;
+/// How many chunks from its middle it looks for where to go then, and for how many days there has to be enough for it there.
+/// It would go south otherwise.
+const LOOKS_AROUND: i32 = 8;
+const LASTS: f32 = 1.0;
 /// A herd that got no nearer to where it goes by so many blocks, in so many seconds, goes around.
 const GAINS: f32 = 5.0;
 const HELD_UP: f32 = 40.0;
@@ -37,8 +48,9 @@ pub(crate) struct Gathering {
     /// Where the middle of them is now.
     middle: Point,
     room: f32,
-    /// Whether it's where it was going.
+    /// Whether it's where it was going, and whether that's farther than where it looks for food.
     arrived: bool,
+    treks: bool,
 }
 
 /// How a herd gets on that goes to its spot.
@@ -105,14 +117,15 @@ impl Gathering {
         let room = room_for(count, (ROOM, ROOM_EACH));
         let way = spot.map(|spot| spot - middle.xz()).filter(|way| way.length() > room).unwrap_or_default();
         let ahead = way.clamp_length_max(room);
-        Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: ahead == Vec2::ZERO }
+        let treks = way.length() > (LOOKS_AROUND * SIZE) as f32;
+        Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: ahead == Vec2::ZERO, treks }
     }
 
     /// The same, for those that go around by here. However near that is, they don't stop there.
     fn by(count: usize, middle: Point, corner: Flat) -> Self {
         let room = room_for(count, (ROOM, ROOM_EACH));
         let ahead = (corner - middle.xz()).normalize_or_zero() * room;
-        Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: false }
+        Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: false, treks: false }
     }
 }
 
@@ -140,6 +153,27 @@ impl Gathering {
 fn is_safe((here, room): (Flat, f32), danger: Flat, spot: Flat) -> bool {
     let is_near = |at: Flat| here.distance(at) < room;
     spot.distance(danger) > SAFE && (is_near(danger) || is_near(spot) || (spot - here).dot(here - danger) >= 0.0)
+}
+
+/// The middle of where most of a herd are, on each axis. Of an average, a few that are stuck far behind would hold up all.
+fn middle_of_most(all: &[Point]) -> Option<Point> {
+    let first = *all.first()?;
+    let on = |axis: usize| {
+        let mut offs: Vec<_> = all.iter().map(|at| (*at - first)[axis]).collect();
+        offs.sort_by(f32::total_cmp);
+        (offs[(offs.len() - 1) / 2] + offs[offs.len() / 2]) / 2.0
+    };
+    Some(first + Vec3::new(on(0), on(1), on(2)))
+}
+
+/// Where a herd that was at `last` grazes next, given what it gets at in each chunk near it: around the chunk with the most,
+/// if there's as much as it `needs` in all of them.
+fn grazes_next(finds: &HashMap<ChunkPos, f32>, last: Option<ChunkPos>, needs: f32) -> Option<ChunkPos> {
+    let around = |pos: &ChunkPos| pos.around(1).filter_map(|pos| finds.get(&pos)).sum::<f32>();
+    let all = finds.keys().filter(|pos| Some(**pos) != last).map(|pos| (*pos, around(pos)));
+    // Always the same one, if several have as much.
+    let best = all.max_by(|a, b| a.1.total_cmp(&b.1).then((a.0.x, a.0.z).cmp(&(b.0.x, b.0.z))));
+    best.filter(|_| finds.values().sum::<f32>() >= needs).map(|best| best.0)
 }
 
 impl Kind {
@@ -197,7 +231,8 @@ impl Sim {
             if let Some(tag) = animal.herd {
                 let (_, all, rest) = herds.entry(tag).or_insert((animal.kind, Vec::new(), 0));
                 all.push(animal.pos);
-                *rest += usize::from(animal.asleep || animal.dozes || animal.fear > 0.0);
+                let eats = animal.doing == Some(Doing::Eats);
+                *rest += usize::from(animal.asleep || animal.dozes || animal.fear > 0.0 || eats);
             }
         }
         let spot = |tag| self.populations.regions().and_then(|regions| regions.herd_spot(tag));
@@ -207,7 +242,7 @@ impl Sim {
         let waits = self.animals.are_aside();
         let mut lost = Vec::new();
         for (tag, (kind, all, rest)) in herds {
-            let Some(middle) = Point::middle_of(all.iter().copied()) else { continue };
+            let Some(middle) = middle_of_most(&all) else { continue };
             let headway = spot(tag).map(|spot| {
                 if waits {
                     return before.remove(&tag).unwrap_or_else(|| Headway::new(spot, ticks));
@@ -249,6 +284,28 @@ impl Sim {
         lost.into_iter().for_each(|tag| self.populations.move_on(tag, false));
     }
 
+    /// A herd that finds nothing where it is goes to where it gets at the most near there. If there isn't enough, as under deep
+    /// snow, it goes south.
+    fn leave_bare_land(&mut self, tag: u32) {
+        let its = || self.animals.all.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
+        let needs = its().map(|a| a.kind.must_eat() * LASTS).sum::<f32>();
+        let count = its().count() as f32;
+        let (Some(kind), Some(herd)) = (its().next().map(|a| a.kind), self.animals.herds.get(&tag)) else { return };
+        let eats_bark = kind.wants_bark(its().map(|a| a.food).sum::<f32>() / count);
+        let Some(regions) = self.populations.regions() else { return };
+        let here = ChunkPos::containing(herd.middle);
+        let near = here.around(LOOKS_AROUND).filter(|pos| self.world.chunks.is_loaded(pos));
+        let near = near.filter(|pos| regions.may_graze(tag, *pos));
+        let finds = near.map(|pos| (pos, self.world.within_reach(kind, pos, eats_bark))).collect();
+        let to = grazes_next(&finds, regions.herd_spot(tag).map(chunk_of), needs);
+        let Some(regions) = self.populations.regions_mut() else { return };
+        match to {
+            Some(to) => regions.graze_at(tag, to),
+            None if regions.go_south(tag) => {}
+            None => regions.move_on(tag, true),
+        }
+    }
+
     /// Herds go on from where they are once there's too little left to eat, to where there's more.
     pub(crate) fn move_herds_on(&mut self) {
         let mut herds: HashMap<u32, (u32, u32)> = HashMap::default();
@@ -263,7 +320,7 @@ impl Sim {
         // Always in the same order.
         on.sort_unstable();
         for tag in on {
-            self.populations.move_on(tag, true);
+            self.leave_bare_land(tag);
             // They look again where they get to.
             self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
                 (a.finds_nothing, a.looked[Aim::Meal as usize], a.looked_for) = (false, 0, (0, 0));
@@ -299,12 +356,22 @@ impl Sim {
         if far < near {
             return None;
         }
+        // They graze on their way, or those that go far would starve next to food. The rest wait, as their middle does.
+        let may_graze = !herd.arrived && far < STRAGGLES * room && animal.food < appetite(animal.kind, self.time);
+        // Which it then eats, as that comes next: see `Doing`.
+        if may_graze && std::env::var("NOGRAZE").is_err() && self.find_meal(animal).is_some() {
+            return None;
+        }
         let to = herd.place(animal.pos);
         let to = self.world.place_to_stand(to).unwrap_or(to);
         if !self.gets_to(animal, Aim::Flock, to) {
             return None;
         }
-        let speed = if far > 2.0 * room { HURRIES * animal.speed() } else { WALKS };
+        let speed = match herd.treks {
+            _ if far > 2.0 * room => HURRIES * animal.speed(),
+            true => TREKS,
+            false => WALKS,
+        };
         Some(animal.walk(&self.world, speed))
     }
 }
@@ -312,7 +379,6 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chunk::ChunkPos;
     use crate::regions::GOOD_LAND;
     use crate::{Block, Input};
     use glam::IVec3;
@@ -326,6 +392,26 @@ mod tests {
         assert!(Gathering::of(100, middle, None).room > Gathering::of(5, middle, None).room);
         let by = Gathering::by(25, middle, Vec2::new(12.0, 10.0).into());
         assert!(!by.arrived && by.at.distance(middle) > 15.0, "it goes on past a corner");
+    }
+
+    #[test]
+    fn a_few_that_are_stuck_dont_hold_up_a_herd() {
+        let at = |x: f32| Point::from(Vec3::new(x, 5.0, 10.0));
+        let herd = |stuck: &[f32]| {
+            let all: Vec<_> = [98.0, 99.0, 100.0, 101.0, 102.0].iter().chain(stuck).map(|x| at(*x)).collect();
+            middle_of_most(&all).unwrap().distance(at(100.0))
+        };
+        assert_eq!(herd(&[]), 0.0);
+        assert!(herd(&[-200.0, -300.0]) <= 1.0);
+        assert_eq!(middle_of_most(&[at(4.0), at(6.0)]).unwrap().distance(at(5.0)), 0.0);
+        assert!(middle_of_most(&[]).is_none());
+    }
+
+    #[test]
+    fn a_herd_trots_if_its_far_to_where_it_goes() {
+        let middle = Point::from(Vec3::new(10.0, 5.0, 10.0));
+        let treks = |x: f32| Gathering::of(25, middle, Some(Vec2::new(10.0 + x, 10.0).into())).treks;
+        assert_eq!([100.0, 200.0].map(treks), [false, true]);
     }
 
     #[test]
@@ -537,6 +623,35 @@ mod tests {
             spot(&sim) != first
         };
         assert_eq!([1, 3].map(&mut hungry), [false, true]);
+    }
+
+    #[test]
+    fn a_herd_grazes_where_it_gets_at_the_most_or_nowhere_near_if_thats_too_little() {
+        let at = |x: i32| ChunkPos::new(x, 0);
+        // The most in one chunk is at 9, but there's more around 3.
+        let finds = [(2, 5.0), (3, 6.0), (4, 5.0), (9, 8.0)].into_iter().map(|(x, kcal)| (at(x), kcal)).collect();
+        assert_eq!(grazes_next(&finds, None, 24.0), Some(at(3)));
+        assert_ne!(grazes_next(&finds, Some(at(3)), 24.0), Some(at(3)), "it was there");
+        assert_eq!(grazes_next(&finds, None, 24.1), None);
+        assert_eq!(grazes_next(&HashMap::default(), None, 0.0), None);
+    }
+
+    #[test]
+    fn a_herd_leaves_for_the_south_only_if_theres_no_food_near_it() {
+        let goes_south = |grows: bool| {
+            let (mut sim, tag) = walk(herd(3.0), 0.0, 0.0);
+            sim.gather_herds();
+            if !grows {
+                let land: Vec<_> = sim.world.chunks.loaded().copied().collect();
+                land.iter().for_each(|pos| sim.world.graze(*pos, crate::regions::kinds::Food::Grass, 1e9, || 0.0));
+            }
+            let spot = |sim: &Sim| sim.populations.regions().unwrap().herd_spot(tag).unwrap();
+            let is_loaded = |sim: &Sim| sim.world.chunks.is_loaded(&chunk_of(spot(sim)));
+            sim.leave_bare_land(tag);
+            (!is_loaded(&sim), spot(&sim).z.raw() > sim.player.pos.z.raw())
+        };
+        assert!(!goes_south(true).0);
+        assert_eq!(goes_south(false), (true, true));
     }
 
     #[test]

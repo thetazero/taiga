@@ -2,7 +2,7 @@
 //! later. They go south until spring. Geese also go over water, and as far as it takes to where it's warm enough for
 //! them. Where a herd is on a day, it counts as that region's deer, so it eats and is hunted there. Its size stays with
 //! it. Sheep stay in their mountains all year. Where it stays, it moves on once there's too little left to live on, or
-//! too many hunters.
+//! too many hunters. A real one that gets at too little near it goes farther south than its route: see `Regions::go_south`.
 //!
 //! In its region, a herd is around one chunk, its spot, and goes to another each day. That's where those of it that load are,
 //! and where the real ones walk to: see `herding`. It goes by how much is left to eat there, whether that's loaded or not. The
@@ -14,7 +14,7 @@ use super::kinds::{DEER, Food, GOOSE, SHEEP, layer_of};
 use super::{CHUNKS, KINDS, NONE_LEFT, Regions, SIDE, STEPS, YEAR_DAYS, chunk, index, warmth};
 use crate::DAY;
 use crate::Flat;
-use crate::chunk::SIZE;
+use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::HashMap;
 use glam::Vec2;
 
@@ -290,6 +290,45 @@ impl Regions {
         true
     }
 
+    /// Whether the herd with this tag could go to a chunk without leaving its region.
+    pub(crate) fn may_graze(&self, tag: u32, pos: ChunkPos) -> bool {
+        let i = index(pos.x, pos.z);
+        self.herds.iter().find(|h| h.tag == tag).is_some_and(|herd| {
+            self.land_of(herd.kind, i) == Some(herd.at())
+                && (!habits(herd.kind).high || (self.fits.meadow)(i) >= SPOT)
+        })
+    }
+
+    /// The herd with this tag was at its spot, and goes to this one.
+    pub(crate) fn graze_at(&mut self, tag: u32, pos: ChunkPos) {
+        if let Some(herd) = self.herds.iter_mut().find(|h| h.tag == tag) {
+            herd.from = std::mem::replace(&mut herd.spot, index(pos.x, pos.z));
+        }
+    }
+
+    /// The herd with this tag was at its spot, and goes on to the next region south: along its route if that leads there, or
+    /// else farther than that. It comes back the same way in spring. Returns whether it does: not at the coast, nor if its kind
+    /// stays where it lives all year.
+    pub(crate) fn go_south(&mut self, tag: u32) -> bool {
+        let Some(i) = self.herds.iter().position(|h| h.tag == tag) else { return false };
+        let (kind, here, along) = (self.herds[i].kind, self.herds[i].at() as u32, self.herds[i].along);
+        if habits(kind).long == 0 {
+            return false;
+        }
+        let is_south = |to: &u32| self.nearer(*to, here) > 0.0;
+        if self.herds[i].route.get(along + 1).filter(|to| is_south(to)).is_none() {
+            // Over the longest border, as that's the widest way.
+            let ways = self.all[here as usize].ways(kind).iter().filter(|way| is_south(&way.0));
+            let Some(&(to, _)) = ways.max_by_key(|way| way.1) else { return false };
+            self.herds[i].route.truncate(along + 1);
+            self.herds[i].route.push(to);
+        }
+        self.herds[i].along += 1;
+        let spot = self.find_spot(kind, self.herds[i].at());
+        self.herds[i].from = std::mem::replace(&mut self.herds[i].spot, spot);
+        true
+    }
+
     /// How many of each herd are real, by its tag.
     pub fn count_here(&mut self, real: &HashMap<u32, u32>) {
         self.herds.iter_mut().for_each(|h| h.here = real.get(&h.tag).copied().unwrap_or(0));
@@ -372,15 +411,18 @@ impl Regions {
         self.size_herds();
         let day = self.day % YEAR_DAYS;
         for i in (0..self.herds.len()).filter(|i| is_time(&self.herds[*i])).collect::<Vec<_>>() {
-            let kind = self.herds[i].kind;
+            let (kind, before) = (self.herds[i].kind, self.herds[i].at());
             let habits = habits(kind);
             if day == habits.leaves {
                 let from = self.drift(kind, self.herds[i].at() as u32);
                 (self.herds[i].route, self.herds[i].along) = (self.find_route(kind, from), 0);
             }
             (0..habits.a_day).for_each(|_| self.step(i, (habits.leaves..habits.returns).contains(&day)));
-            let spot = self.find_spot(kind, self.herds[i].at());
-            self.herds[i].from = std::mem::replace(&mut self.herds[i].spot, spot);
+            // Real ones know better where in their region they find something: see `herding`.
+            if self.herds[i].at() != before || self.herds[i].here == 0 {
+                let spot = self.find_spot(kind, self.herds[i].at());
+                self.herds[i].from = std::mem::replace(&mut self.herds[i].spot, spot);
+            }
         }
         self.split_herds();
         self.merge_herds();
@@ -698,6 +740,33 @@ mod tests {
         }
         world.step(0, true);
         assert_eq!(world.herds[0].route, [300, 400, 500]);
+    }
+
+    #[test]
+    fn a_herd_that_finds_nothing_goes_farther_south_than_its_route_and_back_in_spring() {
+        let mut world = strip(10.0);
+        (world.herds[0].route, world.herds[0].along) = (vec![300, 400], 0);
+        let (tag, mut were) = (world.herds[0].tag, Vec::new());
+        for _ in 0..3 {
+            assert!(world.go_south(tag));
+            were.push(world.herds[0].at());
+            assert_eq!(world.land_of(DEER, world.herds[0].spot), Some(world.herds[0].at()));
+        }
+        assert_eq!((were, &world.herds[0].route), (vec![400, 500, 600], &vec![300, 400, 500, 600]));
+        world.step(0, true);
+        assert_eq!(world.herds[0].at(), 600, "it stays there in winter");
+        (0..3).for_each(|_| world.step(0, false));
+        assert_eq!(world.herds[0].at(), 300);
+        (world.herds[0].route, world.herds[0].along) = (vec![1900], 0);
+        assert!(!world.go_south(tag), "there's no land farther south");
+    }
+
+    #[test]
+    fn sheep_dont_go_south_from_their_mountains() {
+        let mut world = strip(0.0);
+        world.add_herd(SHEEP, 300, 10.0);
+        let sheep = world.herds.last().unwrap().tag;
+        assert!(!world.go_south(sheep) && world.herds.last().unwrap().at() == 300);
     }
 
     /// The first square, the west half of which is loaded, with so much left to eat there and in the other.
