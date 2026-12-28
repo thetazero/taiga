@@ -1,4 +1,4 @@
-//! Tame deer, geese and hares. One that someone feeds by hand is tame until a player hits it: it isn't afraid of players, and
+//! Tame deer, moose, geese and hares. One that someone feeds by hand is tame until a player hits it: it isn't afraid of players, and
 //! comes to those that hold out something to eat. Others that see one hit stay tame. It has to be looked after:
 //!
 //! - It's no longer in its wild herd, so it doesn't run or travel with that.
@@ -11,9 +11,10 @@
 //! - A goose that's fed lays eggs in its bed, or without one in a nest wherever it's kept, also in winter. Each
 //!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones, but
 //!   only if there's a free bed for the gosling: see `nests`.
-//! - A deer or a hare only has young if there's a free bed for it: see `beds`.
-//! - A grown deer can be harnessed to a sled. It pulls it wherever it goes, so also to who holds out something to eat,
+//! - A deer, a moose or a hare only has young if there's a free bed for it: see `beds`.
+//! - A grown deer or moose can be harnessed to a sled, and a moose pulls far more. It pulls it wherever it goes, so also to who holds out something to eat,
 //!   and otherwise stands and waits with it.
+//! - A grown moose with a saddle on can be ridden: see `riding`.
 //! - A deer that's fed gives milk while it has young: see `milk`.
 //! - A hare leaps for joy when it's fed for the first time, and once it's full. It also does so now and then by itself if
 //!   it's well fed, as wild ones do.
@@ -40,7 +41,7 @@ use glam::{IVec3, Vec3, Vec3Swizzles};
 pub(crate) const COMES_FROM: f32 = 14.0;
 const COMES_TO: f32 = 2.2;
 const COMES: f32 = 3.2;
-/// How fast a deer in harness does, before the sled slows it: it trots, so it keeps up with players who walk.
+/// How fast one in harness does, before the sled slows it: it trots, so it keeps up with players who walk.
 pub(crate) const PULLS: f32 = 6.0;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
@@ -60,7 +61,7 @@ const HONKS: f32 = 60.0;
 impl Kind {
     /// Whether it gets tame when it's fed.
     pub fn is_tamable(self) -> bool {
-        matches!(self, Kind::Deer | Kind::Goose | Kind::Hare)
+        matches!(self, Kind::Deer | Kind::Moose | Kind::Goose | Kind::Hare)
     }
 
     /// Whether it can be fed an item. Fiber is hay.
@@ -68,7 +69,7 @@ impl Kind {
         let any =
             matches!(item, Item::Fiber | Item::Grain | Item::DriedGrain | Item::Berries(_) | Item::DriedBerries(_));
         let browses = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
-        self.is_tamable() && any || self == Kind::Deer && browses
+        self.is_tamable() && any || matches!(self, Kind::Deer | Kind::Moose) && browses
     }
 }
 
@@ -91,7 +92,7 @@ impl Animal {
 
     /// Whether it can be harnessed to a sled.
     fn can_pull(&self) -> bool {
-        self.kind == Kind::Deer && self.life.tame && !self.is_young()
+        matches!(self.kind, Kind::Deer | Kind::Moose) && self.life.tame && !self.is_young()
     }
 
     /// How likely a tame goose is to lay an egg within this many days, which are few. It has to be as fat as a wild one.
@@ -107,18 +108,24 @@ pub(crate) enum AnimalClick {
     Harness(usize, usize, bool),
     Feed(usize, Item),
     Milk(usize, Vessel),
+    PutSaddleOn(usize),
+    TakeSaddleOff(usize),
+    Mount(usize),
 }
 
 impl Sim {
-    /// The deer that's looked at and a sled, if the player would tie that to it, or else take its rope back, and whether
+    /// The deer or moose that's looked at and a sled, if the player would tie that to it, or else take its rope back, and whether
     /// it's the former.
     pub(crate) fn to_harness(&self) -> Option<(usize, usize, bool)> {
         let i = self.animal_in_reach().filter(|&i| self.animals.all[i].can_pull())?;
+        let animal = &self.animals.all[i];
         let rope = Some(Puller::Player(self.id));
-        let id = self.animals.all[i].life.id;
+        let id = animal.life.id;
         let pulls = self.sleds.iter().position(|s| s.pulled == Some(Puller::Animal(id)));
         let held = self.sleds.iter().position(|s| s.pulled == rope);
-        let tends = self.inventory.held().is_some_and(|item| Kind::Deer.likes(item) || item.vessel().is_some());
+        let tends = self.inventory.held().is_some_and(|item| animal.kind.likes(item) || item.vessel().is_some());
+        // Or else they mean to get on it.
+        let tends = tends || self.could_mount(animal) && !self.player.is_crouched();
         match (pulls, held) {
             (None, Some(sled)) => Some((i, sled, true)),
             (Some(sled), _) if !tends => Some((i, sled, false)),
@@ -138,6 +145,21 @@ impl Sim {
         harness
             .or_else(|| self.to_feed().map(|(i, item)| AnimalClick::Feed(i, item)))
             .or_else(|| self.to_milk().map(|(i, vessel)| AnimalClick::Milk(i, vessel)))
+            .or_else(|| self.to_saddle())
+    }
+
+    /// Put the saddle in hand on the animal that's looked at, get on it if it has one, or in a crouch, take that off.
+    fn to_saddle(&self) -> Option<AnimalClick> {
+        let i = self.animal_in_reach().filter(|&i| self.animals.all[i].takes_saddle())?;
+        let animal = &self.animals.all[i];
+        match () {
+            _ if !animal.life.saddled => {
+                (self.inventory.held() == Some(Item::Saddle)).then_some(AnimalClick::PutSaddleOn(i))
+            }
+            _ if !self.could_mount(animal) => None,
+            _ if self.player.is_crouched() => Some(AnimalClick::TakeSaddleOff(i)),
+            _ => Some(AnimalClick::Mount(i)),
+        }
     }
 
     pub(crate) fn use_animal(&mut self, click: AnimalClick, pressed: bool) {
@@ -146,10 +168,13 @@ impl Sim {
             _ if !pressed => {}
             AnimalClick::Harness(i, sled, ties) => self.harness(i, sled, ties),
             AnimalClick::Milk(i, vessel) => self.milk(i, vessel),
+            AnimalClick::PutSaddleOn(i) => self.put_saddle_on(i),
+            AnimalClick::TakeSaddleOff(i) => self.take_saddle_off(i),
+            AnimalClick::Mount(i) => self.get_on(i),
         }
     }
 
-    /// Tie a sled that the player pulls to a deer, or take its rope back.
+    /// Tie a sled that the player pulls to an animal, or take its rope back.
     fn harness(&mut self, i: usize, sled: usize, ties: bool) {
         self.let_go();
         self.sleds[sled].pulled = if ties {
@@ -381,19 +406,21 @@ mod tests {
     }
 
     #[test]
-    fn only_deer_geese_and_hares_are_fed() {
+    fn only_deer_moose_geese_and_hares_are_fed() {
         let is_fed = |kind: &Kind| Item::all().any(|item| kind.likes(item));
         let fed: Vec<_> = Kind::ALL.into_iter().filter(is_fed).collect();
-        assert_eq!(fed.len(), 3);
-        assert!([Kind::Deer, Kind::Goose, Kind::Hare].iter().all(|kind| fed.contains(kind)), "{fed:?}");
+        assert_eq!(fed.len(), 4);
+        assert!([Kind::Deer, Kind::Moose, Kind::Goose, Kind::Hare].iter().all(|kind| fed.contains(kind)), "{fed:?}");
     }
 
     #[test]
-    fn only_tame_grown_deer_are_harnessed() {
+    fn only_tame_grown_deer_and_moose_are_harnessed() {
         for (kind, tame, age, can_pull) in [
             (Kind::Deer, true, 1000.0, true),
             (Kind::Deer, false, 1000.0, false),
             (Kind::Deer, true, 1.0, false),
+            (Kind::Moose, true, 1000.0, true),
+            (Kind::Moose, false, 1000.0, false),
             (Kind::Goose, true, 1000.0, false),
         ] {
             let mut animal = Animal::at(kind, Vec3::ZERO);

@@ -1,0 +1,322 @@
+//! Riding: a grown tame moose with a saddle on carries one player. It goes where they walk, by where they look, and gets over
+//! what's low by itself. When they run, it gallops, until it's out of breath. It wades through snow that slows those on foot,
+//! swims, and pulls its sled along. Whoever jumps gets off.
+//!
+//! `Player::rides` is whose back they're on. The saddle is in `Life::saddled`, and comes off when the moose dies or turns wild.
+
+use crate::animals::{Animal, Kind, flees_at};
+use crate::body::{Body, GAP};
+use crate::food::Batch;
+use crate::sound::Material;
+use crate::{Item, Player, Point, Sim, Sound, TICK, heading, load};
+use glam::Vec3;
+
+/// How fast it trots, in blocks per second.
+const TROTS: f32 = 6.5;
+/// How many seconds of breath a second of galloping takes, as it paces itself, and how many come back in one otherwise.
+const TIRES: f32 = 0.3;
+const RESTS: f32 = 0.3;
+/// Where who rides it is, over its feet, of how tall it is. Their hips are higher, on its back.
+const SADDLE: f32 = 0.63;
+/// How far behind its middle that is, in blocks.
+const BACK: f32 = 0.2;
+/// How far over that their head reaches, and how wide they are, in blocks.
+const RIDER: (f32, f32) = (0.5, 1.25);
+/// Who gets off isn't put any nearer to its middle than that, if there's room elsewhere.
+const ASIDE: f32 = 0.9;
+
+impl Animal {
+    /// Whether it can have a saddle.
+    pub(crate) fn takes_saddle(&self) -> bool {
+        self.kind == Kind::Moose && self.life.tame && !self.is_young() && !self.is_dead()
+    }
+
+    /// Whether it lets someone ride it.
+    fn is_rideable(&self) -> bool {
+        self.takes_saddle() && self.life.saddled
+    }
+
+    /// Where who rides it is.
+    pub(crate) fn saddle(&self) -> Point {
+        self.pos + (Vec3::Y * SADDLE * self.size().1 - heading::ahead(self.yaw) * BACK)
+    }
+
+    /// All of who rides it but their legs.
+    fn rider(&self) -> Body {
+        Body { pos: self.saddle() + Vec3::Y * 0.4, width: RIDER.0, height: RIDER.1 - 0.4, ..self.body() }
+    }
+}
+
+/// How fast one goes that's ridden, with this much breath left, in blocks per second.
+fn goes(gallops: bool, speed: f32, stamina: f32) -> f32 {
+    if gallops && stamina > 0.0 { flees_at(Kind::Moose, speed, stamina) } else { TROTS.min(speed) }
+}
+
+impl Sim {
+    /// Which of `animals.all` the player rides, if they do and it still lets them.
+    pub(crate) fn mount(&self) -> Option<usize> {
+        let id = self.player.rides?;
+        self.animals.all.iter().position(|a| a.life.id == id && a.is_rideable())
+    }
+
+    /// Whether someone rides an animal.
+    pub fn is_ridden(&self, animal: &Animal) -> bool {
+        animal.life.saddled && self.everyone().any(|p| p.player.rides == Some(animal.life.id))
+    }
+
+    /// Whether the player could get on an animal.
+    pub(crate) fn could_mount(&self, animal: &Animal) -> bool {
+        animal.is_rideable() && !self.player.seated && !self.is_ridden(animal)
+    }
+
+    /// Get on one of `animals.all`, if there's room over it.
+    pub fn get_on(&mut self, i: usize) {
+        if !self.could_mount(&self.animals.all[i]) || self.is_cramped(&self.animals.all[i]) {
+            return;
+        }
+        // It has its sled to pull, and they've no hand for theirs.
+        self.let_go();
+        self.give_up_seat();
+        let animal = &mut self.animals.all[i];
+        let id = self.animals.ecology.name(&mut animal.life);
+        (animal.asleep, animal.fear) = (false, 0.0);
+        (self.player.seated, self.player.rides) = (true, Some(id));
+        self.player.yaw = animal.yaw.rem_euclid(std::f32::consts::TAU);
+        self.hands.swing = Some(0.0);
+    }
+
+    /// Whether who rides it would have their head in something. They brush past leaves.
+    fn is_cramped(&self, animal: &Animal) -> bool {
+        let touched = animal.rider().touched(&self.world);
+        touched.into_iter().any(|p| self.world.at(p).is_some_and(|b| b.is_solid() && !b.is_leaves()))
+    }
+
+    /// Where the player sits, if it's on an animal.
+    pub(crate) fn saddle_seat(&self) -> Option<Point> {
+        Some(self.animals.all[self.mount()?].saddle())
+    }
+
+    /// Whether what the player rode is gone, or won't have them any longer.
+    pub(crate) fn lost_mount(&self) -> bool {
+        self.player.rides.is_some() && self.mount().is_none()
+    }
+
+    /// Get off, beside it if there's room. Returns whether they rode one.
+    pub(crate) fn dismount(&mut self) -> bool {
+        if self.player.rides.is_none() {
+            return false;
+        }
+        let at = self.mount().map_or(self.player.pos, |i| self.animals.all[i].pos);
+        self.give_up_seat();
+        self.player.velocity = Vec3::ZERO;
+        let far = |p: &Point| (p.distance(at) - ASIDE).abs();
+        let beside = self.dry_ground(at).filter(|p| (*p - at).with_y(0.0).length() >= ASIDE);
+        // Otherwise they slide down where they are, as into water.
+        if let Some(to) = beside.min_by(|a, b| far(a).total_cmp(&far(b))) {
+            self.player.pos = to + Vec3::Y * GAP;
+        } else if Player::at(self.player.pos).is_stuck(&self.world) {
+            self.player.pos = at + Vec3::Y * GAP;
+        }
+        true
+    }
+
+    /// What the player rides goes where they want, before they're put on its back.
+    pub(crate) fn ride(&mut self) {
+        let Some(i) = self.mount() else { return };
+        let (input, load) = (self.doing, self.inventory.load());
+        let way = self.player.heads(input.walk);
+        let animal = &mut self.animals.all[i];
+        let gallops = input.run && way != Vec3::ZERO;
+        let speed = goes(gallops, animal.speed(), animal.stamina) * load::hauling_speed(animal.kind, load);
+        animal.breathe(if gallops { -TIRES } else { RESTS } * TICK);
+        let (before, walked) = (animal.pos, animal.walked);
+        animal.be_led();
+        animal.step(&self.world, way * speed, way != Vec3::ZERO);
+        // It decides again once nobody rides it.
+        animal.goes_on = None;
+        if self.is_cramped(&self.animals.all[i]) {
+            // Down is fine, but not on, or up.
+            let animal = &mut self.animals.all[i];
+            animal.pos = before.with_y(animal.pos.y.min(before.y));
+            animal.velocity = Vec3::Y * animal.velocity.y.min(0.0);
+        }
+        let animal = self.animals.all[i].clone();
+        self.hear_steps_of(&animal, walked);
+    }
+
+    /// Put the saddle in hand on one of `animals.all`.
+    pub(crate) fn put_saddle_on(&mut self, i: usize) {
+        if self.inventory.take(Item::Saddle, 1) {
+            let animal = &mut self.animals.all[i];
+            animal.life.saddled = true;
+            let at = animal.middle();
+            self.hands.swing = Some(0.0);
+            self.make_noise(Sound::Place(Material::Grass), at);
+        }
+    }
+
+    /// Take it off again.
+    pub(crate) fn take_saddle_off(&mut self, i: usize) {
+        self.animals.all[i].life.saddled = false;
+        self.inventory.add(Item::Saddle, 1);
+        self.hands.swing = Some(0.0);
+    }
+
+    /// An animal that died or turned wild loses its saddle.
+    pub(crate) fn shed_saddle(&mut self, animal: &mut Animal) {
+        if std::mem::take(&mut animal.life.saddled) {
+            self.drop_item(Item::Saddle, Batch { rot: 0.0, count: 1 }, animal.middle());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::damage::{Damage, Harm, Victim};
+    use crate::made;
+    use crate::player::WALK_SPEED;
+    use crate::tame::AnimalClick;
+    use crate::{Block, Input, TICK_RATE};
+    use glam::{IVec3, Vec2};
+
+    /// Someone who looks at a tame moose, on open ground.
+    fn before() -> Sim {
+        let mut sim = made::sim(1, 3);
+        let mut moose = Animal::at(Kind::Moose, sim.player.pos + Vec3::NEG_Z * 2.0);
+        (moose.life.tame, moose.life.id, moose.food) = (true, 77, 1.0);
+        sim.animals.all = vec![moose];
+        sim.player.look_at(sim.animals.all[0].middle());
+        sim
+    }
+
+    fn riding() -> Sim {
+        let mut sim = before();
+        sim.animals.all[0].life.saddled = true;
+        sim.get_on(0);
+        assert_eq!((sim.player.rides, sim.player.seated), (Some(77), true));
+        sim
+    }
+
+    fn goes_at(input: Input, seconds: f32, deep: bool, mounted: bool) -> f32 {
+        let mut sim = if mounted { riding() } else { before() };
+        if !mounted {
+            sim.animals.all.clear();
+        }
+        let start = sim.player.pos;
+        if deep {
+            let p = start.floor().as_ivec3();
+            for (x, z) in (-2..=2).flat_map(|x| (-40..=4).map(move |z| (x, z))) {
+                sim.world.set(p + IVec3::new(x, 0, z), Block::Snow);
+            }
+        }
+        (0..(seconds * TICK_RATE) as u32).for_each(|_| sim.tick(&input));
+        (sim.player.pos - start).with_y(0.0).length() / seconds
+    }
+
+    fn walk() -> Input {
+        Input { walk: Vec2::Y, ..Input::default() }
+    }
+
+    #[test]
+    fn it_gallops_until_it_is_out_of_breath() {
+        let fast = Kind::Moose.speed();
+        assert_eq!(goes(true, fast, 1.0), fast);
+        assert!(goes(false, fast, 1.0) > WALK_SPEED && goes(false, fast, 1.0) < fast);
+        assert_eq!(goes(true, fast, 0.0), goes(false, fast, 0.0));
+    }
+
+    #[test]
+    fn only_grown_tame_ones_take_a_saddle() {
+        let takes = |kind, tame, age| {
+            let mut animal = Animal::at(kind, Vec3::ZERO);
+            (animal.life.tame, animal.life.age) = (tame, age);
+            animal.takes_saddle()
+        };
+        assert!(takes(Kind::Moose, true, 1000.0));
+        assert!(
+            !takes(Kind::Moose, false, 1000.0) && !takes(Kind::Moose, true, 1.0) && !takes(Kind::Deer, true, 1000.0)
+        );
+    }
+
+    #[test]
+    fn clicks_put_the_saddle_on_and_take_it_off_and_get_on() {
+        let mut sim = before();
+        assert_eq!(sim.click_on_animal(), None, "it can be named");
+        sim.inventory.add(Item::Saddle, 1);
+        assert_eq!(sim.click_on_animal(), Some(AnimalClick::PutSaddleOn(0)));
+        sim.put_saddle_on(0);
+        assert_eq!((sim.animals.all[0].life.saddled, sim.inventory.count(Item::Saddle)), (true, 0));
+        assert_eq!(sim.click_on_animal(), Some(AnimalClick::Mount(0)));
+        sim.player.crouched = 1.0;
+        sim.player.look_at(sim.animals.all[0].middle());
+        assert_eq!(sim.click_on_animal(), Some(AnimalClick::TakeSaddleOff(0)));
+        sim.take_saddle_off(0);
+        assert_eq!((sim.animals.all[0].life.saddled, sim.inventory.count(Item::Saddle)), (false, 1));
+    }
+
+    #[test]
+    fn it_goes_faster_than_who_walks_and_far_more_so_in_deep_snow() {
+        let [ground, snow] = [false, true].map(|deep| [true, false].map(|on| goes_at(walk(), 2.0, deep, on)));
+        assert!(ground[0] > 1.2 * ground[1], "{ground:?}");
+        assert!(snow[0] > 2.0 * snow[1] && snow[0] > 0.75 * ground[0], "{snow:?} {ground:?}");
+    }
+
+    #[test]
+    fn whoever_jumps_gets_off_beside_it() {
+        let mut sim = riding();
+        sim.tick(&Input::default());
+        let up = sim.player.pos.y - sim.animals.all[0].pos.y;
+        assert!((1.0..1.6).contains(&up), "{up}");
+        assert_eq!(sim.animal_in_reach(), None, "their own is never in the way");
+        sim.tick(&Input { jump: true, ..Input::default() });
+        assert_eq!((sim.player.rides, sim.player.seated), (None, false));
+        let far = (sim.player.pos - sim.animals.all[0].pos).with_y(0.0).length();
+        assert!((ASIDE..2.5).contains(&far), "{far}");
+    }
+
+    #[test]
+    fn it_stops_before_what_its_rider_would_hit() {
+        let mut sim = riding();
+        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -5);
+        (-3..=3).for_each(|x| sim.world.set(p + IVec3::X * x, Block::Planks));
+        // It stands on posts, with room between them for the moose.
+        [-3, 3].iter().flat_map(|&x| [1, 2].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
+            sim.world.set(p + d, Block::Planks);
+        });
+        (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
+        assert!((sim.animals.all[0].pos - Point::from(p.as_vec3())).z > 1.0, "{}", sim.animals.all[0].pos);
+        assert!(sim.player.rides.is_some());
+    }
+
+    #[test]
+    fn one_that_dies_drops_its_saddle_and_its_rider() {
+        let mut sim = riding();
+        sim.harm(Victim::Animal(0), Harm::accident(Damage::Pure, 1000.0, crate::vitals::FELL, None));
+        (0..3).for_each(|_| sim.tick(&Input::default()));
+        assert_eq!((sim.player.rides, sim.player.seated), (None, false));
+        assert_eq!(sim.drops.iter().filter(|d| d.item == Item::Saddle).count(), 1);
+        assert!(!sim.animals.all[0].life.saddled);
+    }
+
+    #[test]
+    fn nobody_else_gets_on_one_that_is_ridden() {
+        let mut sim = riding();
+        assert!(sim.is_ridden(&sim.animals.all[0]));
+        let friend = crate::PlayerId(9);
+        sim.join(friend);
+        sim.as_player(friend, |sim| {
+            sim.get_on(0);
+            assert_eq!(sim.player.rides, None);
+        });
+    }
+
+    #[test]
+    fn riders_are_saved() {
+        let sim = riding();
+        let mut again = made::load(&sim.save(), 2).expect("it loads");
+        again.tick(&Input::default());
+        assert_eq!((again.player.rides, again.player.seated), (Some(77), true));
+        assert!(again.animals.all.iter().any(|a| a.life.id == 77 && a.life.saddled));
+    }
+}

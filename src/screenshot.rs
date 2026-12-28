@@ -51,6 +51,8 @@ const SIZE: (u32, u32) = (1600, 900);
 const FRIENDS_DO: f32 = 0.2;
 /// How many frames are drawn in a tick, with `--frames`.
 const FRAMES_PER_TICK: u32 = 3;
+/// What the player rides gallops if they're to go faster than this, in blocks per second.
+const GALLOPS: f32 = 7.0;
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 #[derive(Default)]
@@ -141,7 +143,7 @@ pub struct Options {
     /// How many times to draw it, to tell how long that takes.
     time: u32,
     /// How many more frames to draw, one after another at 60 per second, each to its own file, and how fast the player goes
-    /// ahead meanwhile, in blocks per second.
+    /// ahead meanwhile, in blocks per second. If they ride, that goes by itself. At 0, a friend who rides goes on instead.
     frames: Option<(f32, f32)>,
     /// How many ticks pass from each of those to the next, for a clip that's longer, with fewer frames per second.
     frame_ticks: Option<u32>,
@@ -197,6 +199,11 @@ pub struct Options {
     animals_fed: Option<f32>,
     /// How much milk those have to give, 0 to 1. Then they're tame.
     animals_milk: Option<f32>,
+    /// Whether the player rides the first moose that's grown, and the first friends the others, or friends all of them. They're
+    /// tame then, and saddled.
+    animals_ridden: Option<bool>,
+    /// Whether grown moose are tame, and have a saddle on.
+    animals_saddled: bool,
     /// What those are called, in order. Then they're tame.
     animals_named: Vec<String>,
     /// The log that those have in their mouths.
@@ -399,6 +406,14 @@ impl Options {
                     let way = glam::Vec3::new(x, y, z).try_normalize()?;
                     options.dragons_attack = Some(Attack { strike: Strike::named(strike)?, time, way });
                 }
+                "--animals-ridden" => {
+                    options.animals_ridden = Some(match value.as_str() {
+                        "player" => true,
+                        "friends" => false,
+                        _ => return None,
+                    });
+                }
+                "--animals-saddled" => options.animals_saddled = value == "true",
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
                 "--animals-named" => options.animals_named = value.split(',').map(Into::into).collect(),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
@@ -1078,6 +1093,10 @@ pub fn take(options: &mut Options) {
         if let Some(milk) = options.animals_milk {
             (animal.life.tame, animal.life.milk) = (true, if *young { 0.0 } else { milk });
         }
+        let is_ridden = kind == Kind::Moose && !*young && health > 0.0;
+        if is_ridden && (options.animals_saddled || options.animals_ridden.is_some()) {
+            (animal.life.tame, animal.life.saddled) = (true, true);
+        }
         if *young {
             animal.life.age = options.animals_age.unwrap_or(1.0);
         }
@@ -1178,6 +1197,14 @@ pub fn take(options: &mut Options) {
         let mut riders = by_player.then_some(sim.id).into_iter().chain(&mut rowers);
         for cart in sim.sleds.iter_mut().filter(|s| s.kind.has_wheels() && s.crates.iter().all(Option::is_none)) {
             cart.rider = riders.next();
+        }
+        pass(&mut sim, 0.5);
+    }
+    if let Some(by_player) = options.animals_ridden {
+        let mut riders = by_player.then_some(sim.id).into_iter().chain(&mut rowers);
+        let saddled = (0..sim.animals.all.len()).filter(|&i| sim.animals.all[i].life.saddled);
+        for i in saddled.collect::<Vec<_>>() {
+            riders.next().and_then(|id| sim.as_player(id, |sim| sim.get_on(i)));
         }
         pass(&mut sim, 0.5);
     }
@@ -1340,6 +1367,19 @@ pub fn take(options: &mut Options) {
             let frames_per_tick = if options.frame_ticks.is_some() { 1 } else { FRAMES_PER_TICK };
             let part = frame % frames_per_tick;
             for _ in 0..if part == 0 { options.frame_ticks.unwrap_or(1) } else { 0 } {
+                if sim.player.rides.is_some() {
+                    // What they ride goes, as fast as it does by itself.
+                    sim.tick(&Input { walk: glam::Vec2::Y, run: speed > GALLOPS, ..Default::default() });
+                    viewer.update(&sim);
+                    continue;
+                }
+                let rider = sim.others().position(|p| p.player.rides.is_some());
+                if let Some(n) = rider.filter(|_| speed == 0.0) {
+                    let (_, _, input, _) = &options.friends[n];
+                    sim.as_player(PlayerId(n as u128 + 1), |sim| sim.tick(&Input { run: true, ..*input }));
+                    viewer.update(&sim);
+                    continue;
+                }
                 pass(&mut sim, TICK);
                 sim.vitals.warmth = options.warmth.unwrap_or(sim.vitals.warmth);
                 // Where the eye was set to be, not where they fell to.

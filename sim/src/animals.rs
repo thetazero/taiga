@@ -275,6 +275,8 @@ kinds! {
     FrostWalker = 24, "frost walker",  (walker::WIDTH, walker::STOOPS), 120.0, 0.0, walker::SPEED, 1.0, 0.0, 0;
     /// A red one: see `squirrels`.
     Squirrel = 25, "squirrel",         (0.4, 0.5), 4.0, 0.6, 7.0, 0.7, 0.02, 1;
+    // Its long legs step right through snow.
+    Moose = 27, "moose",               (0.95, 1.95), 110.0, 100.0, 9.5, 0.8, 0.012, 10;
 }
 
 impl Kind {
@@ -303,6 +305,7 @@ impl Kind {
             Kind::Goose | Kind::Salmon | Kind::Wolf => 1,
             Kind::Beaver => 2,
             Kind::Deer => (food * 2.0).round() as u32,
+            Kind::Moose => (food * 5.0).round() as u32,
             Kind::Bear => 1 + (food * 6.0).round() as u32,
             _ => 0,
         }
@@ -314,6 +317,7 @@ impl Kind {
             Kind::Hare | Kind::Wolf => (Item::Hide, 1),
             Kind::Deer => (Item::Hide, 2),
             Kind::IceDragon => (Item::Hide, 4),
+            Kind::Moose => (Item::Hide, 5),
             Kind::CaveSpider => (Item::Fiber, 5),
             Kind::Beaver => (Item::Fur, 1),
             Kind::Bear => (Item::Fur, 5),
@@ -508,7 +512,7 @@ pub struct Animal {
     /// Whom a bear is leaving alone: where they were when it last noticed them, and for how many more seconds it runs.
     #[serde(skip)]
     leaves: Option<(Point, f32)>,
-    stamina: f32,
+    pub(crate) stamina: f32,
     /// What it does, if it lives like prey, once it has chosen.
     #[serde(skip)]
     pub(crate) doing: Option<Doing>,
@@ -853,6 +857,7 @@ impl Animal {
             .iter()
             .chain(&grips)
             .chain(&[self.bed.is_some(), self.too_warm, self.raids.is_some(), self.raids.is_some_and(|r| r.eats)])
+            .chain(&[life.saddled])
             .enumerate()
             .map(|(i, is)| i32::from(*is) << i)
             .sum();
@@ -916,7 +921,14 @@ impl Animal {
             dead_for: time(*dead_for),
             health: fine(*health),
             food: fine(*food),
-            life: Life { age: fine(*age), id: *id as u32, mother: *mother as u32, tame: is(3), milk: fine(*milk) },
+            life: Life {
+                age: fine(*age),
+                id: *id as u32,
+                mother: *mother as u32,
+                tame: is(3),
+                milk: fine(*milk),
+                saddled: is(13),
+            },
             asleep: is(0),
             hibernating: is(1),
             in_nest: is(2),
@@ -986,7 +998,7 @@ impl Animal {
 
     /// What it's cut up into when it's dead: its meat, its fat, its bones, its skin and its feathers. The young give
     /// little, but dragons give by their size at any age.
-    pub fn gives(&self) -> [(Item, u32); 5] {
+    pub fn gives(&self) -> [(Item, u32); 6] {
         let (kind, (skin, skins), (feather, feathers)) = (self.kind, self.kind.skin(), self.kind.feathers());
         let (fat, bones) = (kind.fat(self.food), kind.bones());
         let (fat, bones, skins, feathers) = if kind == Kind::IceDragon {
@@ -997,7 +1009,8 @@ impl Animal {
         } else {
             (fat, bones, skins, feathers)
         };
-        [kind.meat(&self.life), (Item::Fat, fat), (Item::Bone, bones), (skin, skins), (feather, feathers)]
+        let antlers = (Item::Block(Block::Antlers), u32::from(kind == Kind::Moose && !self.is_young()));
+        [kind.meat(&self.life), (Item::Fat, fat), (Item::Bone, bones), (skin, skins), (feather, feathers), antlers]
     }
 
     /// Whether predators hunt it. Those in burrows are safe.
@@ -1136,7 +1149,7 @@ impl Animal {
         } else {
             slowed(1.0 - self.kind.slowed() * layers, under / self.size().1)
         };
-        let slow = slow * self.pull.map_or(1.0, load::deer_speed);
+        let slow = slow * self.pull.map_or(1.0, |pull| load::hauling_speed(self.kind, pull));
         let blend = 1.0 - (-TICK * if self.on_ground || under > 0.0 { 12.0 } else { 6.0 }).exp();
         let current = if around.has_water { world.current(self.pos + Vec3::Y * AT_FEET) } else { Vec3::ZERO };
         let change = (wanted * slow + current - self.velocity) * blend;
@@ -1350,7 +1363,10 @@ impl Animal {
     /// How it goes on in this tick, unless it has to decide. Only those that walk do, and not while they do something that's
     /// timed to the tick, or rest, which is cheaper still.
     fn goes_on(&self, ticks: u32) -> Option<GoesOn> {
-        let walks = matches!(self.kind, Kind::Hare | Kind::Rat | Kind::Deer | Kind::Chipmunk | Kind::Wolf | Kind::Bear);
+        let walks = matches!(
+            self.kind,
+            Kind::Hare | Kind::Rat | Kind::Deer | Kind::Chipmunk | Kind::Wolf | Kind::Bear | Kind::Moose
+        );
         // To fly along a way that's planned takes no deciding.
         let sits = self.kind.flies() && self.kind != Kind::Bat && self.flight.is_none() && self.airborne == 0.0;
         // Wild geese do what their flock plans for that very tick.
@@ -1391,6 +1407,17 @@ impl Animal {
             }
             GoesOn::Climbs(side, up, speed) => self.climb_on(world, side, up, speed),
         }
+    }
+
+    /// Have this many more seconds of breath, or fewer.
+    pub(crate) fn breathe(&mut self, by: f32) {
+        self.stamina = (self.stamina + by).clamp(0.0, STAMINA);
+    }
+
+    /// Give up on whatever it was doing by itself, as someone else says where it goes.
+    pub(crate) fn be_led(&mut self) {
+        (self.doing, self.raids, self.route, self.level) = (None, None, None, None);
+        (self.asleep, self.is_idle, self.skipped, self.went_on, self.fear) = (false, false, 0, 0, 0.0);
     }
 
     /// Whether it has something to do where it is for which it needn't move, and nothing goes on with it otherwise.
@@ -1908,6 +1935,7 @@ impl Sim {
         let fought_by_beetles: Vec<_> = players.iter().chain(&known.for_beetles).copied().collect();
         let feared_by_small: Vec<_> = feared.iter().chain(flying).copied().collect();
         let mut bitten = Vec::new();
+        let ridden: Vec<_> = self.everyone().filter_map(|p| p.player.rides).collect();
         self.forget_dug();
         self.tick_rafts(&feared);
         self.note_who_is_by_lodges();
@@ -1919,6 +1947,7 @@ impl Sim {
             // They all get here once they're dead, before they're gone.
             if let Some(why) = Why::died(animal, was_dead) {
                 self.note_death(animal, why);
+                self.shed_saddle(animal);
             }
             let walked = animal.walked;
             if animal.kind.swims() && !animal.is_dead() {
@@ -1944,6 +1973,8 @@ impl Sim {
                     // It slides to a stop.
                     animal.step(&self.world, Vec3::ZERO, false);
                 }
+            } else if ridden.contains(&animal.life.id) {
+                // It went on already: see `riding`.
             } else if animal.kind == Kind::CaveSpider {
                 let bites = self.tick_spider(animal, &players, &known.for_spiders, spiders);
                 bitten.extend(bites.map(|i| caught(animal, i)));
@@ -2067,8 +2098,14 @@ impl Sim {
 
     /// Those that fight are heard as they walk, from how far they had when the tick began.
     fn hear_paws(&mut self, animal: &Animal, walked: f32) {
-        if animal.fights()
-            && (walked / WOLF_STRIDE).floor() != (animal.walked / WOLF_STRIDE).floor()
+        if animal.fights() {
+            self.hear_steps_of(animal, walked);
+        }
+    }
+
+    /// The same for an animal of any kind, such as one that's ridden.
+    pub(crate) fn hear_steps_of(&mut self, animal: &Animal, walked: f32) {
+        if (walked / WOLF_STRIDE).floor() != (animal.walked / WOLF_STRIDE).floor()
             && let Some(material) = Material::underfoot(&self.world, animal.pos)
         {
             self.make_noise(Sound::Paw(material), animal.pos);
@@ -2121,7 +2158,9 @@ impl Sim {
         animal.doing = now.map(|n| n.0);
         if !afraid {
             animal.stamina = (animal.stamina + 0.3 * animal.since_it_did()).min(STAMINA);
-            if animal.kind == Kind::Deer && !matches!(animal.doing, Some(Doing::GoesToBed | Doing::Sleeps)) {
+            if matches!(animal.kind, Kind::Deer | Kind::Moose)
+                && !matches!(animal.doing, Some(Doing::GoesToBed | Doing::Sleeps))
+            {
                 let autumn = season(self.time) == Season::Autumn;
                 let (sound, every) = if autumn { (Sound::Bellow, BELLOWS) } else { (Sound::Grunt, GRUNTS) };
                 self.speak_idly(animal, sound, every * TICK / animal.since_it_did());
@@ -3169,7 +3208,7 @@ fn plops(ashore: &mut f32, wet: bool, deep: bool) -> bool {
 }
 
 /// How fast what's this fast flees, with so many seconds left until it's tired.
-fn flees_at(kind: Kind, speed: f32, stamina: f32) -> f32 {
+pub(crate) fn flees_at(kind: Kind, speed: f32, stamina: f32) -> f32 {
     if stamina > 0.0 && !kind.flies() { speed } else { speed.min(TIRED) }
 }
 

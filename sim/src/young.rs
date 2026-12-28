@@ -36,11 +36,13 @@ pub struct Life {
     pub tame: bool,
     /// How much milk it has to give, of the most it can: see `milk`.
     pub milk: f32,
+    /// Whether it has a saddle on: see `riding`.
+    pub saddled: bool,
 }
 
 impl Default for Life {
     fn default() -> Self {
-        Self { age: GROWN, id: 0, mother: 0, tame: false, milk: 0.0 }
+        Self { age: GROWN, id: 0, mother: 0, tame: false, milk: 0.0, saddled: false }
     }
 }
 

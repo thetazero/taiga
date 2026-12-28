@@ -1232,7 +1232,7 @@ mod tests {
         let gives = |years: f32| {
             let mut dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
             dragon.life = Life::aged(years);
-            let [meat, _, bones, hide, _] = dragon.gives().map(|g| g.1);
+            let [meat, _, bones, hide, ..] = dragon.gives().map(|g| g.1);
             [meat, bones, hide]
         };
         let ages = [0.0, 10.0, MATURE, 100.0, OLDEST].map(gives);

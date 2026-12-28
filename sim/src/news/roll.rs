@@ -104,13 +104,14 @@ fn read_some(from: &mut In) -> Option<Row> {
     Some(all)
 }
 
-/// What can become different of an animal that does nothing, as when it's cold, heals, or someone milks it.
-type Undergoes = ([f32; 5], [bool; 5], Option<IVec3>, Option<Block>);
+/// What can become different of an animal that does nothing, as when it's cold, heals, or someone milks or saddles it.
+type Undergoes = ([f32; 5], [bool; 6], Option<IVec3>, Option<Block>);
 
 fn undergoes(animal: &Animal) -> Undergoes {
     let Animal { health, food, cut, asleep, hibernating, in_nest, eaten, home, carries, .. } = *animal;
     let life = &animal.life;
-    ([health, food, cut, life.age, life.milk], [life.tame, asleep, hibernating, in_nest, eaten], home, carries)
+    let is = [life.tame, life.saddled, asleep, hibernating, in_nest, eaten];
+    ([health, food, cut, life.age, life.milk], is, home, carries)
 }
 
 /// Places in the list are told in order, each by how many are left out before it, as that mostly takes a single byte.

@@ -247,9 +247,19 @@ const DEER: Species = Species {
     ..USUAL
 };
 
+/// It eats what deer do, but four times as much.
+const MOOSE: Species = Species {
+    young: Young { a_day: 0.2, ..BORN },
+    lives: 15.0,
+    // It wades through what keeps deer from the ground.
+    digs: 9.0,
+    stands: -40.0,
+    ..DEER
+};
+
 const WOLF: Species = Species {
     // Others aren't worth it, or fly off.
-    eats: &[prey(Kind::Deer), prey(Kind::Hare), quick(Kind::Beaver, 0.5), Food::Player],
+    eats: &[prey(Kind::Deer), prey(Kind::Hare), quick(Kind::Beaver, 0.5), quick(Kind::Moose, 0.5), Food::Player],
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::All, pack: true }),
     young: Young { a_day: 0.15, ..BORN },
@@ -305,6 +315,7 @@ const BEAR: Species = Species {
         Food::Cones,
         prey(Kind::Salmon),
         prey(Kind::Deer),
+        quick(Kind::Moose, 0.5),
         Food::Greens,
         Food::Crops,
         Food::Player,
@@ -426,7 +437,7 @@ const SALMON: Species = Species {
 
 const ICE_DRAGON: Species = Species {
     // Only what's large.
-    eats: &[prey(Kind::Deer), prey(Kind::Bear), prey(Kind::Wolf), Food::Player],
+    eats: &[prey(Kind::Deer), prey(Kind::Moose), prey(Kind::Bear), prey(Kind::Wolf), Food::Player],
     endures: 20.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // Every few years, as long as none of its young live with it.
@@ -477,6 +488,7 @@ impl Kind {
             Kind::Hare => &HARE,
             Kind::Rat => &RAT,
             Kind::Deer => &DEER,
+            Kind::Moose => &MOOSE,
             Kind::Wolf => &WOLF,
             Kind::Chipmunk => &CHIPMUNK,
             Kind::Squirrel => &SQUIRREL,

@@ -1029,10 +1029,12 @@ impl Sim {
 
     pub(crate) fn tick_boats(&mut self) {
         self.each_up(|sim| {
-            let leaves = sim.doing.jump || sim.sleep.is_some() || sim.rides_into_water() || sim.lost_chair();
+            let leaves =
+                sim.doing.jump || sim.sleep.is_some() || sim.rides_into_water() || sim.lost_chair() || sim.lost_mount();
             if leaves && sim.player.seated {
                 sim.leave_seat();
             }
+            sim.ride();
         });
         for i in 0..self.boats.len() {
             let boat = &self.boats[i];
@@ -1126,11 +1128,11 @@ impl Sim {
         }
     }
 
-    /// Be where the seat is, if they're in one, or in a cart or a chair.
+    /// Be where the seat is, if they're in one, or in a cart or a chair, or on an animal.
     fn sit(&mut self) {
         let seat = self.boats.iter().find_map(|b| b.seat_of(self.id).map(|(s, n)| b.place(b.room_at(s, n))));
         let in_cart = self.cart_seat();
-        let seat = seat.or(in_cart).or_else(|| self.chair_seat());
+        let seat = seat.or(in_cart).or_else(|| self.chair_seat()).or_else(|| self.saddle_seat());
         // Their chair may not be loaded yet.
         self.player.seated = seat.is_some() || self.player.chair.is_some();
         if let Some(seat) = seat {
@@ -1174,7 +1176,7 @@ impl Sim {
         for sled in self.sleds.iter_mut().filter(|sled| sled.rider == Some(id)) {
             (sled.rider, sled.bears) = (None, 0.0);
         }
-        (self.player.seated, self.player.chair) = (false, None);
+        (self.player.seated, self.player.chair, self.player.rides) = (false, None, None);
     }
 
     /// Where the player could stand around a point, on what's solid, and not in water.
@@ -1197,7 +1199,7 @@ impl Sim {
 
     /// Get out: onto what's solid, if there's any near. Or else stand up, unless the boat sinks.
     pub(crate) fn leave_seat(&mut self) {
-        if self.leave_cart() || self.leave_chair() {
+        if self.leave_cart() || self.leave_chair() || self.dismount() {
             return;
         }
         let id = self.id;

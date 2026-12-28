@@ -1142,7 +1142,10 @@ mod tests {
         let weight = full().0.weight();
         for (friction, times) in [(ON_PACKED, 1.1), (ON_LOOSE, 1.1), (ON_GROUND, 2.5)] {
             let felt = weight * friction;
-            assert!(PULLS * load::deer_speed(felt) > times * WALK_SPEED * load::speed(felt), "{friction}");
+            assert!(
+                PULLS * load::hauling_speed(crate::animals::Kind::Deer, felt) > times * WALK_SPEED * load::speed(felt),
+                "{friction}"
+            );
         }
     }
 

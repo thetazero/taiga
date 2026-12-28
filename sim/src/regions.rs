@@ -844,8 +844,8 @@ impl Region {
     /// `most`.
     fn thrives(&self, k: usize, grows: f32) -> f32 {
         let kind = &KINDS[k];
-        // Hunters live where their prey does.
-        let prey = kind.hunts.iter().map(|h| self.thrives(h.0, grows)).fold(0.0, f32::max);
+        // Hunters live where their prey does, if there's enough of it for them.
+        let prey = kind.hunts.iter().map(|h| kind.lives_on(h) * self.thrives(h.0, grows)).fold(0.0, f32::max);
         let there = |food: Food| self.full[food as usize] / self.wide();
         let finds: f32 = kind.eats.iter().map(|(food, well)| well * there(*food) * GETS).sum();
         // How many times what it needs it finds when nothing is eaten.

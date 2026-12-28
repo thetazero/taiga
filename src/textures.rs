@@ -234,6 +234,8 @@ layers! {
     SpiderEggs,
     SpiderShell,
     SquirrelFur,
+    MooseFur,
+    Antler,
     /// The scales of a cone.
     Cone,
     SpiderLeg,
@@ -460,6 +462,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if let Some(wood) = block.wood() => wooden(block, wood),
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         Block::Rug => RugFur,
+        _ if block.is_antlers() => Antler,
         _ if block.turner().is_some() => SpruceBark,
         _ if block.is_beehive() => Planks,
         Block::Cast => Clay,
@@ -655,8 +658,8 @@ pub const STRAW: u16 = Straw as u16;
 pub const BLANKET: u16 = Blanket as u16;
 pub const LINEN: u16 = Linen as u16;
 
-/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; of giant beetles and salamanders; and of squirrels.
-pub const FUR: [u16; 24] = [
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; of giant beetles and salamanders; of squirrels; and of moose, and their antlers.
+pub const FUR: [u16; 26] = [
     HareFur as u16,
     DeerFur as u16,
     WolfFur as u16,
@@ -681,6 +684,8 @@ pub const FUR: [u16; 24] = [
     BeetleShell as u16,
     SalamanderSkin as u16,
     SquirrelFur as u16,
+    MooseFur as u16,
+    Antler as u16,
 ];
 
 pub const CONE: u16 = Cone as u16;
@@ -997,6 +1002,11 @@ const ICONS: &[(Item, [&str; 8])] = &[
     // A sheaf of them.
     (Item::Reeds, [" m  m m ", " mM mM  ", "  tMtm  ", "  tott  ", "  EEEE  ", "  totM  ", " tMtto  ", " t ot t "]),
     (Item::Knife, KNIFE),
+    (
+        Item::Block(Block::Antlers),
+        ["t t  t t", "ttt  ttt", "tMt  tMt", "ttt  ttt", " tMttMt ", "  MccM  ", "   cc   ", ""],
+    ),
+    (Item::Saddle, ["", " h    hh", " HhhhHH ", " HHHHHH ", " hHHHHh ", "  HHHH  ", "  h  h  ", "  bb bb "]),
     (Item::Fat, ["", "   WWW  ", "  WWcWW ", " WcWWWWc", " WWWWcWc", "  cWWWc ", "   ccc  ", ""]),
     (Item::Bone, ["     WW ", "     WWW", "    WWWW", "   Wc W ", " W Wc   ", "WWWc    ", "WWWW    ", " cW     "]),
     (
@@ -2356,6 +2366,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         },
         HareFur => rough([150, 124, 98], 0.12),
         DeerFur => rough([128, 88, 56], 0.1),
+        MooseFur => rough([66, 48, 36], 0.12),
+        Antler => rough([206, 190, 160], 0.07),
         WolfFur => rough([98, 98, 102], 0.16),
         PaleFur => rough([206, 198, 184], 0.06),
         DarkFur => rough([44, 38, 36], 0.12),

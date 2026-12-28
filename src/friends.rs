@@ -47,6 +47,10 @@ const HOLDS: f32 = 0.6;
 const HOLDS_UP: f32 = 1.25;
 const STRIKES: f32 = 1.4;
 const THROWS: f32 = 2.6;
+/// How far arms are raised to hold the reins of what they ride, and legs forward and to the sides, around it.
+const REINS: f32 = 0.75;
+const RIDES: f32 = 0.35;
+const ASTRIDE: f32 = 0.62;
 const SHOOTS: f32 = 1.5;
 
 /// How far from the wall the middle of someone on a ladder is, in blocks, how high over their feet hands and soles get,
@@ -81,6 +85,8 @@ struct Pose {
     /// How far arms that are raised are turned towards the middle, in radians.
     inwards: [f32; 2],
     legs: [f32; 2],
+    /// How far legs are out to the side, in radians, as around what they ride.
+    astride: f32,
     /// How long those are. They have no elbows or knees, so they get shorter instead.
     arms_long: [f32; 2],
     legs_long: [f32; 2],
@@ -135,13 +141,22 @@ impl Pose {
             }
             pos -= tilt * Vec3::Y * (HIPS - 0.42);
         }
-        // It's the way that legs go, even when looking straight up. Those in a chair only turn their head.
+        let mount = player.rides.and_then(|id| sim.animals.all.iter().find(|a| a.life.id == id && !a.is_dead()));
+        let astride = if mount.is_some() { ASTRIDE } else { 0.0 };
+        if mount.is_some() {
+            legs = [RIDES; 2];
+            // One hand is on the reins, or both.
+            let free = [who.inventory.held(), who.inventory.off_hand()].map(|item| item.is_none());
+            (0..2).filter(|&i| free[i]).for_each(|i| arms[i] = arms[i].max(REINS));
+        }
+        // It's the way that legs go, even when looking straight up. Those in a chair or on an animal only turn their head.
         let chair = player.chair.and_then(|p| sim.world.at(p)?.chair());
-        let body = chair.map_or(player.facing(t), |back| heading::yaw(-back.as_vec3()));
+        let body = chair.map(|back| heading::yaw(-back.as_vec3())).or(mount.map(|a| a.yaw));
+        let body = body.unwrap_or(player.facing(t));
         let glances = glance(body, player.facing(t)) * (1.0 - at_mouth);
         let turn = tilt * Mat3::from_rotation_y(PI - body);
         let mut pose =
-            Self { pos, turn, looks, glances, arms, inwards, legs, crouched: player.crouched, ..Self::STANDS };
+            Self { pos, turn, looks, glances, arms, inwards, legs, astride, crouched: player.crouched, ..Self::STANDS };
         if let Some(hold) = &player.hold {
             let mut busy = [aim.max(draw).max(strikes[0] / STRIKES), draw.max(strikes[1] / STRIKES)];
             busy[eats] = busy[eats].max(at_mouth);
@@ -187,6 +202,7 @@ impl Pose {
         arms: [0.0; 2],
         inwards: [0.0; 2],
         legs: [0.0; 2],
+        astride: 0.0,
         arms_long: [1.0; 2],
         legs_long: [1.0; 2],
         grips: [0.0; 2],
@@ -208,8 +224,8 @@ impl Pose {
             Limb::Head => (Vec3::Y * NECK, Mat3::from_rotation_y(-self.glances) * head_turned(self.looks)),
             Limb::RightArm => (Vec3::new(-HANDS.0, SHOULDERS, 0.0), self.arm(false)),
             Limb::LeftArm => (Vec3::new(HANDS.0, SHOULDERS, 0.0), self.arm(true)),
-            Limb::RightLeg => (Vec3::Y * HIPS, raised(self.legs[0])),
-            Limb::LeftLeg => (Vec3::Y * HIPS, raised(self.legs[1])),
+            Limb::RightLeg => (Vec3::Y * HIPS, self.leg(false)),
+            Limb::LeftLeg => (Vec3::Y * HIPS, self.leg(true)),
         };
         let crouches = 1.0 - SQUATS / HIPS * self.crouched;
         let long = match limb {
@@ -229,6 +245,12 @@ impl Pose {
     fn arm(&self, is_left: bool) -> Mat3 {
         let (i, side) = if is_left { (1, 1.0) } else { (0, -1.0) };
         Mat3::from_rotation_y(-side * self.inwards[i]) * raised(self.arms[i])
+    }
+
+    /// How a leg is.
+    fn leg(&self, is_left: bool) -> Mat3 {
+        let (i, side) = if is_left { (1, 1.0) } else { (0, -1.0) };
+        Mat3::from_rotation_z(side * self.astride) * raised(self.legs[i])
     }
 
     /// Where a hand is, and how what's in it is turned: up is y, and forward is -z.

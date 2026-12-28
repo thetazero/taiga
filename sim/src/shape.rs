@@ -88,7 +88,9 @@ impl World {
             }
             // Or else they'd be hard to use. But snow around them is wider.
             Some(block)
-                if (matches!(block.in_spruce(), Block::Gate | Block::Rack) || block.is_ladder())
+                if (matches!(block.in_spruce(), Block::Gate | Block::Rack)
+                    || block.is_ladder()
+                    || block.is_antlers())
                     && self.buried(p) == 0 =>
             {
                 shape.into_iter().reduce(Part::around).into_iter().collect()
@@ -185,6 +187,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         }
         _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
         _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
+        _ if let Some(on) = block.antlers() => antlers(on),
         _ if let Some(back) = block.chair() => chair(back),
         _ if let Some(sign) = block.sign() => self::sign(sign),
         _ if block.is_door() => door(block, next),
@@ -758,6 +761,27 @@ fn ladder(on: IVec3, goes_on: bool) -> Vec<Part> {
     let poles = [(-0.38, -0.28), (0.28, 0.38)].map(|across| part((0.02, 0.12), (0.0, top), across));
     let rungs = [0.15, 0.4, 0.65, 0.9].map(|y| part((0.04, 0.1), (y - 0.03, y + 0.03), (-0.28, 0.28)));
     poles.into_iter().chain(rungs).collect()
+}
+
+/// What's left of the skull, and on either side of it a flat blade with points along its edge, against a wall.
+fn antlers(on: IVec3) -> Vec<Part> {
+    let skull = against(on, (0.02, 0.2), (0.06, 0.34), (-0.1, 0.1));
+    // Out from the wall, up, and across from the middle.
+    const HALF: [[(f32, f32); 3]; 8] = [
+        [(0.06, 0.16), (0.22, 0.33), (0.08, 0.22)],
+        [(0.08, 0.18), (0.26, 0.7), (0.16, 0.43)],
+        [(0.09, 0.17), (0.7, 0.86), (0.17, 0.23)],
+        [(0.09, 0.17), (0.7, 0.98), (0.27, 0.33)],
+        [(0.09, 0.17), (0.7, 0.92), (0.37, 0.43)],
+        [(0.09, 0.17), (0.56, 0.62), (0.43, 0.49)],
+        [(0.09, 0.17), (0.38, 0.44), (0.43, 0.49)],
+        // In front of the brow.
+        [(0.16, 0.36), (0.24, 0.3), (0.14, 0.2)],
+    ];
+    let sides = [-1.0, 1.0]
+        .into_iter()
+        .flat_map(|side| HALF.map(|[out, up, (from, to)]| against(on, out, up, (side * from, side * to))));
+    std::iter::once(skull).chain(sides).collect()
 }
 
 /// Legs, a seat, and a back between the two that are longer, which is that way.

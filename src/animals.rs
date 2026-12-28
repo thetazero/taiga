@@ -2,7 +2,7 @@
 
 use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
-use crate::textures::{COLLAR, CONE, FUR};
+use crate::textures::{self, COLLAR, CONE, FUR};
 use crate::thermal;
 use crate::{dragons, spiders, walker};
 use glam::{IVec3, Mat3, Vec3};
@@ -36,6 +36,8 @@ const SALMON: u16 = FUR[20];
 const BEETLE: u16 = FUR[21];
 const SALAMANDER: u16 = FUR[22];
 const SQUIRREL: u16 = FUR[23];
+const MOOSE: u16 = FUR[24];
+const ANTLER: u16 = FUR[25];
 
 /// How much higher than where it is a goose on the water is drawn, in sixteenths of a block.
 const AFLOAT: f32 = 0.5;
@@ -62,11 +64,14 @@ const PIKE_BENDS: f32 = 5.2;
 const SALMON_BENDS: f32 = 3.5;
 const SALAMANDER_BENDS: f32 = 4.6;
 
-/// The strap around a deer that pulls a sled: along it, how far it sticks out, and how high the sled is tied to it, in
-/// sixteenths of a block.
-const STRAP: (f32, f32) = (-5.6, -4.2);
+/// How far straps around an animal stick out, in sixteenths of a block.
 const STRAP_THICK: f32 = 0.35;
-const TIED: f32 = 14.0;
+
+/// The strap around one that pulls a sled: from where to where along it, and how high the sled is tied to it, in
+/// sixteenths of a block.
+fn harness(kind: Kind) -> ((f32, f32), f32) {
+    if kind == Kind::Moose { ((-7.4, -5.6), 19.0) } else { ((-5.6, -4.2), 14.0) }
+}
 
 /// The collar of a tame animal: from where to where along its neck, 0 to 1, and how far it sticks out, in sixteenths of a
 /// block. A chick has it under its head.
@@ -219,6 +224,44 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
             },
             (11.5, 2.2, 2.6, 7.2),
             DEER,
+        ),
+        Kind::Moose => (
+            const {
+                &[
+                    part([-5.0, 15.0, -11.0], [5.0, 26.0, 11.0], MOOSE),
+                    part([-3.0, 19.5, -16.0], [3.0, 27.5, -9.0], MOOSE),
+                    part([-2.6, 21.2, -22.5], [2.6, 27.0, -14.0], MOOSE),
+                    // Its big nose hangs over its mouth.
+                    part([-2.2, 18.8, -28.0], [2.2, 24.4, -21.5], MOOSE),
+                    part([-2.8, 24.6, -20.0], [2.8, 25.8, -18.8], DARK),
+                    part([-5.6, 26.2, -15.6], [-2.4, 28.4, -14.2], MOOSE),
+                    part([2.4, 26.2, -15.6], [5.6, 28.4, -14.2], MOOSE),
+                    // Antlers: flat, with points along the edge.
+                    part([-5.2, 26.6, -17.4], [-2.0, 27.9, -16.0], ANTLER),
+                    part([-8.6, 27.2, -19.6], [-4.6, 28.5, -12.6], ANTLER),
+                    part([-12.4, 28.2, -20.4], [-8.2, 29.6, -11.8], ANTLER),
+                    part([-12.6, 29.3, -20.2], [-11.3, 33.0, -19.0], ANTLER),
+                    part([-12.8, 29.3, -17.4], [-11.5, 33.8, -16.2], ANTLER),
+                    part([-12.6, 29.3, -14.6], [-11.3, 33.2, -13.4], ANTLER),
+                    part([-9.8, 29.3, -12.9], [-8.6, 31.8, -11.6], ANTLER),
+                    part([-6.6, 27.0, -23.4], [-5.4, 28.2, -19.3], ANTLER),
+                    part([2.0, 26.6, -17.4], [5.2, 27.9, -16.0], ANTLER),
+                    part([4.6, 27.2, -19.6], [8.6, 28.5, -12.6], ANTLER),
+                    part([8.2, 28.2, -20.4], [12.4, 29.6, -11.8], ANTLER),
+                    part([11.3, 29.3, -20.2], [12.6, 33.0, -19.0], ANTLER),
+                    part([11.5, 29.3, -17.4], [12.8, 33.8, -16.2], ANTLER),
+                    part([11.3, 29.3, -14.6], [12.6, 33.2, -13.4], ANTLER),
+                    part([8.6, 29.3, -12.9], [9.8, 31.8, -11.6], ANTLER),
+                    part([5.4, 27.0, -23.4], [6.6, 28.2, -19.3], ANTLER),
+                    // The hump over its shoulders.
+                    part([-3.6, 25.0, -9.6], [3.6, 28.6, -2.6], MOOSE),
+                    // What hangs from its throat.
+                    part([-0.8, 15.6, -19.0], [0.8, 21.6, -16.6], DARK),
+                    part([-1.0, 22.0, 10.8], [1.0, 25.4, 12.0], MOOSE),
+                ]
+            },
+            (15.5, 2.7, 3.0, 8.6),
+            RAT,
         ),
         Kind::Chipmunk => (
             const {
@@ -788,8 +831,12 @@ pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
         let (min, max) = boxes.add(min, max, Joint::Body);
         add_box(&mut out, min / 16.0, max / 16.0, layer, lit, |p| p * size * 16.0);
     };
-    // Fawns have no antlers.
-    let shown = |i: usize| kind != Kind::Deer || young.is_none() || !(7..=12).contains(&i) && i != UDDER;
+    let has_udder = kind == Kind::Deer && young.is_none();
+    let shown = |i: usize| match i {
+        _ if antlers(kind).contains(&i) => young.is_none(),
+        UDDER => kind != Kind::Deer || has_udder,
+        _ => true,
+    };
     for (_, part) in parts.iter().enumerate().filter(|(i, _)| shown(*i)) {
         add(part.min, part.max, part.layer);
     }
@@ -825,10 +872,19 @@ fn is_flying(animal: &Animal) -> bool {
     animal.kind.flies() && animal.airborne > 0.15 && !animal.is_dead()
 }
 
+/// Which of `shape` are antlers, which the young don't have.
+fn antlers(kind: Kind) -> std::ops::Range<usize> {
+    match kind {
+        Kind::Deer => 7..13,
+        Kind::Moose => 7..23,
+        _ => 0..0,
+    }
+}
+
 /// Whether a part of `shape` is there: fawns have no antlers, and the udder only shows with milk in it.
 fn is_shown(animal: &Animal, i: usize) -> bool {
     match (animal.kind, i) {
-        (Kind::Deer, 7..=12) => !animal.is_young(),
+        (kind, i) if antlers(kind).contains(&i) => !animal.is_young(),
         (Kind::Deer, UDDER) => animal.life.milk > 0.0,
         _ => true,
     }
@@ -887,7 +943,7 @@ pub fn outline(sim: &Sim, animal: &Animal, t: f32) -> (Point, Vec<Point>) {
     ((pos + Vec3::Y * highest).into(), corners.into_iter().map(|p| (pos + p).into()).collect())
 }
 
-/// Where a sled is tied to a deer that pulls it, on its left and its right.
+/// Where a sled is tied to a deer or moose that pulls it, on its left and its right.
 pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
     let mut pos = deer.previous_pos.lerp(deer.pos, t).raw();
     if deer.asleep {
@@ -895,7 +951,8 @@ pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
     }
     let half = trunk(deer.kind).0 * girth(deer.kind, fatness(deer)) + STRAP_THICK;
     let turn = Mat3::from_rotation_y(-deer.yaw);
-    let at = |side: f32| Vec3::new(side * half, TIED, (STRAP.0 + STRAP.1) / 2.0) * deer.life.size(deer.kind) / 16.0;
+    let ((from, to), tied) = harness(deer.kind);
+    let at = |side: f32| Vec3::new(side * half, tied, (from + to) / 2.0) * deer.life.size(deer.kind) / 16.0;
     [-1.0, 1.0].map(|side| pos + turn * at(side))
 }
 
@@ -914,6 +971,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Pike => (2.1, 3.9),
         Kind::Salmon => (2.0, 4.5),
         Kind::Deer => (4.0, 13.0),
+        Kind::Moose => (5.0, 17.0),
         Kind::Wolf => (4.2, 9.0),
         Kind::Bear => (7.0, 13.5),
         Kind::Beaver => (4.7, 5.0),
@@ -941,6 +999,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Goose => 2.6,
         Kind::Perch | Kind::Pike | Kind::Salmon => 0.0,
         Kind::Deer => 10.5,
+        Kind::Moose => 14.0,
         Kind::Wolf => 5.3,
         Kind::Bear => 7.0,
         Kind::Beaver => 1.0,
@@ -958,7 +1017,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
     let ([x, y, z], [x2, y2, z2]) = (part.min, part.max);
     let down = |by: f32| Some(([x, y - by, z], [x2, y2 - by, z2]));
     match (kind, i) {
-        (Kind::Hare | Kind::Deer, 4)
+        (Kind::Hare | Kind::Deer | Kind::Moose, 4)
         | (Kind::Rat, 5)
         | (Kind::Chipmunk, 10)
         | (Kind::Squirrel, 6)
@@ -985,6 +1044,9 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Goose, 3..=6) => down(4.5),
         (Kind::Deer, 1) => down(6.0),
         (Kind::Deer, 2..=12) => down(10.5),
+        (Kind::Moose, 1) => down(3.0),
+        (Kind::Moose, 2..=22) => down(4.4),
+        (Kind::Moose, 24) => down(1.0),
         (Kind::Wolf, 2..=8) => down(4.0),
         (Kind::Wolf, 9 | 10) => down(2.4),
         (Kind::Bear, 5..=9) => down(5.5),
@@ -1077,6 +1139,19 @@ fn fatness(animal: &Animal) -> f32 {
     ((animal.food - THIN) / (1.0 - THIN)).clamp(0.0, 1.0)
 }
 
+/// The saddle on a moose whose body is this wide, from its middle to its side: a strap around it, a flap over both sides,
+/// and the seat between what's in front of it and behind it.
+fn saddle(half: f32) -> [Part; 5] {
+    let half = half + STRAP_THICK;
+    [
+        part([-half, 14.6, 2.0], [half, 26.4, 3.6], DARK),
+        part([-half - 0.5, 19.0, -0.6], [half + 0.5, 26.8, 7.6], textures::TANNED),
+        part([-2.8, 26.6, -0.2], [2.8, 27.5, 7.2], textures::TANNED),
+        part([-1.6, 26.6, -1.6], [1.6, 29.4, -0.3], textures::TANNED),
+        part([-2.6, 26.6, 6.6], [2.6, 29.0, 8.0], textures::TANNED),
+    ]
+}
+
 /// How far a hare has turned aside that's been in the air for so many seconds, in radians. It lands as it leapt.
 fn twist(airborne: f32) -> f32 {
     TWISTS.0 * (PI * (airborne / TWISTS.1).clamp(0.0, 1.0)).sin()
@@ -1092,7 +1167,7 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
     match kind {
         Kind::Hare => 1..=4,
         Kind::Rat => 2..=7,
-        Kind::Deer => 2..=6,
+        Kind::Deer | Kind::Moose => 2..=6,
         Kind::Chipmunk => 7..=13,
         Kind::Squirrel => 3..=10,
         Kind::Grouse => 4..=7,
@@ -1125,7 +1200,7 @@ fn enlarge(main: &Part, (min, max): ([f32; 3], [f32; 3]), by: f32) -> ([f32; 3],
 /// that its collar is.
 fn neck(kind: Kind) -> Option<(usize, (f32, f32))> {
     match kind {
-        Kind::Deer => Some((1, COLLAR_ALONG)),
+        Kind::Deer | Kind::Moose => Some((1, COLLAR_ALONG)),
         Kind::Goose => Some((3, COLLAR_ALONG)),
         // It's all head, so that's behind the eyes.
         Kind::Hare => Some((1, HARE_COLLAR_ALONG)),
@@ -1151,7 +1226,7 @@ fn mix((from, to): (f32, f32), t: f32) -> f32 {
 fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f32) -> ([f32; 3], [f32; 3]) {
     if kind != Kind::Bear {
         let trunk = match kind {
-            Kind::Hare | Kind::Deer => i == 0,
+            Kind::Hare | Kind::Deer | Kind::Moose => i == 0,
             Kind::Rat | Kind::Jay | Kind::Owl | Kind::Eagle | Kind::Bat | Kind::Salamander => i <= 1,
             // Its shell doesn't give.
             Kind::Beetle => false,
@@ -1366,11 +1441,17 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     let pulls = |s: &taiga_sim::Sled| s.pulled == Some(Puller::Animal(animal.life.id));
     if !animal.is_dead() && sim.sleds.iter().any(pulls) {
-        let (body, half) = (&parts[0], half + STRAP_THICK);
-        let min = [-half, body.min[1] - STRAP_THICK, STRAP.0];
-        let max = [half, body.max[1] + STRAP_THICK, STRAP.1];
+        let (body, half, (from, to)) = (&parts[0], half + STRAP_THICK, harness(animal.kind).0);
+        let min = [-half, body.min[1] - STRAP_THICK, from];
+        let max = [half, body.max[1] + STRAP_THICK, to];
         let (min, max) = boxes.add(min, max, Joint::Body);
         add_box(out, min / 16.0, max / 16.0, DARK, light, &|p| pos - lower + turn * p);
+    }
+    if animal.life.saddled && !animal.is_dead() {
+        for part in saddle(half) {
+            let (min, max) = boxes.add(part.min, part.max, Joint::Body);
+            add_box(out, min / 16.0, max / 16.0, part.layer, light, &|p| pos - lower + turn * p);
+        }
     }
     let cone = animal.carries.filter(|b| b.cones().is_some());
     if cone.is_some() {
@@ -1586,7 +1667,8 @@ mod tests {
                 (animal.food, animal.life.age) = (fed, age);
                 animal.life.tame = kind.is_tamable();
                 // In harness.
-                animal.life.id = u32::from(kind == Kind::Deer && !animal.is_young());
+                animal.life.id = u32::from(matches!(kind, Kind::Deer | Kind::Moose) && !animal.is_young());
+                animal.life.saddled = kind == Kind::Moose && !animal.is_young();
                 match pose {
                     "walking" => (animal.velocity, animal.walked) = (Vec3::NEG_Z * 2.0, 0.3),
                     "asleep" => animal.asleep = true,
