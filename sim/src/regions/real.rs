@@ -609,7 +609,7 @@ fn chunk_at(at: Flat) -> ChunkPos {
     ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32)
 }
 
-const _: () = assert!(STEPS == 8 && FOOD == 20);
+const _: () = assert!(STEPS == 8 && FOOD == 19);
 
 #[cfg(test)]
 mod tests {

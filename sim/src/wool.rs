@@ -18,10 +18,14 @@ const FED: f32 = 0.5;
 const ROUNDING: f32 = 1e-3;
 
 impl Animal {
+    /// Whether it's one to shear, though it may have no wool left.
+    fn is_sheared(&self) -> bool {
+        self.kind == Kind::Sheep && self.life.tame && !self.is_young() && !self.is_dead()
+    }
+
     /// How many pieces of wool it would give now.
     fn wool(&self) -> u32 {
-        let is_shorn = self.kind == Kind::Sheep && self.life.tame && !self.is_young() && !self.is_dead();
-        if is_shorn { ((1.0 - self.life.shorn) * PIECES as f32 + ROUNDING) as u32 } else { 0 }
+        if self.is_sheared() { ((1.0 - self.life.shorn) * PIECES as f32 + ROUNDING) as u32 } else { 0 }
     }
 }
 
@@ -35,16 +39,19 @@ pub(crate) fn grow(all: &mut [&mut Animal], days: f32) {
 }
 
 impl Sim {
-    /// The animal that's looked at, if it has wool to shear and shears are in hand.
+    /// The animal that's looked at, if it's one to shear and shears are in hand.
     pub(crate) fn to_shear(&self) -> Option<usize> {
         self.inventory.held().filter(|item| *item == Item::Shears)?;
-        self.animal_in_reach().filter(|&i| self.animals.all[i].wool() > 0)
+        self.animal_in_reach().filter(|&i| self.animals.all[i].is_sheared())
     }
 
-    /// Shear one to the skin. What isn't a whole piece is lost.
+    /// Shear one to the skin, if that gives any wool. What isn't a whole piece is lost.
     pub(crate) fn shear(&mut self, i: usize) {
         let animal = &mut self.animals.all[i];
         let (wool, at) = (animal.wool(), animal.middle());
+        if wool == 0 {
+            return;
+        }
         animal.life.shorn = 1.0;
         self.inventory.add(Item::Wool, wool);
         self.inventory.wear(Item::Shears, 1);

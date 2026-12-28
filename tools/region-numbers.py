@@ -33,7 +33,7 @@ GOOD = {
     "Grass": 0.3, "Twigs": 0.4, "Trees": 0.15, "ShorePlants": 0.4, "Buds": 0.4, "Berries": 0.2, "Honey": 0.2,
     "Nuts": 0.4, "Acorns": 0.4, "SmallSeeds": 0.3, "Worms": 0.4, "Caterpillars": 0.4, "Flies": 0.65, "Roots": 0.4,
     "Fungi": 1, "Gnats": 1, "WaterLife": 1, "Shrimp": 1,
-    "Cones": 0.4, "Pasture": 0.3,
+    "Cones": 0.4,
 }
 
 # How much of what those that eat it would need it feeds, for food that's poorer than that. They find it just as easily.
@@ -129,10 +129,11 @@ KINDS = [
     dict(name="squirrel", goes="Walks", kcal=500, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.3, supports=0.1,
          eats={"Cones": 1}),
-    # Only sheep eat what grows over the tree line, so that they stay up there, and deer have the woods.
+    # They eat the same as deer, but only live high up: see `Habits::high` in `sim/src/regions/herds.rs`.
+    # What grows there is thin, so they need more of it than deer, or there'd be more and more of them.
     dict(name="sheep", goes="Walks", kcal=50000.0, keeps=0.5, dies=0.015, grows=0.03, flows=0,
-         starts=12, supports=0.06,
-         eats={"Pasture": 1}),
+         starts=12, supports=0.06, scarce=0.6,
+         eats={"Grass": 1}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.

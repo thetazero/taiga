@@ -28,6 +28,8 @@ fn a_sheep_is_fed_shorn_again_and_again_and_its_wool_is_worn() {
     sim.inventory.select(1);
     click(&mut sim);
     assert!(sim.animals.all[0].life.tame);
+    sim.inventory.select(2);
+    assert!(sim.to_name().is_some());
 
     sim.inventory.select(0);
     let mut wool = Vec::new();
@@ -35,6 +37,7 @@ fn a_sheep_is_fed_shorn_again_and_again_and_its_wool_is_worn() {
         click(&mut sim);
         // There's nothing left to shear.
         click(&mut sim);
+        assert_eq!(sim.to_name(), None, "shears don't name it, whether it has wool or not");
         wool.push(sim.inventory.count(Item::Wool));
         assert_eq!(sim.animals.all[0].life.shorn, 1.0);
         let loaded = load(&sim.save().reread().unwrap(), 3).unwrap();
