@@ -49,7 +49,7 @@ use blocks::{Blocks, CELLS, SWEEP, Section, cells, is_noticeable, section_of, se
 use flames::{Flame, Hits, RADIATED};
 use glam::IVec3;
 use passing::material;
-use rooms::{Found, Surveys, behind_walls, joined_to, sun_through};
+use rooms::{Found, Surveys, all_joined, behind_walls, joined_to, sun_through};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -332,15 +332,9 @@ impl Heat {
             // So does its smoke.
             room.smoke = smoky.iter().map(|old| old.smoke_for(world, room)).sum();
         }
-        let mut is_filled = vec![false; rooms.len()];
-        for i in 0..rooms.len() {
-            if is_filled[i] {
-                continue;
-            }
-            let joined = joined_to(&rooms, i, |p| self.in_rooms.get(&p).copied());
-            joined.iter().for_each(|&i| is_filled[i] = true);
+        for joined in all_joined(&rooms, &self.in_rooms) {
             let before = smoky.iter().flat_map(|old| old.smoky.iter().copied());
-            if joined.len() == 1 {
+            if let [i] = joined[..] {
                 rooms[i].fill(before, dt);
             } else if joined.iter().any(|&i| rooms[i].smoke > 0.0 || rooms[i].makes_smoke > 0.0) {
                 let mut all = Room::joined(joined.iter().map(|&i| &rooms[i]));
@@ -376,10 +370,17 @@ impl Heat {
         self.rooms = Rooms(Arc::new(rooms));
     }
 
+    /// The smoke in rooms, with those as one that open doors join.
+    fn joined_smoke(&self) -> Vec<Room> {
+        let joined = all_joined(&self.rooms, &self.in_rooms).into_iter();
+        let smoky = joined.filter(|all| all.iter().any(|&i| self.rooms[i].smoke > 0.0));
+        smoky.map(|all| Room::joined(all.iter().map(|&i| &self.rooms[i])).only_smoke()).collect()
+    }
+
     /// What smoke there was in rooms, and where, if their land is there. The rest is kept for when it is.
     fn smoky_rooms(&mut self, world: &World) -> Vec<Room> {
         let all = std::mem::take(&mut self.away).into_iter();
-        let now = self.rooms.iter().filter(|r| r.smoke > 0.0).map(Room::only_smoke);
+        let now = self.joined_smoke();
         let (there, away): (Vec<_>, Vec<_>) = all.chain(now).partition(|r| r.is_there(world));
         for room in away {
             // More may come to the same one while it's at the edge of the land that's there.
@@ -461,7 +462,7 @@ impl Heat {
 
     /// The cells of every room with smoke in it, those where that is, and how much there is, for saving.
     pub(crate) fn saved_smoke(&self) -> impl Iterator<Item = (Vec<IVec3>, Vec<IVec3>, f32)> {
-        let rooms = self.rooms.iter().chain(&self.away).filter(|r| r.smoke > 0.0);
+        let rooms = self.joined_smoke().into_iter().chain(self.away.iter().cloned()).filter(|r| r.smoke > 0.0);
         rooms.map(|r| (r.cells.iter().copied().collect(), r.smoke().map(|s| s.0).collect(), r.smoke))
     }
 

@@ -36,8 +36,8 @@ pub(super) const THICKEST_ROOF: i32 = 4;
 const AIR_MASS: f32 = 5.0;
 /// The heat that a hole lets through per degree of difference. An open door is two.
 const HOLE: f32 = 4.0;
-/// How many rooms are simulated only because open doors lead to them.
-const MOST_BEYOND: usize = 32;
+/// How many more rooms are simulated because open doors lead to them from one that is.
+const MOST_BEYOND: usize = 8;
 /// How much more that is in wind of 1.
 const WIND_DRAFT: f32 = 1.0;
 
@@ -86,7 +86,7 @@ impl Room {
 
     /// The cells that smoke from a fire in it goes through: to where it gathers, or once that's full, to the first one
     /// outside. The second is whether it gets there.
-    pub(super) fn smoke_way(&self, fire: IVec3) -> (Vec<IVec3>, bool) {
+    pub fn smoke_way(&self, fire: IVec3) -> (Vec<IVec3>, bool) {
         let spread = self.spread(fire);
         let is_full = self.smoke > spread.trapped().len() as f32 - 0.5;
         match spread.out.filter(|_| is_full) {
@@ -156,6 +156,7 @@ impl Room {
             all.fires.extend(&room.fires);
             all.makes_smoke += room.makes_smoke;
             all.smoke += room.smoke;
+            all.smoky.extend(room.smoky.iter().copied());
         }
         all
     }
@@ -236,17 +237,34 @@ impl Room {
     }
 }
 
-/// The rooms that open doors join, from one on. `at` is which of them a cell is in.
+/// The rooms that open doors join, from one on, until that's as many blocks of air as a room may have. `at` is which of them a
+/// cell is in.
 pub(super) fn joined_to(rooms: &[Room], first: usize, at: impl Fn(IVec3) -> Option<usize>) -> Vec<usize> {
     let mut all = vec![first];
+    let mut size = rooms[first].cells.len();
     let mut next = 0;
     while let Some(&i) = all.get(next) {
         for i in rooms[i].doors.iter().filter_map(|&(_, beyond)| at(beyond)) {
-            if !all.contains(&i) {
+            if !all.contains(&i) && size + rooms[i].cells.len() <= MAX_ROOM {
+                size += rooms[i].cells.len();
                 all.push(i);
             }
         }
         next += 1;
+    }
+    all
+}
+
+/// All rooms, by which of them are joined like that. Each is in one of these.
+pub(super) fn all_joined(rooms: &[Room], of: &Places<IVec3, usize>) -> Vec<Vec<usize>> {
+    let mut is_done = vec![false; rooms.len()];
+    let mut all = Vec::new();
+    for i in 0..rooms.len() {
+        if !is_done[i] {
+            let mut joined = joined_to(rooms, i, |p| of.get(&p).copied());
+            joined.retain(|&i| !std::mem::replace(&mut is_done[i], true));
+            all.push(joined);
+        }
     }
     all
 }
@@ -596,18 +614,20 @@ impl Found {
         Some(&mut self.rooms[i])
     }
 
-    /// Those beyond open doors are simulated too, and those beyond theirs.
+    /// Those beyond the open doors of each are simulated too, and those beyond theirs, up to so many.
     pub(super) fn add_beyond_doors(&mut self, surveys: &mut Surveys, world: &World) {
-        let most = self.rooms.len() + MOST_BEYOND;
-        let mut next = 0;
-        while next < self.rooms.len() {
-            for (_, beyond) in self.rooms[next].doors.clone() {
-                if self.rooms.len() >= most {
-                    return;
+        for first in 0..self.rooms.len() {
+            let before = self.rooms.len();
+            let mut next = first;
+            while next < self.rooms.len() {
+                for (_, beyond) in self.rooms[next].doors.clone() {
+                    if self.rooms.len() < before + MOST_BEYOND {
+                        self.add(surveys, world, beyond);
+                    }
                 }
-                self.add(surveys, world, beyond);
+                // Then those that it just added.
+                next = if next == first { before } else { next + 1 };
             }
-            next += 1;
         }
     }
 }
