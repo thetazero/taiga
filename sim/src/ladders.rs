@@ -67,12 +67,12 @@ impl Block {
         self.in_its_wood(|_| Block::Ladder.plus(i as u8))
     }
 
-    /// Where the wall is that it hangs on, if it does: a ladder or a sign.
+    /// Where the wall is that it hangs on, if it does: a ladder, a sign or antlers.
     fn hung(self) -> Option<IVec3> {
-        self.ladder().or_else(|| self.sign()?.on)
+        self.ladder().or_else(|| self.antlers()).or_else(|| self.sign()?.on)
     }
 
-    /// Whether ladders and signs can be on it. Loose snow gives way.
+    /// Whether ladders, signs and antlers can be on it. Loose snow gives way.
     pub(crate) fn holds_ladder(self) -> bool {
         self.is_wall() && self != Block::Snow
     }
@@ -143,7 +143,7 @@ impl Sim {
         room(pos).then(|| (pos, held.hung_on(on)))
     }
 
-    /// Ladders and signs come down when their wall is gone.
+    /// Ladders, signs and antlers come down when their wall is gone.
     pub(crate) fn tick_ladders(&mut self) {
         for p in std::mem::take(&mut self.world.unhung) {
             let Some(block) = self.world.at(p) else { continue };

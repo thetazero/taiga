@@ -122,8 +122,11 @@ impl Sim {
             let from = drop.pos;
             let to = from + drop.velocity * TICK / STEPS as f32;
             // It starts out inside of whoever let it go.
-            let thrower = drop.thrown_by.filter(|_| drop.age < LEAVES).map(Victim::Player);
-            if let Some((victim, _)) = self.hit_between(from, to, ago, |_, who| Some(who) == thrower) {
+            let thrower = drop.thrown_by.filter(|_| drop.age < LEAVES);
+            // They're right over what they ride.
+            let mount = thrower.and_then(|id| self.mount_of(id)).map(Victim::Animal);
+            let spared = [thrower.map(Victim::Player), mount];
+            if let Some((victim, _)) = self.hit_between(from, to, ago, |_, who| spared.contains(&Some(who))) {
                 return Some((victim, direction));
             }
             if let Some(top) = self.world.top_of_item_holder(to) {

@@ -991,8 +991,8 @@ impl Sim {
                 if sled.kind.has_wheels() && has_seat && !drops && !self.doing.crouch {
                     return self.get_in_cart(i);
                 }
-                // Not from where they sit in one.
-                if self.cart_seat().is_some() {
+                // Not from where they sit in one, or from up on an animal.
+                if self.cart_seat().is_some() || self.player.rides.is_some() {
                     return;
                 }
                 self.let_go();
@@ -1142,7 +1142,10 @@ mod tests {
         let weight = full().0.weight();
         for (friction, times) in [(ON_PACKED, 1.1), (ON_LOOSE, 1.1), (ON_GROUND, 2.5)] {
             let felt = weight * friction;
-            assert!(PULLS * load::deer_speed(felt) > times * WALK_SPEED * load::speed(felt), "{friction}");
+            assert!(
+                PULLS * load::hauling_speed(crate::animals::Kind::Deer, felt) > times * WALK_SPEED * load::speed(felt),
+                "{friction}"
+            );
         }
     }
 

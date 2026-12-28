@@ -43,8 +43,9 @@ const EDGE: f32 = 8.0;
 /// How much of setting them up in a new world is done before ice dragons get their nests, about.
 const SET_UP: f32 = 0.9;
 /// Who's around in the view behind the main menu, and how far from its middle, in blocks.
-const IN_VIEW: [(Kind, usize); 10] = [
+const IN_VIEW: [(Kind, usize); 11] = [
     (Kind::Deer, 4),
+    (Kind::Moose, 1),
     (Kind::Hare, 4),
     (Kind::Chipmunk, 3),
     (Kind::Squirrel, 2),
