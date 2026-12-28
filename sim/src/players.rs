@@ -120,14 +120,12 @@ pub(crate) struct Step {
     pub ago: u32,
     /// What else they did after this and before the next one, in order.
     pub then: Vec<Later>,
-    /// Whether they were still in bed, in a tick in which they woke up.
-    pub asleep: bool,
 }
 
 impl Step {
     /// A step of someone who's right here.
     pub fn here(input: Input) -> Self {
-        Self { input, went: None, way: (0.0, 0.0), did: Did::default(), ago: 0, then: Vec::new(), asleep: false }
+        Self { input, went: None, way: (0.0, 0.0), did: Did::default(), ago: 0, then: Vec::new() }
     }
 }
 
@@ -716,7 +714,7 @@ impl Sim {
     pub(crate) fn do_steps(&mut self) {
         let mut last = self.player.previous_pos;
         let mut is_moved = false;
-        for Step { input, went, way, did, ago, then, asleep } in std::mem::take(&mut self.steps) {
+        for Step { input, went, way, did, ago, then } in std::mem::take(&mut self.steps) {
             let now = (Motion::of(&self.player), (self.player.yaw, self.player.pitch));
             // If something else moved them since, like a chair that they sat down on, their client didn't know.
             let told = went.map(|w| w.0).filter(|w| !is_moved && (w.is_near(last) || w.is_near(self.player.pos)));
@@ -725,7 +723,7 @@ impl Sim {
             let is_known = went.is_some() && !is_moved;
             // Whoever says that they took more steps than there was time for does nothing in those.
             let has_time = self.hands.limits.step(input.dig);
-            if has_time && !asleep && self.is_up() && self.sleep.is_none() {
+            if has_time && self.is_up() && !self.sleeps_on(&input) {
                 self.standing(from, if is_known { way } else { now.1 }, |sim| sim.use_hands_as(&input, &did, ago));
             }
             for Later { action, way, ago } in then {

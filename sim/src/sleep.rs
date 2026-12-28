@@ -4,7 +4,7 @@
 use crate::places::same;
 use crate::ranks::Sorts;
 use crate::{Block, ChunkPos, Input, Player, Point, Sim, TICK, climate};
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// Colder than this, and getting colder, the player doesn't sleep.
@@ -89,25 +89,25 @@ impl Sim {
         }
     }
 
-    /// The player does nothing this tick if they're asleep. Trying to do anything wakes them.
+    /// Whoever's asleep as a tick begins goes nowhere in it.
     pub(crate) fn rest(&mut self) {
         let Some(sleep) = &mut self.sleep else { return };
-        let input = &self.doing;
-        // So that a click to get up doesn't go right back to bed, and a later one works.
-        self.hands.use_held = input.use_held;
-        let moves = input.moves();
-        if moves && !sleep.restless {
-            self.sleep = None;
-            // The rest of the steps in this tick come after that.
-            if let Some(i) = self.steps.iter().position(|step| step.input.moves()) {
-                self.steps[..i].iter_mut().for_each(|step| step.asleep = true);
-                self.hands.use_held = self.steps[i].input.use_held;
-            }
-            return;
-        }
-        sleep.restless &= moves;
         sleep.time += TICK;
         self.doing = Input::default();
+    }
+
+    /// Whether the player does nothing in a step because they're asleep. Trying to do anything wakes them.
+    pub(crate) fn sleeps_on(&mut self, input: &Input) -> bool {
+        let Some(sleep) = &mut self.sleep else { return false };
+        // So that a click to get up doesn't go right back to bed, and a later one works.
+        self.hands.use_held = input.use_held;
+        let moves = input.walk != Vec2::ZERO || input.jump || input.dig || input.use_held;
+        if moves && !sleep.restless {
+            self.sleep = None;
+            return false;
+        }
+        sleep.restless &= moves;
+        true
     }
 
     /// Wake up in the morning, or when something's wrong.

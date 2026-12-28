@@ -181,15 +181,7 @@ impl Sim {
             }
             // For the next tick.
             Action::Step { input, went, moves, did } if input.walk.is_finite() => {
-                self.steps.push(Step {
-                    input,
-                    went: Some((went, moves)),
-                    way,
-                    did,
-                    ago,
-                    then: Vec::new(),
-                    asleep: false,
-                });
+                self.steps.push(Step { input, went: Some((went, moves)), way, did, ago, then: Vec::new() });
             }
             Action::Step { .. } => {}
             _ => self.foresee(action),

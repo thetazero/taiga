@@ -60,13 +60,6 @@ pub struct Input {
     pub flies: f32,
 }
 
-impl Input {
-    /// Whether it gets someone out of bed.
-    pub(crate) fn moves(&self) -> bool {
-        self.walk != Vec2::ZERO || self.jump || self.dig || self.use_held
-    }
-}
-
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     /// The middle of the bottom of the player.
