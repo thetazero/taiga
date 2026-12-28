@@ -586,14 +586,16 @@ impl World {
         self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), |g| liked(g) && self.is_bark(g))
     }
 
-    /// How many kcal a kind gets at in a chunk, under no more snow than it digs through, with or without the bark of trees.
+    /// How many kcal a kind gets at in a chunk, with or without the bark of trees. What's under snow counts less the deeper that
+    /// is, as it takes longer to get at.
     pub(crate) fn within_reach(&self, kind: Kind, pos: ChunkPos, bark: bool) -> f32 {
-        let deepest = kind.species().digs;
+        let species = kind.species();
         let eats = |g: &&Growth| {
             let food = crate::species::Food::of(Plant::of(g.block));
-            kind.eats(food) && food != crate::species::Food::Cones && self.is_edible(g, deepest)
+            kind.eats(food) && food != crate::species::Food::Cones && self.is_edible(g, species.digs)
         };
-        let plants = self.forage.plants.get(&pos).into_iter().flatten().filter(eats).map(|g| g.block.worth());
+        let plants = self.forage.plants.get(&pos).into_iter().flatten().filter(eats);
+        let plants = plants.map(|g| g.block.worth() * species.finds_under(self.snow_hiding(g.p).into()));
         let trees = self.forage.trees.get(&pos).into_iter().flatten().filter(|g| bark && self.is_bark(g));
         plants.sum::<f32>() + trees.count() as f32 * TREE
     }
@@ -679,7 +681,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::{Kind, Meal};
+    use crate::animals::Meal;
     use crate::climate::YEAR;
     use crate::eating::Mouthful;
     use crate::{Animal, Berry, DAY, Input, Sim, made};
@@ -918,8 +920,27 @@ mod tests {
             [false, true].map(|bark| sim.world.within_reach(Kind::Deer, pos, bark))
         };
         let shrub = Plant::Shrubs.feeds();
-        assert_eq!([0, 6].map(&mut finds), [[shrub, shrub + TREE]; 2]);
+        assert_eq!(finds(0), [shrub, shrub + TREE]);
+        let deep = finds(6)[0];
+        assert!(deep > 0.0 && deep < 0.1 * shrub, "it takes long to get at that: {deep}");
         assert_eq!(finds(7), [0.0, TREE], "bark is over the snow");
+    }
+
+    #[test]
+    fn nobody_stops_on_its_way_for_what_is_deep_in_snow() {
+        let mut sim = made::sim(1, 1);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let growth = Growth { p: top, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants = [(ChunkPos::of_block(top.x, top.z), vec![growth])].into_iter().collect();
+        sim.world.set(top, Block::Shrub);
+        let mut stops = |snow: u8| {
+            sim.world.bury(top, snow);
+            sim.animals.looks.set(0);
+            // Not so hungry that it eats bark.
+            let mut deer = Animal { food: 0.7, ..Animal::at(Kind::Deer, center(top)) };
+            (sim.stops_to_eat(&mut deer), deer.looked[crate::paths::Aim::Meal as usize] > sim.ticks)
+        };
+        assert_eq!([0, 3, 6].map(&mut stops), [(true, false), (true, false), (false, true)]);
     }
 
     #[test]

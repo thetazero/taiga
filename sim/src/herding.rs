@@ -391,7 +391,7 @@ impl Sim {
         // They graze on their way, or those that go far would starve next to food. The rest wait, as their middle does.
         let may_graze = !herd.arrived && far < STRAGGLES * room && animal.food < appetite(animal.kind, self.time);
         // Which it then eats, as that comes next: see `Doing`.
-        if may_graze && std::env::var("NOGRAZE").is_err() && self.find_meal(animal).is_some() {
+        if may_graze && self.stops_to_eat(animal) {
             return None;
         }
         let to = herd.place(animal.pos);
@@ -692,6 +692,24 @@ mod tests {
         assert_ne!(grazes_next(&finds, Some(at(3)), 24.0), Some(at(3)), "it was there");
         assert_eq!(grazes_next(&finds, None, 24.1), None);
         assert_eq!(grazes_next(&HashMap::default(), None, 0.0), None);
+    }
+
+    #[test]
+    fn hungry_ones_graze_on_their_way_and_the_rest_go_on() {
+        // It's far to its spot, and nobody has walked yet.
+        let (mut sim, _) = walk(herd(3.0), 400.0, 1.0 / crate::TICK_RATE);
+        sim.gather_herds();
+        let at = sim.animals.all[0].pos;
+        let goes_on = |sim: &mut Sim, food: f32, behind: f32| {
+            sim.animals.looks.set(0);
+            let mut deer = Animal::at(Kind::Deer, at);
+            (deer.food, deer.herd) = (food, sim.animals.all[0].herd);
+            deer.pos -= Vec3::X * behind;
+            deer.pos = sim.world.place_to_stand(deer.pos).expect("it's a field");
+            sim.keep_to_herd(&mut deer).is_some()
+        };
+        assert_eq!([0.7, 1.0].map(|food| goes_on(&mut sim, food, 0.0)), [false, true]);
+        assert!(goes_on(&mut sim, 0.7, 25.0), "it's too far behind");
     }
 
     #[test]

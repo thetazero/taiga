@@ -106,7 +106,7 @@ const REACHES_NESTS: f32 = 3.0;
 const GETS_UP: f32 = 0.7;
 /// Through how much of the snow that it can dig through it goes for plants before bark, which is less work than those
 /// deeper down.
-const DIGS_GLADLY: f32 = 0.5;
+pub(crate) const DIGS_GLADLY: f32 = 0.5;
 /// How far an animal gets at least between looks at whether it goes on to its meal, in blocks, or it's stuck.
 const GETS_ON: f32 = 0.3;
 /// Slower than this, in blocks per second, an animal stands still.
@@ -121,6 +121,8 @@ pub(crate) const DECIDES: u32 = 3;
 const SWALLOWS: u32 = 90;
 /// How long until it looks again where there was nothing to eat, at least, in ticks.
 const FINDS_NOTHING: f32 = 30.0 * crate::TICK_RATE;
+/// The same for one that's on its way somewhere.
+const LOOKS_ON_WAY: u32 = 4 * crate::TICK_RATE as u32;
 /// Seconds between looking for a better way to flee.
 const FLEEING_TURNS: f32 = 0.3;
 /// How far it goes at a time with nothing to do, in blocks, and how many seconds it may stay there.
@@ -2320,6 +2322,20 @@ impl Sim {
     fn keeps_meal(&self, animal: &Animal, (p, meal): (IVec3, Meal)) -> bool {
         let went = animal.checked_at.map_or(0.0, |from| from.distance(animal.pos));
         gets_on(self.gets_at(animal, (p, meal)), went) && self.has_meal_left(animal, (p, meal))
+    }
+
+    /// Whether an animal that's on its way somewhere stops here to eat: not for what it would have to dig long for.
+    pub(crate) fn stops_to_eat(&self, animal: &mut Animal) -> bool {
+        let meal = self.find_meal(animal);
+        let gladly = animal.kind.species().digs * DIGS_GLADLY;
+        let is_easy = |(p, meal)| meal != Meal::Plant || f32::from(self.world.snow_hiding(p)) <= gladly;
+        let stops = meal.is_some_and(is_easy);
+        if !stops {
+            // It's soon somewhere else.
+            let (looked, soon) = (&mut animal.looked[Aim::Meal as usize], self.ticks + LOOKS_ON_WAY);
+            *looked = if meal.is_some() { soon } else { soon.min(*looked) };
+        }
+        stops
     }
 
     fn has_meal_left(&self, animal: &Animal, (p, meal): (IVec3, Meal)) -> bool {
