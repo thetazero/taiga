@@ -407,8 +407,6 @@ impl World {
         if self.dark.next.is_empty() {
             self.dark.keep(|pos| self.chunks.is_loaded(pos));
             self.dark.next = self.chunks.loaded().copied().collect();
-            // Always in the same order.
-            self.dark.next.sort_by_rank(|pos| (pos.x, pos.z));
         }
         for _ in 0..ASKED {
             let Some(pos) = self.dark.next.pop() else { return };

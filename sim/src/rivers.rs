@@ -779,8 +779,6 @@ pub fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
             }
         }
     }
-    // Always in the same order.
-    runs.sort_unstable_by(|a, b| (a.from.x, a.from.y).partial_cmp(&(b.from.x, b.from.y)).expect("they're numbers"));
     runs
 }
 

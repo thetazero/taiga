@@ -242,7 +242,10 @@ impl Lying {
                 Lying::Stacked { row, high: 2, deep: row, size: model.size * each / model.longest }
             }
             _ if item.tool().is_some()
-                || matches!(item, Item::Shears | Item::FishingRod | Item::Stick | Item::Bow | Item::Arrow) =>
+                || matches!(
+                    item,
+                    Item::Shears | Item::Skis | Item::FishingRod | Item::Stick | Item::Bow | Item::Arrow
+                ) =>
             {
                 Lying::Flat { row: 1, high: 6, size: Vec3::new(0.76, 0.76, 0.05) }
             }

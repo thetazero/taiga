@@ -160,7 +160,8 @@ impl Seen {
     pub fn learn(&mut self, news: News) {
         self.put_back();
         self.blows.take_back(&mut self.sim);
-        let before = (self.sim.moves, Motion::of(&self.sim.player), self.sim.player.previous_pos);
+        let before =
+            (self.sim.moves, Motion::of(&self.sim.player), self.sim.player.previous_pos, self.sim.player.previous_rise);
         if let Some(own) = self.own.take() {
             own.put_back(&mut self.sim);
         }
@@ -213,7 +214,7 @@ impl Seen {
         self.ahead = ahead;
         if stays {
             before.1.give(&mut self.sim.player);
-            self.sim.player.previous_pos = before.2;
+            (self.sim.player.previous_pos, self.sim.player.previous_rise) = (before.2, before.3);
         }
         let passes = self.sim.time != time;
         self.blows.go_on(&mut self.sim, done, passes);

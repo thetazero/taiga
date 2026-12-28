@@ -14,6 +14,8 @@ pub const SLOTS: usize = 40;
 pub const OFF_HAND: usize = SLOTS;
 /// Then those of what's worn, which each take only that.
 pub const CLOTHES_FROM: usize = OFF_HAND + 1;
+/// The last of those, for boots, or skis instead.
+const FEET: usize = CLOTHES_FROM + 3;
 /// Then that of armor, which is worn over them.
 pub const ARMOR: usize = CLOTHES_FROM + CLOTHES.len();
 pub const ALL_SLOTS: usize = ARMOR + 1;
@@ -651,7 +653,14 @@ impl Inventory {
 
     /// Wear clothes for a second. Returns whether any wore out.
     pub(crate) fn wear_clothes(&mut self) -> bool {
-        (CLOTHES_FROM..ARMOR).fold(false, |tore, i| self.wear_in(i, 1) || tore)
+        let warm = |item: Item| item != Item::Skis;
+        let worn = (CLOTHES_FROM..ARMOR).filter(|&i| self.slots[i].is_some_and(|s| warm(s.0))).collect::<Vec<_>>();
+        worn.into_iter().fold(false, |tore, i| self.wear_in(i, 1) || tore)
+    }
+
+    /// Wear skis by this much, if they're worn. Returns whether they broke.
+    pub(crate) fn wear_skis(&mut self, by: u32) -> bool {
+        self.wears(Item::Skis) && self.wear_in(FEET, by)
     }
 
     /// What armor lets through of something that hits the player, which wears it by all of the damage. Also returns whether
@@ -795,7 +804,11 @@ impl Inventory {
 
 /// The slot that something is worn in, if it's clothes or armor.
 pub fn worn_in(item: Item) -> Option<usize> {
-    if matches!(item, Item::Armor(_)) { Some(ARMOR) } else { item.clothes().map(|i| CLOTHES_FROM + i) }
+    match item {
+        Item::Armor(_) => Some(ARMOR),
+        Item::Skis => Some(FEET),
+        _ => item.clothes().map(|i| CLOTHES_FROM + i),
+    }
 }
 
 /// Whether something can be in a slot.
@@ -937,6 +950,23 @@ mod tests {
         assert_eq!(wears(Metal::Steel, 25.0), 250);
         let lasts = |metal| Item::Armor(metal).durability().unwrap();
         assert!(Metal::ALL.windows(2).all(|m| lasts(m[1]) == 2 * lasts(m[0])));
+    }
+
+    #[test]
+    fn skis_and_boots_trade_places_and_skis_only_wear_by_themselves() {
+        let mut inventory = Inventory::default();
+        for item in [Item::FurBoots, Item::Skis] {
+            inventory.add(item, 1);
+        }
+        inventory.put_on(Item::FurBoots);
+        inventory.put_on(Item::Skis);
+        assert!(inventory.wears(Item::Skis) && inventory.slots()[1] == Some((Item::FurBoots, 1)));
+        inventory.wear_clothes();
+        assert_eq!(inventory.worn()[FEET], 0);
+        assert!(!inventory.wear_skis(5) && inventory.worn()[FEET] == 5);
+        inventory.put_on(Item::FurBoots);
+        assert!(inventory.wears(Item::FurBoots) && !inventory.wear_skis(5));
+        assert_eq!(inventory.condition_in(FEET), Some(1.0));
     }
 
     #[test]
