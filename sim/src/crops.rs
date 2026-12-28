@@ -383,10 +383,11 @@ impl Sim {
         self.keep_loaded();
     }
 
-    /// Keep rooms with crops, and tame animals, simulated while the player is away.
+    /// Keep rooms with crops, and animals that are tame or on the way to it, simulated while the player is away.
     pub(crate) fn keep_loaded(&mut self) {
         let alive = self.crops.iter().filter(|(_, c)| c.indoors && !c.is_dead()).map(|(p, _)| *p);
-        let tame = self.animals.all.iter().filter(|a| a.life.tame && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
+        let tame =
+            self.animals.all.iter().filter(|a| a.life.is_kept() && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
         let chunks: HashSet<_> = alive.chain(tame).map(|p| ChunkPos::of_block(p.x, p.z)).collect();
         let kept = chunks.into_iter().flat_map(|pos| pos.within(KEPT)).collect();
         self.world.chunks.keep(kept);

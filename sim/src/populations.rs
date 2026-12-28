@@ -579,7 +579,7 @@ impl Animal {
 
 /// Whether one becomes a number once its land isn't loaded.
 fn is_wild(animal: &Animal) -> bool {
-    is_number(animal.kind) && !animal.life.tame && !animal.is_dead()
+    is_number(animal.kind) && !animal.life.is_kept() && !animal.is_dead()
 }
 
 /// Take the wild eggs from land that isn't `here` out of their nests, which are gone then. Returns the birds that they are.
@@ -640,7 +640,7 @@ impl Sim {
             saved.halved = true;
         }
         let mut goes = is_second();
-        self.animals.all.retain(|a| a.is_dead() || a.life.tame || !goes(a.kind));
+        self.animals.all.retain(|a| a.is_dead() || a.life.is_kept() || !goes(a.kind));
     }
 
     /// Put a few animals around the player right now, for a view of a world that nobody plays. The rest of it has none.
@@ -1673,7 +1673,7 @@ mod tests {
     /// How many wild animals and eggs are real, with those that wait for room or fly. Those that died in the last tick
     /// are only noted in the next.
     fn all_real(sim: &Sim, kind: Kind) -> (i64, i64) {
-        let is_there = |a: &Animal| is_wild(a) || a.is_dead() && a.dead_for == 0.0 && !a.life.tame;
+        let is_there = |a: &Animal| is_wild(a) || a.is_dead() && a.dead_for == 0.0 && !a.life.is_kept();
         let flocks = sim.animals.flocks.iter().filter(|f| f.lives_here || f.goal.is_some()).flat_map(|f| &f.geese);
         let waiting = sim.populations.waiting.iter().filter(|h| h.kind == kind).count();
         let real = sim.animals.all.iter().chain(flocks).filter(|a| a.kind == kind && is_there(a)).count();

@@ -1,5 +1,6 @@
 //! What tame animals are called, just above them, and what they're missing, on a sign above that: a picture of hay if one
-//! is hungry, and otherwise of the bed that one without any needs.
+//! is hungry, and otherwise of the bed that one without any needs. Those on the way to getting tame have their hearts there
+//! instead of a name, and the hay once they take their next meal.
 
 use crate::animals;
 use crate::hud;
@@ -9,6 +10,7 @@ use crate::models::Model;
 use crate::perspective::Viewpoint;
 use crate::textures;
 use glam::{Mat3, Vec3};
+use taiga_sim::character::Dye;
 use taiga_sim::{Animal, Item, Point, Sim};
 
 /// How far off they're drawn, in blocks.
@@ -18,6 +20,11 @@ const GAP: f32 = 0.06;
 /// How big half of a sign and the picture on it are, in blocks.
 const SIGN: Vec3 = Vec3::new(0.21, 0.21, 0.01);
 const PICTURE: f32 = 0.34;
+/// A heart, as rows from the top: from which of its pixels to which. How big one of those is, in blocks, and how many are from
+/// one heart to the next.
+const HEART: [&[(u8, u8)]; 6] = [&[(1, 3), (4, 6)], &[(0, 7)], &[(0, 7)], &[(1, 6)], &[(2, 5)], &[(3, 4)]];
+const PIXEL: f32 = 0.024;
+const APART: f32 = 8.0;
 /// Parts of an animal that are nearer than this, or behind the eye, count as this far ahead, in blocks.
 const NEAREST: f32 = 0.1;
 /// How far a sign stays from a ceiling, in blocks, and the least of the way to it that it's drawn at.
@@ -85,6 +92,12 @@ impl Screen {
     }
 }
 
+/// How many hearts players see over an animal, and how many of them are full, if it's on the way to getting tame.
+fn hearts(animal: &Animal) -> Option<(u8, f32)> {
+    let life = &animal.life;
+    (life.hearts > 0.0 && !life.tame && !animal.is_dead()).then(|| (animal.kind.hearts(), life.hearts))
+}
+
 /// Whether the eye can see an animal, whatever hides its sign.
 fn is_seen(sim: &Sim, eye: Point, animal: &Animal, t: f32) -> bool {
     let pos = animal.previous_pos.lerp(animal.pos, t);
@@ -130,16 +143,32 @@ pub fn paint(sim: &Sim, lights: &Lights, screen: &Screen, t: f32) -> Vec<Vertex>
     let mut out = Vec::new();
     for animal in &sim.animals.all {
         let pos = animal.previous_pos.lerp(animal.pos, t);
-        if let Some(item) = need(animal).filter(|_| pos.distance(screen.eye) < SEEN && !is_under(sim, animal)) {
-            let (_, at) = screen.over(screen.top(sim, animal, t), sim.name_of(animal).is_some());
-            let is_seen = is_seen(sim, screen.eye, animal, t);
+        let (item, hearts) = (need(animal), hearts(animal));
+        if item.is_none() && hearts.is_none() || pos.distance(screen.eye) >= SEEN || is_under(sim, animal) {
+            continue;
+        }
+        let top = screen.top(sim, animal, t);
+        let is_seen = is_seen(sim, screen.eye, animal, t);
+        let mut put = |at: Point, wide: f32, paint: &dyn Fn(&mut Vec<Vertex>, Lit, &dyn Fn(Vec3) -> Vec3)| {
             let at = if is_seen { at } else { under_ceiling(sim, animal, at, t) };
             let to = screen.eye - at;
             let turn = Mat3::from_rotation_y(to.x.atan2(to.z));
-            let near = if is_seen { unhidden(sim, screen.eye, at, turn * Vec3::X * SIGN.x) } else { 1.0 };
+            let near = if is_seen { unhidden(sim, screen.eye, at, turn * Vec3::X * wide) } else { 1.0 };
             let at = (at + to * (1.0 - near)).raw();
             let lit = Lit { shade: 1.0, level: lights.at(at) };
-            paint_sign(&mut out, item, lit, |p| at + turn * p * near);
+            paint(&mut out, lit, &|p| at + turn * p * near);
+        };
+        let high = HEART.len() as f32 * PIXEL;
+        if let Some((all, full)) = hearts {
+            let wide = f32::from(all) * APART * PIXEL / 2.0;
+            put(top + screen.up * (GAP + high / 2.0), wide, &|out, lit, place| {
+                paint_hearts(out, (all, full), lit, place)
+            });
+        }
+        if let Some(item) = item {
+            let top = if hearts.is_some() { top + screen.up * (GAP + high) } else { top };
+            let (_, at) = screen.over(top, sim.name_of(animal).is_some());
+            put(at, SIGN.x, &|out, lit, place| paint_sign(out, item, lit, place));
         }
     }
     out
@@ -149,6 +178,27 @@ fn paint_sign(out: &mut Vec<Vertex>, item: Item, lit: Lit, place: impl Fn(Vec3) 
     add_box(out, -SIGN, SIGN, textures::LINEN, lit, &place);
     let front = Vec3::Z * SIGN.z;
     Model::picture(item).paint(out, lit, |p| place(front + p * PICTURE));
+}
+
+/// In a row, around the middle. They fill from the left.
+fn paint_hearts(out: &mut Vec<Vertex>, (all, full): (u8, f32), lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let (red, empty) = (textures::cloth(Dye::Red), textures::cloth(Dye::Gray));
+    let width = f32::from(HEART[1][0].1);
+    for i in 0..all {
+        let left = (f32::from(i) - f32::from(all) / 2.0) * APART + (APART - width) / 2.0;
+        let filled = (full - f32::from(i)).clamp(0.0, 1.0) * width;
+        for (row, runs) in HEART.iter().enumerate() {
+            let top = HEART.len() as f32 / 2.0 - row as f32;
+            for &(from, to) in *runs {
+                let (from, to) = (f32::from(from), f32::from(to));
+                let ends = filled.clamp(from, to);
+                for (from, to, layer) in [(from, ends, red), (ends, to, empty)].into_iter().filter(|b| b.1 > b.0) {
+                    let (min, max) = (Vec3::new(left + from, top - 1.0, -0.5), Vec3::new(left + to, top, 0.5));
+                    add_box(out, min * PIXEL, max * PIXEL, layer, lit, &place);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -257,6 +307,18 @@ mod tests {
                 assert!(lower.abs() < 0.001, "in {layers} layers, {deep} deep, it's {lower} lower");
             }
         }
+    }
+
+    #[test]
+    fn hearts_are_seen_from_the_first_bite_until_it_is_tame() {
+        let mut moose = of(Kind::Moose, false, 0.6);
+        assert_eq!((hearts(&moose), need(&moose)), (None, None));
+        moose.life.hearts = 2.0;
+        assert_eq!((hearts(&moose), need(&moose)), (Some((5, 2.0)), Some(Item::Fiber)));
+        moose.life.sated = 0.2;
+        assert_eq!((hearts(&moose), need(&moose)), (Some((5, 2.0)), None), "it isn't hungry again yet");
+        moose.life.tame = true;
+        assert_eq!(hearts(&moose), None);
     }
 
     #[test]

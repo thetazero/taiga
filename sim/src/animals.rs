@@ -624,7 +624,7 @@ const STRAYS: f32 = 0.7;
 
 /// How many numbers a client elsewhere is told of one. How exact those are, a part of 1, and of a second: a tick is a whole
 /// number of the latter.
-pub(crate) const ANIMAL: usize = 43;
+pub(crate) const ANIMAL: usize = 45;
 const STEPS: f32 = 256.0;
 const TIME_STEPS: f32 = 960.0;
 
@@ -889,6 +889,7 @@ impl Animal {
         (all[36], all[37]) = (fine(self.cut), fine(self.stands));
         all[38..42].copy_from_slice(&raid);
         all[42] = fine(life.shorn);
+        (all[43], all[44]) = (fine(life.hearts), fine(life.sated));
         all
     }
 
@@ -896,7 +897,9 @@ impl Animal {
     pub(crate) fn of_row(row: &[i32; ANIMAL]) -> Option<Self> {
         let fine = |v: i32| v as f32 / STEPS;
         let time = |v: i32| v as f32 / TIME_STEPS;
-        let (row, &[cut, stands, nest_x, nest_y, nest_z, raids_for, shorn]) = row.split_first_chunk::<36>()? else {
+        let (row, &[cut, stands, nest_x, nest_y, nest_z, raids_for, shorn, hearts, sated]) =
+            row.split_first_chunk::<36>()?
+        else {
             return None;
         };
         let (parts, []) = row.as_chunks::<3>() else { return None };
@@ -927,6 +930,8 @@ impl Animal {
                 id: *id as u32,
                 mother: *mother as u32,
                 tame: is(3),
+                hearts: fine(hearts),
+                sated: fine(sated),
                 milk: fine(*milk),
                 shorn: fine(shorn),
                 saddled: is(13),
@@ -1514,7 +1519,9 @@ impl Animal {
         self.since_hit = 0.0;
         self.warned_of = None;
         self.flees_from = at;
-        self.life.tame &= !matches!(who, Some(Who::Player(_)));
+        if matches!(who, Some(Who::Player(_))) {
+            self.life.turn_wild();
+        }
         if let Some(who) = who.filter(|_| self.fights()) {
             self.anger_at(who, at, HURT_ANGRY);
         }

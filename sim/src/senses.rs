@@ -179,10 +179,11 @@ impl Animal {
     }
 
     /// The nearest that scares it. It doesn't mind its own kind, nor whoever holds out something for it to eat. Tame ones
-    /// don't mind players.
+    /// don't mind players, and those with some of their hearts full let them get closer.
     pub(crate) fn hears_any(&self, threats: &[Creature]) -> Option<Creature> {
         let minds = |c: &Creature| !(c.offers_to(self.kind) || (self.life.tame && c.kind.is_none()));
-        self.nearest(threats, |c| minds(c) && self.fears(c))
+        let wary = |c: &Creature| self.kind.wary() * if c.kind.is_none() { self.shyness() } else { 1.0 };
+        self.nearest(threats, |c| minds(c) && self.hears_from(c, wary(c)))
     }
 
     /// The nearest that's like this, and not of its own kind.

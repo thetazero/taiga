@@ -157,7 +157,7 @@ impl Animal {
 
     /// Whether it goes where its herd does. Geese keep to their flock instead: see `Raft`.
     fn keeps_to_herd(&self) -> bool {
-        self.kind.walks_in_herds() && !self.life.tame && !self.is_dead()
+        self.kind.walks_in_herds() && !self.life.is_kept() && !self.is_dead()
     }
 }
 

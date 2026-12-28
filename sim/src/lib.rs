@@ -160,6 +160,7 @@ pub mod sun;
 pub mod tables;
 pub mod tally;
 mod tame;
+mod taming;
 mod terrain;
 pub mod torches;
 pub mod torus;
