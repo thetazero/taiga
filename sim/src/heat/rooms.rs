@@ -175,7 +175,8 @@ impl Room {
     /// The same, of all that open doors join to the one around a cell.
     pub(super) fn joined_at(rooms: &[Self], p: IVec3) -> Option<Self> {
         let at = |p: IVec3| rooms.iter().position(|r| r.cells.contains(&p));
-        Self::joined(rooms, &joined_to(rooms, at(p)?, at))
+        let i = at(p)?;
+        Self::joined(rooms, &all_joined(rooms, at).into_iter().find(|all| all.contains(&i))?)
     }
 
     /// Take the part of that smoke that's in this one.
@@ -254,31 +255,29 @@ impl Room {
     }
 }
 
-/// The rooms that open doors join, from one on. `at` is which of them a cell is in.
-fn joined_to(rooms: &[Room], first: usize, at: impl Fn(IVec3) -> Option<usize>) -> Vec<usize> {
-    let mut all = vec![first];
-    let mut next = 0;
-    while let Some(&i) = all.get(next) {
-        for i in rooms[i].doors.iter().filter_map(|&(_, beyond)| at(beyond)) {
-            if !all.contains(&i) {
-                all.push(i);
-            }
+/// All rooms, by which of them open doors join. Each is in one of these. `at` is which of them a cell is in.
+pub(super) fn all_joined(rooms: &[Room], at: impl Fn(IVec3) -> Option<usize>) -> Vec<Vec<usize>> {
+    // Where three meet at a door, only one of them has it, so not each has a way to all that have one to it.
+    let mut beside = vec![Vec::new(); rooms.len()];
+    for (i, room) in rooms.iter().enumerate() {
+        for j in room.doors.iter().filter_map(|&(_, beyond)| at(beyond)) {
+            beside[i].push(j);
+            beside[j].push(i);
         }
-        next += 1;
     }
-    all
-}
-
-/// All rooms, by which of them are joined like that. Each is in one of these.
-pub(super) fn all_joined(rooms: &[Room], of: &Places<IVec3, usize>) -> Vec<Vec<usize>> {
     let mut is_done = vec![false; rooms.len()];
     let mut all = Vec::new();
-    for i in 0..rooms.len() {
-        if !is_done[i] {
-            let joined = joined_to(rooms, i, |p| of.get(&p).copied());
-            joined.iter().for_each(|&i| is_done[i] = true);
-            all.push(joined);
+    for first in 0..rooms.len() {
+        if std::mem::replace(&mut is_done[first], true) {
+            continue;
         }
+        let mut joined = vec![first];
+        let mut next = 0;
+        while let Some(&i) = joined.get(next) {
+            joined.extend(beside[i].iter().filter(|&&j| !std::mem::replace(&mut is_done[j], true)));
+            next += 1;
+        }
+        all.push(joined);
     }
     all
 }
@@ -619,7 +618,9 @@ impl Found {
         let i = match self.at(p) {
             Some(i) => i,
             None => {
-                let room = surveys.room(world, p)?;
+                let mut room = surveys.room(world, p)?;
+                // Two rooms may both have the open door that they meet at. It's in one of them.
+                room.cells.retain(|p| !self.of.contains_key(p));
                 self.of.extend(room.cells.iter().map(|&p| (p, self.rooms.len())));
                 self.rooms.push(room);
                 self.rooms.len() - 1
@@ -853,6 +854,40 @@ mod tests {
     }
 
     #[test]
+    fn three_rooms_that_meet_at_a_door_are_joined_once() {
+        // One is west of it, one south, and one both east and north.
+        let (mut world, west) = closed();
+        let door = west + IVec3::new(2, -1, 0);
+        let (east, south) = (west + IVec3::X * 4, door + IVec3::new(0, 1, 2));
+        for c in cells(-2, 3) {
+            world.set(east + c, if c.abs().max_element() == 2 { Block::Planks } else { Block::Air });
+        }
+        for c in cells(-2, 3).filter(|c| c.x.abs() < 2 && c.z > -2) {
+            let is_wall = c.x != 0 || c.y.abs() == 2 || c.z == 2;
+            world.set(south + c, if is_wall { Block::Planks } else { Block::Air });
+        }
+        for y in 0..2 {
+            world.set(door + IVec3::new(0, y, -1), Block::Air);
+            world.set(door + IVec3::new(-1, y, -1), Block::Planks);
+        }
+        put_door(&mut world, door, true);
+        let starts = [west, east, south];
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let (mut found, mut surveys) = (Found::default(), Surveys::default());
+            for i in order {
+                found.add(&mut surveys, &world, starts[i]).expect("it's a room");
+            }
+            assert_eq!(found.rooms.len(), 3, "{order:?}");
+            assert!(found.rooms.iter().all(|room| !room.doors.is_empty()), "{order:?}");
+            assert_eq!(all_joined(&found.rooms, |p| found.at(p)).len(), 1, "{order:?}");
+            let sizes = found.rooms.iter().map(|room| room.cells.len()).sum::<usize>();
+            let all = Room::joined(&found.rooms, &[0, 1, 2]).expect("it's not too big");
+            assert_eq!(all.cells.len(), sizes, "{order:?}: the door is in one of them");
+            assert!(all.cells.contains(&door));
+        }
+    }
+
+    #[test]
     fn rooms_are_joined_for_smoke_whatever_order_they_are_in() {
         // In a row, each with a door to the next. The last leads to one that isn't simulated.
         let long = |length: i32| -> Vec<Room> {
@@ -867,8 +902,9 @@ mod tests {
             (0..3).map(room).collect()
         };
         let joined = |rooms: &[Room]| {
-            let of = rooms.iter().enumerate().flat_map(|(i, r)| r.cells.iter().map(move |&p| (p, i))).collect();
-            let all = all_joined(rooms, &of);
+            let of: Places<_, _> =
+                rooms.iter().enumerate().flat_map(|(i, r)| r.cells.iter().map(move |&p| (p, i))).collect();
+            let all = all_joined(rooms, |p| of.get(&p).copied());
             assert_eq!(all.len(), 1);
             Room::joined(rooms, &all[0]).map(|r| (r.cells.len(), r.holes))
         };

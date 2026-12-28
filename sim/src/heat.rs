@@ -330,7 +330,7 @@ impl Heat {
             // So does its smoke.
             room.smoke = smoky.iter().map(|old| old.smoke_for(world, room)).sum();
         }
-        for joined in all_joined(&rooms, &self.in_rooms) {
+        for joined in all_joined(&rooms, |p| self.in_rooms.get(&p).copied()) {
             let before = smoky.iter().flat_map(|old| old.smoky.iter().copied());
             if let [i] = joined[..] {
                 rooms[i].fill(before, dt);
@@ -374,7 +374,7 @@ impl Heat {
 
     /// The smoke in rooms, with those as one that open doors join.
     fn joined_smoke(&self) -> Vec<Room> {
-        let joined = all_joined(&self.rooms, &self.in_rooms).into_iter();
+        let joined = all_joined(&self.rooms, |p| self.in_rooms.get(&p).copied()).into_iter();
         let smoky = joined.filter(|all| all.iter().any(|&i| self.rooms[i].smoke > 0.0));
         smoky.filter_map(|all| Some(Room::joined(&self.rooms, &all)?.only_smoke())).collect()
     }
