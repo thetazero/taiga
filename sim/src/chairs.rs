@@ -1,11 +1,10 @@
 //! Chairs: to sit in, which is only for looks.
 
-pub use taiga_matter::chairs::*;
-use crate::block::WAYS;
 use crate::body::GAP;
 use crate::places::same;
 use crate::{Block, Point, Sim, World};
 use glam::{IVec3, Vec3};
+pub use taiga_matter::chairs::*;
 
 /// Where who sits in one is, from the middle of its bottom: how far up, and towards its back. Their hips are higher.
 const SITS_AT: (f32, f32) = (0.24, 0.06);
@@ -69,6 +68,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::WAYS;
     use crate::{Input, Item, Player, made};
 
     /// A chair with its back to the north, on a floor in the air, and the player in it.

@@ -1,16 +1,16 @@
 //! Flowers: some of the grass in clearings blooms, from spring until autumn. They come up like grass does, see `wild`.
 //! So do wild turnips, cabbage and flax, in patches here and there, which stand until winter.
 
-pub use taiga_matter::flowers::*;
 use crate::Block;
 use crate::climate::{Season, season, withers};
 use crate::noise::{noise_over, place_hash01, smoothstep};
+pub use taiga_matter::flowers::*;
 
 /// How likely grass is to bloom in the middle of a patch of flowers, and between patches.
 const RICH: f32 = 0.5;
 const SPARSE: f32 = 0.02;
 
-/// How much of the grass in the middle of a patch of them they are.
+/// How much of the grass in the middle of a patch of `WILD_CROPS` they are.
 const CROPS_RICH: f32 = 0.35;
 
 /// How much of the grass in a column's surroundings is each of `WILD_CROPS`.

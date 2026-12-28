@@ -2,8 +2,7 @@
 //! can be carried, but it's harder the more it is.
 
 use crate::animals::Kind;
-use crate::stress::LAYER;
-use crate::{Block, Inventory, Item, RECIPES, Sim};
+use crate::{Inventory, Sim};
 
 /// What's carried without noticing. The weight of planks is 1.
 const LIGHT: f32 = 12.0;
@@ -71,6 +70,7 @@ pub(crate) fn sinks(load: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Block, Item};
 
     #[test]
     fn a_moose_hauls_what_a_deer_hardly_can() {
@@ -109,19 +109,4 @@ mod tests {
             assert!(heavy > 0.0 && heavy < light - 0.1, "{snow:?}: {heavy}, {light}");
         }
     }
-
-    #[test]
-    fn what_is_made_weighs_what_its_parts_do() {
-        for recipe in RECIPES.iter().filter(|r| !is_material(r.makes.0)) {
-            let (item, count) = recipe.makes;
-            for i in 0..recipe.needs.iter().map(|(need, _)| need.items().len()).max().unwrap() {
-                let part = |need: &crate::Need| need.items()[i.min(need.items().len() - 1)].weight();
-                let parts: f32 = recipe.needs.iter().map(|(need, n)| part(need) * *n as f32).sum();
-                assert!((item.weight() * count as f32 - parts).abs() < 0.001, "{item:?}");
-            }
-        }
-        // 4 planks, 6 sticks and 6 fiber.
-        assert!((Item::Sled.weight() - 4.36).abs() < 0.001);
-    }
-
 }

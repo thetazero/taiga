@@ -2,12 +2,12 @@
 //! how strong they are, and what's dug drops its item. Which block that is, and why, is up to each: it's in the way, it's
 //! a log for a beaver's pile, or it's where a den goes.
 
-pub use taiga_matter::digging::*;
 use crate::animals::{Animal, Kind};
 use crate::hands::stone_tool_time;
 use crate::sound::Material;
 use crate::{Block, Sim, Sound, World};
 use glam::IVec3;
+pub use taiga_matter::digging::*;
 
 /// Ticks between the sounds of digging.
 const SOUNDS: u32 = 21;

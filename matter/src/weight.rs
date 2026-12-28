@@ -159,6 +159,7 @@ impl Item {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Need;
 
     #[test]
     fn logs_weigh_what_their_planks_do() {
@@ -185,5 +186,19 @@ mod tests {
             let item = Item::Block(block.as_carried());
             assert!((block.weight() * parts(block) - item.weight()).abs() < 0.001, "{block:?}");
         }
+    }
+
+    #[test]
+    fn what_is_made_weighs_what_its_parts_do() {
+        for recipe in RECIPES.iter().filter(|r| !is_material(r.makes.0)) {
+            let (item, count) = recipe.makes;
+            for i in 0..recipe.needs.iter().map(|(need, _)| need.items().len()).max().unwrap() {
+                let part = |need: &Need| need.items()[i.min(need.items().len() - 1)].weight();
+                let parts: f32 = recipe.needs.iter().map(|(need, n)| part(need) * *n as f32).sum();
+                assert!((item.weight() * count as f32 - parts).abs() < 0.001, "{item:?}");
+            }
+        }
+        // 4 planks, 6 sticks and 6 fiber.
+        assert!((Item::Sled.weight() - 4.36).abs() < 0.001);
     }
 }

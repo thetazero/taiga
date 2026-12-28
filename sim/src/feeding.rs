@@ -2,16 +2,12 @@
 //! what's harvested from it, and what hunters catch goes by one table for real animals and those that are only numbers:
 //! `KINDS`. How full food makes an animal goes by how much it needs, and by its `Species::efficiency`.
 
-pub use taiga_matter::feeding::*;
 use crate::animals::Kind;
 use crate::ecology::PECKISH;
-use crate::forage::Plant;
-use crate::hands::FLOUR_PER_DOUGH;
 use crate::regions::kinds::GETS;
 use crate::regions::real;
-use crate::torches::BARK;
 use crate::young::Life;
-use crate::{Berry, Block, Bush, Item};
+pub use taiga_matter::feeding::*;
 
 impl Kind {
     /// How many kcal of food it has to eat in a day, if it catches nothing.
@@ -71,10 +67,9 @@ impl Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Sown;
+    use crate::Item;
+
     use crate::eating::Mouthful;
-    use crate::hands::all_drops;
-    use glam::IVec3;
 
     #[test]
     fn small_animals_eat_only_some_of_a_big_piece() {

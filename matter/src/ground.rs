@@ -7,9 +7,7 @@ impl Block {
     pub fn is_stone(self) -> bool {
         matches!(self, Block::Stone | Block::Granite | Block::Slate | Block::Limestone)
     }
-}
 
-impl Block {
     /// How much water soil holds, and how much food is in it. Anything else is rock, or nothing.
     pub fn feeds(self) -> Option<(f32, f32)> {
         Some(match self.earth() {
@@ -25,17 +23,13 @@ impl Block {
             },
         })
     }
-}
 
-impl Block {
     /// Whether it's ground that burrows are dug in. Fields aren't.
     pub fn is_diggable(self) -> bool {
         use Block::*;
         (self.earth().is_some() && !self.is_tilled()) || matches!(self, BogMoss | Peat | Mud | Clay | Gravel)
     }
-}
 
-impl Block {
     /// Whether it's only snow, and nobody packed it.
     pub fn is_loose_snow(self) -> bool {
         self.is_snow() && self.snow().is_some_and(|(_, packed)| !packed)

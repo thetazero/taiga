@@ -1,14 +1,12 @@
 //! Signs: they stand on the ground, turned any way, or hang flat on a wall, and anyone can write on them. What they say is
 //! in `Sim::signs`.
 
-pub use taiga_matter::signs::*;
 use crate::block::WAYS;
 use crate::character::fits_name;
 use crate::hands::REACH;
-use crate::schematic::spin;
 use crate::{Block, Player, Sim, Target};
-use glam::{IVec3, Vec3};
-use std::f32::consts::TAU;
+use glam::IVec3;
+pub use taiga_matter::signs::*;
 
 /// How many rows fit on one, and how many letters in each.
 pub const ROWS: usize = 4;
@@ -105,7 +103,8 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wood::Wood;
+    use glam::Vec3;
+
     use crate::{Action, Input, Item, made};
 
     #[test]

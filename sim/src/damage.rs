@@ -333,8 +333,8 @@ mod tests {
     use super::*;
     use crate::bees::Hive;
     use crate::heat::SIDES;
-    use crate::{ARMOR, Item};
     use crate::metal::Metal;
+    use crate::{ARMOR, Item};
     use crate::{Block, Input, made};
     use glam::IVec3;
 

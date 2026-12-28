@@ -1,7 +1,7 @@
 //! Animal flaps: holes in a wall with strips of hide in them. They keep air, light and water out like a door does. Animals
 //! that fit through get in and out by themselves, whoever they are: geese, but also what eats them. Nobody opens one.
 
-use crate::{Animal, Block};
+use crate::Animal;
 
 /// The widest and the highest that gets through, in blocks: a goose, and a wolf.
 const FITS: (f32, f32) = (0.6, 0.9);
@@ -20,6 +20,7 @@ impl Animal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Block;
     use crate::animals::Kind;
     use crate::body::cells_between;
     use crate::made;

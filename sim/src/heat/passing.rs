@@ -3,7 +3,6 @@
 
 use crate::Block;
 use crate::block::Table;
-use glam::IVec3;
 use std::sync::LazyLock;
 
 pub(crate) use taiga_matter::SIDES;

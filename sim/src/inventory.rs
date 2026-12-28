@@ -3,7 +3,7 @@
 use crate::chests::CHEST_SLOTS;
 use crate::food::{Batch, CHEST_HOLDS, Pile};
 use crate::hash::HashMap;
-use crate::{Block, CLOTHES, FUR_CLOTHES, Item, Metal, Need, RECIPES, Recipe, Tool};
+use crate::{CLOTHES, FUR_CLOTHES, Item, Metal, Need, Recipe, Tool};
 use serde::{Deserialize, Serialize};
 
 /// How many slots are at hand, on the keys 1 to 0.
@@ -806,6 +806,8 @@ fn fits_in(slot: usize, item: Item) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item::{PLANKS, THICK_LOGS, THIN_LOGS};
+    use crate::{Block, RECIPES};
 
     #[test]
     fn only_the_stack_is_taken_from() {

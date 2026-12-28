@@ -2,7 +2,6 @@
 //! players from one world to another. For `taiga edit`: see `docs/editing-worlds.md`.
 
 use crate::bees::Hive;
-use crate::block::Torch;
 use crate::chunk::HEIGHT;
 use crate::engines::Engine;
 use crate::hash::{HashMap, HashSet};
@@ -12,9 +11,9 @@ use crate::save::{self, Name, Schematic, State};
 use crate::torus::{near, settle};
 use crate::young::Life;
 use crate::{Animal, Block, Boat, Drop, Person, Player, PlayerId, Point, Sim, Sled, World};
-pub(crate) use taiga_matter::spun::spin;
 use glam::{DVec3, IVec3, Vec3, Vec3Swizzles};
 use std::f32::consts::FRAC_PI_2;
+pub(crate) use taiga_matter::spun::spin;
 
 /// Some of a world, from its lowest corner. Everything in a schematic is from there.
 struct Part {
@@ -351,6 +350,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::block::EngineSize;
+    use crate::block::Torch;
     use crate::food::{Batch, Hung, Stored};
     use crate::torches::{Placed, TorchKind};
     use crate::{Crop, Item, made};

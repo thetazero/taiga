@@ -3,7 +3,6 @@
 //! A chunk isn't saved because its ice changed, as that's put back by how thick it is. Under a roof it isn't, so what's saved
 //! of a chunk has its ice too, also around blocks.
 
-pub use taiga_matter::ice::*;
 use crate::FLAT_SIDES;
 use crate::body::{Body, columns_between};
 use crate::chunk::{ChunkPos, SIZE, in_chunk, nth_column};
@@ -15,6 +14,7 @@ use crate::stress::{ICE_WEIGHS, Load};
 use crate::water::FLOODS;
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
+pub use taiga_matter::ice::*;
 
 /// Seconds between turns of ice that isn't on water to melt, and after how many it's only known what the weather was.
 const MELT_EVERY: f64 = 1.0;
@@ -426,5 +426,4 @@ mod tests {
             assert_eq!(sim.world.at(p).is_some_and(Block::is_wet), floats, "{:?}", sim.world.at(p));
         }
     }
-
 }

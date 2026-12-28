@@ -12,7 +12,6 @@
 //!
 //! The block of a nest isn't saved: it's put there again.
 
-pub use taiga_matter::nests::*;
 use crate::FLAT_SIDES;
 use crate::animals::{Animal, Animals, Kind, RESTLESS, Random};
 use crate::chunk::SIZE;
@@ -27,7 +26,7 @@ use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Flat, Item, Point, Sim, TICK, World, dragons, tame};
+use crate::{Block, ChunkPos, DAY, Flat, Point, Sim, TICK, World, dragons, tame};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// The most eggs in a nest.

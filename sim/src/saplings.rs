@@ -1,7 +1,6 @@
 //! All trees, and saplings. Those that were generated, that sprouted near full-grown trees and that were planted are the same:
 //! there's a `Growing` for each that stands. They get higher by a block at a time, and leaves they lost grow back.
 
-pub use taiga_matter::saplings::*;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::forage::stumps_in;
 use crate::generate::{GIANT_REACH, Species, Tree, size_in};

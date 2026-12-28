@@ -4,14 +4,12 @@
 //!
 //! So nothing depends on what's higher up, and it's settled layer by layer from the bottom.
 
-use crate::block::Table;
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::places::{Places, same};
 use crate::{Block, World};
-pub use taiga_matter::reach::REACH;
 use glam::IVec3;
 use std::borrow::Cow;
-use std::sync::LazyLock;
+pub use taiga_matter::reach::REACH;
 
 /// How many steps away it is, if it touches nothing that holds, and if it's too far from that.
 const LOOSE: u8 = u8::MAX;

@@ -1,14 +1,14 @@
 //! Tables and shelves have a few slots, and each holds one thing, so they're no good for storage. Candles stand and burn
 //! there as they do anywhere, and the rest is only there to be looked at.
 
-pub use taiga_matter::tables::*;
 use crate::food::{Batch, Stored};
 use crate::hands::REACH;
-use crate::shape::{Part, SHELF_BOARDS, SHELF_DEPTH, TABLE_TOP, out_from};
-use crate::torches::{Placed, TorchKind, is_wet};
+use crate::shape::Part;
+use crate::torches::{Placed, is_wet};
 use crate::{Block, Item, Point, Sim, Sound, TICK, Vessel};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+pub use taiga_matter::tables::*;
 
 const FLAT: f32 = 0.06;
 
@@ -322,7 +322,8 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block::WAYS;
+    use crate::torches::TorchKind;
+
     use crate::{CANDLE, LIT_CANDLE, LIT_TORCH, TALLOW_CANDLE, TORCH, made};
 
     const FRESH: Batch = Batch { rot: 0.0, count: 1 };

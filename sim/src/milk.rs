@@ -1,13 +1,12 @@
 //! Tame deer give milk, into a pot or a bucket. They make it of what they eat, as long as they have young that aren't
 //! grown. It's to drink, or in a fire it becomes cheese, which keeps.
 
-pub use taiga_matter::milk::*;
 use crate::animals::Animal;
 use crate::animals::Kind;
 use crate::hash::HashSet;
 use crate::sound::Material;
-use crate::{Block, Item, Sim, Sound};
-use serde::{Deserialize, Serialize};
+use crate::{Item, Sim, Sound};
+pub use taiga_matter::milk::*;
 
 /// How much milk one that's fed makes in a day, of the most that it has, and how much food all of that takes: about two
 /// thirds of what it eats in a day besides.

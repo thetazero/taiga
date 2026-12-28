@@ -68,9 +68,8 @@ fn what_is_found_in_the_land_is_where_it_was_asked_for() {
         // Lakes are the same ones, wherever they're seen from.
         let [lakes, around] = [0, AROUND].map(|by| rivers::places(1, at.x + by, at.y).lakes);
         assert!(!lakes.is_empty() && lakes.len() == around.len());
-        let is_same = |(a, b): (&(i32, i32), &(i32, i32))| {
-            off_flat(IVec2::from(*a), IVec2::from(*b)).abs().max_element() <= 1
-        };
+        let is_same =
+            |(a, b): (&(i32, i32), &(i32, i32))| off_flat(IVec2::from(*a), IVec2::from(*b)).abs().max_element() <= 1;
         assert!(lakes.iter().zip(&around).all(is_same));
     }
     // Once there's a chunk too.
@@ -89,9 +88,7 @@ fn weather_is_the_same_all_the_way_around() {
         for p in [Vec3::new(-16_000.0, 60.0, 5.0), Vec3::new(700.0, 60.0, -16_000.0)] {
             let around = p + Vec3::new(AROUND as f32, 0.0, -AROUND as f32);
             let (a, b) = (weather.at(p), weather.at(around));
-            assert!(
-                (a.temperature - b.temperature).abs() < 0.01 && (a.precipitation - b.precipitation).abs() < 0.01
-            );
+            assert!((a.temperature - b.temperature).abs() < 0.01 && (a.precipitation - b.precipitation).abs() < 0.01);
         }
     }
 }
@@ -121,10 +118,7 @@ fn assert_is_home(sim: &Sim, home: IVec3) {
     assert!(by < 20.0, "{by} away");
     // As it's seen from where they are.
     let home = near(home, sim.player.pos.floor().as_ivec3());
-    assert_eq!(
-        [0, 1].map(|x| sim.world.at(home + IVec3::X * x)),
-        [Some(Block::Planks), Some(Block::of_fire(3000.0))]
-    );
+    assert_eq!([0, 1].map(|x| sim.world.at(home + IVec3::X * x)), [Some(Block::Planks), Some(Block::of_fire(3000.0))]);
     assert!(sim.fires.contains_key(&(home + IVec3::X)), "{:?}", sim.fires);
     assert_eq!(sim.world.at(home + IVec3::Z), Some(Block::Chest));
     assert_eq!(sim.chests.get(&(home + IVec3::Z)).map(|c| &c.items), Some(&filled().items));

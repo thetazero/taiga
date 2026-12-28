@@ -2,7 +2,6 @@
 
 use crate::{Block, Item};
 use serde::{Deserialize, Serialize};
-use std::hash::Hash;
 
 /// How many kcal are in a potful.
 const POTFUL: f32 = 900.0;

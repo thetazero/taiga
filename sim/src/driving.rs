@@ -1,12 +1,11 @@
 //! What axles drive: the bellows and mills that they end at. The cogs that join them are there by themselves.
 
-pub use taiga_matter::driving::*;
 use crate::bellows::SETTLES;
-use crate::heat::SIDES;
 use crate::turning::Shaft;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::IVec3;
 use std::f32::consts::TAU;
+pub use taiga_matter::driving::*;
 
 /// How many cogs are on the wheel at the end of an axle. Each makes for a stroke of the bellows.
 pub const COGS: u32 = 8;

@@ -4,7 +4,6 @@
 //! each along, and wind pushes on sails. What's pushed goes faster until it keeps up, and every part of a shaft rubs, so a
 //! longer one takes more to turn. A shaft is stuck while there's something solid where a wheel on it turns, like ice.
 
-pub use taiga_matter::turning::*;
 use crate::block::{EngineSize, Turner};
 use crate::chunk::{Chunk, ChunkPos};
 use crate::chunk_manager::{ChunkEvent, ChunkListener};
@@ -15,6 +14,7 @@ use crate::{Block, Sim, TICK, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
+pub use taiga_matter::turning::*;
 
 /// Ticks between looking at what pushes shafts.
 const LOOK_TICKS: u32 = 10;

@@ -27,7 +27,7 @@ pub fn torch_tip(kind: TorchKind) -> f32 {
 
 /// Whether it's held by the end of its handle.
 fn is_long(item: Item) -> bool {
-    (item.durability().is_some() && worn_in(item).is_none()) || item == Item::Stick
+    (item.durability().is_some() && taiga_sim::worn_in(item).is_none()) || item == Item::Stick
 }
 
 /// Something in a hand, by how it's held.

@@ -1,9 +1,9 @@
 //! What trees live off: how deep the soil is, how wet, and how much food is in it. Where land is generated, that comes
 //! from the same blocks that are there afterwards, so both go by the same rule: see `fit`.
 
+use crate::World;
 use crate::generate::{Species, Tree};
 use crate::torus::wrap;
-use crate::{Block, World};
 use glam::IVec3;
 
 /// How far down roots reach, in blocks.
@@ -116,6 +116,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Block;
 
     /// A soil that's all of one block.
     fn of(block: Block, depth: f32) -> Soil {

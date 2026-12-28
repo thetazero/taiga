@@ -3,7 +3,7 @@
 use crate::Block;
 
 /// Leaves, and the twigs that they are in winter.
-const SHED: [(Block, Block); 3] = [
+pub const SHED: [(Block, Block); 3] = [
     (Block::BirchLeaves, Block::BirchTwigs),
     (Block::LarchLeaves, Block::LarchTwigs),
     (Block::LarchCones, Block::LarchTwigCones),

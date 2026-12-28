@@ -1,7 +1,6 @@
 //! Birches and larches drop their leaves in autumn, and are twigs until spring. Each block of leaves turns into one of twigs at
 //! its own time, and back. That goes only by where it is and the date, so it's the same whether or not anyone was there.
 
-pub use taiga_matter::twigs::*;
 use crate::climate::bareness;
 use crate::noise::place_hash01;
 use crate::{Block, ChunkPos, World, chunk::Chunk};
@@ -53,7 +52,7 @@ mod tests {
 
     #[test]
     fn only_twigs_let_rain_and_snow_by() {
-        for (leaves, twigs) in SHED {
+        for (leaves, twigs) in taiga_matter::twigs::SHED {
             assert!(!lets_snow_by(leaves) && leaves.stops_rain(), "{leaves:?}");
             assert!(lets_snow_by(twigs) && !twigs.stops_rain(), "{twigs:?}");
             assert_eq!((leaves.without_leaves(), twigs.in_leaf()), (twigs, leaves));

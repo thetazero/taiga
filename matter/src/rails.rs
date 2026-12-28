@@ -261,6 +261,8 @@ impl Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Item;
+    use crate::food::CRATE_HOLDS;
 
     /// Rails, by where they are, and stone under all of them.
     fn laid(rails: &[([i32; 3], IVec3)]) -> impl Fn(IVec3) -> Block {
@@ -373,6 +375,43 @@ mod tests {
             assert_eq!([along_z.rails_along(X), along_x.rails_along(-Z)], [along_x, along_z]);
             let next = |to: IVec3| if to == Z { along_z } else { Block::Air };
             assert_eq!(Track::new(Z, next).legs.iter().filter(|leg| leg.to.is_some()).count(), 1, "{metal:?}");
+        }
+    }
+
+    /// A line along z, with one from the side of its second cell.
+    const JUNCTION: [([i32; 3], IVec3); 4] = [([0, 0, 0], Z), ([0, 0, 1], Z), ([0, 0, 2], Z), ([1, 0, 1], X)];
+
+    #[test]
+    fn it_stays_on_the_curve_it_took() {
+        let junction = track([0, 0, 1], &JUNCTION);
+        let routes = junction.routes();
+        assert_eq!(routes.iter().map(Route::is_bend).collect::<Vec<_>>(), [false, true, true]);
+        for route in routes {
+            for (leg, out) in (0..2).flat_map(|leg| [0.0, 0.2, 0.4].map(|out| (leg, out))) {
+                // Whichever way it goes there.
+                for way in [Vec3::X, Vec3::Z, -Vec3::X, -Vec3::Z] {
+                    let (found, _, _) = junction.nearest(route.place(leg, out), way);
+                    assert_eq!(found, route, "{leg} {out} {way}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn junctions_on_slopes_have_no_curves() {
+        let rails = [([0, 0, 0], Z), ([0, 0, 1], Z), ([0, 0, 2], Z), ([1, 1, 1], X), ([2, 1, 1], X)];
+        assert!(!track([0, 0, 1], &rails).routes().iter().any(Route::is_bend));
+    }
+
+    #[test]
+    fn each_metal_rolls_more_easily_and_holds_another_crate() {
+        let full = CRATE_HOLDS + Item::Block(Block::Crate).weight();
+        for (i, pair) in KINDS.windows(2).enumerate() {
+            let [(worse, _), (better, _)] = pair else { unreachable!() };
+            assert!(resists(*better, 0) < resists(*worse, 0), "{better:?}");
+            let cart = |crates: usize| Item::Cart.weight() + crates as f32 * full;
+            assert!(cart(i + 1) < holds(*worse) && holds(*worse) < cart(i + 2), "{worse:?}");
+            assert!(cart(i + 2) < holds(*better), "{better:?}");
         }
     }
 }

@@ -2,7 +2,6 @@
 //! What's worth having isn't built over, and breaks into items when anything else takes its place. Something new
 //! that's small only has to be put in one of them: what `is_plant` is worth having, unless it's in `is_junk`.
 
-pub use taiga_matter::small::*;
 use crate::bees::out_of_combs;
 use crate::food::Batch;
 use crate::hands::all_drops;

@@ -19,8 +19,8 @@ use crate::saplings::steps;
 use crate::torus::near;
 use crate::{Block, Bush, Point, World, grass};
 use glam::IVec3;
-pub use taiga_matter::fodder::*;
 use std::borrow::Cow;
+pub use taiga_matter::fodder::*;
 
 /// Whether animals eat the bark of a tree. That of giants is too thick.
 pub(crate) fn has_bark(tree: &Tree) -> bool {

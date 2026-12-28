@@ -1,6 +1,5 @@
 //! Ladders: they hang on a wall, and are climbed by walking into it.
 
-pub use taiga_matter::ladders::*;
 use crate::block::WAYS;
 use crate::food::Batch;
 use crate::hands::REACH;
@@ -136,7 +135,6 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wood::Wood;
 
     #[test]
     fn climbs_up_into_the_wall_and_down_otherwise() {
@@ -162,5 +160,4 @@ mod tests {
         assert!(gone.firm < 1.0 && gone.on == IVec3::X);
         assert_eq!((after(held, None), Hold::next(None, None)), (None, None));
     }
-
 }

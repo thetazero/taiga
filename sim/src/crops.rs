@@ -5,7 +5,6 @@
 //! it is: frozen soil is what kills crops, and what can't be sown on.
 //! In winter, crops only grow in a room that keeps the soil warm, under a roof that lets daylight in.
 
-pub use taiga_matter::crops::*;
 use crate::chunk::{Chunk, HEIGHT};
 use crate::chunk_manager::{ChunkEvent, ChunkListener};
 use crate::climate::Weather;
@@ -15,9 +14,9 @@ use crate::paths::center;
 use crate::places::PlaceSet;
 use crate::plants::{self, Growth, Needs};
 use crate::torus::near;
-use crate::{Block, ChunkPos, DAY, Heat, Item, Point, Sim, TICK_RATE, World};
+use crate::{Block, ChunkPos, DAY, Heat, Point, Sim, TICK_RATE, World};
 use glam::IVec3;
-use serde::{Deserialize, Serialize};
+pub use taiga_matter::crops::*;
 
 /// Of how many times that crops grow, there's one in which it's looked up how much daylight gets to each. That's every 5 seconds.
 const LOOKS_UP: u32 = 5 * TICK_RATE as u32 / Job::Crops.ticks();

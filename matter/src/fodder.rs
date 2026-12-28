@@ -14,6 +14,16 @@ impl Block {
             || matches!(self, Block::Mushroom | Block::CaveFungus | Block::Shrub | Block::Sedge | Block::Reeds)
             || self.cones().is_some()
     }
+
+    /// The ground that's left of moss or lichen when that's eaten.
+    pub fn when_grazed(self) -> Option<Block> {
+        match self {
+            Block::Moss | Block::Lichen => Some(Block::Needles),
+            Block::SandyLichen => Some(Block::Sand),
+            Block::BogMoss => Some(Block::Peat),
+            _ => None,
+        }
+    }
 }
 
 /// The kinds of plants that animals eat.
@@ -50,18 +60,6 @@ impl Plant {
             Block::CaveFungus => Plant::Fungi,
             _ if block.cone_count().is_some() => Plant::Cones,
             _ => Plant::Grass,
-        }
-    }
-}
-
-impl Block {
-    /// The ground that's left of moss or lichen when that's eaten.
-    pub fn when_grazed(self) -> Option<Block> {
-        match self {
-            Block::Moss | Block::Lichen => Some(Block::Needles),
-            Block::SandyLichen => Some(Block::Sand),
-            Block::BogMoss => Some(Block::Peat),
-            _ => None,
         }
     }
 }

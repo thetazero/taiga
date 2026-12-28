@@ -28,9 +28,7 @@ impl Block {
     pub fn can_be_crushed(self) -> bool {
         self.has_room() || self.is_worth_having()
     }
-}
 
-impl Block {
     /// Whether sticks can lie on it.
     pub fn holds_sticks(self) -> bool {
         self.is_solid() || self.is_thin_snow()

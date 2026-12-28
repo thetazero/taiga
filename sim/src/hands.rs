@@ -10,8 +10,7 @@ use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
 use crate::inventory::{Inventory, worn_in};
 use crate::item::{ICE, Item};
 use crate::litter::Litter;
-use crate::metal::{Metal, Tool};
-use crate::noise::place_hash;
+use crate::metal::Tool;
 use crate::places::same;
 use crate::players::Motion;
 use crate::shape::Part;
@@ -20,12 +19,12 @@ use crate::sound::Material;
 use crate::tame::AnimalClick;
 use crate::vitals::Vitals;
 use crate::{Block, Bush, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
-pub use taiga_matter::digging::*;
-pub use taiga_matter::feeding::FLOUR_PER_DOUGH;
-pub use taiga_matter::placing::*;
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
+pub use taiga_matter::digging::*;
+pub use taiga_matter::feeding::FLOUR_PER_DOUGH;
+pub use taiga_matter::placing::*;
 
 /// How far the player can reach, in blocks.
 pub(crate) const REACH: f32 = 5.0;

@@ -4,13 +4,10 @@
 //! junction it takes that curve, and where lines cross it's turned in the middle. It also is at a junction on a slope, which
 //! has no curves.
 
-pub use taiga_matter::rails::*;
-use crate::block::{Table, WAYS};
 use crate::body::{Body, GAP};
-use crate::{Block, Metal, Point, World};
+use crate::{Block, Point, World};
 use glam::{IVec3, Vec3};
-use std::f32::consts::FRAC_PI_2;
-use std::sync::LazyLock;
+pub use taiga_matter::rails::*;
 
 /// How close to the middle of a cell something is there, in blocks.
 const NEAR: f32 = 1e-4;
@@ -148,9 +145,10 @@ impl World {
 mod tests {
     use super::*;
     use crate::body::InSnow;
-    use crate::food::CRATE_HOLDS;
-    use crate::{Item, made};
+    use crate::made;
 
+    const X: IVec3 = IVec3::X;
+    const Z: IVec3 = IVec3::Z;
     const BASE: IVec3 = IVec3::new(0, 120, 0);
 
     /// A world with these rails, on stone.
@@ -212,26 +210,9 @@ mod tests {
     #[test]
     fn it_can_be_turned_at_junctions_on_slopes() {
         let rails = [([0, 0, 0], Z), ([0, 0, 1], Z), ([0, 0, 2], Z), ([1, 1, 1], X), ([2, 1, 1], X)];
-        assert_eq!(track([0, 0, 1], &rails).routes().iter().filter(|route| route.is_bend()).count(), 0);
         for (way, to) in [(Vec3::Z, Vec3::Z * 2.0), (Vec3::new(0.8, 0.0, 0.6), Vec3::new(1.0, 1.0, 1.0))] {
             let (at, _) = rolled(&rails, way, 2.0);
             assert!(at.distance(to) < 1e-3, "{at}, not {to}");
-        }
-    }
-
-    #[test]
-    fn it_stays_on_the_curve_it_took() {
-        let junction = track([0, 0, 1], &JUNCTION);
-        let routes = junction.routes();
-        assert_eq!(routes.iter().map(Route::is_bend).collect::<Vec<_>>(), [false, true, true]);
-        for route in routes {
-            for (leg, out) in (0..2).flat_map(|leg| [0.0, 0.2, 0.4].map(|out| (leg, out))) {
-                // Whichever way it goes there.
-                for way in [Vec3::X, Vec3::Z, -Vec3::X, -Vec3::Z] {
-                    let (found, _, _) = junction.nearest(route.place(leg, out), way);
-                    assert_eq!(found, route, "{leg} {out} {way}");
-                }
-            }
         }
     }
 
@@ -265,17 +246,4 @@ mod tests {
         let (to, rolled) = rolled(&[([0, 0, 0], Z), ([0, 0, 1], Z)], Vec3::Z, 2.0);
         assert!(to.distance(Vec3::Z * 2.0) < 1e-3 && !rolled.goes_on, "{to}");
     }
-
-    #[test]
-    fn each_metal_rolls_more_easily_and_holds_another_crate() {
-        let full = CRATE_HOLDS + Item::Block(Block::Crate).weight();
-        for (i, pair) in KINDS.windows(2).enumerate() {
-            let [(worse, _), (better, _)] = pair else { unreachable!() };
-            assert!(resists(*better, 0) < resists(*worse, 0), "{better:?}");
-            let cart = |crates: usize| Item::Cart.weight() + crates as f32 * full;
-            assert!(cart(i + 1) < holds(*worse) && holds(*worse) < cart(i + 2), "{worse:?}");
-            assert!(cart(i + 2) < holds(*better), "{better:?}");
-        }
-    }
-
 }

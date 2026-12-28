@@ -1,11 +1,9 @@
 //! Trapdoors: lids that are level with the floor they're in. They hang on one side of their cell, and swing down to it.
 //! What can be climbed up to one goes on through it.
 
-pub use taiga_matter::trapdoors::*;
-use crate::block::WAYS;
-use crate::shape::Part;
 use crate::{Block, World};
-use glam::{IVec3, Vec3};
+use glam::IVec3;
+pub use taiga_matter::trapdoors::*;
 
 impl World {
     /// Where the wall is that's climbed in a cell: that of a ladder, or of one that ends under an open trapdoor.
@@ -21,7 +19,8 @@ mod tests {
     use super::*;
     use crate::made::{self, GROUND};
     use crate::player::Player;
-    use crate::wood::Wood;
+    use glam::Vec3;
+
     use crate::{Input, Point};
     use glam::Vec2;
 

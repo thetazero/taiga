@@ -526,7 +526,7 @@ impl Need {
     }
 }
 
-static THICK_LOGS: Kinds = Kinds {
+pub static THICK_LOGS: Kinds = Kinds {
     name: "any thick log",
     items: &[
         Item::Block(Block::SpruceLog),
@@ -537,7 +537,7 @@ static THICK_LOGS: Kinds = Kinds {
     ],
 };
 
-static THIN_LOGS: Kinds = Kinds {
+pub static THIN_LOGS: Kinds = Kinds {
     name: "any thin log",
     items: &[
         Item::Block(Block::ThinBirchLog),
@@ -547,7 +547,7 @@ static THIN_LOGS: Kinds = Kinds {
     ],
 };
 
-static PLANKS: Kinds = Kinds {
+pub static PLANKS: Kinds = Kinds {
     name: "any planks",
     items: &[
         Item::Block(Block::Planks),

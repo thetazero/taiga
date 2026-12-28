@@ -6,7 +6,7 @@ use crate::{Berry, Block, Cure, DAY, Item, Metal, Vessel};
 use serde::{Deserialize, Serialize};
 
 /// At this temperature, food lasts as long as `Item::keeps`.
-const WARM: f32 = 15.0;
+pub const WARM: f32 = 15.0;
 /// The weight of what fits in a wooden crate: see `Block::capacity`. That of planks is 1.
 pub const CRATE_HOLDS: f32 = 40.0;
 /// The same of a chest.

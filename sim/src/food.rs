@@ -2,16 +2,14 @@
 //! somewhere cold, and racks for hanging it up to dry, or in smoke, which preserve it.
 //! Hides hang there too.
 
-pub use taiga_matter::food::*;
 use crate::boats::BoatPart;
-use crate::charcoal::{CHARS_AT, POT_HOLDS};
 use crate::fires::Fire;
-use crate::milk::Vessel;
 use crate::sleds::SledPart;
 use crate::torus::off;
-use crate::{Berry, Block, Cure, DAY, Heat, Inventory, Item, Metal, Point, Sim, Weather, World};
+use crate::{Block, Heat, Inventory, Item, Metal, Point, Sim, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+pub use taiga_matter::food::*;
 
 /// A fire this near may be in the same room, in blocks.
 const SAME_ROOM: f32 = 16.0;
@@ -338,7 +336,10 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Berry, Cure, DAY};
     use crate::{LIT_TORCH, Meat, Piece, TORCH};
+
+    const RAW: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 
     /// What's in a block after these are put there one after the other.
     fn stored(block: Block, items: &[(Item, u32)]) -> (Item, u32) {
@@ -390,5 +391,4 @@ mod tests {
         assert_eq!([Item::Cabbage, Item::Salt, Item::Sauerkraut].map(|i| inventory.count(i)), [0, 0, 1]);
         assert!(Item::Sauerkraut.keeps() > Item::Cabbage.keeps());
     }
-
 }

@@ -1,14 +1,14 @@
 //! Tall grass. A sprout comes up by chance, see `wild`, and gets higher by a stage at a time. There's nothing else to know
 //! of it than its blocks.
 
-pub use taiga_matter::grass::*;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns};
 use crate::flowers::flower;
 use crate::noise::{noise_over, place_hash01};
 use crate::{Block, World};
 use glam::IVec3;
+pub use taiga_matter::grass::*;
 
-/// How many warm days it takes on average until it's that high, by stage. It's also how long grass takes to spread by a block.
+/// How many warm days each stage takes on average, up to `ONE_BLOCK`. It's also how long grass takes to spread by a block.
 pub const STAGE_DAYS: f32 = 0.2;
 /// The same for those above. So it's of all heights for most of a summer.
 const HIGHER_DAYS: f32 = 8.0 / 3.0;

@@ -2,7 +2,6 @@
 
 use crate::{Block, Item};
 use serde::{Deserialize, Serialize};
-use std::hash::Hash;
 
 /// How many blocks there are of each crop that's sown: its stages, and frozen.
 pub const STATES: usize = 5;
@@ -150,7 +149,7 @@ impl Block {
         self.is_crop() && !self.is_frozen_crop()
     }
 
-    fn is_frozen_crop(self) -> bool {
+    pub fn is_frozen_crop(self) -> bool {
         self.crop_state().is_some_and(|c| c.1 == STATES - 1)
     }
 

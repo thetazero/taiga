@@ -8,7 +8,6 @@
 //! Far away, honey is a number, like berries: as much as is in the nests that are likely there, see `honey_on_new_land`. Where
 //! land is loaded, that's read from the nests: see `regions::reading`.
 
-pub use taiga_matter::bees::*;
 use crate::FLAT_SIDES;
 use crate::chunk::ChunkPos;
 #[cfg(test)]
@@ -31,6 +30,7 @@ use crate::torus::{near, off};
 use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+pub use taiga_matter::bees::*;
 
 /// The most in a nest of wild bees. Nests are rare, and bears all over the world live off them: how many bears there are far
 /// away goes by this.

@@ -1,4 +1,4 @@
-//! Where chunks are, which the world is cut up into.
+//! The chunks that the world is cut up into: where each is, and which columns are in it.
 
 use crate::torus::{AROUND, wrap_cell};
 use glam::Vec3;

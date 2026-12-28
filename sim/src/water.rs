@@ -17,8 +17,6 @@
 //! The rest of the world sees blocks of water, and how full the topmost is. Ice counts as water, so that this flows on
 //! under it. It stays where it froze, also if the water under it sinks, or stands a bit higher.
 
-pub use taiga_matter::water::*;
-use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns, in_chunk};
 use crate::currents::{self, Crossing, beside, column_at};
 use crate::generate::WATER_LEVEL;
@@ -27,10 +25,10 @@ use crate::heat::{WATER_MASS, loses};
 use crate::places::Places;
 use crate::rivers::{STANDS, Tier};
 use crate::torus::near;
-use crate::{Block, Point, TICK, World, shape};
+use crate::{Block, Point, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
-use std::sync::LazyLock;
+pub use taiga_matter::water::*;
 
 /// Ticks between steps, and how long that is.
 const STEP_TICKS: u32 = 3;
