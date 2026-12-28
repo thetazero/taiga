@@ -4,6 +4,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 
 - Rust, wgpu and winit. No Bevy.
 - `matter/` is what things are, with no world around them: blocks, items, shapes, piles, and places on the wrapped world. What can be answered from the thing itself, what is next to it and a few numbers passed in goes there. What has to be looked up in the world goes in `sim/`. It uses no other crate of ours.
+- `climate/` is the seasons, the sun and the weather, which is air on a coarse grid around the whole world. It never looks at blocks or the ground. Of our crates, it uses only `matter`. Keeping the weather of a live world going is in `sim/src/skies.rs`.
 - `sim/` has no graphics in it. It has the server, which runs the world and saves it, and the client's side of talking to it.
 - `server/` runs a world without a game, for others to join.
 - `launcher/` gets the game, starts it, and updates itself. It has its own releases: `docs/launcher.md`.

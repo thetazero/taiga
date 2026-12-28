@@ -1,5 +1,5 @@
 [workspace]
-members = ["launcher", "matter", "metrics", "sim", "server"]
+members = ["climate", "launcher", "matter", "metrics", "sim", "server"]
 
 [package]
 name = "taiga"
@@ -32,7 +32,9 @@ opt-level = 1
 debug = false
 [profile.dev.package."*"]
 opt-level = 3
-# Its tests simulate days.
+# Their tests simulate days.
+[profile.dev.package.taiga-climate]
+opt-level = 3
 [profile.dev.package.taiga-matter]
 opt-level = 3
 [profile.dev.package.taiga-sim]

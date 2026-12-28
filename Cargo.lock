@@ -3005,6 +3005,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "taiga-climate"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "taiga-matter",
+]
+
+[[package]]
 name = "taiga-launcher"
 version = "0.1.0"
 dependencies = [
@@ -3065,6 +3074,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "socket2",
+ "taiga-climate",
  "taiga-matter",
  "taiga-metrics",
  "thread-priority",

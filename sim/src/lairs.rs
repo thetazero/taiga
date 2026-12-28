@@ -7,9 +7,9 @@
 
 use crate::by_seed::BySeed;
 use crate::chunk::{ChunkPos, SIZE, in_chunk};
-use crate::climate::latitude;
 use crate::dragons;
 use crate::generate;
+use crate::latitude::latitude;
 use crate::noise::{hash, hash01, noise_over, place_hash01};
 use crate::ranks::Sorts;
 use crate::torus::{AROUND, closest};

@@ -1,51 +1,14 @@
-//! The seasons, and what the weather is like in a place: that follows from the air there, see `air.rs`. A year starts in late
-//! summer, when the player does.
+//! What the weather is like in a place: that follows from the air there, see `air.rs`.
 
 use crate::air::{self, Air};
-use crate::generate::WATER_LEVEL;
-use crate::noise::{hash01, noise, smoothstep};
-use crate::skies::Skies;
-use crate::torus::AROUND;
-use crate::{DAY, Point};
+use crate::seasons::day_of_year;
 use glam::{Vec2, Vec3};
-
-pub const YEAR: f64 = 24.0 * DAY;
-pub const AUTUMN: f64 = 5.0 * DAY;
-pub const WINTER: f64 = 9.0 * DAY;
-/// Winter ends in the morning.
-pub const SPRING: f64 = (19.0 + 8.0 / 24.0) * DAY;
+use taiga_matter::latitude::latitude_warmth;
+use taiga_matter::noise::smoothstep;
+use taiga_matter::{DAY, Point, WATER_LEVEL};
 
 /// From where up to where clouds are. Rain and snow fall from there, so over that there's none.
 pub const CLOUDS: std::ops::Range<f32> = 400.0..412.0;
-
-/// How much warmer it is at the far south than where the player starts, and colder at the far north, in degrees.
-const SOUTH_WARMER: f32 = 22.0;
-const NORTH_COLDER: f32 = 18.0;
-/// How sharply the climate turns back there, 0 to 1.
-const TURNS: f32 = 0.98;
-
-/// How far north or south a place is, by its z: from -1 in the far north, over 0 where the player starts, to 1 in the far
-/// south. Past those it turns back, so it's 0 again halfway around the world.
-pub fn latitude(z: f32) -> f32 {
-    // Steadily, but for the ends.
-    (TURNS * (z / AROUND as f32 * std::f32::consts::TAU).sin()).asin() / TURNS.asin()
-}
-
-/// How much warmer it is there, in degrees.
-pub(crate) fn latitude_warmth(z: f32) -> f32 {
-    let latitude = latitude(z);
-    latitude * if latitude > 0.0 { SOUTH_WARMER } else { NORTH_COLDER }
-}
-
-/// How much of a winter there is at a place, 0 to 1. In the south, leaves don't fall.
-fn wintry(z: f32) -> f32 {
-    smoothstep(0.75, 0.45, latitude(z))
-}
-
-/// Whether plants die back in winter at a place.
-pub(crate) fn withers(z: f32) -> bool {
-    wintry(z) > 0.5
-}
 
 /// How wet it is usually, with some clouds.
 const WET: f32 = 0.05;
@@ -73,29 +36,8 @@ const STRONG_WIND: [f32; 2] = [0.85, 2.0];
 const SUMMER_WIND: f32 = 0.6;
 const WINDIER: [f32; 2] = [4.0, -12.0];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Season {
-    LateSummer,
-    Autumn,
-    Winter,
-    Spring,
-}
-
-pub const DAYS_IN_YEAR: u32 = (YEAR / DAY) as u32;
-
-/// The year, starting from 0, and the day in it, starting from 1, of a day counted from the start of the world, also from 1.
-pub fn year_and_day(day: u32) -> (u32, u32) {
-    let before = day.saturating_sub(1);
-    (before / DAYS_IN_YEAR, before % DAYS_IN_YEAR + 1)
-}
-
-/// The `Sim::time` at some hour of a day, from what `year_and_day` tells.
-pub fn time_of(year: u32, day: u32, hour: f64) -> f64 {
-    f64::from(year) * YEAR + (f64::from(day) - 1.0 + hour / 24.0) * DAY
-}
-
 /// A kind of weather: for a screenshot, it's the same everywhere and doesn't change. In a world, it can be conjured somewhere,
-/// see `skies.rs`.
+/// see `skies.rs` in `taiga-sim`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Forced {
     wet: f32,
@@ -112,7 +54,7 @@ impl Forced {
 
     /// Air like that at a place along x and z, some time, from the air that's there. It blows the way it did. How warm it is
     /// goes by low land, however high up whoever wants it is: it's colder than that on mountains, as always.
-    pub(crate) fn of_air(&self, is: Air, time: f64, p: Vec2) -> Air {
+    pub fn of_air(&self, is: Air, time: f64, p: Vec2) -> Air {
         let (mean, swing) = normal(day_of_year(time) as f32);
         let clouds = smoothstep(CLEAR, OVERCAST, self.wet);
         let others = still(mean, swing, time, clouds);
@@ -167,76 +109,8 @@ fn normal(day: f32) -> (f32, f32) {
     (from.1 + (to.1 - from.1) * along, from.2 + (to.2 - from.2) * along)
 }
 
-pub fn season(time: f64) -> Season {
-    match time.rem_euclid(YEAR) {
-        t if t < AUTUMN => Season::LateSummer,
-        t if t < WINTER => Season::Autumn,
-        t if t < SPRING => Season::Winter,
-        _ => Season::Spring,
-    }
-}
-
-/// How many days into the year it is.
-pub(crate) fn day_of_year(time: f64) -> f64 {
-    time.rem_euclid(YEAR) / DAY
-}
-
-/// The time of day, from 0 up to 24.
-pub(crate) fn hour(time: f64) -> f32 {
-    (time.rem_euclid(DAY) / DAY * 24.0) as f32
-}
-
-/// When the sun rises and sets, in hours.
-pub(crate) fn daylight(time: f64) -> (f32, f32) {
-    let winter = winteriness(time);
-    (6.0 + 2.5 * winter, 20.0 - 2.5 * winter)
-}
-
-/// How wintry the days are, 0 to 1: they get shorter.
-pub fn winteriness(time: f64) -> f32 {
-    let day = day_of_year(time) as f32;
-    smoothstep(7.5, 10.0, day) - smoothstep(18.5, 20.0, day)
-}
-
-/// Whether the sun is down.
-pub fn is_night(time: f64) -> bool {
-    let (sunrise, sunset) = daylight(time);
-    !(sunrise..sunset).contains(&hour(time))
-}
-
-/// The share of winter's nights with northern lights, if it's clear, and the days from when they're bright to when
-/// they're faint.
-pub const AURORA_NIGHTS: f32 = 0.2;
-const AURORA_CHANGES: f64 = 0.08;
-/// How faint they get on such a night.
-const AURORA_FAINT: f32 = 0.35;
-
-/// How bright northern lights would be in a dark, clear sky, 0 to 1.
-pub fn aurora(seed: u32, time: f64) -> f32 {
-    // Nights are from noon to noon, and those that start in winter count.
-    let night = (time / DAY).round();
-    let in_winter = season((night - 0.5) * DAY) == Season::Winter;
-    if !in_winter || hash01(seed ^ 0xA02A, night as i32, 0) > AURORA_NIGHTS {
-        return 0.0;
-    }
-    let change = noise(seed ^ 0xA021, (time / (AURORA_CHANGES * DAY)) as f32, 0.5);
-    AURORA_FAINT + (1.0 - AURORA_FAINT) * smoothstep(-0.4, 0.3, change)
-}
-
-/// How much leaves have turned at a z, 0 to 1.
-pub fn leaf_turn(time: f64, z: f32) -> f32 {
-    let day = day_of_year(time) as f32;
-    (smoothstep(4.2, 7.5, day) - smoothstep(19.4, 21.0, day)) * wintry(z)
-}
-
-/// How much of their leaves birches and larches have dropped at a z, 0 to 1.
-pub fn bareness(time: f64, z: f32) -> f32 {
-    let day = day_of_year(time) as f32;
-    (smoothstep(7.5, 9.0, day) - smoothstep(19.8, 21.0, day)) * wintry(z)
-}
-
 /// How hard it blows around the world at that time of the year, next to the middle of winter.
-pub(crate) fn storminess(time: f64) -> f32 {
+pub fn storminess(time: f64) -> f32 {
     let (mean, _) = normal(day_of_year(time) as f32);
     SUMMER_WIND + (1.0 - SUMMER_WIND) * smoothstep(WINDIER[0], WINDIER[1], mean)
 }
@@ -244,7 +118,7 @@ pub(crate) fn storminess(time: f64) -> f32 {
 /// The weather of the whole world at a time. `at` is what it's like in one place.
 #[derive(Clone, Debug)]
 pub struct Weather {
-    pub(crate) time: f64,
+    pub time: f64,
     /// The average temperature, and how far it is from that in the afternoon or at night.
     mean: f32,
     swing: f32,
@@ -289,7 +163,7 @@ impl Local {
 }
 
 /// The weather over a place.
-pub(crate) struct Column<'a> {
+pub struct Column<'a> {
     weather: &'a Weather,
     air: Air,
     /// How much warmer it usually is at that latitude.
@@ -311,14 +185,11 @@ impl Column<'_> {
 impl Weather {
     /// What it is in a world where nothing ever changed it. In one that's played, `Sim::weather` is what it's really like.
     pub fn new(seed: u32, time: f64) -> Self {
-        Self::of(&Skies::Usual(seed), time)
+        Self::of(air::Now::new(air::usual(seed, time), time), time)
     }
 
-    pub(crate) fn of(skies: &Skies, time: f64) -> Self {
-        Self::with_air(skies.now(time), time)
-    }
-
-    fn with_air(air: air::Now, time: f64) -> Self {
+    /// What it is in such air.
+    pub fn of(air: air::Now, time: f64) -> Self {
         let (mean, swing) = normal(day_of_year(time) as f32);
         let sun = crate::sun::sun(time);
         let sun_heat = crate::sun::beam(sun) * sun.y.max(0.0);
@@ -326,8 +197,8 @@ impl Weather {
     }
 
     /// At another time, for what's `typical` then. The air isn't known yet, so it's still that of now.
-    pub(crate) fn by(&self, time: f64) -> Self {
-        Self::with_air(self.air.clone(), time)
+    pub fn by(&self, time: f64) -> Self {
+        Self::of(self.air.clone(), time)
     }
 
     /// The same time, but with other weather, if there is any.
@@ -341,7 +212,7 @@ impl Weather {
     }
 
     /// To look at several heights in a place.
-    pub(crate) fn column(&self, x: f32, z: f32) -> Column<'_> {
+    pub fn column(&self, x: f32, z: f32) -> Column<'_> {
         Column { weather: self, air: self.air.at(x, z), latitude: latitude_warmth(z) }
     }
 
@@ -356,7 +227,7 @@ impl Weather {
     }
 
     /// The same for places by their `warmth`.
-    pub(crate) fn typical_of(&self, warmth: f32) -> Local {
+    pub fn typical_of(&self, warmth: f32) -> Local {
         self.with(Air { wind: Vec2::ZERO, warmth: 0.0, wet: WET }, warmth)
     }
 
@@ -422,28 +293,18 @@ fn push(speed: f32) -> f32 {
 }
 
 /// How much warmer a place usually is than the lowlands where the player starts, in degrees.
-pub(crate) fn warmth(p: Point) -> f32 {
+pub fn warmth(p: Point) -> f32 {
     latitude_warmth(p.z.raw()) - altitude_chill(p.y)
 }
 
 /// How much colder it is this high up.
-pub(crate) fn altitude_chill(y: f32) -> f32 {
+pub fn altitude_chill(y: f32) -> f32 {
     0.06 * (y - WATER_LEVEL as f32 - 20.0).max(0.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn days_start_over_each_year() {
-        let dates = [1, 14, 24, 25, 34, 48, 49].map(year_and_day);
-        assert!([1, 24, 25, 49].iter().all(|&day| {
-            let (year, of_year) = year_and_day(day);
-            crate::day(time_of(year, of_year, 12.0)) == day
-        }));
-        assert_eq!(dates, [(0, 1), (0, 14), (0, 24), (1, 1), (1, 10), (1, 24), (2, 1)]);
-    }
 
     #[test]
     fn weather_can_be_forced_at_any_time_and_place() {

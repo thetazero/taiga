@@ -141,7 +141,7 @@ impl Past {
         let from = from.max(time - YEAR);
         let steps = ((time - from) / PAST_STEP).ceil().max(0.0);
         let step = if steps > 0.0 { (time - from) / steps } else { 0.0 };
-        let weather = (0..steps as u32).map(|i| Weather::of(skies, from + (f64::from(i) + 0.5) * step)).collect();
+        let weather = (0..steps as u32).map(|i| skies.weather(from + (f64::from(i) + 0.5) * step)).collect();
         Self { weather, step: step as f32 }
     }
 
