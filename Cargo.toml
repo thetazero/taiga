@@ -20,6 +20,10 @@ font8x8 = "0.3.1"
 half = "2"
 cpal = "0.18"
 
+# Small functions of `matter` are asked all the time in `sim`. Without this, ticks take about 5% longer.
+[profile.release]
+lto = "thin"
+
 # A debug build should still be playable.
 [profile.dev]
 opt-level = 1
