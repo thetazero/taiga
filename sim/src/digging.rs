@@ -377,8 +377,7 @@ mod tests {
             // Across all of the way, over a lintel or not.
             for lintel in [false, true] {
                 for p in (-7..=7).flat_map(|z| (0..4).map(move |y| middle + IVec3::new(0, y, z))) {
-                    // A moose needs 3 blocks.
-                    let is_lintel = lintel && p.y >= middle.y + (kind.size().1.ceil() as i32).max(2);
+                    let is_lintel = lintel && p.y >= middle.y + 2;
                     sim.world.set(p, if is_lintel { Block::Planks } else { Block::Snow });
                 }
                 let goal = middle + IVec3::X * 3;

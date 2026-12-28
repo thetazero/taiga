@@ -62,6 +62,8 @@ pub(crate) const KILLED_BY_OWL: &str = "An owl killed you.";
 
 /// How much lower than its size an animal is for what it bumps into, so that it fits where `paths` has it go.
 const DUCKS: f32 = 0.01;
+/// How high a moose has to have it, of how tall it is, to get through somewhere: it stoops, under boughs above all.
+const STOOPS: f32 = 0.8;
 /// How long a wolf or bear backs off after a bite, in seconds.
 pub(crate) const BACK_OFF: f32 = 1.3;
 /// How far it bites prey, from middle to middle.
@@ -1033,8 +1035,13 @@ impl Animal {
         self.health <= 0.0
     }
 
+    /// How high it is where it gets through somewhere low.
+    pub(crate) fn stooped(&self) -> f32 {
+        self.size().1 * if self.kind == Kind::Moose { STOOPS } else { 1.0 }
+    }
+
     pub(crate) fn body(&self) -> Body {
-        let (width, height) = self.size();
+        let (width, height) = (self.size().0, self.stooped());
         let in_snow = InSnow::Swims(self.floats_deep());
         Body { pos: self.pos, width, height: height - DUCKS, in_snow, fits_flaps: self.fits_flaps() }
     }

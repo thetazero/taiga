@@ -132,7 +132,8 @@ impl Sim {
         // Or else they mean to get on it.
         let tends = tends || self.could_mount(animal) && !self.player.is_crouched();
         match (pulls, held) {
-            (None, Some(sled)) => Some((i, sled, true)),
+            // In a crouch, they mean to take its saddle off.
+            (None, Some(sled)) if !(self.player.is_crouched() && self.could_mount(animal)) => Some((i, sled, true)),
             (Some(sled), _) if !tends => Some((i, sled, false)),
             _ => None,
         }

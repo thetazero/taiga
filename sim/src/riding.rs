@@ -229,18 +229,6 @@ mod tests {
         sim
     }
 
-    /// On slabs, where one fits below what's 3 blocks up, but not who rides it.
-    fn riding_on_slabs() -> Sim {
-        let mut sim = riding();
-        let p = sim.animals.all[0].pos.floor().as_ivec3();
-        for (x, z) in (-4..=4).flat_map(|x| (-14..=8).map(move |z| (x, z))) {
-            sim.world.set(p + IVec3::new(x, 0, z), Block::Slab);
-        }
-        sim.animals.all[0].pos.y += 0.5;
-        assert!(!sim.is_cramped(&sim.animals.all[0]));
-        sim
-    }
-
     fn goes_at(input: Input, seconds: f32, deep: bool, mounted: bool) -> f32 {
         let mut sim = if mounted { riding() } else { before() };
         if !mounted {
@@ -320,11 +308,11 @@ mod tests {
 
     #[test]
     fn it_stops_before_what_its_rider_would_hit() {
-        let mut sim = riding_on_slabs();
-        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 3, -5);
+        let mut sim = riding();
+        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -5);
         (-3..=3).for_each(|x| sim.world.set(p + IVec3::X * x, Block::Planks));
         // It stands on posts, with room between them for the moose.
-        [-3, 3].iter().flat_map(|&x| [1, 2, 3].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
+        [-3, 3].iter().flat_map(|&x| [1, 2].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
             sim.world.set(p + d, Block::Planks);
         });
         (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
@@ -333,11 +321,23 @@ mod tests {
     }
 
     #[test]
+    fn it_brushes_through_leaves_that_are_as_low_as_its_rider() {
+        let mut sim = riding();
+        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -4);
+        for _ in 0..2 * TICK_RATE as u32 {
+            // On no tree, they'd wither.
+            (-3..=3).for_each(|x| sim.world.set(p + IVec3::X * x, Block::SpruceLeaves));
+            sim.tick(&walk());
+        }
+        assert!((sim.animals.all[0].pos - Point::from(p.as_vec3())).z < -1.0, "{}", sim.animals.all[0].pos);
+    }
+
+    #[test]
     fn it_turns_around_under_something_low() {
-        let mut sim = riding_on_slabs();
-        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 3, -3);
+        let mut sim = riding();
+        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -3);
         (-3..=3).for_each(|x| sim.world.set(p + IVec3::X * x, Block::Planks));
-        [-3, 3].iter().flat_map(|&x| [1, 2, 3].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
+        [-3, 3].iter().flat_map(|&x| [1, 2].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
             sim.world.set(p + d, Block::Planks);
         });
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
@@ -376,6 +376,22 @@ mod tests {
     }
 
     #[test]
+    fn whoever_crouches_gets_the_saddle_off_one_that_pulls_a_sled() {
+        let mut sim = before();
+        sim.animals.all[0].life.saddled = true;
+        sim.sleds.push(crate::Sled::at(sim.player.pos.raw() + Vec3::X * 3.0, 0.0));
+        sim.sleds[0].pulled = Some(Puller::Animal(77));
+        sim.player.crouched = 1.0;
+        sim.player.look_at(sim.animals.all[0].middle());
+        assert_eq!(sim.click_on_animal(), Some(AnimalClick::Harness(0, 0, false)));
+        sim.sleds[0].pulled = Some(Puller::Player(sim.id));
+        assert_eq!(sim.click_on_animal(), Some(AnimalClick::TakeSaddleOff(0)));
+        sim.player.crouched = 0.0;
+        sim.player.look_at(sim.animals.all[0].middle());
+        assert_eq!(sim.click_on_animal(), Some(AnimalClick::Harness(0, 0, true)));
+    }
+
+    #[test]
     fn a_fall_hurts_both() {
         for (high, hurts) in [(2.0, false), (8.0, true)] {
             let mut sim = riding();
@@ -404,14 +420,14 @@ mod tests {
 
     #[test]
     fn it_does_not_go_on_into_a_low_tunnel() {
-        let mut sim = riding_on_slabs();
+        let mut sim = riding();
         let p = sim.animals.all[0].pos.floor().as_ivec3();
         for (x, z) in (-1..=1).flat_map(|x| (-12..0).map(move |z| (x, z))) {
-            (0..3).filter(|_| x != 0).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
-            sim.world.set(p + IVec3::new(x, 3, z), Block::Stone);
+            (0..2).filter(|_| x != 0).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
+            sim.world.set(p + IVec3::new(x, 2, z), Block::Stone);
         }
         // One is put at their head, too.
-        sim.world.set(p + IVec3::Y * 3, Block::Stone);
+        sim.world.set(p + IVec3::Y * 2, Block::Stone);
         assert!(sim.is_cramped(&sim.animals.all[0]));
         let before = sim.animals.all[0].pos;
         sim.player.yaw = 0.0;
