@@ -105,6 +105,12 @@ pub enum Item {
     FurCoat,
     FurTrousers,
     FurBoots,
+    /// Shorn off tame sheep.
+    Wool,
+    WoolHat,
+    WoolSweater,
+    WoolTrousers,
+    FeltBoots,
     /// Out of nests.
     Egg,
     RoastEgg,
@@ -118,6 +124,8 @@ pub enum Item {
     UnfiredPot,
     /// Of copper. The other `Vessel` is a block.
     Bucket,
+    /// Of copper, to shear sheep with.
+    Shears,
     /// Of tame deer.
     Milk(Vessel),
     Cheese,
@@ -207,6 +215,11 @@ impl Item {
             Item::FurCoat => "fur coat",
             Item::FurTrousers => "fur trousers",
             Item::FurBoots => "fur boots",
+            Item::Wool => "wool",
+            Item::WoolHat => "wool hat",
+            Item::WoolSweater => "wool sweater",
+            Item::WoolTrousers => "wool trousers",
+            Item::FeltBoots => "felt boots",
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
             Item::DragonEgg => "dragon egg",
@@ -215,6 +228,7 @@ impl Item {
             Item::Wax => "wax",
             Item::UnfiredPot => "unfired pot",
             Item::Bucket => "copper bucket",
+            Item::Shears => "copper shears",
             Item::Milk(Vessel::Pot) => "pot of milk",
             Item::Milk(Vessel::Bucket) => "bucket of milk",
             Item::Cheese => "cheese",
@@ -292,6 +306,11 @@ impl Item {
             Item::FurCoat,
             Item::FurTrousers,
             Item::FurBoots,
+            Item::Wool,
+            Item::WoolHat,
+            Item::WoolSweater,
+            Item::WoolTrousers,
+            Item::FeltBoots,
             Item::Egg,
             Item::RoastEgg,
             Item::DragonEgg,
@@ -300,6 +319,7 @@ impl Item {
             Item::Wax,
             Item::UnfiredPot,
             Item::Bucket,
+            Item::Shears,
             Item::Charcoal,
             Item::Coal,
             Item::Cheese,
@@ -330,7 +350,7 @@ impl Item {
 
     /// Whether it doesn't stack, as tools and clothes don't: each wears by itself.
     pub fn is_single(self) -> bool {
-        self.tool().is_some() || matches!(self, Item::Bow | Item::FishingRod) || self.worn_in().is_some()
+        self.tool().is_some() || matches!(self, Item::Bow | Item::FishingRod | Item::Shears) || self.worn_in().is_some()
     }
 
     /// The slot that it's worn in, if it's clothes or armor.
@@ -339,7 +359,7 @@ impl Item {
             return Some(ARMOR);
         }
         let place = |set: [Item; 4]| set.iter().position(|&c| c == self);
-        place(CLOTHES).or_else(|| place(FUR_CLOTHES)).or_else(|| place(LINEN_CLOTHES)).map(|i| CLOTHES_FROM + i)
+        [CLOTHES, FUR_CLOTHES, WOOL_CLOTHES, LINEN_CLOTHES].into_iter().find_map(place).map(|i| CLOTHES_FROM + i)
     }
 
     /// How much less heat a body loses with it on, 0 to 1.
@@ -353,6 +373,10 @@ impl Item {
             Item::LeatherCoat => 0.08,
             Item::LeatherTrousers => 0.05,
             Item::LeatherBoots => 0.03,
+            Item::WoolHat => 0.05,
+            Item::WoolSweater => 0.1,
+            Item::WoolTrousers => 0.065,
+            Item::FeltBoots => 0.035,
             // All four are just enough at -7°C.
             Item::FurHat => 0.06,
             Item::FurCoat => 0.12,
@@ -369,6 +393,8 @@ impl Item {
             Item::Bow => Some(30),
             // In fish.
             Item::FishingRod => Some(15),
+            // In fleeces.
+            Item::Shears => Some(40),
             // In tenths of damage.
             Item::Armor(_) => Some(self.armor_lasts()),
             // In seconds in the cold: 5 days.
@@ -433,9 +459,10 @@ pub const HOTBAR: usize = 10;
 pub const SLOTS: usize = 40;
 /// One more slot, after those: what's held in the other hand. Nothing gets there by itself.
 pub const OFF_HAND: usize = SLOTS;
-/// Then those of what's worn, which each take only that, of leather, of fur or of linen.
+/// Then those of what's worn, which each take only that, of leather, of fur, of wool or of linen.
 pub const CLOTHES: [Item; 4] = [Item::LeatherHat, Item::LeatherCoat, Item::LeatherTrousers, Item::LeatherBoots];
 pub const FUR_CLOTHES: [Item; 4] = [Item::FurHat, Item::FurCoat, Item::FurTrousers, Item::FurBoots];
+pub const WOOL_CLOTHES: [Item; 4] = [Item::WoolHat, Item::WoolSweater, Item::WoolTrousers, Item::FeltBoots];
 pub const LINEN_CLOTHES: [Item; 4] = [Item::LinenHat, Item::LinenShirt, Item::LinenTrousers, Item::LinenShoes];
 pub const CLOTHES_FROM: usize = OFF_HAND + 1;
 /// Then that of armor, which is worn over them.
@@ -1657,6 +1684,7 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Home, makes: (Item::Block(Block::Cast), 1), needs: &[(One(Item::Block(Block::Clay)), 1)] },
     Recipe { group: Group::Home, makes: (Item::UnfiredPot, 1), needs: &[(One(Item::Block(Block::Clay)), 2)] },
     Recipe { group: Group::Home, makes: (Item::Bucket, 1), needs: &[(One(Item::Ingot(Metal::Copper)), 2)] },
+    Recipe { group: Group::Tools, makes: (Item::Shears, 1), needs: &[(One(Item::Ingot(Metal::Copper)), 2)] },
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Beehive), 1),
@@ -1687,6 +1715,10 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Clothes, makes: (Item::LinenShirt, 1), needs: &[(One(Item::Linen), 3)] },
     Recipe { group: Group::Clothes, makes: (Item::LinenTrousers, 1), needs: &[(One(Item::Linen), 2)] },
     Recipe { group: Group::Clothes, makes: (Item::LinenShoes, 1), needs: &[(One(Item::Linen), 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::WoolHat, 1), needs: &[(One(Item::Wool), 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::WoolSweater, 1), needs: &[(One(Item::Wool), 3)] },
+    Recipe { group: Group::Clothes, makes: (Item::WoolTrousers, 1), needs: &[(One(Item::Wool), 2)] },
+    Recipe { group: Group::Clothes, makes: (Item::FeltBoots, 1), needs: &[(One(Item::Wool), 1)] },
     Recipe { group: Group::Clothes, makes: (Item::FurHat, 1), needs: &[(One(Item::Fur), 1)] },
     Recipe { group: Group::Clothes, makes: (Item::FurCoat, 1), needs: &[(One(Item::Fur), 3)] },
     Recipe { group: Group::Clothes, makes: (Item::FurTrousers, 1), needs: &[(One(Item::Fur), 2)] },

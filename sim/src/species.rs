@@ -150,7 +150,8 @@ pub struct Species {
     pub(crate) full: f32,
     /// How cold it can be, in degrees, without hurting it: see `cold`.
     pub stands: f32,
-    /// How many layers of snow keep it from all food on the ground. What's under a whole block or more counts as under 8.
+    /// How many layers of snow keep it from all food on the ground. Over what
+    /// stands on the ground, only the first block of it counts.
     pub(crate) digs: f32,
     /// How it digs: see `digging`.
     pub(crate) claws: Claws,
@@ -249,9 +250,22 @@ const DEER: Species = Species {
     ..USUAL
 };
 
+/// High in the mountains there are no trees, so it doesn't know bark, and winters are long: with its fleece it stands
+/// more cold than any other, it scrapes away more snow, and where that's still too deep, it lives off its fat until
+/// spring.
+const SHEEP: Species = Species {
+    eats: &[Food::Greens, Food::Moss, Food::Crops],
+    endures: 26.0,
+    digs: 15.5,
+    young: Young { a_day: 0.4, ..BORN },
+    lives: 10.0,
+    stands: -45.0,
+    ..USUAL
+};
+
 const WOLF: Species = Species {
     // Others aren't worth it, or fly off.
-    eats: &[prey(Kind::Deer), prey(Kind::Hare), quick(Kind::Beaver, 0.5), Food::Player],
+    eats: &[prey(Kind::Deer), prey(Kind::Sheep), prey(Kind::Hare), quick(Kind::Beaver, 0.5), Food::Player],
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::All, pack: true }),
     young: Young { a_day: 0.15, ..BORN },
@@ -428,7 +442,7 @@ const SALMON: Species = Species {
 
 const ICE_DRAGON: Species = Species {
     // Only what's large.
-    eats: &[prey(Kind::Deer), prey(Kind::Bear), prey(Kind::Wolf), Food::Player],
+    eats: &[prey(Kind::Deer), prey(Kind::Bear), prey(Kind::Wolf), prey(Kind::Sheep), Food::Player],
     endures: 20.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // Every few years, as long as none of its young live with it.
@@ -479,6 +493,7 @@ impl Kind {
             Kind::Hare => &HARE,
             Kind::Rat => &RAT,
             Kind::Deer => &DEER,
+            Kind::Sheep => &SHEEP,
             Kind::Wolf => &WOLF,
             Kind::Chipmunk => &CHIPMUNK,
             Kind::Squirrel => &SQUIRREL,

@@ -1,7 +1,9 @@
-//! Beds of tame animals, which players make: small ones for geese and hares, and large ones, two blocks long, for deer. A tame
-//! animal claims the nearest free one that it gets to, and has it for as long as both are there. By day it goes where it
-//! likes. When the sun is down, or when it's too cold outside for it, it comes home and lies down in it, unless it's too
-//! hungry to sleep. A hare whose bed is too cold for it sleeps in a burrow, as wild ones do, if it can dig one: see `cold`. Until it's late, it still gets up to eat, or for someone who holds out food.
+//! Beds of tame animals, which players make: small ones for geese and hares, and large ones, two blocks long, for
+//! deer and sheep. A tame animal claims the nearest free one that it gets to, and has it for as long as both are
+//! there. By day it goes where it likes. When the sun is down, or when it's too cold outside for it, it comes home
+//! and lies down in it, unless it's too hungry to sleep. A hare whose bed is too cold for it sleeps in a burrow, as
+//! wild ones do, if it can dig one: see `cold`. Until it's late, it still gets up to eat, or for someone who holds
+//! out food.
 //!
 //! Tame animals only have young if there's another free bed that fits, close to the mother or to the nest: the young has that
 //! from then on. `ecology` tells who expects some, and they look for one here, one after the other, so that no tick takes long
@@ -44,7 +46,7 @@ impl Kind {
             Kind::Goose => bed.is_small_bed(),
             // Not on the eggs of a goose.
             Kind::Hare => bed == Block::SmallBed,
-            Kind::Deer => bed.large_bed().is_some(),
+            Kind::Deer | Kind::Sheep => bed.large_bed().is_some(),
             _ => false,
         }
     }
