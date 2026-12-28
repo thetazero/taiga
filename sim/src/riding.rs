@@ -17,7 +17,7 @@ const TROTS: f32 = 6.5;
 const TIRES: f32 = 0.3;
 const RESTS: f32 = 0.3;
 /// Where who rides it is, over its feet, of how tall it is. Their hips are higher, on its back.
-const SADDLE: f32 = 0.63;
+const SADDLE: f32 = 0.68;
 /// How far behind its middle that is, in blocks.
 const BACK: f32 = 0.2;
 /// How wide the room is that they need, around its middle, and how far over the saddle their head reaches, in blocks. It's wide
@@ -229,6 +229,18 @@ mod tests {
         sim
     }
 
+    /// On slabs, where one fits below what's 3 blocks up, but not who rides it.
+    fn riding_on_slabs() -> Sim {
+        let mut sim = riding();
+        let p = sim.animals.all[0].pos.floor().as_ivec3();
+        for (x, z) in (-4..=4).flat_map(|x| (-14..=8).map(move |z| (x, z))) {
+            sim.world.set(p + IVec3::new(x, 0, z), Block::Slab);
+        }
+        sim.animals.all[0].pos.y += 0.5;
+        assert!(!sim.is_cramped(&sim.animals.all[0]));
+        sim
+    }
+
     fn goes_at(input: Input, seconds: f32, deep: bool, mounted: bool) -> f32 {
         let mut sim = if mounted { riding() } else { before() };
         if !mounted {
@@ -298,7 +310,7 @@ mod tests {
         let mut sim = riding();
         sim.tick(&Input::default());
         let up = sim.player.pos.y - sim.animals.all[0].pos.y;
-        assert!((1.0..1.6).contains(&up), "{up}");
+        assert!((1.4..1.8).contains(&up), "{up}");
         assert_eq!(sim.animal_in_reach(), None, "their own is never in the way");
         sim.tick(&Input { jump: true, ..Input::default() });
         assert_eq!((sim.player.rides, sim.player.seated), (None, false));
@@ -308,11 +320,11 @@ mod tests {
 
     #[test]
     fn it_stops_before_what_its_rider_would_hit() {
-        let mut sim = riding();
-        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -5);
+        let mut sim = riding_on_slabs();
+        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 3, -5);
         (-3..=3).for_each(|x| sim.world.set(p + IVec3::X * x, Block::Planks));
         // It stands on posts, with room between them for the moose.
-        [-3, 3].iter().flat_map(|&x| [1, 2].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
+        [-3, 3].iter().flat_map(|&x| [1, 2, 3].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
             sim.world.set(p + d, Block::Planks);
         });
         (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
@@ -322,10 +334,10 @@ mod tests {
 
     #[test]
     fn it_turns_around_under_something_low() {
-        let mut sim = riding();
-        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -3);
+        let mut sim = riding_on_slabs();
+        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 3, -3);
         (-3..=3).for_each(|x| sim.world.set(p + IVec3::X * x, Block::Planks));
-        [-3, 3].iter().flat_map(|&x| [1, 2].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
+        [-3, 3].iter().flat_map(|&x| [1, 2, 3].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
             sim.world.set(p + d, Block::Planks);
         });
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
@@ -392,14 +404,14 @@ mod tests {
 
     #[test]
     fn it_does_not_go_on_into_a_low_tunnel() {
-        let mut sim = riding();
+        let mut sim = riding_on_slabs();
         let p = sim.animals.all[0].pos.floor().as_ivec3();
         for (x, z) in (-1..=1).flat_map(|x| (-12..0).map(move |z| (x, z))) {
-            (0..2).filter(|_| x != 0).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
-            sim.world.set(p + IVec3::new(x, 2, z), Block::Stone);
+            (0..3).filter(|_| x != 0).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
+            sim.world.set(p + IVec3::new(x, 3, z), Block::Stone);
         }
         // One is put at their head, too.
-        sim.world.set(p + IVec3::Y * 2, Block::Stone);
+        sim.world.set(p + IVec3::Y * 3, Block::Stone);
         assert!(sim.is_cramped(&sim.animals.all[0]));
         let before = sim.animals.all[0].pos;
         sim.player.yaw = 0.0;

@@ -71,7 +71,7 @@ const STRAP_THICK: f32 = 0.35;
 /// The strap around one that pulls a sled: from where to where along it, and how high the sled is tied to it, in
 /// sixteenths of a block.
 fn harness(kind: Kind) -> ((f32, f32), f32) {
-    if kind == Kind::Moose { ((-7.4, -5.6), 19.0) } else { ((-5.6, -4.2), 14.0) }
+    if kind == Kind::Moose { ((-9.3, -7.0), 23.8) } else { ((-5.6, -4.2), 14.0) }
 }
 
 /// The collar of a tame animal: from where to where along its neck, 0 to 1, and how far it sticks out, in sixteenths of a
@@ -256,39 +256,39 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
         Kind::Moose => (
             const {
                 &[
-                    part([-5.0, 15.0, -11.0], [5.0, 26.0, 11.0], MOOSE),
-                    part([-3.0, 19.5, -16.0], [3.0, 27.5, -9.0], MOOSE),
-                    part([-2.6, 21.2, -22.5], [2.6, 27.0, -14.0], MOOSE),
+                    part([-7.6, 18.8, -13.8], [7.6, 32.5, 13.8], MOOSE),
+                    part([-4.5, 24.4, -20.0], [4.5, 34.4, -11.2], MOOSE),
+                    part([-3.9, 26.5, -28.1], [3.9, 33.8, -17.5], MOOSE),
                     // Its big nose hangs over its mouth.
-                    part([-2.2, 18.8, -28.0], [2.2, 24.4, -21.5], MOOSE),
-                    part([-2.8, 24.6, -20.0], [2.8, 25.8, -18.8], DARK),
-                    part([-5.6, 26.2, -15.6], [-2.4, 28.4, -14.2], MOOSE),
-                    part([2.4, 26.2, -15.6], [5.6, 28.4, -14.2], MOOSE),
+                    part([-3.3, 23.5, -35.0], [3.3, 30.5, -26.9], MOOSE),
+                    part([-4.2, 30.8, -25.0], [4.2, 32.2, -23.5], DARK),
+                    part([-8.4, 32.8, -19.5], [-3.6, 35.5, -17.8], MOOSE),
+                    part([3.6, 32.8, -19.5], [8.4, 35.5, -17.8], MOOSE),
                     // Antlers: flat, with points along the edge.
-                    part([-5.2, 26.6, -17.4], [-2.0, 27.9, -16.0], ANTLER),
-                    part([-8.6, 27.2, -19.6], [-4.6, 28.5, -12.6], ANTLER),
-                    part([-12.4, 28.2, -20.4], [-8.2, 29.6, -11.8], ANTLER),
-                    part([-12.6, 29.3, -20.2], [-11.3, 33.0, -19.0], ANTLER),
-                    part([-12.8, 29.3, -17.4], [-11.5, 33.8, -16.2], ANTLER),
-                    part([-12.6, 29.3, -14.6], [-11.3, 33.2, -13.4], ANTLER),
-                    part([-9.8, 29.3, -12.9], [-8.6, 31.8, -11.6], ANTLER),
-                    part([-6.6, 27.0, -23.4], [-5.4, 28.2, -19.3], ANTLER),
-                    part([2.0, 26.6, -17.4], [5.2, 27.9, -16.0], ANTLER),
-                    part([4.6, 27.2, -19.6], [8.6, 28.5, -12.6], ANTLER),
-                    part([8.2, 28.2, -20.4], [12.4, 29.6, -11.8], ANTLER),
-                    part([11.3, 29.3, -20.2], [12.6, 33.0, -19.0], ANTLER),
-                    part([11.5, 29.3, -17.4], [12.8, 33.8, -16.2], ANTLER),
-                    part([11.3, 29.3, -14.6], [12.6, 33.2, -13.4], ANTLER),
-                    part([8.6, 29.3, -12.9], [9.8, 31.8, -11.6], ANTLER),
-                    part([5.4, 27.0, -23.4], [6.6, 28.2, -19.3], ANTLER),
+                    part([-6.5, 33.2, -21.8], [-2.5, 34.9, -20.0], ANTLER),
+                    part([-10.8, 34.0, -24.5], [-5.8, 35.6, -15.8], ANTLER),
+                    part([-15.5, 35.2, -25.5], [-10.2, 37.0, -14.8], ANTLER),
+                    part([-15.8, 36.6, -25.2], [-14.1, 41.2, -23.8], ANTLER),
+                    part([-16.0, 36.6, -21.8], [-14.4, 42.2, -20.2], ANTLER),
+                    part([-15.8, 36.6, -18.2], [-14.1, 41.5, -16.8], ANTLER),
+                    part([-12.2, 36.6, -16.1], [-10.8, 39.8, -14.5], ANTLER),
+                    part([-8.2, 33.8, -29.2], [-6.8, 35.2, -24.1], ANTLER),
+                    part([2.5, 33.2, -21.8], [6.5, 34.9, -20.0], ANTLER),
+                    part([5.8, 34.0, -24.5], [10.8, 35.6, -15.8], ANTLER),
+                    part([10.2, 35.2, -25.5], [15.5, 37.0, -14.8], ANTLER),
+                    part([14.1, 36.6, -25.2], [15.8, 41.2, -23.8], ANTLER),
+                    part([14.4, 36.6, -21.8], [16.0, 42.2, -20.2], ANTLER),
+                    part([14.1, 36.6, -18.2], [15.8, 41.5, -16.8], ANTLER),
+                    part([10.8, 36.6, -16.1], [12.2, 39.8, -14.5], ANTLER),
+                    part([6.8, 33.8, -29.2], [8.2, 35.2, -24.1], ANTLER),
                     // The hump over its shoulders.
-                    part([-3.6, 25.0, -9.6], [3.6, 28.6, -2.6], MOOSE),
+                    part([-5.4, 31.2, -12.0], [5.4, 35.8, -3.2], MOOSE),
                     // What hangs from its throat.
-                    part([-0.8, 15.6, -19.0], [0.8, 21.6, -16.6], DARK),
-                    part([-1.0, 22.0, 10.8], [1.0, 25.4, 12.0], MOOSE),
+                    part([-1.2, 19.5, -23.8], [1.2, 27.0, -20.8], DARK),
+                    part([-1.5, 27.5, 13.5], [1.5, 31.8, 15.0], MOOSE),
                 ]
             },
-            (15.5, 2.7, 3.0, 8.6),
+            (19.4, 3.6, 4.8, 10.8),
             RAT,
         ),
         Kind::Chipmunk => (
@@ -1007,7 +1007,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Salmon => (2.0, 4.5),
         Kind::Deer => (4.0, 13.0),
         Kind::Sheep => (5.3, 10.0),
-        Kind::Moose => (5.0, 17.0),
+        Kind::Moose => (7.6, 21.3),
         Kind::Wolf => (4.2, 9.0),
         Kind::Bear => (7.0, 13.5),
         Kind::Beaver => (4.7, 5.0),
@@ -1036,7 +1036,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Perch | Kind::Pike | Kind::Salmon => 0.0,
         Kind::Deer => 10.5,
         Kind::Sheep => 5.4,
-        Kind::Moose => 14.0,
+        Kind::Moose => 17.5,
         Kind::Wolf => 5.3,
         Kind::Bear => 7.0,
         Kind::Beaver => 1.0,
@@ -1083,9 +1083,9 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Deer, 2..=12) => down(10.5),
         (Kind::Sheep, 1 | 15) => down(1.5),
         (Kind::Sheep, 2..=12) => down(4.5),
-        (Kind::Moose, 1) => down(3.0),
-        (Kind::Moose, 2..=22) => down(4.4),
-        (Kind::Moose, 24) => down(1.0),
+        (Kind::Moose, 1) => down(3.8),
+        (Kind::Moose, 2..=22) => down(5.5),
+        (Kind::Moose, 24) => down(1.3),
         (Kind::Wolf, 2..=8) => down(4.0),
         (Kind::Wolf, 9 | 10) => down(2.4),
         (Kind::Bear, 5..=9) => down(5.5),
@@ -1198,11 +1198,11 @@ fn fatness(animal: &Animal) -> f32 {
 fn saddle(half: f32) -> [Part; 5] {
     let half = half + STRAP_THICK;
     [
-        part([-half, 14.6, 2.0], [half, 26.4, 3.6], DARK),
-        part([-half - 0.5, 19.0, -0.6], [half + 0.5, 26.8, 7.6], textures::TANNED),
-        part([-2.8, 26.6, -0.2], [2.8, 27.5, 7.2], textures::TANNED),
-        part([-1.6, 26.6, -1.6], [1.6, 29.4, -0.3], textures::TANNED),
-        part([-2.6, 26.6, 6.6], [2.6, 29.0, 8.0], textures::TANNED),
+        part([-half, 18.2, 2.5], [half, 33.0, 4.5], DARK),
+        part([-half - 0.8, 23.8, -0.8], [half + 0.8, 33.5, 9.5], textures::TANNED),
+        part([-4.2, 33.2, -0.2], [4.2, 34.4, 9.0], textures::TANNED),
+        part([-2.4, 33.2, -2.0], [2.4, 36.8, -0.4], textures::TANNED),
+        part([-3.9, 33.2, 8.2], [3.9, 36.2, 10.0], textures::TANNED),
     ]
 }
 

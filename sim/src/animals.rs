@@ -278,7 +278,7 @@ kinds! {
     // Slower than a wolf, and than a player who runs.
     Sheep = 26, "sheep",               (0.7, 1.0), 32.0, 25.0, 6.8, 1.0, 0.05, 3;
     // Its long legs step right through snow.
-    Moose = 27, "moose",               (0.95, 1.95), 110.0, 100.0, 9.5, 0.8, 0.012, 10;
+    Moose = 27, "moose",               (0.95, 2.45), 110.0, 100.0, 9.5, 0.8, 0.012, 10;
 }
 
 impl Kind {

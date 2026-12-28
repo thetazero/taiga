@@ -430,7 +430,7 @@ mod tests {
     fn only_deer_moose_sheep_geese_and_hares_are_fed() {
         let is_fed = |kind: &Kind| Item::all().any(|item| kind.likes(item));
         let fed: Vec<_> = Kind::ALL.into_iter().filter(is_fed).collect();
-        assert_eq!(fed, [Kind::Hare, Kind::Goose, Kind::Deer, Kind::Sheep, Kind::Moose]);
+        assert_eq!(fed, [Kind::Hare, Kind::Deer, Kind::Goose, Kind::Sheep, Kind::Moose]);
     }
 
     #[test]
