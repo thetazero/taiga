@@ -685,6 +685,7 @@ impl Sim {
         for Step { input, .. } in &self.steps {
             // However short it was.
             (doing.jump, doing.dig) = (doing.jump | input.jump, doing.dig | input.dig);
+            doing.crouch |= input.crouch;
             doing.use_held |= input.use_held;
         }
         self.doing = doing;

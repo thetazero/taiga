@@ -281,7 +281,7 @@ fn players_ride_in_carts() {
     let at = sim.sleds[0].pos - Point::from(junction.as_vec3());
     assert!((at.z - 0.5).abs() < 0.01 && (4.4..4.8).contains(&at.x), "{at}");
 
-    sim.tick(&Input { jump: true, ..Default::default() });
+    sim.tick(&Input { crouch: true, ..Default::default() });
     walk(&mut sim, Vec2::ZERO, 0.5);
     assert!(!sim.player.seated && rider(&sim).is_none() && !sim.player.is_stuck(&sim.world));
     // Next to it, and not on the rails.

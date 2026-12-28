@@ -1,6 +1,7 @@
 //! Riding: a grown tame moose with a saddle on carries one player. It goes where they walk, by where they look, and gets over
-//! what's low by itself. When they run, it gallops, until it's out of breath. It wades through snow that slows those on foot,
-//! swims, and pulls its sled along. Whoever jumps gets off.
+//! what's low by itself. When they run, it gallops, until it's out of breath. When they jump, it leaps, also over a fence,
+//! which it doesn't by itself. It wades through snow that slows those on foot, swims, and pulls its sled along. Whoever
+//! crouches gets off, as from any seat.
 //!
 //! `Player::rides` is whose back they're on. The saddle is in `Life::saddled`, and comes off when the moose dies or turns wild.
 
@@ -16,6 +17,8 @@ const TROTS: f32 = 6.5;
 /// How many seconds of breath a second of galloping takes, as it paces itself, and how many come back in one otherwise.
 const TIRES: f32 = 0.3;
 const RESTS: f32 = 0.3;
+/// How fast it leaves the ground when it leaps, in blocks per second: over a fence, but not 2 blocks up.
+const LEAPS: f32 = 10.0;
 /// Where who rides it is, over its feet, of how tall it is. Their hips are higher, on its back.
 const SADDLE: f32 = 0.68;
 /// How far behind its middle that is, in blocks.
@@ -82,7 +85,8 @@ impl Sim {
 
     /// Get on one of `animals.all`, if there's room over it.
     pub fn get_on(&mut self, i: usize) {
-        if !self.could_mount(&self.animals.all[i]) || self.is_cramped(&self.animals.all[i]) {
+        // Who crouches would get off again at once.
+        if self.doing.crouch || !self.could_mount(&self.animals.all[i]) || self.is_cramped(&self.animals.all[i]) {
             return;
         }
         // It has its sled to pull, and they've no hand for theirs.
@@ -158,7 +162,12 @@ impl Sim {
         animal.breathe(if gallops { -TIRES } else { RESTS } * TICK);
         let (before, walked) = (animal.pos, animal.walked);
         animal.be_led();
-        animal.step(&self.world, way * speed, way != Vec3::ZERO);
+        let leaps = input.jump && animal.on_ground && !self.world.is_webbed(&animal.body());
+        if leaps {
+            animal.velocity.y = LEAPS;
+        }
+        // Or it'd only hop up what's in front of it.
+        animal.step(&self.world, way * speed, way != Vec3::ZERO && !leaps);
         // It decides again once nobody rides it.
         animal.goes_on = None;
         // If something got in the way meanwhile, it can still go out from under that, but not on into more.
@@ -272,6 +281,39 @@ mod tests {
     }
 
     #[test]
+    fn it_leaps_over_a_fence_only_when_its_rider_jumps() {
+        for (block, high, jump, gets_over) in
+            [(Block::Fence, 1, false, false), (Block::Fence, 1, true, true), (Block::Planks, 2, true, false)]
+        {
+            let mut sim = riding();
+            let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::NEG_Z * 4;
+            for (x, y) in (-9..=9).flat_map(|x| (0..high).map(move |y| (x, y))) {
+                sim.world.set(p + IVec3::new(x, y, 0), block);
+            }
+            (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&Input { jump, ..walk() }));
+            let went = (sim.animals.all[0].pos - Point::from(p.as_vec3())).z < 0.0;
+            assert_eq!(went, gets_over, "{block:?}, {high} high, {jump}: {}", sim.animals.all[0].pos);
+            assert!(sim.player.rides.is_some());
+        }
+    }
+
+    #[test]
+    fn it_leaps_from_where_it_stood_and_comes_down_unhurt() {
+        let mut sim = riding();
+        (0..TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
+        let (low, full) = (sim.animals.all[0].pos.y, (sim.vitals.health, sim.animals.all[0].health));
+        sim.tick(&Input { jump: true, ..Input::default() });
+        let highs = (0..TICK_RATE as u32).map(|_| {
+            sim.tick(&Input::default());
+            sim.animals.all[0].pos.y - low
+        });
+        let high = highs.fold(0.0, f32::max);
+        assert!((1.5..2.0).contains(&high), "{high}");
+        assert!(sim.animals.all[0].on_ground);
+        assert!(sim.vitals.health > full.0 - 1.0 && sim.animals.all[0].health > full.1 - 1.0);
+    }
+
+    #[test]
     fn only_grown_tame_ones_take_a_saddle() {
         let takes = |kind, tame, age| {
             let mut animal = Animal::at(kind, Vec3::ZERO);
@@ -308,13 +350,13 @@ mod tests {
     }
 
     #[test]
-    fn whoever_jumps_gets_off_beside_it() {
+    fn whoever_crouches_gets_off_beside_it() {
         let mut sim = riding();
         sim.tick(&Input::default());
         let up = sim.player.pos.y - sim.animals.all[0].pos.y;
         assert!((1.4..1.8).contains(&up), "{up}");
         assert_eq!(sim.animal_in_reach(), None, "their own is never in the way");
-        sim.tick(&Input { jump: true, ..Input::default() });
+        sim.tick(&Input { crouch: true, ..Input::default() });
         assert_eq!((sim.player.rides, sim.player.seated), (None, false));
         let far = (sim.player.pos - sim.animals.all[0].pos).with_y(0.0).length();
         assert!((ASIDE..2.5).contains(&far), "{far}");
@@ -488,7 +530,7 @@ mod tests {
         let mut landed = None;
         for _ in 0..2 * TICK_RATE as u32 {
             // They get off right after.
-            sim.tick(&Input { jump: landed.is_some(), ..Input::default() });
+            sim.tick(&Input { crouch: landed.is_some(), ..Input::default() });
             landed = landed.or((sim.vitals.health < full - 1.0).then_some(sim.vitals.health));
         }
         assert_eq!(sim.player.rides, None);
@@ -496,14 +538,14 @@ mod tests {
     }
 
     #[test]
-    fn jumping_off_in_the_air_saves_nobody() {
+    fn getting_off_in_the_air_saves_nobody() {
         let hurt = |jumps: bool| {
             let mut sim = riding();
             sim.animals.all[0].pos.y += 8.0;
             let full = sim.vitals.health;
             for _ in 0..2 * TICK_RATE as u32 {
                 let is_low = sim.animals.all[0].velocity.y < -14.0;
-                sim.tick(&Input { jump: jumps && is_low && sim.player.rides.is_some(), ..Input::default() });
+                sim.tick(&Input { crouch: jumps && is_low && sim.player.rides.is_some(), ..Input::default() });
             }
             assert_eq!(sim.player.rides.is_none(), jumps);
             full - sim.vitals.health
