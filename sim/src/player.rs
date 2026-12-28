@@ -453,7 +453,7 @@ impl Player {
             }
             self.pos.go(axis, moved);
             if axis == 1 && plunges {
-                self.velocity.y = broken_fall(self.velocity.y, self.body().under_snow(world) - under, skis);
+                self.velocity.y = broken_fall(self.velocity.y, self.sunk(world) - under, skis);
             }
             // Too shallow to swim, or they only just fell in.
             if axis == 1 && !swimming && self.velocity.y < -SINK_SPEED {
@@ -596,6 +596,13 @@ impl Player {
             _ => InSnow::Wades(load::sinks(self.load)),
         };
         Body { pos: self.pos, width: WIDTH, height, in_snow, fits_flaps: false }
+    }
+
+    /// How far they are under where they float in loose snow, also while they go down through it.
+    fn sunk(&self, world: &World) -> f32 {
+        // Skis float higher than what `Dives` goes by.
+        let in_snow = if self.skis { InSnow::Skis } else { self.body().in_snow };
+        Body { in_snow, ..self.body() }.under_snow(world)
     }
 
     /// Whether something is where their head would be if they stood up, so that they can't.
