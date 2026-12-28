@@ -1,6 +1,7 @@
 use crate::common::{self, BERRIES, click, load};
 use glam::{IVec3, Vec3};
 use taiga_sim::bees::Hive;
+use taiga_sim::chunk::SIZE;
 use taiga_sim::{ARMOR, Block, DAY, Input, Item, Metal, Sim};
 
 /// Noon, in the first days.
@@ -146,6 +147,11 @@ fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
     let mut sim = load(&sim.save(), 2).unwrap();
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     sim.animals.all.clear();
+    // In the middle of a chunk, so that all land in reach of the hive is loaded.
+    let middle = |v: i32| v.div_euclid(SIZE) * SIZE + SIZE / 2;
+    let start = sim.player.pos.floor().as_ivec3();
+    sim.player.pos = sim.world.prepare(middle(start.x), middle(start.z));
+    sim.player.previous_pos = sim.player.pos;
     let feet = sim.player.pos.floor().as_ivec3();
     common::level(&mut sim, feet, 18, -3..8, Block::Stone);
     sim.player.pitch = -0.6;

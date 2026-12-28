@@ -7,14 +7,13 @@ use crate::climate::Local;
 use crate::food::Batch;
 use crate::heat::TORCH_HEAT;
 use crate::item::{CANDLE, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, OFF_HAND, TALLOW_CANDLE, TORCH};
-use crate::{Block, DAY, Inventory, Item, Sim, Sound, TICK, TICK_RATE, Target, World};
+use crate::jobs::Job;
+use crate::{Block, DAY, Inventory, Item, Sim, Sound, TICK, Target, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// How much rain or snow it takes to put a torch out.
 const WET: f32 = 0.05;
-/// Ticks between looks at the weather.
-const WEATHER_TICKS: u32 = 15;
 /// How long before it's gone a torch starts to fade, in seconds.
 pub(crate) const FADES: f32 = 20.0;
 /// How much bark comes off a birch.
@@ -215,7 +214,7 @@ impl Sim {
             let rained_on = look_at_weather && is_wet(&self.weather().at(self.player.pos)) && !self.is_under_roof();
             if rained_on || self.world.has_water(self.player.head()) {
                 self.inventory.douse_torches();
-            } else if self.ticks.is_multiple_of(TICK_RATE as u32) {
+            } else if self.is_due(Job::BurnTorches) {
                 burning.into_iter().for_each(|lit| self.inventory.wear(lit, 1));
             }
         }
@@ -223,7 +222,7 @@ impl Sim {
 
     /// Torches burn down, and rain and snow put them out.
     pub(crate) fn tick_torches(&mut self) {
-        let look_at_weather = self.ticks.is_multiple_of(WEATHER_TICKS);
+        let look_at_weather = self.is_due(Job::Douse);
         self.each_up(|sim| sim.tick_carried_torches(look_at_weather));
         self.tick_tables(look_at_weather);
         for torch in self.torches.values_mut().filter(|t| t.lit) {

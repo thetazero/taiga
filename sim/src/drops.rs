@@ -110,7 +110,7 @@ impl Drop {
     }
 
     /// Move for a tick.
-    fn step(&mut self, world: &World) {
+    pub(crate) fn step(&mut self, world: &World) {
         self.hold_still();
         let cell = self.pos.floor().as_ivec3();
         // Where it isn't loaded yet, it waits.

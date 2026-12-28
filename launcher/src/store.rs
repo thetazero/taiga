@@ -5,6 +5,7 @@
 //!
 //! - `games/0.8.0`: that version of the game, as it was unpacked.
 //! - `launchers/1.1.0`: a newer launcher. See `start`.
+//! - `application`: the launcher that's among the computer's applications. See `applications`.
 //! - `releases.json`, `pictures` and `settings.json`.
 //!
 //! What's still being downloaded is in a folder that starts with a dot, and only gets its name once all of it is there.
@@ -194,13 +195,25 @@ impl Store {
     }
 
     /// All at once, so that there's never half a file.
-    fn keep(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+    pub fn keep(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.keep_by(name, |part| fs::write(part, bytes))
+    }
+
+    /// A copy of this file, which can be run if that one can.
+    pub fn keep_copy(&self, name: &str, of: &Path) -> io::Result<()> {
+        self.keep_by(name, |part| fs::copy(of, part).map(drop))
+    }
+
+    fn keep_by(&self, name: &str, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         let file = self.0.join(name);
         let folder = file.parent().expect("it's in the store");
         fs::create_dir_all(folder)?;
         let part = folder.join(unfinished());
-        fs::write(&part, bytes)?;
-        fs::rename(part, file)
+        let kept = write(&part).and_then(|()| fs::rename(&part, file));
+        if kept.is_err() {
+            let _ = fs::remove_file(part);
+        }
+        kept
     }
 }
 

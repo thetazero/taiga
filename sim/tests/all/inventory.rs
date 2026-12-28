@@ -44,8 +44,8 @@ fn saving_keeps_slots_and_wear() {
     sim.inventory.swap(0, 25);
     sim.inventory.swap(1, 9);
     sim.inventory.select(9);
-    sim.inventory.add(Item::Hatchet, 2);
-    sim.inventory.set_worn_in(1, 45);
+    sim.inventory.add(Item::Shovel, 2);
+    sim.inventory.set_worn_in(1, 50);
     let save = sim.save();
     let loaded = common::load(&save, 1).unwrap().inventory;
     assert_eq!(loaded.slots(), sim.inventory.slots());
@@ -54,7 +54,7 @@ fn saving_keeps_slots_and_wear() {
     // One thrown is the one in hand, even if all are meant.
     sim.inventory.select(1);
     sim.throw(true);
-    assert_eq!((sim.inventory.count(Item::Hatchet), sim.inventory.held(), sim.drops.len()), (1, None, 1));
+    assert_eq!((sim.inventory.count(Item::Shovel), sim.inventory.held(), sim.drops.len()), (1, None, 1));
 }
 
 #[test]
@@ -89,15 +89,15 @@ fn things_are_sent_to_and_from_the_hotbar() {
 #[test]
 fn tools_do_not_stack() {
     let mut inventory = Inventory::default();
-    inventory.add(Item::Hatchet, 2);
+    inventory.add(Item::Shovel, 2);
     inventory.add(Item::Stick, 2);
-    assert_eq!(inventory.slots()[..2], [Some((Item::Hatchet, 1)); 2]);
+    assert_eq!(inventory.slots()[..2], [Some((Item::Shovel, 1)); 2]);
     // The one in hand is used, and its wear goes where it goes.
     inventory.select(1);
-    inventory.wear(Item::Hatchet, 45);
+    inventory.wear(Item::Shovel, 50);
     inventory.swap(1, 20);
     assert_eq!([0, 2, 20].map(|i| inventory.condition_in(i)), [Some(1.0), None, Some(0.5)]);
-    assert!(inventory.take(Item::Hatchet, 2) && inventory.count(Item::Hatchet) == 0);
+    assert!(inventory.take(Item::Shovel, 2) && inventory.count(Item::Shovel) == 0);
 }
 
 #[test]
@@ -117,17 +117,17 @@ fn what_the_cursor_holds_is_never_lost() {
 
     // With no room, it's dropped, as worn as it was.
     sim.inventory.select(2);
-    sim.inventory.add(Item::Hatchet, 1);
-    sim.inventory.wear(Item::Hatchet, 45);
+    sim.inventory.add(Item::Shovel, 1);
+    sim.inventory.wear(Item::Shovel, 50);
     sim.inventory.lift(2, false);
-    sim.inventory.add(Item::Hatchet, SLOTS as u32 - 3);
+    sim.inventory.add(Item::Shovel, SLOTS as u32 - 3);
     sim.clear_cursor();
     assert_eq!((sim.inventory.on_cursor(), sim.drops.len()), (None, 1));
-    assert!(sim.inventory.take(Item::Hatchet, SLOTS as u32 - 3));
+    assert!(sim.inventory.take(Item::Shovel, SLOTS as u32 - 3));
     for _ in 0..60 {
         sim.tick(&taiga_sim::Input::default());
     }
-    assert_eq!(sim.inventory.condition(Item::Hatchet), Some(0.5));
+    assert_eq!(sim.inventory.condition(Item::Shovel), Some(0.5));
 }
 
 #[test]
@@ -148,15 +148,16 @@ fn split_torches_keep_their_wear() {
 
 #[test]
 fn another_tool_takes_the_place_of_one_that_wore_out() {
+    let durability = Item::Hatchet.durability().unwrap();
     let mut inventory = Inventory::default();
     inventory.add(Item::Hatchet, 2);
     inventory.swap(1, 25);
-    inventory.wear(Item::Hatchet, 89);
+    inventory.wear(Item::Hatchet, durability - 1);
     assert!(inventory.slots()[25].is_some());
     inventory.wear(Item::Hatchet, 1);
     assert_eq!((inventory.held(), inventory.condition_in(0)), (Some(Item::Hatchet), Some(1.0)));
     assert_eq!(inventory.slots()[25], None);
-    inventory.wear(Item::Hatchet, 90);
+    inventory.wear(Item::Hatchet, durability);
     assert_eq!(inventory.held(), None);
 }
 

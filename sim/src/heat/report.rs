@@ -1,5 +1,7 @@
 //! A report on how heat behaves, to see what a change to it does: `taiga heat`.
 
+pub mod houses;
+
 use super::passing::{AIR_RESISTANCE, material, passes};
 use super::{FIRE_HEAT, Heat, Warm};
 use crate::bellows::BLOWN;
@@ -27,6 +29,20 @@ const WALLS: [(&str, &[Block]); 5] = [
     ("1 thatch", &[Block::Thatch]),
 ];
 
+/// A world with flat land, and the lowest air in the middle of that.
+fn flat() -> (World, IVec3) {
+    let mut world = crate::made::world(1, 3);
+    let ground = world.prepare(0, 0).floor().as_ivec3();
+    for x in -FLAT..=FLAT {
+        for z in -FLAT..=FLAT {
+            for y in -FLAT..=FLAT * 2 {
+                world.set(ground + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
+            }
+        }
+    }
+    (world, ground)
+}
+
 /// A building, and nothing else that's warm.
 struct Site {
     world: World,
@@ -43,15 +59,7 @@ struct Site {
 impl Site {
     /// All of it is as cold as outdoors. `wall` is from the inside out, and `cover` is what's above and below.
     fn new(size: IVec3, wall: &[Block], cover: &[Block]) -> Self {
-        let mut world = crate::made::world(1, 3);
-        let ground = world.prepare(0, 0).floor().as_ivec3();
-        for x in -FLAT..=FLAT {
-            for z in -FLAT..=FLAT {
-                for y in -FLAT..=FLAT * 2 {
-                    world.set(ground + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-                }
-            }
-        }
+        let (mut world, ground) = flat();
         let corner = ground - IVec3::new(size.x / 2, 0, size.z / 2);
         let thick = IVec3::new(wall.len() as i32, cover.len() as i32, wall.len() as i32);
         let (from, to) = (-thick, size + thick);
@@ -73,6 +81,11 @@ impl Site {
                 }
             }
         }
+        Self::built(world, corner, size, built)
+    }
+
+    /// `built` is all that was built, which gets as cold as outdoors.
+    fn built(world: World, corner: IVec3, size: IVec3, built: Vec<IVec3>) -> Self {
         let hours = (0..(YEAR / DAY) as u32 * 24).map(|h| f64::from(h) / 24.0 * DAY);
         let off = |w: &Weather| (w.outdoors(corner.as_vec3()) - OUTDOORS).abs();
         // The sun would warm it too.
@@ -84,6 +97,7 @@ impl Site {
             .expect("a year has hours");
         let mut site = Self { world, weather, heat: Heat::default(), corner, size, fires: Vec::new(), burns: 1.0 };
         // What's around has to be simulated before it can be cooled.
+        site.heat.blocks.cover(&site.world, &[], &built, &[], &[], &site.weather);
         site.pass(1, 0.0);
         for p in built {
             site.heat.chill(p, site.weather.outdoors(p.as_vec3()));
@@ -298,5 +312,6 @@ pub fn report() -> String {
     walls(&mut out);
     walled_in(&mut out);
     forges(&mut out);
+    houses::report(&mut out);
     out
 }

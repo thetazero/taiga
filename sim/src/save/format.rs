@@ -173,6 +173,8 @@ saved! {
         /// Where new players start.
         start: Option<IVec2>,
         ecology_time: Option<f64>,
+        /// What they're called, for others who see what they marked. Older saves don't say.
+        called: String,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
         /// Older saves don't say.
@@ -244,6 +246,8 @@ saved! {
         bed: Option<IVec3>,
         inventory: Slots,
         selected: u32,
+        /// What they're called, for others who see what they marked. Older saves don't say.
+        called: String,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
         /// Older saves don't say.
@@ -254,7 +258,7 @@ saved! {
     Slot { slot: u32, item: Name, count: u32, worn: u32, bait: Option<OldFood>, }
     /// Or bait on a fishing rod, which may be fresh.
     OldFood { item: Name, rot: f32, count: u32, }
-    Waypoint { at: IVec2, sign: Name, name: String, }
+    Waypoint { at: IVec2, sign: Name, name: String, public: bool, }
     Fire { at: IVec3, fuel: f32, }
     Engine { at: IVec3, way: IVec3, fuel: f32, }
     Torch { at: IVec3, kind: Name, left: f32, lit: bool, }
@@ -321,7 +325,12 @@ saved! {
     /// A seat or a crate.
     Fitting { seat: bool, loaded: Option<Loaded>, }
     Dropped { item: Name, rot: f32, count: u32, pos: DVec3, age: f32, worn: u32, points: Option<Vec3>, }
-    Heat { section: IVec3, temperatures: Vec<u32>, }
+    Heat {
+        section: IVec3,
+        temperatures: Vec<u32>,
+        /// How much of those is because of rooms and fires. Empty in older saves.
+        extra: Vec<i32>,
+    }
 
     /// In a room, with the cells of that, those where the smoke is, and how many blocks of air of it there are.
     Smoke { room: Vec<IVec3>, smoky: Vec<IVec3>, amount: f32, }
@@ -365,6 +374,8 @@ saved! {
         rules: u64,
         /// The chunks that were yet to be looked at for where animals can go, by `regions::index`.
         looks: Vec<u32>,
+        /// Whether the land only feeds half as many as it did in older versions of the game: see `Sim::halve_animals`.
+        halved: bool,
     }
     /// The regions in one of the squares that the world is split into, and where animals can go there. Chunks are by their
     /// place in it: in rows from the north.
@@ -420,7 +431,7 @@ saved! {
     SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, life: Life,
         /// Where a dragon lives, and the kind of animal that it has in its claws.
         lair: Option<DVec3>, prey: Option<Name>, }
-    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, }
+    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, shorn: f32, }
     Burrow { kind: Name, way: Vec<IVec3>,
         /// Older saves don't say. A cave must not cave in, so any den of a bear is taken for one then.
         cave: Option<bool>, tunnel: bool, }

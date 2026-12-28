@@ -137,6 +137,7 @@ fn run(options: Options) -> Result<(), String> {
         LOAD_RADIUS,
         settings.port,
         Guard { password: settings.password, whitelist, most: settings.max_players, opens },
+        settings.public_waypoints,
         options.ticks.then_some(tell_ticks),
     )
     .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;

@@ -1,10 +1,14 @@
 //! The heat of blocks around rooms and fires, each with its own temperature. Once a second, a sweep passes heat between all of
 //! them. That's too much for one tick, so each does a share of it, going by how warm everything was when the sweep began. What
 //! comes of it only counts once all of that is done, so it's the same as if it were done at once.
+//!
+//! How much of it is extra, as it came from rooms and fires, is kept track of too, as how warm a block is doesn't tell: the sun
+//! and the weather alone make some 20 degrees warmer than the air. Land is only simulated while there's noticeable extra heat
+//! in it, or in what touches it.
 
 use super::ABSOLUTE_ZERO;
-use super::passing::{AIR_RESISTANCE, material, passes, under_snow};
-use super::rooms::Room;
+use super::passing::{AIR_RESISTANCE, SIDES, material, passes, stays_as_warm, under_snow};
+use super::rooms::{Room, beyond_doors};
 use crate::chunk::{HEIGHT, SIZE, all_columns};
 use crate::hash::{HashMap, HashSet};
 use crate::places::Places;
@@ -14,16 +18,20 @@ use glam::IVec3;
 
 /// Seconds between sweeps over the blocks.
 pub(super) const SWEEP: f32 = 1.0;
-/// How far around rooms blocks are simulated, at least, and for how many sweeps after there's no room.
+/// How far around fires in the open blocks are simulated, at least. What their rays warm is only known once it's simulated.
 pub(super) const MARGIN: i32 = 5;
-const KEPT: u32 = 1000;
+/// How many degrees something has to be warmer or colder than if there were no rooms and fires for anyone to notice: less than
+/// this is the same in whole degrees.
+pub(super) const NOTICEABLE: f32 = 0.5;
+/// With how much of that in the air of a room, or at the side of what's simulated, what it touches begins to be. Until then,
+/// that's taken to never get any warmer, so there may be less than half as much as there will be.
+const SPREADS: f32 = 0.2;
+/// For how many sweeps land is kept with less than that in it and in what touches it, as starting again takes long, and for how
+/// many however much there is, if it isn't loaded: it has cooled down by then.
+const KEPT: u32 = 60;
+const KEPT_AWAY: u32 = 1000;
 /// Over how many ticks a sweep is spread. It has to be done before the next.
 const SPREAD: usize = 50;
-/// How many sweeps there are between looking whether one that's near no room is as warm by now as if it had never been, give
-/// or take so many degrees. Then it isn't kept. Trees are up to about 5 degrees behind the weather by themselves.
-const LOOKS: u32 = 60;
-const SETTLED: f32 = 5.0;
-
 /// A temperature as it's stored: in steps of 1/512 of a degree, from -64 degrees. What's colder is less than 0, as an `i32`.
 pub(super) fn pack(temperature: f32) -> u32 {
     // Quicker than `round`, for what's over 0.
@@ -35,22 +43,59 @@ pub(super) fn unpack(stored: u32) -> f32 {
     stored as i32 as f32 / 512.0 - 64.0
 }
 
-/// The temperature of everything in a cube of `SIZE`. Where there's air, what that was in the last sweep.
-pub(super) struct Section {
+/// Whether that much of it can be noticed.
+pub(super) fn is_noticeable(extra: f32) -> bool {
+    extra.abs() >= NOTICEABLE
+}
+
+fn spreads(extra: f32) -> bool {
+    extra.abs() >= SPREADS
+}
+
+/// How warm everything in a cube of `SIZE` is.
+#[derive(Clone)]
+pub(super) struct Warmth {
+    /// Where there's air, what that was in the last sweep.
     pub(super) temperatures: Vec<u32>,
-    /// Sweeps since it was last near a room.
-    pub(super) unused: u32,
+    /// How much warmer that is than if there were no rooms and fires, in degrees.
+    pub(super) extra: Vec<f32>,
+    /// Whether any of that is noticeable, and whether it then spreads past each of `SIDES`.
+    is_heated: bool,
+    reaches: [bool; 6],
+}
+
+impl Warmth {
+    fn new(temperatures: Vec<u32>, extra: Vec<f32>) -> Self {
+        let is_heated = extra.iter().any(|&e| is_noticeable(e));
+        let reaches = SIDES.map(|side| {
+            let is_beside = |c: IVec3| section_of(c + side) != IVec3::ZERO;
+            is_heated && cells(0, SIZE).any(|c| is_beside(c) && spreads(extra[index(c)]))
+        });
+        Self { temperatures, extra, is_heated, reaches }
+    }
+
+    fn set(&mut self, i: usize, temperature: f32, extra: f32) {
+        (self.temperatures[i], self.extra[i]) = (pack(temperature), extra);
+        self.is_heated |= is_noticeable(extra);
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Section {
+    pub(super) warmth: Warmth,
+    /// Sweeps since something noticeable last touched it.
+    unused: u32,
 }
 
 impl Section {
-    /// Whether nothing in it is warmer or colder than if nothing had ever heated it.
-    fn is_settled(&self, world: &World, weather: &Weather, s: IVec3) -> bool {
-        let is_usual = |p: IVec3| (unpack(self.temperatures[index(p)]) - world.unheated(weather, p)).abs() < SETTLED;
-        // What isn't loaded can't be told.
-        let is_there = world.chunk(ChunkPos::new(s.x, s.z)).is_some();
-        let holds = |p: IVec3| world.at(p).is_some_and(|b| material(b).is_some());
-        is_there && cells(0, SIZE).map(|c| s * SIZE + c).filter(|p| holds(*p)).all(is_usual)
+    pub(super) fn new(temperatures: Vec<u32>, extra: Vec<f32>) -> Self {
+        Self { warmth: Warmth::new(temperatures, extra), unused: 0 }
     }
+}
+
+/// Whether to go on simulating land that nothing noticeable has touched for so many sweeps.
+fn is_kept(is_heated: bool, is_loaded: bool, unused: u32) -> bool {
+    unused < KEPT || is_heated && (is_loaded || unused < KEPT_AWAY)
 }
 
 pub(super) const CELLS: usize = (SIZE * SIZE * SIZE) as usize;
@@ -76,28 +121,30 @@ pub(super) fn cells(from: i32, to: i32) -> impl Iterator<Item = IVec3> {
 }
 
 /// The heat of blocks, wherever it's simulated.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Blocks {
+    /// Simulate all land around rooms and fires, whether or not heat gets there: see `full.rs`.
+    pub(super) is_full: bool,
     /// By where they are in the middle of the world, counted in sections.
     pub(super) sections: HashMap<IVec3, Section>,
     sweep: Sweep,
 }
 
 /// A sweep that's under way. Everything in it is by section.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Sweep {
     /// Those whose turn is still to come, and how many have it in each tick.
     left: Vec<IVec3>,
     share: usize,
     /// What the temperatures in the others become.
-    done: HashMap<IVec3, Vec<u32>>,
-    /// The heat that blocks get from flames and from the sun, per second.
-    gains: HashMap<IVec3, Vec<(usize, f32)>>,
-    /// The cells of rooms in it and right beside it, and how warm they are.
-    airs: HashMap<IVec3, Vec<(IVec3, f32)>>,
+    done: HashMap<IVec3, Warmth>,
+    /// The heat that blocks get from flames and from the sun, per second, and how much of that is extra.
+    gains: HashMap<IVec3, Vec<(usize, f32, f32)>>,
+    /// The cells of rooms in it and right beside it, how warm they are, and how much of that is extra.
+    airs: HashMap<IVec3, Vec<(IVec3, f32, f32)>>,
 }
 
-/// How many sections that nobody waits for begin to be simulated each time that heat goes on, every `HEAT_TICKS`. Working out
+/// How many sections that nobody waits for begin to be simulated each time that heat goes on, in each `Job::Heat`. Working out
 /// how warm all of one is takes long.
 const NEW: usize = 2;
 
@@ -115,23 +162,36 @@ struct Grid {
     /// What each keeps in, from its middle to its faces.
     resistance: Vec<f32>,
     temperature: Vec<f32>,
+    extra: Vec<f32>,
 }
 
 impl Default for Grid {
     fn default() -> Self {
         let all = |value: f32| vec![value; PADDED.pow(3) as usize];
-        Self { mass: all(f32::INFINITY), resistance: all(AIR_RESISTANCE), temperature: all(0.0) }
+        Self { mass: all(f32::INFINITY), resistance: all(AIR_RESISTANCE), temperature: all(0.0), extra: all(0.0) }
     }
 }
 
 impl Grid {
-    fn set(&mut self, c: IVec3, mass: f32, resistance: f32, temperature: f32) {
+    fn set(&mut self, c: IVec3, mass: f32, resistance: f32, temperature: f32, extra: f32) {
         let i = padded(c);
         (self.mass[i], self.resistance[i], self.temperature[i]) = (mass, resistance, temperature);
+        self.extra[i] = extra;
     }
 }
 
-/// Those that are simulated for what's in these cells.
+/// Those that these cells are in, or touch.
+pub(super) fn sections_touching<'a>(all: impl Iterator<Item = &'a IVec3>) -> HashSet<IVec3> {
+    let near = all.flat_map(|&p| SIDES.into_iter().chain([IVec3::ZERO]).map(move |side| section_of(p + side)));
+    near.filter(|s| (0..HEIGHT / SIZE).contains(&s.y)).collect()
+}
+
+/// A section and all that touch it.
+fn cells_around(s: IVec3) -> impl Iterator<Item = IVec3> {
+    cells(-1, 2).map(move |c| s + c)
+}
+
+/// Those that are simulated for fires in these cells.
 fn sections_around<'a>(all: impl Iterator<Item = &'a IVec3>) -> HashSet<IVec3> {
     let corners = all.flat_map(|&p| cells(0, 2).map(move |c| section_of(p + (c * 2 - 1) * MARGIN)));
     corners.filter(|s| (0..HEIGHT / SIZE).contains(&s.y)).collect()
@@ -139,32 +199,61 @@ fn sections_around<'a>(all: impl Iterator<Item = &'a IVec3>) -> HashSet<IVec3> {
 
 impl Blocks {
     pub(super) fn at(&self, p: IVec3) -> Option<f32> {
-        self.sections.get(&section_of(p)).map(|s| unpack(s.temperatures[index(p)]))
+        self.sections.get(&section_of(p)).map(|s| unpack(s.warmth.temperatures[index(p)]))
     }
 
-    /// Change how warm a cell is, also in the sweep that's under way.
-    pub(super) fn change(&mut self, p: IVec3, to: impl Fn(f32) -> f32) {
+    /// How much of that is extra.
+    pub(super) fn extra_at(&self, p: IVec3) -> f32 {
+        self.sections.get(&section_of(p)).map_or(0.0, |s| s.warmth.extra[index(p)])
+    }
+
+    /// A cell in what's simulated, also in the sweep that's under way.
+    fn each_now(&mut self, p: IVec3) -> impl Iterator<Item = &mut Warmth> {
         let s = section_of(p);
-        let now = self.sections.get_mut(&s).map(|section| &mut section.temperatures);
-        for temperatures in now.into_iter().chain(self.sweep.done.get_mut(&s)) {
-            let temperature = &mut temperatures[index(p)];
-            *temperature = pack(to(unpack(*temperature)));
+        self.sections.get_mut(&s).map(|section| &mut section.warmth).into_iter().chain(self.sweep.done.get_mut(&s))
+    }
+
+    /// Change how warm a cell is, because of something that isn't the weather.
+    pub(super) fn change(&mut self, p: IVec3, to: impl Fn(f32) -> f32) {
+        let i = index(p);
+        for warmth in self.each_now(p) {
+            let before = unpack(warmth.temperatures[i]);
+            let after = to(before);
+            warmth.set(i, after, warmth.extra[i] + after - before);
         }
     }
 
-    /// Start simulating what's around rooms, and around fires and the like that aren't in one. That's at once for those and
-    /// the rooms with any of the cells `at_once` in them, and only some at a time for the rest, like burrows.
+    /// Start simulating what noticeable extra heat gets to: what touches rooms or blocks with that, the roofs that the sun
+    /// warms those through, as in `sunny`, and what's around fires and the like that aren't in a room. That's at once for those and the rooms with any of the cells `at_once` in them, and only
+    /// some at a time for the rest, like burrows.
     pub(super) fn cover(
         &mut self,
         world: &World,
         rooms: &[Room],
         open_fires: &[IVec3],
+        sunny: &[IVec3],
         at_once: &[IVec3],
         weather: &Weather,
     ) {
-        let (first, rest): (Vec<_>, Vec<_>) = rooms.iter().partition(|r| at_once.iter().any(|p| r.cells.contains(p)));
-        let first = sections_around(first.iter().flat_map(|r| &r.cells).chain(open_fires));
-        let rest = sections_around(rest.iter().flat_map(|r| &r.cells));
+        let (first, rest): (Vec<_>, Vec<_>) =
+            rooms.iter().filter(|r| spreads(r.extra)).partition(|r| at_once.iter().any(|p| r.cells.contains(p)));
+        let mut first = sections_touching(first.iter().flat_map(|r| &r.cells));
+        first.extend(sections_around(open_fires.iter()));
+        if self.is_full {
+            let cells = rooms.iter().flat_map(|r| &r.cells).chain(open_fires);
+            let near: HashSet<_> = cells.map(|&p| section_of(p)).collect();
+            let around = near.iter().flat_map(|&s| cells_around(s));
+            first.extend(around.filter(|s| (0..HEIGHT / SIZE).contains(&s.y)).map(settled));
+        }
+        let mut rest = sections_touching(rest.iter().flat_map(|r| &r.cells));
+        rest.extend(sunny.iter().map(|&p| section_of(p)));
+        let is_loaded = |s: &IVec3| world.chunk(ChunkPos::new(s.x, s.z)).is_some();
+        for (&s, section) in self.sections.iter().filter(|(s, _)| is_loaded(s)) {
+            let reached =
+                SIDES.iter().zip(section.warmth.reaches).filter(|(_, reaches)| *reaches).map(|(side, _)| s + side);
+            // What isn't loaded doesn't cool down, so it isn't kept for this.
+            rest.extend(reached.filter(|s| (0..HEIGHT / SIZE).contains(&s.y) && is_loaded(s)).map(settled));
+        }
         let rest = rest.difference(&first).map(|s| (*s, false));
         let mut new = 0;
         for (s, is_first) in first.iter().map(|s| (*s, true)).chain(rest) {
@@ -173,40 +262,41 @@ impl Blocks {
             } else if (is_first || new < NEW) && world.chunk(ChunkPos::new(s.x, s.z)).is_some() {
                 new += usize::from(!is_first);
                 let temperatures = cells(0, SIZE).map(|c| pack(world.unheated(weather, s * SIZE + c))).collect();
-                self.sections.insert(s, Section { temperatures, unused: 0 });
+                self.sections.insert(s, Section::new(temperatures, vec![0.0; CELLS]));
             }
         }
     }
 
     /// Start to pass heat between rooms and the blocks around them, and from block to block. The last sweep has to be finished.
-    /// `caught` is what blocks get from flames and from the sun, per second.
+    /// `caught` is what blocks get from flames and from the sun, per second, and how much of that is extra. `sunlit` is only the
+    /// sun's.
     pub(super) fn sweep(
         &mut self,
         world: &World,
         rooms: &mut [Room],
-        caught: &[&Places<IVec3, f32>],
+        caught: impl Iterator<Item = (IVec3, f32, f32)>,
+        sunlit: &Places<IVec3, f32>,
         weather: &Weather,
     ) {
+        let next_door = beyond_doors(rooms);
         for room in rooms.iter_mut() {
-            room.sweep(world, self, weather);
+            room.sweep(world, self, sunlit, &next_door, weather);
         }
         self.sections.retain(|&s, section| {
             section.unused += 1;
-            // Not all in the same sweep.
-            let looks = section.unused > 1
-                && section.unused.wrapping_add(s.dot(IVec3::new(1, 7, 31)) as u32).is_multiple_of(LOOKS);
-            section.unused < KEPT && !(looks && section.is_settled(world, weather, s))
+            let is_loaded = world.chunk(ChunkPos::new(s.x, s.z)).is_some();
+            is_kept(section.warmth.is_heated, is_loaded, section.unused)
         });
         let left: Vec<_> = self.sections.keys().copied().collect();
         self.sweep = Sweep { share: left.len().div_ceil(SPREAD), left, ..Sweep::default() };
-        for (&p, &heat) in caught.iter().flat_map(|c| c.iter()) {
-            self.sweep.gains.entry(section_of(p)).or_default().push((index(p), heat));
+        for (p, heat, extra) in caught {
+            self.sweep.gains.entry(section_of(p)).or_default().push((index(p), heat, extra));
         }
-        for (p, temperature) in rooms.iter().flat_map(|r| r.cells.iter().map(|&p| (p, r.temperature))) {
+        for (p, temperature, extra) in rooms.iter().flat_map(|r| r.cells.iter().map(|&p| (p, r.temperature, r.extra))) {
             // That's known already, and until it's done, rooms go by it.
-            self.change(p, |_| temperature);
+            self.each_now(p).for_each(|warmth| warmth.set(index(p), temperature, extra));
             let near: HashSet<_> = cells(0, 2).map(|c| section_of(p + c * 2 - 1)).collect();
-            near.into_iter().for_each(|s| self.sweep.airs.entry(s).or_default().push((p, temperature)));
+            near.into_iter().for_each(|s| self.sweep.airs.entry(s).or_default().push((p, temperature, extra)));
         }
     }
 
@@ -218,8 +308,8 @@ impl Blocks {
     /// Do all that's left of it. From now on, what it comes to is how warm everything is.
     pub(super) fn finish(&mut self, world: &World, weather: &Weather) {
         self.do_some(self.sweep.left.len(), world, weather);
-        for (s, temperatures) in std::mem::take(&mut self.sweep).done {
-            self.sections.get_mut(&s).expect("they're only let go of when a sweep starts").temperatures = temperatures;
+        for (s, warmth) in std::mem::take(&mut self.sweep).done {
+            self.sections.get_mut(&s).expect("they're only let go of when a sweep starts").warmth = warmth;
         }
     }
 
@@ -232,41 +322,48 @@ impl Blocks {
         }
     }
 
-    /// What the temperatures in a section become.
-    fn swept(&self, world: &World, weather: &Weather, s: IVec3) -> Vec<u32> {
+    /// How warm it gets in a section.
+    fn swept(&self, world: &World, weather: &Weather, s: IVec3) -> Warmth {
         let origin = s * SIZE;
-        let mut gains = vec![0.0; CELLS];
-        for &(i, heat) in self.sweep.gains.get(&s).into_iter().flatten() {
+        let (mut gains, mut extra_gains) = (vec![0.0; CELLS], vec![0.0; CELLS]);
+        for &(i, heat, extra) in self.sweep.gains.get(&s).into_iter().flatten() {
             gains[i] += heat;
+            extra_gains[i] += extra;
         }
         let mut grid = self.grid(world, weather, s);
-        for &(p, temperature) in self.sweep.airs.get(&s).into_iter().flatten() {
+        for &(p, temperature, extra) in self.sweep.airs.get(&s).into_iter().flatten() {
             let c = off(p, origin);
             if c.cmpge(IVec3::NEG_ONE).all() && c.cmple(IVec3::splat(SIZE)).all() {
-                grid.set(c, f32::INFINITY, AIR_RESISTANCE, temperature);
+                grid.set(c, f32::INFINITY, AIR_RESISTANCE, temperature, extra);
             }
         }
         // A column at a time, so that the compiler does several cells at once.
         const N: usize = SIZE as usize;
-        let mut swept = Vec::with_capacity(CELLS);
+        let (mut temperatures, mut extras) = (Vec::with_capacity(CELLS), Vec::with_capacity(CELLS));
         for (x, z) in all_columns() {
             let first = padded(IVec3::new(x, 0, z));
             let column =
                 |of: &[f32], from: usize| -> [f32; N] { of[from..from + N].try_into().expect("it's that long") };
             let (resistance, temperature) = (column(&grid.resistance, first), column(&grid.temperature, first));
             let mass = column(&grid.mass, first);
-            let mut heat = column(&gains, index(IVec3::new(x, 0, z)));
+            let extra = column(&grid.extra, first);
+            let of = index(IVec3::new(x, 0, z));
+            let (mut heat, mut extra_heat) = (column(&gains, of), column(&extra_gains, of));
             for step in [1, PADDED as usize, (PADDED * PADDED) as usize] {
                 for from in [first - step, first + step] {
                     let (resistance_there, there) = (column(&grid.resistance, from), column(&grid.temperature, from));
+                    let extra_there = column(&grid.extra, from);
                     for i in 0..N {
-                        heat[i] += passes(resistance[i], resistance_there[i]) * (there[i] - temperature[i]);
+                        let passes = passes(resistance[i], resistance_there[i]);
+                        heat[i] += passes * (there[i] - temperature[i]);
+                        extra_heat[i] += passes * (extra_there[i] - extra[i]);
                     }
                 }
             }
-            swept.extend((0..N).map(|i| pack(temperature[i] + heat[i] * SWEEP / mass[i])));
+            temperatures.extend((0..N).map(|i| pack(temperature[i] + heat[i] * SWEEP / mass[i])));
+            extras.extend((0..N).map(|i| extra[i] + extra_heat[i] * SWEEP / mass[i]));
         }
-        swept
+        Warmth::new(temperatures, extras)
     }
 
     /// A section as it is, without rooms.
@@ -304,22 +401,26 @@ impl Blocks {
                     let resistance = under_snow(snow);
                     let underground = ground.as_ref().is_some_and(|g| p.y <= g.column.top);
                     let air = if underground { world.air_underground(p) } else { None }.unwrap_or(outdoors);
-                    grid.set(IVec3::new(x, y, z), f32::INFINITY, resistance, air);
+                    grid.set(IVec3::new(x, y, z), f32::INFINITY, resistance, air, 0.0);
                     continue;
                 };
-                if block.is_water() || around.is_some() {
-                    // That's up to `water.rs`.
+                if stays_as_warm(block, around.is_some()) {
                     let temperature = world.unheated(weather, p);
-                    grid.set(IVec3::new(x, y, z), f32::INFINITY, m.resistance(), temperature);
+                    grid.set(IVec3::new(x, y, z), f32::INFINITY, m.resistance(), temperature, 0.0);
                     continue;
                 }
-                let stored = match within.contains(&y) {
-                    true => section.map(|s| unpack(s.temperatures[first + y as usize])),
-                    false => self.at(p),
+                let (stored, extra) = match section.filter(|_| within.contains(&y)) {
+                    Some(Section { warmth, .. }) => {
+                        let i = first + y as usize;
+                        (Some(unpack(warmth.temperatures[i])), warmth.extra[i])
+                    }
+                    None => (self.at(p), self.extra_at(p)),
                 };
                 let temperature = stored.or_else(|| ground.as_mut()?.at(p.y)).unwrap_or(outdoors);
-                let temperature = if block.is_any_ice() { temperature.min(0.0) } else { temperature };
-                grid.set(IVec3::new(x, y, z), m.mass, m.resistance(), temperature);
+                // What ice doesn't get warm, it takes from what's around it.
+                let too_warm = if block.is_any_ice() { temperature.max(0.0) } else { 0.0 };
+                let (temperature, extra) = (temperature - too_warm, extra - too_warm);
+                grid.set(IVec3::new(x, y, z), m.mass, m.resistance(), temperature, extra);
             }
         }
         grid
@@ -329,28 +430,18 @@ impl Blocks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::places::PlaceSet;
 
     #[test]
     fn what_is_around_players_and_fires_is_there_at_once_and_the_rest_soon() {
         let mut world = crate::made::world(1, 1);
         world.prepare(8, 8);
         let at = IVec3::new(8, crate::made::GROUND + 2, 8);
-        let room = |p: IVec3| Room {
-            cells: [p].into_iter().collect(),
-            holes: Vec::new(),
-            fires: Vec::new(),
-            makes_smoke: 0.0,
-            heat: 0.0,
-            temperature: 0.0,
-            smoke: 0.0,
-            smoky: PlaceSet::default(),
-        };
+        let room = |p: IVec3| Room { cells: [p].into_iter().collect(), extra: 1.0, ..Room::default() };
         let burrows: Vec<_> = (0..4).map(|i| room(at + IVec3::Y * SIZE * i)).collect();
         let weather = Weather::new(1, 0.0);
         let begun = |at_once: &[IVec3], times: usize| {
             let mut blocks = Blocks::default();
-            (0..times).for_each(|_| blocks.cover(&world, &burrows, &[], at_once, &weather));
+            (0..times).for_each(|_| blocks.cover(&world, &burrows, &[], &[], at_once, &weather));
             blocks.sections.len()
         };
         let all = begun(&[], 100);
@@ -379,6 +470,25 @@ mod tests {
             world.wet(p);
             assert_eq!(touches(&world), water, "{block:?}");
         }
+    }
+
+    #[test]
+    fn land_is_kept_for_as_long_as_there_is_noticeable_extra_heat_in_it() {
+        assert!(is_kept(false, true, KEPT - 1) && !is_kept(false, true, KEPT));
+        assert!(is_kept(true, true, u32::MAX), "however long that takes");
+        assert!(is_kept(true, false, KEPT) && !is_kept(true, false, KEPT_AWAY));
+        assert!(!is_noticeable(0.4) && is_noticeable(0.6) && is_noticeable(-0.6));
+    }
+
+    #[test]
+    fn heat_reaches_what_it_is_noticeable_beside() {
+        let mut extra = vec![0.0; CELLS];
+        extra[index(IVec3::new(SIZE - 1, 3, 3))] = 1.0;
+        extra[index(IVec3::new(3, 0, 3))] = -1.0;
+        extra[index(IVec3::new(3, 3, 0))] = 0.1;
+        let reaches = Warmth::new(vec![0; CELLS], extra).reaches;
+        let sides: Vec<_> = SIDES.into_iter().zip(reaches).filter(|r| r.1).map(|r| r.0).collect();
+        assert_eq!(sides, [IVec3::X, IVec3::NEG_Y]);
     }
 
     #[test]

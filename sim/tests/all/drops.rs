@@ -138,7 +138,7 @@ fn what_you_carried_drops_where_you_died() {
     sim.inventory.add(PLANKS, 70);
     sim.inventory.add(RAW_MEAT, 3);
     sim.inventory.add(Item::Hatchet, 2);
-    sim.inventory.wear(Item::Hatchet, 45);
+    sim.inventory.wear(Item::Hatchet, 20);
     sim.vitals.health = 0.0;
     sim.tick(&Input::default());
     assert!(sim.death.is_some());
@@ -159,15 +159,15 @@ fn what_you_carried_drops_where_you_died() {
     sim.animals.spawning = false;
     // Each tool keeps its own wear.
     sim.inventory.add(Item::Hatchet, 1);
-    sim.inventory.wear(Item::Hatchet, 50);
+    sim.inventory.wear(Item::Hatchet, 25);
     sim.player.pos = died;
     run(&mut sim, 60, Input::default());
     assert!(sim.drops.is_empty());
     assert_eq!([PLANKS, RAW_MEAT, Item::Hatchet].map(|i| sim.inventory.count(i)), [70, 3, 3]);
     let mut left: Vec<_> =
-        (0..SLOTS).filter_map(|i| sim.inventory.condition_in(i)).map(|c| (c * 90.0).round()).collect();
+        (0..SLOTS).filter_map(|i| sim.inventory.condition_in(i)).map(|c| (c * 45.0).round()).collect();
     left.sort_by(f32::total_cmp);
-    assert_eq!(left, [40.0, 45.0, 90.0]);
+    assert_eq!(left, [20.0, 25.0, 45.0]);
 }
 
 #[test]

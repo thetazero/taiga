@@ -19,6 +19,7 @@
 //! What else is known by chunk, like its snow, is in `World`. That's told first, as soon as chunks were loaded or evicted, by
 //! `World::tell_of_chunks`: what's among those there is let go of along with the chunks.
 
+use crate::atlas::Atlas;
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::currents::{beside, goes_on};
@@ -570,6 +571,8 @@ pub struct ChunkManager {
     /// What's only for the far view.
     far: FarAsked,
     unseen: Unseen,
+    /// What all chunks there ever were look like on the map. A client asks for that.
+    pub(crate) atlas: Atlas,
     /// Those that someone asked to have in memory, but that aren't there yet.
     absent: HashSet<ChunkPos>,
     todo: Arc<Mutex<Todo>>,
@@ -636,6 +639,7 @@ impl ChunkManager {
             pending: HashSet::default(),
             far: FarAsked::default(),
             unseen: Unseen::default(),
+            atlas: Atlas::default(),
             absent: HashSet::default(),
             todo: todo.clone(),
             generators: Generators { todo, requests: Some(requests), threads: Vec::new() },
@@ -664,6 +668,7 @@ impl ChunkManager {
         if !self.land.has(pos) {
             self.unseen.came(pos);
         }
+        self.atlas.put(pos, &surveyed.survey.cells());
         self.land.add(pos, surveyed, as_guessed);
     }
 
@@ -1465,6 +1470,7 @@ mod tests {
             ("grown", world.grown.contains_key(&pos)),
             ("animal beds", world.animal_beds.iter().any(is_in)),
             ("turners", world.turners.places().any(is_in)),
+            ("tilled", world.tilled.places().any(is_in)),
             ("forage", forage.grows_in(pos)),
         ];
         let of_saved = [

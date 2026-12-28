@@ -88,7 +88,11 @@ jobs:
           end=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
           first=${TARGETS%% *}
           build 0.0.1 "$first"
-          cp "target/$first/release/taiga-launcher$end" old/
+          if [ "$RUNNER_OS" = macOS ]; then
+            launcher/mac.sh 0.0.1 old "target/$first/release/taiga-launcher"
+          else
+            cp "target/$first/release/taiga-launcher$end" old/
+          fi
           for target in $TARGETS; do build "$VERSION" "$target"; done
           if [ "$RUNNER_OS" != macOS ]; then cp "target/$first/release/taiga-launcher$end" new/; fi
       - name: Pack
@@ -113,8 +117,8 @@ jobs:
             Windows) python launcher/try.py old/taiga-launcher.exe new/taiga-launcher.exe "$VERSION" download/* --window ;;
             macOS)
               # As if a browser had downloaded it. What it downloads itself may not be marked like this.
-              xattr -w com.apple.quarantine "0081;00000000;Safari;" old/taiga-launcher
-              python3 launcher/try.py old/taiga-launcher "new/Taiga Launcher.app/Contents/MacOS/taiga-launcher" "$VERSION" download/* --window
+              xattr -r -w com.apple.quarantine "0081;00000000;Safari;" "old/Taiga Launcher.app"
+              python3 launcher/try.py "old/Taiga Launcher.app/Contents/MacOS/taiga-launcher" "new/Taiga Launcher.app/Contents/MacOS/taiga-launcher" "$VERSION" download/* --window
               ;;
             Linux)
               sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers xvfb libxkbcommon-x11-0 libxcursor1 libxi6

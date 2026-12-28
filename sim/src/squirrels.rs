@@ -138,11 +138,11 @@ impl World {
         self.at(p).filter(|b| b.is_log()).map(|b| 0.5 - b.inset().x)
     }
 
-    /// The trees near a place that a squirrel climbs.
+    /// The trees near a place that a squirrel climbs. It can't get around the trunks of giants.
     fn climbable(&self, at: Point, reach: i32) -> Vec<Tree> {
         let p = at.floor().as_ivec3();
         let mut all = self.trees_around(p.x, p.z, reach);
-        all.retain(|t| t.trunk().count() >= LEAST_TRUNK && (t.foot().y - p.y).abs() <= 6);
+        all.retain(|t| !t.species.is_giant() && t.trunk().count() >= LEAST_TRUNK && (t.foot().y - p.y).abs() <= 6);
         all
     }
 

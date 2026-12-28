@@ -18,6 +18,7 @@ pub use format::*;
 use crate::air::{self, Frame};
 use crate::animals::{Animal, Kind};
 use crate::boats::{Dragged, Hull, WIDEST};
+use crate::character::checked_name;
 use crate::chests::CHEST_SLOTS;
 use crate::chunk::{HEIGHT, SIZE, in_chunk};
 use crate::chunk_manager::{Packed, Stored as Kept};
@@ -323,7 +324,7 @@ fn slots(inventory: &Inventory) -> Slots {
 }
 
 fn life(life: young::Life) -> Life {
-    Life { age: life.age, id: life.id, mother: life.mother, tame: life.tame, milk: life.milk }
+    Life { age: life.age, id: life.id, mother: life.mother, tame: life.tame, milk: life.milk, shorn: life.shorn }
 }
 
 /// Nothing is left of those that were eaten.
@@ -463,7 +464,9 @@ impl Sim {
                 .collect(),
             boats: self.boats.iter().map(|b| boat(b, self.id)).collect(),
             drops,
-            heat: self.heat.saved().map(|(section, t)| Heat { section, temperatures: t.to_vec() }).collect(),
+            heat: (self.heat.saved())
+                .map(|(section, t, extra)| Heat { section, temperatures: t.to_vec(), extra })
+                .collect(),
             smoke: self.heat.saved_smoke().map(|(room, smoky, amount)| Smoke { room, smoky, amount }).collect(),
             animals: animals(&all, &self.names),
             roamers,
@@ -605,7 +608,8 @@ impl Sim {
         }
         let mut sim = Self::empty(World::on_land(land, load_radius), Player::at(state.pos));
         if let Some(shelf) = shelf {
-            sim.world.chunks.keep_on(shelf);
+            sim.world.chunks.keep_on(shelf.clone());
+            sim.world.chunks.atlas.read(shelf);
         }
         let mut unclear = Vec::new();
         sim.load_state(state, &mut unclear);
@@ -634,8 +638,8 @@ impl Sim {
     }
 
     fn load_life(&mut self, saved: &Life) -> young::Life {
-        let Life { age, id, mother, tame, milk } = *saved;
-        let life = young::Life { age, id, mother, tame, milk };
+        let Life { age, id, mother, tame, milk, shorn } = *saved;
+        let life = young::Life { age, id, mother, tame, milk, shorn };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
         life
@@ -716,7 +720,7 @@ impl Sim {
             }
         }
         for h in &state.heat {
-            self.heat.restore(h.section, h.temperatures.clone());
+            self.heat.restore(h.section, h.temperatures.clone(), &h.extra);
         }
         for s in &state.smoke {
             self.heat.restore_smoke(&s.room, &s.smoky, s.amount);
@@ -821,6 +825,9 @@ impl Sim {
         }
         (ecology.time, ecology.has_dragons) = (state.ecology_time, state.all_dragons);
         self.populations.restore(state.numbers.clone());
+        if state.numbers.as_ref().is_some_and(|numbers| !numbers.halved) {
+            self.halve_animals();
+        }
         // Those that were built aren't on anything.
         for h in state.hives.iter().filter(|h| h.side.length_squared() <= 1) {
             let Hive { bees, gone, flowers, .. } = *h;
@@ -1023,7 +1030,7 @@ fn chunks(save: &Save) -> impl Iterator<Item = (ChunkPos, &Chunk)> {
 fn growing(pos: ChunkPos, chunk: &Chunk, unclear: &mut Vec<String>) -> impl Iterator<Item = saplings::Growing> {
     chunk.growing.iter().filter_map(move |g| {
         let species = known(Species::grown_named(&g.species), &g.species, unclear)?;
-        let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(usize::from(g.stage)).copied();
+        let stage = [Stage::Sapling, Stage::Young, Stage::Full, Stage::Giant].get(usize::from(g.stage)).copied();
         let (ground, stage) = (out_of(pos, g.ground), stage.unwrap_or(Stage::Full));
         Some(saplings::Growing { ground, species, stage, age: g.age, height: g.height, most: g.most })
     })
@@ -1124,11 +1131,18 @@ fn fill(inventory: &mut Inventory, saved: &Slots, size: usize, unclear: &mut Vec
 }
 
 fn waypoints(all: &[crate::Waypoint]) -> Vec<Waypoint> {
-    all.iter().map(|w| Waypoint { at: w.at, sign: w.sign.name().into(), name: w.name.trim().into() }).collect()
+    let saved = |w: &crate::Waypoint| Waypoint {
+        at: w.at,
+        sign: w.sign.name().into(),
+        name: w.name.trim().into(),
+        public: w.public,
+    };
+    all.iter().map(saved).collect()
 }
 
 fn waypoint(w: &Waypoint) -> crate::Waypoint {
-    crate::Waypoint { at: w.at, sign: crate::Sign::named(&w.sign).unwrap_or_default(), name: w.name.clone() }
+    let sign = crate::Sign::named(&w.sign).unwrap_or_default();
+    crate::Waypoint { at: w.at, sign, name: w.name.clone(), public: w.public }
 }
 
 /// As if the fishing line were taken in.
@@ -1157,8 +1171,8 @@ macro_rules! shared {
 }
 
 shared! {
-    pos yaw pitch falling health warmth food death killer died_at winters won bed inventory selected waypoints deaths
-    times_died
+    pos yaw pitch falling health warmth food death killer died_at winters won bed inventory selected called waypoints
+    deaths times_died
 }
 
 /// What's saved of any player. Also returns all that they have. There may have been no room for some of it.
@@ -1182,6 +1196,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
         bed: p.bed,
         inventory: slots(&inventory),
         selected: p.inventory.selected() as u32,
+        called: p.character.name.clone(),
         waypoints: waypoints(&p.waypoints),
         deaths: p.deaths.clone(),
         times_died: Some(p.times_died),
@@ -1208,6 +1223,8 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     fill(&mut p.inventory, &g.inventory, usize::MAX, unclear);
     p.inventory.clear_cursor();
     p.inventory.select(g.selected as usize);
+    // The rest of how they look is told when they're back.
+    p.character.name = checked_name(&g.called);
     p.waypoints = g.waypoints.iter().map(waypoint).collect();
     p.deaths = g.deaths.clone();
     p.times_died = times_died(g);
@@ -1293,7 +1310,7 @@ mod tests {
         let seat = Fitting { seat: true, loaded: None };
         let section = Section { width: 2, hull: Some(n(Hull::Hide.name())), room: vec![Some(seat), None] };
         let out = IVec3::X;
-        let life = Life { age: 30.0, id: 5, mother: 2, tame: false, milk: 0.0 };
+        let life = Life { age: 30.0, id: 5, mother: 2, tame: false, milk: 0.0, shorn: 0.5 };
         let state = State {
             version: VERSION,
             seed: 1,
@@ -1318,7 +1335,13 @@ mod tests {
             selected: 2,
             start: None,
             ecology_time: Some(12_300.0),
-            waypoints: vec![Waypoint { at: at.truncate(), sign: n("house"), name: "home sweet home".into() }],
+            called: "Zoë".into(),
+            waypoints: vec![Waypoint {
+                at: at.truncate(),
+                sign: n("house"),
+                name: "home sweet home".into(),
+                public: true,
+            }],
             deaths: vec![at.truncate()],
             times_died: Some(3),
             fires: vec![Fire { at, fuel: 100.0 }],
@@ -1332,7 +1355,7 @@ mod tests {
             sleds: vec![Sled { pos: at.as_dvec3(), yaw: 1.0, crates: vec![Some(loaded), None], ..Sled::default() }],
             boats: vec![Boat { pos: at.as_dvec3(), water: 0.5, sections: vec![section; 3], ..Boat::default() }],
             drops: vec![Dropped { item: n("stick"), count: 3, pos: at.as_dvec3(), age: 4.0, ..Dropped::default() }],
-            heat: vec![Heat { section: IVec3::new(0, 5, 0), temperatures: vec![7; 4096] }],
+            heat: vec![Heat { section: IVec3::new(0, 5, 0), temperatures: vec![7; 4096], extra: vec![512; 4096] }],
             smoke: Vec::new(),
             animals: vec![SavedAnimal {
                 kind: n("deer"),

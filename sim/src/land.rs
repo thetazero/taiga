@@ -5,10 +5,13 @@
 //! chunk yet, a server guesses from the seed. A client isn't told the seed, and doesn't guess: it knows the summaries that it
 //! was sent, and nothing of the rest.
 
+use crate::atlas::{CELL, Cell, IN_CHUNK};
+use crate::background;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
 use crate::chunk_manager::{Filed, Stored};
 use crate::currents::{self, Borders, Within};
 use crate::generate::{Species, TREE_CELL, Tree};
+use crate::giants;
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::{self, Lair};
 use crate::overview::Progress;
@@ -438,9 +441,13 @@ fn shows(chunk: &Chunk, x: i32, y: i32, z: i32, is_tree: bool) -> bool {
     let block = chunk.get(x, y, z);
     let passing = |b: Block| b.is_snow() || b.is_ice() || b.is_dug_out() || b.is_leaves();
     let beavers = |b: Block| matches!(b, Block::Lodge | Block::Branches | Block::Stump);
-    let stays = |b: Block| b.is_solid() && !passing(b) && !beavers(b);
+    let stays = |b: Block| b.is_solid() && !passing(b) && !beavers(b) && !b.is_roots();
     if !block.is_log() {
         return stays(block);
+    }
+    // They're too small, and giant trees have some for limbs.
+    if block.is_thin_log() {
+        return false;
     }
     // Trunks stand alone, and so do logs that lie in the forest. Trees are known separately.
     let lies = block.axis() != IVec3::Y && y > 0 && chunk.get(x, y - 1, z).is_ground();
@@ -510,10 +517,15 @@ impl Survey {
     /// Of a chunk with these trees, all of which are in the middle of the world.
     fn new(pos: ChunkPos, chunk: &Chunk, mut trees: Vec<Tree>) -> Self {
         trees.retain(|t| {
-            let column = chunk.column(t.x, t.z);
-            t.trunk().all(|p| column.get(p.y as usize).is_some_and(|b| b.is_log()))
+            t.stems().all(|(x, z, logs)| {
+                let (x, z) = in_chunk(x, z);
+                let column = chunk.column(x, z);
+                (1..=logs).all(|up| column.get((t.y + up) as usize).is_some_and(|b| b.is_log()))
+            })
         });
-        let is_tree = |x: i32, z: i32| trees.iter().any(|t| in_chunk(t.x, t.z) == (x, z));
+        let is_tree = |x: i32, z: i32| {
+            trees.iter().any(|t| t.stems().any(|(stem_x, stem_z, _)| in_chunk(stem_x, stem_z) == (x, z)))
+        };
         let columns = Self::columns(chunk, is_tree);
         // They stay where they came out, whatever's put on them.
         let springs = chunk.filled().filter(|(_, block)| block.is_spring());
@@ -539,7 +551,28 @@ impl Survey {
     fn column(&self, x: i32, z: i32) -> Column {
         self.columns.get(nth_column(x, z))
     }
+
+    /// What it looks like on the map, in rows from the north.
+    pub fn cells(&self) -> [Cell; IN_CHUNK] {
+        let across = SIZE / CELL;
+        std::array::from_fn(|i| {
+            let (from_x, from_z) = (i as i32 % across * CELL, i as i32 / across * CELL);
+            let columns: [Cell; (CELL * CELL) as usize] = std::array::from_fn(|i| {
+                let Column { y, top, level, .. } = self.column(from_x + i as i32 / CELL, from_z + i as i32 % CELL);
+                Cell { y, level, top, tree: None }
+            });
+            let is_here = |t: &&Tree| {
+                let (x, z) = in_chunk(t.x, t.z);
+                (x / CELL * CELL, z / CELL * CELL) == (from_x, from_z)
+            };
+            let tree = self.trees.iter().filter(is_here).find(|t| t.shows_afar()).map(|t| t.species);
+            Cell { tree, ..Cell::of(&columns, STREAM) }
+        })
+    }
 }
+
+/// How many of the columns in a cell of the map have to be wet for it to be. Streams are narrower than cells.
+const STREAM: usize = 5;
 
 /// The trees in a chunk that was just generated.
 fn trees_of(pos: ChunkPos, chunk: &Chunk) -> Vec<Tree> {
@@ -551,6 +584,7 @@ fn trees_of(pos: ChunkPos, chunk: &Chunk) -> Vec<Tree> {
         let height = above.iter().take_while(|&&b| b == species.log()).count() as i32 + species.tip();
         trees.push(Tree { x: pos.x * SIZE + x, y: column.y.into(), z: pos.z * SIZE + z, height, species });
     }
+    giants::find(&mut trees);
     trees
 }
 
@@ -796,12 +830,13 @@ impl Land {
         kept.or_else(|| self.filed.survey(pos))
     }
 
-    /// A chunk has changed, and is like this now, with these trees.
-    pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>) {
-        if self.has(pos) {
-            let now = Survey::new(wrap_chunk(pos), chunk, in_middle(trees));
-            self.kept.write().unwrap().put(wrap_chunk(pos), Arc::new(now), false);
-        }
+    /// A chunk has changed, and is like this now, with these trees. Returns what that looks like, if it's known here.
+    pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>) -> Option<Arc<Survey>> {
+        self.has(pos).then(|| {
+            let now = Arc::new(Survey::new(wrap_chunk(pos), chunk, in_middle(trees)));
+            self.kept.write().unwrap().put(wrap_chunk(pos), now.clone(), false);
+            now
+        })
     }
 
     /// What a client doesn't know yet, if this is how much it was told before: these chunks, as it's told of all of them
@@ -892,6 +927,13 @@ impl Land {
     /// The y and the block of the top of the land in a column, or of what's built on it.
     pub fn top(&self, x: i32, z: i32) -> (i32, Block) {
         self.column(x, z).map_or_else(|| self.terrain.top(x, z), |c| (c.y.into(), c.top))
+    }
+
+    /// Work out ahead, in the background, what all of the land goes by. New land needs that at once, but in a saved world,
+    /// nothing may for long, and then a tick would have to wait for it.
+    pub(crate) fn plan_ahead(self: &Arc<Self>) {
+        let land = self.clone();
+        background::lead("plan", move || _ = land.natural_top(0, 0));
     }
 
     /// What the top of the land was made of before anyone was there. That tells how damp it is.
@@ -1418,5 +1460,22 @@ mod tests {
             sim.world.set(p + IVec3::Y * 4, Block::Dirt);
         }
         assert_eq!(y(&sim), Some(ground.y + 1));
+    }
+
+    #[test]
+    fn a_giant_without_part_of_its_trunk_is_not_seen_from_afar() {
+        let mut chunk = Chunk::default();
+        let tree = Tree { x: 4, y: 60, z: 4, height: 24, species: Species::GiantPine };
+        tree.put(1, &mut |x, y, z, block| {
+            if (0..SIZE).contains(&x) && (0..SIZE).contains(&z) {
+                chunk.set(x, y, z, block);
+            }
+        });
+        let pos = ChunkPos::new(0, 0);
+        let seen = |chunk: &Chunk| Surveyed::new(pos, chunk, vec![tree], Vec::new()).survey.trees.len();
+        assert_eq!(seen(&chunk), 1);
+        let (x, z, _) = tree.stems().last().unwrap();
+        chunk.set(x, 62, z, Block::Air);
+        assert_eq!(seen(&chunk), 0);
     }
 }

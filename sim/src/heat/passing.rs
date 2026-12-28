@@ -46,7 +46,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
         _ if block.turner().is_some() || block.in_engine() => return None,
-        Block::Stump | Block::Branches | Block::Mill => return None,
+        Block::Stump | Block::Branches | Block::Mill | Block::PineRoots | Block::LarchRoots => return None,
         _ if block.is_beehive() || block.is_chair() || block.has_slots() => return None,
         _ if block.is_log() => (0.22, 100.0),
         _ if block.is_stairs() => return find_material(block.whole()),
@@ -75,6 +75,12 @@ fn find_material(block: Block) -> Option<Material> {
         _ => (EARTH_CONDUCTIVITY, EARTH_MASS),
     };
     Some(Material { conductivity, mass })
+}
+
+/// Whether what passes heat to a block doesn't change how warm it is: water is up to `water.rs`, also around something, and a
+/// hot spring is as warm as what comes out of it.
+pub(super) fn stays_as_warm(block: Block, is_in_water: bool) -> bool {
+    block.is_water() || is_in_water || block == Block::HotSpring
 }
 
 /// Whether air and smoke get through a block.

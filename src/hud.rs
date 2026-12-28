@@ -377,13 +377,18 @@ fn players_in_bed((in_bed, all): (usize, usize)) -> Option<String> {
     (in_bed > 0 && all > 1).then(|| format!("{in_bed}/{all} players in bed"))
 }
 
+/// How far what's behind a name reaches out over and under it.
+const NAME_PAD: f32 = 2.0;
+/// How far up from where it goes a name reaches, with that, and how far down.
+pub const NAME_REACHES: (f32, f32) = (LETTER + NAME_PAD, NAME_PAD);
+
 /// Each in the middle over whoever has it.
 fn names(ui: &mut Painter, view_proj: &Mat4, named: &[(Vec3, String)]) {
     for (at, name) in named {
         let Some((at, _)) = on_screen(view_proj, ui.size, *at) else { continue };
         let width = name.chars().count() as f32 * LETTER;
         let corner = (at - Vec2::new(width / 2.0, LETTER)).round();
-        ui.rect(corner.x - 3.0, corner.y - 2.0, width + 6.0, LETTER + 4.0, [10, 14, 18, 110]);
+        ui.rect(corner.x - 3.0, corner.y - NAME_PAD, width + 6.0, LETTER + 2.0 * NAME_PAD, [10, 14, 18, 110]);
         ui.text(corner.x, corner.y, name, WHITE);
     }
 }
