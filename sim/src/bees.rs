@@ -26,6 +26,7 @@ use crate::noise::{hash01, place_hash01};
 use crate::paths::center;
 use crate::places::same;
 use crate::players::chunks_from;
+use crate::ranks::Sorts;
 use crate::torus::{near, off};
 use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, Weather, World};
 use glam::{IVec3, Vec3};
@@ -381,7 +382,7 @@ impl Sim {
         let new = world.chunks.loaded().filter(|p| !self.searched.contains(*p) && world.is_surrounded(**p));
         let mut new: Vec<_> = new.copied().collect();
         // The same whichever were loaded first.
-        new.sort_unstable_by_key(|pos| (chunks_from(&centers, *pos), pos.x, pos.z));
+        new.sort_by_rank(|pos| (chunks_from(&centers, *pos), pos.x, pos.z));
         let any = !new.is_empty();
         for pos in new.into_iter().take(CHUNKS) {
             self.searched.insert(pos);

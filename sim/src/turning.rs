@@ -10,6 +10,7 @@ use crate::chunk_manager::{ChunkEvent, ChunkListener};
 use crate::engines::Engine;
 use crate::heat::is_indoors;
 use crate::places::{PlaceSet, Places};
+use crate::ranks::Sorts;
 use crate::{Block, Sim, TICK, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -197,7 +198,7 @@ impl World {
                 starts.push((p, axis));
             }
         }
-        starts.sort_unstable_by_key(|(p, _)| p.to_array());
+        starts.sort_by_rank(|(p, _)| p.to_array());
         let join = |(from, axis): (IVec3, IVec3)| {
             let parts = (0..).map(|i| from + axis * i).map_while(|p| Some((p, self.turner_along(p, axis, engines)?)));
             let (mut long, mut inertia, mut momentum) = (0, 0.0, 0.0);

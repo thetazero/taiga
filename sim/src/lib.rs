@@ -223,7 +223,7 @@ pub use taiga_matter::{
     Berry, Block, Bush, CANDLE, CLOTHES, COALS, ChunkPos, Cure, DAY, FADES, FLAT_SIDES, FUR_CLOTHES, Flat, Group, Item,
     LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Piece, Point, RECIPES, Recipe, Sown,
     TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, hash, item, meat, metal, noise, places, point,
-    torus, wood,
+    ranks, torus, wood,
 };
 
 use crate::damage::Damage;

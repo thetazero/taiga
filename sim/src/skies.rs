@@ -11,6 +11,7 @@
 use crate::air::{self, Frame, Near, Now, STEPS_A_YEAR, State, start_of, step_at};
 use crate::background;
 use crate::climate::{Forced, Weather};
+use crate::ranks::Sorts;
 use crate::snow::Past;
 use crate::torus::closest;
 use crate::{DAY, Point, Sim, World};
@@ -116,7 +117,7 @@ impl Kept {
         states: [State; 2],
         conjured: Vec<Conjured>,
     ) -> Option<Self> {
-        frames.sort_unstable_by_key(|(step, _)| *step);
+        frames.sort_by_rank(|(step, _)| *step);
         let first = step_at(time) - STEPS_A_YEAR as i64;
         let is_all = frames.iter().map(|(step, _)| *step).eq(first..=step_at(time) + 1);
         let frames = frames.into_iter().map(|(_, frame)| Arc::new(frame)).collect();
@@ -273,7 +274,7 @@ impl Skies {
             });
             Arc::make_mut(&mut told[i].1).learn(&near);
         }
-        told.sort_unstable_by_key(|(step, _)| *step);
+        told.sort_by_rank(|(step, _)| *step);
         told.retain(|(step, _)| (step_at(time)..=step_at(time) + 1).contains(step));
     }
 }

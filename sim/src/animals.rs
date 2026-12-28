@@ -32,6 +32,7 @@ use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS, LOOKS_QUICKLY, Route, Thr
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
+use crate::ranks::Sorts;
 use crate::regions::real;
 use crate::rest::Rest;
 use crate::senses::{Creature, Foe, Who};
@@ -1784,7 +1785,7 @@ pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), eat
     };
     let mut pack: Vec<_> = all.iter_mut().filter(pack).collect();
     // Those who need it most first.
-    pack.sort_by(|a, b| a.food.total_cmp(&b.food));
+    pack.sort_by_rank(|a| a.food);
     feast(hunter, eaten, pack.into_iter().map(|a| &mut a.food));
 }
 

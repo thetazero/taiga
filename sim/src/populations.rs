@@ -16,6 +16,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::jobs::Job;
 use crate::overview::Progress;
 use crate::players::Crowd;
+use crate::ranks::Sorts;
 use crate::regions::caves::is_dusk;
 use crate::regions::fares::Fares;
 use crate::regions::kinds::{FOOD, Food};
@@ -256,7 +257,7 @@ impl Populations {
     pub fn set(&mut self, mut regions: Regions, chunks: &ChunkManager) {
         self.changed = chunks.loaded().map(|pos| (*pos, None)).collect();
         // Always in the same order.
-        self.changed.sort_unstable_by_key(|c| (c.0.x, c.0.z));
+        self.changed.sort_by_rank(|c| (c.0.x, c.0.z));
         self.changed.iter().for_each(|(pos, _)| self.looks.add(*pos));
         if let Some(saved) = self.saved.take() {
             regions.restore(&saved);

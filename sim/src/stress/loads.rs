@@ -8,6 +8,7 @@ use crate::ice::UNNOTICED;
 use crate::item::Item;
 use crate::places::same;
 use crate::players::Someone;
+use crate::ranks::Sorts;
 use crate::sleds::Sled;
 use crate::walker;
 use crate::{Block, Inventory, Point, Sim, World};
@@ -329,7 +330,7 @@ mod tests {
         let load = Load::of(world, thing, thing.footing(world)).expect("it's not in the air");
         let part = |(p, weight): &(IVec3, f32)| (crate::torus::off(*p, BASE).to_array(), weight / thing.heaviness());
         let mut parts: Vec<_> = load.blocks.iter().map(part).collect();
-        parts.sort_by_key(|part| part.0);
+        parts.sort_by_rank(|part| part.0);
         parts
     }
 

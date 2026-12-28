@@ -23,6 +23,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{WATER_MASS, loses};
 use crate::places::Places;
+use crate::ranks::Sorts;
 use crate::rivers::{STANDS, Tier};
 use crate::torus::near;
 use crate::{Block, Point, TICK, World};
@@ -569,7 +570,7 @@ const TRICKLE: f32 = 0.002;
 
 /// What's in any of these ranges, each once.
 fn merged(mut ranges: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
-    ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ranges.sort_by_rank(|a| a.0);
     let mut merged: Vec<(f32, f32)> = Vec::new();
     for (from, to) in ranges {
         match merged.last_mut().filter(|last| last.1 >= from) {
@@ -962,7 +963,7 @@ impl World {
         let changed = gone.iter().chain(flow.near.difference(&before));
         let changed: HashSet<_> = changed.flat_map(|&pos| (0..4).map(move |s| beside(pos, s)).chain([pos])).collect();
         let mut changed: Vec<_> = changed.into_iter().collect();
-        changed.sort_by_key(|pos| (pos.x, pos.z));
+        changed.sort_by_rank(|pos| (pos.x, pos.z));
         for pos in changed {
             let stays = flow.near.contains(&pos) && before.contains(&pos);
             for (x, z) in all_columns() {
@@ -979,7 +980,7 @@ impl World {
             }
         }
         let mut new: Vec<_> = flow.near.iter().copied().filter(|pos| !before.contains(pos)).collect();
-        new.sort_by_key(|pos| (pos.x, pos.z));
+        new.sort_by_rank(|pos| (pos.x, pos.z));
         for pos in new {
             let fills = self.fills.get(&pos).into_iter().flatten();
             let soaked: HashSet<_> = fills.filter(|f| self.is_soaked(*f.0)).map(|(p, _)| in_chunk(p.x, p.z)).collect();
@@ -1056,7 +1057,7 @@ impl World {
             }
         }
         for ((pos, side), mut crossings) in found {
-            crossings.sort_by_key(|c| (c.along, c.y));
+            crossings.sort_by_rank(|c| (c.along, c.y));
             self.note_border(pos, side, crossings);
         }
     }
@@ -1079,7 +1080,7 @@ impl World {
         let all = flow.near.iter().flat_map(|&pos| self.land.springs(pos));
         flow.springs = all.filter_map(|(p, block)| Some((p, Tier::of_block(block)?))).collect();
         // In the same order each time.
-        flow.springs.sort_by_key(|(p, _)| (p.x, p.z, p.y));
+        flow.springs.sort_by_rank(|(p, _)| (p.x, p.z, p.y));
     }
 
     fn spring(&mut self, flow: &mut Flow) {
@@ -1247,7 +1248,7 @@ impl World {
                 open.extend(coming.flat_map(|column| [column, column + SIDES[side]]));
             }
         }
-        open.sort_by_key(|c| (c.x, c.y));
+        open.sort_by_rank(|c| (c.x, c.y));
         open.iter().for_each(|&column| self.add_column(flow, column));
     }
 
@@ -1498,7 +1499,7 @@ mod tests {
         chunk.set(4, 12, 1, Block::Ice);
         chunk.set(7, 11, 1, Block::Slab);
         let mut cells: Vec<_> = dry_under_water(&chunk).collect();
-        cells.sort_by_key(|p| (p.x, p.y));
+        cells.sort_by_rank(|p| (p.x, p.y));
         assert_eq!(cells, [IVec3::new(1, 10, 1), IVec3::new(1, 11, 1), IVec3::new(4, 11, 1)]);
     }
 

@@ -2,6 +2,7 @@
 //! becomes of other things that lie somewhere: ore in a cast, wood in a pot, and grain in a mill.
 
 use crate::charcoal::{CHARS_AT, POT_HOLDS};
+use crate::ranks::Sorts;
 use crate::{Berry, Block, Cure, DAY, Item, Metal, Vessel};
 use serde::{Deserialize, Serialize};
 
@@ -205,7 +206,7 @@ impl Pile {
         } else {
             self.0.push(new);
         }
-        self.0.sort_by(|a, b| b.rot.total_cmp(&a.rot));
+        self.0.sort_by_rank(|a| std::cmp::Reverse(a.rot));
     }
 
     /// Take as many as that, or all there are, the oldest first.
@@ -230,7 +231,7 @@ impl Pile {
         fresh.count -= old.count;
         self.0.push(old);
         self.0.retain(|b| b.count > 0);
-        self.0.sort_by(|a, b| b.rot.total_cmp(&a.rot));
+        self.0.sort_by_rank(|a| std::cmp::Reverse(a.rot));
         true
     }
 

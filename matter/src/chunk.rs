@@ -1,5 +1,6 @@
 //! The chunks that the world is cut up into: where each is, and which columns are in it.
 
+use crate::ranks::Sorts;
 use crate::torus::{AROUND, wrap_cell};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -85,7 +86,7 @@ impl ChunkPos {
     /// Every position within `radius`, nearest first.
     pub fn within(self, radius: i32) -> Vec<Self> {
         let mut all: Vec<_> = self.around(radius).collect();
-        all.sort_by_key(|p| p.distance_squared(self));
+        all.sort_by_rank(|p| p.distance_squared(self));
         all
     }
 

@@ -7,6 +7,7 @@ use super::real::swims;
 use super::{ALL, Region, Regions, SIDE, Shared, beside, herds, regrown, spots, spots_beside};
 use crate::Flat;
 use crate::chunk::ChunkPos;
+use crate::ranks::Sorts;
 use std::collections::BTreeMap;
 
 /// A region, and whether it's the part of it that's loaded.
@@ -332,7 +333,7 @@ impl Regions {
         out.sort_unstable();
         out.dedup();
         let far = |i: &usize| herds::middle(*i).distance(at);
-        out.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        out.sort_by_rank(far);
         out.truncate(NEAREST);
         let i = out[(self.random.next() * out.len() as f32) as usize];
         Some(self.somewhere_in(kind, (i, to.0)))

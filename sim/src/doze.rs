@@ -7,6 +7,7 @@
 use crate::animals::{Animal, Animals, Kind};
 use crate::ecology::wants_player;
 use crate::players::Crowd;
+use crate::ranks::Sorts;
 use crate::{Sim, jobs};
 
 /// Animals this close to a player who sleeps go on as always, in blocks.
@@ -37,7 +38,7 @@ impl Animals {
             }
         }
         // The others stay in order.
-        self.all.sort_by_key(|a| !a.dozes);
+        self.all.sort_by_rank(|a| !a.dozes);
     }
 
     /// Take out those that doze.

@@ -15,6 +15,7 @@ mod territory;
 
 use crate::damage::{Harm, Victim};
 use crate::places::same;
+use crate::ranks::Sorts;
 pub(crate) use away::{Colony, Ground};
 use away::{Forecast, Wilds};
 pub(crate) use territory::is_lair;
@@ -799,7 +800,7 @@ impl Sim {
         let range = || -reach..=reach;
         let cells = range().flat_map(|x| range().flat_map(move |y| range().map(move |z| IVec3::new(x, y, z))));
         let mut cells: Vec<_> = cells.filter(|c| c.as_vec3().length() <= size).collect();
-        cells.sort_by_key(|c| (c.y, c.length_squared()));
+        cells.sort_by_rank(|c| (c.y, c.length_squared()));
         // Not its own egg, nor what bees or birds live in.
         let is_home = |b: Block| b.is_nest() || b.is_hive();
         let gives_way = |b: Block| (b.can_be_crushed() && !is_home(b)) || b == Block::Water;

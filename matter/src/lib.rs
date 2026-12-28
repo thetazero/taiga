@@ -35,6 +35,7 @@ pub mod places;
 pub mod placing;
 pub mod point;
 pub mod rails;
+pub mod ranks;
 pub mod reach;
 pub mod saplings;
 pub mod shape;

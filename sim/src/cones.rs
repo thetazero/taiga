@@ -5,6 +5,7 @@
 use crate::chunk::Chunk;
 use crate::generate::{Species, Tree};
 use crate::noise::place_hash01;
+use crate::ranks::Sorts;
 use crate::saplings::around;
 use crate::torus::wrap;
 use crate::{Block, ChunkPos, World};
@@ -66,7 +67,7 @@ impl World {
             }
         }
         // Branches of several trees can be in the same column.
-        spots.sort_unstable_by_key(|p| (p.x, p.z, p.y));
+        spots.sort_by_rank(|p| (p.x, p.z, p.y));
         spots.dedup();
         spots
     }
@@ -158,8 +159,8 @@ mod tests {
         let mut sim = settled();
         let (mut hang, mut spots) = around_player(&sim);
         let key = |p: &IVec3| (p.x, p.z, p.y);
-        hang.sort_unstable_by_key(key);
-        spots.sort_unstable_by_key(key);
+        hang.sort_by_rank(key);
+        spots.sort_by_rank(key);
         assert!(hang.len() > 10 && hang == spots, "{} in {} spots", hang.len(), spots.len());
         hang.iter().for_each(|p| sim.world.take_cones(*p, 1));
         assert!(around_player(&sim).0.is_empty());

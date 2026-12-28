@@ -9,6 +9,7 @@ use crate::generate::{
 use crate::land::Made;
 use crate::noise::place_hash01;
 use crate::plants::{is_deep_shade, open_sky};
+use crate::ranks::Sorts;
 use crate::torus::{self, wrap_chunk};
 use crate::{Block, Land, boulders, caves, coal, copper, craters, dark, depths, grass, iron, lairs, rock};
 use glam::IVec3;
@@ -410,7 +411,7 @@ mod tests {
             .flat_map(|x| (-5..5).map(move |z| (x * 800, z * 800)))
             .map(|(x, z)| (crate::copper::richness(seed, x, z), ChunkPos::of_block(x, z)))
             .collect();
-        squares.sort_by(|a, b| a.0.total_cmp(&b.0));
+        squares.sort_by_rank(|a| a.0);
         let around = |squares: &[(f32, ChunkPos)]| {
             let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 6)).collect();
             (all.iter().map(|c| c.0).sum::<f32>() / all.len() as f32, all.iter().map(|c| c.1).sum::<u32>())
@@ -429,7 +430,7 @@ mod tests {
         };
         // Where there's a lot.
         let mut north: Vec<_> = (-40..40).map(|x| (x * 400, -11_000)).collect();
-        north.sort_by(|a, b| crate::iron::richness(1, b.0, b.1).total_cmp(&crate::iron::richness(1, a.0, a.1)));
+        north.sort_by_rank(|a| std::cmp::Reverse(crate::iron::richness(1, a.0, a.1)));
         let found: Vec<_> = north[..4].iter().map(|&(x, z)| iron(x, z)).collect();
         assert!(found.iter().sum::<usize>() > 100, "{found:?}");
         for z in [-1500, 0, 4000] {

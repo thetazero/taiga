@@ -4,6 +4,7 @@
 
 use crate::generate::{GIANT_REACH, Species, TREE_CELL, TREE_REACH, Tree, ground, is_wet, usual_tree};
 use crate::noise::{place_hash, place_hash01};
+use crate::ranks::Sorts;
 use crate::soil::Soil;
 use crate::{Block, boulders, caves};
 use glam::{IVec3, Vec2};
@@ -521,7 +522,7 @@ mod tests {
             let part = |(x, z, logs): (i32, i32, i32)| Tree { x, z, height: logs + species.tip(), species, ..tree };
             let alone = Tree { x: 12, species, ..tree };
             let mut trees: Vec<_> = tree.stems().map(part).chain([alone]).collect();
-            trees.sort_by_key(|t| (t.x, t.z));
+            trees.sort_by_rank(|t| (t.x, t.z));
             find(&mut trees);
             assert_eq!(trees, [tree, alone]);
         }

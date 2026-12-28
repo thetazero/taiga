@@ -5,6 +5,7 @@
 //! has no curves.
 
 use crate::block::{Table, WAYS};
+use crate::ranks::Sorts;
 use crate::{Block, Metal};
 use glam::{IVec3, Vec3};
 use std::f32::consts::FRAC_PI_2;
@@ -143,7 +144,7 @@ impl Track {
             let alone = self.legs.iter().find(is_alone);
             routes.extend(alone.map(|&leg| Route { legs: [leg, Leg { way: -leg.way, to: None }], evenly }));
         }
-        routes.sort_by_key(Route::is_bend);
+        routes.sort_by_rank(Route::is_bend);
         routes
     }
 
