@@ -206,7 +206,7 @@ pub fn is_night(time: f64) -> bool {
 
 /// The share of winter's nights with northern lights, if it's clear, and the days from when they're bright to when
 /// they're faint.
-pub const AURORA_NIGHTS: f32 = 0.6;
+pub const AURORA_NIGHTS: f32 = 0.2;
 const AURORA_CHANGES: f64 = 0.08;
 /// How faint they get on such a night.
 const AURORA_FAINT: f32 = 0.35;
