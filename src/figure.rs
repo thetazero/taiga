@@ -221,7 +221,8 @@ mod tests {
             let mut inventory = Inventory::default();
             let [hat, coat, trousers, boots] = set;
             let pieces = [hat, coat, trousers, boots, Item::Armor(taiga_sim::Metal::Iron), Item::Skis];
-            for item in (0..6).filter(|i| worn >> i & 1 > 0).map(|i| pieces[i]) {
+            // Skis and boots go in the same place.
+            for item in (0..6).filter(|i| worn >> i & 1 > 0 && !(*i == 3 && worn >> 5 > 0)).map(|i| pieces[i]) {
                 inventory.add(item, 1);
                 inventory.send_across(0);
                 assert!(inventory.wears(item));

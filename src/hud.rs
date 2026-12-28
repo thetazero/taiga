@@ -20,7 +20,7 @@ use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{
     ALL_SLOTS, ARMOR, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory, Item, Metal,
-    OFF_HAND, ON_CURSOR, Point, SKIS, SLOTS, Season, Sim,
+    OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
 };
 
 #[repr(C)]
@@ -724,8 +724,8 @@ impl Layout {
         Self { scale, size: Vec2::new(window.0 as f32, window.1 as f32) / scale, chest: false }
     }
 
-    /// The top left of a slot: the off-hand and the hotbar at the bottom of the screen, and the rest in rows above it, with clothes,
-    /// armor and skis beside those, and a chest above.
+    /// The top left of a slot: the off-hand and the hotbar at the bottom of the screen, and the rest in rows above it, with clothes and
+    /// armor beside those, and a chest above.
     pub fn slot(&self, i: usize) -> Vec2 {
         // In the middle, but clear of the vitals, with the off-hand in between.
         let off_hand = SLOT + 8.0;
@@ -741,10 +741,6 @@ impl Layout {
         if i == ARMOR {
             // On the other side of the player, next to the coat.
             return self.slot(CLOTHES_FROM + 1) - Vec2::new(FIGURE.x + SLOT, 0.0);
-        }
-        if i == SKIS {
-            // The same, next to the boots.
-            return self.slot(ARMOR - 1) - Vec2::new(FIGURE.x + SLOT, 0.0);
         }
         if i >= CLOTHES_FROM {
             // Clear of the vitals too.
@@ -946,11 +942,7 @@ fn slot(ui: &mut Painter, seen: &Inventory, layout: &Layout, i: usize, open: Opt
     ui.rect(at.x, at.y, SLOT - 2.0, SLOT - 2.0, color);
     if (CLOTHES_FROM..ALL_SLOTS).contains(&i) && seen.at(i).is_none() {
         // What goes there.
-        let usual = match i {
-            ARMOR => Item::Armor(Metal::Iron),
-            SKIS => Item::Skis,
-            _ => CLOTHES[i - CLOTHES_FROM],
-        };
+        let usual = CLOTHES.get(i - CLOTHES_FROM).copied().unwrap_or(Item::Armor(Metal::Iron));
         ui.item(at + Vec2::new(3.0, 1.0), 18.0, usual, [75; 3]);
     }
     stack(ui, seen, at, i);

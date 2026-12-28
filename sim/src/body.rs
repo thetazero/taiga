@@ -22,8 +22,6 @@ pub(crate) const WADES: f32 = 1.5;
 const BREAKS_FALLS: f32 = 5.0;
 /// How much of their speed those have who are all in it.
 const DEEP: f32 = 0.2;
-/// How fast someone on skis has to fall to break into it, in blocks per second: faster than after a jump.
-const BREAKS_IN: f32 = 10.0;
 
 /// What loose snow is to a body.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,11 +47,6 @@ pub(crate) fn slowed(on_top: f32, under: f32) -> f32 {
 /// Whether someone who moves up at this speed goes on down through loose snow: faster than it lifts them.
 pub(crate) fn plunges(speed: f32) -> bool {
     speed < -WADES
-}
-
-/// The same of someone on skis who's still over it.
-pub(crate) fn breaks_in(speed: f32) -> bool {
-    speed < -BREAKS_IN
 }
 
 /// How fast someone still falls who got this much deeper into loose snow.
@@ -292,15 +285,16 @@ fn free_among(parts: impl Iterator<Item = Part>, (min, max): (Vec3, Vec3), axis:
 }
 
 /// Try to get further along an axis than `moved` by stepping up. `free` is how much of a distance along an axis it can go
-/// from somewhere. Returns how far it gets then.
+/// from somewhere, and `high` how high a step may be. Returns how far it gets then.
 pub(crate) fn step_up(
     pos: &mut Point,
     (axis, wanted): (usize, f32),
     moved: f32,
+    high: f32,
     free: impl Fn(Point, usize, f32) -> f32,
 ) -> f32 {
     let start = *pos;
-    pos.y += free(*pos, 1, STEP);
+    pos.y += free(*pos, 1, high);
     let further = free(*pos, axis, wanted);
     if further.abs() <= moved.abs() {
         *pos = start;

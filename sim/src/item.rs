@@ -111,7 +111,7 @@ pub enum Item {
     WoolSweater,
     WoolTrousers,
     FeltBoots,
-    /// Worn under boots, on top of loose snow.
+    /// Worn instead of boots, to glide over snow: see `skis`.
     Skis,
     /// Out of nests.
     Egg,
@@ -361,7 +361,7 @@ impl Item {
     pub fn worn_in(self) -> Option<usize> {
         match self {
             Item::Armor(_) => return Some(ARMOR),
-            Item::Skis => return Some(SKIS),
+            Item::Skis => return Some(FEET),
             _ => {}
         }
         let place = |set: [Item; 4]| set.iter().position(|&c| c == self);
@@ -403,7 +403,7 @@ impl Item {
             Item::Shears => Some(40),
             // In tenths of damage.
             Item::Armor(_) => Some(self.armor_lasts()),
-            // In seconds of skiing.
+            // In seconds of gliding over snow.
             Item::Skis => Some(2400),
             // In seconds in the cold: 5 days.
             _ if self.worn_in().is_some() => Some(4800),
@@ -473,11 +473,11 @@ pub const FUR_CLOTHES: [Item; 4] = [Item::FurHat, Item::FurCoat, Item::FurTrouse
 pub const WOOL_CLOTHES: [Item; 4] = [Item::WoolHat, Item::WoolSweater, Item::WoolTrousers, Item::FeltBoots];
 pub const LINEN_CLOTHES: [Item; 4] = [Item::LinenHat, Item::LinenShirt, Item::LinenTrousers, Item::LinenShoes];
 pub const CLOTHES_FROM: usize = OFF_HAND + 1;
+/// The last of those, for boots, or skis instead.
+pub(crate) const FEET: usize = CLOTHES_FROM + 3;
 /// Then that of armor, which is worn over them.
 pub const ARMOR: usize = CLOTHES_FROM + CLOTHES.len();
-/// Then that of skis, which boots fit on.
-pub const SKIS: usize = ARMOR + 1;
-pub const ALL_SLOTS: usize = SKIS + 1;
+pub const ALL_SLOTS: usize = ARMOR + 1;
 /// And last, what the cursor holds while the inventory is open. Nothing gets there by itself either.
 pub const ON_CURSOR: usize = ALL_SLOTS;
 /// While a chest is open, its slots come after that.
@@ -1121,12 +1121,14 @@ impl Inventory {
 
     /// Wear clothes for a second. Returns whether any wore out.
     pub(crate) fn wear_clothes(&mut self) -> bool {
-        (CLOTHES_FROM..ARMOR).fold(false, |tore, i| self.wear_in(i, 1) || tore)
+        let warm = |item: Item| item != Item::Skis;
+        let worn = (CLOTHES_FROM..ARMOR).filter(|&i| self.slots[i].is_some_and(|s| warm(s.0))).collect::<Vec<_>>();
+        worn.into_iter().fold(false, |tore, i| self.wear_in(i, 1) || tore)
     }
 
-    /// Wear skis for a second on snow. Returns whether they broke.
-    pub(crate) fn wear_skis(&mut self) -> bool {
-        self.wear_in(SKIS, 1)
+    /// Wear skis by this much, if they're worn. Returns whether they broke.
+    pub(crate) fn wear_skis(&mut self, by: u32) -> bool {
+        self.wears(Item::Skis) && self.wear_in(FEET, by)
     }
 
     /// What armor lets through of something that hits the player, which wears it by all of the damage. Also returns whether
@@ -1881,19 +1883,20 @@ mod tests {
     }
 
     #[test]
-    fn skis_go_under_boots_and_only_wear_by_themselves() {
+    fn skis_and_boots_trade_places_and_skis_only_wear_by_themselves() {
         let mut inventory = Inventory::default();
-        for item in [Item::FurBoots, Item::Skis, Item::Skis] {
+        for item in [Item::FurBoots, Item::Skis] {
             inventory.add(item, 1);
-            inventory.send_across(0);
         }
-        assert!(inventory.wears(Item::FurBoots) && inventory.wears(Item::Skis));
+        inventory.put_on(Item::FurBoots);
+        inventory.put_on(Item::Skis);
+        assert!(inventory.wears(Item::Skis) && inventory.slots()[1] == Some((Item::FurBoots, 1)));
         inventory.wear_clothes();
-        assert_eq!([ARMOR - 1, SKIS].map(|slot| inventory.worn()[slot]), [1, 0]);
-        // The other pair is put on then.
-        let lasts = Item::Skis.durability().unwrap();
-        assert_eq!((1..=lasts).find(|_| inventory.wear_skis()), Some(lasts));
-        assert!(inventory.wears(Item::Skis) && inventory.count(Item::Skis) == 1);
+        assert_eq!(inventory.worn()[FEET], 0);
+        assert!(!inventory.wear_skis(5) && inventory.worn()[FEET] == 5);
+        inventory.put_on(Item::FurBoots);
+        assert!(inventory.wears(Item::FurBoots) && !inventory.wear_skis(5));
+        assert_eq!(inventory.condition_in(FEET), Some(1.0));
     }
 
     #[test]

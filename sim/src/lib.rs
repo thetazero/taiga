@@ -138,6 +138,7 @@ pub mod server;
 pub mod shape;
 pub mod signs;
 mod skies;
+pub mod skis;
 pub mod sleds;
 mod sleep;
 mod slides;
@@ -199,7 +200,7 @@ pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use item::{
     ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
-    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SKIS, SLOTS,
+    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
     TALLOW_CANDLE, TORCH, WOOL_CLOTHES,
 };
 pub use key::{Key, Me, keep_secret};
@@ -729,8 +730,8 @@ impl Sim {
                 self.make_noise(Sound::Tear, self.player.pos + glam::Vec3::Y);
             }
         }
-        if wears && self.is_skiing() && self.inventory.wear_skis() {
-            self.make_noise(Sound::Snap, self.player.pos);
+        if wears {
+            self.wear_skis();
         }
         let exertion = match self.doing.walk {
             glam::Vec2::ZERO => 0.0,
@@ -769,12 +770,6 @@ impl Sim {
             && !self.heat.here.in_water
             && !self.player.hangs(&self.world)
             && !self.sleds.iter().any(|sled| sled.rider == Some(self.id))
-    }
-
-    /// Whether the player goes over loose snow on skis.
-    fn is_skiing(&self) -> bool {
-        let walks = self.doing.walk != glam::Vec2::ZERO && self.walks();
-        walks && self.player.skis && self.player.snow_underfoot(&self.world).is_some()
     }
 
     /// Have the player be as slow, and stay as high up on snow, as what they carry and wear makes them.
@@ -826,6 +821,7 @@ impl Sim {
     fn lie_still(&mut self) {
         self.steps.clear();
         (self.player.previous_pos, self.player.turned) = (self.player.pos, 0.0);
+        self.player.previous_rise = self.player.rise;
         self.hands.hold_still();
         self.line.iter_mut().for_each(Line::hold_still);
     }
@@ -868,6 +864,10 @@ impl Sim {
         let damage = vitals::fall_damage(self.player.fell);
         if damage > 0.0 {
             self.damage_player(Damage::Pure, damage, vitals::FELL);
+        }
+        let damage = vitals::fall_damage(self.player.crashed);
+        if damage > 0.0 {
+            self.damage_player(Damage::Physical, damage, vitals::CRASHED);
         }
     }
 

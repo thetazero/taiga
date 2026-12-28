@@ -28,7 +28,7 @@ fn a_set_is_made_of_a_few_leather_fur_wool_or_linen() {
     inventory.add(Item::Wool, 7);
     inventory.add(Item::Flax, 14);
     inventory.craft_all(RECIPES.iter().find(|r| r.makes.0 == Item::Linen).unwrap());
-    let is_worn = |item: Item| item.worn_in().is_some_and(|i| i != ARMOR);
+    let is_worn = |item: Item| item != Item::Skis && item.worn_in().is_some_and(|i| i != ARMOR);
     for recipe in RECIPES.iter().filter(|r| r.group == Group::Clothes && is_worn(r.makes.0)) {
         assert!(inventory.craft(recipe));
     }

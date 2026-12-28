@@ -26,6 +26,7 @@ pub(crate) const BURNED: &str = "You burned to death.";
 pub(crate) const CHOKED: &str = "You choked on smoke.";
 pub(crate) const SUFFOCATED: &str = "You suffocated.";
 pub(crate) const FELL: &str = "You fell to your death.";
+pub(crate) const CRASHED: &str = "You skied into something.";
 pub(crate) const CRUSHED: &str = "You were crushed.";
 pub(crate) const STARVED: &str = "You starved.";
 /// Only animals do.
@@ -43,7 +44,7 @@ pub(crate) fn death_named(death: &str) -> &'static str {
         KILLED_BY_OWN,
         STUNG,
     ];
-    let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRUSHED].into_iter().chain(attacked);
+    let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRASHED, CRUSHED].into_iter().chain(attacked);
     deaths.into_iter().find(|d| *d == death).unwrap_or(FROZE)
 }
 

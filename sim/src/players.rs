@@ -68,6 +68,7 @@ pub struct Motion {
     velocity: Vec3,
     on_ground: bool,
     fell: f32,
+    crashed: f32,
     rise: f32,
     crouched: f32,
     hold: Option<Hold>,
@@ -75,21 +76,22 @@ pub struct Motion {
 
 impl Motion {
     pub(crate) fn of(player: &Player) -> Self {
-        let Player { pos, velocity, on_ground, fell, rise, crouched, hold, .. } = *player;
-        Self { pos, velocity, on_ground, fell, rise, crouched, hold }
+        let Player { pos, velocity, on_ground, fell, crashed, rise, crouched, hold, .. } = *player;
+        Self { pos, velocity, on_ground, fell, crashed, rise, crouched, hold }
     }
 
     pub(crate) fn give(self, player: &mut Player) {
-        let Self { pos, velocity, on_ground, fell, rise, crouched, hold } = self;
+        let Self { pos, velocity, on_ground, fell, crashed, rise, crouched, hold } = self;
         (player.pos, player.velocity, player.on_ground) = (pos, velocity, on_ground);
+        player.crashed = crashed;
         (player.fell, player.rise, player.crouched, player.hold) = (fell, rise, crouched, hold);
     }
 }
 
 impl Motion {
     fn is_finite(&self) -> bool {
-        let Self { pos, velocity, fell, rise, crouched, .. } = self;
-        pos.raw().is_finite() && velocity.is_finite() && (fell + rise + crouched).is_finite()
+        let Self { pos, velocity, fell, crashed, rise, crouched, .. } = self;
+        pos.raw().is_finite() && velocity.is_finite() && (fell + crashed + rise + crouched).is_finite()
     }
 
     /// Whether that's somewhere a client may have its player, who was last known to be here.
@@ -647,8 +649,8 @@ impl Sim {
     /// Where the player ended up after what they did since the last tick, and what they do in this one.
     pub(crate) fn take_steps(&mut self) {
         self.notice_move();
-        let from = self.player.pos;
-        let mut fell = 0.0_f32;
+        let (from, risen) = (self.player.pos, self.player.rise);
+        let (mut fell, mut crashed) = (0.0_f32, 0.0_f32);
         self.notice_carried();
         let steps = std::mem::take(&mut self.steps);
         if let Some(last) = steps.last() {
@@ -665,15 +667,17 @@ impl Sim {
                     None => self.walk(&step.input),
                 }
                 fell = fell.max(self.player.fell);
+                crashed = crashed.max(self.player.crashed);
             }
         } else {
             let doing = self.doing;
             self.walk(&doing);
-            fell = self.player.fell;
+            (fell, crashed) = (self.player.fell, self.player.crashed);
             // Whatever their own computer has by now is of no use.
             self.moves += 1;
         }
-        (self.player.previous_pos, self.player.fell) = (from, fell);
+        (self.player.previous_pos, self.player.previous_rise) = (from, risen);
+        (self.player.fell, self.player.crashed) = (fell, crashed);
         self.left_at = Some((self.player.pos, self.player.velocity));
     }
 
