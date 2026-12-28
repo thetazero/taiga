@@ -37,7 +37,7 @@ impl Block {
 
 impl World {
     /// Where a stick that comes off a tree in this column lands.
-    fn under_tree(&self, x: i32, z: i32) -> Option<IVec3> {
+    pub(crate) fn under_tree(&self, x: i32, z: i32) -> Option<IVec3> {
         let mut p = IVec3::new(x, HEIGHT - 1, z);
         let mut tree = false;
         loop {
@@ -46,7 +46,8 @@ impl World {
             tree |= leaves(p);
             let passes = block == Block::Air || leaves(p) || (block.is_snow() && leaves(p - IVec3::Y));
             if !passes || p.y == 0 {
-                let lands = tree && block.holds_sticks() && !block.is_log();
+                // Roots are too low for what lies in the cell over them.
+                let lands = tree && block.holds_sticks() && !block.is_log() && !block.is_roots();
                 let above = p + IVec3::Y;
                 return (lands && self.at(above) == Some(Block::Air)).then_some(above);
             }

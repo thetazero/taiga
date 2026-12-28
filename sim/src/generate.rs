@@ -1054,6 +1054,11 @@ fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     Some(giants::with_room(seed, tree, size, soil))
 }
 
+/// Decides how high a tree gets that grows in a column, of those of its kind.
+pub(crate) fn size_in(seed: u32, x: i32, z: i32) -> i32 {
+    (place_hash(seed ^ 0x9120, x, z) % 256) as i32
+}
+
 /// The same if each had as little room as most, with its `size` and the soil it's on.
 pub(crate) fn usual_tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Tree, i32, Soil)> {
     let h = place_hash(seed ^ 0x7EE, cell_x * TREE_CELL, cell_z * TREE_CELL);
@@ -1129,6 +1134,8 @@ pub(crate) fn usual_tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Tree, i
         }
         _ => 1.0,
     };
+    // Those that get higher with more room are as high as they'd be if they were planted here, or they'd go on growing.
+    let size = if species.giant().is_some() { size_in(seed, x, z) } else { size };
     let height = species.grown(species.height(seed, size, (x, y, z)), fit);
     Some((Tree { x, y, z, height, species }, size, soil))
 }

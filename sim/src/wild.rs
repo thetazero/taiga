@@ -71,10 +71,10 @@ struct Top {
 }
 
 /// Whether things grow under it as if it weren't there. Loose snow is gone when they do, though it may lie there when a chunk
-/// catches up. What's packed is a roof.
+/// catches up. What's packed is a roof. The limbs of giants aren't.
 fn is_over(block: Block) -> bool {
     let is_loose_snow = block.lying_snow().is_some_and(|(_, packed)| !packed);
-    block == Block::Air || block.is_leaves() || block.is_plant() || is_loose_snow
+    block == Block::Air || block.is_leaves() || block.is_plant() || block.is_thin_log() || is_loose_snow
 }
 
 impl World {

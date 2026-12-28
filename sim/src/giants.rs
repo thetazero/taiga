@@ -445,6 +445,19 @@ mod tests {
     }
 
     #[test]
+    fn no_sticks_lie_over_roots_and_limbs_are_no_roof() {
+        let (mut sim, ground) = field();
+        assert!(sim.grow_to(ground, Block::PineSapling, Stage::Giant, 26));
+        let tree = sim.world.tree_in(ground.x, ground.z).unwrap();
+        assert!(roots(&tree).all(|(p, _)| sim.world.under_tree(p.x, p.z).is_none()));
+        let blocks = crate::saplings::blocks_of(sim.world.land.tree_seed(), &tree);
+        let limbs: Vec<_> = blocks.iter().filter(|(_, b)| b.is_thin_log()).map(|(p, _)| *p).collect();
+        let on_ground = |p: &&IVec3| !roots(&tree).any(|(root, _)| (root.x, root.z) == (p.x, p.z));
+        let limbs: Vec<_> = limbs.iter().filter(on_ground).map(|p| p.with_y(ground.y + 1)).collect();
+        assert!(!limbs.is_empty() && !limbs.iter().any(|&p| sim.world.is_under_any_roof(p)));
+    }
+
+    #[test]
     fn the_crown_gets_wider_as_it_grows() {
         let wide = |height| {
             let tree = Tree { x: 8, y: 60, z: 8, height, species: Species::GiantPine };
@@ -512,6 +525,28 @@ mod tests {
             find(&mut trees);
             assert_eq!(trees, [tree, alone]);
         }
+    }
+
+    #[test]
+    fn trees_in_new_land_are_as_high_as_they_get_there() {
+        // As many as there are around one place with some that have room.
+        let mut world = World::new(3, 1);
+        let middle = ChunkPos::of_block(16850, 5200);
+        middle.within(3).into_iter().for_each(|pos| _ = world.prepare(pos.x * 16, pos.z * 16));
+        let all: Vec<_> = middle.within(2).into_iter().flat_map(|pos| world.trees_in_chunk(pos)).collect();
+        // Those that are higher because of their room.
+        let has_extra = |t: &Tree| world.growing_in(t.x, t.z).is_some_and(|growing| world.extra(growing) > 0);
+        let all: Vec<_> = all.into_iter().filter(has_extra).collect();
+        for _ in 0..8 {
+            for tree in &all {
+                if let Some(growing) = world.growing_in(tree.x, tree.z).copied() {
+                    world.grow_tree(growing, 1.0);
+                }
+            }
+        }
+        let grew = |t: &&Tree| world.tree_in(t.x, t.z).is_some_and(|now| now.height > t.height + 1);
+        let grew: Vec<_> = all.iter().filter(grew).collect();
+        assert!(all.len() > 5 && grew.len() * 10 <= all.len(), "{} of {}: {grew:?}", grew.len(), all.len());
     }
 
     #[test]

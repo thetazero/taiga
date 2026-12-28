@@ -599,7 +599,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block.has_cones() {
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
         for Part { min, max, .. } in shape::hanging_cones(origin + p, |to| blocks.get(p + to)) {
-            add_box(&mut mesh.solid, min, max, textures::CONE, light, |p| base + p);
+            // They hang where the leaves are, if those are round.
+            let moved = rounded_at(blocks, p, ((min + max) / 2.0).with_y(max.y));
+            add_box(&mut mesh.solid, min, max, textures::CONE, light, |p| base + p + moved);
         }
         // And the leaves that they're among.
         return add_block(mesh, blocks, chunk, p, block.without_cones(), 0);
@@ -807,6 +809,17 @@ fn rounded(blocks: &Padded, corner: IVec3) -> Vec3 {
     }
     // Corners the most, edges less, and flat sides not.
     inward * [0.0, 2.0 * ROUNDED, ROUNDED, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0][count]
+}
+
+/// How far what's at some place in or on a block is moved with its corners.
+fn rounded_at(blocks: &Padded, p: IVec3, at: Vec3) -> Vec3 {
+    if !is_needles(blocks.get(p)) {
+        return Vec3::ZERO;
+    }
+    let at = at.clamp(Vec3::ZERO, Vec3::ONE);
+    let corners = (0..8).map(|i| IVec3::new(i & 1, i >> 1 & 1, i >> 2));
+    let near = |to: IVec3| (1.0 - (to.as_vec3() - at).abs()).element_product();
+    corners.map(|to| rounded(blocks, p + to) * near(to)).sum()
 }
 
 /// Add a face whose corners are lit differently, by how far right and up they are: -1 or 1.
@@ -2313,6 +2326,20 @@ mod tests {
         let steps = (0..100).map(|i| time + f64::from(i) / 144.0);
         let all: Vec<_> = steps.map(|time| wave(time, 2.5, 1.0)).collect();
         assert!(all.windows(2).all(|w| w[0] != w[1] && (w[0] - w[1]).abs() < 0.02));
+    }
+
+    #[test]
+    fn cones_hang_on_round_needles() {
+        let around = [(IVec3::X, Block::PineLeaves), (IVec3::NEG_X, Block::PineLeaves)];
+        let points = seen(Block::PineCones, &around, 0);
+        // Where its needles end, along z.
+        let end = seen(Block::PineLeaves, &around, 0).iter().map(|p| p.z).fold(0.0, f32::max);
+        let cone = shape::hanging_cones(P, |to| around.iter().find(|a| a.0 == to).map_or(Block::Air, |a| a.1));
+        let out = cone.iter().map(|c| c.max.z).fold(0.0, f32::max);
+        let seen_out = points.iter().map(|p| p.z).fold(0.0, f32::max);
+        assert!(out > 1.1 && end < 0.9, "{out} {end}");
+        // As far out of the needles as out of a whole block.
+        assert!((seen_out - end - (out - 1.0)).abs() < 0.03, "{seen_out} {end} {out}");
     }
 
     #[test]

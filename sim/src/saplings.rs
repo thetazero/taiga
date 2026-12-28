@@ -3,7 +3,7 @@
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::forage::stumps_in;
-use crate::generate::{GIANT_REACH, Species, Tree};
+use crate::generate::{GIANT_REACH, Species, Tree, size_in};
 use crate::giants::{self, GOOD_SOIL, LEAST_GIANT, ROOM};
 use crate::land::Made;
 use crate::noise::{place_hash, place_hash01};
@@ -242,7 +242,7 @@ impl Growing {
 
     /// How high it is halfway to being full-grown, like young trees that were generated.
     fn young_height(&self, seed: u32) -> i32 {
-        let size = (place_hash(seed ^ 0x9120, self.ground.x, self.ground.z) % 256) as i32;
+        let size = size_in(seed, self.ground.x, self.ground.z);
         match self.species {
             Species::BogSpruce => 3,
             Species::Larch => 5 + size % 2,
@@ -294,7 +294,7 @@ impl Growing {
             return self.most;
         }
         let IVec3 { x, y, z } = self.ground;
-        self.grown().height(seed, (place_hash(seed ^ 0x9120, x, z) % 256) as i32, (x, y, z)).max(4)
+        self.grown().height(seed, size_in(seed, x, z), (x, y, z)).max(4)
     }
 
     /// All of its blocks.
@@ -680,7 +680,7 @@ impl World {
     }
 
     /// How much higher than usual one gets where it is, before it's a giant.
-    fn extra(&self, growing: &Growing) -> i32 {
+    pub(crate) fn extra(&self, growing: &Growing) -> i32 {
         let Some(giant) = growing.species.giant().filter(|_| growing.stage != Stage::Giant) else { return 0 };
         let Some(tree) = growing.tree() else { return 0 };
         let room = self.room(&tree);
