@@ -3,7 +3,7 @@
 
 use crate::ahead::Ahead;
 use crate::chat::Said;
-use crate::hands::{Button, Use};
+use crate::hands::{Button, Did, Use, chunks_around};
 use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
 use crate::opening::Crowd;
@@ -14,8 +14,8 @@ use crate::server::{self, Link, Request, Start};
 use crate::torches::Placed;
 use crate::world::Change;
 use crate::{
-    Action, Character, Chest, Forced, Input, Inventory, Key, Me, OpenChest, Player, PlayerId, Point, Sim, TICK,
-    Waypoint,
+    Action, Character, Chest, ChunkPos, Forced, Input, Inventory, Key, Me, OpenChest, Player, PlayerId, Point, Sim,
+    TICK, Waypoint,
 };
 use glam::{IVec2, IVec3};
 use std::collections::VecDeque;
@@ -32,13 +32,14 @@ const MAX_LEFT: usize = 8;
 /// How many steps the player can be ahead of the news. If it's any later, they stop until it comes. A server elsewhere may
 /// take long, and others play on meanwhile, so that's only for when it's gone.
 const MAX_AHEAD: usize = 12;
-const MAX_AHEAD_FAR: usize = 300;
+pub(crate) const MAX_AHEAD_FAR: usize = 300;
 
 /// What's known of a world: a `Sim` of which only what's drawn and heard is there, and that's only changed by news.
 ///
 /// What the player does to what's their own shows right away, as the server will do the same. News that comes before it
 /// has heard of that has it done over again. But where their steps take them is for this side to say, unless something else
-/// moved them too. And where they place blocks, unless the server finds that it can't be: then those are gone again.
+/// moved them too. And what they place or dig out, and which doors they open, unless the server finds that it can't be: then
+/// that's put back.
 pub struct Seen {
     sim: Sim,
     /// What the server hasn't done yet, as far as known, and the number of each.
@@ -59,7 +60,7 @@ pub struct Seen {
     new_sign: Option<IVec3>,
 }
 
-/// What `Sim::foresee` and `Sim::place_ahead` can change.
+/// What `Sim::foresee`, `Sim::use_ahead` and `Sim::dig_ahead` can change.
 struct Own {
     character: Character,
     player: Player,
@@ -72,7 +73,7 @@ struct Own {
     deaths: Vec<IVec2>,
     torches: Places<IVec3, Placed>,
     signs: Places<IVec3, String>,
-    /// The chunks that something was placed in.
+    /// The chunks that they changed something in.
     chunks: Vec<ChunkNews>,
 }
 
@@ -106,14 +107,25 @@ impl Own {
         self.chunks.into_iter().for_each(|chunk| sim.world.learn_chunk(chunk));
     }
 
-    /// Place something here already. Returns where, if it's a sign.
-    fn place(&mut self, sim: &mut Sim, used: &Use, from: Motion) -> Option<IVec3> {
-        for pos in used.chunks() {
+    /// Remember these chunks, before something changes there.
+    fn keep(&mut self, sim: &Sim, chunks: impl Iterator<Item = ChunkPos>) {
+        for pos in chunks {
             if !self.chunks.iter().any(|chunk| chunk.pos == pos) {
                 self.chunks.extend(sim.world.tell_chunk(pos));
             }
         }
-        sim.place_ahead(used, from)
+    }
+
+    /// Place something here already, or open or close a door. Returns where, if it's a sign.
+    fn use_ahead(&mut self, sim: &mut Sim, used: &Use, from: Motion) -> Option<IVec3> {
+        self.keep(sim, used.chunks());
+        sim.use_ahead(used, from)
+    }
+
+    /// Dig something out here already.
+    fn dig(&mut self, sim: &mut Sim, pos: IVec3) {
+        self.keep(sim, chunks_around(pos));
+        sim.dig_ahead(pos);
     }
 }
 
@@ -155,10 +167,9 @@ impl Seen {
         while self.unheard.front().is_some_and(|(number, _)| *number <= news.heard) {
             self.unheard.pop_front();
         }
-        let (time, done, arm) = (self.sim.time, news.heard, self.sim.hands.arm.clone());
+        let (time, done, mine) = (self.sim.time, news.heard, self.sim.hands.clone());
         news.learn(&mut self.sim);
-        // That's for this side to say.
-        self.sim.hands.arm = arm;
+        let (told, heard) = (self.sim.hands.clone(), self.sim.noises.len());
         let stays = self.sim.moves == before.0 && self.sim.walks();
         let logged = self.sim.world.log().len();
         if !self.unheard.is_empty() {
@@ -169,14 +180,23 @@ impl Seen {
                 if !is_done {
                     self.sim.foresee(action);
                 }
-                if let Action::Step { went, used: Some(used), .. } = action {
-                    own.place(&mut self.sim, used, *went);
-                }
-                if let Action::Step { blow: Some(blow), .. } = action {
-                    self.sim.spend(blow);
-                }
+                let Action::Step { went, did: Did { blow, dug, used }, .. } = action else { continue };
+                blow.iter().for_each(|blow| drop(self.sim.spend(blow)));
+                dug.iter().for_each(|&pos| own.dig(&mut self.sim, pos));
+                used.iter().for_each(|used| drop(own.use_ahead(&mut self.sim, used, *went)));
             }
             self.own = Some(own);
+        }
+        // That was heard when they did it.
+        self.sim.noises.truncate(heard);
+        self.sim.hands = told;
+        // Whoever only looks on does nothing.
+        if self.actions > 0 {
+            self.sim.hands.go_on_from(mine);
+        }
+        // The server may not have heard of that yet.
+        if self.unheard.iter().any(|(_, action)| matches!(action, Action::Step { input, .. } if !input.dig)) {
+            self.sim.hands.let_go();
         }
         // Only what's different from before has to be drawn anew: also what the server didn't do.
         let ahead = self.sim.world.unlog(logged);
@@ -196,29 +216,42 @@ impl Seen {
     /// Do as much of this as can be foreseen, until the server does it. Returns what to tell that.
     fn act(&mut self, mut action: Action) -> Action {
         self.put_back();
-        let own = self.own.get_or_insert_with(|| Own::of(&self.sim));
+        self.own.get_or_insert_with(|| Own::of(&self.sim));
         self.sim.foresee(&action);
-        if let Action::Step { input, went, moves, used, blow } = &mut action {
+        if let Action::Step { input, went, moves, did } = &mut action {
             (*went, *moves) = (Motion::of(&self.sim.player), self.sim.moves);
-            *used = self.sim.places_now(&mut self.button, input);
-            if let Some(used) = used {
-                let logged = self.sim.world.log().len();
-                self.new_sign = own.place(&mut self.sim, used, *went).or(self.new_sign);
-                self.ahead.extend_from_slice(&self.sim.world.log()[logged..]);
-            }
-            *blow = self.sim.blow_now(input);
-            if let Some(blow) = blow {
-                self.blows.deal(&mut self.sim, blow, self.actions + 1);
-            }
+            *did = self.use_hands(input, *went);
         }
         self.actions += 1;
         self.unheard.push_back((self.actions, action.clone()));
         action
     }
 
+    /// What the player's hands do in the step that's the next action, from there. It shows at once, in the same order as the
+    /// server does it: see `Sim::use_hands_as`.
+    fn use_hands(&mut self, input: &Input, from: Motion) -> Did {
+        let sim = &mut self.sim;
+        let own = self.own.as_mut().expect("it's kept before anything is done");
+        let (heard, logged) = (sim.noises.len(), sim.world.log().len());
+        let moved = sim.arm_now(input);
+        let blow = moved.as_ref().and_then(|moved| moved.blow);
+        if let Some(blow) = &blow {
+            self.blows.deal(sim, blow, self.actions + 1);
+        }
+        let dug = sim.digs_now(moved.as_ref());
+        dug.iter().for_each(|&pos| own.dig(sim, pos));
+        let used = sim.uses_now(&mut self.button, input);
+        if let Some(used) = &used {
+            self.new_sign = own.use_ahead(sim, used, from).or(self.new_sign);
+        }
+        self.blows.hear(sim.noises.drain(heard..));
+        self.ahead.extend_from_slice(&sim.world.log()[logged..]);
+        Did { blow, dug, used }
+    }
+
     /// The next step that the player takes. `act` finds out where that goes.
     fn step(&self, input: Input) -> Action {
-        Action::Step { input, went: Motion::of(&self.sim.player), moves: self.sim.moves, used: None, blow: None }
+        Action::Step { input, went: Motion::of(&self.sim.player), moves: self.sim.moves, did: Did::default() }
     }
 
     fn steps_ahead(&self) -> usize {
@@ -614,7 +647,7 @@ mod tests {
     use crate::news::{NewsKnown, Roll, Teller};
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
-    use crate::{Block, ChunkPos, Guard, Item, Move, Rules, Theirs, UNNAMED, climate, made};
+    use crate::{Block, Guard, Item, Move, Rules, Sound, Theirs, UNNAMED, climate, made};
     use glam::{Vec2, Vec3};
     use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
     use std::time::Instant;
@@ -720,7 +753,7 @@ mod tests {
                     assert!(seen.world.fills.shared(&pos) == sim.world.fills.shared(&pos));
                     assert_eq!(seen.world.is_snowed(pos), sim.world.is_snowed(pos));
                 }
-                assert!(seen.player == sim.player && seen.vitals == sim.vitals && seen.hands == sim.hands);
+                assert!(seen.player == sim.player && seen.vitals == sim.vitals && seen.hands.is_as_told(&sim.hands));
                 assert!(seen.inventory == sim.inventory);
                 let rows = |sim: &Sim| sim.animals.all.iter().map(crate::Animal::row).collect::<Vec<_>>();
                 assert_eq!(rows(seen), rows(sim));
@@ -1369,13 +1402,13 @@ mod tests {
         party.does(0, Input { dig: true, ..WALK }, 1.0);
         party.all[0].paused = true;
         party.does(0, Input::default(), 0.5);
-        let (before, time) = (party.pos(0), party.server.sim.time);
+        let (before, dug) = (party.pos(0), party.server.sim.hands.digging());
         let speed = party.server.sim.player.velocity.length();
         party.all[0].paused = false;
         for _ in 0..12 {
             party.frame(1.0 / 144.0);
             let sim = &party.server.sim;
-            assert!(sim.time == time || !sim.hands.arm.dig_held, "they still dig");
+            assert!(sim.hands.digging().is_none() || sim.hands.digging() == dug, "they still dig");
         }
         // They only slide to a halt.
         let moved = party.pos(0).distance(before);
@@ -1994,6 +2027,302 @@ mod tests {
             for sim in [&test.server.sim, &test.seen.sim, &test.far.sim] {
                 assert!(look(sim) == ahead && sim.open_chest.is_none(), "{item:?} stays");
                 assert_eq!(sim.inventory.count(item), if item == ICE { 0 } else { 2 }, "{item:?}");
+            }
+        }
+    }
+
+    /// Someone who looks down at flat dirt, and what they'd dig there.
+    fn digger(delay: Option<f64>) -> (Party, usize, IVec3) {
+        let (mut party, who) = builder(delay);
+        let feet = party.pos(party.all[who].id).floor().as_ivec3();
+        fill(&mut party.server.sim, feet, (-3, -3, -3), (3, 3, 3), on_dirt);
+        party.all[who].client.act(Action::Look { right: 0.0, up: -0.9 });
+        party.play(0.5 + 4.0 * delay.unwrap_or(0.0));
+        let at = party.all[who].client.target().unwrap().pos;
+        assert_eq!(party.all[who].client.world.at(at), Some(Block::Dirt));
+        party.all[who].heard.clear();
+        (party, who, at)
+    }
+
+    /// What they and the server tell each other from now on takes this long, and then comes all at once.
+    fn stall(party: &mut Party, who: usize, seconds: f64) {
+        let delay = std::mem::replace(&mut party.all[who].delay, seconds);
+        party.play(1.0 / 30.0);
+        party.all[who].delay = delay;
+    }
+
+    /// Have them dig until it's gone for them. Returns how many seconds that took.
+    fn dig_out(party: &mut Party, who: usize, at: IVec3) -> f64 {
+        let from = party.now;
+        party.all[who].input = Input { dig: true, ..Input::default() };
+        while party.all[who].client.world.at(at) != Some(Block::Air) {
+            assert!(party.now < from + 3.0, "it's never dug out");
+            party.play(1.0 / 60.0);
+        }
+        party.all[who].input = Input::default();
+        party.now - from
+    }
+
+    #[test]
+    fn what_someone_digs_out_is_gone_at_once() {
+        for delay in CONNECTIONS {
+            let (mut party, who, at) = digger(delay);
+            let late = delay.unwrap_or(0.0);
+            let took = dig_out(&mut party, who, at);
+            assert!((0.75..0.9).contains(&took), "{delay:?}: it took {took}");
+            if late > 0.0 {
+                assert_eq!(party.server.sim.world.at(at), Some(Block::Dirt), "{delay:?}: it isn't known yet");
+            }
+            for _ in 0..(60.0 * (0.5 + 4.0 * late)) as u32 {
+                party.play(1.0 / 60.0);
+                assert_eq!(party.all[who].client.world.at(at), Some(Block::Air), "{delay:?}: it stays gone");
+            }
+            assert_eq!(party.server.sim.world.at(at), Some(Block::Air));
+            let heard = |what: fn(&Sound) -> bool| party.all[who].heard.iter().filter(|s| what(s)).count();
+            let (digs, breaks) = (heard(|s| matches!(s, Sound::Dig(_))), heard(|s| matches!(s, Sound::Break(_))));
+            assert!((3..=4).contains(&digs) && breaks == 1, "{delay:?}: heard {digs} times, and {breaks}");
+        }
+    }
+
+    #[test]
+    fn a_chest_with_something_in_it_stays_and_an_empty_one_is_dug_out() {
+        for full in [true, false] {
+            let (mut party, who, at) = digger(Some(0.15));
+            party.server.sim.world.set(at, Block::Chest);
+            if full {
+                let mut chest = Chest::default();
+                chest.items.add(Item::Rock, 1);
+                party.server.sim.chests.insert(at, chest);
+            }
+            party.play(1.0);
+            party.all[who].heard.clear();
+            party.all[who].input = Input { dig: true, ..Input::default() };
+            for _ in 0..90 {
+                party.play(1.0 / 60.0);
+                let is_there = party.all[who].client.world.at(at) == Some(Block::Chest);
+                assert!(is_there || !full, "it doesn't seem to break");
+            }
+            assert_eq!(party.all[who].client.world.at(at) == Some(Block::Chest), full);
+            let breaks = party.all[who].heard.iter().any(|s| matches!(s, Sound::Break(_)));
+            assert!(breaks != full, "that's heard if it does");
+        }
+    }
+
+    #[test]
+    fn who_only_looks_on_sees_what_the_hands_do() {
+        let mut sim = calm();
+        let at = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+        sim.world.set(at, Block::Stone);
+        sim.player.pitch = -1.5;
+        let (mut teller, mut seen) = (Teller::default(), Seen::new(2));
+        for _ in 0..10 {
+            sim.tick(&Input { dig: true, ..Input::default() });
+            seen.learn(teller.tell(&sim, Vec::new(), usize::MAX));
+        }
+        assert!(sim.hands.digging().is_some());
+        assert_eq!(seen.hands.digging(), sim.hands.digging());
+    }
+
+    #[test]
+    fn who_loads_a_crate_on_a_sled_can_dig_on_once_they_let_go() {
+        let (mut party, who, at) = digger(Some(0.4));
+        party.server.sim.world.set(at, Block::Crate);
+        let mut stored = crate::food::Stored::new(Item::Rock);
+        stored.pile.add(crate::food::Batch { rot: 0.0, count: 3 });
+        party.server.sim.crates.insert(at, stored);
+        party.server.sim.sleds.push(crate::Sled::at(at.as_vec3() + Vec3::new(2.0, 1.0, 0.5), 0.0));
+        party.play(2.0);
+        party.all[who].input = Input { dig: true, ..Input::default() };
+        let from = party.now;
+        while !party.all[who].client.hands.is_lifted() {
+            assert!(party.now < from + 5.0, "it's never loaded");
+            party.play(1.0 / 60.0);
+        }
+        assert!(party.server.sim.sleds[0].crates[0].is_some());
+        party.play(0.5);
+        assert!(
+            party.all[who].client.hands.digging().is_none(),
+            "what's behind it stays as long as they hold the button"
+        );
+        party.all[who].input = Input::default();
+        party.play(0.05);
+        party.all[who].input = Input { dig: true, ..Input::default() };
+        party.play(0.05);
+        for _ in 0..30 {
+            party.play(1.0 / 60.0);
+            let client = &party.all[who].client;
+            assert!(
+                client.hands.digging().is_some_and(|(_, progress)| progress > 0.0),
+                "it doesn't wait for the server"
+            );
+        }
+    }
+
+    /// Also as they fall, and when the server takes longer for each tick than there is.
+    #[test]
+    fn who_digs_on_and_on_digs_the_same_as_the_server() {
+        // The last one's connection stalls for 4 seconds.
+        let all = [(None, 0.0, false), (Some(0.15), 0.0, false), (Some(0.4), 0.0, false), (Some(0.05), 0.03, false)];
+        for (delay, takes, stalls) in all.into_iter().chain([(Some(0.05), 0.0, true)]) {
+            let (mut party, who, _) = digger(delay);
+            let id = PlayerId(party.all[who].id.into());
+            let feet = party.pos(party.all[who].id).floor().as_ivec3();
+            fill(&mut party.server.sim, feet, (0, -12, 0), (0, -1, 0), |_| Block::Dirt);
+            let shovel = Item::Tool(crate::Tool::Shovel, crate::Metal::Copper);
+            party.server.sim.as_player(id, |sim| {
+                sim.inventory = Inventory::default();
+                sim.inventory.add(shovel, 1);
+            });
+            party.all[who].client.act(Action::Look { right: 0.0, up: -2.0 });
+            party.play(1.0 + 4.0 * delay.unwrap_or(0.0));
+            party.takes = takes;
+            party.all[who].input = Input { dig: true, ..Input::default() };
+            let left =
+                |sim: &Sim| (1..=12).filter(|down| sim.world.at(feet - IVec3::Y * *down) == Some(Block::Dirt)).count();
+            let mut last = 12;
+            for i in 0..if stalls { 270 } else { 150 } {
+                if stalls && i == 10 {
+                    stall(&mut party, who, 4.0);
+                }
+                party.play(1.0 / 60.0);
+                let now = left(&party.all[who].client);
+                assert!(now <= last, "{delay:?}: a block came back");
+                last = now;
+            }
+            party.all[who].input = Input::default();
+            party.play(3.0);
+            assert!(last < 9, "{delay:?}: only {last} left");
+            assert_eq!([left(&party.all[who].client), left(&party.server.sim)], [last; 2], "{delay:?}, {takes}");
+            let worn = party.server.sim.as_player(id, |sim| sim.inventory.uses(shovel));
+            assert_eq!(worn, Some(party.all[who].client.inventory.uses(shovel)), "{delay:?}");
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_dug_out_after_all_is_there_again() {
+        let (mut party, who, at) = digger(Some(0.15));
+        party.does(who, Input { dig: true, ..Input::default() }, 0.75);
+        // That takes much longer.
+        party.server.sim.world.set(at, Block::Stone);
+        dig_out(&mut party, who, at);
+        party.play(1.0);
+        assert_eq!(party.all[who].client.world.at(at), Some(Block::Stone));
+        assert_eq!(party.server.sim.world.at(at), Some(Block::Stone));
+    }
+
+    /// Have them look at a place.
+    fn aim(party: &mut Party, who: usize, at: Vec3) {
+        let client = &mut party.all[who].client;
+        let mut aimed = client.player.clone();
+        aimed.look_at(at);
+        client.act(Action::Look { right: aimed.yaw - client.player.yaw, up: aimed.pitch - client.player.pitch });
+    }
+
+    #[test]
+    fn a_door_opens_at_once_and_is_heard_once() {
+        for delay in CONNECTIONS {
+            let (mut party, who, at) = digger(delay);
+            let (door, late) = (at + IVec3::Y, delay.unwrap_or(0.0));
+            party.server.sim.world.set(door, Block::Trapdoor);
+            party.play(0.5 + 4.0 * late);
+            aim(&mut party, who, door.as_vec3() + Vec3::new(0.5, 0.05, 0.5));
+            let open = Block::Trapdoor.toggled();
+            party.does(who, Input { use_held: true, ..Input::default() }, 2.0 / 60.0);
+            for i in 0..(60.0 * (0.5 + 4.0 * late)) as u32 {
+                assert_eq!(party.all[who].client.world.at(door), open, "{delay:?}, frame {i}");
+                party.play(1.0 / 60.0);
+            }
+            assert_eq!(party.server.sim.world.at(door), open);
+            let heard = party.all[who].heard.iter().filter(|s| **s == crate::Sound::Door).count();
+            assert_eq!(heard, 1, "{delay:?}");
+        }
+    }
+
+    /// What everyone relies on when the connection stalls: see `Sim::do_steps`.
+    #[test]
+    fn whatever_someone_does_while_it_stalls_comes_to_the_same() {
+        let pick = Item::Tool(crate::Tool::Pick, crate::Metal::Steel);
+        let play = |stalls: Option<f64>| {
+            let (mut party, who, at) = digger(Some(0.05));
+            let (id, feet) = (PlayerId(party.all[who].id.into()), party.pos(party.all[who].id).floor().as_ivec3());
+            let (door, chest) = (feet + IVec3::X * 2, feet - IVec3::X * 2);
+            let world = &mut party.server.sim.world;
+            world.set(at, Block::Stone);
+            world.set(door, Block::Trapdoor);
+            world.set(chest, Block::Chest);
+            party.server.sim.as_player(id, |sim| {
+                sim.inventory = Inventory::default();
+                sim.inventory.add(pick, 1);
+                sim.inventory.add(Item::Block(Block::Planks), 20);
+            });
+            party.play(1.0);
+            if let Some(seconds) = stalls {
+                stall(&mut party, who, seconds);
+            }
+            let click = |party: &mut Party| {
+                party.does(who, Input { use_held: true, ..Input::default() }, 3.1 / 60.0);
+                party.does(who, Input::default(), 3.1 / 60.0);
+            };
+            // They dig with the pick, throw it at their feet and take it up again, fill the hole, and then use a trapdoor and a chest.
+            dig_out(&mut party, who, at);
+            party.all[who].client.act(Action::Throw { all: true });
+            party.all[who].client.act(Action::Move(Move::Select(1)));
+            click(&mut party);
+            aim(&mut party, who, door.as_vec3() + Vec3::new(0.5, 0.9, 0.5));
+            click(&mut party);
+            aim(&mut party, who, chest.as_vec3() + Vec3::new(0.5, 0.6, 0.5));
+            click(&mut party);
+            party.play(5.0);
+            let client = &*party.all[who].client;
+            party.server.sim.as_player(id, |sim| {
+                let look = |sim: &Sim| {
+                    let has = [pick, Item::Block(Block::Planks)].map(|item| sim.inventory.count(item));
+                    ([at, door].map(|p| sim.world.at(p)), has, sim.open_chest.is_some())
+                };
+                assert_eq!(look(client), look(sim), "{stalls:?}: both have the same");
+                look(sim)
+            })
+        };
+        let all = [None, Some(1.0), Some(3.0)].map(play);
+        let done = ([Some(Block::Planks), Block::Trapdoor.toggled()], [1, 19], true);
+        assert_eq!(all, [Some(done); 3]);
+    }
+
+    /// How long the server's longest tick is, and a client's longest frame, when someone digs on and on and the connection
+    /// stalls: `cargo test --release -p taiga-sim --lib report_digging -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "it's a report"]
+    fn report_digging() {
+        for (delay, seconds) in [(0.15, 0.0), (0.4, 0.0), (0.05, 4.5)] {
+            let (mut party, who, at) = digger(Some(delay));
+            fill(&mut party.server.sim, at, (0, -30, 0), (0, 0, 0), |_| Block::Dirt);
+            let from = party.pos(party.all[who].id);
+            party.server.sim.animals.all = (0..300)
+                .map(|i| Animal::at(Kind::Deer, from + Vec3::new((i % 20) as f32 + 9.0, 0.0, (i / 20) as f32)))
+                .collect();
+            party.play(2.0);
+            if seconds > 0.0 {
+                stall(&mut party, who, seconds);
+            }
+            party.all[who].input = Input { dig: true, ..Input::default() };
+            let (mut frames, mut ticks) = (Vec::new(), Vec::new());
+            for _ in 0..600 {
+                let begun = Instant::now();
+                party.server.tick();
+                ticks.push(begun.elapsed().as_secs_f64() * 1000.0);
+                let begun = Instant::now();
+                party.all[who].frame(party.now, 1.0 / 60.0);
+                frames.push(begun.elapsed().as_secs_f64() * 1000.0);
+                let friend = &mut party.all[who];
+                friend.is_told(party.now);
+                while friend.to_server.front().is_some_and(|heard| heard.0 <= party.now) {
+                    party.server.hear(friend.to_server.pop_front().unwrap().1);
+                }
+                party.now += 1.0 / 60.0;
+            }
+            for (what, all) in [("server's tick", &mut ticks), ("client's frame", &mut frames)] {
+                all.sort_by(f64::total_cmp);
+                println!("{delay} s late, stalls {seconds} s: {what} {:.3} ms, longest {:.2}", all[300], all[599]);
             }
         }
     }

@@ -616,7 +616,8 @@ impl Connection {
             _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
             _ => CHUNKS,
         };
-        let mut news = self.teller.tell_with(sim, noises.to_vec(), most, (self.client != HERE).then_some(roll));
+        let noises = noises.iter().filter(|noise| noise.foretold != Some(self.player)).copied().collect();
+        let mut news = self.teller.tell_with(sim, noises, most, (self.client != HERE).then_some(roll));
         (news.heard, news.loading) = (self.heard, loading);
         news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
         (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
@@ -785,7 +786,7 @@ impl Server {
             let late = std::mem::replace(&mut self.next, next);
             let lost = self.next.saturating_sub(late).as_secs_f32();
             for connection in &mut self.connections {
-                self.sim.as_player(connection.player, |sim| sim.hands.owes.wait(lost));
+                self.sim.as_player(connection.player, |sim| sim.hands.limits.wait(lost));
                 if connection.client != HERE {
                     connection.lose(lost);
                 }

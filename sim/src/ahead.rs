@@ -1,4 +1,4 @@
-//! What a client shows of its player's blows before the server has done them: spears and arrows that fly, whom they hit, and
+//! What a client shows of its player's blows, and plays of what their hands do, before the server has done them: spears and arrows that fly, whom they hit, and
 //! how that sounds. It's gone once the server tells of the same.
 
 use crate::blows::{Blow, What};
@@ -25,6 +25,8 @@ pub(crate) struct Ahead {
     /// How many of those are in `Sim::drops`, at the end.
     shown: usize,
     struck: Vec<Struck>,
+    /// What's to be heard next that the server doesn't tell of.
+    untold: Vec<Noise>,
     /// What's to be heard next.
     noises: Vec<Noise>,
     /// What was heard already, and how many seconds ago.
@@ -45,7 +47,7 @@ impl Ahead {
             What::Throw(_) | What::Shoot(_) => {
                 if let Some(drop) = sim.spend(blow) {
                     let sound = if drop.item.is_spear() { Sound::Throw } else { Sound::Shoot };
-                    self.noises.push(Noise { sound, at: eye, loud: 1.0 });
+                    self.noises.push(Noise::new(sound, eye, 1.0));
                     self.flying.push((number, drop));
                 }
             }
@@ -62,7 +64,12 @@ impl Ahead {
             }
             Victim::Player(id) => sim.someone(id)?.player.pos + Vec3::Y,
         };
-        Some(Noise { sound: Sound::Strike, at, loud: 1.0 })
+        Some(Noise::new(Sound::Strike, at, 1.0))
+    }
+
+    /// The player's hands made these noises, which the server doesn't tell their client of: see `Noise::foretold`.
+    pub fn hear(&mut self, noises: impl IntoIterator<Item = Noise>) {
+        self.untold.extend(noises);
     }
 
     /// Before there's news.
@@ -102,6 +109,7 @@ impl Ahead {
             self.heard.extend(sim.noises[told..].iter().map(|noise| (*noise, 0.0)));
         }
         sim.noises.extend(mine);
+        sim.noises.append(&mut self.untold);
         for struck in &self.struck {
             let is_it = |a: &&mut crate::Animal| a.tag() == struck.tag && struck.tag != 0;
             // As the server has it, it would have been later, and it would flash again.
@@ -122,7 +130,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         let mut ahead = Ahead::default();
         let at = sim.player.pos;
-        let noise = |sound: Sound, at| Noise { sound, at, loud: 1.0 };
+        let noise = |sound: Sound, at| Noise::new(sound, at, 1.0);
         ahead.noises.push(noise(Sound::Strike, at));
         sim.noises.clear();
         ahead.go_on(&mut sim, 0, true);
