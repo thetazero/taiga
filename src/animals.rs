@@ -36,6 +36,7 @@ const SALMON: u16 = FUR[20];
 const BEETLE: u16 = FUR[21];
 const SALAMANDER: u16 = FUR[22];
 const SQUIRREL: u16 = FUR[23];
+const WOOL: u16 = FUR[24];
 
 /// How much higher than where it is a goose on the water is drawn, in sixteenths of a block.
 const AFLOAT: f32 = 0.5;
@@ -219,6 +220,33 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
             },
             (11.5, 2.2, 2.6, 7.2),
             DEER,
+        ),
+        Kind::Sheep => (
+            const {
+                &[
+                    part([-3.2, 6.8, -6.3], [3.2, 13.0, 6.3], PALE),
+                    part([-1.9, 10.0, -9.2], [1.9, 15.5, -5.6], PALE),
+                    part([-1.9, 13.0, -12.6], [1.9, 17.2, -8.0], DARK),
+                    part([-1.4, 12.6, -14.8], [1.4, 15.2, -12.4], DARK),
+                    part([-2.1, 15.2, -11.6], [2.1, 16.1, -10.7], YELLOW),
+                    part([-4.1, 14.6, -9.6], [-1.8, 15.5, -8.3], DARK),
+                    part([1.8, 14.6, -9.6], [4.1, 15.5, -8.3], DARK),
+                    // Horns, which curl back, down and ahead again.
+                    part([-3.1, 16.4, -10.4], [-1.1, 18.2, -6.6], HARE),
+                    part([1.1, 16.4, -10.4], [3.1, 18.2, -6.6], HARE),
+                    part([-4.0, 13.2, -7.8], [-2.5, 17.4, -6.0], HARE),
+                    part([2.5, 13.2, -7.8], [4.0, 17.4, -6.0], HARE),
+                    part([-4.5, 12.4, -10.4], [-3.2, 13.8, -7.0], HARE),
+                    part([3.2, 12.4, -10.4], [4.5, 13.8, -7.0], HARE),
+                    // The tail.
+                    part([-0.9, 8.8, 6.0], [0.9, 12.2, 7.4], PALE),
+                    // Its fleece: see `fleece`.
+                    part([-4.7, 5.6, -7.4], [4.7, 14.6, 7.7], WOOL),
+                    part([-3.0, 9.4, -9.9], [3.0, 16.2, -5.0], WOOL),
+                ]
+            },
+            (7.2, 1.7, 2.1, 4.7),
+            DARK,
         ),
         Kind::Chipmunk => (
             const {
@@ -789,7 +817,11 @@ pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
         add_box(&mut out, min / 16.0, max / 16.0, layer, lit, |p| p * size * 16.0);
     };
     // Fawns have no antlers.
-    let shown = |i: usize| kind != Kind::Deer || young.is_none() || !(7..=12).contains(&i) && i != UDDER;
+    let shown = |i: usize| match kind {
+        Kind::Deer => young.is_none() || !(7..=12).contains(&i) && i != UDDER,
+        Kind::Sheep => young.is_none() || !HORNS.contains(&i),
+        _ => true,
+    };
     for (_, part) in parts.iter().enumerate().filter(|(i, _)| shown(*i)) {
         add(part.min, part.max, part.layer);
     }
@@ -825,11 +857,13 @@ fn is_flying(animal: &Animal) -> bool {
     animal.kind.flies() && animal.airborne > 0.15 && !animal.is_dead()
 }
 
-/// Whether a part of `shape` is there: fawns have no antlers, and the udder only shows with milk in it.
+/// Whether a part of `shape` is there: fawns have no antlers, lambs no horns, and the udder only shows with milk in it.
 fn is_shown(animal: &Animal, i: usize) -> bool {
     match (animal.kind, i) {
         (Kind::Deer, 7..=12) => !animal.is_young(),
         (Kind::Deer, UDDER) => animal.life.milk > 0.0,
+        (Kind::Sheep, i) if HORNS.contains(&i) => !animal.is_young(),
+        (Kind::Sheep, FLEECE..) => has_fleece(animal),
         _ => true,
     }
 }
@@ -914,6 +948,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Pike => (2.1, 3.9),
         Kind::Salmon => (2.0, 4.5),
         Kind::Deer => (4.0, 13.0),
+        Kind::Sheep => (4.7, 10.0),
         Kind::Wolf => (4.2, 9.0),
         Kind::Bear => (7.0, 13.5),
         Kind::Beaver => (4.7, 5.0),
@@ -941,6 +976,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Goose => 2.6,
         Kind::Perch | Kind::Pike | Kind::Salmon => 0.0,
         Kind::Deer => 10.5,
+        Kind::Sheep => 5.4,
         Kind::Wolf => 5.3,
         Kind::Bear => 7.0,
         Kind::Beaver => 1.0,
@@ -958,7 +994,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
     let ([x, y, z], [x2, y2, z2]) = (part.min, part.max);
     let down = |by: f32| Some(([x, y - by, z], [x2, y2 - by, z2]));
     match (kind, i) {
-        (Kind::Hare | Kind::Deer, 4)
+        (Kind::Hare | Kind::Deer | Kind::Sheep, 4)
         | (Kind::Rat, 5)
         | (Kind::Chipmunk, 10)
         | (Kind::Squirrel, 6)
@@ -985,6 +1021,8 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Goose, 3..=6) => down(4.5),
         (Kind::Deer, 1) => down(6.0),
         (Kind::Deer, 2..=12) => down(10.5),
+        (Kind::Sheep, 1 | 15) => down(1.5),
+        (Kind::Sheep, 2..=12) => down(4.5),
         (Kind::Wolf, 2..=8) => down(4.0),
         (Kind::Wolf, 9 | 10) => down(2.4),
         (Kind::Bear, 5..=9) => down(5.5),
@@ -1060,6 +1098,21 @@ impl Rears {
 
 /// Which part of a deer that is.
 const UDDER: usize = 14;
+/// Which parts of a sheep these are. Of its fleece, the first is on its body, and the other on its neck.
+const HORNS: std::ops::RangeInclusive<usize> = 7..=12;
+const FLEECE: usize = 14;
+/// A fleece that has more than this missing isn't seen.
+const BARE: f32 = 0.95;
+
+fn has_fleece(animal: &Animal) -> bool {
+    animal.life.shorn < BARE
+}
+
+/// How far a part of a sheep's fleece reaches, given how much of that is missing: it grows out from what's under it.
+fn fleece(under: &Part, full: ([f32; 3], [f32; 3]), shorn: f32) -> ([f32; 3], [f32; 3]) {
+    let out = |skin: [f32; 3], full: [f32; 3]| std::array::from_fn(|i| mix((full[i], skin[i]), shorn));
+    (out(under.min, full.0), out(under.max, full.1))
+}
 
 /// How wide a bear is, of what's in `shape`: the thinnest, and the fattest.
 const BEAR_GIRTH: (f32, f32) = (0.62, 1.4);
@@ -1093,6 +1146,7 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
         Kind::Hare => 1..=4,
         Kind::Rat => 2..=7,
         Kind::Deer => 2..=6,
+        Kind::Sheep => 2..=12,
         Kind::Chipmunk => 7..=13,
         Kind::Squirrel => 3..=10,
         Kind::Grouse => 4..=7,
@@ -1123,9 +1177,10 @@ fn enlarge(main: &Part, (min, max): ([f32; 3], [f32; 3]), by: f32) -> ([f32; 3],
 
 /// Which part is the neck of one that can be tame, or what comes closest, and from where to where along
 /// that its collar is.
-fn neck(kind: Kind) -> Option<(usize, (f32, f32))> {
-    match kind {
+fn neck(animal: &Animal) -> Option<(usize, (f32, f32))> {
+    match animal.kind {
         Kind::Deer => Some((1, COLLAR_ALONG)),
+        Kind::Sheep => Some((if has_fleece(animal) { FLEECE + 1 } else { 1 }, COLLAR_ALONG)),
         Kind::Goose => Some((3, COLLAR_ALONG)),
         // It's all head, so that's behind the eyes.
         Kind::Hare => Some((1, HARE_COLLAR_ALONG)),
@@ -1152,6 +1207,7 @@ fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f
     if kind != Kind::Bear {
         let trunk = match kind {
             Kind::Hare | Kind::Deer => i == 0,
+            Kind::Sheep => matches!(i, 0 | FLEECE),
             Kind::Rat | Kind::Jay | Kind::Owl | Kind::Eagle | Kind::Bat | Kind::Salamander => i <= 1,
             // Its shell doesn't give.
             Kind::Beetle => false,
@@ -1341,6 +1397,10 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             }
             _ => place,
         };
+        let place = match (animal.kind, i) {
+            (Kind::Sheep, FLEECE..) => fleece(&parts[i - FLEECE], place, animal.life.shorn),
+            _ => place,
+        };
         let (mut min, max) = fatten(animal.kind, i, place, fat);
         if (animal.kind, i) == (Kind::Deer, UDDER) {
             // It hangs lower the fuller it is.
@@ -1358,7 +1418,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         };
         let (min, max) = boxes.add(min, max, joint);
         add_box(out, min / 16.0, max / 16.0, part.layer, light, &|p| pos - lower + turn * (bend + wag * (p - bend)));
-        if let Some((_, along)) = neck(animal.kind).filter(|n| animal.life.tame && n.0 == i) {
+        if let Some((_, along)) = neck(animal).filter(|n| animal.life.tame && n.0 == i) {
             let (min, max) = collar(min, max, along);
             let (min, max) = boxes.add(min.into(), max.into(), joint);
             add_box(out, min / 16.0, max / 16.0, COLLAR, light, &|p| pos - lower + turn * p);

@@ -1,4 +1,4 @@
-//! The deer's sounds. Pitches, overtones and rhythms are measured from recordings: a red deer stag's roar, an elk
+//! The sounds of deer and sheep. Pitches, overtones and rhythms are measured from recordings: a red deer stag's roar, an elk
 //! cow's bark and a reindeer's grunt.
 
 use super::birds::{along, fade, in_woods, rattle, sing};
@@ -120,4 +120,30 @@ pub(super) fn bellow(random: &mut Random) -> Vec<f32> {
     let mut thin = Filter::new(RATE, 210.0, 0.8);
     dry.iter_mut().for_each(|x| *x = thin.split(*x)[2]);
     in_woods(&dry, 1.3, 1500.0, 0.12)
+}
+
+/// A sheep's: its voice shakes all the way through, and starts and ends with its mouth nearly closed.
+pub(super) fn bleat(random: &mut Random) -> Vec<f32> {
+    let length = random.between(0.6, 0.95);
+    let pitch = random.between(165.0, 205.0);
+    let shakes = random.between(7.5, 9.5);
+    let throat = Throat {
+        resonances: [(520.0, 5.0, 1.0), (1050.0, 5.0, 1.4), (1750.0, 6.0, 1.1), (2900.0, 5.0, 0.9)],
+        top: 4200.0,
+        breath: 0.12,
+        shudder: (shakes, 0.1),
+    };
+    let dry = cry(random, length, &throat, |t| {
+        let x = t / length;
+        let shake = (t * shakes * std::f32::consts::TAU).sin();
+        Moment {
+            pitch: pitch * along(&[(0.0, 0.92), (0.2, 1.06), (0.7, 1.0), (1.0, 0.86)], x) * (1.0 + 0.04 * shake),
+            gain: along(&[(0.0, 0.2), (0.15, 1.0), (0.7, 0.8), (1.0, 0.3)], x)
+                * (0.72 + 0.28 * shake)
+                * envelope(t, length, 0.04, 0.1),
+            open: along(&[(0.0, 0.7), (0.2, 1.1), (0.8, 1.05), (1.0, 0.85)], x),
+            rough: 0.12,
+        }
+    });
+    in_woods(&dry, 0.6, 2200.0, 0.05)
 }

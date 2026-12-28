@@ -247,9 +247,21 @@ const DEER: Species = Species {
     ..USUAL
 };
 
+/// High in the mountains there are no trees, so it doesn't know bark, and winters are long: with its fleece it stands more
+/// cold than any other, and it scrapes away more snow.
+const SHEEP: Species = Species {
+    eats: &[Food::Greens, Food::Moss, Food::Crops],
+    endures: 13.0,
+    digs: 10.0,
+    young: Young { a_day: 0.4, ..BORN },
+    lives: 10.0,
+    stands: -45.0,
+    ..USUAL
+};
+
 const WOLF: Species = Species {
     // Others aren't worth it, or fly off.
-    eats: &[prey(Kind::Deer), prey(Kind::Hare), quick(Kind::Beaver, 0.5), Food::Player],
+    eats: &[prey(Kind::Deer), prey(Kind::Sheep), prey(Kind::Hare), quick(Kind::Beaver, 0.5), Food::Player],
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::All, pack: true }),
     young: Young { a_day: 0.15, ..BORN },
@@ -426,7 +438,7 @@ const SALMON: Species = Species {
 
 const ICE_DRAGON: Species = Species {
     // Only what's large.
-    eats: &[prey(Kind::Deer), prey(Kind::Bear), prey(Kind::Wolf), Food::Player],
+    eats: &[prey(Kind::Deer), prey(Kind::Bear), prey(Kind::Wolf), prey(Kind::Sheep), Food::Player],
     endures: 20.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // Every few years, as long as none of its young live with it.
@@ -477,6 +489,7 @@ impl Kind {
             Kind::Hare => &HARE,
             Kind::Rat => &RAT,
             Kind::Deer => &DEER,
+            Kind::Sheep => &SHEEP,
             Kind::Wolf => &WOLF,
             Kind::Chipmunk => &CHIPMUNK,
             Kind::Squirrel => &SQUIRREL,

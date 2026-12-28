@@ -75,6 +75,7 @@ impl Scene {
             }
             Way::Pot => return Self::forge(Block::Pot),
             Way::Cast => return Self::forge(Block::Cast),
+            Way::Sheep => animals::standing(Kind::Sheep, None),
             Way::Deer => {
                 let mut out = animals::standing(Kind::Deer, None);
                 let beside = Vec3::new(1.1, 0.0, 0.3);
@@ -175,7 +176,7 @@ pub fn sign(way: Way) -> Option<Item> {
         Way::Pot => Block::Pot,
         Way::Cast => Block::Cast,
         // What it's in says enough.
-        Way::Deer => return None,
+        Way::Deer | Way::Sheep => return None,
     };
     Some(Item::Block(block))
 }

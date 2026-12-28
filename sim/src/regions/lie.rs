@@ -290,10 +290,17 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
             Food::Fungi | Food::Gnats => 0.0,
             Food::WaterLife => yes(!salty),
             Food::Shrimp => 1.0,
+            Food::Pasture => pasture(lie.height - generate::WATER_LEVEL as f32) * (1.0 - woods),
         })
     };
     let rules = rules(&sample, &guess);
     (ways, Fits { guess: Arc::new(guess), known: HashMap::default(), rules, tall }, holes)
+}
+
+/// How good the pasture is so far over the water, 0 to 1: it's between the last trees and bare rock. See
+/// `generate::ground_at`.
+fn pasture(up: f32) -> f32 {
+    ((up - 60.0) / 15.0).clamp(0.0, 1.0) * ((135.0 - up) / 20.0).clamp(0.0, 1.0)
 }
 
 /// Which chunks are in the sea or a big lake: those are all at the lowest level. It doesn't know of water that's higher up.
@@ -374,6 +381,11 @@ mod tests {
             tall: Vec::new(),
         })
         .1
+    }
+
+    #[test]
+    fn pasture_is_only_high_up_and_not_on_the_peaks() {
+        assert_eq!([0.0, 55.0, 90.0, 140.0].map(pasture), [0.0, 0.0, 1.0, 0.0]);
     }
 
     #[test]

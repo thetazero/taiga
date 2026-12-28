@@ -176,6 +176,7 @@ mod wild;
 pub mod wind;
 mod wire;
 pub mod wood;
+mod wool;
 pub mod world;
 pub mod worlds;
 pub mod young;
@@ -197,7 +198,7 @@ pub use heat::Heat;
 pub use item::{
     ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
     LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
-    TALLOW_CANDLE, TORCH,
+    TALLOW_CANDLE, TORCH, WOOL_CLOTHES,
 };
 pub use key::{Key, Me, keep_secret};
 pub use land::Land;

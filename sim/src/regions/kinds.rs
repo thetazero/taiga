@@ -44,9 +44,11 @@ pub enum Food {
     WaterLife,
     Shrimp,
     Cones,
+    /// Grass and lichen over the tree line, where only sheep climb after it. It isn't in `Grass`.
+    Pasture,
 }
 
-pub const FOOD: usize = 19;
+pub const FOOD: usize = 20;
 
 impl Food {
     pub const ALL: [Food; FOOD] = [
@@ -69,6 +71,7 @@ impl Food {
         Food::WaterLife,
         Food::Shrimp,
         Food::Cones,
+        Food::Pasture,
     ];
 
     pub fn layer(self) -> Layer {
@@ -112,6 +115,7 @@ pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("small water life", 24.0, true),
     ("shrimp", 21.0, true),
     ("cones", 13.0, false),
+    ("mountain pasture", 75.0, false),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -188,6 +192,7 @@ pub const SALAMANDER: usize = 21;
 #[cfg(test)]
 pub const CAVE_SPIDER: usize = 22;
 pub const SQUIRREL: usize = 23;
+pub const SHEEP: usize = 24;
 
 /// Where one of a kind lives.
 pub(super) fn layer_of(kind: usize) -> Layer {
@@ -199,12 +204,12 @@ pub(super) fn layer_of(kind: usize) -> Layer {
 }
 
 #[rustfmt::skip]
-pub static KINDS: [Kind; 24] = [
+pub static KINDS: [Kind; 25] = [
     Kind { name: "deer", goes: Goes::Walks, kcal: 140000.0, keeps: 0.5, dies: 0.01, grows: 0.03, eats: &[(Food::Grass, 1.3), (Food::Twigs, 0.28)], hunts: &[],
         flows: 0.0, starts: 65.0 },
     Kind { name: "hare", goes: Goes::Walks, kcal: 3600.0, keeps: 0.5, dies: 0.04, grows: 0.07, eats: &[(Food::Grass, 0.015), (Food::Twigs, 0.25)], hunts: &[],
         flows: 1.5, starts: 1.05 },
-    Kind { name: "wolf", goes: Goes::Walks, kcal: 58000.0, keeps: 0.12, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(DEER, 0.76), (HARE, 13.0), (BEAVER, 1.2)],
+    Kind { name: "wolf", goes: Goes::Walks, kcal: 58000.0, keeps: 0.12, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(DEER, 0.76), (HARE, 13.0), (BEAVER, 1.2), (SHEEP, 1.3)],
         flows: 12.0, starts: 0.008 },
     Kind { name: "bear", goes: Goes::Walks, kcal: 300000.0, keeps: 0.45, dies: 0.015, grows: 0.03, eats: &[(Food::Berries, 270.0), (Food::Honey, 22.0), (Food::Cones, 12.0), (Food::Grass, 0.28)], hunts: &[(DEER, 1.6), (SALMON, 16.0)],
         flows: 5.0, starts: 0.017 },
@@ -248,6 +253,8 @@ pub static KINDS: [Kind; 24] = [
         flows: 0.0, starts: 0.15 },
     Kind { name: "squirrel", goes: Goes::Walks, kcal: 500.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Cones, 0.48)], hunts: &[],
         flows: 1.5, starts: 0.3 },
+    Kind { name: "sheep", goes: Goes::Walks, kcal: 50000.0, keeps: 0.5, dies: 0.015, grows: 0.03, eats: &[(Food::Pasture, 2.7)], hunts: &[],
+        flows: 0.0, starts: 12.0 },
 ];
 
 /// Who hunts each of them, and how well.

@@ -197,6 +197,8 @@ pub struct Options {
     animals_fed: Option<f32>,
     /// How much milk those have to give, 0 to 1. Then they're tame.
     animals_milk: Option<f32>,
+    /// How much of their fleece is missing, 0 to 1. Then they're tame.
+    animals_shorn: Option<f32>,
     /// What those are called, in order. Then they're tame.
     animals_named: Vec<String>,
     /// The log that those have in their mouths.
@@ -400,6 +402,7 @@ impl Options {
                     options.dragons_attack = Some(Attack { strike: Strike::named(strike)?, time, way });
                 }
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
+                "--animals-shorn" => options.animals_shorn = Some(value.parse().ok()?),
                 "--animals-named" => options.animals_named = value.split(',').map(Into::into).collect(),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-carry" => options.animals_carry = Some(Block::named(value)?),
@@ -1077,6 +1080,9 @@ pub fn take(options: &mut Options) {
         }
         if let Some(milk) = options.animals_milk {
             (animal.life.tame, animal.life.milk) = (true, if *young { 0.0 } else { milk });
+        }
+        if let Some(shorn) = options.animals_shorn {
+            (animal.life.tame, animal.life.shorn) = (true, if *young { 0.0 } else { shorn });
         }
         if *young {
             animal.life.age = options.animals_age.unwrap_or(1.0);

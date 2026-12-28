@@ -47,6 +47,7 @@ pub(super) const REAL: [Kind; KINDS.len()] = [
     Kind::Salamander,
     Kind::CaveSpider,
     Kind::Squirrel,
+    Kind::Sheep,
 ];
 /// Of how many that could live in a chunk where one likes it best, how many are where it doesn't like it.
 const PASSING: f32 = 0.01;
@@ -608,7 +609,7 @@ fn chunk_at(at: Flat) -> ChunkPos {
     ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32)
 }
 
-const _: () = assert!(STEPS == 8 && FOOD == 19);
+const _: () = assert!(STEPS == 8 && FOOD == 20);
 
 #[cfg(test)]
 mod tests {

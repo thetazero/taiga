@@ -33,7 +33,7 @@ GOOD = {
     "Grass": 0.3, "Twigs": 0.4, "Trees": 0.15, "ShorePlants": 0.4, "Buds": 0.4, "Berries": 0.2, "Honey": 0.2,
     "Nuts": 0.4, "Acorns": 0.4, "SmallSeeds": 0.3, "Worms": 0.4, "Caterpillars": 0.4, "Flies": 0.65, "Roots": 0.4,
     "Fungi": 1, "Gnats": 1, "WaterLife": 1, "Shrimp": 1,
-    "Cones": 0.4,
+    "Cones": 0.4, "Pasture": 0.3,
 }
 
 # How much of what those that eat it would need it feeds, for food that's poorer than that. They find it just as easily.
@@ -54,7 +54,7 @@ KINDS = [
          eats={"Grass": 0.1, "Twigs": 0.9}),
     dict(name="wolf", goes="Walks", kcal=58000.0, keeps=0.12, dies=0.02, grows=0.03, flows=12,
          starts=0.008,
-         hunts={"deer": (0.5, 0.05), "hare": (1, 0.225), "beaver": (0.05, 0.015)}),
+         hunts={"deer": (0.5, 0.05), "hare": (1, 0.225), "beaver": (0.05, 0.015), "sheep": (0.3, 0.05)}),
     # Like brown bears in Sweden, which get about 45% of their energy from berries, 14-30% from moose, mostly calves and
     # carcasses, 14-22% from insects and 12-18% from greens (Dahle et al. 1998), but with salmon, as in Alaska. Honey stands
     # for insects, too. They find less of each than these parts say, so those add up to over 1: `taiga regions` tells what
@@ -129,6 +129,10 @@ KINDS = [
     dict(name="squirrel", goes="Walks", kcal=500, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.3, supports=0.1,
          eats={"Cones": 1}),
+    # Only sheep eat what grows over the tree line, so that they stay up there, and deer have the woods.
+    dict(name="sheep", goes="Walks", kcal=50000.0, keeps=0.5, dies=0.015, grows=0.03, flows=0,
+         starts=12, supports=0.06,
+         eats={"Pasture": 1}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
@@ -141,7 +145,7 @@ BURNS = {
     "deer": 1.11, "hare": 1.18, "wolf": 1.1, "bear": 1.1, "beaver": 1.06, "rat": 1.22, "chipmunk": 1.23, "grouse": 1.18,
     "jay": 1.14, "great tit": 1.14, "warbler": 1.14, "chaffinch": 1.12, "robin": 1.12, "owl": 1.09, "eagle": 1.1,
     "goose": 1.08, "perch": 1.07, "pike": 1.05, "salmon": 1.02, "bat": 1.02, "beetle": 1.02, "salamander": 1.01,
-    "cave spider": 1.01, "squirrel": 1.14,
+    "cave spider": 1.01, "squirrel": 1.14, "sheep": 1.12,
 }
 
 

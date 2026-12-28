@@ -79,6 +79,8 @@ pub enum Sound {
     Grunt,
     /// A deer calls in autumn.
     Bellow,
+    /// A sheep does.
+    Bleat,
     /// A bird takes off.
     Wings,
     JayCall,

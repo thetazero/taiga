@@ -66,6 +66,8 @@ layers! {
     RatFur,
     RatSkin,
     BearFur,
+    Fleece,
+    Knit,
     Straw,
     Blanket,
     Linen,
@@ -656,7 +658,7 @@ pub const BLANKET: u16 = Blanket as u16;
 pub const LINEN: u16 = Linen as u16;
 
 /// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; of giant beetles and salamanders; and of squirrels.
-pub const FUR: [u16; 24] = [
+pub const FUR: [u16; 25] = [
     HareFur as u16,
     DeerFur as u16,
     WolfFur as u16,
@@ -681,6 +683,7 @@ pub const FUR: [u16; 24] = [
     BeetleShell as u16,
     SalamanderSkin as u16,
     SquirrelFur as u16,
+    Fleece as u16,
 ];
 
 pub const CONE: u16 = Cone as u16;
@@ -701,6 +704,7 @@ pub const SNOW: u16 = Snow as u16;
 /// What the player wears, of leather and of fur.
 pub const TANNED: u16 = Tanned as u16;
 pub const WARM_FUR: u16 = BearFur as u16;
+pub const WOOLEN: u16 = Knit as u16;
 
 /// What they wear underneath.
 pub fn cloth(dye: Dye) -> u16 {
@@ -1099,6 +1103,18 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Milk(Vessel::Bucket),
         ["  6666  ", " 6    6 ", "5WWWWWW6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
     ),
+    (Item::Shears, ["7    7  ", "57   57 ", " 57 57  ", "  5757  ", "   65   ", "  6  6  ", " 6    6 ", "  6666  "]),
+    (Item::Wool, ["", "  WWcW  ", " WcWWWc ", "WWWcWWWW", "cWWWWcWW", "WWcWWWWc", " cWWcWc ", "  cccc  "]),
+    (Item::WoolHat, ["   WW   ", "   WW   ", "  cccc  ", " cTccTc ", " ccTccT ", " cccccc ", "WWWWWWWW", "WWWWWWWW"]),
+    (
+        Item::WoolSweater,
+        ["  WWWW  ", " cTccTc ", "ccWWWWcc", "cTcTcTcT", "ccWWWWcc", "WWcTcTWW", "  cccc  ", "  WWWW  "],
+    ),
+    (
+        Item::WoolTrousers,
+        [" WWWWWW ", " cTcTcT ", " cccccc ", " Tc  cT ", " cT  Tc ", " Tc  cT ", " cc  cc ", " WW  WW "],
+    ),
+    (Item::FeltBoots, ["", " TT  TT ", " cc  cc ", " cc  cc ", " cc  cc ", " ccc ccc", " TTT TTT", ""]),
     (Item::Charcoal, ["", "    xX  ", "  xXXxx ", " xXxxXx ", " xxXxxxx", "xXxxXXx ", " xxxxx  ", ""]),
     (Item::Cone, ["   BM   ", "  BMbM  ", "  MbMB  ", " BbMBbM ", " MBbMbB ", " bMBbMB ", "  bMbB  ", "   bb   "]),
     (Item::Coal, ["", "  xXX   ", " xXxxXx ", "xXxxxxXx", "xxxxXxxx", " xxXXxxx", "  xxxx  ", ""]),
@@ -2373,6 +2389,13 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Yellow => rough([214, 186, 58], 0.08),
         Olive => rough([112, 116, 58], 0.16),
         BearFur => rough([84, 58, 40], 0.16),
+        // In curls.
+        Fleece => {
+            let curl = hash01(seed + 3, (x + y / 3 % 2) / 2, y / 3);
+            shade(rough([212, 204, 186], 0.05), 0.86 + 0.16 * curl)
+        }
+        // Rows of stitches.
+        Knit => shade(rough([178, 166, 144], 0.05), if (x + y % 4 / 2) % 4 == 0 { 0.82 } else { 1.0 }),
         // Lighter than on a bear, as it's seen indoors, and in tufts.
         RugFur => {
             let tuft = hash01(seed + 3, x, (y + (hash01(seed + 4, x, 0) * 3.0) as i32) / 3);
