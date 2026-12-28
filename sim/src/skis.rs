@@ -56,6 +56,13 @@ const AROUND: f32 = 2.5;
 const UP: i32 = 2;
 const DOWN: i32 = 6;
 
+/// What skis glide over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Glides {
+    Snow,
+    Ice,
+}
+
 /// A plane through the ground around someone.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Slope {
@@ -131,9 +138,9 @@ pub(crate) fn scrapes(velocity: Vec2, walks: Vec2) -> Vec2 {
 }
 
 impl World {
-    /// How high the ground is in a column that this point is in, near there, and whether skis glide over it. None if it's
+    /// How high the ground is in a column that this point is in, near there, and what it is if skis glide over it. None if it's
     /// too far down, or there's something in the way that isn't ground to them.
-    fn ski_ground(&self, at: Point) -> Option<(f32, bool)> {
+    fn ski_ground(&self, at: Point) -> Option<(f32, Option<Glides>)> {
         let from = at.floor().as_ivec3();
         let high = |p: IVec3| match self.snow_at(p) {
             Some((layers, _)) => f32::from(layers) / 8.0,
@@ -144,13 +151,14 @@ impl World {
             let block = self.at(p)?;
             let (snow, iced) = (self.snow_at(p), self.is_iced_with(p, block) || block.is_any_ice());
             let height = high(p);
+            let glides = if snow.is_some() { Some(Glides::Snow) } else { iced.then_some(Glides::Ice) };
             // They pass under branches.
             let hangs = y > from.y && high(p - IVec3::Y) <= 0.0;
             if height > 0.0 && !hangs {
                 let is_tree = |b: Block| b.is_leaves() || b.is_log();
                 let on_tree = snow.is_some() && self.at(p - IVec3::Y).is_some_and(is_tree);
                 let is_wall = y == from.y + UP || is_tree(block) || on_tree;
-                return (!is_wall).then_some((y as f32 + height, snow.is_some() || iced));
+                return (!is_wall).then_some((y as f32 + height, glides));
             }
         }
         None
@@ -158,13 +166,17 @@ impl World {
 
     /// Whether skis glide over what's under there, or right below.
     pub(crate) fn is_skied(&self, feet: Point) -> bool {
-        self.ski_ground(feet).is_some_and(|(top, glides)| glides && feet.y - top < RIDES_OVER)
+        self.skied(feet).is_some()
+    }
+
+    fn skied(&self, feet: Point) -> Option<Glides> {
+        let (top, glides) = self.ski_ground(feet)?;
+        glides.filter(|_| feet.y - top < RIDES_OVER)
     }
 
     /// Whether that's ice, with no snow on it.
     pub(crate) fn is_skied_ice(&self, feet: Point) -> bool {
-        let snowy = self.snow_underfoot(feet).is_some();
-        !snowy && self.is_skied(feet)
+        self.skied(feet) == Some(Glides::Ice)
     }
 
     /// The slope that someone whose feet are there is on. It changes smoothly as they move.
@@ -337,10 +349,18 @@ mod tests {
             (0..5).for_each(|y| world.set(floor + IVec3::Y * y, Block::Air));
             world.set(floor, ground);
             world.set(floor + IVec3::Y * 3, over);
-            world.is_skied(Point::from(Vec3::new(0.5, floor.y as f32 + 1.01, 0.5)))
+            // Also a bit over it, as after a step.
+            let [on, over] =
+                [0.01, 0.4].map(|up| world.skied(Point::from(Vec3::new(0.5, floor.y as f32 + 1.0 + up, 0.5))));
+            assert_eq!(on, over);
+            on
         };
-        assert!(glides(Block::Snow, Block::Air) && glides(Block::Snow, Block::Stone));
-        assert!(glides(Block::IceBlock, Block::Air) && !glides(Block::Stone, Block::Air));
+        let (snow, ice) = (Some(Glides::Snow), Some(Glides::Ice));
+        assert_eq!([Block::Air, Block::Stone].map(|over| glides(Block::Snow, over)), [snow; 2]);
+        assert_eq!(
+            [Block::PackedSnow, Block::IceBlock, Block::Stone].map(|b| glides(b, Block::Air)),
+            [snow, ice, None]
+        );
     }
 
     /// A hill that goes down a block in every two to the north, with this on top, and someone up there on skis.
