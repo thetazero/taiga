@@ -877,6 +877,7 @@ mod tests {
     use crate::ecology::Newborn;
     use crate::nests::{Egg, Nest};
     use crate::regions::GOOD_LAND;
+    use crate::regions::kinds::KINDS;
     use crate::young::Life;
     use crate::{Block, Input};
     use glam::Vec3Swizzles;
@@ -1636,10 +1637,10 @@ mod tests {
     /// quicker: see `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around`
     /// it, and if `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the
     /// numbers, and how much is `really` there of what the ground bears. `beside` is what's left where the same regions
-    /// aren't loaded. With `CAVE=1` it's around the nearest cave, and with `SHEEP=1` where the first herd of sheep is.
+    /// aren't loaded. With `CAVE=1` it's around the nearest cave, and with `HERD=sheep` where their nearest herd is.
     /// `FROM` is the day it starts on. Lines with `count` are how many of a kind there are then, and eggs. `HUNTERS` is
     /// how many of each kind that hunts are put there at first, as there are few. Lines with `full` are how many of
-    /// those there are then, and how full they are, on average.
+    /// those there are then, and of those that graze in herds, and how full they are, on average.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -1680,11 +1681,13 @@ mod tests {
             println!("a cave in chunk {x} {z}");
             (sim.player.pos.x, sim.player.pos.z) = (((x * SIZE) as f32).into(), ((z * SIZE) as f32).into());
         }
-        if number_of("SHEEP", 0.0) > 0.0 {
-            let is_it = |h: &&crate::regions::herds::Herd| h.kind == number(Kind::Sheep).unwrap();
-            let herd = nobody.herds.iter().filter(is_it).nth(number_of("SHEEP", 1.0) as usize - 1).unwrap();
-            let at = nobody.herd_spot(herd.tag).unwrap();
-            println!("{} sheep at {at:?}", herd.size);
+        if let Ok(name) = std::env::var("HERD") {
+            let its = nobody.herds.iter().filter(|h| KINDS[h.kind].name == name);
+            let start = sim.player.pos.xz();
+            let spots = its.filter_map(|h| Some((h.size, nobody.herd_spot(h.tag)?)));
+            let near = spots.min_by(|a, b| a.1.distance(start).total_cmp(&b.1.distance(start)));
+            let (size, at) = near.expect("there's a herd of them");
+            println!("{size} {name} at {at:?}");
             (sim.player.pos.x, sim.player.pos.z) = (at.x, at.z);
         }
         let x = sim.player.pos.x.raw();
@@ -1793,7 +1796,8 @@ mod tests {
                     let (now, eggs) = all_real(&sim, kind);
                     println!("count {:.2} {} {now} {eggs}", sim.time / DAY, kind.name().replace(' ', "_"));
                 }
-                for &kind in &hunters {
+                let graze = Kind::ALL.into_iter().filter(|k| k.walks_in_herds());
+                for kind in hunters.iter().copied().chain(graze) {
                     let its = sim.animals.living().filter(|a| is_wild(a) && a.kind == kind);
                     let full: Vec<_> = its.map(|a| a.food).collect();
                     let usual = full.iter().sum::<f32>() / full.len().max(1) as f32;

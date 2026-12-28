@@ -192,10 +192,10 @@ impl Sim {
         if !self.animals.are_aside() {
             self.split_herds();
         }
-        let mut herds: HashMap<u32, (Vec<Point>, usize)> = HashMap::default();
+        let mut herds: HashMap<u32, (Kind, Vec<Point>, usize)> = HashMap::default();
         for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
             if let Some(tag) = animal.herd {
-                let (all, rest) = herds.entry(tag).or_default();
+                let (_, all, rest) = herds.entry(tag).or_insert((animal.kind, Vec::new(), 0));
                 all.push(animal.pos);
                 *rest += usize::from(animal.asleep || animal.dozes || animal.fear > 0.0);
             }
@@ -206,7 +206,7 @@ impl Sim {
         // Until all are there again, it's as it was.
         let waits = self.animals.are_aside();
         let mut lost = Vec::new();
-        for (tag, (all, rest)) in herds {
+        for (tag, (kind, all, rest)) in herds {
             let Some(middle) = Point::middle_of(all.iter().copied()) else { continue };
             let headway = spot(tag).map(|spot| {
                 if waits {
@@ -223,8 +223,7 @@ impl Sim {
                     }
                     let far = |p: &&Point| p.distance(middle);
                     let from = all.iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(&middle);
-                    let (way, looked) =
-                        self.world.way_over_land(&Animal::at(Kind::Deer, *from).gait(), *from, to, room);
+                    let (way, looked) = self.world.way_over_land(&Animal::at(kind, *from).gait(), *from, to, room);
                     self.animals.looks.set(self.animals.looks.get() + looked);
                     Some(way)
                 };

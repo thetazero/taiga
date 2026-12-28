@@ -609,7 +609,10 @@ impl World {
     /// How many layers of snow are over a plant that an animal found.
     pub(crate) fn snow_hiding(&self, p: IVec3) -> u8 {
         match self.at(p).unwrap_or_default() {
-            here if here.is_grazed() => self.at(p + IVec3::Y).and_then(Block::snow).map_or(0, |s| s.0),
+            here if here.is_grazed() => {
+                let snow = (1..).map_while(|up| self.at(p + IVec3::Y * up).and_then(Block::snow));
+                snow.fold(0, |deep: u8, (layers, _)| deep.saturating_add(layers))
+            }
             here => here.snowy_grass().unwrap_or_else(|| self.buried(p)),
         }
     }
@@ -626,7 +629,7 @@ impl World {
             }
             _ if block.is_grazed() => {
                 let above = self.at(p + IVec3::Y);
-                here == block && above.is_some_and(|b| b == Block::Air || b.is_thin_snow())
+                here == block && above.is_some_and(|b| b == Block::Air || b.snow().is_some())
             }
             _ if block.cone_count().is_some() => here.cone_count().is_some(),
             _ => here == block,
@@ -907,6 +910,27 @@ mod tests {
         assert_eq!(sim.world.eat_plant(p, false), sim.world.eat_plant(p, true));
         assert_eq!(sim.world.eat_plant(p, true), Mouthful::NOTHING);
         assert!(!sim.world.has_plant(p, f32::INFINITY));
+    }
+
+    #[test]
+    fn only_those_who_dig_deep_get_to_lichen_under_a_block_of_snow() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        sim.world.set(p, Block::Lichen);
+        let growth = Growth { p, block: Block::Lichen, rank: 0.5 };
+        sim.world.forage.plants.clear();
+        sim.world.forage.plants.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth);
+        let [deer, sheep] = [Kind::Deer, Kind::Sheep].map(|kind| kind.species().digs);
+        for (snow, deep, found) in [
+            ([Block::Snow3, Block::Air], 3, [true, true]),
+            ([Block::Snow, Block::Snow2], 10, [false, true]),
+            ([Block::Snow, Block::Snow], 16, [false, false]),
+            ([Block::Stone, Block::Air], 0, [false, false]),
+        ] {
+            (1..).zip(snow).for_each(|(up, block)| sim.world.set(p + IVec3::Y * up, block));
+            assert_eq!(sim.world.snow_hiding(p), deep);
+            assert_eq!([deer, sheep].map(|digs| sim.world.has_plant(p, digs)), found, "{snow:?}");
+        }
     }
 
     #[test]

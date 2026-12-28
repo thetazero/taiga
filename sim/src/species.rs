@@ -248,11 +248,12 @@ const DEER: Species = Species {
 };
 
 /// High in the mountains there are no trees, so it doesn't know bark, and winters are long: with its fleece it stands
-/// more cold than any other, and it scrapes away more snow.
+/// more cold than any other, it scrapes away more snow, and where that's still too deep, it lives off its fat until
+/// spring.
 const SHEEP: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Crops],
-    endures: 13.0,
-    digs: 10.0,
+    endures: 26.0,
+    digs: 15.5,
     young: Young { a_day: 0.4, ..BORN },
     lives: 10.0,
     stands: -45.0,

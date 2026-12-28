@@ -360,16 +360,6 @@ impl Kind {
         matches!(self, Kind::Wolf | Kind::Bear | Kind::IceDragon | Kind::CaveSpider | Kind::Beetle)
     }
 
-    /// Those that fight get two blocks up, but for beetles; others one, but not over a fence.
-    pub(crate) fn jump_speed(self) -> f32 {
-        if self.fights() && self != Kind::Beetle { 11.0 } else { 8.6 }
-    }
-
-    /// How high it gets with that, with some room, in blocks.
-    pub(crate) fn leaps(self) -> f32 {
-        self.jump_speed().powi(2) / (2.0 * GRAVITY) - 0.1
-    }
-
     /// Whether it sleeps at this hour. `habit` is how late it does everything, 0 to 1.
     pub(crate) fn sleeps(self, hour: f32, habit: f32) -> bool {
         let hour = hour - habit * 1.5;
@@ -1155,7 +1145,7 @@ impl Animal {
         self.velocity += change.with_y(0.0);
         let plunges = plunges(self.velocity.y) && !swimming;
         if self.blocked && may_jump && (self.on_ground || swimming) {
-            self.velocity.y = self.kind.jump_speed();
+            self.velocity.y = self.jump_speed();
         } else if floats {
             self.velocity.y = self.float(world, cell);
         } else if swimming {
@@ -1319,6 +1309,18 @@ impl Animal {
         if self.kind == Kind::Hare && self.on_ground && has_room && !self.is_dead() {
             (self.velocity.y, self.is_idle) = (JUMPS_FOR_JOY, false);
         }
+    }
+
+    /// Those that fight get two blocks up, but for beetles; others one, but not over a fence. Sheep climb where hardly
+    /// anything else gets, but tame ones don't bother to, so a fence keeps them.
+    pub(crate) fn jump_speed(&self) -> f32 {
+        let climbs = self.kind == Kind::Sheep && !self.life.tame;
+        if climbs || self.kind.fights() && self.kind != Kind::Beetle { 11.0 } else { 8.6 }
+    }
+
+    /// How high it gets with that, with some room, in blocks.
+    pub(crate) fn leaps(&self) -> f32 {
+        self.jump_speed().powi(2) / (2.0 * GRAVITY) - 0.1
     }
 
     /// Whether it's in the air from a leap for joy, by how fast it must have left the ground, and doesn't only drop off something.

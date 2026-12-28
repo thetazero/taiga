@@ -386,6 +386,17 @@ mod tests {
     }
 
     #[test]
+    fn wild_sheep_climb_but_a_fence_keeps_tame_ones() {
+        let leaps = |kind: Kind, tame: bool| {
+            let mut animal = Animal::at(kind, Vec3::ZERO);
+            animal.life.tame = tame;
+            animal.leaps()
+        };
+        assert!(leaps(Kind::Sheep, false) > 2.0);
+        assert!([leaps(Kind::Sheep, true), leaps(Kind::Deer, false)].iter().all(|up| (1.0..1.5).contains(up)));
+    }
+
+    #[test]
     fn only_deer_sheep_geese_and_hares_are_fed() {
         let is_fed = |kind: &Kind| Item::all().any(|item| kind.likes(item));
         let fed: Vec<_> = Kind::ALL.into_iter().filter(is_fed).collect();

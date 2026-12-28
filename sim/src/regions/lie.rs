@@ -290,18 +290,22 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
             Food::Fungi | Food::Gnats => 0.0,
             Food::WaterLife => yes(!salty),
             Food::Shrimp => 1.0,
-            Food::Pasture => pasture(lie.height - generate::WATER_LEVEL as f32) * (1.0 - woods),
+            // Most of the ground up there is bare, and the meadows are what grows on the rest.
+            Food::Pasture => pasture(lie.height - generate::WATER_LEVEL as f32, grown(Food::Grass)),
         })
     };
     let rules = rules(&sample, &guess);
     (ways, Fits { guess: Arc::new(guess), known: HashMap::default(), rules, tall }, holes)
 }
 
-/// How good the pasture is so far over the water, 0 to 1: it's between the last trees and bare rock. See
-/// `generate::ground_at`.
-fn pasture(up: f32) -> f32 {
-    ((up - 60.0) / 15.0).clamp(0.0, 1.0) * ((135.0 - up) / 20.0).clamp(0.0, 1.0)
+/// How good the pasture is so far over the water, 0 to 1, where there's so much grass, moss and lichen, of the most that
+/// there can be. It starts where the trees end. Up to bare rock less and less grows.
+fn pasture(up: f32, grown: f32) -> f32 {
+    ((up - 50.0) / 15.0).clamp(0.0, 1.0) * (grown / MEADOW).min(1.0)
 }
+
+/// How much grows on the best mountain meadows, of the most that there can be anywhere.
+const MEADOW: f32 = 0.4;
 
 /// Which chunks are in the sea or a big lake: those are all at the lowest level. It doesn't know of water that's higher up.
 pub(super) fn wet(survey: &Survey) -> Bits {
@@ -384,8 +388,9 @@ mod tests {
     }
 
     #[test]
-    fn pasture_is_only_high_up_and_not_on_the_peaks() {
-        assert_eq!([0.0, 55.0, 90.0, 140.0].map(pasture), [0.0, 0.0, 1.0, 0.0]);
+    fn pasture_is_only_high_up_where_something_grows() {
+        assert_eq!([0.0, 45.0, 90.0].map(|up| pasture(up, MEADOW)), [0.0, 0.0, 1.0]);
+        assert_eq!([0.0, MEADOW / 4.0, 1.0].map(|grown| pasture(90.0, grown)), [0.0, 0.25, 1.0]);
     }
 
     #[test]

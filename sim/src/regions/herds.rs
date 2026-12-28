@@ -81,6 +81,8 @@ const ALL_HABITS: [Habits; 3] = [
 /// that it goes to.
 const HOME: f32 = 0.1;
 const SPOT: f32 = 0.5;
+/// How many chunks it tries for each one that it looks at, so that it finds some with that much.
+const TRIES: usize = 4;
 /// By how many regions its summer place moves in a year, at most.
 const DRIFTS: usize = 2;
 /// How many chunks from its spot a herd reaches.
@@ -206,14 +208,17 @@ impl Regions {
     fn other_spot(&mut self, kind: usize, at: usize, suits: impl Fn(usize) -> bool) -> Option<usize> {
         let all = self.square_around(at);
         let all = all.filter(|&i| self.land_of(kind, i) == Some(at) && suits(i));
-        let mut all: Vec<_> = all.map(|i| i as u32).collect();
-        if let Some(food) = habits(kind).keeps_to {
-            let good = |i: &u32| self.fits_at(*i as usize)[food as usize] >= SPOT;
-            if all.iter().any(good) {
-                all.retain(good);
+        let all: Vec<_> = all.map(|i| i as u32).collect();
+        let some: Vec<_> = match habits(kind).keeps_to {
+            None => (0..LOOKS).filter_map(|_| self.pick(&all)).map(|i| i as usize).collect(),
+            Some(food) => {
+                // To know how good a chunk is takes long, so it doesn't look at all of them.
+                let some: Vec<_> = (0..LOOKS * TRIES).filter_map(|_| self.pick(&all)).map(|i| i as usize).collect();
+                let is_good = |i: &usize| self.fits_at(*i)[food as usize] >= SPOT;
+                let good: Vec<_> = some.iter().copied().filter(is_good).take(LOOKS).collect();
+                if good.is_empty() { some.into_iter().take(LOOKS).collect() } else { good }
             }
-        }
-        let some: Vec<_> = (0..LOOKS).filter_map(|_| self.pick(&all)).map(|i| i as usize).collect();
+        };
         let finds = some.into_iter().map(|i| (i, self.finds_around(kind, i)));
         finds.max_by(|a, b| a.1.total_cmp(&b.1)).map(|best| best.0)
     }
@@ -476,17 +481,19 @@ impl Regions {
     }
 
     fn merge_herds(&mut self) {
+        let mut beside: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
         for i in 0..self.herds.len() {
-            for j in 0..i {
+            let its = beside.entry((self.herds[i].kind, self.herds[i].at())).or_default();
+            for &j in its.iter() {
                 let (a, b) = (&self.herds[i], &self.herds[j]);
                 let few = NONE_LEFT..habits(a.kind).merges;
-                let real = a.here + b.here > 0;
-                if !real && (a.kind, a.at()) == (b.kind, b.at()) && few.contains(&a.size) && few.contains(&b.size) {
+                if a.here + b.here == 0 && few.contains(&a.size) && few.contains(&b.size) {
                     // The bigger one leads.
                     let (from, to) = if a.size > b.size { (j, i) } else { (i, j) };
                     self.herds[to].size += std::mem::take(&mut self.herds[from].size);
                 }
             }
+            its.push(i);
         }
     }
 

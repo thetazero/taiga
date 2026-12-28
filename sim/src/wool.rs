@@ -11,7 +11,7 @@ pub(crate) const PIECES: u32 = 3;
 /// How many days a whole one takes to grow back, and how much food it takes. That's less than a year, so that one
 /// that's shorn in spring has it by winter.
 const GROWS_BACK: f32 = 0.6 * (YEAR / DAY) as f32;
-const COSTS: f32 = 0.4;
+const COSTS: f32 = 0.2;
 /// It grows as long as the sheep has at least this much food in it.
 const FED: f32 = 0.5;
 /// Float sums fall a little short.
