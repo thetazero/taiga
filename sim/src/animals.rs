@@ -1035,15 +1035,26 @@ impl Animal {
         self.health <= 0.0
     }
 
-    /// How high it is where it gets through somewhere low.
+    /// How low it gets, to get through somewhere. The size of a frost walker is that already.
     pub(crate) fn stooped(&self) -> f32 {
         self.size().1 * if self.kind == Kind::Moose { STOOPS } else { 1.0 }
     }
 
+    /// How tall it stands now.
+    fn tall(&self) -> f32 {
+        if self.kind == Kind::FrostWalker { self.stands * self.formed() } else { self.size().1 }
+    }
+
+    /// What of it bumps into things: it stoops where it has to.
     pub(crate) fn body(&self) -> Body {
-        let (width, height) = (self.size().0, self.stooped());
         let in_snow = InSnow::Swims(self.floats_deep());
-        Body { pos: self.pos, width, height: height - DUCKS, in_snow, fits_flaps: self.fits_flaps() }
+        let (width, height) = (self.size().0, self.stooped() - DUCKS);
+        Body { pos: self.pos, width, height, in_snow, fits_flaps: self.fits_flaps() }
+    }
+
+    /// All of it, as others see it, and hit it.
+    pub(crate) fn upright(&self) -> Body {
+        Body { height: self.tall(), ..self.body() }
     }
 
     /// How far under the top of loose snow its feet are when it floats in it.

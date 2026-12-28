@@ -162,11 +162,25 @@ impl Sim {
         // It decides again once nobody rides it.
         animal.goes_on = None;
         // If something got in the way meanwhile, it can still go out from under that, but not on into more.
-        if self.in_way(&self.animals.all[i]).iter().any(|p| !was_in_way.contains(p)) {
-            // Down is fine, but not on, or up.
+        let gets_in_way = |sim: &Self, a: &Animal| sim.in_way(a).iter().any(|p| !was_in_way.contains(p));
+        if gets_in_way(self, &self.animals.all[i]) {
+            let went = &self.animals.all[i];
+            let (moved, velocity) = (went.pos - before, went.velocity);
+            // It slides along that, the way that it gets further.
+            let ways = if moved.x.abs() > moved.z.abs() { [Vec3::X, Vec3::Z] } else { [Vec3::Z, Vec3::X] };
+            let slides = ways.into_iter().filter(|way| moved.dot(*way) != 0.0).find_map(|way| {
+                let only = way + Vec3::Y;
+                let mut slid = went.clone();
+                (slid.pos, slid.velocity) = (before + moved * only, velocity * only);
+                (!gets_in_way(self, &slid) && slid.body().touched(&self.world).is_empty()).then_some(slid)
+            });
             let animal = &mut self.animals.all[i];
-            animal.pos = before.with_y(animal.pos.y.min(before.y));
-            animal.velocity = Vec3::Y * animal.velocity.y.min(0.0);
+            (animal.pos, animal.velocity) = match slides {
+                Some(slid) => (slid.pos, slid.velocity),
+                // Down is fine, but not on, or up.
+                None => (before.with_y(before.y + moved.y.min(0.0)), Vec3::Y * velocity.y.min(0.0)),
+            };
+            animal.walked = walked + (animal.pos - before).with_y(0.0).length();
         }
         let animal = self.animals.all[i].clone();
         // They land as hard as it does.
@@ -318,6 +332,36 @@ mod tests {
         (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
         assert!((sim.animals.all[0].pos - Point::from(p.as_vec3())).z > 1.0, "{}", sim.animals.all[0].pos);
         assert!(sim.player.rides.is_some());
+    }
+
+    #[test]
+    fn it_slides_along_what_its_rider_would_hit_and_stands_before_it() {
+        for (aside, slides) in [(0.8, true), (0.0, false)] {
+            let mut sim = riding();
+            let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -3);
+            // Eaves, with a wall behind that holds them.
+            for x in -9..=9 {
+                sim.world.set(p + IVec3::X * x, Block::Planks);
+                (0..=2).for_each(|y| sim.world.set(p + IVec3::new(x, -y, -1), Block::Planks));
+            }
+            sim.player.yaw = aside;
+            (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
+            let (before, walked) = (sim.animals.all[0].pos, sim.animals.all[0].walked);
+            (0..TICK_RATE as u32 / 2).for_each(|_| sim.tick(&walk()));
+            let animal = &sim.animals.all[0];
+            let went = (animal.pos - before).with_y(0.0).length();
+            assert_eq!(went > 1.0, slides, "{went}");
+            assert!((animal.walked - walked - went).abs() < 0.1, "{} for {went}", animal.walked - walked);
+            let off = animal.pos - Point::from(p.as_vec3());
+            assert!(off.z > 1.0 && !sim.is_cramped(animal), "{off} {:?}", sim.in_way(animal));
+        }
+    }
+
+    #[test]
+    fn its_back_is_hit_too() {
+        let moose = Animal::at(Kind::Moose, Vec3::ZERO);
+        assert_eq!(moose.upright().height, moose.size().1);
+        assert!(moose.body().height < 2.0);
     }
 
     #[test]

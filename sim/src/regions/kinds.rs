@@ -155,11 +155,10 @@ impl Kind {
     }
 
     /// How much of what it needs it gets from hunting only this, where there are as many as in a new world: up to 1. What
-    /// lives in herds is enough, wherever one is.
+    /// lives in herds is always enough, as `starts` is for a whole one.
     pub(super) fn lives_on(&self, (prey, well): &(usize, f32)) -> f32 {
         let prey_kind = &KINDS[*prey];
-        let gets = well * prey_kind.starts * prey_kind.kcal * self.keeps / (self.kcal * self.dies);
-        if super::herds::is_in_herds(*prey) { 1.0 } else { gets.min(1.0) }
+        (well * prey_kind.starts * prey_kind.kcal * self.keeps / (self.kcal * self.dies)).min(1.0)
     }
 
     /// All that it eats: which number of a region that is, and how well.
@@ -279,7 +278,7 @@ mod tests {
         let on = |hunter: usize, prey: usize| {
             KINDS[hunter].lives_on(KINDS[hunter].hunts.iter().find(|h| h.0 == prey).expect("it hunts them"))
         };
-        assert_eq!((on(WOLF, HARE), on(WOLF, DEER)), (1.0, 1.0));
+        assert_eq!([on(WOLF, HARE), on(WOLF, DEER), on(WOLF, SHEEP), on(EAGLE, GOOSE)], [1.0; 4]);
         assert!(on(BEAR, MOOSE) < 0.3 && on(WOLF, MOOSE) < 0.3);
     }
 }
