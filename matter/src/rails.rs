@@ -126,7 +126,7 @@ impl Track {
     }
 
     /// Whether what's on it is turned in the middle, and not on curves.
-    fn turns_in_middle(&self) -> bool {
+    pub fn turns_in_middle(&self) -> bool {
         self.legs.len() == 4 || self.legs.len() == 3 && !self.is_level()
     }
 
@@ -149,7 +149,7 @@ impl Track {
 
     /// The closest place to a point, from the corner of the cell: the route, which of its legs, and how far out. Where
     /// routes are still together, it's the one that goes to what's closest to `way`.
-    fn nearest(&self, p: Vec3, way: Vec3) -> (Route, usize, f32) {
+    pub fn nearest(&self, p: Vec3, way: Vec3) -> (Route, usize, f32) {
         let found = self.routes().into_iter().map(|route| {
             let (leg, out) = route.nearest(p);
             let far = (route.place(leg, out) - p).with_y(0.0).length();
@@ -168,7 +168,7 @@ impl Track {
     }
 
     /// The route from one side that goes to what's closest to `way`, and which of its legs is at that side.
-    fn entered(&self, side: IVec3, way: Vec3) -> Option<(Route, usize)> {
+    pub fn entered(&self, side: IVec3, way: Vec3) -> Option<(Route, usize)> {
         let routes = self.routes().into_iter();
         let from = routes.filter_map(|route| Some((route, route.legs.iter().position(|leg| leg.way == side)?)));
         let along = |(route, leg): &(Route, usize)| route.legs[1 - leg].way.as_vec3().dot(way);
@@ -176,7 +176,7 @@ impl Track {
     }
 
     /// Where what came from one side to the middle goes on if it's turned there, by which way it's pushed.
-    fn turned(&self, from: IVec3, way: Vec3) -> (Route, usize) {
+    pub fn turned(&self, from: IVec3, way: Vec3) -> (Route, usize) {
         let routes = self.routes().into_iter();
         let legs = routes
             .flat_map(|route| [0, 1].map(|leg| (route, leg)))

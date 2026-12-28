@@ -8,6 +8,7 @@
 //! Far away, honey is a number, like berries: as much as is in the nests that are likely there, see `honey_on_new_land`. Where
 //! land is loaded, that's read from the nests: see `regions::reading`.
 
+pub use taiga_matter::bees::*;
 use crate::FLAT_SIDES;
 use crate::chunk::ChunkPos;
 #[cfg(test)]

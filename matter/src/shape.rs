@@ -697,7 +697,7 @@ pub fn out_from(wall: IVec3, out: f32, up: f32, across: f32) -> Vec3 {
 }
 
 /// A part from and to such places.
-fn against(wall: IVec3, out: (f32, f32), up: (f32, f32), across: (f32, f32)) -> Part {
+pub fn against(wall: IVec3, out: (f32, f32), up: (f32, f32), across: (f32, f32)) -> Part {
     Part::between(out_from(wall, out.0, up.0, across.0), out_from(wall, out.1, up.1, across.1))
 }
 

@@ -1,5 +1,6 @@
 //! Ladders: they hang on a wall, and are climbed by walking into it.
 
+pub use taiga_matter::ladders::*;
 use crate::block::WAYS;
 use crate::food::Batch;
 use crate::hands::REACH;

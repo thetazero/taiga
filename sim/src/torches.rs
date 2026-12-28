@@ -1,14 +1,14 @@
 //! Torches: they light up the dark for a while, held, on the ground or on a wall, until they've burned down or get wet.
 //! Candles are the same, but dimmer, and last far longer. What else is said here of torches goes for both. Only tallow candles smoke.
 
+pub use taiga_matter::torches::*;
 use crate::block::Torch;
 use crate::chunk::HEIGHT;
 use crate::climate::Local;
 use crate::food::Batch;
-use crate::heat::TORCH_HEAT;
-use crate::item::{CANDLE, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, OFF_HAND, TALLOW_CANDLE, TORCH};
+use crate::item::{CANDLE, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, TALLOW_CANDLE, TORCH};
 use crate::jobs::Job;
-use crate::{Block, DAY, Inventory, Item, Sim, Sound, TICK, Target, World};
+use crate::{Block, DAY, Inventory, Item, OFF_HAND, Sim, Sound, TICK, Target, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 

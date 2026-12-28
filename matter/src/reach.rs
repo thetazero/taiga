@@ -47,14 +47,14 @@ impl Block {
     }
 
     /// Whether one that's beside it can hold it. Only leaves hold on to leaves.
-    fn holds_on_to(self, other: Self) -> bool {
+    pub fn holds_on_to(self, other: Self) -> bool {
         self.is_leaves() || !other.is_leaves()
     }
 }
 
 impl Block {
     /// Whether it stops what falls. Only snow doesn't, unless it's been made into a block to build with.
-    fn stops_falling(self) -> bool {
+    pub fn stops_falling(self) -> bool {
         self.is_solid() && self != Block::Snow
     }
 }

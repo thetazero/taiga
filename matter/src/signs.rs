@@ -26,7 +26,7 @@ impl Sign {
 }
 
 /// What a sign on the ground is turned by, to face this way as well as it can.
-fn turned_to(way: Vec3) -> u8 {
+pub fn turned_to(way: Vec3) -> u8 {
     let turn = (-way.x).atan2(way.z) / TAU * f32::from(TURNS);
     (turn.round() as i32).rem_euclid(TURNS.into()) as u8
 }
@@ -47,12 +47,12 @@ impl Block {
     }
 
     /// The same sign, standing on the ground.
-    fn sign_turned(self, turn: u8) -> Self {
+    pub fn sign_turned(self, turn: u8) -> Self {
         self.in_its_wood(|_| Block::Sign.plus(turn % TURNS))
     }
 
     /// The same sign, on a wall that's that way from it.
-    fn sign_on(self, on: IVec3) -> Self {
+    pub fn sign_on(self, on: IVec3) -> Self {
         let i = WAYS.iter().position(|&way| way == on).expect("it's one of the four ways");
         self.in_its_wood(|_| Block::SignOnNorth.plus(i as u8))
     }

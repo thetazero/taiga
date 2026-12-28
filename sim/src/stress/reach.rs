@@ -8,6 +8,7 @@ use crate::block::Table;
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::places::{Places, same};
 use crate::{Block, World};
+pub use taiga_matter::reach::REACH;
 use glam::IVec3;
 use std::borrow::Cow;
 use std::sync::LazyLock;

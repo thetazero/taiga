@@ -1,6 +1,10 @@
 //! What the player carries.
 
-//USES//
+use crate::chests::CHEST_SLOTS;
+use crate::food::{Batch, CHEST_HOLDS, Pile};
+use crate::hash::HashMap;
+use crate::{Block, CLOTHES, FUR_CLOTHES, Item, Metal, Need, RECIPES, Recipe, Tool};
+use serde::{Deserialize, Serialize};
 
 /// How many slots are at hand, on the keys 1 to 0.
 pub const HOTBAR: usize = 10;

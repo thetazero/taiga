@@ -11,12 +11,6 @@ fn fits((width, height): (f32, f32)) -> bool {
     width <= FITS.0 && height <= FITS.1
 }
 
-impl Block {
-    pub fn is_flap(self) -> bool {
-        self.in_spruce() == Block::Flap
-    }
-}
-
 impl Animal {
     pub(crate) fn fits_flaps(&self) -> bool {
         fits(self.size())

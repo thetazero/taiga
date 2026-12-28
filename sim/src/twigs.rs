@@ -1,6 +1,7 @@
 //! Birches and larches drop their leaves in autumn, and are twigs until spring. Each block of leaves turns into one of twigs at
 //! its own time, and back. That goes only by where it is and the date, so it's the same whether or not anyone was there.
 
+pub use taiga_matter::twigs::*;
 use crate::climate::bareness;
 use crate::noise::place_hash01;
 use crate::{Block, ChunkPos, World, chunk::Chunk};

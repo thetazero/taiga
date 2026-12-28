@@ -1,10 +1,11 @@
 //! Tests that the world is the same all the way around: see `torus`.
 
-use super::*;
+use crate::chunk::SIZE;
 use crate::chunk_manager::generated_for_a_test;
 use crate::generate::{self, TREE_CELL};
-use crate::{Block, Chest, Input, Item, Land, Point, Sim, Weather, caves, made, rivers};
-use glam::Vec3;
+use crate::torus::{AROUND, near, off_flat, wrap_chunk};
+use crate::{Block, Chest, ChunkPos, Input, Item, Land, Point, Sim, Weather, caves, made, rivers};
+use glam::{IVec2, IVec3, Vec3};
 use std::sync::Arc;
 
 const HALF: i32 = AROUND / 2;

@@ -2,6 +2,7 @@
 //! what's harvested from it, and what hunters catch goes by one table for real animals and those that are only numbers:
 //! `KINDS`. How full food makes an animal goes by how much it needs, and by its `Species::efficiency`.
 
+pub use taiga_matter::feeding::*;
 use crate::animals::Kind;
 use crate::ecology::PECKISH;
 use crate::forage::Plant;

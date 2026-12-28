@@ -4,10 +4,9 @@ use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
 use crate::food::Batch;
 use crate::heading;
-use crate::item::{CHEST_FROM, Inventory, Item, ON_CURSOR};
 use crate::players::PlayerId;
 use crate::species::Food;
-use crate::{Point, Sim, Sound, TICK, World};
+use crate::{CHEST_FROM, Inventory, Item, ON_CURSOR, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 

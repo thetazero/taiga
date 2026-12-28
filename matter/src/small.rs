@@ -32,7 +32,7 @@ impl Block {
 
 impl Block {
     /// Whether sticks can lie on it.
-    fn holds_sticks(self) -> bool {
+    pub fn holds_sticks(self) -> bool {
         self.is_solid() || self.is_thin_snow()
     }
 

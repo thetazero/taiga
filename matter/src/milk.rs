@@ -40,7 +40,7 @@ impl Vessel {
     }
 
     /// How much of the milk that a deer has at most fills it.
-    fn takes(self) -> f32 {
+    pub fn takes(self) -> f32 {
         self.potfuls() as f32 / Vessel::Bucket.potfuls() as f32
     }
 }

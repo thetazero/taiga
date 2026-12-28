@@ -17,6 +17,7 @@
 //! The rest of the world sees blocks of water, and how full the topmost is. Ice counts as water, so that this flows on
 //! under it. It stays where it froze, also if the water under it sinks, or stands a bit higher.
 
+pub use taiga_matter::water::*;
 use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns, in_chunk};
 use crate::currents::{self, Crossing, beside, column_at};
@@ -88,6 +89,8 @@ const CLOSE: i32 = 4;
 const NONE: u32 = u32::MAX;
 
 pub(crate) const SIDES: [IVec2; 4] = [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y];
+/// What's this close to the top of the ice around a block is on it.
+const ON_ICE: f32 = 0.05;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Kind {

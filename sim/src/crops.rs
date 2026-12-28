@@ -5,6 +5,7 @@
 //! it is: frozen soil is what kills crops, and what can't be sown on.
 //! In winter, crops only grow in a room that keeps the soil warm, under a roof that lets daylight in.
 
+pub use taiga_matter::crops::*;
 use crate::chunk::{Chunk, HEIGHT};
 use crate::chunk_manager::{ChunkEvent, ChunkListener};
 use crate::climate::Weather;

@@ -35,13 +35,13 @@ impl Block {
     }
 
     /// Whether it has to be dug away for something to get through.
-    fn is_in_the_way(self) -> bool {
+    pub fn is_in_the_way(self) -> bool {
         self.is_solid() || self.lying_snow().is_some()
     }
 }
 
 /// Seconds to dig a block, by hand, which may be forever, and the tool that helps and how long it takes with one of stone.
-fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
+pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
     let block = block.in_spruce();
     let wooden = (1.0, Some((Tool::Axe, 0.35)));
     match block {
@@ -87,7 +87,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
 }
 
 /// Seconds to dig a block with this in hand, and whether that's the tool that helps.
-fn time_with(block: Block, held: Option<Item>) -> (f32, bool) {
+pub fn time_with(block: Block, held: Option<Item>) -> (f32, bool) {
     let (by_hand, tool) = dig_time(block);
     let helps = tool.zip(held).filter(|((tool, _), held)| held.tool() == Some(*tool));
     helps.map_or((by_hand, false), |((_, time), held)| (time / held.speed(), true))
@@ -100,12 +100,12 @@ pub fn stone_tool_time(block: Block) -> f32 {
 }
 
 /// Whether digging it wears the tool that helps. Snow is too soft to.
-fn wears_tools(block: Block) -> bool {
+pub fn wears_tools(block: Block) -> bool {
     !block.is_snow()
 }
 
 /// What a block gives. `now` is the tick it breaks in: with leaves it's by chance each time, not by where they are.
-fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
+pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
     let half = |salt| u32::from(place_hash(salt, p.x, p.z).is_multiple_of(2));
     let third = || u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3));
     let twig = || u32::from(place_hash(now ^ (p.y as u32) << 20, p.x, p.z).is_multiple_of(3));
@@ -172,7 +172,7 @@ pub fn all_drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
 
 impl Block {
     /// Whether it's a plant that's picked by hand.
-    fn is_picked(self) -> bool {
+    pub fn is_picked(self) -> bool {
         let only_dug = (self.is_tall_grass() && !self.is_wild_crop())
             || self.snowy_grass().is_some()
             || (self.is_crop() && !self.is_ripe_crop())

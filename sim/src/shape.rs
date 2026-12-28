@@ -1,6 +1,10 @@
 //! What's seen and pointed at in a cell of the world.
 
-//USES//
+use crate::hands::march;
+use crate::water::FULL;
+use crate::{Block, Point, World};
+use glam::{IVec3, Vec3};
+pub use taiga_matter::shape::*;
 
 impl World {
     /// What's seen at a position, in the world: the block, and the snow around it. But rocks and sticks are

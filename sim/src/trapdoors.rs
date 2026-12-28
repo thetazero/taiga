@@ -1,6 +1,7 @@
 //! Trapdoors: lids that are level with the floor they're in. They hang on one side of their cell, and swing down to it.
 //! What can be climbed up to one goes on through it.
 
+pub use taiga_matter::trapdoors::*;
 use crate::block::WAYS;
 use crate::shape::Part;
 use crate::{Block, World};

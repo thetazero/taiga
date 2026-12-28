@@ -5,9 +5,8 @@
 mod fall;
 mod loads;
 mod reach;
-mod weight;
 
 pub use fall::{Creak, FallingBlock};
 pub(crate) use loads::Load;
 pub use reach::{Failing, REACH};
-pub(crate) use weight::{ICE_WEIGHS, LAYER};
+pub(crate) use taiga_matter::weight::{ICE_WEIGHS, LAYER};

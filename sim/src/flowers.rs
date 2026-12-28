@@ -1,6 +1,7 @@
 //! Flowers: some of the grass in clearings blooms, from spring until autumn. They come up like grass does, see `wild`.
 //! So do wild turnips, cabbage and flax, in patches here and there, which stand until winter.
 
+pub use taiga_matter::flowers::*;
 use crate::Block;
 use crate::climate::{Season, season, withers};
 use crate::noise::{noise_over, place_hash01, smoothstep};

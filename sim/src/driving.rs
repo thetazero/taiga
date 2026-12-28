@@ -1,5 +1,6 @@
 //! What axles drive: the bellows and mills that they end at. The cogs that join them are there by themselves.
 
+pub use taiga_matter::driving::*;
 use crate::bellows::SETTLES;
 use crate::heat::SIDES;
 use crate::turning::Shaft;

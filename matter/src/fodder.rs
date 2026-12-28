@@ -4,12 +4,12 @@ use crate::Block;
 
 impl Block {
     /// Ground that animals eat.
-    fn is_grazed(self) -> bool {
+    pub fn is_grazed(self) -> bool {
         matches!(self, Block::Moss | Block::Lichen | Block::SandyLichen | Block::BogMoss)
     }
 
     /// What grows on the ground that animals eat, besides tall grass.
-    fn is_browsed(self) -> bool {
+    pub fn is_browsed(self) -> bool {
         self.is_ripe_bush()
             || matches!(self, Block::Mushroom | Block::CaveFungus | Block::Shrub | Block::Sedge | Block::Reeds)
             || self.cones().is_some()

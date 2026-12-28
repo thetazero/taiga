@@ -32,7 +32,7 @@ impl Block {
     }
 
     /// Whether a bed for animals is known by where this is.
-    fn is_first_half(self) -> bool {
+    pub fn is_first_half(self) -> bool {
         self.is_small_bed() || self.large_bed().is_some_and(|to| to.element_sum() > 0)
     }
 }

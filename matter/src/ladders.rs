@@ -21,7 +21,7 @@ impl Block {
     }
 
     /// Where the wall is that it hangs on, if it does: a ladder, a sign or antlers.
-    fn hung(self) -> Option<IVec3> {
+    pub fn hung(self) -> Option<IVec3> {
         self.ladder().or_else(|| self.antlers()).or_else(|| self.sign()?.on)
     }
 

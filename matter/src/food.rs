@@ -134,7 +134,7 @@ impl Item {
 
     /// Whether it can be put in a block, or in a crate on a sled or in a boat, if that's none. `is_driven` is whether an axle
     /// drives that.
-    fn goes_in(self, block: Option<Block>, is_driven: bool) -> bool {
+    pub fn goes_in(self, block: Option<Block>, is_driven: bool) -> bool {
         match block {
             Some(Block::Rack) => self.can_hang(),
             Some(Block::Cast) => self.melts_into().is_some() || self == Item::Charcoal,
@@ -275,27 +275,27 @@ pub struct Stored {
 }
 
 /// How high in its cell what hangs on a rack gets, and what's in a pot, a cast, a crate or a chest lies.
-const HANGS: f32 = 0.5;
-const LIES: f32 = 0.25;
+pub const HANGS: f32 = 0.5;
+pub const LIES: f32 = 0.25;
 
 /// How high water in the cell of what holds things has to be to get to those. On tables and shelves it's by the slot.
-fn floods_from(holder: Block) -> f32 {
+pub fn floods_from(holder: Block) -> f32 {
     if holder.in_spruce() == Block::Rack { HANGS } else { LIES }
 }
 
 /// What it's like where something is stored.
 #[derive(Clone, Copy, Debug)]
-struct Around {
+pub struct Around {
     /// What it's in or on, if that's loaded.
-    block: Option<Block>,
-    temperature: f32,
+    pub block: Option<Block>,
+    pub temperature: f32,
     /// How thick the smoke is there, and how hard it rains outdoors.
-    smoke: f32,
-    rain: f32,
+    pub smoke: f32,
+    pub rain: f32,
     /// Whether nothing is over it.
-    open: bool,
+    pub open: bool,
     /// Whether it's under water.
-    flooded: bool,
+    pub flooded: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -322,7 +322,7 @@ impl Stored {
     }
 
     /// What's added hasn't been drying, ground, in the smoke or in the heat yet.
-    fn add(&mut self, batch: Batch) {
+    pub fn add(&mut self, batch: Batch) {
         let before = self.pile.count() as f32;
         let share = before / (before + batch.count as f32);
         self.smoked *= share;
@@ -338,7 +338,7 @@ impl Stored {
 
     /// Add the wear of a tool, or of torches, that were just added. As when torches are carried, if theirs adds up to a
     /// whole one, that's one less.
-    fn add_wear(&mut self, uses: u32) {
+    pub fn add_wear(&mut self, uses: u32) {
         let Some(durability) = self.item.durability() else { return };
         let mut worn = uses;
         if !self.item.is_single() {
@@ -355,7 +355,7 @@ impl Stored {
     }
 
     /// Forget how often the most used one has been, because it's taken out. Returns it.
-    fn take_wear(&mut self) -> u32 {
+    pub fn take_wear(&mut self) -> u32 {
         if self.worn.is_empty() { 0 } else { self.worn.remove(0) }
     }
 
@@ -373,7 +373,7 @@ impl Stored {
     }
 
     /// How many more fit in a block, or in a crate on a sled or in a boat, if that's none.
-    fn room(&self, block: Option<Block>) -> u32 {
+    pub fn room(&self, block: Option<Block>) -> u32 {
         let most = match block {
             Some(Block::Rack) => RACK_HOLDS,
             Some(Block::Cast) => CAST_HOLDS,
@@ -424,7 +424,7 @@ impl Stored {
     }
 
     /// Leave it in a crate, a cast or a pot, or on a rack, for a while.
-    fn leave(&mut self, around: Around, dt: f32) {
+    pub fn leave(&mut self, around: Around, dt: f32) {
         self.pile.spoil(self.item, around.temperature, dt);
         if around.block == Some(Block::Rack) && !around.flooded {
             self.smoke(around.smoke, dt);
@@ -484,7 +484,7 @@ impl Stored {
         Some((becomes, (self.temperature / at).clamp(0.0, 1.0)))
     }
 
-    fn needs_charcoal(&self) -> bool {
+    pub fn needs_charcoal(&self) -> bool {
         self.item.melts_into().is_some_and(Metal::needs_charcoal)
     }
 

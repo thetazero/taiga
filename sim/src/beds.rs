@@ -14,6 +14,7 @@
 //!
 //! A large bed is known by its first half: the one whose other half is to the east or the south.
 
+pub use taiga_matter::beds::*;
 use crate::animals::{Animal, Animals, Kind, RESTLESS};
 use crate::block::WAYS;
 use crate::chunk::Chunk;

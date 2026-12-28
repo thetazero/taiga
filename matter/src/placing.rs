@@ -4,7 +4,7 @@ use crate::{Block, Item};
 
 /// What something in hand does to the block that's looked at.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Tending {
+pub enum Tending {
     /// In a fire, it becomes this.
     Roast(Item),
     Grind,
@@ -22,7 +22,7 @@ enum Tending {
 
 impl Block {
     /// What something in hand is for here, if it's not to be placed.
-    fn tended_with(self, item: Item) -> Option<Tending> {
+    pub fn tended_with(self, item: Item) -> Option<Tending> {
         let burns = self.fire() > 0.0;
         let torch = self.torch();
         match item.torch() {
@@ -39,19 +39,19 @@ impl Block {
 
     /// Whether it takes a press of the button for each: what was just pulled up, or made in a fire, shouldn't be placed
     /// right away.
-    fn is_put_singly(self) -> bool {
+    pub fn is_put_singly(self) -> bool {
         self.has_to_root() || self == Block::Pot || self.lone().is_some() || self.is_sign() || self.is_antlers()
     }
 
     /// What's taken from the inventory to place it.
-    fn placed_from(self) -> Item {
+    pub fn placed_from(self) -> Item {
         self.lone().unwrap_or(Item::Block(self))
     }
 }
 
 impl Item {
     /// What it's placed as, if it can be.
-    fn places(self) -> Option<Block> {
+    pub fn places(self) -> Option<Block> {
         match self {
             Item::Block(block) => Some(block),
             Item::Rock => Some(Block::LoneRock),

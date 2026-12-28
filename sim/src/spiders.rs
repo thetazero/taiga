@@ -549,7 +549,7 @@ mod tests {
     use crate::animals::hits_to_kill;
     use crate::depths::UNFELT;
     use crate::hands::HIT_INTERVAL;
-    use crate::item::{Inventory, Item};
+    use crate::{Inventory, Item};
     use crate::metal::{Metal, Tool};
     use crate::{Input, made};
 

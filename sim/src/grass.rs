@@ -1,6 +1,7 @@
 //! Tall grass. A sprout comes up by chance, see `wild`, and gets higher by a stage at a time. There's nothing else to know
 //! of it than its blocks.
 
+pub use taiga_matter::grass::*;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns};
 use crate::flowers::flower;
 use crate::noise::{noise_over, place_hash01};

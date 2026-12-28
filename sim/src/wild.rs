@@ -16,7 +16,7 @@ use crate::noise::place_hash01;
 use crate::plants::{self, Canopy, Needs};
 use crate::players::chunks_from;
 use crate::snow::Past;
-use crate::{Berry, Block, Bush, DAY, Sim, World, flowers, grass};
+use crate::{Berry, Block, Bush, DAY, Sim, World, crops, flowers, grass};
 use glam::IVec3;
 use std::cell::{Cell, LazyCell};
 use std::sync::LazyLock;

@@ -52,7 +52,7 @@ impl Block {
     }
 
     /// Whether the top of tall grass stands on it.
-    fn holds_grass_top(self) -> bool {
+    pub fn holds_grass_top(self) -> bool {
         self.is_tall_grass() || self.snowy_grass().is_some() || matches!(self.snow(), Some((8, _)))
     }
 

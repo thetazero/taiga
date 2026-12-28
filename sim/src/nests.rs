@@ -12,6 +12,7 @@
 //!
 //! The block of a nest isn't saved: it's put there again.
 
+pub use taiga_matter::nests::*;
 use crate::FLAT_SIDES;
 use crate::animals::{Animal, Animals, Kind, RESTLESS, Random};
 use crate::chunk::SIZE;

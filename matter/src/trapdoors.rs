@@ -1,4 +1,4 @@
-//! Trapdoors: lids that are level with the floor they're in. They hang on one side of their cell, and swing down to it.
+//! Flaps for animals, and trapdoors: lids that are level with the floor they're in. They hang on one side of their cell, and swing down to it.
 
 use crate::Block;
 use crate::block::WAYS;
@@ -49,6 +49,10 @@ impl Block {
     pub fn trapdoor(self) -> Option<Trapdoor> {
         let i = usize::from(self.in_spruce().nth(Block::Trapdoor, Block::OpenTrapdoorWest)?);
         Some(Trapdoor { hinge: WAYS[i % WAYS.len()], open: i >= WAYS.len() })
+    }
+
+    pub fn is_flap(self) -> bool {
+        self.in_spruce() == Block::Flap
     }
 
     pub fn is_open_trapdoor(self) -> bool {

@@ -26,7 +26,7 @@ impl Block {
     }
 
     /// The other way around.
-    fn without_leaves(self) -> Self {
+    pub fn without_leaves(self) -> Self {
         SHED.iter().find(|(leaves, _)| self == *leaves).map_or(self, |(_, twigs)| *twigs)
     }
 }

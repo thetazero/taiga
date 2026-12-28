@@ -25,7 +25,7 @@ impl Block {
     }
 
     /// The slot that a place on it is in, from the corner of its cell.
-    fn slot_at(self, place: Vec3) -> usize {
+    pub fn slot_at(self, place: Vec3) -> usize {
         if let Some(back) = self.shelf() {
             let right = back.as_vec3().cross(Vec3::Y);
             return usize::from((place - 0.5).dot(right) > 0.0) + 2 * usize::from(place.y >= SHELF_BOARDS[1] - 0.05);
@@ -45,13 +45,13 @@ impl Block {
 }
 
 /// Whether things on a table have room, with this over it.
-fn has_room(over: Block) -> bool {
+pub fn has_room(over: Block) -> bool {
     over == Block::Air || over.is_thin_snow() || over.torch().is_some()
 }
 
 impl TorchKind {
     /// Whether it stands on a table, rather than just lie there.
-    fn is_candle(self) -> bool {
+    pub fn is_candle(self) -> bool {
         self != TorchKind::Torch
     }
 }

@@ -9,7 +9,7 @@ pub const SAILS: f32 = 3.4;
 
 impl Turner {
     /// How hard it is to get to turn, and to stop.
-    fn inertia(self) -> f32 {
+    pub fn inertia(self) -> f32 {
         match self {
             Turner::Axle => 0.2,
             Turner::WaterWheel => 5.0,
@@ -21,7 +21,7 @@ impl Turner {
     }
 
     /// How much it holds back what turns it.
-    fn rubs(self) -> f32 {
+    pub fn rubs(self) -> f32 {
         match self {
             Turner::Axle => 0.05,
             Turner::WaterWheel | Turner::Windmill | Turner::Engine(_) => 0.1,
@@ -38,7 +38,7 @@ impl Turner {
     }
 
     /// The other cells that it turns through, from its own.
-    fn sweeps(self, axis: IVec3) -> impl Iterator<Item = IVec3> {
+    pub fn sweeps(self, axis: IVec3) -> impl Iterator<Item = IVec3> {
         let reach = self.reach().unwrap_or(0.0);
         let cells = reach.ceil() as i32;
         let across = IVec3::Y.cross(axis);

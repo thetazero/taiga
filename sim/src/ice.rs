@@ -3,6 +3,7 @@
 //! A chunk isn't saved because its ice changed, as that's put back by how thick it is. Under a roof it isn't, so what's saved
 //! of a chunk has its ice too, also around blocks.
 
+pub use taiga_matter::ice::*;
 use crate::FLAT_SIDES;
 use crate::body::{Body, columns_between};
 use crate::chunk::{ChunkPos, SIZE, in_chunk, nth_column};

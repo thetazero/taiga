@@ -2,6 +2,7 @@
 //! somewhere cold, and racks for hanging it up to dry, or in smoke, which preserve it.
 //! Hides hang there too.
 
+pub use taiga_matter::food::*;
 use crate::boats::BoatPart;
 use crate::charcoal::{CHARS_AT, POT_HOLDS};
 use crate::fires::Fire;
@@ -119,7 +120,7 @@ impl Sim {
             let block = world.at(p).map(Block::in_spruce);
             let around = Around {
                 block,
-                temperature: stored.temperature(p, world, heat, &fires, &weather),
+                temperature: temperature(&mut stored.room, p, None, world, heat, &fires, &weather),
                 smoke: if block == Some(Block::Rack) { heat.smoke_passing(world, &fires, p) } else { 0.0 },
                 rain: weather.at(p.as_vec3()).rain,
                 open: block.is_some() && !world.is_covered(p),
@@ -141,7 +142,7 @@ impl Sim {
         for sled in &mut self.sleds {
             let p = sled.cell();
             for stored in sled.crates.iter_mut().flatten().filter_map(|l| l.stored.as_mut()) {
-                let temperature = stored.temperature(p, world, heat, &fires, &weather);
+                let temperature = temperature(&mut stored.room, p, None, world, heat, &fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
             }
             for chest in sled.crates.iter_mut().flatten().filter_map(|l| l.chest.as_mut()) {
@@ -153,7 +154,7 @@ impl Sim {
         for boat in &mut self.boats {
             let p = (boat.pos + Vec3::Y * 0.1).floor().as_ivec3();
             for stored in boat.stored_mut() {
-                let temperature = stored.temperature(p, world, heat, &fires, &weather);
+                let temperature = temperature(&mut stored.room, p, None, world, heat, &fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
             }
         }

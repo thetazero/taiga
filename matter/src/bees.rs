@@ -28,7 +28,7 @@ impl Block {
     }
 
     /// The same nest or hive, looking this full.
-    fn with_combs(self, combs: u8) -> Self {
+    pub fn with_combs(self, combs: u8) -> Self {
         let first = if self.is_beehive() { Block::Beehive } else { Block::Hive };
         first.plus(combs.min(COMBS))
     }

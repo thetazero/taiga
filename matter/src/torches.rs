@@ -95,7 +95,7 @@ impl Item {
 
 impl Block {
     /// Whether a torch can be on it: on top, or else on a side.
-    fn holds_torch(self, on_top: bool) -> bool {
+    pub fn holds_torch(self, on_top: bool) -> bool {
         if on_top { self.is_level() } else { self.is_wall() || self.is_leaves() }
     }
 }

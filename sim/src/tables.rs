@@ -1,6 +1,7 @@
 //! Tables and shelves have a few slots, and each holds one thing, so they're no good for storage. Candles stand and burn
 //! there as they do anywhere, and the rest is only there to be looked at.
 
+pub use taiga_matter::tables::*;
 use crate::food::{Batch, Stored};
 use crate::hands::REACH;
 use crate::shape::{Part, SHELF_BOARDS, SHELF_DEPTH, TABLE_TOP, out_from};

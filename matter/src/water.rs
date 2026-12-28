@@ -11,8 +11,6 @@ pub const FULL: f32 = 0.875;
 /// is that's there along with a block: see `AROUND_BLOCKS`.
 const SIXTEENTHS: u8 = 31;
 const FROZEN_BITS: u32 = SIXTEENTHS.count_ones();
-/// What's this close to the top of the ice around a block is on it.
-const ON_ICE: f32 = 0.05;
 const AROUND_BLOCKS: [Block; 4] = [Block::Water, Block::ThinIce, Block::Ice, Block::ThickIce];
 
 /// How many sixteenths of a cell are full, by what's kept of it.

@@ -37,7 +37,7 @@ impl Block {
 
 impl Block {
     /// Whether it's only snow, and nobody packed it.
-    fn is_loose_snow(self) -> bool {
+    pub fn is_loose_snow(self) -> bool {
         self.is_snow() && self.snow().is_some_and(|(_, packed)| !packed)
     }
 }

@@ -1,3 +1,4 @@
+pub use taiga_matter::chunk::*;
 use crate::generate::WATER_LEVEL;
 use crate::torus::{AROUND, wrap_cell};
 use crate::{Block, heat};

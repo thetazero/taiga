@@ -2,6 +2,7 @@
 //! after that it's a block of leaves like any other. They grow back slowly, by chance, like all that's wild: see `wild`.
 //! Neither frost nor winter takes them. Squirrels bring some to their hoards: see `squirrels`.
 
+pub use taiga_matter::cones::*;
 use crate::chunk::Chunk;
 use crate::generate::{Species, Tree};
 use crate::noise::place_hash01;

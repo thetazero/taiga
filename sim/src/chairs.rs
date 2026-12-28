@@ -1,5 +1,6 @@
 //! Chairs: to sit in, which is only for looks.
 
+pub use taiga_matter::chairs::*;
 use crate::block::WAYS;
 use crate::body::GAP;
 use crate::places::same;

@@ -12,6 +12,7 @@ use crate::save::{self, Name, Schematic, State};
 use crate::torus::{near, settle};
 use crate::young::Life;
 use crate::{Animal, Block, Boat, Drop, Person, Player, PlayerId, Point, Sim, Sled, World};
+pub(crate) use taiga_matter::spun::spin;
 use glam::{DVec3, IVec3, Vec3, Vec3Swizzles};
 use std::f32::consts::FRAC_PI_2;
 

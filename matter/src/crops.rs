@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::hash::Hash;
 
 /// How many blocks there are of each crop that's sown: its stages, and frozen.
-const STATES: usize = 5;
+pub const STATES: usize = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Berry {
@@ -83,13 +83,13 @@ impl Sown {
     }
 
     /// At a stage, or frozen.
-    fn state(self, state: usize) -> Block {
+    pub fn state(self, state: usize) -> Block {
         let i = Self::FIELD.iter().position(|&s| s == self).unwrap_or(0);
         Block::ALL[Block::Barley1 as usize + STATES * i + state]
     }
 
     /// Whether a block is this, in any state.
-    fn is(self, block: Block) -> bool {
+    pub fn is(self, block: Block) -> bool {
         block.crop() == Some(self)
     }
 

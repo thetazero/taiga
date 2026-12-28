@@ -4,6 +4,7 @@
 //! One is a single block with the axle in it, and bigger ones have more blocks beside and over that, which are all the same.
 //! Which way it faces and what's left of its fuel is in `Sim::engines`, by the block with the axle.
 
+pub use taiga_matter::engines::*;
 use crate::block::EngineSize;
 use crate::heat::FIRE_HEAT;
 use crate::{Block, Item, Sim, Sound, TICK};

@@ -4,6 +4,7 @@
 //! junction it takes that curve, and where lines cross it's turned in the middle. It also is at a junction on a slope, which
 //! has no curves.
 
+pub use taiga_matter::rails::*;
 use crate::block::{Table, WAYS};
 use crate::body::{Body, GAP};
 use crate::{Block, Metal, Point, World};

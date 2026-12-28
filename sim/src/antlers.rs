@@ -1,5 +1,6 @@
 //! The antlers of a moose: they hang on a wall, as a trophy.
 
+pub use taiga_matter::antlers::*;
 use crate::block::WAYS;
 use crate::{Block, Sim, Target};
 use glam::IVec3;

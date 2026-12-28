@@ -54,7 +54,7 @@ pub fn frozen(thick: f32) -> Block {
 }
 
 /// How thick ice has to be to carry a weight.
-fn carries(weight: f32) -> f32 {
+pub fn carries(weight: f32) -> f32 {
     CARRIES + CARRIES_LOAD * (weight - UNNOTICED).max(0.0)
 }
 

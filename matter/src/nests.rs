@@ -20,12 +20,12 @@ impl Block {
         self.eggs().is_some() && !self.is_small_bed()
     }
 
-    fn holds_eggs(self) -> bool {
+    pub fn holds_eggs(self) -> bool {
         self.eggs().is_some()
     }
 
     /// The same nest without eggs.
-    fn emptied(self) -> Self {
+    pub fn emptied(self) -> Self {
         match self.laid() {
             Some(Item::DragonEgg) => Block::DragonNest,
             _ if self.is_small_bed() => Block::SmallBed,

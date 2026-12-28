@@ -20,7 +20,7 @@ impl Block {
     }
 
     /// The other way around, if cones grow on it.
-    fn with_cones(self) -> Option<Self> {
+    pub fn with_cones(self) -> Option<Self> {
         match self {
             Block::SpruceLeaves => Some(Block::SpruceCones),
             Block::PineLeaves => Some(Block::PineCones),

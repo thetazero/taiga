@@ -361,7 +361,7 @@ impl Item {
     }
 
     /// How much less heat a body loses with it on, 0 to 1.
-    fn insulates(self) -> f32 {
+    pub fn insulates(self) -> f32 {
         match self {
             Item::LinenHat => 0.025,
             Item::LinenShirt => 0.05,

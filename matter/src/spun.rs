@@ -6,7 +6,7 @@ use glam::IVec3;
 
 impl Block {
     /// The same after some quarter turns to the right, seen from above.
-    fn spun(self, turns: u8) -> Self {
+    pub fn spun(self, turns: u8) -> Self {
         if let Some(bed) = self.bed() {
             return Block::of_bed(bed.is_head, spin(bed.way, turns));
         }

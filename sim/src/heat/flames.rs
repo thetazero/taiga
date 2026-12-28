@@ -12,6 +12,8 @@ use crate::snow::DEEPEST;
 use crate::sun::feels_like;
 use crate::world::Lookup;
 use crate::{Block, ChunkPos, Point, Weather, World};
+pub(crate) use taiga_matter::FIRE_HEAT;
+pub(crate) use taiga_matter::torches::TORCH_HEAT;
 use glam::{IVec3, Vec3};
 
 /// The heat that the player gives off, per second. Animals are in `Kind::heat`.
