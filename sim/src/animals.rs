@@ -726,6 +726,8 @@ enum WolfDoes {
     /// From who hurt it, or is too close, if it doesn't fight them.
     BacksOff(Point),
     Roams,
+    /// It's tame, and moves like this to who holds out meat, or to some that lies there or is in a crate.
+    GetsFed(Vec3),
 }
 
 /// What a bear does.
@@ -2630,19 +2632,28 @@ impl Sim {
             return None;
         }
         wolf.is_idle = false;
+        // A tame one doesn't hunt players.
+        let hunting = hunting && !wolf.life.tame;
         let (speed, was_at) = (wolf.speed(), wolf.pos);
         wolf.fear -= wolf.since_it_decided();
         let fire = nearest(fires, wolf.pos);
         let scary = self.scared_by(wolf, fire, others);
-        let danger = wolf.nearest(others, |c| c.pos.distance(wolf.pos) < SHUNS && wolf.notices(c));
+        let is_within = |c: &Creature, far: f32| c.pos.distance(wolf.pos) < far * wolf.shyness_of(c);
+        let danger = wolf.nearest(others, |c| is_within(c, SHUNS) && wolf.notices(c));
         // Even by day, or when they're fed, those that were just hurt or cornered fight back.
-        if let Some(close) = danger.filter(|c| scary.is_none() && c.pos.distance(wolf.pos) <= WOLF_CHARGES) {
+        if let Some(close) = danger.filter(|c| scary.is_none() && is_within(c, WOLF_CHARGES)) {
             wolf.anger_at(close.who, close.pos, wolf.since_it_decided() + TICK * DECIDES as f32);
         }
         let foe = self.watch_foe(wolf, others);
         // One that wakes up to hunt notices prey right away.
         wolf.asleep = false;
-        let does = self.wolf_does(wolf, hunting, (scary, danger), others, prey);
+        let is_calm = scary.is_none() && wolf.foe.is_none();
+        let led = if is_calm { self.follow_feeder(wolf, others) } else { None };
+        let led = led.or_else(|| if is_calm && wolf.life.tame { self.eat_fodder(wolf) } else { None });
+        let does = match led {
+            Some(wanted) => WolfDoes::GetsFed(wanted),
+            None => self.wolf_does(wolf, hunting, (scary, danger), others, prey),
+        };
         if matches!(does, WolfDoes::Fights | WolfDoes::Hunts(_)) {
             wolf.skipped = 0;
         }
@@ -2657,6 +2668,7 @@ impl Sim {
                 wolf.wander(&self.world, self.ticks, if wolf.food < PECKISH { 3.0 } else { 1.8 }, random)
             }
             WolfDoes::Sleeps => self.turn_in(wolf),
+            WolfDoes::GetsFed(wanted) => wanted,
         };
         wolf.step(&self.world, wanted, wolf.hops);
         wolf.is_idle = wolf.asleep && wolf.on_ground && wolf.is_still_since(was_at);
@@ -2684,7 +2696,9 @@ impl Sim {
         if !gives_up && wolf.foe.is_some() {
             return WolfDoes::Fights;
         }
-        if !gives_up && would_hunt(wolf.kind, wolf.food, self.time) {
+        // A tame one that finds enough fodder doesn't.
+        let hunts = if wolf.life.tame { wolf.food < HUNGRY } else { would_hunt(wolf.kind, wolf.food, self.time) };
+        if !gives_up && hunts {
             let eats_player = hunting && wolf.food < HUNGRY && wolf.kind.eats(Food::Player);
             let players = if eats_player { others } else { &[] };
             if let Some(quarry) = self.quarry_of(wolf, prey, players) {

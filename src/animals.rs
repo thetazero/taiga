@@ -1258,6 +1258,8 @@ fn neck(animal: &Animal) -> Option<(usize, (f32, f32))> {
         Kind::Deer | Kind::Moose => Some((1, COLLAR_ALONG)),
         Kind::Sheep => Some((if has_fleece(animal) { FLEECE + 1 } else { 1 }, COLLAR_ALONG)),
         Kind::Goose => Some((3, COLLAR_ALONG)),
+        // Its mane.
+        Kind::Wolf => Some((1, COLLAR_ALONG)),
         // It's all head, so that's behind the eyes.
         Kind::Hare => Some((1, HARE_COLLAR_ALONG)),
         _ => None,

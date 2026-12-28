@@ -1,6 +1,6 @@
-//! What tame animals are called, just above them, and what they're missing, on a sign above that: a picture of hay if one
-//! is hungry, and otherwise of the bed that one without any needs. Those on the way to getting tame have their hearts there
-//! instead of a name, and the hay when they're hungry.
+//! What tame animals are called, just above them, and what they're missing, on a sign above that: a picture of hay, or
+//! of meat for a wolf, if one is hungry, and otherwise of the bed that one without any needs. Those on the way to getting tame
+//! have their hearts there instead of a name, and that picture when they're hungry.
 
 use crate::animals;
 use crate::hud;
@@ -34,7 +34,7 @@ const LEAST: f32 = 0.1;
 /// What an animal needs most, if anything.
 fn need(animal: &Animal) -> Option<Item> {
     let bed = || animal.kind.needs_bed().filter(|_| animal.wants_bed()).map(Item::Block);
-    animal.wants_food().then_some(Item::Fiber).or_else(bed)
+    animal.wants_food().then_some(animal.kind.fodder()).or_else(bed)
 }
 
 /// Where things are on the screen. Names are as big there however far off they are, unlike signs.
@@ -349,11 +349,10 @@ mod tests {
 
     #[test]
     fn only_tame_ones_that_are_hungry_need_food_and_that_comes_first() {
-        for kind in [Kind::Deer, Kind::Sheep, Kind::Goose, Kind::Hare] {
-            assert!(kind.likes(Item::Fiber));
+        for kind in [Kind::Deer, Kind::Sheep, Kind::Goose, Kind::Hare, Kind::Wolf] {
             assert_eq!(need(&of(kind, false, 0.1)), None, "it's wild");
             let mut animal = of(kind, true, 0.1);
-            assert_eq!(need(&animal), Some(Item::Fiber));
+            assert_eq!(need(&animal), Some(kind.fodder()));
             animal.food = 0.7;
             assert_eq!(need(&animal), kind.needs_bed().map(Item::Block), "it has eaten");
             (animal.food, animal.health) = (0.1, 0.0);

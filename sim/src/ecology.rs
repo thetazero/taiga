@@ -579,10 +579,10 @@ fn heal(animal: &mut Animal) {
     }
 }
 
-/// Whether one roams to players from afar: hungry wolves, and bears that weren't fat enough to hibernate.
+/// Whether one roams to players from afar: hungry wolves that aren't tame, and bears that weren't fat enough to hibernate.
 pub(crate) fn wants_player(animal: &Animal, time: f64) -> bool {
     let hungry = match animal.kind {
-        Kind::Wolf => animal.food < HUNGRY,
+        Kind::Wolf => animal.food < HUNGRY && !animal.life.tame,
         Kind::Bear => bear_is_desperate(animal.food, animal.hibernating, time),
         _ => false,
     };

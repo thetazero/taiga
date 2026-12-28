@@ -182,8 +182,12 @@ impl Animal {
     /// don't mind players, and those with some of their hearts full let them get closer.
     pub(crate) fn hears_any(&self, threats: &[Creature]) -> Option<Creature> {
         let minds = |c: &Creature| !(c.offers_to(self.kind) || (self.life.tame && c.kind.is_none()));
-        let wary = |c: &Creature| self.kind.wary() * if c.kind.is_none() { self.shyness() } else { 1.0 };
-        self.nearest(threats, |c| minds(c) && self.hears_from(c, wary(c)))
+        self.nearest(threats, |c| minds(c) && self.hears_from(c, self.kind.wary() * self.shyness_of(c)))
+    }
+
+    /// How near it lets someone come, of how near a wild one does: see `shyness`. That's only for players.
+    pub(crate) fn shyness_of(&self, other: &Creature) -> f32 {
+        if other.kind.is_none() { self.shyness() } else { 1.0 }
     }
 
     /// The nearest that's like this, and not of its own kind.

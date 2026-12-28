@@ -6,6 +6,9 @@
 //! From the first bite on, players see its hearts, and when it's hungry. The more of them are full, the closer it
 //! lets players get. Once one is, it stays where it is when the players are away, like tame ones, and isn't in a herd any more.
 //! If a player hits it, they're all empty again.
+//!
+//! Until it's tame, a wolf goes for players as any wild one does: at night if it's hungry, and by day if they're too close. It
+//! also does if they hold out meat, so whoever feeds it stays out of its reach. With each heart, that's closer.
 
 use crate::animals::{Animal, Kind};
 use crate::ecology::HUNGRY;
@@ -50,7 +53,7 @@ impl Animal {
         }
         self.life.hearts += fills * self.kind.species().endures / HEART;
         if self.life.hearts >= self.kind.hearts().into() {
-            (self.life.tame, self.life.hearts) = (true, 0.0);
+            (self.life.tame, self.life.hearts, self.foe) = (true, 0.0, None);
         }
     }
 }
@@ -58,8 +61,8 @@ impl Animal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::made;
     use crate::senses::Creature;
-    use crate::{Item, made};
     use glam::Vec3;
 
     fn wild(kind: Kind, food: f32) -> Animal {
@@ -68,9 +71,9 @@ mod tests {
         animal
     }
 
-    /// Feed it hay for as long as it takes any. Returns how many pieces that were.
+    /// Feed it hay, or a wolf meat, for as long as it takes any. Returns how many pieces that were.
     fn feed(animal: &mut Animal) -> u32 {
-        let fills = animal.kind.filled_by_piece(Item::Fiber.feeds());
+        let fills = animal.kind.filled_by_piece(animal.kind.fodder().feeds());
         let mut pieces = 0;
         while !animal.life.tame && animal.takes_food() {
             animal.food += fills;
@@ -81,9 +84,10 @@ mod tests {
     }
 
     #[test]
-    fn moose_take_five_hearts_of_food_and_others_one() {
-        for (kind, hay) in [
+    fn moose_and_wolves_take_five_hearts_of_food_and_others_one() {
+        for (kind, takes) in [
             (Kind::Moose, 150..250),
+            (Kind::Wolf, 2..20),
             (Kind::Deer, 5..15),
             (Kind::Sheep, 1..15),
             (Kind::Goose, 1..3),
@@ -91,7 +95,7 @@ mod tests {
         ] {
             let mut animal = wild(kind, 0.3);
             let pieces = feed(&mut animal);
-            assert!(animal.life.tame && hay.contains(&pieces), "{kind:?} ate {pieces}");
+            assert!(animal.life.tame && takes.contains(&pieces), "{kind:?} ate {pieces}");
         }
     }
 
@@ -124,6 +128,22 @@ mod tests {
         };
         let all: Vec<_> = (0..5).map(&mut lets).collect();
         assert!(all.windows(2).all(|w| w[1] < w[0]) && all[4] > 0, "{all:?}");
+    }
+
+    #[test]
+    fn with_each_heart_a_wolf_lets_players_closer_before_it_charges() {
+        for (hearts, tame, far, charges) in
+            [(0.0, false, 3.5, true), (2.0, false, 3.5, false), (2.0, false, 2.0, true), (0.0, true, 0.5, false)]
+        {
+            let mut sim = made::sim(1, 1);
+            sim.time = 1.5 * crate::DAY;
+            let mut wolf = Animal::at(Kind::Wolf, sim.player.pos + Vec3::X * far);
+            (wolf.food, wolf.life.hearts, wolf.life.tame) = (0.95, hearts, tame);
+            sim.animals.spawning = false;
+            sim.animals.all = vec![wolf];
+            (0..4).for_each(|_| sim.tick_animals());
+            assert_eq!(sim.animals.all[0].foe.is_some(), charges, "{hearts} hearts, tame: {tame}, {far} off");
+        }
     }
 
     #[test]

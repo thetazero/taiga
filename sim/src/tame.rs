@@ -1,4 +1,4 @@
-//! Tame deer, moose, sheep, geese and hares. How they get tame is in `taming`. One is until a player hits it: it isn't
+//! Tame deer, moose, sheep, geese, hares and wolves. How they get tame is in `taming`. One is until a player hits it: it isn't
 //! afraid of players, and comes to those that hold out something to eat. Others that see one hit stay tame. It has to be
 //! looked after:
 //!
@@ -21,6 +21,8 @@
 //! - A grown sheep can be shorn, and its wool grows back if it's fed: see `wool`.
 //! - A hare leaps for joy when it gets tame, and once it's full. It also does so now and then by itself if
 //!   it's well fed, as wild ones do.
+//! - A wolf eats meat and fish. When it's hungry and there's none, it hunts what wild ones hunt but for players, so also
+//!   other tame animals, and those fear it like any wolf. It needs no bed, and has no young.
 //! - Nothing but walls and fences keeps it from walking off, and predators out, who jump over what's low, and dig under it
 //!   where the ground is soft. Geese and hares get in and out through an animal flap, but so does a wolf: see `flaps`.
 //!
@@ -38,7 +40,7 @@ use crate::senses::Creature;
 use crate::sleds::Puller;
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK, TICK_RATE};
+use crate::{Block, Cure, DAY, Flat, Item, Meat, Piece, Point, Sim, Sound, TICK, TICK_RATE};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// Someone who holds out something to eat is followed from this near, until this near, and how fast, in blocks.
@@ -67,11 +69,19 @@ const HONKS: f32 = 60.0;
 impl Kind {
     /// Whether it gets tame when it's fed often enough.
     pub fn is_tamable(self) -> bool {
-        matches!(self, Kind::Deer | Kind::Moose | Kind::Sheep | Kind::Goose | Kind::Hare)
+        matches!(self, Kind::Deer | Kind::Moose | Kind::Sheep | Kind::Goose | Kind::Hare | Kind::Wolf)
+    }
+
+    /// What players see that it wants when it's hungry.
+    pub fn fodder(self) -> Item {
+        if self == Kind::Wolf { Item::Meat(Meat::Game(Piece::Medium), Cure::Raw) } else { Item::Fiber }
     }
 
     /// Whether it can be fed an item. Fiber is hay.
     pub fn likes(self, item: Item) -> bool {
+        if self == Kind::Wolf {
+            return matches!(item, Item::Meat(..));
+        }
         let any =
             matches!(item, Item::Fiber | Item::Grain | Item::DriedGrain | Item::Berries(_) | Item::DriedBerries(_));
         let browses = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
@@ -229,7 +239,9 @@ impl Sim {
             let (was_tame, was_kept) = (animal.life.tame, animal.life.is_kept());
             animal.trust(fills);
             animal.leave_herd_if_tame();
-            (animal.fear, animal.asleep) = (0.0, false);
+            // One that fights is only backing off for its next bite.
+            animal.fear = if animal.fights() { animal.fear } else { 0.0 };
+            animal.asleep = false;
             // So that it's seen that it's tame now, or full.
             let is_tame = animal.life.tame;
             if is_tame && (!was_tame || animal.food + fills > 1.0) {
@@ -237,8 +249,8 @@ impl Sim {
             }
             let (kind, at) = (animal.kind, animal.middle());
             if !was_kept && animal.life.is_kept() {
-                // It isn't led off only to go back to its old burrow.
-                (animal.home, animal.until_home) = (None, 0.0);
+                // It isn't led off only to go back to its old burrow, or on to where it was bound.
+                (animal.home, animal.until_home, animal.bound) = (None, 0.0, None);
                 self.animals.ecology.tally.note(kind, Why::Tamed);
             }
             self.hands.swing = Some(0.0);
@@ -445,10 +457,12 @@ mod tests {
     }
 
     #[test]
-    fn only_deer_moose_sheep_geese_and_hares_are_fed() {
+    fn only_those_that_get_tame_are_fed() {
         let is_fed = |kind: &Kind| Item::all().any(|item| kind.likes(item));
         let fed: Vec<_> = Kind::ALL.into_iter().filter(is_fed).collect();
-        assert_eq!(fed, [Kind::Hare, Kind::Deer, Kind::Goose, Kind::Sheep, Kind::Moose]);
+        assert_eq!(fed, [Kind::Hare, Kind::Deer, Kind::Wolf, Kind::Goose, Kind::Sheep, Kind::Moose]);
+        assert!(fed.iter().all(|kind| kind.is_tamable() && kind.likes(kind.fodder())));
+        assert!(!Kind::Wolf.likes(Item::Fiber) && !Kind::Deer.likes(Kind::Wolf.fodder()));
     }
 
     #[test]
