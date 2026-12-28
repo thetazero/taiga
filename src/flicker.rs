@@ -130,6 +130,11 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u1
             if shared.len() < 3 || !shared.iter().all(|&p| close(p)) {
                 continue;
             }
+            // Most only meet at an edge. A bit more than their area, as the points below stand for up to an eighth more.
+            let triangle = |k: usize| (shared[k] - shared[0]).cross(shared[k + 1] - shared[0]).length() / 2.0;
+            if (1..shared.len() - 1).map(triangle).sum::<f32>() * 1.2 <= AREA {
+                continue;
+            }
             // Where any of it is seen.
             let hiding: Vec<_> = solids.iter().filter(|solid| touch(bounds[i], solid.bounds())).collect();
             let hides = |solid: &Solid, point: Vec3| solid.contains(point + n * GAP * 1.5);
@@ -142,7 +147,7 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u1
             let steps = ((across / APART).ceil() as usize).max(8);
             for k in 1..shared.len() - 1 {
                 let (p, q, r) = (shared[0], shared[k], shared[k + 1]);
-                let each = (q - p).cross(r - p).length() / 2.0 / (steps * steps) as f32;
+                let each = triangle(k) / (steps * steps) as f32;
                 for (s, t) in (0..steps).flat_map(|s| (0..steps - s).map(move |t| (s, t))) {
                     let at = |v: usize| (v as f32 + 0.33) / steps as f32;
                     let point = p + (q - p) * at(s) + (r - p) * at(t);
