@@ -42,6 +42,7 @@ mod raptors;
 mod rivers;
 mod saplings;
 mod saving;
+mod sheep;
 mod sleds;
 mod sleeping;
 mod snow;

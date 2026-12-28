@@ -6,7 +6,7 @@ use crate::fishing;
 use crate::held::{self, Held, Pose};
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
-use crate::textures::{self, FUR, TANNED, WARM_FUR};
+use crate::textures::{self, FUR, TANNED, WARM_FUR, WOOLEN};
 use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -70,6 +70,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
     // How wide the sleeve is, and what it's of.
     let sleeve = match figure::worn(&sim.inventory, 1) {
         Some(WARM_FUR) => (0.096, WARM_FUR),
+        Some(WOOLEN) => (0.092, WOOLEN),
         Some(TANNED) => (0.088, TANNED),
         Some(worn) => (0.082, worn),
         None => (0.078, textures::cloth(sim.character.shirt)),

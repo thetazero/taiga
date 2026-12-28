@@ -2,10 +2,10 @@
 
 use crate::light::Level;
 use crate::mesh::{Lit, Vertex, add_box};
-use crate::textures::{self, FUR, LINEN, TANNED, WARM_FUR};
+use crate::textures::{self, FUR, LINEN, TANNED, WARM_FUR, WOOLEN};
 use glam::Vec3;
 use taiga_sim::character::{Beard, Hair};
-use taiga_sim::{ARMOR, CLOTHES, Character, FUR_CLOTHES, Inventory, Item, LINEN_CLOTHES};
+use taiga_sim::{ARMOR, CLOTHES, Character, FUR_CLOTHES, Inventory, Item, LINEN_CLOTHES, WOOL_CLOTHES};
 
 /// How high the middle is, in blocks.
 const MIDDLE: f32 = 0.92;
@@ -48,6 +48,7 @@ pub fn paint(
 pub fn worn(inventory: &Inventory, i: usize) -> Option<u16> {
     match () {
         _ if inventory.wears(FUR_CLOTHES[i]) => Some(WARM_FUR),
+        _ if inventory.wears(WOOL_CLOTHES[i]) => Some(WOOLEN),
         _ if inventory.wears(CLOTHES[i]) => Some(TANNED),
         _ if inventory.wears(LINEN_CLOTHES[i]) => Some(LINEN),
         _ => None,
@@ -65,8 +66,8 @@ pub fn paint_body(
     let shirt = textures::cloth(character.shirt);
     let (mitten, cuff, dark) = (FUR[0], FUR[3], FUR[4]);
     let mut add = |limb: Limb, min: [f32; 3], max: [f32; 3], layer: u16| {
-        // So that pieces of the same leather, fur or linen can be told apart.
-        let shade = if [TANNED, WARM_FUR, LINEN].contains(&layer) && max[1] < 0.8 { 0.75 } else { 1.0 };
+        // So that pieces of the same leather, fur, wool or linen can be told apart.
+        let shade = if [TANNED, WARM_FUR, WOOLEN, LINEN].contains(&layer) && max[1] < 0.8 { 0.75 } else { 1.0 };
         add_box(out, min.into(), max.into(), layer, lit.times(shade), |p| place(limb, p));
     };
     // Both sides of something, from how far out to how far out.
@@ -193,7 +194,7 @@ mod tests {
 
     #[test]
     fn the_player_does_not_flicker() {
-        let sets = [CLOTHES, FUR_CLOTHES, LINEN_CLOTHES];
+        let sets = [CLOTHES, FUR_CLOTHES, WOOL_CLOTHES, LINEN_CLOTHES];
         for (worn, set) in (0..32).flat_map(|worn| sets.map(|set| (worn, set))) {
             let mut inventory = Inventory::default();
             let [hat, coat, trousers, boots] = set;
