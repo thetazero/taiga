@@ -287,7 +287,7 @@ impl Sim {
                     if self.have_looked_enough() || self.world.awaits_footing() {
                         return None;
                     }
-                    self.way_for_herd(kind, (&all, middle), to, room)
+                    Some(self.way_for_herd(kind, (&all, middle), to, room))
                 };
                 if headway.go_on(middle.xz(), room, (2 * rest > all.len(), ticks), looks) {
                     lost.push(tag);
@@ -313,14 +313,8 @@ impl Sim {
     }
 
     /// The way for a herd to so near a point: from whoever is nearest to its middle and gets there. The rest may be stuck, as on
-    /// a ledge. Returns `Some(None)` if there's none, or `None` if it has to look on later.
-    fn way_for_herd(
-        &self,
-        kind: Kind,
-        (all, middle): (&[Point], Point),
-        to: Flat,
-        room: f32,
-    ) -> Option<Option<Vec<Flat>>> {
+    /// a ledge.
+    fn way_for_herd(&self, kind: Kind, (all, middle): (&[Point], Point), to: Flat, room: f32) -> Option<Vec<Flat>> {
         let mut all = all.to_vec();
         all.sort_by(|a, b| a.distance(middle).total_cmp(&b.distance(middle)));
         for from in all {
@@ -328,10 +322,10 @@ impl Sim {
             self.animals.looks.set(self.animals.looks.get() + looked);
             // It isn't stuck if it looked far, so the others won't get there either.
             if way.is_some() || self.have_looked_enough() {
-                return Some(way);
+                return way;
             }
         }
-        Some(None)
+        None
     }
 
     /// A herd that finds nothing where it is goes to where it gets at the most near there. If there isn't enough, as under deep
@@ -746,7 +740,7 @@ mod tests {
         let stuck = stuck + Vec3::Y * 8.0;
         let finds = |all: &[Point]| {
             sim.animals.looks.set(0);
-            sim.way_for_herd(Kind::Deer, (all, stuck), to.xz(), 2.0).unwrap().is_some()
+            sim.way_for_herd(Kind::Deer, (all, stuck), to.xz(), 2.0).is_some()
         };
         assert_eq!([finds(&[stuck]), finds(&[stuck, free])], [false, true]);
     }
