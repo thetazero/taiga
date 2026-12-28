@@ -7,10 +7,11 @@ name: Claude review
 # checked out under pr/ to be read, and nothing in it runs. The token is in an environment that only main can use, as a
 # PR could otherwise add a workflow of its own that reads it.
 #
-# It goes by who adds the label, not by who opened the PR: the owner looks at someone else's PR, then labels it.
+# It goes by who adds the label, not by who opened the PR. Nick's PRs need no label: they're reviewed once they're ready, and
+# again after each push.
 on:
   pull_request_target:
-    types: [labeled]
+    types: [labeled, opened, reopened, ready_for_review, synchronize]
 
 permissions:
   contents: read
@@ -19,7 +20,13 @@ permissions:
 
 jobs:
   review:
-    if: github.event.label.name == 'needs claude review' && github.event.sender.login == github.repository_owner
+    if: >-
+      github.event.action == 'labeled'
+      && github.event.label.name == 'needs claude review' && github.event.sender.login == github.repository_owner
+      || github.event.action != 'labeled'
+      && github.event.pull_request.user.login == 'Nick-Mount' && !github.event.pull_request.draft
+    # Of several pushes during a review, only the last is reviewed after it.
+    concurrency: claude-review-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
     runs-on: ubuntu-24.04
     environment:
       name: claude-review
@@ -45,7 +52,7 @@ jobs:
           ref: ${{ env.HEAD_SHA }}
           path: pr
           persist-credentials: false
-          # Also from forks: it's only read, and only once the owner labels it.
+          # Also from forks: it's only read.
           allow-unsafe-pr-checkout: true
       - name: Only main's rules count
         run: find pr \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name .claude \) -prune -exec rm -rf {} +
