@@ -60,7 +60,7 @@ pub(crate) const FUNGI: Needs = needs(crate::regions::GROWS_BACK_BELOW, HARDY, L
 pub(crate) const MOSS: Needs = needs(2.0, HARDY, Light::Shade);
 /// What comes back on what stays.
 pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.0, 0.25));
-/// Up to how much open sky around it a bush is in deep shade, where it dies: see `Bush::next`.
+/// Up to how much open sky around it a bush is in deep shade, where it dies: see `crops::next`.
 const DEEP_SHADE: f32 = 0.2;
 /// How bushes come up.
 pub(crate) const BUSH: Needs = needs(12.0, HARDY, Light::Sky(0.6, 0.9));

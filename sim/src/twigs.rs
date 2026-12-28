@@ -6,35 +6,6 @@ use crate::noise::place_hash01;
 use crate::{Block, ChunkPos, World, chunk::Chunk};
 use glam::IVec3;
 
-/// Leaves, and the twigs that they are in winter.
-const SHED: [(Block, Block); 3] = [
-    (Block::BirchLeaves, Block::BirchTwigs),
-    (Block::LarchLeaves, Block::LarchTwigs),
-    (Block::LarchCones, Block::LarchTwigCones),
-];
-
-impl Block {
-    /// Leaves that are gone in winter, but for the twigs, or those twigs.
-    pub fn is_shed(self) -> bool {
-        SHED.iter().any(|(leaves, twigs)| self == *leaves || self == *twigs)
-    }
-
-    /// Whether it's what's left of leaves in winter. Rain and snow fall through.
-    pub fn is_twigs(self) -> bool {
-        SHED.iter().any(|(_, twigs)| self == *twigs)
-    }
-
-    /// The leaves that twigs have in summer. Anything else is as it is.
-    pub fn in_leaf(self) -> Self {
-        SHED.iter().find(|(_, twigs)| self == *twigs).map_or(self, |(leaves, _)| *leaves)
-    }
-
-    /// The other way around.
-    fn without_leaves(self) -> Self {
-        SHED.iter().find(|(leaves, _)| self == *leaves).map_or(self, |(_, twigs)| *twigs)
-    }
-}
-
 /// Whether leaves in a place are twigs, when that share of all are.
 fn is_bare(seed: u32, p: IVec3, share: f32) -> bool {
     place_hash01(seed ^ 0x7716 ^ (p.y as u32) << 16, p.x, p.z) < share

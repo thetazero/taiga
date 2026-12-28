@@ -35,24 +35,6 @@ struct Needs {
     reach: i32,
 }
 
-impl Block {
-    /// How much water soil holds, and how much food is in it. Anything else is rock, or nothing.
-    pub(crate) fn feeds(self) -> Option<(f32, f32)> {
-        Some(match self.earth() {
-            Some(Block::Sand) => (0.2, 0.2),
-            Some(Block::DarkEarth) => (0.6, 1.0),
-            Some(_) => (0.5, 0.5),
-            None => match self {
-                Block::Clay => (0.9, 0.4),
-                Block::Mud => (0.8, 0.5),
-                Block::Peat | Block::BogMoss => (1.0, 0.1),
-                Block::Gravel => (0.2, 0.1),
-                _ => return None,
-            },
-        })
-    }
-}
-
 /// How much wetter it is this many blocks over water.
 pub(crate) fn by_water(over: f32) -> f32 {
     BY_WATER * (1.0 - over.max(0.0) / OVER_WATER).max(0.0)

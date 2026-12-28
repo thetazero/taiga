@@ -147,7 +147,7 @@ fn animals_eat_what_is_planted() {
         // Or the bear would mind them.
         sim.player.pos -= Vec3::new(12.0, 0.0, 12.0);
         sim.world.set(p, sown.stage(3));
-        sim.crops.insert(p, Crop { sown, growth: sown.grown(sown.ripens(), 0.0), ..Crop::default() });
+        sim.crops.insert(p, Crop { sown, growth: grown(sown, ripens(sown), 0.0), ..Crop::default() });
         let mut animal = Animal::at(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 4.0));
         animal.food = 0.3;
         sim.animals.all.push(animal);

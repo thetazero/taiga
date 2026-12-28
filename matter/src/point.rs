@@ -286,7 +286,7 @@ impl Add<Vec2> for Flat {
 
 impl Flat {
     /// A number from 0 up to 1 that's random, but always the same for something that's exactly here.
-    pub(crate) fn luck(self, seed: u32) -> f32 {
+    pub fn luck(self, seed: u32) -> f32 {
         let fine = |v: f32| (v * 16.0) as i32;
         let by = self - Self::ZERO;
         hash01(seed, fine(by.x), fine(by.y))

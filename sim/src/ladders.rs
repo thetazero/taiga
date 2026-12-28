@@ -51,33 +51,6 @@ pub(crate) fn climbs(into_wall: f32, input: &Input) -> f32 {
     }
 }
 
-impl Block {
-    /// Where the wall is that a ladder is on.
-    pub fn ladder(self) -> Option<IVec3> {
-        WAYS.get((self.in_spruce() as usize).checked_sub(Block::Ladder as usize)?).copied()
-    }
-
-    pub fn is_ladder(self) -> bool {
-        self.ladder().is_some()
-    }
-
-    /// The same ladder, on a wall that's that way from it.
-    pub(crate) fn hung_on(self, on: IVec3) -> Self {
-        let i = WAYS.iter().position(|&way| way == on).expect("it's one of the four ways");
-        self.in_its_wood(|_| Block::Ladder.plus(i as u8))
-    }
-
-    /// Where the wall is that it hangs on, if it does: a ladder, a sign or antlers.
-    fn hung(self) -> Option<IVec3> {
-        self.ladder().or_else(|| self.antlers()).or_else(|| self.sign()?.on)
-    }
-
-    /// Whether ladders, signs and antlers can be on it. Loose snow gives way.
-    pub(crate) fn holds_ladder(self) -> bool {
-        self.is_wall() && self != Block::Snow
-    }
-}
-
 impl World {
     /// A block changed, which may have held ladders or signs. This is asked all the time.
     pub(crate) fn unhang(&mut self, p: IVec3, before: Block, after: Block) {
@@ -189,14 +162,4 @@ mod tests {
         assert_eq!((after(held, None), Hold::next(None, None)), (None, None));
     }
 
-    #[test]
-    fn ladders_know_their_wall() {
-        for way in WAYS {
-            for ladder in [Block::Ladder, Block::BirchLadder] {
-                assert_eq!(ladder.hung_on(way).ladder(), Some(way));
-                assert_eq!(ladder.hung_on(way).as_carried(), ladder);
-            }
-        }
-        assert_eq!(Block::ALL.iter().filter(|b| b.is_ladder()).count(), Wood::ALL.len() * WAYS.len());
-    }
 }

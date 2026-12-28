@@ -21,58 +21,6 @@ use crate::{Block, Bush, Point, World, grass};
 use glam::IVec3;
 use std::borrow::Cow;
 
-impl Block {
-    /// Ground that animals eat.
-    fn is_grazed(self) -> bool {
-        matches!(self, Block::Moss | Block::Lichen | Block::SandyLichen | Block::BogMoss)
-    }
-
-    /// What grows on the ground that animals eat, besides tall grass.
-    fn is_browsed(self) -> bool {
-        self.is_ripe_bush()
-            || matches!(self, Block::Mushroom | Block::CaveFungus | Block::Shrub | Block::Sedge | Block::Reeds)
-            || self.cones().is_some()
-    }
-}
-
-/// The kinds of plants that animals eat.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Plant {
-    /// And reeds.
-    Grass,
-    Berries,
-    /// And lichen.
-    Moss,
-    /// And sedge.
-    Shrubs,
-    Mushrooms,
-    /// Those in caves.
-    Fungi,
-    /// On trees, and in the hoards of squirrels.
-    Cones,
-}
-
-/// How many kinds there are.
-pub(crate) const PLANTS: usize = 7;
-
-impl Plant {
-    pub const ALL: [Plant; PLANTS] =
-        [Plant::Grass, Plant::Berries, Plant::Moss, Plant::Shrubs, Plant::Mushrooms, Plant::Fungi, Plant::Cones];
-
-    /// Which of them a block is that animals eat.
-    pub(crate) fn of(block: Block) -> Self {
-        match block {
-            _ if block.is_ripe_bush() => Plant::Berries,
-            _ if block.is_grazed() => Plant::Moss,
-            Block::Shrub | Block::Sedge => Plant::Shrubs,
-            Block::Mushroom => Plant::Mushrooms,
-            Block::CaveFungus => Plant::Fungi,
-            _ if block.cone_count().is_some() => Plant::Cones,
-            _ => Plant::Grass,
-        }
-    }
-}
-
 /// Whether animals eat the bark of a tree. That of giants is too thick.
 pub(crate) fn has_bark(tree: &Tree) -> bool {
     !matches!(tree.species, Species::Spruce | Species::Dead) && !tree.species.is_giant()
@@ -157,18 +105,6 @@ impl ChunkListener for Forage {
         let kept: [&mut dyn ChunkListener; 4] =
             [&mut self.plants, &mut self.trees, &mut self.stripped, &mut self.roofed];
         kept.into_iter().for_each(|kept| kept.hear(events));
-    }
-}
-
-impl Block {
-    /// The ground that's left of moss or lichen when that's eaten.
-    pub(crate) fn when_grazed(self) -> Option<Block> {
-        match self {
-            Block::Moss | Block::Lichen => Some(Block::Needles),
-            Block::SandyLichen => Some(Block::Sand),
-            Block::BogMoss => Some(Block::Peat),
-            _ => None,
-        }
     }
 }
 

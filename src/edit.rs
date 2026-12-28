@@ -538,7 +538,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
         }
         Command::Give(count, item) => add(&mut sim.inventory, item, count)?,
         Command::Wear(item) => {
-            let slot = item.worn_in().ok_or_else(|| format!("{} can't be worn", item.name()))?;
+            let slot = worn_in(item).ok_or_else(|| format!("{} can't be worn", item.name()))?;
             add(&mut sim.inventory, item, 1)?;
             let from = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).expect("it was added");
             sim.inventory.swap(from, slot);

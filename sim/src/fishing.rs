@@ -62,12 +62,6 @@ pub struct Line {
     pulled: Option<(Point, f32)>,
 }
 
-impl Item {
-    pub fn is_bait(self) -> bool {
-        matches!(self, Item::Berries(_) | Item::DriedBerries(_) | Item::Meat(..))
-    }
-}
-
 impl Kind {
     /// Whether it bites at this.
     fn takes(self, bait: Item) -> bool {

@@ -26,157 +26,46 @@ const KEPT: i32 = 3;
 /// How well ground that wasn't seen yet suits crops: as well as dirt.
 const UNSEEN: f32 = 0.5;
 
-/// How many blocks there are of each crop that's sown: its stages, and frozen.
-const STATES: usize = 5;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
-pub enum Berry {
-    Blueberry,
-    Lingonberry,
-    Raspberry,
+/// What a bush becomes next, or `None` if it's gone then, and how many warm days that takes on average. `sky` is how much
+/// of it is open around the bush, or `None` under a roof. Nothing more becomes of one with berries, as long as it has light.
+pub(crate) fn next(bush: Bush, sky: Option<f32>) -> Option<(Option<Bush>, f32)> {
+    let (is_dark, light) = (plants::is_deep_shade(sky), plants::BERRIES.light.of(sky));
+    Some(match bush {
+        Bush::Dead => (None, plants::BUSH_ROTS),
+        Bush::Unhealthy if is_dark => (Some(Bush::Dead), plants::BUSH_DIES),
+        _ if is_dark => (Some(Bush::Unhealthy), plants::BUSH_SICKENS),
+        Bush::Unhealthy => (Some(Bush::Bare), plants::BUSH_RECOVERS / light),
+        Bush::Young => (Some(Bush::Bare), plants::BUSH_GROWS / light),
+        Bush::Bare => (Some(Bush::Ripe), plants::BERRIES.days / light),
+        Bush::Ripe => return None,
+    })
 }
 
-impl Berry {
-    pub const ALL: [Self; 3] = [Berry::Blueberry, Berry::Lingonberry, Berry::Raspberry];
-
-    /// Which grow wild on some ground, if any do.
-    pub(crate) fn on(ground: Block) -> Option<Self> {
-        match ground {
-            Block::Moss => Some(Berry::Blueberry),
-            Block::Lichen | Block::SandyLichen => Some(Berry::Lingonberry),
-            Block::Grass | Block::LushGrass => Some(Berry::Raspberry),
-            _ => None,
-        }
-    }
-
-    /// Its bush, in some state.
-    pub fn bush(self, bush: Bush) -> Block {
-        Block::ALL[Block::YoungBlueberryBush as usize + Bush::ALL.len() * self as usize + bush as usize]
+pub(crate) fn needs(sown: Sown) -> &'static Needs {
+    match sown {
+        Sown::Turnip => &plants::TURNIP,
+        Sown::Barley | Sown::Flax => &plants::BARLEY,
+        Sown::Cabbage => &plants::CABBAGE,
     }
 }
 
-/// What a bush is like.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Bush {
-    /// It just came up, or was planted.
-    Young,
-    /// Without berries, as when they're picked or in winter.
-    Bare,
-    Ripe,
-    /// It's in deep shade. It has no berries.
-    Unhealthy,
-    Dead,
+/// How long a crop takes to ripen if it has all it needs, in seconds.
+pub fn ripens(sown: Sown) -> f32 {
+    needs(sown).days * DAY as f32
 }
 
-impl Bush {
-    pub const ALL: [Self; 5] = [Bush::Young, Bush::Bare, Bush::Ripe, Bush::Unhealthy, Bush::Dead];
-
-    /// What it becomes next, or `None` if it's gone then, and how many warm days that takes on average. `sky` is how much
-    /// of it is open around the bush, or `None` under a roof. Nothing more becomes of one with berries, as long as it has light.
-    pub(crate) fn next(self, sky: Option<f32>) -> Option<(Option<Bush>, f32)> {
-        let (is_dark, light) = (plants::is_deep_shade(sky), plants::BERRIES.light.of(sky));
-        Some(match self {
-            Bush::Dead => (None, plants::BUSH_ROTS),
-            Bush::Unhealthy if is_dark => (Some(Bush::Dead), plants::BUSH_DIES),
-            _ if is_dark => (Some(Bush::Unhealthy), plants::BUSH_SICKENS),
-            Bush::Unhealthy => (Some(Bush::Bare), plants::BUSH_RECOVERS / light),
-            Bush::Young => (Some(Bush::Bare), plants::BUSH_GROWS / light),
-            Bush::Bare => (Some(Bush::Ripe), plants::BERRIES.days / light),
-            Bush::Ripe => return None,
-        })
-    }
+/// How far along it is once it has grown for so many seconds of those, and been in a hard frost for so many.
+pub fn grown(sown: Sown, seconds: f32, chill: f32) -> Growth {
+    Growth { grown: (seconds / ripens(sown)).clamp(0.0, 1.0), chill }
 }
 
-/// What the player sows on tilled soil.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub enum Sown {
-    #[default]
-    Barley,
-    Turnip,
-    Cabbage,
-    Flax,
-}
-
-impl Sown {
-    pub const FIELD: [Self; 4] = [Sown::Barley, Sown::Turnip, Sown::Cabbage, Sown::Flax];
-
-    /// What it's called in saves.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Sown::Barley => "barley",
-            Sown::Turnip => "turnip",
-            Sown::Cabbage => "cabbage",
-            Sown::Flax => "flax",
-        }
-    }
-
-    pub(crate) fn named(name: &str) -> Option<Self> {
-        Self::FIELD.into_iter().find(|s| s.name() == name)
-    }
-
-    pub(crate) fn needs(self) -> &'static Needs {
-        match self {
-            Sown::Turnip => &plants::TURNIP,
-            Sown::Barley | Sown::Flax => &plants::BARLEY,
-            Sown::Cabbage => &plants::CABBAGE,
-        }
-    }
-
-    /// How long it takes to ripen if it has all it needs, in seconds.
-    pub fn ripens(self) -> f32 {
-        self.needs().days * DAY as f32
-    }
-
-    /// How far along it is once it has grown for so many seconds of those, and been in a hard frost for so many.
-    pub fn grown(self, seconds: f32, chill: f32) -> Growth {
-        Growth { grown: (seconds / self.ripens()).clamp(0.0, 1.0), chill }
-    }
-
-    /// What it looks like, from 0 for just sown to 3 for ripe.
-    pub fn stage(self, stage: usize) -> Block {
-        self.state(stage.min(3))
-    }
-
-    /// At a stage, or frozen.
-    fn state(self, state: usize) -> Block {
-        let i = Self::FIELD.iter().position(|&s| s == self).unwrap_or(0);
-        Block::ALL[Block::Barley1 as usize + STATES * i + state]
-    }
-
-    /// Whether a block is this, in any state.
-    fn is(self, block: Block) -> bool {
-        block.crop() == Some(self)
-    }
-
-    /// What's sown to get it.
-    fn seed(self) -> Item {
-        match self {
-            Sown::Barley => Item::Grain,
-            Sown::Turnip => Item::TurnipSeeds,
-            Sown::Cabbage => Item::CabbageSeeds,
-            Sown::Flax => Item::FlaxSeeds,
-        }
-    }
-
-    /// What's harvested of it: enough seeds to sow more than there was.
-    fn harvest(self) -> Vec<(Item, u32)> {
-        match self {
-            // And its straw.
-            Sown::Barley => vec![(Item::Grain, 3), (Item::Fiber, 2)],
-            Sown::Turnip => vec![(Item::Turnip, 1), (Item::TurnipSeeds, 2)],
-            Sown::Cabbage => vec![(Item::Cabbage, 1), (Item::CabbageSeeds, 2)],
-            Sown::Flax => vec![(Item::Flax, 2), (Item::FlaxSeeds, 2)],
-        }
-    }
-}
-
-impl Item {
-    /// What grows if it's sown on tilled soil.
-    pub fn sows(self) -> Option<Sown> {
-        match self {
-            Item::DriedGrain => Some(Sown::Barley),
-            _ => Sown::FIELD.into_iter().find(|s| s.seed() == self),
-        }
+/// What ground is when it's this warm: tilled soil freezes and thaws.
+fn when(ground: Block, warm: f32) -> Block {
+    let is_frozen = plants::is_soil_frozen(warm, ground.is_frozen_soil());
+    match ground {
+        Block::Soil | Block::FrozenSoil => [Block::Soil, Block::FrozenSoil][usize::from(is_frozen)],
+        Block::DarkSoil | Block::FrozenDarkSoil => [Block::DarkSoil, Block::FrozenDarkSoil][usize::from(is_frozen)],
+        _ => ground,
     }
 }
 
@@ -226,82 +115,6 @@ pub(crate) fn kept_around(p: IVec3) -> impl Iterator<Item = ChunkPos> {
     ChunkPos::of_block(p.x, p.z).around(KEPT)
 }
 
-impl Block {
-    /// Which crop that's sown it is, in any state, and which state.
-    fn crop_state(self) -> Option<(Sown, usize)> {
-        let i = (self as usize).checked_sub(Block::Barley1 as usize)?;
-        Some((*Sown::FIELD.get(i / STATES)?, i % STATES))
-    }
-
-    /// Which crop that's sown it is, in any state.
-    pub fn crop(self) -> Option<Sown> {
-        self.crop_state().map(|c| c.0)
-    }
-
-    pub fn is_crop(self) -> bool {
-        self.crop().is_some()
-    }
-
-    pub fn is_ripe_crop(self) -> bool {
-        self.crop_state().is_some_and(|c| c.1 == STATES - 2)
-    }
-
-    /// Whether animals eat it.
-    pub(crate) fn is_edible_crop(self) -> bool {
-        self.is_crop() && !self.is_frozen_crop()
-    }
-
-    fn is_frozen_crop(self) -> bool {
-        self.crop_state().is_some_and(|c| c.1 == STATES - 1)
-    }
-
-    pub(crate) fn is_frozen_soil(self) -> bool {
-        matches!(self, Block::FrozenSoil | Block::FrozenDarkSoil)
-    }
-
-    /// What it is when it's this warm: tilled soil freezes and thaws.
-    fn when(self, warm: f32) -> Self {
-        let is_frozen = plants::is_soil_frozen(warm, self.is_frozen_soil());
-        match self {
-            Block::Soil | Block::FrozenSoil => [Block::Soil, Block::FrozenSoil][usize::from(is_frozen)],
-            Block::DarkSoil | Block::FrozenDarkSoil => [Block::DarkSoil, Block::FrozenDarkSoil][usize::from(is_frozen)],
-            _ => self,
-        }
-    }
-
-    /// Which berries grow on it, and what it's like, if it's a bush.
-    pub fn bush(self) -> Option<(Berry, Bush)> {
-        let i = (self as usize).checked_sub(Block::YoungBlueberryBush as usize)?;
-        Some((*Berry::ALL.get(i / Bush::ALL.len())?, Bush::ALL[i % Bush::ALL.len()]))
-    }
-
-    pub fn is_bush(self) -> bool {
-        self.bush().is_some()
-    }
-
-    /// Whether it's a bush or a shrub that's so thick that its leaves are seen from above, too.
-    pub fn is_leafy(self) -> bool {
-        self == Block::Shrub || matches!(self.bush(), Some((_, Bush::Bare | Bush::Ripe)))
-    }
-
-    pub fn is_ripe_bush(self) -> bool {
-        self.bush().is_some_and(|b| b.1 == Bush::Ripe)
-    }
-
-    /// What it gives when it's harvested, or dug up before that, if it's a crop or a bush.
-    pub(crate) fn harvest(self) -> Option<Vec<(Item, u32)>> {
-        if let Some((berry, bush)) = self.bush() {
-            return Some(vec![match bush {
-                Bush::Ripe => (Item::Berries(berry), 3),
-                Bush::Dead => (Item::Stick, 1),
-                _ => (Item::Block(berry.bush(Bush::Young)), 1),
-            }]);
-        }
-        let sown = self.crop()?;
-        Some(if self.is_ripe_crop() { sown.harvest() } else { vec![(sown.seed(), 1)] })
-    }
-}
-
 impl Crop {
     /// Whether it froze for good.
     pub(crate) fn is_dead(&self) -> bool {
@@ -337,8 +150,8 @@ impl Crop {
         self.indoors = room.is_some();
         let soil = heat.temperature(world, weather, p - IVec3::Y);
         // Where nothing is loaded, nothing else has it freeze.
-        self.ground = world.at(p - IVec3::Y).or(self.ground.map(|ground| ground.when(soil)));
-        let needs = self.sown.needs().at(p);
+        self.ground = world.at(p - IVec3::Y).or(self.ground.map(|ground| when(ground, soil)));
+        let needs = needs(self.sown).at(p);
         let is_frozen = self.ground.map_or(needs.is_frost(soil), Block::is_frozen_soil);
         self.growth.pass(&needs, (soil, is_frozen), self.sky, self.fit(), dt);
     }
@@ -355,7 +168,7 @@ impl Sim {
         let weather = self.weather();
         let turns = |&p: &IVec3| {
             let before = self.world.at(p)?;
-            let after = before.when(self.heat.temperature(&self.world, &weather, p));
+            let after = when(before, self.heat.temperature(&self.world, &weather, p));
             (after != before).then_some((p, after))
         };
         let turned: Vec<_> =
@@ -451,7 +264,7 @@ mod tests {
     }
 
     fn frozen(sown: Sown) -> Crop {
-        Crop { growth: sown.grown(0.0, plants::FREEZES), ..crop(sown) }
+        Crop { growth: grown(sown, 0.0, plants::FREEZES), ..crop(sown) }
     }
 
     #[test]
@@ -465,7 +278,7 @@ mod tests {
     #[test]
     fn crops_look_like_how_far_along_they_are() {
         for sown in Sown::FIELD {
-            let at = |grown: f32| Crop { growth: sown.grown(grown * sown.ripens(), 0.0), ..crop(sown) }.block();
+            let at = |share: f32| Crop { growth: grown(sown, share * ripens(sown), 0.0), ..crop(sown) }.block();
             assert_eq!([0.0, 0.3, 0.7, 1.0].map(at), [0, 1, 2, 3].map(|stage| sown.stage(stage)));
             assert!(frozen(sown).block().is_frozen_crop());
         }
@@ -482,14 +295,14 @@ mod tests {
 
     #[test]
     fn tilled_soil_freezes_when_crops_do_and_thaws_a_bit_warmer() {
-        let becomes = |block: Block| [-3.1, -2.5, -1.9].map(|warm| block.when(warm));
+        let becomes = |block: Block| [-3.1, -2.5, -1.9].map(|warm| when(block, warm));
         for (soil, frozen) in [(Block::Soil, Block::FrozenSoil), (Block::DarkSoil, Block::FrozenDarkSoil)] {
             assert_eq!(becomes(soil), [frozen, soil, soil]);
             assert_eq!(becomes(frozen), [frozen, frozen, soil]);
             assert_eq!((soil.earth(), soil.feeds()), (frozen.earth(), frozen.feeds()));
         }
         assert_eq!(becomes(Block::Dirt), [Block::Dirt; 3]);
-        assert!(Sown::FIELD.iter().all(|sown| sown.needs().is_frost(-3.1) && !sown.needs().is_frost(-2.9)));
+        assert!(Sown::FIELD.iter().all(|sown| needs(*sown).is_frost(-3.1) && !needs(*sown).is_frost(-2.9)));
     }
 
     #[test]
@@ -520,7 +333,7 @@ mod tests {
         sim.time = 14.5 * DAY;
         sim.world.grounds.clear();
         let warm = sim.temperature(p);
-        assert_eq!(Block::Soil.when(warm), Block::FrozenSoil, "it counts as warm as the air: {warm}");
+        assert_eq!(when(Block::Soil, warm), Block::FrozenSoil, "it counts as warm as the air: {warm}");
         sim.freeze_soil();
         assert_eq!(sim.world.at(p), Some(Block::Soil));
     }
@@ -541,14 +354,14 @@ mod tests {
 
     #[test]
     fn a_bush_bears_berries_as_fast_as_it_can_but_in_deep_shade() {
-        let becomes = |bush: Bush, sky: f32| bush.next(Some(sky));
+        let becomes = |bush: Bush, sky: f32| next(bush, Some(sky));
         for sky in [0.25, 0.3, 1.0] {
             assert_eq!(becomes(Bush::Bare, sky), Some((Some(Bush::Ripe), plants::BERRIES.days)), "{sky}");
             assert_eq!(becomes(Bush::Ripe, sky), None);
         }
         for bush in [Bush::Young, Bush::Bare, Bush::Ripe] {
             assert_eq!(becomes(bush, 0.2), Some((Some(Bush::Unhealthy), plants::BUSH_SICKENS)));
-            assert_eq!(bush.next(None), becomes(bush, 0.2), "under a roof");
+            assert_eq!(next(bush, None), becomes(bush, 0.2), "under a roof");
         }
     }
 
@@ -571,7 +384,7 @@ mod tests {
     fn what_grows_in_a_room_waits_until_that_is_loaded() {
         let sim = made::sim(1, 1);
         let p = IVec3::new(900, 60, 900);
-        let before = Crop { indoors: true, growth: Sown::Barley.grown(50.0, 0.0), ..crop(Sown::Barley) };
+        let before = Crop { indoors: true, growth: grown(Sown::Barley, 50.0, 0.0), ..crop(Sown::Barley) };
         let mut after = before;
         after.tick(&sim.world, &sim.heat, &sim.weather(), p, true, 10.0);
         assert!(after == before);

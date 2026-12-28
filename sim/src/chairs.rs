@@ -6,29 +6,10 @@ use crate::places::same;
 use crate::{Block, Point, Sim, World};
 use glam::{IVec3, Vec3};
 
-/// How high the seat is. Like a bed, that's too high to walk onto without jumping.
-pub const SEAT: f32 = 0.53;
 /// Where who sits in one is, from the middle of its bottom: how far up, and towards its back. Their hips are higher.
 const SITS_AT: (f32, f32) = (0.24, 0.06);
 /// More layers of snow than this bury the seat.
 const BURIED: u8 = 4;
-
-impl Block {
-    /// Which way the back of a chair is. It faces the other way.
-    pub fn chair(self) -> Option<IVec3> {
-        Some(WAYS[usize::from(self.in_spruce().nth(Block::Chair, Block::ChairWest)?)])
-    }
-
-    pub fn is_chair(self) -> bool {
-        self.chair().is_some()
-    }
-
-    /// The same chair, with its back that way.
-    pub(crate) fn backed_to(self, back: IVec3) -> Self {
-        let i = WAYS.iter().position(|&way| way == back).expect("it's one of the four ways");
-        self.in_its_wood(|_| Block::Chair.plus(i as u8))
-    }
-}
 
 impl World {
     /// Whether someone can sit in a chair here: if it's there, not buried or under water, and has room over it.

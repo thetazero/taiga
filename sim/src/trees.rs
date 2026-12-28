@@ -22,18 +22,6 @@ const AFTER_STORM: f64 = 3.0 / 24.0 * DAY;
 /// Sticks don't fall this close to others, so that they never cover the ground.
 const APART: i32 = 3;
 
-impl Block {
-    /// Whether sticks can lie on it.
-    fn holds_sticks(self) -> bool {
-        self.is_solid() || self.is_thin_snow()
-    }
-
-    /// Whether a rock or stick can be put on it.
-    pub(crate) fn holds_lone(self) -> bool {
-        self.is_level() || self.is_thin_snow()
-    }
-}
-
 impl World {
     /// Where a stick that comes off a tree in this column lands.
     pub(crate) fn under_tree(&self, x: i32, z: i32) -> Option<IVec3> {

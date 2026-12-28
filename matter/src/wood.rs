@@ -174,7 +174,6 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sound::Material;
     use crate::{Item, RECIPES};
 
     #[test]
@@ -193,7 +192,7 @@ mod tests {
                 block.trapdoor(),
                 block.sign(),
             );
-            (burns, light, holds, parts, looks, Material::of(block))
+            (burns, light, holds, parts, looks)
         };
         for &block in Block::ALL {
             assert_eq!(about(block), about(block.in_spruce()), "{block:?}");

@@ -74,14 +74,6 @@ impl Kind {
     }
 }
 
-impl Block {
-    /// Whether it's ground that burrows are dug in. Fields aren't.
-    pub(crate) fn is_diggable(self) -> bool {
-        use Block::*;
-        (self.earth().is_some() && !self.is_tilled()) || matches!(self, BogMoss | Peat | Mud | Clay | Gravel)
-    }
-}
-
 pub struct Burrow {
     pub kind: Kind,
     /// The cells from just outside to where they sleep. Empty once it caved in.
@@ -272,13 +264,6 @@ fn over(world: &World, w: IVec3) -> impl Iterator<Item = IVec3> {
 /// The way an animal has to go to a cell, on level ground.
 pub(crate) fn toward(animal: &Animal, p: IVec3) -> Vec3 {
     (center(p) - animal.pos).with_y(0.0)
-}
-
-impl Block {
-    /// Whether it's only snow, and nobody packed it.
-    fn is_loose_snow(self) -> bool {
-        self.is_snow() && self.snow().is_some_and(|(_, packed)| !packed)
-    }
 }
 
 /// Where a burrow left nothing under or in the ground, in a column.

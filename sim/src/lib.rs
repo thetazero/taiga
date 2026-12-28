@@ -251,18 +251,11 @@ pub(crate) fn eases(quickness: f32) -> f32 {
     1.0 - (-quickness * TICK).exp()
 }
 
-/// Length of a day, in seconds.
-pub const DAY: f64 = 16.0 * 60.0;
-/// How long before a fire's fuel runs out it starts to fade, and how long its coals last after that, in seconds.
-pub const FADES: f32 = 30.0;
-pub const COALS: f32 = 60.0;
 /// The time of day the player starts.
 pub const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Of how many times that heat passes, there's one in which it's looked up whether an animal is in a room that nothing warmed
 /// yet. That's every 5 seconds.
 const ROOM_TURNS: u32 = 5 * TICK_RATE as u32 / Job::Heat.ticks();
-/// The four cells beside one.
-pub const FLAT_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 /// The middle of the player's body, from their feet.
 const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 

@@ -1,5 +1,5 @@
 [workspace]
-members = ["launcher", "metrics", "sim", "server"]
+members = ["launcher", "matter", "metrics", "sim", "server"]
 
 [package]
 name = "taiga"

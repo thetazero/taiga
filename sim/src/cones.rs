@@ -13,40 +13,6 @@ use glam::IVec3;
 /// How many of the leaves of a tree that bears cones can have some.
 const SHARE: f32 = 0.04;
 
-impl Block {
-    /// Whether it's leaves, or twigs, with cones on them.
-    pub fn has_cones(self) -> bool {
-        matches!(self, Block::SpruceCones | Block::PineCones | Block::LarchCones | Block::LarchTwigCones)
-    }
-
-    /// The same leaves without any. Anything else is as it is.
-    pub fn without_cones(self) -> Self {
-        match self {
-            Block::SpruceCones => Block::SpruceLeaves,
-            Block::PineCones => Block::PineLeaves,
-            Block::LarchCones => Block::LarchLeaves,
-            Block::LarchTwigCones => Block::LarchTwigs,
-            other => other,
-        }
-    }
-
-    /// The other way around, if cones grow on it.
-    fn with_cones(self) -> Option<Self> {
-        match self {
-            Block::SpruceLeaves => Some(Block::SpruceCones),
-            Block::PineLeaves => Some(Block::PineCones),
-            Block::LarchLeaves => Some(Block::LarchCones),
-            Block::LarchTwigs => Some(Block::LarchTwigCones),
-            _ => None,
-        }
-    }
-
-    /// How many cones there are to eat, on a tree or in a hoard, if any.
-    pub(crate) fn cone_count(self) -> Option<u8> {
-        if self.has_cones() { Some(1) } else { self.cones() }
-    }
-}
-
 impl Species {
     pub(crate) fn bears_cones(self) -> bool {
         matches!(self, Species::Spruce | Species::Pine | Species::Larch | Species::GiantPine | Species::GiantLarch)
@@ -145,20 +111,6 @@ mod tests {
     use crate::chunk::HEIGHT;
     use crate::generate::{TREE_CELL, lie_for_plants};
     use crate::{Input, Item, Sim, made};
-
-    const ALL: [Block; 4] = [Block::SpruceCones, Block::PineCones, Block::LarchCones, Block::LarchTwigCones];
-
-    #[test]
-    fn leaves_with_cones_are_leaves_like_any_other() {
-        for block in ALL {
-            assert_eq!(block.without_cones().with_cones(), Some(block));
-            let same = |is: fn(Block) -> bool| is(block) == is(block.without_cones());
-            assert!(block.is_leaves() && same(Block::is_solid) && same(Block::stops_rain) && same(Block::is_shed));
-            assert!(!block.lit_differently(block.without_cones()), "{block:?}");
-        }
-        assert_eq!(Block::LarchTwigCones.in_leaf(), Block::LarchCones, "winter doesn't take them");
-        assert_eq!(Block::BirchLeaves.with_cones(), None);
-    }
 
     /// The numbers go by that where nobody was.
     #[test]
