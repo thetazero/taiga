@@ -62,9 +62,6 @@ pub struct Room {
     /// How much smoke is in it, in blocks of air, and the cells where that is, or will be.
     pub(super) smoke: f32,
     pub(super) smoky: PlaceSet<IVec3>,
-    /// Where smoke just came in through open doors.
-    #[serde(skip)]
-    pub(super) came_in: PlaceSet<IVec3>,
 }
 
 impl Room {
@@ -81,17 +78,16 @@ impl Room {
         self.makes_smoke += makes;
     }
 
-    /// How smoke from a fire in it spreads, until it gets out, or through one of these doors.
-    fn spread(&self, fire: IVec3, doors: &[(IVec3, IVec3)]) -> Spread {
-        let beyond = doors.iter().map(|&(_, beyond)| beyond);
-        let outside: PlaceSet<_> = self.holes.iter().map(|&(p, side)| p + side).chain(beyond).collect();
+    /// How smoke from a fire in it spreads, until it gets out.
+    fn spread(&self, fire: IVec3) -> Spread {
+        let outside: PlaceSet<_> = self.holes.iter().map(|&(p, side)| p + side).collect();
         spread(fire, |p| self.cells.contains(&p) || outside.contains(&p), |p| outside.contains(&p), usize::MAX)
     }
 
     /// The cells that smoke from a fire in it goes through: to where it gathers, or once that's full, to the first one
     /// outside. The second is whether it gets there.
-    pub fn smoke_way(&self, fire: IVec3) -> (Vec<IVec3>, bool) {
-        let spread = self.spread(fire, &self.doors);
+    pub(super) fn smoke_way(&self, fire: IVec3) -> (Vec<IVec3>, bool) {
+        let spread = self.spread(fire);
         let is_full = self.smoke > spread.trapped().len() as f32 - 0.5;
         match spread.out.filter(|_| is_full) {
             Some(out) => (spread.way_to(out), true),
@@ -120,14 +116,8 @@ impl Room {
         self.smoky.iter().map(move |&p| (p, thickness[&p.y])).filter(|s| s.1 > 0.0)
     }
 
-    /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some, and `doors` are those of
-    /// its own that let some by. Returns how much goes through each of them, and to where.
-    pub(super) fn fill(
-        &mut self,
-        before: impl Iterator<Item = IVec3>,
-        doors: &[(IVec3, IVec3)],
-        dt: f32,
-    ) -> Vec<(IVec3, f32)> {
+    /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some.
+    pub(super) fn fill(&mut self, before: impl Iterator<Item = IVec3>, dt: f32) {
         let before: Vec<_> = before.filter(|p| self.cells.contains(p)).collect();
         let (mut trapped, mut been) = (PlaceSet::default(), PlaceSet::default());
         // How low it gets, or the holes that it goes to first.
@@ -137,17 +127,14 @@ impl Room {
             if been.contains(&p) {
                 continue;
             }
-            let spread = self.spread(p, doors);
+            let spread = self.spread(p);
             lowest = lowest.min(spread.out_at().unwrap_or(i32::MAX));
             trapped.extend(spread.trapped());
             been.extend(spread.cells);
         }
-        let holes = self.holes.iter().filter(|&&(p, side)| p.y.min(p.y + side.y) >= lowest).count();
-        let doors: Vec<_> = doors.iter().filter(|(p, _)| p.y >= lowest).collect();
-        let ways = holes + doors.len();
+        let ways = self.holes.iter().filter(|&&(p, side)| p.y.min(p.y + side.y) >= lowest).count();
         let most = trapped.len() as f32;
         let smoke = smoke_after(self.smoke, self.makes_smoke, ways, most, dt);
-        let out = smoke_after(self.smoke, self.makes_smoke, 0, most, dt) - smoke;
         self.smoke = smoke.min(self.cells.len() as f32);
         self.smoky = trapped;
         if self.smoke > most {
@@ -158,31 +145,31 @@ impl Room {
             // More is made than gets out, so it backs up.
             self.smoky = self.cells.clone();
         }
-        let each = out / ways.max(1) as f32;
-        doors.into_iter().filter(|_| each > 0.0).map(|&(_, beyond)| (beyond, each)).collect()
     }
 
-    /// Smoke comes in here from another room.
-    pub(super) fn let_in(&mut self, p: IVec3, smoke: f32) {
-        self.smoke = (self.smoke + smoke).min(self.cells.len() as f32);
-        self.smoky.insert(p);
-        self.came_in.insert(p);
-    }
-
-    /// How thick smoke is at the height of a cell once it has risen, 0 to 1.
-    pub(super) fn smoke_by(&self, p: IVec3) -> f32 {
-        if self.smoke == 0.0 {
-            return 0.0;
+    /// These as one, as far as smoke goes: open doors between them don't hold that up.
+    pub(super) fn joined<'a>(rooms: impl Iterator<Item = &'a Self>) -> Self {
+        let mut all = Self::default();
+        for room in rooms {
+            all.cells.extend(room.cells.iter().copied());
+            all.holes.extend(&room.holes);
+            all.fires.extend(&room.fires);
+            all.makes_smoke += room.makes_smoke;
+            all.smoke += room.smoke;
         }
-        let count = |is_there: fn(i32, i32) -> bool| self.cells.iter().filter(|c| is_there(c.y, p.y)).count() as f32;
-        let (above, here) = (count(|y, at| y > at), count(|y, at| y == at));
-        ((self.smoke - above) / here.max(1.0)).clamp(0.0, 1.0)
+        all
+    }
+
+    /// Take the part of that smoke that's in this one.
+    pub(super) fn take_from(&mut self, joined: &Self, thickness: &BTreeMap<i32, f32>) {
+        self.smoky = joined.smoky.intersection(&self.cells).copied().collect();
+        self.smoke = self.smoky.iter().map(|p| thickness[&p.y]).sum();
     }
 
     /// The same smoke in the same cells, and nothing else: what's kept of it while its land isn't there.
     pub(super) fn only_smoke(&self) -> Self {
         let smoky = self.smoke().map(|s| s.0).collect();
-        Self { cells: self.cells.clone(), smoke: self.smoke, smoky, came_in: self.came_in.clone(), ..Self::default() }
+        Self { cells: self.cells.clone(), smoke: self.smoke, smoky, ..Self::default() }
     }
 
     /// Whether all the land that decides what room this is is there.
@@ -247,6 +234,21 @@ impl Room {
         let usual = self.cells.iter().map(|&p| world.unheated(weather, p)).sum::<f32>() / self.cells.len() as f32;
         self.extra = self.temperature - usual;
     }
+}
+
+/// The rooms that open doors join, from one on. `at` is which of them a cell is in.
+pub(super) fn joined_to(rooms: &[Room], first: usize, at: impl Fn(IVec3) -> Option<usize>) -> Vec<usize> {
+    let mut all = vec![first];
+    let mut next = 0;
+    while let Some(&i) = all.get(next) {
+        for i in rooms[i].doors.iter().filter_map(|&(_, beyond)| at(beyond)) {
+            if !all.contains(&i) {
+                all.push(i);
+            }
+        }
+        next += 1;
+    }
+    all
 }
 
 /// How warm the air is that the `doors` of rooms lead to.
@@ -835,7 +837,7 @@ mod tests {
         room.smoky = if smoke > 0.0 { room.cells.clone() } else { PlaceSet::default() };
         for _ in 0..240 {
             let before: Vec<_> = room.smoke().map(|s| s.0).collect();
-            room.fill(before.into_iter(), &[], 0.25);
+            room.fill(before.into_iter(), 0.25);
         }
         (room.smoke, room.smoke().map(|(p, _)| p.y - middle.y).min())
     }

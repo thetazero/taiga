@@ -49,7 +49,7 @@ use blocks::{Blocks, CELLS, SWEEP, Section, cells, is_noticeable, section_of, se
 use flames::{Flame, Hits, RADIATED};
 use glam::IVec3;
 use passing::material;
-use rooms::{Found, Surveys, behind_walls, sun_through};
+use rooms::{Found, Surveys, behind_walls, joined_to, sun_through};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -204,6 +204,14 @@ impl Heat {
         self.rooms.iter().find(|r| r.cells.contains(&p))
     }
 
+    /// The way that smoke from a fire goes in the room around it, and in those that open doors join to that: see
+    /// `Room::smoke_way`.
+    pub fn smoke_way(&self, fire: IVec3) -> Option<(Vec<IVec3>, bool)> {
+        let at = |p: IVec3| self.rooms.iter().position(|r| r.cells.contains(&p));
+        let joined = joined_to(&self.rooms, at(fire)?, at);
+        Some(Room::joined(joined.into_iter().map(|i| &self.rooms[i])).smoke_way(fire))
+    }
+
     /// How thick the smoke in a cell is, 0 to 1.
     pub fn smoke_at(&self, p: IVec3) -> f32 {
         let room = self.room_at(p).filter(|r| r.smoky.contains(&p));
@@ -324,20 +332,22 @@ impl Heat {
             // So does its smoke.
             room.smoke = smoky.iter().map(|old| old.smoke_for(world, room)).sum();
         }
-        // Not back where it's coming in, nor to where it's full of it.
-        let came_in: PlaceSet<_> = smoky.iter().flat_map(|old| old.came_in.iter().copied()).collect();
-        let lets_smoke_by = |&(p, beyond): &(IVec3, IVec3)| {
-            let is_full = |&i: &usize| rooms[i].smoke_by(beyond) >= 1.0;
-            !came_in.contains(&p) && self.in_rooms.get(&beyond).is_some_and(|i| !is_full(i))
-        };
-        let open = |room: &Room| room.doors.iter().copied().filter(lets_smoke_by).collect();
-        let doors: Vec<Vec<_>> = rooms.iter().map(open).collect();
-        let mut goes = Vec::new();
-        for (room, doors) in rooms.iter_mut().zip(doors) {
-            goes.extend(room.fill(smoky.iter().flat_map(|old| old.smoky.iter().copied()), &doors, dt));
-        }
-        for (p, smoke) in goes {
-            rooms[self.in_rooms[&p]].let_in(p, smoke);
+        let mut is_filled = vec![false; rooms.len()];
+        for i in 0..rooms.len() {
+            if is_filled[i] {
+                continue;
+            }
+            let joined = joined_to(&rooms, i, |p| self.in_rooms.get(&p).copied());
+            joined.iter().for_each(|&i| is_filled[i] = true);
+            let before = smoky.iter().flat_map(|old| old.smoky.iter().copied());
+            if joined.len() == 1 {
+                rooms[i].fill(before, dt);
+            } else if joined.iter().any(|&i| rooms[i].smoke > 0.0 || rooms[i].makes_smoke > 0.0) {
+                let mut all = Room::joined(joined.iter().map(|&i| &rooms[i]));
+                all.fill(before, dt);
+                let thickness = all.thickness();
+                joined.iter().for_each(|&i| rooms[i].take_from(&all, &thickness));
+            }
         }
         // A player notices those.
         let fires = warm.iter().filter(|w| w.flame.is_some()).map(|w| w.pos);
@@ -705,84 +715,24 @@ mod tests {
     }
 
     #[test]
-    fn smoke_goes_through_an_open_door_and_out_of_the_next_room() {
-        let smoke = |is_open: bool, chimney: bool, fires: f32| {
-            let (mut sim, rooms) = row(&[is_open]);
+    fn smoke_goes_through_open_doors_as_if_there_were_none() {
+        let smoke = |doors: &[bool], chimney: bool| {
+            let (mut sim, rooms) = row(doors);
             if chimney {
                 (2..40).for_each(|y| sim.world.set(rooms[1] + IVec3::Y * y, Block::Air));
             }
-            let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: fires, in_burrow: false, waits: false };
+            let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: 2.0, in_burrow: false, waits: false };
             let mut heat = Heat::default();
-            pass(&mut heat, &sim, 150, &rooms[..1], &[warm]);
+            pass(&mut heat, &sim, 100, &rooms[..1], &[warm]);
             rooms.iter().map(|&p| heat.room_at(p).map_or(0.0, |r| r.smoke)).collect::<Vec<_>>()
         };
-        let [shut, open, out] = [(false, false), (true, false), (true, true)].map(|(a, b)| smoke(a, b, 1.0));
-        let more = smoke(true, true, 2.0);
-        println!("{shut:?} {open:?} {out:?} {more:?}");
+        let shut = smoke(&[false], false);
         assert!(shut[0] > 26.0 && shut[1] == 0.0, "{shut:?}");
-        assert!(open[1] > 20.0, "{open:?}");
-        // What's over the door stays.
-        assert!(out[0] < 12.0 && out[1] < 2.0, "{out:?}");
-        assert!(more[0] < 12.0 && more[1] < 3.0, "{more:?}");
-    }
-
-    #[test]
-    fn smoke_goes_through_an_open_door_by_the_fire_and_not_up_into_a_loft() {
-        let (mut sim, rooms) = row(&[true]);
-        // Where the fire is, the ceiling is as low as the door, and there's a loft at the far end. The next room has a chimney.
-        for (x, z) in (-2..2_i32).flat_map(|x| (-2..3_i32).map(move |z| (x, z))) {
-            for y in 1..6 {
-                let is_loft = x == -1 && z.abs() < 2 && y < 5;
-                let block = if is_loft { Block::Air } else { Block::Planks };
-                sim.world.set(rooms[0] + IVec3::new(x, y, z), block);
-            }
-        }
-        (2..40).for_each(|y| sim.world.set(rooms[1] + IVec3::Y * y, Block::Air));
-        let fire = rooms[0] + IVec3::X;
-        let warm = Warm { pos: fire, heat: 0.0, flame: None, smoke: 1.0, in_burrow: false, waits: false };
-        let mut heat = Heat::default();
-        pass(&mut heat, &sim, 60, &rooms[..1], &[warm]);
-        let room = heat.room_at(rooms[0]).expect("it's a room");
-        assert!(room.cells.len() > 27 && room.smoke < 3.0, "{} of {}", room.smoke, room.cells.len());
-    }
-
-    #[test]
-    fn smoke_does_not_go_back_through_a_door_under_a_ceiling_as_low_as_that() {
-        let (mut sim, rooms) = row(&[true]);
-        for c in cells(-1, 2).filter(|c| c.y == 1) {
-            rooms.iter().for_each(|&room| sim.world.set(room + c, Block::Planks));
-        }
-        // The chimney is at the far side.
-        (1..40).for_each(|y| sim.world.set(rooms[1] + IVec3::new(1, y, 0), Block::Air));
-        let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: 2.0, in_burrow: false, waits: false };
-        let mut heat = Heat::default();
-        pass(&mut heat, &sim, 100, &rooms[..1], &[warm]);
-        let smoke = [0, 1].map(|i| heat.room_at(rooms[i]).expect("it's a room").smoke);
-        println!("low: {smoke:?}");
-        assert!(smoke[0] < 3.0 && smoke[1] < 3.0, "{smoke:?}");
-    }
-
-    #[test]
-    fn smoke_under_a_high_ceiling_next_door_does_not_keep_more_from_coming() {
-        let (mut sim, rooms) = row(&[true]);
-        // It goes up to 4 blocks more, and has a window as high as the top of the door.
-        for c in cells(-2, 3).filter(|c| c.y == 0) {
-            let wall = if c.abs().max_element() == 2 { Block::Planks } else { Block::Air };
-            (2..6).for_each(|y| sim.world.set(rooms[1] + c + IVec3::Y * y, wall));
-            sim.world.set(rooms[1] + c + IVec3::Y * 6, Block::Planks);
-        }
-        for (x, y) in (3..12).flat_map(|x| (0..40).map(move |y| (x, y))) {
-            (-9..10).for_each(|z| sim.world.set(rooms[1] + IVec3::new(x, y, z), Block::Air));
-        }
-        sim.world.set(rooms[1] + IVec3::X * 2, Block::Air);
-        let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: 1.0, in_burrow: false, waits: false };
-        let mut heat = Heat::default();
-        pass(&mut heat, &sim, 200, &rooms[..1], &[warm]);
-        let [here, next] = [0, 1].map(|i| heat.room_at(rooms[i]).expect("it's a room"));
-        println!("{} of {}, {} of {}", here.smoke, here.cells.len(), next.smoke, next.cells.len());
-        // It fills what's over the door, and hardly more.
-        assert!(next.cells.len() > 40 && next.smoke > 20.0, "{} of {}", next.smoke, next.cells.len());
-        assert!(here.smoke < 12.0, "{}", here.smoke);
+        let full = smoke(&[true], false);
+        assert!(full.iter().all(|&s| s > 26.0), "{full:?}");
+        // It gets out of the chimney of the second, and leaves what's over the doors.
+        let out = smoke(&[true, true], true);
+        assert!(out[0] < 12.0 && out[1] < 2.0 && out[2] < 1.0, "{out:?}");
     }
 
     #[test]
