@@ -1,6 +1,6 @@
 //! The other players: what they look like, doing what they do. And the player, as they see themselves in bed, or from outside.
 
-use crate::figure::{self, Limb};
+use crate::figure::{self, Limb, SKI};
 use crate::hand;
 use crate::held::{self, Held};
 use crate::light::Lights;
@@ -41,6 +41,8 @@ const LIES: f32 = 0.5;
 const STRIDES: f32 = 9.0;
 const STRIDE: f32 = 0.7;
 const WALKS: f32 = 4.0;
+/// How much of that legs move on skis, which glide.
+const GLIDES: f32 = 0.4;
 
 /// How far arms are raised, in radians, to hold something, and to hold up a torch, to strike, to throw and to shoot.
 const HOLDS: f32 = 0.6;
@@ -88,6 +90,8 @@ struct Pose {
     grips: [f32; 2],
     /// How far down they are in a crouch, 0 to 1.
     crouched: f32,
+    /// Whether they stand on the skis that they wear. They aren't seen otherwise, as in bed, in a boat or on a ladder.
+    on_skis: bool,
 }
 
 impl Pose {
@@ -100,7 +104,8 @@ impl Pose {
         let speed = (player.pos - player.previous_pos).with_y(0.0).length() / TICK;
         let goes = if player.seated { 0.0 } else { (speed / WALKS).min(1.3) };
         let stride = ((sim.time + f64::from(t * TICK)) % 1000.0) as f32 * STRIDES;
-        let swings = stride.sin() * STRIDE * goes;
+        let on_skis = who.inventory.wears(Item::Skis) && !player.seated && player.hold.is_none();
+        let swings = stride.sin() * STRIDE * goes * if on_skis { GLIDES } else { 1.0 };
         let holds = |item: Option<Item>| match item {
             Some(item) if item.torch().is_some() => HOLDS_UP,
             Some(_) => HOLDS,
@@ -126,6 +131,9 @@ impl Pose {
         inwards[eats] = inward * at_mouth;
         let mut pos = player.previous_pos.lerp(player.pos, t).raw();
         let (mut legs, mut tilt) = ([swings, -swings], Mat3::IDENTITY);
+        if on_skis {
+            pos.y += SKI;
+        }
         if player.seated {
             // On the seat, with the legs along the bottom.
             legs = [1.45; 2];
@@ -141,7 +149,7 @@ impl Pose {
         let glances = glance(body, player.facing(t)) * (1.0 - at_mouth);
         let turn = tilt * Mat3::from_rotation_y(PI - body);
         let mut pose =
-            Self { pos, turn, looks, glances, arms, inwards, legs, crouched: player.crouched, ..Self::STANDS };
+            Self { pos, turn, looks, glances, arms, inwards, legs, crouched: player.crouched, on_skis, ..Self::STANDS };
         if let Some(hold) = &player.hold {
             let mut busy = [aim.max(draw).max(strikes[0] / STRIKES), draw.max(strikes[1] / STRIKES)];
             busy[eats] = busy[eats].max(at_mouth);
@@ -191,6 +199,7 @@ impl Pose {
         legs_long: [1.0; 2],
         grips: [0.0; 2],
         crouched: 0.0,
+        on_skis: false,
     };
 
     /// On their back in the bed with this head, which is that way from its foot, with their own on the pillow.
@@ -203,6 +212,8 @@ impl Pose {
 
     /// Where a point of a limb is in the world.
     fn place(&self, limb: Limb, p: Vec3) -> Vec3 {
+        // Feet that are back or forth are a bit higher, but skis stay on the snow.
+        let on_ski = |leg| self.place(leg, Vec3::ZERO).with_y(self.pos.y) + self.turn * p;
         let (joint, turned) = match limb {
             Limb::Body => (Vec3::Y * HIPS, raised(-LEANS * self.crouched)),
             Limb::Head => (Vec3::Y * NECK, Mat3::from_rotation_y(-self.glances) * head_turned(self.looks)),
@@ -210,10 +221,12 @@ impl Pose {
             Limb::LeftArm => (Vec3::new(HANDS.0, SHOULDERS, 0.0), self.arm(true)),
             Limb::RightLeg => (Vec3::Y * HIPS, raised(self.legs[0])),
             Limb::LeftLeg => (Vec3::Y * HIPS, raised(self.legs[1])),
+            Limb::RightSki => return on_ski(Limb::RightLeg),
+            Limb::LeftSki => return on_ski(Limb::LeftLeg),
         };
         let crouches = 1.0 - SQUATS / HIPS * self.crouched;
         let long = match limb {
-            Limb::Body | Limb::Head => 1.0,
+            Limb::Body | Limb::Head | Limb::RightSki | Limb::LeftSki => 1.0,
             Limb::RightArm => self.arms_long[0],
             Limb::LeftArm => self.arms_long[1],
             Limb::RightLeg => self.legs_long[0] * crouches,
@@ -325,6 +338,9 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, who: &Someone, i
         figure::paint_body(out, who.character, who.inventory, lit, |limb, p| pose.place(limb, p));
     } else {
         figure::paint(out, who.character, who.inventory, lit, |limb, p| pose.place(limb, p));
+    }
+    if pose.on_skis {
+        figure::paint_skis(out, who.inventory, lit, |limb, p| pose.place(limb, p));
     }
     // They're closed in sleep.
     if who.sleep.is_none() {

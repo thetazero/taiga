@@ -199,7 +199,7 @@ pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use item::{
     ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
-    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
+    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SKIS, SLOTS,
     TALLOW_CANDLE, TORCH, WOOL_CLOTHES,
 };
 pub use key::{Key, Me, keep_secret};
@@ -729,6 +729,9 @@ impl Sim {
                 self.make_noise(Sound::Tear, self.player.pos + glam::Vec3::Y);
             }
         }
+        if wears && self.is_skiing() && self.inventory.wear_skis() {
+            self.make_noise(Sound::Snap, self.player.pos);
+        }
         let exertion = match self.doing.walk {
             glam::Vec2::ZERO => 0.0,
             _ if self.is_carried() => 0.0,
@@ -768,9 +771,21 @@ impl Sim {
             && !self.sleds.iter().any(|sled| sled.rider == Some(self.id))
     }
 
+    /// Whether the player goes over loose snow on skis.
+    fn is_skiing(&self) -> bool {
+        let walks = self.doing.walk != glam::Vec2::ZERO && self.walks();
+        walks && self.player.skis && self.player.snow_underfoot(&self.world).is_some()
+    }
+
+    /// Have the player be as slow, and stay as high up on snow, as what they carry and wear makes them.
+    pub(crate) fn notice_carried(&mut self) {
+        self.player.load = self.inventory.load();
+        self.player.skis = self.inventory.wears(Item::Skis);
+    }
+
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.
     pub(crate) fn walk(&mut self, input: &Input) {
-        self.player.load = self.inventory.load();
+        self.notice_carried();
         self.player.tick(&self.world, input);
     }
 

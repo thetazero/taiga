@@ -649,7 +649,7 @@ impl Sim {
         self.notice_move();
         let from = self.player.pos;
         let mut fell = 0.0_f32;
-        self.player.load = self.inventory.load();
+        self.notice_carried();
         let steps = std::mem::take(&mut self.steps);
         if let Some(last) = steps.last() {
             self.told_uses = last.went.is_some();

@@ -111,6 +111,8 @@ pub enum Item {
     WoolSweater,
     WoolTrousers,
     FeltBoots,
+    /// Worn under boots, on top of loose snow.
+    Skis,
     /// Out of nests.
     Egg,
     RoastEgg,
@@ -220,6 +222,7 @@ impl Item {
             Item::WoolSweater => "wool sweater",
             Item::WoolTrousers => "wool trousers",
             Item::FeltBoots => "felt boots",
+            Item::Skis => "skis",
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
             Item::DragonEgg => "dragon egg",
@@ -311,6 +314,7 @@ impl Item {
             Item::WoolSweater,
             Item::WoolTrousers,
             Item::FeltBoots,
+            Item::Skis,
             Item::Egg,
             Item::RoastEgg,
             Item::DragonEgg,
@@ -353,10 +357,12 @@ impl Item {
         self.tool().is_some() || matches!(self, Item::Bow | Item::FishingRod | Item::Shears) || self.worn_in().is_some()
     }
 
-    /// The slot that it's worn in, if it's clothes or armor.
+    /// The slot that it's worn in, if it's clothes, armor or skis.
     pub fn worn_in(self) -> Option<usize> {
-        if let Item::Armor(_) = self {
-            return Some(ARMOR);
+        match self {
+            Item::Armor(_) => return Some(ARMOR),
+            Item::Skis => return Some(SKIS),
+            _ => {}
         }
         let place = |set: [Item; 4]| set.iter().position(|&c| c == self);
         [CLOTHES, FUR_CLOTHES, WOOL_CLOTHES, LINEN_CLOTHES].into_iter().find_map(place).map(|i| CLOTHES_FROM + i)
@@ -397,6 +403,8 @@ impl Item {
             Item::Shears => Some(40),
             // In tenths of damage.
             Item::Armor(_) => Some(self.armor_lasts()),
+            // In seconds of skiing.
+            Item::Skis => Some(2400),
             // In seconds in the cold: 5 days.
             _ if self.worn_in().is_some() => Some(4800),
             // In seconds.
@@ -467,7 +475,9 @@ pub const LINEN_CLOTHES: [Item; 4] = [Item::LinenHat, Item::LinenShirt, Item::Li
 pub const CLOTHES_FROM: usize = OFF_HAND + 1;
 /// Then that of armor, which is worn over them.
 pub const ARMOR: usize = CLOTHES_FROM + CLOTHES.len();
-pub const ALL_SLOTS: usize = ARMOR + 1;
+/// Then that of skis, which boots fit on.
+pub const SKIS: usize = ARMOR + 1;
+pub const ALL_SLOTS: usize = SKIS + 1;
 /// And last, what the cursor holds while the inventory is open. Nothing gets there by itself either.
 pub const ON_CURSOR: usize = ALL_SLOTS;
 /// While a chest is open, its slots come after that.
@@ -1114,6 +1124,11 @@ impl Inventory {
         (CLOTHES_FROM..ARMOR).fold(false, |tore, i| self.wear_in(i, 1) || tore)
     }
 
+    /// Wear skis for a second on snow. Returns whether they broke.
+    pub(crate) fn wear_skis(&mut self) -> bool {
+        self.wear_in(SKIS, 1)
+    }
+
     /// What armor lets through of something that hits the player, which wears it by all of the damage. Also returns whether
     /// that was its last.
     pub(crate) fn take_hit(&mut self, damage: f32) -> (f32, bool) {
@@ -1723,6 +1738,7 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Clothes, makes: (Item::FurCoat, 1), needs: &[(One(Item::Fur), 3)] },
     Recipe { group: Group::Clothes, makes: (Item::FurTrousers, 1), needs: &[(One(Item::Fur), 2)] },
     Recipe { group: Group::Clothes, makes: (Item::FurBoots, 1), needs: &[(One(Item::Fur), 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::Skis, 1), needs: &[(Any(&PLANKS), 2), (One(Item::Fiber), 4)] },
     Recipe { group: Group::Boats, makes: (Item::Keel, 2), needs: &[(Any(&THICK_LOGS), 1)] },
     Recipe { group: Group::Boats, makes: (Item::Ribs, 1), needs: &[(One(Item::Stick), 3), (One(Item::Fiber), 1)] },
     Recipe { group: Group::Boats, makes: (Item::HidePanel, 2), needs: &[(One(Item::Hide), 1), (One(Item::Fiber), 2)] },
@@ -1862,6 +1878,22 @@ mod tests {
         assert_eq!(wears(Metal::Steel, 25.0), 250);
         let lasts = |metal| Item::Armor(metal).durability().unwrap();
         assert!(Metal::ALL.windows(2).all(|m| lasts(m[1]) == 2 * lasts(m[0])));
+    }
+
+    #[test]
+    fn skis_go_under_boots_and_only_wear_by_themselves() {
+        let mut inventory = Inventory::default();
+        for item in [Item::FurBoots, Item::Skis, Item::Skis] {
+            inventory.add(item, 1);
+            inventory.send_across(0);
+        }
+        assert!(inventory.wears(Item::FurBoots) && inventory.wears(Item::Skis));
+        inventory.wear_clothes();
+        assert_eq!([ARMOR - 1, SKIS].map(|slot| inventory.worn()[slot]), [1, 0]);
+        // The other pair is put on then.
+        let lasts = Item::Skis.durability().unwrap();
+        assert_eq!((1..=lasts).find(|_| inventory.wear_skis()), Some(lasts));
+        assert!(inventory.wears(Item::Skis) && inventory.count(Item::Skis) == 1);
     }
 
     #[test]

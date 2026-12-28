@@ -22,6 +22,8 @@ pub(crate) const WADES: f32 = 1.5;
 const BREAKS_FALLS: f32 = 5.0;
 /// How much of their speed those have who are all in it.
 const DEEP: f32 = 0.2;
+/// How fast someone on skis has to fall to break into it, in blocks per second: faster than after a jump.
+const BREAKS_IN: f32 = 10.0;
 
 /// What loose snow is to a body.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,7 +32,9 @@ pub(crate) enum InSnow {
     Solid,
     /// Like thick water: it goes through, and floats this many layers deeper than usual.
     Wades(u8),
-    /// The same, but it's on its way down.
+    /// It goes through too, but stays right on top, as on skis.
+    Skis,
+    /// Like those who wade, but it's on its way down.
     Dives,
     /// It goes through, and floats in it with its feet this many blocks under the top, or stands on the ground if that's
     /// higher: as animals do.
@@ -45,6 +49,11 @@ pub(crate) fn slowed(on_top: f32, under: f32) -> f32 {
 /// Whether someone who moves up at this speed goes on down through loose snow: faster than it lifts them.
 pub(crate) fn plunges(speed: f32) -> bool {
     speed < -WADES
+}
+
+/// The same of someone on skis who's still over it.
+pub(crate) fn breaks_in(speed: f32) -> bool {
+    speed < -BREAKS_IN
 }
 
 /// How fast someone still falls who got this much deeper into loose snow.
@@ -97,8 +106,8 @@ impl World {
         let (parts, snow) = match (block.filter(|_| p.y >= 0).and_then(always_stops), body.in_snow) {
             (Some(part), _) => ([part, None, None], None),
             (None, InSnow::Solid) => (self.find_obstacles(p, body), None),
-            (None, InSnow::Wades(sinks)) if holds => {
-                (self.all_but_loose_snow(block, p, body), self.floats_at(p, sinks))
+            (None, InSnow::Wades(_) | InSnow::Skis) if holds => {
+                (self.all_but_loose_snow(block, p, body), self.holds_up(p, body.in_snow))
             }
             (None, _) => (self.all_but_loose_snow(block, p, body), None),
         };
@@ -118,6 +127,15 @@ impl World {
         // Only into the topmost.
         let sinks = if sinks > 0 && self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
         Some(Block::of_snow(layers).standing_height_with(sinks))
+    }
+
+    /// How high in a cell the loose snow in it holds a body up that's like this in it, if there's any.
+    fn holds_up(&self, p: IVec3, in_snow: InSnow) -> Option<f32> {
+        match in_snow {
+            InSnow::Wades(sinks) => self.floats_at(p, sinks),
+            InSnow::Skis => self.floats_at(p, 0).and(self.snow_at(p)).map(|(layers, _)| f32::from(layers) / 8.0),
+            _ => self.floats_at(p, 0),
+        }
     }
 
     /// What of a cell stops those who wade through loose snow.
@@ -192,7 +210,7 @@ impl Surroundings {
     /// Of a body that may go from `low` to `high` from where it is. It mustn't be one that wades, as what stops those depends
     /// on where they go.
     pub fn new(world: &World, body: &Body, low: Vec3, high: Vec3) -> Self {
-        debug_assert!(!matches!(body.in_snow, InSnow::Wades(_)));
+        debug_assert!(!matches!(body.in_snow, InSnow::Wades(_) | InSnow::Skis));
         // More than a sweep keeps free, so that rounding never makes it look anywhere else.
         let (lo, hi) = body.cells_within(low - 2.0 * GAP, high + 2.0 * GAP);
         // From one lower, because fences are higher than their block.
@@ -420,17 +438,16 @@ impl Body {
         tops.map(|top| top - self.pos.y).fold(0.0, f32::max)
     }
 
-    /// How far it is under where it floats in the loose snow that its feet are in, if it's one that wades or dives.
+    /// How far it is under where it floats in the loose snow that its feet are in, if it's one that wades, skis or dives.
     pub fn under_snow(&self, world: &World) -> f32 {
         debug_assert!(!matches!(self.in_snow, InSnow::Swims(_)), "that goes by how deep it is");
-        let sinks = if let InSnow::Wades(sinks) = self.in_snow { sinks } else { 0 };
         let feet = self.pos.y;
         let (lo, hi) = self.cells();
         let floats = columns_between(lo, hi).filter_map(|(x, z)| {
             let mut top = None;
             // No deeper than matters.
             for y in lo.y..=hi.y + 1 {
-                let Some(height) = world.floats_at(IVec3::new(x, y, z), sinks) else { break };
+                let Some(height) = world.holds_up(IVec3::new(x, y, z), self.in_snow) else { break };
                 top = Some(y as f32 + height);
                 if height < 1.0 {
                     break;

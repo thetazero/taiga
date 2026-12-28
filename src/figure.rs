@@ -5,10 +5,12 @@ use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures::{self, FUR, LINEN, TANNED, WARM_FUR, WOOLEN};
 use glam::Vec3;
 use taiga_sim::character::{Beard, Hair};
-use taiga_sim::{ARMOR, CLOTHES, Character, FUR_CLOTHES, Inventory, Item, LINEN_CLOTHES, WOOL_CLOTHES};
+use taiga_sim::{ARMOR, Block, CLOTHES, Character, FUR_CLOTHES, Inventory, Item, LINEN_CLOTHES, WOOL_CLOTHES};
 
 /// How high the middle is, in blocks.
 const MIDDLE: f32 = 0.92;
+/// How thick skis are, in blocks, which are under where the feet are.
+pub const SKI: f32 = 0.05;
 const OUTDOORS: Lit = Lit { shade: 1.0, level: Level::OUTDOORS };
 
 /// What moves as one. The sides are those of the player: the right one is at less x.
@@ -20,15 +22,20 @@ pub enum Limb {
     LeftArm,
     RightLeg,
     LeftLeg,
+    /// They stay level, under the feet.
+    RightSki,
+    LeftSki,
 }
 
 const LEGS: [Limb; 2] = [Limb::LeftLeg, Limb::RightLeg];
+const SKIS: [Limb; 2] = [Limb::LeftSki, Limb::RightSki];
 const ARMS: [Limb; 2] = [Limb::LeftArm, Limb::RightArm];
 
 /// Four vertices per face, around the middle, facing z. Boxes don't overlap, so that they can be sorted by depth.
 pub fn faces(character: &Character, inventory: &Inventory) -> Vec<Vertex> {
     let mut out = Vec::new();
     paint(&mut out, character, inventory, OUTDOORS, |_, p| p - Vec3::Y * MIDDLE);
+    paint_skis(&mut out, inventory, OUTDOORS, |_, p| p - Vec3::Y * MIDDLE);
     out
 }
 
@@ -117,6 +124,21 @@ pub fn paint_body(
     }
 }
 
+/// The skis that they wear, if they do.
+pub fn paint_skis(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl Fn(Limb, Vec3) -> Vec3) {
+    if !inventory.wears(Item::Skis) {
+        return;
+    }
+    let wood = textures::layer(Block::Planks, 0);
+    for (limb, middle) in SKIS.into_iter().zip([0.14, -0.14]) {
+        // The tips bend up.
+        for (from, to, up) in [(-0.6, 0.75, 0.0), (0.75, 0.85, 0.03), (0.85, 0.93, 0.07)] {
+            let (min, max) = (Vec3::new(middle - 0.06, up - SKI, from), Vec3::new(middle + 0.06, up, to));
+            add_box(out, min, max, wood, lit, |p| place(limb, p));
+        }
+    }
+}
+
 fn paint_head(
     out: &mut Vec<Vertex>,
     character: &Character,
@@ -195,11 +217,11 @@ mod tests {
     #[test]
     fn the_player_does_not_flicker() {
         let sets = [CLOTHES, FUR_CLOTHES, WOOL_CLOTHES, LINEN_CLOTHES];
-        for (worn, set) in (0..32).flat_map(|worn| sets.map(|set| (worn, set))) {
+        for (worn, set) in (0..64).flat_map(|worn| sets.map(|set| (worn, set))) {
             let mut inventory = Inventory::default();
             let [hat, coat, trousers, boots] = set;
-            let pieces = [hat, coat, trousers, boots, Item::Armor(taiga_sim::Metal::Iron)];
-            for item in (0..5).filter(|i| worn >> i & 1 > 0).map(|i| pieces[i]) {
+            let pieces = [hat, coat, trousers, boots, Item::Armor(taiga_sim::Metal::Iron), Item::Skis];
+            for item in (0..6).filter(|i| worn >> i & 1 > 0).map(|i| pieces[i]) {
                 inventory.add(item, 1);
                 inventory.send_across(0);
                 assert!(inventory.wears(item));

@@ -1,4 +1,4 @@
-use crate::body::{Body, GAP, InSnow, STEP, WADES, broken_fall, columns_between, plunges, slowed, step_up};
+use crate::body::{Body, GAP, InSnow, STEP, WADES, breaks_in, broken_fall, columns_between, plunges, slowed, step_up};
 use crate::ladders::Hold;
 use crate::spiders::{HELD, SAGS};
 use crate::{Block, Point, TICK, World, chunk, eases, heading, ladders, load};
@@ -74,7 +74,9 @@ pub struct Player {
     pub on_ground: bool,
     /// How much more they carry than they don't notice.
     pub(crate) load: f32,
-    /// The same for the sled that they move.
+    /// Whether they wear skis.
+    pub(crate) skis: bool,
+    /// The same as `load` for the sled that they move.
     pub(crate) pull: f32,
     /// How far they'd have to fall to land as hard as they did this tick, in blocks. 0 if they didn't.
     pub(crate) fell: f32,
@@ -131,6 +133,7 @@ impl Player {
             turned: 0.0,
             on_ground: false,
             load: 0.0,
+            skis: false,
             pull: 0.0,
             fell: 0.0,
             rise: 0.0,
@@ -296,8 +299,10 @@ impl Player {
         let under = if self.aboard { 0.0 } else { self.body().under_snow(world) };
         let on_snow = self.on_ground || under > 0.0;
         let deep = if on_snow { self.snow_underfoot(world).map_or(0, |s| s.1) } else { 0 };
-        let speed = speed * slowed(1.0 - 0.07 * f32::from(deep), under / HEIGHT) * load::speed(self.load + self.pull);
-        let plunges = plunges(self.velocity.y) && !swimming && !self.aboard;
+        let on_top = if self.skis { 1.0 } else { 1.0 - 0.07 * f32::from(deep) };
+        let speed = speed * slowed(on_top, under / HEIGHT) * load::speed(self.load + self.pull);
+        let falls_in = if self.skis && under < GAP { breaks_in } else { plunges };
+        let plunges = falls_in(self.velocity.y) && !swimming && !self.aboard;
         // Feet grip better than air, and so does snow around them.
         let grip = if self.on_ground || hangs || under > 0.0 {
             GRIP
@@ -477,7 +482,11 @@ impl Player {
 
     pub(crate) fn body(&self) -> Body {
         let height = HEIGHT - CROUCHES * self.crouched;
-        let in_snow = if self.dives { InSnow::Dives } else { InSnow::Wades(load::sinks(self.load)) };
+        let in_snow = match () {
+            _ if self.dives => InSnow::Dives,
+            _ if self.skis => InSnow::Skis,
+            _ => InSnow::Wades(load::sinks(self.load)),
+        };
         Body { pos: self.pos, width: WIDTH, height, in_snow, fits_flaps: false }
     }
 
@@ -658,6 +667,43 @@ mod tests {
         assert!(jumps < 1.3 * runs, "{jumps} jumping, and {runs} running");
         // The air is the same over anything.
         assert!(far(Block::PackedSnow, true) > 1.5 * jumps);
+    }
+
+    #[test]
+    fn skis_keep_them_on_top_of_loose_snow() {
+        for (snow, height) in [(Block::Snow, 3.0), (Block::Snow5, 2.625)] {
+            let (mut world, player, floor) = before_a_drift(Block::Snow);
+            for (x, z) in (-6..=6).flat_map(|x| (-6..=-2).map(move |z| (x, z))) {
+                world.set(IVec3::new(x, floor as i32 + 2, z), snow);
+            }
+            let after = |mut player: Player, ticks: i32, input: Input| {
+                (0..ticks).for_each(|_| player.tick(&world, &input));
+                player
+            };
+            let is_on_top = |player: &Player| (player.pos.y - floor - height).abs() < 0.02;
+            let there = Point::from(Vec3::new(0.5, floor + height, -2.5));
+            // However much they carry.
+            let start = Player { pos: there, load: 200.0, ..player };
+            assert!(!is_on_top(&after(start.clone(), 60, Input::default())));
+            let on_skis = Player { skis: true, ..start };
+            let stands = after(on_skis, 60, Input::default());
+            assert!(is_on_top(&stands), "{}", stands.pos);
+
+            let walks = Input { walk: Vec2::Y, ..Input::default() };
+            let far = |skis: bool| north(&after(Player { skis, load: 0.0, ..stands.clone() }, 30, walks));
+            assert!(far(true) > far(false) + 0.3, "{} {}", far(true), far(false));
+
+            // Also as they land after a jump, but not from far up, or if they mean to go down.
+            let lowest = |up: f32, input: Input| {
+                let mut player = Player { pos: stands.pos + Vec3::Y * up, load: 0.0, ..stands.clone() };
+                (0..120).fold(f32::MAX, |lowest, _| {
+                    player.tick(&world, &input);
+                    lowest.min(player.pos.y - stands.pos.y)
+                })
+            };
+            assert!(lowest(1.4, Input::default()) > -0.02 && lowest(6.0, Input::default()) < -0.3);
+            assert!(lowest(0.0, Input { crouch: true, ..Input::default() }) < -1.0);
+        }
     }
 
     #[test]
