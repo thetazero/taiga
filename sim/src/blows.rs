@@ -298,6 +298,7 @@ impl Sim {
     pub(crate) fn hear_deeds(&mut self, steps: &[Step]) {
         (self.blows, self.uses) = Default::default();
         let last_up = steps.iter().rposition(|step| !step.input.dig);
+        let last_press = steps.array_windows().rposition(|[a, b]| b.input.use_held && !a.input.use_held);
         if last_up.is_some() {
             self.hands.let_go();
         }
@@ -315,7 +316,10 @@ impl Sim {
                     Deed::Swallow { .. } if !owes.eat(EAT_TIME) => continue,
                     _ => {}
                 }
-                self.uses.push(ToldUse { used, from, ago: *ago, dug, since, lets_go: last_up > Some(i) });
+                // It's by the step before the press.
+                let presses_again = last_press.is_some_and(|before| before >= i);
+                let lets_go = last_up > Some(i);
+                self.uses.push(ToldUse { used, from, ago: *ago, dug, since, lets_go, presses_again });
             }
         }
     }

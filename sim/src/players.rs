@@ -65,7 +65,7 @@ const AHEAD: f32 = 8.0;
 /// Where a player got to, and how they move.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Motion {
-    pos: Point,
+    pub(crate) pos: Point,
     velocity: Vec3,
     on_ground: bool,
     fell: f32,

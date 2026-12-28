@@ -8,6 +8,7 @@ use crate::chunk::HEIGHT;
 use crate::deeds::{Deed, Finds, Use};
 use crate::engines::Engine;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
+use crate::heat::SIDES;
 use crate::item::{ICE, Inventory, Item};
 use crate::litter::Litter;
 use crate::metal::{Metal, Tool};
@@ -574,6 +575,18 @@ pub(crate) fn march(from: impl Into<Vec3>, direction: Vec3, reach: f32) -> impl 
 }
 
 impl Sim {
+    /// Whether they reach that where they look, with no whole block in front of it. It may be the cell over the snow that's looked
+    /// at, or a table under it: see `look`.
+    pub(crate) fn can_look_at(&self, target: Target) -> bool {
+        let is_in_front = |p: IVec3| self.world.aimed_at(p).contains(&Part::CELL.moved(p.as_vec3()));
+        let is_it = |p: IVec3| [IVec3::ZERO, IVec3::Y, IVec3::NEG_Y].iter().any(|by| same(p + by, target.pos));
+        let is_beside = |p: IVec3| same(p, target.pos) || SIDES.iter().any(|side| same(p + side, target.pos));
+        march(self.player.eye(1.0), self.player.look_direction(), REACH)
+            .find(|step| is_it(step.pos) || is_in_front(step.pos))
+            .is_some_and(|step| is_it(step.pos))
+            && is_beside(target.front)
+    }
+
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
         let target = self.target_block();
@@ -732,8 +745,9 @@ impl Sim {
                 // They had it in already, or they'd have pulled it instead. They may have put the rod away in between.
                 self.take_in_line();
                 let foreseen = self.click(target, pressed).is_none_or(|click| click.is_foreseen());
-                // Something else may have come in the way since a client did it. Then it's for the server to say.
-                if foreseen || self.finds != Finds::ForServer {
+                // Something else may have come in the way since a client did it. Then it's for the server to say, which goes by what
+                // it has them look at.
+                if foreseen {
                     self.use_held(target, pressed, ago);
                 }
                 foreseen
@@ -814,10 +828,14 @@ impl Sim {
             self.hands.needs = self.lacks_fuel(target).or(self.hands.needs);
         }
         self.hands.until_next_use -= TICK;
-        self.do_told_uses();
-        if clicks {
+        let is_left = self.do_told_uses();
+        if clicks && !is_left {
             return did;
         }
+        if is_left {
+            self.hands.let_go_unless(false);
+        }
+        let pressed = pressed || is_left;
         // It's yet to be gone here.
         if self.finds == Finds::ForServer && through.is_some() {
             self.hands.use_held &= !pressed;
