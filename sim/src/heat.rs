@@ -329,9 +329,10 @@ impl Heat {
         };
         let open = |room: &Room| room.doors.iter().copied().filter(lets_smoke_by).collect();
         let doors: Vec<Vec<_>> = rooms.iter().map(open).collect();
+        let came_in = smoky.iter().flat_map(|old| old.came_in.iter().copied()).collect();
         let mut goes = Vec::new();
         for (room, doors) in rooms.iter_mut().zip(doors) {
-            goes.extend(room.fill(smoky.iter().flat_map(|old| old.smoky.iter().copied()), &doors, dt));
+            goes.extend(room.fill(smoky.iter().flat_map(|old| old.smoky.iter().copied()), &came_in, &doors, dt));
         }
         for (p, smoke) in goes {
             rooms[self.in_rooms[&p]].let_in(p, smoke);
@@ -703,21 +704,24 @@ mod tests {
 
     #[test]
     fn smoke_goes_through_an_open_door_and_out_of_the_next_room() {
-        let smoke = |is_open: bool, chimney: bool| {
+        let smoke = |is_open: bool, chimney: bool, fires: f32| {
             let (mut sim, rooms) = row(&[is_open]);
             if chimney {
                 (2..40).for_each(|y| sim.world.set(rooms[1] + IVec3::Y * y, Block::Air));
             }
-            let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: 1.0, in_burrow: false, waits: false };
+            let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: fires, in_burrow: false, waits: false };
             let mut heat = Heat::default();
             pass(&mut heat, &sim, 150, &rooms[..1], &[warm]);
             rooms.iter().map(|&p| heat.room_at(p).map_or(0.0, |r| r.smoke)).collect::<Vec<_>>()
         };
-        let [shut, open, out] = [(false, false), (true, false), (true, true)].map(|(a, b)| smoke(a, b));
-        println!("{shut:?} {open:?} {out:?}");
+        let [shut, open, out] = [(false, false), (true, false), (true, true)].map(|(a, b)| smoke(a, b, 1.0));
+        let more = smoke(true, true, 2.0);
+        println!("{shut:?} {open:?} {out:?} {more:?}");
         assert!(shut[0] > 26.0 && shut[1] == 0.0, "{shut:?}");
         assert!(open[1] > 20.0, "{open:?}");
-        assert!(out[0] < 15.0 && out[1] < 2.0, "{out:?}");
+        // What's over the door stays.
+        assert!(out[0] < 12.0 && out[1] < 2.0, "{out:?}");
+        assert!(more[0] < 12.0 && more[1] < 3.0, "{more:?}");
     }
 
     #[test]

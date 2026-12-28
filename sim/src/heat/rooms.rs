@@ -62,6 +62,9 @@ pub struct Room {
     /// How much smoke is in it, in blocks of air, and the cells where that is, or will be.
     pub(super) smoke: f32,
     pub(super) smoky: PlaceSet<IVec3>,
+    /// Where smoke just came in through open doors.
+    #[serde(skip)]
+    pub(super) came_in: PlaceSet<IVec3>,
 }
 
 impl Room {
@@ -117,18 +120,22 @@ impl Room {
         self.smoky.iter().map(move |&p| (p, thickness[&p.y])).filter(|s| s.1 > 0.0)
     }
 
-    /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some, and `doors` are those of
+    /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some, `came_in` where some of
+    /// that just came from other rooms, and `doors` are those of
     /// its own that lead to where it isn't full of it at that height. Returns how much goes through each of them, and to where.
     pub(super) fn fill(
         &mut self,
         before: impl Iterator<Item = IVec3>,
+        came_in: &PlaceSet<IVec3>,
         doors: &[(IVec3, IVec3)],
         dt: f32,
     ) -> Vec<(IVec3, f32)> {
         let before: Vec<_> = before.filter(|p| self.cells.contains(p)).collect();
         let (mut trapped, mut been) = (PlaceSet::default(), PlaceSet::default());
         // How low it gets, or the holes that it goes to first.
-        let mut lowest = before.iter().map(|p| p.y).min().unwrap_or(i32::MAX);
+        // What just came in through a door goes up first, not back.
+        let stayed = before.iter().filter(|p| !came_in.contains(p));
+        let mut lowest = stayed.map(|p| p.y).min().unwrap_or(i32::MAX);
         for &p in self.fires.iter().chain(&before) {
             // From there it goes the same way.
             if been.contains(&p) {
@@ -163,6 +170,7 @@ impl Room {
     pub(super) fn let_in(&mut self, p: IVec3, smoke: f32) {
         self.smoke = (self.smoke + smoke).min(self.cells.len() as f32);
         self.smoky.insert(p);
+        self.came_in.insert(p);
     }
 
     /// How thick smoke is at the height of a cell once it has risen, 0 to 1.
@@ -178,7 +186,7 @@ impl Room {
     /// The same smoke in the same cells, and nothing else: what's kept of it while its land isn't there.
     pub(super) fn only_smoke(&self) -> Self {
         let smoky = self.smoke().map(|s| s.0).collect();
-        Self { cells: self.cells.clone(), smoke: self.smoke, smoky, ..Self::default() }
+        Self { cells: self.cells.clone(), smoke: self.smoke, smoky, came_in: self.came_in.clone(), ..Self::default() }
     }
 
     /// Whether all the land that decides what room this is is there.
@@ -831,7 +839,7 @@ mod tests {
         room.smoky = if smoke > 0.0 { room.cells.clone() } else { PlaceSet::default() };
         for _ in 0..240 {
             let before: Vec<_> = room.smoke().map(|s| s.0).collect();
-            room.fill(before.into_iter(), &[], 0.25);
+            room.fill(before.into_iter(), &PlaceSet::default(), &[], 0.25);
         }
         (room.smoke, room.smoke().map(|(p, _)| p.y - middle.y).min())
     }
