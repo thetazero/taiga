@@ -1636,7 +1636,7 @@ mod tests {
     /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
     /// `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the numbers, and how
     /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With
-    /// `CAVE=1` it's around the nearest cave. `FROM` is the day it starts on. Lines with `count` are how many of a kind there
+    /// `CAVE=1` it's around the nearest cave, and with `SHEEP=1` where the first herd of sheep is. `FROM` is the day it starts on. Lines with `count` are how many of a kind there
     /// are then, and eggs. `HUNTERS` is how many of each kind that hunts are put there at first, as there are few. Lines with
     /// `full` are how many of those there are then, and how full they are, on average.
     #[test]
@@ -1679,6 +1679,13 @@ mod tests {
             println!("a cave in chunk {x} {z}");
             (sim.player.pos.x, sim.player.pos.z) = (((x * SIZE) as f32).into(), ((z * SIZE) as f32).into());
         }
+        if number_of("SHEEP", 0.0) > 0.0 {
+            let is_it = |h: &&crate::regions::herds::Herd| h.kind == number(Kind::Sheep).unwrap();
+            let herd = nobody.herds.iter().filter(is_it).nth(number_of("SHEEP", 1.0) as usize - 1).unwrap();
+            let at = nobody.herd_spot(herd.tag).unwrap();
+            println!("{} sheep at {at:?}", herd.size);
+            (sim.player.pos.x, sim.player.pos.z) = (at.x, at.z);
+        }
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         let hunters: Vec<_> = Kind::ALL.into_iter().filter(|k| is_number(*k) && k.species().hunts.is_some()).collect();
@@ -1699,7 +1706,7 @@ mod tests {
         };
         let first = Kind::ALL.map(|kind| since(&sim, kind));
         let (mut last, mut longest) = (sim.populations.time, std::time::Duration::ZERO);
-        let roams = |k: &Kind| is_number(*k) && !k.lives_in_caves() && !matches!(k, Kind::Deer | Kind::Goose);
+        let roams = |k: &Kind| is_number(*k) && !k.lives_in_caves() && !goes_in_herds(*k);
         let kinds: Vec<_> = Kind::ALL.into_iter().filter(roams).collect();
         let would_be = |sim: &Sim, regions: &Regions, kind: Kind| {
             let chunks = sim.world.chunks.loaded().copied();

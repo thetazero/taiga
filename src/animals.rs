@@ -241,8 +241,8 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
                     // The tail.
                     part([-0.9, 8.8, 6.0], [0.9, 12.2, 7.4], PALE),
                     // Its fleece: see `fleece`.
-                    part([-4.7, 5.6, -7.4], [4.7, 14.6, 7.7], WOOL),
-                    part([-3.0, 9.4, -9.9], [3.0, 16.2, -5.0], WOOL),
+                    part([-5.3, 5.0, -7.7], [5.3, 15.2, 8.2], WOOL),
+                    part([-3.3, 9.0, -10.2], [3.3, 16.3, -5.0], WOOL),
                 ]
             },
             (7.2, 1.7, 2.1, 4.7),
@@ -948,7 +948,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Pike => (2.1, 3.9),
         Kind::Salmon => (2.0, 4.5),
         Kind::Deer => (4.0, 13.0),
-        Kind::Sheep => (4.7, 10.0),
+        Kind::Sheep => (5.3, 10.0),
         Kind::Wolf => (4.2, 9.0),
         Kind::Bear => (7.0, 13.5),
         Kind::Beaver => (4.7, 5.0),

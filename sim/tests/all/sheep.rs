@@ -1,7 +1,7 @@
 //! Shearing tame sheep, and wearing their wool.
 
 use crate::common::{self, click, load};
-use glam::{IVec3, Vec3};
+use glam::Vec3;
 use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, CLOTHES, DAY, FUR_CLOTHES, Inventory, Item, Point, RECIPES, WOOL_CLOTHES};
@@ -14,7 +14,7 @@ fn a_sheep_is_fed_shorn_again_and_again_and_its_wool_is_worn() {
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     let feet = sim.player.pos.floor().as_ivec3();
     common::level(&mut sim, feet, 6, -4..12, Block::Stone);
-    sim.player.pos = Point::from((feet + IVec3::ZERO).as_vec3() + Vec3::new(0.5, 0.001, 0.5));
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     (sim.player.yaw, sim.player.pitch) = (0.0, -0.45);
     let mut sheep = Animal::at(Kind::Sheep, sim.player.pos - Point::from(Vec3::Z * 1.8));
     sheep.food = 0.6;
@@ -24,13 +24,12 @@ fn a_sheep_is_fed_shorn_again_and_again_and_its_wool_is_worn() {
     sim.inventory.add(Item::Shears, 1);
     click(&mut sim);
     assert_eq!(sim.inventory.count(Item::Wool), 0);
-    let shears = sim.inventory.selected;
     sim.inventory.add(Item::Fiber, 1);
-    sim.inventory.selected = shears + 1;
+    sim.inventory.select(1);
     click(&mut sim);
     assert!(sim.animals.all[0].life.tame);
 
-    sim.inventory.selected = shears;
+    sim.inventory.select(0);
     let mut wool = Vec::new();
     for _ in 0..3 {
         click(&mut sim);
