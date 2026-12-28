@@ -425,7 +425,7 @@ mod tests {
         let gets = |world: &World, start: &Player, skis: bool, load: f32| {
             let mut player = Player { skis, load, on_ground: true, ..start.clone() };
             (0..150).for_each(|_| player.tick(world, &Input { walk: Vec2::Y, ..Input::default() }));
-            (12.5 - player.pos.z.raw(), player.pos.y)
+            ((start.pos - player.pos).z, player.pos.y)
         };
         let far = [0.0, 10.0, 20.0, 40.0, 100.0].map(|load| gets(&flat, &start, true, load).0);
         assert!(far.is_sorted_by(|a, b| a > b), "{far:?}");
@@ -517,9 +517,10 @@ mod tests {
         }
         let jumps = Input { jump: true, run: true, ..ahead };
         let gets = |skis: bool| {
-            let mut player = Player { skis, ..Player::at(Vec3::new(0.5, made::GROUND as f32 + 1.0, 4.5)) };
+            let start = Player { skis, ..Player::at(Vec3::new(0.5, made::GROUND as f32 + 1.0, 4.5)) };
+            let mut player = start.clone();
             (0..120).for_each(|_| player.tick(&world, &jumps));
-            4.5 - player.pos.z.raw()
+            (start.pos - player.pos).z
         };
         assert!(gets(true) < 0.7 * gets(false), "{} {}", gets(true), gets(false));
     }
