@@ -66,6 +66,8 @@ layers! {
     RatFur,
     RatSkin,
     BearFur,
+    Fleece,
+    Knit,
     Straw,
     Blanket,
     Linen,
@@ -216,6 +218,8 @@ layers! {
     LushGrassTop,
     LushGrassSide,
     DarkSoil,
+    FrozenSoil,
+    FrozenDarkSoil,
     Sand,
     SandyLichenTop,
     SandyLichenSide,
@@ -430,6 +434,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Lodge => Lodge,
         Block::Branches => Branches,
         Block::Stump => Gnawed,
+        Block::PineRoots => PineBark,
+        Block::LarchRoots => LarchBark,
         Block::Web => Web,
         Block::SpiderEggs => SpiderEggs,
         _ if block.cones().is_some() => Cone,
@@ -517,6 +523,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.snowy_grass().is_some() => SnowyGrass3,
         Block::Soil => pick(Soil, Dirt, Dirt),
         Block::DarkSoil => pick(DarkSoil, DarkEarth, DarkEarth),
+        Block::FrozenSoil => pick(FrozenSoil, Dirt, Dirt),
+        Block::FrozenDarkSoil => pick(FrozenDarkSoil, DarkEarth, DarkEarth),
         Block::Barley1 => Barley1,
         Block::Barley2 => Barley2,
         Block::Barley3 => Barley3,
@@ -658,8 +666,8 @@ pub const STRAW: u16 = Straw as u16;
 pub const BLANKET: u16 = Blanket as u16;
 pub const LINEN: u16 = Linen as u16;
 
-/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; of giant beetles and salamanders; of squirrels; and of moose, and their antlers.
-pub const FUR: [u16; 26] = [
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; of giant beetles and salamanders; of squirrels; of sheep; and of moose, and their antlers.
+pub const FUR: [u16; 27] = [
     HareFur as u16,
     DeerFur as u16,
     WolfFur as u16,
@@ -684,6 +692,7 @@ pub const FUR: [u16; 26] = [
     BeetleShell as u16,
     SalamanderSkin as u16,
     SquirrelFur as u16,
+    Fleece as u16,
     MooseFur as u16,
     Antler as u16,
 ];
@@ -706,6 +715,7 @@ pub const SNOW: u16 = Snow as u16;
 /// What the player wears, of leather and of fur.
 pub const TANNED: u16 = Tanned as u16;
 pub const WARM_FUR: u16 = BearFur as u16;
+pub const WOOLEN: u16 = Knit as u16;
 
 /// What they wear underneath.
 pub fn cloth(dye: Dye) -> u16 {
@@ -1109,6 +1119,18 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Milk(Vessel::Bucket),
         ["  6666  ", " 6    6 ", "5WWWWWW6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
     ),
+    (Item::Shears, ["7    7  ", "57   57 ", " 57 57  ", "  5757  ", "   65   ", "  6  6  ", " 6    6 ", "  6666  "]),
+    (Item::Wool, ["", "  WWcW  ", " WcWWWc ", "WWWcWWWW", "cWWWWcWW", "WWcWWWWc", " cWWcWc ", "  cccc  "]),
+    (Item::WoolHat, ["   WW   ", "   WW   ", "  cccc  ", " cTccTc ", " ccTccT ", " cccccc ", "WWWWWWWW", "WWWWWWWW"]),
+    (
+        Item::WoolSweater,
+        ["  WWWW  ", " cTccTc ", "ccWWWWcc", "cTcTcTcT", "ccWWWWcc", "WWcTcTWW", "  cccc  ", "  WWWW  "],
+    ),
+    (
+        Item::WoolTrousers,
+        [" WWWWWW ", " cTcTcT ", " cccccc ", " Tc  cT ", " cT  Tc ", " Tc  cT ", " cc  cc ", " WW  WW "],
+    ),
+    (Item::FeltBoots, ["", " TT  TT ", " cc  cc ", " cc  cc ", " cc  cc ", " ccc ccc", " TTT TTT", ""]),
     (Item::Charcoal, ["", "    xX  ", "  xXXxx ", " xXxxXx ", " xxXxxxx", "xXxxXXx ", " xxxxx  ", ""]),
     (Item::Cone, ["   BM   ", "  BMbM  ", "  MbMB  ", " BbMBbM ", " MBbMbB ", " bMBbMB ", "  bMbB  ", "   bb   "]),
     (Item::Coal, ["", "  xXX   ", " xXxxXx ", "xXxxxxXx", "xxxxXxxx", " xxXXxxx", "  xxxx  ", ""]),
@@ -1941,6 +1963,12 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let dirt = || rough([112, 82, 58], 0.18);
     let dark_earth = || rough([58, 44, 36], 0.16);
     let sand = || rough([164, 148, 118], 0.08);
+    // Frost lies in the furrows of tilled soil, and a bit on what's between them.
+    let frosted = |soil: [u8; 3]| {
+        let share = if y % 4 < 2 { 0.55 } else { 0.15 } + 0.2 * (hash01(seed + 4, x, y) - 0.5);
+        let [soil, frost] = [rough(soil, 0.16), rough([176, 190, 204], 0.06)];
+        std::array::from_fn(|i| (f32::from(soil[i]) + (f32::from(frost[i]) - f32::from(soil[i])) * share) as u8)
+    };
     // A covering that hangs raggedly over the earth: far enough down that slopes aren't striped.
     let over = |earth: [u8; 3], top: Layer| {
         let [r, g, b, _] = pixel(top, x, y);
@@ -2169,6 +2197,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             shade(dark_earth(), 0.85 + 0.3 * crumb)
         }
         DarkSoil => shade(rough([46, 34, 28], 0.16), if y % 4 < 2 { 0.75 } else { 1.05 }),
+        FrozenSoil => frosted([104, 88, 78]),
+        FrozenDarkSoil => frosted([70, 64, 64]),
         LushGrassTop => rough([54, 82, 40], 0.22),
         LushGrassSide => over(dark_earth(), LushGrassTop),
         Sand => {
@@ -2385,6 +2415,13 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Yellow => rough([214, 186, 58], 0.08),
         Olive => rough([112, 116, 58], 0.16),
         BearFur => rough([84, 58, 40], 0.16),
+        // In curls.
+        Fleece => {
+            let curl = hash01(seed + 3, (x + y / 3 % 2) / 2, y / 3);
+            shade(rough([212, 204, 186], 0.05), 0.86 + 0.16 * curl)
+        }
+        // Rows of stitches.
+        Knit => shade(rough([178, 166, 144], 0.05), if (x + y % 4 / 2) % 4 == 0 { 0.82 } else { 1.0 }),
         // Lighter than on a bear, as it's seen indoors, and in tufts.
         RugFur => {
             let tuft = hash01(seed + 3, x, (y + (hash01(seed + 4, x, 0) * 3.0) as i32) / 3);

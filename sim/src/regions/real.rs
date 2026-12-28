@@ -47,6 +47,7 @@ pub(super) const REAL: [Kind; KINDS.len()] = [
     Kind::Salamander,
     Kind::CaveSpider,
     Kind::Squirrel,
+    Kind::Sheep,
     Kind::Moose,
 ];
 /// Of how many that could live in a chunk where one likes it best, how many are where it doesn't like it.

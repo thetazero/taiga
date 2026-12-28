@@ -1,5 +1,6 @@
-//! Tame deer, moose, geese and hares. One that someone feeds by hand is tame until a player hits it: it isn't afraid of players, and
-//! comes to those that hold out something to eat. Others that see one hit stay tame. It has to be looked after:
+//! Tame deer, moose, sheep, geese and hares. One that someone feeds by hand is tame until a player hits it: it isn't
+//! afraid of players, and comes to those that hold out something to eat. Others that see one hit stay tame. It has to be
+//! looked after:
 //!
 //! - It's no longer in its wild herd, so it doesn't run or travel with that.
 //! - It has a collar, so that everyone sees that it's tame.
@@ -11,11 +12,13 @@
 //! - A goose that's fed lays eggs in its bed, or without one in a nest wherever it's kept, also in winter. Each
 //!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones, but
 //!   only if there's a free bed for the gosling: see `nests`.
-//! - A deer, a moose or a hare only has young if there's a free bed for it: see `beds`.
-//! - A grown deer or moose can be harnessed to a sled, and a moose pulls far more. It pulls it wherever it goes, so also to who holds out something to eat,
+//! - A deer, a moose, a sheep or a hare only has young if there's a free bed for it: see `beds`.
+//! - A grown deer or moose can be harnessed to a sled, and a moose pulls far more. It pulls it wherever it goes, so also to
+//!   who holds out something to eat,
 //!   and otherwise stands and waits with it.
 //! - A grown moose with a saddle on can be ridden: see `riding`.
 //! - A deer that's fed gives milk while it has young: see `milk`.
+//! - A grown sheep can be shorn, and its wool grows back if it's fed: see `wool`.
 //! - A hare leaps for joy when it's fed for the first time, and once it's full. It also does so now and then by itself if
 //!   it's well fed, as wild ones do.
 //! - Nothing but walls and fences keeps it from walking off, and predators out, who jump over what's low, and dig under it
@@ -61,7 +64,7 @@ const HONKS: f32 = 60.0;
 impl Kind {
     /// Whether it gets tame when it's fed.
     pub fn is_tamable(self) -> bool {
-        matches!(self, Kind::Deer | Kind::Moose | Kind::Goose | Kind::Hare)
+        matches!(self, Kind::Deer | Kind::Moose | Kind::Sheep | Kind::Goose | Kind::Hare)
     }
 
     /// Whether it can be fed an item. Fiber is hay.
@@ -108,6 +111,7 @@ pub(crate) enum AnimalClick {
     Harness(usize, usize, bool),
     Feed(usize, Item),
     Milk(usize, Vessel),
+    Shear(usize),
     PutSaddleOn(usize),
     TakeSaddleOff(usize),
     Mount(usize),
@@ -149,6 +153,7 @@ impl Sim {
             .or(harness)
             .or_else(|| self.to_feed().map(|(i, item)| AnimalClick::Feed(i, item)))
             .or_else(|| self.to_milk().map(|(i, vessel)| AnimalClick::Milk(i, vessel)))
+            .or_else(|| self.to_shear().map(AnimalClick::Shear))
             .or_else(|| self.to_saddle())
     }
 
@@ -172,6 +177,7 @@ impl Sim {
             _ if !pressed => {}
             AnimalClick::Harness(i, sled, ties) => self.harness(i, sled, ties),
             AnimalClick::Milk(i, vessel) => self.milk(i, vessel),
+            AnimalClick::Shear(i) => self.shear(i),
             AnimalClick::PutSaddleOn(i) => self.put_saddle_on(i),
             AnimalClick::TakeSaddleOff(i) => self.take_saddle_off(i),
             AnimalClick::Mount(i) => self.get_on(i),
@@ -410,11 +416,21 @@ mod tests {
     }
 
     #[test]
-    fn only_deer_moose_geese_and_hares_are_fed() {
+    fn wild_sheep_climb_but_a_fence_keeps_tame_ones() {
+        let leaps = |kind: Kind, tame: bool| {
+            let mut animal = Animal::at(kind, Vec3::ZERO);
+            animal.life.tame = tame;
+            animal.leaps()
+        };
+        assert!(leaps(Kind::Sheep, false) > 2.0);
+        assert!([leaps(Kind::Sheep, true), leaps(Kind::Deer, false)].iter().all(|up| (1.0..1.5).contains(up)));
+    }
+
+    #[test]
+    fn only_deer_moose_sheep_geese_and_hares_are_fed() {
         let is_fed = |kind: &Kind| Item::all().any(|item| kind.likes(item));
         let fed: Vec<_> = Kind::ALL.into_iter().filter(is_fed).collect();
-        assert_eq!(fed.len(), 4);
-        assert!([Kind::Deer, Kind::Moose, Kind::Goose, Kind::Hare].iter().all(|kind| fed.contains(kind)), "{fed:?}");
+        assert_eq!(fed, [Kind::Hare, Kind::Goose, Kind::Deer, Kind::Sheep, Kind::Moose]);
     }
 
     #[test]
@@ -426,6 +442,7 @@ mod tests {
             (Kind::Moose, true, 1000.0, true),
             (Kind::Moose, false, 1000.0, false),
             (Kind::Goose, true, 1000.0, false),
+            (Kind::Sheep, true, 1000.0, false),
         ] {
             let mut animal = Animal::at(kind, Vec3::ZERO);
             (animal.life.tame, animal.life.age) = (tame, age);

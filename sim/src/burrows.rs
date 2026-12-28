@@ -7,10 +7,11 @@ use crate::digging::Dug;
 use crate::ecology::KNOWS_CAVE;
 use crate::food::Batch;
 use crate::hash::HashMap;
+use crate::jobs::Job;
 use crate::paths::{Aim, Through, center};
 use crate::places::{Places, same};
 use crate::torus::{near, off};
-use crate::{Block, DAY, FLAT_SIDES, Item, Point, Sim, Sound, TICK, World, heading};
+use crate::{Block, DAY, FLAT_SIDES, Item, Point, Sim, Sound, World, heading};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use std::ops::Deref;
 
@@ -32,8 +33,6 @@ const BESIDE: f32 = 2.5;
 /// How far from the entrance what was dug lies, and how much higher or lower, in blocks.
 const HEAP_REACH: i32 = 4;
 const HEAP_SLOPE: i32 = 3;
-/// Ticks between chances that burrows cave in.
-const CAVE_IN_TICKS: u32 = 60;
 /// How often they do, in a day: those that are lived in, and others; and how much more often in heavy rain.
 const CAVES_IN: f32 = 0.12;
 const ABANDONED: f32 = 0.5;
@@ -801,9 +800,6 @@ impl Sim {
     }
 
     pub(crate) fn tick_burrows(&mut self) {
-        if !self.ticks.is_multiple_of(CAVE_IN_TICKS) {
-            return;
-        }
         let animals = &mut self.animals;
         let mut residents: Places<IVec3, usize> = Places::default();
         for home in animals.all.iter().filter(|a| !a.is_dead()).filter_map(|a| a.home) {
@@ -813,7 +809,7 @@ impl Sim {
             burrow.residents = burrow.home().and_then(|home| residents.get(&home).copied()).unwrap_or(0);
         }
         let weather = self.weather();
-        let days = f64::from(CAVE_IN_TICKS as f32 * TICK) / DAY;
+        let days = f64::from(Job::Burrows.seconds()) / DAY;
         for i in 0..self.animals.burrows.len() {
             let burrow = &self.animals.burrows[i];
             let Some(&p) = burrow.way.first().filter(|_| burrow.is_dug(&self.world)) else { continue };
@@ -1173,7 +1169,6 @@ mod tests {
         sim.animals.all.clear();
         sim.cave_in(0);
         assert!(!sim.world.at(way[1]).unwrap().is_solid());
-        sim.ticks = 0;
         sim.tick_burrows();
         assert!(sim.animals.burrows.is_empty());
     }

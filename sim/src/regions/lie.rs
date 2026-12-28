@@ -40,8 +40,9 @@ const LOOKS: i32 = 4;
 const LOOKS_CLOSER: i32 = 16;
 /// Those plants and the honey in bees' nests, which are all that's seen but for what's in caves.
 const GROW: [Food; 6] = [Food::Grass, Food::Twigs, Food::Trees, Food::Berries, Food::Honey, Food::Cones];
+const GRASS: usize = 0;
 const HONEY: usize = 4;
-const _: () = assert!(matches!(GROW[HONEY], Food::Honey));
+const _: () = assert!(matches!((GROW[GRASS], GROW[HONEY]), (Food::Grass, Food::Honey)));
 
 /// How much of setting up a new world is done once each of these is found, about, by how long they take.
 const WATER_FOUND: f32 = 0.2;
@@ -188,6 +189,8 @@ fn caves_of(land: &Land) -> String {
 pub(super) struct Fits {
     /// What it's guessed to be, by chunk, and whether that's by water.
     guess: Arc<dyn Fn(usize, bool) -> [f32; FOOD] + Send + Sync>,
+    /// How good a mountain meadow each chunk is, 0 to 1: see `pasture`.
+    pub meadow: Arc<dyn Fn(usize) -> f32 + Send + Sync>,
     /// What's known better, of chunks whose ground was looked at: of the food whose plants are really there.
     known: HashMap<usize, [f32; FOOD]>,
     /// Another number if any of that was guessed in another way, or if animals like it less or more.
@@ -216,12 +219,13 @@ fn rules(sample: &Sample, guess: &dyn Fn(usize, bool) -> [f32; FOOD]) -> u64 {
 impl Fits {
     #[cfg(test)]
     pub fn by(guess: impl Fn(usize) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
-        Self { guess: Arc::new(move |i, _| guess(i)), known: HashMap::default(), rules: 0, tall: Vec::new() }
+        Self::guessed(move |i, _| guess(i))
     }
 
     #[cfg(test)]
     pub fn guessed(guess: impl Fn(usize, bool) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
-        Self { guess: Arc::new(guess), known: HashMap::default(), rules: 0, tall: Vec::new() }
+        let meadow = Arc::new(|_| 1.0);
+        Self { guess: Arc::new(guess), meadow, known: HashMap::default(), rules: 0, tall: Vec::new() }
     }
 
     pub fn at(&self, i: usize, by_water: bool) -> [f32; FOOD] {
@@ -260,11 +264,20 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
             water.iter().for_each(|&(i, _)| joined.set(i, true));
         }
     });
-    let guess = move |i: usize, by_water: bool| {
+    let spots: Arc<[Spot]> = spots.into();
+    let spot_of = move |i: usize| {
         let pos = chunk(i);
         // That starts at the corner of the world, and this at its middle.
         let part = |v: i32| ((v / EVERY) as usize + n / 2) % n;
-        let lie = &spots[part(pos.z) * n + part(pos.x)];
+        part(pos.z) * n + part(pos.x)
+    };
+    let all = spots.clone();
+    let meadow = move |i: usize| {
+        let lie = &all[spot_of(i)];
+        pasture(lie.height - generate::WATER_LEVEL as f32, lie.plants[GRASS] / most(Food::Grass as usize))
+    };
+    let guess = move |i: usize, by_water: bool| {
+        let lie = &spots[spot_of(i)];
         let salty = joined.get(i) && lie.wet;
         let fresh = by_water && !salty;
         let yes = |is: bool| if is { 1.0 } else { 0.0 };
@@ -293,8 +306,17 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
         })
     };
     let rules = rules(&sample, &guess);
-    (ways, Fits { guess: Arc::new(guess), known: HashMap::default(), rules, tall }, holes)
+    (ways, Fits { guess: Arc::new(guess), meadow: Arc::new(meadow), known: HashMap::default(), rules, tall }, holes)
 }
+
+/// How good the pasture is so far over the water, 0 to 1, where there's so much grass, moss and lichen, of the most that
+/// there can be. It starts where the trees end. Up to bare rock less and less grows.
+fn pasture(up: f32, grown: f32) -> f32 {
+    ((up - 50.0) / 15.0).clamp(0.0, 1.0) * (grown / MEADOW).min(1.0)
+}
+
+/// How much grows on the best mountain meadows, of the most that there can be anywhere.
+const MEADOW: f32 = 0.4;
 
 /// Which chunks are in the sea or a big lake: those are all at the lowest level. It doesn't know of water that's higher up.
 pub(super) fn wet(survey: &Survey) -> Bits {
@@ -374,6 +396,12 @@ mod tests {
             tall: Vec::new(),
         })
         .1
+    }
+
+    #[test]
+    fn pasture_is_only_high_up_where_something_grows() {
+        assert_eq!([0.0, 45.0, 90.0].map(|up| pasture(up, MEADOW)), [0.0, 0.0, 1.0]);
+        assert_eq!([0.0, MEADOW / 4.0, 1.0].map(|grown| pasture(90.0, grown)), [0.0, 0.25, 1.0]);
     }
 
     #[test]

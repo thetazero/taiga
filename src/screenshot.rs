@@ -199,6 +199,8 @@ pub struct Options {
     animals_fed: Option<f32>,
     /// How much milk those have to give, 0 to 1. Then they're tame.
     animals_milk: Option<f32>,
+    /// How much of their fleece is missing, 0 to 1. Then they're tame.
+    animals_shorn: Option<f32>,
     /// Whether the player rides the first moose that's grown, and the first friends the others, or friends all of them. They're
     /// tame then, and saddled.
     animals_ridden: Option<bool>,
@@ -415,6 +417,7 @@ impl Options {
                 }
                 "--animals-saddled" => options.animals_saddled = value == "true",
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
+                "--animals-shorn" => options.animals_shorn = Some(value.parse().ok()?),
                 "--animals-named" => options.animals_named = value.split(',').map(Into::into).collect(),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-carry" => options.animals_carry = Some(Block::named(value)?),
@@ -442,7 +445,8 @@ impl Options {
                         let parts = tree.split(',').collect::<Vec<_>>();
                         let (&[sapling, x, z, stage], height) = parts.split_first_chunk()?;
                         let height = height.first().map_or(Some(0), |h| h.parse().ok())?;
-                        let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(stage.parse::<usize>().ok()?)?;
+                        let stage = [Stage::Sapling, Stage::Young, Stage::Full, Stage::Giant]
+                            .get(stage.parse::<usize>().ok()?)?;
                         let sapling = Block::named(sapling).filter(|b| b.is_sapling())?;
                         options.grow.push((sapling, x.parse().ok()?, z.parse().ok()?, *stage, height));
                     }
@@ -1092,6 +1096,9 @@ pub fn take(options: &mut Options) {
         }
         if let Some(milk) = options.animals_milk {
             (animal.life.tame, animal.life.milk) = (true, if *young { 0.0 } else { milk });
+        }
+        if let Some(shorn) = options.animals_shorn {
+            (animal.life.tame, animal.life.shorn) = (true, if *young { 0.0 } else { shorn });
         }
         let is_ridden = kind == Kind::Moose && !*young && health > 0.0;
         if is_ridden && (options.animals_saddled || options.animals_ridden.is_some()) {

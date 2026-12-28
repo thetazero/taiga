@@ -4,6 +4,12 @@
 
 On GitHub, Actions → Release → Run workflow, and type in a new version, like `0.8.0`, or `0.8.0-rc.1` for a release candidate. It builds and publishes the game, and the server and the site as containers. Nothing is published until Windows, Linux and Mac are all built. If GitHub has no Mac free, that's tried again for a few hours.
 
+Once all of it is done, containers too, have thetazero/box look for new versions. It opens a pull request there, and merging that puts the version live. Box also looks by itself, but GitHub often leaves out its hourly runs, so whoever makes the release does this too, from a computer where `gh` is logged in:
+
+```
+gh run watch <the release's run> --exit-status && gh workflow run versions.yml -R thetazero/box
+```
+
 A release that's about something has a `name`, like `Ecology`, and pictures. Whoever makes the release suggests them, and the first sentences, and the owner approves them. A fix or a small release has none of that, and the launcher goes on showing those before it: 0.8.1 is still "Ecology".
 
 What's new goes in `news`, in Markdown:

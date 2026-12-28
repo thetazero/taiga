@@ -224,7 +224,7 @@ impl Lying {
                 Lying::Flat { row: 2, high: 3, size: Vec3::new(0.54, 0.54, 0.08) }
             }
             Item::Cabbage | Item::Turnip => Lying::Flat { row: 2, high: 2, size: Vec3::new(BY_TWO, BY_TWO, 0.16) },
-            Item::Hide | Item::Rawhide | Item::Leather | Item::Fur | Item::Linen => {
+            Item::Hide | Item::Rawhide | Item::Leather | Item::Fur | Item::Wool | Item::Linen => {
                 Lying::Flat { row: 1, high: 8, size: Vec3::new(0.74, 0.74, 0.028) }
             }
             Item::Block(block) if block.is_log() => {
@@ -241,7 +241,9 @@ impl Lying {
                 let model = Model::of(item);
                 Lying::Stacked { row, high: 2, deep: row, size: model.size * each / model.longest }
             }
-            _ if item.tool().is_some() || matches!(item, Item::FishingRod | Item::Stick | Item::Bow | Item::Arrow) => {
+            _ if item.tool().is_some()
+                || matches!(item, Item::Shears | Item::FishingRod | Item::Stick | Item::Bow | Item::Arrow) =>
+            {
                 Lying::Flat { row: 1, high: 6, size: Vec3::new(0.76, 0.76, 0.05) }
             }
             Item::DriedMushroom => Lying::Flat { row: 2, high: 5, size: Vec3::new(BY_TWO, BY_TWO, 0.04) },

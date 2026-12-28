@@ -222,7 +222,7 @@ impl Slopes {
             around.map(|p| self.top(world, p)).filter(|c| c.kind == Kind::Ground).map(|c| c.under).collect();
         let mut known: HashSet<_> = leaning.iter().copied().collect();
         loop {
-            leaning.sort_unstable_by_key(|&p| (self.at(world, p).ground, p.x, p.z));
+            leaning.sort_by_cached_key(|&p| (self.at(world, p).ground, p.x, p.z));
             let mut slumped = Vec::new();
             for &p in &leaning {
                 if self.slump(world, p) {

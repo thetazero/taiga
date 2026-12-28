@@ -159,7 +159,7 @@ impl Newborn {
     pub const FOOD: f32 = BORN_WITH;
 
     fn new(kind: Kind, pos: Flat, mother: u32, tame: bool) -> Self {
-        Self { kind, pos, life: Life { age: 0.0, id: 0, mother, tame, ..Life::aged(0.0) }, bed: None }
+        Self { kind, pos, life: Life { age: 0.0, mother, tame, ..Life::default() }, bed: None }
     }
 }
 
@@ -298,6 +298,7 @@ impl Ecology {
         }
         come_for(&mut living, around.hunted, time);
         crate::milk::make(&mut living, DAYS);
+        crate::wool::grow(&mut living, DAYS);
         let mut born = self.breed(&mut living, around);
         born.extend(self.hatch(&mut living, around, time));
         away.retain(|a| !a.is_dead());
@@ -342,7 +343,7 @@ impl Ecology {
         let (kind, at) = (animal.kind, animal.pos.xz());
         let species = kind.species();
         // It uses up more the colder it is where it is.
-        let burns = kind.burns(animal.feels);
+        let burns = animal.burns();
         let uses = match &species.hibernates {
             Some(hibernation) if animal.hibernating => hibernation.uses,
             Some(_) if autumn => HOARD,

@@ -372,7 +372,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_campfire() || (block.is_bush() && !block.is_ripe_bush()) => (0.6, None),
         Block::Lodge => (2.0, Some((Tool::Axe, 0.8))),
         Block::Branches => (0.8, Some((Tool::Axe, 0.4))),
-        Block::Stump => (1.5, Some((Tool::Axe, 0.4))),
+        _ if block == Block::Stump || block.is_roots() => (1.5, Some((Tool::Axe, 0.4))),
         _ if block.is_dug_out() => (0.4, Some((Tool::Shovel, 0.15))),
         Block::Web => (1.2, Some((Tool::Knife, 0.35))),
         Block::SpiderEggs => (0.6, Some((Tool::Knife, 0.3))),
@@ -430,7 +430,7 @@ fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         _ if block.is_dug_out() => vec![(Item::Block(Block::Dirt), 1)],
         Block::Lodge => vec![(Item::Stick, 1), (Item::Block(Block::Mud), third())],
         Block::Branches | Block::Sticks => vec![(Item::Stick, 2)],
-        Block::Stump => vec![(Item::Stick, 1)],
+        _ if block == Block::Stump || block.is_roots() => vec![(Item::Stick, 1)],
         _ if block.is_snow() && block != Block::PackedSnow => vec![(Item::Block(Block::Snow1), 1)],
         _ if let Some(earth) = block.earth() => vec![(Item::Block(earth), 1)],
         Block::RockSalt => vec![(Item::Salt, 2)],
@@ -1137,9 +1137,15 @@ impl Sim {
                 }
             }
             Click::Till(hoe, pos) => {
-                if let Some(ground) = self.till(pos) {
+                if let Some((ground, is_frozen)) = self.to_till(pos) {
                     self.hands.swing = Some(0.0);
                     self.hands.until_next_use = PLACE_INTERVAL / hoe.speed();
+                    if is_frozen {
+                        // It's as hard as rock.
+                        self.block_noise(Sound::Dig, Block::Stone, ground);
+                        return;
+                    }
+                    self.till(ground);
                     self.wear_tool(hoe, 1);
                     self.block_noise(Sound::Dig, Block::Soil, ground);
                 }

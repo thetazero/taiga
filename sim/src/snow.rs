@@ -362,7 +362,13 @@ struct Inside {
 impl World {
     /// How many layers high the snow is around something that stands in it.
     pub fn buried(&self, p: IVec3) -> u8 {
-        if !self.at(p).is_some_and(Block::stands_in_snow) {
+        self.at(p).map_or(0, |block| self.buried_with(p, block))
+    }
+
+    /// The same, for the block that's there.
+    #[inline]
+    fn buried_with(&self, p: IVec3, block: Block) -> u8 {
+        if !block.stands_in_snow() {
             return 0;
         }
         let chunk = self.buried.get(&ChunkPos::of_block(p.x, p.z));
@@ -487,8 +493,14 @@ impl World {
 
     /// The snow in a cell, whether or not something stands in it: layers, and whether they're packed.
     pub fn snow_at(&self, p: IVec3) -> Option<(u8, bool)> {
-        let buried = self.buried(p);
-        if buried > 0 { Some((buried, false)) } else { self.at(p)?.lying_snow() }
+        self.snow_with(p, self.at(p)?)
+    }
+
+    /// The same, for the block that's there.
+    #[inline]
+    fn snow_with(&self, p: IVec3, block: Block) -> Option<(u8, bool)> {
+        let buried = self.buried_with(p, block);
+        if buried > 0 { Some((buried, false)) } else { block.lying_snow() }
     }
 
     /// Whether a point is under the top of loose snow.
@@ -509,13 +521,21 @@ impl World {
 
     /// Whether snow lies on a step in a cell, and not on top of the ice around that.
     pub(crate) fn has_step(&self, p: IVec3) -> bool {
-        self.at(p).is_some_and(|block| block.has_step() && !self.is_iced_with(p, block))
+        self.at(p).is_some_and(|block| self.has_step_with(p, block))
+    }
+
+    /// The same, for the block that's there.
+    #[inline]
+    fn has_step_with(&self, p: IVec3, block: Block) -> bool {
+        // Whatever has one stands in snow, and that's quicker to tell.
+        block.stands_in_snow() && block.has_step() && !self.is_iced_with(p, block)
     }
 
     /// The same as `snow_at`, without counting the step of what has one.
     pub(crate) fn layers_at(&self, p: IVec3) -> Option<(u8, bool)> {
-        let (layers, packed) = self.snow_at(p)?;
-        Some((if self.has_step(p) { layers.saturating_sub(LOWER_STEP) } else { layers }, packed))
+        let block = self.at(p)?;
+        let (layers, packed) = self.snow_with(p, block)?;
+        Some((if self.has_step_with(p, block) { layers.saturating_sub(LOWER_STEP) } else { layers }, packed))
     }
 
     /// The loose snow under someone's feet, and how many layers it is.
@@ -540,7 +560,8 @@ impl World {
 
     /// The snow that's in a cell along with what it lies on, as on a step, isn't on top of what's below.
     pub(crate) fn covering(&self, p: IVec3) -> Option<(u8, bool)> {
-        self.snow_at(p).filter(|_| !self.has_step(p))
+        let block = self.at(p)?;
+        self.snow_with(p, block).filter(|_| !self.has_step_with(p, block))
     }
 
     pub(crate) fn set_layers(&mut self, p: IVec3, layers: u8) {
@@ -998,17 +1019,18 @@ impl World {
             self.under_snow(IVec3::new(p.x, heights.at(p), p.z))
         };
         let grounds: Vec<IVec3> = (0..width * width).map(outside).collect();
-        let ground = |p: IVec3| {
+        let nth = |p: IVec3| {
             let p = p - corner + margin;
             let inside = (0..width).contains(&p.x) && (0..width).contains(&p.z);
-            inside.then(|| grounds[(p.x * width + p.z) as usize])
+            inside.then_some((p.x * width + p.z) as usize)
         };
+        let ground = |p: IVec3| nth(p).map(|i| grounds[i]);
         // Nowhere beside a floor is there anything under a roof if the ground there is no more than a step up, which is so
         // nearly everywhere. Doors that snow lies on are the exception, as wind gets to them but not past.
-        let may_be_roofed = |floor: IVec3, side: IVec3| {
-            let is_door = |p: IVec3| self.at(p).is_some_and(Block::is_door);
-            ground(floor + side).is_some_and(|g| g.y > floor.y + 1 || is_door(g) || self.covering(g).is_some())
-        };
+        let is_door = |p: IVec3| self.at(p).is_some_and(Block::is_door);
+        let doors: Vec<_> = grounds.iter().map(|&g| is_door(g) || self.covering(g).is_some()).collect();
+        let may_be_roofed =
+            |floor: IVec3, side: IVec3| nth(floor + side).is_some_and(|i| grounds[i].y > floor.y + 1 || doors[i]);
 
         struct Step {
             floor: IVec3,

@@ -21,12 +21,13 @@ use crate::forage::{FINDS_BERRIES, FINDS_BERRIES_UP};
 use crate::generate::{Species, Tree};
 use crate::hands::march;
 use crate::hash::HashMap;
+use crate::jobs::Job;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::center;
 use crate::places::same;
 use crate::players::chunks_from;
 use crate::torus::{near, off};
-use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, TICK_RATE, Weather, World};
+use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -78,8 +79,7 @@ const SWARM_FROM: f32 = 2.0 / 3.0;
 const SWARM_TAKES: f32 = 1.0;
 /// About how many seconds of good weather it takes until bees move into a hive that was built near enough flowers.
 const MOVE_IN: f32 = 0.5 * DAY as f32;
-/// Ticks between seeing to all of them, and how many of those until their flowers are counted again.
-const TICKS: u32 = TICK_RATE as u32;
+/// How many times it's seen to all of them until their flowers are counted again.
 const COUNT: u32 = 20;
 /// How many chunks are searched for them at a time.
 const CHUNKS: usize = 16;
@@ -273,7 +273,8 @@ impl World {
 
     /// Where bees would nest on a tree, and which way its trunk is from there.
     fn hive_site(&self, tree: &Tree) -> Option<(IVec3, IVec3)> {
-        if !matches!(tree.species, Species::Spruce | Species::Pine | Species::Larch | Species::Dead) {
+        let nested = matches!(tree.species, Species::Spruce | Species::Pine | Species::Larch | Species::Dead);
+        if !nested && !tree.species.is_giant() {
             return None;
         }
         let trunk = IVec3::new(tree.x, tree.y, tree.z);
@@ -334,11 +335,11 @@ impl Sim {
 
     pub(crate) fn tick_bees(&mut self) {
         self.sting();
-        if !self.ticks.is_multiple_of(TICKS) {
+        if !self.is_due(Job::Bees) {
             return;
         }
         self.find_hives();
-        self.live_bees(TICKS as f32 * TICK);
+        self.live_bees(Job::Bees.seconds());
     }
 
     /// Let some seconds pass for all bees.
@@ -347,7 +348,7 @@ impl Sim {
         let mut hives = std::mem::take(&mut self.hives);
         for (i, hive) in hives.iter_mut().enumerate() {
             hive.live(&weather, self.time, seconds);
-            let turn = (self.ticks / TICKS).wrapping_add(i as u32);
+            let turn = (self.ticks / Job::Bees.ticks()).wrapping_add(i as u32);
             self.tick_hive(hive, turn);
             self.move_in(hive, &weather, seconds);
         }
@@ -590,6 +591,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TICK_RATE;
     use crate::animals::{Animal, Kind, Meal};
     use crate::made;
 
