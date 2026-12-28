@@ -335,6 +335,7 @@ impl Options {
                         let input = match parts[4] {
                             "stand" => Input::default(),
                             "walk" => Input { walk: glam::Vec2::Y, ..Default::default() },
+                            "jump" => Input { walk: glam::Vec2::Y, jump: true, ..Default::default() },
                             "crouch" => Input { crouch: true, ..Default::default() },
                             "creep" => Input { walk: glam::Vec2::Y, crouch: true, ..Default::default() },
                             "dig" => Input { dig: true, ..Default::default() },

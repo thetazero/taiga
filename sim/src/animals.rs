@@ -360,6 +360,11 @@ impl Kind {
         }
     }
 
+    /// Whether it reaches a player whose feet are this far over its middle, from as close as it comes.
+    fn bites_up(self, up: f32) -> bool {
+        up.max(0.0).hypot(BESIDE) < self.bite_reach()
+    }
+
     /// Whether it fights back.
     pub(crate) fn fights(self) -> bool {
         matches!(self, Kind::Wolf | Kind::Bear | Kind::IceDragon | Kind::CaveSpider | Kind::Beetle)
@@ -1836,6 +1841,15 @@ impl Quarry {
     pub fn prey(i: usize, middle: Point) -> Self {
         Self { who: Some(Victim::Animal(i)), aim: Aim::Prey, at: middle, seen_at: middle }
     }
+
+    /// Someone that `hunter` noticed, or what they ride, if they're too high up on it to be bitten.
+    fn noticed(hunter: &Animal, c: &Creature, aim: Aim) -> Self {
+        let half = hunter.middle().y - hunter.pos.y;
+        match c.mount.filter(|m| !hunter.kind.bites_up(c.pos.y - m.pos.y - half)) {
+            Some(m) => Self { who: Some(Victim::Animal(m.index)), aim, at: m.pos, seen_at: m.middle },
+            None => Self { who: Some(Victim::of(c)), aim, at: c.pos, seen_at: c.seen_at },
+        }
+    }
 }
 
 impl Sim {
@@ -1952,7 +1966,8 @@ impl Sim {
             let far = |p: &&(Point, bool)| p.0.distance_squared(a.pos);
             hunted.iter().min_by(|p, q| far(p).total_cmp(&far(q))).is_some_and(|p| p.1)
         };
-        let players: Vec<_> = self.those_up().map(Creature::player).collect();
+        let mounted = |p: Someone| Creature { mount: self.mount_seen(p.id), ..Creature::player(p) };
+        let players: Vec<_> = self.those_up().map(mounted).collect();
         let mut known = if looks { self.look_around() } else { std::mem::take(&mut self.animals.others) };
         let mut felling = std::mem::take(&mut known.felling);
         let Others { wolves, fighters, sitting, flying, hunters, fish, fishers, .. } = &known;
@@ -2687,8 +2702,8 @@ impl Sim {
         if foe.is_none() && (at - animal.pos).with_y(0.0).length() < LOOKED {
             animal.foe = None;
         }
-        let quarry =
-            Quarry { who: foe.as_ref().map(Victim::of), aim: Aim::Foe, at, seen_at: foe.map_or(at, |f| f.seen_at) };
+        let unseen = Quarry { who: None, aim: Aim::Foe, at, seen_at: at };
+        let quarry = foe.map_or(unseen, |f| Quarry::noticed(animal, &f, Aim::Foe));
         self.go_for(animal, quarry, fire, pack)
     }
 
@@ -2750,7 +2765,7 @@ impl Sim {
         }
         let (c, _) = player?;
         hunter.hunts = Some(c.who);
-        Some(Quarry { who: Some(Victim::of(c)), aim: Aim::Player, at: c.pos, seen_at: c.seen_at })
+        Some(Quarry::noticed(hunter, c, Aim::Player))
     }
 
     /// Returns which animal it bit, if it did.
