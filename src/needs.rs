@@ -114,6 +114,19 @@ fn under_ceiling(sim: &Sim, animal: &Animal, at: Point, t: f32) -> Point {
     at + Vec3::NEG_Y * (up - sim.room_toward(from, Vec3::Y, up.max(0.0), ROOM)).max(0.0)
 }
 
+/// Where the middles of an animal's hearts and of its sign go. A ceiling lowers both by as much, so that they don't cover each
+/// other: by what the higher of them that's there needs.
+fn places(sim: &Sim, screen: &Screen, animal: &Animal, t: f32, is_seen: bool) -> (Point, Point) {
+    let top = screen.top(sim, animal, t);
+    let high = HEART.len() as f32 * PIXEL;
+    let hearts_at = top + screen.up * (GAP + high / 2.0);
+    let under_sign = if hearts(animal).is_some() { top + screen.up * (GAP + high) } else { top };
+    let (_, sign_at) = screen.over(under_sign, sim.name_of(animal).is_some());
+    let highest = if need(animal).is_some() { sign_at } else { hearts_at };
+    let lower = if is_seen { Vec3::ZERO } else { under_ceiling(sim, animal, highest, t) - highest };
+    (hearts_at + lower, sign_at + lower)
+}
+
 /// How much of the way from the eye to a sign there's nothing in, such as a ceiling, 0 to 1. `side` is from its middle to
 /// its right. Drawn that much nearer, and smaller, it looks the same and isn't hidden.
 fn unhidden(sim: &Sim, eye: Point, at: Point, side: Vec3) -> f32 {
@@ -147,10 +160,9 @@ pub fn paint(sim: &Sim, lights: &Lights, screen: &Screen, t: f32) -> Vec<Vertex>
         if item.is_none() && hearts.is_none() || pos.distance(screen.eye) >= SEEN || is_under(sim, animal) {
             continue;
         }
-        let top = screen.top(sim, animal, t);
         let is_seen = is_seen(sim, screen.eye, animal, t);
+        let (hearts_at, sign_at) = places(sim, screen, animal, t, is_seen);
         let mut put = |at: Point, wide: f32, paint: &dyn Fn(&mut Vec<Vertex>, Lit, &dyn Fn(Vec3) -> Vec3)| {
-            let at = if is_seen { at } else { under_ceiling(sim, animal, at, t) };
             let to = screen.eye - at;
             let turn = Mat3::from_rotation_y(to.x.atan2(to.z));
             let near = if is_seen { unhidden(sim, screen.eye, at, turn * Vec3::X * wide) } else { 1.0 };
@@ -158,17 +170,12 @@ pub fn paint(sim: &Sim, lights: &Lights, screen: &Screen, t: f32) -> Vec<Vertex>
             let lit = Lit { shade: 1.0, level: lights.at(at) };
             paint(&mut out, lit, &|p| at + turn * p * near);
         };
-        let high = HEART.len() as f32 * PIXEL;
         if let Some((all, full)) = hearts {
             let wide = f32::from(all) * APART * PIXEL / 2.0;
-            put(top + screen.up * (GAP + high / 2.0), wide, &|out, lit, place| {
-                paint_hearts(out, (all, full), lit, place)
-            });
+            put(hearts_at, wide, &|out, lit, place| paint_hearts(out, (all, full), lit, place));
         }
         if let Some(item) = item {
-            let top = if hearts.is_some() { top + screen.up * (GAP + high) } else { top };
-            let (_, at) = screen.over(top, sim.name_of(animal).is_some());
-            put(at, SIGN.x, &|out, lit, place| paint_sign(out, item, lit, place));
+            put(sign_at, SIGN.x, &|out, lit, place| paint_sign(out, item, lit, place));
         }
     }
     out
@@ -290,6 +297,15 @@ mod tests {
         assert!(lower < ceiling.y as f32 && lower > ceiling.y as f32 - 0.1, "{lower}");
         let low = deer.pos + Vec3::Y * 2.0;
         assert!(under_ceiling(&sim, &deer, low, 1.0).distance(low) < 0.001, "there's room");
+
+        // It lowers the hearts of a hungry moose as far as its sign, so that they don't cover each other.
+        let mut moose = Animal::at(Kind::Moose, deer.pos);
+        (moose.life.hearts, moose.food) = (2.0, 0.6);
+        let screen = Screen { eye, ahead: Vec3::NEG_Z, up: Vec3::Y, unit: 0.0035, edge: 0.7 };
+        let [open, behind_glass] = [true, false].map(|is_seen| places(&sim, &screen, &moose, 1.0, is_seen));
+        let apart = |(hearts, sign): (Point, Point)| sign - hearts;
+        assert!(behind_glass.1.raw().y + SIGN.y < ceiling.y as f32 && open.1.raw().y + SIGN.y > ceiling.y as f32);
+        assert!(apart(open).abs_diff_eq(apart(behind_glass), 0.001) && apart(open).y > SIGN.y, "{}", apart(open));
     }
 
     #[test]
