@@ -6,10 +6,11 @@ use crate::book::Book;
 use crate::chat::Chat;
 use crate::clicks::Button;
 use crate::command::Command;
+use crate::controls::{self, Hold, On, Once, Presses, Source};
 use crate::gpu_times::GpuTimes;
 use crate::graphics::Graphics;
 use crate::hud;
-use crate::keys::{self, Ctrl};
+use crate::keys;
 use crate::laps::{self, Laps, Part};
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
@@ -22,7 +23,6 @@ use crate::sight::Sight;
 use crate::signs::Writing;
 use crate::trial::{self, Trial};
 use glam::{IVec3, Vec2};
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -42,7 +42,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, NamedKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
@@ -237,13 +237,7 @@ struct App {
     has_told_card: bool,
     audio: Audio,
     screen: Option<Screen>,
-    /// What's held down, and what each was when it was pressed: the keyboard's layout may change before it's released.
-    keys: HashMap<PhysicalKey, KeyCode>,
-    buttons: HashSet<MouseButton>,
-    /// Whether shift and so on are down, also if they were pressed before the inventory was opened.
-    modifiers: ModifiersState,
-    /// What Ctrl does for who sits.
-    ctrl: Ctrl,
+    presses: Presses,
     mode: hud::Screen,
     /// As it was left when the inventory was closed.
     book: Book,
@@ -385,10 +379,7 @@ impl App {
             has_told_card: false,
             audio,
             screen: None,
-            keys: HashMap::new(),
-            buttons: HashSet::new(),
-            modifiers: ModifiersState::empty(),
-            ctrl: Ctrl::default(),
+            presses: Presses::default(),
             mouse_captured: false,
             scrolled: 0.0,
             flies: FLIGHT,
@@ -421,9 +412,7 @@ impl App {
     }
 
     fn pause(&mut self) {
-        // Their releases may go to another window.
-        self.keys.clear();
-        self.buttons.clear();
+        self.presses.end();
         if let hud::Screen::Menu(menu) = &mut self.mode {
             menu.release();
             return;
@@ -928,8 +917,7 @@ impl App {
     fn let_go(&mut self) -> Vec2 {
         self.client.act(Action::LowerHands);
         // Or they'd still be held down afterwards.
-        self.keys.clear();
-        self.buttons.clear();
+        self.presses.end();
         let Some(Screen { window, config, .. }) = &self.screen else { return Vec2::ZERO };
         let cursor = Vec2::new(config.width as f32, config.height as f32) / 2.0;
         // Where the system can't do this, the cursor is wherever it was left.
@@ -1218,6 +1206,7 @@ impl App {
     /// See `Clicks`. With an empty cursor, the recipe book can be clicked too.
     fn click_inventory(&mut self, button: Button, pressed: bool) {
         let layout = self.layout();
+        let shift = self.presses.with_shift();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
         let slot = layout.slot_at(open.cursor);
         if !pressed {
@@ -1230,7 +1219,6 @@ impl App {
             return;
         }
         let was_empty = self.client.inventory.on_cursor().is_none();
-        let shift = self.modifiers.shift_key();
         let step = open.clicks.press(&self.client.inventory_and_chest(), button, slot, shift, Instant::now());
         step.into_iter().for_each(|step| self.client.act(Action::Move(step)));
         if was_empty
@@ -1292,8 +1280,7 @@ impl App {
 
     /// Throw what's in hand, or with the inventory open, what's pointed at: one, or with Ctrl, all of it.
     fn throw(&mut self) {
-        let all = self.modifiers.control_key();
-        self.ctrl.throws();
+        let all = self.presses.with_ctrl();
         if let Some(slot) = self.pointed_at() {
             self.client.act(Action::ThrowFrom { slot, all });
         } else if matches!(self.mode, hud::Screen::Playing) {
@@ -1303,7 +1290,7 @@ impl App {
 
     fn click(&mut self, button: MouseButton, pressed: bool, event_loop: &ActiveEventLoop) {
         if !pressed {
-            self.buttons.remove(&button);
+            self.presses.release(Source::Mouse(button));
         }
         let window = self.screen.as_ref().map_or((1, 1), |s| (s.config.width, s.config.height));
         let moved = |from: Vec2| from.distance(self.cursor) / hud::scale(window);
@@ -1330,6 +1317,10 @@ impl App {
             }
             self.apply_settings();
         }
+        if pressed && matches!(self.mode, hud::Screen::Playing) {
+            // Whoever crouches to click means that, and not to get out of what they just got into.
+            self.presses.with_ctrl();
+        }
         let uses = pressed && button == MouseButton::Right && matches!(self.mode, hud::Screen::Playing);
         if uses && self.open_naming() {
             return;
@@ -1346,40 +1337,36 @@ impl App {
             hud::Screen::Writing(_) if pressed => self.finish_writing(),
             hud::Screen::Playing if pressed && button == MouseButton::Middle => self.client.act(Action::PickBlock),
             hud::Screen::Playing if pressed => {
-                self.buttons.insert(button);
+                self.presses.press(Source::Mouse(button), controls::Button::Mouse(button), On::Playing);
             }
             _ => {}
         }
     }
 
-    fn input(&mut self) -> Input {
-        // Also with something open over it, or they could still slip off an edge.
-        let in_menu = matches!(self.mode, hud::Screen::Menu(_));
-        let plays = matches!(self.mode, hud::Screen::Playing);
-        // It's told in a menu too, or holding on to Ctrl through one would look like pressing it again.
-        let crouch = self.ctrl.crouches(self.modifiers.control_key(), plays, self.client.player.seated) && !in_menu;
+    fn input(&self) -> Input {
+        let crouch = self.presses.holds(Hold::Crouch) && !matches!(self.mode, hud::Screen::Menu(_));
         if !matches!(self.mode, hud::Screen::Playing) {
             return Input { crouch, ..Default::default() };
         }
         if let Some(trial) = &self.trial {
             return laps::input(trial.options.walks);
         }
-        let is_down = |key| self.keys.values().any(|&k| k == key);
-        let axis = |negative, positive| f32::from(u8::from(is_down(positive))) - f32::from(u8::from(is_down(negative)));
+        let holds = |what| self.presses.holds(what);
+        let axis = |negative, positive| f32::from(u8::from(holds(positive))) - f32::from(u8::from(holds(negative)));
         Input {
-            walk: Vec2::new(axis(KeyCode::KeyA, KeyCode::KeyD), axis(KeyCode::KeyS, KeyCode::KeyW)),
-            jump: is_down(KeyCode::Space),
-            run: is_down(KeyCode::ShiftLeft),
+            walk: Vec2::new(axis(Hold::Left, Hold::Right), axis(Hold::Back, Hold::Forward)),
+            jump: holds(Hold::Jump),
+            run: holds(Hold::Run),
             crouch,
-            dig: self.buttons.contains(&MouseButton::Left),
-            use_held: self.buttons.contains(&MouseButton::Right),
+            dig: holds(Hold::Dig),
+            use_held: holds(Hold::Use),
             flies: if self.client.player.is_spectating() { self.flies } else { 0.0 },
         }
     }
 
     /// Whether who's there shows.
     fn lists_players(&self) -> bool {
-        matches!(self.mode, hud::Screen::Playing) && self.keys.values().any(|&key| key == KeyCode::Tab)
+        matches!(self.mode, hud::Screen::Playing) && self.presses.holds(Hold::List)
     }
 
     /// Say that this part of a frame is done, or that a new one begins.
@@ -1493,7 +1480,7 @@ impl App {
             }
             // Last, so that the next frame goes by what's pressed until then.
             if let Some(pace) = &mut screen.pace {
-                if !self.keys.is_empty() || !self.buttons.is_empty() {
+                if !self.presses.is_empty() {
                     pace.hold();
                 }
                 pace.wait(&screen.window);
@@ -1501,123 +1488,92 @@ impl App {
         }
     }
 
-    fn key(&mut self, event: &KeyEvent, event_loop: &ActiveEventLoop) {
-        if !event.state.is_pressed() {
-            let was = self.keys.remove(&event.physical_key);
-            if was == Some(KeyCode::F3)
-                && let Some(Screen { renderer, .. }) = &mut self.screen
-            {
-                renderer.debug.release();
-            }
+    fn release(&mut self, source: Source, event_loop: &ActiveEventLoop) {
+        let (tap, is_f3) = self.presses.release(source);
+        if is_f3
+            && self.is_playing
+            && let Some(Screen { renderer, .. }) = &mut self.screen
+        {
+            renderer.debug.release();
+        }
+        if let Some(does) = tap {
+            self.do_once(does, event_loop);
+        }
+    }
+
+    fn key(&mut self, key: KeyCode, is_repeat: bool, event_loop: &ActiveEventLoop) {
+        let does = Once::of(On::of(&self.mode), key);
+        if is_repeat && !does.is_some_and(Once::repeats) {
             return;
         }
-        let Some(key) = keys::meaning(&event.key_without_modifiers(), event.location, event.physical_key) else {
-            return;
-        };
-        use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, KeyA, KeyD, KeyS, KeyW};
-        let moves = [KeyW, KeyA, KeyS, KeyD, ArrowUp, ArrowLeft, ArrowDown, ArrowRight].contains(&key)
-            && matches!(self.mode, hud::Screen::Menu(_));
-        // But to keep throwing, or moving through a menu.
-        if event.repeat && key != KeyCode::KeyQ && !moves {
-            return;
-        }
-        if key == KeyCode::F11 {
-            if let Some(Screen { window, .. }) = &self.screen {
-                let to = window.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
-                window.set_fullscreen(to);
-            }
-            return;
-        }
-        let with_f3 = self.keys.values().any(|&k| k == KeyCode::F3);
+        let with_f3 = self.presses.with_f3();
         if self.is_playing
             && let Some(Screen { renderer, .. }) = &mut self.screen
             && renderer.debug.press(key, with_f3)
         {
-            self.keys.insert(event.physical_key, key);
             return;
         }
+        if let Some(does) = does {
+            self.do_once(does, event_loop);
+        }
+    }
+
+    fn do_once(&mut self, what: Once, event_loop: &ActiveEventLoop) {
         if let hud::Screen::Menu(menu) = &mut self.mode {
-            let action = match key {
-                KeyCode::KeyW | KeyCode::ArrowUp => {
-                    menu.step(-1);
+            let action = match what {
+                Once::Step(by) => {
+                    menu.step(by);
                     None
                 }
-                KeyCode::KeyS | KeyCode::ArrowDown => {
-                    menu.step(1);
+                Once::Slide(by) => {
+                    menu.slide(by);
                     None
                 }
-                KeyCode::KeyA | KeyCode::ArrowLeft => {
-                    menu.slide(-1);
-                    None
-                }
-                KeyCode::KeyD | KeyCode::ArrowRight => {
-                    menu.slide(1);
-                    None
-                }
-                KeyCode::Enter | KeyCode::NumpadEnter => Some(menu.selected()),
-                KeyCode::Escape => menu.back(),
-                KeyCode::Delete | KeyCode::Backspace => menu.forget(),
+                Once::Choose => Some(menu.selected()),
+                Once::Back => menu.back(),
+                Once::Forget => menu.forget(),
                 _ => None,
             };
             self.apply_settings();
             if let Some(action) = action {
                 self.act(action, event_loop);
             }
-            return;
         }
-        let digits: [_; HOTBAR] = [
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-            KeyCode::Digit5,
-            KeyCode::Digit6,
-            KeyCode::Digit7,
-            KeyCode::Digit8,
-            KeyCode::Digit9,
-            KeyCode::Digit0,
-        ];
-        let open = matches!(self.mode, hud::Screen::Inventory(_));
-        let on_map = matches!(self.mode, hud::Screen::Map(_));
+        let is_out = self.client.out_for > 0;
         let spectates = self.client.player.is_spectating();
         let can_open = self.client.death.is_none() && !self.client.won && self.client.sleep.is_none();
-        match key {
-            KeyCode::Escape | KeyCode::KeyM if on_map => self.play(),
-            // The rest would be unseen.
-            _ if on_map => {}
-            KeyCode::KeyM if !open && can_open => self.open_map(),
-            KeyCode::Escape | KeyCode::KeyE if open => self.play(),
-            KeyCode::Escape => self.pause(),
-            // It shows who's there for as long as it's held.
-            KeyCode::Tab => drop(self.keys.insert(event.physical_key, key)),
+        match what {
+            Once::FullScreen => {
+                if let Some(Screen { window, .. }) = &self.screen {
+                    let to = window.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
+                    window.set_fullscreen(to);
+                }
+            }
+            Once::Step(_) | Once::Slide(_) | Once::Choose | Once::Back | Once::Forget => {}
+            Once::Close => self.play(),
+            Once::Pause => self.pause(),
+            Once::OpenMap if can_open => self.open_map(),
             // They're out: there's nothing to do but wait, and talk.
-            KeyCode::Enter | KeyCode::NumpadEnter if self.client.out_for > 0 => self.open_chat(),
-            _ if self.client.out_for > 0 => {}
-            KeyCode::Enter | KeyCode::NumpadEnter if self.client.death.is_some() => self.client.act(Action::Respawn),
-            KeyCode::Enter | KeyCode::NumpadEnter if self.client.won => self.client.act(Action::CarryOn),
-            KeyCode::Enter | KeyCode::NumpadEnter if !open => self.open_chat(),
-            KeyCode::KeyT => self.toggle_sight(Sight::Thermal),
-            KeyCode::KeyG => self.toggle_sight(Sight::Stress),
-            KeyCode::KeyR => self.toggle_sight(Sight::Flow),
-            KeyCode::F5 => {
+            Once::GoOn if is_out => self.open_chat(),
+            _ if is_out => {}
+            Once::GoOn if self.client.death.is_some() => self.client.act(Action::Respawn),
+            Once::GoOn if self.client.won => self.client.act(Action::CarryOn),
+            Once::GoOn => self.open_chat(),
+            Once::See(sight) => self.toggle_sight(sight),
+            Once::TurnView => {
                 if let Some(Screen { renderer, .. }) = &mut self.screen {
                     renderer.perspective = renderer.perspective.next();
                 }
             }
-            KeyCode::KeyV if !open && can_open => self.client.act(Action::Spectate),
+            Once::Spectate if can_open => self.client.act(Action::Spectate),
             // The body is elsewhere.
-            KeyCode::KeyE | KeyCode::KeyF | KeyCode::KeyQ if spectates => {}
-            _ if spectates && digits.contains(&key) => {}
-            KeyCode::KeyE if can_open => self.open_inventory(),
-            KeyCode::KeyF => self.swap_hands(),
-            KeyCode::KeyQ => self.throw(),
-            _ if digits.contains(&key) => {
-                let i = digits.iter().position(|&d| d == key).expect("it's in there");
-                self.digit(i);
-            }
-            _ => {
-                self.keys.insert(event.physical_key, key);
-            }
+            Once::OpenInventory | Once::SwapHands | Once::Throw | Once::Digit(_) if spectates => {}
+            Once::OpenInventory if can_open => self.open_inventory(),
+            Once::SwapHands => self.swap_hands(),
+            Once::Throw => self.throw(),
+            Once::Digit(i) => self.digit(i),
+            Once::GetOut => self.client.act(Action::GetOut),
+            Once::OpenMap | Once::Spectate | Once::OpenInventory => {}
         }
     }
 }
@@ -1661,11 +1617,11 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(false) if self.trial.is_none() => {
                 self.pause();
+                self.presses.forget();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.move_cursor(Vec2::new(position.x as f32, position.y as f32));
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::MouseInput { state, button, .. } => self.click(button, state.is_pressed(), event_loop),
             WindowEvent::MouseWheel { delta, .. } => {
                 let up = match delta {
@@ -1678,8 +1634,18 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if !self.type_key(&event) {
-                    self.key(&event, event_loop);
+                let source = Source::Key(event.physical_key);
+                if !event.state.is_pressed() {
+                    return self.release(source, event_loop);
+                }
+                let key = keys::meaning(&event.key_without_modifiers(), event.location, event.physical_key);
+                if let Some(key) = key.filter(|_| !event.repeat) {
+                    self.presses.press(source, controls::Button::Key(key), On::pressed(&self.mode));
+                }
+                if !self.type_key(&event)
+                    && let Some(key) = key
+                {
+                    self.key(key, event.repeat, event_loop);
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -1725,6 +1691,7 @@ mod tests {
     use crate::roster;
     use taiga_sim::server::Host;
     use taiga_sim::{Guard, Key, Rules, Waiting};
+    use winit::keyboard::PhysicalKey;
 
     /// Draw frames until something is so, and then some more, in which it has to stay like that. It waits for long, as worlds load
     /// slowly beside many other tests. Whether a test is too slow is up to `tools/time-tests.py`.
@@ -1961,13 +1928,13 @@ mod tests {
         let all = ["Ida", "Zoë", "Someone"].map(|name| (name.to_string(), 0));
         pass_until(&mut app, |app| is_played(app) && roster::players(&app.client) == all);
         assert!(!app.lists_players());
-        let tab = PhysicalKey::Code(KeyCode::Tab);
-        app.keys.insert(tab, KeyCode::Tab);
+        let tab = Source::Key(PhysicalKey::Code(KeyCode::Tab));
+        app.presses.press(tab, controls::Button::Key(KeyCode::Tab), On::Playing);
         assert!(app.lists_players());
-        app.keys.remove(&tab);
+        app.presses.release(tab);
         assert!(!app.lists_players());
         // Not over something else that's open.
-        app.keys.insert(tab, KeyCode::Tab);
+        app.presses.press(tab, controls::Button::Key(KeyCode::Tab), On::Playing);
         app.mode = hud::Screen::Inventory(hud::Open::default());
         assert!(!app.lists_players());
         friends.iter_mut().for_each(|friend| friend.leave().unwrap());

@@ -5,7 +5,7 @@ use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::{Animal, Kind};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Boat, DAY, Input, Item, Player, Sim, Sound, UNNAMED, vitals};
+use taiga_sim::{Action, Block, Boat, DAY, Input, Item, Player, Sim, Sound, UNNAMED, vitals};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -265,7 +265,8 @@ fn joined_frames_keep_what_is_on_them() {
         sim.player.look_at(seat + Vec3::Y * 0.2);
         click(&mut sim);
         assert!(sim.player.seated, "{item:?}");
-        run(&mut sim, Input { crouch: true, ..Default::default() }, 0.02);
+        sim.act(&Action::GetOut);
+        run(&mut sim, Input::default(), 0.02);
         assert!(!sim.player.seated);
     }
 }
@@ -303,7 +304,8 @@ fn they_steer_and_stay_in_the_water_unless_ice_holds_them() {
     assert_eq!(boat.water, 0.0);
     assert!(!sim.heat.here.in_water, "they aren't wet");
     // Out again.
-    run(&mut sim, Input { crouch: true, ..Default::default() }, 0.1);
+    sim.act(&Action::GetOut);
+    run(&mut sim, Input::default(), 0.1);
     assert!(!sim.player.seated && sim.boats[0].rowers.is_empty());
     wait(&mut sim, 0.5);
     assert!(!sim.player.is_stuck(&sim.world));
@@ -487,7 +489,8 @@ fn the_player_stands_in_them() {
     let mut sim = afloat(&[1; 5], Hull::Wood);
     row(&mut sim, Vec2::Y, 1.0);
     // Up, as it still moves.
-    run(&mut sim, Input { crouch: true, ..Default::default() }, 0.02);
+    sim.act(&Action::GetOut);
+    run(&mut sim, Input::default(), 0.02);
     wait(&mut sim, 0.5);
     // Where they stand in it, however it turns in the current.
     let stands = |sim: &Sim| Vec2::from_angle(-sim.boats[0].yaw).rotate((sim.player.pos - sim.boats[0].pos).xz());
@@ -564,7 +567,8 @@ fn boats_that_carry_the_player_along_make_no_steps() {
     let mut sim = afloat(&[1, 2, 2, 2, 1], Hull::Wood);
     row(&mut sim, Vec2::Y, 1.0);
     // Up, as it still moves.
-    run(&mut sim, Input { crouch: true, ..Default::default() }, 0.02);
+    sim.act(&Action::GetOut);
+    run(&mut sim, Input::default(), 0.02);
     let (from, mut steps) = (sim.player.pos, 0);
     for _ in 0..90 {
         sim.tick(&Input::default());
@@ -651,7 +655,8 @@ fn rats_swim(out: f32, bank: i32) {
 #[test]
 fn a_boat_over_another_doesnt_let_them_fall_through_it() {
     let mut sim = afloat(&[1; 5], Hull::Wood);
-    run(&mut sim, Input { crouch: true, ..Default::default() }, 0.02);
+    sim.act(&Action::GetOut);
+    run(&mut sim, Input::default(), 0.02);
     wait(&mut sim, 0.5);
     let over = sim.boats[0].pos + Vec3::Y * 5.0;
     let at = over.floor().as_ivec3();

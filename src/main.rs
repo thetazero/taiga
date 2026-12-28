@@ -12,6 +12,7 @@ mod climbing;
 mod cogs;
 mod cold;
 mod command;
+mod controls;
 mod cover;
 mod crates;
 mod debug;

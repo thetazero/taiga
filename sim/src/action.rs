@@ -37,6 +37,8 @@ pub enum Action {
         slot: usize,
         all: bool,
     },
+    /// Get out of a boat, a cart or a chair, or off an animal.
+    GetOut,
     /// Take in hand what's looked at.
     PickBlock,
     /// Don't throw or shoot after all.
@@ -149,6 +151,7 @@ impl Sim {
                 }
             }
             Action::NameAnimal(tag, ref name) => self.name_animal(tag, name),
+            Action::GetOut if self.is_up() && self.player.seated => self.leave_seat(),
             Action::PickBlock => self.pick_block(),
             Action::CloseInventory => {
                 self.clear_cursor();

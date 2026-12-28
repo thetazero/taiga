@@ -1030,11 +1030,7 @@ impl Sim {
 
     pub(crate) fn tick_boats(&mut self) {
         self.each_up(|sim| {
-            let leaves = sim.doing.crouch
-                || sim.sleep.is_some()
-                || sim.rides_into_water()
-                || sim.lost_chair()
-                || sim.lost_mount();
+            let leaves = sim.sleep.is_some() || sim.rides_into_water() || sim.lost_chair() || sim.lost_mount();
             if leaves && sim.player.seated {
                 sim.leave_seat();
             }
@@ -1344,8 +1340,7 @@ impl Sim {
                 let cell = self.boats[i].room_cell((s, n));
                 return self.use_stored(Holder::Boat(i, s, n), Block::Crate, cell, true);
             }
-            // Who crouches would get up again at once.
-            if self.boats[i].water < 1.0 && !self.doing.crouch {
+            if self.boats[i].water < 1.0 {
                 self.let_go();
                 self.give_up_seat();
                 self.boats[i].rowers.push((self.id, (s, n)));

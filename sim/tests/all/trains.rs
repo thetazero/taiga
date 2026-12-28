@@ -6,7 +6,7 @@ use taiga_sim::block::EngineSize;
 use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
 use taiga_sim::sleds::{Loaded, SledKind};
 use taiga_sim::trains::{Link, Motor};
-use taiga_sim::{Block, Input, Item, Player, Sim, Sled};
+use taiga_sim::{Action, Block, Input, Item, Player, Sim, Sled};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const ENGINE: Item = Item::Block(Block::MediumEngine);
@@ -110,7 +110,8 @@ fn trains_are_put_together_driven_and_taken_apart() {
     let start = sim.sleds[0].pos;
     pass(&mut sim, Vec2::Y, 1.0);
     assert!(sim.sleds[0].pos.distance(start) < 0.01);
-    sim.tick(&Input { crouch: true, ..Default::default() });
+    sim.act(&Action::GetOut);
+    sim.tick(&Input::default());
     sim.player.pos = (middle.as_vec3() + Vec3::new(2.5, 0.0, 9.0)).into();
     pass(&mut sim, Vec2::ZERO, 0.3);
 
@@ -157,7 +158,8 @@ fn trains_are_put_together_driven_and_taken_apart() {
     }
 
     // Its brakes are on once nobody drives it. A click uncouples them, and another couples them again.
-    sim.tick(&Input { crouch: true, ..Default::default() });
+    sim.act(&Action::GetOut);
+    sim.tick(&Input::default());
     pass(&mut sim, Vec2::ZERO, 2.0);
     let (a, b) = (sim.sleds[0].pos, sim.sleds[1].pos);
     let link = a.lerp(b, 0.5);
