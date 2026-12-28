@@ -6,6 +6,7 @@
 use crate::chunk::HEIGHT;
 use crate::climate::Weather;
 use crate::hash::HashSet;
+use crate::jobs::Job;
 use crate::paths::center;
 use crate::plants::{self, Growth, Needs};
 use crate::torus::near;
@@ -13,8 +14,8 @@ use crate::{Block, ChunkPos, DAY, Heat, Item, Point, Sim, TICK_RATE, World};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 
-/// How often it's looked up how much daylight gets to a crop, in ticks.
-const LOOKS_UP: u32 = 5 * TICK_RATE as u32;
+/// Of how many times that crops grow, there's one in which it's looked up how much daylight gets to each. That's every 5 seconds.
+const LOOKS_UP: u32 = 5 * TICK_RATE as u32 / Job::Crops.ticks();
 /// How far around crops in a room chunks stay loaded, in chunks: enough for the whole room.
 const KEPT: i32 = 3;
 
@@ -293,26 +294,28 @@ impl Crop {
     }
 }
 
+/// Whether it's looked up how much daylight gets to the crop here, when crops grow for the so-manieth time. Not for all at once.
+fn looks_up(p: IVec3, turn: u32) -> bool {
+    turn % LOOKS_UP == (p.x + p.z).rem_euclid(LOOKS_UP as i32) as u32
+}
+
 impl Sim {
     pub(crate) fn tick_crops(&mut self, dt: f32) {
         let weather = self.weather();
         let (world, heat) = (&mut self.world, &self.heat);
-        let ticks = self.ticks;
+        let turn = self.ticks / Job::Crops.ticks();
         self.crops.retain(|&p, crop| {
             // Dug up, eaten, built over or washed away.
             if world.at(p).is_some_and(|b| !crop.sown.is(b)) {
                 return false;
             }
             let before = world.at(p).unwrap_or(crop.block());
-            // Not all at once.
-            let looks = ticks.wrapping_add((p.x + p.z) as u32).is_multiple_of(LOOKS_UP);
-            crop.tick(world, heat, &weather, p, looks, dt);
+            crop.tick(world, heat, &weather, p, looks_up(p, turn), dt);
             if crop.block() != before {
                 world.set(p, crop.block());
             }
             true
         });
-        self.tick_roofed();
         self.keep_loaded();
     }
 
@@ -381,6 +384,14 @@ mod tests {
 
     fn frozen(sown: Sown) -> Crop {
         Crop { growth: sown.grown(0.0, plants::FREEZES), ..crop(sown) }
+    }
+
+    #[test]
+    fn daylight_is_looked_up_for_every_crop_wherever_it_is() {
+        for x in -20..20 {
+            let looks = (0..2 * LOOKS_UP).filter(|&turn| looks_up(IVec3::new(x, 0, 3), turn)).count();
+            assert_eq!(looks, 2, "{x}");
+        }
     }
 
     #[test]

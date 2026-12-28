@@ -88,8 +88,9 @@ impl Sim {
 
 #[cfg(test)]
 mod tests {
+    use crate::Block;
+    use crate::jobs::Job;
     use crate::made;
-    use crate::{Block, HEAT_TICKS, TICK};
     use glam::IVec3;
 
     #[test]
@@ -103,8 +104,8 @@ mod tests {
         sim.world.set(fire, Block::LitCampfire);
         sim.fires.insert(fire, 10_000.0);
         sim.check_heat();
-        for _ in 0..300 * 60 / HEAT_TICKS {
-            sim.pass_heat(HEAT_TICKS as f32 * TICK);
+        for _ in 0..300 * 60 / Job::Heat.ticks() {
+            sim.pass_heat(Job::Heat.seconds());
         }
         let off = sim.heat_off().expect("it's worked out");
         assert!(off.rooms > 0 && off.rooms_in_one == 0 && off.cubes < off.all_cubes, "{off:?}");

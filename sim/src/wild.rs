@@ -11,6 +11,7 @@ use crate::climate::{YEAR, under_clouds};
 use crate::dark::{Hole, bears_fungus};
 use crate::generate::{MUSHROOM_SHARE, reed_share, sedge_share, shrub_share};
 use crate::grass::goes_in_snow;
+use crate::jobs::Job;
 use crate::noise::place_hash01;
 use crate::plants::{self, Canopy, Needs};
 use crate::players::chunks_from;
@@ -27,7 +28,7 @@ const NEAR_INTERVAL: f64 = 5.0;
 const FAR_INTERVAL: f64 = 60.0;
 const CHUNKS_PER_STEP: usize = 4;
 /// How often bushes under a roof are looked at, in seconds.
-const ROOFED_INTERVAL: f64 = DAY / 24.0;
+const ROOFED_INTERVAL: f64 = Job::Roofed.seconds() as f64;
 /// How far from a bush others come up, in blocks.
 const BUSH_REACH: i32 = 3;
 /// How likely a spot in the sun would have a young bush, if it had long enough and nothing else came up: near a bush, and
@@ -466,10 +467,6 @@ impl Sim {
     /// Bushes under a roof grow, or freeze, by how warm it is there. What's under glass in a warm room bears berries in
     /// winter, too. Where no daylight gets in, they die.
     pub(crate) fn tick_roofed(&mut self) {
-        let every = (ROOFED_INTERVAL * f64::from(crate::TICK_RATE as f32)) as u32;
-        if !self.ticks.is_multiple_of(every) {
-            return;
-        }
         let weather = self.weather();
         let seed = self.world.seed() ^ (self.world.time as u32).wrapping_mul(0x9E37_79B1);
         for p in self.world.roofed_bushes() {
@@ -855,7 +852,6 @@ mod tests {
         sim.world.put(p, bare);
         sim.world.let_grow(40.0);
         assert_eq!(sim.world.at(p), Some(bare));
-        sim.ticks = 0;
         for _ in 0..24 * 20 {
             sim.world.time += ROOFED_INTERVAL;
             sim.tick_roofed();

@@ -144,7 +144,7 @@ struct Sweep {
     airs: HashMap<IVec3, Vec<(IVec3, f32, f32)>>,
 }
 
-/// How many sections that nobody waits for begin to be simulated each time that heat goes on, every `HEAT_TICKS`. Working out
+/// How many sections that nobody waits for begin to be simulated each time that heat goes on, in each `Job::Heat`. Working out
 /// how warm all of one is takes long.
 const NEW: usize = 2;
 

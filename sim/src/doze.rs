@@ -2,20 +2,24 @@
 //! tell it of stay where they are, and only live on in the long steps of `ecology`.
 //!
 //! Those that doze come first in `Animals::all`. They're put aside for most ticks, so that nothing goes over them, and are
-//! there again in each that's a multiple of `ROUND`, for all that's done now and then, and between ticks.
+//! there again in each that's a multiple of `ROUND` or has a `Job` that goes over all of them, and between ticks.
 
 use crate::animals::{Animal, Animals, DECIDES, Kind};
 use crate::ecology::wants_player;
 use crate::players::Crowd;
-use crate::{Sim, TICK_RATE};
+use crate::{Sim, TICK_RATE, jobs};
 
-/// How many ticks there are from one in which all animals are there to the next. What's done every so often with all of
-/// them has to be done in a multiple of that.
+/// How many ticks there are at most from one in which all animals are there to the next.
 pub(crate) const ROUND: u32 = TICK_RATE as u32 / 2;
 // Animals that are put aside are gone from what others know of them in that same tick: see `Sim::looks_again`.
 const _: () = assert!(ROUND.is_multiple_of(DECIDES));
 /// Animals this close to a player who sleeps go on as always, in blocks.
 const NEAR: f32 = 32.0;
+
+/// Whether those that doze are there in this tick, too.
+fn are_all_there(tick: u32) -> bool {
+    tick.is_multiple_of(ROUND) || jobs::need_all_animals(tick)
+}
 
 impl Animal {
     /// Whether it stays where it is while everyone sleeps, if the nearest player is this far away.
@@ -63,14 +67,14 @@ impl Sim {
         if !self.all_sleep() {
             // They come first.
             self.animals.all.iter_mut().take_while(|a| a.dozes).for_each(|a| a.dozes = false);
-        } else if !self.ticks.is_multiple_of(ROUND) {
+        } else if !are_all_there(self.ticks) {
             self.animals.put_aside();
         }
     }
 
     /// After what's done with all animals, and before each does something.
     pub(crate) fn settle_animals(&mut self) {
-        if !self.animals.are_aside() && self.all_sleep() && self.ticks.is_multiple_of(ROUND) {
+        if !self.animals.are_aside() && self.all_sleep() && are_all_there(self.ticks) {
             self.animals.settle_down(&self.whereabouts(), self.time);
             self.animals.put_aside();
         }
