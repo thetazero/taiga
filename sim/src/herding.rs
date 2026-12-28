@@ -737,8 +737,9 @@ mod tests {
             sim.world.look_for_footing();
         }
         let free = sim.animals.all[0].pos;
-        let on_ground = |at: Point| sim.world.place_to_stand(at).expect("it's a field");
-        let (stuck, to) = (on_ground(free + Vec3::X * 5.0), on_ground(free + Vec3::X * 15.0));
+        let far = |a: &&Animal| a.pos.distance(free);
+        let stuck = sim.animals.all.iter().max_by(|a, b| far(a).total_cmp(&far(b))).unwrap().pos;
+        let to = stuck + Vec3::X * 3.0;
         // Up on a pillar.
         let foot = stuck.floor().as_ivec3();
         (0..8).for_each(|y| sim.world.put(foot + IVec3::Y * y, Block::Stone));
