@@ -1,6 +1,6 @@
-//! Pines and larches with lots of room and good soil slowly become giants, with a trunk that's 2 by 2. Nothing about that is
-//! random: any that has both does, whether it was planted, sprouted or was there from the start. In new land, those that
-//! would be one already are.
+//! The more room pines and larches have, and the better their soil, the higher they get. Those with lots of both slowly become
+//! giants, with a trunk that's 2 by 2. Nothing about that is random: any that has both does, whether it was planted, sprouted
+//! or was there from the start. In new land they already are what they'd be.
 
 use crate::generate::{GIANT_REACH, Species, TREE_CELL, TREE_REACH, Tree, ground, is_wet, usual_tree};
 use crate::noise::{place_hash, place_hash01};
@@ -13,6 +13,15 @@ use std::f32::consts::TAU;
 pub(crate) const ROOM: i32 = 12;
 /// How well the soil has to suit a giant.
 pub(crate) const GOOD_SOIL: f32 = 0.9;
+/// With no more room than this, or no better soil, one is as high as usual.
+const CROWDED: i32 = 3;
+const POOR_SOIL: f32 = 0.5;
+/// From this much room on, only a giant gets anything out of more.
+const ROOMY: i32 = 8;
+/// How much higher than usual one gets at most without being a giant.
+const MOST_EXTRA: i32 = 5;
+/// About how high trees are that start to be giants, in blocks.
+pub(crate) const LEAST_GIANT: i32 = 18;
 /// How high it has to get, in blocks. Close to where trees stop, none do.
 const BIG: i32 = 22;
 /// After how long it's as high as it gets, in how long it takes to be full-grown.
@@ -53,40 +62,82 @@ pub(crate) fn beside(x: i32, z: i32) -> [(i32, i32); 3] {
     [(to_x, z), (x, to_z), (to_x, to_z)]
 }
 
+/// The roots around the trunk of a giant, if it's one. They're only there where they'd lie on the ground.
+pub(crate) fn roots(tree: &Tree) -> impl Iterator<Item = (IVec3, Block)> {
+    let block = match tree.species {
+        Species::GiantPine => Some(Block::PineRoots),
+        Species::GiantLarch => Some(Block::LarchRoots),
+        _ => None,
+    };
+    let foot = tree.foot();
+    let low = foot + IVec3::new(thickens(foot.x).min(0), 0, thickens(foot.z).min(0));
+    let sides = (0..2).flat_map(|i| [(i, -1), (i, 2), (-1, i), (2, i)]).map(move |(x, z)| low + IVec3::new(x, 0, z));
+    block.into_iter().flat_map(move |block| sides.clone().map(move |p| (p, block)))
+}
+
 /// Whether one that gets this high is a giant.
 pub(crate) fn gets_big(height: i32) -> bool {
     height >= BIG
 }
 
-/// Whether another tree is so close that one here has no room to be a giant.
-pub(crate) fn is_crowded_by(tree: &Tree, other: &Tree) -> bool {
-    other.species != Species::Dead && (tree.x - other.x).abs().max((tree.z - other.z).abs()) < ROOM
+/// How far it is from a tree to another, in blocks along x or z.
+fn between(tree: &Tree, other: &Tree) -> i32 {
+    (tree.x - other.x).abs().max((tree.z - other.z).abs())
 }
 
-/// The giant that stands in new land instead of a usual tree, if it has what that takes.
-pub(crate) fn instead_of(seed: u32, tree: &Tree, size: i32, soil: Soil) -> Option<Tree> {
-    let species = tree.species.giant().filter(|giant| giant.fit(soil) >= GOOD_SOIL)?;
-    let Tree { x, y, z, .. } = *tree;
-    let height = species.height(seed, size, (x, y, z));
-    if !gets_big(height) {
-        return None;
+/// How far it is to the nearest of the other trees, up to `ROOM`. Dead ones aren't in the way.
+pub(crate) fn room(tree: &Tree, others: impl IntoIterator<Item = Tree>) -> i32 {
+    let living = others.into_iter().filter(|other| other.species != Species::Dead);
+    living.map(|other| between(tree, &other)).min().map_or(ROOM, |far| far.min(ROOM))
+}
+
+/// How much higher than usual one gets with this much room, on soil that suits a giant this well: whichever is worse
+/// decides.
+pub(crate) fn extra(room: i32, fit: f32) -> i32 {
+    let part = |of: f32, from: f32, to: f32| ((of - from) / (to - from)).clamp(0.0, 1.0);
+    let good = part(room as f32, CROWDED as f32, ROOMY as f32).min(part(fit, POOR_SOIL, GOOD_SOIL));
+    (good * MOST_EXTRA as f32) as i32
+}
+
+/// What a usual tree is in new land, where it may have more room and better soil than most: higher, or a giant.
+pub(crate) fn with_room(seed: u32, tree: Tree, size: i32, soil: Soil) -> Tree {
+    let Some(giant) = tree.species.giant() else { return tree };
+    let fit = giant.fit(soil);
+    if extra(ROOM, fit) == 0 {
+        return tree;
     }
+    let (cell_x, cell_z) = (tree.x.div_euclid(TREE_CELL), tree.z.div_euclid(TREE_CELL));
+    let mut room = ROOM;
     // Most have another one close by, so look there first.
-    let (cell_x, cell_z) = (x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL));
     for ring in 1..=ROOM / TREE_CELL {
         for (dx, dz) in (-ring..=ring).flat_map(|dx| (-ring..=ring).map(move |dz| (dx, dz))) {
-            let is_new = dx.abs().max(dz.abs()) == ring;
-            let other = || usual_tree(seed, cell_x + dx, cell_z + dz);
-            if is_new && other().is_some_and(|(other, ..)| is_crowded_by(tree, &other)) {
-                return None;
+            if dx.abs().max(dz.abs()) == ring {
+                room = room.min(self::room(&tree, usual_tree(seed, cell_x + dx, cell_z + dz).map(|other| other.0)));
+            }
+            if extra(room, fit) == 0 {
+                return tree;
             }
         }
+        // Those in the next cells are at least this far.
+        if room <= (ring + 1) * TREE_CELL - (TREE_CELL - 2) {
+            break;
+        }
+    }
+    let taller = Tree { height: tree.height + extra(room, fit), ..tree };
+    let highest = giant.height(seed, size, (tree.x, tree.y, tree.z));
+    if room < ROOM || fit < GOOD_SOIL || !gets_big(highest) {
+        return taller;
     }
     let is_level = |(x, z)| {
         let is_open = !is_wet(seed, x, z) && !caves::opens_at(seed, x, z) && boulders::at(seed, x, z).is_none();
-        is_open && ground(seed, x, z) == y
+        is_open && ground(seed, x, z) == tree.y
     };
-    beside(x, z).into_iter().all(is_level).then_some(Tree { height, species, ..*tree })
+    if !beside(tree.x, tree.z).into_iter().all(is_level) {
+        return taller;
+    }
+    // Some haven't been giants for long.
+    let grown = (1.5 * place_hash01(seed ^ 0x61A8, tree.x, tree.z)).min(1.0);
+    Tree { height: LEAST_GIANT + ((highest - LEAST_GIANT) as f32 * grown) as i32, species: giant, ..tree }
 }
 
 /// Of trees that were found by the first column they're in, make those one that are the trunk of a giant.
@@ -200,6 +251,14 @@ fn sign(v: f32) -> i32 {
     if v < 0.0 { -1 } else { 1 }
 }
 
+/// How wide the crown of a pine of some height is, of as wide as it gets: when it has just become a giant, it's narrow.
+fn spread(height: i32) -> f32 {
+    /// Of one that starts to be a giant.
+    const LEAST: f32 = 0.6;
+    let part = (height - LEAST_GIANT) as f32 / (BIG + 1 - LEAST_GIANT) as f32;
+    LEAST + (1.0 - LEAST) * part.clamp(0.0, 1.0)
+}
+
 /// A tall bare trunk, with a few broken stubs, and heavy limbs that each carry a cloud of needles, under a wide, flat top.
 pub(crate) fn pine(seed: u32, tree: &Tree, put: &mut impl FnMut(i32, i32, i32, Block)) {
     let mut b = Builder::new(seed, tree, put);
@@ -208,12 +267,13 @@ pub(crate) fn pine(seed: u32, tree: &Tree, put: &mut impl FnMut(i32, i32, i32, B
     let way = |i: i32| Vec2::from_angle(start + TURN * i as f32);
     // From the top down.
     let crown = tree.height * 3 / 5;
+    let spread = spread(tree.height);
     let (mut down, mut i) = (3, 0);
     while down < crown {
         let steps = if down < 5 { 4 } else { 5 - (b.random(i as u32) * 1.6) as i32 };
-        let end = b.limb(top - down, way(i), steps, 3);
+        let end = b.limb(top - down, way(i), (steps as f32 * spread).round() as i32, 3);
         let at = Vec2::new(end.x as f32, end.z as f32) + 0.5;
-        let wide = 2.3 + 0.7 * b.random(100 + i as u32);
+        let wide = (2.3 + 0.7 * b.random(100 + i as u32)) * (0.4 + 0.6 * spread);
         for (up, less, missing) in [(0, 0.3, 0.5), (1, 0.0, 0.3), (2, 1.1, 0.2)] {
             b.disk(end.y + up, at, wide - less, missing);
         }
@@ -229,7 +289,7 @@ pub(crate) fn pine(seed: u32, tree: &Tree, put: &mut impl FnMut(i32, i32, i32, B
     }
     let middle = b.middle;
     for (up, radius, missing) in [(-2, 3.6, 0.5), (-1, 4.7, 0.4), (0, 4.4, 0.3), (1, 3.4, 0.3), (2, 2.1, 0.3)] {
-        b.disk(top + up, middle, radius, missing);
+        b.disk(top + up, middle, radius * spread, missing);
     }
 }
 
@@ -267,7 +327,7 @@ pub(crate) fn larch(seed: u32, tree: &Tree, put: &mut impl FnMut(i32, i32, i32, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::saplings::Stage;
+    use crate::saplings::{Growing, Stage};
     use crate::{ChunkPos, Sim, World, made};
 
     /// Flat ground of deep earth without trees, and its middle.
@@ -309,6 +369,113 @@ mod tests {
                 assert!(!is_giant || tree.height >= BIG && sim.world.stands(&tree), "{tree:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_planted_one_that_the_soil_keeps_a_bit_lower_becomes_a_giant_too() {
+        let (mut sim, ground) = field();
+        assert!(sim.grow_at(ground, Block::PineSapling, Stage::Full));
+        let world = &mut sim.world;
+        let usual = world.tree_in(ground.x, ground.z).unwrap();
+        world.take_away(&usual);
+        assert!(sim.grow_to(ground, Block::PineSapling, Stage::Full, usual.height - 1));
+        // Some of what its roots reach is too wet.
+        let mut columns = (-4..=4).map(|x| ground + IVec3::new(x, 0, 4));
+        let most = loop {
+            let p = columns.next().expect("so many are enough");
+            (0..5).for_each(|down| _ = sim.world.set(p - IVec3::Y * down, Block::Peat));
+            let fit = Species::Pine.fit(sim.world.soil_for(Species::Pine, ground, usual.height));
+            let most = Species::Pine.grown(usual.height, fit);
+            if most < usual.height {
+                break most;
+            }
+        };
+        assert!(most >= usual.height - 2, "{most}");
+        assert!(Species::GiantPine.fit(sim.world.soil_for(Species::GiantPine, ground, 25)) >= GOOD_SOIL);
+        assert!(after_years(&mut sim.world, ground, 3).species.is_giant());
+    }
+
+    #[test]
+    fn it_does_not_grow_into_anyone_or_what_was_built_in_its_crown() {
+        let grows = |body: Option<i32>, builds: bool| {
+            let (mut sim, ground) = field();
+            assert!(sim.grow_to(ground, Block::PineSapling, Stage::Giant, 18));
+            let seed = sim.world.land.tree_seed();
+            let blocks = |height| {
+                let tree = Tree { x: ground.x, y: ground.y, z: ground.z, height, species: Species::GiantPine };
+                crate::saplings::blocks_of(seed, &tree)
+            };
+            let (old, new) = (blocks(18), blocks(19));
+            let mut moves = new.iter().filter(|(p, b)| b.is_log() && old.get(p).is_some_and(|b| b.is_leaves()));
+            let built = *moves.next().expect("a limb moves to where leaves were").0;
+            if builds {
+                sim.world.set(built, Block::Planks);
+            }
+            sim.world.bodies = body.map(|x| (ground + IVec3::new(x, 10, 0)).as_vec3().into()).into_iter().collect();
+            let growing = *sim.world.growing_in(ground.x, ground.z).unwrap();
+            for _ in 0..200 {
+                let age = sim.world.growing_in(ground.x, ground.z).unwrap().age;
+                sim.world.grow_tree(Growing { age, ..growing }, 1.0);
+                if sim.world.tree_in(ground.x, ground.z).unwrap().height > 18 {
+                    return true;
+                }
+            }
+            assert!(!builds || sim.world.at(built) == Some(Block::Planks));
+            false
+        };
+        assert!(grows(None, false) && grows(Some(12), false));
+        assert!(!grows(Some(6), false) && !grows(None, true));
+    }
+
+    #[test]
+    fn roots_lie_on_the_ground_around_the_trunk() {
+        let (mut sim, ground) = field();
+        // It's lower on one side.
+        let low = ground + IVec3::new(-1, 0, 0);
+        sim.world.set(low, Block::Air);
+        assert!(sim.grow_at(ground, Block::LarchSapling, Stage::Giant));
+        let tree = sim.world.tree_in(ground.x, ground.z).unwrap();
+        let there: Vec<_> = roots(&tree).filter(|(p, b)| sim.world.at(*p) == Some(*b)).map(|(p, _)| p).collect();
+        assert_eq!((roots(&tree).count(), there.len()), (8, 7));
+        assert!(!there.contains(&(low + IVec3::Y)));
+        let beside = |p: &IVec3| tree.stems().any(|(x, z, _)| (p.x - x).abs() + (p.z - z).abs() == 1);
+        assert!(there.iter().all(beside) && !there.iter().any(|p| tree.is_at(p.x, p.z)));
+        sim.world.take_away(&tree);
+        assert!(there.iter().all(|p| !sim.world.at(*p).is_some_and(Block::is_roots)));
+    }
+
+    #[test]
+    fn the_crown_gets_wider_as_it_grows() {
+        let wide = |height| {
+            let tree = Tree { x: 8, y: 60, z: 8, height, species: Species::GiantPine };
+            let leaves = crate::saplings::blocks_of(1, &tree).into_iter().filter(|(_, b)| b.is_leaves());
+            leaves.map(|(p, _)| (p.x - 8).abs().max((p.z - 8).abs())).max().unwrap()
+        };
+        assert!(wide(LEAST_GIANT) < wide(BIG + 1), "{} {}", wide(LEAST_GIANT), wide(BIG + 1));
+    }
+
+    #[test]
+    fn whichever_is_worse_of_room_and_soil_decides_how_high_one_gets() {
+        assert_eq!((extra(ROOM, 1.0), extra(CROWDED, 1.0), extra(ROOM, POOR_SOIL)), (MOST_EXTRA, 0, 0));
+        let by_room: Vec<_> = (0..=ROOM).map(|room| extra(room, 1.0)).collect();
+        assert!(by_room.is_sorted() && by_room.contains(&2), "{by_room:?}");
+        assert_eq!(extra(6, 1.0), extra(6, 0.8));
+    }
+
+    #[test]
+    fn one_gets_higher_once_those_around_it_are_gone() {
+        let (mut sim, ground) = field();
+        let by = ground + IVec3::X * CROWDED;
+        assert!(sim.grow_at(ground, Block::PineSapling, Stage::Full));
+        assert!(sim.grow_at(by, Block::PineSapling, Stage::Full));
+        // Not as far as a giant needs it.
+        assert!(sim.grow_at(ground - IVec3::X * 10, Block::PineSapling, Stage::Full));
+        let before = sim.world.tree_in(ground.x, ground.z).unwrap().height;
+        assert_eq!(after_years(&mut sim.world, ground, 1).height, before);
+        let other = sim.world.tree_in(by.x, by.z).unwrap();
+        sim.world.take_away(&other);
+        let after = after_years(&mut sim.world, ground, 1);
+        assert_eq!((after.height, after.species), (before + extra(10, 1.0), Species::Pine));
     }
 
     /// Wherever it is in its tree cell, all of it holds, and all columns of its trunk are known to be its.

@@ -87,6 +87,9 @@ impl Species {
     }
 }
 
+/// How far the widest roots of any tree reach.
+const WIDEST: i32 = 6;
+
 impl World {
     /// What a tree of some kind gets, or would, if it grew this high on this ground. Others take their share of the food,
     /// the bigger ones more.
@@ -94,7 +97,7 @@ impl World {
         let reach = species.needs().reach;
         let around = || (-reach..=reach).flat_map(move |x| (-reach..=reach).map(move |z| IVec3::new(x, 0, z)));
         // As far as the widest roots could meet these.
-        let others: Vec<Tree> = self.trees_around(ground.x, ground.z, reach + 4);
+        let others: Vec<Tree> = self.trees_around(ground.x, ground.z, reach + WIDEST);
         let (mut depth, mut water, mut food, mut found) = (0, 0.0, 0.0, 0);
         for column in around().map(|by| ground + by) {
             let reaches = |t: &&Tree| {
@@ -150,5 +153,24 @@ mod tests {
         assert_eq!(Species::Pine.fit(of(Block::Peat, 6.0)), 0.0);
         assert_eq!(Species::Spruce.fit(of(Block::DarkEarth, 5.0)), 1.0);
         assert!((0.3..0.4).contains(&Species::Spruce.fit(of(Block::Sand, 6.0))));
+    }
+
+    #[test]
+    fn no_roots_reach_farther_than_is_searched() {
+        use Species::*;
+        let all = [
+            Spruce,
+            Pine,
+            Larch,
+            Birch,
+            BogSpruce,
+            YoungSpruce,
+            YoungPine,
+            YoungLarch,
+            YoungBirch,
+            GiantPine,
+            GiantLarch,
+        ];
+        assert_eq!(all.into_iter().map(|s| s.needs().reach).max(), Some(WIDEST));
     }
 }

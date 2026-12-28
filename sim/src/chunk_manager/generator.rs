@@ -149,6 +149,9 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
                     }
                     // Leaves never replace anything; trunks replace leaves.
                     let old = chunk.get(x, y, z);
+                    if block.is_roots() && !chunk.get(x, y - 1, z).is_ground() {
+                        return;
+                    }
                     if old == Block::Air || (old.is_leaves() && !block.is_leaves()) {
                         chunk.lay(x, y, z, block);
                     }

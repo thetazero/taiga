@@ -834,6 +834,9 @@ blocks! {
     PineCones = "pine leaves with cones",
     LarchCones = "larch leaves with cones",
     LarchTwigCones = "larch twigs with cones",
+    /// Where the roots of a giant spread from the foot of its trunk.
+    PineRoots = "pine roots",
+    LarchRoots = "larch roots",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1303,6 +1306,7 @@ impl Block {
             None if self.is_fence() => 1.5,
             // Low enough to walk onto.
             None if self.is_low_slab() => 0.5,
+            None if self.is_roots() => 0.5,
             None if matches!(self, Block::Mound | Block::Stump | Block::Mill | Block::Cast) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
@@ -1337,6 +1341,11 @@ impl Block {
 
     pub fn is_log(self) -> bool {
         self.is_full_log() || self.is_thin_log()
+    }
+
+    /// Whether it's the roots at the foot of a giant.
+    pub fn is_roots(self) -> bool {
+        matches!(self, Block::PineRoots | Block::LarchRoots)
     }
 
     /// Whether it's one that a trunk is made of.
@@ -1711,6 +1720,7 @@ impl Block {
             || self.is_open_trapdoor()
             || self.is_dug_out()
             || self == Block::Stump
+            || self.is_roots()
             || self.is_low_ice()
             || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
             || self.torch().is_some()
@@ -1725,10 +1735,10 @@ impl Block {
     }
 
     /// Whether it keeps light out. Fences, thin logs and axles are too thin to, as are the leaves of birches and
-    /// larches. Beds, chairs, mounds, stumps and mills are too low. What holds things, beehives and engines aren't whole
+    /// larches. Beds, chairs, mounds, stumps, roots and mills are too low. What holds things, beehives and engines aren't whole
     /// blocks, and ice and glass are clear. How much gets through a window is up to `light.rs`.
     pub fn blocks_light(self) -> bool {
-        let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
+        let low = self.is_dug_out() || self.is_roots() || matches!(self, Block::Stump | Block::Mill);
         let thin = low || self.is_fence() || self.is_thin_log() || self.turner().is_some() || self.is_shed();
         self.is_solid()
             && !thin
@@ -1813,6 +1823,7 @@ impl Block {
             || (self.lying_snow().is_some() && self != Block::PackedSnow)
             || (self.is_plant() && !self.is_crop() && self.lone().is_none())
             || self.is_dug_out()
+            || self.is_roots()
             || matches!(self, Block::Lodge | Block::Branches | Block::Stump)
     }
 }

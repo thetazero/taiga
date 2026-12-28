@@ -1051,10 +1051,10 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
 
 fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     let (tree, size, soil) = usual_tree(seed, cell_x, cell_z)?;
-    Some(giants::instead_of(seed, &tree, size, soil).unwrap_or(tree))
+    Some(giants::with_room(seed, tree, size, soil))
 }
 
-/// The same if there were no giants, with its `size` and the soil it's on.
+/// The same if each had as little room as most, with its `size` and the soil it's on.
 pub(crate) fn usual_tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Tree, i32, Soil)> {
     let h = place_hash(seed ^ 0x7EE, cell_x * TREE_CELL, cell_z * TREE_CELL);
     let place = |cell_x: i32, cell_z: i32| {
@@ -1333,6 +1333,7 @@ impl Tree {
             }
         }
         self.trunk().for_each(|p| put(p.x, p.y, p.z, species.log()));
+        giants::roots(self).for_each(|(p, block)| put(p.x, p.y, p.z, block));
     }
 }
 

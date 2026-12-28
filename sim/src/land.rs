@@ -440,7 +440,7 @@ fn shows(chunk: &Chunk, x: i32, y: i32, z: i32, is_tree: bool) -> bool {
     let block = chunk.get(x, y, z);
     let passing = |b: Block| b.is_snow() || b.is_ice() || b.is_dug_out() || b.is_leaves();
     let beavers = |b: Block| matches!(b, Block::Lodge | Block::Branches | Block::Stump);
-    let stays = |b: Block| b.is_solid() && !passing(b) && !beavers(b);
+    let stays = |b: Block| b.is_solid() && !passing(b) && !beavers(b) && !b.is_roots();
     if !block.is_log() {
         return stays(block);
     }
@@ -516,8 +516,11 @@ impl Survey {
     /// Of a chunk with these trees, all of which are in the middle of the world.
     fn new(pos: ChunkPos, chunk: &Chunk, mut trees: Vec<Tree>) -> Self {
         trees.retain(|t| {
-            let column = chunk.column(t.x, t.z);
-            t.trunk().all(|p| column.get(p.y as usize).is_some_and(|b| b.is_log()))
+            t.stems().all(|(x, z, logs)| {
+                let (x, z) = in_chunk(x, z);
+                let column = chunk.column(x, z);
+                (1..=logs).all(|up| column.get((t.y + up) as usize).is_some_and(|b| b.is_log()))
+            })
         });
         let is_tree = |x: i32, z: i32| {
             trees.iter().any(|t| t.stems().any(|(stem_x, stem_z, _)| in_chunk(stem_x, stem_z) == (x, z)))
@@ -1449,5 +1452,22 @@ mod tests {
             sim.world.set(p + IVec3::Y * 4, Block::Dirt);
         }
         assert_eq!(y(&sim), Some(ground.y + 1));
+    }
+
+    #[test]
+    fn a_giant_without_part_of_its_trunk_is_not_seen_from_afar() {
+        let mut chunk = Chunk::default();
+        let tree = Tree { x: 4, y: 60, z: 4, height: 24, species: Species::GiantPine };
+        tree.put(1, &mut |x, y, z, block| {
+            if (0..SIZE).contains(&x) && (0..SIZE).contains(&z) {
+                chunk.set(x, y, z, block);
+            }
+        });
+        let pos = ChunkPos::new(0, 0);
+        let seen = |chunk: &Chunk| Surveyed::new(pos, chunk, vec![tree], Vec::new()).survey.trees.len();
+        assert_eq!(seen(&chunk), 1);
+        let (x, z, _) = tree.stems().last().unwrap();
+        chunk.set(x, 62, z, Block::Air);
+        assert_eq!(seen(&chunk), 0);
     }
 }

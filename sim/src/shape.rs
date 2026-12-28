@@ -158,6 +158,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_slab() => vec![slab(block)],
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
         Block::Stump => stump(),
+        _ if block.is_roots() => roots(at, next),
         Block::Mill => mill(driven_from(block, next).is_some()),
         Block::Cast => cast(),
         Block::Pot => pot(),
@@ -918,6 +919,26 @@ fn stump() -> Vec<Part> {
         Part::new(Vec3::new(0.5 - wide, 0.0, 0.5 - wide), Vec3::new(0.5 + wide, high, 0.5 + wide))
     };
     steps.map(part).to_vec()
+}
+
+/// The roots at the foot of a trunk: one that gets lower away from it, and a thinner one beside that. Without the trunk, what's
+/// left of them lies there.
+fn roots(at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let sides = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
+    let Some(trunk) = sides.into_iter().find(|&side| next(side).is_full_log()) else {
+        return vec![Part::new(Vec3::new(0.2, 0.0, 0.2), Vec3::new(0.8, 0.15, 0.8))];
+    };
+    let random = |salt| place_hash01(salt, at.x, at.z);
+    let middle = 0.3 * (random(0x4007) - 0.5);
+    let way = if random(0x4008) < 0.5 { -1.0 } else { 1.0 };
+    let long = 0.8 + 0.2 * random(0x4009);
+    let steps = [(0.22, 0.8, 0.27), (0.45, 0.52, 0.22), (0.7, 0.3, 0.17), (1.0, 0.14, 0.12)];
+    let big = steps.map(|(out, high, half)| ((0.0, out * long), high, (middle - half, middle + half)));
+    let small = [(0.25, 0.3, 0.09), (0.55, 0.15, 0.07)].map(|(out, high, half)| {
+        let middle = middle + way * 0.3;
+        ((0.0, out), high, (middle - half, middle + half))
+    });
+    big.into_iter().chain(small).map(|(out, high, along)| against(trunk, out, (0.0, high), along)).collect()
 }
 
 /// The wheel on a mill that an axle drives: how far its teeth reach from its middle, and its bottom and top.

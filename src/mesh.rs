@@ -663,6 +663,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         || block.in_fence()
         || block.is_dug_out()
         || block == Block::Stump
+        || block.is_roots()
         || block.is_low_ice()
         || block.is_ladder()
         || block.is_chair()
@@ -745,6 +746,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         }
         push_face(if is_water { &mut mesh.water } else { &mut mesh.solid }, |r, u| {
             let mut pos = center + (out + right * r + up * u).as_vec3() * 0.5;
+            if is_needles(block) {
+                pos += rounded(blocks, p + (out + right * r + up * u + 1) / 2);
+            }
             let lit = if is_water {
                 // The surface is a bit below the top of the block. Below it, water fills whole blocks.
                 let corner = right * r + if out.y == 0 { out } else { up * u };
@@ -776,6 +780,30 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             lit.vertex(pos, if across { [b, a] } else { [a, b] }, layer)
         });
     }
+}
+
+/// Whether it's the leaves of a pine, whose clumps are round.
+fn is_needles(block: Block) -> bool {
+    block.without_cones() == Block::PineLeaves
+}
+
+/// How far a corner of clumps of needles is from where the corners of the blocks are, so that they look round. The same for all
+/// blocks that meet there, so they never come apart. What's next to anything else stays.
+fn rounded(blocks: &Padded, corner: IVec3) -> Vec3 {
+    let (mut inward, mut count) = (Vec3::ZERO, 0);
+    for i in 0..8 {
+        let back = IVec3::new(i & 1, i >> 1 & 1, i >> 2);
+        match blocks.get(corner - back) {
+            Block::Air => {}
+            block if is_needles(block) => {
+                inward += 0.5 - back.as_vec3();
+                count += 1;
+            }
+            _ => return Vec3::ZERO,
+        }
+    }
+    // Corners the most, edges less, and flat sides not.
+    inward * [0.0, 0.44, 0.22, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0][count]
 }
 
 /// Add a face whose corners are lit differently, by how far right and up they are: -1 or 1.
@@ -2262,5 +2290,32 @@ mod tests {
         let steps = (0..100).map(|i| time + f64::from(i) / 144.0);
         let all: Vec<_> = steps.map(|time| wave(time, 2.5, 1.0)).collect();
         assert!(all.windows(2).all(|w| w[0] != w[1] && (w[0] - w[1]).abs() < 0.02));
+    }
+
+    #[test]
+    fn clumps_of_needles_are_round_and_stay_whole() {
+        let wide = |around: &[(IVec3, Block)]| {
+            let points = seen(Block::PineLeaves, around, 0);
+            let along =
+                |of: fn(&Vec3) -> f32| points.iter().map(of).fold((9.0f32, -9.0f32), |a, b| (a.0.min(b), a.1.max(b)));
+            along(|p| p.x)
+        };
+        let alone = wide(&[]);
+        assert!(alone.0 > 0.1 && alone.1 < 0.9 && alone.1 - alone.0 > 0.5, "{alone:?}");
+        // Not toward what else there is, like the log that it's on, which would leave a gap.
+        assert_eq!(wide(&[(IVec3::X, Block::PineLog)]).1, 1.0);
+        // Corners that two share are in the same place for both.
+        let [a, b] = [(IVec3::X, 1.0), (IVec3::NEG_X, 0.0)].map(|(to, side)| {
+            let mut shared: Vec<_> = seen(Block::PineLeaves, &[(to, Block::PineLeaves)], 0)
+                .into_iter()
+                .filter(|p| (p.x - side).abs() < 1e-4)
+                .map(|p| [p.y, p.z].map(|v| (v * 100.0).round() as i32))
+                .collect();
+            shared.sort_unstable();
+            shared.dedup();
+            shared
+        });
+        let ends = |all: &[[i32; 2]]| (all.first().copied(), all.last().copied());
+        assert!(!a.is_empty() && ends(&a) == ends(&b), "{a:?} {b:?}");
     }
 }

@@ -97,10 +97,10 @@ impl World {
     /// Have a whole tree be gone.
     pub(crate) fn take_away(&mut self, tree: &Tree) {
         let all = blocks_of(self.land.tree_seed(), tree);
-        let logs = all.into_iter().filter(|(_, block)| block.is_log()).map(|(p, _)| p);
+        let logs = all.into_iter().filter(|(_, block)| block.is_log() || block.is_roots()).map(|(p, _)| p);
         let cells: Vec<_> = logs.chain(self.leaves_of(tree)).collect();
         for p in cells {
-            if self.at(p).is_some_and(|b| b.is_log() || b.is_leaves()) {
+            if self.at(p).is_some_and(|b| b.is_log() || b.is_leaves() || b.is_roots()) {
                 self.set(p, self.left_without(p));
                 // The snow on its branches.
                 if self.at(p + IVec3::Y).is_some_and(Block::is_snow) {

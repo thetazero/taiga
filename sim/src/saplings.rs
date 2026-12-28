@@ -4,7 +4,7 @@
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::forage::stumps_in;
 use crate::generate::{GIANT_REACH, Species, Tree};
-use crate::giants::{self, GOOD_SOIL, ROOM};
+use crate::giants::{self, GOOD_SOIL, LEAST_GIANT, ROOM};
 use crate::land::Made;
 use crate::noise::{place_hash, place_hash01};
 use crate::places::{PlaceSet, Places, same};
@@ -27,8 +27,9 @@ const APART: i32 = 2;
 const SPROUTS: f32 = 0.6;
 /// It has to be this warm in a `STEP`, of as warm as trees need it, for seeds to sprout and leaves to grow back.
 const SPRINGLIKE: f32 = 0.5;
-/// Trees don't get bigger while someone is this close, in blocks, and leaves don't grow back this close to them.
-const IN_THE_WAY: f32 = 4.5;
+/// Trees don't get bigger while someone is this close to where their leaves and limbs reach, in blocks, and leaves don't grow
+/// back this close to them.
+const IN_THE_WAY: f32 = 1.5;
 const BY_LEAVES: f32 = 2.5;
 /// How likely a leaf that's gone is to grow back in a `STEP`, once there's something for it to grow on. Few are still
 /// gone by autumn, however long the branch was.
@@ -41,8 +42,6 @@ const ROTS: f32 = 6.0;
 const IS_SAPLING: f64 = 0.5;
 /// Up to how high ones that still grow are slim, in blocks. Full-grown shapes look odd on lower ones.
 const SLIM: i32 = 7;
-/// About how high trees are that start to be giants, in blocks.
-const LEAST_GIANT: i32 = 14;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Debug)]
 pub enum Stage {
@@ -207,11 +206,14 @@ impl Growing {
             species => (species, Stage::Full),
         };
         // Those that are full-grown are as high as they get.
-        let most = if stage >= Stage::Full { tree.height } else { 0 };
+        let most = if stage == Stage::Full { tree.height } else { 0 };
         let ground = tree.foot() - IVec3::Y;
         let growing = Self { ground, species, stage, age: 0.0, height: tree.height, most };
         let age = if stage == Stage::Giant {
-            giants::DONE * growing.age_at(seed, Stage::Full)
+            // Some still get higher.
+            let (starts, highest) = (growing.age_at(seed, stage), growing.highest(seed));
+            let part = f64::from(tree.height - LEAST_GIANT) / f64::from((highest - LEAST_GIANT).max(1));
+            starts + (giants::DONE * growing.age_at(seed, Stage::Full) - starts) * part.clamp(0.0, 1.0)
         } else {
             growing.age_at(seed, stage)
         };
@@ -613,12 +615,20 @@ impl World {
             return self.forget_tree(x, z);
         }
         let now = before.as_ref().map_or(0, |t| t.height);
+        let extra = self.extra(&growing);
         // Most are.
-        if growing.stage >= Stage::Full && now >= growing.highest(seed) {
-            return self.grow_giant(growing, warmth);
+        if growing.stage >= Stage::Full && now >= growing.highest(seed) && extra == 0 {
+            return;
         }
         let fit = self.fit(growing.grown(), growing.ground, seed);
-        let height = growing.grown().grown(growing.highest(seed), fit);
+        let grown = |highest: i32| growing.grown().grown(highest, fit);
+        // What's higher already than most would be here may be so because of the room it had.
+        let usual = Growing { most: 0, ..growing }.highest(seed);
+        let height = grown(growing.highest(seed)).max(if extra > 0 { grown(usual) + extra } else { 0 });
+        // Also one that the soil keeps lower than others.
+        if growing.stage == Stage::Full && now >= height {
+            return self.grow_giant(growing, warmth);
+        }
         // Full-grown ones still get higher once others are gone, or the soil is better.
         if growing.stage != Stage::Full {
             if fit < BARELY {
@@ -660,6 +670,27 @@ impl World {
         }
     }
 
+    /// How far it is from a tree to the nearest other one, up to `ROOM`, or 0 if not all of those are known.
+    fn room(&self, tree: &Tree) -> i32 {
+        let corners = [(-ROOM, -ROOM), (-ROOM, ROOM), (ROOM, -ROOM), (ROOM, ROOM)];
+        if corners.iter().any(|(x, z)| self.at(IVec3::new(tree.x + x, tree.y, tree.z + z)).is_none()) {
+            return 0;
+        }
+        giants::room(tree, self.trees_around(tree.x, tree.z, ROOM))
+    }
+
+    /// How much higher than usual one gets where it is, before it's a giant.
+    fn extra(&self, growing: &Growing) -> i32 {
+        let Some(giant) = growing.species.giant().filter(|_| growing.stage != Stage::Giant) else { return 0 };
+        let Some(tree) = growing.tree() else { return 0 };
+        let room = self.room(&tree);
+        // Its soil is only looked at if that can make a difference.
+        if giants::extra(room, 1.0) == 0 {
+            return 0;
+        }
+        giants::extra(room, self.fit(giant, growing.ground, self.seed()))
+    }
+
     /// Whether a tree has the room and the soil to be a giant, and level ground for a thick trunk.
     fn can_be_giant(&self, growing: &Growing) -> bool {
         let (Some(giant), Some(tree)) = (growing.species.giant(), growing.tree()) else { return false };
@@ -669,7 +700,7 @@ impl World {
             self.at(p).is_some_and(Block::is_soil) && self.at(p + IVec3::Y).is_some_and(|b| !b.is_ground())
         };
         giants::beside(ground.x, ground.z).into_iter().all(is_level)
-            && !self.trees_around(ground.x, ground.z, ROOM).iter().any(|other| giants::is_crowded_by(&tree, other))
+            && self.room(&tree) >= ROOM
             && giants::gets_big(Growing { stage: Stage::Giant, most: 0, ..*growing }.highest(self.seed()))
             && self.fit(giant, ground, self.seed()) >= GOOD_SOIL
     }
@@ -677,9 +708,10 @@ impl World {
     fn has_room(&self, from: &Growing, to: &Growing) -> bool {
         let Some(tree) = to.tree() else { return false };
         let middle = to.foot().as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        let close = tree.species.reach() as f32 + IN_THE_WAY;
         let in_the_way = |p: &Point| {
             let d = *p - middle.into();
-            d.with_y(0.0).length() < IN_THE_WAY && (-3.0..tree.height as f32 + 3.0).contains(&d.y)
+            d.with_y(0.0).length() < close && (-3.0..tree.height as f32 + 3.0).contains(&d.y)
         };
         if self.bodies.iter().any(in_the_way) {
             return false;
@@ -687,7 +719,9 @@ impl World {
         let own = from.blocks(self.land.tree_seed());
         let free = |(p, block): (&IVec3, &Block)| {
             let Some(old) = self.at(*p) else { return false };
-            p.y < HEIGHT && (!block.is_log() || block.grows_over(old) || own.contains_key(p))
+            // What someone built where it had leaves isn't its own.
+            let is_own = || own.get(p) == Some(&old.without_cones().in_leaf());
+            p.y < HEIGHT && (!block.is_log() || block.grows_over(old) || is_own())
         };
         let full = |t: &Tree| (t.species.sapling().is_some() || t.species.is_giant()) && t.height > 3;
         let crowded = || full(&tree) && self.trees_around(tree.x, tree.z, APART).iter().any(full);
@@ -715,7 +749,8 @@ impl World {
             let Some(here) = self.at(p) else { continue };
             // The leaves that stay keep their cones.
             let stays = here.has_cones() && here.without_cones().in_leaf() == block;
-            if !stays && (own.contains(&p) || block.grows_over(here) || block.is_log()) {
+            let floats = block.is_roots() && !self.at(p - IVec3::Y).is_some_and(Block::is_ground);
+            if !stays && !floats && (own.contains(&p) || block.grows_over(here) || block.is_log()) {
                 self.grow_block(p, block);
             }
         }
@@ -766,7 +801,7 @@ impl Sim {
         }
         let mut trees = self.world.trees_around(x, z, reach);
         trees.extend(self.world.tree_in(x, z).filter(|t| self.world.stands(t)));
-        for tree in trees.iter().filter(|t| (t.x - x).pow(2) + (t.z - z).pow(2) <= reach * reach) {
+        for tree in trees.iter().filter(|t| wrap(t.x - x).pow(2) + wrap(t.z - z).pow(2) <= reach * reach) {
             self.world.take_away(tree);
         }
     }

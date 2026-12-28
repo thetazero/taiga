@@ -315,9 +315,12 @@ impl Lodge {
         self.xz().distance(pos) < HOME
     }
 
-    /// The trees around it that still stand, those they'd fell first in front.
+    /// The trees around it that still stand, those they'd fell first in front. Not those that became giants since.
     fn standing(&self, world: &World) -> impl Iterator<Item = Tree> {
-        self.trees.iter().filter_map(|p| world.tree_in(p.x, p.z)).filter(|tree| world.stands(tree))
+        self.trees
+            .iter()
+            .filter_map(|p| world.tree_in(p.x, p.z))
+            .filter(|tree| !tree.species.is_giant() && world.stands(tree))
     }
 
     /// Whether its land is loaded.
@@ -1818,5 +1821,28 @@ mod tests {
         sim.world.set(first, Block::Water);
         sim.tick_lodges();
         assert_eq!((stored(&sim), sim.world.at(first)), (0.5, Some(Block::Branches)), "the rest sinks");
+    }
+
+    #[test]
+    fn a_tree_that_became_a_giant_is_not_felled() {
+        for (stage, falls) in [(crate::saplings::Stage::Full, 1), (crate::saplings::Stage::Giant, 0)] {
+            let mut sim = made::sim(1, 2);
+            let p = sim.player.pos.floor().as_ivec3();
+            let ground = p.with_y(sim.world.ground(p.x, p.z).unwrap());
+            sim.clear_trees(p.x, p.z, 20);
+            assert!(sim.grow_at(ground, Block::LarchSapling, stage));
+            let lodge = Lodge {
+                middle: ground,
+                out: IVec3::X,
+                eaten: 0.0,
+                unfinished: false,
+                dry: false,
+                residents: 1,
+                trees: vec![ground + IVec3::Y],
+                stack: Vec::new(),
+                left: None,
+            };
+            assert_eq!(lodge.standing(&sim.world).count(), falls);
+        }
     }
 }

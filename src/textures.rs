@@ -428,6 +428,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Lodge => Lodge,
         Block::Branches => Branches,
         Block::Stump => Gnawed,
+        Block::PineRoots => PineBark,
+        Block::LarchRoots => LarchBark,
         Block::Web => Web,
         Block::SpiderEggs => SpiderEggs,
         _ if block.cones().is_some() => Cone,
