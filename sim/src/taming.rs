@@ -90,9 +90,13 @@ mod tests {
 
     #[test]
     fn moose_take_five_meals_and_others_one() {
-        for (kind, meals, hay) in
-            [(Kind::Moose, 5, 30..60), (Kind::Deer, 1, 5..15), (Kind::Sheep, 1, 1..15), (Kind::Goose, 1, 1..3), (Kind::Hare, 1, 1..4)]
-        {
+        for (kind, meals, hay) in [
+            (Kind::Moose, 5, 30..60),
+            (Kind::Deer, 1, 5..15),
+            (Kind::Sheep, 1, 1..15),
+            (Kind::Goose, 1, 1..3),
+            (Kind::Hare, 1, 1..4),
+        ] {
             let mut animal = wild(kind, 0.6);
             for meal in 1..=meals {
                 assert!(!animal.life.tame, "{kind:?} before meal {meal}");
