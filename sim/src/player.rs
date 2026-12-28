@@ -376,9 +376,14 @@ impl Player {
             _ if glides => {
                 let wants = Vec2::new(direction.x, direction.z);
                 let load = self.load + self.pull;
-                skis::Skier { wants, runs: self.runs(input), tucks, load }.glides(level, &mut self.came_down)
+                skis::Skier { wants, runs: self.runs(input), tucks, on_ice: world.is_skied_ice(self.pos), load }
+                    .glides(level, &mut self.came_down)
             }
-            _ if flies => in_air(level, Vec2::new(direction.x, direction.z) * speed),
+            _ if flies => {
+                // Or they'd get faster on dry ground by jumping.
+                let speed = if skis { speed * skis::DRY } else { speed };
+                in_air(level, Vec2::new(direction.x, direction.z) * speed)
+            }
             _ if skis && self.on_ground && !webbed && !world.is_skied(self.pos) => {
                 skis::scrapes(level, Vec2::new(target.x, target.z) * skis::DRY)
             }

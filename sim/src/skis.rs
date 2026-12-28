@@ -24,6 +24,10 @@ const GRIPS: f32 = 22.0;
 const BRAKES: f32 = 16.0;
 const TURNS: f32 = 3.5;
 const SCRUBS: f32 = 0.25;
+/// How much less than on snow all of that is on ice, where they get this much faster by pushing off.
+const ICE_SLOWS: f32 = 0.3;
+const ICE_GRIPS: f32 = 0.45;
+const ICE_PUSHED: f32 = 1.7;
 /// How much of a height becomes speed, how quickly, per second, and how many blocks at most: a fall does hardly more than a
 /// step.
 const KEEPS: f32 = 0.5;
@@ -68,6 +72,7 @@ pub(crate) struct Skier {
     pub wants: Vec2,
     pub runs: bool,
     pub tucks: bool,
+    pub on_ice: bool,
     /// What they carry and pull, as in `load`.
     pub load: f32,
 }
@@ -84,6 +89,7 @@ impl Skier {
         *down = down.min(MOST);
         let now = *down * (SPEEDS_UP * TICK);
         let (heft, mut speed) = (heft(self.load), velocity.length());
+        let (drags, holds, pushed) = if self.on_ice { (ICE_SLOWS, ICE_GRIPS, ICE_PUSHED) } else { (1.0, 1.0, 1.0) };
         let wants = self.wants.try_normalize();
         let mut way = match wants {
             Some(wants) if speed < SLOW => wants,
@@ -94,20 +100,21 @@ impl Skier {
             }
             _ => velocity / speed,
         };
-        let mut slows = RUBS * GRAVITY + if self.tucks { TUCKED_DRAG } else { DRAG } * speed * speed / heft;
+        let drag = if self.tucks { TUCKED_DRAG } else { DRAG };
+        let mut slows = drags * (RUBS * GRAVITY + drag * speed * speed / heft);
         if let Some(wants) = wants {
             let off = way.angle_to(wants);
             if off.abs() > TURNS_AROUND {
                 // It's scraped away.
                 *down = 0.0;
-                return way * (speed - BRAKES / heft * TICK).max(0.0);
+                return way * (speed - BRAKES * holds / heft * TICK).max(0.0);
             }
-            let most = (GRIPS / (speed.max(SLOW) * heft)).min(TURNS);
+            let most = (GRIPS * holds / (speed.max(SLOW) * heft)).min(TURNS);
             let turned = off.clamp(-most * TICK, most * TICK);
             way = Vec2::from_angle(turned).rotate(way);
             slows += SCRUBS * speed * turned.abs() / TICK;
             if !self.tucks {
-                let most = if self.runs { PUSHED_RUNNING } else { PUSHED };
+                let most = pushed * if self.runs { PUSHED_RUNNING } else { PUSHED };
                 slows -= PUSHES / heft * (1.0 - speed / most).max(0.0) * off.cos().max(0.0);
             }
         }
@@ -152,6 +159,12 @@ impl World {
     /// Whether skis glide over what's under there, or right below.
     pub(crate) fn is_skied(&self, feet: Point) -> bool {
         self.ski_ground(feet).is_some_and(|(top, glides)| glides && feet.y - top < RIDES_OVER)
+    }
+
+    /// Whether that's ice, with no snow on it.
+    pub(crate) fn is_skied_ice(&self, feet: Point) -> bool {
+        let snowy = self.snow_underfoot(feet).is_some();
+        !snowy && self.is_skied(feet)
     }
 
     /// The slope that someone whose feet are there is on. It changes smoothly as they move.
@@ -233,7 +246,7 @@ mod tests {
     const NORTH: Vec2 = Vec2::NEG_Y;
 
     fn skier(wants: Vec2) -> Skier {
-        Skier { wants, runs: false, tucks: false, load: 0.0 }
+        Skier { wants, runs: false, tucks: false, on_ice: false, load: 0.0 }
     }
 
     /// How fast that gets someone in so many seconds, where each block of the way takes them this far down.
@@ -266,6 +279,22 @@ mod tests {
         assert!(coasts(1.0) > 8.0 && coasts(15.0) == 0.0, "{} {}", coasts(1.0), coasts(15.0));
         assert!(after(skier(-NORTH), NORTH * 15.0, 0.5, 0.8).length() < 4.0);
         assert!(scrapes(NORTH * 15.0, Vec2::ZERO).length() < 15.0 && scrapes(NORTH, NORTH) == NORTH);
+    }
+
+    #[test]
+    fn ice_is_fast_but_hard_to_turn_and_stop_on() {
+        let after = |on_ice: bool, wants: Vec2, from: f32, seconds: f32| {
+            after(Skier { on_ice, runs: true, ..skier(wants) }, NORTH * from, 0.0, seconds)
+        };
+        let [snow, ice] = [false, true].map(|on_ice| after(on_ice, NORTH, 0.0, 10.0).length());
+        // Faster than anyone runs.
+        assert!(snow < 7.0 && ice > 10.0, "{snow} {ice}");
+        let [snow, ice] = [false, true].map(|on_ice| after(on_ice, Vec2::ZERO, 10.0, 2.0).length());
+        assert!(ice > snow + 3.0, "{snow} {ice}");
+        let [snow, ice] = [false, true].map(|on_ice| NORTH.angle_to(after(on_ice, Vec2::X, 10.0, 0.3)));
+        assert!(0.0 < ice && ice < 0.7 * snow, "{snow} {ice}");
+        let [snow, ice] = [false, true].map(|on_ice| after(on_ice, -NORTH, 10.0, 0.4).length());
+        assert!(ice > snow + 2.0, "{snow} {ice}");
     }
 
     #[test]
@@ -413,5 +442,21 @@ mod tests {
         let (scraped, ..) = ski(&dry, start.clone(), 90);
         let (walked, ..) = ski(&dry, Player { skis: false, ..start.clone() }, 90);
         assert!((start.pos - scraped.pos).z < 0.85 * (start.pos - walked.pos).z);
+
+        // Nor do they get around that by running and jumping.
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        for (x, z) in (-6..=6).flat_map(|x| (-20..=6).map(move |z| (x, z))) {
+            (0..6).for_each(|y| {
+                world.set(IVec3::new(x, made::GROUND + y, z), if y == 0 { Block::Stone } else { Block::Air })
+            });
+        }
+        let jumps = Input { jump: true, run: true, ..ahead };
+        let gets = |skis: bool| {
+            let mut player = Player { skis, ..Player::at(Vec3::new(0.5, made::GROUND as f32 + 1.0, 4.5)) };
+            (0..120).for_each(|_| player.tick(&world, &jumps));
+            4.5 - player.pos.z.raw()
+        };
+        assert!(gets(true) < 0.7 * gets(false), "{} {}", gets(true), gets(false));
     }
 }
