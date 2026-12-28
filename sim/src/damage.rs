@@ -5,14 +5,13 @@ use crate::animals::{Animal, Biter, KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_O
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::chat::{animal_died, called, with_killer};
 use crate::dragons::KILLED_BY_DRAGON;
-use crate::item::Inventory;
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
 use crate::sound::Sound;
 use crate::spiders::KILLED_BY_SPIDER;
 use crate::tally::Why;
 use crate::vitals::{self, AGED, BURNED, FELL, FROZE, STARVED};
-use crate::{Point, Sim, TICK, TICK_RATE};
+use crate::{Inventory, Point, Sim, TICK, TICK_RATE};
 use glam::Vec3;
 
 /// What `KILLED_BY_PLAYER` starts with, in place of what they're called.
@@ -336,8 +335,8 @@ mod tests {
     use super::*;
     use crate::bees::Hive;
     use crate::heat::SIDES;
-    use crate::item::{ARMOR, Item};
     use crate::metal::Metal;
+    use crate::{ARMOR, Item};
     use crate::{Block, Input, made};
     use glam::IVec3;
 

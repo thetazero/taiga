@@ -6,35 +6,6 @@ use crate::noise::place_hash01;
 use crate::{Block, ChunkPos, World, chunk::Chunk};
 use glam::IVec3;
 
-/// Leaves, and the twigs that they are in winter.
-const SHED: [(Block, Block); 3] = [
-    (Block::BirchLeaves, Block::BirchTwigs),
-    (Block::LarchLeaves, Block::LarchTwigs),
-    (Block::LarchCones, Block::LarchTwigCones),
-];
-
-impl Block {
-    /// Leaves that are gone in winter, but for the twigs, or those twigs.
-    pub fn is_shed(self) -> bool {
-        SHED.iter().any(|(leaves, twigs)| self == *leaves || self == *twigs)
-    }
-
-    /// Whether it's what's left of leaves in winter. Rain and snow fall through.
-    pub fn is_twigs(self) -> bool {
-        SHED.iter().any(|(_, twigs)| self == *twigs)
-    }
-
-    /// The leaves that twigs have in summer. Anything else is as it is.
-    pub fn in_leaf(self) -> Self {
-        SHED.iter().find(|(_, twigs)| self == *twigs).map_or(self, |(leaves, _)| *leaves)
-    }
-
-    /// The other way around.
-    fn without_leaves(self) -> Self {
-        SHED.iter().find(|(leaves, _)| self == *leaves).map_or(self, |(_, twigs)| *twigs)
-    }
-}
-
 /// Whether leaves in a place are twigs, when that share of all are.
 fn is_bare(seed: u32, p: IVec3, share: f32) -> bool {
     place_hash01(seed ^ 0x7716 ^ (p.y as u32) << 16, p.x, p.z) < share
@@ -81,7 +52,7 @@ mod tests {
 
     #[test]
     fn only_twigs_let_rain_and_snow_by() {
-        for (leaves, twigs) in SHED {
+        for (leaves, twigs) in taiga_matter::twigs::SHED {
             assert!(!lets_snow_by(leaves) && leaves.stops_rain(), "{leaves:?}");
             assert!(lets_snow_by(twigs) && !twigs.stops_rain(), "{twigs:?}");
             assert_eq!((leaves.without_leaves(), twigs.in_leaf()), (twigs, leaves));

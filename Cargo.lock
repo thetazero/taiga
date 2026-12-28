@@ -3029,6 +3029,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "taiga-matter"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+]
+
+[[package]]
 name = "taiga-metrics"
 version = "0.1.0"
 
@@ -3057,6 +3065,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "socket2",
+ "taiga-matter",
  "taiga-metrics",
  "thread-priority",
  "zstd",

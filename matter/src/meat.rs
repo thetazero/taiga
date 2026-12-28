@@ -53,7 +53,7 @@ impl Piece {
     }
 
     /// The pieces that something with so many kcal is cut up into, and how many: the biggest that there's a whole one of.
-    pub(crate) fn cut_from(kcal: f32) -> (Self, u32) {
+    pub fn cut_from(kcal: f32) -> (Self, u32) {
         let piece = Self::ALL.into_iter().rev().find(|piece| kcal >= piece.kcal()).unwrap_or(Piece::Tiny);
         (piece, (kcal / piece.kcal()).round() as u32)
     }
@@ -98,12 +98,12 @@ impl Meat {
         piece
     }
 
-    pub(crate) fn name(self, cure: Cure) -> &'static str {
+    pub fn name(self, cure: Cure) -> &'static str {
         names!(self, cure, Tiny "tiny", Small "small", Medium "medium", Large "large")
     }
 
     /// How many kcal a player gets from it.
-    pub(crate) fn food(self, cure: Cure) -> f32 {
+    pub fn food(self, cure: Cure) -> f32 {
         let share = match cure {
             Cure::Roast => 1.0,
             Cure::Raw => RAW,
@@ -114,14 +114,14 @@ impl Meat {
     }
 
     /// Smoked and dried, it has lost its water.
-    pub(crate) fn weight(self, cure: Cure) -> f32 {
+    pub fn weight(self, cure: Cure) -> f32 {
         let per_kcal = if matches!(cure, Cure::Smoked | Cure::Dried) { 0.025 } else { 0.05 } / Piece::Medium.kcal();
         self.piece().kcal() * per_kcal
     }
 }
 
 /// What meat is now that worlds were saved with before it came in sizes, like "raw meat" or "roast rat".
-pub(crate) fn once_named(name: &str) -> Option<Item> {
+pub fn once_named(name: &str) -> Option<Item> {
     let (first, last) = name.split_once(' ')?;
     let (cure, of) = match Cure::named(first) {
         Some(cure) => (cure, last),
@@ -160,12 +160,6 @@ mod tests {
         let cuts = [4.0, 26.0, 390.0, 3600.0, 140_000.0].map(Piece::cut_from);
         let expected = [(Piece::Tiny, 0), (Piece::Tiny, 3), (Piece::Small, 4), (Piece::Medium, 4), (Piece::Large, 14)];
         assert_eq!(cuts, expected);
-    }
-
-    #[test]
-    fn no_piece_is_more_than_a_player_can_eat() {
-        let most = Meat::Game(Piece::Large).food(Cure::Roast);
-        assert!(crate::Vitals::filled_by(most) < 60.0);
     }
 
     #[test]

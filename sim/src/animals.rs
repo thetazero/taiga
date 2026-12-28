@@ -3359,7 +3359,7 @@ mod tests {
         sim.inventory.send_across(0);
         let armored = hurts(&mut sim);
         assert!((bare / armored - 1.2).abs() < 0.01, "{bare} {armored}");
-        assert!(sim.inventory.condition_in(crate::item::ARMOR) < Some(1.0));
+        assert!(sim.inventory.condition_in(crate::ARMOR) < Some(1.0));
         sim.world.set(there + IVec3::Y, Block::PackedSnow);
         assert!(!sim.bite(&wolf, sim.id));
     }

@@ -1196,7 +1196,7 @@ pub fn take(options: &mut Options) {
             for &item in has {
                 let slot = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");
                 sim.inventory.add(item, 1);
-                if item.worn_in().is_some() {
+                if taiga_sim::worn_in(item).is_some() {
                     sim.inventory.send_across(slot);
                 }
             }
