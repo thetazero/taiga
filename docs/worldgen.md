@@ -62,6 +62,8 @@ Trees grow where the soil suits them, and as high as it lets them:
 - **Larch:** wet, poor soil, like bogs.
 - **Birch:** rich soil, and where there's light.
 
+Pines and larches slowly become **giants**, with a trunk that's 2 by 2, where they have lots of room and good soil: no other living tree within 12 blocks, five blocks of soil that's as wet as they like and isn't poor, and level ground for the trunk. Nothing about it is random, and it's the same for those that were planted. New land has the ones that would be giants already, about two per square kilometer. Close to the tree line, there are none. See `sim/src/giants.rs`.
+
 Reeds stand in dense patches on soft ground at the waterline: banks, shores and the pools of bogs, but not in tundra.
 
 ## What's in the ground
