@@ -645,6 +645,9 @@ impl Sim {
     /// What's in hand was used, or a door, as the player's client says. Returns whether it's still for that to say: something else
     /// may be there by now.
     fn use_as_told(&mut self, used: Use) -> bool {
+        if !(used.yaw + used.pitch).is_finite() {
+            return false;
+        }
         self.standing(Motion::of(&self.player), (used.yaw, used.pitch), |sim| {
             let is_told = sim.click(Some(used.target), used.pressed).is_some_and(|click| click.is_done_ahead());
             if !is_told {
@@ -1600,6 +1603,15 @@ mod tests {
     use super::*;
     use crate::milk::Vessel;
     use crate::{Cure, Meat, Piece};
+
+    #[test]
+    fn nobody_can_be_told_to_look_nowhere() {
+        let mut sim = crate::made::sim(1, 1);
+        let pos = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+        let target = Target { pos, front: pos + IVec3::Y };
+        assert!(!sim.use_as_told(Use { target, pressed: true, yaw: f32::NAN, pitch: 0.0 }));
+        assert!(sim.player.yaw.is_finite());
+    }
 
     #[test]
     fn water_around_a_block_is_seen_past_it_and_not_from_within() {

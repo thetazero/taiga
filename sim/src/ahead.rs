@@ -25,8 +25,6 @@ pub(crate) struct Ahead {
     /// How many of those are in `Sim::drops`, at the end.
     shown: usize,
     struck: Vec<Struck>,
-    /// What's to be heard next that the server doesn't tell of.
-    untold: Vec<Noise>,
     /// What's to be heard next.
     noises: Vec<Noise>,
     /// What was heard already, and how many seconds ago.
@@ -67,11 +65,6 @@ impl Ahead {
         Some(Noise::new(Sound::Strike, at, 1.0))
     }
 
-    /// The player's hands made these noises, which the server doesn't tell their client of: see `Noise::foretold`.
-    pub fn hear(&mut self, noises: impl IntoIterator<Item = Noise>) {
-        self.untold.extend(noises);
-    }
-
     /// Before there's news.
     pub fn take_back(&mut self, sim: &mut Sim) {
         let left = sim.drops.len().saturating_sub(std::mem::take(&mut self.shown));
@@ -109,7 +102,6 @@ impl Ahead {
             self.heard.extend(sim.noises[told..].iter().map(|noise| (*noise, 0.0)));
         }
         sim.noises.extend(mine);
-        sim.noises.append(&mut self.untold);
         for struck in &self.struck {
             let is_it = |a: &&mut crate::Animal| a.tag() == struck.tag && struck.tag != 0;
             // As the server has it, it would have been later, and it would flash again.

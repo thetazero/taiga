@@ -120,12 +120,14 @@ pub(crate) struct Step {
     pub ago: u32,
     /// What else they did after this and before the next one, in order.
     pub then: Vec<Later>,
+    /// Whether they were still in bed, in a tick in which they woke up.
+    pub asleep: bool,
 }
 
 impl Step {
     /// A step of someone who's right here.
     pub fn here(input: Input) -> Self {
-        Self { input, went: None, way: (0.0, 0.0), did: Did::default(), ago: 0, then: Vec::new() }
+        Self { input, went: None, way: (0.0, 0.0), did: Did::default(), ago: 0, then: Vec::new(), asleep: false }
     }
 }
 
@@ -619,14 +621,18 @@ impl Sim {
         self.away.push(person);
     }
 
-    /// Have the player be done with everything, before they go.
-    fn finish_up(&mut self) {
-        // They may have gone on since the last tick.
+    /// Do what they did since the last tick, without another.
+    pub(crate) fn catch_up(&mut self) {
         self.add_up_input();
         if self.is_up() {
             self.take_steps();
         }
         self.do_steps();
+    }
+
+    /// Have the player be done with everything, before they go.
+    fn finish_up(&mut self) {
+        self.catch_up();
         if self.player.is_spectating() {
             self.player.spectate();
         }
@@ -710,15 +716,16 @@ impl Sim {
     pub(crate) fn do_steps(&mut self) {
         let mut last = self.player.previous_pos;
         let mut is_moved = false;
-        for Step { input, went, way, did, ago, then } in std::mem::take(&mut self.steps) {
+        for Step { input, went, way, did, ago, then, asleep } in std::mem::take(&mut self.steps) {
             let now = (Motion::of(&self.player), (self.player.yaw, self.player.pitch));
             // If something else moved them since, like a chair that they sat down on, their client didn't know.
             let told = went.map(|w| w.0).filter(|w| !is_moved && (w.is_near(last) || w.is_near(self.player.pos)));
             let from = told.unwrap_or(now.0);
             last = from.pos;
             let is_known = went.is_some() && !is_moved;
-            self.hands.limits.step(input.dig);
-            if self.is_up() && self.sleep.is_none() {
+            // Whoever says that they took more steps than there was time for does nothing in those.
+            let has_time = self.hands.limits.step(input.dig);
+            if has_time && !asleep && self.is_up() && self.sleep.is_none() {
                 self.standing(from, if is_known { way } else { now.1 }, |sim| sim.use_hands_as(&input, &did, ago));
             }
             for Later { action, way, ago } in then {

@@ -31,7 +31,7 @@ pub(crate) enum Doing {
 pub(crate) struct Limits {
     /// Seconds for which they can have been doing each since they were last through with it. Less than 0 if that was early.
     spent: [f32; 4],
-    /// Seconds that passed here, and that steps didn't take yet.
+    /// Seconds that passed here, and that steps didn't take yet. Less than 0 if they were early.
     passed: f32,
 }
 
@@ -49,15 +49,18 @@ impl Limits {
         self.passed = (self.passed + seconds).min(SAVES);
     }
 
-    /// They took a step, which takes no longer than what passed here.
-    pub fn step(&mut self, digs: bool) {
-        let time = self.passed.min(TICK);
-        self.passed -= time;
-        self.spent.iter_mut().for_each(|spent| *spent = (*spent + time).min(LONG));
+    /// They took a step. Returns whether there was time for it, or else it doesn't count.
+    pub fn step(&mut self, digs: bool) -> bool {
+        if self.passed - TICK < -EARLY {
+            return false;
+        }
+        self.passed -= TICK;
+        self.spent.iter_mut().for_each(|spent| *spent = (*spent + TICK).min(LONG));
         if !digs {
             let dug = &mut self.spent[Doing::Dig as usize];
             *dug = dug.min(0.0);
         }
+        true
     }
 
     /// Whether they can be through with something now that takes so many seconds. If so, they are.
@@ -118,8 +121,9 @@ mod tests {
             limits.step(false);
         });
         assert!(!limits.allow(Doing::Dig, 0.5));
-        (0..600).for_each(|_| limits.step(true));
-        assert!(!limits.allow(Doing::Dig, 0.5));
+        let more = (0..600).filter(|_| limits.step(false)).count();
+        assert!(more as f32 * TICK <= EARLY, "{more} steps too many count");
+        assert!(!limits.step(true));
     }
 
     #[test]

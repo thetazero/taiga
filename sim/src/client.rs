@@ -14,8 +14,8 @@ use crate::server::{self, Link, Request, Start};
 use crate::torches::Placed;
 use crate::world::Change;
 use crate::{
-    Action, Character, Chest, ChunkPos, Forced, Input, Inventory, Key, Me, OpenChest, Player, PlayerId, Point, Sim,
-    TICK, Waypoint,
+    Action, Character, Chest, ChunkPos, Forced, Input, Inventory, Key, Me, Noise, OpenChest, Player, PlayerId, Point,
+    Sim, TICK, Waypoint,
 };
 use glam::{IVec2, IVec3};
 use std::collections::VecDeque;
@@ -56,6 +56,8 @@ pub struct Seen {
     real: Option<(Point, Point)>,
     /// What the player hit, threw and shot, as far as that's `unheard`.
     blows: Ahead,
+    /// What the player's hands made heard just now, and the server doesn't tell of: see `Noise::foretold`.
+    untold: Vec<Noise>,
     /// Where the player just put up a sign.
     new_sign: Option<IVec3>,
 }
@@ -153,6 +155,7 @@ impl Seen {
             ahead: Vec::new(),
             real: None,
             blows: Ahead::default(),
+            untold: Vec::new(),
             new_sign: None,
         }
     }
@@ -251,7 +254,7 @@ impl Seen {
         if let Some(used) = &used {
             self.new_sign = own.use_ahead(sim, used, from).or(self.new_sign);
         }
-        self.blows.hear(sim.noises.drain(heard..));
+        self.untold.extend(sim.noises.drain(heard..));
         self.ahead.extend_from_slice(&sim.world.log()[logged..]);
         Did { blow, dug, used }
     }
@@ -518,6 +521,13 @@ impl Client {
             }
             // If one is still due, it can't be taken yet, so the player stands still at the end of the last.
             self.since_step = self.since_step.min(TICK);
+        }
+        // At once, as the next news may be long in coming.
+        if !self.seen.untold.is_empty() {
+            let untold = std::mem::take(&mut self.seen.untold);
+            let told = std::mem::replace(&mut self.seen.sim.noises, untold);
+            hear(&self.seen);
+            self.seen.sim.noises = told;
         }
         self.seen.show(self.since_step / TICK, self.between());
         if !waits {
@@ -2223,6 +2233,32 @@ mod tests {
         let mut aimed = client.player.clone();
         aimed.look_at(at);
         client.act(Action::Look { right: aimed.yaw - client.player.yaw, up: aimed.pitch - client.player.pitch });
+    }
+
+    #[test]
+    fn digging_is_heard_at_once_while_the_connection_stalls() {
+        let (mut party, who, at) = digger(Some(0.05));
+        stall(&mut party, who, 3.0);
+        party.play(0.2);
+        party.all[who].heard.clear();
+        dig_out(&mut party, who, at);
+        let breaks = |party: &Party| party.all[who].heard.iter().filter(|s| matches!(s, Sound::Break(_))).count();
+        assert_eq!(breaks(&party), 1);
+        party.play(4.0);
+        assert_eq!(breaks(&party), 1, "not again later");
+    }
+
+    #[test]
+    fn what_they_did_last_is_done_before_it_is_saved() {
+        let mut party = Party::new(calm());
+        party.play(0.5);
+        party.server.sim.inventory.add(Item::Rock, 3);
+        let slot = party.server.sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == Item::Rock));
+        party.server.sim.inventory.select(slot.unwrap());
+        let step = party.all[0].client.seen.step(Input::default());
+        let last = [Request::Act(step), Request::Act(Action::Throw { all: true }), Request::Finish { leave: false }];
+        last.into_iter().for_each(|request| party.server.hear(Heard::Said(HERE, request)));
+        assert_eq!(party.server.sim.inventory.count(Item::Rock), 0);
     }
 
     #[test]

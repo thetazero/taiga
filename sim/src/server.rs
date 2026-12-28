@@ -940,7 +940,12 @@ impl Server {
             Request::Finish { leave } => {
                 // Whatever they did before that is to be saved too.
                 for connection in &mut self.connections {
-                    self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
+                    self.sim.as_player(connection.player, |sim| {
+                        connection.act(sim, usize::MAX);
+                        if sim.has_steps() {
+                            sim.catch_up();
+                        }
+                    });
                 }
                 let finished = self.finish_saving();
                 if leave && finished.is_ok() {
