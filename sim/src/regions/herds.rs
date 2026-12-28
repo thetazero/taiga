@@ -448,6 +448,9 @@ impl Regions {
             self.herds[i].along += 1;
         } else if !out && herd.along > 0 {
             self.herds[i].along -= 1;
+        } else if out && herd.here > 0 {
+            // Real ones find out by themselves whether they get at enough, and go south if not. The numbers don't know of
+            // food that's too deep in snow, and would send them back to it.
         } else if let Some(to) = self.better(herd.kind, herd.at(), out) {
             let herd = &mut self.herds[i];
             // In summer that's where it leaves from. In winter it has to find its way back, but not in circles.
@@ -758,6 +761,19 @@ mod tests {
         assert_eq!(world.herds[0].at(), 300);
         (world.herds[0].route, world.herds[0].along) = (vec![1900], 0);
         assert!(!world.go_south(tag), "there's no land farther south");
+    }
+
+    #[test]
+    fn numbers_dont_send_a_real_herd_elsewhere_in_winter() {
+        let mut world = strip(10.0);
+        let mut at = |here: u32, out: bool| {
+            (world.herds[0].route, world.herds[0].along, world.herds[0].here) = (vec![300], 0, here);
+            // There's only something left farther south.
+            [200, 300].iter().for_each(|&r: &usize| world.all[r].has[..FOOD].fill(0.0));
+            world.step(0, out);
+            world.herds[0].at()
+        };
+        assert_eq!([(0, true), (5, true), (5, false)].map(|(here, out)| at(here, out)), [400, 300, 400]);
     }
 
     #[test]

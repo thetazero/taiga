@@ -214,8 +214,14 @@ mod tests {
         assert!(farthest(&world).unwrap() > 8.0);
     }
 
+    /// Whether the last two places on a way are on loaded land.
+    fn loaded_at_the_end(world: &World, way: &[Flat]) -> [bool; 2] {
+        let ends = way.last_chunk::<2>().expect("it's long");
+        ends.map(|at| world.is_loaded_at((at - Flat::default()).floor().as_ivec2()))
+    }
+
     #[test]
-    fn it_only_has_to_get_near_a_goal_and_ends_where_loaded_land_does() {
+    fn it_only_has_to_get_near_a_goal_and_ends_beyond_loaded_land() {
         let (world, y) = floor();
         let from = crate::paths::center(IVec3::new(-10, y, 0));
         let gait = Animal::at(Kind::Deer, from).gait();
@@ -223,9 +229,8 @@ mod tests {
         // It can't get down from the floor.
         assert_eq!([4.0, 12.0].map(|near| to(HALF as f32 + 10.0, near).is_some()), [false, true]);
         let below = crate::paths::center(IVec3::new(0, made::GROUND + 1, 0));
-        let end = *world.way_over_land(&gait, below, Vec2::new(500.0, 0.0).into(), 1.0).0.unwrap().last().unwrap();
-        let end = ChunkPos::of_block((end - Flat::default()).x as i32, (end - Flat::default()).y as i32);
-        assert!(world.chunk(end).is_some() && world.chunk(ChunkPos::new(end.x + 1, end.z)).is_none());
+        let way = world.way_over_land(&gait, below, Vec2::new(500.0, 0.0).into(), 1.0).0.unwrap();
+        assert_eq!(loaded_at_the_end(&world, &way), [true, false], "it leads over the edge");
     }
 
     #[test]
@@ -241,9 +246,7 @@ mod tests {
         let from = crate::paths::center(IVec3::new(2, y, 0));
         let gait = Animal::at(Kind::Deer, from).gait();
         let way = world.way_over_land(&gait, from, Vec2::new(500.0, 0.0).into(), 1.0).0.expect("there's a way");
-        let end = (*way.last().unwrap() - Flat::default()).floor().as_ivec2();
-        let beside = SIDES.map(|(x, z)| end + IVec2::new(x, z));
-        assert!(world.is_loaded_at(end) && beside.into_iter().any(|p| !world.is_loaded_at(p)), "{end}");
+        assert_eq!(loaded_at_the_end(&world, &way), [true, false]);
     }
 
     #[test]
