@@ -1,8 +1,9 @@
 //! How animals get tame. A wild one only takes food from someone's hand when it's hungry, so whoever wants it pens it in where
-//! nothing grows, and waits. Each meal fills one of its hearts, and it's tame once they're all full: see `tame`. That takes one
-//! meal of most kinds, and several of those that are worth more. After each, it's a while until it takes the next.
+//! nothing grows, and waits. Each of its hearts takes a set amount of food to fill, and it's tame once they're all full: see
+//! `tame`. Most kinds have one, and those that are worth more have several. Once it's no longer hungry, it keeps what it has
+//! of them, and eats on when it's hungry again.
 //!
-//! From the first bite on, players see its hearts, and when it's hungry again. The more of them are full, the closer it
+//! From the first bite on, players see its hearts, and when it's hungry. The more of them are full, the closer it
 //! lets players get. Once one is, it stays where it is when the players are away, like tame ones, and isn't in a herd any more.
 //! If a player hits it, they're all empty again.
 
@@ -10,35 +11,31 @@ use crate::animals::{Animal, Kind};
 use crate::ecology::HUNGRY;
 use crate::young::Life;
 
-/// How much food a meal is, of what it needs in a day. It's far less than what it lacks, so that it's no work to feed a moose.
-const MEAL: f32 = 0.1;
-/// For how many days it takes no more after one.
-const SATED: f32 = 0.5;
+/// How much food fills a heart, of what it needs in a day.
+const HEART: f32 = 0.1;
 
 impl Kind {
-    /// How many meals it takes until it's tame, which is how many hearts it has.
+    /// How many hearts it has, which are all full once it's tame.
     pub fn hearts(self) -> u8 {
         if matches!(self, Kind::Moose | Kind::Wolf) { 5 } else { 1 }
     }
 }
 
 impl Life {
-    /// Whether it's tame, or has had a whole meal from someone's hand. Then it's no longer one of the wild ones, and stays.
+    /// Whether it's tame, or has a full heart. Then it's no longer one of the wild ones, and stays.
     pub fn is_kept(&self) -> bool {
         self.tame || self.hearts >= 1.0
     }
 
     pub(crate) fn turn_wild(&mut self) {
-        (self.tame, self.hearts, self.sated) = (false, 0.0, 0.0);
+        (self.tame, self.hearts) = (false, 0.0);
     }
 }
 
 impl Animal {
     /// Whether it would take food from someone's hand if it isn't tame.
     pub(crate) fn takes_food(&self) -> bool {
-        // It finishes a meal that it began when it was just hungry enough.
-        let rest = if self.life.hearts.fract() > 0.0 { MEAL / self.kind.species().endures } else { 0.0 };
-        self.life.sated <= 0.0 && self.food < HUNGRY + rest
+        self.food < HUNGRY
     }
 
     /// How near it lets players come, of how near a wild one does: 1 is as wary as that, and 0 is tame.
@@ -51,14 +48,9 @@ impl Animal {
         if self.life.tame {
             return;
         }
-        let had = self.life.hearts.floor();
-        // However much there's in a piece, it's one meal.
-        self.life.hearts = (self.life.hearts + fills * self.kind.species().endures / MEAL).min(had + 1.0);
-        if self.life.hearts > had && self.life.hearts.fract() == 0.0 {
-            self.life.sated = SATED;
-        }
+        self.life.hearts += fills * self.kind.species().endures / HEART;
         if self.life.hearts >= self.kind.hearts().into() {
-            (self.life.tame, self.life.hearts, self.life.sated) = (true, 0.0, 0.0);
+            (self.life.tame, self.life.hearts) = (true, 0.0);
         }
     }
 }
@@ -89,42 +81,32 @@ mod tests {
     }
 
     #[test]
-    fn moose_take_five_meals_and_others_one() {
-        for (kind, meals, hay) in [
-            (Kind::Moose, 5, 30..60),
-            (Kind::Deer, 1, 5..15),
-            (Kind::Sheep, 1, 1..15),
-            (Kind::Goose, 1, 1..3),
-            (Kind::Hare, 1, 1..4),
+    fn moose_take_five_hearts_of_food_and_others_one() {
+        for (kind, hay) in [
+            (Kind::Moose, 150..250),
+            (Kind::Deer, 5..15),
+            (Kind::Sheep, 1..15),
+            (Kind::Goose, 1..3),
+            (Kind::Hare, 1..4),
         ] {
-            let mut animal = wild(kind, 0.6);
-            for meal in 1..=meals {
-                assert!(!animal.life.tame, "{kind:?} before meal {meal}");
-                let pieces = feed(&mut animal);
-                assert!(hay.contains(&pieces), "{kind:?} ate {pieces}");
-                assert!(animal.life.tame || animal.life.hearts == meal as f32);
-                assert_eq!(feed(&mut animal), 0, "it isn't hungry");
-                animal.life.sated = 0.0;
-            }
-            assert!(animal.life.tame, "{kind:?}");
+            let mut animal = wild(kind, 0.3);
+            let pieces = feed(&mut animal);
+            assert!(animal.life.tame && hay.contains(&pieces), "{kind:?} ate {pieces}");
         }
     }
 
     #[test]
-    fn a_wild_one_only_takes_food_when_it_is_hungry() {
-        assert!(!wild(Kind::Deer, HUNGRY + 0.01).takes_food() && wild(Kind::Deer, HUNGRY - 0.01).takes_food());
-        // Also the rest of a meal.
-        let mut moose = wild(Kind::Moose, HUNGRY - 1e-4);
+    fn it_only_takes_food_while_it_is_hungry_and_keeps_its_hearts() {
+        assert_eq!(feed(&mut wild(Kind::Moose, HUNGRY)), 0);
+        let heart = HEART / Kind::Moose.species().endures;
+        let mut moose = wild(Kind::Moose, HUNGRY - heart * 1.5);
         feed(&mut moose);
-        assert_eq!(moose.life.hearts, 1.0);
-        assert!(moose.food > HUNGRY);
-    }
-
-    #[test]
-    fn a_big_piece_is_only_one_meal() {
-        let mut moose = wild(Kind::Moose, 0.5);
-        moose.trust(0.5);
-        assert_eq!(moose.life.hearts, 1.0);
+        let had = moose.life.hearts;
+        assert!((1.4..1.7).contains(&had) && !moose.life.tame, "{had}");
+        assert_eq!(feed(&mut moose), 0);
+        moose.food = HUNGRY - heart;
+        feed(&mut moose);
+        assert!(moose.life.hearts > had + 0.9);
     }
 
     #[test]
@@ -149,11 +131,11 @@ mod tests {
         use crate::damage::{Harm, Victim};
         let mut sim = made::sim(1, 1);
         let mut moose = Animal::at(Kind::Moose, sim.player.pos);
-        (moose.life.hearts, moose.life.sated) = (3.0, 0.3);
+        moose.life.hearts = 3.0;
         sim.animals.all = vec![moose];
         sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.id, sim.player.pos, Vec3::X));
         let life = sim.animals.all[0].life;
-        assert_eq!((life.hearts, life.sated, life.is_kept()), (0.0, 0.0, false));
+        assert_eq!((life.hearts, life.is_kept()), (0.0, false));
     }
 
     #[test]
@@ -162,7 +144,7 @@ mod tests {
         assert!(!moose.wants_food(), "nobody has fed it yet");
         moose.life.hearts = 1.0;
         assert!(moose.wants_food());
-        moose.life.sated = 0.1;
+        moose.food = HUNGRY;
         assert!(!moose.wants_food());
     }
 }

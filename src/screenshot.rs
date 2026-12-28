@@ -204,7 +204,7 @@ pub struct Options {
     /// Whether the player rides the first moose that's grown, and the first friends the others, or friends all of them. They're
     /// tame then, and saddled.
     animals_ridden: Option<bool>,
-    /// How many hearts those have, with a part of one for what they had of a meal, while they aren't tame.
+    /// How many hearts those have, with a part of one for what they had of the next, while they aren't tame.
     animals_hearts: Option<f32>,
     /// Whether grown moose are tame, and have a saddle on.
     animals_saddled: bool,

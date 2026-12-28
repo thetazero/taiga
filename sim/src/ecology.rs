@@ -566,7 +566,6 @@ fn hibernate(animal: &mut Animal, time: f64) {
 fn grow(animal: &mut Animal) {
     let before = animal.life.health(animal.kind);
     animal.life.age += DAYS;
-    animal.life.sated = (animal.life.sated - DAYS).max(0.0);
     animal.health *= animal.life.health(animal.kind) / before;
 }
 

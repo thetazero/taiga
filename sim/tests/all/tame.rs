@@ -76,7 +76,7 @@ fn feed(sim: &mut Sim, seconds: u32) {
 }
 
 #[test]
-fn one_that_has_had_its_meal_is_tame() {
+fn one_that_is_fed_enough_is_tame() {
     for (kind, item) in [
         (Kind::Deer, common::BERRIES),
         (Kind::Goose, Item::Grain),
@@ -92,11 +92,11 @@ fn one_that_has_had_its_meal_is_tame() {
         let left = sim.inventory.count(item);
         assert!((30..50).contains(&left), "{left}");
         assert!(sim.animals.all[0].food > 0.5 && sim.vitals.food <= 50.0);
-        pen(&mut sim, feet, Block::Air);
         // It stays, also by someone who holds out nothing, and comes along with whoever does.
         sim.inventory.take(item, left);
         wait(&mut sim, 3.0);
         assert!(sim.animals.all[0].pos.distance(sim.player.pos) < 7.0, "{kind:?}");
+        pen(&mut sim, feet, Block::Air);
         sim.inventory.add(item, 1);
         sim.player.pos += Vec3::Z * 8.0;
         wait(&mut sim, 8.0);
@@ -110,13 +110,12 @@ fn a_moose_with_one_heart_is_still_there_after_the_player_was_away_and_after_loa
     sim.inventory.add(Item::Fiber, 64);
     sim.animals.all[0].food = 0.5;
     pen(&mut sim, feet, Block::Planks);
-    // For longer than it takes to eat a meal.
     feed(&mut sim, 20);
-    let left = sim.inventory.count(Item::Fiber);
-    assert!(left > 0 && left < 64, "it's hungry for no more than one meal: {left}");
+    let had = sim.animals.all[0].life.hearts;
+    assert!((1.0..2.0).contains(&had), "{had} at {}", sim.animals.all[0].pos - Point::from(feet.as_vec3()));
     sim.animals.spawning = true;
     let is_there = |sim: &Sim| {
-        let is_it = |a: &Animal| a.kind == Kind::Moose && a.life.hearts == 1.0 && !a.life.tame;
+        let is_it = |a: &Animal| a.kind == Kind::Moose && a.life.hearts == had && !a.life.tame;
         sim.animals.all.iter().any(|a| is_it(a) && a.pos.distance(feet.as_vec3()) < 7.0)
     };
     assert!(is_there(&sim));

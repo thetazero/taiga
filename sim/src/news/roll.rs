@@ -105,13 +105,13 @@ fn read_some(from: &mut In) -> Option<Row> {
 }
 
 /// What can become different of an animal that does nothing, as when it's cold, heals, or someone feeds, milks, shears or saddles it.
-type Undergoes = ([f32; 8], [bool; 6], Option<IVec3>, Option<Block>);
+type Undergoes = ([f32; 7], [bool; 6], Option<IVec3>, Option<Block>);
 
 fn undergoes(animal: &Animal) -> Undergoes {
     let Animal { health, food, cut, asleep, hibernating, in_nest, eaten, home, carries, .. } = *animal;
     let life = &animal.life;
     (
-        [health, food, cut, life.age, life.milk, life.shorn, life.hearts, life.sated],
+        [health, food, cut, life.age, life.milk, life.shorn, life.hearts],
         [life.tame, life.saddled, asleep, hibernating, in_nest, eaten],
         home,
         carries,

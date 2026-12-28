@@ -86,7 +86,7 @@ fn goes_for_fodder(food: f32, in_harness: bool) -> f32 {
 }
 
 impl Animal {
-    /// Whether it's tame and very hungry, or would take its next meal on the way to that. A tame one that eats from a crate
+    /// Whether it's tame and very hungry, or on the way to that and hungry. A tame one that eats from a crate
     /// near it stops well above that.
     pub fn wants_food(&self) -> bool {
         let wants = if self.life.tame { self.food < GOES_BACK } else { self.life.hearts > 0.0 && self.takes_food() };

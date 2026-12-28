@@ -1,6 +1,6 @@
 //! What tame animals are called, just above them, and what they're missing, on a sign above that: a picture of hay if one
 //! is hungry, and otherwise of the bed that one without any needs. Those on the way to getting tame have their hearts there
-//! instead of a name, and the hay once they take their next meal.
+//! instead of a name, and the hay when they're hungry.
 
 use crate::animals;
 use crate::hud;
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!((hearts(&moose), need(&moose)), (None, None));
         moose.life.hearts = 2.0;
         assert_eq!((hearts(&moose), need(&moose)), (Some((5, 2.0)), Some(Item::Fiber)));
-        moose.life.sated = 0.2;
+        moose.food = 0.8;
         assert_eq!((hearts(&moose), need(&moose)), (Some((5, 2.0)), None), "it isn't hungry again yet");
         moose.life.tame = true;
         assert_eq!(hearts(&moose), None);
