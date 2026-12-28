@@ -118,7 +118,7 @@ impl Room {
     }
 
     /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some, and `doors` are those of
-    /// its own that lead to where there's less at that height. Returns how much goes through each of them, and to where.
+    /// its own that lead to where it isn't full of it at that height. Returns how much goes through each of them, and to where.
     pub(super) fn fill(
         &mut self,
         before: impl Iterator<Item = IVec3>,

@@ -324,10 +324,10 @@ impl Heat {
             // So does its smoke.
             room.smoke = smoky.iter().map(|old| old.smoke_for(world, room)).sum();
         }
-        let lets_smoke_by = |room: &Room, &(p, beyond): &(IVec3, IVec3)| {
-            self.in_rooms.get(&beyond).is_some_and(|&i| rooms[i].smoke_by(beyond) < room.smoke_by(p))
+        let lets_smoke_by = |&(_, beyond): &(IVec3, IVec3)| {
+            self.in_rooms.get(&beyond).is_some_and(|&i| rooms[i].smoke_by(beyond) < 1.0)
         };
-        let open = |room: &Room| room.doors.iter().copied().filter(|door| lets_smoke_by(room, door)).collect();
+        let open = |room: &Room| room.doors.iter().copied().filter(lets_smoke_by).collect();
         let doors: Vec<Vec<_>> = rooms.iter().map(open).collect();
         let mut goes = Vec::new();
         for (room, doors) in rooms.iter_mut().zip(doors) {
@@ -718,6 +718,26 @@ mod tests {
         assert!(shut[0] > 26.0 && shut[1] == 0.0, "{shut:?}");
         assert!(open[1] > 20.0, "{open:?}");
         assert!(out[0] < 15.0 && out[1] < 2.0, "{out:?}");
+    }
+
+    #[test]
+    fn smoke_goes_through_an_open_door_by_the_fire_and_not_up_into_a_loft() {
+        let (mut sim, rooms) = row(&[true]);
+        // Where the fire is, the ceiling is as low as the door, and there's a loft at the far end. The next room has a chimney.
+        for (x, z) in (-2..2_i32).flat_map(|x| (-2..3_i32).map(move |z| (x, z))) {
+            for y in 1..6 {
+                let is_loft = x == -1 && z.abs() < 2 && y < 5;
+                let block = if is_loft { Block::Air } else { Block::Planks };
+                sim.world.set(rooms[0] + IVec3::new(x, y, z), block);
+            }
+        }
+        (2..40).for_each(|y| sim.world.set(rooms[1] + IVec3::Y * y, Block::Air));
+        let fire = rooms[0] + IVec3::X;
+        let warm = Warm { pos: fire, heat: 0.0, flame: None, smoke: 1.0, in_burrow: false, waits: false };
+        let mut heat = Heat::default();
+        pass(&mut heat, &sim, 60, &rooms[..1], &[warm]);
+        let room = heat.room_at(rooms[0]).expect("it's a room");
+        assert!(room.cells.len() > 27 && room.smoke < 3.0, "{} of {}", room.smoke, room.cells.len());
     }
 
     #[test]
