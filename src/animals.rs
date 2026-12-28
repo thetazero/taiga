@@ -78,6 +78,7 @@ fn harness(kind: Kind) -> ((f32, f32), f32) {
 /// block. A chick has it under its head.
 const COLLAR_ALONG: (f32, f32) = (0.42, 0.62);
 const HARE_COLLAR_ALONG: (f32, f32) = (0.24, 0.4);
+const WOLF_COLLAR_ALONG: (f32, f32) = (0.66, 0.86);
 const COLLAR_THICK: f32 = 0.45;
 const CHICK_COLLAR: ([f32; 3], [f32; 3]) = ([-1.75, 2.9, -3.25], [1.75, 3.6, 0.05]);
 
@@ -1258,17 +1259,17 @@ fn neck(animal: &Animal) -> Option<(usize, (f32, f32))> {
         Kind::Deer | Kind::Moose => Some((1, COLLAR_ALONG)),
         Kind::Sheep => Some((if has_fleece(animal) { FLEECE + 1 } else { 1 }, COLLAR_ALONG)),
         Kind::Goose => Some((3, COLLAR_ALONG)),
-        // Its mane.
-        Kind::Wolf => Some((1, COLLAR_ALONG)),
+        // Its mane, just behind the head.
+        Kind::Wolf => Some((1, WOLF_COLLAR_ALONG)),
         // It's all head, so that's behind the eyes.
         Kind::Hare => Some((1, HARE_COLLAR_ALONG)),
         _ => None,
     }
 }
 
-/// The collar around a neck, whichever way that is stretched.
-fn collar(min: Vec3, max: Vec3, (from, to): (f32, f32)) -> (Vec3, Vec3) {
-    let along = if max.y - min.y > max.z - min.z { Vec3::Y } else { Vec3::Z };
+/// The collar around a neck, whichever way that is stretched. The mane of a wolf goes ahead, though it's higher than it's long.
+fn collar(kind: Kind, min: Vec3, max: Vec3, (from, to): (f32, f32)) -> (Vec3, Vec3) {
+    let along = if kind != Kind::Wolf && max.y - min.y > max.z - min.z { Vec3::Y } else { Vec3::Z };
     // From the shoulders to the head, which is up or ahead.
     let (from, to) = if along == Vec3::Y { (from, to) } else { (1.0 - to, 1.0 - from) };
     let out = (Vec3::ONE - along) * COLLAR_THICK;
@@ -1493,7 +1494,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let (min, max) = boxes.add(min, max, joint);
         add_box(out, min / 16.0, max / 16.0, part.layer, light, &|p| pos - lower + turn * (bend + wag * (p - bend)));
         if let Some((_, along)) = neck(animal).filter(|n| animal.life.tame && n.0 == i) {
-            let (min, max) = collar(min, max, along);
+            let (min, max) = collar(animal.kind, min, max, along);
             let (min, max) = boxes.add(min.into(), max.into(), joint);
             add_box(out, min / 16.0, max / 16.0, COLLAR, light, &|p| pos - lower + turn * p);
         }
