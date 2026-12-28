@@ -120,22 +120,18 @@ impl Room {
         self.smoky.iter().map(move |&p| (p, thickness[&p.y])).filter(|s| s.1 > 0.0)
     }
 
-    /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some, `came_in` where some of
-    /// that just came from other rooms, and `doors` are those of
-    /// its own that lead to where it isn't full of it at that height. Returns how much goes through each of them, and to where.
+    /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some, and `doors` are those of
+    /// its own that let some by. Returns how much goes through each of them, and to where.
     pub(super) fn fill(
         &mut self,
         before: impl Iterator<Item = IVec3>,
-        came_in: &PlaceSet<IVec3>,
         doors: &[(IVec3, IVec3)],
         dt: f32,
     ) -> Vec<(IVec3, f32)> {
         let before: Vec<_> = before.filter(|p| self.cells.contains(p)).collect();
         let (mut trapped, mut been) = (PlaceSet::default(), PlaceSet::default());
         // How low it gets, or the holes that it goes to first.
-        // What just came in through a door goes up first, not back.
-        let stayed = before.iter().filter(|p| !came_in.contains(p));
-        let mut lowest = stayed.map(|p| p.y).min().unwrap_or(i32::MAX);
+        let mut lowest = before.iter().map(|p| p.y).min().unwrap_or(i32::MAX);
         for &p in self.fires.iter().chain(&before) {
             // From there it goes the same way.
             if been.contains(&p) {
@@ -839,7 +835,7 @@ mod tests {
         room.smoky = if smoke > 0.0 { room.cells.clone() } else { PlaceSet::default() };
         for _ in 0..240 {
             let before: Vec<_> = room.smoke().map(|s| s.0).collect();
-            room.fill(before.into_iter(), &PlaceSet::default(), &[], 0.25);
+            room.fill(before.into_iter(), &[], 0.25);
         }
         (room.smoke, room.smoke().map(|(p, _)| p.y - middle.y).min())
     }

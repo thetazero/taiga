@@ -324,15 +324,17 @@ impl Heat {
             // So does its smoke.
             room.smoke = smoky.iter().map(|old| old.smoke_for(world, room)).sum();
         }
-        let lets_smoke_by = |&(_, beyond): &(IVec3, IVec3)| {
-            self.in_rooms.get(&beyond).is_some_and(|&i| rooms[i].smoke_by(beyond) < 1.0)
+        // Not back where it's coming in, nor to where it's full of it.
+        let came_in: PlaceSet<_> = smoky.iter().flat_map(|old| old.came_in.iter().copied()).collect();
+        let lets_smoke_by = |&(p, beyond): &(IVec3, IVec3)| {
+            let is_full = |&i: &usize| rooms[i].smoke_by(beyond) >= 1.0;
+            !came_in.contains(&p) && self.in_rooms.get(&beyond).is_some_and(|i| !is_full(i))
         };
         let open = |room: &Room| room.doors.iter().copied().filter(lets_smoke_by).collect();
         let doors: Vec<Vec<_>> = rooms.iter().map(open).collect();
-        let came_in = smoky.iter().flat_map(|old| old.came_in.iter().copied()).collect();
         let mut goes = Vec::new();
         for (room, doors) in rooms.iter_mut().zip(doors) {
-            goes.extend(room.fill(smoky.iter().flat_map(|old| old.smoky.iter().copied()), &came_in, &doors, dt));
+            goes.extend(room.fill(smoky.iter().flat_map(|old| old.smoky.iter().copied()), &doors, dt));
         }
         for (p, smoke) in goes {
             rooms[self.in_rooms[&p]].let_in(p, smoke);
@@ -742,6 +744,22 @@ mod tests {
         pass(&mut heat, &sim, 60, &rooms[..1], &[warm]);
         let room = heat.room_at(rooms[0]).expect("it's a room");
         assert!(room.cells.len() > 27 && room.smoke < 3.0, "{} of {}", room.smoke, room.cells.len());
+    }
+
+    #[test]
+    fn smoke_does_not_go_back_through_a_door_under_a_ceiling_as_low_as_that() {
+        let (mut sim, rooms) = row(&[true]);
+        for c in cells(-1, 2).filter(|c| c.y == 1) {
+            rooms.iter().for_each(|&room| sim.world.set(room + c, Block::Planks));
+        }
+        // The chimney is at the far side.
+        (1..40).for_each(|y| sim.world.set(rooms[1] + IVec3::new(1, y, 0), Block::Air));
+        let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: 2.0, in_burrow: false, waits: false };
+        let mut heat = Heat::default();
+        pass(&mut heat, &sim, 100, &rooms[..1], &[warm]);
+        let smoke = [0, 1].map(|i| heat.room_at(rooms[i]).expect("it's a room").smoke);
+        println!("low: {smoke:?}");
+        assert!(smoke[0] < 3.0 && smoke[1] < 3.0, "{smoke:?}");
     }
 
     #[test]
