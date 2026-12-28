@@ -10,7 +10,7 @@ use taiga_sim::{DAY, Sim};
 
 pub const USAGE: &str = "taiga forecast SEED FROM_HOUR TO_HOUR [X,Y,Z]
        taiga scout SEED X Z BLOCKS
-       (prints the weather at every hour, and rivers, lakes and bridges of rock within so many blocks)";
+       (prints the weather at every hour, and how the land is, 0 to 1, with rivers, lakes and bridges of rock within so many blocks)";
 
 /// How far from the middle of a river to look at its banks, and for how wide it is.
 const BANK: i32 = 14;
@@ -90,6 +90,8 @@ impl Reach {
 }
 
 fn scout(seed: u32, middle: IVec2, far: i32) {
+    let land = taiga_sim::variety::all(seed, middle.x, middle.y).map(|(name, much)| format!("{name} {much:.2}"));
+    println!("{}", land.join(", "));
     for run in rivers::runs_near(seed, middle.x, middle.y, far) {
         let Reach { at, level: y, falls, width, banks: [left, right] } =
             Reach::new(&run, |p| ground(seed, p.x, p.y), |p| level(seed, p.x, p.y), |p| is_wet(seed, p.x, p.y));

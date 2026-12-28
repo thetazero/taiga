@@ -535,10 +535,10 @@ impl Shape {
             hollow.floor = paths.get(at).copied().unwrap_or(hollow.floor.max(rubble));
             hollow.ceiling = hollow.ceiling.max(paths.get(at).map_or(i32::MIN, |floor| floor + 3));
         }
-        hollows.retain(|at, hollow| {
-            let far = Vec2::new(at.0 as f32, at.1 as f32).distance(way_in.ends[0]);
-            hollow.fit(seed, *at, in_way.contains(at) && far < OPEN)
-        });
+        let is_mouth = |at: &(i32, i32)| {
+            in_way.contains(at) && Vec2::new(at.0 as f32, at.1 as f32).distance(way_in.ends[0]) < OPEN
+        };
+        hollows.retain(|at, hollow| hollow.fit(seed, *at, is_mouth(at)));
         // Only the mouth is a hole in the ground, and nothing past it.
         let mut open = hollows.clone();
         open.retain(|_, h| h.open);
@@ -557,6 +557,10 @@ impl Shape {
             if let Some(h) = hollows.get_mut(&at).filter(|h| h.ceiling == y - 1) {
                 (h.ceiling, h.open) = (y, h.open || bare_ground(seed, at.0, at.1) <= y);
             }
+        }
+        // Where a roof fell in farther back, trees could be over it.
+        if hollows.iter().any(|(at, h)| h.open && !is_mouth(at)) {
+            return None;
         }
         // A lake or river over a roof stays where it is, but not beside what's open.
         let is_open = |(x, z): (i32, i32), h: &Hollow| {
@@ -783,7 +787,9 @@ mod tests {
         let caves = (0..400).filter_map(|i| find(1, i % 20, i / 20));
         let open = caves.flat_map(|cave| cave.hollows.into_iter().filter(|(_, h)| h.open).map(|(at, _)| at));
         let open: Vec<_> = open.collect();
-        assert!(open.len() > 100 && open.iter().all(|(x, z)| opens_at(1, *x, *z)));
+        assert!(open.len() > 100, "{}", open.len());
+        let bad: Vec<_> = open.iter().filter(|(x, z)| !opens_at(1, *x, *z)).collect();
+        assert!(bad.is_empty(), "{} of {}: {bad:?}", bad.len(), open.len());
     }
 
     #[test]

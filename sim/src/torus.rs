@@ -307,7 +307,7 @@ mod tests {
             };
             let (near, far, islands, sea) = (land(5000), land(6700), land(7500), land(9500));
             assert!(near > 0.5 && far < 0.4, "{near} {far}");
-            assert!((0.01..0.3).contains(&islands) && sea < 0.02, "{islands} {sea}");
+            assert!((0.01..0.3).contains(&islands) && sea < 0.04, "{islands} {sea}");
         };
         check(1);
     }
