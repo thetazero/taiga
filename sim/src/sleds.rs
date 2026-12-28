@@ -991,8 +991,8 @@ impl Sim {
                 if sled.kind.has_wheels() && has_seat && !drops && !self.doing.crouch {
                     return self.get_in_cart(i);
                 }
-                // Not from where they sit in one.
-                if self.cart_seat().is_some() {
+                // Not from where they sit in one, or from up on an animal.
+                if self.cart_seat().is_some() || self.player.rides.is_some() {
                     return;
                 }
                 self.let_go();

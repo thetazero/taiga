@@ -111,10 +111,16 @@ fn unhidden(sim: &Sim, eye: Point, at: Point, side: Vec3) -> f32 {
     free.into_iter().fold(1.0, f32::min).max(LEAST)
 }
 
+/// Whether the player rides it: then all that's over it would be in their face.
+fn is_under(sim: &Sim, animal: &Animal) -> bool {
+    sim.player.rides == Some(animal.life.id)
+}
+
 /// What tame animals that the eye can see are called, and where that goes, from the eye.
 pub fn names(sim: &Sim, screen: &Screen, t: f32) -> Vec<(Vec3, String)> {
     let eye = screen.eye;
-    let named = sim.animals.all.iter().filter_map(|animal| Some((animal, sim.name_of(animal)?)));
+    let named =
+        sim.animals.all.iter().filter(|a| !is_under(sim, a)).filter_map(|animal| Some((animal, sim.name_of(animal)?)));
     let seen = named.filter(|(animal, _)| is_seen(sim, eye, animal, t));
     seen.map(|(animal, name)| (screen.over(screen.top(sim, animal, t), true).0 - eye, name.into())).collect()
 }
@@ -124,7 +130,7 @@ pub fn paint(sim: &Sim, lights: &Lights, screen: &Screen, t: f32) -> Vec<Vertex>
     let mut out = Vec::new();
     for animal in &sim.animals.all {
         let pos = animal.previous_pos.lerp(animal.pos, t);
-        if let Some(item) = need(animal).filter(|_| pos.distance(screen.eye) < SEEN) {
+        if let Some(item) = need(animal).filter(|_| pos.distance(screen.eye) < SEEN && !is_under(sim, animal)) {
             let (_, at) = screen.over(screen.top(sim, animal, t), sim.name_of(animal).is_some());
             let is_seen = is_seen(sim, screen.eye, animal, t);
             let at = if is_seen { at } else { under_ceiling(sim, animal, at, t) };

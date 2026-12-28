@@ -117,7 +117,8 @@ impl Sim {
     /// The deer or moose that's looked at and a sled, if the player would tie that to it, or else take its rope back, and whether
     /// it's the former.
     pub(crate) fn to_harness(&self) -> Option<(usize, usize, bool)> {
-        let i = self.animal_in_reach().filter(|&i| self.animals.all[i].can_pull())?;
+        // Nobody pulls a sled from up on another.
+        let i = self.animal_in_reach().filter(|&i| self.animals.all[i].can_pull() && self.player.rides.is_none())?;
         let animal = &self.animals.all[i];
         let rope = Some(Puller::Player(self.id));
         let id = animal.life.id;

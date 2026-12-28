@@ -8,7 +8,7 @@ use crate::animals::{Animal, Kind, flees_at};
 use crate::body::{Body, GAP};
 use crate::food::Batch;
 use crate::sound::Material;
-use crate::{Input, Item, Player, Point, Sim, Sound, TICK, heading, load};
+use crate::{Input, Item, Player, PlayerId, Point, Sim, Sound, TICK, heading, load};
 use glam::Vec3;
 
 /// How fast it trots, in blocks per second.
@@ -58,7 +58,12 @@ fn goes(gallops: bool, speed: f32, stamina: f32) -> f32 {
 impl Sim {
     /// Which of `animals.all` the player rides, if they do and it still lets them.
     pub(crate) fn mount(&self) -> Option<usize> {
-        let id = self.player.rides?;
+        self.mount_of(self.id)
+    }
+
+    /// The same of anyone.
+    pub(crate) fn mount_of(&self, who: PlayerId) -> Option<usize> {
+        let id = self.someone(who)?.player.rides?;
         self.animals.all.iter().position(|a| a.life.id == id && a.is_rideable())
     }
 
@@ -133,13 +138,16 @@ impl Sim {
         let animal = &mut self.animals.all[i];
         let gallops = input.run && way != Vec3::ZERO;
         let speed = goes(gallops, animal.speed(), animal.stamina) * load::hauling_speed(animal.kind, load);
+        let was_cramped = self.is_cramped(&self.animals.all[i]);
+        let animal = &mut self.animals.all[i];
         animal.breathe(if gallops { -TIRES } else { RESTS } * TICK);
         let (before, walked) = (animal.pos, animal.walked);
         animal.be_led();
         animal.step(&self.world, way * speed, way != Vec3::ZERO);
         // It decides again once nobody rides it.
         animal.goes_on = None;
-        if self.is_cramped(&self.animals.all[i]) {
+        // If something got in the way meanwhile, it can still go out from under that.
+        if !was_cramped && self.is_cramped(&self.animals.all[i]) {
             // Down is fine, but not on, or up.
             let animal = &mut self.animals.all[i];
             animal.pos = before.with_y(animal.pos.y.min(before.y));
@@ -336,6 +344,46 @@ mod tests {
             sim.sleds[0].pulled = Some(puller);
             assert_eq!(sim.click_on_animal(), Some(AnimalClick::PutSaddleOn(0)));
         }
+    }
+
+    #[test]
+    fn it_gets_away_from_what_is_put_beside_its_rider() {
+        let mut sim = riding();
+        let p = sim.animals.all[0].pos.floor().as_ivec3();
+        (0..3).for_each(|y| sim.world.set(p + IVec3::new(1, y, 0), Block::Stone));
+        sim.animals.all[0].pos.x += 0.4;
+        assert!(sim.is_cramped(&sim.animals.all[0]));
+        let before = sim.animals.all[0].pos;
+        sim.player.yaw = std::f32::consts::FRAC_PI_2;
+        (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
+        let went = (sim.animals.all[0].pos - before).with_y(0.0).length();
+        assert!(went > 2.0, "{went}");
+    }
+
+    #[test]
+    fn whoever_rides_takes_no_rope() {
+        let mut sim = riding();
+        sim.sleds.push(crate::Sled::at(sim.player.pos.raw() + Vec3::X * 2.0, 0.0));
+        for puller in [None, Some(Puller::Animal(77))] {
+            sim.sleds[0].pulled = puller;
+            sim.use_sled(0, crate::sleds::SledPart::Frame, true);
+            assert_eq!(sim.sleds[0].pulled, puller);
+        }
+    }
+
+    #[test]
+    fn a_spear_thrown_down_misses_what_its_thrower_rides() {
+        let mut sim = riding();
+        sim.tick(&Input::default());
+        let eye = sim.player.eye(1.0);
+        let me = sim.id;
+        let mut hits = |by| {
+            let mut spear = crate::drops::Drop::at(Item::Spear, Batch { rot: 0.0, count: 1 }, eye);
+            (spear.velocity, spear.flying, spear.thrown_by) = (Vec3::new(0.0, -20.0, -4.0), true, Some(by));
+            (0..20).find_map(|_| spear.flying.then(|| sim.fly_on(&mut spear, 0))?)
+        };
+        assert_eq!(hits(me), None);
+        assert!(hits(PlayerId(9)).is_some());
     }
 
     #[test]
