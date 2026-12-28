@@ -5,6 +5,7 @@ use crate::generate::Tree;
 use crate::jobs::Job;
 use crate::noise::{hash, place_hash, place_hash01};
 use crate::players::chunks_from;
+use crate::ranks::Sorts;
 use crate::saplings::blocks_of;
 use crate::torus::settle_chunk;
 use crate::{Block, ChunkPos, DAY, FLAT_SIDES, Flat, Sim, TICK, World};
@@ -21,18 +22,6 @@ const STORM_FALL: f32 = 6.0;
 const AFTER_STORM: f64 = 3.0 / 24.0 * DAY;
 /// Sticks don't fall this close to others, so that they never cover the ground.
 const APART: i32 = 3;
-
-impl Block {
-    /// Whether sticks can lie on it.
-    fn holds_sticks(self) -> bool {
-        self.is_solid() || self.is_thin_snow()
-    }
-
-    /// Whether a rock or stick can be put on it.
-    pub(crate) fn holds_lone(self) -> bool {
-        self.is_level() || self.is_thin_snow()
-    }
-}
 
 impl World {
     /// Where a stick that comes off a tree in this column lands.
@@ -171,7 +160,7 @@ impl Sim {
 fn chunks_near(centers: &[ChunkPos]) -> Vec<ChunkPos> {
     let around = centers.iter().flat_map(|center| center.within(FALL_REACH.isqrt() + 1));
     let mut near: Vec<_> = around.filter(|pos| chunks_from(centers, *pos) <= FALL_REACH).map(settle_chunk).collect();
-    near.sort_unstable_by_key(|pos| (pos.x, pos.z));
+    near.sort_by_rank(|pos| (pos.x, pos.z));
     near.dedup();
     near
 }

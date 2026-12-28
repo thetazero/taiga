@@ -350,4 +350,11 @@ mod tests {
         let grounds = [Block::Planks, Block::Stone, Block::PackedSnow].map(Material::of);
         assert_eq!(grounds, [Material::Wood, Material::Stone, Material::Snow].map(Some));
     }
+
+    #[test]
+    fn every_kind_of_wood_sounds_the_same() {
+        for &block in Block::ALL {
+            assert_eq!(Material::of(block), Material::of(block.in_spruce()), "{block:?}");
+        }
+    }
 }

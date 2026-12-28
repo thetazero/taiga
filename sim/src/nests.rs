@@ -21,12 +21,13 @@ use crate::lairs::Lair;
 use crate::paths::{Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::populations::is_number;
+use crate::ranks::Sorts;
 use crate::raptors;
 use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Flat, Item, Point, Sim, TICK, World, dragons, tame};
+use crate::{Block, ChunkPos, DAY, Flat, Point, Sim, TICK, World, dragons, tame};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// The most eggs in a nest.
@@ -175,38 +176,6 @@ impl Nest {
     /// How many eggs are seen in it.
     fn looks(&self) -> u8 {
         self.eggs.len().min(self.kind.clutch().into()) as u8
-    }
-}
-
-impl Block {
-    /// How many eggs are in it, if it's a nest, or the bed of a goose.
-    pub fn eggs(self) -> Option<u8> {
-        let nest = self.nth(Block::Nest, Block::Nest4).or(self.nth(Block::DragonNest, Block::DragonNest1));
-        nest.or(self.nth(Block::SmallBed, Block::SmallBed4))
-    }
-
-    /// What's in it, if there can be eggs in it.
-    pub fn laid(self) -> Option<Item> {
-        let is_dragons = matches!(self, Block::DragonNest | Block::DragonNest1);
-        self.eggs().map(|_| if is_dragons { Item::DragonEgg } else { Item::Egg })
-    }
-
-    /// Whether it's one that a bird made.
-    pub fn is_nest(self) -> bool {
-        self.eggs().is_some() && !self.is_small_bed()
-    }
-
-    fn holds_eggs(self) -> bool {
-        self.eggs().is_some()
-    }
-
-    /// The same nest without eggs.
-    fn emptied(self) -> Self {
-        match self.laid() {
-            Some(Item::DragonEgg) => Block::DragonNest,
-            _ if self.is_small_bed() => Block::SmallBed,
-            _ => Block::Nest,
-        }
     }
 }
 
@@ -362,7 +331,7 @@ impl World {
             let mut trees = self.trees_around(x, z, reach(kind));
             // The highest is best.
             trees.retain(|t| kind != Kind::Owl || raptors::is_old(t));
-            trees.sort_by_key(|t| -(t.y + t.height));
+            trees.sort_by_rank(|t| -(t.y + t.height));
             return trees.iter().filter_map(|t| self.nest_site(site, t.x, t.z)).find(&mut fits).or(by_player);
         }
         let reach = reach(kind);

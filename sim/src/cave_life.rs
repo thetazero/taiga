@@ -10,6 +10,7 @@ use crate::ecology::would_hunt;
 use crate::hands::march;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
+use crate::ranks::Sorts;
 use crate::senses::Creature;
 use crate::sun::{beam, sun};
 use crate::torus::off;
@@ -164,7 +165,7 @@ impl Sim {
         let here = cell_of(animal);
         let nearest = |first: bool| {
             let mut all: Vec<_> = self.ways_out(animal, out, first).into_iter().collect();
-            all.sort_unstable_by_key(|p| (off(*p, here).length_squared(), p.y, p.x, p.z));
+            all.sort_by_rank(|p| (off(*p, here).length_squared(), p.y, p.x, p.z));
             all.truncate(TRIES);
             all
         };

@@ -143,6 +143,13 @@ impl Vitals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Cure, Meat, Piece};
+
+    #[test]
+    fn no_piece_of_meat_is_more_than_a_player_can_eat() {
+        let most = Meat::Game(Piece::Large).food(Cure::Roast);
+        assert!(Vitals::filled_by(most) < 60.0);
+    }
 
     #[test]
     fn farther_falls_hurt_more_and_kill() {

@@ -9,6 +9,7 @@ use crate::land::Made;
 use crate::noise::{place_hash, place_hash01};
 use crate::places::{PlaceSet, Places, same};
 use crate::plants::TREE;
+use crate::ranks::Sorts;
 use crate::soil::BARELY;
 use crate::torus::wrap;
 use crate::{Block, DAY, FLAT_SIDES, Point, Sim, World};
@@ -76,34 +77,6 @@ fn rots(warmth: f32) -> f32 {
 /// How many `STEP`s there have been by then.
 pub(crate) fn steps(time: f64) -> i64 {
     (time / STEP) as i64
-}
-
-impl Block {
-    pub fn is_sapling(self) -> bool {
-        use Block::*;
-        matches!(self, SpruceSapling | BirchSapling | PineSapling | LarchSapling)
-    }
-
-    /// Whether it can only be planted where there's enough soil for its roots.
-    pub(crate) fn has_to_root(self) -> bool {
-        self.is_sapling() || self.is_bush()
-    }
-
-    /// Whether trees and bushes grow on it.
-    fn is_soil(self) -> bool {
-        use Block::*;
-        self.earth().is_some() || matches!(self, BogMoss | Peat)
-    }
-
-    /// Whether there may be roots in it, under soil.
-    fn has_roots(self) -> bool {
-        self.is_soil() || self.is_rock() || matches!(self, Block::Gravel | Block::Mud | Block::Clay)
-    }
-
-    /// Whether a tree's block can take the place of another.
-    fn grows_over(self, old: Block) -> bool {
-        if self.is_leaves() { old.has_room() } else { old.can_be_crushed() || old.is_leaves() }
-    }
 }
 
 impl Species {
@@ -356,7 +329,7 @@ impl World {
         let all = all.filter_map(Growing::tree).filter(|t| near(t) && self.stands(t));
         // As they are from here, and in the same order whichever was there first.
         let mut all: Vec<_> = all.map(|t| Tree { x: x + wrap(t.x - x), z: z + wrap(t.z - z), ..t }).collect();
-        all.sort_unstable_by_key(|t| (t.x, t.z));
+        all.sort_by_rank(|t| (t.x, t.z));
         all
     }
 
@@ -462,7 +435,7 @@ impl World {
         // There may still be snow in their place from before, when this catches up.
         let is_gone = |p: IVec3| self.at(p).is_some_and(|b| b == Block::Air || b.is_thin_snow() || b == Block::Snow);
         let mut gone = self.leaves_in(pos, is_gone);
-        gone.sort_unstable_by_key(|(p, _)| (p.y, p.x, p.z));
+        gone.sort_by_rank(|(p, _)| (p.y, p.x, p.z));
         gone.dedup_by_key(|(p, _)| *p);
         for &step in steps {
             if gone.is_empty() {
@@ -858,20 +831,6 @@ mod tests {
             assert!(heights.len() < 1000);
         }
         heights
-    }
-
-    #[test]
-    fn only_trunks_break_what_is_worth_having() {
-        for (old, log, leaves) in [
-            (Block::Shrub, true, true),
-            (Block::LooseDirt, true, true),
-            (Block::CopperNugget, true, false),
-            (Block::WildFlax, true, false),
-            (Block::Planks, false, false),
-        ] {
-            let over = [Block::SpruceLog, Block::SpruceLeaves].map(|b| b.grows_over(old));
-            assert_eq!(over, [log, leaves], "{old:?}");
-        }
     }
 
     #[test]

@@ -6,6 +6,7 @@ use super::blocks::{Blocks, MARGIN, SWEEP};
 use super::passing::{AIR_RESISTANCE, SIDES, lets_air_by, material, passes};
 use crate::hash::HashMap;
 use crate::places::{PlaceSet, Places};
+use crate::ranks::Sorts;
 use crate::sun::feels_like;
 use crate::world::Lookup;
 use crate::{Block, ChunkPos, Weather, World};
@@ -851,7 +852,7 @@ mod tests {
             put_door(&mut world, inner + IVec3::X * 2, outer_open);
             [middle, hall].map(|p| {
                 let mut room = Room::around(&world, p).expect("it's a room");
-                room.doors.sort_by_key(|(p, _)| p.y);
+                room.doors.sort_by_rank(|(p, _)| p.y);
                 (room.cells.len(), room.holes.len(), room.doors)
             })
         };

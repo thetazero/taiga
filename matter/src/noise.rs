@@ -48,7 +48,7 @@ fn slopes(seed: u32, x: i32, z: i32, around: i32) -> [(f32, f32); 4] {
 }
 
 /// `floor`, which is slow on processors that a game for all of them is built for. For numbers that fit into an `i32`.
-pub(crate) fn floor(v: f32) -> i32 {
+pub fn floor(v: f32) -> i32 {
     let whole = v as i32;
     whole - i32::from(whole as f32 > v)
 }
@@ -59,7 +59,7 @@ pub fn noise(seed: u32, x: f32, z: f32) -> f32 {
 }
 
 /// The same, but it starts over after so many units, along x and z.
-pub(crate) fn noise_around(seed: u32, x: f32, z: f32, around: i32) -> f32 {
+pub fn noise_around(seed: u32, x: f32, z: f32, around: i32) -> f32 {
     let (x0, z0) = (floor(x), floor(z));
     within(slopes(seed, x0, z0, around), x - x0 as f32, z - z0 as f32)
 }
@@ -94,7 +94,7 @@ pub fn fractal(seed: u32, x: f32, z: f32, count: u32) -> f32 {
 }
 
 /// The share of the way from one point to another, 0 to 1, where that's the closest to a third.
-pub(crate) fn along([a, b]: [Vec2; 2], p: Vec2) -> f32 {
+pub fn along([a, b]: [Vec2; 2], p: Vec2) -> f32 {
     ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0)
 }
 
@@ -117,7 +117,7 @@ pub fn noise_over(seed: u32, x: f32, z: f32, across: f32) -> f32 {
 
 /// Smooth noise in all three directions, -1 to 1, with features about one unit across. It's not the same from around the
 /// world, so it's for what's only worked out from one side.
-pub(crate) fn noise_in(seed: u32, p: Vec3) -> f32 {
+pub fn noise_in(seed: u32, p: Vec3) -> f32 {
     let corner = p.floor();
     let fade = (p - corner) * (p - corner) * (3.0 - 2.0 * (p - corner));
     let [x, y, z] = corner.as_ivec3().to_array();
@@ -129,7 +129,7 @@ pub(crate) fn noise_in(seed: u32, p: Vec3) -> f32 {
 
 /// `noise_over` for places close to each other, one after the other, as along a line: that's quicker, as most have the same
 /// corners around them as the last.
-pub(crate) struct NoiseAlong {
+pub struct NoiseAlong {
     seed: u32,
     around: i32,
     scale: f32,

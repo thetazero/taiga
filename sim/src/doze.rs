@@ -7,6 +7,7 @@
 use crate::animals::{Animal, Animals, Kind};
 use crate::ecology::wants_player;
 use crate::players::Crowd;
+use crate::ranks::Sorts;
 use crate::{Sim, jobs};
 
 /// Animals this close to a player who sleeps go on as always, in blocks.
@@ -16,7 +17,7 @@ impl Animal {
     /// Whether it stays where it is while everyone sleeps, if the nearest player is this far away.
     fn may_doze(&self, far: f32, time: f64) -> bool {
         // They may be out to get someone, or warm or cool what's around them.
-        let is_wild = !self.life.tame && !matches!(self.kind, Kind::IceDragon | Kind::FrostWalker);
+        let is_wild = !self.life.is_kept() && !matches!(self.kind, Kind::IceDragon | Kind::FrostWalker);
         let is_busy = self.fear > 0.0 || self.flight.is_some();
         far > NEAR && is_wild && !is_busy && !self.is_dead() && !wants_player(self, time)
     }
@@ -37,7 +38,7 @@ impl Animals {
             }
         }
         // The others stay in order.
-        self.all.sort_by_key(|a| !a.dozes);
+        self.all.sort_by_rank(|a| !a.dozes);
     }
 
     /// Take out those that doze.

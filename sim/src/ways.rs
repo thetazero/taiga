@@ -17,6 +17,7 @@ use crate::dark;
 use crate::fish::DEPTH;
 use crate::hash::HashMap;
 use crate::overview::{Progress, share};
+use crate::ranks::Sorts;
 use crate::regions::caves::Holes;
 use crate::rivers::Deep;
 use crate::save::{SavedEdge, SavedWaters};
@@ -162,7 +163,7 @@ impl Waters {
                 found.push(water);
             }
         }
-        found.sort_by_key(|water| std::cmp::Reverse(water.len()));
+        found.sort_by_rank(|water| std::cmp::Reverse(water.len()));
         found.truncate(MOST);
         let mut edges = std::array::from_fn(|_| vec![None; SIZE as usize]);
         for (i, water) in found.iter().enumerate() {
@@ -522,7 +523,7 @@ impl Ways {
             sizes.push(size);
         }
         let mut order: Vec<_> = (0..sizes.len()).collect();
-        order.sort_by_key(|&i| std::cmp::Reverse(sizes[i]));
+        order.sort_by_rank(|&i| std::cmp::Reverse(sizes[i]));
         let mut rank = vec![0; sizes.len() + 1];
         order.iter().enumerate().for_each(|(rank_of, &i)| rank[i + 1] = rank_of as u32 + 1);
         lands.iter_mut().for_each(|id| *id = rank[*id as usize]);

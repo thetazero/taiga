@@ -11,6 +11,7 @@ use crate::climate::latitude;
 use crate::dragons;
 use crate::generate;
 use crate::noise::{hash, hash01, noise_over, place_hash01};
+use crate::ranks::Sorts;
 use crate::torus::{AROUND, closest};
 use crate::{Land, Point, torus};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
@@ -108,7 +109,7 @@ fn pick_anew(seed: u32) -> Vec<Lair> {
         let all: Vec<_> = rows.chunks(rows.len().div_ceil(threads)).map(|r| scope.spawn(move || look(r))).collect();
         all.into_iter().flat_map(|one| one.join().expect("looking at land doesn't panic")).collect()
     });
-    high.sort_unstable_by_key(|p| (p.z, p.x));
+    high.sort_by_rank(|p| (p.z, p.x));
     let mut lairs: Vec<Lair> = Vec::new();
     for pos in high {
         // Whether the ground fits is slower to tell, so that comes last.
@@ -161,7 +162,7 @@ pub(crate) fn corrected(lairs: &[Lair], pos: ChunkPos, ground: Grounds) -> Optio
 fn settle(seed: u32, lairs: &mut [Lair]) {
     let count = COUNT.start() + hash(seed ^ 0xD7A6, 0, 0) % (COUNT.end() - COUNT.start() + 1);
     let mut north: Vec<_> = lairs.iter_mut().filter(|l| is_north(l.at)).collect();
-    north.sort_by_key(|l| hash(seed ^ 0xD7A7, l.at.x, l.at.z));
+    north.sort_by_rank(|l| hash(seed ^ 0xD7A7, l.at.x, l.at.z));
     north.truncate(count as usize);
     let count = north.len();
     (0..).zip(north).for_each(|(i, lair)| lair.age = age(seed, i, count));

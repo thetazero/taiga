@@ -6,6 +6,7 @@ use crate::animals::{Animal, Kind};
 use crate::birds::Alarm;
 use crate::hash::HashMap;
 use crate::paths::Aim;
+use crate::ranks::Sorts;
 use crate::{Flat, Point, Sim};
 use glam::{Vec2, Vec3};
 
@@ -157,7 +158,7 @@ impl Animal {
 
     /// Whether it goes where its herd does. Geese keep to their flock instead: see `Raft`.
     fn keeps_to_herd(&self) -> bool {
-        self.kind.walks_in_herds() && !self.life.tame && !self.is_dead()
+        self.kind.walks_in_herds() && !self.life.is_kept() && !self.is_dead()
     }
 }
 
@@ -176,7 +177,7 @@ impl Sim {
             let Some(spot) = regions.herd_spot(new) else { continue };
             let is_its = |a: &&mut Animal| a.keeps_to_herd() && a.herd == Some(tag);
             let mut its: Vec<_> = self.animals.all.iter_mut().filter(is_its).collect();
-            its.sort_by(|a, b| a.pos.xz().distance(spot).total_cmp(&b.pos.xz().distance(spot)));
+            its.sort_by_rank(|a| a.pos.xz().distance(spot));
             its.iter_mut().take(count as usize / 2).for_each(|a| a.herd = Some(new));
             let herds: HashMap<_, _> =
                 its.iter().filter(|a| a.life.id > 0 && !a.is_young()).map(|a| (a.life.id, a.herd)).collect();

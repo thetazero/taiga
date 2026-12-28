@@ -15,8 +15,9 @@ use crate::jobs::Job;
 use crate::noise::place_hash01;
 use crate::plants::{self, Canopy, Needs};
 use crate::players::chunks_from;
+use crate::ranks::Sorts;
 use crate::snow::Past;
-use crate::{Berry, Block, Bush, DAY, Sim, World, flowers, grass};
+use crate::{Berry, Block, Bush, DAY, Sim, World, crops, flowers, grass};
 use glam::IVec3;
 use std::cell::{Cell, LazyCell};
 use std::sync::LazyLock;
@@ -115,7 +116,7 @@ impl World {
         };
         let mut due: Vec<_> =
             self.grown.iter().filter(|&d| self.is_snowed(*d.0) && is_due(d)).map(|(pos, last)| (*pos, *last)).collect();
-        due.sort_unstable_by_key(|(pos, _)| (chunks_from(centers, *pos), pos.x, pos.z));
+        due.sort_by_rank(|(pos, _)| (chunks_from(centers, *pos), pos.x, pos.z));
         due.truncate(CHUNKS_PER_STEP);
         for (pos, last) in due {
             self.grow_wild(pos, last, self.time);
@@ -126,7 +127,7 @@ impl World {
     pub(crate) fn grow_all(&mut self) {
         let mut all: Vec<_> = self.grown.iter().map(|(pos, last)| (*pos, *last)).collect();
         all.retain(|(pos, _)| self.is_snowed(*pos));
-        all.sort_unstable_by_key(|(pos, _)| (pos.x, pos.z));
+        all.sort_by_rank(|(pos, _)| (pos.x, pos.z));
         all.into_iter().for_each(|(pos, last)| self.grow_wild(pos, last, self.time));
     }
 
@@ -256,7 +257,7 @@ impl World {
         let Some((berry, bush)) = self.at(p).and_then(Block::bush) else { return false };
         // Another chance for each state, or it would go through several right after each other.
         let chance = place_hash01(seed ^ (0xB05 + bush as u32), p.x, p.z);
-        let next = bush.next(Some(sky));
+        let next = crops::next(bush, Some(sky));
         let Some((next, _)) = next.filter(|(_, days)| happens(chance, warm, *days)) else { return false };
         self.turn_bush(p, berry, next);
         true
@@ -483,7 +484,7 @@ impl Sim {
             let chance = place_hash01(seed ^ 0x600F, p.x, p.z);
             let next = if bush == Bush::Ripe && needs.is_frost(soil) {
                 Some(Bush::Bare)
-            } else if let Some((next, days)) = bush.next(self.world.open_sky(p))
+            } else if let Some((next, days)) = crops::next(bush, self.world.open_sky(p))
                 && happens(chance, (0.0, warm), days)
             {
                 next

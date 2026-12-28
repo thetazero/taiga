@@ -6,6 +6,7 @@ use super::herds::{Herd, is_in_herds};
 use super::kinds::{FOOD, FOODS, KINDS, Layer, layer_of};
 use super::reading::seen_in;
 use super::{CHUNKS, Regions};
+use crate::ranks::Sorts;
 use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -127,7 +128,7 @@ impl Regions {
         let mut regions: Vec<_> =
             saved.regions.iter().filter_map(|r| Some((of(layer(r), r.chunk)? as usize, r))).collect();
         // Several can be one now.
-        regions.sort_by_key(|(at, _)| *at);
+        regions.sort_by_rank(|(at, _)| *at);
         let herds = saved.herds.iter().filter_map(|herd| {
             // Salmon used to be in herds. They're also counted where they are.
             let kind = KINDS.iter().position(|k| k.name == herd.kind).filter(|k| is_in_herds(*k))?;

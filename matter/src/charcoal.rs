@@ -6,7 +6,7 @@ use crate::Item;
 /// How many logs fit in a pot.
 pub const POT_HOLDS: u32 = 4;
 /// How hot wood has to get, in degrees.
-pub(crate) const CHARS_AT: f32 = 400.0;
+pub const CHARS_AT: f32 = 400.0;
 
 impl Item {
     /// How much charcoal it makes, if it's wood that fits in a pot.
