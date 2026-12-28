@@ -34,6 +34,8 @@ pub(crate) enum Deed {
         off_hand: bool,
     },
     PullLine,
+    /// Have something else in hand than the rod, which takes in the line.
+    PutLineAway,
 }
 
 /// The same, as a client told of it.
@@ -70,7 +72,7 @@ impl Use {
         let at = match self.deed {
             Deed::Click { target, .. } => target.map(|t| t.pos),
             Deed::Dig(pos) | Deed::PickUp(pos) => Some(pos),
-            Deed::Swallow { .. } | Deed::PullLine => None,
+            Deed::Swallow { .. } | Deed::PullLine | Deed::PutLineAway => None,
         };
         let corners = [(-2, -2), (-2, 2), (2, -2), (2, 2)];
         at.into_iter().flat_map(move |p| corners.map(|(x, z)| ChunkPos::of_block(p.x + x, p.z + z)))
@@ -81,7 +83,7 @@ impl Use {
         match self.deed {
             Deed::Click { target, .. } => target,
             Deed::Dig(pos) | Deed::PickUp(pos) => Some(Target { pos, front: pos }),
-            Deed::Swallow { .. } | Deed::PullLine => None,
+            Deed::Swallow { .. } | Deed::PullLine | Deed::PutLineAway => None,
         }
     }
 }
@@ -167,7 +169,7 @@ impl Sim {
                 time.is_some_and(|time| self.hands.owes.dig(time, dug))
             }
             Deed::Click { .. } => self.hands.owes.can_click(since),
-            Deed::PickUp(_) | Deed::Swallow { .. } | Deed::PullLine => true,
+            Deed::PickUp(_) | Deed::Swallow { .. } | Deed::PullLine | Deed::PutLineAway => true,
         }
     }
 
@@ -237,6 +239,28 @@ mod tests {
         sim.uses = vec![ToldUse { used, from, ago: 0, dug: 0.0, since: 10.0, lets_go: false, presses_again: false }];
         sim.use_hands(&Input { use_held: true, ..Input::default() });
         assert!(far(&sim) < 0.1, "it's the new line");
+    }
+
+    #[test]
+    fn a_line_that_was_put_away_stays_so_when_the_rod_is_back_in_hand() {
+        let [mut client, mut server] = [Finds::ForServer, Finds::Client].map(|finds| {
+            let mut sim = made::sim(1, 1);
+            sim.inventory = Inventory::default();
+            sim.inventory.add(Item::FishingRod, 1);
+            sim.cast(0);
+            sim.finds = finds;
+            sim
+        });
+        client.inventory.select(1);
+        let did = client.use_hands(&Input::default());
+        assert!(client.line.is_none());
+        assert_eq!(did.uses.iter().map(|used| used.deed).collect::<Vec<_>>(), [Deed::PutLineAway]);
+        assert!(client.use_hands(&Input::default()).uses.is_empty(), "it's only told once");
+        // By now, the server has them hold the rod again.
+        let went = Some((Motion::of(&server.player), server.moves));
+        server.hear_deeds(&[Step { input: Input::default(), went, used: did.uses, blow: None, ago: 0 }]);
+        server.use_hands(&Input::default());
+        assert!(server.line.is_none());
     }
 
     #[test]

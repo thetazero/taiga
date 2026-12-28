@@ -266,7 +266,8 @@ enum Click {
     Toggle(IVec3, Block, Block),
     Pump(IVec3),
     OpenChest(IVec3, Block),
-    UseTable(IVec3),
+    /// Whether it's a candle there that's looked at.
+    UseTable(IVec3, bool),
     UseStored(IVec3, Block),
     Sleep(IVec3),
     Sit(IVec3),
@@ -363,6 +364,8 @@ impl Click {
             Click::TakeEggs(..) | Click::TakeComb(..) => false,
             // Nor are clients told how much fuel is in a fire.
             Click::Tend(.., Tending::Fuel(_)) => false,
+            // Nor how much is left of a candle.
+            Click::UseTable(_, true) => false,
             // Nor whether the ground is frozen.
             Click::Till(..) => false,
             _ => true,
@@ -776,6 +779,13 @@ impl Sim {
                 self.pull_line(ago);
                 true
             }
+            Deed::PutLineAway => {
+                match self.finds {
+                    Finds::ForServer => self.line = None,
+                    _ => self.take_in_line(),
+                }
+                true
+            }
         }
     }
 
@@ -795,7 +805,11 @@ impl Sim {
         if self.inventory.held() != Some(Item::FishingRod) {
             match self.finds {
                 // The rest comes with the news.
-                Finds::ForServer => self.line = None,
+                Finds::ForServer => {
+                    if self.line.take().is_some() {
+                        self.finds(Deed::PutLineAway, &mut did);
+                    }
+                }
                 _ => self.take_in_line(),
             }
         }
@@ -1247,7 +1261,7 @@ impl Sim {
             _ if let Some(to) = block.toggled().filter(|_| in_sight) => Click::Toggle(pos, block, to),
             Block::Bellows if !turns => Click::Pump(pos),
             _ if block.is_chest() && in_sight => Click::OpenChest(pos, block),
-            _ if block.has_slots() && in_sight => Click::UseTable(pos),
+            _ if block.has_slots() && in_sight => Click::UseTable(pos, self.looks_at_candle(pos)),
             _ if self.holds_things_at(pos) && in_sight => Click::UseStored(pos, block),
             _ if block.bed().is_some() && !covers => Click::Sleep(pos),
             _ if block.is_chair() && !covers => Click::Sit(pos),
@@ -1364,7 +1378,7 @@ impl Sim {
                 self.open_chest = Some(OpenChest::At(pos));
                 self.block_noise(Sound::Place, block, pos);
             }
-            Click::UseTable(pos) => self.use_table(pos),
+            Click::UseTable(pos, _) => self.use_table(pos),
             Click::Sleep(pos) => self.go_to_sleep(pos),
             Click::Sit(pos) => self.sit_down(pos),
             // Whoever clicked says what, once they've typed it.

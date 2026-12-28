@@ -221,6 +221,12 @@ impl Sim {
         }
     }
 
+    /// Whether a candle is what's looked at there.
+    pub(crate) fn looks_at_candle(&self, p: IVec3) -> bool {
+        let thing = self.slot_looked_at(p).and_then(|slot| self.tables.get(&p)?.0[slot].as_ref());
+        thing.is_some_and(|thing| thing.candle.is_some())
+    }
+
     /// Returns whether something was lit.
     fn kindle(&mut self, p: IVec3, slot: usize) -> bool {
         let thing = self.tables.get(&p).and_then(|laid| laid.0[slot].as_ref());
@@ -420,6 +426,18 @@ mod tests {
         sim.use_table(p);
         assert_eq!(sim.inventory.count(Item::Rock), 2);
         assert_eq!(sim.tables[&p].0.iter().flatten().count(), 3);
+    }
+
+    #[test]
+    fn a_client_leaves_taking_a_candle_to_the_server_as_it_may_be_nearly_burned_down() {
+        for (item, is_told) in [(Item::Rock, true), (CANDLE, false)] {
+            let (mut sim, p) = at_table(0);
+            sim.inventory = crate::Inventory::default();
+            assert!(sim.lay_on_table(p, 0, item, FRESH, 0));
+            sim.finds = crate::deeds::Finds::ForServer;
+            let did = sim.use_hands(&crate::Input { use_held: true, ..Default::default() });
+            assert_eq!(!did.uses.is_empty(), is_told, "{item:?}");
+        }
     }
 
     #[test]

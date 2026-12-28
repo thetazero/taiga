@@ -18,8 +18,8 @@ const DRAW: f32 = 1.0;
 pub(crate) const SWING: f32 = crate::hands::DIG_SOUND;
 /// How many seconds too early a client can say that its player hits, throws or shoots again, as what it says comes unevenly.
 pub(crate) const EARLY: f32 = 0.35;
-/// How many things a player does with their hands in a step at most: swallow, dig and place.
-const MOST_USES: usize = 3;
+/// How many things a player does with their hands in a step at most: swallow, put a line away, dig and place.
+const MOST_USES: usize = 4;
 /// How many seconds without steps count for those that come later, as after a stall: as long as a client goes on without news.
 const SAVES: f32 = crate::client::MAX_AHEAD_FAR as f32 * TICK;
 
@@ -178,21 +178,17 @@ impl Owes {
         self.passed = (self.passed + seconds).min(SAVES);
     }
 
-    /// They took a step, in which they may have dug, or used something.
-    fn pay(&mut self, digs: bool, uses: bool) {
-        let owed = [&mut self.hit, &mut self.aim, &mut self.eat];
-        if digs || uses || self.early.max(self.click) > 0.0 || owed.iter().any(|left| **left > 0.0) {
-            let time = self.passed.min(TICK);
-            self.passed -= time;
-            self.since += time;
-            owed.into_iter().for_each(|left| *left = (*left - time).max(0.0));
-            if digs {
-                self.dug += time;
-            } else {
-                self.early = (self.early - time).max(0.0);
-            }
-        }
-        if !digs {
+    /// They took a step, in which they may have dug.
+    fn pay(&mut self, digs: bool) {
+        // Also if nothing is owed, or that time could be saved up without a stall.
+        let time = self.passed.min(TICK);
+        self.passed -= time;
+        self.since += time;
+        [&mut self.hit, &mut self.aim, &mut self.eat].into_iter().for_each(|left| *left = (*left - time).max(0.0));
+        if digs {
+            self.dug += time;
+        } else {
+            self.early = (self.early - time).max(0.0);
             self.dug = 0.0;
         }
     }
@@ -305,7 +301,7 @@ impl Sim {
         let owes = &mut self.hands.owes;
         owes.wait(TICK);
         for (i, Step { input, went, used, blow, ago }) in steps.iter().enumerate() {
-            owes.pay(input.dig, input.use_held);
+            owes.pay(input.dig);
             self.blows.extend(blow.filter(|told| owes.allow(told.blow.what)));
             let Some((from, _)) = *went else { continue };
             for &used in used.iter().take(MOST_USES) {
@@ -395,6 +391,22 @@ mod tests {
     }
 
     #[test]
+    fn only_time_without_steps_is_saved_up() {
+        let hits = |walks: bool| {
+            let mut sim = made::sim(1, 1);
+            let blow = Blow { what: What::Strike, slot: 0, yaw: 0.0, pitch: 0.0 };
+            let told = Told { blow, from: Motion::of(&sim.player), ago: 0 };
+            let step = |blow| Step { input: Input::default(), went: None, used: Vec::new(), ago: 0, blow };
+            let walk = if walks { vec![step(None)] } else { Vec::new() };
+            (0..300).for_each(|_| sim.hear_deeds(&walk));
+            sim.hear_deeds(&vec![step(Some(told)); 300]);
+            sim.blows.len()
+        };
+        assert_eq!(hits(true), 1);
+        assert!((10..=12).contains(&hits(false)), "after a stall, all that they did counts");
+    }
+
+    #[test]
     fn digging_takes_as_long_as_it_takes_however_the_steps_come() {
         // How many layers of snow someone digs in 10 seconds, who says that they're through every so many steps.
         let dug = |every: usize, at_once: usize, takes: f32| {
@@ -404,7 +416,7 @@ mod tests {
                 if i % at_once == 0 {
                     owes.wait(at_once as f32 * TICK);
                     for step in i + 1 - at_once..=i {
-                        owes.pay(true, false);
+                        owes.pay(true);
                         let took = std::mem::take(&mut owes.dug);
                         if !step.is_multiple_of(every) {
                             owes.dug = took;
