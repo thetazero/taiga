@@ -512,7 +512,9 @@ fn a_gate_opens_and_closes() {
     // At one of its posts.
     sim.player.look_at(gate.as_vec3() + Vec3::new(0.07, 0.5, 0.5));
     for _ in 0..90 {
-        sim.tick(&Input { dig: sim.world.at(gate) == Some(Block::OpenGate), ..Default::default() });
+        let stands = sim.world.at(gate) == Some(Block::OpenGate);
+        // They go and get it.
+        sim.tick(&Input { dig: stands, walk: if stands { Vec2::ZERO } else { Vec2::Y }, ..Default::default() });
     }
     assert_eq!(sim.inventory.count(Item::Block(Block::Gate)), 1);
 }
