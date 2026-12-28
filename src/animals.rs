@@ -957,7 +957,7 @@ fn chick_up(animal: &Animal, floats: bool) -> f32 {
     if sits || floats { 0.0 } else { shape(animal.kind).1.0 * 0.7 }
 }
 
-/// The corners of the parts of an animal that can be tame, with its ears or antlers, and how high the highest is, over the
+/// The corners of the parts of an animal that can be tame, with its ears, antlers or collar, and how high the highest is, over the
 /// middle of it. Leaping doesn't tilt that, nor do wings that beat move it.
 pub fn outline(sim: &Sim, animal: &Animal, t: f32) -> (Point, Vec<Point>) {
     let (pos, floats) = stands_at(sim, animal, t);
@@ -966,7 +966,12 @@ pub fn outline(sim: &Sim, animal: &Animal, t: f32) -> (Point, Vec<Point>) {
     } else {
         let parts = shape(animal.kind).0;
         let shown = (0..parts.len()).filter(|i| is_shown(animal, *i));
-        (shown.filter_map(|i| placed(animal, i, parts)).collect(), -lowered(animal, floats))
+        let mut places: Vec<_> = shown.filter_map(|i| placed(animal, i, parts)).collect();
+        if let Some((i, along)) = neck(animal).filter(|_| animal.life.tame) {
+            let around = placed(animal, i, parts).map(|(min, max)| collar(animal.kind, min.into(), max.into(), along));
+            places.extend(around.map(|(min, max)| (min.into(), max.into())));
+        }
+        (places, -lowered(animal, floats))
     };
     let (turn, size) = (Mat3::from_rotation_y(-animal.yaw), animal.life.size(animal.kind));
     let corners = places.into_iter().flat_map(|(min, max)| {
