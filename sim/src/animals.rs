@@ -122,6 +122,8 @@ pub(crate) const DECIDES: u32 = 3;
 const SWALLOWS: u32 = 90;
 /// How long until it looks again where there was nothing to eat, at least, in ticks.
 const FINDS_NOTHING: f32 = 30.0 * crate::TICK_RATE;
+/// The same on its way with its herd, as it's soon somewhere else.
+const FINDS_NOTHING_THERE: f32 = 4.0 * crate::TICK_RATE;
 /// Seconds between looking for a better way to flee.
 const FLEEING_TURNS: f32 = 0.3;
 /// How far it goes at a time with nothing to do, in blocks, and how many seconds it may stay there.
@@ -641,6 +643,7 @@ pub(crate) enum Doing {
     LeavesBurrow,
     Flees,
     GoesToFeeder,
+    LeavesTreetop,
     /// Its mother.
     Follows,
     KeepsToHerd,
@@ -671,6 +674,7 @@ impl Doing {
                 Sleeps,
                 LeavesBurrow,
                 GoesToFeeder,
+                LeavesTreetop,
                 Follows,
                 KeepsToHerd,
                 EatsCrops,
@@ -2179,6 +2183,7 @@ impl Sim {
                 })
             }
             Doing::GoesToFeeder => self.follow_feeder(animal, threats),
+            Doing::LeavesTreetop => self.leave_treetop(animal),
             Doing::Follows => self.follow(animal),
             Doing::KeepsToHerd => self.keep_to_herd(animal),
             Doing::EatsCrops => {
@@ -2384,13 +2389,16 @@ impl Sim {
                 _ => (true, Meal::Plant, &berries),
             }
         });
+        let travels = self.travels_with_herd(animal);
         let choices: [(bool, Meal, Search); 4] = [
             (kind.prefers_bark() && wants_bark, Meal::Tree, &best_bark),
             (true, Meal::Plant, &plants),
             (wants_bark, Meal::Tree, &bark),
-            (true, Meal::Plant, &deep_plants),
+            // Its herd wouldn't wait that long for it.
+            (!travels, Meal::Plant, &deep_plants),
         ];
-        let gives_up = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
+        let waits = if travels { FINDS_NOTHING_THERE } else { FINDS_NOTHING };
+        let gives_up = self.ticks + ((1.0 + animal.habit) * waits) as u32;
         // It looks on where it was when it had to wait, or it would never get to the last of them, and so never give up.
         let looked_for = looks_on(std::mem::take(&mut animal.looked_for), self.ticks);
         for (i, (_, meal, find)) in far.chain(choices).enumerate().skip(looked_for).filter(|(_, c)| c.0) {
@@ -2422,7 +2430,10 @@ impl Sim {
                 };
                 animal.meal = found.iter().find(is_there).map(|p| (*p, meal));
                 animal.checked_at = Some(animal.pos);
-                animal.finds_nothing = false;
+                // To dig that deep for all that it eats takes longer than a day has, so its herd goes on.
+                let is_deep =
+                    |(p, _)| meal == Meal::Plant && f32::from(world.snow_hiding(p)) > deepest * DIGS_GLADLY;
+                animal.finds_nothing = animal.herd.is_some() && animal.meal.is_some_and(is_deep);
                 return animal.meal;
             }
         }
@@ -2876,7 +2887,7 @@ impl Sim {
 
     /// Go on with the way it's on to someone, who's at `after`, and dig through what's in it: how it moves. Nothing if it's
     /// at the end.
-    fn work_along(&mut self, animal: &mut Animal, aim: Aim, after: Point, speed: f32) -> Option<Vec3> {
+    pub(crate) fn work_along(&mut self, animal: &mut Animal, aim: Aim, after: Point, speed: f32) -> Option<Vec3> {
         let next = animal.next_to(aim)?;
         let obstacle = self.obstacle(animal, next);
         if let Some(p) = obstacle.filter(|p| animal.middle().distance(p.as_vec3() + 0.5) < 1.9) {

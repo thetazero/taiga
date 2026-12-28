@@ -155,9 +155,11 @@ pub(crate) enum Aim {
     Dark,
     /// On a tree or in a hoard, for a bear.
     Cones,
+    /// Under the tree that it's on: see `treetops`.
+    Ground,
 }
 
-pub(crate) const AIMS: usize = Aim::Cones as usize + 1;
+pub(crate) const AIMS: usize = Aim::Ground as usize + 1;
 
 /// The way an animal goes.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -979,7 +981,10 @@ impl Animal {
             // Not onto the edge of what's next to it.
             return ((center(next) - self.pos).with_y(0.0) * 4.0).clamp_length_max(speed);
         }
-        self.hops = self.rise_to(world, next) > STEP || self.can_get_over(world, Vec3::ZERO, way);
+        // Down in the snow it gets on, while up here it could jump at branches forever.
+        let sinks = self.level.is_some_and(|level| self.pos.y - level > STEP)
+            && world.is_full_of_loose_snow((self.pos + Vec3::Y * 0.1).floor().as_ivec3());
+        self.hops = !sinks && (self.rise_to(world, next) > STEP || self.can_get_over(world, Vec3::ZERO, way));
         way * speed
     }
 
@@ -1248,6 +1253,15 @@ impl Sim {
         }
         Some(found)
     }
+}
+
+#[cfg(test)]
+pub(crate) fn debug_reach(world: &World, a: &Animal, goals: &PlaceSet<IVec3>) -> String {
+    let gait = Gait { reaches_in: true, ..a.gait() };
+    let at = (a.pos, a.size().0);
+    let start = Ground::new(world, &gait).start(at.0, at.1);
+    let show = |r: Option<Reach>| r.map_or("none".into(), |r| format!("found {} knows {} looked {}", r.found.is_some(), r.knows, r.looked));
+    format!("start {start:?} walk {} dig {}", show(Reach::look(world, &gait, at, goals, MOST)), show(Reach::dig(world, &gait, at, goals, MOST)))
 }
 
 #[cfg(test)]

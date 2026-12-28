@@ -990,6 +990,27 @@ mod tests {
     }
 
     #[test]
+    fn a_herd_cant_live_on_what_is_deep_in_the_snow() {
+        let mut sim = made::sim(1, 1);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let shrub = top + IVec3::X * 2;
+        let growth = Growth { p: shrub, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants = [(ChunkPos::of_block(top.x, top.z), vec![growth])].into_iter().collect();
+        sim.world.forage.trees.clear();
+        sim.world.set(shrub, Block::Shrub);
+        // Whether it eats, and whether that's nothing to live on.
+        let mut finds = |snow: u8, herd: Option<u32>| {
+            sim.world.bury(shrub, snow);
+            sim.animals.looks.set(0);
+            let mut deer = Animal::at(Kind::Deer, center(top));
+            (deer.food, deer.herd) = (0.7, herd);
+            (sim.find_meal(&mut deer).is_some(), deer.finds_nothing)
+        };
+        assert_eq!([3, 6].map(|snow| finds(snow, Some(1))), [(true, false), (true, true)]);
+        assert_eq!(finds(6, None), (true, false), "it has no herd to go on with");
+    }
+
+    #[test]
     fn animals_eat_plants_and_then_bark() {
         for plants_left in [true, false] {
             let mut sim = settled();

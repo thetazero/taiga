@@ -2,8 +2,9 @@
 //! keep to a place between them and that, so they walk there together, and off loaded land if it's elsewhere. They only see
 //! the way for a bit, so where they get no nearer, as under a cliff, they go around, or elsewhere: see `Headway`.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::{Animal, Doing, Kind};
 use crate::birds::Alarm;
+use crate::ecology::appetite;
 use crate::hash::HashMap;
 use crate::paths::Aim;
 use crate::{Flat, Point, Sim};
@@ -17,6 +18,8 @@ const COMES: f32 = 0.7;
 /// How fast it goes there, in blocks per second, and how fast if it's far off, of how fast it can.
 const WALKS: f32 = 1.6;
 const HURRIES: f32 = 0.5;
+/// How far behind one may be that still grazes on the way, of how far it may be from where they keep to.
+const STRAGGLES: f32 = 2.0;
 /// The share of a herd that finds nothing to eat for all of it to move on.
 const MOVES_ON: f32 = 0.25;
 /// A herd that got no nearer to where it goes by so many blocks, in so many seconds, goes around.
@@ -190,7 +193,8 @@ impl Sim {
             if let Some(tag) = animal.herd {
                 let (all, rest) = herds.entry(tag).or_default();
                 all.push(animal.pos);
-                *rest += usize::from(animal.asleep || animal.dozes || animal.fear > 0.0);
+                let eats = animal.doing == Some(Doing::Eats);
+                *rest += usize::from(animal.asleep || animal.dozes || animal.fear > 0.0 || eats);
             }
         }
         let spot = |tag| self.populations.regions().and_then(|regions| regions.herd_spot(tag));
@@ -281,6 +285,12 @@ impl Sim {
         }
     }
 
+    /// Whether it's in a herd that's on its way somewhere.
+    pub(crate) fn travels_with_herd(&self, animal: &Animal) -> bool {
+        let herd = animal.herd.filter(|_| animal.keeps_to_herd()).and_then(|tag| self.animals.herds.get(&tag));
+        herd.is_some_and(|herd| !herd.arrived)
+    }
+
     /// Go after its herd, if that's too far off: how it moves.
     pub(crate) fn keep_to_herd(&self, animal: &mut Animal) -> Option<Vec3> {
         if !animal.keeps_to_herd() || animal.pull.is_some() {
@@ -292,6 +302,13 @@ impl Sim {
         let near = if animal.is_under_way(Aim::Flock) { COMES * room } else { room };
         if far < near {
             return None;
+        }
+        // They graze on their way, or those that go far would starve next to food. The rest wait, as their middle does.
+        if !herd.arrived && far < STRAGGLES * room && animal.food < appetite(animal.kind, self.time) {
+            // Which it then eats, as that comes next: see `Doing`.
+            if self.find_meal(animal).is_some() {
+                return None;
+            }
         }
         let to = herd.place(animal.pos);
         let to = self.world.place_to_stand(to).unwrap_or(to);
@@ -531,6 +548,23 @@ mod tests {
             spot(&sim) != first
         };
         assert_eq!([1, 3].map(&mut hungry), [false, true]);
+    }
+
+    #[test]
+    fn hungry_ones_graze_on_their_way_and_the_rest_go_on() {
+        // It's far to its spot, and nobody has walked yet.
+        let (mut sim, _) = walk(herd(3.0), 400.0, 1.0 / crate::TICK_RATE);
+        sim.gather_herds();
+        let mut goes_on = |food: f32, behind: f32| {
+            sim.animals.looks.set(0);
+            let mut deer = Animal::at(Kind::Deer, sim.animals.all[0].pos);
+            (deer.food, deer.herd) = (food, sim.animals.all[0].herd);
+            deer.pos -= Vec3::X * behind;
+            deer.pos = sim.world.place_to_stand(deer.pos).expect("it's a field");
+            sim.keep_to_herd(&mut deer).is_some()
+        };
+        assert_eq!([0.5, 1.0].map(|food| goes_on(food, 0.0)), [false, true]);
+        assert!(goes_on(0.5, 25.0), "it's too far behind");
     }
 
     #[test]
