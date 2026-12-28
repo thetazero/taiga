@@ -1,12 +1,16 @@
 //! Crops, which are sown on tilled soil. How they grow, and what frost does to them, is up to `plants`. All other plants are
 //! up to `wild`, also bushes that someone planted.
 //! They go by the kind of ground they're on, and nothing else about the soil: they ripen twice as fast in dark earth as in dirt.
+//! Tilled soil that's too cold for crops is another block, so that everyone sees it. That's the only place that goes by how warm
+//! it is: frozen soil is what kills crops, and what can't be sown on.
 //! In winter, crops only grow in a room that keeps the soil warm, under a roof that lets daylight in.
 
-use crate::chunk::HEIGHT;
+use crate::chunk::{Chunk, HEIGHT};
+use crate::chunk_manager::{ChunkEvent, ChunkListener};
 use crate::climate::Weather;
 use crate::hash::HashSet;
 use crate::paths::center;
+use crate::places::PlaceSet;
 use crate::plants::{self, Growth, Needs};
 use crate::torus::near;
 use crate::{Block, ChunkPos, DAY, Heat, Item, Point, Sim, TICK_RATE, World};
@@ -187,6 +191,35 @@ pub struct Crop {
     pub ground: Option<Block>,
 }
 
+/// Where there's tilled soil in loaded chunks.
+#[derive(Default)]
+pub(crate) struct Tilled(PlaceSet<IVec3>);
+
+impl Tilled {
+    pub(crate) fn change(&mut self, p: IVec3, before: Block, after: Block) {
+        if after.is_tilled() {
+            self.0.insert(p);
+        } else if before.is_tilled() {
+            self.0.remove(&p);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn places(&self) -> impl Iterator<Item = &IVec3> {
+        self.0.iter()
+    }
+
+    pub(crate) fn find_in(&mut self, pos: ChunkPos, chunk: &Chunk) {
+        self.0.extend(chunk.filled().filter(|(_, b)| b.is_tilled()).map(|(i, _)| Chunk::cell(pos, i)));
+    }
+}
+
+impl ChunkListener for Tilled {
+    fn hear(&mut self, events: &[ChunkEvent]) {
+        self.0.hear(events);
+    }
+}
+
 /// The chunks that stay loaded for a crop in a room, or for a tame animal.
 pub(crate) fn kept_around(p: IVec3) -> impl Iterator<Item = ChunkPos> {
     ChunkPos::of_block(p.x, p.z).around(KEPT)
@@ -219,6 +252,20 @@ impl Block {
 
     fn is_frozen_crop(self) -> bool {
         self.crop_state().is_some_and(|c| c.1 == STATES - 1)
+    }
+
+    pub(crate) fn is_frozen_soil(self) -> bool {
+        matches!(self, Block::FrozenSoil | Block::FrozenDarkSoil)
+    }
+
+    /// What it is when it's this warm: tilled soil freezes and thaws.
+    fn when(self, warm: f32) -> Self {
+        let is_frozen = plants::is_soil_frozen(warm, self.is_frozen_soil());
+        match self {
+            Block::Soil | Block::FrozenSoil => [Block::Soil, Block::FrozenSoil][usize::from(is_frozen)],
+            Block::DarkSoil | Block::FrozenDarkSoil => [Block::DarkSoil, Block::FrozenDarkSoil][usize::from(is_frozen)],
+            _ => self,
+        }
     }
 
     /// Which berries grow on it, and what it's like, if it's a bush.
@@ -281,7 +328,6 @@ impl Crop {
         if (looks || self.sky.is_none()) && world.at(p).is_some() {
             self.sky = world.open_sky(p);
         }
-        self.ground = world.at(p - IVec3::Y).or(self.ground);
         let room = heat.room_temperature(p);
         if room.is_none() && self.indoors && !kept_around(p).all(|pos| world.chunk(pos).is_some()) {
             // After loading a save, its room isn't all there yet.
@@ -289,12 +335,29 @@ impl Crop {
         }
         self.indoors = room.is_some();
         let soil = heat.temperature(world, weather, p - IVec3::Y);
-        self.growth.pass(&self.sown.needs().at(p), soil, self.sky, self.fit(), dt);
+        // Where nothing is loaded, nothing else has it freeze.
+        self.ground = world.at(p - IVec3::Y).or(self.ground.map(|ground| ground.when(soil)));
+        let needs = self.sown.needs().at(p);
+        let is_frozen = self.ground.map_or(needs.is_frost(soil), Block::is_frozen_soil);
+        self.growth.pass(&needs, (soil, is_frozen), self.sky, self.fit(), dt);
     }
 }
 
 impl Sim {
+    /// Tilled soil freezes and thaws.
+    fn freeze_soil(&mut self) {
+        let weather = self.weather();
+        let turns = |&p: &IVec3| {
+            let before = self.world.at(p)?;
+            let after = before.when(self.heat.temperature(&self.world, &weather, p));
+            (after != before).then_some((p, after))
+        };
+        let turned: Vec<_> = self.world.tilled.0.iter().filter_map(turns).collect();
+        turned.into_iter().for_each(|(p, block)| self.world.set(p, block));
+    }
+
     pub(crate) fn tick_crops(&mut self, dt: f32) {
+        self.freeze_soil();
         let weather = self.weather();
         let (world, heat) = (&mut self.world, &self.heat);
         let ticks = self.ticks;
@@ -325,30 +388,34 @@ impl Sim {
         self.world.chunks.keep(kept);
     }
 
-    /// Till the ground that's looked at, along with the grass that grows on it. Returns where that was, if
-    /// it was possible.
-    pub(crate) fn till(&mut self, mut ground: IVec3) -> Option<IVec3> {
+    /// The ground to till that's looked at, under the grass that grows on it, if it can be tilled, and whether it's frozen: then
+    /// it's too hard for now.
+    pub(crate) fn to_till(&self, mut ground: IVec3) -> Option<(IVec3, bool)> {
         while self.world.at(ground).is_some_and(Block::is_tall_grass) {
             ground.y -= 1;
         }
+        let above = self.world.at(ground + IVec3::Y)?;
+        self.world.at(ground)?.tilled()?;
+        let is_frozen = plants::is_soil_frozen(self.temperature(ground), false);
+        (above == Block::Air || above.is_tall_grass()).then_some((ground, is_frozen))
+    }
+
+    /// Till this ground, along with the grass that grows on it.
+    pub(crate) fn till(&mut self, ground: IVec3) {
         let p = ground + IVec3::Y;
-        let above = self.world.at(p)?;
-        let tilled = self.world.at(ground)?.tilled()?;
-        if !(above == Block::Air || above.is_tall_grass()) {
-            return None;
-        }
-        if above.is_tall_grass() {
+        if let Some(above) = self.world.at(p).filter(|b| b.is_tall_grass()) {
             self.break_block(p, above);
         }
-        self.world.set(ground, tilled);
-        Some(ground)
+        if let Some(tilled) = self.world.at(ground).and_then(Block::tilled) {
+            self.world.set(ground, tilled);
+        }
     }
 
     /// Sow something on the tilled soil that's looked at. Returns whether that was possible.
     pub(crate) fn sow(&mut self, ground: IVec3, sown: Sown) -> bool {
         let p = ground + IVec3::Y;
         let free = self.world.at(p) == Some(Block::Air) && p.y < HEIGHT;
-        if !free || !self.world.at(ground).is_some_and(Block::is_tilled) {
+        if !free || !self.world.at(ground).is_some_and(|b| b.is_tilled() && !b.is_frozen_soil()) {
             return false;
         }
         self.grow_crop(p, sown);
@@ -399,6 +466,48 @@ mod tests {
         assert_eq!([Block::DarkEarth, Block::LushGrass].map(tilled), [1.0; 2]);
         assert_eq!([Block::Dirt, Block::Grass, Block::Moss, Block::Mud].map(tilled), [0.5; 4]);
         assert_eq!(on(None), tilled(Block::Dirt), "in an older save, until it's seen");
+    }
+
+    #[test]
+    fn tilled_soil_freezes_when_crops_do_and_thaws_a_bit_warmer() {
+        let becomes = |block: Block| [-3.1, -2.5, -1.9].map(|warm| block.when(warm));
+        for (soil, frozen) in [(Block::Soil, Block::FrozenSoil), (Block::DarkSoil, Block::FrozenDarkSoil)] {
+            assert_eq!(becomes(soil), [frozen, soil, soil]);
+            assert_eq!(becomes(frozen), [frozen, frozen, soil]);
+            assert_eq!((soil.earth(), soil.feeds()), (frozen.earth(), frozen.feeds()));
+        }
+        assert_eq!(becomes(Block::Dirt), [Block::Dirt; 3]);
+        assert!(Sown::FIELD.iter().all(|sown| sown.needs().is_frost(-3.1) && !sown.needs().is_frost(-2.9)));
+    }
+
+    #[test]
+    fn frozen_soil_is_neither_tilled_nor_sown_and_kills_what_grows_on_it() {
+        let mut sim = made::sim(1, 1);
+        let ground = sim.world.prepare(0, 0).floor().as_ivec3() - IVec3::Y;
+        let p = ground + IVec3::Y;
+        sim.world.set(p, Block::Air);
+        sim.world.set(ground, Block::Dirt);
+        // It's late summer.
+        assert_eq!(sim.to_till(ground), Some((ground, false)));
+        sim.till(ground);
+        sim.world.set(ground, Block::FrozenSoil);
+        assert!(!sim.sow(ground, Sown::Barley));
+        sim.freeze_soil();
+        assert_eq!(sim.world.at(ground), Some(Block::Soil), "it thaws");
+        assert!(sim.sow(ground, Sown::Barley));
+        let mut crop = sim.crops[&p];
+        let weather = sim.weather();
+        for (soil, dies) in [(Block::Soil, false), (Block::FrozenSoil, true)] {
+            sim.world.set(ground, soil);
+            crop.tick(&sim.world, &sim.heat, &weather, p, false, plants::FREEZES);
+            assert_eq!(crop.is_dead(), dies, "{soil:?}");
+        }
+        // In the middle of winter.
+        sim.time = 14.0 * DAY;
+        sim.world.set(ground, Block::Dirt);
+        sim.heat = Heat::default();
+        let is_cold = sim.temperature(ground) < -3.0;
+        assert_eq!(sim.to_till(ground), Some((ground, is_cold)));
     }
 
     #[test]

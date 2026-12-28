@@ -268,6 +268,9 @@ blocks! {
     /// For sowing, and only made with a hoe.
     Soil = "tilled soil",
     DarkSoil = "tilled dark earth",
+    /// The same, when it's too cold for crops: see `Block::when`.
+    FrozenSoil = "frozen soil",
+    FrozenDarkSoil = "frozen dark earth",
     /// What animals dug out of a burrow: the heap, and what's strewn around it.
     Mound = "mound of dirt",
     LooseDirt = "loose dirt",
@@ -1627,8 +1630,8 @@ impl Block {
     pub fn earth(self) -> Option<Self> {
         use Block::*;
         match self {
-            Dirt | Grass | Needles | Moss | Lichen | Soil => Some(Dirt),
-            DarkEarth | LushGrass | DarkSoil => Some(DarkEarth),
+            Dirt | Grass | Needles | Moss | Lichen | Soil | FrozenSoil => Some(Dirt),
+            DarkEarth | LushGrass | DarkSoil | FrozenDarkSoil => Some(DarkEarth),
             Sand | SandyLichen => Some(Sand),
             _ => None,
         }
@@ -1645,7 +1648,7 @@ impl Block {
     }
 
     pub(crate) fn is_tilled(self) -> bool {
-        matches!(self, Block::Soil | Block::DarkSoil)
+        matches!(self, Block::Soil | Block::DarkSoil) || self.is_frozen_soil()
     }
 
     /// Whether tall grass and flowers grow on it.

@@ -1137,9 +1137,15 @@ impl Sim {
                 }
             }
             Click::Till(hoe, pos) => {
-                if let Some(ground) = self.till(pos) {
+                if let Some((ground, is_frozen)) = self.to_till(pos) {
                     self.hands.swing = Some(0.0);
                     self.hands.until_next_use = PLACE_INTERVAL / hoe.speed();
+                    if is_frozen {
+                        // It's as hard as rock.
+                        self.block_noise(Sound::Dig, Block::Stone, ground);
+                        return;
+                    }
+                    self.till(ground);
                     self.wear_tool(hoe, 1);
                     self.block_noise(Sound::Dig, Block::Soil, ground);
                 }
