@@ -783,8 +783,9 @@ mod tests {
     fn a_tame_animal_is_put_there_with_its_name() {
         let mut sim = Sim::new(1, 1);
         sim.animals.all.clear();
+        let mut origin = IVec3::ZERO;
         for command in ["tame 1,80,2 sheep Dolly", "tame 3,80,2 young deer"] {
-            act(&mut sim, &mut IVec3::ZERO, None, line(command)).unwrap();
+            act(&mut sim, &mut origin, None, line(command)).unwrap();
         }
         let [sheep, deer] = &sim.animals.all[..] else { panic!("there are two") };
         assert!(sheep.life.tame && !sheep.is_young() && deer.life.tame && deer.is_young());
