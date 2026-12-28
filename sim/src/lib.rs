@@ -2,10 +2,12 @@
 //! graphics; the renderer reads it.
 
 pub mod action;
+mod ahead;
 mod air;
 pub mod alone;
 pub mod animals;
 pub mod areas;
+pub mod atlas;
 pub mod background;
 #[cfg(test)]
 mod bandwidth;
@@ -15,6 +17,7 @@ pub mod bees;
 pub mod bellows;
 mod birds;
 pub mod block;
+mod blows;
 pub mod boats;
 mod body;
 mod boulders;
@@ -75,6 +78,7 @@ pub mod heading;
 pub mod hearing;
 pub mod heat;
 mod herding;
+mod hindsight;
 pub mod hitboxes;
 pub mod ice;
 pub mod iron;
@@ -220,7 +224,7 @@ pub use sound::{Material, Noise, Sound};
 pub use store::Store;
 pub use stress::{Creak, FallingBlock};
 pub use vitals::Vitals;
-pub use waypoints::{MAX_NAME, Sign, Waypoint};
+pub use waypoints::{MAX_NAME, MOST_PUBLIC, Sign, Theirs, Waypoint};
 pub use world::World;
 
 use crate::damage::Damage;
@@ -285,10 +289,14 @@ pub struct Sim {
     pub(crate) killer: Option<String>,
     pub inventory: Inventory,
     pub heat: Heat,
+    /// The same with nothing left out, while that's checked against it.
+    pub(crate) full_heat: Option<Box<Heat>>,
     pub hands: Hands,
     pub animals: Animals,
     /// What players call tame ones, by their `Life::id`.
     pub(crate) names: BTreeMap<u32, String>,
+    /// What others are to be told of tame animals that just died.
+    pub(crate) deaths_of_tame: Vec<String>,
     /// How many animals there are in all of the world, and where they can go.
     pub populations: Populations,
     /// Ice that dragons threw, while it flies.
@@ -356,6 +364,10 @@ pub struct Sim {
     bed: Option<IVec3>,
     /// What the player marked on the map.
     pub waypoints: Vec<Waypoint>,
+    /// How many of those can be public, for each player.
+    pub most_public: u32,
+    /// The public ones of others. Only a client has them here.
+    pub theirs: Vec<Theirs>,
     /// Where the player died, along x and z.
     pub deaths: Vec<IVec2>,
     /// How often they did. They can take those off the map, but this stays.
@@ -367,7 +379,11 @@ pub struct Sim {
     doing: Input,
     /// What was placed in those, and from where.
     uses: Vec<(hands::Use, players::Motion)>,
-    /// Whether the player's client says what they place, so it's not for the server to find out.
+    /// Whom they hit in those, and what they threw or shot.
+    blows: Vec<blows::Told>,
+    /// Where everyone was in the last ticks.
+    past: hindsight::Hindsight,
+    /// Whether the player's client says what they place and hit, so it's not for the server to find out.
     told_uses: bool,
     /// How fast they fell before this tick.
     falling: f32,
@@ -394,6 +410,13 @@ fn day(time: f64) -> u32 {
 }
 
 impl Sim {
+    /// Wait until all land that was ever explored is on the map: for tools.
+    pub fn finish_map(&mut self) {
+        while !self.world.chunks.atlas.go_on() {
+            std::thread::sleep(std::time::Duration::from_micros(100));
+        }
+    }
+
     /// Wait until there's land as far as the players see, without time passing: for tools.
     pub fn finish_far_view(&mut self) {
         while !self.world.chunks.has_far() {
@@ -462,6 +485,7 @@ impl Sim {
             times_died,
             steps,
             uses,
+            blows,
             told_uses,
             held,
             doing,
@@ -489,9 +513,11 @@ impl Sim {
             killer,
             inventory,
             heat: Heat::default(),
+            full_heat: None,
             hands,
             animals,
             names: BTreeMap::new(),
+            deaths_of_tame: Vec::new(),
             populations,
             bolts: Vec::new(),
             fires: Places::default(),
@@ -526,10 +552,14 @@ impl Sim {
             sleep,
             bed,
             waypoints,
+            most_public: MOST_PUBLIC,
+            theirs: Vec::new(),
             deaths,
             times_died,
             steps,
             uses,
+            blows,
+            past: hindsight::Hindsight::default(),
             told_uses,
             held,
             doing,
@@ -557,7 +587,7 @@ impl Sim {
 
     /// Advance by one `TICK`, in which the player does this.
     pub fn tick(&mut self, input: &Input) {
-        self.steps = vec![players::Step { input: *input, went: None, used: None }];
+        self.steps = vec![players::Step { input: *input, went: None, used: None, blow: None }];
         self.pass();
     }
 
@@ -671,6 +701,7 @@ impl Sim {
         });
         self.each(Self::notice_move);
         self.bring_back();
+        self.remember();
     }
 
     /// What the world does to the player. `wears` is whether clothes wear now, if they're of use.

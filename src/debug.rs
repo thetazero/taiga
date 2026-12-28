@@ -1,4 +1,4 @@
-//! What F3 shows: how fast it all goes, where the player is, what can be hit, and where chunks end.
+//! What F3 shows: how fast it all goes, on which graphics card, where the player is, what can be hit, and where chunks end.
 
 use crate::hud::{self, Color, LETTER, Painter, SHADE, Screen, WHITE};
 use glam::{IVec3, Mat4, Vec3};
@@ -72,6 +72,7 @@ impl Frames {
 /// `view_proj` is for the world's own coordinates around the player.
 pub fn paint(
     debug: Debug,
+    card: &str,
     sim: &Sim,
     screen: &Screen,
     size: (u32, u32),
@@ -98,7 +99,7 @@ pub fn paint(
     }
     // The map would hide it.
     if debug.text && !matches!(screen, Screen::Map(_)) {
-        for (i, line) in lines(sim, debug).iter().enumerate() {
+        for (i, line) in lines(sim, debug, card).iter().enumerate() {
             let y = 11.0 + i as f32 * 13.0;
             ui.rect(6.0, y - 3.0, line.chars().count() as f32 * LETTER + 10.0, 13.0, SHADE);
             ui.text(11.0, y, line, WHITE);
@@ -107,13 +108,14 @@ pub fn paint(
     ui.out
 }
 
-fn lines(sim: &Sim, debug: Debug) -> [String; 5] {
+fn lines(sim: &Sim, debug: Debug, card: &str) -> [String; 6] {
     let player = &sim.player;
     let at = player.pos.raw();
     let looked_at = sim.looked_at(LOOKS).and_then(|p| Some((p, sim.world.at(p)?)));
     [
         rate("FPS", debug.frames.rate.per_second()),
         rate("Server TPS", debug.ticks),
+        format!("Graphics card: {card}"),
         format!("XYZ: {:.2} / {:.2} / {:.2}", at.x, at.y, at.z),
         facing(player.yaw, player.pitch),
         looked_at.map_or("Block: none".into(), |(p, block)| {

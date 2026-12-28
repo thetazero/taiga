@@ -6,6 +6,7 @@ use crate::chat::Chat;
 use crate::cold::{Cold, Glow};
 use crate::command::Command;
 use crate::debug::Debug;
+use crate::graphics::{Graphics, Missed};
 use crate::hud::{self, Naming, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
@@ -122,6 +123,8 @@ pub struct Options {
     sight: Sight,
     perspective: Perspective,
     debug: Debug,
+    /// As if this card were used, and not a faster one.
+    graphics: Option<Graphics>,
     lists_players: bool,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
@@ -153,6 +156,8 @@ pub struct Options {
     zoom_out: u32,
     /// What's marked on it, and which of those is being edited.
     waypoints: Vec<Waypoint>,
+    friends_waypoints: Vec<Waypoint>,
+    public_waypoints: usize,
     edit_waypoint: Option<usize>,
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
     /// ago they were hit. Then how high, if it isn't on the ground.
@@ -236,6 +241,13 @@ pub struct Options {
 /// So many numbers, with commas in between.
 fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Option<[T; N]> {
     s.split(',').map(|n| n.parse().ok()).collect::<Option<Vec<_>>>()?.try_into().ok()
+}
+
+/// Like `10,-20,house,Home`.
+fn waypoint(text: &str) -> Option<Waypoint> {
+    let [x, z, sign, name] = text.splitn(4, ',').collect::<Vec<_>>()[..] else { return None };
+    let at = glam::IVec2::new(x.parse().ok()?, z.parse().ok()?);
+    Some(Waypoint { sign: Sign::named(sign)?, name: name.into(), ..Waypoint::new(at) })
 }
 
 impl Options {
@@ -449,6 +461,12 @@ impl Options {
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
+                // Like `Iris Xe,RTX 3050`.
+                "--missed-card" => {
+                    let (used, faster) = value.split_once(',')?;
+                    let missed = Missed { name: faster.into(), why: "It has no driver." };
+                    options.graphics = Some(Graphics { card: used.into(), missed: Some(missed) });
+                }
                 // Like `text,hitboxes,chunks,ticks=60`. With `--time`, it knows how many frames there are in a second. There's
                 // no server here to say how many ticks.
                 "--debug" => {
@@ -487,13 +505,19 @@ impl Options {
                 "--zoom-out" => options.zoom_out = value.parse().ok()?,
                 // Like `10,-20,house,Home;30,40,fish,`.
                 "--waypoints" => {
-                    let waypoint = |part: &str| {
-                        let [x, z, sign, name] = part.splitn(4, ',').collect::<Vec<_>>()[..] else { return None };
-                        let at = glam::IVec2::new(x.parse().ok()?, z.parse().ok()?);
-                        Some(Waypoint { at, sign: Sign::named(sign)?, name: name.into() })
-                    };
                     options.waypoints = value.split(';').map(waypoint).collect::<Option<_>>()?;
                 }
+                // The same, one of each friend in turn. Everyone sees them.
+                "--friends-waypoints" => {
+                    options.friends_waypoints = value.split(';').map(waypoint).collect::<Option<_>>()?;
+                }
+                // How many of the player's own everyone sees.
+                "--public-waypoints" => options.public_waypoints = value.parse().ok()?,
+                "--hide-waypoints" => match value.as_str() {
+                    "yours" => options.settings.switch(Setting::YourWaypoints),
+                    "others" => options.settings.switch(Setting::OthersWaypoints),
+                    _ => return None,
+                },
                 "--edit-waypoint" => options.edit_waypoint = Some(value.parse().ok()?),
                 "--cursor" => options.cursor = pair(value)?,
                 "--view-distance" => options.settings.set(Setting::ViewDistance, value.parse().ok()?),
@@ -514,7 +538,7 @@ impl Options {
                             Screen::Playing
                         }
                         "inventory" => Screen::Inventory(Open::default()),
-                        "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
+                        "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO, Settings::default())),
                         // Of what's looked at.
                         "naming" => Screen::Naming(Naming::default()),
                         // The sign that's looked at.
@@ -613,6 +637,7 @@ impl Options {
                             });
                             Screen::Menu(menu)
                         }
+                        "called" => Screen::Menu(Menu::new(Page::Called { is_listed: true }, Settings::default())),
                         "crashed" => Screen::Menu(Menu::new(Page::Crashed, Settings::default())),
                         "character" => Screen::Menu(Menu::new(Page::Character { paused: false }, Settings::default())),
                         "controls" => Screen::Menu(Menu::new(Page::Controls { paused: false }, Settings::default())),
@@ -1236,6 +1261,11 @@ pub fn take(options: &mut Options) {
     renderer.sight = options.sight;
     renderer.perspective = options.perspective;
     renderer.debug = options.debug;
+    let unmissed = || Graphics { card: adapter.get_info().name, missed: None };
+    renderer.graphics = options.graphics.clone().unwrap_or_else(unmissed);
+    if let Some(Screen::Menu(menu)) = &mut options.hud {
+        menu.slow_card = renderer.graphics.warning();
+    }
     renderer.lists_players = options.lists_players;
     renderer.flow.renew();
     // It has no time to fade.
@@ -1270,16 +1300,29 @@ pub fn take(options: &mut Options) {
         open.book.update(&sim.inventory, &hud::Layout::new((width, height)), open.cursor);
     }
     if let Some(Screen::Map(map)) = &mut options.hud {
-        *map = Map::new(sim.player.pos.raw(), options.cursor.into());
+        *map = Map::new(sim.player.pos.raw(), options.cursor.into(), options.settings);
         for _ in 0..options.zoom_out {
             map.zoom_out();
         }
         sim.waypoints.append(&mut options.waypoints);
+        (0..options.public_waypoints).for_each(|i| sim.act(&Action::SetPublic(i, true)));
+        for (n, waypoint) in options.friends_waypoints.iter().enumerate() {
+            let friend = PlayerId((n % options.friends.len().max(1)) as u128 + 1);
+            let place = |sim: &mut Sim| {
+                sim.act(&Action::AddWaypoint(waypoint.clone()));
+                sim.act(&Action::SetPublic(sim.waypoints.len() - 1, true));
+            };
+            sim.as_player(friend, place).expect("there are friends");
+        }
         if let Some(i) = options.edit_waypoint {
             map.edit(i);
         }
         map.bed = sim.bed();
+        sim.finish_map();
         while !viewer.renderer.update_map(map, &viewer.seen) {
+            for question in viewer.renderer.ask(&viewer.seen) {
+                viewer.renderer.learn(&sim.answer(&question));
+            }
             viewer.renderer.finish_uploads();
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1470,6 +1513,7 @@ fn some_chat() -> Vec<Said> {
         message("Zoë", "Hello! Where is everyone?"),
         message("Bo", "At the lake east of the start, by the two big spruces. Bring some wood, it's getting cold"),
         event("A bear killed Bo."),
+        event("Wolves killed a tame deer."),
         event("Ida left."),
     ]
 }

@@ -366,13 +366,13 @@ impl Item {
     pub fn durability(self) -> Option<u32> {
         match self {
             // In arrows.
-            Item::Bow => Some(60),
+            Item::Bow => Some(30),
             // In fish.
-            Item::FishingRod => Some(30),
-            // In hits.
+            Item::FishingRod => Some(15),
+            // In tenths of damage.
             Item::Armor(_) => Some(self.armor_lasts()),
-            // In seconds in the cold: 2.5 days.
-            _ if self.worn_in().is_some() => Some(2400),
+            // In seconds in the cold: 5 days.
+            _ if self.worn_in().is_some() => Some(4800),
             // In seconds.
             _ if let Some((kind, _)) = self.torch() => Some(kind.lasts()),
             _ => self.tool_lasts(),
@@ -1084,22 +1084,23 @@ impl Inventory {
 
     /// Wear clothes for a second. Returns whether any wore out.
     pub(crate) fn wear_clothes(&mut self) -> bool {
-        (CLOTHES_FROM..ARMOR).fold(false, |tore, i| self.wear_in(i) || tore)
+        (CLOTHES_FROM..ARMOR).fold(false, |tore, i| self.wear_in(i, 1) || tore)
     }
 
-    /// What armor lets through of something that hits the player, which wears it. Also returns whether that was its last.
+    /// What armor lets through of something that hits the player, which wears it by all of the damage. Also returns whether
+    /// that was its last.
     pub(crate) fn take_hit(&mut self, damage: f32) -> (f32, bool) {
         let Some((armor, _)) = self.slots[ARMOR] else { return (damage, false) };
-        (damage * armor.lets_through(), self.wear_in(ARMOR))
+        (damage * armor.lets_through(), self.wear_in(ARMOR, (damage * 10.0).round() as u32))
     }
 
-    /// Wear what's worn in a slot once. If that wears it out, it's gone, but for what remains of it, and another that's
+    /// Wear what's worn in a slot by this much. If that wears it out, it's gone, but for what remains of it, and another that's
     /// carried is put on. Returns whether it did.
-    fn wear_in(&mut self, slot: usize) -> bool {
+    fn wear_in(&mut self, slot: usize, by: u32) -> bool {
         let Some((item, durability)) = self.slots[slot].and_then(|s| Some((s.0, s.0.durability()?))) else {
             return false;
         };
-        self.worn[slot] += 1;
+        self.worn[slot] += by;
         if self.worn[slot] < durability {
             return false;
         }
@@ -1511,6 +1512,8 @@ pub const RECIPES: &[Recipe] = &{
 const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(Any(&PLANKS), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Fiber, 1), needs: &[(One(Item::Reeds), 1)] },
+    // By scraping the hair off.
+    Recipe { group: Group::Tools, makes: (Item::Hide, 1), needs: &[(One(Item::Fur), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Rock, 4), needs: &[(Any(&STONES), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Rock, 1), needs: &[(One(Item::Block(Block::Gravel)), 1)] },
     Recipe {
@@ -1753,6 +1756,15 @@ mod tests {
     }
 
     #[test]
+    fn fur_is_scraped_into_hide_for_good() {
+        let mut inventory = Inventory::default();
+        inventory.add(Item::Fur, 1);
+        assert!(inventory.craft(RECIPES.iter().find(|r| r.makes.0 == Item::Hide).unwrap()));
+        assert_eq!([Item::Fur, Item::Hide].map(|item| inventory.count(item)), [0, 1]);
+        assert!(RECIPES.iter().all(|r| r.makes.0 != Item::Fur));
+    }
+
+    #[test]
     fn what_takes_planks_takes_some_of_each_kind() {
         let sled = RECIPES.iter().find(|r| r.makes.0 == Item::Sled).unwrap();
         let mut inventory = Inventory::default();
@@ -1800,10 +1812,24 @@ mod tests {
         let mut inventory = armored(Metal::Copper);
         // In hand, and not what's hit.
         inventory.add(armor, 1);
-        let hits = armor.durability().unwrap();
-        assert_eq!((1..=hits).find(|_| inventory.take_hit(1.0).1), Some(hits));
+        // As a wolf bites.
+        assert_eq!((1..=1000).find(|_| inventory.take_hit(16.0).1), Some(600));
         assert!(inventory.wears(armor) && inventory.condition_in(ARMOR) == Some(1.0));
         assert_eq!((inventory.count(armor), inventory.count(Item::Ingot(Metal::Copper))), (1, 1));
+    }
+
+    #[test]
+    fn armor_wears_by_the_damage_before_it_takes_any_off() {
+        let wears = |metal: Metal, damage: f32| {
+            let mut inventory = armored(metal);
+            inventory.take_hit(damage);
+            inventory.worn()[ARMOR]
+        };
+        // A sting, a wolf and a bear, and what hardly hurts.
+        assert_eq!([3.0, 16.0, 25.0, 0.1].map(|damage| wears(Metal::Copper, damage)), [30, 160, 250, 1]);
+        assert_eq!(wears(Metal::Steel, 25.0), 250);
+        let lasts = |metal| Item::Armor(metal).durability().unwrap();
+        assert!(Metal::ALL.windows(2).all(|m| lasts(m[1]) == 2 * lasts(m[0])));
     }
 
     #[test]

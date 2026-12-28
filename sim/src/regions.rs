@@ -8,9 +8,9 @@
 //! What's in a region works like springs. There's one number for each food source, in kcal, and one for each kind of animal:
 //!
 //! - eaten = how well it eats that × how much of that there is per chunk × how many eat it, but no more than they can
-//! - animals change by: how much of it they keep × kcal eaten / kcal in one − how fast they die without food, which is faster
-//!   the colder it is, by as much as real ones use up more food: see `cold` − those that are eaten
-//!   − those that freeze, below the same temperature as real ones: see `cold`
+//! - animals change by: how much of it they keep × kcal they get out of what they ate / kcal in one − how fast they die
+//!   without food, which is faster the colder it is, by as much as real ones use up more food: see `cold` − those that are
+//!   eaten − those that freeze, below the same temperature as real ones: see `cold`
 //! - food sources change by: growth × (1 − how full they are) − what's eaten − berries that freeze − tall grass that does, or
 //!   that snow takes: see `frost`
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
@@ -54,7 +54,7 @@ use crate::plants::TREE;
 use crate::save::Squares;
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
-use kinds::{FOOD, Food, Goes, HUNTERS, SALMON, layer_of};
+use kinds::{FOOD, Food, GETS, Goes, HUNTERS, SALMON, layer_of};
 use lie::{Fits, Survey};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -83,7 +83,7 @@ const WARMER: f32 = 10.0;
 const LEFT_OVER: f32 = 0.7;
 /// Fewer of a kind than this in a region, or in a herd, are none, if they're getting fewer. There can be less than one, which
 /// is one that's there some of the time, but they'd never die out in a place otherwise. More can be on their way there.
-const NONE_LEFT: f32 = 0.01;
+const NONE_LEFT: f32 = 0.005;
 /// How many rows of squares are in each band that what becomes of animals is counted by, and how many bands there are.
 const BAND: usize = 10;
 /// How many squares there are.
@@ -847,7 +847,7 @@ impl Region {
         // Hunters live where their prey does.
         let prey = kind.hunts.iter().map(|h| self.thrives(h.0, grows)).fold(0.0, f32::max);
         let there = |food: Food| self.full[food as usize] / self.wide();
-        let finds: f32 = kind.eats.iter().map(|(food, well)| well * there(*food)).sum();
+        let finds: f32 = kind.eats.iter().map(|(food, well)| well * there(*food) * GETS).sum();
         // How many times what it needs it finds when nothing is eaten.
         let times = kind.keeps * finds / (kind.kcal * kind.dies);
         let best = |food: Food| there(food) / most(food as usize);
@@ -881,12 +881,12 @@ impl Region {
         if self.layer == Layer::Caves { self.wide() } else { self.out().max(1) as f32 }
     }
 
-    /// How much one of a kind finds to eat in a day here, in kcal.
+    /// How much one of a kind could get out of what it finds to eat in a day here, in kcal.
     fn finds(&self, kind: usize, winter: bool) -> f32 {
         if hibernates(kind, winter) {
             return 0.0;
         }
-        KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what, winter) * kcal(what)).sum()
+        KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what, winter) * gets(what)).sum()
     }
 
     /// How many of a kind die in a day here if there's no food, of all.
@@ -937,7 +937,7 @@ impl Region {
                 // There's no more than that.
                 let eaten = (well * there / self.spread() * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
                 self.has[what] -= eaten;
-                ate += eaten * kcal(what);
+                ate += eaten * gets(what);
                 tally.ate[k][what] += f64::from(eaten * kcal(what));
             }
             let more = kind.keeps * ate / kind.kcal - many * self.dies(k) * STEP;
@@ -1007,6 +1007,11 @@ fn kcal(what: usize) -> f32 {
     if what < FOOD { 1.0 } else { KINDS[what - FOOD].kcal }
 }
 
+/// How many kcal whatever eats it gets out of one.
+fn gets(what: usize) -> f32 {
+    if what < FOOD { GETS } else { kcal(what) }
+}
+
 /// How much warmer it usually is in a row of squares than at the start.
 fn warmth(row: usize) -> f32 {
     latitude_warmth(((row as i32 * SIDE + SIDE / 2) * SIZE) as f32)
@@ -1070,7 +1075,7 @@ mod tests {
         let stay = |kind: usize| before[FOOD + kind] * (1.0 - KINDS[kind].dies * STEP);
         let grew = (here.count(WOLF) - stay(WOLF)) * KINDS[WOLF].kcal;
         let ate: f32 = (0..FOOD).map(|food| before[food] - here.has[food]).sum();
-        let lost = stay(DEER) + KINDS[DEER].keeps * ate / KINDS[DEER].kcal - here.count(DEER);
+        let lost = stay(DEER) + KINDS[DEER].keeps * GETS * ate / KINDS[DEER].kcal - here.count(DEER);
         assert!(grew > 0.0 && (grew / (lost * KINDS[DEER].kcal) - KINDS[WOLF].keeps).abs() < 0.01, "{grew} {lost}");
     }
 
@@ -1188,7 +1193,7 @@ mod tests {
         assert!((grew - KINDS[DEER].grows).abs() < 0.001, "{grew}");
         // The rest is still there.
         let ate = food - here.has[GRASS];
-        assert!(ate > 0.0 && ate < 2.1 * KINDS[DEER].eats_at_most(1.0), "{ate}");
+        assert!(ate > 0.0 && ate < 2.1 * KINDS[DEER].eats_at_most(1.0) / GETS, "{ate}");
     }
 
     #[test]
@@ -1223,7 +1228,7 @@ mod tests {
 
     #[test]
     fn animals_die_out_in_a_place_once_hardly_any_are_left_and_getting_fewer() {
-        assert_eq!([left_of(0.5, 0.4), left_of(0.0101, 0.0099), left_of(0.001, 0.0011)], [0.4, 0.0, 0.0011]);
+        assert_eq!([left_of(0.5, 0.4), left_of(0.0051, 0.0049), left_of(0.001, 0.0011)], [0.4, 0.0, 0.0011]);
     }
 
     #[test]

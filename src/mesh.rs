@@ -1208,12 +1208,14 @@ fn chest_boxes(out: &mut Vec<Vertex>, sides: u16, (dark, shade): (u16, f32), lig
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, by: f32| {
         add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(by), &place);
     };
-    add([0.05, 0.0, 0.05], [0.95, 0.62, 0.95], sides, 0.9);
+    // Not quite as low as the straps, as chests on walls are seen from below.
+    add([0.05, 0.002, 0.05], [0.95, 0.62, 0.95], sides, 0.9);
     // The gap under the lid.
     add([0.08, 0.62, 0.08], [0.92, 0.66, 0.92], dark, 0.4 * shade);
     add([0.03, 0.66, 0.03], [0.97, 0.97, 0.97], sides, 1.0);
     for x in [0.18, 0.72] {
-        add([x, 0.0, 0.035], [x + 0.1, 0.62, 0.965], dark, shade);
+        // Not quite as high as the box, whose top is seen under the lid.
+        add([x, 0.0, 0.035], [x + 0.1, 0.61, 0.965], dark, shade);
         add([x, 0.655, 0.02], [x + 0.1, 0.985, 0.98], dark, shade);
     }
     add([0.43, 0.52, 0.01], [0.57, 0.76, 0.99], dark, 1.2 * shade);
@@ -1234,23 +1236,46 @@ pub fn add_beam(
     add_box(out, -half, half, layer, lit, |p| place((a + b) / 2.0 + turn * p));
 }
 
+/// For each of `FACES`, which of a box's corners are its own, as a bit for each axis along which it's the far one.
+const CORNERS: [[usize; 4]; FACES.len()] = {
+    const fn far(face: Face, right: i32, up: i32) -> usize {
+        let (out, across, along, _) = face;
+        let x = out.x + across.x * right + along.x * up;
+        let y = out.y + across.y * right + along.y * up;
+        let z = out.z + across.z * right + along.z * up;
+        (x > 0) as usize | ((y > 0) as usize) << 1 | ((z > 0) as usize) << 2
+    }
+    let mut all = [[0; 4]; FACES.len()];
+    let mut i = 0;
+    while i < FACES.len() {
+        all[i] = [far(FACES[i], -1, -1), far(FACES[i], 1, -1), far(FACES[i], 1, 1), far(FACES[i], -1, 1)];
+        i += 1;
+    }
+    all
+};
+
 /// A box from corner to corner, put in the world by `place`.
 pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u16, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
-    // Animals are made of thousands of these in every frame, so each corner is only placed once, for the three sides there.
-    let corners: [Vec3; 8] = std::array::from_fn(|i| {
-        let far = IVec3::new(i as i32 & 1, i as i32 >> 1 & 1, i as i32 >> 2);
-        place(Vec3::select(far.cmpeq(IVec3::ONE), max, min))
+    // Animals are made of thousands of these in every frame, so whatever is the same for several corners is found once.
+    let corners: [[f32; 3]; 8] = std::array::from_fn(|i| {
+        let pick = |axis: usize| if i >> axis & 1 == 1 { max[axis] } else { min[axis] };
+        place(Vec3::new(pick(0), pick(1), pick(2))).to_array()
     });
-    let pixels = ((max - min) * 16.0).round().clamp(Vec3::ONE, Vec3::splat(16.0));
-    out.extend(FACES.into_iter().flat_map(|(face, right, up, face_light)| {
-        let lit = lit.times(face_light);
-        let [width, height] = [right, up].map(|along| pixels.dot(along.as_vec3().abs()) as u8);
-        [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
-            let to = (face + right * r + up * u).max(IVec3::ZERO);
-            let pos = corners[(to.x + to.y * 2 + to.z * 4) as usize];
-            lit.vertex(pos, [if r > 0 { width } else { 0 }, if u < 0 { height } else { 0 }], layer)
-        })
-    }));
+    let pixels = ((max - min) * 16.0).round().clamp(Vec3::ONE, Vec3::splat(16.0)).to_array().map(|pixels| pixels as u8);
+    let level = lit.level.bytes();
+    // Along x, y and z: which of those are across each face, and up it.
+    const ALONG: [[usize; 2]; FACES.len()] = [[0, 2], [0, 2], [2, 1], [2, 1], [0, 1], [0, 1]];
+    let mut all = [Vertex { pos: [0.0; 3], tex: [0; 4], level }; 4 * FACES.len()];
+    for (face, four) in all.chunks_exact_mut(4).enumerate() {
+        let light = (lit.shade * FACES[face].3 * 255.0) as u8;
+        let [width, height] = ALONG[face].map(|axis| pixels[axis]);
+        let uvs = [[0, height], [width, height], [width, 0], [0, 0]];
+        for ((vertex, corner), uv) in four.iter_mut().zip(CORNERS[face]).zip(uvs) {
+            let [u, v, layer] = textures::corner(uv, layer);
+            (vertex.pos, vertex.tex) = (corners[corner], [u, v, layer, light]);
+        }
+    }
+    out.extend_from_slice(&all);
 }
 
 /// The same, as a piece of an upright log: bark, with all of the log's end on both ends.
@@ -2188,6 +2213,17 @@ mod tests {
             format!("{setting:?}: {}, facing {way}, {textures:?}", at - p.as_vec3())
         };
         found.into_iter().map(tell).collect()
+    }
+
+    /// They can be put on walls, with nothing under them.
+    #[test]
+    fn crates_and_chests_do_not_flicker_from_below() {
+        let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
+        for block in [Block::Crate, Block::StoneCrate, Block::Chest, Block::StoneChest] {
+            let mut out = Vec::new();
+            crate_or_chest(&mut out, block, lit, |p| p);
+            assert_eq!(flicker::find(&out, vec![]), [], "{block:?}");
+        }
     }
 
     /// Up to where water could be, everything is drawn anyway.

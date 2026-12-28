@@ -5,6 +5,7 @@
 //! chunk yet, a server guesses from the seed. A client isn't told the seed, and doesn't guess: it knows the summaries that it
 //! was sent, and nothing of the rest.
 
+use crate::atlas::{CELL, Cell, IN_CHUNK};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
 use crate::chunk_manager::{Filed, Stored};
 use crate::currents::{self, Borders, Within};
@@ -539,7 +540,28 @@ impl Survey {
     fn column(&self, x: i32, z: i32) -> Column {
         self.columns.get(nth_column(x, z))
     }
+
+    /// What it looks like on the map, in rows from the north.
+    pub fn cells(&self) -> [Cell; IN_CHUNK] {
+        let across = SIZE / CELL;
+        std::array::from_fn(|i| {
+            let (from_x, from_z) = (i as i32 % across * CELL, i as i32 / across * CELL);
+            let columns: [Cell; (CELL * CELL) as usize] = std::array::from_fn(|i| {
+                let Column { y, top, level, .. } = self.column(from_x + i as i32 / CELL, from_z + i as i32 % CELL);
+                Cell { y, level, top, tree: None }
+            });
+            let is_here = |t: &&Tree| {
+                let (x, z) = in_chunk(t.x, t.z);
+                (x / CELL * CELL, z / CELL * CELL) == (from_x, from_z)
+            };
+            let tree = self.trees.iter().filter(is_here).find(|t| t.shows_afar()).map(|t| t.species);
+            Cell { tree, ..Cell::of(&columns, STREAM) }
+        })
+    }
 }
+
+/// How many of the columns in a cell of the map have to be wet for it to be. Streams are narrower than cells.
+const STREAM: usize = 5;
 
 /// The trees in a chunk that was just generated.
 fn trees_of(pos: ChunkPos, chunk: &Chunk) -> Vec<Tree> {
@@ -796,12 +818,13 @@ impl Land {
         kept.or_else(|| self.filed.survey(pos))
     }
 
-    /// A chunk has changed, and is like this now, with these trees.
-    pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>) {
-        if self.has(pos) {
-            let now = Survey::new(wrap_chunk(pos), chunk, in_middle(trees));
-            self.kept.write().unwrap().put(wrap_chunk(pos), Arc::new(now), false);
-        }
+    /// A chunk has changed, and is like this now, with these trees. Returns what that looks like, if it's known here.
+    pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>) -> Option<Arc<Survey>> {
+        self.has(pos).then(|| {
+            let now = Arc::new(Survey::new(wrap_chunk(pos), chunk, in_middle(trees)));
+            self.kept.write().unwrap().put(wrap_chunk(pos), now.clone(), false);
+            now
+        })
     }
 
     /// What a client doesn't know yet, if this is how much it was told before: these chunks, as it's told of all of them

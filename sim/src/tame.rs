@@ -3,6 +3,7 @@
 //!
 //! - It's no longer in its wild herd, so it doesn't run or travel with that.
 //! - It has a collar, so that everyone sees that it's tame.
+//! - When it dies, everyone is told what of: see `Sim::note_death`.
 //! - It eats what grows around it, and fodder that lies there or is in crates it gets to: as much as a wild one. When it's
 //!   very hungry, everyone sees that, and it goes back to the nearest crate with some, however far that is.
 //! - It doesn't know where to shelter from the cold, but for the bed that it has, if someone made one: see `beds`. Hares
@@ -555,7 +556,7 @@ mod tests {
     #[test]
     fn small_animals_need_less_hay() {
         // What each needs in a day, in fibers.
-        for (kind, fibers) in [(Kind::Deer, 51.9), (Kind::Goose, 4.2), (Kind::Hare, 5.3)] {
+        for (kind, fibers) in [(Kind::Deer, 103.7), (Kind::Goose, 8.3), (Kind::Hare, 10.7)] {
             let a_day = 1.0 / kind.species().endures;
             assert!((a_day / kind.filled_by_piece(Item::Fiber.feeds()) - fibers).abs() < 0.1, "{kind:?}");
         }

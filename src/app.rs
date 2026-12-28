@@ -6,16 +6,21 @@ use crate::book::Book;
 use crate::chat::Chat;
 use crate::clicks::Button;
 use crate::command::Command;
+use crate::gpu_times::GpuTimes;
+use crate::graphics::Graphics;
 use crate::hud;
 use crate::keys;
+use crate::laps::{self, Laps, Part};
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
+use crate::pace::Pace;
 use crate::perspective::Perspective;
 use crate::render::Renderer;
 use crate::servers::{self, Server};
 use crate::settings::{self, Identity, Settings};
 use crate::sight::Sight;
 use crate::signs::Writing;
+use crate::trial::{self, Trial};
 use glam::{IVec3, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -29,8 +34,8 @@ use taiga_sim::news::{Answer, Question};
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
-    Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, NOT_LISTED, OFF_HAND, ON_CURSOR,
-    Refusal, Sim, UNNAMED, Wait,
+    Action, Character, Client, HOTBAR, Input, Key as PlayerKey, LOAD_RADIUS, Land, Lookout, Move, NOT_LISTED, OFF_HAND,
+    ON_CURSOR, Refusal, Sim, UNNAMED, Wait,
 };
 use taiga_sim::{Store, crash, kept, worlds};
 use winit::application::ApplicationHandler;
@@ -82,6 +87,42 @@ pub fn run(world: Option<&Path>) {
     event_loop.run_app(&mut app).expect("the window failed");
 }
 
+/// Join a server in a window, play there by itself for a while, and tell how long frames took. Nothing that's the player's
+/// is touched.
+pub fn try_out(options: trial::Options, settings: Settings) {
+    if let Some(file) = options.key.as_ref().filter(|file| !file.is_file()) {
+        eprintln!("there's no {}", file.display());
+        std::process::exit(1);
+    }
+    let key = options.key.as_deref().map_or_else(PlayerKey::new, PlayerKey::load).expect("couldn't read that key");
+    // Which isn't there, and nothing is written to it.
+    let folder = std::env::temp_dir().join(format!("taiga-trial-{}", std::process::id()));
+    let mut character = Character::default();
+    character.type_in("Trial");
+    let identity = Identity {
+        key,
+        was: UNNAMED,
+        address: String::new(),
+        character: Some(character),
+        file: folder.join("player.txt"),
+    };
+    let event_loop = EventLoop::new().expect("couldn't connect to the display");
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = App::new(settings, identity, Audio::silent(), Start::Unsaved(SEED), LOAD_RADIUS);
+    app.servers = folder.join("servers.txt");
+    let (address, password) = (options.address.clone(), options.password.clone());
+    app.trial = Some(Trial::new(options));
+    app.join(address, password);
+    event_loop.run_app(&mut app).expect("the window failed");
+    let is_done = app.trial.as_ref().is_some_and(Trial::is_done);
+    app.trial.iter().for_each(Trial::report);
+    if !is_done {
+        let why = if app.client.death.is_some() { "the player died" } else { "it couldn't join, or didn't stay there" };
+        eprintln!("it ended early: {why}");
+        std::process::exit(1);
+    }
+}
+
 fn couldnt_save(error: String) -> String {
     let error = format!("Couldn't save: {error}");
     eprintln!("{error}");
@@ -121,6 +162,10 @@ struct Screen {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
+    /// If it isn't the screen that says when a frame begins.
+    pace: Option<Pace>,
+    /// What the frame that's being made has taken so far.
+    laps: Laps,
 }
 
 /// On the way to a world.
@@ -188,6 +233,8 @@ struct App {
     is_playing: bool,
     /// What was said in it.
     chat: Chat,
+    /// Whether it was told there which graphics card is used, if there's a faster one.
+    has_told_card: bool,
     audio: Audio,
     screen: Option<Screen>,
     /// What's held down, and what each was when it was pressed: the keyboard's layout may change before it's released.
@@ -206,15 +253,21 @@ struct App {
     /// How fast the player flies when they only look around, in blocks a second.
     flies: f32,
     last_frame: Instant,
+    /// If it plays by itself, to be timed.
+    trial: Option<Trial>,
 }
 
 impl Screen {
-    fn open(event_loop: &ActiveEventLoop, land: &Arc<Land>) -> Self {
+    fn open(event_loop: &ActiveEventLoop, land: &Arc<Land>, trial: Option<&trial::Options>) -> Self {
         let (width, height) = hud::SMALLEST;
-        let attributes = Window::default_attributes()
+        let mut attributes = Window::default_attributes()
             .with_title("taiga")
             .with_inner_size(LogicalSize::new(1280, 720))
             .with_min_inner_size(PhysicalSize::new(width, height));
+        if let Some(trial) = trial {
+            let (width, height) = trial.size;
+            attributes = attributes.with_inner_size(PhysicalSize::new(width, height));
+        }
         let window = Arc::new(event_loop.create_window(attributes).expect("couldn't open a window"));
         let display = Box::new(event_loop.owned_display_handle());
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(display));
@@ -224,12 +277,18 @@ impl Screen {
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .expect("the GPU can't draw to the window");
-        let formats = surface.get_capabilities(&adapter).formats;
-        config.format = formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(config.format);
-        config.present_mode = wgpu::PresentMode::AutoVsync;
+        let can = surface.get_capabilities(&adapter);
+        config.format = can.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(config.format);
+        let pace = Pace::of(&window, &can.present_modes);
+        config.present_mode = if pace.is_some() { wgpu::PresentMode::Mailbox } else { wgpu::PresentMode::AutoVsync };
         surface.configure(&device, &config);
-        let renderer = Renderer::new(device, queue, land, config.format, config.width, config.height);
-        Self { window, surface, config, renderer }
+        let mut renderer = Renderer::new(device, queue, land, config.format, config.width, config.height);
+        renderer.graphics = Graphics::of(&instance, &adapter);
+        if trial.is_some() {
+            renderer.gpu_times = GpuTimes::new(renderer.device(), renderer.queue());
+            println!("on {}", renderer.graphics.card);
+        }
+        Self { window, surface, config, renderer, pace, laps: Laps::start() }
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -259,25 +318,37 @@ impl Screen {
         }
         self.renderer.debug.ticks = client.ticks_per_second();
         let sim: &Sim = client;
+        self.laps.done(Part::Update);
         let frame = match self.surface.get_current_texture() {
             Frame::Success(frame) | Frame::Suboptimal(frame) => frame,
             Frame::Outdated | Frame::Lost => return self.resize(self.config.width, self.config.height),
             // Such as while the window is hidden.
             _ => return self.renderer.finish_uploads(),
         };
+        self.laps.done(Part::Acquire);
         let view = frame.texture.create_view(&Default::default());
         if let hud::Screen::Menu(menu) = mode
             && menu.globe.is_some()
         {
             self.renderer.draw_globe(&view, menu);
-            self.window.pre_present_notify();
+            self.notify();
             self.renderer.queue().present(frame);
             return;
         }
         let camera = self.renderer.camera(sim, client.between(), mode.is_in_world());
+        self.laps.done(Part::Camera);
         self.renderer.show(&view, &camera, sim, Some(mode), chat);
-        self.window.pre_present_notify();
+        self.laps.done(Part::Draw);
+        self.notify();
         self.renderer.queue().present(frame);
+        self.laps.done(Part::Present);
+    }
+
+    /// Before a picture goes to the screen. On Wayland, the next frame then only begins once that's shown.
+    fn notify(&self) {
+        if self.pace.as_ref().is_none_or(|pace| pace.may_be_hidden(Instant::now())) {
+            self.window.pre_present_notify();
+        }
     }
 
     /// Returns whether the mouse is captured now.
@@ -309,6 +380,7 @@ impl App {
             client: Client::start(behind, load_radius, UNNAMED).expect("couldn't start a world"),
             is_playing: false,
             chat: Chat::default(),
+            has_told_card: false,
             audio,
             screen: None,
             keys: HashMap::new(),
@@ -321,11 +393,12 @@ impl App {
             book: Book::default(),
             cursor: Vec2::ZERO,
             last_frame: Instant::now(),
+            trial: None,
         }
     }
 
     fn capture_mouse(&mut self, capture: bool) {
-        if let Some(screen) = &self.screen {
+        if let Some(screen) = self.screen.as_ref().filter(|_| self.trial.is_none()) {
             self.mouse_captured = screen.capture_mouse(capture);
         }
     }
@@ -379,7 +452,7 @@ impl App {
         if page == Page::Play {
             menu.list_servers(servers);
         }
-        if let Page::Character { .. } = page {
+        if let Page::Character { .. } | Page::Called { .. } = page {
             menu.character = self.identity.character.clone().unwrap_or_else(|| {
                 let mut new = Character::default();
                 settings::new_look(&mut new);
@@ -387,8 +460,15 @@ impl App {
             });
         }
         // On the way to one, it still knows what that's called.
-        let is_on_the_way =
-            matches!(page, Page::Join | Page::Password | Page::Opening | Page::Out | Page::Loading { here: false });
+        let is_on_the_way = matches!(
+            page,
+            Page::Join
+                | Page::Called { .. }
+                | Page::Password
+                | Page::Opening
+                | Page::Out
+                | Page::Loading { here: false }
+        );
         self.lookout = self.lookout.take().filter(|_| page == Page::Play || is_on_the_way);
         if page == Page::Play && self.lookout.is_none() {
             // Without it, they can still type an address.
@@ -439,6 +519,7 @@ impl App {
     fn tell_menu(&mut self, menu: &mut Menu) {
         (menu.is_guest, menu.is_paused) = (self.client.is_guest(), self.client.can_pause());
         menu.is_joining = self.joining.is_some();
+        menu.slow_card = self.screen.as_ref().map_or_else(Vec::new, |screen| screen.renderer.graphics.warning());
         menu.opens_in = self.opens.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
         menu.joins = self.joining.as_ref().and_then(|joining| Some(joining.to.as_ref()?.address.clone()));
         if let Some(lookout) = &mut self.lookout {
@@ -567,21 +648,7 @@ impl App {
                     }
                 }
             }
-            menu::Action::Join => {
-                if let hud::Screen::Menu(menu) = &self.mode
-                    && !menu.is_joining
-                    && !menu.address.is_empty()
-                {
-                    let address = servers::plain(&menu.address);
-                    if menu.page() != Page::Password {
-                        self.identity.address = address.clone();
-                        self.join(address, None);
-                    } else if !menu.password.is_empty() {
-                        let password = menu.password.clone();
-                        self.join(address, Some(password));
-                    }
-                }
-            }
+            menu::Action::Join => self.join_from_menu(),
             menu::Action::CopyId => {
                 let id = self.identity.id_to_share();
                 let copied = match &id {
@@ -654,20 +721,56 @@ impl App {
         self.show(Page::Main, error);
     }
 
+    /// Go to the world whose address was typed, or its password, or what others are to call the player there.
+    fn join_from_menu(&mut self) {
+        let hud::Screen::Menu(menu) = &self.mode else { return };
+        if menu.is_joining || menu.address.is_empty() {
+            return;
+        }
+        let address = servers::plain(&menu.address);
+        match menu.page() {
+            Page::Password if menu.password.is_empty() => {}
+            Page::Password => {
+                let password = menu.password.clone();
+                self.join(address, Some(password));
+            }
+            Page::Called { .. } if !menu.character.is_named() => {}
+            Page::Called { .. } => {
+                self.identity.character = Some(menu.character.clone());
+                self.join(address, None);
+            }
+            _ => {
+                self.identity.address = address.clone();
+                self.join(address, None);
+            }
+        }
+    }
+
     /// Go to the world at this address, with the password that was typed, or else the one that's saved. That takes a while,
-    /// and goes on in the background.
+    /// and goes on in the background. Who has no name is asked for one first.
     fn join(&mut self, address: String, typed: Option<String>) {
         let hud::Screen::Menu(menu) = &mut self.mode else { return };
         if menu.is_joining {
             return;
         }
+        let is_listed = matches!(menu.page(), Page::Play | Page::Called { is_listed: true });
+        // Or nobody there would know who came.
+        if !self.identity.character.as_ref().is_some_and(Character::is_named) {
+            self.show(Page::Called { is_listed }, None);
+            if let hud::Screen::Menu(menu) = &mut self.mode {
+                menu.address = address;
+            }
+            return;
+        }
         (menu.is_joining, menu.error) = (true, None);
-        if let Err(error) = self.identity.save() {
+        // Who only tries it out leaves nothing behind.
+        if self.trial.is_none()
+            && let Err(error) = self.identity.save()
+        {
             // They'd be someone else the next time, so it's better not to go.
             (menu.is_joining, menu.error) = (false, Some(format!("Couldn't save who you are: {error}")));
             return;
         }
-        let is_listed = menu.page() == Page::Play;
         let (to, is_known) = self.destination(address, typed);
         // Back to where it can be tried again.
         let from = if is_known || is_listed { Page::Play } else { Page::Join };
@@ -719,7 +822,9 @@ impl App {
             None | Some(Err(TryRecvError::Empty) | Ok(Joined::Waiting(_))) => {}
             Some(Ok(Joined::Done(Ok(client)))) => {
                 let is_new = self.joining.as_ref().is_some_and(|joining| joining.from == Page::New);
-                if let Some(to) = self.joining.take().and_then(|joining| joining.to) {
+                if let Some(to) = self.joining.take().and_then(|joining| joining.to)
+                    && self.trial.is_none()
+                {
                     self.remember(to);
                 }
                 self.enter(client);
@@ -727,7 +832,8 @@ impl App {
                 if is_new && let Err(error) = self.finish_saving() {
                     self.pause();
                     self.show(Page::Paused, Some(error));
-                } else if self.screen.as_ref().is_some_and(|screen| !screen.window.has_focus()) {
+                } else if self.screen.as_ref().is_some_and(|screen| !screen.window.has_focus()) && self.trial.is_none()
+                {
                     // They went to another window meanwhile.
                     self.pause();
                 }
@@ -844,7 +950,7 @@ impl App {
 
     fn open_map(&mut self) {
         let cursor = self.let_go();
-        self.set_mode(hud::Screen::Map(Map::new(self.client.player.pos.raw(), cursor)));
+        self.set_mode(hud::Screen::Map(Map::new(self.client.player.pos.raw(), cursor, self.settings)));
     }
 
     /// Name the tame animal that's looked at, if the right button is for that now. Returns whether it is.
@@ -1136,6 +1242,14 @@ impl App {
     fn click_map(&mut self, pressed: bool) {
         let layout = self.layout();
         let (hud::Screen::Map(map), Some(layout)) = (&mut self.mode, layout) else { return };
+        if pressed && let Some(switch) = map.press_switch(&layout) {
+            self.settings = map.settings;
+            self.settings.switch(switch);
+            map.settings = self.settings;
+            self.apply_settings();
+            self.save_settings();
+            return;
+        }
         let action = if pressed {
             map.press_editor(&layout, &self.client).unwrap_or_else(|| {
                 map.press();
@@ -1240,6 +1354,9 @@ impl App {
         if !matches!(self.mode, hud::Screen::Playing) {
             return Input { crouch, ..Default::default() };
         }
+        if let Some(trial) = &self.trial {
+            return laps::input(trial.options.walks);
+        }
         let is_down = |key| self.keys.values().any(|&k| k == key);
         let axis = |negative, positive| f32::from(u8::from(is_down(positive))) - f32::from(u8::from(is_down(negative)));
         Input {
@@ -1256,6 +1373,16 @@ impl App {
     /// Whether who's there shows.
     fn lists_players(&self) -> bool {
         matches!(self.mode, hud::Screen::Playing) && self.keys.values().any(|&key| key == KeyCode::Tab)
+    }
+
+    /// Say that this part of a frame is done, or that a new one begins.
+    fn lap(&mut self, done: Option<Part>) {
+        if let Some(screen) = &mut self.screen {
+            match done {
+                Some(part) => screen.laps.done(part),
+                None => screen.laps = Laps::start(),
+            }
+        }
     }
 
     fn frame(&mut self) {
@@ -1288,13 +1415,27 @@ impl App {
             globe.pass(passed);
         }
         self.last_frame = now;
+        self.lap(None);
+        if let Some(trial) = self.trial.as_ref().filter(|_| self.is_playing) {
+            self.client.act(Action::Look { right: laps::turn(trial.options.walks, passed), up: 0.0 });
+        }
         let input = self.input();
         self.client.frame(input, in_menu, passed, |sim| self.audio.play(sim));
+        self.lap(Some(Part::Client));
         // Once it's put up, it's written on.
         if let Some(at) = self.client.take_new_sign().filter(|&at| self.client.is_writable(at)) {
             self.open_writing(at);
         }
         self.chat.hear(self.client.said());
+        // Not behind a menu, or it could fade before it's seen.
+        if let Some(screen) = self
+            .screen
+            .as_ref()
+            .filter(|_| self.is_playing && !self.has_told_card && matches!(self.mode, hud::Screen::Playing))
+        {
+            self.has_told_card = true;
+            self.chat.hear(screen.renderer.graphics.told().into_iter().collect());
+        }
         self.watch_friends();
         let mut mode = std::mem::replace(&mut self.mode, hud::Screen::Playing);
         if let hud::Screen::Menu(menu) = &mut mode {
@@ -1327,6 +1468,7 @@ impl App {
             open.book.update(&self.client.inventory, &layout, open.cursor);
         }
         let lists_players = self.lists_players();
+        self.lap(Some(Part::Rest));
         if let Some(screen) = &mut self.screen {
             screen.renderer.lists_players = lists_players;
             if let hud::Screen::Map(map) = &mut self.mode {
@@ -1336,6 +1478,19 @@ impl App {
             }
             screen.draw(&mut self.client, &mut self.mode, &mut self.audio, &self.chat, passed);
             screen.window.request_redraw();
+            if let Some(trial) = self.trial.as_mut().filter(|_| self.is_playing) {
+                let gpu = screen.renderer.gpu_times.iter().flat_map(GpuTimes::take).collect();
+                trial.count(now, &screen.laps, gpu, (screen.config.width, screen.config.height));
+                // As if someone played.
+                screen.pace.iter_mut().for_each(Pace::touch);
+            }
+            // Last, so that the next frame goes by what's pressed until then.
+            if let Some(pace) = &mut screen.pace {
+                if !self.keys.is_empty() || !self.buttons.is_empty() {
+                    pace.hold();
+                }
+                pace.wait(&screen.window);
+            }
         }
     }
 
@@ -1463,7 +1618,8 @@ impl App {
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.screen.is_none() {
-            self.screen = Some(Screen::open(event_loop, &self.client.world.land));
+            self.screen =
+                Some(Screen::open(event_loop, &self.client.world.land, self.trial.as_ref().map(|t| &t.options)));
             self.apply_settings();
             self.capture_mouse(self.is_playing);
             self.last_frame = Instant::now();
@@ -1471,6 +1627,21 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.trial.is_some()
+            && matches!(
+                event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::CursorMoved { .. }
+            )
+        {
+            // It plays by itself, whoever types meanwhile.
+            return;
+        }
+        if let Some(pace) = self.screen.as_mut().and_then(|screen| screen.pace.as_mut()) {
+            pace.hear(&event);
+        }
         match event {
             WindowEvent::CloseRequested => {
                 self.write_down();
@@ -1481,7 +1652,7 @@ impl ApplicationHandler for App {
                     screen.resize(size.width, size.height);
                 }
             }
-            WindowEvent::Focused(false) => {
+            WindowEvent::Focused(false) if self.trial.is_none() => {
                 self.pause();
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -1504,7 +1675,13 @@ impl ApplicationHandler for App {
                     self.key(&event, event_loop);
                 }
             }
-            WindowEvent::RedrawRequested => self.frame(),
+            WindowEvent::RedrawRequested => {
+                self.frame();
+                let gave_up = !self.is_playing && self.joining.is_none() || self.client.death.is_some();
+                if self.trial.as_ref().is_some_and(|trial| trial.is_done() || gave_up) {
+                    event_loop.exit();
+                }
+            }
             _ => {}
         }
     }
@@ -1528,6 +1705,9 @@ impl ApplicationHandler for App {
         {
             let turn = MOUSE_SENSITIVITY * self.settings.mouse();
             self.client.act(Action::Look { right: x as f32 * turn, up: -y as f32 * turn });
+            if let Some(pace) = self.screen.as_mut().and_then(|screen| screen.pace.as_mut()) {
+                pace.touch();
+            }
         }
     }
 }
@@ -1569,14 +1749,16 @@ mod tests {
     }
 
     fn new_app(player: u8) -> App {
+        // Not the player's own.
+        let file = std::env::temp_dir().join(format!("taiga-app-{player}-{}/player.txt", std::process::id()));
         let mut app = App::new(
             Settings::default(),
-            Identity { key: key(player), was: UNNAMED, address: String::new(), character: None },
+            Identity { key: key(player), was: UNNAMED, address: String::new(), character: None, file },
             Audio::silent(),
             Start::Made(1),
             1,
         );
-        // Not the player's own.
+        // Nor these.
         app.servers = std::env::temp_dir().join(format!("taiga-servers-{player}-{}.txt", std::process::id()));
         app
     }
@@ -1636,7 +1818,7 @@ mod tests {
     /// A world elsewhere, and its address.
     fn elsewhere(password: Option<&str>) -> (Host, String) {
         let guard = Guard { password: password.map(String::from), ..Guard::default() };
-        let host = Host::start(Start::Made(1), 1, 0, guard, None).unwrap();
+        let host = Host::start(Start::Made(1), 1, 0, guard, taiga_sim::MOST_PUBLIC, None).unwrap();
         host.ready().unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)
@@ -1728,8 +1910,17 @@ mod tests {
         // They change their mind, which whoever loads it hears of, and then go after all.
         app.show(Page::Join, None);
         assert!(app.joining.is_none() && told.send(Joined::Waiting(Wait::Loads(50))).is_err());
-        app.join(address, None);
+        app.join(address.clone(), None);
+        // They have no name yet, so they're asked for one, and don't go without it.
+        app.join_from_menu();
+        assert_eq!(page(&app), Some((Page::Called { is_listed: false }, false)));
+        assert!(app.joining.is_none());
+        let hud::Screen::Menu(menu) = &mut app.mode else { panic!("it's gone") };
+        assert!(menu.address == address && menu.type_in("Ada"));
+        app.join_from_menu();
         pass_until(&mut app, is_played);
+        assert_eq!(app.client.character.name, "Ada");
+        std::fs::remove_dir_all(app.identity.file.parent().unwrap()).unwrap();
         drop(app);
         host.stopper()();
         host.wait().unwrap();

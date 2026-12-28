@@ -52,15 +52,15 @@ impl Tool {
     /// How often one of stone can be used, or for a sword, half of what a copper one can.
     fn lasts(self) -> u32 {
         match self {
-            // About five trees.
-            Tool::Axe => 90,
-            Tool::Pick => 40,
-            Tool::Shovel => 200,
-            Tool::Hoe => 60,
-            Tool::Spear => 30,
-            // Strokes: about ten deer.
-            Tool::Knife => 200,
-            Tool::Sword => 60,
+            // Two or three trees.
+            Tool::Axe => 45,
+            Tool::Pick => 20,
+            Tool::Shovel => 100,
+            Tool::Hoe => 30,
+            Tool::Spear => 15,
+            // Strokes: about five deer.
+            Tool::Knife => 100,
+            Tool::Sword => 30,
         }
     }
 }
@@ -215,9 +215,9 @@ impl Item {
         1.0 / self.sharpness()
     }
 
-    /// How many hits armor takes.
+    /// How much damage armor takes, in tenths, before it takes any off: 600 bites of a wolf if it's of copper.
     pub(crate) fn armor_lasts(self) -> u32 {
-        30 << self.tier()
+        48_000 << self.tier()
     }
 
     /// How often it can be used before it's worn out, if it's a tool.

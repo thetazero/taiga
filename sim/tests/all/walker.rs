@@ -189,6 +189,8 @@ fn a_fire_draws_it_and_a_bigger_one_keeps_it_farther_away() {
 fn it_takes_heat_from_rooms_it_is_in_and_through_walls() {
     let after = |walker: Option<IVec3>| {
         let (mut sim, feet) = flat(-50.0);
+        // It takes the ground a while to get as cold as that.
+        run(&mut sim, 31.0);
         house(&mut sim, feet);
         for _ in 0..60 {
             // So that it stays there.

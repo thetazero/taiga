@@ -29,6 +29,7 @@ use crate::lairs::Lair;
 use crate::nests::lair_of_young;
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
+use crate::tally::Why;
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
 use glam::{IVec3, Vec2, Vec3};
@@ -748,7 +749,7 @@ impl Sim {
             Thrown::Ice => a.kind == Kind::IceDragon && lives_with(a),
         };
         let mine = |a: &Animal| passes(a) || bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.tag()));
-        let who = self.hit_between(from, to, |sim, who| who.as_animal().is_some_and(|i| mine(&sim.animals.all[i])));
+        let who = self.hit_between(from, to, 0, |sim, who| who.as_animal().is_some_and(|i| mine(&sim.animals.all[i])));
         let stops = |p: IVec3| self.world.at(p).is_none_or(|b| b.is_solid() && !b.is_leaves() || b.is_water());
         let stops = |p: IVec3| stops(p) || self.world.snow_at(p).is_some_and(|s| s.0 >= 4);
         let ground = march(from, direction, far).find(|s| stops(s.pos)).map(|s| (s.enters, s.front));
@@ -928,6 +929,7 @@ impl Sim {
             time: self.time,
             random,
             may_choose: true,
+            caught: Vec::new(),
         };
         for i in 0..away.len() {
             if away[i].lair.is_none() {
@@ -940,6 +942,9 @@ impl Sim {
             }
         }
         away::live_all(away, seconds, &mut wilds, &land);
+        for animal in wilds.caught {
+            self.note_death(&animal, Why::Killed);
+        }
     }
 
     /// Those that are there think about where to hunt, too.
@@ -976,6 +981,7 @@ impl Sim {
             time: self.time,
             random,
             may_choose: true,
+            caught: Vec::new(),
         };
         for i in hunt {
             let at = wilds.choose(wilds.real[i].pos.xz());

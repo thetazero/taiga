@@ -71,7 +71,7 @@ const TREE_LOGS: usize = 8;
 const LOG_BUILDS: usize = 16;
 /// How close to a block that they add nothing that moves may be, in blocks.
 const BUILDS_FROM: f32 = 2.0;
-const BRANCHES_FEED: f32 = 7300.0;
+const BRANCHES_FEED: f32 = 14600.0;
 /// The most blocks that a pile is.
 const BIGGEST_PILE: usize = 14;
 /// How far out the way into a lodge starts.

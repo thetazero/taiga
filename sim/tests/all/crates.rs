@@ -56,19 +56,19 @@ fn a_crate_holds_anything_by_weight() {
 fn tools_stay_as_worn_as_they_are() {
     let (mut sim, p) = by_crate();
     sim.inventory.add(Item::Hatchet, 3);
-    sim.inventory.wear(Item::Hatchet, 50);
+    sim.inventory.wear(Item::Hatchet, 25);
     sim.inventory.select(1);
-    sim.inventory.wear(Item::Hatchet, 80);
+    sim.inventory.wear(Item::Hatchet, 40);
     // Only the one in hand is put in.
     for slot in 0..3 {
         assert_eq!(sim.inventory.count(Item::Hatchet), 3 - slot as u32);
         sim.inventory.select(slot);
         press(&mut sim, 2);
     }
-    assert_eq!((&sim.crates[&p].worn[..], sim.crates[&p].pile.count()), (&[80, 50][..], 3));
+    assert_eq!((&sim.crates[&p].worn[..], sim.crates[&p].pile.count()), (&[40, 25][..], 3));
     let mut sim = common::load(&sim.save(), 2).expect("it loads");
     sim.collapses = false;
-    assert_eq!(sim.crates[&p].worn, [80, 50]);
+    assert_eq!(sim.crates[&p].worn, [40, 25]);
 
     // They're taken one by one, the most worn first.
     sim.inventory.select(9);
@@ -77,6 +77,6 @@ fn tools_stay_as_worn_as_they_are() {
         assert_eq!(sim.inventory.count(Item::Hatchet), n);
     }
     assert!(sim.crates.is_empty());
-    let left = [0, 1, 2].map(|i| sim.inventory.condition_in(i).map(|c| (c * 90.0).round()));
-    assert_eq!(left, [Some(10.0), Some(40.0), Some(90.0)]);
+    let left = [0, 1, 2].map(|i| sim.inventory.condition_in(i).map(|c| (c * 45.0).round()));
+    assert_eq!(left, [Some(5.0), Some(20.0), Some(45.0)]);
 }

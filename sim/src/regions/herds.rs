@@ -43,9 +43,9 @@ const ALL_HABITS: [Habits; 2] = [
         a_day: 2,
         leaves: 5,
         returns: 19,
-        splits: 100.0,
+        splits: 50.0,
         // Well below half of that, or those that just split would become one again.
-        merges: 20.0,
+        merges: 10.0,
         room: 5100,
     },
     Habits {
@@ -55,8 +55,8 @@ const ALL_HABITS: [Habits; 2] = [
         a_day: 16,
         leaves: 5,
         returns: 19,
-        splits: 200.0,
-        merges: 30.0,
+        splits: 100.0,
+        merges: 15.0,
         room: 4100,
     },
 ];
@@ -706,22 +706,22 @@ mod tests {
     fn big_herds_split_and_small_ones_that_meet_become_one() {
         let mut world = strip(2.5 * habits(DEER).splits);
         world.split_herds();
-        let third = |h: &Herd| (h.size - 250.0 / 3.0).abs() < 0.01;
+        let third = |h: &Herd| (h.size - 125.0 / 3.0).abs() < 0.01;
         assert!(world.herds.len() == 3 && world.herds.iter().all(third), "none is over the most");
         assert!(world.herds[1..].iter().all(|h| h.spot != world.herds[0].spot), "they part");
         // If some are real, only the others leave.
         world.herds.truncate(1);
-        (world.herds[0].size, world.herds[0].here) = (60.0, 90);
+        (world.herds[0].size, world.herds[0].here) = (30.0, 45);
         world.split_herds();
-        assert_eq!(world.herds.iter().map(|h| (h.size, h.here)).collect::<Vec<_>>(), [(0.0, 90), (60.0, 0)]);
-        (world.herds[0].size, world.herds[0].here) = (60.0, 0);
+        assert_eq!(world.herds.iter().map(|h| (h.size, h.here)).collect::<Vec<_>>(), [(0.0, 45), (30.0, 0)]);
+        (world.herds[0].size, world.herds[0].here) = (30.0, 0);
         world.merge_herds();
         world.count_herds();
         assert_eq!(world.herds.len(), 2);
-        world.herds.iter_mut().for_each(|h| h.size = 15.0);
+        world.herds.iter_mut().for_each(|h| h.size = 7.5);
         world.merge_herds();
         world.count_herds();
-        assert_eq!(world.herds.iter().map(|h| h.size).collect::<Vec<_>>(), [30.0]);
+        assert_eq!(world.herds.iter().map(|h| h.size).collect::<Vec<_>>(), [15.0]);
     }
 
     #[test]

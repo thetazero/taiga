@@ -1,6 +1,7 @@
 //! What players say to each other, and who came, left or died. Everyone hears all of it, however far away, and it's not saved.
 
 use crate::Character;
+use crate::animals::Kind;
 use crate::character::{checked_up_to, type_up_to};
 use crate::damage::ANOTHER_PLAYER;
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,16 @@ pub(crate) fn died(name: &str, death: &str, killer: Option<&str>) -> String {
     with_killer(&someone_died(name, death), killer)
 }
 
+/// The same for an animal, which may have a name.
+pub(crate) fn animal_died(name: Option<&str>, kind: Kind, death: &str, killer: Option<&str>) -> String {
+    let Some(name) = name else {
+        let told = died(&format!("a tame {}", kind.name()), death, killer);
+        let mut letters = told.chars();
+        return letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();
+    };
+    died(name, death, killer)
+}
+
 fn someone_died(name: &str, death: &str) -> String {
     let Some(what) = death.strip_prefix("You ") else { return death.replace("you", name) };
     let what = what.replace("your", "their");
@@ -69,10 +80,10 @@ fn someone_died(name: &str, death: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::{KILLED_BY_BEAR, KILLED_BY_WOLVES};
+    use crate::animals::{KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_WOLVES};
     use crate::bees::STUNG;
     use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
-    use crate::vitals::{CHOKED, CRUSHED, FELL, FROZE};
+    use crate::vitals::{AGED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
 
     #[test]
     fn others_hear_what_someone_died_of() {
@@ -92,6 +103,21 @@ mod tests {
         assert_eq!(died("Zoë", KILLED_BY_PLAYER, Some("Your youth")), "Your youth killed Zoë.");
         assert_eq!(with_killer(KILLED_BY_PLAYER, Some("Your youth")), "Your youth killed you.");
         assert_eq!(with_killer(FELL, None), FELL);
+    }
+
+    #[test]
+    fn others_hear_what_an_animal_died_of() {
+        for (name, death, told) in [
+            (Some("Bella"), KILLED_BY_BEAR, "A bear killed Bella."),
+            (Some("bella"), STARVED, "bella starved."),
+            (Some("Bella"), AGED, "Bella died of old age."),
+            (None, KILLED_BY_WOLVES, "Wolves killed a tame deer."),
+            (None, KILLED_BY_EAGLE, "An eagle killed a tame deer."),
+            (None, FROZE, "A tame deer froze to death."),
+        ] {
+            assert_eq!(animal_died(name, Kind::Deer, death, None), told);
+        }
+        assert_eq!(animal_died(Some("Bella"), Kind::Deer, KILLED_BY_PLAYER, Some("Max")), "Max killed Bella.");
     }
 
     #[test]
