@@ -31,3 +31,6 @@ opt-level = 3
 # Its tests simulate days.
 [profile.dev.package.taiga-sim]
 opt-level = 3
+# But compiling it takes longer than that saves: twice, as a library and with its tests.
+[profile.test.package.taiga-sim]
+opt-level = 1
