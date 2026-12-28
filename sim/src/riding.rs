@@ -7,6 +7,7 @@
 use crate::animals::{Animal, Kind, flees_at};
 use crate::body::{Body, GAP};
 use crate::food::Batch;
+use crate::senses::Mount;
 use crate::sound::Material;
 use crate::{Input, Item, Player, PlayerId, Point, Sim, Sound, TICK, heading, load};
 use glam::{IVec3, Vec3};
@@ -68,6 +69,13 @@ impl Sim {
     pub(crate) fn mount_of(&self, who: PlayerId) -> Option<usize> {
         let id = self.someone(who)?.player.rides?;
         self.animals.all.iter().position(|a| a.life.id == id && a.is_rideable())
+    }
+
+    /// What someone rides, as those who hunt them see it.
+    pub(crate) fn mount_seen(&self, who: PlayerId) -> Option<Mount> {
+        let index = self.mount_of(who)?;
+        let animal = &self.animals.all[index];
+        Some(Mount { index, pos: animal.pos, middle: animal.middle() })
     }
 
     /// Whether someone rides an animal.
@@ -220,6 +228,7 @@ mod tests {
     use crate::damage::{Damage, Harm, Victim};
     use crate::made;
     use crate::player::WALK_SPEED;
+    use crate::senses::Who;
     use crate::sleds::Puller;
     use crate::tame::AnimalClick;
     use crate::{Block, TICK_RATE};
@@ -269,6 +278,23 @@ mod tests {
         assert_eq!(goes(true, fast, 1.0), fast);
         assert!(goes(false, fast, 1.0) > WALK_SPEED && goes(false, fast, 1.0) < fast);
         assert_eq!(goes(true, fast, 0.0), goes(false, fast, 0.0));
+    }
+
+    #[test]
+    fn who_cannot_reach_the_rider_bites_what_they_ride() {
+        for (kind, bites_rider) in [(Kind::Wolf, false), (Kind::Bear, true)] {
+            let mut sim = riding();
+            let mut hunter = Animal::at(kind, sim.animals.all[0].pos + Vec3::X * 4.0);
+            hunter.anger_at(Who::Player(sim.id), sim.player.pos, 60.0);
+            sim.animals.all.push(hunter);
+            let full = (sim.vitals.health, sim.animals.all[0].health);
+            let hurt = |sim: &Sim| (sim.vitals.health < full.0 - 3.0, sim.animals.all[0].health < full.1 - 3.0);
+            let bit = (0..10 * TICK_RATE as u32).find_map(|_| {
+                sim.tick(&Input::default());
+                Some(hurt(&sim)).filter(|h| h.0 || h.1)
+            });
+            assert_eq!(bit, Some((bites_rider, !bites_rider)), "{kind:?}");
+        }
     }
 
     #[test]

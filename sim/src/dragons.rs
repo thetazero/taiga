@@ -942,8 +942,9 @@ impl Sim {
             }
         }
         away::live_all(away, seconds, &mut wilds, &land);
-        for animal in wilds.caught {
+        for mut animal in wilds.caught {
             self.note_death(&animal, Why::Killed);
+            self.shed_saddle(&mut animal);
         }
     }
 
