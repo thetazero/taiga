@@ -220,6 +220,8 @@ impl Route {
             let lowest = match world.is_full_of_loose_snow(p) {
                 true if self.goal == Some(p) => -2.0 * GAP,
                 true => f32::NEG_INFINITY,
+                // Where it digs down, it's on the edge of the hole until it has fallen, and would turn back there.
+                false if self.aim == Aim::Ground => -STEP,
                 false => -1.3,
             };
             if to.with_y(0.0).length() > ARRIVES || !(lowest..0.7).contains(&rise(world, pos, p, deep)) {
@@ -1256,15 +1258,6 @@ impl Sim {
 }
 
 #[cfg(test)]
-pub(crate) fn debug_reach(world: &World, a: &Animal, goals: &PlaceSet<IVec3>) -> String {
-    let gait = Gait { reaches_in: true, ..a.gait() };
-    let at = (a.pos, a.size().0);
-    let start = Ground::new(world, &gait).start(at.0, at.1);
-    let show = |r: Option<Reach>| r.map_or("none".into(), |r| format!("found {} knows {} looked {}", r.found.is_some(), r.knows, r.looked));
-    format!("start {start:?} walk {} dig {}", show(Reach::look(world, &gait, at, goals, MOST)), show(Reach::dig(world, &gait, at, goals, MOST)))
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::made;
@@ -1792,6 +1785,27 @@ mod tests {
             assert!(arrives, "{kind:?}: {}", animal.pos);
             assert!(animal.rise_to_someone(&sim.world, center(top)).abs() < 0.1, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn it_sinks_under_branches_that_it_cant_jump_onto() {
+        let (mut sim, middle) = bare();
+        (-6..=4).for_each(|x| wall(&mut sim, middle + IVec3::X * x, -WIDE..=WIDE, 6, Block::Snow));
+        // It would get onto the lowest, if there were none over that.
+        for y in [4, 5, 7, 8] {
+            wall(&mut sim, middle + IVec3::new(2, y, 0), -WIDE..=WIDE, 1, Block::SpruceLeaves);
+        }
+        let mut deer = Animal::at(Kind::Deer, center(middle + IVec3::new(-3, 6, 0)));
+        let goal = middle + IVec3::X * 8;
+        let gets_there = (0..60 * 60).any(|_| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.finds_way(&mut deer, Aim::Meal, (Through::Nothing, false), || PlaceSet::from_iter([goal]));
+            let wanted = deer.walk(&sim.world, 2.0);
+            deer.step(&sim.world, wanted, deer.hops);
+            deer.pos.distance(center(goal)) < 0.5
+        });
+        assert!(gets_there, "{}", deer.pos - center(middle));
     }
 
     #[test]

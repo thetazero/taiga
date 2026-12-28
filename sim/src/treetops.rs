@@ -21,9 +21,9 @@ impl Kind {
 }
 
 impl World {
-    /// Whether what's here is on the leaves of a tree, or in the snow on those, higher over the ground than one gets down at
-    /// once.
-    pub(crate) fn is_in_treetop(&self, feet: IVec3) -> bool {
+    /// Whether what's here is on the leaves of a tree, or in the snow on those, higher over the ground than one gets
+    /// down at once.
+    fn is_in_treetop(&self, feet: IVec3) -> bool {
         let holds = |p: &IVec3| self.at(*p).is_none_or(|b| b != Block::Air && !b.is_snow());
         let on = (0..=feet.y).map(|down| feet - IVec3::Y * down).find(holds);
         let on_leaves = on.is_some_and(|p| self.at(p).is_some_and(Block::is_leaves));
@@ -31,7 +31,7 @@ impl World {
     }
 
     /// The cells right over the ground around here.
-    pub(crate) fn ground_below(&self, feet: IVec3) -> PlaceSet<IVec3> {
+    fn ground_below(&self, feet: IVec3) -> PlaceSet<IVec3> {
         let around = (-AROUND..=AROUND).flat_map(|x| (-AROUND..=AROUND).map(move |z| feet + IVec3::new(x, 0, z)));
         let on_ground = around.filter_map(|p| Some(p.with_y(self.ground(p.x, p.z)? + 1)));
         on_ground.filter(|p| self.at(*p).is_some_and(|b| !b.is_solid() && !b.is_water())).collect()
@@ -45,7 +45,10 @@ impl Sim {
             return None;
         }
         let feet = (animal.pos + Vec3::Y * 0.1).floor().as_ivec3();
-        if !self.world.is_in_treetop(feet) {
+        // Once it's on its way it goes on to the ground, and doesn't stay in the hole that it has begun, or on the edge.
+        let is_high = |ground: i32| feet.y > ground + 1;
+        let goes_on = animal.is_under_way(Aim::Ground) && self.world.ground(feet.x, feet.z).is_some_and(is_high);
+        if !goes_on && !self.world.is_in_treetop(feet) {
             return None;
         }
         let goals = || self.world.ground_below(feet);
@@ -63,12 +66,13 @@ mod tests {
     use crate::made;
     use crate::paths::center;
 
-    /// A field with a tree crown of this block, so high and with snow on it, and a deer on top that finds nothing to eat.
+    /// A field with a tree crown of this block 2 blocks over it, so high and with snow on it, and a deer on top that finds
+    /// nothing to eat.
     fn on_crown(of: Block, high: i32) -> (Sim, Animal) {
         let mut sim = made::sim(1, 1);
         let foot = sim.world.prepare(0, 0).floor().as_ivec3();
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
-            (0..high).for_each(|y| sim.world.set(foot + IVec3::new(x, y, z), of));
+        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+            (2..high).for_each(|y| sim.world.set(foot + IVec3::new(x, y, z), of));
             sim.world.set(foot + IVec3::new(x, high, z), Block::Snow3);
         }
         let mut deer = Animal::at(Kind::Deer, center(foot + IVec3::Y * high));
@@ -86,7 +90,7 @@ mod tests {
             deer.step(&sim.world, wanted, deer.hops);
         }
         let ground = sim.world.ground(deer.pos.x.floor() as i32, deer.pos.z.floor() as i32).unwrap();
-        deer.pos.y < (ground + 1 + DOWN) as f32 && deer.health == health
+        deer.pos.y < (ground + 2) as f32 && deer.health == health
     }
 
     #[test]

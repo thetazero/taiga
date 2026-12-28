@@ -1981,28 +1981,5 @@ mod tests {
         }
         let why = |why| (why, sim.animals.ecology.tally.count(Kind::Deer, why));
         println!("{:?}", Why::ALL.map(why));
-        // DEBUG
-        let was: HashMap<u32, Point> = sim.animals.all.iter().filter(is_deer).map(|a| (a.tag, a.pos)).collect();
-        let mut far = HashMap::<u32, f32>::default();
-        for _ in 0..90 * crate::TICK_RATE as u32 {
-            sim.vitals = Default::default();
-            sim.tick(&Input::default());
-            for a in sim.animals.all.iter().filter(is_deer) {
-                if let Some(w) = was.get(&a.tag) {
-                    let f = far.entry(a.tag).or_default();
-                    *f = f.max(w.distance(a.pos));
-                }
-            }
-        }
-        let still = |a: &&Animal| far.get(&a.tag).is_some_and(|f| *f < 2.0);
-        println!("STILL {} of {}", sim.animals.all.iter().filter(is_deer).filter(still).count(), far.len());
-        for a in sim.animals.all.iter().filter(is_deer).filter(still) {
-            let feet = (a.pos + glam::Vec3::Y * 0.1).floor().as_ivec3();
-            let ground = sim.world.ground(feet.x, feet.z);
-            let goals = sim.world.ground_below(feet);
-            let col: Vec<_> = (ground.unwrap_or(0)..feet.y + 3).map(|y| format!("{:?}", sim.world.at(feet.with_y(y)).unwrap_or_default())).collect();
-            println!("D {:?} {:.2},{:.2},{:.2} over {} treetop {} goals {} {} col {:?}", a.doing, a.pos.x.raw(), a.pos.y, a.pos.z.raw(), feet.y - ground.unwrap_or(0) - 1,
-                sim.world.is_in_treetop(feet), goals.len(), crate::paths::debug_reach(&sim.world, a, &goals), col);
-        }
     }
 }

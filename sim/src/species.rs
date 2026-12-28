@@ -150,7 +150,7 @@ pub struct Species {
     pub(crate) full: f32,
     /// How cold it can be, in degrees, without hurting it: see `cold`.
     pub stands: f32,
-    /// How many layers of snow keep it from all food on the ground.
+    /// How many layers of snow keep it from all food on the ground. What's under a whole block or more counts as under 8.
     pub(crate) digs: f32,
     /// How it digs: see `digging`.
     pub(crate) claws: Claws,
@@ -241,6 +241,8 @@ const RAT: Species = Species {
 const DEER: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
     endures: 13.0,
+    // Most winters, a block of snow or more lies on nearly all that they eat.
+    digs: 12.0,
     young: Young { a_day: 0.4, ..BORN },
     lives: 12.0,
     stands: -35.0,

@@ -626,7 +626,7 @@ impl World {
             }
             _ if block.is_grazed() => {
                 let above = self.at(p + IVec3::Y);
-                here == block && above.is_some_and(|b| b == Block::Air || b.is_thin_snow())
+                here == block && above.is_some_and(|b| matches!(b, Block::Air | Block::Snow) || b.is_thin_snow())
             }
             _ if block.cone_count().is_some() => here.cone_count().is_some(),
             _ => here == block,
@@ -971,13 +971,14 @@ mod tests {
         sim.world.forage.trees = [(pos, vec![growth(tree, Block::ThinBirchLog)])].into_iter().collect();
         sim.world.set(near, Block::Shrub);
         sim.world.set(far, Block::Shrub);
-        let meal = |sim: &Sim, food| {
+        let finds = |sim: &Sim, kind, food| {
             sim.animals.looks.set(0);
-            let mut deer = Animal::at(Kind::Deer, center(top));
-            deer.food = food;
-            sim.find_meal(&mut deer)
+            let mut animal = Animal::at(kind, center(top));
+            animal.food = food;
+            sim.find_meal(&mut animal)
         };
-        sim.world.bury(near, 6);
+        let meal = |sim: &Sim, food| finds(sim, Kind::Deer, food);
+        sim.world.bury(near, 7);
         sim.world.bury(far, 3);
         assert_eq!(meal(&sim, 0.9), Some((far, Meal::Plant)), "what's under less snow comes first");
         sim.world.bury(far, 7);
@@ -985,29 +986,25 @@ mod tests {
         sim.world.set(tree, Block::ThinBirchLog);
         assert_eq!(meal(&sim, 0.3), Some((tree, Meal::Tree)));
         assert_eq!(meal(&sim, 0.9), Some((near, Meal::Plant)), "only hungry ones eat bark");
-        sim.world.bury(near, 7);
-        assert_eq!(meal(&sim, 0.9), None);
+        assert_eq!(finds(&sim, Kind::Hare, 0.9), None);
     }
 
     #[test]
-    fn a_herd_cant_live_on_what_is_deep_in_the_snow() {
+    fn deer_dig_for_moss_under_a_block_of_snow_and_hares_dont() {
         let mut sim = made::sim(1, 1);
         let top = sim.world.prepare(0, 0).floor().as_ivec3();
-        let shrub = top + IVec3::X * 2;
-        let growth = Growth { p: shrub, block: Block::Shrub, rank: 0.5 };
+        let moss = top - IVec3::Y;
+        let growth = Growth { p: moss, block: Block::Moss, rank: 0.5 };
         sim.world.forage.plants = [(ChunkPos::of_block(top.x, top.z), vec![growth])].into_iter().collect();
-        sim.world.forage.trees.clear();
-        sim.world.set(shrub, Block::Shrub);
-        // Whether it eats, and whether that's nothing to live on.
-        let mut finds = |snow: u8, herd: Option<u32>| {
-            sim.world.bury(shrub, snow);
-            sim.animals.looks.set(0);
-            let mut deer = Animal::at(Kind::Deer, center(top));
-            (deer.food, deer.herd) = (0.7, herd);
-            (sim.find_meal(&mut deer).is_some(), deer.finds_nothing)
+        sim.world.set(moss, Block::Moss);
+        let mut finds = |kind: Kind, snow: Block| {
+            sim.world.set(top, snow);
+            [0.5, 1.0].map(|share| sim.world.has_plant(moss, kind.species().digs * share))
         };
-        assert_eq!([3, 6].map(|snow| finds(snow, Some(1))), [(true, false), (true, true)]);
-        assert_eq!(finds(6, None), (true, false), "it has no herd to go on with");
+        assert_eq!(finds(Kind::Deer, Block::Snow3), [true, true]);
+        assert_eq!(finds(Kind::Deer, Block::Snow), [false, true], "only if there's nothing better");
+        assert_eq!(finds(Kind::Deer, Block::PackedSnow), [false, false]);
+        assert_eq!(finds(Kind::Hare, Block::Snow), [false, false]);
     }
 
     #[test]

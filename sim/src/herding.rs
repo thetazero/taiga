@@ -555,7 +555,7 @@ mod tests {
         // It's far to its spot, and nobody has walked yet.
         let (mut sim, _) = walk(herd(3.0), 400.0, 1.0 / crate::TICK_RATE);
         sim.gather_herds();
-        let mut goes_on = |food: f32, behind: f32| {
+        let goes_on = |food: f32, behind: f32| {
             sim.animals.looks.set(0);
             let mut deer = Animal::at(Kind::Deer, sim.animals.all[0].pos);
             (deer.food, deer.herd) = (food, sim.animals.all[0].herd);

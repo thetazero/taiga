@@ -2389,15 +2389,13 @@ impl Sim {
                 _ => (true, Meal::Plant, &berries),
             }
         });
-        let travels = self.travels_with_herd(animal);
         let choices: [(bool, Meal, Search); 4] = [
             (kind.prefers_bark() && wants_bark, Meal::Tree, &best_bark),
             (true, Meal::Plant, &plants),
             (wants_bark, Meal::Tree, &bark),
-            // Its herd wouldn't wait that long for it.
-            (!travels, Meal::Plant, &deep_plants),
+            (true, Meal::Plant, &deep_plants),
         ];
-        let waits = if travels { FINDS_NOTHING_THERE } else { FINDS_NOTHING };
+        let waits = if self.travels_with_herd(animal) { FINDS_NOTHING_THERE } else { FINDS_NOTHING };
         let gives_up = self.ticks + ((1.0 + animal.habit) * waits) as u32;
         // It looks on where it was when it had to wait, or it would never get to the last of them, and so never give up.
         let looked_for = looks_on(std::mem::take(&mut animal.looked_for), self.ticks);
@@ -2430,10 +2428,7 @@ impl Sim {
                 };
                 animal.meal = found.iter().find(is_there).map(|p| (*p, meal));
                 animal.checked_at = Some(animal.pos);
-                // To dig that deep for all that it eats takes longer than a day has, so its herd goes on.
-                let is_deep =
-                    |(p, _)| meal == Meal::Plant && f32::from(world.snow_hiding(p)) > deepest * DIGS_GLADLY;
-                animal.finds_nothing = animal.herd.is_some() && animal.meal.is_some_and(is_deep);
+                animal.finds_nothing = false;
                 return animal.meal;
             }
         }
