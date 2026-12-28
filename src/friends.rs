@@ -343,14 +343,6 @@ pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex
     for who in seen_with(sim, view.shows_player).filter(|p| p.player.pos.distance(view.eye) < SEEN) {
         paint_one(&mut out, sim, lights, &who, false, t);
     }
-    if !view.shows_player && !sim.player.is_spectating() {
-        // They see their own skis if they look down.
-        let (me, me_lit) = (sim.me(), Lit::someone(sim, lights, sim.player.pos.raw() + Vec3::Y * HIPS));
-        let pose = Pose::of(sim, &me, t);
-        if pose.on_skis && !me.is_dead {
-            figure::paint_skis(&mut out, me.inventory, me_lit, |limb, p| pose.place(limb, p));
-        }
-    }
     if let Some(me) = sim.someone(sim.id).filter(|me| me.sleep.is_some() && !me.is_dead) {
         paint_one(&mut out, sim, lights, &me, true, t);
     }

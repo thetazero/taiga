@@ -1,16 +1,17 @@
-//! Skis glide over snow and ice: whoever is on them keeps going, faster down a slope and slower up one, turns in curves, and
-//! crashes into what's in the way. The ground is made of steps, so slopes are those of a plane through what's around.
+//! Skis glide over snow and ice: whoever is on them keeps going, turns in curves, and crashes into what's in the way. Each
+//! block that they come down makes them faster, and each that they get up slower. How they're drawn, and what they see, goes
+//! along a plane through the steps around them.
 
 use crate::player::GRAVITY;
 use crate::sound::Sound;
-use crate::{Player, Point, Sim, TICK, World};
+use crate::{Block, Player, Point, Sim, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 
 /// How much of the weight it takes to slide, and how much the air slows someone at a speed, for each block per second of it
 /// squared, also while they make themselves small.
 const RUBS: f32 = 0.05;
-const DRAG: f32 = 0.028;
-const TUCKED_DRAG: f32 = 0.018;
+const DRAG: f32 = 0.035;
+const TUCKED_DRAG: f32 = 0.022;
 /// How hard one pushes off, in blocks per second squared, which gets one no faster than this, walking and running. However
 /// steep it is, they get up at `CLIMBS`.
 const PUSHES: f32 = 14.0;
@@ -20,10 +21,15 @@ const CLIMBS: f32 = 1.2;
 /// How hard edges grip in a curve and to brake, in blocks per second squared, and how fast one turns at most, in radians per
 /// second. How much of what a curve takes slows them.
 const GRIPS: f32 = 22.0;
-const BRAKES: f32 = 10.0;
+const BRAKES: f32 = 16.0;
 const TURNS: f32 = 3.5;
 const SCRUBS: f32 = 0.25;
-/// Someone who goes slower than this can turn on the spot, and stands still on a slope, in blocks per second.
+/// How much of a height becomes speed, how quickly, per second, and how many blocks at most: a fall does hardly more than a
+/// step.
+const KEEPS: f32 = 0.5;
+const SPEEDS_UP: f32 = 6.0;
+const MOST: f32 = 1.5;
+/// Someone who goes slower than this can turn on the spot, in blocks per second.
 const SLOW: f32 = 1.5;
 /// From how far off their way they'd rather go they brake, in radians, instead of turning there.
 const TURNS_AROUND: f32 = 1.75;
@@ -36,10 +42,10 @@ const DRY_RUBS: f32 = 22.0;
 pub(crate) const DRY: f32 = 0.5;
 /// How many times as fast it wears skis.
 const DRY_WEARS: u32 = 5;
-/// How fast someone has to fall onto snow to break into it, in blocks per second: faster than after a jump.
-const BREAKS_IN: f32 = 10.0;
-/// How high a step they get over as if it were a slope, or down, in blocks.
+/// How high a step they stay on the ground over, up or down, in blocks. They fly off higher ones.
 pub(crate) const RIDES_OVER: f32 = 1.05;
+/// How high a step they get up, whatever it's of, like a low shrub or a ledge. Only what's higher stops them.
+pub(crate) const RIDES_UP: f32 = 1.3;
 
 /// How far around them the slope is measured, and how far up and down it's looked for, in blocks.
 const AROUND: f32 = 2.5;
@@ -72,20 +78,28 @@ fn heft(load: f32) -> f32 {
 }
 
 impl Skier {
-    /// How fast they go after another tick on snow where it goes up like this.
-    pub(crate) fn glides(&self, velocity: Vec2, up: Vec2) -> Vec2 {
+    /// How fast they go after another tick on snow. `down` is how many blocks they came down that are yet to become speed,
+    /// or up if it's negative.
+    pub(crate) fn glides(&self, velocity: Vec2, down: &mut f32) -> Vec2 {
+        *down = down.min(MOST);
+        let now = *down * (SPEEDS_UP * TICK);
         let (heft, mut speed) = (heft(self.load), velocity.length());
         let wants = self.wants.try_normalize();
         let mut way = match wants {
             Some(wants) if speed < SLOW => wants,
             // Their edges hold them.
-            None if speed < SLOW => return velocity * (1.0 - BRAKES * TICK / speed.max(BRAKES * TICK)),
+            None if speed < SLOW => {
+                *down = 0.0;
+                return velocity * (1.0 - BRAKES * TICK / speed.max(BRAKES * TICK));
+            }
             _ => velocity / speed,
         };
         let mut slows = RUBS * GRAVITY + if self.tucks { TUCKED_DRAG } else { DRAG } * speed * speed / heft;
         if let Some(wants) = wants {
             let off = way.angle_to(wants);
             if off.abs() > TURNS_AROUND {
+                // It's scraped away.
+                *down = 0.0;
                 return way * (speed - BRAKES / heft * TICK).max(0.0);
             }
             let most = (GRIPS / (speed.max(SLOW) * heft)).min(TURNS);
@@ -97,9 +111,8 @@ impl Skier {
                 slows -= PUSHES / heft * (1.0 - speed / most).max(0.0) * off.cos().max(0.0);
             }
         }
-        // What pulls them down is level for as much as it goes sideways.
-        let rises = up.dot(way);
-        speed -= (slows + GRAVITY * rises / (1.0 + rises * rises)) * TICK;
+        *down -= now;
+        speed = (speed * speed + 2.0 * GRAVITY * KEEPS * now).max(0.0).sqrt() - slows * TICK;
         let least = if wants.is_some() && !self.tucks { CLIMBS / heft } else { 0.0 };
         way * speed.clamp(least, FASTEST)
     }
@@ -110,32 +123,26 @@ pub(crate) fn scrapes(velocity: Vec2, walks: Vec2) -> Vec2 {
     velocity + (walks - velocity).clamp_length_max(DRY_RUBS * TICK)
 }
 
-/// How fast someone goes into ground that goes up like this: hardly, if they land along a slope.
-pub(crate) fn lands(velocity: Vec3, up: Vec2) -> f32 {
-    let into = Vec2::new(velocity.x, velocity.z).dot(up) - velocity.y;
-    into.max(0.0) / (1.0 + up.length_squared()).sqrt()
-}
-
-/// Whether they break into snow that they land on like that.
-pub(crate) fn breaks_in(lands: f32) -> bool {
-    lands > BREAKS_IN
-}
-
 impl World {
     /// How high the ground is in a column that this point is in, near there, and whether skis glide over it. None if it's
     /// too far down, or there's something in the way that isn't ground to them.
     fn ski_ground(&self, at: Point) -> Option<(f32, bool)> {
         let from = at.floor().as_ivec3();
+        let high = |p: IVec3| match self.snow_at(p) {
+            Some((layers, _)) => f32::from(layers) / 8.0,
+            None => self.standing_height(p.x, p.y, p.z),
+        };
         for y in (from.y - DOWN..=from.y + UP).rev() {
             let p = IVec3::new(from.x, y, from.z);
             let block = self.at(p)?;
-            let (snow, iced) = (self.snow_at(p), self.is_iced_with(p, block) || block.is_ice() || block.is_low_ice());
-            let height = match snow {
-                Some((layers, _)) => f32::from(layers) / 8.0,
-                None => self.standing_height(p.x, p.y, p.z),
-            };
-            if height > 0.0 {
-                let is_wall = y == from.y + UP || block.is_leaves() || block.is_log();
+            let (snow, iced) = (self.snow_at(p), self.is_iced_with(p, block) || block.is_any_ice());
+            let height = high(p);
+            // They pass under branches.
+            let hangs = y > from.y && high(p - IVec3::Y) <= 0.0;
+            if height > 0.0 && !hangs {
+                let is_tree = |b: Block| b.is_leaves() || b.is_log();
+                let on_tree = snow.is_some() && self.at(p - IVec3::Y).is_some_and(is_tree);
+                let is_wall = y == from.y + UP || is_tree(block) || on_tree;
                 return (!is_wall).then_some((y as f32 + height, snow.is_some() || iced));
             }
         }
@@ -203,15 +210,6 @@ impl Player {
     pub(crate) fn tucks(&self) -> bool {
         self.skis && self.velocity.with_y(0.0).length() > TUCKS
     }
-
-    /// How fast they went up as they came here, in blocks per second.
-    pub(crate) fn came_up(&self, world: &World) -> f32 {
-        let speed = self.velocity.with_y(0.0);
-        let Some(way) = speed.try_normalize() else { return 0.0 };
-        let back = [1.0, 2.0, 3.0].into_iter().rev();
-        let found = back.filter_map(|far| Some((world.ski_ground(self.pos + way * -far)?.0, far))).next();
-        found.map_or(0.0, |(top, far)| (self.pos.y - top) / far * speed.length())
-    }
 }
 
 impl Sim {
@@ -230,7 +228,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Block, Input, made};
+    use crate::{Input, made};
 
     const NORTH: Vec2 = Vec2::NEG_Y;
 
@@ -238,55 +236,56 @@ mod tests {
         Skier { wants, runs: false, tucks: false, load: 0.0 }
     }
 
-    /// How fast that gets someone in so many seconds where it goes up like this.
-    fn after(skier: Skier, from: Vec2, up: Vec2, seconds: f32) -> Vec2 {
-        (0..(seconds / TICK) as u32).fold(from, |velocity, _| skier.glides(velocity, up))
+    /// How fast that gets someone in so many seconds, where each block of the way takes them this far down.
+    fn after(skier: Skier, from: Vec2, steep: f32, seconds: f32) -> Vec2 {
+        let mut down = 0.0;
+        (0..(seconds / TICK) as u32).fold(from, |velocity, _| {
+            down += steep * velocity.length() * TICK;
+            skier.glides(velocity, &mut down)
+        })
     }
 
     #[test]
-    fn slopes_make_them_fast_and_tucking_and_loads_faster() {
-        // Down to the north.
-        let hill = |steep: f32| Vec2::new(0.0, steep);
-        let speeds = [0.0, 0.2, 0.5, 1.0].map(|steep| after(skier(NORTH), Vec2::ZERO, hill(steep), 20.0).length());
+    fn coming_down_makes_them_fast_and_tucking_and_loads_faster() {
+        let speeds = [0.0, 0.2, 0.5, 1.0].map(|steep| after(skier(NORTH), Vec2::ZERO, steep, 20.0).length());
         assert!(
-            (4.0..6.0).contains(&speeds[0]) && speeds.is_sorted() && (17.0..24.0).contains(&speeds[2]),
+            (4.0..6.0).contains(&speeds[0]) && speeds.is_sorted() && (10.0..16.0).contains(&speeds[2]),
             "{speeds:?}"
         );
-        let tucked = after(Skier { tucks: true, ..skier(NORTH) }, NORTH * 5.0, hill(0.5), 20.0).length();
-        let loaded = after(Skier { load: 60.0, ..skier(NORTH) }, Vec2::ZERO, hill(0.5), 20.0).length();
+        let tucked = after(Skier { tucks: true, ..skier(NORTH) }, NORTH * 5.0, 0.5, 20.0).length();
+        let loaded = after(Skier { load: 60.0, ..skier(NORTH) }, Vec2::ZERO, 0.5, 20.0).length();
         assert!(tucked > speeds[2] + 2.0 && loaded > speeds[2] + 2.0, "{tucked} {loaded}");
         // Up is slow, and slower with a load.
-        let climbs = |load| after(Skier { load, ..skier(NORTH) }, Vec2::ZERO, hill(-1.0), 5.0).length();
-        assert!(climbs(0.0) < 2.0 && 0.0 < climbs(60.0) && climbs(60.0) < climbs(0.0));
+        let climbs = |load| after(Skier { load, ..skier(NORTH) }, Vec2::ZERO, -1.0, 5.0).length();
+        assert!(climbs(0.0) < 3.0 && 0.0 < climbs(60.0) && climbs(60.0) < climbs(0.0), "{}", climbs(0.0));
     }
 
     #[test]
-    fn they_glide_on_and_stand_still_on_a_slope() {
-        let coasts = |seconds| after(skier(Vec2::ZERO), NORTH * 15.0, Vec2::ZERO, seconds).length();
+    fn they_glide_on_and_can_brake_on_a_hill() {
+        let coasts = |seconds| after(skier(Vec2::ZERO), NORTH * 15.0, 0.0, seconds).length();
         assert!(coasts(1.0) > 8.0 && coasts(15.0) == 0.0, "{} {}", coasts(1.0), coasts(15.0));
-        assert_eq!(after(skier(Vec2::ZERO), Vec2::ZERO, Vec2::new(0.0, 1.0), 5.0), Vec2::ZERO);
+        assert!(after(skier(-NORTH), NORTH * 15.0, 0.5, 0.8).length() < 4.0);
         assert!(scrapes(NORTH * 15.0, Vec2::ZERO).length() < 15.0 && scrapes(NORTH, NORTH) == NORTH);
+    }
+
+    #[test]
+    fn a_long_fall_gives_hardly_more_speed_than_a_step() {
+        let landed = |down: f32| {
+            let mut down = down;
+            (0..60).fold(NORTH * 5.0, |velocity, _| skier(Vec2::ZERO).glides(velocity, &mut down)).length()
+        };
+        assert!(landed(1.0) > landed(0.0) && landed(30.0) == landed(MOST));
     }
 
     #[test]
     fn they_turn_in_curves_that_are_wider_the_faster_and_heavier_they_are() {
         let turns = |speed: f32, load: f32| {
-            let velocity = after(Skier { load, ..skier(Vec2::X) }, NORTH * speed, Vec2::ZERO, 0.2);
+            let velocity = after(Skier { load, ..skier(Vec2::X) }, NORTH * speed, 0.0, 0.2);
             NORTH.angle_to(velocity)
         };
         assert!(
             turns(6.0, 0.0) > turns(15.0, 0.0) && turns(15.0, 0.0) > turns(15.0, 100.0) && turns(15.0, 100.0) > 0.0
         );
-        // Back is where they came from, so they brake.
-        let brakes = after(skier(-NORTH), NORTH * 15.0, Vec2::ZERO, 0.5);
-        assert!(brakes.length() < 11.0 && brakes.normalize().dot(NORTH) > 0.999, "{brakes}");
-    }
-
-    #[test]
-    fn landing_along_a_slope_is_soft() {
-        let falls = Vec3::new(0.0, -12.0, -12.0);
-        assert!(breaks_in(lands(falls, Vec2::ZERO)) && !breaks_in(lands(falls, Vec2::new(0.0, 0.7))));
-        assert!(lands(falls, Vec2::new(0.0, -0.7)) > lands(falls, Vec2::ZERO));
     }
 
     #[test]
@@ -298,6 +297,21 @@ mod tests {
         assert!((slope.up - up).length() < 1e-4 && (slope.over - 2.0).abs() < 1e-4, "{slope:?}");
         assert_eq!(fit(&[]), Slope::default());
         assert_eq!(fit(&points[..1]).up, Vec2::ZERO);
+    }
+
+    #[test]
+    fn they_glide_under_branches_and_on_blocks_of_ice_but_not_on_stone() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let mut glides = |ground: Block, over: Block| {
+            let floor = IVec3::new(0, made::GROUND + 3, 0);
+            (0..5).for_each(|y| world.set(floor + IVec3::Y * y, Block::Air));
+            world.set(floor, ground);
+            world.set(floor + IVec3::Y * 3, over);
+            world.is_skied(Point::from(Vec3::new(0.5, floor.y as f32 + 1.01, 0.5)))
+        };
+        assert!(glides(Block::Snow, Block::Air) && glides(Block::Snow, Block::Stone));
+        assert!(glides(Block::IceBlock, Block::Air) && !glides(Block::Stone, Block::Air));
     }
 
     /// A hill that goes down a block in every two to the north, with this on top, and someone up there on skis.
@@ -320,6 +334,21 @@ mod tests {
     }
 
     #[test]
+    fn news_from_the_server_makes_nobody_faster() {
+        let (world, mut skier) = hill(Block::Snow);
+        // The server only knows what it's told, and not how high they stand now.
+        let (server, ahead) = (Player { stood: 1000.0, ..skier.clone() }, Input { walk: Vec2::Y, ..Input::default() });
+        let mut alone = skier.clone();
+        for _ in 0..60 {
+            (skier.tick(&world, &ahead), alone.tick(&world, &ahead));
+            let motion = crate::players::Motion::of(&skier);
+            skier = Player { previous_rise: skier.previous_rise, ..server.clone() };
+            motion.give(&mut skier);
+        }
+        assert_eq!((skier.pos, skier.velocity), (alone.pos, alone.velocity));
+    }
+
+    #[test]
     fn they_ski_down_a_hill_of_steps_and_crash_into_a_tree() {
         let ahead = Input { walk: Vec2::Y, ..Input::default() };
         let (mut world, start) = hill(Block::Snow);
@@ -333,7 +362,7 @@ mod tests {
             (player, fell, crashed, in_air)
         };
         let (skied, fell, crashed, in_air) = ski(&world, start.clone(), 90);
-        assert!(skied.velocity.z < -9.0 && crashed == 0.0 && fell < 1.0 && in_air < 9, "{:?} {in_air}", skied.velocity);
+        assert!(skied.velocity.z < -7.5 && crashed == 0.0 && fell < 1.0 && in_air < 9, "{:?} {in_air}", skied.velocity);
         let (walked, ..) = ski(&world, Player { skis: false, ..start.clone() }, 90);
         assert!((start.pos - skied.pos).z > 1.4 * (start.pos - walked.pos).z);
 
@@ -343,7 +372,23 @@ mod tests {
         let (stopped, _, crashed, _) = ski(&world, start.clone(), 150);
         assert!(crashed > 1.5 && stopped.pos.z.raw() > -5.1, "{crashed} {}", stopped.pos);
 
-        // Snow breaks a fall as it does without skis.
+        // Low things don't stop them.
+        let (mut shrubs, start) = hill(Block::Snow);
+        for x in -4..=4 {
+            let y = made::GROUND + 12 + 5;
+            shrubs.set(IVec3::new(x, y + 1, 10), Block::Stone);
+        }
+        let (over, _, crashed, _) = ski(&shrubs, start, 90);
+        assert!(crashed == 0.0 && over.pos.z.raw() < 6.0, "{crashed} {}", over.pos);
+
+        // They keep their speed in a leap.
+        let (mut leaps, from) = (skied.clone(), skied.velocity.with_y(0.0).length());
+        for tick in 0..20 {
+            leaps.tick(&world, &Input { jump: tick == 0, ..Input::default() });
+            assert!(!leaps.on_ground && leaps.velocity.with_y(0.0).length() > from - 0.5, "{}", leaps.velocity);
+        }
+
+        // Snow breaks a fall more on skis, which sink more slowly, but nothing else does.
         let falls = |skis: bool, deep: i32| {
             let mut world = made::world(1, 1);
             world.prepare(0, 0);
@@ -361,7 +406,8 @@ mod tests {
                 fell.max(player.fell)
             })
         };
-        assert!(falls(true, 3) < 0.6 * falls(true, 0) && (falls(true, 3) - falls(false, 3)).abs() < 0.5);
+        assert!(falls(true, 1) < 4.0 && falls(false, 1) > 8.0, "{} {}", falls(true, 1), falls(false, 1));
+        assert_eq!(falls(true, 0), falls(false, 0));
 
         let (dry, start) = hill(Block::Stone);
         let (scraped, ..) = ski(&dry, start.clone(), 90);

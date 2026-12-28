@@ -70,28 +70,33 @@ pub struct Motion {
     fell: f32,
     crashed: f32,
     rise: f32,
+    /// Without these, someone on skis would come down the same step again and again.
+    stood: f32,
+    came_down: f32,
     crouched: f32,
     hold: Option<Hold>,
 }
 
 impl Motion {
     pub(crate) fn of(player: &Player) -> Self {
-        let Player { pos, velocity, on_ground, fell, crashed, rise, crouched, hold, .. } = *player;
-        Self { pos, velocity, on_ground, fell, crashed, rise, crouched, hold }
+        let Player { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold, .. } = *player;
+        Self { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold }
     }
 
     pub(crate) fn give(self, player: &mut Player) {
-        let Self { pos, velocity, on_ground, fell, crashed, rise, crouched, hold } = self;
+        let Self { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold } = self;
         (player.pos, player.velocity, player.on_ground) = (pos, velocity, on_ground);
-        player.crashed = crashed;
+        (player.crashed, player.stood, player.came_down) = (crashed, stood, came_down);
         (player.fell, player.rise, player.crouched, player.hold) = (fell, rise, crouched, hold);
     }
 }
 
 impl Motion {
     fn is_finite(&self) -> bool {
-        let Self { pos, velocity, fell, crashed, rise, crouched, .. } = self;
-        pos.raw().is_finite() && velocity.is_finite() && (fell + crashed + rise + crouched).is_finite()
+        let Self { pos, velocity, fell, crashed, rise, stood, came_down, crouched, .. } = self;
+        pos.raw().is_finite()
+            && velocity.is_finite()
+            && (fell + crashed + rise + stood + came_down + crouched).is_finite()
     }
 
     /// Whether that's somewhere a client may have its player, who was last known to be here.

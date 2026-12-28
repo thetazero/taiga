@@ -1176,7 +1176,7 @@ impl Animal {
             }
             self.pos.go(axis, free);
             if axis == 1 && plunges {
-                self.velocity.y = broken_fall(self.velocity.y, self.body().deep_in_snow(world) - deep);
+                self.velocity.y = broken_fall(self.velocity.y, self.body().deep_in_snow(world) - deep, false);
             }
             if free != moving[axis] {
                 if axis == 1 && moving.y < 0.0 {

@@ -20,6 +20,8 @@ pub(crate) const WADES: f32 = 1.5;
 /// How much slower whoever falls into it gets for each block of it that they go through, in blocks per second. After a jump,
 /// their head stays out.
 const BREAKS_FALLS: f32 = 5.0;
+/// The same on skis, which sink more slowly.
+const SKIS_BREAK_FALLS: f32 = 20.0;
 /// How much of their speed those have who are all in it.
 const DEEP: f32 = 0.2;
 
@@ -50,8 +52,9 @@ pub(crate) fn plunges(speed: f32) -> bool {
 }
 
 /// How fast someone still falls who got this much deeper into loose snow.
-pub(crate) fn broken_fall(speed: f32, deeper: f32) -> f32 {
-    (speed + BREAKS_FALLS * deeper.max(0.0)).min(0.0)
+pub(crate) fn broken_fall(speed: f32, deeper: f32, skis: bool) -> f32 {
+    let breaks = if skis { SKIS_BREAK_FALLS } else { BREAKS_FALLS };
+    (speed + breaks * deeper.max(0.0)).min(0.0)
 }
 
 #[derive(Clone, Copy)]

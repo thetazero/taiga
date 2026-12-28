@@ -57,10 +57,17 @@ const SMOKE_HURTS: f32 = 2.0;
 /// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
 pub(crate) const SAFE_FALL: f32 = 4.0;
 const FALL_HURTS: f32 = 7.0;
+/// The same as `SAFE_FALL` for a crash.
+const SAFE_CRASH: f32 = 1.0;
 
 /// How much health a fall takes, from how many blocks: or that would end as fast as this one, if water or snow broke it.
 pub(crate) fn fall_damage(fell: f32) -> f32 {
     (fell - SAFE_FALL).max(0.0) * FALL_HURTS
+}
+
+/// The same of being stopped by something in the way as hard as after such a fall. No legs soften that.
+pub(crate) fn crash_damage(crashed: f32) -> f32 {
+    (crashed - SAFE_CRASH).max(0.0) * FALL_HURTS
 }
 
 /// What hurts anyone who's in a fire, has their head in a block, or breathes smoke: how much health each takes, per second,

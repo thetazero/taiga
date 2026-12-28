@@ -865,7 +865,7 @@ impl Sim {
         if damage > 0.0 {
             self.damage_player(Damage::Pure, damage, vitals::FELL);
         }
-        let damage = vitals::fall_damage(self.player.crashed);
+        let damage = vitals::crash_damage(self.player.crashed);
         if damage > 0.0 {
             self.damage_player(Damage::Physical, damage, vitals::CRASHED);
         }
