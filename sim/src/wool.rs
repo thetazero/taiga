@@ -63,6 +63,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Inventory, Metal};
     use glam::Vec3;
 
     fn sheep(tame: bool, shorn: f32) -> Animal {
@@ -98,6 +99,14 @@ mod tests {
             grow(&mut [&mut fed], 1.0);
         }
         assert_eq!((fed.wool(), fed.life.shorn), (3, 0.0));
+    }
+
+    #[test]
+    fn shears_that_wear_out_leave_an_ingot() {
+        let mut inventory = Inventory::default();
+        inventory.add(Item::Shears, 1);
+        inventory.wear(Item::Shears, Item::Shears.durability().unwrap());
+        assert_eq!([Item::Shears, Item::Ingot(Metal::Copper)].map(|item| inventory.count(item)), [0, 1]);
     }
 
     #[test]
