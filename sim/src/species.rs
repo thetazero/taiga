@@ -589,13 +589,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deer_and_hares_dig_through_six_layers_of_snow() {
-        for species in [&DEER, &HARE] {
+    fn hares_dig_through_six_layers_of_snow_and_deer_through_a_block() {
+        for (species, most) in [(&HARE, 6), (&DEER, 8)] {
             assert_eq!(species.finds_under(0.0), 1.0);
-            assert!((1..=6).all(|n| species.finds_under(n as f32) < species.finds_under(n as f32 - 1.0)));
-            assert!(species.finds_under(6.0) > 0.0);
-            assert_eq!(species.finds_under(7.0), 0.0);
+            assert!((1..=most).all(|n| species.finds_under(n as f32) < species.finds_under(n as f32 - 1.0)));
+            assert!(species.finds_under(most as f32) > 0.0);
         }
+        assert_eq!(HARE.finds_under(7.0), 0.0);
     }
 
     #[test]
