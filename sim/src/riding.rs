@@ -26,6 +26,9 @@ const RIDER: (f32, f32) = (0.9, 1.25);
 /// Who gets off isn't put any nearer to its middle than that, if there's room elsewhere.
 const ASIDE: f32 = 0.9;
 
+/// Whoever gets off one that goes down faster than this falls on as fast, in blocks per second.
+const FALLS: f32 = 2.0;
+
 impl Animal {
     /// Whether it can have a saddle.
     pub(crate) fn takes_saddle(&self) -> bool {
@@ -119,10 +122,16 @@ impl Sim {
         if self.player.rides.is_none() {
             return false;
         }
-        let at = self.mount().map_or(self.player.pos, |i| self.animals.all[i].pos);
+        let mount = self.mount().map(|i| &self.animals.all[i]);
+        let at = mount.map_or(self.player.pos, |a| a.pos);
+        let falls = mount.filter(|a| !a.on_ground && a.velocity.y < -FALLS).map(|a| a.velocity);
         self.give_up_seat();
         // A fall that they rode through hurt them already.
-        (self.player.velocity, self.player.fell) = (Vec3::ZERO, 0.0);
+        (self.player.velocity, self.player.fell) = (falls.unwrap_or(Vec3::ZERO), 0.0);
+        if falls.is_some() {
+            // But not the one that they're in: they fall on beside it.
+            return true;
+        }
         let far = |p: &Point| (p.distance(at) - ASIDE).abs();
         let beside = self.dry_ground(at).filter(|p| (*p - at).with_y(0.0).length() >= ASIDE);
         // Otherwise they slide down where they are, as into water.
@@ -412,6 +421,23 @@ mod tests {
         }
         assert_eq!(sim.player.rides, None);
         assert!(sim.vitals.health > landed.expect("it hurts") - 1.0, "{landed:?}, then {}", sim.vitals.health);
+    }
+
+    #[test]
+    fn jumping_off_in_the_air_saves_nobody() {
+        let hurt = |jumps: bool| {
+            let mut sim = riding();
+            sim.animals.all[0].pos.y += 8.0;
+            let full = sim.vitals.health;
+            for _ in 0..2 * TICK_RATE as u32 {
+                let is_low = sim.animals.all[0].velocity.y < -14.0;
+                sim.tick(&Input { jump: jumps && is_low && sim.player.rides.is_some(), ..Input::default() });
+            }
+            assert_eq!(sim.player.rides.is_none(), jumps);
+            full - sim.vitals.health
+        };
+        let (rides, jumps) = (hurt(false), hurt(true));
+        assert!(rides > 1.0 && jumps > 0.8 * rides, "{rides} {jumps}");
     }
 
     #[test]
