@@ -877,6 +877,9 @@ fn placed(animal: &Animal, i: usize, parts: &[Part]) -> Option<([f32; 3], [f32; 
         false if flying => in_flight(kind, i, part),
         false => (part.min, part.max),
     };
+    if kind == Kind::Sheep && i >= FLEECE {
+        return Some(fleece(placed(animal, i - FLEECE, parts)?, place, animal.life.shorn));
+    }
     // A goose's is elsewhere in flight.
     let stretched = flying && kind == Kind::Goose;
     let head = head(kind);
@@ -1109,9 +1112,9 @@ fn has_fleece(animal: &Animal) -> bool {
 }
 
 /// How far a part of a sheep's fleece reaches, given how much of that is missing: it grows out from what's under it.
-fn fleece(under: &Part, full: ([f32; 3], [f32; 3]), shorn: f32) -> ([f32; 3], [f32; 3]) {
+fn fleece(under: ([f32; 3], [f32; 3]), full: ([f32; 3], [f32; 3]), shorn: f32) -> ([f32; 3], [f32; 3]) {
     let out = |skin: [f32; 3], full: [f32; 3]| std::array::from_fn(|i| mix((full[i], skin[i]), shorn));
-    (out(under.min, full.0), out(under.max, full.1))
+    (out(under.0, full.0), out(under.1, full.1))
 }
 
 /// How wide a bear is, of what's in `shape`: the thinnest, and the fattest.
@@ -1397,10 +1400,6 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             }
             _ => place,
         };
-        let place = match (animal.kind, i) {
-            (Kind::Sheep, FLEECE..) => fleece(&parts[i - FLEECE], place, animal.life.shorn),
-            _ => place,
-        };
         let (mut min, max) = fatten(animal.kind, i, place, fat);
         if (animal.kind, i) == (Kind::Deer, UDDER) {
             // It hangs lower the fuller it is.
@@ -1624,6 +1623,20 @@ mod tests {
                 let drawn = out.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
                 let top = outline(&sim, &animal, 1.0).0.raw().y;
                 assert!((top - drawn).abs() < 0.02, "{kind:?}, {age} days old, asleep: {asleep}: {top}, not {drawn}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_fleece_covers_the_sheep_under_it_however_it_lies_and_however_much_is_shorn() {
+        let parts = shape(Kind::Sheep).0;
+        for (asleep, shorn) in [false, true].into_iter().flat_map(|a| [0.0, 0.3, 0.7, 0.9].map(|shorn| (a, shorn))) {
+            let mut sheep = Animal::at(Kind::Sheep, Vec3::ZERO);
+            (sheep.asleep, sheep.life.shorn) = (asleep, shorn);
+            for i in FLEECE..parts.len() {
+                let [(min, max), (low, high)] = [i - FLEECE, i].map(|i| placed(&sheep, i, parts).unwrap());
+                let covers = (0..3).all(|axis| low[axis] <= min[axis] && high[axis] >= max[axis]);
+                assert!(covers, "part {i}, asleep: {asleep}, {shorn} shorn: {low:?} to {high:?}");
             }
         }
     }

@@ -54,7 +54,7 @@ impl Sim {
         }
         animal.life.shorn = 1.0;
         self.inventory.add(Item::Wool, wool);
-        self.inventory.wear(Item::Shears, 1);
+        self.wear_tool(Item::Shears, 1);
         self.hands.swing = Some(0.0);
         self.make_noise(Sound::PickUp(Material::Leaves), at);
     }
