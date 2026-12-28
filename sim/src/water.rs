@@ -488,15 +488,6 @@ impl Flow {
         removed
     }
 
-    /// Whether there's no water in a column, nor right beside it, nor any that could come from a lake or from past the edge.
-    fn is_dry_around(&self, column: IVec2) -> bool {
-        let is_dry = |&i: &u32| {
-            let pool = &self.pools[i as usize];
-            pool.kind == Kind::Free && pool.water <= 0.0 && pool.cells == 0
-        };
-        SIDES.iter().map(|&s| column + s).chain([column]).all(|c| self.pools_in(c).iter().all(is_dry))
-    }
-
     /// Take away the pools of a dry column. It gets some again once there's water beside it.
     fn forget(&mut self, column: IVec2) {
         self.remove(column);
@@ -1333,6 +1324,21 @@ impl World {
         open.iter().for_each(|&column| self.add_column(flow, column));
     }
 
+    /// Whether water could come from a column that may have no pools yet: from a lake, or from past the edge.
+    fn may_bring_water(&self, flow: &Flow, column: IVec2) -> bool {
+        self.in_big_lake(column) || !flow.near.contains(&chunk_of(column))
+    }
+
+    /// Whether there's no water in a column, nor right beside it. Only its pool knows that there's none under ice.
+    fn is_dry_around(&self, flow: &Flow, column: IVec2) -> bool {
+        let is_dry = |&i: &u32| {
+            let pool = &flow.pools[i as usize];
+            pool.kind == Kind::Free && pool.water <= 0.0 && pool.cells == 0 && pool.ice.is_none()
+        };
+        let mut all = SIDES.iter().map(|&s| column + s).chain([column]);
+        all.all(|c| !self.may_bring_water(flow, c) && flow.pools_in(c).iter().all(is_dry))
+    }
+
     /// Catch up with a block that was changed.
     fn change_column(&mut self, flow: &mut Flow, p: IVec3, poured: bool) {
         let column = IVec2::new(p.x, p.z);
@@ -1346,7 +1352,7 @@ impl World {
             if !open || !beside.into_iter().any(|p| self.is_wet_at(p)) {
                 return;
             }
-        } else if !poured && flow.is_dry_around(column) {
+        } else if !poured && self.is_dry_around(flow, column) {
             flow.forget(column);
             return;
         }
@@ -1397,9 +1403,8 @@ impl World {
         if here.iter().any(|&i| flow.pools[i as usize].kind == Kind::Free) {
             let is_wet = here.iter().any(|&i| flow.pools[i as usize].water > 0.0);
             for side in SIDES.map(|s| column + s) {
-                // Water may come from a lake or from past the edge, where there may not be pools yet. Dry columns don't add
-                // other dry ones, or they'd spread over all land where snow comes and goes.
-                if is_wet || self.in_big_lake(side) || !flow.near.contains(&chunk_of(side)) {
+                // Dry columns don't add other dry ones, or they'd spread over all land where snow comes and goes.
+                if is_wet || self.may_bring_water(flow, side) {
                     self.add_column(flow, side);
                 }
             }
@@ -1721,6 +1726,54 @@ mod tests {
         (0..=3).for_each(|x| sim.world.set(pit + IVec3::X * x, Block::Stone));
         tick(&mut sim);
         assert!((0..=3).all(|x| !is_known(&sim, x)));
+    }
+
+    #[test]
+    fn a_lake_fills_what_is_dug_beside_it_where_water_was_before() {
+        let mut sim = made::sim(1, 1);
+        // The shore of a lake.
+        let (x, z) = (made::LAKES / 2 - made::LAKE as i32, made::LAKES / 2);
+        sim.world.prepare(x, z);
+        let pos = ChunkPos::of_block(x, z);
+        let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[pos], i));
+        tick(&mut sim);
+        let columns = all_columns().map(|(x, z)| IVec2::new(pos.x * SIZE + x, pos.z * SIZE + z));
+        let is_shore = |&c: &IVec2| !sim.world.in_big_lake(c) && sim.world.in_big_lake(c + IVec2::X);
+        let shore = columns.into_iter().find(is_shore).unwrap();
+        // Water was on it, so it's known, but the lake beside it isn't.
+        let mut flow = std::mem::take(&mut sim.world.flow);
+        SIDES.iter().for_each(|&side| drop(flow.remove(shore + side)));
+        sim.world.add_column(&mut flow, shore);
+        sim.world.flow = flow;
+        let dug = IVec3::new(shore.x, WATER_LEVEL, shore.y);
+        assert!(!sim.world.has_water(dug));
+        sim.world.set(dug, Block::Air);
+        tick(&mut sim);
+        assert!(sim.world.has_water(dug));
+    }
+
+    #[test]
+    fn ice_that_water_ran_off_from_stays_dry_as_snow_comes_and_goes() {
+        let mut sim = made::sim(1, 1);
+        sim.world.prepare(0, 0);
+        let pit = IVec3::new(8, made::GROUND + 20, 8);
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            (-1..=0).for_each(|y| sim.world.set(pit + IVec3::new(x, y, z), Block::Stone));
+        }
+        let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
+        [Block::Air, Block::Water].into_iter().for_each(|block| sim.world.set(pit, block));
+        tick(&mut sim);
+        sim.world.freeze(pit, Block::Ice);
+        tick(&mut sim);
+        let pool = sim.world.flow.pool_at(pit).unwrap();
+        sim.world.flow.pools[pool as usize].water = 0.0;
+        tick(&mut sim);
+        for block in [Block::Stone, Block::Air] {
+            sim.world.set(pit + IVec3::Y, block);
+            tick(&mut sim);
+        }
+        assert_eq!(sim.world.at(pit), Some(Block::Ice));
+        assert!(sim.world.is_over_water(pit));
     }
 
     #[test]
