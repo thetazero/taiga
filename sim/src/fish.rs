@@ -1,10 +1,11 @@
 //! Fish, which live in water that's deep enough not to freeze to the bottom: perch, which swim in schools, and in lakes,
 //! pike, which hunt them, and in the big ones, salmon, which leap out of the water.
 
-use crate::animals::{Animal, GoesOn, Kind, PREY_REACH, Random, is_clear};
+use crate::animals::{Animal, GoesOn, Kind, PREY_REACH, is_clear};
 use crate::body::{cells_between, columns_between};
 use crate::ecology::would_hunt;
 use crate::heading::{self, ahead};
+use crate::noise::Random;
 use crate::paths::Aim;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;

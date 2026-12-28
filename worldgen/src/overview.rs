@@ -2,10 +2,10 @@
 //! none of it is generated for it.
 
 use crate::background;
-use crate::ranks::Sorts;
-use crate::torus::AROUND;
 use glam::IVec2;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use taiga_matter::ranks::Sorts;
+use taiga_matter::torus::AROUND;
 
 const MOST_THREADS: usize = 8;
 
@@ -55,13 +55,13 @@ impl Progress {
     }
 
     /// This much of it is done now, 0 to 1. It's `None` if it was cancelled.
-    pub(crate) fn reach(&self, part: f32) -> Option<()> {
+    pub fn reach(&self, part: f32) -> Option<()> {
         self.done.fetch_max((part * WHOLE) as u32, Ordering::Relaxed);
         (!self.cancelled.load(Ordering::Relaxed)).then_some(())
     }
 
     /// `share` some of it. Once that's done, it has got to this part.
-    pub(crate) fn share<T: Send>(&self, to: f32, count: usize, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
+    pub fn share<T: Send>(&self, to: f32, count: usize, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
         let (from, done) = (self.part(), AtomicUsize::new(0));
         let work = |i| {
             let found = work(i);
@@ -75,12 +75,7 @@ impl Progress {
     }
 
     /// The same for an `overview`.
-    pub(crate) fn overview<T: Send>(
-        &self,
-        to: f32,
-        size: (usize, usize),
-        look: impl Fn(IVec2) -> T + Sync,
-    ) -> Option<Vec<T>> {
+    pub fn overview<T: Send>(&self, to: f32, size: (usize, usize), look: impl Fn(IVec2) -> T + Sync) -> Option<Vec<T>> {
         Some(self.share(to, size.1, row(size, look))?.into_iter().flatten().collect())
     }
 }
@@ -89,7 +84,7 @@ impl Progress {
 /// was cancelled.
 ///
 /// Those threads give way to others, so don't call it from one that does: see `background`.
-pub(crate) fn share<T: Send>(count: usize, cancelled: &AtomicBool, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
+pub fn share<T: Send>(count: usize, cancelled: &AtomicBool, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
     // Some are left for what's on the screen. More would mostly wait for each other, to look up lakes.
     let threads =
         std::thread::available_parallelism().map_or(4, usize::from).saturating_sub(2).clamp(1, MOST_THREADS).min(count);

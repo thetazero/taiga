@@ -15,6 +15,7 @@ pub mod charcoal;
 pub mod chunk;
 pub mod cones;
 pub mod crops;
+pub mod dark;
 pub mod digging;
 pub mod driving;
 pub mod engines;
@@ -34,13 +35,16 @@ pub mod metal;
 pub mod milk;
 pub mod nests;
 pub mod noise;
+pub mod passing;
 pub mod places;
 pub mod placing;
 pub mod point;
 pub mod rails;
 pub mod ranks;
 pub mod reach;
+pub mod reeds;
 pub mod saplings;
+pub mod shade;
 pub mod shape;
 pub mod signs;
 pub mod small;
@@ -56,7 +60,7 @@ pub mod weight;
 pub mod wood;
 
 pub use block::Block;
-pub use chunk::ChunkPos;
+pub use chunk::{Chunk, ChunkPos};
 pub use crops::{Berry, Bush, Sown};
 pub use item::{
     CANDLE, CLOTHES, FUR_CLOTHES, Group, Item, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, RECIPES,

@@ -12,15 +12,12 @@
 //! All of it is in coordinates that land is bent from, so that rivers wind and shores are uneven: see `bend`. As that never
 //! folds, what doesn't cross here doesn't cross there.
 
-use crate::by_seed::BySeed;
 use crate::craters::{self, Crater};
 use crate::generate;
 use crate::geothermal;
 use crate::lakes::{self, Lake, SWINGS, scattered};
 use crate::mountains;
-use crate::noise::{self, fractal_over, hash, hash01, noise_over, smoothstep};
 use crate::rivers::{Tier, least_fall};
-use crate::torus::AROUND;
 use glam::Vec2;
 use std::cell::RefCell;
 use std::cmp::Reverse;
@@ -28,6 +25,9 @@ use std::collections::BinaryHeap;
 use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::sync::Arc;
+use taiga_matter::by_seed::BySeed;
+use taiga_matter::noise::{self, fractal_over, hash, hash01, noise_over, smoothstep};
+use taiga_matter::torus::AROUND;
 
 /// How far nodes are from each other, in blocks, and how many there are around the world.
 pub(crate) const APART: i32 = 128;

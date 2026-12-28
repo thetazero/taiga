@@ -2,9 +2,9 @@
 //! stone, slate and limestone, which were folded and tilted, with masses of granite that came up through them. All are as
 //! hard, as strong and as good to make things of.
 
-use crate::Block;
-use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
-use crate::noise::{floor, hash01, mix, noise_over, smoothstep};
+use taiga_matter::Block;
+use taiga_matter::chunk::{Chunk, ChunkPos, SIZE, all_columns};
+use taiga_matter::noise::{floor, hash01, mix, noise_over, smoothstep};
 
 /// How high layers are folded, and about how wide the folds are, in blocks: from whole regions down to a hillside.
 const FOLDS: [(f32, f32); 3] = [(110.0, 600.0), (22.0, 110.0), (2.5, 24.0)];
@@ -68,7 +68,7 @@ pub(crate) fn hardness(column: &Column, y: i32) -> f32 {
 }
 
 /// What a block of the ground is made of, if that's stone.
-pub(crate) fn instead(seed: u32, (x, y, z): (i32, i32, i32), block: Block) -> Block {
+pub fn instead(seed: u32, (x, y, z): (i32, i32, i32), block: Block) -> Block {
     if block == Block::Stone { Column::new(seed, x, z).at(y) } else { block }
 }
 

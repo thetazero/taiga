@@ -49,7 +49,7 @@ use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
 use crate::water::{FULL, around_block, dry_under_water, kept, sixteenths};
 use crate::wood::Wood;
-use crate::world::{Restored, START};
+use crate::world::Restored;
 use crate::{
     Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables, young,
 };
@@ -57,6 +57,7 @@ use glam::{DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use taiga_worldgen::START;
 
 /// Of saves that older versions of the game can't make sense of. New fields, blocks and so on don't need a new one.
 const VERSION: u32 = 6;

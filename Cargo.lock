@@ -3077,8 +3077,18 @@ dependencies = [
  "taiga-climate",
  "taiga-matter",
  "taiga-metrics",
- "thread-priority",
+ "taiga-worldgen",
  "zstd",
+]
+
+[[package]]
+name = "taiga-worldgen"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "taiga-matter",
+ "thread-priority",
 ]
 
 [[package]]

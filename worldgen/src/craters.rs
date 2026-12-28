@@ -3,16 +3,16 @@
 //! Rivers go around them, so whether there's water in one comes of where it is: it's flooded if its floor is lower than the
 //! big lakes.
 
-use crate::by_seed::BySeed;
 use crate::generate::{self, WATER_LEVEL};
-use crate::noise::{fractal, hash, hash01, place_hash01, smoothstep};
 use crate::plan::{bend, plan, short};
-use crate::torus::{AROUND, closest};
 use glam::{Vec2, Vec3};
 use std::cell::RefCell;
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
+use taiga_matter::by_seed::BySeed;
+use taiga_matter::noise::{fractal, hash, hash01, place_hash01, smoothstep};
+use taiga_matter::torus::{AROUND, closest};
 
 /// How many there are in the world.
 const COUNT: RangeInclusive<u32> = 5..=10;
@@ -263,7 +263,7 @@ pub(crate) fn ore(seed: u32, x: i32, z: i32, top: i32) -> Vec<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Block, ChunkPos};
+    use taiga_matter::{Block, ChunkPos};
 
     /// Fewer than there are plans kept of, so that other tests needn't plan their world again.
     const SEEDS: std::ops::Range<u32> = 1..4;
@@ -366,7 +366,7 @@ mod tests {
     fn the_middle_is_mostly_iron_ore() {
         let c = all(1)[0].clone();
         let (x, z) = (c.middle.x as i32, c.middle.y as i32);
-        let chunk = crate::chunk_manager::generated_for_a_test(1, ChunkPos::of_block(x, z));
+        let chunk = crate::chunks::generate_new(1, ChunkPos::of_block(x, z));
         let top = generate::ground(1, x, z);
         let ore = (top - 6..top).filter(|&y| chunk.at(glam::IVec3::new(x, y, z)) == Block::IronOre).count();
         assert!(ore >= 2, "{ore}");

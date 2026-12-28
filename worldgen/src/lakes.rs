@@ -5,9 +5,9 @@
 //!
 //! They're in the coordinates of the plan, which land is bent from: see `plan::bend`.
 
-use crate::noise::{along, fractal, fractal_over, hash, hash01, mix, smoothstep};
 use glam::Vec2;
 use std::f32::consts::{PI, TAU};
+use taiga_matter::noise::{along, fractal, fractal_over, hash, hash01, mix, smoothstep};
 
 /// The area from which on a lake is big, in blocks: it takes any amount of water, and its level never changes.
 pub const BIG: f32 = 20_000.0;

@@ -23,5 +23,5 @@ socket2 = { version = "0.6", features = ["all"] }
 taiga-climate = { path = "../climate" }
 taiga-matter = { path = "../matter" }
 taiga-metrics = { path = "../metrics" }
-thread-priority = "3"
+taiga-worldgen = { path = "../worldgen" }
 zstd = "0.14.5"

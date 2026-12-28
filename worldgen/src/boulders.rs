@@ -2,9 +2,9 @@
 
 use crate::caves;
 use crate::generate;
-use crate::noise::{noise_over, place_hash, place_hash01, smoothstep};
-use crate::torus::{AROUND, wrap};
 use glam::{Vec2, Vec3};
+use taiga_matter::noise::{noise_over, place_hash, place_hash01, smoothstep};
+use taiga_matter::torus::{AROUND, wrap};
 
 /// They're kept apart by having at most one per square cell this wide.
 const CELL: i32 = 40;

@@ -42,12 +42,10 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 mod filed;
-// Private, and it has to stay that way.
 mod generator;
 mod loaded;
 
 pub(crate) use filed::Filed;
-pub(crate) use generator::Trees;
 use loaded::Loaded;
 
 const GENERATOR_THREADS: usize = 3;

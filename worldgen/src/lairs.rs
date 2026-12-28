@@ -5,27 +5,36 @@
 //! long and much memory. From then on the world keeps them, and corrects them by the real ground wherever that's loaded: see
 //! `corrected`.
 
-use crate::by_seed::BySeed;
-use crate::chunk::{ChunkPos, SIZE, in_chunk};
-use crate::dragons;
 use crate::generate;
-use crate::latitude::latitude;
-use crate::noise::{hash, hash01, noise_over, place_hash01};
-use crate::ranks::Sorts;
-use crate::torus::{AROUND, closest};
-use crate::{Land, Point, torus};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
+use taiga_matter::by_seed::BySeed;
+use taiga_matter::chunk::{ChunkPos, SIZE, in_chunk};
+use taiga_matter::latitude::latitude;
+use taiga_matter::noise::{hash, hash01, noise_over, place_hash01};
+use taiga_matter::ranks::Sorts;
+use taiga_matter::torus::{AROUND, closest};
+use taiga_matter::{Point, torus};
 
+/// How old dragons get, in years, and how old the youngest and the oldest are in a new world.
+pub const LIVES: f32 = 400.0;
+pub const YOUNGEST: f32 = 2.0;
+pub const OLDEST: f32 = 360.0;
+/// How many times as big as a bear the oldest get, and how many years it takes until growing slows down.
+const BIGGEST: f32 = 4.5;
+const GROWS: f32 = 30.0;
+/// How far from its lair one hunts, in blocks.
+pub const RANGE: f32 = 600.0;
 /// How many have a dragon in a new world.
 pub const COUNT: RangeInclusive<u32> = 20..=30;
 /// How far north those are: as `latitude`, with a minus sign.
-pub(crate) const NORTH: f32 = 0.75;
+pub const NORTH: f32 = 0.75;
 /// And so by how much their z is, at least and at most.
 const ALONG: RangeInclusive<i32> = -10_700..=-5_300;
 /// How far apart two are, at least, in blocks: so that the one that's the closest to a dragon that's out is its own.
-const APART: f32 = 2.0 * dragons::RANGE + 50.0;
+const APART: f32 = 2.0 * RANGE + 50.0;
 /// How wide the patch of ground is that one needs, all of it in one chunk, how high its lowest column is at least, and how
 /// far the highest is over that at most, in blocks.
 const PATCH: i32 = 8;
@@ -45,6 +54,11 @@ pub struct Lair {
     pub at: IVec3,
     /// How old its dragon is in a new world, in years, or 0 if it has none.
     pub age: f32,
+}
+
+/// How big a dragon is that's so many years old, next to a bear. It grows ever slower.
+pub fn size(years: f32) -> f32 {
+    1.0 + (BIGGEST - 1.0) * (1.0 + years / GROWS).ln() / (1.0 + LIVES / GROWS).ln()
 }
 
 /// Whether any with ice may be within so many blocks of here. If not, there's no need to find out where they all are.
@@ -83,7 +97,7 @@ fn site(pos: ChunkPos, ground: Grounds) -> Option<IVec3> {
 }
 
 /// Pick all that there are in a new world: as many as fit, row by row, as that packs them closely.
-pub(crate) fn pick(seed: u32) -> Vec<Lair> {
+pub fn pick(seed: u32) -> Vec<Lair> {
     static KNOWN: BySeed<Vec<Lair>> = BySeed::new(100);
     KNOWN.get(seed, || pick_anew(seed))
 }
@@ -140,7 +154,7 @@ fn is_far(lairs: &[Lair], from: IVec2, far: f32) -> bool {
 
 /// What becomes of them once the real ground of a chunk is known, if anything does. One stays as long as its patch fits,
 /// and if there's none around, there's one here if the ground fits.
-pub(crate) fn corrected(lairs: &[Lair], pos: ChunkPos, ground: Grounds) -> Option<Vec<Lair>> {
+pub fn corrected(lairs: &[Lair], pos: ChunkPos, ground: Grounds) -> Option<Vec<Lair>> {
     let is_here = |l: &Lair| torus::wrap_chunk(ChunkPos::of_block(l.at.x, l.at.z)) == torus::wrap_chunk(pos);
     if !lairs.iter().any(is_here) && !has_room(lairs, pos) {
         return None;
@@ -171,7 +185,7 @@ fn settle(seed: u32, lairs: &mut [Lair]) {
 /// How old the dragon of one of so many is, in years. There are some of every age, and the older, the fewer.
 fn age(seed: u32, i: i32, count: usize) -> f32 {
     let share = (i as f32 + hash01(seed ^ 0xD7A7, i, -1)) / count as f32;
-    dragons::YOUNGEST + (dragons::OLDEST - dragons::YOUNGEST) * share.powf(1.5)
+    YOUNGEST + (OLDEST - YOUNGEST) * share.powf(1.5)
 }
 
 fn is_north(p: IVec3) -> bool {
@@ -189,25 +203,25 @@ pub(crate) fn middle_of(cell: IVec3) -> Point {
 }
 
 impl Lair {
-    pub(crate) fn middle(&self) -> Point {
+    pub fn middle(&self) -> Point {
         middle_of(self.at)
     }
 
     /// Whether one of the first dragons lives there in a new world.
-    pub(crate) fn is_first(&self) -> bool {
+    pub fn is_first(&self) -> bool {
         self.age > 0.0
     }
 
     /// How far from its dragon's middle there's room for a nest, in blocks: within the ice, if there's any. See `ice`.
-    pub(crate) fn beside(&self) -> f32 {
+    pub fn beside(&self) -> f32 {
         // Without ice, there's room beside a dragon of any age.
-        1.2 + 0.75 * dragons::size(if self.is_first() { self.age } else { dragons::OLDEST })
+        1.2 + 0.75 * size(if self.is_first() { self.age } else { OLDEST })
     }
 
     /// How high the ice over a column of the ground is, in blocks, as if its dragon had always been this old.
     fn ice(&self, seed: u32, x: i32, z: i32) -> i32 {
         let far = off(Vec2::new(x as f32, z as f32), self.at).length();
-        let inside = 2.0 + 1.5 * dragons::size(self.age);
+        let inside = 2.0 + 1.5 * size(self.age);
         let (x, z) = (torus::wrap(x), torus::wrap(z));
         if !(inside..inside + RING).contains(&far) || place_hash01(seed ^ 0xD7A8, x, z) > SPIRES {
             return 0;
@@ -219,15 +233,24 @@ impl Lair {
     }
 }
 
+/// Looks up all lairs of a world.
+pub type Lairs<'a> = dyn Fn() -> Arc<Vec<Lair>> + 'a;
+
 /// The ice that dragons left in a square, given its lowest corner, its width and the y of the top of each column: how
-/// high it is over the ground, by column.
-pub(crate) fn ice(land: &Land, (x, z): (i32, i32), width: i32, top: impl Fn(i32, i32) -> i32) -> Vec<(i32, i32, i32)> {
+/// high it is over the ground, by column. `lairs` is only asked for if some may be near.
+pub fn ice(
+    seed: u32,
+    lairs: &Lairs,
+    (x, z): (i32, i32),
+    width: i32,
+    top: impl Fn(i32, i32) -> i32,
+) -> Vec<(i32, i32, i32)> {
     const REACH: i32 = 16;
     if !may_be_near(z, REACH + width) {
         return Vec::new();
     }
     let middle = Vec2::new((x + width / 2) as f32, (z + width / 2) as f32);
-    let (seed, lairs) = (land.seed(), land.lairs());
+    let lairs = lairs();
     let near = lairs.iter().filter(|l| l.is_first() && off(middle, l.at).abs().max_element() < (REACH + width) as f32);
     let columns = || (0..width).flat_map(move |dx| (0..width).map(move |dz| (x + dx, z + dz)));
     // Not down a cliff.
@@ -242,6 +265,13 @@ mod tests {
     use super::*;
 
     const HERE: ChunkPos = ChunkPos { x: 100, z: -500 };
+
+    #[test]
+    fn they_grow_ever_slower_from_a_bear_to_a_house() {
+        assert!((size(0.0) - 1.0).abs() < 0.01 && (size(LIVES) - BIGGEST).abs() < 0.01);
+        let grows = |from: f32| size(from + 20.0) - size(from);
+        assert!(grows(0.0) > 2.0 * grows(60.0) && grows(60.0) > 2.0 * grows(300.0) && grows(300.0) > 0.0);
+    }
 
     #[test]
     fn a_site_is_a_level_patch_that_is_high_and_all_in_one_chunk() {
@@ -299,7 +329,7 @@ mod tests {
         let first: Vec<_> = lairs.iter().filter(|l| l.is_first()).collect();
         assert!(COUNT.contains(&(first.len() as u32)) && first.iter().all(|l| is_north(l.at)), "{}", first.len());
         let ages = |from: f32, to: f32| first.iter().filter(|l| (from..to).contains(&l.age)).count();
-        assert!(ages(0.0, 30.0) > 2 && ages(30.0, 150.0) > 2 && ages(150.0, dragons::OLDEST) > 2);
+        assert!(ages(0.0, 30.0) > 2 && ages(30.0, 150.0) > 2 && ages(150.0, OLDEST) > 2);
     }
 
     /// How many there are in some worlds, and how long picking them takes:

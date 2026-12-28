@@ -1,10 +1,10 @@
 //! What parts of deep caves are like. Each stretch of them has a character of its own: some came down, and are full of rocks;
 //! some are narrow clefts; others are muddy; and where the ground never thaws, some are full of ice. Most are just rock.
 
-use crate::latitude::latitude_warmth;
-use crate::noise::{mix, noise_over, place_hash01, smoothstep};
 use glam::Vec2;
 use std::f32::consts::PI;
+use taiga_matter::latitude::latitude_warmth;
+use taiga_matter::noise::{mix, noise_over, place_hash01, smoothstep};
 
 /// About how wide one is, in blocks, and how far its edges are from where they'd be if they were straight.
 const WIDE: i32 = 64;

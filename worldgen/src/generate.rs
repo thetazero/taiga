@@ -3,26 +3,26 @@
 
 use crate::boulders;
 use crate::caves;
-use crate::chunk::HEIGHT;
 use crate::coal;
 use crate::copper;
 use crate::craters;
 use crate::giants;
 use crate::iron;
 use crate::lakes::Lake;
-use crate::latitude::latitude;
 use crate::mountains::{self, Mountain};
-use crate::noise::{self, fractal_over, mix, noise_over, place_hash, place_hash01, smoothstep};
 use crate::plan::{SHORES, bend, plan};
-use crate::reeds;
 use crate::rivers::{self, Lies, Tier};
 use crate::rock;
 use crate::soil::{self, BARELY, Soil};
-use crate::torus::{self, AROUND, wrap};
-use crate::{Berry, Block, Bush};
 use glam::{IVec3, Vec2};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
+use taiga_matter::chunk::HEIGHT;
+use taiga_matter::latitude::latitude;
+use taiga_matter::noise::{self, fractal_over, mix, noise_over, place_hash, place_hash01, smoothstep};
+use taiga_matter::reeds;
+use taiga_matter::torus::{self, AROUND, wrap};
+use taiga_matter::{Berry, Block, Bush};
 
 pub use taiga_matter::WATER_LEVEL;
 
@@ -30,10 +30,10 @@ pub use taiga_matter::WATER_LEVEL;
 pub const TREE_CELL: i32 = 4;
 /// How far leaves reach sideways from a trunk, but for those of giants, and how far those do.
 pub(crate) const TREE_REACH: i32 = 3;
-pub(crate) const GIANT_REACH: i32 = 7;
+pub const GIANT_REACH: i32 = 7;
 
 /// How much of the ground under trees has sticks on it.
-pub(crate) const STICKS: f32 = 0.05;
+pub const STICKS: f32 = 0.05;
 
 /// Above this much over the water, steep ground is bare rock.
 pub(crate) const ROCKY: i32 = 14;
@@ -120,7 +120,7 @@ pub fn boulder_at(seed: u32, x: i32, z: i32) -> Option<[i32; 2]> {
 }
 
 /// As `ground`, without boulders.
-pub(crate) fn bare_ground(seed: u32, x: i32, z: i32) -> i32 {
+pub fn bare_ground(seed: u32, x: i32, z: i32) -> i32 {
     column(seed, x, z).height as i32 + salt(seed, x, z)
 }
 
@@ -374,7 +374,7 @@ fn lay_without_craters(seed: u32, x: f32, z: f32) -> Lay {
 }
 
 /// Whether there's a big lake, the ocean or a flooded crater, and it's so deep, as far as can be told quickly.
-pub(crate) fn is_deep_lake(seed: u32, x: i32, z: i32, deep: i32) -> bool {
+pub fn is_deep_lake(seed: u32, x: i32, z: i32, deep: i32) -> bool {
     let (x, z) = (wrap(x) as f32, wrap(z) as f32);
     let q = bend(seed, Vec2::new(x, z));
     if let Some((_, placed, away)) = plan(seed).lakes_by(q).find(|(_, l, away)| l.lake.is_big() && *away < 0.0) {
@@ -493,7 +493,7 @@ fn fertility(seed: u32, x: f32, z: f32) -> f32 {
 
 /// What's in the ground of a column, from the top down.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Ground {
+pub struct Ground {
     pub(crate) top: Block,
     under: Block,
     /// How many blocks of `under` there are.
@@ -601,7 +601,7 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
 }
 
 /// The same without boulders.
-pub(crate) fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
+pub fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
     let (x, z) = (wrap(x), wrap(z));
     if salt(seed, x, z) > 0 {
         return Ground::new(Block::RockSalt, Block::RockSalt);
@@ -718,7 +718,7 @@ fn glimpse_height(seed: u32, x: i32, z: i32, lay: &Lay) -> f32 {
 }
 
 /// The same, as in `glimpse`.
-pub(crate) fn rough_height(seed: u32, x: i32, z: i32) -> f32 {
+pub fn rough_height(seed: u32, x: i32, z: i32) -> f32 {
     let (x, z) = (wrap(x), wrap(z));
     glimpse_height(seed, x, z, &lay(seed, x as f32, z as f32))
 }
@@ -752,7 +752,7 @@ pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
 }
 
 /// What a column of new land is like for plants. See `lie_for_plants`.
-pub(crate) struct Lie {
+pub struct Lie {
     /// The top of the ground and its y.
     pub ground: (Block, i32),
     /// How likely there's a tree in its tree cell, one that's alive, and one with bark that animals eat.
@@ -767,7 +767,7 @@ pub(crate) struct Lie {
 const APART: f32 = 0.776;
 
 /// About as quick as `glimpse`, and it leaves out the same, but the ground is as varied as it really is.
-pub(crate) fn lie_for_plants(seed: u32, x: i32, z: i32) -> Lie {
+pub fn lie_for_plants(seed: u32, x: i32, z: i32) -> Lie {
     let (x, z) = (wrap(x), wrap(z));
     let (fx, fz) = (x as f32, z as f32);
     let rough = |x: i32, z: i32| rough_height(seed, x, z);
@@ -854,11 +854,11 @@ const DEAD_IN_BOGS: f32 = 0.12;
 const YOUNG: f32 = 5.0 / 16.0;
 
 /// How likely a column in the middle of a patch of berries has a bush, and one between patches.
-pub(crate) const BERRIES_RICH: f32 = 0.3;
-pub(crate) const BERRIES_SPARSE: f32 = 0.0004;
+pub const BERRIES_RICH: f32 = 0.3;
+pub const BERRIES_SPARSE: f32 = 0.0004;
 
 /// How likely a column has a berry bush, given the top of the ground.
-pub(crate) fn berries(seed: u32, x: i32, z: i32, ground: Block) -> f32 {
+pub fn berries(seed: u32, x: i32, z: i32, ground: Block) -> f32 {
     if Berry::on(ground).is_none() {
         return 0.0;
     }
@@ -873,10 +873,10 @@ fn is_dry(ground: Block) -> bool {
 }
 
 /// How much of the ground in woods has mushrooms on it.
-pub(crate) const MUSHROOM_SHARE: f32 = 0.008;
+pub const MUSHROOM_SHARE: f32 = 0.008;
 
 /// How much of the ground around a column sedge grows on, given what that's made of, and whether it's by water.
-pub(crate) fn sedge_share(seed: u32, x: i32, z: i32, ground: Block, on_shore: bool) -> f32 {
+pub fn sedge_share(seed: u32, x: i32, z: i32, ground: Block, on_shore: bool) -> f32 {
     let thick = || noise_over(seed ^ 0x5ED6, x as f32, z as f32, 8.0);
     match ground {
         Block::BogMoss => 0.65 - 0.5 * smoothstep(-0.2, 0.4, thick()),
@@ -888,7 +888,7 @@ pub(crate) fn sedge_share(seed: u32, x: i32, z: i32, ground: Block, on_shore: bo
 }
 
 /// The same for reeds, by water that the ground is this high above.
-pub(crate) fn reed_share(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), above_water: i32) -> f32 {
+pub fn reed_share(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), above_water: i32) -> f32 {
     if !reeds::root_in(ground, above_water) || (y - WATER_LEVEL) as f32 + lift(seed, x, z) >= TUNDRA {
         return 0.0;
     }
@@ -896,7 +896,7 @@ pub(crate) fn reed_share(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), a
 }
 
 /// The same for low shrubs, which grow in patches.
-pub(crate) fn shrub_share(seed: u32, x: i32, z: i32, ground: Block, slopes: bool) -> f32 {
+pub fn shrub_share(seed: u32, x: i32, z: i32, ground: Block, slopes: bool) -> f32 {
     let share = match ground {
         Block::Moss | Block::Needles => 0.6,
         Block::BogMoss => 0.1,
@@ -910,7 +910,7 @@ pub(crate) fn shrub_share(seed: u32, x: i32, z: i32, ground: Block, slopes: bool
 }
 
 /// What grows or lies in a column, given the top of the ground, and whether that's on a slope.
-pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool) -> Option<Block> {
+pub fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool) -> Option<Block> {
     let chance = place_hash01(seed ^ 0xF00D, x, z);
     let on_shore = (0..=2).contains(&(y - level(seed, x, z)));
     let sedge = || chance > 1.0 - sedge_share(seed, x, z, ground, on_shore);
@@ -1001,7 +1001,7 @@ impl Species {
 
 impl Species {
     /// How high one is that stands here, if its `size` is this, up to 255.
-    pub(crate) fn height(self, seed: u32, size: i32, (x, y, z): (i32, i32, i32)) -> i32 {
+    pub fn height(self, seed: u32, size: i32, (x, y, z): (i32, i32, i32)) -> i32 {
         let height = match self {
             // A few tower over the rest.
             Species::Spruce => 11 + size % 9 + if size >= 200 { 5 } else { 0 },
@@ -1055,7 +1055,7 @@ fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
 }
 
 /// Decides how high a tree gets that grows in a column, of those of its kind.
-pub(crate) fn size_in(seed: u32, x: i32, z: i32) -> i32 {
+pub fn size_in(seed: u32, x: i32, z: i32) -> i32 {
     (place_hash(seed ^ 0x9120, x, z) % 256) as i32
 }
 
@@ -1142,7 +1142,7 @@ pub(crate) fn usual_tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Tree, i
 
 impl Species {
     /// How high one gets that would be this high where it has all it needs. Those in bogs are stunted as it is.
-    pub(crate) fn grown(self, height: i32, fit: f32) -> i32 {
+    pub fn grown(self, height: i32, fit: f32) -> i32 {
         if fit < 1.0 && self != Species::BogSpruce { ((height as f32 * fit) as i32).max(4).min(height) } else { height }
     }
 
@@ -1155,7 +1155,7 @@ impl Species {
     }
 
     /// How much of the top of one is only leaves.
-    pub(crate) fn tip(self) -> i32 {
+    pub fn tip(self) -> i32 {
         match self {
             Species::Spruce | Species::GiantLarch => 2,
             Species::Pine | Species::GiantPine | Species::Dead => 0,
@@ -1174,17 +1174,17 @@ impl Tree {
     }
 
     /// The same one, as seen from elsewhere around the world.
-    pub(crate) fn moved(self, by: glam::IVec2) -> Self {
+    pub fn moved(self, by: glam::IVec2) -> Self {
         Self { x: self.x + by.x, z: self.z + by.y, ..self }
     }
 
     /// Whether its trunk is in this column, of all those that have the same coordinates around the world.
-    pub(crate) fn is_at(&self, x: i32, z: i32) -> bool {
+    pub fn is_at(&self, x: i32, z: i32) -> bool {
         self.stems().any(|(stem_x, stem_z, _)| (stem_x, stem_z) == (x, z))
     }
 
     /// The lowest log. Those of giants have three more beside it.
-    pub(crate) fn foot(&self) -> IVec3 {
+    pub fn foot(&self) -> IVec3 {
         IVec3::new(self.x, self.y + 1, self.z)
     }
 
@@ -1198,13 +1198,13 @@ impl Tree {
     }
 
     /// The logs of its trunk.
-    pub(crate) fn trunk(&self) -> impl Iterator<Item = IVec3> {
+    pub fn trunk(&self) -> impl Iterator<Item = IVec3> {
         let y = self.y;
         self.stems().flat_map(move |(x, z, logs)| (1..=logs).map(move |dy| IVec3::new(x, y + dy, z)))
     }
 
     /// Put all its blocks. Its `height` is where the trunk ends, or what hides its end.
-    pub(crate) fn put(&self, seed: u32, put: &mut impl FnMut(i32, i32, i32, Block)) {
+    pub fn put(&self, seed: u32, put: &mut impl FnMut(i32, i32, i32, Block)) {
         let Self { x, y, z, height, species } = *self;
         let top = y + height;
         let tip = species.tip();
@@ -1345,8 +1345,8 @@ impl Tree {
 }
 
 /// Fallen logs are kept apart by having at most one per square cell this wide.
-pub(crate) const LOG_CELL: i32 = 10;
-pub(crate) const LONGEST_LOG: i32 = 6;
+pub const LOG_CELL: i32 = 10;
+pub const LONGEST_LOG: i32 = 6;
 
 /// Whether a tree's trunk or roots are where a log would lie.
 fn is_blocked(log: &[IVec3], tree: &Tree) -> bool {
@@ -1355,7 +1355,7 @@ fn is_blocked(log: &[IVec3], tree: &Tree) -> bool {
 }
 
 /// The cells of the fallen log in a log cell, and which block it's made of, if there is one.
-pub(crate) fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVec3>, Block)> {
+pub fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVec3>, Block)> {
     let h = place_hash(seed ^ 0xFA11, cell_x * LOG_CELL, cell_z * LOG_CELL);
     if h % 100 >= 52 {
         return None;

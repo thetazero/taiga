@@ -6,22 +6,21 @@
 //!
 //! Water is always lower than the land beside it.
 
-use crate::Block;
-use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
-use crate::hash::{HashMap, HashSet};
-use crate::noise::{along, hash01, mix, noise, noise_over, smoothstep};
 use crate::overview::Progress;
 use crate::plan::{self, Down, Plan, bend, plan, short, unbend};
-use crate::ranks::Sorts;
-use crate::torus::{AROUND, wrap};
-use crate::water::{PART, spills, tilts};
-use crate::ways::SIDES;
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
+use taiga_matter::Block;
+use taiga_matter::chunk::{ChunkPos, SIZE};
+use taiga_matter::hash::{HashMap, HashSet};
+use taiga_matter::noise::{along, hash01, mix, noise, noise_over, smoothstep};
+use taiga_matter::ranks::Sorts;
+use taiga_matter::torus::{AROUND, wrap};
+use taiga_matter::water::{PART, spills, tilts};
 
 /// How far a river goes from one point of its course to the next, in blocks.
 const STEP: f32 = 8.0;
@@ -46,7 +45,7 @@ const _: () = assert!(AROUND % TILE == 0 && TILE % WIDE == 0 && WIDE % SQUARE ==
 type Cell = (i32, i32);
 
 /// How warm the water of a hot spring is, in °C.
-pub(crate) const HOT: f32 = 42.0;
+pub const HOT: f32 = 42.0;
 
 /// How much water a spring gives, and the block that it is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -71,7 +70,7 @@ impl Tier {
     }
 
     /// Which one a block is the spring of.
-    pub(crate) fn of_block(block: Block) -> Option<Self> {
+    pub fn of_block(block: Block) -> Option<Self> {
         Self::ALL.into_iter().find(|t| t.block() == block)
     }
 
@@ -85,7 +84,7 @@ impl Tier {
     }
 
     /// How warm its water is, if that's not just as warm as water is around there.
-    pub(crate) fn heated_to(self) -> Option<f32> {
+    pub fn heated_to(self) -> Option<f32> {
         (self == Tier::Hot).then_some(HOT)
     }
 
@@ -95,7 +94,7 @@ impl Tier {
     }
 
     /// How far its pool reaches, in blocks.
-    pub(crate) fn pool(self) -> f32 {
+    pub fn pool(self) -> f32 {
         match self {
             Tier::Small => 1.5,
             Tier::Medium => 2.3,
@@ -529,7 +528,7 @@ pub(crate) fn valley(seed: u32, p: Vec2) -> (f32, f32) {
 }
 
 /// Half of how wide a river is, with so much water.
-pub(crate) fn half(flow: f32) -> f32 {
+pub fn half(flow: f32) -> f32 {
     0.4 + 0.7 * flow.sqrt()
 }
 
@@ -547,7 +546,7 @@ fn deep(away: f32, half: f32) -> f32 {
 
 /// How high rivers stand over the sills in their beds, in blocks. Beds are carved for that, and it's what they start with: with
 /// more, what's too much would run down them in a wave, and over their banks.
-pub(crate) const STANDS: f32 = 0.3;
+pub const STANDS: f32 = 0.3;
 
 /// The sill across a river where it steps down. More water than gets over it would back up behind it, and get over the banks.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -844,13 +843,16 @@ pub fn all_springs(seed: u32) -> Vec<Spring> {
     all_places(seed, 0, 0).springs
 }
 
+/// The ways to the chunks beside one, as x and z. The one across from each is two on.
+pub const SIDES: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+
 /// The chunks that rivers and ponds make deep: those where some of it is, and those where all of it is. Rivers can be shallow,
 /// and so can lakes where they flow into them, but fish get through.
 #[derive(Default, Debug)]
-pub(crate) struct Deep {
+pub struct Deep {
     pub some: HashSet<ChunkPos>,
     pub all: HashSet<ChunkPos>,
-    /// From which chunks water goes on to which of `ways::SIDES`.
+    /// From which chunks water goes on to which of `SIDES`.
     pub goes_on: HashSet<(ChunkPos, usize)>,
 }
 
@@ -878,7 +880,7 @@ impl Deep {
 }
 
 /// That of the whole world, in parts. `progress` gets to the part `to`, and it's `None` if that was cancelled.
-pub(crate) fn all_deep(seed: u32, (progress, to): (&Progress, f32)) -> Option<Vec<Deep>> {
+pub fn all_deep(seed: u32, (progress, to): (&Progress, f32)) -> Option<Vec<Deep>> {
     /// How many nodes and lakes each thread looks at at once.
     const AT_ONCE: usize = 500;
     let plan = Arc::clone(&plan(seed));
@@ -997,7 +999,6 @@ impl Deep {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ways::Ways;
 
     fn stretch(half: f32, flow: u32, levels: [f32; 2]) -> Course {
         let points =
@@ -1115,75 +1116,6 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} of {count} {:?}", bad.len(), &bad[..bad.len().min(12)]);
-    }
-
-    /// Those around the start of world 1.
-    fn deep_around(far: f32) -> (Deep, Vec<u32>) {
-        let plan = plan(1);
-        let mut deep = Deep::default();
-        let ids: Vec<_> = plan.near(Vec2::ZERO, far).collect();
-        ids.iter().for_each(|&id| deep.add_river(&plan, 1, id));
-        for lake in plan.lakes.iter().filter(|l| !l.lake.is_big() && l.lake.middle.length() < far + 600.0) {
-            deep.add_pond(1, lake);
-        }
-        (deep, ids)
-    }
-
-    #[test]
-    fn rivers_and_ponds_are_deep_where_they_are_said_to_be() {
-        let (deep, _) = deep_around(300.0);
-        assert!(deep.all.is_subset(&deep.some) && deep.some.len() > 20);
-        let land = crate::Land::new(1);
-        let is_deep = |p: (i32, i32)| crate::fish::is_deep(&land, p.0, p.1);
-        let has_deep = |pos: &&ChunkPos| pos.columns().any(is_deep);
-        let mut some: Vec<_> = deep.some.iter().collect();
-        some.sort_by_rank(|pos| (pos.x, pos.z));
-        let some: Vec<_> = some.into_iter().step_by(deep.some.len() / 10).collect();
-        let right = some.iter().copied().filter(has_deep).count();
-        assert!(right * 10 >= some.len() * 8, "{right} of {}", some.len());
-    }
-
-    #[test]
-    fn fish_get_from_the_lake_to_the_upper_ends_of_rivers() {
-        let plan = plan(1);
-        let (deep, ids) = deep_around(1500.0);
-        let mut ways = Ways::all_land();
-        ways.add(&deep);
-        let of = |p: Vec2| ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32);
-        // Follow a few down to where they end.
-        let springs = ids.iter().filter(|&&id| {
-            let node = &plan.nodes[id as usize];
-            node.spring.is_some() && node.at.length() < 500.0
-        });
-        let mut count = 0;
-        for &spring in springs {
-            let mut course = vec![spring];
-            while let Down::Node(down) = plan.nodes[course[course.len() - 1] as usize].down {
-                course.push(down);
-            }
-            if !course.iter().all(|id| ids.contains(id)) {
-                continue;
-            }
-            let last = course.into_iter().filter_map(|id| Course::new(&plan, 1, id)).last().expect("it flows");
-            let from = of(last.points[last.points.len() - 1].0);
-            let up = unbend(1, plan.nodes[spring as usize].at, None);
-            assert!(reached(&ways, from).contains(&of(up)), "{up}");
-            count += 1;
-        }
-        assert!(count > 2, "{count}");
-    }
-
-    /// The chunks that fish get to from the largest water in one.
-    fn reached(ways: &Ways, from: ChunkPos) -> HashSet<ChunkPos> {
-        let (mut seen, mut next) = (HashSet::from_iter([(from, 0)]), vec![(from, 0)]);
-        while let Some((pos, water)) = next.pop() {
-            for (side, (dx, dz)) in SIDES.into_iter().enumerate() {
-                let there = ways.swims_to(pos, water, side);
-                let to = (0..8).filter(|w| there >> w & 1 == 1).map(|w| (ChunkPos { x: pos.x + dx, z: pos.z + dz }, w));
-                next.extend(to.filter(|to| seen.insert(*to)));
-            }
-        }
-        seen.into_iter().map(|s| s.0).collect()
     }
 
     #[test]

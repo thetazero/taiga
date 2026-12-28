@@ -330,7 +330,7 @@ impl<const N: usize> Rows<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::Random;
+    use crate::noise::Random;
 
     #[test]
     fn numbers_of_any_size_come_back() {

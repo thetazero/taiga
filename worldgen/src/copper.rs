@@ -1,8 +1,8 @@
 //! Copper in the ground. Some regions have more of it and some less, and that decides both how much ore is in the rock
 //! and how often nuggets lie on top.
 
-use crate::noise::mix;
 use crate::veins::{Veins, region};
+use taiga_matter::noise::mix;
 
 /// How likely a nugget lies in a column, where there's the least copper and the most.
 const NUGGETS: [f32; 2] = [1.0 / 14_000.0, 1.0 / 7_000.0];

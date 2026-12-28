@@ -2,8 +2,8 @@
 //! is under bogs, above all warm ones. There, a seam lies right under the clay, and is so thick in places that it comes up
 //! through the peat.
 
-use crate::latitude::latitude;
-use crate::noise::{noise_over, smoothstep};
+use taiga_matter::latitude::latitude;
+use taiga_matter::noise::{noise_over, smoothstep};
 
 /// About how far seams in the rock are over each other, how much higher or lower one is in places, and over how many blocks
 /// along the ground that changes.

@@ -1,6 +1,6 @@
 //! Veins of ore through the rock. One runs where two wavy sheets, which lean different ways, cross.
 
-use crate::noise::{NoiseAlong, fractal_over, smoothstep};
+use taiga_matter::noise::{NoiseAlong, fractal_over, smoothstep};
 
 /// How much closer a sheet can get with each block up.
 const CLOSER: f32 = 4.0;

@@ -5,9 +5,6 @@
 //! slower it gets thicker. What blocks that makes of it is up to `ice.rs`.
 
 use super::Heat;
-use super::passing::{
-    AIR_RESISTANCE, ICE_CONDUCTIVITY, SIDES, SNOW_RESISTANCE, TOUCHING, WATER_MASS, lets_air_by, passes, under_snow,
-};
 use crate::chunk::{ChunkPos, SIZE, nth_column};
 use crate::generate::WATER_LEVEL;
 use crate::ice::CARRIES;
@@ -17,6 +14,10 @@ use crate::snow::{MAX_COVER, Past, rate};
 use crate::torus::off;
 use crate::{Block, Sim, Weather, World, sun};
 use glam::{IVec3, Vec3};
+use taiga_matter::SIDES;
+use taiga_matter::passing::{
+    AIR_RESISTANCE, ICE_CONDUCTIVITY, SNOW_RESISTANCE, TOUCHING, WATER_MASS, lets_air_by, passes, under_snow,
+};
 
 /// Only this many blocks of water mix.
 pub const DEEPEST: i32 = 8;

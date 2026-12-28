@@ -13,7 +13,6 @@ use crate::dark::Hole;
 use crate::forage::Plant;
 use crate::hash::{HashMap, HashSet};
 use crate::noise::hash01;
-use crate::ranks::Sorts;
 use crate::sun::{beam, sun};
 use crate::torus::AROUND;
 use crate::ways::SIDES;
@@ -630,6 +629,7 @@ mod tests {
     use super::super::kinds::{BAT, BEETLE, CAVE_SPIDER, SALAMANDER};
     use super::super::{CAVES, Fits, GOOD_LAND, STEPS};
     use super::*;
+    use crate::ranks::Sorts;
     use crate::ways::CHUNKS;
     use crate::ways::Ways;
 

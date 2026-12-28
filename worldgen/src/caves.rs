@@ -5,21 +5,22 @@
 //! them, and not the other way around: soil by them is rock, and no trees grow in their mouths. Only where water would run
 //! in, or nobody could walk there, there's none.
 
-use crate::Block;
-use crate::dark;
+use crate::START;
 use crate::generate::{self, WATER_LEVEL, bare_ground};
-use crate::hash::{HashMap, HashSet};
-use crate::noise::{along, mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
-use crate::world::START;
-use crate::{rock, stress, torus};
+use crate::rock;
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
+use taiga_matter::Block;
+use taiga_matter::dark;
+use taiga_matter::hash::{HashMap, HashSet};
+use taiga_matter::noise::{along, mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
+use taiga_matter::{reach, torus};
 
 /// Caves are kept apart by having at most one per square cell this wide.
-pub(crate) const CELL: i32 = 128;
+pub const CELL: i32 = 128;
 /// How likely there's one in a cell. So one comes by some every minute or two of walking.
 const CHANCE: f32 = 0.15;
 /// How far one reaches from its mouth, at most.
@@ -60,7 +61,7 @@ const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 /// Part of the floor of a cave.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct Floor {
+pub struct Floor {
     /// Where one stands on it.
     pub at: IVec3,
     /// Whether fungi grow there.
@@ -93,7 +94,7 @@ impl Hollow {
 }
 
 /// Find out how far daylight gets in, from the mouth and wherever there's no roof.
-pub(crate) fn find_dark(hollows: &mut HashMap<(i32, i32), Hollow>, mouth: (i32, i32)) {
+pub fn find_dark(hollows: &mut HashMap<(i32, i32), Hollow>, mouth: (i32, i32)) {
     let mut next: Vec<_> = hollows.iter().filter(|(at, h)| h.open || **at == mouth).map(|(at, _)| *at).collect();
     let mut lit: HashSet<_> = next.iter().copied().collect();
     for _ in 0..dark::LIT {
@@ -123,7 +124,7 @@ pub struct Cave {
 
 impl Cave {
     /// The way in to where a bear sleeps: as far in as there's room to lie.
-    pub(crate) fn den(&self) -> Option<Vec<IVec3>> {
+    pub fn den(&self) -> Option<Vec<IVec3>> {
         let start = (self.mouth.x, self.mouth.z);
         self.hollows.get(&start)?;
         let mut from = HashMap::from_iter([(start, start)]);
@@ -159,7 +160,7 @@ impl Cave {
 
 impl Cave {
     /// Its floor in a square, where it has a roof.
-    pub(crate) fn floors(&self, seed: u32, x: i32, z: i32, width: i32) -> impl Iterator<Item = Floor> {
+    pub fn floors(&self, seed: u32, x: i32, z: i32, width: i32) -> impl Iterator<Item = Floor> {
         let is_in = move |&(&(cx, cz), hollow): &(&(i32, i32), &Hollow)| {
             (x..x + width).contains(&cx) && (z..z + width).contains(&cz) && !hollow.open
         };
@@ -171,7 +172,7 @@ impl Cave {
     }
 
     /// The same one, as seen from elsewhere around the world.
-    pub(crate) fn moved(&self, by: IVec2) -> Self {
+    pub fn moved(&self, by: IVec2) -> Self {
         let hollows = self.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
         let by = IVec3::new(by.x, 0, by.y);
         Self { mouth: self.mouth + by, hall: self.hall + by, back: self.back + by, hollows }
@@ -314,7 +315,7 @@ pub(crate) fn planned(seed: u32, cell_x: i32, cell_z: i32) -> Option<IVec2> {
 }
 
 /// The cave in a cell, if there is one.
-pub(crate) fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
+pub fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
     let laps = torus::laps(cell_x * CELL, cell_z * CELL);
     if laps != IVec2::ZERO {
         return Some(find(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?.moved(laps));
@@ -334,7 +335,7 @@ pub(crate) fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
 }
 
 /// A cave as it's told of before anyone looks: about where it is, how big and how dark.
-pub(crate) struct Guess {
+pub struct Guess {
     pub mouth: IVec3,
     /// The squares of `GUESSED` columns each way that are dark, by their lowest corner.
     pub dark: Vec<(IVec2, Dark)>,
@@ -342,7 +343,7 @@ pub(crate) struct Guess {
 
 /// What's dark in all columns of such a square.
 #[derive(Clone, Copy)]
-pub(crate) struct Dark {
+pub struct Dark {
     pub low: i32,
     pub high: i32,
     /// Whether light gets to a column beside it.
@@ -350,12 +351,12 @@ pub(crate) struct Dark {
 }
 
 /// How wide those are.
-pub(crate) const GUESSED: i32 = 2;
+pub const GUESSED: i32 = 2;
 /// How much farther in walls are than if they were even, on average.
 const NARROWER: f32 = 0.7;
 
 /// About what the cave in a cell is like, given roughly how high the ground is. It takes microseconds. `None` if there's none.
-pub(crate) fn guess(seed: u32, cell_x: i32, cell_z: i32) -> Option<Guess> {
+pub fn guess(seed: u32, cell_x: i32, cell_z: i32) -> Option<Guess> {
     let mouth = planned(seed, cell_x, cell_z)?;
     // As if the hill went on like it does around the mouth.
     let height = |by: IVec2| generate::rough_height(seed, mouth.x + by.x, mouth.y + by.y);
@@ -645,7 +646,7 @@ pub(crate) fn loose(hollow: impl Iterator<Item = ((i32, i32), [i32; 2])>) -> Vec
 fn too_far(under: &HashSet<(i32, i32)>, here: &HashSet<(i32, i32)>) -> Vec<(i32, i32)> {
     let mut hanging: Vec<_> = under.difference(here).copied().collect();
     let mut held: HashSet<_> = HashSet::default();
-    for step in 0..stress::REACH {
+    for step in 0..reach::REACH {
         let is_held = |at: &(i32, i32)| {
             let mut beside = AROUND.iter().map(|(dx, dz)| (at.0 + dx, at.1 + dz));
             beside.any(|at| if step == 0 { !under.contains(&at) && !here.contains(&at) } else { held.contains(&at) })
@@ -698,7 +699,7 @@ mod tests {
     fn what_would_fall_is_only_what_is_far_from_walls_or_hangs() {
         let square = |wide: i32| (0..wide).flat_map(|x| (0..wide).map(move |z| (x, z))).collect::<HashSet<_>>();
         let none = HashSet::default();
-        let reach = stress::REACH;
+        let reach = reach::REACH;
         assert!(too_far(&square(2 * reach), &none).is_empty());
         assert_eq!(too_far(&square(2 * reach + 1), &none), [(reach, reach)]);
         // A bump in the ceiling.

@@ -37,12 +37,6 @@ const STEP: f32 = STEP_TICKS as f32 * TICK;
 /// Steps between changing blocks, and between looking at it from afar, and at what goes over borders.
 const SHOW_STEPS: u32 = 4;
 const SURVEY_STEPS: u32 = 60;
-/// How many blocks of water a second a part is: what a small spring gives.
-pub const PART: f32 = 0.5;
-/// How fast it speeds up, in blocks per second squared, and what holds it back: the more, the shallower it is.
-const GRAVITY: f32 = 9.0;
-const DRAG: f32 = 0.03;
-const THICK: f32 = 0.01;
 /// What does too where it goes uphill on its momentum, so that waves die down.
 const CALMS: f32 = 0.6;
 /// The more, the slower it has to be for that.
@@ -66,18 +60,6 @@ pub(crate) const FLOODS: f32 = 0.75;
 const SOAKS: f32 = 0.004;
 /// From how fast on it's white, and where it's all white, in blocks per second.
 const WHITE: (f32, f32) = (1.1, 2.6);
-/// How much of it gets over each block of an edge that it stands so far above, in blocks per second.
-pub(crate) fn spills(depth: f32) -> f32 {
-    (GRAVITY * depth).sqrt() * depth
-}
-
-/// How much lower water gets for each block that so much of it runs along a bed so deep, in blocks per second for each block
-/// across: what holds it back takes that much.
-pub(crate) fn tilts(flow: f32, depth: f32) -> f32 {
-    let speed = flow / depth;
-    speed * (THICK + DRAG * speed / depth) / GRAVITY
-}
-
 /// How much warmer than other water it has to be for that to matter, in degrees.
 const LUKEWARM: f32 = 0.02;
 /// How many chunks water starts to move in at a time.

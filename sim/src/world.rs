@@ -26,6 +26,7 @@ use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::sync::Arc;
+use taiga_worldgen::START;
 
 /// The chunks that someone can see, and what's known of them. Those around the players are loaded. All others there are, are
 /// only in the world's file: see `let_go` and `fetch`. A world that isn't saved has all of them here.
@@ -225,9 +226,6 @@ const SURVEYS: usize = 2;
 /// How much ground there is around some, at least, of a square this far out: else it's a wall, or a spire.
 const WIDE: usize = 15;
 const WIDE_REACH: i32 = 3;
-
-/// The column where new players start, in every new world.
-pub(crate) const START: IVec2 = IVec2::ZERO;
 
 /// When this many were let go of in one go, as after someone went far away, their memory is given back to the system. Not when
 /// someone walks on: others take it then, and those who hold on to memory may have to wait while it's given back.

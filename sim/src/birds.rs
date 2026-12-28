@@ -1,12 +1,13 @@
 //! Birds: they fly up into trees, to sleep and from whatever scares them, and come down to eat. On cold nights,
 //! grouse sleep under the snow. Jays warn of danger.
 
-use crate::animals::{Animal, Kind, Random};
+use crate::animals::{Animal, Kind};
 use crate::body::{GAP, cells_between};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::Tree;
 use crate::hands::march;
 use crate::herding;
+use crate::noise::Random;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::ranks::Sorts;
 use crate::senses::Creature;

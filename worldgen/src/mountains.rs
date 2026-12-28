@@ -3,9 +3,9 @@
 //!
 //! Rivers find their way over land without any of this, and it keeps away from them.
 
-use crate::noise::{fractal_over, hash01, mix, noise_over, place_hash, place_hash01, smoothstep};
-use crate::torus::AROUND;
 use glam::Vec2;
+use taiga_matter::noise::{fractal_over, hash01, mix, noise_over, place_hash, place_hash01, smoothstep};
+use taiga_matter::torus::AROUND;
 
 /// How high ridges are over the foot of a range, and how much higher their tops are.
 const FOOT: f32 = 25.0;

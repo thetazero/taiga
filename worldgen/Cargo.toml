@@ -1,0 +1,12 @@
+[package]
+name = "taiga-worldgen"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "What was at a place before anyone touched it, from the seed alone."
+
+[dependencies]
+glam = { version = "0.34", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+taiga-matter = { path = "../matter" }
+thread-priority = "3"

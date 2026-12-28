@@ -1,8 +1,7 @@
 //! Heat from deep in the ground. It decides how likely springs are to be hot: hardly any are, but for a few places where
 //! it peaks, which have several close together.
 
-use crate::noise::fractal_over;
-use crate::ranks::Sorts;
+use taiga_matter::noise::fractal_over;
 
 /// How far apart those places are, roughly, in blocks.
 const REGION: f32 = 2500.0;
@@ -30,7 +29,8 @@ pub(crate) fn chance(seed: u32, x: i32, z: i32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::torus::AROUND;
+    use taiga_matter::ranks::Sorts;
+    use taiga_matter::torus::AROUND;
 
     /// Chances all over the world.
     fn chances(seed: u32) -> Vec<f32> {

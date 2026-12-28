@@ -5,33 +5,31 @@ use crate::Block;
 use crate::block::Table;
 use std::sync::LazyLock;
 
-pub(crate) use taiga_matter::SIDES;
-
 /// How much the air at a face of a block keeps in, and each layer of snow lying there.
-pub(crate) const AIR_RESISTANCE: f32 = 2.5;
-pub(crate) const SNOW_RESISTANCE: f32 = 0.6;
+pub const AIR_RESISTANCE: f32 = 2.5;
+pub const SNOW_RESISTANCE: f32 = 0.6;
 /// Heat it takes to warm a block of water by a degree, and what passes through one of ice, as in `Material`.
-pub(crate) const WATER_MASS: f32 = 400.0;
-pub(crate) const ICE_CONDUCTIVITY: f32 = 2.2;
+pub const WATER_MASS: f32 = 400.0;
+pub const ICE_CONDUCTIVITY: f32 = 2.2;
 /// What passes through a block of earth, and the heat it takes to warm one, as in `Material`. Most things are like that.
-pub(crate) const EARTH_CONDUCTIVITY: f32 = 0.4;
-pub(crate) const EARTH_MASS: f32 = 150.0;
+pub const EARTH_CONDUCTIVITY: f32 = 0.4;
+pub const EARTH_MASS: f32 = 150.0;
 /// What half a block of most things, or of water, keeps in.
-pub(super) const TOUCHING: f32 = 1.0;
+pub const TOUCHING: f32 = 1.0;
 /// What half a block of earth keeps in.
-pub(super) const EARTH: f32 = 0.5 / EARTH_CONDUCTIVITY;
+pub const EARTH: f32 = 0.5 / EARTH_CONDUCTIVITY;
 
 #[derive(Clone, Copy)]
-pub(super) struct Material {
+pub struct Material {
     /// Heat that passes through a block of it, from one face to the opposite, per degree of difference.
-    pub(super) conductivity: f32,
+    pub conductivity: f32,
     /// Heat it takes to warm a block of it by a degree.
-    pub(super) mass: f32,
+    pub mass: f32,
 }
 
 /// `None` is air, or lets it by.
 #[inline]
-pub(super) fn material(block: Block) -> Option<Material> {
+pub fn material(block: Block) -> Option<Material> {
     // It's asked all the time.
     static MATERIALS: LazyLock<Table<Option<Material>>> = LazyLock::new(|| Block::table(find_material));
     MATERIALS[block as usize]
@@ -78,7 +76,7 @@ fn find_material(block: Block) -> Option<Material> {
 
 /// Whether what passes heat to a block doesn't change how warm it is: water is up to `water.rs`, also around something, and a
 /// hot spring is as warm as what comes out of it.
-pub(super) fn stays_as_warm(block: Block, is_in_water: bool) -> bool {
+pub fn stays_as_warm(block: Block, is_in_water: bool) -> bool {
     block.is_water() || is_in_water || block == Block::HotSpring
 }
 
@@ -87,20 +85,30 @@ pub fn lets_air_by(block: Block) -> bool {
     material(block).is_none()
 }
 
+/// Whether air gets past a block over or under it.
+pub fn is_half(block: Block) -> bool {
+    block.is_slab() || block.is_shut_trapdoor()
+}
+
+/// Whether rooms are the same with one block as with another there.
+pub fn is_same_wall(a: Block, b: Block) -> bool {
+    lets_air_by(a) == lets_air_by(b) && is_half(a) == is_half(b) && a.is_open_door() == b.is_open_door()
+}
+
 /// The heat that passes between two things per degree of difference, from what each keeps in.
-pub(super) fn passes(a: f32, b: f32) -> f32 {
+pub fn passes(a: f32, b: f32) -> f32 {
     1.0 / (a + b)
 }
 
 impl Material {
     /// What half a block of it keeps in.
-    pub(super) fn resistance(self) -> f32 {
+    pub fn resistance(self) -> f32 {
         0.5 / self.conductivity
     }
 }
 
 /// What air keeps in over layers of snow, or over nothing but a face.
-pub(super) fn under_snow(snow: f32) -> f32 {
+pub fn under_snow(snow: f32) -> f32 {
     AIR_RESISTANCE + SNOW_RESISTANCE * snow
 }
 

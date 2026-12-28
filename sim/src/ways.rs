@@ -20,6 +20,7 @@ use crate::overview::{Progress, share};
 use crate::ranks::Sorts;
 use crate::regions::caves::Holes;
 use crate::rivers::Deep;
+pub(crate) use crate::rivers::SIDES;
 use crate::save::{SavedEdge, SavedWaters};
 use crate::torus::AROUND;
 use crate::{Block, Land, torus};
@@ -117,8 +118,6 @@ impl Wet {
     }
 }
 
-/// The ways to the chunks beside one, as x and z. The one across from each is two on.
-pub(crate) const SIDES: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 /// How many waters are told apart in a chunk, at most.
 pub(crate) const MOST: usize = 8;
 
@@ -594,6 +593,8 @@ impl Seen {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::hash::HashSet;
+    use crate::{fish, rivers};
     use Block::{Air, Ice, Mud, Planks, Snow, SpruceLeaves, Stone, Water};
 
     #[test]
@@ -633,6 +634,59 @@ pub(crate) mod tests {
         ways.see(ChunkPos::new(10, 5), &lake(SIZE));
         assert_eq!(count(&ways), 1);
         assert!(ways.can_swim(ChunkPos::new(10, 5)), "fish go under it");
+    }
+
+    /// The rivers and ponds of world 1.
+    fn planned() -> Vec<Deep> {
+        rivers::all_deep(1, (&Progress::default(), 1.0)).expect("nobody cancels it")
+    }
+
+    #[test]
+    fn rivers_and_ponds_are_deep_where_they_are_said_to_be() {
+        let near = |pos: &ChunkPos| pos.is_within(ChunkPos::new(0, 0), 20);
+        let mut some: Vec<_> = planned().into_iter().flat_map(|deep| deep.some).filter(near).collect();
+        some.sort_by_rank(|pos| (pos.x, pos.z));
+        some.dedup();
+        assert!(some.len() > 20);
+        let land = Land::new(1);
+        let has_deep = |pos: &&ChunkPos| pos.columns().any(|(x, z)| fish::is_deep(&land, x, z));
+        let some: Vec<_> = some.iter().step_by(some.len() / 10).collect();
+        let right = some.iter().copied().filter(has_deep).count();
+        assert!(right * 10 >= some.len() * 8, "{right} of {}", some.len());
+    }
+
+    #[test]
+    fn fish_get_from_a_big_lake_to_the_upper_ends_of_rivers() {
+        let mut ways = Ways::all_land();
+        planned().iter().for_each(|deep| ways.add(deep));
+        let near = |s: &rivers::Spring| s.x.abs().max(s.z.abs()) < 500;
+        let springs: Vec<_> = rivers::all_springs(1).into_iter().filter(near).collect();
+        assert!(springs.len() > 2, "{}", springs.len());
+        let land = Land::new(1);
+        for spring in springs {
+            assert!(
+                gets_to_big_lake(&ways, &land, ChunkPos::of_block(spring.x, spring.z)),
+                "{} {}",
+                spring.x,
+                spring.z
+            );
+        }
+    }
+
+    /// Whether fish get from the largest water in a chunk to a big lake or the ocean.
+    fn gets_to_big_lake(ways: &Ways, land: &Land, from: ChunkPos) -> bool {
+        let (mut seen, mut next) = (HashSet::from_iter([(from, 0)]), vec![(from, 0)]);
+        while let Some((pos, water)) = next.pop() {
+            if land.seems_deep(pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2) {
+                return true;
+            }
+            for (side, (dx, dz)) in SIDES.into_iter().enumerate() {
+                let there = ways.swims_to(pos, water, side);
+                let to = (0..8).filter(|w| there >> w & 1 == 1).map(|w| (ChunkPos { x: pos.x + dx, z: pos.z + dz }, w));
+                next.extend(to.filter(|to| seen.insert(*to)));
+            }
+        }
+        false
     }
 
     /// A river along x that's two blocks wide and shallow in places, with a dam of one row of planks across it at an x, if any.

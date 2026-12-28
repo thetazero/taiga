@@ -1086,10 +1086,10 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::Random;
     use crate::chunk::all_columns;
     use crate::chunk_manager::generated_for_a_test;
     use crate::fish;
+    use crate::noise::Random;
     use crate::torus::AROUND;
     use crate::{Point, Sim, World, made};
 

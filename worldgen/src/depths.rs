@@ -4,21 +4,21 @@
 //!
 //! All of it is under so much rock that nothing gets in from above, and everything but a few shafts can be walked.
 
-use crate::Block;
-use crate::animals::Random;
 use crate::areas::{self, Area};
 use crate::caves::{self, Cave, Guess};
-use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
-use crate::dark;
 use crate::generate::{ground, under_bridge};
-use crate::hash::{HashMap, HashSet};
-use crate::noise::{mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
 use crate::rock;
-use crate::torus;
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
 use std::sync::{Arc, Mutex, OnceLock};
+use taiga_matter::Block;
+use taiga_matter::chunk::{Chunk, ChunkPos, SIZE, all_columns};
+use taiga_matter::dark;
+use taiga_matter::hash::{HashMap, HashSet};
+use taiga_matter::noise::Random;
+use taiga_matter::noise::{mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
+use taiga_matter::torus;
 
 /// How many of the cells that caves are in would have one that goes on, if there were a cave in each.
 const RARE: f32 = 0.04;
@@ -65,7 +65,7 @@ const STEPS: i32 = 2;
 /// Halls are at least this wide from the middle.
 const HALL: f32 = 7.0;
 /// How much rock there is over webs at least, in blocks: so much that spiders there don't feel what's done up on the ground.
-pub(crate) const UNFELT: i32 = 45;
+pub const UNFELT: i32 = 45;
 /// How many halls have webs, at most, and how far from each other those are, in blocks.
 const WEBBED: usize = 3;
 const WEBBED_APART: f32 = 45.0;
@@ -281,7 +281,7 @@ const AWAY: f32 = 95.0;
 
 /// About where the one is that starts in a cave, before anyone looks: the chunks that it's in, and how much of its floor is in
 /// each of them. `None` if it doesn't go on.
-pub(crate) fn guess(seed: u32, (cell_x, cell_z): (i32, i32), cave: &Guess) -> Option<(Vec<ChunkPos>, u32)> {
+pub fn guess(seed: u32, (cell_x, cell_z): (i32, i32), cave: &Guess) -> Option<(Vec<ChunkPos>, u32)> {
     if luck(seed, cell_x, cell_z) >= RARE || is_crowded(seed, cell_x, cell_z) {
         return None;
     }

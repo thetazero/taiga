@@ -3,8 +3,8 @@
 //! often nuggets lie on top.
 
 use crate::generate::lift;
-use crate::noise::{mix, smoothstep};
 use crate::veins::{Veins, region};
+use taiga_matter::noise::{mix, smoothstep};
 
 /// Where there starts to be iron, and from where on there's as much as the region has, by `generate::lift`. All of it is
 /// tundra, even where the edge of that is ragged.

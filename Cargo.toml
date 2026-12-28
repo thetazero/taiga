@@ -1,5 +1,5 @@
 [workspace]
-members = ["climate", "launcher", "matter", "metrics", "sim", "server"]
+members = ["climate", "launcher", "matter", "metrics", "sim", "server", "worldgen"]
 
 [package]
 name = "taiga"
@@ -40,4 +40,6 @@ opt-level = 3
 [profile.dev.package.taiga-matter]
 opt-level = 3
 [profile.dev.package.taiga-sim]
+opt-level = 3
+[profile.dev.package.taiga-worldgen]
 opt-level = 3

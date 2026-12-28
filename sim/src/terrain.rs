@@ -3,7 +3,6 @@
 
 use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos};
-use crate::chunk_manager::Trees;
 use crate::fish::DEPTH;
 use crate::generate::{self, Tree};
 use crate::lairs::{self, Lair};
@@ -11,6 +10,7 @@ use crate::overview::Progress;
 use crate::rivers::{self, Deep, Run};
 use crate::{Block, rock};
 use std::rc::Rc;
+use taiga_worldgen::chunks::Trees;
 
 pub(crate) trait Terrain: Send + Sync {
     /// A chunk in the middle of the world, if it's land that was made up for tests, with these trees. The rest is
