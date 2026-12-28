@@ -54,11 +54,12 @@ fn tame(animal: &mut Animal) {
     (animal.life.tame, animal.food) = (true, 0.6);
 }
 
-/// Put walls around the player and the animal, or take them down.
+/// Put walls around the player and the animal, so near that it's always in reach, or take them down.
 fn pen(sim: &mut Sim, feet: IVec3, wall: Block) {
-    let around = (-3i32..=3).flat_map(|x| (-5i32..=1).map(move |z| (x, z)));
-    for (x, z) in around.filter(|(x, z)| x.abs() == 3 || (z + 2).abs() == 3) {
-        (0..3).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), wall));
+    for (x, z) in (-2i32..=2).flat_map(|x| (-4i32..=1).map(move |z| (x, z))) {
+        if x.abs() == 2 || [-4, 1].contains(&z) {
+            (0..3).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), wall));
+        }
     }
 }
 
