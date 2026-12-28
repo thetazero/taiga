@@ -2,6 +2,7 @@ name: Release
 
 # Only by hand: Actions → Release → Run workflow, or `gh workflow run release.yml -f version=0.1.0 -f news="- Bears"`.
 # A version like 0.1.0-rc.1 is a release candidate, to try before the release: a pre-release on GitHub.
+# When it's done, start thetazero/box's look for new versions, or the server gets it hours later: docs/releasing.md.
 on:
   workflow_dispatch:
     inputs:
