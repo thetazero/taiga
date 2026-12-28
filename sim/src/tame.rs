@@ -142,7 +142,7 @@ impl Sim {
     pub fn add_tame(&mut self, kind: Kind, at: impl Into<Point>, young: bool) -> usize {
         let mut animal = Animal::at(kind, at);
         animal.life = Life { tame: true, ..Life::aged(if young { 0.5 } else { 1.0 }) };
-        animal.food = WELL_FED;
+        (animal.food, animal.health) = (WELL_FED, animal.life.health(kind));
         self.animals.all.push(animal);
         self.keep_loaded();
         self.animals.all.len() - 1
