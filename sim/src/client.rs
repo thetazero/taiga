@@ -181,9 +181,15 @@ impl Seen {
                     self.sim.foresee(action);
                 }
                 let Action::Step { went, did: Did { blow, dug, used }, .. } = action else { continue };
-                blow.iter().for_each(|blow| drop(self.sim.spend(blow)));
-                dug.iter().for_each(|&pos| own.dig(&mut self.sim, pos));
-                used.iter().for_each(|used| drop(own.use_ahead(&mut self.sim, used, *went)));
+                if let Some(blow) = blow {
+                    self.sim.spend(blow);
+                }
+                if let Some(pos) = dug {
+                    own.dig(&mut self.sim, *pos);
+                }
+                if let Some(used) = used {
+                    own.use_ahead(&mut self.sim, used, *went);
+                }
             }
             self.own = Some(own);
         }

@@ -30,8 +30,6 @@ jobs:
       CARGO_TERM_COLOR: always
       # Nobody debugs it there, and it's quicker to build without.
       CARGO_PROFILE_DEV_DEBUG: 0
-      # That would optimize taiga-sim across its parts once more, which took almost half of the time to compile it.
-      CARGO_PROFILE_DEV_LTO: "off"
     steps:
       - uses: actions/checkout@v5
       - name: Install Rust
@@ -48,6 +46,9 @@ jobs:
           save-if: ${{ matrix.name == 'test' }}
         timeout-minutes: 3
       - name: Build
+        env:
+          # Not for the whole job, or the cache would be another one. The tests need the same, or they'd compile it all again.
+          RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/tools/no-lto.sh
         # In seconds, like the tests' limit below. If it's too little, make it compile faster.
         run: |
           code=0
@@ -58,6 +59,7 @@ jobs:
         env:
           # It fails those that take over 5 s by themselves, unless they're in slow-tests.txt.
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/tools/time-tests.py
+          RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/tools/no-lto.sh
         # In seconds, as GitHub's own limits are in whole minutes. If it's too little, make the tests faster.
         run: |
           code=0
