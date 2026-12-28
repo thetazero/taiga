@@ -485,6 +485,8 @@ mod tests {
         for (day, is_frozen) in [(0.5, false), (14.5, true)] {
             let mut sim = made::sim(1, 1);
             sim.time = day * DAY;
+            // The ground gets as cold as it is by then.
+            let mut sim = made::load(&sim.save(), 1).unwrap();
             made::settle(&mut sim);
             let ground = sim.world.prepare(0, 0).floor().as_ivec3() - IVec3::Y;
             sim.world.set(ground + IVec3::Y, Block::Air);
