@@ -8,7 +8,7 @@
 
 use super::ABSOLUTE_ZERO;
 use super::passing::{AIR_RESISTANCE, SIDES, material, passes, stays_as_warm, under_snow};
-use super::rooms::Room;
+use super::rooms::{Room, beyond_doors};
 use crate::chunk::{HEIGHT, SIZE, all_columns};
 use crate::hash::{HashMap, HashSet};
 use crate::places::Places;
@@ -278,8 +278,9 @@ impl Blocks {
         sunlit: &Places<IVec3, f32>,
         weather: &Weather,
     ) {
+        let next_door = beyond_doors(rooms);
         for room in rooms.iter_mut() {
-            room.sweep(world, self, sunlit, weather);
+            room.sweep(world, self, sunlit, &next_door, weather);
         }
         self.sections.retain(|&s, section| {
             section.unused += 1;

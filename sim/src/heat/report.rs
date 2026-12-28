@@ -1,6 +1,6 @@
 //! A report on how heat behaves, to see what a change to it does: `taiga heat`.
 
-mod houses;
+pub mod houses;
 
 use super::passing::{AIR_RESISTANCE, material, passes};
 use super::{FIRE_HEAT, Heat, Warm};

@@ -1,12 +1,18 @@
 //! Houses that players build, to see that they're as warm as they look.
 
 use super::{Block, IVec3, Site, flat};
+use crate::heat::truth::Truth;
 use std::fmt::Write;
 
 /// How long the fire burns, in seconds.
 const BURNS: u32 = 1200;
 /// How high rooms are, in blocks.
 const HIGH: i32 = 3;
+/// How much around it is simulated in `truth`, in blocks, and how much of the ground.
+const AROUND: i32 = 6;
+const BELOW: i32 = 3;
+/// How many houses are simulated at once.
+const THREADS: usize = 5;
 
 /// A floor plan. `#` is a wall and `W` one with a window, `D` a shut door and `O` an open one, `G` a doorway without one, `F` a
 /// fire with a hole in the roof over it, and `.` other air under a roof. `1` is where it's looked at how warm it is, and `2` too.
@@ -71,6 +77,46 @@ const HOUSES: &[House] = &[
 impl House {
     /// How warm it gets at `1` and `2`, or none where there's no room.
     fn warmth(&self, burns: u32) -> Vec<Option<f32>> {
+        let Built { mut site, looked, .. } = self.build();
+        site.pass(burns, 0.0);
+        looked.iter().map(|&p| site.heat.room_temperature(p)).collect()
+    }
+
+    /// How warm it gets there with all air simulated: on average in each room, over the last minute.
+    fn truth(&self) -> Vec<f32> {
+        let Built { site, looked, ends: [lowest, highest] } = self.build();
+        let outdoors = |p| site.weather.outdoors(p);
+        let warmth = |p: IVec3| site.heat.blocks.at(p).unwrap_or_else(|| outdoors(p.as_vec3()));
+        let ends = [lowest - IVec3::new(AROUND, BELOW, AROUND), highest + AROUND];
+        let mut truth = Truth::new(&site.world, &site.weather, ends, warmth, &site.fires);
+        truth.pass((BURNS - 60) as f32);
+        let spots: Vec<_> = looked.iter().map(|&p| self.room_at(p, looked[0])).collect();
+        truth.average(60, &spots)
+    }
+
+    /// All air around there up to the walls and doors, from the floor to the roof. `first` is where `1` is.
+    fn room_at(&self, p: IVec3, first: IVec3) -> Vec<IVec3> {
+        let at = |c: char| (0..).zip(self.plan).find_map(|(z, row)| row.find(c).map(|x| IVec3::new(x as i32, 0, z)));
+        let corner = first - at('1').expect("each plan has one");
+        let is_inside = |c: IVec3| {
+            let row = usize::try_from(c.z).ok().and_then(|z| self.plan.get(z));
+            let block = row.and_then(|row| usize::try_from(c.x).ok().and_then(|x| row.as_bytes().get(x)));
+            block.is_some_and(|b| b".12F".contains(b))
+        };
+        let mut found = vec![p - corner];
+        let mut next = 0;
+        while let Some(&c) = found.get(next) {
+            next += 1;
+            for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+                if is_inside(c + side) && !found.contains(&(c + side)) {
+                    found.push(c + side);
+                }
+            }
+        }
+        found.into_iter().flat_map(|c| (-1..HIGH - 1).map(move |y| corner + c + IVec3::Y * y)).collect()
+    }
+
+    fn build(&self) -> Built {
         let (mut world, ground) = flat();
         let first = ground - IVec3::new(self.plan[0].len() as i32 / 2, 0, self.plan.len() as i32 / 2);
         let (mut built, mut fires, mut looked) = (Vec::new(), Vec::new(), Vec::new());
@@ -112,11 +158,20 @@ impl House {
             }
         }
         looked.sort_by_key(|&(c, _)| c);
+        let end = |of: fn(IVec3, IVec3) -> IVec3| built.iter().copied().reduce(of).expect("it's built");
+        let ends = [end(IVec3::min), end(IVec3::max)];
         let mut site = Site::built(world, looked[0].1, IVec3::ONE, built);
         site.fires = fires;
-        site.pass(burns, 0.0);
-        looked.iter().map(|&(_, p)| site.heat.room_temperature(p)).collect()
+        Built { site, looked: looked.into_iter().map(|(_, p)| p).collect(), ends }
     }
+}
+
+struct Built {
+    site: Site,
+    /// `1` and `2`.
+    looked: Vec<IVec3>,
+    /// The lowest and the highest that anything was built.
+    ends: [IVec3; 2],
 }
 
 pub(super) fn report(out: &mut String) {
@@ -139,6 +194,36 @@ pub(super) fn report(out: &mut String) {
         }
         *out += "\n";
     }
+}
+
+/// How warm houses get, next to how warm they'd be if air were simulated too. That takes minutes.
+pub fn compare() -> String {
+    let mut out = String::from(
+        "| House | Game | All air simulated | Next room, game | All air simulated |\n|---|---|---|---|---|\n",
+    );
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let rows = std::sync::Mutex::new(vec![String::new(); HOUSES.len()]);
+    std::thread::scope(|s| {
+        for _ in 0..THREADS {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(house) = HOUSES.get(i) else { break };
+                    let mut row = format!("| {} |", house.name);
+                    for (game, truth) in house.warmth(BURNS).into_iter().zip(house.truth()) {
+                        let game = game.map_or("no room".to_string(), |t| format!("{t:.0}°C"));
+                        let _ = write!(row, " {game} | {truth:.0}°C |");
+                    }
+                    if !house.plan.concat().contains('2') {
+                        row += " | |";
+                    }
+                    rows.lock().expect("nothing panics")[i] = row + "\n";
+                }
+            });
+        }
+    });
+    out += &rows.into_inner().expect("nothing panics").concat();
+    out
 }
 
 #[cfg(test)]

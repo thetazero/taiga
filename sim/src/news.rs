@@ -241,6 +241,8 @@ const _: fn(Sim) = |sim| {
         // It works that out by itself.
         drifted: _,
         populations: _,
+        // The server says these to everyone.
+        deaths_of_tame: _,
     } = sim;
 };
 
