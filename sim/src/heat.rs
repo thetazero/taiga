@@ -3,7 +3,7 @@
 //!
 //! - Where rooms and fires make it noticeably warmer, every block has its own temperature (`blocks.rs`), and the air in a room
 //!   has one (`rooms.rs`).
-//!   Outdoors, that's up to the weather (`climate.rs`), however much heat goes into it.
+//!   Outdoors, that's up to the weather (`weather.rs` in `taiga-climate`), however much heat goes into it.
 //! - Elsewhere, the ground (`ground.rs`) and water (`water.rs`) are simulated in columns, which also pass heat to those
 //!   beside them (`sideways.rs`). That's what heat from rooms goes to.
 //! - Flames radiate heat to whatever they can see (`flames.rs`), and the sun straight down (`sun.rs`): that doesn't warm the
