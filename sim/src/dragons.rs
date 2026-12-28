@@ -29,6 +29,7 @@ use crate::lairs::Lair;
 use crate::nests::lair_of_young;
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
+use crate::tally::Why;
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
 use glam::{IVec3, Vec2, Vec3};
@@ -928,6 +929,7 @@ impl Sim {
             time: self.time,
             random,
             may_choose: true,
+            caught: Vec::new(),
         };
         for i in 0..away.len() {
             if away[i].lair.is_none() {
@@ -940,6 +942,9 @@ impl Sim {
             }
         }
         away::live_all(away, seconds, &mut wilds, &land);
+        for animal in wilds.caught {
+            self.note_death(&animal, Why::Killed);
+        }
     }
 
     /// Those that are there think about where to hunt, too.
@@ -976,6 +981,7 @@ impl Sim {
             time: self.time,
             random,
             may_choose: true,
+            caught: Vec::new(),
         };
         for i in hunt {
             let at = wilds.choose(wilds.real[i].pos.xz());

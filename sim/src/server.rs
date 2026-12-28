@@ -1015,6 +1015,9 @@ impl Server {
                     noises.extend_from_slice(&self.sim.noises);
                 }
             }
+            for death in std::mem::take(&mut self.sim.deaths_of_tame) {
+                self.say(Said::Event(death));
+            }
             if self.last_save.elapsed() > SAVE_INTERVAL {
                 self.save();
             }

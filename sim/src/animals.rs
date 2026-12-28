@@ -55,6 +55,9 @@ use std::sync::Arc;
 
 pub const KILLED_BY_WOLVES: &str = "Wolves killed you.";
 pub const KILLED_BY_BEAR: &str = "A bear killed you.";
+/// These only kill animals.
+pub(crate) const KILLED_BY_EAGLE: &str = "An eagle killed you.";
+pub(crate) const KILLED_BY_OWL: &str = "An owl killed you.";
 
 /// How much lower than its size an animal is for what it bumps into, so that it fits where `paths` has it go.
 const DUCKS: f32 = 0.01;
@@ -443,6 +446,9 @@ pub struct Animal {
     /// Whether its bed is too cold for it, and it would rather be in a burrow: see `cold`.
     #[serde(skip)]
     pub(crate) shuns_bed: bool,
+    /// What it was wounded to death by, and what the player who did that is called, until others are told.
+    #[serde(skip)]
+    pub(crate) died_of: Option<(&'static str, Option<String>)>,
     /// How warm it feels where it is: see `cold`.
     #[serde(skip)]
     pub(crate) feels: f32,
@@ -1911,7 +1917,9 @@ impl Sim {
             let was_dead = animal.is_dead();
             self.chill_animal(animal);
             // They all get here once they're dead, before they're gone.
-            self.animals.ecology.tally.note_death(animal, was_dead);
+            if let Some(why) = Why::died(animal, was_dead) {
+                self.note_death(animal, why);
+            }
             let walked = animal.walked;
             if animal.kind.swims() && !animal.is_dead() {
                 self.startle(animal);

@@ -1512,6 +1512,7 @@ fn some_chat() -> Vec<Said> {
         message("Zoë", "Hello! Where is everyone?"),
         message("Bo", "At the lake east of the start, by the two big spruces. Bring some wood, it's getting cold"),
         event("A bear killed Bo."),
+        event("Wolves killed a tame deer."),
         event("Ida left."),
     ]
 }

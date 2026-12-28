@@ -295,6 +295,8 @@ pub struct Sim {
     pub animals: Animals,
     /// What players call tame ones, by their `Life::id`.
     pub(crate) names: BTreeMap<u32, String>,
+    /// What others are to be told of tame animals that just died.
+    pub(crate) deaths_of_tame: Vec<String>,
     /// How many animals there are in all of the world, and where they can go.
     pub populations: Populations,
     /// Ice that dragons threw, while it flies.
@@ -515,6 +517,7 @@ impl Sim {
             hands,
             animals,
             names: BTreeMap::new(),
+            deaths_of_tame: Vec::new(),
             populations,
             bolts: Vec::new(),
             fires: Places::default(),

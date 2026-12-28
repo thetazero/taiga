@@ -10,6 +10,7 @@
 //! - Birds keep their eggs warm, and get to their nests at once. Geese that fly in or off stay up there.
 
 use crate::ecology::STEP;
+use crate::tally::Why;
 use crate::{DAY, Sim, TICK_RATE};
 
 /// Ticks from one step to the next. All that's done every so often has its turn in each.
@@ -57,7 +58,9 @@ impl Sim {
             if !was_dead {
                 animal.chill(self.feels(animal.middle()), (STEP / DAY) as f32);
             }
-            self.animals.ecology.tally.note_death(animal, was_dead);
+            if let Some(why) = Why::died(animal, was_dead) {
+                self.animals.ecology.tally.note_death(animal, why);
+            }
         }
         all.retain(|a| !a.is_dead());
         self.animals.all = all;
@@ -70,7 +73,6 @@ mod tests {
     use crate::animals::{Animal, Kind};
     use crate::ecology::DAYS;
     use crate::nests::{Egg, Nest};
-    use crate::tally::Why;
     use crate::young::Life;
     use glam::IVec3;
 
