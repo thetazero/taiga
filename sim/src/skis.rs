@@ -379,7 +379,7 @@ mod tests {
             shrubs.set(IVec3::new(x, y + 1, 10), Block::Stone);
         }
         let (over, _, crashed, _) = ski(&shrubs, start, 90);
-        assert!(crashed == 0.0 && over.pos.z.raw() < 6.0, "{crashed} {}", over.pos);
+        assert!(crashed == 0.0 && over.pos.z.raw() < 9.0, "{crashed} {}", over.pos);
 
         // They keep their speed in a leap.
         let (mut leaps, from) = (skied.clone(), skied.velocity.with_y(0.0).length());

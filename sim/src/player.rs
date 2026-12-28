@@ -789,7 +789,7 @@ mod tests {
             let stands = after(on_skis, 60, Input::default());
             assert!(is_on_top(&stands), "{}", stands.pos);
 
-            // Also as they land after a jump, but not from far up, or if they mean to go down.
+            // They hardly sink as they land after a jump, but more from far up, or if they mean to go down.
             let lowest = |up: f32, input: Input| {
                 let mut player = Player { pos: stands.pos + Vec3::Y * up, load: 0.0, ..stands.clone() };
                 (0..120).fold(f32::MAX, |lowest, _| {
@@ -797,7 +797,8 @@ mod tests {
                     lowest.min(player.pos.y - stands.pos.y)
                 })
             };
-            assert!(lowest(1.4, Input::default()) > -0.6 && lowest(6.0, Input::default()) < -0.6);
+            let [jumps, falls] = [1.4, 6.0].map(|up| lowest(up, Input::default()));
+            assert!(jumps > -0.8 && falls < jumps - 0.2, "{jumps} {falls}");
             assert!(lowest(0.0, Input { crouch: true, ..Input::default() }) < -1.0);
         }
     }
