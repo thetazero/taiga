@@ -5,7 +5,7 @@ use crate::{crates, textures, turning};
 use glam::{IVec3, Mat3, Quat, Vec3};
 use std::sync::Arc;
 use taiga_sim::Sim;
-use taiga_sim::block::{Bed, THIN_LOG, Torch};
+use taiga_sim::block::{Bed, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE, in_chunk};
 use taiga_sim::driving::driven_from;
 use taiga_sim::generate::WATER_LEVEL;
@@ -787,6 +787,9 @@ fn is_needles(block: Block) -> bool {
     block.without_cones() == Block::PineLeaves
 }
 
+/// How far the outermost corners and edges of clumps of needles are moved inward, along each axis, in blocks.
+const ROUNDED: f32 = 0.18;
+
 /// How far a corner of clumps of needles is from where the corners of the blocks are, so that they look round. The same for all
 /// blocks that meet there, so they never come apart. What's next to anything else stays.
 fn rounded(blocks: &Padded, corner: IVec3) -> Vec3 {
@@ -803,7 +806,7 @@ fn rounded(blocks: &Padded, corner: IVec3) -> Vec3 {
         }
     }
     // Corners the most, edges less, and flat sides not.
-    inward * [0.0, 0.44, 0.22, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0][count]
+    inward * [0.0, 2.0 * ROUNDED, ROUNDED, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0][count]
 }
 
 /// Add a face whose corners are lit differently, by how far right and up they are: -1 or 1.
@@ -979,34 +982,52 @@ fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u16, lit: Lit) {
     }
 }
 
-/// A trunk that doesn't fill its cell.
+/// A trunk that doesn't fill its cell, or a limb, and what it reaches out with to those that end at its side.
 fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
-    let light = plain_light(blocks, p);
     let axis = block.axis();
-    let half = Vec3::splat(THIN_LOG / 2.0) + axis.as_vec3() * (0.5 - THIN_LOG / 2.0);
-    let center = (origin + p).as_vec3() + 0.5;
-    // The middle of the texture.
-    let edge = (GRID as f32 * (1.0 - THIN_LOG) / 2.0) as u8;
-    for (out, right, up, face_light) in FACES {
+    let is_hidden = |out: IVec3| {
         let next = blocks.get(p + out);
-        let is_end = out.dot(axis) != 0;
-        let goes_on = next.is_thin_log() && next.axis() == axis;
-        if is_end && (goes_on || next.is_opaque()) {
+        out.dot(axis) != 0 && (next.is_thin_log() && next.axis() == axis || next.is_opaque())
+    };
+    let whole = [block.inset(), 1.0 - block.inset()];
+    add_wood(mesh, blocks, origin, p, block, whole, is_hidden);
+    for (side, log, arm) in shape::arms(block, |to| blocks.get(p + to)) {
+        // Both of its ends are at other wood.
+        add_wood(mesh, blocks, origin, p, log, [arm.min, arm.max], |out| out.abs() == side.abs());
+    }
+}
+
+/// Thin wood from one corner to another in a cell, like that of a log, but for its hidden sides.
+fn add_wood(
+    mesh: &mut Mesh,
+    blocks: &Padded,
+    origin: IVec3,
+    p: IVec3,
+    log: Block,
+    [min, max]: [Vec3; 2],
+    is_hidden: impl Fn(IVec3) -> bool,
+) {
+    let light = plain_light(blocks, p);
+    let axis = log.axis();
+    let base = (origin + p).as_vec3();
+    let (middle, half) = ((min + max) / 2.0, (max - min) / 2.0);
+    for (out, right, up, face_light) in FACES {
+        if is_hidden(out) {
             continue;
         }
-        let along = |dir: IVec3, last: bool| match last {
-            _ if dir.abs() == axis => pixels(last),
-            true => GRID as u8 - edge,
-            false => edge,
+        let along = |dir: IVec3, last: bool| {
+            let at = if last { max } else { min };
+            (at.dot(dir.abs().as_vec3()) * GRID as f32) as u8
         };
-        let layer = textures::layer(block, out.dot(axis));
+        let layer = textures::layer(log, out.dot(axis));
         mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
             let [a, b] = [along(right, r > 0), along(up, u < 0)];
             // The bark of one on its side runs across the face.
             let uv = if right.abs() == axis { [b, a] } else { [a, b] };
             // Its ends aren't quite at the edge, where snow around it ends too.
-            let inset = if is_end { out.as_vec3() * 0.003 } else { Vec3::ZERO };
-            light.times(face_light).vertex(center + half * (out + right * r + up * u).as_vec3() - inset, uv, layer)
+            let inset = if out.dot(axis) != 0 { out.as_vec3() * 0.003 } else { Vec3::ZERO };
+            let pos = base + middle + half * (out + right * r + up * u).as_vec3() - inset;
+            light.times(face_light).vertex(pos, uv, layer)
         }));
     }
 }
@@ -1714,6 +1735,8 @@ mod tests {
         const GAP: f32 = 0.02;
         // Such as a door's latch.
         const STICKS_OUT: f32 = 0.08;
+        // Needles are aimed at as whole blocks, though their clumps are round.
+        let gap = if is_needles(block) { ROUNDED + GAP } else { GAP };
         let next = |to| around.iter().find(|a| a.0 == to).map_or(Block::Air, |a| a.1);
         let parts = in_snow(shape::parts(block, P, next), buried);
         let points = seen(block, around, buried);
@@ -1722,7 +1745,7 @@ mod tests {
             let inside = points.iter().filter(|&&p| within(p, part, GAP));
             let (min, max) = inside.fold((Vec3::MAX, Vec3::MIN), |(min, max), &p| (min.min(p), max.max(p)));
             assert!(
-                (min - part.min).max(part.max - max).max_element() <= GAP,
+                (min - part.min).max(part.max - max).max_element() <= gap,
                 "there's a gap between {part:?} of {block:?} and what's seen: {min} to {max}; next to {around:?} in {buried} snow; see sim/src/shape.rs"
             );
         }
@@ -2290,6 +2313,20 @@ mod tests {
         let steps = (0..100).map(|i| time + f64::from(i) / 144.0);
         let all: Vec<_> = steps.map(|time| wave(time, 2.5, 1.0)).collect();
         assert!(all.windows(2).all(|w| w[0] != w[1] && (w[0] - w[1]).abs() < 0.02));
+    }
+
+    #[test]
+    fn limbs_that_turn_or_go_up_are_in_one_piece() {
+        let (up, x, z) = (Block::ThinPineLog, Block::ThinPineLogX, Block::ThinPineLogZ);
+        let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+        for block in [up, x, z] {
+            for (to, other) in sides.into_iter().flat_map(|to| [up, x, z].map(|other| (to, other))) {
+                check(block, &[(to, other)], 0);
+                let reaches = seen(block, &[(to, other)], 0).iter().any(|p| (*p - 0.5).dot(to.as_vec3()) > 0.49);
+                let meets = block.axis() == to.abs() || other.axis() == to.abs();
+                assert_eq!(reaches, meets, "{block:?} {other:?} {to}");
+            }
+        }
     }
 
     #[test]

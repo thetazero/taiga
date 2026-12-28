@@ -1,7 +1,7 @@
 //! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
 
 use crate::FLAT_SIDES;
-use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
+use crate::block::{AXLE, Bed, Stairs, THIN_LOG, Torch, Turner};
 use crate::chairs::SEAT;
 use crate::driving::driven_from;
 use crate::hands::march;
@@ -194,7 +194,10 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             flap.frame().into_iter().chain(flap.strips()).collect()
         }
         _ if let Some(trapdoor) = block.trapdoor() => vec![trapdoor.part()],
-        _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
+        _ if block.is_thin_log() => {
+            let log = Part::new(block.inset(), 1.0 - block.inset());
+            std::iter::once(log).chain(arms(block, next).into_iter().map(|arm| arm.2)).collect()
+        }
         _ if block.is_plant() => {
             let parts = vec![plant(block, at, next(IVec3::Y))];
             in_snow(parts, block.snowy_grass().unwrap_or(0))
@@ -919,6 +922,20 @@ fn stump() -> Vec<Part> {
         Part::new(Vec3::new(0.5 - wide, 0.0, 0.5 - wide), Vec3::new(0.5 + wide, high, 0.5 + wide))
     };
     steps.map(part).to_vec()
+}
+
+/// Where other thin logs end at the side of one, it reaches out to them, so that limbs that turn or go up aren't in pieces:
+/// which way, to which log, and the part that's there.
+pub fn arms(block: Block, next: impl Fn(IVec3) -> Block) -> Vec<(IVec3, Block, Part)> {
+    let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+    let across = sides.into_iter().filter(|side| side.abs() != block.axis());
+    let ends_here = across.map(|side| (side, next(side))).filter(|(side, b)| b.is_thin_log() && b.axis() == side.abs());
+    let half = THIN_LOG / 2.0;
+    let arm = |side: IVec3| {
+        let (out, thick) = (side.as_vec3(), (IVec3::ONE - side.abs()).as_vec3() * half);
+        Part::between(0.5 + out * half - thick, 0.5 + out * 0.5 + thick)
+    };
+    ends_here.map(|(side, log)| (side, log, arm(side))).collect()
 }
 
 /// The roots at the foot of a trunk: one that gets lower away from it, and a thinner one beside that. Without the trunk, what's
