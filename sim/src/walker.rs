@@ -8,9 +8,10 @@
 use crate::animals::{Animal, Kind};
 use crate::body::Body;
 use crate::heat::{FIRE_HEAT, Warm};
+use crate::jobs::Job;
 use crate::noise::hash01;
 use crate::paths::{Aim, Through};
-use crate::{Block, FLAT_SIDES, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
+use crate::{Block, FLAT_SIDES, Material, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec3};
 
 /// It appears where it's colder than this outdoors, and melts where it's warmer than the second.
@@ -177,7 +178,7 @@ impl Sim {
 
     /// Maybe some appear, somewhere around the players.
     pub(crate) fn raise_walkers(&mut self) {
-        if self.ticks.is_multiple_of(TICK_RATE as u32) {
+        if self.is_due(Job::Walkers) {
             self.each_up(Self::raise_walker);
         }
     }

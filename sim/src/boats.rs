@@ -4,6 +4,7 @@ use crate::body::{Body, GAP, InSnow, STEP, columns_between, risen};
 use crate::food::{Batch, Holder, Stored};
 use crate::heading::{self, angle};
 use crate::item::Item;
+use crate::jobs::Job;
 use crate::metal::Tool;
 use crate::paths::center;
 use crate::player::GRAVITY;
@@ -11,7 +12,7 @@ use crate::players::PlayerId;
 use crate::shape::Part;
 use crate::sleds::{CRATE_SIZE, Loaded};
 use crate::water::FULL;
-use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, TICK_RATE, Target, World, eases};
+use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, Target, World, eases};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -1090,7 +1091,7 @@ impl Sim {
             }
         }
         self.each(Self::sit);
-        if self.ticks.is_multiple_of(TICK_RATE as u32) {
+        if self.is_due(Job::Flatten) {
             self.flatten_grass();
         }
     }
@@ -1519,6 +1520,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TICK_RATE;
     use crate::food::CRATE_HOLDS;
 
     /// One that's finished, afloat.

@@ -21,6 +21,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::herding::{Gathering, Headway};
 use crate::hindsight::flown_since;
 use crate::item::Item;
+use crate::jobs::Job;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
 use crate::lodges::Den;
@@ -89,8 +90,6 @@ const LOOKED: f32 = 2.0;
 const SHARES: f32 = 16.0;
 /// But they don't turn up closer than this.
 pub(crate) const TURNS_UP: f32 = 24.0;
-/// Ticks between looking for those that came close.
-const COMES_TICKS: u32 = 30;
 /// How well fed animals are if nothing else is known.
 const FED: f32 = 0.45;
 /// How far off prey smells crops, and about how long it takes to eat one, in seconds.
@@ -1882,9 +1881,13 @@ impl Sim {
             self.raise_walkers();
         }
         self.tick_flocks();
-        self.tick_burrows();
-        self.tick_nests();
-        if self.ticks.is_multiple_of(COMES_TICKS) {
+        if self.is_due(Job::Burrows) {
+            self.tick_burrows();
+        }
+        if self.is_due(Job::Nests) {
+            self.tick_nests();
+        }
+        if self.is_due(Job::Lodges) {
             self.tick_lodges();
         }
         self.animals.looks.set(0);
@@ -3030,10 +3033,12 @@ impl Sim {
         }
         // What's loaded first needs it right away.
         self.read_land_on(self.world.forage.shares.is_empty());
-        if self.ticks.is_multiple_of(COMES_TICKS) {
+        if self.is_due(Job::Squares) {
             self.find_squares();
+        }
+        if self.is_due(Job::Dragons) {
             self.tick_dragons(&crowd);
-            self.plan_hunts(COMES_TICKS as f32 * TICK);
+            self.plan_hunts(Job::Dragons.seconds());
         }
         self.look_at_squares();
     }
