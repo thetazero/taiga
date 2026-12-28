@@ -12,6 +12,7 @@
 //!   `OLDEST` goes up too.
 
 mod format;
+pub(crate) mod msgpack;
 
 pub use format::*;
 

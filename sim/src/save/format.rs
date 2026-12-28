@@ -1,6 +1,6 @@
 //! What's in a save, as it's written. See the top of `save` before changing anything here.
 
-use super::Save;
+use super::{Save, msgpack};
 use crate::Block;
 use crate::chunk::in_chunk;
 use crate::chunk_manager::{Packed, Stored as Kept};
@@ -24,7 +24,7 @@ pub(crate) fn to_bytes(saved: &impl Serialize) -> Result<Vec<u8>, String> {
 
 pub(crate) fn from_bytes<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     let bytes = zstd::decode_all(bytes).map_err(|error| error.to_string())?;
-    rmp_serde::from_slice(&bytes).map_err(|error| error.to_string())
+    msgpack::from_slice(&bytes)
 }
 
 /// Many bytes take as little room as they do, unlike a list of numbers.

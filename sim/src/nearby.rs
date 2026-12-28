@@ -2,6 +2,7 @@
 //! again and again, until it's closed.
 
 use crate::net;
+use crate::save::msgpack;
 use serde::{Deserialize, Serialize};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
@@ -98,7 +99,7 @@ impl Lookout {
 }
 
 fn hear(found: &mut Vec<(Nearby, Instant)>, bytes: &[u8], from: SocketAddr, now: Instant) {
-    let (Ok(Told(taiga, name, port)), SocketAddr::V4(from)) = (rmp_serde::from_slice(bytes), from) else { return };
+    let (Ok(Told(taiga, name, port)), SocketAddr::V4(from)) = (msgpack::from_slice(bytes), from) else { return };
     if taiga != TAIGA {
         return;
     }
