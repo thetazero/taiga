@@ -644,10 +644,10 @@ fn is_dead(crop: &taiga_sim::Crop) -> bool {
     crop.growth.chill >= taiga_sim::plants::FREEZES
 }
 
-/// The most level dry land near a place.
-fn site(sim: &mut Sim) -> IVec3 {
+/// The most level dry land near the start, if there is any.
+fn site(sim: &mut Sim) -> Result<IVec3, String> {
     let start = sim.player.pos.floor().as_ivec3();
-    let mut best = (f32::MAX, start);
+    let mut best: Option<(f32, IVec3)> = None;
     for (dx, dz) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x * 48, z * 48))) {
         let mut ys = Vec::new();
         for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x * 16, z * 13))) {
@@ -664,12 +664,13 @@ fn site(sim: &mut Sim) -> IVec3 {
             |x: i32, z: i32| (base - 4..=base + 6).any(|y| sim.world.at(v(x, y, z)).is_some_and(Block::is_water));
         let around = (-12..=12).flat_map(|x| (-10..=10).map(move |z| (start.x + dx + x * 4, start.z + dz + z * 4)));
         let wet = around.into_iter().any(|(x, z)| has_water(x, z));
-        if !wet && rough < best.0 {
-            best = (rough, v(start.x + dx, mean.round() as i32, start.z + dz));
+        if !wet && best.is_none_or(|(least, _)| rough < least) {
+            best = Some((rough, v(start.x + dx, base, start.z + dz)));
         }
     }
-    println!("the farm is at {}, {} rough; the start is {start}", best.1, best.0);
-    best.1
+    let (rough, at) = best.ok_or("there's water everywhere near the start: try another seed")?;
+    println!("the farm is at {at}, {rough} rough; the start is {start}");
+    Ok(at)
 }
 
 fn main() -> Result<(), String> {
@@ -684,7 +685,7 @@ fn main() -> Result<(), String> {
     let place = base.with_extension("txt");
     if !base.exists() || !place.exists() {
         let mut sim = Sim::new(seed, RADIUS);
-        let o = site(&mut sim);
+        let o = site(&mut sim)?;
         sim.time = (f64::from(first) + 7.0 / 24.0) * DAY;
         sim.player = Player::at(o.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
         Saver::new(base.clone(), None).finish(&mut sim)?;
