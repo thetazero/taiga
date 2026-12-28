@@ -97,10 +97,12 @@ pub struct Player {
     pub(crate) dives: bool,
     /// The ladder that they hold on to, or just let go of.
     pub hold: Option<Hold>,
-    /// Whether they sit in a boat or a cart, which moves them, or in a chair.
+    /// Whether they sit in a boat or a cart, or on an animal, which moves them, or in a chair.
     pub seated: bool,
     /// The chair that they sit in.
     pub chair: Option<IVec3>,
+    /// The `Life::id` of the animal that they ride, which moves them.
+    pub rides: Option<u32>,
     /// Whether they stand in a boat, or jumped up from it.
     pub(crate) aboard: bool,
     /// Where their body waits while they only look around the world, flying through anything.
@@ -161,9 +163,15 @@ impl Player {
             hold: None,
             seated: false,
             chair: None,
+            rides: None,
             aboard: false,
             body: None,
         }
+    }
+
+    /// Whether they're more down in a crouch than up.
+    pub(crate) fn is_crouched(&self) -> bool {
+        self.crouched > 0.5
     }
 
     /// Turn the head, in radians.

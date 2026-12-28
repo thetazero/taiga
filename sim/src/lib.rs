@@ -6,6 +6,7 @@ mod ahead;
 mod air;
 pub mod alone;
 pub mod animals;
+mod antlers;
 pub mod areas;
 pub mod atlas;
 pub mod background;
@@ -126,6 +127,7 @@ mod reeds;
 pub mod regions;
 mod rejoin;
 mod rest;
+mod riding;
 pub mod rivers;
 pub mod rock;
 pub mod rules;
@@ -758,17 +760,20 @@ impl Sim {
         }
     }
 
-    /// Whether the player sits in what goes without any work of theirs, like a train.
+    /// Whether the player sits in or on what goes without any work of theirs, like a train.
     fn is_carried(&self) -> bool {
-        self.sleds.iter().any(|sled| sled.rider == Some(self.id) && !sled.kind.is_pushed_by_rider())
+        self.player.rides.is_some()
+            || self.sleds.iter().any(|sled| sled.rider == Some(self.id) && !sled.kind.is_pushed_by_rider())
     }
 
-    /// Whether the player does run, and not only hold the key: nobody swims, climbs or rides a cart any faster for that. They
+    /// Whether the player does run, and not only hold the key: nobody swims, climbs or rides a cart any faster for that, and a
+    /// moose does the running itself. They
     /// do paddle harder.
     fn is_running(&self) -> bool {
         self.player.runs(&self.doing)
             && !self.heat.here.in_water
             && !self.player.hangs(&self.world)
+            && self.player.rides.is_none()
             && !self.sleds.iter().any(|sled| sled.rider == Some(self.id))
     }
 

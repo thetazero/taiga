@@ -38,11 +38,13 @@ pub struct Life {
     pub milk: f32,
     /// How much of its fleece is missing, 0 to 1, if it has one: see `wool`.
     pub shorn: f32,
+    /// Whether it has a saddle on: see `riding`.
+    pub saddled: bool,
 }
 
 impl Default for Life {
     fn default() -> Self {
-        Self { age: GROWN, id: 0, mother: 0, tame: false, milk: 0.0, shorn: 0.0 }
+        Self { age: GROWN, id: 0, mother: 0, tame: false, milk: 0.0, shorn: 0.0, saddled: false }
     }
 }
 

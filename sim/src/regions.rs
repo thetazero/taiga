@@ -568,15 +568,23 @@ impl Regions {
     }
 
     /// What it takes to work out what happens in one of the `STEPS` of a day, in this weather. That takes a while, so it's
-    /// done elsewhere, and what becomes of it is for `pass_step`.
+    /// done elsewhere, and what becomes of it is for `pass_numbers`.
     pub(crate) fn next_step(&mut self, weather: Weather) -> Step {
         // It knows of what changed until now.
         self.remade.clear();
         Step { weather, all: self.all_out(), grows: self.grows.clone(), frost: self.frost.clone() }
     }
 
-    /// Let that step pass. What real animals did since it was begun counts too.
-    pub(crate) fn pass_step(&mut self, Passed { time, more, burns, robbed, moves }: &Passed) {
+    /// Let that step pass.
+    #[cfg(test)]
+    pub(crate) fn pass_step(&mut self, passed: &Passed) {
+        self.pass_numbers(passed);
+        self.pass_herds();
+    }
+
+    /// Let that step pass, but for what herds do then: that's for `pass_herds`. What real animals did since it was begun
+    /// counts too.
+    pub(crate) fn pass_numbers(&mut self, Passed { time, more, burns, robbed, moves }: &Passed) {
         let remade = std::mem::take(&mut self.remade);
         let all = self.all.iter_mut().zip(more).zip(burns).zip(robbed).enumerate();
         for (_, (((region, more), burns), robbed)) in all.filter(|(i, _)| !remade.contains(i)) {
@@ -595,6 +603,10 @@ impl Regions {
         }
         self.steps += 1;
         self.day = herds::day_of(self.steps, *time);
+    }
+
+    /// What herds do once a step has passed. How many of each are real has to be counted just before: see `count_here`.
+    pub(crate) fn pass_herds(&mut self) {
         self.move_herds(self.steps);
     }
 
@@ -844,8 +856,8 @@ impl Region {
     /// `most`.
     fn thrives(&self, k: usize, grows: f32) -> f32 {
         let kind = &KINDS[k];
-        // Hunters live where their prey does.
-        let prey = kind.hunts.iter().map(|h| self.thrives(h.0, grows)).fold(0.0, f32::max);
+        // Hunters live where their prey does, if there's enough of it for them.
+        let prey = kind.hunts.iter().map(|h| kind.lives_on(h) * self.thrives(h.0, grows)).fold(0.0, f32::max);
         let there = |food: Food| self.full[food as usize] / self.wide();
         let finds: f32 = kind.eats.iter().map(|(food, well)| well * there(*food) * GETS).sum();
         // How many times what it needs it finds when nothing is eaten.

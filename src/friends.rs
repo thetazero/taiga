@@ -54,6 +54,10 @@ const HOLDS: f32 = 0.6;
 const HOLDS_UP: f32 = 1.25;
 const STRIKES: f32 = 1.4;
 const THROWS: f32 = 2.6;
+/// How far arms are raised to hold the reins of what they ride, and legs forward and to the sides, around it.
+const REINS: f32 = 0.75;
+const RIDES: f32 = 0.35;
+const ASTRIDE: f32 = 0.62;
 const SHOOTS: f32 = 1.5;
 
 /// How far from the wall the middle of someone on a ladder is, in blocks, how high over their feet hands and soles get,
@@ -88,6 +92,8 @@ struct Pose {
     /// How far arms that are raised are turned towards the middle, in radians.
     inwards: [f32; 2],
     legs: [f32; 2],
+    /// How far legs are out to the side, in radians, as around what they ride.
+    astride: f32,
     /// How long those are. They have no elbows or knees, so they get shorter instead.
     arms_long: [f32; 2],
     legs_long: [f32; 2],
@@ -153,13 +159,22 @@ impl Pose {
             }
             pos -= tilt * Vec3::Y * (HIPS - 0.42);
         }
-        // It's the way that legs go, even when looking straight up. Those in a chair only turn their head.
+        let mount = player.rides.and_then(|id| sim.animals.all.iter().find(|a| a.life.id == id && !a.is_dead()));
+        let astride = if mount.is_some() { ASTRIDE } else { 0.0 };
+        if mount.is_some() {
+            legs = [RIDES; 2];
+            // One hand is on the reins, or both.
+            let free = [who.inventory.held(), who.inventory.off_hand()].map(|item| item.is_none());
+            (0..2).filter(|&i| free[i]).for_each(|i| arms[i] = arms[i].max(REINS));
+        }
+        // It's the way that legs go, even when looking straight up. Those in a chair or on an animal only turn their head.
         let chair = player.chair.and_then(|p| sim.world.at(p)?.chair());
         let went = (player.pos - player.previous_pos).with_y(0.0);
-        let body = match chair {
-            Some(back) => heading::yaw(-back.as_vec3()),
-            None if on_skis && speed > POINTS => heading::yaw(went),
-            None => player.facing(t),
+        let body = match (chair, mount) {
+            (Some(back), _) => heading::yaw(-back.as_vec3()),
+            (_, Some(animal)) => animal.yaw,
+            _ if on_skis && speed > POINTS => heading::yaw(went),
+            _ => player.facing(t),
         };
         let slope = if on_skis { sim.world.slope(player.pos).up } else { Vec2::ZERO };
         let glances = glance(body, player.facing(t)) * (1.0 - at_mouth);
@@ -172,6 +187,7 @@ impl Pose {
             arms,
             inwards,
             legs,
+            astride,
             crouched: player.crouched,
             on_skis,
             slope,
@@ -222,6 +238,7 @@ impl Pose {
         arms: [0.0; 2],
         inwards: [0.0; 2],
         legs: [0.0; 2],
+        astride: 0.0,
         arms_long: [1.0; 2],
         legs_long: [1.0; 2],
         grips: [0.0; 2],
@@ -251,8 +268,8 @@ impl Pose {
             Limb::Head => (Vec3::Y * NECK, Mat3::from_rotation_y(-self.glances) * head_turned(self.looks)),
             Limb::RightArm => (Vec3::new(-HANDS.0, SHOULDERS, 0.0), self.arm(false)),
             Limb::LeftArm => (Vec3::new(HANDS.0, SHOULDERS, 0.0), self.arm(true)),
-            Limb::RightLeg => (Vec3::Y * HIPS, raised(self.legs[0])),
-            Limb::LeftLeg => (Vec3::Y * HIPS, raised(self.legs[1])),
+            Limb::RightLeg => (Vec3::Y * HIPS, self.leg(false)),
+            Limb::LeftLeg => (Vec3::Y * HIPS, self.leg(true)),
             Limb::RightSki => return on_ski(Limb::RightLeg),
             Limb::LeftSki => return on_ski(Limb::LeftLeg),
         };
@@ -274,6 +291,12 @@ impl Pose {
     fn arm(&self, is_left: bool) -> Mat3 {
         let (i, side) = if is_left { (1, 1.0) } else { (0, -1.0) };
         Mat3::from_rotation_y(-side * self.inwards[i]) * raised(self.arms[i])
+    }
+
+    /// How a leg is.
+    fn leg(&self, is_left: bool) -> Mat3 {
+        let (i, side) = if is_left { (1, 1.0) } else { (0, -1.0) };
+        Mat3::from_rotation_z(side * self.astride) * raised(self.legs[i])
     }
 
     /// Where a hand is, and how what's in it is turned: up is y, and forward is -z.

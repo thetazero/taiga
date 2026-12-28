@@ -324,7 +324,8 @@ fn slots(inventory: &Inventory) -> Slots {
 }
 
 fn life(life: young::Life) -> Life {
-    Life { age: life.age, id: life.id, mother: life.mother, tame: life.tame, milk: life.milk, shorn: life.shorn }
+    let young::Life { age, id, mother, tame, milk, shorn, saddled } = life;
+    Life { age, id, mother, tame, milk, shorn, saddled }
 }
 
 /// Nothing is left of those that were eaten.
@@ -408,6 +409,7 @@ impl Sim {
             cheats: self.rules.cheats,
             time: self.time,
             chair: self.player.chair,
+            rides: self.player.rides,
             start: Some(world.start),
             ecology_time: ecology.time,
             fires: self.fires.iter().map(|(&at, &fuel)| Fire { at, fuel }).collect(),
@@ -554,6 +556,7 @@ impl Sim {
 
     /// What changed since the last one, or everything that's in memory: once it can't be known what the last ones wrote.
     pub fn snapshot(&mut self, everything: bool) -> Snapshot {
+        self.finish_step();
         let mut dirty = self.world.take_dirty();
         if everything {
             dirty.extend(self.world.chunks.in_memory());
@@ -638,8 +641,8 @@ impl Sim {
     }
 
     fn load_life(&mut self, saved: &Life) -> young::Life {
-        let Life { age, id, mother, tame, milk, shorn } = *saved;
-        let life = young::Life { age, id, mother, tame, milk, shorn };
+        let Life { age, id, mother, tame, milk, shorn, saddled } = *saved;
+        let life = young::Life { age, id, mother, tame, milk, shorn, saddled };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
         life
@@ -649,7 +652,8 @@ impl Sim {
         self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore };
         self.time = state.time;
         self.trade(&mut unguest(&state.me(), unclear));
-        (self.player.chair, self.player.seated) = (state.chair, state.chair.is_some());
+        (self.player.chair, self.player.rides) = (state.chair, state.rides);
+        self.player.seated = state.chair.is_some() || state.rides.is_some();
         self.world.start = state.start.unwrap_or(START);
         self.away = state.guests.iter().map(|g| unguest(g, unclear)).collect();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
@@ -1310,7 +1314,7 @@ mod tests {
         let seat = Fitting { seat: true, loaded: None };
         let section = Section { width: 2, hull: Some(n(Hull::Hide.name())), room: vec![Some(seat), None] };
         let out = IVec3::X;
-        let life = Life { age: 30.0, id: 5, mother: 2, tame: false, milk: 0.0, shorn: 0.5 };
+        let life = Life { age: 30.0, id: 5, mother: 2, tame: false, milk: 0.0, shorn: 0.5, saddled: true };
         let state = State {
             version: VERSION,
             seed: 1,
@@ -1331,6 +1335,7 @@ mod tests {
             won: true,
             bed: Some(at),
             chair: None,
+            rides: None,
             inventory: items.clone(),
             selected: 2,
             start: None,

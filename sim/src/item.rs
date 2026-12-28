@@ -50,6 +50,8 @@ pub enum Item {
     Sled,
     /// The same, on wheels.
     Cart,
+    /// For a tame moose: see `riding`.
+    Saddle,
     /// The same, for `trains`.
     EngineCar,
     TrainCar,
@@ -170,6 +172,7 @@ impl Item {
             Item::Bow => "bow",
             Item::Arrow => "arrow",
             Item::FishingRod => "fishing rod",
+            Item::Saddle => "saddle",
             Item::Sled => "sled",
             Item::Cart => "cart",
             Item::EngineCar => "engine car",
@@ -267,6 +270,7 @@ impl Item {
             Item::Arrow,
             Item::FishingRod,
             Item::Sled,
+            Item::Saddle,
             Item::Cart,
             Item::EngineCar,
             Item::TrainCar,
@@ -1614,6 +1618,11 @@ const SIMPLE: &[Recipe] = &[
         group: Group::Tools,
         makes: (Item::Sled, 1),
         needs: &[(Any(&PLANKS), 4), (One(Item::Stick), 6), (One(Item::Fiber), 6)],
+    },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Saddle, 1),
+        needs: &[(One(Item::Leather), 4), (One(Item::Stick), 2), (One(Item::Fiber), 2)],
     },
     Recipe {
         group: Group::Tools,

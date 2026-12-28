@@ -139,7 +139,7 @@ fn is_felt(by: &str) -> bool {
 /// How much of a push an animal gets: heavy ones hardly budge.
 fn budges(animal: &Animal) -> f32 {
     match animal.kind {
-        Kind::Bear => 0.4,
+        Kind::Bear | Kind::Moose => 0.4,
         Kind::IceDragon => 0.4 / animal.life.size(animal.kind),
         _ => 1.0,
     }
@@ -186,7 +186,9 @@ impl Sim {
     /// The same by where everyone was so many ticks ago.
     pub(crate) fn victim_seen(&self, ago: u32) -> Option<Victim> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let (who, distance) = self.first_hit(eye, direction, ago, |who| who == Victim::Player(self.id))?;
+        // They'd often look down on what they ride.
+        let spared = [Some(Victim::Player(self.id)), self.mount().map(Victim::Animal)];
+        let (who, distance) = self.first_hit(eye, direction, ago, |who| spared.contains(&Some(who)))?;
         (distance <= self.weapon_reach() && is_clear(&self.world, eye, eye + direction * distance)).then_some(who)
     }
 
@@ -248,6 +250,7 @@ impl Sim {
         }
         if was_tame && !animal.life.tame {
             self.animals.ecology.tally.note(animal.kind, Why::Strayed);
+            self.shed_saddle(animal);
         }
         animal.velocity += harm.push * budges(animal);
         let sound = match &harm.by {

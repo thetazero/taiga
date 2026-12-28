@@ -840,6 +840,11 @@ blocks! {
     /// Where the roots of a giant spread from the foot of its trunk.
     PineRoots = "pine roots",
     LarchRoots = "larch roots",
+    /// Of a moose, on a wall to the north, and to the east, south and west.
+    Antlers = "moose antlers",
+    AntlersEast = "moose antlers on an eastern wall",
+    AntlersSouth = "moose antlers on a southern wall",
+    AntlersWest = "moose antlers on a western wall",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1173,6 +1178,7 @@ impl Block {
             None if self.is_ladder() => Block::Ladder,
             None if self.is_chair() => Block::Chair,
             None if self.is_sign() => Block::Sign,
+            None if self.is_antlers() => Block::Antlers,
             None if self.is_campfire() => Block::Campfire,
             None if let Some(torch) = self.torch() => {
                 Torch { lit: false, on: IVec3::NEG_Y, ..torch }.block().unwrap_or(self)
@@ -1244,6 +1250,7 @@ impl Block {
             || self.is_animal_bed()
             || self.is_ladder()
             || self.is_sign()
+            || self.is_antlers()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -1733,6 +1740,7 @@ impl Block {
             || self.turner().is_some()
             || self.is_ladder()
             || self.is_sign()
+            || self.is_antlers()
             || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }

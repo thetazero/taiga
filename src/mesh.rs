@@ -279,9 +279,15 @@ impl Padded {
                 let column = chunk.whole_column(x, z);
                 blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
-                // Torches, ladders, signs and bees' nests can be high up on what's in another column, and what's open on each other.
-                let hangs =
-                    |b: Block| b.torch().is_some() || b.is_ladder() || b.is_sign() || b.is_hive() || b.is_opened();
+                // Torches, ladders, signs, antlers and bees' nests can be high up on what's in another column, and what's open on each other.
+                let hangs = |b: Block| {
+                    b.torch().is_some()
+                        || b.is_ladder()
+                        || b.is_sign()
+                        || b.is_antlers()
+                        || b.is_hive()
+                        || b.is_opened()
+                };
                 let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
                 tops.push(hung.unwrap_or(top));
                 levels.push(chunk.level(x, z));
@@ -668,6 +674,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         || block.is_roots()
         || block.is_low_ice()
         || block.is_ladder()
+        || block.is_antlers()
         || block.is_chair()
     {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
@@ -1045,7 +1052,7 @@ fn add_wood(
     }
 }
 
-/// Fences, gates, chairs, racks, casts, pots, stumps, ladders, mounds and low ice, with some snow on top if there's any around.
+/// Fences, gates, chairs, racks, casts, pots, stumps, ladders, antlers, mounds and low ice, with some snow on top if there's any around.
 /// What's on racks and in casts is drawn by `crates.rs`.
 fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
     let base = (origin + p).as_vec3();
