@@ -1,8 +1,8 @@
-//! Deer, geese and sheep live in herds. A herd is a size and a yearly route: it goes out along it in autumn, and back later. They
-//! go south until spring. Geese also go over water, and as far as it takes to where it's warm enough for them. Where a herd
-//! is on a day, it counts as that region's deer, so it eats and is hunted there. Its size stays with it.
-//! Sheep stay in their mountains all year.
-//! Where it stays, it moves on once there's too little left to live on, or too many hunters.
+//! Deer, geese and sheep live in herds. A herd is a size and a yearly route: it goes out along it in autumn, and back
+//! later. They go south until spring. Geese also go over water, and as far as it takes to where it's warm enough for
+//! them. Where a herd is on a day, it counts as that region's deer, so it eats and is hunted there. Its size stays with
+//! it. Sheep stay in their mountains all year. Where it stays, it moves on once there's too little left to live on, or
+//! too many hunters.
 //!
 //! In its region, a herd is around one chunk, its spot, and goes to another each day. That's where those of it that load are,
 //! and where the real ones walk to: see `herding`. It goes by how much is left to eat there, whether that's loaded or not. The
@@ -77,8 +77,8 @@ const ALL_HABITS: [Habits; 3] = [
         keeps_to: Some(Food::Pasture),
     },
 ];
-/// How much of the food that it keeps to a region has where a herd lives, of the most that there can be, and a chunk that it
-/// goes to.
+/// How much of the food that it keeps to a region has where a herd lives, of the most that there can be, and a chunk
+/// that it goes to.
 const HOME: f32 = 0.1;
 const SPOT: f32 = 0.5;
 /// By how many regions its summer place moves in a year, at most.
@@ -490,8 +490,8 @@ impl Regions {
         }
     }
 
-    /// Those that are left are the deer, geese or sheep where they are. Herds that hardly have any left are gone, unless others of
-    /// them are real.
+    /// Those that are left are the deer, geese or sheep where they are. Herds that hardly have any left are gone,
+    /// unless others of them are real.
     pub(super) fn count_herds(&mut self) {
         self.herds.retain(|h| h.size >= NONE_LEFT || h.here > 0);
         self.all.iter_mut().for_each(|r| ALL_HABITS.iter().for_each(|h| r.set_count(h.kind, 0.0)));

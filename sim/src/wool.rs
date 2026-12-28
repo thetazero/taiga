@@ -1,5 +1,5 @@
-//! Tame sheep are shorn with copper shears, for wool. Their fleece grows back while they're well fed, which takes food, and
-//! until then they get cold more easily: see `cold`. Wild ones run off, so nobody shears those.
+//! Tame sheep are shorn with copper shears, for wool. Their fleece grows back while they're well fed, which takes
+//! food, and until then they get cold more easily: see `cold`. Wild ones run off, so nobody shears those.
 
 use crate::animals::{Animal, Kind};
 use crate::climate::YEAR;
@@ -8,8 +8,8 @@ use crate::{DAY, Item, Sim, Sound};
 
 /// How many pieces of wool a whole fleece is. A set of clothes takes 7, so three sheep are enough for one each year.
 pub(crate) const PIECES: u32 = 3;
-/// How many days a whole one takes to grow back, and how much food it takes. That's less than a year, so that one that's
-/// shorn in spring has it by winter.
+/// How many days a whole one takes to grow back, and how much food it takes. That's less than a year, so that one
+/// that's shorn in spring has it by winter.
 const GROWS_BACK: f32 = 0.6 * (YEAR / DAY) as f32;
 const COSTS: f32 = 0.4;
 /// It grows as long as the sheep has at least this much food in it.

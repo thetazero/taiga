@@ -1631,14 +1631,15 @@ mod tests {
         }
     }
 
-    /// What becomes of the animals and plants on land that stays loaded, in a new world or in `WORLD`, which takes a while:
-    /// `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far quicker: see
-    /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
-    /// `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the numbers, and how
-    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With
-    /// `CAVE=1` it's around the nearest cave, and with `SHEEP=1` where the first herd of sheep is. `FROM` is the day it starts on. Lines with `count` are how many of a kind there
-    /// are then, and eggs. `HUNTERS` is how many of each kind that hunts are put there at first, as there are few. Lines with
-    /// `full` are how many of those there are then, and how full they are, on average.
+    /// What becomes of the animals and plants on land that stays loaded, in a new world or in `WORLD`, which takes a
+    /// while: `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far
+    /// quicker: see `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around`
+    /// it, and if `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the
+    /// numbers, and how much is `really` there of what the ground bears. `beside` is what's left where the same regions
+    /// aren't loaded. With `CAVE=1` it's around the nearest cave, and with `SHEEP=1` where the first herd of sheep is.
+    /// `FROM` is the day it starts on. Lines with `count` are how many of a kind there are then, and eggs. `HUNTERS` is
+    /// how many of each kind that hunts are put there at first, as there are few. Lines with `full` are how many of
+    /// those there are then, and how full they are, on average.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {

@@ -1,5 +1,6 @@
-//! Tame deer, sheep, geese and hares. One that someone feeds by hand is tame until a player hits it: it isn't afraid of players, and
-//! comes to those that hold out something to eat. Others that see one hit stay tame. It has to be looked after:
+//! Tame deer, sheep, geese and hares. One that someone feeds by hand is tame until a player hits it: it isn't afraid
+//! of players, and comes to those that hold out something to eat. Others that see one hit stay tame. It has to be
+//! looked after:
 //!
 //! - It's no longer in its wild herd, so it doesn't run or travel with that.
 //! - It has a collar, so that everyone sees that it's tame.

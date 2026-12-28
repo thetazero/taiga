@@ -1,5 +1,5 @@
-//! The sounds of deer and sheep. Pitches, overtones and rhythms are measured from recordings: a red deer stag's roar, an elk
-//! cow's bark and a reindeer's grunt.
+//! The sounds of deer and sheep. Pitches, overtones and rhythms are measured from recordings: a red deer stag's roar,
+//! an elk cow's bark and a reindeer's grunt.
 
 use super::birds::{along, fade, in_woods, rattle, sing};
 use super::*;

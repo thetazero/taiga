@@ -247,8 +247,8 @@ const DEER: Species = Species {
     ..USUAL
 };
 
-/// High in the mountains there are no trees, so it doesn't know bark, and winters are long: with its fleece it stands more
-/// cold than any other, and it scrapes away more snow.
+/// High in the mountains there are no trees, so it doesn't know bark, and winters are long: with its fleece it stands
+/// more cold than any other, and it scrapes away more snow.
 const SHEEP: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Crops],
     endures: 13.0,
