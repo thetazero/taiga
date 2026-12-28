@@ -6,6 +6,8 @@ name: Claude review
 # `pull_request_target` runs main's version of this and of the reviewer, so a PR can't change what reviews it. The PR is
 # checked out under pr/ to be read, and nothing in it runs. The token is in an environment that only main can use, as a
 # PR could otherwise add a workflow of its own that reads it.
+#
+# It goes by who adds the label, not by who opened the PR: the owner looks at someone else's PR, then labels it.
 on:
   pull_request_target:
     types: [labeled]
@@ -17,7 +19,7 @@ permissions:
 
 jobs:
   review:
-    if: github.event.label.name == 'needs claude review' && github.event.pull_request.user.login == github.repository_owner
+    if: github.event.label.name == 'needs claude review' && github.event.sender.login == github.repository_owner
     runs-on: ubuntu-24.04
     environment:
       name: claude-review
