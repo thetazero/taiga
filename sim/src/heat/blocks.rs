@@ -8,7 +8,7 @@
 
 use super::ABSOLUTE_ZERO;
 use super::passing::{AIR_RESISTANCE, SIDES, material, passes, stays_as_warm, under_snow};
-use super::rooms::Room;
+use super::rooms::{Room, beyond_doors};
 use crate::chunk::{HEIGHT, SIZE, all_columns};
 use crate::hash::{HashMap, HashSet};
 use crate::places::Places;
@@ -53,6 +53,7 @@ fn spreads(extra: f32) -> bool {
 }
 
 /// How warm everything in a cube of `SIZE` is.
+#[derive(Clone)]
 pub(super) struct Warmth {
     /// Where there's air, what that was in the last sweep.
     pub(super) temperatures: Vec<u32>,
@@ -79,6 +80,7 @@ impl Warmth {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Section {
     pub(super) warmth: Warmth,
     /// Sweeps since something noticeable last touched it.
@@ -119,15 +121,17 @@ pub(super) fn cells(from: i32, to: i32) -> impl Iterator<Item = IVec3> {
 }
 
 /// The heat of blocks, wherever it's simulated.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Blocks {
+    /// Simulate all land around rooms and fires, whether or not heat gets there: see `full.rs`.
+    pub(super) is_full: bool,
     /// By where they are in the middle of the world, counted in sections.
     pub(super) sections: HashMap<IVec3, Section>,
     sweep: Sweep,
 }
 
 /// A sweep that's under way. Everything in it is by section.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Sweep {
     /// Those whose turn is still to come, and how many have it in each tick.
     left: Vec<IVec3>,
@@ -140,7 +144,7 @@ struct Sweep {
     airs: HashMap<IVec3, Vec<(IVec3, f32, f32)>>,
 }
 
-/// How many sections that nobody waits for begin to be simulated each time that heat goes on, every `HEAT_TICKS`. Working out
+/// How many sections that nobody waits for begin to be simulated each time that heat goes on, in each `Job::Heat`. Working out
 /// how warm all of one is takes long.
 const NEW: usize = 2;
 
@@ -180,6 +184,11 @@ impl Grid {
 pub(super) fn sections_touching<'a>(all: impl Iterator<Item = &'a IVec3>) -> HashSet<IVec3> {
     let near = all.flat_map(|&p| SIDES.into_iter().chain([IVec3::ZERO]).map(move |side| section_of(p + side)));
     near.filter(|s| (0..HEIGHT / SIZE).contains(&s.y)).collect()
+}
+
+/// A section and all that touch it.
+fn cells_around(s: IVec3) -> impl Iterator<Item = IVec3> {
+    cells(-1, 2).map(move |c| s + c)
 }
 
 /// Those that are simulated for fires in these cells.
@@ -230,6 +239,12 @@ impl Blocks {
             rooms.iter().filter(|r| spreads(r.extra)).partition(|r| at_once.iter().any(|p| r.cells.contains(p)));
         let mut first = sections_touching(first.iter().flat_map(|r| &r.cells));
         first.extend(sections_around(open_fires.iter()));
+        if self.is_full {
+            let cells = rooms.iter().flat_map(|r| &r.cells).chain(open_fires);
+            let near: HashSet<_> = cells.map(|&p| section_of(p)).collect();
+            let around = near.iter().flat_map(|&s| cells_around(s));
+            first.extend(around.filter(|s| (0..HEIGHT / SIZE).contains(&s.y)).map(settled));
+        }
         let mut rest = sections_touching(rest.iter().flat_map(|r| &r.cells));
         rest.extend(sunny.iter().map(|&p| section_of(p)));
         let is_loaded = |s: &IVec3| world.chunk(ChunkPos::new(s.x, s.z)).is_some();
@@ -263,8 +278,9 @@ impl Blocks {
         sunlit: &Places<IVec3, f32>,
         weather: &Weather,
     ) {
+        let next_door = beyond_doors(rooms);
         for room in rooms.iter_mut() {
-            room.sweep(world, self, sunlit, weather);
+            room.sweep(world, self, sunlit, &next_door, weather);
         }
         self.sections.retain(|&s, section| {
             section.unused += 1;

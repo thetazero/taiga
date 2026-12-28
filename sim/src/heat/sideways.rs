@@ -12,7 +12,7 @@ use std::ops::Range;
 /// How far around a chunk matters to how warm its ground is at first, in blocks.
 const MARGIN: i32 = 5;
 /// How many times that's gone over at most, and how little has to change to be done sooner, in degrees.
-const TIMES: usize = 24;
+const TIMES: usize = 12;
 const SETTLED: f32 = 0.01;
 
 /// A layer of ground or of water in a column.
@@ -33,6 +33,47 @@ struct Part {
 struct Link {
     parts: [usize; 2],
     passes: f32,
+}
+
+/// Which ground each part of some ground touches, and the heat that passes between them per degree of difference: what of all
+/// links `Columns::settle` goes over again and again.
+struct Beside {
+    links: Vec<(u32, f32)>,
+    /// Where in there those of each part end.
+    ends: Vec<usize>,
+}
+
+impl Beside {
+    /// `ground` is which of the `count` parts are ground, from the first on.
+    fn new(links: &[Link], ground: &[usize], count: usize) -> Self {
+        let mut nth = vec![None; count];
+        ground.iter().enumerate().for_each(|(i, &part)| nth[part] = Some(i));
+        // Both ways, but only between ground.
+        let both = || {
+            let between = links.iter().filter(|link| link.parts.iter().all(|&part| nth[part].is_some()));
+            between.flat_map(|&Link { parts: [a, b], passes }| [(a, b, passes), (b, a, passes)])
+        };
+        let mut ends = vec![0; ground.len()];
+        both().for_each(|(part, ..)| ends[nth[part].unwrap_or(0)] += 1);
+        let mut all = 0;
+        for end in &mut ends {
+            // Where they begin, until they're all there.
+            all += std::mem::replace(end, all);
+        }
+        let mut found = vec![(0, 0.0); all];
+        for (part, other, passes) in both() {
+            let at = &mut ends[nth[part].unwrap_or(0)];
+            found[*at] = (other as u32, passes);
+            *at += 1;
+        }
+        Self { links: found, ends }
+    }
+
+    /// Those of each part.
+    fn each(&self) -> impl DoubleEndedIterator<Item = &[(u32, f32)]> + ExactSizeIterator {
+        let begin = |i: usize| if i == 0 { 0 } else { self.ends[i - 1] };
+        (0..self.ends.len()).map(move |i| &self.links[begin(i)..self.ends[i]])
+    }
 }
 
 /// The water in a column.
@@ -130,21 +171,24 @@ impl Columns {
         for link in &links {
             link.parts.iter().for_each(|&i| passes[i] += link.passes);
         }
-        let is_ground: Vec<_> =
-            self.columns.iter().flat_map(|c| c.clone().map(move |i| i < c.start + LAYERS)).collect();
-        // How much warmer each is because of that.
+        let ground: Vec<_> = self.columns.iter().flat_map(|c| c.clone().take(LAYERS)).collect();
+        let beside = Beside::new(&links, &ground, count);
+        // How much warmer each is because of that. Water stays as warm as it is.
         let mut warmer = vec![0.0_f32; count];
-        for _ in 0..TIMES {
-            let mut heat = comes.clone();
-            for &Link { parts: [a, b], passes } in &links {
-                heat[a] += passes * warmer[b];
-                heat[b] += passes * warmer[a];
-            }
+        for time in 0..TIMES {
             let mut changed = 0.0_f32;
-            for i in (0..count).filter(|&i| is_ground[i]) {
-                let now = heat[i] / passes[i];
+            let mut warm = |(&i, beside): (&usize, &[(u32, f32)])| {
+                let heat = beside.iter().fold(comes[i], |heat, &(j, passes)| heat + passes * warmer[j as usize]);
+                let now = heat / passes[i];
                 changed = changed.max((now - warmer[i]).abs());
                 warmer[i] = now;
+            };
+            // What's gone over later goes by how warm the others are already, so it takes turns which end that is.
+            let all = ground.iter().zip(beside.each());
+            if time % 2 == 0 {
+                all.for_each(&mut warm)
+            } else {
+                all.rev().for_each(&mut warm)
             }
             if changed < SETTLED {
                 break;
@@ -358,6 +402,18 @@ mod tests {
         let [top, below, ..] = columns.layers(8);
         let lost = top * over + (top - below) * between(1);
         assert!((got / lost - 1.0).abs() < 0.1, "{got} {lost}");
+    }
+
+    #[test]
+    fn ground_settles_about_alike_on_either_side_of_warm_water() {
+        let mut of = vec![(ground(10, 0.0), None); 9];
+        of[4] = (ground(9, 40.0), Some(40.0));
+        let mut columns = rows(&of);
+        columns.settle(&[0.2; 81]);
+        for away in 1..=4 {
+            let [before, after] = [4 - away, 4 + away].map(|row| columns.layers(row * 9 + 4)[0]);
+            assert!(before > 0.0 && (before - after).abs() < 0.25, "{away} away: {before} and {after}");
+        }
     }
 
     #[test]

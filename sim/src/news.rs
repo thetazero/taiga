@@ -166,6 +166,7 @@ const _: fn(Sim) = |sim| {
         // Told in their own ways.
         world: _,
         heat: _,
+        full_heat: _,
         animals: _,
         noises: _,
         chests: _,
@@ -240,6 +241,8 @@ const _: fn(Sim) = |sim| {
         // It works that out by itself.
         drifted: _,
         populations: _,
+        // The server says these to everyone.
+        deaths_of_tame: _,
     } = sim;
 };
 

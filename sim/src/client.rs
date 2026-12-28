@@ -692,6 +692,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::{Animal, Kind};
     use crate::boats::{Boat, Fitting, Hull, Section};
     use crate::changes::LogReader;
     use crate::cover::Cover;
@@ -2808,6 +2809,12 @@ mod tests {
         party.leave(1);
         party.play(0.5);
         assert_eq!(party.all[0].client.said(), [event("Zoë left.")]);
+        // Who's alone hears of their animals, too.
+        let mut deer = Animal::at(Kind::Deer, party.server.sim.player.pos);
+        (deer.life.tame, deer.food, deer.health) = (true, 0.0, 0.0);
+        party.server.sim.animals.all.push(deer);
+        party.play(0.5);
+        assert_eq!(party.all[0].client.said(), [event("A tame deer starved.")]);
     }
 
     #[test]

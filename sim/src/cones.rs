@@ -3,7 +3,7 @@
 //! Neither frost nor winter takes them. Squirrels bring some to their hoards: see `squirrels`.
 
 use crate::chunk::Chunk;
-use crate::generate::{Species, TREE_REACH, Tree};
+use crate::generate::{Species, Tree};
 use crate::noise::place_hash01;
 use crate::saplings::around;
 use crate::torus::wrap;
@@ -49,7 +49,7 @@ impl Block {
 
 impl Species {
     pub(crate) fn bears_cones(self) -> bool {
-        matches!(self, Species::Spruce | Species::Pine | Species::Larch)
+        matches!(self, Species::Spruce | Species::Pine | Species::Larch | Species::GiantPine | Species::GiantLarch)
     }
 
     /// How many cones hang on one in new land, on average.
@@ -87,7 +87,7 @@ impl World {
         let trees = around(pos).flat_map(|pos| self.trees_in_chunk(pos)).filter(|t| t.species.bears_cones());
         let mut spots = Vec::new();
         for tree in trees {
-            let reach = -TREE_REACH..=TREE_REACH;
+            let reach = -tree.species.reach()..=tree.species.reach();
             let columns =
                 reach.clone().flat_map(|dx| reach.clone().map(move |dz| (wrap(tree.x + dx), wrap(tree.z + dz))));
             for (x, z) in columns.filter(|&(x, z)| ChunkPos::of_block(x, z) == pos) {

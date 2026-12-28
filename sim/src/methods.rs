@@ -3,6 +3,7 @@
 
 use crate::hands::FLOUR_PER_DOUGH;
 use crate::item::{BURNT, Kinds};
+use crate::wool::PIECES;
 use crate::{Block, Cure, Group, Item, Metal, Need};
 use std::sync::LazyLock;
 
@@ -23,11 +24,23 @@ pub enum Way {
     Cast,
     /// From a tame deer with young.
     Deer,
+    /// From a tame sheep, and the shears are left.
+    Sheep,
 }
 
 impl Way {
-    pub const ALL: [Self; 9] =
-        [Way::Mill, Way::Water, Way::Fire, Way::Salt, Way::Drying, Way::Smoke, Way::Pot, Way::Cast, Way::Deer];
+    pub const ALL: [Self; 10] = [
+        Way::Mill,
+        Way::Water,
+        Way::Fire,
+        Way::Salt,
+        Way::Drying,
+        Way::Smoke,
+        Way::Pot,
+        Way::Cast,
+        Way::Deer,
+        Way::Sheep,
+    ];
 
     /// What becomes of an item there, if anything: what it takes besides that, how many of the item, and what comes out.
     fn makes(self, item: Item) -> Option<Made> {
@@ -55,6 +68,8 @@ impl Way {
                 Made { with: charcoal, ..one(Item::Ingot(metal)) }
             }),
             Way::Deer => item.vessel().map(|vessel| one(Item::Milk(vessel))),
+            Way::Sheep => (item == Item::Shears)
+                .then(|| Made { gives: vec![(Item::Wool, PIECES), (Item::Shears, 1)], ..one(item) }),
         }
     }
 }
@@ -130,7 +145,7 @@ fn group(item: Item) -> Group {
         _ if item.torch().is_some() => Group::Tools,
         Item::Block(Block::Pot) => Group::Home,
         Item::Block(_) => Group::Building,
-        Item::Rawhide | Item::Leather => Group::Clothes,
+        Item::Rawhide | Item::Leather | Item::Wool => Group::Clothes,
         _ if item.keeps().is_some() => Group::Food,
         _ => Group::Tools,
     }

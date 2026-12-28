@@ -179,6 +179,7 @@ impl Kind {
             Kind::IceDragon => 4.0,
             Kind::Wolf => 4.5,
             Kind::Deer => 10.0,
+            Kind::Sheep => 6.0,
             Kind::Bear => 25.0,
             Kind::FrostWalker => walker::weight(),
         }

@@ -13,6 +13,7 @@ use crate::ecology::{Ecology, newcomer, unhatched};
 use crate::forage::{Eaten, Plant};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
+use crate::jobs::Job;
 use crate::overview::Progress;
 use crate::players::Crowd;
 use crate::regions::caves::is_dusk;
@@ -55,9 +56,6 @@ const IN_VIEW: [(Kind, usize); 10] = [
     (Kind::Robin, 3),
 ];
 const VIEW: (f32, f32) = (10.0, 36.0);
-/// Ticks between looking for room for those that had none.
-const TRIES: u32 = 60;
-const _: () = assert!(TRIES.is_multiple_of(DECIDES));
 /// How many chunks are looked at in a tick for whether animals can still go the same ways.
 const LOOKS: usize = 4;
 
@@ -713,12 +711,13 @@ impl Sim {
         // Those that leave a cave are gone at once if no player would see them go.
         let leaves = |a: &&Animal| a.kind.lives_in_caves() && a.bound.is_some() && !self.would_see(a.middle());
         let slip_off: HashSet<_> = self.animals.all.iter().filter(leaves).map(|a| a.tag).collect();
+        let tries_again = self.is_due(Job::TurnUp);
         let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
         let Some(regions) = regions else { return };
         let (chunks, time) = (&self.world.chunks, self.time);
         let tally = &mut self.animals.ecology.tally;
-        let tries = !changed.is_empty() || self.ticks.is_multiple_of(TRIES);
+        let tries = !changed.is_empty() || tries_again;
         let mut fresh = HashSet::default();
         let honey = if changed.is_empty() { HashMap::default() } else { honey_by_chunk(&self.hives) };
         for (pos, was) in changed {
@@ -877,6 +876,7 @@ mod tests {
     use crate::ecology::Newborn;
     use crate::nests::{Egg, Nest};
     use crate::regions::GOOD_LAND;
+    use crate::regions::kinds::KINDS;
     use crate::young::Life;
     use crate::{Block, Input};
     use glam::Vec3Swizzles;
@@ -1631,14 +1631,15 @@ mod tests {
         }
     }
 
-    /// What becomes of the animals and plants on land that stays loaded, in a new world or in `WORLD`, which takes a while:
-    /// `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far quicker: see
-    /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
-    /// `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the numbers, and how
-    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With
-    /// `CAVE=1` it's around the nearest cave. `FROM` is the day it starts on. Lines with `count` are how many of a kind there
-    /// are then, and eggs. `HUNTERS` is how many of each kind that hunts are put there at first, as there are few. Lines with
-    /// `full` are how many of those there are then, and how full they are, on average.
+    /// What becomes of the animals and plants on land that stays loaded, in a new world or in `WORLD`, which takes a
+    /// while: `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far
+    /// quicker: see `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around`
+    /// it, and if `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the
+    /// numbers, and how much is `really` there of what the ground bears. `beside` is what's left where the same regions
+    /// aren't loaded. With `CAVE=1` it's around the nearest cave, and with `HERD=sheep` where their nearest herd is.
+    /// `FROM` is the day it starts on. Lines with `count` are how many of a kind there are then, and eggs. `HUNTERS` is
+    /// how many of each kind that hunts are put there at first, as there are few. Lines with `full` are how many of
+    /// those there are then, and of those that graze in herds, and how full they are, on average.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -1679,6 +1680,15 @@ mod tests {
             println!("a cave in chunk {x} {z}");
             (sim.player.pos.x, sim.player.pos.z) = (((x * SIZE) as f32).into(), ((z * SIZE) as f32).into());
         }
+        if let Ok(name) = std::env::var("HERD") {
+            let its = nobody.herds.iter().filter(|h| KINDS[h.kind].name == name);
+            let start = sim.player.pos.xz();
+            let spots = its.filter_map(|h| Some((h.size, nobody.herd_spot(h.tag)?)));
+            let near = spots.min_by(|a, b| a.1.distance(start).total_cmp(&b.1.distance(start)));
+            let (size, at) = near.expect("there's a herd of them");
+            println!("{size} {name} at {at:?}");
+            (sim.player.pos.x, sim.player.pos.z) = (at.x, at.z);
+        }
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         let hunters: Vec<_> = Kind::ALL.into_iter().filter(|k| is_number(*k) && k.species().hunts.is_some()).collect();
@@ -1699,7 +1709,7 @@ mod tests {
         };
         let first = Kind::ALL.map(|kind| since(&sim, kind));
         let (mut last, mut longest) = (sim.populations.time, std::time::Duration::ZERO);
-        let roams = |k: &Kind| is_number(*k) && !k.lives_in_caves() && !matches!(k, Kind::Deer | Kind::Goose);
+        let roams = |k: &Kind| is_number(*k) && !k.lives_in_caves() && !goes_in_herds(*k);
         let kinds: Vec<_> = Kind::ALL.into_iter().filter(roams).collect();
         let would_be = |sim: &Sim, regions: &Regions, kind: Kind| {
             let chunks = sim.world.chunks.loaded().copied();
@@ -1785,7 +1795,8 @@ mod tests {
                     let (now, eggs) = all_real(&sim, kind);
                     println!("count {:.2} {} {now} {eggs}", sim.time / DAY, kind.name().replace(' ', "_"));
                 }
-                for &kind in &hunters {
+                let graze = Kind::ALL.into_iter().filter(|k| k.walks_in_herds());
+                for kind in hunters.iter().copied().chain(graze) {
                     let its = sim.animals.living().filter(|a| is_wild(a) && a.kind == kind);
                     let full: Vec<_> = its.map(|a| a.food).collect();
                     let usual = full.iter().sum::<f32>() / full.len().max(1) as f32;

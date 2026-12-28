@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn a_name_covers_no_ears_or_antlers_whichever_way_they_are() {
         let sim = Sim::new(1, 1);
-        for kind in [Kind::Hare, Kind::Goose, Kind::Deer] {
+        for kind in [Kind::Hare, Kind::Goose, Kind::Deer, Kind::Sheep] {
             for (i, (far, down)) in (0..8).flat_map(|i| [(2.5, 0.6), (5.0, 0.3), (15.0, 0.1)].map(|from| (i, from))) {
                 let mut animal = Animal::at(kind, Vec3::Y * 100.0);
                 (animal.yaw, animal.asleep, animal.life.age) = ((i / 2) as f32 * 1.6, i % 2 == 0, 1000.0);
@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn only_tame_ones_that_are_hungry_need_food_and_that_comes_first() {
-        for kind in [Kind::Deer, Kind::Goose, Kind::Hare] {
+        for kind in [Kind::Deer, Kind::Sheep, Kind::Goose, Kind::Hare] {
             assert!(kind.likes(Item::Fiber));
             assert_eq!(need(&of(kind, false, 0.1)), None, "it's wild");
             let mut animal = of(kind, true, 0.1);

@@ -3,7 +3,7 @@
 use crate::common::{self, click};
 use taiga_sim::{
     ALL_SLOTS, ARMOR, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, Input, Inventory, Item, LINEN_CLOTHES, Metal, RECIPES,
-    SLOTS, Sim, Sound, vitals,
+    SLOTS, Sim, Sound, WOOL_CLOTHES, vitals,
 };
 
 fn dressed() -> Inventory {
@@ -21,18 +21,26 @@ fn dressed_in(clothes: [Item; 4]) -> Inventory {
 }
 
 #[test]
-fn a_set_is_made_of_a_few_leather_fur_or_linen() {
+fn a_set_is_made_of_a_few_leather_fur_wool_or_linen() {
     let mut inventory = Inventory::default();
     inventory.add(Item::Leather, 7);
     inventory.add(Item::Fur, 7);
+    inventory.add(Item::Wool, 7);
     inventory.add(Item::Flax, 14);
     inventory.craft_all(RECIPES.iter().find(|r| r.makes.0 == Item::Linen).unwrap());
     let is_worn = |item: Item| item.worn_in().is_some_and(|i| i != ARMOR);
     for recipe in RECIPES.iter().filter(|r| r.group == Group::Clothes && is_worn(r.makes.0)) {
         assert!(inventory.craft(recipe));
     }
-    assert!(CLOTHES.iter().chain(&FUR_CLOTHES).chain(&LINEN_CLOTHES).all(|&item| inventory.count(item) == 1));
-    assert_eq!([Item::Leather, Item::Fur, Item::Linen].map(|i| inventory.count(i)), [0; 3]);
+    assert!(
+        CLOTHES
+            .iter()
+            .chain(&FUR_CLOTHES)
+            .chain(&WOOL_CLOTHES)
+            .chain(&LINEN_CLOTHES)
+            .all(|&item| inventory.count(item) == 1)
+    );
+    assert_eq!([Item::Leather, Item::Fur, Item::Wool, Item::Linen].map(|i| inventory.count(i)), [0; 4]);
 }
 
 #[test]

@@ -241,6 +241,7 @@ impl Item {
         match self {
             Item::Tool(tool, metal) if tool.ingots() >= 2 => Some(Item::Ingot(metal)),
             Item::Armor(metal) => Some(Item::Ingot(metal)),
+            Item::Shears => Some(Item::Ingot(Metal::Copper)),
             _ => None,
         }
     }

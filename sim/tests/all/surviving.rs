@@ -515,7 +515,7 @@ fn holes_let_out_heat() {
     let [none, one, two, all] = [0, 1, 2, 6].map(|n| warmer(&wall[6 - n..]));
     println!("{none} {one} {two} {all}");
     assert!(none > one && one > two && two > all, "{none} {one} {two} {all}");
-    assert!(one > 15.0 && all < 7.0, "{one} {all}");
+    assert!(one > 15.0 && all < 10.0, "{one} {all}");
 }
 
 /// They close a floor or a roof, but there's a gap over or under one in a wall.
@@ -556,8 +556,8 @@ fn rooms_are_found() {
     wait(&mut sim, 0.1);
     let size = |sim: &Sim| sim.heat.room().map(|r| (r.cells.len(), r.holes.len()));
     assert_eq!(size(&sim), Some((19, 1)));
-    // A door closes it, unless it's open.
-    for (door, expected) in [(Block::Door, (18, 0)), (Block::OpenDoor, (19, 1))] {
+    // A door closes it. If that's open, the room still ends there, with a hole.
+    for (door, expected) in [(Block::Door, (18, 0)), (Block::OpenDoor, (18, 1))] {
         sim.world.set(feet + IVec3::new(-1, 1, 1), door);
         wait(&mut sim, 0.1);
         assert_eq!(size(&sim), Some(expected));

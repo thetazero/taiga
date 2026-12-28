@@ -216,12 +216,13 @@ mod tests {
         }
     }
 
-    const WALKERS: [Kind; 9] = [
+    const WALKERS: [Kind; 10] = [
         Kind::Hare,
         Kind::Rat,
         Kind::Chipmunk,
         Kind::Squirrel,
         Kind::Deer,
+        Kind::Sheep,
         Kind::Wolf,
         Kind::Bear,
         Kind::Beaver,

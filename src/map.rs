@@ -1592,7 +1592,7 @@ mod tests {
         };
         let (planks, stone) = (cell(Block::Planks), cell(Block::Stone));
         let area = Drawn { corner: IVec2::ZERO, texel: CELL };
-        let snow = Cover::usual(1, 0.0);
+        let snow = Cover::all_like(1, 0.0, glam::Vec2::ZERO);
         let look = |before: Option<&Arc<Sheet>>, seconds: f32| {
             let came = Some(now.checked_sub(Duration::from_secs_f32(seconds)).unwrap());
             let shown = Shown { sheet: planks.clone(), before: before.cloned(), came };
