@@ -630,6 +630,7 @@ mod tests {
     use super::super::kinds::{BAT, BEETLE, CAVE_SPIDER, SALAMANDER};
     use super::super::{CAVES, Fits, GOOD_LAND, STEPS};
     use super::*;
+    use crate::grid::grid;
     use crate::ways::CHUNKS;
     use crate::ways::Ways;
 
@@ -791,7 +792,7 @@ mod tests {
         let both = |world: &Regions| [BAT, SALAMANDER].map(|kind| reach(world, kind).contains(&cave_at(world, there)));
         assert_eq!(both(&world), [true, true]);
         let mut ways = world.ways.clone();
-        let around = (10..=14).flat_map(|x| (6..=10).map(move |z| (x, z)));
+        let around = grid(10..=14, 6..=10);
         let moat: Vec<_> = around.filter(|(x, z)| (x - 12i32).abs() == 2 || (z - 8i32).abs() == 2).collect();
         moat.iter().for_each(|&(x, z)| ways.set(ChunkPos { x, z }, false, true));
         world.change(ways);

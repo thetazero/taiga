@@ -2,6 +2,7 @@ use crate::common::{self, fetch};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use taiga_sim::chunk::SIZE;
 use taiga_sim::climate::{AUTUMN, CLOUDS, WINTER, YEAR};
+use taiga_sim::grid::grid;
 use taiga_sim::snow::Past;
 use taiga_sim::{Block, ChunkPos, DAY, Input, Item, Point, Sim, Weather, made};
 
@@ -123,7 +124,7 @@ fn it_snows_up_to_the_clouds_and_melts() {
     // Back to before it ever snowed.
     sim.time = 0.0;
     snow(&mut sim, -40.0);
-    for (x, z) in (-12..12).flat_map(|x| (-12..12).map(move |z| (x, z))) {
+    for (x, z) in grid(-12..12, -12..12) {
         assert_eq!(depth(&sim, middle + IVec3::new(x, 0, z)), 0);
     }
 }
@@ -146,7 +147,7 @@ fn drifts_against_walls() {
 fn walking_leaves_snow_loose_and_crouching_goes_down_into_it() {
     let (mut sim, middle) = flat();
     hold_weather(&mut sim);
-    for (x, z) in (-6..=6).flat_map(|x| (-9..=6).map(move |z| (x, z))) {
+    for (x, z) in grid(-6..=6, -9..=6) {
         [0, 1].into_iter().for_each(|y| sim.world.set(middle + IVec3::new(x, y, z), Block::Snow));
     }
     sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 2.0, 0.5));
@@ -185,7 +186,7 @@ fn shovels_a_layer_at_a_time() {
 fn deep_snow_can_be_tunneled() {
     let (mut sim, middle) = flat();
     let wall = middle - IVec3::Z * 2;
-    for (x, y) in (-1..=1).flat_map(|x| (0..4).map(move |y| (x, y))) {
+    for (x, y) in grid(-1..=1, 0..4) {
         sim.world.set(wall + IVec3::new(x, y, 0), Block::Snow);
     }
     sim.collapses = true;
@@ -313,7 +314,7 @@ fn snow_stays_around_a_gate_that_is_opened_drifts_no_higher_than_fences_and_all_
     let deep = depth(&sim, gate + IVec3::new(-1, 0, 2));
     assert!((8..=11).contains(&deep), "{deep}");
     snow(&mut sim, -40.0);
-    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+    for (x, z) in grid(-3..=3, -3..=3) {
         assert_eq!(sim.world.snow_at(gate + IVec3::new(x, 0, z)), None);
     }
 }
@@ -328,7 +329,7 @@ fn campfires_melt_the_snow_they_see_in_freezing_air() {
     let (mut sim, middle) = flat();
     hold_weather(&mut sim);
     let fire = middle + IVec3::new(5, 0, 0);
-    for (y, z) in (0..3).flat_map(|y| (-3..=3).map(move |z| (y, z))) {
+    for (y, z) in grid(0..3, -3..=3) {
         sim.world.set(fire + IVec3::new(2, y, z), Block::Planks);
     }
     // Drifts are deeper by the wall, so each place is compared with itself.
@@ -398,7 +399,7 @@ fn what_a_fire_melted_is_saved() {
 /// A cellar this deep under the middle, with snow in it.
 fn cellar(sim: &mut Sim, middle: IVec3, deep: i32) -> IVec3 {
     let floor = middle - IVec3::Y * deep;
-    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+    for (x, z) in grid(-1..=1, -1..=1) {
         sim.world.set(floor + IVec3::new(x, 0, z), Block::of_snow(5));
         sim.world.set(floor + IVec3::new(x, 1, z), Block::Air);
     }
@@ -501,7 +502,7 @@ fn snow_is_there_after_coming_back() {
     assert!((cover(&loaded) - cover(&sim)).abs() < 0.5);
     // And melts, also under a floor, but not deep down.
     let ground = start.floor().as_ivec3();
-    for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+    for (x, z) in grid(-4..=4, -4..=4) {
         sim.world.set(ground + IVec3::new(x, 0, z), Block::of_snow(5));
         sim.world.set(ground + IVec3::new(x, 1, z), Block::Planks);
     }
@@ -794,7 +795,7 @@ fn go_away_and_back(sim: &mut Sim, seconds: f64) {
 
 /// How deep it is on the highest solid block of each column around the middle.
 fn depths(sim: &Sim, middle: IVec3, reach: i32) -> Vec<(i32, i32, i32, i32)> {
-    let columns = (-reach..=reach).flat_map(|x| (-reach..=reach).map(move |z| (x, z)));
+    let columns = grid(-reach..=reach, -reach..=reach);
     let is_ground = |p: IVec3| sim.world.at(p).is_some_and(|b| b.is_solid() && !b.is_snow());
     let all = columns.map(|(x, z)| {
         let ground = (-8..40).rev().find(|&y| is_ground(middle + IVec3::new(x, y, z))).unwrap();
@@ -811,7 +812,7 @@ fn all_that_slides_lands_below() {
     let mut total = |rise: i32| {
         flatten(&mut sim, middle);
         sim.world.add_snow(-40.0);
-        for (x, z) in (-3i32..=3).flat_map(|x| (-3i32..=3).map(move |z| (x, z))) {
+        for (x, z) in grid(-3i32..=3, -3i32..=3) {
             let high = rise * (4 - x.abs().max(z.abs()));
             let blocks = (0..high / 2).map(|y| (y, if rise == 1 { Block::TopSlab } else { Block::Stone }));
             for (y, block) in blocks.chain((high % 2 == 1).then_some((high / 2, Block::Slab))) {
@@ -863,7 +864,7 @@ fn no_towers_on_what_is_narrow_whatever_its_made_of() {
         sim.world.add_snow(-40.0);
         let mut fill = |from: [i32; 3], to: [i32; 3]| {
             for x in from[0]..=to[0] {
-                for (y, z) in (from[1]..=to[1]).flat_map(|y| (from[2]..=to[2]).map(move |z| (y, z))) {
+                for (y, z) in grid(from[1]..=to[1], from[2]..=to[2]) {
                     sim.world.set(middle + IVec3::new(x, y, z), block);
                 }
             }
@@ -913,7 +914,7 @@ fn roofs_across_chunks_shed_what_fell_while_the_player_was_away() {
         sim.clear_trees(ridge.x, ridge.z, 16);
         flatten(&mut sim, ridge.with_y(middle.y));
         let mut roof = Vec::new();
-        for (down, z) in (-HALF..=HALF).flat_map(|x| (-4i32..=4).map(move |z| (x, z))) {
+        for (down, z) in grid(-HALF..=HALF, -4i32..=4) {
             let p = ridge + IVec3::new(down, -down.abs(), z);
             sim.world.set(p, if down == 0 { Block::Planks } else { stairs(-IVec3::X * down.signum()) });
             // Walls, with eaves over them.

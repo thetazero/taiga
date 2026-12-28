@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::grid::grid;
 use taiga_sim::nests::Nest;
 use taiga_sim::{Animal, Block, DAY, Flat, Input, Player, Point, Sim};
 
@@ -14,7 +15,7 @@ fn pond() -> (Sim, Point) {
     sim.animals.spawning = false;
     sim.collapses = false;
     let middle = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-38i32..=38).flat_map(|x| (-38i32..=38).map(move |z| (x, z))) {
+    for (x, z) in grid(-38i32..=38, -38i32..=38) {
         let is_wet = x.abs().max(z.abs()) <= 30;
         for y in -5..24 {
             let block = match y {

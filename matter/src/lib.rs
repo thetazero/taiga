@@ -21,6 +21,7 @@ pub mod flowers;
 pub mod fodder;
 pub mod food;
 pub mod grass;
+pub mod grid;
 pub mod ground;
 pub mod hash;
 pub mod ice;

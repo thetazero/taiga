@@ -5,6 +5,7 @@ use glam::{IVec3, Mat4, Vec3};
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 use taiga_sim::chunk::{HEIGHT, SIZE};
+use taiga_sim::grid::grid;
 use taiga_sim::heading::angle;
 use taiga_sim::hitboxes::Hitbox;
 use taiga_sim::rate::Rate;
@@ -144,7 +145,7 @@ fn borders(eye: Vec3) -> Vec<([Vec3; 2], Color)> {
     let line = |a: IVec3, b: IVec3, color| ([corner + a, corner + b].map(|p| p.as_vec3()), color);
     let upright = |x: i32, z: i32, color| line(IVec3::new(x, 0, z), IVec3::new(x, HEIGHT, z), color);
     let mut lines = Vec::new();
-    for (x, z) in (-1..=2).flat_map(|x| (-1..=2).map(move |z| (x, z))) {
+    for (x, z) in grid(-1..=2, -1..=2) {
         if !((0..=1).contains(&x) && (0..=1).contains(&z)) {
             lines.push(upright(x * SIZE, z * SIZE, NEXT));
         }

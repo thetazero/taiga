@@ -211,6 +211,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::DAY;
+    use crate::grid::grid;
     use crate::nests::{Egg, Nest};
     use crate::{Item, made};
 
@@ -223,7 +224,7 @@ mod tests {
         sim.world.prepare(0, 0);
         sim.time = time;
         let middle = IVec3::Y * (made::GROUND + 10);
-        for (x, z) in (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z))) {
+        for (x, z) in grid(-9..=9, -9..=9) {
             (-2..4).for_each(|y| {
                 sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air })
             });

@@ -1,5 +1,6 @@
 //! The chunks that the world is cut up into: where each is, and which columns are in it.
 
+use crate::grid::grid;
 use crate::ranks::Sorts;
 use crate::torus::{AROUND, wrap_cell};
 use glam::Vec3;
@@ -13,7 +14,7 @@ pub const HEIGHT: i32 = 512;
 
 /// All columns of a chunk, in the order of `nth_column`.
 pub fn all_columns() -> impl Iterator<Item = (i32, i32)> + Clone {
-    (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)))
+    grid(0..SIZE, 0..SIZE)
 }
 
 /// Where a column of the world is in its chunk.

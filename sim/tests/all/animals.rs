@@ -3,6 +3,7 @@ use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::Weather;
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
+use taiga_sim::grid::grid;
 use taiga_sim::snow::Past;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, OFF_HAND, Piece, Point, RECIPES, Sim, Sound};
@@ -29,7 +30,7 @@ fn sunken(time: f64, ground: Block, depth: i32) -> (Sim, IVec3) {
     sim.flows = false;
     sim.time = time;
     let feet = sim.player.pos.floor().as_ivec3() - IVec3::Y * depth;
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+    for (x, z) in grid(-14..=14, -14..=14) {
         for y in -4..24 {
             let block = match y {
                 -1 => ground,
@@ -89,7 +90,7 @@ fn a_pillar_is_not_safe_from_bears() {
     for (height, width) in [(2, 1), (3, 1), (8, 1), (3, 2), (6, 2)] {
         let (mut sim, feet) = bear_night();
         sim.collapses = true;
-        for (y, x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
+        for (y, x) in grid(0..height, 0..width) {
             sim.world.set(feet + IVec3::new(x, y, 0), Block::Dirt);
         }
         sim.player.pos.y += height as f32;
@@ -143,10 +144,10 @@ fn wolves_do_not_get_into_a_hut_of_wood_or_stone() {
 /// Whether hungry wolves get at a hare in a pen with walls of fences, two of them high, on this ground.
 fn get_into_a_pen(ground: Block) -> bool {
     let (mut sim, feet) = flat(NIGHT, ground);
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+    for (x, z) in grid(-14..=14, -14..=14) {
         (-4..0).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), ground));
     }
-    for (x, z) in (-2i32..=2).flat_map(|x| (-2i32..=2).map(move |z| (x, z))) {
+    for (x, z) in grid(-2i32..=2, -2i32..=2) {
         if x.abs().max(z.abs()) == 2 {
             (0..2).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Fence));
         }
@@ -174,7 +175,7 @@ fn wolves_dig_under_a_fence_for_prey_too_but_not_through_stone() {
 
 /// In a hole as deep as this, in this ground, with `lid` over it.
 fn in_hole(sim: &mut Sim, feet: IVec3, depth: i32, (ground, lid): (Block, Block)) {
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+    for (x, z) in grid(-14..=14, -14..=14) {
         (-4..0).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), ground));
     }
     (-depth..0).for_each(|y| sim.world.set(feet + IVec3::Y * y, Block::Air));
@@ -290,7 +291,7 @@ fn wolves_hunt_deer_and_hares() {
     for kind in [Kind::Deer, Kind::Hare] {
         let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
         // In a pen, so that it's quick.
-        for (x, z) in (-12i32..=12).flat_map(|x| (-12i32..=12).map(move |z| (x, z))) {
+        for (x, z) in grid(-12i32..=12, -12i32..=12) {
             if x.abs().max(z.abs()) == 12 {
                 (0..4).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Stone));
             }
@@ -436,7 +437,7 @@ fn prey_flees() {
 fn escapes(fence: Block, snow: f32) -> bool {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
     let pen = feet - IVec3::Z * 8;
-    for (x, z) in (-3i32..=3).flat_map(|x| (-3i32..=3).map(move |z| (x, z))) {
+    for (x, z) in grid(-3i32..=3, -3i32..=3) {
         if x.abs() == 3 || z.abs() == 3 {
             sim.world.set(pen + IVec3::new(x, 0, z), fence);
         }
@@ -866,7 +867,7 @@ fn a_thrown_spear_sticks_in_the_ground_but_not_in_walls() {
         sim.inventory.add(Item::Spear, 2);
         sim.inventory.wear(Item::Spear, 3);
         if wall {
-            for (x, y) in (-2..=2).flat_map(|x| (0..8).map(move |y| (x, y))) {
+            for (x, y) in grid(-2..=2, 0..8) {
                 sim.world.set(feet + IVec3::new(x, y, -5), Block::Planks);
             }
         }
@@ -1109,7 +1110,7 @@ fn birds_fly_out_of_a_house_by_the_door() {
     for open in [true, false] {
         let (mut sim, feet) = flat(DAYTIME, Block::Stone);
         sim.player.pos = sim.world.prepare(feet.x + 4, feet.z);
-        let sides = (-2i32..=2).flat_map(|x| (-2i32..=2).map(move |z| (x, z)));
+        let sides = grid(-2i32..=2, -2i32..=2);
         for (x, z) in sides {
             let edge = x.abs().max(z.abs()) == 2;
             (0..=3).filter(|y| edge || *y == 3).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Planks));
@@ -1136,7 +1137,7 @@ fn animals_know_which_crops_they_can_get_to() {
         for fence in [Block::Fence, Block::OpenGate] {
             let (mut sim, feet) = flat(DAYTIME, Block::Stone);
             sim.player.pos = sim.world.prepare(feet.x + 40, feet.z);
-            for (x, z) in (-2i32..=2).flat_map(|x| (-2i32..=2).map(move |z| (x, z))) {
+            for (x, z) in grid(-2i32..=2, -2i32..=2) {
                 if x.abs().max(z.abs()) == 2 {
                     // Open only on the far side.
                     let block = if (x, z) == (0, -2) { fence } else { Block::Fence };

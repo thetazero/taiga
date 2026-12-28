@@ -1253,6 +1253,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
     use crate::made;
 
     #[test]
@@ -1277,7 +1278,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let middle = IVec3::Y * (made::GROUND + 1);
-        for (x, z) in (-5..=5).flat_map(|x| (-5..=5).map(move |z| (x, z))) {
+        for (x, z) in grid(-5..=5, -5..=5) {
             (-1..6).for_each(|y| {
                 let block = [Block::Stone, Block::Snow, Block::Snow][(y + 1).min(2) as usize];
                 sim.world.set(middle + IVec3::new(x, y, z), if y < 2 { block } else { Block::Air });
@@ -1303,7 +1304,7 @@ mod tests {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
         let middle = IVec3::Y * (made::GROUND + 1);
-        for (x, z) in (-7..=7).flat_map(|x| (-7..=7).map(move |z| (x, z))) {
+        for (x, z) in grid(-7..=7, -7..=7) {
             (-2..5).for_each(|y| {
                 let is_lake = x > 3 && y == -1;
                 let block = if is_lake {
@@ -1337,7 +1338,7 @@ mod tests {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
         let middle = IVec3::Y * (made::GROUND + 1);
-        for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
+        for (x, z) in grid(-12..=12, -12..=12) {
             let ground = if x > -5 { Block::Water } else { Block::Stone };
             world.set(middle + IVec3::new(x, -2, z), Block::Stone);
             world.set(middle + IVec3::new(x, -1, z), ground);
@@ -1497,7 +1498,7 @@ mod tests {
     fn a_deer_only_runs_into_water_if_it_has_to_and_gets_out_where_its_near() {
         let (mut sim, middle) = bare();
         // Water all along the east, over a floor.
-        for (x, z) in (2..=12).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+        for (x, z) in grid(2..=12, -20..=20) {
             sim.world.put(middle + IVec3::new(x, -2, z), Block::Stone);
             sim.world.put(middle + IVec3::new(x, -1, z), Block::Water);
         }

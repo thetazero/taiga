@@ -224,6 +224,7 @@ impl Heat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
     use crate::heat::blocks::cells;
     use crate::made;
 
@@ -312,7 +313,7 @@ mod tests {
     fn sunlit(roof: Block, weather: &Weather) -> [f32; 2] {
         let mut world = made::world(1, 3);
         let p = world.prepare(0, 0).floor().as_ivec3();
-        for (x, z) in (-40..=40).flat_map(|x| (-40..=40).map(move |z| (x, z))) {
+        for (x, z) in grid(-40..=40, -40..=40) {
             (0..60).for_each(|y| world.set(p + IVec3::new(x, y, z), Block::Air));
             world.set(p + IVec3::new(x, 9, z), Block::Dirt);
             world.set(p + IVec3::new(x, 12, z), roof);

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use taiga_sim::block::THIN_LOG;
 use taiga_sim::chunk::HEIGHT;
 use taiga_sim::generate::{Species, TREE_CELL};
+use taiga_sim::grid::grid;
 use taiga_sim::land::{Afar, Rock};
 use taiga_sim::torus::wrap_cell;
 use taiga_sim::{Block, ChunkPos, FAR_VIEW, Land};
@@ -367,7 +368,7 @@ struct Cells {
 impl Cells {
     fn new(land: &Land, origin: IVec3, width: i32) -> Self {
         let trees = width != TREE_CELL;
-        let all = || (-1..=CELLS).flat_map(|x| (-1..=CELLS).map(move |z| (x, z)));
+        let all = || grid(-1..=CELLS, -1..=CELLS);
         let corner = |x: i32, z: i32| (origin.x + x * width, origin.z + z * width);
         let sample = |(x, z)| {
             let (x, z) = corner(x, z);

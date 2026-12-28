@@ -3,6 +3,7 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, Point, RECIPES, Sim};
 
 const RADIUS: i32 = 4;
@@ -35,7 +36,7 @@ fn find(sim: &Sim, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
     let mut all = Vec::new();
     for pos in ChunkPos::containing(sim.player.pos).within(RADIUS - 1) {
         let chunk = sim.world.chunk(pos).unwrap();
-        for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+        for (x, z) in grid(0..16, 0..16) {
             all.extend(
                 (0..512).filter(|&y| is(chunk.get(x, y, z))).map(|y| IVec3::new(pos.x * 16 + x, y, pos.z * 16 + z)),
             );

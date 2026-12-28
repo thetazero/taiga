@@ -168,6 +168,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::animals::DECIDES;
+    use crate::grid::grid;
     use crate::paths::center;
     use crate::places::PlaceSet;
     use crate::{Item, TICK, made};
@@ -202,7 +203,7 @@ mod tests {
         let mut sim = made::sim(1, 2);
         sim.world.prepare(0, 0);
         let middle = IVec3::Y * (made::GROUND + 1);
-        for (x, z) in (-7..=7).flat_map(|x| (-7..=7).map(move |z| (x, z))) {
+        for (x, z) in grid(-7..=7, -7..=7) {
             (-3..12).for_each(|y| {
                 sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air })
             });

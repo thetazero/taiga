@@ -239,6 +239,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::damage::{Damage, Harm, Victim};
+    use crate::grid::grid;
     use crate::made;
     use crate::player::WALK_SPEED;
     use crate::senses::Who;
@@ -273,7 +274,7 @@ mod tests {
         let start = sim.player.pos;
         if deep {
             let p = start.floor().as_ivec3();
-            for (x, z) in (-2..=2).flat_map(|x| (-40..=4).map(move |z| (x, z))) {
+            for (x, z) in grid(-2..=2, -40..=4) {
                 sim.world.set(p + IVec3::new(x, 0, z), Block::Snow);
             }
         }
@@ -300,7 +301,7 @@ mod tests {
         {
             let mut sim = riding();
             let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::NEG_Z * 4;
-            for (x, y) in (-9..=9).flat_map(|x| (0..high).map(move |y| (x, y))) {
+            for (x, y) in grid(-9..=9, 0..high) {
                 sim.world.set(p + IVec3::new(x, y, 0), block);
             }
             (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&Input { jump, ..walk() }));
@@ -316,7 +317,7 @@ mod tests {
             let mut sim = riding();
             let start = sim.animals.all[0].pos;
             let p = start.floor().as_ivec3();
-            for (x, z) in (-2..=2).flat_map(|x| (-20..=2).map(move |z| (x, z))) {
+            for (x, z) in grid(-2..=2, -20..=2) {
                 sim.world.set(p + IVec3::new(x, 4, z), Block::Planks);
             }
             assert!(!sim.is_cramped(&sim.animals.all[0]));
@@ -555,7 +556,7 @@ mod tests {
     fn it_does_not_go_on_into_a_low_tunnel() {
         let mut sim = riding();
         let p = sim.animals.all[0].pos.floor().as_ivec3();
-        for (x, z) in (-1..=1).flat_map(|x| (-12..0).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -12..0) {
             (0..2).filter(|_| x != 0).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
             sim.world.set(p + IVec3::new(x, 2, z), Block::Stone);
         }

@@ -22,6 +22,7 @@ use crate::drops::Drop;
 use crate::ecology::{DAYS, UNSEEN};
 use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
+use crate::grid::grid;
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash, place_hash01};
 use crate::paths::{self, Aim, Through};
@@ -352,7 +353,7 @@ impl Lodge {
     /// The blocks that it's made of.
     fn blocks(&self, land: &Land) -> Vec<(IVec3, Block)> {
         let mut blocks = Vec::new();
-        for (dx, dz) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+        for (dx, dz) in grid(-4..=4, -4..=4) {
             let squared = dx * dx + dz * dz;
             if squared > 17 {
                 continue;
@@ -1457,7 +1458,7 @@ mod tests {
     fn no_lodge_is_begun_where_the_water_is_gone() {
         let mut sim = lake(1.5, 0);
         let way_in = sim.animals.ecology.lodges.places[0].surface();
-        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        for (x, z) in grid(-3..=3, -3..=3) {
             (-4..=0).for_each(|y| sim.world.set(way_in + IVec3::new(x, y, z), Block::Dirt));
         }
         sim.world.survey(usize::MAX);

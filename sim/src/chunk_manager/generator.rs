@@ -211,6 +211,7 @@ mod tests {
     use super::*;
     use crate::Sim;
     use crate::chunk::all_columns;
+    use crate::grid::grid;
     use std::collections::{HashMap, HashSet};
 
     const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -284,7 +285,7 @@ mod tests {
             let (mut food, mut rocks, mut sticks) = (0.0, 0, 0);
             for pos in ChunkPos::containing(sim.player.pos).within(8) {
                 let chunk = generate_new(seed, pos);
-                for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+                for (x, z) in grid(0..16, 0..16) {
                     for y in 48..160 {
                         match chunk.get(x, y, z) {
                             block if block.is_ripe_bush() => food += block.worth(),
@@ -391,7 +392,7 @@ mod tests {
     /// How much of the rock is copper ore, and how many nuggets there are, in a square of chunks.
     fn copper(seed: u32, from: ChunkPos, width: i32) -> (f32, u32) {
         let (mut rock, mut ore, mut nuggets) = (0, 0, 0);
-        for (x, z) in (0..width).flat_map(|x| (0..width).map(move |z| (x, z))) {
+        for (x, z) in grid(0..width, 0..width) {
             let chunk = generate_new(seed, ChunkPos::new(from.x + x, from.z + z));
             for (x, z) in all_columns() {
                 for block in chunk.column(x, z) {

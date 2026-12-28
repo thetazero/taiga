@@ -4,6 +4,7 @@ use crate::common::{self, load};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
+use taiga_sim::grid::grid;
 use taiga_sim::nests::{Egg, HATCHES, Nest};
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::torches::{Placed, TorchKind};
@@ -56,7 +57,7 @@ fn tame(animal: &mut Animal) {
 
 /// Put walls around the player and the animal, so near that it's always in reach, or take them down.
 fn pen(sim: &mut Sim, feet: IVec3, wall: Block) {
-    for (x, z) in (-2i32..=2).flat_map(|x| (-4i32..=1).map(move |z| (x, z))) {
+    for (x, z) in grid(-2i32..=2, -4i32..=1) {
         if x.abs() == 2 || [-4, 1].contains(&z) {
             (0..3).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), wall));
         }

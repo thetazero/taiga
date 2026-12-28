@@ -4,6 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::climate::{WINTER, YEAR};
 use taiga_sim::generate;
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage};
 
 const SAPLINGS: [Block; 4] = [Block::SpruceSapling, Block::BirchSapling, Block::PineSapling, Block::LarchSapling];
@@ -93,7 +94,7 @@ fn a_clearing_grows_back() {
         .map(|i| (i % 64 * 8 - 256, i / 64 * 8 - 256))
         .find(|&(x, z)| {
             let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
-            let trees = (-4..=4).flat_map(|dx| (-4..=4).map(move |dz| (dx, dz)));
+            let trees = grid(-4..=4, -4..=4);
             let trees = trees.filter(|(dx, dz)| sim.world.land.tree(cell(x) + dx, cell(z) + dz).is_some());
             let y = sim.world.land.ground(x, z);
             let flat = (-10..=10).all(|d| {

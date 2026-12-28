@@ -161,12 +161,13 @@ fn cells(stresses: &Places<IVec3, f32>) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taiga_sim::grid::grid;
 
     #[test]
     fn a_change_is_noticed_in_every_chunk_that_it_reaches() {
         for at in (0..SIZE).map(|v| IVec3::new(v, 60, SIZE - 1 - v)) {
             let found: HashSet<_> = in_reach(at).collect();
-            let reached = (-REACH..=REACH).flat_map(|x| (-REACH..=REACH).map(move |z| (x, z)));
+            let reached = grid(-REACH..=REACH, -REACH..=REACH);
             let reached: HashSet<_> = reached.map(|(x, z)| ChunkPos::of_block(at.x + x, at.z + z)).collect();
             assert!(found == reached, "{at}");
         }

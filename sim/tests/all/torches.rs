@@ -3,6 +3,7 @@ use glam::{IVec3, Vec3};
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::{Species, TREE_CELL};
+use taiga_sim::grid::grid;
 use taiga_sim::places::same;
 use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{
@@ -161,7 +162,7 @@ fn made_of_bark_peeled_off_birches() {
     wait(&mut sim, 20.0);
     sim.animals.spawning = false;
     sim.animals.all.clear();
-    let cells = (-10..10).flat_map(|x| (-10..10).map(move |z| (x, z)));
+    let cells = grid(-10..10, -10..10);
     let p = sim.player.pos.floor().as_ivec3() / TREE_CELL;
     let trees = cells.filter_map(|(x, z)| sim.world.land.tree(p.x + x, p.z + z));
     let birch = trees.into_iter().find(|t| {
@@ -206,13 +207,13 @@ fn made_of_bark_peeled_off_birches() {
 fn held_torches_scare_wolves() {
     for torch in [true, false] {
         let (mut sim, feet) = in_room();
-        for (x, z) in (-20..=20).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+        for (x, z) in grid(-20..=20, -20..=20) {
             sim.world.set(feet + IVec3::new(x, -1, z), Block::Stone);
             (0..30).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Air));
         }
         // Over the wolves and the player, so that no rain gets to it. Nothing holds it up.
         sim.collapses = false;
-        for (x, z) in (-20..=20).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+        for (x, z) in grid(-20..=20, -20..=20) {
             sim.world.set(feet + IVec3::new(x, 5, z), Block::Stone);
         }
         sim.time = DAY * 23.0 / 24.0;

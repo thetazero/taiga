@@ -91,6 +91,7 @@ pub(crate) fn lay(seed: u32, chunk: &mut Chunk, pos: ChunkPos) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
 
     const ALL: [Block; 4] = [Block::Stone, Block::Granite, Block::Slate, Block::Limestone];
 
@@ -106,7 +107,7 @@ mod tests {
     #[test]
     fn layers_go_on_to_the_side_but_tilt() {
         let at = |x: i32, y: i32| Column::new(1, x, 40).at(y);
-        let places = || (0..300).flat_map(|x| (20..120).map(move |y| (x, y)));
+        let places = || grid(0..300, 20..120);
         let like = |dx: i32, dy: i32| places().filter(|&(x, y)| at(x, y) == at(x + dx, y + dy)).count();
         assert!(like(1, 0) > like(0, 1), "they're flat rather than upright");
         assert!(like(1, 0) < places().count() - 100, "they aren't quite flat");

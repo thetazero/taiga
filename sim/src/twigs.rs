@@ -44,6 +44,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::climate::{WINTER, YEAR};
+    use crate::grid::grid;
     use crate::snow::lets_snow_by;
     use crate::{DAY, made};
 
@@ -91,7 +92,7 @@ mod tests {
         world.prepare(0, 0);
         let ground = IVec3::new(7, world.highest(7, 7), 7);
         (1..=8).for_each(|up| world.set(ground + IVec3::Y * up, Block::ThinBirchLog));
-        let around = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z)));
+        let around = grid(-2..=2, -2..=2);
         for (x, z) in around.clone() {
             (5..=10).map(|up| ground + IVec3::new(x, up, z)).for_each(|p| {
                 if world.at(p) == Some(Block::Air) {

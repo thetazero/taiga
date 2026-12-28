@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::grid::grid;
 use taiga_sim::{Animal, Block, DAY, Input, Point, Sim, Sound};
 
 const DAYTIME: f64 = 12.0 / 24.0 * DAY;
@@ -60,7 +61,7 @@ fn the_young_are_fed_by_their_mother() {
 fn a_roof_keeps_prey_safe() {
     let (mut sim, feet) = clearing(NIGHT);
     add(&mut sim, Kind::Owl, feet, [0, 8, 0], 0.5);
-    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+    for (x, z) in grid(-1..=1, -1..=1) {
         for y in 0..2 {
             if (x, z) != (0, 0) || y == 1 {
                 sim.world.set(feet + IVec3::new(x - 7, y, z - 5), Block::Planks);
@@ -76,7 +77,7 @@ fn a_roof_keeps_prey_safe() {
 fn owls_take_what_they_get_at_rather_than_wait_for_what_is_under_a_roof() {
     let (mut sim, feet) = clearing(NIGHT);
     add(&mut sim, Kind::Owl, feet, [0, 8, 0], 0.5);
-    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+    for (x, z) in grid(-1..=1, -1..=1) {
         for y in 0..2 {
             if (x, z) != (0, 0) || y == 1 {
                 sim.world.set(feet + IVec3::new(x - 7, y, z - 5), Block::Planks);
@@ -96,7 +97,7 @@ fn eagles_fish_but_not_under_ice() {
         let (mut sim, feet) = clearing(DAYTIME);
         let (from, to) = (feet - IVec3::new(12, 5, 12), feet - IVec3::new(2, 1, 2));
         let fill = |sim: &mut Sim, from: IVec3, block: Block| {
-            for (x, z) in (from.x..=to.x).flat_map(|x| (from.z..=to.z).map(move |z| (x, z))) {
+            for (x, z) in grid(from.x..=to.x, from.z..=to.z) {
                 (from.y..=to.y).for_each(|y| sim.world.set(IVec3::new(x, y, z), block));
             }
         };

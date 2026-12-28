@@ -8,6 +8,7 @@
 use crate::Block;
 use crate::dark;
 use crate::generate::{self, WATER_LEVEL, bare_ground};
+use crate::grid::grid;
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{along, mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
 use crate::world::START;
@@ -219,7 +220,7 @@ impl Part {
     fn columns(&self, reach: f32) -> impl Iterator<Item = (i32, i32)> + use<> {
         let low = (self.ends[0].min(self.ends[1]) - reach).floor().as_ivec2();
         let high = (self.ends[0].max(self.ends[1]) + reach).ceil().as_ivec2();
-        (low.x..=high.x).flat_map(move |x| (low.y..=high.y).map(move |z| (x, z)))
+        grid(low.x..=high.x, low.y..=high.y)
     }
 
     /// How far from its middle it gets at most, in blocks.
@@ -696,7 +697,7 @@ mod tests {
 
     #[test]
     fn what_would_fall_is_only_what_is_far_from_walls_or_hangs() {
-        let square = |wide: i32| (0..wide).flat_map(|x| (0..wide).map(move |z| (x, z))).collect::<HashSet<_>>();
+        let square = |wide: i32| grid(0..wide, 0..wide).collect::<HashSet<_>>();
         let none = HashSet::default();
         let reach = stress::REACH;
         assert!(too_far(&square(2 * reach), &none).is_empty());
@@ -709,19 +710,19 @@ mod tests {
     #[test]
     fn a_bump_in_a_ceiling_is_loose_with_all_of_it_that_hangs() {
         // Two high, over the middle of a room, with a layer that's as low beside it only further up.
-        let room = (0..3).flat_map(|x| (0..3).map(move |z| (x, z)));
+        let room = grid(0..3, 0..3);
         let spans = room.map(|at| (at, [0, if at == (1, 1) { 2 } else { 4 }]));
         assert_eq!(loose(spans), [((1, 1), 3), ((1, 1), 4)]);
     }
 
     #[test]
     fn rooms_are_level_in_the_middle_and_uneven_by_the_walls() {
-        let columns = || (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z)));
+        let columns = || grid(-12..=12, -12..=12);
         let (mut floors, mut ceilings) = (0, 0);
         for seed in 0..20 {
             let room = Part::room(Vec2::ZERO, 60, 5.0, 5.0, |i| place_hash01(seed, i as i32, 0));
             let of = |(x, z): (i32, i32)| room.hollow(seed, x, z);
-            let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z)));
+            let around = grid(-1..=1, -1..=1);
             assert!(around.filter_map(of).filter(|h| h.0 == 60 && h.1 > 62).count() == 9, "one can lie there");
             let all: Vec<_> = columns().filter_map(of).collect();
             let distinct = |of: fn(&(i32, i32)) -> i32| all.iter().map(of).collect::<HashSet<_>>().len();

@@ -852,6 +852,7 @@ impl Animal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
     use crate::{Block, made};
 
     #[test]
@@ -1005,7 +1006,7 @@ mod tests {
         let mut sim = robin_far_from_trees(45);
         let mut robin = sim.animals.all.remove(0);
         let from = robin.pos;
-        for (x, z) in (6..100).flat_map(|x| (-100..100).map(move |z| (x, z))) {
+        for (x, z) in grid(6..100, -100..100) {
             if let Some(ground) = sim.world.ground(x, z) {
                 (1..=2).for_each(|up| sim.world.set(IVec3::new(x, ground + up, z), Block::Water));
             }

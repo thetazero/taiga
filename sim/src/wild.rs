@@ -499,6 +499,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
     use crate::made;
 
     fn settled() -> World {
@@ -605,7 +606,7 @@ mod tests {
             world.set(IVec3::new(x, 200, z), if is_bare { earth } else { around });
             (201..HEIGHT).for_each(|y| world.set(IVec3::new(x, y, z), Block::Air));
         }
-        let columns = (-out..=out).flat_map(|x| (-out..=out).map(move |z| (x, z)));
+        let columns = grid(-out..=out, -out..=out);
         columns.map(|(x, z)| IVec3::new(8 + x, 200, 8 + z)).collect()
     }
 

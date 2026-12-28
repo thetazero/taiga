@@ -2,6 +2,7 @@
 
 use crate::common;
 use glam::IVec3;
+use taiga_sim::grid::grid;
 use taiga_sim::torus::wrap;
 use taiga_sim::{Block, DAY, Input, Sim, made};
 
@@ -58,7 +59,7 @@ fn wet(sim: &Sim, columns: &[(i32, i32)]) -> usize {
 
 /// The wet columns in a square, above the lakes.
 fn river(sim: &Sim, (x, z): (i32, i32), far: i32) -> Vec<(i32, i32)> {
-    let all = (x - far..x + far).flat_map(|x| (z - far..z + far).map(move |z| (x, z)));
+    let all = grid(x - far..x + far, z - far..z + far);
     all.filter(|&(x, z)| sim.world.land.is_wet(x, z) && sim.world.land.level(x, z) > 50).collect()
 }
 
@@ -85,7 +86,7 @@ fn rivers_go_on_as_they_were_left() {
     assert!(after * 10 > before * 7, "{after} of {before} still run");
 
     go(&mut sim, made::RIVER, -30);
-    for (x, z) in (160..=240).flat_map(|x| (-44..=-42).map(move |z| (x, z))) {
+    for (x, z) in grid(160..=240, -44..=-42) {
         let ground = sim.world.land.ground(x, z);
         (ground + 1..=64).for_each(|y| sim.world.set(IVec3::new(x, y, z), Block::Stone));
     }
@@ -106,7 +107,7 @@ fn canals_stay_wet_far_away() {
     let before = river(&sim, (made::RIVER, -90), 8);
     assert!(before.len() > 20, "{}", before.len());
     for (from, to) in common::canal() {
-        for (x, z) in (from.x..=to.x).flat_map(|x| (from.z..=to.z).map(move |z| (x, z))) {
+        for (x, z) in grid(from.x..=to.x, from.z..=to.z) {
             (from.y..=to.y).for_each(|y| sim.world.set(IVec3::new(x, y, z), Block::Air));
         }
     }

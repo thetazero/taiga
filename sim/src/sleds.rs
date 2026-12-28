@@ -1115,6 +1115,7 @@ mod tests {
     use super::*;
     use crate::Metal;
     use crate::food::CRATE_HOLDS;
+    use crate::grid::grid;
     use crate::player::WALK_SPEED;
     use crate::rails::resists;
     use crate::tame::PULLS;
@@ -1155,7 +1156,7 @@ mod tests {
     fn a_full_crate_lands_near_the_player_and_not_against_the_sled() {
         let mut sim = crate::made::sim(1, 1);
         let p = IVec3::Y * (crate::made::GROUND + 20);
-        for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+        for (x, z) in grid(-8..=8, -8..=8) {
             sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
         }
         let at = |x: i32| (p + IVec3::X * x).as_vec3() + Vec3::new(0.5, GAP, 0.5);

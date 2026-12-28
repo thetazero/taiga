@@ -11,6 +11,7 @@ use crate::caves::{self, Cave, Guess};
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::dark;
 use crate::generate::{ground, under_bridge};
+use crate::grid::grid;
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
 use crate::rock;
@@ -640,7 +641,7 @@ impl<'a> Digger<'a> {
     /// Fill what's hollow up to so far from a column that stands. It's wider at the foot and at the ceiling.
     fn thicken(&mut self, (x, z): (i32, i32), wide: f32) {
         const REACH: i32 = 4;
-        for (dx, dz) in (-REACH..=REACH).flat_map(|dx| (-REACH..=REACH).map(move |dz| (dx, dz))) {
+        for (dx, dz) in grid(-REACH..=REACH, -REACH..=REACH) {
             let at = (x + dx, z + dz);
             let ragged = 0.6 * noise_over(self.seed ^ 0xD18, at.0 as f32, at.1 as f32, 3.0);
             let far = (dx as f32).hypot(dz as f32) + ragged - wide;
@@ -1020,7 +1021,7 @@ fn flares(height: i32, far: f32) -> [i32; 2] {
 /// What's hollow in the columns of a box that's so much bigger on every side.
 fn columns(low: Vec2, high: Vec2, by: f32, hollow: impl Fn(Vec2) -> Vec<Span>) -> Columns {
     let (low, high) = ((low - by).floor().as_ivec2(), (high + by).ceil().as_ivec2());
-    let all = (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| (x, z)));
+    let all = grid(low.x..=high.x, low.y..=high.y);
     all.flat_map(|(x, z)| hollow(Vec2::new(x as f32, z as f32)).into_iter().map(move |span| ((x, z), span))).collect()
 }
 
@@ -1072,7 +1073,7 @@ mod tests {
     fn few_caves_go_on_far_down() {
         // As many cells as in 2,000 blocks by 2,000.
         let across = 2000 / caves::CELL;
-        let cells = (0..across).flat_map(|x| (0..across).map(move |z| (x, z)));
+        let cells = grid(0..across, 0..across);
         let may = cells.filter(|&(x, z)| luck(1, x, z) < RARE).count();
         assert!((1..12).contains(&may), "{may}");
     }
@@ -1107,7 +1108,7 @@ mod tests {
         let halls = (0..40).flat_map(|x| (0..40).map(move |z| ((x, z), 20))).collect();
         let system = System { halls, webbed: vec![IVec3::new(20, 20, 20)], ..empty() };
         let count = |range: std::ops::Range<f32>| {
-            let cells = (0..40).flat_map(|x| (0..40).map(move |z| (x, z)));
+            let cells = grid(0..40, 0..40);
             let cells = cells.filter(|&(x, z)| range.contains(&((x - 20) as f32).hypot((z - 20) as f32)));
             let each: Vec<_> = cells.map(|at| system.webs(1, at, 20, [20, 30]).iter().flatten().count()).collect();
             each.iter().sum::<usize>() as f32 / each.len() as f32

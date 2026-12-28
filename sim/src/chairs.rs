@@ -70,6 +70,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::block::WAYS;
+    use crate::grid::grid;
     use crate::{Input, Item, Player, made};
 
     /// A chair with its back to the north, on a floor in the air, and the player in it.
@@ -78,7 +79,7 @@ mod tests {
         sim.collapses = false;
         let p = IVec3::new(0, 120, 0);
         sim.world.prepare(0, 0);
-        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        for (x, z) in grid(-3..=3, -3..=3) {
             sim.world.set(p + IVec3::new(x, -1, z), Block::Planks);
         }
         sim.world.set(p, Block::PineChair);

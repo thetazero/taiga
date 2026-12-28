@@ -366,6 +366,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::DAY;
+    use crate::grid::grid;
 
     /// A chunk that's bare, and was left and came back to like that, with a house without walls. Returns where that is, on
     /// the ground in the middle of a side.
@@ -374,7 +375,7 @@ mod tests {
         let p = world.prepare(0, 0).floor().as_ivec3();
         let pos = ChunkPos::of_block(p.x, p.z);
         let corner = IVec3::new(pos.x * SIZE + 4, world.highest(pos.x * SIZE + 7, pos.z * SIZE + 7), pos.z * SIZE + 4);
-        for (x, z) in (-2..9).flat_map(|x| (-2..9).map(move |z| (x, z))) {
+        for (x, z) in grid(-2..9, -2..9) {
             for y in -8..=8 {
                 let is_roof = y == 4 && (0..7).contains(&x) && (0..7).contains(&z);
                 let ground = if y <= 0 { Block::Stone } else { Block::Air };

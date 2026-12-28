@@ -9,6 +9,7 @@
 use crate::Block;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
+use crate::grid::grid;
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{along, hash01, mix, noise, noise_over, smoothstep};
 use crate::overview::Progress;
@@ -433,7 +434,7 @@ fn squares(from: Vec2, to: Vec2, far: f32, width: i32) -> impl Iterator<Item = C
         let middle = corner_of(*square, width);
         middle.distance(from.lerp(to, along([from, to], middle))) < far + width as f32 * 0.71
     };
-    (low.x..=high.x).flat_map(move |x| (low.y..=high.y).map(move |z| (x, z))).filter(near)
+    grid(low.x..=high.x, low.y..=high.y).filter(near)
 }
 
 /// The tile that a place in the middle of the world is in.
@@ -961,7 +962,7 @@ impl Deep {
         let far = lake.reach() * 1.4 + SIZE as f32;
         let [low, high] = [middle - far, middle + far].map(|p| (p / SIZE as f32).floor().as_ivec2());
         let is_wet = |x: f32, z: f32| lake.away(short(bend(seed, Vec2::new(x, z)) - lake.middle)) < -1.0;
-        for (x, z) in (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| (x, z))) {
+        for (x, z) in grid(low.x..=high.x, low.y..=high.y) {
             let corner = Vec2::new(x as f32, z as f32) * SIZE as f32;
             let at = |i: i32| (i as f32 + 0.5) * (SIZE / LOOKS) as f32;
             if lake.smooth(short(bend(seed, corner + SIZE as f32 / 2.0) - lake.middle)) > lake.half * 0.4 + SIZE as f32

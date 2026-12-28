@@ -1427,6 +1427,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
 
     #[test]
     fn only_waves_are_unusual() {
@@ -1464,7 +1465,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let p = IVec3::Y * (made::GROUND + 20);
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             (-1..=3).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
         }
         (1..=3).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
@@ -1515,7 +1516,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let p = IVec3::Y * (made::GROUND + 20);
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             (-1..=2).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
         }
         // A trunk and a column of water beside it, the lower half of both wet.
@@ -1543,7 +1544,7 @@ mod tests {
             let mut sim = made::sim(1, 1);
             sim.world.prepare(0, 0);
             let p = IVec3::Y * (made::GROUND + 20);
-            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            for (x, z) in grid(-1..=1, -1..=1) {
                 (-1..=2).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
             }
             let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1570,7 +1571,7 @@ mod tests {
         sim.world.prepare(0, 0);
         // A trench full of water.
         let trench = IVec3::new(2, made::GROUND + 20, 8);
-        for (x, z) in (-1..=12).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=12, -1..=1) {
             (-1..=0).for_each(|y| sim.world.set(trench + IVec3::new(x, y, z), Block::Stone));
         }
         for x in 0..=11 {
@@ -1605,7 +1606,7 @@ mod tests {
         sim.world.prepare(0, 0);
         // A pit full of water at one end of a slab of stone.
         let pit = IVec3::new(4, made::GROUND + 20, 8);
-        for (x, z) in (-1..=8).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=8, -1..=1) {
             (-1..=0).for_each(|y| sim.world.set(pit + IVec3::new(x, y, z), Block::Stone));
         }
         let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1662,7 +1663,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let pit = IVec3::new(8, made::GROUND + 20, 8);
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             (-1..=0).for_each(|y| sim.world.set(pit + IVec3::new(x, y, z), Block::Stone));
         }
         let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1686,7 +1687,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let p = IVec3::Y * (made::GROUND + 20);
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             (-1..=2).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
         }
         let cells = [p, p + IVec3::Y];
@@ -1709,7 +1710,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let p = IVec3::Y * (made::GROUND + 20);
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             (-1..=DEEP).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
         }
         let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1729,7 +1730,7 @@ mod tests {
             let mut sim = made::sim(1, 1);
             sim.world.prepare(0, 0);
             let p = IVec3::Y * (made::GROUND + 20);
-            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            for (x, z) in grid(-1..=1, -1..=1) {
                 (-1..=9).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
             }
             let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1756,7 +1757,7 @@ mod tests {
             let mut sim = made::sim(1, 1);
             sim.world.prepare(0, 0);
             let p = IVec3::Y * (made::GROUND + 20);
-            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            for (x, z) in grid(-1..=1, -1..=1) {
                 (-1..=5).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
             }
             let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1861,7 +1862,7 @@ mod tests {
                 tick(&mut sim, -30, 1);
             }
             if dams {
-                for (x, y) in (180..=220).flat_map(|x| (45..=64).map(move |y| (x, y))) {
+                for (x, y) in grid(180..=220, 45..=64) {
                     sim.world.set(IVec3::new(x, y, row + 1), Block::Stone);
                 }
             }

@@ -3,6 +3,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::WINTER;
 use taiga_sim::dragons::{Attack, Strike};
+use taiga_sim::grid::grid;
 use taiga_sim::kills::Grip;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, DAY, Input, Point, Sim, TICK};
@@ -16,7 +17,7 @@ fn field(years: f32, food: f32, off: f32) -> (Sim, IVec3) {
     common::settle(&mut sim);
     sim.time = 0.5 * DAY;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-60..=60).flat_map(|x| (-60..=60).map(move |z| (x, z))) {
+    for (x, z) in grid(-60..=60, -60..=60) {
         for y in -2..30 {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
         }

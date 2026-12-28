@@ -850,6 +850,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
     use crate::torus::AROUND;
 
     #[test]
@@ -1089,7 +1090,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 2);
         sim.world.prepare(0, 0);
         let middle = IVec3::Y * (crate::made::GROUND + 1);
-        for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
+        for (x, z) in grid(-12..=12, -12..=12) {
             for y in -5..12 {
                 sim.world.set(middle + IVec3::new(x, y, z), if y < x.max(0) / 2 { Block::Dirt } else { Block::Air });
             }

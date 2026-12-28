@@ -10,6 +10,7 @@ use crate::chunk::{ChunkPos, SIZE, in_chunk};
 use crate::climate::latitude;
 use crate::dragons;
 use crate::generate;
+use crate::grid::grid;
 use crate::noise::{hash, hash01, noise_over, place_hash01};
 use crate::ranks::Sorts;
 use crate::torus::{AROUND, closest};
@@ -63,7 +64,7 @@ fn fits(ground: Grounds, (x, z): (i32, i32)) -> Option<(i32, i32)> {
         return None;
     }
     let (mut low, mut high) = (i32::MAX, i32::MIN);
-    for (dx, dz) in (0..PATCH).flat_map(|dx| (0..PATCH).map(move |dz| (dx, dz))) {
+    for (dx, dz) in grid(0..PATCH, 0..PATCH) {
         let y = ground(x + dx, z + dz);
         (low, high) = (low.min(y), high.max(y));
         if low < HIGH || high - low > UNEVEN {
@@ -76,7 +77,7 @@ fn fits(ground: Grounds, (x, z): (i32, i32)) -> Option<(i32, i32)> {
 /// The middle of the most level patch of a chunk where a dragon can nest. It's over the highest column there, as something
 /// that big can't get lower.
 fn site(pos: ChunkPos, ground: Grounds) -> Option<IVec3> {
-    let patches = (0..=SIZE - PATCH).flat_map(|x| (0..=SIZE - PATCH).map(move |z| (x, z)));
+    let patches = grid(0..=SIZE - PATCH, 0..=SIZE - PATCH);
     let fit = patches.filter_map(|p| Some((fits(ground, p)?, p)));
     let ((_, high), (x, z)) = fit.min_by_key(|((uneven, _), _)| *uneven)?;
     Some(IVec3::new(pos.x * SIZE + x + PATCH / 2, high + 1, pos.z * SIZE + z + PATCH / 2))

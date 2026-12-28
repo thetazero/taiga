@@ -103,6 +103,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
     use glam::Vec3;
 
     use crate::{Action, Input, Item, made};
@@ -122,7 +123,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.collapses = false;
         let p = IVec3::new(0, made::GROUND + 20, 0);
-        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        for (x, z) in grid(-3..=3, -3..=3) {
             (0..4).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Air));
             sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
         }

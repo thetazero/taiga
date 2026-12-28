@@ -10,6 +10,7 @@ use super::{Region, Regions, SIDE, index, leaves};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::ChunkPos;
+use crate::grid::grid;
 use crate::hash::HashMap;
 
 /// How far off a region beside one's own is looked for, in chunks.
@@ -132,7 +133,7 @@ impl Regions {
     /// The middle of the nearest chunk of a part that one can be in the middle of.
     pub(super) fn nearest_in(&self, kind: usize, part: Part, at: Flat) -> Option<Flat> {
         let from = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-        let all = (-FAR..=FAR).flat_map(|x| (-FAR..=FAR).map(move |z| (x, z)));
+        let all = grid(-FAR..=FAR, -FAR..=FAR);
         let mut all: Vec<_> = all.map(|(x, z)| (x * x + z * z, index(from.x + x, from.z + z))).collect();
         all.sort_unstable();
         all.into_iter().map(|(_, i)| middle(i)).find(|at| self.part_here(kind, *at) == Some(part))

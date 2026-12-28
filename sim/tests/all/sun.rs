@@ -2,6 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, Crop, DAY, Input, Point, Sim, Sown, Weather};
 
 /// When the sunniest day begins of a few after some day.
@@ -22,7 +23,7 @@ fn room(roof: Block) -> (Sim, IVec3, f64) {
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     let day = sunny(&sim, 1);
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-30..=30).flat_map(|x| (-30..=30).map(move |z| (x, z))) {
+    for (x, z) in grid(-30..=30, -30..=30) {
         (0..30).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Air));
         (-3..0).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Dirt));
     }

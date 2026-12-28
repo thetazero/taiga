@@ -12,6 +12,7 @@ use crate::chunk_manager::{Filed, Stored};
 use crate::currents::{self, Borders, Within};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::giants;
+use crate::grid::grid;
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::{self, Lair};
 use crate::overview::Progress;
@@ -544,7 +545,7 @@ impl Survey {
             return Vec::new();
         }
         let bottom = (low - (high - low)).max(0);
-        let squares = (0..SIZE / ROCK).flat_map(|x| (0..SIZE / ROCK).map(move |z| (x, z)));
+        let squares = grid(0..SIZE / ROCK, 0..SIZE / ROCK);
         let middles = squares.map(|(x, z)| (x * ROCK + ROCK / 2, z * ROCK + ROCK / 2));
         middles.map(|(x, z)| Rock::of(chunk.column(x, z), columns[nth_column(x, z)].ground.into(), bottom)).collect()
     }
@@ -1113,7 +1114,7 @@ mod tests {
             for pos in ChunkPos::new(seed as i32 * 40, 0).within(6) {
                 world.make_chunk(pos);
                 let cells = SIZE / TREE_CELL;
-                for (x, z) in (0..cells).flat_map(|x| (0..cells).map(move |z| (x, z))) {
+                for (x, z) in grid(0..cells, 0..cells) {
                     let cell = (pos.x * cells + x, pos.z * cells + z);
                     assert_eq!(land.tree(cell.0, cell.1), generated.tree(cell.0, cell.1));
                 }
@@ -1383,7 +1384,7 @@ mod tests {
     fn felled_trees_are_gone_from_afar() {
         let (mut sim, ground) = start();
         let cells = |pos: ChunkPos| {
-            let all = (0..4).flat_map(|x| (0..4).map(move |z| (x, z)));
+            let all = grid(0..4, 0..4);
             all.map(move |(x, z)| (pos.x * 4 + x, pos.z * 4 + z))
         };
         let mut trees = ChunkPos::of_block(ground.x, ground.z)

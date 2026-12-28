@@ -3,6 +3,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::grid::grid;
 use taiga_sim::{Animal, Block, ChunkPos, DAY, Input, Sim, Weather};
 
 /// When it's the closest to this cold where the player starts, and for a while after.
@@ -111,7 +112,7 @@ fn walls_and_closed_doors_stop_it() {
 fn it_gets_over_low_snow_under_branches() {
     let (mut sim, feet) = flat(-50.0);
     // The only way to the player is between walls.
-    for (x, y) in (3..=14).flat_map(|x| (0..4).map(move |y| (x, y))) {
+    for (x, y) in grid(3..=14, 0..4) {
         for z in [-1, 1] {
             sim.world.set(feet + IVec3::new(x, y, z), Block::Planks);
         }
@@ -169,7 +170,7 @@ fn a_fire_draws_it_and_a_bigger_one_keeps_it_farther_away() {
     let mut near = Vec::new();
     for across in [1, 3] {
         let (mut sim, feet) = flat(-50.0);
-        for (x, z) in (0..across).flat_map(|x| (0..across).map(move |z| (x, z))) {
+        for (x, z) in grid(0..across, 0..across) {
             let fire = feet + IVec3::new(-x, 0, z - across / 2);
             sim.world.set(fire, Block::LitCampfire);
             sim.fires.insert(fire, 500.0);

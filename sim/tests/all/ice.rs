@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::grid::grid;
 use taiga_sim::heat::Water;
 use taiga_sim::places::same;
 use taiga_sim::snow::Past;
@@ -59,7 +60,7 @@ fn there_is_no_ice_in_summer() {
             let p = shallows();
             go(&mut sim, p);
             let sim = reload(&sim, p);
-            for (dx, dz) in (-16..16).flat_map(|x| (-16..16).map(move |z| (x, z))) {
+            for (dx, dz) in grid(-16..16, -16..16) {
                 let block = sim.world.at(p + IVec3::new(dx, 0, dz));
                 assert!(!block.is_some_and(|b| b.is_ice() || b == Block::ThinIce), "seed {seed}, {}", time / DAY);
             }
@@ -78,7 +79,7 @@ fn snow_never_floats_on_water() {
         let mut later = reload(&sim, p);
         later.time += DAY;
         for sim in [&sim, &reload(&later, p)] {
-            for (x, z) in (-16..16).flat_map(|x| (-16..16).map(move |z| (x, z))) {
+            for (x, z) in grid(-16..16, -16..16) {
                 let q = p + IVec3::new(x, 0, z);
                 if sim.world.at(q).is_some_and(Block::is_water) {
                     assert!(!sim.world.at(q + IVec3::Y).is_some_and(Block::is_snow), "day {day} at {q}");
@@ -151,7 +152,7 @@ fn a_fire_in_a_hut_thaws_the_ice() {
     for _ in 0..30 {
         run(&mut sim, 48.0);
         // Shoveled, or the roof gives way.
-        for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        for (x, z) in grid(-2..=2, -2..=2) {
             (5..8).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Air));
         }
         if at(&sim, p - IVec3::X).is_water() {
@@ -192,7 +193,7 @@ fn ice_stays_where_it_froze_until_it_melts() {
     // The pond drains into a hollow under it, which would fall in.
     sim.collapses = false;
     let (x, z) = (made::POND.x, made::POND.y);
-    for (dx, dz) in (-9..=9).flat_map(|dx| (-9..=9).map(move |dz| (dx, dz))) {
+    for (dx, dz) in grid(-9..=9, -9..=9) {
         for y in 20..ice[0].y - 1 {
             sim.world.set(IVec3::new(x + dx, y, z + dz), Block::Air);
         }
@@ -256,7 +257,7 @@ fn use_once(sim: &mut Sim) {
 
 /// Without snow, and with nothing else over it.
 fn clear_over(sim: &mut Sim, p: IVec3) {
-    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+    for (x, z) in grid(-3..=3, -3..=3) {
         (1..6).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Air));
     }
 }

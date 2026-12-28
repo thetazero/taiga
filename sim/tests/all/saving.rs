@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 use taiga_sim::climate::WINTER;
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, Chest, Input, Item, Sim, Stage, Store};
 
 /// A file for a test, which isn't there yet.
@@ -232,7 +233,7 @@ fn trodden(chunks: i32) -> Sim {
     sim.player.pos = sim.world.prepare(0, 0);
     for i in 0..chunks {
         let (x, z) = (i % 200 * 16 - 1600, i / 200 * 16 - 1600);
-        for (dx, dz) in (0..16).flat_map(|dx| (0..16).map(move |dz| (dx, dz))) {
+        for (dx, dz) in grid(0..16, 0..16) {
             sim.world.set(IVec3::new(x + dx, 100, z + dz), Block::of_snow(1 + (dx * dz % 7) as u8));
         }
     }

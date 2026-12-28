@@ -5,6 +5,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::forage::stumps_in;
 use crate::generate::{GIANT_REACH, Species, Tree, size_in};
 use crate::giants::{self, GOOD_SOIL, LEAST_GIANT, ROOM};
+use crate::grid::grid;
 use crate::land::Made;
 use crate::noise::{place_hash, place_hash01};
 use crate::places::{PlaceSet, Places, same};
@@ -302,7 +303,7 @@ pub(crate) fn around(pos: ChunkPos) -> impl Iterator<Item = ChunkPos> {
 }
 
 fn square(reach: i32) -> impl Iterator<Item = (i32, i32)> {
-    (-reach..=reach).flat_map(move |x| (-reach..=reach).map(move |z| (x, z)))
+    grid(-reach..=reach, -reach..=reach)
 }
 
 impl World {

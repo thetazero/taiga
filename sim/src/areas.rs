@@ -114,6 +114,7 @@ fn cleft(seed: u32, middle: Vec2) -> Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
 
     const ALL: [Area; 5] = [Area::Plain, Area::Fallen, Area::Clefts, Area::Muddy, Area::Ice];
 
@@ -133,7 +134,7 @@ mod tests {
 
     #[test]
     fn one_gets_by_over_rocks_and_ice() {
-        for (x, z) in (0..80).flat_map(|x| (0..80).map(move |z| (x, z))) {
+        for (x, z) in grid(0..80, 0..80) {
             let room = 2 + (x + z) % 14;
             let rocks = rocks(1, (x, z), room);
             assert!(rocks == 0 || room - rocks >= 3);

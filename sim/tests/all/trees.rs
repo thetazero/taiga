@@ -3,6 +3,7 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::generate::{Species, TREE_CELL, Tree};
+use taiga_sim::grid::grid;
 use taiga_sim::places::same;
 use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, Point, RECIPES, Sim};
 
@@ -40,7 +41,7 @@ fn hold(sim: &mut Sim, tool: Item) {
 fn near(sim: &Sim, species: Species) -> Tree {
     let cell = |v: f32| (v as i32).div_euclid(TREE_CELL);
     let (x, z) = (cell(sim.player.pos.x.raw()), cell(sim.player.pos.z.raw()));
-    let mut cells: Vec<_> = (-120..120).flat_map(|dx| (-120..120).map(move |dz| (dx, dz))).collect();
+    let mut cells: Vec<_> = grid(-120..120, -120..120).collect();
     cells.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
     cells
         .into_iter()

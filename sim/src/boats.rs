@@ -1532,6 +1532,7 @@ mod tests {
     use super::*;
     use crate::TICK_RATE;
     use crate::food::CRATE_HOLDS;
+    use crate::grid::grid;
 
     /// One that's finished, afloat.
     fn built(widths: &[usize], hull: Hull) -> Boat {
@@ -1615,7 +1616,7 @@ mod tests {
     fn keels_take_the_place_of_junk_but_not_of_what_is_worth_having() {
         let mut sim = crate::made::sim(1, 1);
         let p = IVec3::Y * (crate::made::GROUND + 20);
-        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        for (x, z) in grid(-3..=3, -3..=3) {
             sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
         }
         sim.inventory.add(Item::Keel, 2);
@@ -1635,7 +1636,7 @@ mod tests {
     fn settled(widths: &[usize], depth: i32, loads: &[(Vec3, f32)]) -> (Boat, f32) {
         let mut sim = crate::made::sim(1, 1);
         let p = IVec3::Y * (crate::made::GROUND + 20);
-        for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+        for (x, z) in grid(-8..=8, -8..=8) {
             for y in -4..0 {
                 sim.world.set(p + IVec3::new(x, y, z), if y < -depth { Block::Stone } else { Block::Water });
             }
@@ -1687,7 +1688,7 @@ mod tests {
         // A cell of water isn't quite full, and stones under it hold the boat up.
         let mut sim = crate::made::sim(1, 1);
         let p = IVec3::Y * (crate::made::GROUND + 20);
-        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+        for (x, z) in grid(-4..=4, -4..=4) {
             sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
             sim.world.set(p + IVec3::new(x, 0, z), Block::Water);
             sim.world.set_fill(p + IVec3::new(x, 0, z), Some(5));
@@ -1704,7 +1705,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 1);
         let p = IVec3::Y * (crate::made::GROUND + 20);
         let mut over = |block: Block, fill: u8, up: f32| {
-            for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+            for (x, z) in grid(-4..=4, -4..=4) {
                 sim.world.set_soaked(p + IVec3::new(x, 0, z), block, Some(fill));
             }
             let boat = Boat { pos: (p.as_vec3() + Vec3::new(0.5, up, 0.5)).into(), ..built(&[1; 3], Hull::Wood) };

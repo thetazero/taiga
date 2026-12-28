@@ -1,6 +1,7 @@
 use crate::common::{self, BERRIES, clear_year, fetch, hold};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::food::{Batch, Stored};
+use taiga_sim::grid::grid;
 use taiga_sim::litter::Litter;
 use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point, RECIPES, Sim, Weather};
@@ -420,7 +421,7 @@ fn smoke_rises_out_of_holes() {
         let feet = build(&mut sim, IVec3::new(3, 3, 3), Block::Planks, Block::Planks);
         light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
         // Open ground around.
-        for (x, z) in (-8..12).flat_map(|x| (-8..12).map(move |z| (x, z))) {
+        for (x, z) in grid(-8..12, -8..12) {
             let outside = !(-1..4).contains(&x) || !(-1..4).contains(&z);
             open_above(&mut sim, feet + IVec3::new(x, if outside { -1 } else { 3 }, z));
         }
@@ -496,7 +497,7 @@ fn holes_let_out_heat() {
     let warmer = |holes: &[IVec3]| {
         let mut sim = at_hour(23.0);
         let feet = build(&mut sim, CABIN, Block::SpruceLeaves, Block::Dirt);
-        for (x, z) in (-8..12).flat_map(|x| (-8..12).map(move |z| (x, z))) {
+        for (x, z) in grid(-8..12, -8..12) {
             let outside = !(-1..4).contains(&x) || !(-1..4).contains(&z);
             open_above(&mut sim, feet + IVec3::new(x, if outside { -1 } else { 2 }, z));
         }
@@ -523,11 +524,11 @@ fn holes_let_out_heat() {
 fn slabs_hold_heat_in_from_above() {
     let mut sim = at_hour(12.0);
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
-    for (x, z) in (-8..12).flat_map(|x| (-8..12).map(move |z| (x, z))) {
+    for (x, z) in grid(-8..12, -8..12) {
         let outside = !(-1..4).contains(&x) || !(-1..4).contains(&z);
         open_above(&mut sim, feet + IVec3::new(x, if outside { -1 } else { 2 }, z));
     }
-    for (x, z) in (0..3).flat_map(|x| (0..3).map(move |z| (x, z))) {
+    for (x, z) in grid(0..3, 0..3) {
         sim.world.set(feet + IVec3::new(x, 2, z), if x == 1 { Block::Slab } else { Block::TopSlab });
     }
     wait(&mut sim, 0.1);

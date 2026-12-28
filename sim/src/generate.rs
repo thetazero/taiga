@@ -9,6 +9,7 @@ use crate::coal;
 use crate::copper;
 use crate::craters;
 use crate::giants;
+use crate::grid::grid;
 use crate::iron;
 use crate::lakes::Lake;
 use crate::mountains::{self, Mountain};
@@ -1381,7 +1382,7 @@ pub(crate) fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVe
     // The roots of a giant reach into the cells beside its own.
     let cell = |v: i32| v.div_euclid(TREE_CELL);
     let (last_x, last_z) = (x + dx * (length - 1), z + dz * (length - 1));
-    let near = (cell(x - 1)..=cell(last_x + 1)).flat_map(|x| (cell(z - 1)..=cell(last_z + 1)).map(move |z| (x, z)));
+    let near = grid(cell(x - 1)..=cell(last_x + 1), cell(z - 1)..=cell(last_z + 1));
     let blocked = near.filter_map(|(x, z)| tree(seed, x, z)).any(|tree| is_blocked(&cells, &tree));
     (!blocked).then_some((cells, block))
 }

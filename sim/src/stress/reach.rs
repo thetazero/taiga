@@ -5,6 +5,7 @@
 //! So nothing depends on what's higher up, and it's settled layer by layer from the bottom.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
+use crate::grid::grid;
 use crate::places::{Places, same};
 use crate::{Block, World};
 use glam::IVec3;
@@ -40,7 +41,7 @@ impl<'a> Layers<'a> {
     fn new(world: &'a World, pos: ChunkPos, added: &[(IVec3, Block)]) -> Self {
         let corner = IVec3::new(pos.x * SIZE - Self::MARGIN, 0, pos.z * SIZE - Self::MARGIN);
         let mut columns = Vec::with_capacity((Self::WIDTH * Self::WIDTH) as usize);
-        for (z, x) in (0..Self::WIDTH).flat_map(|z| (0..Self::WIDTH).map(move |x| (z, x))) {
+        for (z, x) in grid(0..Self::WIDTH, 0..Self::WIDTH) {
             let (x, z) = (corner.x + x, corner.z + z);
             let chunk = world.chunk(ChunkPos::of_block(x, z));
             // Whatever is there, it holds.

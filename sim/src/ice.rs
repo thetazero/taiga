@@ -407,6 +407,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
 
     #[test]
     fn layers_that_water_flows_around_float_up_where_it_is_one_deep() {
@@ -414,7 +415,7 @@ mod tests {
             let mut sim = crate::made::sim(1, 1);
             sim.world.prepare(0, 0);
             let p = IVec3::new(8, crate::made::GROUND + 20, 8);
-            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            for (x, z) in grid(-1..=1, -1..=1) {
                 (-1..=1).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
             }
             sim.world.set(p + IVec3::Y, Block::Air);

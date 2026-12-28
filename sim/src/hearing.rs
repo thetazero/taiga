@@ -436,6 +436,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
     use crate::made;
 
     /// Where the houses and caves of these tests are, high up in the air, and someone's ears in there.
@@ -527,7 +528,7 @@ mod tests {
     fn snow_on_treetops_is_no_roof_but_snow_on_roofs_is() {
         let is_open = |under: Block| {
             let mut world = boxed(Block::Air, 5, 0);
-            for (x, z) in (-5..=5).flat_map(|x| (-5..=5).map(move |z| (x, z))) {
+            for (x, z) in grid(-5..=5, -5..=5) {
                 for (y, block) in [(3, under), (4, Block::Snow), (5, Block::Snow)] {
                     world.set(MIDDLE + IVec3::new(x, y, z), block);
                 }
@@ -542,7 +543,7 @@ mod tests {
     /// How something is heard that's 10 blocks away and so high, on or in a floor of a block that's as high as `MIDDLE`.
     fn over_floor(floor: Block, high: f32) -> Way {
         let mut world = boxed(Block::Air, 12, 0);
-        for (x, z) in (-12..=12).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        for (x, z) in grid(-12..=12, -3..=3) {
             world.set(MIDDLE + IVec3::new(x, 0, z), floor);
         }
         let ears = ears() + Vec3::Y * 1.62;

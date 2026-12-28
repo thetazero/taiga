@@ -172,6 +172,7 @@ mod tests {
     use super::*;
     use crate::animals::{Animal, Kind};
     use crate::chunk::SIZE;
+    use crate::grid::grid;
     use crate::{Block, made};
     use glam::Vec2;
 
@@ -180,7 +181,7 @@ mod tests {
         let mut world = made::world(1, 2);
         world.prepare(0, 0);
         let y = made::GROUND + 40;
-        for (x, z) in (-HALF..HALF).flat_map(|x| (-HALF..HALF).map(move |z| (x, z))) {
+        for (x, z) in grid(-HALF..HALF, -HALF..HALF) {
             world.put(IVec3::new(x, y - 1, z), Block::Stone);
         }
         (world, y)

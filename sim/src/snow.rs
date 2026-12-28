@@ -5,6 +5,7 @@ use crate::FLAT_SIDES;
 use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns, in_chunk};
 use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
+use crate::grid::grid;
 use crate::hash::HashSet;
 use crate::heat::Heat;
 use crate::noise::{noise_over, place_hash01};
@@ -291,10 +292,8 @@ impl Heights {
 
     fn new(world: &World, pos: ChunkPos) -> Self {
         let origin = IVec3::new(pos.x * SIZE - Self::MARGIN, 0, pos.z * SIZE - Self::MARGIN);
-        let heights = (0..Self::WIDTH)
-            .flat_map(|x| (0..Self::WIDTH).map(move |z| (x, z)))
-            .map(|(x, z)| world.highest(origin.x + x, origin.z + z))
-            .collect();
+        let heights =
+            grid(0..Self::WIDTH, 0..Self::WIDTH).map(|(x, z)| world.highest(origin.x + x, origin.z + z)).collect();
         Self { origin, heights }
     }
 
@@ -1377,7 +1376,7 @@ mod tests {
         let p = world.prepare(0, 0).floor().as_ivec3();
         let pos = ChunkPos::of_block(p.x, p.z);
         let corner = IVec3::new(pos.x * SIZE + 4, world.highest(pos.x * SIZE + 7, pos.z * SIZE + 7), pos.z * SIZE + 4);
-        for (x, z) in (-2..9).flat_map(|x| (-2..9).map(move |z| (x, z))) {
+        for (x, z) in grid(-2..9, -2..9) {
             let (is_under, is_post) = ((0..7).contains(&x) && (0..7).contains(&z), x % 6 == 0 && z % 6 == 0);
             for y in -8..=8 {
                 let block = match y {

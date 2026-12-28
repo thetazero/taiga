@@ -2,6 +2,7 @@ use crate::common;
 use glam::IVec3;
 use taiga_sim::chunk::SIZE;
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, ChunkPos, DAY, Input, Land, Sim};
 
 /// Whether a block is the last of the land, with water along -x from it, and at least 12 blocks of land the other way.
@@ -73,7 +74,7 @@ fn water_does_not_flicker_where_a_shore_is_dug_away() {
         (-4..8).flat_map(|x| (-6..=6).flat_map(move |z| (-1..=1).map(move |y| p + IVec3::new(x, y, z)))).collect();
     let wet = |sim: &Sim| around.iter().map(|&q| at(sim, q).is_water()).collect::<Vec<_>>();
     let (mut before, mut changes) = (wet(&sim), vec![0; around.len()]);
-    for (x, z) in (0..5).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+    for (x, z) in grid(0..5, -2..=2) {
         for y in (0..=2).rev() {
             sim.world.set(p + IVec3::new(x, y, z), Block::Air);
         }

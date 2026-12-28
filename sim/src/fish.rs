@@ -471,6 +471,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
     use crate::made;
 
     #[test]
@@ -587,7 +588,7 @@ mod tests {
             sim.world.set(p, Block::Ladder);
             sim.world.set(p - IVec3::Y, below);
             let mut fish = Animal::at(Kind::Perch, p.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
-            for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+            for (x, z) in grid(-3..=3, -3..=3) {
                 (0..thick).for_each(|y| sim.world.freeze(p + IVec3::new(x, -y, z), Block::ThickIce));
             }
             assert!(sim.world.ice_in(p).is_some());

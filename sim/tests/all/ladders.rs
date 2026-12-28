@@ -1,5 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, Input, Item, Player, Point, Sim};
 
 const UP: Input = Input { walk: Vec2::Y, ..IDLE };
@@ -12,7 +13,7 @@ fn by_wall() -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.flows = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-5..=5).flat_map(|x| (-10..=5).map(move |z| (x, z))) {
+    for (x, z) in grid(-5..=5, -10..=5) {
         for y in -2..12 {
             let is_wall = (-10..0).contains(&z) && (0..5).contains(&y);
             let block = if y < 0 { Block::Dirt } else { Block::Air };

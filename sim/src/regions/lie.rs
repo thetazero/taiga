@@ -380,6 +380,7 @@ pub(super) fn cave_in(seed: u32, cell: (i32, i32)) -> Vec<(u32, Vec<Hole>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
 
     /// Good land for all, where these plants grow.
     fn fits_with(plants: [f32; GROW.len()]) -> Fits {
@@ -463,7 +464,7 @@ mod tests {
         let (at, plants) = island.expect("there's one");
         let mut ways = Ways::all_land();
         assert_eq!(plants_around(1, at, &ways), plants);
-        for (x, z) in (-EVERY..EVERY).flat_map(|x| (-EVERY..EVERY).map(move |z| (x, z))) {
+        for (x, z) in grid(-EVERY..EVERY, -EVERY..EVERY) {
             ways.set(ChunkPos::of_block(at.x + x * SIZE, at.y + z * SIZE), false, true);
         }
         assert_eq!(plants_around(1, at, &ways), [0.0; GROW.len()]);

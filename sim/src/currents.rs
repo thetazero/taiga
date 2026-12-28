@@ -216,6 +216,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
     use crate::rivers::half;
 
     #[test]
@@ -265,7 +266,7 @@ mod tests {
         assert_eq!(sum(&of(1, 1)), 0.0);
         assert_eq!(sum(&of(2, 1)), 4.0 * PART);
         // Both sides of each border agree.
-        for (x, z) in (0..3).flat_map(|x| (0..2).map(move |z| (x, z))) {
+        for (x, z) in grid(0..3, 0..2) {
             for side in 0..4 {
                 let other = beside(ChunkPos::new(x, z), side);
                 assert_eq!(of(x, z)[side], turned(&of(other.x, other.z)[opposite(side)]));

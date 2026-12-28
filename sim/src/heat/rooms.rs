@@ -779,6 +779,7 @@ impl PartialEq for Rooms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
     use crate::heat::blocks::cells;
     use crate::{Block, made};
 
@@ -822,7 +823,7 @@ mod tests {
         let (mut world, middle) = closed();
         let door = middle + IVec3::new(2, -1, 0);
         // It has a floor, a roof, and a wall at one side.
-        for (x, z) in (1..4).flat_map(|x| (-2..3).map(move |z| (x, z))) {
+        for (x, z) in grid(1..4, -2..3) {
             [-1, 3].map(|y| world.set(door + IVec3::new(x, y, z), Block::Planks));
         }
         (0..3).for_each(|y| (1..4).for_each(|x| world.set(door + IVec3::new(x, y, 2), Block::Planks)));
@@ -839,7 +840,7 @@ mod tests {
         // A hall of 2 blocks between the room and the outdoors.
         let (mut world, middle) = closed();
         let inner = middle + IVec3::new(2, -1, 0);
-        for (x, y) in (1..3).flat_map(|x| (-1..3).map(move |y| (x, y))) {
+        for (x, y) in grid(1..3, -1..3) {
             (-1..2).for_each(|z| world.set(inner + IVec3::new(x, y, z), Block::Planks));
         }
         let hall = inner + IVec3::X;

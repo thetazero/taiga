@@ -52,13 +52,14 @@ pub(crate) fn bloom(time: f64, z: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::grid;
     use crate::{generate, grass};
 
     #[test]
     fn wild_crops_are_within_a_walk() {
         const FAR: i32 = 250;
         for seed in 0..4 {
-            let columns = (-FAR..FAR).flat_map(|x| (-FAR..FAR).map(move |z| (x, z)));
+            let columns = grid(-FAR..FAR, -FAR..FAR);
             let mut near = [f32::MAX; WILD_CROPS.len()];
             let mut count = [0; WILD_CROPS.len()];
             for (x, z) in columns {
