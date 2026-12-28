@@ -1072,18 +1072,17 @@ mod tests {
         }
     }
 
-    /// How much deer could eat on wild land by latitude over autumn and winter, in kcal a chunk: what stands there, and what
-    /// isn't under too much snow, for `ROWS` of squares:
-    /// `ROWS=0,5,10 PLACES=4 cargo test --release report_reachable -- --ignored --nocapture`.
+    /// How much deer could eat on wild land by latitude in autumn and winter, in kcal a chunk: all that stands there but bark,
+    /// what of that they get at, and bark:
+    /// `ROWS=0,5,10 PLACES=4 cargo test --release report_reachable -- --ignored --nocapture`. `ROWS` are of squares.
     #[test]
     #[ignore = "it's a report"]
     fn report_reachable() {
         let env = |name: &str, or: &str| std::env::var(name).unwrap_or(or.into());
-        println!("reach row warmer day stands reachable gladly bark snow");
+        println!("reach row warmer day stands within_reach bark");
         for row in env("ROWS", "0,5,10").split(',').map(|row| row.parse::<i32>().unwrap()) {
-            let z = ((row * 20 + 10) * SIZE) as f32;
-            let mut sums = vec![[0.0f32; 5]; 20];
-            let mut lands = 0.0;
+            let z = ((row * crate::regions::SIDE + crate::regions::SIDE / 2) * SIZE) as f32;
+            let (mut sums, mut chunks) = (vec![[0.0; 3]; 20], 0);
             for place in 0..env("PLACES", "4").parse().unwrap() {
                 let mut sim = Sim::new(1 + place, 4);
                 sim.time = 5.0 * crate::DAY;
@@ -1098,32 +1097,23 @@ mod tests {
                 }
                 let world = &mut sim.world;
                 let land: Vec<_> = middle.within(3).into_iter().filter(|&pos| world.is_snowed(pos)).collect();
-                lands += land.len() as f32;
-                let kind = Kind::Deer;
-                let digs = kind.species().digs;
+                chunks += land.len();
                 for sums in &mut sums {
                     for &pos in &land {
-                        for g in world.forage.plants.get(&pos).into_iter().flatten() {
-                            let plant = Plant::of(g.block);
-                            if !kind.eats(crate::species::Food::of(plant)) || !world.is_edible(g, f32::INFINITY) { continue }
-                            let snow = f32::from(world.snow_hiding(g.p));
-                            let worth = g.block.worth();
-                            sums[0] += worth;
-                            if snow <= digs { sums[1] += worth }
-                            if snow <= digs * 0.5 { sums[2] += worth }
-                            sums[4] += snow * worth;
-                        }
-                        let bark = world.forage.trees.get(&pos).into_iter().flatten().filter(|g| world.is_bark(g));
-                        sums[3] += bark.count() as f32 * TREE;
+                        let stands = world.standing_in(pos, &world.chunks[&pos]);
+                        let [reach, all] = [false, true].map(|bark| world.within_reach(Kind::Deer, pos, bark));
+                        let more = [stands[Food::Grass as usize], reach, all - reach];
+                        sums.iter_mut().zip(more).for_each(|(sum, more)| *sum += more);
                     }
                     land.iter().for_each(|&pos| world.fall_behind(pos));
                     world.time += crate::DAY;
                     world.catch_up(&land);
                 }
             }
-            for (i, s) in sums.iter().enumerate() {
-                println!("reach {row} {:.0} {} {:.0} {:.0} {:.0} {:.0} {:.1}", crate::climate::latitude_warmth(z), 5 + i,
-                    s[0] / lands, s[1] / lands, s[2] / lands, s[3] / lands, s[4] / s[0].max(1.0));
+            for (i, sums) in sums.iter().enumerate() {
+                let [stands, reach, bark] = sums.map(|sum| sum / chunks as f32);
+                let warmer = crate::climate::latitude_warmth(z);
+                println!("reach {row} {warmer:.0} {} {stands:.0} {reach:.0} {bark:.0}", 5 + i);
             }
         }
     }

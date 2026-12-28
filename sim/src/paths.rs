@@ -839,7 +839,7 @@ impl Ground<'_> {
 }
 
 impl World {
-    /// The way on foot from a point to so near another, by a place every few blocks, if there's one: see `cross_to`. Also
+    /// The way on foot from a point to so near another, by a place every few blocks, if there's one: see `cross_to`. If that isn't loaded, it ends beyond where loaded land does. Also
     /// returns how many cells and areas were looked at.
     pub(crate) fn way_over_land(&self, gait: &Gait, from: Point, to: Flat, near_it: f32) -> (Option<Vec<Flat>>, usize) {
         let ground = Ground::new(self, gait);
@@ -875,6 +875,12 @@ impl World {
         let places = cells.map(|cells| {
             let mut places: Vec<_> = cells.iter().rev().step_by(PLACES).map(|p| center(*p).xz()).collect();
             places.reverse();
+            // On over the edge, or it would turn back there.
+            let edge = cells.last().filter(|_| leaves);
+            let on = edge.and_then(|p| {
+                FLAT_SIDES.into_iter().map(|side| *p + side * crate::chunk::SIZE).find(|p| !self.is_loaded_at(p.xz()))
+            });
+            places.extend(on.map(|p| center(p).xz()));
             places
         });
         (places, looked)
@@ -972,14 +978,18 @@ impl Animal {
         // Ways are on the ground. In snow that's deep, it floats over that, and only goes down to what it wants there, or
         // where something is in its way up here.
         let is_wanted = self.route.as_ref().is_some_and(|r| r.goal == Some(next)) && is_over;
-        if self.pos.y > next.y as f32 && (is_wanted || self.blocked) {
+        let is_in_snow = world.is_full_of_loose_snow((self.pos + Vec3::Y * 0.1).floor().as_ivec3());
+        let is_over_way = self.pos.y > next.y as f32;
+        // All the way down, or it would float up again as soon as it doesn't touch that anymore, and never get past it.
+        self.dives = is_over_way && is_in_snow && (self.dives || self.blocked);
+        if is_over_way && (is_wanted || self.blocked || self.dives) {
             self.level = Some(next.y as f32);
         }
         if is_wanted && self.level.is_some() {
             // Not onto the edge of what's next to it.
             return ((center(next) - self.pos).with_y(0.0) * 4.0).clamp_length_max(speed);
         }
-        self.hops = self.rise_to(world, next) > STEP || self.can_get_over(world, Vec3::ZERO, way);
+        self.hops = !self.dives && (self.rise_to(world, next) > STEP || self.can_get_over(world, Vec3::ZERO, way));
         way * speed
     }
 
@@ -1778,6 +1788,25 @@ mod tests {
             assert!(arrives, "{kind:?}: {}", animal.pos);
             assert!(animal.rise_to_someone(&sim.world, center(top)).abs() < 0.1, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn it_dives_all_the_way_down_through_snow_once_something_was_in_its_way() {
+        let (mut sim, middle) = bare();
+        (-6..=9).for_each(|x| wall(&mut sim, middle + IVec3::X * x, -WIDE..=WIDE, 6, Block::Snow));
+        let mut deer = Animal::at(Kind::Deer, center(middle + IVec3::Y * 4));
+        let goal = middle + IVec3::X * 8;
+        sim.finds_way(&mut deer, Aim::Meal, (Through::Nothing, false), || PlaceSet::from_iter([goal]));
+        let mut goes_down = |up: i32, blocked: bool| {
+            deer.pos = center(middle + IVec3::Y * up);
+            (deer.blocked, deer.level) = (blocked, None);
+            deer.walk(&sim.world, 2.0);
+            deer.level.is_some()
+        };
+        assert!(!goes_down(4, false), "it floats");
+        assert_eq!([(4, true), (3, false), (1, false)].map(|(up, blocked)| goes_down(up, blocked)), [true; 3]);
+        assert!(!goes_down(0, false), "it's down");
+        assert!(!goes_down(3, false));
     }
 
     #[test]

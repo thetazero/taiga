@@ -544,6 +544,9 @@ pub struct Animal {
     /// How high it keeps to in loose snow in the next step, if it's on its way through that, and whether it goes down.
     #[serde(skip)]
     pub(crate) level: Option<f32>,
+    /// Whether it goes down through loose snow to where its way is, as something was in its way up there.
+    #[serde(skip)]
+    pub(crate) dives: bool,
     #[serde(skip)]
     rest: Rest,
     /// Seconds that it's been out of the water since it last swam.

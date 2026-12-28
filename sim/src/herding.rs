@@ -17,6 +17,8 @@ const ROOM: f32 = 6.0;
 const ROOM_EACH: f32 = 2.0;
 /// How near one comes, of that, once it goes.
 const COMES: f32 = 0.7;
+/// How far ahead of its middle they go to, of that. It's farther than most of them are ahead, or those would wait.
+const LEADS: f32 = 1.5;
 /// How fast it goes there, in blocks per second, and how fast if it's far off, of how fast it can.
 const WALKS: f32 = 1.6;
 /// The same if it's far to where they all go.
@@ -62,13 +64,15 @@ pub(crate) struct Headway {
     /// How near it got to where it goes now, and the tick when it did.
     nearest: f32,
     since: u32,
-    /// Whether it was held up already on its way to this spot.
+    /// Whether it was held up already on its way to this spot, since it last got to the end of a way around.
     went_around: bool,
+    /// Whether it still has to look for the way, if it's far.
+    unplanned: bool,
 }
 
 impl Headway {
     fn new(spot: Flat, ticks: u32) -> Self {
-        Self { spot, around: Vec::new(), nearest: f32::INFINITY, since: ticks, went_around: false }
+        Self { spot, around: Vec::new(), nearest: f32::INFINITY, since: ticks, went_around: false, unplanned: true }
     }
 
     /// The middle of the herd is here now. While it `rests`, it isn't held up. `looks` looks for a way around, or returns
@@ -85,6 +89,10 @@ impl Headway {
         if self.around.last().is_some_and(|to| to.distance(middle) <= room / 2.0) {
             self.around.pop();
             (self.nearest, self.since) = (f32::INFINITY, ticks);
+            if self.around.is_empty() && is_far(self.spot.distance(middle)) {
+                // It may only have led to where loaded land ended.
+                (self.went_around, self.unplanned) = (false, true);
+            }
         }
         let far = self.goal().distance(middle);
         if far < self.nearest - GAINS {
@@ -94,16 +102,34 @@ impl Headway {
             // It may have fled far from there.
             (self.nearest, self.since) = (far, ticks);
         }
-        if ((ticks - self.since) as f32) < HELD_UP * crate::TICK_RATE {
+        // If it's far, it doesn't wait until it's held up.
+        let plans = self.unplanned && self.around.is_empty() && !rests && is_far(far);
+        if !plans && ((ticks - self.since) as f32) < HELD_UP * crate::TICK_RATE {
             return false;
         }
         let looked = if self.went_around { Some(None) } else { looks(self.spot) };
         let Some(way) = looked else { return false };
-        let gives_up = way.is_none();
+        let gives_up = way.is_none() && !plans;
+        self.nearest = if way.is_some() { f32::INFINITY } else { far };
         self.around = way.unwrap_or_default();
         self.around.reverse();
-        (self.nearest, self.since, self.went_around) = (f32::INFINITY, ticks, true);
+        (self.since, self.went_around) = (ticks, !plans);
+        self.unplanned = false;
         gives_up
+    }
+
+    /// Where it is once it has gone this far on its way around.
+    fn ahead(&self, middle: Flat, mut far: f32) -> Option<Flat> {
+        let mut at = middle;
+        for &to in self.around.iter().rev() {
+            let way = to - at;
+            if way.length() >= far {
+                return Some(at + way.normalize_or_zero() * far);
+            }
+            far -= way.length();
+            at = to;
+        }
+        self.around.first().copied()
     }
 
     fn goal(&self) -> Flat {
@@ -116,16 +142,16 @@ impl Gathering {
     fn of(count: usize, middle: Point, spot: Option<Flat>) -> Self {
         let room = room_for(count, (ROOM, ROOM_EACH));
         let way = spot.map(|spot| spot - middle.xz()).filter(|way| way.length() > room).unwrap_or_default();
-        let ahead = way.clamp_length_max(room);
-        let treks = way.length() > (LOOKS_AROUND * SIZE) as f32;
+        let ahead = way.clamp_length_max(LEADS * room);
+        let treks = is_far(way.length());
         Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: ahead == Vec2::ZERO, treks }
     }
 
     /// The same, for those that go around by here. However near that is, they don't stop there.
-    fn by(count: usize, middle: Point, corner: Flat) -> Self {
+    fn by(count: usize, middle: Point, here: Flat, treks: bool) -> Self {
+        let ahead = here - middle.xz();
         let room = room_for(count, (ROOM, ROOM_EACH));
-        let ahead = (corner - middle.xz()).normalize_or_zero() * room;
-        Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: false, treks: false }
+        Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: false, treks }
     }
 }
 
@@ -153,6 +179,11 @@ impl Gathering {
 fn is_safe((here, room): (Flat, f32), danger: Flat, spot: Flat) -> bool {
     let is_near = |at: Flat| here.distance(at) < room;
     spot.distance(danger) > SAFE && (is_near(danger) || is_near(spot) || (spot - here).dot(here - danger) >= 0.0)
+}
+
+/// Whether it's farther than where a herd looks for food.
+fn is_far(way: f32) -> bool {
+    way > (LOOKS_AROUND * SIZE) as f32
 }
 
 /// The middle of where most of a herd are, on each axis. Of an average, a few that are stuck far behind would hold up all.
@@ -267,9 +298,10 @@ impl Sim {
                 }
                 headway
             });
-            let corner = headway.as_ref().and_then(|h| h.around.last().copied());
-            let gathering = match corner {
-                Some(corner) => Gathering::by(all.len(), middle, corner),
+            let leads = LEADS * room_for(all.len(), (ROOM, ROOM_EACH));
+            let ahead = headway.as_ref().and_then(|h| Some((h.ahead(middle.xz(), leads)?, h.spot)));
+            let gathering = match ahead {
+                Some((here, spot)) => Gathering::by(all.len(), middle, here, is_far(spot.distance(middle.xz()))),
                 None => Gathering::of(all.len(), middle, headway.as_ref().map(|h| h.spot)),
             };
             gathered.insert(tag, gathering);
@@ -387,11 +419,11 @@ mod tests {
     fn a_herd_goes_to_its_spot_a_bit_at_a_time() {
         let middle = Point::from(Vec3::new(10.0, 5.0, 10.0));
         let to = |x: f32| Gathering::of(25, middle, Some(Vec2::new(x, 10.0).into())).at;
-        assert_eq!([10.0, 20.0, 500.0].map(|x| to(x).distance(middle)), [0.0, 0.0, 16.0]);
+        assert_eq!([10.0, 20.0, 500.0].map(|x| to(x).distance(middle)), [0.0, 0.0, 24.0]);
         assert!((to(500.0) - middle).x > 0.0);
         assert!(Gathering::of(100, middle, None).room > Gathering::of(5, middle, None).room);
-        let by = Gathering::by(25, middle, Vec2::new(12.0, 10.0).into());
-        assert!(!by.arrived && by.at.distance(middle) > 15.0, "it goes on past a corner");
+        let by = Gathering::by(25, middle, Vec2::new(12.0, 10.0).into(), false);
+        assert!(!by.arrived && by.at.distance(middle) == 2.0, "it doesn't stop on its way around");
     }
 
     #[test]
@@ -452,6 +484,31 @@ mod tests {
     }
 
     #[test]
+    fn a_herd_that_goes_far_plans_its_way_and_does_so_again_at_the_end_of_it() {
+        let at = |x: f32, z: f32| Flat::from(Vec2::new(x, z));
+        let looks = |headway: &mut Headway, middle: Flat, way: Option<Vec<Flat>>| {
+            let mut looked = false;
+            let gives_up = headway.go_on(middle, 10.0, (false, 1), |_| {
+                looked = true;
+                Some(way)
+            });
+            assert!(!gives_up, "it can still try to go straight there");
+            looked
+        };
+        let mut near = Headway::new(at(100.0, 0.0), 0);
+        assert!(!looks(&mut near, at(0.0, 0.0), None));
+        let mut far = Headway::new(at(500.0, 0.0), 0);
+        assert!(looks(&mut far, at(0.0, 0.0), Some(vec![at(0.0, 30.0), at(30.0, 30.0)])));
+        assert_eq!(
+            [10.0, 40.0, 100.0].map(|on| far.ahead(at(0.0, 0.0), on).unwrap()),
+            [at(0.0, 10.0), at(10.0, 30.0), at(30.0, 30.0)]
+        );
+        assert!(!looks(&mut far, at(0.0, 30.0), None), "it's on its way");
+        assert!(looks(&mut far, at(30.0, 30.0), None));
+        assert!(!looks(&mut far, at(30.0, 30.0), None), "there's none, so it goes straight on");
+    }
+
+    #[test]
     fn a_herd_thats_held_up_waits_until_it_can_look() {
         let late = (HELD_UP * crate::TICK_RATE) as u32;
         let (middle, spot): (Flat, Flat) = (Vec2::ZERO.into(), Vec2::new(100.0, 0.0).into());
@@ -467,11 +524,12 @@ mod tests {
         let late = (HELD_UP * crate::TICK_RATE) as u32;
         let held_up = |way: Option<Vec<Flat>>| {
             let mut headway = Headway::new(at(500.0), 0);
-            [0, late, late + 1, 2 * late + 1]
+            // First it plans its way, which it's then held up on too.
+            [0, 1, late + 1, late + 2, 2 * late + 2]
                 .map(|ticks| headway.go_on(at(0.0), 10.0, (false, ticks), |_| Some(way.clone())))
         };
-        assert_eq!(held_up(None), [false, true, false, true]);
-        assert_eq!(held_up(Some((1..9).map(|i| at(10.0 * i as f32)).collect())), [false, false, false, true]);
+        assert_eq!(held_up(None), [false, false, true, false, true]);
+        assert_eq!(held_up(Some((1..9).map(|i| at(10.0 * i as f32)).collect())), [false, false, false, false, true]);
     }
 
     /// Some deer of a herd in a field, this far apart.

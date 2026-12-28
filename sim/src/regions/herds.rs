@@ -294,8 +294,7 @@ impl Regions {
     pub(crate) fn may_graze(&self, tag: u32, pos: ChunkPos) -> bool {
         let i = index(pos.x, pos.z);
         self.herds.iter().find(|h| h.tag == tag).is_some_and(|herd| {
-            self.land_of(herd.kind, i) == Some(herd.at())
-                && (!habits(herd.kind).high || (self.fits.meadow)(i) >= SPOT)
+            self.land_of(herd.kind, i) == Some(herd.at()) && (!habits(herd.kind).high || (self.fits.meadow)(i) >= SPOT)
         })
     }
 

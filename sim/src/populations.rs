@@ -1999,7 +1999,12 @@ mod tests {
         }
         ticks.sort_by(f32::total_cmp);
         let of = |share: f64| ticks[((ticks.len() - 1) as f64 * share) as usize];
-        println!("ms a tick: half under {:.2}, all but 1 in 1000 under {:.1}, longest {:.1}", of(0.5), of(0.999), of(1.0));
+        println!(
+            "ms a tick: half under {:.2}, all but 1 in 1000 under {:.1}, longest {:.1}",
+            of(0.5),
+            of(0.999),
+            of(1.0)
+        );
         let why = |why| (why, sim.animals.ecology.tally.count(Kind::Deer, why));
         println!("{:?}", Why::ALL.map(why));
     }
@@ -2019,7 +2024,10 @@ mod tests {
                     let row = (regions.herd_spot(h.tag).unwrap().z.raw() / 320.0).floor() as i32;
                     *rows.entry(row.div_euclid(4) * 4).or_default() += h.size;
                 }
-                println!("rows day {day}: {}", rows.iter().map(|(r, n)| format!("{r}:{n:.0}")).collect::<Vec<_>>().join(" "));
+                println!(
+                    "rows day {day}: {}",
+                    rows.iter().map(|(r, n)| format!("{r}:{n:.0}")).collect::<Vec<_>>().join(" ")
+                );
             }
             regions.pass();
         }
