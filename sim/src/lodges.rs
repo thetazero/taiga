@@ -299,7 +299,16 @@ impl Lodge {
 
     /// The chunks that it and its pile are in.
     pub(crate) fn chunks(&self) -> impl Iterator<Item = ChunkPos> {
-        let sides = [-8, 8];
+        self.chunks_within(8)
+    }
+
+    /// Those that it's in itself.
+    pub(crate) fn own_chunks(&self) -> impl Iterator<Item = ChunkPos> {
+        self.chunks_within(4)
+    }
+
+    fn chunks_within(&self, far: i32) -> impl Iterator<Item = ChunkPos> {
+        let sides = [-far, far];
         let corners = sides.into_iter().flat_map(move |x| sides.map(|z| (x, z)));
         corners.map(|(x, z)| ChunkPos::of_block(self.middle.x + x, self.middle.z + z))
     }
@@ -1095,7 +1104,9 @@ impl Sim {
             if !self.world.raise(&mut self.animals.ecology.lodges.all[i], LOG_BUILDS, &around) {
                 return;
             }
-        } else if self.world.add_branches(&self.animals.ecology.lodges.all[i]) {
+        } else if animal.banks_log(&self.animals.ecology.lodges.all[i])
+            || self.world.add_branches(&self.animals.ecology.lodges.all[i])
+        {
             animal.fetches = false;
         } else {
             return self.drop_log(animal);
@@ -1276,11 +1287,22 @@ impl Animal {
     pub(crate) fn brings_log(&self) -> bool {
         self.kind.has_lodge() && self.carries.is_some()
     }
+
+    /// It keeps what's in its log for the pile of a lodge, if that's banked elsewhere now, as not all of its land is loaded.
+    /// Returns whether it does.
+    fn banks_log(&mut self, lodge: &Lodge) -> bool {
+        let banks = !lodge.unfinished && !lodge.dry && !lodge.has_pile_here;
+        if banks {
+            self.banked += block_kcal();
+        }
+        banks
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::eating::Mouthful;
     use crate::made;
     use glam::Vec2;
 
@@ -1801,6 +1823,44 @@ mod tests {
         sim.world.catch_up(&[pos]);
         sim.tick_lodges();
         assert_eq!((branches(&sim), lodges(&mut sim).len()), (0, 1));
+    }
+
+    #[test]
+    fn one_that_gets_no_log_banks_its_share_by_itself() {
+        let mut sim = lake(4.0, 1);
+        sim.tick_lodges();
+        let home = lodges(&mut sim)[0].xz();
+        lodges(&mut sim)[0].has_room = true;
+        let mut beaver = Animal::at(Kind::Beaver, Vec3::ZERO);
+        beaver.pos = Point::from(Vec3::new(home.x.raw(), 64.0, home.z.raw()));
+        // Enough for a log for sure.
+        let all = Mouthful::of(10.0 * BRANCHES_FEED);
+        assert_eq!((sim.bank_some(&mut beaver, all), beaver.fetches, beaver.banked), (all, true, 0.0));
+        let eaten = sim.bank_some(&mut beaver, all);
+        assert!(eaten.kcal() < all.kcal() && beaver.fetches && beaver.banked > block_kcal());
+    }
+
+    #[test]
+    fn a_log_brought_while_the_pile_is_banked_elsewhere_is_kept() {
+        let mut sim = lake(4.0, 1);
+        sim.tick_lodges();
+        for (is_here, with_it, on_pile) in [(true, 0.0, 1), (false, 1.0, 1)] {
+            lodges(&mut sim)[0].has_pile_here = is_here;
+            let mut beaver = Animal::at(Kind::Beaver, Vec3::ZERO);
+            beaver.carries = Some(Block::BirchLog);
+            sim.store_log(&mut beaver, 0);
+            assert_eq!((beaver.carries, beaver.banked / block_kcal(), branches(&sim)), (None, with_it, on_pile));
+        }
+    }
+
+    #[test]
+    fn a_lodge_reaches_less_far_than_its_pile() {
+        // In the middle of a chunk.
+        let count = |x: i32| {
+            let lodge = Lodge::new(IVec3::new(x, 64, 8), IVec3::X);
+            [lodge.own_chunks().collect::<HashSet<_>>().len(), lodge.chunks().collect::<HashSet<_>>().len()]
+        };
+        assert!(count(8)[0] == 1 && count(8)[1] > 1);
     }
 
     #[test]

@@ -750,6 +750,12 @@ fn flow(all: &mut Shared, winter: bool) {
         some.collect::<Vec<_>>().into_iter().flat_map(|t| t.join().expect("it's only sums")).collect()
     });
     for (from, to, k, count) in go {
+        if k == FOOD + BEAVER {
+            // They take their share of the bank along.
+            let share = all[from].bank * (count / all[from].has[k].max(count)).min(1.0);
+            all[from].bank -= share;
+            all[to].bank += share;
+        }
         all[from].has[k] -= count;
         all[to].has[k] += count;
     }
@@ -1324,6 +1330,19 @@ mod tests {
         // Nobody goes back to where it's worse.
         flow(&mut world.all, false);
         assert!(world.all[1].count(HARE) > there);
+    }
+
+    #[test]
+    fn beavers_that_go_elsewhere_take_their_share_of_the_bank_along() {
+        let mut world = Regions::empty(Ways::all_land(), Fits::by(|_| [0.0; FOOD]));
+        let (mut bare, mut rich) = (beavers(50.0, 5000.0), region(Layer::Land));
+        bare.has[..FOOD].iter_mut().for_each(|has| *has *= 0.1);
+        (bare.beside, rich.beside) = (vec![(1, 20)], vec![(0, 20)]);
+        world.all = [bare, rich].into_iter().collect();
+        flow(&mut world.all, false);
+        let [left, there] = [0, 1].map(|i| (world.all[i].count(BEAVER), world.all[i].bank));
+        assert!(there.0 > 0.0 && (left.1 + there.1 - 5000.0).abs() < 0.1);
+        assert!((left.1 / left.0 - 100.0).abs() < 0.1 && (there.1 / there.0 - 100.0).abs() < 0.1, "{left:?} {there:?}");
     }
 
     #[test]

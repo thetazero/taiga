@@ -2282,13 +2282,14 @@ impl Sim {
     }
 
     /// A beaver banks some of what it cut, until its bank is full, unless it's too cold. With a pile, it gets a log for that. Returns what it eats.
-    fn bank_some(&mut self, animal: &mut Animal, cut: Mouthful) -> Mouthful {
+    pub(crate) fn bank_some(&mut self, animal: &mut Animal, cut: Mouthful) -> Mouthful {
         let (lodges, at) = (&self.animals.ecology.lodges, animal.pos.xz());
         if !animal.kind.has_lodge() || animal.holes_up || !lodges.has_room_for_more(at, animal.banked) {
             return cut;
         }
-        if lodges.has_pile(at) {
-            animal.fetches |= self.animals.random.next() < fetches_after(cut.kcal());
+        // If it still has to get one, as there may be no trees left, it goes on as without a pile.
+        if lodges.has_pile(at) && !animal.fetches {
+            animal.fetches = self.animals.random.next() < fetches_after(cut.kcal());
             return cut;
         }
         animal.bank_share(cut)

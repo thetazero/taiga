@@ -628,7 +628,7 @@ impl Sim {
         self.keep_loaded();
         self.world.survey(usize::MAX);
         // Not all land of some in older saves was made yet, so they aren't whole.
-        let exists = |l: &crate::lodges::Lodge| l.chunks().all(|pos| self.world.exists(pos));
+        let exists = |l: &crate::lodges::Lodge| l.own_chunks().all(|pos| self.world.exists(pos));
         self.animals.ecology.lodges.all.retain(exists);
         // What's as it was saved took nothing's place just now.
         self.world.broken.clear();
