@@ -1344,7 +1344,10 @@ impl App {
     }
 
     fn input(&self) -> Input {
-        let crouch = self.presses.holds(Hold::Crouch) && !matches!(self.mode, hud::Screen::Menu(_));
+        // Who sits only taps it, to get out.
+        let crouch = self.presses.holds(Hold::Crouch)
+            && !self.client.player.seated
+            && !matches!(self.mode, hud::Screen::Menu(_));
         if !matches!(self.mode, hud::Screen::Playing) {
             return Input { crouch, ..Default::default() };
         }
@@ -1490,10 +1493,7 @@ impl App {
 
     fn release(&mut self, source: Source, event_loop: &ActiveEventLoop) {
         let (tap, is_f3) = self.presses.release(source);
-        if is_f3
-            && self.is_playing
-            && let Some(Screen { renderer, .. }) = &mut self.screen
-        {
+        if is_f3 && let Some(Screen { renderer, .. }) = &mut self.screen {
             renderer.debug.release();
         }
         if let Some(does) = tap {
@@ -1511,6 +1511,7 @@ impl App {
             && let Some(Screen { renderer, .. }) = &mut self.screen
             && renderer.debug.press(key, with_f3)
         {
+            self.presses.debug();
             return;
         }
         if let Some(does) = does {
@@ -1633,10 +1634,14 @@ impl ApplicationHandler for App {
                     self.scroll(-steps);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 let source = Source::Key(event.physical_key);
                 if !event.state.is_pressed() {
-                    return self.release(source, event_loop);
+                    // Otherwise the window is losing focus, and nobody let go. All of it is forgotten right after.
+                    if !is_synthetic {
+                        self.release(source, event_loop);
+                    }
+                    return;
                 }
                 let key = keys::meaning(&event.key_without_modifiers(), event.location, event.physical_key);
                 if let Some(key) = key.filter(|_| !event.repeat) {

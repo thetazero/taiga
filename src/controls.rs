@@ -184,6 +184,8 @@ struct Press {
     is_over: bool,
     /// Whether it changed what something else does, so that it isn't a tap.
     is_combined: bool,
+    /// Whether it's F3, and wasn't typed.
+    is_for_debug: bool,
 }
 
 /// All that's held down.
@@ -192,7 +194,7 @@ pub struct Presses(HashMap<Source, Press>);
 
 impl Presses {
     pub fn press(&mut self, source: Source, button: Button, on: On) {
-        self.0.insert(source, Press { button, on, is_over: false, is_combined: false });
+        self.0.insert(source, Press { button, on, is_over: false, is_combined: false, is_for_debug: false });
     }
 
     /// Returns what a tap of it does, if that's what it was, and whether it was F3, to be let go of.
@@ -200,7 +202,7 @@ impl Presses {
         let Some(press) = self.0.remove(&source) else { return (None, false) };
         let Button::Key(key) = press.button else { return (None, false) };
         let is_tap = !press.is_over && !press.is_combined;
-        (Once::of_tap(press.on, key).filter(|_| is_tap), press.is_for_debug())
+        (Once::of_tap(press.on, key).filter(|_| is_tap), press.is_for_debug && !press.is_over)
     }
 
     /// Something was opened over the game. What's held doesn't go on after it.
@@ -222,8 +224,14 @@ impl Presses {
         held.any(|p| Hold::of(p.on, p.button) == Some(what))
     }
 
+    /// F3 was pressed for what it shows, or something along with it.
+    pub fn debug(&mut self) {
+        let f3 = self.0.values_mut().filter(|press| press.button == Button::Key(KeyCode::F3));
+        f3.for_each(|press| press.is_for_debug = true);
+    }
+
     pub fn with_f3(&self) -> bool {
-        self.0.values().any(Press::is_for_debug)
+        self.0.values().any(|press| press.is_for_debug && !press.is_over)
     }
 
     /// Whether what's done now is done with Shift, wherever that was pressed.
@@ -242,12 +250,6 @@ impl Presses {
             (press.is_combined, is_held) = (true, true);
         }
         is_held
-    }
-}
-
-impl Press {
-    fn is_for_debug(&self) -> bool {
-        self.button == Button::Key(KeyCode::F3) && self.on != On::Typing && !self.is_over
     }
 }
 
@@ -309,6 +311,19 @@ mod tests {
             let mut presses = Presses::default();
             press(&mut presses, KeyCode::KeyW, on);
             assert_eq!(presses.holds(Hold::Forward), walks, "{on:?}");
+        }
+    }
+
+    #[test]
+    fn f3_shows_something_unless_it_was_typed() {
+        for is_typed in [false, true] {
+            let mut presses = Presses::default();
+            press(&mut presses, KeyCode::F3, On::Typing);
+            if !is_typed {
+                presses.debug();
+            }
+            assert_eq!(presses.with_f3(), !is_typed);
+            assert_eq!(presses.release(source(KeyCode::F3)), (None, !is_typed));
         }
     }
 
