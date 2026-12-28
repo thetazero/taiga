@@ -4,6 +4,7 @@ use crate::FLAT_SIDES;
 use crate::animals::Kind;
 use crate::body::Body;
 use crate::generate::WATER_LEVEL;
+use crate::players::PlayerId;
 use crate::songs::Song;
 use crate::{Block, Item, Point, Sim, TICK, World};
 use glam::{IVec3, Vec3};
@@ -119,6 +120,15 @@ pub struct Noise {
     pub at: Point,
     /// Next to how loud it usually is.
     pub loud: f32,
+    /// Whose client makes it by itself, so that it's not to be told.
+    #[serde(skip)]
+    pub(crate) foretold: Option<PlayerId>,
+}
+
+impl Noise {
+    pub fn new(sound: Sound, at: impl Into<Point>, loud: f32) -> Self {
+        Self { sound, at: at.into(), loud, foretold: None }
+    }
 }
 
 /// How far the player gets with a step, in blocks, walking and running.
@@ -269,8 +279,7 @@ impl Sim {
     }
 
     pub(crate) fn make_noise_as_loud(&mut self, sound: Sound, at: impl Into<Point>, loud: f32) {
-        let at = at.into();
-        self.noises.push(Noise { sound, at, loud });
+        self.noises.push(Noise::new(sound, at, loud));
     }
 
     /// What animals hear.

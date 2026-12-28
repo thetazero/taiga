@@ -615,7 +615,7 @@ fn walk_on(sim: &mut Sim, way: &[IVec3], blocks: f32) {
 }
 
 fn noise(sim: &mut Sim, sound: Sound, at: impl Into<Point>) {
-    sim.noises.push(Noise { sound, at: at.into(), loud: 1.0 });
+    sim.noises.push(Noise::new(sound, at, 1.0));
 }
 
 /// Someone comes to a house in the worst storm, goes in, closes the door after them, and later opens it again.

@@ -92,6 +92,7 @@ pub mod ladders;
 pub mod lairs;
 mod lakes;
 pub mod land;
+mod limits;
 pub mod litter;
 mod load;
 pub mod lodges;
@@ -370,13 +371,9 @@ pub struct Sim {
     steps: Vec<players::Step>,
     held: Input,
     doing: Input,
-    /// What was placed in those, and from where.
-    uses: Vec<(hands::Use, players::Motion)>,
-    /// Whom they hit in those, and what they threw or shot.
-    blows: Vec<blows::Told>,
     /// Where everyone was in the last ticks.
     past: hindsight::Hindsight,
-    /// Whether the player's client says what they place and hit, so it's not for the server to find out.
+    /// Whether the player's client says what they place, dig and hit, so it's not for the server to find out.
     told_uses: bool,
     /// How fast they fell before this tick.
     falling: f32,
@@ -477,8 +474,6 @@ impl Sim {
             deaths,
             times_died,
             steps,
-            uses,
-            blows,
             told_uses,
             held,
             doing,
@@ -550,8 +545,6 @@ impl Sim {
             deaths,
             times_died,
             steps,
-            uses,
-            blows,
             past: hindsight::Hindsight::default(),
             told_uses,
             held,
@@ -580,7 +573,7 @@ impl Sim {
 
     /// Advance by one `TICK`, in which the player does this.
     pub fn tick(&mut self, input: &Input) {
-        self.steps = vec![players::Step { input: *input, went: None, used: None, blow: None }];
+        self.steps = vec![players::Step::here(*input)];
         self.pass();
     }
 
@@ -643,11 +636,7 @@ impl Sim {
         lap.end(&metrics::WATER);
         self.drop_sticks();
         self.tick_trees();
-        self.each_up(|sim| {
-            if sim.sleep.is_none() {
-                sim.use_hands(&sim.doing.clone());
-            }
-        });
+        self.each(Self::do_steps);
         self.each(Self::tick_fishing);
         lap.end(&metrics::HANDS);
         self.tick_animals();
@@ -812,7 +801,7 @@ impl Sim {
 
     /// What someone does who died, or looks at the end of the winter, while the world goes on without them.
     fn lie_still(&mut self) {
-        self.steps.clear();
+        self.do_steps();
         (self.player.previous_pos, self.player.turned) = (self.player.pos, 0.0);
         self.player.previous_rise = self.player.rise;
         self.hands.hold_still();
@@ -919,7 +908,10 @@ impl Sim {
         }
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
+        // As much time passed here as before.
+        let limits = std::mem::take(&mut self.hands.limits);
         self.hands = Hands::default();
+        self.hands.limits = limits;
         self.let_go();
         self.give_up_seat();
         (self.death, self.killer, self.died_at, self.out_for) = (None, None, None, 0);

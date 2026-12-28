@@ -2,10 +2,9 @@
 //!
 //! Some of it, the client does to what it knows too, so that it shows at once: see `foresee`.
 
-use crate::blows::{Blow, Told};
-use crate::hands::Use;
+use crate::hands::Did;
 use crate::places::same;
-use crate::players::{Motion, Step};
+use crate::players::{Later, Motion, Step};
 use crate::{CHEST_FROM, CHEST_SLOTS, Character, Input, Inventory, RECIPES, Sign, Sim, Waypoint};
 use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
@@ -18,10 +17,8 @@ pub enum Action {
         /// Where that took the player, as their client has it, and the `Sim::moves` that it knew of.
         went: Motion,
         moves: u64,
-        /// What they placed then, if anything.
-        used: Option<Use>,
-        /// Whom they hit then, or what they threw or shot, if they did.
-        blow: Option<Blow>,
+        /// What they did with their hands then, as far as that's for their client to say.
+        did: Did,
     },
     /// Turn the head, in radians.
     Look {
@@ -139,6 +136,13 @@ impl Sim {
 
     /// The same, for whoever saw the world as it was so many ticks ago.
     pub(crate) fn act_seeing(&mut self, action: &Action, ago: u32) {
+        let way = (self.player.yaw, self.player.pitch);
+        // Those steps are yet to be taken, and this comes after them.
+        if !matches!(action, Action::Step { .. } | Action::Look { .. })
+            && let Some(step) = self.steps.last_mut()
+        {
+            return step.then.push(Later { action: action.clone(), way, ago });
+        }
         // Someone else may have just broken it.
         self.tick_chest();
         match *action {
@@ -179,9 +183,8 @@ impl Sim {
                 }
             }
             // For the next tick.
-            Action::Step { input, went, moves, used, blow } if input.walk.is_finite() => {
-                let blow = blow.map(|blow| Told { blow, from: went, ago });
-                self.steps.push(Step { input, went: Some((went, moves)), used, blow });
+            Action::Step { input, went, moves, did } if input.walk.is_finite() => {
+                self.steps.push(Step { input, went: Some((went, moves)), way, did, ago, then: Vec::new() });
             }
             Action::Step { .. } => {}
             _ => self.foresee(action),
