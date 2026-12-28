@@ -1,6 +1,6 @@
 //! Big trees on a slope are beside the ground farther up, so animals that walk get onto them, and in winter snow hides that.
 //! From there they often can't get down on foot, and there's nothing to eat. So one that finds nothing digs its way down
-//! through the leaves.
+//! through the leaves. One that's shut in by them lower down does too.
 
 use crate::animals::{Animal, Kind};
 use crate::paths::{Aim, DOWN, Through};
@@ -10,6 +10,8 @@ use glam::{IVec3, Vec3};
 
 /// How fast it goes, in blocks per second.
 const CLIMBS_DOWN: f32 = 1.2;
+/// How many ticks until one that can walk away looks again whether it's shut in.
+const LOOKS_AGAIN: u32 = 10 * crate::TICK_RATE as u32;
 /// How far around it the ground may be that it digs down to, in blocks.
 const AROUND: i32 = 2;
 
@@ -30,11 +32,12 @@ impl World {
         on_leaves && self.ground(feet.x, feet.z).is_some_and(|ground| feet.y - ground - 1 > DOWN)
     }
 
-    /// The cells right over the ground around here.
+    /// The cells right over the ground around here, also those in loose snow.
     fn ground_below(&self, feet: IVec3) -> PlaceSet<IVec3> {
         let around = (-AROUND..=AROUND).flat_map(|x| (-AROUND..=AROUND).map(move |z| feet + IVec3::new(x, 0, z)));
         let on_ground = around.filter_map(|p| Some(p.with_y(self.ground(p.x, p.z)? + 1)));
-        on_ground.filter(|p| self.at(*p).is_some_and(|b| !b.is_solid() && !b.is_water())).collect()
+        let is_open = |p: &IVec3| self.at(*p).is_some_and(|b| !b.is_solid() && !b.is_water()) || self.is_loose_snow(*p);
+        on_ground.filter(is_open).collect()
     }
 }
 
@@ -48,8 +51,14 @@ impl Sim {
         // Once it's on its way it goes on to the ground, and doesn't stay in the hole that it has begun, or on the edge.
         let is_high = |ground: i32| feet.y > ground + 1;
         let goes_on = animal.is_under_way(Aim::Ground) && self.world.ground(feet.x, feet.z).is_some_and(is_high);
-        if !goes_on && !self.world.is_in_treetop(feet) {
-            return None;
+        if !goes_on {
+            if self.ticks < animal.looked[Aim::Ground as usize] || self.has_to_wait(animal) {
+                return None;
+            }
+            if !self.world.is_in_treetop(feet) && !self.is_shut_in(animal) {
+                animal.looked[Aim::Ground as usize] = self.ticks + LOOKS_AGAIN;
+                return None;
+            }
         }
         let goals = || self.world.ground_below(feet);
         if self.finds_way(animal, Aim::Ground, (Through::Soft, false), goals) != Some(true) {
@@ -96,6 +105,28 @@ mod tests {
     #[test]
     fn a_deer_that_finds_nothing_in_a_treetop_digs_its_way_down() {
         let (mut sim, mut deer) = on_crown(Block::SpruceLeaves, 9);
+        assert!(gets_down(&mut sim, &mut deer), "{}", deer.pos);
+    }
+
+    #[test]
+    fn it_gets_through_leaves_with_snow_in_between() {
+        let (mut sim, mut deer) = on_crown(Block::SpruceLeaves, 9);
+        let foot = deer.pos.floor().as_ivec3() - IVec3::Y * 9;
+        for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+            [0, 1, 3, 4, 6, 7].into_iter().for_each(|y| sim.world.set(foot + IVec3::new(x, y, z), Block::Snow));
+        }
+        assert!(gets_down(&mut sim, &mut deer), "{}", deer.pos);
+    }
+
+    #[test]
+    fn it_digs_its_way_out_of_low_branches_that_shut_it_in() {
+        let (mut sim, mut deer) = on_crown(Block::SpruceLeaves, DOWN);
+        assert!(sim.leave_treetop(&mut deer).is_none(), "it can walk away");
+        deer.looked = Default::default();
+        let feet = deer.pos.floor().as_ivec3();
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).filter(|at| *at != (0, 0)) {
+            (0..3).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::SpruceLeaves));
+        }
         assert!(gets_down(&mut sim, &mut deer), "{}", deer.pos);
     }
 

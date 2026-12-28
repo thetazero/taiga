@@ -216,9 +216,10 @@ impl Route {
     pub fn go_on(&mut self, world: &World, pos: Point, deep: f32) -> Option<(IVec3, Vec3)> {
         while let Some(p) = self.next() {
             let to = center(p) - pos;
-            // It falls the rest of the way. In loose snow, it floats over where it goes, but for the end.
+            // It falls the rest of the way. In loose snow, it floats over where it goes, but for the end, or where
+            // it digs down.
             let lowest = match world.is_full_of_loose_snow(p) {
-                true if self.goal == Some(p) => -2.0 * GAP,
+                true if self.goal == Some(p) || self.aim == Aim::Ground => -2.0 * GAP,
                 true => f32::NEG_INFINITY,
                 // Where it digs down, it's on the edge of the hole until it has fallen, and would turn back there.
                 false if self.aim == Aim::Ground => -STEP,
@@ -975,7 +976,7 @@ impl Animal {
         let is_over = (center(next) - self.pos).with_y(0.0).length() <= ARRIVES;
         // Ways are on the ground. In snow that's deep, it floats over that, and only goes down to what it wants there, or
         // where something is in its way up here.
-        let is_wanted = self.route.as_ref().is_some_and(|r| r.goal == Some(next)) && is_over;
+        let is_wanted = self.route.as_ref().is_some_and(|r| r.goal == Some(next) || r.aim == Aim::Ground) && is_over;
         if self.pos.y > next.y as f32 && (is_wanted || self.blocked) {
             self.level = Some(next.y as f32);
         }
@@ -1106,12 +1107,6 @@ impl Animal {
         reach.is_some_and(|r| r.found.is_some() || !r.knows)
     }
 
-    /// Whether it can't walk away from here, as on a ledge. Also returns how many cells were looked at.
-    pub(crate) fn is_shut_in(&self, world: &World) -> (bool, usize) {
-        let reach = Reach::look(world, &self.gait(), (self.pos, self.size().0), &PlaceSet::default(), MOST_AROUND);
-        reach.map_or((false, 0), |r| (r.knows, r.looked))
-    }
-
     /// Whether it would look for a way now, rather than go on with the one it's on or wait.
     pub(crate) fn looks_again(&self, aim: Aim, ticks: u32) -> bool {
         let on_it = self.route.as_ref().is_some_and(|r| r.aim == aim && ticks < r.until && !r.is_through_a_part());
@@ -1164,6 +1159,14 @@ impl Sim {
         let far = |p: &IVec3| center(*p).distance(animal.pos);
         let nearest = || goals.iter().copied().min_by(|a, b| far(a).total_cmp(&far(b)));
         reach.goal.or_else(|| nearest().filter(|_| !reach.knows))
+    }
+
+    /// Whether an animal can't walk away from where it is, as on a ledge.
+    pub(crate) fn is_shut_in(&self, animal: &Animal) -> bool {
+        let at = (animal.pos, animal.size().0);
+        let reach = Reach::look(&self.world, &animal.gait(), at, &PlaceSet::default(), MOST_AROUND);
+        self.animals.looks.set(self.animals.looks.get() + reach.as_ref().map_or(0, |r| r.looked));
+        reach.is_some_and(|r| r.knows)
     }
 
     /// Set an animal on its way to a point, or at least closer. Returns whether it can.
@@ -1234,7 +1237,7 @@ impl Sim {
             fires,
             shuns: self.shunned_by(animal, aim, &goals),
             reaches_in,
-            digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe),
+            digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe | Aim::Ground),
             ..animal.gait()
         };
         let at = (if gait.flies { animal.middle() } else { animal.pos }, animal.size().0);
@@ -1796,8 +1799,7 @@ mod tests {
     #[test]
     fn who_is_on_a_ledge_or_in_a_pit_is_shut_in() {
         let (mut sim, middle) = bare();
-        let is_shut_in =
-            |sim: &Sim, up: i32| Animal::at(Kind::Deer, center(middle + IVec3::Y * up)).is_shut_in(&sim.world).0;
+        let is_shut_in = |sim: &Sim, up: i32| sim.is_shut_in(&Animal::at(Kind::Deer, center(middle + IVec3::Y * up)));
         assert!(!is_shut_in(&sim, 0));
         wall(&mut sim, middle, 0..=0, DOWN + 1, Block::Stone);
         assert!(is_shut_in(&sim, DOWN + 1));

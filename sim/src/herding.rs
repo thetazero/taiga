@@ -258,11 +258,7 @@ impl Sim {
     /// Which of a herd can't walk away from where they are. Not if that's all of them.
     fn shut_in(&self, tag: u32) -> Vec<u32> {
         let its = self.animals.all.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
-        let (shut, free): (Vec<_>, Vec<_>) = its.partition(|a| {
-            let (is_shut_in, looked) = a.is_shut_in(&self.world);
-            self.animals.looks.set(self.animals.looks.get() + looked);
-            is_shut_in
-        });
+        let (shut, free): (Vec<_>, Vec<_>) = its.partition(|a| self.is_shut_in(a));
         if free.is_empty() { Vec::new() } else { shut.into_iter().map(|a| a.tag).collect() }
     }
 
