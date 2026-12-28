@@ -238,8 +238,10 @@ impl Seen {
         }
         // They were heard when they were made.
         self.sim.noises.truncate(heard);
-        // Those are for this side to say.
-        self.sim.hands = mine;
+        // Those are for this side to say, unless it only looks on.
+        if self.actions > 0 {
+            self.sim.hands = mine;
+        }
         // The server may not have heard yet that they let go of the button since.
         let let_go = |action: &Action| matches!(action, Action::Step { input, .. } if !input.dig);
         self.sim.hands.lifted_there =
@@ -2164,6 +2166,21 @@ mod tests {
     }
 
     #[test]
+    fn who_only_looks_on_sees_what_the_hands_do() {
+        let mut sim = calm();
+        let at = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+        sim.world.set(at, Block::Stone);
+        sim.player.pitch = -1.5;
+        let (mut teller, mut seen) = (Teller::default(), Seen::new(2));
+        for _ in 0..10 {
+            sim.tick(&Input { dig: true, ..Input::default() });
+            seen.learn(teller.tell(&sim, Vec::new(), usize::MAX));
+        }
+        assert!(sim.hands.digging().is_some());
+        assert_eq!(seen.hands.digging(), sim.hands.digging());
+    }
+
+    #[test]
     fn who_throws_the_tool_that_they_just_dug_with_did_dig() {
         let (mut party, who, at) = digger(Some(0.05));
         let id = PlayerId(party.all[who].id.into());
@@ -2340,7 +2357,8 @@ mod tests {
             let top = sim.world.aimed_at(at).iter().map(|part| part.max.y).fold(at.y as f32 + 0.1, f32::max);
             sim.player.look_at(Vec3::new(at.x as f32 + 0.5, top - 0.05, at.z as f32 + 0.5));
             let mut test = Test::new(sim);
-            (0..20).for_each(|_| test.tick(Input::default()));
+            // Food goes bad every so often, but not in the tick after these.
+            (0..21).for_each(|_| test.tick(Input::default()));
             let look = |sim: &Sim| {
                 let cells: Vec<_> = cells(from, to).map(|p| sim.world.at(middle + p)).collect();
                 let stored = sim.crates.get(&at).map(|stored| (stored.item, stored.pile.count()));

@@ -297,12 +297,13 @@ impl Sim {
     /// left out.
     pub(crate) fn hear_deeds(&mut self, steps: &[Step]) {
         (self.blows, self.uses) = Default::default();
-        if steps.iter().any(|step| !step.input.dig) {
+        let last_up = steps.iter().rposition(|step| !step.input.dig);
+        if last_up.is_some() {
             self.hands.let_go();
         }
         let owes = &mut self.hands.owes;
         owes.wait(TICK);
-        for Step { input, went, used, blow, ago } in steps {
+        for (i, Step { input, went, used, blow, ago }) in steps.iter().enumerate() {
             owes.pay(input.dig, input.use_held);
             self.blows.extend(blow.filter(|told| owes.allow(told.blow.what)));
             let Some((from, _)) = *went else { continue };
@@ -314,7 +315,7 @@ impl Sim {
                     Deed::Swallow { .. } if !owes.eat(EAT_TIME) => continue,
                     _ => {}
                 }
-                self.uses.push(ToldUse { used, from, ago: *ago, dug, since });
+                self.uses.push(ToldUse { used, from, ago: *ago, dug, since, lets_go: last_up > Some(i) });
             }
         }
     }

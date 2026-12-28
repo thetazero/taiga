@@ -729,12 +729,13 @@ impl Sim {
                     self.hands.let_go_unless(false);
                 }
                 self.hands.until_next_use = PLACE_INTERVAL;
-                // They saw that it was out of the water already.
-                if self.line.as_ref().is_some_and(|line| line.is_pulled()) {
-                    self.take_in_line();
-                }
+                // They had it in already, or they'd have pulled it instead. They may have put the rod away in between.
+                self.take_in_line();
                 let foreseen = self.click(target, pressed).is_none_or(|click| click.is_foreseen());
-                self.use_held(target, pressed, ago);
+                // Something else may have come in the way since a client did it. Then it's for the server to say.
+                if foreseen || self.finds != Finds::ForServer {
+                    self.use_held(target, pressed, ago);
+                }
                 foreseen
             }
             Deed::Dig(pos) => self.finish_digging(pos),

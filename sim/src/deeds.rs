@@ -50,6 +50,8 @@ pub(crate) struct ToldUse {
     /// For how many seconds they can have dug until then, and how many passed since they last clicked.
     pub dug: f32,
     pub since: f32,
+    /// Whether they let go of the button that digs later in the same tick.
+    pub lets_go: bool,
 }
 
 /// Who finds out what a player's hands do.
@@ -111,7 +113,7 @@ impl Sim {
     /// What the player's client says that they did, as far as that can be.
     pub(crate) fn do_told_uses(&mut self) {
         for told in std::mem::take(&mut self.uses) {
-            let ToldUse { mut used, from, ago, .. } = told;
+            let ToldUse { mut used, from, ago, lets_go, .. } = told;
             // On a fast cart, their client can have them far behind.
             let from = if from.is_near(self.player.pos) { from } else { Motion::of(&self.player) };
             let is_far = |p: IVec3| self.player.pos.distance(p.as_vec3()) > TOLD_REACH;
@@ -126,6 +128,9 @@ impl Sim {
             let heard = self.noises.len();
             if self.do_use(&used, from, ago) {
                 self.are_foretold(heard);
+            }
+            if lets_go {
+                self.hands.let_go();
             }
             if let Deed::Click { pressed, .. } = used.deed {
                 // Whoever presses it again and again doesn't have to wait, but has to let go of it in between.
@@ -172,6 +177,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::players::Step;
     use crate::{Block, Inventory, Item, made};
     use glam::Vec3;
 
@@ -188,7 +194,7 @@ mod tests {
         let (from, at) = (Motion::of(&there), there.pos.floor().as_ivec3() - IVec3::Y);
         sim.world.set(at, Block::Dirt);
         let used = Use { slot, ..sim.as_use(deed(at)) };
-        sim.uses = vec![ToldUse { used, from, ago: 0, dug: 10.0, since: 10.0 }];
+        sim.uses = vec![ToldUse { used, from, ago: 0, dug: 10.0, since: 10.0, lets_go: false }];
         sim.do_told_uses();
         (sim, at)
     }
@@ -202,6 +208,73 @@ mod tests {
             assert!(done(behind, 1, on).0.line.is_some(), "{behind} behind, they cast");
             let (sim, at) = done(behind, 1, Deed::Dig);
             assert_eq!(sim.world.at(at) == Some(Block::Air), digs, "{behind} behind");
+        }
+    }
+
+    #[test]
+    fn who_put_the_rod_away_in_between_casts_again() {
+        let mut sim = made::sim(1, 1);
+        sim.finds = Finds::Client;
+        sim.inventory = Inventory::default();
+        sim.inventory.add(Item::FishingRod, 1);
+        sim.cast(0);
+        (0..30).for_each(|_| sim.tick_fishing());
+        let far = |sim: &Sim| sim.line.as_ref().unwrap().pos.distance(sim.player.eye(1.0));
+        assert!(far(&sim) > 1.0);
+        let used = sim.as_use(Deed::Click { target: None, pressed: true });
+        let from = Motion::of(&sim.player);
+        sim.uses = vec![ToldUse { used, from, ago: 0, dug: 0.0, since: 10.0, lets_go: false }];
+        sim.use_hands(&Input { use_held: true, ..Input::default() });
+        assert!(far(&sim) < 0.1, "it's the new line");
+    }
+
+    #[test]
+    fn a_client_leaves_what_came_in_the_way_to_the_server() {
+        for (finds, rides) in [(Finds::ForServer, false), (Finds::Client, true)] {
+            let mut sim = made::sim(1, 1);
+            sim.finds = finds;
+            sim.inventory = Inventory::default();
+            sim.inventory.add(Item::Block(Block::Crate), 1);
+            sim.sleds.push(crate::Sled::at(sim.player.pos + Vec3::NEG_Z * 1.5, 0.0));
+            sim.player.look_at(sim.sleds[0].pos + Vec3::Y * 0.3);
+            assert!(sim.sled_in_reach().is_some());
+            let target = sim.target();
+            sim.do_deed(Deed::Click { target, pressed: true }, 0);
+            assert_eq!(sim.sleds[0].crates[0].is_some(), rides, "{finds:?}");
+            assert_eq!(sim.inventory.count(Item::Block(Block::Crate)), u32::from(!rides), "{finds:?}");
+        }
+    }
+
+    #[test]
+    fn who_let_go_after_loading_something_digs_on_however_the_steps_come() {
+        for (then, lifted) in [(vec![true], true), (vec![false], false), (vec![false, true], false)] {
+            let mut sim = made::sim(1, 1);
+            sim.finds = Finds::Client;
+            sim.inventory = Inventory::default();
+            let at = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+            sim.world.set(at, Block::Crate);
+            let mut stored = crate::food::Stored::new(Item::Rock);
+            stored.pile.add(crate::food::Batch { rot: 0.0, count: 3 });
+            sim.crates.insert(at, stored);
+            sim.sleds.push(crate::Sled::at(at.as_vec3() + Vec3::new(2.0, 1.0, 0.5), 0.0));
+            let went = Some((Motion::of(&sim.player), sim.moves));
+            let used = vec![sim.as_use(Deed::Dig(at))];
+            let step = |dig: bool, used: Vec<Use>| Step {
+                input: Input { dig, ..Input::default() },
+                went,
+                used,
+                blow: None,
+                ago: 0,
+            };
+            // They've dug for long enough.
+            let digs = (0..120).map(|_| step(true, Vec::new()));
+            let steps: Vec<_> =
+                digs.chain([step(true, used)]).chain(then.iter().map(|&dig| step(dig, Vec::new()))).collect();
+            sim.hands.owes.wait(3.0);
+            sim.hear_deeds(&steps);
+            sim.do_told_uses();
+            assert!(sim.sleds[0].crates[0].is_some(), "{then:?}: it's loaded");
+            assert_eq!(sim.hands.lifted(), lifted, "{then:?}");
         }
     }
 }
