@@ -10,7 +10,6 @@ use crate::dark;
 use crate::generate::{self, WATER_LEVEL, bare_ground};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{along, mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
-use crate::ranks::Sorts;
 use crate::world::START;
 use crate::{rock, stress, torus};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
@@ -393,9 +392,7 @@ pub(crate) fn guess(seed: u32, cell_x: i32, cell_z: i32) -> Option<Guess> {
             }
         }
     }
-    // Always in the same order.
-    let mut dark: Vec<_> = dark.into_iter().collect();
-    dark.sort_by_rank(|(at, _)| (at.x, at.y));
+    let dark: Vec<_> = dark.into_iter().collect();
     Some(Guess { mouth: shape.mouth, dark })
 }
 

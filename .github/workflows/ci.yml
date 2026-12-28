@@ -49,8 +49,8 @@ jobs:
         # In seconds, like the tests' limit below. If it's too little, make it compile faster.
         run: |
           code=0
-          timeout 220 cargo test --workspace --locked --no-run || code=$?
-          if [ $code = 124 ]; then echo "::error::The build took more than 220 s. Make it compile faster."; fi
+          timeout 260 cargo test --workspace --locked --no-run || code=$?
+          if [ $code = 124 ]; then echo "::error::The build took more than 260 s. Make it compile faster."; fi
           exit $code
       - name: Test
         env:

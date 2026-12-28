@@ -4,7 +4,7 @@
 
 use crate::FLAT_SIDES;
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
-use crate::body::{Body, GAP, InSnow, Surroundings, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
+use crate::body::{Body, GAP, InSnow, STEP, Surroundings, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
 use crate::burrows::{Burrows, toward};
 use crate::cave_life;
 use crate::climate::{Season, season};
@@ -1208,11 +1208,11 @@ impl Animal {
             if axis != 1 && free != moving[axis] && (self.on_ground || swimming) {
                 let body = self.body();
                 let from = |pos, axis, distance| Body { pos, ..body }.free_distance(world, axis, distance);
-                free = step_up(&mut self.pos, (axis, moving[axis]), free, from);
+                free = step_up(&mut self.pos, (axis, moving[axis]), free, STEP, from);
             }
             self.pos.go(axis, free);
             if axis == 1 && plunges {
-                self.velocity.y = broken_fall(self.velocity.y, self.body().deep_in_snow(world) - deep);
+                self.velocity.y = broken_fall(self.velocity.y, self.body().deep_in_snow(world) - deep, false);
             }
             if free != moving[axis] {
                 if axis == 1 && moving.y < 0.0 {

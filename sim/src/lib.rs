@@ -134,6 +134,7 @@ pub mod server;
 pub mod shape;
 pub mod signs;
 mod skies;
+pub mod skis;
 pub mod sleds;
 mod sleep;
 mod slides;
@@ -719,6 +720,9 @@ impl Sim {
                 self.make_noise(Sound::Tear, self.player.pos + glam::Vec3::Y);
             }
         }
+        if wears {
+            self.wear_skis();
+        }
         let exertion = match self.doing.walk {
             glam::Vec2::ZERO => 0.0,
             _ if self.is_carried() => 0.0,
@@ -761,9 +765,15 @@ impl Sim {
             && !self.sleds.iter().any(|sled| sled.rider == Some(self.id))
     }
 
+    /// Have the player be as slow, and stay as high up on snow, as what they carry and wear makes them.
+    pub(crate) fn notice_carried(&mut self) {
+        self.player.load = self.inventory.load();
+        self.player.skis = self.inventory.wears(Item::Skis);
+    }
+
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.
     pub(crate) fn walk(&mut self, input: &Input) {
-        self.player.load = self.inventory.load();
+        self.notice_carried();
         self.player.tick(&self.world, input);
     }
 
@@ -804,6 +814,7 @@ impl Sim {
     fn lie_still(&mut self) {
         self.steps.clear();
         (self.player.previous_pos, self.player.turned) = (self.player.pos, 0.0);
+        self.player.previous_rise = self.player.rise;
         self.hands.hold_still();
         self.line.iter_mut().for_each(Line::hold_still);
     }
@@ -846,6 +857,10 @@ impl Sim {
         let damage = vitals::fall_damage(self.player.fell);
         if damage > 0.0 {
             self.damage_player(Damage::Pure, damage, vitals::FELL);
+        }
+        let damage = vitals::crash_damage(self.player.crashed);
+        if damage > 0.0 {
+            self.damage_player(Damage::Physical, damage, vitals::CRASHED);
         }
     }
 

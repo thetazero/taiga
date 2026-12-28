@@ -381,8 +381,7 @@ impl Sim {
         let (world, centers) = (&self.world, self.centers());
         let new = world.chunks.loaded().filter(|p| !self.searched.contains(*p) && world.is_surrounded(**p));
         let mut new: Vec<_> = new.copied().collect();
-        // The same whichever were loaded first.
-        new.sort_by_rank(|pos| (chunks_from(&centers, *pos), pos.x, pos.z));
+        new.sort_by_rank(|pos| chunks_from(&centers, *pos));
         let any = !new.is_empty();
         for pos in new.into_iter().take(CHUNKS) {
             self.searched.insert(pos);

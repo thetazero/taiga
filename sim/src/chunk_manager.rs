@@ -1021,7 +1021,7 @@ impl ChunkManager {
                 }
             }
         }
-        let from = |pos: &ChunkPos| (chunks_from(centers, *pos), pos.x, pos.z);
+        let from = |pos: &ChunkPos| chunks_from(centers, *pos);
         arrived.new.sort_by_rank(|(pos, _)| from(pos));
         arrived.wanted.sort_by_rank(from);
         arrived.wanted.retain(|pos| self.stays(centers, pos) && !self.is_loaded(pos));
@@ -1163,9 +1163,7 @@ impl ChunkManager {
     pub fn take_events(&mut self) -> Vec<ChunkEvent> {
         self.told_world = 0;
         let mut events = std::mem::take(&mut self.events);
-        let mut changed: Vec<_> = self.changed.drain().collect();
-        // Always in the same order.
-        changed.sort_by_rank(|pos| (pos.x, pos.z));
+        let changed: Vec<_> = self.changed.drain().collect();
         events.extend(changed.into_iter().map(ChunkEvent::Changed));
         events
     }

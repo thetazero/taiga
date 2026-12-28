@@ -352,8 +352,7 @@ impl World {
             let around = FLAT_SIDES.map(|side| ChunkPos::new(pos.x + side.x, pos.z + side.z));
             self.is_surrounded(*pos) && self.is_snowed(*pos) && around.iter().all(|p| self.is_snowed(*p))
         };
-        let mut ready: Vec<_> = self.unslid.iter().copied().filter(has_all).collect();
-        ready.sort_by_rank(|pos| (pos.x, pos.z));
+        let ready: Vec<_> = self.unslid.iter().copied().filter(has_all).collect();
         for pos in ready {
             self.unslid.remove(&pos);
             let mut slopes = Slopes::default();

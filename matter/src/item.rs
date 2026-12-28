@@ -110,6 +110,8 @@ pub enum Item {
     WoolSweater,
     WoolTrousers,
     FeltBoots,
+    /// Worn instead of boots, to glide over snow: see `skis` in `sim`.
+    Skis,
     /// Out of nests.
     Egg,
     RoastEgg,
@@ -220,6 +222,7 @@ impl Item {
             Item::WoolSweater => "wool sweater",
             Item::WoolTrousers => "wool trousers",
             Item::FeltBoots => "felt boots",
+            Item::Skis => "skis",
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
             Item::DragonEgg => "dragon egg",
@@ -312,6 +315,7 @@ impl Item {
             Item::WoolSweater,
             Item::WoolTrousers,
             Item::FeltBoots,
+            Item::Skis,
             Item::Egg,
             Item::RoastEgg,
             Item::DragonEgg,
@@ -351,7 +355,7 @@ impl Item {
 
     /// Whether it doesn't stack, as tools and clothes don't: each wears by itself.
     pub fn is_single(self) -> bool {
-        let is_other = matches!(self, Item::Bow | Item::FishingRod | Item::Shears | Item::Armor(_));
+        let is_other = matches!(self, Item::Bow | Item::FishingRod | Item::Shears | Item::Skis | Item::Armor(_));
         self.tool().is_some() || is_other || self.clothes().is_some()
     }
 
@@ -395,6 +399,8 @@ impl Item {
             Item::Shears => Some(40),
             // In tenths of damage.
             Item::Armor(_) => Some(self.armor_lasts()),
+            // In seconds of gliding over snow.
+            Item::Skis => Some(2400),
             // In seconds in the cold: 5 days.
             _ if self.clothes().is_some() => Some(4800),
             // In seconds.
@@ -936,6 +942,7 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Clothes, makes: (Item::FurCoat, 1), needs: &[(One(Item::Fur), 3)] },
     Recipe { group: Group::Clothes, makes: (Item::FurTrousers, 1), needs: &[(One(Item::Fur), 2)] },
     Recipe { group: Group::Clothes, makes: (Item::FurBoots, 1), needs: &[(One(Item::Fur), 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::Skis, 1), needs: &[(Any(&PLANKS), 2), (One(Item::Fiber), 4)] },
     Recipe { group: Group::Boats, makes: (Item::Keel, 2), needs: &[(Any(&THICK_LOGS), 1)] },
     Recipe { group: Group::Boats, makes: (Item::Ribs, 1), needs: &[(One(Item::Stick), 3), (One(Item::Fiber), 1)] },
     Recipe { group: Group::Boats, makes: (Item::HidePanel, 2), needs: &[(One(Item::Hide), 1), (One(Item::Fiber), 2)] },

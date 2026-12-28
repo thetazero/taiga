@@ -116,7 +116,7 @@ impl World {
         };
         let mut due: Vec<_> =
             self.grown.iter().filter(|&d| self.is_snowed(*d.0) && is_due(d)).map(|(pos, last)| (*pos, *last)).collect();
-        due.sort_by_rank(|(pos, _)| (chunks_from(centers, *pos), pos.x, pos.z));
+        due.sort_by_rank(|(pos, _)| chunks_from(centers, *pos));
         due.truncate(CHUNKS_PER_STEP);
         for (pos, last) in due {
             self.grow_wild(pos, last, self.time);
@@ -127,7 +127,6 @@ impl World {
     pub(crate) fn grow_all(&mut self) {
         let mut all: Vec<_> = self.grown.iter().map(|(pos, last)| (*pos, *last)).collect();
         all.retain(|(pos, _)| self.is_snowed(*pos));
-        all.sort_by_rank(|(pos, _)| (pos.x, pos.z));
         all.into_iter().for_each(|(pos, last)| self.grow_wild(pos, last, self.time));
     }
 

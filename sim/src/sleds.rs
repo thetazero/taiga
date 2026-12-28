@@ -86,6 +86,8 @@ const PUSHED: f32 = 0.8;
 const CAR_PUSHED: f32 = 1.25;
 /// The most it moves in a tick, in blocks.
 const FASTEST: f32 = 0.25;
+/// The same behind someone who pulls it, who may be on skis.
+const FASTEST_PULLED: f32 = 0.6;
 /// What it's pulled up: what the player can jump onto.
 const CLIMBS: f32 = 1.3;
 /// How much of its weight is felt when it's moved: on packed snow or ice, on loose snow, and on anything else.
@@ -683,7 +685,7 @@ impl Sled {
         let (far, way) = (across.length(), across.normalize_or_zero());
         let rope = ROPE + self.longer();
         if far > rope {
-            let by = way * (far - rope).min(FASTEST);
+            let by = way * (far - rope).min(FASTEST_PULLED);
             if !self.be_rolled(world, by, moved / TICK) {
                 self.go(world, by, moved != Vec3::ZERO);
                 let turn = angle(heading::yaw(way) - self.yaw);
