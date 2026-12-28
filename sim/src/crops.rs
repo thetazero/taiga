@@ -481,33 +481,34 @@ mod tests {
     }
 
     #[test]
-    fn frozen_soil_is_neither_tilled_nor_sown_and_kills_what_grows_on_it() {
+    fn in_winter_soil_freezes_and_is_neither_tilled_nor_sown() {
+        for (day, is_frozen) in [(0.5, false), (14.5, true)] {
+            let mut sim = made::sim(1, 1);
+            sim.time = day * DAY;
+            made::settle(&mut sim);
+            let ground = sim.world.prepare(0, 0).floor().as_ivec3() - IVec3::Y;
+            sim.world.set(ground + IVec3::Y, Block::Air);
+            sim.world.set(ground, Block::Dirt);
+            assert_eq!(sim.to_till(ground), Some((ground, is_frozen)), "day {day}");
+            sim.till(ground);
+            sim.freeze_soil();
+            assert_eq!(sim.world.at(ground), Some(if is_frozen { Block::FrozenSoil } else { Block::Soil }));
+            assert_eq!(sim.sow(ground, Sown::Barley), !is_frozen);
+        }
+    }
+
+    #[test]
+    fn frozen_soil_kills_what_grows_on_it() {
         let mut sim = made::sim(1, 1);
-        let ground = sim.world.prepare(0, 0).floor().as_ivec3() - IVec3::Y;
-        let p = ground + IVec3::Y;
-        sim.world.set(p, Block::Air);
-        sim.world.set(ground, Block::Dirt);
-        // It's late summer.
-        assert_eq!(sim.to_till(ground), Some((ground, false)));
-        sim.till(ground);
-        sim.world.set(ground, Block::FrozenSoil);
-        assert!(!sim.sow(ground, Sown::Barley));
-        sim.freeze_soil();
-        assert_eq!(sim.world.at(ground), Some(Block::Soil), "it thaws");
-        assert!(sim.sow(ground, Sown::Barley));
-        let mut crop = sim.crops[&p];
+        made::settle(&mut sim);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
         let weather = sim.weather();
         for (soil, dies) in [(Block::Soil, false), (Block::FrozenSoil, true)] {
-            sim.world.set(ground, soil);
+            sim.world.set(p - IVec3::Y, soil);
+            let mut crop = crop(Sown::Barley);
             crop.tick(&sim.world, &sim.heat, &weather, p, false, plants::FREEZES);
             assert_eq!(crop.is_dead(), dies, "{soil:?}");
         }
-        // In the middle of winter.
-        sim.time = 14.0 * DAY;
-        sim.world.set(ground, Block::Dirt);
-        sim.heat = Heat::default();
-        let is_cold = sim.temperature(ground) < -3.0;
-        assert_eq!(sim.to_till(ground), Some((ground, is_cold)));
     }
 
     #[test]

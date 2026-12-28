@@ -1937,8 +1937,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let sand = || rough([164, 148, 118], 0.08);
     // Frost lies in the furrows of tilled soil, and a bit on what's between them.
     let frosted = |soil: [u8; 3]| {
-        let frost = if y % 4 < 2 { 0.85 } else { 0.2 };
-        if hash01(seed + 4, x, y) < frost { rough([188, 200, 212], 0.1) } else { rough(soil, 0.16) }
+        let share = if y % 4 < 2 { 0.55 } else { 0.15 } + 0.2 * (hash01(seed + 4, x, y) - 0.5);
+        let [soil, frost] = [rough(soil, 0.16), rough([176, 190, 204], 0.06)];
+        std::array::from_fn(|i| (f32::from(soil[i]) + (f32::from(frost[i]) - f32::from(soil[i])) * share) as u8)
     };
     // A covering that hangs raggedly over the earth: far enough down that slopes aren't striped.
     let over = |earth: [u8; 3], top: Layer| {
