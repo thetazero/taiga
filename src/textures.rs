@@ -216,6 +216,8 @@ layers! {
     LushGrassTop,
     LushGrassSide,
     DarkSoil,
+    FrozenSoil,
+    FrozenDarkSoil,
     Sand,
     SandyLichenTop,
     SandyLichenSide,
@@ -428,6 +430,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Lodge => Lodge,
         Block::Branches => Branches,
         Block::Stump => Gnawed,
+        Block::PineRoots => PineBark,
+        Block::LarchRoots => LarchBark,
         Block::Web => Web,
         Block::SpiderEggs => SpiderEggs,
         _ if block.cones().is_some() => Cone,
@@ -514,6 +518,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.snowy_grass().is_some() => SnowyGrass3,
         Block::Soil => pick(Soil, Dirt, Dirt),
         Block::DarkSoil => pick(DarkSoil, DarkEarth, DarkEarth),
+        Block::FrozenSoil => pick(FrozenSoil, Dirt, Dirt),
+        Block::FrozenDarkSoil => pick(FrozenDarkSoil, DarkEarth, DarkEarth),
         Block::Barley1 => Barley1,
         Block::Barley2 => Barley2,
         Block::Barley3 => Barley3,
@@ -1931,6 +1937,12 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let dirt = || rough([112, 82, 58], 0.18);
     let dark_earth = || rough([58, 44, 36], 0.16);
     let sand = || rough([164, 148, 118], 0.08);
+    // Frost lies in the furrows of tilled soil, and a bit on what's between them.
+    let frosted = |soil: [u8; 3]| {
+        let share = if y % 4 < 2 { 0.55 } else { 0.15 } + 0.2 * (hash01(seed + 4, x, y) - 0.5);
+        let [soil, frost] = [rough(soil, 0.16), rough([176, 190, 204], 0.06)];
+        std::array::from_fn(|i| (f32::from(soil[i]) + (f32::from(frost[i]) - f32::from(soil[i])) * share) as u8)
+    };
     // A covering that hangs raggedly over the earth: far enough down that slopes aren't striped.
     let over = |earth: [u8; 3], top: Layer| {
         let [r, g, b, _] = pixel(top, x, y);
@@ -2159,6 +2171,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             shade(dark_earth(), 0.85 + 0.3 * crumb)
         }
         DarkSoil => shade(rough([46, 34, 28], 0.16), if y % 4 < 2 { 0.75 } else { 1.05 }),
+        FrozenSoil => frosted([104, 88, 78]),
+        FrozenDarkSoil => frosted([70, 64, 64]),
         LushGrassTop => rough([54, 82, 40], 0.22),
         LushGrassSide => over(dark_earth(), LushGrassTop),
         Sand => {

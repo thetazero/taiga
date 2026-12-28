@@ -63,8 +63,6 @@ const SHUNS_PLAYER: f32 = 8.0;
 const ON_BRANCH: (i32, i32) = (2, 8);
 /// How far from water nests on the shore are, in blocks.
 const ASHORE: i32 = 4;
-/// Ticks between seeing to all of them.
-const TICKS: u32 = 30;
 /// How far from its middle a bird is in it.
 pub(crate) const IN: f32 = 0.7;
 /// How close to its nest a dragon is to see to it, and how much higher or lower than where it lies that may be, in blocks.
@@ -422,9 +420,6 @@ impl Sim {
 
     /// See to all nests, and which birds near players have one.
     pub(crate) fn tick_nests(&mut self) {
-        if !self.ticks.is_multiple_of(TICKS) {
-            return;
-        }
         for p in std::mem::take(&mut self.animals.ecology.old_nests) {
             if self.world.at(p).is_none_or(Block::holds_eggs) {
                 self.world.show_nest(p, None);
@@ -870,7 +865,6 @@ mod tests {
         sim.world.set(at, Block::Shrub);
         let nest = |mother| Nest { eggs: vec![Egg::default()], ..Nest::new(Kind::Grouse, mother, middle(at).xz()) };
         sim.animals.ecology.nests = vec![nest(1), nest(2)];
-        sim.ticks = 0;
         for nests in [2, 1] {
             sim.tick_nests();
             let nests_now = &sim.animals.ecology.nests;

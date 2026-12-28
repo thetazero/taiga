@@ -45,8 +45,10 @@ jobs:
           ref: ${{ env.HEAD_SHA }}
           path: pr
           persist-credentials: false
+          # Also from forks: it's only read, and only once the owner labels it.
+          allow-unsafe-pr-checkout: true
       - name: Only main's rules count
-        run: rm -rf pr/CLAUDE.md pr/.claude
+        run: find pr \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name .claude \) -prune -exec rm -rf {} +
       - name: Install Claude Code
         run: npm install -g @anthropic-ai/claude-code
       # Without this, Claude doesn't start in a folder that it doesn't know.

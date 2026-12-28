@@ -70,6 +70,7 @@ pub mod forage;
 mod geese;
 pub mod generate;
 pub mod geothermal;
+mod giants;
 pub mod grass;
 pub mod hands;
 pub mod hardcore;
@@ -83,6 +84,7 @@ pub mod hitboxes;
 pub mod ice;
 pub mod iron;
 pub mod item;
+mod jobs;
 pub mod kept;
 mod key;
 pub mod kills;
@@ -229,6 +231,7 @@ pub use world::World;
 
 use crate::damage::Damage;
 use crate::hash::HashSet;
+use crate::jobs::Job;
 use crate::places::{PlaceSet, Places};
 use crate::populations::Populations;
 use glam::{IVec2, IVec3};
@@ -252,11 +255,9 @@ pub const FADES: f32 = 30.0;
 pub const COALS: f32 = 60.0;
 /// The time of day the player starts.
 pub const MORNING: f64 = 10.0 / 24.0 * DAY;
-/// Ticks between updates of rooms and their temperatures.
-const HEAT_TICKS: u32 = 15;
 /// Of how many times that heat passes, there's one in which it's looked up whether an animal is in a room that nothing warmed
 /// yet. That's every 5 seconds.
-const ROOM_TURNS: u32 = 5 * TICK_RATE as u32 / HEAT_TICKS;
+const ROOM_TURNS: u32 = 5 * TICK_RATE as u32 / Job::Heat.ticks();
 /// The four cells beside one.
 pub const FLAT_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 /// The middle of the player's body, from their feet.
@@ -671,25 +672,30 @@ impl Sim {
         self.burn();
         self.tick_torches();
         lap.end(&metrics::THINGS);
-        if self.ticks.is_multiple_of(HEAT_TICKS) {
-            let dt = HEAT_TICKS as f32 * TICK;
-            self.pass_heat(dt);
-            lap.end(&metrics::HEAT);
-            self.tick_crops(dt);
-            lap.end(&metrics::CROPS);
-            self.spoil_food(dt);
-            lap.end(&metrics::SPOILING);
+        if self.is_due(Job::Heat) {
+            self.pass_heat(Job::Heat.seconds());
         } else {
             self.go_on_with_heat();
-            lap.end(&metrics::HEAT);
         }
+        lap.end(&metrics::HEAT);
+        if self.is_due(Job::Crops) {
+            self.tick_crops(Job::Crops.seconds());
+        }
+        if self.is_due(Job::Roofed) {
+            self.tick_roofed();
+        }
+        lap.end(&metrics::CROPS);
+        if self.is_due(Job::Spoiling) {
+            self.spoil_food(Job::Spoiling.seconds());
+        }
+        lap.end(&metrics::SPOILING);
         // After all that changes blocks.
         self.drop_broken();
         self.lose_beds();
         self.tick_ladders();
         self.tick_signs();
+        let wears = self.is_due(Job::WearClothes);
         self.ticks = self.ticks.wrapping_add(1);
-        let wears = self.ticks.is_multiple_of(TICK_RATE as u32);
         let spring = season == Season::Winter && self.season() == Season::Spring;
         self.each_up(|sim| {
             sim.live(wears);
@@ -878,7 +884,7 @@ impl Sim {
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(move |a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = burrows.contains(&pos);
-            let is_turn = a.tag.wrapping_add(self.ticks / HEAT_TICKS).is_multiple_of(ROOM_TURNS);
+            let is_turn = a.tag.wrapping_add(self.ticks / Job::Heat.ticks()).is_multiple_of(ROOM_TURNS);
             Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow, waits: !is_turn }
         });
         let colds = self.animals.all.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));

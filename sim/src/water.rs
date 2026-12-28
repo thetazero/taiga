@@ -245,6 +245,11 @@ struct Link {
     held: f32,
 }
 
+/// Whether water moves in this tick. It's not in those with a `Job`, like heat, or both would make that one slow.
+pub(crate) fn moves_in(tick: u32) -> bool {
+    tick % STEP_TICKS == 1
+}
+
 /// How much of its speed is that of waves, rather than how it always flows there. Beds are ragged, so a bit of any river goes
 /// uphill, and shouldn't be held back like a wave. Some is always, or eddies would never end.
 fn unusual(speed: f32, usual: f32) -> f32 {
@@ -959,8 +964,7 @@ impl World {
 
     /// Move the water near the player for a tick.
     pub(crate) fn tick_water(&mut self, centers: &[ChunkPos], tick: u32) {
-        // Not in the same as heat, or both would make that one slow.
-        if tick % STEP_TICKS != 1 {
+        if !moves_in(tick) {
             return;
         }
         let mut flow = std::mem::take(&mut self.flow);

@@ -6,8 +6,8 @@ use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
 use crate::feeding::TREE;
 use crate::generate::{
-    Lie, MUSHROOM_SHARE, Species, TREE_CELL, TREE_REACH, Tree, WATER_LEVEL, berries, lie_for_plants, reed_share,
-    sedge_share, shrub_share,
+    Lie, MUSHROOM_SHARE, Species, TREE_CELL, Tree, WATER_LEVEL, berries, lie_for_plants, reed_share, sedge_share,
+    shrub_share,
 };
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
@@ -73,14 +73,14 @@ impl Plant {
     }
 }
 
-/// Whether animals eat the bark of a tree.
+/// Whether animals eat the bark of a tree. That of giants is too thick.
 pub(crate) fn has_bark(tree: &Tree) -> bool {
-    !matches!(tree.species, Species::Spruce | Species::Dead)
+    !matches!(tree.species, Species::Spruce | Species::Dead) && !tree.species.is_giant()
 }
 
-/// Whether beavers fell a tree and eat it: any that's alive.
+/// Whether beavers fell a tree and eat it: any that's alive, but for giants.
 fn is_for_beavers(tree: &Tree) -> bool {
-    tree.species != Species::Dead
+    tree.species != Species::Dead && !tree.species.is_giant()
 }
 
 /// How much of the food in a chunk was eaten while it wasn't loaded, 0 to 1.
@@ -570,7 +570,7 @@ impl World {
             let up = g.p.y - tree.y;
             (1..=tree.height + 2).contains(&up) && g.block.has_cones() && self.is_edible(g, f32::INFINITY)
         };
-        self.growth_near(&self.forage.plants, at, (TREE_REACH as f32 + 0.1, f32::INFINITY), its)
+        self.growth_near(&self.forage.plants, at, (tree.species.reach() as f32 + 0.1, f32::INFINITY), its)
     }
 
     /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.

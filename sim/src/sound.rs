@@ -152,7 +152,7 @@ impl Material {
             _ if block.is_thatch() => Material::Grass,
             _ if block.is_planks() || block.is_shingles() => Material::Wood,
             Block::Window | Block::Flap | Block::Fence | Block::Sticks | Block::LoneStick => Material::Wood,
-            Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
+            Block::Lodge | Block::Branches | Block::Stump | Block::PineRoots | Block::LarchRoots => Material::Wood,
             Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => {
                 Material::Wood
             }

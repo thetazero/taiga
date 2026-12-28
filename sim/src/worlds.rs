@@ -172,6 +172,7 @@ fn load_waiting(path: &Path, save: &Save, shelf: Arc<Shelf>, load_radius: i32) -
     let rules = Rules::read(path)?;
     let (mut sim, unclear) = Sim::load_noting(save, load_radius, None, Some(shelf))?;
     background::give_back_memory();
+    sim.world.land.plan_ahead();
     unclear.iter().for_each(|what| tell_left_out(what));
     sim.rules = rules.unwrap_or(sim.rules);
     Ok(sim)

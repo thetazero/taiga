@@ -13,6 +13,7 @@ use crate::ecology::{Ecology, newcomer, unhatched};
 use crate::forage::{Eaten, Plant};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
+use crate::jobs::Job;
 use crate::overview::Progress;
 use crate::players::Crowd;
 use crate::regions::caves::is_dusk;
@@ -55,9 +56,6 @@ const IN_VIEW: [(Kind, usize); 10] = [
     (Kind::Robin, 3),
 ];
 const VIEW: (f32, f32) = (10.0, 36.0);
-/// Ticks between looking for room for those that had none.
-const TRIES: u32 = 60;
-const _: () = assert!(TRIES.is_multiple_of(DECIDES));
 /// How many chunks are looked at in a tick for whether animals can still go the same ways.
 const LOOKS: usize = 4;
 
@@ -713,12 +711,13 @@ impl Sim {
         // Those that leave a cave are gone at once if no player would see them go.
         let leaves = |a: &&Animal| a.kind.lives_in_caves() && a.bound.is_some() && !self.would_see(a.middle());
         let slip_off: HashSet<_> = self.animals.all.iter().filter(leaves).map(|a| a.tag).collect();
+        let tries_again = self.is_due(Job::TurnUp);
         let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
         let Some(regions) = regions else { return };
         let (chunks, time) = (&self.world.chunks, self.time);
         let tally = &mut self.animals.ecology.tally;
-        let tries = !changed.is_empty() || self.ticks.is_multiple_of(TRIES);
+        let tries = !changed.is_empty() || tries_again;
         let mut fresh = HashSet::default();
         let honey = if changed.is_empty() { HashMap::default() } else { honey_by_chunk(&self.hives) };
         for (pos, was) in changed {

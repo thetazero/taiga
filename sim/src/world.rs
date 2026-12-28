@@ -6,6 +6,7 @@ use crate::changes::{Log, LogReader};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, Stored, gone};
 use crate::cover::{self, Cover};
+use crate::crops::Tilled;
 use crate::currents::{Borders, Within};
 use crate::footing::Footing;
 use crate::forage::Forage;
@@ -98,6 +99,7 @@ pub struct World {
     pub(crate) bodies: Vec<Point>,
     /// Where there are axles and wheels in loaded chunks.
     pub(crate) turners: Turners,
+    pub(crate) tilled: Tilled,
     /// Where there are beds for animals in loaded chunks: see `beds`.
     pub(crate) animal_beds: PlaceSet<IVec3>,
     /// What animals ate.
@@ -177,6 +179,7 @@ const _: fn(World) = |world| {
         tended: _,
         bodies: _,
         turners: _,
+        tilled: _,
         animal_beds: _,
         covering: _,
     } = world;
@@ -323,6 +326,7 @@ impl World {
             tended: ByChunk::default(),
             bodies: Vec::new(),
             turners: Turners::default(),
+            tilled: Tilled::default(),
             animal_beds: PlaceSet::default(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
@@ -509,6 +513,7 @@ impl World {
     pub(crate) fn put(&mut self, p: IVec3, block: Block) {
         if let Some(before) = self.at(p) {
             self.turners.change(p, before, block);
+            self.tilled.change(p, before, block);
             self.change_animal_bed(p, before, block);
             if is_bed_head(before) && !is_bed_head(block) {
                 self.beds_gone.push(p);
@@ -664,8 +669,9 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 18] = [
+        let kept: [&mut dyn ChunkListener; 19] = [
             &mut self.turners,
+            &mut self.tilled,
             &mut self.animal_beds,
             &mut self.windswept,
             &mut self.unslid,
@@ -692,6 +698,7 @@ impl World {
         self.turnover += 1;
         if let Some(chunk) = self.chunks.get(&pos).cloned() {
             self.turners.find_in(pos, &chunk);
+            self.tilled.find_in(pos, &chunk);
             self.find_animal_beds(pos, &chunk);
         }
     }

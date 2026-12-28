@@ -72,7 +72,7 @@ impl Block {
             Snow => 8.0 * LAYER,
             _ if self.is_any_ice() => ICE_WEIGHS * f32::from(self.ice_layers().unwrap_or(8)) / 8.0,
             Lodge | Branches => 0.6,
-            Stump => 0.4,
+            Stump | PineRoots | LarchRoots => 0.4,
             // As much as the planks that they're cut up into.
             _ if self.is_thin_log() => 2.0,
             _ if self.is_log() => 4.0,
