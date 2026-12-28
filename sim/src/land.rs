@@ -922,7 +922,7 @@ impl Land {
     /// nothing may for long, and then a tick would have to wait for it.
     pub(crate) fn plan_ahead(self: &Arc<Self>) {
         let land = self.clone();
-        background::spawn("plan", move || _ = land.natural_top(0, 0));
+        background::lead("plan", move || _ = land.natural_top(0, 0));
     }
 
     /// What the top of the land was made of before anyone was there. That tells how damp it is.
