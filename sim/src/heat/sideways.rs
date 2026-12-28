@@ -183,7 +183,7 @@ impl Columns {
                 changed = changed.max((now - warmer[i]).abs());
                 warmer[i] = now;
             };
-            // There and back, so that it gets as far each way.
+            // What's gone over later goes by how warm the others are already, so it takes turns which end that is.
             let all = ground.iter().zip(beside.each());
             if time % 2 == 0 {
                 all.for_each(&mut warm)
@@ -402,6 +402,18 @@ mod tests {
         let [top, below, ..] = columns.layers(8);
         let lost = top * over + (top - below) * between(1);
         assert!((got / lost - 1.0).abs() < 0.1, "{got} {lost}");
+    }
+
+    #[test]
+    fn ground_settles_about_alike_on_either_side_of_warm_water() {
+        let mut of = vec![(ground(10, 0.0), None); 9];
+        of[4] = (ground(9, 40.0), Some(40.0));
+        let mut columns = rows(&of);
+        columns.settle(&[0.2; 81]);
+        for away in 1..=4 {
+            let [before, after] = [4 - away, 4 + away].map(|row| columns.layers(row * 9 + 4)[0]);
+            assert!(before > 0.0 && (before - after).abs() < 0.25, "{away} away: {before} and {after}");
+        }
     }
 
     #[test]
