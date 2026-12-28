@@ -1348,6 +1348,12 @@ impl Tree {
 pub(crate) const LOG_CELL: i32 = 10;
 pub(crate) const LONGEST_LOG: i32 = 6;
 
+/// Whether a tree's trunk or roots are where a log would lie.
+fn is_blocked(log: &[IVec3], tree: &Tree) -> bool {
+    let has_roots = |p: &IVec3| giants::roots(tree).any(|(root, _)| (root.x, root.z) == (p.x, p.z));
+    log.iter().any(|p| tree.is_at(p.x, p.z) || has_roots(p))
+}
+
 /// The cells of the fallen log in a log cell, and which block it's made of, if there is one.
 pub(crate) fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVec3>, Block)> {
     let h = place_hash(seed ^ 0xFA11, cell_x * LOG_CELL, cell_z * LOG_CELL);
@@ -1369,15 +1375,31 @@ pub(crate) fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVe
         let soft = block.earth().is_some();
         top == y && soft && !by_water(seed, x, z) && !caves::opens_at(seed, x, z)
     };
-    let blocked = |&IVec3 { x, z, .. }: &IVec3| {
-        tree(seed, x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL)).is_some_and(|t| t.is_at(x, z))
-    };
-    (cells.iter().all(lies) && !cells.iter().any(blocked)).then_some((cells, block))
+    if !cells.iter().all(lies) {
+        return None;
+    }
+    // The roots of a giant reach into the cells beside its own.
+    let cell = |v: i32| v.div_euclid(TREE_CELL);
+    let (last_x, last_z) = (x + dx * (length - 1), z + dz * (length - 1));
+    let near = (cell(x - 1)..=cell(last_x + 1)).flat_map(|x| (cell(z - 1)..=cell(last_z + 1)).map(move |z| (x, z)));
+    let blocked = near.filter_map(|(x, z)| tree(seed, x, z)).any(|tree| is_blocked(&cells, &tree));
+    (!blocked).then_some((cells, block))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logs_lie_neither_across_trunks_nor_on_roots() {
+        let giant = Tree { x: 7, y: 60, z: 5, height: 25, species: Species::GiantPine };
+        let log = |z: i32| (4..9).map(|x| IVec3::new(x, 61, z)).collect::<Vec<_>>();
+        // Its trunk is at 5 and 6 along z, and its roots are beside that.
+        let blocked: Vec<_> = (0..12).filter(|&z| is_blocked(&log(z), &giant)).collect();
+        assert_eq!(blocked, [4, 5, 6, 7]);
+        let usual = Tree { species: Species::Pine, ..giant };
+        assert_eq!((0..12).filter(|&z| is_blocked(&log(z), &usual)).collect::<Vec<_>>(), [5]);
+    }
 
     #[test]
     fn an_opening_under_a_bridge_sinks_no_deeper_than_the_seabed() {
