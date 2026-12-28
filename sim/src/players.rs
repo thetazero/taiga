@@ -6,10 +6,9 @@
 //! goes by `Sim::everyone`, or by who's the `nearest`.
 
 use crate::animals::is_clear;
-use crate::blows::Told;
 use crate::body::{Body, GAP};
 use crate::chunk::HEIGHT;
-use crate::hands::{Use, march};
+use crate::hands::{Did, march};
 use crate::heat::Here;
 use crate::key::Me;
 use crate::ladders::Hold;
@@ -18,7 +17,8 @@ use crate::ranks::Sorts;
 use crate::shape::in_snow;
 use crate::sleds::Puller;
 use crate::{
-    Character, ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals,
+    Action, Character, ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, TICK, Vitals,
+    Waypoint, vitals,
 };
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -107,15 +107,34 @@ impl Motion {
 }
 
 /// What a player did for a tick.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Step {
     pub input: Input,
     /// Where they got to by that, if it's known, and the `moves` that they knew of then.
     pub went: Option<(Motion, u64)>,
-    /// What they placed then, if their client says that.
-    pub used: Option<Use>,
-    /// Whom they hit then, or what they threw or shot.
-    pub blow: Option<Told>,
+    /// Which way they looked: their yaw and pitch.
+    pub way: (f32, f32),
+    /// What their client says that they did with their hands.
+    pub did: Did,
+    /// How many ticks ago what they saw then was.
+    pub ago: u32,
+    /// What else they did after this and before the next one, in order.
+    pub then: Vec<Later>,
+}
+
+impl Step {
+    /// A step of someone who's right here.
+    pub fn here(input: Input) -> Self {
+        Self { input, went: None, way: (0.0, 0.0), did: Did::default(), ago: 0, then: Vec::new() }
+    }
+}
+
+/// Something that isn't a step, which way they looked then, and how many ticks ago what they saw was.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Later {
+    pub action: Action,
+    pub way: (f32, f32),
+    pub ago: u32,
 }
 
 macro_rules! own {
@@ -175,10 +194,7 @@ own! {
     deaths: Vec<IVec2> = Vec::new(),
     times_died: u32 = 0,
     steps: Vec<Step> = Vec::new(),
-    /// What of those was placed, and from where.
-    uses: Vec<(Use, Motion)> = Vec::new(),
-    blows: Vec<Told> = Vec::new(),
-    /// Whether their client says what they place and hit, so it's not for the server to find out.
+    /// Whether their client says what they place, dig and hit, so it's not for the server to find out.
     told_uses: bool = false,
     held: Input = Input::default(),
     doing: Input = Input::default(),
@@ -603,13 +619,18 @@ impl Sim {
         self.away.push(person);
     }
 
-    /// Have the player be done with everything, before they go.
-    fn finish_up(&mut self) {
-        // They may have gone on since the last tick.
+    /// Do what they did since the last tick, without another.
+    pub(crate) fn catch_up(&mut self) {
         self.add_up_input();
         if self.is_up() {
             self.take_steps();
         }
+        self.do_steps();
+    }
+
+    /// Have the player be done with everything, before they go.
+    fn finish_up(&mut self) {
+        self.catch_up();
         if self.player.is_spectating() {
             self.player.spectate();
         }
@@ -662,10 +683,8 @@ impl Sim {
         if let Some(last) = steps.last() {
             self.told_uses = last.went.is_some();
         }
-        self.blows = self.told_blows(&steps);
-        self.uses = steps.iter().filter_map(|step| Some((step.used?, step.went?.0))).collect();
         if self.walks() {
-            for step in steps {
+            for step in &steps {
                 match step.went.filter(|w| w.1 == self.moves && w.0.is_finite()) {
                     // Each player's own computer knows best, or they'd be put back again and again when it's slow to
                     // tell.
@@ -685,6 +704,38 @@ impl Sim {
         (self.player.previous_pos, self.player.previous_rise) = (from, risen);
         (self.player.fell, self.player.crashed) = (fell, crashed);
         self.left_at = Some((self.player.pos, self.player.velocity));
+        // What they do with their hands comes later in the tick.
+        self.steps = steps;
+    }
+
+    /// What else the player did in the steps that this tick took: with their hands, and in between. All of it's done as if it
+    /// had come on time, one step after another, from where they were and looked then. So it comes to the same however late
+    /// it is, and nothing else has to know of that.
+    pub(crate) fn do_steps(&mut self) {
+        let mut last = self.player.previous_pos;
+        let mut is_moved = false;
+        for Step { input, went, way, did, ago, then } in std::mem::take(&mut self.steps) {
+            let now = (Motion::of(&self.player), (self.player.yaw, self.player.pitch));
+            // If something else moved them since, like a chair that they sat down on, their client didn't know.
+            let told = went.map(|w| w.0).filter(|w| !is_moved && (w.is_near(last) || w.is_near(self.player.pos)));
+            let theirs = told.unwrap_or(now.0);
+            last = theirs.pos;
+            // As with their steps, only the server knows where a ride has them by now, and what else is on it.
+            let from = if self.walks() { theirs } else { now.0 };
+            let is_known = went.is_some() && !is_moved;
+            // Whoever says that they took more steps than there was time for does nothing in those.
+            let has_time = self.hands.limits.step(input.dig);
+            if has_time && self.is_up() && !self.sleeps_on(&input) {
+                self.standing(from, if is_known { way } else { now.1 }, |sim| {
+                    sim.use_hands_as(&input, &did, theirs, ago);
+                });
+            }
+            for Later { action, way, ago } in then {
+                let from = if Motion::of(&self.player) == now.0 { from } else { Motion::of(&self.player) };
+                self.standing(from, if is_known { way } else { now.1 }, |sim| sim.act_seeing(&action, ago));
+            }
+            is_moved |= Motion::of(&self.player) != now.0;
+        }
     }
 
     /// What the player does in this tick: all that they did since the last one. If nothing has come, they're most likely
@@ -692,9 +743,11 @@ impl Sim {
     pub(crate) fn add_up_input(&mut self) {
         let mut doing = self.steps.last().map_or(self.held, |step| step.input);
         self.held = doing;
+        self.hands.limits.wait(TICK);
         for Step { input, .. } in &self.steps {
             // However short it was.
             (doing.jump, doing.dig) = (doing.jump | input.jump, doing.dig | input.dig);
+            doing.crouch |= input.crouch;
             doing.use_held |= input.use_held;
         }
         self.doing = doing;
@@ -745,6 +798,25 @@ mod tests {
     use crate::{Block, DAY, Item, made};
 
     const FRIEND: PlayerId = PlayerId(5);
+
+    #[test]
+    fn what_someone_does_on_a_ride_is_done_where_that_is_by_now() {
+        for seated in [false, true] {
+            let mut sim = made::sim(1, 1);
+            sim.inventory = Inventory::default();
+            sim.inventory.add(Item::Rock, 1);
+            sim.drops.clear();
+            sim.player.seated = seated;
+            sim.hands.limits.wait(TICK);
+            let behind = Motion { pos: sim.player.pos + Vec3::NEG_X * 2.0, ..Motion::of(&sim.player) };
+            let throw = Later { action: Action::Throw { all: true }, way: (0.0, 0.0), ago: 0 };
+            sim.steps =
+                vec![Step { went: Some((behind, sim.moves)), then: vec![throw], ..Step::here(Input::default()) }];
+            sim.do_steps();
+            let from = if seated { sim.player.pos } else { behind.pos };
+            assert!(sim.drops[0].pos.xz().distance(from.xz()) < 1.0, "seated: {seated}");
+        }
+    }
 
     /// Two on flat land, this far from each other.
     fn two(apart: f32) -> Sim {

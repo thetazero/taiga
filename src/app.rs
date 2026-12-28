@@ -9,7 +9,7 @@ use crate::command::Command;
 use crate::gpu_times::GpuTimes;
 use crate::graphics::Graphics;
 use crate::hud;
-use crate::keys;
+use crate::keys::{self, Ctrl};
 use crate::laps::{self, Laps, Part};
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
@@ -242,6 +242,8 @@ struct App {
     buttons: HashSet<MouseButton>,
     /// Whether shift and so on are down, also if they were pressed before the inventory was opened.
     modifiers: ModifiersState,
+    /// What Ctrl does for who sits.
+    ctrl: Ctrl,
     mode: hud::Screen,
     /// As it was left when the inventory was closed.
     book: Book,
@@ -386,6 +388,7 @@ impl App {
             keys: HashMap::new(),
             buttons: HashSet::new(),
             modifiers: ModifiersState::empty(),
+            ctrl: Ctrl::default(),
             mouse_captured: false,
             scrolled: 0.0,
             flies: FLIGHT,
@@ -1290,6 +1293,7 @@ impl App {
     /// Throw what's in hand, or with the inventory open, what's pointed at: one, or with Ctrl, all of it.
     fn throw(&mut self) {
         let all = self.modifiers.control_key();
+        self.ctrl.throws();
         if let Some(slot) = self.pointed_at() {
             self.client.act(Action::ThrowFrom { slot, all });
         } else if matches!(self.mode, hud::Screen::Playing) {
@@ -1348,9 +1352,12 @@ impl App {
         }
     }
 
-    fn input(&self) -> Input {
+    fn input(&mut self) -> Input {
         // Also with something open over it, or they could still slip off an edge.
-        let crouch = self.modifiers.control_key() && !matches!(self.mode, hud::Screen::Menu(_));
+        let in_menu = matches!(self.mode, hud::Screen::Menu(_));
+        let plays = matches!(self.mode, hud::Screen::Playing);
+        // It's told in a menu too, or holding on to Ctrl through one would look like pressing it again.
+        let crouch = self.ctrl.crouches(self.modifiers.control_key(), plays, self.client.player.seated) && !in_menu;
         if !matches!(self.mode, hud::Screen::Playing) {
             return Input { crouch, ..Default::default() };
         }

@@ -24,7 +24,8 @@ impl Sim {
     pub(crate) fn sit_down(&mut self, p: IVec3) {
         let Some(back) = self.world.at(p).and_then(Block::chair) else { return };
         let is_taken = self.everyone().any(|someone| someone.player.chair.is_some_and(|chair| same(chair, p)));
-        if is_taken || !self.world.lets_sit(p) {
+        // Who crouches would get up again at once.
+        if is_taken || self.doing.crouch || !self.world.lets_sit(p) {
             return;
         }
         self.let_go();
@@ -87,12 +88,12 @@ mod tests {
     }
 
     #[test]
-    fn who_sits_faces_away_from_the_back_until_they_jump() {
+    fn who_sits_faces_away_from_the_back_until_they_crouch() {
         let (mut sim, p) = sitting();
         sim.tick_boats();
         assert!(sim.player.seated && sim.player.look_direction().z > 0.99);
         assert_eq!(sim.player.pos.floor().as_ivec3(), p);
-        sim.doing = Input { jump: true, ..Input::default() };
+        sim.doing = Input { crouch: true, ..Input::default() };
         sim.tick_boats();
         assert!(!sim.player.seated && sim.player.chair.is_none());
         assert_eq!(sim.player.pos.floor().as_ivec3(), p + IVec3::Z);

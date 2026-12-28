@@ -171,6 +171,23 @@ pub fn all_drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
 }
 
 impl Block {
+    /// Whether nothing comes of digging it but that it's gone: nothing is in it or known of it, and nobody minds. So
+    /// a client can do that before the server has.
+    pub fn is_dug_ahead(self) -> bool {
+        let is_of_ground = self.earth().is_some() || self.is_rock() || self.is_dug_out() || self.is_snow();
+        let is_built = self.is_planks()
+            || self.is_shingles()
+            || self.is_bricks()
+            || self.is_thatch()
+            || self.is_cut()
+            || self.in_fence()
+            || self.toggled().is_some();
+        let grows = self.is_log() || self.is_leaves() || self.is_tall_grass() || self.is_flower();
+        let others =
+            matches!(self, Block::Gravel | Block::Clay | Block::Mud | Block::Glass | Block::Window | Block::Stump);
+        is_of_ground || is_built || grows || others || self.is_ladder() || self.is_roots()
+    }
+
     /// Whether it's a plant that's picked by hand.
     pub fn is_picked(self) -> bool {
         let only_dug = (self.is_tall_grass() && !self.is_wild_crop())
