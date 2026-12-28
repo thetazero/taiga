@@ -376,8 +376,14 @@ impl Player {
             _ if glides => {
                 let wants = Vec2::new(direction.x, direction.z);
                 let load = self.load + self.pull;
-                skis::Skier { wants, runs: self.runs(input), tucks, on_ice: world.is_skied_ice(self.pos), load }
-                    .glides(level, &mut self.came_down)
+                let on_ice = world.is_skied_ice(self.pos);
+                let glides = skis::Skier { wants, runs: self.runs(input), tucks, on_ice, load }
+                    .glides(level, &mut self.came_down);
+                // There's nothing to drag them through on ice. A sled that they pull is on its own runners.
+                let drags = if on_ice { 0.0 } else { skis::drags(self.load) };
+                let trudges = wants * speed * (1.0 - 0.07 * f32::from(deep)) * skis::TRUDGES;
+                let glides = glides.lerp(level, drags * drags);
+                glides + (trudges - glides) * eases(GRIP * drags * drags)
             }
             _ if flies => {
                 // Or they'd get faster on dry ground by jumping.
@@ -597,7 +603,7 @@ impl Player {
         let height = HEIGHT - CROUCHES * self.crouched;
         let in_snow = match () {
             _ if self.dives => InSnow::Dives,
-            _ if self.skis => InSnow::Skis,
+            _ if self.skis => InSnow::Skis(skis::sinks(self.load)),
             _ => InSnow::Wades(load::sinks(self.load)),
         };
         Body { pos: self.pos, width: WIDTH, height, in_snow, fits_flaps: false }
@@ -606,7 +612,7 @@ impl Player {
     /// How far they are under where they float in loose snow, also while they go down through it.
     fn sunk(&self, world: &World) -> f32 {
         // Skis float higher than what `Dives` goes by.
-        let in_snow = if self.skis { InSnow::Skis } else { self.body().in_snow };
+        let in_snow = if self.skis { InSnow::Skis(skis::sinks(self.load)) } else { self.body().in_snow };
         Body { in_snow, ..self.body() }.under_snow(world)
     }
 
@@ -802,10 +808,10 @@ mod tests {
             };
             let is_on_top = |player: &Player| (player.pos.y - floor - height).abs() < 0.02;
             let there = Point::from(Vec3::new(0.5, floor + height, -2.5));
-            // However much they carry.
+            // On foot, they sink into it.
             let start = Player { pos: there, load: 200.0, ..player };
             assert!(!is_on_top(&after(start.clone(), 60, Input::default())));
-            let on_skis = Player { skis: true, ..start };
+            let on_skis = Player { skis: true, load: 0.0, ..start };
             let stands = after(on_skis, 60, Input::default());
             assert!(is_on_top(&stands), "{}", stands.pos);
 

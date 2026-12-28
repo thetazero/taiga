@@ -41,6 +41,11 @@ const TURNS_AROUND: f32 = 1.75;
 const FASTEST: f32 = 30.0;
 /// From how fast on those who crouch only make themselves small.
 const TUCKS: f32 = 3.0;
+/// The load with which skis start to drag in the snow, and that with which they don't glide at all.
+const STARTS_TO_DRAG: f32 = 10.0;
+const ALL_DRAG: f32 = 32.0;
+/// How fast they go then, next to someone with such a load on foot.
+pub(crate) const TRUDGES: f32 = 0.75;
 /// How fast the ground other than snow slows them, in blocks per second squared, and how much of their speed is left on it.
 const DRY_RUBS: f32 = 22.0;
 pub(crate) const DRY: f32 = 0.5;
@@ -135,6 +140,16 @@ impl Skier {
 /// How fast they still go after a tick on dry ground, where they'd walk like that.
 pub(crate) fn scrapes(velocity: Vec2, walks: Vec2) -> Vec2 {
     velocity + (walks - velocity).clamp_length_max(DRY_RUBS * TICK)
+}
+
+/// How much skis drag in the snow with such a load, from 0, where they glide, to 1, where they're worse than none.
+pub(crate) fn drags(load: f32) -> f32 {
+    ((load - STARTS_TO_DRAG) / (ALL_DRAG - STARTS_TO_DRAG)).clamp(0.0, 1.0)
+}
+
+/// How many layers they sink into it: half as many as feet.
+pub(crate) fn sinks(load: f32) -> u8 {
+    crate::load::sinks(load) / 2
 }
 
 impl World {
@@ -395,6 +410,35 @@ mod tests {
             motion.give(&mut skier);
         }
         assert_eq!((skier.pos, skier.velocity), (alone.pos, alone.velocity));
+    }
+
+    #[test]
+    fn the_more_they_carry_the_less_they_glide_until_skis_are_worse_than_none() {
+        let mut flat = made::world(1, 2);
+        flat.prepare(0, 0);
+        for (x, z) in (-4..=4).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
+            (0..6).for_each(|y| {
+                flat.set(IVec3::new(x, made::GROUND + y, z), if y < 1 { Block::Snow } else { Block::Air })
+            });
+        }
+        let start = Player::at(Vec3::new(0.5, made::GROUND as f32 + 1.0, 12.5));
+        let gets = |world: &World, start: &Player, skis: bool, load: f32| {
+            let mut player = Player { skis, load, on_ground: true, ..start.clone() };
+            (0..150).for_each(|_| player.tick(world, &Input { walk: Vec2::Y, ..Input::default() }));
+            (12.5 - player.pos.z.raw(), player.pos.y)
+        };
+        let far = [0.0, 10.0, 20.0, 40.0, 100.0].map(|load| gets(&flat, &start, true, load).0);
+        assert!(far.is_sorted_by(|a, b| a > b), "{far:?}");
+        assert!(far[1] > 0.85 * far[0] && far[3] < 0.5 * far[0], "{far:?}");
+        for load in [40.0, 100.0] {
+            let (skis, none) = (gets(&flat, &start, true, load), gets(&flat, &start, false, load));
+            assert!(skis.0 < none.0 && skis.1 >= none.1, "{skis:?} {none:?}");
+        }
+        // Down a hill too.
+        let (hill, start) = hill(Block::Snow);
+        assert!(gets(&hill, &start, true, 40.0).0 < 0.5 * gets(&hill, &start, true, 0.0).0);
+        // That's not for being deeper in it than feet.
+        assert!((0..50).map(|i| i as f32 * 5.0).all(|load| sinks(load) <= crate::load::sinks(load)));
     }
 
     #[test]

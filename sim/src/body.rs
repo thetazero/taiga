@@ -32,8 +32,8 @@ pub(crate) enum InSnow {
     Solid,
     /// Like thick water: it goes through, and floats this many layers deeper than usual.
     Wades(u8),
-    /// It goes through too, but stays right on top, as on skis.
-    Skis,
+    /// It goes through too, but stays right on top, as on skis, or this many layers under that with a heavy load.
+    Skis(u8),
     /// Like those who wade, but it's on its way down.
     Dives,
     /// It goes through, and floats in it with its feet this many blocks under the top, or stands on the ground if that's
@@ -102,7 +102,7 @@ impl World {
         let (parts, snow) = match (block.filter(|_| p.y >= 0).and_then(always_stops), body.in_snow) {
             (Some(part), _) => ([part, None, None], None),
             (None, InSnow::Solid) => (self.find_obstacles(p, body), None),
-            (None, InSnow::Wades(_) | InSnow::Skis) if holds => {
+            (None, InSnow::Wades(_) | InSnow::Skis(_)) if holds => {
                 (self.all_but_loose_snow(block, p, body), self.holds_up(p, body.in_snow))
             }
             (None, _) => (self.all_but_loose_snow(block, p, body), None),
@@ -129,7 +129,12 @@ impl World {
     fn holds_up(&self, p: IVec3, in_snow: InSnow) -> Option<f32> {
         match in_snow {
             InSnow::Wades(sinks) => self.floats_at(p, sinks),
-            InSnow::Skis => self.floats_at(p, 0).and(self.snow_at(p)).map(|(layers, _)| f32::from(layers) / 8.0),
+            InSnow::Skis(sinks) => {
+                let (layers, _) = self.floats_at(p, 0).and(self.snow_at(p))?;
+                // Only into the topmost.
+                let sinks = if self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
+                Some(f32::from(layers.saturating_sub(sinks)) / 8.0)
+            }
             _ => self.floats_at(p, 0),
         }
     }
@@ -206,7 +211,7 @@ impl Surroundings {
     /// Of a body that may go from `low` to `high` from where it is. It mustn't be one that wades, as what stops those depends
     /// on where they go.
     pub fn new(world: &World, body: &Body, low: Vec3, high: Vec3) -> Self {
-        debug_assert!(!matches!(body.in_snow, InSnow::Wades(_) | InSnow::Skis));
+        debug_assert!(!matches!(body.in_snow, InSnow::Wades(_) | InSnow::Skis(_)));
         // More than a sweep keeps free, so that rounding never makes it look anywhere else.
         let (lo, hi) = body.cells_within(low - 2.0 * GAP, high + 2.0 * GAP);
         // From one lower, because fences are higher than their block.
