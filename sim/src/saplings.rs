@@ -9,6 +9,7 @@ use crate::land::Made;
 use crate::noise::{place_hash, place_hash01};
 use crate::places::{PlaceSet, Places, same};
 use crate::plants::TREE;
+use crate::ranks::Sorts;
 use crate::soil::BARELY;
 use crate::torus::wrap;
 use crate::{Block, DAY, FLAT_SIDES, Point, Sim, World};
@@ -356,7 +357,7 @@ impl World {
         let all = all.filter_map(Growing::tree).filter(|t| near(t) && self.stands(t));
         // As they are from here, and in the same order whichever was there first.
         let mut all: Vec<_> = all.map(|t| Tree { x: x + wrap(t.x - x), z: z + wrap(t.z - z), ..t }).collect();
-        all.sort_unstable_by_key(|t| (t.x, t.z));
+        all.sort_by_rank(|t| (t.x, t.z));
         all
     }
 
@@ -462,7 +463,7 @@ impl World {
         // There may still be snow in their place from before, when this catches up.
         let is_gone = |p: IVec3| self.at(p).is_some_and(|b| b == Block::Air || b.is_thin_snow() || b == Block::Snow);
         let mut gone = self.leaves_in(pos, is_gone);
-        gone.sort_unstable_by_key(|(p, _)| (p.y, p.x, p.z));
+        gone.sort_by_rank(|(p, _)| (p.y, p.x, p.z));
         gone.dedup_by_key(|(p, _)| *p);
         for &step in steps {
             if gone.is_empty() {

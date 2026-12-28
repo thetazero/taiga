@@ -13,6 +13,7 @@ use crate::animals::{Animal, Kind, Random};
 use crate::climate::latitude;
 use crate::lairs::{Lair, NORTH};
 use crate::nests::Nest;
+use crate::ranks::Sorts;
 use crate::senses::Who;
 use crate::young::Life;
 use crate::{Flat, Land};
@@ -299,7 +300,7 @@ pub(super) fn contend(
     }
     let mut each: Vec<usize> = (0..all.len()).filter(|&i| all[i].life.mother == 0 && !all[i].is_young()).collect();
     // The biggest choose first.
-    each.sort_by(|a, b| all[*b].life.age.total_cmp(&all[*a].life.age));
+    each.sort_by_rank(|a| std::cmp::Reverse(all[*a].life.age));
     for i in each {
         let home = all[i].lair.and_then(|l| which(lairs, &l)).map(|which| lairs[which]);
         // It may have moved a bit, once the real ground there was known.

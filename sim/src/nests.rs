@@ -21,6 +21,7 @@ use crate::lairs::Lair;
 use crate::paths::{Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::populations::is_number;
+use crate::ranks::Sorts;
 use crate::raptors;
 use crate::senses::Creature;
 use crate::species::{Eggs, Site};
@@ -362,7 +363,7 @@ impl World {
             let mut trees = self.trees_around(x, z, reach(kind));
             // The highest is best.
             trees.retain(|t| kind != Kind::Owl || raptors::is_old(t));
-            trees.sort_by_key(|t| -(t.y + t.height));
+            trees.sort_by_rank(|t| -(t.y + t.height));
             return trees.iter().filter_map(|t| self.nest_site(site, t.x, t.z)).find(&mut fits).or(by_player);
         }
         let reach = reach(kind);

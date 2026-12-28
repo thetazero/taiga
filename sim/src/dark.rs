@@ -11,6 +11,7 @@ use crate::hash::HashMap;
 use crate::noise::place_hash01;
 use crate::paths;
 use crate::places::PlaceSet;
+use crate::ranks::Sorts;
 use crate::torus::off;
 use crate::ways::SIDES;
 use crate::{Block, World};
@@ -154,7 +155,7 @@ pub(crate) fn holes(seed: u32, pos: ChunkPos, spans: &[Span]) -> Vec<Hole> {
             found.push(hole);
         }
     }
-    found.sort_by_key(|hole| std::cmp::Reverse(hole.floors.len()));
+    found.sort_by_rank(|hole| std::cmp::Reverse(hole.floors.len()));
     found.truncate(u8::MAX.into());
     found
 }
@@ -407,7 +408,7 @@ impl World {
             self.dark.keep(|pos| self.chunks.is_loaded(pos));
             self.dark.next = self.chunks.loaded().copied().collect();
             // Always in the same order.
-            self.dark.next.sort_unstable_by_key(|pos| (pos.x, pos.z));
+            self.dark.next.sort_by_rank(|pos| (pos.x, pos.z));
         }
         for _ in 0..ASKED {
             let Some(pos) = self.dark.next.pop() else { return };

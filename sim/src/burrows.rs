@@ -10,6 +10,7 @@ use crate::hash::HashMap;
 use crate::jobs::Job;
 use crate::paths::{Aim, Through, center};
 use crate::places::{Places, same};
+use crate::ranks::Sorts;
 use crate::torus::{near, off};
 use crate::{Block, DAY, FLAT_SIDES, Item, Point, Sim, Sound, World, heading};
 use glam::{IVec3, Vec3, Vec3Swizzles};
@@ -126,7 +127,7 @@ impl Burrow {
                 None => columns.push(vec![p]),
             }
         }
-        columns.iter_mut().for_each(|c| c.sort_by_key(|p| -p.y));
+        columns.iter_mut().for_each(|c| c.sort_by_rank(|p| -p.y));
         // Where the ground beside it wasn't dug.
         let is_whole = |p: IVec3| columns.iter().all(|c| !same(c[0].xz(), p.xz()));
         let sideways = |p: IVec3| [IVec3::X, IVec3::Z].into_iter().find(|&to| is_whole(p + to) && is_whole(p - to));
@@ -373,7 +374,7 @@ impl World {
         let reach = -HEAP_REACH..=HEAP_REACH;
         let mut around: Vec<_> = reach.clone().flat_map(|x| reach.clone().map(move |z| IVec3::new(x, 0, z))).collect();
         around.retain(|to| !beside.contains(to) && to.dot(side) != 0);
-        around.sort_by_key(|to| to.length_squared());
+        around.sort_by_rank(|to| to.length_squared());
         let free = |b: Block| b == Block::Air || b.is_loose_snow() || b.is_tall_grass() || b.is_dug_out();
         // Clearing off what's under a wall of packed snow would take that, too.
         let is_wall = |p: IVec3| {
@@ -408,7 +409,7 @@ impl World {
         let columns = cube(HEAP_REACH).flat_map(|to| (-HEAP_SLOPE..=HEAP_SLOPE).map(move |y| at + to.with_y(y)));
         let is_free = |p: &IVec3| self.at(*p + IVec3::Y).is_some_and(|b| !b.is_solid() || b.is_snow());
         let mut all: Vec<_> = columns.filter(|&p| self.at(p).is_some_and(Block::is_dug_out)).filter(is_free).collect();
-        all.sort_by_key(|p| off(*p, at).length_squared());
+        all.sort_by_rank(|p| off(*p, at).length_squared());
         all
     }
 
@@ -631,7 +632,7 @@ impl Sim {
         let room = |b: &Burrow| b.kind == kind && !b.cave && b.residents < kind.family() && b.is_near(pos, FINDS);
         let distance = |i: &usize| pos.distance(self.animals.burrows[*i].way[0].as_vec3());
         let mut there: Vec<_> = (0..self.animals.burrows.len()).filter(|i| room(&self.animals.burrows[*i])).collect();
-        there.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+        there.sort_by_rank(distance);
         if let Some(i) = there.into_iter().find(|i| gets_to(self.animals.burrows[*i].way[0])) {
             self.animals.burrows.all[i].residents += 1;
             return Some(self.animals.burrows[i].way[0]);

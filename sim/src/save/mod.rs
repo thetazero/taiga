@@ -36,6 +36,7 @@ use crate::land::Surveyed;
 use crate::overview::share;
 use crate::places::{PlaceSet, Places};
 use crate::plants::Growth;
+use crate::ranks::Sorts;
 use crate::saplings::{self, Stage};
 use crate::skies::{self, Skies};
 use crate::sleds::{Puller, SledKind};
@@ -190,7 +191,7 @@ impl Parts {
     fn chunk(&self) -> Chunk {
         fn sorted<V: Copy>(map: &Option<Arc<Places<IVec3, V>>>) -> Vec<(u32, V)> {
             let mut all: Vec<_> = map.iter().flat_map(|m| m.iter()).map(|(p, v)| (within(*p), *v)).collect();
-            all.sort_unstable_by_key(|v| v.0);
+            all.sort_by_rank(|v| v.0);
             all
         }
         let mut chunk = Chunk { snowed: self.snowed, soaks: true, ..Chunk::default() };
@@ -218,7 +219,7 @@ impl Parts {
             most: g.most,
         });
         chunk.growing = growing.collect();
-        chunk.growing.sort_by_key(|g| g.ground);
+        chunk.growing.sort_by_rank(|g| g.ground);
         chunk.trees_at = self.tended;
         chunk.dens = self.dens.clone();
         chunk

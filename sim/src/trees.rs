@@ -5,6 +5,7 @@ use crate::generate::Tree;
 use crate::jobs::Job;
 use crate::noise::{hash, place_hash, place_hash01};
 use crate::players::chunks_from;
+use crate::ranks::Sorts;
 use crate::saplings::blocks_of;
 use crate::torus::settle_chunk;
 use crate::{Block, ChunkPos, DAY, FLAT_SIDES, Flat, Sim, TICK, World};
@@ -171,7 +172,7 @@ impl Sim {
 fn chunks_near(centers: &[ChunkPos]) -> Vec<ChunkPos> {
     let around = centers.iter().flat_map(|center| center.within(FALL_REACH.isqrt() + 1));
     let mut near: Vec<_> = around.filter(|pos| chunks_from(centers, *pos) <= FALL_REACH).map(settle_chunk).collect();
-    near.sort_unstable_by_key(|pos| (pos.x, pos.z));
+    near.sort_by_rank(|pos| (pos.x, pos.z));
     near.dedup();
     near
 }

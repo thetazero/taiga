@@ -121,6 +121,7 @@ pub mod players;
 pub mod point;
 pub mod populations;
 pub mod rails;
+mod ranks;
 mod raptors;
 pub mod rate;
 mod reeds;
