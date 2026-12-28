@@ -37,6 +37,7 @@ use crate::places::same;
 use crate::senses::Creature;
 use crate::sleds::Puller;
 use crate::tally::Why;
+use crate::young::Life;
 use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK, TICK_RATE};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -52,6 +53,8 @@ const EATS_FROM: f32 = 1.5;
 /// How hungry it is when it goes back to a crate farther off than that, and when players see that it's hungry. It has
 /// enough left for days of walking.
 const GOES_BACK: f32 = 0.5;
+/// How much food is in one that's put there by a script.
+const WELL_FED: f32 = 0.9;
 /// For how many ticks it eats what grows where it is after it can't get any closer to that.
 const GIVES_UP: u32 = 30 * TICK_RATE as u32;
 /// About how many days it is from one egg of a goose that's fed to the next.
@@ -143,6 +146,16 @@ impl Sim {
     fn to_feed(&self) -> Option<(usize, Item)> {
         let item = self.inventory.held()?;
         self.animal_in_reach().filter(|&i| self.animals.all[i].kind.likes(item)).map(|i| (i, item))
+    }
+
+    /// Have a tame animal be there, grown or half grown, and well fed. Returns which of `animals.all` it is.
+    pub fn add_tame(&mut self, kind: Kind, at: impl Into<Point>, young: bool) -> usize {
+        let mut animal = Animal::at(kind, at);
+        animal.life = Life { tame: true, ..Life::aged(if young { 0.5 } else { 1.0 }) };
+        (animal.food, animal.health) = (WELL_FED, animal.life.health(kind));
+        self.animals.all.push(animal);
+        self.keep_loaded();
+        self.animals.all.len() - 1
     }
 
     /// What a click does with the animal that's looked at, if anything. The first of these that there is comes first.
@@ -406,7 +419,6 @@ mod tests {
     use crate::food::{Batch, Stored};
     use crate::made;
     use crate::vitals::CRUSHED;
-    use crate::young::Life;
 
     /// Someone's tame animal, next to where the player starts.
     fn with(kind: Kind, food: f32) -> (Sim, Animal) {

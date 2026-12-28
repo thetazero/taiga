@@ -161,6 +161,8 @@ pub struct Populations {
     file: PathBuf,
     /// Working out what happens in their next step takes longer than there's time for in a tick.
     step: Option<JoinHandle<Passed>>,
+    /// What's left to do of the last one.
+    left: Option<Left>,
     /// The chunks that loaded, or unloaded, since that was last seen to: those have what they were like.
     changed: Vec<(ChunkPos, Option<Arc<Chunk>>)>,
     /// The chunks that are yet to be looked at for where animals can go now.
@@ -182,6 +184,15 @@ pub struct Populations {
     fares: Fares,
     /// What's left to look at of the land, if it's being looked at.
     reading: Option<Reading>,
+}
+
+/// What's left to do of a step that passed, each in a tick of its own: all of it at once makes one long.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Left {
+    /// Herds go on, and then the rest.
+    Herds,
+    /// Those on loaded land fare as the numbers do: see `Sim::fare`.
+    Fare,
 }
 
 /// Looking at the land, some of it in each tick: all at once takes longer than there's time for.
@@ -206,6 +217,7 @@ impl Populations {
             land,
             regions: None,
             step: None,
+            left: None,
             changed: Vec::new(),
             looks: Looks::default(),
             reading: None,
@@ -254,7 +266,7 @@ impl Populations {
                 regions.leave(Head { kind, at: head.pos.into(), herd: head.herd, grown: head.grown });
             }
         }
-        (self.regions, self.step) = (Some(regions), None);
+        (self.regions, self.step, self.left) = (Some(regions), None, None);
     }
 
     /// Have those of a save, once they're set up.
@@ -292,8 +304,9 @@ impl Populations {
 
     /// Look at some of the chunks that changed: where animals can go, and so which regions there are, goes by that.
     fn look(&mut self, chunks: &mut ChunkManager) {
-        // What passes in a step is for the regions as they were when it was begun. What just loaded is to be real first.
-        let is_ready = self.step.is_none() && self.changed.is_empty();
+        // What passes in a step is for the regions as they were when it was begun, until all of it is done. What just loaded is
+        // to be real first.
+        let is_ready = self.step.is_none() && self.left.is_none() && self.changed.is_empty();
         let Some(regions) = self.regions.as_mut().filter(|_| is_ready) else { return };
         for (pos, chunk) in self.looks.take(LOOKS, chunks, |chunks, pos| chunks.known(&pos), ChunkManager::bring) {
             self.fares.forget(&regions.see(pos, &chunk));
@@ -459,9 +472,45 @@ impl Populations {
         Some(())
     }
 
+    /// Let time pass on land that isn't loaded, and herds go on after that, in a tick each, unless it `waits`. Returns whether
+    /// those on loaded land are to fare the same now.
+    fn go_on(&mut self, weather: Weather, animals: &Animals, waits: bool) -> bool {
+        if self.left.is_none() {
+            if !self.pass(weather, waits) {
+                return false;
+            }
+            self.left = Some(Left::Herds);
+            if !waits {
+                return false;
+            }
+        }
+        if self.left == Some(Left::Herds) {
+            self.pass_herds(animals);
+            self.left = Some(Left::Fare);
+            if !waits {
+                return false;
+            }
+        }
+        self.left = None;
+        true
+    }
+
+    fn pass_herds(&mut self, animals: &Animals) {
+        let Some(regions) = &mut self.regions else { return };
+        let mut here = HashMap::default();
+        let flying = animals.flocks.iter().flat_map(|flock| &flock.geese);
+        let real = animals.all.iter().chain(flying).filter(|a| is_wild(a)).map(|a| a.herd);
+        let real = real.chain(self.waiting.iter().map(|h| h.herd));
+        real.flatten().for_each(|tag| *here.entry(tag).or_default() += 1);
+        regions.count_here(&here);
+        // Some left since they were last read, and herds would count those twice.
+        regions.read_animals(who_is_real(animals, &self.waiting));
+        regions.pass_herds();
+    }
+
     /// Let time pass on land that isn't loaded. A step only passes once it's worked out, some ticks later, unless it `waits`.
     /// Returns whether one did.
-    fn pass(&mut self, weather: Weather, animals: &Animals, waits: bool) -> bool {
+    fn pass(&mut self, weather: Weather, waits: bool) -> bool {
         let time = weather.time;
         let Some(regions) = &mut self.regions else { return false };
         regions.note_season(time);
@@ -485,15 +534,7 @@ impl Populations {
         }
         // Until now, it's saved as if that hadn't been begun.
         *last += step;
-        let mut here = HashMap::default();
-        let flying = animals.flocks.iter().flat_map(|flock| &flock.geese);
-        let real = animals.all.iter().chain(flying).filter(|a| is_wild(a)).map(|a| a.herd);
-        let real = real.chain(self.waiting.iter().map(|h| h.herd));
-        real.flatten().for_each(|tag| *here.entry(tag).or_default() += 1);
-        regions.count_here(&here);
-        // Some left since they were last read, and herds would count those twice.
-        regions.read_animals(who_is_real(animals, &self.waiting));
-        regions.pass_step(&job.join().expect("it's only sums"));
+        regions.pass_numbers(&job.join().expect("it's only sums"));
         true
     }
 }
@@ -688,16 +729,29 @@ impl Sim {
         }
     }
 
-    /// Let animals become real where land loaded, and numbers where it isn't loaded anymore.
-    pub(crate) fn tick_numbers(&mut self) {
-        let passed = self.populations.pass(self.weather(), &self.animals, self.world.waits);
-        if passed || self.populations.passed != self.populations.time {
-            self.populations.passed = self.populations.time;
+    /// Let time pass for numbers, and for real ones by the same rules.
+    fn pass_time(&mut self, waits: bool) {
+        let passed = self.populations.go_on(self.weather(), &self.animals, waits);
+        let Populations { left, passed: last, time, .. } = &mut self.populations;
+        if passed || left.is_none() && last != time {
+            *last = *time;
             self.fare(passed);
         }
         if passed {
             self.rob_nests();
         }
+    }
+
+    /// Do what's left of a step, if one is underway, so that nothing of it is missing from a save.
+    pub(crate) fn finish_step(&mut self) {
+        if self.populations.left.is_some() {
+            self.pass_time(true);
+        }
+    }
+
+    /// Let animals become real where land loaded, and numbers where it isn't loaded anymore.
+    pub(crate) fn tick_numbers(&mut self) {
+        self.pass_time(self.world.waits);
         self.populations.look(&mut self.world.chunks);
         if let Some(regions) = &mut self.populations.regions {
             for (pos, holes) in self.world.news_of_dark() {
@@ -926,6 +980,72 @@ mod tests {
     }
 
     #[test]
+    fn a_step_passes_over_a_few_ticks_as_it_would_in_one_also_if_its_saved_before_its_done() {
+        let mut regions = GOOD_LAND.clone();
+        for kind in [Kind::Hare, Kind::Deer].map(|kind| number(kind).unwrap()) {
+            regions.all.iter_mut().take(300).for_each(|r| r.set_count(kind, 40.0));
+        }
+        regions.add_herds();
+        // How it is after a step, if it's saved after so many ticks of that, or else all of it is done in one.
+        let after = |ticks: Option<usize>| {
+            let mut sim = crate::made::sim(1, 1);
+            sim.time = 1.5 * DAY;
+            sim.populations.set(regions.clone(), &sim.world.chunks);
+            let x = sim.player.pos.x.raw();
+            go(&mut sim, x);
+            // Some of a herd are real.
+            let mut deer = Animal::at(Kind::Deer, sim.player.pos);
+            deer.herd = regions.herds.iter().find(|h| Some(h.kind) == number(Kind::Deer)).map(|h| h.tag);
+            sim.animals.all.extend([deer.clone(), deer]);
+            // None turn up in this one, which would be by chance.
+            sim.ticks = 1;
+            sim.time += DAY / crate::regions::STEPS as f64;
+            sim.world.waits = ticks.is_none();
+            let begun = sim.populations.time;
+            while sim.populations.time == begun {
+                sim.tick_numbers();
+            }
+            assert_eq!(sim.populations.left, ticks.map(|_| Left::Herds));
+            for left in [Some(Left::Fare), None].into_iter().take(ticks.unwrap_or(0)) {
+                sim.tick_numbers();
+                assert_eq!(sim.populations.left, left);
+            }
+            let saved = sim.snapshot(false).state.numbers;
+            assert!(sim.populations.left.is_none(), "a save has all of it");
+            // Which chunks it's yet to look at may differ.
+            saved.map(|numbers| SavedNumbers { looks: Vec::new(), ..numbers })
+        };
+        let whole = after(None);
+        assert!(whole.is_some() && (0..=2).all(|ticks| after(Some(ticks)) == whole));
+    }
+
+    #[test]
+    fn all_of_a_step_passes_while_everyone_sleeps() {
+        let mut sim = crate::made::sim(1, 1);
+        while !sim.is_night() {
+            sim.time += DAY / 24.0;
+        }
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        sim.tick_numbers();
+        let bed = sim.player.pos.floor().as_ivec3() + IVec3::Z * 2;
+        sim.world.set(bed, Block::Bed);
+        sim.world.set(bed - IVec3::Z, Block::BedHead);
+        sim.go_to_sleep(bed);
+        sim.time += DAY / crate::regions::STEPS as f64;
+        sim.world.waits = false;
+        let mut left = Vec::new();
+        while left.last() != Some(&None) {
+            sim.tick(&Input::default());
+            assert!(sim.all_sleep());
+            let now = sim.populations.left;
+            if left.last().map_or(now.is_some(), |last| *last != now) {
+                left.push(now);
+            }
+        }
+        assert_eq!(left, [Some(Left::Herds), Some(Left::Fare), None]);
+    }
+
+    #[test]
     fn loading_a_world_doesnt_double_its_animals() {
         let mut regions = GOOD_LAND.clone();
         let mut sim = Sim::new(1, 2);
@@ -1147,7 +1267,7 @@ mod tests {
         // As after the date was changed.
         for (day, found) in [(20.5, true), (12.5, false), (20.5, true)] {
             sim.time = day * DAY;
-            sim.populations.pass(sim.weather(), &sim.animals, false);
+            sim.populations.pass(sim.weather(), false);
             let caught = sim.populations.regions_mut().unwrap().lose_game(middle_of(far));
             assert_eq!(caught.is_some(), found, "day {day}");
         }

@@ -556,6 +556,7 @@ impl Sim {
 
     /// What changed since the last one, or everything that's in memory: once it can't be known what the last ones wrote.
     pub fn snapshot(&mut self, everything: bool) -> Snapshot {
+        self.finish_step();
         let mut dirty = self.world.take_dirty();
         if everything {
             dirty.extend(self.world.chunks.in_memory());
