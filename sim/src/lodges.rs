@@ -858,9 +858,7 @@ impl Sim {
         here.retain(|square| self.world.has_land_around(middle_of(*square), SQUARE_REACHES));
         let lodges = &mut self.animals.ecology.lodges;
         lodges.unseen.retain(|square| here.contains(square));
-        let mut new: Vec<_> = here.difference(&lodges.squares).copied().collect();
-        // Always in the same order.
-        new.sort_unstable();
+        let new: Vec<_> = here.difference(&lodges.squares).copied().collect();
         lodges.unseen.extend(new);
         let in_square = |l: &Lodge| square_of(ChunkPos::of_block(l.middle.x, l.middle.z));
         lodges.places.retain(|l| here.contains(&in_square(l)));

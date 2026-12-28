@@ -1025,7 +1025,7 @@ impl World {
         // A few at a time. Until then, it's as if the others were still paused.
         let mut new: Vec<_> = near.difference(&flow.near).copied().collect();
         let far = |pos: &ChunkPos| centers.iter().map(|c| pos.distance_squared(*c)).min();
-        new.sort_by_key(|pos| (far(pos), pos.x, pos.z));
+        new.sort_by_key(far);
         let close = new.iter().filter(|pos| far(pos).is_some_and(|far| far <= CLOSE * CLOSE)).count();
         for pos in new.into_iter().skip(close.max(AT_ONCE)) {
             near.remove(&pos);
@@ -1039,8 +1039,6 @@ impl World {
         // Only by those that changed: going over all of the water takes long.
         let changed = gone.iter().chain(flow.near.difference(&before));
         let changed: HashSet<_> = changed.flat_map(|&pos| (0..4).map(move |s| beside(pos, s)).chain([pos])).collect();
-        let mut changed: Vec<_> = changed.into_iter().collect();
-        changed.sort_by_rank(|pos| (pos.x, pos.z));
         for pos in changed {
             let stays = flow.near.contains(&pos) && before.contains(&pos);
             for (x, z) in all_columns() {
@@ -1056,8 +1054,7 @@ impl World {
                 }
             }
         }
-        let mut new: Vec<_> = flow.near.iter().copied().filter(|pos| !before.contains(pos)).collect();
-        new.sort_by_rank(|pos| (pos.x, pos.z));
+        let new: Vec<_> = flow.near.iter().copied().filter(|pos| !before.contains(pos)).collect();
         for pos in new {
             let fills = self.fills.get(&pos).into_iter().flatten();
             let soaked: HashSet<_> = fills.filter(|f| self.is_soaked(*f.0)).map(|(p, _)| in_chunk(p.x, p.z)).collect();
@@ -1156,8 +1153,6 @@ impl World {
     fn find_springs(&self, flow: &mut Flow) {
         let all = flow.near.iter().flat_map(|&pos| self.land.springs(pos));
         flow.springs = all.filter_map(|(p, block)| Some((p, Tier::of_block(block)?))).collect();
-        // In the same order each time.
-        flow.springs.sort_by_rank(|(p, _)| (p.x, p.z, p.y));
     }
 
     fn spring(&mut self, flow: &mut Flow) {

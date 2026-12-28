@@ -586,7 +586,7 @@ impl Teller {
             }
         }
         if new.len() > most {
-            new.sort_by_rank(|pos| (chunks_from(centers, *pos), pos.x, pos.z));
+            new.sort_by_rank(|pos| chunks_from(centers, *pos));
             new.truncate(most);
             self.looked = None;
         }

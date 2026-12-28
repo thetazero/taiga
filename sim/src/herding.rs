@@ -169,9 +169,7 @@ impl Sim {
         let its = self.animals.all.iter().filter(|a| a.keeps_to_herd());
         its.filter_map(|a| a.herd).for_each(|tag| *counts.entry(tag).or_default() += 1);
         let Some(regions) = self.populations.regions_mut() else { return };
-        let mut counts: Vec<_> = counts.into_iter().collect();
-        // Always in the same order.
-        counts.sort_unstable();
+        let counts: Vec<_> = counts.into_iter().collect();
         for (tag, count) in counts {
             let Some(new) = regions.split_real(tag, count) else { continue };
             let Some(spot) = regions.herd_spot(new) else { continue };
@@ -245,8 +243,6 @@ impl Sim {
             headways.extend(before);
         }
         (self.animals.herds, self.animals.headways) = (gathered, headways);
-        // Always in the same order.
-        lost.sort_unstable();
         lost.into_iter().for_each(|tag| self.populations.move_on(tag, false));
     }
 
@@ -260,9 +256,7 @@ impl Sim {
             }
         }
         let is_bare = |(all, hungry): (u32, u32)| hungry as f32 > MOVES_ON * all as f32;
-        let mut on: Vec<_> = herds.into_iter().filter(|h| is_bare(h.1)).map(|h| h.0).collect();
-        // Always in the same order.
-        on.sort_unstable();
+        let on: Vec<_> = herds.into_iter().filter(|h| is_bare(h.1)).map(|h| h.0).collect();
         for tag in on {
             self.populations.move_on(tag, true);
             // They look again where they get to.
