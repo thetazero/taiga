@@ -2999,7 +2999,6 @@ dependencies = [
  "half",
  "png",
  "pollster",
- "taiga-matter",
  "taiga-sim",
  "wgpu",
  "winit",

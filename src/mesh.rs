@@ -1766,7 +1766,7 @@ mod tests {
             let (min, max) = inside.fold((Vec3::MAX, Vec3::MIN), |(min, max), &p| (min.min(p), max.max(p)));
             assert!(
                 (min - part.min).max(part.max - max).max_element() <= gap,
-                "there's a gap between {part:?} of {block:?} and what's seen: {min} to {max}; next to {around:?} in {buried} snow; see sim/src/shape.rs"
+                "there's a gap between {part:?} of {block:?} and what's seen: {min} to {max}; next to {around:?} in {buried} snow; see matter/src/shape.rs"
             );
         }
         // Most are in the same part as the one before.
@@ -1777,7 +1777,7 @@ mod tests {
             last = found.unwrap_or_default();
             assert!(
                 found.is_some(),
-                "{block:?} sticks out of its parts at {p}; next to {around:?} in {buried} snow; see sim/src/shape.rs"
+                "{block:?} sticks out of its parts at {p}; next to {around:?} in {buried} snow; see matter/src/shape.rs"
             );
         }
     }
