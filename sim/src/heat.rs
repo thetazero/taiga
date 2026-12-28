@@ -332,9 +332,13 @@ impl Heat {
         }
         for joined in all_joined(&rooms, |p| self.in_rooms.get(&p).copied()) {
             let before = smoky.iter().flat_map(|old| old.smoky.iter().copied());
-            if let [i] = joined[..] {
+            if let [i] = joined[..]
+                && rooms[i].doors.is_empty()
+            {
                 rooms[i].fill(before, dt);
             } else if joined.iter().any(|&i| rooms[i].smoke > 0.0 || rooms[i].makes_smoke > 0.0) {
+                let too_big = self.surveys.are_too_big(world, joined.iter().map(|&i| &rooms[i]));
+                joined.iter().for_each(|&i| rooms[i].too_big = too_big);
                 match Room::joined(&rooms, &joined) {
                     Some(mut all) => {
                         all.fill(before, dt);
@@ -688,6 +692,10 @@ mod tests {
     /// A closed room, and others like it in a row, with doors between them, of which these are open.
     fn row(doors: &[bool]) -> (Sim, Vec<IVec3>) {
         let (mut sim, first) = closed();
+        if doors.len() > 8 {
+            // That's past the land that's there.
+            sim.world.prepare(first.x + 4 * doors.len() as i32, first.z);
+        }
         let rooms: Vec<_> = (0..=doors.len() as i32).map(|i| first + IVec3::X * 4 * i).collect();
         for (&room, is_open) in rooms[1..].iter().zip(doors) {
             for c in cells(-2, 3) {
@@ -715,6 +723,27 @@ mod tests {
         println!("{shut:?} {open:?}");
         assert!(shut[0] > open[0] + 1.0 && open[1] > shut[1] + 2.0, "{shut:?} {open:?}");
         assert!(open[0] > open[1] && open[1] > open[2] && open[2] > shut[2] + 0.5, "{shut:?} {open:?}");
+    }
+
+    #[test]
+    fn smoke_does_not_come_and_go_in_a_house_too_big_for_it() {
+        // 12 rooms, 5 blocks high. Not all of them are simulated, and those that are would fit.
+        let (mut sim, rooms) = row(&[true; 11]);
+        for &room in &rooms {
+            for c in cells(-2, 5).filter(|c| c.x < 3 && c.z < 3 && c.y > 1) {
+                let is_wall = c.x.abs() == 2 || c.z.abs() == 2 || c.y == 4;
+                sim.world.set(room + c, if is_wall { Block::Planks } else { Block::Air });
+            }
+        }
+        let warm = Warm { pos: rooms[0], heat: 0.0, flame: None, smoke: 1.0, in_burrow: false, waits: false };
+        let mut heat = Heat::default();
+        for _ in 0..6 {
+            pass(&mut heat, &sim, 1, &rooms[..1], &[warm]);
+            let size: usize = heat.rooms().iter().map(|room| room.cells.len()).sum();
+            assert!((400..rooms::MAX_ROOM).contains(&size), "{size}");
+            assert!(heat.rooms().iter().all(|room| room.smoke == 0.0));
+            assert!(heat.smoke_way(rooms[0]).is_none());
+        }
     }
 
     #[test]

@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 /// Any bigger, and it's not a room.
-const MAX_ROOM: usize = 512;
+pub(super) const MAX_ROOM: usize = 512;
 /// Nor is it with more of what's around it open than this.
 const MAX_OPEN: f32 = 0.25;
 /// With more than this, it's a porch: an open door to it is as good as one to the outdoors.
@@ -62,6 +62,8 @@ pub struct Room {
     /// How much smoke is in it, in blocks of air, and the cells where that is, or will be.
     pub(super) smoke: f32,
     pub(super) smoky: PlaceSet<IVec3>,
+    /// Open doors join it to so much that no smoke gathers in it, as if it were no room.
+    pub(super) too_big: bool,
 }
 
 impl Room {
@@ -147,11 +149,11 @@ impl Room {
         }
     }
 
-    /// These as one, as far as smoke goes: open doors between them don't hold that up. `None` if that's too big for a room, so
-    /// that no smoke gathers in it.
+    /// These as one, as far as smoke goes: open doors between them don't hold that up. `None` if that's too big for smoke
+    /// to gather in.
     pub(super) fn joined(rooms: &[Self], which: &[usize]) -> Option<Self> {
         let rooms = || which.iter().map(|&i| &rooms[i]);
-        if rooms().map(|room| room.cells.len()).sum::<usize>() > MAX_ROOM {
+        if rooms().any(|room| room.too_big) {
             return None;
         }
         // They may have been found from both sides of the seam.
@@ -214,7 +216,7 @@ impl Room {
         world: &World,
         blocks: &Blocks,
         sunlit: &Places<IVec3, f32>,
-        next_door: &Places<IVec3, f32>,
+        next_door: &NextDoor,
         weather: &Weather,
     ) {
         let mass = AIR_MASS * self.cells.len() as f32;
@@ -243,9 +245,10 @@ impl Room {
             loss += draft * SWEEP;
         }
         // It's a hole like any other, but with that room's air beyond.
-        for (_, beyond) in &self.doors {
+        for (p, beyond) in &self.doors {
             // It may not be simulated.
-            let temperature = next_door.get(beyond).copied().unwrap_or_else(|| world.unheated(weather, *beyond));
+            let there = next_door.get(beyond).and_then(|all| all.iter().find(|(side, _)| *side == *p - *beyond));
+            let temperature = there.map(|t| t.1).unwrap_or_else(|| world.unheated(weather, *beyond));
             heat += HOLE * SWEEP * temperature;
             loss += HOLE * SWEEP;
         }
@@ -282,10 +285,16 @@ pub(super) fn all_joined(rooms: &[Room], at: impl Fn(IVec3) -> Option<usize>) ->
     all
 }
 
-/// How warm the air is that the `doors` of rooms lead to.
-pub(super) fn beyond_doors(rooms: &[Room]) -> Places<IVec3, f32> {
-    let own = rooms.iter().flat_map(|room| room.doors.iter().map(|&(p, _)| (p, room.temperature)));
-    own.collect()
+/// How warm the air is that the `doors` of rooms lead to, by the cell on that side, and which side of it the door is to. Where
+/// three meet at a door, two of them have the same cell there.
+type NextDoor = Places<IVec3, Vec<(IVec3, f32)>>;
+
+pub(super) fn beyond_doors(rooms: &[Room]) -> NextDoor {
+    let mut all = NextDoor::default();
+    for (room, &(p, beyond)) in rooms.iter().flat_map(|room| room.doors.iter().map(move |door| (room, door))) {
+        all.entry(p).or_default().push((beyond - p, room.temperature));
+    }
+    all
 }
 
 /// The block that the sun shines on over a roof, from the lowest block of that, and about how much warmer that makes the
@@ -535,6 +544,25 @@ impl Surveys {
         let i = self.known(world, start).unwrap_or_else(|| self.survey(world, start));
         let Surveyed { cells, holes, doors, .. } = &self.all[&i];
         Some(Room { cells: cells.clone(), holes: holes.clone()?, doors: doors.clone(), ..Room::default() })
+    }
+
+    /// Whether open doors join these to so much that it's too big for a room. That doesn't depend on what's simulated.
+    pub(super) fn are_too_big<'a>(&mut self, world: &World, rooms: impl Iterator<Item = &'a Room>) -> bool {
+        let (mut cells, mut beyond) = (PlaceSet::default(), Vec::new());
+        for room in rooms {
+            cells.extend(room.cells.iter().copied());
+            beyond.extend(room.doors.iter().map(|door| door.1));
+        }
+        while cells.len() <= MAX_ROOM {
+            let Some(p) = beyond.pop() else { return false };
+            if !cells.contains(&p)
+                && let Some(room) = self.room(world, p)
+            {
+                cells.extend(room.cells);
+                beyond.extend(room.doors.iter().map(|door| door.1));
+            }
+        }
+        true
     }
 
     /// Look at the blocks around there, and remember what it is.
@@ -884,6 +912,20 @@ mod tests {
             let all = Room::joined(&found.rooms, &[0, 1, 2]).expect("it's not too big");
             assert_eq!(all.cells.len(), sizes, "{order:?}: the door is in one of them");
             assert!(all.cells.contains(&door));
+            // Heat goes between those on opposite sides, whichever has the door.
+            let mut rooms = found.rooms;
+            let warmth = |p: IVec3| if p == west { 20.0 } else { 0.0 };
+            for (room, i) in rooms.iter_mut().zip(order) {
+                room.temperature = warmth(starts[i]);
+            }
+            let next_door = beyond_doors(&rooms);
+            for (room, i) in rooms.iter().zip(order) {
+                for (p, beyond) in &room.doors {
+                    let there: Vec<_> = next_door[beyond].iter().filter(|(side, _)| *side == *p - *beyond).collect();
+                    let is_to_west = i == 1 && beyond.x < p.x;
+                    assert!(matches!(there[..], [(_, t)] if (*t == 20.0) == is_to_west), "{order:?}: {there:?}");
+                }
+            }
         }
     }
 
@@ -914,7 +956,9 @@ mod tests {
             assert_eq!(joined(&rooms), out);
             rooms.rotate_left(1);
         }
-        assert_eq!(joined(&long(200)), None, "it's too big");
+        let mut big = long(100);
+        big[1].too_big = true;
+        assert_eq!(joined(&big), None);
 
         // Also if one was found from the other side of the seam.
         let around = IVec3::X * crate::torus::AROUND;
