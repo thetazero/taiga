@@ -1,5 +1,5 @@
-//! What a client shows of its player's blows, and plays of what their hands do, before the server has done them: spears and arrows that fly, whom they hit, and
-//! how that sounds. It's gone once the server tells of the same.
+//! What a client shows of its player's blows, and plays of what their hands do, before the server has done them: spears and
+//! arrows that fly, whom they hit, and how that sounds. It's gone once the server tells of the same.
 
 use crate::blows::{Blow, What};
 use crate::damage::Victim;
