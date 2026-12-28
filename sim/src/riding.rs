@@ -154,6 +154,8 @@ impl Sim {
             animal.velocity = Vec3::Y * animal.velocity.y.min(0.0);
         }
         let animal = self.animals.all[i].clone();
+        // They land as hard as it does.
+        self.player.fell = animal.fell;
         self.hear_steps_of(&animal, walked);
     }
 
@@ -343,6 +345,19 @@ mod tests {
         for puller in [Puller::Animal(77), Puller::Player(sim.id)] {
             sim.sleds[0].pulled = Some(puller);
             assert_eq!(sim.click_on_animal(), Some(AnimalClick::PutSaddleOn(0)));
+        }
+    }
+
+    #[test]
+    fn a_fall_hurts_both() {
+        for (high, hurts) in [(2.0, false), (8.0, true)] {
+            let mut sim = riding();
+            let full = (sim.vitals.health, sim.animals.all[0].health);
+            sim.animals.all[0].pos.y += high;
+            (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
+            assert!(sim.animals.all[0].on_ground);
+            let hurt = (sim.vitals.health < full.0 - 1.0, sim.animals.all[0].health < full.1 - 1.0);
+            assert_eq!(hurt, (hurts, hurts), "from {high}: {} {}", sim.vitals.health, sim.animals.all[0].health);
         }
     }
 

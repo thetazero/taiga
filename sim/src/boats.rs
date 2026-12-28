@@ -1143,7 +1143,8 @@ impl Sim {
             self.player.velocity = Vec3::ZERO;
             self.player.rise += (SITS - self.player.rise) * eases(14.0);
             self.player.on_ground = false;
-            if in_cart.is_none() {
+            // Those come down hard.
+            if in_cart.is_none() && self.player.rides.is_none() {
                 self.player.fell = 0.0;
             }
         }
