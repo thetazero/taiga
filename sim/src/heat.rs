@@ -49,7 +49,7 @@ use blocks::{Blocks, CELLS, SWEEP, Section, cells, is_noticeable, section_of, se
 use flames::{Flame, Hits, RADIATED};
 use glam::IVec3;
 use passing::material;
-use rooms::{Found, Surveys, all_joined, behind_walls, joined_to, sun_through};
+use rooms::{Found, Surveys, all_joined, behind_walls, sun_through};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -207,9 +207,7 @@ impl Heat {
     /// The way that smoke from a fire goes in the room around it, and in those that open doors join to that: see
     /// `Room::smoke_way`.
     pub fn smoke_way(&self, fire: IVec3) -> Option<(Vec<IVec3>, bool)> {
-        let at = |p: IVec3| self.rooms.iter().position(|r| r.cells.contains(&p));
-        let joined = joined_to(&self.rooms, at(fire)?, at);
-        Some(Room::joined(joined.into_iter().map(|i| &self.rooms[i])).smoke_way(fire))
+        Some(Room::joined_at(&self.rooms, fire)?.smoke_way(fire))
     }
 
     /// How thick the smoke in a cell is, 0 to 1.
@@ -337,10 +335,14 @@ impl Heat {
             if let [i] = joined[..] {
                 rooms[i].fill(before, dt);
             } else if joined.iter().any(|&i| rooms[i].smoke > 0.0 || rooms[i].makes_smoke > 0.0) {
-                let mut all = Room::joined(joined.iter().map(|&i| &rooms[i]));
-                all.fill(before, dt);
-                let thickness = all.thickness();
-                joined.iter().for_each(|&i| rooms[i].take_from(&all, &thickness));
+                match Room::joined(&rooms, &joined) {
+                    Some(mut all) => {
+                        all.fill(before, dt);
+                        let thickness = all.thickness();
+                        joined.iter().for_each(|&i| rooms[i].take_from(&all, &thickness));
+                    }
+                    None => joined.iter().for_each(|&i| rooms[i].smoke = 0.0),
+                }
             }
         }
         // A player notices those.
@@ -374,7 +376,7 @@ impl Heat {
     fn joined_smoke(&self) -> Vec<Room> {
         let joined = all_joined(&self.rooms, &self.in_rooms).into_iter();
         let smoky = joined.filter(|all| all.iter().any(|&i| self.rooms[i].smoke > 0.0));
-        smoky.map(|all| Room::joined(all.iter().map(|&i| &self.rooms[i])).only_smoke()).collect()
+        smoky.filter_map(|all| Some(Room::joined(&self.rooms, &all)?.only_smoke())).collect()
     }
 
     /// What smoke there was in rooms, and where, if their land is there. The rest is kept for when it is.

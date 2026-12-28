@@ -147,18 +147,35 @@ impl Room {
         }
     }
 
-    /// These as one, as far as smoke goes: open doors between them don't hold that up.
-    pub(super) fn joined<'a>(rooms: impl Iterator<Item = &'a Self>) -> Self {
+    /// These as one, as far as smoke goes: open doors between them don't hold that up. `None` if that's too big for a room, so
+    /// that no smoke gathers in it.
+    pub(super) fn joined(rooms: &[Self], which: &[usize]) -> Option<Self> {
+        let rooms = || which.iter().map(|&i| &rooms[i]);
+        if rooms().map(|room| room.cells.len()).sum::<usize>() > MAX_ROOM {
+            return None;
+        }
+        // They may have been found from both sides of the seam.
+        let first = *rooms().next()?.cells.iter().next()?;
+        let by = |p: &IVec3| crate::torus::near(*p, first);
         let mut all = Self::default();
-        for room in rooms {
-            all.cells.extend(room.cells.iter().copied());
-            all.holes.extend(&room.holes);
-            all.fires.extend(&room.fires);
+        for room in rooms() {
+            all.cells.extend(room.cells.iter().map(by));
+            all.holes.extend(room.holes.iter().map(|(p, side)| (by(p), *side)));
+            all.fires.extend(room.fires.iter().map(by));
             all.makes_smoke += room.makes_smoke;
             all.smoke += room.smoke;
-            all.smoky.extend(room.smoky.iter().copied());
+            all.smoky.extend(room.smoky.iter().map(by));
         }
-        all
+        // What's beyond the others isn't simulated.
+        let others = rooms().flat_map(|room| &room.doors).filter(|(_, beyond)| !all.cells.contains(beyond));
+        all.holes.extend(others.map(|(p, beyond)| (by(p), *beyond - *p)));
+        Some(all)
+    }
+
+    /// The same, of all that open doors join to the one around a cell.
+    pub(super) fn joined_at(rooms: &[Self], p: IVec3) -> Option<Self> {
+        let at = |p: IVec3| rooms.iter().position(|r| r.cells.contains(&p));
+        Self::joined(rooms, &joined_to(rooms, at(p)?, at))
     }
 
     /// Take the part of that smoke that's in this one.
@@ -237,16 +254,13 @@ impl Room {
     }
 }
 
-/// The rooms that open doors join, from one on, until that's as many blocks of air as a room may have. `at` is which of them a
-/// cell is in.
-pub(super) fn joined_to(rooms: &[Room], first: usize, at: impl Fn(IVec3) -> Option<usize>) -> Vec<usize> {
+/// The rooms that open doors join, from one on. `at` is which of them a cell is in.
+fn joined_to(rooms: &[Room], first: usize, at: impl Fn(IVec3) -> Option<usize>) -> Vec<usize> {
     let mut all = vec![first];
-    let mut size = rooms[first].cells.len();
     let mut next = 0;
     while let Some(&i) = all.get(next) {
         for i in rooms[i].doors.iter().filter_map(|&(_, beyond)| at(beyond)) {
-            if !all.contains(&i) && size + rooms[i].cells.len() <= MAX_ROOM {
-                size += rooms[i].cells.len();
+            if !all.contains(&i) {
                 all.push(i);
             }
         }
@@ -261,8 +275,8 @@ pub(super) fn all_joined(rooms: &[Room], of: &Places<IVec3, usize>) -> Vec<Vec<u
     let mut all = Vec::new();
     for i in 0..rooms.len() {
         if !is_done[i] {
-            let mut joined = joined_to(rooms, i, |p| of.get(&p).copied());
-            joined.retain(|&i| !std::mem::replace(&mut is_done[i], true));
+            let joined = joined_to(rooms, i, |p| of.get(&p).copied());
+            joined.iter().for_each(|&i| is_done[i] = true);
             all.push(joined);
         }
     }
@@ -836,6 +850,44 @@ mod tests {
             assert_eq!(size(&world, p), Some((27 + 4, 0)), "{p}");
         }
         assert_eq!(size(&world, other), Some((27, 0)));
+    }
+
+    #[test]
+    fn rooms_are_joined_for_smoke_whatever_order_they_are_in() {
+        // In a row, each with a door to the next. The last leads to one that isn't simulated.
+        let long = |length: i32| -> Vec<Room> {
+            let room = |i: i32| {
+                let first = IVec3::X * i * length;
+                let cells = (0..length).map(|x| first + IVec3::X * x).collect();
+                let last = first + IVec3::X * (length - 1);
+                let mut doors = vec![(last, last + IVec3::X)];
+                doors.extend((i > 0).then_some((first, first - IVec3::X)));
+                Room { cells, doors, ..Room::default() }
+            };
+            (0..3).map(room).collect()
+        };
+        let joined = |rooms: &[Room]| {
+            let of = rooms.iter().enumerate().flat_map(|(i, r)| r.cells.iter().map(move |&p| (p, i))).collect();
+            let all = all_joined(rooms, &of);
+            assert_eq!(all.len(), 1);
+            Room::joined(rooms, &all[0]).map(|r| (r.cells.len(), r.holes))
+        };
+        let out = Some((300, vec![(IVec3::X * 299, IVec3::X)]));
+        let mut rooms = long(100);
+        for _ in 0..3 {
+            assert_eq!(joined(&rooms), out);
+            rooms.rotate_left(1);
+        }
+        assert_eq!(joined(&long(200)), None, "it's too big");
+
+        // Also if one was found from the other side of the seam.
+        let around = IVec3::X * crate::torus::AROUND;
+        let mut rooms = long(100);
+        rooms[1].cells = rooms[1].cells.iter().map(|&p| p + around).collect();
+        rooms[1].doors.iter_mut().for_each(|(p, beyond)| (*p, *beyond) = (*p + around, *beyond + around));
+        let all = Room::joined(&rooms, &[0, 1, 2]).expect("it's not too big");
+        let along = || all.cells.iter().map(|p| p.x);
+        assert_eq!(along().max().zip(along().min()).map(|(most, least)| most - least), Some(299));
     }
 
     #[test]
