@@ -13,6 +13,7 @@ use crate::dark::Hole;
 use crate::forage::Plant;
 use crate::hash::{HashMap, HashSet};
 use crate::noise::hash01;
+use crate::ranks::Sorts;
 use crate::sun::{beam, sun};
 use crate::torus::AROUND;
 use crate::ways::SIDES;
@@ -754,7 +755,7 @@ mod tests {
         let caves = |world: &Regions| {
             let caves = world.all.iter().filter(|r| r.layer == Layer::Caves && r.size > 0);
             let mut all: Vec<_> = caves.map(|r| (r.spots.clone(), r.doors.clone(), r.full, r.has, r.room)).collect();
-            all.sort_by_key(|cave| cave.0[0]);
+            all.sort_by_rank(|cave| cave.0[0]);
             all
         };
         let (before, after) = (caves(&world), caves(&again));

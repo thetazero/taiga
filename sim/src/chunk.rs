@@ -1,4 +1,5 @@
 use crate::generate::WATER_LEVEL;
+use crate::ranks::Sorts;
 use crate::torus::{AROUND, wrap_cell};
 use crate::{Block, heat};
 use glam::Vec3;
@@ -87,7 +88,7 @@ impl ChunkPos {
     /// Every position within `radius`, nearest first.
     pub fn within(self, radius: i32) -> Vec<Self> {
         let mut all: Vec<_> = self.around(radius).collect();
-        all.sort_by_key(|p| p.distance_squared(self));
+        all.sort_by_rank(|p| p.distance_squared(self));
         all
     }
 

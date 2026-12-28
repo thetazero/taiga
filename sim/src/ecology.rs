@@ -11,6 +11,7 @@ use crate::lodges::{Lodge, Lodges};
 use crate::nests::{Egg, Nest};
 use crate::places::same;
 use crate::players::Crowd;
+use crate::ranks::Sorts;
 use crate::species::{Food, Site};
 use crate::tally::{Tally, Why};
 use crate::young::Life;
@@ -595,7 +596,7 @@ fn come_for(all: &mut [&mut Animal], hunted: &Crowd, time: f64) {
         for (kind, most) in [(Kind::Wolf, PACK), (Kind::Bear, 1)] {
             let come = all.iter_mut().filter(|a| a.kind == kind && far(a) < ROAMS_TO_PLAYER && wants_player(a, time));
             let mut come: Vec<_> = come.collect();
-            come.sort_by(|a, b| far(a).total_cmp(&far(b)));
+            come.sort_by_rank(|a| far(a));
             for animal in come.into_iter().take(most) {
                 animal.heading = heading::yaw((*player - animal.pos.xz()).extend(0.0).xzy());
             }

@@ -13,6 +13,7 @@ use crate::hash::HashMap;
 use crate::noise::place_hash01;
 use crate::paths::center;
 use crate::places::{PlaceSet, same};
+use crate::ranks::Sorts;
 use crate::regions::kinds::{FOOD, Food};
 use crate::regions::real::grows_as;
 use crate::saplings::steps;
@@ -383,7 +384,7 @@ impl World {
             let barked = trees.filter(|g| chunk.at(g.p) == g.block && !self.forage.is_stripped(g.p));
             all.extend(barked.map(|g| (g.rank, g.p, TREE, true)));
         }
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.sort_by_rank(|a| a.0);
         for (_, p, worth, is_tree) in all {
             if kcal <= 0.0 {
                 break;
@@ -402,7 +403,7 @@ impl World {
         trees.retain(|t| is_for_beavers(t) && self.stands(t));
         // Not in the order in which they lose their bark, or all that did would be felled.
         let seed = self.step_seed(steps(self.time)) ^ 0xFE11;
-        trees.sort_by(|a, b| rank(seed, a.foot()).total_cmp(&rank(seed, b.foot())));
+        trees.sort_by_rank(|a| rank(seed, a.foot()));
         trees
     }
 

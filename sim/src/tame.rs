@@ -1,4 +1,4 @@
-//! Tame deer, moose, sheep, geese and hares. One that someone feeds by hand is tame until a player hits it: it isn't
+//! Tame deer, moose, sheep, geese and hares. How they get tame is in `taming`. One is until a player hits it: it isn't
 //! afraid of players, and comes to those that hold out something to eat. Others that see one hit stay tame. It has to be
 //! looked after:
 //!
@@ -19,7 +19,7 @@
 //! - A grown moose with a saddle on can be ridden: see `riding`.
 //! - A deer that's fed gives milk while it has young: see `milk`.
 //! - A grown sheep can be shorn, and its wool grows back if it's fed: see `wool`.
-//! - A hare leaps for joy when it's fed for the first time, and once it's full. It also does so now and then by itself if
+//! - A hare leaps for joy when it gets tame, and once it's full. It also does so now and then by itself if
 //!   it's well fed, as wild ones do.
 //! - Nothing but walls and fences keeps it from walking off, and predators out, who jump over what's low, and dig under it
 //!   where the ground is soft. Geese and hares get in and out through an animal flap, but so does a wolf: see `flaps`.
@@ -65,7 +65,7 @@ pub(crate) const NEST_LEFT: f32 = 16.0;
 const HONKS: f32 = 60.0;
 
 impl Kind {
-    /// Whether it gets tame when it's fed.
+    /// Whether it gets tame when it's fed often enough.
     pub fn is_tamable(self) -> bool {
         matches!(self, Kind::Deer | Kind::Moose | Kind::Sheep | Kind::Goose | Kind::Hare)
     }
@@ -86,14 +86,16 @@ fn goes_for_fodder(food: f32, in_harness: bool) -> f32 {
 }
 
 impl Animal {
-    /// Whether it's tame and very hungry. One that eats from a crate near it stops well above that.
+    /// Whether it's tame and very hungry, or on the way to that and hungry. A tame one that eats from a crate
+    /// near it stops well above that.
     pub fn wants_food(&self) -> bool {
-        self.life.tame && self.food < GOES_BACK && !self.is_dead()
+        let wants = if self.life.tame { self.food < GOES_BACK } else { self.life.hearts > 0.0 && self.takes_food() };
+        wants && !self.is_dead()
     }
 
-    /// Tame ones aren't in a herd, so they don't run or travel with one.
+    /// Those that are tame, or on the way to that, aren't in a herd, so they don't run or travel with one.
     pub(crate) fn leave_herd_if_tame(&mut self) {
-        self.herd = self.herd.filter(|_| !self.life.tame);
+        self.herd = self.herd.filter(|_| !self.life.is_kept());
     }
 
     /// Whether it can be harnessed to a sled.
@@ -210,11 +212,12 @@ impl Sim {
         self.hands.swing = Some(0.0);
     }
 
-    /// Feed what's in hand to an animal that likes it, which makes it tame. It gets more as long as the button is held.
+    /// Feed what's in hand to an animal that likes it, which makes it tame in time: see `taming`. A wild one takes it only if it's
+    /// hungry. It gets more as long as the button is held.
     fn feed(&mut self, i: usize, item: Item, pressed: bool) {
         let animal = &self.animals.all[i];
         let fills = animal.kind.filled_by_piece(item.feeds());
-        let is_full = animal.life.tame && animal.food + fills > 1.0;
+        let is_full = if animal.life.tame { animal.food + fills > 1.0 } else { !animal.takes_food() };
         self.hands.feeding |= pressed;
         if !self.hands.feeding || is_full {
             return;
@@ -223,15 +226,17 @@ impl Sim {
         if eaten != Mouthful::NOTHING {
             let animal = &mut self.animals.all[i];
             animal.eats_piece(eaten);
-            let was_tame = std::mem::replace(&mut animal.life.tame, true);
+            let (was_tame, was_kept) = (animal.life.tame, animal.life.is_kept());
+            animal.trust(fills);
             animal.leave_herd_if_tame();
             (animal.fear, animal.asleep) = (0.0, false);
             // So that it's seen that it's tame now, or full.
-            if !was_tame || animal.food + fills > 1.0 {
+            let is_tame = animal.life.tame;
+            if is_tame && (!was_tame || animal.food + fills > 1.0) {
                 animal.jump_for_joy(&self.world);
             }
             let (kind, at) = (animal.kind, animal.middle());
-            if !was_tame {
+            if !was_kept && animal.life.is_kept() {
                 // It isn't led off only to go back to its old burrow.
                 (animal.home, animal.until_home) = (None, 0.0);
                 self.animals.ecology.tally.note(kind, Why::Tamed);
@@ -468,8 +473,8 @@ mod tests {
         let (mut sim, mut deer) = with(Kind::Deer, 0.5);
         (deer.life.tame, deer.herd) = (false, Some(3));
         sim.animals.all = vec![deer.clone(), deer];
-        sim.inventory.add(Item::Fiber, 1);
-        sim.feed(0, Item::Fiber, true);
+        sim.inventory.add(Item::Fiber, 60);
+        (0..60).for_each(|_| sim.feed(0, Item::Fiber, true));
         let [fed, wild] = &mut sim.animals.all[..] else { panic!("there are two") };
         assert!(fed.life.tame);
         assert_eq!((fed.herd, wild.herd), (None, Some(3)));
@@ -607,8 +612,8 @@ mod tests {
         let (mut sim, mut hare) = with(Kind::Hare, 0.5);
         (hare.life.tame, hare.home) = (false, Some(hare.pos.floor().as_ivec3()));
         sim.animals.all = vec![hare];
-        sim.inventory.add(Item::Fiber, 1);
-        sim.feed(0, Item::Fiber, true);
+        sim.inventory.add(Item::Fiber, 60);
+        (0..60).for_each(|_| sim.feed(0, Item::Fiber, true));
         let hare = &sim.animals.all[0];
         assert!(hare.life.tame);
         assert_eq!(hare.home, None);

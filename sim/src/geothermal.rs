@@ -2,6 +2,7 @@
 //! it peaks, which have several close together.
 
 use crate::noise::fractal_over;
+use crate::ranks::Sorts;
 
 /// How far apart those places are, roughly, in blocks.
 const REGION: f32 = 2500.0;
@@ -50,7 +51,7 @@ mod tests {
     #[test]
     fn hot_springs_are_close_together() {
         let mut chances = chances(1);
-        chances.sort_by(|a, b| b.total_cmp(a));
+        chances.sort_by_rank(|a| std::cmp::Reverse(*a));
         let hottest = &chances[..chances.len() / 20];
         assert!(hottest.iter().sum::<f32>() > 0.6 * chances.iter().sum::<f32>());
         assert!(chances[0] > 0.6 && chances[chances.len() / 2] < 0.01);

@@ -15,6 +15,7 @@ use crate::jobs::Job;
 use crate::noise::place_hash01;
 use crate::plants::{self, Canopy, Needs};
 use crate::players::chunks_from;
+use crate::ranks::Sorts;
 use crate::snow::Past;
 use crate::{Berry, Block, Bush, DAY, Sim, World, flowers, grass};
 use glam::IVec3;
@@ -115,7 +116,7 @@ impl World {
         };
         let mut due: Vec<_> =
             self.grown.iter().filter(|&d| self.is_snowed(*d.0) && is_due(d)).map(|(pos, last)| (*pos, *last)).collect();
-        due.sort_unstable_by_key(|(pos, _)| (chunks_from(centers, *pos), pos.x, pos.z));
+        due.sort_by_rank(|(pos, _)| (chunks_from(centers, *pos), pos.x, pos.z));
         due.truncate(CHUNKS_PER_STEP);
         for (pos, last) in due {
             self.grow_wild(pos, last, self.time);
@@ -126,7 +127,7 @@ impl World {
     pub(crate) fn grow_all(&mut self) {
         let mut all: Vec<_> = self.grown.iter().map(|(pos, last)| (*pos, *last)).collect();
         all.retain(|(pos, _)| self.is_snowed(*pos));
-        all.sort_unstable_by_key(|(pos, _)| (pos.x, pos.z));
+        all.sort_by_rank(|(pos, _)| (pos.x, pos.z));
         all.into_iter().for_each(|(pos, last)| self.grow_wild(pos, last, self.time));
     }
 

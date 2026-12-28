@@ -110,9 +110,9 @@ impl Tally {
         }
     }
 
-    /// Note one that just died, if it was wild.
+    /// Note one that just died, if it was wild, and nobody had begun to tame it.
     pub(crate) fn note_death(&mut self, animal: &Animal, why: Why) {
-        if !animal.life.tame {
+        if !animal.life.is_kept() {
             self.note(animal.kind, why);
         }
     }

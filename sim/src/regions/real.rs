@@ -13,6 +13,7 @@ use crate::animals::Kind;
 use crate::chunk::{ChunkPos, SIZE, all_columns, in_chunk};
 use crate::dragons::Ground;
 use crate::forage::Plant;
+use crate::ranks::Sorts;
 use crate::ways::MOST;
 use glam::Vec2;
 use std::sync::LazyLock;
@@ -387,7 +388,7 @@ impl Regions {
             }
             let far = |i: &usize| herds::middle(*i).distance(herds::middle(from));
             let mut near: Vec<_> = edge.iter().copied().filter(|&i| self.land_of(kind, i).is_some()).collect();
-            near.sort_by(|a, b| far(a).total_cmp(&far(b)));
+            near.sort_by_rank(far);
             near.truncate(COMES_AT);
             for (n, &i) in near.iter().enumerate() {
                 let count = (self.herds[herd].size / (near.len() - n) as f32).ceil();

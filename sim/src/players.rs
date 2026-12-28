@@ -13,6 +13,7 @@ use crate::heat::Here;
 use crate::key::Me;
 use crate::ladders::Hold;
 use crate::player::Input;
+use crate::ranks::Sorts;
 use crate::shape::in_snow;
 use crate::sleds::Puller;
 use crate::{
@@ -440,7 +441,7 @@ impl Sim {
     pub(crate) fn centers(&self) -> Vec<ChunkPos> {
         let mut centers: Vec<_> = self.everyone().map(|p| ChunkPos::containing(p.player.pos)).collect();
         // The same whoever's turn it is.
-        centers.sort_unstable_by_key(|pos| (pos.x, pos.z));
+        centers.sort_by_rank(|pos| (pos.x, pos.z));
         centers.dedup();
         centers
     }

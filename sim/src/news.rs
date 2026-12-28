@@ -4,6 +4,7 @@
 mod roll;
 mod told;
 
+use crate::ranks::Sorts;
 pub(crate) use roll::Roll;
 use roll::{RollNews, RollTold};
 #[cfg(test)]
@@ -583,7 +584,7 @@ impl Teller {
             }
         }
         if new.len() > most {
-            new.sort_unstable_by_key(|pos| (chunks_from(centers, *pos), pos.x, pos.z));
+            new.sort_by_rank(|pos| (chunks_from(centers, *pos), pos.x, pos.z));
             new.truncate(most);
             self.looked = None;
         }

@@ -26,6 +26,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash, place_hash01};
 use crate::paths::{self, Aim, Through};
 use crate::players::Crowd;
+use crate::ranks::Sorts;
 use crate::senses::Creature;
 use crate::snow::is_work;
 use crate::torus::settle_chunk;
@@ -180,7 +181,7 @@ fn trees_around_by(land: &Land, middle: IVec3, only_liked: bool, known: &mut Kno
             trees.push((far + dislikes, p));
         }
     }
-    trees.sort_by(|a, b| a.0.total_cmp(&b.0));
+    trees.sort_by_rank(|a| a.0);
     trees.into_iter().map(|t| t.1).collect()
 }
 
@@ -457,7 +458,7 @@ fn place_in(land: &Land, square: Square) -> Option<Lodge> {
     let far = SQUARE * SIZE / 4;
     let range = || (-far..far).map(|i| i * 2);
     let mut spots: Vec<_> = range().flat_map(|x| range().map(move |z| middle_of(square) + IVec2::new(x, z))).collect();
-    spots.sort_by_cached_key(|p| place_hash(land.seed() ^ 0x10D6, p.x, p.y));
+    spots.sort_by_rank(|p| place_hash(land.seed() ^ 0x10D6, p.x, p.y));
     let mut known = Known::default();
     let good = |p: IVec2| Lodge::at(land, Lodge::fits(land, p.x, p.y)?, &mut known);
     spots.into_iter().find_map(good)
@@ -600,7 +601,7 @@ impl World {
             return false;
         }
         // From the sides, as it's hollow.
-        blocks.sort_by_key(|(p, _)| (p.y, -(*p - lodge.middle).with_y(0).length_squared()));
+        blocks.sort_by_rank(|(p, _)| (p.y, -(*p - lodge.middle).with_y(0).length_squared()));
         lodge.unfinished = false;
         for (p, block) in blocks {
             if self.at(p).is_some_and(|here| here == block || is_work(here) || !gives_way(here, block)) {

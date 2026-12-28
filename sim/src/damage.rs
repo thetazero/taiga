@@ -237,7 +237,7 @@ impl Sim {
     /// Hurt an animal that's alive.
     pub(crate) fn wound(&mut self, animal: &mut Animal, harm: &Harm) {
         animal.health -= harm.amount;
-        let was_tame = animal.life.tame;
+        let (was_tame, was_kept) = (animal.life.tame, animal.life.is_kept());
         if let Some(from) = harm.from {
             animal.blame(harm.by.who(), from);
         }
@@ -248,8 +248,10 @@ impl Sim {
             };
             animal.died_of = Some((harm.by.death(None), killer));
         }
-        if was_tame && !animal.life.tame {
+        if was_kept && !animal.life.is_kept() {
             self.animals.ecology.tally.note(animal.kind, Why::Strayed);
+        }
+        if was_tame && !animal.life.tame {
             self.shed_saddle(animal);
         }
         animal.velocity += harm.push * budges(animal);

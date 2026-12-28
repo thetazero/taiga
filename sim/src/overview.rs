@@ -2,6 +2,7 @@
 //! none of it is generated for it.
 
 use crate::background;
+use crate::ranks::Sorts;
 use crate::torus::AROUND;
 use glam::IVec2;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -107,7 +108,7 @@ pub(crate) fn share<T: Send>(count: usize, cancelled: &AtomicBool, work: impl Fn
         let workers: Vec<_> = (0..threads).map(|_| background::spawn_in(scope, some)).collect();
         workers.into_iter().flat_map(|w| w.join().expect("looking at land doesn't panic")).collect()
     });
-    done.sort_unstable_by_key(|d| d.0);
+    done.sort_by_rank(|d| d.0);
     (done.len() == count).then(|| done.into_iter().map(|d| d.1).collect())
 }
 
