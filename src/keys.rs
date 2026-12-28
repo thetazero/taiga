@@ -65,6 +65,39 @@ pub fn meaning(key: &Key, location: KeyLocation, physical: PhysicalKey) -> Optio
     }
 }
 
+/// What Ctrl does for who sits: a tap of it gets them out, but not if it was to throw a whole stack, or for something that's open
+/// over the game.
+#[derive(Default)]
+pub struct Ctrl {
+    was_held: bool,
+    /// Whether it's only been held so far, since it was pressed.
+    is_tap: bool,
+    /// Whether they're to get out, until they have.
+    gets_out: bool,
+}
+
+impl Ctrl {
+    /// Whether they crouch in this frame. That gets them out if they sit.
+    pub fn crouches(&mut self, is_held: bool, plays: bool, sits: bool) -> bool {
+        let was_held = std::mem::replace(&mut self.was_held, is_held);
+        if !sits || !plays {
+            (self.is_tap, self.gets_out) = (false, false);
+            return is_held && !sits;
+        }
+        if is_held {
+            self.is_tap |= !was_held;
+        } else {
+            self.gets_out |= std::mem::take(&mut self.is_tap);
+        }
+        self.gets_out
+    }
+
+    /// They threw something, maybe before the frame that Ctrl is first seen in.
+    pub fn throws(&mut self) {
+        (self.was_held, self.is_tap) = (true, false);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,5 +139,26 @@ mod tests {
         let on_numpad = |key, physical| meaning(&Key::Named(key), KeyLocation::Numpad, PhysicalKey::Code(physical));
         assert_eq!(on_numpad(NamedKey::Enter, KeyCode::NumpadEnter), Some(KeyCode::NumpadEnter));
         assert_eq!(on_numpad(NamedKey::ArrowUp, KeyCode::Numpad8), None);
+    }
+
+    #[test]
+    fn only_a_tap_of_ctrl_gets_who_sits_out() {
+        let mut ctrl = Ctrl::default();
+        assert!(ctrl.crouches(true, true, false), "on foot, it's to crouch");
+        assert!(!ctrl.crouches(false, true, true));
+        assert!(!ctrl.crouches(true, true, true));
+        // Until they're out: not every frame has a step.
+        assert!(ctrl.crouches(false, true, true) && ctrl.crouches(false, true, true));
+        assert!(!ctrl.crouches(false, true, false));
+
+        for sees_first in [false, true] {
+            assert!(!sees_first || !ctrl.crouches(true, true, true));
+            ctrl.throws();
+            assert!(!ctrl.crouches(true, true, true) && !ctrl.crouches(false, true, true), "{sees_first}");
+        }
+        // Pressed in the inventory, then let go after it's closed.
+        assert!(
+            !ctrl.crouches(true, false, true) && !ctrl.crouches(true, true, true) && !ctrl.crouches(false, true, true)
+        );
     }
 }

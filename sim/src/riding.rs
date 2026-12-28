@@ -183,12 +183,16 @@ impl Sim {
         if gets_in_way(self, &self.animals.all[i]) {
             let went = &self.animals.all[i];
             let (moved, velocity) = (went.pos - before, went.velocity);
-            // It slides along that, the way that it gets further.
+            let level = |v: Vec3| v.with_y(v.y.min(0.0));
+            // Under a ceiling, it goes on without the leap. Otherwise it slides along what's there, the way that it gets further.
             let ways = if moved.x.abs() > moved.z.abs() { [Vec3::X, Vec3::Z] } else { [Vec3::Z, Vec3::X] };
-            let slides = ways.into_iter().filter(|way| moved.dot(*way) != 0.0).find_map(|way| {
-                let only = way + Vec3::Y;
+            let along = ways.into_iter().filter(|way| moved.dot(*way) != 0.0).map(|way| way + Vec3::Y);
+            let slid = along.clone().map(|only| (moved * only, velocity * only));
+            let slid_level = along.map(|only| (level(moved * only), level(velocity * only)));
+            let mut tries = std::iter::once((level(moved), level(velocity))).chain(slid).chain(slid_level);
+            let slides = tries.find_map(|(moved, velocity)| {
                 let mut slid = went.clone();
-                (slid.pos, slid.velocity) = (before + moved * only, velocity * only);
+                (slid.pos, slid.velocity) = (before + moved, velocity);
                 (!gets_in_way(self, &slid) && slid.body().touched(&self.world).is_empty()).then_some(slid)
             });
             let animal = &mut self.animals.all[i];
@@ -304,6 +308,23 @@ mod tests {
             assert_eq!(went, gets_over, "{block:?}, {high} high, {jump}: {}", sim.animals.all[0].pos);
             assert!(sim.player.rides.is_some());
         }
+    }
+
+    #[test]
+    fn it_trots_on_under_a_ceiling_while_its_rider_jumps() {
+        let went = |jump| {
+            let mut sim = riding();
+            let start = sim.animals.all[0].pos;
+            let p = start.floor().as_ivec3();
+            for (x, z) in (-2..=2).flat_map(|x| (-20..=2).map(move |z| (x, z))) {
+                sim.world.set(p + IVec3::new(x, 4, z), Block::Planks);
+            }
+            assert!(!sim.is_cramped(&sim.animals.all[0]));
+            (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&Input { jump, ..walk() }));
+            (sim.animals.all[0].pos - start).with_y(0.0).length()
+        };
+        let (trots, jumps) = (went(false), went(true));
+        assert!(trots > 8.0 && jumps > 0.8 * trots, "{trots} {jumps}");
     }
 
     #[test]
