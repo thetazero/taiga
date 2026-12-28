@@ -2328,8 +2328,7 @@ mod tests {
         const BERRIES: Item = Item::Berries(Berry::Blueberry);
         const MEAT: Item = Item::Meat(crate::Meat::Game(crate::Piece::Small), crate::Cure::Raw);
         let bush = Berry::Blueberry.bush(Bush::Ripe);
-        let hoe = Item::Tool(crate::Tool::Hoe, crate::Metal::Copper);
-        // What's there, what's in hand, and whether it's put on the ground rather than being it.
+        // What's there, and what's in hand.
         let all = [
             (Block::Door, None),
             (Block::Trapdoor, None),
@@ -2340,7 +2339,6 @@ mod tests {
             (Block::Table, Some(Item::Rock)),
             (Block::Mill, Some(Item::Grain)),
             (Block::LitTorch, Some(TORCH)),
-            (Block::Grass, Some(hoe)),
         ];
         for (block, item) in all {
             let mut sim = calm();
@@ -2349,7 +2347,7 @@ mod tests {
             fill(&mut sim, middle, from, to, on_dirt);
             sim.inventory = Inventory::default();
             item.into_iter().for_each(|item| sim.inventory.add(item, 3));
-            let at = middle - IVec3::Z * 2 - IVec3::Y * i32::from(block == Block::Grass);
+            let at = middle - IVec3::Z * 2;
             sim.world.set(at, block);
             if block == Block::Door {
                 sim.world.set(at + IVec3::Y, Block::DoorTop);

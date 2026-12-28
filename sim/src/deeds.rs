@@ -328,6 +328,50 @@ mod tests {
     }
 
     #[test]
+    fn what_is_under_or_over_a_cell_is_only_looked_at_if_it_shows_there() {
+        let thing = |block| (IVec3::NEG_Y, block);
+        for (looked_at, (by, block), may) in [
+            // Under a floor.
+            (Block::Planks, thing(Block::Crate), false),
+            (Block::Planks, thing(Block::Table), false),
+            (Block::Snow1, thing(Block::Crate), false),
+            // What's on a table is in the cell over it.
+            (Block::Snow1, thing(Block::Table), true),
+            // Litter lies on thin snow, but is a cell higher.
+            (Block::Snow1, (IVec3::Y, Block::LoneRock), true),
+            (Block::Snow1, (IVec3::Y, Block::Crate), false),
+            (Block::Planks, (IVec3::Y, Block::LoneRock), false),
+        ] {
+            let mut sim = made::sim(1, 1);
+            let feet = sim.player.pos.floor().as_ivec3();
+            let at = feet - IVec3::Z * 2;
+            sim.world.set(at, looked_at);
+            sim.world.set(at + by, block);
+            // Into its side and out on the other, so that the look doesn't pass what's over or under it.
+            sim.player.look_at(at.as_vec3() + Vec3::new(0.5, 0.9, 0.95));
+            let target = Target { pos: at + by, front: at + by };
+            assert_eq!(sim.can_look_at(target), may, "{block:?} by {by} of {looked_at:?}");
+        }
+    }
+
+    #[test]
+    fn a_client_leaves_tilling_to_the_server_as_the_ground_may_be_frozen() {
+        for (finds, tills) in [(Finds::ForServer, false), (Finds::Client, true)] {
+            let mut sim = made::sim(1, 1);
+            sim.finds = finds;
+            sim.inventory = Inventory::default();
+            sim.inventory.add(Item::Hoe, 1);
+            sim.world.grounds.clear();
+            let at = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+            sim.world.set(at, Block::Dirt);
+            sim.player.pitch = -1.5;
+            let did = sim.use_hands(&Input { use_held: true, ..Input::default() });
+            assert!(did.uses.is_empty(), "{finds:?}");
+            assert_eq!(sim.world.at(at) != Some(Block::Dirt), tills, "{finds:?}");
+        }
+    }
+
+    #[test]
     fn who_let_go_after_loading_something_digs_on_however_the_steps_come() {
         for (then, lifted) in [(vec![true], true), (vec![false], false), (vec![false, true], false)] {
             let mut sim = made::sim(1, 1);

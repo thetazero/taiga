@@ -363,6 +363,8 @@ impl Click {
             Click::TakeEggs(..) | Click::TakeComb(..) => false,
             // Nor are clients told how much fuel is in a fire.
             Click::Tend(.., Tending::Fuel(_)) => false,
+            // Nor whether the ground is frozen.
+            Click::Till(..) => false,
             _ => true,
         }
     }
@@ -579,7 +581,13 @@ impl Sim {
     /// at, or a table under it: see `look`.
     pub(crate) fn can_look_at(&self, target: Target) -> bool {
         let is_in_front = |p: IVec3| self.world.aimed_at(p).contains(&Part::CELL.moved(p.as_vec3()));
-        let is_it = |p: IVec3| [IVec3::ZERO, IVec3::Y, IVec3::NEG_Y].iter().any(|by| same(p + by, target.pos));
+        let is = |p: IVec3, what: fn(Block) -> bool| self.world.at(p).is_some_and(what);
+        let is_it = |p: IVec3| {
+            let (above, below) = (p + IVec3::Y, p - IVec3::Y);
+            same(p, target.pos)
+                || (same(above, target.pos) && is(p, Block::is_thin_snow) && is(above, Block::lies_on_snow))
+                || (same(below, target.pos) && is(below, Block::is_table) && !is_in_front(p))
+        };
         let is_beside = |p: IVec3| same(p, target.pos) || SIDES.iter().any(|side| same(p + side, target.pos));
         march(self.player.eye(1.0), self.player.look_direction(), REACH)
             .find(|step| is_it(step.pos) || is_in_front(step.pos))
