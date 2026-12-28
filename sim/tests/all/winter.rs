@@ -4,6 +4,7 @@ use crate::common::{self, BERRIES, click, hold};
 use glam::{DVec3, IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::{self, CLOUDS, SPRING, WINTER, YEAR};
+use taiga_sim::crops::{grown, ripens};
 use taiga_sim::made;
 use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, RECIPES, Season, Sim, Sown, Weather};
 

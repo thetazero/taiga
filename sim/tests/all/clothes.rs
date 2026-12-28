@@ -3,7 +3,7 @@
 use crate::common::{self, click};
 use taiga_sim::{
     ALL_SLOTS, ARMOR, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, Input, Inventory, Item, LINEN_CLOTHES, Metal, RECIPES,
-    SLOTS, Sim, Sound, WOOL_CLOTHES, vitals,
+    SLOTS, Sim, Sound, WOOL_CLOTHES, vitals, worn_in,
 };
 
 fn dressed() -> Inventory {

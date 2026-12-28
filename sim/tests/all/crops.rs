@@ -3,6 +3,7 @@
 use crate::common::{self, click, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::crops::{grown, ripens};
 use taiga_sim::{Animal, Berry, Block, Bush, Crop, DAY, Input, Item, Sim, Sown};
 
 /// A flat field at noon in late summer. Returns where the player's feet are.
