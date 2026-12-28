@@ -1354,9 +1354,10 @@ impl App {
 
     fn input(&mut self) -> Input {
         // Also with something open over it, or they could still slip off an edge.
-        let holds = self.modifiers.control_key() && !matches!(self.mode, hud::Screen::Menu(_));
+        let in_menu = matches!(self.mode, hud::Screen::Menu(_));
         let plays = matches!(self.mode, hud::Screen::Playing);
-        let crouch = self.ctrl.crouches(holds, plays, self.client.player.seated);
+        // It's told in a menu too, or holding on to Ctrl through one would look like pressing it again.
+        let crouch = self.ctrl.crouches(self.modifiers.control_key(), plays, self.client.player.seated) && !in_menu;
         if !matches!(self.mode, hud::Screen::Playing) {
             return Input { crouch, ..Default::default() };
         }
