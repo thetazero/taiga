@@ -231,6 +231,11 @@ impl World {
         }
     }
 
+    /// Whether it's known how warm the ground is in a column. Until then, it counts as warm as the air.
+    pub(crate) fn knows_ground(&self, p: IVec3) -> bool {
+        self.column(p.x, p.z).is_some()
+    }
+
     /// How warm the ground is in a place, if there is any.
     pub(super) fn ground_at(&self, p: IVec3) -> Option<f32> {
         self.ground_in(p.x, p.z)?.at(p.y)

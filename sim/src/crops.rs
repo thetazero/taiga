@@ -344,7 +344,7 @@ impl Crop {
 }
 
 impl Sim {
-    /// Tilled soil freezes and thaws.
+    /// Tilled soil freezes and thaws, once it's known how warm the ground is: on land that has just loaded, it isn't yet.
     fn freeze_soil(&mut self) {
         let weather = self.weather();
         let turns = |&p: &IVec3| {
@@ -352,7 +352,8 @@ impl Sim {
             let after = before.when(self.heat.temperature(&self.world, &weather, p));
             (after != before).then_some((p, after))
         };
-        let turned: Vec<_> = self.world.tilled.0.iter().filter_map(turns).collect();
+        let turned: Vec<_> =
+            self.world.tilled.0.iter().filter(|p| self.world.knows_ground(**p)).filter_map(turns).collect();
         turned.into_iter().for_each(|(p, block)| self.world.set(p, block));
     }
 
@@ -396,7 +397,7 @@ impl Sim {
         }
         let above = self.world.at(ground + IVec3::Y)?;
         self.world.at(ground)?.tilled()?;
-        let is_frozen = plants::is_soil_frozen(self.temperature(ground), false);
+        let is_frozen = self.world.knows_ground(ground) && plants::is_soil_frozen(self.temperature(ground), false);
         (above == Block::Air || above.is_tall_grass()).then_some((ground, is_frozen))
     }
 
@@ -497,6 +498,20 @@ mod tests {
             assert_eq!(sim.world.at(ground), Some(if is_frozen { Block::FrozenSoil } else { Block::Soil }));
             assert_eq!(sim.sow(ground, Sown::Barley), !is_frozen);
         }
+    }
+
+    #[test]
+    fn soil_does_not_freeze_by_the_air_before_the_ground_is_known() {
+        let mut sim = made::sim(1, 1);
+        made::settle(&mut sim);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3() - IVec3::Y;
+        sim.world.set(p, Block::Soil);
+        sim.time = 14.5 * DAY;
+        sim.world.grounds.clear();
+        let warm = sim.temperature(p);
+        assert_eq!(Block::Soil.when(warm), Block::FrozenSoil, "it counts as warm as the air: {warm}");
+        sim.freeze_soil();
+        assert_eq!(sim.world.at(p), Some(Block::Soil));
     }
 
     #[test]
