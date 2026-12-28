@@ -9,7 +9,7 @@ use crate::body::{Body, GAP};
 use crate::food::Batch;
 use crate::sound::Material;
 use crate::{Input, Item, Player, PlayerId, Point, Sim, Sound, TICK, heading, load};
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 
 /// How fast it trots, in blocks per second.
 const TROTS: f32 = 6.5;
@@ -93,10 +93,15 @@ impl Sim {
         self.hands.swing = Some(0.0);
     }
 
-    /// Whether who rides it would have their head in something. They brush past leaves.
+    /// What's in the way of who rides it: which cells. They brush past leaves.
+    fn in_way(&self, animal: &Animal) -> Vec<IVec3> {
+        let is_hard = |p: &IVec3| self.world.at(*p).is_some_and(|b| b.is_solid() && !b.is_leaves());
+        animal.rider().touched(&self.world).into_iter().filter(is_hard).collect()
+    }
+
+    /// Whether who rides it would have their head in something.
     fn is_cramped(&self, animal: &Animal) -> bool {
-        let touched = animal.rider().touched(&self.world);
-        touched.into_iter().any(|p| self.world.at(p).is_some_and(|b| b.is_solid() && !b.is_leaves()))
+        !self.in_way(animal).is_empty()
     }
 
     /// Where the player sits, if it's on an animal.
@@ -116,7 +121,8 @@ impl Sim {
         }
         let at = self.mount().map_or(self.player.pos, |i| self.animals.all[i].pos);
         self.give_up_seat();
-        self.player.velocity = Vec3::ZERO;
+        // A fall that they rode through hurt them already.
+        (self.player.velocity, self.player.fell) = (Vec3::ZERO, 0.0);
         let far = |p: &Point| (p.distance(at) - ASIDE).abs();
         let beside = self.dry_ground(at).filter(|p| (*p - at).with_y(0.0).length() >= ASIDE);
         // Otherwise they slide down where they are, as into water.
@@ -138,7 +144,7 @@ impl Sim {
         let animal = &mut self.animals.all[i];
         let gallops = input.run && way != Vec3::ZERO;
         let speed = goes(gallops, animal.speed(), animal.stamina) * load::hauling_speed(animal.kind, load);
-        let was_cramped = self.is_cramped(&self.animals.all[i]);
+        let was_in_way = self.in_way(&self.animals.all[i]);
         let animal = &mut self.animals.all[i];
         animal.breathe(if gallops { -TIRES } else { RESTS } * TICK);
         let (before, walked) = (animal.pos, animal.walked);
@@ -146,8 +152,8 @@ impl Sim {
         animal.step(&self.world, way * speed, way != Vec3::ZERO);
         // It decides again once nobody rides it.
         animal.goes_on = None;
-        // If something got in the way meanwhile, it can still go out from under that.
-        if !was_cramped && self.is_cramped(&self.animals.all[i]) {
+        // If something got in the way meanwhile, it can still go out from under that, but not on into more.
+        if self.in_way(&self.animals.all[i]).iter().any(|p| !was_in_way.contains(p)) {
             // Down is fine, but not on, or up.
             let animal = &mut self.animals.all[i];
             animal.pos = before.with_y(animal.pos.y.min(before.y));
@@ -194,7 +200,7 @@ mod tests {
     use crate::sleds::Puller;
     use crate::tame::AnimalClick;
     use crate::{Block, TICK_RATE};
-    use glam::{IVec3, Vec2};
+    use glam::Vec2;
 
     /// Someone who looks at a tame moose, on open ground.
     fn before() -> Sim {
@@ -373,6 +379,39 @@ mod tests {
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
         let went = (sim.animals.all[0].pos - before).with_y(0.0).length();
         assert!(went > 2.0, "{went}");
+    }
+
+    #[test]
+    fn it_does_not_go_on_into_a_low_tunnel() {
+        let mut sim = riding();
+        let p = sim.animals.all[0].pos.floor().as_ivec3();
+        for (x, z) in (-1..=1).flat_map(|x| (-12..0).map(move |z| (x, z))) {
+            (0..2).filter(|_| x != 0).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
+            sim.world.set(p + IVec3::new(x, 2, z), Block::Stone);
+        }
+        // One is put at their head, too.
+        sim.world.set(p + IVec3::Y * 2, Block::Stone);
+        assert!(sim.is_cramped(&sim.animals.all[0]));
+        let before = sim.animals.all[0].pos;
+        sim.player.yaw = 0.0;
+        (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
+        let went = (before - sim.animals.all[0].pos).z;
+        assert!(went < 1.0, "{went}");
+    }
+
+    #[test]
+    fn a_fall_hurts_only_once() {
+        let mut sim = riding();
+        sim.animals.all[0].pos.y += 8.0;
+        let full = sim.vitals.health;
+        let mut landed = None;
+        for _ in 0..2 * TICK_RATE as u32 {
+            // They get off right after.
+            sim.tick(&Input { jump: landed.is_some(), ..Input::default() });
+            landed = landed.or((sim.vitals.health < full - 1.0).then_some(sim.vitals.health));
+        }
+        assert_eq!(sim.player.rides, None);
+        assert!(sim.vitals.health > landed.expect("it hurts") - 1.0, "{landed:?}, then {}", sim.vitals.health);
     }
 
     #[test]
