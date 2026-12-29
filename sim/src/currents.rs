@@ -59,15 +59,25 @@ pub(crate) fn goes_about_as(a: &Within, b: &Within) -> bool {
 /// The currents of rivers as they're planned.
 pub(crate) fn planned_within(pos: ChunkPos, runs: &[Run]) -> Within {
     let corner = Vec2::new(pos.x as f32, pos.z as f32) * SIZE as f32;
+    let middle = corner + SIZE as f32 / 2.0;
+    // Most chunks have none in them.
+    let is_near = |run: &&Run| {
+        let far = middle.distance(run.from.lerp(run.to, along([run.from, run.to], middle)));
+        run.from != run.to && far < run.half[0].max(run.half[1]) + SIZE as f32
+    };
+    let runs: Vec<_> = runs.iter().filter(is_near).collect();
+    if runs.is_empty() {
+        return Within::default();
+    }
     let of = |(x, z): (i32, i32)| {
         let p = corner + Vec2::new(x as f32, z as f32) + 0.5;
         // How far out of its banks that is, less than 0 in it. A brook's middle may be closer than that of the wide river that
         // it's really in.
         let half = |run: &Run| mix(run.half, along([run.from, run.to], p));
         let out = |run: &Run| p.distance(run.from.lerp(run.to, along([run.from, run.to], p))) - half(run);
-        let run = runs.iter().filter(|r| r.from != r.to).min_by(|a, b| out(a).total_cmp(&out(b)))?;
+        let (run, out) = runs.iter().map(|run| (run, out(run))).min_by(|a, b| a.1.total_cmp(&b.1))?;
         let flow = (run.to - run.from).normalize() * run.flow as f32 * PART / (2.0 * half(run));
-        current((x, z), flow).filter(|_| out(run) < 0.0)
+        current((x, z), flow).filter(|_| out < 0.0)
     };
     all_columns().filter_map(of).collect()
 }
@@ -225,6 +235,16 @@ mod tests {
         let within = planned_within(ChunkPos::new(0, 0), &[river, brook]);
         // Closer to the middle of the brook, but not in it.
         assert!(current_at(&within, (12, 14)).x > 0.0);
+    }
+
+    #[test]
+    fn rivers_that_only_go_by_a_chunk_have_no_current_in_it() {
+        let run = |z: f32| Run { from: Vec2::new(-20.0, z), to: Vec2::new(40.0, z), flow: 16, half: [4.0; 2] };
+        let within = |runs: &[Run]| planned_within(ChunkPos::new(0, 0), runs);
+        // Its bank is by the last column.
+        assert!(!within(&[run(19.0)]).is_empty());
+        assert!(within(&[run(20.0)]).is_empty() && within(&[run(200.0)]).is_empty());
+        assert_eq!(within(&[run(200.0), run(8.0)]), within(&[run(8.0)]));
     }
 
     #[test]
