@@ -31,15 +31,35 @@ pub struct Hold {
     pub firm: f32,
     /// Whether there's no ladder, and it's with a climbing pick in each hand. Then `top` is right ahead of them.
     pub picks: bool,
+    /// How far they've got on a face since they took hold of it, in any direction, but less again on the way down. Hands and
+    /// feet go by that.
+    pub climbed: f32,
+}
+
+/// How much further someone on a face has climbed who got this far: less again if it's down.
+fn further(by: Vec3) -> f32 {
+    let all = by.length();
+    if by.y < -0.1 * all { -all } else { all }
 }
 
 impl Hold {
+    /// How far they had climbed when they were yet to get this far, for `climbed`.
+    pub fn climbed_before(&self, by: Vec3) -> f32 {
+        self.climbed - further(by)
+    }
+
     /// What becomes of it in a tick, when they're `at` this ladder, which is on a wall that's that way, or at none. It
     /// may be a face, which they're at with `picks`.
     fn next(before: Option<Self>, at: Option<(Point, IVec3)>, picks: bool) -> Option<Self> {
         let (firm, step) = (before.map_or(0.0, |hold| hold.firm), TICK / GRABS);
         match at {
-            Some((top, on)) => Some(Self { top, on, firm: (firm + step).min(1.0), picks }),
+            Some((top, on)) => Some(Self {
+                top,
+                on,
+                firm: (firm + step).min(1.0),
+                picks,
+                climbed: before.map_or(0.0, |hold| hold.climbed),
+            }),
             None => before.map(|hold| Self { firm: firm - step, ..hold }).filter(|hold| hold.firm > 0.0),
         }
     }
@@ -96,6 +116,9 @@ impl Player {
         let face = || self.face(world).filter(|_| self.hangs(world)).map(|on| (self.top_of_face(world, on), on));
         let (at, picks) = at.map_or_else(|| (face(), true), |at| (Some(at), false));
         self.hold = Hold::next(self.hold, at, picks);
+        if let Some(hold) = self.hold.as_mut().filter(|hold| hold.picks) {
+            hold.climbed += further(self.pos - self.previous_pos);
+        }
     }
 }
 
@@ -151,6 +174,15 @@ mod tests {
         assert_eq!([1.0, 0.0, -1.0].map(|into| climbs(into, &idle)), [CLIMBS, -CLIMBS, -CLIMBS]);
         assert_eq!([1.0, 0.0, -1.0].map(|into| climbs(into, &crouch)), [CLIMBS, 0.0, 0.0]);
         assert_eq!(climbs(0.0, &jump), CLIMBS);
+    }
+
+    #[test]
+    fn hands_step_alike_whichever_way_along_a_face_they_go() {
+        for x in [-0.7, 0.0, 0.7] {
+            assert!((1.0..1.3).contains(&further(Vec3::new(x, 1.0, 0.0))));
+            assert!((-1.3..=-1.0).contains(&further(Vec3::new(x, -1.0, 0.0))));
+        }
+        assert_eq!(further(Vec3::X), further(Vec3::NEG_X));
     }
 
     #[test]

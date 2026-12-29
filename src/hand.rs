@@ -122,7 +122,7 @@ fn grip(sim: &Sim, is_left: bool, wider: f32, t: f32) -> Option<(Vec3, f32)> {
     // How far off the ladder it is can't be seen, and this close by it would swing far aside.
     let (up, away, apart) =
         if hold.picks { (PICKS_UP, PICKS_AWAY, PICKS_APART) } else { (CLIMBS_UP, CLIMBS_AWAY, CLIMBS_APART) };
-    let (up, _) = climbing::hand(hold, feet, up, is_left);
+    let (up, _) = climbing::hand(hold, feet, yet(sim, t), up, is_left);
     let (on, side) = (hold.on.as_vec3(), if is_left { -1.0 } else { 1.0 });
     let at = climbing::ahead(hold, feet) + on.cross(Vec3::Y) * side * apart + on * -climbing::HAND_OUT;
     let seen = from_eye(sim, Point::from(at.with_y(feet.y + up)) - sim.eye(t), wider, t) * Vec3::new(side, 1.0, 1.0);
@@ -138,11 +138,16 @@ fn in_view(seen: Vec3, away: f32) -> Vec3 {
     way * away.max(ahead)
 }
 
+/// How far the player is yet to get from where they're drawn, in this tick.
+fn yet(sim: &Sim, t: f32) -> Vec3 {
+    (sim.player.pos - sim.player.previous_pos) * (1.0 - t)
+}
+
 /// How far a hand that holds something is moved as its owner climbs. The left one is a mirror image.
 fn sways(sim: &Sim, is_left: bool, t: f32) -> Vec3 {
     let Some(hold) = &sim.player.hold else { return Vec3::ZERO };
     let at = sim.player.previous_pos.lerp(sim.player.pos, t).raw();
-    let (under, off) = climbing::goes(climbing::climbed(hold, at), !is_left);
+    let (under, off) = climbing::goes(climbing::climbed(hold, at, yet(sim, t)), !is_left);
     Vec3::new(0.0, 0.25 - under, off) * SWAYS * climbing::smooth(hold.firm)
 }
 

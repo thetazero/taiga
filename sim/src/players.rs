@@ -824,7 +824,7 @@ mod tests {
 
     #[test]
     fn hands_are_busy_on_a_face_only_in_the_steps_that_hold_on_to_it() {
-        let hold = Hold { top: Point::ZERO, on: IVec3::NEG_Z, firm: 0.5, picks: true };
+        let hold = Hold { top: Point::ZERO, on: IVec3::NEG_Z, firm: 0.5, picks: true, climbed: 0.0 };
         let [holds, lets_go] = [true, false].map(|use_held| Input { use_held, dig: true, ..Input::default() });
         for (first, last, digs) in [(lets_go, holds, true), (holds, lets_go, false)] {
             let mut sim = made::sim(1, 1);
