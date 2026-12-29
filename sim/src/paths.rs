@@ -806,6 +806,29 @@ impl Ground<'_> {
         }
     }
 
+    /// Whether a step to a cell takes it down onto a ledge, also if it only falls there from that cell, as where it goes for
+    /// who's right below.
+    fn falls_onto_ledge(&self, (from, height): (IVec3, f32), to: IVec3) -> bool {
+        if !self.gait.returns {
+            return false;
+        }
+        let lands = || {
+            let below = self.treads.column(to.x, to.z).iter().rev().find(|spot| spot.y() < to.y);
+            below.copied().filter(|_| self.filled(to) == 0.0 && self.filled(to - IVec3::Y) == 0.0)
+        };
+        let Some(there) = self.treads.at(to).or_else(lands) else { return false };
+        let to = to.with_y(there.y());
+        match self.treads.at(from) {
+            Some(here) => self.strands((from, here), (to, there)),
+            // From where it has yet to dig, it's down to any ledge.
+            None => {
+                let area = || self.treads.area(to);
+                height - there.height() > self.gait.leaps
+                    && area().is_some_and(|area| self.ledges.around(area, None).is_some())
+            }
+        }
+    }
+
     /// Every cell that it gets to from another in a step if it digs, and what that costs.
     fn digs(&self, from: IVec3, goals: &PlaceSet<IVec3>, go: &mut dyn FnMut(IVec3, u32)) {
         // Those it brings down, or digs up, whoever is over or under it.
@@ -834,19 +857,7 @@ impl Ground<'_> {
                     continue;
                 }
                 let Some(cost) = self.cost(to) else { continue };
-                let strands = || {
-                    let there = self.treads.at(to)?;
-                    match self.treads.at(from) {
-                        Some(here) => Some(self.strands((from, here), (to, there))),
-                        // From where it has yet to dig, it's down to any ledge.
-                        None if !self.gait.returns => None,
-                        None => Some(
-                            height - there.height() > self.gait.leaps
-                                && self.ledges.around(self.treads.area(to)?, None).is_some(),
-                        ),
-                    }
-                };
-                if dy < 0 && strands() == Some(true) {
+                if self.falls_onto_ledge((from, height), to) {
                     continue;
                 }
                 let mut in_the_way = self.in_the_way((from, height), (to, h)).filter(|p| !goals.contains(p));
@@ -1005,12 +1016,22 @@ impl Animal {
         let is_off = |p: IVec3| ground.treads.area(p).is_some_and(|area| !ledge.contains(&area));
         let reach = Reach::look(world, &gait, (self.pos, self.size().0), &PlaceSet::default(), AROUND_IT);
         let route = reach.and_then(|r| {
-            let falls = |to: IVec3| r.cells(to).windows(2).map(|w| w[0].y - w[1].y).max().unwrap_or(0);
-            let score =
-                |p: IVec3, way: f32| if is_off(p) { -1000.0 * falls(p) as f32 - way } else { f32::NEG_INFINITY };
-            let cells = r.cells(r.best(score).filter(|p| is_off(*p))?);
+            // It floats in the snow at the edge, so it falls from higher up.
+            let is_loose = |p: IVec3| world.snow_at(p).is_some_and(|(_, packed)| !packed);
+            let snow = |p: IVec3| (0..=DEEPEST).take_while(|up| is_loose(p + IVec3::Y * up)).count() as i32;
+            let falls = |w: &[IVec3]| match w[0].y - w[1].y {
+                down if down > 1 => down + snow(w[0]),
+                down => down,
+            };
+            let most = |to: IVec3| r.cells(to).windows(2).map(falls).max().unwrap_or(0) as f32;
+            let score = |p: IVec3, way: f32| match is_off(p).then(|| most(p)) {
+                Some(most) if most <= gait.falls => -1000.0 * most - way,
+                _ => f32::NEG_INFINITY,
+            };
+            let to = r.best(score).filter(|p| is_off(*p) && most(*p) <= gait.falls)?;
+            let cells = r.cells(to);
             // It looks again after each fall that may hurt, by the health it has left.
-            let falls = cells.windows(2).find(|w| (w[0].y - w[1].y) as f32 >= SAFE_FALL).map(|w| w[1]);
+            let falls = cells.windows(2).find(|w| falls(w) as f32 >= SAFE_FALL).map(|w| w[1]);
             let to = falls.or(cells.last().copied())?;
             Some(r.route(world, &gait, Aim::Anywhere, to, until))
         });
@@ -1841,6 +1862,34 @@ mod tests {
         assert!(points.iter().any(|p| off(*p, on).y == -5), "{points:?}");
         deer.life.tame = true;
         assert!(!deer.leaps_off(&sim.world, 100));
+    }
+
+    #[test]
+    fn it_falls_farther_from_on_top_of_deep_snow() {
+        let leaps = |snow: i32| {
+            let (mut sim, _, on) = ledge(3, 11);
+            for p in columns((-2..=2).flat_map(|x| (-2..=2).map(move |z| on + IVec3::new(x, 0, z))), 0, snow - 1) {
+                sim.world.put(p, Block::Snow);
+            }
+            let mut deer = Animal::at(Kind::Deer, center(on + IVec3::Y * snow));
+            // It survives a bit over 8 blocks.
+            (deer.food, deer.health) = (0.1, 40.0);
+            deer.leaps_off(&sim.world, 100)
+        };
+        assert_eq!([0, 3].map(leaps), [true, false]);
+    }
+
+    #[test]
+    fn a_wolf_does_not_fall_on_its_prey_on_a_ledge() {
+        let (sim, middle, on) = ledge(4, 12);
+        let gets = |food: f32| {
+            let mut wolf = Animal::at(Kind::Wolf, center(middle));
+            wolf.food = food;
+            sim.animals.looks.set(0);
+            let goals = || PlaceSet::from_iter([on - IVec3::X * 2]);
+            sim.finds_way(&mut wolf, Aim::Prey, (Through::Soft, false), goals) == Some(true)
+        };
+        assert_eq!([0.1, 0.6].map(gets), [true, false]);
     }
 
     #[test]
