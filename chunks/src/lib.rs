@@ -23,7 +23,7 @@ pub use land::Land;
 // All of `taiga-worldgen` but `chunks`. Never add that, or `taiga_worldgen` itself.
 pub use taiga_worldgen::{
     START, areas, background, boulders, caves, coal, cones, copper, craters, depths, flowers, generate, geothermal,
-    giants, grass, iron, lairs, lakes, mountains, overview, plan, rivers, rock, soil, species, veins,
+    giants, grass, iron, lairs, lakes, mines, mountains, overview, plan, rivers, rock, soil, species, veins,
 };
 
 use taiga_matter::{Block, ChunkPos, DAY, Flat, chunk, hash, noise, places, ranks, torus};

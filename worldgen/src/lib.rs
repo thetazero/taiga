@@ -14,6 +14,7 @@ pub mod cones;
 pub mod copper;
 pub mod craters;
 pub mod depths;
+
 pub mod flowers;
 pub mod generate;
 pub mod geothermal;
@@ -22,6 +23,7 @@ pub mod grass;
 pub mod iron;
 pub mod lairs;
 pub mod lakes;
+pub mod mines;
 pub mod mountains;
 pub mod overview;
 pub mod plan;

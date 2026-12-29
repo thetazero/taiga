@@ -5,7 +5,7 @@ use crate::generate::{
     plant, under_bridge,
 };
 use crate::lairs::Lairs;
-use crate::{boulders, caves, coal, copper, craters, depths, iron, lairs, rock};
+use crate::{boulders, caves, coal, copper, craters, depths, iron, lairs, mines, rock};
 use glam::IVec3;
 use taiga_matter::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use taiga_matter::noise::place_hash01;
@@ -118,6 +118,9 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
 
     for system in depths::near(seed, ox, oz, SIZE) {
         system.carve(seed, &mut chunk, pos);
+    }
+    for mine in mines::near(seed, ox, oz, SIZE) {
+        mine.lay(&mut chunk, pos, &mut tops);
     }
 
     // Trees rooted outside the chunk can reach into it.
