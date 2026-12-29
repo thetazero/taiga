@@ -182,3 +182,25 @@ fn climbing_on_at_the_end_of_rock_under_a_wall_of_wood_wears_nothing() {
     ticks(&mut sim, 300, up);
     assert!((sim.player.pos.y - height).abs() < 0.02 && sim.inventory.condition(pick) == left);
 }
+
+/// With the button held all along, at any speed.
+#[test]
+fn whoever_walks_backwards_off_the_top_of_a_face_holds_on_to_it() {
+    let (mut sim, feet) = by_wall();
+    for (x, y, z) in (-5..=5).flat_map(|x| (0..5).flat_map(move |y| (-10..0).map(move |z| (x, y, z)))) {
+        sim.world.set(feet + IVec3::new(x, y, z), Block::Granite);
+    }
+    let pick = Item::Tool(Tool::ClimbingPick, Metal::Copper);
+    sim.inventory.add(pick, 1);
+    sim.inventory.swap_hands();
+    sim.inventory.add(pick, 1);
+    for run in [false, true] {
+        sim.player = Player::at(feet.as_vec3() + Vec3::new(0.5, 5.0, -3.0));
+        let back = Input { walk: Vec2::NEG_Y, use_held: true, run, ..IDLE };
+        ticks(&mut sim, 120, back);
+        let height = sim.player.pos.y - feet.y as f32;
+        assert!((2.5..5.0).contains(&height) && sim.player.hold.is_some(), "{height}, running: {run}");
+        ticks(&mut sim, 420, back);
+        assert!(sim.player.on_ground && (sim.player.pos.y - feet.y as f32) < 0.1);
+    }
+}

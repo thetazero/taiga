@@ -79,7 +79,8 @@ impl Player {
     pub(crate) fn along_face(&self, world: &World, on: IVec3, axis: usize, moved: f32) -> f32 {
         let mut there = self.clone();
         there.pos.go(axis, moved);
-        let gets_off = || on[axis] != 0 || (axis == 1 && moved > 0.0 && there.can_step(world, on));
+        let into = on[axis] as f32 * moved > 0.0;
+        let gets_off = || into || (axis == 1 && moved > 0.0 && there.can_step(world, on));
         if there.held_face(world, on).is_some() || gets_off() { moved } else { 0.0 }
     }
 
