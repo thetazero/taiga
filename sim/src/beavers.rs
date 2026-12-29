@@ -177,14 +177,22 @@ mod tests {
 
     /// Whether one swims there, sees a way out of the pool, and whether it gets out if it only swims at the bank.
     fn sees_and_gets_out(sim: &Sim, kind: Kind, from: Point, up: i32) -> (bool, bool) {
-        let mut animal = Animal::at(kind, from);
+        let sees = sees_out(sim, kind, from, up);
+        (sees, gets_out_by(sim, kind, from, Vec3::X))
+    }
+
+    fn sees_out(sim: &Sim, kind: Kind, from: Point, up: i32) -> bool {
         let out = PlaceSet::from_iter([from.floor().as_ivec3() + IVec3::new(4, up, 0)]);
-        let sees = animal.could_reach(&sim.world, &out);
-        let gets = (0..300).any(|_| {
-            animal.step(&sim.world, Vec3::X * 1.5, true);
-            (animal.pos - from).x > 3.0
-        });
-        (sees, gets)
+        Animal::at(kind, from).could_reach(&sim.world, &out)
+    }
+
+    /// Whether it gets out if it only swims this way, and jumps where it can.
+    fn gets_out_by(sim: &Sim, kind: Kind, from: Point, way: Vec3) -> bool {
+        let mut animal = Animal::at(kind, from);
+        (0..300).any(|_| {
+            animal.step(&sim.world, way * 1.5, true);
+            (animal.pos - from).with_y(0.0).abs().max_element() > 3.0
+        })
     }
 
     #[test]
@@ -226,5 +234,40 @@ mod tests {
             let is_kept = kept().any(|k| k == kind);
             assert_eq!(sees_and_gets_out(&sim, kind, from, 1).0, !is_kept, "{kind:?}");
         }
+    }
+
+    /// Have a pool be one block deep, and this full, in sixteenths. Returns where one stands on the bottom.
+    fn make_shallow(sim: &mut Sim, from: Point, fill: u8) -> Point {
+        let bed = from.floor().as_ivec3();
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            sim.world.set(bed + IVec3::new(x, -1, z), Block::Stone);
+            sim.world.set_fill(bed + IVec3::new(x, 0, z), Some(fill));
+        }
+        from + Vec3::NEG_Y * (FLOATS - 0.01)
+    }
+
+    #[test]
+    fn a_fence_keeps_those_that_it_keeps_on_land_however_deep_the_water_beside_it_is() {
+        let mut sim = made::sim(1, 2);
+        sim.world.prepare(0, 0);
+        let pool = pool(&mut sim, [Block::Fence, Block::Air, Block::Air]);
+        for fill in 1..=14 {
+            let from = make_shallow(&mut sim, pool, fill);
+            for kind in walkers().filter(|kind| Animal::at(*kind, Vec3::ZERO).leaps() < 1.5) {
+                assert!(!sees_out(&sim, kind, from, 1), "{kind:?} sees a way over, {fill}/16 full");
+                for way in [Vec3::X, Vec3::new(0.8, 0.0, 0.6), Vec3::new(0.7, 0.0, 0.7)] {
+                    assert!(!gets_out_by(&sim, kind, from, way), "{kind:?} gets over, {fill}/16 full, {way}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn from_the_bottom_of_shallow_water_nobody_tries_a_bank_two_blocks_high() {
+        let mut sim = made::sim(1, 2);
+        sim.world.prepare(0, 0);
+        let pool = pool(&mut sim, [Block::Stone, Block::Stone, Block::Air]);
+        let from = make_shallow(&mut sim, pool, 6);
+        assert!(walkers().all(|kind| !sees_out(&sim, kind, from, 2)));
     }
 }

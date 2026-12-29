@@ -63,8 +63,13 @@ const DIGS_ON: u32 = 10;
 /// mostly is. Those that get over fences on land also do in water.
 const LEAPS_OUT: f32 = 1.48;
 const LEAPS_FAR_OUT: f32 = 1.6;
+/// How full the topmost block of water has to be for that. In less, they're lower down or stand on the bottom, and only get
+/// so far up from where they would swim: see `Ground::leaps_from`.
+const AFLOAT_IN: f32 = 0.8;
+const LEAPS_FROM_SHALLOWS: f32 = 0.69;
+const LEAPS_FAR_FROM_SHALLOWS: f32 = 1.32;
 /// How high a fence is.
-const FENCE: f32 = 1.5;
+pub(crate) const FENCE: f32 = 1.5;
 /// Half as wide as any of them is, with some room.
 const HALF: f32 = 0.46;
 /// As wide as what they go to is, about.
@@ -306,6 +311,12 @@ impl<'a> Ground<'a> {
         self.treads.at(p).filter(|spot| self.gait.fits_flaps || !spot.is_flap()).map(Spot::height)
     }
 
+    /// How far up it gets from a cell, which may be of water.
+    fn leaps_from(&self, p: IVec3, is_wet: bool) -> f32 {
+        let gait = self.gait;
+        if !is_wet { gait.leaps } else { leaps_out(self.world.fill(p), gait.leaps) }
+    }
+
     /// What it takes to get a cell out of the way.
     fn work(&self, p: IVec3) -> Option<u32> {
         let claws = self.gait.claws.as_ref()?;
@@ -380,8 +391,9 @@ impl<'a> Ground<'a> {
         let start = self.treads.at(self.start(pos, width)?)?;
         let aside = aside(way, width);
         let (mut here, mut meets_water) = (start, false);
+        let mut at = pos.floor().as_ivec3();
         for i in 1..=(far / CHECKS) as i32 {
-            let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
+            let leaps = self.leaps_from(at.with_y(here.y()), here.is_wet());
             let next = |side: Vec3, falls: f32| {
                 let p = (pos + side + way * (i as f32 * CHECKS)).floor().as_ivec3();
                 let gets_to = |spot: &&Spot| {
@@ -394,6 +406,7 @@ impl<'a> Ground<'a> {
             // Its sides may be over a drop, however deep, as its middle holds it up.
             let sides = [next(aside, f32::INFINITY)?, next(-aside, f32::INFINITY)?];
             here = next(Vec3::ZERO, DOWN as f32)?;
+            at = (pos + way * (i as f32 * CHECKS)).floor().as_ivec3();
             meets_water |= here.is_wet() || sides.into_iter().any(Spot::is_wet);
         }
         Some(if start.is_wet() { here.is_wet() } else { meets_water })
@@ -720,7 +733,7 @@ impl Ground<'_> {
     /// Whether it gets from a spot at one of the `goals` beside it that it can't stand in: it's not too high, and nothing else
     /// is in between.
     fn gets_at(&self, from: IVec3, here: Spot, goal: IVec3, goals: &PlaceSet<IVec3>) -> bool {
-        let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
+        let leaps = self.leaps_from(from, here.is_wet());
         let (height, to) = (here.height(), goal.y as f32);
         to - height <= leaps && self.in_the_way((from, height), (goal, to)).all(|p| goals.contains(&p))
     }
@@ -755,7 +768,7 @@ impl Ground<'_> {
             let is_open = gait.fits_flaps || !spot.is_flap();
             is_open && here.rise(spot) <= most && fits(here.clearance(spot), gait.tall)
         };
-        let leaps = if here.is_wet() { gait.leaps_out } else { gait.leaps };
+        let leaps = self.leaps_from(from, here.is_wet());
         let mut level = [false; 4];
         for (i, side) in FLAT_SIDES.into_iter().enumerate() {
             let beside = from + side;
@@ -801,7 +814,7 @@ impl Ground<'_> {
         let height = floor.unwrap_or(from.y as f32);
         let stands = floor.is_some() || self.filled(from - IVec3::Y) > 0.0;
         let up = self.gait.leaps.ceil() as i32;
-        let leaps = if self.is_water(from) { self.gait.leaps_out } else { self.gait.leaps };
+        let leaps = self.leaps_from(from, self.is_water(from));
         let here = self.treads.at(from);
         let rise = |to: IVec3, h: f32| here.zip(self.treads.at(to)).map_or(h - height, |(a, b)| a.rise(b));
         for side in FLAT_SIDES.into_iter().filter(|_| stands) {
@@ -915,6 +928,16 @@ fn aside(way: Vec3, width: f32) -> Vec3 {
     Vec3::new(-way.z, 0.0, way.x) * (width / 2.0 - GAP)
 }
 
+/// How far up one that gets so far up on land gets out of water this full, from where they would swim if it were full.
+fn leaps_out(fill: f32, leaps: f32) -> f32 {
+    match (fill >= AFLOAT_IN, leaps > FENCE) {
+        (true, true) => LEAPS_FAR_OUT,
+        (true, false) => LEAPS_OUT,
+        (false, true) => LEAPS_FAR_FROM_SHALLOWS,
+        (false, false) => LEAPS_FROM_SHALLOWS,
+    }
+}
+
 /// The ways that lead away from something, the straightest first. Of two that are as good, it's the one on the side that
 /// it's `going` to already.
 fn ways_off(away: Vec3, going: Vec3) -> impl Iterator<Item = Vec3> {
@@ -948,7 +971,7 @@ impl Animal {
             tall: self.stooped(),
             fits_flaps: self.fits_flaps(),
             leaps: self.leaps(),
-            leaps_out: if self.leaps() > FENCE { LEAPS_FAR_OUT } else { LEAPS_OUT },
+            leaps_out: leaps_out(1.0, self.leaps()),
             wet,
             stems,
             swims: self.kind.swims(),

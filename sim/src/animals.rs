@@ -171,6 +171,8 @@ pub(crate) const SWIMS: f32 = 0.35;
 /// How deep they're in the water then, in blocks, and how much of a small one is at most.
 const DEEP: f32 = 0.3;
 const SUBMERGED: f32 = 0.4;
+/// How far ahead of it a fence is in its way in water, in blocks.
+const LOOKS_FOR_FENCES: f32 = 0.3;
 /// How far over its feet the water is that carries an animal along, in blocks.
 const AT_FEET: f32 = 0.15;
 /// How much of one that floats in loose snow is in it: all but its head.
@@ -1144,6 +1146,17 @@ impl Animal {
         world.is_in_water(self.pos + Vec3::Y * DEEP.min(SUBMERGED * self.size().1))
     }
 
+    /// Whether a fence that it can't leap on land is in its way. It doesn't jump at those in water either: that lifts it, and
+    /// it would get over.
+    fn is_fenced_in(&self, world: &World, wanted: Vec3) -> bool {
+        let half = Vec3::new(self.size().0 / 2.0, 0.0, self.size().0 / 2.0);
+        let ahead = wanted.with_y(0.0).normalize_or_zero() * LOOKS_FOR_FENCES;
+        let lo = (self.pos + (ahead.min(Vec3::ZERO) - half)).floor().as_ivec3();
+        let hi = (self.pos + (half + ahead.max(Vec3::ZERO))).floor().as_ivec3() + IVec3::Y;
+        let is_fence = |p: IVec3| world.at(p).is_some_and(|b| crate::footing::filled(b) >= paths::FENCE);
+        self.leaps() < paths::FENCE && crate::body::cells_between(lo, hi).any(is_fence)
+    }
+
     /// Whether it went into the water in this tick, so that it's heard.
     fn goes_in(&mut self, world: &World) -> bool {
         // One that has done nothing is still where it was, so if it was ashore, it still is.
@@ -1192,7 +1205,7 @@ impl Animal {
         let change = (wanted * slow + current - self.velocity) * blend;
         self.velocity += change.with_y(0.0);
         let plunges = plunges(self.velocity.y) && !swimming;
-        if self.blocked && may_jump && (self.on_ground || swimming) {
+        if self.blocked && may_jump && (self.on_ground || swimming) && !(swimming && self.is_fenced_in(world, wanted)) {
             self.velocity.y = if swimming { self.jump_speed().max(JUMPS_OUT) } else { self.jump_speed() };
         } else if floats {
             self.velocity.y = self.float(world, cell);
