@@ -10,6 +10,7 @@ use crate::torus::off;
 use crate::trains::ENGINE;
 use crate::{Block, FADES, Point, Sim, World};
 use glam::{IVec3, Vec3};
+use taiga_matter::embers;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Burns {
@@ -75,6 +76,15 @@ impl Fire {
     }
 }
 
+/// What becomes of a campfire's heat.
+#[derive(Clone, Copy)]
+pub(crate) struct Ember {
+    /// How hot the fire is itself, in degrees.
+    temperature: f32,
+    /// The heat that it gives off, per second.
+    gives: f32,
+}
+
 impl From<Fire> for Warm {
     fn from(fire: Fire) -> Self {
         Self { pos: fire.pos, heat: fire.heat, flame: Some(fire.at), smoke: fire.smoke, in_burrow: false, waits: false }
@@ -99,10 +109,39 @@ impl Sim {
     fn campfire(&self, p: IVec3) -> Fire {
         let (burns, flames) = (self.burns(p), self.flames(p));
         let block = self.world.at(p);
-        let (heat, is_there) =
-            (FIRE_HEAT * burns * block.map_or(0.0, Block::fire), block.is_some_and(Block::has_flames));
+        let is_there = block.is_some_and(Block::has_flames);
+        // Where it isn't loaded, it warms nothing. Once it's as hot as it gets, it gives off all it gets.
+        let heat = self.burns_with(p).map_or(0.0, |burns| self.embers.get(&p).map_or(burns, |ember| ember.gives));
         let smoke = if flames > 0.0 { burns } else { 0.0 };
         Fire { flames, is_there, heat, smoke, ..Self::fire_in(Burns::Campfire, p) }
+    }
+
+    /// The heat that a campfire gets from what burns in it, per second.
+    fn burns_with(&self, p: IVec3) -> Option<f32> {
+        self.world.at(p).map(|block| FIRE_HEAT * self.burns(p) * block.fire()).filter(|&heat| heat > 0.0)
+    }
+
+    /// How hot a campfire is itself, if there's one. One that was just lit or loaded is as hot as it gets.
+    pub(crate) fn fire_temperature(&self, p: IVec3) -> Option<f32> {
+        let burns = self.burns_with(p)?;
+        Some(self.embers.get(&p).map_or_else(|| embers::settled(burns, self.temperature(p)), |ember| ember.temperature))
+    }
+
+    /// How hot the flame of a torch or a candle is that stands there, or on a table there: as that of a campfire is that burns
+    /// as well. They're so small that they're always as hot as they get.
+    pub(crate) fn flame_temperature(&self, p: IVec3) -> Option<f32> {
+        let flame = self.all_torches().filter(|f| f.pos == p && matches!(f.what, Burns::Torch(_))).map(|f| f.flames);
+        flame.reduce(f32::max).map(|flame| embers::settled(FIRE_HEAT * flame, self.temperature(p)))
+    }
+
+    /// Let campfires get hotter or colder.
+    pub(crate) fn heat_fires(&mut self, dt: f32) {
+        let after = |&p: &IVec3| {
+            let air = self.temperature(p);
+            let temperature = embers::after(self.fire_temperature(p)?, self.burns_with(p)?, air, dt);
+            Some((p, Ember { temperature, gives: embers::gives(temperature, air) }))
+        };
+        self.embers = self.fires.keys().filter_map(after).collect();
     }
 
     fn engine(&self, p: IVec3, engine: &Engine) -> Fire {
@@ -159,7 +198,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::bellows::{BLOWN, SETTLES};
+    use crate::bellows::{BLOWN, Blow, SETTLES};
     use crate::block::EngineSize;
     use crate::heat::{PLAYER_HEAT, TORCH_HEAT};
     use crate::sleds::SledKind;
@@ -269,8 +308,15 @@ mod tests {
     fn bellows_make_a_campfire_that_much_hotter() {
         let mut sim = with_campfire(100.0);
         let heat = |sim: &Sim| sim.all_fires().next().unwrap().heat;
-        let before = heat(&sim);
-        sim.blown.insert(AT, SETTLES);
-        assert_eq!(heat(&sim), BLOWN * before);
+        sim.heat_fires(1.0);
+        let (before, was) = (heat(&sim), sim.fire_temperature(AT).unwrap());
+        assert!((before / FIRE_HEAT - 1.0).abs() < 0.01, "{before}");
+        sim.blown.insert(AT, vec![Blow::new(AT - IVec3::X, 1.0, SETTLES)]);
+        assert!((heat(&sim) / before - 1.0).abs() < 0.01, "it takes a while");
+        sim.heat_fires(30.0);
+        assert!((heat(&sim) / before / BLOWN - 1.0).abs() < 0.05, "{}", heat(&sim));
+        assert!(sim.fire_temperature(AT).unwrap() > was + 400.0);
+        sim.world.set(AT, Block::Campfire);
+        assert_eq!(sim.fire_temperature(AT), None);
     }
 }

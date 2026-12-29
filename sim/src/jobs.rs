@@ -43,10 +43,12 @@ pub(crate) enum Job {
     FlockHeight,
     /// Flocks that are down join each other.
     Rafts,
+    /// It's looked at whether players have earned any.
+    Advancements,
 }
 
 impl Job {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 21] = [
         Self::Heat,
         Self::Crops,
         Self::Roofed,
@@ -67,6 +69,7 @@ impl Job {
         Self::Geese,
         Self::FlockHeight,
         Self::Rafts,
+        Self::Advancements,
     ];
 
     /// How many ticks there are from one time to the next, and which of those it's in. Water moves in every third tick, those with a
@@ -90,6 +93,7 @@ impl Job {
             Self::Flatten => (SECOND, 29),
             Self::WearClothes => (SECOND, 41),
             Self::BurnTorches => (SECOND, 44),
+            Self::Advancements => (SECOND, 48),
             Self::FlockHeight => (SECOND, 56),
             Self::Rafts => (SECOND, 59),
             Self::Roofed => (40 * SECOND, 27),
@@ -138,9 +142,9 @@ const _: () = {
 };
 
 impl Sim {
-    /// Whether it's done now. While animals live `alone`, that's in each step.
+    /// Whether it's done now.
     pub(crate) fn is_due(&self, job: Job) -> bool {
-        self.animals.alone || job.is_due(self.ticks)
+        job.is_due(self.ticks)
     }
 }
 

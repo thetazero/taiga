@@ -16,6 +16,7 @@ They're in `taiga-server.json`, next to the world. Restart the server after chan
 | `metrics_port` | `24544` | For Prometheus, at `/metrics`. Anyone who can reach it can read it |
 | `max_players` | `8` | |
 | `public_waypoints` | `10` | How many waypoints each player can show everyone. `0` for none |
+| `advancements` | `"ours.json"` | A file with your own advancements, instead of those that come with the game: [how to write one](advancements.md) |
 | `opens` | `"2026-12-31T18:00:00Z"` | Whoever joins before then waits, and time stands still |
 
 ## On the internet

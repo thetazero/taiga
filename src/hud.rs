@@ -4,6 +4,7 @@ use crate::book::Book;
 use crate::chat::Chat;
 use crate::clicks::Clicks;
 use crate::command::Command;
+use crate::feats;
 use crate::figure;
 use crate::map::{self, Map};
 use crate::menu::{Menu, Page};
@@ -46,6 +47,7 @@ pub enum Screen {
     Menu(Menu),
     Inventory(Open),
     Map(Map),
+    Feats(feats::Page),
     Naming(Naming),
     Writing(Writing),
     Command(Command),
@@ -323,21 +325,26 @@ pub fn paint(
     });
     let seen = moved.as_ref().unwrap_or(&sim.inventory);
     let has_body = !sim.player.is_spectating();
-    if has_body {
+    // That's about as big as the smallest screen, and needs all of it.
+    let is_covered = matches!(screen, Screen::Feats(_));
+    if has_body && !is_covered {
         vitals(&mut ui, sim, pain);
         pelts_and_armor(&mut ui, sim);
     }
     // The inventory's clothes go there.
     if open.is_none()
+        && !is_covered
         && let Some(text) = players_in_bed(sim.in_bed())
     {
         let bottom = ui.size.y - if has_body { VITALS.y } else { 6.0 };
         ui.rect(6.0, bottom - 18.0, text.chars().count() as f32 * LETTER + 10.0, 18.0, SHADE);
         ui.text(11.0, bottom - 13.0, &text, WHITE);
     }
-    time_and_air(&mut ui, sim);
+    if !is_covered {
+        time_and_air(&mut ui, sim);
+    }
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
-    if has_body && !matches!(screen, Screen::Map(_)) {
+    if has_body && !is_covered && !matches!(screen, Screen::Map(_)) {
         hotbar(&mut ui, seen, &layout, open, stored.is_none());
     }
     if let Some((block, stored)) = stored {
@@ -361,6 +368,7 @@ pub fn paint(
     match screen {
         // What's open would cover it, or be covered.
         Screen::Map(_) => {}
+        Screen::Feats(page) => page.paint(&mut ui, &layout),
         Screen::Playing => chat.paint(&mut ui, None),
         Screen::Chat(typed) => chat.paint(&mut ui, Some(typed)),
         Screen::Naming(naming) => naming.paint(&mut ui),
@@ -834,14 +842,14 @@ fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
     }
 }
 
-/// What's in a crate, a cast, a mill or a pot, or on a rack, above the hotbar.
+/// What's in a crate, a cast, a mill or a retort, or on a rack, above the hotbar.
 fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
     // Tools wear, and only food goes bad.
     let worn = stored.wear();
     let ages = if stored.item.keeps().is_some() { stored.pile.batches() } else { worn.batches() };
     let becoming = match block {
         Block::Rack => stored.becoming(),
-        Block::Cast | Block::Pot => stored.heating(block),
+        Block::Cast | Block::Retort => stored.heating(block),
         Block::Mill => stored.grinding(),
         _ => None,
     };

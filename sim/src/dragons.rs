@@ -27,6 +27,7 @@ use crate::hands::march;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
+use crate::metrics::FAR_DRAGONS;
 use crate::nests::lair_of_young;
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
@@ -98,7 +99,7 @@ const BEATS: f32 = 1.7;
 
 /// The heat of a breath of cold, per second, for one as big as a bear: like so many fires, with a minus sign. It's spread
 /// over so many places along the way.
-const COLD: f32 = -12.0 * FIRE_HEAT;
+const COLD: f32 = -6.0 * FIRE_HEAT;
 const COLDS: u8 = 8;
 
 /// How fast ice is thrown and falls, in blocks per second, and per second squared, and after how many seconds it's gone.
@@ -874,6 +875,7 @@ impl Sim {
                 None => self.animals.ecology.dragons.push(dragon),
             }
         }
+        FAR_DRAGONS.set(self.animals.ecology.dragons.len() as u64);
     }
 
     /// Correct where dragons can nest by the ground of chunks that were just loaded.

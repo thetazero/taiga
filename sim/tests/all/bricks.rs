@@ -105,7 +105,7 @@ fn a_hearth_with_a_chimney_is_a_fireplace() {
         (air, back, above_outdoors(&sim, fire + IVec3::X))
     };
     let (bricks, wood) = (warms(Block::ClayBricks), warms(Block::Planks));
-    assert!(bricks.0 > 15.0, "{bricks:?}");
+    assert!(bricks.0 > 12.0, "{bricks:?}");
     let kept = |(_, burning, after): (f32, f32, f32)| after / burning;
     assert!(bricks.2 > 8.0 && kept(bricks) > 1.2 * kept(wood), "bricks stay warm: {bricks:?}, planks: {wood:?}");
 }

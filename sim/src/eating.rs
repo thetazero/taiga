@@ -6,16 +6,13 @@
 
 use crate::animals::{Animal, Kind};
 use crate::bank::BRANCHES_FEED;
-use crate::chunk::ChunkPos;
 use crate::ecology::finds;
 use crate::feeding::TREE;
 use crate::fishing::Line;
 use crate::food::Holder;
 use crate::forage::eaten_at_once;
 use crate::lodges::{GNAWED, Lodge};
-use crate::noise::Random;
 use crate::populations::Populations;
-use crate::regions::real::eats_most;
 use crate::{Block, Flat, Inventory, Item, Sim, World};
 use glam::IVec3;
 
@@ -97,24 +94,6 @@ pub(crate) fn eat_from_hand(inventory: &mut Inventory, item: Item) -> Mouthful {
 pub(crate) fn eat_unseen(populations: &mut Populations, kind: Kind, at: Flat, wanted: f32) -> Mouthful {
     let found = wanted * finds(populations.left(at, kind));
     Mouthful(populations.take_food(kind, at, found))
-}
-
-/// The same for what is there, where nothing walks to it: see `alone`. It gets as much as if it had looked for it all around.
-/// What's gone of that is gone here.
-pub(crate) fn eat_alone(
-    world: &mut World,
-    populations: &mut Populations,
-    (kind, at): (Kind, Flat),
-    wanted: f32,
-    random: &mut Random,
-) -> Mouthful {
-    let Some(food) = eats_most(kind).filter(|food| food.is_seen()) else {
-        return eat_unseen(populations, kind, at, wanted);
-    };
-    let found = wanted * finds(populations.left(at, kind));
-    let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-    world.graze(pos, food, kind.uses_up() * found, || random.next());
-    Mouthful(found)
 }
 
 impl Line {

@@ -6,6 +6,7 @@ use crate::chat::Chat;
 use crate::cold::{Cold, Glow};
 use crate::command::Command;
 use crate::debug::Debug;
+use crate::globe::Orbit;
 use crate::graphics::{Graphics, Missed};
 use crate::hud::{self, Naming, Open, Screen};
 use crate::map::Map;
@@ -154,6 +155,10 @@ pub struct Options {
     cursor: (f32, f32),
     /// What's in the chest that's looked at, which is opened: items, and how many of each.
     chest: Option<Vec<(Item, u32)>>,
+    /// The block in the middle of the map, if that isn't where the player is.
+    map_at: Option<(f32, f32)>,
+    /// The map is a torus, looked at from this far around it and over it, in degrees, and from this far away.
+    map_torus: Option<[f32; 3]>,
     /// How many steps the map is zoomed out.
     zoom_out: u32,
     /// What's marked on it, and which of those is being edited.
@@ -525,6 +530,11 @@ impl Options {
                 "--away" => options.away = Some(value.parse().ok()?),
                 "--then-wait" => options.then_wait = value.parse().ok()?,
                 "--thermal" => options.see(Sight::Thermal, value)?,
+                "--map-at" => options.map_at = Some(pair(value)?),
+                "--map-torus" => {
+                    options.map_torus = Some(numbers(value)?);
+                    options.settings.set(Setting::Torus, 1.0);
+                }
                 "--zoom-out" => options.zoom_out = value.parse().ok()?,
                 // Like `10,-20,house,Home;30,40,fish,`.
                 "--waypoints" => {
@@ -562,6 +572,12 @@ impl Options {
                         }
                         "inventory" => Screen::Inventory(Open::default()),
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO, Settings::default())),
+                        "feats" => Screen::Feats(staging::some_feats()),
+                        "stats" => {
+                            let mut page = staging::some_feats();
+                            page.choose_stats();
+                            Screen::Feats(page)
+                        }
                         // Of what's looked at.
                         "naming" => Screen::Naming(Naming::default()),
                         // The sign that's looked at.
@@ -1337,8 +1353,16 @@ pub fn take(options: &mut Options) {
     if let Some(Screen::Inventory(open)) = &mut options.hud {
         open.book.update(&sim.inventory, &hud::Layout::new((width, height)), open.cursor);
     }
+    if let Some(Screen::Feats(page)) = &mut options.hud {
+        page.cursor = options.cursor.into();
+        page.press(&hud::Layout::new((width, height)));
+    }
     if let Some(Screen::Map(map)) = &mut options.hud {
         *map = Map::new(sim.player.pos.raw(), options.cursor.into(), options.settings);
+        options.map_at.into_iter().for_each(|at| map.look_at(at.into()));
+        if let Some([yaw, pitch, far]) = options.map_torus {
+            map.orbit = Orbit::new(yaw.to_radians(), pitch.to_radians(), far);
+        }
         for _ in 0..options.zoom_out {
             map.zoom_out();
         }
@@ -1566,6 +1590,7 @@ fn some_chat() -> Vec<Said> {
         event("A bear killed Bo."),
         event("Wolves killed a tame deer."),
         event("Ida left."),
+        event("Zoë earned an advancement: Copper Age."),
     ]
 }
 

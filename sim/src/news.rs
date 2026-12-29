@@ -10,6 +10,7 @@ use roll::{RollNews, RollTold};
 #[cfg(test)]
 pub(crate) use told::NewsKnown;
 
+use crate::advancements::Feats;
 use crate::air::Near;
 use crate::atlas::{SheetNews, SheetPlace};
 use crate::bees::Hive;
@@ -133,7 +134,7 @@ same! {
     inventory: Inventory,
     hands: Hands,
     fires: Places<IVec3, f32>,
-    blown: Places<IVec3, f32>,
+    blown: Places<IVec3, Vec<crate::bellows::Blow>>,
     torches: Places<IVec3, torches::Placed>,
     crates: Places<IVec3, food::Stored>,
     tables: Places<IVec3, tables::Laid>,
@@ -216,6 +217,7 @@ const _: fn(Sim) = |sim| {
         killer: _,
         // Not at all.
         crops: _,
+        embers: _,
         searched: _,
         away: _,
         is_empty: _,
@@ -242,7 +244,12 @@ const _: fn(Sim) = |sim| {
         drifted: _,
         populations: _,
         // The server says these to everyone.
-        deaths_of_tame: _,
+        to_say: _,
+        // See `Question::Stats`.
+        stats: _,
+        earned: _,
+        advancements: _,
+        treks: _,
     } = sim;
 };
 
@@ -301,7 +308,7 @@ impl World {
 pub enum Question {
     /// How warm what's in each cell of a cube is, as in `Heat::seen`.
     Warmth(IVec3),
-    /// How warm a cell is.
+    /// How warm what's in a cell is, also if that's a fire.
     Temperature(IVec3),
     /// How close to breaking the blocks of a chunk are.
     Stress(ChunkPos),
@@ -318,6 +325,8 @@ pub enum Question {
     /// What's on some sheets of the map, no more than `MOST_SHEETS`, if it's not as it was by these numbers: those that the
     /// last `SheetNews` came with, or 0.
     Map(Vec<(SheetPlace, u64)>),
+    /// What the player has done, and the advancements that they have.
+    Stats,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -331,13 +340,14 @@ pub enum Answer {
     RunningWater(Vec<(IVec3, f32)>),
     Bed(Option<IVec3>),
     Map(Vec<SheetNews>),
+    Stats(Feats),
 }
 
 impl Sim {
     pub fn answer(&self, question: &Question) -> Answer {
         match *question {
             Question::Warmth(s) => Answer::Warmth(s, self.heat.seen(&self.world, &self.weather(), s)),
-            Question::Temperature(p) => Answer::Temperature(self.temperature(p)),
+            Question::Temperature(p) => Answer::Temperature(self.looks_warm(p)),
             Question::Stress(pos) => Answer::Stress(pos, self.world.stresses(pos)),
             Question::StressOfPlacing => {
                 let blocks = self.placing();
@@ -356,6 +366,7 @@ impl Sim {
             }
             Question::RunningWater => Answer::RunningWater(self.world.running_water(self.player.pos)),
             Question::Bed => Answer::Bed(self.bed()),
+            Question::Stats => Answer::Stats(self.feats()),
             Question::Map(ref known) => Answer::Map(self.world.chunks.atlas.news(known)),
         }
     }

@@ -73,7 +73,7 @@ impl Scene {
                 sprites.extend([(0.35, 2.0), (0.65, 2.35)].map(|(x, y)| (Vec3::new(x, y, 0.5), &SMOKE[..])));
                 mesh::alone(&[(IVec3::ZERO, Block::LitCampfire), (IVec3::Y, Block::Rack)])
             }
-            Way::Pot => return Self::forge(Block::Pot),
+            Way::Retort => return Self::forge(Block::Retort),
             Way::Cast => return Self::forge(Block::Cast),
             Way::Sheep => animals::standing(Kind::Sheep, None),
             Way::Deer => {
@@ -173,7 +173,7 @@ pub fn sign(way: Way) -> Option<Item> {
         Way::Fire => Block::LitCampfire,
         Way::Salt => return Some(Item::Salt),
         Way::Drying | Way::Smoke => Block::Rack,
-        Way::Pot => Block::Pot,
+        Way::Retort => Block::Retort,
         Way::Cast => Block::Cast,
         // What it's in says enough.
         Way::Deer | Way::Sheep => return None,

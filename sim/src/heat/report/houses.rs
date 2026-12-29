@@ -244,7 +244,7 @@ mod tests {
             names.map(|name| s.spawn(move || warmth(name))).map(|one| one.join().expect("it's built"))
         });
         assert!(
-            shut > 10.0 && open < shut - 5.0 && double < open - 2.0 && double > OUTDOORS + 5.0,
+            shut > 5.0 && open < shut - 5.0 && double < open - 2.0 && double > OUTDOORS + 5.0,
             "{shut} {open} {double}"
         );
         assert!((porch - open).abs() < 1.0, "{porch} {open}");

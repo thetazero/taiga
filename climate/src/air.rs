@@ -115,8 +115,10 @@ impl Frame {
         Self(air.iter().map(|v| (*v * STEPS_OF).round().to_array().map(|v| v as i16)).collect())
     }
 
+    #[inline]
     fn cell(&self, i: usize) -> Vec4 {
-        Vec4::from(self.0[i].map(f32::from)) / STEPS_OF
+        let [x, y, z, w] = self.0[i];
+        Vec4::new(x.into(), y.into(), z.into(), w.into()) / STEPS_OF
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -512,8 +514,16 @@ impl Spots {
 
     fn sum(&self, cells: impl Fn(usize) -> Vec4, weights: impl Fn(f32) -> [f32; 4]) -> Vec4 {
         let (xs, zs) = (weights(self.part.x), weights(self.part.y));
-        let row = |z: usize| (0..4).map(|i| cells(z * CELLS + self.xs[i]) * xs[i]).sum::<Vec4>();
-        (0..4).map(|i| row(self.zs[i]) * zs[i]).sum()
+        // The weather is looked up all the time. As loops, this is far faster in debug builds.
+        let mut sum = Vec4::ZERO;
+        for (z, by_z) in self.zs.into_iter().zip(zs) {
+            let mut row = Vec4::ZERO;
+            for (x, by_x) in self.xs.into_iter().zip(xs) {
+                row += cells(z * CELLS + x) * by_x;
+            }
+            sum += row * by_z;
+        }
+        sum
     }
 
     /// With no edges where one cell meets the next.

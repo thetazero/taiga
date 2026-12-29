@@ -12,7 +12,7 @@ use crate::players::PlayerId;
 use crate::shape::Part;
 use crate::sleds::{CRATE_SIZE, Loaded};
 use crate::water::FULL;
-use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, Target, World, eases};
+use crate::{Block, Input, Material, Player, Point, Sim, Sound, Stat, TICK, Target, World, eases};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -1315,6 +1315,7 @@ impl Sim {
 
     /// A keel was laid in this cell, in place of any junk.
     fn lay_over(&mut self, cell: IVec3) {
+        self.stats.add_of(Stat::Placed, Item::Keel.name(), 1.0);
         self.block_noise(Sound::Place, Block::Planks, cell);
         if self.world.at(cell).is_some_and(Block::is_junk) {
             self.world.set(cell, Block::Air);
@@ -1369,6 +1370,7 @@ impl Sim {
             let at = self.boats[i].room_cell((s, 0));
             if self.lengthen_boat(i, s * 2 < self.boats[i].len()) {
                 self.inventory.take(item, 1);
+                self.stats.add_of(Stat::Placed, item.name(), 1.0);
                 self.block_noise(Sound::Place, Block::Planks, at);
             }
             return true;

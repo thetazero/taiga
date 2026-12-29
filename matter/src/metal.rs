@@ -138,8 +138,9 @@ impl Metal {
             Metal::Copper => Some(1085.0),
             // With the carbon that it takes up from charcoal. By itself, it'd be 1538.
             Metal::Iron => Some(1150.0),
-            // With less of that. A small forge takes minutes of pumping to get there.
-            Metal::Steel => Some(1500.0),
+            // With less of that, and hot enough to pour. A forge hardly gets there by hand: something that turns fast has to
+            // drive the bellows.
+            Metal::Steel => Some(1600.0),
             _ => None,
         }
     }

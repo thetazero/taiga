@@ -2,8 +2,8 @@
 //! graphics; the renderer reads it.
 
 pub mod action;
+pub mod advancements;
 mod ahead;
-pub mod alone;
 pub mod animals;
 mod antlers;
 #[cfg(test)]
@@ -127,6 +127,7 @@ pub mod species;
 pub mod spiders;
 mod squirrels;
 mod standoff;
+pub mod stats;
 mod store;
 pub mod stress;
 pub mod sun;
@@ -134,6 +135,7 @@ pub mod tables;
 pub mod tally;
 mod tame;
 mod taming;
+mod thermal;
 pub mod torches;
 pub mod trains;
 pub mod trapdoors;
@@ -155,6 +157,7 @@ pub mod worlds;
 pub mod young;
 
 pub use action::{Action, Move};
+pub use advancements::Advancements;
 pub use animals::{Animal, Animals};
 pub use boats::Boat;
 pub use character::Character;
@@ -186,6 +189,7 @@ pub use save::{Save, Schematic, Snapshot};
 pub use sleds::Sled;
 pub use sleep::{Sleep, sleep_eye};
 pub use sound::{Material, Noise, Sound};
+pub use stats::{Stat, Stats};
 pub use store::Store;
 pub use stress::{Creak, FallingBlock};
 pub use vitals::Vitals;
@@ -221,7 +225,7 @@ use crate::places::{PlaceSet, Places};
 use crate::populations::Populations;
 use glam::{IVec2, IVec3};
 use heat::Warm;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Simulation steps per second.
@@ -274,8 +278,8 @@ pub struct Sim {
     pub animals: Animals,
     /// What players call tame ones, by their `Life::id`.
     pub(crate) names: BTreeMap<u32, String>,
-    /// What others are to be told of tame animals that just died.
-    pub(crate) deaths_of_tame: Vec<String>,
+    /// What everyone is to be told in the chat: which tame animals died, and what players earned.
+    pub(crate) to_say: Vec<String>,
     /// How many animals there are in all of the world, and where they can go.
     pub populations: Populations,
     /// Ice that dragons threw, while it flies.
@@ -283,8 +287,10 @@ pub struct Sim {
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: Places<IVec3, f32>,
-    /// Fires that bellows blew on, and for how many more seconds that makes a difference.
-    blown: Places<IVec3, f32>,
+    /// How hot campfires are themselves. See `Sim::fire_temperature`.
+    embers: Places<IVec3, fires::Ember>,
+    /// Fires that bellows blew on.
+    blown: Places<IVec3, Vec<bellows::Blow>>,
     /// Torches that have been put somewhere.
     pub torches: Places<IVec3, torches::Placed>,
     /// What was sown, and bushes that were planted.
@@ -351,6 +357,14 @@ pub struct Sim {
     pub deaths: Vec<IVec2>,
     /// How often they did. They can take those off the map, but this stays.
     pub times_died: u32,
+    /// What else they did in this world, all counted up.
+    pub stats: Stats,
+    /// How far they got along x and z since they last started from somewhere.
+    pub(crate) treks: [stats::Trek; 2],
+    /// What the advancements that they have are called.
+    pub earned: BTreeSet<String>,
+    /// All that there are here.
+    pub advancements: Advancements,
     /// What the player did since the last tick, what they did in the last of those steps, and what that all comes to for
     /// this tick.
     steps: Vec<players::Step>,
@@ -453,6 +467,9 @@ impl Sim {
             waypoints,
             deaths,
             times_died,
+            stats,
+            treks,
+            earned,
             steps,
             told_uses,
             held,
@@ -485,10 +502,11 @@ impl Sim {
             hands,
             animals,
             names: BTreeMap::new(),
-            deaths_of_tame: Vec::new(),
+            to_say: Vec::new(),
             populations,
             bolts: Vec::new(),
             fires: Places::default(),
+            embers: Places::default(),
             blown: Places::default(),
             torches: Places::default(),
             crops: Places::default(),
@@ -524,6 +542,10 @@ impl Sim {
             theirs: Vec::new(),
             deaths,
             times_died,
+            stats,
+            treks,
+            earned,
+            advancements: Advancements::default(),
             steps,
             past: hindsight::Hindsight::default(),
             told_uses,
@@ -665,6 +687,14 @@ impl Sim {
                 sim.won = true;
             }
             sim.wake();
+        });
+        // What they did in their last tick counts too.
+        let earns = Job::Advancements.is_due(self.ticks);
+        self.each_up(|sim| {
+            sim.count_tick();
+            if earns {
+                sim.earn();
+            }
         });
         self.each(Self::notice_move);
         self.bring_back();
@@ -895,6 +925,8 @@ impl Sim {
         self.let_go();
         self.give_up_seat();
         (self.death, self.killer, self.died_at, self.out_for) = (None, None, None, 0);
+        // They were put there, and didn't go.
+        self.treks = Default::default();
         self.sleep = None;
     }
 }

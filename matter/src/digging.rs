@@ -171,6 +171,34 @@ pub fn all_drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
 }
 
 impl Block {
+    /// What it's counted as when it's dug or placed: the same whichever way it is, whatever is in or on it, and whether it burns. Only
+    /// crops are counted by how far they got.
+    pub fn counted_as(self) -> Item {
+        let plain = match self {
+            _ if self.ice_layers().is_some() || matches!(self, Block::ThinIce | Block::Ice | Block::ThickIce) => {
+                return ICE;
+            }
+            _ if let Some(item) = self.lone() => return item,
+            Block::ReedsTop => Block::Reeds,
+            _ if self.is_tall_grass() || self.snowy_grass().is_some() => Block::TallGrass3,
+            _ if self.is_snow() && self != Block::PackedSnow => Block::Snow1,
+            _ if let Some((berry, _)) = self.bush() => berry.bush(Bush::Bare),
+            _ if self.is_nest() => self.emptied(),
+            _ if self.is_hive() => self.with_combs(0),
+            _ if self.cones().is_some() => Block::of_cones(1),
+            _ => self.without_cones(),
+        };
+        Item::Block(plain.as_carried().upright())
+    }
+
+    /// What stays of it when it's dug, if only what grew on it comes off: berries or cones.
+    pub fn once_picked(self) -> Option<Self> {
+        match self.bush() {
+            Some((berry, Bush::Ripe)) => Some(berry.bush(Bush::Bare)),
+            _ => self.has_cones().then(|| self.without_cones()),
+        }
+    }
+
     /// Whether nothing comes of digging it but that it's gone: nothing is in it or known of it, and nobody minds. So
     /// a client can do that before the server has.
     pub fn is_dug_ahead(self) -> bool {
@@ -201,6 +229,8 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Berry;
+    use crate::torches::TorchKind;
 
     #[test]
     fn every_wood_takes_as_long_to_break() {
@@ -219,6 +249,29 @@ mod tests {
         }
         assert!(time(Block::SpruceLog, copper(Tool::Axe)) < time(Block::SpruceLog, Some(Item::Hatchet)));
         assert_eq!(time(Block::Dirt, copper(Tool::Sword)), time(Block::Dirt, None));
+    }
+
+    #[test]
+    fn blocks_count_as_the_same_whatever_they_are_like() {
+        for &block in Block::ALL {
+            let item = block.counted_as();
+            if let Item::Block(plain) = item {
+                assert_eq!(plain.counted_as(), item, "{block:?}");
+            }
+            // It's kept by that.
+            assert_eq!(Item::named(item.name()).map(Item::name), Some(item.name()), "{block:?}");
+        }
+        for (one, other) in [
+            (Block::OpenDoor, Block::Door),
+            (Block::ThickIce, Block::IceLayer1),
+            (Block::Snow5, Block::Snow1),
+            (Block::SpruceCones, Block::SpruceLeaves),
+            (Berry::Lingonberry.bush(Bush::Ripe), Berry::Lingonberry.bush(Bush::Young)),
+        ] {
+            assert_eq!(one.counted_as(), other.counted_as());
+        }
+        let all_torches = Block::ALL.iter().filter(|b| b.torch().is_some_and(|t| t.kind == TorchKind::Torch));
+        assert!(all_torches.map(|b| b.counted_as()).all(|item| item == TorchKind::Torch.item(false)));
     }
 
     #[test]

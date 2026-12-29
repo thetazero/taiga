@@ -14,6 +14,7 @@ pub enum On {
     Playing,
     Inventory,
     Map,
+    Feats,
     /// Whatever takes the letters.
     Typing,
     Menu,
@@ -25,6 +26,7 @@ impl On {
             Screen::Playing => On::Playing,
             Screen::Inventory(_) => On::Inventory,
             Screen::Map(_) => On::Map,
+            Screen::Feats(_) => On::Feats,
             Screen::Naming(_) | Screen::Writing(_) | Screen::Command(_) | Screen::Chat(_) => On::Typing,
             Screen::Menu(_) => On::Menu,
         }
@@ -115,6 +117,7 @@ pub enum Once {
     Close,
     Pause,
     OpenMap,
+    OpenFeats,
     OpenInventory,
     /// Come back, carry on, or say something.
     GoOn,
@@ -141,11 +144,12 @@ impl Once {
             (On::Menu, Enter | NumpadEnter) => Once::Choose,
             (On::Menu, Escape) => Once::Back,
             (On::Menu, Delete | Backspace) => Once::Forget,
-            (On::Map, Escape | KeyM) | (On::Inventory, Escape | KeyE) => Once::Close,
+            (On::Map, Escape | KeyM) | (On::Feats, Escape | KeyP) | (On::Inventory, Escape | KeyE) => Once::Close,
             // The rest would be unseen.
-            (On::Menu | On::Map, _) => return None,
+            (On::Menu | On::Map | On::Feats, _) => return None,
             (On::Playing, Escape) => Once::Pause,
             (On::Playing, KeyM) => Once::OpenMap,
+            (On::Playing, KeyP) => Once::OpenFeats,
             (On::Playing, KeyE) => Once::OpenInventory,
             (On::Playing, Enter | NumpadEnter) => Once::GoOn,
             (On::Playing, KeyV) => Once::Spectate,
@@ -335,6 +339,9 @@ mod tests {
             (On::Map, KeyCode::KeyE, None),
             (On::Typing, KeyCode::KeyE, None),
             (On::Inventory, KeyCode::KeyM, None),
+            (On::Playing, KeyCode::KeyP, Some(Once::OpenFeats)),
+            (On::Feats, KeyCode::KeyP, Some(Once::Close)),
+            (On::Feats, KeyCode::KeyE, None),
             (On::Playing, KeyCode::Digit0, Some(Once::Digit(9))),
             (On::Menu, KeyCode::KeyW, Some(Once::Step(-1))),
             (On::Playing, KeyCode::KeyW, None),

@@ -7,6 +7,7 @@ use crate::chat::Chat;
 use crate::clicks::Button;
 use crate::command::Command;
 use crate::controls::{self, Hold, On, Once, Presses, Source};
+use crate::feats;
 use crate::gpu_times::GpuTimes;
 use crate::graphics::Graphics;
 use crate::hud;
@@ -302,12 +303,18 @@ impl Screen {
             if let (Answer::Bed(bed), hud::Screen::Map(map)) = (&answer, &mut *mode) {
                 map.bed = *bed;
             }
+            if let hud::Screen::Feats(page) = mode {
+                page.learn(&answer);
+            }
             audio.learn(&answer, client);
         }
         if client.is_answered() {
             let mut questions = self.renderer.ask(client);
             if matches!(mode, hud::Screen::Map(_)) {
                 questions.push(Question::Bed);
+            }
+            if let hud::Screen::Feats(page) = mode {
+                questions.extend(page.ask());
             }
             questions.extend(audio.ask());
             client.ask(questions);
@@ -944,6 +951,13 @@ impl App {
         self.set_mode(hud::Screen::Map(Map::new(self.client.player.pos.raw(), cursor, self.settings)));
     }
 
+    /// See what the player has done.
+    fn open_feats(&mut self) {
+        let mut page = feats::Page::default();
+        page.cursor = self.let_go();
+        self.set_mode(hud::Screen::Feats(page));
+    }
+
     /// Name the tame animal that's looked at, if the right button is for that now. Returns whether it is.
     fn open_naming(&mut self) -> bool {
         let Some(naming) = hud::Naming::of(&self.client) else { return false };
@@ -1086,6 +1100,11 @@ impl App {
                     map.zoom(&layout, by);
                 }
             }
+            hud::Screen::Feats(page) => {
+                if let Some(layout) = layout {
+                    page.scroll(&layout, by);
+                }
+            }
             hud::Screen::Menu(menu) => {
                 menu.scroll(by);
                 // There's another world under the cursor now.
@@ -1199,6 +1218,7 @@ impl App {
                     map.move_cursor(&layout, to);
                 }
             }
+            hud::Screen::Feats(page) => page.cursor = to,
             _ => {}
         }
     }
@@ -1227,6 +1247,12 @@ impl App {
             && let Some(recipe) = open.book.click(&layout, open.cursor)
         {
             self.client.act(Action::Move(Move::Craft { recipe, all: shift }));
+        }
+    }
+
+    fn click_feats(&mut self) {
+        if let (Some(layout), hud::Screen::Feats(page)) = (self.layout(), &mut self.mode) {
+            page.press(&layout);
         }
     }
 
@@ -1333,6 +1359,7 @@ impl App {
             hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(Button::Left, pressed),
             hud::Screen::Inventory(_) if button == MouseButton::Right => self.click_inventory(Button::Right, pressed),
             hud::Screen::Map(_) if button == MouseButton::Left => self.click_map(pressed),
+            hud::Screen::Feats(_) if pressed && button == MouseButton::Left => self.click_feats(),
             hud::Screen::Naming(_) if pressed => self.finish_naming(),
             hud::Screen::Writing(_) if pressed => self.finish_writing(),
             hud::Screen::Playing if pressed && button == MouseButton::Middle => self.client.act(Action::PickBlock),
@@ -1387,6 +1414,7 @@ impl App {
         let is_open = match self.mode {
             hud::Screen::Inventory(_)
             | hud::Screen::Map(_)
+            | hud::Screen::Feats(_)
             | hud::Screen::Naming(_)
             | hud::Screen::Writing(_)
             | hud::Screen::Command(_) => true,
@@ -1410,6 +1438,9 @@ impl App {
         }
         if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
             globe.pass(passed);
+        }
+        if let hud::Screen::Map(map) = &mut self.mode {
+            map.pass(passed);
         }
         self.last_frame = now;
         self.lap(None);
@@ -1554,6 +1585,7 @@ impl App {
             Once::Close => self.play(),
             Once::Pause => self.pause(),
             Once::OpenMap if can_open => self.open_map(),
+            Once::OpenFeats if can_open => self.open_feats(),
             // They're out: there's nothing to do but wait, and talk.
             Once::GoOn if is_out => self.open_chat(),
             _ if is_out => {}
@@ -1574,7 +1606,7 @@ impl App {
             Once::Throw => self.throw(),
             Once::Digit(i) => self.digit(i),
             Once::GetOut => self.client.act(Action::GetOut),
-            Once::OpenMap | Once::Spectate | Once::OpenInventory => {}
+            Once::OpenMap | Once::OpenFeats | Once::Spectate | Once::OpenInventory => {}
         }
     }
 }
@@ -1797,7 +1829,9 @@ mod tests {
     /// A world elsewhere, and its address.
     fn elsewhere(password: Option<&str>) -> (Host, String) {
         let guard = Guard { password: password.map(String::from), ..Guard::default() };
-        let host = Host::start(Start::Made(1), 1, 0, guard, taiga_sim::MOST_PUBLIC, None).unwrap();
+        let host =
+            Host::start(Start::Made(1), 1, 0, guard, taiga_sim::MOST_PUBLIC, taiga_sim::Advancements::default(), None)
+                .unwrap();
         host.ready().unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)

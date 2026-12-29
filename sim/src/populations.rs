@@ -15,6 +15,7 @@ use crate::forage::{Eaten, Plant};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::jobs::Job;
+use crate::metrics::count_far_animals;
 use crate::overview::Progress;
 use crate::players::Crowd;
 use crate::regions::caves::is_dusk;
@@ -266,6 +267,8 @@ impl Populations {
                 regions.leave(Head { kind, at: pos.into(), herd, grown, banked });
             }
         }
+        // Until the first step, which only passes while someone is there.
+        count_far_animals(&regions.counts());
         (self.regions, self.step, self.left) = (Some(regions), None, None);
     }
 
@@ -1156,6 +1159,39 @@ mod tests {
     }
 
     #[test]
+    fn a_world_from_before_there_were_moose_gets_as_many_as_belong_there_once() {
+        let folder = std::env::temp_dir().join(format!("taiga-moose-{}", std::process::id()));
+        let path = folder.join("world.taiga");
+        let mut sim = crate::made::sim(1, 3);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        crate::worlds::Saver::new(path.clone(), None).finish(&mut sim).unwrap();
+        let moose = number(Kind::Moose).unwrap();
+        // As the game does it, but for looking at what the land is like.
+        let open = |is_old: bool| {
+            let (mut sim, saver) = crate::worlds::open(&path, 3).unwrap();
+            let numbers = sim.populations.saved.as_mut().unwrap();
+            if is_old {
+                assert_eq!(numbers.kinds.remove(moose), "moose");
+                numbers.regions.iter_mut().for_each(|region| _ = region.animals.remove(moose));
+            }
+            let squares = sim.populations.all_squares(sim.world.chunks.shelf());
+            let regions = Regions::on_good_land(sim.populations.saved.as_ref().unwrap(), &squares).unwrap();
+            sim.populations.set(regions, &sim.world.chunks);
+            (sim, saver)
+        };
+        let count = |sim: &Sim| sim.populations.regions().unwrap().count(moose);
+        assert_eq!(count(&open(false).0), 0.0, "it knows of them, and they died out");
+        let (mut old, mut saver) = open(true);
+        let came = count(&old);
+        assert!(came > 100.0, "{came}");
+        assert_eq!(old.populations.regions().unwrap().count(number(Kind::Hare).unwrap()), 0.0, "only moose are new");
+        saver.finish(&mut old).unwrap();
+        drop(saver);
+        assert!((count(&open(false).0) / came - 1.0).abs() < 1e-3);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn many_chunks_that_were_let_go_of_are_each_read_once() {
         let mut looks = Looks::default();
         (0..300).for_each(|x| looks.add(ChunkPos::new(x, 0)));
@@ -1309,7 +1345,7 @@ mod tests {
         };
         let stood = grass(&sim);
         for pos in here.within(3) {
-            sim.world.graze(pos, Food::Grass, f32::INFINITY, || 0.0);
+            sim.world.graze(pos, Food::Grass);
         }
         sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
         let cut = stood - grass(&sim);
@@ -1351,7 +1387,7 @@ mod tests {
         // Some are eaten where the player is.
         comes(&mut sim, x);
         for pos in here.within(1) {
-            sim.world.graze(pos, Food::Cones, f32::INFINITY, || 0.0);
+            sim.world.graze(pos, Food::Cones);
         }
         assert_eq!(hang(&sim, here).0, 0.0);
         sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
@@ -1731,8 +1767,7 @@ mod tests {
     }
 
     /// What became of all animals over some days near a player, as `Tally` has it, which takes a while:
-    /// `DAYS=2 SEED=1 cargo test --release report_tally -- --ignored --nocapture`. With `ALONE=1` only the animals live on,
-    /// which is far quicker: see `alone`.
+    /// `DAYS=2 SEED=1 cargo test --release report_tally -- --ignored --nocapture`.
     #[test]
     #[ignore = "it's a report"]
     fn report_tally() {
@@ -1743,13 +1778,9 @@ mod tests {
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         let (days, start) = (number_of("DAYS", 2.0), std::time::Instant::now());
-        if number_of("ALONE", 0.0) > 0.0 {
-            sim.live_alone(days);
-        } else {
-            for _ in 0..(days * DAY * f64::from(crate::TICK_RATE)) as u32 {
-                sim.vitals = Default::default();
-                sim.tick(&Input::default());
-            }
+        for _ in 0..(days * DAY * f64::from(crate::TICK_RATE)) as u32 {
+            sim.vitals = Default::default();
+            sim.tick(&Input::default());
         }
         println!("{:.1} s for {days} days", start.elapsed().as_secs_f32());
         let tally = &sim.animals.ecology.tally;
@@ -1766,9 +1797,8 @@ mod tests {
     }
 
     /// What becomes of the animals and plants on land that stays loaded, in a new world or in `WORLD`, which takes a
-    /// while: `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far
-    /// quicker: see `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around`
-    /// it, and if `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the
+    /// while: `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. Of those that go alone, it tells
+    /// how many would be there if it was as crowded as `around` it, and if `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the
     /// numbers, and how much is `really` there of what the ground bears. Of beavers, it tells how many blocks of
     /// branches they `banked`, and how many that is when it's `full`: with `BANK=0` they start without any. `beside` is
     /// what's left where the same regions aren't loaded. With `CAVE=1` it's around the nearest cave, and with
@@ -1781,7 +1811,6 @@ mod tests {
         let env = |name: &str| std::env::var(name).ok();
         let number_of = |name: &str, or: f32| env(name).and_then(|v| v.parse().ok()).unwrap_or(or);
         let (days, radius) = (number_of("DAYS", 2.0), number_of("RADIUS", 10.0) as i32);
-        let is_alone = number_of("ALONE", 0.0) > 0.0;
         let (mut sim, mut regions) = match env("WORLD") {
             Some(path) => {
                 let path = std::path::PathBuf::from(path);
@@ -1887,7 +1916,7 @@ mod tests {
         );
         // How often it's shown in a day, and how many steps are between.
         const SHOWN: f32 = 2.0;
-        let every = if is_alone { 16 } else { (DAY as f32 * crate::TICK_RATE as f32 / SHOWN) as u32 };
+        let every = (DAY as f32 * crate::TICK_RATE as f32 / SHOWN) as u32;
         for step in 0..=(days * SHOWN) as u32 * every {
             if step % every == 0 {
                 let all = || sim.animals.living().filter(|a| is_wild(a));
@@ -1948,15 +1977,11 @@ mod tests {
                 }
             }
             sim.vitals = Default::default();
-            if is_alone {
-                sim.live_alone(1.0 / 32.0);
-            } else {
-                let start = std::time::Instant::now();
-                sim.tick(&Input::default());
-                // The world is still being set up at first.
-                if step > crate::TICK_RATE as u32 * 10 {
-                    longest = longest.max(start.elapsed());
-                }
+            let start = std::time::Instant::now();
+            sim.tick(&Input::default());
+            // The world is still being set up at first.
+            if step > crate::TICK_RATE as u32 * 10 {
+                longest = longest.max(start.elapsed());
             }
             if last.is_some() && sim.populations.time != last {
                 let passed = nobody.next_step(sim.weather()).work_out();
@@ -1984,7 +2009,7 @@ mod tests {
     }
 
     /// How many birds and eggs there are over some days, with a player who stays, or with `AWAY=1` is
-    /// 2 km off for half of each day. With `ALONE=1` it's far quicker: see `alone`. All numbers in it are to be compared: `more` is how many more there are in the whole
+    /// 2 km off for half of each day. All numbers in it are to be compared: `more` is how many more there are in the whole
     /// world than if nobody was in it, and all were only numbers. It takes a while:
     /// `DAYS=3 cargo test --release report_birds -- --ignored --nocapture`.
     #[test]
@@ -2026,15 +2051,10 @@ mod tests {
             }
             last = sim.populations.time;
         };
-        let is_alone = number_of("ALONE", 0.0) > 0.0;
-        let half = if is_alone { 16 } else { (DAY as f32 * crate::TICK_RATE as f32 / 2.0) as u32 };
+        let half = (DAY as f32 * crate::TICK_RATE as f32 / 2.0) as u32;
         for step in 1..=(days * 2.0) as u32 * half {
             sim.vitals = Default::default();
-            if is_alone {
-                sim.live_alone(1.0 / 32.0);
-            } else {
-                sim.tick(&Input::default());
-            }
+            sim.tick(&Input::default());
             catch_up(&sim, &mut nobody);
             if step % half == 0 {
                 show(&sim, &nobody, "later");

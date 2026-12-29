@@ -1,7 +1,7 @@
 //! Food goes bad, faster the warmer it is, and not at all while it's frozen. Hung up it dries, and smoke preserves it. Also what
 //! becomes of other things that lie somewhere: ore in a cast, wood in a pot, and grain in a mill.
 
-use crate::charcoal::{CHARS_AT, POT_HOLDS};
+use crate::charcoal::{CHARS_AT, RETORT_HOLDS};
 use crate::ranks::Sorts;
 use crate::{Berry, Block, Cure, DAY, Item, Metal, Vessel};
 use serde::{Deserialize, Serialize};
@@ -23,9 +23,8 @@ pub const ARMFUL: u32 = 8;
 pub const MILL_HOLDS: u32 = 20;
 /// How many ingots a cast makes at a time.
 pub const CAST_HOLDS: u32 = 4;
-/// How warm what's put in one is, in degrees, and about how many seconds it takes to get as warm as the air.
+/// How warm what's put in one is, in degrees.
 const COLD: f32 = 0.0;
-const WARMS: f32 = 10.0;
 /// Seconds it takes to smoke food, in the thickest smoke.
 const SMOKING: f32 = 160.0;
 /// Seconds it takes to dry food. However warm it is: frozen food dries too.
@@ -139,7 +138,7 @@ impl Item {
         match block {
             Some(Block::Rack) => self.can_hang(),
             Some(Block::Cast) => self.melts_into().is_some() || self == Item::Charcoal,
-            Some(Block::Pot) => self.chars_into().is_some(),
+            Some(Block::Retort) => self.chars_into().is_some(),
             Some(Block::Mill) => self.is_grain() && is_driven,
             _ => true,
         }
@@ -269,6 +268,8 @@ pub struct Stored {
     pub temperature: f32,
     /// Whether it's molten from ore and hasn't cooled since. It has to before it can be melted again, into something else.
     pub from_ore: bool,
+    /// How many of the ingots in a cast became that in it, rather than being put there.
+    pub smelted: u32,
     /// How much charcoal is in a cast with it.
     pub charcoal: u32,
     /// How often those that have been used were, the most used first, if they're tools. Of torches, only one has been.
@@ -317,6 +318,7 @@ impl Stored {
             hung: None,
             temperature: COLD,
             from_ore: false,
+            smelted: 0,
             charcoal: 0,
             worn: Vec::new(),
         }
@@ -378,7 +380,7 @@ impl Stored {
         let most = match block {
             Some(Block::Rack) => RACK_HOLDS,
             Some(Block::Cast) => CAST_HOLDS,
-            Some(Block::Pot) => POT_HOLDS,
+            Some(Block::Retort) => RETORT_HOLDS,
             Some(Block::Mill) => MILL_HOLDS,
             _ => {
                 let holds = block.map_or(CRATE_HOLDS, Block::capacity);
@@ -424,15 +426,15 @@ impl Stored {
         self.item.is_grain().then_some((Item::Flour, self.ground))
     }
 
-    /// Leave it in a crate, a cast or a pot, or on a rack, for a while.
+    /// Leave it in a crate, a cast or a retort, or on a rack, for a while.
     pub fn leave(&mut self, around: Around, dt: f32) {
         self.pile.spoil(self.item, around.temperature, dt);
         if around.block == Some(Block::Rack) && !around.flooded {
             self.smoke(around.smoke, dt);
         }
         if let Some(block) = around.block {
-            if matches!(block, Block::Cast | Block::Pot) {
-                self.heat(block, around.temperature, dt);
+            if block.heats_through() {
+                self.heat(block, around.temperature);
             }
             let hung = if around.open { Hung::InTheOpen } else { Hung::UnderRoof };
             self.hung = (block == Block::Rack && !around.flooded).then_some(hung);
@@ -449,9 +451,9 @@ impl Stored {
         }
     }
 
-    /// Leave it in a cast or a pot for a while, where the air is this warm.
-    fn heat(&mut self, block: Block, air: f32, dt: f32) {
-        self.temperature += (air - self.temperature) * (dt / WARMS).min(1.0);
+    /// Leave it in a cast or a retort that's this hot.
+    fn heat(&mut self, block: Block, temperature: f32) {
+        self.temperature = temperature;
         self.from_ore &= self.molten().is_some();
         let Some((becomes, _)) = self.heating(block).filter(|(_, along)| *along >= 1.0) else { return };
         if let Some(each) = self.item.chars_into() {
@@ -463,6 +465,7 @@ impl Stored {
         }
         self.from_ore = !matches!(self.item, Item::Ingot(_));
         self.item = becomes;
+        self.smelted = if matches!(becomes, Item::Ingot(_)) { self.pile.count() } else { 0 };
     }
 
     /// The metal that it is, if it's molten. Once that has cooled, it's ingots.
@@ -471,7 +474,7 @@ impl Stored {
         metal.melts_at().is_some_and(|t| self.temperature >= t).then_some(metal)
     }
 
-    /// What it's becoming in a cast or a pot, and how close to hot enough it is, 0 to 1. It's nothing while there isn't
+    /// What it's becoming in a cast or a retort, and how close to hot enough it is, 0 to 1. It's nothing while there isn't
     /// enough charcoal with it, or until it has cooled from being ore.
     pub fn heating(&self, block: Block) -> Option<(Item, f32)> {
         let (becomes, at) = match block {
@@ -479,7 +482,7 @@ impl Stored {
                 let metal = self.item.melts_into()?;
                 (Item::Ingot(metal), metal.melts_at()?)
             }
-            Block::Pot => (Item::Charcoal, self.item.chars_into().map(|_| CHARS_AT)?),
+            Block::Retort => (Item::Charcoal, self.item.chars_into().map(|_| CHARS_AT)?),
             _ => return None,
         };
         Some((becomes, (self.temperature / at).clamp(0.0, 1.0)))
@@ -638,29 +641,29 @@ mod tests {
     fn iron_ingots_become_steel_once_they_cooled_and_melt_again() {
         let iron = Item::Ingot(Metal::Iron);
         let steel = Item::Ingot(Metal::Steel);
-        assert_eq!(heated(iron, 0, Block::Cast, 1550.0).item, steel);
-        let melted = heated(iron, 0, Block::Cast, 1450.0);
+        assert_eq!(heated(iron, 0, Block::Cast, 1650.0).item, steel);
+        let melted = heated(iron, 0, Block::Cast, 1550.0);
         assert_eq!((melted.item, melted.molten()), (iron, Some(Metal::Iron)));
 
-        let mut stored = heated(Item::Block(Block::IronOre), 4, Block::Cast, 1550.0);
+        let mut stored = heated(Item::Block(Block::IronOre), 4, Block::Cast, 1650.0);
         let mut leave = |temperature| {
             let around = Around { block: Some(Block::Cast), temperature, ..HUNG };
             (0..200).for_each(|_| stored.leave(around, 1.0));
             stored.item
         };
-        assert_eq!([leave(1550.0), leave(1000.0), leave(1550.0)], [iron, iron, steel]);
+        assert_eq!([leave(1650.0), leave(1000.0), leave(1650.0)], [iron, iron, steel]);
     }
 
     #[test]
-    fn wood_chars_only_in_a_pot_that_is_hot() {
+    fn wood_chars_only_in_a_retort_that_is_hot() {
         let made = |block, holder, temperature| {
             let stored = heated(Item::Block(block), 0, holder, temperature);
             (stored.item, stored.pile.count())
         };
-        assert_eq!(made(Block::BirchLog, Block::Pot, 500.0), (Item::Charcoal, 8));
-        assert_eq!(made(Block::ThinPineLog, Block::Pot, 500.0), (Item::Charcoal, 4));
+        assert_eq!(made(Block::BirchLog, Block::Retort, 500.0), (Item::Charcoal, 8));
+        assert_eq!(made(Block::ThinPineLog, Block::Retort, 500.0), (Item::Charcoal, 4));
         let log = (Item::Block(Block::BirchLog), 4);
-        assert_eq!(made(Block::BirchLog, Block::Pot, 300.0), log);
+        assert_eq!(made(Block::BirchLog, Block::Retort, 300.0), log);
         assert_eq!(made(Block::BirchLog, Block::Crate, 500.0), log);
     }
 

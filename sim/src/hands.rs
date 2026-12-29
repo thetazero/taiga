@@ -17,9 +17,10 @@ use crate::players::Motion;
 use crate::shape::Part;
 use crate::sleds::{SledKind, SledPart};
 use crate::sound::Material;
+use crate::stats::{Stat, Stats};
 use crate::tame::AnimalClick;
 use crate::vitals::Vitals;
-use crate::{Block, Bush, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
+use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -204,7 +205,13 @@ impl Hands {
 
     /// Go on eating what's `in_hand`, which is none if the button isn't held for that. Returns how that sounds, once for each
     /// piece.
-    fn eat(&mut self, in_hand: Option<Item>, inventory: &mut Inventory, vitals: &mut Vitals) -> Option<Sound> {
+    fn eat(
+        &mut self,
+        in_hand: Option<Item>,
+        inventory: &mut Inventory,
+        vitals: &mut Vitals,
+        stats: &mut Stats,
+    ) -> Option<Sound> {
         let (item, was) = self.eating.take().filter(|&(item, _)| in_hand == Some(item))?;
         let time = was + TICK;
         // Float sums fall a little short.
@@ -215,6 +222,7 @@ impl Hands {
             if count == 0 || !inventory.take(item, count) {
                 return None;
             }
+            stats.add_of(Stat::Eaten, item.name(), count.into());
             let fills = Vitals::filled_by(kcal * count as f32);
             vitals.food = (vitals.food + fills).min(100.0);
             if let Some(empty) = item.emptied() {
@@ -501,7 +509,7 @@ impl Sim {
         let off_hand = self.hands.eats_from_off_hand;
         let in_hand = if off_hand { self.inventory.off_hand() } else { self.inventory.held() };
         let in_hand = in_hand.filter(|_| input.use_held && !input.dig);
-        if let Some(sound) = self.hands.eat(in_hand, &mut self.inventory, &mut self.vitals) {
+        if let Some(sound) = self.hands.eat(in_hand, &mut self.inventory, &mut self.vitals, &mut self.stats) {
             self.make_noise(sound, self.player.eye(1.0));
         }
         let chewed = CHEW_FROM + CHEW_TIME * CHEWS;
@@ -863,11 +871,26 @@ impl Sim {
             Load::Boat(room) => self.load_boat(room, pos),
             Load::Nothing => {
                 self.sound_broken(dug, pos);
+                self.count_dug(dug, pos);
                 self.dig_out(pos);
             }
         }
         if let Some(tool) = tool {
             self.wear_tool(tool, 1);
+        }
+    }
+
+    /// What the player is about to dig out goes into their stats, and so does metal that comes out of a cast with it.
+    pub(crate) fn count_dug(&mut self, dug: Block, pos: IVec3) {
+        let dug = self.engine_at(pos).map_or(dug, |(_, size)| size.block());
+        if dug.once_picked().is_none() {
+            self.stats.add_of(Stat::Dug, dug.counted_as().name(), 1.0);
+        }
+        // Not if it was only snow on it.
+        if self.world.buried(pos) == 0
+            && let Some(stored) = self.crates.get(&pos)
+        {
+            self.stats.add_of(Stat::Smelted, stored.item.name(), stored.smelted.into());
         }
     }
 
@@ -932,8 +955,7 @@ impl Sim {
         let left = match (block.snow(), block.snowy_grass()) {
             (Some((layers, false)), _) => Block::of_snow(layers - 1),
             (_, Some(layers)) => Block::of_snow(layers),
-            _ if let Some((berry, Bush::Ripe)) = block.bush() => berry.bush(Bush::Bare),
-            _ if block.has_cones() => block.without_cones(),
+            _ if let Some(picked) = block.once_picked() => picked,
             _ => self.world.left_without(pos),
         };
         if block.is_ice() {
@@ -1298,9 +1320,13 @@ impl Sim {
     }
 
     /// Place a block that's in hand, if there's room.
-    fn place(&mut self, block: Block, target: Target) {
+    pub(crate) fn place(&mut self, block: Block, target: Target) {
         let way = self.engine_way(self.place_at(target));
+        let had = self.inventory.count(block.placed_from());
         let Some((pos, placed)) = self.put(block, target) else { return };
+        // Of ice, that's as much as there was room for.
+        let count = had.saturating_sub(self.inventory.count(block.placed_from()));
+        self.stats.add_of(Stat::Placed, block.counted_as().name(), count.into());
         if block.engine().is_some() {
             self.engines.insert(pos, Engine::new(way, 0.0));
         }
@@ -1677,7 +1703,7 @@ mod tests {
             (Hands::default(), Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
         inventory.add(small, 7);
         hands.eating = Some((small, EAT_TIME));
-        hands.eat(Some(small), &mut inventory, &mut vitals);
+        hands.eat(Some(small), &mut inventory, &mut vitals, &mut Stats::default());
         assert_eq!(inventory.count(small), 2);
         assert_eq!(vitals.food, 50.0 + Vitals::filled_by(5.0 * small.food().unwrap()));
     }
@@ -1713,8 +1739,9 @@ mod tests {
             let (mut inventory, mut vitals) = (Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
             inventory.add(item, 1);
             let ticks = (1.5 / TICK) as u32;
-            let heard: Vec<_> =
-                (0..ticks).filter_map(|_| hands.eat(inventory.held(), &mut inventory, &mut vitals)).collect();
+            let heard: Vec<_> = (0..ticks)
+                .filter_map(|_| hands.eat(inventory.held(), &mut inventory, &mut vitals, &mut Stats::default()))
+                .collect();
             assert_eq!((heard, inventory.held()), (vec![Sound::Eat], left));
             assert!(inventory.count(item) == 0 && vitals.food > 50.0 + feeds);
         }
@@ -1859,6 +1886,8 @@ mod tests {
             stored.temperature = temperature;
             sim.crates.insert(p, stored);
             for _ in 0..120 {
+                // Nothing here keeps it hot.
+                sim.crates.values_mut().for_each(|stored| stored.temperature = temperature);
                 sim.tick(&Input { dig: true, ..Default::default() });
             }
             assert_eq!(sim.world.at(p) == Some(Block::Cast), stays, "{temperature}");

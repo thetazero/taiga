@@ -42,6 +42,7 @@ impl Block {
                 | ClayWall
                 | PackedSnow
                 | Cast
+                | Retort
                 | Pot
                 | Mill
                 | Window

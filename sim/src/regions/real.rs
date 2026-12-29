@@ -23,7 +23,7 @@ static GAME: LazyLock<Vec<usize>> =
     LazyLock::new(|| (0..KINDS.len()).filter(|k| REAL[*k].is_hunted_by(Kind::IceDragon)).collect());
 
 /// Which kind each of `KINDS` is.
-pub(super) const REAL: [Kind; KINDS.len()] = [
+pub(crate) const REAL: [Kind; KINDS.len()] = [
     Kind::Deer,
     Kind::Hare,
     Kind::Wolf,

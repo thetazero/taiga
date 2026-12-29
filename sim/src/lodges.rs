@@ -727,17 +727,13 @@ impl Sim {
             .count()
     }
 
-    /// See whether there's a lodge in the next square whose land was loaded, or in all of them where only animals live on:
-    /// see `alone`.
+    /// See whether there's a lodge in the next square whose land was loaded.
     pub(crate) fn look_at_squares(&mut self) {
         // It's to be known how many live there.
-        while !self.animals.are_aside()
+        if !self.animals.are_aside()
             && let Some(square) = self.animals.ecology.lodges.unseen.pop_front()
         {
             self.look_at_square(square);
-            if !self.animals.alone {
-                return;
-            }
         }
     }
 
@@ -844,7 +840,7 @@ impl Sim {
     }
 
     /// Those that live by a lodge put on its pile what they banked before they were real, in whole blocks. The rest is still
-    /// theirs, each as much. Without the rest of the game, they eat from it here too: see `alone`.
+    /// theirs, each as much.
     fn fill_pile(&mut self, i: usize) {
         let mut all = std::mem::take(&mut self.animals.all);
         let lodges = &self.animals.ecology.lodges;
@@ -858,9 +854,6 @@ impl Sim {
             }
             let each = banked / residents.len() as f32;
             residents.iter_mut().for_each(|a| a.banked = each);
-        }
-        if self.animals.alone {
-            residents.iter_mut().for_each(|a| self.eat_branches(a, i));
         }
         self.animals.all = all;
     }
