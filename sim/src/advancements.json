@@ -9,7 +9,7 @@
         {"name": "Copper Age", "after": "The right tool", "when": [{"stat": "smelted", "of": "copper ingot", "reaches": 1}]},
         {"name": "Iron Age", "after": "Copper Age", "when": [{"stat": "smelted", "of": "iron ingot", "reaches": 1}]},
         {"name": "Age of steel", "after": "Iron Age", "when": [{"stat": "smelted", "of": "steel ingot", "reaches": 1}]},
-        {"name": "Tough as titanium", "after": "Age of steel", "when": [{"stat": "smelted", "of": "titanium ingot", "reaches": 1}]},
+        {"name": "Nerves of steel", "after": "Age of steel", "when": [{"stat": "crafted", "of": "steel armor", "reaches": 1}]},
         {"name": "Knight of the taiga", "after": "Iron Age", "when": [{"stat": "crafted", "of": "iron armor", "reaches": 1}]},
         {"name": "Full steam ahead", "after": "Iron Age", "when": [{"stat": "placed", "of": "small steam engine", "reaches": 1}]}
       ]
