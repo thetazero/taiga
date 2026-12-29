@@ -3,7 +3,8 @@
 //! it is in the one that has that chunk now.
 
 use super::herds::{Herd, is_in_herds};
-use super::kinds::{FOOD, FOODS, KINDS, Layer, layer_of};
+use super::kinds::{FOOD, FOODS, KINDS, Layer, SALMON, layer_of};
+use super::lie::joined_to;
 use super::reading::seen_in;
 use super::real::REAL;
 use super::{CHUNKS, Region, Regions};
@@ -231,9 +232,36 @@ impl Regions {
         (0..KINDS.len()).filter(|k| is_in_herds(*k) && !known.contains(&Some(*k))).for_each(|kind| {
             self.all.iter_mut().for_each(|region| region.set_count(kind, 0.0));
         });
+        self.count_new_herds(before);
+    }
+
+    /// Count the herds that were added since there were so many. The others already are.
+    fn count_new_herds(&mut self, before: usize) {
         for herd in &self.herds[before..] {
             let here = &mut self.all[herd.at()];
             here.set_count(herd.kind, here.count(herd.kind) + herd.size);
+        }
+    }
+
+    /// As many of a kind come to each region as are missing there of those in a new world. Of those in herds, as many herds
+    /// as are missing in the whole world. Salmon only come to water that they get to from where there still are some.
+    pub(crate) fn fill_up(&mut self, kind: usize) {
+        if is_in_herds(kind) {
+            let before = self.herds.len();
+            self.add_herds_of(|k| k == kind);
+            self.count_new_herds(before);
+            return;
+        }
+        let reached = (kind == SALMON).then(|| {
+            let has_some = |i: usize| self.region_of(Layer::Water, (i, 0)).is_some_and(|r| self.all[r].has_any(kind));
+            self.waters_in(&joined_to(&self.ways, has_some))
+        });
+        let growth = self.average_growth();
+        for (i, region) in self.all.iter_mut().enumerate().filter(|(_, r)| r.size > 0 && r.suits(kind)) {
+            if reached.as_ref().is_none_or(|reached| reached[i]) {
+                let new = region.count_in_new(kind, region.grows(growth[region.row()]));
+                region.set_count(kind, region.count(kind).max(new));
+            }
         }
     }
 }
@@ -313,6 +341,51 @@ mod tests {
         new.all[7].set_count(last, 12.0);
         new.restore(&saved);
         assert_eq!([HARE, last].map(|kind| new.all[7].count(kind)), [40.0, 12.0]);
+    }
+
+    #[test]
+    fn only_those_that_are_missing_come_to_a_world() {
+        let mut world = GOOD_LAND.clone();
+        world.all[7].set_count(HARE, 1e4);
+        world.fill_up(HARE);
+        let hares = [7, 8].map(|at| world.all[at].count(HARE));
+        assert!(hares[0] == 1e4 && hares[1] > 100.0, "{hares:?}");
+        assert_eq!(world.count(SQUIRREL), 0.0, "only the kind that was asked for");
+        world.fill_up(HARE);
+        assert_eq!([7, 8].map(|at| world.all[at].count(HARE)), hares, "none are missing any more");
+    }
+
+    #[test]
+    fn only_the_herds_that_are_missing_come_to_a_world() {
+        let mut world = GOOD_LAND.clone();
+        world.fill_up(DEER);
+        let (herds, deer) = (world.herds.len(), world.count(DEER));
+        assert!(herds > 2 && deer > 100.0, "{herds} {deer}");
+        // All of one herd are real, so it's still there.
+        (world.herds[0].size, world.herds[0].here) = (0.0, 20);
+        world.herds.pop();
+        world.size_herds();
+        world.fill_up(DEER);
+        assert_eq!(world.herds.len(), herds);
+        assert_eq!(world.herds[0].here, 20);
+    }
+
+    #[test]
+    fn salmon_only_come_back_to_water_that_they_can_get_to() {
+        let mut ways = Ways::all_land();
+        // Two rivers, each through several squares.
+        for z in [5, 5 + 2 * SIDE] {
+            (0..3 * SIDE).for_each(|x| ways.set(ChunkPos { x, z }, true, true));
+        }
+        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        world.fill_up(SALMON);
+        assert_eq!(world.count(SALMON), 0.0);
+        let in_river = |x: i32, z: i32| ChunkPos { x: x * SIDE, z };
+        world.at(in_river(0, 5), true).unwrap().set_count(SALMON, 0.1);
+        world.fill_up(SALMON);
+        let there = [in_river(0, 5), in_river(2, 5), in_river(0, 5 + 2 * SIDE)];
+        let there = there.map(|pos| world.at(pos, true).unwrap().count(SALMON));
+        assert!(there[0] > 0.1 && there[1] > 0.1 && there[2] == 0.0, "{there:?}");
     }
 
     #[test]

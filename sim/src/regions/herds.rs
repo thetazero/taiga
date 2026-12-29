@@ -149,12 +149,13 @@ impl Regions {
         self.count_herds();
     }
 
-    /// The same, but only those of some kinds, and without counting them.
+    /// The same, but only those of some kinds, as many more as are missing, and without counting them.
     pub(super) fn add_herds_of(&mut self, some: impl Fn(usize) -> bool) {
         for habits in ALL_HABITS.iter().filter(|h| KINDS[h.kind].starts > 0.0 && some(h.kind)) {
             let places: Vec<_> = (0..self.all.len()).filter(|&i| self.is_home(habits.kind, i)).collect();
             let chunks: u32 = places.iter().map(|&i| self.all[i].size).sum();
-            for _ in 0..chunks / habits.room {
+            let there = self.herds.iter().filter(|h| h.kind == habits.kind).count() as u32;
+            for _ in there..chunks / habits.room {
                 let at = places[(self.random.next() * places.len() as f32) as usize];
                 self.add_herd(habits.kind, at as u32, KINDS[habits.kind].starts);
             }

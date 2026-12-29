@@ -391,11 +391,17 @@ impl Regions {
 
     /// In a new world, salmon are only in some chunks of water. They get to others once those are joined.
     fn keep_salmon_in(&mut self, some: &[bool]) {
-        let mut has = vec![false; self.all.len()];
-        for (&region, _) in self.of_chunk[1].iter().zip(some).filter(|(region, some)| **region != NONE && **some) {
-            has[region as usize] = true;
-        }
+        let has = self.waters_in(some);
         self.all.iter_mut().zip(has).filter(|(_, has)| !has).for_each(|(region, _)| region.set_count(SALMON, 0.0));
+    }
+
+    /// Which regions are the water in some chunks.
+    fn waters_in(&self, some: &[bool]) -> Vec<bool> {
+        let mut is_there = vec![false; self.all.len()];
+        for (&region, _) in self.of_chunk[1].iter().zip(some).filter(|(region, some)| **region != NONE && **some) {
+            is_there[region as usize] = true;
+        }
+        is_there
     }
 
     /// Without any animals or caves, where there can be this much of each food in each chunk, of `most`.

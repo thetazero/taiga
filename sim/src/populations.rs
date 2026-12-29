@@ -630,6 +630,20 @@ impl Sim {
         progress.reach(1.0)
     }
 
+    /// As many of a kind come to the land that isn't loaded as are missing there of those in a new world: see
+    /// `Regions::fill_up`. For tools: that's set up first, which takes long. Returns how many there were on it, and how many
+    /// there are, or `None` for those that aren't numbers.
+    pub fn fill_up(&mut self, kind: Kind) -> Option<[f64; 2]> {
+        let k = number(kind)?;
+        if self.populations.regions.is_none() {
+            self.set_up_animals(&Progress::default()).expect("nobody cancels it");
+        }
+        let regions = self.populations.regions.as_mut().expect("they're set up");
+        let before = regions.count(k);
+        regions.fill_up(k);
+        Some([before, regions.count(k)])
+    }
+
     /// Half of all wild animals but ice dragons are gone, in a world from when the land fed twice as many. Otherwise they'd
     /// eat it bare first, and starve.
     pub(crate) fn halve_animals(&mut self) {
