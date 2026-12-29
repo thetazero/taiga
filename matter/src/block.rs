@@ -3,10 +3,8 @@ use crate::food::{CHEST_HOLDS, CRATE_HOLDS, STONE_HOLDS};
 use crate::torches::TorchKind;
 use crate::{COALS, FADES, Item};
 use glam::{IVec3, Vec3};
-use serde::de::{self, DeserializeSeed, EnumAccess, VariantAccess, Visitor};
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::HashMap;
-use std::fmt;
 use std::sync::LazyLock;
 
 /// Something about each block, by its number. There's room for more of them.
@@ -28,9 +26,6 @@ macro_rules! blocks {
 
         impl Block {
             pub const ALL: &[Block] = &[Block::Air, $(Block::$block,)*];
-
-            /// What they're called in the code, in the same order.
-            const IDENTS: &[&str] = &["Air", $(stringify!($block),)*];
 
             pub fn name(self) -> &'static str {
                 match self {
@@ -866,53 +861,18 @@ blocks! {
     DragonToothOnWest = "dragon tooth on a western wall",
 }
 
-// As if derived, but that would make a function of tens of thousands of lines for each format, which takes long to compile:
-// by number, or by what it's called in the code if the format has names.
+// By number. Derived code would match on each block, which takes long to compile.
 impl Serialize for Block {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-        to.serialize_unit_variant("Block", *self as u32, Self::IDENTS[*self as usize])
+        to.serialize_u16(*self as u16)
     }
 }
 
 impl<'de> Deserialize<'de> for Block {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        from.deserialize_enum("Block", Self::IDENTS, AnyBlock)
-    }
-}
-
-/// Reads a block, and which one it is.
-struct AnyBlock;
-
-impl<'de> Visitor<'de> for AnyBlock {
-    type Value = Block;
-
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("a block")
-    }
-
-    fn visit_enum<A: EnumAccess<'de>>(self, from: A) -> Result<Block, A::Error> {
-        let (block, rest) = from.variant_seed(self)?;
-        rest.unit_variant()?;
-        Ok(block)
-    }
-
-    fn visit_u64<E: de::Error>(self, number: u64) -> Result<Block, E> {
-        let block = usize::try_from(number).ok().and_then(|n| Block::ALL.get(n));
-        block.copied().ok_or_else(|| E::custom(format_args!("there's no block {number}")))
-    }
-
-    fn visit_str<E: de::Error>(self, ident: &str) -> Result<Block, E> {
-        static BY_IDENT: LazyLock<HashMap<&str, Block>> =
-            LazyLock::new(|| Block::IDENTS.iter().copied().zip(Block::ALL.iter().copied()).collect());
-        BY_IDENT.get(ident).copied().ok_or_else(|| E::unknown_variant(ident, Block::IDENTS))
-    }
-}
-
-impl<'de> DeserializeSeed<'de> for AnyBlock {
-    type Value = Block;
-
-    fn deserialize<D: Deserializer<'de>>(self, from: D) -> Result<Block, D::Error> {
-        from.deserialize_identifier(self)
+        let number = u16::deserialize(from)?;
+        let block = Block::ALL.get(usize::from(number)).copied();
+        block.ok_or_else(|| D::Error::custom(format_args!("there's no block {number}")))
     }
 }
 

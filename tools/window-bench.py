@@ -116,6 +116,13 @@ def open_desktop(programs, folder, size, x11):
     return {**env, "WAYLAND_DISPLAY": SCREEN}
 
 
+def walkers_in(release):
+    """How to start the walkers there. In older versions they're a program of their own."""
+    alone = release / "examples/walkers"
+    measure = release / "examples/measure"
+    return [alone] if alone.is_file() and not measure.is_file() else [measure, "walkers"]
+
+
 def play(programs, folder, options, env):
     """Once, from how the world was when it was saved. Returns whether that worked."""
     world = folder / "world"
@@ -136,7 +143,7 @@ def play(programs, folder, options, env):
     # It may have to look at the whole world first.
     until(lambda: "Join it at" in log.read_text(), "the server", server, log, seconds=900)
     address = f"127.0.0.1:{PORT}"
-    walkers = [release / "examples/measure", "walkers", address, str(options.players)]
+    walkers = [*walkers_in(release), address, str(options.players)]
     walkers_log = folder / "walkers.log"
     walkers = programs.start(walkers, walkers_log, env=apart) if options.players else None
     if walkers:
@@ -197,7 +204,7 @@ def main():
     games = [game.resolve() for game in options.game or [RELEASE / "taiga"]]
     # A server only lets in the same version, so each game has its own.
     for game in games:
-        for needed in (game, game.parent / "taiga-server", game.parent / "examples/measure"):
+        for needed in (game, game.parent / "taiga-server", walkers_in(game.parent)[0]):
             if not needed.is_file():
                 parser.error(f"there's no {needed}: build all three there")
     # Not in /tmp, which may be memory.
