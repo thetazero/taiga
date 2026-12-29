@@ -27,7 +27,8 @@ const GAP: Vec2 = Vec2::new(8.0, 18.0);
 /// What's under the line: all about one of them, in as many rows as that ever takes.
 const ABOUT: f32 = (2 + MOST_GOALS) as f32 * ROW + 2.0 * PAD - 4.0;
 /// A column of stats.
-const COLUMN: f32 = 214.0;
+const COLUMN: f32 = 210.0;
+const BETWEEN: f32 = 2.0 * PAD;
 const ROW: f32 = 12.0;
 const INDENT: f32 = 12.0;
 const ICON: f32 = 11.0;
@@ -39,6 +40,8 @@ const BAR: Color = [60, 64, 68, 255];
 #[derive(Default)]
 pub struct Page {
     told: Feats,
+    /// Until then, there's nothing to show.
+    is_told: bool,
     asked: Option<Instant>,
     /// In pixels.
     pub cursor: Vec2,
@@ -95,7 +98,7 @@ impl Places {
     }
 
     fn columns(&self) -> usize {
-        ((self.room.x / COLUMN) as usize).max(1)
+        (((self.room.x + BETWEEN) / (COLUMN + BETWEEN)) as usize).max(1)
     }
 }
 
@@ -196,7 +199,7 @@ fn goal(goal: &Goal, stats: &Stats) -> Row {
 impl Page {
     /// With this on it already.
     pub fn of(told: Feats) -> Self {
-        Self { told, ..Self::default() }
+        Self { told, is_told: true, ..Self::default() }
     }
 
     /// Ask how it is now, if that's due.
@@ -210,7 +213,7 @@ impl Page {
 
     pub fn learn(&mut self, answer: &Answer) {
         if let Answer::Stats(told) = answer {
-            self.told = told.clone();
+            (self.told, self.is_told) = (told.clone(), true);
         }
     }
 
@@ -263,6 +266,9 @@ impl Page {
     pub fn paint(&self, ui: &mut Painter, layout: &Layout) {
         let places = Places::new(ui.size);
         ui.boxed(places.corner, places.size, None, PANEL);
+        if !self.is_told {
+            return;
+        }
         self.paint_entries(ui, &places, layout.scale);
         let (last, heading) = (self.last(&places), places.at - Vec2::Y * TOP);
         let scrolled = self.scrolled.min(last);
@@ -279,7 +285,7 @@ impl Page {
             let shown = in_view(&rows, scrolled, places.columns(), fit);
             for (i, column) in columns(shown, places.columns(), fit).into_iter().enumerate() {
                 for (down, row) in column.iter().enumerate() {
-                    let at = Vec2::new(i as f32 * (COLUMN + 2.0 * PAD), down as f32 * ROW);
+                    let at = Vec2::new(i as f32 * (COLUMN + BETWEEN), down as f32 * ROW);
                     row.paint(ui, places.at + at, COLUMN);
                 }
             }
@@ -470,6 +476,15 @@ mod tests {
         assert_eq!(split("aaaa", 8), [2, 2]);
         // There's no room to wait for the next.
         assert_eq!(split("a-------", 4), [4, 4]);
+    }
+
+    #[test]
+    fn columns_of_stats_never_go_past_the_edge() {
+        for width in SMALLEST.0..1600 {
+            let places = Places::new(Vec2::new(width as f32, 400.0));
+            let taken = places.columns() as f32 * (COLUMN + BETWEEN) - BETWEEN;
+            assert!(taken <= places.room.x, "{width}");
+        }
     }
 
     #[test]
