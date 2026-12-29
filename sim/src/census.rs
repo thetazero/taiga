@@ -104,6 +104,8 @@ mod tests {
         let at = sim.animals.all[1].pos.raw().into();
         assert_eq!(sim.near_animals(Kind::Moose).collect::<Vec<_>>(), [Near { at, tame: false }]);
         let far: Vec<_> = sim.far_animals(Kind::IceDragon).collect();
-        assert_eq!(far, [Far { at: [-900.0, 400.0], count: 1.0 }]);
+        // As tests also run with other coordinates: see `torus::start`.
+        let at = sim.animals.ecology.dragons[0].pos.xz().raw().into();
+        assert_eq!(far, [Far { at, count: 1.0 }]);
     }
 }
