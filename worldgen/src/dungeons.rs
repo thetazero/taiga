@@ -386,9 +386,11 @@ impl Builder {
             }
         }
         for aside in [-1, 1] {
-            // It's seen at night, too.
-            let p = self.cell(-TOWER + 1, aside * (TOWER - 1), self.ground + 1);
-            self.blocks.insert(p, Block::PaleLantern);
+            // It's seen at night, too, and over the snow that lies in there.
+            for (y, block) in [(1, Block::StoneBricks), (2, Block::StoneBricks), (3, Block::PaleLantern)] {
+                let p = self.cell(-TOWER + 1, aside * (TOWER - 1), self.ground + y);
+                self.blocks.insert(p, block);
+            }
         }
     }
 
@@ -531,7 +533,10 @@ mod tests {
             let (ox, oz) = (pos.x * SIZE + cx, pos.z * SIZE + cz);
             if (ox - x).abs() < TOWER && (oz - z).abs() < TOWER {
                 let over = (y..y + WALLS).map(|y| chunk.get(cx, y, cz));
-                assert!(over.into_iter().all(|b| matches!(b, Block::Air | Block::PaleLantern)), "{ox} {oz}");
+                assert!(
+                    over.into_iter().all(|b| matches!(b, Block::Air | Block::PaleLantern | Block::StoneBricks)),
+                    "{ox} {oz}"
+                );
             }
         }
     }

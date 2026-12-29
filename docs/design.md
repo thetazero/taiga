@@ -37,5 +37,6 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Beavers** build their lodges themselves, log by log, where players can see it. On land that isn't loaded, they do nothing: as it loads, all is as if they had lived there meanwhile.
 - **Food:** scarce, and it spoils. Getting through winter means storing it. Each food has one number for how much it feeds, for players and all animals, wherever they get it.
 - **Dangers:** the strongest creatures live where you choose to go, like dragons in the far north, and what lives in rare, deep caves.
+- **Dungeons:** in the north, and found by seeing the entrance. The skeleton warriors in them are undead, and kill anything alive that comes near. A dungeon that's cleared stays so, and all in it can be taken home. Health potions are only found there, not made.
 - **Progress:** stone, then metals.
 - **Worlds:** in a hardcore one, dying keeps you out for a while. Cheats, like spectating, are off unless a world allows them.
