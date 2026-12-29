@@ -889,6 +889,15 @@ impl Sim {
         logs
     }
 
+    /// These are numbers from now on, wherever they are.
+    pub(crate) fn leave_at_once(&mut self, tags: &HashSet<u32>) {
+        let Some(regions) = &mut self.populations.regions else { return };
+        for animal in self.animals.all.extract_if(.., |a| is_wild(a) && tags.contains(&a.tag)) {
+            self.animals.ecology.tally.note(animal.kind, Why::Left);
+            regions.leave(animal.head());
+        }
+    }
+
     /// One that just became real, somewhere in its chunk, if there's room and no player would see it appear.
     fn turn_up(&mut self, head: &Head) -> Option<Animal> {
         let corner = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);

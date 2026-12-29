@@ -2,10 +2,10 @@
 //! keep to a place between them and that, so they walk there together, and off loaded land if it's elsewhere. They only see
 //! the way for a bit, so where they get no nearer, as under a cliff, they go around, or elsewhere: see `Headway`.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::{Animal, Kind, is_clear};
 use crate::birds::Alarm;
 use crate::ecology::HUNGRY;
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::paths::Aim;
 use crate::ranks::Sorts;
 use crate::{Flat, Point, Sim};
@@ -264,7 +264,28 @@ impl Sim {
             headways.extend(before);
         }
         (self.animals.herds, self.animals.headways) = (gathered, headways);
-        lost.into_iter().for_each(|tag| self.populations.move_on(tag, false));
+        for tag in lost {
+            self.slip_off(tag);
+            self.populations.move_on(tag, false);
+        }
+    }
+
+    /// Whether a herd goes to where nothing is loaded.
+    fn is_leaving(&self, tag: u32) -> bool {
+        let spot = self.populations.regions().and_then(|regions| regions.herd_spot(tag));
+        spot.is_some_and(|spot| !self.world.is_loaded_at(spot.floor().as_ivec2()))
+    }
+
+    /// A herd that leaves found no way on, as from a ledge. Its hungry ones that no player sees are gone, or they'd starve
+    /// there.
+    fn slip_off(&mut self, tag: u32) {
+        if !self.is_leaving(tag) {
+            return;
+        }
+        let is_seen = |a: &Animal| self.those_up().any(|p| is_clear(&self.world, p.player.eye(1.0), a.middle()));
+        let its = self.animals.all.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
+        let gone: HashSet<u32> = its.filter(|a| a.food < HUNGRY && !is_seen(a)).map(|a| a.tag).collect();
+        self.leave_at_once(&gone);
     }
 
     /// Herds go on from where they are once there's too little left to eat, to where there's more. Hungry ones don't look
@@ -280,10 +301,8 @@ impl Sim {
             }
         }
         for (tag, hunger) in herds.into_iter().filter(|h| h.1.is_bare()) {
-            let Some(spot) = self.populations.regions().and_then(|regions| regions.herd_spot(tag)) else { continue };
-            let is_leaving = !self.world.is_loaded_at(spot.floor().as_ivec2());
             let goes_south = hunger.is_hungry()
-                && !is_leaving
+                && !self.is_leaving(tag)
                 && self.populations.regions_mut().is_some_and(|regions| regions.go_south(tag));
             if !goes_south {
                 if self.animals.herds.get(&tag).is_none_or(|herd| !herd.arrived) {
@@ -587,6 +606,30 @@ mod tests {
         };
         assert_eq!(goes(0.5 * HUNGRY), (true, true));
         assert!(!goes(1.0).0);
+    }
+
+    #[test]
+    fn hungry_ones_that_find_no_way_off_are_gone_if_no_player_sees_them() {
+        let left = |food: f32, walled: bool, east: f32| {
+            let (mut sim, tag) = walk(herd(3.0), east, 0.0);
+            sim.animals.all.iter_mut().for_each(|a| a.food = food);
+            // Up in the air, so that nothing else is in between.
+            sim.player.pos.y += 40.0;
+            sim.animals.all.iter_mut().for_each(|a| a.pos = sim.player.pos + Vec3::X * 10.0);
+            let foot = sim.player.pos.floor().as_ivec3();
+            for (y, z) in (-2..6).flat_map(|y| (-4..5).map(move |z| (y, z))) {
+                sim.world.set(foot + IVec3::new(5, y, z), if walled { Block::Stone } else { Block::Air });
+            }
+            sim.slip_off(tag);
+            let herd = sim.populations.regions().unwrap().herds.iter().find(|h| h.tag == tag).unwrap();
+            assert_eq!(of(&sim, tag).len() + herd.size.round() as usize, 5, "none are lost");
+            of(&sim, tag).len()
+        };
+        let hungry = 0.5 * HUNGRY;
+        assert_eq!(left(hungry, true, 400.0), 0);
+        assert_eq!(left(hungry, false, 400.0), 5, "they're seen");
+        assert_eq!(left(1.0, true, 400.0), 5, "they aren't hungry");
+        assert_eq!(left(hungry, true, 0.0), 5, "their herd stays");
     }
 
     #[test]
