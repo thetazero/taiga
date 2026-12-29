@@ -3,8 +3,8 @@
 
 use crate::chunk::ChunkPos;
 use crate::chunk::SIZE;
+use crate::chunk::chunks_from;
 use crate::noise::hash;
-use crate::players::chunks_from;
 use crate::ranks::Sorts;
 use crate::torus::wrap_cell;
 use crate::{Heat, TICK, TICK_RATE, Weather, World};

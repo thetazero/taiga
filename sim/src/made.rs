@@ -7,7 +7,6 @@
 
 use crate::caves::{Cave, Floor, Hollow, find_dark};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns};
-use crate::chunk_manager::Trees;
 use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
 use crate::land::Land;
@@ -19,6 +18,7 @@ use crate::{Berry, Block, Bush, Input, Save, Sim, World};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock, RwLock};
+use taiga_chunks::terrain::Trees;
 
 /// The lowland's ground.
 pub const GROUND: i32 = WATER_LEVEL + 8;

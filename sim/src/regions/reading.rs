@@ -481,7 +481,7 @@ mod tests {
     fn report_reading() {
         let mut sim = crate::Sim::new(1, 5);
         sim.time = 22.0 * crate::DAY;
-        let mut random = crate::animals::Random(77);
+        let mut random = crate::noise::Random(77);
         let (mut all, mut took) = ([[0.0; FOOD]; 3], [0.0; 3]);
         let mut chunks = 0;
         for _ in 0..100 {

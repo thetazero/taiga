@@ -8,7 +8,6 @@ use crate::ice::UNNOTICED;
 use crate::item::Item;
 use crate::places::same;
 use crate::players::Someone;
-use crate::ranks::Sorts;
 use crate::sleds::Sled;
 use crate::walker;
 use crate::{Block, Inventory, Point, Sim, World};
@@ -296,6 +295,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::made;
+    use crate::ranks::Sorts;
     use crate::sleds::SledKind;
     use crate::young::Life;
     use glam::Vec3;

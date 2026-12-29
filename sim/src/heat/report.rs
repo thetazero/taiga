@@ -2,13 +2,13 @@
 
 pub mod houses;
 
-use super::passing::{AIR_RESISTANCE, material, passes};
 use super::{FIRE_HEAT, Heat, Warm};
 use crate::bellows::BLOWN;
 use crate::climate::YEAR;
 use crate::{Block, DAY, Point, Weather, World};
 use glam::IVec3;
 use std::fmt::Write;
+use taiga_matter::passing::{AIR_RESISTANCE, material, passes};
 
 /// How cold it is outdoors.
 const OUTDOORS: f32 = -15.0;

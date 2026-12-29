@@ -1,10 +1,10 @@
 //! Trees that stand, and the sticks that fall from them.
 
+use crate::chunk::chunks_from;
 use crate::chunk::{HEIGHT, SIZE};
 use crate::generate::Tree;
 use crate::jobs::Job;
 use crate::noise::{hash, place_hash, place_hash01};
-use crate::players::chunks_from;
 use crate::ranks::Sorts;
 use crate::saplings::blocks_of;
 use crate::torus::settle_chunk;

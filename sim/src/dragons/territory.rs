@@ -9,10 +9,11 @@
 //! it's told by the same blows how a fight ends.
 
 use super::{Strike, WEAK, damage};
-use crate::animals::{Animal, Kind, Random};
+use crate::animals::{Animal, Kind};
 use crate::lairs::{Lair, NORTH};
 use crate::latitude::latitude;
 use crate::nests::Nest;
+use crate::noise::Random;
 use crate::ranks::Sorts;
 use crate::senses::Who;
 use crate::young::Life;

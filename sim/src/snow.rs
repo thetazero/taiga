@@ -47,15 +47,9 @@ const WINDSWEPT: i32 = 3;
 /// Snow slides on if it's this many layers higher than that next to it.
 pub(crate) const STEEPEST: i32 = 5;
 
-/// Whether a block is somebody's work: it's neither from the ground, nor grows, nor is it of water, snow or ice. Trunks that
-/// were put somewhere look like others.
-pub(crate) fn is_work(block: Block) -> bool {
-    !(block.is_ground() || block.is_wild() || block.is_log() || block.is_leaves())
-}
-
 /// Whether anything in a chunk is, as far as can be told by the kinds of blocks.
 pub(crate) fn has_work(chunk: &Chunk) -> bool {
-    static WORK: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(is_work));
+    static WORK: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(crate::block::is_work));
     chunk.filled().any(|(_, b)| WORK[b as usize])
 }
 
@@ -1489,14 +1483,5 @@ mod tests {
         }
         world.bury(p, 2);
         assert!(world.has_snow(pos));
-    }
-
-    #[test]
-    fn work_is_what_does_not_come_about_by_itself() {
-        use Block::*;
-        for block in [Air, Stone, Dirt, Grass, Water, SpruceLog, SpruceLeaves, TallGrass1, Block::of_snow(3)] {
-            assert!(!is_work(block), "{block:?}");
-        }
-        assert!([Planks, Torch, LarchTable, PackedSnow].into_iter().all(is_work));
     }
 }

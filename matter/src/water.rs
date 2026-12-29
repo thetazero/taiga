@@ -7,6 +7,24 @@ use std::sync::LazyLock;
 
 /// How full the topmost block is of water that nothing has happened to.
 pub const FULL: f32 = 0.875;
+/// How many blocks of water a second a part is: what a small spring gives.
+pub const PART: f32 = 0.5;
+/// How fast it speeds up, in blocks per second squared, and what holds it back: the more, the shallower it is.
+pub const GRAVITY: f32 = 9.0;
+pub const DRAG: f32 = 0.03;
+pub const THICK: f32 = 0.01;
+
+/// How much water gets over each block of an edge that it stands so far above, in blocks per second.
+pub fn spills(depth: f32) -> f32 {
+    (GRAVITY * depth).sqrt() * depth
+}
+
+/// How much lower water gets for each block that so much of it runs along a bed so deep, in blocks per second for each block
+/// across: what holds it back takes that much.
+pub fn tilts(flow: f32, depth: f32) -> f32 {
+    let speed = flow / depth;
+    speed * (THICK + DRAG * speed / depth) / GRAVITY
+}
 /// Of what's kept of how full a cell is, the lowest bits are that, in sixteenths. Those over them are how frozen the water
 /// is that's there along with a block: see `AROUND_BLOCKS`.
 const SIXTEENTHS: u8 = 31;

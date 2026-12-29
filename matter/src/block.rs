@@ -1838,6 +1838,12 @@ impl Block {
     }
 }
 
+/// Whether a block is somebody's work: it's neither from the ground, nor grows, nor is it of water, snow or ice. Trunks that
+/// were put somewhere look like others.
+pub fn is_work(block: Block) -> bool {
+    !(block.is_ground() || block.is_wild() || block.is_log() || block.is_leaves())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1861,5 +1867,14 @@ mod tests {
             let before = Block::ALL[block as usize - 256];
             assert_eq!(block.nth(before, before), None);
         }
+    }
+
+    #[test]
+    fn work_is_what_does_not_come_about_by_itself() {
+        use Block::*;
+        for block in [Air, Stone, Dirt, Grass, Water, SpruceLog, SpruceLeaves, TallGrass1, Block::of_snow(3)] {
+            assert!(!is_work(block), "{block:?}");
+        }
+        assert!([Planks, Torch, LarchTable, PackedSnow].into_iter().all(is_work));
     }
 }
