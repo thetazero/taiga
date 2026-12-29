@@ -5,7 +5,7 @@
 use crate::animals::{Animal, Kind};
 use crate::birds::Alarm;
 use crate::ecology::HUNGRY;
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 use crate::paths::Aim;
 use crate::ranks::Sorts;
 use crate::{Flat, Point, Sim};
@@ -24,8 +24,6 @@ const MOVES_ON: f32 = 0.25;
 /// A herd that got no nearer to where it goes by so many blocks, in so many seconds, goes around.
 const GAINS: f32 = 5.0;
 const HELD_UP: f32 = 40.0;
-/// How many are enough to be a herd of their own, however many stay behind.
-const ENOUGH: usize = 10;
 /// How near the edge of loaded land one leaves it, in blocks, if its herd goes on there.
 const EDGE: f32 = 8.0;
 /// From how far off one hears its herd's warning.
@@ -56,20 +54,11 @@ pub(crate) struct Headway {
     since: u32,
     /// Whether it was held up already on its way to this spot.
     went_around: bool,
-    /// Where each of it was when it set out, by its tag.
-    set_out: HashMap<u32, Flat>,
 }
 
 impl Headway {
     fn new(spot: Flat, ticks: u32) -> Self {
-        Self {
-            spot,
-            around: Vec::new(),
-            nearest: f32::INFINITY,
-            since: ticks,
-            went_around: false,
-            set_out: HashMap::default(),
-        }
+        Self { spot, around: Vec::new(), nearest: f32::INFINITY, since: ticks, went_around: false }
     }
 
     /// The middle of the herd is here now. While it `rests`, it isn't held up. `looks` looks for a way around, or returns
@@ -105,12 +94,6 @@ impl Headway {
         self.around.reverse();
         (self.nearest, self.since, self.went_around) = (f32::INFINITY, ticks, true);
         gives_up
-    }
-
-    /// Whether one of it that's here now got no nearer to its spot since the herd set out.
-    fn is_stuck(&self, tag: u32, here: Flat) -> bool {
-        let gained = |from: &Flat| from.distance(self.spot) - here.distance(self.spot);
-        self.set_out.get(&tag).is_some_and(|from| gained(from) < GAINS)
     }
 
     fn goal(&self) -> Flat {
@@ -181,12 +164,6 @@ impl Hunger {
     }
 }
 
-/// Whether those of a herd that got on go without the ones that are stuck: if they're most of it, or enough for a herd. Those
-/// that are shut in get about a bit too, and would all end up alone.
-fn goes_without(got_on: usize, stuck: usize) -> bool {
-    stuck > 0 && (got_on > stuck || got_on >= ENOUGH)
-}
-
 impl Kind {
     /// Whether wild ones graze, go and run together. Geese have flocks.
     pub(crate) fn walks_in_herds(self) -> bool {
@@ -206,15 +183,6 @@ impl Animal {
     }
 }
 
-/// After a herd parted, its young are in the same one as their mothers.
-fn keep_young_with_mothers(its: Vec<&mut Animal>) {
-    let herds: HashMap<_, _> =
-        its.iter().filter(|a| a.life.id > 0 && !a.is_young()).map(|a| (a.life.id, a.herd)).collect();
-    for young in its.into_iter().filter(|a| a.is_young()) {
-        young.herd = herds.get(&young.life.mother).copied().unwrap_or(young.herd);
-    }
-}
-
 impl Sim {
     /// Of a herd that has too many, those nearest to where the new one goes are that. The young stay with their mothers.
     fn split_herds(&mut self) {
@@ -230,7 +198,11 @@ impl Sim {
             let mut its: Vec<_> = self.animals.all.iter_mut().filter(is_its).collect();
             its.sort_by_rank(|a| a.pos.xz().distance(spot));
             its.iter_mut().take(count as usize / 2).for_each(|a| a.herd = Some(new));
-            keep_young_with_mothers(its);
+            let herds: HashMap<_, _> =
+                its.iter().filter(|a| a.life.id > 0 && !a.is_young()).map(|a| (a.life.id, a.herd)).collect();
+            for young in its.into_iter().filter(|a| a.is_young()) {
+                young.herd = herds.get(&young.life.mother).copied().unwrap_or(young.herd);
+            }
         }
     }
 
@@ -261,11 +233,7 @@ impl Sim {
                     return before.remove(&tag).unwrap_or_else(|| Headway::new(spot, ticks));
                 }
                 let last = before.remove(&tag).filter(|h| h.spot == spot && h.since <= ticks);
-                let mut headway = last.unwrap_or_else(|| {
-                    let its = self.animals.all.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
-                    let set_out = its.map(|a| (a.tag, a.pos.xz())).collect();
-                    Headway { set_out, ..Headway::new(spot, ticks) }
-                });
+                let mut headway = last.unwrap_or_else(|| Headway::new(spot, ticks));
                 // The middle itself may be in a cliff.
                 let room = room_for(all.len(), (ROOM, ROOM_EACH));
                 let looks = |to| {
@@ -309,29 +277,23 @@ impl Sim {
         spot.is_some_and(|spot| !self.world.is_loaded_at(spot.floor().as_ivec2()))
     }
 
-    /// A herd that leaves was held up for long, and gives up. Those of it that got no nearer since it set out are stuck: they're
-    /// a herd of their own from now on, which lives where it is and decides for itself. If all got nearer, something
-    /// holds up the whole herd, so it's all of them, and a few don't go on alone. Returns whether any go on.
+    /// A herd that leaves was held up for long, and gives up. Those of it that have no way off loaded land are stuck: they're a
+    /// herd of their own from now on, which lives where it is and decides for itself. Returns whether any others go on.
     fn part_from_stuck(&mut self, tag: u32) -> bool {
-        let Some(headway) = self.animals.headways.get(&tag) else { return true };
-        let its = || self.animals.all.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
-        let mut stuck: Vec<_> = its().filter(|a| headway.is_stuck(a.tag, a.pos.xz())).map(|a| (a.tag, a.pos)).collect();
-        let all = its().count();
-        if !goes_without(all - stuck.len(), stuck.len()) {
-            stuck = its().map(|a| (a.tag, a.pos)).collect();
-        }
-        let (Some(middle), Some(regions)) =
-            (Point::middle_of(stuck.iter().map(|s| s.1)), self.populations.regions_mut())
-        else {
-            return true;
-        };
-        let goes_on = stuck.len() < all;
+        let its = self.animals.all.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
+        let (tags, all): (Vec<_>, Vec<_>) = its.clone().map(|a| (a.tag, a.pos)).unzip();
+        let Some(gait) = its.map(|a| Animal::at(a.kind, a.pos).gait()).next() else { return true };
+        let (is_stuck, looked) = self.world.are_shut_in(&gait, &all);
+        self.animals.looks.set(self.animals.looks.get() + looked);
+        let stuck: HashMap<u32, Point> =
+            tags.into_iter().zip(all).zip(is_stuck).filter(|one| one.1).map(|one| one.0).collect();
+        let goes_on =
+            self.animals.all.iter().any(|a| a.keeps_to_herd() && a.herd == Some(tag) && !stuck.contains_key(&a.tag));
+        let Some(middle) = Point::middle_of(stuck.values().copied()) else { return true };
+        let Some(regions) = self.populations.regions_mut() else { return true };
         let Some(new) = regions.settle(tag, stuck.len() as u32, goes_on, middle.xz()) else { return true };
-        let stuck: HashSet<u32> = stuck.into_iter().map(|s| s.0).collect();
-        let mut its: Vec<_> =
-            self.animals.all.iter_mut().filter(|a| a.keeps_to_herd() && a.herd == Some(tag)).collect();
-        its.iter_mut().filter(|a| stuck.contains(&a.tag)).for_each(|a| a.herd = Some(new));
-        keep_young_with_mothers(its);
+        let its = self.animals.all.iter_mut().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
+        its.filter(|a| stuck.contains_key(&a.tag)).for_each(|a| a.herd = Some(new));
         goes_on
     }
 
@@ -657,33 +619,26 @@ mod tests {
 
     #[test]
     fn those_that_are_stuck_become_a_herd_of_their_own_and_none_are_lost() {
-        // Of five that leave, so many got no nearer when they were held up. How many are in each herd then, and whether it
-        // still leaves.
+        // Of five that leave, so many are up on pillars. How many are in each herd then, and whether it still leaves.
         let parts = |stuck: usize| {
             let (mut sim, tag) = walk(herd(3.0), 400.0, 0.0);
+            while !sim.world.is_settled() {
+                sim.stream();
+            }
             (1..).zip(&mut sim.animals.all).for_each(|(i, a)| a.tag = i);
-            sim.gather_herds();
-            for (i, a) in sim.animals.all.iter_mut().enumerate() {
-                a.pos += Vec3::X * if i < stuck { 0.0 } else { 2.0 * GAINS };
+            for i in 0..stuck {
+                let foot = sim.animals.all[i].pos.floor().as_ivec3();
+                (0..12).for_each(|y| sim.world.set(foot + IVec3::Y * y, Block::Stone));
+                sim.animals.all[i].pos += Vec3::Y * 12.0;
             }
             let goes_on = sim.part_from_stuck(tag);
-            let mut parts: Vec<_> = sim.populations.regions().unwrap().herds.iter().map(|h| h.tag).collect();
-            parts.retain(|tag| !of(&sim, *tag).is_empty());
-            let parts: Vec<_> = parts.into_iter().map(|t| (of(&sim, t).len(), sim.is_leaving(t))).collect();
-            assert_eq!(parts.iter().map(|p| p.0).sum::<usize>(), 5);
-            (goes_on, parts)
+            let herds = &sim.populations.regions().unwrap().herds;
+            let parts = herds.iter().map(|h| (of(&sim, h.tag).len(), sim.is_leaving(h.tag)));
+            (goes_on, parts.collect::<Vec<_>>())
         };
+        assert_eq!(parts(0), (true, vec![(5, true)]));
         assert_eq!(parts(2), (true, vec![(3, true), (2, false)]));
-        assert_eq!(parts(3), (false, vec![(5, false)]), "too few got on");
         assert_eq!(parts(5), (false, vec![(5, false)]));
-        assert_eq!(parts(0), (false, vec![(5, false)]), "something holds all of them up");
-    }
-
-    #[test]
-    fn most_of_a_herd_or_enough_for_one_go_on_without_the_rest() {
-        let goes = [(0, 5), (5, 0), (1, 3), (2, 3), (3, 2), (9, 20), (10, 20)];
-        let goes = goes.map(|(got_on, stuck)| goes_without(got_on, stuck));
-        assert_eq!(goes, [false, false, false, false, true, false, true]);
     }
 
     #[test]

@@ -145,6 +145,36 @@ impl World {
         self.chunks.is_loaded(&ChunkPos::of_block(column.x, column.y))
     }
 
+    /// Whether an area is where loaded land ends.
+    fn is_edge(&self, key: Key, area: &Area) -> bool {
+        let is_out = |side: usize| {
+            let next = ChunkPos::new(key.0.x + SIDES[side].0, key.0.z + SIDES[side].1);
+            area.touches(side) && !self.chunks.is_loaded(&next)
+        };
+        (0..SIDES.len()).any(is_out)
+    }
+
+    /// Which of some areas are shut in: no way leads from them to where loaded land ends, nor to one from where it does. It
+    /// looks at so many for each, and if there are more, it can't tell, so that one isn't. Also returns how many it looked at.
+    pub(crate) fn shut_in(&self, gait: &Gait, all: impl Iterator<Item = Key>, most: usize) -> (HashSet<Key>, usize) {
+        let (mut shut, mut open, mut looked) = (HashSet::default(), HashSet::default(), 0);
+        for start in all {
+            if shut.contains(&start) || open.contains(&start) {
+                continue;
+            }
+            let is_goal = |key: Key, area: &Area| open.contains(&key) || self.is_edge(key, area);
+            let crossing = self.cross(gait, start, is_goal, |_, _| 0.0, most);
+            looked += crossing.looked;
+            if crossing.arrives || !crossing.knows {
+                open.extend(crossing.way);
+                open.insert(start);
+            } else {
+                shut.insert(start);
+            }
+        }
+        (shut, looked)
+    }
+
     /// The areas on the way from one to so near a point, among at most so many. If nothing is known of the land there, it ends
     /// where that begins, as if the rest was straight.
     pub(crate) fn cross_to(&self, gait: &Gait, start: Key, to: Flat, near_it: f32, most: usize) -> Crossing {
@@ -155,14 +185,7 @@ impl World {
             let goal = IVec3::new(goal.x, low.y, goal.y);
             apart((low, high), (goal, goal))
         };
-        let is_edge = |key: Key, area: &Area| {
-            let is_out = |side: usize| {
-                let next = ChunkPos::new(key.0.x + SIDES[side].0, key.0.z + SIDES[side].1);
-                area.touches(side) && !self.chunks.is_loaded(&next)
-            };
-            (0..SIDES.len()).any(is_out)
-        };
-        let is_goal = |key: Key, area: &Area| far(key, area) <= near_it || leaves && is_edge(key, area);
+        let is_goal = |key: Key, area: &Area| far(key, area) <= near_it || leaves && self.is_edge(key, area);
         self.cross(gait, start, is_goal, far, most)
     }
 }
@@ -192,6 +215,20 @@ mod tests {
     fn way(world: &World, y: i32) -> Option<Vec<Flat>> {
         let from = crate::paths::center(IVec3::new(-10, y, 0));
         world.way_over_land(&Animal::at(Kind::Deer, from).gait(), from, Vec2::new(10.0, 0.0).into(), 1.0).0
+    }
+
+    #[test]
+    fn only_those_with_no_way_to_the_end_of_loaded_land_are_shut_in() {
+        let (mut world, y) = floor();
+        // A pen in the middle.
+        let ring = (-4..=4).flat_map(|i| [(i, -4), (i, 4), (-4, i), (4, i)]);
+        for (x, z) in ring {
+            (0..4).for_each(|up| world.put(IVec3::new(x, y + up, z), Block::Stone));
+        }
+        let at = |x: i32| crate::paths::center(IVec3::new(x, y, 0));
+        let gait = Animal::at(Kind::Deer, at(0)).gait();
+        let is_shut_in = world.are_shut_in(&gait, &[at(0), at(2), at(8), at(12)]).0;
+        assert_eq!(is_shut_in, [true, true, false, false]);
     }
 
     #[test]
