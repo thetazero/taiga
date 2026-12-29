@@ -44,7 +44,7 @@ const STRIDE: f32 = 1.4;
 const CREAKS: u32 = 5;
 
 /// The heat that it gives off, per second: like this many campfires, with a minus sign.
-const HEAT: f32 = -5.0 * FIRE_HEAT;
+const HEAT: f32 = -2.5 * FIRE_HEAT;
 
 /// Closer than this, in blocks, nothing draws it more.
 const DRAWN: f32 = 4.0;

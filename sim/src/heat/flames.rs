@@ -33,6 +33,12 @@ const NEGLIGIBLE: f32 = 0.001;
 /// The closest that something can be to a flame, in blocks.
 const CLOSEST: f32 = 0.5;
 
+/// How much of the heat of something with a flame it radiates. What's cold, like frost walkers and the breath of dragons,
+/// radiates all of it: that's how it's felt outdoors, where there's no air to cool.
+pub(super) fn radiates(heat: f32) -> f32 {
+    if heat < 0.0 { heat } else { RADIATED * heat }
+}
+
 /// Something that radiates.
 #[derive(Clone, Copy)]
 pub(super) struct Flame {
@@ -237,6 +243,11 @@ mod tests {
         cells(-5, 6).for_each(|c| world.set(fire + c, Block::Air));
         let flames = vec![Flame { at: Point::from(fire.as_vec3() + 0.5), radiates: 100.0 }];
         (world, fire, Heat { flames, ..Heat::default() })
+    }
+
+    #[test]
+    fn fires_radiate_most_of_their_heat_and_what_is_cold_all_of_it() {
+        assert_eq!([100.0, 0.0, -100.0].map(radiates), [RADIATED * 100.0, 0.0, -100.0]);
     }
 
     #[test]

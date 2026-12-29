@@ -98,7 +98,7 @@ const BEATS: f32 = 1.7;
 
 /// The heat of a breath of cold, per second, for one as big as a bear: like so many fires, with a minus sign. It's spread
 /// over so many places along the way.
-const COLD: f32 = -12.0 * FIRE_HEAT;
+const COLD: f32 = -6.0 * FIRE_HEAT;
 const COLDS: u8 = 8;
 
 /// How fast ice is thrown and falls, in blocks per second, and per second squared, and after how many seconds it's gone.
