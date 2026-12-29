@@ -598,9 +598,9 @@ pub struct Animal {
     pub(crate) drives_out: Option<Lair>,
     #[serde(skip)]
     pub(crate) gives_way: f32,
-    /// Where a dragon under a roof gets out, if there's a way, and for how many more seconds it doesn't look again.
+    /// How a dragon gets out from under a roof.
     #[serde(skip)]
-    pub(crate) way_out: (Option<Point>, f32),
+    pub(crate) way_out: crate::dragons::WayOut,
     /// Whether it gave way to one that came to drive it out of its nest.
     #[serde(skip)]
     pub(crate) gives_up_nest: bool,
