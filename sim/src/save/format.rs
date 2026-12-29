@@ -325,6 +325,8 @@ taiga_chunks::saved! {
         loaded: Vec<f32>,
         full: Vec<f32>,
         loaded_full: Vec<f32>,
+        /// How many blocks of branches beavers banked there, also on the piles that were loaded.
+        bank: f32,
     }
     /// It goes through the regions with these chunks, and is around `spot`.
     SavedHerd { kind: Name, tag: u32, size: f32, route: Vec<u32>, along: u32, spot: Option<u32>, }
@@ -340,11 +342,6 @@ taiga_chunks::saved! {
         /// Older saves don't say. A cave must not cave in, so any den of a bear is taken for one then.
         cave: Option<bool>, tunnel: bool, }
     Lodge { middle: IVec3, out: IVec3,
-        /// Only of older saves: how many blocks of branches it has, how many of them are in the world, if it's there at all,
-        /// which they may not say, and whether it was yet to be put there, or changed.
-        pile: f32, shown: Option<(u32, u32)>, outdated: bool,
-        /// How much of the top block of its pile is eaten.
-        eaten: Option<f32>,
         /// Whether they're still building it.
         unfinished: bool,
         /// When its land was last loaded, unless it was as this was saved.

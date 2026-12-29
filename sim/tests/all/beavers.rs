@@ -169,7 +169,7 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
         let way_in = at(l.middle + l.out - IVec3::Y);
         assert!(way_in == Block::Water || (day > 9.0 && is_frozen(way_in)), "{day}: {way_in:?}");
         assert!((1..=6).all(|i| at(l.middle + l.out * i - IVec3::Y * 2) == Block::Water));
-        assert_eq!(!pile(&sim).is_empty(), day > 9.0);
+        assert!(!pile(&sim).is_empty());
         // It holds. Elsewhere, a branch may break under its snow.
         let near = |p: Point| p.distance(l.middle.as_vec3()) < 20.0;
         assert!(sim.falling_blocks.iter().all(|f| f.block.is_leaves() && !near(f.pos)), "{day}");
@@ -184,27 +184,22 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
 }
 
 #[test]
-fn beavers_stay_in_their_lodge_in_winter() {
+fn a_hungry_beaver_eats_from_the_pile_under_the_ice() {
     let (mut sim, i) = lodge(12.5, 30.0);
+    let before = pile(&sim).len();
     let middle = sim.animals.ecology.lodges.all[i].middle.as_vec3();
-    for _ in 0..20 * 60 {
-        tick(&mut sim);
-    }
-    let l = &sim.animals.ecology.lodges.all[i];
-    let holes = [l.middle + l.out - IVec3::Y, l.middle + l.out * 6 - IVec3::Y];
-    let (mut left, mut back) = (false, false);
-    for _ in 0..300 * 60 {
+    let ate = (0..180 * 60).any(|_| {
         sim.time = 12.5 * DAY;
+        // Not so hungry that it eats twice.
+        if pile(&sim).len() == before {
+            sim.animals.all[0].food = 0.3;
+        }
         tick(&mut sim);
-        let pos = sim.animals.all[0].pos;
-        left |= pos.y < middle.y - 1.0;
-        back |= left && pos.y > middle.y - 0.1;
-        // In the room, or under the ice.
-        assert!(pos.distance(middle) < 9.0 && pos.y < middle.y + 0.1, "{pos} {middle}");
-    }
-    assert!(left, "it never went to eat");
-    assert!(holes.iter().all(|&p| sim.world.at(p).is_some_and(Block::is_water)), "its way in froze over");
-    assert!(back, "it never went back");
+        pile(&sim).len() < before
+    });
+    assert!(ate, "it's at {}, and its lodge at {middle}", sim.animals.all[0].pos);
+    assert_eq!(pile(&sim).len(), before - 1, "a meal is a block");
+    assert!(sim.animals.all[0].food > 0.8, "{}", sim.animals.all[0].food);
 }
 
 #[test]

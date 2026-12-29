@@ -100,6 +100,7 @@ impl Regions {
             loaded: self.shares_to_save(i),
             full: region.full.to_vec(),
             loaded_full: self.loaded_full_to_save(i),
+            bank: region.bank,
         });
         let herds = self.herds.iter().map(|herd| SavedHerd {
             kind: KINDS[herd.kind].name.into(),
@@ -179,8 +180,10 @@ impl Regions {
                 region.has[food] = region.full[food] * out.or(loaded).unwrap_or(0.0);
             }
         }
+        self.all.iter_mut().for_each(|region| region.bank = 0.0);
         for &(at, saved) in &regions {
             let region = &mut self.all[at];
+            region.bank += saved.bank;
             for (kind, count) in kinds.iter().zip(&saved.animals).filter_map(|(k, count)| Some(((*k)?, count))) {
                 let all = region.count(kind) + count;
                 region.set_count(kind, all);

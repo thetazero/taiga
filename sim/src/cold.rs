@@ -114,8 +114,8 @@ impl Sim {
             return;
         }
         let has_bed = animal.life.tame && animal.bed.is_some();
-        animal.keeps_in =
-            (has_bed || animal.kind.shelters()) && self.weather().outdoors(animal.pos) < animal.stands_cold();
+        animal.keeps_in = (has_bed || animal.kind.shelters() || self.has_open_lodge(animal))
+            && self.weather().outdoors(animal.pos) < animal.stands_cold();
         self.mind_cold_bed(animal);
         let days = TICK_RATE as f32 * TICK / DAY as f32;
         animal.chill(self.feels(animal.middle()), days);
