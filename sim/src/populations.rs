@@ -432,7 +432,7 @@ impl Populations {
             let Some(chunk) = world.chunk(pos) else { continue };
             let (has, holds) = honey.get(&pos).copied().unwrap_or_default();
             let borne = || with_honey(world.borne_in(pos, chunk), holds);
-            regions.read_chunk(pos, with_honey(world.standing_in(pos, chunk), has), borne);
+            regions.read_chunk(pos, with_honey(world.standing_in(pos, chunk), has), world.woods_in(pos), borne);
         }
     }
 
@@ -807,9 +807,10 @@ impl Sim {
                 fresh.insert(pos);
             } else if let Some(was) = was {
                 if regions.is_read(pos) {
-                    let (world, has) = (&self.world, honey.get(&pos).map_or(0.0, |honey| honey.0));
-                    regions
-                        .read_chunk(pos, with_honey(world.standing_in(pos, &was), has), || world.borne_in(pos, &was));
+                    let (world, (has, holds)) = (&self.world, honey.get(&pos).copied().unwrap_or_default());
+                    let stands = with_honey(world.standing_in(pos, &was), has);
+                    let borne = || with_honey(world.borne_in(pos, &was), holds);
+                    regions.read_chunk(pos, stands, world.woods_in(pos), borne);
                 }
                 regions.unload(pos, []);
             }
@@ -1327,6 +1328,31 @@ mod tests {
         go(&mut sim, x + 2000.0);
         let missing = uncut - has(&sim);
         assert!(!sim.world.chunks.is_loaded(&here) && (missing / cut - 1.0).abs() < 0.1, "{cut} {missing}");
+    }
+
+    #[test]
+    fn a_felled_forest_feeds_fewer_once_nobody_is_there() {
+        const ON_TREES: [Food; 5] = [Food::Cones, Food::Buds, Food::Nuts, Food::Acorns, Food::Caterpillars];
+        let mut sim = crate::made::sim(1, 3);
+        (sim.time, sim.animals.spawning) = (14.5 * DAY, false);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        let x = sim.player.pos.x.raw();
+        go(&mut sim, x);
+        let around = chunk_of(sim.player.pos.xz()).within(1).into_iter();
+        let here = around.max_by_key(|pos| sim.world.trees_in_chunk(*pos).len()).unwrap();
+        let most = |sim: &Sim| ON_TREES.map(|food| sim.populations.regions().unwrap().most_at(here, food));
+        sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
+        assert!(sim.populations.regions().unwrap().is_read(here));
+        assert!(most(&sim).iter().all(|kcal| *kcal > 0.0), "{:?}", most(&sim));
+        // Also those beside it, whose branches hang over it. It's only seen as the land unloads.
+        for pos in here.within(1) {
+            sim.world.trees_in_chunk(pos).iter().for_each(|tree| sim.world.take_away(tree));
+        }
+        go(&mut sim, x + 2000.0);
+        assert_eq!(most(&sim), [0.0; 5]);
+        go(&mut sim, x);
+        sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
+        assert_eq!(most(&sim), [0.0; 5], "nor do they come back with someone");
     }
 
     #[test]

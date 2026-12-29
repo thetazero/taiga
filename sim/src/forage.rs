@@ -7,7 +7,7 @@ use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
 use crate::feeding::TREE;
 use crate::generate::{
     Lie, MUSHROOM_SHARE, Species, TREE_CELL, Tree, WATER_LEVEL, berries, lie_for_plants, reed_share, sedge_share,
-    shrub_share,
+    shrub_share, wooded_by,
 };
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
@@ -284,6 +284,11 @@ impl World {
         let with_bark = trees.iter().filter(|t| has_bark(t) && !self.forage.is_stripped(t.foot())).count();
         add_trees(&mut all, trees.iter().filter(|t| is_for_beavers(t)).count() as f32, with_bark as f32);
         all
+    }
+
+    /// How wooded a chunk is now: see `wooded_by`.
+    pub(crate) fn woods_in(&self, pos: ChunkPos) -> f32 {
+        wooded_by(self.trees_in_chunk(pos).iter().filter(|t| t.species != Species::Dead).count())
     }
 
     /// How much of each there could be, going by its ground and trees as they are now.
@@ -599,16 +604,20 @@ mod tests {
 
     #[test]
     fn about_as_many_trees_stand_on_new_land_as_it_seems() {
-        let (mut seems, mut stand) = ([0.0; 3], [0.0; 3]);
+        let (mut seems, mut stand, mut looks) = ([0.0; 3], [0.0; 3], 0.0);
         for i in 0..1500 {
             let (cell_x, cell_z) = (i % 40 * 11, i / 40 * 13);
             let lie = lie_for_plants(1, cell_x * TREE_CELL + 1, cell_z * TREE_CELL + 1);
+            looks += crate::generate::glimpse(1, cell_x * TREE_CELL + 1, cell_z * TREE_CELL + 1).wooded;
             seems.iter_mut().zip([lie.trees, lie.living, lie.barked]).for_each(|(all, share)| *all += share);
             let Some(tree) = crate::generate::tree(1, cell_x, cell_z) else { continue };
             let is = [true, is_for_beavers(&tree), has_bark(&tree)];
             stand.iter_mut().zip(is).for_each(|(all, is)| *all += f32::from(is));
         }
         assert!(stand[0] > 100.0, "{stand:?}");
+        // Or there'd be more or less food on trees once someone was there.
+        let wooded = wooded_by(stand[1] as usize) * (SIZE * SIZE / TREE_CELL / TREE_CELL) as f32 / 1500.0;
+        assert!((wooded / (looks / 1500.0) - 1.0).abs() < 0.2, "{wooded}");
         for (i, off) in [0.2, 0.2, 0.3].into_iter().enumerate() {
             assert!(f32::abs(seems[i] / stand[i] - 1.0) < off, "{seems:?} {stand:?}");
         }

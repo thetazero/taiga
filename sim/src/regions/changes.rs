@@ -580,7 +580,7 @@ mod tests {
         for pos in half() {
             real += world.load(pos, |_| true).len();
             let foods = |share: f32| std::array::from_fn(|food| most(food) * share);
-            world.read_chunk(pos, foods(0.25), || foods(1.0));
+            world.read_chunk(pos, foods(0.25), 1.0, || foods(1.0));
         }
         world.sum_up();
         world.set_share(0, Food::Nuts as usize, 0.5);

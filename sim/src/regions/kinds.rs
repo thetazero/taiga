@@ -87,6 +87,11 @@ impl Food {
             Food::Grass | Food::Twigs | Food::Trees | Food::Berries | Food::Honey | Food::Fungi | Food::Cones
         )
     }
+
+    /// Whether it isn't seen, but there's more or less of it the more trees there are.
+    pub fn is_by_woods(self) -> bool {
+        matches!(self, Food::Buds | Food::Nuts | Food::Acorns | Food::Caterpillars | Food::SmallSeeds)
+    }
 }
 
 /// Those by name, about how much of each grows in a year where it grows best, in kcal per square meter, and whether it's in
