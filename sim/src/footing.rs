@@ -11,14 +11,14 @@ use crate::World;
 use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns, nth_column};
 use crate::chunk_manager::{ChunkEvent, ChunkListener};
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::paths::Gait;
 use crate::vitals::SAFE_FALL;
 use crate::ways::SIDES;
 use glam::IVec3;
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock};
 
 /// How far up in the topmost block of water they swim.
 const AFLOAT: f32 = 0.55;
@@ -246,6 +246,13 @@ impl Area {
     }
 }
 
+impl Gait {
+    pub fn build(&self) -> Build {
+        let room = ((self.tall - SPARE) * TIERS).ceil() as i32;
+        (room, [self.leaps, self.leaps_out].map(f32::to_bits), [self.wet.is_some(), self.fits_flaps])
+    }
+}
+
 /// Whether something this tall may fit under so much room, in `TIERS`: that's rounded down, and doesn't go up to the tallest.
 fn is_roomy(room: u8, tall: f32) -> bool {
     room == MOST_ROOM || fits(f32::from(room + 1) / TIERS, tall)
@@ -347,10 +354,16 @@ struct Known {
     links: OnceLock<Vec<Link>>,
 }
 
+/// What of a gait matters for which areas and links it takes: its room in `TIERS`, how far it leaps on land and out of water,
+/// and whether it goes into water and through flaps.
+pub(crate) type Build = (i32, [u32; 2], [bool; 2]);
+
 /// What's known of the loaded chunks.
 #[derive(Default)]
 pub(crate) struct Footing {
     chunks: HashMap<ChunkPos, Known>,
+    /// The areas that are known to lead on far, for each build, until any links change: see `overland::Ledges`.
+    pub open: Mutex<HashMap<Build, HashSet<(ChunkPos, u16)>>>,
     /// Those that nobody looked at since they were loaded.
     next: VecDeque<ChunkPos>,
     /// Those whose links aren't known anymore, as something changed there or beside them.
@@ -364,6 +377,7 @@ fn neighbor(pos: ChunkPos, side: usize) -> ChunkPos {
 impl Footing {
     /// The links from and to a chunk are others now.
     fn unlink(&mut self, pos: ChunkPos) {
+        self.open.get_mut().expect("nobody panicked with it").clear();
         for pos in (0..SIDES.len()).map(|side| neighbor(pos, side)).chain([pos]) {
             if self.chunks.get_mut(&pos).is_some_and(|known| known.links.take().is_some()) {
                 self.again.push_back(pos);

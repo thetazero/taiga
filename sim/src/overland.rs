@@ -10,8 +10,9 @@ use crate::torus::near;
 use crate::ways::SIDES;
 use crate::{Flat, World};
 use glam::{IVec2, IVec3};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::cmp::Reverse;
+use std::collections::hash_map::Entry;
 use std::collections::{BinaryHeap, VecDeque};
 
 /// An area, by its chunk and which of those there it is.
@@ -40,8 +41,6 @@ pub(crate) fn apart((low, high): (IVec3, IVec3), (to_low, to_high): (IVec3, IVec
 pub(crate) struct Ledges<'a> {
     world: &'a World,
     gait: &'a Gait,
-    /// The areas that are known to lead on far enough.
-    open: RefCell<HashSet<Key>>,
     /// How many areas were looked at.
     pub looked: Cell<usize>,
 }
@@ -51,7 +50,7 @@ const LEDGE: usize = 200;
 
 impl<'a> Ledges<'a> {
     pub fn new(world: &'a World, gait: &'a Gait) -> Self {
-        Self { world, gait, open: RefCell::default(), looked: Cell::default() }
+        Self { world, gait, looked: Cell::default() }
     }
 
     /// Whether it doesn't go from one area down to another, as it wouldn't get back.
@@ -64,7 +63,10 @@ impl<'a> Ledges<'a> {
     /// All the areas that it gets to from one, if they're few, there's no unloaded land beside them, and the one to get `back`
     /// to isn't among them.
     pub fn around(&self, start: Key, back: Option<Key>) -> Option<HashSet<Key>> {
-        let (mut seen, mut next) = (HashSet::from_iter([start]), VecDeque::from([start]));
+        let mut all = self.world.footing.open.lock().expect("nobody panicked with it");
+        let open = all.entry(self.gait.build()).or_default();
+        // Each with where it was got to from.
+        let (mut seen, mut next) = (HashMap::from_iter([(start, start)]), VecDeque::from([start]));
         while let Some(key) = next.pop_front() {
             self.looked.set(self.looked.get() + 1);
             let here = self.world.area(key)?;
@@ -72,21 +74,27 @@ impl<'a> Ledges<'a> {
                 let beside = ChunkPos::new(key.0.x + SIDES[side].0, key.0.z + SIDES[side].1);
                 here.touches(side) && !self.world.chunks.is_loaded(&beside)
             };
-            let leads_on = seen.len() >= LEDGE || self.open.borrow().contains(&key) || (0..SIDES.len()).any(is_out);
-            if leads_on {
-                self.open.borrow_mut().insert(start);
+            if open.contains(&key) || (0..SIDES.len()).any(is_out) {
+                // So are all on the way there.
+                let before = |key: &Key| Some(seen[key]).filter(|from| from != key);
+                open.extend(std::iter::successors(Some(key), before));
+                return None;
+            }
+            if seen.len() >= LEDGE {
+                open.insert(start);
                 return None;
             }
             for (to, _) in self.world.leads_to(self.gait, key, here) {
                 if back == Some(to) {
                     return None;
                 }
-                if seen.insert(to) {
+                if let Entry::Vacant(new) = seen.entry(to) {
+                    new.insert(key);
                     next.push_back(to);
                 }
             }
         }
-        Some(seen)
+        Some(seen.into_keys().collect())
     }
 }
 
