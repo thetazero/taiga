@@ -260,9 +260,9 @@ mod tests {
         let own = |name: &str| Settings { advancements: Some(name.into()), ..Settings::default() };
         let read = |settings: &Settings| settings.advancements(&folder.join(FILE));
         assert_eq!(read(&Settings::default()), Ok(Advancements::default()));
-        std::fs::write(folder.join("none.json"), r#"{"advancements": []}"#).unwrap();
+        std::fs::write(folder.join("none.json"), r#"{"lines": []}"#).unwrap();
         std::fs::write(folder.join("wrong.json"), "{}").unwrap();
-        assert!(read(&own("none.json")).unwrap().all().is_empty());
+        assert!(read(&own("none.json")).unwrap().lines().is_empty());
         assert!(["wrong.json", "typo.json"].iter().all(|name| read(&own(name)).unwrap_err().contains(name)));
         std::fs::remove_dir_all(folder).unwrap();
     }

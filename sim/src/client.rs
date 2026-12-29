@@ -2785,8 +2785,7 @@ mod tests {
         party.play(0.5);
         let smelted = party.all.iter_mut().map(|friend| {
             let [Answer::Stats(feats)] = &friend.client.answers()[..] else { panic!("that's not what was asked") };
-            let earned = feats.advancements.iter().filter(|(_, has)| *has).count();
-            (feats.stats.total(Stat::Smelted, None), earned)
+            (feats.stats.total(Stat::Smelted, None), feats.earned.len())
         });
         assert!(smelted.eq([(0.0, 0), (1.0, 1)]));
     }

@@ -3,15 +3,20 @@
 //!
 //! A player who has one is known by its name. So one that's new is earned at once by whoever has done what it takes.
 
-use crate::stats::{Stat, Stats};
+use crate::stats::{By, Stat, Stats};
 use crate::{Item, Sim};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 const DEFAULT: &str = include_str!("advancements.json");
 /// The most letters in the name of one, so that it fits on the screen.
 pub const LONGEST_ADVANCEMENT: usize = 26;
+/// The same for a line of them.
+pub const LONGEST_LINE: usize = 16;
+/// How many of a line can be side by side, so that they fit in the smallest window.
+pub const MOST_ABREAST: usize = 3;
 /// The most items that one gives of a kind.
 const MOST_GIVEN: u32 = 1000;
 
@@ -27,6 +32,9 @@ pub struct Goal {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Advancement {
     pub name: String,
+    pub icon: Item,
+    /// Which of its line it's shown under. It can be earned before that one.
+    pub after: Option<usize>,
     /// All of these have to be reached.
     pub when: Vec<Goal>,
     pub gives: Vec<(Item, u32)>,
@@ -34,9 +42,39 @@ pub struct Advancement {
     pub announce: bool,
 }
 
+/// Some that lead from one to the next.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Line {
+    pub name: String,
+    pub icon: Item,
+    pub advancements: Vec<Advancement>,
+}
+
+impl Line {
+    /// Where each is shown: how far across, where 1 is as wide as one of them, and how many are above it.
+    pub fn places(&self) -> Vec<(f32, usize)> {
+        /// Those under it go first, side by side, and it's in the middle above them.
+        fn put(line: &Line, i: usize, down: usize, places: &mut [(f32, usize)], next: &mut f32) {
+            let under: Vec<_> = (i + 1..places.len()).filter(|&j| line.advancements[j].after == Some(i)).collect();
+            under.iter().for_each(|&j| put(line, j, down + 1, places, next));
+            let across = match under[..] {
+                [first, .., last] => (places[first].0 + places[last].0) / 2.0,
+                [only] => places[only].0,
+                [] => std::mem::replace(next, *next + 1.0),
+            };
+            places[i] = (across, down);
+        }
+        let (mut places, mut next) = (vec![(0.0, 0); self.advancements.len()], 0.0);
+        for (i, _) in self.advancements.iter().enumerate().filter(|(_, one)| one.after.is_none()) {
+            put(self, i, 0, &mut places, &mut next);
+        }
+        places
+    }
+}
+
 /// All that can be earned in a world, in the order that they're shown in.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Advancements(Arc<Vec<Advancement>>);
+pub struct Advancements(Arc<Vec<Line>>);
 
 /// A file of them. What isn't known in it is probably a typo.
 #[derive(Deserialize)]
@@ -45,6 +83,14 @@ struct Written {
     /// For those that don't say.
     #[serde(default = "yes")]
     announce: bool,
+    lines: Vec<WrittenLine>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenLine {
+    name: String,
+    icon: String,
     advancements: Vec<WrittenOne>,
 }
 
@@ -52,6 +98,8 @@ struct Written {
 #[serde(deny_unknown_fields)]
 struct WrittenOne {
     name: String,
+    icon: Option<String>,
+    after: Option<String>,
     when: Vec<WrittenGoal>,
     #[serde(default)]
     gives: Vec<WrittenGift>,
@@ -82,6 +130,31 @@ fn one() -> u32 {
     1
 }
 
+fn item(name: &str) -> Result<Item, String> {
+    Item::named(name).ok_or_else(|| format!("there's no item \"{name}\""))
+}
+
+fn check_name(name: &str, longest: usize) -> Result<(), String> {
+    let fits = !name.trim().is_empty() && name.chars().count() <= longest;
+    fits.then_some(()).ok_or_else(|| format!("a name needs 1 to {longest} letters"))
+}
+
+impl WrittenLine {
+    fn read(self, announce: bool) -> Result<Line, String> {
+        check_name(&self.name, LONGEST_LINE)?;
+        let mut line = Line { icon: item(&self.icon)?, name: self.name, advancements: Vec::new() };
+        for one in self.advancements {
+            let name = one.name.clone();
+            let one = one.read(announce, &line).map_err(|error| format!("\"{name}\": {error}"))?;
+            line.advancements.push(one);
+        }
+        if line.places().iter().any(|&(across, _)| across > (MOST_ABREAST - 1) as f32) {
+            return Err(format!("more than {MOST_ABREAST} are side by side in it"));
+        }
+        Ok(line)
+    }
+}
+
 impl WrittenGoal {
     fn read(self) -> Result<Goal, String> {
         let Self { stat: name, of, reaches } = self;
@@ -100,24 +173,33 @@ impl WrittenGoal {
 }
 
 impl WrittenOne {
-    fn read(self, announce: bool) -> Result<Advancement, String> {
-        let Self { name, when, gives, announce: own } = self;
-        if name.trim().is_empty() || name.chars().count() > LONGEST_ADVANCEMENT {
-            return Err(format!("a name needs 1 to {LONGEST_ADVANCEMENT} letters"));
-        }
+    /// `line` has those before it.
+    fn read(self, announce: bool, line: &Line) -> Result<Advancement, String> {
+        let Self { name, icon, after, when, gives, announce: own } = self;
+        check_name(&name, LONGEST_ADVANCEMENT)?;
         if when.is_empty() {
             return Err("it doesn't say when it's earned".into());
         }
-        let gift = |WrittenGift { item, count }: WrittenGift| {
+        // Or it's shown as what it's about, if that's an item.
+        let about = when.iter().filter(|goal| Stat::named(&goal.stat).is_some_and(|stat| stat.by() == By::Item));
+        let about = about.filter_map(|goal| Item::named(goal.of.as_ref()?)).next();
+        let icon = icon.map_or(Ok(about.unwrap_or(line.icon)), |icon| item(&icon))?;
+        let after = after.map(|after| {
+            let before = line.advancements.iter().position(|one| one.name == after);
+            before.ok_or_else(|| format!("there's no \"{after}\" before it in its line"))
+        });
+        let gift = |WrittenGift { item: name, count }: WrittenGift| {
             if !(1..=MOST_GIVEN).contains(&count) {
                 return Err(format!("it can give 1 to {MOST_GIVEN} of an item"));
             }
-            Ok((Item::named(&item).ok_or_else(|| format!("there's no item \"{item}\""))?, count))
+            Ok((item(&name)?, count))
         };
         Ok(Advancement {
             when: when.into_iter().map(WrittenGoal::read).collect::<Result<_, _>>()?,
             gives: gives.into_iter().map(gift).collect::<Result<_, _>>()?,
             announce: own.unwrap_or(announce),
+            after: after.transpose()?,
+            icon,
             name,
         })
     }
@@ -139,23 +221,28 @@ impl Default for Advancements {
 }
 
 impl Advancements {
-    pub fn all(&self) -> &[Advancement] {
+    pub fn all(&self) -> impl Iterator<Item = &Advancement> {
+        self.0.iter().flat_map(|line| &line.advancements)
+    }
+
+    pub fn lines(&self) -> &[Line] {
         &self.0
     }
 
     fn parse(text: &str) -> Result<Self, String> {
         // Some editors on Windows put that at the start.
         let written: Written = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
-        let mut all: Vec<Advancement> = Vec::new();
-        for one in written.advancements {
-            let name = one.name.clone();
-            let one = one.read(written.announce).map_err(|error| format!("\"{name}\": {error}"))?;
-            if all.iter().any(|other| other.name == name) {
-                return Err(format!("there are two called \"{name}\""));
-            }
-            all.push(one);
+        let mut lines = Vec::new();
+        for line in written.lines {
+            let name = line.name.clone();
+            lines.push(line.read(written.announce).map_err(|error| format!("\"{name}\": {error}"))?);
         }
-        Ok(Self(Arc::new(all)))
+        let all = Self(Arc::new(lines));
+        let mut names = BTreeSet::new();
+        match all.all().find(|one| !names.insert(&one.name)) {
+            Some(again) => Err(format!("there are two called \"{}\"", again.name)),
+            None => Ok(all),
+        }
     }
 
     /// Those in this file.
@@ -170,8 +257,10 @@ impl Advancements {
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 pub struct Feats {
     pub stats: Stats,
-    /// All that there are, and whether they have each.
-    pub advancements: Vec<(Advancement, bool)>,
+    /// All that there are.
+    pub lines: Vec<Line>,
+    /// What those that they have are called.
+    pub earned: BTreeSet<String>,
 }
 
 /// What everyone is told. In a world of their own, someone may not have chosen a name.
@@ -186,15 +275,13 @@ fn told(name: &str, is_alone: bool, advancement: &str) -> String {
 
 impl Sim {
     pub fn feats(&self) -> Feats {
-        let all = self.advancements.all().iter();
-        let advancements = all.map(|a| (a.clone(), self.earned.contains(&a.name))).collect();
-        Feats { stats: self.all_stats(), advancements }
+        Feats { stats: self.all_stats(), lines: self.advancements.lines().to_vec(), earned: self.earned.clone() }
     }
 
     /// Give the player what they've earned by now.
     pub(crate) fn earn(&mut self) {
         let all = self.advancements.clone();
-        for new in all.all().iter() {
+        for new in all.all() {
             if self.earned.contains(&new.name) || !new.is_reached(|stat, of| self.total(stat, of)) {
                 continue;
             }
@@ -216,14 +303,34 @@ mod tests {
     fn those_that_come_with_the_game_can_be_read() {
         let all = Advancements::default();
         let has = |stat, of: Option<&str>| {
-            all.all().iter().flat_map(|a| &a.when).any(|goal| goal.stat == stat && goal.of.as_deref() == of)
+            all.all().flat_map(|a| &a.when).any(|goal| goal.stat == stat && goal.of.as_deref() == of)
         };
         assert!(has(Stat::Around, Some("north to south")) && has(Stat::Killed, Some("ice dragon")));
-        assert!(has(Stat::Smelted, Some("copper ingot")) && all.all().iter().all(|a| a.announce));
+        assert!(has(Stat::Smelted, Some("copper ingot")) && all.all().all(|a| a.announce));
     }
 
     fn one(text: &str) -> Result<Advancements, String> {
-        Advancements::parse(&format!(r#"{{"advancements": [{text}]}}"#))
+        Advancements::parse(&format!(r#"{{"lines": [{{"name": "L", "icon": "stick", "advancements": [{text}]}}]}}"#))
+    }
+
+    fn walk(name: u8, after: Option<u8>) -> String {
+        let after = after.map(|after| format!(r#""after": "{}","#, after as char)).unwrap_or_default();
+        format!(r#"{{"name": "{}", {after} "when": [{{"stat": "walked", "reaches": 1}}]}}"#, name as char)
+    }
+
+    #[test]
+    fn those_that_come_after_one_are_side_by_side_under_it() {
+        let all = [(b'A', None), (b'B', Some(b'A')), (b'C', Some(b'B')), (b'D', Some(b'A')), (b'E', None)];
+        let all = one(&all.map(|(name, after)| walk(name, after)).join(",")).unwrap();
+        assert_eq!(all.lines()[0].places(), [(0.5, 0), (0.0, 1), (0.0, 2), (1.0, 1), (2.0, 0)]);
+    }
+
+    #[test]
+    fn each_has_an_icon_even_if_the_file_gives_none() {
+        let icon =
+            |goal: &str| one(&format!(r#"{{"name": "A", "when": [{goal}]}}"#)).unwrap().lines()[0].advancements[0].icon;
+        assert_eq!(icon(r#"{"stat": "crafted", "of": "bow", "reaches": 1}"#), Item::Bow);
+        assert_eq!(icon(r#"{"stat": "died", "reaches": 1}"#), Item::Stick);
     }
 
     #[test]
@@ -241,6 +348,8 @@ mod tests {
                 r#"{"name": "A", "when": [{"stat": "died", "reaches": 1}]}, {"name": "A", "when": [{"stat": "died", "reaches": 2}]}"#,
                 "two",
             ),
+            (r#"{"name": "A", "after": "B", "when": [{"stat": "died", "reaches": 1}]}"#, "before it"),
+            (&(b'A'..b'E').map(|c| walk(c, None)).collect::<Vec<_>>().join(","), "side by side"),
         ] {
             let error = one(wrong).unwrap_err();
             assert!(error.contains(why), "{error}");
@@ -275,6 +384,6 @@ mod tests {
         sim.earn();
         assert_eq!(sticks(&sim), before + 3);
         assert_eq!(sim.to_say, ["You earned an advancement: Both."]);
-        assert!(sim.feats().advancements.iter().all(|(_, has)| *has));
+        assert_eq!(sim.feats().earned.len(), 2);
     }
 }
