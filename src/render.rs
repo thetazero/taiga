@@ -38,7 +38,7 @@ use crate::thermal::Thermal;
 use crate::turning;
 use crate::workers::Workers;
 use crate::{animals, crates, drops, falling, fishing, hand};
-use glam::{DVec2, IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
+use glam::{DVec2, IVec2, IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
 use half::f16;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -404,6 +404,9 @@ struct Globals {
     cover_corner: Vec4,
     /// The section that thermal vision or the stress view is around, and then the number of the `Sight`.
     sight: [i32; 4],
+    /// How many pixels of the picture of the land a whole world is, and what's shown where it isn't known: see `globe::Picture`.
+    globe: [IVec2; 2],
+    globe_unknown: Vec4,
     /// The temperature outdoors, and the height above which it gets colder.
     outdoor_heat: Vec4,
     torches: [Vec4; friends::TORCHES],
@@ -504,6 +507,9 @@ pub struct Renderer {
     flow_texture: wgpu::Texture,
     pub flow: Flow,
     map_texture: wgpu::Texture,
+    /// Rows that are on their way there, with how many of them are, and what that has a picture of.
+    land: Option<(Arc<map::Rows>, usize)>,
+    land_of: Option<map::Drawn>,
     cartographer: Cartographer,
     bind_group: wgpu::BindGroup,
     /// For water to know how far behind it things are, and for outlines to know what hides them.
@@ -558,7 +564,7 @@ impl Renderer {
         let cover_texture = map_texture(&device, cover::SIZE, 2 * cover::SIZE);
         let (thermal, stress) = (Thermal::new(&device), Stress::new(&device));
         let flow_texture = map_texture(&device, flow::SIZE, flow::SIZE);
-        let map_texture = map_texture(&device, map::WIDTH, map::HEIGHT);
+        let map_texture = map_texture(&device, map::WIDTH.max(map::WIDEST), map::HEIGHT.max(map::WIDEST));
         let (warmth, stresses) = (thermal.nearby.texture(), stress.nearby.texture());
         let seen = [&weather, &cover_texture, warmth, stresses, &map_texture, &flow_texture, &ground];
         let bind_group = bind_group(&device, &queue, &layout, &globals, seen);
@@ -587,6 +593,8 @@ impl Renderer {
             flow_texture,
             flow: Flow::default(),
             map_texture,
+            land: None,
+            land_of: None,
             cartographer: Cartographer::new(),
             bind_group,
             depth_bind_group,
@@ -812,21 +820,42 @@ impl Renderer {
     /// Draw the land that the map will show when it's opened here, unless that's done already. Doesn't block.
     pub fn prepare_map(&mut self, sim: &Sim) {
         let map = map::Map::new(sim.player.pos.raw(), glam::Vec2::ZERO, self.settings);
-        self.draw_land(map.seen(&hud::Layout::new(self.size)), sim, false);
+        self.draw_land(map.scope(&hud::Layout::new(self.size)), sim, false);
     }
 
-    fn draw_land(&mut self, seen: map::Seen, sim: &Sim, is_open: bool) {
-        if let Some(pixels) = self.cartographer.update(seen, sim, is_open) {
-            write_map(&self.queue, &self.map_texture, bytemuck::cast_slice(&pixels));
+    fn draw_land(&mut self, scope: map::Scope, sim: &Sim, is_open: bool) {
+        if let Some(rows) = self.cartographer.update(scope, sim, is_open) {
+            let of = self.cartographer.drawn();
+            let is_same = of == self.land_of;
+            self.finish_land();
+            (self.land_of, self.land) = (of, Some((rows, 0)));
+            // What's of the same place can come bit by bit, for no frame to take long.
+            if !is_same {
+                self.finish_land();
+            }
         }
+        self.write_land(MOST_ROWS);
+    }
+
+    fn finish_land(&mut self) {
+        self.write_land(usize::MAX);
+    }
+
+    /// Give the graphics card up to this many more rows of the land that was drawn.
+    fn write_land(&mut self, most: usize) {
+        let Some((rows, done)) = self.land.take() else { return };
+        let end = (done + most.min(rows.pixels.len())).min(rows.pixels.len() / rows.width);
+        let pixels = &rows.pixels[done * rows.width..end * rows.width];
+        write_rows(&self.queue, &self.map_texture, rows.width, rows.first + done, pixels);
+        self.land = (end * rows.width < rows.pixels.len()).then_some((rows, end));
     }
 
     /// Draw the land that the open map shows, unless that's done already. Doesn't block. Returns whether it's all there.
     pub fn update_map(&mut self, map: &mut map::Map, sim: &Sim) -> bool {
-        let seen = map.seen(&hud::Layout::new(self.size));
-        self.draw_land(seen, sim, true);
+        let scope = map.scope(&hud::Layout::new(self.size));
+        self.draw_land(scope, sim, true);
         map.drawn = self.cartographer.drawn();
-        self.cartographer.is_settled()
+        self.cartographer.is_settled() && self.land.is_none()
     }
 
     /// Let go of the memory that went into updates, when nothing is drawn after them. Otherwise wgpu keeps all that was
@@ -900,6 +929,13 @@ impl Renderer {
         let told = self.told(sim);
         self.debug.frames.count(Instant::now());
         let (debug, lists_players, card) = (self.debug, self.lists_players, self.graphics.card.clone());
+        if let Some(hud::Screen::Map(map)) = screen
+            && map.is_torus()
+        {
+            let view = camera.view(self.settings.field_of_view(), self.aspect()).view_proj;
+            let hud = hud::paint(sim, screen.expect("it's the map"), self.size, &view, &camera.from, &[], None, chat);
+            return self.draw_torus(target, map.orbit.view(self.aspect(), 0.0), Some(map.picture()), &hud);
+        }
         self.draw(target, camera, |size, view| {
             let Some(screen) = screen else { return Vec::new() };
             // Under all else.
@@ -964,6 +1000,8 @@ impl Renderer {
             }
             .extend(self.sight as i32)
             .to_array(),
+            globe: [IVec2::ZERO; 2],
+            globe_unknown: Vec4::ZERO,
             outdoor_heat: Vec4::new(camera.temperature, WATER_LEVEL as f32 + 20.0, 0.0, 0.0),
             torches: camera.torches,
             sun: camera.sky.sun.extend(camera.sky.glow_strength),
@@ -1175,18 +1213,39 @@ impl Renderer {
     /// Draw a page of the menu that shows a whole world, instead of what's in one. Until `change_world`, the map isn't
     /// to be drawn anymore.
     pub fn draw_globe(&mut self, target: &wgpu::TextureView, menu: &mut Menu) {
-        self.update_quality();
         let mut hud = hud::Painter::new(self.size);
         if !menu.globe.as_ref().is_some_and(globe::Globe::is_alone) {
             menu.paint(&mut hud);
         }
-        let hud = self.upload(&hud.out);
         let Some(globe) = &mut menu.globe else { return };
         if let Some(pixels) = globe.drawn_anew() {
-            write_map(&self.queue, &self.map_texture, bytemuck::cast_slice(&pixels));
+            (self.land, self.land_of) = (None, None);
+            write_rows(&self.queue, &self.map_texture, map::WIDTH, 0, &pixels);
         }
-        let (view_proj, eye, sun) = globe.view(self.size.0 as f32 / self.size.1 as f32);
-        let globals = Globals { view_proj, eye, sun: sun.extend(0.0), ..bytemuck::Zeroable::zeroed() };
+        let picture = globe.is_drawn().then(globe::Picture::whole);
+        self.draw_torus(target, globe.view(self.aspect()), picture, &hud.out);
+    }
+
+    /// Draw a world as a torus, with the land in this picture, if there's any yet, and `hud` on top. `view` is from
+    /// `Orbit::view`.
+    fn draw_torus(
+        &mut self,
+        target: &wgpu::TextureView,
+        (view_proj, eye, sun): (Mat4, Vec3, Vec3),
+        picture: Option<globe::Picture>,
+        hud: &[hud::Vertex],
+    ) {
+        self.update_quality();
+        let hud = self.upload(hud);
+        let globe::Picture { around, unknown } = picture.unwrap_or_else(globe::Picture::whole);
+        let globals = Globals {
+            view_proj,
+            eye,
+            sun: sun.extend(0.0),
+            globe: [around, IVec2::ZERO],
+            globe_unknown: unknown,
+            ..bytemuck::Zeroable::zeroed()
+        };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -1205,7 +1264,7 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            if globe.is_drawn() {
+            if picture.is_some() {
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_pipeline(self.pipelines.of(Kind::Globe));
                 pass.draw(0..6 * globe::GRID.0 * globe::GRID.1, 0..1);
@@ -1449,6 +1508,23 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             ),
         ],
     })
+}
+
+/// How many rows of the land on the map go to the graphics card in a frame at most.
+const MOST_ROWS: usize = 256;
+
+/// Some rows of a picture that's this wide, from its first on, which goes at the top left.
+fn write_rows(queue: &wgpu::Queue, texture: &wgpu::Texture, width: usize, first: usize, pixels: &[[u8; 4]]) {
+    let size = wgpu::Extent3d { width: width as u32, height: (pixels.len() / width) as u32, depth_or_array_layers: 1 };
+    if size.height == 0 {
+        return;
+    }
+    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * size.width), rows_per_image: None };
+    let to = wgpu::TexelCopyTextureInfo {
+        origin: wgpu::Origin3d { x: 0, y: first as u32, z: 0 },
+        ..texture.as_image_copy()
+    };
+    queue.write_texture(to, bytemuck::cast_slice(pixels), layout, size);
 }
 
 fn write_map(queue: &wgpu::Queue, texture: &wgpu::Texture, places: &[u8]) {

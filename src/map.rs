@@ -3,6 +3,7 @@
 
 use crate::far;
 use crate::friends;
+use crate::globe::{Orbit, Picture};
 use crate::hud::{self, Color, GRAY, LETTER, Layout, ORANGE, Painter, RED, SHADE, SLOT, WHITE, YELLOW};
 use crate::settings::{Setting, Settings};
 use crate::workers::Workers;
@@ -25,10 +26,16 @@ use taiga_sim::{
     Action, Block, Chunk, ChunkPos, Item, Land, MAX_NAME, Player, Sign, Sim, Someone, Theirs, Waypoint, chunk, climate,
 };
 
+mod on_torus;
+
 /// Of the picture of the land, in pixels.
 pub const WIDTH: usize = 1024;
 pub const HEIGHT: usize = 640;
 const SIZE: IVec2 = IVec2::new(WIDTH as i32, HEIGHT as i32);
+/// Blocks to a pixel of the picture of the whole world, which is for the torus, and how wide that makes it. It's always the
+/// same one, so that nothing has to be drawn anew for zooming: see `globe_land` in the shader for what's too small to see.
+const TEXEL_OF_ALL: i32 = CELL << 2;
+pub const WIDEST: usize = (AROUND / TEXEL_OF_ALL) as usize;
 /// The most blocks to a pixel of it.
 const COARSEST: i32 = CELL << (LEVELS - 1);
 /// Blocks to a unit of the screen. There's one more: as many as it takes to see the whole world.
@@ -62,6 +69,8 @@ pub struct Drawn {
     corner: IVec2,
     /// Blocks to a pixel.
     texel: i32,
+    /// In pixels.
+    size: IVec2,
 }
 
 /// What's seen: from where to where, in blocks.
@@ -77,11 +86,16 @@ impl Drawn {
         }
         // Always on the same blocks, so that it doesn't flicker when it's drawn anew.
         let corner = ((min + max) / 2.0 / texel as f32).floor().as_ivec2() - SIZE / 2;
-        Self { corner: corner * texel, texel }
+        Self { corner: corner * texel, texel, size: SIZE }
+    }
+
+    /// The whole world, once, from its north west.
+    fn whole() -> Self {
+        Self { corner: IVec2::splat(-AROUND / 2), texel: TEXEL_OF_ALL, size: IVec2::splat(WIDEST as i32) }
     }
 
     fn end(self) -> IVec2 {
-        self.corner + SIZE * self.texel
+        self.corner + self.size * self.texel
     }
 
     /// Nothing is shown that's farther from the middle than halfway around the world.
@@ -108,12 +122,13 @@ impl Drawn {
         // By how far that is around the world from the first time it can be in it.
         let first = first.map(|v| (v + width).rem_euclid(AROUND) - width);
         let laps = move |first: i32, size: i32| (first..size * self.texel).step_by(AROUND as usize);
-        let starts = laps(first.y, SIZE.y).flat_map(move |z| laps(first.x, SIZE.x).map(move |x| IVec2::new(x, z)));
+        let starts =
+            laps(first.y, self.size.y).flat_map(move |z| laps(first.x, self.size.x).map(move |x| IVec2::new(x, z)));
         starts.filter_map(move |start| {
             let pixel = |p: IVec2| p.div_euclid(IVec2::splat(self.texel));
             let from = pixel(start).max(IVec2::ZERO);
             // It shades what's south of it.
-            let to = (pixel(start + width - 1) + IVec2::new(1, 2)).min(SIZE);
+            let to = (pixel(start + width - 1) + IVec2::new(1, 2)).min(self.size);
             from.cmplt(to).all().then_some(Part { from, to })
         })
     }
@@ -126,6 +141,55 @@ impl Drawn {
         let width = SHEET * (CELL << place.level);
         self.parts(IVec2::new(place.x, place.z) * width, width)
     }
+}
+
+/// What there's to be a picture of.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Scope {
+    /// At least what's seen, for the flat map.
+    Part(Seen),
+    /// The whole world, for the torus.
+    Whole,
+}
+
+impl Scope {
+    fn drawn(self) -> Drawn {
+        match self {
+            Self::Part(seen) => Drawn::around(seen),
+            Self::Whole => Drawn::whole(),
+        }
+    }
+
+    /// Whether this picture does for it.
+    fn is_in(self, drawn: Drawn) -> bool {
+        match self {
+            Self::Part(seen) => drawn.size == SIZE && drawn.does_for(seen),
+            Self::Whole => drawn == self.drawn(),
+        }
+    }
+
+    /// The sheets that it takes. Of the whole world, there are many fine ones, so those are only for where the coarsest ones,
+    /// which come first, have something.
+    fn sheets(self, shown: &HashMap<SheetPlace, Shown>) -> Vec<SheetPlace> {
+        let level = self.drawn().level();
+        let Self::Part(seen) = self else {
+            let coarsest = LEVELS - 1;
+            let finer = coarsest - level;
+            let is_there = |place: &SheetPlace| {
+                shown.contains_key(&SheetPlace { level: coarsest, x: place.x >> finer, z: place.z >> finer })
+            };
+            let fine = sheets_of_all(level).filter(is_there).collect::<Vec<_>>();
+            return sheets_of_all(coarsest).chain(fine).collect();
+        };
+        sheets_of(seen, level)
+    }
+}
+
+/// All sheets that there are in the world, in cells of this level.
+fn sheets_of_all(level: u8) -> impl Iterator<Item = SheetPlace> {
+    let width = SHEET * (CELL << level);
+    let half = (AROUND / 2 + width - 1) / width;
+    (-half..half).flat_map(move |z| (-half..half).map(move |x| SheetPlace { level, x, z }))
 }
 
 /// The sheets that have what's seen, in cells of this level, the nearest to the middle first.
@@ -180,6 +244,8 @@ pub struct Map {
     /// The block in the middle.
     center: Vec2,
     zoom: usize,
+    /// From where it's looked at while it's a torus.
+    pub orbit: Orbit,
     /// In pixels.
     cursor: Vec2,
     /// Where the mouse was pressed, if it's down, and whether it has been dragged from there.
@@ -201,6 +267,7 @@ impl Map {
         Self {
             center: Vec2::new(player.x, player.z),
             zoom: 1,
+            orbit: on_torus::over(Vec2::new(player.x, player.z)),
             cursor,
             pressed: None,
             editing: None,
@@ -209,6 +276,16 @@ impl Map {
             bed: None,
             settings,
         }
+    }
+
+    /// Where the world is in the picture of the land, for the torus.
+    pub fn picture(&self) -> Picture {
+        on_torus::picture(self.drawn)
+    }
+
+    /// Whether it's a torus now, only to look at, rather than flat.
+    pub fn is_torus(&self) -> bool {
+        self.settings.is_on(Setting::Torus)
     }
 
     /// Blocks to a unit of the screen.
@@ -227,11 +304,24 @@ impl Map {
         AROUND as f32 / self.scale(layout)
     }
 
-    /// Everywhere on the screen that something is, or just past its edge, in units: the world repeats, as it goes around.
-    fn copies(&self, layout: &Layout, p: Vec2) -> impl Iterator<Item = Vec2> + use<> {
+    /// Everywhere on the screen that something is, or just past its edge, in units: the world repeats, as it goes around. On
+    /// the torus, that's once at most.
+    fn copies(&self, layout: &Layout, p: Vec2) -> std::vec::IntoIter<Vec2> {
+        if self.is_torus() {
+            return on_torus::View::of(self, layout).find(p).into_iter().collect::<Vec<_>>().into_iter();
+        }
         let (first, lap, end) = (self.mark_on_screen(layout, p), self.lap(layout), layout.size + SPREAD);
-        repeats(first.y, lap, -SPREAD, end.y)
-            .flat_map(move |y| repeats(first.x, lap, -SPREAD, end.x).map(move |x| Vec2::new(x, y)))
+        let across = |y| repeats(first.x, lap, -SPREAD, end.x).map(move |x| Vec2::new(x, y));
+        repeats(first.y, lap, -SPREAD, end.y).flat_map(across).collect::<Vec<_>>().into_iter()
+    }
+
+    /// Which way someone looks, on the screen.
+    fn ahead(&self, layout: &Layout, player: &Player) -> Vec2 {
+        let ahead = Vec2::new(player.yaw.sin(), -player.yaw.cos());
+        if !self.is_torus() {
+            return ahead;
+        }
+        on_torus::View::of(self, layout).way(player.pos.xz().raw(), ahead)
     }
 
     /// Where a block is on the screen, in units.
@@ -244,12 +334,28 @@ impl Map {
         (pixel / layout.scale - layout.size / 2.0) * self.scale(layout) + self.center
     }
 
-    pub fn seen(&self, layout: &Layout) -> Seen {
+    /// What there has to be a picture of.
+    pub fn scope(&self, layout: &Layout) -> Scope {
+        if self.is_torus() {
+            return Scope::Whole;
+        }
+        Scope::Part(self.seen(layout))
+    }
+
+    /// Let seconds pass.
+    pub fn pass(&mut self, seconds: f32) {
+        self.orbit.pass(seconds);
+    }
+
+    fn seen(&self, layout: &Layout) -> Seen {
         (self.at(layout, Vec2::ZERO), self.at(layout, layout.size * layout.scale))
     }
 
     /// In or out, by what's under the cursor.
     pub fn zoom(&mut self, layout: &Layout, out: i32) {
+        if self.is_torus() {
+            return self.orbit.zoom(out);
+        }
         let before = self.at(layout, self.cursor);
         self.zoom = self.zoom.saturating_add_signed(out as isize).min(ZOOMS.len());
         self.center += before - self.at(layout, self.cursor);
@@ -265,14 +371,16 @@ impl Map {
     }
 
     pub fn move_cursor(&mut self, layout: &Layout, to: Vec2) {
-        let scale = self.scale(layout);
+        let (scale, is_torus) = (self.scale(layout), self.is_torus());
         if let Some((start, dragged)) = &mut self.pressed {
             if !*dragged && start.distance(to) > CLICK {
                 *dragged = true;
                 // All of it counts.
                 self.cursor = *start;
             }
-            if *dragged {
+            if *dragged && is_torus {
+                self.orbit.drag(to - self.cursor, layout.size.y * layout.scale);
+            } else if *dragged {
                 self.center -= (to - self.cursor) / layout.scale * scale;
             }
         }
@@ -296,14 +404,14 @@ impl Map {
 
     fn is_pointed_at(&self, layout: &Layout, icon: &Icon, mark: IVec2) -> bool {
         let cursor = self.cursor / layout.scale;
-        self.middles(layout, icon, mark).any(|middle| (middle - cursor).abs().max_element() <= MARK)
+        !self.is_torus() && self.middles(layout, icon, mark).any(|middle| (middle - cursor).abs().max_element() <= MARK)
     }
 
     /// The switch at the cursor, if there is one.
     pub fn press_switch(&mut self, layout: &Layout) -> Option<Setting> {
         let p = self.cursor / layout.scale;
         let pressed = (0..).zip(Setting::ON_MAP).find(|(i, _)| hud::is_in(p, switch_at(*i), SWITCH))?.1;
-        if pressed == Setting::YourWaypoints {
+        if matches!(pressed, Setting::YourWaypoints | Setting::Torus) {
             self.editing = None;
         }
         Some(pressed)
@@ -315,8 +423,11 @@ impl Map {
     }
 
     /// Edit the waypoint that's pointed at, or remove such a death, or stop editing, or else place a waypoint there.
-    /// None is placed while they aren't shown. Those of others can't be changed.
+    /// None is placed while they aren't shown. Those of others can't be changed. On the torus, nothing can.
     pub fn mark(&mut self, layout: &Layout, sim: &Sim) -> Option<Action> {
+        if self.is_torus() {
+            return None;
+        }
         let at = self.at(layout, self.cursor);
         self.beside = at;
         // The one on top first.
@@ -435,7 +546,7 @@ impl Editor {
         let right = mark.x + 14.0;
         // On the other side, if there's no room.
         let x = if right > most.x { mark.x - 14.0 - EDITOR.x } else { right };
-        Self { corner: Vec2::new(x, mark.y - EDITOR.y / 2.0).min(most).max(Vec2::new(4.0, hud::TIME)).round() }
+        Self { corner: Vec2::new(x, mark.y - EDITOR.y / 2.0).min(most).max(Vec2::new(4.0, UNDER_SWITCHES)).round() }
     }
 
     fn name(&self) -> Vec2 {
@@ -495,6 +606,9 @@ impl Editor {
 
 /// How big the switches for what's on the map are, below each other in the corner.
 const SWITCH: Vec2 = Vec2::new(162.0, 16.0);
+
+/// How far down the switches reach, with some room below. They reach farther than the time does.
+const UNDER_SWITCHES: f32 = 4.0 + Setting::ON_MAP.len() as f32 * (SWITCH.y + 2.0);
 
 fn switch_at(i: u8) -> Vec2 {
     Vec2::new(4.0, 4.0 + f32::from(i) * (SWITCH.y + 2.0))
@@ -701,11 +815,6 @@ const MARGIN: f32 = 14.0;
 /// How far from the right the time and the date can reach, and some more.
 const CLOCK: f32 = 260.0;
 
-/// Which way someone looks, on the map.
-fn ahead(player: &Player) -> Vec2 {
-    Vec2::new(player.yaw.sin(), -player.yaw.cos())
-}
-
 /// Where on a screen of this size to show what's past its edge: on the way there from the middle, but clear of the time,
 /// the vitals and who's in bed. None if it isn't past it.
 fn at_edge(size: Vec2, p: Vec2) -> Option<Vec2> {
@@ -718,7 +827,7 @@ fn at_edge(size: Vec2, p: Vec2) -> Option<Vec2> {
             at.y.max(top)
         } else if at.x < hud::VITALS_AND_BEDS.x + MARGIN {
             // And of the switches.
-            at.y.min(bottom).max(top)
+            at.y.min(bottom).max(UNDER_SWITCHES + MARGIN)
         } else {
             at.y
         };
@@ -770,7 +879,8 @@ fn paint_ring_at(ui: &mut Painter, layout: &Layout, map: &Map, y: f32, (name, _,
     ui.text(start, top, name, color);
 }
 
-pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
+/// The flat map, without what's on it.
+fn paint_flat(ui: &mut Painter, layout: &Layout, map: &Map) {
     ui.rect(0.0, 0.0, ui.size.x, ui.size.y, PAPER);
     if let Some(drawn) = map.drawn {
         let from = map.on_screen(layout, drawn.corner.as_vec2());
@@ -783,6 +893,14 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
         }
     }
     RINGS.into_iter().for_each(|ring| paint_ring(ui, layout, map, ring));
+}
+
+pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
+    if map.is_torus() {
+        on_torus::paint(ui, map, &on_torus::View::of(map, layout));
+    } else {
+        paint_flat(ui, layout, map);
+    }
     let bed = map.bed.map(|p| Vec2::new(p.x as f32, p.z as f32) + 0.5);
     for at in bed.into_iter().flat_map(|p| map.copies(layout, p)).map(Vec2::round) {
         ui.boxed(at - 11.0, Vec2::splat(22.0), None, DARK);
@@ -819,7 +937,7 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
         paint_other(ui, layout, map, &other);
     }
     for at in map.copies(layout, sim.player.pos.xz().raw()) {
-        arrow(ui, at, ahead(&sim.player), ME);
+        arrow(ui, at, map.ahead(layout, &sim.player), ME);
     }
     paint_switches(ui, layout, map);
     if let (Some(editor), Some(i)) = (map.editor(layout, sim), map.editing) {
@@ -856,7 +974,10 @@ fn paint_other(ui: &mut Painter, layout: &Layout, map: &Map, who: &Someone) {
     let seen: Vec<_> = map.copies(layout, p).filter(|&at| at_edge(layout.size, at).is_none()).collect();
     for &at in &seen {
         paint_name(ui, at + Vec2::Y * UNDER, name, WHITE);
-        arrow(ui, at, ahead(player), OTHERS);
+        arrow(ui, at, map.ahead(layout, player), OTHERS);
+    }
+    if map.is_torus() {
+        return;
     }
     let at = map.mark_on_screen(layout, p);
     let Some(edge) = at_edge(layout.size, at).filter(|_| seen.is_empty()) else { return };
@@ -1020,9 +1141,17 @@ struct Request {
     loaded: Arc<Loaded>,
 }
 
+/// Some rows of a picture, which are new.
+pub struct Rows {
+    /// How wide the picture is, and the first of them.
+    pub width: usize,
+    pub first: usize,
+    pub pixels: Vec<[u8; 4]>,
+}
+
 /// Draws the land, in the background.
 pub struct Cartographer {
-    pictures: Workers<Request, Vec<[u8; 4]>>,
+    pictures: Workers<Request, Rows>,
     /// What's being drawn, and what was, and as of when.
     pending: Option<(Drawn, f64)>,
     newest: Option<(Drawn, f64)>,
@@ -1030,7 +1159,8 @@ pub struct Cartographer {
     /// Those that are needed for what's seen, and how often to ask whether they changed.
     wanted: Vec<SheetPlace>,
     every: Duration,
-    is_open: bool,
+    /// Whether land appears bit by bit, as someone sees it come.
+    fades: bool,
     /// Those that are yet to be drawn as they'll stay.
     fading: HashSet<SheetPlace>,
     log: LogReader,
@@ -1043,10 +1173,14 @@ pub struct Cartographer {
 
 impl Cartographer {
     pub fn new() -> Self {
-        let mut pixels = vec![[0; 4]; WIDTH * HEIGHT];
+        let mut pixels = Vec::new();
         let pictures = Workers::leading("map", move |request: &Request| {
             draw(request, &mut pixels);
-            pixels.clone()
+            let width = request.area.size.x as usize;
+            // The rest is as it was.
+            let rows = request.parts.as_ref().map_or(0..request.area.size.y, |parts| rows_of(parts));
+            let (first, end) = (rows.start as usize, rows.end as usize);
+            Rows { width, first, pixels: pixels[first * width..end * width].to_vec() }
         });
         Self {
             pictures,
@@ -1055,7 +1189,7 @@ impl Cartographer {
             sheets: Sheets::default(),
             wanted: Vec::new(),
             every: LATER,
-            is_open: false,
+            fades: false,
             fading: HashSet::new(),
             log: LogReader::default(),
             changed: HashSet::new(),
@@ -1074,28 +1208,30 @@ impl Cartographer {
         let now = Instant::now();
         for news in news {
             self.fading.insert(news.place);
-            self.sheets.learn(news.clone(), now, self.is_open);
+            self.sheets.learn(news.clone(), now, self.fades);
         }
         self.sheets.tidy(&self.wanted);
     }
 
     /// Catch up with what's seen and what changed there, and if the map is open, with the time. Doesn't block. Returns the
-    /// land, if it was drawn anew.
-    pub fn update(&mut self, seen: Seen, sim: &Sim, is_open: bool) -> Option<Arc<Vec<[u8; 4]>>> {
+    /// rows of the picture that were drawn anew, if any were.
+    pub fn update(&mut self, scope: Scope, sim: &Sim, is_open: bool) -> Option<Arc<Rows>> {
         let pixels = self.pictures.made().map(|(_, pixels)| pixels);
         if pixels.is_some() {
             self.newest = self.pending.take();
         }
         let now = Instant::now();
-        let level = Drawn::around(seen).level();
-        (self.wanted, self.is_open) = (sheets_of(seen, level), is_open);
-        self.every = if is_open { SOON } else { LATER };
+        let (level, is_whole) = (scope.drawn().level(), scope == Scope::Whole);
+        // The whole world is too much to draw it again and again for that, or to ask for all of it so often.
+        (self.wanted, self.fades) = (scope.sheets(&self.sheets.shown), is_open && !is_whole);
+        self.every = if self.fades { SOON } else { LATER };
         self.notice_changes(sim);
-        let still_right =
-            self.newest.filter(|&(drawn, t)| drawn.does_for(seen) && (!is_open || is_recent(t, sim.time)));
+        let still_right = self.newest.filter(|&(drawn, t)| scope.is_in(drawn) && (!is_open || is_recent(t, sim.time)));
         if let Some((drawn, _)) = still_right {
             self.changed.retain(|&pos| drawn.parts_of_chunk(pos).next().is_some());
-            self.fading.retain(|&place| place.level == level && drawn.parts_of_sheet(place).next().is_some());
+            // The coarsest show where there's no finer one yet.
+            let is_used = |place: SheetPlace| place.level == level || is_whole && place.level == LEVELS - 1;
+            self.fading.retain(|&place| is_used(place) && drawn.parts_of_sheet(place).next().is_some());
         }
         let is_asked = self.wanted.iter().all(|place| self.sheets.asked.contains_key(place));
         let is_drawn = self.changed.is_empty() && self.fading.is_empty();
@@ -1109,7 +1245,7 @@ impl Cartographer {
         if still_right.is_some() && self.fading.is_empty() && (self.changed.is_empty() || !looks) {
             return pixels;
         }
-        let (area, time) = still_right.unwrap_or_else(|| (Drawn::around(seen), sim.time));
+        let (area, time) = still_right.unwrap_or_else(|| (scope.drawn(), sim.time));
         let changed = if looks { std::mem::take(&mut self.changed) } else { HashSet::new() };
         if looks {
             self.loaded = Some((now, Arc::new(Loaded::of(sim))));
@@ -1153,11 +1289,19 @@ fn rgb([r, g, b, _]: [u8; 4]) -> Vec3 {
     Vec3::new(r.into(), g.into(), b.into())
 }
 
+/// The rows that these are in, and those between.
+fn rows_of(parts: &[Part]) -> std::ops::Range<i32> {
+    let from = parts.iter().map(|part| part.from.y).min().unwrap_or(0);
+    from..parts.iter().map(|part| part.to.y).max().unwrap_or(from)
+}
+
 /// Draw the land into a picture, in rows from the north.
-fn draw(request: &Request, pixels: &mut [[u8; 4]]) {
-    let rows = SIZE.y / THREADS as i32;
+fn draw(request: &Request, pixels: &mut Vec<[u8; 4]>) {
+    let size = request.area.size;
+    pixels.resize((size.x * size.y) as usize, [0; 4]);
+    let rows = size.y / THREADS as i32;
     let all =
-        || (0..THREADS as i32).map(|i| Part { from: IVec2::new(0, i * rows), to: IVec2::new(SIZE.x, (i + 1) * rows) });
+        || (0..THREADS as i32).map(|i| Part { from: IVec2::new(0, i * rows), to: IVec2::new(size.x, (i + 1) * rows) });
     let parts = request.parts.clone().unwrap_or_else(|| all().collect());
     std::thread::scope(|scope| {
         let draw_some = |i: usize| {
@@ -1168,7 +1312,7 @@ fn draw(request: &Request, pixels: &mut [[u8; 4]]) {
             (0..THREADS.min(parts.len())).map(|i| background::spawn_in(scope, move || draw_some(i))).collect();
         for (part, drawn) in threads.into_iter().flat_map(|thread| thread.join().expect("it can be drawn")) {
             for (z, row) in drawn.chunks_exact(part.width()).enumerate() {
-                let start = (part.from.y as usize + z) * WIDTH + part.from.x as usize;
+                let start = (part.from.y as usize + z) * size.x as usize + part.from.x as usize;
                 pixels[start..start + row.len()].copy_from_slice(row);
             }
         }
@@ -1553,6 +1697,46 @@ mod tests {
     }
 
     #[test]
+    fn the_torus_is_turned_and_starts_over_the_player() {
+        let (mut sim, layout) = (taiga_sim::made::sim(1, 1), Layout::new(WINDOW));
+        let mut settings = Settings::default();
+        settings.switch(Setting::Torus);
+        let open = |z: f32| Map::new(Vec3::new(9_000.0, 60.0, z), Vec2::new(800.0, 450.0), settings);
+        let on_screen = |map: &Map, z: f32| map.copies(&layout, Vec2::new(9_000.0, z)).next();
+        // Also on the inside of it.
+        for z in (-16..=16).map(|z| z as f32 * 1000.0) {
+            let at = on_screen(&open(z), z).unwrap_or_else(|| panic!("the player isn't seen at {z}"));
+            assert!((at - layout.size / 2.0).abs().cmplt(layout.size / 4.0).all(), "{at} at {z}");
+        }
+        assert!(UNDER_SWITCHES > hud::TIME && switch_at(Setting::ON_MAP.len() as u8 - 1).y + SWITCH.y < UNDER_SWITCHES);
+        let mut map = open(-5_000.0);
+        let at = on_screen(&map, -5_000.0).unwrap();
+        map.press();
+        assert!(map.release() && !act(&mut sim, |sim| map.mark(&layout, sim)));
+        map.press();
+        map.move_cursor(&layout, Vec2::new(900.0, 450.0));
+        assert!(!map.release() && on_screen(&map, -5_000.0).is_some_and(|now| now.x > at.x + 10.0));
+    }
+
+    #[test]
+    fn the_whole_world_has_finer_sheets_only_where_something_is_known() {
+        let coarse = Scope::Whole.sheets(&HashMap::new());
+        assert!(coarse.len() == 64 && coarse.iter().all(|place| place.level == LEVELS - 1));
+        let place = SheetPlace::of(LEVELS - 1, 0, 0);
+        let shown = HashMap::from([(place, Shown { sheet: Arc::default(), before: None, came: None })]);
+        let fine = &Scope::Whole.sheets(&shown)[coarse.len()..];
+        // They're where that one is, and are drawn in a square of the picture.
+        assert_eq!(fine.len(), 16);
+        let drawn = Drawn::whole();
+        let within = drawn.parts_of_sheet(place).next().unwrap();
+        for part in fine.iter().map(|&place| drawn.parts_of_sheet(place).next().unwrap()) {
+            assert!(part.from.cmpge(within.from).all() && part.to.cmple(within.to).all(), "{part:?} {within:?}");
+        }
+        assert!(Scope::Whole.is_in(drawn) && drawn.end() == IVec2::splat(AROUND / 2));
+        assert_eq!(rows_of(&[within, Part { from: IVec2::ZERO, to: IVec2::ONE }]), 0..within.to.y);
+    }
+
+    #[test]
     fn past_the_edge_of_the_world_it_is_the_same_world_again() {
         assert!(repeats(10.0, 100.0, -95.0, 250.0).eq([-90.0, 10.0, 110.0, 210.0]));
         assert_eq!(repeats(10.0, 100.0, 20.0, 90.0).count(), 0);
@@ -1681,7 +1865,7 @@ mod tests {
             news[0].sheet.clone()
         };
         let (planks, stone) = (cell(Block::Planks), cell(Block::Stone));
-        let area = Drawn { corner: IVec2::ZERO, texel: CELL };
+        let area = Drawn { corner: IVec2::ZERO, texel: CELL, size: SIZE };
         let snow = Cover::all_like(1, 0.0, glam::Vec2::ZERO);
         let look = |before: Option<&Arc<Sheet>>, seconds: f32| {
             let came = Some(now.checked_sub(Duration::from_secs_f32(seconds)).unwrap());
@@ -1853,7 +2037,7 @@ mod tests {
     #[test]
     fn chunks_are_found_on_the_map_wherever_around_the_world_they_are() {
         for texel in [4, 8, 16, 32] {
-            let area = Drawn { corner: IVec2::new(-512, 320) * texel, texel };
+            let area = Drawn { corner: IVec2::new(-512, 320) * texel, texel, size: SIZE };
             let laps = AROUND / chunk::SIZE;
             for (x, z) in [(0, 25 * texel), (laps, 25 * texel - laps)] {
                 let parts: Vec<_> = area.parts_of_chunk(ChunkPos::new(x, z)).collect();
@@ -1863,10 +2047,10 @@ mod tests {
                 assert!(parts.iter().all(|part| part.width() <= 4 && part.height() <= 5));
             }
         }
-        let small = Drawn { corner: IVec2::new(-512, 320) * CELL, texel: CELL };
+        let small = Drawn { corner: IVec2::new(-512, 320) * CELL, texel: CELL, size: SIZE };
         assert_eq!(small.parts_of_chunk(ChunkPos::new(0, 700)).count(), 0);
         // The widest shows some of the world twice.
-        let whole = Drawn { corner: IVec2::new(-512, -320) * COARSEST, texel: COARSEST };
+        let whole = Drawn { corner: IVec2::new(-512, -320) * COARSEST, texel: COARSEST, size: SIZE };
         assert_eq!(whole.parts_of_chunk(ChunkPos::new(990, 0)).count(), 2);
     }
 

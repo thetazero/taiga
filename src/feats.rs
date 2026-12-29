@@ -322,8 +322,8 @@ impl Page {
             ui.rect(a.x.min(b.x) - 1.0, middle - 1.0, (a.x - b.x).abs() + 2.0, 2.0, color);
             ui.rect(b.x - 1.0, middle - 1.0, 2.0, b.y - middle + 1.0, color);
         }
-        let pointed_at = (0..all.len())
-            .find(|&i| shown.contains(&all[i].1) && is_in(self.cursor / layout.scale, corner(i), CARD));
+        let pointed_at =
+            (0..all.len()).find(|&i| shown.contains(&all[i].1) && is_in(self.cursor / layout.scale, corner(i), CARD));
         // Or what they could do next.
         let next = || (0..all.len()).find(|&i| state(line, i, &self.told.earned) == State::Next);
         let about = pointed_at.or_else(next);
