@@ -1197,21 +1197,21 @@ const ICONS: &[(Item, [&str; 8])] = &[
 
 /// Where stone bricks are cracked.
 const BRICK_CRACKS: [&str; 16] = [
+    "     #          ",
+    "     #          ",
+    "    ##          ",
+    "    #        #  ",
+    "   ##        #  ",
+    "   # #      ##  ",
+    "  ##  #         ",
     "  #             ",
-    "  #        #    ",
-    "   ##      #    ",
-    "     #    ##    ",
-    "    ##   #  #   ",
-    "    #       ##  ",
-    "    #         # ",
-    "                ",
+    "  #             ",
+    " ##      #      ",
+    " #       #      ",
+    "        ##      ",
     "        #       ",
-    "  #     #       ",
-    "  ##   ##    #  ",
-    "    # #  #  ##  ",
-    "     ##   ##    ",
-    "     #     #    ",
-    "    #           ",
+    "             ## ",
+    "            ##  ",
     "                ",
 ];
 
@@ -2139,7 +2139,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let is_crack =
                 |x: i32, y: i32| BRICK_CRACKS.get(y as usize).is_some_and(|row| row.as_bytes()[x as usize] == b'#');
             match () {
-                _ if is_crack(x, y) => rough([58, 58, 60], 0.1),
+                _ if is_crack(x, y) => rough([70, 70, 72], 0.1),
                 _ if y > 0 && is_crack(x, y - 1) => shade([r, g, b], 1.1),
                 _ => [r, g, b],
             }
