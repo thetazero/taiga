@@ -19,7 +19,9 @@ const SEEN: f32 = 200.0;
 /// The same of their names, and how far those are above the feet.
 const NAMED: f32 = 48.0;
 const NAME: f32 = 2.05;
-/// How many torches in hands give light at once.
+/// Where the lamp of a miner's helmet is, on someone who stands at the middle.
+const LAMP: Vec3 = Vec3::new(0.0, 1.77, 0.3);
+/// How many lights that players carry shine at once.
 pub const TORCHES: usize = 4;
 
 /// What limbs turn around, above the feet, in blocks, and how far from the middle hands are.
@@ -464,12 +466,20 @@ pub fn torch_tips(sim: &Sim, shows_player: bool, t: f32) -> impl Iterator<Item =
     })
 }
 
-/// The hands with pale lanterns in them, and how bright those are.
+/// Where the pale lanterns are that they hold, or have on their heads, and how bright.
 fn lanterns(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, f32)> {
     seen(sim).filter(|p| p.sleep.is_none()).filter_map(move |who| {
         let bright = who.inventory.pale_light();
-        let is_left = who.inventory.held().is_none_or(|item| item != Item::Block(Block::PaleLantern));
-        (bright > 0.0).then(|| (Pose::of(sim, &who, t).hand(is_left).0.into(), bright))
+        let is_lantern = |item: Option<Item>| item == Some(Item::Block(Block::PaleLantern));
+        let hands = [who.inventory.held(), who.inventory.off_hand()].map(is_lantern);
+        (bright > 0.0).then(|| {
+            let pose = Pose::of(sim, &who, t);
+            let at = match hands {
+                [false, false] => pose.place(Limb::Head, LAMP),
+                [is_right, _] => pose.hand(!is_right).0,
+            };
+            (at.into(), bright)
+        })
     })
 }
 
