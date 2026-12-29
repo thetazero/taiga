@@ -189,7 +189,7 @@ fn run(options: Options) -> Result<(), String> {
     // The same.
     match ask::serve(settings.ask_port, host.asker()) {
         Ok(()) => eprintln!(
-            "On this machine, `taiga-server animals` tells what lives in it, and `taiga-server where PLAYER` where they are."
+            "On this machine, `taiga-server animals` tells what lives in it, and `taiga-server where PLAYER` where a player is."
         ),
         Err(error) => {
             eprintln!("Couldn't open port {} for `taiga-server animals` and `where`: {error}", settings.ask_port)

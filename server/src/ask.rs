@@ -251,8 +251,9 @@ fn player(who: &str, all: &[Whereabouts]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     use taiga_sim::server::{Host, Start};
-    use taiga_sim::{Advancements, Guard, MOST_PUBLIC};
+    use taiga_sim::{Action, Advancements, Character, Client, Guard, Input, Key, MOST_PUBLIC, UNNAMED};
 
     #[test]
     fn questions_are_understood_and_sent_as_they_were() {
@@ -320,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn a_server_answers_while_nobody_is_there() {
+    fn a_server_answers_whether_anyone_is_there_or_not() {
         let host =
             Host::start(Start::Made(1), 1, 0, Guard::default(), MOST_PUBLIC, Advancements::default(), None).unwrap();
         host.ready().unwrap();
@@ -332,6 +333,21 @@ mod tests {
         assert!(ask(port, Question::Where(Kind::Moose)).unwrap().starts_with("moose: "));
         let nobody = ask(port, Question::Player("Zoë".into())).unwrap();
         assert!(nobody.starts_with("Nobody called Zoë "), "{nobody}");
+
+        let mut client = Client::join(&host.address, &Key::from_secret([1; 32]), UNNAMED, None).unwrap();
+        client.act(Action::Become(Character { name: "Zoë".into(), ..Character::default() }));
+        client.frame(Input::default(), false, 0.02, |_| ());
+        let comes_to_be = |end: &str| {
+            let zoe = || ask(port, Question::Player("zoë".into())).unwrap();
+            let until = Instant::now() + PATIENCE;
+            while !zoe().ends_with(end) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(zoe().starts_with("Zoë: ") && zoe().ends_with(end), "{}", zoe());
+        };
+        comes_to_be("  online\n");
+        drop(client);
+        comes_to_be("  offline\n");
         host.stopper()();
         host.wait().unwrap();
         assert_eq!(ask(port, Question::Animals), Err("the server didn't answer: it's stopping".into()));
