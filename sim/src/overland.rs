@@ -10,7 +10,7 @@ use crate::torus::near;
 use crate::ways::SIDES;
 use crate::{Flat, World};
 use glam::{IVec2, IVec3};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
 use std::collections::{BinaryHeap, VecDeque};
@@ -41,6 +41,8 @@ pub(crate) fn apart((low, high): (IVec3, IVec3), (to_low, to_high): (IVec3, IVec
 pub(crate) struct Ledges<'a> {
     world: &'a World,
     gait: &'a Gait,
+    /// What was found out about going from one to another.
+    known: RefCell<HashMap<(Key, Key), bool>>,
     /// How many areas were looked at.
     pub looked: Cell<usize>,
 }
@@ -50,14 +52,22 @@ const LEDGE: usize = 200;
 
 impl<'a> Ledges<'a> {
     pub fn new(world: &'a World, gait: &'a Gait) -> Self {
-        Self { world, gait, looked: Cell::default() }
+        Self { world, gait, known: RefCell::default(), looked: Cell::default() }
     }
 
     /// Whether it doesn't go from one area down to another, as it wouldn't get back.
     pub fn strands(&self, from: Key, to: Key) -> bool {
-        // All get up a block.
+        // What's in the same cell or higher is never too far down to get back from.
         let drop = || Some(self.world.area(from)?.bounds(from.0).1.y - self.world.area(to)?.bounds(to.0).0.y);
-        self.gait.returns && from != to && drop().is_some_and(|drop| drop > 1) && self.around(to, Some(from)).is_some()
+        if !self.gait.returns || from == to || drop().is_none_or(|drop| drop <= 0) {
+            return false;
+        }
+        if let Some(strands) = self.known.borrow().get(&(from, to)) {
+            return *strands;
+        }
+        let strands = self.around(to, Some(from)).is_some();
+        self.known.borrow_mut().insert((from, to), strands);
+        strands
     }
 
     /// All the areas that it gets to from one, if they're few, there's no unloaded land beside them, and the one to get `back`

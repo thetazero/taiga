@@ -621,7 +621,7 @@ impl Reach {
                 (reach.knows, looked) = (is_shut, looked + more);
             }
         }
-        reach.looked = looked;
+        reach.looked = looked + ground.ledges.looked.get();
         Self { ends, ..reach }
     }
 
@@ -637,7 +637,8 @@ impl Reach {
         let start = ground.start(pos, width)?;
         let steps = |from, go: &mut dyn FnMut(IVec3, u32)| ground.digs(from, goals, go);
         let goal = bounds(goals.iter().copied(), start);
-        Some(Self::spread(gait, (pos, start), (goal, DIGS_ON), |p| goals.contains(&p), most, steps))
+        let reach = Self::spread(gait, (pos, start), (goal, DIGS_ON), |p| goals.contains(&p), most, steps);
+        Some(Self { looked: reach.looked + ground.ledges.looked.get(), ..reach })
     }
 
     /// Look for a way straight toward a cell, over so many cells at most. It looks at all of those unless it may end there.
@@ -980,10 +981,10 @@ impl Animal {
         self.food < RESTLESS
     }
 
-    /// Get off a ledge that there's no other way from, if it's starving: over the lowest edge that it survives. Returns whether
+    /// Get off a ledge that there's no other way from, if it's starving: where it falls the least, if it survives that. Returns whether
     /// there's one.
     fn leaps_off(&mut self, world: &World, until: u32) -> bool {
-        if !self.is_starving() || self.kind.flies() {
+        if !self.is_starving() || self.life.tame || self.kind.flies() {
             return false;
         }
         let gait = Gait { falls: survives_fall(self.health), ..self.gait() };
@@ -993,7 +994,10 @@ impl Animal {
         let is_off = |p: IVec3| ground.treads.area(p).is_some_and(|area| !ledge.contains(&area));
         let reach = Reach::look(world, &gait, (self.pos, self.size().0), &PlaceSet::default(), AROUND_IT);
         let route = reach.and_then(|r| {
-            let to = r.best(|p, way| if is_off(p) { -way } else { f32::NEG_INFINITY }).filter(|p| is_off(*p))?;
+            let falls = |to: IVec3| r.cells(to).windows(2).map(|w| w[0].y - w[1].y).max().unwrap_or(0);
+            let score =
+                |p: IVec3, way: f32| if is_off(p) { -1000.0 * falls(p) as f32 - way } else { f32::NEG_INFINITY };
+            let to = r.best(score).filter(|p| is_off(*p))?;
             Some(r.route(world, &gait, Aim::Anywhere, to, until))
         });
         let found = route.is_some();
@@ -1780,6 +1784,36 @@ mod tests {
         };
         assert_eq!(ends(0.1, 9), -6);
         assert_eq!((ends(1.0, 9), ends(0.1, 28)), (0, 0));
+    }
+
+    #[test]
+    fn it_leaps_off_where_it_falls_the_least_but_not_if_its_tame() {
+        let (mut sim, _, on) = ledge(3, 12);
+        // It's 9 down right beside it, but only 5 at the far end.
+        let low = on + IVec3::new(2, -5, 2);
+        for (x, z) in (1..=3).flat_map(|x| (0..=2).map(move |z| (x, z))) {
+            sim.world.put(low + IVec3::new(x, -1, z), Block::Stone);
+        }
+        let mut deer = Animal::at(Kind::Deer, center(on - IVec3::Z * 2));
+        deer.food = 0.1;
+        assert!(deer.leaps_off(&sim.world, 100));
+        let points = &deer.route.as_ref().unwrap().points;
+        assert!(points.iter().any(|p| off(*p, on).y == -5), "{points:?}");
+        deer.life.tame = true;
+        assert!(!deer.leaps_off(&sim.world, 100));
+    }
+
+    #[test]
+    fn it_does_not_jump_down_a_block_and_a_half_if_it_cannot_get_back() {
+        let goes = |edge: Block| {
+            let (mut sim, middle, goal) = ledge(1, 12);
+            // All of the edge is that high, over a ledge a block under the floor.
+            for z in -WIDE..=WIDE {
+                sim.world.put(middle + IVec3::new(1, 0, z), edge);
+            }
+            Animal::at(Kind::Hare, center(middle)).could_reach(&sim.world, &PlaceSet::from_iter([goal]))
+        };
+        assert_eq!([Block::Air, Block::Slab].map(goes), [true, false]);
     }
 
     #[test]
