@@ -1161,6 +1161,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         [" WWWWWW ", " cTcTcT ", " cccccc ", " Tc  cT ", " cT  Tc ", " Tc  cT ", " cc  cc ", " WW  WW "],
     ),
     (Item::FeltBoots, ["", " TT  TT ", " cc  cc ", " cc  cc ", " cc  cc ", " ccc ccc", " TTT TTT", ""]),
+    (Item::MinersHelmet, ["", "", "  AAAA  ", " AA??SS ", " AS??Ss ", " SSSSSs ", "SSSSSSss", ""]),
     (Item::Skis, ["  M   M ", " MB  MB ", " MB  MB ", " MB  MB ", " HH  HH ", " MB  MB ", " MB  MB ", " Mb  Mb "]),
     (Item::Charcoal, ["", "    xX  ", "  xXXxx ", " xXxxXx ", " xxXxxxx", "xXxxXXx ", " xxxxx  ", ""]),
     (Item::Cone, ["   BM   ", "  BMbM  ", "  MbMB  ", " BbMBbM ", " MBbMbB ", " bMBbMB ", "  bMbB  ", "   bb   "]),
