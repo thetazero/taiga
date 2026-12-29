@@ -21,6 +21,7 @@ mod bow;
 pub mod burrows;
 mod carcasses;
 mod cave_life;
+pub mod census;
 mod chairs;
 pub mod changes;
 pub mod character;

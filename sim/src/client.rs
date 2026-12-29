@@ -2889,6 +2889,16 @@ mod tests {
     }
 
     #[test]
+    fn a_server_can_be_asked_about_its_world_while_nobody_is_there() {
+        let (host, _) = serve(Start::Made(1));
+        let asker = host.asker();
+        assert_eq!(asker.ask(|sim| sim.count_animals().len()), Some(crate::animals::Kind::ALL.len()));
+        host.stopper()();
+        host.wait().unwrap();
+        assert_eq!(asker.ask(|_| ()), None);
+    }
+
+    #[test]
     fn a_server_runs_a_world_while_anyone_is_there() {
         let (me, friend) = (key(21), key(22));
         let (host, address) = serve(Start::Made(1));

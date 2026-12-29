@@ -1,6 +1,7 @@
 //! How a server is run: a small JSON file next to its world, which is read when it starts. What's allowed in the world is in
 //! another, that goes with it: see `Rules`.
 
+use crate::ask;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
@@ -23,6 +24,8 @@ pub struct Settings {
     pub port: u16,
     /// The port to tell how it's doing at.
     pub metrics_port: u16,
+    /// The port that `taiga-server animals` asks at, only from this machine.
+    pub ask_port: u16,
     /// How many can play at once. Without one, there's no limit.
     pub max_players: Option<NonZeroUsize>,
     /// How many waypoints that everyone sees each of them can have.
@@ -60,6 +63,7 @@ impl Default for Settings {
             whitelist: None,
             port: PORT,
             metrics_port: metrics::PORT,
+            ask_port: ask::PORT,
             max_players: None,
             public_waypoints: MOST_PUBLIC,
             opens: None,
@@ -151,7 +155,9 @@ mod tests {
         let file = Settings::file(&folder.join("Server.taiga")).unwrap();
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
         let written = std::fs::read_to_string(&file).unwrap();
-        for setting in ["password", "whitelist", "port", "metrics_port", "max_players", "public_waypoints", "opens"] {
+        for setting in
+            ["password", "whitelist", "port", "metrics_port", "ask_port", "max_players", "public_waypoints", "opens"]
+        {
             assert!(written.contains(&format!("\"{setting}\": ")), "{setting}");
         }
         assert_eq!(Settings::load(&file), Ok(Settings::default()));

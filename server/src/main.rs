@@ -1,9 +1,12 @@
 //! A separate server: runs a world with nobody's game open, for players to join by address.
 
+mod ask;
 mod settings;
 
+use ask::Question;
 use settings::Settings;
 use std::env::VarError;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use taiga_sim::climate::year_and_day;
@@ -12,12 +15,15 @@ use taiga_sim::{Guard, LOAD_RADIUS, Rules, countdown, crash, kept, metrics, open
 
 const USAGE: &str = "\
 usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardcore] [--ticks]
+       taiga-server animals [KIND] [--port PORT]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
        --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it.
        --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
        Its password, whitelist and ports, how many can play at once, and when it opens, are in taiga-server.json next to the
-       world, which is written when it first starts. Worlds in the same folder share it: with --settings, one has another)";
+       world, which is written when it first starts. Worlds in the same folder share it: with --settings, one has another.
+       The second asks a server that runs on this machine how many animals there are, or where those of a kind are, like
+       moose. PORT is its ask_port, if that's another than usual)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
@@ -50,6 +56,25 @@ impl Options {
         }
         Some(options)
     }
+}
+
+/// What to ask a server that runs, and at which port, if that's what these are for.
+fn asked(args: &[String]) -> Option<Result<(u16, Question), String>> {
+    if args.first()? != "animals" {
+        return None;
+    }
+    let (mut port, mut words, mut args) = (ask::PORT, Vec::new(), args.iter());
+    while let Some(arg) = args.next() {
+        if arg == "--port" {
+            let Some(given) = args.next().and_then(|port| port.parse().ok()) else {
+                return Some(Err("--port needs the number of a port".into()));
+            };
+            port = given;
+        } else {
+            words.push(arg.as_str());
+        }
+    }
+    Some(Question::parse(&words.join(" ")).map(|question| (port, question)))
 }
 
 /// `tests/cost.rs` reads this.
@@ -157,6 +182,11 @@ fn run(options: Options) -> Result<(), String> {
     );
     let most = settings.max_players.map_or("any number of".into(), |most| format!("up to {most}"));
     eprintln!("It takes {most} players at once. Change that in {}, and start it again.", settings_file.display());
+    // The same.
+    match ask::serve(settings.ask_port, host.asker()) {
+        Ok(()) => eprintln!("On this machine, `taiga-server animals` tells what lives in it."),
+        Err(error) => eprintln!("Couldn't open port {} for `taiga-server animals`: {error}", settings.ask_port),
+    }
     if let Some(left) = opens.and_then(|at| opening::left(at, SystemTime::now())) {
         eprintln!("It opens in {}. Until then, whoever joins waits.", countdown(left));
     }
@@ -167,6 +197,17 @@ fn run(options: Options) -> Result<(), String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(asked) = asked(&args) {
+        match asked.and_then(|(port, question)| ask::ask(port, question)) {
+            // Whoever reads it may have seen enough, like `head`.
+            Ok(answer) => drop(std::io::stdout().write_all(answer.as_bytes())),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let Some(options) = Options::parse(&args) else {
         eprintln!("{USAGE}");
         std::process::exit(2);
@@ -192,6 +233,16 @@ mod tests {
         assert_eq!(saved(&folder, "World 1"), Ok(file));
         assert!(saved(&folder, "World 2").is_err());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_running_server_is_asked_about_animals() {
+        let asked = |text: &str| asked(&text.split_whitespace().map(String::from).collect::<Vec<_>>());
+        assert_eq!(asked("animals"), Some(Ok((ask::PORT, Question::Animals))));
+        let bats = Question::Where(taiga_sim::animals::Kind::Bat);
+        assert_eq!(asked("animals --port 7 bat"), Some(Ok((7, bats))));
+        assert!(["animals unicorn", "animals --port", "animals --port x"].iter().all(|a| asked(a).unwrap().is_err()));
+        assert!(["", "animals.taiga", "World --ticks"].iter().all(|text| asked(text).is_none()));
     }
 
     #[test]

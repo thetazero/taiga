@@ -14,9 +14,16 @@ They're in `taiga-server.json`, next to the world. Restart the server after chan
 | `whitelist` | `"friends.txt"` | A file with the ID of a player on each line, and a name after it if you like. Everyone copies theirs in the game, under “Join a server”. Changes to it work at once |
 | `port` | `24543` | TCP |
 | `metrics_port` | `24544` | For Prometheus, at `/metrics`. Anyone who can reach it can read it |
+| `ask_port` | `24545` | For `taiga-server animals`, only from the same machine |
 | `max_players` | `8` | |
 | `public_waypoints` | `10` | How many waypoints each player can show everyone. `0` for none |
 | `opens` | `"2026-12-31T18:00:00Z"` | Whoever joins before then waits, and time stands still |
+
+## What lives in it
+
+On the machine where it runs, `taiga-server animals` prints how many animals there are of each kind, and `taiga-server animals moose` where they are, also while nobody plays. In a container, that's `docker exec NAME taiga-server animals`. With another `ask_port`, add `--port` and that.
+
+Animals on land that isn't loaded are only known by the 320 by 320 blocks that they're in. Eggs aren't counted.
 
 ## On the internet
 

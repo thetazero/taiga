@@ -94,6 +94,8 @@ pub(crate) enum Heard {
     /// The whitelist has changed.
     Listed,
     Gone(ClientId),
+    /// Someone who runs a server without a game wants to know something of its world.
+    Asked(Box<dyn FnOnce(&Sim) + Send>),
     /// Save, and stop. Only for a server without a game.
     Stop,
 }
@@ -431,9 +433,30 @@ impl Host {
         }
     }
 
+    /// How to ask about its world while it runs.
+    pub fn asker(&self) -> Asker {
+        Asker(self.to.clone())
+    }
+
     /// Wait until it has stopped. Returns how saving went.
     pub fn wait(self) -> Result<(), String> {
         self.thread.join().unwrap_or_else(|_| Err("it crashed".into()))
+    }
+}
+
+/// Asks a `Host` about its world, also while nobody's there.
+#[derive(Clone)]
+pub struct Asker(Sender<Heard>);
+
+impl Asker {
+    /// Waits until this was found out, between two ticks. It holds up the next one, so it has to be quick. It's `None` if the
+    /// server has stopped.
+    pub fn ask<T: Send + 'static>(&self, find: impl FnOnce(&Sim) -> T + Send + 'static) -> Option<T> {
+        let (tell, told) = channel();
+        // They may no longer wait for it.
+        let find = move |sim: &Sim| drop(tell.send(find(sim)));
+        self.0.send(Heard::Asked(Box::new(find))).ok()?;
+        told.recv().ok()
     }
 }
 
@@ -850,6 +873,7 @@ impl Server {
                 let off: Vec<_> = self.connections.iter().filter(off).map(|c| c.client).collect();
                 off.into_iter().for_each(|client| self.part(client));
             }
+            Heard::Asked(find) => find(&self.sim),
             // That's up to `run`.
             Heard::Stop => {}
         }

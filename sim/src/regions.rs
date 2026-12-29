@@ -558,6 +558,11 @@ impl Regions {
         self.all.iter().filter(|r| r.suits(kind)).map(|r| f64::from(r.count(kind))).sum()
     }
 
+    /// About where those of a kind are, and how many: in the middle of the square that their region is in.
+    pub(crate) fn places_of(&self, kind: usize) -> impl Iterator<Item = (Flat, f32)> {
+        self.all.iter().filter(move |r| r.has_any(kind)).map(move |r| (r.middle(), r.count(kind)))
+    }
+
     /// Let a day pass.
     pub fn pass(&mut self) {
         for step in 0..STEPS {
@@ -1076,6 +1081,23 @@ mod tests {
         let before = land.thrives(RAT, 1.0);
         land.full[Food::Berries as usize] *= 8.0;
         assert!((land.thrives(RAT, 1.0) / before - 1.0).abs() < 0.15);
+    }
+
+    #[test]
+    fn animals_are_found_in_the_square_that_they_are_in() {
+        let mut regions = Regions::empty(Ways::all_land(), Fits::by(|_| [1.0; FOOD]));
+        // In the second square of the third row.
+        let square = 2 * (CHUNKS / SIDE) as usize + 1;
+        for (layer, hares, perch) in [(Layer::Land, 2.5, 0.0), (Layer::Land, 0.0, 0.0), (Layer::Water, 0.0, 7.0)] {
+            let mut region = Region { square, ..region(layer) };
+            region.set_count(HARE, hares);
+            region.set_count(PERCH, perch);
+            regions.all.push(region);
+        }
+        let wide = (SIDE * SIZE) as f32;
+        let at = Flat::new(1.5 * wide, 2.5 * wide);
+        assert_eq!(regions.places_of(HARE).collect::<Vec<_>>(), [(at, 2.5)]);
+        assert_eq!(regions.places_of(PERCH).collect::<Vec<_>>(), [(at, 7.0)]);
     }
 
     #[test]
