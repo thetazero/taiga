@@ -6,7 +6,8 @@
 //!
 //! In its region, a herd is around one chunk, its spot, and goes to another each day. That's where those of it that load are,
 //! and where the real ones walk to: see `herding`. It goes by how much is left to eat there, whether that's loaded or not. The
-//! real ones also look for another as soon as they find too little.
+//! real ones also look for another as soon as they find too little. Once they're hungry, they go off south instead, to where
+//! nothing is loaded.
 //!
 //! Routes drift at random. Herds that get too big split, and small ones that meet become one.
 
