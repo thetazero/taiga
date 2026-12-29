@@ -14,6 +14,7 @@ use crate::forage::{Eaten, Plant};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::jobs::Job;
+use crate::metrics::count_far_animals;
 use crate::overview::Progress;
 use crate::players::Crowd;
 use crate::regions::caves::is_dusk;
@@ -264,6 +265,8 @@ impl Populations {
                 regions.leave(Head { kind, at: head.pos.into(), herd: head.herd, grown: head.grown });
             }
         }
+        // Until the first step, which only passes while someone is there.
+        count_far_animals(&regions.counts());
         (self.regions, self.step, self.left) = (Some(regions), None, None);
     }
 
@@ -1138,6 +1141,39 @@ mod tests {
         let (joined, _, all) = perch(&again);
         assert!(joined && (all - 60.0).abs() < 0.01, "{all}");
         drop(saver);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_world_from_before_there_were_moose_gets_as_many_as_belong_there_once() {
+        let folder = std::env::temp_dir().join(format!("taiga-moose-{}", std::process::id()));
+        let path = folder.join("world.taiga");
+        let mut sim = crate::made::sim(1, 3);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        crate::worlds::Saver::new(path.clone(), None).finish(&mut sim).unwrap();
+        let moose = number(Kind::Moose).unwrap();
+        // As the game does it, but for looking at what the land is like.
+        let open = |is_old: bool| {
+            let (mut sim, saver) = crate::worlds::open(&path, 3).unwrap();
+            let numbers = sim.populations.saved.as_mut().unwrap();
+            if is_old {
+                assert_eq!(numbers.kinds.remove(moose), "moose");
+                numbers.regions.iter_mut().for_each(|region| _ = region.animals.remove(moose));
+            }
+            let squares = sim.populations.all_squares(sim.world.chunks.shelf());
+            let regions = Regions::on_good_land(sim.populations.saved.as_ref().unwrap(), &squares).unwrap();
+            sim.populations.set(regions, &sim.world.chunks);
+            (sim, saver)
+        };
+        let count = |sim: &Sim| sim.populations.regions().unwrap().count(moose);
+        assert_eq!(count(&open(false).0), 0.0, "it knows of them, and they died out");
+        let (mut old, mut saver) = open(true);
+        let came = count(&old);
+        assert!(came > 100.0, "{came}");
+        assert_eq!(old.populations.regions().unwrap().count(number(Kind::Hare).unwrap()), 0.0, "only moose are new");
+        saver.finish(&mut old).unwrap();
+        drop(saver);
+        assert!((count(&open(false).0) / came - 1.0).abs() < 1e-3);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
