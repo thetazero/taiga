@@ -44,6 +44,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ matrix.name == 'test' }}
+          # Or after a change to how dependencies are compiled, every build would start without them, and be too slow.
+          cache-on-failure: true
         timeout-minutes: 3
       - name: Build
         # In seconds, like the tests' limit below. If it's too little, make it compile faster.
