@@ -42,7 +42,7 @@ struct Globals {
     // The section that thermal vision or the stress view is around in xyz; in w, how the world is seen: one of `THERMAL`,
     // `STRESS` and `FLOW`, or 0.
     sight: vec4i,
-    // Which pixel of `map` has the north west of the whole world, seen as a globe, and how many it is around that.
+    // How many pixels of `map` the whole world is, seen as a globe, in x and y.
     globe: vec4i,
     // The color of land that isn't known on it; in w, 0 if all of it is, 1 if `map` tells, and 2 if none is.
     globe_unknown: vec4f,
@@ -1647,7 +1647,7 @@ fn hud_fragment(in: HudVertex) -> @location(0) vec4f {
         return vec4f(in.color.rgb, in.color.a * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0).a);
     }
     if in.textured == HUD_MAP {
-        let size = vec2f(textureDimensions(map));
+        let size = vec2f(MAP_SIZE);
         let texel = clamp(in.uv * size, vec2f(0.0), size - 1.0);
         // Where the land isn't known, there's nothing.
         let land = textureLoad(map, vec2u(texel), 0);
@@ -1764,8 +1764,8 @@ fn globe_axes(uv: vec2f) -> mat3x3f {
 
 // One of the pixels of the whole world, from its north west: its color, and how high it is.
 fn globe_texel(p: vec2i) -> vec4f {
-    let around = globals.globe.zw;
-    let land = textureLoad(map, (p + globals.globe.xy + around) % around, 0);
+    let around = globals.globe.xy;
+    let land = textureLoad(map, (p + around) % around, 0);
     let unknown = globals.globe_unknown;
     if unknown.w == 0.0 {
         return land;
@@ -1778,14 +1778,28 @@ fn globe_texel(p: vec2i) -> vec4f {
 fn globe_at(uv: vec2f) -> vec4f {
     if globals.globe_unknown.w != 0.0 {
         // The player's map has sharp pixels, as when it's flat.
-        return globe_texel(vec2i(floor(uv * vec2f(globals.globe.zw))));
+        return globe_texel(vec2i(floor(uv * vec2f(globals.globe.xy))));
     }
-    let p = uv * vec2f(globals.globe.zw) - 0.5;
+    let p = uv * vec2f(globals.globe.xy) - 0.5;
     let corner = vec2i(floor(p));
     let part = fract(p);
     let north = mix(globe_texel(corner), globe_texel(corner + vec2i(1, 0)), part.x);
     let south = mix(globe_texel(corner + vec2i(0, 1)), globe_texel(corner + vec2i(1, 1)), part.x);
     return mix(north, south, part.y);
+}
+
+// The same for a pixel of the screen, which goes this far to the right and down. Sharp where the pixels of the map are bigger,
+// but where many are in one, it's all of them and not any one, or it would flicker.
+fn globe_land(uv: vec2f, right: vec2f, down: vec2f) -> vec4f {
+    if globals.globe_unknown.w == 0.0 {
+        return globe_at(uv);
+    }
+    var sum = vec4f(0.0);
+    for (var i = 0; i < 16; i++) {
+        let part = (vec2f(vec2i(i % 4, i / 4)) + 0.5) / 4.0 - 0.5;
+        sum += globe_at(uv + right * part.x + down * part.y);
+    }
+    return sum / 16.0;
 }
 
 @vertex
@@ -1808,8 +1822,8 @@ fn globe_vertex(@builtin(vertex_index) i: u32) -> GlobeVertex {
 @fragment
 fn globe_fragment(in: GlobeVertex) -> @location(0) vec4f {
     let axes = globe_axes(in.uv);
-    let land = globe_at(in.uv);
-    let texel = 1.0 / vec2f(textureDimensions(map));
+    let land = globe_land(in.uv, dpdx(in.uv), dpdy(in.uv));
+    let texel = 1.0 / vec2f(globals.globe.xy);
     let rise = 255.0 * vec2f(
         globe_at(in.uv + vec2f(texel.x, 0.0)).w - globe_at(in.uv - vec2f(texel.x, 0.0)).w,
         globe_at(in.uv + vec2f(0.0, texel.y)).w - globe_at(in.uv - vec2f(0.0, texel.y)).w,

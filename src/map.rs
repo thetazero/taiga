@@ -32,6 +32,9 @@ mod on_torus;
 pub const WIDTH: usize = 1024;
 pub const HEIGHT: usize = 640;
 const SIZE: IVec2 = IVec2::new(WIDTH as i32, HEIGHT as i32);
+/// The fewest blocks to a pixel of a picture of the whole world, which is for the torus, and how wide that makes it.
+const FINEST_WHOLE: i32 = CELL << 2;
+pub const WIDEST: usize = (AROUND / FINEST_WHOLE) as usize;
 /// The most blocks to a pixel of it.
 const COARSEST: i32 = CELL << (LEVELS - 1);
 /// Blocks to a unit of the screen. There's one more: as many as it takes to see the whole world.
@@ -65,6 +68,8 @@ pub struct Drawn {
     corner: IVec2,
     /// Blocks to a pixel.
     texel: i32,
+    /// In pixels.
+    size: IVec2,
 }
 
 /// What's seen: from where to where, in blocks.
@@ -80,11 +85,16 @@ impl Drawn {
         }
         // Always on the same blocks, so that it doesn't flicker when it's drawn anew.
         let corner = ((min + max) / 2.0 / texel as f32).floor().as_ivec2() - SIZE / 2;
-        Self { corner: corner * texel, texel }
+        Self { corner: corner * texel, texel, size: SIZE }
+    }
+
+    /// The whole world, once, from its north west.
+    fn whole(texel: i32) -> Self {
+        Self { corner: IVec2::splat(-AROUND / 2), texel, size: IVec2::splat(AROUND / texel) }
     }
 
     fn end(self) -> IVec2 {
-        self.corner + SIZE * self.texel
+        self.corner + self.size * self.texel
     }
 
     /// Nothing is shown that's farther from the middle than halfway around the world.
@@ -111,12 +121,13 @@ impl Drawn {
         // By how far that is around the world from the first time it can be in it.
         let first = first.map(|v| (v + width).rem_euclid(AROUND) - width);
         let laps = move |first: i32, size: i32| (first..size * self.texel).step_by(AROUND as usize);
-        let starts = laps(first.y, SIZE.y).flat_map(move |z| laps(first.x, SIZE.x).map(move |x| IVec2::new(x, z)));
+        let starts =
+            laps(first.y, self.size.y).flat_map(move |z| laps(first.x, self.size.x).map(move |x| IVec2::new(x, z)));
         starts.filter_map(move |start| {
             let pixel = |p: IVec2| p.div_euclid(IVec2::splat(self.texel));
             let from = pixel(start).max(IVec2::ZERO);
             // It shades what's south of it.
-            let to = (pixel(start + width - 1) + IVec2::new(1, 2)).min(SIZE);
+            let to = (pixel(start + width - 1) + IVec2::new(1, 2)).min(self.size);
             from.cmplt(to).all().then_some(Part { from, to })
         })
     }
@@ -129,6 +140,56 @@ impl Drawn {
         let width = SHEET * (CELL << place.level);
         self.parts(IVec2::new(place.x, place.z) * width, width)
     }
+}
+
+/// What there's to be a picture of.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Scope {
+    /// At least what's seen, for the flat map.
+    Part(Seen),
+    /// The whole world, with this many blocks to a pixel, for the torus.
+    Whole(i32),
+}
+
+impl Scope {
+    fn drawn(self) -> Drawn {
+        match self {
+            Self::Part(seen) => Drawn::around(seen),
+            Self::Whole(texel) => Drawn::whole(texel),
+        }
+    }
+
+    /// Whether this picture does for it.
+    fn is_in(self, drawn: Drawn) -> bool {
+        match self {
+            Self::Part(seen) => drawn.size == SIZE && drawn.does_for(seen),
+            Self::Whole(_) => drawn == self.drawn(),
+        }
+    }
+
+    /// The sheets that it takes. Of the whole world, there are many fine ones, so those are only for where the coarsest ones,
+    /// which come first, have something.
+    fn sheets(self, shown: &HashMap<SheetPlace, Shown>) -> Vec<SheetPlace> {
+        let level = self.drawn().level();
+        let Self::Part(seen) = self else {
+            let coarsest = LEVELS - 1;
+            let finer = coarsest - level;
+            let is_there = |place: &SheetPlace| {
+                shown.contains_key(&SheetPlace { level: coarsest, x: place.x >> finer, z: place.z >> finer })
+            };
+            let fine = sheets_of_all(level).filter(is_there).collect::<Vec<_>>();
+            let fine = if level < coarsest { fine } else { Vec::new() };
+            return sheets_of_all(coarsest).chain(fine).collect();
+        };
+        sheets_of(seen, level)
+    }
+}
+
+/// All sheets that there are in the world, in cells of this level.
+fn sheets_of_all(level: u8) -> impl Iterator<Item = SheetPlace> {
+    let width = SHEET * (CELL << level);
+    let half = (AROUND / 2 + width - 1) / width;
+    (-half..half).flat_map(move |z| (-half..half).map(move |x| SheetPlace { level, x, z }))
 }
 
 /// The sheets that have what's seen, in cells of this level, the nearest to the middle first.
@@ -273,11 +334,25 @@ impl Map {
         (pixel / layout.scale - layout.size / 2.0) * self.scale(layout) + self.center
     }
 
-    pub fn seen(&self, layout: &Layout) -> Seen {
+    /// What there has to be a picture of.
+    pub fn scope(&self, layout: &Layout) -> Scope {
         if self.is_torus() {
-            let half = Vec2::splat(AROUND as f32 / 2.0);
-            return (self.center - half, self.center + half);
+            return Scope::Whole(on_torus::texel(&self.orbit, layout.size.y * layout.scale));
         }
+        Scope::Part(self.seen(layout))
+    }
+
+    /// The same before it's opened. The torus begins with a coarse picture, which is there soon.
+    pub fn scope_before(&self, layout: &Layout) -> Scope {
+        if self.is_torus() { Scope::Whole(COARSEST) } else { self.scope(layout) }
+    }
+
+    /// Let seconds pass.
+    pub fn pass(&mut self, seconds: f32) {
+        self.orbit.pass(seconds);
+    }
+
+    fn seen(&self, layout: &Layout) -> Seen {
         (self.at(layout, Vec2::ZERO), self.at(layout, layout.size * layout.scale))
     }
 
@@ -1071,9 +1146,17 @@ struct Request {
     loaded: Arc<Loaded>,
 }
 
+/// Some rows of a picture, which are new.
+pub struct Rows {
+    /// How wide the picture is, and the first of them.
+    pub width: usize,
+    pub first: usize,
+    pub pixels: Vec<[u8; 4]>,
+}
+
 /// Draws the land, in the background.
 pub struct Cartographer {
-    pictures: Workers<Request, Vec<[u8; 4]>>,
+    pictures: Workers<Request, Rows>,
     /// What's being drawn, and what was, and as of when.
     pending: Option<(Drawn, f64)>,
     newest: Option<(Drawn, f64)>,
@@ -1081,7 +1164,8 @@ pub struct Cartographer {
     /// Those that are needed for what's seen, and how often to ask whether they changed.
     wanted: Vec<SheetPlace>,
     every: Duration,
-    is_open: bool,
+    /// Whether land appears bit by bit, as someone sees it come.
+    fades: bool,
     /// Those that are yet to be drawn as they'll stay.
     fading: HashSet<SheetPlace>,
     log: LogReader,
@@ -1094,10 +1178,14 @@ pub struct Cartographer {
 
 impl Cartographer {
     pub fn new() -> Self {
-        let mut pixels = vec![[0; 4]; WIDTH * HEIGHT];
+        let mut pixels = Vec::new();
         let pictures = Workers::leading("map", move |request: &Request| {
             draw(request, &mut pixels);
-            pixels.clone()
+            let width = request.area.size.x as usize;
+            // The rest is as it was.
+            let rows = request.parts.as_ref().map_or(0..request.area.size.y, |parts| rows_of(parts));
+            let (first, end) = (rows.start as usize, rows.end as usize);
+            Rows { width, first, pixels: pixels[first * width..end * width].to_vec() }
         });
         Self {
             pictures,
@@ -1106,7 +1194,7 @@ impl Cartographer {
             sheets: Sheets::default(),
             wanted: Vec::new(),
             every: LATER,
-            is_open: false,
+            fades: false,
             fading: HashSet::new(),
             log: LogReader::default(),
             changed: HashSet::new(),
@@ -1125,28 +1213,30 @@ impl Cartographer {
         let now = Instant::now();
         for news in news {
             self.fading.insert(news.place);
-            self.sheets.learn(news.clone(), now, self.is_open);
+            self.sheets.learn(news.clone(), now, self.fades);
         }
         self.sheets.tidy(&self.wanted);
     }
 
     /// Catch up with what's seen and what changed there, and if the map is open, with the time. Doesn't block. Returns the
-    /// land, if it was drawn anew.
-    pub fn update(&mut self, seen: Seen, sim: &Sim, is_open: bool) -> Option<Arc<Vec<[u8; 4]>>> {
+    /// rows of the picture that were drawn anew, if any were.
+    pub fn update(&mut self, scope: Scope, sim: &Sim, is_open: bool) -> Option<Arc<Rows>> {
         let pixels = self.pictures.made().map(|(_, pixels)| pixels);
         if pixels.is_some() {
             self.newest = self.pending.take();
         }
         let now = Instant::now();
-        let level = Drawn::around(seen).level();
-        (self.wanted, self.is_open) = (sheets_of(seen, level), is_open);
-        self.every = if is_open { SOON } else { LATER };
+        let (level, is_whole) = (scope.drawn().level(), matches!(scope, Scope::Whole(_)));
+        // The whole world is too much to draw it again and again for that, or to ask for all of it so often.
+        (self.wanted, self.fades) = (scope.sheets(&self.sheets.shown), is_open && !is_whole);
+        self.every = if self.fades { SOON } else { LATER };
         self.notice_changes(sim);
-        let still_right =
-            self.newest.filter(|&(drawn, t)| drawn.does_for(seen) && (!is_open || is_recent(t, sim.time)));
+        let still_right = self.newest.filter(|&(drawn, t)| scope.is_in(drawn) && (!is_open || is_recent(t, sim.time)));
         if let Some((drawn, _)) = still_right {
             self.changed.retain(|&pos| drawn.parts_of_chunk(pos).next().is_some());
-            self.fading.retain(|&place| place.level == level && drawn.parts_of_sheet(place).next().is_some());
+            // The coarsest show where there's no finer one yet.
+            let is_used = |place: SheetPlace| place.level == level || is_whole && place.level == LEVELS - 1;
+            self.fading.retain(|&place| is_used(place) && drawn.parts_of_sheet(place).next().is_some());
         }
         let is_asked = self.wanted.iter().all(|place| self.sheets.asked.contains_key(place));
         let is_drawn = self.changed.is_empty() && self.fading.is_empty();
@@ -1160,7 +1250,7 @@ impl Cartographer {
         if still_right.is_some() && self.fading.is_empty() && (self.changed.is_empty() || !looks) {
             return pixels;
         }
-        let (area, time) = still_right.unwrap_or_else(|| (Drawn::around(seen), sim.time));
+        let (area, time) = still_right.unwrap_or_else(|| (scope.drawn(), sim.time));
         let changed = if looks { std::mem::take(&mut self.changed) } else { HashSet::new() };
         if looks {
             self.loaded = Some((now, Arc::new(Loaded::of(sim))));
@@ -1204,11 +1294,19 @@ fn rgb([r, g, b, _]: [u8; 4]) -> Vec3 {
     Vec3::new(r.into(), g.into(), b.into())
 }
 
+/// The rows that these are in, and those between.
+fn rows_of(parts: &[Part]) -> std::ops::Range<i32> {
+    let from = parts.iter().map(|part| part.from.y).min().unwrap_or(0);
+    from..parts.iter().map(|part| part.to.y).max().unwrap_or(from)
+}
+
 /// Draw the land into a picture, in rows from the north.
-fn draw(request: &Request, pixels: &mut [[u8; 4]]) {
-    let rows = SIZE.y / THREADS as i32;
+fn draw(request: &Request, pixels: &mut Vec<[u8; 4]>) {
+    let size = request.area.size;
+    pixels.resize((size.x * size.y) as usize, [0; 4]);
+    let rows = size.y / THREADS as i32;
     let all =
-        || (0..THREADS as i32).map(|i| Part { from: IVec2::new(0, i * rows), to: IVec2::new(SIZE.x, (i + 1) * rows) });
+        || (0..THREADS as i32).map(|i| Part { from: IVec2::new(0, i * rows), to: IVec2::new(size.x, (i + 1) * rows) });
     let parts = request.parts.clone().unwrap_or_else(|| all().collect());
     std::thread::scope(|scope| {
         let draw_some = |i: usize| {
@@ -1219,7 +1317,7 @@ fn draw(request: &Request, pixels: &mut [[u8; 4]]) {
             (0..THREADS.min(parts.len())).map(|i| background::spawn_in(scope, move || draw_some(i))).collect();
         for (part, drawn) in threads.into_iter().flat_map(|thread| thread.join().expect("it can be drawn")) {
             for (z, row) in drawn.chunks_exact(part.width()).enumerate() {
-                let start = (part.from.y as usize + z) * WIDTH + part.from.x as usize;
+                let start = (part.from.y as usize + z) * size.x as usize + part.from.x as usize;
                 pixels[start..start + row.len()].copy_from_slice(row);
             }
         }
@@ -1623,8 +1721,26 @@ mod tests {
         map.press();
         map.move_cursor(&layout, Vec2::new(900.0, 450.0));
         assert!(!map.release() && on_screen(&map, -5_000.0).is_some_and(|now| now.x > at.x + 10.0));
-        let seen = map.seen(&layout);
-        assert!(Drawn::around(seen).shows(seen));
+    }
+
+    #[test]
+    fn the_whole_world_has_finer_sheets_only_where_something_is_known() {
+        let coarse = Scope::Whole(COARSEST).sheets(&HashMap::new());
+        let scope = Scope::Whole(FINEST_WHOLE);
+        assert_eq!(scope.sheets(&HashMap::new()), coarse);
+        let place = SheetPlace::of(LEVELS - 1, 0, 0);
+        let shown = HashMap::from([(place, Shown { sheet: Arc::default(), before: None, came: None })]);
+        let fine = &scope.sheets(&shown)[coarse.len()..];
+        // They're where that one is, and are drawn in a square of the picture.
+        assert_eq!(fine.len(), 16);
+        let drawn = scope.drawn();
+        let within = drawn.parts_of_sheet(place).next().unwrap();
+        for part in fine.iter().map(|&place| drawn.parts_of_sheet(place).next().unwrap()) {
+            assert!(part.from.cmpge(within.from).all() && part.to.cmple(within.to).all(), "{part:?} {within:?}");
+        }
+        assert!(scope.is_in(drawn) && !Scope::Whole(COARSEST).is_in(drawn));
+        assert!(drawn.size.max_element() as usize == WIDEST && drawn.end() == IVec2::splat(AROUND / 2));
+        assert_eq!(rows_of(&[within, Part { from: IVec2::ZERO, to: IVec2::ONE }]), 0..within.to.y);
     }
 
     #[test]
@@ -1756,7 +1872,7 @@ mod tests {
             news[0].sheet.clone()
         };
         let (planks, stone) = (cell(Block::Planks), cell(Block::Stone));
-        let area = Drawn { corner: IVec2::ZERO, texel: CELL };
+        let area = Drawn { corner: IVec2::ZERO, texel: CELL, size: SIZE };
         let snow = Cover::all_like(1, 0.0, glam::Vec2::ZERO);
         let look = |before: Option<&Arc<Sheet>>, seconds: f32| {
             let came = Some(now.checked_sub(Duration::from_secs_f32(seconds)).unwrap());

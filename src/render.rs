@@ -404,7 +404,7 @@ struct Globals {
     cover_corner: Vec4,
     /// The section that thermal vision or the stress view is around, and then the number of the `Sight`.
     sight: [i32; 4],
-    /// Where a whole world is in the picture of the land, and what's shown of it where it isn't known: see `globe::Picture`.
+    /// How many pixels of the picture of the land a whole world is, and what's shown where it isn't known: see `globe::Picture`.
     globe: [IVec2; 2],
     globe_unknown: Vec4,
     /// The temperature outdoors, and the height above which it gets colder.
@@ -561,7 +561,7 @@ impl Renderer {
         let cover_texture = map_texture(&device, cover::SIZE, 2 * cover::SIZE);
         let (thermal, stress) = (Thermal::new(&device), Stress::new(&device));
         let flow_texture = map_texture(&device, flow::SIZE, flow::SIZE);
-        let map_texture = map_texture(&device, map::WIDTH, map::HEIGHT);
+        let map_texture = map_texture(&device, map::WIDTH.max(map::WIDEST), map::HEIGHT.max(map::WIDEST));
         let (warmth, stresses) = (thermal.nearby.texture(), stress.nearby.texture());
         let seen = [&weather, &cover_texture, warmth, stresses, &map_texture, &flow_texture, &ground];
         let bind_group = bind_group(&device, &queue, &layout, &globals, seen);
@@ -815,19 +815,19 @@ impl Renderer {
     /// Draw the land that the map will show when it's opened here, unless that's done already. Doesn't block.
     pub fn prepare_map(&mut self, sim: &Sim) {
         let map = map::Map::new(sim.player.pos.raw(), glam::Vec2::ZERO, self.settings);
-        self.draw_land(map.seen(&hud::Layout::new(self.size)), sim, false);
+        self.draw_land(map.scope_before(&hud::Layout::new(self.size)), sim, false);
     }
 
-    fn draw_land(&mut self, seen: map::Seen, sim: &Sim, is_open: bool) {
-        if let Some(pixels) = self.cartographer.update(seen, sim, is_open) {
-            write_map(&self.queue, &self.map_texture, bytemuck::cast_slice(&pixels));
+    fn draw_land(&mut self, scope: map::Scope, sim: &Sim, is_open: bool) {
+        if let Some(rows) = self.cartographer.update(scope, sim, is_open) {
+            write_rows(&self.queue, &self.map_texture, rows.width, rows.first, &rows.pixels);
         }
     }
 
     /// Draw the land that the open map shows, unless that's done already. Doesn't block. Returns whether it's all there.
     pub fn update_map(&mut self, map: &mut map::Map, sim: &Sim) -> bool {
-        let seen = map.seen(&hud::Layout::new(self.size));
-        self.draw_land(seen, sim, true);
+        let scope = map.scope(&hud::Layout::new(self.size));
+        self.draw_land(scope, sim, true);
         map.drawn = self.cartographer.drawn();
         self.cartographer.is_settled()
     }
@@ -1193,7 +1193,7 @@ impl Renderer {
         }
         let Some(globe) = &mut menu.globe else { return };
         if let Some(pixels) = globe.drawn_anew() {
-            write_map(&self.queue, &self.map_texture, bytemuck::cast_slice(&pixels));
+            write_rows(&self.queue, &self.map_texture, map::WIDTH, 0, &pixels);
         }
         let picture = globe.is_drawn().then(globe::Picture::whole);
         self.draw_torus(target, globe.view(self.aspect()), picture, &hud.out);
@@ -1210,12 +1210,12 @@ impl Renderer {
     ) {
         self.update_quality();
         let hud = self.upload(hud);
-        let globe::Picture { first, around, unknown } = picture.unwrap_or_else(globe::Picture::whole);
+        let globe::Picture { around, unknown } = picture.unwrap_or_else(globe::Picture::whole);
         let globals = Globals {
             view_proj,
             eye,
             sun: sun.extend(0.0),
-            globe: [first, around],
+            globe: [around, IVec2::ZERO],
             globe_unknown: unknown,
             ..bytemuck::Zeroable::zeroed()
         };
@@ -1481,6 +1481,20 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             ),
         ],
     })
+}
+
+/// Some rows of a picture that's this wide, from its first on, which goes at the top left.
+fn write_rows(queue: &wgpu::Queue, texture: &wgpu::Texture, width: usize, first: usize, pixels: &[[u8; 4]]) {
+    let size = wgpu::Extent3d { width: width as u32, height: (pixels.len() / width) as u32, depth_or_array_layers: 1 };
+    if size.height == 0 {
+        return;
+    }
+    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * size.width), rows_per_image: None };
+    let to = wgpu::TexelCopyTextureInfo {
+        origin: wgpu::Origin3d { x: 0, y: first as u32, z: 0 },
+        ..texture.as_image_copy()
+    };
+    queue.write_texture(to, bytemuck::cast_slice(pixels), layout, size);
 }
 
 fn write_map(queue: &wgpu::Queue, texture: &wgpu::Texture, places: &[u8]) {

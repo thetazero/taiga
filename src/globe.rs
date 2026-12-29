@@ -31,6 +31,8 @@ const STEEPEST: f32 = 1.5;
 const SPIN: f32 = 0.08;
 /// How far dragging all the way up the window turns it.
 const DRAG: f32 = 3.5;
+/// How quickly zooming gets to where it goes: the share of the way that's left goes down by e this often in a second.
+const GLIDES: f32 = 14.0;
 
 /// A picture of the land: its color, and how high it is.
 type Pixels = Vec<[u8; 4]>;
@@ -40,12 +42,14 @@ pub struct Orbit {
     yaw: f32,
     pitch: f32,
     distance: f32,
+    /// How far away it's going to be, once it has been zoomed.
+    toward: f32,
 }
 
 impl Orbit {
     /// From this far around it and over it, in radians.
     pub fn new(yaw: f32, pitch: f32, distance: f32) -> Self {
-        let mut orbit = Self { yaw: 0.0, pitch: 0.0, distance };
+        let mut orbit = Self { yaw: 0.0, pitch: 0.0, distance, toward: distance };
         orbit.look(yaw, pitch);
         orbit
     }
@@ -69,7 +73,21 @@ impl Orbit {
     }
 
     pub fn zoom(&mut self, out: i32) {
-        self.distance = (self.distance * 1.1_f32.powi(out)).clamp(DISTANCES.0, DISTANCES.1);
+        self.toward = (self.toward * 1.1_f32.powi(out)).clamp(DISTANCES.0, DISTANCES.1);
+    }
+
+    pub fn toward(&self) -> f32 {
+        self.toward
+    }
+
+    /// Let seconds pass.
+    pub fn pass(&mut self, seconds: f32) {
+        self.distance = self.toward + (self.distance - self.toward) * (-seconds * GLIDES).exp();
+    }
+
+    /// How many pixels high something is that's 1 high, this far away, in a window this high.
+    pub fn pixels(&self, distance: f32, height: f32) -> f32 {
+        height / 2.0 / (FIELD_OF_VIEW / 2.0).to_radians().tan() / distance
     }
 
     /// From the world to the screen, where the eye is, and which way the sun is. It's raised above the middle of the screen
@@ -90,8 +108,7 @@ impl Orbit {
 /// Where a whole world is in the picture of the land that the renderer has.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Picture {
-    /// The pixel that has its north west, and how many it is around it.
-    pub first: IVec2,
+    /// How many pixels it is around it.
     pub around: IVec2,
     /// The color of land that isn't known; in w, 0 if all of it is, 1 if the picture tells, and 2 if none is.
     pub unknown: Vec4,
@@ -100,7 +117,7 @@ pub struct Picture {
 impl Picture {
     /// It's all there is, as `Globe` draws it.
     pub fn whole() -> Self {
-        Self { first: IVec2::ZERO, around: IVec2::new(map::WIDTH as i32, map::HEIGHT as i32), unknown: Vec4::ZERO }
+        Self { around: IVec2::new(map::WIDTH as i32, map::HEIGHT as i32), unknown: Vec4::ZERO }
     }
 }
 
@@ -193,7 +210,8 @@ impl Globe {
 
     /// Show it in the middle of the screen from this far away, without a menu.
     pub fn look_alone(&mut self, distance: f32) {
-        (self.alone, self.orbit.distance) = (true, distance);
+        self.alone = true;
+        (self.orbit.distance, self.orbit.toward) = (distance, distance);
     }
 
     pub fn is_alone(&self) -> bool {
@@ -206,6 +224,7 @@ impl Globe {
 
     /// Let seconds pass.
     pub fn pass(&mut self, seconds: f32) {
+        self.orbit.pass(seconds);
         if self.spins && self.grabbed.is_none() {
             self.orbit.yaw += seconds * SPIN;
         }
@@ -315,6 +334,20 @@ mod tests {
         assert!(share(middle, |p| p[0] > 140) < 0.3);
         assert!(share(south, |p| p[3] == 0 && p[2] > p[0]) > 0.9);
         assert_ne!(row(1, middle), row(2, middle));
+    }
+
+    #[test]
+    fn zooming_glides_to_where_it_goes() {
+        let mut orbit = Orbit::new(0.0, 0.0, 5.0);
+        orbit.zoom(-2);
+        assert_eq!(orbit.distance, 5.0);
+        // However long frames take.
+        let mut other = Orbit { ..orbit };
+        orbit.pass(0.1);
+        (0..10).for_each(|_| other.pass(0.01));
+        assert!((orbit.distance - other.distance).abs() < 1e-3 && orbit.distance < 4.7);
+        orbit.pass(1.0);
+        assert!((orbit.distance - orbit.toward()).abs() < 1e-3);
     }
 
     #[test]

@@ -1411,6 +1411,9 @@ impl App {
         if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
             globe.pass(passed);
         }
+        if let hud::Screen::Map(map) = &mut self.mode {
+            map.pass(passed);
+        }
         self.last_frame = now;
         self.lap(None);
         if let Some(trial) = self.trial.as_ref().filter(|_| self.is_playing) {

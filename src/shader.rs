@@ -3,7 +3,7 @@
 
 use crate::sight::Sight;
 use crate::smoke::What;
-use crate::{cover, far, flow, friends, globe, hud, mesh, precipitation, render, shelter, stress, thermal};
+use crate::{cover, far, flow, friends, globe, hud, map, mesh, precipitation, render, shelter, stress, thermal};
 use taiga_sim::{chunk, snow, torus, water, wind};
 
 /// A value as the shader writes it. Whole numbers fit any type of them there.
@@ -89,6 +89,7 @@ fn constants(samples: u32) -> String {
         ("PUFF_COLD", &(What::Cold as i32)),
         ("HUD_OUTLINE", &hud::OUTLINE),
         ("HUD_MAP", &hud::MAP),
+        ("MAP_SIZE", &(map::WIDTH as u32, map::HEIGHT as u32)),
         ("HUD_SHAPE", &hud::SHAPE),
         ("GLOBE_GRID", &globe::GRID),
     ];

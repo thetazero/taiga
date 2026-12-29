@@ -1,11 +1,11 @@
 //! The map on what the world is, a torus, to turn and look at from all around. North is up on it, as in `globe.rs`: the north
 //! ring is along the top, and the south ring along the bottom.
 
-use super::{DARK, Drawn, Map, RINGS};
+use super::{COARSEST, DARK, Drawn, FINEST_WHOLE, Map, RINGS};
 use crate::donut::{RING, TUBE};
 use crate::globe::{Orbit, Picture};
 use crate::hud::{Color, LETTER, Layout, Painter};
-use glam::{IVec2, Mat4, Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 use taiga_sim::torus::AROUND;
 
@@ -86,16 +86,27 @@ impl View {
     }
 }
 
-/// Where the world is in this picture of the land.
+/// How many pixels of the screen one of the picture may be wide at most, about, where it's the nearest.
+const COARSE: f32 = 2.5;
+
+/// How many blocks a pixel of the picture has, for it not to look coarse from here, on a screen this many pixels high.
+pub fn texel(orbit: &Orbit, height: f32) -> i32 {
+    let widest = RING + TUBE;
+    let pixels = orbit.pixels(orbit.toward() - widest, height) * widest * TAU / AROUND as f32;
+    let mut texel = COARSEST;
+    while texel > FINEST_WHOLE && texel as f32 * pixels > COARSE {
+        texel /= 2;
+    }
+    texel
+}
+
+/// What the land on it looks like, going by what the renderer has a picture of.
 pub fn picture(drawn: Option<Drawn>) -> Picture {
-    let whole = drawn.filter(|drawn| (drawn.end() - drawn.corner).cmpge(IVec2::splat(AROUND)).all());
-    let Some(Drawn { corner, texel }) = whole else {
+    match drawn.filter(|drawn| *drawn == Drawn::whole(drawn.texel)) {
+        Some(whole) => Picture { around: whole.size, unknown: UNKNOWN.extend(1.0) },
         // Only some of it was drawn until now, for the flat map.
-        return Picture { unknown: UNKNOWN.extend(2.0), ..Picture::whole() };
-    };
-    let around = AROUND / texel;
-    let first = (IVec2::splat(-AROUND / 2) - corner).map(|v| (v / texel).rem_euclid(around));
-    Picture { first, around: IVec2::splat(around), unknown: UNKNOWN.extend(1.0) }
+        None => Picture { unknown: UNKNOWN.extend(2.0), ..Picture::whole() },
+    }
 }
 
 /// What's on it, over the land. That and the space around it are drawn before.
@@ -107,13 +118,12 @@ pub fn paint(ui: &mut Painter, map: &Map, view: &View) {
 
 fn paint_ring(ui: &mut Painter, map: &Map, view: &View, (name, z, color): (&str, i32, Color)) {
     let at = |around: f32| Vec2::new(around * AROUND as f32, z as f32);
+    let end = |i: i32, part: f32| view.find(at((i as f32 + part) / DASHES as f32));
+    let dashes: Vec<_> = (0..DASHES).filter_map(|i| Some([end(i, 0.0)?, end(i, DASHED)?])).collect();
     for (width, color) in [(4.0, DARK), (2.0, color)] {
-        for i in 0..DASHES {
-            let ends = [0.0, DASHED].map(|part| view.find(at((i as f32 + part) / DASHES as f32)));
-            if let [Some(a), Some(b)] = ends {
-                let side = (b - a).perp().normalize_or_zero() * width / 2.0;
-                ui.quad([a - side, b - side, b + side, a + side], None, color);
-            }
+        for [a, b] in &dashes {
+            let side = (b - a).perp().normalize_or_zero() * width / 2.0;
+            ui.quad([a - side, b - side, b + side, a + side], None, color);
         }
     }
     // Beside the middle, where the player mostly is.
@@ -128,8 +138,8 @@ fn paint_ring(ui: &mut Painter, map: &Map, view: &View, (name, z, color): (&str,
 
 #[cfg(test)]
 mod tests {
-    use super::super::{HEIGHT, WIDTH};
     use super::*;
+    use glam::IVec2;
 
     const HALF: f32 = AROUND as f32 / 2.0;
 
@@ -154,17 +164,12 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_world_is_found_in_the_picture() {
-        for middle in [Vec2::ZERO, Vec2::new(9_000.0, -14_000.0), Vec2::splat(40_000.0)] {
-            let drawn = Drawn::around((middle - HALF, middle + HALF));
-            let Picture { first, around, unknown } = picture(Some(drawn));
-            // That pixel has the north west of the world, and there's as much after it as it takes, or it starts over.
-            let block = drawn.corner + first * drawn.texel;
-            assert!(((block + AROUND / 2) % AROUND) == IVec2::ZERO && first.cmplt(around).all() && unknown.w == 1.0);
-            assert!(
-                (around * drawn.texel) == IVec2::splat(AROUND) && around.x <= WIDTH as i32 && around.y <= HEIGHT as i32
-            );
-        }
+    fn the_picture_is_as_fine_as_can_be_seen() {
+        let from = |away: f32, height: f32| texel(&Orbit::new(0.0, 0.0, away), height);
+        assert_eq!([from(4.5, 900.0), from(7.0, 900.0), from(7.0, 300.0)], [16, 32, 64]);
+        assert_eq!(from(2.2, 2160.0), FINEST_WHOLE);
+        // It's only used once it's of the whole world.
+        assert_eq!(picture(Some(Drawn::whole(32))).around, IVec2::splat(1000));
         let some = Drawn::around((Vec2::ZERO, Vec2::splat(400.0)));
         assert!([Some(some), None].into_iter().all(|drawn| picture(drawn).unknown.w == 2.0));
     }
