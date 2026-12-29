@@ -714,27 +714,30 @@ const RINGS: [(&str, i32, Color); 2] =
 const DASH: f32 = 6.0;
 const DASHES: f32 = 10.0;
 
-/// A line around the world, where going on north or south is going back.
+/// A line around the world, where going on north or south is going back. It has no ends, so it goes all the way across.
 fn paint_ring(ui: &mut Painter, layout: &Layout, map: &Map, (name, z, color): (&str, i32, Color)) {
     let y = map.mark_on_screen(layout, Vec2::new(map.center.x, z as f32)).y.round();
     if y < -LETTER || y > layout.size.y + LETTER {
         return;
     }
-    // Only as wide as the world is.
-    let (middle, half) = (layout.size.x / 2.0, AROUND as f32 / 2.0 / map.scale(layout));
-    let (left, right) = ((middle - half).max(0.0), (middle + half).min(layout.size.x));
+    let right = layout.size.x;
+    // Not in the middle, where the player mostly is.
+    let width = name.len() as f32 * LETTER;
+    let start = (right * 0.75 - width / 2.0).round();
+    let is_clear = |from: f32, to: f32| to < start - 4.0 || from > start + width + 4.0;
     // They stay where they are on the land when the map is moved.
-    let mut x = left - (left + map.center.x / map.scale(layout)).rem_euclid(DASHES);
+    let mut x = -(map.center.x / map.scale(layout)).rem_euclid(DASHES);
     while x < right {
-        let (from, to) = (x.max(left), (x + DASH).min(right));
-        if from < to {
-            ui.rect(from, y - 1.5, to - from, 3.0, DARK);
-            ui.rect(from, y - 0.5, to - from, 1.0, color);
+        let (from, to) = (x.max(0.0), (x + DASH).min(right));
+        if from < to && is_clear(from, to) {
+            ui.rect(from, y - 2.0, to - from, 4.0, DARK);
+            ui.rect(from, y - 1.0, to - from, 2.0, color);
         }
         x += DASHES;
     }
-    // Not in the middle, where the player mostly is.
-    paint_name(ui, Vec2::new(left + (right - left) * 0.75, y - LETTER / 2.0), name, color);
+    let top = y - LETTER / 2.0;
+    ui.rect(start - 2.0, top - 2.0, width + 4.0, LETTER + 4.0, DARK);
+    ui.text(start, top, name, color);
 }
 
 pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
