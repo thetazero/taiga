@@ -488,6 +488,7 @@ impl Builder {
                 }
             }
         }
+        self.board_over();
         // It's seen at night, too, and that something is still in there.
         let lamp = self.cell(LEVEL - 1, NARROW, self.ground + 1);
         self.blocks.insert(lamp, Block::PaleLantern);
@@ -500,6 +501,19 @@ impl Builder {
             for y in ground + 1..=ground + over.max(0) {
                 let block = if self.random.next() < 0.7 { Block::Gravel } else { Block::Stone };
                 self.blocks.insert(IVec3::new(at.x, y, at.y), block);
+            }
+        }
+    }
+
+    /// Put boards around the way in for as long as it sticks out of the hill, or it'd fill with snow.
+    fn board_over(&mut self) {
+        for (along, aside) in (0..=LEVEL).flat_map(|a| (-NARROW - 1..=NARROW + 1).map(move |b| (a, b))) {
+            let is_side = aside.abs() > NARROW;
+            for up in if is_side { 1 } else { LOW + 1 }..=LOW + 1 {
+                let p = self.cell(along, aside, self.ground + up);
+                if bare_ground(self.seed, p.x, p.z) < p.y {
+                    self.wall(p, Block::DeadPlanks);
+                }
             }
         }
     }
