@@ -71,6 +71,8 @@ const GUARDS: [f32; 3] = [0.2, 0.5, 0.3];
 const DIGGERS: usize = 2;
 /// And how many lie around what they found in the end.
 const LAST: usize = 5;
+/// The highest steps of the hill that are cut away to go on with the roof of the way in.
+const STEPS: i32 = 2;
 /// How much of the floors is rubble, how many bricks have cracked, and how likely each block of the roof of the hut is gone.
 const RUBBLE: f32 = 0.12;
 const CRACKED: f32 = 0.25;
@@ -554,6 +556,14 @@ impl Builder {
     fn board_over(&mut self) {
         for (along, aside) in (0..=LEVEL).flat_map(|a| (-NARROW - 1..=NARROW + 1).map(move |b| (a, b))) {
             let is_side = aside.abs() > NARROW;
+            // Little steps where the roof meets the hill would each get a drift of their own, like towers.
+            let roof = self.cell(along, aside, self.ground + LOW + 1);
+            let hill = bare_ground(self.seed, roof.x, roof.z);
+            if hill - roof.y <= STEPS {
+                for y in roof.y + 1..=hill {
+                    self.blocks.insert(IVec3::new(roof.x, y, roof.z), Block::Air);
+                }
+            }
             for up in if is_side { 1 } else { LOW + 1 }..=LOW + 1 {
                 let p = self.cell(along, aside, self.ground + up);
                 if bare_ground(self.seed, p.x, p.z) < p.y {
@@ -816,6 +826,21 @@ mod tests {
             let bones = mine.find(|b| b == Block::BoneHeap);
             assert!(bones.len() >= 8, "{bones:?}");
             assert!(bones.iter().all(|p| seen.contains(p)), "{:?}", mine.mouth);
+        }
+    }
+
+    #[test]
+    fn the_hill_has_no_little_steps_by_the_roof_of_the_way_in() {
+        for mine in some() {
+            let way = (mine.mouth - mine.door).signum().xz();
+            let roof = mine.mouth.y + LOW;
+            for (along, aside) in (0..=LEVEL).flat_map(|a| (-NARROW - 1..=NARROW + 1).map(move |b| (a, b))) {
+                let at = mine.mouth.xz() + way * along + way.perp() * aside;
+                let hill = bare_ground(1, at.x, at.y);
+                let blocks = mine.blocks.get(&(at.x, at.y)).map_or(&[][..], |b| b);
+                let is_cut = (roof + 1..=hill).all(|y| blocks.contains(&(y, Block::Air)));
+                assert!(is_cut || hill > roof + STEPS, "{at} {hill} {roof}");
+            }
         }
     }
 
