@@ -4,7 +4,7 @@
 //! None of it is generated for this: `generate::glimpse` is enough.
 
 use crate::map;
-use glam::{IVec2, Mat4, Vec2, Vec3};
+use glam::{IVec2, Mat4, Vec2, Vec3, Vec4};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -84,6 +84,23 @@ impl Orbit {
         let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, 0.05);
         let raise = Mat4::from_translation(Vec3::Y * raised);
         (raise * projection * glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y), eye, sun)
+    }
+}
+
+/// Where a whole world is in the picture of the land that the renderer has.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Picture {
+    /// The pixel that has its north west, and how many it is around it.
+    pub first: IVec2,
+    pub around: IVec2,
+    /// The color of land that isn't known; in w, 0 if all of it is, 1 if the picture tells, and 2 if none is.
+    pub unknown: Vec4,
+}
+
+impl Picture {
+    /// It's all there is, as `Globe` draws it.
+    pub fn whole() -> Self {
+        Self { first: IVec2::ZERO, around: IVec2::new(map::WIDTH as i32, map::HEIGHT as i32), unknown: Vec4::ZERO }
     }
 }
 

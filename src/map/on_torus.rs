@@ -3,19 +3,14 @@
 
 use super::{DARK, Drawn, Map, RINGS};
 use crate::donut::{RING, TUBE};
-use crate::globe::Orbit;
+use crate::globe::{Orbit, Picture};
 use crate::hud::{Color, LETTER, Layout, Painter};
-use glam::{Mat4, Vec2, Vec3};
+use glam::{IVec2, Mat4, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 use taiga_sim::torus::AROUND;
 
-const SPACE: Color = [9, 11, 15, 255];
-/// Land that nobody knows. It's brighter than on the flat map, for the shape of the torus to be seen.
-const UNKNOWN: Color = [74, 84, 90, 255];
-/// How many flat pieces it's made of, around the world and around its tube.
-const PIECES: (i32, i32) = (128, 64);
-/// How many blocks wide those are.
-const PIECE: Vec2 = Vec2::new(AROUND as f32 / PIECES.0 as f32, AROUND as f32 / PIECES.1 as f32);
+/// Land that nobody knows, 0 to 1. It's brighter than on the flat map, for the shape of the torus to be seen.
+const UNKNOWN: Vec3 = Vec3::new(0.32, 0.36, 0.39);
 /// How many dashes a ring has, and how much of it they are.
 const DASHES: i32 = 160;
 const DASHED: f32 = 0.6;
@@ -66,14 +61,13 @@ pub fn over(player: Vec2) -> Orbit {
 pub struct View {
     to_screen: Mat4,
     eye: Vec3,
-    sun: Vec3,
     size: Vec2,
 }
 
 impl View {
     pub fn of(map: &Map, layout: &Layout) -> Self {
-        let (to_screen, eye, sun) = map.orbit.view(layout.size.x / layout.size.y, 0.0);
-        Self { to_screen, eye, sun, size: layout.size }
+        let (to_screen, eye, _) = map.orbit.view(layout.size.x / layout.size.y, 0.0);
+        Self { to_screen, eye, size: layout.size }
     }
 
     fn project(&self, p: Vec2) -> Vec2 {
@@ -92,36 +86,22 @@ impl View {
     }
 }
 
-/// Where a piece that starts here is in the picture of the land: its north west and its south east, 0 to 1. None if the
-/// picture isn't of the whole world yet.
-fn in_picture(drawn: Drawn, start: Vec2) -> Option<[Vec2; 2]> {
-    let (corner, size) = (drawn.corner.as_vec2(), (drawn.end() - drawn.corner).as_vec2());
-    let from = (start - corner).rem_euclid(Vec2::splat(AROUND as f32));
-    size.cmpge(AROUND as f32 + PIECE).all().then(|| [from / size, (from + PIECE) / size])
+/// Where the world is in this picture of the land.
+pub fn picture(drawn: Option<Drawn>) -> Picture {
+    let whole = drawn.filter(|drawn| (drawn.end() - drawn.corner).cmpge(IVec2::splat(AROUND)).all());
+    let Some(Drawn { corner, texel }) = whole else {
+        // Only some of it was drawn until now, for the flat map.
+        return Picture { unknown: UNKNOWN.extend(2.0), ..Picture::whole() };
+    };
+    let around = AROUND / texel;
+    let first = (IVec2::splat(-AROUND / 2) - corner).map(|v| (v / texel).rem_euclid(around));
+    Picture { first, around: IVec2::splat(around), unknown: UNKNOWN.extend(1.0) }
 }
 
+/// What's on it, over the land. That and the space around it are drawn before.
 pub fn paint(ui: &mut Painter, map: &Map, view: &View) {
-    ui.rect(0.0, 0.0, ui.size.x, ui.size.y, SPACE);
-    let mut pieces = Vec::new();
-    for (x, z) in (0..PIECES.1).flat_map(|z| (0..PIECES.0).map(move |x| (x, z))) {
-        let start = Vec2::new(x as f32, z as f32) * PIECE;
-        let corners = [Vec2::Y, Vec2::ONE, Vec2::X, Vec2::ZERO].map(|corner| view.project(start + corner * PIECE));
-        // Those that are seen from behind are on the far side.
-        if (corners[2] - corners[0]).perp_dot(corners[3] - corners[1]) < 0.0 {
-            let (at, normal) = place(start + PIECE / 2.0);
-            pieces.push((at.distance(view.eye), start, corners, normal));
-        }
-    }
-    // The nearest go on top.
-    pieces.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for (_, start, corners, normal) in pieces {
-        let light = (0.5 + 0.6 * normal.dot(view.sun).max(0.0)).min(1.0);
-        let [r, g, b] = [0, 1, 2].map(|i| (f32::from(UNKNOWN[i]) * light) as u8);
-        ui.quad(corners, None, [r, g, b, 255]);
-        if let Some([from, to]) = map.drawn.and_then(|drawn| in_picture(drawn, start)) {
-            ui.land_piece(corners, [Vec2::new(from.x, to.y), to, Vec2::new(to.x, from.y), from], light);
-        }
-    }
+    // Nothing in the world around the player shows, as under the flat map.
+    ui.out.clear();
     RINGS.into_iter().for_each(|ring| paint_ring(ui, map, view, ring));
 }
 
@@ -148,6 +128,7 @@ fn paint_ring(ui: &mut Painter, map: &Map, view: &View, (name, z, color): (&str,
 
 #[cfg(test)]
 mod tests {
+    use super::super::{HEIGHT, WIDTH};
     use super::*;
 
     const HALF: f32 = AROUND as f32 / 2.0;
@@ -173,12 +154,18 @@ mod tests {
     }
 
     #[test]
-    fn pieces_are_found_in_a_picture_of_the_whole_world() {
-        let whole = Drawn::around((Vec2::splat(-HALF), Vec2::splat(HALF)));
-        for start in [Vec2::ZERO, Vec2::splat(AROUND as f32) - PIECE, Vec2::new(HALF, HALF)] {
-            let [from, to] = in_picture(whole, start).unwrap();
-            assert!(from.min_element() >= 0.0 && to.max_element() <= 1.0 && from.cmplt(to).all());
+    fn the_whole_world_is_found_in_the_picture() {
+        for middle in [Vec2::ZERO, Vec2::new(9_000.0, -14_000.0), Vec2::splat(40_000.0)] {
+            let drawn = Drawn::around((middle - HALF, middle + HALF));
+            let Picture { first, around, unknown } = picture(Some(drawn));
+            // That pixel has the north west of the world, and there's as much after it as it takes, or it starts over.
+            let block = drawn.corner + first * drawn.texel;
+            assert!(((block + AROUND / 2) % AROUND) == IVec2::ZERO && first.cmplt(around).all() && unknown.w == 1.0);
+            assert!(
+                (around * drawn.texel) == IVec2::splat(AROUND) && around.x <= WIDTH as i32 && around.y <= HEIGHT as i32
+            );
         }
-        assert!(in_picture(Drawn::around((Vec2::ZERO, Vec2::splat(400.0))), Vec2::ZERO).is_none());
+        let some = Drawn::around((Vec2::ZERO, Vec2::splat(400.0)));
+        assert!([Some(some), None].into_iter().all(|drawn| picture(drawn).unknown.w == 2.0));
     }
 }

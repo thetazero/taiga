@@ -38,8 +38,6 @@ pub const OUTLINE: u8 = 2;
 pub const MAP: u8 = 3;
 /// Marks what's only the shape of its texture, in one color.
 pub const SHAPE: u8 = 4;
-/// Marks a piece of the land on the map, where `color` has where that is in it: see `Painter::land_piece`.
-pub const PIECE: u8 = 5;
 
 /// What the player has open.
 pub enum Screen {
@@ -172,18 +170,6 @@ impl Painter {
         self.boxed(at, size, Some(0), WHITE);
         let first = self.out.len() - 4;
         self.out[first..].iter_mut().for_each(|vertex| vertex.tex[3] = MAP);
-    }
-
-    /// A piece of it, with these corners, which are here in the picture of it, 0 to 1, and this bright.
-    pub fn land_piece(&mut self, corners: [Vec2; 4], picture: [Vec2; 4], light: f32) {
-        self.quad(corners, None, WHITE);
-        let first = self.out.len() - 4;
-        for (vertex, at) in self.out[first..].iter_mut().zip(picture) {
-            let [u, v] = [at.x, at.y].map(|v| ((v * f32::from(u16::MAX)).round() as u16).to_be_bytes());
-            vertex.color = [u[0], u[1], v[0], v[1]];
-            vertex.pos[2] = light;
-            vertex.tex[3] = PIECE;
-        }
     }
 
     /// An item, seen at an angle, in a square.

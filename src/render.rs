@@ -38,7 +38,7 @@ use crate::thermal::Thermal;
 use crate::turning;
 use crate::workers::Workers;
 use crate::{animals, crates, drops, falling, fishing, hand};
-use glam::{DVec2, IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
+use glam::{DVec2, IVec2, IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
 use half::f16;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -404,6 +404,9 @@ struct Globals {
     cover_corner: Vec4,
     /// The section that thermal vision or the stress view is around, and then the number of the `Sight`.
     sight: [i32; 4],
+    /// Where a whole world is in the picture of the land, and what's shown of it where it isn't known: see `globe::Picture`.
+    globe: [IVec2; 2],
+    globe_unknown: Vec4,
     /// The temperature outdoors, and the height above which it gets colder.
     outdoor_heat: Vec4,
     torches: [Vec4; friends::TORCHES],
@@ -900,6 +903,13 @@ impl Renderer {
         let told = self.told(sim);
         self.debug.frames.count(Instant::now());
         let (debug, lists_players, card) = (self.debug, self.lists_players, self.graphics.card.clone());
+        if let Some(hud::Screen::Map(map)) = screen
+            && map.is_torus()
+        {
+            let view = camera.view(self.settings.field_of_view(), self.aspect()).view_proj;
+            let hud = hud::paint(sim, screen.expect("it's the map"), self.size, &view, &camera.from, &[], None, chat);
+            return self.draw_torus(target, map.orbit.view(self.aspect(), 0.0), Some(map.picture()), &hud);
+        }
         self.draw(target, camera, |size, view| {
             let Some(screen) = screen else { return Vec::new() };
             // Under all else.
@@ -964,6 +974,8 @@ impl Renderer {
             }
             .extend(self.sight as i32)
             .to_array(),
+            globe: [IVec2::ZERO; 2],
+            globe_unknown: Vec4::ZERO,
             outdoor_heat: Vec4::new(camera.temperature, WATER_LEVEL as f32 + 20.0, 0.0, 0.0),
             torches: camera.torches,
             sun: camera.sky.sun.extend(camera.sky.glow_strength),
@@ -1175,18 +1187,38 @@ impl Renderer {
     /// Draw a page of the menu that shows a whole world, instead of what's in one. Until `change_world`, the map isn't
     /// to be drawn anymore.
     pub fn draw_globe(&mut self, target: &wgpu::TextureView, menu: &mut Menu) {
-        self.update_quality();
         let mut hud = hud::Painter::new(self.size);
         if !menu.globe.as_ref().is_some_and(globe::Globe::is_alone) {
             menu.paint(&mut hud);
         }
-        let hud = self.upload(&hud.out);
         let Some(globe) = &mut menu.globe else { return };
         if let Some(pixels) = globe.drawn_anew() {
             write_map(&self.queue, &self.map_texture, bytemuck::cast_slice(&pixels));
         }
-        let (view_proj, eye, sun) = globe.view(self.size.0 as f32 / self.size.1 as f32);
-        let globals = Globals { view_proj, eye, sun: sun.extend(0.0), ..bytemuck::Zeroable::zeroed() };
+        let picture = globe.is_drawn().then(globe::Picture::whole);
+        self.draw_torus(target, globe.view(self.aspect()), picture, &hud.out);
+    }
+
+    /// Draw a world as a torus, with the land in this picture, if there's any yet, and `hud` on top. `view` is from
+    /// `Orbit::view`.
+    fn draw_torus(
+        &mut self,
+        target: &wgpu::TextureView,
+        (view_proj, eye, sun): (Mat4, Vec3, Vec3),
+        picture: Option<globe::Picture>,
+        hud: &[hud::Vertex],
+    ) {
+        self.update_quality();
+        let hud = self.upload(hud);
+        let globe::Picture { first, around, unknown } = picture.unwrap_or_else(globe::Picture::whole);
+        let globals = Globals {
+            view_proj,
+            eye,
+            sun: sun.extend(0.0),
+            globe: [first, around],
+            globe_unknown: unknown,
+            ..bytemuck::Zeroable::zeroed()
+        };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -1205,7 +1237,7 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            if globe.is_drawn() {
+            if picture.is_some() {
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_pipeline(self.pipelines.of(Kind::Globe));
                 pass.draw(0..6 * globe::GRID.0 * globe::GRID.1, 0..1);

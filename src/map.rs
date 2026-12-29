@@ -3,7 +3,7 @@
 
 use crate::far;
 use crate::friends;
-use crate::globe::Orbit;
+use crate::globe::{Orbit, Picture};
 use crate::hud::{self, Color, GRAY, LETTER, Layout, ORANGE, Painter, RED, SHADE, SLOT, WHITE, YELLOW};
 use crate::settings::{Setting, Settings};
 use crate::workers::Workers;
@@ -217,8 +217,13 @@ impl Map {
         }
     }
 
+    /// Where the world is in the picture of the land, for the torus.
+    pub fn picture(&self) -> Picture {
+        on_torus::picture(self.drawn)
+    }
+
     /// Whether it's a torus now, only to look at, rather than flat.
-    fn is_torus(&self) -> bool {
+    pub fn is_torus(&self) -> bool {
         self.settings.is_on(Setting::Torus)
     }
 
@@ -471,7 +476,7 @@ impl Editor {
         let right = mark.x + 14.0;
         // On the other side, if there's no room.
         let x = if right > most.x { mark.x - 14.0 - EDITOR.x } else { right };
-        Self { corner: Vec2::new(x, mark.y - EDITOR.y / 2.0).min(most).max(Vec2::new(4.0, hud::TIME)).round() }
+        Self { corner: Vec2::new(x, mark.y - EDITOR.y / 2.0).min(most).max(Vec2::new(4.0, UNDER_SWITCHES)).round() }
     }
 
     fn name(&self) -> Vec2 {
@@ -531,6 +536,9 @@ impl Editor {
 
 /// How big the switches for what's on the map are, below each other in the corner.
 const SWITCH: Vec2 = Vec2::new(162.0, 16.0);
+
+/// How far down the switches reach, with some room below. They reach farther than the time does.
+const UNDER_SWITCHES: f32 = 4.0 + Setting::ON_MAP.len() as f32 * (SWITCH.y + 2.0);
 
 fn switch_at(i: u8) -> Vec2 {
     Vec2::new(4.0, 4.0 + f32::from(i) * (SWITCH.y + 2.0))
@@ -749,7 +757,7 @@ fn at_edge(size: Vec2, p: Vec2) -> Option<Vec2> {
             at.y.max(top)
         } else if at.x < hud::VITALS_AND_BEDS.x + MARGIN {
             // And of the switches.
-            at.y.min(bottom).max(top)
+            at.y.min(bottom).max(UNDER_SWITCHES + MARGIN)
         } else {
             at.y
         };
@@ -1607,6 +1615,7 @@ mod tests {
             let at = on_screen(&open(z), z).unwrap_or_else(|| panic!("the player isn't seen at {z}"));
             assert!((at - layout.size / 2.0).abs().cmplt(layout.size / 4.0).all(), "{at} at {z}");
         }
+        assert!(UNDER_SWITCHES > hud::TIME && switch_at(Setting::ON_MAP.len() as u8 - 1).y + SWITCH.y < UNDER_SWITCHES);
         let mut map = open(-5_000.0);
         let at = on_screen(&map, -5_000.0).unwrap();
         map.press();

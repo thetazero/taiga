@@ -42,6 +42,10 @@ struct Globals {
     // The section that thermal vision or the stress view is around in xyz; in w, how the world is seen: one of `THERMAL`,
     // `STRESS` and `FLOW`, or 0.
     sight: vec4i,
+    // Which pixel of `map` has the north west of the whole world, seen as a globe, and how many it is around that.
+    globe: vec4i,
+    // The color of land that isn't known on it; in w, 0 if all of it is, 1 if `map` tells, and 2 if none is.
+    globe_unknown: vec4f,
     // The temperature outdoors at the eye, and the height above which it gets colder.
     outdoor_heat: vec4f,
     // Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at their eyes.
@@ -1631,11 +1635,6 @@ fn hud_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) col
     out.layer = tex.z + (tex.x >> 5u) * 256u;
     out.textured = tex.w;
     out.color = vec4f(pow(color.rgb, vec3f(2.2)), color.a);
-    if tex.w == HUD_PIECE {
-        // Two bytes for each.
-        let bytes = round(color * 255.0);
-        out.uv = (bytes.xz * 256.0 + bytes.yw) / 65535.0;
-    }
     return out;
 }
 
@@ -1647,13 +1646,12 @@ fn hud_fragment(in: HudVertex) -> @location(0) vec4f {
     if in.textured == HUD_SHAPE {
         return vec4f(in.color.rgb, in.color.a * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0).a);
     }
-    if in.textured == HUD_MAP || in.textured == HUD_PIECE {
+    if in.textured == HUD_MAP {
         let size = vec2f(textureDimensions(map));
         let texel = clamp(in.uv * size, vec2f(0.0), size - 1.0);
         // Where the land isn't known, there's nothing.
         let land = textureLoad(map, vec2u(texel), 0);
-        let light = select(1.0, pow(in.depth, 2.2), in.textured == HUD_PIECE);
-        return vec4f(pow(land.rgb, vec3f(2.2)) * light, land.a);
+        return vec4f(pow(land.rgb, vec3f(2.2)), land.a);
     }
     // An outline, behind something. What it's around is just as near.
     if in.textured == HUD_OUTLINE && textureLoad(depths, vec2i(in.clip.xy), 0) > in.depth * 1.01 {
@@ -1764,14 +1762,21 @@ fn globe_axes(uv: vec2f) -> mat3x3f {
     return mat3x3f(normal, east, south);
 }
 
+// One of the pixels of the whole world, from its north west: its color, and how high it is.
 fn globe_texel(p: vec2i) -> vec4f {
-    let size = vec2i(textureDimensions(map));
-    return textureLoad(map, (p + size) % size, 0);
+    let around = globals.globe.zw;
+    let land = textureLoad(map, (p + globals.globe.xy + around) % around, 0);
+    let unknown = globals.globe_unknown;
+    if unknown.w == 0.0 {
+        return land;
+    }
+    // On the player's map, that's how well it's known instead.
+    return vec4f(mix(unknown.rgb, land.rgb, land.a * f32(unknown.w == 1.0)), 0.0);
 }
 
 // The color of the land, and in w, how high it is. It's the same all the way around, so samplers don't do.
 fn globe_at(uv: vec2f) -> vec4f {
-    let p = uv * vec2f(textureDimensions(map)) - 0.5;
+    let p = uv * vec2f(globals.globe.zw) - 0.5;
     let corner = vec2i(floor(p));
     let part = fract(p);
     let north = mix(globe_texel(corner), globe_texel(corner + vec2i(1, 0)), part.x);
