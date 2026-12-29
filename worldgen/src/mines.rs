@@ -69,6 +69,9 @@ const WORTH_IT: usize = 12;
 /// How likely each room has so many miners, from none on, and how many wait at the end of a tunnel.
 const GUARDS: [f32; 3] = [0.2, 0.5, 0.3];
 const DIGGERS: usize = 2;
+/// How many keep to the smelter, for its metal, and how many nuggets they dropped there, at most.
+const SMELTERS: usize = 3;
+const NUGGETS: usize = 8;
 /// And how many lie around what they found in the end.
 const LAST: usize = 5;
 /// The highest steps of the hill that are cut away to go on with the roof of the way in.
@@ -120,7 +123,7 @@ pub(crate) fn stands_at(seed: u32, x: i32, z: i32) -> bool {
     let cell = IVec2::new(x, z).div_euclid(IVec2::splat(CELL));
     // All trees ask this, and it takes long to plan a mine: so only where its mouth may be.
     has_luck(seed, cell * CELL)
-        && mouths(seed, cell * CELL).any(|(mouth, _)| is_close(mouth))
+        && mouths(seed, cell * CELL).any(|(at, random)| is_close(at) && Builder::new(seed, at, random).is_some())
         && in_cell(seed, cell.x, cell.y).is_some_and(|mine| is_close(mine.mouth.xz()))
 }
 
@@ -672,8 +675,17 @@ impl Builder {
                     self.put_forge(at + corners[2] * 2, 1, Block::Retort, false);
                     self.light(by_x(corners[1]));
                     self.pile(by_x(corners[3]), Block::Clay);
+                    // What they made is still there: by the lamp, so that it's seen from the door.
+                    self.put(at + corners[1] * 2, Block::IronIngots);
+                    self.put(by_z(corners[1]), Block::CopperIngots);
+                    self.put(by_z(corners[3]), Block::IronIngots);
+                    self.scatter(at, half - 2, NUGGETS, &[Block::IronNugget, Block::CopperNugget]);
                 }
                 Use::Stores => {
+                    // What they dug up last, and never got to smelt.
+                    self.pile(at + corners[0] * 2, Block::IronOre);
+                    self.pile(by_x(corners[0]), Block::IronOre);
+                    self.pile(by_z(corners[0]), Block::CopperOre);
                     self.pile(by_x(corners[1]), Block::DeadPlanks);
                     self.pile(by_z(corners[1]), Block::DeadPlanks);
                     self.pile(by_x(corners[3]), Block::DeadLog);
@@ -693,6 +705,8 @@ impl Builder {
                 Use::Hall => 0,
                 Use::Kitchen => guards,
                 Use::Heart => LAST,
+                Use::Smelter => SMELTERS,
+                Use::Stores => guards.max(2),
                 _ => guards.max(1),
             };
             let mut left = guards;
@@ -711,6 +725,15 @@ impl Builder {
             if self.random.next() < LAMPS {
                 self.put(from + way * (long - long / 4) + way.perp(), Block::PaleLantern);
             }
+        }
+    }
+
+    /// So many of some things lying about, this far from the middle of a room at most.
+    fn scatter(&mut self, at: IVec2, far: i32, count: usize, blocks: &[Block]) {
+        for i in 0..count {
+            let far = far as f32 + 0.99;
+            let off = [0, 1].map(|_| self.random.between(-far, far) as i32);
+            self.put(at + IVec2::from(off), blocks[i % blocks.len()]);
         }
     }
 
@@ -855,6 +878,16 @@ mod tests {
                 let is_cut = (roof + 1..=hill).all(|y| blocks.contains(&(y, Block::Air)));
                 assert!(is_cut || hill > roof + STEPS, "{at} {hill} {roof}");
             }
+        }
+    }
+
+    #[test]
+    fn what_they_smelted_and_what_they_did_not_get_to_is_still_there() {
+        for mine in some() {
+            let count = |is: fn(Block) -> bool| mine.find(is).len();
+            let stacks = count(|b| b.ingots().is_some());
+            let nuggets = count(|b| matches!(b, Block::IronNugget | Block::CopperNugget));
+            assert!(stacks == 3 && nuggets >= 2, "{}: {stacks} {nuggets}", mine.mouth);
         }
     }
 

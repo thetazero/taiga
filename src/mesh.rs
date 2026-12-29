@@ -693,6 +693,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         || block.is_ladder()
         || block.is_trophy()
         || block == Block::BoneHeap
+        || block.ingots().is_some()
         || block.is_chair()
     {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);

@@ -9,7 +9,7 @@ use crate::rails::{RAIL, Route, Track};
 use crate::signs::Sign;
 use crate::torches::TorchKind;
 use crate::{Berry, Block, Bush};
-use glam::{IVec3, Mat3, Vec2, Vec3};
+use glam::{IVec3, Mat3, Vec2, Vec2Swizzles, Vec3};
 use std::f32::consts::TAU;
 
 /// A box, from corner to corner. From the corner of its cell, unless it says otherwise.
@@ -122,6 +122,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         }
         Block::SpiderEggs => spider_eggs(at),
         Block::BoneHeap => bone_heap(at),
+        _ if block.ingots().is_some() => ingots(),
         _ if let Some(count) = block.cones() => cones(count, at),
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
@@ -427,6 +428,24 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
     };
     let sacs = [((0.32, 0.34), 0.16), ((0.72, 0.28), 0.11), ((0.66, 0.68), 0.17), ((0.26, 0.76), 0.1)];
     sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
+}
+
+/// Three ingots, two across them, and one on top.
+fn ingots() -> Vec<Part> {
+    // Half of how wide and how long one is, and how high.
+    const HALF: Vec2 = Vec2::new(0.1, 0.26);
+    const HIGH: f32 = 0.13;
+    let layer = |n: usize| {
+        let (count, along) = (3 - n, if n % 2 == 1 { HALF.yx() } else { HALF });
+        (0..count).map(move |i| {
+            let aside = (i as f32 - (count - 1) as f32 / 2.0) * 0.24;
+            let off = if n % 2 == 1 { Vec2::new(0.0, aside) } else { Vec2::new(aside, 0.0) };
+            let (middle, low) = (Vec2::splat(0.5) + off, n as f32 * HIGH);
+            let (min, max) = (middle - along, middle + along);
+            Part::new(Vec3::new(min.x, low, min.y), Vec3::new(max.x, low + HIGH, max.y))
+        })
+    };
+    (0..3).flat_map(layer).collect()
 }
 
 /// A skull on top of bones that lie every way. Each is a bit off from all others in every direction, so that no sides are in
