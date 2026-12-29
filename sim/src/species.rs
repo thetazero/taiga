@@ -498,7 +498,6 @@ const SALAMANDER: Species = Species {
     ..IN_CAVES
 };
 
-/// It lives on nothing, for as long as it's cold: see `walker`.
 /// Neither eats, freezes or gets old.
 const UNDEAD: Species = Species { endures: f32::INFINITY, stands: f32::NEG_INFINITY, lives: f32::INFINITY, ..USUAL };
 
@@ -532,6 +531,7 @@ impl Kind {
             Kind::Bat => &BAT,
             Kind::Beetle => &BEETLE,
             Kind::Salamander => &SALAMANDER,
+            // It lasts for as long as it's cold: see `walker`.
             Kind::FrostWalker => &UNDEAD,
             Kind::Skeleton => &SKELETON,
         }

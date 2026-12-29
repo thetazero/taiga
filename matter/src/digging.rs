@@ -112,6 +112,8 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
     match block {
         // The top of reeds is cut along with what's under it.
         Block::Air | Block::ReedsTop => vec![],
+        // The miner rises, and has its bones with it.
+        Block::BoneHeap => vec![],
         // How thick ice on water is, `gather` knows, and `drop_torch` how much of a torch is left.
         _ if block.is_wet() || block.torch().is_some() => vec![],
         _ if let Some(layers) = block.ice_layers() => vec![(ICE, layers.into())],
@@ -120,7 +122,6 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         Block::TallGrass4 | Block::TallGrassTop4 | Block::SpiderEggs => vec![(Item::Fiber, 2)],
         // That of shrubs and sedge is of their bark.
         Block::TallGrass3 | Block::Web | Block::Shrub | Block::Sedge => vec![(Item::Fiber, 1)],
-        Block::BoneHeap => vec![(Item::Bone, 4)],
         Block::WildTurnip => vec![(Item::TurnipSeeds, 1)],
         Block::WildCabbage => vec![(Item::CabbageSeeds, 1)],
         Block::WildFlax => vec![(Item::FlaxSeeds, 1), (Item::Fiber, 2)],
