@@ -34,7 +34,7 @@
         {"name": "Gone fishing", "icon": "fishing rod", "when": [{"stat": "caught", "reaches": 1}]},
         {"name": "Swimming upstream", "icon": "medium raw fish", "after": "Gone fishing", "when": [{"stat": "caught", "of": "salmon", "reaches": 1}]},
         {"name": "Pike's peak", "icon": "large raw fish", "after": "Gone fishing", "when": [{"stat": "caught", "of": "pike", "reaches": 1}]},
-        {"name": "Plenty of fish", "icon": "crate", "after": "Swimming upstream", "when": [{"stat": "caught", "reaches": 50}]},
+        {"name": "Plenty of fish", "icon": "spruce crate", "after": "Swimming upstream", "when": [{"stat": "caught", "reaches": 50}]},
         {"name": "Cold plunge", "icon": "block of ice", "when": [{"stat": "swum", "reaches": 500}]}
       ]
     },
