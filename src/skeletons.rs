@@ -1,6 +1,5 @@
 //! What skeleton miners look like: bones that something pale blue in their ribs holds together, an old helmet, and a pickaxe.
 
-use crate::animals::flash;
 use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::models::Model;
@@ -151,8 +150,9 @@ impl Joins {
 
 pub fn paint_one(out: &mut Vec<Vertex>, lights: &Lights, skeleton: &Animal, t: f32) {
     let pos = skeleton.previous_pos.lerp(skeleton.pos, t).raw();
-    let lit = Lit { shade: 0.9, level: lights.at(pos + Vec3::Y) };
-    let (start, shaken) = (out.len(), shaken(skeleton.since_hit));
+    let shaken = shaken(skeleton.since_hit);
+    // What holds it together flares up as it's hit. There's no blood in it to show.
+    let lit = Lit { shade: 0.9, level: lights.at(pos + Vec3::Y).towards(Level::PALE, shaken) };
     // It gets up from the ground, and falls onto its side.
     let fallen = if skeleton.is_dead() { (skeleton.dead_for / 0.5).min(1.0).powi(2) } else { 0.0 };
     let turn = Mat3::from_rotation_y(-skeleton.yaw)
@@ -206,9 +206,6 @@ pub fn paint_one(out: &mut Vec<Vertex>, lights: &Lights, skeleton: &Animal, t: f
         let joins = Joins { lies: Vec3::new(0.2, 0.1, -0.3), middle: hand, tumbled: FLAT, part: joined(TALL, up) };
         Model::of(PICK).paint(out, lit, |p| place(joins.at(hand + held * p)));
     }
-    // It flashes red as animals do, but there's no blood on it after.
-    let red = (flash(skeleton).clamp(0.0, 1.0) * 255.0) as u8;
-    out[start..].iter_mut().for_each(|vertex| vertex.level[2] = red);
     if !skeleton.is_dead() {
         let glow = Lit { shade: 1.0, level: Level::PALE };
         // It rises first, and pulls the bones after it.
