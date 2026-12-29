@@ -834,8 +834,19 @@ impl Ground<'_> {
                     continue;
                 }
                 let Some(cost) = self.cost(to) else { continue };
-                let spots = || Some(((from, self.treads.at(from)?), (to, self.treads.at(to)?)));
-                if dy < 0 && spots().is_some_and(|(here, there)| self.strands(here, there)) {
+                let strands = || {
+                    let there = self.treads.at(to)?;
+                    match self.treads.at(from) {
+                        Some(here) => Some(self.strands((from, here), (to, there))),
+                        // From where it has yet to dig, it's down to any ledge.
+                        None if !self.gait.returns => None,
+                        None => Some(
+                            height - there.height() > self.gait.leaps
+                                && self.ledges.around(self.treads.area(to)?, None).is_some(),
+                        ),
+                    }
+                };
+                if dy < 0 && strands() == Some(true) {
                     continue;
                 }
                 let mut in_the_way = self.in_the_way((from, height), (to, h)).filter(|p| !goals.contains(p));
@@ -966,8 +977,8 @@ impl Animal {
             leaps: self.leaps(),
             leaps_out: (jump - SLOWED).powi(2) / (2.0 * GRAVITY),
             falls: SAFE_FALL,
-            // Tame ones follow whoever looks after them, and those that fly get out of anywhere.
-            returns: !self.is_starving() && !self.life.tame && !self.kind.flies(),
+            // Tame ones follow whoever looks after them, those that fly get out of anywhere, and frost walkers only want warmth.
+            returns: !self.is_starving() && !self.life.tame && !self.kind.flies() && self.kind != Kind::FrostWalker,
             wet,
             stems,
             swims: self.kind.swims(),
@@ -1284,8 +1295,8 @@ impl Sim {
             digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe),
             ..animal.gait()
         };
-        // Nobody is safe from them in a pit.
-        let gait = Gait { returns: gait.returns && !matches!(aim, Aim::Player | Aim::Foe), ..gait };
+        // Nobody is safe from them in a pit, and the young stay with their mother.
+        let gait = Gait { returns: gait.returns && !matches!(aim, Aim::Player | Aim::Foe | Aim::Mother), ..gait };
         let at = (if gait.flies { animal.middle() } else { animal.pos }, animal.size().0);
         let look = |digs: bool| {
             let reach = if digs { Reach::dig } else { Reach::look }(&self.world, &gait, at, &goals, MOST);
@@ -1774,6 +1785,32 @@ mod tests {
         }
         sim.world.put(middle + IVec3::new(1, -1, 5), Block::Stone);
         assert!(Animal::at(Kind::Hare, center(middle)).could_reach(&sim.world, &PlaceSet::from_iter([goal])));
+    }
+
+    #[test]
+    fn frost_walkers_and_the_young_after_their_mother_jump_down_anyway() {
+        let (sim, middle, goal) = ledge(3, 12);
+        let gets = |kind: Kind, aim: Aim| {
+            let goals = || PlaceSet::from_iter([goal]);
+            sim.animals.looks.set(0);
+            sim.finds_way(&mut Animal::at(kind, center(middle)), aim, (Through::Nothing, false), goals) == Some(true)
+        };
+        assert!(gets(Kind::FrostWalker, Aim::Warmth) && gets(Kind::Deer, Aim::Mother));
+        assert!(!gets(Kind::Deer, Aim::Meal));
+    }
+
+    #[test]
+    fn it_does_not_dig_its_way_onto_a_ledge_either() {
+        let (mut sim, middle, goal) = ledge(3, 12);
+        for x in [0, 1] {
+            wall(&mut sim, middle + IVec3::X * x, -WIDE..=WIDE, 4, Block::PackedSnow);
+        }
+        let digs = |food: f32| {
+            let mut hare = Animal::at(Kind::Hare, center(middle - IVec3::X * 2));
+            hare.food = food;
+            way(&sim, &mut hare, Through::Soft, goal).is_some()
+        };
+        assert_eq!([0.1, 1.0].map(digs), [true, false]);
     }
 
     #[test]
