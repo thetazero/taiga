@@ -24,7 +24,7 @@ const NARROWEST: f32 = 1.1;
 /// From how far it's looked at, the width of the ring being 2.
 const DISTANCES: (f32, f32) = (2.2, 7.0);
 /// How far above the middle of the screen it is, of half its height: there are buttons below.
-const RAISED: f32 = 0.48;
+const RAISED: f32 = 0.54;
 /// How far it can be tilted.
 const STEEPEST: f32 = 1.5;
 /// How fast it turns by itself, in radians per second, until it's touched.
@@ -132,7 +132,7 @@ impl Globe {
         Self {
             seed,
             typed: false,
-            orbit: Orbit::new(0.0, 0.25, 5.0),
+            orbit: Orbit::new(0.0, 0.25, 5.5),
             spins: true,
             alone: false,
             grabbed: None,

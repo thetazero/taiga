@@ -347,6 +347,8 @@ blocks! {
     StoneBricks = "stone bricks",
     /// It can be seen through, and lets all light by.
     Glass = "glass",
+    /// It shines forever, but only weakly, and in another color than fire: see `Hue`.
+    PaleLantern = "pale lantern",
     /// Built for bees, by how many combs of honey are in it. The first is also the item.
     Beehive = "beehive",
     Beehive1 = "beehive with a comb",
@@ -846,6 +848,12 @@ blocks! {
     AntlersEast = "moose antlers on an eastern wall",
     AntlersSouth = "moose antlers on a southern wall",
     AntlersWest = "moose antlers on a western wall",
+    /// Of an ice dragon, on the floor, and on a wall to the north, and to the east, south and west.
+    DragonTooth = "dragon tooth",
+    DragonToothOnNorth = "dragon tooth on a northern wall",
+    DragonToothOnEast = "dragon tooth on an eastern wall",
+    DragonToothOnSouth = "dragon tooth on a southern wall",
+    DragonToothOnWest = "dragon tooth on a western wall",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1064,6 +1072,15 @@ impl Torch {
     }
 }
 
+/// The colors that light comes in. Each spreads by itself, and where they meet, they mix.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hue {
+    /// The orange of all that burns.
+    Fire,
+    /// A pale blue.
+    Pale,
+}
+
 impl Block {
     /// The torch or candle that it is.
     pub fn torch(self) -> Option<Torch> {
@@ -1078,7 +1095,13 @@ impl Block {
         // Either kind of candle is as bright.
         let on_table = self.has_lit_slots().then_some(TorchKind::Candle);
         let kind = on_table.or(self.torch().filter(|t| t.lit).map(|t| t.kind));
-        kind.map_or(self.fire(), |kind| 0.8 * kind.brightness())
+        let other = if self == Block::PaleLantern { 0.35 } else { self.fire() };
+        kind.map_or(other, |kind| 0.8 * kind.brightness())
+    }
+
+    /// The color of its light, if it gives any.
+    pub fn hue(self) -> Hue {
+        if self == Block::PaleLantern { Hue::Pale } else { Hue::Fire }
     }
 
     pub fn bed(self) -> Option<Bed> {
@@ -1170,6 +1193,7 @@ impl Block {
             None if self.is_chair() => Block::Chair,
             None if self.is_sign() => Block::Sign,
             None if self.is_antlers() => Block::Antlers,
+            None if self.is_tooth() => Block::DragonTooth,
             None if self.is_campfire() => Block::Campfire,
             None if let Some(torch) = self.torch() => {
                 Torch { lit: false, on: IVec3::NEG_Y, ..torch }.block().unwrap_or(self)
@@ -1241,7 +1265,7 @@ impl Block {
             || self.is_animal_bed()
             || self.is_ladder()
             || self.is_sign()
-            || self.is_antlers()
+            || self.is_trophy()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -1312,6 +1336,7 @@ impl Block {
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_chair() => SEAT,
+            None if self == Block::PaleLantern => 13.0 / 16.0,
             None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
             None if self.turner().is_some() => 0.5 + AXLE / 2.0,
@@ -1587,6 +1612,7 @@ impl Block {
             || self == Block::Rug
             || self.is_animal_bed()
             || self.sign().is_some_and(|sign| sign.on.is_none())
+            || self == Block::DragonTooth
     }
 
     /// Whether it's made by cave spiders.
@@ -1721,7 +1747,7 @@ impl Block {
             || self == Block::Stump
             || self.is_roots()
             || self.is_low_ice()
-            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Pot)
+            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Pot | Block::PaleLantern)
             || self.torch().is_some()
             || self.rails().is_some()
             || self == Block::Rug
@@ -1729,7 +1755,7 @@ impl Block {
             || self.turner().is_some()
             || self.is_ladder()
             || self.is_sign()
-            || self.is_antlers()
+            || self.is_trophy()
             || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
@@ -1737,7 +1763,14 @@ impl Block {
     /// Whether it keeps light out. Fences, thin logs and axles are too thin to, as are the leaves of birches and
     /// larches. Beds, chairs, mounds, stumps, roots and mills are too low. What holds things, beehives and engines aren't whole
     /// blocks, and ice and glass are clear. How much gets through a window is up to `light.rs`.
+    #[inline]
     pub fn blocks_light(self) -> bool {
+        // It's asked for all blocks of each chunk that's drawn, several times.
+        static BLOCKS: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(Block::find_blocks_light));
+        BLOCKS[self as usize]
+    }
+
+    fn find_blocks_light(self) -> bool {
         let low = self.is_dug_out() || self.is_roots() || matches!(self, Block::Stump | Block::Mill);
         let thin = low || self.is_fence() || self.is_thin_log() || self.turner().is_some() || self.is_shed();
         self.is_solid()
@@ -1745,7 +1778,7 @@ impl Block {
             && self.bed().is_none()
             && !self.is_chair()
             && (!self.holds_things() || self.heats_through())
-            && self != Block::Pot
+            && !matches!(self, Block::Pot | Block::PaleLantern)
             && !self.has_slots()
             && !self.is_beehive()
             && !self.in_engine()
@@ -1760,7 +1793,7 @@ impl Block {
             || self.is_leaves() != other.is_leaves()
             || (self.in_spruce() == Block::Window) != (other.in_spruce() == Block::Window)
             || ((self.is_cut() || other.is_cut()) && self != other)
-            || self.glow() != other.glow()
+            || (self.glow(), self.hue()) != (other.glow(), other.hue())
     }
 
     /// Whether daylight gets through from above, for plants and the sun's heat, and how it looks. It does through leaves, but not
@@ -1794,7 +1827,14 @@ impl Block {
     }
 
     /// Whether it completely hides what's behind it.
+    #[inline]
     pub fn is_opaque(self) -> bool {
+        // As for `blocks_light`.
+        static OPAQUE: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(Block::find_opaque));
+        OPAQUE[self as usize]
+    }
+
+    fn find_opaque(self) -> bool {
         (self.blocks_light() && !self.is_leaves() && !self.is_cut() && !self.is_shut_trapdoor())
             || self.is_ice()
             || self == Block::IceBlock

@@ -1,7 +1,8 @@
-//! Where daylight and firelight reach.
+//! Where daylight, firelight and pale light reach.
 
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, LazyLock};
+use taiga_sim::block::Hue;
 use taiga_sim::chunk::{HEIGHT, SIZE, all_columns, nth_column};
 use taiga_sim::hash::HashMap;
 use taiga_sim::places::Places;
@@ -46,14 +47,14 @@ impl Cell {
         }
     }
 
-    /// What a block is, by itself, and how bright a fire is in it.
+    /// What a block is, by itself, and how bright a light is in it.
     #[inline]
-    fn with_fire(block: Block) -> (Self, u8) {
+    fn with_glow(block: Block) -> (Self, u8) {
         // It's asked for every block around each chunk that's drawn.
         static ALL: LazyLock<Vec<(Cell, u8)>> = LazyLock::new(|| {
             // Light is squared when it's drawn.
-            let fire = |block: Block| (f32::from(FULL) * block.glow().sqrt()) as u8;
-            Block::ALL.iter().map(|&block| (Cell::of(block), fire(block))).collect()
+            let glow = |block: Block| (f32::from(FULL) * block.glow().sqrt()) as u8;
+            Block::ALL.iter().map(|&block| (Cell::of(block), glow(block))).collect()
         });
         ALL[block as usize]
     }
@@ -105,19 +106,52 @@ fn find_filled(block: Block, next: impl Fn(IVec3) -> Block) -> u8 {
     eighths.filter(is_filled).map(eighth).sum()
 }
 
-/// How much daylight and firelight there is, each 0 to 1.
+/// How many steps there are from the color of firelight to that of pale light: half a byte.
+pub const HUES: u8 = 15;
+
+/// How much daylight, firelight and pale light there is, each 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Level {
     pub sky: f32,
     pub fire: f32,
+    pub pale: f32,
 }
 
 impl Level {
-    pub const OUTDOORS: Self = Self { sky: 1.0, fire: 0.0 };
+    pub const DARK: Self = Self { sky: 0.0, fire: 0.0, pale: 0.0 };
+    pub const OUTDOORS: Self = Self { sky: 1.0, ..Self::DARK };
+    /// In a fire.
+    pub const FIRE: Self = Self { fire: 1.0, ..Self::DARK };
+    /// In a pale lantern.
+    pub const PALE: Self = Self { pale: 1.0, ..Self::DARK };
+
+    /// Each of them, of two.
+    pub fn with(self, other: Self, both: impl Fn(f32, f32) -> f32) -> Self {
+        let (sky, fire) = (both(self.sky, other.sky), both(self.fire, other.fire));
+        Self { sky, fire, pale: both(self.pale, other.pale) }
+    }
+
+    /// Some of the way from this to another, 0 to 1.
+    pub fn towards(self, other: Self, far: f32) -> Self {
+        self.with(other, |a, b| a + (b - a) * far)
+    }
 
     /// As vertices have it.
     pub fn bytes(self) -> [u8; 4] {
-        [(self.sky * 255.0) as u8, (self.fire * 255.0) as u8, 0, 0]
+        let [lamps, hue] = self.lamps();
+        [(self.sky * 255.0) as u8, lamps, 0, hue]
+    }
+
+    /// How bright firelight or pale light is, whichever is brighter, 0 to 255. Then which of them there is, 0 to
+    /// `HUES`: only firelight, as much of both halfway, or only pale light. `lamps_of` in the shader is the inverse.
+    pub fn lamps(self) -> [u8; 2] {
+        let (fire, pale) = (self.fire, self.pale);
+        let hue = match pale {
+            0.0 => 0.0,
+            _ if pale < fire => 0.5 * pale / fire,
+            _ => 1.0 - 0.5 * fire / pale,
+        };
+        [(fire.max(pale) * 255.0) as u8, (hue * f32::from(HUES)).round() as u8]
     }
 }
 
@@ -128,6 +162,8 @@ pub struct Light {
     height: i32,
     sky: Vec<u8>,
     fire: Vec<u8>,
+    /// Empty if there's none at all, as nearly everywhere.
+    pale: Vec<u8>,
     /// Whether there's anything that's cut.
     pub has_cut: bool,
     /// What stairs that turn a corner fill, relative to the middle chunk.
@@ -153,15 +189,15 @@ impl Light {
         let mut light = Self { height, sky: vec![0; count], fire: vec![0; count], ..Self::default() };
 
         let mut cells = Vec::with_capacity(count);
-        let mut fires = Vec::new();
+        let (mut fires, mut pales) = (Vec::new(), Vec::new());
         for (at_x, at_z) in columns() {
             let (chunk, x, z) = column(at_x, at_z);
             let above = std::iter::repeat(&Block::Air);
             for (y, &block) in (0..height).zip(chunk.column(x, z).iter().chain(above)) {
-                let (mut cell, fire) = Cell::with_fire(block);
-                if fire > 0 {
-                    light.fire[cells.len()] = fire;
-                    fires.push(cells.len());
+                let (mut cell, glow) = Cell::with_glow(block);
+                if glow > 0 {
+                    let sources = if block.hue() == Hue::Pale { &mut pales } else { &mut fires };
+                    sources.push((cells.len(), glow));
                 }
                 if let Cell::Cut(alone) = &mut cell {
                     *alone = light.cut(chunks, IVec3::new(at_x, y, at_z), block);
@@ -179,13 +215,9 @@ impl Light {
             cells[at] = Cell::Opaque;
             cells[at + height as usize - 1] = Cell::Opaque;
         }
-        fires.retain(|&at| {
-            let clear = cells[at] == Cell::Clear;
-            if !clear {
-                light.fire[at] = 0;
-            }
-            clear
-        });
+        if !pales.is_empty() {
+            light.pale = vec![0; count];
+        }
         let dark = |at: usize| cells[at] != Cell::Opaque && light.sky[at] == 0;
         let sides = light.sides();
         let edges = (0..count)
@@ -193,7 +225,11 @@ impl Light {
             .filter(|&at| sides.iter().any(|side| dark(at.wrapping_add_signed(*side))))
             .collect();
         spread(&mut light.sky, &cells, sides, edges);
-        spread(&mut light.fire, &cells, sides, fires);
+        for (levels, sources) in [(&mut light.fire, fires), (&mut light.pale, pales)] {
+            let clear: Vec<_> = sources.into_iter().filter(|&(at, _)| cells[at] == Cell::Clear).collect();
+            clear.iter().for_each(|&(at, glow)| levels[at] = glow);
+            spread(levels, &cells, sides, clear.into_iter().map(|(at, _)| at).collect());
+        }
         light
     }
 
@@ -301,11 +337,12 @@ impl Light {
             return Level::OUTDOORS;
         }
         if p.y < 0 {
-            return Level { sky: 0.0, fire: 0.0 };
+            return Level::DARK;
         }
         let at = self.index(p.x + SIZE, p.y, p.z + SIZE);
         let part = |level: u8| f32::from(level) / f32::from(FULL);
-        Level { sky: part(self.sky[at]), fire: part(self.fire[at]) }
+        let pale = self.pale.get(at).map_or(0.0, |&level| part(level));
+        Level { sky: part(self.sky[at]), fire: part(self.fire[at]), pale }
     }
 
     /// Which eighths of its cell a block keeps light out of, where it is.
@@ -318,8 +355,17 @@ impl Light {
     pub fn middle(&self) -> ChunkLight {
         let columns = all_columns();
         let cells = columns.flat_map(|(x, z)| (0..self.height).map(move |y| IVec3::new(x, y, z)));
-        let pack = |level: Level| (level.sky * 15.0).round() as u8 | ((level.fire * 15.0).round() as u8) << 4;
-        ChunkLight { height: self.height, levels: cells.map(|p| pack(self.get(p))).collect() }
+        let part = |level: f32| (level * 15.0).round() as u8;
+        let mut pale = Vec::new();
+        if !self.pale.is_empty() {
+            pale.extend(cells.clone().map(|p| part(self.get(p).pale)));
+            // It may all be in the chunks around it.
+            if pale.iter().all(|&level| level == 0) {
+                pale = Vec::new();
+            }
+        }
+        let pack = |level: Level| part(level.sky) | part(level.fire) << 4;
+        ChunkLight { height: self.height, levels: cells.map(|p| pack(self.get(p))).collect(), pale }
     }
 }
 
@@ -372,11 +418,12 @@ fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usi
     }
 }
 
-/// The light in one chunk: daylight and firelight, 0 to 15, in a byte.
+/// The light in one chunk: daylight and firelight, 0 to 15, in a byte, and pale light, if there's any.
 #[derive(Clone, Default)]
 pub struct ChunkLight {
     height: i32,
     levels: Vec<u8>,
+    pale: Vec<u8>,
 }
 
 /// The light in every chunk that's drawn.
@@ -388,11 +435,18 @@ impl Lights {
         let p = p.floor().as_ivec3();
         match self.0.get(&ChunkPos::of_block(p.x, p.z)) {
             Some(chunk) if (0..chunk.height).contains(&p.y) => {
-                let packed = chunk.levels[nth_column(p.x, p.z) * chunk.height as usize + p.y as usize];
-                Level { sky: f32::from(packed & 15) / 15.0, fire: f32::from(packed >> 4) / 15.0 }
+                let at = nth_column(p.x, p.z) * chunk.height as usize + p.y as usize;
+                let part = |level: u8| f32::from(level) / 15.0;
+                let (packed, pale) = (chunk.levels[at], chunk.pale.get(at).copied().unwrap_or(0));
+                Level { sky: part(packed & 15), fire: part(packed >> 4), pale: part(pale) }
             }
             _ => Level::OUTDOORS,
         }
+    }
+
+    /// Whether there's pale light anywhere.
+    pub fn has_pale(&self) -> bool {
+        self.0.values().any(|chunk| !chunk.pale.is_empty())
     }
 }
 
@@ -575,6 +629,43 @@ mod tests {
             assert_eq!(light.get(above_ground(1, 1, 1)).sky, 1.0, "{block:?}");
             let (here, above) = (light.get(above_ground(9, 1, 7)).fire, light.get(above_ground(9, 2, 7)).fire);
             assert!(here >= above && above > 0.5, "{block:?}: {here}, {above}");
+        }
+    }
+
+    #[test]
+    fn pale_light_spreads_apart_from_firelight() {
+        let lit = |blocks: &'static [(i32, Block)]| {
+            light(move |c| {
+                room(c, Block::Planks);
+                blocks.iter().for_each(|&(x, block)| c.set(x, GROUND + 1, 7, block));
+            })
+        };
+        let at = |light: &Light, x: i32| light.get(above_ground(x, 1, 7));
+        let (pale, fire) = (lit(&[(5, Block::PaleLantern)]), lit(&[(9, Block::LitCampfire)]));
+        let both = lit(&[(5, Block::PaleLantern), (9, Block::LitCampfire)]);
+        assert!(at(&pale, 6).pale > at(&pale, 8).pale && at(&pale, 8).pale > 0.0 && at(&pale, 8).fire == 0.0);
+        assert!(at(&fire, 8).fire > 0.0 && at(&fire, 8).pale == 0.0);
+        let mixed = Level { pale: at(&pale, 7).pale, ..at(&fire, 7) };
+        assert_eq!(at(&both, 7), mixed);
+
+        let kept = Lights([(ChunkPos::new(0, 0), both.middle())].into_iter().collect());
+        let found = kept.at(above_ground(7, 1, 7).as_vec3() + 0.5);
+        assert!((found.pale - mixed.pale).abs() < 0.04 && (found.fire - mixed.fire).abs() < 0.04, "{found:?}");
+        assert!(kept.has_pale() && fire.middle().pale.is_empty());
+    }
+
+    #[test]
+    fn vertices_tell_apart_firelight_and_pale_light() {
+        let lamps = |fire: f32, pale: f32| Level { sky: 0.0, fire, pale }.lamps();
+        assert_eq!([lamps(0.0, 0.0), lamps(1.0, 0.0), lamps(0.0, 1.0)], [[0, 0], [255, 0], [255, HUES]]);
+        // As in the shader.
+        let back = |[lamps, hue]: [u8; 2]| {
+            let (lamps, hue) = (f32::from(lamps) / 255.0, f32::from(hue) / f32::from(HUES));
+            [2.0 - 2.0 * hue, 2.0 * hue].map(|part| lamps * part.min(1.0))
+        };
+        for (fire, pale) in [(0.8, 0.2), (0.5, 0.5), (0.1, 0.6)] {
+            let [f, p] = back(lamps(fire, pale));
+            assert!((f - fire).abs() < 0.05 && (p - pale).abs() < 0.05, "{fire}, {pale}: {f}, {p}");
         }
     }
 

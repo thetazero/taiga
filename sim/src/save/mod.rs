@@ -400,6 +400,7 @@ impl Sim {
             seed: world.seed(),
             hardcore: self.rules.hardcore,
             cheats: self.rules.cheats,
+            advancements: self.rules.advancements,
             time: self.time,
             chair: self.player.chair,
             rides: self.player.rides,
@@ -642,7 +643,7 @@ impl Sim {
     }
 
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
-        self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore };
+        self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore, advancements: state.advancements };
         self.time = state.time;
         self.trade(&mut unguest(&state.me(), unclear));
         (self.player.chair, self.player.rides) = (state.chair, state.rides);
@@ -1163,6 +1164,7 @@ mod tests {
             seed: 1,
             hardcore: false,
             cheats: false,
+            advancements: true,
             time: 12_345.5,
             pos: DVec3::new(8.5, 90.0, 8.5),
             yaw: 1.0,

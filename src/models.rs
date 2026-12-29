@@ -1,5 +1,6 @@
 //! What items look like: blocks as they are in the world, and other things as thick pictures.
 
+use crate::light::Level;
 use crate::mesh::{self, FACES, Lit, Vertex};
 use crate::textures::{self, SPRITE};
 use glam::{IVec3, Vec3};
@@ -84,6 +85,8 @@ impl Model {
         out.extend(self.faces.iter().map(|vertex| {
             let [u, v, low, light] = vertex.tex;
             let (uv, layer) = textures::from_corner([u, v, low]);
+            // It shines by itself, wherever it is.
+            let lit = if layer == textures::PALE_GLOW { Lit { shade: 1.0, level: Level::PALE } } else { lit };
             lit.times(f32::from(light) / 255.0).vertex(place(vertex.pos.into()), uv, layer)
         }));
     }
@@ -156,6 +159,16 @@ fn thick_picture(layer: u16) -> Vec<Vertex> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pale_lanterns_shine_in_the_dark_as_items() {
+        let mut out = Vec::new();
+        let dark = Lit { shade: 1.0, level: Level::DARK };
+        Model::of(Item::Block(Block::PaleLantern)).paint(&mut out, dark, |p| p);
+        let (glow, frame): (Vec<&Vertex>, Vec<&Vertex>) = out.iter().partition(|v| v.layer() == textures::PALE_GLOW);
+        assert!(!glow.is_empty() && glow.iter().all(|v| v.level == Level::PALE.bytes()));
+        assert!(!frame.is_empty() && frame.iter().all(|v| v.level == Level::DARK.bytes()));
+    }
     use taiga_sim::{RECIPES, Recipe};
 
     #[test]

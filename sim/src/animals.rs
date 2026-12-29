@@ -1010,9 +1010,9 @@ impl Animal {
         }
     }
 
-    /// What it's cut up into when it's dead: its meat, its fat, its bones, its skin and its feathers. The young give
+    /// What it's cut up into when it's dead: its meat, its fat, its bones, its skin, its feathers and trophies. The young give
     /// little, but dragons give by their size at any age.
-    pub fn gives(&self) -> [(Item, u32); 6] {
+    pub fn gives(&self) -> [(Item, u32); 7] {
         let (kind, (skin, skins), (feather, feathers)) = (self.kind, self.kind.skin(), self.kind.feathers());
         let (fat, bones) = (kind.fat(self.food), kind.bones());
         let (fat, bones, skins, feathers) = if kind == Kind::IceDragon {
@@ -1024,7 +1024,10 @@ impl Animal {
             (fat, bones, skins, feathers)
         };
         let antlers = (Item::Block(Block::Antlers), u32::from(kind == Kind::Moose && !self.is_young()));
-        [kind.meat(&self.life), (Item::Fat, fat), (Item::Bone, bones), (skin, skins), (feather, feathers), antlers]
+        let teeth = if kind == Kind::IceDragon { dragons::yields(1, self.life.size(kind), 1) } else { 0 };
+        let teeth = (Item::Block(Block::DragonTooth), teeth);
+        let [meat, fat, bones] = [kind.meat(&self.life), (Item::Fat, fat), (Item::Bone, bones)];
+        [meat, fat, bones, (skin, skins), (feather, feathers), antlers, teeth]
     }
 
     /// Whether predators hunt it. Those in burrows are safe.

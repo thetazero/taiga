@@ -13,6 +13,8 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 pub enum On {
     Playing,
     Inventory,
+    /// Of how something is made, over the inventory.
+    Picture,
     Map,
     Feats,
     /// Whatever takes the letters.
@@ -24,6 +26,7 @@ impl On {
     pub fn of(screen: &Screen) -> Self {
         match screen {
             Screen::Playing => On::Playing,
+            Screen::Inventory(open) if open.book.has_picture() => On::Picture,
             Screen::Inventory(_) => On::Inventory,
             Screen::Map(_) => On::Map,
             Screen::Feats(_) => On::Feats,
@@ -144,9 +147,11 @@ impl Once {
             (On::Menu, Enter | NumpadEnter) => Once::Choose,
             (On::Menu, Escape) => Once::Back,
             (On::Menu, Delete | Backspace) => Once::Forget,
-            (On::Map, Escape | KeyM) | (On::Feats, Escape | KeyP) | (On::Inventory, Escape | KeyE) => Once::Close,
+            (On::Map, Escape | KeyM) | (On::Feats, Escape | KeyP) | (On::Inventory | On::Picture, Escape | KeyE) => {
+                Once::Close
+            }
             // The rest would be unseen.
-            (On::Menu | On::Map | On::Feats, _) => return None,
+            (On::Menu | On::Map | On::Feats | On::Picture, _) => return None,
             (On::Playing, Escape) => Once::Pause,
             (On::Playing, KeyM) => Once::OpenMap,
             (On::Playing, KeyP) => Once::OpenFeats,
@@ -336,6 +341,8 @@ mod tests {
         for (on, key, does) in [
             (On::Playing, KeyCode::KeyE, Some(Once::OpenInventory)),
             (On::Inventory, KeyCode::KeyE, Some(Once::Close)),
+            (On::Picture, KeyCode::KeyE, Some(Once::Close)),
+            (On::Picture, KeyCode::KeyQ, None),
             (On::Map, KeyCode::KeyE, None),
             (On::Typing, KeyCode::KeyE, None),
             (On::Inventory, KeyCode::KeyM, None),

@@ -32,6 +32,8 @@ const DEEPER: f32 = 0.2;
 const FINDS_DEEPER: i32 = 5;
 /// How fast it wriggles to water over land, in blocks per second.
 const WRIGGLES: f32 = 1.0;
+/// How fast it gets back under the surface, in blocks per second.
+const SINKS: f32 = 0.5;
 /// How strong a current it holds out against, of how fast it cruises.
 const HOLDS: f32 = 2.0;
 /// Seconds that a noise scares it for.
@@ -304,6 +306,16 @@ impl Sim {
                 fish.previous_pos = under;
             } else {
                 fish.asleep = false;
+                // Its middle is just over the surface, as where that drops. It would float there like those on land.
+                if !world.is_in_water(middle) && world.is_in_water(fish.pos) && fish.can_go_over(world, fish.pos) {
+                    // It can't sink on the bed of what's hardly deep enough, nor with a side over an edge.
+                    let is_shallow = world.depth_from(cell) < SHALLOW;
+                    let deeper = if is_shallow { world.way_deeper(cell) } else { None };
+                    let to_middle = (cell.as_vec3() + 0.5 - middle).with_y(0.0).clamp_length_max(1.0);
+                    let way = deeper.unwrap_or(to_middle);
+                    fish.swim(world, way * WRIGGLES + Vec3::NEG_Y * SINKS);
+                    return None;
+                }
                 let way = if world.depth_from(cell) < fish.size().1 / 2.0 {
                     fish.health -= fish.life.health(fish.kind) * fish.since_it_decided() / GASPS;
                     world.way_deeper(cell).unwrap_or(Vec3::ZERO)
@@ -553,6 +565,50 @@ mod tests {
         assert!(flew && world.is_wet(fish.middle()));
         fish.swim(&world, Vec3::ZERO);
         assert!(!fish.is_in_the_air());
+    }
+
+    #[test]
+    fn a_fish_with_its_middle_over_the_surface_gets_back_under_it() {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        sim.world.prepare(0, 0);
+        let surface = IVec3::Y * (made::GROUND + 20);
+        for (x, y, z) in (-6..=6i32).flat_map(|x| (-4..=0).flat_map(move |y| (-6..=6i32).map(move |z| (x, y, z)))) {
+            let is_edge = x.abs() == 6 || z.abs() == 6 || y == -4;
+            sim.world.set(surface + IVec3::new(x, y, z), if is_edge { Block::Stone } else { Block::Water });
+            if !is_edge && y == 0 {
+                sim.world.set_fill(surface + IVec3::new(x, y, z), Some(5));
+            }
+        }
+        let mut fish = Animal::at(Kind::Perch, surface.as_vec3() + 0.5);
+        fish.pos.y = surface.y as f32 + 0.3125 - fish.size().1 / 2.0 + 0.02;
+        assert!(!sim.world.is_in_water(fish.middle()));
+        for _ in 0..60 {
+            sim.tick_fish(&mut fish, &[], &[], &[], &[]);
+        }
+        assert!(sim.world.is_in_water(fish.middle()), "{}", fish.pos);
+    }
+
+    #[test]
+    fn a_pike_on_the_bed_of_water_that_barely_holds_it_gets_to_deeper_water() {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        sim.world.prepare(0, 0);
+        let bed = IVec3::Y * (made::GROUND + 20);
+        for (x, y, z) in (-6..=6i32).flat_map(|x| (-3..=0).flat_map(move |y| (-6..=6i32).map(move |z| (x, y, z)))) {
+            let is_rock = x.abs() == 6 || z.abs() == 6 || y == -3 || x < 2 && y < 0;
+            let p = bed + IVec3::new(x, y, z);
+            sim.world.set(p, if is_rock { Block::Stone } else { Block::Water });
+            if !is_rock && y == 0 {
+                sim.world.set_fill(p, Some(4));
+            }
+        }
+        let mut pike = Animal::at(Kind::Pike, bed.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        assert!(pike.size().1 == 0.5 && !sim.world.is_in_water(pike.middle()));
+        for _ in 0..240 {
+            sim.tick_fish(&mut pike, &[], &[], &[], &[]);
+        }
+        assert!(sim.world.is_in_water(pike.middle()), "{}", pike.pos);
     }
 
     #[test]

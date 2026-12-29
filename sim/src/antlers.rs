@@ -7,9 +7,8 @@ use glam::IVec3;
 impl Sim {
     /// The antlers there would be if some are placed: on the wall that's looked at.
     pub(crate) fn placed_antlers(&self, target: Target, pos: IVec3) -> Option<(IVec3, Block)> {
-        let on = target.pos - pos;
-        let holds = WAYS.contains(&on) && self.world.at(target.pos).is_some_and(Block::holds_ladder);
-        holds.then(|| (pos, Block::Antlers.put_to(on)))
+        let on = self.put_on(target, pos).filter(|on| WAYS.contains(on))?;
+        Some((pos, Block::Antlers.put_to(on)))
     }
 }
 

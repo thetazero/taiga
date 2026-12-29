@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 /// The first of each four blocks that only differ in which way they face, and are defined in the order of `WAYS`. Those
 /// that come in kinds of wood are there in spruce. Stairs are in `SHAPES`.
-const FIRSTS: [Block; 17] = [
+const FIRSTS: [Block; 18] = [
     Block::Bed,
     Block::BedHead,
     Block::LargeBed,
@@ -16,6 +16,7 @@ const FIRSTS: [Block; 17] = [
     Block::LitShelf,
     Block::Ladder,
     Block::Antlers,
+    Block::DragonToothOnNorth,
     Block::SignOnNorth,
     Block::Trapdoor,
     Block::OpenTrapdoor,
