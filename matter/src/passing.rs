@@ -87,6 +87,12 @@ pub fn lets_air_by(block: Block) -> bool {
     material(block).is_none()
 }
 
+/// How much a block insulates, compared to the best there is, 0 to 1. `None` lets air by.
+pub fn insulation(block: Block) -> Option<f32> {
+    let best = material(Block::Clay)?.resistance();
+    Some(material(block)?.resistance() / best)
+}
+
 /// Whether air gets past a block over or under it.
 pub fn is_half(block: Block) -> bool {
     block.is_slab() || block.is_shut_trapdoor()
@@ -129,6 +135,7 @@ mod tests {
         let keeps = |block| material(block).map_or(0.0, Material::resistance);
         let better = Block::ALL.iter().copied().filter(|&b| keeps(b) > keeps(Block::Thatch));
         assert_eq!(better.collect::<Vec<_>>(), [Block::Clay, Block::Cast, Block::Retort]);
+        assert_eq!([Block::Clay, Block::Fence].map(insulation), [Some(1.0), None]);
         for (thatch, planks) in [(Block::ThatchStairs, Block::Stairs), (Block::ThatchSlab, Block::Slab)] {
             assert!(keeps(thatch) > 1.3 * keeps(planks), "{thatch:?}");
         }

@@ -22,6 +22,7 @@ use crate::servers::{self, Server};
 use crate::settings::{self, Identity, Settings};
 use crate::sight::Sight;
 use crate::signs::Writing;
+use crate::stats::Detail;
 use crate::trial::{self, Trial};
 use glam::{IVec3, Vec2};
 use std::path::{Path, PathBuf};
@@ -1372,9 +1373,12 @@ impl App {
 
     fn input(&self) -> Input {
         // Who sits only taps it, to get out.
-        let crouch = self.presses.holds(Hold::Crouch)
-            && !self.client.player.seated
-            && !matches!(self.mode, hud::Screen::Menu(_));
+        let crouch = !self.client.player.seated
+            && match self.mode {
+                hud::Screen::Menu(_) => false,
+                hud::Screen::Inventory(_) => self.presses.crouches_in_inventory(),
+                _ => self.presses.holds(Hold::Crouch),
+            };
         if !matches!(self.mode, hud::Screen::Playing) {
             return Input { crouch, ..Default::default() };
         }
@@ -1494,6 +1498,7 @@ impl App {
         let layout = self.layout();
         if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
             open.book.update(&self.client.inventory, &layout, open.cursor);
+            open.detail = Detail { all: self.presses.with_shift(), numbers: self.presses.with_ctrl() };
         }
         let lists_players = self.lists_players();
         self.lap(Some(Part::Rest));

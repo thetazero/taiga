@@ -114,6 +114,8 @@ pub struct World {
     pub(crate) dark: crate::dark::Known,
     /// How bright northern lights are, as a server told: see `climate::aurora`.
     pub(crate) told_aurora: f32,
+    /// How warm it is in the chest that the player has open, as a server told.
+    pub(crate) told_chest: Option<f32>,
     /// What a server told of the land that `land` is yet to learn.
     pub(crate) land_news: LandNews,
     /// The column that new players start in: `START`, unless the save says another.
@@ -144,6 +146,7 @@ const _: fn(World) = |world| {
         forage: _,
         told_current: _,
         told_aurora: _,
+        told_chest: _,
         skies: _,
         cover: _,
         // Worked out anew from the chunks.
@@ -312,6 +315,7 @@ impl World {
             dark: Default::default(),
             footing: Footing::default(),
             told_aurora: 0.0,
+            told_chest: None,
             land_news: LandNews::default(),
             start: START,
         }

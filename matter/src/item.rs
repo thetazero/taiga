@@ -388,6 +388,18 @@ impl Item {
         }
     }
 
+    /// How much it insulates when it's worn, compared to all of the best clothes together, 0 to 1.
+    pub fn insulation(self) -> f32 {
+        self.insulates() / FUR_CLOTHES.iter().map(|c| c.insulates()).sum::<f32>()
+    }
+
+    /// How much of what hits whoever wears it it keeps off, compared to the best armor, 0 to 1.
+    pub fn protection(self) -> f32 {
+        let keeps_off = |metal: Metal| 1.0 - Item::Armor(metal).lets_through();
+        let best = Metal::ALL.into_iter().map(keeps_off).fold(0.0, f32::max);
+        if let Item::Armor(metal) = self { keeps_off(metal) / best } else { 0.0 }
+    }
+
     /// How often it can be used before it's worn out, if it's a tool, a torch, a candle, armor or clothes.
     pub fn durability(self) -> Option<u32> {
         match self {
@@ -950,3 +962,18 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Boats, makes: (Item::WoodPanel, 1), needs: &[(Any(&PLANKS), 1), (One(Item::Fiber), 1)] },
     Recipe { group: Group::Boats, makes: (Item::Seat, 1), needs: &[(Any(&PLANKS), 1), (One(Item::Stick), 2)] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_best_of_what_is_worn_adds_up_to_all_there_is() {
+        let insulation = |set: [Item; 4]| set.into_iter().map(Item::insulation).sum::<f32>();
+        assert!((insulation(FUR_CLOTHES) - 1.0).abs() < 0.001);
+        assert!(insulation(LINEN_CLOTHES) < insulation(CLOTHES) && insulation(CLOTHES) < 1.0);
+        assert_eq!(Metal::ALL.map(|m| Item::Armor(m).protection()).into_iter().fold(0.0, f32::max), 1.0);
+        // Metal ones are sharp, which is no protection.
+        assert_eq!(Item::Tool(Tool::Sword, Metal::Steel).protection(), 0.0);
+    }
+}

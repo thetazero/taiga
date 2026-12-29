@@ -3,7 +3,7 @@
 use crate::chests::CHEST_SLOTS;
 use crate::food::{Batch, CHEST_HOLDS, Pile};
 use crate::hash::HashMap;
-use crate::{CLOTHES, FUR_CLOTHES, Item, Metal, Need, Recipe, Tool};
+use crate::{CLOTHES, Item, Need, Recipe, Tool};
 use serde::{Deserialize, Serialize};
 
 /// How many slots are at hand, on the keys 1 to 0.
@@ -258,6 +258,11 @@ impl Inventory {
     pub fn condition_in(&self, slot: usize) -> Option<f32> {
         let durability = self.slots[slot]?.0.durability()?;
         Some(1.0 - self.worn[slot] as f32 / durability as f32)
+    }
+
+    /// How much more what's in a slot can be used, as in `Item::durability`.
+    pub fn uses_left_in(&self, slot: usize) -> Option<u32> {
+        Some(self.slots[slot]?.0.durability()?.saturating_sub(self.worn[slot]))
     }
 
     /// How often the tool that's being used has been.
@@ -641,14 +646,12 @@ impl Inventory {
 
     /// How much what's worn insulates, compared to the best clothes, 0 to 1.
     pub fn insulation(&self) -> f32 {
-        (1.0 - self.heat_lost()) / FUR_CLOTHES.iter().map(|c| c.insulates()).sum::<f32>()
+        self.slots[CLOTHES_FROM..ARMOR].iter().flatten().map(|s| s.0.insulation()).sum()
     }
 
     /// How much of what hits the player the armor that's worn keeps off, compared to the best armor, 0 to 1.
     pub fn protection(&self) -> f32 {
-        let keeps_off = |armor: Item| 1.0 - armor.lets_through();
-        let best = Metal::ALL.into_iter().map(|m| keeps_off(Item::Armor(m))).fold(0.0, f32::max);
-        self.slots[ARMOR].map_or(0.0, |(armor, _)| keeps_off(armor) / best)
+        self.slots[ARMOR].map_or(0.0, |(armor, _)| armor.protection())
     }
 
     /// Wear clothes for a second. Returns whether any wore out.
@@ -827,7 +830,7 @@ fn fits_in(slot: usize, item: Item) -> bool {
 mod tests {
     use super::*;
     use crate::item::{PLANKS, THICK_LOGS, THIN_LOGS};
-    use crate::{Block, RECIPES};
+    use crate::{Block, FUR_CLOTHES, Metal, RECIPES};
 
     #[test]
     fn only_the_stack_is_taken_from() {

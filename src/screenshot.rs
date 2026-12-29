@@ -19,6 +19,7 @@ use crate::settings::{Setting, Settings};
 use crate::sight::Sight;
 use crate::signs::Writing;
 use crate::staging::{self, Moored, full_crate};
+use crate::stats::Detail;
 use crate::stress::Stress;
 use crate::thermal::Thermal;
 use std::time::{Duration, Instant, SystemTime};
@@ -153,6 +154,8 @@ pub struct Options {
     /// The inventory's recipe book, and where the cursor is, in pixels.
     book: Book,
     cursor: (f32, f32),
+    /// Whether Shift and Ctrl are held there, for all that's said of an item, and for numbers.
+    detail: Detail,
     /// What's in the chest that's looked at, which is opened: items, and how many of each.
     chest: Option<Vec<(Item, u32)>>,
     /// The block in the middle of the map, if that isn't where the player is.
@@ -553,6 +556,8 @@ impl Options {
                 },
                 "--edit-waypoint" => options.edit_waypoint = Some(value.parse().ok()?),
                 "--cursor" => options.cursor = pair(value)?,
+                "--all-stats" => options.detail.all = value.parse().ok()?,
+                "--numbers" => options.detail.numbers = value.parse().ok()?,
                 "--view-distance" => options.settings.set(Setting::ViewDistance, value.parse().ok()?),
                 "--time" => options.time = value.parse().ok()?,
                 "--unnoticed" => options.unnoticed = value.parse().ok()?,
@@ -690,6 +695,7 @@ impl Options {
         if let Some(Screen::Inventory(open)) = &mut options.hud {
             open.book = std::mem::take(&mut options.book);
             open.cursor = options.cursor.into();
+            open.detail = options.detail;
         }
         if let Some(Screen::Menu(menu)) = &mut options.hud {
             menu.settings = options.settings;

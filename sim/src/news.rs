@@ -416,6 +416,8 @@ pub struct News {
     current: Vec3,
     /// As `climate::aurora`.
     aurora: f32,
+    /// How warm it is in the open chest.
+    chest_warmth: Option<f32>,
     /// These hardly ever stay the same.
     animals: Shown,
     flocks: Vec<Flock>,
@@ -524,6 +526,7 @@ impl Teller {
             here: self.here.news(&sim.heat.here),
             current: sim.player.current(&sim.world),
             aurora: climate::aurora(sim.world.seed(), sim.time),
+            chest_warmth: sim.warmth_in_chest(),
             animals: match roll {
                 Some(roll) => Shown::New(self.roll.news(roll, here, is_seen)),
                 None => Shown::Whole(sim.animals.all.iter().filter(|a| is_seen(a.pos)).cloned().collect()),
@@ -686,6 +689,7 @@ impl News {
         }
         seen.heat.learn(self.rooms.map(|new| new.0), self.here.map(|new| new.0));
         (seen.world.told_current, seen.world.told_aurora) = (self.current, self.aurora);
+        seen.world.told_chest = self.chest_warmth;
         (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals.all(), self.flocks, self.noises);
         seen.moved.learn(self.swung);
     }

@@ -79,13 +79,21 @@ impl EngineSize {
 }
 
 impl Item {
+    /// Whether it's plainly fuel, and not just something of wood that would burn.
+    pub fn is_fuel(self) -> bool {
+        match self {
+            Item::Charcoal | Item::Coal | Item::Stick => true,
+            Item::Block(block) => block.is_log() || block.is_planks(),
+            _ => false,
+        }
+    }
+
     /// How long it burns in an engine, as in `Item::fuel`. Only what's plainly fuel does: axles and other things of wood are
     /// put next to one.
     pub fn engine_fuel(self) -> Option<f32> {
         match self {
             Item::Charcoal => Some(CHARCOAL),
-            Item::Coal | Item::Stick => self.fuel(),
-            Item::Block(block) if block.is_log() || block.is_planks() => self.fuel(),
+            _ if self.is_fuel() => self.fuel(),
             _ => None,
         }
     }

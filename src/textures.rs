@@ -340,12 +340,14 @@ layers! {
 
 use Layer::*;
 
-/// After `LAYERS` come the rest of the pictures of each of `RUNNING`, then all `Item::meats`, then all `Item::metals`, then `ICONS`.
+/// After `LAYERS` come the rest of the pictures of each of `RUNNING`, then all `Item::meats`, then all `Item::metals`, then `ICONS`,
+/// then `SYMBOLS`.
 const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * RUNNING.len() as u32;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools, armor and, but for steel, a nugget.
 const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 3) - 1) as u32;
-pub const LAYER_COUNT: u32 = ICONS_FROM + ICONS.len() as u32;
+const SYMBOLS_FROM: u32 = ICONS_FROM + ICONS.len() as u32;
+pub const LAYER_COUNT: u32 = SYMBOLS_FROM + SYMBOLS.len() as u32;
 /// `corner` has 11 bits for them, and any GPU for desktops has room for as many.
 const _: () = assert!(LAYER_COUNT <= 1 << 11);
 
@@ -1010,6 +1012,29 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
     })
 }
 
+/// What stands for something that's said of items, rather than for an item. In the order of `SYMBOLS`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Symbol {
+    /// A lit campfire, for how long things burn.
+    Fire,
+    /// One with a handle, as for scales.
+    Weight,
+    /// A snowflake and a fire, with a line between them, for how much a block keeps cold and warmth apart.
+    Insulation,
+}
+
+/// Their pictures, in the same letters.
+const SYMBOLS: [[&str; 8]; 3] = [
+    ["   f    ", "  ff  f ", "  fFff  ", " ffFFff ", " fFFFFf ", "  fFFf  ", " bBBbBb ", "sSbBbBSs"],
+    ["  SSSS  ", "  S  S  ", " WWWWWS ", " WWWWWS ", "WWWWWWWS", "WWWWWWWS", "WWWWWWWS", "SSSSSSSS"],
+    ["W  f f  ", " W ffff ", ": W fFFf", " : W fFf", "::: W ff", " :   W f", ": : : W ", "  :    W"],
+];
+
+/// The picture of a symbol.
+pub fn symbol(symbol: Symbol) -> u16 {
+    SYMBOLS_FROM as u16 + symbol as u16
+}
+
 /// The pictures of items that aren't drawn as anything else, in the same letters.
 const ICONS: &[(Item, [&str; 8])] = &[
     // A sheaf of them.
@@ -1199,6 +1224,11 @@ fn speckled(item: Item, color: [u8; 3], by: f32, x: i32, y: i32) -> [u8; 4] {
     let speckle = (hash01(seed, x, y) + hash01(seed + 1, x / 2, y / 2)) / 2.0;
     let [r, g, b] = color.map(|c| (f32::from(c) * (1.0 - by / 2.0 + by * speckle)).min(255.0) as u8);
     [r, g, b, 255]
+}
+
+fn symbol_pixel(rows: &[&str; 8], x: i32, y: i32) -> [u8; 4] {
+    let letter = rows[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');
+    sprite_color(letter).map_or([0; 4], |[r, g, b]| [r, g, b, 255])
 }
 
 fn icon_pixel((item, rows): &(Item, [&str; 8]), x: i32, y: i32) -> [u8; 4] {
@@ -1486,6 +1516,8 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'=' => [212, 188, 144],
         b'~' => [88, 84, 78],
         b'^' => [128, 124, 116],
+        // Snowflakes.
+        b':' => [150, 205, 240],
         _ => return None,
     })
 }
@@ -1518,7 +1550,8 @@ pub fn paint() -> Vec<Vec<Image>> {
     let meats = Item::meats().map(|meat| mips(image(&|x, y| meat_pixel(meat, x, y)), false));
     let metals = Item::metals().map(|item| mips(image(&|x, y| metal_pixel(item, x, y)), false));
     let icons = ICONS.iter().map(|icon| mips(image(&|x, y| icon_pixel(icon, x, y)), false));
-    layers.chain(meats).chain(metals).chain(icons).collect()
+    let symbols = SYMBOLS.iter().map(|rows| mips(image(&|x, y| symbol_pixel(rows, x, y)), false));
+    layers.chain(meats).chain(metals).chain(icons).chain(symbols).collect()
 }
 
 /// An image, and smaller and smaller ones of it.

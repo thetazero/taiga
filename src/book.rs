@@ -2,9 +2,10 @@
 //! in the world, which has a small picture of where.
 
 use crate::hud::{
-    self, CELL, GRAY, GREEN, LETTER, Layout, PANEL, POINTED_AT, Painter, RED, SLOT, WHITE, YELLOW, is_in,
+    self, CELL, Color, GRAY, GREEN, LETTER, Layout, Open, PANEL, POINTED_AT, Painter, RED, SLOT, WHITE, YELLOW, is_in,
 };
 use crate::scenes::{self, Scene};
+use crate::stats::Stats;
 use glam::Vec2;
 use taiga_sim::methods::{METHODS, Method};
 use taiga_sim::wood::Wood;
@@ -93,6 +94,10 @@ const HEADER: f32 = EDGE + SLOT + 4.0;
 const BOX: f32 = SLOT - 2.0;
 /// The size of what a recipe needs, next to it.
 const ICON: f32 = 14.0;
+/// The line between what's said of something and how it's made, and the space above it and below.
+const LINE: Color = [72, 77, 82, 255];
+const ABOVE_LINE: f32 = 3.0;
+const BELOW_LINE: f32 = 4.0;
 /// The most letters that can be searched for, and how many of them fit in the bar, with the cursor after them.
 const MAX_SEARCH: usize = 20;
 const SEARCH_SHOWS: usize = 7;
@@ -343,7 +348,7 @@ impl Book {
     }
 
     /// What's pointed at, next to it.
-    pub fn describe(&self, ui: &mut Painter, sim: &Sim, layout: &Layout, spot: Spot, cursor: Vec2) {
+    pub fn describe(&self, ui: &mut Painter, sim: &Sim, layout: &Layout, spot: Spot, open: &Open) {
         let place = Place::new(layout);
         let entry = match spot {
             Spot::Group(group) => return hud::label(ui, place.group(group), group.name()),
@@ -363,15 +368,21 @@ impl Book {
         let steps = if let Entry::Method(i) = entry { steps(&METHODS[i]) } else { Vec::new() };
         let steps_size = steps.iter().map(Step::size).fold(Vec2::ZERO, |a, b| Vec2::new(a.x + b.x, a.y.max(b.y)));
         let letters = title.len().max(fills.as_ref().map_or(0, String::len));
-        let width = widths.fold(steps_size.x.max(letters as f32 * LETTER), f32::max);
-        let top = if fills.is_some() { 32.0 } else { 19.0 };
+        let stats = Stats::of_new(makes, sim.heat.air(), open.detail);
+        let shown = stats.size();
+        let width = widths.fold(steps_size.x.max(letters as f32 * LETTER).max(shown.x), f32::max);
+        let stats_from = if fills.is_some() { 32.0 } else { 19.0 };
+        let line = stats_from + shown.y + ABOVE_LINE;
+        let top = line + 1.0 + BELOW_LINE;
         let below = if steps.is_empty() { top } else { top + steps_size.y + 5.0 };
         let size = Vec2::new(width + 12.0, below + 3.0 + needs.len() as f32 * 17.0);
-        let at = hud::tip(ui, layout, cursor, size);
+        let at = hud::tip(ui, layout, open.cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, &title, WHITE);
         if let Some(fills) = fills {
             ui.text(at.x + 6.0, at.y + 19.0, &fills, GREEN);
         }
+        stats.paint(ui, at + Vec2::new(6.0, stats_from));
+        ui.rect(at.x + 6.0, at.y + line, width, 1.0, LINE);
         let mut left = at.x + 6.0;
         for step in &steps {
             let size = step.size();

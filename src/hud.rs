@@ -12,6 +12,7 @@ use crate::mesh::{self, FACES};
 use crate::models::Model;
 use crate::perspective::Viewpoint;
 use crate::signs::Writing;
+use crate::stats::{self, Detail, Stats};
 use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 use taiga_sim::character::LONGEST_NAME;
@@ -106,6 +107,8 @@ pub struct Open {
     /// In pixels.
     pub cursor: Vec2,
     pub clicks: Clicks,
+    /// How much is said of what's pointed at.
+    pub detail: Detail,
     /// Whether it's open because of a chest, as in `Sim::open_chest`, which is there instead of the recipe book.
     pub chest: bool,
 }
@@ -619,28 +622,35 @@ pub const TIME: f32 = 41.0;
 fn pelts_and_armor(ui: &mut Painter, sim: &Sim) {
     let inventory = &sim.inventory;
     // Always iron's picture, whatever metal is worn.
-    pips(ui, ui.size.y - 96.0, Item::Armor(Metal::Iron), inventory.protection());
-    pips(ui, ui.size.y - 80.0, Item::Leather, inventory.insulation());
+    pips(ui, ui.size.y - 96.0, textures::icon(Item::Armor(Metal::Iron)), inventory.protection());
+    pips(ui, ui.size.y - 80.0, textures::icon(Item::Leather), inventory.insulation());
 }
 
-/// A row of nine pictures of an item, of which this much is filled, 0 to 1.
-fn pips(ui: &mut Painter, top: f32, item: Item, filled: f32) {
-    let count = 9;
-    let filled = filled * count as f32;
+/// A row of `PIPS` of the same picture, of which this much is filled, 0 to 1.
+fn pips(ui: &mut Painter, top: f32, layer: u16, filled: f32) {
     ui.rect(6.0, top, 136.0, 16.0, SHADE);
+    pip_row(ui, Vec2::new(11.0, top + 2.0), layer, PIPS, filled);
+}
+
+/// How many pictures there are in a row of them, and how far it is from one to the next.
+pub const PIPS: u8 = 9;
+pub const PIP: f32 = 14.0;
+
+/// The same, but this many of them, and with nothing behind them.
+pub fn pip_row(ui: &mut Painter, at: Vec2, layer: u16, count: u8, filled: f32) {
+    let filled = filled * f32::from(count);
     for i in 0..count {
-        let at = Vec2::new(11.0 + i as f32 * 14.0, top + 2.0);
-        pip(ui, at, item, 16, SHAPE, [72, 77, 82, 255]);
+        let at = at + Vec2::X * PIP * f32::from(i);
+        pip(ui, at, layer, 16, SHAPE, [72, 77, 82, 255]);
         // In whole pixels of the picture, which has 8.
-        let part = ((filled - i as f32).clamp(0.0, 1.0) * 8.0).round() as u8 * 2;
-        pip(ui, at, item, part, 1, WHITE);
+        let part = ((filled - f32::from(i)).clamp(0.0, 1.0) * 8.0).round() as u8 * 2;
+        pip(ui, at, layer, part, 1, WHITE);
     }
 }
 
-/// The left of an item's picture, of 16 parts.
-fn pip(ui: &mut Painter, at: Vec2, item: Item, parts: u8, kind: u8, color: Color) {
+/// The left of a picture, of 16 parts.
+fn pip(ui: &mut Painter, at: Vec2, layer: u16, parts: u8, kind: u8, color: Color) {
     let size = 12.0;
-    let layer = textures::icon(item);
     ui.boxed(at, Vec2::new(size * f32::from(parts) / 16.0, size), Some(layer), color);
     let first = ui.out.len() - 4;
     for vertex in &mut ui.out[first..] {
@@ -806,7 +816,7 @@ fn stale(rot: f32) -> [u8; 3] {
 const FRESH: f32 = 0.1;
 
 /// The color of a bar for how much is left of a tool, or how fresh food is, 0 to 1.
-fn how_good(left: f32) -> Color {
+pub fn how_good(left: f32) -> Color {
     match left {
         l if l > 0.5 => GREEN,
         l if l > 0.2 => YELLOW,
@@ -817,28 +827,34 @@ fn how_good(left: f32) -> Color {
 /// How high a row for food of one age is.
 const AGE: f32 = 11.0;
 /// How big its bar is.
-const AGE_BAR: Vec2 = Vec2::new(50.0, 6.0);
+pub const AGE_BAR: Vec2 = Vec2::new(50.0, 6.0);
 
 /// A bar that's filled this much, 0 to 1, in a row.
-fn bar(ui: &mut Painter, at: Vec2, filled: f32, color: Color) {
+pub fn bar(ui: &mut Painter, at: Vec2, filled: f32, color: Color) {
     ui.boxed(at, AGE_BAR, None, [0, 0, 0, 200]);
     ui.boxed(at, Vec2::new((AGE_BAR.x * filled).ceil(), AGE_BAR.y), None, color);
 }
 
+/// What's said of food of one age: how many there are, and how long they last, if it's known what they are and how warm.
+fn age_text(batch: &Batch, lies: Option<(Item, f32)>) -> String {
+    let lasts = lies.map(|(item, temperature)| format!("  {}", stats::keeps(batch.lasts(item, temperature))));
+    batch.count.to_string() + &lasts.unwrap_or_default()
+}
+
 /// How wide the rows for food of each age are.
-fn ages_width(ages: &[Batch]) -> f32 {
-    let text = |b: &Batch| b.count.to_string().len() as f32 * LETTER;
+fn ages_width(ages: &[Batch], lies: Option<(Item, f32)>) -> f32 {
+    let text = |b: &Batch| age_text(b, lies).len() as f32 * LETTER;
     ages.iter().map(|b| AGE_BAR.x + 6.0 + text(b)).fold(0.0, f32::max)
 }
 
-/// A row for food of each age: how fresh it is, and how many there are.
-fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
+/// A row for food of each age: how fresh it is, and `age_text`.
+fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch], lies: Option<(Item, f32)>) {
     for (row, batch) in ages.iter().enumerate() {
         let at = at + Vec2::Y * AGE * row as f32;
         let left = 1.0 - batch.rot;
         bar(ui, at + Vec2::Y, left, how_good(left));
         let color = if batch.rot >= 1.0 { RED } else { WHITE };
-        ui.text(at.x + AGE_BAR.x + 6.0, at.y, &batch.count.to_string(), color);
+        ui.text(at.x + AGE_BAR.x + 6.0, at.y, &age_text(batch, lies), color);
     }
 }
 
@@ -859,7 +875,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
     let molten = if stored.molten().is_some() { "molten " } else { "" };
     let title = format!("{} {molten}{}", stored.pile.count(), stored.item.name());
     let left = 30.0;
-    let wide = (title.len() as f32 * LETTER).max(ages_width(ages));
+    let wide = (title.len() as f32 * LETTER).max(ages_width(ages, None));
     let ages_high = ages.len() as f32 * AGE;
     let size = Vec2::new(left + wide + 6.0, 24.0 + ages_high + 18.0 * bars.len() as f32);
     let hotbar = layout.slot(0);
@@ -867,7 +883,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
     ui.boxed(at, size, None, SHADE);
     ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item, [255; 3]);
     ui.text(at.x + left, at.y + 8.0, &title, WHITE);
-    paint_ages(ui, at + Vec2::new(left, 22.0), ages);
+    paint_ages(ui, at + Vec2::new(left, 22.0), ages, None);
     for (i, (item, along)) in bars.into_iter().enumerate() {
         let row = at + Vec2::new(0.0, 22.0 + ages_high + 18.0 * i as f32);
         ui.item(row + Vec2::new(8.0, 0.0), 14.0, item, [255; 3]);
@@ -1009,28 +1025,39 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
         let at = (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0);
         stack(ui, seen, at, ON_CURSOR);
     } else if let Some(i) = layout.slot_at(open.cursor)
-        && let Some((item, _)) = seen.at(i)
+        && let Some((item, count)) = seen.at(i)
     {
-        let holder = seen.chest().filter(|_| i >= CHEST_FROM).unwrap_or(seen);
+        // Whose slot it is, which one of theirs, and how warm it is there.
+        let air = sim.heat.air();
+        let in_chest = i.checked_sub(CHEST_FROM).and_then(|i| Some((seen.chest()?, i)));
+        let chest = in_chest.map(|(chest, i)| (chest, i, sim.chest_temperature().unwrap_or(air)));
+        let (holder, own, temperature) = chest.unwrap_or((seen, i, air));
         // What's on a fishing rod.
         let bait = seen.bait(i);
         let on_it = bait.map(|b| b.0.name()).or((item == Item::FishingRod).then_some("click it with bait"));
         let fills = fills(item);
         let second = on_it.map(|on_it| (on_it, GRAY)).or(fills.as_deref().map(|fills| (fills, GREEN)));
+        let lies = open.detail.numbers.then_some((bait.map_or(item, |b| b.0), temperature));
         let bait = bait.map(|b| b.1);
         let ages = if bait.is_some() { bait.as_slice() } else { holder.ages(item) };
         let letters = item.name().len().max(second.map_or(0, |s| s.0.len()));
-        let width = (letters as f32 * LETTER).max(ages_width(ages));
+        let mut stats = Stats::of(item, count, open.detail);
+        if let Some(left) = holder.uses_left_in(own) {
+            stats.add_wear(item, left);
+        }
+        let shown = stats.size();
+        let width = (letters as f32 * LETTER).max(ages_width(ages, lies)).max(shown.x);
         let top = if second.is_some() { 32.0 } else { 19.0 };
-        let size = Vec2::new(width + 12.0, top + 1.0 + ages.len() as f32 * AGE);
+        let size = Vec2::new(width + 12.0, top + shown.y + 1.0 + ages.len() as f32 * AGE);
         let at = tip(ui, layout, open.cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, item.name(), WHITE);
         if let Some((text, color)) = second {
             ui.text(at.x + 6.0, at.y + 19.0, text, color);
         }
-        paint_ages(ui, at + Vec2::new(6.0, top), ages);
+        stats.paint(ui, at + Vec2::new(6.0, top));
+        paint_ages(ui, at + Vec2::new(6.0, top + shown.y), ages, lies);
     } else if let Some(spot) = pointed_at {
-        open.book.describe(ui, sim, layout, spot, open.cursor);
+        open.book.describe(ui, sim, layout, spot, open);
     }
 }
 
@@ -1079,7 +1106,7 @@ mod tests {
     fn a_part_of_a_pip_is_of_the_same_picture() {
         for item in [Item::Leather, Item::Armor(Metal::Iron)] {
             let mut ui = Painter::new(SMALLEST);
-            pip(&mut ui, Vec2::ZERO, item, 6, 1, WHITE);
+            pip(&mut ui, Vec2::ZERO, textures::icon(item), 6, 1, WHITE);
             let corner = |u, v| textures::corner([u, v], textures::icon(item));
             let shown: Vec<_> = ui.out.iter().map(|v| [v.tex[0], v.tex[1], v.tex[2]]).collect();
             assert_eq!(shown, [corner(0, 16), corner(6, 16), corner(6, 0), corner(0, 0)], "{item:?}");

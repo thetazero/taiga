@@ -228,6 +228,12 @@ impl Presses {
         held.any(|p| Hold::of(p.on, p.button) == Some(what))
     }
 
+    /// Whether the player crouches while the inventory is open: only with a Ctrl from before that, or they could slip off an
+    /// edge. One that's pressed there shows numbers, and they'd dive in water. Once it's closed, they crouch with that too.
+    pub fn crouches_in_inventory(&self) -> bool {
+        self.0.values().any(|p| p.is_over && Hold::of(p.on, p.button) == Some(Hold::Crouch))
+    }
+
     /// F3 was pressed for what it shows, or something along with it.
     pub fn debug(&mut self) {
         let f3 = self.0.values_mut().filter(|press| press.button == Button::Key(KeyCode::F3));
@@ -307,6 +313,21 @@ mod tests {
         assert_eq!([Hold::Forward, Hold::Crouch, Hold::Dig].map(|hold| presses.holds(hold)), [false, true, false]);
         presses.forget();
         assert!(!presses.holds(Hold::Crouch));
+    }
+
+    #[test]
+    fn ctrl_only_crouches_in_the_inventory_if_it_was_held_before() {
+        let mut presses = Presses::default();
+        press(&mut presses, CTRL, On::Playing);
+        presses.end();
+        assert!(presses.crouches_in_inventory());
+        presses.release(source(CTRL));
+        press(&mut presses, CTRL, On::Inventory);
+        assert!(presses.with_ctrl() && !presses.crouches_in_inventory());
+        // It's closed, and opened again.
+        assert!(presses.holds(Hold::Crouch));
+        presses.end();
+        assert!(presses.crouches_in_inventory());
     }
 
     #[test]
