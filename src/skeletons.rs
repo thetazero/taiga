@@ -1,5 +1,6 @@
 //! What skeleton miners look like: bones that something pale blue in their ribs holds together, an old helmet, and a pickaxe.
 
+use crate::animals::flash;
 use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::models::Model;
@@ -86,6 +87,24 @@ const JOINS: f32 = 0.35;
 /// How a long bone lies in the heap.
 const FLAT: Quat = Quat::from_xyzw(0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2);
 
+/// For how long a hit shakes its bones, in seconds, how far they come apart at first, in blocks, and how far back it's thrown, in
+/// radians.
+const SHAKES: f32 = 0.35;
+const LOOSENS: f32 = 0.12;
+const THROWN: f32 = 0.35;
+/// How big the glow is just before it goes out, of what it is at first.
+const FAINTEST: f32 = 0.35;
+
+/// How much a hit still shakes it, 0 to 1.
+fn shaken(since_hit: f32) -> f32 {
+    (1.0 - since_hit / SHAKES).clamp(0.0, 1.0).powi(2)
+}
+
+/// How big the glow is with so much of its health left, 0 to 1.
+fn glows(health: f32) -> f32 {
+    FAINTEST + (1.0 - FAINTEST) * health.clamp(0.0, 1.0)
+}
+
 fn smooth(part: f32) -> f32 {
     let part = part.clamp(0.0, 1.0);
     part * part * (3.0 - 2.0 * part)
@@ -133,15 +152,20 @@ impl Joins {
 pub fn paint_one(out: &mut Vec<Vertex>, lights: &Lights, skeleton: &Animal, t: f32) {
     let pos = skeleton.previous_pos.lerp(skeleton.pos, t).raw();
     let lit = Lit { shade: 0.9, level: lights.at(pos + Vec3::Y) };
+    let (start, shaken) = (out.len(), shaken(skeleton.since_hit));
     // It gets up from the ground, and falls onto its side.
     let fallen = if skeleton.is_dead() { (skeleton.dead_for / 0.5).min(1.0).powi(2) } else { 0.0 };
-    let turn = Mat3::from_rotation_y(-skeleton.yaw) * Mat3::from_rotation_z(-fallen * FRAC_PI_2 * skeleton.falls_to());
+    let turn = Mat3::from_rotation_y(-skeleton.yaw)
+        * Mat3::from_rotation_z(-fallen * FRAC_PI_2 * skeleton.falls_to())
+        * Mat3::from_rotation_x(THROWN * shaken);
     let (size, up) = (skeleton.life.size(skeleton.kind), skeleton.stands / TALL);
     let place = |p: Vec3| pos + Vec3::Y * 0.12 * fallen + turn * (p * size);
+    let glow_at = (Vec3::from(CORE.0) + Vec3::from(CORE.1)) / 2.0;
     // `pose` is where a part is on one that's up, from where it is as it stands still.
     let mut add = |(min, max): Bone, layer: u16, pose: &dyn Fn(Vec3) -> Vec3| {
         let joins = Joins::new((min, max), pose, up);
-        add_box(out, min.into(), max.into(), layer, lit, |p| place(joins.at(pose(p))));
+        let apart = (joins.middle - glow_at).normalize_or_zero() * LOOSENS * shaken;
+        add_box(out, min.into(), max.into(), layer, lit, |p| place(joins.at(pose(p)) + apart));
     };
     let still = |p: Vec3| p;
     let iron = textures::metal(Metal::Iron);
@@ -182,11 +206,15 @@ pub fn paint_one(out: &mut Vec<Vertex>, lights: &Lights, skeleton: &Animal, t: f
         let joins = Joins { lies: Vec3::new(0.2, 0.1, -0.3), middle: hand, tumbled: FLAT, part: joined(TALL, up) };
         Model::of(PICK).paint(out, lit, |p| place(joins.at(hand + held * p)));
     }
+    // It flashes red as animals do, but there's no blood on it after.
+    let red = (flash(skeleton).clamp(0.0, 1.0) * 255.0) as u8;
+    out[start..].iter_mut().for_each(|vertex| vertex.level[2] = red);
     if !skeleton.is_dead() {
         let glow = Lit { shade: 1.0, level: Level::PALE };
         // It rises first, and pulls the bones after it.
         let sunk = Vec3::Y * (1.0 - smooth(up / LIFTS)) * (CORE.0[1] - 0.1);
-        add_box(out, CORE.0.into(), CORE.1.into(), PALE_GLOW, glow, |p| place(p - sunk));
+        let big = glows(skeleton.health / skeleton.life.health(skeleton.kind));
+        add_box(out, CORE.0.into(), CORE.1.into(), PALE_GLOW, glow, |p| place(glow_at + (p - glow_at) * big - sunk));
         for (min, max) in [HOLES[0], HOLES[1]] {
             let joins = Joins::new(SKULL[0], &still, up);
             add_box(out, min.into(), max.into(), PALE_GLOW, glow, |p| place(joins.at(p)));
@@ -205,6 +233,12 @@ mod tests {
         let (lasts, lands, _) = Strike::Pick.times();
         assert!(at(0.1) > HOLDS && at(lands - 0.15) > 2.0 && at(lands) < HOLDS);
         assert!((at(0.0) - HOLDS).abs() < 1e-5 && (at(lasts) - HOLDS).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_hit_shows_for_a_moment_and_the_glow_shows_what_is_left() {
+        assert!(shaken(0.0) == 1.0 && shaken(SHAKES) == 0.0 && shaken(f32::MAX) == 0.0);
+        assert!(glows(1.0) == 1.0 && glows(0.5) < 0.8 && glows(0.0) > 0.0);
     }
 
     #[test]

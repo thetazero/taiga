@@ -1346,10 +1346,15 @@ fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f
     (min, max)
 }
 
+/// How red a hit still makes it, 0 to 1, or less once that's over.
+pub fn flash(animal: &Animal) -> f32 {
+    1.0 - animal.since_hit / FLASH
+}
+
 /// How much of an animal is red, 0 to 1.
 pub fn redness(animal: &Animal) -> f32 {
     let hurt = (1.0 - animal.health / animal.life.health(animal.kind)).clamp(0.0, 1.0);
-    (hurt * BLOODY).max(1.0 - animal.since_hit / FLASH).max(CUT * animal.cut)
+    (hurt * BLOODY).max(flash(animal)).max(CUT * animal.cut)
 }
 
 /// The light that an animal is in. There's none in the cell of a flap, so it goes from that on one side to that on the

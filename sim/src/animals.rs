@@ -3105,7 +3105,7 @@ impl Sim {
         match kind {
             Kind::Wolf => self.make_noise(Sound::Yelp, at),
             Kind::Bear | Kind::IceDragon => self.make_noise(Sound::BearGrowl, at),
-            Kind::FrostWalker => self.make_noise(Sound::Creak(Material::Stone), at),
+            Kind::FrostWalker | Kind::Skeleton => self.make_noise(Sound::Creak(Material::Stone), at),
             _ => {}
         }
     }
