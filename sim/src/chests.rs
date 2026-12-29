@@ -3,6 +3,7 @@
 use crate::fires::Fire;
 use crate::food::{CHEST_HOLDS, temperature};
 use crate::hands::REACH;
+use crate::noise::{Random, place_hash};
 use crate::{Block, Inventory, Item, Point, Sim};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,8 @@ use serde::{Deserialize, Serialize};
 pub const CHEST_SLOTS: usize = 30;
 /// How far from an open one the player can get before it's closed, in blocks.
 const CLOSES: f32 = REACH + 1.5;
+/// Sets apart what's random in old chests from the rest.
+const LOOT: u32 = 0x1007;
 
 /// Where a chest is that's open.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -112,6 +115,19 @@ impl Sim {
         self.sleds.get_mut(i)?.crates.get_mut(n)?.as_mut()?.chest.as_deref_mut()
     }
 
+    /// Put what's in a chest that nobody has opened yet into it, if this is one. From then on, it's a stone chest like any
+    /// other. It's the same whoever does it, and whenever.
+    pub(crate) fn unseal(&mut self, p: IVec3) {
+        let Some(table) = self.world.at(p).and_then(Block::loot) else { return };
+        let start = place_hash(self.world.seed() ^ LOOT ^ (p.y as u32) << 16, p.x, p.z);
+        let mut chest = Chest::default();
+        for (item, count) in table.roll(&mut Random(start)) {
+            chest.items.add(item, count);
+        }
+        self.world.set(p, Block::StoneChest);
+        self.put_chest(p, chest);
+    }
+
     /// Unless it's empty.
     fn put_chest(&mut self, p: IVec3, chest: Chest) {
         if !chest.is_empty() {
@@ -168,6 +184,7 @@ impl Sim {
 
     /// Have all that's in a chest fall out of it.
     pub(crate) fn spill_chest(&mut self, p: IVec3) {
+        self.unseal(p);
         let Some(mut chest) = self.chests.remove(&p) else { return };
         for (item, batch) in chest.items.take_all_bait() {
             self.drop_item(item, batch, p.as_vec3() + 0.5);
@@ -178,5 +195,42 @@ impl Sim {
                 self.drop_worn(item, batch, worn, p.as_vec3() + 0.5);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made;
+
+    const AT: IVec3 = IVec3::new(4, made::GROUND + 1, 4);
+
+    fn with_an_old_chest() -> Sim {
+        let mut sim = made::sim(1, 1);
+        sim.world.set(AT, Block::OldChest);
+        sim
+    }
+
+    fn holds(sim: &Sim, p: IVec3) -> Vec<(Item, u32)> {
+        sim.chests.get(&p).map_or(vec![], |chest| chest.items.slots().iter().flatten().copied().collect())
+    }
+
+    #[test]
+    fn an_old_chest_has_the_same_in_it_for_whoever_opens_it_but_only_once() {
+        let [mut sim, mut other] = [with_an_old_chest(), with_an_old_chest()];
+        [&mut sim, &mut other].into_iter().for_each(|sim| sim.unseal(AT));
+        let found = holds(&sim, AT);
+        assert!(found.iter().any(|s| s.0 == Item::WeakPotion) && found.len() > 1, "{found:?}");
+        assert_eq!((sim.world.at(AT), &holds(&other, AT)), (Some(Block::StoneChest), &found));
+        sim.chests.remove(&AT);
+        sim.unseal(AT);
+        assert!(holds(&sim, AT).is_empty());
+    }
+
+    #[test]
+    fn what_is_in_an_old_chest_falls_out_of_it_if_it_breaks() {
+        let mut sim = with_an_old_chest();
+        sim.spill(AT);
+        assert!(sim.drops.iter().any(|drop| drop.item == Item::WeakPotion));
     }
 }

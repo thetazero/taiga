@@ -433,7 +433,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Clay => Clay,
         Block::ClayBricks => ClayBricks,
         Block::StoneBricks => StoneBricks,
-        Block::CrackedStoneBricks => CrackedStoneBricks,
+        Block::CrackedStoneBricks | Block::OldChest => CrackedStoneBricks,
         Block::Glass => Glass,
         Block::Bellows => pick(Planks, Bellows, Planks),
         _ if block.in_engine() => Steel,
