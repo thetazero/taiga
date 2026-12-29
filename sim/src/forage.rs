@@ -526,13 +526,13 @@ impl World {
 
     /// How many layers of snow are over a plant that an animal found.
     pub(crate) fn snow_hiding(&self, p: IVec3) -> u8 {
-        match self.at(p).unwrap_or_default() {
-            here if here.is_grazed() => {
-                let snow = (1..).map_while(|up| self.at(p + IVec3::Y * up).and_then(Block::snow));
-                snow.fold(0, |deep: u8, (layers, _)| deep.saturating_add(layers))
-            }
-            here => here.snowy_grass().unwrap_or_else(|| self.buried(p)),
+        let here = self.at(p).unwrap_or_default();
+        let around = here.snowy_grass().unwrap_or_else(|| self.buried(p));
+        if !here.is_grazed() && around < 8 {
+            return around;
         }
+        let over = (1..).map_while(|up| self.at(p + IVec3::Y * up).and_then(Block::snow));
+        over.fold(around, |deep: u8, (layers, _)| deep.saturating_add(layers))
     }
 
     fn is_edible(&self, &Growth { p, block, .. }: &Growth, deepest: f32) -> bool {
@@ -900,6 +900,26 @@ mod tests {
         assert!(goes_to(&mut sim, &mut deer, 3000, nearer), "it stands there and eats");
         sim.world.set(nearer, Block::Air);
         assert!(goes_to(&mut sim, &mut deer, 4000, chosen), "someone else ate it");
+    }
+
+    #[test]
+    fn a_shrub_under_deep_snow_is_only_for_deer() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        sim.world.set(p, Block::Shrub);
+        sim.world.bury(p, 8);
+        sim.world.forage.plants.clear();
+        let growth = Growth { p, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants.insert(ChunkPos::of_block(p.x, p.z), vec![growth]);
+        let who_finds = |sim: &Sim, up: i32| {
+            let on_top = center(p + IVec3::Y * up);
+            let finds = |kind: &Kind| !sim.world.plants_near(on_top, kind.species().digs, |_| true).is_empty();
+            [Kind::Deer, Kind::Moose, Kind::Sheep].into_iter().filter(finds).collect::<Vec<_>>()
+        };
+        assert_eq!(who_finds(&sim, 1), [Kind::Deer, Kind::Moose, Kind::Sheep]);
+        (1..5).for_each(|up| sim.world.set(p + IVec3::Y * up, Block::Snow));
+        assert_eq!(sim.world.snow_hiding(p), 40);
+        assert_eq!(who_finds(&sim, 5), [Kind::Deer]);
     }
 
     #[test]
