@@ -78,7 +78,7 @@ impl Block {
             _ if self.is_thin_log() => 2.0,
             _ if self.is_log() => 4.0,
             _ if self.is_leaves() => 0.05,
-            Glass => 0.5,
+            Glass | PaleLantern => 0.5,
             // All of what an engine weighs is in the block with its axle.
             EnginePart => 0.1,
             // Dirt, sand and clay, and what grows on them.

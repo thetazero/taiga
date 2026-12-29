@@ -211,6 +211,7 @@ layers! {
     Hive,
     Comb,
     Molten,
+    PaleGlow,
     ClayBricks,
     StoneBricks,
     Glass,
@@ -476,6 +477,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Cast => pick(Clay, CastSide, Clay),
         Block::Retort => pick(Earthenware, RetortSide, Earthenware),
         Block::Pot => Earthenware,
+        Block::PaleLantern => Stone,
         _ if block.bed().is_some() => Blanket,
         _ if block.is_animal_bed() => Straw,
         Block::Campfire => Campfire,
@@ -629,6 +631,8 @@ pub const EMBERS: u16 = Embers as u16;
 pub const COALS: u16 = Coals as u16;
 /// Metal, which glows too.
 pub const MOLTEN: u16 = Molten as u16;
+/// What shines in pale lanterns.
+pub const PALE_GLOW: u16 = PaleGlow as u16;
 /// Burnt wood.
 pub const CHAR: u16 = Char as u16;
 
@@ -2133,6 +2137,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             f if f < 0.2 => [255, 206, 96],
             f if f < 0.65 => [255, 158, 44],
             _ => [246, 122, 28],
+        },
+        PaleGlow => match fine {
+            f if f < 0.25 => [255, 255, 255],
+            f if f < 0.7 => [228, 240, 255],
+            _ => [196, 222, 250],
         },
         Linen => rough([214, 204, 178], 0.05),
         Wax => rough([226, 190, 112], 0.06),

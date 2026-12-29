@@ -107,6 +107,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_roots() => roots(at, next),
         Block::Mill => mill(driven_from(block, next).is_some()),
         Block::Pot => pot(),
+        Block::PaleLantern => pale_lantern(),
         Block::DragonNest | Block::DragonNest1 => {
             dragon_nest().into_iter().chain(dragon_eggs(block.eggs().unwrap_or(0))).collect()
         }
@@ -970,6 +971,20 @@ fn pot() -> Vec<Part> {
         ring(0.32, 0.8, 0.88),
         ring(0.08, 0.88, 0.97),
     ]
+}
+
+/// What shines in it is first, then its foot, its lid and the posts between them.
+pub fn pale_lantern() -> Vec<Part> {
+    let part = |min: [f32; 3], max: [f32; 3]| Part::new(Vec3::from(min) / 16.0, Vec3::from(max) / 16.0);
+    let mut parts = vec![
+        part([5.5, 2.0, 5.5], [10.5, 9.0, 10.5]),
+        part([4.0, 0.0, 4.0], [12.0, 2.0, 12.0]),
+        part([4.0, 9.0, 4.0], [12.0, 11.0, 12.0]),
+        part([6.0, 11.0, 6.0], [10.0, 12.0, 10.0]),
+    ];
+    let ends = [(4.0, 5.0), (11.0, 12.0)];
+    parts.extend(ends.into_iter().flat_map(|x| ends.map(|z| part([x.0, 2.0, z.0], [x.1, 9.0, z.1]))));
+    parts
 }
 
 /// A bowl of twigs: its bottom, and a rim without corners.

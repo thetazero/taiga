@@ -347,6 +347,8 @@ blocks! {
     StoneBricks = "stone bricks",
     /// It can be seen through, and lets all light by.
     Glass = "glass",
+    /// It shines forever, but only weakly, and in another color than fire: see `Hue`.
+    PaleLantern = "pale lantern",
     /// Built for bees, by how many combs of honey are in it. The first is also the item.
     Beehive = "beehive",
     Beehive1 = "beehive with a comb",
@@ -1065,6 +1067,15 @@ impl Torch {
     }
 }
 
+/// The colors that light comes in. Each spreads by itself, and where they meet, they mix.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hue {
+    /// The orange of all that burns.
+    Fire,
+    /// A pale blue.
+    Pale,
+}
+
 impl Block {
     /// The torch or candle that it is.
     pub fn torch(self) -> Option<Torch> {
@@ -1079,7 +1090,13 @@ impl Block {
         // Either kind of candle is as bright.
         let on_table = self.has_lit_slots().then_some(TorchKind::Candle);
         let kind = on_table.or(self.torch().filter(|t| t.lit).map(|t| t.kind));
-        kind.map_or(self.fire(), |kind| 0.8 * kind.brightness())
+        let other = if self == Block::PaleLantern { 0.35 } else { self.fire() };
+        kind.map_or(other, |kind| 0.8 * kind.brightness())
+    }
+
+    /// The color of its light, if it gives any.
+    pub fn hue(self) -> Hue {
+        if self == Block::PaleLantern { Hue::Pale } else { Hue::Fire }
     }
 
     pub fn bed(self) -> Option<Bed> {
@@ -1738,7 +1755,7 @@ impl Block {
             || self == Block::Stump
             || self.is_roots()
             || self.is_low_ice()
-            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Pot)
+            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Pot | Block::PaleLantern)
             || self.torch().is_some()
             || self.rails().is_some()
             || self == Block::Rug
@@ -1762,7 +1779,7 @@ impl Block {
             && self.bed().is_none()
             && !self.is_chair()
             && (!self.holds_things() || self.heats_through())
-            && self != Block::Pot
+            && !matches!(self, Block::Pot | Block::PaleLantern)
             && !self.has_slots()
             && !self.is_beehive()
             && !self.in_engine()
@@ -1777,7 +1794,7 @@ impl Block {
             || self.is_leaves() != other.is_leaves()
             || (self.in_spruce() == Block::Window) != (other.in_spruce() == Block::Window)
             || ((self.is_cut() || other.is_cut()) && self != other)
-            || self.glow() != other.glow()
+            || (self.glow(), self.hue()) != (other.glow(), other.hue())
     }
 
     /// Whether daylight gets through from above, for plants and the sun's heat, and how it looks. It does through leaves, but not

@@ -24,9 +24,10 @@ pub struct Vertex {
     pub pos: [f32; 3],
     /// Texture u and v (0 to 16, and v with `SWAYS` or `SWINGS`), texture layer (see `textures::corner`), brightness (0 to 255).
     pub tex: [u8; 4],
-    /// Daylight and firelight, and how much of an animal is red (0 to 255). Smoke's third is alpha, and that of what
-    /// `SWAYS` is how loose it is, as in `Looseness`, in tenths of a block. The fourth is
-    /// how much warmth of its own it has, up to a body's.
+    /// Daylight and the light of lamps, and how much of an animal is red (0 to 255). Smoke's third is alpha, that of what
+    /// `SWAYS` is how loose it is, as in `Looseness`, in tenths of a block, and that of what's about to be placed is its
+    /// stress. The lower half of the fourth is the color of lamps, as in `Level::lamps`, and the upper half is how much
+    /// warmth of its own it has, up to a body's: see `set_heat`.
     pub level: [u8; 4],
 }
 
@@ -35,6 +36,11 @@ impl Vertex {
     pub fn layer(&self) -> u16 {
         let [u, v, low, _] = self.tex;
         textures::from_corner([u, v, low]).1
+    }
+
+    /// Give it warmth of its own, up to 255 for a body's.
+    pub fn set_heat(&mut self, heat: u8) {
+        self.level[3] = self.level[3] & light::HUES | heat & !light::HUES;
     }
 
     fn set_layer(&mut self, layer: u16) {
@@ -88,9 +94,8 @@ impl Lit {
 
     /// Some of the way from this to another, 0 to 1.
     fn towards(self, other: Self, far: f32) -> Self {
-        let mix = |a: f32, b: f32| a + (b - a) * far;
-        let level = Level { sky: mix(self.level.sky, other.level.sky), fire: mix(self.level.fire, other.level.fire) };
-        Self { shade: mix(self.shade, other.shade), level }
+        let shade = self.shade + (other.shade - self.shade) * far;
+        Self { shade, level: self.level.towards(other.level, far) }
     }
 }
 
@@ -667,6 +672,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Mill {
         return add_mill(mesh, blocks, origin, p);
     }
+    if block == Block::PaleLantern {
+        return add_pale_lantern(mesh, blocks, origin, p);
+    }
     if matches!(block.in_spruce(), Block::Rack | Block::Pot)
         || block.in_fence()
         || block.is_dug_out()
@@ -846,8 +854,7 @@ fn push_face(out: &mut Vec<Vertex>, mut corner: impl FnMut(i32, i32) -> Vertex) 
 
 /// How the face of a window is lit, if there's this much light in it: it shines through.
 fn shining(lit: Lit, within: Level) -> Lit {
-    let level = Level { sky: lit.level.sky.max(within.sky), fire: lit.level.fire.max(within.fire) };
-    Lit { shade: lit.shade.max(0.85), level }
+    Lit { shade: lit.shade.max(0.85), level: lit.level.with(within, f32::max) }
 }
 
 /// Where one end of a texture is: the first or the last.
@@ -1126,6 +1133,17 @@ fn add_mill(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     let still = if is_driven { 2 } else { looks.len() };
     for (part, (layer, shade)) in shape::mill(is_driven).into_iter().zip(looks).take(still) {
         add_box(&mut mesh.solid, part.min, part.max, layer, light.times(shade), |p| base + p);
+    }
+}
+
+/// A frame of stone, and what shines in it, which is as bright as its light can be.
+fn add_pale_lantern(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let base = (origin + p).as_vec3();
+    let frame = (textures::layer(Block::PaleLantern, 0), plain_light(blocks, p));
+    let glow = (textures::PALE_GLOW, Lit { shade: 1.0, level: Level::PALE });
+    for (i, part) in shape::pale_lantern().into_iter().enumerate() {
+        let (layer, light) = if i == 0 { glow } else { frame };
+        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
     }
 }
 
@@ -1602,16 +1620,14 @@ fn corner_light(blocks: &Padded, front: IVec3, out: IVec3, side_a: IVec3, side_b
         let block = blocks.get(c);
         !block.blocks_light() || (in_leaves && block.is_leaves())
     });
-    let (mut sum, mut count) = (Level { sky: 0.0, fire: 0.0 }, 0.0);
+    let (mut sum, mut count) = (Level::DARK, 0.0);
     for (i, &cell) in cells.iter().enumerate() {
         if i == 0 || (connected[i] && (i < 3 || connected[1] || connected[2])) {
-            let level = blocks.light.get(cell);
-            sum.sky += level.sky;
-            sum.fire += level.fire * facing_fire(blocks, cell, out);
+            sum = sum.with(falling_on(blocks, cell, out), |a, b| a + b);
             count += 1.0;
         }
     }
-    Lit { shade, level: Level { sky: sum.sky / count, fire: sum.fire / count } }
+    Lit { shade, level: sum.with(sum, |all, _| all / count) }
 }
 
 /// The same for a quarter of a face, which `front` is the eighth of a cell in front of. It's the corner on these two
@@ -1657,26 +1673,32 @@ fn eighth_light(blocks: &Padded, front: IVec3, out: IVec3, side_a: IVec3, side_b
     }
     let blocked = (solid | !reached).count_ones() as f32 / 4.0;
     let shade = (1.0 - 0.17 * blocked.min(3.0)) * (0.62 + 0.38 * open as f32 / 16.0);
-    let (mut sum, count) = (Level { sky: 0.0, fire: 0.0 }, reached.count_ones() as f32);
+    let (mut sum, count) = (Level::DARK, reached.count_ones() as f32);
     for (_, &at) in around.iter().enumerate().filter(|(i, _)| reached & 1 << i != 0) {
-        let level = blocks.light.get(cell_of(at));
-        sum.sky += level.sky;
-        sum.fire += level.fire * facing_fire(blocks, cell_of(at), out);
+        sum = sum.with(falling_on(blocks, cell_of(at), out), |a, b| a + b);
     }
-    Lit { shade, level: Level { sky: sum.sky / count, fire: sum.fire / count } }
+    Lit { shade, level: sum.with(sum, |all, _| all / count) }
 }
 
-/// How much of the firelight in a cell falls on a wall that faces `out` into it, 0 to 1: little if it
-/// comes from behind the wall, as it does next to a doorway.
-fn facing_fire(blocks: &Padded, cell: IVec3, out: IVec3) -> f32 {
-    let (here, ahead) = (blocks.light.get(cell).fire, blocks.light.get(cell + out).fire);
-    // The floor and ceiling get it from all around. There's none ahead if there's a block.
-    if out.y != 0 || ahead == 0.0 {
-        return 1.0;
+/// How much of the light in a cell falls on a wall that faces `out` into it. Of firelight and pale light, it's little if
+/// that comes from behind the wall, as it does next to a doorway.
+fn falling_on(blocks: &Padded, cell: IVec3, out: IVec3) -> Level {
+    let level = blocks.light.get(cell);
+    // The floor and ceiling get it from all around.
+    if out.y != 0 || level.fire.max(level.pale) == 0.0 {
+        return level;
     }
-    // So bright, it's right there: a torch on that wall.
-    let least = 0.45 + 0.55 * ((here - 0.5) / 0.35).clamp(0.0, 1.0);
-    ((ahead - here) * 12.0 + 0.75).clamp(least, 1.0)
+    let next = blocks.light.get(cell + out);
+    let facing = |here: f32, ahead: f32| {
+        // There's none ahead if there's a block.
+        if ahead == 0.0 {
+            return here;
+        }
+        // So bright, it's right there: a torch on that wall.
+        let least = 0.45 + 0.55 * ((here - 0.5) / 0.35).clamp(0.0, 1.0);
+        here * ((ahead - here) * 12.0 + 0.75).clamp(least, 1.0)
+    };
+    Level { fire: facing(level.fire, next.fire), pale: facing(level.pale, next.pale), ..level }
 }
 
 /// Where something is that goes back and forth, -1 to 1, after so many seconds, this quickly. It's as smooth in old worlds,
@@ -1790,7 +1812,7 @@ mod tests {
     #[test]
     fn boxes_have_the_sides_that_are_added_one_by_one() {
         let (min, max) = (Vec3::new(-0.3, 0.1, 0.2), Vec3::new(0.02, 0.8, 1.7));
-        let lit = Lit { shade: 0.9, level: Level { sky: 0.5, fire: 0.2 } };
+        let lit = Lit { shade: 0.9, level: Level { sky: 0.5, fire: 0.2, pale: 0.0 } };
         let place = |p: Vec3| Vec3::new(5.0, 6.0, 7.0) + glam::Mat3::from_rotation_y(0.7) * p;
         let (mut whole, mut sides) = (Vec::new(), Vec::new());
         add_box(&mut whole, min, max, 300, lit, place);
