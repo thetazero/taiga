@@ -107,7 +107,8 @@ impl Stat {
                 _ => true,
             }),
             // By the block, as an item may have the same name, like mushrooms.
-            By::Item if self == Self::Dug => is_plain_block(name),
+            // Litter is picked up, not dug.
+            By::Item if self == Self::Dug => is_plain_block(name) && !Block::named(name).is_some_and(Block::is_litter),
             By::Item => Item::named(name).is_some_and(|item| match (self, item) {
                 (Self::Placed, _) => {
                     let is_other =
@@ -409,6 +410,7 @@ mod tests {
         for (stat, can, cannot) in [
             (Stat::Dug, "mushroom", "open door"),
             (Stat::Dug, "reeds", "rock"),
+            (Stat::Dug, "stone", Block::Pebbles.name()),
             (Stat::Placed, "sled", "wool"),
             (Stat::Placed, "keel", "barley grain"),
             (Stat::Smelted, "iron ingot", "stick"),
