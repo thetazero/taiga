@@ -7,6 +7,7 @@ use super::kinds::{BEAVER, GETS, KINDS};
 use super::{BAND, BANDS, Region, Regions, STEP};
 use crate::Flat;
 use crate::animals::Kind;
+use crate::save::SavedNumbers;
 
 /// How many kcal are in a block of branches.
 pub(crate) const BRANCHES_FEED: f32 = 14600.0;
@@ -68,6 +69,13 @@ impl Region {
     }
 }
 
+impl SavedNumbers {
+    /// Whether beavers banked food already in the world that this is of.
+    pub(crate) fn has_banks(&self) -> bool {
+        self.regions.iter().any(|region| region.bank.is_some())
+    }
+}
+
 impl Regions {
     /// The region whose bank beavers at a place have a share of.
     pub(crate) fn bank_at(&self, at: Flat) -> Option<usize> {
@@ -95,6 +103,16 @@ impl Regions {
     #[cfg(test)]
     pub(crate) fn empty_bank(&mut self, region: usize) {
         self.all[region].bank = 0.0;
+    }
+
+    /// All banks are full, as in a new world, also for beavers that are real and live here: an older save doesn't have any.
+    pub(crate) fn fill_banks(&mut self, real: impl Iterator<Item = Flat>) {
+        self.all.iter_mut().for_each(Region::fill_bank);
+        for at in real {
+            if let Some(region) = self.bank_at(at) {
+                self.all[region].bank += STORES;
+            }
+        }
     }
 
     /// So many blocks go to a region's bank.
@@ -188,6 +206,21 @@ mod tests {
         let banks: Vec<_> = world.all.iter().map(|r| r.bank).filter(|bank| *bank > 0.0).collect();
         assert_eq!(banks.len(), before + 1);
         assert!((banks.iter().sum::<f32>() - 7.5).abs() < 1e-3, "{banks:?}");
+    }
+
+    #[test]
+    fn banks_of_an_older_save_are_full_also_for_beavers_that_are_real() {
+        let mut world = GOOD_LAND.clone();
+        world.all[0].set_count(BEAVER, 2.0);
+        let mut saved = world.saved();
+        assert!(saved.has_banks());
+        saved.regions.iter_mut().for_each(|region| region.bank = None);
+        assert!(!saved.has_banks());
+        world.empty_bank(0);
+        let here = Flat::from(glam::Vec2::splat(8.0));
+        world.fill_banks([here].into_iter());
+        assert_eq!(world.bank_at(here), Some(0));
+        assert!((world.banked(0) - 3.0 * STORES).abs() < 1e-4);
     }
 
     #[test]

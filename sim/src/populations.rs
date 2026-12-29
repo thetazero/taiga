@@ -630,7 +630,12 @@ impl Sim {
     /// Have the wild animals of the whole world be there. In a new world, it takes long to find out where they can live, so
     /// `progress` tells how far that is. It's `None` if it was cancelled. Nobody plays in a world before that.
     pub fn set_up_animals(&mut self, progress: &Progress) -> Option<()> {
+        let has_banks = self.populations.saved.as_ref().is_none_or(SavedNumbers::has_banks);
         self.populations.set_up(&self.world.chunks, progress)?;
+        if !has_banks && let Some(regions) = &mut self.populations.regions {
+            let real = self.animals.living().filter(|a| a.kind.has_lodge() && is_wild(a));
+            regions.fill_banks(real.map(|a| a.pos.xz()));
+        }
         self.settle_dragons();
         progress.reach(1.0)
     }
@@ -683,7 +688,7 @@ impl Sim {
             .collect();
         // As if their land were unloaded.
         for (region, blocks) in self.piles() {
-            numbers.regions[region].bank += blocks as f32;
+            *numbers.regions[region].bank.get_or_insert_default() += blocks as f32;
         }
         numbers.heads.extend(waiting.iter().copied().chain(leaving.map(Animal::head)).map(Head::saved));
         Some(numbers)
@@ -1577,8 +1582,9 @@ mod tests {
         for kind in [Kind::Chipmunk, Kind::Bear] {
             assert!(stays_in(kind, winter, 0.0) && !stays_in(kind, summer, 0.0), "{kind:?}");
         }
-        assert!(!stays_in(Kind::Beaver, winter, 0.0));
-        assert!(!stays_in(Kind::Hare, winter, 0.0) && stays_in(Kind::Hare, winter, -100.0));
+        for kind in [Kind::Beaver, Kind::Hare] {
+            assert!(!stays_in(kind, winter, 0.0) && stays_in(kind, winter, -100.0), "{kind:?}");
+        }
         assert!(stays_in(Kind::Hare, night, 0.0) && !stays_in(Kind::Rat, night, 0.0));
         assert!(!stays_in(Kind::Deer, night, 0.0), "herds have their own rules");
     }

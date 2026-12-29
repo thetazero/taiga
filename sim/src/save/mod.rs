@@ -799,6 +799,10 @@ impl Sim {
         }
         let ecology = &mut self.animals.ecology;
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
+            if l.shown.is_none() && l.outdated {
+                // It was never put into the world.
+                continue;
+            }
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
             lodge.unfinished = l.unfinished;
             // It looks around once its land is loaded.
@@ -1216,7 +1220,14 @@ mod tests {
             numbers: None,
             roamers: vec![SavedRoamer { kind: n("ice dragon"), pos: DVec2::splat(900.0), life, ..Default::default() }],
             burrows: vec![Burrow { kind: n("rat"), way: vec![at], cave: Some(false), tunnel: true }],
-            lodges: vec![Lodge { middle: at + IVec3::X * 500, out, unfinished: true, left: Some(300.0) }],
+            lodges: vec![Lodge {
+                middle: at + IVec3::X * 500,
+                out,
+                shown: Some((1, 0)),
+                outdated: false,
+                unfinished: true,
+                left: Some(300.0),
+            }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],

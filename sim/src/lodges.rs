@@ -1751,7 +1751,7 @@ mod tests {
     fn a_save_has_what_is_on_piles_in_the_bank() {
         let (sim, region) = lake_with_bank(2, 4);
         let saved = sim.saved_numbers().expect("it has numbers");
-        assert_eq!((saved.regions[region].bank, branches(&sim)), (4.0, 4));
+        assert_eq!((saved.regions[region].bank, branches(&sim)), (Some(4.0), 4));
     }
 
     #[test]
