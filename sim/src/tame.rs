@@ -89,6 +89,16 @@ impl Kind {
     }
 }
 
+/// Where a tame animal that's very hungry found that it gets to no fodder. It looks near it first, and then farther. A
+/// predator that gets to none anywhere hunts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum NoFodder {
+    #[default]
+    Unknown,
+    Near,
+    Anywhere,
+}
+
 /// From how far off a tame animal that's this hungry goes to a crate with fodder. In harness, it doesn't go far with its
 /// sled.
 fn goes_for_fodder(food: f32, in_harness: bool) -> f32 {
@@ -101,12 +111,6 @@ impl Animal {
     pub fn wants_food(&self) -> bool {
         let wants = if self.life.tame { self.food < GOES_BACK } else { self.life.hearts > 0.0 && self.takes_food() };
         wants && !self.is_dead()
-    }
-
-    /// Whether a tame predator is so hungry that it has looked for fodder however far that is. If it isn't on its way to any,
-    /// it hunts.
-    pub(crate) fn finds_no_fodder(&self) -> bool {
-        self.food < GOES_BACK
     }
 
     /// Whether it keeps away from fires and torches. Tame ones live with people who have those.
@@ -296,7 +300,8 @@ impl Sim {
     /// Get to fodder and eat it, if it's hungry and there's a way: how a tame animal moves.
     pub(crate) fn eat_fodder(&mut self, animal: &mut Animal) -> Option<Vec3> {
         // Others also graze. A wolf has nothing else to get fuller by, and heals only then.
-        if animal.food >= if animal.fights() { PECKISH } else { HUNGRY } {
+        if animal.food >= if animal.kind.fights() { PECKISH } else { HUNGRY } {
+            animal.no_fodder = NoFodder::Unknown;
             return None;
         }
         let (kind, pos) = (animal.kind, animal.pos);
@@ -324,17 +329,30 @@ impl Sim {
         let is_near = |p: &IVec3| near(middle(*p).into());
         let goes = goes_for_fodder(animal.food, animal.pull.is_some());
         let looks = animal.looks_again(Aim::Store, self.ticks);
-        let is_far = goes > FINDS_FODDER && looks && drops().next().is_none() && !stores().any(|p| is_near(&p));
+        let goes_far = goes > FINDS_FODDER;
+        if !goes_far || looks && animal.no_fodder == NoFodder::Anywhere {
+            animal.no_fodder = NoFodder::Unknown;
+        }
+        let none_near = drops().next().is_none() && !stores().any(|p| is_near(&p));
+        let is_far = goes_far && looks && (none_near || animal.no_fodder == NoFodder::Near);
         let goals = || {
-            let crates = stores().filter(is_near).flat_map(paths::beside);
-            let nearest = stores().filter(|_| is_far).min_by(|a, b| away(*a).total_cmp(&away(*b)));
-            drops().map(|d| d.cell()).chain(crates).chain(nearest.into_iter().flat_map(paths::beside)).collect()
+            // It can't get to those near it, or there are none, if it looks farther.
+            let drops = drops().filter(|_| !is_far);
+            let crates = stores().filter(|p| !is_far && is_near(p)).flat_map(paths::beside);
+            let nearest = stores().filter(|p| is_far && !is_near(p)).min_by(|a, b| away(*a).total_cmp(&away(*b)));
+            drops.map(|d| d.cell()).chain(crates).chain(nearest.into_iter().flat_map(paths::beside)).collect()
         };
         // It can't look all the way there at once, so it gets closer, and looks again.
         let finds = self.finds_way(animal, Aim::Store, (Through::Nothing, is_far), goals);
         if finds != Some(true) {
-            if is_far && finds == Some(false) {
-                animal.looked[Aim::Store as usize] = self.ticks + GIVES_UP;
+            if looks && finds == Some(false) {
+                if is_far {
+                    animal.no_fodder = NoFodder::Anywhere;
+                    animal.looked[Aim::Store as usize] = self.ticks + GIVES_UP;
+                } else if goes_far {
+                    animal.no_fodder = NoFodder::Near;
+                    animal.looked[Aim::Store as usize] = self.ticks;
+                }
             }
             return None;
         }
@@ -460,22 +478,44 @@ mod tests {
     #[test]
     fn a_tame_wolf_only_hunts_when_it_is_very_hungry_and_gets_to_no_meat() {
         let meat = Kind::Wolf.fodder();
-        for (food, away, bites) in [(0.6, None, false), (0.4, Some(20), false), (0.4, None, true)] {
+        let none: &[i32] = &[];
+        for (food, crates, bites) in
+            [(0.6, none, false), (0.4, &[20], false), (0.4, &[-6], true), (0.4, &[-6, 20], false), (0.4, none, true)]
+        {
             let mut sim = made::sim(1, 2);
             sim.animals.spawning = false;
             let mut wolf = Animal::at(Kind::Wolf, sim.player.pos);
             (wolf.life.tame, wolf.food) = (true, food);
             let sheep = Animal::at(Kind::Sheep, wolf.pos + Vec3::Z * 5.0);
-            if let Some(away) = away {
+            for &away in crates {
                 let mut stored = Stored::new(meat);
                 stored.pile.add(Batch { rot: 0.0, count: 60 });
-                sim.crates.insert(wolf.pos.floor().as_ivec3() + IVec3::X * away, stored);
+                let at = wolf.pos.floor().as_ivec3() + IVec3::X * away;
+                sim.crates.insert(at, stored);
+                // Those behind it are walled in.
+                for (x, y, z) in (-2..=2).flat_map(|x| (-1..=3).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+                    if away < 0 && (x, y, z) != (0, 0, 0) {
+                        sim.world.set(at + IVec3::new(x, y, z), Block::Stone);
+                    }
+                }
             }
             sim.animals.all = vec![wolf, sheep];
             for _ in 0..30 {
                 sim.tick_animals();
             }
-            assert_eq!(sim.animals.all[0].hunts.is_some(), bites, "{food}, with meat {away:?} away");
+            assert_eq!(sim.animals.all[0].hunts.is_some(), bites, "{food}, with meat {crates:?} away");
+        }
+    }
+
+    #[test]
+    fn a_tame_cub_eats_until_it_heals() {
+        for young in [false, true] {
+            let (mut sim, mut wolf) = with(Kind::Wolf, 0.8);
+            wolf.life.age = if young { 1.0 } else { 1000.0 };
+            let mut stored = Stored::new(Kind::Wolf.fodder());
+            stored.pile.add(Batch { rot: 0.0, count: 5 });
+            sim.crates.insert(wolf.pos.floor().as_ivec3() + IVec3::X, stored);
+            assert_eq!((wolf.is_young(), sim.eat_fodder(&mut wolf)), (young, Some(Vec3::ZERO)));
         }
     }
 
