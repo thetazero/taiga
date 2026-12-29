@@ -24,6 +24,8 @@ const MOVES_ON: f32 = 0.25;
 /// A herd that got no nearer to where it goes by so many blocks, in so many seconds, goes around.
 const GAINS: f32 = 5.0;
 const HELD_UP: f32 = 40.0;
+/// How many are enough to be a herd of their own, however many stay behind.
+const ENOUGH: usize = 10;
 /// How near the edge of loaded land one leaves it, in blocks, if its herd goes on there.
 const EDGE: f32 = 8.0;
 /// From how far off one hears its herd's warning.
@@ -179,6 +181,12 @@ impl Hunger {
     }
 }
 
+/// Whether those of a herd that got on go without the ones that are stuck: if they're most of it, or enough for a herd. Those
+/// that are shut in get about a bit too, and would all end up alone.
+fn goes_without(got_on: usize, stuck: usize) -> bool {
+    stuck > 0 && (got_on > stuck || got_on >= ENOUGH)
+}
+
 impl Kind {
     /// Whether wild ones graze, go and run together. Geese have flocks.
     pub(crate) fn walks_in_herds(self) -> bool {
@@ -303,13 +311,13 @@ impl Sim {
 
     /// A herd that leaves was held up for long, and gives up. Those of it that got no nearer since it set out are stuck: they're
     /// a herd of their own from now on, which lives where it is and decides for itself. If all got nearer, something
-    /// holds up the whole herd, so it's all of them. Returns whether any go on.
+    /// holds up the whole herd, so it's all of them, and a few don't go on alone. Returns whether any go on.
     fn part_from_stuck(&mut self, tag: u32) -> bool {
         let Some(headway) = self.animals.headways.get(&tag) else { return true };
         let its = || self.animals.all.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
         let mut stuck: Vec<_> = its().filter(|a| headway.is_stuck(a.tag, a.pos.xz())).map(|a| (a.tag, a.pos)).collect();
         let all = its().count();
-        if stuck.is_empty() {
+        if !goes_without(all - stuck.len(), stuck.len()) {
             stuck = its().map(|a| (a.tag, a.pos)).collect();
         }
         let (Some(middle), Some(regions)) =
@@ -653,6 +661,7 @@ mod tests {
         // still leaves.
         let parts = |stuck: usize| {
             let (mut sim, tag) = walk(herd(3.0), 400.0, 0.0);
+            (1..).zip(&mut sim.animals.all).for_each(|(i, a)| a.tag = i);
             sim.gather_herds();
             for (i, a) in sim.animals.all.iter_mut().enumerate() {
                 a.pos += Vec3::X * if i < stuck { 0.0 } else { 2.0 * GAINS };
@@ -665,8 +674,16 @@ mod tests {
             (goes_on, parts)
         };
         assert_eq!(parts(2), (true, vec![(3, true), (2, false)]));
+        assert_eq!(parts(3), (false, vec![(5, false)]), "too few got on");
         assert_eq!(parts(5), (false, vec![(5, false)]));
         assert_eq!(parts(0), (false, vec![(5, false)]), "something holds all of them up");
+    }
+
+    #[test]
+    fn most_of_a_herd_or_enough_for_one_go_on_without_the_rest() {
+        let goes = [(0, 5), (5, 0), (1, 3), (2, 3), (3, 2), (9, 20), (10, 20)];
+        let goes = goes.map(|(got_on, stuck)| goes_without(got_on, stuck));
+        assert_eq!(goes, [false, false, false, false, true, false, true]);
     }
 
     #[test]
