@@ -32,6 +32,7 @@ use crate::nests::lair_of_young;
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
 use crate::tally::Why;
+use crate::world::Lookup;
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
 use glam::{IVec3, Vec2, Vec3};
@@ -94,6 +95,8 @@ const WAYS_OUT: i32 = 16;
 const DUCKS: i32 = 4;
 /// How far over where it wants to be it's near enough, under a roof, in blocks.
 const RAISED: i32 = 3;
+/// Seconds between looking for that.
+const LOOKS_FOR_OUT: f32 = 1.0;
 /// How high over the ground it flies when nothing else matters.
 const CRUISES: f32 = 22.0;
 /// Seconds that it fights from the air, or up close, before that may change.
@@ -399,7 +402,7 @@ impl World {
         let height = to.y.max(over);
         // It can't get up there from under a roof.
         if self.is_roofed(dragon, height)
-            && let Some(out) = self.way_out(dragon, to)
+            && let Some(out) = self.gets_out(dragon, to)
         {
             return self.beat(dragon, out.clamp_length_max(1.0) * speed.min(FIGHTS));
         }
@@ -418,14 +421,9 @@ impl World {
         up > 0 && cells_between(*over.start(), *over.end()).any(|p| self.stops_birds(p))
     }
 
-    /// How a dragon under a roof gets on: straight to where it wants to be, or else to the nearest open sky, if there's a
-    /// straight way out.
-    fn way_out(&self, dragon: &Animal, to: Point) -> Option<Vec3> {
-        let body = dragon.body();
-        let fits = |by: Vec3| {
-            let (lo, hi) = Body { pos: body.pos + by, ..body }.cells();
-            !cells_between(lo, hi).any(|p| self.stops_birds(p))
-        };
+    /// How a dragon under a roof gets on: straight to where it wants to be, or else to the nearest open sky.
+    fn gets_out(&self, dragon: &mut Animal, to: Point) -> Option<Vec3> {
+        let fits = |by: Vec3| self.fits_dragon(&Lookup::new(self), dragon, by);
         // What's on the ground is lower than where a dragon fits.
         let there = (0..=RAISED).map(|up| to + Vec3::Y * up as f32 - dragon.pos).find(|by| fits(*by));
         let is_clear = |left: &Vec3| {
@@ -435,8 +433,29 @@ impl World {
         if let Some(left) = there.filter(is_clear) {
             return Some(left);
         }
+        // That takes long, so not in each tick, unless it's there already.
+        let is_there = |out: Point| out.distance(dragon.pos) < 0.5;
+        dragon.way_out.1 -= TICK;
+        if dragon.way_out.1 <= 0.0 || dragon.way_out.0.is_some_and(is_there) {
+            dragon.way_out = (self.way_out(dragon).map(|by| dragon.pos + by), LOOKS_FOR_OUT);
+        }
+        dragon.way_out.0.map(|out| out - dragon.pos)
+    }
+
+    /// Whether a dragon has room so far from where it is.
+    fn fits_dragon(&self, blocks: &Lookup, dragon: &Animal, by: Vec3) -> bool {
+        let body = dragon.body();
+        let (lo, hi) = Body { pos: body.pos + by, ..body }.cells();
+        cells_between(lo, hi).all(|p| blocks.at(p).is_some_and(|b| !b.is_solid() || b.is_leaves()))
+    }
+
+    /// The nearest open sky that a dragon gets to straight, if there's any, from where it is.
+    fn way_out(&self, dragon: &Animal) -> Option<Vec3> {
+        let (body, blocks) = (dragon.body(), Lookup::new(self));
+        let fits = |by: Vec3| self.fits_dragon(&blocks, dragon, by);
         // Lower, if what hangs down is in the way.
-        let levels = (0..=DUCKS).map(|down| Vec3::NEG_Y * down as f32).take_while(|by| *by == Vec3::ZERO || fits(*by));
+        let levels = (0..=DUCKS).step_by(2).map(|down| Vec3::NEG_Y * down as f32);
+        let levels = levels.take_while(|by| *by == Vec3::ZERO || fits(*by) && fits(*by + Vec3::Y));
         let mut ways: Vec<_> = levels
             .flat_map(|down| {
                 (0..WAYS_OUT).map(move |i| (down, crate::heading::ahead(i as f32 * TAU / WAYS_OUT as f32)))
