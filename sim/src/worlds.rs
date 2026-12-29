@@ -431,10 +431,10 @@ mod tests {
         let (mut sim, mut saver) = create(&path, 1);
         let opened = || open(&path, 2).map(|(sim, _)| sim.rules);
         // One without such a file gets one.
-        sim.rules.hardcore = true;
+        (sim.rules.hardcore, sim.rules.advancements) = (true, true);
         saver.finish(&mut sim).unwrap();
         drop(saver);
-        let old = Rules { hardcore: true, ..Rules::default() };
+        let old = Rules { cheats: false, hardcore: true, advancements: true };
         assert_eq!((opened(), Rules::read(&path)), (Ok(old), Ok(Some(old))));
 
         let new = Rules { cheats: true, ..Rules::default() };
