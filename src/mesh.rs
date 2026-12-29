@@ -16,7 +16,7 @@ use taiga_sim::shape::{self, Beam, CROSS, Flap, Hung, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::{FULL, around_block, sixteenths};
-use taiga_sim::{Block, Chunk, ChunkPos, Item, World};
+use taiga_sim::{Block, Chunk, ChunkPos, Item, Metal, World};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -684,6 +684,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::PaleLantern {
         return add_pale_lantern(mesh, blocks, origin, p);
     }
+    if block.is_bone_heap() {
+        return add_bone_heap(mesh, blocks, origin, p, block);
+    }
     if block.ingots().is_some() {
         return add_ingots(mesh, blocks, origin, p, block);
     }
@@ -695,7 +698,6 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         || block.is_low_ice()
         || block.is_ladder()
         || block.is_trophy()
-        || block == Block::BoneHeap
         || block.is_chair()
     {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
@@ -1131,6 +1133,17 @@ fn add_rug(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
                 light(at).times(face_light).vertex(base + at, uv, layer)
             });
         }
+    }
+}
+
+/// Bones, and the helmet on the skull if there's one.
+fn add_bone_heap(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let (light, base) = (plain_light(blocks, p), (origin + p).as_vec3());
+    let parts = shape::parts(block, origin + p, |to| blocks.get(p + to));
+    let bones = parts.len() - if block == Block::BonesWithHelmet { shape::HELMET_PARTS } else { 0 };
+    for (i, part) in parts.into_iter().enumerate() {
+        let layer = if i < bones { textures::layer(block, 0) } else { textures::metal(Metal::Iron) };
+        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
     }
 }
 

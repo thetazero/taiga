@@ -66,7 +66,7 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
         _ if block == Block::RockSalt || block.is_stone_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
-        Block::Glass | Block::PaleLantern | Block::BoneHeap => (0.6, None),
+        Block::Glass | Block::PaleLantern | Block::BoneHeap | Block::BonesWithHelmet => (0.6, None),
         _ if block.ingots().is_some() => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
@@ -127,7 +127,7 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         // The top of reeds is cut along with what's under it.
         Block::Air | Block::ReedsTop => vec![],
         // The miner rises, and has its bones with it.
-        Block::BoneHeap => vec![],
+        _ if block.is_bone_heap() => vec![],
         // How thick ice on water is, `gather` knows, and `drop_torch` how much of a torch is left.
         _ if block.is_wet() || block.torch().is_some() => vec![],
         _ if let Some(layers) = block.ice_layers() => vec![(ICE, layers.into())],

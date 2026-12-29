@@ -38,7 +38,6 @@ static MINERS: Table = Table(&[
 
 /// What's by what they found, for whoever gets there.
 static FOREMANS: Table = Table(&[
-    Pool { draws: [1, 1], entries: &[Entry { item: Item::MinersHelmet, weight: 1, count: [1, 1] }] },
     Pool { draws: [1, 1], entries: &[Entry { item: Item::WeakPotion, weight: 1, count: [2, 3] }] },
     Pool { draws: [1, 1], entries: &[Entry { item: Item::Ingot(Metal::Iron), weight: 1, count: [4, 8] }] },
 ]);
@@ -118,10 +117,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_foreman_has_a_helmet_and_always() {
-        let mut random = Random(1);
-        let mut has = |table: &Table| table.roll(&mut random).iter().any(|r| r.0 == Item::MinersHelmet);
-        assert!((0..50).all(|_| has(&FOREMANS) && !has(&MINERS)));
+    fn the_foreman_has_more_potions_and_no_chest_has_a_helmet() {
+        let has = |table: &Table, item: Item| {
+            let rolls = (0..50).flat_map(|start| table.roll(&mut Random(start * 100)));
+            rolls.filter(|r| r.0 == item).map(|r| r.1).sum::<u32>()
+        };
+        assert!(has(&FOREMANS, Item::WeakPotion) > has(&MINERS, Item::WeakPotion));
+        assert!([&FOREMANS, &MINERS].iter().all(|table| has(table, Item::MinersHelmet) == 0));
     }
 
     #[test]

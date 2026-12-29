@@ -128,6 +128,11 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         }
         Block::SpiderEggs => spider_eggs(at),
         Block::BoneHeap => bone_heap(at),
+        Block::BonesWithHelmet => {
+            let bones = bone_heap(at);
+            let helmet = bones.last().map(helmet_on);
+            bones.into_iter().chain(helmet.into_iter().flatten()).collect()
+        }
         _ if block.ingots().is_some() => ingots(),
         _ if let Some(count) = block.cones() => cones(count, at),
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
@@ -477,6 +482,19 @@ fn bone_heap(at: IVec3) -> Vec<Part> {
     let half = Vec3::new(HEAD, 0.0, HEAD);
     let skull = Part::new(middle - half, middle + half + Vec3::Y * 0.24);
     (0..10).map(bone).chain([skull]).collect()
+}
+
+/// How many parts of a heap are its helmet: the last ones.
+pub const HELMET_PARTS: usize = 2;
+
+/// The rim and the top of a helmet on a skull that lies there.
+fn helmet_on(skull: &Part) -> [Part; HELMET_PARTS] {
+    let (low, high) = (skull.min.with_y(skull.max.y - 0.07), skull.max);
+    let (out, up) = (Vec3::new(1.0, 0.0, 1.0), Vec3::Y * 0.041);
+    [
+        Part::new(low - out * 0.055, high.with_y(low.y) + out * 0.055 + up),
+        Part::new(low - out * 0.025 + up, high + out * 0.025 + up),
+    ]
 }
 
 /// Cones that hang on leaves, given what's around those: out of the bottom, and out of the sides, where there's room. They

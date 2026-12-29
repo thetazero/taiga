@@ -69,6 +69,8 @@ const WORTH_IT: usize = 12;
 /// How likely each room has so many miners, from none on, and how many wait at the end of a tunnel.
 const GUARDS: [f32; 3] = [0.2, 0.5, 0.3];
 const DIGGERS: usize = 2;
+/// How many of them still have their helmet, 0 to 1: about one in every other mine.
+const HELMETS: f32 = 0.03;
 /// How many keep to the smelter, for its metal, and how many nuggets they dropped there, at most.
 const SMELTERS: usize = 3;
 const NUGGETS: usize = 8;
@@ -729,18 +731,24 @@ impl Builder {
                 let inside = (half - 2) as f32 + 0.99;
                 let along = |random: &mut Random| random.between(-inside, inside) as i32;
                 let off = IVec2::new(along(&mut self.random), along(&mut self.random));
-                left -= usize::from(left > 0 && self.put(at + off, Block::BoneHeap));
+                left -= usize::from(left > 0 && self.put_miner(at + off));
             }
         }
         for i in 0..self.tunnels.len() {
             let Tunnel { from, way, long } = self.tunnels[i];
             for n in 0..DIGGERS as i32 {
-                self.put(from + way * (long - n) + way.perp() * (n * 2 - 1), Block::BoneHeap);
+                self.put_miner(from + way * (long - n) + way.perp() * (n * 2 - 1));
             }
             if self.random.next() < LAMPS {
                 self.put(from + way * (long - long / 4) + way.perp(), Block::PaleLantern);
             }
         }
+    }
+
+    /// What's left of a miner, which only seldom has a helmet: there's no other way to get one.
+    fn put_miner(&mut self, at: IVec2) -> bool {
+        let bones = if self.random.next() < HELMETS { Block::BonesWithHelmet } else { Block::BoneHeap };
+        self.put(at, bones)
     }
 
     /// So many of some things lying about, this far from the middle of a room at most.
@@ -875,7 +883,7 @@ mod tests {
                     }
                 }
             }
-            let bones = mine.find(|b| b == Block::BoneHeap);
+            let bones = mine.find(Block::is_bone_heap);
             assert!(bones.len() >= 8, "{bones:?}");
             assert!(bones.iter().all(|p| seen.contains(p)), "{:?}", mine.mouth);
         }
@@ -923,6 +931,15 @@ mod tests {
             let (tables, beds) = (count(|b| b == Block::DeadTable) - 4, count(|b| b.bed().is_some()));
             assert_eq!(tables, beds / 8, "{}", mine.mouth);
         }
+    }
+
+    #[test]
+    fn few_miners_have_a_helmet() {
+        let count = |is: fn(Block) -> bool| some().iter().map(|mine| mine.find(is).len()).sum::<usize>() as f32;
+        let (all, helmets) = (count(Block::is_bone_heap), count(|b| b == Block::BonesWithHelmet));
+        let mines = some().len() as f32;
+        println!("{all} in {mines} mines, {helmets} with a helmet");
+        assert!((0.25..0.9).contains(&(all / mines * HELMETS)));
     }
 
     #[test]

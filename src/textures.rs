@@ -474,7 +474,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if let Some(wood) = block.wood() => wooden(block, wood),
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         Block::Rug => RugFur,
-        _ if block.is_antlers() || block == Block::BoneHeap => Antler,
+        _ if block.is_antlers() || block.is_bone_heap() => Antler,
         _ if let Some(metal) = block.ingots() => metal_layer(metal),
         // As in its mouth.
         _ if block.is_tooth() => DragonBelly,

@@ -106,9 +106,9 @@ impl Animal {
 
 impl World {
     pub(crate) fn change_bones(&mut self, p: IVec3, before: Block, after: Block) {
-        if after == Block::BoneHeap {
+        if after.is_bone_heap() {
             self.bones.insert(p);
-        } else if before == Block::BoneHeap {
+        } else if before.is_bone_heap() {
             self.bones.remove(&p);
         }
     }
@@ -116,13 +116,14 @@ impl World {
     /// Something happened to a heap of bones, so the miner has to rise: once all animals have had their turn, as this may be in
     /// that of one.
     pub(crate) fn disturb_bones(&mut self, p: IVec3) {
+        let bones = self.at(p).unwrap_or(Block::BoneHeap);
         let left = self.left_without(p);
         self.set(p, left);
-        self.broken.push((p, Block::BoneHeap));
+        self.broken.push((p, bones));
     }
 
     pub(crate) fn find_bones(&mut self, pos: ChunkPos, chunk: &Chunk) {
-        let bones = chunk.filled().filter(|(_, block)| *block == Block::BoneHeap);
+        let bones = chunk.filled().filter(|(_, block)| block.is_bone_heap());
         self.bones.extend(bones.map(|(i, _)| Chunk::cell(pos, i)));
     }
 }
@@ -146,14 +147,16 @@ impl Sim {
 
     /// Have a miner rise from its bones.
     pub(crate) fn raise(&mut self, p: IVec3) {
+        let bones = self.world.at(p).unwrap_or(Block::BoneHeap);
         let left = self.world.left_without(p);
         self.world.set(p, left);
-        self.rise_from(p);
+        self.rise_from(p, bones);
     }
 
     /// The same, if the bones are gone already.
-    pub(crate) fn rise_from(&mut self, p: IVec3) {
-        let skeleton = Animal::from_bones(p);
+    pub(crate) fn rise_from(&mut self, p: IVec3, bones: Block) {
+        let mut skeleton = Animal::from_bones(p);
+        skeleton.helmet = bones == Block::BonesWithHelmet;
         self.make_noise(Sound::Creak(Material::Stone), skeleton.middle());
         self.animals.all.push(skeleton);
     }
@@ -302,7 +305,7 @@ impl Sim {
     /// Become a heap of bones again.
     fn fall_apart(&mut self, skeleton: &mut Animal) {
         if let Some(p) = self.room_for_bones(skeleton) {
-            self.world.set(p, Block::BoneHeap);
+            self.world.set(p, if skeleton.helmet { Block::BonesWithHelmet } else { Block::BoneHeap });
             self.make_noise(Sound::Creak(Material::Stone), skeleton.middle());
             skeleton.fell_apart = true;
         }
@@ -426,7 +429,7 @@ mod tests {
         for (block, lies) in [(Block::of_snow(2), true), (Block::Rails, false)] {
             sim.animals.all.clear();
             sim.world.set(middle, block);
-            sim.rise_from(middle);
+            sim.rise_from(middle, Block::BoneHeap);
             (sim.animals.all[0].stands, sim.animals.all[0].until_turn) = (TALL, 0.0);
             assert_eq!(wait(&mut sim, 1.5 * RISES, |sim| skeletons(sim) == 0), lies, "{block:?}");
             assert!(lies || sim.animals.all[0].stands == TALL);
@@ -447,6 +450,20 @@ mod tests {
             sim.world.set(p, Block::Stone);
         }
         assert!(wait(&mut sim, 20.0, |sim| sim.vitals.health < 95.0));
+    }
+
+    #[test]
+    fn one_with_a_helmet_keeps_it_until_it_is_killed_and_then_gives_it() {
+        for bones in [Block::BoneHeap, Block::BonesWithHelmet] {
+            let (mut sim, middle) = crypt();
+            sim.world.set(middle, bones);
+            sim.raise(middle);
+            let gives = sim.animals.all[0].gives().contains(&(Item::MinersHelmet, 1));
+            assert_eq!(gives, bones == Block::BonesWithHelmet);
+            (sim.animals.all[0].stands, sim.animals.all[0].until_turn) = (TALL, 0.0);
+            assert!(wait(&mut sim, 1.5 * RISES, |sim| skeletons(sim) == 0));
+            assert_eq!(sim.world.at(middle), Some(bones));
+        }
     }
 
     #[test]

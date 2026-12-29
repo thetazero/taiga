@@ -862,6 +862,8 @@ blocks! {
     DragonToothOnWest = "dragon tooth on a western wall",
     /// What's left of a miner, who rises from it: see `skeletons`.
     BoneHeap = "heap of bones",
+    /// The same, of one of the few that still have their helmet.
+    BonesWithHelmet = "heap of bones with a helmet",
     /// What miners smelted long ago, and nobody came back for.
     CopperIngots = "stack of copper ingots",
     IronIngots = "stack of iron ingots",
@@ -1278,7 +1280,7 @@ impl Block {
             || self.is_ladder()
             || self.is_sign()
             || self.is_trophy()
-            || self == Block::BoneHeap
+            || self.is_bone_heap()
             || self.ingots().is_some()
             || self.is_plant()
             || self.is_thin_snow())
@@ -1534,6 +1536,11 @@ impl Block {
         matches!(self, Block::Cast | Block::Retort)
     }
 
+    /// Whether a miner rises from it.
+    pub fn is_bone_heap(self) -> bool {
+        matches!(self, Block::BoneHeap | Block::BonesWithHelmet)
+    }
+
     /// Whether it holds a lot of one kind of thing, which is in `Sim::crates`.
     pub fn is_crate(self) -> bool {
         matches!(self.in_spruce(), Block::Crate | Block::StoneCrate)
@@ -1635,7 +1642,8 @@ impl Block {
             || self == Block::Rug
             || self.is_animal_bed()
             || self.sign().is_some_and(|sign| sign.on.is_none())
-            || matches!(self, Block::DragonTooth | Block::BoneHeap)
+            || self == Block::DragonTooth
+            || self.is_bone_heap()
             || self.ingots().is_some()
     }
 
@@ -1780,7 +1788,7 @@ impl Block {
             || self.is_ladder()
             || self.is_sign()
             || self.is_trophy()
-            || self == Block::BoneHeap
+            || self.is_bone_heap()
             || self.ingots().is_some()
             || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)

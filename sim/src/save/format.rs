@@ -258,6 +258,8 @@ taiga_chunks::saved! {
         /// Where a dragon lives.
         lair: Option<DVec3>,
         herd: Option<u32>,
+        /// Whether a skeleton has one on.
+        helmet: bool,
     }
     /// `Regions`, and when they last changed. `foods` and `kinds` are what's counted, in the order that it is in regions.
     SavedNumbers {
