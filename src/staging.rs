@@ -53,7 +53,11 @@ pub fn some_feats() -> Page {
     ] {
         stats.add_of(stat, of, count);
     }
-    let advancements = Advancements::default().all().iter().map(|one| (one.clone(), one.is_reached(&stats))).collect();
+    let advancements = Advancements::default()
+        .all()
+        .iter()
+        .map(|one| (one.clone(), one.is_reached(|stat, of| stats.total(stat, of))))
+        .collect();
     Page::of(Feats { stats, advancements })
 }
 

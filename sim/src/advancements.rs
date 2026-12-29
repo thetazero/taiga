@@ -124,9 +124,9 @@ impl WrittenOne {
 }
 
 impl Advancement {
-    /// Whether that's enough for it.
-    pub fn is_reached(&self, stats: &Stats) -> bool {
-        self.when.iter().all(|goal| stats.total(goal.stat, goal.of.as_deref()) >= goal.reaches)
+    /// Whether that's enough for it, given how much there is of a stat, of something or altogether.
+    pub fn is_reached(&self, total: impl Fn(Stat, Option<&str>) -> f64) -> bool {
+        self.when.iter().all(|goal| total(goal.stat, goal.of.as_deref()) >= goal.reaches)
     }
 }
 
@@ -193,9 +193,9 @@ impl Sim {
 
     /// Give the player what they've earned by now.
     pub(crate) fn earn(&mut self) {
-        let (all, stats) = (self.advancements.clone(), self.all_stats());
-        for new in all.all().iter().filter(|new| new.is_reached(&stats)) {
-            if self.earned.contains(&new.name) {
+        let all = self.advancements.clone();
+        for new in all.all().iter() {
+            if self.earned.contains(&new.name) || !new.is_reached(|stat, of| self.total(stat, of)) {
                 continue;
             }
             self.earned.insert(new.name.clone());
