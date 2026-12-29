@@ -180,6 +180,12 @@ pub(crate) struct Route {
 }
 
 impl Route {
+    #[cfg(test)]
+    fn to_test(points: Vec<IVec3>) -> Self {
+        let from = center(points[0]);
+        Self { aim: Aim::Anywhere, points, at: 0, from, goal: None, arrives: false, until: 0 }
+    }
+
     /// Where it goes next, unless it's at the end.
     pub fn next(&self) -> Option<IVec3> {
         self.points.get(self.at).copied()
@@ -217,9 +223,10 @@ impl Route {
         while let Some(p) = self.next() {
             let to = center(p) - pos;
             // It falls the rest of the way. In loose snow, it floats over where it goes, but for the end.
+            let snowy = || (0..=DEEPEST).take_while(|up| world.is_full_of_loose_snow(p + IVec3::Y * *up)).count();
             let lowest = match world.is_full_of_loose_snow(p) {
                 true if self.goal == Some(p) => -2.0 * GAP,
-                true => f32::NEG_INFINITY,
+                true => -1.3 - snowy() as f32,
                 false => -1.3,
             };
             if to.with_y(0.0).length() > ARRIVES || !(lowest..0.7).contains(&rise(world, pos, p, deep)) {
@@ -1699,6 +1706,19 @@ mod tests {
             look(&sim, &Animal::at(Kind::Hare, center(from)).gait(), from, goal, MOST).goal == Some(goal)
         };
         assert_eq!([Block::Air, Block::Slab].map(goes_down), [true, false]);
+    }
+
+    #[test]
+    fn one_high_over_loose_snow_is_not_there_yet() {
+        let (mut sim, middle) = bare();
+        for up in 0..2 {
+            sim.world.set(middle + IVec3::Y * up, Block::Snow);
+        }
+        let is_there = |up: f32| {
+            let mut route = Route::to_test(vec![middle, middle + IVec3::X * 3]);
+            route.go_on(&sim.world, center(middle) + Vec3::Y * up, 0.0).unwrap().0 != middle
+        };
+        assert_eq!([1.5, 2.5, 7.0].map(is_there), [true, true, false]);
     }
 
     #[test]
