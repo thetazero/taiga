@@ -92,6 +92,8 @@ const OVER: f32 = 1.5;
 const FINDS_OUT: i32 = 40;
 const WAYS_OUT: i32 = 16;
 const DUCKS: i32 = 4;
+/// How far over where it wants to be it's near enough, under a roof, in blocks.
+const RAISED: i32 = 3;
 /// How high over the ground it flies when nothing else matters.
 const CRUISES: f32 = 22.0;
 /// Seconds that it fights from the air, or up close, before that may change.
@@ -424,9 +426,13 @@ impl World {
             let (lo, hi) = Body { pos: body.pos + by, ..body }.cells();
             !cells_between(lo, hi).any(|p| self.stops_birds(p))
         };
-        let left = to - dragon.pos;
-        let count = left.length().ceil();
-        if (1..=count as i32).all(|i| fits(left * (i as f32 / count))) {
+        // What's on the ground is lower than where a dragon fits.
+        let there = (0..=RAISED).map(|up| to + Vec3::Y * up as f32 - dragon.pos).find(|by| fits(*by));
+        let is_clear = |left: &Vec3| {
+            let count = left.length().ceil();
+            (1..=count as i32).all(|i| fits(*left * (i as f32 / count)))
+        };
+        if let Some(left) = there.filter(is_clear) {
             return Some(left);
         }
         // Lower, if what hangs down is in the way.
@@ -441,7 +447,11 @@ impl World {
             ways.retain(|way| fits(at(*way)));
             let is_out = |by: Vec3| {
                 let (lo, hi) = Body { pos: body.pos + by, ..body }.cells();
-                columns_between(lo, hi).all(|(x, z)| self.top(x, z).is_some_and(|top| top < hi.y))
+                let is_open = |(x, z)| {
+                    let top = self.top(x, z)?;
+                    Some(!(hi.y + 1..=top).any(|y| self.stops_birds(IVec3::new(x, y, z))))
+                };
+                columns_between(lo, hi).all(|column| is_open(column) == Some(true))
             };
             ways.iter().map(|way| at(*way)).find(|by| is_out(*by))
         })
@@ -1261,7 +1271,7 @@ mod tests {
             }
         }
         let from = crate::paths::center(floor + IVec3::Y * 6);
-        let flies = |to: Vec3| {
+        let flies = |world: &World, to: Vec3| {
             let mut dragon = Animal::at(Kind::IceDragon, from);
             dragon.life = Life::aged(LIVES / 10.0);
             let to = from + to;
@@ -1270,8 +1280,13 @@ mod tests {
                 dragon.pos.distance(to) < 3.0
             })
         };
-        assert!(flies(Vec3::new(-11.0, 10.0, 0.0)), "over the roof, away from the way out");
-        assert!(flies(Vec3::new(-4.0, -4.0, 0.0)), "to someone in there");
+        assert!(flies(&world, Vec3::new(-11.0, 10.0, 0.0)), "over the roof, away from the way out");
+        // As `close_in` wants to be by what's on the floor.
+        assert!(flies(&world, Vec3::new(-4.0, -6.0, 0.0)), "to someone in there");
+        for (x, z) in (9..=20).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+            world.put(floor + IVec3::new(x, 14, z), Block::SpruceLeaves);
+        }
+        assert!(flies(&world, Vec3::new(-11.0, 10.0, 0.0)), "through the trees outside");
     }
 
     #[test]
