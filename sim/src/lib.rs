@@ -3,7 +3,6 @@
 
 pub mod action;
 mod ahead;
-pub mod alone;
 pub mod animals;
 mod antlers;
 pub mod areas;

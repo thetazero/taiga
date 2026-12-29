@@ -188,8 +188,6 @@ pub(crate) struct Around<'a> {
     pub nest_place: &'a NestPlace<'a>,
     /// How many blocks of branches are stored in a lodge, if its land is loaded.
     pub stored: &'a dyn Fn(&Lodge) -> Option<f32>,
-    /// Whether they get all that they eat here, as nothing walks to it: see `alone`.
-    pub alone: bool,
 }
 
 pub struct Ecology {
@@ -318,7 +316,6 @@ impl Ecology {
             grows: &|_, _| None,
             nest_place: &|_, _, _, _| None,
             stored: &|_| None,
-            alone: false,
         };
         let born = self.step(&mut [], &around, time);
         born.iter().filter(|new| self.bear_away(new)).count()
@@ -338,7 +335,7 @@ impl Ecology {
     /// Let one use up food, and eat what isn't really there. It goes and eats the rest by itself.
     fn feed(&mut self, animal: &mut Animal, around: &Around, time: f64) {
         let (autumn, winter) = (season(time) == Season::Autumn, season(time) == Season::Winter);
-        if !around.alone && animal.misses_meals(climate::hour(time)) {
+        if animal.misses_meals(climate::hour(time)) {
             return heal(animal);
         }
         let (kind, at) = (animal.kind, animal.pos.xz());
@@ -365,7 +362,7 @@ impl Ecology {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
             let wanted = (room + uses).clamp(0.0, FEAST);
-            if around.alone || species.eats.iter().any(|f| f.is_fake()) {
+            if species.eats.iter().any(|f| f.is_fake()) {
                 eaten = (around.eat)(at, kind, wanted * needs);
             }
         }
@@ -629,7 +626,6 @@ mod tests {
             eat: &|_, _, wanted| Mouthful::of(wanted * finds(1.0)),
             grows: &|_, _| None,
             nest_place: &has_place,
-            alone: false,
         }
     }
 

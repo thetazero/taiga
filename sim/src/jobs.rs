@@ -138,9 +138,9 @@ const _: () = {
 };
 
 impl Sim {
-    /// Whether it's done now. While animals live `alone`, that's in each step.
+    /// Whether it's done now.
     pub(crate) fn is_due(&self, job: Job) -> bool {
-        self.animals.alone || job.is_due(self.ticks)
+        job.is_due(self.ticks)
     }
 }
 
