@@ -1068,9 +1068,7 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     p.deaths = g.deaths.clone();
     p.times_died = times_died(g);
     for Counted { stat, of, count } in &g.stats {
-        if let Some(stat) = Stat::named(stat)
-            && (of.is_empty() || stat.is_of(of))
-        {
+        if let Some(stat) = Stat::named(stat) {
             p.stats.add_row(stat, of, *count);
         }
     }
@@ -1194,7 +1192,7 @@ mod tests {
             }],
             deaths: vec![at.truncate()],
             times_died: Some(3),
-            stats: vec![counted(Stat::Walked, "", 12.5), counted(Stat::Killed, "deer", 2.0)],
+            stats: vec![counted(Stat::Walked, "", 12.5), counted(Stat::Dug, "mushroom", 2.0)],
             treks: vec![DVec3::new(1.0, -2.0, 3.0), DVec3::ZERO],
             earned: vec!["Ahoy".into()],
             fires: vec![Fire { at, fuel: 100.0 }],

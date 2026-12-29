@@ -1370,6 +1370,7 @@ impl Sim {
             let at = self.boats[i].room_cell((s, 0));
             if self.lengthen_boat(i, s * 2 < self.boats[i].len()) {
                 self.inventory.take(item, 1);
+                self.stats.add_of(Stat::Placed, item.name(), 1.0);
                 self.block_noise(Sound::Place, Block::Planks, at);
             }
             return true;
