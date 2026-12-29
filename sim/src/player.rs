@@ -82,6 +82,8 @@ pub struct Player {
     /// with those.
     pub(crate) picks: Option<f32>,
     pub(crate) grips: bool,
+    /// How far they climbed since the picks last wore, in blocks.
+    pub(crate) climbed: f32,
     /// The same as `load` for the sled that they move.
     pub(crate) pull: f32,
     /// How far they'd have to fall to land as hard as they did this tick, in blocks. 0 if they didn't.
@@ -157,6 +159,7 @@ impl Player {
             skis: false,
             picks: None,
             grips: false,
+            climbed: 0.0,
             pull: 0.0,
             fell: 0.0,
             crashed: 0.0,

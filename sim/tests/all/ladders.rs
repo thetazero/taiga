@@ -163,3 +163,22 @@ fn whoever_climbs_down_to_the_end_of_a_face_in_the_air_hangs_there() {
     let height = sim.player.pos.y - feet.y as f32;
     assert!((3.5..4.0).contains(&height) && sim.player.hold.is_some(), "{height}");
 }
+
+/// They can't get onto it, so they stay where they reach the wood over it.
+#[test]
+fn climbing_on_at_the_end_of_rock_under_a_wall_of_wood_wears_nothing() {
+    let (mut sim, feet) = by_wall();
+    for (x, y, z) in (-5..=5).flat_map(|x| (0..9).flat_map(move |y| (-10..0).map(move |z| (x, y, z)))) {
+        sim.world.set(feet + IVec3::new(x, y, z), if y < 2 { Block::Granite } else { Block::Planks });
+    }
+    let pick = Item::Tool(Tool::ClimbingPick, Metal::Copper);
+    sim.inventory.add(pick, 1);
+    sim.inventory.swap_hands();
+    sim.inventory.add(pick, 1);
+    let up = Input { use_held: true, ..UP };
+    ticks(&mut sim, 240, up);
+    let (height, left) = (sim.player.pos.y, sim.inventory.condition(pick));
+    assert!((1.9..2.0).contains(&(height - feet.y as f32)), "{}", height - feet.y as f32);
+    ticks(&mut sim, 300, up);
+    assert!((sim.player.pos.y - height).abs() < 0.02 && sim.inventory.condition(pick) == left);
+}

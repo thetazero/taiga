@@ -2,6 +2,7 @@
 //! them is held, and whoever lets go of it falls. It's like a ladder, but slower, and it goes sideways too.
 
 use crate::block::WAYS;
+use crate::body::STEP;
 use crate::ladders::{INTO_WALL, REACHES};
 use crate::player::{Player, WIDTH};
 use crate::{Block, Input, Item, Point, Sim, Sound, World};
@@ -30,9 +31,11 @@ pub(crate) fn climbs(into: f32, input: &Input) -> f32 {
     }
 }
 
-/// How many blocks further along a face someone is who got from there to here: how many cells they got into.
-fn blocks_between(from: Point, to: Point) -> u32 {
-    (to.near(from).floor() - from.raw().floor()).abs().element_sum() as u32
+/// How often picks were used by the time that someone got this much further with them, and how far that is into the next
+/// time.
+fn uses(climbed: f32, further: f32) -> (u32, f32) {
+    let climbed = climbed + further;
+    (climbed as u32, climbed.fract())
 }
 
 impl Player {
@@ -72,12 +75,22 @@ impl Player {
     }
 
     /// How much of the way along an axis someone on a face goes, who stays where the picks hold. Only over its top do they get
-    /// off it.
+    /// off it, if there's room for them there.
     pub(crate) fn along_face(&self, world: &World, on: IVec3, axis: usize, moved: f32) -> f32 {
         let mut there = self.clone();
         there.pos.go(axis, moved);
-        let gets_off = axis == 1 && moved > 0.0 || on[axis] != 0;
-        if gets_off || there.held_face(world, on).is_some() { moved } else { 0.0 }
+        let gets_off = || on[axis] != 0 || (axis == 1 && moved > 0.0 && there.can_step(world, on));
+        if there.held_face(world, on).is_some() || gets_off() { moved } else { 0.0 }
+    }
+
+    /// Whether nothing keeps them from a step that way, which may be up.
+    fn can_step(&self, world: &World, way: IVec3) -> bool {
+        let (axis, up) = (if way.x != 0 { 0 } else { 2 }, self.free_distance(world, 1, STEP));
+        let ahead = way[axis] as f32 * REACH;
+        [0.0, up].into_iter().any(|up| {
+            let raised = Player { pos: self.pos + Vec3::Y * up, ..self.clone() };
+            raised.free_distance(world, axis, ahead) == ahead
+        })
     }
 }
 
@@ -87,8 +100,10 @@ impl Sim {
         if !self.player.is_on_face() || self.inventory.climbing_picks().is_none() {
             return;
         }
-        let blocks = blocks_between(self.player.previous_pos, self.player.pos);
-        if blocks > 0 && self.inventory.wear_both_hands(blocks) {
+        let further = self.player.pos.distance(self.player.previous_pos);
+        let (uses, climbed) = uses(self.player.climbed, further);
+        self.player.climbed = climbed;
+        if uses > 0 && self.inventory.wear_both_hands(uses) {
             self.make_noise(Sound::Snap, self.player.eye(1.0));
         }
     }
@@ -115,11 +130,15 @@ mod tests {
     }
 
     #[test]
-    fn each_block_along_a_face_counts_once() {
-        let at = |x: f32, y: f32| Point::from(Vec3::new(x, y, 0.5));
-        assert_eq!(blocks_between(at(3.2, 5.1), at(3.8, 5.9)), 0);
-        let steps = (0..100).map(|i| blocks_between(at(3.5, 5.0 + i as f32 * 0.1), at(3.5, 5.1 + i as f32 * 0.1)));
-        assert!((9..=11).contains(&steps.sum::<u32>()));
-        assert_eq!(blocks_between(at(3.9, 5.5), at(4.1, 5.5)), 1);
+    fn each_block_climbed_counts_once_and_those_who_go_back_and_forth_count_no_more() {
+        let after = |step: f32, times: u32| {
+            (0..times).fold((0, 0.0), |(all, climbed), _| {
+                let (used, climbed) = uses(climbed, step);
+                (all + used, climbed)
+            })
+        };
+        assert_eq!(after(0.125, 80).0, 10);
+        assert_eq!(after(0.0078125, 100), (0, 0.78125));
+        assert_eq!(uses(0.5, 2.75), (3, 0.25));
     }
 }
