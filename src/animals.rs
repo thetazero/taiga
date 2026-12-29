@@ -1343,7 +1343,7 @@ fn level_at(sim: &Sim, lights: &Lights, at: Vec3) -> Level {
     let out = Flap::new(|to| block(cell + to)).out().as_vec3();
     let (from, to) = (lights.at(at - out), lights.at(at + out));
     let far = (at - at.floor()).dot(out);
-    Level { sky: from.sky + (to.sky - from.sky) * far, fire: from.fire + (to.fire - from.fire) * far }
+    from.towards(to, far)
 }
 
 /// Where the light on an animal is looked up, if that's not in the cell that its feet are in, even if they've sunk a bit. On a
@@ -1616,7 +1616,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         vertex.pos = pos.lerp(vertex.pos.into(), size).to_array();
         // Fish are as cold as the water.
         if !animal.kind.swims() {
-            vertex.level[3] = (f32::from(thermal::BODY) * warmth) as u8;
+            vertex.set_heat((f32::from(thermal::BODY) * warmth) as u8);
         }
         vertex.level[2] = red;
         if left < 1.0 {

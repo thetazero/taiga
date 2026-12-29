@@ -68,7 +68,7 @@ impl Block {
     /// What's new goes by its shape: see `shape::parts`.
     fn find_in_water(self) -> InWater {
         match self {
-            _ if self.is_opened() || self.is_ladder() || self.is_sign() || self.is_antlers() => InWater::Holds,
+            _ if self.is_opened() || self.is_ladder() || self.is_sign() || self.is_trophy() => InWater::Holds,
             _ if !self.is_solid() => InWater::Breaks,
             // They're there to be shut.
             _ if self.is_door() || self.is_shut_trapdoor() => InWater::Stops,

@@ -3,6 +3,7 @@
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
+use taiga_say::say;
 use taiga_sim::character::Feature;
 use taiga_sim::{Character, Key, Me, PlayerId, UNNAMED, kept};
 
@@ -217,7 +218,7 @@ impl Identity {
     fn load_from(file: &Path) -> Self {
         let key = Key::load(&file.with_file_name(KEY_FILE)).unwrap_or_else(|error| {
             // Saving won't work then, so they won't be anyone else in a world.
-            eprintln!("Couldn't load who you are: {error}");
+            say!("Couldn't load who you are: {error}");
             Key::new().expect("the system has random numbers")
         });
         let new = || PlayerId(RandomState::new().hash_one(0).max(1).into());

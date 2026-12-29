@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use taiga_say::say;
 use taiga_sim::{
     Advancements, LONGEST_PASSWORD, MOST_PUBLIC, Opening, PORT, Rules, fits_password, keep_secret, metrics,
 };
@@ -110,7 +111,7 @@ impl Settings {
                 if settings.password.is_some()
                     && let Err(error) = hide(file)
                 {
-                    eprintln!("Others who use this computer may be able to read {}: {error}", file.display());
+                    say!("Others who use this computer may be able to read {}: {error}", file.display());
                 }
                 Ok(settings)
             }

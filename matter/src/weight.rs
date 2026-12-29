@@ -78,7 +78,7 @@ impl Block {
             _ if self.is_thin_log() => 2.0,
             _ if self.is_log() => 4.0,
             _ if self.is_leaves() => 0.05,
-            Glass => 0.5,
+            Glass | PaleLantern => 0.5,
             // All of what an engine weighs is in the block with its axle.
             EnginePart => 0.1,
             // Dirt, sand and clay, and what grows on them.
@@ -104,6 +104,8 @@ impl Item {
         match self {
             // However it's put.
             Item::Block(block) if block.as_carried() != block => Item::Block(block.as_carried()).weight(),
+            // As much as an ingot, which makes a spear too.
+            Item::Block(Block::DragonTooth) => INGOT,
             // Firing it changes nothing.
             Item::Block(Block::Pot) => Item::UnfiredPot.weight(),
             Item::Block(block) => match (block.own_weight(), block.snow()) {

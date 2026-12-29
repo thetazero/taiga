@@ -17,6 +17,7 @@ mod window;
 
 use app::App;
 use store::Store;
+use taiga_say::say;
 
 const USAGE: &str = "\
 usage: taiga-launcher
@@ -74,11 +75,11 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let asked = screenshot(&args);
     if asked.is_none() && !args.is_empty() {
-        eprintln!("{USAGE}");
+        say!("{USAGE}");
         std::process::exit(2);
     }
     let Some(store) = Store::own() else {
-        eprintln!("This system doesn't say where to keep things");
+        say!("This system doesn't say where to keep things");
         std::process::exit(1);
     };
     // That one is running now.
@@ -101,7 +102,7 @@ fn main() {
         None => window::run(context, app),
     };
     if let Err(error) = done {
-        eprintln!("{error}");
+        say!("{error}");
         std::process::exit(1);
     }
 }

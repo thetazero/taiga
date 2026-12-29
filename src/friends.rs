@@ -405,7 +405,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, who: &Someone, i
     let skin = textures::skin(who.character.skin);
     for vertex in &mut out[start..] {
         let is_bare = vertex.layer() == skin;
-        vertex.level[3] = if is_bare { thermal::BODY } else { thermal::MITTEN };
+        vertex.set_heat(if is_bare { thermal::BODY } else { thermal::MITTEN });
     }
     if who.sleep.is_none() {
         paint_held(out, who, &pose, false, lit, t);

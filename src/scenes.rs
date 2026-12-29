@@ -1,4 +1,4 @@
-//! Small pictures of where things are made in the world, for the recipe book.
+//! Pictures of where things are made in the world, for the recipe book.
 
 use crate::animals;
 use crate::hud::{Color, Painter};
@@ -12,9 +12,18 @@ use taiga_sim::animals::Kind;
 use taiga_sim::methods::Way;
 use taiga_sim::{Block, Item};
 
-/// How big a block is at most, and a whole scene.
-const BLOCK: f32 = 26.0;
-const MOST: Vec2 = Vec2::new(90.0, 60.0);
+/// How big a scene is drawn.
+#[derive(Clone, Copy)]
+pub struct Frame {
+    /// How big a block is at most, and all of it.
+    block: f32,
+    most: Vec2,
+}
+
+/// Next to the cursor, and once it's clicked.
+pub const SMALL: Frame = Frame { block: 26.0, most: Vec2::new(90.0, 60.0) };
+pub const LARGE: Frame = Frame { block: 64.0, most: Vec2::new(200.0, 140.0) };
+
 /// How much the clay of a forge hides of what's behind it, of 255.
 const SEEN_THROUGH: u8 = 70;
 
@@ -75,12 +84,12 @@ impl Scene {
             }
             Way::Retort => return Self::forge(Block::Retort),
             Way::Cast => return Self::forge(Block::Cast),
-            Way::Sheep => animals::standing(Kind::Sheep, None),
+            Way::Sheep => facing(Kind::Sheep, None),
             Way::Deer => {
-                let mut out = animals::standing(Kind::Deer, None);
+                let mut out = facing(Kind::Deer, None);
                 let beside = Vec3::new(1.1, 0.0, 0.3);
                 out.extend(
-                    animals::standing(Kind::Deer, Some(0.55))
+                    facing(Kind::Deer, Some(0.55))
                         .into_iter()
                         .map(|v| Vertex { pos: (Vec3::from(v.pos) + beside).to_array(), ..v }),
                 );
@@ -90,8 +99,8 @@ impl Scene {
         Self { faces, sprites, ..Self::default() }.framed()
     }
 
-    /// A fire and what it heats, with bellows beside them, and clay around all the rest, which is seen
-    /// through: it has to be closed.
+    /// A fire, with bellows and what it heats in the walls on both sides, and clay around all the rest, which is seen through:
+    /// it has to be closed.
     fn forge(holds: Block) -> Self {
         let at = |x, y, z| IVec3::new(x, y, z);
         let inside = [
@@ -99,12 +108,11 @@ impl Scene {
             (at(0, 0, 0), Block::LitCampfire),
             (at(1, 0, 0), holds),
             (at(0, -1, 0), Block::Clay),
-            (at(1, -1, 0), Block::Clay),
         ];
         let clay = |at: &[IVec3]| mesh::alone(&at.iter().map(|&p| (p, Block::Clay)).collect::<Vec<_>>());
         Self {
-            behind: clay(&[at(0, 0, -1), at(1, 0, -1)]),
-            front: clay(&[at(0, 0, 1), at(1, 0, 1), at(0, 1, 0), at(1, 1, 0), at(2, 0, 0)]),
+            behind: clay(&[at(0, 0, -1)]),
+            front: clay(&[at(0, 0, 1), at(0, 1, 0)]),
             faces: mesh::alone(&inside),
             sprites: vec![(Vec3::new(0.5, 0.1, 0.5), &FLAME)],
             ..Self::default()
@@ -121,18 +129,18 @@ impl Scene {
     }
 
     /// How big a block is.
-    fn scale(&self) -> f32 {
-        (MOST / self.size).min_element().min(BLOCK)
+    fn scale(&self, frame: Frame) -> f32 {
+        (frame.most / self.size).min_element().min(frame.block)
     }
 
-    pub fn size(&self) -> Vec2 {
-        (self.size * self.scale()).round()
+    pub fn size(&self, frame: Frame) -> Vec2 {
+        (self.size * self.scale(frame)).round()
     }
 
     /// With its top left there.
-    pub fn paint(&self, ui: &mut Painter, at: Vec2) {
-        let scale = self.scale();
-        let origin = at + self.size() / 2.0 - self.middle * scale;
+    pub fn paint(&self, ui: &mut Painter, at: Vec2, frame: Frame) {
+        let scale = self.scale(frame);
+        let origin = at + self.size(frame) / 2.0 - self.middle * scale;
         let seen_through = |ui: &mut Painter, faces: &[Vertex]| {
             let first = ui.out.len();
             ui.solid(faces, origin, turn(), scale, [255; 3]);
@@ -152,6 +160,12 @@ impl Scene {
         }
         seen_through(ui, &self.front);
     }
+}
+
+/// An animal that faces whoever looks. A young one is this big, next to a grown one.
+fn facing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
+    let turned = |v: Vertex| Vertex { pos: [-v.pos[0], v.pos[1], -v.pos[2]], ..v };
+    animals::standing(kind, young).into_iter().map(turned).collect()
 }
 
 /// From the front, a bit from above and from the right.
@@ -189,7 +203,9 @@ mod tests {
     fn every_way_but_by_hand_has_a_scene_that_fits() {
         for way in Way::ALL.into_iter().filter(|w| *w != Way::Salt) {
             let scene = Scene::of(way).expect("there's one");
-            assert!(!scene.faces.is_empty() && scene.size().cmple(MOST).all(), "{way:?}");
+            for frame in [SMALL, LARGE] {
+                assert!(!scene.faces.is_empty() && scene.size(frame).cmple(frame.most).all(), "{way:?}");
+            }
         }
     }
 }

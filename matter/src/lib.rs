@@ -52,6 +52,7 @@ pub mod small;
 pub mod spun;
 pub mod swimming;
 pub mod tables;
+pub mod teeth;
 pub mod torches;
 pub mod torus;
 pub mod trapdoors;

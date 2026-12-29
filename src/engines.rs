@@ -116,7 +116,7 @@ impl<P: Fn(Vec3) -> Vec3 + Copy> Builder<'_, P> {
             self.add([x - half, y - 0.025, z - 0.026], [x + half, y + 0.025, z + 0.05], TRIM);
         }
         if fuel > 0.0 {
-            let lit = std::mem::replace(&mut self.lit, Lit { shade: 1.0, level: Level { sky: 0.0, fire: 1.0 } });
+            let lit = std::mem::replace(&mut self.lit, Lit { shade: 1.0, level: Level::FIRE });
             let top = bottom + 0.005 + (high - 0.01) * (0.25 + 0.75 * fuel.min(1.0));
             self.add([x - half + 0.005, bottom + 0.005, z - 0.02], [x + half - 0.005, top, z], textures::EMBERS);
             self.lit = lit;

@@ -6,6 +6,7 @@ use settings::Settings;
 use std::env::VarError;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use taiga_say::say;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start, Took};
 use taiga_sim::{Guard, LOAD_RADIUS, Rules, countdown, crash, kept, metrics, opening, worlds};
@@ -57,7 +58,7 @@ impl Options {
 fn tell_ticks(took: &Took) {
     let ms = |time: std::time::Duration| time.as_secs_f64() * 1000.0;
     let average = ms(took.total) / f64::from(took.ticks);
-    eprintln!("Ticks: {average:.2} ms on average, {:.1} ms the longest, {} late", ms(took.longest), took.late);
+    say!("Ticks: {average:.2} ms on average, {:.1} ms the longest, {} late", ms(took.longest), took.late);
 }
 
 /// Whether it's what a world is called, and not a file.
@@ -113,7 +114,7 @@ fn run(options: Options) -> Result<(), String> {
         }
         Start::Load(file.clone())
     } else if file.extension().is_some_and(|e| e == worlds::EXTENSION) {
-        eprintln!("Starting a new world in {}. That can take a minute.", file.display());
+        say!("Starting a new world in {}. That can take a minute.", file.display());
         Start::New(file.clone(), options.seed.unwrap_or_else(worlds::new_seed), options.rules)
     } else {
         // It's more likely a typo.
@@ -146,11 +147,11 @@ fn run(options: Options) -> Result<(), String> {
     .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
     // Players can do without it.
     match metrics::serve(settings.metrics_port) {
-        Ok(()) => eprintln!("How it's doing is on port {}, at /metrics.", settings.metrics_port),
-        Err(error) => eprintln!("Couldn't open port {} for /metrics: {error}", settings.metrics_port),
+        Ok(()) => say!("How it's doing is on port {}, at /metrics.", settings.metrics_port),
+        Err(error) => say!("Couldn't open port {} for /metrics: {error}", settings.metrics_port),
     }
     ctrlc::set_handler(host.stopper()).map_err(|error| error.to_string())?;
-    eprintln!("Until its world is ready, whoever joins at {} is told that it's starting up.", host.address);
+    say!("Until its world is ready, whoever joins at {} is told that it's starting up.", host.address);
     let day = host.ready().map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
     if let Some(own) = &settings.advancements
         && !Rules::read(&file)?.unwrap_or_default().advancements
@@ -159,29 +160,29 @@ fn run(options: Options) -> Result<(), String> {
         eprintln!("Those in {} can't be earned: advancements are off in {}.", own.display(), rules.display());
     }
     let (year, day) = year_and_day(day);
-    eprintln!(
+    say!(
         "{} is in year {year}, on day {day}. Join it at {}, {who}. Ctrl+C saves and stops it.",
         file.display(),
         host.address
     );
     let most = settings.max_players.map_or("any number of".into(), |most| format!("up to {most}"));
-    eprintln!("It takes {most} players at once. Change that in {}, and start it again.", settings_file.display());
+    say!("It takes {most} players at once. Change that in {}, and start it again.", settings_file.display());
     if let Some(left) = opens.and_then(|at| opening::left(at, SystemTime::now())) {
-        eprintln!("It opens in {}. Until then, whoever joins waits.", countdown(left));
+        say!("It opens in {}. Until then, whoever joins waits.", countdown(left));
     }
     host.wait().map_err(|error| format!("couldn't save: {error}"))?;
-    eprintln!("Saved.");
+    say!("Saved.");
     Ok(())
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(options) = Options::parse(&args) else {
-        eprintln!("{USAGE}");
+        say!("{USAGE}");
         std::process::exit(2);
     };
     if let Err(error) = run(options) {
-        eprintln!("{error}");
+        say!("{error}");
         std::process::exit(1);
     }
 }

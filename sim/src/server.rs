@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use taiga_say::say;
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(60);
 /// How much faster time goes by while everyone sleeps, and how long that may take each tick, at most.
@@ -911,7 +912,7 @@ impl Server {
         if self.connections.is_empty()
             && let Err(error) = self.finish_saving()
         {
-            eprintln!("Couldn't save: {error}");
+            say!("Couldn't save: {error}");
         }
     }
 
@@ -924,7 +925,7 @@ impl Server {
     fn log(&self, what: &str) {
         if self.here().is_none() {
             let playing = self.connections.iter().filter(|c| c.has_come).count();
-            eprintln!("{}", logged(what, playing, self.connections.is_empty()));
+            say!("{}", logged(what, playing, self.connections.is_empty()));
         }
     }
 
@@ -1038,7 +1039,7 @@ impl Server {
         if let Some(Err(error)) = self.saver.as_mut().and_then(|saver| saver.poll(&mut self.sim)) {
             match self.connections.first_mut().filter(|c| c.client == HERE) {
                 Some(here) => here.not_saved = Some(error),
-                None => eprintln!("Couldn't save: {error}"),
+                None => say!("Couldn't save: {error}"),
             }
         }
         lap.end(&metrics::SAVING);

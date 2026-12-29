@@ -18,7 +18,7 @@ use taiga_sim::cover::Cover;
 use taiga_sim::generate::{self, Glimpse, Species, TREE_CELL, WATER_LEVEL};
 use taiga_sim::geothermal;
 use taiga_sim::latitude::{NORTH_RING, SOUTH_RING};
-use taiga_sim::news::Question;
+use taiga_sim::news::{Answer, Question};
 use taiga_sim::overview::Progress;
 use taiga_sim::torus::{AROUND, closest, wrap, wrap_cell};
 use taiga_sim::ways::{CHUNKS, Ways};
@@ -257,7 +257,9 @@ pub struct Map {
     /// The land that the renderer has.
     pub drawn: Option<Drawn>,
     /// Where the player's bed is.
-    pub bed: Option<IVec3>,
+    bed: Option<IVec3>,
+    /// Where dragons live, of the land that's on it.
+    dragon_nests: Vec<IVec2>,
     /// Which waypoints are shown.
     pub settings: Settings,
 }
@@ -274,7 +276,19 @@ impl Map {
             beside: Vec2::new(player.x, player.z),
             drawn: None,
             bed: None,
+            dragon_nests: Vec::new(),
             settings,
+        }
+    }
+
+    /// What to ask the server again and again while it's open.
+    pub const ASKS: [Question; 2] = [Question::Bed, Question::DragonNests];
+
+    pub fn learn(&mut self, answer: &Answer) {
+        match answer {
+            Answer::Bed(bed) => self.bed = *bed,
+            Answer::DragonNests(nests) => self.dragon_nests.clone_from(nests),
+            _ => {}
         }
     }
 
@@ -785,6 +799,22 @@ const SKULL: Icon = Icon {
     up: 0.0,
 };
 
+/// Where a dragon lives.
+const DRAGON: Icon = over(
+    [
+        "oo     oo",
+        "o#o   o#o",
+        "o##ooo##o",
+        " o#####o ",
+        " o#o#o#o ",
+        " o#####o ",
+        "  o###o  ",
+        "  o#o#o  ",
+        "   ooo   ",
+    ],
+    [110, 235, 215, 255],
+);
+
 /// How wide and high a small skull is.
 pub const SMALL: f32 = 9.0;
 
@@ -900,6 +930,14 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
         on_torus::paint(ui, map, &on_torus::View::of(map, layout));
     } else {
         paint_flat(ui, layout, map);
+    }
+    for &p in &map.dragon_nests {
+        // It doesn't light up, as it can't be changed, but says what it is.
+        let name = if map.is_pointed_at(layout, &DRAGON, p) { "Dragon nest" } else { "" };
+        for middle in map.middles(layout, &DRAGON, p) {
+            paint_icon(ui, middle, &DRAGON, DRAGON.color);
+            paint_name(ui, middle + Vec2::Y * UNDER, name, WHITE);
+        }
     }
     let bed = map.bed.map(|p| Vec2::new(p.x as f32, p.z as f32) + 0.5);
     for at in bed.into_iter().flat_map(|p| map.copies(layout, p)).map(Vec2::round) {

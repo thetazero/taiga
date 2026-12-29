@@ -1424,6 +1424,7 @@ impl Sim {
             _ if !self.has_room(pos) => return Vec::new(),
             _ if block.is_sign() => return self.placed_sign(block, target, pos).into_iter().collect(),
             _ if block.is_antlers() => return self.placed_antlers(target, pos).into_iter().collect(),
+            _ if block.is_tooth() => return self.placed_tooth(target, pos).into_iter().collect(),
             Block::Bed => return self.placed_bed(pos),
             Block::LargeBed => return self.placed_large_bed(pos),
             _ if block.in_spruce() == Block::Door => return self.placed_door(block, pos),

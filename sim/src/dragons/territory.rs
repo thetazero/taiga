@@ -17,8 +17,8 @@ use crate::noise::Random;
 use crate::ranks::Sorts;
 use crate::senses::Who;
 use crate::young::Life;
-use crate::{Flat, Land};
-use glam::{IVec3, Vec2};
+use crate::{ChunkPos, Flat, Land, Sim};
+use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::f32::consts::TAU;
 
 /// How close two have to come to meet, in blocks.
@@ -193,6 +193,22 @@ pub(super) fn meet_real(real: &mut [Animal], random: &mut Random) {
                 (one.asleep, other.asleep) = (false, false);
             }
         }
+    }
+}
+
+/// Those of all nests that a living dragon has.
+fn lived_in<'a>(lairs: &'a [Lair], dragons: &'a [&Animal]) -> impl Iterator<Item = &'a Lair> {
+    lairs.iter().filter(|lair| dragons.iter().any(|dragon| dragon.owns(lair)))
+}
+
+impl Sim {
+    /// Where dragons live, on land that's on the map, along x and z.
+    pub(crate) fn dragon_nests_on_map(&self) -> Vec<IVec2> {
+        let Some(lairs) = self.world.land.known_lairs() else { return Vec::new() };
+        let everyone = self.animals.ecology.dragons.iter().chain(&self.animals.all);
+        let dragons: Vec<_> = everyone.filter(|a| a.is_living_dragon()).collect();
+        let is_on_map = |lair: &&Lair| self.world.chunks.atlas.has(ChunkPos::of_block(lair.at.x, lair.at.z));
+        lived_in(&lairs, &dragons).filter(is_on_map).map(|lair| lair.at.xz()).collect()
     }
 }
 
@@ -443,6 +459,23 @@ mod tests {
         young.iter_mut().for_each(|young| young.life.mother = 7);
         contend(&mut young, &mut [], (&land, &[lair(0)]), &mut Random(1), 0.0);
         assert_eq!(owners(&young), 1);
+    }
+
+    #[test]
+    fn nests_are_on_the_map_where_land_is_explored_and_a_dragon_lives() {
+        let mut sim = made::sim(1, 1);
+        // The last one is on land that nobody saw.
+        let here = |x: i32| Lair { at: IVec3::new(x, 60, 8), age: 0.0 };
+        let lairs = [here(8), here(-8), here(9000)];
+        sim.world.land.have_lairs(lairs.to_vec());
+        assert!(sim.dragon_nests_on_map().is_empty(), "nobody lives there");
+        sim.animals.ecology.dragons = vec![dragon(100.0, lairs[0]), dragon(100.0, lairs[2])];
+        assert_eq!(sim.dragon_nests_on_map(), [lairs[0].at.xz()]);
+        // Also a real one, until it dies.
+        sim.animals.all.push(dragon(100.0, lairs[1]));
+        assert_eq!(sim.dragon_nests_on_map(), [lairs[0].at.xz(), lairs[1].at.xz()]);
+        sim.animals.all.last_mut().unwrap().health = 0.0;
+        assert_eq!(sim.dragon_nests_on_map(), [lairs[0].at.xz()]);
     }
 
     #[test]

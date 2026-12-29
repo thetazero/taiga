@@ -40,7 +40,7 @@ impl Block {
     /// Whether it takes a press of the button for each: what was just pulled up, or made in a fire, shouldn't be placed
     /// right away.
     pub fn is_put_singly(self) -> bool {
-        self.has_to_root() || self == Block::Pot || self.lone().is_some() || self.is_sign() || self.is_antlers()
+        self.has_to_root() || self == Block::Pot || self.lone().is_some() || self.is_sign() || self.is_trophy()
     }
 
     /// What's taken from the inventory to place it.

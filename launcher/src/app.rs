@@ -23,6 +23,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
+use taiga_say::say;
 
 /// How far things are from the window's edges.
 const EDGE: f32 = 32.0;
@@ -298,7 +299,7 @@ impl App {
             // One that isn't a release would never update itself.
             if self.own.is_some() {
                 if let Err(error) = applications::add_first_time(&self.store) {
-                    eprintln!("{error}");
+                    say!("{error}");
                 }
                 self.is_application = applications::is_there(&self.store);
             }
@@ -416,7 +417,7 @@ impl App {
                     let error = format!("Couldn't update the launcher: {error}");
                     if self.update.take().is_some_and(|update| update.is_for_later) {
                         // What there is to say of the game matters more.
-                        eprintln!("{error}");
+                        say!("{error}");
                     } else {
                         self.error = Some(error);
                     }

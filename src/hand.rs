@@ -251,7 +251,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
     add_box(out, min, max, FUR[0], lit, |p| hand + arm * p);
 
     for vertex in &mut out[start..] {
-        vertex.level[3] = thermal::MITTEN;
+        vertex.set_heat(thermal::MITTEN);
     }
 
     let Some(held) = held.map(Held::of) else { return };

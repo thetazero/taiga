@@ -59,7 +59,7 @@ struct Globals {
     // The color of a clear sky, low and high. In w, which way the sun is along x, then along z.
     horizon: vec4f,
     zenith: vec4f,
-    // The color of a sunrise or sunset.
+    // The color of a sunrise or sunset, and in w, how much pale light there is where the eye is, 0 to 1.
     glow: vec4f,
     // How bright northern lights are, 0 to 1, in x, and how far along their motion is, in seconds, in y; from where up
     // to where clouds are in z and w.
@@ -756,11 +756,11 @@ struct BlockVertex {
     @location(2) @interpolate(flat) layer: u32,
     // Centroid, because past the edges of a face seen at a glancing angle, it'd be far too bright.
     @location(3) @interpolate(perspective, centroid) light: f32,
-    // How much daylight and firelight reaches it, 0 to 1.
-    @location(4) @interpolate(perspective, centroid) level: vec2f,
+    // How much daylight, firelight and pale light reaches it, 0 to 1.
+    @location(4) @interpolate(perspective, centroid) level: vec3f,
     // How much falling snow hides it, 0 to 1. Too slow to find for each pixel.
     @location(5) @interpolate(perspective, centroid) veil: f32,
-    // Of smoke. Of animals, how much is red, 0 to 1.
+    // Of smoke. Of animals, how much is red, 0 to 1. Of what's about to be placed, its stress.
     @location(6) @interpolate(flat) alpha: f32,
     // How much warmth of its own it has, up to a body's, 0 to 1.
     @location(7) @interpolate(flat) heat: f32,
@@ -813,6 +813,22 @@ fn near_eye(pos: vec3f) -> vec3f {
     return vec3f(pos.x - laps.x * AROUND, pos.y, pos.z - laps.y * AROUND);
 }
 
+// How much firelight and pale light there is, 0 to 1, from how bright the brighter one is, and which of them there is, up to
+// `HUES`: see `Level::lamps`.
+fn lamps_of(brightest: f32, hue: u32) -> vec2f {
+    let which = f32(hue) / f32(HUES);
+    return brightest * min(vec2f(2.0 - 2.0 * which, 2.0 * which), vec2f(1.0));
+}
+
+// Of the last of a vertex's `level`, the warmth, 0 to 1, and the color of lamps. See `Vertex`.
+fn heat_of(last: f32) -> f32 {
+    return f32(u32(round(last * 255.0)) >> 4u) / 15.0;
+}
+
+fn hue_of(last: f32) -> u32 {
+    return u32(round(last * 255.0)) & 15u;
+}
+
 @vertex
 fn block_vertex(@location(0) at: vec3f, @location(1) tex: vec4u, @location(2) level: vec4f) -> BlockVertex {
     var out: BlockVertex;
@@ -829,10 +845,10 @@ fn block_vertex(@location(0) at: vec3f, @location(1) tex: vec4u, @location(2) le
     out.uv = vec2f(tex.xy & vec2u(31u)) / 16.0;
     out.layer = tex.z + (tex.x >> 5u) * 256u;
     out.light = f32(tex.w) / 255.0;
-    out.level = level.xy;
+    out.level = vec3f(level.x, lamps_of(level.y, hue_of(level.w)));
     out.veil = snow_veil(out.from_eye);
     out.alpha = select(level.z, 0.0, moves == SWAYS);
-    out.heat = level.w;
+    out.heat = heat_of(level.w);
     return out;
 }
 
@@ -849,8 +865,8 @@ fn held_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) le
     out.uv = vec2f(tex.xy & vec2u(31u)) / 16.0;
     out.layer = tex.z + (tex.x >> 5u) * 256u;
     out.light = f32(tex.w) / 255.0;
-    out.level = level.xy;
-    out.heat = level.w;
+    out.level = vec3f(level.x, lamps_of(level.y, hue_of(level.w)));
+    out.heat = heat_of(level.w);
     return out;
 }
 
@@ -875,15 +891,16 @@ const STEAM = vec3f(0.86, 0.88, 0.9);
 const COLD_BREATH = vec3f(0.2, 0.52, 0.86);
 // Grayer than on what's solid, to tell them apart.
 const SMOKE_FIRELIGHT = vec3f(0.6, 0.48, 0.38);
+const SMOKE_PALELIGHT = vec3f(0.38, 0.47, 0.6);
 
 // The smoke between the eye and something, if the eye is in smoke.
 fn add_smoke(color: vec3f, distance: f32) -> vec3f {
     // It doesn't go on past the walls.
     let hidden = globals.breath.z * (1.0 - exp(-min(distance, 6.0) * 0.4));
     let day = globals.outdoors * globals.outdoors * globals.daylight.rgb;
-    let fire_here = fire_level(globals.breath.w, vec3f(0.0));
-    let fire = fire_here * fire_here * SMOKE_FIRELIGHT;
-    return mix(color, SMOKE * (darkness(0.0) + day + fire), hidden);
+    let lamps = lamplight(vec2f(globals.breath.w, globals.glow.w), vec3f(0.0));
+    let lit = lamps.x * SMOKE_FIRELIGHT + lamps.y * SMOKE_PALELIGHT;
+    return mix(color, SMOKE * (darkness(0.0) + day + lit), hidden);
 }
 
 // `sky_level` is how much daylight there is, 0 to 1. Where there's none, nor at the eye, there's nothing for haze to show.
@@ -908,6 +925,8 @@ const SUNLIGHT = vec3f(1.12, 1.06, 0.96);
 const BLOOD = vec3f(0.36, 0.012, 0.01);
 
 const FIRELIGHT = vec3f(1.2, 0.72, 0.34);
+// Of pale lanterns. Unlike fire, they don't flicker.
+const PALELIGHT = vec3f(0.45, 0.76, 1.2);
 // Enough to make out that there's something in the dark.
 const DARKNESS = vec3f(0.02, 0.021, 0.025);
 // The same near the eye: enough to make out shapes, and climb out of a hole.
@@ -940,6 +959,13 @@ fn fire_level(level: f32, from_eye: vec3f) -> f32 {
     return most;
 }
 
+// How bright firelight and pale light are on something, from how much of each reaches it. It's squared because the light
+// values were chosen by eye, not linear.
+fn lamplight(lamps: vec2f, from_eye: vec3f) -> vec2f {
+    let level = vec2f(fire_level(lamps.x, from_eye), lamps.y);
+    return level * level;
+}
+
 fn shade(in: BlockVertex, color: vec3f) -> vec3f {
     if glows(in.layer) {
         // Each pixel glows brighter and dimmer by itself.
@@ -948,18 +974,17 @@ fn shade(in: BlockVertex, color: vec3f) -> vec3f {
         let glow = sin(6.2831853 * (hash(pixel.yx + 9.0) + globals.ripples_and_leaves.x * cycles / RIPPLE_PERIOD));
         return add_smoke(add_weather(color * (1.0 + 0.35 * glow), in.from_eye, in.veil), length(in.from_eye));
     }
-    // Squared because the light values were chosen by eye, not linear.
-    let fire = fire_level(in.level.y, in.from_eye);
-    let level = vec2f(in.level.x * in.level.x, fire * fire);
-    let light = in.light * in.light * level.x * SUNLIGHT * globals.daylight.rgb
-        + sqrt(in.light) * level.y * FIRELIGHT * flicker();
+    let day = in.level.x * in.level.x;
+    let lamps = lamplight(in.level.yz, in.from_eye);
+    let lamplit = sqrt(in.light) * (lamps.x * FIRELIGHT * flicker() + lamps.y * PALELIGHT);
+    let light = in.light * in.light * day * SUNLIGHT * globals.daylight.rgb + lamplit;
     // Not squared in the dark, or corners and ceilings would be black, and dark things like dirt are paler, to be seen.
     if globals.medium == IN_SNOW {
         // The snow around it lights it from all sides.
         let around = haze(normal_of(in.from_eye)) * mix(0.8, 1.4, in.light);
-        return add_fog(color * (around + sqrt(in.light) * level.y * FIRELIGHT * flicker()), in.from_eye, 1.0, 0.0);
+        return add_fog(color * (around + lamplit), in.from_eye, 1.0, 0.0);
     }
-    let dark = in.light * (1.0 - max(level.x, level.y)) * darkness(length(in.from_eye)) * mix(color, vec3f(0.2), 0.3);
+    let dark = in.light * (1.0 - max(day, max(lamps.x, lamps.y))) * darkness(length(in.from_eye)) * mix(color, vec3f(0.2), 0.3);
     return add_fog(color * light + dark, in.from_eye, in.level.x, in.veil);
 }
 
@@ -1153,7 +1178,7 @@ fn ghost_fragment(in: BlockVertex) -> @location(0) vec4f {
         discard;
     }
     let detail = in.light * mix(0.6, 1.1, brightness(color.rgb));
-    return vec4f(stress_look(in.heat, detail, in.from_eye, 0.0), 0.75);
+    return vec4f(stress_look(in.alpha, detail, in.from_eye, 0.0), 0.75);
 }
 
 @fragment
@@ -1366,9 +1391,9 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let pixel = floor(in.uv * 8.0);
     let lump = hash(pixel + 0.5) * 0.35;
     let thick = clamp(1.15 - length((pixel + 0.5) / 4.0 - 1.0) - lump, 0.0, 1.0);
-    let fire = fire_level(in.level.y, in.from_eye);
-    let level = vec2f(in.level.x * in.level.x, fire * fire);
-    let light = mix(darkness(length(in.from_eye)), SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
+    let lamps = lamplight(in.level.yz, in.from_eye);
+    let light = mix(darkness(length(in.from_eye)), SUNLIGHT * globals.daylight.rgb, in.level.x * in.level.x)
+        + lamps.x * SMOKE_FIRELIGHT + lamps.y * SMOKE_PALELIGHT;
     // Splinters of ice glint in the cold.
     let cold = mix(COLD_BREATH, vec3f(1.0), step(0.85, hash(pixel + 7.5)));
     let color = select(select(SMOKE, STEAM, in.layer == PUFF_STEAM), cold, in.layer == PUFF_COLD);
@@ -1399,13 +1424,22 @@ fn random(number: vec2u) -> vec3f {
     return vec3f(n >> vec3u(8u)) / 16777216.0;
 }
 
-// The y of the top of what rain and snow land on in the column of a place; whether drops splash there; how much firelight
-// there is; and the y over which it's open.
-fn ground_at(from_eye: vec3f) -> vec4f {
+// Of the column of a place, what rain and snow land on.
+struct Ground {
+    // The y of its top, and the y over which it's open.
+    top: f32,
+    open: f32,
+    splashes: bool,
+    // How much firelight and pale light there is.
+    lamps: vec2f,
+}
+
+fn ground_at(from_eye: vec3f) -> Ground {
     let cell = vec2i(floor(globals.eye.xz + from_eye.xz) - globals.ground_corner.xy);
     let found = vec4u(round(textureLoad(ground, cell, 0) * 255.0));
     let y = f32(found.x + (found.y & 1u) * 256u);
-    return vec4f(y + f32(found.z) / 255.0, f32(found.y >> 1u), f32(found.w) / 255.0, y + 1.0);
+    let lamps = lamps_of(f32(found.w) / 255.0, found.y >> 4u);
+    return Ground(y + f32(found.z) / 255.0, y + 1.0, (found.y & 2u) != 0u, lamps);
 }
 
 @vertex
@@ -1435,9 +1469,9 @@ fn fall_vertex(@builtin(vertex_index) i: u32) -> FallVertex {
     }
     let under = ground_at(p);
     if kind == SPLASHES {
-        p.y = under.x - globals.eye.y;
+        p.y = under.top - globals.eye.y;
     }
-    let is_open = select(globals.eye.y + p.y >= under.w, under.y > 0.0, kind == SPLASHES);
+    let is_open = select(globals.eye.y + p.y >= under.open, under.splashes, kind == SPLASHES);
     let middle = globals.view_proj * vec4f(p, 1.0);
     // Those up close would be bars across the screen.
     let nearest = select(select(2.0, 1.0, kind == SPLASHES), 0.4, kind < RAINS);
@@ -1463,8 +1497,9 @@ fn fall_vertex(@builtin(vertex_index) i: u32) -> FallVertex {
         out.clip = middle + vec4f((corner + vec2f(0.0, 1.0)) * vec2f(1.0, 0.6) * scale * size, 0.0, 0.0);
         alpha = 0.5 * (1.0 - age);
     }
-    let fire = fire_level(under.z, p);
-    let light = SUNLIGHT * globals.daylight.rgb + fire * fire * select(SMOKE_FIRELIGHT, FIRELIGHT, kind < RAINS);
+    let lamps = lamplight(under.lamps, p);
+    let light = SUNLIGHT * globals.daylight.rgb + lamps.x * select(SMOKE_FIRELIGHT, FIRELIGHT, kind < RAINS)
+        + lamps.y * select(SMOKE_PALELIGHT, PALELIGHT, kind < RAINS);
     let veil = snow_veil(p);
     out.color = vec4f(add_smoke(mix(rgb * light, snow_color(), veil), length(p)), alpha);
     return out;
