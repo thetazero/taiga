@@ -154,6 +154,8 @@ pub struct Options {
     cursor: (f32, f32),
     /// What's in the chest that's looked at, which is opened: items, and how many of each.
     chest: Option<Vec<(Item, u32)>>,
+    /// The block in the middle of the map, if that isn't where the player is.
+    map_at: Option<(f32, f32)>,
     /// How many steps the map is zoomed out.
     zoom_out: u32,
     /// What's marked on it, and which of those is being edited.
@@ -525,6 +527,7 @@ impl Options {
                 "--away" => options.away = Some(value.parse().ok()?),
                 "--then-wait" => options.then_wait = value.parse().ok()?,
                 "--thermal" => options.see(Sight::Thermal, value)?,
+                "--map-at" => options.map_at = Some(pair(value)?),
                 "--zoom-out" => options.zoom_out = value.parse().ok()?,
                 // Like `10,-20,house,Home;30,40,fish,`.
                 "--waypoints" => {
@@ -1340,6 +1343,7 @@ pub fn take(options: &mut Options) {
     }
     if let Some(Screen::Map(map)) = &mut options.hud {
         *map = Map::new(sim.player.pos.raw(), options.cursor.into(), options.settings);
+        options.map_at.into_iter().for_each(|at| map.look_at(at.into()));
         for _ in 0..options.zoom_out {
             map.zoom_out();
         }

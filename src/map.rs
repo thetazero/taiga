@@ -19,7 +19,7 @@ use taiga_sim::geothermal;
 use taiga_sim::latitude::{NORTH_RING, SOUTH_RING};
 use taiga_sim::news::Question;
 use taiga_sim::overview::Progress;
-use taiga_sim::torus::{AROUND, closest, wrap_cell};
+use taiga_sim::torus::{AROUND, closest, wrap, wrap_cell};
 use taiga_sim::ways::{CHUNKS, Ways};
 use taiga_sim::{
     Action, Block, Chunk, ChunkPos, Item, Land, MAX_NAME, Player, Sign, Sim, Someone, Theirs, Waypoint, chunk, climate,
@@ -186,6 +186,8 @@ pub struct Map {
     pressed: Option<(Vec2, bool)>,
     /// Which waypoint is being named.
     editing: Option<usize>,
+    /// The block next to which that is, of all the times that it's on the map.
+    beside: Vec2,
     /// The land that the renderer has.
     pub drawn: Option<Drawn>,
     /// Where the player's bed is.
@@ -202,6 +204,7 @@ impl Map {
             cursor,
             pressed: None,
             editing: None,
+            beside: Vec2::new(player.x, player.z),
             drawn: None,
             bed: None,
             settings,
@@ -219,6 +222,18 @@ impl Map {
         self.on_screen(layout, Vec2::new(closest(p.x, self.center.x), closest(p.y, self.center.y)))
     }
 
+    /// How far it is once around the world, in units.
+    fn lap(&self, layout: &Layout) -> f32 {
+        AROUND as f32 / self.scale(layout)
+    }
+
+    /// Everywhere on the screen that something is, or just past its edge, in units: the world repeats, as it goes around.
+    fn copies(&self, layout: &Layout, p: Vec2) -> impl Iterator<Item = Vec2> + use<> {
+        let (first, lap, end) = (self.mark_on_screen(layout, p), self.lap(layout), layout.size + SPREAD);
+        repeats(first.y, lap, -SPREAD, end.y)
+            .flat_map(move |y| repeats(first.x, lap, -SPREAD, end.x).map(move |x| Vec2::new(x, y)))
+    }
+
     /// Where a block is on the screen, in units.
     fn on_screen(&self, layout: &Layout, p: Vec2) -> Vec2 {
         (p - self.center) / self.scale(layout) + layout.size / 2.0
@@ -229,21 +244,20 @@ impl Map {
         (pixel / layout.scale - layout.size / 2.0) * self.scale(layout) + self.center
     }
 
-    /// The block at the cursor, or if that's past the edge of the world as it's shown, the closest to it that's there.
-    fn at_cursor(&self, layout: &Layout) -> Vec2 {
-        let half = Vec2::splat(AROUND as f32 / 2.0);
-        self.at(layout, self.cursor).clamp(self.center - half, self.center + half)
-    }
-
     pub fn seen(&self, layout: &Layout) -> Seen {
         (self.at(layout, Vec2::ZERO), self.at(layout, layout.size * layout.scale))
     }
 
     /// In or out, by what's under the cursor.
     pub fn zoom(&mut self, layout: &Layout, out: i32) {
-        let before = self.at_cursor(layout);
+        let before = self.at(layout, self.cursor);
         self.zoom = self.zoom.saturating_add_signed(out as isize).min(ZOOMS.len());
         self.center += before - self.at(layout, self.cursor);
+    }
+
+    /// Have this block in the middle.
+    pub fn look_at(&mut self, center: Vec2) {
+        self.center = center;
     }
 
     pub fn zoom_out(&mut self) {
@@ -274,14 +288,15 @@ impl Map {
         self.pressed.take().is_some_and(|(_, dragged)| !dragged)
     }
 
-    /// Where the middle of a mark with this icon is on the screen, in units.
-    fn middle(&self, layout: &Layout, icon: &Icon, mark: IVec2) -> Vec2 {
-        self.mark_on_screen(layout, mark.as_vec2() + 0.5) - Vec2::Y * icon.up * PIXEL
+    /// Everywhere that the middle of a mark with this icon is on the screen, in units.
+    fn middles(&self, layout: &Layout, icon: &Icon, mark: IVec2) -> impl Iterator<Item = Vec2> + use<> {
+        let up = Vec2::Y * icon.up * PIXEL;
+        self.copies(layout, mark.as_vec2() + 0.5).map(move |at| at - up)
     }
 
     fn is_pointed_at(&self, layout: &Layout, icon: &Icon, mark: IVec2) -> bool {
-        let away = self.middle(layout, icon, mark) - self.cursor / layout.scale;
-        away.abs().max_element() <= MARK
+        let cursor = self.cursor / layout.scale;
+        self.middles(layout, icon, mark).any(|middle| (middle - cursor).abs().max_element() <= MARK)
     }
 
     /// The switch at the cursor, if there is one.
@@ -302,6 +317,8 @@ impl Map {
     /// Edit the waypoint that's pointed at, or remove such a death, or stop editing, or else place a waypoint there.
     /// None is placed while they aren't shown. Those of others can't be changed.
     pub fn mark(&mut self, layout: &Layout, sim: &Sim) -> Option<Action> {
+        let at = self.at(layout, self.cursor);
+        self.beside = at;
         // The one on top first.
         let pointed_at = self.yours(sim).iter().rposition(|w| self.is_pointed_at(layout, icon(w.sign), w.at));
         if pointed_at.is_some() || self.editing.is_some() {
@@ -311,16 +328,15 @@ impl Map {
         if let Some(&death) = sim.deaths.iter().rfind(|&&p| self.is_pointed_at(layout, &SKULL, p)) {
             return Some(Action::RemoveDeath(death));
         }
-        let at = self.at(layout, self.cursor);
-        if at != self.at_cursor(layout) || !self.settings.is_on(Setting::YourWaypoints) {
+        if !self.settings.is_on(Setting::YourWaypoints) {
             return None;
         }
         self.editing = Some(sim.waypoints.len());
-        Some(Action::AddWaypoint(Waypoint::new(at.floor().as_ivec2())))
+        Some(Action::AddWaypoint(Waypoint::new(at.floor().as_ivec2().map(wrap))))
     }
 
     pub fn edit(&mut self, waypoint: usize) {
-        self.editing = Some(waypoint);
+        (self.editing, self.beside) = (Some(waypoint), self.center);
     }
 
     pub fn is_editing(&self) -> bool {
@@ -333,7 +349,9 @@ impl Map {
 
     fn editor(&self, layout: &Layout, sim: &Sim) -> Option<Editor> {
         let waypoint = sim.waypoints.get(self.editing?)?;
-        Some(Editor::new(layout, self.middle(layout, icon(waypoint.sign), waypoint.at)))
+        let at = waypoint.at.as_vec2() + 0.5;
+        let at = Vec2::new(closest(at.x, self.beside.x), closest(at.y, self.beside.y));
+        Some(Editor::new(layout, self.on_screen(layout, at) - Vec2::Y * icon(waypoint.sign).up * PIXEL))
     }
 
     /// Press what's at the cursor in the editor, if that's where it is. Returns what that does, if anything.
@@ -370,6 +388,15 @@ impl Map {
         name.pop();
         Some(Action::Rename(i, name))
     }
+}
+
+/// How far past the edge of the screen a mark can be, and still have some of its name on it, in units.
+const SPREAD: f32 = 100.0;
+
+/// Everywhere between these that something is which is here, and again every lap.
+fn repeats(here: f32, lap: f32, from: f32, to: f32) -> impl Iterator<Item = f32> {
+    let (first, last) = (((from - here) / lap).ceil() as i32, ((to - here) / lap).floor() as i32);
+    (first..=last).map(move |i| here + i as f32 * lap)
 }
 
 /// What's drawn of a sign to choose, without the gap.
@@ -715,11 +742,14 @@ const DASH: f32 = 6.0;
 const DASHES: f32 = 10.0;
 
 /// A line around the world, where going on north or south is going back. It has no ends, so it goes all the way across.
-fn paint_ring(ui: &mut Painter, layout: &Layout, map: &Map, (name, z, color): (&str, i32, Color)) {
-    let y = map.mark_on_screen(layout, Vec2::new(map.center.x, z as f32)).y.round();
-    if y < -LETTER || y > layout.size.y + LETTER {
-        return;
+fn paint_ring(ui: &mut Painter, layout: &Layout, map: &Map, ring: (&str, i32, Color)) {
+    let first = map.mark_on_screen(layout, Vec2::new(map.center.x, ring.1 as f32)).y;
+    for y in repeats(first, map.lap(layout), -LETTER, layout.size.y + LETTER) {
+        paint_ring_at(ui, layout, map, y.round(), ring);
     }
+}
+
+fn paint_ring_at(ui: &mut Painter, layout: &Layout, map: &Map, y: f32, (name, _, color): (&str, i32, Color)) {
     let right = layout.size.x;
     // Not in the middle, where the player mostly is.
     let width = name.len() as f32 * LETTER;
@@ -744,57 +774,53 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
     ui.rect(0.0, 0.0, ui.size.x, ui.size.y, PAPER);
     if let Some(drawn) = map.drawn {
         let from = map.on_screen(layout, drawn.corner.as_vec2());
-        ui.land(from, map.on_screen(layout, drawn.end().as_vec2()) - from);
-        // Nothing is there twice, though the world goes around.
-        let (middle, half) = (ui.size / 2.0, AROUND as f32 / 2.0 / map.scale(layout));
-        for (x, y, width, height) in [
-            (0.0, 0.0, middle.x - half, ui.size.y),
-            (middle.x + half, 0.0, middle.x - half, ui.size.y),
-            (0.0, 0.0, ui.size.x, middle.y - half),
-            (0.0, middle.y + half, ui.size.x, middle.y - half),
-        ] {
-            if width > 0.0 && height > 0.0 {
-                ui.rect(x, y, width, height, PAPER);
+        let size = map.on_screen(layout, drawn.end().as_vec2()) - from;
+        // The world goes around, so past it is the same again. The picture can also have some land more than once.
+        for y in repeats(from.y, map.lap(layout), -size.y, ui.size.y) {
+            for x in repeats(from.x, map.lap(layout), -size.x, ui.size.x) {
+                ui.land(Vec2::new(x, y), size);
             }
         }
     }
     RINGS.into_iter().for_each(|ring| paint_ring(ui, layout, map, ring));
-    let on_screen = |p: IVec2| map.mark_on_screen(layout, p.as_vec2() + 0.5);
-    if let Some(p) = map.bed {
-        let at = on_screen(IVec2::new(p.x, p.z)).round();
+    let bed = map.bed.map(|p| Vec2::new(p.x as f32, p.z as f32) + 0.5);
+    for at in bed.into_iter().flat_map(|p| map.copies(layout, p)).map(Vec2::round) {
         ui.boxed(at - 11.0, Vec2::splat(22.0), None, DARK);
         ui.boxed(at - 10.0, Vec2::splat(20.0), None, [196, 178, 140, 255]);
         ui.item(at - 9.0, 18.0, Item::Block(Block::Bed), [255; 3]);
     }
-    let mark = |ui: &mut Painter, icon: &Icon, p: IVec2| {
-        let color = if map.is_pointed_at(layout, icon, p) { WHITE } else { icon.color };
-        paint_icon(ui, map.middle(layout, icon, p), icon, color);
-    };
+    let color = |icon: &Icon, p: IVec2| if map.is_pointed_at(layout, icon, p) { WHITE } else { icon.color };
     if map.settings.is_on(Setting::OthersWaypoints) {
         for Theirs { by, waypoint } in &sim.theirs {
             // Unlike the player's own, they don't light up, as they can't be changed.
             let icon = icon(waypoint.sign);
-            let middle = map.middle(layout, icon, waypoint.at);
-            paint_icon(ui, middle, icon, icon.color);
-            let under = middle + Vec2::Y * UNDER;
-            paint_name(ui, under, &waypoint.name, WHITE);
-            let lines = if waypoint.name.trim().is_empty() { 0.0 } else { LETTER + 4.0 };
-            paint_name(ui, under + Vec2::Y * lines, by, OTHERS);
+            for middle in map.middles(layout, icon, waypoint.at) {
+                paint_icon(ui, middle, icon, icon.color);
+                let under = middle + Vec2::Y * UNDER;
+                paint_name(ui, under, &waypoint.name, WHITE);
+                let lines = if waypoint.name.trim().is_empty() { 0.0 } else { LETTER + 4.0 };
+                paint_name(ui, under + Vec2::Y * lines, by, OTHERS);
+            }
         }
     }
     for &p in &sim.deaths {
-        mark(ui, &SKULL, p);
+        let color = color(&SKULL, p);
+        map.middles(layout, &SKULL, p).for_each(|middle| paint_icon(ui, middle, &SKULL, color));
     }
     for waypoint in map.yours(sim) {
         let icon = icon(waypoint.sign);
-        mark(ui, icon, waypoint.at);
-        let under = map.middle(layout, icon, waypoint.at) + Vec2::Y * UNDER;
-        paint_name(ui, under, &waypoint.name, WHITE);
+        let color = color(icon, waypoint.at);
+        for middle in map.middles(layout, icon, waypoint.at) {
+            paint_icon(ui, middle, icon, color);
+            paint_name(ui, middle + Vec2::Y * UNDER, &waypoint.name, WHITE);
+        }
     }
     for other in friends::seen(sim) {
         paint_other(ui, layout, map, &other);
     }
-    arrow(ui, map.mark_on_screen(layout, sim.player.pos.xz().raw()), ahead(&sim.player), ME);
+    for at in map.copies(layout, sim.player.pos.xz().raw()) {
+        arrow(ui, at, ahead(&sim.player), ME);
+    }
     paint_switches(ui, layout, map);
     if let (Some(editor), Some(i)) = (map.editor(layout, sim), map.editing) {
         editor.paint(ui, sim, &sim.waypoints[i], map.cursor / layout.scale);
@@ -826,11 +852,14 @@ fn name_at_edge(size: Vec2, edge: Vec2, name: &str) -> Vec2 {
 /// Where someone else is, or at the edge, which way that is, and their name.
 fn paint_other(ui: &mut Painter, layout: &Layout, map: &Map, who: &Someone) {
     let (player, name) = (who.player, &who.character.name);
-    let at = map.mark_on_screen(layout, player.pos.xz().raw());
-    let Some(edge) = at_edge(layout.size, at) else {
+    let p = player.pos.xz().raw();
+    let seen: Vec<_> = map.copies(layout, p).filter(|&at| at_edge(layout.size, at).is_none()).collect();
+    for &at in &seen {
         paint_name(ui, at + Vec2::Y * UNDER, name, WHITE);
-        return arrow(ui, at, ahead(player), OTHERS);
-    };
+        arrow(ui, at, ahead(player), OTHERS);
+    }
+    let at = map.mark_on_screen(layout, p);
+    let Some(edge) = at_edge(layout.size, at).filter(|_| seen.is_empty()) else { return };
     paint_name(ui, name_at_edge(layout.size, edge, name), name, WHITE);
     let way = (at - edge).normalize_or(Vec2::Y);
     for (size, color) in [(1.0, DARK), (0.6, OTHERS)] {
@@ -1524,19 +1553,27 @@ mod tests {
     }
 
     #[test]
-    fn past_the_edge_of_the_world_there_is_nothing_to_mark_or_zoom_in_on() {
-        let (sim, layout) = (taiga_sim::made::sim(1, 1), Layout::new(WINDOW));
-        // From the edge of the screen, and from the edge of the world there, which is as high as the screen.
-        let places = |x: f32| {
-            let mut map = Map::new(Vec3::new(500.0, 60.0, 0.0), Vec2::new(x, 450.0), Settings::default());
-            (0..ZOOMS.len()).for_each(|_| map.zoom_out());
-            let places = map.mark(&layout, &sim).is_some();
+    fn past_the_edge_of_the_world_it_is_the_same_world_again() {
+        assert!(repeats(10.0, 100.0, -95.0, 250.0).eq([-90.0, 10.0, 110.0, 210.0]));
+        assert_eq!(repeats(10.0, 100.0, 20.0, 90.0).count(), 0);
+
+        let (mut sim, layout) = (taiga_sim::made::sim(1, 1), Layout::new(WINDOW));
+        let mut map = Map::new(Vec3::new(500.0, 60.0, 0.0), Vec2::new(1590.0, 450.0), Settings::default());
+        (0..ZOOMS.len()).for_each(|_| map.zoom_out());
+        // All of it is as high as the screen, so it's there again that far to the side.
+        act(&mut sim, |sim| map.mark(&layout, sim));
+        map.stop_editing();
+        for x in [690.0, 1590.0] {
+            map.move_cursor(&layout, Vec2::new(x, 450.0));
+            assert!(!act(&mut sim, |sim| map.mark(&layout, sim)) && map.editing == Some(0));
+            let editor = map.editor(&layout, &sim).unwrap();
+            let away = editor.corner.x + EDITOR.x / 2.0 - x / layout.scale;
+            assert!(away.abs() < EDITOR.x, "it's edited where it was clicked");
             map.stop_editing();
-            (0..ZOOMS.len()).for_each(|_| map.zoom(&layout, -1));
-            assert!((map.center.x - 500.0).abs() <= AROUND as f32 / 2.0, "it went to {}", map.center);
-            places
-        };
-        assert_eq!([1590.0, 1240.0, 360.0, 10.0].map(places), [false, true, true, false]);
+        }
+        let before = map.at(&layout, map.cursor);
+        (0..ZOOMS.len()).for_each(|_| map.zoom(&layout, -1));
+        assert!(map.at(&layout, map.cursor).distance(before) < 1.0, "it zooms in on what's under the cursor");
     }
 
     #[test]
