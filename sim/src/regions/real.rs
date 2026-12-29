@@ -562,6 +562,7 @@ impl Regions {
     fn eaten_in(&mut self, region: Option<usize>, pos: ChunkPos, food: Food, kcal: f32) -> f32 {
         let i = index(pos.x, pos.z);
         let Some(region) = region else { return kcal };
+        let none = if self.is_known_in(pos, food) { 0.0 } else { kcal };
         let here = self.loaded.get_mut(&region).filter(|_| self.real.contains(&i));
         if here.is_some() && food.is_seen() {
             return kcal;
@@ -572,7 +573,7 @@ impl Regions {
             None => (self.all[region].full[its], &mut self.all[region].has[its]),
         };
         if full <= 0.0 {
-            return kcal;
+            return none;
         }
         let ate = kcal.min(*has).max(0.0);
         *has -= ate;
@@ -599,10 +600,14 @@ impl Regions {
         }
     }
 
+    /// Whether the ground and the trees of a chunk were looked at for a food: where they bear none, there's none.
+    fn is_known_in(&self, pos: ChunkPos, food: Food) -> bool {
+        (food.is_seen() || food.is_by_woods()) && self.is_read(pos)
+    }
+
     fn left_of(&self, region: usize, pos: ChunkPos, food: Food) -> Option<f32> {
         let (full, has) = self.food_of(self.part_at(region, pos), food as usize);
-        // Where the ground was looked at and bears none, there's none.
-        let none = (food.is_seen() && self.is_read(pos)).then_some(0.0);
+        let none = self.is_known_in(pos, food).then_some(0.0);
         if full > 0.0 { Some((has / full).clamp(0.0, 1.0)) } else { none }
     }
 }

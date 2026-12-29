@@ -514,6 +514,17 @@ mod tests {
     }
 
     #[test]
+    fn nobody_finds_food_of_trees_where_none_are_left() {
+        let mut world = world(1.0, &[POS]);
+        for (wooded, finds) in [(1.0, 1.0), (0.0, 0.0)] {
+            world.read_chunk(POS, [0.0; FOOD], woods(wooded), || [0.0; FOOD]);
+            for food in [Food::Buds, Food::Nuts, Food::Acorns, Food::Caterpillars] {
+                assert_eq!((world.left(POS, food), world.eaten(POS, food, 1.0)), (Some(finds), finds), "{food:?}");
+            }
+        }
+    }
+
+    #[test]
     fn whats_left_in_a_chunk_is_what_stands_there_or_its_share_of_the_numbers() {
         let mut world = world(0.5, &[POS, BESIDE]);
         let left = |world: &Regions, pos: ChunkPos| world.left_in(index(pos.x, pos.z))(Food::Grass) / most(GRASS);
