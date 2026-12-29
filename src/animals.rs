@@ -112,9 +112,10 @@ const SPRAWLS: f32 = 0.75;
 /// How far apart the sides of boxes are, at least, in sixteenths of a block, or they'd flicker. That's as they're drawn,
 /// however small the animal is: far from the middle of the world, places are only known to a thousandth of a block.
 const APART: f32 = 0.04;
-/// How much higher one is drawn than another of its kind that it stands in, in blocks, or their backs would flicker. No
-/// few times this is how much higher one part of a sheep is than another.
-const HIGHER: f32 = 1.0 / 128.0;
+/// How much higher than where it is an animal is drawn at most, of how high its kind is, and how far it leans ahead, in
+/// radians. Neither can be seen, but the backs of those that stand in each other would flicker without.
+const HIGHER: f32 = 1.0 / 32.0;
+const LEANS: f32 = 0.007;
 
 /// The boxes of an animal so far, what each turns with, and how far apart their sides are.
 struct Boxes(Vec<(Vec3, Vec3, Joint)>, f32);
@@ -845,28 +846,19 @@ pub fn paint(
 ) {
     let flying = sim.animals.flocks.iter().flat_map(|f| &f.geese);
     let all = sim.animals.all.iter().chain(flying);
-    let mut before = Vec::new();
     for animal in all.filter(|a| is_seen(a) && !sim.world.is_under_snow(a)) {
         // Things look as big as they're far ahead, not as they're far away. The nearest of it counts.
         let ahead = (animal.pos - eye).dot(direction) - reach(animal);
-        let from = out.len();
         paint_one(out, sim, lights, animal, pixel * ahead.max(0.0), t);
-        let up = steps_up(&before, animal);
-        before.push((animal.kind, animal.pos, up));
-        for vertex in &mut out[from..] {
-            vertex.pos[1] += up as f32 * HIGHER;
-        }
     }
 }
 
-/// How many times `HIGHER` one is drawn, given those that were drawn before it, and how much higher each was: as few as
-/// none has that it may stand in.
-fn steps_up(before: &[(Kind, Point, usize)], animal: &Animal) -> usize {
-    // From nose to nose, of those that are long for how high they are.
-    let near = animal.kind.size().1 * 2.5;
-    let theirs = before.iter().filter(|(kind, at, _)| *kind == animal.kind && at.distance(animal.pos) < near);
-    let taken: Vec<_> = theirs.map(|(_, _, up)| *up).collect();
-    (0..).find(|up| !taken.contains(up)).unwrap()
+/// How much higher than where it is an animal is drawn, in blocks. It's always the same for one, or it would jump. Those that
+/// came one after another, like a herd, are far from each other.
+fn higher(animal: &Animal) -> f32 {
+    // By the golden ratio.
+    let part = animal.tag().wrapping_mul(0x9E37_79B9) as f32 / u32::MAX as f32;
+    part * HIGHER * animal.kind.size().1
 }
 
 /// Whether a box is too small to be seen, where a pixel is so many blocks: all of it is in one, or it's a line far thinner
@@ -918,6 +910,7 @@ fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
     } else if (stays_on_top || animal.asleep) && !is_flying(animal) {
         pos.y = sim.world.on_snow(pos.into());
     }
+    pos.y += higher(animal);
     let floats = animal.kind == Kind::Goose && !animal.is_dead() && sim.world.is_in_water(pos + Vec3::Y * 0.3);
     if floats {
         pos.y += (AFLOAT + DRAFT * (1.0 - animal.life.size(animal.kind))) / 16.0;
@@ -1415,7 +1408,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let light = Lit { shade, level: level_at(sim, lights, lit_at) };
     let ground = pos.with_y(sim.world.on_snow(pos.into()));
     pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
-    let mut level = turn * Mat3::from_rotation_z(roll * side);
+    let mut level = turn * Mat3::from_rotation_z(roll * side) * Mat3::from_rotation_x(-LEANS);
     // A bat's feet are at the ceiling.
     let hangs = !flying && animal.hangs_upside_down(&sim.world);
     if hangs {
@@ -1587,7 +1580,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
                 let tall = (-wing.height * 0.5, 0.0);
                 add((0.0, side * (0.4 + wing.thick)), tall, (from, to), wing.layer, 0.0);
                 let low = (tall.0 + 0.5, tall.0 * 0.3);
-                add((0.0, side * (0.35 + wing.thick)), low, (to, to + 1.4), wing.tip, 0.0);
+                add((side * 0.1, side * (0.35 + wing.thick)), low, (to, to + 1.4), wing.tip, 0.0);
             }
         }
     }
@@ -1759,16 +1752,22 @@ mod tests {
     }
 
     #[test]
-    fn sheep_that_stand_in_each_other_do_not_flicker() {
-        let mut sim = Sim::new(1, 1);
-        for (n, shorn) in [0.0, 0.0, 0.5, 1.0, 1.0, 0.0].into_iter().enumerate() {
-            let mut sheep = Animal::at(Kind::Sheep, Vec3::new(n as f32 * 0.4, 100.0, 0.0));
-            (sheep.yaw, sheep.life.shorn) = (n as f32, shorn);
-            sim.animals.all.push(sheep);
+    fn those_that_stand_in_each_other_do_not_flicker() {
+        let sim = Sim::new(1, 1);
+        // Six sheep, and two salamanders whose tails lie on each other.
+        let sheep = [0.0, 0.0, 0.5, 1.0, 1.0, 0.0].into_iter().enumerate();
+        let sheep = sheep.map(|(n, shorn)| (Kind::Sheep, n as f32 * 0.4, n as f32, shorn)).collect();
+        let salamanders = vec![(Kind::Salamander, 0.0, FRAC_PI_2, 0.0), (Kind::Salamander, 1.6, -FRAC_PI_2, 0.0)];
+        for (all, first) in [sheep, salamanders].iter().flat_map(|all| [0, 7, 1000].map(|first| (all, first))) {
+            let (mut out, mut tags) = (Vec::new(), first);
+            for &(kind, x, yaw, shorn) in all {
+                let mut animal = Animal::at(kind, Vec3::new(x, 100.0, 0.0));
+                (animal.yaw, animal.life.shorn) = (yaw, shorn);
+                animal.tag_from(&mut tags);
+                paint_one(&mut out, &sim, &Lights::default(), &animal, 0.0, 1.0);
+            }
+            assert_eq!(flicker::find_from_above(&out), [], "{:?} from {first}", all[0].0);
         }
-        let mut out = Vec::new();
-        paint(&mut out, &sim, &Lights::default(), (Point::from(Vec3::Y * 102.0), Vec3::X), 0.0, 1.0, |_| true);
-        assert_eq!(flicker::find_from_above(&out), []);
     }
 
     #[test]
