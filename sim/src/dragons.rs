@@ -27,6 +27,7 @@ use crate::hands::march;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
+use crate::metrics::FAR_DRAGONS;
 use crate::nests::lair_of_young;
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
@@ -874,6 +875,7 @@ impl Sim {
                 None => self.animals.ecology.dragons.push(dragon),
             }
         }
+        FAR_DRAGONS.set(self.animals.ecology.dragons.len() as u64);
     }
 
     /// Correct where dragons can nest by the ground of chunks that were just loaded.

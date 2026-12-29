@@ -393,7 +393,8 @@ impl Host {
                 // Better to know now if it can't be.
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 // There are no ticks until someone comes.
-                metrics::count_world_animals(&sim.count_animals());
+                metrics::count_animals(&sim.animals.all);
+                metrics::FAR_DRAGONS.set(sim.animals.ecology.dragons.len() as u64);
                 let mut server = Server::apart(sim, saver);
                 server.heard = Some(heard_by);
                 server.tells_ticks = ticks;

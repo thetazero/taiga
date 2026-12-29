@@ -49,6 +49,7 @@ use crate::climate::{Season, Weather, YEAR, day_of_year, season};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::latitude::latitude_warmth;
+use crate::metrics::count_far_animals;
 use crate::noise::Random;
 use crate::overview::Progress;
 use crate::plants::TREE;
@@ -561,11 +562,7 @@ impl Regions {
     /// How many of each kind there are, in the order of `KINDS`.
     pub(crate) fn counts(&self) -> [f64; KINDS.len()] {
         let mut counts = [0.0; KINDS.len()];
-        for region in &self.all {
-            for (kind, count) in counts.iter_mut().enumerate().filter(|(kind, _)| region.suits(*kind)) {
-                *count += f64::from(region.count(kind));
-            }
-        }
+        self.all.iter().for_each(|region| region.add_to(&mut counts));
         counts
     }
 
@@ -599,13 +596,19 @@ impl Regions {
     pub(crate) fn pass_numbers(&mut self, Passed { time, more, burns, robbed, moves }: &Passed) {
         let remade = std::mem::take(&mut self.remade);
         let all = self.all.iter_mut().zip(more).zip(burns).zip(robbed).enumerate();
-        for (_, (((region, more), burns), robbed)) in all.filter(|(i, _)| !remade.contains(i)) {
-            (region.burns, region.robbed) = (*burns, *robbed);
-            // Some that were eaten or left in it may have become real meanwhile.
-            region.has.iter_mut().zip(more).for_each(|(has, more)| *has = (*has + more).max(0.0));
-            // Or it loaded.
-            region.has.iter_mut().zip(region.full).for_each(|(has, full)| *has = has.min(full));
+        // Here, as going over all regions takes a while. Where they go from here on, there are as many.
+        let mut counts = [0.0; KINDS.len()];
+        for (i, (((region, more), burns), robbed)) in all {
+            if !remade.contains(&i) {
+                (region.burns, region.robbed) = (*burns, *robbed);
+                // Some that were eaten or left in it may have become real meanwhile.
+                region.has.iter_mut().zip(more).for_each(|(has, more)| *has = (*has + more).max(0.0));
+                // Or it loaded.
+                region.has.iter_mut().zip(region.full).for_each(|(has, full)| *has = has.min(full));
+            }
+            region.add_to(&mut counts);
         }
+        count_far_animals(&counts);
         // Not from or to one that isn't what it was, or nobody is left in, as they became real.
         let is_same = |m: &&caves::Move| !remade.contains(&m.from) && !remade.contains(&m.to);
         moves.iter().filter(is_same).for_each(|one| one.go(&mut self.all));
@@ -850,6 +853,13 @@ impl Region {
         self.has[FOOD + kind]
     }
 
+    /// Add how many of each kind there are.
+    fn add_to(&self, counts: &mut [f64; KINDS.len()]) {
+        for (kind, count) in counts.iter_mut().enumerate().filter(|(kind, _)| self.suits(*kind)) {
+            *count += f64::from(self.count(kind));
+        }
+    }
+
     pub fn set_count(&mut self, kind: usize, count: f32) {
         self.has[FOOD + kind] = count;
     }
@@ -1087,6 +1097,17 @@ mod tests {
         let before = land.thrives(RAT, 1.0);
         land.full[Food::Berries as usize] *= 8.0;
         assert!((land.thrives(RAT, 1.0) / before - 1.0).abs() < 0.15);
+    }
+
+    #[test]
+    fn animals_are_counted_over_all_regions_that_suit_them() {
+        let (mut land, mut water) = (region(Layer::Land), region(Layer::Water));
+        land.set_count(HARE, 2.0);
+        land.set_count(PERCH, 7.0);
+        water.set_count(PERCH, 3.0);
+        let mut counts = [0.0; KINDS.len()];
+        [&land, &land, &water].into_iter().for_each(|region| region.add_to(&mut counts));
+        assert_eq!([HARE, PERCH, WOLF].map(|kind| counts[kind]), [4.0, 3.0, 0.0]);
     }
 
     #[test]
