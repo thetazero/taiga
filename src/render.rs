@@ -507,6 +507,9 @@ pub struct Renderer {
     flow_texture: wgpu::Texture,
     pub flow: Flow,
     map_texture: wgpu::Texture,
+    /// Rows that are on their way there, with how many of them are, and what that has a picture of.
+    land: Option<(Arc<map::Rows>, usize)>,
+    land_of: Option<map::Drawn>,
     cartographer: Cartographer,
     bind_group: wgpu::BindGroup,
     /// For water to know how far behind it things are, and for outlines to know what hides them.
@@ -590,6 +593,8 @@ impl Renderer {
             flow_texture,
             flow: Flow::default(),
             map_texture,
+            land: None,
+            land_of: None,
             cartographer: Cartographer::new(),
             bind_group,
             depth_bind_group,
@@ -815,13 +820,34 @@ impl Renderer {
     /// Draw the land that the map will show when it's opened here, unless that's done already. Doesn't block.
     pub fn prepare_map(&mut self, sim: &Sim) {
         let map = map::Map::new(sim.player.pos.raw(), glam::Vec2::ZERO, self.settings);
-        self.draw_land(map.scope_before(&hud::Layout::new(self.size)), sim, false);
+        self.draw_land(map.scope(&hud::Layout::new(self.size)), sim, false);
     }
 
     fn draw_land(&mut self, scope: map::Scope, sim: &Sim, is_open: bool) {
         if let Some(rows) = self.cartographer.update(scope, sim, is_open) {
-            write_rows(&self.queue, &self.map_texture, rows.width, rows.first, &rows.pixels);
+            let of = self.cartographer.drawn();
+            let is_same = of == self.land_of;
+            self.finish_land();
+            (self.land_of, self.land) = (of, Some((rows, 0)));
+            // What's of the same place can come bit by bit, for no frame to take long.
+            if !is_same {
+                self.finish_land();
+            }
         }
+        self.write_land(MOST_ROWS);
+    }
+
+    fn finish_land(&mut self) {
+        self.write_land(usize::MAX);
+    }
+
+    /// Give the graphics card up to this many more rows of the land that was drawn.
+    fn write_land(&mut self, most: usize) {
+        let Some((rows, done)) = self.land.take() else { return };
+        let end = (done + most.min(rows.pixels.len())).min(rows.pixels.len() / rows.width);
+        let pixels = &rows.pixels[done * rows.width..end * rows.width];
+        write_rows(&self.queue, &self.map_texture, rows.width, rows.first + done, pixels);
+        self.land = (end * rows.width < rows.pixels.len()).then_some((rows, end));
     }
 
     /// Draw the land that the open map shows, unless that's done already. Doesn't block. Returns whether it's all there.
@@ -829,7 +855,7 @@ impl Renderer {
         let scope = map.scope(&hud::Layout::new(self.size));
         self.draw_land(scope, sim, true);
         map.drawn = self.cartographer.drawn();
-        self.cartographer.is_settled()
+        self.cartographer.is_settled() && self.land.is_none()
     }
 
     /// Let go of the memory that went into updates, when nothing is drawn after them. Otherwise wgpu keeps all that was
@@ -1193,6 +1219,7 @@ impl Renderer {
         }
         let Some(globe) = &mut menu.globe else { return };
         if let Some(pixels) = globe.drawn_anew() {
+            (self.land, self.land_of) = (None, None);
             write_rows(&self.queue, &self.map_texture, map::WIDTH, 0, &pixels);
         }
         let picture = globe.is_drawn().then(globe::Picture::whole);
@@ -1482,6 +1509,9 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         ],
     })
 }
+
+/// How many rows of the land on the map go to the graphics card in a frame at most.
+const MOST_ROWS: usize = 256;
 
 /// Some rows of a picture that's this wide, from its first on, which goes at the top left.
 fn write_rows(queue: &wgpu::Queue, texture: &wgpu::Texture, width: usize, first: usize, pixels: &[[u8; 4]]) {

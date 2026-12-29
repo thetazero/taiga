@@ -1,7 +1,7 @@
 //! The map on what the world is, a torus, to turn and look at from all around. North is up on it, as in `globe.rs`: the north
 //! ring is along the top, and the south ring along the bottom.
 
-use super::{COARSEST, DARK, Drawn, FINEST_WHOLE, Map, RINGS};
+use super::{DARK, Drawn, Map, RINGS};
 use crate::donut::{RING, TUBE};
 use crate::globe::{Orbit, Picture};
 use crate::hud::{Color, LETTER, Layout, Painter};
@@ -86,23 +86,9 @@ impl View {
     }
 }
 
-/// How many pixels of the screen one of the picture may be wide at most, about, where it's the nearest.
-const COARSE: f32 = 2.5;
-
-/// How many blocks a pixel of the picture has, for it not to look coarse from here, on a screen this many pixels high.
-pub fn texel(orbit: &Orbit, height: f32) -> i32 {
-    let widest = RING + TUBE;
-    let pixels = orbit.pixels(orbit.toward() - widest, height) * widest * TAU / AROUND as f32;
-    let mut texel = COARSEST;
-    while texel > FINEST_WHOLE && texel as f32 * pixels > COARSE {
-        texel /= 2;
-    }
-    texel
-}
-
 /// What the land on it looks like, going by what the renderer has a picture of.
 pub fn picture(drawn: Option<Drawn>) -> Picture {
-    match drawn.filter(|drawn| *drawn == Drawn::whole(drawn.texel)) {
+    match drawn.filter(|drawn| *drawn == Drawn::whole()) {
         Some(whole) => Picture { around: whole.size, unknown: UNKNOWN.extend(1.0) },
         // Only some of it was drawn until now, for the flat map.
         None => Picture { unknown: UNKNOWN.extend(2.0), ..Picture::whole() },
@@ -139,7 +125,6 @@ fn paint_ring(ui: &mut Painter, map: &Map, view: &View, (name, z, color): (&str,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::IVec2;
 
     const HALF: f32 = AROUND as f32 / 2.0;
 
@@ -164,12 +149,9 @@ mod tests {
     }
 
     #[test]
-    fn the_picture_is_as_fine_as_can_be_seen() {
-        let from = |away: f32, height: f32| texel(&Orbit::new(0.0, 0.0, away), height);
-        assert_eq!([from(4.5, 900.0), from(7.0, 900.0), from(7.0, 300.0)], [16, 32, 64]);
-        assert_eq!(from(2.2, 2160.0), FINEST_WHOLE);
-        // It's only used once it's of the whole world.
-        assert_eq!(picture(Some(Drawn::whole(32))).around, IVec2::splat(1000));
+    fn a_picture_is_only_used_if_its_of_the_whole_world() {
+        let around = picture(Some(Drawn::whole())).around;
+        assert_eq!((around.x * Drawn::whole().texel, around.y), (AROUND, around.x));
         let some = Drawn::around((Vec2::ZERO, Vec2::splat(400.0)));
         assert!([Some(some), None].into_iter().all(|drawn| picture(drawn).unknown.w == 2.0));
     }

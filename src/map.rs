@@ -32,9 +32,10 @@ mod on_torus;
 pub const WIDTH: usize = 1024;
 pub const HEIGHT: usize = 640;
 const SIZE: IVec2 = IVec2::new(WIDTH as i32, HEIGHT as i32);
-/// The fewest blocks to a pixel of a picture of the whole world, which is for the torus, and how wide that makes it.
-const FINEST_WHOLE: i32 = CELL << 2;
-pub const WIDEST: usize = (AROUND / FINEST_WHOLE) as usize;
+/// Blocks to a pixel of the picture of the whole world, which is for the torus, and how wide that makes it. It's always the
+/// same one, so that nothing has to be drawn anew for zooming: see `globe_land` in the shader for what's too small to see.
+const TEXEL_OF_ALL: i32 = CELL << 2;
+pub const WIDEST: usize = (AROUND / TEXEL_OF_ALL) as usize;
 /// The most blocks to a pixel of it.
 const COARSEST: i32 = CELL << (LEVELS - 1);
 /// Blocks to a unit of the screen. There's one more: as many as it takes to see the whole world.
@@ -89,8 +90,8 @@ impl Drawn {
     }
 
     /// The whole world, once, from its north west.
-    fn whole(texel: i32) -> Self {
-        Self { corner: IVec2::splat(-AROUND / 2), texel, size: IVec2::splat(AROUND / texel) }
+    fn whole() -> Self {
+        Self { corner: IVec2::splat(-AROUND / 2), texel: TEXEL_OF_ALL, size: IVec2::splat(WIDEST as i32) }
     }
 
     fn end(self) -> IVec2 {
@@ -147,15 +148,15 @@ impl Drawn {
 pub enum Scope {
     /// At least what's seen, for the flat map.
     Part(Seen),
-    /// The whole world, with this many blocks to a pixel, for the torus.
-    Whole(i32),
+    /// The whole world, for the torus.
+    Whole,
 }
 
 impl Scope {
     fn drawn(self) -> Drawn {
         match self {
             Self::Part(seen) => Drawn::around(seen),
-            Self::Whole(texel) => Drawn::whole(texel),
+            Self::Whole => Drawn::whole(),
         }
     }
 
@@ -163,7 +164,7 @@ impl Scope {
     fn is_in(self, drawn: Drawn) -> bool {
         match self {
             Self::Part(seen) => drawn.size == SIZE && drawn.does_for(seen),
-            Self::Whole(_) => drawn == self.drawn(),
+            Self::Whole => drawn == self.drawn(),
         }
     }
 
@@ -178,7 +179,6 @@ impl Scope {
                 shown.contains_key(&SheetPlace { level: coarsest, x: place.x >> finer, z: place.z >> finer })
             };
             let fine = sheets_of_all(level).filter(is_there).collect::<Vec<_>>();
-            let fine = if level < coarsest { fine } else { Vec::new() };
             return sheets_of_all(coarsest).chain(fine).collect();
         };
         sheets_of(seen, level)
@@ -337,14 +337,9 @@ impl Map {
     /// What there has to be a picture of.
     pub fn scope(&self, layout: &Layout) -> Scope {
         if self.is_torus() {
-            return Scope::Whole(on_torus::texel(&self.orbit, layout.size.y * layout.scale));
+            return Scope::Whole;
         }
         Scope::Part(self.seen(layout))
-    }
-
-    /// The same before it's opened. The torus begins with a coarse picture, which is there soon.
-    pub fn scope_before(&self, layout: &Layout) -> Scope {
-        if self.is_torus() { Scope::Whole(COARSEST) } else { self.scope(layout) }
     }
 
     /// Let seconds pass.
@@ -1226,7 +1221,7 @@ impl Cartographer {
             self.newest = self.pending.take();
         }
         let now = Instant::now();
-        let (level, is_whole) = (scope.drawn().level(), matches!(scope, Scope::Whole(_)));
+        let (level, is_whole) = (scope.drawn().level(), scope == Scope::Whole);
         // The whole world is too much to draw it again and again for that, or to ask for all of it so often.
         (self.wanted, self.fades) = (scope.sheets(&self.sheets.shown), is_open && !is_whole);
         self.every = if self.fades { SOON } else { LATER };
@@ -1725,21 +1720,19 @@ mod tests {
 
     #[test]
     fn the_whole_world_has_finer_sheets_only_where_something_is_known() {
-        let coarse = Scope::Whole(COARSEST).sheets(&HashMap::new());
-        let scope = Scope::Whole(FINEST_WHOLE);
-        assert_eq!(scope.sheets(&HashMap::new()), coarse);
+        let coarse = Scope::Whole.sheets(&HashMap::new());
+        assert!(coarse.len() == 64 && coarse.iter().all(|place| place.level == LEVELS - 1));
         let place = SheetPlace::of(LEVELS - 1, 0, 0);
         let shown = HashMap::from([(place, Shown { sheet: Arc::default(), before: None, came: None })]);
-        let fine = &scope.sheets(&shown)[coarse.len()..];
+        let fine = &Scope::Whole.sheets(&shown)[coarse.len()..];
         // They're where that one is, and are drawn in a square of the picture.
         assert_eq!(fine.len(), 16);
-        let drawn = scope.drawn();
+        let drawn = Drawn::whole();
         let within = drawn.parts_of_sheet(place).next().unwrap();
         for part in fine.iter().map(|&place| drawn.parts_of_sheet(place).next().unwrap()) {
             assert!(part.from.cmpge(within.from).all() && part.to.cmple(within.to).all(), "{part:?} {within:?}");
         }
-        assert!(scope.is_in(drawn) && !Scope::Whole(COARSEST).is_in(drawn));
-        assert!(drawn.size.max_element() as usize == WIDEST && drawn.end() == IVec2::splat(AROUND / 2));
+        assert!(Scope::Whole.is_in(drawn) && drawn.end() == IVec2::splat(AROUND / 2));
         assert_eq!(rows_of(&[within, Part { from: IVec2::ZERO, to: IVec2::ONE }]), 0..within.to.y);
     }
 

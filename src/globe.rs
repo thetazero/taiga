@@ -76,18 +76,9 @@ impl Orbit {
         self.toward = (self.toward * 1.1_f32.powi(out)).clamp(DISTANCES.0, DISTANCES.1);
     }
 
-    pub fn toward(&self) -> f32 {
-        self.toward
-    }
-
     /// Let seconds pass.
     pub fn pass(&mut self, seconds: f32) {
         self.distance = self.toward + (self.distance - self.toward) * (-seconds * GLIDES).exp();
-    }
-
-    /// How many pixels high something is that's 1 high, this far away, in a window this high.
-    pub fn pixels(&self, distance: f32, height: f32) -> f32 {
-        height / 2.0 / (FIELD_OF_VIEW / 2.0).to_radians().tan() / distance
     }
 
     /// From the world to the screen, where the eye is, and which way the sun is. It's raised above the middle of the screen
@@ -347,7 +338,7 @@ mod tests {
         (0..10).for_each(|_| other.pass(0.01));
         assert!((orbit.distance - other.distance).abs() < 1e-3 && orbit.distance < 4.7);
         orbit.pass(1.0);
-        assert!((orbit.distance - orbit.toward()).abs() < 1e-3);
+        assert!((orbit.distance - orbit.toward).abs() < 1e-3);
     }
 
     #[test]
