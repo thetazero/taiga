@@ -656,6 +656,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Stat;
     use crate::animals::{Animal, Kind};
     use crate::boats::{Boat, Fitting, Hull, Section};
     use crate::changes::LogReader;
@@ -2771,6 +2772,25 @@ mod tests {
     }
 
     #[test]
+    fn what_someone_earns_is_told_to_all_and_their_stats_to_them() {
+        let mut party = Party::of_two(calm(), 0.05, 0.0);
+        party.play(0.5);
+        party.all.iter_mut().for_each(|friend| drop(friend.client.said()));
+        party.server.sim.as_player(PlayerId(1), |sim| sim.stats.add_of(Stat::Smelted, "copper ingot", 1.0));
+        // It's looked at every second.
+        party.play(1.5);
+        let all = [Said::Event("Someone earned an advancement: Copper Age.".into())];
+        assert!(party.all.iter_mut().all(|friend| friend.client.said() == all));
+        party.all.iter_mut().for_each(|friend| friend.client.ask([Question::Stats]));
+        party.play(0.5);
+        let smelted = party.all.iter_mut().map(|friend| {
+            let [Answer::Stats(feats)] = &friend.client.answers()[..] else { panic!("that's not what was asked") };
+            (feats.stats.total(Stat::Smelted, None), feats.earned.len())
+        });
+        assert!(smelted.eq([(0.0, 0), (1.0, 1)]));
+    }
+
+    #[test]
     fn the_world_goes_on_when_one_of_several_stalls() {
         let mut party = Party::of_two(made::sim(1, 2), 0.02, 0.0);
         party.play(1.0);
@@ -2857,7 +2877,8 @@ mod tests {
     }
 
     fn serve_at(port: u16, start: Start, guard: Guard) -> (Host, String) {
-        let host = Host::start(start, 2, port, guard, crate::MOST_PUBLIC, None).unwrap();
+        let host =
+            Host::start(start, 2, port, guard, crate::MOST_PUBLIC, crate::Advancements::default(), None).unwrap();
         host.ready().unwrap();
         let port = host.address.rsplit_once(':').unwrap().1.to_string();
         (host, format!("127.0.0.1:{port}"))

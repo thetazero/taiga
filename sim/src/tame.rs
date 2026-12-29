@@ -39,6 +39,7 @@ use crate::paths::{self, Aim, Through};
 use crate::places::same;
 use crate::senses::Creature;
 use crate::sleds::Puller;
+use crate::stats::Stat;
 use crate::tally::Why;
 use crate::young::Life;
 use crate::{Block, Cure, DAY, Flat, Item, Meat, Piece, Point, Sim, Sound, TICK, TICK_RATE};
@@ -254,6 +255,9 @@ impl Sim {
                 animal.jump_for_joy(&self.world);
             }
             let (kind, at) = (animal.kind, animal.middle());
+            if is_tame && !was_tame {
+                self.stats.add_of(Stat::Tamed, kind.name(), 1.0);
+            }
             if !was_kept && animal.life.is_kept() {
                 // It isn't led off only to go back to its old burrow, or on to where it was bound.
                 (animal.home, animal.until_home, animal.bound) = (None, 0.0, None);

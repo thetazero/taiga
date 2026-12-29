@@ -5,7 +5,7 @@
 use crate::hands::Did;
 use crate::places::same;
 use crate::players::{Later, Motion, Step};
-use crate::{CHEST_FROM, CHEST_SLOTS, Character, Input, Inventory, RECIPES, Sign, Sim, Waypoint};
+use crate::{CHEST_FROM, CHEST_SLOTS, Character, Input, Inventory, Item, RECIPES, Sign, Sim, Stat, Waypoint};
 use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
 
@@ -94,7 +94,8 @@ pub enum Move {
 }
 
 impl Move {
-    pub fn make(&self, inventory: &mut Inventory) {
+    /// Returns what it crafted, if that's what it was for, and how many.
+    pub fn make(&self, inventory: &mut Inventory) -> Option<(Item, u32)> {
         match *self {
             Move::Select(i) => inventory.select(i),
             Move::Scroll(by) => inventory.scroll(by),
@@ -106,14 +107,12 @@ impl Move {
             Move::Gather => inventory.gather(),
             Move::SendAcross(slot) => inventory.send_across(slot),
             Move::Craft { recipe, all } => {
-                let Some(recipe) = RECIPES.get(recipe) else { return };
-                if all {
-                    inventory.craft_all(recipe);
-                } else {
-                    inventory.craft(recipe);
-                }
+                let recipe = RECIPES.get(recipe)?;
+                let times = if all { inventory.craft_all(recipe) } else { inventory.craft(recipe).into() };
+                return Some((recipe.makes.0, recipe.makes.1 * times));
             }
         }
+        None
     }
 
     /// Whether the slots are there. The chest may have been closed since the player did it.
@@ -206,7 +205,11 @@ impl Sim {
             Action::LowerHands => self.hands.lower(),
             Action::Spectate if self.rules.cheats && self.walks() => self.player.spectate(),
             Action::Move(ref step) if step.is_possible(self.open_chest.is_some()) => {
-                self.with_chest(|sim| step.make(&mut sim.inventory));
+                self.with_chest(|sim| {
+                    if let Some((item, count)) = step.make(&mut sim.inventory) {
+                        sim.stats.add_of(Stat::Crafted, item.name(), count.into());
+                    }
+                });
             }
             Action::CloseInventory => {
                 self.inventory.clear_cursor();

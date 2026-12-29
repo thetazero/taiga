@@ -16,7 +16,7 @@ use crate::overview::Progress;
 use crate::rate::Rate;
 use crate::regions::Regions;
 use crate::worlds::{self, Saver};
-use crate::{Action, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
+use crate::{Action, Advancements, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -379,6 +379,7 @@ impl Host {
         port: u16,
         guard: Guard,
         most_public: u32,
+        advancements: Advancements,
         ticks: Option<fn(&Took)>,
     ) -> Result<Self, String> {
         let (to, heard) = channel();
@@ -392,6 +393,7 @@ impl Host {
             let begin = || -> Result<Server, String> {
                 let (mut sim, mut saver) = open(start, load_radius, &seen)?;
                 sim.most_public = most_public;
+                sim.advancements = advancements;
                 // Better to know now if it can't be.
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 // There are no ticks until someone comes.
@@ -1049,8 +1051,8 @@ impl Server {
                     noises.extend_from_slice(&self.sim.noises);
                 }
             }
-            for death in std::mem::take(&mut self.sim.deaths_of_tame) {
-                self.say(Said::Event(death));
+            for what in std::mem::take(&mut self.sim.to_say) {
+                self.say(Said::Event(what));
             }
             if self.last_save.elapsed() > SAVE_INTERVAL {
                 self.save();

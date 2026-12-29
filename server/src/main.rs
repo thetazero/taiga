@@ -150,6 +150,7 @@ fn run(options: Options) -> Result<(), String> {
     let settings = Settings::load(&settings_file)?.given(told("TAIGA_PASSWORD")?, told("TAIGA_WHITELIST")?);
     settings.password.iter().for_each(|password| crash::hide(password));
     let whitelist = settings.check(&settings_file)?;
+    let advancements = settings.advancements(&settings_file)?;
     let opens = settings.opens.map(|opening| opening.at);
     let who = match (settings.password.is_some(), whitelist.is_some()) {
         (true, true) => "with its password, if you're on its whitelist",
@@ -163,6 +164,7 @@ fn run(options: Options) -> Result<(), String> {
         settings.port,
         Guard { password: settings.password, whitelist, most: settings.max_players, opens },
         settings.public_waypoints,
+        advancements,
         options.ticks.then_some(tell_ticks),
     )
     .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;

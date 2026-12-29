@@ -269,6 +269,8 @@ pub struct Stored {
     pub temperature: f32,
     /// Whether it's molten from ore and hasn't cooled since. It has to before it can be melted again, into something else.
     pub from_ore: bool,
+    /// How many of the ingots in a cast became that in it, rather than being put there.
+    pub smelted: u32,
     /// How much charcoal is in a cast with it.
     pub charcoal: u32,
     /// How often those that have been used were, the most used first, if they're tools. Of torches, only one has been.
@@ -317,6 +319,7 @@ impl Stored {
             hung: None,
             temperature: COLD,
             from_ore: false,
+            smelted: 0,
             charcoal: 0,
             worn: Vec::new(),
         }
@@ -463,6 +466,7 @@ impl Stored {
         }
         self.from_ore = !matches!(self.item, Item::Ingot(_));
         self.item = becomes;
+        self.smelted = if matches!(becomes, Item::Ingot(_)) { self.pile.count() } else { 0 };
     }
 
     /// The metal that it is, if it's molten. Once that has cooled, it's ingots.

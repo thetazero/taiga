@@ -17,6 +17,7 @@ They're in `taiga-server.json`, next to the world. Restart the server after chan
 | `ask_port` | `24545` | For `taiga-server animals`, only from the same machine |
 | `max_players` | `8` | |
 | `public_waypoints` | `10` | How many waypoints each player can show everyone. `0` for none |
+| `advancements` | `"ours.json"` | A file with your own advancements, instead of those that come with the game: [how to write one](advancements.md) |
 | `opens` | `"2026-12-31T18:00:00Z"` | Whoever joins before then waits, and time stands still |
 
 ## What lives in it

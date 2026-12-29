@@ -213,7 +213,7 @@ fn places(kind: Kind, near: &[Near], far: &[Far]) -> String {
 mod tests {
     use super::*;
     use taiga_sim::server::{Host, Start};
-    use taiga_sim::{Guard, MOST_PUBLIC};
+    use taiga_sim::{Advancements, Guard, MOST_PUBLIC};
 
     #[test]
     fn questions_are_understood_and_sent_as_they_were() {
@@ -260,7 +260,8 @@ mod tests {
 
     #[test]
     fn a_server_answers_while_nobody_is_there() {
-        let host = Host::start(Start::Made(1), 1, 0, Guard::default(), MOST_PUBLIC, None).unwrap();
+        let host =
+            Host::start(Start::Made(1), 1, 0, Guard::default(), MOST_PUBLIC, Advancements::default(), None).unwrap();
         host.ready().unwrap();
         // One that's free.
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();

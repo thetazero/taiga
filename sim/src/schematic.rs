@@ -320,6 +320,8 @@ impl Sim {
         (person.vitals, person.inventory) = (was.vitals, was.inventory.clone());
         (person.winters, person.won, person.death, person.died_at) = (was.winters, was.won, was.death, was.died_at);
         person.killer = was.killer.clone();
+        // Or they'd earn it all again.
+        (person.stats, person.earned, person.times_died) = (was.stats.clone(), was.earned.clone(), was.times_died);
         if self.id == id {
             self.trade(&mut person);
         } else {
@@ -545,6 +547,8 @@ mod tests {
         let mut guest = Person::new(PlayerId(2), Vec3::ZERO);
         guest.inventory.add(Item::Spear, 1);
         guest.vitals.health = 20.0;
+        guest.stats.add(crate::Stat::Walked, 5.0);
+        guest.earned.insert("Ahoy".into());
         old.away.push(guest);
         let mut new = made::sim(7, 1);
         new.id = PlayerId(1);
@@ -558,5 +562,7 @@ mod tests {
         let away: Vec<_> = new.away.iter().map(|p| (p.id.0, p.inventory.count(Item::Spear), p.vitals.health)).collect();
         assert_eq!(away, [(2, 1, 20.0)]);
         assert!(new.away[0].player.pos.distance(to) < 0.1);
+        assert_eq!(new.away[0].stats.total(crate::Stat::Walked, None), 5.0);
+        assert!(new.away[0].earned.contains("Ahoy"));
     }
 }

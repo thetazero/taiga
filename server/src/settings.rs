@@ -6,7 +6,9 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use taiga_sim::{LONGEST_PASSWORD, MOST_PUBLIC, Opening, PORT, Rules, fits_password, keep_secret, metrics};
+use taiga_sim::{
+    Advancements, LONGEST_PASSWORD, MOST_PUBLIC, Opening, PORT, Rules, fits_password, keep_secret, metrics,
+};
 
 /// Not `server.json`: that's where the rules of a world called Server are, on systems where case doesn't matter.
 const FILE: &str = "taiga-server.json";
@@ -30,6 +32,9 @@ pub struct Settings {
     pub max_players: Option<NonZeroUsize>,
     /// How many waypoints that everyone sees each of them can have.
     pub public_waypoints: u32,
+    /// The file with the advancements that can be earned, from the folder that this is in. Without one, it's those that come with the
+    /// game.
+    pub advancements: Option<PathBuf>,
     /// Nobody gets in before this. Without it, it's open at once.
     pub opens: Option<Opening>,
 }
@@ -66,6 +71,7 @@ impl Default for Settings {
             ask_port: ask::PORT,
             max_players: None,
             public_waypoints: MOST_PUBLIC,
+            advancements: None,
             opens: None,
         }
     }
@@ -143,6 +149,12 @@ impl Settings {
         }
         Ok(whitelist)
     }
+
+    /// The advancements to play with, if the settings are in this file.
+    pub fn advancements(&self, file: &Path) -> Result<Advancements, String> {
+        let own = self.advancements.as_ref().map(|own| Advancements::load(&file.with_file_name("").join(own)));
+        own.unwrap_or_else(|| Ok(Advancements::default()))
+    }
 }
 
 #[cfg(test)]
@@ -155,9 +167,17 @@ mod tests {
         let file = Settings::file(&folder.join("Server.taiga")).unwrap();
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
         let written = std::fs::read_to_string(&file).unwrap();
-        for setting in
-            ["password", "whitelist", "port", "metrics_port", "ask_port", "max_players", "public_waypoints", "opens"]
-        {
+        for setting in [
+            "password",
+            "whitelist",
+            "port",
+            "metrics_port",
+            "ask_port",
+            "max_players",
+            "public_waypoints",
+            "advancements",
+            "opens",
+        ] {
             assert!(written.contains(&format!("\"{setting}\": ")), "{setting}");
         }
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
@@ -235,6 +255,20 @@ mod tests {
         assert_eq!(check(Path::new("friends.txt")), Ok(Some(whitelist.clone())));
         assert_eq!(check(&whitelist), Ok(Some(whitelist)));
         assert_eq!(Settings::default().check(&file), Ok(None));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn advancements_are_next_to_the_settings_or_those_of_the_game() {
+        let folder = std::env::temp_dir().join(format!("taiga-server-advancements-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let own = |name: &str| Settings { advancements: Some(name.into()), ..Settings::default() };
+        let read = |settings: &Settings| settings.advancements(&folder.join(FILE));
+        assert_eq!(read(&Settings::default()), Ok(Advancements::default()));
+        std::fs::write(folder.join("none.json"), r#"{"lines": []}"#).unwrap();
+        std::fs::write(folder.join("wrong.json"), "{}").unwrap();
+        assert!(read(&own("none.json")).unwrap().lines().is_empty());
+        assert!(["wrong.json", "typo.json"].iter().all(|name| read(&own(name)).unwrap_err().contains(name)));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
