@@ -320,7 +320,8 @@ mod tests {
         // Every save has the kinds up to sheep, or they aren't numbers. Never raise this: a new animal needs a heuristic in
         // `belong`, or, if it lives in herds, in `herds::ALL_HABITS`.
         let is_new = |kind: &Kind| *kind as u8 > Kind::Sheep as u8;
-        for kind in Kind::ALL.into_iter().filter(is_new) {
+        // The undead aren't in any population.
+        for kind in Kind::ALL.into_iter().filter(is_new).filter(|kind| kind.lives()) {
             let has_one = |k| is_in_herds(k) || belong(k, &GOOD_LAND.all[0], 1.0).is_some();
             assert!(crate::regions::real::number(kind).is_some_and(has_one), "{kind:?} never comes to old worlds");
         }
