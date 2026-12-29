@@ -15,12 +15,14 @@ use crate::paths::center;
 use crate::places::{PlaceSet, same};
 use crate::ranks::Sorts;
 use crate::regions::kinds::{FOOD, Food};
+use crate::regions::reading::Woods;
 use crate::regions::real::grows_as;
-use crate::saplings::steps;
+use crate::saplings::{around, steps};
 use crate::torus::near;
 use crate::{Block, Bush, Point, World, grass};
 use glam::IVec3;
 use std::borrow::Cow;
+use std::hash::{DefaultHasher, Hash, Hasher};
 pub use taiga_matter::fodder::*;
 
 /// Whether animals eat the bark of a tree. That of giants is too thick.
@@ -286,9 +288,14 @@ impl World {
         all
     }
 
-    /// How wooded a chunk is now: see `wooded_by`.
-    pub(crate) fn woods_in(&self, pos: ChunkPos) -> f32 {
-        wooded_by(self.trees_in_chunk(pos).iter().filter(|t| t.species != Species::Dead).count())
+    /// The trees that food in a chunk goes by, as they are now.
+    pub(crate) fn woods_in(&self, pos: ChunkPos) -> Woods {
+        let living = self.trees_in_chunk(pos).iter().filter(|t| t.species != Species::Dead).count();
+        let mut trees = DefaultHasher::new();
+        for t in around(pos).flat_map(|pos| self.trees_in_chunk(pos)) {
+            (t.x, t.z, t.height, t.species as u32).hash(&mut trees);
+        }
+        Woods { wooded: wooded_by(living), trees: trees.finish() }
     }
 
     /// How much of each there could be, going by its ground and trees as they are now.

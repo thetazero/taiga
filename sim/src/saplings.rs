@@ -133,6 +133,18 @@ impl World {
         }
     }
 
+    /// A block became another: a tree whose trunk that was isn't one any more, whoever or whatever broke it.
+    pub(crate) fn lose_trunk(&mut self, p: IVec3, before: Block, now: Block) {
+        if !before.is_log() || now.is_log() {
+            return;
+        }
+        let its = |t: &Tree| t.trunk().any(|log| log.y == p.y && same((log.x, log.z), (p.x, p.z)));
+        let all = self.growing.get(&ChunkPos::of_block(p.x, p.z)).into_iter().flatten();
+        if let Some(tree) = all.filter_map(Growing::tree).find(its) {
+            self.forget_tree(tree.x, tree.z);
+        }
+    }
+
     /// Have the saplings in a chunk grow. Some may have been moved along with a house.
     pub(crate) fn root_saplings(&mut self, pos: ChunkPos, chunk: &Chunk) {
         let cells = chunk.filled().filter(|(_, b)| b.is_sapling());

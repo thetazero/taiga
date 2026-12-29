@@ -1344,9 +1344,9 @@ mod tests {
         sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
         assert!(sim.populations.regions().unwrap().is_read(here));
         assert!(most(&sim).iter().all(|kcal| *kcal > 0.0), "{:?}", most(&sim));
-        // Also those beside it, whose branches hang over it. It's only seen as the land unloads.
+        // Also those beside it, whose branches hang over it. It's winter, and only seen as the land unloads.
         for pos in here.within(1) {
-            sim.world.trees_in_chunk(pos).iter().for_each(|tree| sim.world.take_away(tree));
+            sim.world.trees_in_chunk(pos).iter().for_each(|tree| sim.world.set(tree.foot(), Block::Air));
         }
         go(&mut sim, x + 2000.0);
         assert_eq!(most(&sim), [0.0; 5]);

@@ -504,6 +504,7 @@ impl World {
             }
             self.unhang(p, before, block);
             self.crush(p, before, block);
+            self.lose_trunk(p, before, block);
         }
         let (before, pos) = (self.at(p), ChunkPos::of_block(p.x, p.z));
         if let Some(chunk) = self.chunk_mut(pos) {
