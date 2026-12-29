@@ -131,7 +131,7 @@ impl Heat {
 
     /// The same for a player, who warms up at fires.
     pub(super) fn warms_player(&self, world: &World, weather: &Weather, body: Point) -> f32 {
-        let at_fires = self.radiation_of(world, body, |flame| flame.radiates > TORCH_HEAT);
+        let at_fires = self.radiation_of(world, body, |flame| flame.radiates > RADIATED * TORCH_HEAT);
         self.feels_warmer(world, weather, body) + (HUDDLES - 1.0) * at_fires
     }
 

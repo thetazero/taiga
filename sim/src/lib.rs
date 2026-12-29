@@ -282,8 +282,8 @@ pub struct Sim {
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: Places<IVec3, f32>,
-    /// How hot campfires are themselves, in degrees. See `Sim::fire_temperature`.
-    embers: Places<IVec3, f32>,
+    /// How hot campfires are themselves. See `Sim::fire_temperature`.
+    embers: Places<IVec3, fires::Ember>,
     /// Fires that bellows blew on, and for how many more seconds that makes a difference.
     blown: Places<IVec3, f32>,
     /// Torches that have been put somewhere.

@@ -76,6 +76,15 @@ impl Fire {
     }
 }
 
+/// What becomes of a campfire's heat.
+#[derive(Clone, Copy)]
+pub(crate) struct Ember {
+    /// How hot the fire is itself, in degrees.
+    temperature: f32,
+    /// The heat that it gives off, per second.
+    gives: f32,
+}
+
 impl From<Fire> for Warm {
     fn from(fire: Fire) -> Self {
         Self { pos: fire.pos, heat: fire.heat, flame: Some(fire.at), smoke: fire.smoke, in_burrow: false, waits: false }
@@ -101,8 +110,8 @@ impl Sim {
         let (burns, flames) = (self.burns(p), self.flames(p));
         let block = self.world.at(p);
         let is_there = block.is_some_and(Block::has_flames);
-        // Where it isn't loaded, it warms nothing.
-        let heat = self.fire_temperature(p).map_or(0.0, |t| embers::gives(t, self.temperature(p)));
+        // Where it isn't loaded, it warms nothing. Once it's as hot as it gets, it gives off all it gets.
+        let heat = self.burns_with(p).map_or(0.0, |burns| self.embers.get(&p).map_or(burns, |ember| ember.gives));
         let smoke = if flames > 0.0 { burns } else { 0.0 };
         Fire { flames, is_there, heat, smoke, ..Self::fire_in(Burns::Campfire, p) }
     }
@@ -115,13 +124,15 @@ impl Sim {
     /// How hot a campfire is itself, if there's one. One that was just lit or loaded is as hot as it gets.
     pub(crate) fn fire_temperature(&self, p: IVec3) -> Option<f32> {
         let burns = self.burns_with(p)?;
-        Some(self.embers.get(&p).copied().unwrap_or_else(|| embers::settled(burns, self.temperature(p))))
+        Some(self.embers.get(&p).map_or_else(|| embers::settled(burns, self.temperature(p)), |ember| ember.temperature))
     }
 
     /// Let campfires get hotter or colder.
     pub(crate) fn heat_fires(&mut self, dt: f32) {
         let after = |&p: &IVec3| {
-            Some((p, embers::after(self.fire_temperature(p)?, self.burns_with(p)?, self.temperature(p), dt)))
+            let air = self.temperature(p);
+            let temperature = embers::after(self.fire_temperature(p)?, self.burns_with(p)?, air, dt);
+            Some((p, Ember { temperature, gives: embers::gives(temperature, air) }))
         };
         self.embers = self.fires.keys().filter_map(after).collect();
     }
