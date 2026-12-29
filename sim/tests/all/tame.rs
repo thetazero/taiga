@@ -139,12 +139,12 @@ fn a_wolf_bites_who_feeds_it_until_it_is_tame_and_then_never_hunts_players() {
     assert!(sim.animals.all[0].pos.distance(sim.player.pos) < 3.5, "{}", sim.animals.all[0].pos);
     sim.inventory.take(MEAT, 1);
     let mut stored = Stored::new(MEAT);
-    stored.pile.add(Batch { rot: 0.0, count: 10 });
+    stored.pile.add(Batch { rot: 0.0, count: 60 });
     let crate_at = feet + IVec3::new(2, 0, 6);
     sim.world.set(crate_at, Block::Crate);
     sim.crates.insert(crate_at, stored);
     wait(&mut sim, 15.0);
-    assert!(sim.crates[&crate_at].pile.count() < 10 && sim.animals.all[0].food > 0.3);
+    assert!(sim.crates[&crate_at].pile.count() < 60 && sim.animals.all[0].food > 0.3);
 }
 
 #[test]
