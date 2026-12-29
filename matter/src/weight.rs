@@ -64,7 +64,7 @@ impl Block {
         match self {
             _ if !self.holds() => 0.0,
             _ if self.is_stone() || self.is_spring() || self.is_ore() => 2.6,
-            StoneBricks => 2.6,
+            StoneBricks | CrackedStoneBricks => 2.6,
             ClayBricks => 1.8,
             RockSalt => 2.2,
             CoalSeam => 1.3,

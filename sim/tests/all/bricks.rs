@@ -45,9 +45,12 @@ fn pass(sim: &mut Sim, seconds: f32, input: &Input) {
 
 #[test]
 fn they_are_made_in_a_fire_with_the_button_held() {
-    for (from, to) in
-        [(Block::Clay, Block::ClayBricks), (Block::Stone, Block::StoneBricks), (Block::Gravel, Block::Glass)]
-    {
+    for (from, to) in [
+        (Block::Clay, Block::ClayBricks),
+        (Block::Stone, Block::StoneBricks),
+        (Block::StoneBricks, Block::CrackedStoneBricks),
+        (Block::Gravel, Block::Glass),
+    ] {
         let (mut sim, feet) = room(Block::Planks);
         let fire = feet + IVec3::new(2, 0, 0);
         sim.world.set(fire, Block::Campfire);

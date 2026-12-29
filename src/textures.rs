@@ -214,6 +214,7 @@ layers! {
     PaleGlow,
     ClayBricks,
     StoneBricks,
+    CrackedStoneBricks,
     Glass,
     DarkEarth,
     LushGrassTop,
@@ -431,6 +432,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Clay => Clay,
         Block::ClayBricks => ClayBricks,
         Block::StoneBricks => StoneBricks,
+        Block::CrackedStoneBricks => CrackedStoneBricks,
         Block::Glass => Glass,
         Block::Bellows => pick(Planks, Bellows, Planks),
         _ if block.in_engine() => Steel,
@@ -1191,6 +1193,26 @@ const ICONS: &[(Item, [&str; 8])] = &[
         [" TTTTTT ", " cccccc ", " ccTTcc ", " cc  cc ", " cc  cc ", " cc  cc ", " cc  cc ", " TT  TT "],
     ),
     (Item::LinenShoes, ["", "", "", " TT  TT ", " cc  cc ", " ccc ccc", " TTT TTT", ""]),
+];
+
+/// Where stone bricks are cracked.
+const BRICK_CRACKS: [&str; 16] = [
+    "  #             ",
+    "  #        #    ",
+    "   ##      #    ",
+    "     #    ##    ",
+    "    ##   #  #   ",
+    "    #       ##  ",
+    "    #         # ",
+    "                ",
+    "        #       ",
+    "  #     #       ",
+    "  ##   ##    #  ",
+    "    # #  #  ##  ",
+    "     ##   ##    ",
+    "     #     #    ",
+    "    #           ",
+    "                ",
 ];
 
 /// The seeds of pictures that keep the look they've had. One that's new needs none here.
@@ -2109,6 +2131,17 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 let [r, g, b, _] = pixel(Stone, x, y);
                 let edge = if y % 8 == 0 || along == from { 1.12 } else { 1.0 };
                 shade([r, g, b], edge * (0.94 + 0.16 * hash01(seed + 3, brick, row)))
+            }
+        }
+        // The same bricks, with cracks through them, and light along the lower edge of those.
+        CrackedStoneBricks => {
+            let [r, g, b, _] = pixel(StoneBricks, x, y);
+            let is_crack =
+                |x: i32, y: i32| BRICK_CRACKS.get(y as usize).is_some_and(|row| row.as_bytes()[x as usize] == b'#');
+            match () {
+                _ if is_crack(x, y) => rough([58, 58, 60], 0.1),
+                _ if y > 0 && is_crack(x, y - 1) => shade([r, g, b], 1.1),
+                _ => [r, g, b],
             }
         }
         // Clear, but for its edges and where it glints.
