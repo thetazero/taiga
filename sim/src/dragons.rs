@@ -21,6 +21,7 @@ use away::{Forecast, Wilds};
 pub(crate) use territory::is_lair;
 
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
+use crate::birds::stops_flight;
 use crate::body::{Body, InSnow, cells_between, columns_between};
 use crate::ecology::would_hunt;
 use crate::hands::march;
@@ -448,7 +449,7 @@ impl World {
     /// Whether a dragon has room so far from where its body is.
     fn lets_through(blocks: &Lookup, body: &Body, by: Vec3) -> bool {
         let (lo, hi) = Body { pos: body.pos + by, ..*body }.cells();
-        cells_between(lo, hi).all(|p| blocks.at(p).is_some_and(|b| !b.is_solid() || b.is_leaves()))
+        cells_between(lo, hi).all(|p| !blocks.at(p).is_none_or(stops_flight))
     }
 
     /// The nearest open sky that a dragon gets to straight, if there's any, from where it is.

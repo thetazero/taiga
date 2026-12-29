@@ -206,10 +206,15 @@ struct Perch<'a> {
     rival: Option<Point>,
 }
 
+/// Whether nothing flies through a block.
+pub(crate) fn stops_flight(block: Block) -> bool {
+    block.is_solid() && !block.is_leaves()
+}
+
 impl World {
     /// Whether a bird can't fly through a cell. It gets through leaves.
     pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
-        self.at(p).is_none_or(|b| b.is_solid() && !b.is_leaves())
+        self.at(p).is_none_or(stops_flight)
     }
 
     /// Whether something of this size, which is less than a block, flies straight from one point to another.
