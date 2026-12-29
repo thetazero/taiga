@@ -423,39 +423,41 @@ impl World {
 
     /// How a dragon under a roof gets on: straight to where it wants to be, or else to the nearest open sky.
     fn gets_out(&self, dragon: &mut Animal, to: Point) -> Option<Vec3> {
-        let fits = |by: Vec3| self.fits_dragon(&Lookup::new(self), dragon, by);
-        // What's on the ground is lower than where a dragon fits.
-        let there = (0..=RAISED).map(|up| to + Vec3::Y * up as f32 - dragon.pos).find(|by| fits(*by));
+        let (pos, body, blocks) = (dragon.pos, dragon.body(), Lookup::new(self));
+        let fits = |by: Vec3| Self::lets_through(&blocks, &body, by);
         let is_clear = |left: &Vec3| {
             let count = left.length().ceil();
             (1..=count as i32).all(|i| fits(*left * (i as f32 / count)))
         };
-        if let Some(left) = there.filter(is_clear) {
+        // What's on the ground is lower than where a dragon fits, and it may have to get over a bump.
+        let there = (0..=RAISED).map(|up| to + Vec3::Y * up as f32 - pos);
+        if let Some(left) = there.into_iter().find(|by| fits(*by) && is_clear(by)) {
             return Some(left);
         }
         // That takes long, so not in each tick, unless it's there already.
-        let is_there = |out: Point| out.distance(dragon.pos) < 0.5;
+        let is_there = |out: Point| out.distance(pos) < 0.5;
         dragon.way_out.1 -= TICK;
         if dragon.way_out.1 <= 0.0 || dragon.way_out.0.is_some_and(is_there) {
-            dragon.way_out = (self.way_out(dragon).map(|by| dragon.pos + by), LOOKS_FOR_OUT);
+            // On its way down to a low one, it may not see it again.
+            let before = dragon.way_out.0.filter(|out| !is_there(*out) && fits(*out - pos));
+            dragon.way_out = (self.way_out(dragon).map(|by| dragon.pos + by).or(before), LOOKS_FOR_OUT);
         }
         dragon.way_out.0.map(|out| out - dragon.pos)
     }
 
-    /// Whether a dragon has room so far from where it is.
-    fn fits_dragon(&self, blocks: &Lookup, dragon: &Animal, by: Vec3) -> bool {
-        let body = dragon.body();
-        let (lo, hi) = Body { pos: body.pos + by, ..body }.cells();
+    /// Whether a dragon has room so far from where its body is.
+    fn lets_through(blocks: &Lookup, body: &Body, by: Vec3) -> bool {
+        let (lo, hi) = Body { pos: body.pos + by, ..*body }.cells();
         cells_between(lo, hi).all(|p| blocks.at(p).is_some_and(|b| !b.is_solid() || b.is_leaves()))
     }
 
     /// The nearest open sky that a dragon gets to straight, if there's any, from where it is.
     fn way_out(&self, dragon: &Animal) -> Option<Vec3> {
         let (body, blocks) = (dragon.body(), Lookup::new(self));
-        let fits = |by: Vec3| self.fits_dragon(&blocks, dragon, by);
+        let fits = |by: Vec3| Self::lets_through(&blocks, &body, by);
         // Lower, if what hangs down is in the way.
-        let levels = (0..=DUCKS).step_by(2).map(|down| Vec3::NEG_Y * down as f32);
-        let levels = levels.take_while(|by| *by == Vec3::ZERO || fits(*by) && fits(*by + Vec3::Y));
+        let levels = (0..=DUCKS).map(|down| Vec3::NEG_Y * down as f32);
+        let levels = levels.take_while(|by| *by == Vec3::ZERO || fits(*by));
         let mut ways: Vec<_> = levels
             .flat_map(|down| {
                 (0..WAYS_OUT).map(move |i| (down, crate::heading::ahead(i as f32 * TAU / WAYS_OUT as f32)))
@@ -734,7 +736,16 @@ impl Sim {
         // In the air, as far off as its breath gets, or around where they went.
         let off = 0.55 * reach(Strike::Cold, size);
         let around = Vec3::new(-way.z, 0.0, way.x) * if dragon.habit < 0.5 { 4.0 } else { -4.0 };
-        let hover = target.at + way * -off + around + Vec3::Y * (2.5 + size);
+        let (aside, over) = (way * -off + around, 2.5 + size);
+        let mut hover = target.at + aside + Vec3::Y * over;
+        // Lower and closer in a cave.
+        if self.world.is_roofed(dragon, hover.y) {
+            let (body, blocks) = (dragon.body(), Lookup::new(&self.world));
+            let spots = [1.0, 0.75, 0.5, 0.25].into_iter().flat_map(|share| {
+                (0..=over as i32).map(move |down| target.at + aside * share + Vec3::Y * (over - down as f32))
+            });
+            hover = spots.into_iter().find(|at| World::lets_through(&blocks, &body, *at - dragon.pos)).unwrap_or(hover);
+        }
         self.world.soar(dragon, hover, if is_still { 0.3 * FIGHTS } else { FIGHTS });
     }
 
@@ -1302,10 +1313,56 @@ mod tests {
         assert!(flies(&world, Vec3::new(-11.0, 10.0, 0.0)), "over the roof, away from the way out");
         // As `close_in` wants to be by what's on the floor.
         assert!(flies(&world, Vec3::new(-4.0, -6.0, 0.0)), "to someone in there");
+        (-7..=7).for_each(|z| world.put(floor + IVec3::new(-1, 1, z), Block::Stone));
+        assert!(flies(&world, Vec3::new(-4.0, -6.0, 0.0)), "over a bump");
         for (x, z) in (9..=20).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
             world.put(floor + IVec3::new(x, 14, z), Block::SpruceLeaves);
         }
         assert!(flies(&world, Vec3::new(-11.0, 10.0, 0.0)), "through the trees outside");
+    }
+
+    /// A hall in the sky with a way out in the east that's so high, and the middle of its floor.
+    fn hall(world: &mut World, high: i32, out: i32) -> IVec3 {
+        world.prepare(0, 0);
+        let floor = IVec3::Y * (crate::made::GROUND + 30);
+        for (x, z) in (-11..=11i32).flat_map(|x| (-11..=11i32).map(move |z| (x, z))) {
+            let is_wall = |up: i32| x == -11 || z.abs() == 11 || x == 11 && up > out;
+            (0..=high + 1).filter(|up| *up == 0 || *up > high || is_wall(*up)).for_each(|up| {
+                world.put(floor + IVec3::new(x, up, z), Block::Stone);
+            });
+        }
+        floor
+    }
+
+    #[test]
+    fn it_gets_out_where_it_only_just_fits() {
+        let mut world = crate::made::world(1, 3);
+        let mut dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
+        dragon.life = Life::aged(LIVES / 10.0);
+        let floor = hall(&mut world, 10, dragon.size().1.ceil() as i32);
+        dragon.pos = crate::paths::center(floor + IVec3::Y * 4);
+        let to = dragon.pos + Vec3::new(-8.0, 14.0, 0.0);
+        let gets_out = (0..20 * TICK_RATE as u32).any(|_| {
+            world.soar(&mut dragon, to, FLIES);
+            dragon.pos.y > floor.y as f32 + 12.0
+        });
+        assert!(gets_out, "{}", dragon.pos - crate::paths::center(floor));
+    }
+
+    #[test]
+    fn it_fights_from_the_air_in_a_low_hall_and_does_not_leave() {
+        let mut sim = crate::made::sim(1, 3);
+        let mut dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
+        dragon.life = Life::aged(LIVES / 10.0);
+        let floor = hall(&mut sim.world, 6, 6);
+        dragon.pos = crate::paths::center(floor + IVec3::Y * 2);
+        dragon.closes_in = false;
+        let at = crate::paths::center(floor + IVec3::new(-6, 1, 0)) + Vec3::Y;
+        let who = Who::Animal(1000);
+        for _ in 0..10 * TICK_RATE as u32 {
+            sim.close_in(&mut dragon, Target { who, index: None, at, lost: false, rival: None }, 1.0);
+            assert!(dragon.pos.distance(at) < 12.0, "{}", dragon.pos - at);
+        }
     }
 
     #[test]
