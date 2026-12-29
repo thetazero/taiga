@@ -1067,7 +1067,12 @@ impl Animal {
 
     /// How low it gets, to get through somewhere. The size of a frost walker is that already.
     pub(crate) fn stooped(&self) -> f32 {
-        self.size().1 * if self.kind == Kind::Moose { STOOPS } else { 1.0 }
+        match self.kind {
+            Kind::Moose => self.size().1 * STOOPS,
+            // It rises only as far as there's room.
+            Kind::Skeleton => self.tall(),
+            _ => self.size().1,
+        }
     }
 
     /// How tall it stands now.

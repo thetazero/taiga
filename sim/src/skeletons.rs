@@ -13,7 +13,7 @@ use crate::dragons::{Attack, Strike};
 use crate::hands::march;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
-use crate::senses::Creature;
+use crate::senses::{Creature, Foe};
 use crate::{Block, Material, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 
@@ -82,9 +82,17 @@ impl Kind {
 }
 
 impl Animal {
-    /// Whether skeletons go for it: not what's out of their reach, in a burrow, in the water or in the air.
+    /// Whether skeletons go for it: not what's out of their reach, in a burrow or in the water, or what flies off or hangs from
+    /// the ceiling.
     pub(crate) fn is_hunted_by_undead(&self) -> bool {
-        self.kind.lives() && !self.is_dead() && !self.is_underground() && !self.kind.swims() && self.airborne <= 0.0
+        self.kind.lives() && !self.is_dead() && !self.is_underground() && !self.kind.swims() && !self.kind.flies()
+    }
+
+    /// Who hit it last, from however far off, for as long as it's angry about that.
+    fn who_hit_it<'a>(&mut self, mut all: impl Iterator<Item = &'a Creature>) -> Option<Creature> {
+        self.foe = self.foe.map(|foe| Foe { left: foe.left - TICK, ..foe }).filter(|foe| foe.left > 0.0);
+        let who = self.foe?.who;
+        all.find(|c| c.who == who && c.pos.distance(self.pos) < FOLLOWS).copied()
     }
 
     /// One that's about to rise from a heap of bones.
@@ -158,10 +166,18 @@ impl Sim {
         living: &[Creature],
         others: &[(u32, Point)],
     ) -> Vec<(Victim, Harm)> {
-        let foe = skeleton.picks(players.iter().chain(living), FOLLOWS, |_| true).copied();
+        let noticed = skeleton.picks(players.iter().chain(living), FOLLOWS, |_| true).copied();
+        let foe = noticed.or_else(|| skeleton.who_hit_it(players.iter().chain(living)));
         let sinks = foe.is_none() && skeleton.until_turn <= 0.0 && self.room_for_bones(skeleton).is_some();
         let rises = if sinks { -TICK } else { TICK } * TALL / RISES;
-        skeleton.stands = (skeleton.stands + rises).clamp(0.0, TALL);
+        let was = skeleton.stands;
+        skeleton.stands = (was + rises).clamp(0.0, TALL);
+        if skeleton.stands > was
+            && let Some(over) = skeleton.body().touched(&self.world).into_iter().max_by_key(|p| p.y)
+        {
+            skeleton.stands = was;
+            self.dig_through(skeleton, over);
+        }
         if sinks && skeleton.stands <= 0.0 {
             self.fall_apart(skeleton);
         }
@@ -466,6 +482,36 @@ mod tests {
             last = far(&sim);
         }
         assert!(last < 2.0, "{last}");
+    }
+
+    #[test]
+    fn it_goes_for_whoever_shoots_it_though_it_does_not_hear_them() {
+        let mut miner = Animal::from_bones(IVec3::ZERO);
+        let archer =
+            Creature { noise: 0.0, ..Creature::animal(0, &Animal::at(Kind::Hare, Point::from(Vec3::X * 20.0))) };
+        assert!(miner.who_hit_it([archer].iter()).is_none());
+        miner.blame(Some(archer.who), archer.pos);
+        assert!(miner.who_hit_it([archer].iter()).is_some_and(|c| c.who == archer.who));
+        let far = Creature { pos: Point::from(Vec3::X * (FOLLOWS + 2.0)), ..archer };
+        assert!(miner.who_hit_it([far].iter()).is_none());
+    }
+
+    #[test]
+    fn what_flies_does_not_distract_it() {
+        let hunted = |kind| Animal::at(kind, Point::from(Vec3::Y * 20.0)).is_hunted_by_undead();
+        assert!(hunted(Kind::Hare) && !hunted(Kind::Bat) && !hunted(Kind::Grouse));
+    }
+
+    #[test]
+    fn it_digs_its_way_up_from_under_a_floor() {
+        let (mut sim, middle) = crypt();
+        sim.world.set(middle + IVec3::Y, Block::Stone);
+        sim.raise(middle);
+        wait(&mut sim, 1.0, |_| false);
+        let it = &sim.animals.all[0];
+        assert!(it.pos.y < middle.y as f32 + 0.1 && it.stands < 1.1, "{} {}", it.pos.y, it.stands);
+        assert!(wait(&mut sim, 30.0, |sim| sim.animals.all[0].stands == TALL));
+        assert_eq!(sim.world.at(middle + IVec3::Y), Some(Block::Air));
     }
 
     #[test]
