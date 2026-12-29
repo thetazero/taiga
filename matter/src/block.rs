@@ -1754,7 +1754,14 @@ impl Block {
     /// Whether it keeps light out. Fences, thin logs and axles are too thin to, as are the leaves of birches and
     /// larches. Beds, chairs, mounds, stumps, roots and mills are too low. What holds things, beehives and engines aren't whole
     /// blocks, and ice and glass are clear. How much gets through a window is up to `light.rs`.
+    #[inline]
     pub fn blocks_light(self) -> bool {
+        // It's asked for all blocks of each chunk that's drawn, several times.
+        static BLOCKS: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(Block::find_blocks_light));
+        BLOCKS[self as usize]
+    }
+
+    fn find_blocks_light(self) -> bool {
         let low = self.is_dug_out() || self.is_roots() || matches!(self, Block::Stump | Block::Mill);
         let thin = low || self.is_fence() || self.is_thin_log() || self.turner().is_some() || self.is_shed();
         self.is_solid()
@@ -1811,7 +1818,14 @@ impl Block {
     }
 
     /// Whether it completely hides what's behind it.
+    #[inline]
     pub fn is_opaque(self) -> bool {
+        // As for `blocks_light`.
+        static OPAQUE: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(Block::find_opaque));
+        OPAQUE[self as usize]
+    }
+
+    fn find_opaque(self) -> bool {
         (self.blocks_light() && !self.is_leaves() && !self.is_cut() && !self.is_shut_trapdoor())
             || self.is_ice()
             || self == Block::IceBlock
