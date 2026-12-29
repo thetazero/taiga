@@ -3,6 +3,7 @@
 use crate::FLAT_SIDES;
 use crate::block::{AXLE, Bed, Stairs, THIN_LOG, Torch, Turner};
 use crate::chairs::SEAT;
+use crate::digging::INGOTS;
 use crate::driving::driven_from;
 use crate::noise::place_hash01;
 use crate::rails::{RAIL, Route, Track};
@@ -430,22 +431,21 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
     sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
 }
 
-/// Three ingots, two across them, and one on top.
+/// Layers of 3 ingots, each across the one below, with gaps in between.
 fn ingots() -> Vec<Part> {
-    // Half of how wide and how long one is, and how high.
-    const HALF: Vec2 = Vec2::new(0.1, 0.26);
-    const HIGH: f32 = 0.13;
-    let layer = |n: usize| {
-        let (count, along) = (3 - n, if n % 2 == 1 { HALF.yx() } else { HALF });
-        (0..count).map(move |i| {
-            let aside = (i as f32 - (count - 1) as f32 / 2.0) * 0.24;
-            let off = if n % 2 == 1 { Vec2::new(0.0, aside) } else { Vec2::new(aside, 0.0) };
-            let (middle, low) = (Vec2::splat(0.5) + off, n as f32 * HIGH);
-            let (min, max) = (middle - along, middle + along);
-            Part::new(Vec3::new(min.x, low, min.y), Vec3::new(max.x, low + HIGH, max.y))
-        })
+    const LAYER: u32 = 3;
+    // Half of how wide and how long one is, how high, and how far apart they lie.
+    const HALF: Vec2 = Vec2::new(0.1, 0.42);
+    const HIGH: f32 = 0.16;
+    const APART: f32 = 0.3;
+    let ingot = |i: u32| {
+        let (n, aside) = (i / LAYER, ((i % LAYER) as f32 - 1.0) * APART);
+        let (off, half) = (Vec2::new(aside, 0.0), HALF);
+        let (off, half) = if n % 2 == 1 { (off.yx(), half.yx()) } else { (off, half) };
+        let (min, max, low) = (off - half + 0.5, off + half + 0.5, n as f32 * HIGH);
+        Part::new(Vec3::new(min.x, low, min.y), Vec3::new(max.x, low + HIGH, max.y))
     };
-    (0..3).flat_map(layer).collect()
+    (0..INGOTS).map(ingot).collect()
 }
 
 /// A skull on top of bones that lie every way. Each is a bit off from all others in every direction, so that no sides are in

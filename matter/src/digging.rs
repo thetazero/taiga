@@ -7,7 +7,7 @@ use crate::{Block, Bush, Item, Metal, Tool};
 use glam::IVec3;
 
 /// How many ingots are in a stack of them.
-pub const INGOTS: u32 = 6;
+pub const INGOTS: u32 = 12;
 
 /// How hard it is to get through something, the softest first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

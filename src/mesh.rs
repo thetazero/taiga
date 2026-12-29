@@ -684,6 +684,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::PaleLantern {
         return add_pale_lantern(mesh, blocks, origin, p);
     }
+    if block.ingots().is_some() {
+        return add_ingots(mesh, blocks, origin, p, block);
+    }
     if matches!(block.in_spruce(), Block::Rack | Block::Pot)
         || block.in_fence()
         || block.is_dug_out()
@@ -693,7 +696,6 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         || block.is_ladder()
         || block.is_trophy()
         || block == Block::BoneHeap
-        || block.ingots().is_some()
         || block.is_chair()
     {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
@@ -1129,6 +1131,18 @@ fn add_rug(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
                 light(at).times(face_light).vertex(base + at, uv, layer)
             });
         }
+    }
+}
+
+/// Each a bit darker or lighter than those beside it and under it, or a stack would look like one lump.
+fn add_ingots(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    const SHADES: [f32; 5] = [1.0, 0.7, 0.88, 0.62, 0.8];
+    let light = plain_light(blocks, p);
+    let base = (origin + p).as_vec3();
+    let layer = textures::layer(block, 0);
+    for (part, shade) in shape::parts(block, origin + p, |to| blocks.get(p + to)).into_iter().zip(SHADES.iter().cycle())
+    {
+        add_box(&mut mesh.solid, part.min, part.max, layer, light.times(*shade), |p| base + p);
     }
 }
 
