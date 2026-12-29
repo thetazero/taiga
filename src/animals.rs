@@ -1406,9 +1406,11 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let lit_at = lit_at.unwrap_or(pos + Vec3::Y * 0.1);
     let shade = if sim.world.sees_sky(sim.world.over_loose_snow(lit_at.floor().as_ivec3())) { 1.0 } else { 0.72 };
     let light = Lit { shade, level: level_at(sim, lights, lit_at) };
-    let ground = pos.with_y(sim.world.on_snow(pos.into()));
+    let higher = Vec3::Y * higher(animal);
+    let ground = pos.with_y(sim.world.on_snow((pos - higher).into())) + higher;
     pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
-    let mut level = turn * Mat3::from_rotation_z(roll * side) * Mat3::from_rotation_x(-LEANS);
+    // Leaning last, or it would be around its own side once it has fallen, and what's then on top would be level.
+    let mut level = turn * Mat3::from_rotation_x(-LEANS) * Mat3::from_rotation_z(roll * side);
     // A bat's feet are at the ceiling.
     let hangs = !flying && animal.hangs_upside_down(&sim.world);
     if hangs {
@@ -1768,6 +1770,25 @@ mod tests {
             }
             assert_eq!(flicker::find_from_above(&out), [], "{:?} from {first}", all[0].0);
         }
+    }
+
+    #[test]
+    fn dead_ones_that_lie_in_each_other_on_snow_do_not_flicker() {
+        let mut sim = Sim::new(1, 1);
+        sim.world.prepare(0, 0);
+        for (x, z) in (0..8).flat_map(|x| (0..8).map(move |z| (x, z))) {
+            sim.world.set(IVec3::new(x, 100, z), Block::Snow4);
+        }
+        // They lie the same way, or they'd only cross.
+        let mut out = Vec::new();
+        for (tag, x, z) in [(1, 3.5, 4.0), (2, 4.0, 4.1)] {
+            let mut sheep = Animal::at(Kind::Sheep, Vec3::new(x, 100.0, z));
+            sheep.tag_from(&mut (2 * tag));
+            (sheep.health, sheep.dead_for, sheep.food) = (0.0, 10.0, 0.0);
+            assert_eq!(sim.world.on_snow(sheep.pos), 100.5);
+            paint_one(&mut out, &sim, &Lights::default(), &sheep, 0.0, 1.0);
+        }
+        assert_eq!(flicker::find_from_above(&out), []);
     }
 
     #[test]
