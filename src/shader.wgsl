@@ -1776,6 +1776,10 @@ fn globe_texel(p: vec2i) -> vec4f {
 
 // The color of the land, and in w, how high it is. It's the same all the way around, so samplers don't do.
 fn globe_at(uv: vec2f) -> vec4f {
+    if globals.globe_unknown.w != 0.0 {
+        // The player's map has sharp pixels, as when it's flat.
+        return globe_texel(vec2i(floor(uv * vec2f(globals.globe.zw))));
+    }
     let p = uv * vec2f(globals.globe.zw) - 0.5;
     let corner = vec2i(floor(p));
     let part = fract(p);
