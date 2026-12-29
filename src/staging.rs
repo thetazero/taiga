@@ -53,12 +53,10 @@ pub fn some_feats() -> Page {
     ] {
         stats.add_of(stat, of, count);
     }
-    let advancements = Advancements::default()
-        .all()
-        .iter()
-        .map(|one| (one.clone(), one.is_reached(|stat, of| stats.total(stat, of))))
-        .collect();
-    Page::of(Feats { stats, advancements })
+    let all = Advancements::default();
+    let earned = all.all().filter(|one| one.is_reached(|stat, of| stats.total(stat, of))).map(|one| one.name.clone());
+    let earned = earned.collect();
+    Page::of(Feats { stats, lines: all.lines().to_vec(), earned })
 }
 
 /// A boat to put somewhere.

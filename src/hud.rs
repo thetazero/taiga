@@ -368,7 +368,7 @@ pub fn paint(
     match screen {
         // What's open would cover it, or be covered.
         Screen::Map(_) => {}
-        Screen::Feats(page) => page.paint(&mut ui),
+        Screen::Feats(page) => page.paint(&mut ui, &layout),
         Screen::Playing => chat.paint(&mut ui, None),
         Screen::Chat(typed) => chat.paint(&mut ui, Some(typed)),
         Screen::Naming(naming) => naming.paint(&mut ui),

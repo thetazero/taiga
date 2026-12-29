@@ -22,7 +22,7 @@ use crate::shape::Part;
 use crate::stress::Load;
 use crate::trains::{Link, Motor};
 use crate::wood::Wood;
-use crate::{Block, Player, Point, Sim, Sound, TICK, Target, World, eases};
+use crate::{Block, Player, Point, Sim, Sound, Stat, TICK, Target, World, eases};
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -949,6 +949,7 @@ impl Sim {
         };
         if is_free && self.inventory.take(sled.item(), 1) {
             self.block_noise(Sound::Place, Block::Planks, sled.cell());
+            self.stats.add_of(Stat::Placed, sled.item().name(), 1.0);
             self.sleds.push(sled);
         }
     }

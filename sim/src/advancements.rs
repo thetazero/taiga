@@ -19,6 +19,8 @@ pub const LONGEST_LINE: usize = 16;
 pub const MOST_ABREAST: usize = 3;
 /// The most items that one gives of a kind.
 const MOST_GIVEN: u32 = 1000;
+/// The most kinds of items, so that they fit next to its name.
+const MOST_KINDS: usize = 3;
 
 /// What a stat has to get to.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -180,6 +182,9 @@ impl WrittenOne {
         if when.is_empty() {
             return Err("it doesn't say when it's earned".into());
         }
+        if gives.len() > MOST_KINDS {
+            return Err(format!("it can give {MOST_KINDS} kinds of items at most"));
+        }
         // Or it's shown as what it's about, if that's an item.
         let about = when.iter().filter(|goal| Stat::named(&goal.stat).is_some_and(|stat| stat.by() == By::Item));
         let about = about.filter_map(|goal| Item::named(goal.of.as_ref()?)).next();
@@ -239,10 +244,10 @@ impl Advancements {
         }
         let all = Self(Arc::new(lines));
         let mut names = BTreeSet::new();
-        match all.all().find(|one| !names.insert(&one.name)) {
-            Some(again) => Err(format!("there are two called \"{}\"", again.name)),
-            None => Ok(all),
+        if let Some(again) = all.all().find(|one| !names.insert(&one.name)) {
+            return Err(format!("there are two called \"{}\"", again.name));
         }
+        Ok(all)
     }
 
     /// Those in this file.

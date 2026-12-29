@@ -1101,8 +1101,8 @@ impl App {
                 }
             }
             hud::Screen::Feats(page) => {
-                if let Some(screen) = &self.screen {
-                    page.scroll((screen.config.width, screen.config.height), by);
+                if let Some(layout) = layout {
+                    page.scroll(&layout, by);
                 }
             }
             hud::Screen::Menu(menu) => {
@@ -1250,6 +1250,12 @@ impl App {
         }
     }
 
+    fn click_feats(&mut self) {
+        if let (Some(layout), hud::Screen::Feats(page)) = (self.layout(), &mut self.mode) {
+            page.press(&layout);
+        }
+    }
+
     fn click_map(&mut self, pressed: bool) {
         let layout = self.layout();
         let (hud::Screen::Map(map), Some(layout)) = (&mut self.mode, layout) else { return };
@@ -1353,6 +1359,7 @@ impl App {
             hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(Button::Left, pressed),
             hud::Screen::Inventory(_) if button == MouseButton::Right => self.click_inventory(Button::Right, pressed),
             hud::Screen::Map(_) if button == MouseButton::Left => self.click_map(pressed),
+            hud::Screen::Feats(_) if pressed && button == MouseButton::Left => self.click_feats(),
             hud::Screen::Naming(_) if pressed => self.finish_naming(),
             hud::Screen::Writing(_) if pressed => self.finish_writing(),
             hud::Screen::Playing if pressed && button == MouseButton::Middle => self.client.act(Action::PickBlock),

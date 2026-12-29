@@ -566,6 +566,11 @@ impl Options {
                         "inventory" => Screen::Inventory(Open::default()),
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO, Settings::default())),
                         "feats" => Screen::Feats(staging::some_feats()),
+                        "stats" => {
+                            let mut page = staging::some_feats();
+                            page.choose_stats();
+                            Screen::Feats(page)
+                        }
                         // Of what's looked at.
                         "naming" => Screen::Naming(Naming::default()),
                         // The sign that's looked at.
@@ -1340,6 +1345,10 @@ pub fn take(options: &mut Options) {
     }
     if let Some(Screen::Inventory(open)) = &mut options.hud {
         open.book.update(&sim.inventory, &hud::Layout::new((width, height)), open.cursor);
+    }
+    if let Some(Screen::Feats(page)) = &mut options.hud {
+        page.cursor = options.cursor.into();
+        page.press(&hud::Layout::new((width, height)));
     }
     if let Some(Screen::Map(map)) = &mut options.hud {
         *map = Map::new(sim.player.pos.raw(), options.cursor.into(), options.settings);

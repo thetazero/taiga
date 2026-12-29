@@ -3,8 +3,9 @@
 //! The server counts, as it does what players do. Clients ask for their own player's: see `Question::Stats`.
 
 use crate::animals::Kind;
+use crate::sleds::SledKind;
 use crate::torus::AROUND;
-use crate::{Item, Point, Sim, TICK};
+use crate::{Item, Point, RECIPES, Sim, TICK};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -90,17 +91,26 @@ impl Stat {
         Self::ALL.into_iter().find(|stat| stat.name() == name)
     }
 
-    /// Whether it's counted for something that's called this.
+    /// Whether it's ever counted for something that's called this.
     pub fn is_of(self, name: &str) -> bool {
         match self.by() {
             By::Nothing => false,
-            By::Animal => Kind::named(name).is_some() || (self == Self::Killed && name == PLAYER),
-            By::Item => match Item::named(name) {
-                Some(Item::Block(block)) if matches!(self, Self::Dug | Self::Placed) => {
-                    block.counted_as().name() == name
+            By::Animal if self == Self::Killed && name == PLAYER => true,
+            By::Animal => Kind::named(name).is_some_and(|kind| match self {
+                Self::Caught => kind.swims(),
+                Self::Tamed => kind.is_tamable(),
+                _ => true,
+            }),
+            By::Item => Item::named(name).is_some_and(|item| match (self, item) {
+                (Self::Dug | Self::Placed, Item::Block(block)) => block.counted_as().name() == name,
+                (Self::Dug, _) => matches!(item, Item::Rock | Item::Stick),
+                (Self::Placed, _) => {
+                    matches!(item, Item::Rock | Item::Stick | Item::Keel) || SledKind::of(item).is_some()
                 }
-                item => item.is_some(),
-            },
+                (Self::Crafted, _) => RECIPES.iter().any(|recipe| recipe.makes.0 == item),
+                (Self::Smelted, _) => matches!(item, Item::Ingot(_)),
+                _ => item.food().is_some(),
+            }),
             By::Way => WAYS.contains(&name),
         }
     }
@@ -206,7 +216,6 @@ impl Goes {
 impl Sim {
     /// Count the tick that just passed for a player who's up, and how far they got in it.
     pub(crate) fn count_tick(&mut self) {
-        self.stats.add(Stat::Played, TICK.into());
         let went = self.went(self.player.previous_pos);
         // Their body stays where it is while they fly around.
         if went == Vec2::ZERO || self.player.is_spectating() {
@@ -226,6 +235,11 @@ impl Sim {
                 self.stats.add_of(Stat::Around, way, 1.0);
             }
         }
+    }
+
+    /// Everyone played for another tick. A night that they sleep through passes in many of those, and isn't counted.
+    pub(crate) fn count_played(&mut self) {
+        self.each_up(|sim| sim.stats.add(Stat::Played, TICK.into()));
     }
 
     fn went(&self, from: Point) -> Vec2 {
@@ -254,7 +268,7 @@ mod tests {
     use super::*;
     use crate::damage::Harm;
     use crate::food::{Batch, Holder, Stored};
-    use crate::{Action, Animal, Block, Input, Metal, Move, PlayerId, RECIPES, made};
+    use crate::{Action, Animal, Block, Input, Metal, Move, PlayerId, made};
     use glam::Vec3;
 
     #[test]
@@ -324,7 +338,6 @@ mod tests {
         (0..60).for_each(|_| sim.tick(&ahead));
         let walked = sim.stats.total(Stat::Walked, None);
         assert!((1.0..6.0).contains(&walked), "{walked}");
-        assert!((sim.stats.total(Stat::Played, None) - 1.0).abs() < 0.1);
         assert!(sim.treks.iter().any(|trek| trek.at != 0.0));
         sim.respawn();
         assert_eq!(sim.treks, <[Trek; 2]>::default());
@@ -381,6 +394,25 @@ mod tests {
         [(ground, Block::Stone), (at, Block::Air)].into_iter().for_each(|(p, block)| sim.world.set(p, block));
         sim.place(Block::IceLayer1, crate::hands::Target { pos: ground, front: at });
         assert_eq!((sim.stats.total(Stat::Placed, Some(ice.name())), sim.inventory.count(ice)), (5.0, 0));
+        sim.world.set(at, Block::Air);
+        sim.inventory.add(Item::Sled, 1);
+        sim.place_sled(crate::hands::Target { pos: ground, front: at }, SledKind::Sled);
+        assert_eq!((sim.stats.total(Stat::Placed, Some("sled")), sim.sleds.len()), (1.0, 1));
+    }
+
+    #[test]
+    fn what_never_happens_is_no_goal() {
+        for (stat, can, cannot) in [
+            (Stat::Placed, "sled", "wool"),
+            (Stat::Placed, "keel", "barley grain"),
+            (Stat::Smelted, "iron ingot", "stick"),
+            (Stat::Crafted, "bow", "rotten food"),
+            (Stat::Eaten, "flatbread", "saddle"),
+            (Stat::Caught, "pike", "bear"),
+            (Stat::Tamed, "wolf", "pike"),
+        ] {
+            assert!(stat.is_of(can) && !stat.is_of(cannot), "{stat:?}");
+        }
     }
 
     #[test]
