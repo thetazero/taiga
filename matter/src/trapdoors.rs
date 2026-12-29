@@ -1,7 +1,6 @@
 //! Flaps for animals, and trapdoors: lids that are level with the floor they're in. They hang on one side of their cell, and swing down to it.
 
 use crate::Block;
-use crate::block::WAYS;
 use crate::shape::Part;
 use glam::{IVec3, Vec3};
 
@@ -39,16 +38,15 @@ impl Trapdoor {
 
     fn block(self) -> Block {
         let first = if self.open { Block::OpenTrapdoor } else { Block::Trapdoor };
-        let i = WAYS.iter().position(|&way| way == self.hinge).expect("it's one of the four ways");
-        first.plus(i as u8)
+        first.put_to(self.hinge)
     }
 }
 
 impl Block {
     /// How it is, if it's a trapdoor.
     pub fn trapdoor(self) -> Option<Trapdoor> {
-        let i = usize::from(self.in_spruce().nth(Block::Trapdoor, Block::OpenTrapdoorWest)?);
-        Some(Trapdoor { hinge: WAYS[i % WAYS.len()], open: i >= WAYS.len() })
+        let of = |first, open| Some(Trapdoor { hinge: self.in_spruce().way_from(first)?, open });
+        of(Block::Trapdoor, false).or_else(|| of(Block::OpenTrapdoor, true))
     }
 
     pub fn is_flap(self) -> bool {
@@ -63,11 +61,6 @@ impl Block {
         self.trapdoor().is_some_and(|t| !t.open)
     }
 
-    /// The same trapdoor, with its hinges on that side. Anything else is as it is.
-    pub fn hinged_on(self, hinge: IVec3) -> Self {
-        self.trapdoor().map_or(self, |t| self.in_its_wood(|_| Trapdoor { hinge, ..t }.block()))
-    }
-
     /// The same, open if it's shut, and the other way around.
     pub fn swung(self) -> Option<Self> {
         self.trapdoor().map(|t| Trapdoor { open: !t.open, ..t }.block())
@@ -77,13 +70,14 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::WAYS;
     use crate::wood::Wood;
 
     #[test]
     fn they_know_their_hinges() {
         for way in WAYS {
             for lid in [Block::Trapdoor, Block::LarchTrapdoor] {
-                let hung = lid.hinged_on(way);
+                let hung = lid.put_to(way);
                 assert_eq!(hung.trapdoor(), Some(Trapdoor { hinge: way, open: false }));
                 assert_eq!(hung.toggled().and_then(Block::trapdoor), Some(Trapdoor { hinge: way, open: true }));
                 assert_eq!(hung.toggled().map(Block::as_carried), Some(lid));

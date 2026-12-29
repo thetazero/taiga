@@ -557,7 +557,7 @@ mod tests {
                 light.get(above_ground(p.x, p.y, p.z)).sky
             };
             assert_eq!(inside(Block::Air), 0.0, "{block:?}");
-            let turned = inside(block.up_to(way.cross(IVec3::Y)));
+            let turned = inside(block.put_to(way.cross(IVec3::Y)));
             assert!(turned > 0.7, "{block:?}: {turned}");
         }
     }

@@ -1444,12 +1444,12 @@ impl Sim {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
             // It faces the player.
-            _ if block.is_chair() => block.backed_to(self.player.way()),
+            _ if block.is_chair() => block.put_to(self.player.way()),
             // Against the wall that's looked at, or else across from the player.
             _ if block.trapdoor().is_some() || block.shelf().is_some() => {
                 let on = target.pos - target.front;
                 let on = if replaces || on.y != 0 || on == IVec3::ZERO { self.player.way() } else { on };
-                if block.shelf().is_some() { block.shelf_on(on) } else { block.hinged_on(on) }
+                block.put_to(on)
             }
             _ if block.rails().is_some() => block.rails_along(self.player.way()),
             // Axles go on from the side of what they're placed against, or else away from the player.

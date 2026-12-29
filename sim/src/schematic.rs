@@ -384,7 +384,7 @@ mod tests {
         put(1, 1, 3, Block::Rack);
         put(2, 1, 3, Block::Crate);
         put(3, 1, 3, Block::LitCampfire);
-        put(4, 1, 3, Block::BirchShelf.shelf_on(IVec3::Z));
+        put(4, 1, 3, Block::BirchShelf.put_to(IVec3::Z));
         put(3, 2, 1, Block::LitTorchNorth);
         put(4, 0, 1, Block::Soil);
         put(4, 1, 1, Block::Barley2);
@@ -450,7 +450,7 @@ mod tests {
                 assert_eq!(new.crates[&to(x, 1, 3)], old.crates[&(floor + IVec3::new(x, 1, 3))]);
             }
             let way = spin(IVec3::Z, turns);
-            assert_eq!(at(4, 1, 3), Block::BirchShelf.shelf_on(way));
+            assert_eq!(at(4, 1, 3), Block::BirchShelf.put_to(way));
             assert_eq!(new.tables[&to(4, 1, 3)], old.tables[&(floor + IVec3::new(4, 1, 3))]);
             assert_eq!(new.engines[&to(1, 5, 1)], Engine::new(way, 70.0));
             assert_eq!((at(3, 1, 3), new.fires[&to(3, 1, 3)]), (Block::LitCampfire, 500.0));
