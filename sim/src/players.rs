@@ -16,12 +16,14 @@ use crate::player::Input;
 use crate::ranks::Sorts;
 use crate::shape::in_snow;
 use crate::sleds::Puller;
+use crate::stats::{Stats, Trek};
 use crate::{
     Action, Character, ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, TICK, Vitals,
     Waypoint, vitals,
 };
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
@@ -193,6 +195,9 @@ own! {
     waypoints: Vec<Waypoint> = Vec::new(),
     deaths: Vec<IVec2> = Vec::new(),
     times_died: u32 = 0,
+    stats: Stats = Stats::default(),
+    treks: [Trek; 2] = Default::default(),
+    earned: BTreeSet<String> = BTreeSet::new(),
     steps: Vec<Step> = Vec::new(),
     /// Whether their client says what they place, dig and hit, so it's not for the server to find out.
     told_uses: bool = false,

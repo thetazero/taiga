@@ -10,6 +10,7 @@ use roll::{RollNews, RollTold};
 #[cfg(test)]
 pub(crate) use told::NewsKnown;
 
+use crate::advancements::Feats;
 use crate::air::Near;
 use crate::atlas::{SheetNews, SheetPlace};
 use crate::bees::Hive;
@@ -243,6 +244,12 @@ const _: fn(Sim) = |sim| {
         populations: _,
         // The server says these to everyone.
         deaths_of_tame: _,
+        just_earned: _,
+        // See `Question::Stats`.
+        stats: _,
+        earned: _,
+        advancements: _,
+        treks: _,
     } = sim;
 };
 
@@ -318,6 +325,8 @@ pub enum Question {
     /// What's on some sheets of the map, no more than `MOST_SHEETS`, if it's not as it was by these numbers: those that the
     /// last `SheetNews` came with, or 0.
     Map(Vec<(SheetPlace, u64)>),
+    /// What the player has done, and the advancements that they have.
+    Stats,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -331,6 +340,7 @@ pub enum Answer {
     RunningWater(Vec<(IVec3, f32)>),
     Bed(Option<IVec3>),
     Map(Vec<SheetNews>),
+    Stats(Feats),
 }
 
 impl Sim {
@@ -356,6 +366,7 @@ impl Sim {
             }
             Question::RunningWater => Answer::RunningWater(self.world.running_water(self.player.pos)),
             Question::Bed => Answer::Bed(self.bed()),
+            Question::Stats => Answer::Stats(self.feats()),
             Question::Map(ref known) => Answer::Map(self.world.chunks.atlas.news(known)),
         }
     }

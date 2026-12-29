@@ -1,0 +1,26 @@
+{
+  "announce": true,
+  "advancements": [
+    {"name": "Out for a walk", "when": [{"stat": "walked", "reaches": 1000}]},
+    {"name": "Hands off", "when": [{"stat": "crafted", "of": "stone pick", "reaches": 1}]},
+    {"name": "First hunt", "when": [{"stat": "killed", "reaches": 1}]},
+    {"name": "Gone fishing", "when": [{"stat": "caught", "reaches": 1}]},
+    {"name": "Our daily bread", "when": [{"stat": "eaten", "of": "flatbread", "reaches": 1}]},
+    {"name": "Best friends", "when": [{"stat": "tamed", "reaches": 1}]},
+    {"name": "Copper Age", "when": [{"stat": "smelted", "of": "copper ingot", "reaches": 1}]},
+    {"name": "Iron Age", "when": [{"stat": "smelted", "of": "iron ingot", "reaches": 1}]},
+    {"name": "Age of steel", "when": [{"stat": "smelted", "of": "steel ingot", "reaches": 1}]},
+    {"name": "Snowed in no more", "when": [{"stat": "winters survived", "reaches": 1}]},
+    {"name": "Ahoy", "when": [{"stat": "boated", "reaches": 1000}]},
+    {"name": "Fresh tracks", "when": [{"stat": "skied", "reaches": 1000}]},
+    {"name": "Moose rider", "when": [{"stat": "ridden", "reaches": 1000}]},
+    {"name": "All aboard", "when": [{"stat": "driven", "reaches": 1000}]},
+    {"name": "Leader of the pack", "when": [{"stat": "tamed", "of": "wolf", "reaches": 3}]},
+    {"name": "Master builder", "when": [{"stat": "placed", "reaches": 5000}]},
+    {"name": "Marathon", "when": [{"stat": "walked", "reaches": 42195}]},
+    {"name": "Bear with me", "when": [{"stat": "killed", "of": "bear", "reaches": 1}]},
+    {"name": "Dragon slayer", "when": [{"stat": "killed", "of": "ice dragon", "reaches": 1}]},
+    {"name": "Around the world", "when": [{"stat": "around the world", "of": "north to south", "reaches": 1}]},
+    {"name": "The other way around", "when": [{"stat": "around the world", "of": "east to west", "reaches": 1}]}
+  ]
+}

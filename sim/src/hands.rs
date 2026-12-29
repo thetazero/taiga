@@ -17,6 +17,7 @@ use crate::players::Motion;
 use crate::shape::Part;
 use crate::sleds::{SledKind, SledPart};
 use crate::sound::Material;
+use crate::stats::{Stat, Stats};
 use crate::tame::AnimalClick;
 use crate::vitals::Vitals;
 use crate::{Block, Bush, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
@@ -204,7 +205,13 @@ impl Hands {
 
     /// Go on eating what's `in_hand`, which is none if the button isn't held for that. Returns how that sounds, once for each
     /// piece.
-    fn eat(&mut self, in_hand: Option<Item>, inventory: &mut Inventory, vitals: &mut Vitals) -> Option<Sound> {
+    fn eat(
+        &mut self,
+        in_hand: Option<Item>,
+        inventory: &mut Inventory,
+        vitals: &mut Vitals,
+        stats: &mut Stats,
+    ) -> Option<Sound> {
         let (item, was) = self.eating.take().filter(|&(item, _)| in_hand == Some(item))?;
         let time = was + TICK;
         // Float sums fall a little short.
@@ -215,6 +222,7 @@ impl Hands {
             if count == 0 || !inventory.take(item, count) {
                 return None;
             }
+            stats.add_of(Stat::Eaten, item.name(), count.into());
             let fills = Vitals::filled_by(kcal * count as f32);
             vitals.food = (vitals.food + fills).min(100.0);
             if let Some(empty) = item.emptied() {
@@ -501,7 +509,7 @@ impl Sim {
         let off_hand = self.hands.eats_from_off_hand;
         let in_hand = if off_hand { self.inventory.off_hand() } else { self.inventory.held() };
         let in_hand = in_hand.filter(|_| input.use_held && !input.dig);
-        if let Some(sound) = self.hands.eat(in_hand, &mut self.inventory, &mut self.vitals) {
+        if let Some(sound) = self.hands.eat(in_hand, &mut self.inventory, &mut self.vitals, &mut self.stats) {
             self.make_noise(sound, self.player.eye(1.0));
         }
         let chewed = CHEW_FROM + CHEW_TIME * CHEWS;
@@ -864,6 +872,9 @@ impl Sim {
             Load::Nothing => {
                 self.sound_broken(dug, pos);
                 self.dig_out(pos);
+                // However deep it lay.
+                let dug = if dug.is_snow() { Block::Snow1 } else { dug.upright() };
+                self.stats.add_of(Stat::Dug, dug.name(), 1.0);
             }
         }
         if let Some(tool) = tool {
@@ -1301,6 +1312,7 @@ impl Sim {
     fn place(&mut self, block: Block, target: Target) {
         let way = self.engine_way(self.place_at(target));
         let Some((pos, placed)) = self.put(block, target) else { return };
+        self.stats.add_of(Stat::Placed, block.placed_from().name(), 1.0);
         if block.engine().is_some() {
             self.engines.insert(pos, Engine::new(way, 0.0));
         }
@@ -1677,7 +1689,7 @@ mod tests {
             (Hands::default(), Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
         inventory.add(small, 7);
         hands.eating = Some((small, EAT_TIME));
-        hands.eat(Some(small), &mut inventory, &mut vitals);
+        hands.eat(Some(small), &mut inventory, &mut vitals, &mut Stats::default());
         assert_eq!(inventory.count(small), 2);
         assert_eq!(vitals.food, 50.0 + Vitals::filled_by(5.0 * small.food().unwrap()));
     }
@@ -1713,8 +1725,9 @@ mod tests {
             let (mut inventory, mut vitals) = (Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
             inventory.add(item, 1);
             let ticks = (1.5 / TICK) as u32;
-            let heard: Vec<_> =
-                (0..ticks).filter_map(|_| hands.eat(inventory.held(), &mut inventory, &mut vitals)).collect();
+            let heard: Vec<_> = (0..ticks)
+                .filter_map(|_| hands.eat(inventory.held(), &mut inventory, &mut vitals, &mut Stats::default()))
+                .collect();
             assert_eq!((heard, inventory.held()), (vec![Sound::Eat], left));
             assert!(inventory.count(item) == 0 && vitals.food > 50.0 + feeds);
         }

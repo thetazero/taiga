@@ -9,6 +9,7 @@ use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
 use crate::sound::Sound;
 use crate::spiders::KILLED_BY_SPIDER;
+use crate::stats::{PLAYER, Stat};
 use crate::tally::Why;
 use crate::vitals::{self, AGED, BURNED, FELL, FROZE, STARVED};
 use crate::{Inventory, Point, Sim, TICK, TICK_RATE};
@@ -224,6 +225,9 @@ impl Sim {
             && id != self.id
         {
             self.killer = self.someone(id).map(|p| called(p.character).into());
+            if self.vitals.health <= 0.0 {
+                self.as_player(id, |sim| sim.stats.add_of(Stat::Killed, PLAYER, 1.0));
+            }
         }
         self.player.velocity += harm.push;
         let sound = match harm.by {
@@ -241,6 +245,9 @@ impl Sim {
             animal.blame(harm.by.who(), from);
         }
         if animal.is_dead() {
+            if let By::Player(id) = harm.by {
+                self.as_player(id, |sim| sim.stats.add_of(Stat::Killed, animal.kind.name(), 1.0));
+            }
             let killer = match harm.by {
                 By::Player(id) => self.someone(id).map(|p| called(p.character).into()),
                 _ => None,

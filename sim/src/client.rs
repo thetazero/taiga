@@ -2857,7 +2857,8 @@ mod tests {
     }
 
     fn serve_at(port: u16, start: Start, guard: Guard) -> (Host, String) {
-        let host = Host::start(start, 2, port, guard, crate::MOST_PUBLIC, None).unwrap();
+        let host =
+            Host::start(start, 2, port, guard, crate::MOST_PUBLIC, crate::Advancements::default(), None).unwrap();
         host.ready().unwrap();
         let port = host.address.rsplit_once(':').unwrap().1.to_string();
         (host, format!("127.0.0.1:{port}"))

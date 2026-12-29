@@ -38,6 +38,7 @@ use crate::ranks::Sorts;
 use crate::saplings;
 use crate::skies::{self, Skies};
 use crate::sleds::{Puller, SledKind};
+use crate::stats::{Stat, Trek};
 use crate::store::{Shelf, tell_left_out};
 use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
@@ -302,6 +303,7 @@ fn stored(s: &food::Stored) -> Stored {
         charcoal: s.charcoal,
         temperature: s.temperature,
         from_ore: s.from_ore,
+        smelted: s.smelted,
     }
 }
 
@@ -925,6 +927,7 @@ fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
         charcoal: s.charcoal,
         temperature: s.temperature,
         from_ore: s.from_ore,
+        smelted: s.smelted,
         ..food::Stored::new(item)
     };
     s.batches.iter().for_each(|b| stored.pile.add(food::Batch { rot: b.rot, count: b.count }));
@@ -1001,7 +1004,7 @@ macro_rules! shared {
 
 shared! {
     pos yaw pitch falling health warmth food death killer died_at winters won bed inventory selected called waypoints
-    deaths times_died
+    deaths times_died stats treks earned
 }
 
 /// What's saved of any player. Also returns all that they have. There may have been no room for some of it.
@@ -1029,8 +1032,15 @@ fn guest(p: &Person) -> (Guest, Inventory) {
         waypoints: waypoints(&p.waypoints),
         deaths: p.deaths.clone(),
         times_died: Some(p.times_died),
+        stats: p.stats.rows().map(|(stat, of, count)| counted(stat, of, count)).collect(),
+        treks: p.treks.iter().map(|t| DVec3::new(t.at, t.from, t.to)).collect(),
+        earned: p.earned.iter().cloned().collect(),
     };
     (guest, inventory)
+}
+
+fn counted(stat: Stat, of: &str, count: f64) -> Counted {
+    Counted { stat: stat.name().into(), of: of.to_string().into(), count }
 }
 
 /// At least as often as it's on their map, if it wasn't counted yet.
@@ -1057,6 +1067,15 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     p.waypoints = g.waypoints.iter().map(waypoint).collect();
     p.deaths = g.deaths.clone();
     p.times_died = times_died(g);
+    for Counted { stat, of, count } in &g.stats {
+        if let Some(stat) = Stat::named(stat)
+            && (of.is_empty() || stat.is_of(of))
+        {
+            p.stats.add_row(stat, of, *count);
+        }
+    }
+    p.treks.iter_mut().zip(&g.treks).for_each(|(trek, t)| *trek = Trek { at: t.x, from: t.y, to: t.z });
+    p.earned = g.earned.iter().cloned().collect();
     p
 }
 
@@ -1175,6 +1194,9 @@ mod tests {
             }],
             deaths: vec![at.truncate()],
             times_died: Some(3),
+            stats: vec![counted(Stat::Walked, "", 12.5), counted(Stat::Killed, "deer", 2.0)],
+            treks: vec![DVec3::new(1.0, -2.0, 3.0), DVec3::ZERO],
+            earned: vec!["Ahoy".into()],
             fires: vec![Fire { at, fuel: 100.0 }],
             engines: vec![],
             torches: vec![Torch { at, kind: n("torch"), left: 50.0, lit: true }],

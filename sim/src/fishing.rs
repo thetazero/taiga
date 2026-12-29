@@ -6,6 +6,7 @@ use crate::food::Batch;
 use crate::heading;
 use crate::players::PlayerId;
 use crate::species::Food;
+use crate::stats::Stat;
 use crate::{CHEST_FROM, Inventory, Item, ON_CURSOR, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -327,6 +328,7 @@ impl Sim {
         {
             // It took the bait, and hangs there instead.
             self.animals.all[i].health = 0.0;
+            self.stats.add_of(Stat::Caught, self.animals.all[i].kind.name(), 1.0);
             (line.on, line.caught) = (None, true);
         }
         self.hands.swing = Some(0.0);

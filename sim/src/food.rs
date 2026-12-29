@@ -5,6 +5,7 @@
 use crate::boats::BoatPart;
 use crate::fires::Fire;
 use crate::sleds::SledPart;
+use crate::stats::Stat;
 use crate::torus::off;
 use crate::{Block, Heat, Inventory, Item, Metal, Point, Sim, Weather, World};
 use glam::{IVec3, Vec3};
@@ -292,6 +293,9 @@ impl Sim {
         // The bad food is the oldest, so it comes out first.
         let taken = stored.pile.take(stored.pile.rotten().saturating_add(count));
         let (item, worn) = (stored.item, stored.take_wear());
+        let smelted = stored.smelted.min(taken.iter().map(|batch| batch.count).sum());
+        stored.smelted -= smelted;
+        self.stats.add_of(Stat::Smelted, item.name(), smelted.into());
         self.put_stored(holder, stored);
         for batch in taken {
             let becomes = if item.keeps().is_some() && batch.rot >= 1.0 { item.gone_bad() } else { item };

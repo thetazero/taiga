@@ -68,6 +68,9 @@ taiga_chunks::saved! {
         deaths: Vec<IVec2>,
         /// Older saves don't say.
         times_died: Option<u32>,
+        stats: Vec<Counted>,
+        treks: Vec<DVec3>,
+        earned: Vec<String>,
         fires: Vec<Fire>,
         engines: Vec<Engine>,
         torches: Vec<Torch>,
@@ -141,7 +144,13 @@ taiga_chunks::saved! {
         deaths: Vec<IVec2>,
         /// Older saves don't say.
         times_died: Option<u32>,
+        stats: Vec<Counted>,
+        treks: Vec<DVec3>,
+        earned: Vec<String>,
     }
+
+    /// How much there is of a stat. `of` is empty if it isn't counted by anything.
+    Counted { stat: Name, of: Name, count: f64, }
 
     Slots { slots: Vec<Slot>, old: Vec<OldFood>, }
     Slot { slot: u32, item: Name, count: u32, worn: u32, bait: Option<OldFood>, }
@@ -178,6 +187,7 @@ taiga_chunks::saved! {
         temperature: f32,
         /// Whether it hasn't cooled since it was.
         from_ore: bool,
+        smelted: u32,
     }
     Batch { rot: f32, count: u32, }
     Chest { at: IVec3, items: Slots, room: Option<f32>, }

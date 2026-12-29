@@ -125,12 +125,12 @@ mod tests {
 
         fn press(&mut self, button: Button, slot: usize, shift: bool) {
             let step = self.clicks.press(&self.inventory, button, Some(slot), shift, self.now);
-            step.into_iter().for_each(|step| step.make(&mut self.inventory));
+            step.into_iter().for_each(|step| drop(step.make(&mut self.inventory)));
         }
 
         fn release(&mut self, button: Button, slot: usize) {
             let step = self.clicks.release(button, Some(slot));
-            step.into_iter().for_each(|step| step.make(&mut self.inventory));
+            step.into_iter().for_each(|step| drop(step.make(&mut self.inventory)));
         }
 
         fn counts(&self) -> [u32; 4] {

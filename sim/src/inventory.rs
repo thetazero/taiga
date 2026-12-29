@@ -776,9 +776,16 @@ impl Inventory {
         true
     }
 
-    /// As often as there's enough for, and room for what's made.
-    pub fn craft_all(&mut self, recipe: &Recipe) {
-        while self.craft(recipe) && self.has_room_for(recipe.makes.0) {}
+    /// As often as there's enough for, and room for what's made. Returns how often that was.
+    pub fn craft_all(&mut self, recipe: &Recipe) -> u32 {
+        let mut times = 0;
+        while self.craft(recipe) {
+            times += 1;
+            if !self.has_room_for(recipe.makes.0) {
+                break;
+            }
+        }
+        times
     }
 
     /// Take something that's carried in hand: from the hotbar, or else it's moved there first. Returns whether there's any.
