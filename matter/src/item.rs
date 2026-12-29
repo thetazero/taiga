@@ -114,6 +114,8 @@ pub enum Item {
     WoolSweater,
     WoolTrousers,
     FeltBoots,
+    /// With a pale lantern on it. Nobody knows how to make one anymore.
+    MinersHelmet,
     /// Worn instead of boots, to glide over snow: see `skis` in `sim`.
     Skis,
     /// Out of nests.
@@ -123,6 +125,8 @@ pub enum Item {
     RoastDragonEgg,
     /// A comb of it, out of bees' nests.
     Honey,
+    /// Heals whoever drinks it. It's only ever found.
+    WeakPotion,
     /// What those combs are built of.
     Wax,
     /// Of clay, to be fired into a pot.
@@ -228,12 +232,14 @@ impl Item {
             Item::WoolSweater => "wool sweater",
             Item::WoolTrousers => "wool trousers",
             Item::FeltBoots => "felt boots",
+            Item::MinersHelmet => "miner's helmet",
             Item::Skis => "skis",
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
             Item::DragonEgg => "dragon egg",
             Item::RoastDragonEgg => "roast dragon egg",
             Item::Honey => "honey",
+            Item::WeakPotion => "weak health potion",
             Item::Wax => "wax",
             Item::UnfiredPot => "unfired pot",
             Item::Bucket => "copper bucket",
@@ -323,12 +329,14 @@ impl Item {
             Item::WoolSweater,
             Item::WoolTrousers,
             Item::FeltBoots,
+            Item::MinersHelmet,
             Item::Skis,
             Item::Egg,
             Item::RoastEgg,
             Item::DragonEgg,
             Item::RoastDragonEgg,
             Item::Honey,
+            Item::WeakPotion,
             Item::Wax,
             Item::UnfiredPot,
             Item::Bucket,
@@ -363,7 +371,8 @@ impl Item {
 
     /// Whether it doesn't stack, as tools and clothes don't: each wears by itself.
     pub fn is_single(self) -> bool {
-        let is_other = matches!(self, Item::Bow | Item::FishingRod | Item::Shears | Item::Skis | Item::Armor(_));
+        let is_worn = matches!(self, Item::Skis | Item::MinersHelmet | Item::Armor(_));
+        let is_other = is_worn || matches!(self, Item::Bow | Item::FishingRod | Item::Shears);
         self.tool().is_some() || is_other || self.clothes().is_some()
     }
 
@@ -415,6 +424,16 @@ impl Item {
             _ if let Some((kind, _)) = self.torch() => Some(kind.lasts()),
             _ => self.tool_lasts(),
         }
+    }
+
+    /// How much health it gives back to whoever drinks it, in percent, if it does.
+    pub fn heals(self) -> Option<f32> {
+        (self == Item::WeakPotion).then_some(30.0)
+    }
+
+    /// Whether a player eats or drinks it.
+    pub fn is_eaten(self) -> bool {
+        self.food().is_some() || self.heals().is_some()
     }
 
     /// How many kcal a player gets from it.
@@ -615,7 +634,7 @@ macro_rules! metal_tools {
         }),*]
     };
     ($metal:ident) => {
-        metal_tools!($metal: Axe Pick Shovel Hoe Spear Knife Sword)
+        metal_tools!($metal: Axe Pick Shovel Hoe Spear Knife Sword ClimbingPick)
     };
 }
 
@@ -968,3 +987,16 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Boats, makes: (Item::WoodPanel, 1), needs: &[(Any(&PLANKS), 1), (One(Item::Fiber), 1)] },
     Recipe { group: Group::Boats, makes: (Item::Seat, 1), needs: &[(Any(&PLANKS), 1), (One(Item::Stick), 2)] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DAY;
+
+    #[test]
+    fn a_fire_of_four_logs_or_as_much_in_sticks_lasts_a_night() {
+        let lasts = |item: Item, count: f32| f64::from(item.fuel().unwrap() * count);
+        let logs = lasts(Item::Block(Block::SpruceLog), 4.0);
+        assert!(logs >= DAY / 2.0 && lasts(Item::Stick, 32.0) == logs, "{logs}");
+    }
+}

@@ -66,7 +66,7 @@ fn find_material(block: Block) -> Option<Material> {
         Block::Clay => (0.15, 150.0),
         // They hold as much heat as stone, but keep it in better.
         Block::ClayBricks => (0.4, 250.0),
-        Block::StoneBricks => (0.8, 250.0),
+        Block::StoneBricks | Block::CrackedStoneBricks => (0.8, 250.0),
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
         _ if block.is_leaves() => (1.1, 20.0),
@@ -133,5 +133,12 @@ mod tests {
         for (thatch, planks) in [(Block::ThatchStairs, Block::Stairs), (Block::ThatchSlab, Block::Slab)] {
             assert!(keeps(thatch) > 1.3 * keeps(planks), "{thatch:?}");
         }
+    }
+
+    #[test]
+    fn bricks_hold_more_heat_than_planks_and_keep_it_in_better_than_stone() {
+        let [bricks, planks, stone] = [Block::ClayBricks, Block::Planks, Block::Stone].map(|b| material(b).unwrap());
+        assert!(bricks.mass > 2.0 * planks.mass && bricks.mass >= stone.mass);
+        assert!(bricks.resistance() > stone.resistance());
     }
 }

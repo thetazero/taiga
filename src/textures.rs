@@ -214,6 +214,7 @@ layers! {
     PaleGlow,
     ClayBricks,
     StoneBricks,
+    CrackedStoneBricks,
     Glass,
     DarkEarth,
     LushGrassTop,
@@ -364,9 +365,9 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 
 /// The boards of planks, shingles, thatch, the cracks in clay and the pieces in coal seams run on from block to block, so
 /// those have a picture for each of this many blocks across and down, after which they repeat. So do copper and iron ore,
-/// for their lumps not to be the same in each, and the fur of rugs.
+/// for their lumps not to be the same in each, the fur of rugs, and stone bricks that are each cracked in their own way.
 const RUN: i32 = 4;
-const RUNNING: [Layer; 16] = [
+const RUNNING: [Layer; 17] = [
     Planks,
     Clay,
     CopperOre,
@@ -383,6 +384,7 @@ const RUNNING: [Layer; 16] = [
     DeadShingles,
     RugFur,
     Thatch,
+    CrackedStoneBricks,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -431,6 +433,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Clay => Clay,
         Block::ClayBricks => ClayBricks,
         Block::StoneBricks => StoneBricks,
+        Block::CrackedStoneBricks => CrackedStoneBricks,
         Block::Glass => Glass,
         Block::Bellows => pick(Planks, Bellows, Planks),
         _ if block.in_engine() => Steel,
@@ -590,7 +593,7 @@ pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
     let runs = matches!(block, Block::Clay | Block::CopperOre | Block::IronOre | Block::CoalSeam | Block::Rug)
         || block.is_planks()
         || block.is_shingles()
-        || block == Block::Thatch;
+        || matches!(block, Block::Thatch | Block::CrackedStoneBricks);
     let first = layer(block, 0);
     let nth = RUNNING.iter().position(|&running| runs && running as u16 == first)? as i32;
     let rest = LAYERS.len() as i32 + (RUN * RUN - 1) * nth;
@@ -1036,6 +1039,10 @@ const ICONS: &[(Item, [&str; 8])] = &[
     ),
     (Item::Saddle, ["", " h    hh", " HhhhHH ", " HHHHHH ", " hHHHHh ", "  HHHH  ", "  h  h  ", "  bb bb "]),
     (Item::Fat, ["", "   WWW  ", "  WWcWW ", " WcWWWWc", " WWWWcWc", "  cWWWc ", "   ccc  ", ""]),
+    (
+        Item::WeakPotion,
+        ["  bBBb  ", "   WW   ", "   WW   ", "  WWWW  ", " WrrrrW ", " WrRrrW ", " WrrrrW ", "  WWWW  "],
+    ),
     (Item::Bone, ["     WW ", "     WWW", "    WWWW", "   Wc W ", " W Wc   ", "WWWc    ", "WWWW    ", " cW     "]),
     (
         Item::Berries(Berry::Blueberry),
@@ -1154,6 +1161,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         [" WWWWWW ", " cTcTcT ", " cccccc ", " Tc  cT ", " cT  Tc ", " Tc  cT ", " cc  cc ", " WW  WW "],
     ),
     (Item::FeltBoots, ["", " TT  TT ", " cc  cc ", " cc  cc ", " cc  cc ", " ccc ccc", " TTT TTT", ""]),
+    (Item::MinersHelmet, ["", "", "  AAAA  ", " AA??SS ", " AS??Ss ", " SSSSSs ", "SSSSSSss", ""]),
     (Item::Skis, ["  M   M ", " MB  MB ", " MB  MB ", " MB  MB ", " HH  HH ", " MB  MB ", " MB  MB ", " Mb  Mb "]),
     (Item::Charcoal, ["", "    xX  ", "  xXXxx ", " xXxxXx ", " xxXxxxx", "xXxxXXx ", " xxxxx  ", ""]),
     (Item::Cone, ["   BM   ", "  BMbM  ", "  MbMB  ", " BbMBbM ", " MBbMbB ", " bMBbMB ", "  bMbB  ", "   bb   "]),
@@ -1314,6 +1322,10 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Tool(Tool::Knife, _) => KNIFE,
         Item::Tool(Tool::Sword, _) => {
             ["      AS", "     ASs", "    ASs ", " b ASs  ", " bBSs   ", "  bB    ", " bBbb   ", " b      "]
+        }
+        // Its long point droops, and its shaft ends in a spike.
+        Item::Tool(Tool::ClimbingPick, _) => {
+            ["  AASS  ", " AS  Ss ", "AS   bSs", "S   bB s", "   bB   ", "  bB    ", " bB     ", "s       "]
         }
         Item::Armor(_) => {
             ["SS    SS", "ASS  SSs", "AASSSSSs", " ASASSs ", " ASASSs ", " ssssss ", " ASSSSs ", "  ssss  "]
@@ -1978,6 +1990,54 @@ fn thatch(seed: u32, x: i32, y: i32) -> [u8; 3] {
     color.map(|c| (c * light).min(255.0) as u8)
 }
 
+/// Stone bricks over `RUN` blocks each way, lying as whole ones do. Most have a thin crack from a joint into them or
+/// through them, some have lost a corner, and a few are whole.
+fn cracked_bricks(seed: u32, x: i32, y: i32) -> [u8; 3] {
+    const LAST: i32 = 6;
+    let size = SIZE as i32;
+    let [r, g, b, _] = pixel(StoneBricks, x % size, y % size);
+    let shade = |light: f32| [r, g, b].map(|c| (f32::from(c) * light).min(255.0) as u8);
+    // As in `StoneBricks`: which of them it is, and where in that.
+    let (row, down) = (y / 8, y % 8);
+    let along = (x + row % 2 * 5) % (RUN * size);
+    let (nth, across, width) = match along % size {
+        at @ 0..9 => (along / size * 2, at, 8),
+        at => (along / size * 2 + 1, at - 9, 6),
+    };
+    if down > LAST || across == width {
+        return [r, g, b];
+    }
+    let random = |i: u32| hash01(seed + i, nth, row);
+    let kind = random(3);
+    let (is_cracked, is_chipped) = ((0.12..0.85).contains(&kind), kind >= 0.6);
+
+    // The crack starts at the joint above or below, and leans to one side.
+    let from_joint = if random(7) < 0.5 { down } else { LAST - down };
+    let length = if random(8) < 0.7 { LAST + 1 } else { 4 + (random(9) * 2.0) as i32 };
+    let lean = if random(5) < 0.5 { 1 } else { -1 };
+    let start = 1 + (random(4) * (width - 2) as f32) as i32;
+    let crack = (1..=from_joint).fold(start, |at, i| match hash01(seed + 6, nth * 8 + i, row) {
+        step if step < 0.5 => at + lean,
+        step if step > 0.92 => at - lean,
+        _ => at,
+    });
+    let has_crack = is_cracked && from_joint < length && (0..width).contains(&crack);
+
+    // How far it is from the corner that's gone.
+    let from_side = if random(10) < 0.5 { across } else { width - 1 - across };
+    let from_corner = from_side + if random(11) < 0.5 { down } else { LAST - down };
+    let gone = 2 + (random(12) * 3.0) as i32;
+    match from_corner - gone {
+        ..-1 if is_chipped => shade(0.58),
+        -1 if is_chipped => shade(0.7),
+        _ if has_crack && across == crack => shade(0.56),
+        // The edges of what broke catch the light.
+        0 if is_chipped => shade(1.1),
+        _ if has_crack && across == crack + 1 => shade(1.1),
+        _ => [r, g, b],
+    }
+}
+
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let seed = seed_of(format_args!("Layer {layer:?}"));
     let fine = hash01(seed, x, y);
@@ -2107,6 +2167,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 shade([r, g, b], edge * (0.94 + 0.16 * hash01(seed + 3, brick, row)))
             }
         }
+        CrackedStoneBricks => cracked_bricks(seed, x, y),
         // Clear, but for its edges and where it glints.
         Glass => match x.min(y).min(15 - x).min(15 - y) {
             0 => rough([176, 198, 200], 0.04),

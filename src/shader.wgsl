@@ -22,11 +22,13 @@ struct Globals {
     // How far along ripples are, in seconds, in x; how much of their leaves birches and larches far away, and saplings, have
     // dropped in y; the texture of the leaves of larches in z; how far up and down hands are seen, as a tangent, in w.
     ripples_and_leaves: vec4f,
-    // The block that's being broken, and how far along that is, 0 to 1.
-    breaking: vec4f,
-    // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 65535; in z,
-    // the first of the four springs; in w, the first of the two saplings that shed their leaves.
+    // How many blocks are being broken in x; the texture of cracks in y; in z, the first of the four springs; in w, the
+    // first of the two saplings that shed their leaves.
     breaking_layers: vec4u,
+    // The blocks that are being broken, and how far along that is, 0 to 1.
+    breaking: array<vec4f, BREAKING>,
+    // In x, the texture of each that crumbles instead of cracking, or none if it's 65535.
+    crumbling: array<vec4u, BREAKING>,
     // How far frost has grown, how strongly the edges of the screen glow, and the screen's size in pixels.
     cold: vec4f,
     // How clearly the player's breath shows, in x, and how far along it is, in y;
@@ -48,7 +50,8 @@ struct Globals {
     globe_unknown: vec4f,
     // The temperature outdoors at the eye, and the height above which it gets colder.
     outdoor_heat: vec4f,
-    // Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at their eyes.
+    // Where torches and pale lanterns in hands are, from the eye, and how bright, 0 to 1, or down to -1 if it's pale light. The
+    // player's own are at their eyes.
     torches: array<vec4f, TORCHES>,
     // Which way the sun is, and how strong a sunrise or sunset is, 0 to 1.
     sun: vec4f,
@@ -948,13 +951,14 @@ fn normal_of(from_eye: vec3f) -> vec3f {
     return select(n, -n, dot(n, from_eye) > 0.0);
 }
 
-// How much firelight reaches something, 0 to 1, with that of torches in hands. They go through walls,
-// which shows only where they aren't seen from the eyes of whoever holds them.
-fn fire_level(level: f32, from_eye: vec3f) -> f32 {
-    var most = level;
-    for (var i = 0; i < 4; i++) {
+// How much firelight and pale light reach something, each 0 to 1, with those of torches and lanterns in hands. They go
+// through walls, which shows only where they aren't seen from the eyes of whoever holds them.
+fn with_hands(lamps: vec2f, from_eye: vec3f) -> vec2f {
+    var most = lamps;
+    for (var i = 0; i < TORCHES; i++) {
         let torch = globals.torches[i];
-        most = max(most, sqrt(torch.w) * 0.9 * max(1.0 - distance(from_eye, torch.xyz) / 12.0, 0.0));
+        let level = sqrt(abs(torch.w)) * 0.9 * max(1.0 - distance(from_eye, torch.xyz) / 12.0, 0.0);
+        most = max(most, select(vec2f(level, 0.0), vec2f(0.0, level), torch.w < 0.0));
     }
     return most;
 }
@@ -962,7 +966,7 @@ fn fire_level(level: f32, from_eye: vec3f) -> f32 {
 // How bright firelight and pale light are on something, from how much of each reaches it. It's squared because the light
 // values were chosen by eye, not linear.
 fn lamplight(lamps: vec2f, from_eye: vec3f) -> vec2f {
-    let level = vec2f(fire_level(lamps.x, from_eye), lamps.y);
+    let level = with_hands(lamps, from_eye);
     return level * level;
 }
 
@@ -1062,28 +1066,39 @@ fn water_thickness(clip: vec4f, from_eye: vec3f) -> f32 {
     return length(from_eye) * max(clip.z / max(depth, 1e-7) - 1.0, 0.0);
 }
 
-fn has_cracked(pixel: vec2i) -> bool {
-    return textureLoad(textures, pixel, globals.breaking_layers.x, 0).a <= globals.breaking.w;
+fn has_cracked(pixel: vec2i, progress: f32) -> bool {
+    return textureLoad(textures, pixel, globals.breaking_layers.y, 0).a <= progress;
 }
 
 // How bright breaking leaves a pixel of a block: 0 if it's gone.
 fn break_apart(in: BlockVertex, normal: vec3f) -> f32 {
     // Just below the surface, so that it's in the block the surface belongs to.
-    let inside = globals.eye + in.from_eye - normal * 0.02 - globals.breaking.xyz;
-    if globals.breaking.w <= 0.0 || any(inside < vec3f(0.0)) || any(inside > vec3f(1.0)) {
+    let under = globals.eye + in.from_eye - normal * 0.02;
+    for (var i = 0u; i < globals.breaking_layers.x; i++) {
+        let inside = under - globals.breaking[i].xyz;
+        if all(inside >= vec3f(0.0)) && all(inside <= vec3f(1.0)) {
+            return broken_by(in, globals.breaking[i].w, globals.crumbling[i].x);
+        }
+    }
+    return 1.0;
+}
+
+// The same for a block that's so far along, and the texture of it that crumbles.
+fn broken_by(in: BlockVertex, progress: f32, crumbling: u32) -> f32 {
+    if progress <= 0.0 {
         return 1.0;
     }
     let pixel = clamp(vec2i(floor(in.uv * 16.0)), vec2i(0), vec2i(15));
-    if globals.breaking_layers.y != 0xffffu {
+    if crumbling != 0xffffu {
         // Not the snow around it.
-        let gone = in.layer == globals.breaking_layers.y && hash(vec2f(pixel) + 0.5) < globals.breaking.w * 0.9;
+        let gone = in.layer == crumbling && hash(vec2f(pixel) + 0.5) < progress * 0.9;
         return select(1.0, 0.0, gone);
     }
-    if has_cracked(pixel) {
+    if has_cracked(pixel, progress) {
         return 0.22;
     }
     // Light catches the lower edge of a crack.
-    if pixel.y > 0 && has_cracked(pixel - vec2i(0, 1)) {
+    if pixel.y > 0 && has_cracked(pixel - vec2i(0, 1), progress) {
         return 1.3;
     }
     return 1.0;

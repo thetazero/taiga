@@ -489,7 +489,6 @@ impl Sim {
                 .map(|l| Lodge {
                     middle: l.middle,
                     out: l.out,
-                    eaten: Some(l.eaten),
                     unfinished: l.unfinished,
                     left: l.left,
                     ..Lodge::default()
@@ -800,13 +799,11 @@ impl Sim {
         }
         let ecology = &mut self.animals.ecology;
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
-            if l.eaten.is_none() && l.shown.is_none() && l.outdated {
+            if l.shown.is_none() && l.outdated {
                 // It was never put into the world.
                 continue;
             }
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
-            let not_there = || l.shown.map_or(0.0, |shown| shown.0 as f32 - l.pile);
-            lodge.eaten = l.eaten.unwrap_or_else(not_there);
             lodge.unfinished = l.unfinished;
             // It looks around once its land is loaded.
             lodge.left = Some(l.left.unwrap_or(state.time));
@@ -1226,10 +1223,8 @@ mod tests {
             lodges: vec![Lodge {
                 middle: at + IVec3::X * 500,
                 out,
-                pile: 2.0,
-                outdated: false,
                 shown: Some((1, 0)),
-                eaten: Some(0.5),
+                outdated: false,
                 unfinished: true,
                 left: Some(300.0),
             }],

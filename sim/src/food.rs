@@ -381,6 +381,22 @@ mod tests {
     }
 
     #[test]
+    fn food_in_a_crate_rots_as_warm_as_it_is_there() {
+        let rotten = |day: f64| {
+            let mut sim = crate::made::sim(1, 1);
+            sim.time = day * DAY;
+            let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+            sim.world.set(p, Block::Crate);
+            let mut meat = Stored::new(RAW);
+            meat.add(Batch { rot: 0.0, count: 4 });
+            sim.crates.insert(p, meat);
+            sim.spoil_food(2.0 * DAY as f32);
+            sim.crates[&p].pile.rotten()
+        };
+        assert_eq!([rotten(1.5), rotten(14.5)], [4, 0], "in summer and in winter");
+    }
+
+    #[test]
     fn torches_go_out_in_crates() {
         assert_eq!(stored(Block::Crate, &[(TORCH, 1), (LIT_TORCH, 1)]), (TORCH, 2));
     }

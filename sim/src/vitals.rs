@@ -1,10 +1,10 @@
-use crate::TICK;
 use crate::animals::{KILLED_BY_BEAR, KILLED_BY_WOLVES};
 use crate::bees::STUNG;
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::spiders::KILLED_BY_SPIDER;
+use crate::{Item, TICK};
 use serde::{Deserialize, Serialize};
 
 /// Without clothes, the player warms up when it feels warmer than this, and gets colder when it doesn't.
@@ -109,6 +109,11 @@ pub fn warming_in_water(water: f32) -> f32 {
 }
 
 impl Vitals {
+    /// Whether something to eat or drink does them any good now.
+    pub(crate) fn have_use_for(&self, item: Item) -> bool {
+        if item.heals().is_some() { self.health < 100.0 } else { self.food < 99.0 }
+    }
+
     /// How much fuller so many kcal make a player, in percent.
     pub(crate) fn filled_by(kcal: f32) -> f32 {
         kcal / FULL * 100.0

@@ -2226,7 +2226,7 @@ mod tests {
                     continue;
                 }
                 let others = [Block::Stone, Block::Fence, Block::Gate, Block::Snow3, block];
-                let across = block.stairs().map(|s| block.up_to(s.way.cross(IVec3::Y)));
+                let across = block.stairs().map(|s| block.put_to(s.way.cross(IVec3::Y)));
                 for other in others.into_iter().chain(across).filter(|b| b.to_other_half().is_none()) {
                     // By itself, it's the same whatever else there is.
                     for places in PLACES.into_iter().filter(|places| !places.is_empty() || other == Block::Stone) {
@@ -2270,7 +2270,7 @@ mod tests {
                 let is_rest = |b: &&Block| b.bed().is_some_and(|b| b.way == bed.way && b.is_head != bed.is_head);
                 (bed.to_other, *Block::ALL.iter().find(is_rest).unwrap())
             });
-            let rest = rest.or(block.large_bed().map(|to| (to, Block::of_large_bed(-to))));
+            let rest = rest.or(block.large_bed().map(|to| (to, Block::LargeBed.put_to(-to))));
             let beside = places.iter().map(|&to| (to, other)).filter(|b| rest.is_none_or(|r| r.0 != b.0));
             for (q, other) in beside.chain(rest).map(|(to, other)| (p + to, other)) {
                 chunk.set(q.x, q.y, q.z, other);

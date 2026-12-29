@@ -169,7 +169,7 @@ mod tests {
     #[test]
     fn it_turns_with_its_wood() {
         for back in WAYS {
-            let chair = Block::BirchChair.backed_to(back);
+            let chair = Block::BirchChair.put_to(back);
             assert_eq!((chair.chair(), chair.as_carried()), (Some(back), Block::BirchChair));
         }
     }

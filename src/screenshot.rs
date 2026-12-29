@@ -87,7 +87,7 @@ pub struct Options {
     grass: Option<f64>,
     /// How far along digging what's looked at is, 0 to 1.
     dig: Option<f32>,
-    /// Seconds that the player walks ahead at the end, as up a ladder.
+    /// Seconds that the player walks ahead at the end, as up a ladder, or up a face with climbing picks.
     walk: Option<f32>,
     /// Seconds that the player has been eating what's in hand.
     eat: Option<f32>,
@@ -350,6 +350,7 @@ impl Options {
                             "creep" => Input { walk: glam::Vec2::Y, crouch: true, ..Default::default() },
                             "dig" => Input { dig: true, ..Default::default() },
                             "use" => Input { use_held: true, ..Default::default() },
+                            "climb" => Input { walk: glam::Vec2::Y, use_held: true, ..Default::default() },
                             _ => return None,
                         };
                         let has = parts[5..].iter().copied().map(Item::named).collect::<Option<_>>()?;
@@ -1230,6 +1231,10 @@ pub fn take(options: &mut Options) {
             sim.vitals.food = 50.0;
             for &item in has {
                 let slot = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");
+                // One for each hand.
+                if item.tool() == Some(taiga_sim::Tool::ClimbingPick) && sim.inventory.holds(item) {
+                    sim.inventory.swap_hands();
+                }
                 sim.inventory.add(item, 1);
                 if taiga_sim::worn_in(item).is_some() {
                     sim.inventory.send_across(slot);
@@ -1308,8 +1313,9 @@ pub fn take(options: &mut Options) {
         println!("the float is at {}, {}", line.pos, if line.bitten.is_some() { "bitten" } else { "not bitten" });
     }
     if let Some(seconds) = options.walk {
+        let use_held = sim.inventory.climbing_picks().is_some();
         for _ in 0..(seconds / TICK) as u32 {
-            sim.tick(&Input { walk: glam::Vec2::Y, ..Default::default() });
+            sim.tick(&Input { walk: glam::Vec2::Y, use_held, ..Default::default() });
         }
         // Or what draws this wouldn't be told: it would be thought to know.
         sim.player.velocity = glam::Vec3::ZERO;

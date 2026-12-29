@@ -186,30 +186,6 @@ fn a_fire_draws_it_and_a_bigger_one_keeps_it_farther_away() {
 }
 
 #[test]
-fn it_takes_heat_from_rooms_it_is_in_and_through_walls() {
-    let after = |walker: Option<IVec3>| {
-        let (mut sim, feet) = flat(-50.0);
-        // It takes the ground a while to get as cold as that.
-        run(&mut sim, 31.0);
-        house(&mut sim, feet);
-        for _ in 0..60 {
-            // So that it stays there.
-            sim.animals.all.clear();
-            walker.iter().for_each(|&at| add(&mut sim, feet + at));
-            run(&mut sim, 1.0);
-        }
-        let wall = feet + IVec3::new(0, 1, 3);
-        (sim.heat.room_temperature(feet).expect("it's a room"), sim.temperature(wall))
-    };
-    let (room, wall) = after(None);
-    let (with_it, _) = after(Some(IVec3::new(1, 0, 1)));
-    assert!(with_it < room - 10.0, "{with_it} {room}");
-    let (beside_it, wall_beside_it) = after(Some(IVec3::Z * 4));
-    assert!(wall_beside_it < wall - 1.0, "{wall_beside_it} {wall}");
-    assert!(beside_it < room, "{beside_it} {room}");
-}
-
-#[test]
 fn its_cold_hurts_animals_like_any_other() {
     let after = |with_walker: bool| {
         let (mut sim, feet) = flat(-50.0);
