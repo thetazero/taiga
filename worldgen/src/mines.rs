@@ -36,8 +36,8 @@ const REACH: i32 = 96;
 const LEVEL: i32 = 9;
 const UPHILL: i32 = 5;
 const UNEVEN: i32 = 2;
-/// How far nothing grows around the mouth.
-const CLEAR: i32 = 8;
+/// How far nothing grows around the mouth: as far as the hill is cut away over it.
+const CLEAR: i32 = LEVEL;
 /// How deep the floor of the rooms is under the ground at the mouth, and how high up it is at least: over the galleries of deep
 /// caves.
 const DEEP: i32 = 12;
@@ -275,7 +275,9 @@ impl Builder {
     /// Whether there's enough ground over something with walls this far from its middle, and a roof this high up.
     fn is_covered(&self, at: IVec2, half: i32, roof: i32) -> bool {
         let is_under = |p: IVec2| bare_ground(self.seed, p.x, p.y) >= roof + COVER && !is_wet(self.seed, p.x, p.y);
-        square(at, half).step_by(3).all(is_under)
+        // Every other column, up to all of its edges.
+        let mut off = (-half..=half).step_by(2).flat_map(|x| (-half..=half).step_by(2).map(move |z| IVec2::new(x, z)));
+        off.all(|off| is_under(at + off))
     }
 
     fn build(mut self) -> Option<Mine> {
@@ -372,16 +374,23 @@ impl Builder {
         worth_it
     }
 
-    /// The columns around that are hollow at the height of its rooms: their walls would be in the way there.
+    /// The columns around that are hollow at the height of its rooms, or at that of the stairs, along those: their walls would be
+    /// in the way there.
     fn hollows_around(&self) -> HashSet<(i32, i32)> {
         let (corner, width) = (self.mouth - REACH, 2 * REACH);
-        let is_in_way = |[low, high]: [i32; 2]| low <= self.floor + HIGH + 1 && high >= self.floor - 1;
+        let is_in_way = |(x, z): (i32, i32), [low, high]: [i32; 2]| {
+            let off = IVec2::new(x, z) - self.mouth;
+            let (along, aside) = (off.dot(self.way), off.dot(self.way.perp()));
+            let by_stairs = (LEVEL - 2..LEVEL + DEEP + 2).contains(&along) && aside.abs() <= NARROW + 1;
+            let floor = if by_stairs { self.step_at(along) + 1 } else { self.floor };
+            low <= floor + HIGH + 1 && high >= floor - 2
+        };
         let caves = caves::near(self.seed, corner.x, corner.y, width);
         let caves = caves.iter().flat_map(|c| c.hollows.iter().map(|(&at, h)| (at, [h.floor, h.ceiling])));
         let deep = depths::near(self.seed, corner.x, corner.y, width);
         let deep =
             deep.iter().flat_map(|s| s.hollows.iter().flat_map(|(&at, spans)| spans.iter().map(move |&s| (at, s))));
-        caves.chain(deep).filter(|(_, span)| is_in_way(*span)).map(|(at, _)| at).collect()
+        caves.chain(deep).filter(|&(at, span)| is_in_way(at, span)).map(|(at, _)| at).collect()
     }
 
     fn fits(&self, at: IVec2, half: i32, hollows: &HashSet<(i32, i32)>) -> bool {
@@ -654,8 +663,8 @@ impl Builder {
                     for corner in corners {
                         self.put_bed(by_z(corner), IVec3::new(corner.x, 0, 0));
                     }
-                    self.put_table(at + corners[0] * 2, LAMPS);
-                    self.put(at + corners[2] * 2, Block::DeadChair.put_to(IVec3::NEG_X));
+                    self.put_table(by_x(corners[0]), LAMPS);
+                    self.put(by_x(corners[2]), Block::DeadChair.put_to(IVec3::NEG_X));
                 }
                 Use::Kitchen => {
                     if self.put(by_x(corners[0]), Block::Campfire) {
@@ -888,6 +897,16 @@ mod tests {
             let stacks = count(|b| b.ingots().is_some());
             let nuggets = count(|b| matches!(b, Block::IronNugget | Block::CopperNugget));
             assert!(stacks == 3 && nuggets >= 2, "{}: {stacks} {nuggets}", mine.mouth);
+        }
+    }
+
+    #[test]
+    fn whoever_slept_there_had_a_table_too() {
+        for mine in some() {
+            let count = |is: fn(Block) -> bool| mine.find(is).len();
+            // One in the hall and three in the kitchen. There are four beds of two blocks in each of the quarters.
+            let (tables, beds) = (count(|b| b == Block::DeadTable) - 4, count(|b| b.bed().is_some()));
+            assert_eq!(tables, beds / 8, "{}", mine.mouth);
         }
     }
 
