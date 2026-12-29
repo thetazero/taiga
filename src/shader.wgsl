@@ -22,11 +22,13 @@ struct Globals {
     // How far along ripples are, in seconds, in x; how much of their leaves birches and larches far away, and saplings, have
     // dropped in y; the texture of the leaves of larches in z; how far up and down hands are seen, as a tangent, in w.
     ripples_and_leaves: vec4f,
-    // The block that's being broken, and how far along that is, 0 to 1.
-    breaking: vec4f,
-    // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 65535; in z,
-    // the first of the four springs; in w, the first of the two saplings that shed their leaves.
+    // How many blocks are being broken in x; the texture of cracks in y; in z, the first of the four springs; in w, the
+    // first of the two saplings that shed their leaves.
     breaking_layers: vec4u,
+    // The blocks that are being broken, and how far along that is, 0 to 1.
+    breaking: array<vec4f, BREAKING>,
+    // In x, the texture of each that crumbles instead of cracking, or none if it's 65535.
+    crumbling: array<vec4u, BREAKING>,
     // How far frost has grown, how strongly the edges of the screen glow, and the screen's size in pixels.
     cold: vec4f,
     // How clearly the player's breath shows, in x, and how far along it is, in y;
@@ -1037,28 +1039,39 @@ fn water_thickness(clip: vec4f, from_eye: vec3f) -> f32 {
     return length(from_eye) * max(clip.z / max(depth, 1e-7) - 1.0, 0.0);
 }
 
-fn has_cracked(pixel: vec2i) -> bool {
-    return textureLoad(textures, pixel, globals.breaking_layers.x, 0).a <= globals.breaking.w;
+fn has_cracked(pixel: vec2i, progress: f32) -> bool {
+    return textureLoad(textures, pixel, globals.breaking_layers.y, 0).a <= progress;
 }
 
 // How bright breaking leaves a pixel of a block: 0 if it's gone.
 fn break_apart(in: BlockVertex, normal: vec3f) -> f32 {
     // Just below the surface, so that it's in the block the surface belongs to.
-    let inside = globals.eye + in.from_eye - normal * 0.02 - globals.breaking.xyz;
-    if globals.breaking.w <= 0.0 || any(inside < vec3f(0.0)) || any(inside > vec3f(1.0)) {
+    let from = globals.eye + in.from_eye - normal * 0.02;
+    for (var i = 0u; i < globals.breaking_layers.x; i++) {
+        let inside = from - globals.breaking[i].xyz;
+        if all(inside >= vec3f(0.0)) && all(inside <= vec3f(1.0)) {
+            return broken_by(in, globals.breaking[i].w, globals.crumbling[i].x);
+        }
+    }
+    return 1.0;
+}
+
+// The same for a block that's so far along, and the texture of it that crumbles.
+fn broken_by(in: BlockVertex, progress: f32, crumbling: u32) -> f32 {
+    if progress <= 0.0 {
         return 1.0;
     }
     let pixel = clamp(vec2i(floor(in.uv * 16.0)), vec2i(0), vec2i(15));
-    if globals.breaking_layers.y != 0xffffu {
+    if crumbling != 0xffffu {
         // Not the snow around it.
-        let gone = in.layer == globals.breaking_layers.y && hash(vec2f(pixel) + 0.5) < globals.breaking.w * 0.9;
+        let gone = in.layer == crumbling && hash(vec2f(pixel) + 0.5) < progress * 0.9;
         return select(1.0, 0.0, gone);
     }
-    if has_cracked(pixel) {
+    if has_cracked(pixel, progress) {
         return 0.22;
     }
     // Light catches the lower edge of a crack.
-    if pixel.y > 0 && has_cracked(pixel - vec2i(0, 1)) {
+    if pixel.y > 0 && has_cracked(pixel - vec2i(0, 1), progress) {
         return 1.3;
     }
     return 1.0;
