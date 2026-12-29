@@ -203,7 +203,8 @@ impl Sim {
     pub(crate) fn count_tick(&mut self) {
         self.stats.add(Stat::Played, TICK.into());
         let went = self.went(self.player.previous_pos);
-        if went == Vec2::ZERO {
+        // Their body stays where it is while they fly around.
+        if went == Vec2::ZERO || self.player.is_spectating() {
             return;
         }
         let id = self.id;
@@ -242,6 +243,21 @@ mod tests {
     use crate::food::{Batch, Holder, Stored};
     use crate::{Action, Animal, Block, Input, Metal, Move, PlayerId, RECIPES, made};
     use glam::Vec3;
+
+    #[test]
+    fn flying_around_with_cheats_gets_nobody_anywhere() {
+        let mut sim = made::sim(1, 1);
+        let mut went = |flies: bool| {
+            if flies {
+                sim.player.spectate();
+            }
+            sim.player.previous_pos = sim.player.pos;
+            sim.player.pos += Vec3::X;
+            sim.count_tick();
+            sim.stats.total(Stat::Walked, None)
+        };
+        assert_eq!([went(false), went(true)], [1.0, 1.0]);
+    }
 
     #[test]
     fn it_counts_altogether_and_of_each() {

@@ -325,21 +325,26 @@ pub fn paint(
     });
     let seen = moved.as_ref().unwrap_or(&sim.inventory);
     let has_body = !sim.player.is_spectating();
-    if has_body {
+    // That's about as big as the smallest screen, and needs all of it.
+    let is_covered = matches!(screen, Screen::Feats(_));
+    if has_body && !is_covered {
         vitals(&mut ui, sim, pain);
         pelts_and_armor(&mut ui, sim);
     }
     // The inventory's clothes go there.
     if open.is_none()
+        && !is_covered
         && let Some(text) = players_in_bed(sim.in_bed())
     {
         let bottom = ui.size.y - if has_body { VITALS.y } else { 6.0 };
         ui.rect(6.0, bottom - 18.0, text.chars().count() as f32 * LETTER + 10.0, 18.0, SHADE);
         ui.text(11.0, bottom - 13.0, &text, WHITE);
     }
-    time_and_air(&mut ui, sim);
+    if !is_covered {
+        time_and_air(&mut ui, sim);
+    }
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
-    if has_body && !matches!(screen, Screen::Map(_) | Screen::Feats(_)) {
+    if has_body && !is_covered && !matches!(screen, Screen::Map(_)) {
         hotbar(&mut ui, seen, &layout, open, stored.is_none());
     }
     if let Some((block, stored)) = stored {

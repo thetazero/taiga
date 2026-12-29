@@ -13,7 +13,7 @@
     {"name": "Snowed in no more", "when": [{"stat": "winters survived", "reaches": 1}]},
     {"name": "Ahoy", "when": [{"stat": "boated", "reaches": 1000}]},
     {"name": "Fresh tracks", "when": [{"stat": "skied", "reaches": 1000}]},
-    {"name": "Moose rider", "when": [{"stat": "ridden", "reaches": 1000}]},
+    {"name": "In the saddle", "when": [{"stat": "ridden", "reaches": 1000}]},
     {"name": "All aboard", "when": [{"stat": "driven", "reaches": 1000}]},
     {"name": "Leader of the pack", "when": [{"stat": "tamed", "of": "wolf", "reaches": 3}]},
     {"name": "Master builder", "when": [{"stat": "placed", "reaches": 5000}]},

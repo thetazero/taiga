@@ -1567,7 +1567,7 @@ fn some_chat() -> Vec<Said> {
         event("A bear killed Bo."),
         event("Wolves killed a tame deer."),
         event("Ida left."),
-        event("Zoë earned an advancement: Copper Age"),
+        event("Zoë earned an advancement: Copper Age."),
     ]
 }
 

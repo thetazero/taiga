@@ -181,7 +181,7 @@ fn told(name: &str, is_alone: bool, advancement: &str) -> String {
         "" => "Someone",
         name => name,
     };
-    format!("{who} earned an advancement: {advancement}")
+    format!("{who} earned an advancement: {advancement}.")
 }
 
 impl Sim {
@@ -249,9 +249,9 @@ mod tests {
 
     #[test]
     fn who_is_told_of() {
-        assert_eq!(told("Zoë", false, "Ahoy"), "Zoë earned an advancement: Ahoy");
-        assert_eq!(told("", true, "Ahoy"), "You earned an advancement: Ahoy");
-        assert_eq!(told("", false, "Ahoy"), "Someone earned an advancement: Ahoy");
+        assert_eq!(told("Zoë", false, "Ahoy"), "Zoë earned an advancement: Ahoy.");
+        assert_eq!(told("", true, "Ahoy"), "You earned an advancement: Ahoy.");
+        assert_eq!(told("", false, "Ahoy"), "Someone earned an advancement: Ahoy.");
     }
 
     #[test]
@@ -274,7 +274,7 @@ mod tests {
         (0..61).for_each(|_| sim.tick(&Input::default()));
         sim.earn();
         assert_eq!(sticks(&sim), before + 3);
-        assert_eq!(sim.just_earned, ["You earned an advancement: Both"]);
+        assert_eq!(sim.just_earned, ["You earned an advancement: Both."]);
         assert!(sim.feats().advancements.iter().all(|(_, has)| *has));
     }
 }

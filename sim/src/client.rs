@@ -2779,7 +2779,7 @@ mod tests {
         party.server.sim.as_player(PlayerId(1), |sim| sim.stats.add_of(Stat::Smelted, "copper ingot", 1.0));
         // It's looked at every second.
         party.play(1.5);
-        let all = [Said::Event("Someone earned an advancement: Copper Age".into())];
+        let all = [Said::Event("Someone earned an advancement: Copper Age.".into())];
         assert!(party.all.iter_mut().all(|friend| friend.client.said() == all));
         party.all.iter_mut().for_each(|friend| friend.client.ask([Question::Stats]));
         party.play(0.5);
