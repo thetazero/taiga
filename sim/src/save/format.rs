@@ -1,6 +1,6 @@
 //! What's in a save, as it's written. See the top of `save` before changing anything here.
 
-use super::Save;
+use super::{Save, msgpack};
 use crate::Block;
 use crate::chunk::in_chunk;
 use crate::chunk_manager::{Packed, Stored as Kept};
@@ -24,7 +24,7 @@ pub(crate) fn to_bytes(saved: &impl Serialize) -> Result<Vec<u8>, String> {
 
 pub(crate) fn from_bytes<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     let bytes = zstd::decode_all(bytes).map_err(|error| error.to_string())?;
-    rmp_serde::from_slice(&bytes).map_err(|error| error.to_string())
+    msgpack::from_slice(&bytes)
 }
 
 /// Many bytes take as little room as they do, unlike a list of numbers.
@@ -168,6 +168,8 @@ saved! {
         bed: Option<IVec3>,
         /// The one they sit in.
         chair: Option<IVec3>,
+        /// The `Life::id` of the animal that they ride.
+        rides: Option<u32>,
         inventory: Slots,
         selected: u32,
         /// Where new players start.
@@ -435,7 +437,7 @@ saved! {
     SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, life: Life,
         /// Where a dragon lives, and the kind of animal that it has in its claws.
         lair: Option<DVec3>, prey: Option<Name>, }
-    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, }
+    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, shorn: f32, saddled: bool, hearts: f32, }
     Burrow { kind: Name, way: Vec<IVec3>,
         /// Older saves don't say. A cave must not cave in, so any den of a bear is taken for one then.
         cave: Option<bool>, tunnel: bool, }

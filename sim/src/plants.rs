@@ -12,6 +12,10 @@ use glam::IVec3;
 const WARM: f32 = 2.0;
 /// How many degrees under that is a hard frost for it, and for how many seconds it has to last.
 const FROST: f32 = 3.0;
+/// How cold tilled soil is when it freezes, in °C: when it's a hard frost for crops. It only thaws once it's warmer than that,
+/// or it would change back and forth.
+const SOIL_FREEZES: f32 = BARLEY.stops - FROST;
+const SOIL_THAWS: f32 = SOIL_FREEZES + 1.0;
 pub const FREEZES: f32 = 2.0 / 24.0 * DAY as f32;
 
 /// The daylight that a plant needs.
@@ -56,7 +60,7 @@ pub(crate) const FUNGI: Needs = needs(crate::regions::GROWS_BACK_BELOW, HARDY, L
 pub(crate) const MOSS: Needs = needs(2.0, HARDY, Light::Shade);
 /// What comes back on what stays.
 pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.0, 0.25));
-/// Up to how much open sky around it a bush is in deep shade, where it dies: see `Bush::next`.
+/// Up to how much open sky around it a bush is in deep shade, where it dies: see `crops::next`.
 const DEEP_SHADE: f32 = 0.2;
 /// How bushes come up.
 pub(crate) const BUSH: Needs = needs(12.0, HARDY, Light::Sky(0.6, 0.9));
@@ -138,12 +142,13 @@ impl Growth {
         self.chill >= FREEZES
     }
 
-    /// Let some seconds pass, in which the soil was this warm.
-    pub(crate) fn pass(&mut self, needs: &Needs, soil: f32, sky: Option<f32>, fit: f32, seconds: f32) {
+    /// Let some seconds pass, in which the soil was this warm, and frozen or not.
+    pub(crate) fn pass(&mut self, needs: &Needs, soil: (f32, bool), sky: Option<f32>, fit: f32, seconds: f32) {
         if self.is_dead() {
             return;
         }
-        if needs.is_frost(soil) {
+        let (soil, is_frozen) = soil;
+        if is_frozen {
             self.chill = (self.chill + seconds).min(FREEZES);
             return;
         }
@@ -151,6 +156,11 @@ impl Growth {
         let more = needs.speed(soil, sky, fit) * seconds / (needs.days * DAY as f32);
         self.grown = (self.grown + more).min(1.0);
     }
+}
+
+/// Whether tilled soil that's this warm is frozen, if it was or wasn't before.
+pub(crate) fn is_soil_frozen(soil: f32, was: bool) -> bool {
+    soil < if was { SOIL_THAWS } else { SOIL_FREEZES }
 }
 
 /// Whether it's too dark for bushes, given how much of the sky is open around a place, or `None` under a roof.
@@ -256,7 +266,7 @@ mod tests {
 
     fn after(needs: Needs, soil: f32, sky: Option<f32>, days: f32) -> Growth {
         let mut growth = Growth::default();
-        (0..100).for_each(|_| growth.pass(&needs, soil, sky, 1.0, days * DAY as f32 / 100.0));
+        (0..100).for_each(|_| growth.pass(&needs, (soil, needs.is_frost(soil)), sky, 1.0, days * DAY as f32 / 100.0));
         growth
     }
 
@@ -296,7 +306,7 @@ mod tests {
         assert!(after(BARLEY, 5.0, OPEN, 2.01).grown >= 1.0);
         let mut frozen = after(BARLEY, -4.0, OPEN, 0.1);
         assert!(frozen.is_dead());
-        frozen.pass(&BARLEY, 9.0, OPEN, 1.0, DAY as f32);
+        frozen.pass(&BARLEY, (9.0, false), OPEN, 1.0, DAY as f32);
         assert!(frozen.is_dead() && frozen.grown == 0.0);
     }
 

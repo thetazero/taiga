@@ -54,32 +54,78 @@ fn tame(animal: &mut Animal) {
     (animal.life.tame, animal.food) = (true, 0.6);
 }
 
+/// Put walls around the player and the animal, so near that it's always in reach, or take them down.
+fn pen(sim: &mut Sim, feet: IVec3, wall: Block) {
+    for (x, z) in (-2i32..=2).flat_map(|x| (-4i32..=1).map(move |z| (x, z))) {
+        if x.abs() == 2 || [-4, 1].contains(&z) {
+            (0..3).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), wall));
+        }
+    }
+}
+
+/// Hold what's in hand out to the animal, wherever it walks, for this long or until it's tame.
+fn feed(sim: &mut Sim, seconds: u32) {
+    for _ in 0..seconds * 60 {
+        let animal = &sim.animals.all[0];
+        if animal.life.tame {
+            break;
+        }
+        let to = animal.pos + Vec3::Y * (animal.kind.size().1 / 2.0) - (sim.player.pos + Vec3::Y * EYE_HEIGHT);
+        (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.atan2(to.xz().length()));
+        sim.tick(&Input { use_held: true, ..Input::default() });
+    }
+}
+
 #[test]
-fn one_that_is_fed_once_is_tame() {
+fn one_that_is_fed_enough_is_tame() {
     for (kind, item) in [
         (Kind::Deer, common::BERRIES),
         (Kind::Goose, Item::Grain),
         (Kind::Deer, Item::Fiber),
         (Kind::Hare, Item::Fiber),
     ] {
-        let (mut sim, _) = with(kind, NOON, 2.0);
-        sim.inventory.add(item, 5);
+        let (mut sim, feet) = with(kind, NOON, 2.0);
+        pen(&mut sim, feet, Block::Planks);
+        sim.inventory.add(item, 50);
         (sim.vitals.food, sim.animals.all[0].food) = (50.0, 0.5);
-        // At its middle, however small it is.
-        sim.player.pitch = -((EYE_HEIGHT - kind.size().1 / 2.0) / 2.0).atan();
-        sim.tick(&Input { use_held: true, ..Input::default() });
+        feed(&mut sim, 10);
         assert!(sim.animals.all[0].life.tame, "{kind:?}");
-        assert_eq!(sim.inventory.count(item), 4);
+        let left = sim.inventory.count(item);
+        assert!((30..50).contains(&left), "{left}");
         assert!(sim.animals.all[0].food > 0.5 && sim.vitals.food <= 50.0);
         // It stays, also by someone who holds out nothing, and comes along with whoever does.
-        sim.inventory.take(item, 4);
+        sim.inventory.take(item, left);
         wait(&mut sim, 3.0);
         assert!(sim.animals.all[0].pos.distance(sim.player.pos) < 7.0, "{kind:?}");
+        pen(&mut sim, feet, Block::Air);
         sim.inventory.add(item, 1);
         sim.player.pos += Vec3::Z * 8.0;
         wait(&mut sim, 8.0);
         assert!(sim.animals.all[0].pos.distance(sim.player.pos) < 3.5, "{kind:?} {}", sim.animals.all[0].pos);
     }
+}
+
+#[test]
+fn a_moose_with_one_heart_is_still_there_after_the_player_was_away_and_after_loading() {
+    let (mut sim, feet) = with(Kind::Moose, NOON, 2.0);
+    sim.inventory.add(Item::Fiber, 64);
+    sim.animals.all[0].food = 0.5;
+    pen(&mut sim, feet, Block::Planks);
+    feed(&mut sim, 20);
+    let had = sim.animals.all[0].life.hearts;
+    assert!((1.0..2.0).contains(&had), "{had} at {}", sim.animals.all[0].pos - Point::from(feet.as_vec3()));
+    sim.animals.spawning = true;
+    let is_there = |sim: &Sim| {
+        let is_it = |a: &Animal| a.kind == Kind::Moose && a.life.hearts == had && !a.life.tame;
+        sim.animals.all.iter().any(|a| is_it(a) && a.pos.distance(feet.as_vec3()) < 7.0)
+    };
+    assert!(is_there(&sim));
+    sim.player.pos += Vec3::new(200.0, 0.0, 0.0);
+    sim.world.prepare(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+    wait(&mut sim, 40.0);
+    assert!(is_there(&sim));
+    let sim = load(&sim.save().reread().unwrap(), 3).unwrap();
+    assert!(is_there(&sim));
 }
 
 #[test]

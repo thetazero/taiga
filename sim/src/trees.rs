@@ -2,18 +2,19 @@
 
 use crate::chunk::{HEIGHT, SIZE};
 use crate::generate::Tree;
+use crate::jobs::Job;
 use crate::noise::{hash, place_hash, place_hash01};
 use crate::players::chunks_from;
+use crate::ranks::Sorts;
+use crate::saplings::blocks_of;
 use crate::torus::settle_chunk;
-use crate::{Block, ChunkPos, DAY, FLAT_SIDES, Flat, Sim, TICK, TICK_RATE, World};
+use crate::{Block, ChunkPos, DAY, FLAT_SIDES, Flat, Sim, TICK, World};
 use glam::{IVec2, IVec3};
 
 /// How far from players sticks fall, in chunks, squared.
 const FALL_REACH: i32 = 10;
 /// How often one would fall in a chunk, in seconds, if there were trees everywhere.
 const FALL_INTERVAL: f32 = 74.0;
-/// How often it's decided whether one does, in ticks: a second.
-const FALL_TICKS: u32 = TICK_RATE as u32;
 /// How much less often with snow on the ground, and how much more often in a storm.
 const WINTER_FALL: f32 = 0.5;
 const STORM_FALL: f32 = 6.0;
@@ -22,21 +23,9 @@ const AFTER_STORM: f64 = 3.0 / 24.0 * DAY;
 /// Sticks don't fall this close to others, so that they never cover the ground.
 const APART: i32 = 3;
 
-impl Block {
-    /// Whether sticks can lie on it.
-    fn holds_sticks(self) -> bool {
-        self.is_solid() || self.is_thin_snow()
-    }
-
-    /// Whether a rock or stick can be put on it.
-    pub(crate) fn holds_lone(self) -> bool {
-        self.is_level() || self.is_thin_snow()
-    }
-}
-
 impl World {
     /// Where a stick that comes off a tree in this column lands.
-    fn under_tree(&self, x: i32, z: i32) -> Option<IVec3> {
+    pub(crate) fn under_tree(&self, x: i32, z: i32) -> Option<IVec3> {
         let mut p = IVec3::new(x, HEIGHT - 1, z);
         let mut tree = false;
         loop {
@@ -45,7 +34,8 @@ impl World {
             tree |= leaves(p);
             let passes = block == Block::Air || leaves(p) || (block.is_snow() && leaves(p - IVec3::Y));
             if !passes || p.y == 0 {
-                let lands = tree && block.holds_sticks() && !block.is_log();
+                // Roots are too low for what lies in the cell over them.
+                let lands = tree && block.holds_sticks() && !block.is_log() && !block.is_roots();
                 let above = p + IVec3::Y;
                 return (lands && self.at(above) == Some(Block::Air)).then_some(above);
             }
@@ -95,10 +85,11 @@ impl World {
 
     /// Have a whole tree be gone.
     pub(crate) fn take_away(&mut self, tree: &Tree) {
-        let logs = tree.column();
+        let all = blocks_of(self.land.tree_seed(), tree);
+        let logs = all.into_iter().filter(|(_, block)| block.is_log() || block.is_roots()).map(|(p, _)| p);
         let cells: Vec<_> = logs.chain(self.leaves_of(tree)).collect();
         for p in cells {
-            if self.at(p).is_some_and(|b| b.is_log() || b.is_leaves()) {
+            if self.at(p).is_some_and(|b| b.is_log() || b.is_leaves() || b.is_roots()) {
                 self.set(p, self.left_without(p));
                 // The snow on its branches.
                 if self.at(p + IVec3::Y).is_some_and(Block::is_snow) {
@@ -139,7 +130,7 @@ impl Sim {
     /// Now and then, sticks fall from trees. Each chunk near anyone drops its own. Like snow, they're only saved where
     /// something else was changed.
     pub(crate) fn drop_sticks(&mut self) {
-        if !self.ticks.is_multiple_of(FALL_TICKS) {
+        if !self.is_due(Job::Sticks) {
             return;
         }
         let seed = self.world.seed();
@@ -169,15 +160,14 @@ impl Sim {
 fn chunks_near(centers: &[ChunkPos]) -> Vec<ChunkPos> {
     let around = centers.iter().flat_map(|center| center.within(FALL_REACH.isqrt() + 1));
     let mut near: Vec<_> = around.filter(|pos| chunks_from(centers, *pos) <= FALL_REACH).map(settle_chunk).collect();
-    near.sort_unstable_by_key(|pos| (pos.x, pos.z));
+    near.sort_by_rank(|pos| (pos.x, pos.z));
     near.dedup();
     near
 }
 
-/// Whether a stick comes off in a chunk in the `FALL_TICKS` from this tick. If it does at some rate, it also does at any higher one.
+/// Whether a stick comes off in a chunk from this tick until the next `Job::Sticks`. If it does at some rate, it also does at any higher one.
 fn falls(seed: u32, tick: i32, pos: ChunkPos, rate: f32) -> bool {
-    place_hash01(hash(seed ^ 0x571, tick, 0), pos.x * SIZE, pos.z * SIZE)
-        < rate * FALL_TICKS as f32 * TICK / FALL_INTERVAL
+    place_hash01(hash(seed ^ 0x571, tick, 0), pos.x * SIZE, pos.z * SIZE) < rate * Job::Sticks.seconds() / FALL_INTERVAL
 }
 
 /// The column of a chunk that it does so in.
@@ -215,7 +205,8 @@ mod tests {
         let pos = ChunkPos::new(3, -5);
         let hours = 50.0;
         let ticks = (hours * 3600.0 / TICK) as i32;
-        let fell = (0..ticks).step_by(FALL_TICKS as usize).filter(|&tick| falls(1, tick, pos, 1.0)).count() as f32;
+        let fell =
+            (0..ticks).step_by(Job::Sticks.ticks() as usize).filter(|&tick| falls(1, tick, pos, 1.0)).count() as f32;
         let expected = hours * 3600.0 / FALL_INTERVAL;
         assert!((fell / expected - 1.0).abs() < 0.2, "{fell} {expected}");
         let inside = |tick| {

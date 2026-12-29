@@ -3,6 +3,7 @@
 //!
 //! Only a panic leaves one. A program that the system stops, as when there's no memory left, can't write anything.
 
+use crate::ranks::Sorts;
 use std::backtrace::Backtrace;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
@@ -34,7 +35,7 @@ pub fn hide(secret: &str) {
 fn without(secrets: &[String], message: &str) -> String {
     let mut secrets: Vec<_> = secrets.iter().collect();
     // One may be a part of another, as after a wrong try.
-    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    secrets.sort_by_rank(|secret| std::cmp::Reverse(secret.len()));
     secrets.into_iter().fold(message.into(), |message, secret| message.replace(secret, "<hidden>"))
 }
 

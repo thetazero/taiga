@@ -4,6 +4,7 @@ use crate::body::{Body, GAP, InSnow, STEP, columns_between, risen};
 use crate::food::{Batch, Holder, Stored};
 use crate::heading::{self, angle};
 use crate::item::Item;
+use crate::jobs::Job;
 use crate::metal::Tool;
 use crate::paths::center;
 use crate::player::GRAVITY;
@@ -11,7 +12,7 @@ use crate::players::PlayerId;
 use crate::shape::Part;
 use crate::sleds::{CRATE_SIZE, Loaded};
 use crate::water::FULL;
-use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, TICK_RATE, Target, World, eases};
+use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, Target, World, eases};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -1029,11 +1030,12 @@ impl Sim {
 
     pub(crate) fn tick_boats(&mut self) {
         self.each_up(|sim| {
-            let leaves = sim.doing.jump || sim.sleep.is_some() || sim.rides_into_water() || sim.lost_chair();
+            let leaves = sim.sleep.is_some() || sim.rides_into_water() || sim.lost_chair() || sim.lost_mount();
             if leaves && sim.player.seated {
                 sim.leave_seat();
             }
         });
+        self.each(Self::ride);
         for i in 0..self.boats.len() {
             let boat = &self.boats[i];
             let (mut bears, mut standing, mut input) = (Vec::new(), Vec::new(), Input::default());
@@ -1090,7 +1092,7 @@ impl Sim {
             }
         }
         self.each(Self::sit);
-        if self.ticks.is_multiple_of(TICK_RATE as u32) {
+        if self.is_due(Job::Flatten) {
             self.flatten_grass();
         }
     }
@@ -1126,11 +1128,14 @@ impl Sim {
         }
     }
 
-    /// Be where the seat is, if they're in one, or in a cart or a chair.
+    /// Be where the seat is, if they're in one, or in a cart or a chair, or on an animal.
     fn sit(&mut self) {
         let seat = self.boats.iter().find_map(|b| b.seat_of(self.id).map(|(s, n)| b.place(b.room_at(s, n))));
         let in_cart = self.cart_seat();
-        let seat = seat.or(in_cart).or_else(|| self.chair_seat());
+        let seat = seat.or(in_cart).or_else(|| self.chair_seat()).or_else(|| self.saddle_seat());
+        if self.lost_mount() {
+            self.player.rides = None;
+        }
         // Their chair may not be loaded yet.
         self.player.seated = seat.is_some() || self.player.chair.is_some();
         if let Some(seat) = seat {
@@ -1138,7 +1143,8 @@ impl Sim {
             self.player.velocity = Vec3::ZERO;
             self.player.rise += (SITS - self.player.rise) * eases(14.0);
             self.player.on_ground = false;
-            if in_cart.is_none() {
+            // Those come down hard.
+            if in_cart.is_none() && self.player.rides.is_none() {
                 self.player.fell = 0.0;
             }
         }
@@ -1174,7 +1180,7 @@ impl Sim {
         for sled in self.sleds.iter_mut().filter(|sled| sled.rider == Some(id)) {
             (sled.rider, sled.bears) = (None, 0.0);
         }
-        (self.player.seated, self.player.chair) = (false, None);
+        (self.player.seated, self.player.chair, self.player.rides) = (false, None, None);
     }
 
     /// Where the player could stand around a point, on what's solid, and not in water.
@@ -1197,7 +1203,7 @@ impl Sim {
 
     /// Get out: onto what's solid, if there's any near. Or else stand up, unless the boat sinks.
     pub(crate) fn leave_seat(&mut self) {
-        if self.leave_cart() || self.leave_chair() {
+        if self.leave_cart() || self.leave_chair() || self.dismount() {
             return;
         }
         let id = self.id;
@@ -1519,6 +1525,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TICK_RATE;
     use crate::food::CRATE_HOLDS;
 
     /// One that's finished, afloat.

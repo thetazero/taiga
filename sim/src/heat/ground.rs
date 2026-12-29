@@ -199,7 +199,37 @@ pub(super) struct GroundIn<'a> {
 impl GroundIn<'_> {
     /// How warm it is in a place, if that's in the ground. In a cliff or a boulder, it's as deep as it's far from the side.
     pub(super) fn at(&mut self, y: i32) -> Option<f32> {
-        Some(self.column.at_depth(self.depth(y)?))
+        match self.depth(y) {
+            Some(depth) => Some(self.column.at_depth(depth)),
+            None => self.over_hole(y),
+        }
+    }
+
+    /// How warm it is in what's left of the ground over a hole, like a burrow, whose floor is the top of the column. It's
+    /// thin, so that's as warm as the topmost of the nearest ground beside it, if there's only ground up to there.
+    fn over_hole(&mut self, y: i32) -> Option<f32> {
+        let (world, p) = (self.world, self.foot.with_y(y));
+        let is_ground = |p: IVec3| world.at(p).is_some_and(Block::is_ground);
+        if !is_ground(p) {
+            return None;
+        }
+        for far in 1..=ASIDE {
+            for (top, side) in self.tops(far).into_iter().zip(FLAT_SIDES) {
+                if top.is_some_and(|top| top >= y) && (1..=far).all(|i| is_ground(p + side * i)) {
+                    let beside = p + side * far;
+                    return world.column(beside.x, beside.z).map(|c| c.layers[0]);
+                }
+            }
+        }
+        None
+    }
+
+    /// The tops of the columns this far beside it.
+    fn tops(&mut self, far: i32) -> [Option<i32>; 4] {
+        let (world, foot) = (self.world, self.foot);
+        *self.around[far as usize - 1].get_or_insert_with(|| {
+            FLAT_SIDES.map(|side| foot + side * far).map(|p| world.column(p.x, p.z).map(|c| c.top))
+        })
     }
 
     fn depth(&mut self, y: i32) -> Option<f32> {
@@ -215,10 +245,8 @@ impl GroundIn<'_> {
     fn is_open(&mut self, y: i32, far: i32) -> bool {
         let (world, foot) = (self.world, self.foot);
         let beside = FLAT_SIDES.map(|side| foot + side * far);
-        let tops =
-            self.around[far as usize - 1].get_or_insert_with(|| beside.map(|p| world.column(p.x, p.z).map(|c| c.top)));
         let is_dry = |p: IVec3| !world.is_wet_at(p.with_y(y));
-        tops.iter().zip(beside).any(|(top, p)| top.is_some_and(|top| top < y) && is_dry(p))
+        self.tops(far).iter().zip(beside).any(|(top, p)| top.is_some_and(|top| top < y) && is_dry(p))
     }
 }
 
@@ -229,6 +257,11 @@ impl World {
             Some(ground) => ground.columns.get(nth_column(x, z)),
             None => self.far_grounds.get(&IVec2::new(x, z)).map(|far| &far.column),
         }
+    }
+
+    /// Whether it's known how warm the ground is in a column. Until then, it counts as warm as the air.
+    pub(crate) fn knows_ground(&self, p: IVec3) -> bool {
+        self.column(p.x, p.z).is_some()
     }
 
     /// How warm the ground is in a place, if there is any.
@@ -440,5 +473,30 @@ mod tests {
         assert_eq!(depths(10), [0.5, 1.5, 1.5, 1.5, 4.5, 5.5]);
         assert_eq!(depths(12), [0.5, 1.5, 2.5, 3.5, 4.5, 5.5]);
         assert!(world.ground_in(9, 8).unwrap().at(top + 1).is_none());
+    }
+
+    #[test]
+    fn ground_over_a_burrow_is_as_warm_as_the_ground_beside_it() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(8, 8);
+        let top = world.column(8, 8).unwrap().top;
+        // A tunnel right under the topmost block, 3 wide, and what's built on the ground.
+        for (x, z) in (6..=10).flat_map(|x| (7..=9).map(move |z| (x, z))) {
+            world.set(IVec3::new(x, top - 1, z), Block::Air);
+        }
+        let wall = IVec3::new(3, top + 1, 8);
+        world.set(wall, Block::Dirt);
+        world.change_ground(ChunkPos::new(0, 0));
+        assert_eq!(world.column(8, 8).unwrap().top, top - 2, "its floor is the ground");
+        let beside = world.column(8, 6).unwrap().layers[0];
+        for z in [7, 8] {
+            let roof = world.ground_at(IVec3::new(8, top, z)).unwrap();
+            assert!((roof - beside).abs() < 1.0, "{roof} beside {beside}");
+        }
+        assert!(world.ground_at(IVec3::new(8, top - 1, 8)).is_none(), "there's air in it");
+        assert!(world.ground_at(wall).is_none(), "it isn't in the ground");
+        // Nor are planks over a hole.
+        world.set(IVec3::new(8, top, 8), Block::Planks);
+        assert!(world.ground_at(IVec3::new(8, top, 8)).is_none());
     }
 }

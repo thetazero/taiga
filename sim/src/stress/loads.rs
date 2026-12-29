@@ -8,6 +8,7 @@ use crate::ice::UNNOTICED;
 use crate::item::Item;
 use crate::places::same;
 use crate::players::Someone;
+use crate::ranks::Sorts;
 use crate::sleds::Sled;
 use crate::walker;
 use crate::{Block, Inventory, Point, Sim, World};
@@ -101,6 +102,23 @@ impl Heavy for Animal {
     }
 }
 
+/// An animal, and how heavy the player on it is.
+struct Ridden<'a>(&'a Animal, f32);
+
+impl Heavy for Ridden<'_> {
+    fn heaviness(&self) -> f32 {
+        self.0.heaviness() + self.1
+    }
+
+    fn footing(&self, world: &World) -> Footing {
+        self.0.footing(world)
+    }
+
+    fn went(&self) -> [Point; 2] {
+        self.0.went()
+    }
+}
+
 /// What one thing presses on, in this tick.
 pub(crate) struct Load {
     /// How much of it is on each block.
@@ -179,7 +197,9 @@ impl Kind {
             Kind::IceDragon => 4.0,
             Kind::Wolf => 4.5,
             Kind::Deer => 10.0,
+            Kind::Sheep => 6.0,
             Kind::Bear => 25.0,
+            Kind::Moose => 40.0,
             Kind::FrostWalker => walker::weight(),
         }
     }
@@ -247,7 +267,11 @@ impl Sim {
         self.sleds.iter().for_each(|s| each(s));
         self.boats.iter().for_each(|b| each(b));
         let animals = self.animals.all.iter().filter(|a| a.kind.may_be_heavy() && a.weight() > UNNOTICED);
-        animals.for_each(|a| each(a));
+        let riders: Vec<_> = self.those_up().filter_map(|p| Some((p.player.rides?, p.heaviness()))).collect();
+        animals.for_each(|a| match riders.iter().find(|r| r.0 == a.life.id) {
+            Some(&(_, weight)) => each(&Ridden(a, weight)),
+            None => each(a),
+        });
     }
 
     /// What each of those presses on, without those that are only on what never breaks, as nearly all are.
@@ -306,7 +330,7 @@ mod tests {
         let load = Load::of(world, thing, thing.footing(world)).expect("it's not in the air");
         let part = |(p, weight): &(IVec3, f32)| (crate::torus::off(*p, BASE).to_array(), weight / thing.heaviness());
         let mut parts: Vec<_> = load.blocks.iter().map(part).collect();
-        parts.sort_by_key(|part| part.0);
+        parts.sort_by_rank(|part| part.0);
         parts
     }
 

@@ -15,6 +15,7 @@ mod territory;
 
 use crate::damage::{Harm, Victim};
 use crate::places::same;
+use crate::ranks::Sorts;
 pub(crate) use away::{Colony, Ground};
 use away::{Forecast, Wilds};
 pub(crate) use territory::is_lair;
@@ -799,7 +800,7 @@ impl Sim {
         let range = || -reach..=reach;
         let cells = range().flat_map(|x| range().flat_map(move |y| range().map(move |z| IVec3::new(x, y, z))));
         let mut cells: Vec<_> = cells.filter(|c| c.as_vec3().length() <= size).collect();
-        cells.sort_by_key(|c| (c.y, c.length_squared()));
+        cells.sort_by_rank(|c| (c.y, c.length_squared()));
         // Not its own egg, nor what bees or birds live in.
         let is_home = |b: Block| b.is_nest() || b.is_hive();
         let gives_way = |b: Block| (b.can_be_crushed() && !is_home(b)) || b == Block::Water;
@@ -942,8 +943,9 @@ impl Sim {
             }
         }
         away::live_all(away, seconds, &mut wilds, &land);
-        for animal in wilds.caught {
+        for mut animal in wilds.caught {
             self.note_death(&animal, Why::Killed);
+            self.shed_saddle(&mut animal);
         }
     }
 
@@ -1232,7 +1234,7 @@ mod tests {
         let gives = |years: f32| {
             let mut dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
             dragon.life = Life::aged(years);
-            let [meat, _, bones, hide, _] = dragon.gives().map(|g| g.1);
+            let [meat, _, bones, hide, ..] = dragon.gives().map(|g| g.1);
             [meat, bones, hide]
         };
         let ages = [0.0, 10.0, MATURE, 100.0, OLDEST].map(gives);

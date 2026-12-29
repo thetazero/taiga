@@ -1,7 +1,7 @@
 //! Chests hold many kinds of things, in slots like the inventory's, but little in all.
 
 use crate::fires::Fire;
-use crate::food::temperature;
+use crate::food::{CHEST_HOLDS, temperature};
 use crate::hands::REACH;
 use crate::{Block, Inventory, Item, Point, Sim};
 use glam::{IVec3, Vec3};
@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 
 /// How many slots one has.
 pub const CHEST_SLOTS: usize = 30;
-/// The weight of what fits in a wooden one: see `Block::capacity`. That of planks is 1.
-pub const CHEST_HOLDS: f32 = 10.0;
 /// How far from an open one the player can get before it's closed, in blocks.
 const CLOSES: f32 = REACH + 1.5;
 

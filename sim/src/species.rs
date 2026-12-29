@@ -30,7 +30,7 @@ pub enum Food {
     Bark {
         below: f32,
     },
-    /// What it stored in the water by its lodge, for when it's too cold to cut trees: see `bank`.
+    /// What it stored in the water by its lodge, for when it doesn't find enough: see `bank`.
     Branches,
     /// What the player sowed.
     Crops,
@@ -247,9 +247,39 @@ const DEER: Species = Species {
     ..USUAL
 };
 
+/// High in the mountains there are no trees, so it doesn't know bark, and winters are long: with its fleece it stands
+/// more cold than any other, it scrapes away more snow, and where that's still too deep, it lives off its fat until
+/// spring.
+const SHEEP: Species = Species {
+    eats: &[Food::Greens, Food::Moss, Food::Crops],
+    endures: 26.0,
+    digs: 15.5,
+    young: Young { a_day: 0.4, ..BORN },
+    lives: 10.0,
+    stands: -45.0,
+    ..USUAL
+};
+
+/// It eats what deer do, but four times as much.
+const MOOSE: Species = Species {
+    young: Young { a_day: 0.2, ..BORN },
+    lives: 15.0,
+    // It wades through what keeps deer from the ground.
+    digs: 9.0,
+    stands: -40.0,
+    ..DEER
+};
+
 const WOLF: Species = Species {
     // Others aren't worth it, or fly off.
-    eats: &[prey(Kind::Deer), prey(Kind::Hare), quick(Kind::Beaver, 0.5), Food::Player],
+    eats: &[
+        prey(Kind::Deer),
+        prey(Kind::Sheep),
+        prey(Kind::Hare),
+        quick(Kind::Beaver, 0.5),
+        quick(Kind::Moose, 0.5),
+        Food::Player,
+    ],
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::All, pack: true }),
     young: Young { a_day: 0.15, ..BORN },
@@ -305,6 +335,7 @@ const BEAR: Species = Species {
         Food::Cones,
         prey(Kind::Salmon),
         prey(Kind::Deer),
+        quick(Kind::Moose, 0.5),
         Food::Greens,
         Food::Crops,
         Food::Player,
@@ -425,7 +456,7 @@ const SALMON: Species = Species {
 
 const ICE_DRAGON: Species = Species {
     // Only what's large.
-    eats: &[prey(Kind::Deer), prey(Kind::Bear), prey(Kind::Wolf), Food::Player],
+    eats: &[prey(Kind::Deer), prey(Kind::Moose), prey(Kind::Bear), prey(Kind::Wolf), prey(Kind::Sheep), Food::Player],
     endures: 20.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // Every few years, as long as none of its young live with it.
@@ -476,6 +507,8 @@ impl Kind {
             Kind::Hare => &HARE,
             Kind::Rat => &RAT,
             Kind::Deer => &DEER,
+            Kind::Sheep => &SHEEP,
+            Kind::Moose => &MOOSE,
             Kind::Wolf => &WOLF,
             Kind::Chipmunk => &CHIPMUNK,
             Kind::Squirrel => &SQUIRREL,

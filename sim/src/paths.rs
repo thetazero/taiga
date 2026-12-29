@@ -929,7 +929,7 @@ fn gives_up_for(aim: Aim) -> u32 {
 
 impl Animal {
     pub(crate) fn gait(&self) -> Gait {
-        let jump = self.kind.jump_speed();
+        let jump = self.jump_speed();
         let wet = match self.kind {
             Kind::Beaver | Kind::Goose => Some(0),
             // They're swept off.
@@ -941,9 +941,9 @@ impl Animal {
         // Nor do rats go in where they would be. Those that are in it already get out wherever they can.
         let stems = (self.kind == Kind::Rat && self.on_ground).then_some(RAIDS * SWIMS);
         Gait {
-            tall: self.size().1,
+            tall: self.stooped(),
             fits_flaps: self.fits_flaps(),
-            leaps: self.kind.leaps(),
+            leaps: self.leaps(),
             leaps_out: (jump - SLOWED).powi(2) / (2.0 * GRAVITY),
             wet,
             stems,

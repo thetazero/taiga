@@ -1,5 +1,6 @@
 //! What tame animals are called, just above them, and what they're missing, on a sign above that: a picture of hay if one
-//! is hungry, and otherwise of the bed that one without any needs.
+//! is hungry, and otherwise of the bed that one without any needs. Those on the way to getting tame have their hearts there
+//! instead of a name, and the hay when they're hungry.
 
 use crate::animals;
 use crate::hud;
@@ -9,6 +10,7 @@ use crate::models::Model;
 use crate::perspective::Viewpoint;
 use crate::textures;
 use glam::{Mat3, Vec3};
+use taiga_sim::character::Dye;
 use taiga_sim::{Animal, Item, Point, Sim};
 
 /// How far off they're drawn, in blocks.
@@ -18,6 +20,11 @@ const GAP: f32 = 0.06;
 /// How big half of a sign and the picture on it are, in blocks.
 const SIGN: Vec3 = Vec3::new(0.21, 0.21, 0.01);
 const PICTURE: f32 = 0.34;
+/// A heart, as rows from the top: from which of its pixels to which. How big one of those is, in blocks, and how many are from
+/// one heart to the next.
+const HEART: [&[(u8, u8)]; 6] = [&[(1, 3), (4, 6)], &[(0, 7)], &[(0, 7)], &[(1, 6)], &[(2, 5)], &[(3, 4)]];
+const PIXEL: f32 = 0.024;
+const APART: f32 = 8.0;
 /// Parts of an animal that are nearer than this, or behind the eye, count as this far ahead, in blocks.
 const NEAREST: f32 = 0.1;
 /// How far a sign stays from a ceiling, in blocks, and the least of the way to it that it's drawn at.
@@ -85,6 +92,12 @@ impl Screen {
     }
 }
 
+/// How many hearts players see over an animal, and how many of them are full, if it's on the way to getting tame.
+fn hearts(animal: &Animal) -> Option<(u8, f32)> {
+    let life = &animal.life;
+    (life.hearts > 0.0 && !life.tame && !animal.is_dead()).then(|| (animal.kind.hearts(), life.hearts))
+}
+
 /// Whether the eye can see an animal, whatever hides its sign.
 fn is_seen(sim: &Sim, eye: Point, animal: &Animal, t: f32) -> bool {
     let pos = animal.previous_pos.lerp(animal.pos, t);
@@ -101,6 +114,19 @@ fn under_ceiling(sim: &Sim, animal: &Animal, at: Point, t: f32) -> Point {
     at + Vec3::NEG_Y * (up - sim.room_toward(from, Vec3::Y, up.max(0.0), ROOM)).max(0.0)
 }
 
+/// Where the middles of an animal's hearts and of its sign go. A ceiling lowers both by as much, so that they don't cover each
+/// other: by what the higher of them that's there needs.
+fn places(sim: &Sim, screen: &Screen, animal: &Animal, t: f32, is_seen: bool) -> (Point, Point) {
+    let top = screen.top(sim, animal, t);
+    let high = HEART.len() as f32 * PIXEL;
+    let hearts_at = top + screen.up * (GAP + high / 2.0);
+    let under_sign = if hearts(animal).is_some() { top + screen.up * (GAP + high) } else { top };
+    let (_, sign_at) = screen.over(under_sign, sim.name_of(animal).is_some());
+    let highest = if need(animal).is_some() { sign_at } else { hearts_at };
+    let lower = if is_seen { Vec3::ZERO } else { under_ceiling(sim, animal, highest, t) - highest };
+    (hearts_at + lower, sign_at + lower)
+}
+
 /// How much of the way from the eye to a sign there's nothing in, such as a ceiling, 0 to 1. `side` is from its middle to
 /// its right. Drawn that much nearer, and smaller, it looks the same and isn't hidden.
 fn unhidden(sim: &Sim, eye: Point, at: Point, side: Vec3) -> f32 {
@@ -111,10 +137,16 @@ fn unhidden(sim: &Sim, eye: Point, at: Point, side: Vec3) -> f32 {
     free.into_iter().fold(1.0, f32::min).max(LEAST)
 }
 
+/// Whether the player rides it: then all that's over it would be in their face.
+fn is_under(sim: &Sim, animal: &Animal) -> bool {
+    sim.player.rides == Some(animal.life.id)
+}
+
 /// What tame animals that the eye can see are called, and where that goes, from the eye.
 pub fn names(sim: &Sim, screen: &Screen, t: f32) -> Vec<(Vec3, String)> {
     let eye = screen.eye;
-    let named = sim.animals.all.iter().filter_map(|animal| Some((animal, sim.name_of(animal)?)));
+    let named =
+        sim.animals.all.iter().filter(|a| !is_under(sim, a)).filter_map(|animal| Some((animal, sim.name_of(animal)?)));
     let seen = named.filter(|(animal, _)| is_seen(sim, eye, animal, t));
     seen.map(|(animal, name)| (screen.over(screen.top(sim, animal, t), true).0 - eye, name.into())).collect()
 }
@@ -124,16 +156,26 @@ pub fn paint(sim: &Sim, lights: &Lights, screen: &Screen, t: f32) -> Vec<Vertex>
     let mut out = Vec::new();
     for animal in &sim.animals.all {
         let pos = animal.previous_pos.lerp(animal.pos, t);
-        if let Some(item) = need(animal).filter(|_| pos.distance(screen.eye) < SEEN) {
-            let (_, at) = screen.over(screen.top(sim, animal, t), sim.name_of(animal).is_some());
-            let is_seen = is_seen(sim, screen.eye, animal, t);
-            let at = if is_seen { at } else { under_ceiling(sim, animal, at, t) };
+        let (item, hearts) = (need(animal), hearts(animal));
+        if item.is_none() && hearts.is_none() || pos.distance(screen.eye) >= SEEN || is_under(sim, animal) {
+            continue;
+        }
+        let is_seen = is_seen(sim, screen.eye, animal, t);
+        let (hearts_at, sign_at) = places(sim, screen, animal, t, is_seen);
+        let mut put = |at: Point, wide: f32, paint: &dyn Fn(&mut Vec<Vertex>, Lit, &dyn Fn(Vec3) -> Vec3)| {
             let to = screen.eye - at;
             let turn = Mat3::from_rotation_y(to.x.atan2(to.z));
-            let near = if is_seen { unhidden(sim, screen.eye, at, turn * Vec3::X * SIGN.x) } else { 1.0 };
+            let near = if is_seen { unhidden(sim, screen.eye, at, turn * Vec3::X * wide) } else { 1.0 };
             let at = (at + to * (1.0 - near)).raw();
             let lit = Lit { shade: 1.0, level: lights.at(at) };
-            paint_sign(&mut out, item, lit, |p| at + turn * p * near);
+            paint(&mut out, lit, &|p| at + turn * p * near);
+        };
+        if let Some((all, full)) = hearts {
+            let wide = f32::from(all) * APART * PIXEL / 2.0;
+            put(hearts_at, wide, &|out, lit, place| paint_hearts(out, (all, full), lit, place));
+        }
+        if let Some(item) = item {
+            put(sign_at, SIGN.x, &|out, lit, place| paint_sign(out, item, lit, place));
         }
     }
     out
@@ -143,6 +185,27 @@ fn paint_sign(out: &mut Vec<Vertex>, item: Item, lit: Lit, place: impl Fn(Vec3) 
     add_box(out, -SIGN, SIGN, textures::LINEN, lit, &place);
     let front = Vec3::Z * SIGN.z;
     Model::picture(item).paint(out, lit, |p| place(front + p * PICTURE));
+}
+
+/// In a row, around the middle. They fill from the left.
+fn paint_hearts(out: &mut Vec<Vertex>, (all, full): (u8, f32), lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let (red, empty) = (textures::cloth(Dye::Red), textures::cloth(Dye::Gray));
+    let width = f32::from(HEART[1][0].1);
+    for i in 0..all {
+        let left = (f32::from(i) - f32::from(all) / 2.0) * APART + (APART - width) / 2.0;
+        let filled = (full - f32::from(i)).clamp(0.0, 1.0) * width;
+        for (row, runs) in HEART.iter().enumerate() {
+            let top = HEART.len() as f32 / 2.0 - row as f32;
+            for &(from, to) in *runs {
+                let (from, to) = (f32::from(from), f32::from(to));
+                let ends = filled.clamp(from, to);
+                for (from, to, layer) in [(from, ends, red), (ends, to, empty)].into_iter().filter(|b| b.1 > b.0) {
+                    let (min, max) = (Vec3::new(left + from, top - 1.0, -0.5), Vec3::new(left + to, top, 0.5));
+                    add_box(out, min * PIXEL, max * PIXEL, layer, lit, &place);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -178,7 +241,7 @@ mod tests {
     #[test]
     fn a_name_covers_no_ears_or_antlers_whichever_way_they_are() {
         let sim = Sim::new(1, 1);
-        for kind in [Kind::Hare, Kind::Goose, Kind::Deer] {
+        for kind in [Kind::Hare, Kind::Goose, Kind::Deer, Kind::Sheep] {
             for (i, (far, down)) in (0..8).flat_map(|i| [(2.5, 0.6), (5.0, 0.3), (15.0, 0.1)].map(|from| (i, from))) {
                 let mut animal = Animal::at(kind, Vec3::Y * 100.0);
                 (animal.yaw, animal.asleep, animal.life.age) = ((i / 2) as f32 * 1.6, i % 2 == 0, 1000.0);
@@ -234,6 +297,15 @@ mod tests {
         assert!(lower < ceiling.y as f32 && lower > ceiling.y as f32 - 0.1, "{lower}");
         let low = deer.pos + Vec3::Y * 2.0;
         assert!(under_ceiling(&sim, &deer, low, 1.0).distance(low) < 0.001, "there's room");
+
+        // It lowers the hearts of a hungry moose as far as its sign, so that they don't cover each other.
+        let mut moose = Animal::at(Kind::Moose, deer.pos);
+        (moose.life.hearts, moose.food) = (2.0, 0.6);
+        let screen = Screen { eye, ahead: Vec3::NEG_Z, up: Vec3::Y, unit: 0.0035, edge: 0.7 };
+        let [open, behind_glass] = [true, false].map(|is_seen| places(&sim, &screen, &moose, 1.0, is_seen));
+        let apart = |(hearts, sign): (Point, Point)| sign - hearts;
+        assert!(behind_glass.1.raw().y + SIGN.y < ceiling.y as f32 && open.1.raw().y + SIGN.y > ceiling.y as f32);
+        assert!(apart(open).abs_diff_eq(apart(behind_glass), 0.001) && apart(open).y > SIGN.y, "{}", apart(open));
     }
 
     #[test]
@@ -254,6 +326,18 @@ mod tests {
     }
 
     #[test]
+    fn hearts_are_seen_from_the_first_bite_until_it_is_tame() {
+        let mut moose = of(Kind::Moose, false, 0.6);
+        assert_eq!((hearts(&moose), need(&moose)), (None, None));
+        moose.life.hearts = 2.0;
+        assert_eq!((hearts(&moose), need(&moose)), (Some((5, 2.0)), Some(Item::Fiber)));
+        moose.food = 0.8;
+        assert_eq!((hearts(&moose), need(&moose)), (Some((5, 2.0)), None), "it isn't hungry again yet");
+        moose.life.tame = true;
+        assert_eq!(hearts(&moose), None);
+    }
+
+    #[test]
     fn only_tame_ones_without_a_bed_need_one() {
         assert_eq!(need(&of(Kind::Deer, false, 0.8)), None);
         let mut deer = of(Kind::Deer, true, 0.8);
@@ -265,7 +349,7 @@ mod tests {
 
     #[test]
     fn only_tame_ones_that_are_hungry_need_food_and_that_comes_first() {
-        for kind in [Kind::Deer, Kind::Goose, Kind::Hare] {
+        for kind in [Kind::Deer, Kind::Sheep, Kind::Goose, Kind::Hare] {
             assert!(kind.likes(Item::Fiber));
             assert_eq!(need(&of(kind, false, 0.1)), None, "it's wild");
             let mut animal = of(kind, true, 0.1);

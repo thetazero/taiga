@@ -392,9 +392,7 @@ pub(crate) fn guess(seed: u32, cell_x: i32, cell_z: i32) -> Option<Guess> {
             }
         }
     }
-    // Always in the same order.
-    let mut dark: Vec<_> = dark.into_iter().collect();
-    dark.sort_unstable_by_key(|(at, _)| (at.x, at.y));
+    let dark: Vec<_> = dark.into_iter().collect();
     Some(Guess { mouth: shape.mouth, dark })
 }
 

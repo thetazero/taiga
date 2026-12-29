@@ -11,6 +11,7 @@ use crate::climate::{Weather, YEAR, latitude, latitude_warmth};
 use crate::eating::{Mouthful, eat_prey};
 use crate::ecology::{self, Ecology, feast, newcomer, would_hunt};
 use crate::lairs::Lair;
+use crate::ranks::Sorts;
 use crate::regions::Regions;
 use crate::young::Life;
 use crate::{DAY, Flat, Land, TICK};
@@ -65,6 +66,11 @@ fn choose(from: Flat, grounds: &[Ground], is_cold: impl Fn(&Ground) -> bool) -> 
     grounds.iter().filter(|g| is_worth_it(g.dense)).fold(None, nearer).map(|best| best.1)
 }
 
+/// Whether it's cold enough for it to go where it's usually this warm.
+fn suits(usual: f32) -> bool {
+    usual < WARMEST - SPARE
+}
+
 /// Whether it's usually cold enough on the way to a place, while it hunts there, and on the way back, if it leaves now.
 /// `usual` tells how warm it is so many seconds later at a z.
 fn is_cold(from: Flat, ground: &Ground, usual: impl Fn(f32, f32) -> f32) -> bool {
@@ -73,7 +79,7 @@ fn is_cold(from: Flat, ground: &Ground, usual: impl Fn(f32, f32) -> f32) -> bool
     (0..=STOPS).all(|i| {
         let share = i as f32 / STOPS as f32;
         let z = (from + to * share).z.raw();
-        [share * flies, whole - share * flies].into_iter().all(|after| usual(after, z) < WARMEST - SPARE)
+        [share * flies, whole - share * flies].into_iter().all(|after| suits(usual(after, z)))
     })
 }
 
@@ -90,6 +96,11 @@ impl Forecast {
     fn usual(&self, after: f32, z: f32) -> f32 {
         let hour = (after / DAY as f32 * 24.0).round() as usize % 24;
         self.0[hour].typical_of(latitude_warmth(z)).temperature
+    }
+
+    /// Whether it's cold enough here for it to leave now. If not, it can't go anywhere: see `is_cold`.
+    fn lets_leave(&self, from: Flat) -> bool {
+        suits(self.usual(0.0, from.z.raw()))
     }
 
     fn outdoors(&self, at: Flat, height: f32) -> f32 {
@@ -118,6 +129,10 @@ fn is_game(animal: &Animal) -> bool {
 
 impl Wilds<'_> {
     pub fn choose(&self, from: Flat) -> Option<Flat> {
+        // Going over all there is takes long.
+        if !self.forecast.lets_leave(from) {
+            return None;
+        }
         let mut grounds = self.regions.as_ref().map_or(Vec::new(), |r| r.grounds());
         let real = self.real.iter().filter(|a| is_game(a)).map(|a| a.pos.xz());
         grounds.extend(real.chain(self.players.iter().copied()).map(|at| Ground { at, dense: 1.0 / LONE }));
@@ -319,7 +334,7 @@ impl Colony {
 fn bring(all: &mut [Animal], i: usize, eaten: Mouthful) {
     let life = all[i].life;
     let mut eat: Vec<_> = all.iter_mut().filter(|a| a.kind.shares(&life, &a.life)).collect();
-    eat.sort_by(|a, b| a.food.total_cmp(&b.food));
+    eat.sort_by_rank(|a| a.food);
     feast(Kind::IceDragon, eaten, eat.into_iter().map(|a| &mut a.food));
 }
 
@@ -374,6 +389,19 @@ mod tests {
         };
         assert!(gets_to_start(WINTER + 4.0 * DAY));
         assert!(!gets_to_start(2.0 * DAY + DAY / 2.0));
+    }
+
+    #[test]
+    fn where_it_is_too_warm_to_leave_nowhere_is_cold_enough() {
+        let all = [0.0, 0.5, WINTER / DAY + 4.0].map(|day| Forecast::new(&Weather::new(1, day * DAY), day * DAY));
+        let zs = || (-9..=0).map(|z| z as f32 * 1000.0);
+        let starts = all.iter().flat_map(|forecast| zs().map(move |z| (forecast, at(0.0, z))));
+        let (cold, warm): (Vec<_>, Vec<_>) = starts.partition(|(forecast, from)| forecast.lets_leave(*from));
+        assert!(!cold.is_empty() && !warm.is_empty());
+        for (forecast, from) in warm {
+            let usual = |after, z| forecast.usual(after, z);
+            assert!(!zs().any(|z| is_cold(from, &Ground { at: at(500.0, z), dense: 1e-3 }, usual)));
+        }
     }
 
     #[test]

@@ -3,6 +3,8 @@
 //! where they're only numbers, some die below the same temperature, unless their kind has somewhere to shelter.
 //!
 //! Before that, it makes them hungry: the colder it is where they are, the more food they use up, near players and far away.
+//!
+//! A sheep stands less while its fleece is short: see `wool`.
 
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::ecology::HEALS;
@@ -15,19 +17,31 @@ const FREEZES: f32 = 15.0;
 /// How much more food an animal uses up in the worst cold that its kind stands, of what it does where it's warm: as much
 /// more as a player who's cold.
 const SHIVERS: f32 = 0.5;
+/// The coldest that one endures without its fleece.
+const SHORN_STANDS: f32 = -10.0;
 /// How warm it is outdoors where players start, on average over a winter.
 #[cfg(test)]
 pub(crate) const USUAL_WINTER: f32 = -19.4;
 
+/// How much of its health one that stands so much cold loses in some days where it's this warm.
+fn lost_to_cold(stands: f32, temperature: f32, days: f32) -> f32 {
+    ((stands - temperature) / FREEZES).max(0.0) * days
+}
+
+/// How many times as much food as where it's warm it uses up where it feels this warm.
+fn burned(stands: f32, feels: f32) -> f32 {
+    1.0 + SHIVERS * ((COMFORTABLE - feels) / (COMFORTABLE - stands)).max(0.0)
+}
+
 impl Kind {
     /// How much of its health an animal loses in some days where it's this warm.
     fn loses_to_cold(self, temperature: f32, days: f32) -> f32 {
-        ((self.species().stands - temperature) / FREEZES).max(0.0) * days
+        lost_to_cold(self.species().stands, temperature, days)
     }
 
     /// How many times as much food as where it's warm an animal uses up where it feels this warm.
     pub(crate) fn burns(self, feels: f32) -> f32 {
-        1.0 + SHIVERS * ((COMFORTABLE - feels) / (COMFORTABLE - self.species().stands)).max(0.0)
+        burned(self.species().stands, feels)
     }
 
     /// How warm it feels to those that are only numbers, if it's this warm outdoors. Water, lodges and caves don't
@@ -44,12 +58,12 @@ impl Kind {
 
     /// Whether it goes somewhere warmer when it's too cold for it.
     fn shelters(self) -> bool {
-        self.sleeps_in_burrow(false) || self == Kind::Grouse
+        self.sleeps_in_burrow(false) || self.has_lodge() || self == Kind::Grouse
     }
 
     /// Whether those that are only numbers sit out the cold somewhere: in a burrow, a den, a lodge, snow, or under the ice.
     fn sits_out_cold(self) -> bool {
-        self.shelters() || self.digs_holes() || self.has_lodge() || self.swims()
+        self.shelters() || self.digs_holes() || self.swims()
     }
 
     /// How many of those that are only numbers die of cold in some days where it's this warm, 0 to 1: as much as a real one
@@ -69,7 +83,18 @@ impl Animal {
     /// Get weaker from the cold for some days, where it feels this warm.
     pub(crate) fn chill(&mut self, feels: f32, days: f32) {
         self.feels = feels;
-        self.health -= self.life.health(self.kind) * self.kind.loses_to_cold(feels, days);
+        self.health -= self.life.health(self.kind) * lost_to_cold(self.stands_cold(), feels, days);
+    }
+
+    /// The coldest that it endures. That's less cold while its fleece is short.
+    pub(crate) fn stands_cold(&self) -> f32 {
+        let stands = self.kind.species().stands;
+        stands + (SHORN_STANDS - stands).max(0.0) * self.life.shorn
+    }
+
+    /// How many times as much food as where it's warm it uses up where it is.
+    pub(crate) fn burns(&self) -> f32 {
+        burned(self.stands_cold(), self.feels)
     }
 
     /// Whether it would rest now: if it's that late, or too cold outside, unless it's hungry. When it's cold, one with a
@@ -89,17 +114,12 @@ impl Sim {
             return;
         }
         let has_bed = animal.life.tame && animal.bed.is_some();
-        animal.keeps_in = (has_bed || animal.kind.shelters()) && self.is_colder_out(animal.kind, animal.pos);
-        self.hole_up(animal);
+        animal.keeps_in =
+            (has_bed || animal.kind.shelters()) && self.weather().outdoors(animal.pos) < animal.stands_cold();
         self.mind_cold_bed(animal);
         let days = TICK_RATE as f32 * TICK / DAY as f32;
         animal.chill(self.feels(animal.middle()), days);
         self.scorch(animal);
-    }
-
-    /// A beaver finds out whether it's too cold to cut trees.
-    pub(crate) fn hole_up(&self, animal: &mut Animal) {
-        animal.holes_up = animal.kind.has_lodge() && animal.kind.lives_on_bank(self.weather().outdoors(animal.pos));
     }
 
     /// Have a tame animal that digs burrows leave its bed for one if it's too cold for it there. If it can't dig one, the bed is
@@ -127,11 +147,6 @@ impl Sim {
     pub(crate) fn is_too_cold_out(&self, kind: Kind, pos: Point) -> bool {
         kind.keeps_in_at(self.weather().outdoors(pos))
     }
-
-    /// Whether it's colder outside than such an animal endures.
-    fn is_colder_out(&self, kind: Kind, pos: Point) -> bool {
-        self.weather().outdoors(pos) < kind.species().stands
-    }
 }
 
 #[cfg(test)]
@@ -141,7 +156,7 @@ mod tests {
 
     #[test]
     fn those_far_away_freeze_below_what_they_stand_unless_they_shelter() {
-        for kind in [Kind::Deer, Kind::Wolf, Kind::Goose, Kind::Robin, Kind::Eagle] {
+        for kind in [Kind::Deer, Kind::Sheep, Kind::Wolf, Kind::Goose, Kind::Robin, Kind::Eagle] {
             let stands = kind.species().stands;
             assert_eq!(kind.freezes(stands - HEALS * FREEZES, 1.0), 0.0, "{kind:?} heals as fast");
             assert!((kind.freezes(stands - FREEZES, 1.0) - (1.0 - HEALS)).abs() < 1e-5, "{kind:?}");
@@ -181,6 +196,22 @@ mod tests {
             assert!((burns[3] - (1.0 + SHIVERS)).abs() < 1e-5, "{kind:?}: {burns:?}");
         }
         assert_eq!([Kind::IceDragon, Kind::FrostWalker].map(|kind| kind.burns(-60.0)), [1.0; 2]);
+    }
+
+    #[test]
+    fn a_shorn_sheep_gets_cold_more_easily_until_its_wool_is_back() {
+        let mut sheep = Animal::at(Kind::Sheep, Vec3::ZERO);
+        let stands = |sheep: &mut Animal, shorn: f32| {
+            (sheep.life.shorn, sheep.feels) = (shorn, -15.0);
+            (sheep.stands_cold(), sheep.burns())
+        };
+        let [full, half, none] = [0.0, 0.5, 1.0].map(|shorn| stands(&mut sheep, shorn));
+        assert_eq!((full.0, none.0), (Kind::Sheep.species().stands, SHORN_STANDS));
+        assert!(full.0 < half.0 && half.0 < none.0, "{full:?} {half:?} {none:?}");
+        assert!(full.1 < half.1 && half.1 < none.1, "it needs more food too: {full:?} {half:?} {none:?}");
+        let healthy = sheep.health;
+        sheep.chill(-15.0, 1.0);
+        assert!(sheep.health < healthy);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 [workspace]
-members = ["launcher", "metrics", "sim", "server"]
+members = ["launcher", "matter", "metrics", "sim", "server"]
 
 [package]
 name = "taiga"
@@ -20,6 +20,10 @@ font8x8 = "0.3.1"
 half = "2"
 cpal = "0.18"
 
+# Small functions of `matter` are asked all the time in `sim`. Without this, ticks take about 5% longer.
+[profile.release]
+lto = "thin"
+
 # A debug build should still be playable.
 [profile.dev]
 opt-level = 1
@@ -29,5 +33,7 @@ debug = false
 [profile.dev.package."*"]
 opt-level = 3
 # Its tests simulate days.
+[profile.dev.package.taiga-matter]
+opt-level = 3
 [profile.dev.package.taiga-sim]
 opt-level = 3

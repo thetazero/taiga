@@ -8,32 +8,6 @@ use crate::hands::all_drops;
 use crate::{Block, Sim, World};
 use glam::IVec3;
 
-impl Block {
-    /// Whether it's small, and nobody minds if it's gone.
-    pub(crate) fn is_junk(self) -> bool {
-        let is_grass = (self.is_tall_grass() && !self.is_wild_crop()) || self.snowy_grass().is_some();
-        // Sticks are all over the forest, and reeds along the water.
-        let is_common =
-            is_grass || matches!(self, Block::Shrub | Block::Sedge | Block::Reeds | Block::ReedsTop | Block::Sticks);
-        is_common || self.is_thin_snow() || self == Block::LooseDirt
-    }
-
-    /// Whether it's small, but nobody would want to lose it.
-    pub(crate) fn is_worth_having(self) -> bool {
-        self.is_plant() && !self.is_junk()
-    }
-
-    /// Whether something can be built here, or grow without breaking anything.
-    pub(crate) fn has_room(self) -> bool {
-        self == Block::Air || self.is_junk()
-    }
-
-    /// Whether what isn't built, like what falls, can take its place.
-    pub(crate) fn can_be_crushed(self) -> bool {
-        self.has_room() || self.is_worth_having()
-    }
-}
-
 impl World {
     /// Something takes away the block that was here, or its place. If that was worth having, it breaks into items.
     pub(crate) fn break_up(&mut self, p: IVec3, before: Block) {
@@ -87,40 +61,6 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::{Item, Metal, made};
-
-    #[test]
-    fn small_things_are_junk_or_worth_having() {
-        use Block::*;
-        for block in
-            [TallGrass1, TallGrass5, TallGrassTop5, Fireweed, SnowyGrass3, Shrub, Sedge, Reeds, ReedsTop, Sticks, Snow3]
-        {
-            assert!(block.is_junk() && !block.is_worth_having(), "{block:?}");
-        }
-        for block in [
-            CopperNugget,
-            IronNugget,
-            Pebbles,
-            LoneRock,
-            LoneStick,
-            Mushroom,
-            CaveFungus,
-            Cones1,
-            Cones4,
-            BlueberryBush,
-            RipeBlueberryBush,
-            SpruceSapling,
-            Barley1,
-            RipeTurnip,
-            WildFlax,
-            Nest,
-            DragonNest,
-            Hive,
-            Web,
-        ] {
-            assert!(!block.is_junk() && block.is_worth_having(), "{block:?}");
-        }
-        assert!(!Stone.can_be_crushed() && !Snow.can_be_crushed());
-    }
 
     #[test]
     fn what_is_worth_having_breaks_when_something_takes_its_place() {

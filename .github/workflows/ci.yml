@@ -16,7 +16,7 @@ concurrency:
 jobs:
   test:
     # And again with the seam of the world right where everyone starts: everything has to work across it. See
-    # `sim/src/torus.rs`.
+    # `matter/src/torus.rs`.
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -46,8 +46,12 @@ jobs:
           save-if: ${{ matrix.name == 'test' }}
         timeout-minutes: 3
       - name: Build
-        run: cargo test --workspace --locked --no-run
-        timeout-minutes: 15
+        # In seconds, like the tests' limit below. If it's too little, make it compile faster.
+        run: |
+          code=0
+          timeout 260 cargo test --workspace --locked --no-run || code=$?
+          if [ $code = 124 ]; then echo "::error::The build took more than 260 s. Make it compile faster."; fi
+          exit $code
       - name: Test
         env:
           # It fails those that take over 5 s by themselves, unless they're in slow-tests.txt.

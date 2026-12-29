@@ -239,7 +239,7 @@ fn beavers_fell_trees_for_their_pile() {
     let before = stumps(&sim);
     let took_some = (0..600 * 60).any(|n| {
         sim.time = day * DAY;
-        (sim.animals.all[0].food, sim.animals.all[0].fetches) = (0.9, true);
+        sim.animals.all[0].food = 0.9;
         tick(&mut sim);
         n % 60 == 0 && !pile(&sim).is_empty()
     });
@@ -291,7 +291,7 @@ fn beavers_gnaw_at_houses() {
     }
     let gnawed = (0..600 * 60).any(|_| {
         sim.time = day * DAY;
-        (sim.animals.all[0].food, sim.animals.all[0].fetches) = (0.9, true);
+        sim.animals.all[0].food = 0.9;
         tick(&mut sim);
         posts.iter().any(|&p| sim.world.at(p) == Some(Block::Stump))
     });
@@ -321,11 +321,11 @@ fn lying(sim: &Sim) -> u32 {
     sim.drops.iter().filter(|d| d.item == LOG).map(|d| d.batch.count).sum()
 }
 
-/// Let time pass on a warm day until something is so, with beavers that want logs. Returns whether it is.
+/// Let time pass until something is so, with beavers that have eaten enough. Returns whether it is.
 fn until(sim: &mut Sim, seconds: u32, is: impl Fn(&Sim) -> bool) -> bool {
     (0..seconds * 60).any(|_| {
         sim.time = 6.5 * DAY;
-        sim.animals.all.iter_mut().for_each(|a| (a.food, a.fetches) = (0.9, true));
+        sim.animals.all.iter_mut().for_each(|a| a.food = 0.9);
         tick(sim);
         is(sim)
     })

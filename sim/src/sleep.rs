@@ -2,6 +2,7 @@
 //! `doze`.
 
 use crate::places::same;
+use crate::ranks::Sorts;
 use crate::{Block, ChunkPos, Input, Player, Point, Sim, TICK, climate};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -88,20 +89,25 @@ impl Sim {
         }
     }
 
-    /// The player does nothing this tick if they're asleep. Trying to do anything wakes them.
+    /// Whoever's asleep as a tick begins goes nowhere in it.
     pub(crate) fn rest(&mut self) {
         let Some(sleep) = &mut self.sleep else { return };
-        let input = &self.doing;
+        sleep.time += TICK;
+        self.doing = Input::default();
+    }
+
+    /// Whether the player does nothing in a step because they're asleep. Trying to do anything wakes them.
+    pub(crate) fn sleeps_on(&mut self, input: &Input) -> bool {
+        let Some(sleep) = &mut self.sleep else { return false };
         // So that a click to get up doesn't go right back to bed, and a later one works.
         self.hands.use_held = input.use_held;
         let moves = input.walk != Vec2::ZERO || input.jump || input.dig || input.use_held;
         if moves && !sleep.restless {
             self.sleep = None;
-            return;
+            return false;
         }
         sleep.restless &= moves;
-        sleep.time += TICK;
-        self.doing = Input::default();
+        true
     }
 
     /// Wake up in the morning, or when something's wrong.
@@ -173,7 +179,7 @@ impl Sim {
         let range = |r: i32| -r..=r;
         let around = range(4).flat_map(|x| range(3).flat_map(move |y| range(4).map(move |z| IVec3::new(x, y, z))));
         let mut around: Vec<IVec3> = around.map(|d| head + d).collect();
-        around.sort_by_key(|&p| {
+        around.sort_by_rank(|&p| {
             let far = |half: IVec3| (p - half).abs().element_sum();
             // Right next to it, where there's no wall in between, or else on it.
             match far(head).min(far(foot)) {
@@ -215,6 +221,30 @@ mod tests {
         assert!(sim.can_sleep(head));
         sim.world.wet(head);
         assert!(!sim.can_sleep(head));
+    }
+
+    #[test]
+    fn a_click_that_wakes_them_does_not_put_them_back_to_bed_however_the_steps_come() {
+        let mut sim = crate::made::sim(1, 1);
+        while !sim.is_night() {
+            sim.time += DAY / 240.0;
+        }
+        let foot = sim.player.pos.floor().as_ivec3() - IVec3::Z * 2;
+        sim.world.set(foot, Block::Bed);
+        sim.world.set(foot - IVec3::Z, Block::BedHead);
+        sim.player.look_at(foot.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
+        let click = Input { use_held: true, ..Input::default() };
+        for steps in [&[click][..], &[Input::default(), click], &[Input::default(), click, click]] {
+            sim.tick(&Input::default());
+            sim.tick(&click);
+            assert!(sim.sleep.is_some());
+            sim.tick(&Input::default());
+            sim.steps = steps.iter().map(|&input| crate::players::Step::here(input)).collect();
+            // As much time passed as they took.
+            sim.hands.limits.wait(TICK * steps.len() as f32);
+            sim.pass();
+            assert!(sim.sleep.is_none(), "after {} steps", steps.len());
+        }
     }
 
     /// How long the player has to wait for a night in a real world to go by, in `WORLD`, a copy of a save,

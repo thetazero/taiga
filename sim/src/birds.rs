@@ -8,6 +8,7 @@ use crate::generate::Tree;
 use crate::hands::march;
 use crate::herding;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
+use crate::ranks::Sorts;
 use crate::senses::Creature;
 use crate::torus::off;
 use crate::{Block, Flat, Material, Point, Sim, Sound, TICK, World, eases};
@@ -341,7 +342,7 @@ impl World {
         reaches.find_map(|reach| {
             let far = |t: &Tree| (t.x - p.x).pow(2) + (t.z - p.z).pow(2);
             let mut trees = self.trees_around(p.x, p.z, reach);
-            trees.sort_by_key(far);
+            trees.sort_by_rank(far);
             trees.iter().find_map(|t| self.treetop(Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5).into()))
         })
     }

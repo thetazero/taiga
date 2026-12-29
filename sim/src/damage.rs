@@ -5,14 +5,13 @@ use crate::animals::{Animal, Biter, KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_O
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::chat::{animal_died, called, with_killer};
 use crate::dragons::KILLED_BY_DRAGON;
-use crate::item::Inventory;
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
 use crate::sound::Sound;
 use crate::spiders::KILLED_BY_SPIDER;
 use crate::tally::Why;
 use crate::vitals::{self, AGED, BURNED, FELL, FROZE, STARVED};
-use crate::{Point, Sim, TICK, TICK_RATE};
+use crate::{Inventory, Point, Sim, TICK, TICK_RATE};
 use glam::Vec3;
 
 /// What `KILLED_BY_PLAYER` starts with, in place of what they're called.
@@ -139,7 +138,7 @@ fn is_felt(by: &str) -> bool {
 /// How much of a push an animal gets: heavy ones hardly budge.
 fn budges(animal: &Animal) -> f32 {
     match animal.kind {
-        Kind::Bear => 0.4,
+        Kind::Bear | Kind::Moose => 0.4,
         Kind::IceDragon => 0.4 / animal.life.size(animal.kind),
         _ => 1.0,
     }
@@ -186,7 +185,9 @@ impl Sim {
     /// The same by where everyone was so many ticks ago.
     pub(crate) fn victim_seen(&self, ago: u32) -> Option<Victim> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let (who, distance) = self.first_hit(eye, direction, ago, |who| who == Victim::Player(self.id))?;
+        // They'd often look down on what they ride.
+        let spared = [Some(Victim::Player(self.id)), self.mount().map(Victim::Animal)];
+        let (who, distance) = self.first_hit(eye, direction, ago, |who| spared.contains(&Some(who)))?;
         (distance <= self.weapon_reach() && is_clear(&self.world, eye, eye + direction * distance)).then_some(who)
     }
 
@@ -235,7 +236,7 @@ impl Sim {
     /// Hurt an animal that's alive.
     pub(crate) fn wound(&mut self, animal: &mut Animal, harm: &Harm) {
         animal.health -= harm.amount;
-        let was_tame = animal.life.tame;
+        let (was_tame, was_kept) = (animal.life.tame, animal.life.is_kept());
         if let Some(from) = harm.from {
             animal.blame(harm.by.who(), from);
         }
@@ -246,8 +247,11 @@ impl Sim {
             };
             animal.died_of = Some((harm.by.death(None), killer));
         }
-        if was_tame && !animal.life.tame {
+        if was_kept && !animal.life.is_kept() {
             self.animals.ecology.tally.note(animal.kind, Why::Strayed);
+        }
+        if was_tame && !animal.life.tame {
+            self.shed_saddle(animal);
         }
         animal.velocity += harm.push * budges(animal);
         let sound = match &harm.by {
@@ -331,8 +335,8 @@ mod tests {
     use super::*;
     use crate::bees::Hive;
     use crate::heat::SIDES;
-    use crate::item::{ARMOR, Item};
     use crate::metal::Metal;
+    use crate::{ARMOR, Item};
     use crate::{Block, Input, made};
     use glam::IVec3;
 

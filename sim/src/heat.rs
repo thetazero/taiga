@@ -560,6 +560,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jobs::Job;
     use crate::made;
 
     /// A closed room high up in the air, 3 blocks in each direction, and its middle. It's midnight, so no sun warms it.
@@ -644,13 +645,13 @@ mod tests {
             deer.tag = 7;
             sim.animals.all = vec![deer];
             for i in 0..1200 {
-                sim.ticks += crate::HEAT_TICKS;
+                sim.ticks += Job::Heat.ticks();
                 let deer = &mut sim.animals.all[0];
                 deer.previous_pos = deer.pos;
                 if walks {
                     deer.pos = at(i % 2);
                 }
-                sim.pass_heat(crate::HEAT_TICKS as f32 * crate::TICK);
+                sim.pass_heat(Job::Heat.seconds());
             }
             let outdoors = sim.weather().outdoors(middle.as_vec3());
             sim.heat.room_temperature(middle).expect("it's a room") - outdoors

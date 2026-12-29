@@ -6,6 +6,7 @@ use crate::animals::{Animal, Kind};
 use crate::birds::Alarm;
 use crate::hash::HashMap;
 use crate::paths::Aim;
+use crate::ranks::Sorts;
 use crate::{Flat, Point, Sim};
 use glam::{Vec2, Vec3};
 
@@ -142,6 +143,13 @@ fn is_safe((here, room): (Flat, f32), danger: Flat, spot: Flat) -> bool {
     spot.distance(danger) > SAFE && (is_near(danger) || is_near(spot) || (spot - here).dot(here - danger) >= 0.0)
 }
 
+impl Kind {
+    /// Whether wild ones graze, go and run together. Geese have flocks.
+    pub(crate) fn walks_in_herds(self) -> bool {
+        matches!(self, Kind::Deer | Kind::Sheep)
+    }
+}
+
 impl Animal {
     /// What it tells its herd when it notices something.
     pub(crate) fn warns(&self, danger: Point) -> Option<Alarm> {
@@ -150,7 +158,7 @@ impl Animal {
 
     /// Whether it goes where its herd does. Geese keep to their flock instead: see `Raft`.
     fn keeps_to_herd(&self) -> bool {
-        self.kind == Kind::Deer && !self.life.tame && !self.is_dead()
+        self.kind.walks_in_herds() && !self.life.is_kept() && !self.is_dead()
     }
 }
 
@@ -158,18 +166,16 @@ impl Sim {
     /// Of a herd that has too many, those nearest to where the new one goes are that. The young stay with their mothers.
     fn split_herds(&mut self) {
         let mut counts: HashMap<u32, u32> = HashMap::default();
-        let deer = self.animals.all.iter().filter(|a| a.keeps_to_herd());
-        deer.filter_map(|a| a.herd).for_each(|tag| *counts.entry(tag).or_default() += 1);
+        let its = self.animals.all.iter().filter(|a| a.keeps_to_herd());
+        its.filter_map(|a| a.herd).for_each(|tag| *counts.entry(tag).or_default() += 1);
         let Some(regions) = self.populations.regions_mut() else { return };
-        let mut counts: Vec<_> = counts.into_iter().collect();
-        // Always in the same order.
-        counts.sort_unstable();
+        let counts: Vec<_> = counts.into_iter().collect();
         for (tag, count) in counts {
             let Some(new) = regions.split_real(tag, count) else { continue };
             let Some(spot) = regions.herd_spot(new) else { continue };
             let is_its = |a: &&mut Animal| a.keeps_to_herd() && a.herd == Some(tag);
             let mut its: Vec<_> = self.animals.all.iter_mut().filter(is_its).collect();
-            its.sort_by(|a, b| a.pos.xz().distance(spot).total_cmp(&b.pos.xz().distance(spot)));
+            its.sort_by_rank(|a| a.pos.xz().distance(spot));
             its.iter_mut().take(count as usize / 2).for_each(|a| a.herd = Some(new));
             let herds: HashMap<_, _> =
                 its.iter().filter(|a| a.life.id > 0 && !a.is_young()).map(|a| (a.life.id, a.herd)).collect();
@@ -185,10 +191,10 @@ impl Sim {
         if !self.animals.are_aside() {
             self.split_herds();
         }
-        let mut herds: HashMap<u32, (Vec<Point>, usize)> = HashMap::default();
+        let mut herds: HashMap<u32, (Kind, Vec<Point>, usize)> = HashMap::default();
         for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
             if let Some(tag) = animal.herd {
-                let (all, rest) = herds.entry(tag).or_default();
+                let (_, all, rest) = herds.entry(tag).or_insert((animal.kind, Vec::new(), 0));
                 all.push(animal.pos);
                 *rest += usize::from(animal.asleep || animal.dozes || animal.fear > 0.0);
             }
@@ -199,7 +205,7 @@ impl Sim {
         // Until all are there again, it's as it was.
         let waits = self.animals.are_aside();
         let mut lost = Vec::new();
-        for (tag, (all, rest)) in herds {
+        for (tag, (kind, all, rest)) in herds {
             let Some(middle) = Point::middle_of(all.iter().copied()) else { continue };
             let headway = spot(tag).map(|spot| {
                 if waits {
@@ -216,8 +222,7 @@ impl Sim {
                     }
                     let far = |p: &&Point| p.distance(middle);
                     let from = all.iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(&middle);
-                    let (way, looked) =
-                        self.world.way_over_land(&Animal::at(Kind::Deer, *from).gait(), *from, to, room);
+                    let (way, looked) = self.world.way_over_land(&Animal::at(kind, *from).gait(), *from, to, room);
                     self.animals.looks.set(self.animals.looks.get() + looked);
                     Some(way)
                 };
@@ -238,8 +243,6 @@ impl Sim {
             headways.extend(before);
         }
         (self.animals.herds, self.animals.headways) = (gathered, headways);
-        // Always in the same order.
-        lost.sort_unstable();
         lost.into_iter().for_each(|tag| self.populations.move_on(tag, false));
     }
 
@@ -253,9 +256,7 @@ impl Sim {
             }
         }
         let is_bare = |(all, hungry): (u32, u32)| hungry as f32 > MOVES_ON * all as f32;
-        let mut on: Vec<_> = herds.into_iter().filter(|h| is_bare(h.1)).map(|h| h.0).collect();
-        // Always in the same order.
-        on.sort_unstable();
+        let on: Vec<_> = herds.into_iter().filter(|h| is_bare(h.1)).map(|h| h.0).collect();
         for tag in on {
             self.populations.move_on(tag, true);
             // They look again where they get to.

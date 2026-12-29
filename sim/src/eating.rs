@@ -5,7 +5,7 @@
 //! What a small animal eats is often left as it was, as it eats so little of it: see `Kind::uses_up`.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::bank::{BANKED, BRANCHES_FEED};
+use crate::bank::BRANCHES_FEED;
 use crate::chunk::ChunkPos;
 use crate::ecology::finds;
 use crate::feeding::TREE;
@@ -67,10 +67,11 @@ impl Animal {
         Mouthful(self.carries.take().filter(|b| b.cones().is_some()).map_or(0.0, Block::worth))
     }
 
-    /// A beaver banks its share of what it cut. Returns the rest, which it eats.
-    pub(crate) fn bank_share(&mut self, cut: Mouthful) -> Mouthful {
-        self.banked += self.kind.counted(cut.0 * BANKED);
-        Mouthful(cut.0 * (1.0 - BANKED))
+    /// A beaver banks what's more than it wants of what it cut. Returns the rest, which it eats.
+    pub(crate) fn bank_rest(&mut self, cut: Mouthful, wants: f32) -> Mouthful {
+        let eaten = cut.0.min(wants);
+        self.banked += self.kind.counted(cut.0 - eaten);
+        Mouthful(eaten)
     }
 
     /// It eats up to so many kcal of what it banked that isn't on a pile.
@@ -284,8 +285,9 @@ mod tests {
     #[test]
     fn what_a_beaver_banked_is_eaten_once_and_nothing_of_it_is_lost() {
         let mut beaver = Animal::at(Kind::Beaver, Vec3::ZERO);
-        let eaten = beaver.bank_share(Mouthful(1000.0));
-        assert_eq!(eaten, Mouthful(1000.0 * (1.0 - BANKED)));
+        assert_eq!((beaver.bank_rest(Mouthful(300.0), 400.0), beaver.banked), (Mouthful(300.0), 0.0));
+        let eaten = beaver.bank_rest(Mouthful(1000.0), 400.0);
+        assert_eq!(eaten, Mouthful(400.0));
         let banked = twice(|| beaver.eat_banked(1e6));
         assert!((eaten.and(banked).kcal() - 1000.0).abs() < 0.01, "{banked:?}");
     }

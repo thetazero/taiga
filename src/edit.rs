@@ -6,6 +6,8 @@ use crate::settings::Identity;
 use glam::{IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use taiga_sim::animals::Kind;
+use taiga_sim::character::type_name;
 use taiga_sim::climate::{DAYS_IN_YEAR, time_of, year_and_day};
 use taiga_sim::save::Schematic;
 use taiga_sim::signs::{LETTERS, ROWS, type_on};
@@ -104,6 +106,13 @@ enum Command {
     /// Who, from which world, to where, and which way they look, in degrees.
     BringPlayer(PlayerId, PathBuf, Vec3, Option<(f32, f32)>),
     OwnBed(PlayerId, IVec3),
+    /// A tame animal, and what it's called, if anything.
+    Tame {
+        at: IVec3,
+        kind: Kind,
+        young: bool,
+        name: String,
+    },
     /// The year and the day in it, as the game shows them, and the hour, if that's to change too.
     Date(u32, u32, Option<f64>),
 }
@@ -170,6 +179,11 @@ fn block(name: &str) -> Result<Block, String> {
 
 fn item(name: &str) -> Result<Item, String> {
     Item::named(name).ok_or_else(|| format!("there's no item called {name:?}"))
+}
+
+fn tamable(name: &str) -> Result<Kind, String> {
+    let is = |kind: &Kind| kind.is_tamable() && kind.name() == name;
+    Kind::ALL.into_iter().find(is).ok_or_else(|| format!("there's no animal called {name:?} that gets tame"))
 }
 
 fn hour(s: &str) -> Result<f64, String> {
@@ -299,6 +313,21 @@ impl Command {
             "own-bed" => {
                 let (id, at) = word(rest);
                 Self::OwnBed(player_id(id)?, place(at)?)
+            }
+            "tame" => {
+                let (at, rest) = word(rest);
+                let (young, rest) = match word(rest) {
+                    ("young", rest) => (true, rest),
+                    _ => (false, rest),
+                };
+                let (kind, name) = word(rest);
+                let kind = tamable(kind)?;
+                let mut called = String::new();
+                type_name(&mut called, name);
+                if called != name {
+                    return Err(format!("{name:?} is too long for a name, or has letters that names can't have"));
+                }
+                Self::Tame { at: place(at)?, kind, young, name: called }
             }
             "date" => {
                 let (date, at) = word(rest);
@@ -509,7 +538,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
         }
         Command::Give(count, item) => add(&mut sim.inventory, item, count)?,
         Command::Wear(item) => {
-            let slot = item.worn_in().ok_or_else(|| format!("{} can't be worn", item.name()))?;
+            let slot = taiga_sim::worn_in(item).ok_or_else(|| format!("{} can't be worn", item.name()))?;
             add(&mut sim.inventory, item, 1)?;
             let from = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).expect("it was added");
             sim.inventory.swap(from, slot);
@@ -538,6 +567,14 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             sim.bring_player(&from, id, o.as_vec3() + at, look)?;
         }
         Command::OwnBed(id, p) => sim.give_bed(me.map_or(id, |me| me.now(id)), o + p)?,
+        Command::Tame { at, kind, young, name } => {
+            let p = o + at;
+            sim.world.prepare(p.x, p.z);
+            let i = sim.add_tame(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 0.5), young);
+            if !name.is_empty() {
+                sim.give_name(i, &name);
+            }
+        }
         Command::Date(year, day, hour) => {
             let mut save = sim.save();
             save.set_time(time_of(year, day, hour.unwrap_or(sim.hour().into())));
@@ -678,6 +715,12 @@ mod tests {
             Command::BringPlayer(PlayerId(0x1f), path("\"World 1.taiga\"").unwrap().0, Vec3::new(0.5, 1.0, 2.0), None);
         assert_eq!(line("bring-player 000000000000001f \"World 1.taiga\" 0.5,1,2"), bring);
         assert_eq!(line("date 1,20 8.5"), Command::Date(1, 20, Some(8.5)));
+        let at = IVec3::new(1, 0, -2);
+        let dolly = Command::Tame { at, kind: Kind::Sheep, young: false, name: "Dolly".into() };
+        assert_eq!(line("tame 1,0,-2 sheep Dolly"), dolly);
+        let young = Command::Tame { at, kind: Kind::Deer, young: true, name: String::new() };
+        assert_eq!(line("tame 1,0,-2 young deer # a fawn"), young);
+        assert!(Command::parse("tame 1,0,-2 wolf").is_err(), "wolves don't get tame");
         assert_eq!(Command::parse("  # nothing"), Ok(None));
         for wrong in ["write 0,0,0 a | b | c | d | e", "write 0,0,0 Привет"] {
             assert!(Command::parse(wrong).is_err(), "{wrong}");
@@ -734,6 +777,20 @@ mod tests {
     fn walls_have_no_floor_or_middle() {
         let area = Area::new(IVec3::ZERO, IVec3::new(3, 1, 3)).unwrap();
         assert_eq!((area.cells().count(), area.walls().count()), (32, 24));
+    }
+
+    #[test]
+    fn a_tame_animal_is_put_there_with_its_name() {
+        let mut sim = Sim::new(1, 1);
+        sim.animals.all.clear();
+        let mut origin = IVec3::ZERO;
+        for command in ["tame 1,80,2 sheep Dolly", "tame 3,80,2 young deer"] {
+            act(&mut sim, &mut origin, None, line(command)).unwrap();
+        }
+        let [sheep, deer] = &sim.animals.all[..] else { panic!("there are two") };
+        assert!(sheep.life.tame && !sheep.is_young() && deer.life.tame && deer.is_young());
+        assert_eq!((sim.name_of(sheep), sim.name_of(deer)), (Some("Dolly"), None));
+        assert_eq!(sheep.pos.floor().as_ivec3(), IVec3::new(1, 80, 2));
     }
 
     #[test]

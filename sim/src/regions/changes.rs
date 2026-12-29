@@ -260,8 +260,7 @@ impl Regions {
             let chunks = |parts: &[Part; 2]| parts[0].chunks + parts[1].chunks;
             let most = piece.of.iter().max_by(|a, b| chunks(a.1).total_cmp(&chunks(b.1)));
             if let Some((from, _)) = most {
-                let was = &were[from].0;
-                (new.burns, new.robbed, new.holed_up) = (was.burns, was.robbed, was.holed_up);
+                (new.burns, new.robbed) = (were[from].0.burns, were[from].0.robbed);
             }
             new.square = square;
             if here.size > 0 {

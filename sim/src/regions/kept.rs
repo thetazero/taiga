@@ -7,6 +7,7 @@ use super::kinds::{BEAVER, FOOD, FOODS, KINDS, Layer, layer_of};
 use super::reading::seen_in;
 use super::{CHUNKS, Regions};
 use crate::bank::full_for_one;
+use crate::ranks::Sorts;
 use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -129,7 +130,7 @@ impl Regions {
         let mut regions: Vec<_> =
             saved.regions.iter().filter_map(|r| Some((of(layer(r), r.chunk)? as usize, r))).collect();
         // Several can be one now.
-        regions.sort_by_key(|(at, _)| *at);
+        regions.sort_by_rank(|(at, _)| *at);
         let herds = saved.herds.iter().filter_map(|herd| {
             // Salmon used to be in herds. They're also counted where they are.
             let kind = KINDS.iter().position(|k| k.name == herd.kind).filter(|k| is_in_herds(*k))?;
@@ -201,13 +202,27 @@ impl Regions {
                 }
             }
         }
+        self.add_new_herds(&kinds);
+    }
+
+    /// Herds of kinds that a save doesn't know of are as in a new world.
+    fn add_new_herds(&mut self, known: &[Option<usize>]) {
+        let before = self.herds.len();
+        self.add_herds_of(|kind| !known.contains(&Some(kind)));
+        (0..KINDS.len()).filter(|k| is_in_herds(*k) && !known.contains(&Some(*k))).for_each(|kind| {
+            self.all.iter_mut().for_each(|region| region.set_count(kind, 0.0));
+        });
+        for herd in &self.herds[before..] {
+            let here = &mut self.all[herd.at()];
+            here.set_count(herd.kind, here.count(herd.kind) + herd.size);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::kinds::{BEETLE, DEER, Food, HARE, SALMON};
-    use super::super::{CAVES, SIDE, index};
+    use super::super::kinds::{BEETLE, DEER, Food, HARE, SALMON, SHEEP, SQUIRREL};
+    use super::super::{CAVES, SIDE, SQUARES, index};
     use super::*;
     use crate::chunk::ChunkPos;
     use crate::regions::GOOD_LAND;
@@ -285,7 +300,7 @@ mod tests {
         let mut world = GOOD_LAND.clone();
         world.all[7].set_count(HARE, 40.0);
         let mut saved = world.saved();
-        let last = KINDS.len() - 1;
+        let last = SQUIRREL;
         saved.kinds.truncate(last);
         saved.regions.iter_mut().for_each(|region| region.animals.truncate(last));
         let mut new = GOOD_LAND.clone();
@@ -293,6 +308,31 @@ mod tests {
         new.all[7].set_count(last, 12.0);
         new.restore(&saved);
         assert_eq!([HARE, last].map(|kind| new.all[7].count(kind)), [40.0, 12.0]);
+    }
+
+    #[test]
+    fn an_older_save_gets_the_herds_of_kinds_that_it_does_not_know() {
+        let mut world = GOOD_LAND.clone();
+        world.add_herd(DEER, 7, 30.0);
+        world.count_herds();
+        world.unsaved.extend(0..SQUARES as u32);
+        let squares = world.take_changed();
+        let mut saved = world.saved();
+        for knows in [true, false] {
+            if !knows {
+                saved.kinds.truncate(SHEEP);
+                saved.regions.iter_mut().for_each(|region| region.animals.truncate(SHEEP));
+            }
+            let mut again = Regions::on_good_land(&saved, &squares).unwrap();
+            again.restore(&saved);
+            let of = |kind: usize| again.herds.iter().filter(move |h| h.kind == kind);
+            assert_eq!((of(DEER).count(), again.count(DEER)), (1, 30.0));
+            assert_eq!(of(SHEEP).count() == 0, knows);
+            let sheep: f64 = of(SHEEP).map(|h| f64::from(h.size)).sum();
+            assert!((again.count(SHEEP) - sheep).abs() < 0.01 * sheep.max(1.0));
+            let tags: std::collections::HashSet<_> = again.herds.iter().map(|h| h.tag).collect();
+            assert!(tags.len() == again.herds.len() && tags.iter().all(|tag| *tag < again.next_tag));
+        }
     }
 
     #[test]

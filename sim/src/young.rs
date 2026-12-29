@@ -32,15 +32,21 @@ pub struct Life {
     pub id: u32,
     /// Its mother's. 0 if she isn't known.
     pub mother: u32,
-    /// Whether someone fed it, or its mother.
+    /// Whether someone fed it as often as it takes, or its mother.
     pub tame: bool,
+    /// How many of its hearts are full while it isn't tame yet, with a part of one for what it had of the next: see `taming`.
+    pub hearts: f32,
     /// How much milk it has to give, of the most it can: see `milk`.
     pub milk: f32,
+    /// How much of its fleece is missing, 0 to 1, if it has one: see `wool`.
+    pub shorn: f32,
+    /// Whether it has a saddle on: see `riding`.
+    pub saddled: bool,
 }
 
 impl Default for Life {
     fn default() -> Self {
-        Self { age: GROWN, id: 0, mother: 0, tame: false, milk: 0.0 }
+        Self { age: GROWN, id: 0, mother: 0, tame: false, hearts: 0.0, milk: 0.0, shorn: 0.0, saddled: false }
     }
 }
 

@@ -2,15 +2,16 @@
 
 use crate::bees::out_of_combs;
 use crate::block::Stairs;
-use crate::blows::{Arm, Moved, Owes, SWING, go_on};
+use crate::blows::{Arm, Blow, Moved, SWING, go_on};
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
 use crate::engines::Engine;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
-use crate::item::{ICE, Inventory, Item};
+use crate::inventory::{Inventory, worn_in};
+use crate::item::{ICE, Item};
+use crate::limits::{Doing, Limits, reaches};
 use crate::litter::Litter;
-use crate::metal::{Metal, Tool};
-use crate::noise::place_hash;
+use crate::metal::Tool;
 use crate::places::same;
 use crate::players::Motion;
 use crate::shape::Part;
@@ -22,14 +23,14 @@ use crate::{Block, Bush, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
+pub use taiga_matter::digging::*;
+pub use taiga_matter::feeding::FLOUR_PER_DOUGH;
+pub use taiga_matter::placing::*;
 
 /// How far the player can reach, in blocks.
 pub(crate) const REACH: f32 = 5.0;
 /// Seconds between blocks placed while the button is held.
 const PLACE_INTERVAL: f32 = 0.14;
-/// How far from where the server has them a client can say that its player uses something, in blocks: some more than they
-/// reach, as it's a bit ahead.
-const TOLD_REACH: f32 = 12.0;
 /// Seconds the button is held before more is taken out of a crate or off a rack, so that a click isn't.
 const TAKE_MORE: f32 = 0.4;
 /// Seconds between hits.
@@ -37,8 +38,6 @@ pub(crate) const HIT_INTERVAL: f32 = 0.5;
 /// Seconds between the sounds of digging, and the least from one to that of something breaking.
 pub(crate) const DIG_SOUND: f32 = 0.25;
 const BREAK_SOUND: f32 = 0.1;
-/// How much flour dough takes, for one flatbread. A grain gives one.
-pub(crate) const FLOUR_PER_DOUGH: u32 = 2;
 /// Seconds between grains ground while the button is held: one to each swing of the arm.
 const GRIND_INTERVAL: f32 = SWING;
 /// Seconds that the button is held to eat a piece of food, after how many of them it's chewed, and how long that takes each
@@ -89,9 +88,12 @@ pub struct Hands {
     pub eats_from_off_hand: bool,
     /// How far that hand is raised to the mouth, 0 to 1, at the last tick and at this one.
     at_mouth: [f32; 2],
-    /// How soon the player's client can say that they hit, throw or shoot again.
-    pub(crate) owes: Owes,
+    /// How soon the player's client can say that they're through with something else.
+    pub(crate) limits: Limits,
     until_dig_sound: f32,
+    /// For a client: whether they dig something, and only the server knows what comes of it.
+    #[serde(skip)]
+    digs_there: bool,
     /// Seconds since the arm began to swing to use something, if it's swinging for that.
     pub(crate) swing: Option<f32>,
 }
@@ -104,7 +106,7 @@ fn mouthful(kcal: f32) -> u32 {
 impl Hands {
     /// Leave out what only the server goes by, and changes all the time.
     pub(crate) fn thin(&mut self) {
-        (self.until_next_use, self.until_dig_sound, self.owes) = (0.0, 0.0, Owes::default());
+        (self.until_next_use, self.until_dig_sound, self.limits) = (0.0, 0.0, Limits::default());
         self.arm.until_next_hit = 0.0;
     }
 
@@ -159,6 +161,32 @@ impl Hands {
 
     fn stop_digging(&mut self) {
         (self.digging, self.progress) = (None, 0.0);
+    }
+
+    /// For a client: what its player's hands do is for this side to say, unless they dig what only the server can.
+    pub(crate) fn go_on_from(&mut self, mine: Self) {
+        self.arm = mine.arm;
+        self.until_dig_sound = mine.until_dig_sound;
+        self.digs_there = mine.digs_there;
+        if !self.digs_there {
+            (self.digging, self.progress, self.with) = (mine.digging, mine.progress, mine.with);
+        }
+    }
+
+    /// Whether a client has them as the server does, but for what it keeps for itself.
+    #[cfg(test)]
+    pub(crate) fn is_as_told(&self, told: &Self) -> bool {
+        Self { digs_there: false, until_dig_sound: told.until_dig_sound, ..self.clone() } == *told
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_lifted(&self) -> bool {
+        self.lifted
+    }
+
+    /// For a client: they let go of the button since what the server last told.
+    pub(crate) fn let_go(&mut self) {
+        self.lifted = false;
     }
 
     /// Keep taking something off that takes so many seconds. Returns whether that's long enough.
@@ -253,66 +281,24 @@ enum Click {
     Wait,
 }
 
-/// What something in hand does to the block that's looked at.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Tending {
-    /// In a fire, it becomes this.
-    Roast(Item),
-    Grind,
-    /// An engine.
-    Stoke,
-    /// Of flour, with snow that melts at a fire.
-    MakeDough,
-    /// It burns in a campfire for so many seconds.
-    Fuel(f32),
-    /// It's lit there.
-    Light,
-    /// It lights the torch there.
-    LightBlock,
+/// What a player's client says that they did with their hands in a step. It shows that right away, and then the server does the
+/// same. Whatever isn't in here is for the server to find out.
+#[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
+pub struct Did {
+    /// Whom they hit, or what they threw or shot.
+    pub(crate) blow: Option<Blow>,
+    /// The cell that they're through with digging something out of.
+    pub(crate) dug: Option<IVec3>,
+    pub(crate) used: Option<Use>,
 }
 
-impl Block {
-    /// What something in hand is for here, if it's not to be placed.
-    fn tended_with(self, item: Item) -> Option<Tending> {
-        let burns = self.fire() > 0.0;
-        let torch = self.torch();
-        match item.torch() {
-            _ if let Some(roast) = item.roasted().filter(|_| burns) => Some(Tending::Roast(roast)),
-            _ if self == Block::Mill && item.is_grain() => Some(Tending::Grind),
-            _ if self.in_engine() && item.engine_fuel().is_some() => Some(Tending::Stoke),
-            _ if burns && item == Item::Flour => Some(Tending::MakeDough),
-            _ if let Some(fuel) = item.fuel().filter(|_| self.is_campfire()) => Some(Tending::Fuel(fuel)),
-            Some((_, false)) if burns || torch.is_some_and(|t| t.lit) => Some(Tending::Light),
-            Some((_, true)) if torch.is_some_and(|t| !t.lit) => Some(Tending::LightBlock),
-            _ => None,
-        }
-    }
-
-    /// Whether it takes a press of the button for each: what was just pulled up, or made in a fire, shouldn't be placed
-    /// right away.
-    fn is_put_singly(self) -> bool {
-        self.has_to_root() || self == Block::Pot || self.lone().is_some() || self.is_sign()
-    }
-
-    /// What's taken from the inventory to place it.
-    fn placed_from(self) -> Item {
-        self.lone().unwrap_or(Item::Block(self))
-    }
+/// The chunks that something done in a cell may change something in: a bed is two blocks long.
+pub(crate) fn chunks_around(p: IVec3) -> impl Iterator<Item = ChunkPos> {
+    let corners = [(-2, -2), (-2, 2), (2, -2), (2, 2)];
+    corners.into_iter().map(move |(x, z)| ChunkPos::of_block(p.x + x, p.z + z))
 }
 
-impl Item {
-    /// What it's placed as, if it can be.
-    fn places(self) -> Option<Block> {
-        match self {
-            Item::Block(block) => Some(block),
-            Item::Rock => Some(Block::LoneRock),
-            Item::Stick => Some(Block::LoneStick),
-            _ => None,
-        }
-    }
-}
-
-/// What a player's client did with what's in hand: it places blocks right away, and then the server does the same.
+/// They placed what's in hand, or opened or closed a door.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Use {
     target: Target,
@@ -324,10 +310,8 @@ pub struct Use {
 }
 
 impl Use {
-    /// The chunks that it may change something in: a bed is two blocks long.
-    pub(crate) fn chunks(&self) -> impl Iterator<Item = ChunkPos> {
-        let corners = [(-2, -2), (-2, 2), (2, -2), (2, 2)];
-        corners.into_iter().map(|(x, z)| ChunkPos::of_block(self.target.pos.x + x, self.target.pos.z + z))
+    pub(crate) fn chunks(&self) -> impl Iterator<Item = ChunkPos> + use<> {
+        chunks_around(self.target.pos)
     }
 }
 
@@ -340,145 +324,21 @@ pub(crate) struct Button {
     until_next: f32,
 }
 
-/// Seconds to dig a block, by hand, which may be forever, and the tool that helps and how long it takes with one of stone.
-fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
-    let block = block.in_spruce();
-    let wooden = (1.0, Some((Tool::Axe, 0.35)));
-    match block {
-        // Meant to be hopeless by hand.
-        _ if block.is_stone() || block.is_ore() => (30.0, Some((Tool::Pick, 5.0))),
-        // Softer than stone.
-        Block::CoalSeam => (15.0, Some((Tool::Pick, 2.5))),
-        Block::Ice => (3.0, Some((Tool::Pick, 0.8))),
-        Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
-        _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
-        _ if block == Block::RockSalt || block.is_stone_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
-        Block::Glass => (0.6, None),
-        Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
-        _ if block.is_spring() => (f32::INFINITY, None),
-        _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
-        _ if block.is_thatch() => (0.5, None),
-        _ if block.bed().is_some() || block.is_chair() || block.is_cut() || block.has_slots() => wooden,
-        _ if block.is_planks() || block.is_shingles() || block.is_beehive() || block.turner().is_some() => wooden,
-        _ if block.in_fence() || block.toggled().is_some() => wooden,
-        Block::Window | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => wooden,
-        _ if block.in_engine() => (3.0, Some((Tool::Pick, 1.0))),
-        // A layer at a time.
-        // As long as all of its layers would take.
-        Block::PackedSnow => (2.0, Some((Tool::Shovel, 0.56))),
-        _ if block.is_snow() => (0.25, Some((Tool::Shovel, 0.07))),
-        _ if block.has_cones() => (0.05, None),
-        _ if block.is_leaves() => (0.25, None),
-        _ if block.is_campfire() || (block.is_bush() && !block.is_ripe_bush()) => (0.6, None),
-        Block::Lodge => (2.0, Some((Tool::Axe, 0.8))),
-        Block::Branches => (0.8, Some((Tool::Axe, 0.4))),
-        Block::Stump => (1.5, Some((Tool::Axe, 0.4))),
-        _ if block.is_dug_out() => (0.4, Some((Tool::Shovel, 0.15))),
-        Block::Web => (1.2, Some((Tool::Knife, 0.35))),
-        Block::SpiderEggs => (0.6, Some((Tool::Knife, 0.3))),
-        _ if block.is_hive() => (1.0, Some((Tool::Axe, 0.5))),
-        _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug || block.is_animal_bed() => {
-            (0.4, None)
-        }
-        _ if block.is_sign() => (0.4, None),
-        _ if block.is_plant() || block.torch().is_some() => (0.05, None),
-        _ => (0.8, Some((Tool::Shovel, 0.25))),
+impl Click {
+    /// Whether a client shows it as soon as its player clicks. Anything else waits for the server.
+    fn is_done_ahead(&self) -> bool {
+        matches!(self, Click::Place(..) | Click::Toggle(..))
     }
 }
 
-/// Seconds to dig a block with this in hand, and whether that's the tool that helps.
-fn time_with(block: Block, held: Option<Item>) -> (f32, bool) {
-    let (by_hand, tool) = dig_time(block);
-    let helps = tool.zip(held).filter(|((tool, _), held)| held.tool() == Some(*tool));
-    helps.map_or((by_hand, false), |((_, time), held)| (time / held.speed(), true))
-}
-
-/// Seconds to dig a block with the tool of stone that helps, if any does.
-pub(crate) fn stone_tool_time(block: Block) -> f32 {
-    let (by_hand, tool) = dig_time(block);
-    tool.map_or(by_hand, |t| t.1)
-}
-
-/// Whether digging it wears the tool that helps. Snow is too soft to.
-fn wears_tools(block: Block) -> bool {
-    !block.is_snow()
-}
-
-/// What a block gives. `now` is the tick it breaks in: with leaves it's by chance each time, not by where they are.
-fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
-    let half = |salt| u32::from(place_hash(salt, p.x, p.z).is_multiple_of(2));
-    let third = || u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3));
-    let twig = || u32::from(place_hash(now ^ (p.y as u32) << 20, p.x, p.z).is_multiple_of(3));
-    match block {
-        // The top of reeds is cut along with what's under it.
-        Block::Air | Block::ReedsTop => vec![],
-        // How thick ice on water is, `gather` knows, and `drop_torch` how much of a torch is left.
-        _ if block.is_wet() || block.torch().is_some() => vec![],
-        _ if let Some(layers) = block.ice_layers() => vec![(ICE, layers.into())],
-        // Wild barley is some of the grass that's going to seed.
-        Block::TallGrass5 | Block::TallGrassTop5 => vec![(Item::Grain, half(0xBA)), (Item::Fiber, 2)],
-        Block::TallGrass4 | Block::TallGrassTop4 | Block::SpiderEggs => vec![(Item::Fiber, 2)],
-        // That of shrubs and sedge is of their bark.
-        Block::TallGrass3 | Block::Web | Block::Shrub | Block::Sedge => vec![(Item::Fiber, 1)],
-        Block::WildTurnip => vec![(Item::TurnipSeeds, 1)],
-        Block::WildCabbage => vec![(Item::CabbageSeeds, 1)],
-        Block::WildFlax => vec![(Item::FlaxSeeds, 1), (Item::Fiber, 2)],
-        _ if block.is_flower() => vec![(Item::Fiber, 1)],
-        _ if block == Block::TallGrass2 || block.snowy_grass().is_some() => vec![(Item::Fiber, half(0xF1B))],
-        _ if block.is_tall_grass() => vec![],
-        _ if let Some(harvest) = block.harvest() => harvest,
-        _ if block.is_dug_out() => vec![(Item::Block(Block::Dirt), 1)],
-        Block::Lodge => vec![(Item::Stick, 1), (Item::Block(Block::Mud), third())],
-        Block::Branches | Block::Sticks => vec![(Item::Stick, 2)],
-        Block::Stump => vec![(Item::Stick, 1)],
-        _ if block.is_snow() && block != Block::PackedSnow => vec![(Item::Block(Block::Snow1), 1)],
-        _ if let Some(earth) = block.earth() => vec![(Item::Block(earth), 1)],
-        Block::RockSalt => vec![(Item::Salt, 2)],
-        Block::CoalSeam => vec![(Item::Coal, 2)],
-        Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
-        _ if block.has_cones() => vec![(Item::Cone, 1)],
-        // They'd be no use to build with: they let snow through.
-        _ if block.is_shed() => vec![(Item::Stick, twig())],
-        Block::Reeds => vec![(Item::Reeds, 3)],
-        // Never both, or putting them back and breaking them again would give sticks without end.
-        _ if block.is_leaves() => vec![(Item::Block(block), 1 - twig()), (Item::Stick, twig())],
-        _ if block.is_small_bed() => {
-            vec![(Item::Block(Block::SmallBed), 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
-        }
-        _ if block.is_nest() => {
-            let twigs = (block.laid() == Some(Item::Egg)).then_some((Item::Stick, 1));
-            twigs.into_iter().chain(block.laid().map(|egg| (egg, block.eggs().unwrap_or(0).into()))).collect()
-        }
-        _ if let Some(combs) = block.combs() => {
-            let built = (Item::Block(Block::Beehive), u32::from(block.is_beehive()));
-            std::iter::once(built).chain(out_of_combs(combs.into())).collect()
-        }
-        Block::Mushroom | Block::CaveFungus => vec![(Item::Mushroom, 1)],
-        _ if let Some(count) = block.cones() => vec![(Item::Cone, count.into())],
-        Block::Pebbles => vec![(Item::Rock, 2)],
-        Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
-        Block::IronNugget => vec![(Item::Nugget(Metal::Iron), 1)],
-        _ if let Some(item) = block.lone() => vec![(item, 1)],
-        _ => vec![(Item::Block(block.as_carried().upright()), 1)],
-    }
-}
-
-/// The same for all of it: also the bush that berries were picked from, or the leaves that cones were.
-pub(crate) fn all_drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
-    let bush = block.bush().filter(|b| b.1 == Bush::Ripe).map(|(berry, _)| berry.bush(Bush::Bare));
-    let left = bush.or_else(|| block.has_cones().then(|| block.without_cones()));
-    drops(block, p, now).into_iter().chain(left.into_iter().flat_map(|left| drops(left, p, now))).collect()
-}
-
-impl Block {
-    /// Whether it's a plant that's picked by hand.
-    fn is_picked(self) -> bool {
-        let only_dug = (self.is_tall_grass() && !self.is_wild_crop())
-            || self.snowy_grass().is_some()
-            || (self.is_crop() && !self.is_ripe_crop())
-            || (self.is_bush() && !self.is_ripe_bush());
-        self.has_cones() || self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
-    }
+/// Where a crate or a chest goes that's dug.
+#[derive(Clone, Copy, PartialEq)]
+enum Load {
+    /// It's empty, or something else.
+    Nothing,
+    Sled(usize),
+    /// The room in it.
+    Boat((usize, usize, usize)),
 }
 
 /// A ray passing through a cell.
@@ -651,7 +511,14 @@ impl Sim {
         self.hands.at_mouth = [was, (was + by).clamp(0.0, 1.0)];
     }
 
+    #[cfg(test)]
     pub(crate) fn use_hands(&mut self, input: &Input) {
+        self.use_hands_as(input, &Did::default(), Motion::of(&self.player), 0);
+    }
+
+    /// What the player's hands do in a step. Their client may have said some of it, which they did from there. What they saw
+    /// then was so many ticks ago.
+    pub(crate) fn use_hands_as(&mut self, input: &Input, did: &Did, from: Motion, ago: u32) {
         self.eat(input);
         self.hands.swing = go_on(self.hands.swing);
         // Or it would keep them from hitting with what they hold by now.
@@ -675,10 +542,10 @@ impl Sim {
         let Moved { aims, digs: dig, victim, blow } = self.move_arm(input);
         self.hands.lifted &= input.dig;
         // What the player's client says goes, as that's what they saw.
-        if self.told_uses {
-            self.deal_told();
-        } else if let Some(blow) = blow {
-            self.deal(&blow, 0);
+        if !self.told_uses {
+            blow.iter().for_each(|blow| self.deal(blow, 0));
+        } else if let Some(blow) = &did.blow {
+            self.deal_told(blow, from, ago);
         }
         self.hands.needs = None;
         let digs = dig && !aims;
@@ -706,8 +573,18 @@ impl Sim {
                 self.hands.stop_digging();
                 self.pick_up(pos);
             }
-            Some(target) if digs => self.dig(target),
+            Some(Target { pos, .. }) if digs => {
+                let is_told = self.told_uses && self.is_dug_ahead(pos);
+                let since = self.noises.len();
+                if self.dig(pos) && !is_told {
+                    self.finish_digging(pos);
+                }
+                self.are_foretold(since, is_told);
+            }
             _ => self.hands.stop_digging(),
+        }
+        if let Some(pos) = did.dug {
+            self.dig_as_told(pos, from);
         }
 
         if input.use_held {
@@ -719,12 +596,8 @@ impl Sim {
         self.hands.picking &= input.use_held && !pressed;
         self.hands.feeding &= input.use_held && !pressed;
         self.hands.until_next_use -= TICK;
-        let uses = std::mem::take(&mut self.uses);
-        if !uses.is_empty() {
+        if did.used.is_some_and(|used| self.use_as_told(used, from)) {
             self.hands.until_next_use = PLACE_INTERVAL;
-            for (used, from) in uses {
-                self.use_as_told(used, from);
-            }
             return;
         }
         let again = input.use_held && self.hands.until_next_use <= 0.0 && !self.hands.pressed_to_eat;
@@ -735,33 +608,80 @@ impl Sim {
         }
     }
 
-    /// Do something as if the player stood there and looked that way: their yaw and pitch.
+    /// Do something as if the player stood there and looked that way: their yaw and pitch. Then they're back, unless that moved
+    /// them.
     pub(crate) fn standing<T>(&mut self, from: Motion, way: (f32, f32), what: impl FnOnce(&mut Self) -> T) -> T {
         let (now, yaw, pitch) = (Motion::of(&self.player), self.player.yaw, self.player.pitch);
         from.give(&mut self.player);
         (self.player.yaw, self.player.pitch) = way;
         let done = what(self);
-        now.give(&mut self.player);
-        (self.player.yaw, self.player.pitch) = (yaw, pitch);
+        if Motion::of(&self.player) == from {
+            now.give(&mut self.player);
+        }
+        if (self.player.yaw, self.player.pitch) == way {
+            (self.player.yaw, self.player.pitch) = (yaw, pitch);
+        }
         done
     }
 
-    /// What's in hand was used from there, as the player's client says.
-    fn use_as_told(&mut self, used: Use, from: Motion) {
-        let Target { pos, front } = used.target;
-        let is_far = |p: IVec3| self.player.pos.distance(p.as_vec3()) > TOLD_REACH;
-        if !from.is_near(self.player.pos) || is_far(pos) || is_far(front) {
-            return;
-        }
-        self.standing(from, (used.yaw, used.pitch), |sim| {
-            let told = std::mem::take(&mut sim.told_uses);
-            sim.use_held(Some(used.target), used.pressed);
-            sim.told_uses = told;
-        });
+    /// The player's client makes the noises since there were this many of them by itself.
+    fn are_foretold(&mut self, since: usize, is_told: bool) {
+        let id = is_told.then_some(self.id);
+        self.noises[since..].iter_mut().for_each(|noise| noise.foretold = noise.foretold.or(id));
     }
 
-    /// For a client, after each step: whether the player places something now, and where.
-    pub(crate) fn places_now(&self, button: &mut Button, input: &Input) -> Option<Use> {
+    /// The player dug that out, as their client says.
+    fn dig_as_told(&mut self, pos: IVec3, from: Motion) {
+        let time = self.world.outermost(pos).map(|dug| time_with(dug, self.inventory.held()).0);
+        let way = (self.player.yaw, self.player.pitch);
+        let may = reaches(self.standing(from, way, |sim| sim.player.eye(1.0)), pos)
+            && self.is_dug_ahead(pos)
+            && time.is_some_and(|time| self.hands.limits.allow(Doing::Dig, time));
+        if may {
+            let since = self.noises.len();
+            self.finish_digging(pos);
+            self.are_foretold(since, true);
+        }
+    }
+
+    /// What's in hand was used, or a door, as the player's client says. Returns whether it's still for that to say: something else
+    /// may be there by now.
+    fn use_as_told(&mut self, used: Use, from: Motion) -> bool {
+        if !(used.yaw + used.pitch).is_finite() {
+            return false;
+        }
+        self.standing(from, (used.yaw, used.pitch), |sim| {
+            let is_told = sim.click(Some(used.target), used.pressed).is_some_and(|click| click.is_done_ahead());
+            if !is_told {
+                return false;
+            }
+            let eye = sim.player.eye(1.0);
+            let takes = if used.pressed { 2.0 * TICK } else { PLACE_INTERVAL };
+            if reaches(eye, used.target.pos)
+                && reaches(eye, used.target.front)
+                && sim.hands.limits.allow(Doing::Click, takes)
+            {
+                let since = sim.noises.len();
+                let is_silent = sim.floats_up(&used);
+                sim.told_uses = false;
+                sim.use_held(Some(used.target), used.pressed);
+                sim.told_uses = true;
+                sim.are_foretold(since, !is_silent);
+            }
+            true
+        })
+    }
+
+    /// Whether that places ice in water. How it floats up is only known to the server.
+    fn floats_up(&self, used: &Use) -> bool {
+        self.to_place(Some(used.target), used.pressed).is_some_and(|(block, target)| {
+            let floats = |(p, _): (IVec3, Block)| self.world.at(p).is_some_and(Block::is_water);
+            Item::Block(block) == ICE && self.placed_ice(target).is_some_and(floats)
+        })
+    }
+
+    /// For a client, after each step: whether the player places something now, or opens or closes a door, and where.
+    pub(crate) fn uses_now(&self, button: &mut Button, input: &Input) -> Option<Use> {
         let pressed = input.use_held && !button.is_down;
         button.is_down = input.use_held;
         button.until_next -= TICK;
@@ -772,10 +692,49 @@ impl Sim {
         button.until_next = PLACE_INTERVAL;
         // A click that wakes them does nothing else.
         button.is_taken |= self.sleep.is_some() || !self.is_up();
-        let to_place = self.to_place(self.target(), pressed).filter(|_| !button.is_taken);
-        button.is_taken |= pressed && to_place.is_none() && self.can_use_something();
-        let (_, target) = to_place?;
-        Some(Use { target, pressed, yaw: self.player.yaw, pitch: self.player.pitch })
+        let target = self.target();
+        let click = self.click(target, pressed).filter(|_| !button.is_taken);
+        let places = matches!(click, Some(Click::Place(..)));
+        button.is_taken |= pressed && !places && self.can_use_something();
+        click.filter(|click| places || (pressed && click.is_done_ahead()))?;
+        Some(Use { target: target?, pressed, yaw: self.player.yaw, pitch: self.player.pitch })
+    }
+
+    /// For a client, after each step: whether the player is through with digging something out now, and where. The rest of what
+    /// that button does is for the server.
+    pub(crate) fn digs_now(&mut self, moved: Option<&Moved>) -> Option<IVec3> {
+        self.hands.until_dig_sound -= TICK;
+        self.hands.digs_there = false;
+        let digs = moved.is_some_and(|moved| moved.digs && !moved.aims && moved.victim.is_none());
+        if !digs || self.hands.lifted {
+            self.hands.stop_digging();
+            return None;
+        }
+        let is_other = self.carcass_in_reach().is_some() || self.sled_in_reach().is_some();
+        let target = self.target().filter(|t| !is_other && !self.sticks_out(t.pos) && self.is_dug_ahead(t.pos));
+        let Some(Target { pos, .. }) = target else {
+            self.hands.digs_there = true;
+            return None;
+        };
+        self.dig(pos).then_some(pos)
+    }
+
+    /// Whether a client knows all that comes of digging what's in a cell, so that it doesn't wait for the server. It's only what's
+    /// listed here: whatever is forgotten shows late, and not wrong.
+    fn is_dug_ahead(&self, pos: IVec3) -> bool {
+        let comes_off = |block: Block| !block.is_plant() && !block.needs_floor() || block.is_dug_ahead();
+        self.world.buried(pos) > 0
+            || (self.world.at(pos).is_some_and(Block::is_dug_ahead)
+                && self.world.at(pos + IVec3::Y).is_none_or(comes_off))
+    }
+
+    /// For a client: dig that out as the server is about to. What it drops comes with the news.
+    pub(crate) fn dig_ahead(&mut self, pos: IVec3) {
+        if self.is_dug_ahead(pos) {
+            let drops = self.drops.len();
+            self.finish_digging(pos);
+            self.drops.truncate(drops);
+        }
     }
 
     /// Whether the button would do something, even without anything in hand.
@@ -787,17 +746,21 @@ impl Sim {
             || self.boat_in_reach().is_some()
     }
 
-    /// For a client: place what the server is about to. Returns where, if it's a sign.
-    pub(crate) fn place_ahead(&mut self, used: &Use, from: Motion) -> Option<IVec3> {
+    /// For a client: place what the server is about to, or open or close that door. Returns where, if it's a sign.
+    pub(crate) fn use_ahead(&mut self, used: &Use, from: Motion) -> Option<IVec3> {
         self.standing(from, (used.yaw, used.pitch), |sim| {
-            let (block, target) = sim.to_place(Some(used.target), used.pressed)?;
-            // How it floats up is only known to the server.
-            let floats = |(p, _): (IVec3, Block)| sim.world.at(p).is_some_and(Block::is_water);
-            if Item::Block(block) == ICE && sim.placed_ice(target).is_some_and(floats) {
+            if let Some(Click::Toggle(pos, block, to)) = sim.click(Some(used.target), used.pressed) {
+                sim.toggle(pos, block, to);
                 return None;
             }
+            if sim.floats_up(used) {
+                return None;
+            }
+            let (block, target) = sim.to_place(Some(used.target), used.pressed)?;
             let sign = if block.is_sign() { sim.placed(block, target).first().map(|&(p, _)| p) } else { None };
-            sim.put(block, target);
+            if let Some((pos, placed)) = sim.put(block, target) {
+                sim.block_noise(Sound::Place, placed, pos);
+            }
             sign
         })
     }
@@ -843,12 +806,10 @@ impl Sim {
         }
     }
 
-    fn dig(&mut self, target: Target) {
-        let pos = target.pos;
-        let Some(block) = self.world.at(pos) else { return };
+    /// Go on digging what's in a cell. Returns whether that's done, but not what comes of it.
+    fn dig(&mut self, pos: IVec3) -> bool {
         // What's buried has to be dug out first.
-        let buried = self.world.buried(pos);
-        let dug = self.world.outermost(pos).unwrap_or(block);
+        let Some(dug) = self.world.outermost(pos) else { return false };
         let (time, helps) = time_with(dug, self.inventory.held());
         let with = self.inventory.held().filter(|_| helps);
         // Changing tools starts over, or else the last blow with another would save the wear.
@@ -856,15 +817,7 @@ impl Sim {
             (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
             self.hands.with = with;
         }
-        // A full crate is put on a sled or in a boat, or has to be emptied first. So is a chest, but not in a boat,
-        // and those of stone are too heavy for either.
-        let is_full = buried == 0 && self.is_full_crate(pos);
-        let is_full_chest = buried == 0 && self.chests.contains_key(&pos);
-        let sled = self.sled_for(pos).filter(|_| (is_full || is_full_chest) && !dug.is_stone_store());
-        let boat = self.boat_for(pos).filter(|_| is_full && !dug.is_stone_store() && sled.is_none());
-        // Nor does metal come out of a cast before it has set.
-        let is_molten = self.crates.get(&pos).is_some_and(|stored| stored.molten().is_some());
-        let stays = (is_full || is_full_chest || is_molten) && sled.is_none() && boat.is_none();
+        let stays = self.load_for(pos, dug).is_none();
         let time = if stays { f32::INFINITY } else { time };
         if time.is_infinite() && !stays {
             self.hands.needs = dig_time(dug).1.and_then(|t| t.0.of_stone());
@@ -875,21 +828,46 @@ impl Sim {
             self.hands.until_dig_sound = DIG_SOUND;
             self.block_noise(Sound::Dig, dug, pos);
         }
-        self.hands.progress += TICK / time;
-        if self.hands.progress >= 1.0 {
-            self.hands.stop_digging();
-            self.hands.lifted = sled.is_some() || boat.is_some();
-            if let Some(sled) = sled {
-                self.load_sled(sled, pos);
-            } else if let Some(room) = boat {
-                self.load_boat(room, pos);
-            } else {
+        // It stays there until the player's client says that it's done.
+        self.hands.progress = (self.hands.progress + TICK / time).min(1.0);
+        self.hands.progress >= 1.0
+    }
+
+    /// Where a crate or a chest goes that's dug, if there's something in it. None if it can't be dug before it's empty.
+    fn load_for(&self, pos: IVec3, dug: Block) -> Option<Load> {
+        // A full crate is put on a sled or in a boat, or has to be emptied first. So is a chest, but not in a boat,
+        // and those of stone are too heavy for either.
+        let buried = self.world.buried(pos);
+        let is_full = buried == 0 && self.is_full_crate(pos);
+        let is_full_chest = buried == 0 && self.chests.contains_key(&pos);
+        let sled = self.sled_for(pos).filter(|_| (is_full || is_full_chest) && !dug.is_stone_store());
+        let boat = self.boat_for(pos).filter(|_| is_full && !dug.is_stone_store());
+        // Nor does metal come out of a cast before it has set.
+        let is_molten = self.crates.get(&pos).is_some_and(|stored| stored.molten().is_some());
+        match (sled, boat) {
+            (Some(sled), _) => Some(Load::Sled(sled)),
+            (_, Some(room)) => Some(Load::Boat(room)),
+            _ => (!is_full && !is_full_chest && !is_molten).then_some(Load::Nothing),
+        }
+    }
+
+    /// Be through with digging what's in a cell.
+    fn finish_digging(&mut self, pos: IVec3) {
+        self.hands.stop_digging();
+        let Some(dug) = self.world.outermost(pos) else { return };
+        let Some(load) = self.load_for(pos, dug) else { return };
+        let tool = self.inventory.held().filter(|&held| time_with(dug, Some(held)).1 && wears_tools(dug));
+        self.hands.lifted = load != Load::Nothing;
+        match load {
+            Load::Sled(sled) => self.load_sled(sled, pos),
+            Load::Boat(room) => self.load_boat(room, pos),
+            Load::Nothing => {
                 self.sound_broken(dug, pos);
                 self.dig_out(pos);
             }
-            if let Some(tool) = with.filter(|_| wears_tools(dug)) {
-                self.wear_tool(tool, 1);
-            }
+        }
+        if let Some(tool) = tool {
+            self.wear_tool(tool, 1);
         }
     }
 
@@ -1078,7 +1056,7 @@ impl Sim {
     fn click_with(&self, item: Item, target: Option<Target>, pressed: bool) -> Option<Click> {
         Some(match item {
             _ if item.food().is_some() => Click::Eat(item),
-            _ if item.worn_in().is_some() => Click::PutOn(item),
+            _ if worn_in(item).is_some() => Click::PutOn(item),
             Item::Flour if self.looks_at_water() => Click::MakeDough,
             Item::Rotten => Click::ThrowAway(item),
             Item::Salt => Click::Salt,
@@ -1137,9 +1115,15 @@ impl Sim {
                 }
             }
             Click::Till(hoe, pos) => {
-                if let Some(ground) = self.till(pos) {
+                if let Some((ground, is_frozen)) = self.to_till(pos) {
                     self.hands.swing = Some(0.0);
                     self.hands.until_next_use = PLACE_INTERVAL / hoe.speed();
+                    if is_frozen {
+                        // It's as hard as rock.
+                        self.block_noise(Sound::Dig, Block::Stone, ground);
+                        return;
+                    }
+                    self.till(ground);
                     self.wear_tool(hoe, 1);
                     self.block_noise(Sound::Dig, Block::Soil, ground);
                 }
@@ -1158,7 +1142,12 @@ impl Sim {
             }
             // The rest takes a click for each.
             _ if !pressed => {}
-            Click::Toggle(pos, block, to) => self.toggle(pos, block, to),
+            Click::Toggle(pos, block, to) => {
+                // The same goes for that.
+                if !self.told_uses {
+                    self.toggle(pos, block, to);
+                }
+            }
             Click::OpenChest(pos, block) => {
                 self.open_chest = Some(OpenChest::At(pos));
                 self.block_noise(Sound::Place, block, pos);
@@ -1408,6 +1397,7 @@ impl Sim {
             _ if block.is_ladder() => return self.placed_ladder(block, target, pos).into_iter().collect(),
             _ if !self.has_room(pos) => return Vec::new(),
             _ if block.is_sign() => return self.placed_sign(block, target, pos).into_iter().collect(),
+            _ if block.is_antlers() => return self.placed_antlers(target, pos).into_iter().collect(),
             Block::Bed => return self.placed_bed(pos),
             Block::LargeBed => return self.placed_large_bed(pos),
             _ if block.in_spruce() == Block::Door => return self.placed_door(block, pos),
@@ -1617,6 +1607,16 @@ mod tests {
     use crate::{Cure, Meat, Piece};
 
     #[test]
+    fn nobody_can_be_told_to_look_nowhere() {
+        let mut sim = crate::made::sim(1, 1);
+        let pos = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+        let target = Target { pos, front: pos + IVec3::Y };
+        let from = Motion::of(&sim.player);
+        assert!(!sim.use_as_told(Use { target, pressed: true, yaw: f32::NAN, pitch: 0.0 }, from));
+        assert!(sim.player.yaw.is_finite());
+    }
+
+    #[test]
     fn water_around_a_block_is_seen_past_it_and_not_from_within() {
         let mut sim = crate::made::sim(1, 1);
         let eye = sim.player.eye(1.0).floor().as_ivec3();
@@ -1669,11 +1669,6 @@ mod tests {
     }
 
     #[test]
-    fn every_wood_takes_as_long_to_break() {
-        assert!(Block::ALL.iter().all(|&b| dig_time(b) == dig_time(b.in_spruce())));
-    }
-
-    #[test]
     fn small_things_are_eaten_by_the_handful() {
         let small = Item::Meat(Meat::Game(Piece::Small), Cure::Roast);
         let few = [Item::Berries(crate::Berry::Blueberry), small, Item::Turnip, Item::Honey];
@@ -1685,98 +1680,6 @@ mod tests {
         hands.eat(Some(small), &mut inventory, &mut vitals);
         assert_eq!(inventory.count(small), 2);
         assert_eq!(vitals.food, 50.0 + Vitals::filled_by(5.0 * small.food().unwrap()));
-    }
-
-    #[test]
-    fn metal_digs_faster_than_stone_but_only_what_it_is_for() {
-        let time = |block, held| time_with(block, held).0;
-        let copper = |tool| Some(Item::Tool(tool, Metal::Copper));
-        let stone = time(Block::Stone, Some(Item::Pick));
-        assert!(time(Block::Stone, copper(Tool::Pick)) < stone);
-        // But those of stone do for everything.
-        for ore in Metal::ALL.into_iter().filter_map(Metal::ore) {
-            assert_eq!(time(ore, Some(Item::Pick)), stone, "{ore:?}");
-        }
-        assert!(time(Block::SpruceLog, copper(Tool::Axe)) < time(Block::SpruceLog, Some(Item::Hatchet)));
-        assert_eq!(time(Block::Dirt, copper(Tool::Sword)), time(Block::Dirt, None));
-    }
-
-    #[test]
-    fn springs_cant_be_broken() {
-        assert!(crate::rivers::Tier::ALL.iter().all(|tier| dig_time(tier.block()) == (f32::INFINITY, None)));
-    }
-
-    #[test]
-    fn cave_fungi_give_something_to_eat() {
-        let given = drops(Block::CaveFungus, IVec3::ZERO, 0);
-        assert!(!given.is_empty() && given.iter().all(|(item, count)| item.food().is_some() && *count > 0));
-    }
-
-    #[test]
-    fn earth_stays_what_it_is_when_tilled_and_dug_up() {
-        for (ground, tilled, earth) in [
-            (Block::Grass, Some(Block::Soil), Block::Dirt),
-            (Block::LushGrass, Some(Block::DarkSoil), Block::DarkEarth),
-            (Block::DarkEarth, Some(Block::DarkSoil), Block::DarkEarth),
-            (Block::SandyLichen, None, Block::Sand),
-            (Block::Sand, None, Block::Sand),
-        ] {
-            assert_eq!(ground.tilled(), tilled, "{ground:?}");
-            assert!(tilled.is_none_or(Block::is_tilled), "it can be sown on");
-            for dug in tilled.into_iter().chain([ground]) {
-                assert_eq!(drops(dug, IVec3::ZERO, 0), [(Item::Block(earth), 1)], "{dug:?}");
-            }
-        }
-    }
-
-    /// What ten of a plant give, each in its own place.
-    fn ten_give(block: Block, item: Item) -> u32 {
-        let places = (1..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
-        places.flat_map(|p| drops(block, p, 0)).filter(|d| d.0 == item).map(|d| d.1).sum()
-    }
-
-    #[test]
-    fn many_plants_give_fiber() {
-        for (block, least, most) in [
-            (Block::TallGrass1, 0, 0),
-            (Block::TallGrass2, 1, 9),
-            (Block::TallGrass3, 10, 10),
-            (Block::Fireweed, 10, 10),
-            (Block::Sedge, 10, 10),
-            (Block::Shrub, 10, 10),
-            (Block::WildFlax, 20, 20),
-            (Block::RipeBarley, 20, 20),
-            (Block::Mushroom, 0, 0),
-        ] {
-            let fiber = ten_give(block, Item::Fiber);
-            assert!((least..=most).contains(&fiber), "{block:?} {fiber}");
-            assert!(dig_time(block).0 < 0.1, "{block:?} comes out at once");
-        }
-    }
-
-    #[test]
-    fn leaves_give_themselves_or_a_stick_by_chance() {
-        for block in [Block::SpruceLeaves, Block::PineLeaves] {
-            // In the same place each time, as when they're put back.
-            let sticks = (0..300).filter(|&now| {
-                let given: Vec<_> = drops(block, IVec3::new(3, 70, -5), now).into_iter().filter(|d| d.1 > 0).collect();
-                assert!(given == [(Item::Block(block), 1)] || given == [(Item::Stick, 1)], "{block:?} {given:?}");
-                given[0].0 == Item::Stick
-            });
-            assert!((70..130).contains(&sticks.count()), "{block:?}");
-        }
-    }
-
-    #[test]
-    fn wild_crops_give_their_seeds() {
-        for (block, seeds) in [
-            (Block::WildTurnip, Item::TurnipSeeds),
-            (Block::WildCabbage, Item::CabbageSeeds),
-            (Block::WildFlax, Item::FlaxSeeds),
-        ] {
-            assert_eq!(ten_give(block, seeds), 10, "{block:?}");
-            assert!(dig_time(block).0 < 0.1, "{block:?} comes out at once");
-        }
     }
 
     #[test]
@@ -1851,16 +1754,6 @@ mod tests {
         sim.world.set(bush, Block::Shrub);
         sim.inventory.add(Item::Block(Block::Planks), 1);
         assert_eq!(sim.put(Block::Planks, aims[0]), Some((bush, Block::Planks)));
-    }
-
-    #[test]
-    fn only_snow_spares_the_shovel() {
-        for snow in (1..=8).map(Block::of_snow).chain([Block::PackedSnow]) {
-            assert!(!wears_tools(snow), "{snow:?}");
-        }
-        for block in [Block::Dirt, Block::Gravel, Block::Mound, Block::LooseDirt, Block::Ice] {
-            assert!(wears_tools(block), "{block:?}");
-        }
     }
 
     #[test]

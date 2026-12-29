@@ -6,7 +6,10 @@ mod ahead;
 mod air;
 pub mod alone;
 pub mod animals;
+mod antlers;
 pub mod areas;
+#[cfg(test)]
+mod around;
 pub mod atlas;
 pub mod background;
 #[cfg(test)]
@@ -17,7 +20,6 @@ pub mod beds;
 pub mod bees;
 pub mod bellows;
 mod birds;
-pub mod block;
 mod blows;
 pub mod boats;
 mod body;
@@ -32,7 +34,6 @@ pub mod caves;
 mod chairs;
 pub mod changes;
 pub mod character;
-pub mod charcoal;
 pub mod chat;
 pub mod chests;
 pub mod chunk;
@@ -71,10 +72,10 @@ pub mod forage;
 mod geese;
 pub mod generate;
 pub mod geothermal;
+mod giants;
 pub mod grass;
 pub mod hands;
 pub mod hardcore;
-pub mod hash;
 pub mod heading;
 pub mod hearing;
 pub mod heat;
@@ -82,8 +83,9 @@ mod herding;
 mod hindsight;
 pub mod hitboxes;
 pub mod ice;
+pub mod inventory;
 pub mod iron;
-pub mod item;
+mod jobs;
 pub mod kept;
 mod key;
 pub mod kills;
@@ -91,12 +93,11 @@ pub mod ladders;
 pub mod lairs;
 mod lakes;
 pub mod land;
+mod limits;
 pub mod litter;
 mod load;
 pub mod lodges;
 pub mod made;
-mod meat;
-mod metal;
 pub mod methods;
 pub mod metrics;
 mod milk;
@@ -106,17 +107,14 @@ mod nearby;
 pub mod nests;
 pub(crate) mod net;
 pub mod news;
-pub mod noise;
 pub mod opening;
 mod overland;
 pub mod overview;
 mod paths;
-pub mod places;
 mod plan;
 pub mod plants;
 pub mod player;
 pub mod players;
-pub mod point;
 pub mod populations;
 pub mod rails;
 mod raptors;
@@ -125,6 +123,7 @@ mod reeds;
 pub mod regions;
 mod rejoin;
 mod rest;
+mod riding;
 pub mod rivers;
 pub mod rock;
 pub mod rules;
@@ -137,6 +136,7 @@ pub mod server;
 pub mod shape;
 pub mod signs;
 mod skies;
+pub mod skis;
 pub mod sleds;
 mod sleep;
 mod slides;
@@ -157,9 +157,9 @@ pub mod sun;
 pub mod tables;
 pub mod tally;
 mod tame;
+mod taming;
 mod terrain;
 pub mod torches;
-pub mod torus;
 pub mod trains;
 pub mod trapdoors;
 mod trees;
@@ -176,35 +176,29 @@ mod whitelist;
 mod wild;
 pub mod wind;
 mod wire;
-pub mod wood;
+mod wool;
 pub mod world;
 pub mod worlds;
 pub mod young;
 
 pub use action::{Action, Move};
 pub use animals::{Animal, Animals};
-pub use block::Block;
 pub use boats::Boat;
 pub use character::Character;
-pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest, OpenChest};
-pub use chunk::{Chunk, ChunkPos};
+pub use chests::{CHEST_SLOTS, Chest, OpenChest};
+pub use chunk::Chunk;
 pub use client::{Client, Wait};
 pub use climate::{Forced, Season, Weather};
-pub use crops::{Berry, Bush, Crop, Sown};
+pub use crops::Crop;
 pub use drops::Drop;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
-pub use item::{
-    ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
-    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
-    TALLOW_CANDLE, TORCH,
+pub use inventory::{
+    ALL_SLOTS, ARMOR, CHEST_FROM, CLOTHES_FROM, HOTBAR, Inventory, OFF_HAND, ON_CURSOR, SLOTS, worn_in,
 };
 pub use key::{Key, Me, keep_secret};
 pub use land::Land;
-pub use meat::{Cure, Meat, Piece};
-pub use metal::{Metal, Tool};
-pub use milk::Vessel;
 pub use player::{Input, Player};
 /// How far around players the game loads the world, in chunks.
 pub const LOAD_RADIUS: i32 = 16;
@@ -215,7 +209,6 @@ pub use nearby::{Lookout, Nearby};
 pub use net::{Guard, LONGEST_PASSWORD, NOT_LISTED, PORT, Refusal, fits_password};
 pub use opening::{Crowd as Waiting, Opening, countdown};
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
-pub use point::{Flat, Point};
 pub use rules::Rules;
 pub use saplings::Stage;
 pub use save::{Save, Schematic, Snapshot};
@@ -228,8 +221,18 @@ pub use vitals::Vitals;
 pub use waypoints::{MAX_NAME, MOST_PUBLIC, Sign, Theirs, Waypoint};
 pub use world::World;
 
+// What things are, with no world around them.
+pub use taiga_matter::food::CHEST_HOLDS;
+pub use taiga_matter::{
+    Berry, Block, Bush, CANDLE, CLOTHES, COALS, ChunkPos, Cure, DAY, FADES, FLAT_SIDES, FUR_CLOTHES, Flat, Group, Item,
+    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Piece, Point, RECIPES, Recipe, Sown,
+    TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, hash, item, meat, metal, noise, places, point,
+    ranks, torus, wood,
+};
+
 use crate::damage::Damage;
 use crate::hash::HashSet;
+use crate::jobs::Job;
 use crate::places::{PlaceSet, Places};
 use crate::populations::Populations;
 use glam::{IVec2, IVec3};
@@ -246,20 +249,11 @@ pub(crate) fn eases(quickness: f32) -> f32 {
     1.0 - (-quickness * TICK).exp()
 }
 
-/// Length of a day, in seconds.
-pub const DAY: f64 = 16.0 * 60.0;
-/// How long before a fire's fuel runs out it starts to fade, and how long its coals last after that, in seconds.
-pub const FADES: f32 = 30.0;
-pub const COALS: f32 = 60.0;
 /// The time of day the player starts.
 pub const MORNING: f64 = 10.0 / 24.0 * DAY;
-/// Ticks between updates of rooms and their temperatures.
-const HEAT_TICKS: u32 = 15;
 /// Of how many times that heat passes, there's one in which it's looked up whether an animal is in a room that nothing warmed
 /// yet. That's every 5 seconds.
-const ROOM_TURNS: u32 = 5 * TICK_RATE as u32 / HEAT_TICKS;
-/// The four cells beside one.
-pub const FLAT_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+const ROOM_TURNS: u32 = 5 * TICK_RATE as u32 / Job::Heat.ticks();
 /// The middle of the player's body, from their feet.
 const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 
@@ -378,13 +372,9 @@ pub struct Sim {
     steps: Vec<players::Step>,
     held: Input,
     doing: Input,
-    /// What was placed in those, and from where.
-    uses: Vec<(hands::Use, players::Motion)>,
-    /// Whom they hit in those, and what they threw or shot.
-    blows: Vec<blows::Told>,
     /// Where everyone was in the last ticks.
     past: hindsight::Hindsight,
-    /// Whether the player's client says what they place and hit, so it's not for the server to find out.
+    /// Whether the player's client says what they place, dig and hit, so it's not for the server to find out.
     told_uses: bool,
     /// How fast they fell before this tick.
     falling: f32,
@@ -485,8 +475,6 @@ impl Sim {
             deaths,
             times_died,
             steps,
-            uses,
-            blows,
             told_uses,
             held,
             doing,
@@ -558,8 +546,6 @@ impl Sim {
             deaths,
             times_died,
             steps,
-            uses,
-            blows,
             past: hindsight::Hindsight::default(),
             told_uses,
             held,
@@ -588,7 +574,7 @@ impl Sim {
 
     /// Advance by one `TICK`, in which the player does this.
     pub fn tick(&mut self, input: &Input) {
-        self.steps = vec![players::Step { input: *input, went: None, used: None, blow: None }];
+        self.steps = vec![players::Step::here(*input)];
         self.pass();
     }
 
@@ -651,11 +637,7 @@ impl Sim {
         lap.end(&metrics::WATER);
         self.drop_sticks();
         self.tick_trees();
-        self.each_up(|sim| {
-            if sim.sleep.is_none() {
-                sim.use_hands(&sim.doing.clone());
-            }
-        });
+        self.each(Self::do_steps);
         self.each(Self::tick_fishing);
         lap.end(&metrics::HANDS);
         self.tick_animals();
@@ -672,25 +654,30 @@ impl Sim {
         self.burn();
         self.tick_torches();
         lap.end(&metrics::THINGS);
-        if self.ticks.is_multiple_of(HEAT_TICKS) {
-            let dt = HEAT_TICKS as f32 * TICK;
-            self.pass_heat(dt);
-            lap.end(&metrics::HEAT);
-            self.tick_crops(dt);
-            lap.end(&metrics::CROPS);
-            self.spoil_food(dt);
-            lap.end(&metrics::SPOILING);
+        if self.is_due(Job::Heat) {
+            self.pass_heat(Job::Heat.seconds());
         } else {
             self.go_on_with_heat();
-            lap.end(&metrics::HEAT);
         }
+        lap.end(&metrics::HEAT);
+        if self.is_due(Job::Crops) {
+            self.tick_crops(Job::Crops.seconds());
+        }
+        if self.is_due(Job::Roofed) {
+            self.tick_roofed();
+        }
+        lap.end(&metrics::CROPS);
+        if self.is_due(Job::Spoiling) {
+            self.spoil_food(Job::Spoiling.seconds());
+        }
+        lap.end(&metrics::SPOILING);
         // After all that changes blocks.
         self.drop_broken();
         self.lose_beds();
         self.tick_ladders();
         self.tick_signs();
+        let wears = self.is_due(Job::WearClothes);
         self.ticks = self.ticks.wrapping_add(1);
-        let wears = self.ticks.is_multiple_of(TICK_RATE as u32);
         let spring = season == Season::Winter && self.season() == Season::Spring;
         self.each_up(|sim| {
             sim.live(wears);
@@ -723,6 +710,9 @@ impl Sim {
                 self.make_noise(Sound::Tear, self.player.pos + glam::Vec3::Y);
             }
         }
+        if wears {
+            self.wear_skis();
+        }
         let exertion = match self.doing.walk {
             glam::Vec2::ZERO => 0.0,
             _ if self.is_carried() => 0.0,
@@ -748,23 +738,32 @@ impl Sim {
         }
     }
 
-    /// Whether the player sits in what goes without any work of theirs, like a train.
+    /// Whether the player sits in or on what goes without any work of theirs, like a train.
     fn is_carried(&self) -> bool {
-        self.sleds.iter().any(|sled| sled.rider == Some(self.id) && !sled.kind.is_pushed_by_rider())
+        self.player.rides.is_some()
+            || self.sleds.iter().any(|sled| sled.rider == Some(self.id) && !sled.kind.is_pushed_by_rider())
     }
 
-    /// Whether the player does run, and not only hold the key: nobody swims, climbs or rides a cart any faster for that. They
+    /// Whether the player does run, and not only hold the key: nobody swims, climbs or rides a cart any faster for that, and a
+    /// moose does the running itself. They
     /// do paddle harder.
     fn is_running(&self) -> bool {
         self.player.runs(&self.doing)
             && !self.heat.here.in_water
             && !self.player.hangs(&self.world)
+            && self.player.rides.is_none()
             && !self.sleds.iter().any(|sled| sled.rider == Some(self.id))
+    }
+
+    /// Have the player be as slow, and stay as high up on snow, as what they carry and wear makes them.
+    pub(crate) fn notice_carried(&mut self) {
+        self.player.load = self.inventory.load();
+        self.player.skis = self.inventory.wears(Item::Skis);
     }
 
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.
     pub(crate) fn walk(&mut self, input: &Input) {
-        self.player.load = self.inventory.load();
+        self.notice_carried();
         self.player.tick(&self.world, input);
     }
 
@@ -803,8 +802,9 @@ impl Sim {
 
     /// What someone does who died, or looks at the end of the winter, while the world goes on without them.
     fn lie_still(&mut self) {
-        self.steps.clear();
+        self.do_steps();
         (self.player.previous_pos, self.player.turned) = (self.player.pos, 0.0);
+        self.player.previous_rise = self.player.rise;
         self.hands.hold_still();
         self.line.iter_mut().for_each(Line::hold_still);
     }
@@ -848,6 +848,10 @@ impl Sim {
         if damage > 0.0 {
             self.damage_player(Damage::Pure, damage, vitals::FELL);
         }
+        let damage = vitals::crash_damage(self.player.crashed);
+        if damage > 0.0 {
+            self.damage_player(Damage::Physical, damage, vitals::CRASHED);
+        }
     }
 
     fn burn(&mut self) {
@@ -879,7 +883,7 @@ impl Sim {
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(move |a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = burrows.contains(&pos);
-            let is_turn = a.tag.wrapping_add(self.ticks / HEAT_TICKS).is_multiple_of(ROOM_TURNS);
+            let is_turn = a.tag.wrapping_add(self.ticks / Job::Heat.ticks()).is_multiple_of(ROOM_TURNS);
             Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow, waits: !is_turn }
         });
         let colds = self.animals.all.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));
@@ -905,7 +909,10 @@ impl Sim {
         }
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
+        // As much time passed here as before.
+        let limits = std::mem::take(&mut self.hands.limits);
         self.hands = Hands::default();
+        self.hands.limits = limits;
         self.let_go();
         self.give_up_seat();
         (self.death, self.killer, self.died_at, self.out_for) = (None, None, None, 0);

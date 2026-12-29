@@ -1,9 +1,9 @@
 //! What trees live off: how deep the soil is, how wet, and how much food is in it. Where land is generated, that comes
 //! from the same blocks that are there afterwards, so both go by the same rule: see `fit`.
 
+use crate::World;
 use crate::generate::{Species, Tree};
 use crate::torus::wrap;
-use crate::{Block, World};
 use glam::IVec3;
 
 /// How far down roots reach, in blocks.
@@ -35,24 +35,6 @@ struct Needs {
     reach: i32,
 }
 
-impl Block {
-    /// How much water soil holds, and how much food is in it. Anything else is rock, or nothing.
-    pub(crate) fn feeds(self) -> Option<(f32, f32)> {
-        Some(match self.earth() {
-            Some(Block::Sand) => (0.2, 0.2),
-            Some(Block::DarkEarth) => (0.6, 1.0),
-            Some(_) => (0.5, 0.5),
-            None => match self {
-                Block::Clay => (0.9, 0.4),
-                Block::Mud => (0.8, 0.5),
-                Block::Peat | Block::BogMoss => (1.0, 0.1),
-                Block::Gravel => (0.2, 0.1),
-                _ => return None,
-            },
-        })
-    }
-}
-
 /// How much wetter it is this many blocks over water.
 pub(crate) fn by_water(over: f32) -> f32 {
     BY_WATER * (1.0 - over.max(0.0) / OVER_WATER).max(0.0)
@@ -66,6 +48,9 @@ impl Species {
             }
             Species::Pine | Species::YoungPine => Needs { depth: 2.0, water: [0.1, 0.5], food: 0.2, reach: 4 },
             Species::Larch | Species::YoungLarch => Needs { depth: 2.0, water: [0.5, 0.9], food: 0.1, reach: 2 },
+            // As wet as the usual ones, but deep and rich: neither sand nor bog, nor a thin layer over rock.
+            Species::GiantPine => Needs { depth: 5.0, water: [0.1, 0.5], food: 0.5, reach: 6 },
+            Species::GiantLarch => Needs { depth: 5.0, water: [0.5, 0.9], food: 0.5, reach: 6 },
             Species::Birch | Species::YoungBirch => Needs { depth: 2.0, water: [0.3, 0.7], food: 0.6, reach: 2 },
         }
     }
@@ -84,6 +69,9 @@ impl Species {
     }
 }
 
+/// How far the widest roots of any tree reach.
+const WIDEST: i32 = 6;
+
 impl World {
     /// What a tree of some kind gets, or would, if it grew this high on this ground. Others take their share of the food,
     /// the bigger ones more.
@@ -91,7 +79,7 @@ impl World {
         let reach = species.needs().reach;
         let around = || (-reach..=reach).flat_map(move |x| (-reach..=reach).map(move |z| IVec3::new(x, 0, z)));
         // As far as the widest roots could meet these.
-        let others: Vec<Tree> = self.trees_around(ground.x, ground.z, reach + 4);
+        let others: Vec<Tree> = self.trees_around(ground.x, ground.z, reach + WIDEST);
         let (mut depth, mut water, mut food, mut found) = (0, 0.0, 0.0, 0);
         for column in around().map(|by| ground + by) {
             let reaches = |t: &&Tree| {
@@ -128,6 +116,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Block;
 
     /// A soil that's all of one block.
     fn of(block: Block, depth: f32) -> Soil {
@@ -147,5 +136,24 @@ mod tests {
         assert_eq!(Species::Pine.fit(of(Block::Peat, 6.0)), 0.0);
         assert_eq!(Species::Spruce.fit(of(Block::DarkEarth, 5.0)), 1.0);
         assert!((0.3..0.4).contains(&Species::Spruce.fit(of(Block::Sand, 6.0))));
+    }
+
+    #[test]
+    fn no_roots_reach_farther_than_is_searched() {
+        use Species::*;
+        let all = [
+            Spruce,
+            Pine,
+            Larch,
+            Birch,
+            BogSpruce,
+            YoungSpruce,
+            YoungPine,
+            YoungLarch,
+            YoungBirch,
+            GiantPine,
+            GiantLarch,
+        ];
+        assert_eq!(all.into_iter().map(|s| s.needs().reach).max(), Some(WIDEST));
     }
 }

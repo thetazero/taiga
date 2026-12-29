@@ -3,7 +3,7 @@
 //! are, and ice dragons.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::bank::BANKED;
+use crate::bank::BRANCHES_FEED;
 use crate::climate::{Season, WINTER, YEAR, day_of_year, season};
 use crate::dragons::is_lair;
 use crate::eating::Mouthful;
@@ -12,6 +12,7 @@ use crate::lodges::Lodges;
 use crate::nests::{Egg, Nest};
 use crate::places::same;
 use crate::players::Crowd;
+use crate::ranks::Sorts;
 use crate::species::{Food, Site};
 use crate::tally::{Tally, Why};
 use crate::young::Life;
@@ -158,7 +159,7 @@ impl Newborn {
     pub const FOOD: f32 = BORN_WITH;
 
     fn new(kind: Kind, pos: Flat, mother: u32, tame: bool) -> Self {
-        Self { kind, pos, life: Life { age: 0.0, id: 0, mother, tame, milk: 0.0 }, bed: None }
+        Self { kind, pos, life: Life { age: 0.0, mother, tame, ..Life::default() }, bed: None }
     }
 }
 
@@ -295,6 +296,7 @@ impl Ecology {
         }
         come_for(&mut living, around.hunted, time);
         crate::milk::make(&mut living, DAYS);
+        crate::wool::grow(&mut living, DAYS);
         let mut born = self.breed(&mut living, around);
         born.extend(self.hatch(&mut living, around, time));
         away.retain(|a| !a.is_dead());
@@ -338,7 +340,7 @@ impl Ecology {
         let (kind, at) = (animal.kind, animal.pos.xz());
         let species = kind.species();
         // It uses up more the colder it is where it is.
-        let burns = kind.burns(animal.feels);
+        let burns = animal.burns();
         let uses = match &species.hibernates {
             Some(hibernation) if animal.hibernating => hibernation.uses,
             Some(_) if autumn => HOARD,
@@ -347,20 +349,22 @@ impl Ecology {
         } * burns;
         let needs = kind.must_eat() * DAYS;
         let mut eaten = Mouthful::NOTHING;
-        if animal.holes_up {
-            // What isn't on a pile. It goes and eats the rest by itself.
-            eaten = animal.eat_banked(uses * needs);
-        } else if !animal.hibernating && !animal.life.tame {
+        if !animal.hibernating && !animal.life.tame {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
             let wanted = (room + uses).clamp(0.0, FEAST);
             if around.alone || species.eats.iter().any(|f| f.is_fake()) {
-                // A share of all that it cuts isn't eaten.
+                // A beaver cuts more than it needs until its bank is full.
                 let banks = kind.has_lodge() && self.lodges.has_room_for_more(at, animal.banked);
-                let cuts = if banks { wanted / (1.0 - BANKED) } else { wanted };
-                let cut = (around.eat)(at, kind, cuts * needs);
-                eaten = if banks { animal.bank_share(cut) } else { cut };
+                eaten = (around.eat)(at, kind, if banks { FEAST } else { wanted } * needs);
+                if banks {
+                    eaten = animal.bank_rest(eaten, wanted * needs);
+                }
             }
+        }
+        if animal.lives_on_bank() {
+            // What isn't on a pile. It goes and eats the rest by itself.
+            eaten = eaten.and(animal.eat_banked(BRANCHES_FEED));
         }
         animal.food =
             (animal.food + kind.filled_by(eaten.kcal()) - uses * DAYS / species.endures).clamp(0.0, kind.holds());
@@ -589,7 +593,7 @@ fn come_for(all: &mut [&mut Animal], hunted: &Crowd, time: f64) {
         for (kind, most) in [(Kind::Wolf, PACK), (Kind::Bear, 1)] {
             let come = all.iter_mut().filter(|a| a.kind == kind && far(a) < ROAMS_TO_PLAYER && wants_player(a, time));
             let mut come: Vec<_> = come.collect();
-            come.sort_by(|a, b| far(a).total_cmp(&far(b)));
+            come.sort_by_rank(|a| far(a));
             for animal in come.into_iter().take(most) {
                 animal.heading = heading::yaw((*player - animal.pos.xz()).extend(0.0).xzy());
             }

@@ -353,6 +353,8 @@ pub(crate) struct Footing {
     chunks: HashMap<ChunkPos, Known>,
     /// Those that nobody looked at since they were loaded.
     next: VecDeque<ChunkPos>,
+    /// Those whose links aren't known anymore, as something changed there or beside them.
+    again: VecDeque<ChunkPos>,
 }
 
 fn neighbor(pos: ChunkPos, side: usize) -> ChunkPos {
@@ -363,8 +365,8 @@ impl Footing {
     /// The links from and to a chunk are others now.
     fn unlink(&mut self, pos: ChunkPos) {
         for pos in (0..SIDES.len()).map(|side| neighbor(pos, side)).chain([pos]) {
-            if let Some(known) = self.chunks.get_mut(&pos) {
-                known.links.take();
+            if self.chunks.get_mut(&pos).is_some_and(|known| known.links.take().is_some()) {
+                self.again.push_back(pos);
             }
         }
     }
@@ -414,10 +416,11 @@ impl World {
         !self.footing.next.is_empty()
     }
 
-    /// Look at some chunks that were loaded, before anyone has to wait for that.
+    /// Look at some chunks that were loaded or changed, before anyone has to wait for that: a long way may go by many.
     pub(crate) fn look_for_footing(&mut self) {
         for _ in 0..AHEAD {
-            let Some(pos) = self.footing.next.pop_front() else { return };
+            let Footing { next, again, .. } = &mut self.footing;
+            let Some(pos) = next.pop_front().or_else(|| again.pop_front()) else { return };
             self.links(pos);
         }
     }
@@ -592,6 +595,20 @@ mod tests {
             let (now, anew) = (world.spots(pos).unwrap(), Spots::of(world.chunk(pos).unwrap()));
             assert!(now.all == anew.all && now.starts == anew.starts);
         }
+    }
+
+    #[test]
+    fn what_changed_is_looked_at_again_before_anyone_asks() {
+        let (mut world, y) = floor();
+        while world.awaits_footing() {
+            world.look_for_footing();
+        }
+        world.set(IVec3::new(4, y, 4), Block::Planks);
+        let is_known = |world: &World| world.footing.chunks[&ChunkPos::new(0, 0)].links.get().is_some();
+        assert!(!is_known(&world) && !world.awaits_footing(), "herds don't wait for that");
+        // The ones beside it, too.
+        (0..(1 + SIDES.len()).div_ceil(AHEAD)).for_each(|_| world.look_for_footing());
+        assert!(is_known(&world) && world.footing.again.is_empty());
     }
 
     #[test]

@@ -1,34 +1,18 @@
-//! How beavers get through the cold, the same near players and far away: when it's too cold, they don't cut trees. Otherwise,
-//! a fixed share of what they cut goes to their bank, until that's full, and when they can't cut, they eat from it.
+//! What beavers live on when they don't find enough, by the same rules near players and far away, all year:
+//!
+//! 1. They eat what they find.
+//! 2. What they cut beyond what they need goes to their bank, up to a limit.
+//! 3. When they can't find enough, they eat from the bank.
 //!
 //! On land that isn't loaded, a region has one bank, in kcal. Near players, it's the piles of branches by their lodges, and
 //! what a beaver still has to put there: see `lodges`. One without a lodge has all of it with it.
 
 use crate::animals::{Animal, Kind};
 
-/// How cold it has to be outdoors for them not to cut trees, in °C.
-const CUTS_ABOVE: f32 = -10.0;
-/// Which share of what they cut goes to the bank, while it isn't full.
-pub(crate) const BANKED: f32 = 0.5;
-/// How many blocks of branches are in a full bank for each beaver: as much as it needs in one usual winter. And how many kcal
-/// are in one. A log makes one.
+/// How many blocks of branches are in a full bank for each beaver: as much as it needs in one usual winter. And how many
+/// kcal are in one. A log makes one.
 pub(crate) const STORES: f32 = 2.3;
 pub(crate) const BRANCHES_FEED: f32 = 14600.0;
-
-impl Kind {
-    /// Whether it doesn't cut trees, as it's this warm outdoors, and lives on what it banked.
-    pub(crate) fn lives_on_bank(self, outdoors: f32) -> bool {
-        self.has_lodge() && outdoors < CUTS_ABOVE
-    }
-}
-
-impl Animal {
-    /// Whether it looks for no food now, as it's too cold, and only eats what it banked, as those far away do. Tame ones still
-    /// eat what else there is.
-    pub(crate) fn eats_only_from_bank(&self) -> bool {
-        self.holes_up && !self.life.tame
-    }
-}
 
 /// How many kcal a block of branches is in a bank, and how many are in a full one for each beaver: see `Kind::counted`.
 pub(crate) fn block_kcal() -> f32 {
@@ -39,21 +23,27 @@ pub(crate) fn full_for_one() -> f32 {
     STORES * block_kcal()
 }
 
-/// How much goes to the bank for each that they eat, while it isn't full.
-pub(crate) fn banked_per_eaten() -> f32 {
-    BANKED / (1.0 - BANKED)
+/// How much more is in a bank after beavers found so much and needed so much, if it has so much and can have `full`. It's
+/// less than 0 if they ate from it.
+pub(crate) fn banked(found: f32, needs: f32, (has, full): (f32, f32)) -> f32 {
+    let beyond = found - needs;
+    if beyond > 0.0 { beyond.min((full - has).max(0.0)) } else { beyond.max(-has) }
 }
 
-/// How likely one goes and gets a log for the pile after it ate so many kcal.
-pub(crate) fn fetches_after(feeds: f32) -> f32 {
-    feeds * banked_per_eaten() / BRANCHES_FEED
+impl Animal {
+    /// Whether a beaver didn't find enough to eat, so that it eats from its bank: it has room for a whole block of branches.
+    pub(crate) fn lives_on_bank(&self) -> bool {
+        self.kind.has_lodge() && self.food + self.kind.filled_by(BRANCHES_FEED) <= 1.0
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::DAY;
+    use crate::animals::RESTLESS;
     use crate::climate::{SPRING, WINTER};
+    use crate::ecology::HUNGRY;
 
     #[test]
     fn a_full_bank_lasts_a_beaver_through_a_usual_winter() {
@@ -64,25 +54,23 @@ mod tests {
     }
 
     #[test]
-    fn only_beavers_live_on_what_they_banked_and_only_in_the_cold() {
-        assert!(Kind::Beaver.lives_on_bank(CUTS_ABOVE - 1.0) && !Kind::Beaver.lives_on_bank(CUTS_ABOVE + 1.0));
-        assert!(Kind::ALL.into_iter().all(|kind| kind == Kind::Beaver || !kind.lives_on_bank(-60.0)));
+    fn what_is_beyond_their_need_is_banked_up_to_a_limit() {
+        assert_eq!([0.0, 95.0, 100.0, 120.0].map(|has| banked(30.0, 20.0, (has, 100.0))), [10.0, 5.0, 0.0, 0.0]);
     }
 
     #[test]
-    fn only_wild_ones_look_for_nothing_else_and_only_in_the_cold() {
-        let mut beaver = Animal::at(Kind::Beaver, glam::Vec3::ZERO);
-        assert!(!beaver.eats_only_from_bank());
-        beaver.holes_up = true;
-        assert!(beaver.eats_only_from_bank());
-        beaver.life.tame = true;
-        assert!(!beaver.eats_only_from_bank());
+    fn what_they_do_not_find_comes_from_the_bank_while_there_is_any() {
+        assert_eq!([100.0, 5.0, 0.0].map(|has| banked(10.0, 20.0, (has, 100.0))), [-10.0, -5.0, 0.0]);
     }
 
     #[test]
-    fn logs_fetched_are_the_banked_share_of_all_that_is_cut() {
-        let eaten = 1000.0;
-        let banked = fetches_after(eaten) * BRANCHES_FEED;
-        assert!((banked / (eaten + banked) - BANKED).abs() < 1e-5);
+    fn beavers_live_on_their_bank_once_they_are_hungry_but_before_they_starve() {
+        let lives_on_bank = |kind: Kind, food: f32| {
+            let mut animal = Animal::at(kind, glam::Vec3::ZERO);
+            animal.food = food;
+            animal.lives_on_bank()
+        };
+        assert!(!lives_on_bank(Kind::Beaver, HUNGRY) && lives_on_bank(Kind::Beaver, RESTLESS));
+        assert!(!lives_on_bank(Kind::Hare, 0.0));
     }
 }

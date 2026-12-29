@@ -4,63 +4,10 @@
 
 use crate::animals::Kind;
 use crate::ecology::PECKISH;
-use crate::forage::Plant;
-use crate::hands::FLOUR_PER_DOUGH;
 use crate::regions::kinds::GETS;
 use crate::regions::real;
-use crate::torches::BARK;
 use crate::young::Life;
-use crate::{Berry, Block, Bush, Item};
-
-/// How much hay feeds, and grain, which is like the straw it grew on.
-const HAY: f32 = 54.0;
-/// Grass, reeds, moss, lichen, and the leaves of crops that aren't ripe. Two pieces of hay are cut from grown grass.
-const LEAVES: f32 = 2.0 * HAY;
-const BIRCH_BARK: f32 = 810.0;
-/// The bark and twigs of a tree.
-pub(crate) const TREE: f32 = BARK as f32 * BIRCH_BARK;
-
-impl Item {
-    /// How many kcal are in it, also if only animals eat it.
-    pub(crate) fn feeds(self) -> f32 {
-        self.food().unwrap_or(match self {
-            Item::Fiber | Item::Grain | Item::DriedGrain | Item::Flour => HAY,
-            Item::Dough => FLOUR_PER_DOUGH as f32 * HAY,
-            Item::BirchBark => BIRCH_BARK,
-            _ => 0.0,
-        })
-    }
-}
-
-impl Plant {
-    /// How many kcal are in one: what's harvested from it.
-    pub(crate) fn feeds(self) -> f32 {
-        match self {
-            Plant::Grass | Plant::Moss => LEAVES,
-            Plant::Shrubs => HAY,
-            Plant::Mushrooms | Plant::Fungi => Item::Mushroom.feeds(),
-            Plant::Berries => Berry::Blueberry.bush(Bush::Ripe).harvested(),
-            Plant::Cones => Item::Cone.feeds(),
-        }
-    }
-}
-
-impl Block {
-    /// How many kcal are in a plant, for whatever eats it where it grows.
-    pub(crate) fn worth(self) -> f32 {
-        if let Some(count) = self.cone_count() {
-            return f32::from(count) * Item::Cone.feeds();
-        }
-        let harvested = self.harvested();
-        if harvested > 0.0 { harvested } else { Plant::of(self).feeds() }
-    }
-
-    /// How many kcal are in what's harvested from a crop or a bush that's ripe.
-    fn harvested(self) -> f32 {
-        let ripe = self.harvest().filter(|_| self.is_ripe_crop() || self.is_ripe_bush());
-        ripe.iter().flatten().map(|(item, count)| item.feeds() * *count as f32).sum()
-    }
-}
+pub use taiga_matter::feeding::*;
 
 impl Kind {
     /// How many kcal of food it has to eat in a day, if it catches nothing.
@@ -82,6 +29,11 @@ impl Kind {
     /// How much of food with so many kcal one that's this full eats, 0 to 1: a rat leaves most of a big piece.
     pub(crate) fn eats_of(self, kcal: f32, full: f32) -> f32 {
         ((1.0 - full) / self.filled_by(kcal)).clamp(0.0, 1.0)
+    }
+
+    /// How many kcal of food one that's this full lacks until it's as full as it gets.
+    pub(crate) fn lacks(self, food: f32, full: f32) -> f32 {
+        (full - food).max(0.0) / self.filled_by(1.0)
     }
 
     /// How many kcal food with so many counts as for those that are only numbers: as much as it gets from that.
@@ -125,10 +77,9 @@ impl Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Sown;
+    use crate::Item;
+
     use crate::eating::Mouthful;
-    use crate::hands::all_drops;
-    use glam::IVec3;
 
     #[test]
     fn small_animals_eat_only_some_of_a_big_piece() {
@@ -136,27 +87,6 @@ mod tests {
         assert!((Kind::Rat.eats_of(10_000.0, 0.0) - rat / 10_000.0).abs() < 1e-5 && rat < 2000.0);
         assert!((Kind::Rat.eats_of(rat, 0.5) - 0.5).abs() < 1e-5);
         assert_eq!([(10.0, 0.0), (rat, 1.0)].map(|(kcal, full)| Kind::Rat.eats_of(kcal, full)), [1.0, 0.0]);
-    }
-
-    #[test]
-    fn a_plant_feeds_as_much_as_what_is_harvested_from_it() {
-        for berry in Berry::ALL {
-            assert_eq!(berry.bush(Bush::Ripe).worth(), 3.0 * Item::Berries(berry).feeds());
-            assert_eq!(berry.bush(Bush::Ripe).worth(), Plant::Berries.feeds());
-        }
-        for block in [Block::Mushroom, Block::CaveFungus, Block::Shrub, Block::Sedge, Block::TallGrass4] {
-            let cut = all_drops(block, IVec3::ZERO, 0);
-            let cut: f32 = cut.iter().map(|(item, count)| item.feeds() * *count as f32).sum();
-            assert_eq!(block.worth(), cut, "{block:?}");
-        }
-        assert_eq!(Sown::Turnip.stage(3).worth(), Item::Turnip.feeds());
-        assert_eq!(Sown::Cabbage.stage(3).worth(), Item::Cabbage.feeds());
-        assert_eq!(Sown::Barley.stage(3).worth(), 3.0 * Item::Grain.feeds() + 2.0 * Item::Fiber.feeds());
-        // Before it's ripe, or if that's no food, it's like any other plant.
-        for block in [Sown::Cabbage.stage(0), Sown::Flax.stage(3)] {
-            assert_eq!(block.worth(), 2.0 * Item::Fiber.feeds());
-        }
-        assert_eq!(TREE, BARK as f32 * Item::BirchBark.feeds());
     }
 
     #[test]

@@ -6,11 +6,11 @@
 //! `heat.rs`.
 
 use crate::animals::{Animal, Kind};
-use crate::body::Body;
 use crate::heat::{FIRE_HEAT, Warm};
+use crate::jobs::Job;
 use crate::noise::hash01;
 use crate::paths::{Aim, Through};
-use crate::{Block, FLAT_SIDES, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
+use crate::{Block, FLAT_SIDES, Material, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec3};
 
 /// It appears where it's colder than this outdoors, and melts where it's warmer than the second.
@@ -64,15 +64,6 @@ impl Animal {
             return 1.0;
         }
         (self.health / self.life.health(self.kind)).clamp(0.0, 1.0)
-    }
-
-    /// Its body as others see it: a frost walker only stoops to get through somewhere.
-    pub(crate) fn upright(&self) -> Body {
-        let body = self.body();
-        if self.kind != Kind::FrostWalker {
-            return body;
-        }
-        Body { height: self.stands * self.formed(), ..body }
     }
 
     /// The heat that a frost walker takes, less of it while there's less of it.
@@ -177,7 +168,7 @@ impl Sim {
 
     /// Maybe some appear, somewhere around the players.
     pub(crate) fn raise_walkers(&mut self) {
-        if self.ticks.is_multiple_of(TICK_RATE as u32) {
+        if self.is_due(Job::Walkers) {
             self.each_up(Self::raise_walker);
         }
     }

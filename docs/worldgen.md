@@ -10,7 +10,7 @@ It only has the land in memory that someone can see, or could until a moment ago
 
 ## The whole world
 
-- **A torus**, 32,000 blocks around both ways. Keep walking and you come back to where you started. See `sim/src/torus.rs`.
+- **A torus**, 32,000 blocks around both ways. Keep walking and you come back to where you started. See `matter/src/torus.rs`.
 - **North is cold.** Taiga thins out into tundra, and the tree line comes down until no trees grow at all.
 - **The middle is taiga**, where you start.
 - **South is a warm ocean.** The land sinks into it gradually, and the mountains that still stick out are scattered islands. On the way there, it gets milder: more meadows, birches and pines, and leaves that stay on in winter.
@@ -61,6 +61,8 @@ Trees grow where the soil suits them, and as high as it lets them:
 - **Pine:** dry, sandy or thin soil.
 - **Larch:** wet, poor soil, like bogs.
 - **Birch:** rich soil, and where there's light.
+
+Pines and larches get higher the more room they have, on soil that's good for them: from 4 blocks to the next living tree on, up to 5 blocks higher than usual at 8 blocks. Whichever is worse of room and soil decides. Those with lots of both slowly become **giants**, with a trunk that's 2 by 2: no other living tree within 12 blocks, five blocks of soil that's as wet as they like and isn't poor, and level ground for the trunk. Nothing about it is random, and it's the same for those that were planted. New land has the ones that would be giants already, some of which still get higher. Close to the tree line, there are none. See `sim/src/giants.rs`.
 
 Reeds stand in dense patches on soft ground at the waterline: banks, shores and the pools of bogs, but not in tundra.
 

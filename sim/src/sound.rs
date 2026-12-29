@@ -4,6 +4,7 @@ use crate::FLAT_SIDES;
 use crate::animals::Kind;
 use crate::body::Body;
 use crate::generate::WATER_LEVEL;
+use crate::players::PlayerId;
 use crate::songs::Song;
 use crate::{Block, Item, Point, Sim, TICK, World};
 use glam::{IVec3, Vec3};
@@ -26,7 +27,7 @@ pub enum Sound {
     /// The player's.
     Step(Material),
     Land(Material),
-    /// A step of a wolf, a bear, a dragon or a frost walker, or a spider that digs.
+    /// A step of a wolf, a bear, a dragon, a frost walker or a moose that's ridden, or a spider that digs.
     Paw(Material),
     /// Still digging, or gnawing.
     Dig(Material),
@@ -76,9 +77,12 @@ pub enum Sound {
     Huff,
     /// A deer is scared.
     Bark,
+    /// A deer's or a moose's.
     Grunt,
-    /// A deer calls in autumn.
+    /// They call in autumn.
     Bellow,
+    /// A sheep does.
+    Bleat,
     /// A bird takes off.
     Wings,
     JayCall,
@@ -116,11 +120,22 @@ pub struct Noise {
     pub at: Point,
     /// Next to how loud it usually is.
     pub loud: f32,
+    /// Whose client makes it by itself, so that it's not to be told.
+    #[serde(skip)]
+    pub(crate) foretold: Option<PlayerId>,
+}
+
+impl Noise {
+    pub fn new(sound: Sound, at: impl Into<Point>, loud: f32) -> Self {
+        Self { sound, at: at.into(), loud, foretold: None }
+    }
 }
 
 /// How far the player gets with a step, in blocks, walking and running.
 const STRIDE: f32 = 1.9;
 const RUN_STRIDE: f32 = 2.4;
+/// How far apart swishes of skis are heard.
+const SKI_STRIDE: f32 = 5.0;
 /// How fast a fall has to be to be heard.
 const HEARD_FALL: f32 = 4.0;
 
@@ -152,7 +167,7 @@ impl Material {
             _ if block.is_thatch() => Material::Grass,
             _ if block.is_planks() || block.is_shingles() => Material::Wood,
             Block::Window | Block::Flap | Block::Fence | Block::Sticks | Block::LoneStick => Material::Wood,
-            Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
+            Block::Lodge | Block::Branches | Block::Stump | Block::PineRoots | Block::LarchRoots => Material::Wood,
             Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => {
                 Material::Wood
             }
@@ -169,7 +184,9 @@ impl Material {
             _ if block.torch().is_some() || block.rails().is_some() || block.is_ladder() || block.is_cut() => {
                 Material::Wood
             }
-            _ if block.turner().is_some() || block.is_chair() || block.is_sign() => Material::Wood,
+            _ if block.turner().is_some() || block.is_chair() || block.is_sign() || block.is_antlers() => {
+                Material::Wood
+            }
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,
             // As soft.
@@ -262,8 +279,7 @@ impl Sim {
     }
 
     pub(crate) fn make_noise_as_loud(&mut self, sound: Sound, at: impl Into<Point>, loud: f32) {
-        let at = at.into();
-        self.noises.push(Noise { sound, at, loud });
+        self.noises.push(Noise::new(sound, at, loud));
     }
 
     /// What animals hear.
@@ -321,7 +337,13 @@ impl Sim {
             return;
         }
         self.stride += moved;
-        if self.stride >= if running { RUN_STRIDE } else { STRIDE } {
+        let stride = match running {
+            // They swish.
+            _ if self.player.is_gliding(&self.world) => SKI_STRIDE,
+            true => RUN_STRIDE,
+            false => STRIDE,
+        };
+        if self.stride >= stride {
             self.stride = 0.0;
             self.make_noise(Sound::Step(material), at);
         }
@@ -336,5 +358,12 @@ mod tests {
     fn each_ground_sounds_like_itself() {
         let grounds = [Block::Planks, Block::Stone, Block::PackedSnow].map(Material::of);
         assert_eq!(grounds, [Material::Wood, Material::Stone, Material::Snow].map(Some));
+    }
+
+    #[test]
+    fn every_kind_of_wood_sounds_the_same() {
+        for &block in Block::ALL {
+            assert_eq!(Material::of(block), Material::of(block.in_spruce()), "{block:?}");
+        }
     }
 }
