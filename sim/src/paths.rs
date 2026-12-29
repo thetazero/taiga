@@ -17,7 +17,7 @@ use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::snow::DEEPEST;
 use crate::torus::{near, off};
-use crate::vitals::SAFE_FALL;
+use crate::vitals::{self, SAFE_FALL};
 use crate::world::Lookup;
 use crate::{Block, FLAT_SIDES, Flat, Point, Sim, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
@@ -31,6 +31,8 @@ use std::f32::consts::FRAC_PI_2;
 /// many for something in a tick, the rest have to wait for the next.
 pub(crate) const MOST: usize = 2000;
 const AROUND_IT: usize = 250;
+/// How much of its health one risks to get down from a tree.
+const DARES: f32 = 0.9;
 /// How many cells one looks at to stroll somewhere, at most.
 const STROLLS_OVER: usize = 60;
 /// How many areas one looks at, at most.
@@ -91,6 +93,8 @@ pub(crate) struct Gait {
     pub tall: f32,
     pub leaps: f32,
     pub leaps_out: f32,
+    /// How much farther than what doesn't hurt it jumps down, in blocks.
+    dares: f32,
     /// How much worse than land it finds water, in tenths of blocks, if it goes in at all.
     pub wet: Option<u32>,
     /// How fast water can run for it to go in, in blocks per second, if that matters.
@@ -758,7 +762,7 @@ impl Ground<'_> {
             let beside = from + side;
             for spot in treads.column(beside.x, beside.z) {
                 let (to, dy) = (beside.with_y(spot.y()), spot.y() - from.y);
-                if here.rise(*spot) < -SAFE_FALL || !gets_to(*spot, leaps) {
+                if here.rise(*spot) < -SAFE_FALL - gait.dares || !gets_to(*spot, leaps) {
                     continue;
                 }
                 let Some(cost) = self.cost(to) else { continue };
@@ -878,6 +882,15 @@ impl World {
             places
         });
         (places, looked)
+    }
+
+    /// Whether what stands in a cell is on a tree, also if there's snow on that.
+    fn is_on_leaves(&self, p: IVec3) -> bool {
+        let below = (0..).map(|down| self.at(p - IVec3::Y * down));
+        let mut floor = below
+            .skip(usize::from(self.at(p).is_some_and(|b| !b.is_solid() && !b.is_snow())))
+            .skip_while(|b| b.is_some_and(Block::is_snow));
+        floor.next().flatten().is_some_and(Block::is_leaves)
     }
 
     /// Where something stands, floats or is about to land: the cell that others go to.
@@ -1031,13 +1044,19 @@ impl Animal {
         (ahead.y..ahead.y + 4).take_while(filled).last().is_some_and(|y| top(y) - self.pos.y <= gait.leaps)
     }
 
-    /// Set off to about a point nearby, to a cell that suits it. Where it can't get there, it's as close as it finds.
+    /// Whether it gets down from trees however high it is.
+    fn gets_off_trees(&self) -> bool {
+        self.kind.flies() || self.kind == Kind::Squirrel
+    }
+
+    /// Set off to about a point nearby, to a cell that suits it. It gets onto trees where snow is deep, and is stranded there
+    /// once that's gone: then it jumps down, as long as it lives through that. Where it can't get there, it's as close as it finds.
     /// From where it doesn't suit it, as in a lake, it looks all around for the way out.
     pub(crate) fn amble(&mut self, world: &World, to: Point, until: u32, suits: impl Fn(IVec3) -> bool) {
         if self.is_in_the_air() {
             return;
         }
-        let (gait, at) = (self.gait(), (self.pos, self.size().0));
+        let (mut gait, at) = (self.gait(), (self.pos, self.size().0));
         let score =
             |p: IVec3, way: f32| -(center(p) - to).with_y(0.0).length() - 0.3 * way - if suits(p) { 0.0 } else { 20.0 };
         if Ground::new(world, &gait).start(at.0, at.1).is_some_and(|start| !suits(start)) {
@@ -1047,7 +1066,16 @@ impl Animal {
         let treads = Treads::new(world);
         let spots = treads.column(cell.x, cell.z).iter().filter(|s| footing::fits(s.clearance(**s), gait.tall));
         let there = spots.map(|s| cell.with_y(s.y())).filter(|p| suits(*p)).min_by_key(|p| (p.y - cell.y).abs());
-        let reach = Reach::toward(world, &gait, at, (there.unwrap_or(cell), there.is_some()), STROLLS_OVER);
+        let look = |gait: &Gait| Reach::toward(world, gait, at, (there.unwrap_or(cell), there.is_some()), STROLLS_OVER);
+        let mut reach = look(&gait);
+        let is_stranded = reach.as_ref().is_some_and(|r| {
+            r.found.is_none() && !self.gets_off_trees() && r.seen.iter().all(|p| world.is_on_leaves(*p))
+        });
+        if is_stranded {
+            gait.dares = vitals::fall_that_takes(DARES * self.health) - SAFE_FALL;
+            reach = look(&gait);
+        }
+        let score = |p: IVec3, way: f32| score(p, way) - if is_stranded && world.is_on_leaves(p) { 20.0 } else { 0.0 };
         self.route = reach.and_then(|r| {
             let end = r.found.or_else(|| r.best(score))?;
             // It's not after anything there.
@@ -1672,6 +1700,22 @@ mod tests {
             look(&sim, &Animal::at(Kind::Hare, center(from)).gait(), from, goal, MOST).goal == Some(goal)
         };
         assert_eq!([Block::Air, Block::Slab].map(goes_down), [true, false]);
+    }
+
+    #[test]
+    fn one_that_is_stranded_on_a_tree_jumps_down_if_it_lives_through_that() {
+        let gets_off = |kind: Kind, high: i32, under: Block| {
+            let (mut sim, middle) = bare();
+            let top = middle + IVec3::Y * high;
+            sim.world.set(top - IVec3::Y, under);
+            let mut animal = Animal::at(kind, center(top));
+            animal.amble(&sim.world, center(middle + IVec3::X * 6), 100, |_| true);
+            animal.route.as_ref().and_then(Route::end).is_some_and(|end| end.y == middle.y)
+        };
+        assert!(gets_off(Kind::Beaver, 4, Block::SpruceLeaves) && gets_off(Kind::Beaver, 6, Block::SpruceLeaves));
+        assert!(!gets_off(Kind::Beaver, 7, Block::SpruceLeaves), "that would kill it");
+        assert!(!gets_off(Kind::Beaver, 6, Block::Stone), "only from trees");
+        assert!(!gets_off(Kind::Squirrel, 5, Block::SpruceLeaves), "it climbs down");
     }
 
     #[test]
