@@ -62,7 +62,7 @@ mod tests {
         let reach = |p: IVec3| (p - from).abs().with_y(0).max_element();
         for (p, block) in mine.blocks().filter(|(p, _)| reach(*p) <= 5) {
             let is_way = reach(p) == 5 && p.y >= floor && !block.is_solid();
-            let is_miner = block == Block::BoneHeap;
+            let is_miner = matches!(block, Block::BoneHeap | Block::BonesWithHelmet);
             let block = if is_way {
                 Block::StoneBricks
             } else if is_miner {
