@@ -895,6 +895,41 @@ impl Sim {
         (lodge.pile, lodge.has_room) = (self.world.pile_of(lodge), self.world.lacks_branches(lodge));
     }
 
+    /// Beavers without a pile have one bank between them in each region, as those have that are only numbers: the young, which
+    /// start without anything, live on it too. What one had that died goes to those that it lived with.
+    fn share_banks(&mut self) {
+        let of_dead = self.animals.all.iter_mut().filter(|a| a.is_dead() && a.banked > 0.0);
+        let mut left: Vec<_> = of_dead.map(|a| (a.pos.xz(), std::mem::take(&mut a.banked))).collect();
+        left.retain(|&(at, kcal)| {
+            let home = self.animals.ecology.lodges.home(at);
+            let home = home.filter(|&i| self.animals.ecology.lodges.all[i].takes_branches());
+            !home.is_some_and(|i| self.share_out(i, kcal))
+        });
+        let Some(regions) = self.populations.regions_mut() else { return };
+        let lodges = &self.animals.ecology.lodges;
+        let has_pile = |a: &Animal| lodges.home(a.pos.xz()).is_some_and(|i| lodges.all[i].takes_branches());
+        let mut banks = HashMap::<usize, (f32, Vec<&mut Animal>)>::default();
+        for beaver in self.animals.all.iter_mut().filter(|a| a.kind.has_lodge() && !a.is_dead()) {
+            if !has_pile(beaver)
+                && let Some(region) = regions.bank_near(beaver.pos.xz())
+            {
+                let (kcal, beavers) = banks.entry(region).or_default();
+                *kcal += beaver.banked;
+                beavers.push(beaver);
+            }
+        }
+        for (at, more) in left {
+            match regions.bank_near(at).and_then(|region| banks.get_mut(&region)) {
+                Some((kcal, _)) => *kcal += more,
+                None => regions.add_to_bank(at, more),
+            }
+        }
+        for (kcal, mut beavers) in banks.into_values() {
+            let each = kcal / beavers.len() as f32;
+            beavers.iter_mut().for_each(|a| a.banked = each);
+        }
+    }
+
     /// Tell the numbers how much beavers banked on loaded land.
     fn read_banks(&mut self) {
         let Some(regions) = self.populations.regions_mut() else { return };
@@ -940,6 +975,7 @@ impl Sim {
             }
         }
         if !is_aside {
+            self.share_banks();
             self.read_banks();
         }
         self.keep_open();
@@ -1810,6 +1846,47 @@ mod tests {
         sim.world.catch_up(&[pos]);
         sim.tick_lodges();
         assert_eq!((branches(&sim), lodges(&mut sim).len()), (0, 1));
+    }
+
+    /// How many blocks each beaver has with it.
+    fn with_them(sim: &Sim) -> Vec<f32> {
+        sim.animals.all.iter().map(|a| a.banked / block_kcal()).collect()
+    }
+
+    #[test]
+    fn beavers_without_a_lodge_share_what_they_banked_with_the_young_and_leave_it_to_the_others() {
+        let mut sim = lake(4.0, 3);
+        sim.populations.set(crate::regions::GOOD_LAND.clone(), &sim.world.chunks);
+        lodges(&mut sim).clear();
+        sim.animals.all[0].banked = 2.1 * block_kcal();
+        sim.share_banks();
+        assert!(with_them(&sim).iter().all(|b| (b - 0.7).abs() < 1e-3), "{:?}", with_them(&sim));
+        sim.animals.all[2].health = 0.0;
+        sim.share_banks();
+        sim.share_banks();
+        let left = with_them(&sim);
+        assert!(left[2] == 0.0 && left[..2].iter().all(|b| (b - 1.05).abs() < 1e-3), "{left:?}");
+        // Those that come next get it once nobody is left.
+        let banked = |sim: &Sim| sim.populations.regions().unwrap().all.iter().map(|r| r.bank).sum::<f32>();
+        let before = banked(&sim);
+        sim.animals.all.iter_mut().for_each(|a| a.health = 0.0);
+        sim.share_banks();
+        let more = (banked(&sim) - before) / block_kcal();
+        assert!(with_them(&sim) == [0.0; 3] && (more - 2.1).abs() < 0.01, "{more}");
+    }
+
+    #[test]
+    fn what_a_beaver_had_with_it_is_left_to_those_of_its_lodge() {
+        let mut sim = lake(4.0, 2);
+        sim.populations.set(crate::regions::GOOD_LAND.clone(), &sim.world.chunks);
+        // Its pile was loaded.
+        sim.tick_lodges();
+        sim.animals.all[0].banked = 0.5 * block_kcal();
+        sim.share_banks();
+        assert_eq!(with_them(&sim), [0.5, 0.0], "they share their pile");
+        sim.animals.all[0].health = 0.0;
+        sim.share_banks();
+        assert_eq!(with_them(&sim), [0.0, 0.5]);
     }
 
     #[test]

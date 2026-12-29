@@ -5,7 +5,8 @@
 //! 3. When they can't find enough, they eat from the bank.
 //!
 //! On land that isn't loaded, a region has one bank, in kcal. Near players, it's the piles of branches by their lodges, and
-//! what a beaver still has to put there: see `lodges`. One without a lodge has all of it with it.
+//! what a beaver still has to put there: see `lodges`. Those without a pile
+//! have theirs with them, and share it with all others of their region that have none.
 
 use crate::animals::{Animal, Kind};
 

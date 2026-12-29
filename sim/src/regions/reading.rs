@@ -196,6 +196,11 @@ impl Regions {
         }
     }
 
+    /// Which region's bank beavers at a place live on.
+    pub(crate) fn bank_near(&self, at: Flat) -> Option<usize> {
+        self.region_near(BEAVER, at)
+    }
+
     /// So many kcal are banked at a place on land that isn't loaded anymore.
     pub(crate) fn add_to_bank(&mut self, at: Flat, kcal: f32) {
         if let Some(region) = self.region_near(BEAVER, at) {
