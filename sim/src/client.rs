@@ -2906,6 +2906,9 @@ mod tests {
         let from = a.player.pos;
         a.act(Action::Move(Move::Select(4)));
         play_all(&mut [&mut a], Some(WALK), |all| all[0].player.pos.distance(from) > 3.0);
+        // They stand still, and the server has heard of all of the walk.
+        let walked = a.actions;
+        play_all(&mut [&mut a], IDLE, |all| all[0].unheard.iter().all(|(number, _)| *number > walked));
         host.stopper()();
         host.wait().unwrap();
         play_all(&mut [&mut a], IDLE, |all| all[0].is_lost());

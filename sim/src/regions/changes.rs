@@ -5,7 +5,7 @@
 //! that grew where there's no such ground any more, or no water, is gone. Animals from there go to the rest of their region.
 //! Where nothing was before, it has yet to grow. Loaded land has its own part of that: see `parts`.
 
-use super::kinds::{FOOD, Food, Layer};
+use super::kinds::{BEAVER, FOOD, Food, Layer};
 use super::parts::Loaded;
 use super::reading::seen_in;
 use super::real::all_likes;
@@ -245,6 +245,7 @@ impl Regions {
                         here.has[what] += was_here.has[what] * parts[1].of(&all[1], what);
                     }
                 }
+                new.bank += was.bank * parts[out].of(&all[out], FOOD + BEAVER);
                 let chunks = parts[0].chunks + parts[1].chunks;
                 let most = became.entry(*from).or_default();
                 if chunks > most.0 {
@@ -301,6 +302,7 @@ impl Regions {
             if let Some(to) = to.filter(|_| now(region).is_none()) {
                 let to = &mut self.all[to as usize];
                 (0..KINDS.len()).filter(|k| was.suits(*k)).for_each(|k| to.has[FOOD + k] += was.count(k));
+                to.bank += was.bank;
             }
             all.insert(region, to);
         }
