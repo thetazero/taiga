@@ -183,7 +183,7 @@ pub struct Camera {
     /// How thick smoke is where the eye is, 0 to 1, and how much light there is.
     pub in_smoke: f32,
     pub light: Level,
-    /// Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at their eyes.
+    /// Where torches and pale lanterns in hands are, from the eye, and how bright: see `friends::torches`.
     pub torches: [Vec4; friends::TORCHES],
     /// Other players, animals, and what those throw.
     pub creatures: Vec<Vertex>,
