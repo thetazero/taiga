@@ -5,7 +5,7 @@
 use crate::animals::Kind;
 use crate::sleds::SledKind;
 use crate::torus::AROUND;
-use crate::{Item, Point, RECIPES, Sim, TICK};
+use crate::{Block, Item, Point, RECIPES, Sim, TICK};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -36,7 +36,12 @@ macro_rules! stats {
             $($(#[$about])* $stat,)*
         }
 
-        impl Stat {
+        /// Whether it's what a block is counted as.
+fn is_plain_block(name: &str) -> bool {
+    Block::named(name).is_some_and(|block| block.counted_as().name() == name)
+}
+
+impl Stat {
             pub const ALL: [Self; [$($name),*].len()] = [$(Self::$stat),*];
 
             /// What it's called on the screen, in saves and in files with advancements.
@@ -101,11 +106,13 @@ impl Stat {
                 Self::Tamed => kind.is_tamable(),
                 _ => true,
             }),
+            // By the block, as an item may have the same name, like mushrooms.
+            By::Item if self == Self::Dug => is_plain_block(name),
             By::Item => Item::named(name).is_some_and(|item| match (self, item) {
-                (Self::Dug | Self::Placed, Item::Block(block)) => block.counted_as().name() == name,
-                (Self::Dug, _) => matches!(item, Item::Rock | Item::Stick),
                 (Self::Placed, _) => {
-                    matches!(item, Item::Rock | Item::Stick | Item::Keel) || SledKind::of(item).is_some()
+                    let is_other =
+                        matches!(item, Item::Rock | Item::Stick | Item::Keel) || SledKind::of(item).is_some();
+                    is_other || is_plain_block(name)
                 }
                 (Self::Crafted, _) => RECIPES.iter().any(|recipe| recipe.makes.0 == item),
                 (Self::Smelted, _) => matches!(item, Item::Ingot(_)),
@@ -264,7 +271,7 @@ mod tests {
     use super::*;
     use crate::damage::Harm;
     use crate::food::{Batch, Holder, Stored};
-    use crate::{Action, Animal, Block, Input, Metal, Move, PlayerId, made};
+    use crate::{Action, Animal, Input, Metal, Move, PlayerId, made};
     use glam::Vec3;
 
     #[test]
@@ -400,6 +407,8 @@ mod tests {
     #[test]
     fn what_never_happens_is_no_goal() {
         for (stat, can, cannot) in [
+            (Stat::Dug, "mushroom", "open door"),
+            (Stat::Dug, "reeds", "rock"),
             (Stat::Placed, "sled", "wool"),
             (Stat::Placed, "keel", "barley grain"),
             (Stat::Smelted, "iron ingot", "stick"),
