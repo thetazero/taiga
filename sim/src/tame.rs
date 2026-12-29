@@ -142,6 +142,7 @@ impl Sim {
         let has_rope = |who: Puller| self.sleds.iter().position(|s| s.is_pulled_by(who));
         let (pulls, held) = (has_rope(Puller::Animal(animal.life.id)), has_rope(Puller::Player(self.id)));
         let tends = self.inventory.held().is_some_and(|item| animal.kind.likes(item) || item.vessel().is_some());
+        let tends = tends || self.to_shear().is_some();
         // Or else they mean to get on it.
         let tends = tends || self.could_mount(animal) && !self.player.is_crouched();
         match (pulls, held) {

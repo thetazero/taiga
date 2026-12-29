@@ -101,6 +101,8 @@ const CAR_PUSHED: f32 = 1.25;
 const FASTEST: f32 = 0.25;
 /// The same behind someone who pulls it, who may be on skis.
 const FASTEST_PULLED: f32 = 0.6;
+/// How much of a rope that's longer than it should be is taken in in a tick, in blocks.
+const TAKES_IN: f32 = 0.05;
 /// What it's pulled up: what the player can jump onto.
 const CLIMBS: f32 = 1.3;
 /// How much of its weight is felt when it's moved: on packed snow or ice, on loose snow, and on anything else.
@@ -625,8 +627,8 @@ impl Sled {
             let top =
                 |y: i32| Some(world.standing_height(p.x, y, p.z)).filter(|high| *high > 0.0).map(|h| y as f32 + h);
             // What's higher than a step is a wall, and what's lower a ledge that it sticks out over.
-            let top = (p.y - 1..=p.y).rev().find_map(top)?;
-            Some(top - self.pos.y).filter(|_| world.standing_height(p.x, p.y + 1, p.z) == 0.0)
+            let top = (p.y - 1..=p.y + 1).rev().find_map(top)?;
+            Some(top - self.pos.y).filter(|up| *up <= CLIMBS)
         };
         let [front, back] = [1.0, -1.0].map(|side| up(side).unwrap_or(0.0));
         let pitch = (front - back).atan2(2.0 * reach).clamp(-STEEPEST, STEEPEST);
@@ -773,14 +775,21 @@ impl Sled {
             return None;
         }
         let (to, rope) = (at - self.pos, self.rope(who));
-        if to.length() > rope + LOST {
+        // It may just have moved up a row.
+        let row = if matches!(who, Puller::Animal(_)) { ROW } else { 0.0 };
+        if to.length() > rope + row + LOST {
             self.lose_rope(who);
             return None;
         }
         let across = to.with_y(0.0);
         let (far, way) = (across.length(), across.normalize_or_zero());
         if far > rope {
-            let by = way * (far - rope).min(FASTEST_PULLED);
+            // An animal that moves up in its team gets a shorter rope, which is taken in slowly.
+            let fastest = match who {
+                Puller::Player(_) => FASTEST_PULLED,
+                Puller::Animal(_) => (moved.length() + TAKES_IN).min(FASTEST_PULLED),
+            };
+            let by = way * (far - rope).min(fastest);
             if !self.be_rolled(world, by, moved / TICK) {
                 self.go(world, by, moved != Vec3::ZERO);
                 let turn = angle(heading::yaw(way) - self.yaw);
@@ -1050,6 +1059,14 @@ impl Sim {
             (!sled.kind.couples() || fits()) && self.sleds.iter().all(|other| self.leaves_room(&sled, other))
         } else {
             sled.rise_out(&self.world);
+            // The ends of a long one may be over higher ground.
+            let is_free = |up: &f32| {
+                let mut bodies = sled.bodies().map(|body| Body { pos: body.pos + Vec3::Y * *up, ..body });
+                bodies.all(|body| body.touched(&self.world).is_empty())
+            };
+            let up = (0..=8).map(|i| i as f32 / 8.0).find(is_free).unwrap_or(0.0);
+            sled.pos.y += up;
+            sled.hold_still();
             sled.bodies().all(|body| body.touched(&self.world).is_empty()) && !self.someone_overlaps(target.front)
         };
         if is_free && self.inventory.take(sled.item(), 1) {
@@ -1321,6 +1338,33 @@ mod tests {
     }
 
     #[test]
+    fn a_big_one_is_put_down_next_to_higher_snow() {
+        let mut sim = crate::made::sim(1, 1);
+        let p = IVec3::Y * (crate::made::GROUND + 20) + IVec3::new(8, 0, 8);
+        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+            sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
+            sim.world.set(p + IVec3::new(x, 0, z), Block::of_snow(if z < 0 { 3 } else { 1 }));
+        }
+        (sim.player.pos, sim.player.yaw) = (Point::from(p.as_vec3() + Vec3::new(3.5, 1.0, 3.5)), 0.0);
+        sim.inventory.add(Item::BigSled, 1);
+        sim.place_sled(Target { pos: p - IVec3::Y, front: p }, SledKind::BigSled);
+        assert_eq!(sim.sleds.len(), 1);
+    }
+
+    #[test]
+    fn who_moves_up_in_a_team_keeps_its_rope() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let mut sled = Sled::at(Vec3::new(8.5, crate::made::GROUND as f32 + 20.0, 8.5), 0.0);
+        sled.ropes = [1, 2, 3].map(Puller::Animal).into();
+        let (last, at) = (Puller::Animal(3), sled.pos + Vec3::new(0.0, 2.0, -(ROPE + ROW)));
+        sled.lose_rope(Puller::Animal(1));
+        let before = sled.pos;
+        assert!(sled.be_pulled(&world, last, at, Vec3::ZERO, 1.0).is_some());
+        assert!(sled.is_pulled_by(last) && sled.pos.distance(before) < 0.1, "nor is it jerked along");
+    }
+
+    #[test]
     fn they_lie_along_a_slope_but_not_against_a_wall() {
         let mut world = crate::made::world(1, 1);
         world.prepare(0, 0);
@@ -1334,6 +1378,8 @@ mod tests {
         ahead(0).for_each(|p| world.set(p, Block::Stone));
         let (up, pitch) = sled.lies(&world);
         assert!(up > 0.4 && pitch > 0.3, "{up} {pitch}");
+        ahead(1).for_each(|p| world.set(p, Block::of_snow(2)));
+        assert!(sled.lies(&world).1 >= pitch, "with snow on it");
         ahead(1).for_each(|p| world.set(p, Block::Stone));
         assert!(sled.lies(&world).1.abs() < 0.01, "that's a wall");
     }

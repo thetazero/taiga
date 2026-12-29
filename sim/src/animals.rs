@@ -1316,6 +1316,10 @@ impl Animal {
 
     /// Go about, now this way, now that, and rest in between.
     pub(crate) fn wander(&mut self, world: &World, ticks: u32, speed: f32, random: &mut Random) -> Vec3 {
+        // In harness, it stands and waits.
+        if self.pull.is_some() {
+            return Vec3::ZERO;
+        }
         if self.kind == Kind::Beaver {
             return self.wander_by_water(world, ticks, speed, random);
         }
@@ -2291,8 +2295,7 @@ impl Sim {
                 let gets_down = was_up.is_some_and(|r| r.nest != meal.0);
                 Some(if gets_down { Vec3::ZERO } else { self.go_and_eat(animal, meal, was_up) })
             }
-            // In harness, it stands and waits.
-            Doing::Strolls if was_up.is_some() || animal.pull.is_some() => Some(Vec3::ZERO),
+            Doing::Strolls if was_up.is_some() => Some(Vec3::ZERO),
             Doing::Strolls => Some(animal.wander(&self.world, self.ticks, 1.2, &mut self.animals.random)),
         }
     }

@@ -297,6 +297,30 @@ mod tests {
     }
 
     #[test]
+    fn whoever_is_in_harness_waits_with_the_sled() {
+        for kind in Kind::ALL.into_iter().filter(|kind| kind.is_tamable() && !kind.flies()) {
+            let mut sim = driving(&[kind], SledKind::Sled);
+            sim.time = 1.5 * crate::DAY;
+            let start = sim.animals.all[0].pos;
+            (0..15 * TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
+            assert!(sim.animals.all[0].pos.distance(start) < 1.0, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_sheep_is_shorn_in_harness() {
+        let mut sim = driving(&[Kind::Sheep], SledKind::Sled);
+        sim.sleds[0].rider = None;
+        sim.player.seated = false;
+        let at = sim.animals.all[0].pos;
+        sim.player.pos = at + Vec3::X * 1.8;
+        sim.player.look_at(sim.animals.all[0].middle());
+        assert!(matches!(sim.click_on_animal(), Some(crate::tame::AnimalClick::Harness(..))));
+        sim.inventory.add(Item::Shears, 1);
+        assert_eq!(sim.click_on_animal(), Some(crate::tame::AnimalClick::Shear(0)));
+    }
+
+    #[test]
     fn who_pulls_with_another_keeps_up_with_it() {
         let mut sim = driving(&[Kind::Deer; 2], SledKind::Sled);
         sim.sleds[0].rider = None;
