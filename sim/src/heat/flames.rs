@@ -262,6 +262,23 @@ mod tests {
     }
 
     #[test]
+    fn a_campfire_keeps_players_warm_in_the_cold_right_next_to_it_but_a_torch_does_not() {
+        let (world, fire, mut heat) = lit();
+        let felt = |heat: &Heat, away: f32| {
+            let body = Point::from(fire.as_vec3() + 0.5 + Vec3::X * away);
+            // Without the sun.
+            let weather = Weather::new(1, 0.0);
+            heat.warms_player(&world, &weather, body) - world.sun_on_body(&weather, body)
+        };
+        heat.flames[0].radiates = RADIATED * FIRE_HEAT;
+        let [close, near, far] = [1.5, 3.0, 8.0].map(|away| -15.0 + felt(&heat, away));
+        assert!(close > crate::vitals::COMFORTABLE && near < crate::vitals::COMFORTABLE, "{close} {near}");
+        assert!(near > far && far < -13.0, "{near} {far}");
+        heat.flames[0].radiates = RADIATED * TORCH_HEAT;
+        assert!(felt(&heat, 1.5) < 1.0);
+    }
+
+    #[test]
     fn ice_around_a_post_catches_as_much_as_other_ice() {
         let caught = |block: Block| {
             let (mut world, fire, mut heat) = lit();
