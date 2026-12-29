@@ -167,6 +167,7 @@ impl Material {
             | Block::OldChest
             | Block::ForemansChest
             | Block::StoneCrate => Material::Stone,
+            _ if block.forge_door().is_some() => Material::Stone,
             // They ring, if not quite like that.
             _ if block.ingots().is_some() || block.in_engine() => Material::Stone,
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,

@@ -74,6 +74,8 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_thatch() => (0.5, None),
         _ if block.bed().is_some() || block.is_chair() || block.is_cut() || block.has_slots() => wooden,
         _ if block.is_planks() || block.is_shingles() || block.is_beehive() || block.turner().is_some() => wooden,
+        // Like all of clay.
+        _ if block.forge_door().is_some() => dig_time(Block::Cast),
         _ if block.in_fence() || block.toggled().is_some() => wooden,
         Block::Window | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => wooden,
         _ if block.in_engine() => (3.0, Some((Tool::Pick, 1.0))),
