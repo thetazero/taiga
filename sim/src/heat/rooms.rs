@@ -3,10 +3,8 @@
 
 use super::ABSOLUTE_ZERO;
 use super::blocks::{Blocks, MARGIN, SWEEP};
-use super::passing::{AIR_RESISTANCE, SIDES, lets_air_by, material, passes};
 use crate::hash::HashMap;
 use crate::places::{PlaceSet, Places};
-use crate::ranks::Sorts;
 use crate::sun::feels_like;
 use crate::world::Lookup;
 use crate::{Block, ChunkPos, Weather, World};
@@ -14,6 +12,8 @@ use glam::IVec3;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
+use taiga_matter::SIDES;
+use taiga_matter::passing::{AIR_RESISTANCE, is_half, lets_air_by, material, passes};
 
 /// Any bigger, and it's not a room.
 pub(super) const MAX_ROOM: usize = 512;
@@ -342,16 +342,6 @@ fn has_walls(blocks: &Lookup, p: IVec3) -> bool {
         }
     }
     walls >= WALLS
-}
-
-/// Whether air gets past a block over or under it.
-fn is_half(block: Block) -> bool {
-    block.is_slab() || block.is_shut_trapdoor()
-}
-
-/// Whether rooms are the same with one block as with another there.
-pub(crate) fn is_same_wall(a: Block, b: Block) -> bool {
-    lets_air_by(a) == lets_air_by(b) && is_half(a) == is_half(b) && a.is_open_door() == b.is_open_door()
 }
 
 /// The room around a block of air, or else cells there that aren't in one. That's only its cells and holes.
@@ -780,7 +770,9 @@ impl PartialEq for Rooms {
 mod tests {
     use super::*;
     use crate::heat::blocks::cells;
+    use crate::ranks::Sorts;
     use crate::{Block, made};
+    use taiga_matter::passing::is_same_wall;
 
     #[test]
     fn logs_and_leaves_are_walls() {

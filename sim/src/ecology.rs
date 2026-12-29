@@ -2,13 +2,14 @@
 //! All others are only numbers: see `populations`. What's told about land that isn't loaded is only where beavers' lodges
 //! are, and ice dragons.
 
-use crate::animals::{Animal, Kind, Random};
+use crate::animals::{Animal, Kind};
 use crate::climate::{Season, WINTER, YEAR, day_of_year, season};
 use crate::dragons::is_lair;
 use crate::eating::{Mouthful, eat_branches};
 use crate::hash::HashSet;
 use crate::lodges::{Lodge, Lodges};
 use crate::nests::{Egg, Nest};
+use crate::noise::Random;
 use crate::places::same;
 use crate::players::Crowd;
 use crate::ranks::Sorts;

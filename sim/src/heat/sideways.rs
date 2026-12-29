@@ -2,12 +2,12 @@
 //! it ground or water, and heat passes by how much of it does, and by what both keep in.
 
 use super::ground::{Column, Ground, LAYERS, THICK, between};
-use super::passing::{EARTH, EARTH_MASS, TOUCHING, WATER_MASS, passes};
 use super::water::{DEEPEST, Water, mass_below};
 use crate::World;
 use crate::chunk::{ChunkPos, SIZE, nth_column};
 use glam::IVec3;
 use std::ops::Range;
+use taiga_matter::passing::{EARTH, EARTH_MASS, TOUCHING, WATER_MASS, passes};
 
 /// How far around a chunk matters to how warm its ground is at first, in blocks.
 const MARGIN: i32 = 5;

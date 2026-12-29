@@ -35,21 +35,14 @@ use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+pub use taiga_chunks::lairs::size;
+pub(crate) use taiga_chunks::lairs::{LIVES, RANGE};
 
 pub const KILLED_BY_DRAGON: &str = "An ice dragon killed you.";
 
-/// How old they get, in years, and how old the youngest and the oldest are in a new world.
-pub(crate) const LIVES: f32 = 400.0;
-pub(crate) const YOUNGEST: f32 = 2.0;
-pub(crate) const OLDEST: f32 = 360.0;
 /// From how old on they lay eggs, in years.
 pub(crate) const MATURE: f32 = 30.0;
-/// How many times as big as a bear the oldest get, and how many years it takes until growing slows down.
-const BIGGEST: f32 = 4.5;
-const GROWS: f32 = 30.0;
-
-/// How far from its lair one hunts, in blocks, and how far off it goes for prey.
-pub(crate) const RANGE: f32 = 600.0;
+/// How far off one goes for prey, in blocks.
 const HUNTS: f32 = 60.0;
 /// Who comes this close to its lair is attacked, and who comes this close is roared at, in blocks.
 const GUARDS: f32 = 26.0;
@@ -191,11 +184,6 @@ impl Bolt {
     pub(crate) fn hold_still(&mut self) {
         self.previous_pos = self.pos;
     }
-}
-
-/// How big one is that's so many years old, next to a bear. It grows ever slower.
-pub fn size(years: f32) -> f32 {
-    1.0 + (BIGGEST - 1.0) * (1.0 + years / GROWS).ln() / (1.0 + LIVES / GROWS).ln()
 }
 
 /// How much of all of its health one this big loses where it's this warm, in some seconds. Ice melts by its surface, and a
@@ -1066,6 +1054,7 @@ pub(crate) fn throw(to: Vec3) -> Vec3 {
 mod tests {
     use super::*;
     use glam::Vec3Swizzles;
+    use taiga_chunks::lairs::{OLDEST, YOUNGEST};
 
     #[test]
     fn one_is_there_only_while_a_player_could_see_it() {
@@ -1210,13 +1199,6 @@ mod tests {
         assert_eq!([melts(-20.0, 1.0, hour), melts(0.0, 1.0, hour)], [0.0; 2]);
         assert!((0.02..0.3).contains(&melts(10.0, 1.0, hour)), "a mild day takes hours");
         assert!(melts(10.0, 4.0, hour) < 0.3 * melts(10.0, 1.0, hour));
-    }
-
-    #[test]
-    fn they_grow_ever_slower_from_a_bear_to_a_house() {
-        assert!((size(0.0) - 1.0).abs() < 0.01 && (size(LIVES) - BIGGEST).abs() < 0.01);
-        let grows = |from: f32| size(from + 20.0) - size(from);
-        assert!(grows(0.0) > 2.0 * grows(60.0) && grows(60.0) > 2.0 * grows(300.0) && grows(300.0) > 0.0);
     }
 
     #[test]

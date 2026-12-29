@@ -27,7 +27,7 @@ use crate::lairs::Lair;
 use crate::lodges::Den;
 use crate::meat::{Cure, Meat, Piece};
 use crate::metal::Tool;
-use crate::noise::{hash01, place_hash01, smoothstep};
+use crate::noise::{Random, place_hash01, smoothstep};
 use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
@@ -1672,21 +1672,6 @@ impl Biter {
 /// What the bite of an animal does to another one.
 fn caught(animal: &Animal, i: usize) -> (Victim, Harm) {
     (Victim::Animal(i), Harm::bite(Biter::of(animal, animal.kind.bite()), Vec3::ZERO))
-}
-
-#[derive(Clone)]
-pub(crate) struct Random(pub u32);
-
-impl Random {
-    /// From 0 up to 1.
-    pub fn next(&mut self) -> f32 {
-        self.0 = self.0.wrapping_add(1);
-        hash01(0xA11, self.0 as i32, 5)
-    }
-
-    pub fn between(&mut self, from: f32, to: f32) -> f32 {
-        from + (to - from) * self.next()
-    }
 }
 
 pub struct Animals {

@@ -1,13 +1,14 @@
 //! Burrows: holes that animals dig to sleep in. They cave in now and then, and whoever lives there digs a new
 //! one, or a new entrance if someone is still asleep inside.
 
-use crate::animals::{Animal, Kind, Random};
+use crate::animals::{Animal, Kind};
 use crate::chunk::ChunkPos;
 use crate::digging::Dug;
 use crate::ecology::KNOWS_CAVE;
 use crate::food::Batch;
 use crate::hash::HashMap;
 use crate::jobs::Job;
+use crate::noise::Random;
 use crate::paths::{Aim, Through, center};
 use crate::places::{Places, same};
 use crate::ranks::Sorts;

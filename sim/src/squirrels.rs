@@ -6,15 +6,15 @@
 //! autumn they also bring cones down to hoards on the ground, and in winter they eat from those. Players and bears take cones
 //! from both, which the squirrels then lack.
 
-use crate::animals::{Animal, Doing, GoesOn, Kind, Random};
+use crate::animals::{Animal, Doing, GoesOn, Kind};
 use crate::body::cells_between;
 use crate::climate::Season;
 use crate::ecology::PECKISH;
 use crate::generate::Tree;
 use crate::heading;
+use crate::noise::Random;
 use crate::paths::{self, Aim, Through, beside};
 use crate::places::{PlaceSet, same};
-use crate::ranks::Sorts;
 use crate::senses::Creature;
 use crate::{Block, FLAT_SIDES, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
@@ -580,6 +580,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::climate::{YEAR, season};
+    use crate::ranks::Sorts;
     use crate::{DAY, Input, made};
 
     #[test]

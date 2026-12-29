@@ -12,6 +12,7 @@ use crate::FLAT_SIDES;
 use crate::chunk::ChunkPos;
 #[cfg(test)]
 use crate::chunk::SIZE;
+use crate::chunk::chunks_from;
 use crate::climate::{self, Season, WINTER, withers};
 use crate::damage::{Damage, Harm, Victim};
 use crate::fires::Fire;
@@ -25,7 +26,6 @@ use crate::jobs::Job;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::center;
 use crate::places::same;
-use crate::players::chunks_from;
 use crate::ranks::Sorts;
 use crate::torus::{near, off};
 use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, Weather, World};
@@ -794,7 +794,7 @@ mod tests {
         const WIDE: i32 = 4;
         let mut sim = Sim::new(1, 5);
         let places = std::env::var("PLACES").map_or(1, |places| places.parse().expect("it's a number"));
-        let mut random = crate::animals::Random(places);
+        let mut random = crate::noise::Random(places);
         let (mut real, mut guess, mut chunks) = (0, 0.0, 0);
         for _ in 0..80 {
             let [x, z] = [0, 1].map(|_| random.next() * crate::torus::AROUND as f32);
