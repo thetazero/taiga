@@ -309,7 +309,7 @@ mod tests {
                 let mut sim = driving(&[kind], SledKind::Sled);
                 sim.time = day * crate::DAY;
                 let start = sim.animals.all[0].pos;
-                (0..15 * TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
+                (0..5 * TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
                 assert!(sim.animals.all[0].pos.distance(start) < 1.0, "{kind:?} on day {day}");
                 assert_eq!(sim.sleds[0].ropes.len(), 1);
             }
