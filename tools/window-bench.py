@@ -9,7 +9,7 @@ run around in it. Linux with GNOME only.
 `--game` is one in a `target/release`, with the server and the walkers that were built with it. What comes after `--` goes
 to `taiga bench`. Nothing in it makes a sound, and the save stays as it is. Build it first:
 
-    cargo build --release --workspace --bins --example walkers
+    cargo build --release --workspace --bins --example measure
 
 The screen that nobody sees is a GNOME Shell of its own, without a monitor. It's drawn 60 times a second, and takes
 pictures from the graphics card as a real one does, so a frame waits for it in the same way."""
@@ -136,7 +136,7 @@ def play(programs, folder, options, env):
     # It may have to look at the whole world first.
     until(lambda: "Join it at" in log.read_text(), "the server", server, log, seconds=900)
     address = f"127.0.0.1:{PORT}"
-    walkers = [release / "examples/walkers", address, str(options.players)]
+    walkers = [release / "examples/measure", "walkers", address, str(options.players)]
     walkers_log = folder / "walkers.log"
     walkers = programs.start(walkers, walkers_log, env=apart) if options.players else None
     if walkers:
@@ -197,7 +197,7 @@ def main():
     games = [game.resolve() for game in options.game or [RELEASE / "taiga"]]
     # A server only lets in the same version, so each game has its own.
     for game in games:
-        for needed in (game, game.parent / "taiga-server", game.parent / "examples/walkers"):
+        for needed in (game, game.parent / "taiga-server", game.parent / "examples/measure"):
             if not needed.is_file():
                 parser.error(f"there's no {needed}: build all three there")
     # Not in /tmp, which may be memory.

@@ -1,6 +1,6 @@
 //! Checks how much it changes that land is only simulated where there's noticeable extra heat: the same is worked out a second
 //! time, for all land around rooms and fires, from the same world, weather and whatever gives off heat. What becomes of that
-//! changes nothing in the world. `sim/examples/heat.rs` does this in a saved world.
+//! changes nothing in the world. `sim/examples/measure/heat.rs` does this in a saved world.
 
 use super::Heat;
 use super::blocks::{cells, is_noticeable};

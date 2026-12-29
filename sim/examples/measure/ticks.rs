@@ -7,9 +7,9 @@ use taiga_sim::{DAY, Input, LOAD_RADIUS, TICK_RATE, worlds};
 /// Seconds of the world in each line.
 const ROUND: f32 = 10.0;
 
-fn main() -> Result<(), String> {
+pub fn main() -> Result<(), String> {
     const USAGE: &str = "ticks SAVE [ROUNDS] [HOUR]";
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let args: Vec<_> = crate::args().collect();
     let path = args.first().ok_or(USAGE)?;
     let rounds: u32 = args.get(1).map_or(Ok(10), |n| n.parse()).map_err(|_| USAGE)?;
     let hour: Option<f64> = args.get(2).map(|h| h.parse()).transpose().map_err(|_| USAGE)?;

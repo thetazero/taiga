@@ -356,4 +356,17 @@ mod tests {
         assert!(from_slice::<u8>(&rmp_serde::to_vec(&300).unwrap()).is_err(), "it's too big");
         assert!(from_slice::<(u8, u8)>(&rmp_serde::to_vec(&(1, 2, 3)).unwrap()).is_err(), "there are more");
     }
+
+    /// As derived code would write them: by name where a format has those, and by number in `postcard`.
+    #[test]
+    fn blocks_are_written_by_name_or_number() {
+        for (number, &block) in crate::Block::ALL.iter().enumerate() {
+            let named = rmp_serde::to_vec_named(&block).unwrap();
+            assert_eq!(named, rmp_serde::to_vec(&format!("{block:?}")).unwrap());
+            let numbered = postcard::to_stdvec(&block).unwrap();
+            assert_eq!(numbered, postcard::to_stdvec(&(number as u32)).unwrap());
+            assert_eq!(postcard::from_bytes(&numbered), Ok(block));
+        }
+        assert!(postcard::from_bytes::<crate::Block>(&postcard::to_stdvec(&5000u32).unwrap()).is_err());
+    }
 }
