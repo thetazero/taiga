@@ -221,6 +221,19 @@ mod tests {
     }
 
     #[test]
+    fn an_old_chest_becomes_one_of_stone_with_loot_in_it_only_once() {
+        let (mut sim, middle) = crypt();
+        let p = middle + IVec3::X * 2;
+        sim.world.set(p, Block::OldChest);
+        sim.unseal(p);
+        assert_eq!(sim.world.at(p), Some(Block::StoneChest));
+        assert!(sim.chests[&p].items.count(Item::WeakPotion) > 0);
+        sim.chests.remove(&p);
+        sim.unseal(p);
+        assert!(!sim.chests.contains_key(&p));
+    }
+
+    #[test]
     fn it_strikes_players_too() {
         let (mut sim, middle) = crypt();
         sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(3.5, 0.01, 0.5));

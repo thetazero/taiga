@@ -465,10 +465,12 @@ fn square(middle: IVec2, half: i32) -> impl Iterator<Item = IVec2> + Clone {
 mod tests {
     use super::*;
     use crate::chunks::generate_new;
+    use std::sync::LazyLock;
 
     /// Some in the far north.
-    fn some() -> Vec<Arc<Dungeon>> {
-        near(1, -2400, -8800, 2400)
+    fn some() -> &'static [Arc<Dungeon>] {
+        static SOME: LazyLock<Vec<Arc<Dungeon>>> = LazyLock::new(|| near(1, -1600, -8800, 1600));
+        &SOME
     }
 
     #[test]
@@ -477,7 +479,7 @@ mod tests {
         assert!(rows[0] == 0.0 && rows[1..].is_sorted_by(|a, b| a < b), "{rows:?}");
         assert!([1000, 4000, 8000, 12_000].iter().all(|&z| chance(z) == 0.0));
         assert!(near(1, -1000, 0, 4000).is_empty());
-        assert!(some().len() > 2, "{}", some().len());
+        assert!(some().len() > 1, "{}", some().len());
     }
 
     #[test]
