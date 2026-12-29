@@ -226,9 +226,6 @@ impl Regions {
             for region in self.all.iter_mut().filter(|region| region.size > 0 && region.suits(kind)) {
                 if let Some(count) = belong(kind, region, region.grows(growth[region.row()])) {
                     region.set_count(kind, count);
-                    if kind == BEAVER {
-                        region.bank = region.full_bank();
-                    }
                 }
             }
         }
