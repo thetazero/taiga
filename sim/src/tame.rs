@@ -29,6 +29,7 @@
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
 use crate::animals::{Animal, Animals, EATS_PLANT, Kind};
+use crate::drops::Drop;
 use crate::eating::{Larder, Mouthful, eat_from_hand};
 use crate::ecology::{HUNGRY, PECKISH};
 use crate::food::Holder;
@@ -87,16 +88,6 @@ impl Kind {
         let browses = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
         self.is_tamable() && any || matches!(self, Kind::Deer | Kind::Moose) && browses
     }
-}
-
-/// Where a tame animal that's very hungry found that it gets to no fodder. It looks near it first, and then farther. A
-/// predator that gets to none anywhere hunts.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) enum NoFodder {
-    #[default]
-    Unknown,
-    Near,
-    Anywhere,
 }
 
 /// From how far off a tame animal that's this hungry goes to a crate with fodder. In harness, it doesn't go far with its
@@ -301,7 +292,7 @@ impl Sim {
     pub(crate) fn eat_fodder(&mut self, animal: &mut Animal) -> Option<Vec3> {
         // Others also graze. A wolf has nothing else to get fuller by, and heals only then.
         if animal.food >= if animal.kind.fights() { PECKISH } else { HUNGRY } {
-            animal.no_fodder = NoFodder::Unknown;
+            (animal.store, animal.no_store_until) = (None, 0);
             return None;
         }
         let (kind, pos) = (animal.kind, animal.pos);
@@ -323,40 +314,56 @@ impl Sim {
             self.eat_from(animal, Larder::Stored(Holder::Block(p)));
             return Some(Vec3::ZERO);
         }
-        let away = |p: IVec3| pos.distance(middle(p));
-        let near = |at: Point| at.distance(pos) < FINDS_FODDER;
-        let drops = || self.drops.iter().filter(|d| d.is_at_rest() && kind.likes(d.item) && near(d.pos));
-        let is_near = |p: &IVec3| near(middle(*p).into());
-        let goes = goes_for_fodder(animal.food, animal.pull.is_some());
-        let looks = animal.looks_again(Aim::Store, self.ticks);
-        let goes_far = goes > FINDS_FODDER;
-        if !goes_far || looks && animal.no_fodder == NoFodder::Anywhere {
-            animal.no_fodder = NoFodder::Unknown;
+        if goes_for_fodder(animal.food, animal.pull.is_some()) <= FINDS_FODDER {
+            (animal.store, animal.no_store_until) = (None, 0);
         }
-        let none_near = drops().next().is_none() && !stores().any(|p| is_near(&p));
-        let is_far = goes_far && looks && (none_near || animal.no_fodder == NoFodder::Near);
-        let goals = || {
-            // It can't get to those near it, or there are none, if it looks farther.
-            let drops = drops().filter(|_| !is_far);
-            let crates = stores().filter(|p| !is_far && is_near(p)).flat_map(paths::beside);
-            let nearest = stores().filter(|p| is_far && !is_near(p)).min_by(|a, b| away(*a).total_cmp(&away(*b)));
-            drops.map(|d| d.cell()).chain(crates).chain(nearest.into_iter().flat_map(paths::beside)).collect()
-        };
-        // It can't look all the way there at once, so it gets closer, and looks again.
-        let finds = self.finds_way(animal, Aim::Store, (Through::Nothing, is_far), goals);
-        if finds != Some(true) {
-            if looks && finds == Some(false) {
-                if is_far {
-                    animal.no_fodder = NoFodder::Anywhere;
-                    animal.looked[Aim::Store as usize] = self.ticks + GIVES_UP;
-                } else if goes_far {
-                    animal.no_fodder = NoFodder::Near;
-                    animal.looked[Aim::Store as usize] = self.ticks;
-                }
-            }
+        animal.store = animal.store.filter(holds);
+        if animal.store.is_none() && !self.finds_fodder_near(animal)? {
             return None;
         }
-        Some(animal.walk(&self.world, 1.5))
+        let Some(store) = animal.store else {
+            return Some(animal.walk(&self.world, 1.5));
+        };
+        // It can't look all the way there at once, so it gets closer, and looks again.
+        let looks = animal.looks_again(Aim::Store, self.ticks);
+        if self.finds_way(animal, Aim::Store, (Through::Nothing, true), || paths::beside(store))? {
+            return Some(animal.walk(&self.world, 1.5));
+        }
+        if looks {
+            (animal.store, animal.no_store_until) = (None, self.ticks + GIVES_UP);
+        }
+        None
+    }
+
+    /// Whether a tame animal is on its way to fodder: some near it, or if it gets to none of that and is very hungry, a
+    /// crate farther off, which is then its `store`. `None` if it can't look now.
+    fn finds_fodder_near(&self, animal: &mut Animal) -> Option<bool> {
+        let (kind, pos) = (animal.kind, animal.pos);
+        let away = |p: &IVec3| pos.distance(p.as_vec3() + 0.5);
+        let stores = || self.crates.iter().filter(|(_, s)| kind.likes(s.item)).map(|(p, _)| *p);
+        let looks = animal.looks_again(Aim::Store, self.ticks);
+        let goals = || {
+            let near = |d: &&Drop| d.is_at_rest() && kind.likes(d.item) && d.pos.distance(pos) < FINDS_FODDER;
+            let crates = stores().filter(|p| away(p) < FINDS_FODDER).flat_map(paths::beside);
+            self.drops.iter().filter(near).map(|d| d.cell()).chain(crates).collect()
+        };
+        if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals)? {
+            animal.no_store_until = 0;
+            return Some(true);
+        }
+        let goes = goes_for_fodder(animal.food, animal.pull.is_some());
+        if !looks || goes <= FINDS_FODDER || self.ticks < animal.no_store_until {
+            return Some(false);
+        }
+        let farther = stores().filter(|p| away(p) >= FINDS_FODDER);
+        animal.store = farther.min_by(|a, b| away(a).total_cmp(&away(b)));
+        if animal.store.is_none() {
+            animal.no_store_until = self.ticks + GIVES_UP;
+            return Some(false);
+        }
+        // It looks for the way there right away.
+        animal.looked[Aim::Store as usize] = self.ticks;
+        Some(true)
     }
 
     /// It eats a piece of fodder, which takes a while.
@@ -500,11 +507,31 @@ mod tests {
                 }
             }
             sim.animals.all = vec![wolf, sheep];
-            for _ in 0..30 {
+            let eats = !bites && food < GOES_BACK;
+            for _ in 0..if eats { 60 * TICK_RATE as u32 } else { 30 } {
                 sim.tick_animals();
+                sim.ticks += 1;
+                if sim.animals.all[0].food > food {
+                    break;
+                }
+                assert!(bites || sim.animals.all[0].hunts.is_none(), "{food}, with meat {crates:?} away");
             }
             assert_eq!(sim.animals.all[0].hunts.is_some(), bites, "{food}, with meat {crates:?} away");
+            assert_eq!(sim.animals.all[0].food > food, eats, "{food}, with meat {crates:?} away");
         }
+    }
+
+    #[test]
+    fn one_that_got_to_no_meat_goes_to_what_is_thrown_near_it() {
+        let (mut sim, mut wolf) = with(Kind::Wolf, 0.4);
+        wolf.on_ground = true;
+        assert_eq!(sim.eat_fodder(&mut wolf), None);
+        assert!(sim.ticks < wolf.no_store_until, "it hunts");
+        let batch = Batch { rot: 0.0, count: 1 };
+        sim.drops.push(Drop::at(Kind::Wolf.fodder(), batch, wolf.pos + Vec3::X * 4.0));
+        sim.ticks += 2 * TICK_RATE as u32;
+        assert!(sim.eat_fodder(&mut wolf).is_some());
+        assert_eq!(wolf.no_store_until, 0);
     }
 
     #[test]

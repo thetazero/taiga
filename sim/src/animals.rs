@@ -42,7 +42,6 @@ use crate::spiders::{self, Crawl};
 use crate::squirrels::Climb;
 use crate::standoff::{self, CUB_CLOSE, LEAVES, Warned};
 use crate::tally::Why;
-use crate::tame::NoFodder;
 use crate::torus::near;
 use crate::vitals::COMFORTABLE;
 use crate::walker::{self, Source};
@@ -554,9 +553,12 @@ pub struct Animal {
     pub(crate) route: Option<Route>,
     pub(crate) looked: [u32; AIMS],
     pub(crate) hops: bool,
-    /// Where a tame one that's very hungry found that it gets to no fodder.
+    /// The crate that a tame one that's very hungry is on its way to from far off.
     #[serde(skip)]
-    pub(crate) no_fodder: NoFodder,
+    pub(crate) store: Option<IVec3>,
+    /// Until which tick it doesn't look for one far off again, as it gets to none.
+    #[serde(skip)]
+    pub(crate) no_store_until: u32,
     /// How high it keeps to in loose snow in the next step, if it's on its way through that, and whether it goes down.
     #[serde(skip)]
     pub(crate) level: Option<f32>,
@@ -2702,11 +2704,8 @@ impl Sim {
         if !gives_up && wolf.foe.is_some() {
             return WolfDoes::Fights;
         }
-        let hunts = if wolf.life.tame {
-            wolf.no_fodder == NoFodder::Anywhere
-        } else {
-            would_hunt(wolf.kind, wolf.food, self.time)
-        };
+        let hunts =
+            if wolf.life.tame { self.ticks < wolf.no_store_until } else { would_hunt(wolf.kind, wolf.food, self.time) };
         if !gives_up && hunts {
             let eats_player = hunting && wolf.food < HUNGRY && wolf.kind.eats(Food::Player);
             let players = if eats_player { others } else { &[] };
