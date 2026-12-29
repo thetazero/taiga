@@ -94,18 +94,7 @@ impl Sim {
     /// One that smokes from its own cell, and has its flames in the middle of that.
     fn fire_in(what: Burns, pos: IVec3) -> Fire {
         let at = Point::from(pos.as_vec3() + 0.5);
-        Fire {
-            what,
-            pos,
-            at,
-            bottom: center(pos),
-            smokes: pos,
-            flames: 1.0,
-            is_there: true,
-            heat: 0.0,
-            radiates: RADIATED,
-            smoke: 0.0,
-        }
+        Fire { what, pos, at, bottom: center(pos), smokes: pos, flames: 1.0, is_there: true, heat: 0.0, smoke: 0.0 }
     }
 
     fn campfire(&self, p: IVec3) -> Fire {
