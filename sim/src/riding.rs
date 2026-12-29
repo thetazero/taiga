@@ -5,7 +5,7 @@
 //!
 //! `Player::rides` is whose back they're on. The saddle is in `Life::saddled`, and comes off when the moose dies or turns wild.
 
-use crate::animals::{Animal, Kind, flees_at};
+use crate::animals::{Animal, Kind};
 use crate::body::{Body, GAP};
 use crate::food::Batch;
 use crate::senses::Mount;
@@ -13,8 +13,6 @@ use crate::sound::Material;
 use crate::{Input, Item, Player, PlayerId, Point, Sim, Sound, TICK, heading, load};
 use glam::{IVec3, Vec3};
 
-/// How fast it trots, in blocks per second.
-const TROTS: f32 = 6.5;
 /// How many seconds of breath a second of galloping takes, as it paces itself, and how many come back in one otherwise.
 pub(crate) const TIRES: f32 = 0.3;
 pub(crate) const RESTS: f32 = 0.3;
@@ -57,9 +55,9 @@ impl Animal {
     }
 }
 
-/// How fast one goes that's ridden, with this much breath left, in blocks per second.
-fn goes(gallops: bool, speed: f32, stamina: f32) -> f32 {
-    if gallops && stamina > 0.0 { flees_at(Kind::Moose, speed, stamina) } else { TROTS.min(speed) }
+/// How fast one goes that's ridden, in blocks per second, before what it carries slows it.
+fn goes(animal: &Animal, gallops: bool) -> f32 {
+    if gallops && animal.stamina > 0.0 { animal.gallops() } else { animal.trots() }
 }
 
 impl Sim {
@@ -163,7 +161,7 @@ impl Sim {
         let way = self.player.heads(input.walk);
         let animal = &mut self.animals.all[i];
         let gallops = input.run && way != Vec3::ZERO;
-        let speed = goes(gallops, animal.speed(), animal.stamina) * load::hauling_speed(animal.strength(), load);
+        let speed = goes(animal, gallops) * load::hauling_speed(animal.strength(), load);
         let was_in_way = self.in_way(&self.animals.all[i]);
         let animal = &mut self.animals.all[i];
         animal.breathe(if gallops { -TIRES } else { RESTS } * TICK);
@@ -286,10 +284,13 @@ mod tests {
 
     #[test]
     fn it_gallops_until_it_is_out_of_breath() {
-        let fast = Kind::Moose.speed();
-        assert_eq!(goes(true, fast, 1.0), fast);
-        assert!(goes(false, fast, 1.0) > WALK_SPEED && goes(false, fast, 1.0) < fast);
-        assert_eq!(goes(true, fast, 0.0), goes(false, fast, 0.0));
+        let mut moose = Animal::at(Kind::Moose, Vec3::ZERO);
+        (moose.life.age, moose.stamina) = (1000.0, 1.0);
+        let (trots, fast) = (goes(&moose, false), Kind::Moose.speed());
+        assert_eq!(goes(&moose, true), fast);
+        assert!(trots > WALK_SPEED && trots < fast);
+        moose.stamina = 0.0;
+        assert_eq!(goes(&moose, true), trots);
     }
 
     #[test]

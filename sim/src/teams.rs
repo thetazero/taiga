@@ -46,9 +46,14 @@ impl Animal {
         STRENGTH * self.weight()
     }
 
-    /// How fast it goes in harness, before the sled slows it, in blocks per second.
+    /// How fast it trots, in harness or with a rider, before what it hauls slows it, in blocks per second.
     pub(crate) fn trots(&self) -> f32 {
         trots(self.size().1, self.speed())
+    }
+
+    /// The same when it gallops.
+    pub(crate) fn gallops(&self) -> f32 {
+        gallops(self.size().1, self.speed())
     }
 }
 
@@ -142,7 +147,7 @@ impl Sim {
         let runs = input.run && team.clone().all(|a| self.animals.all[a].stamina > 0.0);
         let speed = |a: usize| {
             let animal = &self.animals.all[a];
-            if runs { gallops(animal.size().1, animal.speed()) } else { animal.trots() }
+            if runs { animal.gallops() } else { animal.trots() }
         };
         team.map(speed).fold(f32::INFINITY, f32::min)
     }
@@ -229,7 +234,7 @@ mod tests {
         assert!(goes(Kind::Moose, 200.0) > 1.3 * goes(Kind::Deer, 200.0));
         for kind in Kind::ALL {
             let animal = tame(kind);
-            assert!(gallops(animal.size().1, animal.speed()) >= animal.trots(), "{kind:?}");
+            assert!(animal.gallops() >= animal.trots(), "{kind:?}");
         }
     }
 
