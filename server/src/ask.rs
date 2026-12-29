@@ -1,5 +1,5 @@
 //! Asking a server that runs about its world, from another terminal on the same machine: `taiga-server animals`. It listens only
-//! to that machine, as players aren't to know where all animals are. Whoever asks sends one line, and gets text back.
+//! to that machine, as players aren't to know where all animals are. Whoever asks sends one line, and gets text back, after `ANSWER` if it is one.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -26,6 +26,9 @@ const SQUARE: i32 = SIDE * SIZE;
 const _: () = assert!(AROUND % WIDE == 0 && WIDE % SQUARE == 0);
 /// How many of the latter are told.
 const MOST: usize = 10;
+
+/// What comes before an answer. Without it, it's why there's none.
+const ANSWER: &str = "answer\n";
 
 /// What can be asked.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -97,8 +100,10 @@ fn hear(mut stream: TcpStream, asker: &Asker) -> io::Result<()> {
     let mut line = String::new();
     BufReader::new((&stream).take(LONGEST)).read_line(&mut line)?;
     let answer = match Question::parse(&line) {
-        Ok(question) => question.answer(asker).unwrap_or_else(|| "The server is stopping.\n".into()),
-        Err(error) => format!("The server can't tell: {error}\n"),
+        Ok(question) => {
+            question.answer(asker).map_or_else(|| "it's stopping".into(), |text| ANSWER.to_string() + &text)
+        }
+        Err(error) => error,
     };
     stream.write_all(answer.as_bytes())
 }
@@ -108,14 +113,24 @@ pub fn ask(port: u16, question: Question) -> Result<String, String> {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
         format!("no server can be asked at port {port}, or its world isn't ready yet ({error}). --port asks at another")
     })?;
-    let mut answer = String::new();
+    let mut reply = String::new();
     let mut talk = || {
         stream.set_read_timeout(Some(ANSWERS_IN))?;
         stream.write_all(format!("{}\n", question.text()).as_bytes())?;
-        stream.read_to_string(&mut answer)
+        stream.read_to_string(&mut reply)
     };
     talk().map_err(|error| format!("the server didn't answer: {error}"))?;
-    Ok(answer)
+    answer_in(&reply)
+}
+
+/// The answer in what a server sent, or why there's none.
+fn answer_in(reply: &str) -> Result<String, String> {
+    match reply.strip_prefix(ANSWER) {
+        Some(answer) => Ok(answer.into()),
+        // It was gone before it said anything.
+        None if reply.is_empty() => Err("the server stopped before it answered".into()),
+        None => Err(format!("the server didn't answer: {reply}")),
+    }
 }
 
 /// About how many there are. Less than one is one that's there some of the time.
@@ -213,6 +228,12 @@ mod tests {
     }
 
     #[test]
+    fn what_is_no_answer_is_not_taken_for_one() {
+        assert_eq!(answer_in("answer\nmoose: 3\n"), Ok("moose: 3\n".into()));
+        assert!(["", "it's stopping", "ans"].iter().all(|reply| answer_in(reply).is_err()));
+    }
+
+    #[test]
     fn less_than_one_is_told_from_none() {
         assert_eq!([0.0, 0.01, 0.5, 1.4, 1234.6].map(about), ["-", "<1", "1", "1", "1235"].map(String::from));
     }
@@ -249,6 +270,6 @@ mod tests {
         assert!(ask(port, Question::Where(Kind::Moose)).unwrap().starts_with("moose: "));
         host.stopper()();
         host.wait().unwrap();
-        assert_eq!(ask(port, Question::Animals).unwrap(), "The server is stopping.\n");
+        assert_eq!(ask(port, Question::Animals), Err("the server didn't answer: it's stopping".into()));
     }
 }
