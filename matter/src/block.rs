@@ -1339,6 +1339,7 @@ impl Block {
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_chair() => SEAT,
+            None if self == Block::PaleLantern => 13.0 / 16.0,
             None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
             None if self.turner().is_some() => 0.5 + AXLE / 2.0,
