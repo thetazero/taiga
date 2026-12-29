@@ -221,7 +221,8 @@ impl Hands {
         if time < EAT_TIME - TICK / 2.0 {
             self.eating = Some((item, time));
         } else if let Some(heals) = item.heals() {
-            if !inventory.take(item, 1) {
+            // Whoever has just been killed isn't brought back.
+            if vitals.health <= 0.0 || !inventory.take(item, 1) {
                 return None;
             }
             vitals.health = (vitals.health + heals).min(100.0);
@@ -1805,6 +1806,7 @@ mod tests {
         assert_eq!(hold(&mut sim, 100.0, 1.5), (100.0, 3), "it's not wasted");
         assert_eq!(hold(&mut sim, 40.0, 0.8), (40.0, 3), "it isn't instant");
         assert_eq!(hold(&mut sim, 90.0, 1.5), (100.0, 2));
+        assert_eq!(hold(&mut sim, 0.0, 1.5), (0.0, 2), "it doesn't bring back the dead");
         assert_eq!(hold(&mut sim, 20.0, 2.5), (80.0, 0));
         assert!(crate::RECIPES.iter().all(|recipe| recipe.makes.0 != potion));
     }
