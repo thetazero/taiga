@@ -43,13 +43,14 @@ mod squares;
 pub use kinds::{FOODS, KINDS, Kind, Layer};
 pub use shared::Shared;
 
-use crate::animals::Random;
 use crate::background::spawn_in;
 use crate::bank::{banked, full_for_one};
 use crate::chunk::{ChunkPos, SIZE};
-use crate::climate::{Season, Weather, YEAR, day_of_year, latitude_warmth, season};
+use crate::climate::{Season, Weather, YEAR, day_of_year, season};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
+use crate::latitude::latitude_warmth;
+use crate::noise::Random;
 use crate::overview::Progress;
 use crate::plants::TREE;
 use crate::save::Squares;

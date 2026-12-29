@@ -170,6 +170,22 @@ pub fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Random numbers one after another, not by place. The same start always gives the same ones.
+#[derive(Clone)]
+pub struct Random(pub u32);
+
+impl Random {
+    /// From 0 up to 1.
+    pub fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_add(1);
+        hash01(0xA11, self.0 as i32, 5)
+    }
+
+    pub fn between(&mut self, from: f32, to: f32) -> f32 {
+        from + (to - from) * self.next()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

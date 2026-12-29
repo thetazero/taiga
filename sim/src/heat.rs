@@ -3,7 +3,7 @@
 //!
 //! - Where rooms and fires make it noticeably warmer, every block has its own temperature (`blocks.rs`), and the air in a room
 //!   has one (`rooms.rs`).
-//!   Outdoors, that's up to the weather (`climate.rs`), however much heat goes into it.
+//!   Outdoors, that's up to the weather (`weather.rs` in `taiga-climate`), however much heat goes into it.
 //! - Elsewhere, the ground (`ground.rs`) and water (`water.rs`) are simulated in columns, which also pass heat to those
 //!   beside them (`sideways.rs`). That's what heat from rooms goes to.
 //! - Flames radiate heat to whatever they can see (`flames.rs`), and the sun straight down (`sun.rs`): that doesn't warm the
@@ -22,7 +22,6 @@ mod blocks;
 mod flames;
 mod full;
 mod ground;
-mod passing;
 pub mod report;
 mod rooms;
 mod sideways;
@@ -32,10 +31,11 @@ mod water;
 pub(crate) use flames::{FIRE_HEAT, PLAYER_HEAT, TORCH_HEAT};
 pub use full::Off;
 pub(crate) use ground::{Far, Ground};
-pub use passing::lets_air_by;
-pub(crate) use passing::{AIR_RESISTANCE, SIDES, WATER_MASS};
 pub use rooms::{Room, Spread, spread};
-pub(crate) use rooms::{Rooms, is_indoors, is_same_wall};
+pub(crate) use rooms::{Rooms, is_indoors};
+pub(crate) use taiga_matter::SIDES;
+pub use taiga_matter::passing::lets_air_by;
+pub(crate) use taiga_matter::passing::{AIR_RESISTANCE, WATER_MASS};
 pub(crate) use water::snow_on_ice;
 pub use water::{DEEPEST, PastAir, Water};
 pub(crate) use water::{MELTING, UNFROZEN, loses};
@@ -49,10 +49,10 @@ use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
 use blocks::{Blocks, CELLS, SWEEP, Section, cells, is_noticeable, section_of, settled};
 use flames::{Flame, Hits, RADIATED};
 use glam::IVec3;
-use passing::material;
 use rooms::{Found, Surveys, all_joined, behind_walls, sun_through};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use taiga_matter::passing::material;
 
 /// Nothing gets colder than this.
 const ABSOLUTE_ZERO: f32 = -273.15;

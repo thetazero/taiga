@@ -244,7 +244,7 @@ fn due(z: usize, time: f64) -> i64 {
 
 /// The weather in the middle of some minutes.
 fn minutes(skies: &Skies, minutes: std::ops::Range<i64>) -> Vec<Weather> {
-    minutes.map(|minute| Weather::of(skies, (minute as f64 + 0.5) * PAST_STEP)).collect()
+    minutes.map(|minute| skies.weather((minute as f64 + 0.5) * PAST_STEP)).collect()
 }
 
 /// How many minutes there are in a year.

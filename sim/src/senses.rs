@@ -42,6 +42,7 @@ pub(crate) struct Creature {
     pub kind: Option<Kind>,
     /// Which of all animals it is, if it isn't a player.
     pub index: Option<usize>,
+    pub tame: bool,
     pub pos: Point,
     /// What others see of it.
     pub seen_at: Point,
@@ -85,7 +86,7 @@ impl Creature {
         let in_bed = someone.sleep.map(|sleep| sleep.halves()[0]);
         let (pos, seen_at) = in_bed.map_or((player.pos, player.eye(1.0)), |bed| (bed, bed + Vec3::Y * 1.05));
         let moves = walks || input.jump || speed > 1.0;
-        Self { who, kind: None, index: None, pos, seen_at, noise, moves, offers, mount: None }
+        Self { who, kind: None, index: None, tame: false, pos, seen_at, noise, moves, offers, mount: None }
     }
 
     /// Which player it is, if it's one.
@@ -103,6 +104,7 @@ impl Creature {
             who: Who::Animal(animal.tag),
             kind: Some(animal.kind),
             index: Some(index),
+            tame: animal.life.tame,
             pos: animal.pos,
             seen_at: animal.middle(),
             noise: animal.noise(),
@@ -184,8 +186,12 @@ impl Animal {
     /// don't mind players, and those with some of their hearts full let them get closer.
     pub(crate) fn hears_any(&self, threats: &[Creature]) -> Option<Creature> {
         let minds = |c: &Creature| !(c.offers_to(self.kind) || (self.life.tame && c.kind.is_none()));
-        let wary = |c: &Creature| self.kind.wary() * if c.kind.is_none() { self.shyness() } else { 1.0 };
-        self.nearest(threats, |c| minds(c) && self.hears_from(c, wary(c)))
+        self.nearest(threats, |c| minds(c) && self.hears_from(c, self.kind.wary() * self.shyness_of(c)))
+    }
+
+    /// How near it lets someone come, of how near a wild one does: see `shyness`. That's only for players.
+    pub(crate) fn shyness_of(&self, other: &Creature) -> f32 {
+        if other.kind.is_none() { self.shyness() } else { 1.0 }
     }
 
     /// The nearest that's like this, and not of its own kind.

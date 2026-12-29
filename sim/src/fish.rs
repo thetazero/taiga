@@ -1,19 +1,19 @@
 //! Fish, which live in water that's deep enough not to freeze to the bottom: perch, which swim in schools, and in lakes,
 //! pike, which hunt them, and in the big ones, salmon, which leap out of the water.
 
-use crate::animals::{Animal, GoesOn, Kind, PREY_REACH, Random, is_clear};
+use crate::animals::{Animal, GoesOn, Kind, PREY_REACH, is_clear};
 use crate::body::{cells_between, columns_between};
 use crate::ecology::would_hunt;
 use crate::heading::{self, ahead};
+use crate::noise::Random;
 use crate::paths::Aim;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
 use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec3};
+pub(crate) use taiga_chunks::terrain::DEPTH;
 
-/// The least blocks of water over the ground where they live.
-pub(crate) const DEPTH: i32 = 2;
 /// How near another is for them to keep together, in blocks, and how near is near enough.
 const SCHOOL: f32 = 14.0;
 const CLOSE: f32 = 2.0;

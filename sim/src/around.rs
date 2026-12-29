@@ -183,7 +183,7 @@ fn a_house_is_still_there_after_going_around_the_world() {
 
 #[test]
 fn it_gets_colder_to_the_north_and_warmer_to_the_south() {
-    let at = |z: i32| crate::climate::latitude(z as f32);
+    let at = |z: i32| crate::latitude::latitude(z as f32);
     assert!((at(-8000) + 1.0).abs() < 1e-3 && (at(8000) - 1.0).abs() < 1e-3);
     assert!(at(0).abs() < 1e-3 && at(HALF).abs() < 1e-3);
     assert!((-8000..8000).step_by(100).all(|z| at(z) < at(z + 100)));

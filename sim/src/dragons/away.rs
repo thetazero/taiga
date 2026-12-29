@@ -6,11 +6,13 @@
 
 use super::territory::which;
 use super::{FLIES, HUNTS, KILLED_BY_DRAGON, WARMEST, melts, territory};
-use crate::animals::{Animal, Kind, Random};
-use crate::climate::{Weather, YEAR, latitude, latitude_warmth};
+use crate::animals::{Animal, Kind};
+use crate::climate::{Weather, YEAR};
 use crate::eating::{Mouthful, eat_prey};
 use crate::ecology::{self, Ecology, feast, newcomer, would_hunt};
 use crate::lairs::Lair;
+use crate::latitude::{latitude, latitude_warmth};
+use crate::noise::Random;
 use crate::ranks::Sorts;
 use crate::regions::Regions;
 use crate::young::Life;

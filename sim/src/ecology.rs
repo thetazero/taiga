@@ -2,7 +2,7 @@
 //! All others are only numbers: see `populations`. What's told about land that isn't loaded is only where beavers' lodges
 //! are, and ice dragons.
 
-use crate::animals::{Animal, Kind, Random};
+use crate::animals::{Animal, Kind};
 use crate::bank::BRANCHES_FEED;
 use crate::climate::{Season, WINTER, YEAR, day_of_year, season};
 use crate::dragons::is_lair;
@@ -10,6 +10,7 @@ use crate::eating::Mouthful;
 use crate::hash::HashSet;
 use crate::lodges::Lodges;
 use crate::nests::{Egg, Nest};
+use crate::noise::Random;
 use crate::places::same;
 use crate::players::Crowd;
 use crate::ranks::Sorts;
@@ -576,10 +577,10 @@ fn heal(animal: &mut Animal) {
     }
 }
 
-/// Whether one roams to players from afar: hungry wolves, and bears that weren't fat enough to hibernate.
+/// Whether one roams to players from afar: hungry wolves that aren't tame, and bears that weren't fat enough to hibernate.
 pub(crate) fn wants_player(animal: &Animal, time: f64) -> bool {
     let hungry = match animal.kind {
-        Kind::Wolf => animal.food < HUNGRY,
+        Kind::Wolf => animal.food < HUNGRY && !animal.life.tame,
         Kind::Bear => bear_is_desperate(animal.food, animal.hibernating, time),
         _ => false,
     };

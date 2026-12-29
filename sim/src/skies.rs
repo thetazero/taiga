@@ -2,8 +2,8 @@
 //! world, and clients are told of what's around them. So something can change the weather, and then everyone sees it, and it
 //! does all that weather does.
 //!
-//! - It's kept by the step, see `air.rs`: a new one takes the place of the oldest, so it always takes as much memory. Nothing
-//!   looks back farther than that.
+//! - It's kept by the step, see `air.rs` in `taiga-climate`: a new one takes the place of the oldest, so it always takes as
+//!   much memory. Nothing looks back farther than that.
 //! - The step after the next is worked out in the background, as a tick has better things to do. It never waits for that: if
 //!   it isn't done in time, the tick does it.
 //! - It's saved, so it goes on as it was.
@@ -241,8 +241,9 @@ impl Skies {
         }
     }
 
-    pub fn now(&self, time: f64) -> Now {
-        Now::new(self.frames(time), time)
+    /// The weather of the whole world at a time.
+    pub fn weather(&self, time: f64) -> Weather {
+        Weather::of(Now::new(self.frames(time), time), time)
     }
 
     /// Keep it from now on, if it isn't yet: then it can change, and is saved.
@@ -303,7 +304,7 @@ impl SkiesTold {
 impl World {
     /// The weather at a time that's not over a year ago.
     pub(crate) fn weather_at(&self, time: f64) -> Weather {
-        Weather::of(&self.skies, time)
+        self.skies.weather(time)
     }
 
     /// The weather since some time, or of all of the past that matters.
@@ -363,7 +364,7 @@ mod tests {
     }
 
     fn at(skies: &Skies, time: f64, p: Vec3) -> crate::climate::Local {
-        Weather::of(skies, time).at(p)
+        skies.weather(time).at(p)
     }
 
     #[test]

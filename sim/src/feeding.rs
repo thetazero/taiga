@@ -21,9 +21,10 @@ impl Kind {
     }
 
     /// How much fuller a piece of food that it's given makes it, 0 to 1. It eats all of that, where a small one leaves most of
-    /// a plant, so that it takes as much to keep one as what a wild one uses up.
+    /// a plant, so that it takes as much to keep one as what a wild one uses up. Hunters are given meat, which is worth as much
+    /// to them as what they catch.
     pub(crate) fn filled_by_piece(self, kcal: f32) -> f32 {
-        self.filled_by(kcal) / self.uses_up()
+        if self.species().hunts.is_some() { self.filled_by_catch(kcal) } else { self.filled_by(kcal) / self.uses_up() }
     }
 
     /// How much of food with so many kcal one that's this full eats, 0 to 1: a rat leaves most of a big piece.

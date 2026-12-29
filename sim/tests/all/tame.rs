@@ -7,10 +7,11 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::nests::{Egg, HATCHES, Nest};
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::torches::{Placed, TorchKind};
-use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Player, Point, Sim};
 
 const NOON: f64 = 1.5 * DAY;
 const MIDWINTER: f64 = 14.5 * DAY;
+const MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 
 /// On a wide floor of stone, with nothing else around, and an animal this far in front of the player, who looks at it.
 fn with(kind: Kind, time: f64, away: f32) -> (Sim, IVec3) {
@@ -103,6 +104,47 @@ fn one_that_is_fed_enough_is_tame() {
         wait(&mut sim, 8.0);
         assert!(sim.animals.all[0].pos.distance(sim.player.pos) < 3.5, "{kind:?} {}", sim.animals.all[0].pos);
     }
+}
+
+#[test]
+fn a_wolf_bites_who_feeds_it_until_it_is_tame_and_then_never_hunts_players() {
+    let (mut sim, feet) = with(Kind::Wolf, NOON, 2.0);
+    pen(&mut sim, feet, Block::Planks);
+    sim.inventory.add(MEAT, 30);
+    sim.animals.all[0].food = 0.5;
+    let mut hurt = false;
+    for _ in 0..15 {
+        feed(&mut sim, 1);
+        // Once it no longer charges from there, it backs off, and they go after it.
+        let wolf = sim.animals.all[0].pos;
+        sim.player.pos = wolf + (sim.player.pos - wolf).with_y(0.0).normalize() * 2.0;
+        hurt |= sim.vitals.health < 100.0;
+        sim.vitals.health = 100.0;
+    }
+    let wolf = &sim.animals.all[0];
+    assert!(hurt && wolf.life.tame, "hurt: {hurt}, {} hearts", wolf.life.hearts);
+    // Also hungry and at night.
+    sim.inventory.take(MEAT, sim.inventory.count(MEAT));
+    sim.time = 1.98 * DAY;
+    sim.animals.all[0].food = 0.3;
+    for _ in 0..10 * 60 {
+        sim.tick(&Input::default());
+        assert_eq!(sim.vitals.health, 100.0);
+    }
+    // It comes to who holds out meat, and eats what's in a crate.
+    pen(&mut sim, feet, Block::Air);
+    sim.inventory.add(MEAT, 1);
+    sim.player.pos += Vec3::Z * 8.0;
+    wait(&mut sim, 8.0);
+    assert!(sim.animals.all[0].pos.distance(sim.player.pos) < 3.5, "{}", sim.animals.all[0].pos);
+    sim.inventory.take(MEAT, 1);
+    let mut stored = Stored::new(MEAT);
+    stored.pile.add(Batch { rot: 0.0, count: 60 });
+    let crate_at = feet + IVec3::new(2, 0, 6);
+    sim.world.set(crate_at, Block::Crate);
+    sim.crates.insert(crate_at, stored);
+    wait(&mut sim, 15.0);
+    assert!(sim.crates[&crate_at].pile.count() < 60 && sim.animals.all[0].food > 0.3);
 }
 
 #[test]

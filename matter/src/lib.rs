@@ -2,17 +2,20 @@
 //! places are on a world that wraps around.
 //!
 //! What can be answered from a thing itself, what's next to it and a few numbers that are passed in, is here. What has to be
-//! looked up in the world is in `taiga-sim`: also time, weather, animals, players, saves and the network.
+//! looked up in the world is in `taiga-sim`: also animals, players, saves and the network. Time and weather are in
+//! `taiga-climate`.
 
 pub mod antlers;
 pub mod beds;
 pub mod bees;
 pub mod block;
+pub mod by_seed;
 pub mod chairs;
 pub mod charcoal;
 pub mod chunk;
 pub mod cones;
 pub mod crops;
+pub mod dark;
 pub mod digging;
 pub mod driving;
 pub mod engines;
@@ -26,22 +29,27 @@ pub mod hash;
 pub mod ice;
 pub mod item;
 pub mod ladders;
+pub mod latitude;
 pub mod meat;
 pub mod metal;
 pub mod milk;
 pub mod nests;
 pub mod noise;
+pub mod passing;
 pub mod places;
 pub mod placing;
 pub mod point;
 pub mod rails;
 pub mod ranks;
 pub mod reach;
+pub mod reeds;
 pub mod saplings;
+pub mod shade;
 pub mod shape;
 pub mod signs;
 pub mod small;
 pub mod spun;
+pub mod swimming;
 pub mod tables;
 pub mod torches;
 pub mod torus;
@@ -53,7 +61,7 @@ pub mod weight;
 pub mod wood;
 
 pub use block::Block;
-pub use chunk::ChunkPos;
+pub use chunk::{Chunk, ChunkPos};
 pub use crops::{Berry, Bush, Sown};
 pub use item::{
     CANDLE, CLOTHES, FUR_CLOTHES, Group, Item, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, RECIPES,
@@ -66,6 +74,8 @@ pub use point::{Flat, Point};
 
 use glam::IVec3;
 
+/// The y of the highest water block of big lakes. Rivers and ponds are higher.
+pub const WATER_LEVEL: i32 = 48;
 /// Length of a day, in seconds.
 pub const DAY: f64 = 16.0 * 60.0;
 /// How long before a fire's fuel runs out it starts to fade, and how long its coals last after that, in seconds.

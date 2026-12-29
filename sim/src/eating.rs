@@ -4,7 +4,7 @@
 //!
 //! What a small animal eats is often left as it was, as it eats so little of it: see `Kind::uses_up`.
 
-use crate::animals::{Animal, Kind, Random};
+use crate::animals::{Animal, Kind};
 use crate::bank::BRANCHES_FEED;
 use crate::chunk::ChunkPos;
 use crate::ecology::finds;
@@ -13,6 +13,7 @@ use crate::fishing::Line;
 use crate::food::Holder;
 use crate::forage::eaten_at_once;
 use crate::lodges::{GNAWED, Lodge};
+use crate::noise::Random;
 use crate::populations::Populations;
 use crate::regions::real::eats_most;
 use crate::{Block, Flat, Inventory, Item, Sim, World};

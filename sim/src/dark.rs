@@ -4,11 +4,9 @@
 //!
 //! Fungi grow on dark floors, on some spots that are always the same, so that there can only be so many.
 
-use crate::block::Table;
 use crate::caves::{Dark, GUESSED};
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns, in_chunk, nth_column};
 use crate::hash::HashMap;
-use crate::noise::place_hash01;
 use crate::paths;
 use crate::places::PlaceSet;
 use crate::ranks::Sorts;
@@ -17,21 +15,13 @@ use crate::ways::SIDES;
 use crate::{Block, World};
 use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
+pub(crate) use taiga_matter::dark::*;
 
-/// How far light gets through the air, in blocks.
-pub(crate) const LIT: i32 = 12;
-/// On how much of all dark floor there can be a fungus.
-pub(crate) const FUNGI: f32 = 0.03;
 /// How many chunks are asked in a tick whether they changed, at most. Only one is looked at.
 const ASKED: usize = 16;
 /// Of how many others are told in a tick, at most.
 const TOLD: usize = 4;
-
-/// Whether a fungus can grow in a cell, if that's on a dark floor.
-pub(crate) fn bears_fungus(seed: u32, p: IVec3) -> bool {
-    place_hash01(seed ^ 0xF07 ^ (p.y as u32) << 12, p.x, p.z) < FUNGI
-}
 
 /// What's dark in a column, from its lowest to its highest cell.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -165,17 +155,6 @@ const WIDE: i32 = SIZE + 2 * LIT;
 const SHUT: u8 = 0;
 const OUTDOORS: u8 = 1;
 const ROOFED: u8 = 2;
-
-/// Snow does, or there would be a cave under every fern in winter.
-fn lets_light_by(b: Block) -> bool {
-    static LETS: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(|b| b.lets_daylight_by() || b.is_snow()));
-    LETS[b as usize]
-}
-
-/// Whether it's as dark with one block as with another there.
-pub(crate) fn is_as_dark(a: Block, b: Block) -> bool {
-    lets_light_by(a) == lets_light_by(b) && (a.glow() > 0.0) == (b.glow() > 0.0)
-}
 
 fn holds_animals(b: Block) -> bool {
     !b.is_solid() && !b.is_wet()

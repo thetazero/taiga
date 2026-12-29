@@ -4,10 +4,11 @@
 //! They only come out at dusk, when some leave for another cave: see `regions::caves`. The sun hurts them, so by day whoever is
 //! outside heads for the nearest dark.
 
-use crate::animals::{Animal, BACK_OFF, Kind, Quarry, Random};
+use crate::animals::{Animal, BACK_OFF, Kind, Quarry};
 use crate::body::GAP;
 use crate::ecology::would_hunt;
 use crate::hands::march;
+use crate::noise::Random;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::ranks::Sorts;

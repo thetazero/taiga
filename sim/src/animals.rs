@@ -27,7 +27,7 @@ use crate::lairs::Lair;
 use crate::lodges::{Den, UNTIL_NEXT};
 use crate::meat::{Cure, Meat, Piece};
 use crate::metal::Tool;
-use crate::noise::{hash01, place_hash01, smoothstep};
+use crate::noise::{Random, place_hash01, smoothstep};
 use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
@@ -556,6 +556,12 @@ pub struct Animal {
     pub(crate) route: Option<Route>,
     pub(crate) looked: [u32; AIMS],
     pub(crate) hops: bool,
+    /// The crate that a tame one that's very hungry is on its way to from far off.
+    #[serde(skip)]
+    pub(crate) store: Option<IVec3>,
+    /// Until which tick it doesn't look for one far off again, as it gets to none.
+    #[serde(skip)]
+    pub(crate) no_store_until: u32,
     /// How high it keeps to in loose snow in the next step, if it's on its way through that, and whether it goes down.
     #[serde(skip)]
     pub(crate) level: Option<f32>,
@@ -729,6 +735,8 @@ enum WolfDoes {
     /// From who hurt it, or is too close, if it doesn't fight them.
     BacksOff(Point),
     Roams,
+    /// It's tame, and moves like this to who holds out meat, or to some that lies there or is in a crate.
+    GetsFed(Vec3),
 }
 
 /// What a bear does.
@@ -1667,21 +1675,6 @@ impl Biter {
 /// What the bite of an animal does to another one.
 fn caught(animal: &Animal, i: usize) -> (Victim, Harm) {
     (Victim::Animal(i), Harm::bite(Biter::of(animal, animal.kind.bite()), Vec3::ZERO))
-}
-
-#[derive(Clone)]
-pub(crate) struct Random(pub u32);
-
-impl Random {
-    /// From 0 up to 1.
-    pub fn next(&mut self) -> f32 {
-        self.0 = self.0.wrapping_add(1);
-        hash01(0xA11, self.0 as i32, 5)
-    }
-
-    pub fn between(&mut self, from: f32, to: f32) -> f32 {
-        from + (to - from) * self.next()
-    }
 }
 
 pub struct Animals {
@@ -2653,19 +2646,28 @@ impl Sim {
             return None;
         }
         wolf.is_idle = false;
+        // A tame one doesn't hunt players.
+        let hunting = hunting && !wolf.life.tame;
         let (speed, was_at) = (wolf.speed(), wolf.pos);
         wolf.fear -= wolf.since_it_decided();
-        let fire = nearest(fires, wolf.pos);
+        let fire = nearest(fires, wolf.pos).filter(|_| wolf.fears_fires());
         let scary = self.scared_by(wolf, fire, others);
-        let danger = wolf.nearest(others, |c| c.pos.distance(wolf.pos) < SHUNS && wolf.notices(c));
+        let is_within = |c: &Creature, far: f32| c.pos.distance(wolf.pos) < far * wolf.shyness_of(c);
+        let danger = wolf.nearest(others, |c| is_within(c, SHUNS) && wolf.notices(c));
         // Even by day, or when they're fed, those that were just hurt or cornered fight back.
-        if let Some(close) = danger.filter(|c| scary.is_none() && c.pos.distance(wolf.pos) <= WOLF_CHARGES) {
+        if let Some(close) = danger.filter(|c| scary.is_none() && is_within(c, WOLF_CHARGES)) {
             wolf.anger_at(close.who, close.pos, wolf.since_it_decided() + TICK * DECIDES as f32);
         }
         let foe = self.watch_foe(wolf, others);
         // One that wakes up to hunt notices prey right away.
         wolf.asleep = false;
-        let does = self.wolf_does(wolf, hunting, (scary, danger), others, prey);
+        let is_calm = scary.is_none() && wolf.foe.is_none();
+        let led = if is_calm { self.follow_feeder(wolf, others) } else { None };
+        let led = led.or_else(|| if is_calm && wolf.life.tame { self.eat_fodder(wolf) } else { None });
+        let does = match led {
+            Some(wanted) => WolfDoes::GetsFed(wanted),
+            None => self.wolf_does(wolf, hunting, (scary, danger), others, prey),
+        };
         if matches!(does, WolfDoes::Fights | WolfDoes::Hunts(_)) {
             wolf.skipped = 0;
         }
@@ -2677,9 +2679,11 @@ impl Sim {
             WolfDoes::BacksOff(from) => wolf.flee(&self.world, from, speed * 0.8, random),
             // There may be something to hunt elsewhere.
             WolfDoes::Roams => {
-                wolf.wander(&self.world, self.ticks, if wolf.food < PECKISH { 3.0 } else { 1.8 }, random)
+                let looks = wolf.food < if wolf.life.tame { HUNGRY } else { PECKISH };
+                wolf.wander(&self.world, self.ticks, if looks { 3.0 } else { 1.8 }, random)
             }
             WolfDoes::Sleeps => self.turn_in(wolf),
+            WolfDoes::GetsFed(wanted) => wanted,
         };
         wolf.step(&self.world, wanted, wolf.hops);
         wolf.is_idle = wolf.asleep && wolf.on_ground && wolf.is_still_since(was_at);
@@ -2700,14 +2704,17 @@ impl Sim {
             return WolfDoes::Flees(from);
         }
         let gives_up = wolf.health < WOLF_GIVES_UP;
-        let tired = wolf.food >= PECKISH && wolf.kind.sleeps(self.hour(), wolf.habit);
+        let is_fed = wolf.food >= if wolf.life.tame { HUNGRY } else { PECKISH };
+        let tired = is_fed && wolf.kind.sleeps(self.hour(), wolf.habit);
         if tired && danger.is_none() && !hunting && !gives_up && wolf.foe.is_none() {
             return WolfDoes::Sleeps;
         }
         if !gives_up && wolf.foe.is_some() {
             return WolfDoes::Fights;
         }
-        if !gives_up && would_hunt(wolf.kind, wolf.food, self.time) {
+        let hunts =
+            if wolf.life.tame { self.ticks < wolf.no_store_until } else { would_hunt(wolf.kind, wolf.food, self.time) };
+        if !gives_up && hunts {
             let eats_player = hunting && wolf.food < HUNGRY && wolf.kind.eats(Food::Player);
             let players = if eats_player { others } else { &[] };
             if let Some(quarry) = self.quarry_of(wolf, prey, players) {
@@ -2753,7 +2760,9 @@ impl Sim {
     pub(crate) fn prey_in_reach(&self, hunter: &mut Animal, prey: &[Creature], within: f32) -> Option<(usize, Point)> {
         let from = hunter.middle();
         let within = within.min(hunter.notices_most());
-        let mut near: Vec<_> = prey.iter().filter(|p| p.seen_at.distance(from) < within).collect();
+        // Tame ones leave each other alone.
+        let hunts = |p: &&Creature| !(hunter.life.tame && p.tame) && p.seen_at.distance(from) < within;
+        let mut near: Vec<_> = prey.iter().filter(hunts).collect();
         // Those by a fire are safe, but for those under water.
         let swims = hunter.kind.swims();
         if !swims && !near.is_empty() {

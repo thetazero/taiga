@@ -1,9 +1,10 @@
 //! Birds of prey. Owls hunt small animals at night, and live in old trees. Eagles hunt by day, fish too.
 
-use crate::animals::{Animal, Kind, Random};
+use crate::animals::{Animal, Kind};
 use crate::birds::Flight;
 use crate::ecology::would_hunt;
 use crate::generate::Tree;
+use crate::noise::Random;
 use crate::senses::Creature;
 use crate::{Flat, Point, Sim, Sound, TICK, World};
 use glam::{Vec2, Vec3};

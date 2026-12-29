@@ -1,4 +1,4 @@
-//! Tame deer, moose, sheep, geese and hares. How they get tame is in `taming`. One is until a player hits it: it isn't
+//! Tame deer, moose, sheep, geese, hares and wolves. How they get tame is in `taming`. One is until a player hits it: it isn't
 //! afraid of players, and comes to those that hold out something to eat. Others that see one hit stay tame. It has to be
 //! looked after:
 //!
@@ -21,14 +21,17 @@
 //! - A grown sheep can be shorn, and its wool grows back if it's fed: see `wool`.
 //! - A hare leaps for joy when it gets tame, and once it's full. It also does so now and then by itself if
 //!   it's well fed, as wild ones do.
+//! - A wolf eats meat and fish. When it's very hungry and gets to none, it hunts what wild ones hunt, but never players or
+//!   other tame animals. Those still fear it like any wolf. Fires and torches don't scare it. It needs no bed, and has no young.
 //! - Nothing but walls and fences keeps it from walking off, and predators out, who jump over what's low, and dig under it
 //!   where the ground is soft. Geese and hares get in and out through an animal flap, but so does a wolf: see `flaps`.
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
 use crate::animals::{Animal, Animals, EATS_PLANT, Kind};
+use crate::drops::Drop;
 use crate::eating::{Larder, Mouthful, eat_from_hand};
-use crate::ecology::HUNGRY;
+use crate::ecology::{HUNGRY, PECKISH};
 use crate::food::Holder;
 use crate::milk::Vessel;
 use crate::nests::{CLUTCH, Egg, Nest};
@@ -38,7 +41,7 @@ use crate::senses::Creature;
 use crate::sleds::Puller;
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK, TICK_RATE};
+use crate::{Block, Cure, DAY, Flat, Item, Meat, Piece, Point, Sim, Sound, TICK, TICK_RATE};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// Someone who holds out something to eat is followed from this near, until this near, and how fast, in blocks.
@@ -67,11 +70,19 @@ const HONKS: f32 = 60.0;
 impl Kind {
     /// Whether it gets tame when it's fed often enough.
     pub fn is_tamable(self) -> bool {
-        matches!(self, Kind::Deer | Kind::Moose | Kind::Sheep | Kind::Goose | Kind::Hare)
+        matches!(self, Kind::Deer | Kind::Moose | Kind::Sheep | Kind::Goose | Kind::Hare | Kind::Wolf)
+    }
+
+    /// What players see that it wants when it's hungry.
+    pub fn fodder(self) -> Item {
+        if self == Kind::Wolf { Item::Meat(Meat::Game(Piece::Medium), Cure::Raw) } else { Item::Fiber }
     }
 
     /// Whether it can be fed an item. Fiber is hay.
     pub fn likes(self, item: Item) -> bool {
+        if self == Kind::Wolf {
+            return matches!(item, Item::Meat(..));
+        }
         let any =
             matches!(item, Item::Fiber | Item::Grain | Item::DriedGrain | Item::Berries(_) | Item::DriedBerries(_));
         let browses = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
@@ -91,6 +102,11 @@ impl Animal {
     pub fn wants_food(&self) -> bool {
         let wants = if self.life.tame { self.food < GOES_BACK } else { self.life.hearts > 0.0 && self.takes_food() };
         wants && !self.is_dead()
+    }
+
+    /// Whether it keeps away from fires and torches. Tame ones live with people who have those.
+    pub(crate) fn fears_fires(&self) -> bool {
+        self.fights() && !self.life.tame
     }
 
     /// Those that are tame, or on the way to that, aren't in a herd, so they don't run or travel with one.
@@ -229,7 +245,9 @@ impl Sim {
             let (was_tame, was_kept) = (animal.life.tame, animal.life.is_kept());
             animal.trust(fills);
             animal.leave_herd_if_tame();
-            (animal.fear, animal.asleep) = (0.0, false);
+            // One that fights is only backing off for its next bite.
+            animal.fear = if animal.fights() { animal.fear } else { 0.0 };
+            animal.asleep = false;
             // So that it's seen that it's tame now, or full.
             let is_tame = animal.life.tame;
             if is_tame && (!was_tame || animal.food + fills > 1.0) {
@@ -237,8 +255,8 @@ impl Sim {
             }
             let (kind, at) = (animal.kind, animal.middle());
             if !was_kept && animal.life.is_kept() {
-                // It isn't led off only to go back to its old burrow.
-                (animal.home, animal.until_home) = (None, 0.0);
+                // It isn't led off only to go back to its old burrow, or on to where it was bound.
+                (animal.home, animal.until_home, animal.bound) = (None, 0.0, None);
                 self.animals.ecology.tally.note(kind, Why::Tamed);
             }
             self.hands.swing = Some(0.0);
@@ -272,7 +290,9 @@ impl Sim {
 
     /// Get to fodder and eat it, if it's hungry and there's a way: how a tame animal moves.
     pub(crate) fn eat_fodder(&mut self, animal: &mut Animal) -> Option<Vec3> {
-        if animal.food >= HUNGRY {
+        // Others also graze. A wolf has nothing else to get fuller by, and heals only then.
+        if animal.food >= if animal.kind.fights() { PECKISH } else { HUNGRY } {
+            (animal.store, animal.no_store_until) = (None, 0);
             return None;
         }
         let (kind, pos) = (animal.kind, animal.pos);
@@ -294,27 +314,56 @@ impl Sim {
             self.eat_from(animal, Larder::Stored(Holder::Block(p)));
             return Some(Vec3::ZERO);
         }
-        let away = |p: IVec3| pos.distance(middle(p));
-        let near = |at: Point| at.distance(pos) < FINDS_FODDER;
-        let drops = || self.drops.iter().filter(|d| d.is_at_rest() && kind.likes(d.item) && near(d.pos));
-        let is_near = |p: &IVec3| near(middle(*p).into());
-        let goes = goes_for_fodder(animal.food, animal.pull.is_some());
-        let looks = animal.looks_again(Aim::Store, self.ticks);
-        let is_far = goes > FINDS_FODDER && looks && drops().next().is_none() && !stores().any(|p| is_near(&p));
-        let goals = || {
-            let crates = stores().filter(is_near).flat_map(paths::beside);
-            let nearest = stores().filter(|_| is_far).min_by(|a, b| away(*a).total_cmp(&away(*b)));
-            drops().map(|d| d.cell()).chain(crates).chain(nearest.into_iter().flat_map(paths::beside)).collect()
-        };
-        // It can't look all the way there at once, so it gets closer, and looks again.
-        let finds = self.finds_way(animal, Aim::Store, (Through::Nothing, is_far), goals);
-        if finds != Some(true) {
-            if is_far && finds == Some(false) {
-                animal.looked[Aim::Store as usize] = self.ticks + GIVES_UP;
-            }
+        if goes_for_fodder(animal.food, animal.pull.is_some()) <= FINDS_FODDER {
+            (animal.store, animal.no_store_until) = (None, 0);
+        }
+        animal.store = animal.store.filter(holds);
+        if animal.store.is_none() && !self.finds_fodder_near(animal)? {
             return None;
         }
-        Some(animal.walk(&self.world, 1.5))
+        let Some(store) = animal.store else {
+            return Some(animal.walk(&self.world, 1.5));
+        };
+        // It can't look all the way there at once, so it gets closer, and looks again.
+        let looks = animal.looks_again(Aim::Store, self.ticks);
+        if self.finds_way(animal, Aim::Store, (Through::Nothing, true), || paths::beside(store))? {
+            return Some(animal.walk(&self.world, 1.5));
+        }
+        if looks {
+            (animal.store, animal.no_store_until) = (None, self.ticks + GIVES_UP);
+        }
+        None
+    }
+
+    /// Whether a tame animal is on its way to fodder: some near it, or if it gets to none of that and is very hungry, a
+    /// crate farther off, which is then its `store`. `None` if it can't look now.
+    fn finds_fodder_near(&self, animal: &mut Animal) -> Option<bool> {
+        let (kind, pos) = (animal.kind, animal.pos);
+        let away = |p: &IVec3| pos.distance(p.as_vec3() + 0.5);
+        let stores = || self.crates.iter().filter(|(_, s)| kind.likes(s.item)).map(|(p, _)| *p);
+        let looks = animal.looks_again(Aim::Store, self.ticks);
+        let goals = || {
+            let near = |d: &&Drop| d.is_at_rest() && kind.likes(d.item) && d.pos.distance(pos) < FINDS_FODDER;
+            let crates = stores().filter(|p| away(p) < FINDS_FODDER).flat_map(paths::beside);
+            self.drops.iter().filter(near).map(|d| d.cell()).chain(crates).collect()
+        };
+        if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals)? {
+            animal.no_store_until = 0;
+            return Some(true);
+        }
+        let goes = goes_for_fodder(animal.food, animal.pull.is_some());
+        if !looks || goes <= FINDS_FODDER || self.ticks < animal.no_store_until {
+            return Some(false);
+        }
+        let farther = stores().filter(|p| away(p) >= FINDS_FODDER);
+        animal.store = farther.min_by(|a, b| away(a).total_cmp(&away(b)));
+        if animal.store.is_none() {
+            animal.no_store_until = self.ticks + GIVES_UP;
+            return Some(false);
+        }
+        // It looks for the way there right away.
+        animal.looked[Aim::Store as usize] = self.ticks;
+        Some(true)
     }
 
     /// It eats a piece of fodder, which takes a while.
@@ -434,6 +483,97 @@ mod tests {
     }
 
     #[test]
+    fn a_tame_wolf_only_hunts_when_it_is_very_hungry_and_gets_to_no_meat() {
+        let meat = Kind::Wolf.fodder();
+        let none: &[i32] = &[];
+        for (food, crates, bites) in
+            [(0.6, none, false), (0.4, &[20], false), (0.4, &[-6], true), (0.4, &[-6, 20], false), (0.4, none, true)]
+        {
+            let mut sim = made::sim(1, 2);
+            sim.animals.spawning = false;
+            let mut wolf = Animal::at(Kind::Wolf, sim.player.pos);
+            (wolf.life.tame, wolf.food) = (true, food);
+            let sheep = Animal::at(Kind::Sheep, wolf.pos + Vec3::Z * 5.0);
+            for &away in crates {
+                let mut stored = Stored::new(meat);
+                stored.pile.add(Batch { rot: 0.0, count: 60 });
+                let at = wolf.pos.floor().as_ivec3() + IVec3::X * away;
+                sim.crates.insert(at, stored);
+                // Those behind it are walled in.
+                for (x, y, z) in (-2..=2).flat_map(|x| (-1..=3).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+                    if away < 0 && (x, y, z) != (0, 0, 0) {
+                        sim.world.set(at + IVec3::new(x, y, z), Block::Stone);
+                    }
+                }
+            }
+            sim.animals.all = vec![wolf, sheep];
+            let eats = !bites && food < GOES_BACK;
+            for _ in 0..if eats { 60 * TICK_RATE as u32 } else { 30 } {
+                sim.tick_animals();
+                sim.ticks += 1;
+                if sim.animals.all[0].food > food {
+                    break;
+                }
+                assert!(bites || sim.animals.all[0].hunts.is_none(), "{food}, with meat {crates:?} away");
+            }
+            assert_eq!(sim.animals.all[0].hunts.is_some(), bites, "{food}, with meat {crates:?} away");
+            assert_eq!(sim.animals.all[0].food > food, eats, "{food}, with meat {crates:?} away");
+        }
+    }
+
+    #[test]
+    fn a_starving_tame_wolf_hunts_wild_sheep_but_never_tame_ones() {
+        for tame in [false, true] {
+            let mut sim = made::sim(1, 2);
+            sim.animals.spawning = false;
+            let mut wolf = Animal::at(Kind::Wolf, sim.player.pos);
+            (wolf.life.tame, wolf.food) = (true, 0.1);
+            let mut sheep = Animal::at(Kind::Sheep, wolf.pos + Vec3::Z * 5.0);
+            sheep.life.tame = tame;
+            sim.animals.all = vec![wolf, sheep];
+            for _ in 0..30 {
+                sim.tick_animals();
+                sim.ticks += 1;
+            }
+            assert_eq!(sim.animals.all[0].hunts.is_some(), !tame);
+        }
+    }
+
+    #[test]
+    fn one_that_got_to_no_meat_goes_to_what_is_thrown_near_it() {
+        let (mut sim, mut wolf) = with(Kind::Wolf, 0.4);
+        wolf.on_ground = true;
+        assert_eq!(sim.eat_fodder(&mut wolf), None);
+        assert!(sim.ticks < wolf.no_store_until, "it hunts");
+        let batch = Batch { rot: 0.0, count: 1 };
+        sim.drops.push(Drop::at(Kind::Wolf.fodder(), batch, wolf.pos + Vec3::X * 4.0));
+        sim.ticks += 2 * TICK_RATE as u32;
+        assert!(sim.eat_fodder(&mut wolf).is_some());
+        assert_eq!(wolf.no_store_until, 0);
+    }
+
+    #[test]
+    fn a_tame_cub_eats_until_it_heals() {
+        for young in [false, true] {
+            let (mut sim, mut wolf) = with(Kind::Wolf, 0.8);
+            wolf.life.age = if young { 1.0 } else { 1000.0 };
+            let mut stored = Stored::new(Kind::Wolf.fodder());
+            stored.pile.add(Batch { rot: 0.0, count: 5 });
+            sim.crates.insert(wolf.pos.floor().as_ivec3() + IVec3::X, stored);
+            assert_eq!((wolf.is_young(), sim.eat_fodder(&mut wolf)), (young, Some(Vec3::ZERO)));
+        }
+    }
+
+    #[test]
+    fn only_wild_wolves_run_from_who_has_a_torch() {
+        for tame in [true, false] {
+            let (_, mut wolf) = with(Kind::Wolf, 0.8);
+            wolf.life.tame = tame;
+            assert_eq!(wolf.fears_fires(), !tame);
+        }
+    }
+
+    #[test]
     fn wild_sheep_climb_but_a_fence_keeps_tame_ones() {
         let leaps = |kind: Kind, tame: bool| {
             let mut animal = Animal::at(kind, Vec3::ZERO);
@@ -445,10 +585,12 @@ mod tests {
     }
 
     #[test]
-    fn only_deer_moose_sheep_geese_and_hares_are_fed() {
+    fn only_those_that_get_tame_are_fed() {
         let is_fed = |kind: &Kind| Item::all().any(|item| kind.likes(item));
         let fed: Vec<_> = Kind::ALL.into_iter().filter(is_fed).collect();
-        assert_eq!(fed, [Kind::Hare, Kind::Deer, Kind::Goose, Kind::Sheep, Kind::Moose]);
+        assert_eq!(fed, [Kind::Hare, Kind::Deer, Kind::Wolf, Kind::Goose, Kind::Sheep, Kind::Moose]);
+        assert!(fed.iter().all(|kind| kind.is_tamable() && kind.likes(kind.fodder())));
+        assert!(!Kind::Wolf.likes(Item::Fiber) && !Kind::Deer.likes(Kind::Wolf.fodder()));
     }
 
     #[test]

@@ -720,7 +720,7 @@ mod tests {
         assert_eq!(line("tame 1,0,-2 sheep Dolly"), dolly);
         let young = Command::Tame { at, kind: Kind::Deer, young: true, name: String::new() };
         assert_eq!(line("tame 1,0,-2 young deer # a fawn"), young);
-        assert!(Command::parse("tame 1,0,-2 wolf").is_err(), "wolves don't get tame");
+        assert!(Command::parse("tame 1,0,-2 bear").is_err(), "bears don't get tame");
         assert_eq!(Command::parse("  # nothing"), Ok(None));
         for wrong in ["write 0,0,0 a | b | c | d | e", "write 0,0,0 Привет"] {
             assert!(Command::parse(wrong).is_err(), "{wrong}");

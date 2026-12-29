@@ -2,12 +2,12 @@
 //! again and again, until it's closed.
 
 use crate::net;
-use crate::save::msgpack;
 use serde::{Deserialize, Serialize};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
+use taiga_chunks::msgpack;
 
 /// What they're told at. Routers don't pass it on. Tests have their own, and stay on this computer, or their worlds would
 /// show up in real games, and a firewall could be in the way.

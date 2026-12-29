@@ -78,6 +78,7 @@ fn harness(kind: Kind) -> ((f32, f32), f32) {
 /// block. A chick has it under its head.
 const COLLAR_ALONG: (f32, f32) = (0.42, 0.62);
 const HARE_COLLAR_ALONG: (f32, f32) = (0.24, 0.4);
+const WOLF_COLLAR_ALONG: (f32, f32) = (0.66, 0.86);
 const COLLAR_THICK: f32 = 0.45;
 const CHICK_COLLAR: ([f32; 3], [f32; 3]) = ([-1.75, 2.9, -3.25], [1.75, 3.6, 0.05]);
 
@@ -956,7 +957,7 @@ fn chick_up(animal: &Animal, floats: bool) -> f32 {
     if sits || floats { 0.0 } else { shape(animal.kind).1.0 * 0.7 }
 }
 
-/// The corners of the parts of an animal that can be tame, with its ears or antlers, and how high the highest is, over the
+/// The corners of the parts of an animal that can be tame, with its ears, antlers or collar, and how high the highest is, over the
 /// middle of it. Leaping doesn't tilt that, nor do wings that beat move it.
 pub fn outline(sim: &Sim, animal: &Animal, t: f32) -> (Point, Vec<Point>) {
     let (pos, floats) = stands_at(sim, animal, t);
@@ -965,7 +966,12 @@ pub fn outline(sim: &Sim, animal: &Animal, t: f32) -> (Point, Vec<Point>) {
     } else {
         let parts = shape(animal.kind).0;
         let shown = (0..parts.len()).filter(|i| is_shown(animal, *i));
-        (shown.filter_map(|i| placed(animal, i, parts)).collect(), -lowered(animal, floats))
+        let mut places: Vec<_> = shown.filter_map(|i| placed(animal, i, parts)).collect();
+        if let Some((i, along)) = neck(animal).filter(|_| animal.life.tame) {
+            let around = placed(animal, i, parts).map(|(min, max)| collar(animal.kind, min.into(), max.into(), along));
+            places.extend(around.map(|(min, max)| (min.into(), max.into())));
+        }
+        (places, -lowered(animal, floats))
     };
     let (turn, size) = (Mat3::from_rotation_y(-animal.yaw), animal.life.size(animal.kind));
     let corners = places.into_iter().flat_map(|(min, max)| {
@@ -1258,15 +1264,17 @@ fn neck(animal: &Animal) -> Option<(usize, (f32, f32))> {
         Kind::Deer | Kind::Moose => Some((1, COLLAR_ALONG)),
         Kind::Sheep => Some((if has_fleece(animal) { FLEECE + 1 } else { 1 }, COLLAR_ALONG)),
         Kind::Goose => Some((3, COLLAR_ALONG)),
+        // Its mane, just behind the head.
+        Kind::Wolf => Some((1, WOLF_COLLAR_ALONG)),
         // It's all head, so that's behind the eyes.
         Kind::Hare => Some((1, HARE_COLLAR_ALONG)),
         _ => None,
     }
 }
 
-/// The collar around a neck, whichever way that is stretched.
-fn collar(min: Vec3, max: Vec3, (from, to): (f32, f32)) -> (Vec3, Vec3) {
-    let along = if max.y - min.y > max.z - min.z { Vec3::Y } else { Vec3::Z };
+/// The collar around a neck, whichever way that is stretched. The mane of a wolf goes ahead, though it's higher than it's long.
+fn collar(kind: Kind, min: Vec3, max: Vec3, (from, to): (f32, f32)) -> (Vec3, Vec3) {
+    let along = if kind != Kind::Wolf && max.y - min.y > max.z - min.z { Vec3::Y } else { Vec3::Z };
     // From the shoulders to the head, which is up or ahead.
     let (from, to) = if along == Vec3::Y { (from, to) } else { (1.0 - to, 1.0 - from) };
     let out = (Vec3::ONE - along) * COLLAR_THICK;
@@ -1491,7 +1499,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let (min, max) = boxes.add(min, max, joint);
         add_box(out, min / 16.0, max / 16.0, part.layer, light, &|p| pos - lower + turn * (bend + wag * (p - bend)));
         if let Some((_, along)) = neck(animal).filter(|n| animal.life.tame && n.0 == i) {
-            let (min, max) = collar(min, max, along);
+            let (min, max) = collar(animal.kind, min, max, along);
             let (min, max) = boxes.add(min.into(), max.into(), joint);
             add_box(out, min / 16.0, max / 16.0, COLLAR, light, &|p| pos - lower + turn * p);
         }

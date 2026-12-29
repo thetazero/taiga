@@ -3,15 +3,11 @@
 
 pub mod action;
 mod ahead;
-mod air;
 pub mod alone;
 pub mod animals;
 mod antlers;
-pub mod areas;
 #[cfg(test)]
 mod around;
-pub mod atlas;
-pub mod background;
 #[cfg(test)]
 mod bandwidth;
 mod bank;
@@ -23,35 +19,25 @@ mod birds;
 mod blows;
 pub mod boats;
 mod body;
-mod boulders;
 mod bow;
 pub mod burrows;
-mod by_chunk;
-mod by_seed;
 mod carcasses;
 mod cave_life;
-pub mod caves;
 mod chairs;
 pub mod changes;
 pub mod character;
 pub mod chat;
 pub mod chests;
-pub mod chunk;
 pub mod chunk_manager;
 pub mod client;
-pub mod climate;
-mod coal;
 mod cold;
 mod cones;
-pub mod copper;
 pub mod cover;
 pub mod crash;
-pub mod craters;
 pub mod crops;
 mod currents;
 mod damage;
 mod dark;
-pub mod depths;
 mod digging;
 mod doze;
 pub mod dragons;
@@ -70,8 +56,6 @@ pub mod food;
 mod footing;
 pub mod forage;
 mod geese;
-pub mod generate;
-pub mod geothermal;
 mod giants;
 pub mod grass;
 pub mod hands;
@@ -84,14 +68,11 @@ mod hindsight;
 pub mod hitboxes;
 pub mod ice;
 pub mod inventory;
-pub mod iron;
 mod jobs;
 pub mod kept;
 mod key;
 pub mod kills;
 pub mod ladders;
-pub mod lairs;
-mod lakes;
 pub mod land;
 mod limits;
 pub mod litter;
@@ -101,7 +82,6 @@ pub mod made;
 pub mod methods;
 pub mod metrics;
 mod milk;
-mod mountains;
 mod names;
 mod nearby;
 pub mod nests;
@@ -109,9 +89,7 @@ pub(crate) mod net;
 pub mod news;
 pub mod opening;
 mod overland;
-pub mod overview;
 mod paths;
-mod plan;
 pub mod plants;
 pub mod player;
 pub mod players;
@@ -124,8 +102,6 @@ pub mod regions;
 mod rejoin;
 mod rest;
 mod riding;
-pub mod rivers;
-pub mod rock;
 pub mod rules;
 pub mod saplings;
 pub mod save;
@@ -158,7 +134,6 @@ pub mod tables;
 pub mod tally;
 mod tame;
 mod taming;
-mod terrain;
 pub mod torches;
 pub mod trains;
 pub mod trapdoors;
@@ -166,7 +141,6 @@ mod trees;
 pub mod turning;
 mod turns;
 mod twigs;
-mod veins;
 pub mod vitals;
 pub mod walker;
 pub mod water;
@@ -175,7 +149,6 @@ pub mod ways;
 mod whitelist;
 mod wild;
 pub mod wind;
-mod wire;
 mod wool;
 pub mod world;
 pub mod worlds;
@@ -186,9 +159,7 @@ pub use animals::{Animal, Animals};
 pub use boats::Boat;
 pub use character::Character;
 pub use chests::{CHEST_SLOTS, Chest, OpenChest};
-pub use chunk::Chunk;
 pub use client::{Client, Wait};
-pub use climate::{Forced, Season, Weather};
 pub use crops::Crop;
 pub use drops::Drop;
 pub use fishing::Line;
@@ -221,13 +192,26 @@ pub use vitals::Vitals;
 pub use waypoints::{MAX_NAME, MOST_PUBLIC, Sign, Theirs, Waypoint};
 pub use world::World;
 
+// The seasons, the sun and the weather.
+pub use taiga_climate as climate;
+pub(crate) use taiga_climate::air;
+pub use taiga_climate::{Forced, Season, Weather};
+
+// The chunks, and what was there before anyone touched it. Making one is only for `ChunkManager`: see `taiga_chunks`.
+pub use taiga_chunks::{
+    areas, atlas, background, boulders, caves, coal, copper, craters, depths, generate, geothermal, iron, lairs, lakes,
+    mountains, overview, plan, rivers, rock, veins,
+};
+pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
+
 // What things are, with no world around them.
+pub(crate) use taiga_matter::by_seed;
 pub use taiga_matter::food::CHEST_HOLDS;
 pub use taiga_matter::{
-    Berry, Block, Bush, CANDLE, CLOTHES, COALS, ChunkPos, Cure, DAY, FADES, FLAT_SIDES, FUR_CLOTHES, Flat, Group, Item,
-    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Piece, Point, RECIPES, Recipe, Sown,
-    TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, hash, item, meat, metal, noise, places, point,
-    ranks, torus, wood,
+    Berry, Block, Bush, CANDLE, CLOTHES, COALS, Chunk, ChunkPos, Cure, DAY, FADES, FLAT_SIDES, FUR_CLOTHES, Flat,
+    Group, Item, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Piece, Point, RECIPES,
+    Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash, item, latitude, meat,
+    metal, noise, places, point, ranks, torus, wood,
 };
 
 use crate::damage::Damage;
@@ -393,11 +377,6 @@ pub struct Sim {
     /// Steam engines, by the block that their axle is in.
     pub engines: Places<IVec3, engines::Engine>,
     ticks: u32,
-}
-
-/// The day that a `Sim::time` is on, starting from 1.
-fn day(time: f64) -> u32 {
-    (time / DAY) as u32 + 1
 }
 
 impl Sim {
@@ -569,7 +548,7 @@ impl Sim {
 
     /// Counted from the start of the world, from 1. To show it, see `climate::year_and_day`.
     pub fn day(&self) -> u32 {
-        day(self.time)
+        climate::day(self.time)
     }
 
     /// Advance by one `TICK`, in which the player does this.
