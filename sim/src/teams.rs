@@ -99,7 +99,14 @@ impl Sim {
 
     /// Teams go where their drivers want, but for those of them that are `ridden`. Returns the `Life::id`s of all that did.
     pub(crate) fn drive_teams(&mut self, ridden: &[u32]) -> Vec<u32> {
-        (0..self.sleds.len()).flat_map(|i| self.drive_team(i, ridden)).collect()
+        let driven: Vec<_> = (0..self.sleds.len()).flat_map(|i| self.drive_team(i, ridden)).collect();
+        // The others in harness get their breath back, of whatever kind they are.
+        for animal in self.animals.all.iter_mut().filter(|animal| animal.pull.is_some()) {
+            if !driven.contains(&animal.life.id) && !ridden.contains(&animal.life.id) {
+                animal.breathe(RESTS * TICK);
+            }
+        }
+        driven
     }
 
     fn drive_team(&mut self, i: usize, ridden: &[u32]) -> Vec<u32> {
@@ -314,6 +321,59 @@ mod tests {
                 assert_eq!(sim.sleds[0].ropes.len(), 1);
             }
         }
+    }
+
+    #[test]
+    fn all_get_their_breath_back_as_they_wait() {
+        let mut sim = driving(&[Kind::Deer, Kind::Wolf], SledKind::Sled);
+        sim.tick(&Input::default());
+        sim.animals.all.iter_mut().for_each(|animal| animal.stamina = 0.0);
+        (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
+        for animal in &sim.animals.all {
+            assert!((animal.stamina - 2.0 * RESTS).abs() < 0.05, "{:?} {}", animal.kind, animal.stamina);
+        }
+    }
+
+    #[test]
+    fn the_rest_of_a_team_stay_calm_as_the_first_one_leaves() {
+        // Animals look at each other only every few ticks, and it may be any of those.
+        for wait in 0..3 {
+            let mut sim = driving(&[Kind::Deer, Kind::Deer, Kind::Wolf, Kind::Deer], SledKind::Sled);
+            sim.time = 1.5 * crate::DAY;
+            (0..6 + wait).for_each(|_| sim.tick(&Input::default()));
+            // Both of these stay in their rows.
+            let deer = |sim: &Sim| [71, 73].map(|id| sim.animals.all.iter().find(|a| a.life.id == id).unwrap().pos);
+            let before = deer(&sim);
+            sim.sleds[0].lose_rope(Puller::Animal(70));
+            (0..TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
+            for (now, before) in deer(&sim).into_iter().zip(before) {
+                assert!(now.distance(before) < 0.5, "{wait}: {}", now.distance(before));
+            }
+        }
+    }
+
+    #[test]
+    fn one_in_harness_leaves_the_water_to_sleep() {
+        let mut sim = driving(&[Kind::Deer], SledKind::Sled);
+        sim.time = 2.0 * crate::DAY;
+        let p = sim.animals.all[0].pos.floor().as_ivec3();
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            sim.world.set(p + IVec3::new(x, -2, z), Block::Stone);
+            sim.world.set(p + IVec3::new(x, -1, z), Block::Water);
+        }
+        let deer = &mut sim.animals.all[0];
+        deer.pos = deer.pos + Vec3::NEG_Y;
+        deer.previous_pos = deer.pos;
+        let is_dry = |sim: &Sim| {
+            let pos = sim.animals.all[0].pos;
+            !sim.world.reaches_water(pos.floor().as_ivec3(), pos.y)
+        };
+        assert!(!is_dry(&sim));
+        let sleeps = (0..40 * TICK_RATE as u32).any(|_| {
+            sim.tick(&Input::default());
+            sim.animals.all[0].asleep
+        });
+        assert!(sleeps && is_dry(&sim));
     }
 
     #[test]

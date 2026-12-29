@@ -1008,7 +1008,9 @@ impl Sim {
         } else if sled.kind.has_wheels() {
             sled.has_headroom(&self.world, sled.pos)
         } else {
-            sled.has_room_for_driver(&self.world)
+            // It's higher with someone on it, and would rise out of a low roof, through it.
+            let ridden = Sled { rider: Some(self.id), ..sled.clone() };
+            sled.has_room_for_driver(&self.world) && ridden.body().touched(&self.world).is_empty()
         };
         if !has_room || sled.is_wet(&self.world) {
             return;
@@ -1388,6 +1390,25 @@ mod tests {
         let before = sled.pos;
         assert!(sled.be_pulled(&world, last, at, Vec3::ZERO, 1.0).is_some());
         assert!(sled.is_pulled_by(last) && sled.pos.distance(before) < 0.1, "nor is it jerked along");
+    }
+
+    #[test]
+    fn nobody_sits_down_on_one_whose_middle_is_under_a_low_roof() {
+        let mut sim = crate::made::sim(1, 1);
+        let p = IVec3::new(8, crate::made::GROUND + 20, 8);
+        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+            sim.world.set(p + IVec3::new(x, -1, z), Block::PackedSnow);
+        }
+        let at = p.as_vec3() + Vec3::new(0.5, GAP, 0.1);
+        sim.sleds = vec![Sled { kind: SledKind::BigSled, seat: true, ..Sled::at(at, 0.0) }];
+        let roof = p + IVec3::Y;
+        sim.world.set(roof, Block::Stone);
+        assert!(sim.sleds[0].has_room_for_driver(&sim.world), "it's only over the middle");
+        sim.get_in_cart(0);
+        assert_eq!(sim.sleds[0].rider, None);
+        sim.world.set(roof, Block::Air);
+        sim.get_in_cart(0);
+        assert_eq!(sim.sleds[0].rider, Some(sim.id));
     }
 
     #[test]

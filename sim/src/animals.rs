@@ -1317,9 +1317,11 @@ impl Animal {
     /// Go about, now this way, now that, and rest in between.
     pub(crate) fn wander(&mut self, world: &World, ticks: u32, speed: f32, random: &mut Random) -> Vec3 {
         // In harness, it stands and waits.
-        if self.pull.is_some() {
-            return Vec3::ZERO;
-        }
+        if self.pull.is_some() { Vec3::ZERO } else { self.wander_off(world, ticks, speed, random) }
+    }
+
+    /// The same, but also in harness.
+    pub(crate) fn wander_off(&mut self, world: &World, ticks: u32, speed: f32, random: &mut Random) -> Vec3 {
         if self.kind == Kind::Beaver {
             return self.wander_by_water(world, ticks, speed, random);
         }
@@ -1604,11 +1606,11 @@ pub(crate) struct Others {
 /// Who an animal is, whether it's dead, and whether it's one to fear that sleeps. If any of that changes, others have to know
 /// at once: whoever is bitten by a bear that just woke up is angry at it.
 #[derive(PartialEq)]
-struct Known(u32, bool, bool);
+struct Known(u32, bool, bool, Option<u32>);
 
 impl Known {
     fn of(animal: &Animal) -> Self {
-        Self(animal.tag, animal.is_dead(), animal.asleep && animal.is_feared())
+        Self(animal.tag, animal.is_dead(), animal.asleep && animal.is_feared(), animal.team)
     }
 }
 
@@ -2207,7 +2209,10 @@ impl Sim {
         }
         animal.doing = now.map(|n| n.0);
         if !afraid {
-            animal.stamina = (animal.stamina + 0.3 * animal.since_it_did()).min(STAMINA);
+            // Those in harness rest in `drive_teams`.
+            if animal.pull.is_none() {
+                animal.stamina = (animal.stamina + 0.3 * animal.since_it_did()).min(STAMINA);
+            }
             let speaks = animal.kind.walks_in_herds() || animal.kind == Kind::Moose;
             if speaks && !matches!(animal.doing, Some(Doing::GoesToBed | Doing::Sleeps)) {
                 let (sound, every) = match (animal.kind, season(self.time)) {
