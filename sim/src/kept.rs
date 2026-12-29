@@ -4,6 +4,7 @@
 use crate::worlds;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use taiga_say::say;
 
 /// Where this system keeps what belongs to whoever uses it, and not to one copy of a program, if it says so.
 pub fn folder() -> Option<PathBuf> {
@@ -29,14 +30,14 @@ pub fn go_there() {
     if let Some(folder) = folder() {
         match go(&folder) {
             Ok(()) => return,
-            Err(error) => eprintln!("Couldn't go to {}: {error}", folder.display()),
+            Err(error) => say!("Couldn't go to {}: {error}", folder.display()),
         }
     }
     let exe = std::env::current_exe().ok();
     if let Some(own) = exe.as_deref().and_then(Path::parent).filter(|own| own.join(worlds::FOLDER).is_dir())
         && let Err(error) = go(own)
     {
-        eprintln!("Couldn't go to {}: {error}", own.display());
+        say!("Couldn't go to {}: {error}", own.display());
     }
 }
 

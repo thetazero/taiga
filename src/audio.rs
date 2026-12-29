@@ -12,6 +12,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
+use taiga_say::say;
 use taiga_sim::animals::Kind;
 use taiga_sim::depths::{self, System};
 use taiga_sim::hearing::{Hearing, Way};
@@ -197,7 +198,7 @@ fn compose(to: SyncSender<Message>) -> SyncSender<Heard> {
 impl Audio {
     pub fn new() -> Self {
         let silent = Self::silent();
-        let output = open(&silent.library).inspect_err(|error| eprintln!("No sound: {error}")).ok();
+        let output = open(&silent.library).inspect_err(|error| say!("No sound: {error}")).ok();
         let composer = output.as_ref().map(|(_, messages)| compose(messages.clone()));
         Self { output, composer, ..silent }
     }
@@ -416,7 +417,7 @@ fn start<T: SizedSample + FromSample<f32>>(
             }
         }
     };
-    let stream = device.build_output_stream(config, fill, |error| eprintln!("Sound: {error}"), None)?;
+    let stream = device.build_output_stream(config, fill, |error| say!("Sound: {error}"), None)?;
     stream.play()?;
     Ok(stream)
 }

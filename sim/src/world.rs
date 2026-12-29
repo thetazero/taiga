@@ -471,11 +471,16 @@ impl World {
     pub(crate) fn set_snow(&mut self, p: IVec3, block: Block) {
         // It may have been snow that kept water out.
         self.touch_water(p, self.at(p), block);
+        let was_floor = self.at(p) == Some(Block::Snow) && !block.is_level();
         self.bury(p, 0);
         self.put(p, block);
         self.unsettle(p);
         self.drop_grass_top(p);
         self.lower_sticks(p);
+        // Deep snow holds up what needs a floor, until it melts.
+        if was_floor && self.at(p + IVec3::Y).is_some_and(Block::needs_floor) {
+            self.loosen(p + IVec3::Y);
+        }
     }
 
     /// A chunk as it is now, loaded or not. It takes a moment to unpack one that isn't, or to read it.

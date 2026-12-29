@@ -258,9 +258,9 @@ mod tests {
             (all.iter().map(|c| c.0).sum::<f32>() / all.len() as f32, all.iter().map(|c| c.1).sum::<u32>())
         };
         let (poor, rich) = (around(&squares[..4]), around(&squares[squares.len() - 4..]));
-        assert!(poor.0 > 0.0 && rich.0 > 5.0 * poor.0 && rich.0 < 0.01, "ore: {poor:?}, {rich:?}");
+        assert!(poor.0 > 0.0 && rich.0 > 5.0 * poor.0 && (0.006..0.04).contains(&rich.0), "ore: {poor:?}, {rich:?}");
         // Over 35,000 columns each. More of a square is much quicker than more squares.
-        assert!((1..30).contains(&poor.1) && (1..40).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
+        assert!((4..40).contains(&poor.1) && (4..60).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
     }
 
     #[test]

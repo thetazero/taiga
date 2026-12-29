@@ -32,7 +32,7 @@ impl World {
             Some(block)
                 if (matches!(block.in_spruce(), Block::Gate | Block::Rack)
                     || block.is_ladder()
-                    || block.is_antlers())
+                    || block.is_trophy())
                     && self.buried(p) == 0 =>
             {
                 shape.into_iter().reduce(Part::around).into_iter().collect()

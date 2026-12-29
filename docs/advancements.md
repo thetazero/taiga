@@ -1,5 +1,7 @@
 # Advancements
 
+A world has them if that's switched on when it's made, or later with `"advancements": true` in the `.json` file next to it. They're off by default: then P shows only stats, which are always counted.
+
 Players earn each of them once, when what they've done in a world reaches something. P shows a player their own, and all that they've done. Those that come with the game are in [`sim/src/advancements.json`](../sim/src/advancements.json).
 
 A server can have others instead. Copy that file next to `taiga-server.json`, change it, have `advancements` in there be its name, and restart the server:

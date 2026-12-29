@@ -1,10 +1,10 @@
 //! The recipe book: what can be made, as icons in groups, above the inventory. That's by hand, with a click, or somewhere
-//! in the world, which has a small picture of where.
+//! in the world, which has a small picture of where, and with a click, a big one that says what to do.
 
 use crate::hud::{
     self, CELL, GRAY, GREEN, LETTER, Layout, PANEL, POINTED_AT, Painter, RED, SLOT, WHITE, YELLOW, is_in,
 };
-use crate::scenes::{self, Scene};
+use crate::scenes::{self, Frame, LARGE, SMALL, Scene};
 use glam::Vec2;
 use taiga_sim::methods::{METHODS, Method};
 use taiga_sim::wood::Wood;
@@ -24,6 +24,8 @@ pub struct Book {
     of_wood: Vec<Entry>,
     /// How many rows are scrolled past.
     scrolled: usize,
+    /// Which of `METHODS` there's a big picture of, over all else.
+    pictured: Option<usize>,
 }
 
 /// Something that can be made.
@@ -31,7 +33,7 @@ pub struct Book {
 pub enum Entry {
     /// One of `RECIPES`.
     Recipe(usize),
-    /// One of `METHODS`.
+    /// One of `METHODS`, for all that are alike: the first of them.
     Method(usize),
 }
 
@@ -42,7 +44,9 @@ impl Entry {
             let is_listed = move |i: &usize| matches!(RECIPES[*i].makes.0, Item::Tool(..) | Item::Armor(_)) == metal;
             (0..RECIPES.len()).filter(is_listed).map(Entry::Recipe)
         };
-        recipes(false).chain((0..METHODS.len()).map(Entry::Method)).chain(recipes(true))
+        let is_first = |i: &usize| METHODS[*i].alike().next() == Some(&METHODS[*i]);
+        let methods = (0..METHODS.len()).filter(is_first).map(Entry::Method);
+        recipes(false).chain(methods).chain(recipes(true))
     }
 
     fn group(self) -> Group {
@@ -65,11 +69,23 @@ impl Entry {
         block.wood().is_some_and(|wood| wood != Wood::Spruce) && !block.is_planks()
     }
 
-    fn needs(self) -> &'static [(Need, u32)] {
+    /// What it takes. Each of these will do.
+    fn needs(self) -> Vec<&'static [(Need, u32)]> {
         match self {
-            Entry::Recipe(i) => RECIPES[i].needs,
-            Entry::Method(i) => &METHODS[i].needs,
+            Entry::Recipe(i) => vec![RECIPES[i].needs],
+            Entry::Method(i) => METHODS[i].alike().map(|method| &method.needs[..]).collect(),
         }
+    }
+
+    /// Of all that are alike, the first that there's enough for, or else the first.
+    fn chosen(self, inventory: &Inventory) -> Self {
+        let Entry::Method(i) = self else { return self };
+        let enough = METHODS[i].alike().find(|method| inventory.has(&method.needs));
+        enough.and_then(|method| METHODS.iter().position(|other| other == method)).map_or(self, Entry::Method)
+    }
+
+    fn is_makeable(self, inventory: &Inventory) -> bool {
+        self.needs().into_iter().any(|needs| inventory.has(needs))
     }
 }
 
@@ -97,8 +113,14 @@ const ICON: f32 = 14.0;
 const MAX_SEARCH: usize = 20;
 const SEARCH_SHOWS: usize = 7;
 const SEARCH: Vec2 = Vec2::new((SEARCH_SHOWS + 1) as f32 * LETTER + 8.0, 18.0);
-/// How wide an arrow is, with the gaps beside it.
-const ARROW: f32 = 18.0;
+/// How big an arrow is, with the gaps beside it.
+const ARROW: Vec2 = Vec2::new(18.0, 7.0);
+/// How high a row for something that's needed is, and a line of text.
+const ROW: f32 = 17.0;
+const LINE: f32 = 12.0;
+/// Around what's in the big picture, and how wide that is at least, for the text.
+const INSET: f32 = 12.0;
+const WIDE: f32 = 340.0;
 
 fn icon(group: Group) -> Item {
     match group {
@@ -178,9 +200,10 @@ impl Book {
             let has_some = |need: &(Need, u32)| {
                 need.0.items().iter().any(|&item| matches!(item, Item::Block(_)) && inventory.count(item) > 0)
             };
-            let has_wood = |entry: &Entry| entry.is_of_other_wood() && entry.needs().iter().any(has_some);
+            let has_wood =
+                |entry: &Entry| entry.is_of_other_wood() && entry.needs().into_iter().flatten().any(has_some);
             self.of_wood = Entry::all().filter(has_wood).collect();
-            self.makeable = Entry::all().filter(|entry| inventory.has(entry.needs())).collect();
+            self.makeable = Entry::all().filter(|entry| entry.is_makeable(inventory)).collect();
         }
     }
 
@@ -244,10 +267,26 @@ impl Book {
                 self.only_makeable = !self.only_makeable;
                 self.scrolled = 0;
             }
-            Spot::Search | Spot::Entry(Entry::Method(_)) => {}
+            Spot::Search => {}
+            Spot::Entry(Entry::Method(i)) => self.pictured = Some(i),
             Spot::Entry(Entry::Recipe(i)) => return Some(i),
         }
         None
+    }
+
+    pub fn has_picture(&self) -> bool {
+        self.pictured.is_some()
+    }
+
+    /// Returns whether there was one.
+    pub fn close_picture(&mut self) -> bool {
+        self.pictured.take().is_some()
+    }
+
+    /// Show how an item is made, if that isn't by hand.
+    pub fn picture(&mut self, item: Item) -> Option<()> {
+        self.pictured = Some(METHODS.iter().position(|method| method.makes().0 == item)?);
+        Some(())
     }
 
     pub fn is_typing(&self) -> bool {
@@ -314,9 +353,9 @@ impl Book {
         }
 
         for (entry, at) in self.shown(&place) {
-            let (item, count) = entry.makes();
+            let (item, count) = entry.chosen(&sim.inventory).makes();
             cell(ui, at, Spot::Entry(entry), false);
-            let can = sim.inventory.has(entry.needs());
+            let can = entry.is_makeable(&sim.inventory);
             ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, [255; 3]);
             if let Entry::Method(i) = entry
                 && let Some(sign) = scenes::sign(METHODS[i].way)
@@ -349,43 +388,146 @@ impl Book {
             Spot::Group(group) => return hud::label(ui, place.group(group), group.name()),
             Spot::Toggle => return hud::label(ui, place.toggle(), "only what you can make"),
             Spot::Search => return,
-            Spot::Entry(entry) => entry,
+            Spot::Entry(entry) => entry.chosen(&sim.inventory),
         };
-        let name = |(item, count): (Item, u32)| format!("{count} {}", item.name());
-        let (makes, needs) = (entry.makes(), entry.needs());
-        let title = if makes.1 > 1 { name(makes) } else { makes.0.name().into() };
+        let makes = entry.makes();
+        let title = if makes.1 > 1 { format!("{} {}", makes.1, makes.0.name()) } else { makes.0.name().into() };
         let fills = hud::fills(makes.0).map(|fills| if makes.1 > 1 { fills + " each" } else { fills });
-        let have = |need: &Need| sim.inventory.count_for(need);
-        let text = |(need, count): &(Need, u32)| format!("{}/{count} {}", have(need), need.name());
-        // All that will do, side by side.
-        let icons = |need: &Need| need.items().len() as f32 * ICON + 6.0;
-        let widths = needs.iter().map(|n| icons(&n.0) + text(n).len() as f32 * LETTER);
+        let rows = rows(entry, &sim.inventory);
         let steps = if let Entry::Method(i) = entry { steps(&METHODS[i]) } else { Vec::new() };
-        let steps_size = steps.iter().map(Step::size).fold(Vec2::ZERO, |a, b| Vec2::new(a.x + b.x, a.y.max(b.y)));
+        let steps_size = size_of(&steps, NEXT_TO_CURSOR);
         let letters = title.len().max(fills.as_ref().map_or(0, String::len));
-        let width = widths.fold(steps_size.x.max(letters as f32 * LETTER), f32::max);
+        let width = rows.iter().map(Row::width).fold(steps_size.x.max(letters as f32 * LETTER), f32::max);
         let top = if fills.is_some() { 32.0 } else { 19.0 };
         let below = if steps.is_empty() { top } else { top + steps_size.y + 5.0 };
-        let size = Vec2::new(width + 12.0, below + 3.0 + needs.len() as f32 * 17.0);
+        let size = Vec2::new(width + 12.0, below + 3.0 + rows.len() as f32 * ROW);
         let at = hud::tip(ui, layout, cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, &title, WHITE);
         if let Some(fills) = fills {
             ui.text(at.x + 6.0, at.y + 19.0, &fills, GREEN);
         }
-        let mut left = at.x + 6.0;
-        for step in &steps {
-            let size = step.size();
-            step.paint(ui, Vec2::new(left, at.y + top + ((steps_size.y - size.y) / 2.0).round()));
-            left += size.x;
+        paint_steps(ui, &steps, at + Vec2::new(6.0, top), NEXT_TO_CURSOR);
+        for (i, row) in rows.iter().enumerate() {
+            row.paint(ui, at + Vec2::new(6.0, below + i as f32 * ROW));
         }
-        for (row, need) in needs.iter().enumerate() {
-            let line = at + Vec2::new(6.0, below + row as f32 * 17.0);
-            for (i, &item) in need.0.items().iter().enumerate() {
-                ui.item(line + Vec2::new(i as f32 * ICON, 0.0), ICON, item, [255; 3]);
-            }
-            let color = if have(&need.0) >= need.1 { WHITE } else { RED };
-            ui.text(line.x + icons(&need.0), line.y + 4.0, &text(need), color);
+    }
+
+    /// The big picture, in the middle of the screen.
+    pub fn paint_picture(&self, ui: &mut Painter, sim: &Sim) {
+        let Some(i) = self.pictured else { return };
+        let picture = Picture::new(i, &sim.inventory);
+        let (method, size) = (&METHODS[i], picture.size());
+        let at = ((ui.size - size) / 2.0).round();
+        ui.rect(0.0, 0.0, ui.size.x, ui.size.y, hud::SHADE);
+        let [r, g, b, _] = PANEL;
+        ui.boxed(at - 1.0, size + 2.0, None, GRAY);
+        ui.boxed(at, size, None, [r, g, b, 255]);
+        let made = method.makes().0;
+        ui.text(at.x + INSET, at.y + INSET, made.name(), WHITE);
+        if let Some(fills) = hud::fills(made) {
+            ui.text(at.x + size.x - INSET - fills.len() as f32 * LETTER, at.y + INSET, &fills, GREEN);
         }
+        let mut top = at.y + INSET + ROW;
+        let left = at.x + ((size.x - picture.steps_size.x) / 2.0).round();
+        paint_steps(ui, &picture.steps, Vec2::new(left, top), IN_PICTURE);
+        top += picture.steps_size.y + INSET;
+        for row in &picture.rows {
+            row.paint(ui, Vec2::new(at.x + INSET, top));
+            top += ROW;
+        }
+        top += LINE / 2.0;
+        for line in &picture.how {
+            ui.text(at.x + INSET, top, line, WHITE);
+            top += LINE;
+        }
+    }
+}
+
+/// What's in the big picture of how something is made, from the top.
+struct Picture {
+    steps: Vec<Step>,
+    steps_size: Vec2,
+    rows: Vec<Row>,
+    /// How wide all that is.
+    wide: f32,
+    /// What to do, in lines.
+    how: Vec<String>,
+}
+
+impl Picture {
+    /// Of one of `METHODS`.
+    fn new(i: usize, inventory: &Inventory) -> Self {
+        let steps = match Entry::Method(i).chosen(inventory) {
+            Entry::Method(i) => steps(&METHODS[i]),
+            Entry::Recipe(_) => Vec::new(),
+        };
+        let steps_size = size_of(&steps, IN_PICTURE);
+        // There's only room for one of all that will do.
+        let rows: Vec<_> = rows(Entry::Method(i), inventory).into_iter().map(Row::with_one_icon).collect();
+        let wide = rows.iter().map(Row::width).fold(steps_size.x.max(WIDE), f32::max);
+        let how = hud::wrapped(&METHODS[i].how(), (wide / LETTER) as usize);
+        Self { steps, steps_size, rows, wide, how }
+    }
+
+    fn size(&self) -> Vec2 {
+        let text = self.rows.len() as f32 * ROW + LINE / 2.0 + self.how.len() as f32 * LINE;
+        Vec2::new(self.wide, ROW + self.steps_size.y + INSET + text) + 2.0 * INSET
+    }
+}
+
+/// Something that's needed, and how much of it there is.
+struct Row {
+    /// All that will do, side by side.
+    icons: Vec<Item>,
+    text: String,
+    is_enough: bool,
+}
+
+/// All that something takes. If there's a choice, each that comes after another says so, and all say how much it makes, if that
+/// isn't the same.
+fn rows(entry: Entry, inventory: &Inventory) -> Vec<Row> {
+    let made: Vec<_> = match entry {
+        Entry::Recipe(_) => vec![entry.makes().1],
+        Entry::Method(i) => METHODS[i].alike().map(|method| method.makes().1).collect(),
+    };
+    let differs = made.iter().any(|count| *count != made[0]);
+    let row = |choice: usize, i: usize, (need, count): &(Need, u32)| {
+        let have = inventory.count_for(need);
+        let or = if choice > 0 && i == 0 { "or " } else { "" };
+        let makes = if differs && i == 0 { format!(", makes {}", made[choice]) } else { String::new() };
+        Row {
+            icons: need.items().to_vec(),
+            text: format!("{or}{have}/{count} {}{makes}", need.name()),
+            is_enough: have >= *count,
+        }
+    };
+    let choices = entry.needs().into_iter().enumerate();
+    choices
+        .flat_map(|(choice, needs)| needs.iter().enumerate().map(move |(i, need)| (choice, i, need)))
+        .map(|(choice, i, need)| row(choice, i, need))
+        .collect()
+}
+
+impl Row {
+    fn with_one_icon(mut self) -> Self {
+        self.icons.truncate(1);
+        self
+    }
+
+    fn icons_width(&self) -> f32 {
+        self.icons.len() as f32 * ICON + 6.0
+    }
+
+    fn width(&self) -> f32 {
+        self.icons_width() + self.text.len() as f32 * LETTER
+    }
+
+    fn paint(&self, ui: &mut Painter, at: Vec2) {
+        for (i, &item) in self.icons.iter().enumerate() {
+            ui.item(at + Vec2::new(i as f32 * ICON, 0.0), ICON, item, [255; 3]);
+        }
+        let color = if self.is_enough { WHITE } else { RED };
+        ui.text(at.x + self.icons_width(), at.y + 4.0, &self.text, color);
     }
 }
 
@@ -396,6 +538,19 @@ enum Step {
     Scene(&'static Scene),
 }
 
+/// How big those are drawn.
+#[derive(Clone, Copy)]
+struct Sizes {
+    /// The room for an item.
+    slot: f32,
+    /// How many times its size an arrow is.
+    arrow: f32,
+    scene: Frame,
+}
+
+const NEXT_TO_CURSOR: Sizes = Sizes { slot: SLOT, arrow: 1.0, scene: SMALL };
+const IN_PICTURE: Sizes = Sizes { slot: 2.0 * SLOT, arrow: 2.0, scene: LARGE };
+
 /// What goes in, where, and what comes out.
 fn steps(method: &Method) -> Vec<Step> {
     let goes_in = method.needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
@@ -404,31 +559,52 @@ fn steps(method: &Method) -> Vec<Step> {
     goes_in.chain(place.into_iter().flatten()).chain([Step::Arrow]).chain(comes_out).collect()
 }
 
+/// How much room they take, side by side.
+fn size_of(steps: &[Step], sizes: Sizes) -> Vec2 {
+    steps.iter().map(|step| step.size(sizes)).fold(Vec2::ZERO, |a, b| Vec2::new(a.x + b.x, a.y.max(b.y)))
+}
+
+/// With their top left there, each in the middle of the row.
+fn paint_steps(ui: &mut Painter, steps: &[Step], at: Vec2, sizes: Sizes) {
+    let high = size_of(steps, sizes).y;
+    let mut left = at.x;
+    for step in steps {
+        let size = step.size(sizes);
+        step.paint(ui, Vec2::new(left, at.y + ((high - size.y) / 2.0).round()), sizes);
+        left += size.x;
+    }
+}
+
 impl Step {
-    fn size(&self) -> Vec2 {
+    fn size(&self, sizes: Sizes) -> Vec2 {
         match self {
-            Step::Item(..) => Vec2::splat(SLOT),
-            Step::Arrow => Vec2::new(ARROW, 7.0),
-            Step::Scene(scene) => scene.size(),
+            Step::Item(..) => Vec2::splat(sizes.slot),
+            Step::Arrow => ARROW * sizes.arrow,
+            Step::Scene(scene) => scene.size(sizes.scene),
         }
     }
 
-    fn paint(&self, ui: &mut Painter, at: Vec2) {
+    fn paint(&self, ui: &mut Painter, at: Vec2, sizes: Sizes) {
         match *self {
             Step::Item(item, count) => {
-                ui.item(at + 2.0, 20.0, item, [255; 3]);
+                ui.item(at + 2.0, sizes.slot - 6.0, item, [255; 3]);
                 if count > 1 {
-                    hud::amount(ui, at + Vec2::new(0.0, 16.0), count, WHITE);
+                    // In the corner.
+                    hud::amount(ui, at + sizes.slot - SLOT + Vec2::new(0.0, 16.0), count, WHITE);
                 }
             }
             Step::Arrow => {
-                ui.rect(at.x + 4.0, at.y + 3.0, 10.0, 1.0, WHITE);
+                let mut rect = |x: f32, y: f32, wide: f32, high: f32| {
+                    let k = sizes.arrow;
+                    ui.rect(at.x + x * k, at.y + y * k, wide * k, high * k, WHITE);
+                };
+                rect(4.0, 3.0, 10.0, 1.0);
                 for i in 1..4 {
                     let i = i as f32;
-                    ui.rect(at.x + 13.0 - i, at.y + 3.0 - i, 1.0, 2.0 * i + 1.0, WHITE);
+                    rect(13.0 - i, 3.0 - i, 1.0, 2.0 * i + 1.0);
                 }
             }
-            Step::Scene(scene) => scene.paint(ui, at),
+            Step::Scene(scene) => scene.paint(ui, at, sizes.scene),
         }
     }
 }
@@ -541,6 +717,43 @@ mod tests {
     }
 
     #[test]
+    fn what_is_made_the_same_way_of_other_things_is_there_once() {
+        let made = |item| Entry::all().filter(|entry| entry.makes().0 == item).collect::<Vec<_>>();
+        let [charcoal] = made(Item::Charcoal)[..] else { panic!("it's there once") };
+        let mut inventory = Inventory::default();
+        assert!(!charcoal.is_makeable(&inventory));
+        inventory.add(Item::Block(Block::ThinPineLog), 1);
+        assert!(charcoal.is_makeable(&inventory));
+        let texts: Vec<_> = rows(charcoal, &inventory).into_iter().map(|row| row.text).collect();
+        assert_eq!(texts, ["0/1 any thick log, makes 2", "or 1/1 any thin log, makes 1"]);
+        // It says how much it makes of what there is.
+        assert_eq!(charcoal.chosen(&inventory).makes().1, 1);
+        assert_eq!(charcoal.chosen(&Inventory::default()), charcoal);
+        inventory.add(Item::Block(Block::BirchLog), 1);
+        assert_eq!(charcoal.chosen(&inventory).makes().1, 2);
+        // At water, and in a fire.
+        assert_eq!(made(Item::Dough).len(), 2);
+        for method in METHODS.iter() {
+            assert_eq!(
+                made(method.makes().0)
+                    .iter()
+                    .filter(|e| matches!(e, Entry::Method(i) if METHODS[*i].way == method.way))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn every_big_picture_fits_in_the_smallest_window() {
+        let window = Vec2::new(hud::SMALLEST.0 as f32, hud::SMALLEST.1 as f32);
+        for i in 0..METHODS.len() {
+            let size = Picture::new(i, &Inventory::default()).size();
+            assert!(size.cmplt(window).all(), "{:?} is {size}", METHODS[i]);
+        }
+    }
+
+    #[test]
     fn what_is_made_in_the_world_is_found_but_not_made_by_a_click() {
         let layout = Layout::new((1280, 720));
         let mut book = Book::default();
@@ -549,7 +762,7 @@ mod tests {
             book.listed().into_iter().find(|e| e.makes().0 == Item::Leather).expect("it's there from the start");
         let (_, at) = book.shown(&Place::new(&layout)).into_iter().find(|s| s.0 == leather).expect("it's in view");
         assert_eq!(book.click(&layout, pixel(&layout, at)), None);
-        assert!(METHODS.iter().enumerate().all(|(i, _)| Entry::all().any(|e| e == Entry::Method(i))));
-        assert_eq!(Entry::all().count(), RECIPES.len() + METHODS.len());
+        // It shows how, until that's closed.
+        assert!(book.has_picture() && book.close_picture() && !book.close_picture());
     }
 }

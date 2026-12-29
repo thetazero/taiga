@@ -1,10 +1,12 @@
 //! How a server is run: a small JSON file next to its world, which is read when it starts. What's allowed in the world is in
 //! another, that goes with it: see `Rules`.
 
+use crate::ask;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use taiga_say::say;
 use taiga_sim::{
     Advancements, LONGEST_PASSWORD, MOST_PUBLIC, Opening, PORT, Rules, fits_password, keep_secret, metrics,
 };
@@ -25,6 +27,8 @@ pub struct Settings {
     pub port: u16,
     /// The port to tell how it's doing at.
     pub metrics_port: u16,
+    /// The port that `taiga-server animals` asks at, only from this machine.
+    pub ask_port: u16,
     /// How many can play at once. Without one, there's no limit.
     pub max_players: Option<NonZeroUsize>,
     /// How many waypoints that everyone sees each of them can have.
@@ -65,6 +69,7 @@ impl Default for Settings {
             whitelist: None,
             port: PORT,
             metrics_port: metrics::PORT,
+            ask_port: ask::PORT,
             max_players: None,
             public_waypoints: MOST_PUBLIC,
             advancements: None,
@@ -110,7 +115,7 @@ impl Settings {
                 if settings.password.is_some()
                     && let Err(error) = hide(file)
                 {
-                    eprintln!("Others who use this computer may be able to read {}: {error}", file.display());
+                    say!("Others who use this computer may be able to read {}: {error}", file.display());
                 }
                 Ok(settings)
             }
@@ -168,6 +173,7 @@ mod tests {
             "whitelist",
             "port",
             "metrics_port",
+            "ask_port",
             "max_players",
             "public_waypoints",
             "advancements",

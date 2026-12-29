@@ -322,6 +322,8 @@ pub enum Question {
     RunningWater,
     /// Where the player's bed is.
     Bed,
+    /// Where dragons live, on land that's on the map.
+    DragonNests,
     /// What's on some sheets of the map, no more than `MOST_SHEETS`, if it's not as it was by these numbers: those that the
     /// last `SheetNews` came with, or 0.
     Map(Vec<(SheetPlace, u64)>),
@@ -339,6 +341,8 @@ pub enum Answer {
     Flowing(Option<Flowing>),
     RunningWater(Vec<(IVec3, f32)>),
     Bed(Option<IVec3>),
+    /// Along x and z.
+    DragonNests(Vec<IVec2>),
     Map(Vec<SheetNews>),
     Stats(Feats),
 }
@@ -366,6 +370,7 @@ impl Sim {
             }
             Question::RunningWater => Answer::RunningWater(self.world.running_water(self.player.pos)),
             Question::Bed => Answer::Bed(self.bed()),
+            Question::DragonNests => Answer::DragonNests(self.dragon_nests_on_map()),
             Question::Stats => Answer::Stats(self.feats()),
             Question::Map(ref known) => Answer::Map(self.world.chunks.atlas.news(known)),
         }

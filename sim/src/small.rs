@@ -105,6 +105,21 @@ mod tests {
     }
 
     #[test]
+    fn what_stands_on_deep_snow_comes_down_when_that_melts() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::Y * (made::GROUND + 20);
+        for block in [Block::DragonTooth, Block::Rug, Block::Sign] {
+            world.set(p - IVec3::Y, Block::Stone);
+            world.set(p, Block::Snow);
+            world.set(p + IVec3::Y, block);
+            world.pile(p, -1);
+            assert_eq!([p, p + IVec3::Y].map(|p| world.at(p)), [Some(Block::Snow7), Some(Block::Air)]);
+            assert_eq!(std::mem::take(&mut world.broken), [(p + IVec3::Y, block)]);
+        }
+    }
+
+    #[test]
     fn what_broke_lies_there_as_items() {
         let mut sim = made::sim(1, 1);
         let p = IVec3::Y * (made::GROUND + 20);

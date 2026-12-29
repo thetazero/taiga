@@ -67,7 +67,7 @@ impl<P: Fn(Vec3) -> Vec3> Builder<'_, P> {
 
     /// Embers, which are as bright in the dark.
     fn glow(&mut self, min: [f32; 3], max: [f32; 3]) {
-        let lit = Lit { shade: 1.0, level: Level { sky: 0.0, fire: 1.0 } };
+        let lit = Lit { shade: 1.0, level: Level::FIRE };
         add_box(self.out, min.into(), max.into(), textures::EMBERS, lit, &self.place);
     }
 
