@@ -1,7 +1,7 @@
-//! Asking a server that runs about its world, from another terminal on the same machine: `taiga-server animals`. It listens only
-//! to that machine, as players aren't to know where all animals are. Whoever asks sends one line, and gets text back, after `ANSWER` if it is one.
+//! Asking a server that runs about its world, from another terminal on the same machine: `taiga-server animals`, or `taiga-server
+//! where` and a player. It listens only to that machine, as players aren't to know where all animals and others are. Whoever asks sends one line, and gets text back, after `ANSWER` if it is one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, Read, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -12,6 +12,7 @@ use taiga_sim::chunk::SIZE;
 use taiga_sim::regions::SIDE;
 use taiga_sim::server::Asker;
 use taiga_sim::torus::{AROUND, wrap};
+use taiga_sim::{PlayerId, Whereabouts};
 
 /// Where it listens, unless another port is set.
 pub const PORT: u16 = 24_545;
@@ -31,22 +32,36 @@ const MOST: usize = 10;
 const ANSWER: &str = "answer\n";
 
 /// What can be asked.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Question {
     /// How many animals there are of each kind.
     Animals,
     /// Where those of this kind are.
     Where(Kind),
+    /// Where the player is who's called this, or has this ID.
+    Player(String),
 }
 
 impl Question {
-    /// `animals`, or `animals moose`.
+    /// The first words of what can be asked.
+    pub const FIRST: [&str; 2] = ["animals", "where"];
+
+    /// `animals`, `animals moose`, or `where` and the name or ID of a player.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut words = text.split_whitespace();
-        if words.next() != Some("animals") {
-            return Err("it only knows about animals".into());
+        let first = words.next();
+        let name = words.collect::<Vec<_>>().join(" ");
+        match first {
+            Some("animals") => {}
+            Some("where") if name.is_empty() => return Err("where who is? Add the name or ID of a player".into()),
+            Some("where") => {
+                let question = Self::Player(name);
+                let fits = question.text().len() < LONGEST as usize;
+                return if fits { Ok(question) } else { Err("that's too long for a name".into()) };
+            }
+            _ => return Err("it only knows about animals, and where players are".into()),
         }
-        let name = words.collect::<Vec<_>>().join(" ").to_lowercase();
+        let name = name.to_lowercase();
         if name.is_empty() {
             return Ok(Self::Animals);
         }
@@ -56,10 +71,11 @@ impl Question {
         })
     }
 
-    fn text(self) -> String {
+    fn text(&self) -> String {
         match self {
             Self::Animals => "animals".into(),
             Self::Where(kind) => format!("animals {}", kind.name()),
+            Self::Player(who) => format!("where {who}"),
         }
     }
 
@@ -73,6 +89,7 @@ impl Question {
                 };
                 asker.ask(find).map(|(near, far)| places(kind, &near, &far))
             }
+            Self::Player(who) => asker.ask(|sim| sim.whereabouts_of_all()).map(|all| player(&who, &all)),
         }
     }
 }
@@ -209,6 +226,28 @@ fn places(kind: Kind, near: &[Near], far: &[Far]) -> String {
     text
 }
 
+/// Where whoever has this name or ID is. Several can have the same name, and then it says who's who.
+fn player(who: &str, all: &[Whereabouts]) -> String {
+    // As it came: with one space between words.
+    let plain = |name: &str| name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let id = who.parse::<PlayerId>().ok();
+    let found: Vec<_> = all.iter().filter(|p| Some(p.id) == id || plain(&p.name) == plain(who)).collect();
+    if found.is_empty() {
+        let names: BTreeSet<_> = all.iter().map(|p| p.name.as_str()).collect();
+        let names = names.into_iter().collect::<Vec<_>>().join(", ");
+        let others = if names.is_empty() { "Nobody has yet.".into() } else { format!("These have: {names}") };
+        return format!("Nobody called {who} has played here. {others}\n");
+    }
+    let mut text = String::new();
+    for Whereabouts { id, name, at: [x, y, z], is_here, is_dead } in &found {
+        let is_here = if *is_here { "online" } else { "offline" };
+        let dead = if *is_dead { ", dead" } else { "" };
+        let id = if found.len() > 1 { format!("  ID {id}") } else { String::new() };
+        let _ = writeln!(text, "{name}: {x:.0} / {y:.0} / {z:.0}  {is_here}{dead}{id}");
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,10 +258,14 @@ mod tests {
     fn questions_are_understood_and_sent_as_they_were() {
         assert_eq!(Question::parse("animals\n"), Ok(Question::Animals));
         assert_eq!(Question::parse("animals Cave  Spider"), Ok(Question::Where(Kind::CaveSpider)));
-        for question in Kind::ALL.map(Question::Where).into_iter().chain([Question::Animals]) {
-            assert_eq!(Question::parse(&question.text()), Ok(question));
+        assert_eq!(Question::parse("where  Old Bear"), Ok(Question::Player("Old Bear".into())));
+        let longest = ["ÿ".repeat(taiga_sim::character::LONGEST_NAME), PlayerId(u128::MAX).to_string()];
+        let others = longest.map(Question::Player).into_iter().chain([Question::Animals]);
+        for question in Kind::ALL.map(Question::Where).into_iter().chain(others) {
             assert!(question.text().len() < LONGEST as usize);
+            assert_eq!(Question::parse(&question.text()), Ok(question));
         }
+        assert!(["where", &format!("where {}", "ÿ".repeat(50))].iter().all(|text| Question::parse(text).is_err()));
         assert!(Question::parse("animals unicorn").unwrap_err().contains("moose"));
         assert!(["", "GET / HTTP/1.1"].iter().all(|text| Question::parse(text).is_err()));
     }
@@ -259,6 +302,24 @@ mod tests {
     }
 
     #[test]
+    fn a_player_is_found_by_name_or_id() {
+        let one = |id, name: &str, is_here| Whereabouts {
+            id: PlayerId(id),
+            name: name.into(),
+            at: [12.4, 71.0, -8.0],
+            is_here,
+            is_dead: !is_here,
+        };
+        let all = [one(1 << 70, "Lamb", true), one(2 << 70, "Old  Bear", false), one(3 << 70, "lamb", false)];
+        assert_eq!(player("old bear", &all), "Old  Bear: 12 / 71 / -8  offline, dead\n");
+        assert_eq!(player(&all[0].id.to_string(), &all), "Lamb: 12 / 71 / -8  online\n");
+        let both = player("Lamb", &all);
+        assert!(both.lines().count() == 2 && both.contains(&format!("  ID {}\n", all[2].id)), "{both}");
+        assert_eq!(player("Elk", &all), "Nobody called Elk has played here. These have: Lamb, Old  Bear, lamb\n");
+        assert_eq!(player("Elk", &[]), "Nobody called Elk has played here. Nobody has yet.\n");
+    }
+
+    #[test]
     fn a_server_answers_while_nobody_is_there() {
         let host =
             Host::start(Start::Made(1), 1, 0, Guard::default(), MOST_PUBLIC, Advancements::default(), None).unwrap();
@@ -269,6 +330,8 @@ mod tests {
         let all = ask(port, Question::Animals).unwrap();
         assert!(Kind::ALL.iter().all(|kind| all.contains(&format!("\n{} ", kind.name()))), "{all}");
         assert!(ask(port, Question::Where(Kind::Moose)).unwrap().starts_with("moose: "));
+        let nobody = ask(port, Question::Player("Zoë".into())).unwrap();
+        assert!(nobody.starts_with("Nobody called Zoë "), "{nobody}");
         host.stopper()();
         host.wait().unwrap();
         assert_eq!(ask(port, Question::Animals), Err("the server didn't answer: it's stopping".into()));

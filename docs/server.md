@@ -14,11 +14,15 @@ They're in `taiga-server.json`, next to the world. Restart the server after chan
 | `whitelist` | `"friends.txt"` | A file with the ID of a player on each line, and a name after it if you like. Everyone copies theirs in the game, under “Join a server”. Changes to it work at once |
 | `port` | `24543` | TCP |
 | `metrics_port` | `24544` | For Prometheus, at `/metrics`. Anyone who can reach it can read it |
-| `ask_port` | `24545` | For `taiga-server animals`, only from the same machine |
+| `ask_port` | `24545` | For `taiga-server animals` and `where`, only from the same machine |
 | `max_players` | `8` | |
 | `public_waypoints` | `10` | How many waypoints each player can show everyone. `0` for none |
 | `advancements` | `"ours.json"` | A file with your own advancements, instead of those that come with the game: [how to write one](advancements.md) |
 | `opens` | `"2026-12-31T18:00:00Z"` | Whoever joins before then waits, and time stands still |
+
+## Where a player is
+
+On the machine where it runs, `taiga-server where Zoë` prints where the player with that name or ID is, or was when they left, as x / y / z. In a container, that's `docker exec NAME taiga-server where Zoë`. With another `ask_port`, add `--port` and that.
 
 ## What lives in it
 

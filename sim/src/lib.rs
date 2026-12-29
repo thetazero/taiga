@@ -181,7 +181,7 @@ pub const FAR_VIEW: i32 = 2048;
 pub use nearby::{Lookout, Nearby};
 pub use net::{Guard, LONGEST_PASSWORD, NOT_LISTED, PORT, Refusal, fits_password};
 pub use opening::{Crowd as Waiting, Opening, countdown};
-pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
+pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED, Whereabouts};
 pub use rules::Rules;
 pub use saplings::Stage;
 pub use save::{Save, Schematic, Snapshot};
