@@ -15,8 +15,9 @@ use super::{CHUNKS, KINDS, NONE_LEFT, Regions, SIDE, STEPS, YEAR_DAYS, chunk, in
 use crate::DAY;
 use crate::Flat;
 use crate::chunk::SIZE;
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use glam::Vec2;
+use std::collections::VecDeque;
 
 /// How a kind goes in herds.
 struct Habits {
@@ -92,6 +93,9 @@ const LOOKS: usize = 4;
 const STAYS: f32 = 0.2;
 /// How often it goes to one that's no nearer to where it's headed.
 const ASIDE: f32 = 0.25;
+
+/// Through how many regions a herd goes at most to get to where nothing is loaded.
+const FLEES: usize = 6;
 
 /// Whether a kind only lives in herds.
 pub(super) fn is_in_herds(kind: usize) -> bool {
@@ -288,6 +292,46 @@ impl Regions {
             self.herds[i].from = last;
         }
         true
+    }
+
+    /// The herd with this tag goes to the nearest region further south that none of is loaded, where it's only a number. If
+    /// there's no way to one, it stays in its region. Returns whether there is.
+    pub(crate) fn go_south(&mut self, tag: u32) -> bool {
+        let Some(i) = self.herds.iter().position(|h| h.tag == tag) else { return false };
+        let kind = self.herds[i].kind;
+        // Sheep keep to their mountains.
+        if habits(kind).long == 0 {
+            return false;
+        }
+        let Some(way) = self.way_south(kind, self.herds[i].at() as u32) else { return false };
+        let spot = self.find_spot(kind, way[way.len() - 1] as usize);
+        let herd = &mut self.herds[i];
+        herd.route.truncate(herd.along + 1);
+        herd.route.extend(&way);
+        herd.along = herd.route.len() - 1;
+        herd.from = std::mem::replace(&mut herd.spot, spot);
+        true
+    }
+
+    /// The regions on the way to that one, without the first.
+    fn way_south(&self, kind: usize, from: u32) -> Option<Vec<u32>> {
+        let mut ways = VecDeque::from([vec![from]]);
+        let mut seen = HashSet::from_iter([from]);
+        while let Some(way) = ways.pop_front() {
+            let here = way[way.len() - 1];
+            if self.nearer(here, from) > 0.0 && !self.loaded.contains_key(&(here as usize)) {
+                return Some(way[1..].to_vec());
+            }
+            if way.len() > FLEES {
+                continue;
+            }
+            for &(to, _) in self.all[here as usize].ways(kind) {
+                if self.is_high_enough(kind, to as usize) && seen.insert(to) {
+                    ways.push_back([&way[..], &[to]].concat());
+                }
+            }
+        }
+        None
     }
 
     /// How many of each herd are real, by its tag.
@@ -721,6 +765,25 @@ mod tests {
         };
         let (bare_here, alike, bare_there) = (goes_here(0.0, 0.7), goes_here(0.7, 0.7), goes_here(0.7, 0.0));
         assert!(bare_here < 40 && (60..140).contains(&alike) && bare_there > 160, "{bare_here} {alike} {bare_there}");
+    }
+
+    #[test]
+    fn a_herd_goes_south_past_all_regions_with_loaded_land_and_keeps_its_way_back() {
+        let mut world = strip(10.0);
+        let tag = world.herds[0].tag;
+        // The first and the second region from its own on are loaded in part.
+        for z in [SIDE - 1, SIDE] {
+            world.load(ChunkPos { x: 0, z }, |_| false);
+        }
+        assert!(world.go_south(tag));
+        let herd = &world.herds[0];
+        assert_eq!((herd.at(), &herd.route[..]), (200, &[0, 100, 200][..]));
+        assert_eq!(world.land_of(DEER, herd.spot), Some(200));
+        // From the southern end there's no way on.
+        (world.herds[0].route, world.herds[0].along) = (vec![1900], 0);
+        assert!(!world.go_south(tag) && world.herds[0].at() == 1900);
+        world.add_herd(SHEEP, 0, 10.0);
+        assert!(!world.go_south(world.herds[1].tag), "sheep stay in their mountains");
     }
 
     #[test]

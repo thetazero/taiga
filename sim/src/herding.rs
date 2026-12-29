@@ -4,6 +4,7 @@
 
 use crate::animals::{Animal, Kind};
 use crate::birds::Alarm;
+use crate::ecology::HUNGRY;
 use crate::hash::HashMap;
 use crate::paths::Aim;
 use crate::ranks::Sorts;
@@ -143,6 +144,26 @@ fn is_safe((here, room): (Flat, f32), danger: Flat, spot: Flat) -> bool {
     spot.distance(danger) > SAFE && (is_near(danger) || is_near(spot) || (spot - here).dot(here - danger) >= 0.0)
 }
 
+/// How a herd's real ones fare.
+#[derive(Default)]
+struct Hunger {
+    all: u32,
+    find_nothing: u32,
+    /// How full they are together.
+    food: f32,
+}
+
+impl Hunger {
+    /// Whether there's too little left to eat where they are.
+    fn is_bare(&self) -> bool {
+        self.find_nothing as f32 > MOVES_ON * self.all as f32
+    }
+
+    fn is_hungry(&self) -> bool {
+        self.food < HUNGRY * self.all as f32
+    }
+}
+
 impl Kind {
     /// Whether wild ones graze, go and run together. Geese have flocks.
     pub(crate) fn walks_in_herds(self) -> bool {
@@ -246,19 +267,30 @@ impl Sim {
         lost.into_iter().for_each(|tag| self.populations.move_on(tag, false));
     }
 
-    /// Herds go on from where they are once there's too little left to eat, to where there's more.
+    /// Herds go on from where they are once there's too little left to eat, to where there's more. Hungry ones don't look
+    /// around here any longer, wherever they are: they walk off south.
     pub(crate) fn move_herds_on(&mut self) {
-        let mut herds: HashMap<u32, (u32, u32)> = HashMap::default();
+        let mut herds: HashMap<u32, Hunger> = HashMap::default();
         for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
-            if let Some(tag) = animal.herd.filter(|tag| self.animals.herds.get(tag).is_some_and(|h| h.arrived)) {
-                let (all, hungry) = herds.entry(tag).or_default();
-                (*all, *hungry) = (*all + 1, *hungry + u32::from(animal.finds_nothing));
+            if let Some(tag) = animal.herd {
+                let herd = herds.entry(tag).or_default();
+                herd.all += 1;
+                herd.find_nothing += u32::from(animal.finds_nothing);
+                herd.food += animal.food;
             }
         }
-        let is_bare = |(all, hungry): (u32, u32)| hungry as f32 > MOVES_ON * all as f32;
-        let on: Vec<_> = herds.into_iter().filter(|h| is_bare(h.1)).map(|h| h.0).collect();
-        for tag in on {
-            self.populations.move_on(tag, true);
+        for (tag, hunger) in herds.into_iter().filter(|h| h.1.is_bare()) {
+            let Some(spot) = self.populations.regions().and_then(|regions| regions.herd_spot(tag)) else { continue };
+            let is_leaving = !self.world.is_loaded_at(spot.floor().as_ivec2());
+            let goes_south = hunger.is_hungry()
+                && !is_leaving
+                && self.populations.regions_mut().is_some_and(|regions| regions.go_south(tag));
+            if !goes_south {
+                if self.animals.herds.get(&tag).is_none_or(|herd| !herd.arrived) {
+                    continue;
+                }
+                self.populations.move_on(tag, true);
+            }
             // They look again where they get to.
             self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
                 (a.finds_nothing, a.looked[Aim::Meal as usize], a.looked_for) = (false, 0, (0, 0));
@@ -532,6 +564,29 @@ mod tests {
             spot(&sim) != first
         };
         assert_eq!([1, 3].map(&mut hungry), [false, true]);
+    }
+
+    #[test]
+    fn a_hungry_herd_goes_south_off_loaded_land_and_a_fed_one_to_another_spot_nearby() {
+        let goes = |food: f32| {
+            let (mut sim, tag) = walk(herd(3.0), 0.0, 0.0);
+            sim.gather_herds();
+            sim.animals.herds.get_mut(&tag).unwrap().arrived = true;
+            let is = |sim: &Sim| {
+                (
+                    sim.populations.regions().unwrap().herds[0].at(),
+                    sim.populations.regions().unwrap().herd_spot(tag).unwrap(),
+                )
+            };
+            let (region, spot) = is(&sim);
+            sim.animals.all.iter_mut().for_each(|a| (a.food, a.finds_nothing) = (food, true));
+            sim.move_herds_on();
+            let (next, to) = is(&sim);
+            assert_ne!(to, spot);
+            (next != region, !sim.world.is_loaded_at(to.floor().as_ivec2()) && (to - spot).y > 0.0)
+        };
+        assert_eq!(goes(0.5 * HUNGRY), (true, true));
+        assert!(!goes(1.0).0);
     }
 
     #[test]
