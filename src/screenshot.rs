@@ -33,6 +33,7 @@ use taiga_sim::kills::{Grip, Kill};
 use taiga_sim::nests::{Egg, Nest};
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
+use taiga_sim::skeletons::TALL;
 use taiga_sim::sleds::{Loaded, Puller, SledKind};
 use taiga_sim::spiders;
 use taiga_sim::tables::TABLE_SLOTS;
@@ -224,6 +225,8 @@ pub struct Options {
     animals_asleep: bool,
     /// Whether those are on whatever is highest there.
     animals_on_top: bool,
+    /// How far skeletons among those have risen from their bones, 0 to 1, for each of them.
+    skeletons_up: Vec<f32>,
     /// How far over the ground those are in the air, if they are.
     animals_up: Option<f32>,
     /// How fast those rise, if they're leaping out of the water.
@@ -413,8 +416,11 @@ impl Options {
                     });
                 }
                 "--dragons-laid" => options.dragons_laid = Some(value.parse().ok()?),
+                "--skeletons-up" => {
+                    options.skeletons_up = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                }
                 "--spiders-on" => options.spiders_on = value.parse().ok()?,
-                // Like `cold,1.5,0,-0.3,-1`.
+                // Like `cold,1.5,0,-0.3,-1`. Skeletons do it too, like `pick,0.4,0,0,1`.
                 "--dragons-attack" => {
                     let (strike, rest) = value.split_once(',')?;
                     let numbers: Vec<f32> = rest.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
@@ -1146,6 +1152,11 @@ pub fn take(options: &mut Options) {
             let up = sides.nth(options.spiders_on).unwrap_or(glam::Vec3::Y);
             animal = spiders::put_at(&sim.world, animal.pos.floor().as_ivec3(), up, animal.life);
             animal.yaw = yaw.to_radians();
+        }
+        if kind == Kind::Skeleton {
+            let before = sim.animals.all.iter().filter(|a| a.kind == kind).count();
+            animal.stands = TALL * options.skeletons_up.get(before).copied().unwrap_or(1.0);
+            animal.attack = options.dragons_attack;
         }
         if kind == Kind::IceDragon {
             animal.life = Life::aged(options.dragons_age.unwrap_or(100.0));

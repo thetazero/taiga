@@ -142,6 +142,8 @@ fn is_felt(by: &str) -> bool {
 fn budges(animal: &Animal) -> f32 {
     match animal.kind {
         Kind::Bear | Kind::Moose => 0.4,
+        // It means to get to whoever hits it.
+        Kind::Skeleton => 0.3,
         Kind::IceDragon => 0.4 / animal.life.size(animal.kind),
         _ => 1.0,
     }

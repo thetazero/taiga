@@ -2,13 +2,17 @@
 
 use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box};
+use crate::models::Model;
 use crate::textures::{self, BONES, FUR, PALE_GLOW};
-use glam::{Mat3, Vec3};
-use std::f32::consts::FRAC_PI_2;
+use glam::{Mat3, Quat, Vec3};
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4};
 use taiga_sim::dragons::Attack;
-use taiga_sim::metal::Metal;
+use taiga_sim::metal::{Metal, Tool};
 use taiga_sim::skeletons::TALL;
-use taiga_sim::{Animal, Block};
+use taiga_sim::{Animal, Item};
+
+/// What it holds, which looks as it does in a player's hand.
+const PICK: Item = Item::Tool(Tool::Pick, Metal::Iron);
 
 type Bone = ([f32; 3], [f32; 3]);
 
@@ -55,13 +59,8 @@ const ARM: [Bone; 3] = [
 const CORE: Bone = ([-0.08, 1.06, -0.065], [0.08, 1.21, -0.01]);
 /// The lamp on its helmet, which is out.
 const LAMP: Bone = ([-0.045, 1.71, -0.205], [0.045, 1.785, -0.16]);
-/// In its right hand, pointing ahead: the handle, and the head in three parts, of which the outer ones are thinner.
-const PICKAXE: [Bone; 4] = [
-    ([-0.28, 0.7, -0.62], [-0.24, 0.74, 0.16]),
-    ([-0.295, 0.6, -0.68], [-0.225, 0.84, -0.6]),
-    ([-0.28, 0.84, -0.66], [-0.24, 0.99, -0.61]),
-    ([-0.28, 0.45, -0.66], [-0.24, 0.6, -0.61]),
-];
+/// Where its right hand is.
+const HAND: Vec3 = Vec3::new(-0.26, 0.72, 0.0);
 /// How far the arm with the pickaxe is raised, in radians, and how far as a blow is about to come down, and once it has.
 const HOLDS: f32 = 0.5;
 const BLOW: [f32; 2] = [2.7, 0.25];
@@ -81,30 +80,84 @@ fn raised(blow: Option<Attack>) -> f32 {
     }
 }
 
+/// How far through getting up the glow is where it belongs, 0 to 1, and how long each bone takes to join it.
+const LIFTS: f32 = 0.35;
+const JOINS: f32 = 0.35;
+/// How a long bone lies in the heap.
+const FLAT: Quat = Quat::from_xyzw(0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2);
+
+fn smooth(part: f32) -> f32 {
+    let part = part.clamp(0.0, 1.0);
+    part * part * (3.0 - 2.0 * part)
+}
+
+/// How far a bone that belongs this high has come from the heap to its place, 0 to 1, as the skeleton is `up` so far. The lowest
+/// go first.
+fn joined(height: f32, up: f32) -> f32 {
+    let starts = 0.15 + (1.0 - 0.15 - JOINS) * (height / TALL).clamp(0.0, 1.0);
+    smooth((up - starts) / JOINS)
+}
+
+/// A bone on its way between the heap and where it belongs.
+struct Joins {
+    lies: Vec3,
+    middle: Vec3,
+    tumbled: Quat,
+    part: f32,
+}
+
+impl Joins {
+    fn new((min, max): Bone, pose: &dyn Fn(Vec3) -> Vec3, up: f32) -> Self {
+        let (min, max) = (Vec3::from(min), Vec3::from(max));
+        let still = (min + max) / 2.0;
+        // What's on its head comes along with it.
+        let of_head = min.y >= SKULL[1].0[1];
+        let still = if of_head { (Vec3::from(SKULL[0].0) + Vec3::from(SKULL[0].1)) / 2.0 } else { still };
+        // Anywhere around, but the same each time.
+        let around = still.dot(Vec3::new(37.0, 91.0, 53.0));
+        let lies = Vec3::new(around.sin() * 0.3, 0.1 + 0.08 * (around * 1.7).sin().abs(), (around * 2.3).cos() * 0.3);
+        let is_long = !of_head && max.y - min.y > 0.2;
+        let tumbled = Quat::from_rotation_y(around) * if is_long { FLAT } else { Quat::IDENTITY };
+        Self { lies, middle: pose(still), tumbled, part: joined(still.y, up) }
+    }
+
+    fn at(&self, p: Vec3) -> Vec3 {
+        if self.part >= 1.0 {
+            return p;
+        }
+        let turned = self.tumbled.slerp(Quat::IDENTITY, self.part);
+        self.lies.lerp(self.middle, self.part) + turned * (p - self.middle)
+    }
+}
+
 pub fn paint_one(out: &mut Vec<Vertex>, lights: &Lights, skeleton: &Animal, t: f32) {
     let pos = skeleton.previous_pos.lerp(skeleton.pos, t).raw();
     let lit = Lit { shade: 0.9, level: lights.at(pos + Vec3::Y) };
     // It gets up from the ground, and falls onto its side.
     let fallen = if skeleton.is_dead() { (skeleton.dead_for / 0.5).min(1.0).powi(2) } else { 0.0 };
     let turn = Mat3::from_rotation_y(-skeleton.yaw) * Mat3::from_rotation_z(-fallen * FRAC_PI_2 * skeleton.falls_to());
-    let up = Vec3::new(1.0, (skeleton.stands / TALL).clamp(0.05, 1.0), 1.0) * skeleton.life.size(skeleton.kind);
-    let place = |p: Vec3| pos + Vec3::Y * 0.12 * fallen + turn * (p * up);
-    let mut add = |(min, max): Bone, layer: u16, place: &dyn Fn(Vec3) -> Vec3| {
-        add_box(out, min.into(), max.into(), layer, lit, place);
+    let (size, up) = (skeleton.life.size(skeleton.kind), skeleton.stands / TALL);
+    let place = |p: Vec3| pos + Vec3::Y * 0.12 * fallen + turn * (p * size);
+    // `pose` is where a part is on one that's up, from where it is as it stands still.
+    let mut add = |(min, max): Bone, layer: u16, pose: &dyn Fn(Vec3) -> Vec3| {
+        let joins = Joins::new((min, max), pose, up);
+        add_box(out, min.into(), max.into(), layer, lit, |p| place(joins.at(pose(p))));
     };
+    let still = |p: Vec3| p;
     let iron = textures::metal(Metal::Iron);
-    BODY.into_iter().chain(SKULL).for_each(|bone| add(bone, BONES, &place));
-    HELMET.into_iter().for_each(|part| add(part, iron, &place));
-    add(LAMP, FUR[4], &place);
+    BODY.into_iter().chain(SKULL).for_each(|bone| add(bone, BONES, &still));
+    HELMET.into_iter().for_each(|part| add(part, iron, &still));
+    add(LAMP, FUR[4], &still);
     // Its eyes and its nose.
-    add(HOLES[2], FUR[4], &place);
+    add(HOLES[2], FUR[4], &still);
     if skeleton.is_dead() {
-        HOLES[..2].iter().for_each(|&hole| add(hole, FUR[4], &place));
+        HOLES[..2].iter().for_each(|&hole| add(hole, FUR[4], &still));
     }
 
     let pace = skeleton.velocity.with_y(0.0).length();
     let swing = (skeleton.walked * 3.0).sin() * (pace * 0.2).min(0.6);
     let pick = raised(skeleton.attack);
+    let mut pick_at = None;
     for side in [-1.0, 1.0] {
         let mirrored = |(min, max): Bone| {
             if side > 0.0 { (min, max) } else { ([-max[0], min[1], min[2]], [-min[0], max[1], max[2]]) }
@@ -112,18 +165,31 @@ pub fn paint_one(out: &mut Vec<Vertex>, lights: &Lights, skeleton: &Animal, t: f
         let arm = if side < 0.0 { pick } else { -swing };
         for (bones, joint, angle) in [(LEG, HIP, side * swing), (ARM, SHOULDER, arm)] {
             let (swings, joint) = (Mat3::from_rotation_x(angle), Vec3::Y * joint);
-            let place = |p: Vec3| place(joint + swings * (p - joint));
-            bones.into_iter().for_each(|bone| add(mirrored(bone), BONES, &place));
+            let pose = |p: Vec3| joint + swings * (p - joint);
+            bones.into_iter().for_each(|bone| add(mirrored(bone), BONES, &pose));
             if side < 0.0 && joint.y == SHOULDER {
-                let wood = textures::layer(Block::SpruceLog, 0);
-                PICKAXE.into_iter().zip([wood, iron, iron, iron]).for_each(|(part, layer)| add(part, layer, &place));
+                pick_at = Some((joint, swings));
             }
         }
     }
+    if let Some((joint, swings)) = pick_at {
+        // As players hold one, with the point to the front.
+        let ahead = Mat3::from_rotation_x(-FRAC_PI_2);
+        let on_its_side = Mat3::from_rotation_y(FRAC_PI_2);
+        let held = swings * ahead * on_its_side.transpose() * Mat3::from_rotation_z(FRAC_PI_4) * 0.65;
+        let hand = joint + swings * (HAND + Vec3::NEG_Z * 0.3 - joint);
+        // It's the last to come.
+        let joins = Joins { lies: Vec3::new(0.2, 0.1, -0.3), middle: hand, tumbled: FLAT, part: joined(TALL, up) };
+        Model::of(PICK).paint(out, lit, |p| place(joins.at(hand + held * p)));
+    }
     if !skeleton.is_dead() {
         let glow = Lit { shade: 1.0, level: Level::PALE };
-        for (min, max) in [CORE, HOLES[0], HOLES[1]] {
-            add_box(out, min.into(), max.into(), PALE_GLOW, glow, place);
+        // It rises first, and pulls the bones after it.
+        let sunk = Vec3::Y * (1.0 - smooth(up / LIFTS)) * (CORE.0[1] - 0.1);
+        add_box(out, CORE.0.into(), CORE.1.into(), PALE_GLOW, glow, |p| place(p - sunk));
+        for (min, max) in [HOLES[0], HOLES[1]] {
+            let joins = Joins::new(SKULL[0], &still, up);
+            add_box(out, min.into(), max.into(), PALE_GLOW, glow, |p| place(joins.at(p)));
         }
     }
 }
@@ -139,5 +205,16 @@ mod tests {
         let (lasts, lands, _) = Strike::Pick.times();
         assert!(at(0.1) > HOLDS && at(lands - 0.15) > 2.0 && at(lands) < HOLDS);
         assert!((at(0.0) - HOLDS).abs() < 1e-5 && (at(lasts) - HOLDS).abs() < 1e-5);
+    }
+
+    #[test]
+    fn bones_come_from_the_heap_one_by_one_from_the_feet_up() {
+        assert!((0..=10).all(|i| joined(0.18 * i as f32, 0.0) == 0.0 && joined(0.18 * i as f32, 1.0) == 1.0));
+        assert!(joined(0.0, 0.5) == 1.0 && joined(TALL, 0.5) == 0.0);
+        let still = |p: Vec3| p;
+        for bone in BODY.into_iter().chain(LEG).chain(ARM).chain(SKULL) {
+            let middle = (Vec3::from(bone.0) + Vec3::from(bone.1)) / 2.0;
+            assert!(Joins::new(bone, &still, 0.0).at(middle).y < 0.6, "{bone:?} isn't in the heap");
+        }
     }
 }

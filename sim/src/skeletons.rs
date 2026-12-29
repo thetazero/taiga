@@ -25,14 +25,16 @@ pub(crate) const SIZE: (f32, f32) = (0.6, TALL);
 pub(crate) const SPEED: f32 = 4.8;
 /// How much health its pickaxe takes, how far that reaches from its middle, in blocks, and how near it gets before it strikes.
 /// See `Strike::times` for how long that takes.
-pub(crate) const PICK: f32 = 22.0;
+pub(crate) const PICK: f32 = 28.0;
 pub(crate) const REACH: f32 = 2.1;
-const STRIKES_FROM: f32 = 1.6;
+const STRIKES_FROM: f32 = 2.2;
+/// How fast it steps into a blow, in blocks per second, for as long as it turns after someone.
+const STEPS_IN: f32 = 2.2;
 /// For how much of the time until a blow comes down it still turns after someone, 0 to 1.
 const AIMS: f32 = 0.6;
 /// For how many seconds it reels when it's hit, and in how many it doesn't again: or hitting fast would keep it from ever striking.
 const REELS: f32 = 0.35;
-const STEADIES: f32 = 2.2;
+const STEADIES: f32 = 3.5;
 /// How close it comes to whom it's after.
 const BESIDE: f32 = 0.8;
 /// How far off a heap of bones hears someone, of how far they're heard. So those who sneak by don't wake it.
@@ -40,7 +42,7 @@ const HEARS: f32 = 0.8;
 /// How far it can be from whom it's after, in blocks.
 const FOLLOWS: f32 = 32.0;
 /// How many seconds it takes to rise, and for how many it waits for someone to come back.
-const RISES: f32 = 1.2;
+const RISES: f32 = 1.8;
 const WAITS: f32 = 8.0;
 
 /// Whether someone who makes this much noise, in blocks, wakes a heap that's this far off.
@@ -128,7 +130,13 @@ impl Sim {
         living: &[Creature],
         others: &[(u32, Point)],
     ) -> Vec<(Victim, Harm)> {
-        skeleton.stands = (skeleton.stands + TALL * TICK / RISES).min(TALL);
+        let foe = skeleton.picks(players.iter().chain(living), FOLLOWS, |_| true).copied();
+        let sinks = foe.is_none() && skeleton.until_turn <= 0.0;
+        let rises = if sinks { -TICK } else { TICK } * TALL / RISES;
+        skeleton.stands = (skeleton.stands + rises).clamp(0.0, TALL);
+        if sinks && skeleton.stands <= 0.0 {
+            self.fall_apart(skeleton);
+        }
         skeleton.until_attack = (skeleton.until_attack - TICK).max(0.0);
         if skeleton.since_hit <= 0.0 && skeleton.until_attack <= 0.0 {
             (skeleton.until_attack, skeleton.attack) = (STEADIES, None);
@@ -137,16 +145,12 @@ impl Sim {
             skeleton.step(&self.world, Vec3::ZERO, false);
             return Vec::new();
         }
-        let foe = skeleton.picks(players.iter().chain(living), FOLLOWS, |_| true).copied();
         if let Some(attack) = skeleton.attack {
             return self.swing(skeleton, attack, foe, players.iter().chain(living));
         }
         let Some(foe) = foe else {
             skeleton.step(&self.world, Vec3::ZERO, false);
             skeleton.until_turn -= TICK;
-            if skeleton.until_turn <= 0.0 {
-                self.fall_apart(skeleton);
-            }
             return Vec::new();
         };
         skeleton.until_turn = WAITS;
@@ -180,11 +184,14 @@ impl Sim {
     ) -> Vec<(Victim, Harm)> {
         let (lasts, lands, _) = attack.strike.times();
         let mut now = Attack { time: attack.time + TICK, ..attack };
+        let mut on = Vec3::ZERO;
         if let Some(foe) = foe.filter(|_| now.time < lands * AIMS) {
-            now.way = (foe.pos - skeleton.pos).with_y(0.0).normalize_or(now.way);
+            let to = (foe.pos - skeleton.pos).with_y(0.0);
+            now.way = to.normalize_or(now.way);
+            on = if to.length() > BESIDE { now.way * STEPS_IN } else { Vec3::ZERO };
         }
         skeleton.turn_to(now.way);
-        skeleton.step(&self.world, Vec3::ZERO, false);
+        skeleton.step(&self.world, on, false);
         skeleton.attack = Some(now).filter(|a| a.time < lasts);
         if !(attack.time < lands && now.time >= lands) {
             return Vec::new();
@@ -260,7 +267,7 @@ mod tests {
     #[test]
     fn it_takes_a_few_blows_either_way() {
         let hits = |metal| hits_to_kill(Kind::Skeleton, Item::Tool(Tool::Sword, metal));
-        assert!((2..=8).contains(&hits(Metal::Copper)) && hits(Metal::Iron) <= hits(Metal::Copper));
+        assert!((4..=9).contains(&hits(Metal::Copper)) && hits(Metal::Iron) <= hits(Metal::Copper));
         assert!((4..=6).contains(&((100.0 / PICK).ceil() as u32)));
     }
 
@@ -270,7 +277,7 @@ mod tests {
         assert!(!is_ahead(Vec3::X, Vec3::Z) && !is_ahead(Vec3::X, Vec3::NEG_X));
         let (lasts, lands, _) = Strike::Pick.times();
         // Walking backward.
-        assert!(STRIKES_FROM + 4.5 * lands > REACH + 0.5);
+        assert!(STRIKES_FROM + 4.5 * lands - STEPS_IN * lands * AIMS > REACH + 0.5);
         assert!(lasts - lands > 0.5, "that's when to hit it");
     }
 
@@ -371,5 +378,21 @@ mod tests {
         let (mut sim, middle) = crypt();
         sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(3.5, 0.01, 0.5));
         assert!(wait(&mut sim, 10.0, |sim| sim.vitals.health < 95.0));
+    }
+
+    /// Swinging whenever they can is not enough: they have to step back too.
+    #[test]
+    fn standing_and_swinging_gets_one_hurt() {
+        let (mut sim, _) = hunted(5.5);
+        sim.inventory.add(Item::Tool(Tool::Sword, Metal::Iron), 1);
+        for _ in 0..(12.0 / TICK) as u32 {
+            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+            let Some(it) = sim.animals.all.first().filter(|a| !a.is_dead()) else { break };
+            let to = it.middle() - (sim.player.pos + Vec3::Y * 1.6);
+            (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), (to.y / to.length()).asin());
+            sim.tick(&Input { dig: true, ..Input::default() });
+        }
+        println!("left {} of theirs, {} of its", sim.vitals.health, sim.animals.all.first().map_or(0.0, |a| a.health));
+        assert!((1.0..80.0).contains(&sim.vitals.health), "{}", sim.vitals.health);
     }
 }

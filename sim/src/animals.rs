@@ -284,7 +284,7 @@ kinds! {
     // Its long legs step right through snow.
     Moose = 27, "moose",               (0.95, 2.45), 110.0, 100.0, 9.5, 0.8, 0.012, 10;
     // Undead: see `skeletons`.
-    Skeleton = 28, "skeleton miner", skeletons::SIZE, 60.0, 0.0, skeletons::SPEED, 1.0, 0.04, 4;
+    Skeleton = 28, "skeleton miner", skeletons::SIZE, 150.0, 0.0, skeletons::SPEED, 1.0, 0.04, 4;
 }
 
 impl Kind {
