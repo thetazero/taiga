@@ -1,6 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::{Block, Input, Item, Player, Point, Sim};
+use taiga_sim::{Block, Input, Item, Metal, Player, Point, Sim, Tool};
 
 const UP: Input = Input { walk: Vec2::Y, ..IDLE };
 const IDLE: Input =
@@ -96,4 +96,49 @@ fn ladders_catch_those_who_fall() {
     assert!(lands(&sim) > 20.0);
     (0..5).for_each(|y| sim.world.set(feet + IVec3::Y * y, Block::Ladder));
     assert!(lands(&sim) < 4.0, "{}", lands(&sim));
+}
+
+/// Up a face of granite with earth and snow on top, along it, and down again, with a pick in each hand.
+#[test]
+fn faces_are_climbed_with_a_pick_in_each_hand() {
+    let (mut sim, feet) = by_wall();
+    for (x, z) in (-5..=5).flat_map(|x| (-10..0).map(move |z| (x, z))) {
+        (0..4).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Granite));
+        sim.world.set(feet + IVec3::new(x, 4, z), Block::Dirt);
+        sim.world.set(feet + IVec3::new(x, 5, z), Block::Snow3);
+    }
+    let pick = Item::Tool(Tool::ClimbingPick, Metal::Copper);
+    let (hold, up) = (Input { use_held: true, ..IDLE }, Input { use_held: true, ..UP });
+    let went = |sim: &Sim| sim.player.pos - Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    // One isn't enough.
+    sim.inventory.add(pick, 1);
+    ticks(&mut sim, 60, up);
+    assert!(went(&sim).y < 0.1, "{}", went(&sim));
+    sim.inventory.swap_hands();
+    sim.inventory.add(pick, 1);
+    assert!(sim.inventory.holds(pick) && sim.inventory.off_hand() == Some(pick));
+
+    ticks(&mut sim, 150, up);
+    let climbed = went(&sim).y;
+    assert!((1.5..2.5).contains(&climbed), "{climbed}");
+    // They stay there, and dig nothing.
+    ticks(&mut sim, 30, hold);
+    let held = went(&sim);
+    ticks(&mut sim, 60, Input { dig: true, ..hold });
+    assert!(went(&sim).distance(held) < 0.02 && sim.hands.digging().is_none(), "{held} {}", went(&sim));
+    // Along it, and no further than it goes.
+    ticks(&mut sim, 90, Input { walk: Vec2::X, ..hold });
+    assert!((1.0..1.6).contains(&(went(&sim).x - held.x)) && (went(&sim).y - held.y).abs() < 0.05, "{}", went(&sim));
+    ticks(&mut sim, 420, Input { walk: Vec2::X, ..hold });
+    assert!((went(&sim).x - 5.0).abs() < 0.6 && (went(&sim).y - held.y).abs() < 0.05, "{}", went(&sim));
+    ticks(&mut sim, 60, Input { walk: Vec2::NEG_Y, ..hold });
+    assert!((0.6..1.1).contains(&(held.y - went(&sim).y)), "{}", went(&sim));
+    let worn = sim.inventory.condition(pick).expect("it wears");
+    assert!(worn < 1.0 && worn > 0.9, "{worn}");
+    // Whoever lets go falls.
+    ticks(&mut sim, 60, IDLE);
+    assert!(sim.player.on_ground && went(&sim).y < 0.1);
+
+    ticks(&mut sim, 480, up);
+    assert!(sim.player.on_ground && went(&sim).y > 4.9, "{}", went(&sim));
 }

@@ -690,6 +690,7 @@ impl Sim {
         }
         if self.walks() {
             for step in &steps {
+                self.player.grips = step.input.use_held;
                 match step.went.filter(|w| w.1 == self.moves && w.0.is_finite()) {
                     // Each player's own computer knows best, or they'd be put back again and again when it's slow to
                     // tell.
@@ -707,6 +708,7 @@ impl Sim {
             self.moves += 1;
         }
         (self.player.previous_pos, self.player.previous_rise) = (from, risen);
+        self.wear_picks();
         (self.player.fell, self.player.crashed) = (fell, crashed);
         self.left_at = Some((self.player.pos, self.player.velocity));
         // What they do with their hands comes later in the tick.

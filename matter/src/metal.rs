@@ -14,10 +14,13 @@ pub enum Tool {
     Knife,
     /// There's none of stone.
     Sword,
+    /// One in each hand holds on to rock faces: see `climbing`. There's none of stone.
+    ClimbingPick,
 }
 
 impl Tool {
-    pub const ALL: [Self; 7] = [Tool::Axe, Tool::Pick, Tool::Shovel, Tool::Hoe, Tool::Spear, Tool::Knife, Tool::Sword];
+    pub const ALL: [Self; 8] =
+        [Tool::Axe, Tool::Pick, Tool::Shovel, Tool::Hoe, Tool::Spear, Tool::Knife, Tool::Sword, Tool::ClimbingPick];
 
     /// The one of stone.
     pub fn of_stone(self) -> Option<Item> {
@@ -28,7 +31,7 @@ impl Tool {
             Tool::Hoe => Item::Hoe,
             Tool::Spear => Item::Spear,
             Tool::Knife => Item::Knife,
-            Tool::Sword => return None,
+            Tool::Sword | Tool::ClimbingPick => return None,
         })
     }
 
@@ -37,7 +40,7 @@ impl Tool {
         match self {
             Tool::Axe | Tool::Pick => 3,
             Tool::Hoe | Tool::Sword => 2,
-            Tool::Shovel | Tool::Spear | Tool::Knife => 1,
+            Tool::Shovel | Tool::Spear | Tool::Knife | Tool::ClimbingPick => 1,
         }
     }
 
@@ -45,11 +48,11 @@ impl Tool {
         match self {
             Tool::Axe | Tool::Pick | Tool::Shovel | Tool::Hoe => 2,
             Tool::Spear => 3,
-            Tool::Knife | Tool::Sword => 1,
+            Tool::Knife | Tool::Sword | Tool::ClimbingPick => 1,
         }
     }
 
-    /// How often one of stone can be used, or for a sword, half of what a copper one can.
+    /// How often one of stone can be used, or for what there's none of, half of what a copper one can.
     fn lasts(self) -> u32 {
         match self {
             // Two or three trees.
@@ -61,6 +64,8 @@ impl Tool {
             // Strokes: about five deer.
             Tool::Knife => 100,
             Tool::Sword => 30,
+            // Blocks climbed: a copper pair gets up a mountain and down again.
+            Tool::ClimbingPick => 100,
         }
     }
 }
@@ -104,6 +109,7 @@ macro_rules! metals {
                         (Metal::$metal, Tool::Spear) => concat!($name, " spear"),
                         (Metal::$metal, Tool::Knife) => concat!($name, " knife"),
                         (Metal::$metal, Tool::Sword) => concat!($name, " sword"),
+                        (Metal::$metal, Tool::ClimbingPick) => concat!($name, " climbing pick"),
                     )*
                 }
             }

@@ -529,6 +529,14 @@ impl Sim {
     pub(crate) fn use_hands_as(&mut self, input: &Input, did: &Did, from: Motion, ago: u32) {
         self.eat(input);
         self.hands.swing = go_on(self.hands.swing);
+        // Both are busy.
+        if self.player.is_on_face() {
+            (self.hands.arm.dig_held, self.hands.use_held) = (input.dig, input.use_held);
+            self.hands.stop_digging();
+            self.hands.needs = None;
+            self.hands.arm.keep_swinging(false);
+            return;
+        }
         // Or it would keep them from hitting with what they hold by now.
         if self.inventory.held() != Some(Item::FishingRod) {
             self.take_in_line();
@@ -1003,8 +1011,8 @@ impl Sim {
     /// rather than held. Only this decides it: `use_held` does it, and a client goes by it to place blocks ahead of the server.
     /// The first of these that there is comes first.
     fn click(&self, target: Option<Target>, pressed: bool) -> Option<Click> {
-        // Any click only pulls that out. See `use_hands`.
-        if self.line.is_some() {
+        // Any click only pulls that out, and only holds on to a face. See `use_hands`.
+        if self.line.is_some() || self.player.is_on_face() {
             return None;
         }
         let flour_at_water = || self.inventory.held() == Some(Item::Flour) && self.looks_at_water();

@@ -1,4 +1,4 @@
-//! Ladders, and what they hang on.
+//! Ladders, what they hang on, and what's climbed without any.
 
 use crate::Block;
 use crate::block::WAYS;
@@ -29,12 +29,28 @@ impl Block {
     pub fn holds_ladder(self) -> bool {
         self.is_wall() && self != Block::Snow
     }
+
+    /// Whether climbing picks hold in it: rock, bricks, ice, and the earth and packed snow that faces end in at the top. They
+    /// don't in what's loose, nor in anything of wood.
+    pub fn holds_picks(self) -> bool {
+        let is_firm = self.is_ground() && self != Block::Gravel;
+        self.is_wall() && (is_firm || self.is_bricks() || self.is_ice() || self == Block::PackedSnow)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::wood::Wood;
+
+    #[test]
+    fn picks_hold_in_what_is_hard() {
+        let hard = [Block::Granite, Block::CopperOre, Block::Ice, Block::StoneBricks, Block::Dirt, Block::PackedSnow];
+        assert!(hard.into_iter().all(Block::holds_picks));
+        let others =
+            [Block::Air, Block::Gravel, Block::Snow, Block::Planks, Block::SpruceLog, Block::Glass, Block::Water];
+        assert!(!others.into_iter().any(Block::holds_picks));
+    }
 
     #[test]
     fn ladders_know_their_wall() {

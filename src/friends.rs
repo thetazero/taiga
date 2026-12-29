@@ -204,7 +204,8 @@ impl Pose {
     /// Be on a ladder instead, as far as they hold on to it. They look this way, and hands may be `busy`, 0 to 1.
     fn climb(&mut self, hold: &Hold, yaw: f32, busy: [f32; 2]) {
         let (firm, feet) = (climbing::smooth(hold.firm), self.pos.y);
-        let middle = hold.top.near(self.pos) - hold.on.as_vec3() * CLIMBS_OUT;
+        let at = self.pos;
+        let middle = climbing::ahead(hold, at) - hold.on.as_vec3() * CLIMBS_OUT;
         self.pos = self.pos.lerp(middle.with_y(feet), firm);
         let turns = angle(climbing::yaw(hold) - yaw) * firm;
         self.turn = Mat3::from_rotation_y(PI - yaw - turns);
@@ -212,7 +213,7 @@ impl Pose {
         self.glances = (-turns).clamp(-GLANCES, GLANCES) * (1.0 - busy[0].max(busy[1]));
         self.crouched *= 1.0 - firm;
         for (i, side) in [(0, -1.0), (1, 1.0)] {
-            let (up, off) = climbing::hand(hold, feet, HANDS_UP, i == 1);
+            let (up, off) = climbing::hand(hold, at, HANDS_UP, i == 1);
             let hand = Vec3::new(side * climbing::HANDS_APART, up, CLIMBS_OUT - climbing::HAND_OUT - off);
             let way = hand - Vec3::new(side * HANDS.0, SHOULDERS, 0.0);
             let (raised, inward) = reaches(way * Vec3::new(side, 1.0, 1.0));
@@ -222,7 +223,7 @@ impl Pose {
             self.arms_long[i] = mix(1.0, way.length() / (SHOULDERS - HANDS.1), grips);
             self.grips[i] = grips;
 
-            let (under, off) = climbing::goes(feet, i == 1);
+            let (under, off) = climbing::goes(climbing::climbed(hold, at), i == 1);
             let way = Vec3::new(0.0, FEET_UP - under - HIPS, FEET_OUT - off);
             self.legs[i] = mix(self.legs[i], reaches(way).0, firm);
             self.legs_long[i] = mix(1.0, way.length() / HIPS, firm);
@@ -523,7 +524,7 @@ mod tests {
     fn hands_and_feet_are_on_the_ladder() {
         for on in FLAT_SIDES {
             let wall = Vec3::new(3.5, 9.0, 7.5) + on.as_vec3() * 0.5;
-            let hold = Hold { top: wall.into(), on, firm: 1.0 };
+            let hold = Hold { top: wall.into(), on, firm: 1.0, picks: false };
             for feet in (0..160).map(|i| 5.0 + i as f32 / 40.0) {
                 let mut pose = Pose { pos: Vec3::new(3.3, feet, 7.6), ..Pose::STANDS };
                 pose.climb(&hold, 2.0, [0.0; 2]);

@@ -47,6 +47,8 @@ const CLIMBS_UP: f32 = 1.9;
 const CLIMBS_AWAY: f32 = 0.6;
 /// How far from the middle of the ladder they are, in blocks, which is less than others see, or they'd be out of view.
 const CLIMBS_APART: f32 = 0.13;
+/// The same with picks, which take more room.
+const PICKS_APART: f32 = 0.25;
 /// How far up and down from the middle of the view they get at most, for each block away.
 const IN_VIEW: f32 = 0.6;
 /// Where an empty off-hand comes up from, next to where it would hold something.
@@ -106,19 +108,20 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
     out
 }
 
-/// Where an empty hand holds on to a ladder, in front of the rung that's seen there, and how far it does, 0 to 1. The left
-/// one is a mirror image. Those who look away from the ladder don't see it.
+/// Where an empty hand holds on to a ladder, in front of the rung that's seen there, or one with a pick to a face, and how
+/// far it does, 0 to 1. The left one is a mirror image. Those who look away from what they climb don't see it.
 fn grip(sim: &Sim, is_left: bool, wider: f32, t: f32) -> Option<(Vec3, f32)> {
     let holds = if is_left { sim.inventory.off_hand() } else { sim.inventory.held() };
-    let hold = sim.player.hold.as_ref().filter(|_| holds.is_none())?;
+    let hold = sim.player.hold.as_ref().filter(|hold| holds.is_none() || hold.picks)?;
     let faces = (climbing::yaw(hold) - sim.player.facing(t)).cos();
     let firm = climbing::smooth(hold.firm) * climbing::smooth(((faces - 0.2) / 0.4).clamp(0.0, 1.0));
-    let feet = sim.player.previous_pos.lerp(sim.player.pos, t).y;
+    let feet = sim.player.previous_pos.lerp(sim.player.pos, t).raw();
     // How far off the ladder it is can't be seen, and this close by it would swing far aside.
     let (up, _) = climbing::hand(hold, feet, CLIMBS_UP, is_left);
     let (on, side) = (hold.on.as_vec3(), if is_left { -1.0 } else { 1.0 });
-    let at = hold.top + on.cross(Vec3::Y) * side * CLIMBS_APART + on * -climbing::HAND_OUT;
-    let seen = from_eye(sim, at.with_y(feet + up) - sim.eye(t), wider, t) * Vec3::new(side, 1.0, 1.0);
+    let apart = if hold.picks { PICKS_APART } else { CLIMBS_APART };
+    let at = climbing::ahead(hold, feet) + on.cross(Vec3::Y) * side * apart + on * -climbing::HAND_OUT;
+    let seen = from_eye(sim, Point::from(at.with_y(feet.y + up)) - sim.eye(t), wider, t) * Vec3::new(side, 1.0, 1.0);
     (firm > 0.0).then(|| (in_view(seen), firm))
 }
 
@@ -133,8 +136,8 @@ fn in_view(seen: Vec3) -> Vec3 {
 /// How far a hand that holds something is moved as its owner climbs. The left one is a mirror image.
 fn sways(sim: &Sim, is_left: bool, t: f32) -> Vec3 {
     let Some(hold) = &sim.player.hold else { return Vec3::ZERO };
-    let feet = sim.player.previous_pos.lerp(sim.player.pos, t).y;
-    let (under, off) = climbing::goes(feet, !is_left);
+    let at = sim.player.previous_pos.lerp(sim.player.pos, t).raw();
+    let (under, off) = climbing::goes(climbing::climbed(hold, at), !is_left);
     Vec3::new(0.0, 0.25 - under, off) * SWAYS * climbing::smooth(hold.firm)
 }
 

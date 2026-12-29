@@ -607,7 +607,7 @@ macro_rules! metal_tools {
         }),*]
     };
     ($metal:ident) => {
-        metal_tools!($metal: Axe Pick Shovel Hoe Spear Knife Sword)
+        metal_tools!($metal: Axe Pick Shovel Hoe Spear Knife Sword ClimbingPick)
     };
 }
 

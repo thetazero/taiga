@@ -1,7 +1,7 @@
 use crate::body::{Body, GAP, InSnow, STEP, WADES, broken_fall, columns_between, plunges, slowed, step_up};
 use crate::ladders::Hold;
 use crate::spiders::{HELD, SAGS};
-use crate::{Block, Point, TICK, World, chunk, eases, heading, ladders, load, skis};
+use crate::{Block, Point, TICK, World, chunk, eases, faces, heading, ladders, load, skis};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -78,6 +78,10 @@ pub struct Player {
     pub(crate) load: f32,
     /// Whether they wear skis.
     pub(crate) skis: bool,
+    /// How fast they climb faces, in blocks a second, if they have a climbing pick in each hand, and whether they mean to hold on
+    /// with those.
+    pub(crate) picks: Option<f32>,
+    pub(crate) grips: bool,
     /// The same as `load` for the sled that they move.
     pub(crate) pull: f32,
     /// How far they'd have to fall to land as hard as they did this tick, in blocks. 0 if they didn't.
@@ -95,7 +99,7 @@ pub struct Player {
     /// Whether they're on their way down through loose snow.
     #[serde(skip)]
     pub(crate) dives: bool,
-    /// The ladder that they hold on to, or just let go of.
+    /// The ladder or the face that they hold on to, or just let go of.
     pub hold: Option<Hold>,
     /// Whether they sit in a boat or a cart, or on an animal, which moves them, or in a chair.
     pub seated: bool,
@@ -151,6 +155,8 @@ impl Player {
             on_ground: false,
             load: 0.0,
             skis: false,
+            picks: None,
+            grips: false,
             pull: 0.0,
             fell: 0.0,
             crashed: 0.0,
@@ -298,6 +304,7 @@ impl Player {
     pub fn tick(&mut self, world: &World, input: &Input) {
         (self.previous_pos, self.previous_rise) = (self.pos, self.rise);
         self.crashed = 0.0;
+        self.grips = input.use_held;
         if self.body.is_some() {
             return self.fly(input);
         }
@@ -318,12 +325,21 @@ impl Player {
         self.climb_out(world);
         let swimming = self.in_water(world);
         let ladder = self.ladder(world).filter(|_| !swimming);
+        let face = self.face(world).filter(|_| ladder.is_none() && !swimming).zip(self.picks);
         let hangs = self.hangs(world);
 
         let direction = self.heads(input.walk);
+        // Which way into the wall, and how far along that they go.
+        let into_face = face.map(|(on, _)| direction.dot(on.as_vec3()));
+        let direction = match face {
+            // Nobody walks away from a face that they hold on to: that's down.
+            Some((on, _)) if hangs => direction - on.as_vec3() * into_face.unwrap_or(0.0).min(0.0),
+            _ => direction,
+        };
         let tucks = crouches && self.tucks();
         let speed = match () {
             _ if swimming => SWIM_SPEED,
+            _ if hangs && let Some((_, speed)) = face => speed,
             _ if crouches && !tucks || ducks || hangs => CROUCH_SPEED,
             _ if self.runs(input) => RUN_SPEED,
             _ => WALK_SPEED,
@@ -398,6 +414,7 @@ impl Player {
         (self.velocity.x, self.velocity.z) = (level.x, level.y);
 
         let climbs = ladder.map(|on| ladders::climbs(direction.dot(on.as_vec3()), input));
+        let climbs = climbs.or_else(|| Some(faces::climbs(into_face?, input) * face?.1));
         if let Some(climbs) = climbs.filter(|&climbs| hangs || climbs > 0.0) {
             // What they carry slows them on the way up. Whoever falls past one takes a while to stop.
             let target = if climbs > 0.0 { climbs * load::speed(self.load + self.pull) } else { climbs };
@@ -461,6 +478,10 @@ impl Player {
             }
             if axis != 1 && crouches && !tucks && self.velocity.y <= 0.0 {
                 moved = self.up_to_edge(world, axis, moved);
+            }
+            // To where picks hold too.
+            if hangs && let Some((on, _)) = face {
+                moved = self.along_face(world, on, axis, moved);
             }
             self.pos.go(axis, moved);
             if axis == 1 && plunges {

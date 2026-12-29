@@ -1295,6 +1295,10 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Tool(Tool::Sword, _) => {
             ["      AS", "     ASs", "    ASs ", " b ASs  ", " bBSs   ", "  bB    ", " bBbb   ", " b      "]
         }
+        // Its long point droops, and its shaft ends in a spike.
+        Item::Tool(Tool::ClimbingPick, _) => {
+            ["  AASS  ", " AS  Ss ", "AS   bSs", "S   bB s", "   bB   ", "  bB    ", " bB     ", "s       "]
+        }
         Item::Armor(_) => {
             ["SS    SS", "ASS  SSs", "AASSSSSs", " ASASSs ", " ASASSs ", " ssssss ", " ASSSSs ", "  ssss  "]
         }

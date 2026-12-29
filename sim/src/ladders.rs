@@ -1,4 +1,4 @@
-//! Ladders: they hang on a wall, and are climbed by walking into it.
+//! Ladders: they hang on a wall, and are climbed by walking into it. Faces of rock are climbed without any: see `faces`.
 
 use crate::block::WAYS;
 use crate::food::Batch;
@@ -9,16 +9,16 @@ use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// How fast they're climbed, up or down, in blocks a second.
-const CLIMBS: f32 = 2.5;
+pub(crate) const CLIMBS: f32 = 2.5;
 /// How much of their way has to be into the wall for that to mean up.
-const INTO_WALL: f32 = 0.3;
+pub(crate) const INTO_WALL: f32 = 0.3;
 /// How far above their feet what they hold on to can be, in blocks: so they get on from the water, or a bit below its end.
 const HOLDS_AT: f32 = 0.4;
 
 /// How many seconds it takes to get hold of one, or to let go.
 const GRABS: f32 = 0.15;
 /// How far over their feet it matters where a ladder ends, in blocks: nobody reaches further.
-const REACHES: i32 = 3;
+pub(crate) const REACHES: i32 = 3;
 
 /// How someone holds on to a ladder, for drawing them.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -29,14 +29,17 @@ pub struct Hold {
     pub on: IVec3,
     /// How far they got hold of it, 0 to 1.
     pub firm: f32,
+    /// Whether there's no ladder, and it's with a climbing pick in each hand. Then `top` is right ahead of them.
+    pub picks: bool,
 }
 
 impl Hold {
-    /// What becomes of it in a tick, when they're `at` this ladder, which is on a wall that's that way, or at none.
-    fn next(before: Option<Self>, at: Option<(Point, IVec3)>) -> Option<Self> {
+    /// What becomes of it in a tick, when they're `at` this ladder, which is on a wall that's that way, or at none. It
+    /// may be a face, which they're at with `picks`.
+    fn next(before: Option<Self>, at: Option<(Point, IVec3)>, picks: bool) -> Option<Self> {
         let (firm, step) = (before.map_or(0.0, |hold| hold.firm), TICK / GRABS);
         match at {
-            Some((top, on)) => Some(Self { top, on, firm: (firm + step).min(1.0) }),
+            Some((top, on)) => Some(Self { top, on, firm: (firm + step).min(1.0), picks }),
             None => before.map(|hold| Self { firm: firm - step, ..hold }).filter(|hold| hold.firm > 0.0),
         }
     }
@@ -77,12 +80,12 @@ impl Player {
         at(0.0).or_else(|| at(HOLDS_AT))
     }
 
-    /// Whether they hang on a ladder, rather than only standing or walking at the foot of one.
+    /// Whether they hang on a ladder or a face, rather than only standing or walking at the foot of one.
     pub(crate) fn hangs(&self, world: &World) -> bool {
-        !self.on_ground && !self.in_water(world) && self.ladder(world).is_some()
+        !self.on_ground && !self.in_water(world) && (self.ladder(world).is_some() || self.face(world).is_some())
     }
 
-    /// Get hold of the ladder that they hang on, or let go.
+    /// Get hold of the ladder or the face that they hang on, or let go.
     pub(crate) fn hold_on(&mut self, world: &World) {
         let at = self.ladder_at(world).filter(|_| self.hangs(world)).map(|(p, on)| {
             let goes_on = |up: &i32| world.climbed_at(p + IVec3::Y * *up) == Some(on);
@@ -90,7 +93,9 @@ impl Player {
             let top = p.as_vec3() + Vec3::new(0.5, parts as f32, 0.5) + on.as_vec3() * 0.5;
             (top.into(), on)
         });
-        self.hold = Hold::next(self.hold, at);
+        let face = || self.face(world).filter(|_| self.hangs(world)).map(|on| (self.top_of_face(world, on), on));
+        let (at, picks) = at.map_or_else(|| (face(), true), |at| (Some(at), false));
+        self.hold = Hold::next(self.hold, at, picks);
     }
 }
 
@@ -151,13 +156,13 @@ mod tests {
     #[test]
     fn gets_hold_of_one_and_lets_go() {
         let at = Some((Point::ZERO, IVec3::X));
-        let after = |from, at| (0..(GRABS / TICK).ceil() as u32 + 1).fold(from, |hold, _| Hold::next(hold, at));
-        let begun = Hold::next(None, at).unwrap();
+        let after = |from, at| (0..(GRABS / TICK).ceil() as u32 + 1).fold(from, |hold, _| Hold::next(hold, at, false));
+        let begun = Hold::next(None, at, false).unwrap();
         assert!(begun.firm > 0.0 && begun.firm < 1.0);
         let held = after(None, at);
         assert_eq!(held.unwrap().firm, 1.0);
-        let gone = Hold::next(held, None).unwrap();
-        assert!(gone.firm < 1.0 && gone.on == IVec3::X);
-        assert_eq!((after(held, None), Hold::next(None, None)), (None, None));
+        let gone = Hold::next(held, None, true).unwrap();
+        assert!(gone.firm < 1.0 && gone.on == IVec3::X && !gone.picks);
+        assert_eq!((after(held, None), Hold::next(None, None, false)), (None, None));
     }
 }

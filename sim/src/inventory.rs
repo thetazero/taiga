@@ -208,6 +208,17 @@ impl Inventory {
         self.held().filter(is_knife).and(self.off_hand()).filter(is_knife)
     }
 
+    /// The climbing picks in both hands, if there's one in each.
+    pub fn climbing_picks(&self) -> Option<[Item; 2]> {
+        let is_one = |item: &Item| item.tool() == Some(Tool::ClimbingPick);
+        Some([self.held().filter(is_one)?, self.off_hand().filter(is_one)?])
+    }
+
+    /// Wear what's in both hands by this much. Returns whether any of it broke.
+    pub(crate) fn wear_both_hands(&mut self, by: u32) -> bool {
+        [self.selected, OFF_HAND].into_iter().fold(false, |broke, i| self.wear_in(i, by) || broke)
+    }
+
     /// Use a tool this many times. If that wears it out, it's gone, but for an ingot of what took several, and another
     /// that's carried takes its place in hand.
     pub fn wear(&mut self, tool: Item, uses: u32) {
@@ -670,8 +681,8 @@ impl Inventory {
         (damage * armor.lets_through(), self.wear_in(ARMOR, (damage * 10.0).round() as u32))
     }
 
-    /// Wear what's worn in a slot by this much. If that wears it out, it's gone, but for what remains of it, and another that's
-    /// carried is put on. Returns whether it did.
+    /// Wear what's worn or held in a slot by this much. If that wears it out, it's gone, but for what remains of it, and another
+    /// that's carried takes its place. Returns whether it did.
     fn wear_in(&mut self, slot: usize, by: u32) -> bool {
         let Some((item, durability)) = self.slots[slot].and_then(|s| Some((s.0, s.0.durability()?))) else {
             return false;
