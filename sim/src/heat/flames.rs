@@ -21,8 +21,9 @@ pub(crate) const PLAYER_HEAT: f32 = 20.0;
 /// How much of the heat of flames and coals they radiate. The rest goes into the air.
 pub(super) const RADIATED: f32 = 0.5;
 /// How many times as much warmth players feel from fires as a body that just stands there: they face them, and hold out their
-/// hands. In the coldest nights that's enough to stay warm right next to one, and further away in milder ones. It doesn't go
-/// for torches, as those are always at hand.
+/// hands. At
+/// -15°C, that's enough to warm up without clothes within some 2 blocks of a campfire. It doesn't go for torches, as those
+/// are always at hand.
 const HUDDLES: f32 = 4.0;
 /// How far that gets, in blocks. From a fire, there's hardly any left by then.
 const RADIATES: f32 = 16.0;
