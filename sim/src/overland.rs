@@ -10,8 +10,9 @@ use crate::torus::near;
 use crate::ways::SIDES;
 use crate::{Flat, World};
 use glam::{IVec2, IVec3};
+use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, VecDeque};
 
 /// An area, by its chunk and which of those there it is.
 pub(crate) type Key = (ChunkPos, u16);
@@ -35,6 +36,60 @@ pub(crate) fn apart((low, high): (IVec3, IVec3), (to_low, to_high): (IVec3, IVec
     (to_low - high).max(low - to_high).max(IVec3::ZERO).as_vec3().length()
 }
 
+/// Which ways down lead to ledges that one with some gait can't get back from.
+pub(crate) struct Ledges<'a> {
+    world: &'a World,
+    gait: &'a Gait,
+    /// The areas that are known to lead on far enough.
+    open: RefCell<HashSet<Key>>,
+    /// How many areas were looked at.
+    pub looked: Cell<usize>,
+}
+
+/// From where so many areas can be got to, one isn't on a ledge.
+const LEDGE: usize = 200;
+
+impl<'a> Ledges<'a> {
+    pub fn new(world: &'a World, gait: &'a Gait) -> Self {
+        Self { world, gait, open: RefCell::default(), looked: Cell::default() }
+    }
+
+    /// Whether it doesn't go from one area down to another, as it wouldn't get back.
+    pub fn strands(&self, from: Key, to: Key) -> bool {
+        // All get up a block.
+        let drop = || Some(self.world.area(from)?.bounds(from.0).1.y - self.world.area(to)?.bounds(to.0).0.y);
+        self.gait.returns && from != to && drop().is_some_and(|drop| drop > 1) && self.around(to, Some(from)).is_some()
+    }
+
+    /// All the areas that it gets to from one, if they're few, there's no unloaded land beside them, and the one to get `back`
+    /// to isn't among them.
+    pub fn around(&self, start: Key, back: Option<Key>) -> Option<HashSet<Key>> {
+        let (mut seen, mut next) = (HashSet::from_iter([start]), VecDeque::from([start]));
+        while let Some(key) = next.pop_front() {
+            self.looked.set(self.looked.get() + 1);
+            let here = self.world.area(key)?;
+            let is_out = |side: usize| {
+                let beside = ChunkPos::new(key.0.x + SIDES[side].0, key.0.z + SIDES[side].1);
+                here.touches(side) && !self.world.chunks.is_loaded(&beside)
+            };
+            let leads_on = seen.len() >= LEDGE || self.open.borrow().contains(&key) || (0..SIDES.len()).any(is_out);
+            if leads_on {
+                self.open.borrow_mut().insert(start);
+                return None;
+            }
+            for (to, _) in self.world.leads_to(self.gait, key, here) {
+                if back == Some(to) {
+                    return None;
+                }
+                if seen.insert(to) {
+                    next.push_back(to);
+                }
+            }
+        }
+        Some(seen)
+    }
+}
+
 struct Reached {
     cost: u32,
     from: Option<Key>,
@@ -44,6 +99,18 @@ struct Reached {
 impl World {
     pub(crate) fn area(&self, key: Key) -> Option<&Area> {
         self.areas(key.0)?.all.get(usize::from(key.1))
+    }
+
+    /// The areas that one gets to from another in a step.
+    fn leads_to<'a>(&'a self, gait: &'a Gait, key: Key, here: &'a Area) -> impl Iterator<Item = (Key, &'a Area)> {
+        let links = self.links(key.0).unwrap_or_default();
+        let first = links.partition_point(|link| link.from < key.1);
+        links[first..].iter().take_while(move |link| link.from == key.1).filter_map(move |link| {
+            let by = link.side.map_or((0, 0), |side| SIDES[usize::from(side)]);
+            let to = (ChunkPos::new(key.0.x + by.0, key.0.z + by.1), link.to);
+            let there = self.area(to).filter(|there| there.takes(gait))?;
+            link.takes(gait, here).then_some((to, there))
+        })
     }
 
     /// Looks for the way from an area to the first that `is_goal`, among at most so many. `left` is how far it still is from
@@ -59,6 +126,7 @@ impl World {
         let mut reached = HashMap::from_iter([(start, Reached { cost: 0, from: None, done: false })]);
         let mut queue = BinaryHeap::from([(Reverse(0), Reverse(0u32), start.0.x, start.0.z, start.1)]);
         let (mut best, mut end, mut looked) = ((f32::INFINITY, start), None, 0);
+        let ledges = Ledges::new(self, gait);
         while let Some((_, _, x, z, area)) = queue.pop() {
             let key = (ChunkPos::new(x, z), area);
             let Some(node) = reached.get_mut(&key).filter(|node| !node.done) else { continue };
@@ -76,20 +144,12 @@ impl World {
             if looked >= most {
                 break;
             }
-            let links = self.links(key.0).unwrap_or_default();
-            let first = links.partition_point(|link| link.from < area);
-            for link in links[first..].iter().take_while(|link| link.from == area) {
-                let by = link.side.map_or((0, 0), |side| SIDES[usize::from(side)]);
-                let to = (ChunkPos::new(x + by.0, z + by.1), link.to);
-                let Some(there) = self.area(to).filter(|there| there.takes(gait)) else { continue };
-                if !link.takes(gait, here) {
-                    continue;
-                }
+            for (to, there) in self.leads_to(gait, key, here) {
                 let (low, high) = (here.bounds(key.0), there.bounds(to.0));
                 let middles = (low.0 + low.1 - high.0 - high.1).as_vec3().length() / 2.0;
                 let wet = if there.is_wet() { gait.wet.unwrap_or(0) as f32 / 10.0 } else { 0.0 };
                 let cost = so_far + (middles.max(1.0) * (1.0 + wet) * 10.0) as u32;
-                if reached.get(&to).is_none_or(|r| cost < r.cost && !r.done) {
+                if reached.get(&to).is_none_or(|r| cost < r.cost && !r.done) && !ledges.strands(key, to) {
                     reached.insert(to, Reached { cost, from: Some(key), done: false });
                     let whole = cost + (left(to, there) * 10.0) as u32;
                     queue.push((Reverse(whole), Reverse(cost), to.0.x, to.0.z, to.1));
@@ -99,7 +159,8 @@ impl World {
         let before = |key: &Key| reached[key].from;
         let mut way: Vec<_> = std::iter::successors(Some(end.unwrap_or(best.1)), before).collect();
         way.reverse();
-        Crossing { way, arrives: end.is_some(), knows: end.is_some() || looked < most, looked }
+        let knows = end.is_some() || looked < most;
+        Crossing { way, arrives: end.is_some(), knows, looked: looked + ledges.looked.get() }
     }
 
     /// Whether nothing leads from an area to any of some others, and how many it looked at to tell: it looks back from those,
@@ -114,9 +175,10 @@ impl World {
         let mut next: Vec<Key> = from.collect();
         let mut seen: HashSet<Key> = next.iter().copied().collect();
         let mut looked = 0;
+        let ledges = Ledges::new(self, gait);
         while let Some(to) = next.pop() {
             if to == start || looked >= most {
-                return (false, looked);
+                return (false, looked + ledges.looked.get());
             }
             looked += 1;
             if !self.area(to).is_some_and(|area| area.takes(gait)) {
@@ -131,13 +193,14 @@ impl World {
                 for link in self.links(pos).unwrap_or_default().iter().filter(leads_here) {
                     let key = (pos, link.from);
                     let is_way = self.area(key).is_some_and(|area| area.takes(gait) && link.takes(gait, area));
-                    if is_way && seen.insert(key) {
+                    if is_way && !seen.contains(&key) && !ledges.strands(key, to) {
+                        seen.insert(key);
                         next.push(key);
                     }
                 }
             }
         }
-        (true, looked)
+        (true, looked + ledges.looked.get())
     }
 
     /// Whether the chunk is loaded that a column is in.

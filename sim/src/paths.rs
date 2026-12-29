@@ -6,18 +6,18 @@
 //! and only go down in it where there's no room over it, or if that's where what they want is. Only those that can't walk
 //! somewhere look at the blocks around them, for where to dig.
 
-use crate::animals::{Animal, DECIDES, Kind, RAIDS, SWIMS};
+use crate::animals::{Animal, DECIDES, Kind, RAIDS, RESTLESS, SWIMS};
 use crate::body::{GAP, STEP, cells_between, columns_between};
 use crate::digging::Claws;
 use crate::footing::{self, Spot, Treads, fits};
 use crate::hash::{HashMap, HashSet};
 use crate::heading;
-use crate::overland::{Key, apart};
+use crate::overland::{Key, Ledges, apart};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::snow::DEEPEST;
 use crate::torus::{near, off};
-use crate::vitals::SAFE_FALL;
+use crate::vitals::{SAFE_FALL, survives_fall};
 use crate::world::Lookup;
 use crate::{Block, FLAT_SIDES, Flat, Point, Sim, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
@@ -91,6 +91,9 @@ pub(crate) struct Gait {
     pub tall: f32,
     pub leaps: f32,
     pub leaps_out: f32,
+    /// How far down it jumps, in blocks, and whether it only does where it could also get back.
+    falls: f32,
+    pub returns: bool,
     /// How much worse than land it finds water, in tenths of blocks, if it goes in at all.
     pub wet: Option<u32>,
     /// How fast water can run for it to go in, in blocks per second, if that matters.
@@ -126,7 +129,7 @@ pub(crate) enum Through {
 
 impl Gait {
     pub fn fleeing(self, from: Point, pos: Point) -> Self {
-        Self { flees: Some((from, from.distance(pos))), ..self }
+        Self { flees: Some((from, from.distance(pos))), returns: false, ..self }
     }
 }
 
@@ -274,13 +277,22 @@ struct Ground<'a> {
     gait: &'a Gait,
     blocks: Lookup<'a>,
     treads: Treads<'a>,
+    ledges: Ledges<'a>,
     /// What's known of `work`.
     worked: RefCell<Places<IVec3, Option<u32>>>,
 }
 
 impl<'a> Ground<'a> {
     fn new(world: &'a World, gait: &'a Gait) -> Self {
-        Self { world, gait, blocks: Lookup::new(world), treads: Treads::new(world), worked: RefCell::default() }
+        let (blocks, treads, ledges) = (Lookup::new(world), Treads::new(world), Ledges::new(world, gait));
+        Self { world, gait, blocks, treads, ledges, worked: RefCell::default() }
+    }
+
+    /// Whether it doesn't jump down from one spot to another, as it wouldn't get back.
+    fn strands(&self, (from, here): (IVec3, Spot), (to, there): (IVec3, Spot)) -> bool {
+        let back = if there.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
+        let areas = || self.treads.area(from).zip(self.treads.area(to));
+        there.rise(here) > back && areas().is_some_and(|(from, to)| self.ledges.strands(from, to))
     }
 
     /// How much of a cell is in the way, from the bottom.
@@ -758,10 +770,13 @@ impl Ground<'_> {
             let beside = from + side;
             for spot in treads.column(beside.x, beside.z) {
                 let (to, dy) = (beside.with_y(spot.y()), spot.y() - from.y);
-                if here.rise(*spot) < -SAFE_FALL || !gets_to(*spot, leaps) {
+                if here.rise(*spot) < -gait.falls || !gets_to(*spot, leaps) {
                     continue;
                 }
                 let Some(cost) = self.cost(to) else { continue };
+                if self.strands((from, here), (to, *spot)) {
+                    continue;
+                }
                 level[i] |= dy == 0 && here.rise(*spot).abs() <= STEP;
                 go_on(to, cost + 10 + 8 * dy.unsigned_abs());
             }
@@ -818,6 +833,10 @@ impl Ground<'_> {
                     continue;
                 }
                 let Some(cost) = self.cost(to) else { continue };
+                let spots = || Some(((from, self.treads.at(from)?), (to, self.treads.at(to)?)));
+                if dy < 0 && spots().is_some_and(|(here, there)| self.strands(here, there)) {
+                    continue;
+                }
                 let mut in_the_way = self.in_the_way((from, height), (to, h)).filter(|p| !goals.contains(p));
                 let work = in_the_way.try_fold(0, |all, p| Some(all + self.work(p).filter(|_| dy >= -1)?));
                 if let Some(work) = work {
@@ -945,12 +964,43 @@ impl Animal {
             fits_flaps: self.fits_flaps(),
             leaps: self.leaps(),
             leaps_out: (jump - SLOWED).powi(2) / (2.0 * GRAVITY),
+            falls: SAFE_FALL,
+            // Tame ones follow whoever looks after them, and those that fly get out of anywhere.
+            returns: !self.is_starving() && !self.life.tame && !self.kind.flies(),
             wet,
             stems,
             swims: self.kind.swims(),
             claws: Some(self.kind.claws()),
             ..Gait::default()
         }
+    }
+
+    /// Whether it has so little food left that it goes where it may not get back from.
+    fn is_starving(&self) -> bool {
+        self.food < RESTLESS
+    }
+
+    /// Get off a ledge that there's no other way from, if it's starving: over the lowest edge that it survives. Returns whether
+    /// there's one.
+    fn leaps_off(&mut self, world: &World, until: u32) -> bool {
+        if !self.is_starving() || self.kind.flies() {
+            return false;
+        }
+        let gait = Gait { falls: survives_fall(self.health), ..self.gait() };
+        let ground = Ground::new(world, &gait);
+        let start = ground.start(self.pos, self.size().0).and_then(|start| ground.treads.area(start));
+        let Some(ledge) = start.and_then(|start| ground.ledges.around(start, None)) else { return false };
+        let is_off = |p: IVec3| ground.treads.area(p).is_some_and(|area| !ledge.contains(&area));
+        let reach = Reach::look(world, &gait, (self.pos, self.size().0), &PlaceSet::default(), AROUND_IT);
+        let route = reach.and_then(|r| {
+            let to = r.best(|p, way| if is_off(p) { -way } else { f32::NEG_INFINITY }).filter(|p| is_off(*p))?;
+            Some(r.route(world, &gait, Aim::Anywhere, to, until))
+        });
+        let found = route.is_some();
+        if found {
+            self.route = route;
+        }
+        found
     }
 
     /// Whether it's in the middle of a jump or a fall, and can't change its mind.
@@ -1035,6 +1085,9 @@ impl Animal {
     /// From where it doesn't suit it, as in a lake, it looks all around for the way out.
     pub(crate) fn amble(&mut self, world: &World, to: Point, until: u32, suits: impl Fn(IVec3) -> bool) {
         if self.is_in_the_air() {
+            return;
+        }
+        if self.leaps_off(world, until) {
             return;
         }
         let (gait, at) = (self.gait(), (self.pos, self.size().0));
@@ -1224,6 +1277,8 @@ impl Sim {
             digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe),
             ..animal.gait()
         };
+        // Nobody is safe from them in a pit.
+        let gait = Gait { returns: gait.returns && !matches!(aim, Aim::Player | Aim::Foe), ..gait };
         let at = (if gait.flies { animal.middle() } else { animal.pos }, animal.size().0);
         let look = |digs: bool| {
             let reach = if digs { Reach::dig } else { Reach::look }(&self.world, &gait, at, &goals, MOST);
@@ -1669,9 +1724,62 @@ mod tests {
             (0..4).for_each(|y| sim.world.set(middle + IVec3::Y * y, Block::Stone));
             sim.world.set(middle + IVec3::Y * 4, top);
             let (from, goal) = (middle + IVec3::Y * 4, middle + IVec3::X * 6);
-            look(&sim, &Animal::at(Kind::Hare, center(from)).gait(), from, goal, MOST).goal == Some(goal)
+            let gait = Gait { returns: false, ..Animal::at(Kind::Hare, center(from)).gait() };
+            look(&sim, &gait, from, goal, MOST).goal == Some(goal)
         };
         assert_eq!([Block::Air, Block::Slab].map(goes_down), [true, false]);
+    }
+
+    /// A floor with a ledge so far down beside it, 5 blocks wide, with another floor far below that. The ledge is on the
+    /// far side of a wall, but for where one gets down to it.
+    fn ledge(down: i32, below: i32) -> (Sim, IVec3, IVec3) {
+        let (mut sim, middle) = bare();
+        for (x, z) in (2..=WIDE).flat_map(|x| (-WIDE..=WIDE).map(move |z| (x, z))) {
+            let is_ledge = x <= 6 && z.abs() <= 2;
+            let y = if is_ledge { -1 - down } else { -1 - below };
+            sim.world.put(middle + IVec3::new(x, -1, z), Block::Air);
+            sim.world.put(middle + IVec3::new(x, y, z), Block::Stone);
+        }
+        (sim, middle, middle + IVec3::new(4, -down, 0))
+    }
+
+    #[test]
+    fn it_only_jumps_down_where_it_gets_back_unless_it_flees_starves_or_hunts_a_player() {
+        let gets = |down: i32, food: f32, aim: Aim| {
+            let (sim, middle, goal) = ledge(down, 12);
+            let mut hare = Animal::at(Kind::Hare, center(middle));
+            hare.food = food;
+            let found = sim.finds_way(&mut hare, aim, (Through::Nothing, false), || PlaceSet::from_iter([goal]));
+            // It's no use to look for it in another way.
+            assert_eq!(found, Some(hare.could_reach(&sim.world, &PlaceSet::from_iter([goal])) || aim == Aim::Player));
+            found == Some(true)
+        };
+        assert!(gets(1, 1.0, Aim::Meal), "it gets back up");
+        assert!(!gets(3, 1.0, Aim::Meal));
+        assert!(gets(3, 0.1, Aim::Meal) && gets(3, 1.0, Aim::Player));
+        let (sim, middle, goal) = ledge(3, 12);
+        let gait = Animal::at(Kind::Hare, center(middle)).gait().fleeing(center(middle - IVec3::X * 5), center(middle));
+        assert_eq!(look(&sim, &gait, middle, goal, MOST).goal, Some(goal));
+        // It may be a long way around.
+        let (mut sim, middle, goal) = ledge(3, 12);
+        for (i, y) in [(3, -3), (4, -2), (5, -1)] {
+            sim.world.put(middle + IVec3::new(2, y - 1, i), Block::Stone);
+        }
+        sim.world.put(middle + IVec3::new(1, -1, 5), Block::Stone);
+        assert!(Animal::at(Kind::Hare, center(middle)).could_reach(&sim.world, &PlaceSet::from_iter([goal])));
+    }
+
+    #[test]
+    fn one_that_starves_on_a_ledge_leaps_off_if_that_does_not_kill_it() {
+        let ends = |food: f32, below: i32| {
+            let (sim, _, on) = ledge(3, below);
+            let mut deer = Animal::at(Kind::Deer, center(on));
+            deer.food = food;
+            deer.amble(&sim.world, center(on - IVec3::X * 3), 100, |_| true);
+            deer.route.as_ref().and_then(Route::end).map_or(0, |end| off(end, on).y)
+        };
+        assert_eq!(ends(0.1, 9), -6);
+        assert_eq!((ends(1.0, 9), ends(0.1, 28)), (0, 0));
     }
 
     #[test]

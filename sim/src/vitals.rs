@@ -65,7 +65,12 @@ pub(crate) fn fall_damage(fell: f32) -> f32 {
     (fell - SAFE_FALL).max(0.0) * FALL_HURTS
 }
 
-/// The same of being stopped by something in the way as hard as after such a fall. No legs soften that.
+/// How far down one with so much health may jump and live, in blocks, with some to spare.
+pub(crate) fn survives_fall(health: f32) -> f32 {
+    SAFE_FALL + (0.8 * health).max(0.0) / FALL_HURTS
+}
+
+/// The same as `fall_damage` of being stopped by something in the way as hard as after such a fall. No legs soften that.
 pub(crate) fn crash_damage(crashed: f32) -> f32 {
     (crashed - SAFE_CRASH).max(0.0) * FALL_HURTS
 }
