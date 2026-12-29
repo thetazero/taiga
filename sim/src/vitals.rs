@@ -111,7 +111,8 @@ pub fn warming_in_water(water: f32) -> f32 {
 impl Vitals {
     /// Whether something to eat or drink does them any good now.
     pub(crate) fn have_use_for(&self, item: Item) -> bool {
-        if item.heals().is_some() { self.health < 100.0 } else { self.food < 99.0 }
+        // Not only for the last bit of it.
+        (if item.heals().is_some() { self.health } else { self.food }) < 99.0
     }
 
     /// How much fuller so many kcal make a player, in percent.

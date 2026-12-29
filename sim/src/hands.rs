@@ -221,8 +221,8 @@ impl Hands {
         if time < EAT_TIME - TICK / 2.0 {
             self.eating = Some((item, time));
         } else if let Some(heals) = item.heals() {
-            // Whoever has just been killed isn't brought back.
-            if vitals.health <= 0.0 || !inventory.take(item, 1) {
+            // Whoever has just been killed isn't brought back, and they may have healed by themselves since the click.
+            if vitals.health <= 0.0 || !vitals.have_use_for(item) || !inventory.take(item, 1) {
                 return None;
             }
             vitals.health = (vitals.health + heals).min(100.0);
@@ -1808,8 +1808,11 @@ mod tests {
             (0..(seconds / TICK) as u32).for_each(|_| sim.eat(&input));
             (sim.vitals.health, sim.inventory.count(potion))
         };
-        assert_eq!(hold(&mut sim, 100.0, 1.5), (100.0, 3), "it's not wasted");
+        assert_eq!(hold(&mut sim, 99.5, 1.5), (99.5, 3), "it's not wasted");
         assert_eq!(hold(&mut sim, 40.0, 0.8), (40.0, 3), "it isn't instant");
+        sim.vitals.health = 100.0;
+        (0..(1.0 / TICK) as u32).for_each(|_| sim.eat(&Input { use_held: true, ..Input::default() }));
+        assert_eq!(sim.inventory.count(potion), 3, "they got well before it was drunk");
         assert_eq!(hold(&mut sim, 90.0, 1.5), (100.0, 2));
         assert_eq!(hold(&mut sim, 0.0, 1.5), (0.0, 2), "it doesn't bring back the dead");
         assert_eq!(hold(&mut sim, 20.0, 2.5), (80.0, 0));
