@@ -149,13 +149,17 @@ impl Regions {
         self.count_herds();
     }
 
-    /// The same, but only those of some kinds, as many more as are missing, and without counting them.
+    /// The same, but only those of some kinds, as many more herds as it takes for the animals that are missing, and
+    /// without counting them.
     pub(super) fn add_herds_of(&mut self, some: impl Fn(usize) -> bool) {
         for habits in ALL_HABITS.iter().filter(|h| KINDS[h.kind].starts > 0.0 && some(h.kind)) {
             let places: Vec<_> = (0..self.all.len()).filter(|&i| self.is_home(habits.kind, i)).collect();
             let chunks: u32 = places.iter().map(|&i| self.all[i].size).sum();
-            let there = self.herds.iter().filter(|h| h.kind == habits.kind).count() as u32;
-            for _ in there..chunks / habits.room {
+            // Not by how many herds there are: those of a new world soon split.
+            let its = self.herds.iter().filter(|h| h.kind == habits.kind);
+            let there: f32 = its.map(|h| h.size + h.here as f32).sum();
+            let missing = (chunks / habits.room) as f32 - there / KINDS[habits.kind].starts;
+            for _ in 0..missing.round() as u32 {
                 let at = places[(self.random.next() * places.len() as f32) as usize];
                 self.add_herd(habits.kind, at as u32, KINDS[habits.kind].starts);
             }
@@ -460,7 +464,7 @@ impl Regions {
         Some(self.split_off(i, 0.0, real / 2))
     }
 
-    fn split_herds(&mut self) {
+    pub(super) fn split_herds(&mut self) {
         for i in 0..self.herds.len() {
             let Herd { kind, size, here, .. } = self.herds[i];
             // Those that are real count too, but only the others leave here: see `split_real` for them.

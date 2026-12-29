@@ -4,10 +4,9 @@
 
 use super::herds::{Herd, is_in_herds};
 use super::kinds::{FOOD, FOODS, KINDS, Layer, SALMON, layer_of};
-use super::lie::joined_to;
 use super::reading::seen_in;
 use super::real::REAL;
-use super::{CHUNKS, Region, Regions};
+use super::{CHUNKS, Region, Regions, each_piece};
 use crate::animals::Kind;
 use crate::ranks::Sorts;
 use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
@@ -243,8 +242,9 @@ impl Regions {
         }
     }
 
-    /// As many of a kind come to each region as are missing there of those in a new world. Of those in herds, as many herds
-    /// as are missing in the whole world. Salmon only come to water that they get to from where there still are some.
+    /// As many of a kind come to what isn't loaded of each region as are missing there of those in a new world. Of those in
+    /// herds, as many herds come as it takes for all that are missing in the whole world: how many are real has to be counted
+    /// just before, see `count_here`. Salmon only come to water that they get to from where there still are some.
     pub(crate) fn fill_up(&mut self, kind: usize) {
         if is_in_herds(kind) {
             let before = self.herds.len();
@@ -252,29 +252,51 @@ impl Regions {
             self.count_new_herds(before);
             return;
         }
-        let reached = (kind == SALMON).then(|| {
-            let has_some = |i: usize| self.region_of(Layer::Water, (i, 0)).is_some_and(|r| self.all[r].has_any(kind));
-            self.waters_in(&joined_to(&self.ways, has_some))
-        });
+        let reached = (kind == SALMON).then(|| self.reached_by(kind));
         let growth = self.average_growth();
-        for (i, region) in self.all.iter_mut().enumerate().filter(|(_, r)| r.size > 0 && r.suits(kind)) {
-            if reached.as_ref().is_none_or(|reached| reached[i]) {
-                let new = region.count_in_new(kind, region.grows(growth[region.row()]));
-                region.set_count(kind, region.count(kind).max(new));
+        for i in 0..self.all.len() {
+            let region = &self.all[i];
+            if region.size == 0 || !region.suits(kind) || reached.as_ref().is_some_and(|reached| !reached[i]) {
+                continue;
+            }
+            let new = self.whole(i).count_in_new(kind, region.grows(growth[region.row()]));
+            let new = new * region.out() as f32 / region.size as f32;
+            if new > region.count(kind) {
+                self.all[i].set_count(kind, new);
             }
         }
+    }
+
+    /// Which regions a kind that swims gets to from where there are some of it, loaded or not.
+    fn reached_by(&self, kind: usize) -> Vec<bool> {
+        let mut reached = vec![false; self.all.len()];
+        each_piece(
+            &self.ways,
+            Layer::Water,
+            |_, _| true,
+            |water| {
+                let mut regions: Vec<_> = water.iter().filter_map(|&spot| self.region_of(Layer::Water, spot)).collect();
+                regions.sort_unstable();
+                regions.dedup();
+                if regions.iter().any(|&region| self.whole(region).count(kind) > 0.0) {
+                    regions.into_iter().for_each(|region| reached[region] = true);
+                }
+            },
+        );
+        reached
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::kinds::{BEETLE, DEER, Food, HARE, SALMON, SHEEP, SQUIRREL};
+    use super::super::kinds::{BEETLE, DEER, Food, HARE, MOOSE, SALMON, SHEEP, SQUIRREL};
     use super::super::{CAVES, SIDE, SQUARES, index};
     use super::*;
     use crate::chunk::ChunkPos;
     use crate::regions::GOOD_LAND;
     use crate::regions::lie::Fits;
     use crate::ways::Ways;
+    use crate::ways::tests::river;
 
     #[test]
     fn numbers_are_the_same_after_saving() {
@@ -361,13 +383,35 @@ mod tests {
         world.fill_up(DEER);
         let (herds, deer) = (world.herds.len(), world.count(DEER));
         assert!(herds > 2 && deer > 100.0, "{herds} {deer}");
-        // All of one herd are real, so it's still there.
-        (world.herds[0].size, world.herds[0].here) = (0.0, 20);
-        world.herds.pop();
-        world.size_herds();
+        world.split_herds();
+        world.count_herds();
+        assert!(world.herds.len() >= 2 * herds, "a new herd is big enough for two");
+        // Half of the deer are gone, but there are still as many herds as in a new world.
+        world.herds.truncate(world.herds.len() / 2);
+        // All of one herd are real, so they aren't missing.
+        let first = &mut world.herds[0];
+        first.here = std::mem::take(&mut first.size).round() as u32;
+        let real = f64::from(first.here);
+        world.count_herds();
         world.fill_up(DEER);
-        assert_eq!(world.herds.len(), herds);
-        assert_eq!(world.herds[0].here, 20);
+        let now = world.count(DEER) + real;
+        assert!((now - deer).abs() <= 33.0, "{now} of {deer}");
+        world.fill_up(DEER);
+        assert_eq!(world.count(DEER) + real, now, "none are missing any more");
+    }
+
+    #[test]
+    fn as_many_come_to_what_is_not_loaded_of_a_region_as_to_any_other_land() {
+        let mut world = GOOD_LAND.clone();
+        world.count_real();
+        // Half of the first square.
+        (0..SIDE / 2).for_each(|x| (0..SIDE).for_each(|z| world.note_loaded(index(x, z))));
+        assert_eq!(world.all[0].out() * 2, world.all[0].size);
+        [HARE, MOOSE].iter().for_each(|&kind| {
+            world.fill_up(kind);
+            let [half, all] = [0, 1].map(|at| world.all[at].count(kind));
+            assert!(all > 0.0 && (half * 2.0 / all - 1.0).abs() < 0.01, "{half} {all}");
+        });
     }
 
     #[test]
@@ -386,6 +430,20 @@ mod tests {
         let there = [in_river(0, 5), in_river(2, 5), in_river(0, 5 + 2 * SIDE)];
         let there = there.map(|pos| world.at(pos, true).unwrap().count(SALMON));
         assert!(there[0] > 0.1 && there[1] > 0.1 && there[2] == 0.0, "{there:?}");
+    }
+
+    #[test]
+    fn salmon_do_not_come_past_a_dam_in_the_middle_of_a_chunk() {
+        let (mut ways, at) = (Ways::all_land(), |x: i32| ChunkPos { x, z: 5 });
+        (2..9).for_each(|x| ways.see(at(x), &river((x == 5).then_some(7))));
+        assert_eq!(ways.waters(at(5)), 2);
+        for (from, beyond) in [(3, 7), (7, 3)] {
+            let mut world = Regions::of(ways.clone(), Fits::by(|_| [1.0; FOOD]));
+            world.at(at(from), true).unwrap().set_count(SALMON, 0.01);
+            world.fill_up(SALMON);
+            let there = [from, beyond].map(|x| world.at(at(x), true).unwrap().count(SALMON));
+            assert!(there[0] > 0.01 && there[1] == 0.0, "{there:?}");
+        }
     }
 
     #[test]

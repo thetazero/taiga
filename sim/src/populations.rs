@@ -497,6 +497,12 @@ impl Populations {
     }
 
     fn pass_herds(&mut self, animals: &Animals) {
+        self.count_real(animals);
+        self.regions.iter_mut().for_each(Regions::pass_herds);
+    }
+
+    /// Have the regions know how many are real, there and of each herd.
+    fn count_real(&mut self, animals: &Animals) {
         let Some(regions) = &mut self.regions else { return };
         let mut here = HashMap::default();
         let flying = animals.flocks.iter().flat_map(|flock| &flock.geese);
@@ -506,7 +512,17 @@ impl Populations {
         regions.count_here(&here);
         // Some left since they were last read, and herds would count those twice.
         regions.read_animals(who_is_real(animals, &self.waiting));
-        regions.pass_herds();
+    }
+
+    /// Look at all the chunks that changed right now, wherever they are, for tools. The game still does so later, as it knows
+    /// more about loaded land.
+    fn look_at_all(&mut self, chunks: &ChunkManager) {
+        let Some(regions) = &mut self.regions else { return };
+        for pos in self.looks.left() {
+            if let Some(chunk) = chunks.blocks(&pos) {
+                self.fares.forget(&regions.see(pos, &chunk));
+            }
+        }
     }
 
     /// Let time pass on land that isn't loaded. A step only passes once it's worked out, some ticks later, unless it `waits`.
@@ -635,9 +651,12 @@ impl Sim {
     /// there are, or `None` for those that aren't numbers.
     pub fn fill_up(&mut self, kind: Kind) -> Option<[f64; 2]> {
         let k = number(kind)?;
+        self.tell_of_chunks();
         if self.populations.regions.is_none() {
             self.set_up_animals(&Progress::default()).expect("nobody cancels it");
         }
+        self.populations.look_at_all(&self.world.chunks);
+        self.populations.count_real(&self.animals);
         let regions = self.populations.regions.as_mut().expect("they're set up");
         let before = regions.count(k);
         regions.fill_up(k);
@@ -1159,6 +1178,34 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_brings_salmon_through_a_canal_that_was_just_dug() {
+        let mut sim = crate::made::sim(1, 3);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        let x = sim.player.pos.x.raw();
+        go(&mut sim, x);
+        let (start, y) = (chunk_of(sim.player.pos.xz()), crate::made::GROUND);
+        let at = |x: i32| IVec3::new(start.x * SIZE + x, y, start.z * SIZE + 8);
+        let dig = |sim: &mut Sim, xs: std::ops::Range<i32>| {
+            let all = xs.flat_map(|x| (0..3).map(move |up| at(x) - IVec3::Y * up));
+            all.for_each(|p| sim.world.set(p, Block::Water));
+        };
+        let there = |sim: &Sim| {
+            let regions = sim.populations.regions().unwrap();
+            [4, 60].map(|x| regions.count_at(Kind::Salmon, at(x).as_vec3().xz().into()).unwrap())
+        };
+        // Two ditches.
+        dig(&mut sim, 0..30);
+        dig(&mut sim, 40..64);
+        assert_eq!(sim.fill_up(Kind::Salmon), Some([0.0; 2]));
+        sim.populations.regions_mut().unwrap().at(start, true).unwrap().set_count(number(Kind::Salmon).unwrap(), 5.0);
+        sim.fill_up(Kind::Salmon);
+        assert_eq!(there(&sim), [5.0, 0.0]);
+        dig(&mut sim, 30..40);
+        sim.fill_up(Kind::Salmon);
+        assert!(there(&sim)[1] >= 5.0, "{:?}", there(&sim));
+    }
+
+    #[test]
     fn a_world_from_before_there_were_moose_gets_as_many_as_belong_there_once() {
         let folder = std::env::temp_dir().join(format!("taiga-moose-{}", std::process::id()));
         let path = folder.join("world.taiga");
@@ -1187,7 +1234,10 @@ mod tests {
         let (mut old, mut saver) = open(true);
         let came = count(&old);
         assert!(came > 100.0, "{came}");
-        assert_eq!(filled_up, [0.0, came], "a tool brings as many");
+        assert!(
+            filled_up[0] == 0.0 && (filled_up[1] / came - 1.0).abs() < 1e-3,
+            "a tool brings as many: {filled_up:?}"
+        );
         assert_eq!(old.populations.regions().unwrap().count(number(Kind::Hare).unwrap()), 0.0, "only moose are new");
         saver.finish(&mut old).unwrap();
         drop(saver);
