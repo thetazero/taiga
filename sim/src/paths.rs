@@ -17,7 +17,7 @@ use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::snow::DEEPEST;
 use crate::torus::{near, off};
-use crate::vitals::{self, SAFE_FALL};
+use crate::vitals::SAFE_FALL;
 use crate::world::Lookup;
 use crate::{Block, FLAT_SIDES, Flat, Point, Sim, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
@@ -31,8 +31,6 @@ use std::f32::consts::FRAC_PI_2;
 /// many for something in a tick, the rest have to wait for the next.
 pub(crate) const MOST: usize = 2000;
 const AROUND_IT: usize = 250;
-/// How much of its health one risks to get down from a tree.
-const DARES: f32 = 0.9;
 /// How many cells one looks at to stroll somewhere, at most.
 const STROLLS_OVER: usize = 60;
 /// How many areas one looks at, at most.
@@ -93,8 +91,8 @@ pub(crate) struct Gait {
     pub tall: f32,
     pub leaps: f32,
     pub leaps_out: f32,
-    /// How much farther than what doesn't hurt it jumps down, in blocks.
-    dares: f32,
+    /// Whether it jumps down however far it is, also if that hurts.
+    leaps_down: bool,
     /// How much worse than land it finds water, in tenths of blocks, if it goes in at all.
     pub wet: Option<u32>,
     /// How fast water can run for it to go in, in blocks per second, if that matters.
@@ -762,7 +760,7 @@ impl Ground<'_> {
             let beside = from + side;
             for spot in treads.column(beside.x, beside.z) {
                 let (to, dy) = (beside.with_y(spot.y()), spot.y() - from.y);
-                if here.rise(*spot) < -SAFE_FALL - gait.dares || !gets_to(*spot, leaps) {
+                if here.rise(*spot) < -SAFE_FALL && !gait.leaps_down || !gets_to(*spot, leaps) {
                     continue;
                 }
                 let Some(cost) = self.cost(to) else { continue };
@@ -1050,7 +1048,7 @@ impl Animal {
     }
 
     /// Set off to about a point nearby, to a cell that suits it. It gets onto trees where snow is deep, and is stranded there
-    /// once that's gone: then it jumps down, as long as it lives through that. Where it can't get there, it's as close as it finds.
+    /// once that's gone: then it scrambles down, see `Animal::scrambles`. Where it can't get there, it's as close as it finds.
     /// From where it doesn't suit it, as in a lake, it looks all around for the way out.
     pub(crate) fn amble(&mut self, world: &World, to: Point, until: u32, suits: impl Fn(IVec3) -> bool) {
         if self.is_in_the_air() {
@@ -1071,8 +1069,9 @@ impl Animal {
         let is_stranded = reach.as_ref().is_some_and(|r| {
             r.found.is_none() && !self.gets_off_trees() && r.seen.iter().all(|p| world.is_on_leaves(*p))
         });
+        self.scrambles = is_stranded;
         if is_stranded {
-            gait.dares = vitals::fall_that_takes(DARES * self.health) - SAFE_FALL;
+            gait.leaps_down = true;
             reach = look(&gait);
         }
         let score = |p: IVec3, way: f32| score(p, way) - if is_stranded && world.is_on_leaves(p) { 20.0 } else { 0.0 };
@@ -1703,19 +1702,22 @@ mod tests {
     }
 
     #[test]
-    fn one_that_is_stranded_on_a_tree_jumps_down_if_it_lives_through_that() {
+    fn one_that_is_stranded_on_a_tree_gets_down_however_high_that_is() {
         let gets_off = |kind: Kind, high: i32, under: Block| {
             let (mut sim, middle) = bare();
             let top = middle + IVec3::Y * high;
             sim.world.set(top - IVec3::Y, under);
             let mut animal = Animal::at(kind, center(top));
             animal.amble(&sim.world, center(middle + IVec3::X * 6), 100, |_| true);
-            animal.route.as_ref().and_then(Route::end).is_some_and(|end| end.y == middle.y)
+            let gets_down = animal.route.as_ref().and_then(Route::end).is_some_and(|end| end.y == middle.y);
+            (gets_down, animal.scrambles)
         };
-        assert!(gets_off(Kind::Beaver, 4, Block::SpruceLeaves) && gets_off(Kind::Beaver, 6, Block::SpruceLeaves));
-        assert!(!gets_off(Kind::Beaver, 7, Block::SpruceLeaves), "that would kill it");
-        assert!(!gets_off(Kind::Beaver, 6, Block::Stone), "only from trees");
-        assert!(!gets_off(Kind::Squirrel, 5, Block::SpruceLeaves), "it climbs down");
+        assert_eq!(
+            [4, 6, 12].map(|high| gets_off(Kind::Beaver, high, Block::SpruceLeaves)),
+            [(true, false), (true, true), (true, true)]
+        );
+        assert_eq!(gets_off(Kind::Beaver, 6, Block::Stone), (false, false), "only from trees");
+        assert_eq!(gets_off(Kind::Squirrel, 6, Block::SpruceLeaves), (false, false), "it climbs down");
     }
 
     #[test]

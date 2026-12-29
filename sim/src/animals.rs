@@ -471,6 +471,9 @@ pub struct Animal {
     /// How far it fell before it landed in this tick, in blocks.
     #[serde(skip)]
     pub(crate) fell: f32,
+    /// Whether it's getting down from a tree that it was stranded on: the branches break its fall, so that it lives.
+    #[serde(skip)]
+    pub(crate) scrambles: bool,
     pub(crate) until_flight: f32,
     /// A bird's nest, if it has to see to it, or a chick is from there, and seconds until it goes there.
     pub(crate) nest: Option<IVec3>,
@@ -1282,6 +1285,22 @@ impl Animal {
             }
         }
         self.pos.y = start;
+        self.edge_out(world);
+    }
+
+    /// Aside out of what only its side is in, as where branches are over it.
+    fn edge_out(&mut self, world: &World) {
+        const STEPS: usize = 4;
+        let (start, half) = (self.pos, self.size().0 / 2.0);
+        let sides = || (-1..=1).flat_map(|x| (-1..=1).map(move |z| Vec3::new(x as f32, 0.0, z as f32)));
+        for (i, side) in (1..=STEPS).flat_map(|i| sides().map(move |side| (i, side))) {
+            // A bit more, so that it doesn't touch it.
+            self.pos = start + side * (half * i as f32 / STEPS as f32 + GAP);
+            if self.body().touched(world).is_empty() {
+                return;
+            }
+        }
+        self.pos = start;
     }
 
     /// The same, and all the way out of the loose snow that it's in, at once, as when it takes off.
@@ -3285,6 +3304,24 @@ mod tests {
         (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
         let top = sim.world.prepare(0, 0).floor().as_ivec3();
         (sim, top)
+    }
+
+    #[test]
+    fn one_whose_side_is_in_something_gets_out_of_it_also_under_branches() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 10;
+        for y in -1..6 {
+            sim.world.set(p + IVec3::new(1, y, 0), Block::SpruceLeaves);
+            if y != 0 {
+                sim.world.set(p + IVec3::Y * y, Block::SpruceLeaves);
+            }
+        }
+        let gets_out = |aside: f32| {
+            let mut beaver = Animal::at(Kind::Beaver, p.as_vec3() + Vec3::new(aside, GAP, 0.5));
+            beaver.climb_out(&sim.world);
+            beaver.body().touched(&sim.world).is_empty()
+        };
+        assert_eq!([0.5, 0.95, 1.5].map(gets_out), [true, true, false]);
     }
 
     #[test]

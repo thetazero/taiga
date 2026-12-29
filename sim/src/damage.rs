@@ -145,6 +145,9 @@ fn budges(animal: &Animal) -> f32 {
     }
 }
 
+/// How much of its health an animal loses at most as it gets down from a tree.
+const SCRAMBLING_HURTS: f32 = 0.5;
+
 impl Sim {
     /// The first one alive that was this way from a point so many ticks ago, and how far, but for those that are `spared`.
     pub(crate) fn first_hit(
@@ -292,9 +295,12 @@ impl Sim {
     /// Hurt an animal by where it is: by fire, smoke, what its head is in, or the ground that it fell onto. Players have the
     /// same in `live` and `land`.
     pub(crate) fn endanger(&mut self, animal: &mut Animal) {
-        let fell = vitals::fall_damage(std::mem::take(&mut animal.fell));
+        let mut fell = vitals::fall_damage(std::mem::take(&mut animal.fell));
         if animal.is_dead() {
             return;
+        }
+        if fell > 0.0 && std::mem::take(&mut animal.scrambles) {
+            fell = fell.min(SCRAMBLING_HURTS * animal.health);
         }
         if fell > 0.0 {
             self.wound(animal, &Harm::accident(Damage::Pure, fell, FELL, None));
@@ -424,6 +430,19 @@ mod tests {
             least = sim.animals.all.first().map_or(0.0, |a| least.min(a.health));
         }
         [whole - least, 100.0 - sim.vitals.health]
+    }
+
+    #[test]
+    fn an_animal_lives_through_getting_down_from_a_tree() {
+        let mut sim = crate::made::sim(1, 1);
+        let mut beaver = Animal::at(crate::animals::Kind::Beaver, sim.player.pos);
+        let health = beaver.health;
+        (beaver.scrambles, beaver.fell) = (true, 20.0);
+        sim.endanger(&mut beaver);
+        assert_eq!((beaver.health, beaver.scrambles), (health * 0.5, false));
+        beaver.fell = 20.0;
+        sim.endanger(&mut beaver);
+        assert!(beaver.is_dead(), "only that once");
     }
 
     #[test]

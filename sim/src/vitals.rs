@@ -65,11 +65,6 @@ pub(crate) fn fall_damage(fell: f32) -> f32 {
     (fell - SAFE_FALL).max(0.0) * FALL_HURTS
 }
 
-/// The fall that takes so much health, in blocks.
-pub(crate) fn fall_that_takes(health: f32) -> f32 {
-    SAFE_FALL + health.max(0.0) / FALL_HURTS
-}
-
 /// The same of being stopped by something in the way as hard as after such a fall. No legs soften that.
 pub(crate) fn crash_damage(crashed: f32) -> f32 {
     (crashed - SAFE_CRASH).max(0.0) * FALL_HURTS
