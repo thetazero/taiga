@@ -1180,10 +1180,14 @@ mod tests {
             (sim, saver)
         };
         let count = |sim: &Sim| sim.populations.regions().unwrap().count(moose);
-        assert_eq!(count(&open(false).0), 0.0, "it knows of them, and they died out");
+        let mut knows = open(false).0;
+        assert_eq!(count(&knows), 0.0, "it knows of them, and they died out");
+        let filled_up = knows.fill_up(Kind::Moose).unwrap();
+        drop(knows);
         let (mut old, mut saver) = open(true);
         let came = count(&old);
         assert!(came > 100.0, "{came}");
+        assert_eq!(filled_up, [0.0, came], "a tool brings as many");
         assert_eq!(old.populations.regions().unwrap().count(number(Kind::Hare).unwrap()), 0.0, "only moose are new");
         saver.finish(&mut old).unwrap();
         drop(saver);
