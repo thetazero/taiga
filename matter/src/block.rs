@@ -342,6 +342,15 @@ blocks! {
     Pot = "clay pot",
     /// No air gets in, so what's heated in it doesn't burn.
     Retort = "retort",
+    /// Of clay, in the wall of a forge, by which way the fire is from it: see `forge_doors`.
+    ForgeDoor = "forge door",
+    ForgeDoorEast = "forge door with its back to the east",
+    ForgeDoorSouth = "forge door with its back to the south",
+    ForgeDoorWest = "forge door with its back to the west",
+    OpenForgeDoor = "open forge door",
+    OpenForgeDoorEast = "open forge door with its back to the east",
+    OpenForgeDoorSouth = "open forge door with its back to the south",
+    OpenForgeDoorWest = "open forge door with its back to the west",
     /// Made in a fire, like stone bricks and glass.
     ClayBricks = "clay bricks",
     StoneBricks = "stone bricks",
@@ -1204,6 +1213,7 @@ impl Block {
             None if self == Block::LitTable => Block::Table,
             None if self.shelf().is_some() => Block::Shelf,
             None if self.trapdoor().is_some() => Block::Trapdoor,
+            None if self.forge_door().is_some() => Block::ForgeDoor,
             None if self.rails().is_some() => self.rails_along(IVec3::Z),
             None if self.turner().is_some() => self.turned(IVec3::Z),
             None if self.is_ladder() => Block::Ladder,
@@ -1487,13 +1497,16 @@ impl Block {
             Block::OpenDoorTop => Block::DoorTop,
             Block::Gate => Block::OpenGate,
             Block::OpenGate => Block::Gate,
-            _ => return self.swung(),
+            _ => return self.swung().or_else(|| self.forge_door_swung()),
         })
     }
 
-    /// Whether it's a door, gate or trapdoor that's open, so that water and whoever walks get through.
+    /// Whether it's a door of any kind, a gate or a trapdoor that's open, so that water and whoever walks get through.
     pub fn is_opened(self) -> bool {
-        self.is_open_door() || self.is_open_trapdoor() || self.in_spruce() == Block::OpenGate
+        self.is_open_door()
+            || self.is_open_trapdoor()
+            || self.is_open_forge_door()
+            || self.in_spruce() == Block::OpenGate
     }
 
     /// Whether it's half of a door, open or closed.
@@ -1785,6 +1798,7 @@ impl Block {
             || self.is_chair()
             || self.is_open_door()
             || self.is_open_trapdoor()
+            || self.is_open_forge_door()
             || self.is_dug_out()
             || self == Block::Stump
             || self.is_roots()

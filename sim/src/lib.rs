@@ -56,6 +56,7 @@ pub mod flowers;
 pub mod food;
 mod footing;
 pub mod forage;
+pub mod forge_doors;
 mod geese;
 mod giants;
 pub mod grass;

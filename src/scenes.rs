@@ -107,12 +107,17 @@ impl Scene {
             (at(-1, 0, 0), Block::Bellows),
             (at(0, 0, 0), Block::LitCampfire),
             (at(1, 0, 0), holds),
-            (at(0, -1, 0), Block::Clay),
+            // Its front is towards whoever looks.
+            (at(0, 0, 1), Block::OpenForgeDoor),
         ];
-        let clay = |at: &[IVec3]| mesh::alone(&at.iter().map(|&p| (p, Block::Clay)).collect::<Vec<_>>());
+        // The rest of a cube, or it wouldn't get hot enough.
+        let cube = || (0..27).map(|i| at(i % 3, i / 3 % 3, i / 9) - 1).filter(|p| inside.iter().all(|i| i.0 != *p));
+        let clay = |is: fn(IVec3) -> bool| {
+            mesh::alone(&cube().filter(|&p| is(p)).map(|p| (p, Block::Clay)).collect::<Vec<_>>())
+        };
         Self {
-            behind: clay(&[at(0, 0, -1)]),
-            front: clay(&[at(0, 0, 1), at(0, 1, 0)]),
+            behind: clay(|p| p.z < 0 || p.y < 0),
+            front: clay(|p| p.z >= 0 && p.y >= 0),
             faces: mesh::alone(&inside),
             sprites: vec![(Vec3::new(0.5, 0.1, 0.5), &FLAME)],
             ..Self::default()

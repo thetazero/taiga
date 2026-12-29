@@ -34,7 +34,7 @@ impl Block {
     fn is_made(self) -> bool {
         use Block::*;
         let is_built = self.is_thatch() || self.is_stairs() || self.is_slab() || self.is_fence();
-        let opens = self.is_door() || self.trapdoor().is_some();
+        let opens = self.is_door() || self.trapdoor().is_some() || self.forge_door().is_some();
         let works = self.turner().is_some() || self.engine().is_some() || self.has_slots() || self.is_beehive();
         let other = matches!(
             self.in_spruce(),

@@ -1487,7 +1487,7 @@ impl Sim {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
             // It faces the player.
-            _ if block.is_chair() => block.put_to(self.player.way()),
+            _ if block.is_chair() || block.forge_door().is_some() => block.put_to(self.player.way()),
             // Against the wall that's looked at, or else across from the player.
             _ if block.trapdoor().is_some() || block.shelf().is_some() => {
                 let on = target.pos - target.front;
@@ -1642,10 +1642,10 @@ impl Sim {
         Some((pos, block))
     }
 
-    /// Open or close a door or gate, and those right above and below it, or only a trapdoor.
+    /// Open or close a door or gate, and those right above and below it, or only a trapdoor or the door of a forge.
     fn toggle(&mut self, pos: IVec3, block: Block, to: Block) {
         let mut doors = vec![pos];
-        for step in [IVec3::Y, IVec3::NEG_Y].into_iter().filter(|_| block.trapdoor().is_none()) {
+        for step in [IVec3::Y, IVec3::NEG_Y].into_iter().filter(|_| block.is_door() || block.in_fence()) {
             doors.extend((1..8).map(|i| pos + step * i).take_while(|&p| {
                 let is_same = |b: Block| {
                     b.in_spruce() == block.in_spruce()
@@ -1657,7 +1657,8 @@ impl Sim {
         if to.is_solid() && doors.iter().any(|&p| self.is_occupied(p, to)) {
             return;
         }
-        self.make_noise(Sound::Door, pos.as_vec3() + 0.5);
+        let is_clay = block.forge_door().is_some();
+        self.make_noise(if is_clay { Sound::Place(Material::Stone) } else { Sound::Door }, pos.as_vec3() + 0.5);
         for p in doors {
             if let Some(to) = self.world.at(p).and_then(Block::toggled) {
                 self.world.set(p, to);

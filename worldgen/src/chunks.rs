@@ -119,7 +119,8 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
     for system in depths::near(seed, ox, oz, SIZE) {
         system.carve(seed, &mut chunk, pos);
     }
-    for mine in mines::near(seed, ox, oz, SIZE) {
+    let mines = mines::near(seed, ox - GIANT_REACH, oz - GIANT_REACH, SIZE + 2 * GIANT_REACH);
+    for mine in &mines {
         mine.lay(&mut chunk, pos, &mut tops);
     }
 
@@ -127,7 +128,8 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
     let cells = |o: i32| (o - GIANT_REACH).div_euclid(TREE_CELL)..=(o + SIZE + GIANT_REACH).div_euclid(TREE_CELL);
     for cx in cells(ox) {
         for cz in cells(oz) {
-            for tree in trees(cx, cz) {
+            let is_free = |tree: &Tree| !mines.iter().any(|mine| mine.has_chimney_at(tree.x, tree.z));
+            for tree in trees(cx, cz).into_iter().filter(is_free) {
                 tree.put_with_cones(seed, &mut |x, y, z, block| {
                     let (x, z) = (x - ox, z - oz);
                     if !(0..SIZE).contains(&x) || !(0..SIZE).contains(&z) || !(0..HEIGHT).contains(&y) {
