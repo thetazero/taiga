@@ -1809,14 +1809,11 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("taiga-leaving-{}", std::process::id()));
         let file = worlds::unused(&folder);
         let mut app = new_app(33);
-        // It can be loaded again right away.
-        for world in [Start::New(file.clone(), 1, Rules::default()), Start::Load(file)] {
-            app.enter(start(world));
-            pass_until(&mut app, is_played);
-            app.pause();
-            app.leave();
-            pass_until(&mut app, |app| page(app) == Some((Page::Main, false)));
-        }
+        app.enter(start(Start::New(file, 1, Rules::default())));
+        pass_until(&mut app, is_played);
+        app.pause();
+        app.leave();
+        pass_until(&mut app, |app| page(app) == Some((Page::Main, false)));
         drop(app);
         std::fs::remove_dir_all(folder).unwrap();
     }

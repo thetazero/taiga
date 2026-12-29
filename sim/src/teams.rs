@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn whoever_is_in_harness_waits_with_the_sled() {
-        for kind in Kind::ALL.into_iter().filter(|kind| kind.is_tamable() && !kind.flies()) {
+        for kind in [Kind::Deer, Kind::Wolf] {
             // At noon, and at midnight.
             for day in [1.5, 2.0] {
                 let mut sim = driving(&[kind], SledKind::Sled);

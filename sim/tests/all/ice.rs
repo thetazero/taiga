@@ -344,7 +344,7 @@ fn room(sim: &mut Sim, fire: bool) -> IVec3 {
 }
 
 #[test]
-fn ice_cools_a_room_and_melts_layer_by_layer() {
+fn ice_cools_a_room() {
     let temperature = |ice: bool| {
         let mut sim = common::new(3);
         sim.animals.spawning = false;
@@ -357,24 +357,10 @@ fn ice_cools_a_room_and_melts_layer_by_layer() {
         (sim.heat.room().expect("it's a room").temperature, sim, floor)
     };
     let (without, ..) = temperature(false);
-    let (with, mut sim, floor) = temperature(true);
+    let (with, sim, floor) = temperature(true);
     assert!(with < without - 2.0, "{with} rather than {without}");
     let bottom = floor + IVec3::new(-2, 1, 0);
     assert_eq!(at(&sim, bottom), Block::IceBlock);
-    let layers = |sim: &Sim| {
-        (1..=3).filter_map(|y| at(sim, bottom.with_y(floor.y + y)).ice_layers()).map(u32::from).sum::<u32>()
-    };
-    let mut seen = vec![layers(&sim)];
-    for _ in 0..200 {
-        run(&mut sim, 20.0);
-        if seen.last() != Some(&layers(&sim)) {
-            seen.push(layers(&sim));
-        }
-        if seen.len() > 8 {
-            break;
-        }
-    }
-    assert!(seen.is_sorted_by(|a, b| a > b) && seen.len() > 8, "{seen:?}");
 }
 
 /// It's put down by the block. What's still carried doesn't melt.

@@ -43,8 +43,6 @@ pub(crate) struct Creature {
     /// Which of all animals it is, if it isn't a player.
     pub index: Option<usize>,
     pub tame: bool,
-    /// Whom it pulls a sled with, as `Animal::team`.
-    pub team: Option<u32>,
     pub pos: Point,
     /// What others see of it.
     pub seen_at: Point,
@@ -88,7 +86,7 @@ impl Creature {
         let in_bed = someone.sleep.map(|sleep| sleep.halves()[0]);
         let (pos, seen_at) = in_bed.map_or((player.pos, player.eye(1.0)), |bed| (bed, bed + Vec3::Y * 1.05));
         let moves = walks || input.jump || speed > 1.0;
-        Self { who, kind: None, index: None, tame: false, team: None, pos, seen_at, noise, moves, offers, mount: None }
+        Self { who, kind: None, index: None, tame: false, pos, seen_at, noise, moves, offers, mount: None }
     }
 
     /// Which player it is, if it's one.
@@ -101,13 +99,17 @@ impl Creature {
         self.offers.is_some_and(|item| kind.likes(item))
     }
 
+    /// Whether tame animals are used to it: players, and other tame ones, such as wolves.
+    pub fn is_friend_of_tame(&self) -> bool {
+        self.kind.is_none() || self.tame
+    }
+
     pub fn animal(index: usize, animal: &Animal) -> Self {
         Self {
             who: Who::Animal(animal.tag),
             kind: Some(animal.kind),
             index: Some(index),
             tame: animal.life.tame,
-            team: animal.team,
             pos: animal.pos,
             seen_at: animal.middle(),
             noise: animal.noise(),
@@ -186,11 +188,9 @@ impl Animal {
     }
 
     /// The nearest that scares it. It doesn't mind its own kind, nor whoever holds out something for it to eat. Tame ones
-    /// don't mind players, and those with some of their hearts full let them get closer.
+    /// don't mind players or each other, and those with some of their hearts full let them get closer.
     pub(crate) fn hears_any(&self, threats: &[Creature]) -> Option<Creature> {
-        // Those in a team are used to each other.
-        let is_mate = |c: &Creature| self.team.is_some() && c.team == self.team;
-        let minds = |c: &Creature| !(c.offers_to(self.kind) || (self.life.tame && c.kind.is_none()) || is_mate(c));
+        let minds = |c: &Creature| !(c.offers_to(self.kind) || (self.life.tame && c.is_friend_of_tame()));
         self.nearest(threats, |c| minds(c) && self.hears_from(c, self.kind.wary() * self.shyness_of(c)))
     }
 
@@ -260,6 +260,18 @@ mod tests {
         let near = Creature::animal(0, &Animal::at(Kind::Deer, Point::from(glam::Vec3::X * 4.0)));
         let fears = |item| deer.hears_any(&[Creature { kind: None, offers: Some(item), ..near }]).is_some();
         assert!(fears(Item::Rock) && !fears(Item::Berries(crate::Berry::Blueberry)));
+    }
+
+    #[test]
+    fn only_tame_animals_do_not_fear_a_tame_wolf() {
+        let fears = |tame: bool, tame_wolf: bool| {
+            let mut deer = Animal::at(Kind::Deer, Point::from(glam::Vec3::ZERO));
+            let mut wolf = Animal::at(Kind::Wolf, Point::from(glam::Vec3::X * 3.0));
+            (deer.life.tame, wolf.life.tame, wolf.velocity.x) = (tame, tame_wolf, 5.0);
+            deer.hears_any(&[Creature::animal(0, &wolf)]).is_some()
+        };
+        assert!(!fears(true, true));
+        assert!(fears(true, false) && fears(false, true) && fears(false, false));
     }
 
     #[test]

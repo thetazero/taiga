@@ -63,6 +63,13 @@ impl Inventory {
     pub fn torchlight(&self) -> f32 {
         TorchKind::ALL.into_iter().map(|kind| kind.brightness() * self.flame(kind)).fold(0.0, f32::max)
     }
+
+    /// How bright the pale light in hand or on the head is, next to a new torch in hand, 0 to 1. It's as much dimmer as it is once both are placed.
+    pub fn pale_light(&self) -> f32 {
+        let lantern = Block::PaleLantern;
+        let torch = Torch { kind: TorchKind::Torch, lit: true, on: IVec3::NEG_Y }.block().map_or(1.0, Block::glow);
+        if self.holds(Item::Block(lantern)) || self.wears(Item::MinersHelmet) { lantern.glow() / torch } else { 0.0 }
+    }
 }
 
 impl Sim {
@@ -180,6 +187,23 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::Weather;
+
+    #[test]
+    fn a_pale_lantern_shines_in_either_hand_but_less_than_a_torch() {
+        let lantern = Item::Block(Block::PaleLantern);
+        let mut inventory = Inventory::default();
+        inventory.add(lantern, 1);
+        let shines = inventory.pale_light();
+        assert!((0.2..0.8).contains(&shines) && inventory.torchlight() == 0.0, "{shines}");
+        inventory.swap(0, OFF_HAND);
+        assert_eq!((inventory.held(), inventory.pale_light()), (None, shines));
+        inventory.swap(5, OFF_HAND);
+        assert_eq!(inventory.pale_light(), 0.0, "it's put away");
+        inventory.add(Item::MinersHelmet, 1);
+        assert_eq!(inventory.pale_light(), 0.0, "it isn't worn");
+        inventory.put_on(Item::MinersHelmet);
+        assert_eq!(inventory.pale_light(), shines);
+    }
 
     #[test]
     fn rain_and_snow_put_them_out_but_not_clouds() {

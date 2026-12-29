@@ -82,7 +82,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
     };
     // It may have been the last piece.
     let eats = |off_hand: bool, item: Option<Item>| {
-        let is_it = sim.hands.eats_from_off_hand == off_hand && item.is_none_or(|item| item.food().is_some());
+        let is_it = sim.hands.eats_from_off_hand == off_hand && item.is_none_or(Item::is_eaten);
         if is_it { (sim.hands.at_mouth(t), sim.hands.chew(t)) } else { (0.0, 0.0) }
     };
     let off_hand = sim.inventory.off_hand();
