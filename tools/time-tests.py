@@ -73,11 +73,14 @@ def run(command):
 def main():
     program, *args = sys.argv[1:]
     may_be_slow = allowed(ALLOWED.read_text())
+    code, took = run([program, *args])
+    if all(time <= LIMIT or test in may_be_slow for test, time in took.items()):
+        return code
+    # Only now, as it takes a second, and most programs have no test that's over the limit even on a fast machine.
     slow = slowness(min(work() for _ in range(5)))
     limit = LIMIT * slow
     if slow > 1.05:
         print(f"This machine is {slow:.2f} times as slow as usual, so the limit for a test is {limit:.1f} s.")
-    code, took = run([program, *args])
 
     def too_slow():
         return [test for test in sorted(took) if took[test] > limit and test not in may_be_slow]
