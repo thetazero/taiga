@@ -21,7 +21,7 @@ use away::{Forecast, Wilds};
 pub(crate) use territory::is_lair;
 
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
-use crate::body::{Body, InSnow};
+use crate::body::{Body, InSnow, cells_between, columns_between};
 use crate::ecology::would_hunt;
 use crate::hands::march;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
@@ -36,6 +36,7 @@ use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+use std::f32::consts::TAU;
 pub use taiga_chunks::lairs::size;
 pub(crate) use taiga_chunks::lairs::{LIVES, RANGE};
 
@@ -87,6 +88,10 @@ const WALKS: f32 = 4.5;
 /// How far ahead it looks out for what's in its way in the air, and how far over that it stays, in blocks.
 const AHEAD: i32 = 26;
 const OVER: f32 = 1.5;
+/// How far off it finds the way out from under a roof, in blocks, how many ways it looks, and how much lower it gets for it.
+const FINDS_OUT: i32 = 40;
+const WAYS_OUT: i32 = 16;
+const DUCKS: i32 = 4;
 /// How high over the ground it flies when nothing else matters.
 const CRUISES: f32 = 22.0;
 /// Seconds that it fights from the air, or up close, before that may change.
@@ -390,11 +395,56 @@ impl World {
         // It comes down where it wants to be.
         let over = if far > 2.0 { highest + OVER } else { f32::MIN };
         let height = to.y.max(over);
+        // It can't get up there from under a roof.
+        if self.is_roofed(dragon, height)
+            && let Some(out) = self.way_out(dragon, to)
+        {
+            return self.beat(dragon, out.clamp_length_max(1.0) * speed.min(FIGHTS));
+        }
         let up = height - dragon.pos.y;
         // First up, and then on.
         let on = if over > dragon.pos.y { (1.0 - (over - dragon.pos.y) / 3.0).clamp(0.0, 1.0) } else { 1.0 };
         let on = way * (far * 1.5).min(speed) * on;
         self.beat(dragon, on + Vec3::Y * (up * 2.0).clamp(-0.7 * speed, 0.6 * speed));
+    }
+
+    /// Whether something is over a dragon that it can't fly through, on the way up to a height.
+    fn is_roofed(&self, dragon: &Animal, height: f32) -> bool {
+        let (lo, hi) = dragon.body().cells();
+        let up = height.ceil() as i32 - dragon.pos.y.floor() as i32;
+        let over = IVec3::new(lo.x, hi.y + 1, lo.z)..=IVec3::new(hi.x, hi.y + up, hi.z);
+        up > 0 && cells_between(*over.start(), *over.end()).any(|p| self.stops_birds(p))
+    }
+
+    /// How a dragon under a roof gets on: straight to where it wants to be, or else to the nearest open sky, if there's a
+    /// straight way out.
+    fn way_out(&self, dragon: &Animal, to: Point) -> Option<Vec3> {
+        let body = dragon.body();
+        let fits = |by: Vec3| {
+            let (lo, hi) = Body { pos: body.pos + by, ..body }.cells();
+            !cells_between(lo, hi).any(|p| self.stops_birds(p))
+        };
+        let left = to - dragon.pos;
+        let count = left.length().ceil();
+        if (1..=count as i32).all(|i| fits(left * (i as f32 / count))) {
+            return Some(left);
+        }
+        // Lower, if what hangs down is in the way.
+        let levels = (0..=DUCKS).map(|down| Vec3::NEG_Y * down as f32).take_while(|by| *by == Vec3::ZERO || fits(*by));
+        let mut ways: Vec<_> = levels
+            .flat_map(|down| {
+                (0..WAYS_OUT).map(move |i| (down, crate::heading::ahead(i as f32 * TAU / WAYS_OUT as f32)))
+            })
+            .collect();
+        (1..=FINDS_OUT).find_map(|far| {
+            let at = |(down, way): (Vec3, Vec3)| down + way * far as f32;
+            ways.retain(|way| fits(at(*way)));
+            let is_out = |by: Vec3| {
+                let (lo, hi) = Body { pos: body.pos + by, ..body }.cells();
+                columns_between(lo, hi).all(|(x, z)| self.top(x, z).is_some_and(|top| top < hi.y))
+            };
+            ways.iter().map(|way| at(*way)).find(|by| is_out(*by))
+        })
     }
 
     /// Move through the air for a tick, with the velocity it wants.
@@ -1193,6 +1243,35 @@ mod tests {
             dragon.lair = Some(Lair { at: at.with_y(y), age: 0.0 });
             assert_eq!((sim.lair_of(&mut dragon).at.y, dragon.lair.unwrap().at.y), (is, is));
         }
+    }
+
+    #[test]
+    fn it_gets_out_from_under_a_roof_and_straight_to_what_is_under_it_too() {
+        let mut world = crate::made::world(1, 3);
+        world.prepare(0, 0);
+        let floor = IVec3::Y * (crate::made::GROUND + 30);
+        for (x, z) in (-20..=20).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+            world.put(floor + IVec3::new(x, 0, z), Block::Stone);
+            // Shut in on all sides but one, with a lintel there.
+            let is_wall = |up: i32| x == -8 || z.abs() == 8 && x <= 8 || x == 8 && up > 8;
+            if x.abs() <= 8 && z.abs() <= 8 {
+                (1..=12).filter(|up| *up == 12 || is_wall(*up)).for_each(|up| {
+                    world.put(floor + IVec3::new(x, up, z), Block::Stone);
+                });
+            }
+        }
+        let from = crate::paths::center(floor + IVec3::Y * 6);
+        let flies = |to: Vec3| {
+            let mut dragon = Animal::at(Kind::IceDragon, from);
+            dragon.life = Life::aged(LIVES / 10.0);
+            let to = from + to;
+            (0..20 * TICK_RATE as u32).any(|_| {
+                world.soar(&mut dragon, to, FLIES);
+                dragon.pos.distance(to) < 3.0
+            })
+        };
+        assert!(flies(Vec3::new(-11.0, 10.0, 0.0)), "over the roof, away from the way out");
+        assert!(flies(Vec3::new(-4.0, -4.0, 0.0)), "to someone in there");
     }
 
     #[test]
