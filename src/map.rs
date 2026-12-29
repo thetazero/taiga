@@ -802,15 +802,15 @@ const SKULL: Icon = Icon {
 /// Where a dragon lives.
 const DRAGON: Icon = over(
     [
-        " o     o ",
-        "o#o o o#o",
-        "o##o#o##o",
-        "o#######o",
-        "o#######o",
-        "o#o###o#o",
-        " o o#o o ",
-        "   o#o   ",
-        "    o    ",
+        "oo     oo",
+        "o#o   o#o",
+        "o##ooo##o",
+        " o#####o ",
+        " o#o#o#o ",
+        " o#####o ",
+        "  o###o  ",
+        "  o#o#o  ",
+        "   ooo   ",
     ],
     [110, 235, 215, 255],
 );

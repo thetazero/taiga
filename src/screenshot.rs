@@ -1379,8 +1379,10 @@ pub fn take(options: &mut Options) {
         if let Some(i) = options.edit_waypoint {
             map.edit(i);
         }
-        Map::ASKS.iter().for_each(|question| map.learn(&sim.answer(question)));
         sim.finish_map();
+        // A new world only has them once it's set up to be played.
+        sim.settle_dragons();
+        Map::ASKS.iter().for_each(|question| map.learn(&sim.answer(question)));
         while !viewer.renderer.update_map(map, &viewer.seen) {
             for question in viewer.renderer.ask(&viewer.seen) {
                 viewer.renderer.learn(&sim.answer(&question));

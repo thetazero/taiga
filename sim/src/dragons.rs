@@ -888,7 +888,7 @@ impl Sim {
     }
 
     /// In a new world, some lairs in the far north have one. Picking those takes a moment.
-    pub(crate) fn settle_dragons(&mut self) {
+    pub fn settle_dragons(&mut self) {
         // Older saves have none, and no tick should have to wait for them.
         self.world.land.lairs();
         // What was loaded before that.

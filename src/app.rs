@@ -31,7 +31,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 use taiga_sim::character::type_name;
 use taiga_sim::chat::type_message;
-use taiga_sim::news::Answer;
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
