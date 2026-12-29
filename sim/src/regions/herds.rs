@@ -172,6 +172,22 @@ impl Regions {
         }
     }
 
+    /// On a day when herds of its kind are away, a new one is too: as far as it goes, but not where all is loaded.
+    pub(super) fn send_out(&mut self, i: usize, day: usize) {
+        let (kind, at) = (self.herds[i].kind, self.herds[i].at());
+        if !(habits(kind).leaves..habits(kind).returns).contains(&day) {
+            return;
+        }
+        let mut route = self.find_route(kind, at as u32);
+        while route.len() > 1 && self.all[route[route.len() - 1] as usize].out() == 0 {
+            route.pop();
+        }
+        let spot = self.find_spot(kind, route[route.len() - 1] as usize);
+        let herd = &mut self.herds[i];
+        (herd.along, herd.route, herd.spot, herd.from) = (route.len() - 1, route, spot, spot);
+        self.keep_off_loaded_land(i);
+    }
+
     /// If a herd is on loaded land, it's elsewhere in its region instead.
     fn keep_off_loaded_land(&mut self, i: usize) {
         let (kind, at) = (self.herds[i].kind, self.herds[i].at());
@@ -353,7 +369,7 @@ impl Regions {
 
     /// Whether herds of a kind go on from a region in autumn because it isn't warm enough there. Those that go only so far
     /// always do.
-    fn is_cold(&self, kind: usize, region: u32) -> bool {
+    pub(super) fn is_cold(&self, kind: usize, region: u32) -> bool {
         habits(kind).warm.is_none_or(|warm| warmth(self.all[region as usize].row()) < warm)
     }
 

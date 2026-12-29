@@ -21,7 +21,7 @@ use crate::regions::caves::is_dusk;
 use crate::regions::fares::Fares;
 use crate::regions::kinds::{FOOD, Food};
 use crate::regions::real::{Head, eats_most, goes_in_herds, grows_as, number};
-use crate::regions::{Passed, Regions};
+use crate::regions::{Passed, Regions, YEAR_DAYS};
 use crate::save::{SavedHead, SavedNumbers, Squares};
 use crate::store::Shelf;
 use crate::sun::{beam, sun};
@@ -661,7 +661,7 @@ impl Sim {
         self.populations.count_real(&self.animals);
         let regions = self.populations.regions.as_mut().expect("they're set up");
         let before = regions.count(k);
-        regions.fill_up(k);
+        regions.fill_up(k, (self.time / DAY) as usize % YEAR_DAYS);
         Some([before, regions.count(k)])
     }
 
