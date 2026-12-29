@@ -5,7 +5,7 @@ use crate::hud::{CELL, Color, GRAY, GREEN, LETTER, Layout, PANEL, POINTED_AT, Pa
 use glam::Vec2;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
-use taiga_sim::advancements::{Advancement, Feats, Goal, Line, MOST_GOALS};
+use taiga_sim::advancements::{Advancement, Feats, Goal, Line, MOST_GOALS, NAME_LETTERS, NAME_ROWS};
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::stats::{By, Unit};
 use taiga_sim::{Item, Stat, Stats, signs};
@@ -26,9 +26,6 @@ const CARD: Vec2 = Vec2::new(114.0, 30.0);
 const GAP: Vec2 = Vec2::new(8.0, 18.0);
 /// What's under the line: all about one of them, in as many rows as that ever takes.
 const ABOUT: f32 = (2 + MOST_GOALS) as f32 * ROW + 2.0 * PAD - 4.0;
-/// How many letters go in a row of its name, and how many rows.
-const LETTERS: usize = 11;
-const ROWS: usize = 2;
 /// A column of stats.
 const COLUMN: f32 = 214.0;
 const ROW: f32 = 12.0;
@@ -162,6 +159,12 @@ fn stats(stats: &Stats) -> Vec<Row> {
     rows
 }
 
+/// Those that are shown once it's scrolled down so many rows, which go across all of the columns.
+fn in_view(rows: &[Row], scrolled: usize, columns: usize, fit: usize) -> &[Row] {
+    let shown = &rows[(scrolled * columns).min(rows.len())..];
+    &shown[..shown.len().min(fit * columns)]
+}
+
 /// About as many rows in each of so many columns, of at most `fit`. What a stat is made up of stays under it if it can.
 fn columns(rows: &[Row], count: usize, fit: usize) -> Vec<&[Row]> {
     let least = rows.len().div_ceil(count);
@@ -273,8 +276,7 @@ impl Page {
         let Some(line) = self.told.lines.get(self.chosen) else {
             ui.text(heading.x, heading.y, "Stats", GREEN);
             let (rows, fit) = (stats(&self.told.stats), places.rows(true));
-            let shown = &rows[scrolled.min(rows.len())..];
-            let shown = &shown[..shown.len().min(fit * places.columns())];
+            let shown = in_view(&rows, scrolled, places.columns(), fit);
             for (i, column) in columns(shown, places.columns(), fit).into_iter().enumerate() {
                 for (down, row) in column.iter().enumerate() {
                     let at = Vec2::new(i as f32 * (COLUMN + 2.0 * PAD), down as f32 * ROW);
@@ -365,10 +367,10 @@ impl Page {
         ui.boxed(at, CARD, None, edge);
         ui.boxed(at + 1.0, CARD - 2.0, None, inside);
         ui.item(at + Vec2::new(4.0, 7.0), 16.0, one.icon, [light; 3]);
-        let rows = signs::rows(&one.name, LETTERS);
-        let shown = rows.len().min(ROWS);
+        let rows = signs::rows(&one.name, NAME_LETTERS);
+        let shown = rows.len().min(NAME_ROWS);
         let top = at.y + ((CARD.y - shown as f32 * 10.0) / 2.0).round() + 1.0;
-        for (i, row) in rows.iter().take(ROWS).enumerate() {
+        for (i, row) in rows.iter().take(NAME_ROWS).enumerate() {
             ui.text(at.x + 23.0, top + i as f32 * 10.0, row, text);
         }
         let done = done(one, &self.told.stats);
@@ -471,6 +473,23 @@ mod tests {
     }
 
     #[test]
+    fn all_stats_can_be_scrolled_to() {
+        let mut done = Stats::default();
+        Item::all().take(200).for_each(|item| done.add_of(Stat::Dug, item.name(), 1.0));
+        let mut page = Page::of(Feats { stats: done.clone(), ..Feats::default() });
+        page.choose_stats();
+        for size in [SMALLEST, (1600, 900)] {
+            let layout = Layout::new(size);
+            let (places, rows) = (Places::new(layout.size), stats(&done));
+            page.cursor = (places.at + 1.0) * layout.scale;
+            page.scroll(&layout, -1000);
+            page.scroll(&layout, 1000);
+            let seen = in_view(&rows, page.scrolled, places.columns(), places.rows(true));
+            assert!(page.scrolled > 0 && seen.last().unwrap().text == rows.last().unwrap().text);
+        }
+    }
+
+    #[test]
     fn what_comes_after_something_is_next_once_they_have_that() {
         let line = line(&[("a", None), ("b", Some(0)), ("c", Some(1))]);
         let states = |earned: &[&str]| {
@@ -516,6 +535,7 @@ mod tests {
         let size = Vec2::new(SMALLEST.0 as f32, SMALLEST.1 as f32);
         let places = Places::new(size);
         assert!(MOST_ABREAST as f32 * (CARD.x + GAP.x) - GAP.x <= places.room.x);
+        assert!(NAME_LETTERS as f32 * LETTER + 23.0 <= CARD.x && NAME_ROWS as f32 * 10.0 <= CARD.y);
         assert!(LONGEST_LINE as f32 * LETTER + 20.0 <= ENTRY.x && COLUMN <= places.room.x);
         let all = Advancements::default();
         assert!(all.lines().len() < places.entries());
@@ -524,7 +544,6 @@ mod tests {
             assert!(line.places().iter().all(|(_, down)| *down < places.rows(false)), "{}", line.name);
         }
         for one in all.all() {
-            assert!(signs::rows(&one.name, LETTERS).len() <= ROWS, "{}", one.name);
             for when in &one.when {
                 let row = goal(when, &Stats::default());
                 let letters = row.text.chars().count() + 1 + row.value.chars().count();

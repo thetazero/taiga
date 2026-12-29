@@ -4,16 +4,17 @@
 //! A player who has one is known by its name. So one that's new is earned at once by whoever has done what it takes.
 
 use crate::stats::{By, Stat, Stats};
-use crate::{Item, Sim};
+use crate::{Item, Sim, signs};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 const DEFAULT: &str = include_str!("advancements.json");
-/// The most letters in the name of one, so that it fits on the screen.
-pub const LONGEST_ADVANCEMENT: usize = 26;
-/// The same for a line of them.
+/// The screen shows the name of one in so many rows, of so many letters.
+pub const NAME_ROWS: usize = 2;
+pub const NAME_LETTERS: usize = 11;
+/// The most letters in the name of a line of them, so that it fits, too.
 pub const LONGEST_LINE: usize = 16;
 /// How many of a line can be side by side, so that they fit in the smallest window.
 pub const MOST_ABREAST: usize = 3;
@@ -138,14 +139,17 @@ fn item(name: &str) -> Result<Item, String> {
     Item::named(name).ok_or_else(|| format!("there's no item \"{name}\""))
 }
 
-fn check_name(name: &str, longest: usize) -> Result<(), String> {
-    let fits = !name.trim().is_empty() && name.chars().count() <= longest;
-    fits.then_some(()).ok_or_else(|| format!("a name needs 1 to {longest} letters"))
+/// Whether a name isn't empty, and takes no more than so many rows of so many letters.
+fn check_name(name: &str, rows: usize, letters: usize) -> Result<(), String> {
+    let fits = !name.trim().is_empty() && signs::rows(name, letters).len() <= rows;
+    fits.then_some(()).ok_or_else(|| {
+        format!("a name has to fit in {rows} row{} of {letters} letters", if rows == 1 { "" } else { "s" })
+    })
 }
 
 impl WrittenLine {
     fn read(self, announce: bool) -> Result<Line, String> {
-        check_name(&self.name, LONGEST_LINE)?;
+        check_name(&self.name, 1, LONGEST_LINE)?;
         let mut line = Line { icon: item(&self.icon)?, name: self.name, advancements: Vec::new() };
         for one in self.advancements {
             let name = one.name.clone();
@@ -180,7 +184,7 @@ impl WrittenOne {
     /// `line` has those before it.
     fn read(self, announce: bool, line: &Line) -> Result<Advancement, String> {
         let Self { name, icon, after, when, gives, announce: own } = self;
-        check_name(&name, LONGEST_ADVANCEMENT)?;
+        check_name(&name, NAME_ROWS, NAME_LETTERS)?;
         if when.is_empty() {
             return Err("it doesn't say when it's earned".into());
         }
@@ -348,6 +352,8 @@ mod tests {
         assert!(one(r#"{"name": "A", "when": [{"stat": "walked", "reaches": 1}]}"#).is_ok());
         for (wrong, why) in [
             (r#"{"name": "", "when": [{"stat": "walked", "reaches": 1}]}"#, "letters"),
+            // Only 22 letters, but in three rows.
+            (r#"{"name": "Knights of the big lake", "when": [{"stat": "walked", "reaches": 1}]}"#, "letters"),
             (r#"{"name": "A", "when": []}"#, "when"),
             (r#"{"name": "A", "when": [{"stat": "flown", "reaches": 1}]}"#, "only played"),
             (r#"{"name": "A", "when": [{"stat": "killed", "of": "unicorn", "reaches": 1}]}"#, "unicorn"),

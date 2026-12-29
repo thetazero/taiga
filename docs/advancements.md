@@ -40,7 +40,7 @@ Advancements come in lines, which the screen shows one at a time. Each line has 
 
 | | |
 |---|---|
-| `name` | Up to 26 letters. Players who have one are known by it, so whoever earned one that's then called something else can earn it again |
+| `name` | It has to fit in 2 rows of 11 letters. Players who have one are known by it, so whoever earned one that's then called something else can earn it again |
 | `icon` | Without it, it's the item that `when` is about, or the icon of the line |
 | `after` | One before it in the same line, which it's shown under. At most 3 fit side by side. It's only how it's shown: it can be earned first |
 | `when` | Up to 3 goals. All of these have to be reached. `of` is only for some stats, and without it, all of them count |
