@@ -433,7 +433,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Clay => Clay,
         Block::ClayBricks => ClayBricks,
         Block::StoneBricks => StoneBricks,
-        Block::CrackedStoneBricks => CrackedStoneBricks,
+        Block::CrackedStoneBricks | Block::OldChest => CrackedStoneBricks,
         Block::Glass => Glass,
         Block::Bellows => pick(Planks, Bellows, Planks),
         _ if block.in_engine() => Steel,
@@ -1042,6 +1042,10 @@ const ICONS: &[(Item, [&str; 8])] = &[
     ),
     (Item::Saddle, ["", " h    hh", " HhhhHH ", " HHHHHH ", " hHHHHh ", "  HHHH  ", "  h  h  ", "  bb bb "]),
     (Item::Fat, ["", "   WWW  ", "  WWcWW ", " WcWWWWc", " WWWWcWc", "  cWWWc ", "   ccc  ", ""]),
+    (
+        Item::WeakPotion,
+        ["  bBBb  ", "   WW   ", "   WW   ", "  WWWW  ", " WrrrrW ", " WrRrrW ", " WrrrrW ", "  WWWW  "],
+    ),
     (Item::Bone, ["     WW ", "     WWW", "    WWWW", "   Wc W ", " W Wc   ", "WWWc    ", "WWWW    ", " cW     "]),
     (
         Item::Berries(Berry::Blueberry),
