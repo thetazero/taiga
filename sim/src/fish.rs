@@ -307,7 +307,7 @@ impl Sim {
             } else {
                 fish.asleep = false;
                 // Its middle is just over the surface, as where that drops. It would float there like those on land.
-                if world.is_in_water(fish.pos) && fish.can_go_over(world, fish.pos) {
+                if !world.is_in_water(middle) && world.is_in_water(fish.pos) && fish.can_go_over(world, fish.pos) {
                     fish.swim(world, Vec3::NEG_Y * SINKS);
                     return None;
                 }
