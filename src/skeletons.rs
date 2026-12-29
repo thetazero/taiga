@@ -18,7 +18,7 @@ const SHOULDER: f32 = 1.34;
 const BODY: [Bone; 13] = [
     ([-0.17, 0.78, -0.07], [0.17, 0.9, 0.07]),
     ([-0.04, 0.9, 0.0], [0.04, 1.42, 0.08]),
-    ([-0.25, 1.32, -0.03], [0.25, 1.38, 0.04]),
+    ([-0.25, 1.32, -0.04], [0.25, 1.38, 0.045]),
     ([-0.19, 1.22, -0.12], [0.19, 1.27, -0.08]),
     ([-0.18, 1.12, -0.12], [0.18, 1.17, -0.08]),
     ([-0.16, 1.02, -0.11], [0.16, 1.07, -0.07]),
@@ -28,7 +28,7 @@ const BODY: [Bone; 13] = [
     ([0.14, 1.12, -0.08], [0.18, 1.17, 0.08]),
     ([-0.16, 1.02, -0.07], [-0.12, 1.07, 0.08]),
     ([0.12, 1.02, -0.07], [0.16, 1.07, 0.08]),
-    ([-0.03, 1.02, -0.13], [0.03, 1.32, -0.1]),
+    ([-0.03, 1.0, -0.13], [0.03, 1.3, -0.1]),
 ];
 /// The skull and the jaw, and then what's dark in it.
 const SKULL: [Bone; 2] = [([-0.13, 1.5, -0.15], [0.13, 1.74, 0.12]), ([-0.09, 1.42, -0.14], [0.09, 1.49, 0.02])];
@@ -76,7 +76,7 @@ pub fn paint_one(out: &mut Vec<Vertex>, lights: &Lights, skeleton: &Animal, t: f
     // It gets up from the ground, and falls onto its side.
     let fallen = if skeleton.is_dead() { (skeleton.dead_for / 0.5).min(1.0).powi(2) } else { 0.0 };
     let turn = Mat3::from_rotation_y(-skeleton.yaw) * Mat3::from_rotation_z(-fallen * FRAC_PI_2 * skeleton.falls_to());
-    let up = Vec3::new(1.0, (skeleton.stands / TALL).clamp(0.05, 1.0), 1.0);
+    let up = Vec3::new(1.0, (skeleton.stands / TALL).clamp(0.05, 1.0), 1.0) * skeleton.life.size(skeleton.kind);
     let place = |p: Vec3| pos + Vec3::Y * 0.12 * fallen + turn * (p * up);
     let mut add = |(min, max): Bone, layer: u16, place: &dyn Fn(Vec3) -> Vec3| {
         add_box(out, min.into(), max.into(), layer, lit, place);

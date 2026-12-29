@@ -429,18 +429,29 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
     sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
 }
 
-/// A skull on top of bones that lie every way.
+/// A skull on top of bones that lie every way. Each is a bit off from all others in every direction, so that no sides are in
+/// the same plane and flicker: places are on a grid, and all half sizes go into its cells with the same rest.
 fn bone_heap(at: IVec3) -> Vec<Part> {
+    const GRID: f32 = 0.04;
+    // Half of how thick and how long a bone is, and half of how wide the skull is.
+    const THIN: f32 = 0.035;
+    const LONG: f32 = 0.195;
+    const HEAD: f32 = 0.115;
     let random = |salt: u32| place_hash01(0xB07E ^ salt << 8, at.x, at.z);
-    let bone = |i: u32| {
-        let (x, z) = (0.2 + 0.6 * random(i), 0.2 + 0.6 * random(i + 20));
-        let half = if random(i + 40) < 0.5 { Vec3::new(0.19, 0.0, 0.035) } else { Vec3::new(0.035, 0.0, 0.19) };
-        let low = 0.07 * (i / 4) as f32;
-        let middle = Vec3::new(x, low, z);
-        Part::new((middle - half).max(Vec3::ZERO.with_y(low)), (middle + half + Vec3::Y * 0.07).min(Vec3::ONE))
+    // Somewhere this far from the middle, at most.
+    let place = |i: u32, salt: u32, far: f32| {
+        let cells = ((random(i + salt) - 0.5) * 2.0 * far / GRID).round();
+        0.48 + cells * GRID + 0.0036 * i as f32
     };
-    let (x, z) = (0.36 + 0.28 * random(60), 0.36 + 0.28 * random(61));
-    let skull = Part::new(Vec3::new(x - 0.12, 0.14, z - 0.13), Vec3::new(x + 0.12, 0.38, z + 0.13));
+    let bone = |i: u32| {
+        let (x, z) = if random(i + 40) < 0.5 { (LONG, THIN) } else { (THIN, LONG) };
+        let low = 0.07 * (i / 4) as f32 + 0.004 * i as f32;
+        let (middle, half) = (Vec3::new(place(i, 0, 0.28), low, place(i, 20, 0.28)), Vec3::new(x, 0.0, z));
+        Part::new(middle - half, middle + half + Vec3::Y * 0.07)
+    };
+    let middle = Vec3::new(place(10, 50, 0.12), 0.14, place(10, 51, 0.12));
+    let half = Vec3::new(HEAD, 0.0, HEAD);
+    let skull = Part::new(middle - half, middle + half + Vec3::Y * 0.24);
     (0..10).map(bone).chain([skull]).collect()
 }
 
