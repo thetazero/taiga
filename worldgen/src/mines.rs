@@ -428,7 +428,7 @@ impl Builder {
     /// A passage through the rock, propped up with wood, from the middle of a room: what's in its way stays as it is, but for the
     /// rock. One with rails has them all along.
     fn dig(&mut self, from: IVec2, way: IVec2, long: i32, railed: bool) {
-        let rails = Block::Rails.turned(IVec3::new(way.x, 0, way.y));
+        let rails = rails_along(way);
         for along in 0..=long {
             for aside in -NARROW..=NARROW {
                 let at = from + way * along + way.perp() * aside;
@@ -483,8 +483,7 @@ impl Builder {
                     self.prop(floor + IVec3::Y, self.way, aside);
                 }
                 if aside == 0 && (-1..LEVEL).contains(&along) {
-                    let rails = Block::Rails.turned(up);
-                    self.blocks.insert(floor + IVec3::Y, rails);
+                    self.blocks.insert(floor + IVec3::Y, rails_along(self.way));
                 }
             }
         }
@@ -678,6 +677,11 @@ impl Builder {
     }
 }
 
+/// Rails that go this way, or back.
+fn rails_along(way: IVec2) -> Block {
+    if way.x == 0 { Block::Rails } else { Block::RailsX }
+}
+
 /// All columns that are at most this far from one along x and z.
 fn square(middle: IVec2, half: i32) -> impl Iterator<Item = IVec2> + Clone {
     (-half..=half).flat_map(move |x| (-half..=half).map(move |z| middle + IVec2::new(x, z)))
@@ -737,6 +741,16 @@ mod tests {
             assert!(chests.len() >= 3 && bones.len() >= 6, "{chests:?} {bones:?}");
             assert!(bones.iter().all(|p| seen.contains(p)), "{:?}", mine.mouth);
             assert!(chests.iter().all(|p| WAYS.iter().any(|way| seen.contains(&(*p + *way)))), "{:?}", mine.mouth);
+        }
+    }
+
+    #[test]
+    fn rails_lead_on_to_the_next() {
+        let mine = &some()[0];
+        for (block, on) in [(Block::Rails, IVec3::Z), (Block::RailsX, IVec3::X)] {
+            let all = mine.find(|b| b == block);
+            let goes_on = |p: &&IVec3| all.contains(&(**p + on)) || all.contains(&(**p - on));
+            assert_eq!(all.iter().filter(goes_on).count(), all.len(), "{block:?}");
         }
     }
 
