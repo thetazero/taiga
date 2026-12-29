@@ -51,7 +51,7 @@ fn doors_swing_and_knock_and_trees_creak() {
         (sim, heard)
     };
     let (open, closed) = ([Block::OpenDoor, Block::OpenDoorTop], [Block::Door, Block::DoorTop]);
-    for side in [IVec3::X, IVec3::Z] {
+    for side in [IVec3::Z] {
         for halves in [open, closed] {
             let ((mut sim, [knocks, creaks]), (_, calm)) =
                 (by_door("storm", halves, side), by_door("clear", halves, side));

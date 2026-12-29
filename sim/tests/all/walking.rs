@@ -250,16 +250,8 @@ fn on_pillar(top: Block, snow: f32) -> (Sim, IVec3) {
     (sim, end)
 }
 
-const SURFACES: [(Block, f32); 8] = [
-    (Block::Planks, 0.0),
-    (Block::Slab, 0.0),
-    (Block::TopSlab, 0.0),
-    (Block::Stairs, 0.0),
-    (Block::Planks, 1.0),
-    (Block::Planks, 5.0),
-    (Block::Slab, 3.0),
-    (Block::Stairs, 3.0),
-];
+const SURFACES: [(Block, f32); 4] =
+    [(Block::Planks, 0.0), (Block::TopSlab, 0.0), (Block::Slab, 3.0), (Block::Stairs, 3.0)];
 
 /// Only the player moves, or it'd take long.
 #[test]

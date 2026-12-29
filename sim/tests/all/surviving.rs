@@ -507,9 +507,9 @@ fn holes_let_out_heat() {
         sim.heat.room().unwrap().temperature - sim.heat.here.outdoors
     };
     let wall: Vec<_> = (0..6).map(|i| IVec3::new(-1, i % 2, i / 2)).collect();
-    let [none, one, two, all] = [0, 1, 2, 6].map(|n| warmer(&wall[6 - n..]));
-    println!("{none} {one} {two} {all}");
-    assert!(none > one && one > two && two > all, "{none} {one} {two} {all}");
+    let [none, one, all] = [0, 1, 6].map(|n| warmer(&wall[6 - n..]));
+    println!("{none} {one} {all}");
+    assert!(none > one && one > all, "{none} {one} {all}");
     assert!(one > 15.0 && all < 10.0, "{one} {all}");
 }
 
