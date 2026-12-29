@@ -58,6 +58,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.is_planks() || block.is_shingles() => (0.22, 100.0),
         Block::Door | Block::DoorTop | Block::Flap | Block::Bellows => (0.22, 100.0),
         _ if block.is_shut_trapdoor() => (0.22, 100.0),
+        _ if block.forge_door().is_some() => return find_material(Block::Clay),
         // Nearly twice what planks let through, with the air at its faces.
         Block::Window | Block::Glass => (2.0, 20.0),
         // The best that roofs are built of. If it were better than clay, forges would be made of it.
@@ -118,6 +119,7 @@ pub fn under_snow(snow: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::WAYS;
 
     #[test]
     fn every_wood_keeps_heat_in_as_well() {
@@ -129,7 +131,10 @@ mod tests {
     fn only_what_is_of_clay_keeps_heat_in_better_than_thatch() {
         let keeps = |block| material(block).map_or(0.0, Material::resistance);
         let better = Block::ALL.iter().copied().filter(|&b| keeps(b) > keeps(Block::Thatch));
-        assert_eq!(better.collect::<Vec<_>>(), [Block::Clay, Block::Cast, Block::Retort]);
+        assert_eq!(
+            better.collect::<Vec<_>>(),
+            [&[Block::Clay, Block::Cast, Block::Retort][..], &WAYS.map(|way| Block::ForgeDoor.put_to(way))].concat()
+        );
         for (thatch, planks) in [(Block::ThatchStairs, Block::Stairs), (Block::ThatchSlab, Block::Slab)] {
             assert!(keeps(thatch) > 1.3 * keeps(planks), "{thatch:?}");
         }
