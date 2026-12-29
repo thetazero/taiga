@@ -304,11 +304,15 @@ mod tests {
     #[test]
     fn whoever_is_in_harness_waits_with_the_sled() {
         for kind in Kind::ALL.into_iter().filter(|kind| kind.is_tamable() && !kind.flies()) {
-            let mut sim = driving(&[kind], SledKind::Sled);
-            sim.time = 1.5 * crate::DAY;
-            let start = sim.animals.all[0].pos;
-            (0..15 * TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
-            assert!(sim.animals.all[0].pos.distance(start) < 1.0, "{kind:?}");
+            // At noon, and at midnight.
+            for day in [1.5, 2.0] {
+                let mut sim = driving(&[kind], SledKind::Sled);
+                sim.time = day * crate::DAY;
+                let start = sim.animals.all[0].pos;
+                (0..15 * TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
+                assert!(sim.animals.all[0].pos.distance(start) < 1.0, "{kind:?} on day {day}");
+                assert_eq!(sim.sleds[0].ropes.len(), 1);
+            }
         }
     }
 

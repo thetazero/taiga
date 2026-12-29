@@ -762,7 +762,7 @@ impl Sled {
                 return 0.0;
             }
             if !self.be_rolled(world, by, (player.pos - player.previous_pos) / TICK) {
-                self.go(world, by, false);
+                self.go_and_turn(world, by, 0.0, false);
             }
             return self.felt(world, weight, by);
         }
@@ -791,12 +791,36 @@ impl Sled {
             };
             let by = way * (far - rope).min(fastest);
             if !self.be_rolled(world, by, moved / TICK) {
-                self.go(world, by, moved != Vec3::ZERO);
-                let turn = angle(heading::yaw(way) - self.yaw);
-                self.yaw = (self.yaw + turn * eases(6.0)).rem_euclid(std::f32::consts::TAU);
+                let turn = angle(heading::yaw(way) - self.yaw) * eases(6.0);
+                self.go_and_turn(world, by, turn, moved != Vec3::ZERO);
             }
         }
         Some(self.felt(world, weight, way))
+    }
+
+    /// Move across the ground, and turn. One with a driver does only as much of that as keeps their head out of everything.
+    fn go_and_turn(&mut self, world: &World, by: Vec3, turn: f32, around: bool) {
+        let before = (self.pos, self.yaw, self.rise);
+        let is_clear = |sled: &Self| sled.rider.is_none() || sled.kind.has_wheels() || sled.has_room_for_driver(world);
+        // Or it'd never get out again.
+        let was_clear = is_clear(self);
+        for (goes, turns) in [(true, true), (true, false), (false, true), (false, false)] {
+            (self.pos, self.yaw, self.rise) = before;
+            if goes {
+                self.go(world, by, around);
+            }
+            if turns {
+                self.yaw = (self.yaw + turn).rem_euclid(std::f32::consts::TAU);
+            }
+            if !was_clear || is_clear(self) {
+                break;
+            }
+        }
+    }
+
+    /// Whether there's room for the head of who sits on its seat, which is ahead of its middle.
+    fn has_room_for_driver(&self, world: &World) -> bool {
+        self.has_headroom(world, self.seat() + Vec3::NEG_Y * SEAT.y)
     }
 
     /// Move across the ground. `around` is whether to get around what's in the way.
@@ -981,8 +1005,10 @@ impl Sim {
         let sled = &self.sleds[i];
         let has_room = if sled.kind.couples() {
             sled.has_room_for_rider(&self.world)
-        } else {
+        } else if sled.kind.has_wheels() {
             sled.has_headroom(&self.world, sled.pos)
+        } else {
+            sled.has_room_for_driver(&self.world)
         };
         if !has_room || sled.is_wet(&self.world) {
             return;
@@ -1362,6 +1388,37 @@ mod tests {
         let before = sled.pos;
         assert!(sled.be_pulled(&world, last, at, Vec3::ZERO, 1.0).is_some());
         assert!(sled.is_pulled_by(last) && sled.pos.distance(before) < 0.1, "nor is it jerked along");
+    }
+
+    #[test]
+    fn the_head_of_who_drives_stays_out_of_walls() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::new(8, crate::made::GROUND + 20, 8);
+        for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+            world.set(p + IVec3::new(x, -1, z), Block::PackedSnow);
+            // A wall ahead, and one to the right.
+            if x == 1 || z == -2 {
+                (0..3).for_each(|y| world.set(p + IVec3::new(x, y, z), Block::Stone));
+            }
+        }
+        let at = |yaw| Sled {
+            kind: SledKind::BigSled,
+            seat: true,
+            rider: Some(PlayerId(1)),
+            on_ground: true,
+            ..Sled::at(p.as_vec3() + Vec3::new(0.5, GAP, 0.5), yaw)
+        };
+        assert!(at(0.0).has_room_for_driver(&world) && !at(1.57).has_room_for_driver(&world), "it's in the wall");
+        for (by, turn) in [(Vec3::NEG_Z * 0.1, 0.0), (Vec3::ZERO, 0.1)] {
+            let mut sled = at(0.0);
+            (0..30).for_each(|_| sled.go_and_turn(&world, by, turn, false));
+            assert!(sled.has_room_for_driver(&world), "{by} {turn}: {} {}", sled.pos, sled.yaw);
+        }
+        // Away from it, it goes.
+        let mut sled = at(0.0);
+        (0..10).for_each(|_| sled.go_and_turn(&world, Vec3::Z * 0.1, 0.0, false));
+        assert!(sled.pos.z - at(0.0).pos.z > 0.9);
     }
 
     #[test]

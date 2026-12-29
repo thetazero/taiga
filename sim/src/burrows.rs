@@ -672,7 +672,8 @@ impl Sim {
     /// What an animal does that wants to sleep: how it moves.
     pub(crate) fn turn_in(&mut self, animal: &mut Animal) -> Vec3 {
         animal.until_home -= animal.since_it_did();
-        let burrows = animal.kind.sleeps_in_burrow(animal.hibernating);
+        // In harness, it stays with the sled.
+        let burrows = animal.pull.is_none() && animal.kind.sleeps_in_burrow(animal.hibernating);
         if !burrows {
             animal.home = None;
         }
