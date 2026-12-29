@@ -2037,7 +2037,7 @@ mod tests {
     #[test]
     fn chunks_are_found_on_the_map_wherever_around_the_world_they_are() {
         for texel in [4, 8, 16, 32] {
-            let area = Drawn { corner: IVec2::new(-512, 320) * texel, texel };
+            let area = Drawn { corner: IVec2::new(-512, 320) * texel, texel, size: SIZE };
             let laps = AROUND / chunk::SIZE;
             for (x, z) in [(0, 25 * texel), (laps, 25 * texel - laps)] {
                 let parts: Vec<_> = area.parts_of_chunk(ChunkPos::new(x, z)).collect();
@@ -2047,10 +2047,10 @@ mod tests {
                 assert!(parts.iter().all(|part| part.width() <= 4 && part.height() <= 5));
             }
         }
-        let small = Drawn { corner: IVec2::new(-512, 320) * CELL, texel: CELL };
+        let small = Drawn { corner: IVec2::new(-512, 320) * CELL, texel: CELL, size: SIZE };
         assert_eq!(small.parts_of_chunk(ChunkPos::new(0, 700)).count(), 0);
         // The widest shows some of the world twice.
-        let whole = Drawn { corner: IVec2::new(-512, -320) * COARSEST, texel: COARSEST };
+        let whole = Drawn { corner: IVec2::new(-512, -320) * COARSEST, texel: COARSEST, size: SIZE };
         assert_eq!(whole.parts_of_chunk(ChunkPos::new(990, 0)).count(), 2);
     }
 
