@@ -363,7 +363,7 @@ impl Regions {
         let big = lie::joined_to(&ways, |i| wet.get(i));
         let mut regions = Self::with_caves(ways, fits, holes);
         regions.set_seed(seed);
-        let grows: Vec<f32> = regions.grows.iter().map(|g| g.iter().sum::<f32>() / YEAR_DAYS as f32).collect();
+        let grows = regions.average_growth();
         for region in &mut regions.all {
             region.settle(region.grows(grows[region.row()]));
             region.has[..FOOD].iter_mut().for_each(|food| *food *= LEFT_OVER);
@@ -375,6 +375,11 @@ impl Regions {
         regions.keep_salmon_in(&big);
         regions.add_herds();
         regions
+    }
+
+    /// How well things grow in each row of squares on average over a year, 0 to 1.
+    fn average_growth(&self) -> Vec<f32> {
+        self.grows.iter().map(|g| g.iter().sum::<f32>() / YEAR_DAYS as f32).collect()
     }
 
     /// What only goes by the seed.
@@ -846,11 +851,16 @@ impl Region {
     /// Give it the animals of a new world, where things grow this well on average: about as many as live there after some
     /// years.
     fn settle(&mut self, grows: f32) {
-        for (k, kind) in KINDS.iter().enumerate().filter(|(k, _)| !herds::is_in_herds(*k)) {
+        for k in (0..KINDS.len()).filter(|k| !herds::is_in_herds(*k)) {
             if self.suits(k) {
-                self.has[FOOD + k] = kind.starts * self.wide() * self.thrives(k, grows);
+                self.has[FOOD + k] = self.count_in_new(k, grows);
             }
         }
+    }
+
+    /// How many of a kind that can live here there are in a new world, where things grow this well on average.
+    fn count_in_new(&self, k: usize, grows: f32) -> f32 {
+        KINDS[k].starts * self.wide() * self.thrives(k, grows)
     }
 
     /// How well a kind can live here, where things grow this well on average: 0 to about 1, or more where more plants grow than
