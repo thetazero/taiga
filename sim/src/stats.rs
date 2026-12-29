@@ -288,7 +288,7 @@ mod tests {
     use super::*;
     use crate::damage::Harm;
     use crate::food::{Batch, Holder, Stored};
-    use crate::{Action, Animal, Input, Metal, Move, PlayerId, made};
+    use crate::{Action, Animal, Berry, Bush, Input, Metal, Move, PlayerId, made};
     use glam::Vec3;
 
     #[test]
@@ -401,6 +401,11 @@ mod tests {
         sim.count_dug(Block::OpenDoor, at);
         assert_eq!(sim.stats.total(Stat::Dug, Some(Block::Door.name())), 1.0);
         assert!(Stat::Dug.is_of(Block::Door.name()) && !Stat::Dug.is_of(Block::OpenDoor.name()));
+
+        // Only its berries come off first.
+        let bush = |state| Berry::Blueberry.bush(state);
+        [Bush::Ripe, Bush::Bare].map(bush).into_iter().for_each(|block| sim.count_dug(block, at));
+        assert_eq!(sim.stats.total(Stat::Dug, Some(bush(Bush::Bare).name())), 1.0);
 
         // A cast that's dug out gives its metal, too.
         let ingot = Item::Ingot(Metal::Copper);
