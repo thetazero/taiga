@@ -115,6 +115,7 @@ impl Item {
                 (weight, None) => weight,
             },
             Item::Rock => 0.3,
+            Item::MinersHelmet => INGOT + Item::Block(Block::PaleLantern).weight() / 2.0,
             // Half of a block.
             Item::Coal => 0.65,
             // As a nugget makes an ingot.

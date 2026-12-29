@@ -68,6 +68,12 @@ fn is_ahead(way: Vec3, off: Vec3) -> bool {
     off.with_y(0.0).normalize_or_zero().dot(way) > 0.5
 }
 
+/// What a blow does that goes this way. It shoves whoever it hits, whether or not they ever hit it.
+fn blow(skeleton: &Animal, way: Vec3) -> Harm {
+    let push = way * 5.0 + Vec3::Y * 3.0;
+    Harm { push, ..Harm::bite(Biter::of(skeleton, skeleton.kind.bite()), push) }
+}
+
 impl Kind {
     /// Whether it's alive, unlike the undead and what's only snow.
     pub(crate) fn lives(self) -> bool {
@@ -153,7 +159,7 @@ impl Sim {
         others: &[(u32, Point)],
     ) -> Vec<(Victim, Harm)> {
         let foe = skeleton.picks(players.iter().chain(living), FOLLOWS, |_| true).copied();
-        let sinks = foe.is_none() && skeleton.until_turn <= 0.0;
+        let sinks = foe.is_none() && skeleton.until_turn <= 0.0 && self.room_for_bones(skeleton).is_some();
         let rises = if sinks { -TICK } else { TICK } * TALL / RISES;
         skeleton.stands = (skeleton.stands + rises).clamp(0.0, TALL);
         if sinks && skeleton.stands <= 0.0 {
@@ -176,7 +182,8 @@ impl Sim {
             return Vec::new();
         };
         skeleton.until_turn = WAITS;
-        if self.within_blow(skeleton.middle(), &foe, STRIKES_FROM).is_some_and(can_land) {
+        let off = self.within_blow(skeleton.middle(), &foe, STRIKES_FROM).filter(|off| can_land(*off));
+        if off.is_some_and(|off| off.length() < REACH || self.can_step_in(skeleton, off)) {
             let way = (foe.pos - skeleton.pos).with_y(0.0).normalize_or(skeleton.facing());
             skeleton.attack = Some(Attack { strike: Strike::Pick, time: 0.0, way });
             skeleton.step(&self.world, Vec3::ZERO, false);
@@ -184,6 +191,13 @@ impl Sim {
             self.go_at(skeleton, &foe, others);
         }
         Vec::new()
+    }
+
+    /// Whether nothing keeps it from getting close enough for a blow to someone who's off by this. Or it would strike at them
+    /// through a hole in a wall forever, rather than dig.
+    fn can_step_in(&self, skeleton: &Animal, off: Vec3) -> bool {
+        let by = off.with_y(0.0).normalize_or_zero() * (STRIKES_FROM - REACH + 0.05);
+        [0, 2].into_iter().all(|axis| skeleton.body().free_distance(&self.world, axis, by[axis]) == by[axis])
     }
 
     /// How far off someone is from the middle of a skeleton, if that's within reach, with nothing in between.
@@ -228,7 +242,7 @@ impl Sim {
             })
             .map(Victim::of)
             .collect();
-        let harm = Harm::bite(Biter::of(skeleton, skeleton.kind.bite()), now.way * 5.0 + Vec3::Y * 3.0);
+        let harm = blow(skeleton, now.way);
         let (struck, animals): (Vec<_>, Vec<_>) = hit.into_iter().partition(|who| matches!(who, Victim::Player(_)));
         struck.into_iter().for_each(|who| self.harm(who, harm.clone()));
         animals.into_iter().map(|who| (who, harm.clone())).collect()
@@ -262,12 +276,16 @@ impl Sim {
         }
     }
 
-    /// Become a heap of bones again, if there's room for one. If not, it stands there, and tries again later.
-    fn fall_apart(&mut self, skeleton: &mut Animal) {
+    /// Where its bones would lie, if there's room for them. If not, it stays up.
+    fn room_for_bones(&self, skeleton: &Animal) -> Option<IVec3> {
         let p = (skeleton.pos + Vec3::Y * 0.1).floor().as_ivec3();
         let has_floor = self.world.at(p - IVec3::Y).is_some_and(Block::is_level);
-        skeleton.until_turn = WAITS;
-        if has_floor && self.world.at(p) == Some(Block::Air) {
+        (has_floor && self.world.at(p).is_some_and(Block::has_room)).then_some(p)
+    }
+
+    /// Become a heap of bones again.
+    fn fall_apart(&mut self, skeleton: &mut Animal) {
+        if let Some(p) = self.room_for_bones(skeleton) {
             self.world.set(p, Block::BoneHeap);
             self.make_noise(Sound::Creak(Material::Stone), skeleton.middle());
             skeleton.fell_apart = true;
@@ -384,6 +402,35 @@ mod tests {
             assert_eq!(sim.world.at(middle), Some(Block::of_snow(snow)));
             assert!(sim.drops.iter().all(|i| i.item != Item::Bone));
         }
+    }
+
+    #[test]
+    fn it_lies_down_in_thin_snow_and_stays_up_where_there_is_no_room() {
+        let (mut sim, middle) = crypt();
+        for (block, lies) in [(Block::of_snow(2), true), (Block::Rails, false)] {
+            sim.animals.all.clear();
+            sim.world.set(middle, block);
+            sim.rise_from(middle);
+            (sim.animals.all[0].stands, sim.animals.all[0].until_turn) = (TALL, 0.0);
+            assert_eq!(wait(&mut sim, 1.5 * RISES, |sim| skeletons(sim) == 0), lies, "{block:?}");
+            assert!(lies || sim.animals.all[0].stands == TALL);
+            assert_eq!(sim.world.bones.len(), usize::from(lies));
+        }
+    }
+
+    #[test]
+    fn its_first_blow_shoves_too() {
+        let skeleton = Animal::from_bones(IVec3::ZERO);
+        assert!(skeleton.foe.is_none() && blow(&skeleton, Vec3::X).push.x > 1.0);
+    }
+
+    #[test]
+    fn a_wall_with_a_hole_at_the_floor_does_not_keep_it_out_either() {
+        let (mut sim, middle) = hunted(3.15);
+        for p in cells_between(middle + IVec3::new(1, 1, -6), middle + IVec3::new(1, 3, 6)) {
+            sim.world.set(p, Block::Stone);
+        }
+        assert!(wait(&mut sim, 20.0, |sim| sim.vitals.health < 95.0));
     }
 
     #[test]
