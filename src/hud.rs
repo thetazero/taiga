@@ -934,9 +934,10 @@ pub fn label(ui: &mut Painter, slot: Vec2, name: &str) {
     ui.text(x, slot.y - 13.0, name, WHITE);
 }
 
-/// How many calories are in one of these, if it can be eaten.
+/// How many calories are in one of these, or how much health, if it can be eaten or drunk.
 pub fn fills(item: Item) -> Option<String> {
-    item.food().map(|kcal| format!("{kcal} kcal"))
+    let heals = || item.heals().map(|health| format!("+{health} health"));
+    item.food().map(|kcal| format!("{kcal} kcal")).or_else(heals)
 }
 
 /// A box by the cursor, hiding what's behind it, for what's said of what's pointed at. Returns its top left.

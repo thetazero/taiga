@@ -66,6 +66,8 @@ pub enum Sound {
     Cut,
     /// The player eats.
     Eat,
+    /// The player drinks.
+    Drink,
     /// A tool, weapon or armor is worn out.
     Snap,
     Howl,

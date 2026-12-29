@@ -89,7 +89,7 @@ pub struct Options {
     dig: Option<f32>,
     /// Seconds that the player walks ahead at the end, as up a ladder, or up a face with climbing picks.
     walk: Option<f32>,
-    /// Seconds that the player has been eating what's in hand.
+    /// Seconds that the player has been eating or drinking what's in hand.
     eat: Option<f32>,
     /// Seconds that the button has been held, to throw a spear or draw a bow.
     aim: Option<f32>,
@@ -1287,7 +1287,7 @@ pub fn take(options: &mut Options) {
     viewer.seen.force_weather(options.weather);
     viewer.settle(&sim);
     if let Some(seconds) = options.eat {
-        sim.vitals.food = 50.0;
+        (sim.vitals.food, sim.vitals.health) = (50.0, 50.0);
         // One more, to press it.
         for _ in 0..=(seconds / TICK) as u32 {
             sim.tick(&Input { use_held: true, ..Default::default() });

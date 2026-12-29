@@ -1,10 +1,10 @@
-use crate::TICK;
 use crate::animals::{KILLED_BY_BEAR, KILLED_BY_WOLVES};
 use crate::bees::STUNG;
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::spiders::KILLED_BY_SPIDER;
+use crate::{Item, TICK};
 use serde::{Deserialize, Serialize};
 
 /// Without clothes, the player warms up when it feels warmer than this, and gets colder when it doesn't.
@@ -114,6 +114,20 @@ impl Vitals {
         kcal / FULL * 100.0
     }
 
+    /// Whether eating or drinking one of these would do them any good now.
+    pub(crate) fn wants(&self, item: Item) -> bool {
+        (item.food().is_some() && self.food < 99.0) || (item.heals().is_some() && self.health < 99.0)
+    }
+
+    /// They eat or drink so many of these. Returns whether as many more would do them good, with nothing going to waste.
+    pub(crate) fn swallow(&mut self, item: Item, count: u32) -> bool {
+        let fills = Self::filled_by(item.food().unwrap_or(0.0) * count as f32);
+        let heals = item.heals().unwrap_or(0.0) * count as f32;
+        self.food = (self.food + fills).min(100.0);
+        self.health = (self.health + heals).min(100.0);
+        self.food + fills <= 100.0 && self.health + heals <= 100.0
+    }
+
     /// `warming` is how fast warmth changes, per second, and `exertion` is how many calories moving takes, compared to just
     /// living. Returns what hurts the player now: how much health each takes, and what they die of if that's too much.
     pub(crate) fn tick(
@@ -149,6 +163,19 @@ mod tests {
     fn no_piece_of_meat_is_more_than_a_player_can_eat() {
         let most = Meat::Game(Piece::Large).food(Cure::Roast);
         assert!(Vitals::filled_by(most) < 60.0);
+    }
+
+    #[test]
+    fn a_potion_heals_and_does_nothing_else() {
+        let potion = Item::WeakPotion;
+        let mut vitals = Vitals { health: 45.0, food: 50.0, ..Vitals::default() };
+        assert!(vitals.wants(potion));
+        assert!(!vitals.swallow(potion, 1), "some of another would go to waste");
+        assert_eq!(vitals, Vitals { health: 75.0, food: 50.0, ..Vitals::default() });
+        vitals.swallow(potion, 1);
+        assert_eq!(vitals.health, 100.0);
+        assert!(!vitals.wants(potion), "even who's hungry");
+        assert!(Vitals { health: 20.0, ..vitals }.swallow(potion, 1), "there's room for two");
     }
 
     #[test]

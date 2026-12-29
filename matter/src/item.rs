@@ -143,6 +143,8 @@ pub enum Item {
     Rotten,
     /// With seeds in it, off a tree or out of a squirrel's hoard.
     Cone,
+    /// Nobody can make one.
+    WeakPotion,
 }
 
 impl Item {
@@ -246,6 +248,7 @@ impl Item {
             Item::Bone => "bone",
             Item::Rotten => "rotten food",
             Item::Cone => "cone",
+            Item::WeakPotion => "weak health potion",
         }
     }
 
@@ -341,6 +344,7 @@ impl Item {
             Item::Bone,
             Item::Rotten,
             Item::Cone,
+            Item::WeakPotion,
         ];
         items
             .into_iter()
@@ -436,6 +440,21 @@ impl Item {
             Item::Cheese => Some(900.0),
             _ => None,
         }
+    }
+
+    /// How much health a player gets from it, in percent.
+    pub fn heals(self) -> Option<f32> {
+        (self == Item::WeakPotion).then_some(30.0)
+    }
+
+    /// Whether a player can eat or drink it.
+    pub fn is_swallowed(self) -> bool {
+        self.food().is_some() || self.heals().is_some()
+    }
+
+    /// Whether that's by drinking it.
+    pub fn is_drunk(self) -> bool {
+        matches!(self, Item::Milk(_) | Item::WeakPotion)
     }
 
     /// How long it burns, in seconds. Four logs last a night.

@@ -206,7 +206,7 @@ impl Hands {
         is_done
     }
 
-    /// Go on eating what's `in_hand`, which is none if the button isn't held for that. Returns how that sounds, once for each
+    /// Go on eating or drinking what's `in_hand`, which is none if the button isn't held for that. Returns how that sounds, once for each
     /// piece.
     fn eat(
         &mut self,
@@ -220,21 +220,22 @@ impl Hands {
         // Float sums fall a little short.
         if time < EAT_TIME - TICK / 2.0 {
             self.eating = Some((item, time));
-        } else if let Some(kcal) = item.food() {
-            let count = mouthful(kcal).min(inventory.count(item));
+        } else {
+            let count = item.food().map_or(1, mouthful).min(inventory.count(item));
             if count == 0 || !inventory.take(item, count) {
                 return None;
             }
-            stats.add_of(Stat::Eaten, item.name(), count.into());
-            let fills = Vitals::filled_by(kcal * count as f32);
-            vitals.food = (vitals.food + fills).min(100.0);
+            if item.food().is_some() {
+                stats.add_of(Stat::Eaten, item.name(), count.into());
+            }
+            let more = vitals.swallow(item, count);
             if let Some(empty) = item.emptied() {
                 inventory.add(empty, count);
             }
             // More, for as long as none of it goes to waste.
-            self.eating = (vitals.food + fills <= 100.0).then_some((item, 0.0));
+            self.eating = more.then_some((item, 0.0));
         }
-        (was < CHEW_FROM && time >= CHEW_FROM).then_some(Sound::Eat)
+        (was < CHEW_FROM && time >= CHEW_FROM).then_some(if item.is_drunk() { Sound::Drink } else { Sound::Eat })
     }
 
     pub(crate) fn hold_still(&mut self) {
@@ -277,6 +278,7 @@ enum Click {
     TakeComb(IVec3, Block),
     Pick(IVec3, Block),
     Cast,
+    /// Or drink.
     Eat(Item),
     ThrowAway(Item),
     PutOn(Item),
@@ -1088,7 +1090,7 @@ impl Sim {
     /// It goes by whether there's a target, never by where that is, as `uses_held` has none to give.
     fn click_with(&self, item: Item, target: Option<Target>, pressed: bool) -> Option<Click> {
         Some(match item {
-            _ if item.food().is_some() => Click::Eat(item),
+            _ if item.is_swallowed() => Click::Eat(item),
             _ if worn_in(item).is_some() => Click::PutOn(item),
             Item::Flour if self.looks_at_water() => Click::MakeDough,
             Item::Rotten => Click::ThrowAway(item),
@@ -1214,7 +1216,7 @@ impl Sim {
             Click::Cast => self.cast(),
             Click::Eat(item) => {
                 // It takes a click, as it may only just have been roasted or picked.
-                if self.vitals.food < 99.0 {
+                if self.vitals.wants(item) {
                     self.hands.eating = Some((item, 0.0));
                     self.hands.pressed_to_eat = true;
                     self.hands.eats_from_off_hand = self.inventory.held() != Some(item);
@@ -1764,7 +1766,8 @@ mod tests {
     #[test]
     fn eating_is_heard_once_for_each_piece_and_the_pot_of_milk_stays() {
         let (berries, milk) = (Item::Berries(crate::Berry::Blueberry), Item::Milk(Vessel::Pot));
-        for (item, feeds, left) in [(berries, 0.0, None), (milk, 4.0, Some(Vessel::Pot.empty()))] {
+        let pot = Some(Vessel::Pot.empty());
+        for (item, feeds, left, sound) in [(berries, 0.0, None, Sound::Eat), (milk, 4.0, pot, Sound::Drink)] {
             let mut hands = Hands { eating: Some((item, 0.0)), ..Hands::default() };
             let (mut inventory, mut vitals) = (Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
             inventory.add(item, 1);
@@ -1772,9 +1775,25 @@ mod tests {
             let heard: Vec<_> = (0..ticks)
                 .filter_map(|_| hands.eat(inventory.held(), &mut inventory, &mut vitals, &mut Stats::default()))
                 .collect();
-            assert_eq!((heard, inventory.held()), (vec![Sound::Eat], left));
+            assert_eq!((heard, inventory.held()), (vec![sound], left));
             assert!(inventory.count(item) == 0 && vitals.food > 50.0 + feeds);
         }
+    }
+
+    #[test]
+    fn a_potion_is_drunk_like_food_is_eaten() {
+        let potion = Item::WeakPotion;
+        let (mut inventory, mut vitals) = (Inventory::default(), Vitals { health: 50.0, ..Vitals::default() });
+        inventory.add(potion, 2);
+        let mut hands = Hands { eating: Some((potion, 0.0)), ..Hands::default() };
+        let mut drink = |seconds: f32| {
+            for _ in 0..(seconds / TICK).round() as u32 {
+                let _ = hands.eat(inventory.held(), &mut inventory, &mut vitals, &mut Stats::default());
+            }
+            (vitals.health, inventory.count(potion))
+        };
+        assert_eq!(drink(EAT_TIME - 0.1), (50.0, 2), "it isn't instant");
+        assert_eq!(drink(2.0), (80.0, 1), "the other would mostly go to waste");
     }
 
     #[test]
