@@ -627,6 +627,8 @@ pub(crate) const LOOKS_HIT: f32 = 5.0;
 /// blocks per second: over half a block high, so over no fence.
 const JOY: (f32, f32) = (20.0, 8.0);
 const JUMPS_FOR_JOY: f32 = 6.0;
+/// At least how fast they jump out of water: onto a bank a block over it, but not over a fence there. See `paths::LEAPS_OUT`.
+const JUMPS_OUT: f32 = 9.3;
 
 /// How far to a side one strays that's going somewhere, in radians.
 const STRAYS: f32 = 0.7;
@@ -1138,7 +1140,7 @@ impl Animal {
     }
 
     /// Whether it's so deep in water that it swims.
-    fn is_deep_in(&self, world: &World) -> bool {
+    pub(crate) fn is_deep_in(&self, world: &World) -> bool {
         world.is_in_water(self.pos + Vec3::Y * DEEP.min(SUBMERGED * self.size().1))
     }
 
@@ -1191,7 +1193,7 @@ impl Animal {
         self.velocity += change.with_y(0.0);
         let plunges = plunges(self.velocity.y) && !swimming;
         if self.blocked && may_jump && (self.on_ground || swimming) {
-            self.velocity.y = self.jump_speed();
+            self.velocity.y = if swimming { self.jump_speed().max(JUMPS_OUT) } else { self.jump_speed() };
         } else if floats {
             self.velocity.y = self.float(world, cell);
         } else if swimming {

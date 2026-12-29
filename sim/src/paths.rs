@@ -14,7 +14,6 @@ use crate::hash::{HashMap, HashSet};
 use crate::heading;
 use crate::overland::{Key, apart};
 use crate::places::{PlaceSet, Places, same};
-use crate::player::GRAVITY;
 use crate::snow::DEEPEST;
 use crate::torus::{near, off};
 use crate::vitals::SAFE_FALL;
@@ -60,8 +59,12 @@ const DIGGING: f32 = 40.0;
 const NEARS: u32 = 60;
 /// How eager those are who dig: walking all around it first wouldn't help, as they know that they can't walk there.
 const DIGS_ON: u32 = 10;
-/// How much speed it loses before it's out of the water, as it jumps.
-const SLOWED: f32 = 2.4;
+/// How far up from where they swim they get out of water, in blocks: onto land a block higher than what's around the water
+/// mostly is. Those that get over fences on land also do in water.
+const LEAPS_OUT: f32 = 1.48;
+const LEAPS_FAR_OUT: f32 = 1.6;
+/// How high a fence is.
+const FENCE: f32 = 1.5;
 /// Half as wide as any of them is, with some room.
 const HALF: f32 = 0.46;
 /// As wide as what they go to is, about.
@@ -799,12 +802,14 @@ impl Ground<'_> {
         let stands = floor.is_some() || self.filled(from - IVec3::Y) > 0.0;
         let up = self.gait.leaps.ceil() as i32;
         let leaps = if self.is_water(from) { self.gait.leaps_out } else { self.gait.leaps };
+        let here = self.treads.at(from);
+        let rise = |to: IVec3, h: f32| here.zip(self.treads.at(to)).map_or(h - height, |(a, b)| a.rise(b));
         for side in FLAT_SIDES.into_iter().filter(|_| stands) {
             for dy in -DOWN..=up {
                 let to = from + side + IVec3::Y * dy;
                 let is_goal = goals.contains(&to);
                 // What's too high may be dug down.
-                let floor = self.floor(to).filter(|h| h - height <= leaps);
+                let floor = self.floor(to).filter(|h| rise(to, *h) <= leaps);
                 let h = match floor {
                     Some(h) => h,
                     None if is_goal => to.y as f32,
@@ -929,7 +934,6 @@ fn gives_up_for(aim: Aim) -> u32 {
 
 impl Animal {
     pub(crate) fn gait(&self) -> Gait {
-        let jump = self.jump_speed();
         let wet = match self.kind {
             Kind::Beaver | Kind::Goose => Some(0),
             // They're swept off.
@@ -944,7 +948,7 @@ impl Animal {
             tall: self.stooped(),
             fits_flaps: self.fits_flaps(),
             leaps: self.leaps(),
-            leaps_out: (jump - SLOWED).powi(2) / (2.0 * GRAVITY),
+            leaps_out: if self.leaps() > FENCE { LEAPS_FAR_OUT } else { LEAPS_OUT },
             wet,
             stems,
             swims: self.kind.swims(),
@@ -1028,7 +1032,8 @@ impl Animal {
         let ground = Ground::new(world, &gait);
         let top = |y: i32| y as f32 + ground.filled(ahead.with_y(y));
         let filled = |y: &i32| top(*y) > *y as f32;
-        (ahead.y..ahead.y + 4).take_while(filled).last().is_some_and(|y| top(y) - self.pos.y <= gait.leaps)
+        let leaps = if self.is_deep_in(world) { gait.leaps_out } else { gait.leaps };
+        (ahead.y..ahead.y + 4).take_while(filled).last().is_some_and(|y| top(y) - self.pos.y <= leaps)
     }
 
     /// Set off to about a point nearby, to a cell that suits it. Where it can't get there, it's as close as it finds.

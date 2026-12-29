@@ -108,6 +108,7 @@ impl Animal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::places::PlaceSet;
     use crate::{Sim, made};
 
     /// How many ticks it takes a beaver to get out of a pool, with this many layers of snow on its banks. Only the beaver moves, so nothing depends on what else happens in a world.
@@ -147,6 +148,83 @@ mod tests {
                 assert!(layers < 8 || ticks > bare, "{layers} layers: {ticks} ticks, and {bare} without");
             }
             assert!(gets_out(&mut sim, 24, true, way).is_none(), "it's not loose");
+        }
+    }
+
+    /// A pool with a bank all around it, made of these blocks from the pool's topmost water up.
+    fn pool(sim: &mut Sim, bank: [Block; 3]) -> Point {
+        let surface = IVec3::Y * made::GROUND;
+        for column in (-6..=6).flat_map(|x| (-6..=6).map(move |z| IVec3::new(x, 0, z))) {
+            let is_pool = column.abs().max_element() <= 1;
+            for y in -3..=5 {
+                let block = match y {
+                    -3 => Block::Stone,
+                    _ if is_pool && y <= 0 => Block::Water,
+                    _ if is_pool => Block::Air,
+                    ..=-1 => Block::Stone,
+                    _ => bank.get(y as usize).copied().unwrap_or_default(),
+                };
+                sim.world.set(surface + column + IVec3::Y * y, block);
+            }
+        }
+        Point::from(surface.as_vec3() + Vec3::new(0.5, FLOATS, 0.5))
+    }
+
+    /// All that walk.
+    fn walkers() -> impl Iterator<Item = Kind> {
+        Kind::ALL.into_iter().filter(|kind| !kind.swims() && !kind.flies())
+    }
+
+    /// Whether one swims there, sees a way out of the pool, and whether it gets out if it only swims at the bank.
+    fn sees_and_gets_out(sim: &Sim, kind: Kind, from: Point, up: i32) -> (bool, bool) {
+        let mut animal = Animal::at(kind, from);
+        let out = PlaceSet::from_iter([from.floor().as_ivec3() + IVec3::new(4, up, 0)]);
+        let sees = animal.could_reach(&sim.world, &out);
+        let gets = (0..300).any(|_| {
+            animal.step(&sim.world, Vec3::X * 1.5, true);
+            (animal.pos - from).x > 3.0
+        });
+        (sees, gets)
+    }
+
+    #[test]
+    fn all_get_out_of_water_a_block_below_the_land() {
+        let mut sim = made::sim(1, 2);
+        sim.world.prepare(0, 0);
+        let from = pool(&mut sim, [Block::Stone, Block::Stone, Block::Air]);
+        for kind in walkers() {
+            assert_eq!(sees_and_gets_out(&sim, kind, from, 2), (true, true), "{kind:?}");
+        }
+        // Also as it goes about by itself.
+        let (mut beaver, mut random) = (Animal::at(Kind::Beaver, from), Random(1));
+        let gets_out = (0..60 * 60).any(|tick| {
+            let wanted = beaver.wander(&sim.world, tick, 1.5, &mut random);
+            let hops = beaver.hops;
+            beaver.step(&sim.world, wanted, hops);
+            beaver.on_ground && beaver.pos.y > from.y + 1.0
+        });
+        assert!(gets_out);
+    }
+
+    #[test]
+    fn fences_by_the_water_and_in_it_keep_those_that_they_keep_on_land() {
+        let mut sim = made::sim(1, 2);
+        sim.world.prepare(0, 0);
+        let kept = || walkers().filter(|kind| Animal::at(*kind, Vec3::ZERO).leaps() < 1.5);
+        let from = pool(&mut sim, [Block::Stone, Block::Fence, Block::Air]);
+        for kind in kept() {
+            assert_eq!(sees_and_gets_out(&sim, kind, from, 1), (false, false), "{kind:?}");
+        }
+        // There's land all around the fence, a block lower than its top.
+        let from = pool(&mut sim, [Block::Stone, Block::Air, Block::Air]);
+        for (x, z) in (-2..=2_i32).flat_map(|x| (-2..=2_i32).map(move |z| (x, z))) {
+            if x.abs().max(z.abs()) == 2 {
+                sim.world.set(from.floor().as_ivec3() + IVec3::new(x, 0, z), Block::Fence);
+            }
+        }
+        for kind in walkers() {
+            let is_kept = kept().any(|k| k == kind);
+            assert_eq!(sees_and_gets_out(&sim, kind, from, 1).0, !is_kept, "{kind:?}");
         }
     }
 }
