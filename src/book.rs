@@ -77,6 +77,13 @@ impl Entry {
         }
     }
 
+    /// Of all that are alike, the first that there's enough for, or else the first.
+    fn chosen(self, inventory: &Inventory) -> Self {
+        let Entry::Method(i) = self else { return self };
+        let enough = METHODS[i].alike().find(|method| inventory.has(&method.needs));
+        enough.and_then(|method| METHODS.iter().position(|other| other == method)).map_or(self, Entry::Method)
+    }
+
     fn is_makeable(self, inventory: &Inventory) -> bool {
         self.needs().into_iter().any(|needs| inventory.has(needs))
     }
@@ -346,7 +353,7 @@ impl Book {
         }
 
         for (entry, at) in self.shown(&place) {
-            let (item, count) = entry.makes();
+            let (item, count) = entry.chosen(&sim.inventory).makes();
             cell(ui, at, Spot::Entry(entry), false);
             let can = entry.is_makeable(&sim.inventory);
             ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, [255; 3]);
@@ -381,7 +388,7 @@ impl Book {
             Spot::Group(group) => return hud::label(ui, place.group(group), group.name()),
             Spot::Toggle => return hud::label(ui, place.toggle(), "only what you can make"),
             Spot::Search => return,
-            Spot::Entry(entry) => entry,
+            Spot::Entry(entry) => entry.chosen(&sim.inventory),
         };
         let makes = entry.makes();
         let title = if makes.1 > 1 { format!("{} {}", makes.1, makes.0.name()) } else { makes.0.name().into() };
@@ -450,7 +457,10 @@ struct Picture {
 impl Picture {
     /// Of one of `METHODS`.
     fn new(i: usize, inventory: &Inventory) -> Self {
-        let steps = steps(&METHODS[i]);
+        let steps = match Entry::Method(i).chosen(inventory) {
+            Entry::Method(i) => steps(&METHODS[i]),
+            Entry::Recipe(_) => Vec::new(),
+        };
         let steps_size = size_of(&steps, IN_PICTURE);
         // There's only room for one of all that will do.
         let rows: Vec<_> = rows(Entry::Method(i), inventory).into_iter().map(Row::with_one_icon).collect();
@@ -716,6 +726,11 @@ mod tests {
         assert!(charcoal.is_makeable(&inventory));
         let texts: Vec<_> = rows(charcoal, &inventory).into_iter().map(|row| row.text).collect();
         assert_eq!(texts, ["0/1 any thick log, makes 2", "or 1/1 any thin log, makes 1"]);
+        // It says how much it makes of what there is.
+        assert_eq!(charcoal.chosen(&inventory).makes().1, 1);
+        assert_eq!(charcoal.chosen(&Inventory::default()), charcoal);
+        inventory.add(Item::Block(Block::BirchLog), 1);
+        assert_eq!(charcoal.chosen(&inventory).makes().1, 2);
         // At water, and in a fire.
         assert_eq!(made(Item::Dough).len(), 2);
         for method in METHODS.iter() {
