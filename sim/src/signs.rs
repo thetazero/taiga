@@ -1,7 +1,6 @@
 //! Signs: they stand on the ground, turned any way, or hang flat on a wall, and anyone can write on them. What they say is
 //! in `Sim::signs`.
 
-use crate::block::WAYS;
 use crate::character::fits_name;
 use crate::hands::REACH;
 use crate::{Block, Player, Sim, Target};
@@ -62,12 +61,11 @@ impl Player {
 impl Sim {
     /// The sign there would be if one is placed: flat on the wall that's looked at, or else on the ground, facing the player.
     pub(crate) fn placed_sign(&self, held: Block, target: Target, pos: IVec3) -> Option<(IVec3, Block)> {
-        let on = target.pos - pos;
-        if WAYS.contains(&on) && self.world.at(target.pos).is_some_and(Block::holds_ladder) {
-            return Some((pos, held.sign_on(on)));
-        }
-        let stands = self.world.at(pos - IVec3::Y).is_some_and(Block::is_level);
-        stands.then(|| (pos, held.sign_turned(self.player.sign_turn())))
+        let sign = match self.put_on(target, pos)? {
+            IVec3::NEG_Y => held.sign_turned(self.player.sign_turn()),
+            wall => held.sign_on(wall),
+        };
+        Some((pos, sign))
     }
 
     /// The sign that's looked at, if the button that uses things would write on it.

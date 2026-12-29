@@ -116,6 +116,15 @@ impl Sim {
         room(pos).then(|| (pos, held.hung_on(on)))
     }
 
+    /// Which way what a sign or a trophy is put on is from it: the wall that's looked at, or else down, if the floor is level.
+    pub(crate) fn put_on(&self, target: Target, pos: IVec3) -> Option<IVec3> {
+        let on = target.pos - pos;
+        if WAYS.contains(&on) && self.world.at(target.pos).is_some_and(Block::holds_ladder) {
+            return Some(on);
+        }
+        self.world.at(pos - IVec3::Y).is_some_and(Block::is_level).then_some(IVec3::NEG_Y)
+    }
+
     /// Ladders, signs and trophies come down when their wall is gone.
     pub(crate) fn tick_ladders(&mut self) {
         for p in std::mem::take(&mut self.world.unhung) {

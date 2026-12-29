@@ -1,19 +1,12 @@
 //! The teeth of ice dragons: they're put on a wall or the floor, as a trophy.
 
-use crate::block::WAYS;
 use crate::{Block, Sim, Target};
 use glam::IVec3;
 
 impl Sim {
     /// The tooth there would be if one is placed: on the wall that's looked at, or else on the floor.
     pub(crate) fn placed_tooth(&self, target: Target, pos: IVec3) -> Option<(IVec3, Block)> {
-        let on = target.pos - pos;
-        if WAYS.contains(&on) && self.world.at(target.pos).is_some_and(Block::holds_ladder) {
-            return Some((pos, Block::tooth_on(on)));
-        }
-        let is_dry = !self.world.at(pos).is_some_and(Block::is_water);
-        let stands = is_dry && self.world.at(pos - IVec3::Y).is_some_and(Block::is_level);
-        stands.then_some((pos, Block::DragonTooth))
+        Some((pos, Block::tooth_on(self.put_on(target, pos)?)))
     }
 }
 
