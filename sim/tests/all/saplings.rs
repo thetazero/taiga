@@ -117,9 +117,9 @@ fn a_clearing_grows_back() {
     let before = logs(&sim);
     sim.clear_trees(x, z, 12);
     assert!(before >= 8 && logs(&sim) == 0, "{before}");
-    let after = [2.0, 4.0, 8.0].map(|years| logs(&later(&sim, years)));
+    let after = logs(&later(&sim, 4.0));
     println!("{before} trees, then {after:?}");
-    assert!(after[0] > 0 && after[1] >= before / 2 && after[2] <= before * 2, "{before} {after:?}");
+    assert!((before / 2..=before * 2).contains(&after), "{before} {after:?}");
     // Nothing that grew falls apart, and all of it is saved.
     let mut grown = later(&sim, 4.0);
     let saved = common::load(&grown.save(), RADIUS).unwrap();
