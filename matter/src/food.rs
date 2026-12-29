@@ -93,8 +93,8 @@ impl Item {
         }
     }
 
-    /// What it becomes in a fire: dough, meat, eggs and turnips are cooked, milk curdles, pots are fired, and clay, stone
-    /// and gravel become what's to build with.
+    /// What it becomes in a fire: dough, meat, eggs and turnips are cooked, milk curdles, pots are fired, clay, stone
+    /// and gravel become what's to build with, and stone bricks crack.
     pub fn roasted(self) -> Option<Self> {
         match self {
             Item::Dough => Some(Item::Flatbread),
@@ -105,6 +105,7 @@ impl Item {
             Item::UnfiredPot => Some(Vessel::Pot.empty()),
             Item::Block(Block::Clay) => Some(Item::Block(Block::ClayBricks)),
             Item::Block(stone) if stone.is_stone() => Some(Item::Block(Block::StoneBricks)),
+            Item::Block(Block::StoneBricks) => Some(Item::Block(Block::CrackedStoneBricks)),
             Item::Block(Block::Gravel) => Some(Item::Block(Block::Glass)),
             Item::Meat(_, Cure::Roast) => None,
             Item::Meat(meat, _) => Some(Item::Meat(meat, Cure::Roast)),

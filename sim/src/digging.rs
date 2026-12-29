@@ -247,6 +247,7 @@ mod tests {
         for block in [
             Stone,
             StoneBricks,
+            CrackedStoneBricks,
             StoneSlab,
             StoneWall,
             IronOre,

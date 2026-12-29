@@ -77,6 +77,9 @@ pub struct Hands {
     lifted: bool,
     /// Whether a birch was peeled, for as long as the button is held.
     peeled: bool,
+    /// What a fire last made, for as long as the button is held: that doesn't go back in,
+    /// as stone bricks would crack, nor is it placed.
+    roasted: Option<Item>,
     /// Whether something was picked, for as long as the button is held: more is, but nothing is placed there.
     picking: bool,
     /// Whether an animal was fed, for as long as the button is held: it gets more.
@@ -1102,7 +1105,8 @@ impl Sim {
             _ => {
                 let (block, target) = (item.places()?, target?);
                 // Or else it would be planted again right after it's pulled up. Nor is it a row of torches.
-                let goes_on = !(block.is_put_singly() || block.torch().is_some() || self.hands.picking);
+                let is_new = self.hands.picking || self.hands.roasted == Some(item);
+                let goes_on = !(block.is_put_singly() || block.torch().is_some() || is_new);
                 if pressed || goes_on { Click::Place(block, target) } else { Click::Wait }
             }
         })
@@ -1121,6 +1125,7 @@ impl Sim {
         let click = self.click(target, pressed);
         if pressed {
             self.hands.peeled = matches!(click, Some(Click::Peel(_)));
+            self.hands.roasted = None;
         }
         let Some(click) = click else { return };
         match click {
@@ -1261,7 +1266,11 @@ impl Sim {
     fn tend(&mut self, slot: usize, pos: IVec3, block: Block, how: Tending, pressed: bool) {
         let Some((item, _)) = self.inventory.slots()[slot] else { return };
         match how {
-            Tending::Roast(roast) => self.inventory.roast(item, roast),
+            Tending::Roast(_) if self.hands.roasted == Some(item) => {}
+            Tending::Roast(roast) => {
+                self.inventory.roast(item, roast);
+                self.hands.roasted = Some(roast);
+            }
             Tending::Grind => {
                 if self.world.mill_is_clear(pos) && self.inventory.take(item, 1) {
                     self.inventory.add(Item::Flour, 1);
@@ -1743,6 +1752,18 @@ mod tests {
             assert!(makes.iter().all(|&(item, count)| inventory.count(item) == count), "{from:?}");
         }
         assert!(Item::RoastTurnip.food() > Item::Turnip.food());
+    }
+
+    #[test]
+    fn stone_bricks_only_crack_with_another_press() {
+        let mut sim = looking_at(Block::LitCampfire);
+        let [stone, bricks, cracked] = [Block::Stone, Block::StoneBricks, Block::CrackedStoneBricks].map(Item::Block);
+        sim.inventory = Inventory::default();
+        sim.inventory.add(stone, 1);
+        for (pressed, made) in [(true, bricks), (false, bricks), (true, cracked), (false, cracked)] {
+            sim.use_held(sim.target(), pressed);
+            assert_eq!(sim.inventory.held(), Some(made), "pressed: {pressed}");
+        }
     }
 
     #[test]
