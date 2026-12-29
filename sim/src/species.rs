@@ -150,7 +150,7 @@ pub struct Species {
     pub(crate) full: f32,
     /// How cold it can be, in degrees, without hurting it: see `cold`.
     pub stands: f32,
-    /// How many layers of snow keep it from all food on the ground.
+    /// How many layers of snow keep it from all food on the ground. None do if it's infinite, nor do they slow it.
     pub(crate) digs: f32,
     /// How it digs: see `digging`.
     pub(crate) claws: Claws,
@@ -241,6 +241,8 @@ const RAT: Species = Species {
 const DEER: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
     endures: 13.0,
+    // As far away, where the depth of snow isn't counted.
+    digs: f32::INFINITY,
     young: Young { a_day: 0.4, ..BORN },
     lives: 12.0,
     stands: -35.0,
@@ -620,13 +622,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deer_and_hares_dig_through_six_layers_of_snow() {
-        for species in [&DEER, &HARE] {
-            assert_eq!(species.finds_under(0.0), 1.0);
-            assert!((1..=6).all(|n| species.finds_under(n as f32) < species.finds_under(n as f32 - 1.0)));
-            assert!(species.finds_under(6.0) > 0.0);
-            assert_eq!(species.finds_under(7.0), 0.0);
-        }
+    fn hares_dig_through_six_layers_of_snow_and_nothing_slows_deer() {
+        assert_eq!(HARE.finds_under(0.0), 1.0);
+        assert!((1..=6).all(|n| HARE.finds_under(n as f32) < HARE.finds_under(n as f32 - 1.0)));
+        assert!(HARE.finds_under(6.0) > 0.0);
+        assert_eq!(HARE.finds_under(7.0), 0.0);
+        assert!([0.0, 6.0, 7.0, 255.0].iter().all(|n| DEER.finds_under(*n) == 1.0));
     }
 
     #[test]
