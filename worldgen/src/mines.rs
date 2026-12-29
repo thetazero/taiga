@@ -7,7 +7,7 @@
 use crate::boulders;
 use crate::caves;
 use crate::depths;
-use crate::generate::{bare_ground, is_wet};
+use crate::generate::{bare_ground, has_water, is_wet};
 use crate::{coal, copper, iron};
 use glam::{IVec2, IVec3, Vec3Swizzles};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -274,7 +274,8 @@ impl Builder {
 
     /// Whether there's enough ground over something with walls this far from its middle, and a roof this high up.
     fn is_covered(&self, at: IVec2, half: i32, roof: i32) -> bool {
-        let is_under = |p: IVec2| bare_ground(self.seed, p.x, p.y) >= roof + COVER && !is_wet(self.seed, p.x, p.y);
+        let is_under =
+            |p: IVec2| caves::solid_ground(self.seed, p.x, p.y) >= roof + COVER && !has_water(self.seed, p.x, p.y);
         // Every other column, up to all of its edges.
         let mut off = (-half..=half).step_by(2).flat_map(|x| (-half..=half).step_by(2).map(move |z| IVec2::new(x, z)));
         off.all(|off| is_under(at + off))
