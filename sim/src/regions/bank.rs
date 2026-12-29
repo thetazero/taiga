@@ -4,7 +4,7 @@
 //! as it unloads, all blocks that are there by then go back to it.
 
 use super::kinds::{BEAVER, GETS, KINDS};
-use super::{Region, Regions, STEP};
+use super::{BAND, BANDS, Region, Regions, STEP};
 use crate::Flat;
 use crate::animals::Kind;
 
@@ -74,6 +74,18 @@ impl Regions {
         self.region_near(BEAVER, at)
     }
 
+    /// How many beavers there are in each band, how many blocks are in their banks, and how many there'd be if all were full.
+    pub(super) fn banks(&self) -> [[f64; 3]; BANDS] {
+        let mut banks = [[0.0; 3]; BANDS];
+        for region in self.all.iter().filter(|r| r.has_any(BEAVER)) {
+            let [beavers, blocks, full] = &mut banks[region.row() / BAND];
+            *beavers += f64::from(region.count(BEAVER));
+            *blocks += f64::from(region.bank);
+            *full += f64::from(region.count(BEAVER) * STORES);
+        }
+        banks
+    }
+
     /// How many blocks there are in a region's bank.
     #[cfg(test)]
     pub(crate) fn banked(&self, region: usize) -> f32 {
@@ -105,7 +117,8 @@ mod tests {
     use super::super::kinds::Food;
     use super::super::{FOOD, Tally};
     use super::*;
-    use crate::regions::GOOD_LAND;
+    use crate::chunk::ChunkPos;
+    use crate::regions::{GOOD_LAND, SIDE};
 
     #[test]
     fn what_is_cut_beyond_the_need_is_banked_and_eaten_when_too_little_is_found() {
@@ -158,6 +171,23 @@ mod tests {
         let (empty, full) = (cut(0.0), cut(10.0 * STORES));
         assert!(empty.0 > full.0 && empty.1 > 0.0, "{empty:?} {full:?}");
         assert!((full.1 - 10.0 * STORES).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_bank_is_as_big_after_saving_and_once_its_region_is_cut_in_two() {
+        let mut world = GOOD_LAND.clone();
+        world.all[0].set_count(BEAVER, 2.0);
+        world.all[0].bank = 7.5;
+        let mut again = GOOD_LAND.clone();
+        again.restore(&world.saved());
+        assert_eq!((again.banked(0), again.banked(1)), (7.5, 0.0));
+        let mut ways = world.ways.clone();
+        (0..SIDE).for_each(|x| ways.set(ChunkPos { x, z: 7 }, false, true));
+        let before = world.all.iter().filter(|r| r.bank > 0.0).count();
+        world.change(ways);
+        let banks: Vec<_> = world.all.iter().map(|r| r.bank).filter(|bank| *bank > 0.0).collect();
+        assert_eq!(banks.len(), before + 1);
+        assert!((banks.iter().sum::<f32>() - 7.5).abs() < 1e-3, "{banks:?}");
     }
 
     #[test]

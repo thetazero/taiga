@@ -1806,6 +1806,7 @@ mod tests {
     /// `FROM` is the day it starts on. Lines with `count` are how many of a kind there are then, and eggs. `HUNTERS` is
     /// how many of each kind that hunts are put there at first, as there are few. Lines with `full` are how many of
     /// those there are then, and of those that graze in herds, and how full they are, on average.
+    /// Lines with `beavers` are how those there live: see `about_beavers`.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -1956,6 +1957,7 @@ mod tests {
                 );
             }
             if step % every == 0 {
+                println!("beavers {:.2} {}", sim.time / DAY, sim.about_beavers());
                 for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
                     let (now, eggs) = all_real(&sim, kind);
                     println!("count {:.2} {} {now} {eggs}", sim.time / DAY, kind.name().replace(' ', "_"));

@@ -42,6 +42,8 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 ///   the first of those. What's missing went to other bands.
 /// - `populations.csv`: how many of each kind there are on each day, and in how many regions there are any.
 /// - `food.csv`: how much there is of each food source on each day, in kcal, and how much there could be, for each band.
+/// - `bank.csv`: how many beavers there are on each day, how many blocks of branches they banked, and how many there'd be if all banks were full,
+///   for each band.
 /// - `eaten.csv`: how much each kind ate of what in each year, in kcal, for each band.
 /// - `burns.csv`: how many times as much food as where it's warm each kind used in each year, on average over all of them,
 ///   not counting that those that hibernate use less. `tools/region-numbers.py` needs those.
@@ -77,6 +79,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     let mut year = vec![Tally::none(); BANDS];
     let mut eaten = table(folder, "eaten.csv", "year,row,eater,food,kcal")?;
     let mut food = table(folder, "food.csv", "day,row,food,kcal,full")?;
+    let mut bank = table(folder, "bank.csv", "day,row,beavers,blocks,full")?;
     let mut burns = table(folder, "burns.csv", "year,animal,burns")?;
     write_land(folder, &world)?;
     let mut by_dragons = vec![[0.0f64; KINDS.len()]; BANDS];
@@ -94,6 +97,9 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
             writeln!(dragons, "{},{}", day / YEAR_DAYS, colony.row())?;
         }
         write_food(&mut food, day, &world)?;
+        for (band, [beavers, blocks, full]) in world.banks().into_iter().enumerate() {
+            writeln!(bank, "{day},{},{beavers:.0},{blocks:.0},{full:.0}", band * BAND)?;
+        }
         if day % YEAR_DAYS == HOME {
             write_herds(&mut herds, day, &world)?;
         }

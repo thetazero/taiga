@@ -259,6 +259,8 @@ fn beavers_get_around_their_lodge() {
     // Each has been in once.
     let mut was_in = [false; 4];
     let all_were = (0..50 * 60).any(|_| {
+        // They want to get to the pile.
+        sim.animals.all.iter_mut().for_each(|a| a.food = 0.3);
         tick(&mut sim);
         for (was_in, beaver) in was_in.iter_mut().zip(&sim.animals.all) {
             *was_in |= beaver.pos.distance(middle) < 9.0 && beaver.pos.y < middle.y + 0.1;
