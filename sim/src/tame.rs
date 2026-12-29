@@ -612,16 +612,16 @@ mod tests {
     }
 
     #[test]
-    fn a_jay_that_warns_of_a_player_does_not_scare_tame_ones() {
+    fn a_jay_that_warns_of_a_friend_does_not_scare_tame_ones() {
         let (sim, hare) = with(Kind::Hare, 0.9);
-        for (tame, is_player, runs) in [(true, true, false), (true, false, true), (false, true, true)] {
+        for (tame, spares_tame, runs) in [(true, true, false), (true, false, true), (false, true, true)] {
             let mut hare = hare.clone();
             hare.life.tame = tame;
             hare.hear_alarm(
                 &sim.world,
-                &Alarm { at: hare.pos, danger: hare.pos + Vec3::X * 3.0, is_player, herd: None },
+                &Alarm { at: hare.pos, danger: hare.pos + Vec3::X * 3.0, spares_tame, herd: None },
             );
-            assert_eq!(hare.fear > 0.0, runs, "tame: {tame}, of a player: {is_player}");
+            assert_eq!(hare.fear > 0.0, runs, "tame: {tame}, of a friend: {spares_tame}");
         }
     }
 
