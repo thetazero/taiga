@@ -953,8 +953,9 @@ impl App {
 
     /// See what the player has done.
     fn open_feats(&mut self) {
-        let cursor = self.let_go();
-        self.set_mode(hud::Screen::Feats(feats::Page { cursor, ..Default::default() }));
+        let mut page = feats::Page::default();
+        page.cursor = self.let_go();
+        self.set_mode(hud::Screen::Feats(page));
     }
 
     /// Name the tame animal that's looked at, if the right button is for that now. Returns whether it is.

@@ -656,6 +656,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Stat;
     use crate::animals::{Animal, Kind};
     use crate::boats::{Boat, Fitting, Hull, Section};
     use crate::changes::LogReader;
@@ -2768,6 +2769,26 @@ mod tests {
         party.server.sim.animals.all.push(deer);
         party.play(0.5);
         assert_eq!(party.all[0].client.said(), [event("A tame deer starved.")]);
+    }
+
+    #[test]
+    fn what_someone_earns_is_told_to_all_and_their_stats_to_them() {
+        let mut party = Party::of_two(calm(), 0.05, 0.0);
+        party.play(0.5);
+        party.all.iter_mut().for_each(|friend| drop(friend.client.said()));
+        party.server.sim.as_player(PlayerId(1), |sim| sim.stats.add_of(Stat::Smelted, "copper ingot", 1.0));
+        // It's looked at every second.
+        party.play(1.5);
+        let all = [Said::Event("Someone earned an advancement: Copper Age".into())];
+        assert!(party.all.iter_mut().all(|friend| friend.client.said() == all));
+        party.all.iter_mut().for_each(|friend| friend.client.ask([Question::Stats]));
+        party.play(0.5);
+        let smelted = party.all.iter_mut().map(|friend| {
+            let [Answer::Stats(feats)] = &friend.client.answers()[..] else { panic!("that's not what was asked") };
+            let earned = feats.advancements.iter().filter(|(_, has)| *has).count();
+            (feats.stats.total(Stat::Smelted, None), earned)
+        });
+        assert!(smelted.eq([(0.0, 0), (1.0, 1)]));
     }
 
     #[test]

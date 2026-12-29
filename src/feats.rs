@@ -119,7 +119,7 @@ fn goal(goal: &Goal, stats: &Stats) -> Row {
 fn advancements(all: &[(Advancement, bool)], stats: &Stats) -> Vec<Row> {
     let rows = all.iter().flat_map(|(one, has)| {
         let name = Row::new(&*one.name, if *has { YELLOW } else { WHITE }, String::new());
-        let goals = one.when.iter().filter(|_| !has).map(|when| goal(when, stats));
+        let goals = one.when.iter().filter(move |_| !has).map(|when| goal(when, stats));
         std::iter::once(Row { gives: one.gives.clone(), ..name }).chain(goals)
     });
     rows.collect()
@@ -261,7 +261,10 @@ mod tests {
             }
         }
         for stat in Stat::ALL {
-            assert!((stat.name().len() + 14) as f32 * LETTER <= left.width, "{}", stat.name());
+            // More than anyone gets to.
+            let most = if stat.unit() == Unit::Seconds { 9999.0 * 3600.0 + 3599.0 } else { 9_999_999.0 };
+            let letters = stat.name().len() + 1 + shown(most, stat.unit()).len();
+            assert!(letters as f32 * LETTER <= left.width, "{}", stat.name());
         }
     }
 }
