@@ -175,9 +175,12 @@ pub struct Options {
     /// Who those are, in the same order, and after them, the player.
     characters: Vec<Character>,
     friends_do: Option<f32>,
-    /// Where a sled is, which way its front is, in degrees, and how many crates of logs are on it. The first of `animals`
-    /// pulls it, if there are any.
+    /// Where a sled is, which way its front is, in degrees, and how many crates of logs are on it. All of `animals`
+    /// pull it, if there are any.
     sled: Option<[f32; 4]>,
+    /// Whether that's a big one, and whether it has a seat, which the player sits on.
+    sled_big: bool,
+    sled_driven: bool,
     /// The same for carts, which go on rails that are there.
     carts: Vec<[f32; 4]>,
     /// Where an engine car on rails is, which way its front is, in degrees, and what's in the cars behind it: `c` for a
@@ -375,6 +378,8 @@ impl Options {
                 "--globe-far" => options.globe_far = Some(value.parse().ok()?),
                 "--ground" => options.ground = Some(numbers(value)?),
                 "--sled" => options.sled = Some(numbers(value)?),
+                "--sled-big" => options.sled_big = value.parse().ok()?,
+                "--sled-driven" => options.sled_driven = value.parse().ok()?,
                 // Like `3.5,-2.5,90,4;5.5,-2.5,90,0`.
                 "--carts" => {
                     options.carts.extend(value.split(';').map(numbers).collect::<Option<Vec<_>>>()?);
@@ -1168,11 +1173,19 @@ pub fn take(options: &mut Options) {
     if let Some([x, z, yaw, crates]) = options.sled {
         let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
         let mut sled = Sled::at(glam::Vec3::new(x, y, z), yaw.to_radians());
-        load(&mut sled, crates as usize);
-        if let Some(animal) = sim.animals.all.first_mut() {
+        if options.sled_big {
+            sled.kind = SledKind::BigSled;
+        }
+        sled.seat = options.sled_driven;
+        let first = if sled.seat { 2 } else { 0 };
+        load(&mut sled, first + crates as usize);
+        sled.crates[..first].fill(None);
+        sled.rider = sled.seat.then_some(sim.id);
+        sim.player.seated |= sled.seat;
+        for (i, animal) in sim.animals.all.iter_mut().enumerate() {
             // Nobody else is called that.
-            (animal.life.tame, animal.life.id) = (true, u32::MAX);
-            sled.pulled = Some(Puller::Animal(u32::MAX));
+            (animal.life.tame, animal.life.id) = (true, u32::MAX - i as u32);
+            sled.ropes.push(Puller::Animal(animal.life.id));
         }
         sim.sleds.push(sled);
     }

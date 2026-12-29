@@ -154,6 +154,7 @@ impl Sim {
         let all = self.state();
         let mut sleds = part.keep_loose(all.sleds, |s| &mut s.pos);
         sleds.iter_mut().for_each(|s| (s.pulled, s.puller, s.ridden) = (false, 0, false));
+        sleds.iter_mut().for_each(|s| s.team.clear());
         let mut boats = part.keep_loose(all.boats, |b| &mut b.pos);
         boats.iter_mut().for_each(|b| (b.dragged_by_bow, b.rower) = (None, None));
         let mut animals = all.animals;
@@ -279,8 +280,15 @@ impl Sim {
             self.drops.push(new);
         }
         for sled in from.sleds {
-            let Sled { crates, kind, links, motor, .. } = sled;
-            self.sleds.push(Sled { crates, kind, links, motor, ..Sled::at(spot.place(sled.pos), spot.yaw(sled.yaw)) });
+            let Sled { crates, seat, kind, links, motor, .. } = sled;
+            self.sleds.push(Sled {
+                crates,
+                seat,
+                kind,
+                links,
+                motor,
+                ..Sled::at(spot.place(sled.pos), spot.yaw(sled.yaw))
+            });
         }
         for boat in from.boats {
             let Boat { sections, water, .. } = boat;

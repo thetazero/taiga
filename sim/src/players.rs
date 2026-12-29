@@ -543,9 +543,8 @@ impl Sim {
             // What they were doing when it was saved.
             for sled in &mut self.sleds {
                 sled.rider = sled.rider.map(|rider| if rider == was { id } else { rider });
-                if sled.pulled == Some(Puller::Player(was)) {
-                    sled.pulled = Some(Puller::Player(id));
-                }
+                let mine = sled.ropes.iter_mut().filter(|who| **who == Puller::Player(was));
+                mine.for_each(|who| *who = Puller::Player(id));
             }
             for boat in &mut self.boats {
                 let rowers = boat.rowers.iter_mut().map(|(rower, _)| rower);
@@ -656,8 +655,7 @@ impl Sim {
     /// Let go of what the player pulls.
     pub(crate) fn let_go(&mut self) {
         let id = self.id;
-        let rope = Some(Puller::Player(id));
-        self.sleds.iter_mut().filter(|sled| sled.pulled == rope).for_each(|sled| sled.pulled = None);
+        self.sleds.iter_mut().for_each(|sled| sled.lose_rope(Puller::Player(id)));
         self.boats.iter_mut().for_each(|boat| boat.dragged = boat.dragged.filter(|d| d.0 != id));
     }
 
@@ -1291,14 +1289,14 @@ mod tests {
         let at = friend(&mut sim, |sim| sim.player.pos);
         let car = |kind| crate::Sled { kind, ..crate::Sled::at(at, 0.0) };
         sim.sleds = vec![car(crate::sleds::SledKind::EngineCar), car(crate::sleds::SledKind::Sled)];
-        (sim.sleds[0].rider, sim.sleds[1].pulled) = (Some(FRIEND), Some(Puller::Player(FRIEND)));
+        (sim.sleds[0].rider, sim.sleds[1].ropes) = (Some(FRIEND), vec![Puller::Player(FRIEND)]);
         friend(&mut sim, |sim| {
             (sim.player.seated, sim.player.aboard) = (true, true);
             sim.damage_player(Damage::Pure, 1000.0, vitals::FELL);
             sim.live(false);
             assert!(sim.death.is_some() && !sim.player.seated && !sim.player.aboard);
         });
-        assert_eq!((sim.sleds[0].rider, sim.sleds[1].pulled), (None, None));
+        assert!(sim.sleds[0].rider.is_none() && sim.sleds[1].ropes.is_empty());
     }
 
     #[test]

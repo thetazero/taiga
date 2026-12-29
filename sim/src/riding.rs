@@ -16,8 +16,8 @@ use glam::{IVec3, Vec3};
 /// How fast it trots, in blocks per second.
 const TROTS: f32 = 6.5;
 /// How many seconds of breath a second of galloping takes, as it paces itself, and how many come back in one otherwise.
-const TIRES: f32 = 0.3;
-const RESTS: f32 = 0.3;
+pub(crate) const TIRES: f32 = 0.3;
+pub(crate) const RESTS: f32 = 0.3;
 /// How fast it leaves the ground when it leaps, in blocks per second: over a fence, but not 2 blocks up.
 const LEAPS: f32 = 10.0;
 /// Where who rides it is, over its feet, of how tall it is. Their hips are higher, on its back.
@@ -163,7 +163,7 @@ impl Sim {
         let way = self.player.heads(input.walk);
         let animal = &mut self.animals.all[i];
         let gallops = input.run && way != Vec3::ZERO;
-        let speed = goes(gallops, animal.speed(), animal.stamina) * load::hauling_speed(animal.kind, load);
+        let speed = goes(gallops, animal.speed(), animal.stamina) * load::hauling_speed(animal.strength(), load);
         let was_in_way = self.in_way(&self.animals.all[i]);
         let animal = &mut self.animals.all[i];
         animal.breathe(if gallops { -TIRES } else { RESTS } * TICK);
@@ -503,7 +503,7 @@ mod tests {
         sim.sleds.push(crate::Sled::at(sim.player.pos.raw() + Vec3::X * 3.0, 0.0));
         sim.inventory.add(Item::Saddle, 1);
         for puller in [Puller::Animal(77), Puller::Player(sim.id)] {
-            sim.sleds[0].pulled = Some(puller);
+            sim.sleds[0].ropes = vec![puller];
             assert_eq!(sim.click_on_animal(), Some(AnimalClick::PutSaddleOn(0)));
         }
     }
@@ -513,11 +513,11 @@ mod tests {
         let mut sim = before();
         sim.animals.all[0].life.saddled = true;
         sim.sleds.push(crate::Sled::at(sim.player.pos.raw() + Vec3::X * 3.0, 0.0));
-        sim.sleds[0].pulled = Some(Puller::Animal(77));
+        sim.sleds[0].ropes = vec![Puller::Animal(77)];
         sim.player.crouched = 1.0;
         sim.player.look_at(sim.animals.all[0].middle());
         assert_eq!(sim.click_on_animal(), Some(AnimalClick::Harness(0, 0, false)));
-        sim.sleds[0].pulled = Some(Puller::Player(sim.id));
+        sim.sleds[0].ropes = vec![Puller::Player(sim.id)];
         assert_eq!(sim.click_on_animal(), Some(AnimalClick::TakeSaddleOff(0)));
         sim.player.crouched = 0.0;
         sim.player.look_at(sim.animals.all[0].middle());
@@ -612,9 +612,9 @@ mod tests {
         let mut sim = riding();
         sim.sleds.push(crate::Sled::at(sim.player.pos.raw() + Vec3::X * 2.0, 0.0));
         for puller in [None, Some(Puller::Animal(77))] {
-            sim.sleds[0].pulled = puller;
+            sim.sleds[0].ropes = Vec::from_iter(puller);
             sim.use_sled(0, crate::sleds::SledPart::Frame, true);
-            assert_eq!(sim.sleds[0].pulled, puller);
+            assert_eq!(sim.sleds[0].ropes, Vec::from_iter(puller));
         }
     }
 

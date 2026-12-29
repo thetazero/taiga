@@ -167,12 +167,14 @@ impl Pose {
             let free = [who.inventory.held(), who.inventory.off_hand()].map(|item| item.is_none());
             (0..2).filter(|&i| free[i]).for_each(|i| arms[i] = arms[i].max(REINS));
         }
-        // It's the way that legs go, even when looking straight up. Those in a chair or on an animal only turn their head.
+        // It's the way that legs go, even when looking straight up. Those in a chair, on an animal or on a sled only turn their head.
         let chair = player.chair.and_then(|p| sim.world.at(p)?.chair());
         let went = (player.pos - player.previous_pos).with_y(0.0);
+        let driven = sim.sleds.iter().find(|sled| sled.rider == Some(who.id) && !sled.kind.has_wheels());
         let body = match (chair, mount) {
             (Some(back), _) => heading::yaw(-back.as_vec3()),
             (_, Some(animal)) => animal.yaw,
+            _ if let Some(sled) = driven => sled.drawn(t).1,
             _ if on_skis && speed > POINTS => heading::yaw(went),
             _ => player.facing(t),
         };

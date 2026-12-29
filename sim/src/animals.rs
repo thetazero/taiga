@@ -430,6 +430,8 @@ pub struct Animal {
     /// Whether it's asleep until spring, unless it's woken.
     pub hibernating: bool,
     pub life: Life,
+    /// The `Life::id` of the first one that pulls the same sled, which may be itself, if it's harnessed to one.
+    pub(crate) team: Option<u32>,
     /// How much weight it feels of the sled that it's harnessed to, if it is.
     pub(crate) pull: Option<f32>,
     /// Where its mother is, if she's near too.
@@ -1179,7 +1181,7 @@ impl Animal {
         } else {
             slowed(1.0 - self.kind.slowed() * layers, under / self.size().1)
         };
-        let slow = slow * self.pull.map_or(1.0, |pull| load::hauling_speed(self.kind, pull));
+        let slow = slow * self.pull.map_or(1.0, |pull| load::hauling_speed(self.strength(), pull));
         let blend = 1.0 - (-TICK * if self.on_ground || under > 0.0 { 12.0 } else { 6.0 }).exp();
         let current = if around.has_water { world.current(self.pos + Vec3::Y * AT_FEET) } else { Vec3::ZERO };
         let change = (wanted * slow + current - self.velocity) * blend;
@@ -1974,7 +1976,8 @@ impl Sim {
         let fought_by_beetles: Vec<_> = players.iter().chain(&known.for_beetles).copied().collect();
         let feared_by_small: Vec<_> = feared.iter().chain(flying).copied().collect();
         let mut bitten = Vec::new();
-        let ridden: Vec<_> = self.everyone().filter_map(|p| p.player.rides).collect();
+        let mut ridden: Vec<_> = self.everyone().filter_map(|p| p.player.rides).collect();
+        ridden.extend(self.drive_teams(&ridden));
         self.forget_dug();
         self.tick_rafts(&feared);
         self.note_who_is_by_lodges();
@@ -2013,7 +2016,11 @@ impl Sim {
                     animal.step(&self.world, Vec3::ZERO, false);
                 }
             } else if ridden.contains(&animal.life.id) {
-                // It went on already: see `riding`.
+                // It went on already: see `riding` and `teams`.
+            } else if let Some(back) = self.keeps_up(animal) {
+                animal.be_led();
+                animal.step(&self.world, back, true);
+                self.hear_paws(animal, walked);
             } else if animal.kind == Kind::CaveSpider {
                 let bites = self.tick_spider(animal, &players, &known.for_spiders, spiders);
                 bitten.extend(bites.map(|i| caught(animal, i)));

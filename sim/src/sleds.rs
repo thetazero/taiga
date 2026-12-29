@@ -1,5 +1,6 @@
 //! Sleds, for moving crates with what's in them. They glide on snow and ice, and hardly move on bare ground. A player
-//! pulls one by its rope, or ties that to a tame deer: see `tame`.
+//! pulls one by a rope, or ties that to a tame animal, and then takes another rope for the next one. Someone who sits on
+//! a seat at its front drives them: see `teams`.
 //!
 //! Carts are the same, but on wheels. They roll on `rails`, the most easily of all, and go on by themselves once they're
 //! pushed. Anywhere else, they hardly move. A player can sit in one that has no crates on it, and push off from there.
@@ -20,6 +21,7 @@ use crate::players::PlayerId;
 use crate::rails::{Rolled, holds, pulls_down};
 use crate::shape::Part;
 use crate::stress::Load;
+use crate::teams::PLAYER_PULLS;
 use crate::trains::{Link, Motor};
 use crate::wood::Wood;
 use crate::{Block, Player, Point, Sim, Sound, Stat, TICK, Target, World, eases};
@@ -36,6 +38,7 @@ pub const CART_CRATE_SIZE: f32 = 0.44;
 pub const CAR_CRATE_SIZE: f32 = 0.82;
 /// The frame, around where it stands. Its front is along -z.
 pub const FRAME: (Vec3, Vec3) = (Vec3::new(-0.66, 0.0, -1.0), Vec3::new(0.66, 0.3, 0.72));
+pub const BIG_FRAME: (Vec3, Vec3) = (Vec3::new(-0.66, 0.0, -1.64), Vec3::new(0.66, 0.3, 1.36));
 pub const CART_FRAME: (Vec3, Vec3) = (Vec3::new(-0.48, 0.0, -0.52), Vec3::new(0.48, 0.36, 0.52));
 /// Up to the floor of a train car, and the same of an engine car.
 pub const CAR_FRAME: (Vec3, Vec3) = (Vec3::new(-0.95, 0.0, -1.75), Vec3::new(0.95, 0.62, 1.75));
@@ -68,6 +71,14 @@ const RIDDEN_HEIGHT: f32 = 1.4;
 const HEAD: f32 = 0.5;
 /// Where someone in a cart is, as if they stood there.
 const SEAT: Vec3 = Vec3::new(0.0, 0.05, 0.34);
+/// How high the seat on a sled is over its deck, and how far from its middle it reaches, across and along.
+pub const BENCH_ON_SLED: Vec3 = Vec3::new(0.62, 0.28, 0.2);
+/// How far over the top of that who sits there is.
+const OVER_BENCH: f32 = -0.31;
+/// How far up or down the front of a sled may point, in radians, and how quickly it turns to the slope that it's on, per
+/// second.
+const STEEPEST: f32 = 0.7;
+const TILTS: f32 = 10.0;
 /// The same behind an engine, on a bench that's high enough to look over it, and how high that is over the floor.
 const DRIVER_SEAT: Vec3 = Vec3::new(0.0, 0.31 + BENCH, 1.3);
 pub const BENCH: f32 = 0.7;
@@ -78,9 +89,11 @@ const RIDES: f32 = 6.0;
 pub(crate) const STARTS: f32 = 3.0;
 /// How much what they look aside counts at a junction, next to which way they go.
 pub(crate) const STEERS: f32 = 2.0;
-/// How far behind the player it is when it's pulled, from middle to middle, and how far it's lost.
+/// How far behind the player it is when it's pulled, from middle to middle, and how much farther the rope is lost.
 const ROPE: f32 = 2.3;
-const LOST: f32 = 5.0;
+const LOST: f32 = 2.7;
+/// Animals pull in pairs, each pair with ropes that are this much longer than those of the one behind it.
+const ROW: f32 = 2.4;
 /// How close the player gets to it before it's pushed.
 const PUSHED: f32 = 0.8;
 const CAR_PUSHED: f32 = 1.25;
@@ -106,7 +119,7 @@ const SINKS: f32 = 0.8;
 /// How many times its weight in water wood pushes aside.
 const BUOYANCY: f32 = 2.0;
 
-/// Who a sled's rope is tied to, or held by.
+/// Who one of a sled's ropes is tied to, or held by.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Puller {
     Player(PlayerId),
@@ -120,6 +133,8 @@ pub enum SledKind {
     /// On runners.
     #[default]
     Sled,
+    /// The same, but longer.
+    BigSled,
     Cart,
     /// Pulls a train, with a steam engine in it.
     EngineCar,
@@ -127,12 +142,14 @@ pub enum SledKind {
 }
 
 impl SledKind {
-    pub const ALL: [SledKind; 4] = [SledKind::Sled, SledKind::Cart, SledKind::EngineCar, SledKind::TrainCar];
+    pub const ALL: [SledKind; 5] =
+        [SledKind::Sled, SledKind::BigSled, SledKind::Cart, SledKind::EngineCar, SledKind::TrainCar];
 
     /// What it's carried as.
     pub fn item(self) -> Item {
         match self {
             SledKind::Sled => Item::Sled,
+            SledKind::BigSled => Item::BigSled,
             SledKind::Cart => Item::Cart,
             SledKind::EngineCar => Item::EngineCar,
             SledKind::TrainCar => Item::TrainCar,
@@ -144,7 +161,7 @@ impl SledKind {
     }
 
     pub fn has_wheels(self) -> bool {
-        self != SledKind::Sled
+        !matches!(self, SledKind::Sled | SledKind::BigSled)
     }
 
     pub fn is_engine(self) -> bool {
@@ -166,7 +183,7 @@ impl SledKind {
         match self {
             SledKind::Sled | SledKind::Cart => 4,
             SledKind::EngineCar => 0,
-            SledKind::TrainCar => CRATES,
+            SledKind::BigSled | SledKind::TrainCar => CRATES,
         }
     }
 }
@@ -232,9 +249,11 @@ pub struct Sled {
     pub motor: Option<Motor>,
     /// How fast it rolls along rails by itself, as if they were level.
     pub(crate) rolling: Vec3,
-    /// Who has its rope.
-    pub pulled: Option<Puller>,
-    /// Who sits in it, if it has wheels, and how much they weigh with what they carry.
+    /// Who has its ropes, one each.
+    pub ropes: Vec<Puller>,
+    /// Whether there's a seat on it, in place of the first two crates.
+    pub seat: bool,
+    /// Who sits in it, if it has wheels or a seat, and how much they weigh with what they carry.
     pub rider: Option<PlayerId>,
     pub(crate) bears: f32,
     pub crates: [Option<Loaded>; CRATES],
@@ -253,6 +272,7 @@ pub struct Sled {
 pub enum SledPart {
     Frame,
     Crate(usize),
+    Seat,
     Motor,
     /// What couples it at its front or its back.
     Link(usize),
@@ -272,7 +292,8 @@ impl Sled {
             links: Default::default(),
             motor: None,
             rolling: Vec3::ZERO,
-            pulled: None,
+            ropes: Vec::new(),
+            seat: false,
             rider: None,
             bears: 0.0,
             crates: Default::default(),
@@ -300,6 +321,7 @@ impl Sled {
     pub fn frame(&self) -> (Vec3, Vec3) {
         match self.kind {
             SledKind::Sled => FRAME,
+            SledKind::BigSled => BIG_FRAME,
             SledKind::Cart => CART_FRAME,
             SledKind::EngineCar | SledKind::TrainCar => CAR_FRAME,
         }
@@ -307,7 +329,7 @@ impl Sled {
 
     pub fn crate_size(&self) -> f32 {
         match self.kind {
-            SledKind::Sled => CRATE_SIZE,
+            SledKind::Sled | SledKind::BigSled => CRATE_SIZE,
             SledKind::Cart => CART_CRATE_SIZE,
             SledKind::EngineCar | SledKind::TrainCar => CAR_CRATE_SIZE,
         }
@@ -324,8 +346,41 @@ impl Sled {
     }
 
     /// How much longer than wide it is to either side.
-    fn longer(&self) -> f32 {
-        if self.kind.couples() { self.frame().1.z - CAR_WIDTH / 2.0 } else { 0.0 }
+    pub(crate) fn longer(&self) -> f32 {
+        match self.kind {
+            SledKind::Sled | SledKind::Cart => 0.0,
+            SledKind::BigSled => FRAME.0.z - BIG_FRAME.0.z,
+            SledKind::EngineCar | SledKind::TrainCar => CAR_FRAME.1.z - CAR_WIDTH / 2.0,
+        }
+    }
+
+    /// Its body, and those at its ends if it's longer than that.
+    pub(crate) fn bodies(&self) -> impl Iterator<Item = Body> {
+        let (body, along) = (self.body(), self.facing() * self.longer());
+        let by: &[f32] = if self.longer() > 0.0 { &[-1.0, 0.0, 1.0] } else { &[0.0] };
+        by.iter().map(move |by| Body { pos: body.pos + along * *by, ..body })
+    }
+
+    /// How long the rope is that someone has, from middle to middle. Those of a pair of animals are as long.
+    pub(crate) fn rope(&self, who: Puller) -> f32 {
+        let animals = self.ropes.iter().filter(|other| matches!(other, Puller::Animal(_)));
+        let before = animals.take_while(|other| **other != who).count();
+        let row = if matches!(who, Puller::Animal(_)) { before / 2 } else { 0 };
+        ROPE + self.longer() + row as f32 * ROW
+    }
+
+    /// The `Life::id`s of the animals that pull it.
+    pub fn team(&self) -> impl Iterator<Item = u32> {
+        self.ropes.iter().filter_map(|who| if let Puller::Animal(id) = who { Some(*id) } else { None })
+    }
+
+    /// Whether someone has one of its ropes.
+    pub fn is_pulled_by(&self, who: Puller) -> bool {
+        self.ropes.contains(&who)
+    }
+
+    pub(crate) fn lose_rope(&mut self, who: Puller) {
+        self.ropes.retain(|other| *other != who);
     }
 
     /// How far it is across the ground to a point from the middle of it, or from the closest place along that.
@@ -336,8 +391,7 @@ impl Sled {
 
     /// Whether it's in a cell, also where it's longer than its `body`.
     pub(crate) fn overlaps(&self, cell: IVec3) -> bool {
-        let along = self.facing() * self.longer();
-        [-1.0, 0.0, 1.0].into_iter().any(|by| Body { pos: self.pos + along * by, ..self.body() }.overlaps(cell))
+        self.bodies().any(|body| body.overlaps(cell))
     }
 
     /// Which way its front is.
@@ -358,7 +412,12 @@ impl Sled {
         Vec3::new(x * apart, self.frame().1.y, back + z * apart)
     }
 
-    /// Where that is in the world.
+    /// The middle of the bottom of the seat on it, across the front, where crates would be otherwise.
+    pub fn seat_at(&self) -> Vec3 {
+        self.crate_at(0).with_x(0.0)
+    }
+
+    /// Where a crate is in the world.
     pub(crate) fn crate_place(&self, i: usize) -> Point {
         self.middle() + self.turned(1.0) * self.crate_at(i)
     }
@@ -382,13 +441,21 @@ impl Sled {
 
     pub fn weight(&self) -> f32 {
         let motor = self.motor.map_or(0.0, |_| Item::Block(crate::trains::ENGINE.block()).weight());
-        self.item().weight() + motor + self.bears + self.crates.iter().flatten().map(Loaded::weight).sum::<f32>()
+        self.item().weight()
+            + self.seat_weight()
+            + motor
+            + self.bears
+            + self.crates.iter().flatten().map(Loaded::weight).sum::<f32>()
+    }
+
+    fn seat_weight(&self) -> f32 {
+        if self.seat { Item::Seat.weight() } else { 0.0 }
     }
 
     /// Whether it's too heavy to float. It has no sides to keep water out, so only its wood and the crates' bears it.
     fn sinks(&self) -> bool {
         let crates = self.crates.iter().flatten().map(|loaded| Item::Block(loaded.block()).weight()).sum::<f32>();
-        let wood = self.item().weight() + crates;
+        let wood = self.item().weight() + self.seat_weight() + crates;
         self.weight() > BUOYANCY * wood
     }
 
@@ -417,7 +484,8 @@ impl Sled {
         let seat = match self.kind {
             SledKind::EngineCar => DRIVER_SEAT,
             SledKind::TrainCar => CAR_SEAT,
-            SledKind::Sled | SledKind::Cart => SEAT,
+            SledKind::Cart => SEAT,
+            SledKind::Sled | SledKind::BigSled => self.seat_at() + Vec3::Y * (BENCH_ON_SLED.y + OVER_BENCH),
         };
         self.middle() + self.turned(1.0) * seat
     }
@@ -446,12 +514,18 @@ impl Sled {
 
     /// The first place for a crate or a chest that's free.
     fn room(&self) -> Option<usize> {
-        let free = self.crates[..self.kind.holds()].iter().position(Option::is_none);
-        free.filter(|_| self.rider.is_none())
+        let first = if self.seat { 2 } else { 0 };
+        let free = (first..self.kind.holds()).find(|&i| self.crates[i].is_none());
+        free.filter(|_| self.rider.is_none() || self.seat)
+    }
+
+    /// Whether a seat fits on it: at the front, unless there are crates.
+    fn has_room_for_seat(&self) -> bool {
+        !self.kind.has_wheels() && !self.seat && self.crates[..2].iter().all(Option::is_none)
     }
 
     fn is_empty(&self) -> bool {
-        self.rider.is_none() && self.motor.is_none() && self.crates.iter().all(Option::is_none)
+        self.rider.is_none() && !self.seat && self.motor.is_none() && self.crates.iter().all(Option::is_none)
     }
 
     /// How far along a ray it's hit, and where. `links` is which of its ends can be clicked.
@@ -477,7 +551,9 @@ impl Sled {
             let at = self.crate_at(i);
             (SledPart::Crate(i), at - half, at + half + Vec3::Y * size)
         });
-        let on_it = crates.chain(self.motor.map(|_| (SledPart::Motor, MOTOR.0, MOTOR.1))).collect();
+        let (at, bench) = (self.seat_at(), BENCH_ON_SLED);
+        let seat = self.seat.then(|| (SledPart::Seat, at - bench.with_y(0.0), at + bench));
+        let on_it = crates.chain(seat).chain(self.motor.map(|_| (SledPart::Motor, MOTOR.0, MOTOR.1))).collect();
         let (min, max) = self.frame();
         let top = if self.kind == SledKind::TrainCar { SIDES } else { max.y };
         let (near, far, high) = LINK;
@@ -538,6 +614,25 @@ impl Sled {
         [self.cell(), below].into_iter().find_map(top).map_or(0.0, |top| (top - self.pos.y).clamp(0.0, 0.5))
     }
 
+    /// How it lies on the ground under its front and its back: how far over where it stands, and how far up its front points.
+    fn lies(&self, world: &World) -> (f32, f32) {
+        if self.kind.has_wheels() {
+            return (0.0, 0.0);
+        }
+        let reach = self.longer() + WIDTH / 2.0;
+        let up = |side: f32| {
+            let p = (self.pos + self.facing() * side * reach).floor().as_ivec3();
+            let top =
+                |y: i32| Some(world.standing_height(p.x, y, p.z)).filter(|high| *high > 0.0).map(|h| y as f32 + h);
+            // What's higher than a step is a wall, and what's lower a ledge that it sticks out over.
+            let top = (p.y - 1..=p.y).rev().find_map(top)?;
+            Some(top - self.pos.y).filter(|_| world.standing_height(p.x, p.y + 1, p.z) == 0.0)
+        };
+        let [front, back] = [1.0, -1.0].map(|side| up(side).unwrap_or(0.0));
+        let pitch = (front - back).atan2(2.0 * reach).clamp(-STEEPEST, STEEPEST);
+        (((front + back) / 2.0).clamp(0.0, 0.5), pitch)
+    }
+
     /// Get out of snow that fell where it is, or anything else.
     fn rise_out(&mut self, world: &World) {
         if self.body().touched(world).is_empty() {
@@ -554,11 +649,12 @@ impl Sled {
             return;
         }
         self.rolling = Vec3::ZERO;
-        self.pitch -= self.pitch * eases(TURNS);
         self.aside = Vec3::ZERO;
         self.rise_out(world);
-        self.lift += (self.snow_over(world) - self.lift) * eases(14.0);
         let floats = self.floats_in(world);
+        let (up, pitch) = if self.on_ground && floats.is_none() { self.lies(world) } else { (0.0, 0.0) };
+        self.pitch += (pitch - self.pitch) * eases(TILTS);
+        self.lift += (self.snow_over(world).max(up) - self.lift) * eases(14.0);
         if let Some(surface) = floats {
             let up = (surface.y as f32 + world.fill(surface) - UNDER - self.pos.y) * 4.0;
             let deep = world.has_water(surface + IVec3::Y);
@@ -673,17 +769,16 @@ impl Sled {
 
     /// Go after who's at a point, if they have its rope, unless they've got too far. Returns how much weight they feel.
     fn be_pulled(&mut self, world: &World, who: Puller, at: Point, moved: Vec3, weight: f32) -> Option<f32> {
-        if self.pulled != Some(who) {
+        if !self.is_pulled_by(who) {
             return None;
         }
-        let to = at - self.pos;
-        if to.length() > LOST + self.longer() {
-            self.pulled = None;
+        let (to, rope) = (at - self.pos, self.rope(who));
+        if to.length() > rope + LOST {
+            self.lose_rope(who);
             return None;
         }
         let across = to.with_y(0.0);
         let (far, way) = (across.length(), across.normalize_or_zero());
-        let rope = ROPE + self.longer();
         if far > rope {
             let by = way * (far - rope).min(FASTEST_PULLED);
             if !self.be_rolled(world, by, moved / TICK) {
@@ -805,29 +900,38 @@ impl Sim {
         for (id, fell) in landed {
             self.as_player(id, |sim| sim.player.fell = fell);
         }
+        let strengths: Vec<_> = self.sleds.iter().map(|sled| self.team_strength(sled)).collect();
         self.each_up(|sim| {
             let mut pull = 0.0;
             for i in 0..sim.sleds.len() {
                 let from = sim.sleds[i].pos;
-                pull += sim.sleds[i].be_moved(&sim.world, sim.id, &sim.player, weights[i]);
+                let hauls = sim.sleds[i].is_pulled_by(Puller::Player(sim.id));
+                let share = if hauls { PLAYER_PULLS / strengths[i] } else { 1.0 };
+                pull += share * sim.sleds[i].be_moved(&sim.world, sim.id, &sim.player, weights[i]);
                 sim.take_along(&trains, i, from);
             }
             sim.player.pull = pull;
         });
-        self.animals.all.iter_mut().for_each(|animal| animal.pull = None);
+        self.animals.all.iter_mut().for_each(|animal| (animal.pull, animal.team) = (None, None));
         for (i, weight) in weights.iter().enumerate() {
             let sled = &mut self.sleds[i];
             let from = sled.pos;
-            let Some(who @ Puller::Animal(id)) = sled.pulled else { continue };
             // Where it isn't loaded yet, it waits, as animals do.
-            if self.world.at(sled.cell()).is_none() {
+            if sled.ropes.is_empty() || self.world.at(sled.cell()).is_none() {
                 continue;
             }
-            // A wild one gets rid of it.
-            let puller = self.animals.all.iter_mut().find(|a| a.life.id == id && a.life.tame && !a.is_dead());
-            match puller {
-                Some(a) => a.pull = sled.be_pulled(&self.world, who, a.pos, a.pos - a.previous_pos, *weight),
-                None => sled.pulled = None,
+            let first = sled.team().next();
+            for who in sled.ropes.clone() {
+                let Puller::Animal(id) = who else { continue };
+                // A wild one gets rid of it.
+                let puller = self.animals.all.iter_mut().find(|a| a.life.id == id && a.life.tame && !a.is_dead());
+                let Some(a) = puller else {
+                    sled.lose_rope(who);
+                    continue;
+                };
+                let felt = sled.be_pulled(&self.world, who, a.pos, a.pos - a.previous_pos, *weight);
+                a.pull = felt.map(|felt| felt * a.strength() / strengths[i]);
+                a.team = first.filter(|_| felt.is_some());
             }
             self.take_along(&trains, i, from);
         }
@@ -837,7 +941,8 @@ impl Sim {
         }
         self.clear_rails();
         self.tick_motors();
-        let turned = |s: &Sled| Some((s.rider?, angle(s.yaw - s.previous_yaw)));
+        // Whoever drives a team steers by where they look, so that isn't turned with it.
+        let turned = |s: &Sled| Some((s.rider.filter(|_| s.kind.has_wheels())?, angle(s.yaw - s.previous_yaw)));
         for (id, turned) in self.sleds.iter().filter_map(turned).collect::<Vec<_>>() {
             self.as_player(id, |sim| sim.player.turn_along(turned));
         }
@@ -862,7 +967,7 @@ impl Sim {
         self.sleds.iter_mut().zip(riders).map(seat).collect()
     }
 
-    /// Sit down in a cart, facing the end of it that the player looks to.
+    /// Sit down in a cart, facing the end of it that the player looks to, or on a sled, facing its front.
     fn get_in_cart(&mut self, i: usize) {
         let sled = &self.sleds[i];
         let has_room = if sled.kind.couples() {
@@ -876,7 +981,7 @@ impl Sim {
         self.let_go();
         self.give_up_seat();
         let sled = &mut self.sleds[i];
-        if !sled.kind.couples() && angle(self.player.yaw - sled.yaw).abs() > std::f32::consts::FRAC_PI_2 {
+        if sled.kind.is_pushed_by_rider() && angle(self.player.yaw - sled.yaw).abs() > std::f32::consts::FRAC_PI_2 {
             // Both of its ends look the same.
             sled.yaw = (sled.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
             sled.pitch = -sled.pitch;
@@ -945,7 +1050,7 @@ impl Sim {
             (!sled.kind.couples() || fits()) && self.sleds.iter().all(|other| self.leaves_room(&sled, other))
         } else {
             sled.rise_out(&self.world);
-            sled.body().touched(&self.world).is_empty() && !self.someone_overlaps(target.front)
+            sled.bodies().all(|body| body.touched(&self.world).is_empty()) && !self.someone_overlaps(target.front)
         };
         if is_free && self.inventory.take(sled.item(), 1) {
             self.block_noise(Sound::Place, Block::Planks, sled.cell());
@@ -975,6 +1080,13 @@ impl Sim {
             }
             return;
         }
+        if pressed && held == Some(Item::Seat) && self.sleds[i].has_room_for_seat() {
+            if self.inventory.take(Item::Seat, 1) {
+                self.block_noise(Sound::Place, Block::Planks, self.sleds[i].cell());
+                self.sleds[i].seat = true;
+            }
+            return;
+        }
         if self.sleds[i].kind.is_engine() && ((pressed && self.fit_motor(i)) || self.stoke_motor(i)) {
             return;
         }
@@ -986,9 +1098,11 @@ impl Sim {
                 }
             }
             SledPart::Crate(n) => self.use_stored(Holder::Sled(i, n), Block::Crate, self.sleds[i].cell(), pressed),
+            SledPart::Seat if pressed && self.sleds[i].rider.is_none() => self.get_in_cart(i),
             SledPart::Frame | SledPart::Motor if pressed => {
                 let sled = &self.sleds[i];
-                let drops = sled.pulled == Some(Puller::Player(self.id));
+                let me = Puller::Player(self.id);
+                let drops = sled.is_pulled_by(me);
                 // Who crouches takes the rope of an empty cart.
                 let has_seat = sled.is_empty() || (sled.kind.is_engine() && sled.rider.is_none());
                 if sled.kind.has_wheels() && has_seat && !drops && !self.doing.crouch {
@@ -1000,10 +1114,10 @@ impl Sim {
                 }
                 self.let_go();
                 if !drops {
-                    self.sleds[i].pulled = Some(Puller::Player(self.id));
+                    self.sleds[i].ropes.push(me);
                 }
             }
-            SledPart::Frame | SledPart::Motor | SledPart::Link(_) => {}
+            SledPart::Frame | SledPart::Seat | SledPart::Motor | SledPart::Link(_) => {}
         }
     }
 
@@ -1027,6 +1141,13 @@ impl Sim {
                     }
                 });
                 self.drop_item(item, one, from);
+            }
+            SledPart::Seat => {
+                if sled.rider.is_some() {
+                    return false;
+                }
+                self.sleds[i].seat = false;
+                self.drop_item(Item::Seat, one, from);
             }
             SledPart::Motor => {
                 if sled.rider.is_some() || self.sleds[i].motor.take().is_none() {
@@ -1055,7 +1176,7 @@ impl Sim {
         let sled = &self.sleds[i];
         let stays = match part {
             SledPart::Frame => !sled.is_empty(),
-            SledPart::Motor => sled.rider.is_some(),
+            SledPart::Motor | SledPart::Seat => sled.rider.is_some(),
             SledPart::Link(_) => true,
             SledPart::Crate(_) => false,
         };
@@ -1114,11 +1235,11 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Metal;
+    use crate::animals::Kind;
     use crate::food::CRATE_HOLDS;
     use crate::player::WALK_SPEED;
     use crate::rails::resists;
-    use crate::tame::PULLS;
+    use crate::{Animal, Metal};
 
     const LOG: Item = Item::Block(Block::SpruceLog);
 
@@ -1143,10 +1264,11 @@ mod tests {
     #[test]
     fn deer_haul_faster_than_players() {
         let weight = full().0.weight();
+        let deer = Animal::at(Kind::Deer, Vec3::ZERO);
         for (friction, times) in [(ON_PACKED, 1.1), (ON_LOOSE, 1.1), (ON_GROUND, 2.5)] {
             let felt = weight * friction;
             assert!(
-                PULLS * load::hauling_speed(crate::animals::Kind::Deer, felt) > times * WALK_SPEED * load::speed(felt),
+                deer.trots() * load::hauling_speed(deer.strength(), felt) > times * WALK_SPEED * load::speed(felt),
                 "{friction}"
             );
         }
