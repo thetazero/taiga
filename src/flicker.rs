@@ -40,21 +40,21 @@ impl Solid {
         let mut sides: Vec<Vec3> = Vec::new();
         for face in faces {
             for side in [face[1] - face[0], face[3] - face[0]] {
-                let is_known = |s: &Vec3| s.distance(side).min(s.distance(-side)) < 1e-4;
+                let is_known = |s: &Vec3| s.distance(side).min(s.distance(-side)) < 2e-3;
                 if !sides.iter().any(is_known) {
                     sides.push(side);
                 }
             }
         }
         let [a, b, c] = sides[..] else { return None };
-        if a.cross(b).dot(c).abs() < 1e-10 || [a.dot(b), b.dot(c), c.dot(a)].iter().any(|d| d.abs() > 1e-4) {
+        if a.cross(b).dot(c).abs() < 1e-10 || [a.dot(b), b.dot(c), c.dot(a)].iter().any(|d| d.abs() > 4e-3) {
             return None;
         }
         let middle = faces.iter().flatten().sum::<Vec3>() / (4 * faces.len()) as f32;
         let half = (a + b + c) / 2.0;
         // All of its corners are there.
         let radius = half.length();
-        let fits = faces.iter().flatten().all(|p| (p.distance(middle) - radius).abs() < 1e-4);
+        let fits = faces.iter().flatten().all(|p| (p.distance(middle) - radius).abs() < 2e-3);
         fits.then_some(Self(middle - half, [a, b, c]))
     }
 
@@ -132,7 +132,9 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u1
             }
             // Most only meet at an edge. A bit more than their area, as the points below stand for up to an eighth more.
             let triangle = |k: usize| (shared[k] - shared[0]).cross(shared[k + 1] - shared[0]).length() / 2.0;
-            if (1..shared.len() - 1).map(triangle).sum::<f32>() * 1.2 <= AREA {
+            let across = shared.iter().map(|p| p.distance(shared[0])).fold(0.0, f32::max);
+            // Far from the middle of the world, places are rounded, so those that meet overlap by about as much as that.
+            if (1..shared.len() - 1).map(triangle).sum::<f32>() * 1.2 <= AREA.max(2.0 * GAP * across) {
                 continue;
             }
             // Where any of it is seen.
@@ -143,7 +145,6 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u1
                 continue;
             }
             let (mut area, mut seen) = (0.0, None);
-            let across = shared.iter().map(|p| p.distance(shared[0])).fold(0.0, f32::max);
             let steps = ((across / APART).ceil() as usize).max(8);
             for k in 1..shared.len() - 1 {
                 let (p, q, r) = (shared[0], shared[k], shared[k + 1]);

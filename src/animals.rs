@@ -109,12 +109,15 @@ const LEGS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0
 const SIX_LEGS: [(f32, f32); 6] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (1.0, 1.0)];
 const SPRAWLS: f32 = 0.75;
 
-/// How far apart the sides of boxes are, at least, in sixteenths of a block, or they'd flicker.
+/// How far apart the sides of boxes are, at least, in sixteenths of a block, or they'd flicker. That's as they're drawn,
+/// however small the animal is: far from the middle of the world, places are only known to a thousandth of a block.
 const APART: f32 = 0.04;
+/// How much higher one is drawn than another of its kind that it stands in, in blocks, or their backs would flicker. No
+/// few times this is how much higher one part of a sheep is than another.
+const HIGHER: f32 = 1.0 / 128.0;
 
-/// The boxes of an animal so far, and what each turns with.
-#[derive(Default)]
-struct Boxes(Vec<(Vec3, Vec3, Joint)>);
+/// The boxes of an animal so far, what each turns with, and how far apart their sides are.
+struct Boxes(Vec<(Vec3, Vec3, Joint)>, f32);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Joint {
@@ -124,9 +127,15 @@ enum Joint {
 }
 
 impl Boxes {
+    /// Of an animal of this size.
+    fn new(size: f32) -> Self {
+        Self(Vec::new(), APART / size)
+    }
+
     /// Add one, but first make it a bit bigger wherever its sides are in the same place as those of another. That can't
     /// be seen to in `shape`, because it depends on how fat the animal is and what it's doing.
     fn add(&mut self, min: [f32; 3], max: [f32; 3], joint: Joint) -> (Vec3, Vec3) {
+        let apart = self.1;
         let (mut min, mut max) = (Vec3::from(min), Vec3::from(max));
         // Moving a side can bring it to yet another.
         for _ in 0..4 {
@@ -137,11 +146,11 @@ impl Boxes {
                     if (0..3).any(|i| i != axis && meet[i] <= 0.0) {
                         continue;
                     }
-                    if (max[axis] - other_max[axis]).abs() < APART * 0.99 {
-                        max[axis] = other_max[axis] + APART;
+                    if (max[axis] - other_max[axis]).abs() < apart * 0.99 {
+                        max[axis] = other_max[axis] + apart;
                     }
-                    if (min[axis] - other_min[axis]).abs() < APART * 0.99 {
-                        min[axis] = other_min[axis] - APART;
+                    if (min[axis] - other_min[axis]).abs() < apart * 0.99 {
+                        min[axis] = other_min[axis] - apart;
                     }
                 }
             }
@@ -836,11 +845,28 @@ pub fn paint(
 ) {
     let flying = sim.animals.flocks.iter().flat_map(|f| &f.geese);
     let all = sim.animals.all.iter().chain(flying);
+    let mut before = Vec::new();
     for animal in all.filter(|a| is_seen(a) && !sim.world.is_under_snow(a)) {
         // Things look as big as they're far ahead, not as they're far away. The nearest of it counts.
         let ahead = (animal.pos - eye).dot(direction) - reach(animal);
+        let from = out.len();
         paint_one(out, sim, lights, animal, pixel * ahead.max(0.0), t);
+        let up = steps_up(&before, animal);
+        before.push((animal.kind, animal.pos, up));
+        for vertex in &mut out[from..] {
+            vertex.pos[1] += up as f32 * HIGHER;
+        }
     }
+}
+
+/// How many times `HIGHER` one is drawn, given those that were drawn before it, and how much higher each was: as few as
+/// none has that it may stand in.
+fn steps_up(before: &[(Kind, Point, usize)], animal: &Animal) -> usize {
+    // From nose to nose, of those that are long for how high they are.
+    let near = animal.kind.size().1 * 2.5;
+    let theirs = before.iter().filter(|(kind, at, _)| *kind == animal.kind && at.distance(animal.pos) < near);
+    let taken: Vec<_> = theirs.map(|(_, _, up)| *up).collect();
+    (0..).find(|up| !taken.contains(up)).unwrap()
 }
 
 /// Whether a box is too small to be seen, where a pixel is so many blocks: all of it is in one, or it's a line far thinner
@@ -855,7 +881,7 @@ pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
     let (parts, (length, thick, aside, along), fur) = shape(kind);
     let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
     let size = young.unwrap_or(1.0) / 16.0;
-    let (mut out, mut boxes) = (Vec::new(), Boxes::default());
+    let (mut out, mut boxes) = (Vec::new(), Boxes::new(size * 16.0));
     let mut add = |min: [f32; 3], max: [f32; 3], layer| {
         let (min, max) = boxes.add(min, max, Joint::Body);
         add_box(&mut out, min / 16.0, max / 16.0, layer, lit, |p| p * size * 16.0);
@@ -1375,6 +1401,10 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let roll = fallen * FRAC_PI_2;
     let fat = fatness(animal);
     let (half, middle) = trunk(animal.kind);
+    let half = match animal.kind {
+        Kind::Sheep => mix((half, shape(Kind::Sheep).0[0].max[0]), animal.life.shorn),
+        _ => half,
+    };
     let half = half * girth(animal.kind, fat);
     let size = animal.life.size(animal.kind);
     let turn = if on_trunk { Mat3::from_quat(animal.clings_as()) } else { Mat3::from_rotation_y(-animal.yaw) };
@@ -1453,7 +1483,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     });
     let head = head(animal.kind);
     let is_chick = animal.is_chick();
-    let mut boxes = Boxes::default();
+    let mut boxes = Boxes::new(size);
     if is_chick {
         let up = chick_up(animal, floats);
         for part in chick(animal.kind) {
@@ -1729,21 +1759,59 @@ mod tests {
     }
 
     #[test]
+    fn sheep_that_stand_in_each_other_do_not_flicker() {
+        let mut sim = Sim::new(1, 1);
+        for (n, shorn) in [0.0, 0.0, 0.5, 1.0, 1.0, 0.0].into_iter().enumerate() {
+            let mut sheep = Animal::at(Kind::Sheep, Vec3::new(n as f32 * 0.4, 100.0, 0.0));
+            (sheep.yaw, sheep.life.shorn) = (n as f32, shorn);
+            sim.animals.all.push(sheep);
+        }
+        let mut out = Vec::new();
+        paint(&mut out, &sim, &Lights::default(), (Point::from(Vec3::Y * 102.0), Vec3::X), 0.0, 1.0, |_| true);
+        assert_eq!(flicker::find_from_above(&out), []);
+    }
+
+    #[test]
+    fn animals_do_not_flicker_far_from_the_middle_of_the_world() {
+        let sim = Sim::new(1, 1);
+        // Those of many joints have files of their own.
+        let kinds =
+            Kind::ALL.into_iter().filter(|k| !matches!(k, Kind::IceDragon | Kind::CaveSpider | Kind::FrostWalker));
+        let shorn = |kind| if kind == Kind::Sheep { vec![0.0, 0.1, 0.3, 0.5, 0.9, 1.0] } else { vec![0.0] };
+        for (kind, n) in kinds.flat_map(|kind| (0..10).map(move |n| (kind, n))) {
+            for (age, asleep) in [0.0, 10.0, 1000.0].into_iter().flat_map(|age| [(age, false), (age, true)]) {
+                for shorn in shorn(kind) {
+                    let mut animal = Animal::at(kind, Vec3::new(12000.37 + n as f32 * 0.0137, 100.0, 9000.2));
+                    (animal.yaw, animal.asleep) = (n as f32 * 0.31, asleep);
+                    (animal.life.age, animal.life.shorn, animal.life.tame) = (age, shorn, kind.is_tamable());
+                    let mut out = Vec::new();
+                    paint_one(&mut out, &sim, &Lights::default(), &animal, 0.0, 1.0);
+                    let found = flicker::find(&out, vec![]);
+                    assert!(found.is_empty(), "{kind:?}, {age} days old, asleep: {asleep}, {shorn} shorn: {found:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn animals_do_not_flicker() {
         let mut sim = Sim::new(1, 1);
         let mut sled = taiga_sim::Sled::at(Vec3::ZERO, 0.0);
         sled.pulled = Some(Puller::Animal(1));
         sim.sleds.push(sled);
+        // As it grows, a fleece's sides go past those of all that's under it.
+        let shorn = |kind| (0..=if kind == Kind::Sheep { 100 } else { 0 }).map(|part| part as f32 / 100.0);
         let mut found = Vec::new();
         for kind in Kind::ALL {
             let poses = ["standing", "walking", "asleep", "in a nest", "flying", "with a log", "with a thin log"];
-            for (pose, age, fed) in poses
+            for (pose, age, fed, shorn) in poses
                 .into_iter()
                 .flat_map(|pose| [0.0, 1.0, 10.0, 40.0, 1000.0].map(|age| (pose, age)))
                 .flat_map(|(pose, age)| [0.0, 0.2, 0.4, 0.5, 0.6, 0.8, 0.9, 1.0].map(|fed| (pose, age, fed)))
+                .flat_map(|(pose, age, fed)| shorn(kind).map(move |shorn| (pose, age, fed, shorn)))
             {
                 let mut animal = Animal::at(kind, Vec3::Y * 100.0);
-                (animal.food, animal.life.age) = (fed, age);
+                (animal.food, animal.life.age, animal.life.shorn) = (fed, age, shorn);
                 animal.life.tame = kind.is_tamable();
                 // In harness.
                 animal.life.id = u32::from(matches!(kind, Kind::Deer | Kind::Moose) && !animal.is_young());
@@ -1764,8 +1832,9 @@ mod tests {
                 paint_one(&mut out, &sim, &Lights::default(), &animal, 0.0, 1.0);
                 for (at, way, layers) in flicker::find(&out, vec![]) {
                     let at = (at - animal.pos) * 16.0 / animal.life.size(animal.kind);
-                    found
-                        .push(format!("{kind:?} {pose}, {age} days old, {fed} fed: at {at}, facing {way}, {layers:?}"));
+                    found.push(format!(
+                        "{kind:?} {pose}, {age} days old, {fed} fed, {shorn} shorn: at {at}, facing {way}, {layers:?}"
+                    ));
                 }
             }
         }
