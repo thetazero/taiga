@@ -392,6 +392,8 @@ impl Host {
                 sim.most_public = most_public;
                 // Better to know now if it can't be.
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
+                // There are no ticks until someone comes.
+                metrics::count_world_animals(&sim.count_animals());
                 let mut server = Server::apart(sim, saver);
                 server.heard = Some(heard_by);
                 server.tells_ticks = ticks;

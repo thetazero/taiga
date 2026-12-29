@@ -618,6 +618,9 @@ impl Sim {
         self.each(Self::tick_fishing);
         lap.end(&metrics::HANDS);
         self.tick_animals();
+        if self.is_due(Job::Count) {
+            metrics::count_world_animals(&self.count_animals());
+        }
         lap.end(&metrics::ANIMALS);
         self.heard = self.noises.len();
         self.tick_bolts();

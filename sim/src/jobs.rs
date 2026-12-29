@@ -43,10 +43,12 @@ pub(crate) enum Job {
     FlockHeight,
     /// Flocks that are down join each other.
     Rafts,
+    /// The animals of the whole world are counted, for `metrics`.
+    Count,
 }
 
 impl Job {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 21] = [
         Self::Heat,
         Self::Crops,
         Self::Roofed,
@@ -67,6 +69,7 @@ impl Job {
         Self::Geese,
         Self::FlockHeight,
         Self::Rafts,
+        Self::Count,
     ];
 
     /// How many ticks there are from one time to the next, and which of those it's in. Water moves in every third tick, those with a
@@ -90,6 +93,7 @@ impl Job {
             Self::Flatten => (SECOND, 29),
             Self::WearClothes => (SECOND, 41),
             Self::BurnTorches => (SECOND, 44),
+            Self::Count => (10 * SECOND, 48),
             Self::FlockHeight => (SECOND, 56),
             Self::Rafts => (SECOND, 59),
             Self::Roofed => (40 * SECOND, 27),

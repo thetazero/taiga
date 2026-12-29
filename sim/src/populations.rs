@@ -657,6 +657,21 @@ impl Sim {
         }
     }
 
+    /// How many of each kind there are in the whole world, in the order of `Kind::ALL`: those that are numbers, and those that are
+    /// real, also if they're kept. Wild eggs count as birds, as they do far away. Geese that only pass by don't count.
+    pub(crate) fn count_animals(&self) -> [f64; Kind::ALL.len()] {
+        let Animals { flocks, ecology, .. } = &self.animals;
+        let numbers = self.populations.regions.as_ref().map(Regions::counts);
+        let mut counts = Kind::ALL.map(|kind| numbers.zip(number(kind)).map_or(0.0, |(numbers, i)| numbers[i]));
+        let flying = flocks.iter().filter(|f| f.lives_here || f.goal.is_some()).flat_map(|f| &f.geese);
+        let real = self.animals.living().chain(flying).chain(&ecology.dragons).map(|a| a.kind);
+        for kind in real.chain(self.populations.waiting.iter().map(|head| head.kind)) {
+            counts[kind as usize] += 1.0;
+        }
+        ecology.nests.iter().for_each(|nest| counts[nest.kind as usize] += nest.birds() as f64);
+        counts
+    }
+
     /// The numbers, to save. Those that wait for room, or are flying off, are among them once they're loaded. There are none
     /// in a new world that wasn't played yet.
     pub(crate) fn saved_numbers(&self) -> Option<SavedNumbers> {
@@ -1441,6 +1456,33 @@ mod tests {
         let mut again = Sim::load(&sim.save(), 2).unwrap();
         again.populations.set(regions, &again.world.chunks);
         assert_eq!(again.populations.regions().unwrap().count(kind), before + 2.0);
+    }
+
+    #[test]
+    fn all_animals_of_the_world_are_counted_wherever_they_are() {
+        let mut sim = Sim::new(1, 2);
+        let of = |sim: &Sim, kind: Kind| sim.count_animals()[kind as usize];
+        let at = sim.player.pos;
+        assert_eq!(sim.count_animals(), [0.0; Kind::ALL.len()]);
+        // Far away.
+        let mut regions = GOOD_LAND.clone();
+        let hare = Animal::at(Kind::Hare, at);
+        (0..30).for_each(|_| regions.leave(hare.head()));
+        sim.populations.set(regions, &sim.world.chunks);
+        sim.animals.ecology.dragons.push(Animal::at(Kind::IceDragon, at));
+        assert_eq!([Kind::Hare, Kind::IceDragon, Kind::Wolf].map(|kind| of(&sim, kind)), [30.0, 1.0, 0.0]);
+        // On loaded land, or about to be.
+        let mut dead = Animal::at(Kind::Hare, at);
+        dead.health = 0.0;
+        sim.animals.all.extend([Animal::at(Kind::Hare, at), dead]);
+        sim.populations.let_come(Kind::Hare, at.xz(), 2);
+        assert_eq!(of(&sim, Kind::Hare), 33.0);
+        // Geese that live here, those that pass by, and an egg.
+        sim.add_flock(at, 3, true, None);
+        assert_eq!(of(&sim, Kind::Goose), 0.0);
+        sim.animals.flocks[0].lives_here = true;
+        sim.animals.ecology.nests.push(Nest { eggs: vec![Egg::of(false)], ..Nest::new(Kind::Goose, 1, at.xz()) });
+        assert_eq!(of(&sim, Kind::Goose), 4.0);
     }
 
     #[test]

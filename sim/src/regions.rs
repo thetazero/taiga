@@ -558,6 +558,17 @@ impl Regions {
         self.all.iter().filter(|r| r.suits(kind)).map(|r| f64::from(r.count(kind))).sum()
     }
 
+    /// How many of each kind there are, in the order of `KINDS`.
+    pub(crate) fn counts(&self) -> [f64; KINDS.len()] {
+        let mut counts = [0.0; KINDS.len()];
+        for region in &self.all {
+            for (kind, count) in counts.iter_mut().enumerate().filter(|(kind, _)| region.suits(*kind)) {
+                *count += f64::from(region.count(kind));
+            }
+        }
+        counts
+    }
+
     /// Let a day pass.
     pub fn pass(&mut self) {
         for step in 0..STEPS {
