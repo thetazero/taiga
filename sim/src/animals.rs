@@ -24,7 +24,7 @@ use crate::item::Item;
 use crate::jobs::Job;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
-use crate::lodges::Den;
+use crate::lodges::{Den, UNTIL_NEXT};
 use crate::meat::{Cure, Meat, Piece};
 use crate::metal::Tool;
 use crate::noise::{hash01, place_hash01, smoothstep};
@@ -2341,7 +2341,11 @@ impl Sim {
             // It takes the next comb right away, if there's one.
             if meal != Meal::Nest || self.world.at(p).and_then(Block::combs).is_none_or(|n| n == 0) {
                 animal.meal = None;
-                animal.looked[Aim::Meal as usize] = self.ticks + SWALLOWS;
+                // What's only for its bank can wait, so that it gets to swim.
+                let is_full = animal.food >= appetite(animal.kind, self.time);
+                let rests = is_full && self.has_room_in_bank(animal);
+                let until_next = if rests { (UNTIL_NEXT * crate::TICK_RATE as f32) as u32 } else { SWALLOWS };
+                animal.looked[Aim::Meal as usize] = self.ticks + until_next;
             }
         }
         Vec3::ZERO

@@ -63,8 +63,8 @@ fn beavers_go_in_and_out_of_the_water() {
         assert!(!now || beaver.velocity.y.abs() < 9.0);
         assert!(beaver.pos.distance(start) < 80.0, "{} {start}", beaver.pos);
     }
-    assert!(swam > seconds * 6 && swam < seconds * 54, "{swam}");
-    assert!((4..200).contains(&changes), "{changes}");
+    // How long it's in and out for is mostly chance.
+    assert!(swam > seconds * 6 && (2..200).contains(&changes), "{swam} {changes}");
 }
 
 #[test]
@@ -183,18 +183,38 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
     }
 }
 
+/// A day in winter on which it's too cold outside for beavers at noon.
+fn bitter_cold(sim: &mut Sim) -> f64 {
+    let at = sim.animals.ecology.lodges.all[0].middle.as_vec3();
+    let is_cold = |day: &f64| {
+        sim.time = day * DAY;
+        sim.weather().outdoors(at) < -27.0
+    };
+    (0..100).flat_map(|year| (12..20).map(move |day| f64::from(year * 24 + day) + 0.5)).find(is_cold).expect("some day")
+}
+
 #[test]
-fn beavers_stay_in_their_lodge_in_winter() {
+fn beavers_stay_in_their_lodge_in_bitter_cold_and_live_on_their_pile() {
     let (mut sim, i) = lodge(12.5, 30.0);
-    let middle = sim.animals.ecology.lodges.all[i].middle.as_vec3();
+    let day = bitter_cold(&mut sim);
+    let l = &sim.animals.ecology.lodges.all[i];
+    let (middle, beside) = (l.middle.as_vec3(), l.middle + l.out * 6 + IVec3::new(-l.out.z, 0, l.out.x) * 2);
+    // On the ground there.
+    let is_wet = |p: &IVec3| sim.world.at(*p).is_some_and(Block::is_water);
+    let bottom = (3..9).map(|down| beside - IVec3::Y * down).take_while(is_wet).last().expect("it's deep");
+    sim.world.set(bottom, Block::Branches);
     for _ in 0..20 * 60 {
+        sim.time = day * DAY;
+        sim.animals.all[0].food = 0.8;
         tick(&mut sim);
     }
+    assert_eq!(pile(&sim).len(), 1, "it isn't hungry");
+    sim.animals.all[0].food = 0.4;
     let l = &sim.animals.ecology.lodges.all[i];
     let holes = [l.middle + l.out - IVec3::Y, l.middle + l.out * 6 - IVec3::Y];
     let (mut left, mut back) = (false, false);
     for _ in 0..300 * 60 {
-        sim.time = 12.5 * DAY;
+        sim.time = day * DAY;
         tick(&mut sim);
         let pos = sim.animals.all[0].pos;
         left |= pos.y < middle.y - 1.0;
@@ -202,7 +222,7 @@ fn beavers_stay_in_their_lodge_in_winter() {
         // In the room, or under the ice.
         assert!(pos.distance(middle) < 9.0 && pos.y < middle.y + 0.1, "{pos} {middle}");
     }
-    assert!(left, "it never went to eat");
+    assert!(left && pile(&sim).is_empty() && sim.animals.all[0].food > 0.7, "it never went to eat");
     assert!(holes.iter().all(|&p| sim.world.at(p).is_some_and(Block::is_water)), "its way in froze over");
     assert!(back, "it never went back");
 }
@@ -253,6 +273,8 @@ fn beavers_fell_trees_for_their_pile() {
 #[test]
 fn beavers_get_around_their_lodge() {
     let (mut sim, i) = lodge(12.5, 30.0);
+    // They all want in.
+    let day = bitter_cold(&mut sim);
     let l = &sim.animals.ecology.lodges.all[i];
     let (middle, side) = (l.middle.as_vec3(), IVec3::new(-l.out.z, 0, l.out.x));
     let starts = [(-5, 0), (-3, 4), (-3, -4), (0, 5)].map(|(back, aside)| {
@@ -264,6 +286,7 @@ fn beavers_get_around_their_lodge() {
     // Each has been in once.
     let mut was_in = [false; 4];
     let all_were = (0..50 * 60).any(|_| {
+        sim.time = day * DAY;
         tick(&mut sim);
         for (was_in, beaver) in was_in.iter_mut().zip(&sim.animals.all) {
             *was_in |= beaver.pos.distance(middle) < 9.0 && beaver.pos.y < middle.y + 0.1;

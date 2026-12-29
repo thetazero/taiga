@@ -1771,8 +1771,8 @@ mod tests {
     /// it, and if `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the
     /// numbers, and how much is `really` there of what the ground bears. Of beavers, it tells how many blocks of
     /// branches they `banked`, and how many that is when it's `full`: with `BANK=0` they start without any. `beside` is
-    /// what's left where the same regions aren't loaded. With `CAVE=1` it's around the nearest cave, and with `HERD=sheep` where their nearest herd is.
-    /// `FROM` is the day it starts on. Lines with `count` are how many of a kind there are then, and eggs. `HUNTERS` is
+    /// what's left where the same regions aren't loaded. With `CAVE=1` it's around the nearest cave, and with
+    /// `HERD=sheep` where their nearest herd is. `FROM` is the day it starts on. Lines with `count` are how many of a kind there are then, and eggs. `HUNTERS` is
     /// how many of each kind that hunts are put there at first, as there are few. Lines with `full` are how many of
     /// those there are then, and of those that graze in herds, and how full they are, on average.
     #[test]

@@ -1,5 +1,6 @@
 //! Beavers' lodges: heaps of sticks and mud in the water, with a dry room that's only reached from underwater. Around
-//! them are the stumps of trees that they felled, and in front, underwater, a pile of branches for when they don't find enough to eat.
+//! them are the stumps of trees that they felled, and in front, underwater, a pile of branches for when they don't find
+//! enough to eat.
 //!
 //! Beavers only do anything on loaded land. Elsewhere they're numbers, and lodges and trees stay as they are. As land
 //! loads, all is as if they had lived there meanwhile. The land decides where lodges go: a square of it has one place for
@@ -79,7 +80,7 @@ const RESTS: (f32, f32) = (40.0, 120.0);
 const GNAWS_FROM: f32 = 1.4;
 /// How much fuller it is once it gnawed through a trunk, 0 to 1.
 pub(crate) const GNAWED: f32 = 0.2;
-const UNTIL_NEXT: f32 = 45.0;
+pub(crate) const UNTIL_NEXT: f32 = 45.0;
 /// How many ticks it takes to pick up a log, about.
 const PICKS_UP: u32 = 21;
 /// How close they get to a log that's lying there to take it, in blocks.
@@ -960,7 +961,8 @@ impl Sim {
             && clear(lodge.middle + lodge.out)
     }
 
-    /// Where a beaver that's come near a player is, if it's in its lodge: which it is if it's asleep, or too cold outside for it.
+    /// Where a beaver that's come near a player is, if it's in its lodge: which it is if it's asleep, or it's too cold out
+    /// for it.
     pub(crate) fn in_lodge(&self, animal: &Animal) -> Option<(Den, Point)> {
         let lodges = &self.animals.ecology.lodges;
         let lodge = &lodges.all[lodges.home(animal.pos.xz())?];
@@ -1108,8 +1110,8 @@ impl Sim {
         self.block_noise(Sound::Place, log, animal.pos.floor().as_ivec3());
     }
 
-    /// One at the pile eats a block of it, if it didn't find enough elsewhere. It has none while its land isn't all loaded, as that's
-    /// banked elsewhere then.
+    /// One at the pile eats a block of it, if it didn't find enough elsewhere. There's none while its land isn't all loaded,
+    /// as that's banked elsewhere then.
     fn eat_branches(&mut self, animal: &mut Animal, i: usize) {
         let has_pile = self.animals.ecology.lodges.all[i].takes_branches();
         if has_pile && animal.lives_on_bank() {
