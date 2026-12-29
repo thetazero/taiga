@@ -211,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn soft_things_stop_nobody_and_stone_stops_all() {
+    fn soft_things_stop_nobody_and_stone_stops_all_but_miners() {
         use Block::*;
         let digs = |kind: Kind, block: Block| kind.claws().time(block).is_some();
         for block in [Dirt, Grass, Soil, Sand, Mud, Clay, Gravel, Peat, SpruceLeaves, Snow, PackedSnow, IceLayer2] {
@@ -239,7 +239,10 @@ mod tests {
             Bellows,
             Beehive,
         ] {
-            assert!(Kind::ALL.iter().all(|&kind| digs(kind, block) == (kind == Kind::CaveSpider)), "{block:?}");
+            assert!(
+                Kind::ALL.iter().all(|&kind| digs(kind, block) == [Kind::CaveSpider, Kind::Skeleton].contains(&kind)),
+                "{block:?}"
+            );
         }
         for block in [
             Stone,
@@ -254,9 +257,9 @@ mod tests {
             StoneCrate,
             Mill,
         ] {
-            assert!(Kind::ALL.iter().all(|&kind| !digs(kind, block)), "{block:?}");
+            assert!(Kind::ALL.iter().all(|&kind| digs(kind, block) == (kind == Kind::Skeleton)), "{block:?}");
         }
-        let gnawers = [Kind::Beaver, Kind::CaveSpider];
+        let gnawers = [Kind::Beaver, Kind::CaveSpider, Kind::Skeleton];
         for block in [SpruceLog, Ice, ThickIce] {
             assert!(Kind::ALL.iter().all(|kind| digs(*kind, block) == gnawers.contains(kind)), "{block:?}");
         }
