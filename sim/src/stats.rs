@@ -216,6 +216,7 @@ impl Goes {
 impl Sim {
     /// Count the tick that just passed for a player who's up, and how far they got in it.
     pub(crate) fn count_tick(&mut self) {
+        self.stats.add(Stat::Played, TICK.into());
         let went = self.went(self.player.previous_pos);
         // Their body stays where it is while they fly around.
         if went == Vec2::ZERO || self.player.is_spectating() {
@@ -235,11 +236,6 @@ impl Sim {
                 self.stats.add_of(Stat::Around, way, 1.0);
             }
         }
-    }
-
-    /// Everyone played for another tick. A night that they sleep through passes in many of those, and isn't counted.
-    pub(crate) fn count_played(&mut self) {
-        self.each_up(|sim| sim.stats.add(Stat::Played, TICK.into()));
     }
 
     fn went(&self, from: Point) -> Vec2 {
@@ -338,6 +334,7 @@ mod tests {
         (0..60).for_each(|_| sim.tick(&ahead));
         let walked = sim.stats.total(Stat::Walked, None);
         assert!((1.0..6.0).contains(&walked), "{walked}");
+        assert!((sim.stats.total(Stat::Played, None) - 1.0).abs() < 0.1);
         assert!(sim.treks.iter().any(|trek| trek.at != 0.0));
         sim.respawn();
         assert_eq!(sim.treks, <[Trek; 2]>::default());

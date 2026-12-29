@@ -1012,7 +1012,6 @@ impl Server {
             self.sim.pause();
         } else {
             let start = Instant::now();
-            self.sim.count_played();
             self.sim.pass();
             noises.extend_from_slice(&self.sim.noises);
             for _ in 1..SLEEP_SPEED {

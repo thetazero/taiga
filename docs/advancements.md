@@ -37,7 +37,7 @@ Blocks go by their plain names: a `torch` is also one that's lit or on a wall, a
 
 | `stat` | `of` | Counted in |
 |---|---|---|
-| `played` | | seconds, but not those of the game that go by faster when everyone sleeps |
+| `played` | | seconds in the game |
 | `walked`, `skied`, `swum`, `ridden` (animals), `boated`, `driven` (sleds, carts and trains) | | blocks |
 | `winters survived`, `died` | | times |
 | `around the world` | `north to south` or `east to west` | times, all the way in one life |

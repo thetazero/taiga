@@ -1060,13 +1060,8 @@ mod tests {
         test.tick(Input::default());
         test.server.sim.go_to_sleep(foot);
         let walks = |test: &Test| [&test.server.sim, &test.seen.sim, &test.far.sim].map(|sim| sim.walks());
-        let slept_from = test.server.sim.ticks;
         (0..5).for_each(|_| test.tick(Input::default()));
         assert_eq!(walks(&test), [false; 3]);
-        // The night goes by faster, but nobody played any longer for that.
-        assert!(test.server.sim.ticks > slept_from + 5);
-        let played = test.server.sim.stats.total(Stat::Played, None) / f64::from(TICK);
-        assert!((played - 6.0).abs() < 0.01, "{played}");
         test.tick(Input { jump: true, ..Input::default() });
         test.tick(Input::default());
         assert_eq!(walks(&test), [true; 3]);
