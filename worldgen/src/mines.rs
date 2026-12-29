@@ -69,8 +69,8 @@ const WORTH_IT: usize = 12;
 /// How likely each room has so many miners, from none on, and how many wait at the end of a tunnel.
 const GUARDS: [f32; 3] = [0.2, 0.5, 0.3];
 const DIGGERS: usize = 2;
-/// How many of them still have their helmet, 0 to 1: about one in every other mine.
-const HELMETS: f32 = 0.03;
+/// How many of them still have their helmet, 0 to 1: about two in a mine.
+const HELMETS: f32 = 0.1;
 /// How many keep to the smelter, for its metal, and how many nuggets they dropped there, at most.
 const SMELTERS: usize = 3;
 const NUGGETS: usize = 8;
@@ -934,12 +934,12 @@ mod tests {
     }
 
     #[test]
-    fn few_miners_have_a_helmet() {
-        let count = |is: fn(Block) -> bool| some().iter().map(|mine| mine.find(is).len()).sum::<usize>() as f32;
-        let (all, helmets) = (count(Block::is_bone_heap), count(|b| b == Block::BonesWithHelmet));
-        let mines = some().len() as f32;
-        println!("{all} in {mines} mines, {helmets} with a helmet");
-        assert!((0.25..0.9).contains(&(all / mines * HELMETS)));
+    fn few_miners_have_a_helmet_but_most_mines_have_one() {
+        let count = |mine: &Mine, is: fn(Block) -> bool| mine.find(is).len() as f32;
+        let all: f32 = some().iter().map(|mine| count(mine, Block::is_bone_heap)).sum();
+        let helmets: f32 = some().iter().map(|mine| count(mine, |b| b == Block::BonesWithHelmet)).sum();
+        assert!(helmets > 0.0 && helmets < all / 4.0, "{helmets} of {all}");
+        assert!((1.5..3.0).contains(&(all / some().len() as f32 * HELMETS)));
     }
 
     #[test]
