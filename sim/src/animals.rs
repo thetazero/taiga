@@ -2752,7 +2752,9 @@ impl Sim {
     pub(crate) fn prey_in_reach(&self, hunter: &mut Animal, prey: &[Creature], within: f32) -> Option<(usize, Point)> {
         let from = hunter.middle();
         let within = within.min(hunter.notices_most());
-        let mut near: Vec<_> = prey.iter().filter(|p| p.seen_at.distance(from) < within).collect();
+        // Tame ones leave each other alone.
+        let hunts = |p: &&Creature| !(hunter.life.tame && p.tame) && p.seen_at.distance(from) < within;
+        let mut near: Vec<_> = prey.iter().filter(hunts).collect();
         // Those by a fire are safe, but for those under water.
         let swims = hunter.kind.swims();
         if !swims && !near.is_empty() {

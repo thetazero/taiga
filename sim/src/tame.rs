@@ -21,8 +21,8 @@
 //! - A grown sheep can be shorn, and its wool grows back if it's fed: see `wool`.
 //! - A hare leaps for joy when it gets tame, and once it's full. It also does so now and then by itself if
 //!   it's well fed, as wild ones do.
-//! - A wolf eats meat and fish. When it's very hungry and gets to none, it hunts what wild ones hunt but for players, so also
-//!   other tame animals, and those fear it like any wolf. Fires and torches don't scare it. It needs no bed, and has no young.
+//! - A wolf eats meat and fish. When it's very hungry and gets to none, it hunts what wild ones hunt, but never players or
+//!   other tame animals. Those still fear it like any wolf. Fires and torches don't scare it. It needs no bed, and has no young.
 //! - Nothing but walls and fences keeps it from walking off, and predators out, who jump over what's low, and dig under it
 //!   where the ground is soft. Geese and hares get in and out through an animal flap, but so does a wolf: see `flaps`.
 //!
@@ -518,6 +518,24 @@ mod tests {
             }
             assert_eq!(sim.animals.all[0].hunts.is_some(), bites, "{food}, with meat {crates:?} away");
             assert_eq!(sim.animals.all[0].food > food, eats, "{food}, with meat {crates:?} away");
+        }
+    }
+
+    #[test]
+    fn a_starving_tame_wolf_hunts_wild_sheep_but_never_tame_ones() {
+        for tame in [false, true] {
+            let mut sim = made::sim(1, 2);
+            sim.animals.spawning = false;
+            let mut wolf = Animal::at(Kind::Wolf, sim.player.pos);
+            (wolf.life.tame, wolf.food) = (true, 0.1);
+            let mut sheep = Animal::at(Kind::Sheep, wolf.pos + Vec3::Z * 5.0);
+            sheep.life.tame = tame;
+            sim.animals.all = vec![wolf, sheep];
+            for _ in 0..30 {
+                sim.tick_animals();
+                sim.ticks += 1;
+            }
+            assert_eq!(sim.animals.all[0].hunts.is_some(), !tame);
         }
     }
 
