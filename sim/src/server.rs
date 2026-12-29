@@ -616,7 +616,8 @@ impl Connection {
             _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
             _ => CHUNKS,
         };
-        let mut news = self.teller.tell_with(sim, noises.to_vec(), most, (self.client != HERE).then_some(roll));
+        let noises = noises.iter().filter(|noise| noise.foretold != Some(self.player)).copied().collect();
+        let mut news = self.teller.tell_with(sim, noises, most, (self.client != HERE).then_some(roll));
         (news.heard, news.loading) = (self.heard, loading);
         news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
         (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
@@ -765,6 +766,20 @@ impl Server {
         }
         let tick = Duration::from_secs_f32(TICK);
         self.rate.count(now);
+        self.next += tick;
+        if now > self.next + tick * MAX_BEHIND as u32 {
+            // Only as far as the client here has already gone, after the step that this tick takes.
+            let next = now.saturating_sub(tick * self.steps_left().saturating_sub(1) as u32);
+            let late = std::mem::replace(&mut self.next, next);
+            let lost = self.next.saturating_sub(late).as_secs_f32();
+            // Before the tick, which takes the steps that came meanwhile.
+            for connection in &mut self.connections {
+                self.sim.as_player(connection.player, |sim| sim.hands.limits.wait(lost));
+                if connection.client != HERE {
+                    connection.lose(lost);
+                }
+            }
+        }
         let start = Instant::now();
         self.tick();
         let took = start.elapsed();
@@ -776,19 +791,6 @@ impl Server {
             self.took.add(took);
             if self.took.ticks == TOLD_TICKS {
                 tell(&std::mem::take(&mut self.took));
-            }
-        }
-        self.next += tick;
-        if now > self.next + tick * MAX_BEHIND as u32 {
-            // Only as far as the client here has already gone.
-            let next = now.saturating_sub(tick * self.steps_left() as u32);
-            let late = std::mem::replace(&mut self.next, next);
-            let lost = self.next.saturating_sub(late).as_secs_f32();
-            for connection in &mut self.connections {
-                self.sim.as_player(connection.player, |sim| sim.hands.owes.wait(lost));
-                if connection.client != HERE {
-                    connection.lose(lost);
-                }
             }
         }
         true
@@ -939,7 +941,12 @@ impl Server {
             Request::Finish { leave } => {
                 // Whatever they did before that is to be saved too.
                 for connection in &mut self.connections {
-                    self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
+                    self.sim.as_player(connection.player, |sim| {
+                        connection.act(sim, usize::MAX);
+                        if sim.has_steps() {
+                            sim.catch_up();
+                        }
+                    });
                 }
                 let finished = self.finish_saving();
                 if leave && finished.is_ok() {

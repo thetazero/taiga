@@ -30,6 +30,8 @@ opt-level = 1
 # With debug info, building the tests takes over 5 GB of memory, more than a tab may use
 # (`.vibrant/limits.json`). For a debugger: `CARGO_PROFILE_DEV_DEBUG=full`.
 debug = false
+# Otherwise each crate is optimized a second time, across its own parts, which takes longer than the first.
+lto = "off"
 [profile.dev.package."*"]
 opt-level = 3
 # Their tests simulate days.

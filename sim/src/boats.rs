@@ -1030,8 +1030,7 @@ impl Sim {
 
     pub(crate) fn tick_boats(&mut self) {
         self.each_up(|sim| {
-            let leaves =
-                sim.doing.jump || sim.sleep.is_some() || sim.rides_into_water() || sim.lost_chair() || sim.lost_mount();
+            let leaves = sim.sleep.is_some() || sim.rides_into_water() || sim.lost_chair() || sim.lost_mount();
             if leaves && sim.player.seated {
                 sim.leave_seat();
             }

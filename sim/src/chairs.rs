@@ -69,7 +69,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::block::WAYS;
-    use crate::{Input, Item, Player, made};
+    use crate::{Action, Input, Item, Player, made};
 
     /// A chair with its back to the north, on a floor in the air, and the player in it.
     fn sitting() -> (Sim, IVec3) {
@@ -87,13 +87,12 @@ mod tests {
     }
 
     #[test]
-    fn who_sits_faces_away_from_the_back_until_they_jump() {
+    fn who_sits_faces_away_from_the_back_until_they_get_out() {
         let (mut sim, p) = sitting();
         sim.tick_boats();
         assert!(sim.player.seated && sim.player.look_direction().z > 0.99);
         assert_eq!(sim.player.pos.floor().as_ivec3(), p);
-        sim.doing = Input { jump: true, ..Input::default() };
-        sim.tick_boats();
+        sim.act(&Action::GetOut);
         assert!(!sim.player.seated && sim.player.chair.is_none());
         assert_eq!(sim.player.pos.floor().as_ivec3(), p + IVec3::Z);
         assert!(!sim.player.is_stuck(&sim.world));
