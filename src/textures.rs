@@ -229,6 +229,8 @@ layers! {
     Earthenware,
     CastSide,
     RetortSide,
+    /// The side of a forge's door that's away from the fire.
+    ForgeDoorFront,
     Wax,
     Tallow,
     PinePlanks,
@@ -482,6 +484,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Cast => pick(Clay, CastSide, Clay),
         Block::Retort => pick(Earthenware, RetortSide, Earthenware),
         Block::Pot => Earthenware,
+        _ if block.forge_door().is_some() => Clay,
         Block::PaleLantern => Stone,
         _ if block.bed().is_some() => Blanket,
         _ if block.is_animal_bed() => Straw,
@@ -640,6 +643,8 @@ pub const MOLTEN: u16 = Molten as u16;
 pub const PALE_GLOW: u16 = PaleGlow as u16;
 /// Burnt wood.
 pub const CHAR: u16 = Char as u16;
+pub const EARTHENWARE: u16 = Earthenware as u16;
+pub const FORGE_DOOR_FRONT: u16 = ForgeDoorFront as u16;
 
 /// Not a picture: the alpha of each pixel is how far along breaking a block is when it cracks.
 /// It's 1 where it never does.
@@ -2479,6 +2484,19 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 d if d < 5.4 => rough([174, 106, 60], 0.08),
                 d if d < 6.4 => rough([92, 52, 30], 0.08),
                 _ => rough([158, 94, 52], 0.1),
+            }
+        }
+        ForgeDoorFront => {
+            // A hatch in a frame, with two slots, and a knob at its edge.
+            let (across, down) = ((x as f32 - 7.5).abs(), (y as f32 - 7.5).abs());
+            let edge = across.max(down);
+            match () {
+                _ if across < 3.0 && (y == 5 || y == 9) => rough([34, 24, 20], 0.1),
+                _ if (11..=12).contains(&x) && (7..=8).contains(&y) => rough([92, 66, 50], 0.05),
+                _ if edge > 7.0 => rough([116, 88, 69], 0.05),
+                _ if edge > 6.0 => rough([148, 116, 93], 0.05),
+                _ if edge > 5.0 => rough([84, 62, 49], 0.05),
+                _ => rough([158, 94, 52], 0.08),
             }
         }
         Copper => rough(metal_colors(Metal::Copper)[1], 0.08),
