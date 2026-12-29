@@ -162,6 +162,21 @@ fn stats(stats: &Stats) -> Vec<Row> {
     rows
 }
 
+/// About as many rows in each of so many columns, of at most `fit`. What a stat is made up of stays under it if it can.
+fn columns(rows: &[Row], count: usize, fit: usize) -> Vec<&[Row]> {
+    let least = rows.len().div_ceil(count);
+    let mut from = 0;
+    let mut columns = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        if i - from >= fit || i - from >= least && row.indent == 0.0 {
+            columns.push(&rows[from..i]);
+            from = i;
+        }
+    }
+    columns.push(&rows[from..]);
+    columns
+}
+
 fn goal(goal: &Goal, stats: &Stats) -> Row {
     let text = match &goal.of {
         // The way says it by itself.
@@ -258,10 +273,13 @@ impl Page {
         let Some(line) = self.told.lines.get(self.chosen) else {
             ui.text(heading.x, heading.y, "Stats", GREEN);
             let (rows, fit) = (stats(&self.told.stats), places.rows(true));
-            // Down one column, and on in the next.
-            for (i, row) in rows.iter().skip(scrolled).take(fit * places.columns()).enumerate() {
-                let at = Vec2::new((i / fit) as f32 * (COLUMN + 2.0 * PAD), (i % fit) as f32 * ROW);
-                row.paint(ui, places.at + at, COLUMN);
+            let shown = &rows[scrolled.min(rows.len())..];
+            let shown = &shown[..shown.len().min(fit * places.columns())];
+            for (i, column) in columns(shown, places.columns(), fit).into_iter().enumerate() {
+                for (down, row) in column.iter().enumerate() {
+                    let at = Vec2::new(i as f32 * (COLUMN + 2.0 * PAD), down as f32 * ROW);
+                    row.paint(ui, places.at + at, COLUMN);
+                }
             }
             return;
         };
@@ -437,6 +455,19 @@ mod tests {
             announce: true,
         };
         Line { name: "Line".into(), icon: Item::Stick, advancements: all.iter().map(one).collect() }
+    }
+
+    #[test]
+    fn columns_of_stats_are_split_between_them() {
+        let rows = |indents: &str| -> Vec<Row> {
+            let row = |c| Row { indent: if c == '-' { INDENT } else { 0.0 }, ..Row::new("", WHITE, String::new()) };
+            indents.chars().map(row).collect()
+        };
+        let split = |indents: &str, fit| columns(&rows(indents), 2, fit).iter().map(|c| c.len()).collect::<Vec<_>>();
+        assert_eq!(split("aaa---bb", 8), [6, 2]);
+        assert_eq!(split("aaaa", 8), [2, 2]);
+        // There's no room to wait for the next.
+        assert_eq!(split("a-------", 4), [4, 4]);
     }
 
     #[test]
