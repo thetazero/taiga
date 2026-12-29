@@ -30,11 +30,12 @@ impl Block {
         self.is_wall() && self != Block::Snow
     }
 
-    /// Whether climbing picks hold in it: rock, bricks, ice, and the earth and packed snow that faces end in at the top. They
-    /// don't in what's loose, nor in anything of wood.
+    /// Whether climbing picks hold in it: rock, bricks, ice, and the firm earth and packed snow that faces end in at the top. They
+    /// don't in what's loose or soft, like sand and mud, nor in anything of wood.
     pub fn holds_picks(self) -> bool {
-        let is_firm = self.is_ground() && self != Block::Gravel;
-        self.is_wall() && (is_firm || self.is_bricks() || self.is_ice() || self == Block::PackedSnow)
+        let is_soft = matches!(self, Block::Gravel | Block::Mud | Block::Peat | Block::BogMoss);
+        let is_firm = self.is_ground() && !is_soft && self.earth() != Some(Block::Sand);
+        self.is_wall() && (is_firm || self.is_bricks() || self.is_any_ice() || self == Block::PackedSnow)
     }
 }
 
@@ -45,10 +46,29 @@ mod tests {
 
     #[test]
     fn picks_hold_in_what_is_hard() {
-        let hard = [Block::Granite, Block::CopperOre, Block::Ice, Block::StoneBricks, Block::Dirt, Block::PackedSnow];
+        let hard = [
+            Block::Granite,
+            Block::CopperOre,
+            Block::Ice,
+            Block::IceBlock,
+            Block::StoneBricks,
+            Block::Dirt,
+            Block::PackedSnow,
+        ];
         assert!(hard.into_iter().all(Block::holds_picks));
-        let others =
-            [Block::Air, Block::Gravel, Block::Snow, Block::Planks, Block::SpruceLog, Block::Glass, Block::Water];
+        let others = [
+            Block::Air,
+            Block::Gravel,
+            Block::Sand,
+            Block::SandyLichen,
+            Block::Mud,
+            Block::Peat,
+            Block::Snow,
+            Block::Planks,
+            Block::SpruceLog,
+            Block::Glass,
+            Block::Water,
+        ];
         assert!(!others.into_iter().any(Block::holds_picks));
     }
 

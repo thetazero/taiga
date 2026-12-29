@@ -142,3 +142,24 @@ fn faces_are_climbed_with_a_pick_in_each_hand() {
     ticks(&mut sim, 480, up);
     assert!(sim.player.on_ground && went(&sim).y > 4.9, "{}", went(&sim));
 }
+
+/// Rock that juts out by a block.
+#[test]
+fn whoever_climbs_down_to_the_end_of_a_face_in_the_air_hangs_there() {
+    let (mut sim, feet) = by_wall();
+    for (x, y, z) in (-5..=5).flat_map(|x| (0..12).flat_map(move |y| (-10..0).map(move |z| (x, y, z)))) {
+        sim.world.set(feet + IVec3::new(x, y, z), if y < 5 && z == -1 { Block::Air } else { Block::Granite });
+    }
+    let pick = Item::Tool(Tool::ClimbingPick, Metal::Copper);
+    sim.inventory.add(pick, 1);
+    sim.inventory.swap_hands();
+    sim.inventory.add(pick, 1);
+    sim.player = Player::at(feet.as_vec3() + Vec3::new(0.5, 6.0, 0.35));
+    let down = Input { walk: Vec2::NEG_Y, use_held: true, ..IDLE };
+    for _ in 0..300 {
+        ticks(&mut sim, 1, down);
+        assert!(!sim.player.on_ground, "at {}", sim.player.pos.y - feet.y as f32);
+    }
+    let height = sim.player.pos.y - feet.y as f32;
+    assert!((3.5..4.0).contains(&height) && sim.player.hold.is_some(), "{height}");
+}

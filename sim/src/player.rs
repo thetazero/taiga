@@ -479,9 +479,14 @@ impl Player {
             if axis != 1 && crouches && !tucks && self.velocity.y <= 0.0 {
                 moved = self.up_to_edge(world, axis, moved);
             }
+            let mut stopped = moved != wanted[axis];
             // To where picks hold too.
             if hangs && let Some((on, _)) = face {
-                moved = self.along_face(world, on, axis, moved);
+                let holds = self.along_face(world, on, axis, moved);
+                if holds != moved {
+                    // Nothing is in the way there, so that's no landing.
+                    (moved, stopped, self.velocity[axis]) = (holds, false, 0.0);
+                }
             }
             self.pos.go(axis, moved);
             if axis == 1 && plunges {
@@ -492,7 +497,7 @@ impl Player {
                 let wet = world.water_between(self.pos.raw(), moved.abs());
                 self.velocity.y = (self.velocity.y + WATER_DRAG * wet).min(-SINK_SPEED);
             }
-            if moved != wanted[axis] {
+            if stopped {
                 if axis == 1 && wanted.y < 0.0 {
                     self.on_ground = true;
                     // On skis, they're on it already, however it goes up and down.
