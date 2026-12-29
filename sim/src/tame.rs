@@ -21,7 +21,8 @@
 //! - A hare leaps for joy when it gets tame, and once it's full. It also does so now and then by itself if
 //!   it's well fed, as wild ones do.
 //! - A wolf eats meat and fish. When it's very hungry and gets to none, it hunts what wild ones hunt, but never players or
-//!   other tame animals. Those still fear it like any wolf. Fires and torches don't scare it. It needs no bed, and has no young.
+//!   other tame animals. Those don't fear it, but wild ones do. Fires and torches don't scare it. It needs no bed, and has no
+//!   young.
 //! - Nothing but walls and fences keeps it from walking off, and predators out, who jump over what's low, and dig under it
 //!   where the ground is soft. Geese and hares get in and out through an animal flap, but so does a wolf: see `flaps`.
 //!

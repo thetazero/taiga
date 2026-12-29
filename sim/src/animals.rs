@@ -430,8 +430,6 @@ pub struct Animal {
     /// Whether it's asleep until spring, unless it's woken.
     pub hibernating: bool,
     pub life: Life,
-    /// The `Life::id` of the first one that pulls the same sled, which may be itself, if it's harnessed to one.
-    pub(crate) team: Option<u32>,
     /// How much weight it feels of the sled that it's harnessed to, if it is.
     pub(crate) pull: Option<f32>,
     /// Where its mother is, if she's near too.
@@ -1609,11 +1607,11 @@ pub(crate) struct Others {
 /// Who an animal is, whether it's dead, and whether it's one to fear that sleeps. If any of that changes, others have to know
 /// at once: whoever is bitten by a bear that just woke up is angry at it.
 #[derive(PartialEq)]
-struct Known(u32, bool, bool, Option<u32>);
+struct Known(u32, bool, bool);
 
 impl Known {
     fn of(animal: &Animal) -> Self {
-        Self(animal.tag, animal.is_dead(), animal.asleep && animal.is_feared(), animal.team)
+        Self(animal.tag, animal.is_dead(), animal.asleep && animal.is_feared())
     }
 }
 
