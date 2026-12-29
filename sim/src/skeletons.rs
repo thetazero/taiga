@@ -20,6 +20,8 @@ use glam::{IVec3, Vec3};
 pub(crate) const KILLED_BY_SKELETON: &str = "A skeleton miner killed you.";
 
 pub const TALL: f32 = 1.8;
+/// How tall its heap of bones is.
+pub(crate) const LIES: f32 = 0.3;
 pub(crate) const SIZE: (f32, f32) = (0.6, TALL);
 /// Blocks per second. The player walks at 4.5, and runs at 7.
 pub(crate) const SPEED: f32 = 4.8;
@@ -53,6 +55,12 @@ fn wakes(distance: f32, noise: f32) -> bool {
 /// Whether it reels, if it's this many seconds until it may again.
 fn reels(until: f32) -> bool {
     until > STEADIES - REELS
+}
+
+/// Whether a blow lands on what's off by this from the middle of it, once it has stepped in as close as it gets.
+fn can_land(off: Vec3) -> bool {
+    let near = off.with_y(0.0).length().min(BESIDE - SIZE.0 / 2.0);
+    near.hypot(off.y) < REACH
 }
 
 /// Whether someone who's off by this is in front of a blow that goes this way.
@@ -91,6 +99,14 @@ impl World {
         }
     }
 
+    /// Something happened to a heap of bones, so the miner has to rise: once all animals have had their turn, as this may be in
+    /// that of one.
+    pub(crate) fn disturb_bones(&mut self, p: IVec3) {
+        let left = self.left_without(p);
+        self.set(p, left);
+        self.broken.push((p, Block::BoneHeap));
+    }
+
     pub(crate) fn find_bones(&mut self, pos: ChunkPos, chunk: &Chunk) {
         let bones = chunk.filled().filter(|(_, block)| *block == Block::BoneHeap);
         self.bones.extend(bones.map(|(i, _)| Chunk::cell(pos, i)));
@@ -116,7 +132,13 @@ impl Sim {
 
     /// Have a miner rise from its bones.
     pub(crate) fn raise(&mut self, p: IVec3) {
-        self.world.set(p, Block::Air);
+        let left = self.world.left_without(p);
+        self.world.set(p, left);
+        self.rise_from(p);
+    }
+
+    /// The same, if the bones are gone already.
+    pub(crate) fn rise_from(&mut self, p: IVec3) {
         let skeleton = Animal::from_bones(p);
         self.make_noise(Sound::Creak(Material::Stone), skeleton.middle());
         self.animals.all.push(skeleton);
@@ -154,7 +176,7 @@ impl Sim {
             return Vec::new();
         };
         skeleton.until_turn = WAITS;
-        if self.is_struck_from(skeleton.middle(), &foe, STRIKES_FROM) {
+        if self.within_blow(skeleton.middle(), &foe, STRIKES_FROM).is_some_and(can_land) {
             let way = (foe.pos - skeleton.pos).with_y(0.0).normalize_or(skeleton.facing());
             skeleton.attack = Some(Attack { strike: Strike::Pick, time: 0.0, way });
             skeleton.step(&self.world, Vec3::ZERO, false);
@@ -164,13 +186,14 @@ impl Sim {
         Vec::new()
     }
 
-    /// Whether something this far from the middle of a skeleton gets at someone, with nothing in between.
-    fn is_struck_from(&self, from: Point, who: &Creature, reach: f32) -> bool {
+    /// How far off someone is from the middle of a skeleton, if that's within reach, with nothing in between.
+    fn within_blow(&self, from: Point, who: &Creature, reach: f32) -> Option<Vec3> {
         let at = match Victim::of(who) {
             Victim::Player(id) => self.someone(id).map(|p| p.nearest(from)),
             Victim::Animal(_) => Some(who.seen_at),
         };
-        at.is_some_and(|at| from.distance(at) < reach && bites_through(&self.world, from, at))
+        let at = at.filter(|&at| from.distance(at) < reach && bites_through(&self.world, from, at))?;
+        Some(at - from)
     }
 
     /// Go on with a blow: whoever is in front of it once it comes down is struck, whoever it was meant for. It turns after them
@@ -199,7 +222,7 @@ impl Sim {
         let from = skeleton.middle();
         self.make_noise(Sound::Throw, from);
         let hit: Vec<_> = all
-            .filter(|c| is_ahead(now.way, c.pos - skeleton.pos) && self.is_struck_from(from, c, REACH))
+            .filter(|c| is_ahead(now.way, c.pos - skeleton.pos) && self.within_blow(from, c, REACH).is_some())
             .map(Victim::of)
             .collect();
         let harm = Harm::bite(Biter::of(skeleton, PICK), now.way * 5.0 + Vec3::Y * 3.0);
@@ -282,6 +305,22 @@ mod tests {
     }
 
     #[test]
+    fn it_only_strikes_at_what_it_can_hit() {
+        assert!(can_land(Vec3::X * STRIKES_FROM) && can_land(Vec3::new(1.5, 1.6, 0.0)));
+        // Someone at the edge of a ledge 3 blocks up.
+        assert!(!can_land(Vec3::new(0.3, 3.0 - TALL / 2.0, 0.0)));
+    }
+
+    #[test]
+    fn it_fears_no_fire_and_is_only_hit_as_far_as_it_has_risen() {
+        let mut skeleton = Animal::from_bones(IVec3::ZERO);
+        let tall = |skeleton: &Animal| skeleton.upright().height;
+        assert!(!skeleton.fears_fires() && (0.1..0.5).contains(&tall(&skeleton)), "{}", tall(&skeleton));
+        skeleton.stands = TALL;
+        assert_eq!(tall(&skeleton), TALL);
+    }
+
+    #[test]
     fn it_does_not_reel_from_each_hit() {
         assert!(reels(STEADIES) && !reels(STEADIES - REELS - 0.01) && !reels(0.0));
         let (lasts, ..) = Strike::Pick.times();
@@ -327,6 +366,21 @@ mod tests {
         assert_eq!(sim.world.at(middle), Some(Block::Air));
         assert!(wait(&mut sim, 20.0, |sim| !sim.animals.living().any(|a| a.kind == Kind::Hare)), "it kills it");
         assert!(wait(&mut sim, 2.0 * WAITS, |sim| skeletons(sim) == 0 && sim.world.bones.len() == 1));
+    }
+
+    #[test]
+    fn it_rises_when_its_floor_or_its_bones_are_dug_away_and_leaves_the_snow() {
+        for (dug, snow) in [(IVec3::NEG_Y, 0), (IVec3::ZERO, 3)] {
+            let (mut sim, middle) = crypt();
+            sim.world.bury(middle, snow);
+            let block = sim.world.at(middle + dug).unwrap();
+            let given = sim.gather(middle + dug, block);
+            assert!(given.iter().all(|(item, _)| *item != Item::Bone), "{given:?}");
+            sim.drop_broken();
+            assert_eq!((skeletons(&sim), sim.world.bones.len()), (1, 0), "{dug}");
+            assert_eq!(sim.world.at(middle), Some(Block::of_snow(snow)));
+            assert!(sim.drops.iter().all(|i| i.item != Item::Bone));
+        }
     }
 
     #[test]
