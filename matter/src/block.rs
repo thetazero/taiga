@@ -829,6 +829,8 @@ blocks! {
     StoneChest = "stone chest",
     /// The same, but nobody has opened it yet. What's in it is only decided once someone does: see `loot`.
     OldChest = "old chest",
+    /// The same, with better things in it: there's one in each mine.
+    ForemansChest = "foreman's chest",
     /// The same, for a crate.
     StoneCrate = "stone crate",
     /// What the leaves of birches and larches are in winter: see `twigs`.
@@ -1208,7 +1210,7 @@ impl Block {
                 Torch { lit: false, on: IVec3::NEG_Y, ..torch }.block().unwrap_or(self)
             }
             None if self.is_beehive() => Block::Beehive,
-            None if self == Block::OldChest => Block::StoneChest,
+            None if self.loot().is_some() => Block::StoneChest,
             None => self,
         }
     }
@@ -1539,12 +1541,12 @@ impl Block {
 
     /// Whether it holds many kinds of things, which are in `Sim::chests`.
     pub fn is_chest(self) -> bool {
-        matches!(self.in_spruce(), Block::Chest | Block::StoneChest | Block::OldChest)
+        matches!(self.in_spruce(), Block::Chest | Block::StoneChest | Block::OldChest | Block::ForemansChest)
     }
 
     /// Whether it's a crate or a chest of stone. Rats can't get into those, and they're too heavy for sleds and boats.
     pub fn is_stone_store(self) -> bool {
-        matches!(self, Block::StoneCrate | Block::StoneChest | Block::OldChest)
+        matches!(self, Block::StoneCrate | Block::StoneChest | Block::OldChest | Block::ForemansChest)
     }
 
     /// The weight of what fits in a crate or a chest. That of planks is 1.

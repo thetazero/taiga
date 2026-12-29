@@ -25,7 +25,14 @@ impl Block {
         let is_stone = self.is_stone()
             || matches!(
                 self.whole(),
-                StoneBricks | CrackedStoneBricks | StoneWall | StoneChest | OldChest | StoneCrate | Mill
+                StoneBricks
+                    | CrackedStoneBricks
+                    | StoneWall
+                    | StoneChest
+                    | OldChest
+                    | ForemansChest
+                    | StoneCrate
+                    | Mill
             )
             || self.is_ore()
             || self.is_spring()

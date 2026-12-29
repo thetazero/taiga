@@ -2345,7 +2345,9 @@ mod tests {
     #[test]
     fn crates_and_chests_do_not_flicker_from_below() {
         let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
-        for block in [Block::Crate, Block::StoneCrate, Block::Chest, Block::StoneChest, Block::OldChest] {
+        for block in
+            [Block::Crate, Block::StoneCrate, Block::Chest, Block::StoneChest, Block::OldChest, Block::ForemansChest]
+        {
             let mut out = Vec::new();
             crate_or_chest(&mut out, block, lit, |p| p);
             assert_eq!(flicker::find(&out, vec![]), [], "{block:?}");

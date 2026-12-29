@@ -36,10 +36,21 @@ static MINERS: Table = Table(&[
     },
 ]);
 
+/// What's by what they found, for whoever gets there.
+static FOREMANS: Table = Table(&[
+    Pool { draws: [1, 1], entries: &[Entry { item: Item::MinersHelmet, weight: 1, count: [1, 1] }] },
+    Pool { draws: [1, 1], entries: &[Entry { item: Item::WeakPotion, weight: 1, count: [2, 3] }] },
+    Pool { draws: [1, 1], entries: &[Entry { item: Item::Ingot(Metal::Iron), weight: 1, count: [4, 8] }] },
+]);
+
 impl Block {
     /// What's in it until someone opens it for the first time, if it's a chest that was in the world before anyone came.
     pub fn loot(self) -> Option<&'static Table> {
-        (self == Block::OldChest).then_some(&MINERS)
+        match self {
+            Block::OldChest => Some(&MINERS),
+            Block::ForemansChest => Some(&FOREMANS),
+            _ => None,
+        }
     }
 }
 
@@ -104,6 +115,13 @@ mod tests {
         assert_eq!([potions.iter().min(), potions.iter().max()], [Some(&1), Some(&2)]);
         let [copper, iron] = [Metal::Copper, Metal::Iron].map(|metal| count(Item::Nugget(metal)).iter().sum::<u32>());
         assert!(copper > iron && iron > 200, "{copper} {iron}");
+    }
+
+    #[test]
+    fn only_the_foreman_has_a_helmet_and_always() {
+        let mut random = Random(1);
+        let mut has = |table: &Table| table.roll(&mut random).iter().any(|r| r.0 == Item::MinersHelmet);
+        assert!((0..50).all(|_| has(&FOREMANS) && !has(&MINERS)));
     }
 
     #[test]

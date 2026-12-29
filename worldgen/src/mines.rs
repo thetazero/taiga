@@ -656,6 +656,7 @@ impl Builder {
                     }
                     self.put_table(at + corners[0] * 2, LAMPS);
                     self.put(at + corners[2] * 2, Block::DeadChair.put_to(IVec3::NEG_X));
+                    self.put(by_x(corners[1]), Block::OldChest);
                 }
                 Use::Kitchen => {
                     if self.put(by_x(corners[0]), Block::Campfire) {
@@ -691,8 +692,12 @@ impl Builder {
                     self.pile(by_x(corners[3]), Block::DeadLog);
                     self.pile(by_x(corners[2]), Block::Clay);
                     self.light(by_z(corners[3]));
+                    self.put(by_z(corners[2]), Block::OldChest);
                 }
-                Use::Heart => self.put_heart(at),
+                Use::Heart => {
+                    self.put_heart(at);
+                    self.put(at + corners[2] * 2, Block::ForemansChest);
+                }
             }
             let luck = self.random.next();
             let up_to = GUARDS.iter().scan(0.0, |sum, share| {
@@ -888,6 +893,15 @@ mod tests {
             let stacks = count(|b| b.ingots().is_some());
             let nuggets = count(|b| matches!(b, Block::IronNugget | Block::CopperNugget));
             assert!(stacks == 3 && nuggets >= 2, "{}: {stacks} {nuggets}", mine.mouth);
+        }
+    }
+
+    #[test]
+    fn each_has_one_chest_of_the_foreman_and_old_ones_besides() {
+        for mine in some() {
+            let count = |block: Block| mine.find(|b| b == block).len();
+            let (foremans, old) = (count(Block::ForemansChest), count(Block::OldChest));
+            assert!(foremans == 1 && old >= 2, "{}: {foremans} {old}", mine.mouth);
         }
     }
 

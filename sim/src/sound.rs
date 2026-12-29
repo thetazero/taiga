@@ -165,6 +165,7 @@ impl Material {
             | Block::Retort
             | Block::StoneChest
             | Block::OldChest
+            | Block::ForemansChest
             | Block::StoneCrate => Material::Stone,
             // They ring, if not quite like that.
             _ if block.ingots().is_some() || block.in_engine() => Material::Stone,

@@ -256,6 +256,7 @@ mod tests {
             EnginePart,
             StoneChest,
             OldChest,
+            ForemansChest,
             StoneCrate,
             Mill,
         ] {
