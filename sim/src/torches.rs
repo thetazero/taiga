@@ -64,11 +64,11 @@ impl Inventory {
         TorchKind::ALL.into_iter().map(|kind| kind.brightness() * self.flame(kind)).fold(0.0, f32::max)
     }
 
-    /// How bright the pale light in hand is, next to a new torch there, 0 to 1. It's as much dimmer as it is once both are placed.
+    /// How bright the pale light in hand or on the head is, next to a new torch in hand, 0 to 1. It's as much dimmer as it is once both are placed.
     pub fn pale_light(&self) -> f32 {
         let lantern = Block::PaleLantern;
         let torch = Torch { kind: TorchKind::Torch, lit: true, on: IVec3::NEG_Y }.block().map_or(1.0, Block::glow);
-        if self.holds(Item::Block(lantern)) { lantern.glow() / torch } else { 0.0 }
+        if self.holds(Item::Block(lantern)) || self.wears(Item::MinersHelmet) { lantern.glow() / torch } else { 0.0 }
     }
 }
 
@@ -199,6 +199,10 @@ mod tests {
         assert_eq!((inventory.held(), inventory.pale_light()), (None, shines));
         inventory.swap(5, OFF_HAND);
         assert_eq!(inventory.pale_light(), 0.0, "it's put away");
+        inventory.add(Item::MinersHelmet, 1);
+        assert_eq!(inventory.pale_light(), 0.0, "it isn't worn");
+        inventory.put_on(Item::MinersHelmet);
+        assert_eq!(inventory.pale_light(), shines);
     }
 
     #[test]

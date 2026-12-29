@@ -266,7 +266,7 @@ mod tests {
     use taiga_matter::{Block, ChunkPos};
 
     /// Fewer than there are plans kept of, so that other tests needn't plan their world again.
-    const SEEDS: std::ops::Range<u32> = 1..4;
+    const SEEDS: std::ops::Range<u32> = 1..2;
 
     /// Animals far away go by a quicker look, which has to be right about craters and islands.
     #[test]

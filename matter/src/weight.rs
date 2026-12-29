@@ -115,6 +115,7 @@ impl Item {
                 (weight, None) => weight,
             },
             Item::Rock => 0.3,
+            Item::MinersHelmet => INGOT + Item::Block(Block::PaleLantern).weight() / 2.0,
             // Half of a block.
             Item::Coal => 0.65,
             // As a nugget makes an ingot.
@@ -124,7 +125,7 @@ impl Item {
             Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
             Item::Dough | Item::Honey | Item::Cheese => 0.05,
             Item::Milk(vessel) => vessel.empty().weight() + 0.2 * vessel.potfuls() as f32,
-            Item::Cabbage | Item::Sauerkraut => 0.1,
+            Item::Cabbage | Item::Sauerkraut | Item::WeakPotion => 0.1,
             Item::Turnip | Item::RoastTurnip => 0.05,
             Item::Stick | Item::Charcoal => 0.05,
             Item::Berries(_)

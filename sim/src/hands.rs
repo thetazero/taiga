@@ -41,7 +41,7 @@ pub(crate) const DIG_SOUND: f32 = 0.25;
 const BREAK_SOUND: f32 = 0.1;
 /// Seconds between grains ground while the button is held: one to each swing of the arm.
 const GRIND_INTERVAL: f32 = SWING;
-/// Seconds that the button is held to eat a piece of food, after how many of them it's chewed, and how long that takes each
+/// Seconds that the button is held to eat a piece of food or drink a potion, after how many of them it's chewed, and how long that takes each
 /// time, as it sounds.
 const EAT_TIME: f32 = 1.0;
 /// How many kcal of small things, like berries, are eaten at once, and how many of them at most.
@@ -220,6 +220,14 @@ impl Hands {
         // Float sums fall a little short.
         if time < EAT_TIME - TICK / 2.0 {
             self.eating = Some((item, time));
+        } else if let Some(heals) = item.heals() {
+            // Whoever has just been killed isn't brought back.
+            if vitals.health <= 0.0 || !inventory.take(item, 1) {
+                return None;
+            }
+            vitals.health = (vitals.health + heals).min(100.0);
+            // More, by the same rule as food.
+            self.eating = (vitals.health + heals <= 100.0).then_some((item, 0.0));
         } else if let Some(kcal) = item.food() {
             let count = mouthful(kcal).min(inventory.count(item));
             if count == 0 || !inventory.take(item, count) {
@@ -1025,10 +1033,19 @@ impl Sim {
             .or_else(|| self.boat_in_reach().map(|(i, part)| Click::UseBoat(i, part)))
             .or_else(|| flour_at_water().then_some(Click::MakeDough))
             .or_else(|| self.click_on_block(target?.pos, pressed))
+            .or_else(|| self.eats_from_other_hand().map(Click::Eat))
             .or_else(|| self.click_with_held(target, pressed))
             // What's in the other hand is used if what's in this one is of no use by itself, as most tools are.
             .or_else(|| self.click_to_peel(target, pressed))
             .or_else(|| self.click_with(self.inventory.off_hand()?, target, pressed))
+    }
+
+    /// What's eaten out of the other hand, though there's something to eat in this one, as only that is of use now: a potion for
+    /// someone who's hurt but full, or food for someone who's hungry but well.
+    fn eats_from_other_hand(&self) -> Option<Item> {
+        let (held, other) = (self.inventory.held()?, self.inventory.off_hand()?);
+        let of_use = |item: Item| self.vitals.have_use_for(item);
+        (held.is_eaten() && !of_use(held) && other.is_eaten() && of_use(other)).then_some(other)
     }
 
     /// The sign that the button would write on now.
@@ -1088,7 +1105,7 @@ impl Sim {
     /// It goes by whether there's a target, never by where that is, as `uses_held` has none to give.
     fn click_with(&self, item: Item, target: Option<Target>, pressed: bool) -> Option<Click> {
         Some(match item {
-            _ if item.food().is_some() => Click::Eat(item),
+            _ if item.is_eaten() => Click::Eat(item),
             _ if worn_in(item).is_some() => Click::PutOn(item),
             Item::Flour if self.looks_at_water() => Click::MakeDough,
             Item::Rotten => Click::ThrowAway(item),
@@ -1214,7 +1231,7 @@ impl Sim {
             Click::Cast => self.cast(),
             Click::Eat(item) => {
                 // It takes a click, as it may only just have been roasted or picked.
-                if self.vitals.food < 99.0 {
+                if self.vitals.have_use_for(item) {
                     self.hands.eating = Some((item, 0.0));
                     self.hands.pressed_to_eat = true;
                     self.hands.eats_from_off_hand = self.inventory.held() != Some(item);
@@ -1774,6 +1791,44 @@ mod tests {
                 .collect();
             assert_eq!((heard, inventory.held()), (vec![Sound::Eat], left));
             assert!(inventory.count(item) == 0 && vitals.food > 50.0 + feeds);
+        }
+    }
+
+    #[test]
+    fn a_potion_heals_once_it_is_drunk_and_only_who_is_hurt() {
+        let potion = Item::WeakPotion;
+        let mut sim = crate::made::sim(1, 1);
+        sim.inventory = Inventory::default();
+        sim.inventory.add(potion, 3);
+        let hold = |sim: &mut Sim, health: f32, seconds: f32| {
+            sim.vitals.health = health;
+            sim.hands.hold_still();
+            sim.use_held(None, true);
+            let input = Input { use_held: true, ..Input::default() };
+            (0..(seconds / TICK) as u32).for_each(|_| sim.eat(&input));
+            (sim.vitals.health, sim.inventory.count(potion))
+        };
+        assert_eq!(hold(&mut sim, 100.0, 1.5), (100.0, 3), "it's not wasted");
+        assert_eq!(hold(&mut sim, 40.0, 0.8), (40.0, 3), "it isn't instant");
+        assert_eq!(hold(&mut sim, 90.0, 1.5), (100.0, 2));
+        assert_eq!(hold(&mut sim, 0.0, 1.5), (0.0, 2), "it doesn't bring back the dead");
+        assert_eq!(hold(&mut sim, 20.0, 2.5), (80.0, 0));
+        assert!(crate::RECIPES.iter().all(|recipe| recipe.makes.0 != potion));
+    }
+
+    #[test]
+    fn whichever_hand_has_what_is_of_use_now_is_eaten_from() {
+        let (potion, turnip) = (Item::WeakPotion, Item::Turnip);
+        let mut sim = crate::made::sim(1, 1);
+        for (held, other) in [(potion, turnip), (turnip, potion)] {
+            sim.inventory = Inventory::default();
+            sim.inventory.add(other, 1);
+            sim.inventory.swap_hands();
+            sim.inventory.add(held, 1);
+            for (health, food, eaten) in [(20.0, 100.0, potion), (100.0, 20.0, turnip), (20.0, 20.0, held)] {
+                (sim.vitals.health, sim.vitals.food) = (health, food);
+                assert_eq!(sim.click(None, true), Some(Click::Eat(eaten)), "{held:?} {health} {food}");
+            }
         }
     }
 

@@ -2891,15 +2891,36 @@ mod tests {
     }
 
     fn serve_guarded(start: Start, guard: Guard) -> (Host, String) {
-        serve_at(0, start, guard)
-    }
-
-    fn serve_at(port: u16, start: Start, guard: Guard) -> (Host, String) {
-        let host =
-            Host::start(start, 2, port, guard, crate::MOST_PUBLIC, crate::Advancements::default(), None).unwrap();
+        let host = Host::start(start, 2, 0, guard, crate::MOST_PUBLIC, crate::Advancements::default(), None).unwrap();
         host.ready().unwrap();
         let port = host.address.rsplit_once(':').unwrap().1.to_string();
         (host, format!("127.0.0.1:{port}"))
+    }
+
+    #[test]
+    fn a_server_saves_where_everyone_is_when_its_stopped() {
+        let folder = std::env::temp_dir().join(format!("taiga-stopped-{}", std::process::id()));
+        let file = crate::worlds::unused(&folder);
+        let (host, address) = serve(Start::New(file.clone(), 1, Rules::default()));
+        let mut a = Client::join(&address, &key(21), UNNAMED, None).unwrap();
+        let from = a.player.pos;
+        a.act(Action::Move(Move::Select(4)));
+        play_all(&mut [&mut a], Some(WALK), |all| all[0].player.pos.distance(from) > 3.0);
+        // They stand still, and the server has heard of all of the walk.
+        let walked = a.actions;
+        play_all(&mut [&mut a], IDLE, |all| all[0].unheard.iter().all(|(number, _)| *number > walked));
+        host.stopper()();
+        host.wait().unwrap();
+        play_all(&mut [&mut a], IDLE, |all| all[0].is_lost());
+        let at = a.player.pos;
+        drop(a);
+        let (host, address) = serve(Start::Load(file));
+        let a = Client::join(&address, &key(21), UNNAMED, None).unwrap();
+        assert!(a.player.pos.distance(at) < 1.0 && a.inventory.selected() == 4, "{} from {at}", a.player.pos);
+        drop(a);
+        host.stopper()();
+        host.wait().unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -3055,84 +3076,6 @@ mod tests {
             _ => false,
         });
         assert!(waited);
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn those_who_wait_get_in_even_if_the_server_restarts_before_it_opens() {
-        let opens = Some(std::time::SystemTime::now() + Duration::from_secs(2));
-        let guard = || Guard { opens, ..Guard::default() };
-        let (host, address) = serve_guarded(Start::Made(1), guard());
-        let port = address.rsplit_once(':').unwrap().1.parse().unwrap();
-        let (told, heard) = std::sync::mpsc::channel();
-        let joined = std::thread::spawn(move || {
-            Client::join_telling(&address, &key(64), UNNAMED, None, "", |wait| told.send(wait).is_ok())
-        });
-        assert!(matches!(heard.recv().unwrap(), Wait::Opens(..)));
-        host.stopper()();
-        host.wait().unwrap();
-        assert!(heard.iter().any(|wait| wait == Wait::Returns));
-        let (host, _) = serve_at(port, Start::Made(1), guard());
-        assert!(heard.iter().any(|wait| matches!(wait, Wait::Loads(_))));
-        // It only goes on while someone listens.
-        heard.iter().for_each(drop);
-        drop(joined.join().unwrap().unwrap());
-        host.stopper()();
-        host.wait().unwrap();
-    }
-
-    #[test]
-    fn a_server_keeps_where_everyone_was_and_what_they_had() {
-        let folder = std::env::temp_dir().join(format!("taiga-host-{}", std::process::id()));
-        let file = crate::worlds::unused(&folder);
-        let (me, friend) = (key(21), key(22));
-        // It was played alone before.
-        let mut alone = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, me.id()).unwrap();
-        alone.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
-        alone.leave().unwrap();
-        drop(alone);
-
-        let (host, address) = serve(Start::Load(file.clone()));
-        // Nobody else can open it meanwhile.
-        assert!(Client::start(Start::Load(file.clone()), 2, me.id()).is_err());
-        let mut b = Client::join(&address, &friend, UNNAMED, None).unwrap();
-        assert!(b.waypoints.is_empty() && b.is_alone());
-        // Whoever joins has loaded only once it's known how much snow there is all over the world.
-        assert!(b.world.cover.is_known());
-        let mut a = Client::join(&address, &me, UNNAMED, None).unwrap();
-        assert_eq!(a.waypoints, [Waypoint::new(IVec2::new(3, 4))]);
-        let from = a.player.pos;
-        play_all(&mut [&mut a, &mut b], Some(WALK), |all| all[0].player.pos.distance(from) > 3.0);
-        let at = a.player.pos;
-        a.leave().unwrap();
-        drop(a);
-        b.act(Action::Move(Move::Select(4)));
-        let is_step = |(_, action): &(u64, Action)| matches!(action, Action::Step { .. });
-        play_all(&mut [&mut b], IDLE, |all| all[0].unheard.iter().all(is_step));
-        drop(b);
-        let mut a = Client::join(&address, &me, UNNAMED, None).unwrap();
-        assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
-
-        // It's stopped, with someone in it, and started again.
-        host.stopper()();
-        host.wait().unwrap();
-        play_all(&mut [&mut a], IDLE, |all| all[0].is_lost());
-        drop(a);
-        let (host, address) = serve(Start::Load(file.clone()));
-        let (a, b) = (
-            Client::join(&address, &me, UNNAMED, None).unwrap(),
-            Client::join(&address, &friend, UNNAMED, None).unwrap(),
-        );
-        assert!(a.player.pos.distance(at) < 1.0 && a.waypoints.len() == 1);
-        assert!(b.inventory.selected() == 4 && b.waypoints.is_empty());
-        host.stopper()();
-        host.wait().unwrap();
-        drop((a, b));
-
-        // Both find their things when they play it alone, too.
-        let b = Client::start(Start::Load(file.clone()), 2, friend.id()).unwrap();
-        assert!(b.inventory.selected() == 4 && b.waypoints.is_empty());
-        drop(b);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

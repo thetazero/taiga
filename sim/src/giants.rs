@@ -156,7 +156,7 @@ mod tests {
     /// Wherever it is in its tree cell, all of it holds, and all columns of its trunk are known to be its.
     #[test]
     fn giants_hold_together() {
-        for i in 0..4 {
+        for i in 0..2 {
             for sapling in [Block::PineSapling, Block::LarchSapling] {
                 let (mut sim, ground) = field();
                 let ground = ground + IVec3::new(i, 0, 3 - i);

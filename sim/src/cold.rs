@@ -75,7 +75,7 @@ impl Kind {
 
     /// Whether it stays in its shelter when it's this warm outside.
     pub(crate) fn keeps_in_at(self, outside: f32) -> bool {
-        self.shelters() && outside < self.species().stands
+        (self.shelters() || self.has_lodge()) && outside < self.species().stands
     }
 }
 
@@ -98,10 +98,13 @@ impl Animal {
     }
 
     /// Whether it would rest now: if it's that late, or too cold outside, unless it's hungry. When it's cold, one with a
-    /// bed only does so in that, unless that's too cold: see `beds`.
+    /// bed only does so in that, unless that's too cold: see `beds`. One with a lodge only does in there: see `lodges`.
     pub(crate) fn is_tired(&self, hour: f32) -> bool {
-        self.food > RESTLESS
-            && (self.keeps_in && (self.bed.is_none() || self.shuns_bed) || self.kind.sleeps(hour, self.habit))
+        self.food > RESTLESS && (self.lies_down_in_cold() || self.kind.sleeps(hour, self.habit))
+    }
+
+    fn lies_down_in_cold(&self) -> bool {
+        self.keeps_in && (self.bed.is_none() || self.shuns_bed) && !self.kind.has_lodge()
     }
 }
 
@@ -114,8 +117,8 @@ impl Sim {
             return;
         }
         let has_bed = animal.life.tame && animal.bed.is_some();
-        animal.keeps_in =
-            (has_bed || animal.kind.shelters()) && self.weather().outdoors(animal.pos) < animal.stands_cold();
+        animal.keeps_in = (has_bed || animal.kind.shelters() || self.has_open_lodge(animal))
+            && self.weather().outdoors(animal.pos) < animal.stands_cold();
         self.mind_cold_bed(animal);
         let days = TICK_RATE as f32 * TICK / DAY as f32;
         animal.chill(self.feels(animal.middle()), days);
@@ -165,6 +168,17 @@ mod tests {
         for kind in [Kind::Hare, Kind::Rat, Kind::Bear, Kind::Beaver, Kind::Grouse, Kind::Perch] {
             assert_eq!(kind.freezes(-200.0, 10.0), 0.0, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_beaver_doesnt_lie_down_outside_its_lodge_when_its_cold() {
+        let is_tired = |kind, keeps_in| {
+            let mut animal = Animal::at(kind, Vec3::ZERO);
+            (animal.keeps_in, animal.food) = (keeps_in, 1.0);
+            // When it doesn't sleep anyway.
+            (0..24).any(|hour| animal.is_tired(hour as f32) && !kind.sleeps(hour as f32, animal.habit))
+        };
+        assert!(is_tired(Kind::Hare, true) && !is_tired(Kind::Hare, false) && !is_tired(Kind::Beaver, true));
     }
 
     #[test]
