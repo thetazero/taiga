@@ -112,8 +112,8 @@ const SPRAWLS: f32 = 0.75;
 /// How far apart the sides of boxes are, at least, in sixteenths of a block, or they'd flicker. That's as they're drawn,
 /// however small the animal is: far from the middle of the world, places are only known to a thousandth of a block.
 const APART: f32 = 0.04;
-/// How much higher than where it is an animal is drawn at most, of how high its kind is, and how far it leans ahead, in
-/// radians. Neither can be seen, but the backs of those that stand in each other would flicker without.
+/// How much higher than where it is an animal is drawn at most, of how high it is up to a block, and how far it leans
+/// ahead, in radians. Neither can be seen, but the backs of those that stand in each other would flicker without.
 const HIGHER: f32 = 1.0 / 32.0;
 const LEANS: f32 = 0.007;
 
@@ -858,7 +858,7 @@ pub fn paint(
 fn higher(animal: &Animal) -> f32 {
     // By the golden ratio.
     let part = animal.tag().wrapping_mul(0x9E37_79B9) as f32 / u32::MAX as f32;
-    part * HIGHER * animal.kind.size().1
+    part * HIGHER * animal.size().1.min(1.0)
 }
 
 /// Whether a box is too small to be seen, where a pixel is so many blocks: all of it is in one, or it's a line far thinner
@@ -910,11 +910,11 @@ fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
     } else if (stays_on_top || animal.asleep) && !is_flying(animal) {
         pos.y = sim.world.on_snow(pos.into());
     }
-    pos.y += higher(animal);
     let floats = animal.kind == Kind::Goose && !animal.is_dead() && sim.world.is_in_water(pos + Vec3::Y * 0.3);
     if floats {
         pos.y += (AFLOAT + DRAFT * (1.0 - animal.life.size(animal.kind))) / 16.0;
     }
+    pos.y += higher(animal);
     (pos, floats)
 }
 
