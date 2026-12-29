@@ -1091,7 +1091,7 @@ impl App {
         let layout = self.layout();
         match &mut self.mode {
             hud::Screen::Inventory(open) => {
-                if let Some(layout) = layout.filter(|l| !l.chest) {
+                if let Some(layout) = layout.filter(|l| !l.chest && !open.book.has_picture()) {
                     open.book.scroll(&layout, by);
                 }
             }
@@ -1223,8 +1223,17 @@ impl App {
         }
     }
 
+    /// Close the picture of how something is made. Returns whether there was one.
+    fn close_picture(&mut self) -> bool {
+        let hud::Screen::Inventory(open) = &mut self.mode else { return false };
+        open.book.close_picture()
+    }
+
     /// See `Clicks`. With an empty cursor, the recipe book can be clicked too.
     fn click_inventory(&mut self, button: Button, pressed: bool) {
+        if pressed && self.close_picture() {
+            return;
+        }
         let layout = self.layout();
         let shift = self.presses.with_shift();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
@@ -1582,6 +1591,8 @@ impl App {
                 }
             }
             Once::Step(_) | Once::Slide(_) | Once::Choose | Once::Back | Once::Forget => {}
+            // The inventory stays open behind that.
+            Once::Close if self.close_picture() => {}
             Once::Close => self.play(),
             Once::Pause => self.pause(),
             Once::OpenMap if can_open => self.open_map(),

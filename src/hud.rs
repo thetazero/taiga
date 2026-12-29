@@ -251,6 +251,21 @@ impl Painter {
     }
 }
 
+/// Text in lines of up to so many letters.
+pub fn wrapped(text: &str, letters: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut().filter(|line| line.chars().count() + 1 + word.chars().count() <= letters) {
+            Some(line) => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            None => lines.push(word.into()),
+        }
+    }
+    lines
+}
+
 /// The pixels of a letter, of which those in a row are one: how far right and down that begins, and how long it is.
 pub fn strokes(c: char) -> Vec<[f32; 3]> {
     let code = c as usize;
@@ -940,7 +955,7 @@ fn slot(ui: &mut Painter, seen: &Inventory, layout: &Layout, i: usize, open: Opt
     if selected {
         ui.rect(at.x - 1.0, at.y - 1.0, SLOT, SLOT, YELLOW);
     }
-    let pointed_at = open.is_some_and(|o| layout.slot_at(o.cursor) == Some(i));
+    let pointed_at = open.is_some_and(|o| !o.book.has_picture() && layout.slot_at(o.cursor) == Some(i));
     let color = match () {
         _ if pointed_at => POINTED_AT,
         _ if selected => [40, 44, 48, 255],
@@ -990,7 +1005,7 @@ fn chest(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
 /// The recipe book or the open chest, the slots above the hotbar, what the player wears, and what's being moved.
 fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, open: &Open) {
     let is_free = sim.inventory.on_cursor().is_none();
-    let pointed_at = open.book.at(layout, open.cursor).filter(|_| is_free && !layout.chest);
+    let pointed_at = open.book.at(layout, open.cursor).filter(|_| is_free && !layout.chest && !open.book.has_picture());
     if layout.chest {
         chest(ui, seen, layout, open);
     } else {
@@ -1004,6 +1019,9 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
         slot(ui, seen, layout, i, Some(open));
     }
     clothes(ui, &sim.character, seen, layout, open);
+    if open.book.has_picture() {
+        return open.book.paint_picture(ui, sim);
+    }
     if sim.inventory.on_cursor().is_some() {
         // The cursor is on the middle of its picture.
         let at = (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0);
@@ -1055,6 +1073,12 @@ mod tests {
     #[test]
     fn time_is_counted_down_in_minutes_and_seconds() {
         assert_eq!([600, 599, 65, 9].map(countdown), ["10:00", "9:59", "1:05", "0:09"]);
+    }
+
+    #[test]
+    fn text_is_wrapped_between_words() {
+        assert_eq!(wrapped("a bb ccc dddddd", 4), ["a bb", "ccc", "dddddd"]);
+        assert!(wrapped("", 4).is_empty());
     }
 
     #[test]

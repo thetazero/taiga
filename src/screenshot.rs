@@ -488,6 +488,7 @@ impl Options {
                 }
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
+                "--how" => options.book.picture(Item::named(value)?)?,
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
                 // Like `Iris Xe,RTX 3050`.
                 "--missed-card" => {
