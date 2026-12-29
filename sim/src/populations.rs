@@ -532,10 +532,7 @@ impl Populations {
         let Some(regions) = &mut self.regions else { return false };
         regions.note_season(time);
         let last = self.time.get_or_insert(time);
-        // As after the date was changed.
-        if time < *last || time > *last + DAY {
-            *last = time;
-        }
+        *last = passed_until(*last, time);
         let step = DAY / crate::regions::STEPS as f64;
         if time < *last + step {
             return false;
@@ -554,6 +551,12 @@ impl Populations {
         regions.pass_numbers(&job.join().expect("it's only sums"));
         true
     }
+}
+
+/// Until when time has passed on land that isn't loaded, if it last had until `last`. That's now if the clock isn't within a
+/// day after that, as when the date was changed.
+fn passed_until(last: f64, now: f64) -> f64 {
+    if (last..=last + DAY).contains(&now) { last } else { now }
 }
 
 impl ChunkListener for Populations {
@@ -667,7 +670,8 @@ impl Sim {
         self.populations.count_real(&self.animals);
         let regions = self.populations.regions.as_mut().expect("they're set up");
         let before = regions.count(k);
-        regions.fill_up(k, self.populations.time.unwrap_or(self.time));
+        let last = self.populations.time.unwrap_or(self.time);
+        regions.fill_up(k, passed_until(last, self.time));
         Some([before, regions.count(k)])
     }
 
@@ -1211,6 +1215,25 @@ mod tests {
         dig(&mut sim, 30..40);
         sim.fill_up(Kind::Salmon);
         assert!(there(&sim)[1] >= 5.0, "{:?}", there(&sim));
+    }
+
+    #[test]
+    fn time_has_passed_until_now_once_the_date_was_changed() {
+        assert_eq!(passed_until(3.0 * DAY, 3.5 * DAY), 3.0 * DAY);
+        assert_eq!(passed_until(3.0 * DAY, 12.0 * DAY), 12.0 * DAY);
+        assert_eq!(passed_until(3.0 * DAY, 2.0 * DAY), 2.0 * DAY);
+    }
+
+    #[test]
+    fn geese_that_a_tool_brings_are_where_they_would_be_on_the_new_date() {
+        let mut sim = crate::made::sim(1, 3);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        // As saved in spring, and the date was changed to one in winter.
+        (sim.populations.time, sim.time) = (Some(0.0), 12.5 * DAY);
+        sim.fill_up(Kind::Goose);
+        let herds = &sim.populations.regions().unwrap().herds;
+        assert!(herds.iter().any(|herd| herd.route.len() > 1), "some went south");
+        assert!(herds.iter().all(|herd| Some(&(herd.at() as u32)) == herd.route.last()), "all are where they go");
     }
 
     #[test]
