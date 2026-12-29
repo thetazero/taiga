@@ -558,6 +558,17 @@ impl Regions {
         self.all.iter().filter(|r| r.suits(kind)).map(|r| f64::from(r.count(kind))).sum()
     }
 
+    /// How many of each kind there are, in the order of `KINDS`. That's far quicker than to `count` one after the other.
+    pub(crate) fn counts(&self) -> [f64; KINDS.len()] {
+        let mut counts = [0.0; KINDS.len()];
+        for region in self.all.iter() {
+            for (kind, count) in counts.iter_mut().enumerate().filter(|(kind, _)| region.suits(*kind)) {
+                *count += f64::from(region.count(kind));
+            }
+        }
+        counts
+    }
+
     /// About where those of a kind are, and how many: in the middle of the square that their region is in.
     pub(crate) fn places_of(&self, kind: usize) -> impl Iterator<Item = (Flat, f32)> {
         self.all.iter().filter(move |r| r.has_any(kind)).map(move |r| (r.middle(), r.count(kind)))
@@ -1098,6 +1109,7 @@ mod tests {
         let at = Flat::new(1.5 * wide, 2.5 * wide);
         assert_eq!(regions.places_of(HARE).collect::<Vec<_>>(), [(at, 2.5)]);
         assert_eq!(regions.places_of(PERCH).collect::<Vec<_>>(), [(at, 7.0)]);
+        assert_eq!([HARE, PERCH, WOLF].map(|kind| regions.counts()[kind]), [2.5, 7.0, 0.0]);
     }
 
     #[test]

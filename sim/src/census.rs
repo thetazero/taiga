@@ -3,9 +3,10 @@
 //! Those on loaded land are real, and all others numbers: see `regions`. The few of those that wait for room to become real are
 //! counted by where that would be. Eggs aren't counted, nor geese that are flying through.
 
-use crate::Sim;
 use crate::animals::Kind;
+use crate::regions::Regions;
 use crate::regions::real::number;
+use crate::{Flat, Sim};
 
 /// How many of a kind there are.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -43,8 +44,10 @@ impl Sim {
             count.near += 1;
             count.tame += usize::from(animal.life.is_kept());
         }
+        let numbers = self.populations.regions().map(Regions::counts);
         for count in &mut all {
-            count.far = self.far_animals(count.kind).map(|far| f64::from(far.count)).sum();
+            let number = numbers.zip(number(count.kind)).map_or(0.0, |(numbers, kind)| numbers[kind]);
+            count.far = number + self.others_far(count.kind).count() as f64;
         }
         all.into()
     }
@@ -59,11 +62,15 @@ impl Sim {
     pub fn far_animals(&self, kind: Kind) -> impl Iterator<Item = Far> {
         let numbers = self.populations.regions().zip(number(kind));
         let numbers = numbers.into_iter().flat_map(|(regions, kind)| regions.places_of(kind));
-        let waiting = self.populations.waiting_for_room(kind);
-        // Each is there, wherever it is.
+        let all = numbers.chain(self.others_far(kind).map(|at| (at, 1.0)));
+        all.map(|(at, count)| Far { at: at.raw().into(), count })
+    }
+
+    /// Where those are that aren't real, but no numbers either: who waits for room, and ice dragons, each of which is there,
+    /// wherever it is.
+    fn others_far(&self, kind: Kind) -> impl Iterator<Item = Flat> {
         let dragons = self.animals.ecology.dragons.iter().filter(move |dragon| dragon.kind == kind);
-        let ones = waiting.chain(dragons.map(|dragon| dragon.pos.xz())).map(|at| (at, 1.0));
-        numbers.chain(ones).map(|(at, count)| Far { at: at.raw().into(), count })
+        self.populations.waiting_for_room(kind).chain(dragons.map(|dragon| dragon.pos.xz()))
     }
 }
 
