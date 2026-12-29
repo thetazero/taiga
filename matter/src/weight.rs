@@ -104,6 +104,8 @@ impl Item {
         match self {
             // However it's put.
             Item::Block(block) if block.as_carried() != block => Item::Block(block.as_carried()).weight(),
+            // As much as an ingot, which makes a spear too.
+            Item::Block(Block::DragonTooth) => INGOT,
             // Firing it changes nothing.
             Item::Block(Block::Pot) => Item::UnfiredPot.weight(),
             Item::Block(block) => match (block.own_weight(), block.snow()) {

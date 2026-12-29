@@ -27,6 +27,8 @@ pub enum Item {
     /// To till the ground with, for sowing.
     Hoe,
     Spear,
+    /// With the tooth of an ice dragon.
+    ToothSpear,
     Knife,
     /// One of metal.
     Tool(Tool, Metal),
@@ -159,6 +161,7 @@ impl Item {
             Item::Shovel => "stone shovel",
             Item::Hoe => "stone hoe",
             Item::Spear => "spear",
+            Item::ToothSpear => "dragon tooth spear",
             Item::Knife => "stone knife",
             Item::Tool(tool, metal) => metal.tool_name(tool),
             Item::Armor(metal) => metal.armor_name(),
@@ -262,6 +265,7 @@ impl Item {
             Item::Shovel,
             Item::Hoe,
             Item::Spear,
+            Item::ToothSpear,
             Item::Knife,
             Item::Bow,
             Item::Arrow,
@@ -791,6 +795,11 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (CANDLE, 6), needs: &[(One(Item::Wax), 1), (One(Item::Linen), 1)] },
     Recipe { group: Group::Tools, makes: (TALLOW_CANDLE, 6), needs: &[(One(Item::Fat), 1), (One(Item::Linen), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rock), 1)] },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::ToothSpear, 1),
+        needs: &[(One(Item::Stick), 3), (One(Item::Block(Block::DragonTooth)), 1)],
+    },
     Recipe {
         group: Group::Tools,
         makes: (Item::Knife, 1),

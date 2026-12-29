@@ -184,9 +184,7 @@ impl Material {
             _ if block.torch().is_some() || block.rails().is_some() || block.is_ladder() || block.is_cut() => {
                 Material::Wood
             }
-            _ if block.turner().is_some() || block.is_chair() || block.is_sign() || block.is_antlers() => {
-                Material::Wood
-            }
+            _ if block.turner().is_some() || block.is_chair() || block.is_sign() || block.is_trophy() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,
             // As soft.

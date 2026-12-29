@@ -132,6 +132,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
         _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
         _ if let Some(on) = block.antlers() => antlers(on),
+        _ if let Some(on) = block.tooth() => tooth(on),
         _ if let Some(back) = block.chair() => chair(back),
         _ if let Some(sign) = block.sign() => self::sign(sign),
         _ if block.is_door() => door(block, next),
@@ -729,6 +730,27 @@ fn antlers(on: IVec3) -> Vec<Part> {
         .into_iter()
         .flat_map(|side| HALF.map(|[out, up, (from, to)]| against(on, out, up, (side * from, side * to))));
     std::iter::once(skull).chain(sides).collect()
+}
+
+/// How many pieces a tooth is made of, how long it is, and half of how wide it is at its root.
+const TOOTH_PIECES: u8 = 9;
+const TOOTH_LONG: f32 = 0.82;
+const TOOTH_WIDE: f32 = 0.15;
+
+/// It bends to one side, ever more, up from the floor or down against a wall.
+fn tooth(on: IVec3) -> Vec<Part> {
+    let piece = |i: u8| {
+        let [from, to] = [i, i + 1].map(|i| f32::from(i) / f32::from(TOOTH_PIECES));
+        let (off, half) = (0.13 * from * from - 0.04, TOOTH_WIDE * (1.0 - from));
+        let (across, thick) = ((off - half, off + half), 0.8 * half);
+        let [from, to] = [from, to].map(|share| share * TOOTH_LONG);
+        if on == IVec3::NEG_Y {
+            against(IVec3::NEG_Z, (0.5 - thick, 0.5 + thick), (from, to), across)
+        } else {
+            against(on, (0.02, 0.02 + 2.0 * thick), (0.92 - to, 0.92 - from), across)
+        }
+    };
+    (0..TOOTH_PIECES).map(piece).collect()
 }
 
 /// Legs, a seat, and a back between the two that are longer, which is that way.

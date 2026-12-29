@@ -846,6 +846,12 @@ blocks! {
     AntlersEast = "moose antlers on an eastern wall",
     AntlersSouth = "moose antlers on a southern wall",
     AntlersWest = "moose antlers on a western wall",
+    /// Of an ice dragon, on the floor, and on a wall to the north, and to the east, south and west.
+    DragonTooth = "dragon tooth",
+    DragonToothOnNorth = "dragon tooth on a northern wall",
+    DragonToothOnEast = "dragon tooth on an eastern wall",
+    DragonToothOnSouth = "dragon tooth on a southern wall",
+    DragonToothOnWest = "dragon tooth on a western wall",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1180,6 +1186,7 @@ impl Block {
             None if self.is_chair() => Block::Chair,
             None if self.is_sign() => Block::Sign,
             None if self.is_antlers() => Block::Antlers,
+            None if self.is_tooth() => Block::DragonTooth,
             None if self.is_campfire() => Block::Campfire,
             None if let Some(torch) = self.torch() => {
                 Torch { lit: false, on: IVec3::NEG_Y, ..torch }.block().unwrap_or(self)
@@ -1251,7 +1258,7 @@ impl Block {
             || self.is_animal_bed()
             || self.is_ladder()
             || self.is_sign()
-            || self.is_antlers()
+            || self.is_trophy()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -1604,6 +1611,7 @@ impl Block {
             || self == Block::Rug
             || self.is_animal_bed()
             || self.sign().is_some_and(|sign| sign.on.is_none())
+            || self == Block::DragonTooth
     }
 
     /// Whether it's made by cave spiders.
@@ -1746,7 +1754,7 @@ impl Block {
             || self.turner().is_some()
             || self.is_ladder()
             || self.is_sign()
-            || self.is_antlers()
+            || self.is_trophy()
             || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }

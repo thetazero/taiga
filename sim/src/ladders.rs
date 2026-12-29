@@ -116,7 +116,7 @@ impl Sim {
         room(pos).then(|| (pos, held.hung_on(on)))
     }
 
-    /// Ladders, signs and antlers come down when their wall is gone.
+    /// Ladders, signs and trophies come down when their wall is gone.
     pub(crate) fn tick_ladders(&mut self) {
         for p in std::mem::take(&mut self.world.unhung) {
             let Some(block) = self.world.at(p) else { continue };

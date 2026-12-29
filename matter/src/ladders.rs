@@ -20,12 +20,13 @@ impl Block {
         self.in_its_wood(|_| Block::Ladder.plus(i as u8))
     }
 
-    /// Where the wall is that it hangs on, if it does: a ladder, a sign or antlers.
+    /// Where the wall is that it hangs on, if it does: a ladder, a sign or a trophy.
     pub fn hung(self) -> Option<IVec3> {
-        self.ladder().or_else(|| self.antlers()).or_else(|| self.sign()?.on)
+        let tooth = || self.tooth().filter(|on| on.y == 0);
+        self.ladder().or_else(|| self.antlers()).or_else(tooth).or_else(|| self.sign()?.on)
     }
 
-    /// Whether ladders, signs and antlers can be on it. Loose snow gives way.
+    /// Whether ladders, signs and trophies can be on it. Loose snow gives way.
     pub fn holds_ladder(self) -> bool {
         self.is_wall() && self != Block::Snow
     }

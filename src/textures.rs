@@ -471,6 +471,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         Block::Rug => RugFur,
         _ if block.is_antlers() => Antler,
+        // As in its mouth.
+        _ if block.is_tooth() => DragonBelly,
         _ if block.turner().is_some() => SpruceBark,
         _ if block.is_beehive() => Planks,
         Block::Cast => pick(Clay, CastSide, Clay),
@@ -776,6 +778,7 @@ pub fn metal(metal: Metal) -> u16 {
 pub fn spear_head(spear: Item) -> u16 {
     match spear {
         Item::Tool(_, metal) => metal_layer(metal) as u16,
+        Item::ToothSpear => DragonBelly as u16,
         _ => Stone as u16,
     }
 }
@@ -1018,6 +1021,14 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (
         Item::Block(Block::Antlers),
         ["t t  t t", "ttt  ttt", "tMt  tMt", "ttt  ttt", " tMttMt ", "  MccM  ", "   cc   ", ""],
+    ),
+    (
+        Item::Block(Block::DragonTooth),
+        ["     W  ", "    WW  ", "   WW   ", "   WWS  ", "  WWWS  ", "  WWWS  ", "  WWWS  ", "  cccs  "],
+    ),
+    (
+        Item::ToothSpear,
+        ["      WW", "     WWW", "    SWW ", "    bS  ", "   bB   ", "  bB    ", " bB     ", " b      "],
     ),
     (Item::Saddle, ["", " h    hh", " HhhhHH ", " HHHHHH ", " hHHHHh ", "  HHHH  ", "  h  h  ", "  bb bb "]),
     (Item::Fat, ["", "   WWW  ", "  WWcWW ", " WcWWWWc", " WWWWcWc", "  cWWWc ", "   ccc  ", ""]),
