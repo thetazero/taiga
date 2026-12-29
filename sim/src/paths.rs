@@ -820,9 +820,14 @@ impl Ground<'_> {
         let to = to.with_y(there.y());
         match self.treads.at(from) {
             Some(here) => self.strands((from, here), (to, there)),
-            // From where it has yet to dig, it's down to any ledge.
+            // From where it has yet to dig, it's down to any ledge. Straight down, that's from on top
+            // of what it digs through.
             None => {
                 let area = || self.treads.area(to);
+                let above = self.treads.column(from.x, from.z).iter().find(|spot| spot.y() > from.y);
+                let is_down = same((from.x, from.z), (to.x, to.z));
+                let above = above.filter(|on| is_down && (from.y..on.y()).all(|y| self.filled(from.with_y(y)) > 0.0));
+                let height = above.map_or(height, |on| on.height());
                 height - there.height() > self.gait.leaps && area().is_some_and(|area| self.ledges.is_ledge(area))
             }
         }
@@ -1007,7 +1012,7 @@ impl Animal {
 
     /// Get off a ledge that there's no other way from, if it's starving: where it falls the least, if it survives that. Returns whether
     /// there's one.
-    fn leaps_off(&mut self, world: &World, until: u32) -> bool {
+    fn leaps_off(&mut self, world: &World, until: u32, suits: impl Fn(IVec3) -> bool) -> bool {
         if !self.is_starving() || self.life.tame || self.kind.flies() {
             return false;
         }
@@ -1015,7 +1020,10 @@ impl Animal {
         let ground = Ground::new(world, &gait);
         let start = ground.start(self.pos, self.size().0).and_then(|start| ground.treads.area(start));
         let Some(ledge) = start.and_then(|start| ground.ledges.around(start, None)) else { return false };
-        let is_off = |p: IVec3| ground.treads.area(p).is_some_and(|area| !ledge.contains(&area));
+        // The sun would burn those of the dark.
+        let kind = self.kind;
+        let lands = |p: IVec3| !kind.lives_in_caves() || suits(p);
+        let is_off = |p: IVec3| ground.treads.area(p).is_some_and(|area| !ledge.contains(&area)) && lands(p);
         let reach = Reach::look(world, &gait, (self.pos, self.size().0), &PlaceSet::default(), AROUND_IT);
         let route = reach.and_then(|r| {
             // It floats in the snow at the edge, so it falls from higher up.
@@ -1034,7 +1042,7 @@ impl Animal {
             let cells = r.cells(to);
             // It looks again after each fall that may hurt, by the health it has left.
             let falls = cells.windows(2).find(|w| falls(w) as f32 >= SAFE_FALL).map(|w| w[1]);
-            let to = falls.or(cells.last().copied())?;
+            let to = falls.or(cells.last().copied()).filter(|p| lands(*p))?;
             Some(r.route(world, &gait, Aim::Anywhere, to, until))
         });
         let found = route.is_some();
@@ -1128,7 +1136,7 @@ impl Animal {
         if self.is_in_the_air() {
             return;
         }
-        if self.leaps_off(world, until) {
+        if self.leaps_off(world, until, &suits) {
             return;
         }
         let (gait, at) = (self.gait(), (self.pos, self.size().0));
@@ -1863,11 +1871,11 @@ mod tests {
         }
         let mut deer = Animal::at(Kind::Deer, center(on - IVec3::Z * 2));
         deer.food = 0.1;
-        assert!(deer.leaps_off(&sim.world, 100));
+        assert!(deer.leaps_off(&sim.world, 100, |_| true));
         let points = &deer.route.as_ref().unwrap().points;
         assert!(points.iter().any(|p| off(*p, on).y == -5), "{points:?}");
         deer.life.tame = true;
-        assert!(!deer.leaps_off(&sim.world, 100));
+        assert!(!deer.leaps_off(&sim.world, 100, |_| true));
     }
 
     #[test]
@@ -1880,15 +1888,15 @@ mod tests {
             let mut deer = Animal::at(Kind::Deer, center(on + IVec3::Y * snow));
             // It survives a bit over 8 blocks.
             (deer.food, deer.health) = (0.1, 40.0);
-            deer.leaps_off(&sim.world, 100)
+            deer.leaps_off(&sim.world, 100, |_| true)
         };
         assert_eq!([0, 3].map(leaps), [true, false]);
     }
 
     #[test]
     fn a_wolf_does_not_fall_on_its_prey_on_a_ledge() {
-        for is_under_snow in [false, true] {
-            let (mut sim, middle, on) = ledge(4, 12);
+        for (down, is_under_snow) in [(4, false), (4, true), (3, true)] {
+            let (mut sim, middle, on) = ledge(down, 12);
             if is_under_snow {
                 sim.world.put(middle + IVec3::new(2, -1, 0), Block::PackedSnow);
             }
@@ -1899,8 +1907,20 @@ mod tests {
                 let goals = || PlaceSet::from_iter([on - IVec3::X * 2]);
                 sim.finds_way(&mut wolf, Aim::Prey, (Through::Soft, false), goals) == Some(true)
             };
-            assert_eq!([0.1, 0.6].map(gets), [true, false], "{is_under_snow}");
+            assert_eq!([0.1, 0.6].map(gets), [true, false], "{down} {is_under_snow}");
         }
+    }
+
+    #[test]
+    fn a_starving_beetle_does_not_leap_out_into_the_sun() {
+        let leaps = |kind: Kind, suits: bool| {
+            let (sim, _, on) = ledge(3, 9);
+            let mut animal = Animal::at(kind, center(on));
+            animal.food = 0.1;
+            animal.leaps_off(&sim.world, 100, |_| suits)
+        };
+        assert_eq!([true, false].map(|suits| leaps(Kind::Beetle, suits)), [true, false]);
+        assert!(leaps(Kind::Deer, false), "others do");
     }
 
     #[test]
@@ -1947,7 +1967,7 @@ mod tests {
         let mut deer = Animal::at(Kind::Deer, center(on));
         // Enough for one of the two falls.
         (deer.food, deer.health) = (0.1, 100.0);
-        assert!(deer.leaps_off(&sim.world, 100));
+        assert!(deer.leaps_off(&sim.world, 100, |_| true));
         assert_eq!(off(deer.route.as_ref().and_then(Route::end).unwrap(), on).y, -10);
     }
 
