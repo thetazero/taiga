@@ -33,6 +33,7 @@ use crate::nests::lair_of_young;
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
 use crate::tally::Why;
+use crate::torus::off;
 use crate::world::Lookup;
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
@@ -519,7 +520,7 @@ impl<'a> Air<'a> {
         let (lo, hi) = self.cells(by);
         // It gets out of what it's partly in, like a slab that it stands on.
         let (low, high) = self.body.cells();
-        let is_in = |p: IVec3| p.cmpge(low).all() && p.cmple(high).all();
+        let is_in = |p: IVec3| off(p, low).cmpge(IVec3::ZERO).all() && off(p, high).cmple(IVec3::ZERO).all();
         cells_between(lo, hi).all(|p| is_in(p) || !self.blocks.at(p).is_none_or(stops_flight))
     }
 
