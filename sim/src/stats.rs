@@ -226,19 +226,11 @@ impl Sim {
         self.player.pos.xz() - from.xz()
     }
 
-    /// How much a stat of the player is of this, or altogether.
-    pub(crate) fn total(&self, stat: Stat, of: Option<&str>) -> f64 {
-        match stat {
-            Stat::Winters => self.winters.into(),
-            Stat::Died => self.times_died.into(),
-            _ => self.stats.total(stat, of),
-        }
-    }
-
     /// The player's stats, with those that are kept elsewhere.
     pub fn all_stats(&self) -> Stats {
         let mut stats = self.stats.clone();
-        [Stat::Winters, Stat::Died].into_iter().for_each(|stat| stats.add(stat, self.total(stat, None)));
+        stats.add(Stat::Winters, self.winters.into());
+        stats.add(Stat::Died, self.times_died.into());
         stats
     }
 }

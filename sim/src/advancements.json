@@ -2,7 +2,7 @@
   "announce": true,
   "advancements": [
     {"name": "Out for a walk", "when": [{"stat": "walked", "reaches": 1000}]},
-    {"name": "Hands off", "when": [{"stat": "crafted", "of": "stone pick", "reaches": 1}]},
+    {"name": "The right tool", "when": [{"stat": "crafted", "of": "stone pick", "reaches": 1}]},
     {"name": "First hunt", "when": [{"stat": "killed", "reaches": 1}]},
     {"name": "Gone fishing", "when": [{"stat": "caught", "reaches": 1}]},
     {"name": "Our daily bread", "when": [{"stat": "eaten", "of": "flatbread", "reaches": 1}]},

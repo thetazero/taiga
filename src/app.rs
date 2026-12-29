@@ -7,6 +7,7 @@ use crate::chat::Chat;
 use crate::clicks::Button;
 use crate::command::Command;
 use crate::controls::{self, Hold, On, Once, Presses, Source};
+use crate::feats;
 use crate::gpu_times::GpuTimes;
 use crate::graphics::Graphics;
 use crate::hud;
@@ -302,12 +303,18 @@ impl Screen {
             if let (Answer::Bed(bed), hud::Screen::Map(map)) = (&answer, &mut *mode) {
                 map.bed = *bed;
             }
+            if let hud::Screen::Feats(page) = mode {
+                page.learn(&answer);
+            }
             audio.learn(&answer, client);
         }
         if client.is_answered() {
             let mut questions = self.renderer.ask(client);
             if matches!(mode, hud::Screen::Map(_)) {
                 questions.push(Question::Bed);
+            }
+            if let hud::Screen::Feats(page) = mode {
+                questions.extend(page.ask());
             }
             questions.extend(audio.ask());
             client.ask(questions);
@@ -944,6 +951,12 @@ impl App {
         self.set_mode(hud::Screen::Map(Map::new(self.client.player.pos.raw(), cursor, self.settings)));
     }
 
+    /// See what the player has done.
+    fn open_feats(&mut self) {
+        let cursor = self.let_go();
+        self.set_mode(hud::Screen::Feats(feats::Page { cursor, ..Default::default() }));
+    }
+
     /// Name the tame animal that's looked at, if the right button is for that now. Returns whether it is.
     fn open_naming(&mut self) -> bool {
         let Some(naming) = hud::Naming::of(&self.client) else { return false };
@@ -1086,6 +1099,11 @@ impl App {
                     map.zoom(&layout, by);
                 }
             }
+            hud::Screen::Feats(page) => {
+                if let Some(screen) = &self.screen {
+                    page.scroll((screen.config.width, screen.config.height), by);
+                }
+            }
             hud::Screen::Menu(menu) => {
                 menu.scroll(by);
                 // There's another world under the cursor now.
@@ -1199,6 +1217,7 @@ impl App {
                     map.move_cursor(&layout, to);
                 }
             }
+            hud::Screen::Feats(page) => page.cursor = to,
             _ => {}
         }
     }
@@ -1387,6 +1406,7 @@ impl App {
         let is_open = match self.mode {
             hud::Screen::Inventory(_)
             | hud::Screen::Map(_)
+            | hud::Screen::Feats(_)
             | hud::Screen::Naming(_)
             | hud::Screen::Writing(_)
             | hud::Screen::Command(_) => true,
@@ -1554,6 +1574,7 @@ impl App {
             Once::Close => self.play(),
             Once::Pause => self.pause(),
             Once::OpenMap if can_open => self.open_map(),
+            Once::OpenFeats if can_open => self.open_feats(),
             // They're out: there's nothing to do but wait, and talk.
             Once::GoOn if is_out => self.open_chat(),
             _ if is_out => {}
@@ -1574,7 +1595,7 @@ impl App {
             Once::Throw => self.throw(),
             Once::Digit(i) => self.digit(i),
             Once::GetOut => self.client.act(Action::GetOut),
-            Once::OpenMap | Once::Spectate | Once::OpenInventory => {}
+            Once::OpenMap | Once::OpenFeats | Once::Spectate | Once::OpenInventory => {}
         }
     }
 }

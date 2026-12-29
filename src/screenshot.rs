@@ -562,6 +562,7 @@ impl Options {
                         }
                         "inventory" => Screen::Inventory(Open::default()),
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO, Settings::default())),
+                        "feats" => Screen::Feats(staging::some_feats()),
                         // Of what's looked at.
                         "naming" => Screen::Naming(Naming::default()),
                         // The sign that's looked at.
@@ -1566,6 +1567,7 @@ fn some_chat() -> Vec<Said> {
         event("A bear killed Bo."),
         event("Wolves killed a tame deer."),
         event("Ida left."),
+        event("Zoë earned an advancement: Copper Age"),
     ]
 }
 

@@ -123,6 +123,13 @@ impl WrittenOne {
     }
 }
 
+impl Advancement {
+    /// Whether that's enough for it.
+    pub fn is_reached(&self, stats: &Stats) -> bool {
+        self.when.iter().all(|goal| stats.total(goal.stat, goal.of.as_deref()) >= goal.reaches)
+    }
+}
+
 impl Default for Advancements {
     fn default() -> Self {
         static ALL: LazyLock<Advancements> =
@@ -186,10 +193,9 @@ impl Sim {
 
     /// Give the player what they've earned by now.
     pub(crate) fn earn(&mut self) {
-        let all = self.advancements.clone();
-        for new in all.all() {
-            let is_reached = |goal: &Goal| self.total(goal.stat, goal.of.as_deref()) >= goal.reaches;
-            if self.earned.contains(&new.name) || !new.when.iter().all(is_reached) {
+        let (all, stats) = (self.advancements.clone(), self.all_stats());
+        for new in all.all().iter().filter(|new| new.is_reached(&stats)) {
+            if self.earned.contains(&new.name) {
                 continue;
             }
             self.earned.insert(new.name.clone());

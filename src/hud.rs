@@ -4,6 +4,7 @@ use crate::book::Book;
 use crate::chat::Chat;
 use crate::clicks::Clicks;
 use crate::command::Command;
+use crate::feats;
 use crate::figure;
 use crate::map::{self, Map};
 use crate::menu::{Menu, Page};
@@ -46,6 +47,7 @@ pub enum Screen {
     Menu(Menu),
     Inventory(Open),
     Map(Map),
+    Feats(feats::Page),
     Naming(Naming),
     Writing(Writing),
     Command(Command),
@@ -337,7 +339,7 @@ pub fn paint(
     }
     time_and_air(&mut ui, sim);
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
-    if has_body && !matches!(screen, Screen::Map(_)) {
+    if has_body && !matches!(screen, Screen::Map(_) | Screen::Feats(_)) {
         hotbar(&mut ui, seen, &layout, open, stored.is_none());
     }
     if let Some((block, stored)) = stored {
@@ -361,6 +363,7 @@ pub fn paint(
     match screen {
         // What's open would cover it, or be covered.
         Screen::Map(_) => {}
+        Screen::Feats(page) => page.paint(&mut ui),
         Screen::Playing => chat.paint(&mut ui, None),
         Screen::Chat(typed) => chat.paint(&mut ui, Some(typed)),
         Screen::Naming(naming) => naming.paint(&mut ui),
