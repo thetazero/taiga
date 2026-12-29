@@ -84,12 +84,12 @@ impl Scene {
             }
             Way::Retort => return Self::forge(Block::Retort),
             Way::Cast => return Self::forge(Block::Cast),
-            Way::Sheep => animals::standing(Kind::Sheep, None),
+            Way::Sheep => facing(Kind::Sheep, None),
             Way::Deer => {
-                let mut out = animals::standing(Kind::Deer, None);
+                let mut out = facing(Kind::Deer, None);
                 let beside = Vec3::new(1.1, 0.0, 0.3);
                 out.extend(
-                    animals::standing(Kind::Deer, Some(0.55))
+                    facing(Kind::Deer, Some(0.55))
                         .into_iter()
                         .map(|v| Vertex { pos: (Vec3::from(v.pos) + beside).to_array(), ..v }),
                 );
@@ -160,6 +160,12 @@ impl Scene {
         }
         seen_through(ui, &self.front);
     }
+}
+
+/// An animal that faces whoever looks. A young one is this big, next to a grown one.
+fn facing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
+    let turned = |v: Vertex| Vertex { pos: [-v.pos[0], v.pos[1], -v.pos[2]], ..v };
+    animals::standing(kind, young).into_iter().map(turned).collect()
 }
 
 /// From the front, a bit from above and from the right.
