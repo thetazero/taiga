@@ -6,10 +6,10 @@ use crate::caves;
 use crate::coal;
 use crate::copper;
 use crate::craters;
-use crate::dungeons;
 use crate::giants;
 use crate::iron;
 use crate::lakes::Lake;
+use crate::mines;
 use crate::mountains::{self, Mountain};
 use crate::plan::{SHORES, bend, plan};
 use crate::rivers::{self, Lies, Tier};
@@ -1083,7 +1083,7 @@ pub(crate) fn usual_tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Tree, i
     if chance > 0.95 {
         return None;
     }
-    if caves::opens_at(seed, x, z) || dungeons::stands_at(seed, x, z) {
+    if caves::opens_at(seed, x, z) || mines::stands_at(seed, x, z) {
         return None;
     }
     let y = ground(seed, x, z);
@@ -1374,7 +1374,7 @@ pub fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVec3>, Bl
     let lies = |&IVec3 { x, z, .. }: &IVec3| {
         let (top, block) = top(seed, x, z);
         let soft = block.earth().is_some();
-        top == y && soft && !by_water(seed, x, z) && !caves::opens_at(seed, x, z) && !dungeons::stands_at(seed, x, z)
+        top == y && soft && !by_water(seed, x, z) && !caves::opens_at(seed, x, z) && !mines::stands_at(seed, x, z)
     };
     if !cells.iter().all(lies) {
         return None;

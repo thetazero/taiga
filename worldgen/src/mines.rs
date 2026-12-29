@@ -1,0 +1,747 @@
+//! Old mines: a way into a hillside, down to rooms where miners lived and smelted, and tunnels from there that follow the ore
+//! there is. There are none where players start, and the farther north, the more there are.
+//!
+//! What's in them is only blocks, like all of the land. A miner rises from each heap of bones, and what's in an old chest is
+//! decided as it's opened: so what's cleared stays cleared, and nobody has to remember it.
+
+use crate::boulders;
+use crate::caves;
+use crate::depths;
+use crate::generate::{bare_ground, is_wet};
+use crate::{coal, copper, iron};
+use glam::{IVec2, IVec3, Vec3Swizzles};
+use std::sync::{Arc, Mutex, OnceLock};
+use taiga_matter::Block;
+use taiga_matter::block::WAYS;
+use taiga_matter::chunk::{Chunk, ChunkPos, SIZE, all_columns};
+use taiga_matter::hash::{HashMap, HashSet};
+use taiga_matter::latitude::latitude;
+use taiga_matter::noise::{Random, place_hash, place_hash01, smoothstep};
+use taiga_matter::torus::{self, AROUND};
+
+/// There's at most one in each square cell this wide.
+const CELL: i32 = 800;
+const _: () = assert!(AROUND % CELL == 0);
+/// How likely one is planned in a cell in the farthest north, and between which latitudes that goes up from nothing. Where the
+/// ground doesn't fit, there's none after all.
+const MOST: f32 = 0.9;
+const NORTH: [f32; 2] = [0.15, 0.95];
+/// How many places in a cell are tried. Most aren't by a hillside, which is quickly told.
+const TRIES: usize = 150;
+/// How far one reaches from its mouth, at most, along x and z.
+const REACH: i32 = 96;
+
+/// How far it goes into the hill before it goes down, how much higher than its floor the ground is by then, and how uneven it
+/// may be in front of it: they made that level.
+const LEVEL: i32 = 9;
+const UPHILL: i32 = 5;
+const UNEVEN: i32 = 2;
+/// How far nothing grows around the mouth.
+const CLEAR: i32 = 8;
+/// How deep the floor of the rooms is under the ground at the mouth, and how high up it is at least: over the galleries of deep
+/// caves.
+const DEEP: i32 = 12;
+const LOWEST: i32 = 45;
+/// How much ground there is over the roofs, at least.
+const COVER: i32 = 2;
+
+/// How far apart the middles of rooms are, how far their walls are from there, and how high they are.
+const APART: i32 = 16;
+const ROOMS: [i32; 2] = [4, 6];
+const HIGH: i32 = 4;
+/// The same of passages, which are three wide.
+const NARROW: i32 = 1;
+const LOW: i32 = 3;
+/// How far apart the props in them are.
+const PROPS: i32 = 4;
+/// How many rooms there are, how likely two that are next to each other have a passage more than they need, and how often it's
+/// tried to add one.
+const COUNT: [usize; 2] = [6, 9];
+const LOOPS: f32 = 0.25;
+const ADDS: usize = 80;
+
+/// How many tunnels go after ore, how long each is, and how much ore is seen in all of them together, at least: nobody dug
+/// where there's none.
+const TUNNELS: usize = 5;
+const LONG: [i32; 2] = [10, 26];
+const WORTH_IT: usize = 12;
+
+/// How likely each room has so many miners, from none on, and how many wait at the end of a tunnel.
+const GUARDS: [f32; 3] = [0.2, 0.5, 0.3];
+const DIGGERS: usize = 2;
+/// How much of the floors is rubble, and how likely each block of the roof of the hut is gone.
+const RUBBLE: f32 = 0.12;
+const RUINED: f32 = 0.55;
+
+/// What a room was for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Use {
+    Hall,
+    Quarters,
+    Kitchen,
+    Smelter,
+    Stores,
+}
+
+/// By how far they are from the way in. Any more are quarters.
+const USES: [Use; 6] = [Use::Hall, Use::Quarters, Use::Kitchen, Use::Smelter, Use::Stores, Use::Quarters];
+
+pub struct Mine {
+    /// Where to stand in front of it, and where it goes into the hill.
+    pub door: IVec3,
+    pub mouth: IVec3,
+    /// What it's made of, by x and z, with the air in it.
+    blocks: HashMap<(i32, i32), Vec<(i32, Block)>>,
+}
+
+/// How likely one is planned in a cell with its middle at this z.
+fn chance(z: i32) -> f32 {
+    MOST * smoothstep(NORTH[0], NORTH[1], -latitude(z as f32))
+}
+
+/// Those that may reach into a square, given its lowest corner and its width. Each stays in its own cell.
+pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Arc<Mine>> {
+    let cells = |v: i32| v.div_euclid(CELL)..=(v + width - 1).div_euclid(CELL);
+    cells(x).flat_map(|cx| cells(z).map(move |cz| (cx, cz))).filter_map(|(cx, cz)| in_cell(seed, cx, cz)).collect()
+}
+
+/// Whether what grows here would be in the way of its mouth.
+pub(crate) fn stands_at(seed: u32, x: i32, z: i32) -> bool {
+    let is_close = |d: &Arc<Mine>| (d.mouth.x - x).abs().max((d.mouth.z - z).abs()) <= CLEAR;
+    near(seed, x, z, 1).iter().any(is_close)
+}
+
+/// The one in a cell, if there is one. Finding out takes a while, so all threads share it.
+fn in_cell(seed: u32, cell_x: i32, cell_z: i32) -> Option<Arc<Mine>> {
+    let corner = IVec2::new(cell_x, cell_z) * CELL;
+    // Most of the world has none, so that's told first.
+    if place_hash01(seed ^ 0x314E, corner.x, corner.y) >= chance(corner.y + CELL / 2) {
+        return None;
+    }
+    const MOST_KEPT: usize = 128;
+    type Found = HashMap<(u32, i32, i32), Arc<OnceLock<Option<Arc<Mine>>>>>;
+    static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+    let slot = {
+        let mut found = FOUND.lock().unwrap();
+        let found = found.get_or_insert_default();
+        if found.len() > MOST_KEPT {
+            found.clear();
+        }
+        found.entry((seed, cell_x, cell_z)).or_default().clone()
+    };
+    let find = || {
+        let laps = torus::laps(corner.x, corner.y);
+        if laps != IVec2::ZERO {
+            let there = in_cell(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?;
+            return Some(Arc::new(there.moved(laps)));
+        }
+        let mut random = Random(place_hash(seed ^ 0x314F, corner.x, corner.y));
+        (0..TRIES).find_map(|_| {
+            let mut along = || random.between(REACH as f32, (CELL - REACH) as f32) as i32;
+            let at = corner + IVec2::new(along(), along());
+            Builder::new(seed, at, random.clone())?.build().map(Arc::new)
+        })
+    };
+    slot.get_or_init(find).clone()
+}
+
+fn random_up_to(random: &mut Random, count: usize) -> usize {
+    ((random.next() * count as f32) as usize).min(count - 1)
+}
+
+fn random_in(random: &mut Random, [least, most]: [usize; 2]) -> usize {
+    least + random_up_to(random, most - least + 1)
+}
+
+impl Mine {
+    /// How it's seen from some other way around the world.
+    fn moved(&self, by: IVec2) -> Self {
+        let by3 = IVec3::new(by.x, 0, by.y);
+        let blocks = self.blocks.iter().map(|(&(x, z), column)| ((x + by.x, z + by.y), column.clone()));
+        Self { door: self.door + by3, mouth: self.mouth + by3, blocks: blocks.collect() }
+    }
+
+    /// Put what's in a chunk of it there. `tops` are how high the ground is in each column, which is as high as its roof or
+    /// floor under the sky after that.
+    pub(crate) fn lay(&self, chunk: &mut Chunk, pos: ChunkPos, tops: &mut [i32]) {
+        for (cx, cz) in all_columns() {
+            let Some(column) = self.blocks.get(&(pos.x * SIZE + cx, pos.z * SIZE + cz)) else { continue };
+            column.iter().for_each(|&(y, block)| chunk.lay(cx, y, cz, block));
+            let top = &mut tops[(cx * SIZE + cz) as usize];
+            while *top > 0 && !chunk.get(cx, *top, cz).is_solid() {
+                *top -= 1;
+            }
+        }
+    }
+
+    /// Where there are blocks like this.
+    pub fn find(&self, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
+        let cells = self.blocks.iter().flat_map(|(&(x, z), column)| column.iter().map(move |&(y, b)| (x, y, z, b)));
+        let mut found: Vec<_> = cells.filter(|c| is(c.3)).map(|(x, y, z, _)| IVec3::new(x, y, z)).collect();
+        found.sort_by_key(|p| (p.x, p.y, p.z));
+        found
+    }
+}
+
+struct Room {
+    at: IVec2,
+    /// From its middle to its walls.
+    half: i32,
+    /// To how many others there's a passage.
+    links: usize,
+}
+
+/// One that goes after ore.
+struct Tunnel {
+    from: IVec2,
+    way: IVec2,
+    long: i32,
+}
+
+struct Builder {
+    seed: u32,
+    random: Random,
+    mouth: IVec2,
+    /// Into the hill.
+    way: IVec2,
+    /// The y of the ground at the mouth, and of the floors of rooms.
+    ground: i32,
+    floor: i32,
+    rooms: Vec<Room>,
+    /// Which of those have a passage between them.
+    links: Vec<[usize; 2]>,
+    tunnels: Vec<Tunnel>,
+    blocks: HashMap<IVec3, Block>,
+}
+
+impl Builder {
+    /// If it's at the foot of a hillside.
+    fn new(seed: u32, mouth: IVec2, random: Random) -> Option<Self> {
+        let ground = bare_ground(seed, mouth.x, mouth.y);
+        if ground + 1 - DEEP < LOWEST {
+            return None;
+        }
+        let up = |way: &IVec2| bare_ground(seed, mouth.x + way.x * LEVEL, mouth.y + way.y * LEVEL);
+        let way = WAYS.map(|way| way.xz()).into_iter().max_by_key(up)?;
+        let floor = ground + 1 - DEEP;
+        let over = |along: i32, aside: i32| {
+            let at = mouth + way * along + way.perp() * aside;
+            bare_ground(seed, at.x, at.y) - ground
+        };
+        if over(LEVEL, 0) < UPHILL || over(-3, 0).abs() > UNEVEN {
+            return None;
+        }
+        let covered = [-NARROW - 1, NARROW + 1].iter().all(|&side| over(LEVEL, side) >= UPHILL);
+        let mut front = (-5..=0).flat_map(|a| (-NARROW - 1..=NARROW + 1).map(move |b| (a, b)));
+        let is_free = |p: IVec2| !is_wet(seed, p.x, p.y) && boulders::at(seed, p.x, p.y).is_none();
+        if !covered
+            || !front.all(|(along, aside)| over(along, aside).abs() <= UNEVEN)
+            || !square(mouth, CLEAR).step_by(2).all(is_free)
+            || caves::opens_near(seed, mouth.x, mouth.y, CLEAR as f32)
+        {
+            return None;
+        }
+        let (rooms, links, tunnels, blocks) = (Vec::new(), Vec::new(), Vec::new(), HashMap::default());
+        Some(Self { seed, random, mouth, way, ground, floor, rooms, links, tunnels, blocks })
+    }
+
+    /// Whether there's enough ground over something with walls this far from its middle, and a roof this high up.
+    fn is_covered(&self, at: IVec2, half: i32, roof: i32) -> bool {
+        let is_under = |p: IVec2| bare_ground(self.seed, p.x, p.y) >= roof + COVER && !is_wet(self.seed, p.x, p.y);
+        square(at, half).step_by(3).all(is_under)
+    }
+
+    fn build(mut self) -> Option<Mine> {
+        let hollows = self.hollows_around();
+        // The stairs end in front of the first room.
+        let half = random_in(&mut self.random, ROOMS.map(|v| v as usize)) as i32;
+        let first = self.mouth + self.way * (LEVEL + DEEP + half + 1);
+        let stands = (LEVEL..LEVEL + DEEP).all(|k| {
+            let at = self.mouth + self.way * k;
+            self.is_covered(at, NARROW + 1, self.step_at(k) + LOW + 1)
+                && square(at, NARROW + 1).all(|p| !hollows.contains(&(p.x, p.y)))
+        });
+        if !stands || !self.fits(first, half, &hollows) {
+            return None;
+        }
+        self.rooms.push(Room { at: first, half, links: 1 });
+        self.add_rooms(&hollows);
+        if self.rooms.len() < COUNT[0] || !self.follow_ore(&hollows) {
+            return None;
+        }
+        for i in 0..self.rooms.len() {
+            let Room { at, half, .. } = self.rooms[i];
+            self.hollow_out(at - half, at + half, self.floor, HIGH);
+        }
+        for [a, b] in self.links.clone() {
+            let [a, b] = [self.rooms[a].at, self.rooms[b].at];
+            let way = (b - a).signum();
+            self.dig(a, way, (b - a).abs().max_element(), true);
+        }
+        for i in 0..self.tunnels.len() {
+            let Tunnel { from, way, long } = self.tunnels[i];
+            self.dig(from, way, long, false);
+        }
+        self.build_way_in();
+        self.build_hut();
+        self.furnish();
+        let to3 = |p: IVec2| IVec3::new(p.x, self.ground + 1, p.y);
+        let (door, mouth) = (to3(self.mouth - self.way * 3), to3(self.mouth));
+        let mut blocks: HashMap<_, Vec<_>> = HashMap::default();
+        for (p, block) in self.blocks {
+            blocks.entry((p.x, p.z)).or_default().push((p.y, block));
+        }
+        blocks.values_mut().for_each(|column| column.sort_unstable_by_key(|c| c.0));
+        Some(Mine { door, mouth, blocks })
+    }
+
+    /// The y of the floor's top block, so far along from the mouth.
+    fn step_at(&self, along: i32) -> i32 {
+        (self.ground - (along - LEVEL).max(0)).max(self.floor - 1)
+    }
+
+    /// How much ore there is right around a column at the height of the rooms.
+    fn ore_at(&self, at: IVec2) -> usize {
+        let (x, z) = (at.x, at.y);
+        let top = self.floor + LOW;
+        let all =
+            [iron::ore(self.seed, x, z, top), copper::ore(self.seed, x, z, top), coal::seams(self.seed, x, z, top)];
+        all.iter().flatten().filter(|y| (self.floor..top).contains(y)).count()
+    }
+
+    /// Pick where tunnels go: where the most ore is seen in their walls, and in what was dug out. Returns whether there's enough.
+    fn follow_ore(&mut self, hollows: &HashSet<(i32, i32)>) -> bool {
+        let mut known: HashMap<IVec2, usize> = HashMap::default();
+        let mut found = Vec::new();
+        for (i, way) in (0..self.rooms.len()).flat_map(|i| WAYS.map(|way| (i, way.xz()))) {
+            let Room { at, half, .. } = self.rooms[i];
+            let is_free = |p: IVec2| {
+                let mut rooms = self.rooms.iter().enumerate();
+                let off = p - self.mouth;
+                let by_stairs = off.dot(self.way) < LEVEL + DEEP && off.dot(self.way.perp()).abs() < 2 * NARROW + 3;
+                !by_stairs && rooms.all(|(j, r)| j == i || (r.at - p).abs().max_element() > r.half + NARROW + 1)
+            };
+            let (mut seen, mut best) = (0, (0, 0));
+            for along in half + 1..=half + LONG[1] {
+                let p = at + way * along;
+                if !is_free(p) || !self.fits(p, NARROW + 1, hollows) {
+                    break;
+                }
+                let across = (-NARROW - 1..=NARROW + 1).map(|side| p + way.perp() * side);
+                let here: usize = across.map(|p| *known.entry(p).or_insert_with(|| self.ore_at(p))).sum();
+                seen += here;
+                // They gave up where it ended.
+                if here > 0 && along >= half + LONG[0] {
+                    best = (seen, along);
+                }
+            }
+            found.push((best.0, i, Tunnel { from: at, way, long: best.1 }));
+        }
+        found.retain(|f| f.0 > 0);
+        found.sort_by_key(|f| std::cmp::Reverse(f.0));
+        found.truncate(TUNNELS);
+        let worth_it = found.iter().map(|f| f.0).sum::<usize>() >= WORTH_IT;
+        self.tunnels = found.into_iter().map(|f| f.2).collect();
+        worth_it
+    }
+
+    /// The columns around that are hollow at the height of its rooms: their walls would be in the way there.
+    fn hollows_around(&self) -> HashSet<(i32, i32)> {
+        let (corner, width) = (self.mouth - REACH, 2 * REACH);
+        let is_in_way = |[low, high]: [i32; 2]| low <= self.floor + HIGH + 1 && high >= self.floor - 1;
+        let caves = caves::near(self.seed, corner.x, corner.y, width);
+        let caves = caves.iter().flat_map(|c| c.hollows.iter().map(|(&at, h)| (at, [h.floor, h.ceiling])));
+        let deep = depths::near(self.seed, corner.x, corner.y, width);
+        let deep =
+            deep.iter().flat_map(|s| s.hollows.iter().flat_map(|(&at, spans)| spans.iter().map(move |&s| (at, s))));
+        caves.chain(deep).filter(|(_, span)| is_in_way(*span)).map(|(at, _)| at).collect()
+    }
+
+    fn fits(&self, at: IVec2, half: i32, hollows: &HashSet<(i32, i32)>) -> bool {
+        let off = (at - self.mouth).abs().max_element();
+        off + half + 1 < REACH
+            && self.is_covered(at, half, self.floor + HIGH)
+            && square(at, half + 1).all(|p| !hollows.contains(&(p.x, p.y)))
+    }
+
+    /// Each next to one that there is, on a grid.
+    fn add_rooms(&mut self, hollows: &HashSet<(i32, i32)>) {
+        let wanted = random_in(&mut self.random, COUNT);
+        for _ in 0..ADDS {
+            if self.rooms.len() >= wanted {
+                break;
+            }
+            let from = random_up_to(&mut self.random, self.rooms.len());
+            let way = WAYS[random_up_to(&mut self.random, WAYS.len())].xz();
+            let half = random_in(&mut self.random, ROOMS.map(|v| v as usize)) as i32;
+            let at = self.rooms[from].at + way * APART;
+            // Nor under the stairs.
+            let is_back = (at - self.mouth).dot(self.way) < LEVEL + DEEP + half;
+            let between = self.rooms[from].at + way * APART / 2;
+            let is_free = self.rooms.iter().all(|r| r.at != at);
+            if !is_back && is_free && self.fits(at, half, hollows) && self.fits(between, NARROW + 1, hollows) {
+                self.rooms.push(Room { at, half, links: 0 });
+                self.link(from, self.rooms.len() - 1);
+            }
+        }
+        for (a, b) in (0..self.rooms.len()).flat_map(|a| (0..a).map(move |b| (a, b))) {
+            let [at, to] = [self.rooms[a].at, self.rooms[b].at];
+            let is_beside = (at - to).abs().element_sum() == APART && !self.links.contains(&[b, a]);
+            if is_beside && self.random.next() < LOOPS && self.fits((at + to) / 2, NARROW + 1, hollows) {
+                self.link(b, a);
+            }
+        }
+    }
+
+    fn link(&mut self, a: usize, b: usize) {
+        self.links.push([a, b]);
+        self.rooms[a].links += 1;
+        self.rooms[b].links += 1;
+    }
+
+    /// Put something somewhere, unless it's hollow already.
+    fn wall(&mut self, p: IVec3, block: Block) {
+        self.blocks.entry(p).or_insert(block);
+    }
+
+    /// Air from one corner to the other, without the walls, that are on the edge of that, and a floor and a roof.
+    fn hollow_out(&mut self, from: IVec2, to: IVec2, floor: i32, high: i32) {
+        for (x, z) in (from.x..=to.x).flat_map(|x| (from.y..=to.y).map(move |z| (x, z))) {
+            let is_wall = x == from.x || x == to.x || z == from.y || z == to.y;
+            for y in floor - 1..=floor + high {
+                let p = IVec3::new(x, y, z);
+                if is_wall || y < floor || y == floor + high {
+                    self.wall(p, Block::StoneBricks);
+                } else {
+                    self.blocks.insert(p, Block::Air);
+                }
+            }
+        }
+    }
+
+    /// A cell so far along the way from the mouth, so far to the side, and this high.
+    fn cell(&self, along: i32, aside: i32, y: i32) -> IVec3 {
+        let at = self.mouth + self.way * along + self.way.perp() * aside;
+        IVec3::new(at.x, y, at.y)
+    }
+
+    /// A passage through the rock, propped up with wood, from the middle of a room: what's in its way stays as it is, but for the
+    /// rock. One with rails has them all along.
+    fn dig(&mut self, from: IVec2, way: IVec2, long: i32, railed: bool) {
+        let rails = Block::Rails.turned(IVec3::new(way.x, 0, way.y));
+        for along in 0..=long {
+            for aside in -NARROW..=NARROW {
+                let at = from + way * along + way.perp() * aside;
+                let in_room = self.rooms.iter().any(|r| (r.at - at).abs().max_element() < r.half);
+                if in_room {
+                    continue;
+                }
+                for y in 0..LOW {
+                    self.blocks.insert(IVec3::new(at.x, self.floor + y, at.y), Block::Air);
+                }
+                let gone = self.random.next() < RUBBLE;
+                self.wall(IVec3::new(at.x, self.floor - 1, at.y), if gone { Block::Gravel } else { Block::Stone });
+                // The end of the line is where they stopped.
+                if aside == 0 && (railed || along < long - 2) {
+                    self.blocks.insert(IVec3::new(at.x, self.floor, at.y), rails);
+                }
+                if along % PROPS == 2 && along < long {
+                    self.prop(IVec3::new(at.x, self.floor, at.y), way, aside);
+                }
+            }
+        }
+    }
+
+    /// A part of a frame of wood around a passage that goes this way: posts at its sides, and a beam over it, in what would be rock.
+    fn prop(&mut self, p: IVec3, way: IVec2, aside: i32) {
+        let across = way.perp();
+        self.blocks.insert(p + IVec3::Y * LOW, Block::DeadLog.turned(IVec3::new(across.x, 0, across.y)));
+        if aside.abs() == NARROW {
+            let out = IVec3::new(across.x, 0, across.y) * aside.signum();
+            (0..=LOW).for_each(|y| _ = self.blocks.insert(p + out + IVec3::Y * y, Block::DeadLog));
+        }
+    }
+
+    /// In from the hillside, level at first, and then down to the first room.
+    fn build_way_in(&mut self) {
+        // They go up towards the light.
+        let up = IVec3::new(-self.way.x, 0, -self.way.y);
+        let turned = WAYS.iter().position(|&way| way == up).unwrap_or(0);
+        let stairs = Block::StoneStairs.plus(turned as u8);
+        for along in -5..=LEVEL + DEEP + 1 {
+            let step = self.step_at(along);
+            for aside in -NARROW..=NARROW {
+                let floor = self.cell(along, aside, step);
+                let goes_down = along > LEVEL && step >= self.floor;
+                self.blocks.insert(floor, if goes_down { stairs } else { Block::Gravel });
+                (1..=1 + UNEVEN).for_each(|down| self.wall(floor - IVec3::Y * down, Block::Stone));
+                let high = if along < 0 { LOW + 2 } else { LOW + i32::from(goes_down) };
+                for y in 1..=high {
+                    self.blocks.insert(floor + IVec3::Y * y, Block::Air);
+                }
+                if (0..LEVEL).contains(&along) && along % 3 == 0 {
+                    self.prop(floor + IVec3::Y, self.way, aside);
+                }
+                if aside == 0 && (-1..LEVEL).contains(&along) {
+                    let rails = Block::Rails.turned(up);
+                    self.blocks.insert(floor + IVec3::Y, rails);
+                }
+            }
+        }
+        // It's seen at night, too, and that something is still in there.
+        let lamp = self.cell(LEVEL - 1, NARROW, self.ground + 1);
+        self.blocks.insert(lamp, Block::PaleLantern);
+        // What they dug out lies beside it.
+        let (heap, high) = (self.cell(-4, -6, 0), 3);
+        for off in square(IVec2::ZERO, high) {
+            let at = heap.xz() + off;
+            let over = high - off.abs().element_sum() + i32::from(self.random.next() < 0.3);
+            let ground = bare_ground(self.seed, at.x, at.y);
+            for y in ground + 1..=ground + over.max(0) {
+                let block = if self.random.next() < 0.7 { Block::Gravel } else { Block::Stone };
+                self.blocks.insert(IVec3::new(at.x, y, at.y), block);
+            }
+        }
+    }
+
+    /// The hut in front of it, of which half has fallen in. It's left out where the ground is too steep.
+    fn build_hut(&mut self) {
+        const HALF: i32 = 2;
+        const WALLS: i32 = 3;
+        let middle = self.cell(-4, 6, 0).xz();
+        if !square(middle, HALF).all(|p| (bare_ground(self.seed, p.x, p.y) - self.ground).abs() <= UNEVEN) {
+            return;
+        }
+        for off in square(IVec2::ZERO, HALF) {
+            let at = middle + off;
+            let sides = off.abs().cmpeq(IVec2::splat(HALF));
+            // Its door is to the way in, where that's not uphill.
+            let is_door = off == -self.way.perp() * HALF;
+            let leans = off.dot(self.way.perp());
+            // The far side fell in.
+            let high = if leans > 0 { WALLS - leans - i32::from(self.random.next() < 0.5) } else { WALLS };
+            for y in self.ground - UNEVEN..=self.ground + WALLS + 1 {
+                let up = y - self.ground;
+                let block = match up {
+                    ..=0 => Block::DeadPlanks,
+                    _ if sides.all() && up <= high => Block::DeadLog,
+                    _ if sides.any() && up <= high && !(is_door && up <= 2) => Block::DeadPlanks,
+                    _ if up == WALLS + 1 && leans <= 0 && (sides.any() || self.random.next() >= RUINED) => {
+                        Block::DeadPlanks
+                    }
+                    _ => Block::Air,
+                };
+                self.blocks.insert(IVec3::new(at.x, y, at.y), block);
+            }
+        }
+    }
+
+    /// Put something on the floor of a room, so far from its middle, if nothing's there yet.
+    fn put(&mut self, at: IVec2, block: Block) -> bool {
+        let p = IVec3::new(at.x, self.floor, at.y);
+        let is_free = self.blocks.get(&p) == Some(&Block::Air);
+        let has_floor = self.blocks.get(&(p - IVec3::Y)).is_some_and(|b| b.is_solid());
+        if is_free && has_floor {
+            self.blocks.insert(p, block);
+        }
+        is_free && has_floor
+    }
+
+    /// What's left of what they lived with, and of them.
+    fn furnish(&mut self) {
+        let floors: Vec<_> = self.rooms.iter().flat_map(|r| square(r.at, r.half - 1)).collect();
+        for at in floors {
+            if self.random.next() < RUBBLE {
+                self.blocks.insert(IVec3::new(at.x, self.floor - 1, at.y), Block::Gravel);
+            }
+        }
+        let first = self.rooms[0].at;
+        let mut near: Vec<usize> = (0..self.rooms.len()).collect();
+        near.sort_by_key(|&i| ((self.rooms[i].at - first).abs().element_sum(), i));
+        for (n, i) in near.into_iter().enumerate() {
+            let used = USES.get(n).copied().unwrap_or(Use::Quarters);
+            let Room { at, half, .. } = self.rooms[i];
+            // The middle, and the ways from there to its sides, stay free.
+            let corners = [IVec2::new(1, 1), IVec2::new(-1, 1), IVec2::new(-1, -1), IVec2::new(1, -1)];
+            let far = half - 1;
+            match used {
+                Use::Hall => {
+                    self.put(at + corners[0] * far, Block::DeadTable);
+                    self.light(at + corners[2] * far);
+                }
+                Use::Quarters => {
+                    for corner in corners {
+                        self.put_bed(at + corner * far, IVec3::new(corner.x, 0, 0));
+                    }
+                    self.put(at + corners[0] * 2, Block::DeadTable);
+                    self.put(at + corners[2] * 2, Block::OldChest);
+                }
+                Use::Kitchen => {
+                    if self.put(at + corners[0] * far, Block::Campfire) {
+                        self.over(at + corners[0] * far, 1, Block::DeadRack);
+                    }
+                    self.put(at + corners[1] * far, Block::Pot);
+                    self.put(at + corners[2] * 2, Block::DeadTable);
+                    self.put(at + corners[2] * 2 - IVec2::X, Block::DeadChair.put_to(IVec3::NEG_X));
+                    self.put(at + corners[3] * far, Block::DeadTable);
+                }
+                Use::Smelter => {
+                    self.put_forge(at + corners[0] * (far - 1), -corners[0].y, Block::Cast, true);
+                    self.put_forge(at + corners[2] * (far - 1), -corners[2].y, Block::Retort, false);
+                    self.light(at + corners[1] * far);
+                }
+                Use::Stores => {
+                    self.put(at + corners[0] * far, Block::OldChest);
+                    self.put(at + corners[2] * far, Block::OldChest);
+                    for (corner, block) in [(corners[1], Block::DeadPlanks), (corners[3], Block::DeadLog)] {
+                        for off in [IVec2::ZERO, IVec2::new(-corner.x, 0), IVec2::new(0, -corner.y)] {
+                            self.put(at + corner * far + off, block);
+                        }
+                        self.over(at + corner * far, 1, block);
+                    }
+                }
+            }
+            let luck = self.random.next();
+            let up_to = GUARDS.iter().scan(0.0, |sum, share| {
+                *sum += share;
+                Some(*sum)
+            });
+            let guards = up_to.take_while(|sum| luck >= *sum).count().min(GUARDS.len() - 1);
+            // Nobody waits right at the stairs, and somebody does by what's worth something.
+            let guards = if n == 0 { 0 } else { guards.max(usize::from(used != Use::Kitchen)) };
+            for _ in 0..guards {
+                let inside = (half - 1) as f32 + 0.99;
+                let along = |random: &mut Random| random.between(-inside, inside) as i32;
+                let off = IVec2::new(along(&mut self.random), along(&mut self.random));
+                self.put(at + off, Block::BoneHeap);
+            }
+        }
+        for i in 0..self.tunnels.len() {
+            let Tunnel { from, way, long } = self.tunnels[i];
+            for n in 0..DIGGERS as i32 {
+                self.put(from + way * (long - n) + way.perp() * (n * 2 - 1), Block::BoneHeap);
+            }
+        }
+    }
+
+    /// Something so far over the floor, if there's room.
+    fn over(&mut self, at: IVec2, up: i32, block: Block) {
+        let p = IVec3::new(at.x, self.floor + up, at.y);
+        if self.blocks.get(&p) == Some(&Block::Air) {
+            self.blocks.insert(p, block);
+        }
+    }
+
+    /// A light on a stump of a pillar.
+    fn light(&mut self, at: IVec2) {
+        if self.put(at, Block::StoneBricks) {
+            self.over(at, 1, Block::PaleLantern);
+        }
+    }
+
+    /// One with its head there, that way from its foot.
+    fn put_bed(&mut self, head: IVec2, way: IVec3) {
+        if self.put(head - way.xz(), Block::of_bed(false, way)) {
+            self.put(head, Block::of_bed(true, way));
+        }
+    }
+
+    /// Where they smelted: a fire with clay all around it, and in that, bellows on one side of it and what it heats on the other.
+    /// One whose front has broken off shows how it's built. Its front is to this side along z.
+    fn put_forge(&mut self, fire: IVec2, front: i32, holds: Block, is_open: bool) {
+        for (off, up) in square(IVec2::ZERO, 1).flat_map(|off| [0, 1].map(|up| (off, up))) {
+            let block = match (off.x, off.y, up) {
+                (0, 0, 0) => Block::Campfire,
+                (-1, 0, 0) => Block::Bellows,
+                (1, 0, 0) => holds,
+                (0, 0, 1) => Block::Clay,
+                (0, z, 0) if !(is_open && z == front) => Block::Clay,
+                _ => continue,
+            };
+            self.blocks.insert(IVec3::new(fire.x + off.x, self.floor + up, fire.y + off.y), block);
+        }
+        self.blocks.insert(IVec3::new(fire.x, self.floor - 1, fire.y), Block::Clay);
+    }
+}
+
+/// All columns that are at most this far from one along x and z.
+fn square(middle: IVec2, half: i32) -> impl Iterator<Item = IVec2> + Clone {
+    (-half..=half).flat_map(move |x| (-half..=half).map(move |z| middle + IVec2::new(x, z)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chunks::generate_new;
+    use std::sync::LazyLock;
+
+    /// Some in the far north.
+    fn some() -> &'static [Arc<Mine>] {
+        static SOME: LazyLock<Vec<Arc<Mine>>> = LazyLock::new(|| near(1, -3200, -8800, 2400));
+        assert!(SOME.len() > 1, "{}", SOME.len());
+        &SOME
+    }
+
+    #[test]
+    fn there_are_more_the_farther_north_and_none_at_the_start_or_in_the_south() {
+        let rows = [0, -2000, -4000, -6000, -8000].map(chance);
+        assert!(rows[0] == 0.0 && rows[1..].is_sorted_by(|a, b| a < b), "{rows:?}");
+        assert!([1000, 4000, 8000, 12_000].iter().all(|&z| chance(z) == 0.0));
+        assert!(near(1, -1000, 0, 4000).is_empty());
+        assert!(some().len() > 1, "{}", some().len());
+    }
+
+    #[test]
+    fn each_is_the_same_from_the_other_way_around_the_world() {
+        let mine = &some()[0];
+        let there = near(1, mine.mouth.x + AROUND, mine.mouth.z, 1);
+        let same = there.iter().find(|d| d.mouth == mine.mouth + IVec3::X * AROUND).expect("it's there too");
+        assert_eq!(same.blocks.len(), mine.blocks.len());
+    }
+
+    /// Every chest and every miner can be walked to from the mouth.
+    #[test]
+    fn all_of_one_can_be_walked_to_from_its_mouth() {
+        for mine in some() {
+            // What isn't its own is rock.
+            let at = |p: IVec3| {
+                let column = mine.blocks.get(&(p.x, p.z))?;
+                column.iter().find(|c| c.0 == p.y).map(|c| c.1)
+            };
+            let is_open = |p: IVec3| at(p).is_some_and(|b| !b.is_solid());
+            let stands = |p: IVec3| is_open(p) && is_open(p + IVec3::Y) && !is_open(p - IVec3::Y);
+            assert!(stands(mine.mouth), "{:?}", mine.mouth);
+            let (mut seen, mut next) = (HashSet::from_iter([mine.mouth]), vec![mine.mouth]);
+            while let Some(from) = next.pop() {
+                for p in WAYS.iter().flat_map(|way| [-1, 0, 1].map(|y| from + *way + IVec3::Y * y)) {
+                    if stands(p) && seen.insert(p) {
+                        next.push(p);
+                    }
+                }
+            }
+            let (chests, bones) = (mine.find(|b| b == Block::OldChest), mine.find(|b| b == Block::BoneHeap));
+            assert!(chests.len() >= 3 && bones.len() >= 6, "{chests:?} {bones:?}");
+            assert!(bones.iter().all(|p| seen.contains(p)), "{:?}", mine.mouth);
+            assert!(chests.iter().all(|p| WAYS.iter().any(|way| seen.contains(&(*p + *way)))), "{:?}", mine.mouth);
+        }
+    }
+
+    #[test]
+    fn each_has_a_forge_and_beds_and_ore_in_its_walls() {
+        for mine in some() {
+            let has = |block: Block| !mine.find(|b| b == block).is_empty();
+            assert!([Block::Bellows, Block::Cast, Block::Retort, Block::Pot].into_iter().all(has), "{:?}", mine.mouth);
+            assert!(!mine.find(|b| b.bed().is_some()).is_empty(), "{:?}", mine.mouth);
+        }
+    }
+
+    #[test]
+    fn it_is_in_the_land_with_nothing_in_the_way_in() {
+        let mine = &some()[0];
+        let IVec3 { x, y, z } = mine.mouth;
+        let pos = ChunkPos::of_block(x, z);
+        let chunk = generate_new(1, pos);
+        let column = |y| chunk.get(x - pos.x * SIZE, y, z - pos.z * SIZE);
+        assert!((y..y + LOW).all(|y| !column(y).is_solid()) && column(y - 1).is_solid(), "{:?}", mine.mouth);
+    }
+}
