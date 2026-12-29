@@ -1040,10 +1040,19 @@ impl Sim {
             .or_else(|| self.boat_in_reach().map(|(i, part)| Click::UseBoat(i, part)))
             .or_else(|| flour_at_water().then_some(Click::MakeDough))
             .or_else(|| self.click_on_block(target?.pos, pressed))
+            .or_else(|| self.eats_from_other_hand().map(Click::Eat))
             .or_else(|| self.click_with_held(target, pressed))
             // What's in the other hand is used if what's in this one is of no use by itself, as most tools are.
             .or_else(|| self.click_to_peel(target, pressed))
             .or_else(|| self.click_with(self.inventory.off_hand()?, target, pressed))
+    }
+
+    /// What's eaten out of the other hand, though there's something to eat in this one, as only that is of use now: a potion for
+    /// someone who's hurt but full, or food for someone who's hungry but well.
+    fn eats_from_other_hand(&self) -> Option<Item> {
+        let (held, other) = (self.inventory.held()?, self.inventory.off_hand()?);
+        let of_use = |item: Item| self.vitals.have_use_for(item);
+        (held.is_eaten() && !of_use(held) && other.is_eaten() && of_use(other)).then_some(other)
     }
 
     /// The sign that the button would write on now.
@@ -1230,11 +1239,7 @@ impl Sim {
             Click::Cast => self.cast(),
             Click::Eat(item) => {
                 // It takes a click, as it may only just have been roasted or picked.
-                let is_of_use = match item.heals() {
-                    Some(_) => self.vitals.health < 100.0,
-                    None => self.vitals.food < 99.0,
-                };
-                if is_of_use {
+                if self.vitals.have_use_for(item) {
                     self.hands.eating = Some((item, 0.0));
                     self.hands.pressed_to_eat = true;
                     self.hands.eats_from_off_hand = self.inventory.held() != Some(item);
@@ -1817,6 +1822,22 @@ mod tests {
         assert_eq!(hold(&mut sim, 0.0, 1.5), (0.0, 2), "it doesn't bring back the dead");
         assert_eq!(hold(&mut sim, 20.0, 2.5), (80.0, 0));
         assert!(crate::RECIPES.iter().all(|recipe| recipe.makes.0 != potion));
+    }
+
+    #[test]
+    fn whichever_hand_has_what_is_of_use_now_is_eaten_from() {
+        let (potion, turnip) = (Item::WeakPotion, Item::Turnip);
+        let mut sim = crate::made::sim(1, 1);
+        for (held, other) in [(potion, turnip), (turnip, potion)] {
+            sim.inventory = Inventory::default();
+            sim.inventory.add(other, 1);
+            sim.inventory.swap_hands();
+            sim.inventory.add(held, 1);
+            for (health, food, eaten) in [(20.0, 100.0, potion), (100.0, 20.0, turnip), (20.0, 20.0, held)] {
+                (sim.vitals.health, sim.vitals.food) = (health, food);
+                assert_eq!(sim.click(None, true), Some(Click::Eat(eaten)), "{held:?} {health} {food}");
+            }
+        }
     }
 
     #[test]
