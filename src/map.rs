@@ -9,7 +9,6 @@ use crate::settings::{Setting, Settings};
 use crate::workers::Workers;
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
-use std::f32::consts::TAU;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use taiga_sim::atlas::{CELL, Cell, LEVELS, MOST_SHEETS, SHEET, Sheet, SheetNews, SheetPlace};
@@ -202,22 +201,12 @@ pub struct Map {
     pub settings: Settings,
 }
 
-/// How far away the torus is at first, and how much higher it's looked at from than straight above the player.
-const AWAY: f32 = 4.5;
-const HIGHER: f32 = 0.35;
-
-/// From where the torus is looked at to see the player.
-fn orbit_over(player: Vec3) -> Orbit {
-    let [around, up] = [player.x, -player.z].map(|v| closest(v, 0.0) / AROUND as f32 * TAU);
-    Orbit::new(around, up + HIGHER, AWAY)
-}
-
 impl Map {
     pub fn new(player: Vec3, cursor: Vec2, settings: Settings) -> Self {
         Self {
             center: Vec2::new(player.x, player.z),
             zoom: 1,
-            orbit: orbit_over(player),
+            orbit: on_torus::over(Vec2::new(player.x, player.z)),
             cursor,
             pressed: None,
             editing: None,
@@ -1611,16 +1600,20 @@ mod tests {
         let (mut sim, layout) = (taiga_sim::made::sim(1, 1), Layout::new(WINDOW));
         let mut settings = Settings::default();
         settings.switch(Setting::Torus);
-        let player = Vec2::new(9_000.0, -5_000.0);
-        let mut map = Map::new(Vec3::new(player.x, 60.0, player.y), Vec2::new(800.0, 450.0), settings);
-        let on_screen = |map: &Map| map.copies(&layout, player).next();
-        let at = on_screen(&map).expect("the player is seen");
-        assert!((at - layout.size / 2.0).abs().cmplt(layout.size / 4.0).all(), "{at}");
+        let open = |z: f32| Map::new(Vec3::new(9_000.0, 60.0, z), Vec2::new(800.0, 450.0), settings);
+        let on_screen = |map: &Map, z: f32| map.copies(&layout, Vec2::new(9_000.0, z)).next();
+        // Also on the inside of it.
+        for z in (-16..=16).map(|z| z as f32 * 1000.0) {
+            let at = on_screen(&open(z), z).unwrap_or_else(|| panic!("the player isn't seen at {z}"));
+            assert!((at - layout.size / 2.0).abs().cmplt(layout.size / 4.0).all(), "{at} at {z}");
+        }
+        let mut map = open(-5_000.0);
+        let at = on_screen(&map, -5_000.0).unwrap();
         map.press();
         assert!(map.release() && !act(&mut sim, |sim| map.mark(&layout, sim)));
         map.press();
         map.move_cursor(&layout, Vec2::new(900.0, 450.0));
-        assert!(!map.release() && on_screen(&map).is_some_and(|now| now.x > at.x + 10.0));
+        assert!(!map.release() && on_screen(&map, -5_000.0).is_some_and(|now| now.x > at.x + 10.0));
         let seen = map.seen(&layout);
         assert!(Drawn::around(seen).shows(seen));
     }

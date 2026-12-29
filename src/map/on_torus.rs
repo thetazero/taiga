@@ -3,9 +3,10 @@
 
 use super::{DARK, Drawn, Map, RINGS};
 use crate::donut::{RING, TUBE};
+use crate::globe::Orbit;
 use crate::hud::{Color, LETTER, Layout, Painter};
 use glam::{Mat4, Vec2, Vec3};
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use taiga_sim::torus::AROUND;
 
 const SPACE: Color = [9, 11, 15, 255];
@@ -38,6 +39,27 @@ fn is_seen(eye: Vec3, p: Vec2) -> bool {
     let (at, normal) = place(p);
     let way = eye - at;
     normal.dot(way) > 0.0 && !(1..STEPS).any(|i| is_inside(at + way * (i as f32 / STEPS as f32)))
+}
+
+/// From how far it's looked at at first, and how much farther up or down than straight at the player, for its shape to be seen.
+const AWAY: f32 = 4.5;
+const TILT: f32 = 0.35;
+/// How squarely the land that the player is on has to be seen then, 0 to 1.
+const SQUARELY: f32 = 0.35;
+
+/// From where to look at it to see the player, who is here.
+pub fn over(player: Vec2) -> Orbit {
+    let (at, normal) = place(player);
+    let around = player.x / AROUND as f32 * TAU;
+    let up = at.y.atan2(at.x.hypot(at.z));
+    let from = |around: f32, more: f32| Orbit::new(around, (up.abs() + TILT + more).copysign(up), AWAY);
+    let is_good = |orbit: &Orbit| {
+        let eye = orbit.view(1.0, 0.0).1;
+        is_seen(eye, player) && normal.dot((eye - at).normalize()) > SQUARELY
+    };
+    // The inside is seen from higher up, or else from across the hole.
+    let all = [around, around + PI].into_iter().flat_map(|around| (0..12).map(move |i| (around, i as f32 * 0.1)));
+    all.map(|(around, more)| from(around, more)).find(is_good).unwrap_or_else(|| from(around, 0.0))
 }
 
 /// It, as it's looked at.
