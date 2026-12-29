@@ -208,6 +208,7 @@ pub use taiga_chunks::{
 pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
 
 // What things are, with no world around them.
+#[cfg(test)]
 pub(crate) use taiga_matter::by_seed;
 pub use taiga_matter::food::CHEST_HOLDS;
 pub use taiga_matter::{

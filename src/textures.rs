@@ -1059,6 +1059,10 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (Item::Sauerkraut, ["", "", "", "   cC   ", "  cCcWc ", " CccCcCc", "cCWccCcc", " cCccCc "]),
     (Item::UnfiredPot, ["", "  9999  ", "   88   ", "  8888  ", " 888889 ", " 888889 ", "  8899  ", ""]),
     (Item::Block(Block::Pot), ["", "  HkkH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
+    (
+        Item::Block(Block::PaleLantern),
+        ["   ss   ", " SSSSSS ", " S?W??S ", " S????S ", " S?W??S ", " S????S ", " ssssss ", ""],
+    ),
     (Item::Milk(Vessel::Pot), ["", "  HWWH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (
         Item::Block(Block::Rails),
@@ -1465,6 +1469,8 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         // Wet clay.
         b'8' => [142, 98, 80],
         b'9' => [110, 74, 60],
+        // Pale light.
+        b'?' => [186, 216, 250],
         // Steel.
         b'+' => [122, 146, 178],
         b'-' => [74, 92, 118],
