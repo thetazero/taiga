@@ -187,6 +187,27 @@ mod tests {
     }
 
     #[test]
+    fn animals_near_players_get_weaker_by_how_cold_it_is_where_they_are() {
+        let mut sim = crate::made::sim(1, 4);
+        // It's left alone until all land around it is there.
+        crate::made::settle(&mut sim);
+        let mut deer = Animal::at(Kind::Deer, sim.player.pos);
+        let is_cold = |sim: &Sim| sim.feels(deer.middle()) < Kind::Deer.species().stands - 1.0;
+        while !is_cold(&sim) {
+            sim.time += DAY / 8.0;
+            assert!(sim.time < 200.0 * DAY);
+        }
+        let was = deer.health;
+        // It's only due once a second.
+        for _ in 0..TICK_RATE as u32 {
+            sim.chill_animal(&mut deer);
+            sim.ticks += 1;
+        }
+        assert_eq!(deer.feels, sim.feels(deer.middle()));
+        assert!(deer.health < was, "{} of {was}", deer.health);
+    }
+
+    #[test]
     fn the_colder_it_is_the_more_food_animals_use_up() {
         for kind in Kind::ALL.into_iter().filter(|k| !matches!(k, Kind::IceDragon | Kind::FrostWalker)) {
             let stands = kind.species().stands;
