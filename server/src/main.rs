@@ -12,10 +12,10 @@ use taiga_sim::server::{Host, Start, Took};
 use taiga_sim::{Guard, LOAD_RADIUS, Rules, countdown, crash, kept, metrics, opening, worlds};
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardcore] [--ticks]
+usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardcore] [--advancements] [--ticks]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
-       --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it.
+       --seed, --cheats, --hardcore and --advancements are for that. Later, change the last three in the .json file next to it.
        --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
        Its password, whitelist and ports, how many can play at once, and when it opens, are in taiga-server.json next to the
        world, which is written when it first starts. Worlds in the same folder share it: with --settings, one has another)";
@@ -45,6 +45,7 @@ impl Options {
                 "--cheats" => options.rules.cheats = true,
                 "--ticks" => options.ticks = true,
                 "--hardcore" => options.rules.hardcore = true,
+                "--advancements" => options.rules.advancements = true,
                 file if !file.starts_with('-') && options.file.is_none() => options.file = Some(file.into()),
                 _ => return None,
             }
@@ -152,6 +153,12 @@ fn run(options: Options) -> Result<(), String> {
     ctrlc::set_handler(host.stopper()).map_err(|error| error.to_string())?;
     say!("Until its world is ready, whoever joins at {} is told that it's starting up.", host.address);
     let day = host.ready().map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
+    if let Some(own) = &settings.advancements
+        && !Rules::read(&file)?.unwrap_or_default().advancements
+    {
+        let rules = Rules::file(&file);
+        eprintln!("Those in {} can't be earned: advancements are off in {}.", own.display(), rules.display());
+    }
     let (year, day) = year_and_day(day);
     say!(
         "{} is in year {year}, on day {day}. Join it at {}, {who}. Ctrl+C saves and stops it.",
@@ -208,10 +215,10 @@ mod tests {
             file: Some("a.taiga".into()),
             settings: Some("b.json".into()),
             seed: Some(7),
-            rules: Rules { cheats: true, hardcore: true },
+            rules: Rules { cheats: true, hardcore: true, advancements: true },
             ticks: true,
         };
-        assert_eq!(parse("--hardcore a.taiga --settings b.json --cheats --ticks --seed 7"), Some(all));
+        assert_eq!(parse("--hardcore a.taiga --settings b.json --cheats --advancements --ticks --seed 7"), Some(all));
         assert!(
             ["--seed", "--seed x", "--settings", "--password owl", "a.taiga b.taiga", "--help"]
                 .iter()
