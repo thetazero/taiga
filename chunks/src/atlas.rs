@@ -9,7 +9,7 @@ use crate::background;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::Species;
 use crate::hash::HashMap;
-use crate::store::Shelf;
+use crate::shelf::Shelf;
 use crate::torus::wrap_chunk;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -30,7 +30,7 @@ const _: () = assert!(crate::torus::AROUND % (CELL << (LEVELS - 1)) == 0, "cells
 
 /// How many cells wide a chunk is, and how many it has.
 const ACROSS: i32 = SIZE / CELL;
-pub(crate) const IN_CHUNK: usize = (ACROSS * ACROSS) as usize;
+pub const IN_CHUNK: usize = (ACROSS * ACROSS) as usize;
 const IN_SHEET: usize = (SHEET * SHEET) as usize;
 
 /// What a square of land looks like from above.
@@ -56,7 +56,7 @@ impl Cell {
     }
 
     /// What some land is like as a whole, by what's in its parts. It's wet if at least so many of those are.
-    pub(crate) fn of(parts: &[Cell], wet: usize) -> Self {
+    pub fn of(parts: &[Cell], wet: usize) -> Self {
         let known = || parts.iter().filter(|part| part.is_known());
         let is_wet = known().filter(|part| part.is_wet()).count() >= wet.max(1);
         let like = || known().filter(|part| part.is_wet() == is_wet);
@@ -182,7 +182,7 @@ type Cells = [Cell; IN_CHUNK];
 
 /// All of the map.
 #[derive(Default)]
-pub(crate) struct Atlas {
+pub struct Atlas {
     /// Each time that one changes, it gets the next number.
     sheets: HashMap<SheetPlace, (u64, Arc<Sheet>)>,
     last: u64,

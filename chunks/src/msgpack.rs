@@ -7,7 +7,7 @@
 use serde::de::value::Error;
 use serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 
-pub(crate) fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     T::deserialize(&mut Reader { bytes }).map_err(|error| error.to_string())
 }
 
@@ -299,7 +299,7 @@ mod tests {
         small: (u8, i8, u16, i16, u32, i32),
         floats: (f32, f64),
         texts: Vec<String>,
-        #[serde(with = "super::super::format::bytes")]
+        #[serde(with = "crate::saved::bytes")]
         bytes: Vec<u8>,
         some: Vec<Option<u32>>,
         within: Option<Option<Box<All>>>,

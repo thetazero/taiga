@@ -1,6 +1,6 @@
-//! Giants in the world: see `taiga_worldgen::giants`.
+//! Giants in the world: see `taiga_chunks::giants`.
 
-pub(crate) use taiga_worldgen::giants::*;
+pub(crate) use taiga_chunks::giants::*;
 
 #[cfg(test)]
 mod tests {

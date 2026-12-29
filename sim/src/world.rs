@@ -26,7 +26,8 @@ use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::sync::Arc;
-use taiga_worldgen::START;
+use taiga_chunks::START;
+use taiga_chunks::restored::Restored;
 
 /// The chunks that someone can see, and what's known of them. Those around the players are loaded. All others there are, are
 /// only in the world's file: see `let_go` and `fetch`. A world that isn't saved has all of them here.
@@ -246,23 +247,6 @@ impl Left {
         }
         std::mem::take(&mut self.0) >= MANY_CHUNKS
     }
-}
-
-/// A chunk from a save, with all that's kept by chunk, ready to be put where it is. Several can be made at once.
-pub(crate) struct Restored {
-    pub blocks: Stored,
-    /// Unless that's known.
-    pub surveyed: Option<Surveyed>,
-    pub has_work: bool,
-    pub trees: Vec<Growing>,
-    pub tended: Option<i64>,
-    pub stripped: PlaceSet<IVec3>,
-    pub snowed: Option<f64>,
-    pub borders: Borders,
-    pub currents: Within,
-    pub waters: Option<Vec<Water>>,
-    pub buried: Places<IVec3, u8>,
-    pub fills: Places<IVec3, u8>,
 }
 
 impl World {
@@ -577,7 +561,7 @@ impl World {
         self.snowed.share(pos, restored.snowed.map(Arc::new));
         self.borders.share(pos, Some(Arc::new(restored.borders)));
         self.currents.share(pos, Some(Arc::new(restored.currents)));
-        self.waters.share(pos, restored.waters.map(Arc::new));
+        self.waters.share(pos, crate::save::waters(&restored.waters).map(Arc::new));
         let Restored { stripped, buried, fills, .. } = restored;
         self.forage.stripped.share(pos, (!stripped.is_empty()).then(|| Arc::new(stripped)));
         self.buried.share(pos, (!buried.is_empty()).then(|| Arc::new(buried)));

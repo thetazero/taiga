@@ -446,6 +446,11 @@ impl Chunk {
     }
 }
 
+/// How far a chunk is from the closest of some others, squared.
+pub fn chunks_from(centers: &[ChunkPos], pos: ChunkPos) -> i32 {
+    centers.iter().map(|center| pos.distance_squared(*center)).min().unwrap_or(i32::MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

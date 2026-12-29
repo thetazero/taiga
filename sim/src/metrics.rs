@@ -6,6 +6,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::LazyLock;
 use std::time::Instant;
+use taiga_chunks::metrics::{CHUNK_MAKING, CHUNK_WAIT, CHUNKS_WAITING};
 use taiga_metrics::{Counter, Gauge, Histogram, Page, Seconds};
 
 /// Where it's told, unless another port is given.
@@ -27,10 +28,6 @@ pub(crate) static CROPS: Seconds = Seconds::new();
 pub(crate) static SPOILING: Seconds = Seconds::new();
 pub(crate) static SAVING: Seconds = Seconds::new();
 pub(crate) static TELLING: Seconds = Seconds::new();
-
-pub(crate) static CHUNK_MAKING: Histogram = Histogram::new();
-pub(crate) static CHUNK_WAIT: Histogram = Histogram::new();
-pub(crate) static CHUNKS_WAITING: Gauge = Gauge::new();
 
 pub(crate) static PLAYERS: Gauge = Gauge::new();
 /// Of each kind, in the order of `Kind::ALL`.

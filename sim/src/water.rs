@@ -29,6 +29,7 @@ use crate::torus::near;
 use crate::{Block, Point, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+pub(crate) use taiga_chunks::currents::SIDES;
 pub use taiga_matter::water::*;
 
 /// Ticks between steps, and how long that is.
@@ -69,7 +70,6 @@ const CLOSE: i32 = 4;
 /// A pool that isn't one.
 const NONE: u32 = u32::MAX;
 
-pub(crate) const SIDES: [IVec2; 4] = [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y];
 /// What's this close to the top of the ice around a block is on it.
 const ON_ICE: f32 = 0.05;
 
@@ -571,21 +571,6 @@ fn without(mut ranges: Vec<(f32, f32)>, cells: &[i32]) -> Vec<(f32, f32)> {
         ranges = ranges.into_iter().flat_map(around).filter(|(from, to)| from < to).collect();
     }
     ranges
-}
-
-/// The blocks in a chunk, by their place in it, that water stood on before it could be around them, in worlds from before
-/// that. Without water, it'd hang in the air over them.
-pub(crate) fn dry_under_water(chunk: &Chunk) -> impl Iterator<Item = IVec3> {
-    all_columns().flat_map(move |(x, z)| {
-        let mut under_water = false;
-        let down = chunk.column(x, z).iter().enumerate().rev();
-        let dry = down.filter(|&(_, &block)| {
-            let is_dry = under_water && block.holds_water();
-            under_water = is_dry || block.is_wet();
-            is_dry
-        });
-        dry.map(|(y, _)| IVec3::new(x, y as i32, z)).collect::<Vec<_>>()
-    })
 }
 
 impl World {
@@ -1464,20 +1449,6 @@ mod tests {
         tick(&mut sim);
         assert_eq!(sim.world.at(p), Some(Block::Fence));
         assert!(sim.world.has_water(p) && sim.world.has_water(p + IVec3::Y));
-    }
-
-    #[test]
-    fn water_that_stood_on_a_slab_gets_around_it() {
-        let mut chunk = Chunk::default();
-        (10..12).for_each(|y| chunk.set(1, y, 1, Block::Slab));
-        chunk.set(1, 12, 1, Block::Water);
-        // Also what was frozen by then.
-        chunk.set(4, 11, 1, Block::Slab);
-        chunk.set(4, 12, 1, Block::Ice);
-        chunk.set(7, 11, 1, Block::Slab);
-        let mut cells: Vec<_> = dry_under_water(&chunk).collect();
-        cells.sort_by_rank(|p| (p.x, p.y));
-        assert_eq!(cells, [IVec3::new(1, 10, 1), IVec3::new(1, 11, 1), IVec3::new(4, 11, 1)]);
     }
 
     #[test]

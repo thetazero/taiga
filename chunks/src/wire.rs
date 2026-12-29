@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::array::from_fn;
 
 /// Arrays of any length.
-pub(crate) mod array {
+pub mod array {
     use super::*;
     use serde::de::Error;
 
@@ -24,10 +24,10 @@ pub(crate) mod array {
 
 /// A message that's being written.
 #[derive(Default)]
-pub(crate) struct Out(pub Vec<u8>);
+pub struct Out(pub Vec<u8>);
 
 /// What's left to read of one.
-pub(crate) struct In<'a>(pub &'a [u8]);
+pub struct In<'a>(pub &'a [u8]);
 
 /// How many bytes have to be the same between two that aren't, for it to be worth it to leave them out.
 const GAP: usize = 3;
@@ -191,13 +191,13 @@ impl<'a> In<'a> {
     }
 }
 
-pub(crate) fn to_bytes(v: &impl Serialize) -> Vec<u8> {
+pub fn to_bytes(v: &impl Serialize) -> Vec<u8> {
     postcard::to_stdvec(v).expect("it can be turned into bytes")
 }
 
 /// What a number in a row is expected to be, if it's as before.
 #[derive(Clone, Copy)]
-pub(crate) enum Expect {
+pub enum Expect {
     Same,
     /// It changes by as much as it did last.
     Step,
@@ -218,7 +218,7 @@ impl Expect {
 }
 
 /// Told again and again of many things of a kind, each a row of numbers. What they're known by comes first.
-pub(crate) struct Rows<const N: usize> {
+pub struct Rows<const N: usize> {
     keys: usize,
     expect: [Expect; N],
     rows: Vec<[i32; N]>,

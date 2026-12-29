@@ -13,6 +13,7 @@
 //! what became of them since is worked out once it is again.
 
 use crate::animals::{Animal, Doing, Kind, TURNS_UP};
+use crate::block::is_work;
 use crate::body::GAP;
 use crate::burrows::toward;
 use crate::chunk::{SIZE, in_chunk};
@@ -28,7 +29,6 @@ use crate::paths::{self, Aim, Through};
 use crate::players::Crowd;
 use crate::ranks::Sorts;
 use crate::senses::Creature;
-use crate::snow::is_work;
 use crate::torus::settle_chunk;
 use crate::{Block, ChunkPos, DAY, FLAT_SIDES, Flat, Item, Land, Point, Sim, Sound, TICK, World, fish, heading};
 use glam::{IVec2, IVec3, Vec3, Vec3Swizzles};

@@ -9,7 +9,7 @@ use std::sync::Arc;
 ///
 /// A save shares what's in here with the thread that writes it, so nothing is copied for that, unless it changes before
 /// it's been written.
-pub(crate) struct ByChunk<V> {
+pub struct ByChunk<V> {
     all: HashMap<ChunkPos, Arc<V>>,
     dirty: HashSet<ChunkPos>,
 }

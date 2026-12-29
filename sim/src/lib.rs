@@ -8,7 +8,6 @@ pub mod animals;
 mod antlers;
 #[cfg(test)]
 mod around;
-pub mod atlas;
 #[cfg(test)]
 mod bandwidth;
 mod beavers;
@@ -21,7 +20,6 @@ pub mod boats;
 mod body;
 mod bow;
 pub mod burrows;
-mod by_chunk;
 mod carcasses;
 mod cave_life;
 mod chairs;
@@ -135,7 +133,6 @@ pub mod tables;
 pub mod tally;
 mod tame;
 mod taming;
-mod terrain;
 pub mod torches;
 pub mod trains;
 pub mod trapdoors;
@@ -151,7 +148,6 @@ pub mod ways;
 mod whitelist;
 mod wild;
 pub mod wind;
-mod wire;
 mod wool;
 pub mod world;
 pub mod worlds;
@@ -200,11 +196,12 @@ pub use taiga_climate as climate;
 pub(crate) use taiga_climate::air;
 pub use taiga_climate::{Forced, Season, Weather};
 
-// What was at a place before anyone touched it.
-pub use taiga_worldgen::{
-    areas, background, boulders, caves, coal, copper, craters, depths, generate, geothermal, iron, lairs, lakes,
+// The chunks, and what was there before anyone touched it. Making one is only for `ChunkManager`: see `taiga_chunks`.
+pub use taiga_chunks::{
+    areas, atlas, background, boulders, caves, coal, copper, craters, depths, generate, geothermal, iron, lairs, lakes,
     mountains, overview, plan, rivers, rock, veins,
 };
+pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
 
 // What things are, with no world around them.
 pub(crate) use taiga_matter::by_seed;

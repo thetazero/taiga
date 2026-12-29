@@ -35,8 +35,8 @@ use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
-pub use taiga_worldgen::lairs::size;
-pub(crate) use taiga_worldgen::lairs::{LIVES, RANGE};
+pub use taiga_chunks::lairs::size;
+pub(crate) use taiga_chunks::lairs::{LIVES, RANGE};
 
 pub const KILLED_BY_DRAGON: &str = "An ice dragon killed you.";
 
@@ -1054,7 +1054,7 @@ pub(crate) fn throw(to: Vec3) -> Vec3 {
 mod tests {
     use super::*;
     use glam::Vec3Swizzles;
-    use taiga_worldgen::lairs::{OLDEST, YOUNGEST};
+    use taiga_chunks::lairs::{OLDEST, YOUNGEST};
 
     #[test]
     fn one_is_there_only_while_a_player_could_see_it() {

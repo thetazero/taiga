@@ -75,7 +75,7 @@ pub(crate) const BARK: Needs = needs(4.0, HARDY, Light::Shade);
 /// As fast as they grow back far away.
 pub(crate) const CONES: Needs = needs(crate::regions::GROWS_BACK, HARDY, Light::Shade);
 /// It takes two of those years.
-pub(crate) const TREE: Needs = needs(24.0, HARDY, Light::Sky(0.45, 0.75));
+pub(crate) const TREE: Needs = needs(taiga_chunks::growing::TREE_DAYS, HARDY, Light::Sky(0.45, 0.75));
 pub(crate) const TURNIP: Needs = crop(1.5);
 pub(crate) const BARLEY: Needs = crop(2.0);
 pub(crate) const CABBAGE: Needs = crop(2.5);

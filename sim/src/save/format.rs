@@ -1,74 +1,17 @@
 //! What's in a save, as it's written. See the top of `save` before changing anything here.
 
-use super::{Save, msgpack};
+use super::Save;
 use crate::Block;
 use crate::chunk::in_chunk;
 use crate::chunk_manager::{Packed, Stored as Kept};
 use crate::dark::Hole;
 use glam::{DVec2, DVec3, IVec2, IVec3, Vec3};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::sync::Arc;
 
-/// Of a block, an item, a kind of animal and so on.
-pub type Name = Cow<'static, str>;
+pub use taiga_chunks::saved::*;
 
-/// How hard to compress it. More hardly makes it any smaller.
-const LEVEL: i32 = 3;
-
-pub(crate) fn to_bytes(saved: &impl Serialize) -> Result<Vec<u8>, String> {
-    let bytes = rmp_serde::to_vec_named(saved).map_err(|error| error.to_string())?;
-    zstd::encode_all(&bytes[..], LEVEL).map_err(|error| error.to_string())
-}
-
-pub(crate) fn from_bytes<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
-    let bytes = zstd::decode_all(bytes).map_err(|error| error.to_string())?;
-    msgpack::from_slice(&bytes)
-}
-
-/// Many bytes take as little room as they do, unlike a list of numbers.
-pub(super) mod bytes {
-    use serde::de::{Deserializer, Error, Visitor};
-
-    pub fn serialize<S: serde::Serializer>(bytes: &[u8], to: S) -> Result<S::Ok, S::Error> {
-        to.serialize_bytes(bytes)
-    }
-
-    pub fn deserialize<'a, D: Deserializer<'a>>(from: D) -> Result<Vec<u8>, D::Error> {
-        struct Bytes;
-        impl Visitor<'_> for Bytes {
-            type Value = Vec<u8>;
-
-            fn expecting(&self, to: &mut std::fmt::Formatter) -> std::fmt::Result {
-                to.write_str("bytes")
-            }
-
-            fn visit_bytes<E: Error>(self, bytes: &[u8]) -> Result<Vec<u8>, E> {
-                Ok(bytes.into())
-            }
-
-            fn visit_byte_buf<E: Error>(self, bytes: Vec<u8>) -> Result<Vec<u8>, E> {
-                Ok(bytes)
-            }
-        }
-        from.deserialize_byte_buf(Bytes)
-    }
-}
-
-macro_rules! saved {
-    ($($(#[$about:meta])* $name:ident { $($(#[$field_about:meta])* $field:ident: $kind:ty,)* })*) => {$(
-        $(#[$about])*
-        #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
-        // What an older save doesn't have.
-        #[serde(default)]
-        pub struct $name {
-            $($(#[$field_about])* pub $field: $kind,)*
-        }
-    )*};
-}
-
-saved! {
+taiga_chunks::saved! {
     /// What's shown of a world before it's loaded.
     Summary {
         day: u32,
@@ -91,58 +34,6 @@ saved! {
 
     /// The snow and ice all over the world, as `cover` has it.
     SavedCover { until: Vec<i64>, numbers: Vec<f32>, }
-
-    /// A chunk. Places in it are by `within`. Numbers are saved the same however big their type is, so that one can be made
-    /// bigger.
-    Chunk {
-        /// All of its blocks, with their names, and the levels of its water: as `land::pack`, compressed. It's the same in
-        /// memory, so it needn't be unpacked to be saved, or packed after it's read.
-        #[serde(with = "bytes")]
-        blocks: Vec<u8>,
-        /// The columns of big lakes.
-        lakes: Vec<u16>,
-        /// When it last had the snow it should have, unless it's in `State::caught_up`.
-        snowed: Option<f64>,
-        waters: Vec<Water>,
-        buried: Vec<(u32, u8)>,
-        /// See `water::kept`: how full it is, and what's around the block there.
-        fills: Vec<(u32, u8)>,
-        /// Whether water is around blocks in it. It wasn't in older versions of the game.
-        soaks: bool,
-        /// Where water goes over its borders.
-        borders: Vec<Crossing>,
-        /// As `currents::Within`.
-        currents: Vec<(u8, [i8; 2])>,
-        /// Trees without bark.
-        stripped: Vec<u32>,
-        /// All trees, and saplings.
-        growing: Vec<Growing>,
-        /// When its trees were last brought up to date, in steps of half a day.
-        trees_at: Option<i64>,
-        /// The ways into caves with their mouth in it.
-        dens: Vec<Vec<IVec3>>,
-    }
-
-    /// What a chunk looks like from afar, as `land::Surveyed`: it's made from the chunk, and read without it.
-    Far {
-        names: Vec<Name>,
-        /// By column, as `land::Column`. Blocks are by their number in `names`.
-        ys: Vec<u16>,
-        tops: Vec<u16>,
-        grounds: Vec<u16>,
-        levels: Vec<u16>,
-        trees: Vec<FarTree>,
-        springs: Vec<(u32, u16)>,
-        rock: Vec<Vec<(u16, u16)>>,
-        dens: Vec<Vec<IVec3>>,
-    }
-    FarTree { ground: u32, species: Name, height: i32, }
-
-    /// For so many columns in a row.
-    Water { columns: u16, top: f32, bottom: f32, ice: f32, warm: f32, }
-    /// Over a border, by its number, how far along that, at what y, and how much comes in.
-    Crossing { side: u8, along: u8, y: i32, flow: f32, }
-    Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, most: i32, }
 
     /// All but the chunks.
     State {

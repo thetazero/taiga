@@ -4,7 +4,7 @@
 use crate::chunk::ChunkPos;
 use crate::hash::HashMap;
 use crate::land::Survey;
-use crate::store::Shelf;
+use crate::shelf::Shelf;
 use crate::torus::wrap_chunk;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 const AFAR: usize = 2048;
 
 #[derive(Default)]
-pub(crate) struct Filed {
+pub struct Filed {
     /// None until the world is saved.
     shelf: OnceLock<Arc<Shelf>>,
     /// What some chunks are like that were asked for, or that there's none.

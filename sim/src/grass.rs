@@ -3,8 +3,8 @@
 
 use crate::{Block, World};
 use glam::IVec3;
+pub(crate) use taiga_chunks::grass::*;
 pub use taiga_matter::grass::*;
-pub(crate) use taiga_worldgen::grass::*;
 
 /// How many warm days each stage takes on average, up to `ONE_BLOCK`. It's also how long grass takes to spread by a block.
 pub const STAGE_DAYS: f32 = 0.2;

@@ -12,9 +12,8 @@ use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
 use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec3};
+pub(crate) use taiga_chunks::terrain::DEPTH;
 
-/// The least blocks of water over the ground where they live.
-pub(crate) const DEPTH: i32 = 2;
 /// How near another is for them to keep together, in blocks, and how near is near enough.
 const SCHOOL: f32 = 14.0;
 const CLOSE: f32 = 2.0;

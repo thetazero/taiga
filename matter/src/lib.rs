@@ -49,6 +49,7 @@ pub mod shape;
 pub mod signs;
 pub mod small;
 pub mod spun;
+pub mod swimming;
 pub mod tables;
 pub mod torches;
 pub mod torus;

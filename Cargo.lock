@@ -3005,6 +3005,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "taiga-chunks"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "postcard",
+ "redb",
+ "rmp-serde",
+ "serde",
+ "taiga-matter",
+ "taiga-metrics",
+ "taiga-worldgen",
+ "zstd",
+]
+
+[[package]]
 name = "taiga-climate"
 version = "0.1.0"
 dependencies = [
@@ -3074,10 +3089,10 @@ dependencies = [
  "serde_json",
  "sha2",
  "socket2",
+ "taiga-chunks",
  "taiga-climate",
  "taiga-matter",
  "taiga-metrics",
- "taiga-worldgen",
  "zstd",
 ]
 

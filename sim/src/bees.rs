@@ -12,6 +12,7 @@ use crate::FLAT_SIDES;
 use crate::chunk::ChunkPos;
 #[cfg(test)]
 use crate::chunk::SIZE;
+use crate::chunk::chunks_from;
 use crate::climate::{self, Season, WINTER, withers};
 use crate::damage::{Damage, Harm, Victim};
 use crate::fires::Fire;
@@ -25,7 +26,6 @@ use crate::jobs::Job;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::center;
 use crate::places::same;
-use crate::players::chunks_from;
 use crate::ranks::Sorts;
 use crate::torus::{near, off};
 use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, Weather, World};

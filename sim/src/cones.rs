@@ -9,7 +9,7 @@ use crate::saplings::around;
 use crate::torus::wrap;
 use crate::{Block, ChunkPos, World};
 use glam::IVec3;
-pub(crate) use taiga_worldgen::cones::*;
+pub(crate) use taiga_chunks::cones::*;
 
 impl World {
     /// Where cones hang in a chunk, or can.

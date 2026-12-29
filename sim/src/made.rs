@@ -18,7 +18,7 @@ use crate::{Berry, Block, Bush, Input, Save, Sim, World};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock, RwLock};
-use taiga_worldgen::chunks::Trees;
+use taiga_chunks::terrain::Trees;
 
 /// The lowland's ground.
 pub const GROUND: i32 = WATER_LEVEL + 8;

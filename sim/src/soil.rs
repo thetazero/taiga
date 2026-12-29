@@ -1,10 +1,10 @@
-//! The soil that trees find in the world as it is now: see `taiga_worldgen::soil`.
+//! The soil that trees find in the world as it is now: see `taiga_chunks::soil`.
 
 use crate::World;
 use crate::generate::{Species, Tree};
 use crate::torus::wrap;
 use glam::IVec3;
-pub(crate) use taiga_worldgen::soil::*;
+pub(crate) use taiga_chunks::soil::*;
 
 impl World {
     /// What a tree of some kind gets, or would, if it grew this high on this ground. Others take their share of the food,
