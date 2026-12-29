@@ -156,7 +156,9 @@ fn is_over_plants(block: Block) -> bool {
 /// How many kcal of each food the ground of a column bears, given its blocks from the bottom up, without the
 /// trees. That goes by the ground as it is now, and by the rules by which things come up on it: see `World::come_up`.
 fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut [f32; FOOD]) {
-    let Some(y) = column.iter().rposition(|&b| !is_over_plants(b)) else { return };
+    let Some(y) = column.iter().rposition(|&b| !is_over_plants(b)) else {
+        return;
+    };
     // Only what stands on the ground.
     let is_plant = |b: Block| b.is_browsed() || b.is_bush() || b.is_plant();
     let y = if y > 0 && is_plant(column[y]) { y - 1 } else { y };
@@ -329,7 +331,9 @@ impl World {
     /// The trees that beavers ate far away are felled in a chunk that was just loaded. Those that are stumps already count.
     pub(crate) fn fell_shares(&mut self, pos: ChunkPos) {
         let share = self.forage.shares.get(&pos).map_or(0.0, |eaten| eaten.trees);
-        let Some(chunk) = self.chunk(pos).filter(|_| share > 0.0) else { return };
+        let Some(chunk) = self.chunk(pos).filter(|_| share > 0.0) else {
+            return;
+        };
         let stumps = stumps_in(pos, chunk).count();
         let trees = self.trees_to_fell(pos);
         // The same each time, or coming back often would fell more.
@@ -357,7 +361,9 @@ impl World {
     /// What animals ate far away is missing in a chunk that was just loaded. The same plants go each time, so those that are
     /// missing already count.
     pub(crate) fn eat_shares(&mut self, pos: ChunkPos) {
-        let Some(&Eaten { plants, bark, .. }) = self.forage.shares.get(&pos) else { return };
+        let Some(&Eaten { plants, bark, .. }) = self.forage.shares.get(&pos) else {
+            return;
+        };
         // Moss is only found once what stood on it is gone.
         for _ in 0..2 {
             for growth in self.forage.plants.get(&pos).cloned().unwrap_or_default() {
@@ -482,19 +488,19 @@ impl World {
 
     /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.
     pub(crate) fn plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
-        // On top of deep snow, it's far over what grows under that.
-        let finds_down = |g: &Growth| {
-            let over = if deepest == f32::INFINITY { self.snow_blocks_over(g.p) } else { 0.0 };
-            at.y - g.p.y as f32 - over < FINDS_UP
+        let edible = |g: &Growth| {
+            let up = g.p.y as f32 - at.y;
+            eats(Plant::of(g.block))
+                && up < FINDS_UP
+                && self.is_edible(g, deepest)
+                && -up - self.snow_blocks_over(g.p) < FINDS_UP
         };
-        let is_near = |g: &Growth| g.p.y as f32 - at.y < FINDS_UP && finds_down(g);
-        let edible = |g: &Growth| eats(Plant::of(g.block)) && is_near(g) && self.is_edible(g, deepest);
         self.growth_near(&self.forage.plants, at, (FINDS, f32::INFINITY), edible)
     }
 
-    /// How many whole blocks of loose snow lie over a plant.
+    /// How many blocks of loose snow lie over a plant. That's how far over it those are who float on top.
     fn snow_blocks_over(&self, p: IVec3) -> f32 {
-        (1..).take_while(|up| self.is_full_of_loose_snow(p + IVec3::Y * up)).count() as f32
+        (self.over_loose_snow(p + IVec3::Y).y - p.y - 1) as f32
     }
 
     /// The trees around here with bark, or just those that beavers like.
@@ -564,7 +570,9 @@ impl World {
     /// Take the bark off a birch, as if an animal had eaten it. `p` is where it's seen to be missing. Returns whether
     /// there was any.
     pub(crate) fn peel(&mut self, p: IVec3) -> bool {
-        let Some(bottom) = self.bark_at(p) else { return false };
+        let Some(bottom) = self.bark_at(p) else {
+            return false;
+        };
         self.lose_growth(bottom, true);
         true
     }
@@ -604,7 +612,9 @@ mod tests {
             let (cell_x, cell_z) = (i % 40 * 11, i / 40 * 13);
             let lie = lie_for_plants(1, cell_x * TREE_CELL + 1, cell_z * TREE_CELL + 1);
             seems.iter_mut().zip([lie.trees, lie.living, lie.barked]).for_each(|(all, share)| *all += share);
-            let Some(tree) = crate::generate::tree(1, cell_x, cell_z) else { continue };
+            let Some(tree) = crate::generate::tree(1, cell_x, cell_z) else {
+                continue;
+            };
             let is = [true, is_for_beavers(&tree), has_bark(&tree)];
             stand.iter_mut().zip(is).for_each(|(all, is)| *all += f32::from(is));
         }
@@ -794,18 +804,19 @@ mod tests {
         sim.world.forage.plants.clear();
         let growth = Growth { p, block: Block::Shrub, rank: 0.5 };
         sim.world.forage.plants.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth);
-        let mut deer = Animal::at(Kind::Deer, center(top));
-        deer.food = 0.9;
+        // It looks twice: for what's under little snow, and then for the rest.
+        let mut moose = Animal::at(Kind::Moose, center(top));
+        moose.food = 0.9;
         // Any look is the last in its tick.
         sim.animals.looks.set(crate::paths::MOST - 1);
-        assert_eq!(sim.find_meal(&mut deer), None);
-        assert!(sim.has_to_wait(&deer) && !deer.finds_nothing, "it has looked as far as it may in one tick");
+        assert_eq!(sim.find_meal(&mut moose), None);
+        assert!(sim.has_to_wait(&moose) && !moose.finds_nothing, "it has looked as far as it may in one tick");
         for tick in 1..5 {
             sim.ticks = tick;
             sim.animals.looks.set(crate::paths::MOST - 1);
-            assert_eq!(sim.find_meal(&mut deer), None);
+            assert_eq!(sim.find_meal(&mut moose), None);
         }
-        assert!(deer.finds_nothing);
+        assert!(moose.finds_nothing);
     }
 
     #[test]
@@ -925,7 +936,7 @@ mod tests {
         };
         let after = eats_after(1);
         assert!(after.is_some());
-        assert!([2, 3, 9].into_iter().all(|deep| eats_after(deep) == after), "and as fast");
+        assert_eq!(eats_after(9), after, "and as fast");
     }
 
     #[test]

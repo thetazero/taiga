@@ -2486,7 +2486,8 @@ impl Sim {
             (kind.prefers_bark() && wants_bark, Meal::Tree, &best_bark),
             (true, Meal::Plant, &plants),
             (wants_bark, Meal::Tree, &bark),
-            (true, Meal::Plant, &deep_plants),
+            // Unless those were all of them.
+            (deepest.is_finite(), Meal::Plant, &deep_plants),
         ];
         let gives_up = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
         // It looks on where it was when it had to wait, or it would never get to the last of them, and so never give up.
