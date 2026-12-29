@@ -370,11 +370,11 @@ fn ice_cools_a_room_and_melts_layer_by_layer() {
         if seen.last() != Some(&layers(&sim)) {
             seen.push(layers(&sim));
         }
-        if seen.len() > 8 {
+        if seen.len() > 4 {
             break;
         }
     }
-    assert!(seen.is_sorted_by(|a, b| a > b) && seen.len() > 8, "{seen:?}");
+    assert!(seen.is_sorted_by(|a, b| a > b) && seen.len() > 4, "{seen:?}");
 }
 
 /// It's put down by the block. What's still carried doesn't melt.

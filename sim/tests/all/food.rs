@@ -270,7 +270,10 @@ fn smoke_rises_past_racks_outdoors_unless_something_is_in_the_way() {
             sim.world.set(up + IVec3::Y * y, block);
         }
         sim.crates.insert(up, stored);
-        wait(&mut sim, 0.4, Some(up - IVec3::Y * 2));
+        let end = sim.time + 0.4 * DAY;
+        while sim.time < end && sim.crates[&up].item == Item::Mushroom {
+            wait(&mut sim, 0.02, Some(up - IVec3::Y * 2));
+        }
         assert_eq!(sim.crates[&up].item, item, "with {between:?} in between");
     }
 }

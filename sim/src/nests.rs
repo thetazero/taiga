@@ -724,7 +724,7 @@ mod tests {
     #[test]
     fn a_dragon_lays_one_egg_at_a_time_beside_it_in_the_snow() {
         let home = IVec3::new(0, 100, 0);
-        let mut world = World::new(1, 2);
+        let mut world = made::world(1, 2);
         ChunkPos::of_block(0, 0).within(2).into_iter().for_each(|pos| world.chunks.load(pos, Arc::default()));
         for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
             world.set(home + IVec3::new(x, -1, z), Block::Stone);
@@ -757,7 +757,7 @@ mod tests {
     #[test]
     fn a_grouse_finds_the_only_place_for_a_nest_unless_snow_lies_there() {
         let home = IVec3::new(8, 100, 8);
-        let mut world = World::new(1, 2);
+        let mut world = made::world(1, 2);
         ChunkPos::of_block(8, 8).within(2).into_iter().for_each(|pos| world.chunks.load(pos, Arc::default()));
         for (x, z) in (-20..=20).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
             (1..=3).for_each(|down| world.set(home + IVec3::new(x, -down, z), Block::Dirt));

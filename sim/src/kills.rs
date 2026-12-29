@@ -196,9 +196,9 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Player;
     use crate::animals::Kind;
     use crate::young::Life;
-    use crate::{Player, World};
 
     #[test]
     fn bigger_ones_eat_faster_and_bigger_animals_take_longer() {
@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn its_young_get_some() {
-        let mut sim = Sim::empty(World::new(1, 2), Player::at(Vec3::ZERO));
+        let mut sim = Sim::empty(crate::made::world(1, 2), Player::at(Vec3::ZERO));
         let mut mother = Animal::at(Kind::IceDragon, Vec3::ZERO);
         (mother.life, mother.food, mother.tag) = (Life { id: 1, ..Life::aged(50.0) }, 0.9, 1);
         let mut young = Animal::at(Kind::IceDragon, Vec3::X * 5.0);

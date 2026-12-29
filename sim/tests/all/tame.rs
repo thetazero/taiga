@@ -351,7 +351,10 @@ fn storm(sheltered: bool, days: f64) -> Sim {
     };
     sim.animals.all.clear();
     sim.player.pos += Vec3::Z * 10.0;
-    hold(&mut sim, 60.0);
+    // It takes the shed a while to get warm.
+    if sheltered {
+        hold(&mut sim, 60.0);
+    }
     let at = feet.as_vec3() + if sheltered { Vec3::new(0.5, 0.01, 0.5) } else { Vec3::new(8.5, 0.01, 0.5) };
     sim.animals.all = vec![Animal::at(Kind::Deer, at), Animal::at(Kind::Deer, at)];
     tame(&mut sim.animals.all[0]);

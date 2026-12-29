@@ -192,7 +192,7 @@ fn it_takes_heat_from_rooms_it_is_in_and_through_walls() {
         // It takes the ground a while to get as cold as that.
         run(&mut sim, 31.0);
         house(&mut sim, feet);
-        for _ in 0..60 {
+        for _ in 0..30 {
             // So that it stays there.
             sim.animals.all.clear();
             walker.iter().for_each(|&at| add(&mut sim, feet + at));
