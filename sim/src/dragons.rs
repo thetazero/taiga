@@ -31,6 +31,7 @@ use crate::metrics::FAR_DRAGONS;
 use crate::nests::lair_of_young;
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
+use crate::skeletons;
 use crate::tally::Why;
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
@@ -118,10 +119,12 @@ pub enum Strike {
     Ice,
     /// It breathes cold.
     Cold,
+    /// Of a skeleton.
+    Sword,
 }
 
 impl Strike {
-    pub const ALL: [Strike; 4] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold];
+    pub const ALL: [Strike; 5] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold, Strike::Sword];
 
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
@@ -129,6 +132,7 @@ impl Strike {
             "tail" => Strike::Tail,
             "ice" => Strike::Ice,
             "cold" => Strike::Cold,
+            "sword" => Strike::Sword,
             _ => return None,
         })
     }
@@ -140,6 +144,7 @@ impl Strike {
             Strike::Tail => (0.9, 0.4, 1.0),
             Strike::Ice => (1.0, 0.55, 2.0),
             Strike::Cold => (3.0, 0.5, 2.5),
+            Strike::Sword => (0.5, 0.0, 1.1),
         }
     }
 }
@@ -233,6 +238,7 @@ fn damage(strike: Strike, size: f32) -> f32 {
         Strike::Ice => 14.0 * size.powf(0.5),
         // That's up to how cold it is.
         Strike::Cold => 0.0,
+        Strike::Sword => skeletons::SWORD,
     }
 }
 
@@ -243,6 +249,7 @@ pub fn reach(strike: Strike, size: f32) -> f32 {
         Strike::Tail => 1.2 + 0.9 * size,
         Strike::Ice => 24.0 + 7.0 * size,
         Strike::Cold => 6.0 + 3.0 * size,
+        Strike::Sword => skeletons::REACH,
     }
 }
 
@@ -670,7 +677,7 @@ impl Sim {
         let size = dragon.life.size(dragon.kind);
         let hurts = damage(attack.strike, size);
         match attack.strike {
-            Strike::Claws | Strike::Tail => {
+            Strike::Claws | Strike::Tail | Strike::Sword => {
                 let is_tail = attack.strike == Strike::Tail;
                 let in_reach = |t: &Target| {
                     let to = flat(t.at - dragon.pos).normalize_or_zero().dot(dragon.facing());

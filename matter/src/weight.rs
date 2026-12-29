@@ -49,6 +49,7 @@ impl Block {
                 | Crate
                 | Chest
                 | StoneChest
+                | OldChest
                 | StoneCrate
                 | Bellows
                 | Rack
@@ -122,7 +123,7 @@ impl Item {
             Item::Fur | Item::Wool | Item::Fat | Item::Bone | Item::Reeds => 0.1,
             Item::Meat(meat, cure) => meat.weight(cure),
             Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
-            Item::Dough | Item::Honey | Item::Cheese => 0.05,
+            Item::Dough | Item::Honey | Item::Cheese | Item::WeakPotion => 0.05,
             Item::Milk(vessel) => vessel.empty().weight() + 0.2 * vessel.potfuls() as f32,
             Item::Cabbage | Item::Sauerkraut => 0.1,
             Item::Turnip | Item::RoastTurnip => 0.05,

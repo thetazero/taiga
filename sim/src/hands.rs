@@ -275,6 +275,7 @@ enum Click {
     Pick(IVec3, Block),
     Cast,
     Eat(Item),
+    Drink(Item),
     ThrowAway(Item),
     PutOn(Item),
     Salt,
@@ -847,7 +848,7 @@ impl Sim {
         // and those of stone are too heavy for either.
         let buried = self.world.buried(pos);
         let is_full = buried == 0 && self.is_full_crate(pos);
-        let is_full_chest = buried == 0 && self.chests.contains_key(&pos);
+        let is_full_chest = buried == 0 && (self.chests.contains_key(&pos) || dug == Block::OldChest);
         let sled = self.sled_for(pos).filter(|_| (is_full || is_full_chest) && !dug.is_stone_store());
         let boat = self.boat_for(pos).filter(|_| is_full && !dug.is_stone_store());
         // Nor does metal come out of a cast before it has set.
@@ -940,6 +941,11 @@ impl Sim {
         if let Some((at, size)) = self.engine_at(pos) {
             self.take_apart(at, size);
             (pos, block) = (at, size.block());
+        }
+        // Whoever takes them apart wakes the one they're of.
+        if block == Block::BoneHeap {
+            self.raise(pos);
+            return Vec::new();
         }
         let mut given = drops(block, pos, self.ticks);
         if block.combs().is_some()
@@ -1078,6 +1084,7 @@ impl Sim {
     fn click_with(&self, item: Item, target: Option<Target>, pressed: bool) -> Option<Click> {
         Some(match item {
             _ if item.food().is_some() => Click::Eat(item),
+            _ if item.heals().is_some() => Click::Drink(item),
             _ if worn_in(item).is_some() => Click::PutOn(item),
             Item::Flour if self.looks_at_water() => Click::MakeDough,
             Item::Rotten => Click::ThrowAway(item),
@@ -1171,6 +1178,7 @@ impl Sim {
                 }
             }
             Click::OpenChest(pos, block) => {
+                self.unseal(pos);
                 self.open_chest = Some(OpenChest::At(pos));
                 self.block_noise(Sound::Place, block, pos);
             }
@@ -1205,6 +1213,13 @@ impl Sim {
                     self.hands.eating = Some((item, 0.0));
                     self.hands.pressed_to_eat = true;
                     self.hands.eats_from_off_hand = self.inventory.held() != Some(item);
+                }
+            }
+            Click::Drink(item) => {
+                // Not if it would be wasted.
+                if self.vitals.health < 100.0 && self.inventory.take(item, 1) {
+                    self.vitals.health = (self.vitals.health + item.heals().unwrap_or(0.0)).min(100.0);
+                    self.make_noise(Sound::Eat, self.player.eye(1.0));
                 }
             }
             Click::ThrowAway(item) => {

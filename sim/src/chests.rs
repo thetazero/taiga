@@ -3,9 +3,12 @@
 use crate::fires::Fire;
 use crate::food::{CHEST_HOLDS, temperature};
 use crate::hands::REACH;
+use crate::noise::{Random, place_hash};
+use crate::torus::wrap;
 use crate::{Block, Inventory, Item, Point, Sim};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+use taiga_matter::loot;
 
 /// How many slots one has.
 pub const CHEST_SLOTS: usize = 30;
@@ -112,6 +115,20 @@ impl Sim {
         self.sleds.get_mut(i)?.crates.get_mut(n)?.as_mut()?.chest.as_deref_mut()
     }
 
+    /// Have what's in a chest that nobody has opened yet be there, if this is one. Then it's like any other of stone.
+    pub(crate) fn unseal(&mut self, p: IVec3) {
+        if self.world.at(p) != Some(Block::OldChest) {
+            return;
+        }
+        let mut chest = Chest::default();
+        let start = place_hash(self.world.seed() ^ 0x1007 ^ (p.y as u32) << 16, wrap(p.x), wrap(p.z));
+        for (item, count) in loot::DUNGEON.roll(&mut Random(start)) {
+            chest.items.add(item, count);
+        }
+        self.world.set(p, Block::StoneChest);
+        self.put_chest(p, chest);
+    }
+
     /// Unless it's empty.
     fn put_chest(&mut self, p: IVec3, chest: Chest) {
         if !chest.is_empty() {
@@ -168,6 +185,7 @@ impl Sim {
 
     /// Have all that's in a chest fall out of it.
     pub(crate) fn spill_chest(&mut self, p: IVec3) {
+        self.unseal(p);
         let Some(mut chest) = self.chests.remove(&p) else { return };
         for (item, batch) in chest.items.take_all_bait() {
             self.drop_item(item, batch, p.as_vec3() + 0.5);

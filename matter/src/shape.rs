@@ -117,10 +117,11 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             body.into_iter().chain(combs).collect()
         }
         // Its corners. The boards between them are a bit further in.
-        Block::Crate | Block::Chest | Block::StoneChest | Block::StoneCrate => {
+        Block::Crate | Block::Chest | Block::StoneChest | Block::OldChest | Block::StoneCrate => {
             vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))]
         }
         Block::SpiderEggs => spider_eggs(at),
+        Block::BoneHeap => bone_heap(at),
         _ if let Some(count) = block.cones() => cones(count, at),
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
@@ -426,6 +427,21 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
     };
     let sacs = [((0.32, 0.34), 0.16), ((0.72, 0.28), 0.11), ((0.66, 0.68), 0.17), ((0.26, 0.76), 0.1)];
     sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
+}
+
+/// A skull on top of bones that lie every way.
+fn bone_heap(at: IVec3) -> Vec<Part> {
+    let random = |salt: u32| place_hash01(0xB07E ^ salt << 8, at.x, at.z);
+    let bone = |i: u32| {
+        let (x, z) = (0.2 + 0.6 * random(i), 0.2 + 0.6 * random(i + 20));
+        let half = if random(i + 40) < 0.5 { Vec3::new(0.19, 0.0, 0.035) } else { Vec3::new(0.035, 0.0, 0.19) };
+        let low = 0.07 * (i / 4) as f32;
+        let middle = Vec3::new(x, low, z);
+        Part::new((middle - half).max(Vec3::ZERO.with_y(low)), (middle + half + Vec3::Y * 0.07).min(Vec3::ONE))
+    };
+    let (x, z) = (0.36 + 0.28 * random(60), 0.36 + 0.28 * random(61));
+    let skull = Part::new(Vec3::new(x - 0.12, 0.14, z - 0.13), Vec3::new(x + 0.12, 0.38, z + 0.13));
+    (0..10).map(bone).chain([skull]).collect()
 }
 
 /// Cones that hang on leaves, given what's around those: out of the bottom, and out of the sides, where there's room. They

@@ -20,7 +20,7 @@ impl Block {
     pub fn tier(self) -> Tier {
         use Block::*;
         let is_stone = self.is_stone()
-            || matches!(self.whole(), StoneBricks | StoneWall | StoneChest | StoneCrate | Mill)
+            || matches!(self.whole(), StoneBricks | StoneWall | StoneChest | OldChest | StoneCrate | Mill)
             || self.is_ore()
             || self.is_spring()
             || self.in_engine();
@@ -53,7 +53,7 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
         _ if block == Block::RockSalt || block.is_stone_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
-        Block::Glass | Block::PaleLantern => (0.6, None),
+        Block::Glass | Block::PaleLantern | Block::BoneHeap => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
@@ -120,6 +120,7 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         Block::TallGrass4 | Block::TallGrassTop4 | Block::SpiderEggs => vec![(Item::Fiber, 2)],
         // That of shrubs and sedge is of their bark.
         Block::TallGrass3 | Block::Web | Block::Shrub | Block::Sedge => vec![(Item::Fiber, 1)],
+        Block::BoneHeap => vec![(Item::Bone, 4)],
         Block::WildTurnip => vec![(Item::TurnipSeeds, 1)],
         Block::WildCabbage => vec![(Item::CabbageSeeds, 1)],
         Block::WildFlax => vec![(Item::FlaxSeeds, 1), (Item::Fiber, 2)],

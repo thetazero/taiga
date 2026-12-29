@@ -4,7 +4,7 @@
 
 use crate::generate::{GIANT_REACH, Species, TREE_CELL, TREE_REACH, Tree, ground, is_wet, usual_tree};
 use crate::soil::Soil;
-use crate::{boulders, caves};
+use crate::{boulders, caves, dungeons};
 use glam::{IVec3, Vec2};
 use std::f32::consts::TAU;
 use taiga_matter::Block;
@@ -130,7 +130,8 @@ pub(crate) fn with_room(seed: u32, tree: Tree, size: i32, soil: Soil) -> Tree {
         return taller;
     }
     let is_level = |(x, z)| {
-        let is_open = !is_wet(seed, x, z) && !caves::opens_at(seed, x, z) && boulders::at(seed, x, z).is_none();
+        let is_taken = caves::opens_at(seed, x, z) || dungeons::stands_at(seed, x, z);
+        let is_open = !is_wet(seed, x, z) && !is_taken && boulders::at(seed, x, z).is_none();
         is_open && ground(seed, x, z) == tree.y
     };
     if !beside(tree.x, tree.z).into_iter().all(is_level) {

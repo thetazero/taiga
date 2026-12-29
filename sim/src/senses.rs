@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// How far off those are heard who walk, who run, and who stand still, in blocks, and how much less far when they're
 /// crouched.
 pub(crate) const WALK_NOISE: f32 = 9.0;
-const RUN_NOISE: f32 = 14.0;
+pub(crate) const RUN_NOISE: f32 = 14.0;
 const STILL_NOISE: f32 = 5.0;
 const SNEAKS: f32 = 0.5;
 /// An animal that's faster than this runs, in blocks per second. Players walk at 4.5.

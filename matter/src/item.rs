@@ -121,6 +121,8 @@ pub enum Item {
     RoastDragonEgg,
     /// A comb of it, out of bees' nests.
     Honey,
+    /// Heals whoever drinks it at once. It's only found: see `loot`.
+    WeakPotion,
     /// What those combs are built of.
     Wax,
     /// Of clay, to be fired into a pot.
@@ -144,6 +146,11 @@ pub enum Item {
 }
 
 impl Item {
+    /// How much health it gives back to whoever drinks it, if it does.
+    pub fn heals(self) -> Option<f32> {
+        (self == Item::WeakPotion).then_some(30.0)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Item::Block(block) => block.name(),
@@ -231,6 +238,7 @@ impl Item {
             Item::DragonEgg => "dragon egg",
             Item::RoastDragonEgg => "roast dragon egg",
             Item::Honey => "honey",
+            Item::WeakPotion => "weak health potion",
             Item::Wax => "wax",
             Item::UnfiredPot => "unfired pot",
             Item::Bucket => "copper bucket",
@@ -325,6 +333,7 @@ impl Item {
             Item::DragonEgg,
             Item::RoastDragonEgg,
             Item::Honey,
+            Item::WeakPotion,
             Item::Wax,
             Item::UnfiredPot,
             Item::Bucket,

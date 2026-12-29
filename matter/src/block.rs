@@ -854,6 +854,10 @@ blocks! {
     DragonToothOnEast = "dragon tooth on an eastern wall",
     DragonToothOnSouth = "dragon tooth on a southern wall",
     DragonToothOnWest = "dragon tooth on a western wall",
+    /// A stone chest that nobody has opened yet. What's in it is decided as someone does: see `loot`.
+    OldChest = "old chest",
+    /// What's left of a warrior, who rises once from it: see `skeletons`.
+    BoneHeap = "heap of bones",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1204,6 +1208,7 @@ impl Block {
             None if self.is_sign() => Block::Sign,
             None if self.is_antlers() => Block::Antlers,
             None if self.is_tooth() => Block::DragonTooth,
+            None if self == Block::OldChest => Block::StoneChest,
             None if self.is_campfire() => Block::Campfire,
             None if let Some(torch) = self.torch() => {
                 Torch { lit: false, on: IVec3::NEG_Y, ..torch }.block().unwrap_or(self)
@@ -1276,6 +1281,7 @@ impl Block {
             || self.is_ladder()
             || self.is_sign()
             || self.is_trophy()
+            || self == Block::BoneHeap
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -1537,12 +1543,12 @@ impl Block {
 
     /// Whether it holds many kinds of things, which are in `Sim::chests`.
     pub fn is_chest(self) -> bool {
-        matches!(self.in_spruce(), Block::Chest | Block::StoneChest)
+        matches!(self.in_spruce(), Block::Chest | Block::StoneChest | Block::OldChest)
     }
 
     /// Whether it's a crate or a chest of stone. Rats can't get into those, and they're too heavy for sleds and boats.
     pub fn is_stone_store(self) -> bool {
-        matches!(self, Block::StoneCrate | Block::StoneChest)
+        matches!(self, Block::StoneCrate | Block::StoneChest | Block::OldChest)
     }
 
     /// The weight of what fits in a crate or a chest. That of planks is 1.
@@ -1629,7 +1635,7 @@ impl Block {
             || self == Block::Rug
             || self.is_animal_bed()
             || self.sign().is_some_and(|sign| sign.on.is_none())
-            || self == Block::DragonTooth
+            || matches!(self, Block::DragonTooth | Block::BoneHeap)
     }
 
     /// Whether it's made by cave spiders.
@@ -1773,6 +1779,7 @@ impl Block {
             || self.is_ladder()
             || self.is_sign()
             || self.is_trophy()
+            || self == Block::BoneHeap
             || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
