@@ -1201,7 +1201,9 @@ fn add_heart(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     };
     for (i, part) in shape::heart().into_iter().enumerate() {
         let (layer, light) = if i == 0 { core } else { rock };
-        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+        // A bit smaller, or it would flicker where snow lies in it.
+        let [min, max] = [part.min, part.max].map(|v| Vec3::splat(0.5) + (v - 0.5) * 0.996);
+        add_box(&mut mesh.solid, min, max, layer, light, |p| base + p);
     }
 }
 
