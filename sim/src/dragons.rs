@@ -31,7 +31,6 @@ use crate::metrics::FAR_DRAGONS;
 use crate::nests::lair_of_young;
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
-use crate::skeletons;
 use crate::tally::Why;
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
@@ -238,7 +237,8 @@ fn damage(strike: Strike, size: f32) -> f32 {
         Strike::Ice => 14.0 * size.powf(0.5),
         // That's up to how cold it is.
         Strike::Cold => 0.0,
-        Strike::Pick => skeletons::PICK,
+        // Only miners have one: see `Kind::bite`.
+        Strike::Pick => 0.0,
     }
 }
 
@@ -249,7 +249,8 @@ pub fn reach(strike: Strike, size: f32) -> f32 {
         Strike::Tail => 1.2 + 0.9 * size,
         Strike::Ice => 24.0 + 7.0 * size,
         Strike::Cold => 6.0 + 3.0 * size,
-        Strike::Pick => skeletons::REACH,
+        // See `Kind::bite_reach`.
+        Strike::Pick => 0.0,
     }
 }
 
@@ -677,7 +678,9 @@ impl Sim {
         let size = dragon.life.size(dragon.kind);
         let hurts = damage(attack.strike, size);
         match attack.strike {
-            Strike::Claws | Strike::Tail | Strike::Pick => {
+            // A miner's blow is `swing` in `skeletons.rs`.
+            Strike::Pick => Vec::new(),
+            Strike::Claws | Strike::Tail => {
                 let is_tail = attack.strike == Strike::Tail;
                 let in_reach = |t: &Target| {
                     let to = flat(t.at - dragon.pos).normalize_or_zero().dot(dragon.facing());
