@@ -1095,7 +1095,7 @@ impl Sim {
     /// It goes by whether there's a target, never by where that is, as `uses_held` has none to give.
     fn click_with(&self, item: Item, target: Option<Target>, pressed: bool) -> Option<Click> {
         Some(match item {
-            _ if item.food().or(item.heals()).is_some() => Click::Eat(item),
+            _ if item.is_eaten() => Click::Eat(item),
             _ if worn_in(item).is_some() => Click::PutOn(item),
             Item::Flour if self.looks_at_water() => Click::MakeDough,
             Item::Rotten => Click::ThrowAway(item),

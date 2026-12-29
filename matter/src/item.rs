@@ -426,6 +426,11 @@ impl Item {
         (self == Item::WeakPotion).then_some(30.0)
     }
 
+    /// Whether a player eats or drinks it.
+    pub fn is_eaten(self) -> bool {
+        self.food().is_some() || self.heals().is_some()
+    }
+
     /// How many kcal a player gets from it.
     pub fn food(self) -> Option<f32> {
         match self {
