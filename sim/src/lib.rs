@@ -210,8 +210,8 @@ pub use taiga_matter::food::CHEST_HOLDS;
 pub use taiga_matter::{
     Berry, Block, Bush, CANDLE, CLOTHES, COALS, Chunk, ChunkPos, Cure, DAY, FADES, FLAT_SIDES, FUR_CLOTHES, Flat,
     Group, Item, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Piece, Point, RECIPES,
-    Recipe, SIDES, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash, item,
-    latitude, meat, metal, noise, places, point, ranks, torus, wood,
+    Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash, item, latitude, meat,
+    metal, noise, places, point, ranks, torus, wood,
 };
 
 use crate::damage::Damage;
@@ -283,6 +283,8 @@ pub struct Sim {
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: Places<IVec3, f32>,
+    /// How hot campfires are themselves, in degrees. See `Sim::fire_temperature`.
+    embers: Places<IVec3, f32>,
     /// Fires that bellows blew on, and for how many more seconds that makes a difference.
     blown: Places<IVec3, f32>,
     /// Torches that have been put somewhere.
@@ -489,6 +491,7 @@ impl Sim {
             populations,
             bolts: Vec::new(),
             fires: Places::default(),
+            embers: Places::default(),
             blown: Places::default(),
             torches: Places::default(),
             crops: Places::default(),

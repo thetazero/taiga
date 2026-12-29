@@ -18,8 +18,12 @@ pub(crate) use taiga_matter::torches::TORCH_HEAT;
 
 /// The heat that the player gives off, per second. Animals are in `Kind::heat`.
 pub(crate) const PLAYER_HEAT: f32 = 20.0;
-/// How much of the heat of flames and coals they radiate. The rest goes into the air.
-pub(super) const RADIATED: f32 = 0.5;
+/// How much of the heat of flames they radiate. The rest goes into the air. Of campfires, it depends on how hot they are.
+pub(crate) const RADIATED: f32 = 0.5;
+/// How many times as much warmth players feel from fires as a body that just stands there: they face them, and hold out their
+/// hands. In the coldest nights that's enough to stay warm right next to one, and further away in milder ones. It doesn't go
+/// for torches, as those are always at hand.
+const HUDDLES: f32 = 4.0;
 /// How far that gets, in blocks. From a fire, there's hardly any left by then.
 const RADIATES: f32 = 16.0;
 /// How much of it each ray carries, per second, at most, unless that takes more rays than a campfire has: those go everywhere
@@ -123,6 +127,12 @@ impl Heat {
     pub(crate) fn feels_warmer(&self, world: &World, weather: &Weather, body: impl Into<Point>) -> f32 {
         let body = body.into();
         self.radiation_at(world, body) + world.sun_on_body(weather, body)
+    }
+
+    /// The same for a player, who warms up at fires.
+    pub(super) fn warms_player(&self, world: &World, weather: &Weather, body: Point) -> f32 {
+        let at_fires = self.radiation_of(world, body, |flame| flame.radiates > TORCH_HEAT);
+        self.feels_warmer(world, weather, body) + (HUDDLES - 1.0) * at_fires
     }
 
     /// How much warmer a body feels there because of flames it's in sight of, in degrees: the air would have to be that

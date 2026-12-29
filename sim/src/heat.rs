@@ -28,7 +28,7 @@ mod sideways;
 mod truth;
 mod water;
 
-pub(crate) use flames::{FIRE_HEAT, PLAYER_HEAT, TORCH_HEAT};
+pub(crate) use flames::{FIRE_HEAT, PLAYER_HEAT, RADIATED, TORCH_HEAT};
 pub use full::Off;
 pub(crate) use ground::{Far, Ground};
 pub use rooms::{Room, Spread, spread};
@@ -47,7 +47,7 @@ use crate::places::{PlaceSet, Places};
 use crate::snow::Past;
 use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
 use blocks::{Blocks, CELLS, SWEEP, Section, cells, is_noticeable, section_of, settled};
-use flames::{Flame, Hits, RADIATED};
+use flames::{Flame, Hits};
 use glam::IVec3;
 use rooms::{Found, Surveys, all_joined, behind_walls, sun_through};
 use serde::{Deserialize, Serialize};
@@ -72,8 +72,8 @@ pub(crate) struct Warm {
     pub pos: IVec3,
     /// How much, per second. It's less than 0 for what takes heat.
     pub heat: f32,
-    /// Where it radiates from, if it does, like flames.
-    pub flame: Option<Point>,
+    /// Where it radiates from, if it does, like flames, and how much of its heat that is, 0 to 1.
+    pub flame: Option<(Point, f32)>,
     /// How much smoke it makes, next to a campfire.
     pub smoke: f32,
     /// Frost walkers don't notice what's in one.
@@ -91,7 +91,7 @@ pub struct Here {
     pub outdoors: f32,
     /// How warm it is where they are, if that isn't in a room.
     unheated: f32,
-    /// How much warmer they feel because of flames they're in sight of, and the sun. See `feels_warmer`.
+    /// How much warmer they feel because of flames they're in sight of, and the sun. See `warms_player`.
     pub radiation: f32,
     pub in_water: bool,
     /// How warm that is.
@@ -267,7 +267,7 @@ impl Heat {
             found.add(surveys, world, head);
         }
         self.flames.clear();
-        let flames = warm.iter().filter_map(|w| Some(Flame { at: w.flame?, radiates: RADIATED * w.heat }));
+        let flames = warm.iter().filter_map(|w| w.flame.map(|(at, share)| Flame { at, radiates: share * w.heat }));
         self.flames.extend(flames.filter(|f| world.at(f.at.floor().as_ivec3()).is_some()));
         for start in left {
             found.add(surveys, world, start);
@@ -283,7 +283,7 @@ impl Heat {
                 continue;
             }
             if let Some(room) = found.add(surveys, world, w.pos) {
-                room.heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
+                room.heat += w.heat * (1.0 - w.flame.map_or(0.0, |(_, share)| share));
                 if w.smoke > 0.0 {
                     room.add_smoke(w.pos, w.smoke);
                 }
@@ -406,7 +406,7 @@ impl Heat {
     pub(crate) fn feel(&mut self, world: &World, feet: Point, head: IVec3, weather: &Weather) {
         let place = self.rooms.iter().position(|r| r.cells.contains(&head));
         let (outdoors, unheated) = (weather.outdoors(head.as_vec3()), world.unheated(weather, head));
-        let radiation = self.feels_warmer(world, weather, feet + BODY);
+        let radiation = self.warms_player(world, weather, feet + BODY);
         self.here = Here { place, outdoors, unheated, radiation, ..self.here };
     }
 
@@ -513,6 +513,7 @@ impl World {
 impl Sim {
     /// Let heat pass for a while in and around rooms and fires, and tell how warm it is around the players.
     pub(crate) fn pass_heat(&mut self, dt: f32) {
+        self.heat_fires(dt);
         let heads: Vec<_> = self.everyone().map(|p| p.player.head()).collect();
         let weather = self.weather();
         let warm: Vec<_> = self.warm().collect();

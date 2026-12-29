@@ -24,7 +24,7 @@ use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
 use crate::body::{Body, InSnow};
 use crate::ecology::would_hunt;
 use crate::hands::march;
-use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
+use crate::heat::{FIRE_HEAT, RADIATED, Warm, lets_air_by};
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
 use crate::nests::lair_of_young;
@@ -357,7 +357,7 @@ impl Animal {
             let share = (f32::from(i) + 0.5) / f32::from(COLDS);
             let at = from + way * far * share;
             let pos = at.floor().as_ivec3();
-            Some(Warm { pos, heat, flame: Some(at), smoke: 0.0, in_burrow: false, waits: false })
+            Some(Warm { pos, heat, flame: Some((at, RADIATED)), smoke: 0.0, in_burrow: false, waits: false })
         })
     }
 }

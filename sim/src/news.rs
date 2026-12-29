@@ -216,6 +216,7 @@ const _: fn(Sim) = |sim| {
         killer: _,
         // Not at all.
         crops: _,
+        embers: _,
         searched: _,
         away: _,
         is_empty: _,

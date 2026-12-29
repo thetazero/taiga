@@ -8,6 +8,7 @@ use crate::climate::YEAR;
 use crate::{Block, DAY, Point, Weather, World};
 use glam::IVec3;
 use std::fmt::Write;
+use taiga_matter::embers::{after, gives, settled};
 use taiga_matter::passing::{AIR_RESISTANCE, material, passes};
 
 /// How cold it is outdoors.
@@ -52,8 +53,9 @@ struct Site {
     corner: IVec3,
     size: IVec3,
     fires: Vec<IVec3>,
-    /// How many times as fast as usual those burn.
+    /// How many times as fast as usual those burn, and how hot they are.
     burns: f32,
+    embers: Option<f32>,
 }
 
 impl Site {
@@ -95,7 +97,8 @@ impl Site {
             .filter(dark)
             .min_by(|a, b| off(a).total_cmp(&off(b)))
             .expect("a year has hours");
-        let mut site = Self { world, weather, heat: Heat::default(), corner, size, fires: Vec::new(), burns: 1.0 };
+        let mut site =
+            Self { world, weather, heat: Heat::default(), corner, size, fires: Vec::new(), burns: 1.0, embers: None };
         // What's around has to be simulated before it can be cooled.
         site.heat.blocks.cover(&site.world, &[], &built, &[], &[], &site.weather);
         site.pass(1, 0.0);
@@ -112,12 +115,17 @@ impl Site {
 
     fn pass(&mut self, seconds: u32, heat: f32) {
         let inside = Warm { pos: self.inside(), heat, flame: None, smoke: 0.0, in_burrow: false, waits: false };
-        let fires = self.fires.iter().map(|&pos| {
-            let flame = Some(Point::from(pos.as_vec3() + 0.5));
-            Warm { pos, heat: FIRE_HEAT * self.burns, flame, smoke: self.burns, in_burrow: false, waits: false }
-        });
-        let warm: Vec<_> = fires.chain([inside]).collect();
         for _ in 0..seconds {
+            let air = self.fires.first().map_or(0.0, |&fire| self.heat.temperature(&self.world, &self.weather, fire));
+            let burns = FIRE_HEAT * self.burns;
+            let embers = self.embers.map_or_else(|| settled(burns, air), |was| after(was, burns, air, 1.0));
+            self.embers = Some(embers).filter(|_| !self.fires.is_empty());
+            let gives = gives(embers, air);
+            let fires = self.fires.iter().map(|&pos| {
+                let flame = Some((Point::from(pos.as_vec3() + 0.5), gives.glow / gives.all().max(1.0)));
+                Warm { pos, heat: gives.all(), flame, smoke: self.burns, in_burrow: false, waits: false }
+            });
+            let warm: Vec<_> = fires.chain([inside]).collect();
             self.heat.tick(&self.world, &[self.inside()], std::iter::empty(), &warm, &self.weather, 1.0);
             let head = self.inside();
             let feet = head.as_vec3() + glam::Vec3::new(0.5, -1.0, 0.5);
