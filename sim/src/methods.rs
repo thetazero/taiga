@@ -19,8 +19,8 @@ pub enum Way {
     Drying,
     /// On a rack over a fire.
     Smoke,
-    /// In a pot or a cast, in a closed forge with bellows.
-    Pot,
+    /// In a retort or a cast, in the wall of a closed forge with bellows.
+    Retort,
     Cast,
     /// From a tame deer with young.
     Deer,
@@ -36,7 +36,7 @@ impl Way {
         Way::Salt,
         Way::Drying,
         Way::Smoke,
-        Way::Pot,
+        Way::Retort,
         Way::Cast,
         Way::Deer,
         Way::Sheep,
@@ -62,7 +62,7 @@ impl Way {
             Way::Salt => item.salted().map(|salted| Made { with: Some((Item::Salt, 1)), ..one(salted) }),
             Way::Drying => item.dried().map(one),
             Way::Smoke => item.smoked().map(one),
-            Way::Pot => item.chars_into().map(|n| Made { gives: vec![(Item::Charcoal, n)], ..one(item) }),
+            Way::Retort => item.chars_into().map(|n| Made { gives: vec![(Item::Charcoal, n)], ..one(item) }),
             Way::Cast => item.melts_into().map(|metal: Metal| {
                 let charcoal = metal.needs_charcoal().then_some((Item::Charcoal, 1));
                 Made { with: charcoal, ..one(Item::Ingot(metal)) }

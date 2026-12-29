@@ -3,20 +3,22 @@
 
 use crate::FIRE_HEAT;
 
-/// How hot one gets that nothing blows on, where the air is at 0°C, in degrees. It then loses half of its heat by glowing.
+/// How hot one gets that nothing blows on, where the air is at 0°C, in degrees.
 const HOT: f32 = 600.0;
 /// Heat it takes to warm one by a degree. It's nearly as hot as it gets, or as cold, after half a minute.
 const MASS: f32 = 20.0;
+/// How much of their heat flames and coals radiate. The rest goes into the air.
+pub const RADIATED: f32 = 0.9;
 /// What passes to the air per degree that it's hotter than that, per second.
-const TO_AIR: f32 = 0.5 * FIRE_HEAT / HOT;
+const TO_AIR: f32 = (1.0 - RADIATED) * FIRE_HEAT / HOT;
 const KELVIN: f32 = 273.15;
-/// The longest step that's taken at once, in seconds.
-const STEP: f32 = 0.1;
+/// The longest step that's taken at once, in seconds. The hottest fires need it that short, or they'd swing up and down.
+const STEP: f32 = 0.02;
 
 /// What a black body of the size of a fire would glow, by the fourth power of how hot it is, next to one that's `HOT`.
 fn glow(temperature: f32) -> f32 {
     let to_fourth = |t: f32| ((t + KELVIN) / (HOT + KELVIN)).powi(4);
-    0.5 * FIRE_HEAT * to_fourth(temperature) / (1.0 - to_fourth(0.0))
+    RADIATED * FIRE_HEAT * to_fourth(temperature) / (1.0 - to_fourth(0.0))
 }
 
 /// The heat that a fire gives off that's this hot, per second. What's around it glows back at it, about as hot as the air. If
@@ -53,7 +55,7 @@ mod tests {
     #[test]
     fn a_campfire_gets_as_hot_as_it_should_and_gives_off_all_that_burns() {
         assert!((settled(FIRE_HEAT, 0.0) - HOT).abs() < 0.5);
-        for (burns, air) in [(100.0, -40.0), (FIRE_HEAT, 20.0), (4.0 * FIRE_HEAT, 1200.0)] {
+        for (burns, air) in [(100.0, -40.0), (FIRE_HEAT, 20.0), (6.0 * FIRE_HEAT, 1200.0)] {
             assert!((gives(settled(burns, air), air) / burns - 1.0).abs() < 0.01, "{burns} {air}");
         }
     }
@@ -61,14 +63,14 @@ mod tests {
     #[test]
     fn coals_are_colder_and_blown_on_fires_and_those_in_forges_hotter() {
         let coals = settled(Block::Coals.fire() * FIRE_HEAT, 0.0);
-        let all = [50.0, coals, HOT, settled(4.0 * FIRE_HEAT, 0.0), settled(4.0 * FIRE_HEAT, 1000.0)];
+        let all = [50.0, coals, HOT, settled(6.0 * FIRE_HEAT, 0.0), settled(6.0 * FIRE_HEAT, 1000.0)];
         assert!(all.is_sorted_by(|a, b| a + 50.0 < *b), "{all:?}");
         assert!(all[4] > Metal::Copper.melts_at().unwrap(), "{all:?}");
     }
 
     #[test]
     fn fires_heat_up_and_cool_down_within_half_a_minute() {
-        for (from, burns, air) in [(600.0, 4.0 * FIRE_HEAT, 0.0), (1100.0, FIRE_HEAT, 0.0), (0.0, FIRE_HEAT, 0.0)] {
+        for (from, burns, air) in [(600.0, 6.0 * FIRE_HEAT, 0.0), (1100.0, FIRE_HEAT, 0.0), (0.0, FIRE_HEAT, 0.0)] {
             let (to, soon, later) = (settled(burns, air), after(from, burns, air, 1.0), after(from, burns, air, 30.0));
             assert!((soon - to).abs() > 0.5 * (from - to).abs(), "{from}: {soon}, {to}");
             assert!((later - to).abs() < 0.1 * (from - to).abs(), "{from}: {later}, {to}");

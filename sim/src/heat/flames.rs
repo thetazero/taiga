@@ -13,22 +13,17 @@ use crate::world::Lookup;
 use crate::{Block, ChunkPos, Point, Weather, World};
 use glam::{IVec3, Vec3};
 pub(crate) use taiga_matter::FIRE_HEAT;
+pub(super) use taiga_matter::embers::RADIATED;
 use taiga_matter::passing::{AIR_RESISTANCE, Material, lets_air_by, material};
 pub(crate) use taiga_matter::torches::TORCH_HEAT;
 
 /// The heat that the player gives off, per second. Animals are in `Kind::heat`.
 pub(crate) const PLAYER_HEAT: f32 = 20.0;
-/// How much of the heat of flames and coals they radiate. The rest goes into the air.
-pub(super) const RADIATED: f32 = 0.5;
-/// How many times as much warmth players feel from fires as a body that just stands there: they face them, and hold out their
-/// hands. At -15°C, that's enough to warm up without clothes within some 2 blocks of a campfire. It doesn't go for torches,
-/// as those are always at hand.
-const HUDDLES: f32 = 4.0;
 /// How far that gets, in blocks. From a fire, there's hardly any left by then.
 const RADIATES: f32 = 16.0;
 /// How much of it each ray carries, per second, at most, unless that takes more rays than a campfire has: those go everywhere
 /// closely enough, however much they carry.
-const RAY: f32 = 2.0;
+const RAY: f32 = 3.6;
 const MOST_RAYS: f32 = RADIATED * FIRE_HEAT / RAY;
 /// They go elsewhere in each sweep. What things get is the average of about this many, so that it's steady: snow melts by
 /// whether it's warm enough right then. With 10 times as many rays, always the same, it'd be no closer.
@@ -114,6 +109,10 @@ fn fade(hits: &mut Hits) {
 
 /// How much of the heat that a block's face gets goes into it. The rest goes to the air in front.
 fn goes_into(world: &World, p: IVec3, snow: bool) -> f32 {
+    // It goes in at their mouth, and doesn't get out again.
+    if world.at(p).is_some_and(Block::heats_through) {
+        return 1.0;
+    }
     let there = world.at(p).map(|block| world.around(p, block).unwrap_or(block));
     goes_into_of(there.and_then(material).filter(|_| !snow))
 }
@@ -127,12 +126,6 @@ impl Heat {
     pub(crate) fn feels_warmer(&self, world: &World, weather: &Weather, body: impl Into<Point>) -> f32 {
         let body = body.into();
         self.radiation_at(world, body) + world.sun_on_body(weather, body)
-    }
-
-    /// The same for a player, who warms up at fires.
-    pub(super) fn warms_player(&self, world: &World, weather: &Weather, body: Point) -> f32 {
-        let at_fires = self.radiation_of(world, body, |flame| flame.radiates > RADIATED * TORCH_HEAT);
-        self.feels_warmer(world, weather, body) + (HUDDLES - 1.0) * at_fires
     }
 
     /// How much warmer a body feels there because of flames it's in sight of, in degrees: the air would have to be that
@@ -262,20 +255,16 @@ mod tests {
     }
 
     #[test]
-    fn a_campfire_keeps_players_warm_in_the_cold_right_next_to_it_but_a_torch_does_not() {
+    fn a_campfire_keeps_bodies_warm_in_the_cold_right_next_to_it_but_a_torch_does_not() {
         let (world, fire, mut heat) = lit();
-        let felt = |heat: &Heat, away: f32| {
-            let body = Point::from(fire.as_vec3() + 0.5 + Vec3::X * away);
-            // Without the sun.
-            let weather = Weather::new(1, 0.0);
-            heat.warms_player(&world, &weather, body) - world.sun_on_body(&weather, body)
+        let mut feels = |burns: f32, away: f32| {
+            heat.flames[0].radiates = RADIATED * burns;
+            -15.0 + heat.radiation_at(&world, fire.as_vec3() + 0.5 + Vec3::X * away)
         };
-        heat.flames[0].radiates = RADIATED * FIRE_HEAT;
-        let [close, near, far] = [1.5, 3.0, 8.0].map(|away| -15.0 + felt(&heat, away));
+        let [close, near, far] = [1.0, 2.0, 8.0].map(|away| feels(FIRE_HEAT, away));
         assert!(close > crate::vitals::COMFORTABLE && near < crate::vitals::COMFORTABLE, "{close} {near}");
-        assert!(near > far && far < -13.0, "{near} {far}");
-        heat.flames[0].radiates = RADIATED * TORCH_HEAT;
-        assert!(felt(&heat, 1.5) < 1.0);
+        assert!(near > -10.0 && far < -13.0, "{near} {far}");
+        assert!(feels(TORCH_HEAT, 1.0) < -10.0);
     }
 
     #[test]

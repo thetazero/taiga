@@ -133,7 +133,7 @@ same! {
     inventory: Inventory,
     hands: Hands,
     fires: Places<IVec3, f32>,
-    blown: Places<IVec3, f32>,
+    blown: Places<IVec3, crate::bellows::Blow>,
     torches: Places<IVec3, torches::Placed>,
     crates: Places<IVec3, food::Stored>,
     tables: Places<IVec3, tables::Laid>,
@@ -300,9 +300,9 @@ impl World {
 /// Something a client asks that would be too much to always tell.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Question {
-    /// How warm what's in each cell of a cube looks, as in `Heat::seen`.
+    /// How warm what's in each cell of a cube is, as in `Heat::seen`.
     Warmth(IVec3),
-    /// How warm what's in a cell is, also if that's a fire, or ore in a cast.
+    /// How warm what's in a cell is, also if that's a fire.
     Temperature(IVec3),
     /// How close to breaking the blocks of a chunk are.
     Stress(ChunkPos),
@@ -337,7 +337,7 @@ pub enum Answer {
 impl Sim {
     pub fn answer(&self, question: &Question) -> Answer {
         match *question {
-            Question::Warmth(s) => Answer::Warmth(s, self.seen_warm(s)),
+            Question::Warmth(s) => Answer::Warmth(s, self.heat.seen(&self.world, &self.weather(), s)),
             Question::Temperature(p) => Answer::Temperature(self.looks_warm(p)),
             Question::Stress(pos) => Answer::Stress(pos, self.world.stresses(pos)),
             Question::StressOfPlacing => {

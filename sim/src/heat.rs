@@ -91,7 +91,7 @@ pub struct Here {
     pub outdoors: f32,
     /// How warm it is where they are, if that isn't in a room.
     unheated: f32,
-    /// How much warmer they feel because of flames they're in sight of, and the sun. See `warms_player`.
+    /// How much warmer they feel because of flames they're in sight of, and the sun. See `feels_warmer`.
     pub radiation: f32,
     pub in_water: bool,
     /// How warm that is.
@@ -406,7 +406,7 @@ impl Heat {
     pub(crate) fn feel(&mut self, world: &World, feet: Point, head: IVec3, weather: &Weather) {
         let place = self.rooms.iter().position(|r| r.cells.contains(&head));
         let (outdoors, unheated) = (weather.outdoors(head.as_vec3()), world.unheated(weather, head));
-        let radiation = self.warms_player(world, weather, feet + BODY);
+        let radiation = self.feels_warmer(world, weather, feet + BODY);
         self.here = Here { place, outdoors, unheated, radiation, ..self.here };
     }
 

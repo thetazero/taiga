@@ -338,8 +338,10 @@ blocks! {
     Bellows = "bellows",
     /// What metal is melted in, to become ingots.
     Cast = "clay cast",
-    /// With its lid on, no air gets in, so what's heated in it doesn't burn. Milk goes in it too: see `Vessel`.
+    /// Milk goes in it: see `Vessel`.
     Pot = "clay pot",
+    /// No air gets in, so what's heated in it doesn't burn.
+    Retort = "retort",
     /// Made in a fire, like stone bricks and glass.
     ClayBricks = "clay bricks",
     StoneBricks = "stone bricks",
@@ -1316,7 +1318,7 @@ impl Block {
             // Low enough to walk onto.
             None if self.is_low_slab() => 0.5,
             None if self.is_roots() => 0.5,
-            None if matches!(self, Block::Mound | Block::Stump | Block::Mill | Block::Cast) => 0.5,
+            None if matches!(self, Block::Mound | Block::Stump | Block::Mill) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_chair() => SEAT,
@@ -1495,7 +1497,12 @@ impl Block {
     /// Whether things can be put in or on it: in a mill, only while an axle drives it.
     pub fn holds_things(self) -> bool {
         use Block::*;
-        matches!(self.in_spruce(), Rack | Cast | Pot | Mill) || self.is_crate() || self.is_chest()
+        matches!(self.in_spruce(), Rack | Mill) || self.heats_through() || self.is_crate() || self.is_chest()
+    }
+
+    /// Whether what's in it is heated from outside: that's as hot as the block itself, which is a whole one.
+    pub fn heats_through(self) -> bool {
+        matches!(self, Block::Cast | Block::Retort)
     }
 
     /// Whether it holds a lot of one kind of thing, which is in `Sim::crates`.
@@ -1731,7 +1738,7 @@ impl Block {
             || self == Block::Stump
             || self.is_roots()
             || self.is_low_ice()
-            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
+            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Pot)
             || self.torch().is_some()
             || self.rails().is_some()
             || self == Block::Rug
@@ -1754,7 +1761,8 @@ impl Block {
             && !thin
             && self.bed().is_none()
             && !self.is_chair()
-            && !self.holds_things()
+            && (!self.holds_things() || self.heats_through())
+            && self != Block::Pot
             && !self.has_slots()
             && !self.is_beehive()
             && !self.in_engine()

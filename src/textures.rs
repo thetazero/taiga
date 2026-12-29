@@ -225,6 +225,8 @@ layers! {
     SandyLichenSide,
     /// Fired clay, of pots.
     Earthenware,
+    CastSide,
+    RetortSide,
     Wax,
     Tallow,
     PinePlanks,
@@ -471,7 +473,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.is_antlers() => Antler,
         _ if block.turner().is_some() => SpruceBark,
         _ if block.is_beehive() => Planks,
-        Block::Cast => Clay,
+        Block::Cast => pick(Clay, CastSide, Clay),
+        Block::Retort => pick(Earthenware, RetortSide, Earthenware),
         Block::Pot => Earthenware,
         _ if block.bed().is_some() => Blanket,
         _ if block.is_animal_bed() => Straw,
@@ -2367,6 +2370,29 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             }
         }
         Earthenware => rough([158, 94, 52], 0.1),
+        CastSide => {
+            // A mold in two halves, held together at the corners, with a mouth.
+            let (across, down) = ((x as f32 - 7.5).abs(), (y as f32 - 7.5).abs());
+            let edge = across.max(down);
+            match () {
+                _ if across < 3.0 && down < 1.0 => rough([38, 28, 24], 0.1),
+                _ if across < 4.0 && down < 2.0 => rough([112, 84, 66], 0.05),
+                _ if down < 1.0 => rough([100, 76, 60], 0.05),
+                _ if edge > 7.0 => rough([116, 88, 69], 0.05),
+                _ => rough([148, 116, 93], 0.05),
+            }
+        }
+        RetortSide => {
+            // A round lid, with a knob in its middle.
+            let from_middle = (x as f32 - 7.5).hypot(y as f32 - 7.5);
+            match from_middle {
+                d if d < 1.6 => rough([196, 128, 78], 0.06),
+                d if d < 2.6 => rough([112, 64, 36], 0.08),
+                d if d < 5.4 => rough([174, 106, 60], 0.08),
+                d if d < 6.4 => rough([92, 52, 30], 0.08),
+                _ => rough([158, 94, 52], 0.1),
+            }
+        }
         Copper => rough(metal_colors(Metal::Copper)[1], 0.08),
         Iron => rough(metal_colors(Metal::Iron)[1], 0.08),
         Steel => rough(metal_colors(Metal::Steel)[1], 0.08),

@@ -280,7 +280,7 @@ fn walled_in(out: &mut String) {
     }
 }
 
-/// Clay walls around a fire, with bellows in one.
+/// Clay walls around a fire, with bellows in one, and a cast in another.
 fn forges(out: &mut String) {
     const TIMES: [u32; 5] = [10, 30, 60, 120, 240];
     let times: String = TIMES.iter().map(|&t| format!(" {} |", duration(t as f32))).collect();
@@ -288,11 +288,15 @@ fn forges(out: &mut String) {
     for (holes, pumped) in [(false, false), (false, true), (true, false), (true, true)] {
         let with = if holes { "a hole for smoke" } else { "no hole" };
         let how = if pumped { "pumped" } else { "not pumped" };
-        *out += &format!("\n## Clay forge, {with}, bellows {how}\n\n{head}");
+        *out += &format!(
+            "\n## Clay forge, {with}, bellows {how}\n\nThe air, and a cast in the wall beside the fire.\n\n{head}"
+        );
         for (x, y, z) in [(1, 1, 1), (2, 1, 1), (3, 1, 1), (2, 2, 1), (2, 2, 2), (3, 2, 3), (9, 4, 6)] {
             let mut site = Site::new(IVec3::new(x, y, z), &[Block::Clay], &[Block::Clay]);
             site.world.set(site.corner - IVec3::X, Block::Bellows);
             site.heat.chill(site.corner - IVec3::X, site.weather.outdoors(site.corner.as_vec3()));
+            let cast = site.corner - IVec3::Z;
+            site.world.set(cast, Block::Cast);
             site.burns = if pumped { BLOWN } else { 1.0 };
             if holes {
                 site.light(1);
@@ -305,7 +309,8 @@ fn forges(out: &mut String) {
             for time in TIMES {
                 site.pass(time - passed, 0.0);
                 passed = time;
-                let _ = write!(out, " {}°C |", site.temperature().round() as i32);
+                let cast = site.heat.temperature(&site.world, &site.weather, cast);
+                let _ = write!(out, " {}, {}°C |", site.temperature().round() as i32, cast.round() as i32);
             }
             *out += "\n";
         }

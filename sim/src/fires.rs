@@ -127,6 +127,13 @@ impl Sim {
         Some(self.embers.get(&p).map_or_else(|| embers::settled(burns, self.temperature(p)), |ember| ember.temperature))
     }
 
+    /// How hot the flame of a torch or a candle is that stands there, or on a table there: as that of a campfire is that burns
+    /// as well. They're so small that they're always as hot as they get.
+    pub(crate) fn flame_temperature(&self, p: IVec3) -> Option<f32> {
+        let flame = self.all_torches().filter(|f| f.pos == p && matches!(f.what, Burns::Torch(_))).map(|f| f.flames);
+        flame.reduce(f32::max).map(|flame| embers::settled(FIRE_HEAT * flame, self.temperature(p)))
+    }
+
     /// Let campfires get hotter or colder.
     pub(crate) fn heat_fires(&mut self, dt: f32) {
         let after = |&p: &IVec3| {
@@ -191,7 +198,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::bellows::{BLOWN, SETTLES};
+    use crate::bellows::{BLOWN, Blow, SETTLES};
     use crate::block::EngineSize;
     use crate::heat::{PLAYER_HEAT, TORCH_HEAT};
     use crate::sleds::SledKind;
@@ -304,7 +311,7 @@ mod tests {
         sim.heat_fires(1.0);
         let (before, was) = (heat(&sim), sim.fire_temperature(AT).unwrap());
         assert!((before / FIRE_HEAT - 1.0).abs() < 0.01, "{before}");
-        sim.blown.insert(AT, SETTLES);
+        sim.blown.insert(AT, Blow { air: 1.0, left: SETTLES });
         assert!((heat(&sim) / before - 1.0).abs() < 0.01, "it takes a while");
         sim.heat_fires(30.0);
         assert!((heat(&sim) / before / BLOWN - 1.0).abs() < 0.05, "{}", heat(&sim));

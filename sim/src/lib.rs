@@ -284,8 +284,8 @@ pub struct Sim {
     pub fires: Places<IVec3, f32>,
     /// How hot campfires are themselves. See `Sim::fire_temperature`.
     embers: Places<IVec3, fires::Ember>,
-    /// Fires that bellows blew on, and for how many more seconds that makes a difference.
-    blown: Places<IVec3, f32>,
+    /// Fires that bellows blew on.
+    blown: Places<IVec3, bellows::Blow>,
     /// Torches that have been put somewhere.
     pub torches: Places<IVec3, torches::Placed>,
     /// What was sown, and bushes that were planted.
