@@ -4,7 +4,7 @@ use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
 use crate::textures::{self, COLLAR, CONE, FUR};
 use crate::thermal;
-use crate::{dragons, spiders, walker};
+use crate::{dragons, skeletons, spiders, walker};
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::animals::Kind;
@@ -741,8 +741,8 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
             (2.0, 1.1, 2.2, 3.6),
             SALAMANDER,
         ),
-        // They're in parts that bend: see `dragons`, `spiders` and `walker`.
-        Kind::IceDragon | Kind::CaveSpider | Kind::FrostWalker => (&[], (0.0, 0.0, 0.0, 0.0), PALE),
+        // They're in parts that bend: see `dragons`, `spiders`, `walker` and `skeletons`.
+        Kind::IceDragon | Kind::CaveSpider | Kind::FrostWalker | Kind::Skeleton => (&[], (0.0, 0.0, 0.0, 0.0), PALE),
     }
 }
 
@@ -1046,6 +1046,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Beetle => (4.9, 5.2),
         Kind::Salamander => (2.2, 2.6),
         Kind::FrostWalker => (3.8, 28.0),
+        Kind::Skeleton => (3.0, 17.0),
     }
 }
 
@@ -1071,7 +1072,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Eagle => 1.8,
         Kind::Beetle => 1.4,
         Kind::Salamander => 0.8,
-        Kind::IceDragon | Kind::CaveSpider | Kind::Bat | Kind::FrostWalker => 0.0,
+        Kind::IceDragon | Kind::CaveSpider | Kind::Bat | Kind::FrostWalker | Kind::Skeleton => 0.0,
     }
 }
 
@@ -1266,7 +1267,7 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
         Kind::Bat => 2..=5,
         Kind::Beetle => 6..=14,
         Kind::Salamander => 2..=5,
-        Kind::IceDragon | Kind::CaveSpider | Kind::FrostWalker => 0..=0,
+        Kind::IceDragon | Kind::CaveSpider | Kind::FrostWalker | Kind::Skeleton => 0..=0,
     }
 }
 
@@ -1383,6 +1384,9 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     if animal.kind == Kind::FrostWalker {
         return walker::paint_one(out, lights, animal, t);
+    }
+    if animal.kind == Kind::Skeleton {
+        return skeletons::paint_one(out, lights, animal, t);
     }
     let start = out.len();
     let flying = is_flying(animal);

@@ -121,6 +121,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))]
         }
         Block::SpiderEggs => spider_eggs(at),
+        Block::BoneHeap => bone_heap(at),
         _ if let Some(count) = block.cones() => cones(count, at),
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
@@ -426,6 +427,32 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
     };
     let sacs = [((0.32, 0.34), 0.16), ((0.72, 0.28), 0.11), ((0.66, 0.68), 0.17), ((0.26, 0.76), 0.1)];
     sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
+}
+
+/// A skull on top of bones that lie every way. Each is a bit off from all others in every direction, so that no sides are in
+/// the same plane and flicker: places are on a grid, and all half sizes go into its cells with the same rest.
+fn bone_heap(at: IVec3) -> Vec<Part> {
+    const GRID: f32 = 0.04;
+    // Half of how thick and how long a bone is, and half of how wide the skull is.
+    const THIN: f32 = 0.035;
+    const LONG: f32 = 0.195;
+    const HEAD: f32 = 0.115;
+    let random = |salt: u32| place_hash01(0xB07E ^ salt << 8, at.x, at.z);
+    // Somewhere this far from the middle, at most.
+    let place = |i: u32, salt: u32, far: f32| {
+        let cells = ((random(i + salt) - 0.5) * 2.0 * far / GRID).round();
+        0.48 + cells * GRID + 0.0036 * i as f32
+    };
+    let bone = |i: u32| {
+        let (x, z) = if random(i + 40) < 0.5 { (LONG, THIN) } else { (THIN, LONG) };
+        let low = 0.07 * (i / 4) as f32 + 0.004 * i as f32;
+        let (middle, half) = (Vec3::new(place(i, 0, 0.28), low, place(i, 20, 0.28)), Vec3::new(x, 0.0, z));
+        Part::new(middle - half, middle + half + Vec3::Y * 0.07)
+    };
+    let middle = Vec3::new(place(10, 50, 0.12), 0.14, place(10, 51, 0.12));
+    let half = Vec3::new(HEAD, 0.0, HEAD);
+    let skull = Part::new(middle - half, middle + half + Vec3::Y * 0.24);
+    (0..10).map(bone).chain([skull]).collect()
 }
 
 /// Cones that hang on leaves, given what's around those: out of the bottom, and out of the sides, where there's room. They

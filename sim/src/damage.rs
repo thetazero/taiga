@@ -7,6 +7,7 @@ use crate::chat::{animal_died, called, with_killer};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
+use crate::skeletons::KILLED_BY_SKELETON;
 use crate::sound::Sound;
 use crate::spiders::KILLED_BY_SPIDER;
 use crate::stats::{PLAYER, Stat};
@@ -73,6 +74,7 @@ impl By {
                 Kind::Owl => KILLED_BY_OWL,
                 Kind::CaveSpider => KILLED_BY_SPIDER,
                 Kind::IceDragon => KILLED_BY_DRAGON,
+                Kind::Skeleton => KILLED_BY_SKELETON,
                 _ => KILLED_BY_WOLVES,
             },
         }
@@ -231,7 +233,7 @@ impl Sim {
         }
         self.player.velocity += harm.push;
         let sound = match harm.by {
-            By::Animal(_) => Sound::Bite,
+            By::Animal(ref biter) if biter.kind != Kind::Skeleton => Sound::Bite,
             _ => Sound::Strike,
         };
         self.make_noise(sound, self.player.pos + Vec3::Y);
@@ -264,7 +266,7 @@ impl Sim {
         let sound = match &harm.by {
             // Spiders don't mind it from each other, or each meal would rouse them.
             By::Animal(biter) if biter.kind == Kind::CaveSpider => Some(Sound::Eat),
-            By::Animal(_) => Some(Sound::Bite),
+            By::Animal(biter) if biter.kind != Kind::Skeleton => Some(Sound::Bite),
             _ => (harm.damage == Damage::Physical).then_some(Sound::Strike),
         };
         let at = animal.middle();

@@ -854,6 +854,8 @@ blocks! {
     DragonToothOnEast = "dragon tooth on an eastern wall",
     DragonToothOnSouth = "dragon tooth on a southern wall",
     DragonToothOnWest = "dragon tooth on a western wall",
+    /// What's left of a miner, who rises from it: see `skeletons`.
+    BoneHeap = "heap of bones",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1266,6 +1268,7 @@ impl Block {
             || self.is_ladder()
             || self.is_sign()
             || self.is_trophy()
+            || self == Block::BoneHeap
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -1612,7 +1615,7 @@ impl Block {
             || self == Block::Rug
             || self.is_animal_bed()
             || self.sign().is_some_and(|sign| sign.on.is_none())
-            || self == Block::DragonTooth
+            || matches!(self, Block::DragonTooth | Block::BoneHeap)
     }
 
     /// Whether it's made by cave spiders.
@@ -1756,6 +1759,7 @@ impl Block {
             || self.is_ladder()
             || self.is_sign()
             || self.is_trophy()
+            || self == Block::BoneHeap
             || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }

@@ -949,6 +949,11 @@ impl Sim {
             self.take_apart(at, size);
             (pos, block) = (at, size.block());
         }
+        // Whoever takes them apart wakes the one they're of.
+        if block == Block::BoneHeap {
+            self.raise(pos);
+            return Vec::new();
+        }
         let mut given = drops(block, pos, self.ticks);
         if block.combs().is_some()
             && let Some(combs) = self.break_hive(pos).filter(|_| block.is_hive())

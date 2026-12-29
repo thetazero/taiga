@@ -112,6 +112,7 @@ mod senses;
 pub mod server;
 pub mod shape;
 pub mod signs;
+pub mod skeletons;
 mod skies;
 pub mod skis;
 pub mod sleds;

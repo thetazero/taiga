@@ -499,8 +499,11 @@ const SALAMANDER: Species = Species {
 };
 
 /// It lives on nothing, for as long as it's cold: see `walker`.
-const FROST_WALKER: Species =
-    Species { endures: f32::INFINITY, stands: f32::NEG_INFINITY, lives: f32::INFINITY, ..USUAL };
+/// Neither eats, freezes or gets old.
+const UNDEAD: Species = Species { endures: f32::INFINITY, stands: f32::NEG_INFINITY, lives: f32::INFINITY, ..USUAL };
+
+/// It has a pickaxe, and is as fast with it as someone with one of stone.
+const SKELETON: Species = Species { claws: Claws { tier: Tier::Stone, ..digs_at(1.0) }, ..UNDEAD };
 
 impl Kind {
     pub fn species(self) -> &'static Species {
@@ -529,7 +532,8 @@ impl Kind {
             Kind::Bat => &BAT,
             Kind::Beetle => &BEETLE,
             Kind::Salamander => &SALAMANDER,
-            Kind::FrostWalker => &FROST_WALKER,
+            Kind::FrostWalker => &UNDEAD,
+            Kind::Skeleton => &SKELETON,
         }
     }
 
@@ -631,7 +635,7 @@ mod tests {
 
     #[test]
     fn everything_can_eat_and_have_young() {
-        for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::FrostWalker) {
+        for kind in Kind::ALL.into_iter().filter(|&k| k.lives()) {
             let species = kind.species();
             let hunts = species.eats.iter().any(|f| matches!(f, Food::Prey { .. }));
             assert_eq!(hunts, species.hunts.is_some(), "{kind:?}");

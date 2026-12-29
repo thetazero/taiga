@@ -65,6 +65,7 @@ mod shader;
 mod shelter;
 mod sight;
 mod signs;
+mod skeletons;
 mod sky;
 mod sleds;
 mod smoke;
