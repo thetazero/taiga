@@ -3137,17 +3137,10 @@ impl Sim {
             let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
                 world.borrow().place_for_nest(kind, at, others, &up, false, random)
             };
-            let around = Around {
-                hunted: &hunted,
-                is_loaded: &is_loaded,
-                eat: &eat,
-                grows: &grows,
-                nest_place: &nest_place,
-                stored: &|lodge| world.borrow().stored(lodge),
-            };
+            let around =
+                Around { hunted: &hunted, is_loaded: &is_loaded, eat: &eat, grows: &grows, nest_place: &nest_place };
             let born = ecology.advance(all, &around, self.time);
             born.iter().for_each(|new| self.bear(new));
-            self.tend_piles();
             self.contend_for_lairs(crate::ecology::DAYS);
             // It's long done by now, unless time was changed.
             self.read_land_on(true);

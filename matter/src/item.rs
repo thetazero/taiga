@@ -125,6 +125,8 @@ pub enum Item {
     RoastDragonEgg,
     /// A comb of it, out of bees' nests.
     Honey,
+    /// Heals whoever drinks it. It's only ever found.
+    WeakPotion,
     /// What those combs are built of.
     Wax,
     /// Of clay, to be fired into a pot.
@@ -237,6 +239,7 @@ impl Item {
             Item::DragonEgg => "dragon egg",
             Item::RoastDragonEgg => "roast dragon egg",
             Item::Honey => "honey",
+            Item::WeakPotion => "weak health potion",
             Item::Wax => "wax",
             Item::UnfiredPot => "unfired pot",
             Item::Bucket => "copper bucket",
@@ -333,6 +336,7 @@ impl Item {
             Item::DragonEgg,
             Item::RoastDragonEgg,
             Item::Honey,
+            Item::WeakPotion,
             Item::Wax,
             Item::UnfiredPot,
             Item::Bucket,
@@ -420,6 +424,16 @@ impl Item {
             _ if let Some((kind, _)) = self.torch() => Some(kind.lasts()),
             _ => self.tool_lasts(),
         }
+    }
+
+    /// How much health it gives back to whoever drinks it, in percent, if it does.
+    pub fn heals(self) -> Option<f32> {
+        (self == Item::WeakPotion).then_some(30.0)
+    }
+
+    /// Whether a player eats or drinks it.
+    pub fn is_eaten(self) -> bool {
+        self.food().is_some() || self.heals().is_some()
     }
 
     /// How many kcal a player gets from it.

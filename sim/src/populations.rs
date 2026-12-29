@@ -74,7 +74,7 @@ fn middle_of(pos: ChunkPos) -> Flat {
 /// Whether those of a kind stay where they are now, if it's this warm outside: they sleep, keep out of the cold, or live
 /// under the ice. Then none come to loaded land, or they'd pile up there, as none get off it.
 fn stays_in(kind: Kind, time: f64, warmth: f32) -> bool {
-    let winter = season(time) == Season::Winter && (kind.hibernates() || kind.has_lodge());
+    let winter = season(time) == Season::Winter && kind.hibernates();
     // Herds go together, by their own rules.
     !goes_in_herds(kind) && (winter || kind.sleeps(climate::hour(time), USUAL) || kind.keeps_in_at(warmth))
 }
@@ -328,6 +328,11 @@ impl Populations {
     /// Some grown ones become real around here once there's room.
     pub(crate) fn let_come(&mut self, kind: Kind, at: Flat, count: usize) {
         self.waiting.extend(std::iter::repeat_n(Head { kind, at, herd: None, grown: 1.0 }, count));
+    }
+
+    /// Whether a save has numbers that aren't set up yet.
+    pub(crate) fn are_yet_to_come(&self) -> bool {
+        self.regions.is_none() && self.saved.is_some()
     }
 
     /// Where those of a kind are that are real, but have no room yet.
@@ -625,7 +630,12 @@ impl Sim {
     /// Have the wild animals of the whole world be there. In a new world, it takes long to find out where they can live, so
     /// `progress` tells how far that is. It's `None` if it was cancelled. Nobody plays in a world before that.
     pub fn set_up_animals(&mut self, progress: &Progress) -> Option<()> {
+        let has_banks = self.populations.saved.as_ref().is_none_or(SavedNumbers::has_banks);
         self.populations.set_up(&self.world.chunks, progress)?;
+        if !has_banks && let Some(regions) = &mut self.populations.regions {
+            let real = self.animals.living().filter(|a| a.kind.has_lodge() && is_wild(a));
+            regions.fill_banks(real.map(|a| a.pos.xz()));
+        }
         self.settle_dragons();
         progress.reach(1.0)
     }
@@ -676,6 +686,10 @@ impl Sim {
             .chain(untold)
             .map(|pos| (pos.z.rem_euclid(CHUNKS) * CHUNKS + pos.x.rem_euclid(CHUNKS)) as u32)
             .collect();
+        // As if their land were unloaded.
+        for (region, blocks) in self.piles() {
+            *numbers.regions[region].bank.get_or_insert_default() += blocks as f32;
+        }
         numbers.heads.extend(waiting.iter().copied().chain(leaving.map(Animal::head)).map(Head::saved));
         Some(numbers)
     }
@@ -759,9 +773,18 @@ impl Sim {
                 regions.set_holes(pos, &holes);
             }
         }
+        for lodge in self.trade_places() {
+            self.bank_log(lodge);
+        }
+    }
+
+    /// Those on land that loaded are real from now on, and those that left it aren't. Returns the lodges that some of those had
+    /// a log for.
+    fn trade_places(&mut self) -> Vec<usize> {
+        let mut logs = Vec::new();
         // To look at who leaves takes going over all of them. Where land came or went, that can't wait.
         if self.populations.changed.is_empty() && !self.ticks.is_multiple_of(DECIDES) {
-            return;
+            return logs;
         }
         let weather = self.weather();
         // Those that leave a cave are gone at once if no player would see them go.
@@ -770,7 +793,7 @@ impl Sim {
         let tries_again = self.is_due(Job::TurnUp);
         let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
-        let Some(regions) = regions else { return };
+        let Some(regions) = regions else { return logs };
         let (chunks, time) = (&self.world.chunks, self.time);
         let tally = &mut self.animals.ecology.tally;
         let tries = !changed.is_empty() || tries_again;
@@ -834,13 +857,10 @@ impl Sim {
                 regions.leave(head);
             }
             // Nobody sees its log get to its pile.
-            let lodges = &mut self.animals.ecology.lodges;
-            if let Some(home) = lodges.home(animal.pos.xz()).filter(|_| animal.brings_log()) {
-                lodges.store_log(home);
-            }
+            logs.extend(self.animals.ecology.lodges.home(animal.pos.xz()).filter(|_| animal.brings_log()));
         }
         if !tries {
-            return;
+            return logs;
         }
         // A cave may have been filled in before they got there.
         let is_shut = |h: &Head| {
@@ -866,6 +886,7 @@ impl Sim {
                 self.populations.waiting.push(head);
             }
         }
+        logs
     }
 
     /// One that just became real, somewhere in its chunk, if there's room and no player would see it appear.
@@ -1525,10 +1546,12 @@ mod tests {
     #[test]
     fn those_that_sleep_or_keep_out_of_the_cold_neither_come_nor_go() {
         let [winter, summer, night] = [12.5, 20.5, 21.0].map(|day| day * DAY);
-        for kind in [Kind::Chipmunk, Kind::Bear, Kind::Beaver] {
+        for kind in [Kind::Chipmunk, Kind::Bear] {
             assert!(stays_in(kind, winter, 0.0) && !stays_in(kind, summer, 0.0), "{kind:?}");
         }
-        assert!(!stays_in(Kind::Hare, winter, 0.0) && stays_in(Kind::Hare, winter, -100.0));
+        for kind in [Kind::Beaver, Kind::Hare] {
+            assert!(!stays_in(kind, winter, 0.0) && stays_in(kind, winter, -100.0), "{kind:?}");
+        }
         assert!(stays_in(Kind::Hare, night, 0.0) && !stays_in(Kind::Rat, night, 0.0));
         assert!(!stays_in(Kind::Deer, night, 0.0), "herds have their own rules");
     }
@@ -1756,6 +1779,7 @@ mod tests {
     /// `FROM` is the day it starts on. Lines with `count` are how many of a kind there are then, and eggs. `HUNTERS` is
     /// how many of each kind that hunts are put there at first, as there are few. Lines with `full` are how many of
     /// those there are then, and of those that graze in herds, and how full they are, on average.
+    /// Lines with `beavers` are how those there live: see `about_beavers`.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -1906,6 +1930,7 @@ mod tests {
                 );
             }
             if step % every == 0 {
+                println!("beavers {:.2} {}", sim.time / DAY, sim.about_beavers());
                 for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
                     let (now, eggs) = all_real(&sim, kind);
                     println!("count {:.2} {} {now} {eggs}", sim.time / DAY, kind.name().replace(' ', "_"));
