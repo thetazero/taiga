@@ -64,8 +64,8 @@ impl Tool {
             // Strokes: about five deer.
             Tool::Knife => 100,
             Tool::Sword => 30,
-            // Blocks climbed: a copper pair gets up a mountain and down again.
-            Tool::ClimbingPick => 100,
+            // Blocks climbed: a copper pair gets up several mountains and down again.
+            Tool::ClimbingPick => 1000,
         }
     }
 }
