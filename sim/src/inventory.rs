@@ -692,7 +692,10 @@ impl Inventory {
             return false;
         }
         (self.slots[slot], self.worn[slot]) = (None, 0);
-        if let Some(spare) = self.find_carried(item) {
+        // The main hand keeps its own.
+        let is_spare =
+            |&i: &usize| self.slots[i].is_some_and(|s| s.0 == item) && (slot != OFF_HAND || i != self.selected);
+        if let Some(spare) = (0..SLOTS).find(is_spare) {
             self.swap(slot, spare);
         }
         if let Some(remains) = item.remains() {
@@ -839,6 +842,20 @@ mod tests {
     use super::*;
     use crate::item::{PLANKS, THICK_LOGS, THIN_LOGS};
     use crate::{Block, RECIPES};
+
+    #[test]
+    fn spare_climbing_picks_go_into_both_hands() {
+        let pick = Item::Tool(Tool::ClimbingPick, Metal::Copper);
+        let mut inventory = Inventory::default();
+        inventory.add(pick, 1);
+        inventory.swap_hands();
+        inventory.add(pick, 3);
+        assert_eq!(inventory.climbing_picks(), Some([pick; 2]));
+        let lasts = pick.durability().unwrap();
+        assert!(!inventory.wear_both_hands(lasts - 1) && inventory.wear_both_hands(1));
+        assert_eq!((inventory.climbing_picks(), inventory.count(pick)), (Some([pick; 2]), 2));
+        assert!(inventory.wear_both_hands(lasts) && inventory.climbing_picks().is_none());
+    }
 
     #[test]
     fn only_the_stack_is_taken_from() {

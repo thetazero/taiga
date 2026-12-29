@@ -347,6 +347,7 @@ impl Options {
                             "creep" => Input { walk: glam::Vec2::Y, crouch: true, ..Default::default() },
                             "dig" => Input { dig: true, ..Default::default() },
                             "use" => Input { use_held: true, ..Default::default() },
+                            "climb" => Input { walk: glam::Vec2::Y, use_held: true, ..Default::default() },
                             _ => return None,
                         };
                         let has = parts[5..].iter().copied().map(Item::named).collect::<Option<_>>()?;
@@ -1212,6 +1213,10 @@ pub fn take(options: &mut Options) {
             sim.vitals.food = 50.0;
             for &item in has {
                 let slot = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");
+                // One for each hand.
+                if item.tool() == Some(taiga_sim::Tool::ClimbingPick) && sim.inventory.holds(item) {
+                    sim.inventory.swap_hands();
+                }
                 sim.inventory.add(item, 1);
                 if taiga_sim::worn_in(item).is_some() {
                     sim.inventory.send_across(slot);

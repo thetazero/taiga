@@ -438,7 +438,8 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
             held::Pose { turn, at, scale }
         }
         Held::Long(_) => {
-            let turned = turn * on_its_side * Mat3::from_rotation_z(FRAC_PI_4);
+            // With the blade to the front.
+            let turned = turn * on_its_side.transpose() * Mat3::from_rotation_z(FRAC_PI_4);
             held::Pose { turn: turned, at: turn * Vec3::Y * 0.3, scale: 0.65 }
         }
         Held::Flat(_) => held::Pose { turn: turn * on_its_side, at: turn * Vec3::Y * 0.18, scale: 0.35 },
