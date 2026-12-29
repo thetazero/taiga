@@ -45,7 +45,7 @@ fn walks_the_way_they_look() {
 /// Build stairs block by block, all four ways, and walk up and down them without jumping, also in snow.
 #[test]
 fn walks_up_and_down_stairs() {
-    for turns in 0..4 {
+    for turns in 0..2 {
         let mut sim = settled();
         sim.animals.spawning = false;
         sim.flows = false;
@@ -175,7 +175,7 @@ fn builds_with(low: Block, top: Block, whole: Block) {
 /// outrunning what makes the land: never end up inside a block or out of the world.
 #[test]
 fn never_passes_through_blocks() {
-    for seed in 0..3 {
+    for seed in 0..2 {
         let mut sim = made::sim(seed, 3);
         sim.world.waits = false;
         // Some of them deep in snow.

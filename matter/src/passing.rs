@@ -134,4 +134,11 @@ mod tests {
             assert!(keeps(thatch) > 1.3 * keeps(planks), "{thatch:?}");
         }
     }
+
+    #[test]
+    fn bricks_hold_more_heat_than_planks_and_keep_it_in_better_than_stone() {
+        let [bricks, planks, stone] = [Block::ClayBricks, Block::Planks, Block::Stone].map(|b| material(b).unwrap());
+        assert!(bricks.mass > 2.0 * planks.mass && bricks.mass >= stone.mass);
+        assert!(bricks.resistance() > stone.resistance());
+    }
 }

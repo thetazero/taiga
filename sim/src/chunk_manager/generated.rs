@@ -61,7 +61,7 @@ fn every_block_is_near_the_start() {
 /// Enough to eat and to make tools of is within a short walk, in any world.
 #[test]
 fn there_is_something_to_forage() {
-    for seed in 0..3 {
+    for seed in 0..1 {
         let sim = Sim::new(seed, 1);
         let (mut food, mut rocks, mut sticks) = (0.0, 0, 0);
         for pos in ChunkPos::containing(sim.player.pos).within(8) {

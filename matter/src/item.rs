@@ -987,3 +987,16 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Boats, makes: (Item::WoodPanel, 1), needs: &[(Any(&PLANKS), 1), (One(Item::Fiber), 1)] },
     Recipe { group: Group::Boats, makes: (Item::Seat, 1), needs: &[(Any(&PLANKS), 1), (One(Item::Stick), 2)] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DAY;
+
+    #[test]
+    fn a_fire_of_four_logs_or_as_much_in_sticks_lasts_a_night() {
+        let lasts = |item: Item, count: f32| f64::from(item.fuel().unwrap() * count);
+        let logs = lasts(Item::Block(Block::SpruceLog), 4.0);
+        assert!(logs >= DAY / 2.0 && lasts(Item::Stick, 32.0) == logs, "{logs}");
+    }
+}

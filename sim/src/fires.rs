@@ -319,4 +319,17 @@ mod tests {
         sim.world.set(AT, Block::Campfire);
         assert_eq!(sim.fire_temperature(AT), None);
     }
+
+    #[test]
+    fn smoke_rises_past_racks_unless_something_is_in_the_way() {
+        let mut sim = with_campfire(100.0);
+        let fire = sim.all_fires().next().unwrap();
+        let rack = AT + IVec3::Y * 2;
+        for (between, gets_there) in [(Block::Air, true), (Block::Rack, true), (Block::Planks, false)] {
+            sim.world.set(AT + IVec3::Y, between);
+            assert_eq!(fire.smokes_past(&sim.world, rack, 3), gets_there, "{between:?}");
+        }
+        sim.world.set(AT + IVec3::Y, Block::Air);
+        assert!(!fire.smokes_past(&sim.world, rack, 1) && !fire.smokes_past(&sim.world, rack + IVec3::X, 3));
+    }
 }
