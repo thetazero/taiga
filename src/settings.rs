@@ -22,6 +22,8 @@ pub enum Setting {
     /// The same: which waypoints are on the map.
     YourWaypoints,
     OthersWaypoints,
+    /// Whether the map is a torus, as the world is, rather than flat.
+    Torus,
 }
 
 /// What a setting can be.
@@ -33,7 +35,7 @@ struct Range {
 }
 
 impl Setting {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Volume,
         Self::Mouse,
         Self::ViewDistance,
@@ -41,9 +43,10 @@ impl Setting {
         Self::LowGraphics,
         Self::YourWaypoints,
         Self::OthersWaypoints,
+        Self::Torus,
     ];
     /// Those that are set on the map, rather than in the menu.
-    pub const ON_MAP: [Self; 2] = [Self::YourWaypoints, Self::OthersWaypoints];
+    pub const ON_MAP: [Self; 3] = [Self::YourWaypoints, Self::OthersWaypoints, Self::Torus];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -54,6 +57,7 @@ impl Setting {
             Self::LowGraphics => "Low graphics",
             Self::YourWaypoints => "Your waypoints",
             Self::OthersWaypoints => "Others' waypoints",
+            Self::Torus => "Torus",
         }
     }
 
@@ -77,7 +81,7 @@ impl Setting {
             Self::ViewDistance => range(512, taiga_sim::FAR_VIEW, 256, taiga_sim::FAR_VIEW),
             // Degrees, up and down.
             Self::FieldOfView => range(50, 110, 5, 70),
-            Self::LowGraphics => range(0, 1, 1, 0),
+            Self::LowGraphics | Self::Torus => range(0, 1, 1, 0),
             Self::YourWaypoints | Self::OthersWaypoints => range(0, 1, 1, 1),
         }
     }

@@ -16,8 +16,8 @@ pub const USAGE: &str = "taiga donut FILE.png [--seed SEED] [--size WIDTH,HEIGHT
         turning once takes that many pictures, which are numbered, like FILE-0001.png)";
 
 /// How far the middle of the tube is from that of the world, and half of how thick it is.
-const RING: f32 = 1.0;
-const TUBE: f32 = 0.45;
+pub const RING: f32 = 1.0;
+pub const TUBE: f32 = 0.45;
 /// How high a block is.
 const BLOCK: f32 = 0.00014;
 /// What all mountains are lower than, and how high clouds are, in blocks.
