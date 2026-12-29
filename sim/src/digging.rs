@@ -38,7 +38,8 @@ impl Claws {
     pub(crate) fn time(&self, block: Block) -> Option<f32> {
         let can =
             block.is_in_the_way() && (block.tier() <= self.tier || (self.gnaws && (block.is_log() || block.is_ice())));
-        can.then(|| stone_tool_time(block) / self.strength)
+        // Nobody ever gets through a spring.
+        can.then(|| stone_tool_time(block) / self.strength).filter(|time| time.is_finite())
     }
 }
 
@@ -251,7 +252,6 @@ mod tests {
             StoneSlab,
             StoneWall,
             IronOre,
-            Spring,
             SmallEngine,
             EnginePart,
             StoneChest,
@@ -265,6 +265,11 @@ mod tests {
         for block in [SpruceLog, Ice, ThickIce] {
             assert!(Kind::ALL.iter().all(|kind| digs(*kind, block) == gnawers.contains(kind)), "{block:?}");
         }
+        assert!(
+            Kind::ALL
+                .iter()
+                .all(|&kind| ![SmallSpring, Spring, LargeSpring, HotSpring].map(|b| digs(kind, b)).contains(&true))
+        );
         assert!(!digs(Kind::CaveSpider, Air), "there's nothing to dig");
     }
 
