@@ -2038,55 +2038,81 @@ mod tests {
         kinds.iter().for_each(|kind| println!("tally {seed} {} {}", kind.name().replace(' ', "_"), whys(*kind)));
     }
 
-    /// What a herd in a real world does over some days with a player by it, which takes a while:
-    /// `cargo test --release report_herds -- --ignored --nocapture`.
+    /// What deer in a real world do over some days with a player by their nearest herd, and what became of them, which
+    /// takes a while: `SEED=1 FROM=9 DAYS=10 FOLLOW=1 cargo test --release report_herds -- --ignored --nocapture`.
+    /// `FROM` is the day it starts on. With `FOLLOW` the player goes where the herd goes.
     #[test]
     #[ignore = "it's a report"]
     fn report_herds() {
-        let mut sim = Sim::new(1, crate::LOAD_RADIUS);
+        let env = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f32>().ok());
+        let (days, radius) = (env("DAYS").unwrap_or(1.0), env("RADIUS").unwrap_or(10.0) as i32);
+        let mut sim = Sim::new(env("SEED").unwrap_or(1.0) as u32, radius);
+        if let Some(day) = env("FROM") {
+            sim.time = f64::from(day) * DAY;
+            // With the snow there is by then.
+            sim = Sim::load(&sim.save(), radius).unwrap();
+        }
+        sim.goes_on = true;
         let regions = Regions::new(&sim.world.land);
         let start = sim.player.pos.xz();
         let deer = regions.herds.iter().filter(|h| h.kind == number(Kind::Deer).unwrap());
         let far = |tag: u32| regions.herd_spot(tag).unwrap().distance(start);
         let tag = deer.map(|h| h.tag).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap();
         let at = regions.herd_spot(tag).unwrap();
-        println!("herd {tag}, {:.0} blocks from the start", far(tag));
         sim.populations.set(regions, &sim.world.chunks);
-        // Not so near that it flees.
-        (sim.player.pos.x, sim.player.pos.z) = ((at.x.raw() - 90.0).into(), at.z);
-        let x = sim.player.pos.x.raw();
-        let ground = sim.world.land.ground(x as i32, at.z.raw() as i32);
-        sim.player.pos.y = ground as f32 + 1.0;
-        go(&mut sim, x);
-        let begin = std::time::Instant::now();
-        println!(
-            "{:>5} {:>5} {:>8} {:>7} {:>7} {:>8} {:>8}",
-            "s", "real", "numbers", "half in", "all in", "to spot", "ms/tick"
-        );
-        for s in 0..=240 {
-            if s % 60 == 0 {
-                let all: Vec<_> = sim.animals.living().filter(|a| a.herd == Some(tag)).map(|a| a.pos).collect();
-                let regions = sim.populations.regions().unwrap();
-                let numbers = regions.herds.iter().find(|h| h.tag == tag).map_or(0.0, |h| h.size);
-                let middle = Point::middle_of(all.iter().copied());
-                let mut off: Vec<_> = all.iter().map(|p| p.distance(middle.unwrap())).collect();
-                off.sort_by(f32::total_cmp);
-                let (half, last) = (off.get(off.len() / 2).copied(), off.last().copied());
-                let to = middle.zip(regions.herd_spot(tag)).map(|(m, spot)| m.xz().distance(spot));
-                let ms = begin.elapsed().as_secs_f32() * 1000.0 / (s * crate::TICK_RATE as u32).max(1) as f32;
-                let show = |x: Option<f32>| x.unwrap_or(0.0);
-                println!(
-                    "{s:>5} {:>5} {numbers:>8.1} {:>7.1} {:>7.1} {:>8.0} {ms:>8.2}",
-                    all.len(),
-                    show(half),
-                    show(last),
-                    show(to)
-                );
+        let go_by = |sim: &mut Sim, at: Flat| {
+            (sim.player.pos.x, sim.player.pos.z) = ((at.x.raw() - 90.0).into(), at.z);
+            let x = sim.player.pos.x.raw();
+            sim.player.pos.y = sim.world.land.ground(x as i32, at.z.raw() as i32) as f32 + 1.0;
+            go(sim, x);
+        };
+        go_by(&mut sim, at);
+        let is_deer = |a: &&Animal| a.kind == Kind::Deer && is_wild(a) && !a.is_dead();
+        let mut did: std::collections::BTreeMap<String, u32> = Default::default();
+        let (mut were, mut ate, mut used) = (HashMap::<u32, f32>::default(), 0.0, 0.0);
+        for s in 0..=(f64::from(days) * DAY) as u32 {
+            for a in sim.animals.all.iter().filter(is_deer) {
+                *did.entry(a.doing.map_or("Nothing".into(), |d| format!("{d:?}"))).or_default() += 1;
+                let more = a.food - were.insert(a.tag, a.food).unwrap_or(a.food);
+                (ate, used) = (ate + more.max(0.0), used - more.min(0.0));
+            }
+            if s % (DAY / 8.0) as u32 == 0 {
+                let all = did.values().sum::<u32>().max(1) as f32;
+                let list: Vec<_> = did.iter().map(|(d, n)| format!("{d} {:.0}%", 100.0 * *n as f32 / all)).collect();
+                let each = DAY as f32 / all;
+                println!("   ate {:.3} used {:.3} a day; {}", ate * each, used * each, list.join(", "));
+                (ate, used) = (0.0, 0.0);
+                did.clear();
+                let mut herds: std::collections::BTreeMap<Option<u32>, Vec<&Animal>> = Default::default();
+                sim.animals.all.iter().filter(is_deer).for_each(|a| herds.entry(a.herd).or_default().push(a));
+                for (tag, all) in herds {
+                    let middle = Point::middle_of(all.iter().map(|a| a.pos)).unwrap();
+                    let spot = tag.and_then(|tag| sim.populations.regions().unwrap().herd_spot(tag));
+                    println!(
+                        "{:.2} herd {tag:?}: {} deer, full {:.2} least {:.2}, {} find nothing, {:.0} wide, {:.0} to spot",
+                        sim.time / DAY,
+                        all.len(),
+                        all.iter().map(|a| a.food).sum::<f32>() / all.len() as f32,
+                        all.iter().map(|a| a.food).fold(1.0, f32::min),
+                        all.iter().filter(|a| a.finds_nothing).count(),
+                        all.iter().map(|a| a.pos.distance(middle)).fold(0.0, f32::max),
+                        spot.map_or(-1.0, |spot| spot.distance(middle.xz())),
+                    );
+                }
+            }
+            if env("FOLLOW").is_some() && s % 10 == 0 {
+                let its = sim.animals.all.iter().filter(|a| a.herd == Some(tag) && !a.is_dead()).map(|a| a.pos);
+                let to = Point::middle_of(its).map(|p| p.xz()).or(sim.populations.regions().unwrap().herd_spot(tag));
+                if let Some(to) = to.filter(|to| to.distance(sim.player.pos.xz()) > 120.0) {
+                    go_by(&mut sim, to);
+                }
             }
             for _ in 0..crate::TICK_RATE as u32 {
                 sim.vitals = Default::default();
                 sim.tick(&Input::default());
             }
         }
+        let why = |why| (why, sim.animals.ecology.tally.count(Kind::Deer, why));
+        println!("{:?}", Why::ALL.map(why));
     }
 }

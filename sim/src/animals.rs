@@ -435,8 +435,6 @@ pub struct Animal {
     /// Whether it's asleep until spring, unless it's woken.
     pub hibernating: bool,
     pub life: Life,
-    /// The `Life::id` of the first one that pulls the same sled, which may be itself, if it's harnessed to one.
-    pub(crate) team: Option<u32>,
     /// How much weight it feels of the sled that it's harnessed to, if it is.
     pub(crate) pull: Option<f32>,
     /// Where its mother is, if she's near too.
@@ -1631,11 +1629,11 @@ pub(crate) struct Others {
 /// Who an animal is, whether it's dead, and whether it's one to fear that sleeps. If any of that changes, others have to know
 /// at once: whoever is bitten by a bear that just woke up is angry at it.
 #[derive(PartialEq)]
-struct Known(u32, bool, bool, Option<u32>);
+struct Known(u32, bool, bool);
 
 impl Known {
     fn of(animal: &Animal) -> Self {
-        Self(animal.tag, animal.is_dead(), animal.asleep && animal.is_feared(), animal.team)
+        Self(animal.tag, animal.is_dead(), animal.asleep && animal.is_feared())
     }
 }
 
@@ -2521,7 +2519,8 @@ impl Sim {
             (kind.prefers_bark() && wants_bark, Meal::Tree, &best_bark),
             (true, Meal::Plant, &plants),
             (wants_bark, Meal::Tree, &bark),
-            (true, Meal::Plant, &deep_plants),
+            // Unless those were all of them.
+            (deepest.is_finite(), Meal::Plant, &deep_plants),
         ];
         let gives_up = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
         // It looks on where it was when it had to wait, or it would never get to the last of them, and so never give up.

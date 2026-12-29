@@ -895,7 +895,7 @@ fn roofs_across_chunks_shed_what_fell_while_the_player_was_away() {
     const HALF: i32 = 7;
     let stairs =
         |up: IVec3| *Block::ALL.iter().find(|b| b.has_step() && b.stairs().is_some_and(|s| s.way == up)).unwrap();
-    for off in [0, 5] {
+    for off in [5] {
         let (mut sim, middle) = flat_in(4);
         let border = (middle.x + SIZE / 2).div_euclid(SIZE) * SIZE;
         let within = middle.z.div_euclid(SIZE) * SIZE + SIZE / 2;

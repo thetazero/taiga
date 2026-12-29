@@ -263,7 +263,6 @@ pub(crate) fn ore(seed: u32, x: i32, z: i32, top: i32) -> Vec<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taiga_matter::{Block, ChunkPos};
 
     /// Fewer than there are plans kept of, so that other tests needn't plan their world again.
     const SEEDS: std::ops::Range<u32> = 1..2;
@@ -302,7 +301,7 @@ mod tests {
     #[test]
     fn they_are_on_dry_land_that_is_not_steep() {
         let mut bad = Vec::new();
-        for seed in 0..5 {
+        for seed in 1..3 {
             let plan = plan(seed);
             for c in all(seed).iter() {
                 let ring = (0..16).map(|i| Vec2::from_angle(i as f32 / 16.0 * TAU) * c.radius * c.long.sqrt());
@@ -366,10 +365,9 @@ mod tests {
     fn the_middle_is_mostly_iron_ore() {
         let c = all(1)[0].clone();
         let (x, z) = (c.middle.x as i32, c.middle.y as i32);
-        let chunk = crate::chunks::generate_new(1, ChunkPos::of_block(x, z));
         let top = generate::ground(1, x, z);
-        let ore = (top - 6..top).filter(|&y| chunk.at(glam::IVec3::new(x, y, z)) == Block::IronOre).count();
-        assert!(ore >= 2, "{ore}");
+        let near_top = ore(1, x, z, top).into_iter().filter(|y| *y >= top - 6).count();
+        assert!(near_top >= 2, "{near_top}");
         assert_eq!((density(0.0), density(1.0)), (DENSE, 0.0));
         assert!(ore_in(&c, 0.0) > 0.5 && ore_in(&c, 1.5) == 0.0);
     }

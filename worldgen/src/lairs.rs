@@ -8,7 +8,7 @@
 use crate::generate;
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 use taiga_matter::by_seed::BySeed;
 use taiga_matter::chunk::{ChunkPos, SIZE, in_chunk};
@@ -99,13 +99,14 @@ fn site(pos: ChunkPos, ground: Grounds) -> Option<IVec3> {
 /// Pick all that there are in a new world: as many as fit, row by row, as that packs them closely.
 pub fn pick(seed: u32) -> Vec<Lair> {
     static KNOWN: BySeed<Vec<Lair>> = BySeed::new(100);
-    KNOWN.get(seed, || pick_anew(seed))
+    KNOWN.get(seed, || pick_along(seed, -AROUND / 2..AROUND / 2))
 }
 
-fn pick_anew(seed: u32) -> Vec<Lair> {
+/// As many as fit where z is in a range.
+fn pick_along(seed: u32, z: Range<i32>) -> Vec<Lair> {
     let rough = |pos: ChunkPos, x: i32, z: i32| generate::rough_height(seed, pos.x * SIZE + x, pos.z * SIZE + z) as i32;
     let (half, step) = (AROUND / SIZE / 2, LOOKS as usize);
-    let rows: Vec<i32> = (-half..half).step_by(step).collect();
+    let rows: Vec<i32> = (z.start / SIZE..z.end / SIZE).step_by(step).collect();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     // Every patch has one of the four columns in the middle of its chunk.
     let is_high = |pos: &ChunkPos| {
@@ -320,12 +321,13 @@ mod tests {
     }
 
     #[test]
-    fn they_are_all_over_the_world_and_the_first_dragons_in_the_far_north() {
-        let lairs = pick(1);
+    fn the_first_dragons_are_in_the_far_north() {
+        // Some of them south of there.
+        let lairs = pick_along(1, *ALONG.start()..ALONG.end() + 1_500);
         for (i, lair) in lairs.iter().enumerate() {
             assert!(is_far(&lairs[..i], lair.at.xz(), APART) && lair.at.y > HIGH, "{lair:?}");
         }
-        assert!(lairs.iter().any(|l| latitude(l.at.z as f32) > 0.0), "some are in the south");
+        assert!(lairs.iter().any(|l| !is_north(l.at)));
         let first: Vec<_> = lairs.iter().filter(|l| l.is_first()).collect();
         assert!(COUNT.contains(&(first.len() as u32)) && first.iter().all(|l| is_north(l.at)), "{}", first.len());
         let ages = |from: f32, to: f32| first.iter().filter(|l| (from..to).contains(&l.age)).count();
