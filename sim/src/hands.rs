@@ -871,14 +871,24 @@ impl Sim {
             Load::Boat(room) => self.load_boat(room, pos),
             Load::Nothing => {
                 self.sound_broken(dug, pos);
+                self.count_dug(dug, pos);
                 self.dig_out(pos);
-                // However deep it lay.
-                let dug = if dug.is_snow() { Block::Snow1 } else { dug.upright() };
-                self.stats.add_of(Stat::Dug, dug.name(), 1.0);
             }
         }
         if let Some(tool) = tool {
             self.wear_tool(tool, 1);
+        }
+    }
+
+    /// What the player is about to dig out goes into their stats, and so does metal that comes out of a cast with it.
+    pub(crate) fn count_dug(&mut self, dug: Block, pos: IVec3) {
+        let dug = self.engine_at(pos).map_or(dug, |(_, size)| size.block());
+        self.stats.add_of(Stat::Dug, dug.counted_as().name(), 1.0);
+        // Not if it was only snow on it.
+        if self.world.buried(pos) == 0
+            && let Some(stored) = self.crates.get(&pos)
+        {
+            self.stats.add_of(Stat::Smelted, stored.item.name(), stored.smelted.into());
         }
     }
 
@@ -1309,10 +1319,13 @@ impl Sim {
     }
 
     /// Place a block that's in hand, if there's room.
-    fn place(&mut self, block: Block, target: Target) {
+    pub(crate) fn place(&mut self, block: Block, target: Target) {
         let way = self.engine_way(self.place_at(target));
+        let had = self.inventory.count(block.placed_from());
         let Some((pos, placed)) = self.put(block, target) else { return };
-        self.stats.add_of(Stat::Placed, block.placed_from().name(), 1.0);
+        // Of ice, that's as much as there was room for.
+        let count = had.saturating_sub(self.inventory.count(block.placed_from()));
+        self.stats.add_of(Stat::Placed, block.counted_as().name(), count.into());
         if block.engine().is_some() {
             self.engines.insert(pos, Engine::new(way, 0.0));
         }

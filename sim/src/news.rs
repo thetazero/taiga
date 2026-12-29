@@ -243,8 +243,7 @@ const _: fn(Sim) = |sim| {
         drifted: _,
         populations: _,
         // The server says these to everyone.
-        deaths_of_tame: _,
-        just_earned: _,
+        to_say: _,
         // See `Question::Stats`.
         stats: _,
         earned: _,

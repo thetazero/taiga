@@ -33,6 +33,8 @@ One that's new is earned at once by whoever has done enough already.
 
 ## Stats
 
+Blocks go by their plain names: a `torch` is also one that's lit or on a wall, and a `spruce log` one that lies.
+
 | `stat` | `of` | Counted in |
 |---|---|---|
 | `played` | | seconds |
@@ -41,5 +43,6 @@ One that's new is earned at once by whoever has done enough already.
 | `around the world` | `north to south` or `east to west` | times, all the way in one life |
 | `killed` | an animal, or `player` | times |
 | `caught`, `tamed` | an animal | times |
-| `dug`, `placed`, `crafted`, `eaten` | an item or block | pieces |
-| `smelted` | an ingot | pieces, taken out of a cast |
+| `dug` | a block | times |
+| `placed`, `crafted`, `eaten` | an item or block | pieces |
+| `smelted` | an ingot | pieces, taken or dug out of a cast |

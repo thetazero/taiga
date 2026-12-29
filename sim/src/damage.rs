@@ -285,7 +285,7 @@ impl Sim {
         };
         let name = self.names.get(&animal.life.id).map(String::as_str);
         if animal.life.tame || death == KILLED_BY_PLAYER && name.is_some() {
-            self.deaths_of_tame.push(animal_died(name, animal.kind, death, killer));
+            self.to_say.push(animal_died(name, animal.kind, death, killer));
         }
     }
 
@@ -381,7 +381,7 @@ mod tests {
         assert!(all[0].is_dead());
         sim.animals.all = all;
         (0..3).for_each(|_| sim.tick(&Input::default()));
-        std::mem::take(&mut sim.deaths_of_tame)
+        std::mem::take(&mut sim.to_say)
     }
 
     #[test]

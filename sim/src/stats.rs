@@ -95,7 +95,12 @@ impl Stat {
         match self.by() {
             By::Nothing => false,
             By::Animal => Kind::named(name).is_some() || (self == Self::Killed && name == PLAYER),
-            By::Item => Item::named(name).is_some(),
+            By::Item => match Item::named(name) {
+                Some(Item::Block(block)) if matches!(self, Self::Dug | Self::Placed) => {
+                    block.counted_as().name() == name
+                }
+                item => item.is_some(),
+            },
             By::Way => WAYS.contains(&name),
         }
     }
@@ -352,6 +357,30 @@ mod tests {
         assert_eq!(sim.stats.total(Stat::Crafted, Some("spruce planks")), f64::from(made));
         sim.act(&Action::Move(Move::Craft { recipe, all: false }));
         assert_eq!(sim.stats.total(Stat::Crafted, None), f64::from(made), "there was nothing left");
+    }
+
+    #[test]
+    fn what_is_dug_and_placed_counts_by_its_plain_name() {
+        let mut sim = made::sim(1, 1);
+        let at = sim.player.pos.floor().as_ivec3() + glam::IVec3::X * 2;
+        sim.world.set(at, Block::OpenDoor);
+        sim.count_dug(Block::OpenDoor, at);
+        assert_eq!(sim.stats.total(Stat::Dug, Some(Block::Door.name())), 1.0);
+        assert!(Stat::Dug.is_of(Block::Door.name()) && !Stat::Dug.is_of(Block::OpenDoor.name()));
+
+        // A cast that's dug out gives its metal, too.
+        let ingot = Item::Ingot(Metal::Copper);
+        sim.crates.insert(at, Stored { smelted: 2, ..Stored::new(ingot) });
+        sim.count_dug(Block::Cast, at);
+        assert_eq!(sim.stats.total(Stat::Smelted, Some(ingot.name())), 2.0);
+
+        // Ice is put down as much at once as there's room for.
+        let ice = Block::IceLayer1.counted_as();
+        sim.inventory.add(ice, 5);
+        let ground = at - glam::IVec3::Y;
+        [(ground, Block::Stone), (at, Block::Air)].into_iter().for_each(|(p, block)| sim.world.set(p, block));
+        sim.place(Block::IceLayer1, crate::hands::Target { pos: ground, front: at });
+        assert_eq!((sim.stats.total(Stat::Placed, Some(ice.name())), sim.inventory.count(ice)), (5.0, 0));
     }
 
     #[test]

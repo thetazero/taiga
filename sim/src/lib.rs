@@ -276,8 +276,8 @@ pub struct Sim {
     pub animals: Animals,
     /// What players call tame ones, by their `Life::id`.
     pub(crate) names: BTreeMap<u32, String>,
-    /// What others are to be told of tame animals that just died.
-    pub(crate) deaths_of_tame: Vec<String>,
+    /// What everyone is to be told in the chat: which tame animals died, and what players earned.
+    pub(crate) to_say: Vec<String>,
     /// How many animals there are in all of the world, and where they can go.
     pub populations: Populations,
     /// Ice that dragons threw, while it flies.
@@ -361,8 +361,6 @@ pub struct Sim {
     pub earned: BTreeSet<String>,
     /// All that there are here.
     pub advancements: Advancements,
-    /// What everyone is to be told of those that were just earned.
-    pub(crate) just_earned: Vec<String>,
     /// What the player did since the last tick, what they did in the last of those steps, and what that all comes to for
     /// this tick.
     steps: Vec<players::Step>,
@@ -500,7 +498,7 @@ impl Sim {
             hands,
             animals,
             names: BTreeMap::new(),
-            deaths_of_tame: Vec::new(),
+            to_say: Vec::new(),
             populations,
             bolts: Vec::new(),
             fires: Places::default(),
@@ -543,7 +541,6 @@ impl Sim {
             treks,
             earned,
             advancements: Advancements::default(),
-            just_earned: Vec::new(),
             steps,
             past: hindsight::Hindsight::default(),
             told_uses,

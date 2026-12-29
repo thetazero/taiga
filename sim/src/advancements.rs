@@ -201,7 +201,7 @@ impl Sim {
             self.earned.insert(new.name.clone());
             new.gives.iter().for_each(|&(item, count)| self.inventory.add(item, count));
             if new.announce {
-                self.just_earned.push(told(&self.character.name, self.is_alone(), &new.name));
+                self.to_say.push(told(&self.character.name, self.is_alone(), &new.name));
             }
         }
     }
@@ -274,7 +274,7 @@ mod tests {
         (0..61).for_each(|_| sim.tick(&Input::default()));
         sim.earn();
         assert_eq!(sticks(&sim), before + 3);
-        assert_eq!(sim.just_earned, ["You earned an advancement: Both."]);
+        assert_eq!(sim.to_say, ["You earned an advancement: Both."]);
         assert!(sim.feats().advancements.iter().all(|(_, has)| *has));
     }
 }
