@@ -49,6 +49,10 @@ const COVER: i32 = 2;
 const APART: i32 = 16;
 const ROOMS: [i32; 2] = [4, 5];
 const HIGH: i32 = 4;
+/// The smelter is this big, so that one can walk around its forges.
+const SMELTER: i32 = 5;
+/// How high its chimney sticks out of the hill, under its cap: snow gets deep there.
+const CHIMNEY: i32 = 3;
 /// The same of passages, which are three wide.
 const NARROW: i32 = 1;
 const LOW: i32 = 3;
@@ -102,6 +106,8 @@ pub struct Mine {
     /// Where to stand in front of it, and where it goes into the hill.
     pub door: IVec3,
     pub mouth: IVec3,
+    /// The top of its chimney, which lets the smoke of the forges out.
+    pub chimney: IVec3,
     /// What it's made of, by x and z, with the air in it.
     blocks: HashMap<(i32, i32), Vec<(i32, Block)>>,
 }
@@ -184,7 +190,8 @@ impl Mine {
     fn moved(&self, by: IVec2) -> Self {
         let by3 = IVec3::new(by.x, 0, by.y);
         let blocks = self.blocks.iter().map(|(&(x, z), column)| ((x + by.x, z + by.y), column.clone()));
-        Self { door: self.door + by3, mouth: self.mouth + by3, blocks: blocks.collect() }
+        let [door, mouth, chimney] = [self.door, self.mouth, self.chimney].map(|p| p + by3);
+        Self { door, mouth, chimney, blocks: blocks.collect() }
     }
 
     /// Put what's in a chunk of it there. `tops` are how high the ground is in each column, which is as high as its roof or
@@ -200,10 +207,19 @@ impl Mine {
         }
     }
 
+    /// Whether a tree there would be in the way of its chimney, or stand on it.
+    pub(crate) fn has_chimney_at(&self, x: i32, z: i32) -> bool {
+        (self.chimney.xz() - IVec2::new(x, z)).abs().max_element() <= 2
+    }
+
+    /// All that it's made of.
+    pub fn blocks(&self) -> impl Iterator<Item = (IVec3, Block)> {
+        self.blocks.iter().flat_map(|(&(x, z), column)| column.iter().map(move |&(y, b)| (IVec3::new(x, y, z), b)))
+    }
+
     /// Where there are blocks like this.
     pub fn find(&self, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
-        let cells = self.blocks.iter().flat_map(|(&(x, z), column)| column.iter().map(move |&(y, b)| (x, y, z, b)));
-        let mut found: Vec<_> = cells.filter(|c| is(c.3)).map(|(x, y, z, _)| IVec3::new(x, y, z)).collect();
+        let mut found: Vec<_> = self.blocks().filter(|c| is(c.1)).map(|c| c.0).collect();
         found.sort_by_key(|p| (p.x, p.y, p.z));
         found
     }
@@ -296,10 +312,9 @@ impl Builder {
         }
         self.rooms.push(Room { at: first, half, links: 1, used: Use::Hall });
         self.add_rooms(&hollows);
-        if self.rooms.len() < COUNT[0] || !self.follow_ore(&hollows) {
+        if self.rooms.len() < COUNT[0] || !self.pick_uses(&hollows) || !self.follow_ore(&hollows) {
             return None;
         }
-        self.pick_uses();
         for i in 0..self.rooms.len() {
             self.build_room(i);
         }
@@ -314,6 +329,7 @@ impl Builder {
         }
         self.build_way_in();
         self.build_hut();
+        let chimney = self.build_chimney()?;
         self.furnish();
         let to3 = |p: IVec2| IVec3::new(p.x, self.ground + 1, p.y);
         let (door, mouth) = (to3(self.mouth - self.way * 3), to3(self.mouth));
@@ -322,7 +338,7 @@ impl Builder {
             blocks.entry((p.x, p.z)).or_default().push((p.y, block));
         }
         blocks.values_mut().for_each(|column| column.sort_unstable_by_key(|c| c.0));
-        Some(Mine { door, mouth, blocks })
+        Some(Mine { door, mouth, chimney, blocks })
     }
 
     /// The y of the floor's top block, so far along from the mouth.
@@ -441,14 +457,47 @@ impl Builder {
         self.blocks.entry(p).or_insert(block);
     }
 
-    fn pick_uses(&mut self) {
+    /// Returns whether there's a place for each: the smelter has to be big.
+    fn pick_uses(&mut self, hollows: &HashSet<(i32, i32)>) -> bool {
         let first = self.rooms[0].at;
-        let mut near: Vec<_> = self.rooms.iter_mut().collect();
-        near.sort_by_key(|r| ((r.at - first).abs().element_sum(), r.at.x, r.at.y));
+        let mut near: Vec<_> = (0..self.rooms.len()).collect();
+        near.sort_by_key(|&i| ((self.rooms[i].at - first).abs().element_sum(), self.rooms[i].at.x, self.rooms[i].at.y));
         let last = near.len() - 1;
-        for (i, room) in near.into_iter().enumerate() {
-            room.used = if i == last { Use::Heart } else { USES.get(i).copied().unwrap_or(Use::Quarters) };
+        for (n, &i) in near.iter().enumerate() {
+            self.rooms[i].used = if n == last { Use::Heart } else { USES.get(n).copied().unwrap_or(Use::Quarters) };
         }
+        let is_big = |i: &usize| self.fits(self.rooms[*i].at, SMELTER, hollows);
+        let Some(smelter) =
+            near[1..last].iter().copied().filter(is_big).min_by_key(|&i| self.rooms[i].used != Use::Smelter)
+        else {
+            return false;
+        };
+        let used = self.rooms[smelter].used;
+        self.rooms.iter_mut().filter(|r| r.used == Use::Smelter).for_each(|r| r.used = used);
+        (self.rooms[smelter].used, self.rooms[smelter].half) = (Use::Smelter, SMELTER);
+        true
+    }
+
+    /// A shaft of bricks from the roof of the smelter up through the hill, for the smoke. Its cap keeps the snow out. Returns its
+    /// top.
+    fn build_chimney(&mut self) -> Option<IVec3> {
+        let at = self.rooms.iter().find(|r| r.used == Use::Smelter)?.at;
+        let hill = square(at, 1).map(|p| bare_ground(self.seed, p.x, p.y)).max()?;
+        let top = hill + CHIMNEY;
+        for off in square(IVec2::ZERO, 1) {
+            let is_corner = off.abs() == IVec2::ONE;
+            for y in self.floor + HIGH..=top + 1 {
+                let is_open = off == IVec2::ZERO || (y == top && !is_corner);
+                let block = match () {
+                    _ if y > top => Block::StoneSlab,
+                    _ if is_open => Block::Air,
+                    _ if self.random.next() < CRACKED => Block::CrackedStoneBricks,
+                    _ => Block::StoneBricks,
+                };
+                self.blocks.insert(IVec3::new(at.x + off.x, y, at.y + off.y), block);
+            }
+        }
+        Some(IVec3::new(at.x, top, at.y))
     }
 
     /// Its walls, its floor and its roof, with air in between, and posts in its corners that hold up beams.
@@ -681,8 +730,8 @@ impl Builder {
                     self.put(by_x(corners[3]), Block::DeadTable);
                 }
                 Use::Smelter => {
-                    self.put_forge(at + corners[0] * 2, -1, Block::Cast, true);
-                    self.put_forge(at + corners[2] * 2, 1, Block::Retort, false);
+                    self.put_forge(at + corners[0] * 2, -1, Block::Cast);
+                    self.put_forge(at + corners[2] * 2, 1, Block::Retort);
                     self.light(by_x(corners[1]));
                     self.pile(by_x(corners[3]), Block::Clay);
                     // What they made is still there: by the lamp, so that it's seen from the door.
@@ -792,21 +841,19 @@ impl Builder {
         }
     }
 
-    /// Where they smelted: a fire with clay all around it, and in that, bellows on one side of it and what it heats on the other.
-    /// One whose front has broken off shows how it's built. Its front is to this side along z.
-    fn put_forge(&mut self, fire: IVec2, front: i32, holds: Block, is_open: bool) {
-        for (off, up) in square(IVec2::ZERO, 1).flat_map(|off| [0, 1].map(|up| (off, up))) {
+    /// Where they smelted: a fire in a cube of clay, or it wouldn't get hot enough. In the middle of its sides are bellows, what the
+    /// fire heats, and a door to light it through, to this side along z.
+    fn put_forge(&mut self, fire: IVec2, front: i32, holds: Block) {
+        for (off, up) in square(IVec2::ZERO, 1).flat_map(|off| [-1, 0, 1].map(|up| (off, up))) {
             let block = match (off.x, off.y, up) {
                 (0, 0, 0) => Block::Campfire,
                 (-1, 0, 0) => Block::Bellows,
                 (1, 0, 0) => holds,
-                (0, 0, 1) => Block::Clay,
-                (0, z, 0) if !(is_open && z == front) => Block::Clay,
-                _ => continue,
+                (0, z, 0) if z == front => Block::ForgeDoor.put_to(IVec3::NEG_Z * front),
+                _ => Block::Clay,
             };
             self.blocks.insert(IVec3::new(fire.x + off.x, self.floor + up, fire.y + off.y), block);
         }
-        self.blocks.insert(IVec3::new(fire.x, self.floor - 1, fire.y), Block::Clay);
     }
 }
 
@@ -935,6 +982,18 @@ mod tests {
             let has = |block: Block| !mine.find(|b| b == block).is_empty();
             assert!([Block::Bellows, Block::Cast, Block::Retort, Block::Pot].into_iter().all(has), "{:?}", mine.mouth);
             assert!(!mine.find(|b| b.bed().is_some()).is_empty(), "{:?}", mine.mouth);
+        }
+    }
+
+    #[test]
+    fn smoke_gets_out_through_the_chimney_and_no_snow_gets_in() {
+        for mine in some() {
+            let blocks: HashMap<_, _> = mine.blocks().collect();
+            let top = mine.chimney;
+            let shaft = (mine.mouth.y..=top.y).map(|y| IVec3::new(top.x, y, top.z));
+            assert!(shaft.clone().count() > 3 && shaft.clone().all(|p| blocks[&p] == Block::Air), "{top}");
+            assert!(WAYS.iter().all(|&way| blocks[&(top + way)] == Block::Air) && blocks[&(top + IVec3::Y)].is_slab());
+            assert!(top.y > bare_ground(1, top.x, top.z), "{top}");
         }
     }
 
