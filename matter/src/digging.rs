@@ -191,6 +191,14 @@ impl Block {
         Item::Block(plain.as_carried().upright())
     }
 
+    /// What stays of it when it's dug, if only what grew on it comes off: berries or cones.
+    pub fn once_picked(self) -> Option<Self> {
+        match self.bush() {
+            Some((berry, Bush::Ripe)) => Some(berry.bush(Bush::Bare)),
+            _ => self.has_cones().then(|| self.without_cones()),
+        }
+    }
+
     /// Whether nothing comes of digging it but that it's gone: nothing is in it or known of it, and nobody minds. So
     /// a client can do that before the server has.
     pub fn is_dug_ahead(self) -> bool {

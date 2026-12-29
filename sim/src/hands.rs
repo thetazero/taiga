@@ -20,7 +20,7 @@ use crate::sound::Material;
 use crate::stats::{Stat, Stats};
 use crate::tame::AnimalClick;
 use crate::vitals::Vitals;
-use crate::{Block, Bush, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
+use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -883,7 +883,9 @@ impl Sim {
     /// What the player is about to dig out goes into their stats, and so does metal that comes out of a cast with it.
     pub(crate) fn count_dug(&mut self, dug: Block, pos: IVec3) {
         let dug = self.engine_at(pos).map_or(dug, |(_, size)| size.block());
-        self.stats.add_of(Stat::Dug, dug.counted_as().name(), 1.0);
+        if dug.once_picked().is_none() {
+            self.stats.add_of(Stat::Dug, dug.counted_as().name(), 1.0);
+        }
         // Not if it was only snow on it.
         if self.world.buried(pos) == 0
             && let Some(stored) = self.crates.get(&pos)
@@ -953,8 +955,7 @@ impl Sim {
         let left = match (block.snow(), block.snowy_grass()) {
             (Some((layers, false)), _) => Block::of_snow(layers - 1),
             (_, Some(layers)) => Block::of_snow(layers),
-            _ if let Some((berry, Bush::Ripe)) = block.bush() => berry.bush(Bush::Bare),
-            _ if block.has_cones() => block.without_cones(),
+            _ if let Some(picked) = block.once_picked() => picked,
             _ => self.world.left_without(pos),
         };
         if block.is_ice() {
