@@ -42,8 +42,8 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 ///   the first of those. What's missing went to other bands.
 /// - `populations.csv`: how many of each kind there are on each day, and in how many regions there are any.
 /// - `food.csv`: how much there is of each food source on each day, in kcal, and how much there could be, for each band.
-/// - `bank.csv`: how many beavers there are on each day, how many blocks of branches they banked, and how many there'd be if all banks were full,
-///   for each band.
+/// - `bank.csv`: how many beavers there are on each day, how many blocks of branches they banked, and how many there'd be if
+///   all banks were full, for each band.
 /// - `eaten.csv`: how much each kind ate of what in each year, in kcal, for each band.
 /// - `burns.csv`: how many times as much food as where it's warm each kind used in each year, on average over all of them,
 ///   not counting that those that hibernate use less. `tools/region-numbers.py` needs those.

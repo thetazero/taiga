@@ -1288,25 +1288,30 @@ mod tests {
     }
 
     impl Sim {
-        /// For a report: how many beavers live by a lodge that's done, by one that they build, near a place for one, and where
-        /// there's no place, how full they are on average, and how many blocks are on piles, of so many that they want.
+        /// For a report: how many beavers live by a lodge that's done, by one that they build, near a place for one, where it
+        /// isn't known yet as too little land around is loaded, and where there's no place, how full they are on average, and how many blocks are on piles, of so many that they want.
         pub(crate) fn about_beavers(&self) -> String {
             let lodges = &self.animals.ecology.lodges;
-            let mut live = [0; 4];
+            let mut live = [0; 5];
             for at in self.beavers() {
                 let by_place = lodges.places.iter().any(|l| l.is_home(at) && lodges.is_apart(l));
                 let home = lodges.home(at).map(|i| usize::from(lodges.all[i].unfinished));
-                live[home.unwrap_or(if by_place { 2 } else { 3 })] += 1;
+                let reach = HOME as i32;
+                let corners = [-reach, reach].into_iter().flat_map(|x| [-reach, reach].map(|z| (x, z)));
+                let mut squares = corners
+                    .map(|(x, z)| square_of(ChunkPos::of_block(at.x.floor() as i32 + x, at.z.floor() as i32 + z)));
+                let is_known = squares.all(|square| lodges.squares.contains(&square));
+                live[home.unwrap_or(if by_place { 2 } else { 3 + usize::from(is_known) })] += 1;
             }
             let food: Vec<_> = self.animals.living().filter(|a| a.kind.has_lodge()).map(|a| a.food).collect();
             let done = lodges.all.iter().filter(|l| l.is_here() && !l.unfinished);
             let piles =
                 done.map(|l| (self.world.on_pile(l), full_pile(l.residents, self.world.room_for_pile(l).len())));
             let (blocks, full) = piles.fold((0, 0), |all, pile| (all.0 + pile.0, all.1 + pile.1));
-            let [done, building, could, nowhere] = live;
+            let [done, building, could, unknown, nowhere] = live;
             let fed = food.iter().sum::<f32>() / food.len().max(1) as f32;
             format!(
-                "lodge={done} building={building} could={could} nowhere={nowhere} fed={fed:.2} pile={blocks}/{full}"
+                "lodge={done} building={building} could={could} unknown={unknown} nowhere={nowhere} fed={fed:.2} pile={blocks}/{full}"
             )
         }
     }
