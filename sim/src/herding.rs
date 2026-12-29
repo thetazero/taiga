@@ -174,7 +174,7 @@ impl Kind {
 impl Animal {
     /// What it tells its herd when it notices something.
     pub(crate) fn warns(&self, danger: Point) -> Option<Alarm> {
-        self.herd.map(|herd| Alarm { at: self.pos, danger, is_player: false, herd: Some(herd) })
+        self.herd.map(|herd| Alarm { at: self.pos, danger, spares_tame: false, herd: Some(herd) })
     }
 
     /// Whether it goes where its herd does. Geese keep to their flock instead: see `Raft`.
