@@ -1244,6 +1244,8 @@ impl Block {
             && !self.has_slots()
             && !self.has_step()
             && !self.is_shut_trapdoor()
+            // What stood on one would float once it's open.
+            && self.forge_door().is_none()
             && self.standing_height() >= 1.0
     }
 
