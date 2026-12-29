@@ -169,7 +169,7 @@ impl Material {
             | Block::StoneCrate => Material::Stone,
             // They ring, if not quite like that.
             _ if block.ingots().is_some() || block.in_engine() => Material::Stone,
-            _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
+            _ if block.is_spring() || block.is_heart() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
             _ if block.is_thatch() => Material::Grass,
             _ if block.is_planks() || block.is_shingles() => Material::Wood,
             Block::Window | Block::Flap | Block::Fence | Block::Sticks | Block::LoneStick => Material::Wood,

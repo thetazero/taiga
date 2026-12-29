@@ -684,6 +684,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::PaleLantern {
         return add_pale_lantern(mesh, blocks, origin, p);
     }
+    if block.is_heart() {
+        return add_heart(mesh, blocks, origin, p, block);
+    }
     if block.is_bone_heap() {
         return add_bone_heap(mesh, blocks, origin, p, block);
     }
@@ -1180,6 +1183,20 @@ fn add_pale_lantern(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     let glow = (textures::PALE_GLOW, Lit { shade: 1.0, level: Level::PALE });
     for (i, part) in shape::pale_lantern().into_iter().enumerate() {
         let (layer, light) = if i == 0 { glow } else { frame };
+        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+    }
+}
+
+/// Split rock, and what shines in it, or doesn't.
+fn add_heart(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let (light, base) = (plain_light(blocks, p), (origin + p).as_vec3());
+    let rock = (textures::layer(block, 0), light);
+    let core = match block {
+        Block::PaleHeart => (textures::PALE_GLOW, Lit { shade: 1.0, level: Level::PALE }),
+        _ => (textures::CHAR, light),
+    };
+    for (i, part) in shape::heart().into_iter().enumerate() {
+        let (layer, light) = if i == 0 { core } else { rock };
         add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
     }
 }

@@ -31,6 +31,8 @@ impl Block {
     fn find_reach(self) -> Option<u8> {
         use Block::*;
         let holds = (self.is_solid() && self != Mound) || self.is_opened() || self.in_fence();
+        // Magic holds those up.
+        let holds = holds && !self.is_heart();
         holds.then(|| match self.in_spruce() {
             // It's loose, but one can dig a tunnel through it.
             Snow => 1,

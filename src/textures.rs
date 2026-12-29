@@ -483,7 +483,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Cast => pick(Clay, CastSide, Clay),
         Block::Retort => pick(Earthenware, RetortSide, Earthenware),
         Block::Pot => Earthenware,
-        Block::PaleLantern => Stone,
+        Block::PaleLantern | Block::PaleHeart | Block::DarkHeart => Stone,
         _ if block.bed().is_some() => Blanket,
         _ if block.is_animal_bed() => Straw,
         Block::Campfire => Campfire,

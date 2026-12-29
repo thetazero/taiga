@@ -864,6 +864,10 @@ blocks! {
     BoneHeap = "heap of bones",
     /// The same, of one of the few that still have their helmet.
     BonesWithHelmet = "heap of bones with a helmet",
+    /// What miners found in the end, which draws bones together for as long as it's cold: see `hearts`.
+    PaleHeart = "pale heart",
+    /// The same, while it's too hot for that.
+    DarkHeart = "dark heart",
     /// What miners smelted long ago, and nobody came back for.
     CopperIngots = "stack of copper ingots",
     IronIngots = "stack of iron ingots",
@@ -1108,13 +1112,13 @@ impl Block {
         // Either kind of candle is as bright.
         let on_table = self.has_lit_slots().then_some(TorchKind::Candle);
         let kind = on_table.or(self.torch().filter(|t| t.lit).map(|t| t.kind));
-        let other = if self == Block::PaleLantern { 0.35 } else { self.fire() };
+        let other = if self.hue() == Hue::Pale { 0.35 } else { self.fire() };
         kind.map_or(other, |kind| 0.8 * kind.brightness())
     }
 
     /// The color of its light, if it gives any.
     pub fn hue(self) -> Hue {
-        if self == Block::PaleLantern { Hue::Pale } else { Hue::Fire }
+        if matches!(self, Block::PaleLantern | Block::PaleHeart) { Hue::Pale } else { Hue::Fire }
     }
 
     pub fn bed(self) -> Option<Bed> {
@@ -1536,6 +1540,12 @@ impl Block {
         matches!(self, Block::Cast | Block::Retort)
     }
 
+    /// Whether it's what draws bones together, or does once it's cold again. Nobody gets it out of there, and it needs nothing
+    /// to hold it.
+    pub fn is_heart(self) -> bool {
+        matches!(self, Block::PaleHeart | Block::DarkHeart)
+    }
+
     /// Whether a miner rises from it.
     pub fn is_bone_heap(self) -> bool {
         matches!(self, Block::BoneHeap | Block::BonesWithHelmet)
@@ -1780,6 +1790,7 @@ impl Block {
             || self.is_roots()
             || self.is_low_ice()
             || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Pot | Block::PaleLantern)
+            || self.is_heart()
             || self.torch().is_some()
             || self.rails().is_some()
             || self == Block::Rug
@@ -1813,6 +1824,7 @@ impl Block {
             && !self.is_chair()
             && (!self.holds_things() || self.heats_through())
             && !matches!(self, Block::Pot | Block::PaleLantern)
+            && !self.is_heart()
             && !self.has_slots()
             && !self.is_beehive()
             && !self.in_engine()
