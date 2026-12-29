@@ -16,6 +16,7 @@ use taiga_sim::changes::LogReader;
 use taiga_sim::cover::Cover;
 use taiga_sim::generate::{self, Glimpse, Species, TREE_CELL, WATER_LEVEL};
 use taiga_sim::geothermal;
+use taiga_sim::latitude::{NORTH_RING, SOUTH_RING};
 use taiga_sim::news::Question;
 use taiga_sim::overview::Progress;
 use taiga_sim::torus::{AROUND, closest, wrap_cell};
@@ -706,6 +707,36 @@ fn arrow(ui: &mut Painter, middle: Vec2, ahead: Vec2, color: Color) {
     }
 }
 
+/// The rings: what they're called, and their z and color.
+const RINGS: [(&str, i32, Color); 2] =
+    [("North ring", NORTH_RING, [150, 205, 255, 255]), ("South ring", SOUTH_RING, [255, 176, 96, 255])];
+/// How long the dashes of their lines are, and how far it is from one to the next, in units.
+const DASH: f32 = 6.0;
+const DASHES: f32 = 10.0;
+
+/// A line around the world, where going on north or south is going back.
+fn paint_ring(ui: &mut Painter, layout: &Layout, map: &Map, (name, z, color): (&str, i32, Color)) {
+    let y = map.mark_on_screen(layout, Vec2::new(map.center.x, z as f32)).y.round();
+    if y < -LETTER || y > layout.size.y + LETTER {
+        return;
+    }
+    // Only as wide as the world is.
+    let (middle, half) = (layout.size.x / 2.0, AROUND as f32 / 2.0 / map.scale(layout));
+    let (left, right) = ((middle - half).max(0.0), (middle + half).min(layout.size.x));
+    // They stay where they are on the land when the map is moved.
+    let mut x = left - (left + map.center.x / map.scale(layout)).rem_euclid(DASHES);
+    while x < right {
+        let (from, to) = (x.max(left), (x + DASH).min(right));
+        if from < to {
+            ui.rect(from, y - 1.5, to - from, 3.0, DARK);
+            ui.rect(from, y - 0.5, to - from, 1.0, color);
+        }
+        x += DASHES;
+    }
+    // Not in the middle, where the player mostly is.
+    paint_name(ui, Vec2::new(left + (right - left) * 0.75, y - LETTER / 2.0), name, color);
+}
+
 pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
     ui.rect(0.0, 0.0, ui.size.x, ui.size.y, PAPER);
     if let Some(drawn) = map.drawn {
@@ -724,6 +755,7 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
             }
         }
     }
+    RINGS.into_iter().for_each(|ring| paint_ring(ui, layout, map, ring));
     let on_screen = |p: IVec2| map.mark_on_screen(layout, p.as_vec2() + 0.5);
     if let Some(p) = map.bed {
         let at = on_screen(IVec2::new(p.x, p.z)).round();
@@ -1502,6 +1534,24 @@ mod tests {
             places
         };
         assert_eq!([1590.0, 1240.0, 360.0, 10.0].map(places), [false, true, true, false]);
+    }
+
+    #[test]
+    fn the_rings_are_seen_from_near_them_and_with_the_whole_world() {
+        let layout = Layout::new(WINDOW);
+        let seen = |z: f32, zoom: usize| {
+            let map = Map { zoom, ..Map::new(Vec3::new(0.0, 60.0, z), Vec2::ZERO, Settings::default()) };
+            RINGS.map(|ring| {
+                let mut ui = Painter::new(WINDOW);
+                paint_ring(&mut ui, &layout, &map, ring);
+                !ui.out.is_empty()
+            })
+        };
+        assert_eq!(seen(0.0, 1), [false, false]);
+        assert_eq!(seen(-7_950.0, 1), [true, false]);
+        assert_eq!(seen(8_050.0, 1), [false, true]);
+        // Also from the other side of the world.
+        assert_eq!([0.0, 15_990.0, -15_990.0].map(|z| seen(z, ZOOMS.len())), [[true, true]; 3]);
     }
 
     #[test]
