@@ -809,13 +809,13 @@ impl Builder {
         }
     }
 
-    /// What they found: pale light in a mound of rubble.
+    /// What they found, with rubble at its corners. Its sides are free, for fires.
     fn put_heart(&mut self, at: IVec2) {
-        for off in square(IVec2::ZERO, 1) {
-            let is_middle = off == IVec2::ZERO;
-            self.put(at + off, if is_middle || off.x != 0 && off.y != 0 { Block::Gravel } else { Block::PaleLantern });
+        for off in square(IVec2::ZERO, 1).filter(|off| off.abs() == IVec2::ONE) {
+            self.put(at + off, Block::Gravel);
+            self.over(at + off, 1, Block::PaleLantern);
         }
-        self.over(at, 1, Block::PaleLantern);
+        self.put(at, Block::PaleHeart);
     }
 
     /// A few blocks of something, on top of each other.

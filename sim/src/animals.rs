@@ -1978,6 +1978,9 @@ impl Sim {
             self.raise_walkers();
         }
         self.tick_flocks();
+        if self.is_due(Job::Hearts) {
+            self.tick_hearts();
+        }
         if self.is_due(Job::Burrows) {
             self.tick_burrows();
         }
