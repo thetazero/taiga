@@ -70,6 +70,7 @@ mod tests {
             assert_eq!(open.forge_door(), Some(ForgeDoor { back: way, open: true }));
             assert_eq!((open.toggled(), open.as_carried()), (Some(shut), Block::ForgeDoor));
             assert!(lets_air_by(open) && !lets_air_by(shut));
+            assert!(!shut.is_level(), "nothing is put on it, which would float once it's open");
             let about = |block| material(block).map(|m| (m.conductivity, m.mass));
             assert_eq!(about(shut), about(Block::Clay));
         }
