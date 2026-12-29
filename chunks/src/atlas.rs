@@ -230,7 +230,8 @@ impl Atlas {
         true
     }
 
-    fn has(&self, pos: ChunkPos) -> bool {
+    /// Whether a chunk is on the map.
+    pub fn has(&self, pos: ChunkPos) -> bool {
         let pos = wrap_chunk(pos);
         let (x, z) = (pos.x * ACROSS, pos.z * ACROSS);
         self.sheets.get(&SheetPlace::of(0, x, z)).is_some_and(|(_, sheet)| sheet.at(x, z).is_known())

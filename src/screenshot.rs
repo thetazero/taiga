@@ -1379,7 +1379,7 @@ pub fn take(options: &mut Options) {
         if let Some(i) = options.edit_waypoint {
             map.edit(i);
         }
-        map.bed = sim.bed();
+        Map::ASKS.iter().for_each(|question| map.learn(&sim.answer(question)));
         sim.finish_map();
         while !viewer.renderer.update_map(map, &viewer.seen) {
             for question in viewer.renderer.ask(&viewer.seen) {

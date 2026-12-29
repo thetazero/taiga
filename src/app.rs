@@ -31,7 +31,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 use taiga_sim::character::type_name;
 use taiga_sim::chat::type_message;
-use taiga_sim::news::{Answer, Question};
+use taiga_sim::news::Answer;
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
@@ -300,8 +300,8 @@ impl Screen {
     fn draw(&mut self, client: &mut Client, mode: &mut hud::Screen, audio: &mut Audio, chat: &Chat, passed: f32) {
         use wgpu::CurrentSurfaceTexture as Frame;
         for answer in self.renderer.follow(client, passed) {
-            if let (Answer::Bed(bed), hud::Screen::Map(map)) = (&answer, &mut *mode) {
-                map.bed = *bed;
+            if let hud::Screen::Map(map) = mode {
+                map.learn(&answer);
             }
             if let hud::Screen::Feats(page) = mode {
                 page.learn(&answer);
@@ -311,7 +311,7 @@ impl Screen {
         if client.is_answered() {
             let mut questions = self.renderer.ask(client);
             if matches!(mode, hud::Screen::Map(_)) {
-                questions.push(Question::Bed);
+                questions.extend(Map::ASKS);
             }
             if let hud::Screen::Feats(page) = mode {
                 questions.extend(page.ask());
