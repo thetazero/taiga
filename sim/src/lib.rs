@@ -3,7 +3,6 @@
 
 pub mod action;
 mod ahead;
-mod air;
 pub mod alone;
 pub mod animals;
 mod antlers;
@@ -26,7 +25,6 @@ mod boulders;
 mod bow;
 pub mod burrows;
 mod by_chunk;
-mod by_seed;
 mod carcasses;
 mod cave_life;
 pub mod caves;
@@ -38,7 +36,6 @@ pub mod chests;
 pub mod chunk;
 pub mod chunk_manager;
 pub mod client;
-pub mod climate;
 mod coal;
 mod cold;
 mod cones;
@@ -187,7 +184,6 @@ pub use character::Character;
 pub use chests::{CHEST_SLOTS, Chest, OpenChest};
 pub use chunk::Chunk;
 pub use client::{Client, Wait};
-pub use climate::{Forced, Season, Weather};
 pub use crops::Crop;
 pub use drops::Drop;
 pub use fishing::Line;
@@ -220,13 +216,19 @@ pub use vitals::Vitals;
 pub use waypoints::{MAX_NAME, MOST_PUBLIC, Sign, Theirs, Waypoint};
 pub use world::World;
 
+// The seasons, the sun and the weather.
+pub use taiga_climate as climate;
+pub(crate) use taiga_climate::air;
+pub use taiga_climate::{Forced, Season, Weather};
+
 // What things are, with no world around them.
+pub(crate) use taiga_matter::by_seed;
 pub use taiga_matter::food::CHEST_HOLDS;
 pub use taiga_matter::{
     Berry, Block, Bush, CANDLE, CLOTHES, COALS, ChunkPos, Cure, DAY, FADES, FLAT_SIDES, FUR_CLOTHES, Flat, Group, Item,
     LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Piece, Point, RECIPES, Recipe, Sown,
-    TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, hash, item, meat, metal, noise, places, point,
-    ranks, torus, wood,
+    TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, hash, item, latitude, meat, metal, noise,
+    places, point, ranks, torus, wood,
 };
 
 use crate::damage::Damage;
@@ -392,11 +394,6 @@ pub struct Sim {
     /// Steam engines, by the block that their axle is in.
     pub engines: Places<IVec3, engines::Engine>,
     ticks: u32,
-}
-
-/// The day that a `Sim::time` is on, starting from 1.
-fn day(time: f64) -> u32 {
-    (time / DAY) as u32 + 1
 }
 
 impl Sim {
@@ -568,7 +565,7 @@ impl Sim {
 
     /// Counted from the start of the world, from 1. To show it, see `climate::year_and_day`.
     pub fn day(&self) -> u32 {
-        day(self.time)
+        climate::day(self.time)
     }
 
     /// Advance by one `TICK`, in which the player does this.

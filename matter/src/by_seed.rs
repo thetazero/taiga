@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// By seed, or by all else that it depends on. Whoever needs that of one world doesn't wait for that of another.
-pub(crate) struct BySeed<T, K = u32> {
+pub struct BySeed<T, K = u32> {
     known: Mutex<Vec<(K, Arc<OnceLock<T>>)>>,
     /// Of how many worlds it's kept. The oldest goes first.
     worlds: usize,

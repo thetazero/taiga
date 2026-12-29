@@ -10,8 +10,8 @@
 
 use super::{Strike, WEAK, damage};
 use crate::animals::{Animal, Kind, Random};
-use crate::climate::latitude;
 use crate::lairs::{Lair, NORTH};
+use crate::latitude::latitude;
 use crate::nests::Nest;
 use crate::ranks::Sorts;
 use crate::senses::Who;

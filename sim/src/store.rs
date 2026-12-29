@@ -6,7 +6,7 @@ use crate::save::{Chunk, Far, Squares, State, Summary, check_version, from_bytes
 use crate::skies;
 use crate::torus::settle_chunk;
 use crate::worlds::RELEASE;
-use crate::{ChunkPos, Save, Snapshot, day};
+use crate::{ChunkPos, Save, Snapshot};
 use redb::{
     Database, DatabaseError, ReadOnlyDatabase, ReadTransaction, ReadableDatabase, ReadableTable, StorageError,
     TableDefinition, TableError,
@@ -355,7 +355,7 @@ const COPIED: usize = 256;
 
 fn write(file: &Database, snapshot: &Snapshot) -> Result<(), String> {
     let saved_at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_secs());
-    let summary = Summary { day: day(snapshot.state.time), saved_at, release: RELEASE.into() };
+    let summary = Summary { day: crate::climate::day(snapshot.state.time), saved_at, release: RELEASE.into() };
     let write = file.begin_write().map_err(text)?;
     {
         let mut world = write.open_table(WORLD).map_err(text)?;

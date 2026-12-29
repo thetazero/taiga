@@ -1,5 +1,5 @@
 //! The air over the whole world, simulated on a coarse grid that wraps around like the world does. All weather is from this:
-//! `climate.rs` tells what it's like in a place.
+//! `weather.rs` tells what it's like in a place.
 //!
 //! - **Wind** follows from how the air spins, as it does where air neither piles up nor thins out. The spin is carried along
 //!   by the wind that it makes, and rubs off on the ground.
@@ -11,26 +11,28 @@
 //! - **Wetness** is carried along as well. Air rises in lows, and where warm air slides onto cold, which makes clouds.
 //!
 //! Air soon forgets how it once was: whatever it's like at first, after `BEFORE` days it only depends on the seed and the
-//! time, unless something changed it since. `skies.rs` keeps it for a world, as only the server simulates it.
+//! time, unless something changed it since. `skies.rs` in `taiga-sim` keeps it for a world, as only the server simulates it.
 
-use crate::DAY;
-use crate::climate::{YEAR, latitude, latitude_warmth, storminess};
-use crate::noise::hash01;
-use crate::torus::{AROUND, closest};
+use crate::seasons::YEAR;
+use crate::weather::storminess;
 use glam::{IVec2, Mat2, Vec2, Vec4};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex, OnceLock};
+use taiga_matter::DAY;
+use taiga_matter::latitude::{latitude, latitude_warmth};
+use taiga_matter::noise::hash01;
+use taiga_matter::torus::{AROUND, closest};
 
 /// How many cells there are around the world, along x and z. A power of 2.
-pub(crate) const CELLS: usize = 64;
+pub const CELLS: usize = 64;
 /// How wide one is, in blocks.
-pub(crate) const CELL: f32 = AROUND as f32 / CELLS as f32;
+pub const CELL: f32 = AROUND as f32 / CELLS as f32;
 /// How many steps there are in a day, and how many seconds each is.
 const STEPS: usize = 12;
-pub(crate) const STEP: f32 = DAY as f32 / STEPS as f32;
+pub const STEP: f32 = DAY as f32 / STEPS as f32;
 const DAYS: usize = (YEAR / DAY) as usize;
-pub(crate) const STEPS_A_YEAR: usize = DAYS * STEPS;
+pub const STEPS_A_YEAR: usize = DAYS * STEPS;
 /// After how many days air has forgotten how it was. What's left is less than can be told from none.
 const BEFORE: usize = 6;
 
@@ -67,11 +69,11 @@ const HIGHS: f32 = 0.3;
 const HIGH: f32 = -0.006;
 
 /// How far around a place the air is bent, in blocks: there it's about 60% of what it is in the middle.
-pub(crate) const BENDS: f32 = 600.0;
+pub const BENDS: f32 = 600.0;
 
 /// The air in a place.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Air {
+pub struct Air {
     /// In blocks per second, along x and z.
     pub wind: Vec2,
     /// How many degrees warmer it is than at the middle latitude, in the lowlands.
@@ -82,24 +84,24 @@ pub(crate) struct Air {
 /// The air in all cells at the start of a step: its wind along x and z, warmth and wetness, in `STEPS_OF`. So it's exactly the
 /// same once it's been saved or told.
 #[derive(Clone, PartialEq, Hash, Debug)]
-pub(crate) struct Frame(Vec<Packed>);
+pub struct Frame(Vec<Packed>);
 
-pub(crate) type Packed = [i16; 4];
+pub type Packed = [i16; 4];
 
 /// What 1 of each is in a `Frame`. The difference is too small to notice.
 const STEPS_OF: Vec4 = Vec4::new(1000.0, 1000.0, 400.0, 8000.0);
 
 /// What the air carries along, by cell: how fast it spins, per second, warmth and wetness.
 #[derive(Clone, PartialEq, Debug)]
-pub(crate) struct State(Vec<Vec4>);
+pub struct State(Vec<Vec4>);
 
 /// Which step a time is in, since the start of the world.
-pub(crate) fn step_at(time: f64) -> i64 {
+pub fn step_at(time: f64) -> i64 {
     (time / f64::from(STEP)).floor() as i64
 }
 
 /// When that starts.
-pub(crate) fn start_of(step: i64) -> f64 {
+pub fn start_of(step: i64) -> f64 {
     step as f64 * f64::from(STEP)
 }
 
@@ -144,7 +146,7 @@ impl Frame {
 
 /// A part of a `Frame`: all that's seen from a place in it.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub(crate) struct Near {
+pub struct Near {
     pub step: i64,
     /// Its first cell, along x and z.
     corner: IVec2,
@@ -178,7 +180,7 @@ impl Near {
 
 /// The air of the whole world at a time.
 #[derive(Clone, Debug)]
-pub(crate) struct Now {
+pub struct Now {
     /// At the start of the step it is, and of the next, and how much of the way to that it is.
     frames: [Arc<Frame>; 2],
     part: f32,
@@ -210,12 +212,12 @@ impl Air {
 
 /// How the air was in the past year and is at the start of `step` and the next, if nothing ever changed it. The oldest is
 /// first. Also returns what those last two carry along.
-pub(crate) fn past_year(seed: u32, step: i64) -> (Vec<Arc<Frame>>, [State; 2]) {
+pub fn past_year(seed: u32, step: i64) -> (Vec<Arc<Frame>>, [State; 2]) {
     // Tests play in the same new worlds again and again. In a released game, it'd only take memory.
     #[cfg(debug_assertions)]
     {
-        static KNOWN: crate::by_seed::BySeed<(Vec<Arc<Frame>>, [State; 2]), (u32, i64)> =
-            crate::by_seed::BySeed::new(4);
+        static KNOWN: taiga_matter::by_seed::BySeed<(Vec<Arc<Frame>>, [State; 2]), (u32, i64)> =
+            taiga_matter::by_seed::BySeed::new(4);
         KNOWN.get((seed, step), || find_past_year(seed, step))
     }
     #[cfg(not(debug_assertions))]
@@ -255,7 +257,7 @@ static YEARS: Mutex<Vec<((u32, i64), Arc<Year>)>> = Mutex::new(Vec::new());
 
 /// How the air is at the start of the step that a time is in, and of the next, in a world where nothing ever changed it. It's
 /// quick to look at any time, as each year is simulated by itself.
-pub(crate) fn usual(seed: u32, time: f64) -> [Arc<Frame>; 2] {
+pub fn usual(seed: u32, time: f64) -> [Arc<Frame>; 2] {
     let step = step_at(time);
     let number = step.div_euclid(STEPS_A_YEAR as i64);
     let step = step.rem_euclid(STEPS_A_YEAR as i64) as usize;
@@ -314,7 +316,7 @@ fn jet(z: f32) -> f32 {
 }
 
 /// How much faster air goes up where clouds are, along x and z, than at the ground.
-pub(crate) fn aloft(z: f32) -> Vec2 {
+pub fn aloft(z: f32) -> Vec2 {
     Vec2::X * ALOFT * jet(z)
 }
 
@@ -581,7 +583,7 @@ fn transform_row(row: &mut [Vec2], way: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::climate::WINTER;
+    use crate::seasons::WINTER;
 
     /// Places all over the world.
     fn places() -> impl Iterator<Item = Vec2> {

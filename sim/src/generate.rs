@@ -4,13 +4,13 @@
 use crate::boulders;
 use crate::caves;
 use crate::chunk::HEIGHT;
-use crate::climate::latitude;
 use crate::coal;
 use crate::copper;
 use crate::craters;
 use crate::giants;
 use crate::iron;
 use crate::lakes::Lake;
+use crate::latitude::latitude;
 use crate::mountains::{self, Mountain};
 use crate::noise::{self, fractal_over, mix, noise_over, place_hash, place_hash01, smoothstep};
 use crate::plan::{SHORES, bend, plan};
@@ -24,8 +24,8 @@ use glam::{IVec3, Vec2};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 
-/// The y of the highest water block of big lakes. Rivers and ponds are higher: see `level`.
-pub const WATER_LEVEL: i32 = 48;
+pub use taiga_matter::WATER_LEVEL;
+
 /// Trees are kept apart by standing at most one per square cell this wide.
 pub const TREE_CELL: i32 = 4;
 /// How far leaves reach sideways from a trunk, but for those of giants, and how far those do.
