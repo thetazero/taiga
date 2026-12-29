@@ -3,7 +3,7 @@
 
 use crate::FIRE_HEAT;
 
-/// How hot one gets that nothing blows on, where the air is at 0°C, in degrees. It then gives off half of its heat by glowing.
+/// How hot one gets that nothing blows on, where the air is at 0°C, in degrees. It then loses half of its heat by glowing.
 const HOT: f32 = 600.0;
 /// Heat it takes to warm one by a degree. It's nearly as hot as it gets, or as cold, after half a minute.
 const MASS: f32 = 20.0;
@@ -13,37 +13,24 @@ const KELVIN: f32 = 273.15;
 /// The longest step that's taken at once, in seconds.
 const STEP: f32 = 0.1;
 
-/// The heat that a fire gives off, per second.
-#[derive(Clone, Copy, Debug)]
-pub struct Gives {
-    pub to_air: f32,
-    pub glow: f32,
-}
-
-impl Gives {
-    pub fn all(self) -> f32 {
-        self.to_air + self.glow
-    }
-}
-
 /// What a black body of the size of a fire would glow, by the fourth power of how hot it is, next to one that's `HOT`.
 fn glow(temperature: f32) -> f32 {
     let to_fourth = |t: f32| ((t + KELVIN) / (HOT + KELVIN)).powi(4);
     0.5 * FIRE_HEAT * to_fourth(temperature) / (1.0 - to_fourth(0.0))
 }
 
-/// What a fire gives off that's this hot. What's around it glows back at it, about as hot as the air. If that's hotter than the
-/// fire, it gives off nothing until it's as hot.
-pub fn gives(temperature: f32, air: f32) -> Gives {
+/// The heat that a fire gives off that's this hot, per second. What's around it glows back at it, about as hot as the air. If
+/// that's hotter than the fire, it gives off nothing until it's as hot.
+pub fn gives(temperature: f32, air: f32) -> f32 {
     let hotter = temperature.max(air);
-    Gives { to_air: TO_AIR * (hotter - air), glow: glow(hotter) - glow(air) }
+    TO_AIR * (hotter - air) + glow(hotter) - glow(air)
 }
 
 /// How hot a fire is after a while, in which what burns heats it by so much per second.
 pub fn after(mut temperature: f32, burns: f32, air: f32, seconds: f32) -> f32 {
     let steps = (seconds / STEP).ceil().max(1.0);
     for _ in 0..steps as u32 {
-        temperature += (burns - gives(temperature, air).all()) / MASS * (seconds / steps);
+        temperature += (burns - gives(temperature, air)) / MASS * (seconds / steps);
     }
     temperature
 }
@@ -53,7 +40,7 @@ pub fn settled(burns: f32, air: f32) -> f32 {
     let (mut low, mut high) = (air, air + burns / TO_AIR);
     for _ in 0..24 {
         let middle = (low + high) / 2.0;
-        if gives(middle, air).all() < burns { low = middle } else { high = middle }
+        if gives(middle, air) < burns { low = middle } else { high = middle }
     }
     (low + high) / 2.0
 }
@@ -67,7 +54,7 @@ mod tests {
     fn a_campfire_gets_as_hot_as_it_should_and_gives_off_all_that_burns() {
         assert!((settled(FIRE_HEAT, 0.0) - HOT).abs() < 0.5);
         for (burns, air) in [(100.0, -40.0), (FIRE_HEAT, 20.0), (4.0 * FIRE_HEAT, 1200.0)] {
-            assert!((gives(settled(burns, air), air).all() / burns - 1.0).abs() < 0.01, "{burns} {air}");
+            assert!((gives(settled(burns, air), air) / burns - 1.0).abs() < 0.01, "{burns} {air}");
         }
     }
 
@@ -90,7 +77,7 @@ mod tests {
 
     #[test]
     fn a_fire_in_hotter_air_gives_off_nothing_until_it_is_as_hot() {
-        assert_eq!(gives(500.0, 900.0).all(), 0.0);
+        assert_eq!(gives(500.0, 900.0), 0.0);
         assert!(after(500.0, FIRE_HEAT, 900.0, 60.0) > 900.0);
     }
 }

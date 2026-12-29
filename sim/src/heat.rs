@@ -28,7 +28,7 @@ mod sideways;
 mod truth;
 mod water;
 
-pub(crate) use flames::{FIRE_HEAT, PLAYER_HEAT, RADIATED, TORCH_HEAT};
+pub(crate) use flames::{FIRE_HEAT, PLAYER_HEAT, TORCH_HEAT};
 pub use full::Off;
 pub(crate) use ground::{Far, Ground};
 pub use rooms::{Room, Spread, spread};
@@ -47,7 +47,7 @@ use crate::places::{PlaceSet, Places};
 use crate::snow::Past;
 use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
 use blocks::{Blocks, CELLS, SWEEP, Section, cells, is_noticeable, section_of, settled};
-use flames::{Flame, Hits};
+use flames::{Flame, Hits, RADIATED};
 use glam::IVec3;
 use rooms::{Found, Surveys, all_joined, behind_walls, sun_through};
 use serde::{Deserialize, Serialize};
@@ -72,8 +72,8 @@ pub(crate) struct Warm {
     pub pos: IVec3,
     /// How much, per second. It's less than 0 for what takes heat.
     pub heat: f32,
-    /// Where it radiates from, if it does, like flames, and how much of its heat that is, 0 to 1.
-    pub flame: Option<(Point, f32)>,
+    /// Where it radiates from, if it does, like flames.
+    pub flame: Option<Point>,
     /// How much smoke it makes, next to a campfire.
     pub smoke: f32,
     /// Frost walkers don't notice what's in one.
@@ -267,7 +267,7 @@ impl Heat {
             found.add(surveys, world, head);
         }
         self.flames.clear();
-        let flames = warm.iter().filter_map(|w| w.flame.map(|(at, share)| Flame { at, radiates: share * w.heat }));
+        let flames = warm.iter().filter_map(|w| Some(Flame { at: w.flame?, radiates: RADIATED * w.heat }));
         self.flames.extend(flames.filter(|f| world.at(f.at.floor().as_ivec3()).is_some()));
         for start in left {
             found.add(surveys, world, start);
@@ -283,7 +283,7 @@ impl Heat {
                 continue;
             }
             if let Some(room) = found.add(surveys, world, w.pos) {
-                room.heat += w.heat * (1.0 - w.flame.map_or(0.0, |(_, share)| share));
+                room.heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
                 if w.smoke > 0.0 {
                     room.add_smoke(w.pos, w.smoke);
                 }

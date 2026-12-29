@@ -2,7 +2,7 @@
 //! heat, the smoke in rooms and past racks, what animals fear, what calms bees, and how they're drawn.
 
 use crate::engines::Engine;
-use crate::heat::{FIRE_HEAT, RADIATED, Warm, lets_air_by};
+use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
 use crate::paths::center;
 use crate::shape::torch_pose;
 use crate::torches::TorchKind;
@@ -41,8 +41,6 @@ pub struct Fire {
     pub is_there: bool,
     /// How much heat it gives off, per second.
     pub(crate) heat: f32,
-    /// How much of that it radiates, 0 to 1.
-    radiates: f32,
     /// How much smoke it makes, next to a campfire.
     pub smoke: f32,
 }
@@ -80,14 +78,7 @@ impl Fire {
 
 impl From<Fire> for Warm {
     fn from(fire: Fire) -> Self {
-        Self {
-            pos: fire.pos,
-            heat: fire.heat,
-            flame: Some((fire.at, fire.radiates)),
-            smoke: fire.smoke,
-            in_burrow: false,
-            waits: false,
-        }
+        Self { pos: fire.pos, heat: fire.heat, flame: Some(fire.at), smoke: fire.smoke, in_burrow: false, waits: false }
     }
 }
 
@@ -122,11 +113,9 @@ impl Sim {
         let block = self.world.at(p);
         let is_there = block.is_some_and(Block::has_flames);
         // Where it isn't loaded, it warms nothing.
-        let gives = self.fire_temperature(p).map(|t| embers::gives(t, self.temperature(p)));
-        let (heat, glow) = gives.map_or((0.0, 0.0), |gives| (gives.all(), gives.glow));
-        let radiates = if heat > 0.0 { glow / heat } else { 0.0 };
+        let heat = self.fire_temperature(p).map_or(0.0, |t| embers::gives(t, self.temperature(p)));
         let smoke = if flames > 0.0 { burns } else { 0.0 };
-        Fire { flames, is_there, heat, radiates, smoke, ..Self::fire_in(Burns::Campfire, p) }
+        Fire { flames, is_there, heat, smoke, ..Self::fire_in(Burns::Campfire, p) }
     }
 
     /// The heat that a campfire gets from what burns in it, per second.

@@ -18,8 +18,8 @@ pub(crate) use taiga_matter::torches::TORCH_HEAT;
 
 /// The heat that the player gives off, per second. Animals are in `Kind::heat`.
 pub(crate) const PLAYER_HEAT: f32 = 20.0;
-/// How much of the heat of flames they radiate. The rest goes into the air. Of campfires, it depends on how hot they are.
-pub(crate) const RADIATED: f32 = 0.5;
+/// How much of the heat of flames and coals they radiate. The rest goes into the air.
+pub(super) const RADIATED: f32 = 0.5;
 /// How many times as much warmth players feel from fires as a body that just stands there: they face them, and hold out their
 /// hands. In the coldest nights that's enough to stay warm right next to one, and further away in milder ones. It doesn't go
 /// for torches, as those are always at hand.

@@ -120,10 +120,10 @@ impl Site {
             let burns = FIRE_HEAT * self.burns;
             let embers = self.embers.map_or_else(|| settled(burns, air), |was| after(was, burns, air, 1.0));
             self.embers = Some(embers).filter(|_| !self.fires.is_empty());
-            let gives = gives(embers, air);
+            let heat = gives(embers, air);
             let fires = self.fires.iter().map(|&pos| {
-                let flame = Some((Point::from(pos.as_vec3() + 0.5), gives.glow / gives.all().max(1.0)));
-                Warm { pos, heat: gives.all(), flame, smoke: self.burns, in_burrow: false, waits: false }
+                let flame = Some(Point::from(pos.as_vec3() + 0.5));
+                Warm { pos, heat, flame, smoke: self.burns, in_burrow: false, waits: false }
             });
             let warm: Vec<_> = fires.chain([inside]).collect();
             self.heat.tick(&self.world, &[self.inside()], std::iter::empty(), &warm, &self.weather, 1.0);
