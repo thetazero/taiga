@@ -945,7 +945,7 @@ impl Sim {
             }
             sim.player.pull = pull;
         });
-        self.animals.all.iter_mut().for_each(|animal| (animal.pull, animal.team) = (None, None));
+        self.animals.all.iter_mut().for_each(|animal| animal.pull = None);
         for (i, weight) in weights.iter().enumerate() {
             let sled = &mut self.sleds[i];
             let from = sled.pos;
@@ -953,7 +953,6 @@ impl Sim {
             if sled.ropes.is_empty() || self.world.at(sled.cell()).is_none() {
                 continue;
             }
-            let first = sled.team().next();
             for who in sled.ropes.clone() {
                 let Puller::Animal(id) = who else { continue };
                 // A wild one gets rid of it.
@@ -964,7 +963,6 @@ impl Sim {
                 };
                 let felt = sled.be_pulled(&self.world, who, a.pos, a.pos - a.previous_pos, *weight);
                 a.pull = felt.map(|felt| felt * a.strength() / strengths[i]);
-                a.team = first.filter(|_| felt.is_some());
             }
             self.take_along(&trains, i, from);
         }

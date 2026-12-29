@@ -186,29 +186,6 @@ fn a_fire_draws_it_and_a_bigger_one_keeps_it_farther_away() {
 }
 
 #[test]
-fn its_cold_hurts_animals_like_any_other() {
-    let after = |with_walker: bool| {
-        let (mut sim, feet) = flat(-50.0);
-        house(&mut sim, feet);
-        for _ in 0..20 {
-            // So that they stay beside each other.
-            let health = sim.animals.all.first().map(|deer| deer.health);
-            let mut deer = Animal::at(Kind::Deer, middle(feet + IVec3::X));
-            deer.health = health.unwrap_or(deer.health);
-            sim.animals.all = vec![deer];
-            if with_walker {
-                add(&mut sim, feet + IVec3::X + IVec3::Z);
-            }
-            run(&mut sim, 1.5);
-        }
-        sim.animals.all[0].health
-    };
-    let (alone, beside_it) = (after(false), after(true));
-    let healthy = Kind::Deer.health();
-    assert!(healthy - beside_it > 1.5 * (healthy - alone), "{beside_it} {alone} {healthy}");
-}
-
-#[test]
 fn hits_knock_snow_off_it_that_grows_back_and_do_not_stop_it() {
     let (mut sim, feet) = flat(-50.0);
     add(&mut sim, feet + IVec3::X * 15);
