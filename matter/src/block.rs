@@ -351,6 +351,8 @@ blocks! {
     /// Made in a fire, like stone bricks and glass.
     ClayBricks = "clay bricks",
     StoneBricks = "stone bricks",
+    /// Of stone bricks that went into a fire once more.
+    CrackedStoneBricks = "cracked stone bricks",
     /// It can be seen through, and lets all light by.
     Glass = "glass",
     /// It shines forever, but only weakly, and in another color than fire: see `Hue`.
@@ -1864,7 +1866,7 @@ impl Block {
 
     /// Whether it's made of bricks, in any shape.
     pub fn is_bricks(self) -> bool {
-        matches!(self.whole(), Block::ClayBricks | Block::StoneBricks)
+        matches!(self.whole(), Block::ClayBricks | Block::StoneBricks | Block::CrackedStoneBricks)
     }
 
     /// Whether it's what roofs are covered with, which lies in rows, in any shape.
