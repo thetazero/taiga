@@ -43,7 +43,7 @@ Advancements come in lines, which the screen shows one at a time. Each line has 
 | `name` | Up to 26 letters. Players who have one are known by it, so whoever earned one that's then called something else can earn it again |
 | `icon` | Without it, it's the item that `when` is about, or the icon of the line |
 | `after` | One before it in the same line, which it's shown under. At most 3 fit side by side. It's only how it's shown: it can be earned first |
-| `when` | All of these have to be reached. `of` is only for some stats, and without it, all of them count |
+| `when` | Up to 3 goals. All of these have to be reached. `of` is only for some stats, and without it, all of them count |
 | `gives` | Up to 3 kinds of items, by the names that the game shows. Without it, it's only for bragging |
 | `announce` | Whether everyone is told in the chat. The one at the top is for those that don't say, and is `true` if it's left out |
 

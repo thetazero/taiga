@@ -17,9 +17,11 @@ pub const LONGEST_ADVANCEMENT: usize = 26;
 pub const LONGEST_LINE: usize = 16;
 /// How many of a line can be side by side, so that they fit in the smallest window.
 pub const MOST_ABREAST: usize = 3;
+/// The most that one can take, so that the screen has room to say them all.
+pub const MOST_GOALS: usize = 3;
 /// The most items that one gives of a kind.
 const MOST_GIVEN: u32 = 1000;
-/// The most kinds of items, so that they fit next to its name.
+/// The most kinds of items, so that they fit in a row.
 const MOST_KINDS: usize = 3;
 
 /// What a stat has to get to.
@@ -181,6 +183,9 @@ impl WrittenOne {
         check_name(&name, LONGEST_ADVANCEMENT)?;
         if when.is_empty() {
             return Err("it doesn't say when it's earned".into());
+        }
+        if when.len() > MOST_GOALS {
+            return Err(format!("it can have {MOST_GOALS} goals at most"));
         }
         if gives.len() > MOST_KINDS {
             return Err(format!("it can give {MOST_KINDS} kinds of items at most"));

@@ -1,11 +1,11 @@
 //! What the player has done in this world. On the left are the lines of advancements, and stats. The one that's chosen is on the
 //! right: each advancement of a line under the one that it comes after.
 
-use crate::hud::{self, CELL, Color, GRAY, GREEN, LETTER, Layout, PANEL, POINTED_AT, Painter, WHITE, YELLOW, is_in};
+use crate::hud::{CELL, Color, GRAY, GREEN, LETTER, Layout, PANEL, POINTED_AT, Painter, WHITE, YELLOW, is_in};
 use glam::Vec2;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
-use taiga_sim::advancements::{Advancement, Feats, Goal, Line};
+use taiga_sim::advancements::{Advancement, Feats, Goal, Line, MOST_GOALS};
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::stats::{By, Unit};
 use taiga_sim::{Item, Stat, Stats, signs};
@@ -13,7 +13,7 @@ use taiga_sim::{Item, Stat, Stats, signs};
 /// How often the server is asked while it's open.
 const ASKS: Duration = Duration::from_millis(500);
 /// How big it is, in units, where there's room, and how far it stays from the edges of the screen.
-const SIZE: Vec2 = Vec2::new(700.0, 440.0);
+const SIZE: Vec2 = Vec2::new(660.0, 400.0);
 const MARGIN: f32 = 10.0;
 const PAD: f32 = 8.0;
 /// Each of those on the left, and how far apart they are.
@@ -24,6 +24,8 @@ const TOP: f32 = 20.0;
 /// An advancement, and the gaps between them.
 const CARD: Vec2 = Vec2::new(114.0, 30.0);
 const GAP: Vec2 = Vec2::new(8.0, 18.0);
+/// What's under the line: all about one of them, in as many rows as that ever takes.
+const ABOUT: f32 = (2 + MOST_GOALS) as f32 * ROW + 2.0 * PAD - 4.0;
 /// How many letters go in a row of its name, and how many rows.
 const LETTERS: usize = 11;
 const ROWS: usize = 2;
@@ -76,7 +78,7 @@ impl Places {
     fn new(screen: Vec2) -> Self {
         let size = SIZE.min(screen - 2.0 * MARGIN);
         let corner = ((screen - size) / 2.0).round();
-        let left = PAD + ENTRY.x + PAD;
+        let left = PAD + ENTRY.x + 14.0;
         let room = size - Vec2::new(left + PAD, TOP + 2.0 * PAD);
         Self { corner, size, at: corner + Vec2::new(left, PAD + TOP), room }
     }
@@ -92,7 +94,7 @@ impl Places {
 
     /// How many rows of cards, or of stats, are shown at once.
     fn rows(&self, is_stats: bool) -> usize {
-        (if is_stats { self.room.y / ROW } else { (self.room.y + GAP.y) / (CARD.y + GAP.y) }) as usize
+        (if is_stats { self.room.y / ROW } else { (self.room.y - ABOUT) / (CARD.y + GAP.y) }) as usize
     }
 
     fn columns(&self) -> usize {
@@ -263,7 +265,8 @@ impl Page {
             }
             return;
         };
-        ui.text(heading.x, heading.y, &line.name, GREEN);
+        let has = line.advancements.iter().filter(|one| self.told.earned.contains(&one.name)).count();
+        Row::new(&*line.name, GREEN, format!("{has}/{}", line.advancements.len())).paint(ui, heading, places.room.x);
         self.paint_line(ui, &places, layout, line, scrolled);
     }
 
@@ -292,12 +295,15 @@ impl Page {
     fn paint_line(&self, ui: &mut Painter, places: &Places, layout: &Layout, line: &Line, scrolled: usize) {
         let all = line.places();
         let across = all.iter().fold(0.0, |most: f32, (across, _)| most.max(across + 1.0));
-        let aside = (places.room.x - across * (CARD.x + GAP.x) + GAP.x) / 2.0;
+        let deep = all.iter().map(|(_, down)| down + 1).max().unwrap_or(0).min(places.rows(false));
+        // In the middle of the room there is.
+        let taken = Vec2::new(across, deep as f32) * (CARD + GAP) - GAP;
+        let aside = (places.room - Vec2::Y * (ABOUT + GAP.y) - taken) / 2.0;
         let shown = scrolled..scrolled + places.rows(false);
         let corner = |i: usize| {
             let (across, down) = all[i];
             let down = down as f32 - scrolled as f32;
-            (places.at + Vec2::new(aside, 0.0) + Vec2::new(across, down) * (CARD + GAP)).round()
+            (places.at + aside + Vec2::new(across, down) * (CARD + GAP)).round()
         };
         // Those that lead to what they have go on top.
         let mut links: Vec<_> = (0..all.len()).filter_map(|i| Some((line.advancements[i].after?, i))).collect();
@@ -316,12 +322,19 @@ impl Page {
             ui.rect(a.x.min(b.x) - 1.0, middle - 1.0, (a.x - b.x).abs() + 2.0, 2.0, color);
             ui.rect(b.x - 1.0, middle - 1.0, 2.0, b.y - middle + 1.0, color);
         }
+        let pointed_at = (0..all.len())
+            .find(|&i| shown.contains(&all[i].1) && is_in(self.cursor / layout.scale, corner(i), CARD));
+        // Or what they could do next.
+        let next = || (0..all.len()).find(|&i| state(line, i, &self.told.earned) == State::Next);
+        let about = pointed_at.or_else(next);
         for i in (0..all.len()).filter(|i| shown.contains(&all[*i].1)) {
+            if about == Some(i) {
+                ui.boxed(corner(i) - 2.0, CARD + 4.0, None, WHITE);
+            }
             self.paint_card(ui, corner(i), &line.advancements[i], state(line, i, &self.told.earned));
         }
-        let pointed_at = (0..all.len()).filter(|i| shown.contains(&all[*i].1));
-        if let Some(i) = pointed_at.into_iter().find(|&i| is_in(self.cursor / layout.scale, corner(i), CARD)) {
-            self.paint_tip(ui, layout, &line.advancements[i]);
+        if let Some(i) = about {
+            self.paint_about(ui, places, &line.advancements[i]);
         }
     }
 
@@ -346,20 +359,22 @@ impl Page {
         }
     }
 
-    /// All there is to know of the one that's pointed at.
-    fn paint_tip(&self, ui: &mut Painter, layout: &Layout, one: &Advancement) {
+    /// All there is to know of one of them: what it takes, and what it gives.
+    fn paint_about(&self, ui: &mut Painter, places: &Places, one: &Advancement) {
         let has = self.told.earned.contains(&one.name);
-        let mut rows = vec![Row::new(&*one.name, if has { YELLOW } else { WHITE }, String::new())];
-        rows.extend(one.when.iter().map(|when| goal(when, &self.told.stats)));
-        rows.extend(
-            one.gives
-                .iter()
-                .map(|&(item, count)| Row { icon: Some(item), ..Row::new(item.name(), WHITE, format!("+{count}")) }),
-        );
-        let width = rows.iter().map(Row::width).fold(0.0, f32::max);
-        let at = hud::tip(ui, layout, self.cursor, Vec2::new(width, rows.len() as f32 * ROW) + 2.0 * PAD - 4.0);
-        for (i, row) in rows.iter().enumerate() {
-            row.paint(ui, at + PAD - 2.0 + Vec2::Y * (i as f32 * ROW + 1.0), width);
+        let at = places.at + Vec2::Y * (places.room.y - ABOUT);
+        ui.boxed(at, Vec2::new(places.room.x, ABOUT), None, CELL);
+        let (at, width) = (at + PAD, places.room.x - 2.0 * PAD);
+        Row::new(&*one.name, if has { YELLOW } else { WHITE }, String::new()).paint(ui, at, width);
+        for (i, when) in one.when.iter().enumerate() {
+            goal(when, &self.told.stats).paint(ui, at + Vec2::Y * (i + 1) as f32 * ROW, width);
+        }
+        let mut left = at + Vec2::new(INDENT, (one.when.len() + 1) as f32 * ROW);
+        for &(item, count) in &one.gives {
+            let text = format!("+{count}");
+            ui.item(left - Vec2::Y * 2.0, ICON, item, [255; 3]);
+            ui.text(left.x + ICON + 3.0, left.y, &text, WHITE);
+            left.x += ICON + 3.0 + (text.len() + 1) as f32 * LETTER;
         }
     }
 }
@@ -382,12 +397,6 @@ impl Row {
         let room = ((width - value - left) / LETTER - 1.0).max(0.0) as usize;
         let text: String = self.text.chars().take(room.max(1)).collect();
         ui.text(at.x + left, at.y, &text, self.color);
-    }
-
-    /// How much room it needs.
-    fn width(&self) -> f32 {
-        let letters = self.text.chars().count() + self.value.chars().count() + 1;
-        self.indent + self.icon.map_or(0.0, |_| ICON + 3.0) + letters as f32 * LETTER
     }
 }
 
@@ -485,6 +494,11 @@ mod tests {
         }
         for one in all.all() {
             assert!(signs::rows(&one.name, LETTERS).len() <= ROWS, "{}", one.name);
+            for when in &one.when {
+                let row = goal(when, &Stats::default());
+                let letters = row.text.chars().count() + 1 + row.value.chars().count();
+                assert!(letters as f32 * LETTER + INDENT <= places.room.x - 2.0 * PAD, "{}", row.text);
+            }
         }
         for stat in Stat::ALL {
             // More than anyone gets to.

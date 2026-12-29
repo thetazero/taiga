@@ -65,8 +65,8 @@
       "icon": "flatbread",
       "advancements": [
         {"name": "Berry good", "when": [{"stat": "eaten", "of": "blueberries", "reaches": 10}]},
-        {"name": "You reap what you sow", "icon": "barley grain", "after": "Berry good", "when": [{"stat": "dug", "of": "ripe barley", "reaches": 10}]},
-        {"name": "Our daily bread", "after": "You reap what you sow", "when": [{"stat": "eaten", "of": "flatbread", "reaches": 1}]},
+        {"name": "Reap what you sow", "icon": "barley grain", "after": "Berry good", "when": [{"stat": "dug", "of": "ripe barley", "reaches": 10}]},
+        {"name": "Our daily bread", "after": "Reap what you sow", "when": [{"stat": "eaten", "of": "flatbread", "reaches": 1}]},
         {"name": "Say cheese", "after": "Berry good", "when": [{"stat": "eaten", "of": "cheese", "reaches": 1}]}
       ]
     },
