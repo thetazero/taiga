@@ -14,6 +14,8 @@ const DEFAULT: &str = include_str!("advancements.json");
 pub const LONGEST_ADVANCEMENT: usize = 26;
 /// The most items that one gives of a kind.
 const MOST_GIVEN: u32 = 1000;
+/// The most kinds of items, so that they fit next to its name.
+const MOST_KINDS: usize = 3;
 
 /// What a stat has to get to.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -107,6 +109,9 @@ impl WrittenOne {
         }
         if when.is_empty() {
             return Err("it doesn't say when it's earned".into());
+        }
+        if gives.len() > MOST_KINDS {
+            return Err(format!("it can give {MOST_KINDS} kinds of items at most"));
         }
         let gift = |WrittenGift { item, count }: WrittenGift| {
             if !(1..=MOST_GIVEN).contains(&count) {

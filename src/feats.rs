@@ -201,7 +201,8 @@ impl Row {
             left += ICON + 3.0;
         }
         // Whatever is too long is cut off.
-        let room = ((width - value - left) / LETTER - 1.0).max(0.0) as usize;
+        let given = self.gives.len() as f32 * 2.0 * ICON;
+        let room = ((width - value - given - left) / LETTER - 1.0).max(0.0) as usize;
         let text: String = self.text.chars().take(room.max(1)).collect();
         ui.text(at.x + left, at.y, &text, self.color);
         for (i, &(item, count)) in self.gives.iter().rev().enumerate() {
