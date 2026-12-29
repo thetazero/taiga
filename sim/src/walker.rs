@@ -254,4 +254,14 @@ mod tests {
         assert_eq!(seen(&sim).len(), 1);
         assert_eq!(seen(&made::load(&sim.save(), 1).expect("it was just saved")), seen(&sim));
     }
+
+    #[test]
+    fn it_takes_heat_as_fires_give_it() {
+        let mut walker = Animal::at(Kind::FrostWalker, Vec3::ZERO);
+        let takes = |a: &Animal| a.radiates_cold().map(|cold| cold.heat);
+        assert_eq!((takes(&walker), takes(&Animal::at(Kind::Deer, Vec3::ZERO))), (Some(HEAT), None));
+        assert!(HEAT < 0.0);
+        walker.health /= 2.0;
+        assert_eq!(takes(&walker), Some(HEAT / 2.0));
+    }
 }

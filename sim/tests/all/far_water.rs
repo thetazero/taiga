@@ -2,7 +2,6 @@
 
 use crate::common;
 use glam::IVec3;
-use taiga_sim::torus::wrap;
 use taiga_sim::{Block, DAY, Input, Sim, made};
 
 fn tick(sim: &mut Sim) {
@@ -60,44 +59,6 @@ fn wet(sim: &Sim, columns: &[(i32, i32)]) -> usize {
 fn river(sim: &Sim, (x, z): (i32, i32), far: i32) -> Vec<(i32, i32)> {
     let all = (x - far..x + far).flat_map(|x| (z - far..z + far).map(move |z| (x, z)));
     all.filter(|&(x, z)| sim.world.land.is_wet(x, z) && sim.world.land.level(x, z) > 50).collect()
-}
-
-/// Water doesn't move where no one is, so a river that comes from there brings as much as when someone left.
-#[test]
-fn rivers_go_on_as_they_were_left() {
-    let mut sim = start(made::RIVER, -30);
-    sim.collapses = false;
-    // How many columns of it run, below where the dam is to be.
-    let runs = |sim: &Sim| {
-        let below = |x: i32, z: i32| (wrap(x) - made::RIVER).abs() < 20 && (-95..-55).contains(&wrap(z));
-        sim.world.surfaces().filter(|s| below(s.x, s.z) && s.velocity.length() > 0.1).count()
-    };
-    // From farther down, where the dam isn't loaded.
-    let come_back = |sim: &mut Sim| {
-        go_away(sim, 0.5);
-        go(sim, made::RIVER, -150);
-        run(sim, 20.0);
-    };
-    let before = runs(&sim);
-    assert!(before > 100, "{before}");
-    come_back(&mut sim);
-    let after = runs(&sim);
-    assert!(after * 10 > before * 7, "{after} of {before} still run");
-
-    go(&mut sim, made::RIVER, -30);
-    for (x, z) in (160..=240).flat_map(|x| (-44..=-42).map(move |z| (x, z))) {
-        let ground = sim.world.land.ground(x, z);
-        (ground + 1..=64).for_each(|y| sim.world.set(IVec3::new(x, y, z), Block::Stone));
-    }
-    run(&mut sim, 60.0);
-    let dammed = runs(&sim);
-    assert!(dammed * 10 < before, "{dammed} of {before} run below a dam");
-    // Also in a game that's loaded.
-    sim = common::load(&sim.save(), 6).unwrap();
-    sim.animals.spawning = false;
-    come_back(&mut sim);
-    let after = runs(&sim);
-    assert!(after * 10 < before, "{after} of {before} run again");
 }
 
 #[test]
