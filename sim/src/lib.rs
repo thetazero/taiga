@@ -4,7 +4,6 @@
 pub mod action;
 pub mod advancements;
 mod ahead;
-pub mod alone;
 pub mod animals;
 mod antlers;
 #[cfg(test)]

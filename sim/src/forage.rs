@@ -306,31 +306,13 @@ impl World {
         all
     }
 
-    /// Something ate so many kcal of a food in a chunk, without going to any of it. Which plants that takes
-    /// goes by their ranks, and for less than one, by `luck`.
-    pub(crate) fn graze(&mut self, pos: ChunkPos, food: Food, mut kcal: f32, mut luck: impl FnMut() -> f32) {
-        if food == Food::Trees {
-            return self.fell_some(pos, kcal, luck);
-        }
+    /// All plants of a food in a chunk are eaten.
+    #[cfg(test)]
+    pub(crate) fn graze(&mut self, pos: ChunkPos, food: Food) {
         let Some(chunk) = self.chunk(pos) else { return };
         let its = |g: &&Growth| grows_as(Some(Plant::of(g.block))) == food && is_there(g, chunk.at(g.p));
-        let plants = self.forage.plants.get(&pos).into_iter().flatten().filter(its);
-        let mut all: Vec<_> = plants.map(|g| (g.rank, g.p, eaten_at_once(g.block), false)).collect();
-        if food == Food::Twigs {
-            let trees = self.forage.trees.get(&pos).into_iter().flatten();
-            let barked = trees.filter(|g| chunk.at(g.p) == g.block && !self.forage.is_stripped(g.p));
-            all.extend(barked.map(|g| (g.rank, g.p, TREE, true)));
-        }
-        all.sort_by_rank(|a| a.0);
-        for (_, p, worth, is_tree) in all {
-            if kcal <= 0.0 {
-                break;
-            }
-            if luck() < kcal / worth {
-                self.lose_growth(p, is_tree);
-            }
-            kcal -= worth;
-        }
+        let all: Vec<_> = self.forage.plants.get(&pos).into_iter().flatten().filter(its).map(|g| g.p).collect();
+        all.into_iter().for_each(|p| self.lose_growth(p, false));
     }
 
     /// The trees in a chunk that beavers eat, by which are felled first. That changes over time, or it would always be those
@@ -342,19 +324,6 @@ impl World {
         let seed = self.step_seed(steps(self.time)) ^ 0xFE11;
         trees.sort_by_rank(|a| rank(seed, a.foot()));
         trees
-    }
-
-    /// Beavers ate so many kcal of the trees in a chunk without going to any: see `graze`.
-    fn fell_some(&mut self, pos: ChunkPos, mut kcal: f32, mut luck: impl FnMut() -> f32) {
-        for tree in self.trees_to_fell(pos) {
-            if kcal <= 0.0 {
-                break;
-            }
-            if luck() < kcal / TREE {
-                self.fell(&tree);
-            }
-            kcal -= TREE;
-        }
     }
 
     /// The trees that beavers ate far away are felled in a chunk that was just loaded. Those that are stumps already count.
