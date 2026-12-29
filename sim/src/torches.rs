@@ -195,9 +195,9 @@ mod tests {
         inventory.add(lantern, 1);
         let shines = inventory.pale_light();
         assert!((0.2..0.8).contains(&shines) && inventory.torchlight() == 0.0, "{shines}");
-        inventory.slots.swap(0, OFF_HAND);
+        inventory.swap(0, OFF_HAND);
         assert_eq!((inventory.held(), inventory.pale_light()), (None, shines));
-        inventory.slots.swap(5, OFF_HAND);
+        inventory.swap(5, OFF_HAND);
         assert_eq!(inventory.pale_light(), 0.0, "it's put away");
     }
 
