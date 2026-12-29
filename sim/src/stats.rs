@@ -3,12 +3,15 @@
 //! The server counts, as it does what players do. Clients ask for their own player's: see `Question::Stats`.
 
 use crate::animals::Kind;
+use crate::hands::drops;
+use crate::methods::METHODS;
 use crate::sleds::SledKind;
 use crate::torus::AROUND;
 use crate::{Block, Item, Point, RECIPES, Sim, TICK};
-use glam::Vec2;
+use glam::{IVec3, Vec2};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::LazyLock;
 
 /// What a count is in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,12 +39,7 @@ macro_rules! stats {
             $($(#[$about])* $stat,)*
         }
 
-        /// Whether it's what a block is counted as.
-fn is_plain_block(name: &str) -> bool {
-    Block::named(name).is_some_and(|block| block.counted_as().name() == name)
-}
-
-impl Stat {
+        impl Stat {
             pub const ALL: [Self; [$($name),*].len()] = [$(Self::$stat),*];
 
             /// What it's called on the screen, in saves and in files with advancements.
@@ -91,6 +89,23 @@ pub const PLAYER: &str = "player";
 /// The ways around the world: along x and along z.
 pub const WAYS: [&str; 2] = ["east to west", "north to south"];
 
+/// Whether it's what a block is counted as.
+fn is_plain_block(name: &str) -> bool {
+    Block::named(name).is_some_and(|block| block.counted_as().name() == name)
+}
+
+/// What there's a way to get, by what it's counted as once it's placed: by digging, by hand, or in the world. Not water, or a
+/// crop as it grows.
+static COME_BY: LazyLock<HashSet<Item>> = LazyLock::new(|| {
+    // Some things only come of a block in some places, or at some times.
+    let tries = || (0..32).map(|i| (IVec3::new(i, 64 + i / 4, 3 * i), i as u32));
+    let dug = Block::ALL.iter().flat_map(|&block| tries().flat_map(move |(p, now)| drops(block, p, now)));
+    let made = METHODS.iter().flat_map(|method| method.gives.iter().copied());
+    let crafted = RECIPES.iter().map(|recipe| recipe.makes);
+    let all = dug.chain(made).chain(crafted).filter(|&(_, count)| count > 0);
+    all.map(|(item, _)| item.places().map_or(item, Block::counted_as)).collect()
+});
+
 impl Stat {
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|stat| stat.name() == name)
@@ -111,13 +126,13 @@ impl Stat {
             By::Item if self == Self::Dug => is_plain_block(name) && !Block::named(name).is_some_and(Block::is_litter),
             // Not by a name that it once had, as it isn't counted by that.
             By::Item => Item::named(name).filter(|item| item.name() == name).is_some_and(|item| match (self, item) {
+                (Self::Placed, Item::Keel) => true,
+                (Self::Placed, _) if SledKind::of(item).is_some() => true,
                 (Self::Placed, _) => {
-                    let is_other =
-                        matches!(item, Item::Rock | Item::Stick | Item::Keel) || SledKind::of(item).is_some();
-                    is_other || is_plain_block(name)
+                    item.places().is_some_and(|block| block.counted_as() == item) && COME_BY.contains(&item)
                 }
                 (Self::Crafted, _) => RECIPES.iter().any(|recipe| recipe.makes.0 == item),
-                (Self::Smelted, _) => matches!(item, Item::Ingot(_)),
+                (Self::Smelted, _) => matches!(item, Item::Ingot(metal) if metal.melts_at().is_some()),
                 _ => item.food().is_some(),
             }),
             By::Way => WAYS.contains(&name),
@@ -414,6 +429,12 @@ mod tests {
             (Stat::Dug, "stone", Block::Pebbles.name()),
             (Stat::Placed, "sled", "wool"),
             (Stat::Placed, "keel", "barley grain"),
+            (Stat::Placed, "stone", "sprouting barley"),
+            (Stat::Placed, "rock", "water"),
+            // It's a young one that's planted.
+            (Stat::Placed, "blueberry bush", "ripe barley"),
+            (Stat::Placed, "spruce planks", "mushroom"),
+            (Stat::Smelted, "steel ingot", "titanium ingot"),
             (Stat::Smelted, "iron ingot", "stick"),
             (Stat::Crafted, "bow", "rotten food"),
             (Stat::Eaten, "flatbread", "saddle"),
