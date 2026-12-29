@@ -364,9 +364,13 @@ impl Padded {
         }
     }
 
-    /// Whether a block can't be seen from anywhere, like most that are underground.
+    /// Whether nothing is drawn of a block, as with most that are underground. Doors and flaps are thinner than their cell, so
+    /// they're always drawn.
     fn is_walled_in(&self, p: IVec3, block: Block) -> bool {
-        block.is_opaque() && FACES.iter().all(|face| hides(self.get(p + face.0), block))
+        block.is_opaque()
+            && FACES.iter().all(|face| hides(self.get(p + face.0), block))
+            && !block.is_door()
+            && !block.is_flap()
     }
 
     fn sees_sky(&self, p: IVec3) -> bool {
@@ -1715,11 +1719,14 @@ mod tests {
         for (out, ..) in FACES {
             blocks.blocks[(Padded::column(P + out) * HEIGHT + P.y + out.y) as usize] = Block::Stone;
         }
-        for &block in Block::ALL.iter().filter(|block| blocks.is_walled_in(P, **block)) {
-            assert!(!block.holds_water(), "{block:?} may have ice around it");
+        for &block in Block::ALL {
+            if !blocks.is_walled_in(P, block) {
+                continue;
+            }
             blocks.blocks[(Padded::column(P) * HEIGHT + P.y) as usize] = block;
             let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: ChunkLight::default() };
             add_block(&mut mesh, &blocks, ChunkPos::new(0, 0), P, block, 0);
+            assert!(!block.holds_water(), "{block:?} may have ice around it");
             assert!(mesh.solid.is_empty() && mesh.water.is_empty(), "{block:?}");
         }
     }
