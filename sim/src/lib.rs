@@ -133,6 +133,7 @@ pub mod tables;
 pub mod tally;
 mod tame;
 mod taming;
+mod thermal;
 pub mod torches;
 pub mod trains;
 pub mod trapdoors;
@@ -209,8 +210,8 @@ pub use taiga_matter::food::CHEST_HOLDS;
 pub use taiga_matter::{
     Berry, Block, Bush, CANDLE, CLOTHES, COALS, Chunk, ChunkPos, Cure, DAY, FADES, FLAT_SIDES, FUR_CLOTHES, Flat,
     Group, Item, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Piece, Point, RECIPES,
-    Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash, item, latitude, meat,
-    metal, noise, places, point, ranks, torus, wood,
+    Recipe, SIDES, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash, item,
+    latitude, meat, metal, noise, places, point, ranks, torus, wood,
 };
 
 use crate::damage::Damage;

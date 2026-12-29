@@ -3,10 +3,10 @@
 use crate::sight::Nearby;
 use glam::IVec3;
 use std::collections::HashSet;
-use taiga_sim::Sim;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::torus::near;
+use taiga_sim::{Block, SIDES, Sim};
 
 /// How many sections around the player it sees, along each axis. Past them, things are as cold as outdoors.
 pub const SECTIONS: i32 = 8;
@@ -19,7 +19,7 @@ const NEW_AT_A_TIME: usize = 40;
 pub const BODY: u8 = 255;
 pub const MITTEN: u8 = 100;
 
-/// How warm fire looks.
+/// How warm fire looks, at least. The colors end there.
 pub const FIRE: f32 = 60.0;
 
 /// How far away the temperature of what's looked at is told, in blocks. The texture reaches this far on every side.
@@ -71,7 +71,7 @@ impl Thermal {
         let new = near.iter().copied().filter(|s| !self.nearby.has(*s)).take(NEW_AT_A_TIME);
         let sections: HashSet<_> = turns.chain(new).collect();
         self.next = (self.next + AT_A_TIME) % near.len().max(1);
-        let looked_at = sim.looked_at(TOLD).map(Question::Temperature);
+        let looked_at = told_of(sim).map(|(p, _)| Question::Temperature(p));
         sections.into_iter().map(Question::Warmth).chain(looked_at).collect()
     }
 
@@ -86,17 +86,26 @@ impl Thermal {
         }
     }
 
-    /// How warm the block that's looked at is, as its color shows.
+    /// How warm the block that's looked at is, or the fire behind bellows.
     pub fn told(&self, sim: &Sim) -> Option<String> {
-        let block = sim.world.at(sim.looked_at(TOLD)?)?;
-        if block.glow() > 0.0 {
-            return Some(format!("{FIRE}°C+"));
-        }
+        let (_, is_behind) = told_of(sim)?;
         // Until there's an answer, that's still of what was looked at before.
         let temperature = self.looked_at?;
         // A whole number, so that it's never -0.
-        Some(format!("{}°C", temperature.round() as i32))
+        let temperature = format!("{}°C", temperature.round() as i32);
+        Some(if is_behind { format!("Fire: {temperature}") } else { temperature })
     }
+}
+
+/// The cell whose temperature is told, and whether that's of a fire behind bellows that are looked at: a forge is closed while
+/// it's pumped, so there's no other way to see how hot it gets.
+fn told_of(sim: &Sim) -> Option<(IVec3, bool)> {
+    let p = sim.looked_at(TOLD)?;
+    let fire = |p: &IVec3| sim.world.at(*p).map_or(0.0, Block::fire);
+    let blown_on = SIDES.map(|side| p + side).into_iter().filter(|p| fire(p) > 0.0);
+    let behind =
+        blown_on.max_by(|a, b| fire(a).total_cmp(&fire(b))).filter(|_| sim.world.at(p) == Some(Block::Bellows));
+    Some(behind.map_or((p, false), |fire| (fire, true)))
 }
 
 /// The temperature in two bytes, in steps of 1/256 of a degree from -128, then whether there is one.
