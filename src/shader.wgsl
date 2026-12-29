@@ -50,7 +50,8 @@ struct Globals {
     globe_unknown: vec4f,
     // The temperature outdoors at the eye, and the height above which it gets colder.
     outdoor_heat: vec4f,
-    // Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at their eyes.
+    // Where torches and pale lanterns in hands are, from the eye, and how bright, 0 to 1, or down to -1 if it's pale light. The
+    // player's own are at their eyes.
     torches: array<vec4f, TORCHES>,
     // Which way the sun is, and how strong a sunrise or sunset is, 0 to 1.
     sun: vec4f,
@@ -950,13 +951,14 @@ fn normal_of(from_eye: vec3f) -> vec3f {
     return select(n, -n, dot(n, from_eye) > 0.0);
 }
 
-// How much firelight reaches something, 0 to 1, with that of torches in hands. They go through walls,
-// which shows only where they aren't seen from the eyes of whoever holds them.
-fn fire_level(level: f32, from_eye: vec3f) -> f32 {
-    var most = level;
-    for (var i = 0; i < 4; i++) {
+// How much firelight and pale light reach something, each 0 to 1, with those of torches and lanterns in hands. They go
+// through walls, which shows only where they aren't seen from the eyes of whoever holds them.
+fn with_hands(lamps: vec2f, from_eye: vec3f) -> vec2f {
+    var most = lamps;
+    for (var i = 0; i < TORCHES; i++) {
         let torch = globals.torches[i];
-        most = max(most, sqrt(torch.w) * 0.9 * max(1.0 - distance(from_eye, torch.xyz) / 12.0, 0.0));
+        let level = sqrt(abs(torch.w)) * 0.9 * max(1.0 - distance(from_eye, torch.xyz) / 12.0, 0.0);
+        most = max(most, select(vec2f(level, 0.0), vec2f(0.0, level), torch.w < 0.0));
     }
     return most;
 }
@@ -964,7 +966,7 @@ fn fire_level(level: f32, from_eye: vec3f) -> f32 {
 // How bright firelight and pale light are on something, from how much of each reaches it. It's squared because the light
 // values were chosen by eye, not linear.
 fn lamplight(lamps: vec2f, from_eye: vec3f) -> vec2f {
-    let level = vec2f(fire_level(lamps.x, from_eye), lamps.y);
+    let level = with_hands(lamps, from_eye);
     return level * level;
 }
 
