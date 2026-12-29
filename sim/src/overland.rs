@@ -43,6 +43,8 @@ pub(crate) struct Ledges<'a> {
     gait: &'a Gait,
     /// What was found out about going from one to another.
     known: RefCell<HashMap<(Key, Key), bool>>,
+    /// Which areas are ledges, wherever it comes from.
+    ledges: RefCell<HashMap<Key, bool>>,
     /// How many areas were looked at.
     pub looked: Cell<usize>,
 }
@@ -52,7 +54,7 @@ const LEDGE: usize = 200;
 
 impl<'a> Ledges<'a> {
     pub fn new(world: &'a World, gait: &'a Gait) -> Self {
-        Self { world, gait, known: RefCell::default(), looked: Cell::default() }
+        Self { world, gait, known: RefCell::default(), ledges: RefCell::default(), looked: Cell::default() }
     }
 
     /// Whether it doesn't go from one area down to another, as it wouldn't get back.
@@ -68,6 +70,16 @@ impl<'a> Ledges<'a> {
         let strands = self.around(to, Some(from)).is_some();
         self.known.borrow_mut().insert((from, to), strands);
         strands
+    }
+
+    /// Whether an area is on a ledge, wherever it comes from.
+    pub fn is_ledge(&self, area: Key) -> bool {
+        if let Some(is_ledge) = self.ledges.borrow().get(&area) {
+            return *is_ledge;
+        }
+        let is_ledge = self.around(area, None).is_some();
+        self.ledges.borrow_mut().insert(area, is_ledge);
+        is_ledge
     }
 
     /// All the areas that it gets to from one, if they're few, there's no unloaded land beside them, and the one to get `back`

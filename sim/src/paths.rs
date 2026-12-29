@@ -823,8 +823,7 @@ impl Ground<'_> {
             // From where it has yet to dig, it's down to any ledge.
             None => {
                 let area = || self.treads.area(to);
-                height - there.height() > self.gait.leaps
-                    && area().is_some_and(|area| self.ledges.around(area, None).is_some())
+                height - there.height() > self.gait.leaps && area().is_some_and(|area| self.ledges.is_ledge(area))
             }
         }
     }
@@ -870,6 +869,9 @@ impl Ground<'_> {
         if in_column(from) {
             let near_ground = (1..=up).any(|down| self.filled(from - IVec3::Y * down) > 0.0);
             for to in [from - IVec3::Y, from + IVec3::Y] {
+                if to.y < from.y && self.falls_onto_ledge((from, height), to) {
+                    continue;
+                }
                 let ways = from.y > to.y || self.filled(from) > 0.0 || near_ground;
                 let work = if self.filled(to) == 0.0 || goals.contains(&to) { Some(0) } else { self.work(to) };
                 if let Some(work) = work.filter(|_| ways) {
@@ -1316,8 +1318,10 @@ impl Sim {
             digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe),
             ..animal.gait()
         };
-        // Nobody is safe from them in a pit, and the young stay with their mother.
-        let gait = Gait { returns: gait.returns && !matches!(aim, Aim::Player | Aim::Foe | Aim::Mother), ..gait };
+        // Nobody is safe from them in a pit, and the young stay with their mother. Up a tree is where some flee.
+        let flees = aim == Aim::Tree && animal.fear > 0.0;
+        let jumps = flees || matches!(aim, Aim::Player | Aim::Foe | Aim::Mother);
+        let gait = Gait { returns: gait.returns && !jumps, ..gait };
         let at = (if gait.flies { animal.middle() } else { animal.pos }, animal.size().0);
         let look = |digs: bool| {
             let reach = if digs { Reach::dig } else { Reach::look }(&self.world, &gait, at, &goals, MOST);
@@ -1881,15 +1885,33 @@ mod tests {
 
     #[test]
     fn a_wolf_does_not_fall_on_its_prey_on_a_ledge() {
-        let (sim, middle, on) = ledge(4, 12);
-        let gets = |food: f32| {
-            let mut wolf = Animal::at(Kind::Wolf, center(middle));
-            wolf.food = food;
+        for is_under_snow in [false, true] {
+            let (mut sim, middle, on) = ledge(4, 12);
+            if is_under_snow {
+                sim.world.put(middle + IVec3::new(2, -1, 0), Block::PackedSnow);
+            }
+            let gets = |food: f32| {
+                let mut wolf = Animal::at(Kind::Wolf, center(middle));
+                wolf.food = food;
+                sim.animals.looks.set(0);
+                let goals = || PlaceSet::from_iter([on - IVec3::X * 2]);
+                sim.finds_way(&mut wolf, Aim::Prey, (Through::Soft, false), goals) == Some(true)
+            };
+            assert_eq!([0.1, 0.6].map(gets), [true, false], "{is_under_snow}");
+        }
+    }
+
+    #[test]
+    fn it_jumps_down_to_a_tree_when_it_flees() {
+        let (sim, middle, goal) = ledge(3, 12);
+        let gets = |fear: f32| {
+            let mut squirrel = Animal::at(Kind::Squirrel, center(middle));
+            (squirrel.food, squirrel.fear) = (1.0, fear);
             sim.animals.looks.set(0);
-            let goals = || PlaceSet::from_iter([on - IVec3::X * 2]);
-            sim.finds_way(&mut wolf, Aim::Prey, (Through::Soft, false), goals) == Some(true)
+            let goals = || PlaceSet::from_iter([goal]);
+            sim.finds_way(&mut squirrel, Aim::Tree, (Through::Nothing, false), goals) == Some(true)
         };
-        assert_eq!([0.1, 0.6].map(gets), [true, false]);
+        assert_eq!([0.0, 1.0].map(gets), [false, true]);
     }
 
     #[test]
