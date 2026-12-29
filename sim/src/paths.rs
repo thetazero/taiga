@@ -997,7 +997,10 @@ impl Animal {
             let falls = |to: IVec3| r.cells(to).windows(2).map(|w| w[0].y - w[1].y).max().unwrap_or(0);
             let score =
                 |p: IVec3, way: f32| if is_off(p) { -1000.0 * falls(p) as f32 - way } else { f32::NEG_INFINITY };
-            let to = r.best(score).filter(|p| is_off(*p))?;
+            let cells = r.cells(r.best(score).filter(|p| is_off(*p))?);
+            // It looks again after each fall that may hurt, by the health it has left.
+            let falls = cells.windows(2).find(|w| (w[0].y - w[1].y) as f32 >= SAFE_FALL).map(|w| w[1]);
+            let to = falls.or(cells.last().copied())?;
             Some(r.route(world, &gait, Aim::Anywhere, to, until))
         });
         let found = route.is_some();
@@ -1801,6 +1804,26 @@ mod tests {
         assert!(points.iter().any(|p| off(*p, on).y == -5), "{points:?}");
         deer.life.tame = true;
         assert!(!deer.leaps_off(&sim.world, 100));
+    }
+
+    #[test]
+    fn it_looks_again_after_each_fall_that_hurts() {
+        let (mut sim, _, on) = ledge(3, 23);
+        // A terrace all around, halfway down.
+        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))).filter(|(x, z)| *x > 2 || i32::abs(*z) > 2) {
+            if x > -2 {
+                sim.world.put(on + IVec3::new(x, -11, z), Block::Stone);
+            }
+        }
+        // It could also get there by steps, so that's a part of the ledge.
+        for (z, down) in [(-2, 3), (-1, 6), (0, 9)] {
+            sim.world.put(on + IVec3::new(3, -1 - down, z), Block::Stone);
+        }
+        let mut deer = Animal::at(Kind::Deer, center(on));
+        // Enough for one of the two falls.
+        (deer.food, deer.health) = (0.1, 100.0);
+        assert!(deer.leaps_off(&sim.world, 100));
+        assert_eq!(off(deer.route.as_ref().and_then(Route::end).unwrap(), on).y, -10);
     }
 
     #[test]
