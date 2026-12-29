@@ -90,6 +90,7 @@ fn constants(samples: u32) -> String {
         ("HUD_OUTLINE", &hud::OUTLINE),
         ("HUD_MAP", &hud::MAP),
         ("HUD_SHAPE", &hud::SHAPE),
+        ("HUD_PIECE", &hud::PIECE),
         ("GLOBE_GRID", &globe::GRID),
     ];
     all.iter().map(|(name, value)| format!("const {name} = {};\n", value.written())).collect()

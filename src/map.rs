@@ -3,11 +3,13 @@
 
 use crate::far;
 use crate::friends;
+use crate::globe::Orbit;
 use crate::hud::{self, Color, GRAY, LETTER, Layout, ORANGE, Painter, RED, SHADE, SLOT, WHITE, YELLOW};
 use crate::settings::{Setting, Settings};
 use crate::workers::Workers;
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
+use std::f32::consts::TAU;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use taiga_sim::atlas::{CELL, Cell, LEVELS, MOST_SHEETS, SHEET, Sheet, SheetNews, SheetPlace};
@@ -24,6 +26,8 @@ use taiga_sim::ways::{CHUNKS, Ways};
 use taiga_sim::{
     Action, Block, Chunk, ChunkPos, Item, Land, MAX_NAME, Player, Sign, Sim, Someone, Theirs, Waypoint, chunk, climate,
 };
+
+mod on_torus;
 
 /// Of the picture of the land, in pixels.
 pub const WIDTH: usize = 1024;
@@ -180,6 +184,8 @@ pub struct Map {
     /// The block in the middle.
     center: Vec2,
     zoom: usize,
+    /// From where it's looked at while it's a torus.
+    pub orbit: Orbit,
     /// In pixels.
     cursor: Vec2,
     /// Where the mouse was pressed, if it's down, and whether it has been dragged from there.
@@ -196,11 +202,22 @@ pub struct Map {
     pub settings: Settings,
 }
 
+/// How far away the torus is at first, and how much higher it's looked at from than straight above the player.
+const AWAY: f32 = 4.5;
+const HIGHER: f32 = 0.35;
+
+/// From where the torus is looked at to see the player.
+fn orbit_over(player: Vec3) -> Orbit {
+    let [around, up] = [player.x, -player.z].map(|v| closest(v, 0.0) / AROUND as f32 * TAU);
+    Orbit::new(around, up + HIGHER, AWAY)
+}
+
 impl Map {
     pub fn new(player: Vec3, cursor: Vec2, settings: Settings) -> Self {
         Self {
             center: Vec2::new(player.x, player.z),
             zoom: 1,
+            orbit: orbit_over(player),
             cursor,
             pressed: None,
             editing: None,
@@ -209,6 +226,11 @@ impl Map {
             bed: None,
             settings,
         }
+    }
+
+    /// Whether it's a torus now, only to look at, rather than flat.
+    fn is_torus(&self) -> bool {
+        self.settings.is_on(Setting::Torus)
     }
 
     /// Blocks to a unit of the screen.
@@ -227,11 +249,24 @@ impl Map {
         AROUND as f32 / self.scale(layout)
     }
 
-    /// Everywhere on the screen that something is, or just past its edge, in units: the world repeats, as it goes around.
-    fn copies(&self, layout: &Layout, p: Vec2) -> impl Iterator<Item = Vec2> + use<> {
+    /// Everywhere on the screen that something is, or just past its edge, in units: the world repeats, as it goes around. On
+    /// the torus, that's once at most.
+    fn copies(&self, layout: &Layout, p: Vec2) -> std::vec::IntoIter<Vec2> {
+        if self.is_torus() {
+            return on_torus::View::of(self, layout).find(p).into_iter().collect::<Vec<_>>().into_iter();
+        }
         let (first, lap, end) = (self.mark_on_screen(layout, p), self.lap(layout), layout.size + SPREAD);
-        repeats(first.y, lap, -SPREAD, end.y)
-            .flat_map(move |y| repeats(first.x, lap, -SPREAD, end.x).map(move |x| Vec2::new(x, y)))
+        let across = |y| repeats(first.x, lap, -SPREAD, end.x).map(move |x| Vec2::new(x, y));
+        repeats(first.y, lap, -SPREAD, end.y).flat_map(across).collect::<Vec<_>>().into_iter()
+    }
+
+    /// Which way someone looks, on the screen.
+    fn ahead(&self, layout: &Layout, player: &Player) -> Vec2 {
+        let ahead = Vec2::new(player.yaw.sin(), -player.yaw.cos());
+        if !self.is_torus() {
+            return ahead;
+        }
+        on_torus::View::of(self, layout).way(player.pos.xz().raw(), ahead)
     }
 
     /// Where a block is on the screen, in units.
@@ -245,11 +280,18 @@ impl Map {
     }
 
     pub fn seen(&self, layout: &Layout) -> Seen {
+        if self.is_torus() {
+            let half = Vec2::splat(AROUND as f32 / 2.0);
+            return (self.center - half, self.center + half);
+        }
         (self.at(layout, Vec2::ZERO), self.at(layout, layout.size * layout.scale))
     }
 
     /// In or out, by what's under the cursor.
     pub fn zoom(&mut self, layout: &Layout, out: i32) {
+        if self.is_torus() {
+            return self.orbit.zoom(out);
+        }
         let before = self.at(layout, self.cursor);
         self.zoom = self.zoom.saturating_add_signed(out as isize).min(ZOOMS.len());
         self.center += before - self.at(layout, self.cursor);
@@ -265,14 +307,16 @@ impl Map {
     }
 
     pub fn move_cursor(&mut self, layout: &Layout, to: Vec2) {
-        let scale = self.scale(layout);
+        let (scale, is_torus) = (self.scale(layout), self.is_torus());
         if let Some((start, dragged)) = &mut self.pressed {
             if !*dragged && start.distance(to) > CLICK {
                 *dragged = true;
                 // All of it counts.
                 self.cursor = *start;
             }
-            if *dragged {
+            if *dragged && is_torus {
+                self.orbit.drag(to - self.cursor, layout.size.y * layout.scale);
+            } else if *dragged {
                 self.center -= (to - self.cursor) / layout.scale * scale;
             }
         }
@@ -296,14 +340,14 @@ impl Map {
 
     fn is_pointed_at(&self, layout: &Layout, icon: &Icon, mark: IVec2) -> bool {
         let cursor = self.cursor / layout.scale;
-        self.middles(layout, icon, mark).any(|middle| (middle - cursor).abs().max_element() <= MARK)
+        !self.is_torus() && self.middles(layout, icon, mark).any(|middle| (middle - cursor).abs().max_element() <= MARK)
     }
 
     /// The switch at the cursor, if there is one.
     pub fn press_switch(&mut self, layout: &Layout) -> Option<Setting> {
         let p = self.cursor / layout.scale;
         let pressed = (0..).zip(Setting::ON_MAP).find(|(i, _)| hud::is_in(p, switch_at(*i), SWITCH))?.1;
-        if pressed == Setting::YourWaypoints {
+        if matches!(pressed, Setting::YourWaypoints | Setting::Torus) {
             self.editing = None;
         }
         Some(pressed)
@@ -315,8 +359,11 @@ impl Map {
     }
 
     /// Edit the waypoint that's pointed at, or remove such a death, or stop editing, or else place a waypoint there.
-    /// None is placed while they aren't shown. Those of others can't be changed.
+    /// None is placed while they aren't shown. Those of others can't be changed. On the torus, nothing can.
     pub fn mark(&mut self, layout: &Layout, sim: &Sim) -> Option<Action> {
+        if self.is_torus() {
+            return None;
+        }
         let at = self.at(layout, self.cursor);
         self.beside = at;
         // The one on top first.
@@ -701,11 +748,6 @@ const MARGIN: f32 = 14.0;
 /// How far from the right the time and the date can reach, and some more.
 const CLOCK: f32 = 260.0;
 
-/// Which way someone looks, on the map.
-fn ahead(player: &Player) -> Vec2 {
-    Vec2::new(player.yaw.sin(), -player.yaw.cos())
-}
-
 /// Where on a screen of this size to show what's past its edge: on the way there from the middle, but clear of the time,
 /// the vitals and who's in bed. None if it isn't past it.
 fn at_edge(size: Vec2, p: Vec2) -> Option<Vec2> {
@@ -770,7 +812,8 @@ fn paint_ring_at(ui: &mut Painter, layout: &Layout, map: &Map, y: f32, (name, _,
     ui.text(start, top, name, color);
 }
 
-pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
+/// The flat map, without what's on it.
+fn paint_flat(ui: &mut Painter, layout: &Layout, map: &Map) {
     ui.rect(0.0, 0.0, ui.size.x, ui.size.y, PAPER);
     if let Some(drawn) = map.drawn {
         let from = map.on_screen(layout, drawn.corner.as_vec2());
@@ -783,6 +826,14 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
         }
     }
     RINGS.into_iter().for_each(|ring| paint_ring(ui, layout, map, ring));
+}
+
+pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
+    if map.is_torus() {
+        on_torus::paint(ui, map, &on_torus::View::of(map, layout));
+    } else {
+        paint_flat(ui, layout, map);
+    }
     let bed = map.bed.map(|p| Vec2::new(p.x as f32, p.z as f32) + 0.5);
     for at in bed.into_iter().flat_map(|p| map.copies(layout, p)).map(Vec2::round) {
         ui.boxed(at - 11.0, Vec2::splat(22.0), None, DARK);
@@ -819,7 +870,7 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
         paint_other(ui, layout, map, &other);
     }
     for at in map.copies(layout, sim.player.pos.xz().raw()) {
-        arrow(ui, at, ahead(&sim.player), ME);
+        arrow(ui, at, map.ahead(layout, &sim.player), ME);
     }
     paint_switches(ui, layout, map);
     if let (Some(editor), Some(i)) = (map.editor(layout, sim), map.editing) {
@@ -856,7 +907,10 @@ fn paint_other(ui: &mut Painter, layout: &Layout, map: &Map, who: &Someone) {
     let seen: Vec<_> = map.copies(layout, p).filter(|&at| at_edge(layout.size, at).is_none()).collect();
     for &at in &seen {
         paint_name(ui, at + Vec2::Y * UNDER, name, WHITE);
-        arrow(ui, at, ahead(player), OTHERS);
+        arrow(ui, at, map.ahead(layout, player), OTHERS);
+    }
+    if map.is_torus() {
+        return;
     }
     let at = map.mark_on_screen(layout, p);
     let Some(edge) = at_edge(layout.size, at).filter(|_| seen.is_empty()) else { return };
@@ -1550,6 +1604,25 @@ mod tests {
             assert!(!act(&mut sim, |sim| map.mark(&layout, sim)) && !map.is_editing());
         }
         assert_eq!(sim.waypoints.len(), 1);
+    }
+
+    #[test]
+    fn the_torus_is_turned_and_starts_over_the_player() {
+        let (mut sim, layout) = (taiga_sim::made::sim(1, 1), Layout::new(WINDOW));
+        let mut settings = Settings::default();
+        settings.switch(Setting::Torus);
+        let player = Vec2::new(9_000.0, -5_000.0);
+        let mut map = Map::new(Vec3::new(player.x, 60.0, player.y), Vec2::new(800.0, 450.0), settings);
+        let on_screen = |map: &Map| map.copies(&layout, player).next();
+        let at = on_screen(&map).expect("the player is seen");
+        assert!((at - layout.size / 2.0).abs().cmplt(layout.size / 4.0).all(), "{at}");
+        map.press();
+        assert!(map.release() && !act(&mut sim, |sim| map.mark(&layout, sim)));
+        map.press();
+        map.move_cursor(&layout, Vec2::new(900.0, 450.0));
+        assert!(!map.release() && on_screen(&map).is_some_and(|now| now.x > at.x + 10.0));
+        let seen = map.seen(&layout);
+        assert!(Drawn::around(seen).shows(seen));
     }
 
     #[test]

@@ -1631,6 +1631,11 @@ fn hud_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) col
     out.layer = tex.z + (tex.x >> 5u) * 256u;
     out.textured = tex.w;
     out.color = vec4f(pow(color.rgb, vec3f(2.2)), color.a);
+    if tex.w == HUD_PIECE {
+        // Two bytes for each.
+        let bytes = round(color * 255.0);
+        out.uv = (bytes.xz * 256.0 + bytes.yw) / 65535.0;
+    }
     return out;
 }
 
@@ -1642,12 +1647,13 @@ fn hud_fragment(in: HudVertex) -> @location(0) vec4f {
     if in.textured == HUD_SHAPE {
         return vec4f(in.color.rgb, in.color.a * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0).a);
     }
-    if in.textured == HUD_MAP {
+    if in.textured == HUD_MAP || in.textured == HUD_PIECE {
         let size = vec2f(textureDimensions(map));
         let texel = clamp(in.uv * size, vec2f(0.0), size - 1.0);
         // Where the land isn't known, there's nothing.
         let land = textureLoad(map, vec2u(texel), 0);
-        return vec4f(pow(land.rgb, vec3f(2.2)), land.a);
+        let light = select(1.0, pow(in.depth, 2.2), in.textured == HUD_PIECE);
+        return vec4f(pow(land.rgb, vec3f(2.2)) * light, land.a);
     }
     // An outline, behind something. What it's around is just as near.
     if in.textured == HUD_OUTLINE && textureLoad(depths, vec2i(in.clip.xy), 0) > in.depth * 1.01 {

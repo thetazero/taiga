@@ -35,14 +35,63 @@ const DRAG: f32 = 3.5;
 /// A picture of the land: its color, and how high it is.
 type Pixels = Vec<[u8; 4]>;
 
+/// From where a torus is looked at.
+pub struct Orbit {
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+}
+
+impl Orbit {
+    /// From this far around it and over it, in radians.
+    pub fn new(yaw: f32, pitch: f32, distance: f32) -> Self {
+        let mut orbit = Self { yaw: 0.0, pitch: 0.0, distance };
+        orbit.look(yaw, pitch);
+        orbit
+    }
+
+    pub fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
+    fn look(&mut self, yaw: f32, pitch: f32) {
+        (self.yaw, self.pitch) = (yaw, pitch.clamp(-STEEPEST, STEEPEST));
+    }
+
+    /// Turn what's in front to the right, and down.
+    fn turn(&mut self, by: Vec2) {
+        self.look(self.yaw - by.x, self.pitch + by.y);
+    }
+
+    /// The mouse dragged it this many pixels, in a window this high.
+    pub fn drag(&mut self, by: Vec2, height: f32) {
+        self.turn(by / height * DRAG);
+    }
+
+    pub fn zoom(&mut self, out: i32) {
+        self.distance = (self.distance * 1.1_f32.powi(out)).clamp(DISTANCES.0, DISTANCES.1);
+    }
+
+    /// From the world to the screen, where the eye is, and which way the sun is. It's raised above the middle of the screen
+    /// by this much of half its height.
+    pub fn view(&self, aspect: f32, raised: f32) -> (Mat4, Vec3, Vec3) {
+        let turn = Mat4::from_rotation_y(self.yaw) * Mat4::from_rotation_x(-self.pitch);
+        let eye = turn.transform_vector3(Vec3::Z * self.distance);
+        // Over the shoulder, so that what's looked at is always lit.
+        let sun = turn.transform_vector3(Vec3::new(-0.6, 0.55, 0.65).normalize());
+        // In a narrow window, there's more to see above and below.
+        let fov = 2.0 * ((FIELD_OF_VIEW / 2.0).to_radians().tan() * (NARROWEST / aspect).max(1.0)).atan();
+        let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, 0.05);
+        let raise = Mat4::from_translation(Vec3::Y * raised);
+        (raise * projection * glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y), eye, sun)
+    }
+}
+
 pub struct Globe {
     seed: u32,
     /// Whether typing adds to the seed, rather than replacing it.
     typed: bool,
-    /// Where it's looked at from.
-    yaw: f32,
-    pitch: f32,
-    distance: f32,
+    orbit: Orbit,
     spins: bool,
     /// Whether there's nothing else on the screen.
     alone: bool,
@@ -58,9 +107,7 @@ impl Globe {
         Self {
             seed,
             typed: false,
-            yaw: 0.0,
-            pitch: 0.25,
-            distance: 5.0,
+            orbit: Orbit::new(0.0, 0.25, 5.0),
             spins: true,
             alone: false,
             grabbed: None,
@@ -111,28 +158,25 @@ impl Globe {
     pub fn drag(&mut self, to: Vec2, window: (u32, u32)) -> bool {
         let Some(from) = self.grabbed else { return false };
         self.grabbed = Some(to);
-        self.turn((to - from) / window.1 as f32 * DRAG);
+        self.spins = false;
+        self.orbit.drag(to - from, window.1 as f32);
         true
     }
 
     /// Turn what's in front to the right, and down.
     pub fn turn(&mut self, by: Vec2) {
         self.spins = false;
-        self.look(self.yaw - by.x, self.pitch + by.y);
-    }
-
-    fn look(&mut self, yaw: f32, pitch: f32) {
-        (self.yaw, self.pitch) = (yaw, pitch.clamp(-STEEPEST, STEEPEST));
+        self.orbit.turn(by);
     }
 
     /// Look at it from this far around it, and over it, in degrees.
     pub fn look_from(&mut self, yaw: f32, pitch: f32) {
-        self.look(yaw.to_radians(), pitch.to_radians());
+        self.orbit.look(yaw.to_radians(), pitch.to_radians());
     }
 
     /// Show it in the middle of the screen from this far away, without a menu.
     pub fn look_alone(&mut self, distance: f32) {
-        (self.alone, self.distance) = (true, distance);
+        (self.alone, self.orbit.distance) = (true, distance);
     }
 
     pub fn is_alone(&self) -> bool {
@@ -140,13 +184,13 @@ impl Globe {
     }
 
     pub fn zoom(&mut self, out: i32) {
-        self.distance = (self.distance * 1.1_f32.powi(out)).clamp(DISTANCES.0, DISTANCES.1);
+        self.orbit.zoom(out);
     }
 
     /// Let seconds pass.
     pub fn pass(&mut self, seconds: f32) {
         if self.spins && self.grabbed.is_none() {
-            self.yaw += seconds * SPIN;
+            self.orbit.yaw += seconds * SPIN;
         }
     }
 
@@ -171,15 +215,7 @@ impl Globe {
 
     /// From the world to the screen, where the eye is, and which way the sun is.
     pub fn view(&self, aspect: f32) -> (Mat4, Vec3, Vec3) {
-        let turn = Mat4::from_rotation_y(self.yaw) * Mat4::from_rotation_x(-self.pitch);
-        let eye = turn.transform_vector3(Vec3::Z * self.distance);
-        // Over the shoulder, so that what's looked at is always lit.
-        let sun = turn.transform_vector3(Vec3::new(-0.6, 0.55, 0.65).normalize());
-        // In a narrow window, there's more to see above and below.
-        let fov = 2.0 * ((FIELD_OF_VIEW / 2.0).to_radians().tan() * (NARROWEST / aspect).max(1.0)).atan();
-        let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, 0.05);
-        let raise = Mat4::from_translation(Vec3::Y * if self.alone { 0.0 } else { RAISED });
-        (raise * projection * glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y), eye, sun)
+        self.orbit.view(aspect, if self.alone { 0.0 } else { RAISED })
     }
 }
 
