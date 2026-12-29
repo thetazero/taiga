@@ -271,7 +271,7 @@ impl Advancements {
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 pub struct Feats {
     pub stats: Stats,
-    /// All that there are.
+    /// All that there are: none in a world without them.
     pub lines: Vec<Line>,
     /// What those that they have are called.
     pub earned: BTreeSet<String>,
@@ -289,11 +289,18 @@ fn told(name: &str, is_alone: bool, advancement: &str) -> String {
 
 impl Sim {
     pub fn feats(&self) -> Feats {
-        Feats { stats: self.all_stats(), lines: self.advancements.lines().to_vec(), earned: self.earned.clone() }
+        let stats = self.all_stats();
+        if !self.rules.advancements {
+            return Feats { stats, ..Feats::default() };
+        }
+        Feats { stats, lines: self.advancements.lines().to_vec(), earned: self.earned.clone() }
     }
 
-    /// Give the player what they've earned by now.
+    /// Give the player what they've earned by now, in a world with advancements.
     pub(crate) fn earn(&mut self) {
+        if !self.rules.advancements {
+            return;
+        }
         let all = self.advancements.clone();
         for new in all.all() {
             if self.earned.contains(&new.name) || !new.is_reached(|stat, of| self.total(stat, of)) {
@@ -382,6 +389,7 @@ mod tests {
     #[test]
     fn each_is_earned_once_with_what_it_gives_and_told_unless_it_is_not_to_be() {
         let mut sim = made::sim(1, 1);
+        sim.rules.advancements = true;
         sim.advancements = one(
             r#"{"name": "Both", "when": [{"stat": "died", "reaches": 2}, {"stat": "killed", "of": "deer", "reaches": 1}],
                 "gives": [{"item": "stick", "count": 3}]},
@@ -401,5 +409,17 @@ mod tests {
         assert_eq!(sticks(&sim), before + 3);
         assert_eq!(sim.to_say, ["You earned an advancement: Both."]);
         assert_eq!(sim.feats().earned.len(), 2);
+    }
+
+    #[test]
+    fn a_world_without_them_only_counts() {
+        let mut sim = made::sim(1, 1);
+        assert!(!sim.rules.advancements);
+        sim.earned.insert("Ahoy".into());
+        sim.stats.add_of(Stat::Smelted, "copper ingot", 1.0);
+        sim.earn();
+        assert!(sim.earned.len() == 1 && sim.to_say.is_empty());
+        let Feats { stats, lines, earned } = sim.feats();
+        assert!(lines.is_empty() && earned.is_empty() && stats.total(Stat::Smelted, None) == 1.0);
     }
 }

@@ -642,7 +642,7 @@ impl Sim {
     }
 
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
-        self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore };
+        self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore, ..Rules::default() };
         self.time = state.time;
         self.trade(&mut unguest(&state.me(), unclear));
         (self.player.chair, self.player.rides) = (state.chair, state.rides);

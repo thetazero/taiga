@@ -434,10 +434,10 @@ mod tests {
         sim.rules.hardcore = true;
         saver.finish(&mut sim).unwrap();
         drop(saver);
-        let old = Rules { cheats: false, hardcore: true };
+        let old = Rules { hardcore: true, ..Rules::default() };
         assert_eq!((opened(), Rules::read(&path)), (Ok(old), Ok(Some(old))));
 
-        let new = Rules { cheats: true, hardcore: false };
+        let new = Rules { cheats: true, ..Rules::default() };
         new.write(&path).unwrap();
         assert_eq!(opened(), Ok(new));
         std::fs::write(Rules::file(&path), "cheats please").unwrap();

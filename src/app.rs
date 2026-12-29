@@ -615,6 +615,11 @@ impl App {
                     menu.rules.cheats = !menu.rules.cheats;
                 }
             }
+            menu::Action::SwitchAdvancements => {
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.rules.advancements = !menu.rules.advancements;
+                }
+            }
             menu::Action::Create(name, seed, rules) => {
                 let file = worlds::named(Path::new(worlds::FOLDER), &name);
                 if let Err(error) = file.and_then(|file| self.start(Start::New(file, seed, rules))) {

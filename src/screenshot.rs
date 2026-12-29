@@ -572,9 +572,10 @@ impl Options {
                         }
                         "inventory" => Screen::Inventory(Open::default()),
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO, Settings::default())),
-                        "feats" => Screen::Feats(staging::some_feats()),
+                        "feats" => Screen::Feats(staging::some_feats(true)),
+                        "only-stats" => Screen::Feats(staging::some_feats(false)),
                         "stats" => {
-                            let mut page = staging::some_feats();
+                            let mut page = staging::some_feats(true);
                             page.choose_stats();
                             Screen::Feats(page)
                         }
