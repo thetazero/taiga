@@ -1046,9 +1046,9 @@ fn has_cracked(pixel: vec2i, progress: f32) -> bool {
 // How bright breaking leaves a pixel of a block: 0 if it's gone.
 fn break_apart(in: BlockVertex, normal: vec3f) -> f32 {
     // Just below the surface, so that it's in the block the surface belongs to.
-    let from = globals.eye + in.from_eye - normal * 0.02;
+    let under = globals.eye + in.from_eye - normal * 0.02;
     for (var i = 0u; i < globals.breaking_layers.x; i++) {
-        let inside = from - globals.breaking[i].xyz;
+        let inside = under - globals.breaking[i].xyz;
         if all(inside >= vec3f(0.0)) && all(inside <= vec3f(1.0)) {
             return broken_by(in, globals.breaking[i].w, globals.crumbling[i].x);
         }
