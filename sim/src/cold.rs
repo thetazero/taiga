@@ -114,12 +114,18 @@ impl Sim {
             return;
         }
         let has_bed = animal.life.tame && animal.bed.is_some();
-        animal.keeps_in =
-            (has_bed || animal.kind.shelters()) && self.weather().outdoors(animal.pos) < animal.stands_cold();
+        let has_shelter = has_bed || self.has_shelter(animal);
+        animal.keeps_in = has_shelter && self.weather().outdoors(animal.pos) < animal.stands_cold();
         self.mind_cold_bed(animal);
         let days = TICK_RATE as f32 * TICK / DAY as f32;
         animal.chill(self.feels(animal.middle()), days);
         self.scorch(animal);
+    }
+
+    /// Whether there's somewhere warmer for an animal to go. Beavers can't make that right away.
+    fn has_shelter(&self, animal: &Animal) -> bool {
+        let is_homeless = || self.animals.ecology.lodges.home(animal.pos.xz()).is_none();
+        animal.kind.shelters() && !(animal.kind.has_lodge() && is_homeless())
     }
 
     /// Have a tame animal that digs burrows leave its bed for one if it's too cold for it there. If it can't dig one, the bed is
@@ -184,6 +190,13 @@ mod tests {
             sim.mind_cold_bed(&mut hare);
             assert_eq!(hare.shuns_bed, shuns);
         }
+    }
+
+    #[test]
+    fn a_beaver_without_a_lodge_has_nowhere_to_wait_for_warmth() {
+        let sim = crate::made::sim(1, 1);
+        let has_shelter = |kind| sim.has_shelter(&Animal::at(kind, sim.player.pos));
+        assert!(!has_shelter(Kind::Beaver) && has_shelter(Kind::Hare) && !has_shelter(Kind::Deer));
     }
 
     #[test]
