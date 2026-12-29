@@ -151,6 +151,9 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
     let cells = |o: i32| (o - LONGEST_LOG).div_euclid(LOG_CELL)..=(o + SIZE).div_euclid(LOG_CELL);
     for (cx, cz) in cells(ox).flat_map(|cx| cells(oz).map(move |cz| (cx, cz))) {
         let Some((cells, block)) = fallen_log(seed, cx, cz) else { continue };
+        if cells.iter().any(|p| mines.iter().any(|mine| mine.has_chimney_at(p.x, p.z))) {
+            continue;
+        }
         for IVec3 { x, y, z } in cells.into_iter().map(|p| p - IVec3::new(ox, 0, oz)) {
             if (0..SIZE).contains(&x) && (0..SIZE).contains(&z) && chunk.get(x, y, z) == Block::Air {
                 chunk.lay(x, y, z, block);

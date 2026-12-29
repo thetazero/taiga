@@ -468,7 +468,11 @@ impl Builder {
         for (n, &i) in near.iter().enumerate() {
             self.rooms[i].used = if n == last { Use::Heart } else { USES.get(n).copied().unwrap_or(Use::Quarters) };
         }
-        let is_big = |i: &usize| self.fits(self.rooms[*i].at, SMELTER, hollows);
+        let is_big = |i: &usize| {
+            let at = self.rooms[*i].at;
+            // A boulder would close its chimney.
+            self.fits(at, SMELTER, hollows) && square(at, 2).all(|p| boulders::at(self.seed, p.x, p.y).is_none())
+        };
         let Some(smelter) =
             near[1..last].iter().copied().filter(is_big).min_by_key(|&i| self.rooms[i].used != Use::Smelter)
         else {
@@ -1025,6 +1029,7 @@ mod tests {
             assert!(shaft.clone().count() > 3 && shaft.clone().all(|p| blocks[&p] == Block::Air), "{top}");
             assert!(WAYS.iter().all(|&way| blocks[&(top + way)] == Block::Air) && blocks[&(top + IVec3::Y)].is_slab());
             assert!(top.y > bare_ground(1, top.x, top.z), "{top}");
+            assert!(square(top.xz(), 2).all(|p| boulders::at(1, p.x, p.y).is_none()), "{top}");
         }
     }
 
