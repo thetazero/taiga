@@ -116,15 +116,34 @@ pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Arc<Mine>> {
 
 /// Whether what grows here would be in the way of its mouth.
 pub(crate) fn stands_at(seed: u32, x: i32, z: i32) -> bool {
-    let is_close = |d: &Arc<Mine>| (d.mouth.x - x).abs().max((d.mouth.z - z).abs()) <= CLEAR;
-    near(seed, x, z, 1).iter().any(is_close)
+    let is_close = |mouth: IVec2| (mouth - IVec2::new(x, z)).abs().max_element() <= CLEAR;
+    let cell = IVec2::new(x, z).div_euclid(IVec2::splat(CELL));
+    // All trees ask this, and it takes long to plan a mine: so only where its mouth may be.
+    has_luck(seed, cell * CELL)
+        && mouths(seed, cell * CELL).any(|(mouth, _)| is_close(mouth))
+        && in_cell(seed, cell.x, cell.y).is_some_and(|mine| is_close(mine.mouth.xz()))
+}
+
+/// Whether there's one in a cell, if it has a place for it.
+fn has_luck(seed: u32, corner: IVec2) -> bool {
+    place_hash01(seed ^ 0x314E, corner.x, corner.y) < chance(corner.y + CELL / 2)
+}
+
+/// Where the mouth of the one in a cell may be, and the luck that the rest of it has there. The first that has a place for it is it.
+fn mouths(seed: u32, corner: IVec2) -> impl Iterator<Item = (IVec2, Random)> {
+    let mut random = Random(place_hash(seed ^ 0x314F, corner.x, corner.y));
+    (0..TRIES).map(move |_| {
+        let mut along = || random.between(REACH as f32, (CELL - REACH) as f32) as i32;
+        let at = corner + IVec2::new(along(), along());
+        (at, random.clone())
+    })
 }
 
 /// The one in a cell, if there is one. Finding out takes a while, so all threads share it.
 fn in_cell(seed: u32, cell_x: i32, cell_z: i32) -> Option<Arc<Mine>> {
     let corner = IVec2::new(cell_x, cell_z) * CELL;
     // Most of the world has none, so that's told first.
-    if place_hash01(seed ^ 0x314E, corner.x, corner.y) >= chance(corner.y + CELL / 2) {
+    if !has_luck(seed, corner) {
         return None;
     }
     const MOST_KEPT: usize = 128;
@@ -144,12 +163,7 @@ fn in_cell(seed: u32, cell_x: i32, cell_z: i32) -> Option<Arc<Mine>> {
             let there = in_cell(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?;
             return Some(Arc::new(there.moved(laps)));
         }
-        let mut random = Random(place_hash(seed ^ 0x314F, corner.x, corner.y));
-        (0..TRIES).find_map(|_| {
-            let mut along = || random.between(REACH as f32, (CELL - REACH) as f32) as i32;
-            let at = corner + IVec2::new(along(), along());
-            Builder::new(seed, at, random.clone())?.build().map(Arc::new)
-        })
+        mouths(seed, corner).find_map(|(at, random)| Builder::new(seed, at, random)?.build().map(Arc::new))
     };
     slot.get_or_init(find).clone()
 }
@@ -841,6 +855,14 @@ mod tests {
                 let is_cut = (roof + 1..=hill).all(|y| blocks.contains(&(y, Block::Air)));
                 assert!(is_cut || hill > roof + STEPS, "{at} {hill} {roof}");
             }
+        }
+    }
+
+    #[test]
+    fn trees_keep_away_from_its_mouth_and_only_there() {
+        for mouth in some().iter().map(|mine| mine.mouth) {
+            let stands = |off: i32| stands_at(1, mouth.x + off, mouth.z - off);
+            assert!(stands(0) && stands(CLEAR) && !stands(CLEAR + 1), "{mouth}");
         }
     }
 
