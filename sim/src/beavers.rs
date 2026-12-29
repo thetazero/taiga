@@ -1,7 +1,8 @@
 //! Beavers: they live at lakes and rivers, go in and out of the water, and flee into it.
 
-use crate::animals::{Animal, Kind, Random};
+use crate::animals::{Animal, Kind};
 use crate::heading::ahead;
+use crate::noise::Random;
 use crate::paths::{self, Aim};
 use crate::{Block, Flat, Point, World};
 use glam::{IVec3, Vec3};

@@ -2,7 +2,6 @@
 
 use super::Heat;
 use super::blocks::{section_of, sections_touching};
-use super::passing::{AIR_RESISTANCE, Material, lets_air_by, material};
 use super::rooms::THICKEST_ROOF;
 use crate::chunk::SIZE;
 use crate::hands::{Step, march};
@@ -14,6 +13,7 @@ use crate::world::Lookup;
 use crate::{Block, ChunkPos, Point, Weather, World};
 use glam::{IVec3, Vec3};
 pub(crate) use taiga_matter::FIRE_HEAT;
+use taiga_matter::passing::{AIR_RESISTANCE, Material, lets_air_by, material};
 pub(crate) use taiga_matter::torches::TORCH_HEAT;
 
 /// The heat that the player gives off, per second. Animals are in `Kind::heat`.

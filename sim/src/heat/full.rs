@@ -4,10 +4,10 @@
 
 use super::Heat;
 use super::blocks::{cells, is_noticeable};
-use super::passing::material;
 use crate::chunk::SIZE;
 use crate::{ChunkPos, Sim, Weather, World};
 use glam::IVec3;
+use taiga_matter::passing::material;
 
 /// How far off heat is from what it would be with nothing left out, in degrees.
 #[derive(Clone, Copy, Default, Debug)]

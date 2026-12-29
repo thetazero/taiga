@@ -1,12 +1,13 @@
 //! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring. When and
 //! where to is up to their herd: see `regions::herds`. Those that are real go after it.
 
-use crate::animals::{Animal, Animals, Kind, Random};
+use crate::animals::{Animal, Animals, Kind};
 use crate::climate::day_of_year;
 use crate::hash::{HashMap, HashSet};
 use crate::herding;
 use crate::jobs::Job;
 use crate::nests;
+use crate::noise::Random;
 use crate::noise::hash01;
 use crate::paths::{self, Aim};
 use crate::regions::real::Head;

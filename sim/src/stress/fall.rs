@@ -1,12 +1,12 @@
 //! When to look at what may hang too far out, and how it creaks and comes down.
 
 use crate::body::Body;
+use crate::chunk::chunks_from;
 use crate::chunk::{ChunkPos, HEIGHT};
 use crate::damage::{Damage, Harm, Victim};
 use crate::food::Batch;
 use crate::item::Item;
 use crate::player::GRAVITY;
-use crate::players::chunks_from;
 use crate::torus::off;
 use crate::vitals::CRUSHED;
 use crate::{Block, Point, Sim, Sound, TICK, World};

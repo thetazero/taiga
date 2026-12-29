@@ -4,11 +4,11 @@
 //! made to fit what the game does. There's no wind, sun or snow in it.
 
 use super::flames::{Flame, RADIATED};
-use super::passing::{AIR_RESISTANCE, material, passes};
 use super::rooms::AIR_MASS;
 use super::{ABSOLUTE_ZERO, FIRE_HEAT, Heat};
 use crate::{Point, Weather, World};
 use glam::{IVec3, Vec3};
+use taiga_matter::passing::{AIR_RESISTANCE, material, passes};
 
 const GRAVITY: f32 = 9.8;
 /// The most time that goes by at once, in seconds, and how much of the air in a block may leave it in that.

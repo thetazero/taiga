@@ -1,0 +1,17 @@
+[package]
+name = "taiga-chunks"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "The chunks of a world: made once, and kept as they are now."
+
+[dependencies]
+glam = { version = "0.34", features = ["serde"] }
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+redb = "4.6.0"
+rmp-serde = "1.3.1"
+serde = { version = "1.0.230", features = ["derive", "rc"] }
+taiga-matter = { path = "../matter" }
+taiga-metrics = { path = "../metrics" }
+taiga-worldgen = { path = "../worldgen" }
+zstd = "0.14.5"

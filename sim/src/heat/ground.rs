@@ -5,7 +5,6 @@
 //!
 //! It isn't saved: where it isn't known, it follows from the weather of the last year.
 
-use super::passing::{EARTH, EARTH_MASS, ICE_CONDUCTIVITY, TOUCHING, lets_air_by, passes, under_snow};
 use super::rooms::is_indoors;
 use super::water::Water;
 use crate::FLAT_SIDES;
@@ -18,6 +17,7 @@ use crate::snow::{MAX_COVER, Past, rate, settled};
 use crate::soils::Soils;
 use crate::{Block, DAY, Sim, Weather, World, sun};
 use glam::{IVec2, IVec3, Vec3};
+use taiga_matter::passing::{EARTH, EARTH_MASS, ICE_CONDUCTIVITY, TOUCHING, lets_air_by, passes, under_snow};
 
 /// How thick layers are, from the top, in blocks. Below the last, it's as warm as that.
 pub(super) const THICK: [f32; LAYERS] = [1.0, 1.0, 2.0, 4.0, 8.0, 16.0];

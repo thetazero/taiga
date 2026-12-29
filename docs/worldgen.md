@@ -1,12 +1,12 @@
 # World gen
 
-How the land comes to be, roughly. The code is the truth: start at `sim/src/generate.rs`.
+How the land comes to be, roughly. The code is the truth: start at `worldgen/src/generate.rs`.
 
 Everything follows from the seed and the place. Land is made when someone could first see it, 2048 blocks away, and saved as it was made, so changes to world gen only show in land that nobody has seen.
 
 Only the server does it. It sends clients a summary of each chunk, and they draw the far view from those. They don't know the seed.
 
-It only has the land in memory that someone can see, or could until a moment ago. The rest is in the world's file, and clients no longer know of it. The map still shows it, as the server tells of that on its own: see `sim/src/atlas.rs`.
+It only has the land in memory that someone can see, or could until a moment ago. The rest is in the world's file, and clients no longer know of it. The map still shows it, as the server tells of that on its own: see `chunks/src/atlas.rs`.
 
 ## The whole world
 
@@ -18,7 +18,7 @@ It only has the land in memory that someone can see, or could until a moment ago
 
 ## Water comes first
 
-The water of the whole world is planned before any land, in `sim/src/plan.rs`: a net of places 128 blocks apart, which takes about a third of a second. The plan is made in this order:
+The water of the whole world is planned before any land, in `worldgen/src/plan.rs`: a net of places 128 blocks apart, which takes about a third of a second. The plan is made in this order:
 
 1. **The ocean**, with gulfs and headlands.
 2. **Lakes**, the biggest first: 3 to 5 huge ones, then big ones, and small ones that rivers run through.
@@ -33,12 +33,12 @@ The land is then shaped around it: hills and mountains stay out of lakes and the
 
 - **Lakes** are scattered in clumps, and the bigger, the rarer. The huge ones have islands, and a river as wide as 40 blocks comes into each. Big lakes and the ocean are all level.
 - **Rivers** run from springs down to a big lake or the ocean. They join on the way, wind, and pass through smaller lakes. Some have wide valleys, others narrow ones, down to gorges in the mountains.
-- **Hot springs** are about 1 in 100 of those springs. Most are in clusters, where heat from deep in the ground peaks: see `sim/src/geothermal.rs`, and `taiga geothermal FILE SEED` draws where. Their water comes out hot, and cools on the way down, so it steams and stays open in winter. Worldgen only places the spring: farther down, it's cold until the heat has really flowed there.
+- **Hot springs** are about 1 in 100 of those springs. Most are in clusters, where heat from deep in the ground peaks: see `worldgen/src/geothermal.rs`, and `taiga geothermal FILE SEED` draws where. Their water comes out hot, and cools on the way down, so it steams and stays open in winter. Worldgen only places the spring: farther down, it's cold until the heat has really flowed there.
 - **Mountains** come in ranges, with cliffs, ledges, towers of rock, and clefts with bridges over them. It's colder higher up, so trees stop, then meadows, then it's bare rock.
 - **Bogs** are in flat lowland near lakes, where water doesn't drain away.
-- **Caves** can be anywhere on land, one every few hundred blocks. The seed alone tells where they are and what shape they have, and the land fits them: one walks in from a slope, or down a hole where it's flat, and no trees grow there. Only where water would run in, or nobody could walk there, there's none. Their walls are uneven, with benches of rock by them, but the middle of each room is level, and so is the way in, so bears fit. See `sim/src/caves.rs`.
-- **Deep cave systems:** a few of those caves go on from the room at the back, down to galleries and halls near the bottom of the world. Their roofs hold by the same rule as everything else, and pillars stand in the wider parts. See `sim/src/depths.rs`, and `taiga depths FILE SEED X Z` draws the nearest. Tight ways lead down to them, and a few halls are huge. Their walls are worn unevenly in all directions, and hard layers of rock stick out as ledges.
-- **Areas of deep caves** have a character of their own, about 60 blocks across each. Some halls came down and are full of rocks, some parts are tall, narrow clefts, some are muddy, and where the ground never thaws, some are full of ice. See `sim/src/areas.rs`.
+- **Caves** can be anywhere on land, one every few hundred blocks. The seed alone tells where they are and what shape they have, and the land fits them: one walks in from a slope, or down a hole where it's flat, and no trees grow there. Only where water would run in, or nobody could walk there, there's none. Their walls are uneven, with benches of rock by them, but the middle of each room is level, and so is the way in, so bears fit. See `worldgen/src/caves.rs`.
+- **Deep cave systems:** a few of those caves go on from the room at the back, down to galleries and halls near the bottom of the world. Their roofs hold by the same rule as everything else, and pillars stand in the wider parts. See `worldgen/src/depths.rs`, and `taiga depths FILE SEED X Z` draws the nearest. Tight ways lead down to them, and a few halls are huge. Their walls are worn unevenly in all directions, and hard layers of rock stick out as ledges.
+- **Areas of deep caves** have a character of their own, about 60 blocks across each. Some halls came down and are full of rocks, some parts are tall, narrow clefts, some are muddy, and where the ground never thaws, some are full of ice. See `worldgen/src/areas.rs`.
 - **Caves have a small ecology each.** A cave is one connected dark hole, whoever dug it: light doesn't get to it, by day or from a fire. Four rules decide what lives there, near players and far away:
   - Food grows on dark floor, at one rate, up to a cap: fungi on some spots of it, and gnats. Giant beetles eat the fungi, bats eat the gnats, salamanders eat beetles and bats, and cave spiders eat all three. You can pick and eat the fungi too.
   - At dusk, some animals move to a cave with more food per animal, if they can walk or fly there in one night: about 500 blocks on foot, and 2,000 for bats.
@@ -62,13 +62,13 @@ Trees grow where the soil suits them, and as high as it lets them:
 - **Larch:** wet, poor soil, like bogs.
 - **Birch:** rich soil, and where there's light.
 
-Pines and larches get higher the more room they have, on soil that's good for them: from 4 blocks to the next living tree on, up to 5 blocks higher than usual at 8 blocks. Whichever is worse of room and soil decides. Those with lots of both slowly become **giants**, with a trunk that's 2 by 2: no other living tree within 12 blocks, five blocks of soil that's as wet as they like and isn't poor, and level ground for the trunk. Nothing about it is random, and it's the same for those that were planted. New land has the ones that would be giants already, some of which still get higher. Close to the tree line, there are none. See `sim/src/giants.rs`.
+Pines and larches get higher the more room they have, on soil that's good for them: from 4 blocks to the next living tree on, up to 5 blocks higher than usual at 8 blocks. Whichever is worse of room and soil decides. Those with lots of both slowly become **giants**, with a trunk that's 2 by 2: no other living tree within 12 blocks, five blocks of soil that's as wet as they like and isn't poor, and level ground for the trunk. Nothing about it is random, and it's the same for those that were planted. New land has the ones that would be giants already, some of which still get higher. Close to the tree line, there are none. See `worldgen/src/giants.rs`.
 
 Reeds stand in dense patches on soft ground at the waterline: banks, shores and the pools of bogs, but not in tundra.
 
 ## What's in the ground
 
-- **Rock** is in layers of stone, slate and limestone, folded and tilted, so they show as bands on cliffs and in caves. Granite came up through them here and there, and boulders are made of it. All are as hard, as strong and as good to make things of. See `sim/src/rock.rs`.
+- **Rock** is in layers of stone, slate and limestone, folded and tilted, so they show as bands on cliffs and in caves. Granite came up through them here and there, and boulders are made of it. All are as hard, as strong and as good to make things of. See `worldgen/src/rock.rs`.
 - **Copper** is in veins in the rock, with nuggets on top of the ground. Some regions have more than others.
 - **Iron** is in thicker veins, also with nuggets, but only in the far north and in craters.
 - **Coal** is in flat seams in the rock, everywhere, but more toward the south. Most of it is under bogs, above all warm ones, where lumps of it come up through the peat.

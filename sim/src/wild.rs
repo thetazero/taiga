@@ -6,6 +6,7 @@
 //! What's random goes by the place and the time. So it's the same whether someone stays, or comes back later.
 
 use crate::block::Table;
+use crate::chunk::chunks_from;
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::{YEAR, under_clouds};
 use crate::dark::{Hole, bears_fungus};
@@ -14,7 +15,6 @@ use crate::grass::goes_in_snow;
 use crate::jobs::Job;
 use crate::noise::place_hash01;
 use crate::plants::{self, Canopy, Needs};
-use crate::players::chunks_from;
 use crate::ranks::Sorts;
 use crate::snow::Past;
 use crate::{Berry, Block, Bush, DAY, Sim, World, crops, flowers, grass};
@@ -121,13 +121,6 @@ impl World {
         for (pos, last) in due {
             self.grow_wild(pos, last, self.time);
         }
-    }
-
-    /// Let all loaded chunks grow until now.
-    pub(crate) fn grow_all(&mut self) {
-        let mut all: Vec<_> = self.grown.iter().map(|(pos, last)| (*pos, *last)).collect();
-        all.retain(|(pos, _)| self.is_snowed(*pos));
-        all.into_iter().for_each(|(pos, last)| self.grow_wild(pos, last, self.time));
     }
 
     /// Let what's wild in a chunk grow, as it has between two times.

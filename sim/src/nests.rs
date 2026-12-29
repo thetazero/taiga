@@ -13,11 +13,12 @@
 //! The block of a nest isn't saved: it's put there again.
 
 use crate::FLAT_SIDES;
-use crate::animals::{Animal, Animals, Kind, RESTLESS, Random};
+use crate::animals::{Animal, Animals, Kind, RESTLESS};
 use crate::chunk::SIZE;
 use crate::ecology::{Ecology, Newborn};
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
+use crate::noise::Random;
 use crate::paths::{Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::populations::is_number;

@@ -1295,7 +1295,7 @@ mod tests {
         };
         let stood = grass(&sim);
         for pos in here.within(3) {
-            sim.world.graze(pos, Food::Grass, f32::INFINITY, || 0.0);
+            sim.world.graze(pos, Food::Grass);
         }
         sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
         let cut = stood - grass(&sim);
@@ -1337,7 +1337,7 @@ mod tests {
         // Some are eaten where the player is.
         comes(&mut sim, x);
         for pos in here.within(1) {
-            sim.world.graze(pos, Food::Cones, f32::INFINITY, || 0.0);
+            sim.world.graze(pos, Food::Cones);
         }
         assert_eq!(hang(&sim, here).0, 0.0);
         sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
@@ -1716,8 +1716,7 @@ mod tests {
     }
 
     /// What became of all animals over some days near a player, as `Tally` has it, which takes a while:
-    /// `DAYS=2 SEED=1 cargo test --release report_tally -- --ignored --nocapture`. With `ALONE=1` only the animals live on,
-    /// which is far quicker: see `alone`.
+    /// `DAYS=2 SEED=1 cargo test --release report_tally -- --ignored --nocapture`.
     #[test]
     #[ignore = "it's a report"]
     fn report_tally() {
@@ -1728,13 +1727,9 @@ mod tests {
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         let (days, start) = (number_of("DAYS", 2.0), std::time::Instant::now());
-        if number_of("ALONE", 0.0) > 0.0 {
-            sim.live_alone(days);
-        } else {
-            for _ in 0..(days * DAY * f64::from(crate::TICK_RATE)) as u32 {
-                sim.vitals = Default::default();
-                sim.tick(&Input::default());
-            }
+        for _ in 0..(days * DAY * f64::from(crate::TICK_RATE)) as u32 {
+            sim.vitals = Default::default();
+            sim.tick(&Input::default());
         }
         println!("{:.1} s for {days} days", start.elapsed().as_secs_f32());
         let tally = &sim.animals.ecology.tally;
@@ -1751,8 +1746,7 @@ mod tests {
     }
 
     /// What becomes of the animals and plants on land that stays loaded, in a new world or in `WORLD`, which takes a
-    /// while: `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far
-    /// quicker: see `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around`
+    /// while: `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. Of those that go alone, it tells how many would be there if it was as crowded as `around`
     /// it, and if `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the
     /// numbers, and how much is `really` there of what the ground bears. `beside` is what's left where the same regions
     /// aren't loaded. With `CAVE=1` it's around the nearest cave, and with `HERD=sheep` where their nearest herd is.
@@ -1765,7 +1759,6 @@ mod tests {
         let env = |name: &str| std::env::var(name).ok();
         let number_of = |name: &str, or: f32| env(name).and_then(|v| v.parse().ok()).unwrap_or(or);
         let (days, radius) = (number_of("DAYS", 2.0), number_of("RADIUS", 10.0) as i32);
-        let is_alone = number_of("ALONE", 0.0) > 0.0;
         let (mut sim, regions) = match env("WORLD") {
             Some(path) => {
                 let path = std::path::PathBuf::from(path);
@@ -1865,7 +1858,7 @@ mod tests {
         );
         // How often it's shown in a day, and how many steps are between.
         const SHOWN: f32 = 2.0;
-        let every = if is_alone { 16 } else { (DAY as f32 * crate::TICK_RATE as f32 / SHOWN) as u32 };
+        let every = (DAY as f32 * crate::TICK_RATE as f32 / SHOWN) as u32;
         for step in 0..=(days * SHOWN) as u32 * every {
             if step % every == 0 {
                 let all = || sim.animals.living().filter(|a| is_wild(a));
@@ -1923,15 +1916,11 @@ mod tests {
                 }
             }
             sim.vitals = Default::default();
-            if is_alone {
-                sim.live_alone(1.0 / 32.0);
-            } else {
-                let start = std::time::Instant::now();
-                sim.tick(&Input::default());
-                // The world is still being set up at first.
-                if step > crate::TICK_RATE as u32 * 10 {
-                    longest = longest.max(start.elapsed());
-                }
+            let start = std::time::Instant::now();
+            sim.tick(&Input::default());
+            // The world is still being set up at first.
+            if step > crate::TICK_RATE as u32 * 10 {
+                longest = longest.max(start.elapsed());
             }
             if last.is_some() && sim.populations.time != last {
                 let passed = nobody.next_step(sim.weather()).work_out();
@@ -1959,7 +1948,7 @@ mod tests {
     }
 
     /// How many birds and eggs there are over some days, with a player who stays, or with `AWAY=1` is
-    /// 2 km off for half of each day. With `ALONE=1` it's far quicker: see `alone`. All numbers in it are to be compared: `more` is how many more there are in the whole
+    /// 2 km off for half of each day. All numbers in it are to be compared: `more` is how many more there are in the whole
     /// world than if nobody was in it, and all were only numbers. It takes a while:
     /// `DAYS=3 cargo test --release report_birds -- --ignored --nocapture`.
     #[test]
@@ -2001,15 +1990,10 @@ mod tests {
             }
             last = sim.populations.time;
         };
-        let is_alone = number_of("ALONE", 0.0) > 0.0;
-        let half = if is_alone { 16 } else { (DAY as f32 * crate::TICK_RATE as f32 / 2.0) as u32 };
+        let half = (DAY as f32 * crate::TICK_RATE as f32 / 2.0) as u32;
         for step in 1..=(days * 2.0) as u32 * half {
             sim.vitals = Default::default();
-            if is_alone {
-                sim.live_alone(1.0 / 32.0);
-            } else {
-                sim.tick(&Input::default());
-            }
+            sim.tick(&Input::default());
             catch_up(&sim, &mut nobody);
             if step % half == 0 {
                 show(&sim, &nobody, "later");

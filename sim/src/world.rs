@@ -4,7 +4,7 @@ use crate::background;
 use crate::by_chunk::ByChunk;
 use crate::changes::{Log, LogReader};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
-use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, Stored, gone};
+use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, gone};
 use crate::cover::{self, Cover};
 use crate::crops::Tilled;
 use crate::currents::{Borders, Within};
@@ -14,7 +14,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Far, Ground, Water};
 use crate::ice::Melting;
-use crate::land::{Land, LandNews, Made, Surveyed};
+use crate::land::{Land, LandNews, Made};
 use crate::places::{PlaceSet, Places};
 use crate::saplings::Growing;
 use crate::skies::Skies;
@@ -26,6 +26,8 @@ use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::sync::Arc;
+use taiga_chunks::START;
+use taiga_chunks::restored::Restored;
 
 /// The chunks that someone can see, and what's known of them. Those around the players are loaded. All others there are, are
 /// only in the world's file: see `let_go` and `fetch`. A world that isn't saved has all of them here.
@@ -226,9 +228,6 @@ const SURVEYS: usize = 2;
 const WIDE: usize = 15;
 const WIDE_REACH: i32 = 3;
 
-/// The column where new players start, in every new world.
-pub(crate) const START: IVec2 = IVec2::ZERO;
-
 /// When this many were let go of in one go, as after someone went far away, their memory is given back to the system. Not when
 /// someone walks on: others take it then, and those who hold on to memory may have to wait while it's given back.
 const MANY_CHUNKS: usize = 20_000;
@@ -248,23 +247,6 @@ impl Left {
         }
         std::mem::take(&mut self.0) >= MANY_CHUNKS
     }
-}
-
-/// A chunk from a save, with all that's kept by chunk, ready to be put where it is. Several can be made at once.
-pub(crate) struct Restored {
-    pub blocks: Stored,
-    /// Unless that's known.
-    pub surveyed: Option<Surveyed>,
-    pub has_work: bool,
-    pub trees: Vec<Growing>,
-    pub tended: Option<i64>,
-    pub stripped: PlaceSet<IVec3>,
-    pub snowed: Option<f64>,
-    pub borders: Borders,
-    pub currents: Within,
-    pub waters: Option<Vec<Water>>,
-    pub buried: Places<IVec3, u8>,
-    pub fills: Places<IVec3, u8>,
 }
 
 impl World {
@@ -579,7 +561,7 @@ impl World {
         self.snowed.share(pos, restored.snowed.map(Arc::new));
         self.borders.share(pos, Some(Arc::new(restored.borders)));
         self.currents.share(pos, Some(Arc::new(restored.currents)));
-        self.waters.share(pos, restored.waters.map(Arc::new));
+        self.waters.share(pos, crate::save::waters(&restored.waters).map(Arc::new));
         let Restored { stripped, buried, fills, .. } = restored;
         self.forage.stripped.share(pos, (!stripped.is_empty()).then(|| Arc::new(stripped)));
         self.buried.share(pos, (!buried.is_empty()).then(|| Arc::new(buried)));
