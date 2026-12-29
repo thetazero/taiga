@@ -656,37 +656,32 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fish_get_from_a_big_lake_to_the_upper_ends_of_rivers() {
+    fn fish_get_from_big_lakes_to_the_upper_ends_of_rivers() {
         let mut ways = Ways::all_land();
         planned().iter().for_each(|deep| ways.add(deep));
-        let near = |s: &rivers::Spring| s.x.abs().max(s.z.abs()) < 500;
-        let springs: Vec<_> = rivers::all_springs(1).into_iter().filter(near).collect();
+        let places = rivers::all_places(1, 0, 0);
+        let mouths: Vec<_> = places.mouths.iter().map(|&((x, z), _)| ChunkPos::of_block(x, z)).collect();
+        let near = |s: &&rivers::Spring| s.x.abs().max(s.z.abs()) < 500;
+        let springs: Vec<_> = places.springs.iter().filter(near).collect();
         assert!(springs.len() > 2, "{}", springs.len());
-        let land = Land::new(1);
         for spring in springs {
-            assert!(
-                gets_to_big_lake(&ways, &land, ChunkPos::of_block(spring.x, spring.z)),
-                "{} {}",
-                spring.x,
-                spring.z
-            );
+            let seen = reached(&ways, ChunkPos::of_block(spring.x, spring.z));
+            let is_there = |mouth: &ChunkPos| mouth.around(1).any(|pos| seen.contains(&pos));
+            assert!(mouths.iter().any(is_there), "{} {}, in {} chunks", spring.x, spring.z, seen.len());
         }
     }
 
-    /// Whether fish get from the largest water in a chunk to a big lake or the ocean.
-    fn gets_to_big_lake(ways: &Ways, land: &Land, from: ChunkPos) -> bool {
+    /// The chunks that fish get to from the largest water in one.
+    fn reached(ways: &Ways, from: ChunkPos) -> HashSet<ChunkPos> {
         let (mut seen, mut next) = (HashSet::from_iter([(from, 0)]), vec![(from, 0)]);
         while let Some((pos, water)) = next.pop() {
-            if land.seems_deep(pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2) {
-                return true;
-            }
             for (side, (dx, dz)) in SIDES.into_iter().enumerate() {
                 let there = ways.swims_to(pos, water, side);
                 let to = (0..8).filter(|w| there >> w & 1 == 1).map(|w| (ChunkPos { x: pos.x + dx, z: pos.z + dz }, w));
                 next.extend(to.filter(|to| seen.insert(*to)));
             }
         }
-        false
+        seen.into_iter().map(|s| s.0).collect()
     }
 
     /// A river along x that's two blocks wide and shallow in places, with a dam of one row of planks across it at an x, if any.
