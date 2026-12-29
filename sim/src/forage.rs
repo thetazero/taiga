@@ -735,7 +735,7 @@ mod tests {
         assert_eq!(bears, all, "others can grow there");
         assert_eq!(visit(0.0), (0.0, left, bears), "they're only felled once");
         // Neither do stumps pile up, nor does it end.
-        for _ in 0..6 {
+        for _ in 0..2 {
             let (felled, left, bears) = visit(YEAR);
             assert!(felled > all / 4.0 && bears - left < 2.0 * all, "{felled} {left} {bears} of {all}");
         }

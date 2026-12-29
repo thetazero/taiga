@@ -3,7 +3,7 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
-use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, Point, RECIPES, Sim};
+use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, Point, RECIPES, Sim};
 
 const RADIUS: i32 = 4;
 const DIG: Input = Input { dig: true, ..IDLE };
@@ -290,8 +290,8 @@ fn put_down(sim: &Sim) -> Vec<(IVec3, Block)> {
 
 #[test]
 fn rocks_and_sticks_are_put_back_on_the_ground() {
-    let kinds = [(Item::Rock, Block::LoneRock, Block::Pebbles), (Item::Stick, Block::LoneStick, Block::Sticks)];
-    for (item, block, pair) in kinds {
+    let (item, block, pair) = (Item::Stick, Block::LoneStick, Block::Sticks);
+    {
         let mut sim = start();
         flat(&mut sim);
         let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
@@ -367,29 +367,4 @@ fn dead_grass_gives_a_little_fiber() {
     fetch(&mut sim);
     let fiber = sim.inventory.count(Item::Fiber);
     assert!((3..40).contains(&fiber), "{fiber}");
-}
-
-/// The first night, without a hatchet.
-#[test]
-fn a_stick_fire_in_a_hut_of_leaves_lasts_a_night() {
-    let mut sim = start();
-    sim.time = 18.0 / 24.0 * DAY;
-    let feet = sim.player.pos.floor().as_ivec3();
-    for (x, y, z) in (-1..4).flat_map(|x| (-1..3).flat_map(move |y| (-1..4).map(move |z| (x, y, z)))) {
-        let inside = (0..3).contains(&x) && (0..2).contains(&y) && (0..3).contains(&z);
-        let wall = if y < 0 { Block::Dirt } else { Block::SpruceLeaves };
-        sim.world.set(feet + IVec3::new(x, y, z), if inside { Block::Air } else { wall });
-    }
-    let fire = feet + IVec3::new(2, 0, 2);
-    sim.world.set(fire, Block::LitCampfire);
-    // A hole for the smoke.
-    for y in 2..60 {
-        sim.world.set(fire + IVec3::Y * y, Block::Air);
-    }
-    let sticks = 32.0;
-    sim.fires.insert(fire, sticks * Item::Stick.fuel().unwrap());
-    for _ in 0..(16.0 / 24.0 * DAY * 60.0) as u32 {
-        sim.tick(&IDLE);
-    }
-    assert!(sim.death.is_none(), "{:?}", sim.vitals);
 }

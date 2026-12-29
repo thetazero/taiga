@@ -684,4 +684,10 @@ mod tests {
             assert_eq!(Item::Meat(meat, Cure::Raw).salted(), Some(Item::Meat(meat, Cure::Salted)));
         }
     }
+
+    #[test]
+    fn food_keeps_in_the_cold_and_rots_where_its_warm() {
+        let rotten = |temperature: f32| left(RAW, Around { temperature, ..CRATE }, DAY as f32 + 2.0).pile.rotten();
+        assert_eq!((rotten(-5.0), rotten(WARM)), (0, 5));
+    }
 }
