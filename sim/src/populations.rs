@@ -655,6 +655,8 @@ impl Sim {
         if self.populations.regions.is_none() {
             self.set_up_animals(&Progress::default()).expect("nobody cancels it");
         }
+        // Before that too, or herds that are all real would be taken for gone.
+        self.populations.count_real(&self.animals);
         self.populations.look_at_all(&self.world.chunks);
         self.populations.count_real(&self.animals);
         let regions = self.populations.regions.as_mut().expect("they're set up");
@@ -1203,6 +1205,28 @@ mod tests {
         dig(&mut sim, 30..40);
         sim.fill_up(Kind::Salmon);
         assert!(there(&sim)[1] >= 5.0, "{:?}", there(&sim));
+    }
+
+    #[test]
+    fn a_tool_that_changed_the_land_keeps_a_herd_that_is_all_real() {
+        let mut sim = crate::made::sim(1, 3);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        let pos = sim.player.pos;
+        go(&mut sim, pos.x.raw());
+        // As right after a world is opened, nobody has counted them yet.
+        let tag = sim.populations.regions_mut().unwrap().add_real_herd(Kind::Deer, chunk_of(pos.xz()), 0);
+        sim.animals.all = std::iter::repeat_with(|| Animal::at(Kind::Deer, pos)).take(20).collect();
+        sim.animals.all.iter_mut().for_each(|deer| deer.herd = Some(tag));
+        // Nobody can walk through the chunk beside theirs any more, as its trees are gone and it's all water.
+        let lake = ChunkPos::new(chunk_of(pos.xz()).x + 1, chunk_of(pos.xz()).z);
+        for (x, z) in lake.columns() {
+            (1..30).for_each(|up| sim.world.set(IVec3::new(x, crate::made::GROUND + up, z), Block::Air));
+            (0..3).for_each(|down| sim.world.set(IVec3::new(x, crate::made::GROUND - down, z), Block::Water));
+        }
+        sim.fill_up(Kind::Deer);
+        let regions = sim.populations.regions().unwrap();
+        assert!(!regions.ways.can_walk(lake), "the land was split");
+        assert!(regions.herd_spot(tag).is_some());
     }
 
     #[test]
