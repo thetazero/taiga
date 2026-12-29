@@ -252,6 +252,7 @@ mod tests {
             SmallEngine,
             EnginePart,
             StoneChest,
+            OldChest,
             StoneCrate,
             Mill,
         ] {

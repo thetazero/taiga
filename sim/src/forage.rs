@@ -482,8 +482,19 @@ impl World {
 
     /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.
     pub(crate) fn plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
-        let edible = |g: &Growth| eats(Plant::of(g.block)) && self.is_edible(g, deepest);
-        self.growth_near(&self.forage.plants, at, (FINDS, FINDS_UP), edible)
+        let edible = |g: &Growth| {
+            let up = g.p.y as f32 - at.y;
+            eats(Plant::of(g.block))
+                && up < FINDS_UP
+                && self.is_edible(g, deepest)
+                && -up - self.snow_blocks_over(g.p) < FINDS_UP
+        };
+        self.growth_near(&self.forage.plants, at, (FINDS, f32::INFINITY), edible)
+    }
+
+    /// How many blocks of loose snow lie over a plant. That's how far over it those are who float on top.
+    fn snow_blocks_over(&self, p: IVec3) -> f32 {
+        (self.over_loose_snow(p + IVec3::Y).y - p.y - 1) as f32
     }
 
     /// The trees around here with bark, or just those that beavers like.
@@ -515,13 +526,13 @@ impl World {
 
     /// How many layers of snow are over a plant that an animal found.
     pub(crate) fn snow_hiding(&self, p: IVec3) -> u8 {
-        match self.at(p).unwrap_or_default() {
-            here if here.is_grazed() => {
-                let snow = (1..).map_while(|up| self.at(p + IVec3::Y * up).and_then(Block::snow));
-                snow.fold(0, |deep: u8, (layers, _)| deep.saturating_add(layers))
-            }
-            here => here.snowy_grass().unwrap_or_else(|| self.buried(p)),
+        let here = self.at(p).unwrap_or_default();
+        let around = here.snowy_grass().unwrap_or_else(|| self.buried(p));
+        if !here.is_grazed() && around < 8 {
+            return around;
         }
+        let over = (1..).map_while(|up| self.at(p + IVec3::Y * up).and_then(Block::snow));
+        over.fold(around, |deep: u8, (layers, _)| deep.saturating_add(layers))
     }
 
     fn is_edible(&self, &Growth { p, block, .. }: &Growth, deepest: f32) -> bool {
@@ -783,18 +794,19 @@ mod tests {
         sim.world.forage.plants.clear();
         let growth = Growth { p, block: Block::Shrub, rank: 0.5 };
         sim.world.forage.plants.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth);
-        let mut deer = Animal::at(Kind::Deer, center(top));
-        deer.food = 0.9;
+        // It looks twice: for what's under little snow, and then for the rest.
+        let mut moose = Animal::at(Kind::Moose, center(top));
+        moose.food = 0.9;
         // Any look is the last in its tick.
         sim.animals.looks.set(crate::paths::MOST - 1);
-        assert_eq!(sim.find_meal(&mut deer), None);
-        assert!(sim.has_to_wait(&deer) && !deer.finds_nothing, "it has looked as far as it may in one tick");
+        assert_eq!(sim.find_meal(&mut moose), None);
+        assert!(sim.has_to_wait(&moose) && !moose.finds_nothing, "it has looked as far as it may in one tick");
         for tick in 1..5 {
             sim.ticks = tick;
             sim.animals.looks.set(crate::paths::MOST - 1);
-            assert_eq!(sim.find_meal(&mut deer), None);
+            assert_eq!(sim.find_meal(&mut moose), None);
         }
-        assert!(deer.finds_nothing);
+        assert!(moose.finds_nothing);
     }
 
     #[test]
@@ -820,7 +832,7 @@ mod tests {
     }
 
     #[test]
-    fn only_those_who_dig_deep_get_to_lichen_under_a_block_of_snow() {
+    fn deer_get_to_lichen_under_any_snow_and_sheep_only_if_it_is_not_too_deep() {
         let mut sim = made::sim(1, 1);
         let p = sim.world.prepare(0, 0).floor().as_ivec3();
         sim.world.set(p, Block::Lichen);
@@ -830,8 +842,8 @@ mod tests {
         let [deer, sheep] = [Kind::Deer, Kind::Sheep].map(|kind| kind.species().digs);
         for (snow, deep, found) in [
             ([Block::Snow3, Block::Air], 3, [true, true]),
-            ([Block::Snow, Block::Snow2], 10, [false, true]),
-            ([Block::Snow, Block::Snow], 16, [false, false]),
+            ([Block::Snow, Block::Snow2], 10, [true, true]),
+            ([Block::Snow, Block::Snow], 16, [true, false]),
             ([Block::Stone, Block::Air], 0, [false, false]),
         ] {
             (1..).zip(snow).for_each(|(up, block)| sim.world.set(p + IVec3::Y * up, block));
@@ -891,7 +903,54 @@ mod tests {
     }
 
     #[test]
-    fn deer_dig_deep_for_plants_unless_there_is_bark() {
+    fn a_shrub_under_deep_snow_is_only_for_deer() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        sim.world.set(p, Block::Shrub);
+        sim.world.bury(p, 8);
+        sim.world.forage.plants.clear();
+        let growth = Growth { p, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants.insert(ChunkPos::of_block(p.x, p.z), vec![growth]);
+        let who_finds = |sim: &Sim, up: i32| {
+            let on_top = center(p + IVec3::Y * up);
+            let finds = |kind: &Kind| !sim.world.plants_near(on_top, kind.species().digs, |_| true).is_empty();
+            [Kind::Deer, Kind::Moose, Kind::Sheep].into_iter().filter(finds).collect::<Vec<_>>()
+        };
+        assert_eq!(who_finds(&sim, 1), [Kind::Deer, Kind::Moose, Kind::Sheep]);
+        (1..5).for_each(|up| sim.world.set(p + IVec3::Y * up, Block::Snow));
+        assert_eq!(sim.world.snow_hiding(p), 40);
+        assert_eq!(who_finds(&sim, 5), [Kind::Deer]);
+    }
+
+    #[test]
+    fn deer_eat_under_snow_of_any_depth() {
+        let eats_after = |deep: i32| {
+            let mut sim = made::sim(1, 3);
+            let foot = sim.world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 30;
+            let floor = |far: i32| (-far..=far).flat_map(move |x| (-far..=far).map(move |z| IVec3::new(x, 0, z)));
+            floor(20).for_each(|p| sim.world.put(foot + p - IVec3::Y, Block::Stone));
+            (0..deep).for_each(|y| floor(8).for_each(|p| sim.world.put(foot + p + IVec3::Y * y, Block::Snow)));
+            let lichen = foot + IVec3::new(4, -1, 0);
+            sim.world.put(lichen, Block::Lichen);
+            let growth = Growth { p: lichen, block: Block::Lichen, rank: 0.5 };
+            sim.world.forage.plants = [(ChunkPos::of_block(lichen.x, lichen.z), vec![growth])].into_iter().collect();
+            sim.world.forage.trees.clear();
+            let mut deer = Animal::at(Kind::Deer, center(foot + IVec3::Y * deep));
+            deer.food = 0.5;
+            sim.animals.all = vec![deer];
+            (0..60 * 30).find(|_| {
+                sim.vitals = Default::default();
+                sim.tick(&Input::default());
+                sim.world.at(lichen) != Some(Block::Lichen)
+            })
+        };
+        let after = eats_after(1);
+        assert!(after.is_some());
+        assert_eq!(eats_after(9), after, "and as fast");
+    }
+
+    #[test]
+    fn moose_dig_deep_for_plants_unless_there_is_bark() {
         let mut sim = made::sim(1, 1);
         let top = sim.world.prepare(0, 0).floor().as_ivec3();
         let (near, far, tree) = (top + IVec3::X * 2, top + IVec3::X * 4, top + IVec3::Z * 4);
@@ -904,19 +963,19 @@ mod tests {
         sim.world.set(far, Block::Shrub);
         let meal = |sim: &Sim, food| {
             sim.animals.looks.set(0);
-            let mut deer = Animal::at(Kind::Deer, center(top));
-            deer.food = food;
-            sim.find_meal(&mut deer)
+            let mut moose = Animal::at(Kind::Moose, center(top));
+            moose.food = food;
+            sim.find_meal(&mut moose)
         };
         sim.world.bury(near, 6);
         sim.world.bury(far, 3);
         assert_eq!(meal(&sim, 0.9), Some((far, Meal::Plant)), "what's under less snow comes first");
-        sim.world.bury(far, 7);
+        sim.world.bury(far, 10);
         assert_eq!(meal(&sim, 0.3), Some((near, Meal::Plant)));
         sim.world.set(tree, Block::ThinBirchLog);
         assert_eq!(meal(&sim, 0.3), Some((tree, Meal::Tree)));
         assert_eq!(meal(&sim, 0.9), Some((near, Meal::Plant)), "only hungry ones eat bark");
-        sim.world.bury(near, 7);
+        sim.world.bury(near, 10);
         assert_eq!(meal(&sim, 0.9), None);
     }
 

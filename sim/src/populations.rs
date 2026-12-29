@@ -74,7 +74,7 @@ fn middle_of(pos: ChunkPos) -> Flat {
 /// Whether those of a kind stay where they are now, if it's this warm outside: they sleep, keep out of the cold, or live
 /// under the ice. Then none come to loaded land, or they'd pile up there, as none get off it.
 fn stays_in(kind: Kind, time: f64, warmth: f32) -> bool {
-    let winter = season(time) == Season::Winter && (kind.hibernates() || kind.has_lodge());
+    let winter = season(time) == Season::Winter && kind.hibernates();
     // Herds go together, by their own rules.
     !goes_in_herds(kind) && (winter || kind.sleeps(climate::hour(time), USUAL) || kind.keeps_in_at(warmth))
 }
@@ -328,6 +328,11 @@ impl Populations {
     /// Some grown ones become real around here once there's room.
     pub(crate) fn let_come(&mut self, kind: Kind, at: Flat, count: usize) {
         self.waiting.extend(std::iter::repeat_n(Head { kind, at, herd: None, grown: 1.0 }, count));
+    }
+
+    /// Whether a save has numbers that aren't set up yet.
+    pub(crate) fn are_yet_to_come(&self) -> bool {
+        self.regions.is_none() && self.saved.is_some()
     }
 
     /// Where those of a kind are that are real, but have no room yet.
@@ -625,7 +630,12 @@ impl Sim {
     /// Have the wild animals of the whole world be there. In a new world, it takes long to find out where they can live, so
     /// `progress` tells how far that is. It's `None` if it was cancelled. Nobody plays in a world before that.
     pub fn set_up_animals(&mut self, progress: &Progress) -> Option<()> {
+        let has_banks = self.populations.saved.as_ref().is_none_or(SavedNumbers::has_banks);
         self.populations.set_up(&self.world.chunks, progress)?;
+        if !has_banks && let Some(regions) = &mut self.populations.regions {
+            let real = self.animals.living().filter(|a| a.kind.has_lodge() && is_wild(a));
+            regions.fill_banks(real.map(|a| a.pos.xz()));
+        }
         self.settle_dragons();
         progress.reach(1.0)
     }
@@ -676,6 +686,10 @@ impl Sim {
             .chain(untold)
             .map(|pos| (pos.z.rem_euclid(CHUNKS) * CHUNKS + pos.x.rem_euclid(CHUNKS)) as u32)
             .collect();
+        // As if their land were unloaded.
+        for (region, blocks) in self.piles() {
+            *numbers.regions[region].bank.get_or_insert_default() += blocks as f32;
+        }
         numbers.heads.extend(waiting.iter().copied().chain(leaving.map(Animal::head)).map(Head::saved));
         Some(numbers)
     }
@@ -759,9 +773,18 @@ impl Sim {
                 regions.set_holes(pos, &holes);
             }
         }
+        for lodge in self.trade_places() {
+            self.bank_log(lodge);
+        }
+    }
+
+    /// Those on land that loaded are real from now on, and those that left it aren't. Returns the lodges that some of those had
+    /// a log for.
+    fn trade_places(&mut self) -> Vec<usize> {
+        let mut logs = Vec::new();
         // To look at who leaves takes going over all of them. Where land came or went, that can't wait.
         if self.populations.changed.is_empty() && !self.ticks.is_multiple_of(DECIDES) {
-            return;
+            return logs;
         }
         let weather = self.weather();
         // Those that leave a cave are gone at once if no player would see them go.
@@ -770,7 +793,7 @@ impl Sim {
         let tries_again = self.is_due(Job::TurnUp);
         let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
-        let Some(regions) = regions else { return };
+        let Some(regions) = regions else { return logs };
         let (chunks, time) = (&self.world.chunks, self.time);
         let tally = &mut self.animals.ecology.tally;
         let tries = !changed.is_empty() || tries_again;
@@ -834,13 +857,10 @@ impl Sim {
                 regions.leave(head);
             }
             // Nobody sees its log get to its pile.
-            let lodges = &mut self.animals.ecology.lodges;
-            if let Some(home) = lodges.home(animal.pos.xz()).filter(|_| animal.brings_log()) {
-                lodges.store_log(home);
-            }
+            logs.extend(self.animals.ecology.lodges.home(animal.pos.xz()).filter(|_| animal.brings_log()));
         }
         if !tries {
-            return;
+            return logs;
         }
         // A cave may have been filled in before they got there.
         let is_shut = |h: &Head| {
@@ -866,6 +886,7 @@ impl Sim {
                 self.populations.waiting.push(head);
             }
         }
+        logs
     }
 
     /// One that just became real, somewhere in its chunk, if there's room and no player would see it appear.
@@ -1525,10 +1546,12 @@ mod tests {
     #[test]
     fn those_that_sleep_or_keep_out_of_the_cold_neither_come_nor_go() {
         let [winter, summer, night] = [12.5, 20.5, 21.0].map(|day| day * DAY);
-        for kind in [Kind::Chipmunk, Kind::Bear, Kind::Beaver] {
+        for kind in [Kind::Chipmunk, Kind::Bear] {
             assert!(stays_in(kind, winter, 0.0) && !stays_in(kind, summer, 0.0), "{kind:?}");
         }
-        assert!(!stays_in(Kind::Hare, winter, 0.0) && stays_in(Kind::Hare, winter, -100.0));
+        for kind in [Kind::Beaver, Kind::Hare] {
+            assert!(!stays_in(kind, winter, 0.0) && stays_in(kind, winter, -100.0), "{kind:?}");
+        }
         assert!(stays_in(Kind::Hare, night, 0.0) && !stays_in(Kind::Rat, night, 0.0));
         assert!(!stays_in(Kind::Deer, night, 0.0), "herds have their own rules");
     }
@@ -1756,6 +1779,7 @@ mod tests {
     /// `FROM` is the day it starts on. Lines with `count` are how many of a kind there are then, and eggs. `HUNTERS` is
     /// how many of each kind that hunts are put there at first, as there are few. Lines with `full` are how many of
     /// those there are then, and of those that graze in herds, and how full they are, on average.
+    /// Lines with `beavers` are how those there live: see `about_beavers`.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -1906,6 +1930,7 @@ mod tests {
                 );
             }
             if step % every == 0 {
+                println!("beavers {:.2} {}", sim.time / DAY, sim.about_beavers());
                 for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
                     let (now, eggs) = all_real(&sim, kind);
                     println!("count {:.2} {} {now} {eggs}", sim.time / DAY, kind.name().replace(' ', "_"));
@@ -2013,55 +2038,81 @@ mod tests {
         kinds.iter().for_each(|kind| println!("tally {seed} {} {}", kind.name().replace(' ', "_"), whys(*kind)));
     }
 
-    /// What a herd in a real world does over some days with a player by it, which takes a while:
-    /// `cargo test --release report_herds -- --ignored --nocapture`.
+    /// What deer in a real world do over some days with a player by their nearest herd, and what became of them, which
+    /// takes a while: `SEED=1 FROM=9 DAYS=10 FOLLOW=1 cargo test --release report_herds -- --ignored --nocapture`.
+    /// `FROM` is the day it starts on. With `FOLLOW` the player goes where the herd goes.
     #[test]
     #[ignore = "it's a report"]
     fn report_herds() {
-        let mut sim = Sim::new(1, crate::LOAD_RADIUS);
+        let env = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f32>().ok());
+        let (days, radius) = (env("DAYS").unwrap_or(1.0), env("RADIUS").unwrap_or(10.0) as i32);
+        let mut sim = Sim::new(env("SEED").unwrap_or(1.0) as u32, radius);
+        if let Some(day) = env("FROM") {
+            sim.time = f64::from(day) * DAY;
+            // With the snow there is by then.
+            sim = Sim::load(&sim.save(), radius).unwrap();
+        }
+        sim.goes_on = true;
         let regions = Regions::new(&sim.world.land);
         let start = sim.player.pos.xz();
         let deer = regions.herds.iter().filter(|h| h.kind == number(Kind::Deer).unwrap());
         let far = |tag: u32| regions.herd_spot(tag).unwrap().distance(start);
         let tag = deer.map(|h| h.tag).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap();
         let at = regions.herd_spot(tag).unwrap();
-        println!("herd {tag}, {:.0} blocks from the start", far(tag));
         sim.populations.set(regions, &sim.world.chunks);
-        // Not so near that it flees.
-        (sim.player.pos.x, sim.player.pos.z) = ((at.x.raw() - 90.0).into(), at.z);
-        let x = sim.player.pos.x.raw();
-        let ground = sim.world.land.ground(x as i32, at.z.raw() as i32);
-        sim.player.pos.y = ground as f32 + 1.0;
-        go(&mut sim, x);
-        let begin = std::time::Instant::now();
-        println!(
-            "{:>5} {:>5} {:>8} {:>7} {:>7} {:>8} {:>8}",
-            "s", "real", "numbers", "half in", "all in", "to spot", "ms/tick"
-        );
-        for s in 0..=240 {
-            if s % 60 == 0 {
-                let all: Vec<_> = sim.animals.living().filter(|a| a.herd == Some(tag)).map(|a| a.pos).collect();
-                let regions = sim.populations.regions().unwrap();
-                let numbers = regions.herds.iter().find(|h| h.tag == tag).map_or(0.0, |h| h.size);
-                let middle = Point::middle_of(all.iter().copied());
-                let mut off: Vec<_> = all.iter().map(|p| p.distance(middle.unwrap())).collect();
-                off.sort_by(f32::total_cmp);
-                let (half, last) = (off.get(off.len() / 2).copied(), off.last().copied());
-                let to = middle.zip(regions.herd_spot(tag)).map(|(m, spot)| m.xz().distance(spot));
-                let ms = begin.elapsed().as_secs_f32() * 1000.0 / (s * crate::TICK_RATE as u32).max(1) as f32;
-                let show = |x: Option<f32>| x.unwrap_or(0.0);
-                println!(
-                    "{s:>5} {:>5} {numbers:>8.1} {:>7.1} {:>7.1} {:>8.0} {ms:>8.2}",
-                    all.len(),
-                    show(half),
-                    show(last),
-                    show(to)
-                );
+        let go_by = |sim: &mut Sim, at: Flat| {
+            (sim.player.pos.x, sim.player.pos.z) = ((at.x.raw() - 90.0).into(), at.z);
+            let x = sim.player.pos.x.raw();
+            sim.player.pos.y = sim.world.land.ground(x as i32, at.z.raw() as i32) as f32 + 1.0;
+            go(sim, x);
+        };
+        go_by(&mut sim, at);
+        let is_deer = |a: &&Animal| a.kind == Kind::Deer && is_wild(a) && !a.is_dead();
+        let mut did: std::collections::BTreeMap<String, u32> = Default::default();
+        let (mut were, mut ate, mut used) = (HashMap::<u32, f32>::default(), 0.0, 0.0);
+        for s in 0..=(f64::from(days) * DAY) as u32 {
+            for a in sim.animals.all.iter().filter(is_deer) {
+                *did.entry(a.doing.map_or("Nothing".into(), |d| format!("{d:?}"))).or_default() += 1;
+                let more = a.food - were.insert(a.tag, a.food).unwrap_or(a.food);
+                (ate, used) = (ate + more.max(0.0), used - more.min(0.0));
+            }
+            if s % (DAY / 8.0) as u32 == 0 {
+                let all = did.values().sum::<u32>().max(1) as f32;
+                let list: Vec<_> = did.iter().map(|(d, n)| format!("{d} {:.0}%", 100.0 * *n as f32 / all)).collect();
+                let each = DAY as f32 / all;
+                println!("   ate {:.3} used {:.3} a day; {}", ate * each, used * each, list.join(", "));
+                (ate, used) = (0.0, 0.0);
+                did.clear();
+                let mut herds: std::collections::BTreeMap<Option<u32>, Vec<&Animal>> = Default::default();
+                sim.animals.all.iter().filter(is_deer).for_each(|a| herds.entry(a.herd).or_default().push(a));
+                for (tag, all) in herds {
+                    let middle = Point::middle_of(all.iter().map(|a| a.pos)).unwrap();
+                    let spot = tag.and_then(|tag| sim.populations.regions().unwrap().herd_spot(tag));
+                    println!(
+                        "{:.2} herd {tag:?}: {} deer, full {:.2} least {:.2}, {} find nothing, {:.0} wide, {:.0} to spot",
+                        sim.time / DAY,
+                        all.len(),
+                        all.iter().map(|a| a.food).sum::<f32>() / all.len() as f32,
+                        all.iter().map(|a| a.food).fold(1.0, f32::min),
+                        all.iter().filter(|a| a.finds_nothing).count(),
+                        all.iter().map(|a| a.pos.distance(middle)).fold(0.0, f32::max),
+                        spot.map_or(-1.0, |spot| spot.distance(middle.xz())),
+                    );
+                }
+            }
+            if env("FOLLOW").is_some() && s % 10 == 0 {
+                let its = sim.animals.all.iter().filter(|a| a.herd == Some(tag) && !a.is_dead()).map(|a| a.pos);
+                let to = Point::middle_of(its).map(|p| p.xz()).or(sim.populations.regions().unwrap().herd_spot(tag));
+                if let Some(to) = to.filter(|to| to.distance(sim.player.pos.xz()) > 120.0) {
+                    go_by(&mut sim, to);
+                }
             }
             for _ in 0..crate::TICK_RATE as u32 {
                 sim.vitals = Default::default();
                 sim.tick(&Input::default());
             }
         }
+        let why = |why| (why, sim.animals.ecology.tally.count(Kind::Deer, why));
+        println!("{:?}", Why::ALL.map(why));
     }
 }
