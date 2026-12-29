@@ -973,17 +973,18 @@ fn pot() -> Vec<Part> {
     ]
 }
 
-/// What shines in it is first, then its foot, its lid and the posts between them.
+/// What shines in it is first, then its foot, its lid and the posts between them. None ends where a layer of snow does,
+/// which is every two sixteenths, or they'd flicker.
 pub fn pale_lantern() -> Vec<Part> {
     let part = |min: [f32; 3], max: [f32; 3]| Part::new(Vec3::from(min) / 16.0, Vec3::from(max) / 16.0);
     let mut parts = vec![
-        part([5.5, 2.0, 5.5], [10.5, 9.0, 10.5]),
-        part([4.0, 0.0, 4.0], [12.0, 2.0, 12.0]),
+        part([5.5, 1.0, 5.5], [10.5, 9.0, 10.5]),
+        part([4.0, 0.0, 4.0], [12.0, 1.0, 12.0]),
         part([4.0, 9.0, 4.0], [12.0, 11.0, 12.0]),
-        part([6.0, 11.0, 6.0], [10.0, 12.0, 10.0]),
+        part([6.0, 11.0, 6.0], [10.0, 13.0, 10.0]),
     ];
     let ends = [(4.0, 5.0), (11.0, 12.0)];
-    parts.extend(ends.into_iter().flat_map(|x| ends.map(|z| part([x.0, 2.0, z.0], [x.1, 9.0, z.1]))));
+    parts.extend(ends.into_iter().flat_map(|x| ends.map(|z| part([x.0, 1.0, z.0], [x.1, 9.0, z.1]))));
     parts
 }
 
