@@ -80,6 +80,8 @@ mod turning;
 mod walker;
 mod workers;
 
+use taiga_say::say;
+
 const SEED: u32 = 1;
 
 const USAGE: &str = "\
@@ -186,7 +188,7 @@ fn main() {
     {
         print!("{}", taiga_sim::species::report::table());
         if let Err(error) = ecology::draw(file) {
-            eprintln!("couldn't draw {file}: {error}");
+            say!("couldn't draw {file}: {error}");
             std::process::exit(1);
         }
         return;
@@ -201,7 +203,7 @@ fn main() {
         && let Some(result) = edit::run(&args[1..])
     {
         if let Err(error) = result {
-            eprintln!("{error}");
+            say!("{error}");
             std::process::exit(1);
         }
         return;
@@ -219,7 +221,7 @@ fn main() {
         Some(mut options) => screenshot::take(&mut options),
         None => {
             let more = [donut::USAGE, scout::USAGE, edit::USAGE, depths::USAGE].join("\n       ");
-            eprintln!("{USAGE}\n       {more}");
+            say!("{USAGE}\n       {more}");
             std::process::exit(2);
         }
     }

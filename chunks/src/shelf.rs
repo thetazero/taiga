@@ -14,6 +14,7 @@ use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
+use taiga_say::say;
 
 pub type Table<K> = TableDefinition<'static, K, &'static [u8]>;
 
@@ -231,7 +232,7 @@ impl Shelf {
 
 /// Say that something in a save is no longer in the game.
 pub fn tell_left_out(what: &str) {
-    eprintln!("left out of the save, as it isn't in the game any more: {what}");
+    say!("left out of the save, as it isn't in the game any more: {what}");
 }
 
 /// A world that has no chunks yet may not have the table, and older ones have no `FAR`.

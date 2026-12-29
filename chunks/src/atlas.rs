@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread::JoinHandle;
+use taiga_say::say;
 
 /// How many blocks wide the finest cells of the map are.
 pub const CELL: i32 = 4;
@@ -282,7 +283,7 @@ impl Old {
         let (to, read) = sync_channel(AHEAD);
         let thread = background::spawn("atlas", move || {
             if let Err(error) = read_all(&shelf, &to) {
-                eprintln!("The map lacks some land: {error}");
+                say!("The map lacks some land: {error}");
             }
         });
         Self { read: Some(read), thread: Some(thread) }

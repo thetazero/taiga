@@ -29,6 +29,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
+use taiga_say::say;
 use taiga_sim::character::type_name;
 use taiga_sim::chat::type_message;
 use taiga_sim::news::{Answer, Question};
@@ -72,7 +73,7 @@ pub fn run(world: Option<&Path>) {
     if let Some(file) = world
         && let Err(error) = app.start(Start::Load(file.clone()))
     {
-        eprintln!("couldn't open {}: {error}", file.display());
+        say!("couldn't open {}: {error}", file.display());
         std::process::exit(1);
     }
     if app.joining.is_none() {
@@ -92,7 +93,7 @@ pub fn run(world: Option<&Path>) {
 /// is touched.
 pub fn try_out(options: trial::Options, settings: Settings) {
     if let Some(file) = options.key.as_ref().filter(|file| !file.is_file()) {
-        eprintln!("there's no {}", file.display());
+        say!("there's no {}", file.display());
         std::process::exit(1);
     }
     let key = options.key.as_deref().map_or_else(PlayerKey::new, PlayerKey::load).expect("couldn't read that key");
@@ -119,14 +120,14 @@ pub fn try_out(options: trial::Options, settings: Settings) {
     app.trial.iter().for_each(Trial::report);
     if !is_done {
         let why = if app.client.death.is_some() { "the player died" } else { "it couldn't join, or didn't stay there" };
-        eprintln!("it ended early: {why}");
+        say!("it ended early: {why}");
         std::process::exit(1);
     }
 }
 
 fn couldnt_save(error: String) -> String {
     let error = format!("Couldn't save: {error}");
-    eprintln!("{error}");
+    say!("{error}");
     error
 }
 
@@ -471,7 +472,7 @@ impl App {
         self.lookout = self.lookout.take().filter(|_| page == Page::Play || is_on_the_way);
         if page == Page::Play && self.lookout.is_none() {
             // Without it, they can still type an address.
-            self.lookout = Lookout::new().inspect_err(|e| eprintln!("Couldn't look for worlds nearby: {e}")).ok();
+            self.lookout = Lookout::new().inspect_err(|e| say!("Couldn't look for worlds nearby: {e}")).ok();
         }
         self.tell_menu(&mut menu);
         // They haven't seen it any other way.
@@ -486,7 +487,7 @@ impl App {
     /// The servers that they've joined.
     fn list_servers(&self) -> Vec<Server> {
         let servers = servers::list(&self.servers);
-        servers.inspect_err(|e| eprintln!("Couldn't read the servers you've joined: {e}")).unwrap_or_default()
+        servers.inspect_err(|e| say!("Couldn't read the servers you've joined: {e}")).unwrap_or_default()
     }
 
     /// The world at this address, with the password to use there, and whether they've joined it before.
@@ -504,7 +505,7 @@ impl App {
         let server = Server { address: to.address, name, password: to.password, joined: SystemTime::now() };
         if let Err(error) = servers::remember(&self.servers, server) {
             // They can still play.
-            eprintln!("Couldn't save that server: {error}");
+            say!("Couldn't save that server: {error}");
         }
     }
 
@@ -550,7 +551,7 @@ impl App {
         self.saved_settings = self.settings;
         let error = self.settings.save(Path::new(settings::FILE)).err()?;
         let error = format!("Couldn't save the settings: {error}");
-        eprintln!("{error}");
+        say!("{error}");
         Some(error)
     }
 
@@ -563,7 +564,7 @@ impl App {
         self.identity.character = Some(menu.character.clone());
         self.show_character();
         let error = format!("Couldn't save your character: {}", self.identity.save().err()?);
-        eprintln!("{error}");
+        say!("{error}");
         Some(error)
     }
 
@@ -864,7 +865,7 @@ impl App {
         let Some(Joining { to, from, failed, .. }) = self.joining.take() else { return };
         let needs_id = error.as_ref().is_some_and(|error| error == NOT_LISTED);
         let error = error.map_or(failed.clone(), |error| format!("{failed}: {error}"));
-        eprintln!("{error}");
+        say!("{error}");
         self.show(from, Some(error));
         if let (hud::Screen::Menu(menu), Some(to)) = (&mut self.mode, to) {
             menu.needs_id = needs_id;
