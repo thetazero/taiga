@@ -222,10 +222,13 @@ impl Sim {
         let from = skeleton.middle();
         self.make_noise(Sound::Throw, from);
         let hit: Vec<_> = all
-            .filter(|c| is_ahead(now.way, c.pos - skeleton.pos) && self.within_blow(from, c, REACH).is_some())
+            .filter(|c| {
+                is_ahead(now.way, c.pos - skeleton.pos)
+                    && self.within_blow(from, c, skeleton.kind.bite_reach()).is_some()
+            })
             .map(Victim::of)
             .collect();
-        let harm = Harm::bite(Biter::of(skeleton, PICK), now.way * 5.0 + Vec3::Y * 3.0);
+        let harm = Harm::bite(Biter::of(skeleton, skeleton.kind.bite()), now.way * 5.0 + Vec3::Y * 3.0);
         let (struck, animals): (Vec<_>, Vec<_>) = hit.into_iter().partition(|who| matches!(who, Victim::Player(_)));
         struck.into_iter().for_each(|who| self.harm(who, harm.clone()));
         animals.into_iter().map(|who| (who, harm.clone())).collect()

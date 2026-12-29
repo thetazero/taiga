@@ -9,7 +9,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4};
 use taiga_sim::dragons::Attack;
 use taiga_sim::metal::{Metal, Tool};
 use taiga_sim::skeletons::TALL;
-use taiga_sim::{Animal, Item};
+use taiga_sim::{Animal, Item, Sim};
 
 /// What it holds, which looks as it does in a player's hand.
 const PICK: Item = Item::Tool(Tool::Pick, Metal::Iron);
@@ -148,17 +148,21 @@ impl Joins {
     }
 }
 
-pub fn paint_one(out: &mut Vec<Vertex>, lights: &Lights, skeleton: &Animal, t: f32) {
-    let pos = skeleton.previous_pos.lerp(skeleton.pos, t).raw();
+pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, skeleton: &Animal, t: f32) {
+    let mut pos = skeleton.previous_pos.lerp(skeleton.pos, t).raw();
     let shaken = shaken(skeleton.since_hit);
     // What holds it together flares up as it's hit. There's no blood in it to show.
     let lit = Lit { shade: 0.9, level: lights.at(pos + Vec3::Y).towards(Level::PALE, shaken) };
     // It gets up from the ground, and falls onto its side.
     let fallen = if skeleton.is_dead() { (skeleton.dead_for / 0.5).min(1.0).powi(2) } else { 0.0 };
+    let (roll, side) = (fallen * FRAC_PI_2, skeleton.falls_to());
     let turn = Mat3::from_rotation_y(-skeleton.yaw)
-        * Mat3::from_rotation_z(-fallen * FRAC_PI_2 * skeleton.falls_to())
+        * Mat3::from_rotation_z(-roll * side)
         * Mat3::from_rotation_x(THROWN * shaken);
     let (size, up) = (skeleton.life.size(skeleton.kind), skeleton.stands / TALL);
+    // On top of the snow, with its middle staying over where it stood.
+    pos.y += (sim.world.on_snow(pos.into()) - pos.y) * fallen;
+    pos += Mat3::from_rotation_y(-skeleton.yaw) * Vec3::NEG_X * side * roll.sin() * TALL / 2.0 * size;
     let place = |p: Vec3| pos + Vec3::Y * 0.12 * fallen + turn * (p * size);
     let glow_at = (Vec3::from(CORE.0) + Vec3::from(CORE.1)) / 2.0;
     // `pose` is where a part is on one that's up, from where it is as it stands still.

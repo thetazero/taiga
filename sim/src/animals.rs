@@ -346,7 +346,7 @@ impl Kind {
     }
 
     /// How much health its bite takes, whoever it bites.
-    fn bite(self) -> f32 {
+    pub(crate) fn bite(self) -> f32 {
         match self {
             Kind::Bear => 25.0,
             Kind::Beetle => cave_life::BEETLE_BITE,
@@ -357,7 +357,7 @@ impl Kind {
     }
 
     /// How far it reaches a player with that, from its middle, in blocks.
-    fn bite_reach(self) -> f32 {
+    pub(crate) fn bite_reach(self) -> f32 {
         match self {
             Kind::Bear => 1.4,
             Kind::Beetle => 1.2,

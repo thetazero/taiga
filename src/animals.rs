@@ -1386,7 +1386,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         return walker::paint_one(out, lights, animal, t);
     }
     if animal.kind == Kind::Skeleton {
-        return skeletons::paint_one(out, lights, animal, t);
+        return skeletons::paint_one(out, sim, lights, animal, t);
     }
     let start = out.len();
     let flying = is_flying(animal);
