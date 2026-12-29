@@ -1321,6 +1321,24 @@ mod tests {
     }
 
     #[test]
+    fn they_lie_along_a_slope_but_not_against_a_wall() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::new(8, crate::made::GROUND + 5, 8);
+        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+            world.set(p + IVec3::new(x, -1, z), Block::Stone);
+        }
+        let sled = Sled { kind: SledKind::BigSled, ..Sled::at(p.as_vec3() + Vec3::new(0.5, GAP, 0.5), 0.0) };
+        assert!(sled.lies(&world).1.abs() < 0.01);
+        let ahead = |y: i32| (-1..=1).flat_map(move |x| (-3..=-1).map(move |z| p + IVec3::new(x, y, z)));
+        ahead(0).for_each(|p| world.set(p, Block::Stone));
+        let (up, pitch) = sled.lies(&world);
+        assert!(up > 0.4 && pitch > 0.3, "{up} {pitch}");
+        ahead(1).for_each(|p| world.set(p, Block::Stone));
+        assert!(sled.lies(&world).1.abs() < 0.01, "that's a wall");
+    }
+
+    #[test]
     fn carts_roll_on_for_a_while_and_down_slopes() {
         let after = |mut speed: f32, slope: f32, resists: f32, seconds: f32| {
             (0..(seconds / TICK) as u32).for_each(|_| speed = rolls_on(speed, slows(slope), resists));

@@ -994,13 +994,24 @@ pub fn outline(sim: &Sim, animal: &Animal, t: f32) -> (Point, Vec<Point>) {
     ((pos + Vec3::Y * highest).into(), corners.into_iter().map(|p| (pos + p).into()).collect())
 }
 
+/// How wide the strap is around one that pulls a sled, from its middle to its side, and from where up to where it goes, in
+/// sixteenths of a block: around its fleece, if it has one.
+fn strap_around(animal: &Animal) -> (f32, f32, f32) {
+    let parts = shape(animal.kind).0;
+    let has_wool = animal.kind == Kind::Sheep && has_fleece(animal);
+    let wool = has_wool.then(|| placed(animal, FLEECE, parts)).flatten();
+    let (min, max) = wool.unwrap_or((parts[0].min, parts[0].max));
+    let half = if has_wool { max[0] } else { trunk(animal.kind).0 } * girth(animal.kind, fatness(animal));
+    (half + STRAP_THICK, min[1] - STRAP_THICK, max[1] + STRAP_THICK)
+}
+
 /// Where a sled is tied to an animal that pulls it, on its left and its right.
 pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
     let mut pos = deer.previous_pos.lerp(deer.pos, t).raw();
     if deer.asleep {
         pos.y = sim.world.on_snow(pos.into()) - lies(deer.kind) / 16.0;
     }
-    let half = trunk(deer.kind).0 * girth(deer.kind, fatness(deer)) + STRAP_THICK;
+    let half = strap_around(deer).0;
     let turn = Mat3::from_rotation_y(-deer.yaw);
     let ((from, to), tied) = harness(deer.kind);
     let at = |side: f32| Vec3::new(side * half, tied, (from + to) / 2.0) * deer.life.size(deer.kind) / 16.0;
@@ -1516,10 +1527,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     let pulls = |s: &taiga_sim::Sled| s.is_pulled_by(Puller::Animal(animal.life.id));
     if !animal.is_dead() && sim.sleds.iter().any(pulls) {
-        let (body, half, (from, to)) = (&parts[0], half + STRAP_THICK, harness(animal.kind).0);
-        let min = [-half, body.min[1] - STRAP_THICK, from];
-        let max = [half, body.max[1] + STRAP_THICK, to];
-        let (min, max) = boxes.add(min, max, Joint::Body);
+        let ((half, low, high), (from, to)) = (strap_around(animal), harness(animal.kind).0);
+        let (min, max) = boxes.add([-half, low, from], [half, high, to], Joint::Body);
         add_box(out, min / 16.0, max / 16.0, DARK, light, &|p| pos - lower + turn * p);
     }
     if animal.life.saddled && !animal.is_dead() {

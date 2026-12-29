@@ -1409,6 +1409,16 @@ mod tests {
     }
 
     #[test]
+    fn a_sled_of_an_older_save_keeps_its_one_animal() {
+        let one = Sled { puller: 5, ..Sled::default() };
+        let team = Sled { team: vec![5, 7], ..Sled::default() };
+        let state = State { sleds: vec![one, team], ..everything().0 };
+        let (sim, _) = Sim::load_noting(&Save { state, ..Save::default() }, 1, Some(made::land(1)), None).unwrap();
+        let teams: Vec<Vec<u32>> = sim.sleds.iter().map(|sled| sled.team().collect()).collect();
+        assert_eq!(teams, [vec![5], vec![5, 7]]);
+    }
+
+    #[test]
     fn everyone_keeps_the_same_whoever_is_here() {
         let mut state = everything().0;
         // It isn't in that world.
