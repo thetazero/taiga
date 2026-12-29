@@ -470,11 +470,6 @@ impl World {
         self.beat(dragon, by.clamp_length_max(1.0) * speed);
     }
 
-    /// Whether something that nothing flies through is anywhere over a cell.
-    fn is_roof_over(&self, p: IVec3) -> bool {
-        self.top(p.x, p.z).is_none_or(|top| (p.y + 1..=top).any(|y| self.stops_birds(p.with_y(y))))
-    }
-
     /// Move through the air for a tick, with the velocity it wants.
     fn beat(&self, dragon: &mut Animal, wanted: Vec3) {
         let yaw = dragon.yaw;
@@ -539,7 +534,7 @@ impl<'a> Air<'a> {
         let mut ways: Vec<_> = ways_around().collect();
         let is_out = |by: Vec3| {
             let (lo, hi) = self.cells(by);
-            columns_between(lo, hi).all(|(x, z)| !self.world.is_roof_over(IVec3::new(x, hi.y, z)))
+            columns_between(lo, hi).all(|(x, z)| !self.world.is_under(IVec3::new(x, hi.y, z), stops_flight))
         };
         (1..=FINDS_OUT).find_map(|far| {
             ways.retain(|way| self.fits(from + *way * far as f32));
@@ -801,7 +796,7 @@ impl Sim {
 
     /// Fly to a spot by someone for a tick. If both are in a cave, it doesn't leave that.
     fn fly_at(&self, dragon: &mut Animal, who: Point, to: Point, speed: f32) {
-        let is_in_cave = |at: Point| self.world.is_roof_over(at.floor().as_ivec3());
+        let is_in_cave = |at: Point| self.world.is_under(at.floor().as_ivec3(), stops_flight);
         let are_in_caves = is_in_cave(dragon.middle()) && is_in_cave(who);
         let sees = are_in_caves && is_clear(&self.world, dragon.middle(), who);
         let stays = if sees { SAME_CAVE } else { dragon.way_out.stays - TICK };
@@ -1465,7 +1460,7 @@ mod tests {
         let mut is_out = |sim: &Sim, who: Point, seconds: u32| {
             (0..seconds * TICK_RATE as u32).any(|_| {
                 sim.fly_at(&mut dragon, who, who + Vec3::Y * 8.0, FIGHTS);
-                !sim.world.is_roof_over(dragon.middle().floor().as_ivec3())
+                !sim.world.is_under(dragon.middle().floor().as_ivec3(), stops_flight)
             })
         };
         assert!(!is_out(&sim, far, 10), "across the hall");
