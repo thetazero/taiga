@@ -1072,7 +1072,12 @@ impl Animal {
 
     /// How tall it stands now.
     fn tall(&self) -> f32 {
-        if self.kind == Kind::FrostWalker { self.stands * self.formed() } else { self.size().1 }
+        match self.kind {
+            Kind::FrostWalker => self.stands * self.formed(),
+            // Its bones can be hit before it rises.
+            Kind::Skeleton => self.stands.clamp(skeletons::LIES, skeletons::TALL),
+            _ => self.size().1,
+        }
     }
 
     /// What of it bumps into things: it stoops where it has to.

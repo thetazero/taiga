@@ -44,6 +44,10 @@ impl Sim {
     /// What broke because something took its place lies there as items.
     pub(crate) fn drop_broken(&mut self) {
         for (p, block) in std::mem::take(&mut self.world.broken) {
+            if block == Block::BoneHeap {
+                self.rise_from(p);
+                continue;
+            }
             // More combs than it looks like.
             let combs = if block.is_hive() { self.break_hive(p) } else { None };
             if block.is_small_bed() {
