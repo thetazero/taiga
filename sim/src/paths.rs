@@ -1318,9 +1318,11 @@ impl Sim {
             digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe),
             ..animal.gait()
         };
-        // Nobody is safe from them in a pit, and the young stay with their mother. Up a tree is where some flee.
+        // Nobody is safe from them in a pit, and the young stay with their mother. Up a tree is where some flee, and
+        // the sun burns those of the dark.
         let flees = aim == Aim::Tree && animal.fear > 0.0;
-        let jumps = flees || matches!(aim, Aim::Player | Aim::Foe | Aim::Mother);
+        let burns = aim == Aim::Dark && self.is_sunny();
+        let jumps = flees || burns || matches!(aim, Aim::Player | Aim::Foe | Aim::Mother);
         let gait = Gait { returns: gait.returns && !jumps, ..gait };
         let at = (if gait.flies { animal.middle() } else { animal.pos }, animal.size().0);
         let look = |digs: bool| {
@@ -1899,6 +1901,21 @@ mod tests {
             };
             assert_eq!([0.1, 0.6].map(gets), [true, false], "{is_under_snow}");
         }
+    }
+
+    #[test]
+    fn a_beetle_drops_into_the_dark_only_by_day() {
+        let (mut sim, middle, goal) = ledge(3, 12);
+        let mut gets = |hour: f32| {
+            sim.time = (hour / 24.0 * crate::DAY as f32) as _;
+            let mut beetle = Animal::at(Kind::Beetle, center(middle));
+            beetle.food = 1.0;
+            sim.animals.looks.set(0);
+            let goals = || PlaceSet::from_iter([goal]);
+            let found = sim.finds_way(&mut beetle, Aim::Dark, (Through::Nothing, true), goals);
+            (sim.is_sunny(), found == Some(true) && beetle.route.as_ref().is_some_and(|r| r.arrives))
+        };
+        assert_eq!([0.0, 12.0].map(&mut gets), [(false, false), (true, true)]);
     }
 
     #[test]
