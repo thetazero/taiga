@@ -655,6 +655,11 @@ impl Inventory {
         (1.0 - self.heat_lost()) / FUR_CLOTHES.iter().map(|c| c.insulates()).sum::<f32>()
     }
 
+    /// How much of what a falling block does gets through what's on the head, 0 to 1.
+    pub(crate) fn lets_falling_through(&self) -> f32 {
+        if self.wears(Item::MinersHelmet) { 0.5 } else { 1.0 }
+    }
+
     /// How much of what hits the player the armor that's worn keeps off, compared to the best armor, 0 to 1.
     pub fn protection(&self) -> f32 {
         let keeps_off = |armor: Item| 1.0 - armor.lets_through();
@@ -664,7 +669,7 @@ impl Inventory {
 
     /// Wear clothes for a second. Returns whether any wore out.
     pub(crate) fn wear_clothes(&mut self) -> bool {
-        let warm = |item: Item| item != Item::Skis;
+        let warm = |item: Item| item.clothes().is_some();
         let worn = (CLOTHES_FROM..ARMOR).filter(|&i| self.slots[i].is_some_and(|s| warm(s.0))).collect::<Vec<_>>();
         worn.into_iter().fold(false, |tore, i| self.wear_in(i, 1) || tore)
     }
@@ -828,6 +833,7 @@ pub fn worn_in(item: Item) -> Option<usize> {
     match item {
         Item::Armor(_) => Some(ARMOR),
         Item::Skis => Some(FEET),
+        Item::MinersHelmet => Some(CLOTHES_FROM),
         _ => item.clothes().map(|i| CLOTHES_FROM + i),
     }
 }
@@ -842,6 +848,17 @@ mod tests {
     use super::*;
     use crate::item::{PLANKS, THICK_LOGS, THIN_LOGS};
     use crate::{Block, RECIPES};
+
+    #[test]
+    fn a_miners_helmet_helps_against_falling_blocks_only_where_it_is_worn_and_nobody_makes_one() {
+        let mut inventory = Inventory::default();
+        inventory.add(Item::MinersHelmet, 1);
+        assert_eq!(inventory.lets_falling_through(), 1.0);
+        inventory.put_on(Item::MinersHelmet);
+        assert!(inventory.wears(Item::MinersHelmet) && inventory.lets_falling_through() == 0.5);
+        assert!(!inventory.wear_clothes() && inventory.heat_lost() == 1.0, "it doesn't wear out, or keep one warm");
+        assert!(RECIPES.iter().all(|recipe| recipe.makes.0 != Item::MinersHelmet));
+    }
 
     #[test]
     fn spare_climbing_picks_go_into_both_hands() {
