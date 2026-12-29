@@ -2891,15 +2891,33 @@ mod tests {
     }
 
     fn serve_guarded(start: Start, guard: Guard) -> (Host, String) {
-        serve_at(0, start, guard)
-    }
-
-    fn serve_at(port: u16, start: Start, guard: Guard) -> (Host, String) {
-        let host =
-            Host::start(start, 2, port, guard, crate::MOST_PUBLIC, crate::Advancements::default(), None).unwrap();
+        let host = Host::start(start, 2, 0, guard, crate::MOST_PUBLIC, crate::Advancements::default(), None).unwrap();
         host.ready().unwrap();
         let port = host.address.rsplit_once(':').unwrap().1.to_string();
         (host, format!("127.0.0.1:{port}"))
+    }
+
+    #[test]
+    fn a_server_saves_where_everyone_is_when_its_stopped() {
+        let folder = std::env::temp_dir().join(format!("taiga-stopped-{}", std::process::id()));
+        let file = crate::worlds::unused(&folder);
+        let (host, address) = serve(Start::New(file.clone(), 1, Rules::default()));
+        let mut a = Client::join(&address, &key(21), UNNAMED, None).unwrap();
+        let from = a.player.pos;
+        a.act(Action::Move(Move::Select(4)));
+        play_all(&mut [&mut a], Some(WALK), |all| all[0].player.pos.distance(from) > 3.0);
+        host.stopper()();
+        host.wait().unwrap();
+        play_all(&mut [&mut a], IDLE, |all| all[0].is_lost());
+        let at = a.player.pos;
+        drop(a);
+        let (host, address) = serve(Start::Load(file));
+        let a = Client::join(&address, &key(21), UNNAMED, None).unwrap();
+        assert!(a.player.pos.distance(at) < 1.0 && a.inventory.selected() == 4, "{} from {at}", a.player.pos);
+        drop(a);
+        host.stopper()();
+        host.wait().unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

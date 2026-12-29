@@ -173,7 +173,7 @@ fn hardly_any_snow_lies_on_trunks() {
                 assert!(!floats, "{species:?} {x} {y} {z}: on {:?}", at(y - 1));
             }
         }
-        assert!(logs > 3);
+        assert!(logs > 10);
     }
 }
 
