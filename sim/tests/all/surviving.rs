@@ -169,7 +169,7 @@ fn a_fire_walled_in_with_clay_gets_hottest() {
     };
     assert_eq!(inside(Block::Air), None, "an open fire is as cold as outdoors");
     let clay = inside(Block::Clay).expect("it's a room");
-    assert!(clay > 500.0, "{clay}");
+    assert!(clay > 400.0, "{clay}");
     for wall in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Dirt, Block::Stone] {
         let other = inside(wall).expect("it's a room");
         assert!(clay > other * 1.1, "{wall:?}: {other}, clay: {clay}");
@@ -212,7 +212,7 @@ fn a_fire_warms_a_hole() {
         assert!(top.y > feet.y as f32);
         light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 1));
         wait(&mut sim, 4.0);
-        assert!(sim.heat.felt() > 6.5, "{ground:?}: {}", sim.heat.felt());
+        assert!(sim.heat.felt() > 4.5, "{ground:?}: {}", sim.heat.felt());
     }
 }
 

@@ -47,7 +47,7 @@ use crate::places::{PlaceSet, Places};
 use crate::snow::Past;
 use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
 use blocks::{Blocks, CELLS, SWEEP, Section, cells, is_noticeable, section_of, settled};
-use flames::{Flame, Hits, RADIATED};
+use flames::{Flame, Hits, radiates};
 use glam::IVec3;
 use rooms::{Found, Surveys, all_joined, behind_walls, sun_through};
 use serde::{Deserialize, Serialize};
@@ -267,7 +267,7 @@ impl Heat {
             found.add(surveys, world, head);
         }
         self.flames.clear();
-        let flames = warm.iter().filter_map(|w| Some(Flame { at: w.flame?, radiates: RADIATED * w.heat }));
+        let flames = warm.iter().filter_map(|w| Some(Flame { at: w.flame?, radiates: radiates(w.heat) }));
         self.flames.extend(flames.filter(|f| world.at(f.at.floor().as_ivec3()).is_some()));
         for start in left {
             found.add(surveys, world, start);
@@ -283,7 +283,7 @@ impl Heat {
                 continue;
             }
             if let Some(room) = found.add(surveys, world, w.pos) {
-                room.heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
+                room.heat += w.heat - w.flame.map_or(0.0, |_| radiates(w.heat));
                 if w.smoke > 0.0 {
                     room.add_smoke(w.pos, w.smoke);
                 }
@@ -513,6 +513,7 @@ impl World {
 impl Sim {
     /// Let heat pass for a while in and around rooms and fires, and tell how warm it is around the players.
     pub(crate) fn pass_heat(&mut self, dt: f32) {
+        self.heat_fires(dt);
         let heads: Vec<_> = self.everyone().map(|p| p.player.head()).collect();
         let weather = self.weather();
         let warm: Vec<_> = self.warm().collect();

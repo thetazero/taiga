@@ -13,6 +13,9 @@ pub struct Rules {
     pub cheats: bool,
     /// Whether whoever dies is out for a while: see `hardcore`.
     pub hardcore: bool,
+    /// Whether there are `advancements`. Files from before this rule leave it out.
+    #[serde(default)]
+    pub advancements: bool,
 }
 
 impl Rules {
@@ -22,7 +25,7 @@ impl Rules {
     }
 
     /// Those of the world in this file, if they're there.
-    pub(crate) fn read(world: &Path) -> Result<Option<Self>, String> {
+    pub fn read(world: &Path) -> Result<Option<Self>, String> {
         let file = Self::file(world);
         let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
         match std::fs::read_to_string(&file) {
@@ -51,11 +54,16 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("taiga-rules-{}", std::process::id()));
         let world = folder.join("v1.2.taiga");
         assert_eq!(Rules::read(&world), Ok(None));
-        let rules = Rules { cheats: true, hardcore: false };
+        let rules = Rules { cheats: true, hardcore: false, advancements: true };
         rules.write(&world).unwrap();
         assert_eq!(Rules::read(&world), Ok(Some(rules)));
         let file = folder.join("v1.2.json");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"cheats\": true,\n  \"hardcore\": false\n}\n");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "{\n  \"cheats\": true,\n  \"hardcore\": false,\n  \"advancements\": true\n}\n"
+        );
+        std::fs::write(&file, r#"{"cheats": true, "hardcore": false}"#).unwrap();
+        assert_eq!(Rules::read(&world), Ok(Some(Rules { advancements: false, ..rules })));
         for wrong in ["", r#"{"cheats": true}"#, r#"{"cheats": "yes", "hardcore": false}"#, r#"{"cheat": true}"#] {
             std::fs::write(&file, wrong).unwrap();
             assert!(Rules::read(&world).unwrap_err().contains("v1.2.json"), "{wrong}");

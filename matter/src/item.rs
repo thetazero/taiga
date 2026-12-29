@@ -27,6 +27,8 @@ pub enum Item {
     /// To till the ground with, for sowing.
     Hoe,
     Spear,
+    /// With the tooth of an ice dragon.
+    ToothSpear,
     Knife,
     /// One of metal.
     Tool(Tool, Metal),
@@ -159,6 +161,7 @@ impl Item {
             Item::Shovel => "stone shovel",
             Item::Hoe => "stone hoe",
             Item::Spear => "spear",
+            Item::ToothSpear => "dragon tooth spear",
             Item::Knife => "stone knife",
             Item::Tool(tool, metal) => metal.tool_name(tool),
             Item::Armor(metal) => metal.armor_name(),
@@ -262,6 +265,7 @@ impl Item {
             Item::Shovel,
             Item::Hoe,
             Item::Spear,
+            Item::ToothSpear,
             Item::Knife,
             Item::Bow,
             Item::Arrow,
@@ -793,6 +797,11 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rock), 1)] },
     Recipe {
         group: Group::Tools,
+        makes: (Item::ToothSpear, 1),
+        needs: &[(One(Item::Stick), 3), (One(Item::Block(Block::DragonTooth)), 1)],
+    },
+    Recipe {
+        group: Group::Tools,
         makes: (Item::Knife, 1),
         needs: &[(One(Item::Stick), 1), (One(Item::Fiber), 1), (One(Item::Rock), 1)],
     },
@@ -901,6 +910,7 @@ const SIMPLE: &[Recipe] = &[
         needs: &[(Any(&PLANKS), 3), (One(Item::Leather), 2)],
     },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Cast), 1), needs: &[(One(Item::Block(Block::Clay)), 1)] },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::Retort), 1), needs: &[(One(Item::Block(Block::Clay)), 2)] },
     Recipe { group: Group::Home, makes: (Item::UnfiredPot, 1), needs: &[(One(Item::Block(Block::Clay)), 2)] },
     Recipe { group: Group::Home, makes: (Item::Bucket, 1), needs: &[(One(Item::Ingot(Metal::Copper)), 2)] },
     Recipe { group: Group::Tools, makes: (Item::Shears, 1), needs: &[(One(Item::Ingot(Metal::Copper)), 2)] },

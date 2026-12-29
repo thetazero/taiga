@@ -1,14 +1,14 @@
 //! What's in crates, casts and mills, and on racks, tables and shelves. It lies in rows, and what's small in a heap.
 //! Nothing is at random: the same things look the same everywhere.
 
-use crate::light::Lights;
+use crate::light::{Level, Lights};
 use crate::mesh::{FACES, Lit, Vertex, add_box, torch_boxes};
 use crate::models::Model;
 use crate::textures;
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::FRAC_PI_2;
 use taiga_sim::food::{CRATE_HOLDS, MILL_HOLDS, RACK_HOLDS, Stored};
-use taiga_sim::shape::{BAR, HOLLOW, HOLLOW_HALF, HOLLOWS, is_rack_along_x};
+use taiga_sim::shape::{BAR, is_rack_along_x};
 use taiga_sim::tables::Thing;
 use taiga_sim::{Block, Cure, Item, Point, Sim};
 
@@ -38,9 +38,9 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
             let along_x = is_rack_along_x(|side| sim.world.at(p + side).unwrap_or(Block::Air));
             hang(&mut out, stored, p, along_x, lit(p));
         } else if sim.world.at(p) == Some(Block::Cast) {
-            fill_cast(&mut out, stored, p, lit(p));
-        } else if sim.world.at(p) == Some(Block::Pot) {
-            // Its lid is on.
+            fill_cast(&mut out, stored, p, Lit { shade: 1.0, level: Level::OUTDOORS });
+        } else if sim.world.at(p) == Some(Block::Retort) {
+            // It's closed.
         } else if sim.world.at(p) == Some(Block::Mill) {
             strew(&mut out, stored, p, lit(p));
         } else if sim.world.at(above) == Some(Block::Air) {
@@ -141,33 +141,19 @@ fn strew(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
     }
 }
 
-/// One in each hollow.
+/// How far the mouth of a cast is from the middle of its side, to the left and right, and up and down, as in its picture.
+const MOUTH: (f32, f32) = (3.0 / 16.0, 1.0 / 16.0);
+
+/// Molten metal is seen in the mouth on each side.
 fn fill_cast(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
-    let (bottom, top) = HOLLOW;
-    let hollows = HOLLOWS.into_iter().flat_map(|z| HOLLOWS.map(|x| Vec3::new(x, bottom, z)));
-    for (i, at) in (0..stored.pile.count()).zip(hollows) {
-        let at = p.as_vec3() + at;
-        if stored.molten().is_some() {
-            let half = Vec3::new(HOLLOW_HALF - 0.002, 0.0, HOLLOW_HALF - 0.002);
-            let max = half.with_y((top - bottom) * 0.8);
-            add_box(out, -half.with_y(0.0), max, textures::MOLTEN, lit, |v| at + v);
-            continue;
-        }
-        let model = Model::of(stored.item);
-        let (turn, scale, height) = if model.is_flat {
-            // Thick, as ingots are.
-            let size = Vec3::new(1.0, 1.0, 0.08 / model.size.z / (HOLLOW_HALF * 2.0)) * HOLLOW_HALF * 2.0;
-            (Mat3::from_rotation_x(-FRAC_PI_2), size, 0.04)
-        } else {
-            let size = HOLLOW_HALF * 1.4;
-            (Mat3::IDENTITY, Vec3::splat(size), size * model.size.y / 2.0)
-        };
-        model.paint(out, lit, |v| at + turn * (v * scale) + Vec3::Y * (height + 0.003));
-        if i < stored.charcoal {
-            // A lump on top of each.
-            let (half, on) = (Vec3::new(0.06, 0.0, 0.05), Vec3::Y * (height * 2.0 + 0.005));
-            add_box(out, on - half, on + half.with_y(0.08), textures::CHAR, lit, |v| at + v);
-        }
+    if stored.molten().is_none() {
+        return;
+    }
+    let middle = p.as_vec3() + 0.5;
+    for quarter in 0..4 {
+        let turn = Mat3::from_rotation_y(quarter as f32 * FRAC_PI_2);
+        let half = Vec3::new(MOUTH.0, MOUTH.1, 0.003);
+        add_box(out, -half, half, textures::MOLTEN, lit, |v| middle + turn * (v + Vec3::Z * 0.5));
     }
 }
 

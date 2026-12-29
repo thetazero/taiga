@@ -37,6 +37,8 @@ taiga_chunks::saved! {
         seed: u32,
         hardcore: bool,
         cheats: bool,
+        /// Older saves don't say, and have none.
+        advancements: bool,
         time: f64,
         pos: DVec3,
         yaw: f32,

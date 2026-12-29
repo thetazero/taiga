@@ -9,16 +9,17 @@ use std::env::VarError;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use taiga_say::say;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start, Took};
 use taiga_sim::{Guard, LOAD_RADIUS, Rules, countdown, crash, kept, metrics, opening, worlds};
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardcore] [--ticks]
+usage: taiga-server [WORLD] [--settings FILE] [--seed SEED] [--cheats] [--hardcore] [--advancements] [--ticks]
        taiga-server animals [KIND] [--port PORT]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
-       --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it.
+       --seed, --cheats, --hardcore and --advancements are for that. Later, change the last three in the .json file next to it.
        --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
        Its password, whitelist and ports, how many can play at once, and when it opens, are in taiga-server.json next to the
        world, which is written when it first starts. Worlds in the same folder share it: with --settings, one has another.
@@ -50,6 +51,7 @@ impl Options {
                 "--cheats" => options.rules.cheats = true,
                 "--ticks" => options.ticks = true,
                 "--hardcore" => options.rules.hardcore = true,
+                "--advancements" => options.rules.advancements = true,
                 file if !file.starts_with('-') && options.file.is_none() => options.file = Some(file.into()),
                 _ => return None,
             }
@@ -81,7 +83,7 @@ fn asked(args: &[String]) -> Option<Result<(u16, Question), String>> {
 fn tell_ticks(took: &Took) {
     let ms = |time: std::time::Duration| time.as_secs_f64() * 1000.0;
     let average = ms(took.total) / f64::from(took.ticks);
-    eprintln!("Ticks: {average:.2} ms on average, {:.1} ms the longest, {} late", ms(took.longest), took.late);
+    say!("Ticks: {average:.2} ms on average, {:.1} ms the longest, {} late", ms(took.longest), took.late);
 }
 
 /// Whether it's what a world is called, and not a file.
@@ -137,7 +139,7 @@ fn run(options: Options) -> Result<(), String> {
         }
         Start::Load(file.clone())
     } else if file.extension().is_some_and(|e| e == worlds::EXTENSION) {
-        eprintln!("Starting a new world in {}. That can take a minute.", file.display());
+        say!("Starting a new world in {}. That can take a minute.", file.display());
         Start::New(file.clone(), options.seed.unwrap_or_else(worlds::new_seed), options.rules)
     } else {
         // It's more likely a typo.
@@ -170,30 +172,36 @@ fn run(options: Options) -> Result<(), String> {
     .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
     // Players can do without it.
     match metrics::serve(settings.metrics_port) {
-        Ok(()) => eprintln!("How it's doing is on port {}, at /metrics.", settings.metrics_port),
-        Err(error) => eprintln!("Couldn't open port {} for /metrics: {error}", settings.metrics_port),
+        Ok(()) => say!("How it's doing is on port {}, at /metrics.", settings.metrics_port),
+        Err(error) => say!("Couldn't open port {} for /metrics: {error}", settings.metrics_port),
     }
     ctrlc::set_handler(host.stopper()).map_err(|error| error.to_string())?;
-    eprintln!("Until its world is ready, whoever joins at {} is told that it's starting up.", host.address);
+    say!("Until its world is ready, whoever joins at {} is told that it's starting up.", host.address);
     let day = host.ready().map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
+    if let Some(own) = &settings.advancements
+        && !Rules::read(&file)?.unwrap_or_default().advancements
+    {
+        let rules = Rules::file(&file);
+        say!("Those in {} can't be earned: advancements are off in {}.", own.display(), rules.display());
+    }
     let (year, day) = year_and_day(day);
-    eprintln!(
+    say!(
         "{} is in year {year}, on day {day}. Join it at {}, {who}. Ctrl+C saves and stops it.",
         file.display(),
         host.address
     );
     let most = settings.max_players.map_or("any number of".into(), |most| format!("up to {most}"));
-    eprintln!("It takes {most} players at once. Change that in {}, and start it again.", settings_file.display());
-    // The same.
+    say!("It takes {most} players at once. Change that in {}, and start it again.", settings_file.display());
+    // Players can do without this too.
     match ask::serve(settings.ask_port, host.asker()) {
-        Ok(()) => eprintln!("On this machine, `taiga-server animals` tells what lives in it."),
-        Err(error) => eprintln!("Couldn't open port {} for `taiga-server animals`: {error}", settings.ask_port),
+        Ok(()) => say!("On this machine, `taiga-server animals` tells what lives in it."),
+        Err(error) => say!("Couldn't open port {} for `taiga-server animals`: {error}", settings.ask_port),
     }
     if let Some(left) = opens.and_then(|at| opening::left(at, SystemTime::now())) {
-        eprintln!("It opens in {}. Until then, whoever joins waits.", countdown(left));
+        say!("It opens in {}. Until then, whoever joins waits.", countdown(left));
     }
     host.wait().map_err(|error| format!("couldn't save: {error}"))?;
-    eprintln!("Saved.");
+    say!("Saved.");
     Ok(())
 }
 
@@ -204,18 +212,18 @@ fn main() {
             // Whoever reads it may have seen enough, like `head`.
             Ok(answer) => drop(std::io::stdout().write_all(answer.as_bytes())),
             Err(error) => {
-                eprintln!("{error}");
+                say!("{error}");
                 std::process::exit(1);
             }
         }
         return;
     }
     let Some(options) = Options::parse(&args) else {
-        eprintln!("{USAGE}");
+        say!("{USAGE}");
         std::process::exit(2);
     };
     if let Err(error) = run(options) {
-        eprintln!("{error}");
+        say!("{error}");
         std::process::exit(1);
     }
 }
@@ -258,10 +266,10 @@ mod tests {
             file: Some("a.taiga".into()),
             settings: Some("b.json".into()),
             seed: Some(7),
-            rules: Rules { cheats: true, hardcore: true },
+            rules: Rules { cheats: true, hardcore: true, advancements: true },
             ticks: true,
         };
-        assert_eq!(parse("--hardcore a.taiga --settings b.json --cheats --ticks --seed 7"), Some(all));
+        assert_eq!(parse("--hardcore a.taiga --settings b.json --cheats --advancements --ticks --seed 7"), Some(all));
         assert!(
             ["--seed", "--seed x", "--settings", "--password owl", "a.taiga b.taiga", "--help"]
                 .iter()

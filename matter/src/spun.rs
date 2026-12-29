@@ -34,6 +34,9 @@ impl Block {
         if let Some(on) = self.antlers() {
             return Block::antlers_on(spin(on, turns));
         }
+        if let Some(on) = self.tooth() {
+            return Block::tooth_on(spin(on, turns));
+        }
         if self.is_sign() {
             return self.sign_spun(turns);
         }

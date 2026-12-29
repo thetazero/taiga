@@ -211,6 +211,7 @@ layers! {
     Hive,
     Comb,
     Molten,
+    PaleGlow,
     ClayBricks,
     StoneBricks,
     Glass,
@@ -225,6 +226,8 @@ layers! {
     SandyLichenSide,
     /// Fired clay, of pots.
     Earthenware,
+    CastSide,
+    RetortSide,
     Wax,
     Tallow,
     PinePlanks,
@@ -469,10 +472,14 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         Block::Rug => RugFur,
         _ if block.is_antlers() => Antler,
+        // As in its mouth.
+        _ if block.is_tooth() => DragonBelly,
         _ if block.turner().is_some() => SpruceBark,
         _ if block.is_beehive() => Planks,
-        Block::Cast => Clay,
+        Block::Cast => pick(Clay, CastSide, Clay),
+        Block::Retort => pick(Earthenware, RetortSide, Earthenware),
         Block::Pot => Earthenware,
+        Block::PaleLantern => Stone,
         _ if block.bed().is_some() => Blanket,
         _ if block.is_animal_bed() => Straw,
         Block::Campfire => Campfire,
@@ -626,6 +633,8 @@ pub const EMBERS: u16 = Embers as u16;
 pub const COALS: u16 = Coals as u16;
 /// Metal, which glows too.
 pub const MOLTEN: u16 = Molten as u16;
+/// What shines in pale lanterns.
+pub const PALE_GLOW: u16 = PaleGlow as u16;
 /// Burnt wood.
 pub const CHAR: u16 = Char as u16;
 
@@ -773,6 +782,7 @@ pub fn metal(metal: Metal) -> u16 {
 pub fn spear_head(spear: Item) -> u16 {
     match spear {
         Item::Tool(_, metal) => metal_layer(metal) as u16,
+        Item::ToothSpear => DragonBelly as u16,
         _ => Stone as u16,
     }
 }
@@ -1016,6 +1026,14 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Block(Block::Antlers),
         ["t t  t t", "ttt  ttt", "tMt  tMt", "ttt  ttt", " tMttMt ", "  MccM  ", "   cc   ", ""],
     ),
+    (
+        Item::Block(Block::DragonTooth),
+        ["     W  ", "    WW  ", "   WW   ", "   WWS  ", "  WWWS  ", "  WWWS  ", "  WWWS  ", "  cccs  "],
+    ),
+    (
+        Item::ToothSpear,
+        ["      WW", "     WWW", "    SWW ", "    bS  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+    ),
     (Item::Saddle, ["", " h    hh", " HhhhHH ", " HHHHHH ", " hHHHHh ", "  HHHH  ", "  h  h  ", "  bb bb "]),
     (Item::Fat, ["", "   WWW  ", "  WWcWW ", " WcWWWWc", " WWWWcWc", "  cWWWc ", "   ccc  ", ""]),
     (Item::Bone, ["     WW ", "     WWW", "    WWWW", "   Wc W ", " W Wc   ", "WWWc    ", "WWWW    ", " cW     "]),
@@ -1052,6 +1070,10 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (Item::Sauerkraut, ["", "", "", "   cC   ", "  cCcWc ", " CccCcCc", "cCWccCcc", " cCccCc "]),
     (Item::UnfiredPot, ["", "  9999  ", "   88   ", "  8888  ", " 888889 ", " 888889 ", "  8899  ", ""]),
     (Item::Block(Block::Pot), ["", "  HkkH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
+    (
+        Item::Block(Block::PaleLantern),
+        ["   ss   ", " SSSSSS ", " S?W??S ", " S????S ", " S?W??S ", " S????S ", " ssssss ", ""],
+    ),
     (Item::Milk(Vessel::Pot), ["", "  HWWH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (
         Item::Block(Block::Rails),
@@ -1458,6 +1480,8 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         // Wet clay.
         b'8' => [142, 98, 80],
         b'9' => [110, 74, 60],
+        // Pale light.
+        b'?' => [186, 216, 250],
         // Steel.
         b'+' => [122, 146, 178],
         b'-' => [74, 92, 118],
@@ -2131,6 +2155,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             f if f < 0.65 => [255, 158, 44],
             _ => [246, 122, 28],
         },
+        PaleGlow => match fine {
+            f if f < 0.25 => [255, 255, 255],
+            f if f < 0.7 => [228, 240, 255],
+            _ => [196, 222, 250],
+        },
         Linen => rough([214, 204, 178], 0.05),
         Wax => rough([226, 190, 112], 0.06),
         Tallow => rough([222, 216, 198], 0.05),
@@ -2367,6 +2396,29 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             }
         }
         Earthenware => rough([158, 94, 52], 0.1),
+        CastSide => {
+            // A mold in two halves, held together at the corners, with a mouth.
+            let (across, down) = ((x as f32 - 7.5).abs(), (y as f32 - 7.5).abs());
+            let edge = across.max(down);
+            match () {
+                _ if across < 3.0 && down < 1.0 => rough([38, 28, 24], 0.1),
+                _ if across < 4.0 && down < 2.0 => rough([112, 84, 66], 0.05),
+                _ if down < 1.0 => rough([100, 76, 60], 0.05),
+                _ if edge > 7.0 => rough([116, 88, 69], 0.05),
+                _ => rough([148, 116, 93], 0.05),
+            }
+        }
+        RetortSide => {
+            // A round lid, with a knob in its middle.
+            let from_middle = (x as f32 - 7.5).hypot(y as f32 - 7.5);
+            match from_middle {
+                d if d < 1.6 => rough([196, 128, 78], 0.06),
+                d if d < 2.6 => rough([112, 64, 36], 0.08),
+                d if d < 5.4 => rough([174, 106, 60], 0.08),
+                d if d < 6.4 => rough([92, 52, 30], 0.08),
+                _ => rough([158, 94, 52], 0.1),
+            }
+        }
         Copper => rough(metal_colors(Metal::Copper)[1], 0.08),
         Iron => rough(metal_colors(Metal::Iron)[1], 0.08),
         Steel => rough(metal_colors(Metal::Steel)[1], 0.08),

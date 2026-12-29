@@ -15,7 +15,7 @@ use crate::globe;
 use crate::gpu_times::GpuTimes;
 use crate::graphics::Graphics;
 use crate::hud;
-use crate::light::{self, Lights};
+use crate::light::{self, Level, Lights};
 use crate::map::{self, Cartographer};
 use crate::menu::Menu;
 use crate::mesh::{FACES, Mesh, Neighborhood, Vertex};
@@ -177,9 +177,9 @@ pub struct Camera {
     pub precipitation: Precipitation,
     pub flames: Vec<Vertex>,
     pub smoke: Vec<Vertex>,
-    /// How thick smoke is where the eye is, 0 to 1, and how much firelight there is.
+    /// How thick smoke is where the eye is, 0 to 1, and how much light there is.
     pub in_smoke: f32,
-    pub firelight: f32,
+    pub light: Level,
     /// Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at their eyes.
     pub torches: [Vec4; friends::TORCHES],
     /// Other players, animals, and what those throw.
@@ -255,7 +255,7 @@ impl Camera {
             flames: flames::paint(sim, &view, t),
             smoke: smoke::paint(sim, lights, &flow.warm, &view, t),
             in_smoke: sim.heat.smoke_at(p),
-            firelight: lights.at(eye).fire,
+            light: lights.at(eye),
             torches: friends::torches(sim, seen_from, playing, t),
             creatures: [friends::paint(sim, lights, &view, t), dragons::bolts(sim, lights, t)].concat(),
             names: friends::names(sim, seen_from, t)
@@ -419,7 +419,7 @@ struct Globals {
     /// The color of a clear sky, low and high, and which way the sun is along x and z.
     horizon: Vec4,
     zenith: Vec4,
-    /// The color of a sunrise or sunset.
+    /// The color of a sunrise or sunset, and how much pale light there is where the eye is.
     glow: Vec4,
     /// How bright northern lights are, how far along they are, and from where up to where clouds are.
     aurora: Vec4,
@@ -989,7 +989,7 @@ impl Renderer {
                 textures::SHEDDING.into(),
             ],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
-            breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
+            breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.light.fire),
             season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING[0]), snows, camera.clouds),
             weather_corner: camera.weather.corner.xz().extend(camera.weather.drift.x).extend(camera.weather.drift.y),
             cover_corner: self.cover.corner().extend(textures::THIN_ICE.into()).extend(0.0),
@@ -1009,7 +1009,7 @@ impl Renderer {
             pole: taiga_sim::sun::pole().extend(camera.sky.turn),
             horizon: camera.sky.horizon.extend(camera.sky.sun_side().x),
             zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
-            glow: camera.sky.glow.extend(0.0),
+            glow: camera.sky.glow.extend(camera.light.pale),
             wind: Vec4::new(camera.wind.length(), camera.doors.len().min(DOORS) as f32, camera.wind.x, camera.wind.y),
             gusts: camera.gusts,
             doors: std::array::from_fn(|i| {

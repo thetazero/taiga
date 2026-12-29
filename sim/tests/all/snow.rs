@@ -231,7 +231,6 @@ fn lies_around_what_stands_in_it() {
         Block::OpenTrapdoor,
         Block::Campfire,
         Block::Mill,
-        Block::Cast,
         Block::Pot,
         Block::BlueberryBush,
         Block::RaspberryBush,

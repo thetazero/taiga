@@ -5,6 +5,7 @@ use crate::players::PlayerId;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
+use taiga_say::say;
 
 /// Who's on it now. All copies are of the same one.
 #[derive(Clone)]
@@ -56,9 +57,9 @@ impl Whitelist {
 
     fn take_in(&mut self, text: String) {
         let (all, unclear) = parse(&text);
-        eprintln!("On the whitelist: {}.", all.len());
+        say!("On the whitelist: {}.", all.len());
         for line in unclear {
-            eprintln!("Line {line} of the whitelist doesn't start with an ID, so it lets nobody in.");
+            say!("Line {line} of the whitelist doesn't start with an ID, so it lets nobody in.");
         }
         if let Ok(mut listed) = self.listed.0.write() {
             *listed = all;

@@ -2773,7 +2773,9 @@ mod tests {
 
     #[test]
     fn what_someone_earns_is_told_to_all_and_their_stats_to_them() {
-        let mut party = Party::of_two(calm(), 0.05, 0.0);
+        let mut sim = calm();
+        sim.rules.advancements = true;
+        let mut party = Party::of_two(sim, 0.05, 0.0);
         party.play(0.5);
         party.all.iter_mut().for_each(|friend| drop(friend.client.said()));
         party.server.sim.as_player(PlayerId(1), |sim| sim.stats.add_of(Stat::Smelted, "copper ingot", 1.0));

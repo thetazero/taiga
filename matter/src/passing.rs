@@ -41,9 +41,12 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.is_water() => (0.6, WATER_MASS),
         _ if block.is_any_ice() => (ICE_CONDUCTIVITY, 25.0 * f32::from(block.ice_layers().unwrap_or(8))),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
+        // As clay, but thin, so that they heat up a lot faster than the walls of a forge.
+        Block::Cast | Block::Retort => (0.15, 12.0),
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
         _ if block.turner().is_some() || block.in_engine() => return None,
-        Block::Stump | Block::Branches | Block::Mill | Block::PineRoots | Block::LarchRoots => return None,
+        Block::Stump | Block::Branches | Block::PineRoots | Block::LarchRoots => return None,
+        Block::Pot | Block::PaleLantern => return None,
         _ if block.is_beehive() || block.is_chair() || block.has_slots() => return None,
         _ if block.is_log() => (0.22, 100.0),
         _ if block.is_stairs() => return find_material(block.whole()),
@@ -123,10 +126,10 @@ mod tests {
     }
 
     #[test]
-    fn only_clay_keeps_heat_in_better_than_thatch() {
+    fn only_what_is_of_clay_keeps_heat_in_better_than_thatch() {
         let keeps = |block| material(block).map_or(0.0, Material::resistance);
         let better = Block::ALL.iter().copied().filter(|&b| keeps(b) > keeps(Block::Thatch));
-        assert_eq!(better.collect::<Vec<_>>(), [Block::Clay]);
+        assert_eq!(better.collect::<Vec<_>>(), [Block::Clay, Block::Cast, Block::Retort]);
         for (thatch, planks) in [(Block::ThatchStairs, Block::Stairs), (Block::ThatchSlab, Block::Slab)] {
             assert!(keeps(thatch) > 1.3 * keeps(planks), "{thatch:?}");
         }

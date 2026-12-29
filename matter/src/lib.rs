@@ -18,6 +18,7 @@ pub mod crops;
 pub mod dark;
 pub mod digging;
 pub mod driving;
+pub mod embers;
 pub mod engines;
 pub mod feeding;
 pub mod flowers;
@@ -51,6 +52,7 @@ pub mod small;
 pub mod spun;
 pub mod swimming;
 pub mod tables;
+pub mod teeth;
 pub mod torches;
 pub mod torus;
 pub mod trapdoors;
@@ -81,7 +83,7 @@ pub const DAY: f64 = 16.0 * 60.0;
 /// How long before a fire's fuel runs out it starts to fade, and how long its coals last after that, in seconds.
 pub const FADES: f32 = 30.0;
 pub const COALS: f32 = 60.0;
-/// The heat that a fire gives off, per second.
+/// The heat that a burning campfire gets from its wood, per second. How that makes it hot is in `embers.rs`.
 pub const FIRE_HEAT: f32 = 700.0;
 /// The four cells beside one.
 pub const FLAT_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];

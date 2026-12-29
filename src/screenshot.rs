@@ -488,6 +488,7 @@ impl Options {
                 }
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
+                "--how" => options.book.picture(Item::named(value)?)?,
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
                 // Like `Iris Xe,RTX 3050`.
                 "--missed-card" => {
@@ -572,9 +573,10 @@ impl Options {
                         }
                         "inventory" => Screen::Inventory(Open::default()),
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO, Settings::default())),
-                        "feats" => Screen::Feats(staging::some_feats()),
+                        "feats" => Screen::Feats(staging::some_feats(true)),
+                        "only-stats" => Screen::Feats(staging::some_feats(false)),
                         "stats" => {
-                            let mut page = staging::some_feats();
+                            let mut page = staging::some_feats(true);
                             page.choose_stats();
                             Screen::Feats(page)
                         }
@@ -1379,8 +1381,10 @@ pub fn take(options: &mut Options) {
         if let Some(i) = options.edit_waypoint {
             map.edit(i);
         }
-        map.bed = sim.bed();
         sim.finish_map();
+        // A new world only has them once it's set up to be played.
+        sim.settle_dragons();
+        Map::ASKS.iter().for_each(|question| map.learn(&sim.answer(question)));
         while !viewer.renderer.update_map(map, &viewer.seen) {
             for question in viewer.renderer.ask(&viewer.seen) {
                 viewer.renderer.learn(&sim.answer(&question));
