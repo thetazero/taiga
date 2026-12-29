@@ -1400,7 +1400,7 @@ mod tests {
     /// The land around a lake in a world with numbers, where all of a region's bank is this many blocks, and so many beavers
     /// live by the lodge.
     fn lake_with_bank(count: usize, bank: usize) -> (Sim, usize) {
-        let mut sim = lake(12.5, 0);
+        let mut sim = lake(1.5, 0);
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
         beavers(&mut sim, count);
         let at = sim.animals.ecology.lodges.places[0].xz();
@@ -1429,7 +1429,7 @@ mod tests {
 
     #[test]
     fn beavers_that_become_real_have_a_lodge_as_if_they_had_long_lived_there() {
-        let mut sim = lake(12.5, 0);
+        let mut sim = lake(1.5, 0);
         assert!(lodges(&mut sim).is_empty(), "nobody lives there");
         beavers(&mut sim, 3);
         // As if the land loads again: what was known of it went with it, or they'd build one.
@@ -1676,44 +1676,36 @@ mod tests {
     }
 
     #[test]
-    fn a_log_adds_a_block_and_a_meal_takes_one_until_there_are_none() {
-        let mut sim = lake(12.5, 1);
+    fn a_beaver_eats_from_the_pile_only_once_none_of_a_block_is_wasted() {
+        assert!(!eats_from_pile(1.0) && !eats_from_pile(HUNGRY) && eats_from_pile(RESTLESS));
+    }
+
+    #[test]
+    fn a_log_adds_a_block_to_a_pile_and_a_meal_takes_one() {
+        let mut sim = lake(1.5, 1);
         sim.world.lay(&sim.animals.ecology.lodges.all[0], 0);
         let mut beaver = sim.animals.all[0].clone();
+        beaver.food = RESTLESS;
+        let wants = |sim: &Sim, beaver: &Animal| sim.wants_from_pile(beaver, &sim.animals.ecology.lodges.all[0]);
+        assert!(!wants(&sim, &beaver), "there's none");
         for pile in 1..=2 {
             beaver.carries = Some(Block::BirchLog);
             sim.store_log(&mut beaver, 0);
             assert_eq!((beaver.carries, branches(&sim)), (None, pile));
         }
+        assert!(wants(&sim, &beaver));
+        beaver.food = HUNGRY;
+        assert!(!wants(&sim, &beaver));
         for (pile, eats) in [(1, true), (0, true), (0, false)] {
             let eaten = sim.world.eat_branches(&sim.animals.ecology.lodges.all[0]).kcal();
             assert_eq!((eaten, branches(&sim)), (if eats { BRANCHES_FEED } else { 0.0 }, pile));
         }
-    }
-
-    #[test]
-    fn a_log_that_a_full_pile_has_no_room_for_isnt_lost() {
-        let mut sim = lake(12.5, 1);
+        // What a full one has no room for isn't lost.
         sim.world.lay(&sim.animals.ecology.lodges.all[0], BIGGEST_PILE);
-        let (mut beaver, before) = (sim.animals.all[0].clone(), branches(&sim));
+        let before = branches(&sim);
         beaver.carries = Some(Block::BirchLog);
         sim.store_log(&mut beaver, 0);
         assert_eq!((beaver.carries, branches(&sim), sim.drops.len()), (None, before, 1));
-    }
-
-    #[test]
-    fn a_beaver_eats_from_the_pile_only_once_none_of_a_block_is_wasted() {
-        assert!(!eats_from_pile(1.0) && !eats_from_pile(HUNGRY) && eats_from_pile(RESTLESS));
-        let mut sim = lake(12.5, 1);
-        sim.world.lay(&sim.animals.ecology.lodges.all[0], 1);
-        let mut beaver = sim.animals.all[0].clone();
-        let wants = |sim: &Sim, beaver: &Animal| sim.wants_from_pile(beaver, &sim.animals.ecology.lodges.all[0]);
-        beaver.food = HUNGRY;
-        assert!(!wants(&sim, &beaver));
-        beaver.food = RESTLESS;
-        assert!(wants(&sim, &beaver));
-        sim.world.lay(&sim.animals.ecology.lodges.all[0], 0);
-        assert!(!wants(&sim, &beaver), "there's none");
     }
 
     #[test]
@@ -1734,57 +1726,51 @@ mod tests {
     }
 
     #[test]
-    fn as_land_loads_whole_blocks_of_the_bank_get_to_the_pile_and_back_as_it_unloads() {
+    fn the_bank_is_on_the_pile_while_its_land_is_loaded() {
         let (mut sim, region) = lake_with_bank(2, 4);
         assert_eq!((branches(&sim), banked(&sim, region)), (4, 0.0));
+        let saved = sim.saved_numbers().expect("it has numbers");
+        assert_eq!(saved.regions[region].bank, Some(4.0), "a save has what's on piles");
+        // A player takes one.
+        let first = lodges(&mut sim)[0].stack[0];
+        sim.world.set(first, Block::Water);
         go_and_come_back(&mut sim, |sim| {
-            assert_eq!((banked(sim, region), sim.world.on_pile(&sim.animals.ecology.lodges.all[0])), (4.0, 0));
+            assert_eq!((banked(sim, region), sim.world.on_pile(&sim.animals.ecology.lodges.all[0])), (3.0, 0));
             // They ate most of it.
             sim.populations.regions_mut().unwrap().empty_bank(region);
             sim.populations.regions_mut().unwrap().add_to_bank(region, 1);
         });
         assert_eq!((branches(&sim), banked(&sim, region)), (1, 0.0));
-    }
-
-    #[test]
-    fn what_a_player_takes_off_a_pile_is_gone_from_the_bank() {
-        let (mut sim, region) = lake_with_bank(2, 4);
-        let first = lodges(&mut sim)[0].stack[0];
-        sim.world.set(first, Block::Water);
-        go_and_come_back(&mut sim, |sim| assert_eq!(banked(sim, region), 3.0));
-        assert_eq!((branches(&sim), banked(&sim, region)), (3, 0.0));
-    }
-
-    #[test]
-    fn a_pile_that_nobody_lives_by_anymore_stays_in_the_bank() {
-        let (mut sim, region) = lake_with_bank(1, 2);
-        go_and_come_back(&mut sim, |sim| sim.animals.all.clear());
-        assert_eq!((branches(&sim), banked(&sim, region)), (0, 2.0));
-    }
-
-    #[test]
-    fn those_without_a_pile_leave_their_share_in_the_bank() {
-        let (mut sim, region) = lake_with_bank(1, 4);
-        let far = sim.animals.all[0].pos.xz();
+        let near = sim.animals.all[0].pos.xz();
         go_and_come_back(&mut sim, |sim| {
-            // On the same shore, but too far from the lodge.
+            sim.populations.regions_mut().unwrap().add_to_bank(region, 3);
+            // Only one lives by it now. Another is on the same shore, but too far from the lodge.
             let regions = sim.populations.regions().unwrap();
             let ways = (0..64).map(|i| Vec2::from_angle(i as f32 / 10.0) * (HOME + 2.0));
-            let at = ways.map(|way| far + way).find(|at| regions.bank_at(*at) == Some(region)).expect("there's one");
-            sim.animals.all.push(Animal::at(Kind::Beaver, at.with_y(65.0)));
+            let at = ways.map(|way| near + way).find(|at| regions.bank_at(*at) == Some(region)).expect("there's one");
+            sim.animals.all[1] = Animal::at(Kind::Beaver, at.with_y(65.0));
         });
-        assert_eq!((branches(&sim), banked(&sim, region)), (2, 2.0));
+        assert_eq!((branches(&sim), banked(&sim, region)), (2, 2.0), "those without a pile leave their share");
+        go_and_come_back(&mut sim, |sim| sim.animals.all.clear());
+        assert_eq!((branches(&sim), banked(&sim, region)), (0, 4.0), "nobody lives by it anymore");
     }
 
     #[test]
-    fn a_beaver_whose_lodge_isnt_loaded_yet_eats_from_the_bank_and_adds_to_it() {
-        let (mut sim, region) = lake_with_bank(1, 2);
-        sim.give_back(0);
+    fn beavers_whose_lodge_isnt_loaded_use_the_bank() {
+        let (mut sim, region) = lake_with_bank(1, 1);
         let mut beaver = sim.animals.all[0].clone();
+        let at = beaver.pos.xz();
+        assert_eq!(sim.bank_from_afar(at), None, "it has a pile");
+        // A log that leaves loaded land with its beaver.
+        sim.bank_log(0);
+        assert_eq!((branches(&sim), banked(&sim, region)), (2, 0.0), "its pile is still there");
+        sim.give_back(0);
+        sim.bank_log(0);
+        assert_eq!(banked(&sim, region), 3.0);
         beaver.carries = Some(Block::BirchLog);
         sim.store_log(&mut beaver, 0);
-        assert_eq!((beaver.carries, banked(&sim, region)), (None, 3.0));
-        for (food, bank) in [(1.0, 3.0), (0.3, 2.0), (0.3, 1.0), (0.3, 0.0)] {
+        assert_eq!((beaver.carries, banked(&sim, region)), (None, 4.0));
+        for (food, bank) in [(1.0, 4.0), (0.3, 3.0), (0.3, 2.0), (0.3, 1.0), (0.3, 0.0)] {
             beaver.food = food;
             sim.eat_from_afar(&mut beaver);
             assert_eq!(banked(&sim, region), bank);
@@ -1793,34 +1779,11 @@ mod tests {
         beaver.food = 0.3;
         sim.eat_from_afar(&mut beaver);
         assert_eq!(beaver.food, 0.3, "there's none left");
-    }
-
-    #[test]
-    fn only_where_its_known_that_theres_no_lodge_can_beavers_not_use_the_bank() {
-        let (mut sim, region) = lake_with_bank(1, 2);
-        let at = sim.animals.all[0].pos.xz();
-        assert_eq!(sim.bank_from_afar(at), None, "it has a pile");
+        // Nor do they where it's known that there's no lodge.
         sim.animals.ecology.lodges.all.clear();
         assert_eq!(sim.bank_from_afar(at).is_some(), !sim.animals.ecology.lodges.is_known_around(at));
         sim.animals.ecology.lodges.squares.clear();
         assert_eq!(sim.bank_from_afar(at), Some(region));
-    }
-
-    #[test]
-    fn a_save_has_what_is_on_piles_in_the_bank() {
-        let (sim, region) = lake_with_bank(2, 4);
-        let saved = sim.saved_numbers().expect("it has numbers");
-        assert_eq!((saved.regions[region].bank, branches(&sim)), (Some(4.0), 4));
-    }
-
-    #[test]
-    fn a_log_that_leaves_loaded_land_with_its_beaver_is_banked() {
-        let (mut sim, region) = lake_with_bank(1, 1);
-        sim.bank_log(0);
-        assert_eq!((branches(&sim), banked(&sim, region)), (2, 0.0), "its pile is still there");
-        sim.give_back(0);
-        sim.bank_log(0);
-        assert_eq!(banked(&sim, region), 3.0);
     }
 
     #[test]
