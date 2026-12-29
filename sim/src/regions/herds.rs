@@ -304,13 +304,25 @@ impl Regions {
         if habits(kind).long == 0 {
             return false;
         }
-        let Some(way) = self.way_south(kind, self.herds[i].at() as u32) else { return false };
-        let spot = self.find_spot(kind, way[way.len() - 1] as usize);
+        let Herd { route, along, .. } = &self.herds[i];
+        // If its own way leads to one, it only goes on along that.
+        let ahead = (along + 1..route.len()).find(|&n| !self.loaded.contains_key(&(route[n] as usize)));
+        let way = if ahead.is_none() { self.way_south(kind, route[*along]) } else { None };
+        // Those of it that are numbers go too.
+        self.size_herds();
         let herd = &mut self.herds[i];
-        herd.route.truncate(herd.along + 1);
-        herd.route.extend(&way);
-        herd.along = herd.route.len() - 1;
-        herd.from = std::mem::replace(&mut herd.spot, spot);
+        match (ahead, way) {
+            (Some(ahead), _) => herd.along = ahead,
+            (None, Some(way)) => {
+                herd.route.truncate(herd.along + 1);
+                herd.route.extend(&way);
+                herd.along = herd.route.len() - 1;
+            }
+            (None, None) => return false,
+        }
+        let spot = self.find_spot(kind, self.herds[i].at());
+        self.herds[i].from = std::mem::replace(&mut self.herds[i].spot, spot);
+        self.count_herds();
         true
     }
 
@@ -321,6 +333,7 @@ impl Regions {
         let kind = self.herds[i].kind;
         let region = self.region_near(kind, here)? as u32;
         let is_all = !others && self.herds[i].size < NONE_LEFT;
+        let is_home = self.is_high_enough(kind, region as usize);
         let (i, tag) = if is_all {
             (i, tag)
         } else {
@@ -333,6 +346,8 @@ impl Regions {
         // It still has the rest of its way before it, if this is on that.
         match herd.route.iter().position(|r| *r == region) {
             Some(along) => herd.along = along,
+            // Sheep that strayed from their mountains still live there.
+            None if !is_home => {}
             None => (herd.route, herd.along) = (vec![region], 0),
         }
         (herd.spot, herd.from) = (index(pos.x, pos.z), index(pos.x, pos.z));
@@ -805,8 +820,18 @@ mod tests {
         let herd = &world.herds[0];
         assert_eq!((herd.at(), &herd.route[..]), (200, &[0, 100, 200][..]));
         assert_eq!(world.land_of(DEER, herd.spot), Some(200));
+        // Those that are numbers are still there after that.
+        assert_eq!([0, 200].map(|region| world.all[region].count(DEER)), [0.0, 10.0]);
+        world.size_herds();
+        assert_eq!(world.herds[0].size, 10.0);
+        // It keeps the rest of its way.
+        (world.herds[0].route, world.herds[0].along) = (vec![0, 100, 200, 300], 0);
+        world.count_herds();
+        assert!(world.go_south(tag));
+        assert_eq!((world.herds[0].at(), world.herds[0].route.len()), (200, 4));
         // From the southern end there's no way on.
         (world.herds[0].route, world.herds[0].along) = (vec![1900], 0);
+        world.count_herds();
         assert!(!world.go_south(tag) && world.herds[0].at() == 1900);
         world.add_herd(SHEEP, 0, 10.0);
         assert!(!world.go_south(world.herds[1].tag), "sheep stay in their mountains");
@@ -817,6 +842,7 @@ mod tests {
         let mut world = strip(10.0);
         let tag = world.herds[0].tag;
         (world.herds[0].route, world.herds[0].along, world.herds[0].here) = (vec![0, 100, 200], 2, 5);
+        world.count_herds();
         let here = middle(index(3, SIDE + 3));
         let new = world.settle(tag, 5, false, here).unwrap();
         let of = |world: &Regions, tag| world.herds.iter().find(|h| h.tag == tag).cloned().unwrap();

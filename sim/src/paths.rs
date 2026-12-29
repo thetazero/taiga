@@ -883,10 +883,10 @@ impl World {
     /// Whether each at some points has no way on foot to where loaded land ends, and how many areas were looked at.
     pub(crate) fn are_shut_in(&self, gait: &Gait, all: &[Point]) -> (Vec<bool>, usize) {
         let ground = Ground::new(self, gait);
-        let areas: Vec<_> = all.iter().map(|p| ground.treads.area(ground.start(*p, 0.0)?)).collect();
+        let areas: Vec<_> = all.iter().map(|p| ground.treads.area(ground.start(*p, STANDS)?)).collect();
         let (shut, looked) = self.shut_in(gait, areas.iter().flatten().copied(), MOST_AREAS_FAR);
-        // Who is nowhere to walk from doesn't get anywhere either.
-        (areas.iter().map(|area| area.is_none_or(|area| shut.contains(&area))).collect(), looked)
+        // Who's in the air may still land where there's a way.
+        (areas.iter().map(|area| area.is_some_and(|area| shut.contains(&area))).collect(), looked)
     }
 
     /// Where something stands, floats or is about to land: the cell that others go to.

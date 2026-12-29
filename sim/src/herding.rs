@@ -85,7 +85,7 @@ impl Headway {
             // It may have fled far from there.
             (self.nearest, self.since) = (far, ticks);
         }
-        if ((ticks - self.since) as f32) < HELD_UP * crate::TICK_RATE {
+        if !self.is_held_up(ticks) {
             return false;
         }
         let looked = if self.went_around { Some(None) } else { looks(self.spot) };
@@ -95,6 +95,10 @@ impl Headway {
         self.around.reverse();
         (self.nearest, self.since, self.went_around) = (f32::INFINITY, ticks, true);
         gives_up
+    }
+
+    fn is_held_up(&self, ticks: u32) -> bool {
+        (ticks - self.since) as f32 >= HELD_UP * crate::TICK_RATE
     }
 
     fn goal(&self) -> Flat {
@@ -248,6 +252,11 @@ impl Sim {
                     self.animals.looks.set(self.animals.looks.get() + looked);
                     Some(way)
                 };
+                // To give up takes a look at who's stuck, so that's for one at a time too, and it waits until it can.
+                let busy = self.have_looked_enough() || self.world.awaits_footing() || !lost.is_empty();
+                if headway.went_around && headway.is_held_up(ticks) && busy {
+                    return headway;
+                }
                 if headway.go_on(middle.xz(), room, (2 * rest > all.len(), ticks), looks) {
                     lost.push(tag);
                 }
@@ -301,6 +310,10 @@ impl Sim {
     /// Herds go on from where they are once there's too little left to eat, to where there's more. Hungry ones don't look
     /// around here any longer, wherever they are: they walk off south.
     pub(crate) fn move_herds_on(&mut self) {
+        // Those that are left wouldn't tell how the herd fares.
+        if self.animals.are_aside() {
+            return;
+        }
         let mut herds: HashMap<u32, Hunger> = HashMap::default();
         for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
             if let Some(tag) = animal.herd {
