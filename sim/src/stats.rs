@@ -109,7 +109,8 @@ impl Stat {
             // By the block, as an item may have the same name, like mushrooms.
             // Litter is picked up, not dug.
             By::Item if self == Self::Dug => is_plain_block(name) && !Block::named(name).is_some_and(Block::is_litter),
-            By::Item => Item::named(name).is_some_and(|item| match (self, item) {
+            // Not by a name that it once had, as it isn't counted by that.
+            By::Item => Item::named(name).filter(|item| item.name() == name).is_some_and(|item| match (self, item) {
                 (Self::Placed, _) => {
                     let is_other =
                         matches!(item, Item::Rock | Item::Stick | Item::Keel) || SledKind::of(item).is_some();
@@ -416,6 +417,7 @@ mod tests {
             (Stat::Smelted, "iron ingot", "stick"),
             (Stat::Crafted, "bow", "rotten food"),
             (Stat::Eaten, "flatbread", "saddle"),
+            (Stat::Eaten, "medium raw meat", "raw meat"),
             (Stat::Caught, "pike", "bear"),
             (Stat::Tamed, "wolf", "pike"),
         ] {
