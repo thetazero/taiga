@@ -5,7 +5,7 @@ use std::process::Command;
 
 /// What decides how a world goes on, and what's sent to players: this crate, and those of ours that it's built on. Not
 /// `metrics`, which only counts.
-const SOURCES: [&str; 4] = ["src", "../climate/src", "../matter/src", "../worldgen/src"];
+const SOURCES: [&str; 5] = ["src", "../chunks/src", "../climate/src", "../matter/src", "../worldgen/src"];
 
 fn sources(folder: &Path, all: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(folder).expect("there are sources").flatten() {
