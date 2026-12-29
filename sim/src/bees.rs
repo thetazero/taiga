@@ -282,9 +282,9 @@ impl World {
 }
 
 /// Whether the flowers near a hive are counted now: once its land is loaded, and then every `COUNT` turns, also if there were none.
-/// That takes long. While animals live `alone`, more time than that goes by from one step to the next, so it's in each.
-fn counts_flowers(turn: u32, was_counted: bool, alone: bool) -> bool {
-    alone || !was_counted || turn.is_multiple_of(COUNT)
+/// That takes long.
+fn counts_flowers(turn: u32, was_counted: bool) -> bool {
+    !was_counted || turn.is_multiple_of(COUNT)
 }
 
 /// How many flowers a hive has near, as far as that's known, if so many were counted. If not all land in reach `is_there`, there
@@ -442,7 +442,7 @@ impl Sim {
         hive.shown = true;
         let is_there = self.world.is_surrounded(ChunkPos::of_block(p.x, p.z));
         // While not all that's in reach is there, there's no hurry.
-        if counts_flowers(turn, hive.counted || !is_there, self.animals.alone) {
+        if counts_flowers(turn, hive.counted || !is_there) {
             hive.counted |= is_there;
             let mut flowers = self.world.flowers_near(p);
             hive.flowers = flowers_known(flowers.len() as f32, is_there, hive);
@@ -450,7 +450,7 @@ impl Sim {
             flowers = flowers.into_iter().step_by(every).collect();
             hive.blossoms = flowers;
         }
-        let heard = !self.animals.alone && hive.out && self.far_from_players(hive.middle()) < HEARD;
+        let heard = hive.out && self.far_from_players(hive.middle()) < HEARD;
         if heard && turn.is_multiple_of(BUZZ_INTERVAL) {
             self.make_noise(Sound::Buzz, hive.middle());
         }
@@ -673,8 +673,8 @@ mod tests {
 
     #[test]
     fn flowers_are_counted_once_a_hive_is_loaded_and_then_only_in_turn() {
-        assert!(counts_flowers(1, false, false) && counts_flowers(1, true, true));
-        let counted = (0..2 * COUNT).filter(|&turn| counts_flowers(turn, true, false)).count();
+        assert!(counts_flowers(1, false));
+        let counted = (0..2 * COUNT).filter(|&turn| counts_flowers(turn, true)).count();
         assert_eq!(counted, 2);
     }
 

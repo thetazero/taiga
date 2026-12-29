@@ -10,7 +10,7 @@ use crate::cave_life;
 use crate::climate::{Season, season};
 use crate::damage::{Harm, Victim};
 use crate::dragons::{self, Attack, Rival, Strike};
-use crate::eating::{Larder, Mouthful, eat_alone, eat_prey, eat_unseen};
+use crate::eating::{Larder, Mouthful, eat_prey, eat_unseen};
 use crate::ecology::{Around, Ecology, HUNGRY, Newborn, PECKISH, appetite, bear_is_desperate, feast, would_hunt};
 use crate::fires::Fire;
 use crate::food::Holder;
@@ -1678,8 +1678,6 @@ pub struct Animals {
     pub all: Vec<Animal>,
     /// Those that aren't in there for most of the ticks while everyone sleeps: see `doze`.
     pub(crate) aside: Vec<Animal>,
-    /// Whether nothing but them goes on, so that they can't walk to what they eat: see `alone`.
-    pub(crate) alone: bool,
     /// Whether there are others than these, and they live as populations.
     pub spawning: bool,
     pub ecology: Ecology,
@@ -1716,7 +1714,6 @@ impl Animals {
         Self {
             all: Vec::new(),
             aside: Vec::new(),
-            alone: false,
             spawning: true,
             ecology: Ecology::on(land),
             burrows: Burrows::default(),
@@ -3077,27 +3074,13 @@ impl Sim {
             let is_hunted = |p: &Someone| self.hunted_at(p.player.pos);
             let hunted = Crowd(self.those_up().filter(is_hunted).map(|p| p.player.pos.xz()).collect());
             let up = self.positions_up();
-            let Animals { all, ecology, random, alone, .. } = &mut self.animals;
-            let alone = *alone;
+            let Animals { all, ecology, .. } = &mut self.animals;
             // Eating changes these while the others look at them.
             let (world, populations) = (RefCell::new(&mut self.world), RefCell::new(&mut self.populations));
-            let random = RefCell::new(random);
             let is_loaded =
                 |p: Flat| world.borrow().chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let grows = |p: Flat, kind: Kind| populations.borrow().grows(p, kind);
-            let eat = |at: Flat, kind: Kind, wanted: f32| {
-                let populations = &mut populations.borrow_mut();
-                if alone {
-                    return eat_alone(
-                        &mut world.borrow_mut(),
-                        populations,
-                        (kind, at),
-                        wanted,
-                        &mut random.borrow_mut(),
-                    );
-                }
-                eat_unseen(populations, kind, at, wanted)
-            };
+            let eat = |at: Flat, kind: Kind, wanted: f32| eat_unseen(&mut populations.borrow_mut(), kind, at, wanted);
             let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
                 world.borrow().place_for_nest(kind, at, others, &up, false, random)
             };
@@ -3108,7 +3091,6 @@ impl Sim {
                 grows: &grows,
                 nest_place: &nest_place,
                 stored: &|lodge| world.borrow().stored(lodge),
-                alone,
             };
             let born = ecology.advance(all, &around, self.time);
             born.iter().for_each(|new| self.bear(new));

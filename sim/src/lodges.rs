@@ -765,17 +765,13 @@ impl Sim {
             .count()
     }
 
-    /// See whether there's a lodge in the next square whose land was loaded, or in all of them where only animals live on:
-    /// see `alone`.
+    /// See whether there's a lodge in the next square whose land was loaded.
     pub(crate) fn look_at_squares(&mut self) {
         // It's to be known how many live there.
-        while !self.animals.are_aside()
+        if !self.animals.are_aside()
             && let Some(square) = self.animals.ecology.lodges.unseen.pop_front()
         {
             self.look_at_square(square);
-            if !self.animals.alone {
-                return;
-            }
         }
     }
 
