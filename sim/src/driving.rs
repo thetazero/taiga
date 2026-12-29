@@ -68,7 +68,7 @@ impl Sim {
         let all: Vec<_> = turning.flat_map(of).collect();
         for (Driven { at, block, .. }, speed, passes) in all {
             if block == Block::Bellows {
-                self.blow(at, Blow { air: blows(speed), left: SETTLES + TICK });
+                self.blow(Blow::new(at, blows(speed), SETTLES + TICK));
                 if passes {
                     self.make_noise_as_loud(Sound::Pump, at.as_vec3() + 0.5, blows(speed).min(1.0));
                 }

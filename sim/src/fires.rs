@@ -311,7 +311,7 @@ mod tests {
         sim.heat_fires(1.0);
         let (before, was) = (heat(&sim), sim.fire_temperature(AT).unwrap());
         assert!((before / FIRE_HEAT - 1.0).abs() < 0.01, "{before}");
-        sim.blown.insert(AT, Blow { air: 1.0, left: SETTLES });
+        sim.blown.insert(AT, vec![Blow::new(AT - IVec3::X, 1.0, SETTLES)]);
         assert!((heat(&sim) / before - 1.0).abs() < 0.01, "it takes a while");
         sim.heat_fires(30.0);
         assert!((heat(&sim) / before / BLOWN - 1.0).abs() < 0.05, "{}", heat(&sim));

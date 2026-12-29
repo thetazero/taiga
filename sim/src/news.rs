@@ -133,7 +133,7 @@ same! {
     inventory: Inventory,
     hands: Hands,
     fires: Places<IVec3, f32>,
-    blown: Places<IVec3, crate::bellows::Blow>,
+    blown: Places<IVec3, Vec<crate::bellows::Blow>>,
     torches: Places<IVec3, torches::Placed>,
     crates: Places<IVec3, food::Stored>,
     tables: Places<IVec3, tables::Laid>,
