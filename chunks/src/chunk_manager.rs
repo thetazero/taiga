@@ -45,7 +45,7 @@ mod filed;
 mod generator;
 mod loaded;
 
-pub use filed::Filed;
+pub(crate) use filed::Filed;
 use loaded::Loaded;
 
 const GENERATOR_THREADS: usize = 3;
@@ -203,7 +203,7 @@ impl Stored {
     }
 
     /// Whether it may have such a block, which is quicker to tell than where.
-    pub fn may_have(&self, is: impl Fn(Block) -> bool) -> bool {
+    pub(crate) fn may_have(&self, is: impl Fn(Block) -> bool) -> bool {
         match self {
             Self::Whole(_) => true,
             Self::Packed(packed) => blocks_in(&packed.bytes()).is_none_or(|blocks| blocks.into_iter().any(is)),
@@ -788,7 +788,7 @@ impl ChunkManager {
     }
 
     /// Whether it's known that there's no such chunk yet.
-    pub fn is_absent(&self, pos: &ChunkPos) -> bool {
+    pub(crate) fn is_absent(&self, pos: &ChunkPos) -> bool {
         self.absent.contains(pos)
     }
 

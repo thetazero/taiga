@@ -6,7 +6,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::LazyLock;
 use std::time::Instant;
-use taiga_chunks::metrics::{CHUNK_MAKING, CHUNK_WAIT, CHUNKS_WAITING};
+pub(crate) use taiga_chunks::metrics::{CHUNK_MAKING, CHUNK_WAIT, CHUNKS_WAITING};
 use taiga_metrics::{Counter, Gauge, Histogram, Page, Seconds};
 
 /// Where it's told, unless another port is given.

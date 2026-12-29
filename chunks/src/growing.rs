@@ -11,9 +11,9 @@ use glam::IVec3;
 pub const TREE_DAYS: f32 = 24.0;
 
 /// For how much of the time it takes to be as high as a generated young tree one is still a sapling.
-pub const IS_SAPLING: f64 = 0.5;
+pub(crate) const IS_SAPLING: f64 = 0.5;
 /// Up to how high ones that still grow are slim, in blocks. Full-grown shapes look odd on lower ones.
-pub const SLIM: i32 = 7;
+pub(crate) const SLIM: i32 = 7;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Debug)]
 pub enum Stage {
@@ -104,7 +104,7 @@ impl Growing {
     }
 
     /// How high it should be by now, if it's to be this high in the end. 0 is a sapling.
-    pub fn height_by_now(&self, seed: u32, highest: i32) -> i32 {
+    pub(crate) fn height_by_now(&self, seed: u32, highest: i32) -> i32 {
         if self.stage == Stage::Giant {
             let (starts, full) = (self.age_at(seed, Stage::Giant), self.age_at(seed, Stage::Full));
             let part = ((self.age - starts) / (giants::DONE * full - starts)).clamp(0.0, 1.0);

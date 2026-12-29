@@ -58,7 +58,7 @@ pub fn goes_about_as(a: &Within, b: &Within) -> bool {
 }
 
 /// The currents of rivers as they're planned.
-pub fn planned_within(pos: ChunkPos, runs: &[Run]) -> Within {
+pub(crate) fn planned_within(pos: ChunkPos, runs: &[Run]) -> Within {
     let corner = Vec2::new(pos.x as f32, pos.z as f32) * SIZE as f32;
     let of = |(x, z): (i32, i32)| {
         let p = corner + Vec2::new(x as f32, z as f32) + 0.5;

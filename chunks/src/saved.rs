@@ -1,11 +1,13 @@
 //! How a chunk is saved. See the top of `save` in `taiga-sim` before changing anything here: it has the rest of a save.
 
 use crate::chunk::{ChunkPos, SIZE, in_chunk};
-use crate::msgpack;
+use crate::chunk_manager::{Packed, Stored};
+use crate::{Block, msgpack};
 use glam::IVec3;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::sync::Arc;
 
 /// Of a block, an item, a kind of animal and so on.
 pub type Name = Cow<'static, str>;
@@ -130,4 +132,23 @@ pub fn within(p: IVec3) -> u32 {
 pub fn out_of(pos: ChunkPos, at: u32) -> IVec3 {
     let at = at as i32;
     IVec3::new(pos.x * SIZE + (at >> 12 & 15), (at >> 16 << 8) | (at & 255), pos.z * SIZE + (at >> 8 & 15))
+}
+
+impl Chunk {
+    /// Its blocks, if it's whole.
+    pub fn unpacked(&self) -> Option<Arc<crate::chunk::Chunk>> {
+        Some(Stored::Packed(Arc::new(Packed::of_saved(&self.blocks, &self.lakes, |_| {})?)).chunk())
+    }
+
+    /// The name of the block that's somewhere, if it's saved.
+    pub fn block(&self, p: IVec3) -> Option<&'static str> {
+        Some(self.unpacked()?.at(p).name())
+    }
+
+    pub fn set_block(&mut self, p: IVec3, name: &'static str) {
+        let mut blocks = self.unpacked().expect("it has blocks");
+        let (x, z) = in_chunk(p.x, p.z);
+        Arc::make_mut(&mut blocks).set(x, p.y, z, Block::named(name).expect("there's such a block"));
+        (self.blocks, self.lakes) = Stored::Whole(blocks).to_saved();
+    }
 }

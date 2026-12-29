@@ -153,7 +153,7 @@ impl Shelf {
     }
 
     /// What it looks like from afar, if that was saved: see `far`.
-    pub fn saved_far(&self, pos: ChunkPos) -> Result<Option<Far>, String> {
+    pub(crate) fn saved_far(&self, pos: ChunkPos) -> Result<Option<Far>, String> {
         self.bytes(FAR, pos)?.map(|bytes| from_bytes(&bytes)).transpose()
     }
 
@@ -220,7 +220,7 @@ impl Shelf {
     }
 
     /// Say what's left out of the world, as it's no longer in the game. Each only once.
-    pub fn leave_out(&self, what: Vec<String>) {
+    pub(crate) fn leave_out(&self, what: Vec<String>) {
         if what.is_empty() {
             return;
         }

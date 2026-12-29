@@ -49,7 +49,7 @@ pub(crate) const STEEPEST: i32 = 5;
 
 /// Whether anything in a chunk is, as far as can be told by the kinds of blocks.
 pub(crate) fn has_work(chunk: &Chunk) -> bool {
-    static WORK: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(is_work));
+    static WORK: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(crate::block::is_work));
     chunk.filled().any(|(_, b)| WORK[b as usize])
 }
 

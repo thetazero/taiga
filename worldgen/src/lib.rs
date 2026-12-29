@@ -1,7 +1,8 @@
 //! What was at a place before anyone touched it, from the seed alone: terrain, rivers, lakes, mountains, caves, ores, and the
 //! trees and plants on it.
 //!
-//! It never knows what has changed since. That's kept in `taiga-sim`, which makes each chunk once, from what's here.
+//! It never knows what has changed since. That's kept in `taiga-chunks`, which makes each chunk once, from what's here. No other crate may
+//! depend on this one.
 
 pub mod areas;
 pub mod background;

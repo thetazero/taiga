@@ -1,13 +1,9 @@
 //! What's in a save, as it's written. See the top of `save` before changing anything here.
 
 use super::Save;
-use crate::Block;
-use crate::chunk::in_chunk;
-use crate::chunk_manager::{Packed, Stored as Kept};
 use crate::dark::Hole;
 use glam::{DVec2, DVec3, IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
 pub use taiga_chunks::saved::*;
 
@@ -350,24 +346,6 @@ taiga_chunks::saved! {
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
     /// That isn't on water.
     Ice { at: IVec3, heat: f32, until: f64, }
-}
-
-impl Chunk {
-    fn unpacked(&self) -> Option<Arc<crate::chunk::Chunk>> {
-        Some(Kept::Packed(Arc::new(Packed::of_saved(&self.blocks, &self.lakes, |_| {})?)).chunk())
-    }
-
-    /// The name of the block that's somewhere, if it's saved.
-    pub fn block(&self, p: IVec3) -> Option<&'static str> {
-        Some(self.unpacked()?.at(p).name())
-    }
-
-    pub fn set_block(&mut self, p: IVec3, name: &'static str) {
-        let mut blocks = self.unpacked().expect("it has blocks");
-        let (x, z) = in_chunk(p.x, p.z);
-        Arc::make_mut(&mut blocks).set(x, p.y, z, Block::named(name).expect("there's such a block"));
-        (self.blocks, self.lakes) = Kept::Whole(blocks).to_saved();
-    }
 }
 
 impl Save {

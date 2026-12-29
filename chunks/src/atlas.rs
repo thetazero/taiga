@@ -30,7 +30,7 @@ const _: () = assert!(crate::torus::AROUND % (CELL << (LEVELS - 1)) == 0, "cells
 
 /// How many cells wide a chunk is, and how many it has.
 const ACROSS: i32 = SIZE / CELL;
-pub const IN_CHUNK: usize = (ACROSS * ACROSS) as usize;
+pub(crate) const IN_CHUNK: usize = (ACROSS * ACROSS) as usize;
 const IN_SHEET: usize = (SHEET * SHEET) as usize;
 
 /// What a square of land looks like from above.

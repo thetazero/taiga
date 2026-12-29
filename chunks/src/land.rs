@@ -37,7 +37,7 @@ pub struct Land {
     lairs: OnceLock<RwLock<Arc<Vec<Lair>>>>,
     kept: RwLock<Kept>,
     /// For the rest.
-    pub filed: Filed,
+    pub(crate) filed: Filed,
 }
 
 /// How many of the last chunks that were let go of are known, for whoever is yet to hear of that, besides all that were let go
@@ -686,12 +686,12 @@ pub fn pack(chunk: &Chunk) -> Vec<u8> {
 }
 
 /// The blocks that are in a chunk that was packed.
-pub fn blocks_in(packed: &[u8]) -> Option<Vec<Block>> {
+pub(crate) fn blocks_in(packed: &[u8]) -> Option<Vec<Block>> {
     Reader(packed).blocks()
 }
 
 /// What those are called.
-pub fn names_in(packed: &[u8]) -> Option<Vec<&str>> {
+pub(crate) fn names_in(packed: &[u8]) -> Option<Vec<&str>> {
     Reader(packed).names()
 }
 
@@ -779,7 +779,7 @@ impl Land {
     }
 
     /// Nobody sees these chunks any more. The world's file has them as they are.
-    pub fn let_go(&self, gone: &[ChunkPos]) {
+    pub(crate) fn let_go(&self, gone: &[ChunkPos]) {
         if gone.is_empty() {
             return;
         }
@@ -804,7 +804,7 @@ impl Land {
     }
 
     /// There's a chunk now, or someone sees it. `as_guessed` is as in `Latest`. Only for `ChunkManager`.
-    pub fn add(&self, pos: ChunkPos, Surveyed { survey, dens }: Surveyed, as_guessed: bool) {
+    pub(crate) fn add(&self, pos: ChunkPos, Surveyed { survey, dens }: Surveyed, as_guessed: bool) {
         let pos = wrap_chunk(pos);
         let kept = &mut *self.kept.write().unwrap();
         kept.put(pos, survey, as_guessed);
@@ -985,7 +985,7 @@ impl Land {
     }
 
     /// The trees that stand in a tree cell. There's one at most, unless more grew.
-    pub fn trees_in_cell(&self, cell_x: i32, cell_z: i32) -> Vec<Tree> {
+    pub(crate) fn trees_in_cell(&self, cell_x: i32, cell_z: i32) -> Vec<Tree> {
         let laps = laps(cell_x * TREE_CELL, cell_z * TREE_CELL);
         let (cell_x, cell_z) = (wrap_cell(cell_x, TREE_CELL), wrap_cell(cell_z, TREE_CELL));
         let is_in = |t: &&Tree| (t.x.div_euclid(TREE_CELL), t.z.div_euclid(TREE_CELL)) == (cell_x, cell_z);
@@ -1014,7 +1014,7 @@ impl Land {
     }
 
     /// What rivers bring over the borders of a chunk that's just generated, and how they go in it.
-    pub fn planned_rivers(&self, pos: ChunkPos, chunk: &Chunk) -> (Borders, Within) {
+    pub(crate) fn planned_rivers(&self, pos: ChunkPos, chunk: &Chunk) -> (Borders, Within) {
         let pos = wrap_chunk(pos);
         let runs = self.terrain.runs_near(pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2, SIZE);
         let water = |x: i32, z: i32| {

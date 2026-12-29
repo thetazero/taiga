@@ -1,7 +1,7 @@
 //! Tests of what's in new land.
 
 use super::generated_for_a_test as generate_new;
-use crate::chunk::{ChunkPos, SIZE, all_columns};
+use crate::chunk::{ChunkPos, all_columns};
 use crate::{Block, Sim, caves, depths, torus};
 use glam::IVec3;
 use std::collections::{HashMap, HashSet};

@@ -2,7 +2,7 @@
 
 pub use taiga_chunks::chunk_manager::*;
 
-use crate::{ChunkPos, Sim};
+use crate::Sim;
 
 impl Sim {
     /// Load and evict chunks around the players, and tell of it.
@@ -34,8 +34,8 @@ mod generated;
 
 /// What's generated in new land, for tests of that.
 #[cfg(test)]
-pub(crate) fn generated_for_a_test(seed: u32, pos: ChunkPos) -> crate::Chunk {
-    ChunkManager::told(Arc::new(Land::new(seed)), 1).make(pos).expect("there's none yet").chunk
+pub(crate) fn generated_for_a_test(seed: u32, pos: crate::ChunkPos) -> crate::Chunk {
+    ChunkManager::told(std::sync::Arc::new(crate::Land::new(seed)), 1).make(pos).expect("there's none yet").chunk
 }
 
 #[cfg(test)]
@@ -44,8 +44,9 @@ mod tests {
     use crate::hash::HashSet;
     use crate::heat::Ground;
     use crate::places::PlaceSet;
-    use crate::{Block, World, made};
+    use crate::{Block, ChunkPos, Land, World, made};
     use glam::IVec3;
+    use std::sync::Arc;
 
     const HERE: ChunkPos = ChunkPos { x: 0, z: 0 };
     /// So far off that nothing around the other is loaded.

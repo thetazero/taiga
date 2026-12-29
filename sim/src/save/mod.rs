@@ -20,13 +20,11 @@ use crate::animals::{Animal, Kind};
 use crate::boats::{Dragged, Hull, WIDEST};
 use crate::character::checked_name;
 use crate::chests::CHEST_SLOTS;
-use crate::chunk::{HEIGHT, SIZE, in_chunk};
-use crate::chunk_manager::{Packed, Stored as Kept};
+use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::{Forced, YEAR};
 use crate::cover;
 use crate::currents;
 use crate::food::{self, Hung};
-use crate::generate::Species;
 use crate::hash::HashSet;
 use crate::heat;
 use crate::ice::Melting;
@@ -37,7 +35,7 @@ use crate::overview::share;
 use crate::places::{PlaceSet, Places};
 use crate::plants::Growth;
 use crate::ranks::Sorts;
-use crate::saplings::{self, Stage};
+use crate::saplings;
 use crate::skies::{self, Skies};
 use crate::sleds::{Puller, SledKind};
 use crate::store::{Shelf, tell_left_out};
@@ -1112,6 +1110,7 @@ fn unboat(b: &Boat, player: PlayerId, unclear: &mut Vec<String>) -> crate::Boat 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::water::{around_block, sixteenths};
     use glam::DVec2;
 
     use crate::climate::WINTER;

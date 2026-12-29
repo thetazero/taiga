@@ -25,6 +25,7 @@ fn leaves(chunk: &Chunk, x: i32, z: i32) -> i32 {
 
 // !!! DO NOT ADD CALLERS !!!
 // A chunk is generated ONCE. After that, the chunk manager's copy is the only truth.
+// Only `taiga-chunks` depends on this crate, so nobody else can call it. Keep it so.
 // Need to know what's somewhere? Ask the chunk manager.
 // If you want the original to compare with, your design is wrong. See #257 and #465.
 //

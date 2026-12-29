@@ -582,6 +582,7 @@ pub(crate) mod tests {
     use crate::hash::HashSet;
     use crate::{fish, rivers};
     use Block::{Air, Ice, Mud, Planks, Snow, SpruceLeaves, Stone, Water};
+    use taiga_matter::swimming::matters;
 
     #[test]
     fn deep_water_is_what_nobody_can_stand_in() {

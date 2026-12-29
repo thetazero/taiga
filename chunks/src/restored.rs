@@ -49,7 +49,7 @@ fn borders(chunk: &Chunk) -> currents::Borders {
 impl Restored {
     /// What a save has of a chunk, unless it's not whole. It's packed if it `packs`. What it looks like is only worked out if it's
     /// `new` to `Land`.
-    fn of(pos: ChunkPos, chunk: &Chunk, packs: bool, new: bool, unclear: &mut Vec<String>) -> Option<Self> {
+    pub fn of(pos: ChunkPos, chunk: &Chunk, packs: bool, new: bool, unclear: &mut Vec<String>) -> Option<Self> {
         let blocks = packed_of(pos, chunk, unclear)?;
         let trees: Vec<_> = growing(pos, chunk, unclear).collect();
         let mut within = chunk.currents.clone();
@@ -138,7 +138,7 @@ impl Shelf {
 
     /// Look at the blocks of all chunks in the file but some, several at once, though only a few are ever in memory. Then
     /// `take` what was seen of some of them, in order by x and then by z.
-    pub fn look_at_all<T: Send>(
+    pub(crate) fn look_at_all<T: Send>(
         &self,
         but: impl Fn(ChunkPos) -> bool,
         look: impl Fn(ChunkPos, Arc<crate::chunk::Chunk>) -> T + Sync,

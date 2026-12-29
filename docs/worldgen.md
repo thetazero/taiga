@@ -6,7 +6,7 @@ Everything follows from the seed and the place. Land is made when someone could 
 
 Only the server does it. It sends clients a summary of each chunk, and they draw the far view from those. They don't know the seed.
 
-It only has the land in memory that someone can see, or could until a moment ago. The rest is in the world's file, and clients no longer know of it. The map still shows it, as the server tells of that on its own: see `sim/src/atlas.rs`.
+It only has the land in memory that someone can see, or could until a moment ago. The rest is in the world's file, and clients no longer know of it. The map still shows it, as the server tells of that on its own: see `chunks/src/atlas.rs`.
 
 ## The whole world
 
