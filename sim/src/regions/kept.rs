@@ -253,14 +253,13 @@ impl Regions {
             return;
         }
         let reached = (kind == SALMON).then(|| self.reached_by(kind));
-        let growth = self.average_growth();
+        let (growth, out) = (self.average_growth(), self.shares_out(kind));
         for i in 0..self.all.len() {
             let region = &self.all[i];
             if region.size == 0 || !region.suits(kind) || reached.as_ref().is_some_and(|reached| !reached[i]) {
                 continue;
             }
-            let new = self.whole(i).count_in_new(kind, region.grows(growth[region.row()]));
-            let new = new * region.out() as f32 / region.size as f32;
+            let new = out[i] * self.whole(i).count_in_new(kind, region.grows(growth[region.row()]));
             if new > region.count(kind) {
                 self.all[i].set_count(kind, new);
             }
@@ -289,7 +288,7 @@ impl Regions {
 
 #[cfg(test)]
 mod tests {
-    use super::super::kinds::{BEETLE, DEER, Food, HARE, MOOSE, SALMON, SHEEP, SQUIRREL};
+    use super::super::kinds::{BEAVER, BEETLE, DEER, Food, HARE, MOOSE, SALMON, SHEEP, SQUIRREL};
     use super::super::{CAVES, SIDE, SQUARES, index};
     use super::*;
     use crate::chunk::ChunkPos;
@@ -412,6 +411,37 @@ mod tests {
             let [half, all] = [0, 1].map(|at| world.all[at].count(kind));
             assert!(all > 0.0 && (half * 2.0 / all - 1.0).abs() < 0.01, "{half} {all}");
         });
+    }
+
+    #[test]
+    fn fewer_come_to_a_region_if_what_they_like_of_it_is_loaded() {
+        // Only the first quarter of each square has what beavers eat.
+        let is_good = |i: usize| i as i32 % CHUNKS % SIDE < SIDE / 4;
+        let mut world = Regions::of(Ways::all_land(), Fits::by(move |i| [if is_good(i) { 1.0 } else { 0.0 }; FOOD]));
+        (0..SIDE / 4).for_each(|x| (0..SIDE).for_each(|z| world.note_loaded(index(x, z))));
+        world.fill_up(BEAVER);
+        let [dry, all] = [0, 1].map(|at| world.all[at].count(BEAVER));
+        assert!(all > 1.0 && dry < all * 0.05, "{dry} {all}");
+    }
+
+    #[test]
+    fn herds_do_not_come_to_loaded_land() {
+        let home =
+            GOOD_LAND.all.iter().find(|r| r.layer == Layer::Land && r.grows(GOOD_LAND.average_growth()[r.row()]) > 0.5);
+        let row = home.unwrap().row() as i32 * SIDE;
+        // There's only land for one herd, and most of it is loaded.
+        let (mut ways, long) = (Ways::all_land(), 14 * SIDE);
+        for i in 0..(CHUNKS * CHUNKS) as usize {
+            let pos = super::super::chunk(i);
+            let is_land = pos.x.rem_euclid(CHUNKS) < long && (row..row + SIDE).contains(&pos.z.rem_euclid(CHUNKS));
+            ways.set(pos, is_land, false);
+        }
+        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let some = (0..long - SIDE / 2).flat_map(|x| (row..row + SIDE).map(move |z| index(x, z)));
+        some.for_each(|i| world.note_loaded(i));
+        world.fill_up(DEER);
+        assert_eq!(world.herds.len(), 1);
+        assert!(!world.real.contains(&world.herds[0].spot));
     }
 
     #[test]

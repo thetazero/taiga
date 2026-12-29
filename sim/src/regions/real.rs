@@ -207,6 +207,22 @@ impl Regions {
         self.real.contains(&index(pos.x, pos.z))
     }
 
+    /// Which share of a kind lives in what isn't loaded of each region, by how much it likes the chunks there.
+    pub(super) fn shares_out(&self, kind: usize) -> Vec<f32> {
+        let mut loaded = vec![0.0; self.all.len()];
+        for &i in &self.real {
+            for region in self.regions_in(kind, i) {
+                let is_cave = layer_of(kind) == Layer::Caves;
+                loaded[region] += if is_cave { self.floor_in(region, i) } else { self.likes(kind, i) };
+            }
+        }
+        let share = |(region, loaded): (&super::Region, f32)| {
+            let out = region.room[kind].max(0.0);
+            if region.out() == 0 || out == 0.0 { 0.0 } else { out / (out + loaded) }
+        };
+        self.all.iter().zip(loaded).map(share).collect()
+    }
+
     /// Note that a chunk is part of the numbers, or isn't.
     fn count_chunk(&mut self, i: usize, real: bool, likes: &[f32; KINDS.len()]) {
         for region in self.all_in(i) {

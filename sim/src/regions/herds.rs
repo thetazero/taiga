@@ -155,6 +155,11 @@ impl Regions {
         for habits in ALL_HABITS.iter().filter(|h| KINDS[h.kind].starts > 0.0 && some(h.kind)) {
             let places: Vec<_> = (0..self.all.len()).filter(|&i| self.is_home(habits.kind, i)).collect();
             let chunks: u32 = places.iter().map(|&i| self.all[i].size).sum();
+            // None come to loaded land: all of a herd would be there at once.
+            let places: Vec<_> = places.into_iter().filter(|&i| self.all[i].out() > 0).collect();
+            if places.is_empty() {
+                continue;
+            }
             // Not by how many herds there are: those of a new world soon split.
             let its = self.herds.iter().filter(|h| h.kind == habits.kind);
             let there: f32 = its.map(|h| h.size + h.here as f32).sum();
@@ -162,6 +167,18 @@ impl Regions {
             for _ in 0..missing.round() as u32 {
                 let at = places[(self.random.next() * places.len() as f32) as usize];
                 self.add_herd(habits.kind, at as u32, KINDS[habits.kind].starts);
+                self.keep_off_loaded_land(self.herds.len() - 1);
+            }
+        }
+    }
+
+    /// If a herd is on loaded land, it's elsewhere in its region instead.
+    fn keep_off_loaded_land(&mut self, i: usize) {
+        let (kind, at) = (self.herds[i].kind, self.herds[i].at());
+        if self.real.contains(&self.herds[i].spot) {
+            let real = self.real.clone();
+            if let Some(spot) = self.other_spot(kind, at, |i| !real.contains(&i)) {
+                (self.herds[i].spot, self.herds[i].from) = (spot, spot);
             }
         }
     }
