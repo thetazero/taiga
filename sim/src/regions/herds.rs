@@ -179,6 +179,11 @@ impl Regions {
             return;
         }
         let mut route = self.find_route(kind, at as u32);
+        if day == habits(kind).leaves {
+            // It has yet to leave, now or when it's its turn, or it would take where it gets to for its summer place.
+            self.herds[i].route = route;
+            return;
+        }
         while route.len() > 1 && self.all[route[route.len() - 1] as usize].out() == 0 {
             route.pop();
         }

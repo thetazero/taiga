@@ -21,7 +21,7 @@ use crate::regions::caves::is_dusk;
 use crate::regions::fares::Fares;
 use crate::regions::kinds::{FOOD, Food};
 use crate::regions::real::{Head, eats_most, goes_in_herds, grows_as, number};
-use crate::regions::{Passed, Regions, YEAR_DAYS};
+use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers, Squares};
 use crate::store::Shelf;
 use crate::sun::{beam, sun};
@@ -655,13 +655,19 @@ impl Sim {
         if self.populations.regions.is_none() {
             self.set_up_animals(&Progress::default()).expect("nobody cancels it");
         }
+        // A step that's underway is for the regions as they were when it was begun.
+        if self.populations.step.is_some() || self.populations.left.is_some() {
+            self.pass_time(true);
+            // It's still there if the clock was moved far ahead since.
+            self.populations.step = None;
+        }
         // Before that too, or herds that are all real would be taken for gone.
         self.populations.count_real(&self.animals);
         self.populations.look_at_all(&self.world.chunks);
         self.populations.count_real(&self.animals);
         let regions = self.populations.regions.as_mut().expect("they're set up");
         let before = regions.count(k);
-        regions.fill_up(k, (self.time / DAY) as usize % YEAR_DAYS);
+        regions.fill_up(k, self.populations.time.unwrap_or(self.time));
         Some([before, regions.count(k)])
     }
 
@@ -1205,6 +1211,22 @@ mod tests {
         dig(&mut sim, 30..40);
         sim.fill_up(Kind::Salmon);
         assert!(there(&sim)[1] >= 5.0, "{:?}", there(&sim));
+    }
+
+    #[test]
+    fn a_tool_only_splits_regions_once_the_step_that_is_underway_is_done() {
+        let mut sim = crate::made::sim(1, 3);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        for ahead in [0.2, 3.0] {
+            sim.world.waits = false;
+            sim.tick_numbers();
+            sim.time += 0.2 * DAY;
+            sim.tick_numbers();
+            assert!(sim.populations.step.is_some() || sim.populations.left.is_some());
+            sim.time += ahead * DAY;
+            sim.fill_up(Kind::Hare);
+            assert!(sim.populations.step.is_none() && sim.populations.left.is_none());
+        }
     }
 
     #[test]

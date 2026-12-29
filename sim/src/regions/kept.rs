@@ -2,11 +2,11 @@
 //! have that. So each region is known by its first chunk, see `Regions::firsts`, and if the land was changed since, what was in
 //! it is in the one that has that chunk now.
 
-use super::herds::{Herd, is_in_herds};
+use super::herds::{Herd, day_of, is_in_herds};
 use super::kinds::{FOOD, FOODS, KINDS, Layer, SALMON, layer_of};
 use super::reading::seen_in;
 use super::real::REAL;
-use super::{CHUNKS, Region, Regions, each_piece};
+use super::{CHUNKS, Region, Regions, YEAR_DAYS, each_piece};
 use crate::animals::Kind;
 use crate::ranks::Sorts;
 use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
@@ -244,11 +244,12 @@ impl Regions {
 
     /// As many of a kind come to what isn't loaded of each region as are missing there of those in a new world. Of those in
     /// herds, as many herds come as it takes for all that are missing in the whole world: how many are real has to be counted
-    /// just before, see `count_here`. They come to where such herds are on this day of the year. Salmon only come to water that they get to from where there still are some.
-    pub(crate) fn fill_up(&mut self, kind: usize, day: usize) {
+    /// just before, see `count_here`. They come to where such herds are at that time of the year. Salmon only come to water that they get to from where there still are some.
+    pub(crate) fn fill_up(&mut self, kind: usize, time: f64) {
         if is_in_herds(kind) {
             let before = self.herds.len();
             self.add_herds_of(|k| k == kind);
+            let day = day_of(self.steps, time) % YEAR_DAYS;
             (before..self.herds.len()).for_each(|i| self.send_out(i, day));
             self.count_new_herds(before);
             return;
@@ -292,6 +293,7 @@ mod tests {
     use super::super::kinds::{BEAVER, BEETLE, DEER, Food, GOOSE, HARE, MOOSE, SALMON, SHEEP, SQUIRREL};
     use super::super::{CAVES, SIDE, SQUARES, index};
     use super::*;
+    use crate::DAY;
     use crate::chunk::ChunkPos;
     use crate::regions::GOOD_LAND;
     use crate::regions::lie::Fits;
@@ -369,18 +371,18 @@ mod tests {
     fn only_those_that_are_missing_come_to_a_world() {
         let mut world = GOOD_LAND.clone();
         world.all[7].set_count(HARE, 1e4);
-        world.fill_up(HARE, 0);
+        world.fill_up(HARE, 0.0);
         let hares = [7, 8].map(|at| world.all[at].count(HARE));
         assert!(hares[0] == 1e4 && hares[1] > 100.0, "{hares:?}");
         assert_eq!(world.count(SQUIRREL), 0.0, "only the kind that was asked for");
-        world.fill_up(HARE, 0);
+        world.fill_up(HARE, 0.0);
         assert_eq!([7, 8].map(|at| world.all[at].count(HARE)), hares, "none are missing any more");
     }
 
     #[test]
     fn only_the_herds_that_are_missing_come_to_a_world() {
         let mut world = GOOD_LAND.clone();
-        world.fill_up(DEER, 0);
+        world.fill_up(DEER, 0.0);
         let (herds, deer) = (world.herds.len(), world.count(DEER));
         assert!(herds > 2 && deer > 100.0, "{herds} {deer}");
         world.split_herds();
@@ -393,10 +395,10 @@ mod tests {
         first.here = std::mem::take(&mut first.size).round() as u32;
         let real = f64::from(first.here);
         world.count_herds();
-        world.fill_up(DEER, 0);
+        world.fill_up(DEER, 0.0);
         let now = world.count(DEER) + real;
         assert!((now - deer).abs() <= 33.0, "{now} of {deer}");
-        world.fill_up(DEER, 0);
+        world.fill_up(DEER, 0.0);
         assert_eq!(world.count(DEER) + real, now, "none are missing any more");
     }
 
@@ -408,7 +410,7 @@ mod tests {
         (0..SIDE / 2).for_each(|x| (0..SIDE).for_each(|z| world.note_loaded(index(x, z))));
         assert_eq!(world.all[0].out() * 2, world.all[0].size);
         [HARE, MOOSE].iter().for_each(|&kind| {
-            world.fill_up(kind, 0);
+            world.fill_up(kind, 0.0);
             let [half, all] = [0, 1].map(|at| world.all[at].count(kind));
             assert!(all > 0.0 && (half * 2.0 / all - 1.0).abs() < 0.01, "{half} {all}");
         });
@@ -420,7 +422,7 @@ mod tests {
         let is_good = |i: usize| i as i32 % CHUNKS % SIDE < SIDE / 4;
         let mut world = Regions::of(Ways::all_land(), Fits::by(move |i| [if is_good(i) { 1.0 } else { 0.0 }; FOOD]));
         (0..SIDE / 4).for_each(|x| (0..SIDE).for_each(|z| world.note_loaded(index(x, z))));
-        world.fill_up(BEAVER, 0);
+        world.fill_up(BEAVER, 0.0);
         let [dry, all] = [0, 1].map(|at| world.all[at].count(BEAVER));
         assert!(all > 1.0 && dry < all * 0.05, "{dry} {all}");
     }
@@ -429,7 +431,7 @@ mod tests {
     fn geese_that_come_in_winter_are_where_it_is_warm() {
         let at_home = |day: usize| {
             let mut world = GOOD_LAND.clone();
-            world.fill_up(GOOSE, day);
+            world.fill_up(GOOSE, day as f64 * DAY);
             let is_home = |h: &&Herd| world.is_cold(GOOSE, h.at() as u32);
             let geese: f32 = world.herds.iter().map(|h| h.size).sum();
             assert!((f64::from(geese) - world.count(GOOSE)).abs() < 1.0, "they're counted where they are");
@@ -437,6 +439,14 @@ mod tests {
         };
         let ((summer, all), (winter, _)) = (at_home(0), at_home(12));
         assert!(summer > 0 && winter == 0, "{summer} and {winter} of {all}");
+    }
+
+    #[test]
+    fn deer_that_come_on_the_day_that_herds_leave_still_know_their_summer_place() {
+        let mut world = GOOD_LAND.clone();
+        world.fill_up(DEER, 5.0 * DAY);
+        assert!(world.herds.iter().all(|herd| herd.along == 0), "they have yet to leave");
+        assert!(world.herds.iter().any(|herd| herd.route.len() > 1), "they know where to");
     }
 
     #[test]
@@ -454,7 +464,7 @@ mod tests {
         let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
         let some = (0..long - SIDE / 2).flat_map(|x| (row..row + SIDE).map(move |z| index(x, z)));
         some.for_each(|i| world.note_loaded(i));
-        world.fill_up(DEER, 0);
+        world.fill_up(DEER, 0.0);
         assert_eq!(world.herds.len(), 1);
         assert!(!world.real.contains(&world.herds[0].spot));
     }
@@ -467,11 +477,11 @@ mod tests {
             (0..3 * SIDE).for_each(|x| ways.set(ChunkPos { x, z }, true, true));
         }
         let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
-        world.fill_up(SALMON, 0);
+        world.fill_up(SALMON, 0.0);
         assert_eq!(world.count(SALMON), 0.0);
         let in_river = |x: i32, z: i32| ChunkPos { x: x * SIDE, z };
         world.at(in_river(0, 5), true).unwrap().set_count(SALMON, 0.1);
-        world.fill_up(SALMON, 0);
+        world.fill_up(SALMON, 0.0);
         let there = [in_river(0, 5), in_river(2, 5), in_river(0, 5 + 2 * SIDE)];
         let there = there.map(|pos| world.at(pos, true).unwrap().count(SALMON));
         assert!(there[0] > 0.1 && there[1] > 0.1 && there[2] == 0.0, "{there:?}");
@@ -485,7 +495,7 @@ mod tests {
         for (from, beyond) in [(3, 7), (7, 3)] {
             let mut world = Regions::of(ways.clone(), Fits::by(|_| [1.0; FOOD]));
             world.at(at(from), true).unwrap().set_count(SALMON, 0.01);
-            world.fill_up(SALMON, 0);
+            world.fill_up(SALMON, 0.0);
             let there = [from, beyond].map(|x| world.at(at(x), true).unwrap().count(SALMON));
             assert!(there[0] > 0.01 && there[1] == 0.0, "{there:?}");
         }
