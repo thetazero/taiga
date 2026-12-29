@@ -12,6 +12,7 @@ use crate::food::Holder;
 use crate::forage::eaten_at_once;
 use crate::lodges::{GNAWED, Lodge};
 use crate::populations::Populations;
+use crate::regions::Regions;
 use crate::regions::bank::BRANCHES_FEED;
 use crate::{Block, Flat, Inventory, Item, Sim, World};
 use glam::IVec3;
@@ -87,6 +88,11 @@ impl Line {
     pub(crate) fn eat_bait(&mut self) -> Mouthful {
         Mouthful(self.on.take_if(|_| !self.caught).map_or(0.0, |(bait, _)| bait.feeds()))
     }
+}
+
+/// Eat a block of branches of what's banked in a region.
+pub(crate) fn eat_from_bank(regions: &mut Regions, region: usize) -> Mouthful {
+    if regions.take_block(region) { Mouthful(BRANCHES_FEED) } else { Mouthful::NOTHING }
 }
 
 impl World {

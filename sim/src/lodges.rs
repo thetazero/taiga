@@ -11,7 +11,8 @@
 //!
 //! What's on a pile is the blocks of branches that are in the world: a log adds one, and a meal takes one. While its land
 //! isn't loaded, they're part of the number that beavers of its region banked, and what's still in the world there counts for
-//! nothing: see `regions::bank`. Those without a lodge have no pile.
+//! nothing: see `regions::bank`. Real beavers near the edge of loaded land, whose lodge isn't there yet, eat from that number.
+//! Those without a lodge have neither.
 
 use crate::animals::{Animal, Doing, Kind, RESTLESS, TURNS_UP};
 use crate::block::is_work;
@@ -20,6 +21,7 @@ use crate::burrows::toward;
 use crate::chunk::{SIZE, in_chunk};
 use crate::digging::Dug;
 use crate::drops::Drop;
+use crate::eating::eat_from_bank;
 use crate::ecology::HUNGRY;
 use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
@@ -444,6 +446,13 @@ impl Lodges {
     /// Whether a beaver here has no lodge, or lives in this one and not in another that's nearer.
     fn could_live_in(&self, lodge: &Lodge, pos: Flat) -> bool {
         !lodge.dry && lodge.is_home(pos) && self.home(pos).is_none_or(|i| self.all[i].middle == lodge.middle)
+    }
+
+    /// Whether it's known of all land that a beaver here could live on whether there's a lodge.
+    fn is_known_around(&self, at: Flat) -> bool {
+        let (middle, reach) = (IVec2::new(at.x.floor() as i32, at.z.floor() as i32), HOME as i32);
+        let corners = [-reach, reach].into_iter().flat_map(|x| [-reach, reach].map(|z| middle + IVec2::new(x, z)));
+        corners.map(|p| square_of(ChunkPos::of_block(p.x, p.y))).all(|square| self.squares.contains(&square))
     }
 
     /// Whether there may be a new lodge: beavers live in no other so close, nor in one in the same square.
@@ -1039,6 +1048,7 @@ impl Sim {
         if hidden {
             animal.fear -= animal.since_it_decided();
         }
+        self.eat_from_afar(animal);
         if self.tick_den(animal) {
             animal.felling = None;
             return;
@@ -1053,6 +1063,27 @@ impl Sim {
         if animal.doing != Some(Doing::FellsTree) {
             animal.felling = None;
             animal.works_on = animal.works_on.filter(|_| animal.brings_log());
+        }
+    }
+
+    /// The region whose bank a real beaver at a place eats from: near the edge of loaded land, what's on the pile of its lodge
+    /// is still part of that, or it isn't known yet whether there's a lodge.
+    fn bank_from_afar(&self, at: Flat) -> Option<usize> {
+        let lodges = &self.animals.ecology.lodges;
+        let is_far = match lodges.home(at) {
+            Some(i) => !lodges.all[i].is_here() && !lodges.all[i].unfinished,
+            None => !lodges.is_known_around(at),
+        };
+        self.populations.regions().filter(|_| is_far)?.bank_at(at)
+    }
+
+    /// If it's hungry, it eats what it would from a pile.
+    fn eat_from_afar(&mut self, animal: &mut Animal) {
+        if eats_from_pile(animal.food)
+            && let Some(region) = self.bank_from_afar(animal.pos.xz())
+            && let Some(regions) = self.populations.regions_mut()
+        {
+            animal.eats(eat_from_bank(regions, region));
         }
     }
 
@@ -1074,7 +1105,9 @@ impl Sim {
         if animal.carries.is_none() || was_unfinished && !self.world.raise(lodge, LOG_BUILDS, &around) {
             return;
         }
-        if !was_unfinished && !self.world.add_to_pile(lodge) {
+        if !was_unfinished && !lodge.is_here() {
+            self.bank_blocks(i, 1);
+        } else if !was_unfinished && !self.world.add_to_pile(lodge) {
             // It got full meanwhile.
             self.drop_log(animal);
         }
@@ -1296,11 +1329,7 @@ mod tests {
             for at in self.beavers() {
                 let by_place = lodges.places.iter().any(|l| l.is_home(at) && lodges.is_apart(l));
                 let home = lodges.home(at).map(|i| usize::from(lodges.all[i].unfinished));
-                let reach = HOME as i32;
-                let corners = [-reach, reach].into_iter().flat_map(|x| [-reach, reach].map(|z| (x, z)));
-                let mut squares = corners
-                    .map(|(x, z)| square_of(ChunkPos::of_block(at.x.floor() as i32 + x, at.z.floor() as i32 + z)));
-                let is_known = squares.all(|square| lodges.squares.contains(&square));
+                let is_known = lodges.is_known_around(at);
                 live[home.unwrap_or(if by_place { 2 } else { 3 + usize::from(is_known) })] += 1;
             }
             let food: Vec<_> = self.animals.living().filter(|a| a.kind.has_lodge()).map(|a| a.food).collect();
@@ -1745,6 +1774,36 @@ mod tests {
             sim.animals.all.push(Animal::at(Kind::Beaver, at.with_y(65.0)));
         });
         assert_eq!((branches(&sim), banked(&sim, region)), (2, 2.0));
+    }
+
+    #[test]
+    fn a_beaver_whose_lodge_isnt_loaded_yet_eats_from_the_bank_and_adds_to_it() {
+        let (mut sim, region) = lake_with_bank(1, 2);
+        sim.give_back(0);
+        let mut beaver = sim.animals.all[0].clone();
+        beaver.carries = Some(Block::BirchLog);
+        sim.store_log(&mut beaver, 0);
+        assert_eq!((beaver.carries, banked(&sim, region)), (None, 3.0));
+        for (food, bank) in [(1.0, 3.0), (0.3, 2.0), (0.3, 1.0), (0.3, 0.0)] {
+            beaver.food = food;
+            sim.eat_from_afar(&mut beaver);
+            assert_eq!(banked(&sim, region), bank);
+        }
+        assert!(beaver.food > 0.3);
+        beaver.food = 0.3;
+        sim.eat_from_afar(&mut beaver);
+        assert_eq!(beaver.food, 0.3, "there's none left");
+    }
+
+    #[test]
+    fn only_where_its_known_that_theres_no_lodge_can_beavers_not_use_the_bank() {
+        let (mut sim, region) = lake_with_bank(1, 2);
+        let at = sim.animals.all[0].pos.xz();
+        assert_eq!(sim.bank_from_afar(at), None, "it has a pile");
+        sim.animals.ecology.lodges.all.clear();
+        assert_eq!(sim.bank_from_afar(at).is_some(), !sim.animals.ecology.lodges.is_known_around(at));
+        sim.animals.ecology.lodges.squares.clear();
+        assert_eq!(sim.bank_from_afar(at), Some(region));
     }
 
     #[test]

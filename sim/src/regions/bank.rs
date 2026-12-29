@@ -120,6 +120,14 @@ impl Regions {
         self.all[region].bank += blocks as f32;
     }
 
+    /// Take a block out of a region's bank. Returns whether there was a whole one.
+    pub(crate) fn take_block(&mut self, region: usize) -> bool {
+        let bank = &mut self.all[region].bank;
+        let has = *bank >= 1.0;
+        *bank -= if has { 1.0 } else { 0.0 };
+        has
+    }
+
     /// So many beavers have a pile from now on, with room for so many blocks. In their region, `others` are real and have
     /// none. Returns how many blocks of its bank go there. What's less than a block stays.
     pub(crate) fn take_from_bank(&mut self, region: usize, beavers: usize, others: usize, room: usize) -> usize {
