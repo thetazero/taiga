@@ -53,6 +53,7 @@ fn constants(samples: u32) -> String {
         ("CLOUDS_FAR", &render::CLOUDS_FAR),
         ("DOORS", &render::DOORS),
         ("TORCHES", &friends::TORCHES),
+        ("BREAKING", &render::BREAKING),
         ("SHELTER_SIZE", &shelter::SIZE),
         ("COVER_SPACING", &cover::SPACING),
         ("COVER_LOWEST", &cover::LOWEST),

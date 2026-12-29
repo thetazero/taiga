@@ -2142,6 +2142,22 @@ mod tests {
     }
 
     #[test]
+    fn others_see_how_far_along_what_someone_digs_is() {
+        let (mut party, who, at) = digger(Some(0.05));
+        party.all[who].input = Input { dig: true, ..Input::default() };
+        let from = party.now;
+        let mut seen = Vec::new();
+        while party.all[0].client.world.at(at) == Some(Block::Dirt) {
+            assert!(party.now < from + 3.0, "it's never dug out");
+            party.play(1.0 / 60.0);
+            let digs = party.all[0].client.others().next().unwrap().hands.digging();
+            seen.extend(digs.filter(|&(pos, _)| crate::places::same(pos, at)).map(|(_, progress)| progress));
+        }
+        assert!(seen.is_sorted(), "{seen:?}");
+        assert!(seen[0] < 0.2 && seen.last().unwrap() > &0.8, "{seen:?}");
+    }
+
+    #[test]
     fn who_loads_a_crate_on_a_sled_can_dig_on_once_they_let_go() {
         let (mut party, who, at) = digger(Some(0.4));
         party.server.sim.world.set(at, Block::Crate);
