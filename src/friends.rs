@@ -167,12 +167,14 @@ impl Pose {
             let free = [who.inventory.held(), who.inventory.off_hand()].map(|item| item.is_none());
             (0..2).filter(|&i| free[i]).for_each(|i| arms[i] = arms[i].max(REINS));
         }
-        // It's the way that legs go, even when looking straight up. Those in a chair or on an animal only turn their head.
+        // It's the way that legs go, even when looking straight up. Those in a chair, on an animal or on a sled only turn their head.
         let chair = player.chair.and_then(|p| sim.world.at(p)?.chair());
         let went = (player.pos - player.previous_pos).with_y(0.0);
+        let driven = sim.sleds.iter().find(|sled| sled.rider == Some(who.id) && !sled.kind.has_wheels());
         let body = match (chair, mount) {
             (Some(back), _) => heading::yaw(-back.as_vec3()),
             (_, Some(animal)) => animal.yaw,
+            _ if let Some(sled) = driven => sled.drawn(t).1,
             _ if on_skis && speed > POINTS => heading::yaw(went),
             _ => player.facing(t),
         };
@@ -196,15 +198,18 @@ impl Pose {
         if let Some(hold) = &player.hold {
             let mut busy = [aim.max(draw).max(strikes[0] / STRIKES), draw.max(strikes[1] / STRIKES)];
             busy[eats] = busy[eats].max(at_mouth);
-            pose.climb(hold, player.facing(t), busy);
+            let yet = (player.pos - player.previous_pos) * (1.0 - t);
+            pose.climb(hold, player.facing(t), yet, busy);
         }
         pose
     }
 
-    /// Be on a ladder instead, as far as they hold on to it. They look this way, and hands may be `busy`, 0 to 1.
-    fn climb(&mut self, hold: &Hold, yaw: f32, busy: [f32; 2]) {
+    /// Be on a ladder instead, as far as they hold on to it. They look this way, are `yet` to get that far
+    /// in the tick, and hands may be `busy`, 0 to 1.
+    fn climb(&mut self, hold: &Hold, yaw: f32, yet: Vec3, busy: [f32; 2]) {
         let (firm, feet) = (climbing::smooth(hold.firm), self.pos.y);
-        let middle = hold.top.near(self.pos) - hold.on.as_vec3() * CLIMBS_OUT;
+        let at = self.pos;
+        let middle = climbing::ahead(hold, at) - hold.on.as_vec3() * CLIMBS_OUT;
         self.pos = self.pos.lerp(middle.with_y(feet), firm);
         let turns = angle(climbing::yaw(hold) - yaw) * firm;
         self.turn = Mat3::from_rotation_y(PI - yaw - turns);
@@ -212,7 +217,7 @@ impl Pose {
         self.glances = (-turns).clamp(-GLANCES, GLANCES) * (1.0 - busy[0].max(busy[1]));
         self.crouched *= 1.0 - firm;
         for (i, side) in [(0, -1.0), (1, 1.0)] {
-            let (up, off) = climbing::hand(hold, feet, HANDS_UP, i == 1);
+            let (up, off) = climbing::hand(hold, at, yet, HANDS_UP, i == 1);
             let hand = Vec3::new(side * climbing::HANDS_APART, up, CLIMBS_OUT - climbing::HAND_OUT - off);
             let way = hand - Vec3::new(side * HANDS.0, SHOULDERS, 0.0);
             let (raised, inward) = reaches(way * Vec3::new(side, 1.0, 1.0));
@@ -222,7 +227,7 @@ impl Pose {
             self.arms_long[i] = mix(1.0, way.length() / (SHOULDERS - HANDS.1), grips);
             self.grips[i] = grips;
 
-            let (under, off) = climbing::goes(feet, i == 1);
+            let (under, off) = climbing::goes(climbing::climbed(hold, at, yet), i == 1);
             let way = Vec3::new(0.0, FEET_UP - under - HIPS, FEET_OUT - off);
             self.legs[i] = mix(self.legs[i], reaches(way).0, firm);
             self.legs_long[i] = mix(1.0, way.length() / HIPS, firm);
@@ -437,7 +442,8 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
             held::Pose { turn, at, scale }
         }
         Held::Long(_) => {
-            let turned = turn * on_its_side * Mat3::from_rotation_z(FRAC_PI_4);
+            // With the blade to the front.
+            let turned = turn * on_its_side.transpose() * Mat3::from_rotation_z(FRAC_PI_4);
             held::Pose { turn: turned, at: turn * Vec3::Y * 0.3, scale: 0.65 }
         }
         Held::Flat(_) => held::Pose { turn: turn * on_its_side, at: turn * Vec3::Y * 0.18, scale: 0.35 },
@@ -523,10 +529,10 @@ mod tests {
     fn hands_and_feet_are_on_the_ladder() {
         for on in FLAT_SIDES {
             let wall = Vec3::new(3.5, 9.0, 7.5) + on.as_vec3() * 0.5;
-            let hold = Hold { top: wall.into(), on, firm: 1.0 };
+            let hold = Hold { top: wall.into(), on, firm: 1.0, picks: false, climbed: 0.0 };
             for feet in (0..160).map(|i| 5.0 + i as f32 / 40.0) {
                 let mut pose = Pose { pos: Vec3::new(3.3, feet, 7.6), ..Pose::STANDS };
-                pose.climb(&hold, 2.0, [0.0; 2]);
+                pose.climb(&hold, 2.0, Vec3::ZERO, [0.0; 2]);
                 for is_left in [false, true] {
                     let from_wall = |p: Vec3| (wall - p).dot(on.as_vec3());
                     let hand = pose.hand(is_left).0;

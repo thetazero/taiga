@@ -502,6 +502,9 @@ const SALAMANDER: Species = Species {
 /// Neither eats, freezes or gets old.
 const UNDEAD: Species = Species { endures: f32::INFINITY, stands: f32::NEG_INFINITY, lives: f32::INFINITY, ..USUAL };
 
+/// It has a pickaxe, and is as fast with it as someone with one of stone.
+const SKELETON: Species = Species { claws: Claws { tier: Tier::Stone, ..digs_at(1.0) }, ..UNDEAD };
+
 impl Kind {
     pub fn species(self) -> &'static Species {
         match self {
@@ -529,7 +532,8 @@ impl Kind {
             Kind::Bat => &BAT,
             Kind::Beetle => &BEETLE,
             Kind::Salamander => &SALAMANDER,
-            Kind::FrostWalker | Kind::Skeleton => &UNDEAD,
+            Kind::FrostWalker => &UNDEAD,
+            Kind::Skeleton => &SKELETON,
         }
     }
 

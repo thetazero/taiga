@@ -856,22 +856,22 @@ blocks! {
     DragonToothOnWest = "dragon tooth on a western wall",
     /// A stone chest that nobody has opened yet. What's in it is decided as someone does: see `loot`.
     OldChest = "old chest",
-    /// What's left of a warrior, who rises once from it: see `skeletons`.
+    /// What's left of a miner, who rises from it: see `skeletons`.
     BoneHeap = "heap of bones",
 }
 
 /// What's built in several shapes of the same thing.
-struct Shapes {
+pub(crate) struct Shapes {
     whole: Block,
     /// The first of them, and the first of those that are upside down. The very first is also the item.
-    stairs: [Block; 2],
+    pub(crate) stairs: [Block; 2],
     /// In the lower half of its cell, which is also the item, and in the upper half.
     slabs: [Block; 2],
     /// If there's one.
     fence: Option<Block>,
 }
 
-const SHAPES: [Shapes; 13] = [
+pub(crate) const SHAPES: [Shapes; 13] = [
     Shapes {
         whole: Block::Planks,
         stairs: [Block::Stairs, Block::UpsideDownStairs],
@@ -954,9 +954,8 @@ const SHAPES: [Shapes; 13] = [
 
 impl Shapes {
     fn stairs(&self, block: Block) -> Option<Stairs> {
-        let way = |first: Block| WAYS.get((block as usize).checked_sub(first as usize)?).copied();
         let [upright, upside_down] = self.stairs;
-        let stairs = |first, upside_down| Some(Stairs { way: way(first)?, upside_down });
+        let stairs = |first, upside_down| Some(Stairs { way: block.way_from(first)?, upside_down });
         stairs(upright, false).or_else(|| stairs(upside_down, true))
     }
 }
@@ -1066,7 +1065,7 @@ impl Torch {
         if self.on == IVec3::NEG_Y {
             return Some(ground);
         }
-        WAYS.iter().position(|&way| way == self.on).map(|i| wall.plus(i as u8))
+        WAYS.contains(&self.on).then(|| wall.put_to(self.on))
     }
 
     fn all() -> impl Iterator<Item = Self> {
@@ -1110,16 +1109,13 @@ impl Block {
     }
 
     pub fn bed(self) -> Option<Bed> {
-        let i = (self as usize).checked_sub(Block::Bed as usize).filter(|&i| i < 2 * WAYS.len())?;
-        let (is_head, way) = (i >= WAYS.len(), WAYS[i % WAYS.len()]);
-        Some(Bed { is_head, way, to_other: if is_head { -way } else { way } })
+        let foot = self.way_from(Block::Bed).map(|way| Bed { is_head: false, way, to_other: way });
+        foot.or_else(|| self.way_from(Block::BedHead).map(|way| Bed { is_head: true, way, to_other: -way }))
     }
 
     /// Half of a bed whose head is that way from its foot.
     pub fn of_bed(is_head: bool, way: IVec3) -> Self {
-        let first = if is_head { Block::BedHead } else { Block::Bed };
-        let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
-        Self::ALL[first as usize + i]
+        if is_head { Block::BedHead } else { Block::Bed }.put_to(way)
     }
 
     pub fn stairs(self) -> Option<Stairs> {
@@ -1132,13 +1128,7 @@ impl Block {
     /// Stairs of the same, put like that. Anything else is as it is.
     pub fn put_as(self, Stairs { way, upside_down }: Stairs) -> Self {
         let Some(shapes) = SHAPES.iter().find(|shapes| shapes.stairs(self).is_some()) else { return self };
-        let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
-        Self::ALL[shapes.stairs[usize::from(upside_down)] as usize + i]
-    }
-
-    /// The same stairs, going up that way. Anything else is as it is.
-    pub fn up_to(self, way: IVec3) -> Self {
-        self.stairs().map_or(self, |stairs| self.put_as(Stairs { way, ..stairs }))
+        shapes.stairs[usize::from(upside_down)].put_to(way)
     }
 
     pub fn is_stairs(self) -> bool {
@@ -1563,15 +1553,8 @@ impl Block {
 
     /// Which way the back of a shelf is.
     pub fn shelf(self) -> Option<IVec3> {
-        let i = self.in_spruce().nth(Block::Shelf, Block::LitShelfWest)?;
-        Some(WAYS[usize::from(i) % WAYS.len()])
-    }
-
-    /// The same shelf, with its back that way.
-    pub fn shelf_on(self, back: IVec3) -> Self {
-        let i = WAYS.iter().position(|&way| way == back).expect("it's one of the four ways");
-        let first = if self.has_lit_slots() { Block::LitShelf } else { Block::Shelf };
-        self.in_its_wood(|_| first.plus(i as u8))
+        let block = self.in_spruce();
+        block.way_from(Block::Shelf).or_else(|| block.way_from(Block::LitShelf))
     }
 
     /// Whether it has slots for one thing each, which are in `Sim::tables`.
@@ -1582,14 +1565,14 @@ impl Block {
     /// And whether a candle burns in one.
     fn has_lit_slots(self) -> bool {
         let block = self.in_spruce();
-        block == Block::LitTable || block.nth(Block::LitShelf, Block::LitShelfWest).is_some()
+        block == Block::LitTable || block.way_from(Block::LitShelf).is_some()
     }
 
     /// The same table or shelf, with a candle on it that burns, or not.
     pub fn with_lit_slots(self, lit: bool) -> Self {
         self.in_its_wood(|block| match (block.shelf(), lit) {
-            (Some(back), true) => Block::LitShelf.shelf_on(back),
-            (Some(back), false) => Block::Shelf.shelf_on(back),
+            (Some(back), true) => Block::LitShelf.put_to(back),
+            (Some(back), false) => Block::Shelf.put_to(back),
             (None, true) => Block::LitTable,
             (None, false) => Block::Table,
         })

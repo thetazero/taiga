@@ -7,8 +7,7 @@ use glam::IVec3;
 impl Block {
     /// Which way what a tooth is on is from it: a wall, or down.
     pub fn tooth(self) -> Option<IVec3> {
-        let i = self.nth(Block::DragonTooth, Block::DragonToothOnWest)?;
-        Some(i.checked_sub(1).map_or(IVec3::NEG_Y, |i| WAYS[usize::from(i)]))
+        if self == Block::DragonTooth { Some(IVec3::NEG_Y) } else { self.way_from(Block::DragonToothOnNorth) }
     }
 
     pub fn is_tooth(self) -> bool {
@@ -17,7 +16,7 @@ impl Block {
 
     /// One on a wall that's that way from it, or else on the floor.
     pub fn tooth_on(on: IVec3) -> Self {
-        Block::DragonTooth.plus(WAYS.iter().position(|&way| way == on).map_or(0, |i| i as u8 + 1))
+        if WAYS.contains(&on) { Block::DragonToothOnNorth.put_to(on) } else { Block::DragonTooth }
     }
 
     /// Whether it's off an animal, to look at.

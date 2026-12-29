@@ -201,7 +201,8 @@ taiga_chunks::saved! {
     Loaded { stored: Option<Stored>, chest: Option<Slots>, room: Option<f32>, planks: Option<Name>, }
     /// `kind` is what it's carried as. `coupled` is whether
     /// its front and its back are, and `fuel` what's in its engine, if it has one. `pulled` is by who's in
-    /// `State::player`, and `puller` the `id` of the animal that does, if it isn't 0. `ridden` is by that player too.
+    /// `State::player`, and `team` the `id`s of the animals that do. Older saves have one of those at most, in `puller`, if
+    /// it isn't 0. `ridden` is by that player too. `seat` is whether there's one on it.
     Sled {
         pos: DVec3,
         yaw: f32,
@@ -211,7 +212,9 @@ taiga_chunks::saved! {
         rolling: Vec3,
         pulled: bool,
         puller: u32,
+        team: Vec<u32>,
         ridden: bool,
+        seat: bool,
         crates: Vec<Option<Loaded>>,
     }
     Boat {

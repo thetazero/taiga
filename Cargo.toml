@@ -40,7 +40,8 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.taiga-matter]
 opt-level = 3
+# At 3, it takes half as long again to compile, for tests that are 5% faster.
 [profile.dev.package.taiga-sim]
-opt-level = 3
+opt-level = 2
 [profile.dev.package.taiga-worldgen]
 opt-level = 3

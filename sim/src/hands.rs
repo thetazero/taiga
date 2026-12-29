@@ -530,6 +530,14 @@ impl Sim {
     pub(crate) fn use_hands_as(&mut self, input: &Input, did: &Did, from: Motion, ago: u32) {
         self.eat(input);
         self.hands.swing = go_on(self.hands.swing);
+        // Both are busy.
+        if self.player.is_on_face() {
+            (self.hands.arm.dig_held, self.hands.use_held) = (input.dig, input.use_held);
+            self.hands.stop_digging();
+            self.hands.needs = None;
+            self.hands.arm.keep_swinging(false);
+            return;
+        }
         // Or it would keep them from hitting with what they hold by now.
         if self.inventory.held() != Some(Item::FishingRod) {
             self.take_in_line();
@@ -1009,8 +1017,8 @@ impl Sim {
     /// rather than held. Only this decides it: `use_held` does it, and a client goes by it to place blocks ahead of the server.
     /// The first of these that there is comes first.
     fn click(&self, target: Option<Target>, pressed: bool) -> Option<Click> {
-        // Any click only pulls that out. See `use_hands`.
-        if self.line.is_some() {
+        // Any click only pulls that out, and only holds on to a face. See `use_hands`.
+        if self.line.is_some() || self.player.is_on_face() {
             return None;
         }
         let flour_at_water = || self.inventory.held() == Some(Item::Flour) && self.looks_at_water();
@@ -1460,12 +1468,12 @@ impl Sim {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
             // It faces the player.
-            _ if block.is_chair() => block.backed_to(self.player.way()),
+            _ if block.is_chair() => block.put_to(self.player.way()),
             // Against the wall that's looked at, or else across from the player.
             _ if block.trapdoor().is_some() || block.shelf().is_some() => {
                 let on = target.pos - target.front;
                 let on = if replaces || on.y != 0 || on == IVec3::ZERO { self.player.way() } else { on };
-                if block.shelf().is_some() { block.shelf_on(on) } else { block.hinged_on(on) }
+                block.put_to(on)
             }
             _ if block.rails().is_some() => block.rails_along(self.player.way()),
             // Axles go on from the side of what they're placed against, or else away from the player.

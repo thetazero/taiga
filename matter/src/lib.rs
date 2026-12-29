@@ -20,6 +20,7 @@ pub mod digging;
 pub mod driving;
 pub mod embers;
 pub mod engines;
+pub mod facing;
 pub mod feeding;
 pub mod flowers;
 pub mod fodder;

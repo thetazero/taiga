@@ -1140,6 +1140,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Block(Block::Shelf),
         ["b      b", "b      b", "MMMMMMMM", "bmmmmmmb", "b      b", "b      b", "MMMMMMMM", "bmmmmmmb"],
     ),
+    (Item::BigSled, ["", "       b", "MMMMMM b", "mmmmmm b", "MMMMMMbb", "mmmmmmb ", "b  b  b ", "BBBBBBB "]),
     (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
     (Item::EngineCar, ["----    ", "-  - 55 ", "-  - -- ", "MMM-5-- ", "MMM-5---", "BBBBBBBB", "+-+++-+5", " +   +  "]),
     (Item::TrainCar, ["", "b  b  bb", "BMMBMMBB", "bmmbmmbb", "BMMBMMBB", "++++++++", " +-  +- ", " -+  -+ "]),
@@ -1320,6 +1321,10 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Tool(Tool::Knife, _) => KNIFE,
         Item::Tool(Tool::Sword, _) => {
             ["      AS", "     ASs", "    ASs ", " b ASs  ", " bBSs   ", "  bB    ", " bBbb   ", " b      "]
+        }
+        // Its long point droops, and its shaft ends in a spike.
+        Item::Tool(Tool::ClimbingPick, _) => {
+            ["  AASS  ", " AS  Ss ", "AS   bSs", "S   bB s", "   bB   ", "  bB    ", " bB     ", "s       "]
         }
         Item::Armor(_) => {
             ["SS    SS", "ASS  SSs", "AASSSSSs", " ASASSs ", " ASASSs ", " ssssss ", " ASSSSs ", "  ssss  "]

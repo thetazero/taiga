@@ -47,6 +47,8 @@ pub enum Item {
     FishingRod,
     /// Put down, it's a `Sled`.
     Sled,
+    /// A longer one, for twice as much.
+    BigSled,
     /// The same, on wheels.
     Cart,
     /// For a tame moose: see `riding`.
@@ -181,6 +183,7 @@ impl Item {
             Item::FishingRod => "fishing rod",
             Item::Saddle => "saddle",
             Item::Sled => "sled",
+            Item::BigSled => "big sled",
             Item::Cart => "cart",
             Item::EngineCar => "engine car",
             Item::TrainCar => "train car",
@@ -279,6 +282,7 @@ impl Item {
             Item::Arrow,
             Item::FishingRod,
             Item::Sled,
+            Item::BigSled,
             Item::Saddle,
             Item::Cart,
             Item::EngineCar,
@@ -620,7 +624,7 @@ macro_rules! metal_tools {
         }),*]
     };
     ($metal:ident) => {
-        metal_tools!($metal: Axe Pick Shovel Hoe Spear Knife Sword)
+        metal_tools!($metal: Axe Pick Shovel Hoe Spear Knife Sword ClimbingPick)
     };
 }
 
@@ -829,6 +833,11 @@ const SIMPLE: &[Recipe] = &[
         group: Group::Tools,
         makes: (Item::Sled, 1),
         needs: &[(Any(&PLANKS), 4), (One(Item::Stick), 6), (One(Item::Fiber), 6)],
+    },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::BigSled, 1),
+        needs: &[(Any(&PLANKS), 8), (One(Item::Stick), 10), (One(Item::Fiber), 10)],
     },
     Recipe {
         group: Group::Tools,

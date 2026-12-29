@@ -22,6 +22,7 @@ mod bow;
 pub mod burrows;
 mod carcasses;
 mod cave_life;
+pub mod census;
 mod chairs;
 pub mod changes;
 pub mod character;
@@ -45,6 +46,7 @@ mod drops;
 mod eating;
 pub mod ecology;
 pub mod engines;
+pub mod faces;
 mod feeding;
 pub mod fires;
 mod fish;
@@ -135,6 +137,7 @@ pub mod tables;
 pub mod tally;
 mod tame;
 mod taming;
+mod teams;
 mod teeth;
 mod thermal;
 pub mod torches;
@@ -770,6 +773,7 @@ impl Sim {
     pub(crate) fn notice_carried(&mut self) {
         self.player.load = self.inventory.load();
         self.player.skis = self.inventory.wears(Item::Skis);
+        self.player.picks = self.inventory.climbing_picks().map(faces::speed);
     }
 
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.

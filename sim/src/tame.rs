@@ -13,9 +13,8 @@
 //!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones, but
 //!   only if there's a free bed for the gosling: see `nests`.
 //! - A deer, a moose, a sheep or a hare only has young if there's a free bed for it: see `beds`.
-//! - A grown deer or moose can be harnessed to a sled, and a moose pulls far more. It pulls it wherever it goes, so also to
-//!   who holds out something to eat,
-//!   and otherwise stands and waits with it.
+//! - Any that's grown and isn't a bird can be harnessed to a sled, also with others: see `teams`. It pulls it wherever it
+//!   goes, so also to who holds out something to eat, and otherwise stands and waits with it.
 //! - A grown moose with a saddle on can be ridden: see `riding`.
 //! - A deer that's fed gives milk while it has young: see `milk`.
 //! - A grown sheep can be shorn, and its wool grows back if it's fed: see `wool`.
@@ -49,8 +48,6 @@ use glam::{IVec3, Vec3, Vec3Swizzles};
 pub(crate) const COMES_FROM: f32 = 14.0;
 const COMES_TO: f32 = 2.2;
 const COMES: f32 = 3.2;
-/// How fast one in harness does, before the sled slows it: it trots, so it keeps up with players who walk.
-pub(crate) const PULLS: f32 = 6.0;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
 const EATS_FROM: f32 = 1.5;
@@ -115,11 +112,6 @@ impl Animal {
         self.herd = self.herd.filter(|_| !self.life.is_kept());
     }
 
-    /// Whether it can be harnessed to a sled.
-    fn can_pull(&self) -> bool {
-        matches!(self.kind, Kind::Deer | Kind::Moose) && self.life.tame && !self.is_young()
-    }
-
     /// How likely a tame goose is to lay an egg within this many days, which are few. It has to be as fat as a wild one.
     fn lays(&self, days: f32) -> f32 {
         if self.is_young() || self.food < self.kind.species().young.fat { 0.0 } else { days / EGGS }
@@ -140,17 +132,17 @@ pub(crate) enum AnimalClick {
 }
 
 impl Sim {
-    /// The deer or moose that's looked at and a sled, if the player would tie that to it, or else take its rope back, and whether
+    /// The animal that's looked at and a sled, if the player would tie that to it, or else take its rope back, and whether
     /// it's the former.
     pub(crate) fn to_harness(&self) -> Option<(usize, usize, bool)> {
-        // Nobody pulls a sled from up on another.
-        let i = self.animal_in_reach().filter(|&i| self.animals.all[i].can_pull() && self.player.rides.is_none())?;
+        // Nobody pulls a sled from up on another, or from where they sit in one.
+        let is_afoot = self.player.rides.is_none() && self.cart_seat().is_none();
+        let i = self.animal_in_reach().filter(|&i| self.animals.all[i].can_pull() && is_afoot)?;
         let animal = &self.animals.all[i];
-        let rope = Some(Puller::Player(self.id));
-        let id = animal.life.id;
-        let pulls = self.sleds.iter().position(|s| s.pulled == Some(Puller::Animal(id)));
-        let held = self.sleds.iter().position(|s| s.pulled == rope);
+        let has_rope = |who: Puller| self.sleds.iter().position(|s| s.is_pulled_by(who));
+        let (pulls, held) = (has_rope(Puller::Animal(animal.life.id)), has_rope(Puller::Player(self.id)));
         let tends = self.inventory.held().is_some_and(|item| animal.kind.likes(item) || item.vessel().is_some());
+        let tends = tends || self.to_shear().is_some();
         // Or else they mean to get on it.
         let tends = tends || self.could_mount(animal) && !self.player.is_crouched();
         match (pulls, held) {
@@ -220,12 +212,14 @@ impl Sim {
     /// Tie a sled that the player pulls to an animal, or take its rope back.
     fn harness(&mut self, i: usize, sled: usize, ties: bool) {
         self.let_go();
-        self.sleds[sled].pulled = if ties {
-            let Animals { all, ecology, .. } = &mut self.animals;
-            Some(Puller::Animal(ecology.name(&mut all[i].life)))
+        let Animals { all, ecology, .. } = &mut self.animals;
+        let animal = Puller::Animal(ecology.name(&mut all[i].life));
+        if ties {
+            self.sleds[sled].ropes.push(animal);
         } else {
-            Some(Puller::Player(self.id))
-        };
+            self.sleds[sled].lose_rope(animal);
+            self.sleds[sled].ropes.push(Puller::Player(self.id));
+        }
         self.hands.swing = Some(0.0);
     }
 
@@ -289,7 +283,7 @@ impl Sim {
         if !self.gets_to(animal, Aim::Player, feeder) {
             return None;
         }
-        Some(animal.walk(&self.world, if animal.pull.is_some() { PULLS } else { COMES }))
+        Some(animal.walk(&self.world, if animal.pull.is_some() { animal.trots() } else { COMES }))
     }
 
     /// Get to fodder and eat it, if it's hungry and there's a way: how a tame animal moves.
@@ -598,23 +592,6 @@ mod tests {
     }
 
     #[test]
-    fn only_tame_grown_deer_and_moose_are_harnessed() {
-        for (kind, tame, age, can_pull) in [
-            (Kind::Deer, true, 1000.0, true),
-            (Kind::Deer, false, 1000.0, false),
-            (Kind::Deer, true, 1.0, false),
-            (Kind::Moose, true, 1000.0, true),
-            (Kind::Moose, false, 1000.0, false),
-            (Kind::Goose, true, 1000.0, false),
-            (Kind::Sheep, true, 1000.0, false),
-        ] {
-            let mut animal = Animal::at(kind, Vec3::ZERO);
-            (animal.life.tame, animal.life.age) = (tame, age);
-            assert_eq!(animal.can_pull(), can_pull, "{kind:?}, tame: {tame}, {age} days old");
-        }
-    }
-
-    #[test]
     fn one_that_is_fed_leaves_its_herd() {
         let (mut sim, mut deer) = with(Kind::Deer, 0.5);
         (deer.life.tame, deer.herd) = (false, Some(3));
@@ -666,13 +643,13 @@ mod tests {
         let (mut sim, mut deer) = with(Kind::Deer, 0.6);
         deer.life.id = 1;
         sim.sleds.push(crate::Sled::at(deer.pos, 0.0));
-        sim.sleds[0].pulled = Some(Puller::Animal(1));
+        sim.sleds[0].ropes = vec![Puller::Animal(1)];
         sim.animals.all = vec![deer];
         sim.tick_sleds();
-        assert!(sim.sleds[0].pulled.is_some());
+        assert_eq!(sim.sleds[0].ropes.len(), 1);
         sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.id, sim.player.pos, Vec3::X));
         sim.tick_sleds();
-        assert!(sim.sleds[0].pulled.is_none());
+        assert!(sim.sleds[0].ropes.is_empty());
     }
 
     #[test]

@@ -312,12 +312,14 @@ impl Sim {
         if in_water && !was_in_water && falling > HEARD_FALL {
             self.make_noise(Sound::Break(Material::Water), at);
         }
-        // Its rungs are heard like steps.
+        // Its rungs are heard like steps, and so are picks.
         let climbing = self.player.hangs(&self.world);
         if !self.player.on_ground && !in_water && !climbing {
             return;
         }
-        let aboard = (self.player.aboard || climbing).then_some(Material::Wood);
+        let face = self.player.face(&self.world).filter(|_| climbing && self.player.is_on_face());
+        let rock = face.and_then(|on| Material::of(self.world.at(self.player.held_face(&self.world, on)?)?));
+        let aboard = rock.or_else(|| (self.player.aboard || climbing).then_some(Material::Wood));
         let Some(material) = aboard.or_else(|| Material::under(&self.world, &self.player.body())) else { return };
         if falling > HEARD_FALL && !in_water && !climbing {
             self.stride = 0.0;
@@ -328,7 +330,13 @@ impl Sim {
             true => self.player.velocity * TICK,
             false => at - self.player.previous_pos,
         };
-        let moved = if climbing { moved.y.abs() } else { moved.with_y(0.0).length() };
+        let moved = if rock.is_some() {
+            moved.length()
+        } else if climbing {
+            moved.y.abs()
+        } else {
+            moved.with_y(0.0).length()
+        };
         // Standing still, the next step starts anew, half of the way along.
         if moved < 0.3 * TICK {
             self.stride = 0.5 * STRIDE;

@@ -64,7 +64,7 @@ fn walks_up_and_down_stairs() {
             sim.player.look_at(below);
             sim.tick(&Input { use_held: true, ..Default::default() });
             sim.tick(&Input::default());
-            assert_eq!(sim.world.at(p), Some(Block::Stairs.up_to(way)), "{turns} {i}");
+            assert_eq!(sim.world.at(p), Some(Block::Stairs.put_to(way)), "{turns} {i}");
         }
         assert_eq!(sim.inventory.count(stairs), 0);
         for snow in [0.0, 1.0, 3.0] {
@@ -314,7 +314,7 @@ fn crouches_up_and_down_stairs() {
     sim.collapses = false;
     // Down to the south.
     for i in 1..=3 {
-        sim.world.set(end + IVec3::new(0, 1 - i, i), Block::Stairs.up_to(IVec3::NEG_Z));
+        sim.world.set(end + IVec3::new(0, 1 - i, i), Block::Stairs.put_to(IVec3::NEG_Z));
     }
     for walk in [-1.0, 1.0] {
         let input = Input { walk: Vec2::Y * walk, crouch: true, ..Default::default() };

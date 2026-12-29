@@ -98,7 +98,7 @@ impl Sim {
         let fits = |p: &IVec3| {
             self.world.at(*p).is_some_and(Block::has_room) && self.world.at(p - IVec3::Y).is_some_and(Block::is_level)
         };
-        let halves = [(p, Block::of_large_bed(way)), (p + way, Block::of_large_bed(-way))];
+        let halves = [(p, Block::LargeBed.put_to(way)), (p + way, Block::LargeBed.put_to(-way))];
         if halves.iter().all(|(p, _)| fits(p)) { halves.into() } else { Vec::new() }
     }
 

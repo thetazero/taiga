@@ -120,11 +120,11 @@ pub enum Strike {
     /// It breathes cold.
     Cold,
     /// Of a skeleton.
-    Sword,
+    Pick,
 }
 
 impl Strike {
-    pub const ALL: [Strike; 5] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold, Strike::Sword];
+    pub const ALL: [Strike; 5] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold, Strike::Pick];
 
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
@@ -132,7 +132,7 @@ impl Strike {
             "tail" => Strike::Tail,
             "ice" => Strike::Ice,
             "cold" => Strike::Cold,
-            "sword" => Strike::Sword,
+            "pick" => Strike::Pick,
             _ => return None,
         })
     }
@@ -144,7 +144,7 @@ impl Strike {
             Strike::Tail => (0.9, 0.4, 1.0),
             Strike::Ice => (1.0, 0.55, 2.0),
             Strike::Cold => (3.0, 0.5, 2.5),
-            Strike::Sword => (0.5, 0.0, 1.1),
+            Strike::Pick => (1.25, 0.55, 0.0),
         }
     }
 }
@@ -238,7 +238,7 @@ fn damage(strike: Strike, size: f32) -> f32 {
         Strike::Ice => 14.0 * size.powf(0.5),
         // That's up to how cold it is.
         Strike::Cold => 0.0,
-        Strike::Sword => skeletons::SWORD,
+        Strike::Pick => skeletons::PICK,
     }
 }
 
@@ -249,7 +249,7 @@ pub fn reach(strike: Strike, size: f32) -> f32 {
         Strike::Tail => 1.2 + 0.9 * size,
         Strike::Ice => 24.0 + 7.0 * size,
         Strike::Cold => 6.0 + 3.0 * size,
-        Strike::Sword => skeletons::REACH,
+        Strike::Pick => skeletons::REACH,
     }
 }
 
@@ -307,7 +307,7 @@ fn flat(v: Vec3) -> Vec3 {
 }
 
 impl Animal {
-    fn facing(&self) -> Vec3 {
+    pub(crate) fn facing(&self) -> Vec3 {
         Vec3::new(self.yaw.sin(), 0.0, -self.yaw.cos())
     }
 
@@ -677,7 +677,7 @@ impl Sim {
         let size = dragon.life.size(dragon.kind);
         let hurts = damage(attack.strike, size);
         match attack.strike {
-            Strike::Claws | Strike::Tail | Strike::Sword => {
+            Strike::Claws | Strike::Tail | Strike::Pick => {
                 let is_tail = attack.strike == Strike::Tail;
                 let in_reach = |t: &Target| {
                     let to = flat(t.at - dragon.pos).normalize_or_zero().dot(dragon.facing());
@@ -1220,7 +1220,7 @@ mod tests {
         assert!(
             Strike::ALL
                 .into_iter()
-                .filter(|&s| s != Strike::Sword)
+                .filter(|&s| s != Strike::Pick)
                 .all(|strike| reach(strike, old) > 1.5 * reach(strike, young))
         );
     }

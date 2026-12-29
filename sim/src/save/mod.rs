@@ -452,8 +452,10 @@ impl Sim {
                     fuel: s.motor.map(|motor| motor.fuel),
                     rolling: s.rolling,
                     // Others come back later, with nothing in their hands.
-                    pulled: s.pulled == Some(Puller::Player(self.id)),
-                    puller: if let Some(Puller::Animal(id)) = s.pulled { id } else { 0 },
+                    pulled: s.is_pulled_by(Puller::Player(self.id)),
+                    puller: 0,
+                    team: s.team().collect(),
+                    seat: s.seat,
                     ridden: s.rider == Some(self.id),
                     crates: s.crates.iter().map(|c| c.as_ref().map(loaded)).collect(),
                 })
@@ -681,13 +683,14 @@ impl Sim {
         }
         self.signs.extend(state.signs.iter().map(|s| (s.at, s.text.clone())));
         for s in &state.sleds {
-            let animal = (s.puller > 0).then_some(Puller::Animal(s.puller));
-            let pulled = animal.or(s.pulled.then_some(Puller::Player(self.id)));
+            let team = s.team.iter().copied().chain((s.puller > 0).then_some(s.puller)).map(Puller::Animal);
+            let ropes = team.chain(s.pulled.then_some(Puller::Player(self.id))).collect();
             let kind = sled_kind(s, unclear);
             let links = [s.coupled.0, s.coupled.1].map(|is| if is { Link::Coupled } else { Link::Open });
             let mut sled = crate::Sled {
-                pulled,
+                ropes,
                 kind,
+                seat: s.seat && !kind.has_wheels(),
                 links,
                 motor: s.fuel.map(Motor::new),
                 rolling: s.rolling,
@@ -696,7 +699,7 @@ impl Sim {
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
             }
-            sled.rider = (s.ridden && kind.has_wheels()).then_some(self.id);
+            sled.rider = (s.ridden && (kind.has_wheels() || sled.seat)).then_some(self.id);
             self.player.seated |= sled.rider.is_some();
             self.sleds.push(sled);
         }
@@ -1405,6 +1408,16 @@ mod tests {
             let again = unloaded(&loaded(&put), &mut unclear);
             assert_eq!((again.block(), unclear.len()), (block, 0));
         }
+    }
+
+    #[test]
+    fn a_sled_of_an_older_save_keeps_its_one_animal() {
+        let one = Sled { puller: 5, ..Sled::default() };
+        let team = Sled { team: vec![5, 7], ..Sled::default() };
+        let state = State { sleds: vec![one, team], ..everything().0 };
+        let (sim, _) = Sim::load_noting(&Save { state, ..Save::default() }, 1, Some(made::land(1)), None).unwrap();
+        let teams: Vec<Vec<u32>> = sim.sleds.iter().map(|sled| sled.team().collect()).collect();
+        assert_eq!(teams, [vec![5], vec![5, 7]]);
     }
 
     #[test]
