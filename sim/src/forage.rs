@@ -156,9 +156,7 @@ fn is_over_plants(block: Block) -> bool {
 /// How many kcal of each food the ground of a column bears, given its blocks from the bottom up, without the
 /// trees. That goes by the ground as it is now, and by the rules by which things come up on it: see `World::come_up`.
 fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut [f32; FOOD]) {
-    let Some(y) = column.iter().rposition(|&b| !is_over_plants(b)) else {
-        return;
-    };
+    let Some(y) = column.iter().rposition(|&b| !is_over_plants(b)) else { return };
     // Only what stands on the ground.
     let is_plant = |b: Block| b.is_browsed() || b.is_bush() || b.is_plant();
     let y = if y > 0 && is_plant(column[y]) { y - 1 } else { y };
@@ -331,9 +329,7 @@ impl World {
     /// The trees that beavers ate far away are felled in a chunk that was just loaded. Those that are stumps already count.
     pub(crate) fn fell_shares(&mut self, pos: ChunkPos) {
         let share = self.forage.shares.get(&pos).map_or(0.0, |eaten| eaten.trees);
-        let Some(chunk) = self.chunk(pos).filter(|_| share > 0.0) else {
-            return;
-        };
+        let Some(chunk) = self.chunk(pos).filter(|_| share > 0.0) else { return };
         let stumps = stumps_in(pos, chunk).count();
         let trees = self.trees_to_fell(pos);
         // The same each time, or coming back often would fell more.
@@ -361,9 +357,7 @@ impl World {
     /// What animals ate far away is missing in a chunk that was just loaded. The same plants go each time, so those that are
     /// missing already count.
     pub(crate) fn eat_shares(&mut self, pos: ChunkPos) {
-        let Some(&Eaten { plants, bark, .. }) = self.forage.shares.get(&pos) else {
-            return;
-        };
+        let Some(&Eaten { plants, bark, .. }) = self.forage.shares.get(&pos) else { return };
         // Moss is only found once what stood on it is gone.
         for _ in 0..2 {
             for growth in self.forage.plants.get(&pos).cloned().unwrap_or_default() {
@@ -570,9 +564,7 @@ impl World {
     /// Take the bark off a birch, as if an animal had eaten it. `p` is where it's seen to be missing. Returns whether
     /// there was any.
     pub(crate) fn peel(&mut self, p: IVec3) -> bool {
-        let Some(bottom) = self.bark_at(p) else {
-            return false;
-        };
+        let Some(bottom) = self.bark_at(p) else { return false };
         self.lose_growth(bottom, true);
         true
     }
@@ -612,9 +604,7 @@ mod tests {
             let (cell_x, cell_z) = (i % 40 * 11, i / 40 * 13);
             let lie = lie_for_plants(1, cell_x * TREE_CELL + 1, cell_z * TREE_CELL + 1);
             seems.iter_mut().zip([lie.trees, lie.living, lie.barked]).for_each(|(all, share)| *all += share);
-            let Some(tree) = crate::generate::tree(1, cell_x, cell_z) else {
-                continue;
-            };
+            let Some(tree) = crate::generate::tree(1, cell_x, cell_z) else { continue };
             let is = [true, is_for_beavers(&tree), has_bark(&tree)];
             stand.iter_mut().zip(is).for_each(|(all, is)| *all += f32::from(is));
         }
