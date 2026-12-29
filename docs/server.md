@@ -23,7 +23,7 @@ They're in `taiga-server.json`, next to the world. Restart the server after chan
 
 On the machine where it runs, `taiga-server animals` prints how many animals there are of each kind, and `taiga-server animals moose` where they are, also while nobody plays. In a container, that's `docker exec NAME taiga-server animals`. With another `ask_port`, add `--port` and that.
 
-Animals on land that isn't loaded are only known by the 320 by 320 blocks that they're in. Eggs aren't counted.
+Animals on land that isn't loaded are only known by the 320 by 320 blocks that they're in. Eggs aren't counted, nor geese that only fly by.
 
 ## On the internet
 

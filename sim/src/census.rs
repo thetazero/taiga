@@ -1,9 +1,9 @@
 //! How many animals there are, and where, for whoever runs a server. Nothing in the game goes by this.
 //!
 //! Those on loaded land are real, and all others numbers: see `regions`. The few of those that wait for room to become real are
-//! counted by where that would be. Eggs aren't counted, nor geese that are flying through.
+//! counted by where that would be. Eggs aren't counted, nor geese that only fly by.
 
-use crate::animals::Kind;
+use crate::animals::{Animal, Kind};
 use crate::regions::Regions;
 use crate::regions::real::number;
 use crate::{Flat, Sim};
@@ -39,10 +39,10 @@ impl Sim {
     /// How many there are of each kind, in the order of `Kind::ALL`.
     pub fn count_animals(&self) -> Vec<Count> {
         let mut all = Kind::ALL.map(|kind| Count { kind, near: 0, tame: 0, far: 0.0 });
-        for animal in self.animals.living() {
+        for animal in self.real_animals() {
             let count = &mut all[animal.kind as usize];
             count.near += 1;
-            count.tame += usize::from(animal.life.is_kept());
+            count.tame += usize::from(animal.life.tame);
         }
         let numbers = self.populations.regions().map(Regions::counts);
         for count in &mut all {
@@ -52,10 +52,16 @@ impl Sim {
         all.into()
     }
 
+    /// Those on loaded land, and geese of this world that fly off from there, or are about to land.
+    fn real_animals(&self) -> impl Iterator<Item = &Animal> {
+        let flocks = self.animals.flocks.iter().filter(|flock| flock.lives_here || flock.goal.is_some());
+        self.animals.living().chain(flocks.flat_map(|flock| &flock.geese))
+    }
+
     /// Where those of a kind are that are real.
     pub fn near_animals(&self, kind: Kind) -> impl Iterator<Item = Near> {
-        let all = self.animals.living().filter(move |animal| animal.kind == kind);
-        all.map(|animal| Near { at: animal.pos.raw().into(), tame: animal.life.is_kept() })
+        let all = self.real_animals().filter(move |animal| animal.kind == kind);
+        all.map(|animal| Near { at: animal.pos.raw().into(), tame: animal.life.tame })
     }
 
     /// Where all others of that kind are. The same place may come several times.
@@ -77,7 +83,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Animal;
+    use crate::geese::Flock;
     use crate::made;
     use glam::Vec3;
 
@@ -89,6 +95,8 @@ mod tests {
             sim.animals.all.push(Animal::at(kind, Vec3::new(3.0, 70.0, -5.0)));
         }
         sim.animals.all[0].life.tame = true;
+        // One that isn't yet tame is still wild.
+        sim.animals.all[2].life.hearts = 1.0;
         // One that's dead is no longer there.
         let mut dead = Animal::at(Kind::Hare, Vec3::ZERO);
         (dead.health, dead.dead_for) = (0.0, 1.0);
@@ -107,5 +115,20 @@ mod tests {
         // As tests also run with other coordinates: see `torus::start`.
         let at = sim.animals.ecology.dragons[0].pos.xz().raw().into();
         assert_eq!(far, [Far { at, count: 1.0 }]);
+    }
+
+    #[test]
+    fn geese_in_the_air_count_unless_they_only_fly_by() {
+        let mut sim = made::sim(1, 1);
+        let goose = || Animal::at(Kind::Goose, Vec3::new(5.0, 120.0, 6.0));
+        let flock = |count| Flock::seen((0..count).map(|_| goose()).collect());
+        let mut leaves = flock(2);
+        leaves.lives_here = true;
+        let mut lands = flock(3);
+        lands.goal = Some(goose().pos);
+        sim.animals.flocks = vec![leaves, lands, flock(4)];
+        let before = sim.animals.living().filter(|a| a.kind == Kind::Goose).count();
+        assert_eq!(sim.near_animals(Kind::Goose).count(), before + 5);
+        assert_eq!(sim.count_animals()[Kind::Goose as usize].near, before + 5);
     }
 }

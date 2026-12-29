@@ -569,9 +569,16 @@ impl Regions {
         counts
     }
 
-    /// About where those of a kind are, and how many: in the middle of the square that their region is in.
+    /// About where those of a kind are, and how many: in the middle of the square that their region is in, or in each chunk of
+    /// a cave, as those go on through several squares.
     pub(crate) fn places_of(&self, kind: usize) -> impl Iterator<Item = (Flat, f32)> {
-        self.all.iter().filter(move |r| r.has_any(kind)).map(move |r| (r.middle(), r.count(kind)))
+        self.all.iter().enumerate().filter(move |(_, r)| r.has_any(kind)).flat_map(move |(i, region)| {
+            let count = region.count(kind);
+            let cave = if region.layer == Layer::Caves { self.shares_of_cave(i) } else { Vec::new() };
+            // One without any floor left is somewhere too.
+            let whole = cave.is_empty().then(|| (region.middle(), count));
+            cave.into_iter().map(move |(at, share)| (at, count * share)).chain(whole)
+        })
     }
 
     /// Let a day pass.
