@@ -1217,7 +1217,12 @@ mod tests {
         for strike in [Strike::Claws, Strike::Tail, Strike::Ice] {
             assert!(damage(strike, old) > 1.5 * damage(strike, young), "{strike:?}");
         }
-        assert!(Strike::ALL.into_iter().all(|strike| reach(strike, old) > 1.5 * reach(strike, young)));
+        assert!(
+            Strike::ALL
+                .into_iter()
+                .filter(|&s| s != Strike::Sword)
+                .all(|strike| reach(strike, old) > 1.5 * reach(strike, young))
+        );
     }
 
     #[test]

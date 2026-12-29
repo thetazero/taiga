@@ -3409,7 +3409,7 @@ mod tests {
         assert_eq!(large, [1, 3, 14].map(|count| game(Piece::Large, count)));
         assert_eq!(gives(Kind::Chipmunk).0, game(Piece::Small, 1).0);
         assert_eq!(gives(Kind::Salmon), (Item::Meat(Meat::Fish(Piece::Medium), Cure::Raw), 8));
-        assert!(Kind::ALL.into_iter().all(|kind| kind.has_meat() != (kind == Kind::FrostWalker)));
+        assert!(Kind::ALL.into_iter().all(|kind| kind.has_meat() == kind.lives()));
     }
 
     #[test]
@@ -3425,7 +3425,7 @@ mod tests {
 
     #[test]
     fn the_young_give_as_much_less_meat_as_they_are_smaller() {
-        for kind in Kind::ALL.into_iter().filter(|&kind| !matches!(kind, Kind::IceDragon | Kind::FrostWalker)) {
+        for kind in Kind::ALL.into_iter().filter(|&kind| kind.lives() && kind != Kind::IceDragon) {
             let kcal = |age| {
                 let (item, count) = kind.meat(&Life { age, ..Life::default() });
                 item.food().expect("it's food") * count as f32
