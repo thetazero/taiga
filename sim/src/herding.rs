@@ -1,6 +1,7 @@
 //! How the real ones of a herd stay together. Its spot is where the whole herd is, or goes to: see `regions::herds`. They
 //! keep to a place between them and that, so they walk there together, and off loaded land if it's elsewhere. They only see
 //! the way for a bit, so where they get no nearer, as under a cliff, they go around, or elsewhere: see `Headway`.
+//! Those that have no way off loaded land when their herd leaves become a herd of their own.
 
 use crate::animals::{Animal, Kind};
 use crate::birds::Alarm;
