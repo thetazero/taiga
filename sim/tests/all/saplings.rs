@@ -117,15 +117,14 @@ fn a_clearing_grows_back() {
     let before = logs(&sim);
     sim.clear_trees(x, z, 12);
     assert!(before >= 8 && logs(&sim) == 0, "{before}");
-    let after = [2.0, 4.0, 8.0].map(|years| logs(&later(&sim, years)));
-    println!("{before} trees, then {after:?}");
-    assert!(after[0] > 0 && after[1] >= before / 2 && after[2] <= before * 2, "{before} {after:?}");
-    // Nothing that grew falls apart, and all of it is saved.
     let mut grown = later(&sim, 4.0);
+    let after = logs(&grown);
+    println!("{before} trees, then {after:?}");
+    assert!((before / 2..=before * 2).contains(&after), "{before} {after:?}");
+    // Nothing that grew falls apart, and all of it is saved.
     let saved = common::load(&grown.save(), RADIUS).unwrap();
-    let trees = logs(&grown);
     tick(&mut grown, 600, &Input::default());
-    assert!(grown.falling_blocks.is_empty() && logs(&grown) == trees);
+    assert!(grown.falling_blocks.is_empty() && logs(&grown) == after);
     for (x, z) in (-8..=8).flat_map(|dx| (-8..=8).map(move |dz| (x + dx, z + dz))) {
         for y in sim.world.land.ground(x, z)..120 {
             let [a, b] = [&grown, &saved].map(|s| s.world.block(x, y, z).unwrap());

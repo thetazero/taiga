@@ -207,7 +207,11 @@ impl Sim {
         };
         let landed: Vec<_> = self.falling_blocks.extract_if(.., holds).collect();
         for (who, hurts, at) in hit {
-            self.harm(who, Harm::accident(Damage::Physical, hurts, CRUSHED, Some(at)));
+            let through = match who {
+                Victim::Player(id) => self.someone(id).map_or(1.0, |p| p.inventory.lets_falling_through()),
+                Victim::Animal(_) => 1.0,
+            };
+            self.harm(who, Harm::accident(Damage::Physical, hurts * through, CRUSHED, Some(at)));
         }
         for falling in landed {
             self.land_block(falling);

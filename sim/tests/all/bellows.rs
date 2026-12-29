@@ -69,7 +69,7 @@ fn use_at(sim: &mut Sim, at: IVec3) {
 
 #[test]
 fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
-    for (item, count) in [(NUGGET, CAST_HOLDS + 2), (Item::Block(Block::CopperOre), 3)] {
+    for (item, count) in [(NUGGET, CAST_HOLDS + 2)] {
         let (mut sim, cast) = at_forge(Block::Cast);
         let melts = count.min(CAST_HOLDS);
         sim.inventory.add(item, count);

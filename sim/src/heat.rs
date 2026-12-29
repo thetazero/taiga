@@ -561,8 +561,10 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::{Animal, Kind};
     use crate::jobs::Job;
     use crate::made;
+    use glam::Vec3;
 
     /// A closed room high up in the air, 3 blocks in each direction, and its middle. It's midnight, so no sun warms it.
     fn closed() -> (Sim, IVec3) {
@@ -580,6 +582,18 @@ mod tests {
     fn pass(heat: &mut Heat, sim: &Sim, seconds: usize, heads: &[IVec3], warm: &[Warm]) {
         for _ in 0..seconds {
             heat.tick(&sim.world, heads, std::iter::empty(), warm, &sim.weather(), 1.0);
+        }
+    }
+
+    #[test]
+    fn a_frost_walker_cools_the_room_that_its_in() {
+        let (sim, pos) = closed();
+        let mut heat = Heat::default();
+        let walker = Animal::at(Kind::FrostWalker, pos.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        pass(&mut heat, &sim, 60, &[], &[walker.radiates_cold().expect("it's cold")]);
+        for p in [pos, pos + IVec3::X * 2] {
+            let warmer = heat.temperature(&sim.world, &sim.weather(), p) - sim.weather().outdoors(p.as_vec3());
+            assert!(warmer < -0.5, "{warmer}");
         }
     }
 

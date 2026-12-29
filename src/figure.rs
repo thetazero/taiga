@@ -2,10 +2,10 @@
 
 use crate::light::Level;
 use crate::mesh::{Lit, Vertex, add_box};
-use crate::textures::{self, FUR, LINEN, TANNED, WARM_FUR, WOOLEN};
+use crate::textures::{self, FUR, LINEN, PALE_GLOW, TANNED, WARM_FUR, WOOLEN};
 use glam::Vec3;
 use taiga_sim::character::{Beard, Hair};
-use taiga_sim::{ARMOR, Block, CLOTHES, Character, FUR_CLOTHES, Inventory, Item, LINEN_CLOTHES, WOOL_CLOTHES};
+use taiga_sim::{ARMOR, Block, CLOTHES, Character, FUR_CLOTHES, Inventory, Item, LINEN_CLOTHES, Metal, WOOL_CLOTHES};
 
 /// How high the middle is, in blocks.
 const MIDDLE: f32 = 0.92;
@@ -148,9 +148,15 @@ fn paint_head(
 ) {
     let (cuff, hair) = (FUR[3], textures::hair(character.hair_color));
     let mut add = |min: [f32; 3], max: [f32; 3], layer| add_box(out, min.into(), max.into(), layer, lit, &place);
-    let hat = worn(inventory, 0);
+    let helmet = inventory.wears(Item::MinersHelmet).then(|| textures::metal(Metal::Iron));
+    let hat = worn(inventory, 0).or(helmet);
     add([-0.2, 1.38, -0.2], [0.2, if hat.is_some() { 1.66 } else { 1.7 }, 0.2], textures::skin(character.skin));
-    if let Some(hat) = hat {
+    if let Some(iron) = helmet {
+        // A brim, the top, and the lamp in front.
+        add([-0.27, 1.66, -0.27], [0.27, 1.7, 0.29], iron);
+        add([-0.23, 1.7, -0.23], [0.23, 1.86, 0.23], iron);
+        add([-0.08, 1.71, 0.23], [0.08, 1.83, 0.27], FUR[4]);
+    } else if let Some(hat) = hat {
         add([-0.24, 1.66, -0.24], [0.24, 1.72, 0.24], cuff);
         add([-0.24, 1.72, -0.24], [0.24, 1.88, 0.24], hat);
         // Over the ears.
@@ -192,6 +198,10 @@ fn paint_head(
             add([-0.13, 1.18, 0.235], [0.13, 1.45, 0.275], hair);
         }
     }
+    if helmet.is_some() {
+        let glow = Lit { shade: 1.0, level: Level::PALE };
+        add_box(out, Vec3::new(-0.055, 1.735, 0.27), Vec3::new(0.055, 1.805, 0.285), PALE_GLOW, glow, &place);
+    }
 }
 
 /// The eyes, which go on top of all that.
@@ -216,7 +226,8 @@ mod tests {
 
     #[test]
     fn the_player_does_not_flicker() {
-        let sets = [CLOTHES, FUR_CLOTHES, WOOL_CLOTHES, LINEN_CLOTHES];
+        let miner = [Item::MinersHelmet, CLOTHES[1], CLOTHES[2], CLOTHES[3]];
+        let sets = [CLOTHES, FUR_CLOTHES, WOOL_CLOTHES, LINEN_CLOTHES, miner];
         for (worn, set) in (0..64).flat_map(|worn| sets.map(|set| (worn, set))) {
             let mut inventory = Inventory::default();
             let [hat, coat, trousers, boots] = set;
