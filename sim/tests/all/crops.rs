@@ -75,6 +75,12 @@ fn a_bone_fertilizes_soil_until_a_ripe_crop_is_harvested() {
         click(&mut sim);
         assert_eq!((sim.world.at(ground), sim.inventory.count(Item::Bone)), (Some(Block::FertileSoil), 1));
     }
+    // At a crop that already grows, too.
+    sim.world.set(ground, Block::Soil);
+    sim.world.set(p, Sown::Barley.stage(2));
+    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
+    click(&mut sim);
+    assert_eq!((sim.world.at(ground), sim.inventory.count(Item::Bone)), (Some(Block::FertileSoil), 0));
     for (stage, left) in [(2, Block::FertileSoil), (3, Block::Soil)] {
         sim.world.set(p, Sown::Barley.stage(stage));
         for _ in 0..60 {

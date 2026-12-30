@@ -236,9 +236,10 @@ impl Sim {
         true
     }
 
-    /// Use a bone on tilled soil, also under a crop that already grows. Like sowing, that takes soil that isn't frozen. Returns
+    /// Use a bone on the tilled soil that's looked at, or that's under the crop that's looked at. Like sowing, that takes soil that isn't frozen. Returns
     /// whether that was possible.
-    pub(crate) fn fertilize(&mut self, ground: IVec3) -> bool {
+    pub(crate) fn fertilize(&mut self, mut ground: IVec3) -> bool {
+        ground.y -= i32::from(self.world.at(ground).is_some_and(Block::is_crop));
         let is_plain = |b: &Block| b.is_tilled() && !b.is_frozen_soil() && !b.is_fertilized();
         let Some(soil) = self.world.at(ground).filter(is_plain) else { return false };
         self.world.set(ground, soil.fertilized(true));
