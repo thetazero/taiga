@@ -1091,7 +1091,7 @@ pub fn beehive(combs: u8) -> (Vec<Part>, Vec<Part>) {
     let gaps = floors.into_iter().enumerate();
     let (full, empty): (Vec<_>, Vec<_>) = gaps.partition(|(i, _)| *i < combs.into());
     body.extend(empty.into_iter().map(|(_, y)| around(y, y + 1.0, 4.0)));
-    (body, full.into_iter().map(|(_, y)| around(y, y + 1.0, 3.0)).collect())
+    (body, full.into_iter().map(|(_, y)| around(y, y + 1.0, 2.0)).collect())
 }
 
 /// Those in a nest, that far up, in pixels.
