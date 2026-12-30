@@ -532,7 +532,7 @@ impl Teller {
             here: self.here.news(&sim.heat.here),
             current: sim.player.current(&sim.world),
             aurora: climate::aurora(sim.world.seed(), sim.time),
-            plumes: lava::plumes(sim.world.seed(), sim.player.pos),
+            plumes: lava::plumes(&sim.world.land, sim.player.pos),
             animals: match roll {
                 Some(roll) => Shown::New(self.roll.news(roll, here, is_seen)),
                 None => Shown::Whole(sim.animals.all.iter().filter(|a| is_seen(a.pos)).cloned().collect()),

@@ -2,6 +2,7 @@
 //! volcanoes shows from so far off that clients are told where it rises.
 
 use crate::generate::WATER_LEVEL;
+use crate::land::{Afar, Land};
 use crate::torus::near;
 use crate::{Block, Point, Sim, World, volcanoes};
 use glam::IVec3;
@@ -18,15 +19,22 @@ pub struct Plume {
     pub wide: f32,
 }
 
+/// Whether a volcano is there, by what's known of its middle. Where the ocean is from before there were volcanoes, it isn't.
+fn is_there(middle: Option<Afar>) -> bool {
+    middle.is_none_or(|top| top.y > WATER_LEVEL)
+}
+
 /// Those that someone sees from a place.
-pub(crate) fn plumes(seed: u32, from: Point) -> Vec<Plume> {
-    let volcanoes = volcanoes::all(seed);
+pub(crate) fn plumes(land: &Land, from: Point) -> Vec<Plume> {
+    let volcanoes = volcanoes::all(land.seed());
     let all = volcanoes.iter().map(|v| {
         let at = IVec3::new(v.middle.x, WATER_LEVEL + volcanoes::LAVA, v.middle.y);
         Plume { at, wide: v.pit }
     });
     let cell = from.floor().as_ivec3();
-    all.filter(|plume| from.distance(near(plume.at, cell).as_vec3()) < PLUMES_SEEN).collect()
+    all.filter(|plume| from.distance(near(plume.at, cell).as_vec3()) < PLUMES_SEEN)
+        .filter(|plume| is_there(land.seen(plume.at.x, plume.at.z)))
+        .collect()
 }
 
 const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
@@ -95,9 +103,36 @@ mod tests {
     }
 
     #[test]
+    fn no_smoke_rises_from_old_ocean() {
+        let top = |y| Some(Afar { y, top: Block::Lava, level: WATER_LEVEL });
+        assert!(is_there(None) && is_there(top(WATER_LEVEL + volcanoes::LAVA)));
+        assert!(!is_there(top(WATER_LEVEL - 20)));
+    }
+
+    #[test]
+    fn snow_that_falls_beside_it_cools_it_and_none_lies_on_it() {
+        let (mut sim, middle) = pool();
+        sim.world.pile(middle, 1);
+        assert_eq!(sim.world.at(middle), Some(Block::Lava));
+        let gap = middle + IVec3::X * 3;
+        sim.world.set(gap, Block::Air);
+        sim.world.pile(gap - IVec3::Y, 1);
+        assert!(sim.world.at(gap).is_some_and(Block::is_snow));
+        assert_eq!(sim.world.at(gap - IVec3::X), Some(Block::Obsidian));
+        assert_eq!(sim.world.at(middle), Some(Block::Lava));
+    }
+
+    #[test]
+    fn nothing_finds_a_place_to_stand_in_it() {
+        let (sim, middle) = pool();
+        assert_eq!(sim.world.place_to_stand(Point::from(middle.as_vec3() + 0.5)), None);
+    }
+
+    #[test]
     fn only_plumes_in_sight_are_told_of() {
         let first = volcanoes::all(1)[0].middle;
-        let told = |z: i32| plumes(1, Point::from(IVec3::new(first.x, 60, first.y + z).as_vec3())).len();
+        let land = Land::new(1);
+        let told = |z: i32| plumes(&land, Point::from(IVec3::new(first.x, 60, first.y + z).as_vec3())).len();
         assert_eq!((told(-1000), told(-3000)), (1, 0));
     }
 

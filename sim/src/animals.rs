@@ -3282,7 +3282,7 @@ impl World {
     pub(crate) fn place_to_stand(&self, at: Point) -> Option<Point> {
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         let ground = self.ground(x, z)?;
-        let free = |y: i32| self.block(x, y, z).is_some_and(|b| !b.is_solid() && !b.is_water());
+        let free = |y: i32| self.block(x, y, z).is_some_and(|b| !b.is_solid() && !b.is_water() && !b.burns_bodies());
         let y = (ground + 1..ground + 8).find(|&y| free(y) && free(y + 1))?;
         let on = self.block(x, y - 1, z)?;
         let under = IVec3::new(x, y - 1, z);

@@ -491,6 +491,7 @@ impl World {
         self.unsettle(p);
         self.drop_grass_top(p);
         self.lower_sticks(p);
+        self.quench(p, block);
         // Deep snow holds up what needs a floor, until it melts.
         if was_floor && self.at(p + IVec3::Y).is_some_and(Block::needs_floor) {
             self.loosen(p + IVec3::Y);
