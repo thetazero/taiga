@@ -5,11 +5,12 @@ use crate::block::{AXLE, Bed, Stairs, THIN_LOG, Torch, Turner};
 use crate::chairs::SEAT;
 use crate::driving::driven_from;
 use crate::noise::place_hash01;
-use crate::rails::{RAIL, Route, Track};
+use crate::rails::{Route, Track};
 use crate::signs::Sign;
 use crate::torches::TorchKind;
 use crate::{Berry, Block, Bush};
 use glam::{IVec3, Mat3, Vec3, Vec3Swizzles};
+use std::f32::consts::FRAC_PI_2;
 
 /// A box, from corner to corner. From the corner of its cell, unless it says otherwise.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -168,109 +169,109 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
     }
 }
 
-/// How far apart rails are, from middle to middle, and how wide one is. Then how high what they lie on is.
-const GAUGE: f32 = 0.62;
-const RAIL_WIDE: f32 = 0.08;
-const TIE: f32 = 0.06;
-
-/// A box that's turned, from the corner of its cell.
-#[derive(Clone, Copy, Debug)]
-pub struct Beam {
-    pub middle: Vec3,
-    /// Along its sides. The last is along the rails.
-    pub half: Vec3,
-    pub turn: Mat3,
-    pub is_rail: bool,
-}
+/// How far apart rails are, from middle to middle. They're a pixel wide.
+const GAUGE: f32 = 11.0 * PIXEL;
+/// Half of how long the ties under them are, and of how wide.
+const TIE: (f32, f32) = (7.0 * PIXEL, PIXEL);
 
 /// How far from the middle of the track the inside of wheels is, and the outside: other rails have a gap for that.
 const WHEELS: [f32; 2] = [0.2, 0.28];
-/// How close rails are to each other that are the same one.
-const SAME: f32 = 0.03;
-/// Pieces of rail that would be shorter than this are left out.
-const SHORTEST: f32 = 0.06;
-/// How many pieces a rail is made of at junctions, where some are left out.
-const PIECES: usize = 48;
 
-/// How far a place is from the middle of a route, if it's beside that.
-fn beside(route: &Route, p: Vec3) -> Option<f32> {
+/// How far a place is from the middle of a route.
+fn across(route: &Route, p: Vec3) -> f32 {
     let from = (p - 0.5).with_y(0.0);
-    if !route.is_bend() {
-        // One that only gets to the middle of others isn't beyond that.
-        let is_there = route.legs[1].to.is_some() || from.dot(route.legs[0].way.as_vec3()) > 0.0;
-        return is_there.then(|| from.cross(route.legs[0].way.as_vec3()).length());
-    }
     let [a, b] = route.legs.map(|leg| leg.way.as_vec3());
-    let from = from - (a + b) / 2.0;
-    (from.dot(a) <= 0.0 && from.dot(b) <= 0.0).then(|| (from.length() - 0.5).abs())
+    if route.is_bend() { (from.distance((a + b) / 2.0) - 0.5).abs() } else { from.cross(a).length() }
 }
 
-/// Whether a rail of one of the routes is there at a place on it.
+/// Whether a rail of one of the routes isn't left out at a place on it, for what's on the others.
 fn has_rail(p: Vec3, n: usize, routes: &[Route]) -> bool {
-    let corner = (routes[n].legs[0].way + routes[n].legs[1].way).as_vec3() / 2.0;
-    let is_outer = (p - 0.5 - corner).with_y(0.0).length() > 0.5;
     // It's only up to the line that it meets.
-    let is_to_side = routes.len() > 1 && routes[n].legs[1].to.is_none();
-    routes.iter().enumerate().filter(|&(other, _)| other != n).all(|(other, route)| {
-        let Some(far) = beside(route, p) else { return true };
-        if is_to_side {
-            return far >= WHEELS[1];
-        }
+    let is_to_side = routes[n].legs[1].to.is_none();
+    routes.iter().enumerate().filter(|&(other, _)| other != n).all(|(_, route)| {
+        let is_beyond = route.legs[route.nearest(p).0].to.is_none();
+        let far = across(route, p);
         // Two curves only cross each other at the far side, where gaps for both would leave nothing.
-        let is_gap = (WHEELS[0]..WHEELS[1]).contains(&far) && !(route.is_bend() && routes[n].is_bend());
-        // They start out as the same rail. Of two curves, the inner one's is there all the way.
-        let yields = if route.is_bend() && routes[n].is_bend() { is_outer } else { other < n };
-        let is_same = yields && (far - GAUGE / 2.0).abs() < SAME;
-        !is_gap && !is_same
+        let both_bend = route.is_bend() && routes[n].is_bend();
+        is_beyond || if is_to_side { far >= WHEELS[1] } else { both_bend || !(WHEELS[0]..WHEELS[1]).contains(&far) }
     })
 }
 
-/// Rails, and the ties under them.
-pub fn beams(track: &Track) -> Vec<Beam> {
-    let mut beams = Vec::new();
+/// Rails, and the ties under them, each with whether it's a rail. They bend and go up in steps of a pixel.
+pub fn rail_boxes(track: &Track) -> Vec<(Part, bool)> {
     let routes = track.routes();
+    let mut pixels = Pixels::default();
     for (n, route) in routes.iter().enumerate() {
-        for leg in 0..2 {
+        for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            let p = Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5) * PIXEL;
+            let (leg, out) = route.nearest(p);
             if routes.len() > 1 && route.legs[leg].to.is_none() {
                 continue;
             }
-            // Not quite at the edge, where the sides of snow are.
-            let end = if route.legs[leg].to.is_some() { 0.5 } else { 0.48 };
-            for side in [-1.0, 1.0] {
-                let out = |i: usize| i as f32 * end / PIECES as f32;
-                let at = |out: f32| route.place(leg, out) + route.way(leg, out).cross(Vec3::Y) * side * GAUGE / 2.0;
-                let is_there = |&i: &usize| has_rail(at((out(i) + out(i + 1)) / 2.0), n, &routes);
-                let there: Vec<_> = (0..PIECES).filter(is_there).collect();
-                for run in there.chunk_by(|a, b| a + 1 == *b) {
-                    let (from, to) = (run[0], run[run.len() - 1] + 1);
-                    if at(out(from)).distance(at(out(to))) < SHORTEST {
-                        continue;
-                    }
-                    // In pieces, which are short enough to look like they're bent.
-                    let longest = if route.is_bend() { PIECES / 3 } else { PIECES };
-                    for a in (from..to).step_by(longest) {
-                        beams.push(rail(at(out(a)), at(out(to.min(a + longest))), n));
-                    }
-                }
+            // How far up it goes from this pixel to the next, and how high the ground is there, in pixels.
+            let rise = route.slope(leg).abs();
+            let ground = |out: f32| route.place(leg, out).y / PIXEL;
+            let far = across(route, p);
+            if (far - GAUGE / 2.0).abs() < PIXEL / 2.0 && (routes.len() == 1 || has_rail(p, n, &routes)) {
+                let top = ground(out) - rise / 2.0 + 2.0;
+                // Down to where the pixel below it ends, or they'd only meet at an edge.
+                pixels.fill([x, z], ((top - 1.0 - rise).max(1.0), top), true);
             }
-            // Others at a junction lie on those of the line that goes through, until they go up from it.
-            let outs: &[f32] = match n {
+            // Others at a junction lie on the ties of the line that goes through, until they go up from it.
+            let ties: &[f32] = match n {
                 0 => &[0.125, 0.375],
                 _ if route.legs[leg].goes_up() && !route.is_bend() => &[0.375],
                 _ => &[],
             };
-            for &out in outs {
-                let way = route.way(leg, out);
-                let along = (way + Vec3::Y * route.slope(leg)).normalize();
-                let right = way.cross(Vec3::Y);
-                let turn = Mat3::from_cols(right, right.cross(along), -along);
-                let half = Vec3::new(0.46, TIE / 2.0, 0.06);
-                let middle = route.place(leg, out) + turn.y_axis * TIE / 2.0;
-                beams.push(Beam { middle, half, turn, is_rail: false });
+            // Around a bend, it's less far from one to the next on the inside.
+            let corner = (route.legs[0].way + route.legs[1].way).as_vec3() / 2.0;
+            let long = if route.is_bend() { (p - 0.5).with_y(0.0).distance(corner) * FRAC_PI_2 } else { 1.0 };
+            let tie = ties.iter().find(|&tie| (out - tie).abs() * long < TIE.1 && far < TIE.0);
+            if let Some(&tie) = tie {
+                let bottom = ground(tie) - 2.0 * rise;
+                pixels.fill([x, z], (bottom, bottom + 1.0), false);
             }
         }
     }
-    beams
+    pixels.boxes()
+}
+
+/// The pixels of a cell that rails and ties fill, and whether it's a rail. Slopes end a bit over the top of it.
+struct Pixels([[[Option<bool>; 16]; Self::HIGH]; 16]);
+
+impl Default for Pixels {
+    fn default() -> Self {
+        Self([[[None; 16]; Self::HIGH]; 16])
+    }
+}
+
+impl Pixels {
+    const HIGH: usize = 18;
+
+    fn fill(&mut self, [x, z]: [usize; 2], (from, to): (f32, f32), is_rail: bool) {
+        for y in from.round() as usize..to.round() as usize {
+            // Where a tie is in the way of a rail, the rail goes through.
+            let pixel = &mut self.0[x][y][z];
+            *pixel = Some(is_rail || *pixel == Some(true));
+        }
+    }
+
+    /// As few boxes as is simple, which only meet.
+    fn boxes(mut self) -> Vec<(Part, bool)> {
+        let mut boxes = Vec::new();
+        for (x, y, z) in (0..16).flat_map(|x| (0..Self::HIGH).flat_map(move |y| (0..16).map(move |z| (x, y, z)))) {
+            let Some(is_rail) = self.0[x][y][z] else { continue };
+            let is_same = |x: usize, z: usize| self.0[x][y][z] == Some(is_rail);
+            let far_x = (x..16).find(|&x| !is_same(x, z)).unwrap_or(16);
+            let far_z = (z..16).find(|&z| !(x..far_x).all(|x| is_same(x, z))).unwrap_or(16);
+            for column in &mut self.0[x..far_x] {
+                column[y][z..far_z].fill(None);
+            }
+            let [min, max] = [[x, y, z], [far_x, y + 1, far_z]].map(|p| p.map(|v| v as f32));
+            boxes.push((Part::pixels(min, max), is_rail));
+        }
+        boxes
+    }
 }
 
 /// What's pointed at of what turns, however far around it is: of a wheel, what's in the cell in its middle.
@@ -286,30 +287,10 @@ fn turner(turner: Turner, along_x: bool) -> Part {
     Part::new(0.5 - half, 0.5 + half)
 }
 
-/// A piece of rail of one of the routes, between places on the ground.
-fn rail(a: Vec3, b: Vec3, route: usize) -> Beam {
-    let along = (b - a).normalize();
-    let right = along.cross(Vec3::Y).normalize();
-    let turn = Mat3::from_cols(right, right.cross(along), -along);
-    // Those of others are a bit lower, so that they don't flicker where they cross.
-    let low = route as f32 * 0.004;
-    let half = Vec3::new(RAIL_WIDE / 2.0, (RAIL - TIE - low) / 2.0, a.distance(b) / 2.0);
-    let up = turn.y_axis * ((RAIL + TIE - low) / 2.0);
-    Beam { middle: (a + b) / 2.0 + up, half, turn, is_rail: true }
-}
-
 /// All of them, or a part of it at a time up a slope.
 fn rails(track: &Track) -> Vec<Part> {
-    let part = |beam: &Beam| {
-        let [a, b, c] = [beam.turn.x_axis, beam.turn.y_axis, beam.turn.z_axis].map(Vec3::abs);
-        let reach = a * beam.half.x + b * beam.half.y + c * beam.half.z;
-        Part::new(beam.middle - reach, beam.middle + reach)
-    };
-    let beams = beams(track);
-    if track.is_level() {
-        return beams.iter().map(part).reduce(Part::around).into_iter().collect();
-    }
-    beams.iter().map(part).collect()
+    let parts = rail_boxes(track).into_iter().map(|(part, _)| part);
+    if track.is_level() { parts.reduce(Part::around).into_iter().collect() } else { parts.collect() }
 }
 
 /// The shape of stairs: half of them is whole, and the other half only where they're as high as a block. They turn a

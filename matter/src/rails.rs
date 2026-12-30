@@ -12,7 +12,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::sync::LazyLock;
 
 /// How high wheels are on them.
-pub const RAIL: f32 = 0.14;
+pub const RAIL: f32 = 2.0 / 16.0;
 
 /// What they're of, where nothing is wood, then laid along z and along x.
 const KINDS: [(Option<Metal>, [Block; 2]); 4] = [
@@ -246,7 +246,7 @@ impl Route {
     }
 
     /// The closest place on it to a point, from the corner of the cell: the leg, and how far out.
-    fn nearest(&self, p: Vec3) -> (usize, f32) {
+    pub(crate) fn nearest(&self, p: Vec3) -> (usize, f32) {
         let from = (p - 0.5).with_y(0.0);
         if self.is_bend() {
             let [a, b] = [0, 1].map(|i| self.legs[i].way.as_vec3());
