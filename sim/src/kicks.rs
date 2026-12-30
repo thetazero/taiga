@@ -52,14 +52,15 @@ impl Animal {
 }
 
 impl Sim {
-    /// Whom a moose is out to kick now, of some that may have hurt it. If a wolf is dead, it's the turn of the next.
+    /// Whom a moose is out to kick now, of some that may have hurt it. Of wolves, it's always the
+    /// nearest, whichever bit it.
     pub(crate) fn to_kick(&self, moose: &mut Animal, others: &[Creature]) -> Option<Creature> {
         let mut foe = moose.foe.filter(|_| moose.kicks())?;
         foe.left -= moose.since_it_decided();
         let is_near = |c: &Creature| c.pos.distance(moose.pos) < LEFT_ALONE;
-        let hurt_it = others.iter().find(|c| c.who == foe.who).copied();
-        let next = || moose.nearest(others, |c| c.kind == Some(Kind::Wolf) && !c.tame);
-        let there = hurt_it.or_else(next).filter(|c| foe.left > 0.0 && is_near(c));
+        let hurt_it = others.iter().find(|c| c.who == foe.who && c.kind != Some(Kind::Wolf)).copied();
+        let is_wolf = |c: &Creature| c.kind == Some(Kind::Wolf) && (!c.tame || c.who == foe.who);
+        let there = hurt_it.or_else(|| moose.nearest(others, is_wolf)).filter(|c| foe.left > 0.0 && is_near(c));
         moose.foe = there.map(|_| foe);
         there
     }
@@ -186,6 +187,18 @@ mod tests {
             assert_eq!(sim.animals.all[0].foe.is_some(), stays, "{kind:?}");
             sim.animals.all[0].until_attack = 0.0;
             assert_eq!(kicks(&mut sim).is_some(), stays, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn it_kicks_the_nearest_wolf_also_if_the_one_that_bit_it_backs_off() {
+        for far in [4.0, 12.0] {
+            let mut sim = beside(30.0);
+            bitten_by(&mut sim, Kind::Wolf, Vec3::X * 1.2);
+            let at = sim.animals.all[0].pos;
+            sim.animals.all[1].pos = at + Vec3::X * far;
+            sim.animals.all.push(Animal::at(Kind::Wolf, at + Vec3::Z * 1.2));
+            assert_eq!(kicks(&mut sim), Some(Victim::Animal(2)), "{far}");
         }
     }
 
