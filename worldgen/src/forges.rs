@@ -595,6 +595,7 @@ impl Forge {
     }
 
     /// Whether there's anything of it in a column, counted from the middle.
+    #[cfg(test)]
     pub(crate) fn has_column(&self, at: IVec2) -> bool {
         self.blocks.contains_key(&(at.x, at.y))
     }
