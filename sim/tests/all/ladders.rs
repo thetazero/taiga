@@ -1,5 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::grid::{cells, grid};
 use taiga_sim::{Block, Input, Item, Metal, Player, Point, Sim, Tool};
 
 const UP: Input = Input { walk: Vec2::Y, ..IDLE };
@@ -12,7 +13,7 @@ fn by_wall() -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.flows = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-5..=5).flat_map(|x| (-10..=5).map(move |z| (x, z))) {
+    for (x, z) in grid(-5..=5, -10..=5) {
         for y in -2..12 {
             let is_wall = (-10..0).contains(&z) && (0..5).contains(&y);
             let block = if y < 0 { Block::Dirt } else { Block::Air };
@@ -102,7 +103,7 @@ fn ladders_catch_those_who_fall() {
 #[test]
 fn faces_are_climbed_with_a_pick_in_each_hand() {
     let (mut sim, feet) = by_wall();
-    for (x, z) in (-5..=5).flat_map(|x| (-10..0).map(move |z| (x, z))) {
+    for (x, z) in grid(-5..=5, -10..0) {
         (0..4).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Granite));
         sim.world.set(feet + IVec3::new(x, 4, z), Block::Dirt);
         sim.world.set(feet + IVec3::new(x, 5, z), Block::Snow3);
@@ -147,7 +148,7 @@ fn faces_are_climbed_with_a_pick_in_each_hand() {
 #[test]
 fn whoever_climbs_down_to_the_end_of_a_face_in_the_air_hangs_there() {
     let (mut sim, feet) = by_wall();
-    for (x, y, z) in (-5..=5).flat_map(|x| (0..12).flat_map(move |y| (-10..0).map(move |z| (x, y, z)))) {
+    for (x, y, z) in cells(-5..=5, 0..12, -10..0) {
         sim.world.set(feet + IVec3::new(x, y, z), if y < 5 && z == -1 { Block::Air } else { Block::Granite });
     }
     let pick = Item::Tool(Tool::ClimbingPick, Metal::Copper);
@@ -168,7 +169,7 @@ fn whoever_climbs_down_to_the_end_of_a_face_in_the_air_hangs_there() {
 #[test]
 fn climbing_on_at_the_end_of_rock_under_a_wall_of_wood_wears_nothing() {
     let (mut sim, feet) = by_wall();
-    for (x, y, z) in (-5..=5).flat_map(|x| (0..9).flat_map(move |y| (-10..0).map(move |z| (x, y, z)))) {
+    for (x, y, z) in cells(-5..=5, 0..9, -10..0) {
         sim.world.set(feet + IVec3::new(x, y, z), if y < 2 { Block::Granite } else { Block::Planks });
     }
     let pick = Item::Tool(Tool::ClimbingPick, Metal::Copper);
@@ -187,7 +188,7 @@ fn climbing_on_at_the_end_of_rock_under_a_wall_of_wood_wears_nothing() {
 #[test]
 fn whoever_walks_backwards_off_the_top_of_a_face_holds_on_to_it() {
     let (mut sim, feet) = by_wall();
-    for (x, y, z) in (-5..=5).flat_map(|x| (0..5).flat_map(move |y| (-10..0).map(move |z| (x, y, z)))) {
+    for (x, y, z) in cells(-5..=5, 0..5, -10..0) {
         sim.world.set(feet + IVec3::new(x, y, z), Block::Granite);
     }
     let pick = Item::Tool(Tool::ClimbingPick, Metal::Copper);

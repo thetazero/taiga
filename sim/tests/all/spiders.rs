@@ -1,5 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec3};
+use taiga_sim::grid::grid;
 use taiga_sim::young::Life;
 use taiga_sim::{Block, Input, Point, Sim, TICK, spiders};
 
@@ -10,13 +11,13 @@ fn cave() -> (Sim, IVec3) {
     (sim.collapses, sim.flows) = (false, false);
     common::settle(&mut sim);
     let feet = sim.player.pos.floor().as_ivec3().with_y(24);
-    for (x, z) in (-6..=16).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+    for (x, z) in grid(-6..=16, -6..=6) {
         for y in -3..=8 {
             let is_open = (-3..=13).contains(&x) && (-3..=3).contains(&z) && (0..=5).contains(&y);
             sim.world.set(feet + IVec3::new(x, y, z), if is_open { Block::Air } else { Block::Stone });
         }
     }
-    for (y, z) in (0..=5).flat_map(|y| (-3..=3).map(move |z| (y, z))) {
+    for (y, z) in grid(0..=5, -3..=3) {
         sim.world.set(feet + IVec3::new(3, y, z), Block::Planks);
     }
     let spider = spiders::put_at(&sim.world, feet + IVec3::new(13, 3, 0), Vec3::NEG_X, Life::default());

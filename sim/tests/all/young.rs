@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::grid::grid;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, DAY, Input, Point, Sim};
 
@@ -16,7 +17,7 @@ fn flat(hour: f64, away: bool) -> (Sim, Point) {
     sim.collapses = false;
     sim.time = hour / 24.0 * DAY;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-20..=20).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+    for (x, z) in grid(-20..=20, -20..=20) {
         for y in -4..30 {
             let block = if y < 0 { Block::Stone } else { Block::Air };
             sim.world.set(feet + IVec3::new(x, y, z), block);

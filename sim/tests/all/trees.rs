@@ -3,6 +3,7 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::generate::{Species, TREE_CELL, Tree};
+use taiga_sim::grid::{cells, grid};
 use taiga_sim::places::same;
 use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, Point, RECIPES, Sim};
 
@@ -40,7 +41,7 @@ fn hold(sim: &mut Sim, tool: Item) {
 fn near(sim: &Sim, species: Species) -> Tree {
     let cell = |v: f32| (v as i32).div_euclid(TREE_CELL);
     let (x, z) = (cell(sim.player.pos.x.raw()), cell(sim.player.pos.z.raw()));
-    let mut cells: Vec<_> = (-120..120).flat_map(|dx| (-120..120).map(move |dz| (dx, dz))).collect();
+    let mut cells: Vec<_> = grid(-120..120, -120..120).collect();
     cells.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
     cells
         .into_iter()
@@ -155,7 +156,7 @@ fn hardly_any_snow_lies_on_trunks() {
         run(&mut sim, 60, &Input::default());
         sim.world.add_snow(12.0);
         let mut logs = 0;
-        for (x, z) in (-24..24).flat_map(|x| (-24..24).map(move |z| (tree.x + x, tree.z + z))) {
+        for (x, z) in grid(-24..24, -24..24).map(|(x, z)| (tree.x + x, tree.z + z)) {
             let at = |y: i32| sim.world.block(x, y, z).unwrap();
             for y in 1..250 {
                 let layers = |y: i32| at(y).snow().map_or(0, |s| s.0);
@@ -216,7 +217,7 @@ fn a_chopped_tree_comes_down_but_for_its_stump() {
     let is_log = |sim: &Sim, p: IVec3| sim.world.at(p).is_some_and(Block::is_log);
     let logs = (0..20).take_while(|&y| is_log(&sim, log + IVec3::Y * y)).count() as u32;
     let leaves = |sim: &Sim| {
-        let cells = (-2..=2).flat_map(|x| (-2..=2).flat_map(move |z| (1..14).map(move |y| IVec3::new(x, y, z))));
+        let cells = cells(-2..=2, -2..=2, 1..14).map(|(x, z, y)| IVec3::new(x, y, z));
         cells.filter(|&d| sim.world.at(log + d).is_some_and(Block::is_leaves)).count()
     };
     let before = leaves(&sim);
@@ -261,7 +262,7 @@ fn a_spruce_does_not_leave_its_leaves_standing() {
     run(&mut sim, 60, &Input::default());
     let foot = IVec3::new(spruce.x, spruce.y + 1, spruce.z);
     let leaves = |sim: &Sim| {
-        let cells = (-1..=1).flat_map(|x| (-1..=1).flat_map(move |z| (0..40).map(move |y| IVec3::new(x, y, z))));
+        let cells = cells(-1..=1, -1..=1, 0..40).map(|(x, z, y)| IVec3::new(x, y, z));
         cells.filter(|&d| sim.world.at(foot + d).is_some_and(Block::is_leaves)).count()
     };
     let before = leaves(&sim);

@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::grid::{cells, grid};
 use taiga_sim::heat::Water;
 use taiga_sim::places::same;
 use taiga_sim::snow::Past;
@@ -59,7 +60,7 @@ fn there_is_no_ice_in_summer() {
             let p = shallows();
             go(&mut sim, p);
             let sim = reload(&sim, p);
-            for (dx, dz) in (-16..16).flat_map(|x| (-16..16).map(move |z| (x, z))) {
+            for (dx, dz) in grid(-16..16, -16..16) {
                 let block = sim.world.at(p + IVec3::new(dx, 0, dz));
                 assert!(!block.is_some_and(|b| b.is_ice() || b == Block::ThinIce), "seed {seed}, {}", time / DAY);
             }
@@ -78,7 +79,7 @@ fn snow_never_floats_on_water() {
         let mut later = reload(&sim, p);
         later.time += DAY;
         for sim in [&sim, &reload(&later, p)] {
-            for (x, z) in (-16..16).flat_map(|x| (-16..16).map(move |z| (x, z))) {
+            for (x, z) in grid(-16..16, -16..16) {
                 let q = p + IVec3::new(x, 0, z);
                 if sim.world.at(q).is_some_and(Block::is_water) {
                     assert!(!sim.world.at(q + IVec3::Y).is_some_and(Block::is_snow), "day {day} at {q}");
@@ -137,7 +138,7 @@ fn ice_carries_the_player_until_there_is_a_hole_which_freezes_over() {
 fn a_fire_in_a_hut_thaws_the_ice() {
     let p = common::shallows();
     let mut sim = on_day(WINTER, p);
-    for (x, y, z) in (-2i32..=2).flat_map(|x| (1..=4).flat_map(move |y| (-2i32..=2).map(move |z| (x, y, z)))) {
+    for (x, y, z) in cells(-2i32..=2, 1..=4, -2i32..=2) {
         let wall = x.abs() == 2 || z.abs() == 2 || y == 4;
         sim.world.set(p + IVec3::new(x, y, z), if wall { Block::Planks } else { Block::Air });
     }
@@ -151,7 +152,7 @@ fn a_fire_in_a_hut_thaws_the_ice() {
     for _ in 0..30 {
         run(&mut sim, 48.0);
         // Shoveled, or the roof gives way.
-        for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        for (x, z) in grid(-2..=2, -2..=2) {
             (5..8).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Air));
         }
         if at(&sim, p - IVec3::X).is_water() {
@@ -192,7 +193,7 @@ fn ice_stays_where_it_froze_until_it_melts() {
     // The pond drains into a hollow under it, which would fall in.
     sim.collapses = false;
     let (x, z) = (made::POND.x, made::POND.y);
-    for (dx, dz) in (-9..=9).flat_map(|dx| (-9..=9).map(move |dz| (dx, dz))) {
+    for (dx, dz) in grid(-9..=9, -9..=9) {
         for y in 20..ice[0].y - 1 {
             sim.world.set(IVec3::new(x + dx, y, z + dz), Block::Air);
         }
@@ -256,7 +257,7 @@ fn use_once(sim: &mut Sim) {
 
 /// Without snow, and with nothing else over it.
 fn clear_over(sim: &mut Sim, p: IVec3) {
-    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+    for (x, z) in grid(-3..=3, -3..=3) {
         (1..6).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Air));
     }
 }
@@ -316,7 +317,7 @@ fn ice_put_in_water_floats_up_and_joins_the_ice() {
     run(sim, 3.0);
     assert!(at(sim, p).is_ice() && at(sim, p - IVec3::Y) == Block::Water, "{:?}", at(sim, p - IVec3::Y));
     // Wherever it's put back, there's no more of it than there was.
-    let around = (-3..=3).flat_map(|x| (-3..=3).map(move |z| p + IVec3::new(4 * x, 0, 4 * z)));
+    let around = grid(-3..=3, -3..=3).map(|(x, z)| p + IVec3::new(4 * x, 0, 4 * z));
     let icy: Vec<_> = around.filter(|&q| at(sim, q).is_ice()).collect();
     assert!(icy.len() > 10, "{}", icy.len());
     for q in icy {
@@ -331,7 +332,7 @@ fn ice_put_in_water_floats_up_and_joins_the_ice() {
 fn room(sim: &mut Sim, fire: bool) -> IVec3 {
     sim.collapses = false;
     let floor = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
-    for (x, y, z) in (-3i32..=3).flat_map(|x| (0..=4).flat_map(move |y| (-3i32..=3).map(move |z| (x, y, z)))) {
+    for (x, y, z) in cells(-3i32..=3, 0..=4, -3i32..=3) {
         let wall = x.abs() == 3 || z.abs() == 3 || y == 0 || y == 4;
         sim.world.set(floor + IVec3::new(x, y, z), if wall { Block::Planks } else { Block::Air });
     }
@@ -374,7 +375,7 @@ fn ice_put_in_a_warm_room_starts_at_zero_and_is_saved_half_melted() {
     sim.inventory.select(0);
     (sim.player.yaw, sim.player.pitch) = (0.0, -0.75);
     use_once(&mut sim);
-    let cells = (-2..=2).flat_map(|x| (1..=3).flat_map(move |y| (-2..=2).map(move |z| floor + IVec3::new(x, y, z))));
+    let cells = cells(-2..=2, 1..=3, -2..=2).map(|(x, y, z)| floor + IVec3::new(x, y, z));
     let placed: Vec<_> = cells.filter(|&p| at(&sim, p).ice_layers().is_some()).collect();
     let [p] = placed[..] else { panic!("{placed:?}") };
     assert_eq!((at(&sim, p), sim.inventory.count(LAYER)), (Block::IceBlock, 3));

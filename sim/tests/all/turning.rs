@@ -2,6 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
+use taiga_sim::grid::grid;
 use taiga_sim::made::{RIVER_HALF, river_level, river_x};
 use taiga_sim::{Block, Forced, Input, Item, Player, Sim, made, places};
 
@@ -56,7 +57,7 @@ fn a_windmill_is_made_and_put_up_and_turns_in_a_storm() {
     sim.animals.spawning = false;
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    let around = |r: i32| (-r..=r).flat_map(move |x| (-r..=r).map(move |z| (x, z)));
+    let around = |r: i32| grid(-r..=r, -r..=r);
     for (x, z) in around(9) {
         (0..14).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Air));
     }
@@ -108,7 +109,7 @@ fn a_water_wheel_grinds_grain_and_blows_on_a_fire_until_it_stops() {
     let (mill, bellows) = (wheel + IVec3::X * (reach + 1), wheel - IVec3::X * (reach + 1));
     let fire = bellows - IVec3::X;
     for x in -reach - 4..=reach + 4 {
-        for (y, z) in (0..4).flat_map(|y| (-2..=2).map(move |z| (y, z))) {
+        for (y, z) in grid(0..4, -2..=2) {
             sim.world.set(wheel + IVec3::new(x, y, z), Block::Air);
         }
     }

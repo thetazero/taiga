@@ -3,6 +3,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::grid::grid;
 use taiga_sim::rivers::Tier;
 use taiga_sim::{Block, DAY, Input, Sim, made};
 
@@ -74,7 +75,7 @@ fn springs_stay_open_in_winter_and_hot_ones_are_warm() {
         let open = AROUND.iter().any(|&(x, z)| sim.world.at(p + IVec3::new(x, 0, z)) == Some(Block::Water));
         assert!(open, "{tier:?}");
         assert_eq!(sim.world.snow_at(p + IVec3::Y), None);
-        let around = (-14..14).flat_map(|x| (-14..14).map(move |z| (p.x + x, p.z + z)));
+        let around = grid(-14..14, -14..14).map(|(x, z)| (p.x + x, p.z + z));
         let frozen = around.filter(|&(x, z)| {
             let top = sim.world.block(x, sim.world.land.level(x, z), z);
             sim.world.land.is_wet(x, z) && top.is_some_and(|b| b.is_ice() || b == Block::ThinIce)
@@ -115,7 +116,7 @@ fn ponds_fill_holes_and_come_to_rest() {
     let over = p + IVec3::Y;
     assert!(sim.world.at(over) == Some(Block::Air) || sim.world.fill(over) < 0.6);
 
-    let columns = (-10..=10).flat_map(|dx| (-10..=10).map(move |dz| IVec3::new(x + dx, y, z + dz)));
+    let columns = grid(-10..=10, -10..=10).map(|(dx, dz)| IVec3::new(x + dx, y, z + dz));
     let columns: Vec<_> = columns.collect();
     // A wave.
     for p in columns.iter().filter(|p| p.x > x + 2) {

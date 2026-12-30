@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use taiga_sim::animals::Kind;
 use taiga_sim::character::type_name;
 use taiga_sim::climate::{DAYS_IN_YEAR, time_of, year_and_day};
+use taiga_sim::grid::cells;
 use taiga_sim::regions::real::number;
 use taiga_sim::save::Schematic;
 use taiga_sim::signs::{LETTERS, ROWS, type_on};
@@ -43,7 +44,7 @@ impl Area {
     /// From the bottom up.
     fn cells(self) -> impl Iterator<Item = IVec3> {
         let Self(a, b) = self;
-        (a.y..=b.y).flat_map(move |y| (a.z..=b.z).flat_map(move |z| (a.x..=b.x).map(move |x| IVec3::new(x, y, z))))
+        cells(a.y..=b.y, a.z..=b.z, a.x..=b.x).map(move |(y, z, x)| IVec3::new(x, y, z))
     }
 
     /// Those on its four sides.

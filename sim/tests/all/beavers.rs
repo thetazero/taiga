@@ -3,6 +3,7 @@ use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::sync::{Arc, Mutex, PoisonError};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::grid::{cells, grid};
 use taiga_sim::{Animal, Block, DAY, Input, Item, Point, Save, Sim, Sound, made};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
@@ -10,7 +11,7 @@ fn shore() -> (Sim, Point) {
     let land = common::land();
     let deep = |x: i32, z: i32| land.ground(x, z) <= WATER_LEVEL - 3 && land.level(x, z) == WATER_LEVEL;
     let dry = |x: i32, z: i32| (WATER_LEVEL..WATER_LEVEL + 2).contains(&land.ground(x, z));
-    let mut places = (-60..60).flat_map(|x| (-60..60).map(move |z| (x * 8 + 1, z * 8)));
+    let mut places = grid(-60..60, -60..60).map(|(x, z)| (x * 8 + 1, z * 8));
     let (x, z) = places
         .find(|&(x, z)| (0..4).all(|i| dry(x - i, z)) && (8..20).all(|i| (-8..=8).all(|side| deep(x + i, z + side))))
         .expect("there's a shore");
@@ -28,7 +29,7 @@ fn shore() -> (Sim, Point) {
 /// The branches on the pile of the only lodge.
 fn pile(sim: &Sim) -> Vec<IVec3> {
     let middle = sim.animals.ecology.lodges.all[0].middle;
-    let around = (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z)));
+    let around = grid(-9..=9, -9..=9);
     let cells = around.flat_map(|(x, z)| (-9..0).map(move |y| middle + IVec3::new(x, y, z)));
     cells.filter(|&p| sim.world.at(p) == Some(Block::Branches)).collect()
 }
@@ -97,7 +98,7 @@ fn beavers_float_and_get_on_top_of_ice() {
     }
     let pos = sim.animals.all[0].pos;
     assert!(swims(&sim) && (pos.y - at.y).abs() < 0.05, "{pos} {at}");
-    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+    for (x, z) in grid(-3..=3, -3..=3) {
         sim.world.set(pos.floor().as_ivec3() + IVec3::new(x, 0, z), Block::ThickIce);
     }
     tick(&mut sim);
@@ -156,7 +157,7 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
         }
         let l = &sim.animals.ecology.lodges.all[i];
         let at = |p: IVec3| sim.world.at(p).unwrap();
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             let p = l.middle + IVec3::new(x, 0, z);
             assert_eq!(
                 (at(p), at(p + IVec3::Y), at(p + IVec3::Y * 2)),
@@ -227,7 +228,7 @@ fn beavers_fell_trees_in_autumn() {
     take_pile(&mut sim);
     let middle = sim.animals.ecology.lodges.all[i].middle;
     let stumps = |sim: &Sim| -> Vec<IVec3> {
-        let columns = (-34..=34).flat_map(|x| (-34..=34).map(move |z| (x, z)));
+        let columns = grid(-34..=34, -34..=34);
         let cells = columns.flat_map(|(x, z)| (-4..12).map(move |y| middle + IVec3::new(x, y, z)));
         cells.filter(|p| sim.world.at(*p) == Some(Block::Stump)).collect()
     };
@@ -362,7 +363,7 @@ fn beavers_bring_logs_to_a_lodge_that_they_build() {
     // As if they had only just begun it.
     lodge.unfinished = true;
     let middle = lodge.middle;
-    let cells = (-5..=5).flat_map(|x| (-5..=5).flat_map(move |z| (-8..6).map(move |y| middle + IVec3::new(x, y, z))));
+    let cells = cells(-5..=5, -5..=5, -8..6).map(|(x, z, y)| middle + IVec3::new(x, y, z));
     let built = |sim: &Sim| cells.clone().filter(|p| sim.world.at(*p) == Some(Block::Lodge)).collect::<Vec<_>>();
     for p in built(&sim) {
         sim.world.set(p, if p.y <= WATER_LEVEL { Block::Water } else { Block::Air });

@@ -1,6 +1,7 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::grid::grid;
 use taiga_sim::{Animal, Block, DAY, Input, Item, Material, Point, Sim, Sound};
 
 /// On a wide floor, with nothing else around.
@@ -9,7 +10,7 @@ fn flat(ground: Block) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+    for (x, z) in grid(-14..=14, -14..=14) {
         for y in -2..8 {
             let block = if y < 0 { ground } else { Block::Air };
             sim.world.set(feet + IVec3::new(x, y, z), block);

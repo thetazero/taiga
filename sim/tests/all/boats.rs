@@ -4,6 +4,7 @@ use crate::common::{self, click, hold_slot};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::{Animal, Kind};
 use taiga_sim::boats::{Fitting, Hull, Section};
+use taiga_sim::grid::{cells, grid};
 use taiga_sim::sleds::Loaded;
 use taiga_sim::{Action, Block, Boat, DAY, Input, Item, Player, Sim, Sound, UNNAMED, vitals};
 
@@ -21,7 +22,7 @@ fn shore_with(is_dirt: impl Fn(i32, i32) -> bool) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.collapses = false;
     let middle = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-14i32..=14).flat_map(|x| (-34..=16).map(move |z| (x, z))) {
+    for (x, z) in grid(-14i32..=14, -34..=16) {
         for y in -5..12 {
             let is_pool = x.abs() <= 12 && (-32..=0).contains(&z);
             let block = match y {
@@ -286,7 +287,7 @@ fn boats_are_saved() {
 fn they_steer_and_stay_in_the_water_unless_ice_holds_them() {
     let mut sim = afloat(&[1; 5], Hull::Wood);
     let start = sim.boats[0].pos;
-    let around = (-3..=3).flat_map(|x| (-5..=5).map(move |z| start.floor().as_ivec3() + IVec3::new(x, 0, z)));
+    let around = grid(-3..=3, -5..=5).map(|(x, z)| start.floor().as_ivec3() + IVec3::new(x, 0, z));
     let wet: Vec<_> = around.filter(|&p| sim.world.at(p) == Some(Block::Water)).collect();
     wet.iter().for_each(|&p| sim.world.set(p, Block::Ice));
     wait(&mut sim, 0.1);
@@ -337,7 +338,7 @@ fn torn_hide_leaks_until_its_patched() {
     assert_eq!(sim.boats[0].water, 0.0);
     // A rock ahead.
     let ahead = sim.boats[0].pos.floor().as_ivec3() + IVec3::new(0, 0, -8);
-    for (x, y) in (-2..=2).flat_map(|x| (-1..=1).map(move |y| (x, y))) {
+    for (x, y) in grid(-2..=2, -1..=1) {
         sim.world.set(ahead + IVec3::new(x, y, 0), Block::Stone);
     }
     row(&mut sim, Vec2::Y, 6.0);
@@ -349,7 +350,7 @@ fn torn_hide_leaks_until_its_patched() {
     assert!(sim.boats[0].water < leaked);
 
     let mut sim = afloat(&[1; 5], Hull::Wood);
-    for (x, y) in (-2..=2).flat_map(|x| (-1..=1).map(move |y| (x, y))) {
+    for (x, y) in grid(-2..=2, -1..=1) {
         sim.world.set(ahead + IVec3::new(x, y, 0), Block::Stone);
     }
     row(&mut sim, Vec2::Y, 6.0);
@@ -460,7 +461,7 @@ fn loaded_ones_are_dragged_ashore_and_back() {
 fn loose_ones_stay_put_on_still_water() {
     let (mut sim, middle) = shore();
     // Walled off from what else flows around here.
-    for (x, z) in (-14i32..=14).flat_map(|x| (-34..=2).map(move |z| (x, z))) {
+    for (x, z) in grid(-14i32..=14, -34..=2) {
         if x.abs() > 12 || !(-32..=0).contains(&z) {
             (0..6).for_each(|y| sim.world.set(middle + IVec3::new(x, y, z), Block::Dirt));
         }
@@ -530,7 +531,7 @@ fn they_come_out_of_deep_snow_and_the_player_gets_into_them_on_land() {
     sim.boats.push(built(&[1; 4], Hull::Hide, middle.as_vec3() + Vec3::new(0.5, 0.01, 5.0)));
     wait(&mut sim, 0.5);
     for (snow, over) in [(Block::Snow, 2.5..3.5), (Block::Air, 0.0..0.1)] {
-        for (x, y, z) in (-1..=1).flat_map(|x| (0..3).flat_map(move |y| (2..=7).map(move |z| (x, y, z)))) {
+        for (x, y, z) in cells(-1..=1, 0..3, 2..=7) {
             sim.world.set(middle + IVec3::new(x, y, z), snow);
         }
         wait(&mut sim, 1.0);
@@ -644,7 +645,7 @@ fn a_boat_over_another_doesnt_let_them_fall_through_it() {
     wait(&mut sim, 0.5);
     let over = sim.boats[0].pos + Vec3::Y * 5.0;
     let at = over.floor().as_ivec3();
-    for (x, z) in (-2..=2).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+    for (x, z) in grid(-2..=2, -4..=4) {
         sim.world.set(at + IVec3::new(x, -1, z), Block::Planks);
     }
     sim.collapses = false;

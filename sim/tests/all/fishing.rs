@@ -3,6 +3,7 @@ use crate::fish::{DAYTIME, NIGHT, add, add_kind, lake, raw_fish, wait};
 use glam::IVec3;
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, Cure, Input, Item, Meat, Need, OFF_HAND, ON_CURSOR, Piece, RECIPES, Sim};
 
 /// Have bait on the rod, as by clicking it in the inventory.
@@ -186,7 +187,7 @@ fn fish_that_are_awake_bite_through_a_hole_in_ice() {
     sim.inventory.add(Item::FishingRod, 1);
     put_bait(&mut sim, BERRIES, 1);
     let hole = IVec3::new(0, 0, -2);
-    for p in (-7..=7).flat_map(|x| (-7..=7).map(move |z| IVec3::new(x, 0, z))).filter(|p| *p != hole) {
+    for p in grid(-7..=7, -7..=7).map(|(x, z)| IVec3::new(x, 0, z)).filter(|p| *p != hole) {
         sim.world.set(feet + p - IVec3::Y, Block::Stone);
     }
     for i in 0..4 {

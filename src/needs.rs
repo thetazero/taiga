@@ -214,6 +214,7 @@ mod tests {
     use glam::IVec3;
     use taiga_sim::Block;
     use taiga_sim::animals::Kind;
+    use taiga_sim::grid::grid;
 
     fn of(kind: Kind, tame: bool, food: f32) -> Animal {
         let mut animal = Animal::at(kind, Vec3::ZERO);
@@ -283,7 +284,7 @@ mod tests {
         let at = eye + Vec3::new(0.0, 1.5, -8.0);
         assert_eq!(unhidden(&sim, eye, at, Vec3::X * SIGN.x), 1.0, "it's in the open");
         let ceiling = floor.as_ivec3() + IVec3::Y * 3;
-        for (x, z) in (-1..=1).flat_map(|x| (-10..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -10..=1) {
             sim.world.set(ceiling + IVec3::new(x, 0, z), Block::Planks);
         }
         let near = unhidden(&sim, eye, at, Vec3::X * SIGN.x);

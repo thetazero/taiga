@@ -3,6 +3,7 @@
 use crate::common::{self, click, hold_slot};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::grid::{cells, grid};
 use taiga_sim::sleds::{Loaded, Puller, SledKind};
 use taiga_sim::{Action, Animal, Block, DAY, Input, Item, Player, Point, Sim, Sled, Vessel};
 
@@ -18,7 +19,7 @@ fn flat(snow: Option<Block>) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.collapses = false;
     let middle = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-12..=12).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
+    for (x, z) in grid(-12..=12, -20..=14) {
         for y in -4..12 {
             let block = match y {
                 0 => snow.unwrap_or(Block::Air),
@@ -176,7 +177,7 @@ fn on_ice(day: f64) -> (Sim, IVec3) {
 
 /// Snow on the ice is in the way.
 fn clear_snow(sim: &mut Sim, p: IVec3) {
-    for (x, y, z) in (-4..=4).flat_map(|x| (1..4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
+    for (x, y, z) in cells(-4..=4, 1..4, -4..=4) {
         let above = p + IVec3::new(x, y, z);
         if sim.world.at(above).is_some_and(Block::is_snow) {
             sim.world.set(above, Block::Air);
@@ -193,7 +194,7 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
     };
     let thin = days.into_iter().find(is_thin).expect("ice");
     let holes = |sim: &Sim, p: IVec3| {
-        let around = (-1..=1).flat_map(|x| (-3..=1).map(move |z| p + IVec3::new(x, 0, z)));
+        let around = grid(-1..=1, -3..=1).map(|(x, z)| p + IVec3::new(x, 0, z));
         around.filter(|&q| sim.world.at(q).is_some_and(Block::is_water)).count()
     };
 
@@ -202,7 +203,7 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
     assert_eq!(holes(&sim, p), 0, "it's empty");
     // Ice rarely gets that thick.
     let (mut thick, q) = on_ice(11.0);
-    for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+    for (x, z) in grid(-4..=4, -4..=4) {
         thick.world.set(q + IVec3::new(x, 0, z), Block::Planks);
     }
     place(&mut thick);
@@ -220,7 +221,7 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
     assert!(sled.pos.y < top - 0.5, "it sinks: {} of {top}", sled.pos.y);
 
     // It floats once it's unloaded, and comes out where the ice holds it.
-    for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+    for (x, z) in grid(-8..=8, -8..=8) {
         let at = p + IVec3::new(x, 0, z);
         if sim.world.at(at) == Some(Block::Ice) {
             sim.world.set(at, Block::Planks);
@@ -243,7 +244,7 @@ fn sleds_come_out_of_deep_snow() {
     let (mut sim, middle) = flat(None);
     place(&mut sim);
     // As much as falls in days that the player is away.
-    for (x, y, z) in (-1..=1).flat_map(|x| (0..3).flat_map(move |y| (5..=7).map(move |z| (x, y, z)))) {
+    for (x, y, z) in cells(-1..=1, 0..3, 5..=7) {
         sim.world.set(middle + IVec3::new(x, y, z), Block::Snow);
     }
     walk(&mut sim, Vec2::ZERO, 0.5);
@@ -254,7 +255,7 @@ fn sleds_come_out_of_deep_snow() {
 #[test]
 fn sleds_glide_over_the_edges_of_steps() {
     let (mut sim, middle) = flat(Some(Block::of_snow(3)));
-    for (x, z) in (1..=12).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
+    for (x, z) in grid(1..=12, -20..=14) {
         sim.world.set(middle + IVec3::new(x, 0, z), Block::Air);
         sim.world.set(middle + IVec3::new(x, -1, z), Block::of_snow(3));
     }
@@ -274,7 +275,7 @@ fn sleds_glide_over_the_edges_of_steps() {
 fn they_float_without_bobbing() {
     let (mut sim, middle) = flat(None);
     sim.flows = false;
-    for (x, z) in (-12..=12).flat_map(|x| (-20..=0).map(move |z| (x, z))) {
+    for (x, z) in grid(-12..=12, -20..=0) {
         sim.world.set(middle + IVec3::new(x, -1, z), Block::Water);
         // Shallow to one side, and deep to the other.
         if x > 0 {
@@ -300,7 +301,7 @@ fn they_float_without_bobbing() {
 fn loaded_ones_sink_and_come_up_when_emptied() {
     let (mut sim, middle) = flat(None);
     sim.flows = false;
-    for (x, y, z) in (-12..=12).flat_map(|x| (1..=3).flat_map(move |y| (-20..=0).map(move |z| (x, -y, z)))) {
+    for (x, y, z) in cells(-12..=12, 1..=3, -20..=0).map(|(x, y, z)| (x, -y, z)) {
         sim.world.set(middle + IVec3::new(x, y, z), Block::Water);
     }
     place(&mut sim);

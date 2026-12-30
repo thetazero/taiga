@@ -4,6 +4,7 @@ use crate::common::{self, click, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::crops::{grown, ripens};
+use taiga_sim::grid::grid;
 use taiga_sim::{Animal, Berry, Block, Bush, Crop, DAY, Input, Item, Sim, Sown};
 
 /// A flat field at noon in late summer. Returns where the player's feet are.
@@ -14,7 +15,7 @@ fn field(ground: Block) -> (Sim, IVec3) {
     sim.flows = false;
     sim.time = DAY / 2.0;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
+    for (x, z) in grid(-12..=12, -12..=12) {
         for y in 0..24 {
             sim.world.set(feet + IVec3::new(x, y, z), Block::Air);
         }
@@ -143,7 +144,7 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
             sim.world.let_grow(80.0);
             assert_eq!(sim.world.at(p), Some(ripe));
             // What came up between the player and it would be in the way.
-            for by in (-2..=2).flat_map(|x| (-2..=2).map(move |z| p + IVec3::new(x, 0, z))).filter(|&by| by != p) {
+            for by in grid(-2..=2, -2..=2).map(|(x, z)| p + IVec3::new(x, 0, z)).filter(|&by| by != p) {
                 sim.world.set(by, Block::Air);
             }
             sim = common::load(&sim.save(), 2).unwrap();

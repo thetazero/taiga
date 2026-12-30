@@ -6,6 +6,7 @@ use crate::textures::{self, SPRITE};
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, Item};
 
 pub struct Model {
@@ -142,7 +143,7 @@ fn thick_picture(layer: u16) -> Vec<Vertex> {
             add(Vec3::ZERO, Vec3::new(0.5, 0.5, pixel / 2.0), face, 1.0, uv);
             continue;
         }
-        for (x, y) in (0..SPRITE).flat_map(|x| (0..SPRITE).map(move |y| (x, y))) {
+        for (x, y) in grid(0..SPRITE, 0..SPRITE) {
             // Textures count down from the top.
             if textures::is_filled(layer, x, y) && !textures::is_filled(layer, x + side.x, y - side.y) {
                 let center =

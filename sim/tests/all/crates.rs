@@ -3,6 +3,7 @@
 use crate::common::{self, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::food::CRATE_HOLDS;
+use taiga_sim::grid::cells;
 use taiga_sim::{Block, Input, Item, Point, Sim};
 
 const CRATE: IVec3 = IVec3::new(0, 0, -2);
@@ -13,7 +14,7 @@ fn by_crate() -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, y, z) in (-4..=4).flat_map(|x| (-4..=6).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
+    for (x, y, z) in cells(-4..=4, -4..=6, -4..=4) {
         sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
     }
     sim.world.set(feet + CRATE, Block::Crate);

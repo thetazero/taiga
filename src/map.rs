@@ -17,6 +17,7 @@ use taiga_sim::changes::LogReader;
 use taiga_sim::cover::Cover;
 use taiga_sim::generate::{self, Glimpse, Species, TREE_CELL, WATER_LEVEL};
 use taiga_sim::geothermal;
+use taiga_sim::grid::grid;
 use taiga_sim::latitude::{NORTH_RING, SOUTH_RING};
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::overview::Progress;
@@ -189,7 +190,7 @@ impl Scope {
 fn sheets_of_all(level: u8) -> impl Iterator<Item = SheetPlace> {
     let width = SHEET * (CELL << level);
     let half = (AROUND / 2 + width - 1) / width;
-    (-half..half).flat_map(move |z| (-half..half).map(move |x| SheetPlace { level, x, z }))
+    grid(-half..half, -half..half).map(move |(z, x)| SheetPlace { level, x, z })
 }
 
 /// The sheets that have what's seen, in cells of this level, the nearest to the middle first.
@@ -1502,7 +1503,7 @@ pub fn draw_geothermal(land: &Land, hot: &[IVec2], width: usize) -> Vec<[u8; 4]>
     });
     for p in hot {
         let at = (*p + AROUND / 2) / texel;
-        for (x, z) in (-2..=2).flat_map(|x: i32| (-2..=2).map(move |z: i32| (x, z))) {
+        for (x, z) in grid(-2..=2, -2..=2) {
             let (x, z) = ((at.x + x).rem_euclid(width as i32), (at.y + z).rem_euclid(width as i32));
             let is_edge = (x - at.x).abs().max((z - at.y).abs()) == 2;
             pixels[z as usize * width + x as usize] = if is_edge { [0, 0, 0, 255] } else { [255; 4] };
@@ -1543,7 +1544,7 @@ pub fn draw_weather(seed: u32, time: f64, width: usize) -> Vec<[u8; 4]> {
             let to = Vec2::new(x as f32, z as f32) + goes * (part - 0.5);
             // They get thinner toward where the wind goes.
             let wide = 1.8 * (1.0 - part) + 0.3;
-            for (dx, dz) in (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx, dz))) {
+            for (dx, dz) in grid(-2..=2, -2..=2) {
                 if Vec2::new(dx as f32, dz as f32).length() <= wide {
                     let around = |v: f32, by: i32| (v.round() as i32 + by).rem_euclid(width as i32) as usize;
                     pixels[around(to.y, dz) * width + around(to.x, dx)] = [20, 20, 25, 255];
@@ -1986,7 +1987,7 @@ mod tests {
             let area = Drawn::around(seen);
             let sheets = sheets_of(seen, area.level());
             let half = (size / 2.0).min(AROUND as f32 / 2.0 - 1.0);
-            for (x, z) in (0..=200).flat_map(|x| (0..=200).map(move |z| (x, z))) {
+            for (x, z) in grid(0..=200, 0..=200) {
                 let p = middle + (Vec2::new(x as f32, z as f32) / 100.0 - 1.0) * half;
                 let cell = (p / area.texel as f32).floor().as_ivec2();
                 let cell = cell.map(|v| wrap_cell(v, area.texel));
@@ -2028,7 +2029,7 @@ mod tests {
 
         // A basin, and a spot in it that water can only get to by flowing. It crosses chunks' edges.
         let ground = sim.world.land.ground(8, 8);
-        let basin = |y: i32| (4..24).flat_map(move |x| (4..12).map(move |z| IVec3::new(x, y, z)));
+        let basin = |y: i32| grid(4..24, 4..12).map(move |(x, z)| IVec3::new(x, y, z));
         // In the middle of its cell of the map.
         let far = IVec3::new(22, ground, 10);
         assert!(!sheet.is_wet(far));

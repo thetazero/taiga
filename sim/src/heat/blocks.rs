@@ -118,8 +118,7 @@ pub(super) fn index(p: IVec3) -> usize {
 
 /// All cells of a cube from `from` up to `to`, without it.
 pub(super) fn cells(from: i32, to: i32) -> impl Iterator<Item = IVec3> {
-    let along = move || from..to;
-    along().flat_map(move |x| along().flat_map(move |z| along().map(move |y| IVec3::new(x, y, z))))
+    grid::cells(from..to, from..to, from..to).map(|(x, z, y)| IVec3::new(x, y, z))
 }
 
 /// The heat of blocks, wherever it's simulated.

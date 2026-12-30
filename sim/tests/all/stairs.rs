@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::block::Stairs;
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, Input, Player, Sim};
 
 const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
@@ -37,7 +38,7 @@ fn walks_over_corners() {
                 sim.world.set(corner + side * n * in_or_out, Block::Stairs.put_to(way));
                 sim.world.set(corner + way * n * in_or_out, Block::StoneStairs.put_to(side));
             }
-            for (a, b) in (-6..=6).flat_map(|a| (-6..=6).map(move |b| (a, b))) {
+            for (a, b) in grid(-6..=6, -6..=6) {
                 if if inner { a > 0 || b > 0 } else { a > 0 && b > 0 } {
                     sim.world.set(corner + way * a + side * b, Block::Planks);
                 }

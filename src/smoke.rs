@@ -266,6 +266,7 @@ fn rise(plume: &Plume, path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs:
 mod tests {
     use super::*;
     use taiga_sim::Block;
+    use taiga_sim::grid::cells;
     use taiga_sim::made;
 
     #[test]
@@ -282,9 +283,7 @@ mod tests {
         const HIGH: i32 = 8;
         let mut sim = made::sim(1, 2);
         let fire = sim.world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
-        for (x, y, z) in
-            (-2..=2i32).flat_map(|x| (-1..HIGH + 20).flat_map(move |y| (-2..=2i32).map(move |z| (x, y, z))))
-        {
+        for (x, y, z) in cells(-2..=2i32, -1..HIGH + 20, -2..=2i32) {
             let is_wall = y < HIGH && x.abs().max(z.abs()) <= 1 && ((x, z) != (0, 0) || y < 0);
             sim.world.set(fire + IVec3::new(x, y, z), if is_wall { Block::ClayBricks } else { Block::Air });
         }

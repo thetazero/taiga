@@ -7,6 +7,7 @@ use crate::World;
 use crate::chunk::{ChunkPos, SIZE, nth_column};
 use glam::IVec3;
 use std::ops::Range;
+use taiga_matter::grid::grid;
 use taiga_matter::passing::{EARTH, EARTH_MASS, TOUCHING, WATER_MASS, passes};
 
 /// How far around a chunk matters to how warm its ground is at first, in blocks.
@@ -221,8 +222,8 @@ fn touching(a: &Part, b: &Part) -> f32 {
 
 /// The columns of a chunk and so many around it, along z, then x.
 fn around(pos: ChunkPos, margin: i32) -> impl Iterator<Item = (i32, i32)> {
-    let across = move || -margin..SIZE + margin;
-    across().flat_map(move |x| across().map(move |z| (pos.x * SIZE + x, pos.z * SIZE + z)))
+    let across = -margin..SIZE + margin;
+    grid(across.clone(), across).map(move |(x, z)| (pos.x * SIZE + x, pos.z * SIZE + z))
 }
 
 /// Which of those each of the chunk's own is, in the order they're kept in.

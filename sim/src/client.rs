@@ -691,8 +691,7 @@ mod tests {
     }
 
     fn cells(from: (i32, i32, i32), to: (i32, i32, i32)) -> impl Iterator<Item = IVec3> {
-        let along = move |z: i32| (from.1..=to.1).map(move |y| (y, z));
-        (from.0..=to.0).flat_map(move |x| (from.2..=to.2).flat_map(along).map(move |(y, z)| IVec3::new(x, y, z)))
+        crate::grid::cells(from.0..=to.0, from.2..=to.2, from.1..=to.1).map(|(x, z, y)| IVec3::new(x, y, z))
     }
 
     fn on_dirt(p: IVec3) -> Block {

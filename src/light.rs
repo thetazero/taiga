@@ -4,6 +4,7 @@ use glam::{IVec3, Vec3};
 use std::sync::{Arc, LazyLock};
 use taiga_sim::block::Hue;
 use taiga_sim::chunk::{HEIGHT, SIZE, all_columns, nth_column};
+use taiga_sim::grid::grid;
 use taiga_sim::hash::HashMap;
 use taiga_sim::places::Places;
 use taiga_sim::{Block, Chunk, ChunkPos, shape};
@@ -178,7 +179,7 @@ fn column(chunks: &[Arc<Chunk>; 9], x: i32, z: i32) -> (&Arc<Chunk>, i32, i32) {
 impl Light {
     /// `chunks` are in order of x, then z.
     pub fn new(chunks: &[Arc<Chunk>; 9]) -> Self {
-        let columns = || (0..WIDTH).flat_map(|x| (0..WIDTH).map(move |z| (x, z)));
+        let columns = || grid(0..WIDTH, 0..WIDTH);
         let column = |x: i32, z: i32| column(chunks, x, z);
         let top = |(x, z)| {
             let (chunk, x, z) = column(x, z);
@@ -244,7 +245,7 @@ impl Light {
                 continue;
             }
             let mut has_cut = false;
-            for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            for (x, z) in grid(0..SIZE, 0..SIZE) {
                 for (y, &block) in (0..).zip(chunk.under_sky(x, z)).filter(|(_, block)| is_cut(**block)) {
                     has_cut = true;
                     light.cut(chunks, corner + IVec3::new(x, y, z), block);
@@ -286,7 +287,7 @@ impl Light {
 
     /// Light the cells that are under the open sky. Deep in a hole, it's too small a part of the sky to count.
     fn find_sky(&mut self, cells: &[Cell]) {
-        let directions = || (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).filter(|&d| d != (0, 0));
+        let directions = || grid(-1..=1, -1..=1).filter(|&d| d != (0, 0));
         // For eight directions that slant upwards, where the sky is seen: by x, a bit for each z.
         let mut slanted = [[ALL; WIDTH as usize]; 8];
         // The same, straight up.
@@ -472,7 +473,7 @@ mod tests {
 
     /// A room around (7, GROUND + 2, 7).
     fn room(chunk: &mut Chunk, wall: Block) {
-        for (x, z) in (4..=10).flat_map(|x| (4..=10).map(move |z| (x, z))) {
+        for (x, z) in grid(4..=10, 4..=10) {
             for y in GROUND + 1..=GROUND + 4 {
                 let inside = (5..10).contains(&x) && (5..10).contains(&z) && y < GROUND + 4;
                 chunk.set(x, y, z, if inside { Block::Air } else { wall });
@@ -699,7 +700,7 @@ mod tests {
             })
         };
         let (a, b) = (Light::new(&around(-1, 0)), Light::new(&around(0, 0)));
-        for (y, z) in (0..HEIGHT).flat_map(|y| (0..SIZE).map(move |z| (y, z))) {
+        for (y, z) in grid(0..HEIGHT, 0..SIZE) {
             let p = IVec3::new(0, y, z);
             assert_eq!(a.get(p + IVec3::X * SIZE), b.get(p));
         }

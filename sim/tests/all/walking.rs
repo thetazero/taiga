@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::block::Stairs;
+use taiga_sim::grid::grid;
 use taiga_sim::made;
 use taiga_sim::noise::hash01;
 use taiga_sim::{Action, Block, Input, Item, Player, Sim};
@@ -347,7 +348,7 @@ fn by_low_tunnel(slab: Block) -> (Sim, glam::IVec3) {
     sim.animals.spawning = false;
     sim.collapses = false;
     let start = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-3..=3).flat_map(|x| (-9..=3).map(move |z| (x, z))) {
+    for (x, z) in grid(-3..=3, -9..=3) {
         for y in -1..5 {
             let block = match (y, slab) {
                 (-1, _) => Block::Planks,

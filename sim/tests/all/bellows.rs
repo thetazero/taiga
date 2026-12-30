@@ -4,6 +4,7 @@ use taiga_sim::bellows::BLOWN;
 use taiga_sim::charcoal::RETORT_HOLDS;
 use taiga_sim::engines::Engine;
 use taiga_sim::food::CAST_HOLDS;
+use taiga_sim::grid::cells;
 use taiga_sim::{Block, Input, Item, Metal, Point, RECIPES, Sim, Tool};
 
 const FUEL: f32 = 900.0;
@@ -27,9 +28,7 @@ fn by_bellows() -> (Sim, IVec3) {
 
 /// Clay around an empty room of this size with the fire in its corner, but for where the bellows are.
 fn wall_in(sim: &mut Sim, fire: IVec3, size: IVec3) {
-    for p in
-        (-1..=size.x).flat_map(|x| (-1..=size.y).flat_map(move |y| (-1..=size.z).map(move |z| IVec3::new(x, y, z))))
-    {
+    for p in cells(-1..=size.x, -1..=size.y, -1..=size.z).map(|(x, y, z)| IVec3::new(x, y, z)) {
         let inside = p.cmpge(IVec3::ZERO).all() && p.cmplt(size).all();
         if p != IVec3::ZERO && p != IVec3::NEG_X {
             sim.world.set(fire + p, if inside { Block::Air } else { Block::Clay });

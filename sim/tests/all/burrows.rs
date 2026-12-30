@@ -2,6 +2,7 @@ use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::burrows::Burrow;
+use taiga_sim::grid::grid;
 use taiga_sim::save::{Batch, Crate, Dropped, Stored};
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Sim};
 
@@ -164,7 +165,7 @@ fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
     for (floor, gets_in) in [(Block::Dirt, true), (Block::Planks, false), (Block::Stone, false)] {
         let mut sim = new(NIGHT);
         let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
-        for (x, z) in (-9..=9).flat_map(|x: i32| (-9..=9).map(move |z: i32| (x, z))) {
+        for (x, z) in grid(-9..=9, -9..=9) {
             // Up to over the trees, or what's left of them falls on the rat.
             for y in -4..40 {
                 let wall = i32::max(x.abs(), z.abs()) == 2 && (0..3).contains(&y);
@@ -204,7 +205,7 @@ fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
     ] {
         let mut sim = new(NIGHT);
         let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
-        for (x, z) in (-9..=9).flat_map(|x: i32| (-9..=9).map(move |z: i32| (x, z))) {
+        for (x, z) in grid(-9..=9, -9..=9) {
             // Up to over the trees, or what's left of them falls on the rat.
             for y in -4..40 {
                 // Planks all around the crate, which is nearer.
@@ -235,7 +236,7 @@ fn rats_go_in_by_the_door_rather_than_dig() {
     for has_door in [true, false] {
         let mut sim = new(NIGHT);
         let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
-        let ground = (-9..=9).flat_map(|x: i32| (-9..=9).map(move |z: i32| middle + IVec3::new(x, -1, z)));
+        let ground = grid(-9..=9, -9..=9).map(|(x, z)| middle + IVec3::new(x, -1, z));
         let ground: Vec<_> = ground.collect();
         for p in &ground {
             for y in -4..40 {

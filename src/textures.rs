@@ -5,6 +5,7 @@ use std::fmt::Display;
 use std::ops::Range;
 use std::sync::OnceLock;
 use taiga_sim::character::{Dye, HairColor, Skin};
+use taiga_sim::grid::grid;
 use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
@@ -1790,7 +1791,7 @@ fn tufts(seed: u32, x: i32, y: i32, across: i32, blocks: i32) -> (f32, f32) {
     let size = (SIZE as i32 * blocks) as f32 / across as f32;
     let (cell_x, cell_y) = ((x as f32 / size) as i32, (y as f32 / size) as i32);
     let mut nearest = (f32::MAX, 0.0);
-    for (cx, cy) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cell_x + dx, cell_y + dy))) {
+    for (cx, cy) in grid(-1..=1, -1..=1).map(|(dx, dy)| (cell_x + dx, cell_y + dy)) {
         let random = |salt| hash01(seed + salt, cx.rem_euclid(across), cy.rem_euclid(across));
         let middle = |c: i32, r: f32| (c as f32 + r) * size;
         let (dx, dy) = (x as f32 + 0.5 - middle(cx, random(11)), y as f32 + 0.5 - middle(cy, random(12)));

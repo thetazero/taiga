@@ -8,6 +8,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::animals::Kind;
 use taiga_sim::boats::{Dragged, Fitting, Hull, Section};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::grid::grid;
 use taiga_sim::made::river_x;
 use taiga_sim::places::same;
 use taiga_sim::rivers::Tier;
@@ -153,7 +154,7 @@ fn rivers_carry_things_and_are_heard() {
     let heard = sim.world.running_water(spring.as_vec3().into());
     assert!(heard.iter().any(|(p, _)| off(*p, spring).length_squared() < 64), "{heard:?}");
     assert!(heard.iter().all(|(p, loud)| p.y > WATER_LEVEL && (0.0..=1.0).contains(loud)));
-    let around = (-24..24).flat_map(|x| (-24..24).map(move |z| (spring.x + x, spring.z + z)));
+    let around = grid(-24..24, -24..24).map(|(x, z)| (spring.x + x, spring.z + z));
     let river = around.map(|(x, z)| IVec3::new(x, sim.world.land.level(x, z), z));
     let is_near = |p: &IVec3| p.y > WATER_LEVEL && p.distance_squared(spring) < 24 * 24;
     let near: Vec<_> = river.filter(|p| is_near(p) && sim.world.at(*p) == Some(Block::Water)).collect();

@@ -19,6 +19,7 @@ use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock, RwLock};
 use taiga_chunks::terrain::Trees;
+use taiga_matter::grid::grid;
 
 /// The lowland's ground.
 pub const GROUND: i32 = WATER_LEVEL + 8;
@@ -217,7 +218,7 @@ fn height_at(x: i32, z: i32) -> i32 {
 fn cells_of(pos: ChunkPos) -> impl Iterator<Item = (i32, i32)> {
     let cells =
         |v: i32| (v * SIZE - TREE_CELL).div_euclid(TREE_CELL)..=(v * SIZE + SIZE + TREE_CELL).div_euclid(TREE_CELL);
-    cells(pos.x).flat_map(move |x| cells(pos.z).map(move |z| (x, z)))
+    grid(cells(pos.x), cells(pos.z))
 }
 
 struct Made;

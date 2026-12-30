@@ -4,6 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::climate::{WINTER, YEAR};
 use taiga_sim::generate;
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage};
 
 const SAPLINGS: [Block; 4] = [Block::SpruceSapling, Block::BirchSapling, Block::PineSapling, Block::LarchSapling];
@@ -93,7 +94,7 @@ fn a_clearing_grows_back() {
         .map(|i| (i % 64 * 8 - 256, i / 64 * 8 - 256))
         .find(|&(x, z)| {
             let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
-            let trees = (-4..=4).flat_map(|dx| (-4..=4).map(move |dz| (dx, dz)));
+            let trees = grid(-4..=4, -4..=4);
             let trees = trees.filter(|(dx, dz)| sim.world.land.tree(cell(x) + dx, cell(z) + dz).is_some());
             let y = sim.world.land.ground(x, z);
             let flat = (-10..=10).all(|d| {
@@ -107,7 +108,7 @@ fn a_clearing_grows_back() {
     sim.player = taiga_sim::Player::at(sim.world.prepare(x, z));
     settle(&mut sim);
     let logs = |sim: &Sim| {
-        let columns = (-8..=8).flat_map(|dx| (-8..=8).map(move |dz| (x + dx, z + dz)));
+        let columns = grid(-8..=8, -8..=8).map(|(dx, dz)| (x + dx, z + dz));
         let is_trunk = |&(x, z): &(i32, i32)| {
             let y = sim.world.land.ground(x, z);
             (2..=3).all(|dy| sim.world.block(x, y + dy, z).is_some_and(Block::is_log))
@@ -125,7 +126,7 @@ fn a_clearing_grows_back() {
     let saved = common::load(&grown.save(), RADIUS).unwrap();
     tick(&mut grown, 600, &Input::default());
     assert!(grown.falling_blocks.is_empty() && logs(&grown) == after);
-    for (x, z) in (-8..=8).flat_map(|dx| (-8..=8).map(move |dz| (x + dx, z + dz))) {
+    for (x, z) in grid(-8..=8, -8..=8).map(|(dx, dz)| (x + dx, z + dz)) {
         for y in sim.world.land.ground(x, z)..120 {
             let [a, b] = [&grown, &saved].map(|s| s.world.block(x, y, z).unwrap());
             let tree = |b: Block| b.is_log() || b.is_leaves() || b.is_sapling();
@@ -157,7 +158,7 @@ fn woods_hold_themselves_in_check() {
 /// The leaves around the player.
 fn crowns(sim: &Sim) -> Vec<(IVec3, Block)> {
     let p = sim.player.pos.floor().as_ivec3();
-    let columns = (-16..=16).flat_map(|x| (-16..=16).map(move |z| (p.x + x, p.z + z)));
+    let columns = grid(-16..=16, -16..=16).map(|(x, z)| (p.x + x, p.z + z));
     let cells = columns.flat_map(|(x, z)| (0..160).map(move |y| IVec3::new(x, y, z)));
     cells.filter_map(|p| Some((p, sim.world.at(p).filter(|b| b.is_leaves())?))).collect()
 }

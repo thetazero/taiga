@@ -5,6 +5,7 @@ use crate::light::{Level, Lights};
 use glam::{DVec2, DVec3, IVec2, IVec3, Vec2, Vec3, Vec4};
 use taiga_sim::chunk::{HEIGHT, in_chunk};
 use taiga_sim::climate::under_clouds;
+use taiga_sim::grid::grid;
 use taiga_sim::{ChunkPos, Point, Sim, TICK};
 
 /// What falls the same way.
@@ -111,7 +112,7 @@ fn fallen(kind: &Kind, time: f64, drifted: DVec2, eye: Vec3) -> [Vec4; PACES] {
 
 fn ground(sim: &Sim, lights: &Lights, corner: IVec2) -> Vec<[u8; 4]> {
     let is_lit = !sim.fires.is_empty() || lights.has_pale();
-    let columns = (0..GROUND as i32).flat_map(|z| (0..GROUND as i32).map(move |x| corner + IVec2::new(x, z)));
+    let columns = grid(0..GROUND as i32, 0..GROUND as i32).map(|(z, x)| corner + IVec2::new(x, z));
     let column = |at: IVec2| {
         let Some(chunk) = sim.world.chunk(ChunkPos::of_block(at.x, at.y)) else { return [0; 4] };
         let (x, z) = in_chunk(at.x, at.y);

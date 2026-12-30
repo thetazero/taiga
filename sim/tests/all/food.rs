@@ -4,6 +4,7 @@ use crate::common::{self, BERRIES, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::{SPRING, WINTER};
 use taiga_sim::food::{CRATE_HOLDS, HANDFUL, RACK_HOLDS};
+use taiga_sim::grid::cells;
 use taiga_sim::{Block, Cure, DAY, Input, Inventory, Item, Meat, Piece, Sim};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
@@ -22,7 +23,7 @@ fn room(time: f64) -> (Sim, IVec3) {
     sim.collapses = false;
     sim.time = time;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, y, z) in (-1..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-1..=3).map(move |z| (x, y, z)))) {
+    for (x, y, z) in cells(-1..=3, -1..=2, -1..=3) {
         let inside = (0..3).contains(&x) && (0..2).contains(&y) && (0..3).contains(&z);
         sim.world.set(feet + IVec3::new(x, y, z), if inside { Block::Air } else { Block::SpruceLog });
     }

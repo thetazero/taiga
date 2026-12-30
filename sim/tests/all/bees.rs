@@ -2,6 +2,7 @@ use crate::common::{self, BERRIES, click, load};
 use glam::{IVec3, Vec3};
 use taiga_sim::bees::Hive;
 use taiga_sim::chunk::SIZE;
+use taiga_sim::grid::grid;
 use taiga_sim::{ARMOR, Block, DAY, Input, Item, Metal, Sim};
 
 /// Noon, in the first days.
@@ -159,7 +160,7 @@ fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
     click(&mut sim);
     let p = sim.hives.iter().find(|h| h.is_built()).expect("it was built").place;
     assert_eq!((sim.world.at(p), sim.inventory.count(Item::Block(Block::Beehive))), (Some(Block::Beehive), 0));
-    let near = (-14..=14).flat_map(|x| (-14..=14).map(move |z| feet + IVec3::new(x, 0, z)));
+    let near = grid(-14..=14, -14..=14).map(|(x, z)| feet + IVec3::new(x, 0, z));
     let blooms = near.filter(|f| f.x != p.x);
     for f in blooms.take(flowers as usize).collect::<Vec<_>>() {
         sim.world.set(f, Block::Buttercup);

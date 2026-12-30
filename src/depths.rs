@@ -4,6 +4,7 @@ use crate::screenshot::write;
 use glam::{IVec2, IVec3, Vec3Swizzles};
 use taiga_sim::depths::{self, System};
 use taiga_sim::generate::ground;
+use taiga_sim::grid::grid;
 use taiga_sim::torus::off;
 use taiga_sim::{areas, caves};
 
@@ -74,14 +75,14 @@ fn draw(file: &str, seed: u32, system: &System) {
     let (width, height) = (size.x * SCALE, (size.y + tall) * SCALE);
     let mut pixels = vec![0u8; (width * height * 4) as usize];
     let mut put = |x: i32, y: i32, color: Color| {
-        for (dx, dy) in (0..SCALE).flat_map(|dx| (0..SCALE).map(move |dy| (dx, dy))) {
+        for (dx, dy) in grid(0..SCALE, 0..SCALE) {
             let i = ((y * SCALE + dy) * width + x * SCALE + dx) as usize * 4;
             let [r, g, b] = color.map(|c| (c * 255.0) as u8);
             pixels[i..i + 4].copy_from_slice(&[r, g, b, 255]);
         }
     };
     let at = |x: i32, z: i32| hollows.get(&(x, z)).map(|spans| &spans[..]).unwrap_or_default();
-    for (x, z) in (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| (x, z))) {
+    for (x, z) in grid(low.x..=high.x, low.y..=high.y) {
         let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| !at(x + dx, z + dz).is_empty());
         let shown = match at(x, z).last() {
             _ if (IVec2::new(x, z) - system.mouth.xz()).length_squared() < 10 => MOUTH,

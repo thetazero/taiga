@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex, OnceLock};
 use taiga_matter::DAY;
+use taiga_matter::grid::grid;
 use taiga_matter::latitude::{latitude, latitude_warmth};
 use taiga_matter::noise::hash01;
 use taiga_matter::torus::{AROUND, closest};
@@ -174,7 +175,7 @@ impl Near {
 
     fn cells(corner: IVec2) -> impl Iterator<Item = usize> {
         let cell = |v: i32| v.rem_euclid(CELLS as i32) as usize;
-        (0..Self::SIDE).flat_map(move |z| (0..Self::SIDE).map(move |x| cell(corner.y + z) * CELLS + cell(corner.x + x)))
+        grid(0..Self::SIDE, 0..Self::SIDE).map(move |(z, x)| cell(corner.y + z) * CELLS + cell(corner.x + x))
     }
 }
 

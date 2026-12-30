@@ -5,6 +5,7 @@ use glam::Vec3;
 use std::collections::{HashMap, HashSet, VecDeque};
 use taiga_sim::caves;
 use taiga_sim::generate::{self, WATER_LEVEL, ground, is_wet, level};
+use taiga_sim::grid::grid;
 use taiga_sim::rivers::{Spring, Tier, places};
 use taiga_sim::snow::Past;
 use taiga_sim::{Block, ChunkPos, DAY, Input, Sim};
@@ -27,7 +28,7 @@ fn stands_still_on_the_ground() {
 fn mountains_are_not_cut_off() {
     let check = |seed: u32| {
         // In a quarter of the world, as finding out where rivers go takes the longest.
-        let all = (-41..42).flat_map(|x| (-83..0).map(move |z| (x * 192, z * 192)));
+        let all = grid(-41..42, -83..0).map(|(x, z)| (x * 192, z * 192));
         let heights = all.map(|(x, z)| generate::glimpse(seed, x, z).height);
         let highest = heights.fold(0.0, f32::max);
         assert!((235.0..taiga_sim::chunk::HEIGHT as f32 - 200.0).contains(&highest), "seed {seed}: {highest}");
@@ -37,7 +38,7 @@ fn mountains_are_not_cut_off() {
 
 /// The highest places in the middle of a world, each on a mountain of its own.
 fn tops(seed: u32) -> Vec<(i32, i32)> {
-    let all = (-100..100).flat_map(|x| (-100..100).map(move |z| (x * 30, z * 30)));
+    let all = grid(-100..100, -100..100).map(|(x, z)| (x * 30, z * 30));
     let mut high: Vec<_> =
         all.map(|(x, z)| (generate::glimpse(seed, x, z).height as i32, x, z)).filter(|&(y, ..)| y > 200).collect();
     high.sort_by_key(|&(y, ..)| -y);
@@ -57,7 +58,7 @@ fn mountains_have_tops_and_cliffs() {
         let tops = tops(seed);
         assert!(tops.len() >= 5, "seed {seed}: {tops:?}");
         for (x, z) in tops {
-            let around = |far: i32| (-far..=far).flat_map(move |a| (-far..=far).map(move |b| (x + a, z + b)));
+            let around = |far: i32| grid(-far..=far, -far..=far).map(move |(a, b)| (x + a, z + b));
             let y = ground(seed, x, z);
             let room = around(6).filter(|&(a, b)| (ground(seed, a, b) - y).abs() <= 3).count();
             let cliffs = around(60).filter(|&(a, b)| (ground(seed, a, b) - ground(seed, a + 1, b)).abs() >= 8).count();
@@ -74,7 +75,7 @@ fn bridges_hold() {
 }
 
 fn all_bridges_hold(seed: u32) {
-    let all = (-200..200).flat_map(|x| (-200..200).map(move |z| (x * 5, z * 5)));
+    let all = grid(-200..200, -200..200).map(|(x, z)| (x * 5, z * 5));
     let mut bridges: Vec<(i32, i32)> = vec![];
     for (x, z) in all.filter(|&(x, z)| generate::under_bridge(seed, x, z).is_some()) {
         if bridges.iter().all(|b| (b.0 - x).abs().max((b.1 - z).abs()) > 40) {
@@ -198,8 +199,7 @@ fn salt_sticks_out_of_the_ground_not_far_away() {
 fn a_big_boulder_lies_not_far_away() {
     let seed = 1;
     let rise = |(x, z): (i32, i32)| ground(seed, x, z) - ground(seed, x + 9, z);
-    let (x, z) = (-300..300)
-        .flat_map(|x| (-300..300).map(move |z| (x, z)))
+    let (x, z) = grid(-300..300, -300..300)
         .filter(|&p| generate::boulder_at(seed, p.0, p.1).is_some())
         .find(|&p| rise(p) >= 5)
         .unwrap();
@@ -308,8 +308,7 @@ fn rivers_are_lower_than_the_land_beside_them() {
     const BESIDE: i32 = 8;
     for (seed, x, z) in [HOLLOW] {
         let width = (FAR * 2) as usize;
-        let columns: Vec<_> = (x - FAR..x + FAR)
-            .flat_map(|x| (z - FAR..z + FAR).map(move |z| (x, z)))
+        let columns: Vec<_> = grid(x - FAR..x + FAR, z - FAR..z + FAR)
             .map(|(x, z)| (is_wet(seed, x, z).then(|| level(seed, x, z)), ground(seed, x, z)))
             .collect();
         let (mut beside, mut lower) = (0, 0);
@@ -317,7 +316,7 @@ fn rivers_are_lower_than_the_land_beside_them() {
         for (a, b) in inside().flat_map(|a| inside().map(move |b| (a, b))) {
             let at = |a: i32, b: i32| columns[a as usize * width + b as usize];
             let (None, y) = at(a, b) else { continue };
-            let around = (-BESIDE..=BESIDE).flat_map(|i| (-BESIDE..=BESIDE).map(move |j| (i, j)));
+            let around = grid(-BESIDE..=BESIDE, -BESIDE..=BESIDE);
             let close = around.filter(|(i, j)| i * i + j * j <= BESIDE * BESIDE);
             // Where a river falls, what's level with it farther down is lower than it's farther up.
             let Some(lowest) = close.filter_map(|(i, j)| at(a + i, b + j).0).min() else { continue };
@@ -333,7 +332,7 @@ fn rivers_are_lower_than_the_land_beside_them() {
 
 /// The closest column there is of some kind. It only looks as far as it has to, as how land is takes long to work out.
 fn closest((x, z): (i32, i32), reach: i32, is_it: impl Fn(&(i32, i32)) -> bool) -> (i32, i32) {
-    let mut around: Vec<_> = (-reach..reach).flat_map(|dx| (-reach..reach).map(move |dz| (dx, dz))).collect();
+    let mut around: Vec<_> = grid(-reach..reach, -reach..reach).collect();
     around.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
     around.into_iter().map(|(dx, dz)| (x + dx, z + dz)).find(is_it).expect("there's one")
 }
@@ -358,7 +357,7 @@ fn dig_through_bank(deeper: i32) -> (usize, usize) {
     sim.animals.all.clear();
     sim.player.pos = sim.world.prepare(x, z);
     common::settle(&mut sim);
-    let columns = || (-30..30).flat_map(|dx| (-30..30).map(move |dz| (x + dx, z + dz)));
+    let columns = || grid(-30..30, -30..30).map(|(dx, dz)| (x + dx, z + dz));
     let wet = |sim: &Sim| -> HashSet<(i32, i32)> {
         let is_wet = |&(x, z): &(i32, i32)| (y - 10..y + 10).any(|y| sim.world.block(x, y, z) == Some(Block::Water));
         columns().filter(is_wet).collect()
@@ -392,7 +391,7 @@ fn ponds_are_level() {
     assert!(levels.len() > 5, "{levels:?}");
     let is_level = |&&(x, z): &&(i32, i32)| {
         assert!(is_wet(1, x, z));
-        let mut around = (-3..=3).flat_map(|dx| (-3..=3).map(move |dz| (x + dx, z + dz)));
+        let mut around = grid(-3..=3, -3..=3).map(|(dx, dz)| (x + dx, z + dz));
         around.all(|(bx, bz)| !is_wet(1, bx, bz) || level(1, bx, bz) == level(1, x, z))
     };
     // But for a few that are deepest right by where the water leaves.
@@ -404,13 +403,13 @@ fn ponds_are_level() {
 fn waters(seed: u32) -> (Vec<usize>, Vec<usize>) {
     const STEP: i32 = 10;
     const FAR: i32 = 200;
-    let columns = (-FAR..FAR).flat_map(|x| (-FAR..FAR).map(move |z| (x, z)));
+    let columns = grid(-FAR..FAR, -FAR..FAR);
     let wet: std::collections::HashMap<_, _> = columns
         .filter(|&(x, z)| is_wet(seed, x * STEP, z * STEP))
         .map(|(x, z)| ((x, z), level(seed, x * STEP, z * STEP)))
         .collect();
     // Rivers can be level with the lakes, and long.
-    let spots = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x * FAR * STEP * 2 / 3, z * FAR * STEP * 2 / 3)));
+    let spots = grid(-1..=1, -1..=1).map(|(x, z)| (x * FAR * STEP * 2 / 3, z * FAR * STEP * 2 / 3));
     let lakes: HashSet<_> = spots.flat_map(|(x, z)| places(seed, x, z).lakes).collect();
     let lakes: HashSet<_> = lakes.into_iter().map(|(x, z)| (x.div_euclid(STEP), z.div_euclid(STEP))).collect();
     let (mut seen, mut areas, mut big) = (HashSet::new(), Vec::new(), Vec::new());
@@ -490,7 +489,7 @@ fn some_lakes_have_islands() {
                         })
                     })
             };
-            let near = (-14..14).flat_map(|dx| (-14..14).map(move |dz| (x + dx * 10, z + dz * 10)));
+            let near = grid(-14..14, -14..14).map(|(dx, dz)| (x + dx * 10, z + dz * 10));
             islands += usize::from(near.filter(is_island).count() > 2);
             total += 1;
         }
@@ -536,7 +535,7 @@ fn stays_as_it_is(from: (i32, i32)) {
 
 #[test]
 fn a_glimpse_is_about_right() {
-    let places = (0..8).flat_map(|x| (0..8).map(move |z| (x * 60, z * 60)));
+    let places = grid(0..8, 0..8).map(|(x, z)| (x * 60, z * 60));
     let close = |&(x, z): &(i32, i32)| (generate::glimpse(1, x, z).height - ground(1, x, z) as f32).abs() < 4.0;
     assert!(places.filter(close).count() > 64 * 3 / 4);
     let around = taiga_sim::torus::AROUND;

@@ -4,6 +4,7 @@ use crate::common::{self, load};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
+use taiga_sim::grid::{cells, grid};
 use taiga_sim::nests::{Egg, HATCHES, Nest};
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::torches::{Placed, TorchKind};
@@ -38,7 +39,7 @@ fn wait(sim: &mut Sim, seconds: f32) {
 
 /// A closed shed of planks around the middle, with fodder in it.
 fn shelter(sim: &mut Sim, feet: IVec3, fodder: Item) -> IVec3 {
-    for (x, y, z) in (-2i32..=2).flat_map(|x| (0..=3).flat_map(move |y| (-2i32..=2).map(move |z| (x, y, z)))) {
+    for (x, y, z) in cells(-2i32..=2, 0..=3, -2i32..=2) {
         let is_wall = x.abs() == 2 || z.abs() == 2 || y == 3;
         sim.world.set(feet + IVec3::new(x, y, z), if is_wall { Block::Planks } else { Block::Air });
         sim.world.set(feet + IVec3::new(x, -1, z), Block::Planks);
@@ -57,7 +58,7 @@ fn tame(animal: &mut Animal) {
 
 /// Put walls around the player and the animal, so near that it's always in reach, or take them down.
 fn pen(sim: &mut Sim, feet: IVec3, wall: Block) {
-    for (x, z) in (-2i32..=2).flat_map(|x| (-4i32..=1).map(move |z| (x, z))) {
+    for (x, z) in grid(-2i32..=2, -4i32..=1) {
         if x.abs() == 2 || [-4, 1].contains(&z) {
             (0..3).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), wall));
         }
@@ -236,7 +237,7 @@ fn a_goose_goes_in_to_its_fodder_and_out_again_through_a_flap() {
 /// Where there are eggs in a shed, and how many.
 fn nest(sim: &Sim, feet: IVec3) -> Option<(IVec3, u32)> {
     // They may have made it on the crate.
-    let floor = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
+    let floor = grid(-2..=2, -2..=2).map(|(x, z)| IVec3::new(x, 0, z));
     let around = floor.flat_map(|d| [feet + d, feet + d + IVec3::Y]);
     around.filter_map(|p| Some((p, sim.world.at(p)?.eggs()?.into()))).find(|&(_, eggs)| eggs > 0)
 }

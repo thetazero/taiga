@@ -2,6 +2,7 @@ use crate::common::{self, butcher};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::grid::grid;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Point, Sim};
 
 pub const DAYTIME: f64 = 12.0 / 24.0 * DAY;
@@ -135,7 +136,7 @@ fn perch_flee_from_pike() {
 fn leaping(frozen: bool) -> (f32, Sim) {
     let (mut sim, feet) = lake(DAYTIME);
     // Walled in, so that they don't just swim out from under the ice.
-    for (x, z) in (-16i32..=16).flat_map(|x| (-16i32..=16).map(move |z| (x, z))) {
+    for (x, z) in grid(-16i32..=16, -16i32..=16) {
         let ys = match x.abs().max(z.abs()) {
             16 => -14..3,
             _ if frozen => -1..0,
@@ -188,7 +189,7 @@ fn fish_flee_from_swimmers() {
 #[test]
 fn fish_die_out_of_water() {
     let (mut sim, feet) = lake(DAYTIME);
-    for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+    for (x, z) in grid(-8..=8, -8..=8) {
         sim.world.set(feet + IVec3::new(x, -1, z), Block::Stone);
     }
     add(&mut sim, feet, [1.0, 0.0, 0.0]);
@@ -201,7 +202,7 @@ fn fish_die_out_of_water() {
 #[test]
 fn fish_wriggle_back_into_water_nearby() {
     let (mut sim, feet) = lake(DAYTIME);
-    for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+    for (x, z) in grid(-2..=2, -2..=2) {
         sim.world.set(feet + IVec3::new(x, -1, z), Block::Stone);
     }
     add(&mut sim, feet, [1.0, 0.0, 0.0]);
@@ -213,7 +214,7 @@ fn fish_wriggle_back_into_water_nearby() {
 fn ice_does_not_catch_fish() {
     let (mut sim, feet) = lake(DAYTIME);
     add(&mut sim, feet, [0.0, -0.9, -4.0]);
-    for (x, z) in (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z))) {
+    for (x, z) in grid(-9..=9, -9..=9) {
         sim.world.set(feet + IVec3::new(x, -1, z), Block::Stone);
     }
     wait(&mut sim, 5);
@@ -225,7 +226,7 @@ fn ice_does_not_catch_fish() {
 fn throw_in(pitch: f32, depth: Option<i32>) -> (Sim, IVec3) {
     let (mut sim, feet) = lake(DAYTIME);
     if let Some(depth) = depth {
-        for (x, z) in (-4..=4).flat_map(|x| (-20..=4).map(move |z| (x, z))) {
+        for (x, z) in grid(-4..=4, -20..=4) {
             sim.world.set(feet + IVec3::new(x, -1 - depth, z), Block::Stone);
         }
     }

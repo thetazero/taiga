@@ -3,6 +3,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::WINTER;
 use taiga_sim::dragons::{Attack, Strike};
+use taiga_sim::grid::{cells, grid};
 use taiga_sim::kills::Grip;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, DAY, Input, Point, Sim, TICK};
@@ -16,7 +17,7 @@ fn field(years: f32, food: f32, off: f32) -> (Sim, IVec3) {
     common::settle(&mut sim);
     sim.time = 0.5 * DAY;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-60..=60).flat_map(|x| (-60..=60).map(move |z| (x, z))) {
+    for (x, z) in grid(-60..=60, -60..=60) {
         for y in -2..30 {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
         }
@@ -41,7 +42,7 @@ fn until(sim: &mut Sim, seconds: f32, done: impl FnMut(&Sim) -> bool) {
 }
 
 fn has_ice(sim: &Sim, feet: IVec3) -> bool {
-    let mut cells = (-60..=60).flat_map(|x| (-60..=60).flat_map(move |z| (0..6).map(move |y| IVec3::new(x, y, z))));
+    let mut cells = cells(-60..=60, -60..=60, 0..6).map(|(x, z, y)| IVec3::new(x, y, z));
     cells.any(|p| sim.world.at(feet + p) == Some(Block::IceBlock))
 }
 
@@ -74,7 +75,7 @@ fn a_hungry_one_carries_a_deer_home_and_eats_it() {
     // It only hunts where it's below freezing.
     sim.time = WINTER + 4.5 * DAY;
     // The player is where it can't see them.
-    for p in (-2..=2).flat_map(|x| (-2..=2).flat_map(move |z| (0..4).map(move |y| IVec3::new(x, y, z)))) {
+    for p in cells(-2..=2, -2..=2, 0..4).map(|(x, z, y)| IVec3::new(x, y, z)) {
         if p.x.abs() == 2 || p.z.abs() == 2 || p.y == 3 {
             sim.world.set(feet + IVec3::new(45, 0, 0) + p, Block::Stone);
         }

@@ -2,6 +2,7 @@ use crate::common;
 use glam::IVec3;
 use taiga_sim::chunk::SIZE;
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::grid::{cells, grid};
 use taiga_sim::{Block, ChunkPos, DAY, Input, Land, Sim};
 
 /// Whether a block is the last of the land, with water along -x from it, and at least 12 blocks of land the other way.
@@ -14,7 +15,7 @@ fn is_shore(land: &Land, p: IVec3) -> bool {
 /// Somewhere on a shore, at the level of the water.
 fn find_shore(mut suits: impl FnMut(IVec3) -> bool) -> IVec3 {
     let land = common::land();
-    let mut columns = (-400..400).flat_map(|z| (-400..400).map(move |x| IVec3::new(x, WATER_LEVEL, z)));
+    let mut columns = grid(-400..400, -400..400).map(|(z, x)| IVec3::new(x, WATER_LEVEL, z));
     columns.find(|&p| is_shore(&land, p) && suits(p)).expect("a shore")
 }
 
@@ -69,11 +70,10 @@ fn water_does_not_flicker_where_a_shore_is_dug_away() {
     let (mut sim, p) = shore();
     sim.animals.spawning = false;
     sim.animals.all.clear();
-    let around: Vec<_> =
-        (-4..8).flat_map(|x| (-6..=6).flat_map(move |z| (-1..=1).map(move |y| p + IVec3::new(x, y, z)))).collect();
+    let around: Vec<_> = cells(-4..8, -6..=6, -1..=1).map(|(x, z, y)| p + IVec3::new(x, y, z)).collect();
     let wet = |sim: &Sim| around.iter().map(|&q| at(sim, q).is_water()).collect::<Vec<_>>();
     let (mut before, mut changes) = (wet(&sim), vec![0; around.len()]);
-    for (x, z) in (0..5).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+    for (x, z) in grid(0..5, -2..=2) {
         for y in (0..=2).rev() {
             sim.world.set(p + IVec3::new(x, y, z), Block::Air);
         }
@@ -94,7 +94,7 @@ fn water_does_not_flicker_where_a_shore_is_dug_away() {
 #[test]
 fn linking_a_dry_hole_to_water_floods_all_of_it() {
     let (mut sim, p) = shore();
-    let hole: Vec<_> = (2..6).flat_map(|x| (-2..3).map(move |y| p + IVec3::new(x, -y, 0))).collect();
+    let hole: Vec<_> = grid(2..6, -2..3).map(|(x, y)| p + IVec3::new(x, -y, 0)).collect();
     for &q in &hole {
         dig(&mut sim, q);
     }

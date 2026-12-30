@@ -46,6 +46,7 @@ use std::time::Instant;
 use taiga_sim::changes::LogReader;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::grid::grid;
 use taiga_sim::hitboxes::Hitbox;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::noise::smoothstep;
@@ -738,7 +739,7 @@ impl Renderer {
         // Blocks also decide how those next to them look, which can be in the next chunk, and how far light gets.
         for change in world.changes_for(&mut self.log) {
             let reach = if change.relit { light::REACH } else { 1 };
-            for (dx, dz) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (dx * reach, dz * reach))) {
+            for (dx, dz) in grid(-1..=1, -1..=1).map(|(dx, dz)| (dx * reach, dz * reach)) {
                 self.stale.insert(ChunkPos::of_block(change.at.x + dx, change.at.z + dz));
             }
         }
@@ -773,7 +774,7 @@ impl Renderer {
                 continue;
             }
             // It would be drawn anew once those around it get their snow.
-            let mut around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+            let mut around = grid(-1..=1, -1..=1).map(|(x, z)| ChunkPos::new(pos.x + x, pos.z + z));
             if !around.all(|pos| world.is_snowed_if_ever(pos)) {
                 continue;
             }

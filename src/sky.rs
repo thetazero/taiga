@@ -127,7 +127,8 @@ mod tests {
             Sky::at(climate::aurora(seed, day * DAY), day * DAY, clouds).aurora > 0.0
         };
         let lit = |seed: u32, day: u32, clouds: f32| at(seed, f64::from(day), clouds);
-        let nights = (0..50).flat_map(|seed| (10..=19).map(move |day| lit(seed, day, 0.0)));
+        let nights =
+            (0..50).flat_map(|seed| (10..=19).map(move |day| (seed, day))).map(|(seed, day)| lit(seed, day, 0.0));
         let share = nights.filter(|&lit| lit).count() as f32 / 500.0;
         assert!((share - climate::AURORA_NIGHTS).abs() < 0.1, "{share}");
         for seed in 0..50 {

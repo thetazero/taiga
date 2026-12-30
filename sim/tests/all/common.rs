@@ -1,6 +1,7 @@
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, OnceLock};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::grid::grid;
 pub use taiga_sim::made::settle;
 use taiga_sim::{Berry, Block, DAY, Input, Item, Land, Save, Sim, Weather, climate::YEAR, made};
 
@@ -54,7 +55,7 @@ pub fn canal() -> [(IVec3, IVec3); 3] {
 
 /// Make level ground around a cell, this far to all sides: from how deep to how high up around it, with only air over it.
 pub fn level(sim: &mut Sim, feet: IVec3, reach: i32, ys: std::ops::Range<i32>, ground: Block) {
-    for (x, z) in (-reach..=reach).flat_map(|x| (-reach..=reach).map(move |z| (x, z))) {
+    for (x, z) in grid(-reach..=reach, -reach..=reach) {
         for y in ys.clone() {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { ground } else { Block::Air });
         }

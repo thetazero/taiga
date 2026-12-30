@@ -1,4 +1,5 @@
 use crate::common;
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, DAY, Input};
 
 /// The same happens however fast other threads are, or tests would fail at random when the computer is busy.
@@ -13,9 +14,7 @@ fn what_happens_does_not_depend_on_how_fast_the_computer_is() {
                 let at = sim.world.prepare(taiga_sim::made::river_x(-52) + 6, -52);
                 sim.player.pos = at;
                 for (from, to) in common::canal() {
-                    for (x, z) in (from.x.min(to.x)..=from.x.max(to.x))
-                        .flat_map(|x| (from.z.min(to.z)..=from.z.max(to.z)).map(move |z| (x, z)))
-                    {
+                    for (x, z) in grid(from.x.min(to.x)..=from.x.max(to.x), from.z.min(to.z)..=from.z.max(to.z)) {
                         (from.y..=to.y).for_each(|y| sim.world.set(glam::IVec3::new(x, y, z), Block::Air));
                     }
                 }

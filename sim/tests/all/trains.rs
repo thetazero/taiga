@@ -4,6 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::block::EngineSize;
 use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
+use taiga_sim::grid::grid;
 use taiga_sim::sleds::{Loaded, SledKind};
 use taiga_sim::trains::{Link, Motor};
 use taiga_sim::{Action, Block, Input, Item, Player, Sim, Sled};
@@ -19,7 +20,7 @@ fn flat() -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.collapses = false;
     let middle = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
+    for (x, z) in grid(-24..=24, -24..=24) {
         for y in -2..8 {
             sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
         }
@@ -226,7 +227,7 @@ fn trains_need_a_gap_three_blocks_wide() {
     lay(&mut sim, middle + IVec3::Z * 20, 21);
     (0..24).for_each(|x| sim.world.set(middle + IVec3::X * x, Block::SteelRailsX));
     let by_rails = |x: i32, z: i32| (x.abs() <= 1 && z >= -1) || (z.abs() <= 1 && x >= -1);
-    for (x, z) in (-3..24).flat_map(|x| (-3..6).map(move |z| (x, z))) {
+    for (x, z) in grid(-3..24, -3..6) {
         for y in if by_rails(x, z) { 3..4 } else { 0..4 } {
             sim.world.set(middle + IVec3::new(x, y, z), Block::Stone);
         }

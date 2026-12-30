@@ -1,6 +1,7 @@
 use crate::common::{self, settle};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::grid::grid;
 use taiga_sim::{Animal, Block, FallingBlock, Input, Item, Point, Sim};
 
 fn run(sim: &mut Sim, seconds: u32) {
@@ -28,7 +29,7 @@ fn flat(ground: Block) -> (Sim, IVec3) {
 
 /// Walls 3 high, with this much air between them along x and z, and a roof.
 fn house(sim: &mut Sim, middle: IVec3, (wide, long): (i32, i32), block: Block) {
-    for (x, z) in (-1..=wide).flat_map(|x| (-1..=long).map(move |z| (x, z))) {
+    for (x, z) in grid(-1..=wide, -1..=long) {
         let wall = x == -1 || z == -1 || x == wide || z == long;
         for y in 0..=3 {
             if wall || y == 3 {
@@ -40,7 +41,7 @@ fn house(sim: &mut Sim, middle: IVec3, (wide, long): (i32, i32), block: Block) {
 
 /// How many blocks of a kind there are around somewhere.
 fn count(sim: &Sim, middle: IVec3, block: Block, ys: std::ops::Range<i32>) -> usize {
-    let cells = (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z)));
+    let cells = grid(-24..=24, -24..=24);
     let mut cells = cells.flat_map(|(x, z)| ys.clone().map(move |y| IVec3::new(x, y, z)));
     cells.by_ref().filter(|p| sim.world.at(middle + p) == Some(block)).count()
 }
@@ -83,7 +84,7 @@ fn roofs_lose(roofs: &[(i32, usize)]) {
 fn dig(ground: Block, wide: i32) -> usize {
     let (mut sim, middle) = flat(ground);
     let floor = middle - IVec3::Y * 11;
-    for (x, z) in (0..wide).flat_map(|x| (0..wide).map(move |z| (x - wide / 2, z - wide / 2))) {
+    for (x, z) in grid(0..wide, 0..wide).map(|(x, z)| (x - wide / 2, z - wide / 2)) {
         (0..3).for_each(|y| sim.world.set(floor + IVec3::new(x, y, z), Block::Air));
     }
     let room = count(&sim, floor, Block::Air, 3..9);
@@ -107,7 +108,7 @@ fn what_nothing_holds_falls_at_once() {
     for y in 0..4 {
         sim.world.set(middle + IVec3::Y * y, Block::Planks);
     }
-    for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+    for (x, z) in grid(-2..=2, -2..=2) {
         sim.world.set(middle + IVec3::new(x, 4, z), Block::Stone);
     }
     run(&mut sim, 5);
@@ -139,7 +140,7 @@ fn trees_fall_when_dug_out() {
     let mut sim = common::new(4);
     settle(&mut sim);
     let near = sim.player.pos.floor().as_ivec3();
-    let mut trunks = (-40..40).flat_map(|x| (-40..40).map(move |z| (x, z))).filter_map(|(x, z)| {
+    let mut trunks = grid(-40..40, -40..40).filter_map(|(x, z)| {
         let p = (near.y - 8..near.y + 8).map(|y| IVec3::new(near.x + x, y, near.z + z));
         p.into_iter().find(|&p| {
             let log = |p| sim.world.at(p).is_some_and(|b| b.is_log() && b.axis() == IVec3::Y);
@@ -148,7 +149,7 @@ fn trees_fall_when_dug_out() {
     });
     let foot = trunks.next().expect("there are trees");
     drop(trunks);
-    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+    for (x, z) in grid(-1..=1, -1..=1) {
         sim.world.set(foot + IVec3::new(x, -1, z), Block::Air);
         if (x, z) != (0, 0) {
             sim.world.set(foot + IVec3::new(x, 0, z), Block::Air);

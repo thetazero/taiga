@@ -4,6 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::block::EngineSize;
 use taiga_sim::engines::Engine;
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, Input, Item, Player, made, places};
 
 #[test]
@@ -12,7 +13,7 @@ fn an_engine_is_made_fed_and_turns_an_axle_until_it_is_taken_down() {
     sim.animals.spawning = false;
     sim.collapses = false;
     let floor = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
-    for (x, z) in (-4..=4).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+    for (x, z) in grid(-4..=4, -6..=6) {
         (0..5).for_each(|y| sim.world.set(floor + IVec3::new(x, y, z), Block::Air));
         sim.world.set(floor + IVec3::new(x, -1, z), Block::Planks);
     }
@@ -81,7 +82,7 @@ fn an_engine_heats_a_room_and_fills_it_with_smoke() {
     sim.animals.spawning = false;
     sim.collapses = false;
     let floor = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
-    for (x, z) in (-3..=3).flat_map(|x: i32| (-3..=3).map(move |z: i32| (x, z))) {
+    for (x, z) in grid(-3..=3, -3..=3) {
         for y in -1..=4 {
             let is_wall = x.abs() == 3 || z.abs() == 3 || y == -1 || y == 4;
             sim.world.set(floor + IVec3::new(x, y, z), if is_wall { Block::Planks } else { Block::Air });

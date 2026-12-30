@@ -10,6 +10,7 @@ use taiga_sim::chunk::{HEIGHT, SIZE, in_chunk};
 use taiga_sim::driving::driven_from;
 use taiga_sim::forge_doors::ForgeDoor;
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::grid::grid;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
@@ -340,7 +341,7 @@ impl Padded {
             };
             (0..=self.tops[Self::column(at) as usize]).rev().find(is_ground).unwrap_or(0)
         };
-        let corners = (0..=SIZE).flat_map(|x| (0..=SIZE).map(move |z| (x, z)));
+        let corners = grid(0..=SIZE, 0..=SIZE);
         corners
             .map(|(x, z)| {
                 [(x, z), (x - 1, z), (x, z - 1), (x - 1, z - 1)]
@@ -1833,6 +1834,7 @@ mod tests {
     use std::sync::LazyLock;
     use taiga_sim::block::Stairs;
     use taiga_sim::chunk::all_columns;
+    use taiga_sim::grid::cells;
     use taiga_sim::hash::HashMap;
     use taiga_sim::shape::in_snow;
     use taiga_sim::water::kept;
@@ -2147,8 +2149,7 @@ mod tests {
         };
         let blocks = Padded::new(&around, Light::unlit(&around.chunks));
         let (mut level, mut sloping) = (0, 0);
-        let cells =
-            (1..SIZE - 1).flat_map(|x| (1..SIZE - 1).flat_map(move |z| (6..9).map(move |y| IVec3::new(x, y, z))));
+        let cells = cells(1..SIZE - 1, 1..SIZE - 1, 6..9).map(|(x, z, y)| IVec3::new(x, y, z));
         for p in cells.filter(|&p| is_surface(&blocks, p)) {
             for (out, right) in [(IVec3::X, IVec3::Z), (IVec3::Z, IVec3::X)] {
                 let Some(q) = goes_on(&blocks, p, p + out) else { continue };
@@ -2181,7 +2182,7 @@ mod tests {
                 chunk.set(x, TOP + 1, z, Block::Water);
                 chunk.set(x, TOP + 1, z, Block::Air);
             }
-            for (x, z) in (7..10).flat_map(|x| (7..10).map(move |z| (x, z))) {
+            for (x, z) in grid(7..10, 7..10) {
                 if let Some(under) = under {
                     chunk.set(x, stone.start() - 1, z, under);
                 }
@@ -2258,7 +2259,7 @@ mod tests {
     #[test]
     fn only_leaves_move_in_the_wind() {
         let (mut chunk, mut beside) = (Chunk::default(), Chunk::default());
-        for (x, y) in (0..5).flat_map(|x| (10..14).map(move |y| (x, y))) {
+        for (x, y) in grid(0..5, 10..14) {
             chunk.set(x, y, 8, Block::SpruceLeaves);
         }
         chunk.set(4, 14, 8, Block::Snow);

@@ -1,6 +1,7 @@
 use crate::common::{self, BERRIES, clear_year, fetch, hold};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::food::{Batch, Stored};
+use taiga_sim::grid::{cells, grid};
 use taiga_sim::litter::Litter;
 use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point, RECIPES, Sim, Weather};
@@ -292,7 +293,7 @@ fn gaps_in_walls_keep_heat_in() {
         let mut sim = at_hour(23.0);
         let thick = wall.len() as i32;
         let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
-        for (x, y, z) in (-8..12).flat_map(|x| (-1..10).flat_map(move |y| (-8..12).map(move |z| (x, y, z)))) {
+        for (x, y, z) in cells(-8..12, -1..10, -8..12) {
             let p = IVec3::new(x, y, z);
             let out = (-x).max(x - CABIN.x + 1).max(-z).max(z - CABIN.z + 1);
             let block = match out {
@@ -326,7 +327,7 @@ fn walls_hold_heat() {
     sim.world.set(fire, Block::Campfire);
     // Off with a wall and the roof.
     let opened = |x: i32, y: i32, z: i32| y == 2 || (x == -1 && y < 2 && (0..3).contains(&z));
-    let cells = || (-3..4).flat_map(|x| (0..3).flat_map(move |y| (-1..4).map(move |z| (x, y, z))));
+    let cells = || cells(-3..4, 0..3, -1..4);
     for (x, y, z) in cells().filter(|&(x, y, z)| x < -1 || opened(x, y, z)) {
         let p = feet + IVec3::new(x, y, z);
         sim.world.set(p, Block::Air);
@@ -350,7 +351,7 @@ fn digging_out_and_placing_blocks_does_not_warm_a_room() {
         let warmth = |pause: Option<u32>| {
             let mut sim = at_hour(23.0);
             let feet = build(&mut sim, CABIN, wall, Block::Dirt);
-            for p in (-2..5).flat_map(|x| (0..2).flat_map(move |y| (-2..5).map(move |z| IVec3::new(x, y, z)))) {
+            for p in cells(-2..5, 0..2, -2..5).map(|(x, y, z)| IVec3::new(x, y, z)) {
                 if p.x == -2 || p.x == 4 || p.z == -2 || p.z == 4 {
                     sim.world.set(feet + p, wall);
                 }
@@ -415,7 +416,7 @@ fn smoke_rises_out_of_holes() {
         let feet = build(&mut sim, IVec3::new(3, 3, 3), Block::Planks, Block::Planks);
         light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
         // Open ground around.
-        for (x, z) in (-8..12).flat_map(|x| (-8..12).map(move |z| (x, z))) {
+        for (x, z) in grid(-8..12, -8..12) {
             let outside = !(-1..4).contains(&x) || !(-1..4).contains(&z);
             open_above(&mut sim, feet + IVec3::new(x, if outside { -1 } else { 3 }, z));
         }
@@ -434,7 +435,7 @@ fn smoke_goes_out_over_a_fire_and_not_up_into_a_loft() {
     for has_hole in [true, false] {
         let mut sim = at_hour(12.0);
         let feet = build(&mut sim, IVec3::new(7, 5, 3), Block::Planks, Block::Planks);
-        for (x, y, z) in (0..7).flat_map(|x| (2..5).flat_map(move |y| (0..3).map(move |z| (x, y, z)))) {
+        for (x, y, z) in cells(0..7, 2..5, 0..3) {
             let is_loft = x >= 4 && (y > 2 || (x, z) == (6, 1));
             if !is_loft {
                 sim.world.set(feet + IVec3::new(x, y, z), Block::Planks);
@@ -491,7 +492,7 @@ fn holes_let_out_heat() {
     let warmer = |holes: &[IVec3]| {
         let mut sim = at_hour(23.0);
         let feet = build(&mut sim, CABIN, Block::SpruceLeaves, Block::Dirt);
-        for (x, z) in (-8..12).flat_map(|x| (-8..12).map(move |z| (x, z))) {
+        for (x, z) in grid(-8..12, -8..12) {
             let outside = !(-1..4).contains(&x) || !(-1..4).contains(&z);
             open_above(&mut sim, feet + IVec3::new(x, if outside { -1 } else { 2 }, z));
         }
@@ -518,11 +519,11 @@ fn holes_let_out_heat() {
 fn slabs_hold_heat_in_from_above() {
     let mut sim = at_hour(12.0);
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
-    for (x, z) in (-8..12).flat_map(|x| (-8..12).map(move |z| (x, z))) {
+    for (x, z) in grid(-8..12, -8..12) {
         let outside = !(-1..4).contains(&x) || !(-1..4).contains(&z);
         open_above(&mut sim, feet + IVec3::new(x, if outside { -1 } else { 2 }, z));
     }
-    for (x, z) in (0..3).flat_map(|x| (0..3).map(move |z| (x, z))) {
+    for (x, z) in grid(0..3, 0..3) {
         sim.world.set(feet + IVec3::new(x, 2, z), if x == 1 { Block::Slab } else { Block::TopSlab });
     }
     wait(&mut sim, 0.1);

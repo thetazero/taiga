@@ -3,6 +3,7 @@
 use crate::far;
 use glam::{IVec2, Vec2, Vec3};
 pub use taiga_sim::cover::{Cover, HEIGHTS, LOWEST};
+use taiga_sim::grid::grid;
 
 /// The shader gets it at this many blocks apart along x and z, for as far as you can ever see, and at four heights.
 pub const SPACING: f32 = taiga_sim::cover::SPACING as f32;
@@ -26,7 +27,7 @@ impl Around {
             return None;
         }
         (self.of, self.corner) = (cover.clone(), corner);
-        let all = || (0..SIZE as i32).flat_map(|z| (0..SIZE as i32).map(move |x| IVec2::new(x, z)));
+        let all = || grid(0..SIZE as i32, 0..SIZE as i32).map(|(z, x)| IVec2::new(x, z));
         let part = |from: usize| all().map(move |p| std::array::from_fn(|i| cover.spot(corner + p)[from + i]));
         Some(part(0).chain(part(4)).collect())
     }

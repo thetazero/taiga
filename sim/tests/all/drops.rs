@@ -2,6 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::grid::grid;
 use taiga_sim::{Block, Cure, DAY, Input, Item, Meat, Piece, Point, SLOTS, Sim};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
@@ -73,7 +74,7 @@ fn items_stay_on_top() {
         assert!((height(&sim) - expected).abs() < 0.01, "{block:?}: {}", height(&sim));
     }
     // Under a low ceiling, they get out sideways.
-    for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+    for (x, z) in grid(-2..=2, -2..=2) {
         sim.world.set(cell + IVec3::new(x, 1, z), Block::Dirt);
     }
     sim.world.set(cell, Block::Dirt);

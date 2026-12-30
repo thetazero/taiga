@@ -1,6 +1,7 @@
 use crate::common::{self, clear_year, fetch, hold};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::grid::cells;
 use taiga_sim::{Animal, Block, DAY, Input, Item, Point, RECIPES, Sim};
 
 const BED: Item = Item::Block(Block::Bed);
@@ -13,7 +14,7 @@ fn cabin(hour: f32) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.time = clear_year(&sim) + f64::from(hour) / 24.0 * DAY;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, y, z) in (-1..=4).flat_map(|x| (-1..=2).flat_map(move |y| (-1..=4).map(move |z| (x, y, z)))) {
+    for (x, y, z) in cells(-1..=4, -1..=2, -1..=4) {
         let inside = (0..4).contains(&x) && (0..2).contains(&y) && (0..4).contains(&z);
         sim.world.set(feet + IVec3::new(x, y, z), if inside { Block::Air } else { Block::Planks });
     }

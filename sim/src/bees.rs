@@ -32,6 +32,7 @@ use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_matter::bees::*;
+use taiga_matter::grid::grid;
 
 /// The most in a nest of wild bees. Nests are rare, and bears all over the world live off them: how many bears there are far
 /// away goes by this.
@@ -229,8 +230,7 @@ pub(crate) fn honey_by_chunk(hives: &[Hive]) -> HashMap<ChunkPos, (f32, f32)> {
 
 /// The columns around a place where flowers count for a nest.
 fn columns_near(p: IVec3) -> impl Iterator<Item = (i32, i32)> {
-    let near = || -REACH..=REACH;
-    near().flat_map(move |x| near().map(move |z| (p.x + x, p.z + z)))
+    grid(-REACH..=REACH, -REACH..=REACH).map(move |(x, z)| (p.x + x, p.z + z))
 }
 
 impl World {

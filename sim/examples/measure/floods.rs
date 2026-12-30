@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use taiga_sim::generate::{WATER_LEVEL, is_wet, level};
+use taiga_sim::grid::grid;
 use taiga_sim::rivers::places;
 use taiga_sim::{Block, DAY, Input, Sim, TICK_RATE};
 
@@ -51,7 +52,7 @@ fn look(spot: &Spot, minutes: u32) -> String {
         tick(&mut sim);
     }
     if std::env::var("DAM").is_ok() {
-        for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (at.0 + x, at.1 + z))) {
+        for (x, z) in grid(-12..=12, -12..=12).map(|(x, z)| (at.0 + x, at.1 + z)) {
             if is_wet(seed, x, z) {
                 let y = level(seed, x, z);
                 (y - 4..=y + 1).for_each(|y| sim.world.set(IVec3::new(x, y, z), Block::Stone));
@@ -85,7 +86,7 @@ pub fn main() {
         mouths.sort_by_key(|m| std::cmp::Reverse(m.1));
         // Where it's still higher than the lake, as that's where its water moves.
         let up = |(x, z): (i32, i32)| {
-            let mut around: Vec<_> = (-150..150).flat_map(|a| (-150..150).map(move |b| (a, b))).collect();
+            let mut around: Vec<_> = grid(-150..150, -150..150).collect();
             around.sort_by_key(|(a, b)| a * a + b * b);
             let mut around = around.into_iter().map(|(a, b)| (x + a, z + b));
             around.find(|&(x, z)| is_wet(seed, x, z) && level(seed, x, z) > WATER_LEVEL + 1)
