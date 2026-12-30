@@ -1,17 +1,22 @@
 //! Animals hop down where they can't get up again, and some of the land that they get to like that leads nowhere. One that's
-//! hungry there looks for food everywhere that it can walk to, and if there's none, jumps off, by the lowest drop. That may
-//! kill it, but staying would too.
+//! hungry there looks for food everywhere that it can walk to, and if there's none, jumps off, by the lowest drop. If that
+//! would kill it, it only does once it's starving.
 
 use super::{Aim, Gait, Ground, MOST_AROUND, MOST_FAR, Reach, fits};
-use crate::animals::{Animal, FINDS_NOTHING, STROLL_TICKS};
+use crate::animals::{Animal, FINDS_NOTHING, RESTLESS, STROLL_TICKS};
 use crate::ecology::HUNGRY;
 use crate::places::PlaceSet;
-use crate::vitals::SAFE_FALL;
+use crate::vitals::{SAFE_FALL, fall_damage};
 use crate::{FLAT_SIDES, Sim, World};
 use glam::{IVec3, Vec3};
 
 /// How fast one walks around a ledge, and off it.
 const WALKS: f32 = 1.2;
+
+/// Whether one jumps down so many blocks, with this much food and health.
+fn dares(falls: f32, food: f32, health: f32) -> bool {
+    food < if fall_damage(falls) < health { HUNGRY } else { RESTLESS }
+}
 
 impl Reach {
     /// All that an animal can walk to, if it can't walk away from there, and how much it looked at to tell. It's `None` if
@@ -21,7 +26,7 @@ impl Reach {
         let Some(start) = ground.start(animal.pos, animal.size().0) else { return (None, 0) };
         let Some(area) = ground.treads.area(start) else { return (None, 0) };
         // By areas first: that's quick where the land goes on, as it mostly does.
-        let crossing = world.cross(gait, area, |key, area| world.is_at_edge(key, area), |_, _| 0.0, MOST_AROUND);
+        let crossing = world.cross(gait, area, |key, area| world.is_edge(key, area), |_, _| 0.0, MOST_AROUND);
         if crossing.arrives || !crossing.knows {
             return (None, crossing.looked);
         }
@@ -32,10 +37,11 @@ impl Reach {
         (Some(reach).filter(|r| r.knows), looked)
     }
 
-    /// The lowest drop from here to where it can't walk, and the nearest of those: from which cell, and to which.
-    fn lowest_drop(&self, world: &World, gait: &Gait) -> Option<(IVec3, IVec3)> {
+    /// The lowest drop from here to where it can't walk, and the nearest of those: how far, from which cell, and
+    /// to which.
+    fn lowest_drop(&self, world: &World, gait: &Gait) -> Option<(f32, IVec3, IVec3)> {
         let ground = Ground::new(world, gait);
-        let mut lowest: Option<(f32, (IVec3, IVec3))> = None;
+        let mut lowest: Option<(f32, IVec3, IVec3)> = None;
         for &from in &self.seen {
             let Some(here) = ground.treads.at(from) else { continue };
             for beside in FLAT_SIDES.map(|side| from + side) {
@@ -45,11 +51,11 @@ impl Reach {
                 let is_open = fits(here.clearance(*spot), gait.tall) && (gait.fits_flaps || !spot.is_flap());
                 let is_off = falls > SAFE_FALL && !self.nodes.contains_key(&to);
                 if is_open && is_off && lowest.is_none_or(|l| falls < l.0) && ground.cost(to).is_some() {
-                    lowest = Some((falls, (from, to)));
+                    lowest = Some((falls, from, to));
                 }
             }
         }
-        lowest.map(|l| l.1)
+        lowest
     }
 }
 
@@ -78,7 +84,9 @@ impl Sim {
             animal.route = Some(route(next));
             return true;
         }
-        if let Some((from, to)) = ledge.lowest_drop(world, &gait) {
+        if let Some((falls, from, to)) = ledge.lowest_drop(world, &gait)
+            && dares(falls, animal.food, animal.health)
+        {
             let mut off = route(from);
             off.points.push(to);
             animal.route = Some(off);
@@ -152,6 +160,7 @@ mod tests {
         lay(&mut sim, middle - IVec3::Y * 6, (3..=6, -2..=2));
         for kind in [Kind::Hare, Kind::Deer, Kind::Wolf, Kind::Moose] {
             let mut animal = hungry(kind, middle - IVec3::X);
+            animal.health = 20.0;
             let off = sets_off(&sim, &mut animal).expect("it's stuck");
             assert_eq!((off.x, off.y), (3, middle.y - 6), "{kind:?}");
             animal.food = 0.8;
@@ -161,6 +170,14 @@ mod tests {
         lay(&mut sim, middle - IVec3::Y * 3, (3..=3, 0..=0));
         let next = sets_off(&sim, &mut hungry(Kind::Hare, middle)).expect("the lower floor leads nowhere either");
         assert!([3, 6].contains(&(middle.y - next.y)), "{next}");
+    }
+
+    #[test]
+    fn it_only_takes_a_deadly_drop_once_its_starving() {
+        let hare = Kind::Hare.health();
+        assert!(dares(5.0, 0.7, hare) && !dares(5.0, 0.8, hare));
+        assert!(!dares(9.0, 0.7, hare) && dares(9.0, 0.2, hare));
+        assert!(dares(9.0, 0.7, Kind::Deer.health()));
     }
 
     #[test]
@@ -186,6 +203,8 @@ mod tests {
             assert!(looks < 30, "it never ends");
         }
         assert!(looks >= 8, "{looks}");
+        assert_eq!(sets_off(&sim, &mut hare), None, "it would die");
+        hare.food = 0.2;
         assert!(sets_off(&sim, &mut hare).unwrap().y < middle.y);
         let (mut near, far) = (hungry(Kind::Hare, middle), middle + IVec3::X * 9);
         assert!(!sim.world.finds_plants_at(near.pos, far));

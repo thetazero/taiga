@@ -26,6 +26,8 @@ pub(crate) struct Crossing {
     pub knows: bool,
     /// How many areas it looked at.
     pub looked: usize,
+    /// All that it gets to, if it `knows` that there's no way.
+    pub shut: Vec<Key>,
 }
 
 /// How far, in blocks, it is between two boxes.
@@ -99,7 +101,8 @@ impl World {
         let before = |key: &Key| reached[key].from;
         let mut way: Vec<_> = std::iter::successors(Some(end.unwrap_or(best.1)), before).collect();
         way.reverse();
-        Crossing { way, arrives: end.is_some(), knows: end.is_some() || looked < most, looked }
+        let shut = if end.is_none() && looked < most { reached.keys().copied().collect() } else { Vec::new() };
+        Crossing { way, arrives: end.is_some(), knows: end.is_some() || looked < most, looked, shut }
     }
 
     /// Whether nothing leads from an area to any of some others, and how many it looked at to tell: it looks back from those,
@@ -145,13 +148,37 @@ impl World {
         self.chunks.is_loaded(&ChunkPos::of_block(column.x, column.y))
     }
 
-    /// Whether an area goes on where nothing is loaded.
-    pub(crate) fn is_at_edge(&self, key: Key, area: &Area) -> bool {
+    /// Whether an area is where loaded land ends.
+    pub(crate) fn is_edge(&self, key: Key, area: &Area) -> bool {
         let is_out = |side: usize| {
             let next = ChunkPos::new(key.0.x + SIDES[side].0, key.0.z + SIDES[side].1);
             area.touches(side) && !self.chunks.is_loaded(&next)
         };
         (0..SIDES.len()).any(is_out)
+    }
+
+    /// Which of some areas are shut in: no way leads from them to where loaded land ends, nor to one from where it does. It
+    /// looks at so many in all, and those that it can't tell of by then aren't. Also returns how many it looked at.
+    pub(crate) fn shut_in(&self, gait: &Gait, all: impl Iterator<Item = Key>, most: usize) -> (HashSet<Key>, usize) {
+        let (mut shut, mut open, mut looked) = (HashSet::default(), HashSet::default(), 0);
+        for start in all {
+            if looked >= most {
+                break;
+            }
+            if shut.contains(&start) || open.contains(&start) {
+                continue;
+            }
+            let is_goal = |key: Key, area: &Area| open.contains(&key) || self.is_edge(key, area);
+            let crossing = self.cross(gait, start, is_goal, |_, _| 0.0, most - looked);
+            looked += crossing.looked;
+            if crossing.arrives || !crossing.knows {
+                open.extend(crossing.way);
+            } else {
+                // From any of those, a way out would be one from here too.
+                shut.extend(crossing.shut);
+            }
+        }
+        (shut, looked)
     }
 
     /// The areas on the way from one to so near a point, among at most so many. If nothing is known of the land there, it ends
@@ -164,7 +191,7 @@ impl World {
             let goal = IVec3::new(goal.x, low.y, goal.y);
             apart((low, high), (goal, goal))
         };
-        let is_goal = |key: Key, area: &Area| far(key, area) <= near_it || leaves && self.is_at_edge(key, area);
+        let is_goal = |key: Key, area: &Area| far(key, area) <= near_it || leaves && self.is_edge(key, area);
         self.cross(gait, start, is_goal, far, most)
     }
 }
@@ -194,6 +221,20 @@ mod tests {
     fn way(world: &World, y: i32) -> Option<Vec<Flat>> {
         let from = crate::paths::center(IVec3::new(-10, y, 0));
         world.way_over_land(&Animal::at(Kind::Deer, from).gait(), from, Vec2::new(10.0, 0.0).into(), 1.0).0
+    }
+
+    #[test]
+    fn only_those_with_no_way_to_the_end_of_loaded_land_are_shut_in() {
+        let (mut world, y) = floor();
+        // A pen in the middle.
+        let ring = (-4..=4).flat_map(|i| [(i, -4), (i, 4), (-4, i), (4, i)]);
+        for (x, z) in ring {
+            (0..4).for_each(|up| world.put(IVec3::new(x, y + up, z), Block::Stone));
+        }
+        let at = |x: i32| crate::paths::center(IVec3::new(x, y, 0));
+        let gait = Animal::at(Kind::Deer, at(0)).gait();
+        let is_shut_in = world.are_shut_in(&gait, &[at(0), at(2), at(8), at(12)]).0;
+        assert_eq!(is_shut_in, [true, true, false, false]);
     }
 
     #[test]
