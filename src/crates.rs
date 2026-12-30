@@ -84,9 +84,18 @@ fn lay(out: &mut Vec<Vertex>, thing: &Thing, on: Block, spot: Vec3, lit: Lit) {
         return model.paint(out, lit, |v| at + Vec3::Y * 0.025 + turn * (v * scale));
     }
     // Cubes are smaller than what has a shape of its own, so that they don't look like the blocks that they are.
-    let is_cube = model.size.min_element() > 0.99;
-    let scale = if is_cube { most * 0.6 } else { most * 0.95 / model.longest };
+    let scale = if is_plain_cube(thing.block().map_or(thing.item(), Item::Block)) {
+        most * 0.6
+    } else {
+        most * 0.95 / model.longest
+    };
     model.paint(out, lit, |v| at + turn * (v * scale) + Vec3::Y * model.size.y * scale / 2.0);
+}
+
+/// Whether it's a block that's the same all over, and not furniture that fills its cell.
+fn is_plain_cube(item: Item) -> bool {
+    let is_furniture = matches!(item, Item::Block(block) if block.is_crate() || block.is_chest() || block.has_slots());
+    !is_furniture && Model::of(item).size.min_element() > 0.99
 }
 
 /// How many of `most` things are seen, when that's how many are if it's full. `full` is how full it is, 0 to 1.
@@ -221,10 +230,9 @@ impl Lying {
             Item::Block(block) if block.is_planks() => {
                 Lying::Stacked { row: 4, high: 4, deep: 1, size: Vec3::new(0.18, 0.06, 0.74) }
             }
-            Item::Block(block) if !Model::of(item).is_flat => {
+            Item::Block(_) if !Model::of(item).is_flat => {
                 // Cubes are small, and other things big enough to tell what they are.
-                let is_cube = Model::of(item).size.min_element() > 0.99;
-                let (row, each) = if is_cube && !block.is_crate() { (3, 0.24) } else { (2, 0.36) };
+                let (row, each) = if is_plain_cube(item) { (3, 0.24) } else { (2, 0.36) };
                 let model = Model::of(item);
                 Lying::Stacked { row, high: 2, deep: row, size: model.size * each / model.longest }
             }
@@ -379,6 +387,13 @@ mod tests {
     use crate::flicker;
     use taiga_sim::food::Batch;
     use taiga_sim::{Berry, Vessel};
+
+    #[test]
+    fn furniture_is_not_as_small_as_plain_cubes() {
+        assert!([Block::Stone, Block::Dirt, Block::Planks].iter().all(|&b| is_plain_cube(Item::Block(b))));
+        let furniture = [Block::Table, Block::Crate, Block::StoneCrate, Block::Chest, Block::IronBoundChest];
+        assert!(!furniture.iter().any(|&b| is_plain_cube(Item::Block(b))));
+    }
 
     #[test]
     fn a_crate_looks_full_only_once_it_is() {
