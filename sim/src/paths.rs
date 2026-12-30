@@ -27,6 +27,8 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::f32::consts::FRAC_PI_2;
 
+mod ledges;
+
 /// How many cells one looks at, at most: for something, and for somewhere around it to go. Once all have looked at as
 /// many for something in a tick, the rest have to wait for the next.
 pub(crate) const MOST: usize = 2000;
@@ -155,9 +157,11 @@ pub(crate) enum Aim {
     Dark,
     /// On a tree or in a hoard, for a bear.
     Cones,
+    /// Around a ledge that it's stuck on, or off that: see `ledges`.
+    Ledge,
 }
 
-pub(crate) const AIMS: usize = Aim::Cones as usize + 1;
+pub(crate) const AIMS: usize = Aim::Ledge as usize + 1;
 
 /// The way an animal goes.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

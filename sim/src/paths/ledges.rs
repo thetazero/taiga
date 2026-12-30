@@ -1,0 +1,214 @@
+//! Animals hop down where they can't get up again, and some of the land that they get to like that leads nowhere. One that's
+//! hungry there looks for food everywhere that it can walk to, and if there's none, jumps off, by the lowest drop. That may
+//! kill it, but staying would too.
+
+use super::{Aim, Gait, Ground, MOST_AROUND, MOST_FAR, Reach, fits};
+use crate::animals::{Animal, FINDS_NOTHING, STROLL_TICKS};
+use crate::ecology::HUNGRY;
+use crate::places::PlaceSet;
+use crate::vitals::SAFE_FALL;
+use crate::{FLAT_SIDES, Sim, World};
+use glam::{IVec3, Vec3};
+
+/// How fast one walks around a ledge, and off it.
+const WALKS: f32 = 1.2;
+
+impl Reach {
+    /// All that an animal can walk to, if it can't walk away from there, and how much it looked at to tell. It's `None` if
+    /// there's a lot of land, or it goes on where nothing is loaded.
+    fn ledge(world: &World, gait: &Gait, animal: &Animal) -> (Option<Self>, usize) {
+        let ground = Ground::new(world, gait);
+        let Some(start) = ground.start(animal.pos, animal.size().0) else { return (None, 0) };
+        let Some(area) = ground.treads.area(start) else { return (None, 0) };
+        // By areas first: that's quick where the land goes on, as it mostly does.
+        let crossing = world.cross(gait, area, |key, area| world.is_at_edge(key, area), |_, _| 0.0, MOST_AROUND);
+        if crossing.arrives || !crossing.knows {
+            return (None, crossing.looked);
+        }
+        let none = PlaceSet::default();
+        let steps = |from, go: &mut dyn FnMut(IVec3, u32)| ground.steps(from, &none, None, go);
+        let reach = Self::spread(gait, (animal.pos, start), (None, 0), |_| false, MOST_FAR, steps);
+        let looked = crossing.looked + reach.looked;
+        (Some(reach).filter(|r| r.knows), looked)
+    }
+
+    /// The lowest drop from here to where it can't walk, and the nearest of those: from which cell, and to which.
+    fn lowest_drop(&self, world: &World, gait: &Gait) -> Option<(IVec3, IVec3)> {
+        let ground = Ground::new(world, gait);
+        let mut lowest: Option<(f32, (IVec3, IVec3))> = None;
+        for &from in &self.seen {
+            let Some(here) = ground.treads.at(from) else { continue };
+            for beside in FLAT_SIDES.map(|side| from + side) {
+                let below = ground.treads.column(beside.x, beside.z).iter().rev().find(|s| s.height() < here.height());
+                let Some(spot) = below else { continue };
+                let (to, falls) = (beside.with_y(spot.y()), -here.rise(*spot));
+                let is_open = fits(here.clearance(*spot), gait.tall) && (gait.fits_flaps || !spot.is_flap());
+                let is_off = falls > SAFE_FALL && !self.nodes.contains_key(&to);
+                if is_open && is_off && lowest.is_none_or(|l| falls < l.0) && ground.cost(to).is_some() {
+                    lowest = Some((falls, (from, to)));
+                }
+            }
+        }
+        lowest.map(|l| l.1)
+    }
+}
+
+impl Sim {
+    /// An animal looked for food where it is, and found none. If it's hungry, and can't walk away from this land, it sets off
+    /// to look on the rest of it, or jumps off once it has looked everywhere. Returns whether it's to look again as soon as
+    /// it's there.
+    pub(crate) fn finds_itself_stuck(&self, animal: &mut Animal) -> bool {
+        if animal.food >= HUNGRY || animal.pull.is_some() || animal.is_in_the_air() {
+            return false;
+        }
+        let (world, gait) = (&self.world, animal.gait());
+        let (ledge, looked) = Reach::ledge(world, &gait, animal);
+        self.animals.looks.set(self.animals.looks.get() + looked);
+        let Some(ledge) = ledge else {
+            animal.searched.clear();
+            return false;
+        };
+        let is_searched = |all: &[_], p: IVec3| all.iter().any(|from| world.finds_plants_at(*from, p));
+        if !is_searched(&animal.searched, ledge.start) {
+            animal.searched.push(animal.pos);
+        }
+        let until = self.ticks + STROLL_TICKS;
+        let route = |to| ledge.route(world, &gait, Aim::Ledge, to, until);
+        if let Some(next) = ledge.seen.iter().copied().find(|p| !is_searched(&animal.searched, *p)) {
+            animal.route = Some(route(next));
+            return true;
+        }
+        if let Some((from, to)) = ledge.lowest_drop(world, &gait) {
+            let mut off = route(from);
+            off.points.push(to);
+            animal.route = Some(off);
+        }
+        false
+    }
+
+    /// An animal goes on with what it does about being stuck on a ledge, if it is: how it moves.
+    pub(crate) fn leave_ledge(&self, animal: &mut Animal) -> Option<Vec3> {
+        let on_time = self.ticks + 1..=self.ticks + STROLL_TICKS;
+        let goes_on =
+            animal.is_under_way(Aim::Ledge) && animal.route.as_ref().is_some_and(|r| on_time.contains(&r.until));
+        goes_on.then(|| animal.walk(&self.world, WALKS))
+    }
+
+    /// The same for one that finds no food right now, but doesn't look for plants: now and then, it finds out whether it's
+    /// stuck.
+    pub(crate) fn look_off_ledge(&self, animal: &mut Animal) -> Option<Vec3> {
+        let goes_on = self.leave_ledge(animal);
+        if goes_on.is_some() || self.ticks < animal.looked[Aim::Ledge as usize] || self.has_to_wait(animal) {
+            return goes_on;
+        }
+        let looks_on = self.finds_itself_stuck(animal);
+        let gives_up = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
+        animal.looked[Aim::Ledge as usize] = if looks_on { 0 } else { gives_up };
+        self.leave_ledge(animal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animals::Kind;
+    use crate::paths::center;
+    use crate::{Block, TICK_RATE, made};
+
+    /// A floor of stone in the sky, so many blocks to each side of the cell that's returned. Nothing grows there.
+    fn floor(half: i32) -> (Sim, IVec3) {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        sim.world.prepare(0, 0);
+        let middle = IVec3::new(0, made::GROUND + 40, 0);
+        lay(&mut sim, middle, (-half..=half, -half..=half));
+        (sim, middle)
+    }
+
+    /// Lay stone for cells to stand in, by how far they are from one.
+    fn lay(sim: &mut Sim, at: IVec3, (xs, zs): (std::ops::RangeInclusive<i32>, std::ops::RangeInclusive<i32>)) {
+        let all = xs.flat_map(|x| zs.clone().map(move |z| at + IVec3::new(x, -1, z)));
+        all.for_each(|p| sim.world.put(p, Block::Stone));
+    }
+
+    fn hungry(kind: Kind, at: IVec3) -> Animal {
+        Animal { food: 0.5, ..Animal::at(kind, center(at)) }
+    }
+
+    /// Where it's off to, once it found nothing to eat.
+    fn sets_off(sim: &Sim, animal: &mut Animal) -> Option<IVec3> {
+        animal.route = None;
+        sim.finds_itself_stuck(animal);
+        animal.route.as_ref().and_then(|r| r.end())
+    }
+
+    #[test]
+    fn one_that_is_stuck_jumps_off_by_the_lowest_drop_once_its_hungry() {
+        let (mut sim, middle) = floor(2);
+        // Two more floors below: one it would see first, and a higher one on the other side.
+        lay(&mut sim, middle - IVec3::Y * 9, (-6..=-3, -2..=2));
+        lay(&mut sim, middle - IVec3::Y * 6, (3..=6, -2..=2));
+        for kind in [Kind::Hare, Kind::Deer, Kind::Wolf, Kind::Moose] {
+            let mut animal = hungry(kind, middle - IVec3::X);
+            let off = sets_off(&sim, &mut animal).expect("it's stuck");
+            assert_eq!((off.x, off.y), (3, middle.y - 6), "{kind:?}");
+            animal.food = 0.8;
+            assert_eq!(sets_off(&sim, &mut animal), None, "a fed one may stay");
+        }
+        // A step in between, from which it can walk on.
+        lay(&mut sim, middle - IVec3::Y * 3, (3..=3, 0..=0));
+        let off = sets_off(&sim, &mut hungry(Kind::Hare, middle)).expect("the lower floor leads nowhere either");
+        assert!(off.y < middle.y - 9, "it walks down two floors: {off}");
+    }
+
+    #[test]
+    fn one_that_can_walk_away_is_not_stuck() {
+        let (mut sim, middle) = floor(2);
+        let ground = IVec3::new(8, made::GROUND + 1, 8);
+        assert_eq!(sets_off(&sim, &mut hungry(Kind::Hare, ground)), None, "flat land goes on");
+        // Stairs of three blocks each, all the way down.
+        for i in 1..=13 {
+            lay(&mut sim, middle - IVec3::Y * (3 * i), (2 + i..=2 + i, 0..=0));
+        }
+        assert_eq!(sets_off(&sim, &mut hungry(Kind::Hare, middle)), None);
+    }
+
+    #[test]
+    fn it_looks_everywhere_on_the_ledge_first() {
+        let (sim, middle) = floor(12);
+        let mut hare = hungry(Kind::Hare, middle);
+        let mut looks = 0;
+        while let Some(to) = sets_off(&sim, &mut hare).filter(|to| to.y == middle.y) {
+            hare.pos = center(to);
+            looks += 1;
+            assert!(looks < 30, "it never ends");
+        }
+        assert!(looks >= 8, "{looks}");
+        assert!(sets_off(&sim, &mut hare).unwrap().y < middle.y);
+        let (mut near, far) = (hungry(Kind::Hare, middle), middle + IVec3::X * 9);
+        assert!(!sim.world.finds_plants_at(near.pos, far));
+        near.pos = center(far);
+        assert!(sim.world.finds_plants_at(near.pos, far));
+    }
+
+    #[test]
+    fn a_hungry_animal_gets_off_a_ledge_by_itself() {
+        for kind in [Kind::Deer, Kind::Wolf] {
+            let (mut sim, middle) = floor(1);
+            lay(&mut sim, middle - IVec3::Y * 6, (-8..=8, -8..=8));
+            let mut animal = hungry(kind, middle);
+            let gets_off = (0..10 * TICK_RATE as u32).any(|_| {
+                sim.ticks += 1;
+                sim.animals.looks.set(0);
+                if kind == Kind::Wolf {
+                    sim.tick_wolf(&mut animal, false, &[], &[], &[], &[]);
+                } else {
+                    sim.tick_prey(&mut animal, &[]);
+                }
+                animal.on_ground && animal.pos.y < middle.y as f32 - 5.0
+            });
+            assert!(gets_off, "{kind:?} is at {}", animal.pos);
+            assert!((1.5..2.5).contains(&(animal.fell - SAFE_FALL)), "{}", animal.fell);
+        }
+    }
+}

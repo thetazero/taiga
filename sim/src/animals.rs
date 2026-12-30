@@ -123,7 +123,7 @@ pub(crate) const DECIDES: u32 = 3;
 /// Ticks after it ate until it looks for more.
 const SWALLOWS: u32 = 90;
 /// How long until it looks again where there was nothing to eat, at least, in ticks.
-const FINDS_NOTHING: f32 = 30.0 * crate::TICK_RATE;
+pub(crate) const FINDS_NOTHING: f32 = 30.0 * crate::TICK_RATE;
 /// Seconds between looking for a better way to flee.
 const FLEEING_TURNS: f32 = 0.3;
 /// How far it goes at a time with nothing to do, in blocks, and how many seconds it may stay there.
@@ -133,7 +133,7 @@ const RESTS: (f32, f32) = (5.0, 20.0);
 /// they stay at all.
 const HALTS: (f32, f32) = (2.2, 5.0);
 /// Ticks until it gives up on getting there, as when it fell into a hole on the way.
-const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
+pub(crate) const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 /// How far from the player those that can't get to them wait.
 const PROWLS: f32 = 6.0;
 /// Seconds that prey can run before it tires.
@@ -541,6 +541,9 @@ pub struct Animal {
     /// the tick when it last had to wait.
     #[serde(skip)]
     pub(crate) looked_for: (usize, u32),
+    /// From where it has looked for food in vain on the ledge that it's stuck on, if it is: see `paths::ledges`.
+    #[serde(skip)]
+    pub(crate) searched: Vec<Point>,
     /// The bees' nest that a bear is eating from, or just was.
     #[serde(skip)]
     raids: Option<Raid>,
@@ -652,6 +655,8 @@ pub(crate) enum Doing {
     LeavesBurrow,
     Flees,
     GoesToFeeder,
+    /// Or looks around it for food first.
+    LeavesLedge,
     /// Its mother.
     Follows,
     KeepsToHerd,
@@ -682,6 +687,7 @@ impl Doing {
                 Sleeps,
                 LeavesBurrow,
                 GoesToFeeder,
+                LeavesLedge,
                 Follows,
                 KeepsToHerd,
                 EatsCrops,
@@ -1502,7 +1508,8 @@ impl Animal {
     /// Whether it's on its way somewhere since it got up, or was until just now, when it has to look again.
     fn knows_way(&self, ticks: u32) -> bool {
         let goes = |r: &Route| {
-            matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Cones | Aim::Mother) && r.next().is_some()
+            let aims = [Aim::Anywhere, Aim::Meal, Aim::Honey, Aim::Cones, Aim::Mother, Aim::Ledge];
+            aims.contains(&r.aim) && r.next().is_some()
         };
         let is_new = |r: &Route| ticks < r.until.saturating_add(LOOKS_QUICKLY);
         self.route.as_ref().is_some_and(|r| goes(r) && is_new(r))
@@ -2276,6 +2283,7 @@ impl Sim {
                 })
             }
             Doing::GoesToFeeder => self.follow_feeder(animal, threats),
+            Doing::LeavesLedge => self.leave_ledge(animal),
             Doing::Follows => self.follow(animal),
             Doing::KeepsToHerd => self.keep_to_herd(animal),
             Doing::EatsCrops => {
@@ -2525,7 +2533,8 @@ impl Sim {
         }
         animal.finds_nothing = true;
         // Not all at once.
-        animal.looked[Aim::Meal as usize] = gives_up;
+        let looks_on = self.finds_itself_stuck(animal);
+        animal.looked[Aim::Meal as usize] = if looks_on { 0 } else { gives_up };
         None
     }
 
@@ -2623,7 +2632,7 @@ impl Sim {
     }
 
     /// Returns which animal it bit, if it did.
-    fn tick_wolf(
+    pub(crate) fn tick_wolf(
         &mut self,
         wolf: &mut Animal,
         hunting: bool,
@@ -2662,6 +2671,7 @@ impl Sim {
         if matches!(does, WolfDoes::Fights | WolfDoes::Hunts(_)) {
             wolf.skipped = 0;
         }
+        let off_ledge = if matches!(does, WolfDoes::Roams) { self.wolf_leaves_ledge(wolf) } else { None };
         let random = &mut self.animals.random;
         let wanted = match does {
             WolfDoes::Fights => return self.fight(wolf, foe, fire, pack),
@@ -2671,7 +2681,10 @@ impl Sim {
             // There may be something to hunt elsewhere.
             WolfDoes::Roams => {
                 let looks = wolf.food < if wolf.life.tame { HUNGRY } else { PECKISH };
-                wolf.wander(&self.world, self.ticks, if looks { 3.0 } else { 1.8 }, random)
+                match off_ledge {
+                    Some(wanted) => wanted,
+                    None => wolf.wander(&self.world, self.ticks, if looks { 3.0 } else { 1.8 }, random),
+                }
             }
             WolfDoes::Sleeps => self.turn_in(wolf),
             WolfDoes::GetsFed(wanted) => wanted,
@@ -2680,6 +2693,18 @@ impl Sim {
         wolf.is_idle = wolf.asleep && wolf.on_ground && wolf.is_still_since(was_at);
         wolf.skipped = 0;
         None
+    }
+
+    /// Whether a wolf goes for prey that it notices.
+    fn wolf_hunts(&self, wolf: &Animal) -> bool {
+        let hunts =
+            if wolf.life.tame { self.ticks < wolf.no_store_until } else { would_hunt(wolf.kind, wolf.food, self.time) };
+        hunts && wolf.health >= WOLF_GIVES_UP
+    }
+
+    /// What a wolf that notices no prey does about being stuck on a ledge, if it is: how it moves.
+    fn wolf_leaves_ledge(&self, wolf: &mut Animal) -> Option<Vec3> {
+        if self.wolf_hunts(wolf) { self.look_off_ledge(wolf) } else { self.leave_ledge(wolf) }
     }
 
     /// What matters the most to a wolf now, by what scares it, and who is too close.
@@ -2703,9 +2728,7 @@ impl Sim {
         if !gives_up && wolf.foe.is_some() {
             return WolfDoes::Fights;
         }
-        let hunts =
-            if wolf.life.tame { self.ticks < wolf.no_store_until } else { would_hunt(wolf.kind, wolf.food, self.time) };
-        if !gives_up && hunts {
+        if self.wolf_hunts(wolf) {
             let eats_player = hunting && wolf.food < HUNGRY && wolf.kind.eats(Food::Player);
             let players = if eats_player { others } else { &[] };
             if let Some(quarry) = self.quarry_of(wolf, prey, players) {

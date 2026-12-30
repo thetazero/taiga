@@ -492,6 +492,13 @@ impl World {
         self.growth_near(&self.forage.plants, at, (FINDS, f32::INFINITY), edible)
     }
 
+    /// Whether an animal that looked for plants from a point would have found one that it stands on or in at a cell.
+    pub(crate) fn finds_plants_at(&self, from: Point, p: IVec3) -> bool {
+        let up = p.y as f32 - from.y;
+        let far = (center(p) - from).with_y(0.0).length();
+        far < FINDS && up < FINDS_UP && -up - self.snow_blocks_over(p - IVec3::Y) < FINDS_UP
+    }
+
     /// How many blocks of loose snow lie over a plant. That's how far over it those are who float on top.
     fn snow_blocks_over(&self, p: IVec3) -> f32 {
         (self.over_loose_snow(p + IVec3::Y).y - p.y - 1) as f32

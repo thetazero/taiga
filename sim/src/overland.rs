@@ -145,6 +145,15 @@ impl World {
         self.chunks.is_loaded(&ChunkPos::of_block(column.x, column.y))
     }
 
+    /// Whether an area goes on where nothing is loaded.
+    pub(crate) fn is_at_edge(&self, key: Key, area: &Area) -> bool {
+        let is_out = |side: usize| {
+            let next = ChunkPos::new(key.0.x + SIDES[side].0, key.0.z + SIDES[side].1);
+            area.touches(side) && !self.chunks.is_loaded(&next)
+        };
+        (0..SIDES.len()).any(is_out)
+    }
+
     /// The areas on the way from one to so near a point, among at most so many. If nothing is known of the land there, it ends
     /// where that begins, as if the rest was straight.
     pub(crate) fn cross_to(&self, gait: &Gait, start: Key, to: Flat, near_it: f32, most: usize) -> Crossing {
@@ -155,14 +164,7 @@ impl World {
             let goal = IVec3::new(goal.x, low.y, goal.y);
             apart((low, high), (goal, goal))
         };
-        let is_edge = |key: Key, area: &Area| {
-            let is_out = |side: usize| {
-                let next = ChunkPos::new(key.0.x + SIDES[side].0, key.0.z + SIDES[side].1);
-                area.touches(side) && !self.chunks.is_loaded(&next)
-            };
-            (0..SIDES.len()).any(is_out)
-        };
-        let is_goal = |key: Key, area: &Area| far(key, area) <= near_it || leaves && is_edge(key, area);
+        let is_goal = |key: Key, area: &Area| far(key, area) <= near_it || leaves && self.is_at_edge(key, area);
         self.cross(gait, start, is_goal, far, most)
     }
 }
