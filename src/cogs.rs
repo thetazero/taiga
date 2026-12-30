@@ -8,7 +8,7 @@ use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_4, TAU};
 use taiga_sim::Block;
 use taiga_sim::driving::{COGS, Driven};
-use taiga_sim::shape::{self, MILL_WHEEL, PIXEL};
+use taiga_sim::shape::{self, MILL_WHEEL};
 
 /// How far the cogs are from the axis, and half of how wide they are.
 const COGS_AT: f32 = 0.235;
@@ -69,8 +69,8 @@ fn add_bar(out: &mut Vec<Vertex>, way: f32, up: f32, lit: Lit, place: impl Fn(Ve
     for (min, max, layer) in
         [([2.0, 0.0], [5.0, 1.0], wood), ([5.0, 0.0], [7.0, 5.0], boards), ([-6.0, 5.0], [7.0, 6.0], wood)]
     {
-        let [min, max] = [min, max].map(|[x, y]| [x * PIXEL, up + y * PIXEL]);
-        let (min, max) = along(way, min, max, 0.5 - 2.0 * PIXEL, 0.5);
+        let [min, max] = [min, max].map(|[x, y]| [x * shape::PIXEL, up + y * shape::PIXEL]);
+        let (min, max) = along(way, min, max, 0.5 - 2.0 * shape::PIXEL, 0.5);
         add_box(out, min, max, layer, lit, &place);
     }
 }
