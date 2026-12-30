@@ -45,8 +45,8 @@ pub(crate) struct Eaten {
 }
 
 /// How far off animals find something to eat, in blocks, and up or down.
-const FINDS: f32 = 8.0;
-const FINDS_UP: f32 = 2.5;
+pub(crate) const FINDS: f32 = 8.0;
+pub(crate) const FINDS_UP: f32 = 2.5;
 /// The same for berries and those that like them best, and for honey.
 pub(crate) const FINDS_BERRIES: f32 = 22.0;
 pub(crate) const FINDS_BERRIES_UP: f32 = 5.0;
