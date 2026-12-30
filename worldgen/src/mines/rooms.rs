@@ -122,8 +122,8 @@ pub(super) static KINDS: [Kind; 9] = [
         walls: Walls::Rock,
         door: door_of_last,
         dig: dig_last,
-        // What all the miners there are in the way of.
-        chests: [3, 3],
+        // Besides the foreman's.
+        chests: [2, 2],
         fill: fill_last,
         ..kind("last", [size(13, 6, 13), size(17, 8, 17)], [1.0, 1.0])
     },
@@ -196,7 +196,7 @@ impl Room {
             // Between two walls, it would close the way past it.
             let is_open = |p: IVec3| {
                 let is_free = |way: IVec3| blocks.is_air(p + way) || blocks.is_air(p - way);
-                let is_on_chest = blocks.all.get(&(p - IVec3::Y)) == Some(&Block::OldChest);
+                let is_on_chest = blocks.all.get(&(p - IVec3::Y)).is_some_and(|b| b.is_chest());
                 is_free(IVec3::X) && is_free(IVec3::Z) && !is_on_chest
             };
             let place = floor.filter(|&p| is_open(p));
@@ -220,7 +220,7 @@ impl Room {
             let floors: Vec<_> = column.filter(|p| blocks.is_air(*p) && !blocks.is_air(*p - IVec3::Y)).collect();
             if !floors.is_empty() {
                 let p = floors[blocks.pick(0, floors.len() as i32 - 1) as usize];
-                left -= usize::from(blocks.put(p, Block::BoneHeap));
+                left -= usize::from(blocks.miner(p));
             }
         }
     }
@@ -543,15 +543,20 @@ fn fill_dig(blocks: &mut Blocks, room: &Room) {
     }
 }
 
-/// What they dug for, with rubble and lamps around it.
+/// What they dug for, with rubble and lamps at its corners. Its sides are free, for fires. The foreman's chest is right by it.
 fn fill_last(blocks: &mut Blocks, room: &Room) {
     let at = room.middle();
     for off in square(IVec2::ZERO, 1) {
         let p = at + size(off.x, 0, off.y);
-        let block = if off.abs().element_sum() == 1 { Block::PaleLantern } else { Block::Gravel };
-        blocks.set(p, block);
+        if off.abs() == IVec2::ONE {
+            blocks.set(p, Block::Gravel);
+            blocks.set(p + IVec3::Y, Block::PaleLantern);
+        } else {
+            blocks.hollow(p);
+        }
     }
-    blocks.over(at + IVec3::Y, Block::PaleLantern);
+    blocks.set(at, Block::PaleHeart);
+    blocks.put_near(at + size(3, 0, 3), Block::ForemansChest);
     let far = room.size.x.min(room.size.z) / 2 - 3;
     for way in WAYS {
         let side = side_of(way);

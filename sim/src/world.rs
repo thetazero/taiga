@@ -106,6 +106,8 @@ pub struct World {
     pub(crate) animal_beds: PlaceSet<IVec3>,
     /// Where there are heaps of bones in loaded chunks: see `skeletons`.
     pub(crate) bones: PlaceSet<IVec3>,
+    /// The same of pale hearts: see `hearts`.
+    pub(crate) hearts: PlaceSet<IVec3>,
     /// What animals ate.
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
@@ -186,6 +188,7 @@ const _: fn(World) = |world| {
         tilled: _,
         animal_beds: _,
         bones: _,
+        hearts: _,
         covering: _,
     } = world;
 };
@@ -311,6 +314,7 @@ impl World {
             tilled: Tilled::default(),
             animal_beds: PlaceSet::default(),
             bones: PlaceSet::default(),
+            hearts: PlaceSet::default(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
             dark: Default::default(),
@@ -504,6 +508,7 @@ impl World {
             self.tilled.change(p, before, block);
             self.change_animal_bed(p, before, block);
             self.change_bones(p, before, block);
+            self.change_heart(p, before, block);
             if is_bed_head(before) && !is_bed_head(block) {
                 self.beds_gone.push(p);
             }
@@ -658,11 +663,12 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 20] = [
+        let kept: [&mut dyn ChunkListener; 21] = [
             &mut self.turners,
             &mut self.tilled,
             &mut self.animal_beds,
             &mut self.bones,
+            &mut self.hearts,
             &mut self.windswept,
             &mut self.unslid,
             &mut self.grounds,
@@ -691,6 +697,7 @@ impl World {
             self.tilled.find_in(pos, &chunk);
             self.find_animal_beds(pos, &chunk);
             self.find_bones(pos, &chunk);
+            self.find_hearts(pos, &chunk);
         }
     }
 

@@ -72,7 +72,7 @@ impl Block {
                 || self.is_ladder()
                 || self.is_sign()
                 || self.is_trophy()
-                || self == Block::BoneHeap
+                || self.is_bone_heap()
                 || self.ingots().is_some() =>
             {
                 InWater::Holds

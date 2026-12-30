@@ -64,6 +64,7 @@ pub mod hands;
 pub mod hardcore;
 pub mod heading;
 pub mod hearing;
+mod hearts;
 pub mod heat;
 mod herding;
 mod hindsight;

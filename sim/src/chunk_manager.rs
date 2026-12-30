@@ -218,6 +218,7 @@ mod tests {
             ("grown", world.grown.contains_key(&pos)),
             ("animal beds", world.animal_beds.iter().any(is_in)),
             ("bones", world.bones.iter().any(is_in)),
+            ("hearts", world.hearts.iter().any(is_in)),
             ("turners", world.turners.places().any(is_in)),
             ("tilled", world.tilled.places().any(is_in)),
             ("forage", forage.grows_in(pos)),

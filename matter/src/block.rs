@@ -849,6 +849,8 @@ blocks! {
     IronBoundChest = "spruce iron-bound chest",
     /// An iron-bound one that nobody has opened yet. What's in it is only decided once someone does: see `loot`.
     OldChest = "old chest",
+    /// The same, with better things in it: there's one in each mine.
+    ForemansChest = "foreman's chest",
     /// The same, for a crate.
     StoneCrate = "stone crate",
     IronBoundCrate = "spruce iron-bound crate",
@@ -881,6 +883,12 @@ blocks! {
     DragonToothOnWest = "dragon tooth on a western wall",
     /// What's left of a miner, who rises from it: see `skeletons`.
     BoneHeap = "heap of bones",
+    /// The same, of one of the few that still have their helmet.
+    BonesWithHelmet = "heap of bones with a helmet",
+    /// What miners found in the end, which draws bones together for as long as it's cold: see `hearts`.
+    PaleHeart = "pale heart",
+    /// The same, while it's too hot for that.
+    DarkHeart = "dark heart",
     /// What miners smelted long ago, and nobody came back for.
     CopperIngots = "stack of copper ingots",
     IronIngots = "stack of iron ingots",
@@ -1026,6 +1034,9 @@ pub const AXLE: f32 = 0.25;
 /// How wide a thin log is.
 pub const THIN_LOG: f32 = 6.0 / 16.0;
 
+/// How many miners still have their helmet, 0 to 1. There's no end to miners, so there's none to helmets either.
+pub const HELMETS: f32 = 0.01;
+
 /// North, east, south and west.
 pub const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
 
@@ -1140,13 +1151,13 @@ impl Block {
         // Either kind of candle is as bright.
         let on_table = self.has_lit_slots().then_some(TorchKind::Candle);
         let kind = on_table.or(self.torch().filter(|t| t.lit).map(|t| t.kind));
-        let other = if self == Block::PaleLantern { 0.35 } else { self.fire() };
+        let other = if self.hue() == Hue::Pale { 0.35 } else { self.fire() };
         kind.map_or(other, |kind| 0.8 * kind.brightness())
     }
 
     /// The color of its light, if it gives any.
     pub fn hue(self) -> Hue {
-        if self == Block::PaleLantern { Hue::Pale } else { Hue::Fire }
+        if matches!(self, Block::PaleLantern | Block::PaleHeart) { Hue::Pale } else { Hue::Fire }
     }
 
     pub fn bed(self) -> Option<Bed> {
@@ -1315,7 +1326,7 @@ impl Block {
             || self.is_ladder()
             || self.is_sign()
             || self.is_trophy()
-            || self == Block::BoneHeap
+            || self.is_bone_heap()
             || self.ingots().is_some()
             || self.is_plant()
             || self.is_thin_snow())
@@ -1574,6 +1585,22 @@ impl Block {
         matches!(self, Block::Cast | Block::Retort)
     }
 
+    /// Whether it's what draws bones together, or does once it's cold again. Nobody gets it out of there, and it needs nothing
+    /// to hold it.
+    pub fn is_heart(self) -> bool {
+        matches!(self, Block::PaleHeart | Block::DarkHeart)
+    }
+
+    /// The bones of a miner, by luck: few still have their helmet.
+    pub fn bones_of(luck: f32) -> Self {
+        if luck < HELMETS { Block::BonesWithHelmet } else { Block::BoneHeap }
+    }
+
+    /// Whether a miner rises from it.
+    pub fn is_bone_heap(self) -> bool {
+        matches!(self, Block::BoneHeap | Block::BonesWithHelmet)
+    }
+
     /// Whether it holds a lot of one kind of thing, which is in `Sim::crates`.
     pub fn is_crate(self) -> bool {
         matches!(self.in_spruce(), Block::Crate | Block::StoneCrate | Block::IronBoundCrate)
@@ -1582,13 +1609,13 @@ impl Block {
     /// Whether it holds many kinds of things, which are in `Sim::chests`.
     pub fn is_chest(self) -> bool {
         use Block::*;
-        matches!(self.in_spruce(), Chest | StoneChest | IronBoundChest | OldChest)
+        matches!(self.in_spruce(), Chest | StoneChest | IronBoundChest | OldChest | ForemansChest)
     }
 
     /// Whether it's a crate or a chest of wood with iron around it.
     pub fn is_iron_bound(self) -> bool {
         use Block::*;
-        matches!(self.in_spruce(), IronBoundCrate | IronBoundChest | OldChest)
+        matches!(self.in_spruce(), IronBoundCrate | IronBoundChest | OldChest | ForemansChest)
     }
 
     /// Whether it's a crate or a chest of stone, or an iron-bound one. Rats can't get into those, and they don't go on sleds
@@ -1687,7 +1714,8 @@ impl Block {
             || self == Block::Rug
             || self.is_animal_bed()
             || self.sign().is_some_and(|sign| sign.on.is_none())
-            || matches!(self, Block::DragonTooth | Block::BoneHeap)
+            || self == Block::DragonTooth
+            || self.is_bone_heap()
             || self.ingots().is_some()
     }
 
@@ -1825,6 +1853,7 @@ impl Block {
             || self.is_roots()
             || self.is_low_ice()
             || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Pot | Block::PaleLantern)
+            || self.is_heart()
             || self.torch().is_some()
             || self.rails().is_some()
             || self == Block::Rug
@@ -1833,7 +1862,7 @@ impl Block {
             || self.is_ladder()
             || self.is_sign()
             || self.is_trophy()
-            || self == Block::BoneHeap
+            || self.is_bone_heap()
             || self.ingots().is_some()
             || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
@@ -1858,6 +1887,7 @@ impl Block {
             && !self.is_chair()
             && (!self.holds_things() || self.heats_through())
             && !matches!(self, Block::Pot | Block::PaleLantern)
+            && !self.is_heart()
             && !self.has_slots()
             && !self.is_beehive()
             && !self.in_engine()

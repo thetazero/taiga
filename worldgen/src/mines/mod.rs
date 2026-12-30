@@ -4,8 +4,8 @@
 //! those builds itself, whatever the rest is like. So a new kind of room is only a row in `rooms.rs`, and a new kind of way is
 //! one in `links.rs`. See `builder.rs` for the plan.
 //!
-//! What's in them is only blocks, like all of the land. A miner rises from each heap of bones, so what's cleared stays cleared,
-//! and nobody has to remember it.
+//! What's in them is only blocks, like all of the land. A miner rises from each heap of bones. New ones only come from the pale
+//! heart in the last room, which is a block too: see `sim/src/hearts.rs`.
 
 mod blocks;
 mod builder;
@@ -210,9 +210,9 @@ mod tests {
                     }
                 }
             }
-            let bones = mine.find(|b| b == Block::BoneHeap);
+            let bones = mine.find(Block::is_bone_heap);
             assert!(bones.len() >= 8, "{bones:?}");
-            let chests = mine.find(|b| b == Block::OldChest);
+            let chests = mine.find(Block::is_chest);
             let lost: Vec<_> = bones.iter().filter(|p| !seen.contains(p)).collect();
             assert!(lost.is_empty(), "{:?}: {lost:?} of {}, {:?}", mine.mouth, bones.len(), mine.rooms);
             // One can stand beside each chest, too.
@@ -224,6 +224,16 @@ mod tests {
                 let is_near = |p: &IVec3| (*p - *at).with_y(0).abs().max_element() <= 4 && (p.y - at.y).abs() < 12;
                 assert!(seen.iter().any(is_near), "{:?}: {name} at {at}", mine.mouth);
             }
+        }
+    }
+
+    #[test]
+    fn there_is_one_heart_with_room_for_fires_and_one_chest_of_the_foreman() {
+        for mine in some() {
+            let hearts = mine.find(|b| b == Block::PaleHeart);
+            assert!(hearts.len() == 1 && mine.find(|b| b == Block::ForemansChest).len() == 1, "{}", mine.mouth);
+            let blocks: HashMap<_, _> = mine.blocks().collect();
+            assert!(WAYS.iter().all(|&way| blocks[&(hearts[0] + way)] == Block::Air), "{}", mine.mouth);
         }
     }
 
@@ -278,7 +288,8 @@ mod tests {
         for mine in some() {
             let blocks: HashMap<_, _> = mine.blocks().collect();
             let top = mine.chimney;
-            let shaft = (mine.mouth.y..=top.y).map(|y| IVec3::new(top.x, y, top.z));
+            let smelter = mine.rooms.iter().find(|r| r.0 == "smelter").unwrap().1;
+            let shaft = (smelter.y + 3..=top.y).map(|y| IVec3::new(top.x, y, top.z));
             assert!(shaft.clone().count() > 3 && shaft.clone().all(|p| blocks[&p] == Block::Air), "{top}");
             assert!(WAYS.iter().all(|&way| blocks[&(top + way)] == Block::Air) && blocks[&(top + IVec3::Y)].is_slab());
             assert!(top.y > bare_ground(1, top.x, top.z), "{top}");

@@ -269,7 +269,7 @@ fn add_things(blocks: &mut Blocks, link: &Link) {
             let block = LEFT[blocks.pick(0, LEFT.len() as i32 - 1) as usize];
             blocks.pile(link.path[i] + side * (HALF + 1), block);
         } else if luck < THINGS + MINERS * link.deep() {
-            blocks.put(link.path[i] + side * HALF, Block::BoneHeap);
+            blocks.miner(link.path[i] + side * HALF);
         }
     }
 }

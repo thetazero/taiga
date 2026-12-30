@@ -79,6 +79,12 @@ impl Blocks {
         fits
     }
 
+    /// What's left of a miner.
+    pub fn miner(&mut self, p: IVec3) -> bool {
+        let bones = Block::bones_of(self.random.next());
+        self.put(p, bones)
+    }
+
     /// Something over something else, if there's room.
     pub fn over(&mut self, p: IVec3, block: Block) {
         if self.is_air(p) {

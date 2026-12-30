@@ -1,4 +1,4 @@
-//! What skeleton miners look like: bones that something pale blue in their ribs holds together, an old helmet, and a pickaxe.
+//! What skeleton miners look like: bones that something pale blue in their ribs holds together, a pickaxe, and on a few an old helmet.
 
 use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box};
@@ -42,7 +42,9 @@ const HOLES: [Bone; 3] = [
     ([0.03, 1.58, -0.156], [0.1, 1.65, -0.14]),
     ([-0.015, 1.52, -0.156], [0.015, 1.56, -0.14]),
 ];
-/// Its rim, and the rest.
+/// The top of the skull, where there's no helmet over it.
+const CROWN: Bone = ([-0.115, 1.74, -0.135], [0.115, TALL, 0.105]);
+/// The rim of the helmet that a few still have, and the rest of it.
 const HELMET: [Bone; 2] = [([-0.16, 1.68, -0.18], [0.16, 1.72, 0.15]), ([-0.145, 1.72, -0.165], [0.145, TALL, 0.135])];
 /// On the left. Those on the right are the other way around.
 const LEG: [Bone; 3] = [
@@ -174,8 +176,12 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, skeleton: &A
     let still = |p: Vec3| p;
     let iron = textures::metal(Metal::Iron);
     BODY.into_iter().chain(SKULL).for_each(|bone| add(bone, BONES, &still));
-    HELMET.into_iter().for_each(|part| add(part, iron, &still));
-    add(LAMP, FUR[4], &still);
+    if skeleton.helmet {
+        HELMET.into_iter().for_each(|part| add(part, iron, &still));
+        add(LAMP, FUR[4], &still);
+    } else {
+        add(CROWN, BONES, &still);
+    }
     // Its eyes and its nose.
     add(HOLES[2], FUR[4], &still);
     if skeleton.is_dead() {

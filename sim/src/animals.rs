@@ -621,6 +621,8 @@ pub struct Animal {
     pub crawl: Crawl,
     /// How tall a frost walker stands, in blocks: less where it has to stoop. A skeleton does as it rises.
     pub stands: f32,
+    /// Whether a skeleton still has its helmet on, as few do.
+    pub helmet: bool,
     /// Whether a skeleton just became a heap of bones, and is gone.
     #[serde(skip)]
     pub(crate) fell_apart: bool,
@@ -874,7 +876,7 @@ impl Animal {
             .iter()
             .chain(&grips)
             .chain(&[self.bed.is_some(), self.too_warm, self.raids.is_some(), self.raids.is_some_and(|r| r.eats)])
-            .chain(&[life.saddled])
+            .chain(&[life.saddled, self.helmet])
             .enumerate()
             .map(|(i, is)| i32::from(*is) << i)
             .sum();
@@ -961,6 +963,7 @@ impl Animal {
             eaten: is(6),
             kill: [(7, Grip::Held), (8, Grip::Eaten)].into_iter().find(|g| is(g.0)).map(|g| Kill::seen(g.1)),
             cut: fine(cut),
+            helmet: is(14),
             carries: (carries != Block::Air).then_some(carries),
             attack: match strike {
                 Some(strike) => Some(Attack { strike: strike?, time: attacks, way }),
@@ -1032,10 +1035,11 @@ impl Animal {
             (fat, bones, skins, feathers)
         };
         let antlers = (Item::Block(Block::Antlers), u32::from(kind == Kind::Moose && !self.is_young()));
+        let trophy = if self.helmet { (Item::MinersHelmet, 1) } else { antlers };
         let teeth = if kind == Kind::IceDragon { dragons::yields(1, self.life.size(kind), 1) } else { 0 };
         let teeth = (Item::Block(Block::DragonTooth), teeth);
         let [meat, fat, bones] = [kind.meat(&self.life), (Item::Fat, fat), (Item::Bone, bones)];
-        [meat, fat, bones, (skin, skins), (feather, feathers), antlers, teeth]
+        [meat, fat, bones, (skin, skins), (feather, feathers), trophy, teeth]
     }
 
     /// Whether predators hunt it. Those in burrows are safe.
@@ -1977,6 +1981,9 @@ impl Sim {
             self.raise_walkers();
         }
         self.tick_flocks();
+        if self.is_due(Job::Hearts) {
+            self.tick_hearts();
+        }
         if self.is_due(Job::Burrows) {
             self.tick_burrows();
         }

@@ -396,7 +396,7 @@ impl Plan {
         rooms.iter().for_each(|room| room.fill(&mut blocks));
         // Something always waits at the end of a tunnel.
         for link in links.iter().filter(|link| link.to.is_none()) {
-            blocks.put(link.path[link.path.len() - 2], taiga_matter::Block::BoneHeap);
+            blocks.miner(link.path[link.path.len() - 2]);
         }
         let door = way_in.cell(-3, 0, way_in.ground + 1);
         let mouth = way_in.cell(0, 0, way_in.ground + 1);

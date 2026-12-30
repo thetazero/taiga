@@ -38,7 +38,7 @@ impl Block {
             // As the whole block.
             _ if self.is_stairs() => self.whole().find_reach().unwrap_or(0),
             StoneSlab | StoneTopSlab | StoneWall | StoneBricks | CrackedStoneBricks | RockSalt | CoalSeam => STRONG,
-            _ if self.is_stone() || self.is_ore() || self.is_spring() => STRONG,
+            _ if self.is_stone() || self.is_ore() || self.is_spring() || self.is_heart() => STRONG,
             _ if self.is_log() && !self.is_thin_log() => STRONG,
             Slab | TopSlab | ShingleSlab | ShingleTopSlab | ClayBricks | ClaySlab | ClayTopSlab | ClayWall => LIGHT,
             _ if self.is_planks() || self.is_shingles() || self.is_log() || self.is_leaves() => LIGHT,

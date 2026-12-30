@@ -109,6 +109,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Mill => mill(driven_from(block, next).is_some()),
         Block::Pot => pot(),
         Block::PaleLantern => pale_lantern(),
+        _ if block.is_heart() => heart(),
         Block::DragonNest | Block::DragonNest1 => {
             dragon_nest().into_iter().chain(dragon_eggs(block.eggs().unwrap_or(0))).collect()
         }
@@ -123,12 +124,18 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         | Block::StoneChest
         | Block::IronBoundChest
         | Block::OldChest
+        | Block::ForemansChest
         | Block::StoneCrate
         | Block::IronBoundCrate => {
             vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))]
         }
         Block::SpiderEggs => spider_eggs(at),
         Block::BoneHeap => bone_heap(at),
+        Block::BonesWithHelmet => {
+            let bones = bone_heap(at);
+            let helmet = bones.last().map(helmet_on);
+            bones.into_iter().chain(helmet.into_iter().flatten()).collect()
+        }
         _ if block.ingots().is_some() => ingots(),
         _ if let Some(count) = block.cones() => cones(count, at),
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
@@ -483,6 +490,19 @@ fn bone_heap(at: IVec3) -> Vec<Part> {
     let half = Vec3::new(HEAD, 0.0, HEAD);
     let skull = Part::new(middle - half, middle + half + Vec3::Y * 0.24);
     (0..10).map(bone).chain([skull]).collect()
+}
+
+/// How many parts of a heap are its helmet: the last ones.
+pub const HELMET_PARTS: usize = 2;
+
+/// The rim and the top of a helmet on a skull that lies there.
+fn helmet_on(skull: &Part) -> [Part; HELMET_PARTS] {
+    let (low, high) = (skull.min.with_y(skull.max.y - 0.07), skull.max);
+    let (out, up) = (Vec3::new(1.0, 0.0, 1.0), Vec3::Y * 0.041);
+    [
+        Part::new(low - out * 0.055, high.with_y(low.y) + out * 0.055 + up),
+        Part::new(low - out * 0.025 + up, high + out * 0.025 + up),
+    ]
 }
 
 /// Cones that hang on leaves, given what's around those: out of the bottom, and out of the sides, where there's room. They
@@ -1064,6 +1084,19 @@ pub fn pale_lantern() -> Vec<Part> {
     ];
     let ends = [(4.0, 5.0), (11.0, 12.0)];
     parts.extend(ends.into_iter().flat_map(|x| ends.map(|z| part([x.0, 1.0, z.0], [x.1, 9.0, z.1]))));
+    parts
+}
+
+/// What shines, and then the rock around it, which has split along the middle of each side.
+pub fn heart() -> Vec<Part> {
+    let part = |min: Vec3, max: Vec3| Part::new(min / 16.0, max / 16.0);
+    let mut parts = vec![part(Vec3::splat(1.5), Vec3::splat(14.5))];
+    // Each corner is a bit bigger or smaller than the others.
+    for (i, big) in [6.5, 5.0, 5.5, 6.0, 5.0, 6.5, 6.0, 4.5].into_iter().enumerate() {
+        let at = Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2 & 1) as f32);
+        let min = at * (16.0 - big);
+        parts.push(part(min, min + big));
+    }
     parts
 }
 

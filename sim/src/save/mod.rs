@@ -345,6 +345,7 @@ fn animals(all: &[Animal], names: &BTreeMap<u32, String>) -> Vec<SavedAnimal> {
         kill: a.kill.and_then(kill),
         lair: a.lair.map(|l| l.middle().into()),
         herd: a.herd,
+        helmet: a.helmet,
     });
     saved.collect()
 }
@@ -768,7 +769,7 @@ impl Sim {
             (animal.carries, animal.herd) = (carried(&a.carries, unclear), a.herd);
             // In older saves, they were still in one.
             animal.leave_herd_if_tame();
-            (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
+            (animal.dead_for, animal.cut, animal.helmet) = (a.dead_for, a.cut, a.helmet);
             *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());
             self.animals.all.push(animal);
         }

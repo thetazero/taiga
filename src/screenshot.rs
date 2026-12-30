@@ -227,6 +227,8 @@ pub struct Options {
     animals_on_top: bool,
     /// How far skeletons among those have risen from their bones, 0 to 1, for each of them.
     skeletons_up: Vec<f32>,
+    /// Whether those have a helmet on.
+    skeletons_helmet: bool,
     /// How far over the ground those are in the air, if they are.
     animals_up: Option<f32>,
     /// How fast those rise, if they're leaping out of the water.
@@ -419,6 +421,7 @@ impl Options {
                 "--skeletons-up" => {
                     options.skeletons_up = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
                 }
+                "--skeletons-helmet" => options.skeletons_helmet = value == "true",
                 "--spiders-on" => options.spiders_on = value.parse().ok()?,
                 // Like `cold,1.5,0,-0.3,-1`. Skeletons do it too, like `pick,0.4,0,0,1`.
                 "--dragons-attack" => {
@@ -1157,6 +1160,7 @@ pub fn take(options: &mut Options) {
             let before = sim.animals.all.iter().filter(|a| a.kind == kind).count();
             animal.stands = TALL * options.skeletons_up.get(before).copied().unwrap_or(1.0);
             animal.attack = options.dragons_attack;
+            animal.helmet = options.skeletons_helmet;
         }
         if kind == Kind::IceDragon {
             animal.life = Life::aged(options.dragons_age.unwrap_or(100.0));

@@ -68,7 +68,7 @@ mod tests {
         for (p, block) in mine.blocks().filter(|(p, _)| is_in(*p)) {
             let is_at_wall = off(p).x == half.x || off(p).z == half.z;
             let is_way = is_at_wall && p.y >= floor && !block.is_solid();
-            let is_miner = block == Block::BoneHeap;
+            let is_miner = block.is_bone_heap();
             let block = if is_way {
                 Block::StoneBricks
             } else if is_miner {
