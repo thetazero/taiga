@@ -25,7 +25,7 @@ const MAX_OPEN_BEYOND_DOOR: f32 = 0.1;
 const WALL_REACH: i32 = 8;
 const WALLS: usize = 4;
 /// Leaves only count this near, so that a hut can be of them, but it's not indoors between trees.
-const LEAVES_REACH: i32 = 4;
+const LEAVES_REACH: i32 = 6;
 /// Among how many chunks a place is still remembered.
 const MOST_CHUNKS: usize = 64;
 /// How many times heat passes until a place is forgotten, unless it's asked for.
@@ -818,6 +818,18 @@ mod tests {
     }
 
     #[test]
+    fn a_hut_of_leaves_goes_on_under_a_gap_over_its_corner() {
+        let (mut world, middle) = closed();
+        // It's 5 blocks wide inside.
+        for c in cells(-3, 4) {
+            world.set(middle + c, if c.abs().max_element() == 3 { Block::SpruceLeaves } else { Block::Air });
+        }
+        assert_eq!(size(&world, middle), Some((125, 0)));
+        world.set(middle + IVec3::new(2, 3, 2), Block::Air);
+        assert_eq!(size(&world, middle), Some((126, 1)));
+    }
+
+    #[test]
     fn leaves_are_walls_only_when_near() {
         assert!(
             is_wall_from(Block::SpruceLeaves, LEAVES_REACH) && !is_wall_from(Block::SpruceLeaves, LEAVES_REACH + 1)
@@ -1047,6 +1059,8 @@ mod tests {
         assert!(is_same_wall(Block::Shrub, Block::Air) && is_same_wall(Block::Moss, Block::Needles));
         assert!(!is_same_wall(Block::Planks, Block::Air) && !is_same_wall(Block::Door, Block::OpenDoor));
         assert!(!is_same_wall(Block::Planks, Block::Slab));
+        assert!(!is_same_wall(Block::SpruceLeaves, Block::SpruceLog), "leaves are only walls nearby");
+        assert!(is_same_wall(Block::PineLeaves, Block::PineCones));
     }
 
     #[test]

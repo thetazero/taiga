@@ -97,7 +97,9 @@ pub fn is_half(block: Block) -> bool {
 
 /// Whether rooms are the same with one block as with another there.
 pub fn is_same_wall(a: Block, b: Block) -> bool {
-    lets_air_by(a) == lets_air_by(b) && is_half(a) == is_half(b) && a.is_open_door() == b.is_open_door()
+    // Leaves only count as walls nearby.
+    let is_leafy = a.is_leaves() == b.is_leaves();
+    lets_air_by(a) == lets_air_by(b) && is_half(a) == is_half(b) && a.is_open_door() == b.is_open_door() && is_leafy
 }
 
 /// The heat that passes between two things per degree of difference, from what each keeps in.
