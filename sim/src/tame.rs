@@ -1,6 +1,7 @@
 //! Tame deer, moose, sheep, geese, hares and wolves. How they get tame is in `taming`. One stays tame for good. It isn't
 //! afraid of players, and comes to those that hold out something to eat: to its owner, if they do. That's who tamed it, and
-//! its young are theirs too. If a player hits it, it runs from them for a bit. It has to be looked after:
+//! its young are theirs too. If a player hits it, it runs from them for a bit, and
+//! a moose kicks them first. It has to be looked after:
 //!
 //! - It's no longer in its wild herd, so it doesn't run or travel with that.
 //! - It has a collar, so that everyone sees that it's tame.

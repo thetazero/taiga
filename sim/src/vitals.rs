@@ -1,4 +1,4 @@
-use crate::animals::{KILLED_BY_BEAR, KILLED_BY_WOLVES};
+use crate::animals::{KILLED_BY_BEAR, KILLED_BY_MOOSE, KILLED_BY_WOLVES};
 use crate::bees::STUNG;
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
@@ -37,6 +37,7 @@ pub(crate) fn death_named(death: &str) -> &'static str {
     let attacked = [
         KILLED_BY_WOLVES,
         KILLED_BY_BEAR,
+        KILLED_BY_MOOSE,
         KILLED_BY_DRAGON,
         KILLED_BY_SPIDER,
         KILLED_BY_BEETLE,
