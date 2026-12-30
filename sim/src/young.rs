@@ -399,9 +399,10 @@ mod tests {
     #[test]
     fn mothers_feed_their_young_until_they_are_as_full() {
         let after = |kind: Kind, foods: [f32; 2], far: f32| {
-            let mut both = foods.map(|food| Animal { food, ..Animal::at(kind, Vec3::ZERO) });
+            let mut both = [(); 2].map(|_| Animal::at(kind, Vec3::ZERO));
+            (both[0].food, both[1].food) = foods.into();
             both[0].life.id = 1;
-            (both[1].life, both[1].pos) = (Life::born(1, false, None), Vec3::X.map(|x| x * far).into());
+            (both[1].life, both[1].pos) = (Life::born(1, false, None), (Vec3::X * far).into());
             nurse(&mut both.iter_mut().collect::<Vec<_>>());
             both.map(|a| a.food)
         };
