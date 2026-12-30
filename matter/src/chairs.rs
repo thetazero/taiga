@@ -4,7 +4,7 @@ use crate::Block;
 use glam::IVec3;
 
 /// How high the seat is. Like a bed, that's too high to walk onto without jumping.
-pub const SEAT: f32 = 9.0 / 16.0;
+pub const SEAT: f32 = 0.53;
 
 impl Block {
     /// Which way the back of a chair is. It faces the other way.

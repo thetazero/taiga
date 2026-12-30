@@ -26,7 +26,7 @@ impl World {
         let mut aimed_at = match self.at(p) {
             // Also what stands on it, and where that could.
             Some(block) if let Some(back) = block.shelf().filter(|_| self.buried(p) == 0) => {
-                vec![against(back, (0.0, SHELF_DEPTH), (0.0, 1.0), (-0.5, 0.5)).moved(p.as_vec3())]
+                vec![against(back, (0.0, SHELF_DEPTH), (0.0, 0.99), (-0.5, 0.5)).moved(p.as_vec3())]
             }
             // Or else they'd be hard to use. But snow around them is wider.
             Some(block)

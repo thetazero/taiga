@@ -1,6 +1,7 @@
 //! Crops, which are sown on tilled soil. How they grow, and what frost does to them, is up to `plants`. All other plants are
 //! up to `wild`, also bushes that someone planted.
-//! They go by the kind of ground they're on, and nothing else about the soil: they ripen twice as fast in dark earth as in dirt.
+//! They go by the kind of ground they're on, and nothing else about the soil: they ripen twice as fast in dark earth as in dirt,
+//! and faster still where a bone was used on it, until one that's ripe is harvested there.
 //! Tilled soil that's too cold for crops is another block, so that everyone sees it. That's the only place that goes by how warm
 //! it is: frozen soil is what kills crops, and what can't be sown on.
 //! In winter, crops only grow in a room that keeps the soil warm, under a roof that lets daylight in.
@@ -61,12 +62,7 @@ pub fn grown(sown: Sown, seconds: f32, chill: f32) -> Growth {
 
 /// What ground is when it's this warm: tilled soil freezes and thaws.
 fn when(ground: Block, warm: f32) -> Block {
-    let is_frozen = plants::is_soil_frozen(warm, ground.is_frozen_soil());
-    match ground {
-        Block::Soil | Block::FrozenSoil => [Block::Soil, Block::FrozenSoil][usize::from(is_frozen)],
-        Block::DarkSoil | Block::FrozenDarkSoil => [Block::DarkSoil, Block::FrozenDarkSoil][usize::from(is_frozen)],
-        _ => ground,
-    }
+    ground.frozen_soil(plants::is_soil_frozen(warm, ground.is_frozen_soil()))
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
@@ -151,7 +147,7 @@ impl Crop {
         let soil = heat.temperature(world, weather, p - IVec3::Y);
         // Where nothing is loaded, nothing else has it freeze.
         self.ground = world.at(p - IVec3::Y).or(self.ground.map(|ground| when(ground, soil)));
-        let needs = needs(self.sown).at(p);
+        let needs = needs(self.sown).at(p).fertilized(self.ground.is_some_and(Block::is_fertilized));
         let is_frozen = self.ground.map_or(needs.is_frost(soil), Block::is_frozen_soil);
         self.growth.pass(&needs, (soil, is_frozen), self.sky, self.fit(), dt);
     }
@@ -240,6 +236,28 @@ impl Sim {
         true
     }
 
+    /// Use a bone on the tilled soil that's looked at, or that's under the crop that's looked at. Like sowing, that takes soil that isn't frozen. Returns
+    /// whether that was possible.
+    pub(crate) fn fertilize(&mut self, mut ground: IVec3) -> bool {
+        ground.y -= i32::from(self.world.at(ground).is_some_and(Block::is_crop));
+        // It would be wasted under one that's ripe.
+        if self.world.at(ground + IVec3::Y).is_some_and(Block::is_ripe_crop) {
+            return false;
+        }
+        let is_plain = |b: &Block| b.is_tilled() && !b.is_frozen_soil() && !b.is_fertilized();
+        let Some(soil) = self.world.at(ground).filter(is_plain) else { return false };
+        self.world.set(ground, soil.fertilized(true));
+        true
+    }
+
+    /// A ripe crop was harvested here, which uses up the bone in the soil.
+    pub(crate) fn use_up_bone(&mut self, crop: IVec3) {
+        let ground = crop - IVec3::Y;
+        if let Some(soil) = self.world.at(ground).filter(|b| b.is_fertilized()) {
+            self.world.set(ground, soil.fertilized(false));
+        }
+    }
+
     /// A crop begins to grow here.
     fn grow_crop(&mut self, p: IVec3, sown: Sown) {
         self.world.set(p, sown.stage(0));
@@ -297,7 +315,11 @@ mod tests {
     #[test]
     fn tilled_soil_freezes_when_crops_do_and_thaws_a_bit_warmer() {
         let becomes = |block: Block| [-3.1, -2.5, -1.9].map(|warm| when(block, warm));
-        for (soil, frozen) in [(Block::Soil, Block::FrozenSoil), (Block::DarkSoil, Block::FrozenDarkSoil)] {
+        for (soil, frozen) in [
+            (Block::Soil, Block::FrozenSoil),
+            (Block::DarkSoil, Block::FrozenDarkSoil),
+            (Block::FertileSoil, Block::FrozenFertileSoil),
+        ] {
             assert_eq!(becomes(soil), [frozen, soil, soil]);
             assert_eq!(becomes(frozen), [frozen, frozen, soil]);
             assert_eq!((soil.earth(), soil.feeds()), (frozen.earth(), frozen.feeds()));
@@ -322,6 +344,38 @@ mod tests {
             sim.freeze_soil();
             assert_eq!(sim.world.at(ground), Some(if is_frozen { Block::FrozenSoil } else { Block::Soil }));
             assert_eq!(sim.sow(ground, Sown::Barley), !is_frozen);
+        }
+    }
+
+    #[test]
+    fn crops_grow_faster_with_a_bone_whatever_the_ground() {
+        let mut sim = made::sim(1, 1);
+        made::settle(&mut sim);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        let weather = sim.weather();
+        let mut grows = |soil: Block| {
+            sim.world.set(p - IVec3::Y, soil);
+            let mut crop = crop(Sown::Barley);
+            crop.tick(&sim.world, &sim.heat, &weather, p, false, 10.0);
+            crop.growth.grown
+        };
+        for soil in [Block::Soil, Block::DarkSoil] {
+            let faster = grows(soil.fertilized(true)) / grows(soil);
+            assert!((faster - plants::FERTILIZED).abs() < 0.01, "{soil:?}: {faster}");
+        }
+    }
+
+    #[test]
+    fn a_bone_is_used_on_a_crop_that_grows_but_not_on_a_ripe_one() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        for (stage, works) in [(0, true), (2, true), (3, false)] {
+            sim.world.set(p, Sown::Barley.stage(stage));
+            for looked_at in [p, p - IVec3::Y] {
+                sim.world.set(p - IVec3::Y, Block::Soil);
+                assert_eq!(sim.fertilize(looked_at), works, "stage {stage}");
+                assert_eq!(sim.world.at(p - IVec3::Y), Some(Block::Soil.fertilized(works)));
+            }
         }
     }
 

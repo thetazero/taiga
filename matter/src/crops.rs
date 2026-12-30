@@ -154,7 +154,43 @@ impl Block {
     }
 
     pub fn is_frozen_soil(self) -> bool {
-        matches!(self, Block::FrozenSoil | Block::FrozenDarkSoil)
+        use Block::*;
+        matches!(self, FrozenSoil | FrozenDarkSoil | FrozenFertileSoil | FrozenFertileDarkSoil)
+    }
+
+    /// Whether it's tilled soil that a bone was used on.
+    pub fn is_fertilized(self) -> bool {
+        use Block::*;
+        matches!(self, FertileSoil | FertileDarkSoil | FrozenFertileSoil | FrozenFertileDarkSoil)
+    }
+
+    /// Tilled soil once it's frozen, or thawed. Anything else stays what it is.
+    pub fn frozen_soil(self, is_frozen: bool) -> Self {
+        use Block::*;
+        const PAIRS: [[Block; 2]; 4] = [
+            [Soil, FrozenSoil],
+            [DarkSoil, FrozenDarkSoil],
+            [FertileSoil, FrozenFertileSoil],
+            [FertileDarkSoil, FrozenFertileDarkSoil],
+        ];
+        self.of_pair(&PAIRS, is_frozen)
+    }
+
+    /// Tilled soil with a bone in it, or without. Anything else stays what it is.
+    pub fn fertilized(self, is_fertilized: bool) -> Self {
+        use Block::*;
+        const PAIRS: [[Block; 2]; 4] = [
+            [Soil, FertileSoil],
+            [DarkSoil, FertileDarkSoil],
+            [FrozenSoil, FrozenFertileSoil],
+            [FrozenDarkSoil, FrozenFertileDarkSoil],
+        ];
+        self.of_pair(&PAIRS, is_fertilized)
+    }
+
+    /// The first or second of the pair that it's in.
+    fn of_pair(self, pairs: &[[Block; 2]], second: bool) -> Self {
+        pairs.iter().find(|pair| pair.contains(&self)).map_or(self, |pair| pair[usize::from(second)])
     }
 
     /// Which berries grow on it, and what it's like, if it's a bush.
@@ -187,5 +223,26 @@ impl Block {
         }
         let sown = self.crop()?;
         Some(if self.is_ripe_crop() { sown.harvest() } else { vec![(sown.seed(), 1)] })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tilled_soil_freezes_and_is_fertilized_each_on_its_own() {
+        for &block in Block::ALL {
+            for is_so in [false, true] {
+                let (frozen, fertile) = (block.frozen_soil(is_so), block.fertilized(is_so));
+                if block.is_tilled() {
+                    assert_eq!((frozen.is_frozen_soil(), frozen.is_fertilized()), (is_so, block.is_fertilized()));
+                    assert_eq!((fertile.is_frozen_soil(), fertile.is_fertilized()), (block.is_frozen_soil(), is_so));
+                    assert_eq!([frozen.earth(), fertile.earth()], [block.earth(); 2], "{block:?}");
+                } else {
+                    assert_eq!([frozen, fertile], [block; 2]);
+                }
+            }
+        }
     }
 }

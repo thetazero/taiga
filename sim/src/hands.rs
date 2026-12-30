@@ -290,6 +290,8 @@ enum Click {
     Salt,
     Till(Item, IVec3),
     Sow(Item, IVec3, Sown),
+    /// With a bone.
+    Fertilize(IVec3),
     PlaceSled(Target, SledKind),
     LayKeel(Target),
     Place(Block, Target),
@@ -956,6 +958,9 @@ impl Sim {
             self.lose_eggs(pos);
         }
         self.world.set(pos, left);
+        if block.is_ripe_crop() {
+            self.use_up_bone(pos);
+        }
         // Ice that was around it stays.
         let left = self.world.at(pos).unwrap_or(left);
         self.fires.remove(&pos);
@@ -1083,6 +1088,7 @@ impl Sim {
             Item::Salt => Click::Salt,
             _ if item.tool() == Some(Tool::Hoe) => Click::Till(item, target?.pos),
             _ if let Some(sown) = item.sows() => Click::Sow(item, target?.pos, sown),
+            Item::Bone => Click::Fertilize(target?.pos),
             _ if let Some(kind) = SledKind::of(item) => Click::PlaceSled(target?, kind),
             Item::Keel => Click::LayKeel(target?),
             _ => {
@@ -1154,6 +1160,12 @@ impl Sim {
             Click::Sow(seed, pos, sown) => {
                 if self.sow(pos, sown) {
                     self.inventory.take(seed, 1);
+                    self.block_noise(Sound::Place, Block::Soil, pos);
+                }
+            }
+            Click::Fertilize(pos) => {
+                if self.fertilize(pos) {
+                    self.inventory.take(Item::Bone, 1);
                     self.block_noise(Sound::Place, Block::Soil, pos);
                 }
             }
@@ -1986,8 +1998,7 @@ mod tests {
         sim.animals.spawning = false;
         let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 1, -2);
         sim.world.set(p, block);
-        // Low enough for what doesn't fill its cell, like a campfire.
-        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.25, 0.5));
+        sim.player.look_at(p.as_vec3() + 0.5);
         assert_eq!(sim.target().map(|t| t.pos), Some(p));
         sim
     }
