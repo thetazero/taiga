@@ -72,8 +72,6 @@ const BY_NEST: f32 = 30.0;
 const THERE: f32 = 1.5;
 /// Seconds that one keeps the same place in it, and that a flock stays somewhere, and how far it goes then.
 const SHIFTS: f32 = 15.0;
-/// Seconds until one that can't get any nearer to its place looks for a way again, at least.
-const STUCK: f32 = 5.0;
 const STAYS: (f32, f32) = (20.0, 60.0);
 const MOVES: (f32, f32) = (8.0, 20.0);
 /// How often it goes to water, rather than ashore.
@@ -414,17 +412,20 @@ impl Animal {
         if self.pos.xz().distance(place) < THERE {
             return Vec3::ZERO;
         }
-        let goes_on = self.is_under_way(Aim::Flock) && self.route.as_ref().is_some_and(|r| ticks < r.until);
-        if !goes_on && ticks >= self.looked[Aim::Flock as usize] {
+        let is_on_it = self.is_under_way(Aim::Flock) && self.route.as_ref().is_some_and(|r| ticks < r.until);
+        // Something may be in its way by now.
+        let goes_on = is_on_it && !self.blocked;
+        if !goes_on && ticks >= self.looked[Aim::Flock as usize] && !self.is_in_the_air() {
             let gait = self.gait();
             let far = |p: IVec3| paths::center(p).xz().distance(place);
             // To the end, as looking takes long, and its place is seldom another by then.
             self.pick(world, &gait, Aim::Flock, ticks + in_ticks(SHIFTS), |p, way| -far(p) - 0.3 * way);
-            let waits = if self.is_under_way(Aim::Flock) { paths::LOOKS } else { in_ticks(STUCK) };
+            let waits = if self.is_under_way(Aim::Flock) { paths::LOOKS } else { paths::gives_up_for(Aim::Flock) };
             // Not all at once.
             self.looked[Aim::Flock as usize] = ticks + waits + (self.habit * waits as f32) as u32;
         }
-        self.walk(world, SWIMS)
+        // It may still have the way on which it fled.
+        if self.is_under_way(Aim::Flock) { self.walk(world, SWIMS) } else { Vec3::ZERO }
     }
 }
 
@@ -780,6 +781,36 @@ mod tests {
         goose.route = None;
         goose.swim_to_place(&sim.world, 101, place);
         assert!(goose.route.is_none() && goose.looked[Aim::Flock as usize] == until);
+    }
+
+    #[test]
+    fn one_looks_again_if_something_is_in_its_way_but_not_in_the_air() {
+        let sim = crate::made::sim(1, 1);
+        let mut goose = Animal::at(Kind::Goose, sim.player.pos);
+        let place = goose.pos.xz() + Vec2::X * 9.0;
+        let looks = |goose: &mut Animal, ticks| {
+            let looked = goose.looked[Aim::Flock as usize];
+            goose.swim_to_place(&sim.world, ticks, place);
+            goose.looked[Aim::Flock as usize] != looked
+        };
+        goose.airborne = 0.1;
+        assert!(!looks(&mut goose, 100));
+        goose.airborne = 0.0;
+        assert!(looks(&mut goose, 101));
+        let later = goose.looked[Aim::Flock as usize];
+        assert!(goose.is_under_way(Aim::Flock) && !looks(&mut goose, later));
+        goose.blocked = true;
+        assert!(looks(&mut goose, later));
+    }
+
+    #[test]
+    fn one_that_waits_to_look_does_not_go_on_fleeing() {
+        let sim = crate::made::sim(1, 1);
+        let mut goose = Animal::at(Kind::Goose, sim.player.pos);
+        let place = goose.pos.xz() + Vec2::X * 9.0;
+        goose.swim_to_place(&sim.world, 100, place);
+        goose.route.as_mut().unwrap().aim = Aim::Away;
+        assert_eq!(goose.swim_to_place(&sim.world, 101, place), Vec3::ZERO);
     }
 
     #[test]
