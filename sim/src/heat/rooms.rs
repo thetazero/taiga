@@ -22,7 +22,9 @@ pub(super) const MAX_ROOM: usize = 512;
 /// outdoors means that it isn't a room.
 const SMALL_OPENING: usize = 4;
 /// Nor is it if small openings add up to more of what's around it than this.
-const MAX_OPEN: f32 = 0.25;
+const MAX_OPEN: f32 = 0.15;
+/// What's between small openings isn't part of one if more of what's around it is open: a corner may have windows on two sides.
+const MAX_OPEN_IN_PART: f32 = 0.25;
 /// With more than this, it's a porch: an open door to it is as good as one to the outdoors.
 const MAX_OPEN_BEYOND_DOOR: f32 = 0.1;
 /// Air is indoors if there's something this near, in blocks, in at least so many of the six directions.
@@ -472,6 +474,12 @@ fn is_free(blocks: &Lookup, p: IVec3) -> bool {
     blocks.at(p).is_some_and(|block| material(block).is_none() && !block.is_open_door())
 }
 
+/// Whether air is outdoors for sure. Where one can see out several ways in a room, like between a door and a window and under
+/// a hole in the roof, there are walls around the air beside that.
+fn is_in_the_open(blocks: &Lookup, p: IVec3) -> bool {
+    !has_walls(blocks, p) && !SIDES.iter().any(|side| is_free(blocks, p + side) && has_walls(blocks, p + side))
+}
+
 /// How many cells next to each other in the plane across `side` are like this one, up to one more than a small opening has.
 fn count_across(p: IVec3, side: IVec3, is_like: impl Fn(IVec3) -> bool) -> usize {
     let mut found = vec![p];
@@ -493,7 +501,7 @@ fn count_across(p: IVec3, side: IVec3, is_like: impl Fn(IVec3) -> bool) -> usize
 fn chamber_around(blocks: &Lookup, start: IVec3, is_known: &mut dyn FnMut(IVec3) -> bool) -> Chamber {
     let (mut cells, mut smaller, mut beyond) = (PlaceSet::from_iter([start]), PlaceSet::default(), Vec::new());
     let is_outdoors =
-        !has_walls(blocks, start) || !is_closed(blocks, start, is_known, &mut cells, &mut smaller, &mut beyond);
+        is_in_the_open(blocks, start) || !is_closed(blocks, start, is_known, &mut cells, &mut smaller, &mut beyond);
     Chamber { cells, smaller, beyond, is_outdoors }
 }
 
@@ -524,19 +532,19 @@ fn is_closed(
             if !is_free(blocks, next) || cells.contains(&next) || smaller.contains(&next) {
                 continue;
             }
-            if !has_walls(blocks, next) {
+            // A hole in a sloped roof isn't narrow, but what's outside has no walls.
+            if has_walls(blocks, p) && !has_walls(blocks, next) {
                 let is_open = |q| is_free(blocks, q) && is_free(blocks, q + side) && has_walls(blocks, q);
-                if count_across(p, side, is_open) > SMALL_OPENING {
-                    return false;
+                if count_across(p, side, is_open) <= SMALL_OPENING {
+                    continue;
                 }
-                continue;
             }
             let width = |p| count_across(p, side, |q| is_free(blocks, q));
             match width(next).cmp(&width(p)) {
                 Ordering::Greater => beyond.push(next),
                 Ordering::Equal if !is_smaller => {
                     cells.insert(next);
-                    if is_known(next) {
+                    if is_known(next) || is_in_the_open(blocks, next) {
                         return false;
                     }
                     queue.push_back(next);
@@ -573,7 +581,7 @@ fn part_around(
         }
         let next = chamber_around(blocks, p, &mut |_| false);
         looked_at.extend(next.all());
-        if next.is_outdoors || next.open(blocks, &next.beyond.iter().copied().collect()) > MAX_OPEN {
+        if next.is_outdoors || next.open(blocks, &next.beyond.iter().copied().collect()) > MAX_OPEN_IN_PART {
             outdoors.extend(next.cells);
             continue;
         }
@@ -588,7 +596,7 @@ fn part_around(
     loop {
         let all = chambers.iter().flat_map(Chamber::all).collect();
         let before = chambers.len();
-        chambers.retain(|chamber| chamber.open(blocks, &all) <= MAX_OPEN);
+        chambers.retain(|chamber| chamber.open(blocks, &all) <= MAX_OPEN_IN_PART);
         if chambers.len() == before {
             break;
         }
@@ -1254,6 +1262,39 @@ mod tests {
             open(&mut world, middle + IVec3::X * 2, blocks);
             assert_eq!(Room::around(&world, middle).is_some(), is_room, "{blocks}");
         }
+    }
+
+    /// That it's the same room from everywhere in it, and how big that is.
+    fn size_from_everywhere(world: &World, inside: impl Iterator<Item = IVec3>) -> Option<usize> {
+        let sizes: Vec<_> = inside.map(|p| Room::around(world, p).map(|room| room.cells.len())).collect();
+        assert!(sizes.iter().all(|size| *size == sizes[0]), "{sizes:?}");
+        sizes[0]
+    }
+
+    #[test]
+    fn one_may_see_out_several_ways_from_a_spot_in_a_room() {
+        // A doorway, a window across from it, and a hole for smoke over the middle.
+        let (mut world, middle) = closed();
+        for hole in [(2, -1, 0), (2, 0, 0), (-2, 0, 0), (0, 2, 0)] {
+            world.set(middle + IVec3::from(hole), Block::Air);
+        }
+        assert!(!is_indoors(&world, middle), "it's no test of that");
+        assert_eq!(size_from_everywhere(&world, cells(-1, 2).map(|c| middle + c)), Some(27 + 4));
+    }
+
+    #[test]
+    fn a_hall_with_a_doorway_by_its_corner_is_a_room() {
+        let (mut world, middle) = closed();
+        let first = middle - IVec3::new(5, 1, 5);
+        let all = || (-1..11).flat_map(|x| (-1..3).flat_map(move |y| (-1..11).map(move |z| IVec3::new(x, y, z))));
+        let is_inside = |c: &IVec3| (0..10).contains(&c.x) && (0..2).contains(&c.y) && (0..10).contains(&c.z);
+        all().for_each(|c| world.set(first + c, if is_inside(&c) { Block::Air } else { Block::Planks }));
+        for z in -9..-1 {
+            (-1..4).for_each(|x| (0..4).for_each(|y| world.set(first + IVec3::new(x, y, z), Block::Air)));
+        }
+        (0..2).for_each(|y| world.set(first + IVec3::new(0, y, -1), Block::Air));
+        assert!(!is_indoors(&world, first), "it's no test of that");
+        assert_eq!(size_from_everywhere(&world, all().filter(is_inside).map(|c| first + c)), Some(200 + 2));
     }
 
     #[test]
