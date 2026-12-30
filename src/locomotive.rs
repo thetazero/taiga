@@ -33,7 +33,7 @@ const BOILER_BACK: f32 = 0.56;
 const CAB: f32 = 0.62;
 const CAB_WIDE: f32 = 0.88;
 const WALLS: f32 = 1.5;
-const ROOF: f32 = 2.74;
+const ROOF: f32 = 2.7;
 
 struct Builder<'a, P> {
     out: &'a mut Vec<Vertex>,
@@ -266,7 +266,7 @@ fn boiler<P: Fn(Vec3) -> Vec3>(b: &mut Builder<P>, fuel: f32) {
 mod tests {
     use super::*;
     use crate::flicker;
-    use taiga_sim::trains::HIGHEST;
+    use taiga_sim::rails::RAIL;
 
     fn built(motor: Option<Motor>, angle: f32) -> Vec<Vertex> {
         let mut out = Vec::new();
@@ -288,7 +288,7 @@ mod tests {
                 let out = built(motor, 0.1 + i as f32 * 0.8);
                 assert_eq!(flicker::find(&out, vec![]), [], "{i}");
                 for p in out.iter().map(|v| Vec3::from(v.pos)) {
-                    assert!(p.x.abs() <= 1.0 && p.y > 0.0 && p.y < HIGHEST + 0.06 && p.z.abs() < 2.0, "{p}");
+                    assert!(p.x.abs() <= 1.0 && p.y > 0.0 && p.y + RAIL < 2.995 && p.z.abs() < 2.0, "{p}");
                 }
             }
         }
