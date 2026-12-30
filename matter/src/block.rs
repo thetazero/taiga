@@ -1,7 +1,7 @@
 use crate::chairs::SEAT;
 use crate::food::{CHEST_HOLDS, CRATE_HOLDS, STONE_HOLDS};
 use crate::torches::TorchKind;
-use crate::{COALS, FADES, Item};
+use crate::{COALS, FADES, Item, Metal};
 use glam::{IVec3, Vec3};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -870,6 +870,9 @@ blocks! {
     DragonToothOnWest = "dragon tooth on a western wall",
     /// What's left of a miner, who rises from it: see `skeletons`.
     BoneHeap = "heap of bones",
+    /// What miners smelted long ago, and nobody came back for.
+    CopperIngots = "stack of copper ingots",
+    IronIngots = "stack of iron ingots",
 }
 
 // By number. Derived code would match on each block, which takes long to compile.
@@ -1302,6 +1305,7 @@ impl Block {
             || self.is_sign()
             || self.is_trophy()
             || self == Block::BoneHeap
+            || self.ingots().is_some()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -1644,6 +1648,15 @@ impl Block {
         matches!(self, Block::LitCampfire | Block::LowCampfire | Block::DyingCampfire)
     }
 
+    /// Of what metal a stack of ingots is.
+    pub const fn ingots(self) -> Option<Metal> {
+        match self {
+            Block::CopperIngots => Some(Metal::Copper),
+            Block::IronIngots => Some(Metal::Iron),
+            _ => None,
+        }
+    }
+
     /// Whether it only lies on a floor, or stands there, which has to be level, and comes off when that's gone.
     pub fn needs_floor(self) -> bool {
         self.is_campfire()
@@ -1652,6 +1665,7 @@ impl Block {
             || self.is_animal_bed()
             || self.sign().is_some_and(|sign| sign.on.is_none())
             || matches!(self, Block::DragonTooth | Block::BoneHeap)
+            || self.ingots().is_some()
     }
 
     /// Whether it's made by cave spiders.
@@ -1797,6 +1811,7 @@ impl Block {
             || self.is_sign()
             || self.is_trophy()
             || self == Block::BoneHeap
+            || self.ingots().is_some()
             || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }

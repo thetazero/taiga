@@ -3,6 +3,7 @@
 use crate::FLAT_SIDES;
 use crate::block::{AXLE, Bed, Stairs, THIN_LOG, Torch, Turner};
 use crate::chairs::SEAT;
+use crate::digging::INGOTS;
 use crate::driving::driven_from;
 use crate::noise::place_hash01;
 use crate::rails::{RAIL, Route, Track};
@@ -122,6 +123,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         }
         Block::SpiderEggs => spider_eggs(at),
         Block::BoneHeap => bone_heap(at),
+        _ if block.ingots().is_some() => ingots(),
         _ if let Some(count) = block.cones() => cones(count, at),
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
@@ -428,6 +430,27 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
     };
     let sacs = [((0.32, 0.34), 0.16), ((0.72, 0.28), 0.11), ((0.66, 0.68), 0.17), ((0.26, 0.76), 0.1)];
     sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
+}
+
+/// A pile of ingots: 5, 4 on those and 3 on top. Each is its foot, and then its top, which is narrower, as they're cast that way.
+fn ingots() -> Vec<Part> {
+    const ROWS: [u32; 3] = [5, 4, 3];
+    const _: () = assert!(ROWS[0] + ROWS[1] + ROWS[2] == INGOTS);
+    // Half of how wide and how long one is, how much narrower its top is on each side, how high both are, and how far apart they lie.
+    const HALF: Vec2 = Vec2::new(0.085, 0.36);
+    const SLOPES: f32 = 0.03;
+    const FOOT: f32 = 0.103;
+    const HIGH: f32 = 0.171;
+    const APART: f32 = 0.193;
+    let ingot = |row: usize, i: u32| {
+        let middle = Vec2::new(0.5 + (i as f32 - (ROWS[row] - 1) as f32 / 2.0) * APART, 0.5);
+        let low = row as f32 * HIGH;
+        [(HALF, 0.0, FOOT), (HALF - SLOPES, FOOT, HIGH)].map(|(half, from, to)| {
+            let (min, max) = (middle - half, middle + half);
+            Part::new(Vec3::new(min.x, low + from, min.y), Vec3::new(max.x, low + to, max.y))
+        })
+    };
+    (0..ROWS.len()).flat_map(|row| (0..ROWS[row]).flat_map(move |i| ingot(row, i))).collect()
 }
 
 /// A skull on top of bones that lie every way. Each is a bit off from all others in every direction, so that no sides are in

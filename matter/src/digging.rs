@@ -6,6 +6,9 @@ use crate::noise::place_hash;
 use crate::{Block, Bush, Item, Metal, Tool};
 use glam::IVec3;
 
+/// How many ingots are in a stack of them.
+pub const INGOTS: u32 = 12;
+
 /// How hard it is to get through something, the softest first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Tier {
@@ -57,6 +60,7 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
         _ if block == Block::RockSalt || block.is_stone_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
         Block::Glass | Block::PaleLantern | Block::BoneHeap => (0.6, None),
+        _ if block.ingots().is_some() => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
@@ -127,6 +131,7 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         Block::TallGrass4 | Block::TallGrassTop4 | Block::SpiderEggs => vec![(Item::Fiber, 2)],
         // That of shrubs and sedge is of their bark.
         Block::TallGrass3 | Block::Web | Block::Shrub | Block::Sedge => vec![(Item::Fiber, 1)],
+        _ if let Some(metal) = block.ingots() => vec![(Item::Ingot(metal), INGOTS)],
         Block::WildTurnip => vec![(Item::TurnipSeeds, 1)],
         Block::WildCabbage => vec![(Item::CabbageSeeds, 1)],
         Block::WildFlax => vec![(Item::FlaxSeeds, 1), (Item::Fiber, 2)],

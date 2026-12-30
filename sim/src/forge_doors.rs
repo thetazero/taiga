@@ -48,4 +48,69 @@ mod tests {
         });
         assert!(melts, "{}", sim.temperature(cast));
     }
+
+    /// The smelter of an old mine, walled off from the rest of it, with the player in its middle. Returns where the fires are.
+    fn smelter() -> (Sim, [IVec3; 2]) {
+        let mines = crate::mines::near(1, -1600, -7200, 800);
+        let mine = mines.first().expect("there's one");
+        let floor = mine.find(|b| b == Block::Cast)[0].y;
+        let from = mine.chimney.with_y(floor);
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        sim.collapses = false;
+        let at = sim.player.pos.floor().as_ivec3();
+        let reach = |p: IVec3| (p - from).abs().with_y(0).max_element();
+        for (p, block) in mine.blocks().filter(|(p, _)| reach(*p) <= 5) {
+            let is_way = reach(p) == 5 && p.y >= floor && !block.is_solid();
+            let is_miner = block == Block::BoneHeap;
+            let block = if is_way {
+                Block::StoneBricks
+            } else if is_miner {
+                Block::Air
+            } else {
+                block
+            };
+            sim.world.set(at + p - from, block);
+        }
+        let fires = [Block::Cast, Block::Retort].map(|b| at + mine.find(|c| c == b)[0] - from - IVec3::X);
+        (sim, fires)
+    }
+
+    #[test]
+    fn copper_melts_in_the_forge_of_an_old_mine() {
+        let (mut sim, [fire, _]) = smelter();
+        sim.world.set(fire, Block::LitCampfire);
+        sim.fires.insert(fire, 900.0);
+        let cast = fire + IVec3::X;
+        assert_eq!(sim.world.at(cast), Some(Block::Cast));
+        let melts = (0..(150.0 / TICK) as u32).any(|_| {
+            sim.pump(fire + IVec3::NEG_X);
+            sim.tick(&Input::default());
+            sim.temperature(cast) > Metal::Copper.melts_at().unwrap()
+        });
+        assert!(melts, "{}", sim.temperature(cast));
+    }
+
+    #[test]
+    fn the_chimney_of_an_old_mine_lets_the_smoke_of_open_forges_out() {
+        let chokes = |blocked: bool| {
+            let (mut sim, fires) = smelter();
+            for fire in fires {
+                sim.world.set(fire, Block::LitCampfire);
+                sim.fires.insert(fire, 900.0);
+                let door = [IVec3::Z, IVec3::NEG_Z].map(|to| fire + to).into_iter();
+                let door = door.filter_map(|p| Some((p, sim.world.at(p)?.toggled()?))).next().unwrap();
+                sim.world.set(door.0, door.1);
+            }
+            let head = sim.player.eye(1.0).floor().as_ivec3();
+            if blocked {
+                sim.world.set(IVec3::new(head.x, fires[0].y + 4, head.z), Block::StoneBricks);
+            }
+            (0..(250.0 / TICK) as u32).any(|_| {
+                sim.tick(&Input::default());
+                sim.heat.chokes(head)
+            })
+        };
+        assert_eq!([true, false].map(chokes), [true, false], "blocked, and as they built it");
+    }
 }
