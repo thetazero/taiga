@@ -86,13 +86,15 @@ pub struct Burrow {
     pub(crate) tunnel: bool,
     /// Whether something is in the way that they can't dig through, so nobody goes in anymore.
     given_up: bool,
+    /// Whether it caves in once nobody is in there: others would get in by it, and be shut in there later.
+    closes: bool,
     /// How many live in it.
     residents: usize,
 }
 
 impl Burrow {
     pub(crate) fn new(kind: Kind, way: Vec<IVec3>) -> Self {
-        Self { kind, way, cave: false, tunnel: false, given_up: false, residents: 0 }
+        Self { kind, way, cave: false, tunnel: false, given_up: false, closes: false, residents: 0 }
     }
 
     /// Whether some of it is open, or may be, where it isn't loaded.
@@ -574,11 +576,13 @@ impl Sim {
         dug == Dug::Through
     }
 
-    /// Let the tunnel by a cell cave in, but not on anyone. Returns whether none is left there.
-    pub(crate) fn close_tunnel(&mut self, kind: Kind, by: IVec3) -> bool {
-        let Some(i) = self.animals.burrows.iter().position(|b| b.kind == kind && b.goes_on(by)) else { return true };
-        self.cave_in(i);
-        self.animals.burrows[i].way.is_empty()
+    /// Have the tunnel that one is in cave in once nobody is in there.
+    pub(crate) fn close_tunnel(&mut self, animal: &Animal) {
+        let here = cell(animal.pos);
+        let mut all = self.animals.burrows.all.iter_mut();
+        if let Some(tunnel) = all.find(|b| b.kind == animal.kind && b.goes_on(here)) {
+            tunnel.closes = true;
+        }
     }
 
     /// Take away what's in a cell for a tunnel. If it's a new one, it starts at `from`.
@@ -822,7 +826,8 @@ impl Sim {
             let Some(&p) = burrow.way.first().filter(|_| burrow.is_dug(&self.world)) else { continue };
             let often = if burrow.residents > 0 { CAVES_IN } else { ABANDONED };
             let chance = often * (1.0 + RAIN * weather.at(p.as_vec3()).rain) * days as f32;
-            if self.animals.random.next() < chance {
+            let is_left = burrow.closes && !burrow.way.iter().skip(1).any(|&p| self.animals.overlap(p));
+            if self.animals.random.next() < chance || is_left {
                 self.cave_in(i);
             }
         }
@@ -999,6 +1004,24 @@ mod tests {
             assert_eq!([-1, -2, -3].map(is_solid), [dirt, dirt, true]);
             assert_eq!(land(&sim, outside) == whole, dirt);
         }
+    }
+
+    #[test]
+    fn a_way_out_closes_once_nobody_is_in_there() {
+        let (mut sim, way) = hare_at_home();
+        sim.animals.all.clear();
+        sim.cave_in(0);
+        let outside = way[0] - IVec3::X * 6;
+        let whole = land(&sim, outside);
+        let dug = [1, 2, 3].map(|x| outside + IVec3::new(x, -1, 0));
+        dug.iter().for_each(|&p| sim.dig_tunnel(Kind::Rat, outside, p));
+        sim.close_tunnel(&Animal::at(Kind::Rat, center(dug[2])));
+        sim.animals.all.push(Animal::at(Kind::Hare, center(dug[1])));
+        sim.tick_burrows();
+        assert!(dug.iter().all(|&p| sim.world.at(p) == Some(Block::Air)));
+        sim.animals.all.clear();
+        sim.tick_burrows();
+        assert!(land(&sim, outside) == whole);
     }
 
     #[test]

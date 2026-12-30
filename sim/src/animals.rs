@@ -555,8 +555,9 @@ pub struct Animal {
     pub(crate) route: Option<Route>,
     pub(crate) looked: [u32; AIMS],
     pub(crate) hops: bool,
+    /// Whether it digs its way out of where it's shut in.
     #[serde(skip)]
-    way_out: WayOut,
+    digs_out: bool,
     /// The crate that a tame one that's very hungry is on its way to from far off.
     #[serde(skip)]
     pub(crate) store: Option<IVec3>,
@@ -715,17 +716,6 @@ impl Doing {
 /// difference. All else that they do every so many ticks is in one of these.
 fn decides(habit: f32, ticks: u32) -> bool {
     is_turn(habit, ticks, DECIDES)
-}
-
-/// How far a rat is that digs out of where it's shut in.
-#[derive(Clone, Copy, PartialEq, Default, Debug)]
-pub(crate) enum WayOut {
-    #[default]
-    None,
-    /// By or in its tunnel, here.
-    Digs(IVec3),
-    /// It's through, and only has to walk the rest. Its tunnel was here.
-    Walks(IVec3),
 }
 
 /// What an animal goes on with until it decides again.
@@ -2673,22 +2663,18 @@ impl Sim {
                 let at = rat.pos;
                 let goals = || self.world.beyond(&gait, at, &pen);
                 match self.finds_way(rat, Aim::Out, (Through::Soft, false), goals) {
-                    Some(true) => rat.way_out = WayOut::Digs(at.floor().as_ivec3()),
+                    Some(true) => rat.digs_out = true,
                     Some(false) => rat.looked[Aim::Out as usize] = next_look,
                     None => {}
                 }
-            } else if let WayOut::Digs(tunnel) = rat.way_out
-                && rat.is_under_way(Aim::Out)
-            {
-                // Not for longer, as something may get in its way.
+            } else if rat.digs_out && rat.is_under_way(Aim::Out) {
+                // It's through, and only has to walk the rest. Not for longer, as something may get in its way.
                 rat.go_on_until(self.ticks + 3 * LOOKS);
-                rat.way_out = WayOut::Walks(tunnel);
+                rat.digs_out = false;
+                self.close_tunnel(rat);
             } else {
-                // Others would get in by its tunnel, and be shut in there later. It tries again if someone is in the way.
-                if let WayOut::Digs(tunnel) | WayOut::Walks(tunnel) = rat.way_out
-                    && self.close_tunnel(rat.kind, tunnel)
-                {
-                    rat.way_out = WayOut::None;
+                if std::mem::take(&mut rat.digs_out) {
+                    self.close_tunnel(rat);
                 }
                 if rat.is_under_way(Aim::Out) {
                     rat.route = None;
