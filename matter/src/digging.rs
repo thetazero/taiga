@@ -28,8 +28,9 @@ impl Block {
             || self.is_ore()
             || self.is_spring()
             || self.in_engine();
-        let is_earth =
-            self.earth().is_some() || self.is_dug_out() || matches!(self, BogMoss | Peat | Mud | Clay | Gravel | BlackSand);
+        let is_earth = self.earth().is_some()
+            || self.is_dug_out()
+            || matches!(self, BogMoss | Peat | Mud | Clay | Gravel | BlackSand);
         let is_thin_ice = self == ThinIce || self.is_low_ice();
         match self {
             _ if is_stone => Tier::Stone,
@@ -221,8 +222,10 @@ impl Block {
             || self.in_fence()
             || self.toggled().is_some();
         let grows = self.is_log() || self.is_leaves() || self.is_tall_grass() || self.is_flower();
-        let others =
-            matches!(self, Block::Gravel | Block::BlackSand | Block::Clay | Block::Mud | Block::Glass | Block::Window | Block::Stump);
+        let others = matches!(
+            self,
+            Block::Gravel | Block::BlackSand | Block::Clay | Block::Mud | Block::Glass | Block::Window | Block::Stump
+        );
         is_of_ground || is_built || grows || others || self.is_ladder() || self.is_roots()
     }
 

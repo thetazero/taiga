@@ -5,7 +5,10 @@ use crate::Block;
 impl Block {
     /// Any of the rocks that the ground is made of. What's true of stone is true of all.
     pub fn is_stone(self) -> bool {
-        matches!(self, Block::Stone | Block::Granite | Block::Slate | Block::Limestone | Block::Basalt | Block::Obsidian)
+        matches!(
+            self,
+            Block::Stone | Block::Granite | Block::Slate | Block::Limestone | Block::Basalt | Block::Obsidian
+        )
     }
 
     /// How much water soil holds, and how much food is in it. Anything else is rock, or nothing.
@@ -27,7 +30,8 @@ impl Block {
     /// Whether it's ground that burrows are dug in. Fields aren't.
     pub fn is_diggable(self) -> bool {
         use Block::*;
-        (self.earth().is_some() && !self.is_tilled()) || matches!(self, BogMoss | Peat | Mud | Clay | Gravel | BlackSand)
+        (self.earth().is_some() && !self.is_tilled())
+            || matches!(self, BogMoss | Peat | Mud | Clay | Gravel | BlackSand)
     }
 
     /// Whether it's only snow, and nobody packed it.

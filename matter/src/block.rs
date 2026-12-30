@@ -1964,7 +1964,11 @@ pub fn sunk(layers: u8, sinks: u8) -> u8 {
 impl Block {
     pub fn is_ground(self) -> bool {
         use Block::*;
-        matches!(self, Gravel | Clay | BlackSand) || self.is_tilled() || self.is_rock() || self.is_spring() || self.is_soft_ground()
+        matches!(self, Gravel | Clay | BlackSand)
+            || self.is_tilled()
+            || self.is_rock()
+            || self.is_spring()
+            || self.is_soft_ground()
     }
 
     /// What animals and time turn into each other.

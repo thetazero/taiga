@@ -285,9 +285,15 @@ impl Padded {
                 let column = chunk.whole_column(x, z);
                 blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
-                // Torches, ladders, signs, trophies and bees' nests can be high up on what's in another column, and what's open on each other.
+                // Torches, ladders, signs, trophies and bees' nests can be high up on what's in another column, and what's open on each other. Lava can be deep.
                 let hangs = |b: Block| {
-                    b.torch().is_some() || b.is_ladder() || b.is_sign() || b.is_trophy() || b.is_hive() || b.is_opened()
+                    b.torch().is_some()
+                        || b.is_ladder()
+                        || b.is_sign()
+                        || b.is_trophy()
+                        || b.is_hive()
+                        || b.is_opened()
+                        || b.is_lava()
                 };
                 let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
                 tops.push(hung.unwrap_or(top));

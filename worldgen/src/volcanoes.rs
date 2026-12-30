@@ -205,6 +205,8 @@ pub(crate) fn ground(seed: u32, x: i32, z: i32, y: i32) -> Option<[Block; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chunks::generate_new;
+    use taiga_matter::chunk::{ChunkPos, SIZE, all_columns};
 
     #[test]
     fn there_are_a_few_in_each_world_all_in_the_south() {
@@ -242,6 +244,22 @@ mod tests {
         assert_eq!(lava(IVec2::ZERO), Some(WATER_LEVEL + LAVA));
         let far = (0..24).map(|i| (Vec2::from_angle(i as f32 / 24.0 * TAU) * (v.pit + 2.0)).as_ivec2());
         assert!(far.into_iter().all(|by| lava(by).is_none()));
+    }
+
+    #[test]
+    fn the_lake_is_lava_from_its_floor_to_its_top() {
+        let v = &all(1)[0];
+        let pos = ChunkPos { x: v.middle.x.div_euclid(SIZE), z: v.middle.y.div_euclid(SIZE) };
+        let chunk = generate_new(1, pos);
+        for (x, z) in all_columns() {
+            let ground = generate::bare_ground(1, pos.x * SIZE + x, pos.z * SIZE + z);
+            let top = WATER_LEVEL + LAVA;
+            if ground >= top {
+                continue;
+            }
+            assert!((ground + 1..=top).all(|y| chunk.get(x, y, z) == Block::Lava), "{x} {z} {ground}");
+            assert_eq!(chunk.get(x, top + 1, z), Block::Air);
+        }
     }
 
     #[test]
