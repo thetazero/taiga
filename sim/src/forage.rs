@@ -482,11 +482,6 @@ impl World {
 
     /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.
     pub(crate) fn plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
-        self.plants_within(FINDS, at, deepest, eats)
-    }
-
-    /// The same, but no farther off than this.
-    pub(crate) fn plants_within(&self, far: f32, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
         let edible = |g: &Growth| {
             let up = g.p.y as f32 - at.y;
             eats(Plant::of(g.block))
@@ -494,7 +489,7 @@ impl World {
                 && self.is_edible(g, deepest)
                 && -up - self.snow_blocks_over(g.p) < FINDS_UP
         };
-        self.growth_near(&self.forage.plants, at, (far, f32::INFINITY), edible)
+        self.growth_near(&self.forage.plants, at, (FINDS, f32::INFINITY), edible)
     }
 
     /// How many blocks of loose snow lie over a plant. That's how far over it those are who float on top.
@@ -877,24 +872,31 @@ mod tests {
     }
 
     #[test]
-    fn a_hare_eats_what_is_beside_it_and_goes_for_other_plants_if_it_does_not_get_to_that() {
+    fn a_hare_goes_on_with_what_it_ate_from_without_looking_around_but_not_from_below() {
         let mut sim = made::sim(1, 1);
         let top = sim.world.prepare(0, 0).floor().as_ivec3();
-        let (beside, far) = (top + IVec3::X, top - IVec3::X * 4);
-        let finds = |sim: &mut Sim, beside: IVec3| {
-            let growth = |p| Growth { p, block: Block::Shrub, rank: 0.5 };
-            let plants = [beside, far].map(growth).to_vec();
-            sim.world.forage.plants = [(ChunkPos::of_block(top.x, top.z), plants)].into_iter().collect();
-            [beside, far].iter().for_each(|&p| sim.world.set(p, Block::Shrub));
-            let mut hare = Animal::at(Kind::Hare, center(top) + Vec3::X * 0.3);
-            hare.food = 0.1;
-            sim.animals.looks.set(0);
+        let shrub = top + IVec3::X * 3;
+        let growth = Growth { p: shrub, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants = [(ChunkPos::of_block(top.x, top.z), vec![growth])].into_iter().collect();
+        sim.world.set(shrub, Block::Shrub);
+        let mut hare = Animal::at(Kind::Hare, center(top));
+        hare.food = 0.1;
+        let meal = Some((shrub, Meal::Plant));
+        assert_eq!(sim.find_meal(&mut hare), meal);
+        // It's there, and has just swallowed. Nobody may look for a way in this tick.
+        sim.animals.looks.set(usize::MAX);
+        let goes_on = |sim: &Sim, off: Vec3| {
+            let mut hare = hare.clone();
+            hare.pos = center(shrub) + off;
+            hare.finish_meal(0);
             sim.find_meal(&mut hare)
         };
-        assert_eq!(finds(&mut sim, beside), Some((beside, Meal::Plant)));
-        // Up on a wall.
-        (0..2).for_each(|y| sim.world.set(beside + IVec3::Y * y, Block::Stone));
-        assert_eq!(finds(&mut sim, beside + IVec3::Y * 2), Some((far, Meal::Plant)));
+        assert_eq!(goes_on(&sim, Vec3::NEG_X * 0.7), meal);
+        assert_eq!(goes_on(&sim, Vec3::NEG_X * 2.0), None, "it's too far off");
+        (1..=2).for_each(|down| sim.world.set(shrub - IVec3::new(1, down, 0), Block::Air));
+        assert_eq!(goes_on(&sim, Vec3::new(-0.7, -2.0, 0.0)), None, "it's too far down");
+        sim.world.set(shrub, Block::Air);
+        assert_eq!(goes_on(&sim, Vec3::NEG_X * 0.7), None, "it's gone");
     }
 
     #[test]

@@ -1492,6 +1492,12 @@ impl Animal {
         self.stamina = (self.stamina + by).clamp(0.0, STAMINA);
     }
 
+    /// It's done with its meal, and looks for the next from this tick on.
+    pub(crate) fn finish_meal(&mut self, next: u32) {
+        self.meal = None;
+        self.looked[Aim::Meal as usize] = next;
+    }
+
     /// Give up on whatever it was doing by itself, as someone else says where it goes.
     pub(crate) fn be_led(&mut self) {
         (self.doing, self.raids, self.route, self.level) = (None, None, None, None);
@@ -2371,8 +2377,7 @@ impl Sim {
             animal.eats(eaten);
             // It takes the next comb right away, if there's one.
             if meal != Meal::Nest || self.world.at(p).and_then(Block::combs).is_none_or(|n| n == 0) {
-                animal.meal = None;
-                animal.looked[Aim::Meal as usize] = self.ticks + SWALLOWS;
+                animal.finish_meal(self.ticks + SWALLOWS);
             }
         }
         Vec3::ZERO
@@ -2456,6 +2461,14 @@ impl Sim {
         gets_there
     }
 
+    /// The plant like this that an animal went to last, if it still gets at that from where it is.
+    fn plant_it_went_to(&self, animal: &Animal, suits: impl Fn(&IVec3) -> bool) -> Option<IVec3> {
+        let goal = animal.route.as_ref().filter(|r| r.aim == Aim::Meal)?.goal()?;
+        let is_level = (goal.y - self.world.cell_under(animal.pos).y).abs() <= 1;
+        let mut there = [0, 1, -1].into_iter().filter(|_| is_level).map(|y| goal + IVec3::Y * y);
+        there.find(|p| self.gets_at(animal, (*p, Meal::Plant)) && suits(p))
+    }
+
     /// What an animal goes to eat, if it gets to anything. Once it has chosen, it goes there and eats, unless that's gone, or
     /// it's stuck on the way.
     pub(crate) fn find_meal(&self, animal: &mut Animal) -> Option<(IVec3, Meal)> {
@@ -2494,8 +2507,15 @@ impl Sim {
         };
         let by_water = |p: &IVec3| kind != Kind::Beaver || world.is_by_water(*p);
         let wants_bark = kind.wants_bark(animal.food);
-        // Mostly what it just ate from. That saves looking at all plants around, and for a way to the nearest.
-        let beside = || world.plants_within(Meal::Plant.reach(), pos, deepest * DIGS_GLADLY, wants);
+        // Small ones leave most of a plant. That saves looking at all others, and for a way to one.
+        let likes_better = kind.goes_far_for().next().is_some() || kind.prefers_bark() && wants_bark;
+        let is_left =
+            |p: &IVec3| world.has_plant(*p, deepest * DIGS_GLADLY) && wants(world.plant_at(*p)) && by_water(p);
+        let left = if likes_better { None } else { self.plant_it_went_to(animal, is_left) };
+        if let Some(p) = left {
+            (animal.meal, animal.checked_at, animal.finds_nothing) = (Some((p, Meal::Plant)), Some(pos), false);
+            return animal.meal;
+        }
         let plants = || world.plants_near(pos, deepest * DIGS_GLADLY, wants);
         let deep_plants = || world.plants_near(pos, deepest, wants);
         let berries = || world.berries_near(pos, deepest);
@@ -2513,9 +2533,8 @@ impl Sim {
                 _ => (true, Meal::Plant, &berries),
             }
         });
-        let choices: [(bool, Meal, Search); 5] = [
+        let choices: [(bool, Meal, Search); 4] = [
             (kind.prefers_bark() && wants_bark, Meal::Tree, &best_bark),
-            (true, Meal::Plant, &beside),
             (true, Meal::Plant, &plants),
             (wants_bark, Meal::Tree, &bark),
             // Unless those were all of them.
