@@ -58,7 +58,11 @@ impl Animal {
 
     /// The same for a piece of food that it was given: see `Kind::filled_by_piece`.
     pub(crate) fn eats_piece(&mut self, eaten: Mouthful) {
+        #[cfg(test)]
+        let before = self.food;
         self.food = (self.food + self.kind.filled_by_piece(eaten.0)).min(1.0);
+        #[cfg(test)]
+        crate::report_feeding::note_given(self.life.id, (self.food - before) * self.kind.species().endures);
     }
 
     /// Eat the cones that it carries.

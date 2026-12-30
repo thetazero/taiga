@@ -125,6 +125,11 @@ pub(crate) struct PastGround {
 }
 
 impl PastGround {
+    #[cfg(test)]
+    pub fn topmost(&self) -> (Vec<f32>, f32) {
+        (self.history.iter().map(|layers| layers[0]).collect(), self.step)
+    }
+
     /// How warm the topmost of it was, where it's dry.
     pub fn soils(&self, time: f64) -> Soils {
         Soils::from_past(self.history.iter().map(|layers| layers[0]), self.step, time)

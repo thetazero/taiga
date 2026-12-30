@@ -121,6 +121,11 @@ impl Does {
 }
 
 impl Past {
+    #[cfg(test)]
+    pub(crate) fn temperatures(&self, p: Vec3) -> impl Iterator<Item = f32> {
+        self.weather.iter().map(move |w| w.at(p).temperature)
+    }
+
     /// That of a world where nothing ever changed it. For tests.
     pub fn new(seed: u32, time: f64) -> Self {
         Self::of(&Skies::Usual(seed), time)

@@ -102,6 +102,8 @@ pub mod rate;
 mod reeds;
 pub mod regions;
 mod rejoin;
+#[cfg(test)]
+mod report_feeding;
 mod rest;
 mod riding;
 pub mod rules;
