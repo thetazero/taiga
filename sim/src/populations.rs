@@ -26,7 +26,7 @@ use crate::save::{SavedHead, SavedNumbers, Squares};
 use crate::store::Shelf;
 use crate::sun::{beam, sun};
 use crate::tally::Why;
-use crate::ways::{CHUNKS, Seen};
+use crate::ways::{CHUNKS, Look, Seen};
 use crate::{DAY, Flat, Land, Point, Sim, World};
 use glam::{IVec3, Vec2};
 use std::collections::VecDeque;
@@ -309,8 +309,8 @@ impl Populations {
         // to be real first.
         let is_ready = self.step.is_none() && self.left.is_none() && self.changed.is_empty();
         let Some(regions) = self.regions.as_mut().filter(|_| is_ready) else { return };
-        for (pos, chunk) in self.looks.take(LOOKS, chunks, |chunks, pos| chunks.known(&pos), ChunkManager::bring) {
-            self.fares.forget(&regions.see(pos, &chunk));
+        for (pos, chunk) in self.looks.take(LOOKS, chunks, |chunks, pos| chunks.share(&pos), ChunkManager::bring) {
+            self.fares.forget(&regions.look_at(pos, Look::at_stored(&chunk)));
         }
     }
 
@@ -520,7 +520,7 @@ impl Populations {
         let Some(regions) = &mut self.regions else { return };
         for pos in self.looks.left() {
             if let Some(chunk) = chunks.blocks(&pos) {
-                self.fares.forget(&regions.see(pos, &chunk));
+                self.fares.forget(&regions.look_at(pos, Look::at(&chunk)));
             }
         }
     }
