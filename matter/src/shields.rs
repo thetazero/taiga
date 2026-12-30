@@ -2,8 +2,8 @@
 
 use crate::item::Item;
 
-/// How much damage one of wood takes, in tenths, until it's worn out: 30 bites of a wolf.
-const LASTS: u32 = 4_800;
+/// How much damage one of wood takes, in tenths, until it's worn out: 300 bites of a wolf.
+const LASTS: u32 = 48_000;
 /// How many seconds one of wood stays down after it took a hit.
 const RESTS: f32 = 2.5;
 
