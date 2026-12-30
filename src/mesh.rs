@@ -158,7 +158,7 @@ impl Neighborhood {
                     let block = blocks.get(p);
                     if block != Block::Air && !blocks.is_walled_in(p, block) {
                         let at = IVec3::new(self.pos.x * SIZE, 0, self.pos.z * SIZE) + p;
-                        let mut iced = 0.0;
+                        let before = mesh.solid.len();
                         match blocks.around(p) {
                             Some(ice) if ice.is_ice() => {
                                 let base = at.as_vec3();
@@ -173,7 +173,6 @@ impl Neighborhood {
                                 add_box(&mut mesh.solid, Vec3::ZERO, Vec3::ONE.with_y(high), layer, light, |p| {
                                     base + p
                                 });
-                                iced = high;
                             }
                             Some(water) => add_block(&mut mesh, &blocks, self.pos, p, water, 0),
                             None => {}
@@ -181,9 +180,7 @@ impl Neighborhood {
                         let start = mesh.solid.len();
                         let buried = if block.stands_in_snow() { self.buried.get(&at).copied() } else { None };
                         add_block(&mut mesh, &blocks, self.pos, p, block, buried.unwrap_or(0));
-                        if iced > 0.0 {
-                            cut_off_below(&mut mesh.solid, start, at.y as f32 + iced);
-                        }
+                        leave_out_doubled(&mut mesh.solid, before, start);
                         if block.is_log() && self.stripped.contains(&at) {
                             let bark = textures::layer(block, 0);
                             for vertex in mesh.solid[start..].iter_mut().filter(|v| v.layer() == bark) {
@@ -575,25 +572,13 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block.is_cut() {
         return add_cut(mesh, blocks, origin, p, block, buried);
     }
+    let before = mesh.solid.len();
     if buried > 0 {
         add_layers(mesh, blocks, origin, p, Block::of_snow(buried));
     }
     let start = mesh.solid.len();
     add_bare(mesh, blocks, chunk, p, block, buried);
-    let snow = f32::from(buried) / 8.0;
-    if block.is_low_ice() && snow == block.height() {
-        // Its top is the snow's.
-        remove_faces_at(&mut mesh.solid, start, p.y as f32 + snow);
-    }
-    if buried > 0 && is_cut_off(block) {
-        cut_off_below(&mut mesh.solid, start, p.y as f32 + snow);
-    }
-}
-
-/// Whether what's in the snow around it is left out. Snow on low ice begins where that ends, and what's drawn as an X or
-/// tilted can't be cut off level.
-fn is_cut_off(block: Block) -> bool {
-    !block.is_low_ice() && (!block.is_plant() || is_boxy_plant(block)) && block.rails().is_none()
+    leave_out_doubled(&mut mesh.solid, before, start);
 }
 
 /// What counts as a plant, but is made of boxes.
@@ -601,40 +586,52 @@ fn is_boxy_plant(block: Block) -> bool {
     block.is_nest() || block.is_hive() || block.cones().is_some() || block == Block::SpiderEggs
 }
 
-/// Leave out level faces at a height, of those from `start` on.
-fn remove_faces_at(faces: &mut Vec<Vertex>, start: usize, height: f32) {
-    let kept: Vec<_> =
-        faces[start..].chunks(4).filter(|f| f.iter().any(|v| v.pos[1] != height)).flatten().copied().collect();
-    faces.truncate(start);
-    faces.extend(kept);
-}
-
-/// Leave out what's in snow or ice up to a height, of the faces from `start` on. Where it's as wide as that, or ends as high,
-/// both would flicker.
-fn cut_off_below(faces: &mut Vec<Vertex>, start: usize, height: f32) {
+/// Leave out what would flicker of the faces from `start` on: where they're level with one of the snow or ice around them,
+/// which are those from `before` to `start`. What's inside of it stays, for those who are down in loose snow.
+fn leave_out_doubled(faces: &mut Vec<Vertex>, before: usize, start: usize) {
+    if before == start {
+        return;
+    }
+    // Which way a face looks, how far along that it is, and from and to how high.
+    let place = |face: &[Vertex]| {
+        let at: [Vec3; 4] = std::array::from_fn(|i| face[i].pos.into());
+        let way = (at[2] - at[0]).cross(at[3] - at[1]).normalize_or_zero();
+        let (low, high) = at.iter().fold((f32::MAX, f32::MIN), |(low, high), p| (low.min(p.y), high.max(p.y)));
+        (way, at[0].dot(way), low, high)
+    };
+    let around: Vec<_> = faces[before..start].chunks(4).map(place).collect();
     let mut kept = start;
     for face in (start..faces.len()).step_by(4) {
         let mut corners: [Vertex; 4] = std::array::from_fn(|i| faces[face + i]);
-        if corners.iter().all(|corner| corner.pos[1] <= height) {
-            continue;
-        }
-        let whole = corners;
-        for (i, corner) in corners.iter_mut().enumerate().filter(|(_, corner)| corner.pos[1] < height) {
-            // Along the upright edge that it's on. What's tilted has none, and stays as it is.
-            let beside = [whole[(i + 1) % 4], whole[(i + 3) % 4]];
-            let is_over = |v: &&Vertex| v.pos[0] == corner.pos[0] && v.pos[2] == corner.pos[2] && v.pos[1] > height;
-            let Some(over) = beside.iter().find(is_over) else { continue };
-            let far = (height - corner.pos[1]) / (over.pos[1] - corner.pos[1]);
-            let [(from, layer), (to, _)] =
-                [*corner, *over].map(|v| textures::from_corner([v.tex[0], v.tex[1], v.tex[2]]));
-            let uv = [0, 1].map(|i| (f32::from(from[i]) + (f32::from(to[i]) - f32::from(from[i])) * far).round() as u8);
-            let [u, v, low] = textures::corner(uv, layer);
-            (corner.pos[1], corner.tex) = (height, [u, v, low, corner.tex[3]]);
+        let (way, far, _, high) = place(&corners);
+        let is_doubled = |&&(w, f, from, _): &&(Vec3, f32, f32, f32)| {
+            way.dot(w) > 0.999 && (far - f).abs() < 1e-3 && (way.y != 0.0 || from < high)
+        };
+        if let Some(&(.., height)) = around.iter().find(is_doubled) {
+            if high <= height {
+                continue;
+            }
+            cut_off_below(&mut corners, height);
         }
         faces[kept..kept + 4].copy_from_slice(&corners);
         kept += 4;
     }
     faces.truncate(kept);
+}
+
+/// Leave out what's up to a height of an upright face.
+fn cut_off_below(corners: &mut [Vertex; 4], height: f32) {
+    let whole = *corners;
+    for (i, corner) in corners.iter_mut().enumerate().filter(|(_, corner)| corner.pos[1] < height) {
+        let beside = [whole[(i + 1) % 4], whole[(i + 3) % 4]];
+        let is_over = |v: &&Vertex| v.pos[0] == corner.pos[0] && v.pos[2] == corner.pos[2] && v.pos[1] > height;
+        let Some(over) = beside.iter().find(is_over) else { continue };
+        let far = (height - corner.pos[1]) / (over.pos[1] - corner.pos[1]);
+        let [(from, layer), (to, _)] = [*corner, *over].map(|v| textures::from_corner([v.tex[0], v.tex[1], v.tex[2]]));
+        let uv = [0, 1].map(|i| (f32::from(from[i]) + (f32::from(to[i]) - f32::from(from[i])) * far).round() as u8);
+        let [u, v, low] = textures::corner(uv, layer);
+        (corner.pos[1], corner.tex) = (height, [u, v, low, corner.tex[3]]);
+    }
 }
 
 /// A block without the snow around it.
@@ -1990,11 +1987,7 @@ mod tests {
         let parts = in_snow(shape::parts(block, P, next), buried);
         let points = seen(block, around, buried);
         let within = |p: Vec3, part: &Part, by: f32| p.cmpge(part.min - by).all() && p.cmple(part.max + by).all();
-        for (i, part) in parts.iter().enumerate() {
-            // What's in the snow isn't drawn, which is the last part.
-            let is_snow = i + 1 == parts.len();
-            let bottom = if is_snow || !is_cut_off(block) { 0.0 } else { f32::from(buried) / 8.0 };
-            let part = &Part { min: part.min.with_y(part.min.y.max(bottom)), ..*part };
+        for part in &parts {
             let inside = points.iter().filter(|&&p| within(p, part, GAP));
             let (min, max) = inside.fold((Vec3::MAX, Vec3::MIN), |(min, max), &p| (min.min(p), max.max(p)));
             assert!(
@@ -2028,13 +2021,21 @@ mod tests {
     }
 
     #[test]
-    fn undersides_are_only_left_out_in_snow() {
-        let has_underside = |block: Block, buried: u8| {
-            let is_bottom = |face: &[Vertex]| face.iter().all(|v| v.pos[1] == P.y as f32);
-            drawn(block, &[], buried).chunks(4).any(is_bottom)
+    fn blocks_are_whole_in_loose_snow() {
+        // The faces of a block, without those of the snow.
+        let seen_from_within = |block: Block, buried: u8| {
+            let is_snow = |face: &&[Vertex]| face[0].layer() == textures::layer(Block::of_snow(8), 1);
+            drawn(block, &[], buried).chunks(4).filter(|face| !is_snow(face)).count()
         };
-        assert!([Block::Stone, Block::Planks, Block::Fence, Block::Chest].iter().all(|&b| has_underside(b, 0)));
-        assert!([Block::Fence, Block::Chest].iter().all(|&b| !has_underside(b, 1)));
+        for block in [Block::Fence, Block::Chest, Block::ThinSpruceLog] {
+            assert!(
+                drawn(block, &[], 0).chunks(4).any(|face| face.iter().all(|v| v.pos[1] == P.y as f32)),
+                "{block:?}"
+            );
+            for buried in 1..8 {
+                assert_eq!(seen_from_within(block, buried), seen_from_within(block, 0), "{block:?} in {buried}");
+            }
+        }
     }
 
     #[test]
@@ -2535,14 +2536,21 @@ mod tests {
             chunk.set(p.x, p.y, p.z, block);
             let below = p.as_vec3() - Vec3::Y;
             solids.push(flicker::Solid::new(below - 2.0, below + Vec3::new(3.0, 1.0, 3.0)));
-            let mut bury = |q: IVec3| {
+            let mut bury = |q: IVec3, standing: Block| {
                 if layers > 0 {
                     let top = Vec3::new(1.0, f32::from(layers) / 8.0, 1.0);
                     solids.push(flicker::Solid::new(q.as_vec3(), q.as_vec3() + top));
                     buried.insert(q, layers);
+                    // Where a side of a box is cut off, it isn't found as a whole one.
+                    if !is_off_grid(standing) {
+                        let parts = shape::parts(standing, q, |_| Block::Air);
+                        solids.extend(
+                            parts.iter().map(|p| flicker::Solid::new(q.as_vec3() + p.min, q.as_vec3() + p.max)),
+                        );
+                    }
                 }
             };
-            bury(p);
+            bury(p, block);
             // There's never half a bed.
             let rest = block.bed().map(|bed| {
                 let is_rest = |b: &&Block| b.bed().is_some_and(|b| b.way == bed.way && b.is_head != bed.is_head);
@@ -2553,7 +2561,7 @@ mod tests {
             for (q, other) in beside.chain(rest).map(|(to, other)| (p + to, other)) {
                 chunk.set(q.x, q.y, q.z, other);
                 if other.stands_in_snow() {
-                    bury(q);
+                    bury(q, other);
                 }
             }
             if other == Block::Stone {
