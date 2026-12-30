@@ -181,7 +181,9 @@ impl Neighborhood {
                         let start = mesh.solid.len();
                         let buried = if block.stands_in_snow() { self.buried.get(&at).copied() } else { None };
                         add_block(&mut mesh, &blocks, self.pos, p, block, buried.unwrap_or(0));
-                        cut_off_below(&mut mesh.solid, start, at.y as f32 + iced);
+                        if iced > 0.0 {
+                            cut_off_below(&mut mesh.solid, start, at.y as f32 + iced);
+                        }
                         if block.is_log() && self.stripped.contains(&at) {
                             let bark = textures::layer(block, 0);
                             for vertex in mesh.solid[start..].iter_mut().filter(|v| v.layer() == bark) {
@@ -575,7 +577,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     let start = mesh.solid.len();
     add_bare(mesh, blocks, chunk, p, block, buried);
-    if is_cut_off(block) {
+    if buried > 0 && is_cut_off(block) {
         cut_off_below(&mut mesh.solid, start, p.y as f32 + f32::from(buried) / 8.0);
     }
 }
@@ -1960,6 +1962,16 @@ mod tests {
     fn is_off_grid(block: Block) -> bool {
         let is_x = (block.is_plant() && !block.is_litter() && !is_boxy_plant(block)) || block == Block::Web;
         is_x || block.turner().is_some() || block.is_water()
+    }
+
+    #[test]
+    fn undersides_are_only_left_out_in_snow() {
+        let has_underside = |block: Block, buried: u8| {
+            let is_bottom = |face: &[Vertex]| face.iter().all(|v| v.pos[1] == P.y as f32);
+            drawn(block, &[], buried).chunks(4).any(is_bottom)
+        };
+        assert!([Block::Stone, Block::PineLeaves, Block::Fence, Block::Chest].iter().all(|&b| has_underside(b, 0)));
+        assert!([Block::Fence, Block::Chest].iter().all(|&b| !has_underside(b, 1)));
     }
 
     #[test]
