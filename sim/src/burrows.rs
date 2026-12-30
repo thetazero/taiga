@@ -381,8 +381,12 @@ impl World {
             {
                 continue;
             }
-            // The heap is level with the entrance, and not in front of it.
-            let is_heap = heaps < kind.heaps() && p.y == outside.y && p.xz() != (outside - direction).xz();
+            // The heap is level with the entrance, and not in front of it, nor a step up to a fence, over which they'd get in
+            // but not out again.
+            let is_heap = heaps < kind.heaps()
+                && p.y == outside.y
+                && p.xz() != (outside - direction).xz()
+                && !FLAT_SIDES.iter().any(|&side| self.at(p + side).is_some_and(Block::in_fence));
             heaps += usize::from(is_heap);
             mound.push((p, if is_heap { Block::Mound } else { Block::LooseDirt }));
         }
@@ -980,6 +984,22 @@ mod tests {
             assert_eq!([-1, -2, -3].map(is_solid), [dirt, dirt, true]);
             assert_eq!(land(&sim, outside) == whole, dirt);
         }
+    }
+
+    #[test]
+    fn no_heap_is_a_step_up_to_a_fence() {
+        let (mut sim, way) = hare_at_home();
+        sim.animals.all.clear();
+        sim.cave_in(0);
+        let outside = way[0] - IVec3::X * 6;
+        let way = [outside, outside + IVec3::new(1, -1, 0)];
+        let heaps = |sim: &Sim| {
+            let mound = sim.world.mound(Kind::Rat, &way);
+            mound.into_iter().filter(|heap| heap.1 == Block::Mound).map(|heap| heap.0).collect::<Vec<_>>()
+        };
+        let before = heaps(&sim);
+        sim.world.set(before[0] + IVec3::Z, Block::Fence);
+        assert!(!before.is_empty() && !heaps(&sim).contains(&before[0]));
     }
 
     #[test]
