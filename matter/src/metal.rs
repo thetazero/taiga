@@ -99,6 +99,12 @@ macro_rules! metals {
                 }
             }
 
+            pub fn shield_name(self) -> &'static str {
+                match self {
+                    $(Metal::$metal => concat!($name, "-rimmed shield"),)*
+                }
+            }
+
             pub fn tool_name(self, tool: Tool) -> &'static str {
                 match (self, tool) {
                     $(
@@ -183,12 +189,16 @@ impl Block {
 const TOOTH_LASTS: u32 = 10;
 
 impl Item {
-    /// The nuggets, ingots, tools and armor of all metals.
+    /// The nuggets, ingots, tools, armor and shields of all metals.
     pub fn metals() -> impl Iterator<Item = Self> {
         Metal::ALL.into_iter().flat_map(|metal| {
             let nugget = metal.ore().map(|_| Item::Nugget(metal));
             let tools = Tool::ALL.into_iter().map(move |tool| Item::Tool(tool, metal));
-            nugget.into_iter().chain([Item::Ingot(metal)]).chain(tools).chain([Item::Armor(metal)])
+            nugget
+                .into_iter()
+                .chain([Item::Ingot(metal)])
+                .chain(tools)
+                .chain([Item::Armor(metal), Item::RimmedShield(metal)])
         })
     }
 
@@ -206,9 +216,9 @@ impl Item {
     }
 
     /// How many steps better than stone it is.
-    fn tier(self) -> u32 {
+    pub(crate) fn tier(self) -> u32 {
         match self {
-            Item::Tool(_, metal) | Item::Armor(metal) => metal.tier(),
+            Item::Tool(_, metal) | Item::Armor(metal) | Item::RimmedShield(metal) => metal.tier(),
             Item::ToothSpear => Metal::Iron.tier(),
             _ => 0,
         }
@@ -256,7 +266,7 @@ impl Item {
     pub fn remains(self) -> Option<Self> {
         match self {
             Item::Tool(tool, metal) if tool.ingots() >= 2 => Some(Item::Ingot(metal)),
-            Item::Armor(metal) => Some(Item::Ingot(metal)),
+            Item::Armor(metal) | Item::RimmedShield(metal) => Some(Item::Ingot(metal)),
             Item::Shears => Some(Item::Ingot(Metal::Copper)),
             _ => None,
         }
