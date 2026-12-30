@@ -892,6 +892,7 @@ impl Sim {
             let head = Head { at: animal.bound.unwrap_or(animal.pos.xz()), ..animal.head() };
             if animal.kind.lives_in_caves() && chunks.is_loaded(&chunk_of(head.at)) {
                 // It's in another cave right away.
+                tally.note(head.kind, Why::Arrived);
                 waiting.push(head);
             } else {
                 regions.leave(head);
