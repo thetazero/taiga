@@ -1,12 +1,12 @@
 //! How animals grow up and get old. Their bodies are made of food: those that don't get enough stay small for longer.
 
 use crate::animals::Kind;
-use crate::climate::YEAR;
+use crate::climate::{self, Season, YEAR, season};
 use crate::dragons;
 use crate::hash::HashMap;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
-use crate::{Animal, DAY, Flat, PlayerId, Point, Sim};
+use crate::{Animal, DAY, Flat, Item, PlayerId, Point, Sim};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,8 @@ const NURSED: f32 = 0.5;
 /// What hunters give is this much more than their young grow from, up to `NURSED_MOST`.
 const GIVES_TO_GROW: f32 = 0.25;
 const NURSED_MOST: f32 = 0.95;
+/// How much more those that hibernate keep than they need for it, as they get hungry until winter starts.
+const SPARE: f32 = 0.05;
 /// How near she has to be for that, in blocks.
 const NURSES: f32 = 32.0;
 /// How wide and how high it is at least, so that it can be hit.
@@ -153,6 +155,18 @@ impl Kind {
         (young.costs - body).max(0.0) * yields.young
     }
 
+    /// Whether players get anything out of its eggs: a roast one may not have more kcal than went into it.
+    pub(crate) fn lays_big_eggs(self) -> bool {
+        let (young, yields) = (&self.species().young, &self.species().yields);
+        self == Kind::IceDragon || Item::RoastEgg.feeds() <= young.costs * yields.young * self.takes_to_fill()
+    }
+
+    /// How much food one that hibernates keeps in autumn, whatever its young need: what it takes to sleep through winter.
+    pub(crate) fn keeps(self, time: f64) -> f32 {
+        let hibernates = self.species().hibernates.as_ref().filter(|_| season(time) == Season::Autumn);
+        hibernates.map_or(0.0, |h| h.fat + SPARE)
+    }
+
     /// With how much food in them the young grow. Those that hibernate stay fat enough for that.
     fn grows_from(self) -> f32 {
         self.species().hibernates.as_ref().map_or(GROWS_FROM, |h| h.fat)
@@ -166,23 +180,26 @@ impl Kind {
 }
 
 /// How much one gets from its mother, by how much food is in both. She shares what she has to keep it alive, until both are as
-/// full. For the young of hunters to grow, she only gives what she has over what she needs herself.
-fn nursed(kind: Kind, mother: f32, young: f32) -> f32 {
+/// full. For the young of hunters to grow, she only gives what she has over what she needs herself, and in autumn
+/// she always `keeps` some.
+fn nursed(kind: Kind, mother: f32, young: f32, keeps: f32) -> f32 {
     let milk = kind.species().yields.milk;
-    let alive = ((mother - young) * milk / (1.0 + milk)).clamp(0.0, (NURSED - young).max(0.0));
+    let spare = ((mother - keeps) * milk).max(0.0);
+    let alive = ((mother - young) * milk / (1.0 + milk)).min(spare).clamp(0.0, (NURSED - young).max(0.0));
     if kind.species().hunts.is_none() {
         return alive;
     }
     let from = kind.grows_from();
     let (mother, young) = (mother - alive / milk, young + alive);
     let most = (from + GIVES_TO_GROW).min(NURSED_MOST);
-    alive + ((mother - from) * milk).min(most - young).max(0.0)
+    alive + ((mother - from.max(keeps)) * milk).min(most - young).max(0.0)
 }
 
 /// Mothers give their young some of what they ate. Hunters also share each catch with theirs: this is for the days in
 /// between, as those that are full don't hunt. Those that hibernate give none, and nobody does while they doze at an hour when
 /// they'd eat.
-pub(crate) fn nurse(all: &mut [&mut Animal], hour: f32) {
+pub(crate) fn nurse(all: &mut [&mut Animal], time: f64) {
+    let hour = climate::hour(time);
     let eats = |a: &Animal| !a.is_dead() && !a.hibernating && !a.misses_meals(hour);
     let is_nursed = |a: &Animal| a.is_young() && a.life.mother > 0 && eats(a);
     let young: Vec<_> = (0..all.len()).filter(|&i| is_nursed(all[i])).collect();
@@ -197,7 +214,7 @@ pub(crate) fn nurse(all: &mut [&mut Animal], hour: f32) {
             continue;
         }
         let kind = all[i].kind;
-        let gets = nursed(kind, all[mother].food, all[i].food);
+        let gets = nursed(kind, all[mother].food, all[i].food, kind.keeps(time));
         all[i].food += gets;
         all[mother].food -= gets / kind.species().yields.milk;
     }
@@ -395,9 +412,8 @@ mod tests {
             assert!([y.body, y.young, y.milk].iter().all(|share| (0.0..=1.0).contains(share)), "{kind:?}");
             assert!(kind.species().young.costs <= kind.species().young.fat, "{kind:?}");
         }
-        // A roast one is the most that anyone gets out of an egg.
-        let paid = Kind::Goose.species().young.costs * Kind::Goose.takes_to_fill();
-        assert!(crate::Item::RoastEgg.feeds() <= Kind::Goose.species().yields.young * paid, "{paid}");
+        let big = Kind::ALL.into_iter().filter(|k| k.nests().is_some() && k.lays_big_eggs());
+        assert_eq!(big.collect::<Vec<_>>(), [Kind::Grouse, Kind::Owl, Kind::Eagle, Kind::Goose, Kind::IceDragon]);
     }
 
     #[test]
@@ -434,21 +450,24 @@ mod tests {
 
     #[test]
     fn mothers_feed_their_young_until_they_are_as_full() {
-        let after = |kind: Kind, foods: [f32; 2], far: f32, sleeps: bool| {
+        let after_at = |time: f64, kind: Kind, foods: [f32; 2], far: f32, sleeps: bool| {
             let mut both = [(); 2].map(|_| Animal::at(kind, Vec3::ZERO));
             (both[0].food, both[1].food) = foods.into();
             both[0].life.id = 1;
             (both[1].life, both[1].pos) = (Life::born(1, false, None), (Vec3::X * far).into());
             both[0].hibernating = sleeps;
-            nurse(&mut both.iter_mut().collect::<Vec<_>>(), 12.0);
+            nurse(&mut both.iter_mut().collect::<Vec<_>>(), time);
             both.map(|a| a.food)
         };
+        let after = |kind: Kind, foods: [f32; 2], far: f32, sleeps: bool| after_at(0.0, kind, foods, far, sleeps);
         let [mother, fawn] = after(Kind::Deer, [0.9, 0.4], 2.0, false);
         assert!((fawn - NURSED).abs() < 1e-6 && (0.9 - mother - 0.1 / 0.8).abs() < 1e-6, "{mother} {fawn}");
         let [mother, cub] = after(Kind::Wolf, [0.6, 0.2], 2.0, false);
         assert!((mother - cub).abs() < 1e-6, "{mother} {cub}");
         assert_eq!(after(Kind::Deer, [0.3, 0.4], 2.0, false), [0.3, 0.4], "she has less");
         assert_eq!(after(Kind::Deer, [0.9, 0.4], NURSES + 1.0, false), [0.9, 0.4], "she's too far off");
+        let autumn = climate::AUTUMN + DAY / 2.0;
+        assert_eq!(after_at(autumn, Kind::Bear, [0.9, 0.2], 2.0, false), [0.9, 0.2], "it's nearly winter");
         assert_eq!(after(Kind::Bear, [0.85, 0.6], 2.0, false), [0.85, 0.6], "she needs that to hibernate");
         assert_eq!(after(Kind::Bear, [0.9, 0.7], 2.0, true), [0.9, 0.7], "she hibernates");
     }

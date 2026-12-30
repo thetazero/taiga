@@ -360,7 +360,7 @@ const BEAR: Species = Species {
     fasts: true,
     lean: true,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
-    young: Young { every: 11.0, ..BORN },
+    young: Young { every: 11.0, fat: 0.6, costs: 0.1, ..BORN },
     lives: 25.0,
     // It comes out thin. That's enough for a whole winter, even out in the open.
     hibernates: Some(Hibernation { fat: 0.85, uses: 0.32 }),

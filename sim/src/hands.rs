@@ -948,6 +948,9 @@ impl Sim {
             (pos, block) = (at, size.block());
         }
         let mut given = drops(block, pos, self.ticks);
+        if self.has_tiny_eggs(pos) {
+            given.retain(|(item, _)| *item != Item::Egg);
+        }
         if block.combs().is_some()
             && let Some(combs) = self.break_hive(pos).filter(|_| block.is_hive())
         {
@@ -1217,8 +1220,10 @@ impl Sim {
             // Whoever clicked says what, once they've typed it.
             Click::Write(_) => {}
             Click::TakeEggs(pos, block) => {
-                self.block_noise(Sound::PickUp, block, pos);
                 let (eggs, feathers) = self.take_eggs(pos);
+                if eggs > 0 {
+                    self.block_noise(Sound::PickUp, block, pos);
+                }
                 self.inventory.add(block.laid().unwrap_or(Item::Egg), eggs);
                 self.inventory.add(Item::Feather, feathers);
             }

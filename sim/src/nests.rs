@@ -585,11 +585,17 @@ impl Sim {
         true
     }
 
-    /// Take the eggs out of a nest, which stays. Returns how many, and how many feathers were around them: geese pluck
+    /// Whether the nest here is of a bird whose eggs are too small to take: see `Kind::lays_big_eggs`.
+    pub(crate) fn has_tiny_eggs(&self, p: IVec3) -> bool {
+        let mut nests = self.animals.ecology.nests.iter();
+        nests.any(|n| n.place.is_some_and(|place| same(place, p)) && !n.kind.lays_big_eggs())
+    }
+
+    /// Take the eggs out of a nest, which stays, unless they're too small. Returns how many, and how many feathers were around them: geese pluck
     /// some to keep each warm.
     pub(crate) fn take_eggs(&mut self, p: IVec3) -> (u32, u32) {
         let Some(block) = self.world.at(p) else { return (0, 0) };
-        let Some(eggs) = block.eggs() else { return (0, 0) };
+        let Some(eggs) = block.eggs().filter(|_| !self.has_tiny_eggs(p)) else { return (0, 0) };
         let mut feathers = 0;
         if let Some(nest) = self.animals.ecology.nests.iter_mut().find(|n| n.place.is_some_and(|place| same(place, p)))
         {

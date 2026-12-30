@@ -281,9 +281,9 @@ impl Ecology {
         let mut away = std::mem::take(&mut self.dragons);
         let living = all.iter_mut().filter(|a| !a.is_dead() && a.kind.multiplies());
         let mut living: Vec<_> = living.chain(&mut away).collect();
-        crate::young::nurse(&mut living, climate::hour(time));
+        living.iter_mut().for_each(|animal| hibernate(animal, time));
+        crate::young::nurse(&mut living, time);
         for animal in &mut living {
-            hibernate(animal, time);
             self.feed(animal, around, time);
             let eats = !animal.misses_meals(climate::hour(time));
             animal.grow(DAYS, eats);
@@ -294,7 +294,7 @@ impl Ecology {
         come_for(&mut living, around.hunted, time);
         crate::milk::make(&mut living, DAYS);
         crate::wool::grow(&mut living, DAYS);
-        let mut born = self.breed(&mut living, around);
+        let mut born = self.breed(&mut living, around, time);
         born.extend(self.hatch(&mut living, around, time));
         away.retain(|a| !a.is_dead());
         self.dragons = away;
@@ -334,8 +334,8 @@ impl Ecology {
         }
         let (kind, at) = (animal.kind, animal.pos.xz());
         let species = kind.species();
-        // It uses up more the colder it is where it is.
-        let burns = animal.burns();
+        // It uses up more the colder it is where it is, and less while it's small.
+        let burns = animal.burns() * animal.life.size(kind).min(1.0);
         let uses = match &species.hibernates {
             Some(hibernation) if animal.hibernating => hibernation.uses,
             Some(_) if autumn => HOARD,
@@ -360,16 +360,16 @@ impl Ecology {
         heal(animal);
     }
 
-    /// Those that are fat enough have young, and then none for a while, at any time of year, unless they hibernate. Tame ones
-    /// only do once there's a bed: see `expected`.
-    fn breed(&mut self, all: &mut [&mut Animal], around: &Around) -> Vec<Newborn> {
+    /// Those that are fat enough have young, and then none for a while, at any time of year, unless they hibernate, or
+    /// would be too thin for that when winter starts. Tame ones only do once there's a bed: see `expected`.
+    fn breed(&mut self, all: &mut [&mut Animal], around: &Around, time: f64) -> Vec<Newborn> {
         let mut born = Vec::new();
         // A dragon has no more of them as long as one lives with it.
         let dragons = all.iter().filter(|a| a.kind == Kind::IceDragon);
         let busy: HashSet<u32> = dragons.map(|a| a.life.mother).filter(|&id| id > 0).collect();
         for mother in all.iter_mut() {
             let kind = mother.kind;
-            if !mother.may_have_young() {
+            if !mother.may_have_young() || mother.food - kind.species().young.costs < kind.keeps(time) {
                 continue;
             }
             // Only where one lives, not where it just stays.
@@ -467,8 +467,9 @@ impl Ecology {
             its.is_none_or(|n| n.eggs.len() < kind.clutch().into())
         };
         let costs = kind.species().young.costs;
-        let nests =
-            |a: &Animal| a.kind == kind && !a.life.tame && !a.is_young() && !a.is_dead() && a.food > 2.0 * costs;
+        let nests = |a: &Animal| {
+            a.kind == kind && !a.life.tame && !a.is_young() && !a.is_dead() && a.food >= kind.species().young.fat
+        };
         let near = all.iter_mut().filter(|a| nests(a) && far(a) < AREA && has_room(a.life.id));
         let Some(mother) = near.min_by(|a, b| far(a).total_cmp(&far(b))) else { return false };
         let egg = Egg::warmed(kind.species().young.hatches * f64::from(self.random.next()));
@@ -628,7 +629,7 @@ mod tests {
                 let mut e = Ecology::on(made::land(1));
                 let mut all = vec![one(kind, food, Life::default())];
                 (all[0].life.rested, all[0].hibernating) = (kind.species().young.every, hibernating);
-                let mut breed = || e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &around(&nobody));
+                let mut breed = || e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &around(&nobody), SUMMER);
                 let young = breed();
                 assert!(breed().is_empty(), "it has to rest");
                 if kind.nests().is_some() {
@@ -644,6 +645,20 @@ mod tests {
     }
 
     #[test]
+    fn a_bear_that_had_a_hungry_cub_or_could_have_one_in_autumn_hibernates() {
+        let mut e = Ecology::on(made::land(1));
+        let every = Kind::Bear.species().young.every;
+        let mother = one(Kind::Bear, 0.92, Life { id: 1, rested: every, ..Life::default() });
+        let mut all = vec![mother, one(Kind::Bear, 0.2, Life { age: 3.0, mother: 1, ..Life::default() })];
+        let mut time = WINTER - 0.1 * DAY;
+        while time < WINTER + 0.1 * DAY {
+            time += STEP;
+            assert!(pass(&mut e, &mut all, time, 0.0).is_empty());
+        }
+        assert!(all[0].hibernating, "{}", all[0].food);
+    }
+
+    #[test]
     fn a_bird_without_a_place_for_a_nest_lays_no_egg() {
         let nobody = Crowd::default();
         let around = Around { nest_place: &|_, _, _, _| None, ..around(&nobody) };
@@ -653,7 +668,7 @@ mod tests {
             let mut all = [one(kind, 0.9, Life { rested: every, ..Life::default() })];
             let mut lay = |around: &Around, days: f32| {
                 all[0].life.rested += days;
-                assert!(e.breed(&mut all.iter_mut().collect::<Vec<_>>(), around).is_empty());
+                assert!(e.breed(&mut all.iter_mut().collect::<Vec<_>>(), around, SUMMER).is_empty());
                 (e.nests.iter().map(|n| n.eggs.len()).sum::<usize>(), e.tally.count(kind, Why::Laid), all[0].food < 0.9)
             };
             assert_eq!(lay(&around, 0.0), (0, 0, false), "{kind:?}");
@@ -682,7 +697,8 @@ mod tests {
         let mut e = Ecology::on(made::land(1));
         let owner = Some(PlayerId(4));
         let mut all = vec![one(Kind::Deer, 0.9, Life { tame: true, owner, ..Life::default() })];
-        let mut breed = |all: &mut [Animal]| e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &around(&nobody)).len();
+        let mut breed =
+            |all: &mut [Animal]| e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &around(&nobody), SUMMER).len();
         breed(&mut all);
         assert_eq!(all[0].life.id, 0, "it has to rest");
         all[0].life.rested = every;
