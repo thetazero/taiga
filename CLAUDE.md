@@ -15,6 +15,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - `site/` is the page at https://taiga.losha.dev: a container that `projects/taiga.yml` in thetazero/box runs, pinned by digest.
 - The server at taigaserver.losha.dev is a release's or release candidate's, as a container (`server/Dockerfile`), in `projects/taigaserver.yml` there. Its password is in that file, and may never be in this repo, its issues, PRs or logs, which are public.
 - `src/` draws what `Client` knows, and changes the world only through `Action`. Single player works the same way.
+- Art style: blocks are aligned to a grid of 16 × 16 × 16. Animals aren't.
 - The world wraps around, and nothing is ever moved for that: keep things by `ChunkPos`, in `Places`, or at a `Point`. Work with how far things are from each other, not with `raw` coordinates. Read the top of `matter/src/torus.rs` before adding what stays somewhere, or is random by place.
 - Mostly unit tests, and few but good integration tests. Put a rule, like a rate, a threshold or what becomes of something, in a small function, and test that next to it, in `mod tests`. What runs a whole world is only to test that parts work together, about once per feature, and stops once it knows.
 - Test: run only the tests for what you changed, like `cargo test --workspace sled`. Never run the full suite locally: push, and CI runs it.
