@@ -9,6 +9,8 @@ pub const MOST_INGOTS: u8 = ROWS[0] + ROWS[1] + ROWS[2];
 
 /// How many lie beside each other, from the bottom up.
 const ROWS: [u8; 3] = [5, 4, 3];
+/// How high each is.
+const HIGH: f32 = 0.171;
 
 /// What can be stacked, in the order that the blocks are in: all metals that there's a way to make ingots of.
 const STACKED: [Metal; 3] = [Metal::Copper, Metal::Iron, Metal::Steel];
@@ -33,14 +35,18 @@ impl Block {
     }
 }
 
+/// How high a stack of so many is.
+pub(crate) fn height(count: u8) -> f32 {
+    stack(count).iter().map(|part| part.max.y).fold(0.0, f32::max)
+}
+
 /// So many ingots. Each is its foot, and then its top, which is narrower, as they're cast that way.
 pub(crate) fn stack(count: u8) -> Vec<Part> {
-    // Half of how wide and how long one is, how much narrower its top is on each side, how high both are, and how far apart
-    // they lie.
+    // Half of how wide and how long one is, how much narrower its top is on each side, how high its foot is, and how far
+    // apart they lie.
     const HALF: Vec2 = Vec2::new(0.085, 0.36);
     const SLOPES: f32 = 0.03;
     const FOOT: f32 = 0.103;
-    const HIGH: f32 = 0.171;
     const APART: f32 = 0.193;
     let ingot = |row: usize, i: u8| {
         let middle = Vec2::new(0.5 + (f32::from(i) - f32::from(ROWS[row] - 1) / 2.0) * APART, 0.5);

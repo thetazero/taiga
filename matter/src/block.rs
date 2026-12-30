@@ -1418,6 +1418,7 @@ impl Block {
             None if self.bed().is_some() => 0.53,
             None if self.is_chair() => SEAT,
             None if self == Block::PaleLantern => 13.0 / 16.0,
+            None if let Some((_, count)) = self.ingots() => crate::ingots::height(count),
             None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
             None if self.turner().is_some() => 0.5 + AXLE / 2.0,
@@ -1854,6 +1855,7 @@ impl Block {
             || self.is_ladder()
             || self.is_sign()
             || self.is_trophy()
+            || self.ingots().is_some()
             || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
@@ -1877,6 +1879,7 @@ impl Block {
             && !self.is_chair()
             && (!self.holds_things() || self.heats_through())
             && !matches!(self, Block::Pot | Block::PaleLantern)
+            && self.ingots().is_none()
             && !self.has_slots()
             && !self.is_beehive()
             && !self.in_engine()
