@@ -1,4 +1,5 @@
-//! What dead animals leave: they lie where they died until they're cut up, best with a knife, or are gone.
+//! What dead animals leave: they lie where they died until they're cut up, best with a knife, or are gone. Miners fall apart by
+//! themselves.
 
 use crate::animals::{Animal, Kind, is_clear};
 use crate::body::{Body, InSnow};
@@ -11,6 +12,8 @@ use glam::Vec3;
 /// Seconds from an animal's death until it's gone: 12 hours, or if a predator ate it, only until it has fallen over.
 const LASTS: f32 = DAY as f32 / 2.0;
 pub(crate) const EATEN: f32 = 2.0;
+/// The same of a miner, which leaves all it has then.
+const CRUMBLES: f32 = 1.5;
 /// From how far off they're cut up, in blocks.
 const REACH: f32 = 3.0;
 /// Seconds that it takes with a stone knife: some for any animal, and more for each health that it has when it's well,
@@ -50,6 +53,7 @@ impl Animal {
     pub fn gone_in(&self) -> f32 {
         let lasts = match self.kind {
             Kind::FrostWalker => 0.0,
+            Kind::Skeleton => CRUMBLES,
             _ if self.eaten => EATEN,
             _ => LASTS,
         };
@@ -95,6 +99,12 @@ impl Sim {
             return;
         }
         let animal = self.animals.all.remove(i);
+        self.leave(&animal);
+    }
+
+    /// Drop all that a dead animal gives where it lies.
+    pub(crate) fn leave(&mut self, animal: &Animal) {
+        let at = animal.lying(&self.world).pos;
         let temperature = self.heat.temperature(&self.world, &self.weather(), at.floor().as_ivec3());
         for (item, count) in animal.gives() {
             // It has been going bad since it died.
@@ -132,6 +142,19 @@ mod tests {
         assert_eq!(f64::from(animal.gone_in()), DAY / 24.0 * 12.0);
         animal.eaten = true;
         assert_eq!(animal.gone_in(), EATEN);
+    }
+
+    #[test]
+    fn a_dead_miner_falls_apart_and_leaves_its_bones() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.animals.spawning = false;
+        let mut miner = Animal::at(Kind::Skeleton, sim.player.pos + Vec3::X * 20.0);
+        miner.health = 0.0;
+        sim.animals.all = vec![miner];
+        (0..(2.0 * CRUMBLES / TICK) as u32).for_each(|_| sim.tick(&crate::Input::default()));
+        assert!(sim.animals.all.is_empty());
+        let bones = sim.drops.iter().filter(|d| d.item == Item::Bone).count();
+        assert!(bones > 0);
     }
 
     #[test]
