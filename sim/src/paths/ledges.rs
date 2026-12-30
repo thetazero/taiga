@@ -162,7 +162,8 @@ mod tests {
             let mut animal = hungry(kind, middle - IVec3::X);
             animal.health = 20.0;
             let off = sets_off(&sim, &mut animal).expect("it's stuck");
-            assert_eq!((off.x, off.y), (3, middle.y - 6), "{kind:?}");
+            let off = crate::torus::off(off, middle);
+            assert_eq!((off.x, off.y), (3, -6), "{kind:?}");
             animal.food = 0.8;
             assert_eq!(sets_off(&sim, &mut animal), None, "a fed one may stay");
         }
