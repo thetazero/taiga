@@ -59,6 +59,9 @@ const COMES_IN: (f32, f32) = (15.0, 8.0);
 /// How much it comes down for each block that it gets nearer, and how far it stays over trees.
 const SLOPES: f32 = 0.35;
 const OVER_TREES: f32 = 4.0;
+/// How far ahead it looks for what's in its way, in blocks, and how far apart the places are that it looks at.
+const AHEAD: f32 = 112.0;
+const LOOKS_EVERY: f32 = 4.0;
 /// Seconds from when one of a flock goes down to when the next does.
 const LANDS_EVERY: f32 = 0.6;
 /// How often it goes around, at most, when those that are down are scared, or there's no way down.
@@ -85,7 +88,7 @@ const RELIEVED: f32 = 40.0;
 /// calm down.
 const CLOSER: f32 = 3.0;
 const CALMS: f32 = 6.0;
-/// Seconds that they know where something was that they calmed down about.
+/// Seconds that they know where something was that they no longer notice.
 const FORGETS: f32 = 60.0;
 /// Seconds that one has its head down or up while it feeds, how often it's down, and how much of the way it gets in a second.
 const DIPS: f32 = 4.0;
@@ -157,6 +160,14 @@ fn way_around(to_middle: Vec2, side: f32) -> Vec2 {
     Vec2::from_angle(aside * side).rotate(to_middle.normalize_or(Vec2::X))
 }
 
+/// Which way a flock flies after this many seconds of turning toward where it lands, and around that.
+fn turned(at: Flat, heading: Vec2, goal: Point, seconds: f32) -> Vec2 {
+    // Always the same, or it would turn back.
+    let side = if goal.xz().luck(0x51DE) < 0.5 { 1.0 } else { -1.0 };
+    let by = heading.angle_to(way_around(goal.xz() - at, side));
+    Vec2::from_angle(by.clamp(-TURNS * seconds, TURNS * seconds)).rotate(heading).normalize()
+}
+
 /// Where a flock was when it went for a swim elsewhere, and in which `twilight` it last thought about that.
 #[derive(Clone, Copy, PartialEq, Default)]
 struct Outing {
@@ -190,6 +201,9 @@ pub struct Flock {
     /// How far around where it lands it's gone, in radians, and seconds until the next one goes down.
     #[serde(skip)]
     around: f32,
+    /// How far around that it was when it started on this round, as it does again when it goes after those that fled.
+    #[serde(skip)]
+    starts: f32,
     #[serde(skip)]
     until_next: f32,
     /// How high it has to be to get over the trees below it.
@@ -217,6 +231,7 @@ impl Flock {
             high: HIGH,
             trail: VecDeque::new(),
             around: 0.0,
+            starts: 0.0,
             until_next: 0.0,
             clears: 0.0,
             down: None,
@@ -275,24 +290,38 @@ impl Flock {
 
     /// Turn toward where it lands, and around that. Returns how high it should be, and how fast.
     fn come_in(&mut self, goal: Point) -> (f32, f32) {
-        let way = goal.xz() - self.lead.xz();
-        let far = way.length();
-        // Always the same, or it would turn back.
-        let side = if goal.xz().luck(0x51DE) < 0.5 { 1.0 } else { -1.0 };
-        let by = self.heading.angle_to(way_around(way, side));
-        self.heading = Vec2::from_angle(by.clamp(-TURNS * TICK, TURNS * TICK)).rotate(self.heading).normalize();
+        let far = goal.xz().distance(self.lead.xz());
+        self.heading = turned(self.lead.xz(), self.heading, goal, TICK);
         if far < 1.4 * CIRCLE {
             self.around += self.speed / far.max(CIRCLE / 2.0) * TICK;
         }
-        let round = (self.around / TAU).min(1.0);
+        let round = ((self.around - self.starts) / TAU).min(1.0);
         let high = COMES_IN.0 + (COMES_IN.1 - COMES_IN.0) * round + (far - CIRCLE).max(0.0) * SLOPES;
         ((goal.y + high).min(self.cruise).max(self.clears), if far < 2.0 * CIRCLE { CIRCLES } else { SPEED })
+    }
+
+    /// How high it has to be now to get over all that's on its way to where it lands, as wide as it is, if it climbs from here
+    /// on. `top` is how high what's in a column is.
+    fn clears(&self, goal: Point, top: impl Fn(Flat) -> Option<i32>) -> f32 {
+        let wide = (self.geese.len() / 2) as f32 * BESIDE;
+        let sides = (wide / LOOKS_EVERY).ceil() as i32;
+        let (mut at, mut heading) = (self.lead.xz(), self.heading);
+        let mut clears = 0.0f32;
+        for step in 0..=(AHEAD / LOOKS_EVERY) as i32 {
+            let climbs = step as f32 * LOOKS_EVERY * CLIMB / SPEED;
+            let aside = |i: i32| at + heading.perp() * (i as f32 / sides.max(1) as f32 * wide);
+            let highest = (-sides..=sides).filter_map(|i| top(aside(i))).max();
+            clears = highest.map_or(clears, |top| clears.max(top as f32 + OVER_TREES - climbs));
+            heading = turned(at, heading, goal, LOOKS_EVERY / SPEED);
+            at += heading * LOOKS_EVERY;
+        }
+        clears
     }
 
     /// Whether the next one goes down in this tick. `scared` is whether those that are down are.
     fn sends_one_down(&mut self, scared: bool) -> bool {
         self.until_next -= TICK;
-        let lands = self.around >= TAU && self.until_next <= 0.0 && (!scared || self.gives_up());
+        let lands = self.around - self.starts >= TAU && self.until_next <= 0.0 && (!scared || self.gives_up());
         if lands {
             self.until_next = LANDS_EVERY;
         }
@@ -311,8 +340,10 @@ impl Flock {
         } else {
             (self.speed + FASTER * TICK).min(fast)
         };
-        let fastest = if to < self.lead.y { 2.0 * CLIMB } else { CLIMB };
-        let up = (to - self.lead.y).clamp(-fastest, fastest);
+        // It climbs faster, and doesn't ease into it, if it would fly into something, as when it takes off next to trees.
+        let hurries = self.lead.y < self.clears;
+        let fastest = if hurries || to < self.lead.y { 2.0 * CLIMB } else { CLIMB };
+        let up = ((to - self.lead.y) * if hurries { 4.0 } else { 1.0 }).clamp(-fastest, fastest);
         self.leave_trail();
         self.lead += Vec3::new(self.heading.x * self.speed, up, self.heading.y * self.speed) * TICK;
         let places = self.places();
@@ -333,6 +364,12 @@ impl Flock {
 }
 
 impl World {
+    /// The y of the highest solid block at a place, if it's loaded.
+    fn top_at(&self, at: Flat) -> Option<i32> {
+        let at = at.floor();
+        self.top(at.x as i32, at.y as i32)
+    }
+
     /// Open water for a goose to fly to, away from something.
     fn water_to_land_on(&self, pos: Point, from: Point, mut random: impl FnMut() -> f32) -> Option<Point> {
         let away = pos.angle_from(from);
@@ -416,6 +453,8 @@ struct Noticed {
     /// How far off it was when they were warned of it, in blocks, and the tick when they calm down.
     far: f32,
     until: u32,
+    /// The last tick in which it was noticed.
+    last: u32,
 }
 
 /// What a flock is like in a tick, all of it together.
@@ -487,12 +526,13 @@ impl Raft {
         let until = ticks + in_ticks(CALMS);
         let mut closer: Option<(Point, f32)> = None;
         for &(who, at, far) in seen {
-            let known = self.noticed.iter_mut().find(|n| n.who == who);
+            let mut known = self.noticed.iter_mut().find(|n| n.who == who);
+            known.iter_mut().for_each(|n| n.last = ticks);
             let stirs = known.as_ref().is_none_or(|n| n.at != at);
             let was = known.as_ref().filter(|n| ticks < n.until).map(|n| n.far);
             if stirs {
                 self.warns |= was.is_none();
-                let now = Noticed { who, at, far: was.unwrap_or(far), until };
+                let now = Noticed { who, at, far: was.unwrap_or(far), until, last: ticks };
                 match known {
                     Some(known) => *known = now,
                     None => self.noticed.push(now),
@@ -502,7 +542,7 @@ impl Raft {
                 closer = Some((at, far));
             }
         }
-        self.noticed.retain(|n| ticks < n.until + in_ticks(FORGETS));
+        self.noticed.retain(|n| ticks < n.last + in_ticks(FORGETS));
         let far = |n: &&Noticed| n.at.distance(self.middle);
         let near = self.noticed.iter().filter(|n| ticks < n.until).min_by(|a, b| far(a).total_cmp(&far(b)));
         self.alert = near.map(|n| n.at);
@@ -844,13 +884,8 @@ impl Sim {
             if self.is_due(Job::FlockHeight) {
                 flock.cruise = self.flock_height(flock.lead.xz()) - HIGH + flock.high;
             }
-            if flock.goal.is_some() {
-                // Under it, and a bit ahead.
-                let tops = [0.0, 8.0, 16.0].into_iter().filter_map(|ahead| {
-                    let at = (flock.lead.xz() + flock.heading * ahead).floor();
-                    self.world.top(at.x as i32, at.y as i32)
-                });
-                flock.clears = tops.max().map_or(0.0, |top| top as f32 + OVER_TREES);
+            if let Some(goal) = flock.goal {
+                flock.clears = flock.clears(goal, |at| self.world.top_at(at));
             }
             flock.tick();
             flock.until_call -= TICK;
@@ -901,7 +936,7 @@ impl Sim {
         let left = |raft: &&Raft| raft.flies_to.is_some() || raft.at.distance(goal) > JOINS;
         if let Some(raft) = down.filter(left).filter(|_| !flock.gives_up()) {
             flock.goal = Some(raft.at);
-            flock.around = flock.around.min(TAU / 2.0);
+            flock.starts = flock.starts.max(flock.around - TAU / 2.0);
             return;
         }
         if !flock.sends_one_down(scared) {
@@ -970,9 +1005,10 @@ impl Sim {
             let (tags, home) = (raft.geese.clone(), raft.outing.home);
             let is_of_it = |a: &Animal| !a.is_dead() && !a.life.tame && tags.contains(&a.tag);
             let its: Vec<_> = self.animals.all.iter().filter(|a| is_of_it(a)).collect();
-            // Later, maybe, if there's a storm, or some aren't here, or are in the air.
+            // Later, maybe, if there's a storm, or some aren't here, or are in the air, or under a roof or a tree.
             let is_calm = weather.at(raft.middle).storm <= CALM;
-            if !is_calm || its.len() < tags.len() || its.iter().any(|a| a.flight.is_some()) {
+            let is_covered = |a: &Animal| self.world.top_at(a.pos.xz()).is_none_or(|top| top as f32 >= a.pos.y);
+            if !is_calm || its.len() < tags.len() || its.iter().any(|a| a.flight.is_some() || is_covered(a)) {
                 continue;
             }
             raft.outing.thought = Some(now.0);
@@ -1371,10 +1407,10 @@ mod tests {
         // Or while it stands there, until it moves again.
         let later = |times: u32| 1000 + times * in_ticks(CALMS);
         assert!(raft.look_out(&[seen(1, 8.0)], later(0)).is_none() && raft.warns);
-        for times in 1..3 {
+        for times in 1..30 {
             assert!(raft.look_out(&[seen(1, 8.0)], later(times)).is_none() && !raft.warns && raft.alert.is_none());
         }
-        assert!(raft.look_out(&[seen(1, 7.5)], later(3)).is_none() && raft.warns);
+        assert!(raft.look_out(&[seen(1, 7.5)], later(30)).is_none() && raft.warns);
     }
 
     #[test]
@@ -1499,6 +1535,45 @@ mod tests {
     }
 
     #[test]
+    fn a_flock_climbs_in_time_over_a_cliff_on_its_way() {
+        let start = Point::from(Vec3::Y);
+        let goal = start + Vec3::X * 150.0;
+        let along = |at: Flat| (at - start.xz()).x;
+        let top = |at: Flat| Some(if (70.0..100.0).contains(&along(at)) { 40 } else { 0 });
+        let mut flock = Flock::new(vec![goose_at(1, 0.0); 9], start, Vec2::X, START, Some(goal));
+        flock.cruise = OUT_HIGH;
+        while along(flock.lead.xz()) < 100.0 {
+            flock.clears = flock.clears(goal, top);
+            flock.tick();
+            for goose in flock.geese.iter().filter(|g| along(g.pos.xz()) > 0.0) {
+                assert!(goose.pos.y > top(goose.pos.xz()).unwrap() as f32, "{}", goose.pos - start);
+            }
+        }
+        // The more there are, the wider it is.
+        let beside = |at: Flat| Some(if (at - start.xz()).y.abs() > 5.0 && along(at) < 1.0 { 40 } else { 0 });
+        let clears =
+            |count| Flock::new(vec![goose_at(1, 0.0); count], start, Vec2::X, START, Some(goal)).clears(goal, beside);
+        assert!(clears(9) > 40.0 && clears(1) < 10.0);
+    }
+
+    #[test]
+    fn a_flock_under_a_roof_does_not_fly_out() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.time = YEAR + (1.0 + 19.9 / 24.0) * DAY;
+        sim.collapses = false;
+        sim.animals.all = vec![Animal::at(Kind::Goose, sim.player.pos); 3];
+        gathered(&mut sim);
+        sim.animals.rafts[0].outing.home = Some(sim.player.pos + Vec3::X * 90.0);
+        let roof = sim.player.pos.floor().as_ivec3() + IVec3::Y * 5;
+        sim.world.set(roof, Block::Planks);
+        sim.fly_out();
+        assert!(sim.animals.rafts[0].outing.thought.is_none());
+        sim.world.set(roof, Block::Air);
+        sim.fly_out();
+        assert!(sim.animals.rafts[0].outing.thought.is_some());
+    }
+
+    #[test]
     fn a_home_that_is_ashore_is_at_the_water_near_it() {
         let mut sim = crate::made::sim(1, 1);
         let home = sim.player.pos;
@@ -1526,6 +1601,13 @@ mod tests {
         sim.animals.rafts[0].flies_to = Some(to);
         sim.send_one_down(&mut flock);
         assert!(flock.goal == Some(to));
+        // It goes around once more, but not forever, if those that are down can't get away.
+        (flock.around, flock.goal) = (1.5 * TAU, Some(goal));
+        sim.send_one_down(&mut flock);
+        assert!(flock.goal == Some(to) && !flock.sends_one_down(false) && !flock.gives_up());
+        (flock.around, flock.goal) = (MOST_ROUNDS * TAU, Some(goal));
+        sim.send_one_down(&mut flock);
+        assert!(flock.goal == Some(goal));
     }
 
     #[test]
