@@ -41,6 +41,20 @@ impl Blocks {
         self.all.entry(p).or_insert(block);
     }
 
+    /// Put a part of a frame there, but never in the way.
+    pub fn brace(&mut self, p: IVec3, block: Block) {
+        if !self.is_air(p) {
+            self.set(p, block);
+        }
+    }
+
+    /// Put something on the floor there, or as near as there's a place, up to two blocks off.
+    pub fn put_near(&mut self, p: IVec3, block: Block) -> bool {
+        let mut places: Vec<_> = square(IVec2::ZERO, 2).collect();
+        places.sort_by_key(|off| off.length_squared());
+        places.into_iter().any(|off| self.put(p + IVec3::new(off.x, 0, off.y), block))
+    }
+
     pub fn bricks(&mut self) -> Block {
         if self.is_lucky(CRACKED) { Block::CrackedStoneBricks } else { Block::StoneBricks }
     }
@@ -152,7 +166,7 @@ impl Blocks {
         for aside in -2..=2 {
             let at = p + across * aside;
             if i32::abs(aside) == 2 {
-                (0..=high).for_each(|y| self.set(at + IVec3::Y * y, Block::DeadLog));
+                (0..=high).for_each(|y| self.brace(at + IVec3::Y * y, Block::DeadLog));
             } else {
                 self.set(at + IVec3::Y * high, Block::DeadLog.turned(across));
             }

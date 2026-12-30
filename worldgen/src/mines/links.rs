@@ -183,8 +183,17 @@ fn dig_rough(blocks: &mut Blocks, link: &Link) {
 fn dig_fallen(blocks: &mut Blocks, link: &Link) {
     hollow(blocks, link, Block::Stone, Block::StoneStairs);
     add_frames(blocks, link, 0.6);
-    let half = link.path.len() / 2;
-    for i in half.saturating_sub(3)..(half + 3).min(link.path.len()) {
+    // At a corner, or where another way meets this one, it would close it.
+    let is_long = |i: &usize| {
+        (i.saturating_sub(4)..=i + 4).all(|i| {
+            let side = side_of(link.way(i)) * (HALF + 1);
+            is_plain(link, i) && [side, -side].iter().all(|&side| !blocks.is_air(link.path[i] + side))
+        })
+    };
+    let Some(middle) = (4..link.path.len()).filter(is_long).min_by_key(|i| i.abs_diff(link.path.len() / 2)) else {
+        return;
+    };
+    for i in middle - 3..middle + 3 {
         let (p, side) = (link.path[i], side_of(link.way(i)));
         for aside in 0..=HALF {
             let high = blocks.pick(1, HIGH);
@@ -246,10 +255,11 @@ fn add_lamps(blocks: &mut Blocks, link: &Link, chance: f32) {
 fn open(blocks: &mut Blocks, end: End) {
     let Door { at, way } = end.door;
     let side = side_of(way);
-    for (into, aside) in (0..=3).flat_map(|into| (-HALF..=HALF).map(move |aside| (into, aside))) {
+    // Rock was left in the way in rough rooms, more or less of it.
+    let deep = (3..12).find(|&into| (0..2).all(|y| blocks.is_air(at - way * into + IVec3::Y * y))).unwrap_or(3);
+    for (into, aside) in (0..=deep).flat_map(|into| (-HALF..=HALF).map(move |aside| (into, aside))) {
         let p = at - way * into + side * aside;
         for y in 0..HIGH {
-            // Rock was left in the way in rough rooms.
             blocks.wall(p + IVec3::Y * y, Block::Air);
             if into <= 2 && y < 2 {
                 blocks.kept.insert(p + IVec3::Y * y);
@@ -263,11 +273,11 @@ fn open(blocks: &mut Blocks, end: End) {
         match end.walls {
             Walls::Bricks if is_frame => {
                 let bricks = blocks.bricks();
-                blocks.set(p, bricks);
+                blocks.brace(p, bricks);
             }
             Walls::Wood if is_frame => {
                 let log = if y == HIGH { Block::DeadLog.turned(side) } else { Block::DeadLog };
-                blocks.set(p, log);
+                blocks.brace(p, log);
             }
             _ if y == -1 && !is_frame => {
                 let block = if blocks.is_lucky(0.5) { Block::Gravel } else { Block::Stone };

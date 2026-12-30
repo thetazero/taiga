@@ -77,9 +77,10 @@ pub(super) static KINDS: [Kind; 9] = [
     Kind {
         needed: true,
         more: 0,
+        // Any bigger, and it would be no room to smoke, which is what its chimney is for.
         smokes: true,
         fill: fill_smelter,
-        ..kind("smelter", [size(9, 4, 9), size(13, 5, 13)], [0.1, 0.5])
+        ..kind("smelter", [size(9, 4, 9), size(11, 4, 11)], [0.1, 0.5])
     },
     Kind { needed: true, fill: fill_stores, ..kind("stores", [size(7, 4, 7), size(8, 4, 13)], [0.2, 0.7]) },
     Kind {
@@ -108,6 +109,7 @@ pub(super) static KINDS: [Kind; 9] = [
         needed: true,
         more: 0,
         walls: Walls::Rock,
+        door: door_of_last,
         dig: dig_last,
         fill: fill_last,
         ..kind("last", [size(13, 6, 13), size(17, 8, 17)], [1.0, 1.0])
@@ -132,8 +134,9 @@ impl Room {
     }
 
     pub fn fill(&self, blocks: &mut Blocks) {
-        (self.kind.fill)(blocks, self);
+        // First, or some would lie on top of things.
         self.put_miners(blocks);
+        (self.kind.fill)(blocks, self);
     }
 
     /// Every cell inside, with walls, floor and roof around it, from its lowest corner.
@@ -177,13 +180,7 @@ impl Room {
             let at = [self.size.x, self.size.z].map(|long| blocks.pick(1, long - 2));
             // They lie on whatever floor there is.
             let floor = (0..self.size.y).map(|y| self.low + size(at[0], y, at[1])).find(|&p| blocks.is_air(p));
-            // Not on top of a forge or a heap of planks.
-            let is_ground = |p: IVec3| {
-                let under = blocks.all.get(&(p - IVec3::Y));
-                p.y == self.low.y || under.is_some_and(|b| matches!(b, Block::Stone | Block::Gravel))
-            };
-            let place = floor.filter(|&p| is_ground(p));
-            left -= usize::from(place.is_some_and(|p| blocks.put(p, Block::BoneHeap)));
+            left -= usize::from(floor.is_some_and(|p| blocks.put(p, Block::BoneHeap)));
         }
     }
 }
@@ -215,6 +212,11 @@ fn door_of_slot(room: &Room, random: &mut Random) -> Door {
     let z = if way == IVec3::Z { room.size.z } else { -1 };
     let x = if up > 0 { 1 } else { room.size.x / 2 };
     Door { at: room.low + size(x, up, z), way }
+}
+
+/// Onto the rim, which is higher than the middle.
+fn door_of_last(room: &Room, random: &mut Random) -> Door {
+    door_at(room, random, 1)
 }
 
 /// On the bench at the top.
@@ -414,14 +416,14 @@ fn fill_quarters(blocks: &mut Blocks, room: &Room) {
 }
 
 fn fill_kitchen(blocks: &mut Blocks, room: &Room) {
-    let (middle, wall) = (room.middle(), room.beside(IVec3::NEG_X));
+    let middle = room.middle();
     blocks.table(middle, 1.0);
     blocks.put(middle + IVec3::Z, Block::DeadTable);
     for (off, back) in [(size(1, 0, 0), IVec3::X), (size(-1, 0, 1), IVec3::NEG_X), (size(1, 0, 1), IVec3::X)] {
         blocks.put(middle + off, Block::DeadChair.put_to(back));
     }
-    let mut things = vec![Block::Pot, Block::Campfire, Block::DeadPlanks, Block::DeadTable, Block::DeadCrate];
-    for p in wall.into_iter().chain(room.beside(IVec3::X)) {
+    let mut things = vec![Block::DeadCrate, Block::DeadPlanks, Block::DeadTable, Block::Campfire, Block::Pot];
+    for (p, _) in room.along_walls().into_iter().step_by(2) {
         let Some(&block) = things.last() else { break };
         if blocks.put(p, block) {
             things.pop();
@@ -438,13 +440,13 @@ fn fill_smelter(blocks: &mut Blocks, room: &Room) {
     blocks.forge(at + size(2, 0, 2), -1, Block::Cast);
     blocks.forge(at + size(-2, 0, -2), 1, Block::Retort);
     blocks.light(at + size(-2, 0, 3));
-    blocks.put(at + size(-2, 0, 2), Block::IronIngots);
-    blocks.put(at + size(-3, 0, 2), Block::CopperIngots);
-    blocks.put(at + size(3, 0, -2), Block::IronIngots);
+    blocks.put_near(at + size(-2, 0, 2), Block::IronIngots);
+    blocks.put_near(at + size(-3, 0, 2), Block::CopperIngots);
+    blocks.put_near(at + size(3, 0, -2), Block::IronIngots);
     blocks.pile(at + size(3, 0, -3), Block::Clay);
     for i in 0..NUGGETS {
         let off = size(blocks.pick(-3, 3), 0, blocks.pick(-3, 3));
-        blocks.put(at + off, [Block::IronNugget, Block::CopperNugget][i % 2]);
+        blocks.put_near(at + off, [Block::IronNugget, Block::CopperNugget][i % 2]);
     }
 }
 
@@ -506,7 +508,7 @@ fn fill_last(blocks: &mut Blocks, room: &Room) {
     for off in square(IVec2::ZERO, 1) {
         let p = at + size(off.x, 0, off.y);
         let block = if off.abs().element_sum() == 1 { Block::PaleLantern } else { Block::Gravel };
-        blocks.put(p, block);
+        blocks.set(p, block);
     }
     blocks.over(at + IVec3::Y, Block::PaleLantern);
     let far = room.size.x.min(room.size.z) / 2 - 3;

@@ -288,24 +288,35 @@ impl Plan {
     fn is_free(&mut self, path: &[IVec3], ends: [Option<usize>; 2]) -> bool {
         const LEAD: usize = 3;
         let around = IVec3::new(HALF, 1, HALF);
-        path.iter().enumerate().all(|(n, &p)| {
-            let space = Space { low: p - around, high: p + around + IVec3::Y * (HIGH - 1) };
-            let near = [n < LEAD, n + LEAD >= path.len()];
-            let is_apart = self.rooms.iter().enumerate().all(|(i, room)| {
-                let is_end = (0..2).any(|e| ends[e] == Some(i) && near[e]);
-                is_end || !space.meets(&space_of(room), IVec3::ONE)
-            });
-            let from_mouth = ends[0].is_none() && n < LEAD + 2;
-            let taken = if from_mouth { &self.taken[1..] } else { &self.taken[..] };
-            let is_apart = is_apart && taken.iter().all(|other| !space.meets(other, IVec3::ONE));
-            // Two that cross are at the same height, or well apart.
-            let crosses = |y: &i32| (1..=HIGH + 2).contains(&(y - p.y).abs());
-            let columns = square(p.xz(), HALF);
-            let is_apart = is_apart
-                && columns.clone().all(|at| !self.floors.get(&at).is_some_and(|ys| ys.iter().any(crosses)))
-                && self.is_in_reach(p.xz(), IVec2::splat(HALF + 1));
-            is_apart && p.y > LOWEST / 2 && columns.step_by(4).all(|at| self.ground(at) > p.y + HIGH)
-        })
+        // Nothing else is anywhere along a shaft, or one would fall into it.
+        let is_shaft_free = path.windows(2).filter(|w| w[0].xz() == w[1].xz()).all(|w| {
+            let heights = w[0].y.min(w[1].y) - HIGH - 2..=w[0].y.max(w[1].y) + HIGH + 2;
+            let shaft = Space { low: w[0].min(w[1]) - around, high: w[0].max(w[1]) + around };
+            let is_apart = |other: &Space| !shaft.meets(other, IVec3::ONE);
+            square(w[0].xz(), HALF + 1)
+                .all(|at| !self.floors.get(&at).is_some_and(|ys| ys.iter().any(|y| heights.contains(y))))
+                && self.rooms.iter().all(|room| is_apart(&space_of(room)))
+                && self.taken.iter().all(is_apart)
+        });
+        is_shaft_free
+            && path.iter().enumerate().all(|(n, &p)| {
+                let space = Space { low: p - around, high: p + around + IVec3::Y * (HIGH - 1) };
+                let near = [n < LEAD, n + LEAD >= path.len()];
+                let is_apart = self.rooms.iter().enumerate().all(|(i, room)| {
+                    let is_end = (0..2).any(|e| ends[e] == Some(i) && near[e]);
+                    is_end || !space.meets(&space_of(room), IVec3::ONE)
+                });
+                let from_mouth = ends[0].is_none() && n < LEAD + 2;
+                let taken = if from_mouth { &self.taken[1..] } else { &self.taken[..] };
+                let is_apart = is_apart && taken.iter().all(|other| !space.meets(other, IVec3::ONE));
+                // Two that cross are at the same height, or well apart.
+                let crosses = |y: &i32| (1..=HIGH + 2).contains(&(y - p.y).abs());
+                let columns = square(p.xz(), HALF);
+                let is_apart = is_apart
+                    && columns.clone().all(|at| !self.floors.get(&at).is_some_and(|ys| ys.iter().any(crosses)))
+                    && self.is_in_reach(p.xz(), IVec2::splat(HALF + 1));
+                is_apart && p.y > LOWEST / 2 && columns.step_by(4).all(|at| self.ground(at) > p.y + HIGH)
+            })
     }
 
     fn add_link(&mut self, link: Link) {
