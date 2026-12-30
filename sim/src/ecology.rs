@@ -68,8 +68,6 @@ const HOARD: f32 = 0.6;
 const EMPTY: f32 = 0.12;
 /// How many days it takes until a bird that found no place for a nest looks again. That's slow, so they don't all do at once.
 const LOOKS_FOR_NEST: f32 = 1.0;
-/// How well fed those are that were just born.
-const BORN_WITH: f32 = 0.6;
 
 /// How fat bears usually are at a time of year. They don't eat more than it takes.
 fn usual_fat(time: f64) -> f32 {
@@ -79,10 +77,10 @@ fn usual_fat(time: f64) -> f32 {
     a + (b - a) * (day - from) / (to - from)
 }
 
-/// With how much fat on it an animal stops eating.
-pub(crate) fn appetite(kind: Kind, time: f64) -> f32 {
+/// With how much fat on it an animal stops eating. The young of bears eat all they can: they grow.
+pub(crate) fn appetite(kind: Kind, life: &Life, time: f64) -> f32 {
     let full = kind.species().full;
-    if kind == Kind::Bear { bear_appetite(time).min(full) } else { full }
+    if kind == Kind::Bear && !life.is_young() { bear_appetite(time).min(full) } else { full }
 }
 
 /// Whether a grown predator that's awake would hunt now.
@@ -132,7 +130,7 @@ pub(crate) fn newcomer(kind: Kind, at: Flat, time: f64, random: &mut Random) -> 
     new
 }
 
-/// How many of the birds on land that loads are still eggs: as many as were laid in the time those take to hatch, if there
+/// How many eggs there are for each bird on land that loads: as many as were laid in the time those take to hatch, if there
 /// are this many more of them in a day for each there is.
 pub(crate) fn unhatched(kind: Kind, grows: f32) -> f32 {
     let lays = kind.nests().is_some_and(|site| site != Site::Lair);
@@ -155,8 +153,6 @@ pub(crate) struct Newborn {
 }
 
 impl Newborn {
-    pub const FOOD: f32 = BORN_WITH;
-
     fn wild(kind: Kind, pos: Flat, mother: u32) -> Self {
         Self { kind, pos, life: Life::born(mother, false, None), bed: None }
     }
@@ -285,10 +281,11 @@ impl Ecology {
         let mut away = std::mem::take(&mut self.dragons);
         let living = all.iter_mut().filter(|a| !a.is_dead() && a.kind.multiplies());
         let mut living: Vec<_> = living.chain(&mut away).collect();
+        crate::young::nurse(&mut living);
         for animal in &mut living {
             hibernate(animal, time);
             self.feed(animal, around, time);
-            grow(animal);
+            animal.grow(DAYS);
             if animal.food <= 0.0 || animal.life.is_over(animal.kind) {
                 animal.health = 0.0;
             }
@@ -322,7 +319,7 @@ impl Ecology {
         let is_mother = |a: &&Animal| a.life.id > 0 && a.life.id == new.life.mother && !a.is_dead();
         let Some(mother) = self.dragons.iter().find(is_mother) else { return false };
         let mut young = Animal::at(new.kind, mother.lair.map_or(mother.pos, |l| l.middle()));
-        (young.food, young.health, young.life) = (Newborn::FOOD, new.life.health(new.kind), new.life);
+        (young.food, young.health, young.life) = (new.kind.born_with(), new.life.health(new.kind), new.life);
         young.lair = mother.lair;
         self.dragons.push(young);
         true
@@ -348,8 +345,10 @@ impl Ecology {
         let mut eaten = Mouthful::NOTHING;
         if !animal.hibernating && !animal.life.tame {
             // Up to what it uses up meanwhile, and what it lacks.
-            let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
-            let wanted = (room + uses).clamp(0.0, FEAST);
+            let room = (appetite(kind, &animal.life, time) - animal.food) / DAYS * species.endures;
+            // The young eat what they grow by on top.
+            let grows = kind.growing_takes(&animal.life, 1.0) * species.endures;
+            let wanted = (room + uses).clamp(0.0, FEAST + grows);
             if species.eats.iter().any(|f| f.is_fake()) {
                 eaten = (around.eat)(at, kind, wanted * needs);
             }
@@ -457,7 +456,7 @@ impl Ecology {
         true
     }
 
-    /// A bird on land that loaded is an egg, which was laid some time ago, in the nest of the nearest wild one of its kind
+    /// There's an egg on land that loaded, which was laid some time ago, in the nest of the nearest wild one of its kind
     /// that has room for it. Returns whether there's any. A new nest gets its place later: see
     /// `Sim::settle_nest`.
     pub(crate) fn lay_among(&mut self, all: &mut [Animal], kind: Kind, at: Flat) -> bool {
@@ -544,13 +543,6 @@ fn hibernate(animal: &mut Animal, time: f64) {
     let starts = winter && time.rem_euclid(YEAR) < WINTER + TURNS_IN * DAY;
     let was = animal.hibernating;
     animal.hibernating = if was { winter && animal.food > EMPTY } else { starts && animal.food >= hibernation.fat };
-}
-
-fn grow(animal: &mut Animal) {
-    let before = animal.life.health(animal.kind);
-    animal.life.age += DAYS;
-    animal.life.rested += DAYS;
-    animal.health *= animal.life.health(animal.kind) / before;
 }
 
 /// Let an animal that's fed heal.
@@ -749,7 +741,10 @@ mod tests {
         for kind in Kind::ALL.into_iter().filter(|k| k.multiplies()) {
             let mut animal = one(kind, 1.0, Life { age: 0.0, ..Life::default() });
             let mut age = |days: f32| {
-                (0..(days / DAYS) as u32).for_each(|_| grow(&mut animal));
+                (0..(days / DAYS) as u32).for_each(|_| {
+                    animal.food = 1.0;
+                    animal.grow(DAYS);
+                });
                 (animal.life, animal.health)
             };
             let year = (YEAR / DAY) as f32;

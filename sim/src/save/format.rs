@@ -343,7 +343,7 @@ taiga_chunks::saved! {
         /// The player who owns it. Older saves don't say.
         owner: Option<u128>,
         /// Saves from before animals had to wait until they have young again don't have it.
-        rested: Option<f32>, }
+        rested: Option<f32>, stunted: f32, }
     Burrow { kind: Name, way: Vec<IVec3>,
         /// Older saves don't say. A cave must not cave in, so any den of a bear is taken for one then.
         cave: Option<bool>, tunnel: bool, }

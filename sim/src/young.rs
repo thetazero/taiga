@@ -1,8 +1,9 @@
-//! How animals grow up and get old.
+//! How animals grow up and get old. Their bodies are made of food: those that don't get enough stay small for longer.
 
 use crate::animals::Kind;
 use crate::climate::YEAR;
 use crate::dragons;
+use crate::hash::HashMap;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::{Animal, DAY, Flat, PlayerId, Point, Sim};
@@ -16,6 +17,14 @@ const GROWN: f32 = YEAR_DAYS;
 /// How big one that was just born is, of a grown one, and how fast.
 const BORN_SIZE: f32 = 0.45;
 const BORN_SPEED: f32 = 0.65;
+/// It grows as long as it has at least this much food in it.
+const GROWS_FROM: f32 = 0.5;
+/// How full mothers keep their young, if they have more in them than those. The young of hunters don't hunt, so they get all
+/// that they grow by from her. Others only get what keeps them alive, and find the rest themselves.
+const NURSED: f32 = 0.5;
+const NURSED_BY_HUNTERS: f32 = 0.75;
+/// How near she has to be for that, in blocks.
+const NURSES: f32 = 32.0;
 /// How wide and how high it is at least, so that it can be hit.
 const SMALLEST: Vec2 = Vec2::new(0.3, 0.35);
 /// How far from its mother it gets, in blocks, how close it comes then, and how much farther it gets until it runs to her.
@@ -28,6 +37,8 @@ const LAGS: f32 = 6.0;
 pub struct Life {
     /// In days.
     pub age: f32,
+    /// For how many days it had too little food in it to grow.
+    pub stunted: f32,
     /// What its young know it by. 0 if it never had any.
     pub id: u32,
     /// Its mother's. 0 if she isn't known.
@@ -52,6 +63,7 @@ impl Default for Life {
     fn default() -> Self {
         Self {
             age: GROWN,
+            stunted: 0.0,
             id: 0,
             mother: 0,
             tame: false,
@@ -84,7 +96,7 @@ impl Life {
     }
 
     pub fn is_young(&self) -> bool {
-        self.age < GROWN
+        self.grew_for() < GROWN
     }
 
     /// Whether it's old enough to have young. Dragons take far longer than others.
@@ -101,8 +113,14 @@ impl Life {
         Self { age: years * YEAR_DAYS, ..Self::default() }
     }
 
+    /// How many days it has grown for.
+    pub(crate) fn grew_for(&self) -> f32 {
+        self.age - self.stunted
+    }
+
+    /// How many years it has grown for.
     pub fn years(&self) -> f32 {
-        self.age / YEAR_DAYS
+        self.grew_for() / YEAR_DAYS
     }
 
     /// How big it is, of a grown one. Dragons never stop growing: of one that has just hatched.
@@ -115,7 +133,7 @@ impl Life {
 
     /// How far it is from being born to grown, 0 to 1.
     pub(crate) fn grown_up(&self) -> f32 {
-        (self.age / GROWN).clamp(0.0, 1.0)
+        (self.grew_for() / GROWN).clamp(0.0, 1.0)
     }
 
     /// How much health it has at most.
@@ -125,7 +143,63 @@ impl Life {
     }
 }
 
+impl Kind {
+    /// How full one is that was just born: of what that took of its mother, what isn't in its body.
+    pub(crate) fn born_with(self) -> f32 {
+        let (young, yields) = (&self.species().young, &self.species().yields);
+        let body = self.worth(&Life::born(0, false, None)) / yields.body / self.takes_to_fill();
+        (young.costs - body).max(0.0) * yields.young
+    }
+
+    /// How much food, 0 to 1, it takes to grow for so many days.
+    pub(crate) fn growing_takes(self, life: &Life, days: f32) -> f32 {
+        let then = Life { age: life.age + days, ..*life };
+        (self.worth(&then) - self.worth(life)) / self.species().yields.body / self.takes_to_fill()
+    }
+}
+
+/// Mothers give their young some of what they ate, by land or water, until both are as full: hunters most of all.
+pub(crate) fn nurse(all: &mut [&mut Animal]) {
+    let needs = |a: &Animal| {
+        let most = if a.kind.species().hunts.is_some() { NURSED_BY_HUNTERS } else { NURSED };
+        if a.is_young() && a.life.mother > 0 && !a.is_dead() { (most - a.food).max(0.0) } else { 0.0 }
+    };
+    let hungry: Vec<_> = (0..all.len()).filter(|&i| needs(all[i]) > 0.0).collect();
+    if hungry.is_empty() {
+        return;
+    }
+    let mothers: HashMap<u32, usize> =
+        all.iter().enumerate().filter(|(_, a)| a.life.id > 0 && !a.is_dead()).map(|(i, a)| (a.life.id, i)).collect();
+    for i in hungry {
+        let Some(&mother) = mothers.get(&all[i].life.mother) else { continue };
+        if all[mother].pos.distance(all[i].pos) > NURSES {
+            continue;
+        }
+        let milk = all[i].kind.species().yields.milk;
+        // What makes both as full.
+        let gets = ((all[mother].food - all[i].food) * milk / (1.0 + milk)).clamp(0.0, needs(all[i]));
+        all[i].food += gets;
+        all[mother].food -= gets / milk;
+    }
+}
+
 impl Animal {
+    /// It gets older, and grows if it has enough food in it for that, which takes some of it.
+    pub(crate) fn grow(&mut self, days: f32) {
+        let before = self.life.health(self.kind);
+        let takes = self.kind.growing_takes(&self.life, days);
+        self.life.age += days;
+        self.life.rested += days;
+        if takes > 0.0 {
+            if self.hibernating || self.food - takes < GROWS_FROM {
+                self.life.stunted += days;
+            } else {
+                self.food -= takes;
+            }
+        }
+        self.health *= self.life.health(self.kind) / before;
+    }
+
     /// Whether it has young now, or lays an egg: if it's fat enough, and hasn't had any for a while. Tame ones need a bed for
     /// it too.
     pub(crate) fn may_have_young(&self) -> bool {
@@ -266,10 +340,77 @@ mod tests {
             let every = kind.species().young.every;
             let born = (0..).map(|i| (i as f32 + 0.5) * every).take_while(|day| *day < YEAR_DAYS);
             let near: f32 =
-                1.0 + born.map(|day| kind.counts(&Life { age: YEAR_DAYS - day, ..Life::default() })).sum::<f32>();
+                1.0 + born.map(|day| kind.grown(&Life { age: YEAR_DAYS - day, ..Life::default() })).sum::<f32>();
             let far = (grows_at_most(kind) * YEAR_DAYS).exp();
             assert!((0.8..1.25).contains(&(near / far)), "{kind:?}: {near} near, {far} far");
         }
+    }
+
+    /// How many kcal of food its mother and one itself eat, from when it's born until it's grown, to make its body.
+    fn body_costs(kind: Kind) -> f32 {
+        let step = 1.0 / 32.0;
+        let mut young = Animal::at(kind, Vec3::ZERO);
+        (young.life, young.food) = (Life::born(1, false, None), 1.0);
+        let mut ate = kind.species().young.costs;
+        while young.is_young() {
+            young.food = 1.0;
+            young.grow(step);
+            ate += 1.0 - young.food;
+        }
+        ate * kind.takes_to_fill()
+    }
+
+    #[test]
+    fn a_body_costs_at_least_twice_its_calories() {
+        for kind in Kind::ALL.into_iter().filter(|k| k.multiplies()) {
+            let (body, costs) = (kind.worth(&Life::aged(1.0)), body_costs(kind));
+            assert!(body > 0.0 && costs >= 1.99 * body, "{kind:?}: {costs} for {body}");
+        }
+    }
+
+    #[test]
+    fn nothing_yields_more_than_goes_into_it() {
+        for kind in Kind::ALL {
+            let y = &kind.species().yields;
+            assert!([y.body, y.young, y.milk].iter().all(|share| (0.0..=1.0).contains(share)), "{kind:?}");
+            assert!(kind.species().young.costs <= kind.species().young.fat, "{kind:?}");
+        }
+        // A roast one is the most that anyone gets out of an egg.
+        let paid = Kind::Goose.species().young.costs * Kind::Goose.takes_to_fill();
+        assert!(crate::Item::RoastEgg.feeds() <= Kind::Goose.species().yields.young * paid, "{paid}");
+    }
+
+    #[test]
+    fn those_that_eat_too_little_get_older_but_do_not_grow() {
+        let grown = |food: f32| {
+            let mut fawn = Animal::at(Kind::Deer, Vec3::ZERO);
+            fawn.life = Life::born(0, false, None);
+            for _ in 0..GROWN as u32 {
+                fawn.food = food;
+                fawn.grow(1.0);
+            }
+            assert_eq!(fawn.life.age, GROWN);
+            (fawn.life.grown_up(), fawn.is_young(), fawn.food < food)
+        };
+        assert_eq!(grown(1.0), (1.0, false, true));
+        assert_eq!(grown(GROWS_FROM), (0.0, true, false));
+    }
+
+    #[test]
+    fn mothers_feed_their_young_until_they_are_as_full() {
+        let after = |kind: Kind, foods: [f32; 2], far: f32| {
+            let mut both = foods.map(|food| Animal { food, ..Animal::at(kind, Vec3::ZERO) });
+            both[0].life.id = 1;
+            (both[1].life, both[1].pos) = (Life::born(1, false, None), Vec3::X.map(|x| x * far).into());
+            nurse(&mut both.iter_mut().collect::<Vec<_>>());
+            both.map(|a| a.food)
+        };
+        let [mother, fawn] = after(Kind::Deer, [0.9, 0.4], 2.0);
+        assert!((fawn - NURSED).abs() < 1e-6 && (0.9 - mother - 0.1 / 0.8).abs() < 1e-6, "{mother} {fawn}");
+        let [mother, cub] = after(Kind::Wolf, [0.6, 0.2], 2.0);
+        assert!((mother - cub).abs() < 1e-6, "{mother} {cub}");
+        assert_eq!(after(Kind::Deer, [0.3, 0.4], 2.0), [0.3, 0.4], "she has less");
+        assert_eq!(after(Kind::Deer, [0.9, 0.4], NURSES + 1.0), [0.9, 0.4], "she's too far off");
     }
 
     #[test]

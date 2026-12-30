@@ -327,9 +327,9 @@ fn unegg(e: &Egg) -> crate::nests::Egg {
 }
 
 fn life(life: young::Life) -> Life {
-    let young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested } = life;
+    let young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted } = life;
     let owner = owner.map(|p| p.0);
-    Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested: Some(rested) }
+    Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested: Some(rested), stunted }
 }
 
 /// Nothing is left of those that were eaten.
@@ -647,10 +647,10 @@ impl Sim {
     }
 
     fn load_life(&mut self, saved: &Life, kind: Kind, at: Flat) -> young::Life {
-        let Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested } = *saved;
+        let Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted } = *saved;
         let owner = owner.map(PlayerId);
         let rested = rested.unwrap_or_else(|| young::Life::rested(kind, at));
-        let life = young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested };
+        let life = young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
         life
@@ -1185,6 +1185,7 @@ mod tests {
             saddled: true,
             hearts: 2.5,
             rested: Some(1.5),
+            stunted: 3.5,
         };
         let state = State {
             version: VERSION,

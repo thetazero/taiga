@@ -592,7 +592,7 @@ impl Head {
 
 impl Animal {
     fn head(&self) -> Head {
-        Head { kind: self.kind, at: self.pos.xz(), herd: self.herd, grown: self.kind.counts(&self.life) }
+        Head { kind: self.kind, at: self.pos.xz(), herd: self.herd, grown: self.kind.grown(&self.life) }
     }
 
     fn chunk(&self) -> ChunkPos {
@@ -605,24 +605,19 @@ fn is_wild(animal: &Animal) -> bool {
     is_number(animal.kind) && !animal.life.is_kept() && !animal.is_dead()
 }
 
-/// Take the wild eggs from land that isn't `here` out of their nests, which are gone then. Returns the birds that they are.
-fn clear_nests(all: &[Animal], ecology: &mut Ecology, is_here: impl Fn(ChunkPos) -> bool) -> Vec<Head> {
-    let mut heads = Vec::new();
+/// Take the wild eggs from land that isn't `here` out of their nests, which are gone then.
+fn clear_nests(ecology: &mut Ecology, is_here: impl Fn(ChunkPos) -> bool) {
     let left = ecology.nests.extract_if(.., |nest| {
         if !nest.is_wild() || is_here(chunk_of(nest.pos)) {
             return false;
         }
-        let mother = all.iter().find(|a| nest.mother > 0 && a.life.id == nest.mother);
-        let bird = Head { kind: nest.kind, at: nest.pos, herd: mother.and_then(|m| m.herd), grown: 1.0 };
         let (birds, bad) = (nest.birds(), nest.eggs.iter().filter(|egg| !egg.tame && !egg.is_alive()).count());
-        heads.extend(std::iter::repeat_n(bird, birds));
         ecology.tally.note_some(nest.kind, Why::Counted, birds);
         ecology.tally.note_some(nest.kind, Why::Spoiled, bad);
         nest.eggs.retain(|egg| egg.tame);
         nest.eggs.is_empty()
     });
     ecology.old_nests.extend(left.filter_map(|nest| nest.place));
-    heads
 }
 
 /// Every second one of each kind that `goes`.
@@ -635,12 +630,10 @@ fn is_second(goes: impl Fn(Kind) -> bool) -> impl FnMut(Kind) -> bool {
     }
 }
 
-/// All that are real, and how much of a grown one each is: eggs and those that wait for room too.
+/// All that are real, and how much of a grown one each is, with those that wait for room. Eggs are nothing yet.
 fn who_is_real(animals: &Animals, waiting: &[Head]) -> impl Iterator<Item = (Kind, Flat, f32)> {
     let all = animals.all.iter().filter(|a| is_wild(a)).map(Animal::head).chain(waiting.iter().copied());
-    let nests = animals.ecology.nests.iter();
-    let eggs = nests.flat_map(|n| std::iter::repeat_n((n.kind, n.pos, 1.0), n.birds()));
-    all.map(|h| (h.kind, h.at, h.grown)).chain(eggs)
+    all.map(|h| (h.kind, h.at, h.grown))
 }
 
 impl Sim {
@@ -864,11 +857,11 @@ impl Sim {
         }
         // Only on land that just loaded: others came there, which eggs can't.
         let random = &mut self.animals.random;
-        let is_egg = |h: &mut Head| {
+        let has_egg = |h: &&Head| {
             let grows = || regions.grows(fares, h.kind, h.at).unwrap_or(0.0);
             fresh.contains(&chunk_of(h.at)) && random.next() < unhatched(h.kind, grows())
         };
-        let eggs: Vec<_> = waiting.extract_if(.., is_egg).collect();
+        let eggs: Vec<_> = waiting.iter().filter(has_egg).copied().collect();
         if *loading && self.world.is_settled() {
             *loading = false;
             regions.unload_but(|pos| chunks.is_loaded(&pos));
@@ -890,12 +883,11 @@ impl Sim {
         let is_off = |a: &Animal| a.dozes && a.bound.is_some_and(|to| !chunks.is_loaded(&chunk_of(to))) && is_up(a);
         let leaves = |a: &Animal| takes_off(a) || goes_on(a) || is_off(a) || slip_off.contains(&a.tag);
         let is_gone = |a: &mut Animal| is_wild(a) && (!is_here(a.chunk()) || leaves(a));
-        let hatched = clear_nests(&self.animals.all, &mut self.animals.ecology, is_here);
+        clear_nests(&mut self.animals.ecology, is_here);
         let tally = &mut self.animals.ecology.tally;
         let gone = self.animals.all.extract_if(.., is_gone);
         let why = |a: &Animal| if is_here(a.chunk()) { Why::Left } else { Why::Unloaded };
         let gone: Vec<_> = gone.inspect(|a| tally.note(a.kind, why(a))).collect();
-        hatched.into_iter().for_each(|head| regions.leave(head));
         for animal in gone {
             let head = Head { at: animal.bound.unwrap_or(animal.pos.xz()), ..animal.head() };
             if animal.kind.lives_in_caves() && chunks.is_loaded(&chunk_of(head.at)) {
@@ -930,8 +922,6 @@ impl Sim {
             let Animals { all, ecology, .. } = &mut self.animals;
             if ecology.lay_among(all, head.kind, head.at) {
                 ecology.tally.note(head.kind, Why::Found);
-            } else {
-                self.populations.waiting.push(head);
             }
         }
         logs
@@ -1009,8 +999,7 @@ mod tests {
     fn count(sim: &Sim, kind: Kind) -> (f64, usize) {
         let numbers = sim.populations.regions().unwrap().count(number(kind).unwrap());
         let waiting = sim.populations.waiting.iter().filter(|h| h.kind == kind).count();
-        let eggs = sim.animals.ecology.nests.iter().filter(|n| n.kind == kind).map(|n| n.birds()).sum::<usize>();
-        (numbers + waiting as f64, sim.animals.living().filter(|a| a.kind == kind).count() + eggs)
+        (numbers + waiting as f64, sim.animals.living().filter(|a| a.kind == kind).count())
     }
 
     /// Let the land around a place load, and what's far from it unload.
@@ -1368,7 +1357,7 @@ mod tests {
     }
 
     #[test]
-    fn going_away_and_back_neither_adds_birds_nor_loses_any() {
+    fn going_away_and_back_neither_adds_birds_nor_loses_any_and_eggs_and_newborns_are_none_yet() {
         let regions = GOOD_LAND.clone();
         let mut sim = crate::made::sim(1, 3);
         sim.time = 20.5 * DAY;
@@ -1384,7 +1373,7 @@ mod tests {
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         let (laid, real) = (eggs(&sim), count(&sim, Kind::Jay).1);
-        assert!(laid > 0 && laid * 5 < real, "{laid} of {real} are eggs");
+        assert!(laid > 0 && laid * 5 < real, "{laid} eggs of {real}");
         assert!((all(&sim) - 3000.0).abs() < 0.01, "{}", all(&sim));
 
         // One hatches, one is from a tame goose, and another died.
@@ -1397,7 +1386,7 @@ mod tests {
         hatching.eggs.pop();
         let new = Newborn { kind: Kind::Jay, pos: hatching.pos, life: Life { age: 0.0, ..Life::default() }, bed: None };
         sim.bear(&new);
-        assert!((all(&sim) - 3000.0).abs() < 0.01, "{}", all(&sim));
+        assert!((all(&sim) - 3001.0).abs() < 0.01, "{}", all(&sim));
 
         go(&mut sim, x + 2000.0);
         assert_eq!((eggs(&sim), count(&sim, Kind::Jay).1), (0, 0));
@@ -1406,11 +1395,6 @@ mod tests {
         assert_eq!(left, [Kind::Goose], "it waits there");
         go(&mut sim, x);
         assert!(eggs(&sim) > 0 && (all(&sim) - 3000.0).abs() < 0.01, "{}", all(&sim));
-        // Those that are taken are missing.
-        let taken = eggs(&sim);
-        sim.animals.ecology.nests.iter_mut().for_each(|n| n.eggs.clear());
-        go(&mut sim, x + 2000.0);
-        assert!((all(&sim) + taken as f64 - 3000.0).abs() < 0.01, "{}", all(&sim));
     }
 
     #[test]
@@ -1824,7 +1808,7 @@ mod tests {
         let mut killed = vec![0.0; kinds.len()];
         sim.animals.all.retain(|a| {
             let Some(k) = kinds.iter().position(|k| *k == a.kind).filter(|k| killed[*k] < 10.0) else { return true };
-            killed[k] += f64::from(a.kind.counts(&a.life));
+            killed[k] += f64::from(a.kind.grown(&a.life));
             false
         });
         let real = |sim: &Sim| all(sim).into_iter().map(|c| c.1).collect::<Vec<_>>();

@@ -15,6 +15,7 @@ const YOUNG: Life = Life {
     saddled: false,
     hearts: 0.0,
     rested: 0.0,
+    stunted: 0.0,
 };
 const MOTHER: Life = Life {
     age: 40.0,
@@ -27,6 +28,7 @@ const MOTHER: Life = Life {
     saddled: false,
     hearts: 0.0,
     rested: 0.0,
+    stunted: 0.0,
 };
 
 /// A wide floor at this hour, with the player up on a pillar if they're `away`.

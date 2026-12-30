@@ -30,9 +30,9 @@ pub enum Why {
     Tamed,
     /// What becomes of eggs, which aren't among the animals until they've `Hatched`.
     Laid,
-    /// One that `Loaded` is still an egg.
+    /// They were on land that loaded.
     Found,
-    /// Their land isn't loaded anymore, so they're numbers.
+    /// Their land isn't loaded anymore, so they're gone: nothing has grown in them that would count.
     Counted,
     /// They got too cold.
     Spoiled,
@@ -70,7 +70,7 @@ impl Why {
             Self::Unloaded | Self::Left | Self::Tamed => (-1, 0),
             Self::Starved | Self::Aged | Self::Froze | Self::Eaten | Self::Killed => (-1, 0),
             Self::Laid => (0, 1),
-            Self::Found => (-1, 1),
+            Self::Found => (0, 1),
             Self::Counted | Self::Spoiled | Self::Taken => (0, -1),
         }
     }

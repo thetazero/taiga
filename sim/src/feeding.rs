@@ -41,6 +41,12 @@ impl Kind {
         kcal / (real::needs(self) * self.species().endures)
     }
 
+    /// How many kcal of food make it full, of what fills it best: those that hunt may live on plants too.
+    pub(crate) fn takes_to_fill(self) -> f32 {
+        let plants = self.uses_up() / self.filled_by(1.0);
+        if self.species().hunts.is_some() { plants.min(1.0 / self.filled_by_catch(1.0)) } else { plants }
+    }
+
     /// How full it gets at most, where 1 is as much as others eat at once. In caves, what's caught is big and hunters need
     /// little, so they live off the biggest until it's gone. Otherwise they'd waste most of it, and hunt far more than far away.
     pub(crate) fn holds(self) -> f32 {
@@ -50,12 +56,7 @@ impl Kind {
 
     /// How much an animal is worth to whatever catches it, in kcal: as much as if both were only numbers.
     pub(crate) fn worth(self, life: &Life) -> f32 {
-        real::kcal_in(self) * self.counts(life)
-    }
-
-    /// How many of its kind it is. The young are only a part of one, but birds were one already as an egg.
-    pub(crate) fn counts(self, life: &Life) -> f32 {
-        if self.nests().is_some() { 1.0 } else { self.grown(life) }
+        real::kcal_in(self) * self.grown(life)
     }
 
     /// How much of a grown one it is. Of a dragon, which starts out as big as a bear, how many times one that has just hatched.
@@ -94,8 +95,7 @@ mod tests {
         let half = Life { age: grown.age / 2.0, ..grown };
         for kind in Kind::ALL.into_iter().filter(|k| k.is_hunted()) {
             let [young, grown] = [half, grown].map(|life| kind.worth(&life));
-            let of_it = if kind.nests().is_some() { 1.0 } else { 0.5 };
-            assert!(grown > 0.0 && (young / grown - of_it).abs() < 1e-4, "{kind:?}: {young}, {grown}");
+            assert!(grown > 0.0 && (young / grown - 0.5).abs() < 1e-4, "{kind:?}: {young}, {grown}");
         }
     }
 

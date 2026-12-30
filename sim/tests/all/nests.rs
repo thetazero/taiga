@@ -19,6 +19,7 @@ const MOTHER: Life = Life {
     saddled: false,
     hearts: 0.0,
     rested: 0.0,
+    stunted: 0.0,
 };
 
 fn wait(sim: &mut Sim, seconds: u32) {
