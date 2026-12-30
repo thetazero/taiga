@@ -3,7 +3,7 @@
 //!
 //! If the server has a password, it's in `TAIGA_PASSWORD`, as it is for the server.
 //!
-//! `cargo run --release -p taiga-sim --example walkers -- ADDRESS [COUNT]`
+//! `cargo run --release -p taiga-sim --example measure -- walkers ADDRESS [COUNT]`
 
 use std::time::{Duration, Instant};
 use taiga_sim::{Action, Client, Input, Key, Refusal, UNNAMED};
@@ -11,8 +11,8 @@ use taiga_sim::{Action, Client, Input, Key, Refusal, UNNAMED};
 /// How long each frame of theirs takes.
 const FRAME: Duration = Duration::from_millis(16);
 
-fn main() {
-    let mut args = std::env::args().skip(1);
+pub fn main() {
+    let mut args = crate::args();
     let address = args.next().expect("the address of a server comes first");
     let count = args.next().map_or(2, |count| count.parse().expect("how many players is a number"));
     let walkers: Vec<_> = (1..=count)

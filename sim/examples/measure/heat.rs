@@ -7,9 +7,9 @@ use taiga_sim::{Input, LOAD_RADIUS, TICK_RATE, worlds};
 /// Seconds of the world in each line.
 const ROUND: f32 = 30.0;
 
-fn main() -> Result<(), String> {
+pub fn main() -> Result<(), String> {
     const USAGE: &str = "heat SAVE [ROUNDS]";
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let args: Vec<_> = crate::args().collect();
     let path = args.first().ok_or(USAGE)?;
     let rounds: u32 = args.get(1).map_or(Ok(6), |n| n.parse()).map_err(|_| USAGE)?;
     let mut sim = worlds::read(path.as_ref(), LOAD_RADIUS)?;
