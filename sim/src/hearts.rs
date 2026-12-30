@@ -10,16 +10,15 @@ use crate::{Block, Material, Point, Sim, Sound, World};
 use glam::IVec3;
 
 /// Over this, in degrees, it goes dark, and under this it wakes again. A campfire right next to it does it in a few minutes, and two
-/// in one.
+/// sooner.
 const DARKENS: f32 = 20.0;
 const WAKES: f32 = 10.0;
 /// Every how many seconds it makes a miner, more or less, up to so many this near, in blocks.
 const EVERY: f32 = 60.0;
 const MOST: usize = 5;
 const NEAR: f32 = 12.0;
-/// How far from it their bones lie, and how many of them have a helmet.
+/// How far from it their bones lie.
 const DRAWS: i32 = 2;
-const HELMETS: f32 = 0.1;
 
 /// Whether one that's this hot is awake, if it was before or not.
 fn is_awake(was: bool, temperature: f32) -> bool {
@@ -60,9 +59,9 @@ impl Sim {
             }
             let random = |i: i32| hash01(self.world.seed() ^ 0x4EA7 ^ i as u32, p.x ^ self.ticks as i32, p.z);
             if is && makes(self.miners_near(p), random(0), Job::Hearts.seconds()) {
-                let helmet = random(1) < HELMETS;
+                let bones = Block::bones_of(random(1));
                 if let Some(at) = self.place_for_bones(p, random(2)) {
-                    self.world.set(at, if helmet { Block::BonesWithHelmet } else { Block::BoneHeap });
+                    self.world.set(at, bones);
                     self.make_noise(Sound::Creak(Material::Stone), at.as_vec3() + 0.5);
                 }
             }
@@ -80,10 +79,7 @@ impl Sim {
     /// Somewhere next to one where bones can lie, by luck.
     fn place_for_bones(&self, heart: IVec3, luck: f32) -> Option<IVec3> {
         let around = (-DRAWS..=DRAWS).flat_map(|x| (-DRAWS..=DRAWS).map(move |z| heart + IVec3::new(x, 0, z)));
-        let has_room = |p: &IVec3| {
-            self.world.at(p - IVec3::Y).is_some_and(Block::is_level) && self.world.at(*p).is_some_and(Block::has_room)
-        };
-        let free: Vec<_> = around.filter(has_room).collect();
+        let free: Vec<_> = around.filter(|&p| self.world.fits_bones(p)).collect();
         free.get((luck * free.len() as f32) as usize).copied()
     }
 }

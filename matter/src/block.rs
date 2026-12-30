@@ -1023,6 +1023,9 @@ pub const AXLE: f32 = 0.25;
 /// How wide a thin log is.
 pub const THIN_LOG: f32 = 6.0 / 16.0;
 
+/// How many miners still have their helmet, 0 to 1: about two in a mine.
+pub const HELMETS: f32 = 0.1;
+
 /// North, east, south and west.
 pub const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
 
@@ -1575,6 +1578,11 @@ impl Block {
     /// to hold it.
     pub fn is_heart(self) -> bool {
         matches!(self, Block::PaleHeart | Block::DarkHeart)
+    }
+
+    /// The bones of a miner, by luck: few still have their helmet.
+    pub fn bones_of(luck: f32) -> Self {
+        if luck < HELMETS { Block::BonesWithHelmet } else { Block::BoneHeap }
     }
 
     /// Whether a miner rises from it.

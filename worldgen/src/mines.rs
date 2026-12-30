@@ -73,8 +73,6 @@ const WORTH_IT: usize = 12;
 /// How likely each room has so many miners, from none on, and how many wait at the end of a tunnel.
 const GUARDS: [f32; 3] = [0.2, 0.5, 0.3];
 const DIGGERS: usize = 2;
-/// How many of them still have their helmet, 0 to 1: about two in a mine.
-const HELMETS: f32 = 0.1;
 /// How many keep to the smelter, for its metal, and how many nuggets they dropped there, at most.
 const SMELTERS: usize = 3;
 const NUGGETS: usize = 8;
@@ -800,7 +798,7 @@ impl Builder {
 
     /// What's left of a miner, which only seldom has a helmet: there's no other way to get one.
     fn put_miner(&mut self, at: IVec2) -> bool {
-        let bones = if self.random.next() < HELMETS { Block::BonesWithHelmet } else { Block::BoneHeap };
+        let bones = Block::bones_of(self.random.next());
         self.put(at, bones)
     }
 
@@ -990,7 +988,7 @@ mod tests {
         let all: f32 = some().iter().map(|mine| count(mine, Block::is_bone_heap)).sum();
         let helmets: f32 = some().iter().map(|mine| count(mine, |b| b == Block::BonesWithHelmet)).sum();
         assert!(helmets > 0.0 && helmets < all / 4.0, "{helmets} of {all}");
-        assert!((1.5..3.0).contains(&(all / some().len() as f32 * HELMETS)));
+        assert!((1.5..3.0).contains(&(all / some().len() as f32 * taiga_matter::block::HELMETS)));
     }
 
     #[test]

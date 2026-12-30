@@ -122,6 +122,11 @@ impl World {
         self.broken.push((p, bones));
     }
 
+    /// Whether a heap of bones can lie there.
+    pub(crate) fn fits_bones(&self, p: IVec3) -> bool {
+        self.at(p - IVec3::Y).is_some_and(Block::is_level) && self.at(p).is_some_and(Block::has_room)
+    }
+
     pub(crate) fn find_bones(&mut self, pos: ChunkPos, chunk: &Chunk) {
         let bones = chunk.filled().filter(|(_, block)| block.is_bone_heap());
         self.bones.extend(bones.map(|(i, _)| Chunk::cell(pos, i)));
@@ -298,8 +303,7 @@ impl Sim {
     /// Where its bones would lie, if there's room for them. If not, it stays up.
     fn room_for_bones(&self, skeleton: &Animal) -> Option<IVec3> {
         let p = (skeleton.pos + Vec3::Y * 0.1).floor().as_ivec3();
-        let has_floor = self.world.at(p - IVec3::Y).is_some_and(Block::is_level);
-        (has_floor && self.world.at(p).is_some_and(Block::has_room)).then_some(p)
+        self.world.fits_bones(p).then_some(p)
     }
 
     /// Become a heap of bones again.
