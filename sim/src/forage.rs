@@ -297,7 +297,7 @@ impl World {
         for t in around(pos).flat_map(|pos| self.trees_in_chunk(pos)) {
             (t.x, t.z, t.height, t.species as u32).hash(&mut trees);
         }
-        Woods { wooded: wooded_by(living), bark, trees: trees.finish() }
+        Woods { wooded: wooded_by(living as f32), bark, trees: trees.finish() }
     }
 
     /// How much of each there could be, going by its ground and trees as they are now.
@@ -636,7 +636,7 @@ mod tests {
         }
         assert!(stand[0] > 100.0, "{stand:?}");
         // Or there'd be more or less food on trees once someone was there.
-        let wooded = wooded_by(stand[1] as usize) * (SIZE * SIZE / TREE_CELL / TREE_CELL) as f32 / 1500.0;
+        let wooded = wooded_by(stand[1] * (SIZE * SIZE / TREE_CELL / TREE_CELL) as f32 / 1500.0);
         assert!((wooded / (looks / 1500.0) - 1.0).abs() < 0.2, "{wooded}");
         for (i, off) in [0.2, 0.2, 0.3].into_iter().enumerate() {
             assert!(f32::abs(seems[i] / stand[i] - 1.0) < off, "{seems:?} {stand:?}");

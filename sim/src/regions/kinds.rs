@@ -92,6 +92,11 @@ impl Food {
     pub fn is_by_woods(self) -> bool {
         matches!(self, Food::Buds | Food::Nuts | Food::Acorns | Food::Caterpillars | Food::SmallSeeds)
     }
+
+    /// Whether how much there can be of it is known where someone looked at the ground and the trees.
+    pub fn is_learned(self) -> bool {
+        self.is_seen() || self.is_by_woods()
+    }
 }
 
 /// Those by name, about how much of each grows in a year where it grows best, in kcal per square meter, and whether it's in

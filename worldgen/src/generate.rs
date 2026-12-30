@@ -711,10 +711,11 @@ impl Glimpse {
     }
 }
 
-/// How wooded a chunk is where so many living trees stand, as `Glimpse::wooded` has it. That can be a bit more than 1.
-pub fn wooded_by(trees: usize) -> f32 {
-    let cells = (SIZE / TREE_CELL) * (SIZE / TREE_CELL);
-    trees as f32 / (cells as f32 * APART * (1.0 - DEAD))
+/// How wooded a chunk is where so many living trees stand, as `Glimpse::wooded` has it. That can be a bit more than 1, but
+/// trees planted closer together than they are on new land don't add to it.
+pub fn wooded_by(trees: f32) -> f32 {
+    let cells = ((SIZE / TREE_CELL) * (SIZE / TREE_CELL)) as f32;
+    trees.min(cells) / (cells * APART * (1.0 - DEAD))
 }
 
 /// How high the ground of a column is, as in `glimpse`.
@@ -1395,6 +1396,13 @@ pub fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVec3>, Bl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chunk_planted_full_of_trees_is_no_more_wooded_than_new_land_can_be() {
+        let [none, half, most, planted] = [0.0, 8.0, 16.0, 256.0].map(wooded_by);
+        assert!(none == 0.0 && (most / half - 2.0).abs() < 1e-3);
+        assert!(planted == most && (1.0..1.4).contains(&planted), "{planted}");
+    }
 
     #[test]
     fn logs_lie_neither_across_trunks_nor_on_roots() {

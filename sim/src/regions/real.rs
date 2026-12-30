@@ -602,7 +602,7 @@ impl Regions {
 
     /// Whether the ground and the trees of a chunk were looked at for a food: where they bear none, there's none.
     fn is_known_in(&self, pos: ChunkPos, food: Food) -> bool {
-        (food.is_seen() || food.is_by_woods()) && self.is_read(pos)
+        food.is_learned() && self.is_read(pos)
     }
 
     fn left_of(&self, region: usize, pos: ChunkPos, food: Food) -> Option<f32> {

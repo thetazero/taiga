@@ -191,7 +191,7 @@ pub(super) struct Fits {
     guess: Arc<Guess>,
     /// How good a mountain meadow each chunk is, 0 to 1: see `pasture`.
     pub meadow: Arc<dyn Fn(usize) -> f32 + Send + Sync>,
-    /// What's known better, of chunks whose ground was looked at: see `is_learned`.
+    /// What's known better, of chunks whose ground was looked at: see `Food::is_learned`.
     known: HashMap<usize, [f32; FOOD]>,
     /// Another number if any of that was guessed in another way, or if animals like it less or more.
     pub rules: u64,
@@ -201,13 +201,8 @@ pub(super) struct Fits {
 
 type Guess = dyn Fn(usize, bool, Option<f32>) -> [f32; FOOD] + Send + Sync;
 
-/// Whether how much there can be of a food is known where someone looked at the ground and the trees.
-fn is_learned(food: Food) -> bool {
-    food.is_seen() || food.is_by_woods()
-}
-
 pub(super) fn learned() -> impl Iterator<Item = usize> {
-    Food::ALL.into_iter().filter(|food| is_learned(*food)).map(|food| food as usize)
+    Food::ALL.into_iter().filter(|food| food.is_learned()).map(|food| food as usize)
 }
 
 /// Some chunks from all over the world: one in each column of them.
