@@ -262,13 +262,12 @@ mod tests {
     fn a_wolf_that_was_kicked_twice_runs() {
         let mut sim = beside(30.0);
         bitten_by(&mut sim, Kind::Wolf, Vec3::X * 1.2);
-        for _ in 0..2 {
-            let kick = Harm::bite(Biter::of(&sim.animals.all[0], damage(Strike::Kick, 1.0)), Vec3::ZERO);
-            sim.harm(Victim::Animal(1), kick);
-        }
+        let kick = Harm::bite(Biter::of(&sim.animals.all[0], damage(Strike::Kick, 1.0)), Vec3::ZERO);
+        sim.harm(Victim::Animal(1), kick);
+        // The other is the moose's own.
         (0..90).for_each(|_| sim.tick(&Input::default()));
         let [moose, wolf] = &sim.animals.all[..] else { panic!() };
-        assert!(!wolf.is_dead() && wolf.pos.distance(moose.pos) > 5.0);
+        assert!(!wolf.is_dead() && wolf.health < 20.0 && wolf.pos.distance(moose.pos) > 5.0);
     }
 
     #[test]
