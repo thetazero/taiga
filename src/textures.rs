@@ -2510,9 +2510,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             }
         }
         Copper => rough(metal_colors(Metal::Copper)[1], 0.08),
-        CopperIngot => rough(metal_colors(Metal::Copper)[2], 0.02),
-        IronIngot => rough(metal_colors(Metal::Iron)[2], 0.02),
-        SteelIngot => rough(metal_colors(Metal::Steel)[2], 0.02),
+        CopperIngot => rough(metal_colors(Metal::Copper)[2], 0.05),
+        IronIngot => rough(metal_colors(Metal::Iron)[2], 0.05),
+        SteelIngot => rough(metal_colors(Metal::Steel)[2], 0.05),
         Iron => rough(metal_colors(Metal::Iron)[1], 0.08),
         Steel => rough(metal_colors(Metal::Steel)[1], 0.08),
         Titanium => rough(metal_colors(Metal::Titanium)[1], 0.08),

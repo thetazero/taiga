@@ -2,13 +2,13 @@
 
 use crate::shape::Part;
 use crate::{Block, Metal};
-use glam::{IVec2, IVec3};
+use glam::{IVec2, IVec3, Vec2Swizzles};
 
-/// The most in a stack.
-pub const MOST_INGOTS: u8 = ROWS[0] + ROWS[1] + ROWS[2] + ROWS[3];
+/// The most in a stack: that's a whole block of them, and others can go on top.
+pub const MOST_INGOTS: u8 = 4 * IN_LAYER;
 
-/// How many lie beside each other, from the bottom up.
-const ROWS: [u8; 4] = [4, 3, 2, 1];
+/// How many lie beside each other.
+const IN_LAYER: u8 = 3;
 
 /// What can be stacked, in the order that the blocks are in: all metals that there's a way to make ingots of.
 const STACKED: [Metal; 3] = [Metal::Copper, Metal::Iron, Metal::Steel];
@@ -16,7 +16,7 @@ const STACKED: [Metal; 3] = [Metal::Copper, Metal::Iron, Metal::Steel];
 impl Block {
     /// Of what metal a stack of ingots is, and how many there are.
     pub fn ingots(self) -> Option<(Metal, u8)> {
-        let i = self.nth(Block::CopperIngots1, Block::SteelIngots10)?;
+        let i = self.nth(Block::CopperIngots1, Block::SteelIngots12)?;
         Some((STACKED[usize::from(i / MOST_INGOTS)], i % MOST_INGOTS + 1))
     }
 
@@ -38,27 +38,28 @@ pub(crate) fn height(count: u8) -> f32 {
     stack(count).iter().map(|part| part.max.y).fold(0.0, f32::max)
 }
 
-/// So many ingots. Each is its foot, and then its top, which is shorter, as they're cast that way. All of it is on the grid that
-/// blocks are drawn on, with 16 to a side, and each lies across two of those under it.
+/// So many ingots, each layer across the one below. Each is its foot, and then its top, which is narrower and shorter, as they're
+/// cast that way. All of it is on the grid that blocks are drawn on, with 16 to a side.
 pub(crate) fn stack(count: u8) -> Vec<Part> {
-    // How wide and long one is, how far apart they lie, how much shorter its top is at each end, and how high its foot and all
-    // of it are.
-    const SIZE: IVec2 = IVec2::new(3, 12);
-    const APART: i32 = 4;
-    const SLOPES: IVec2 = IVec2::new(0, 1);
-    const FOOT: i32 = 1;
-    const HIGH: i32 = 3;
-    let ingot = |row: usize, i: u8| {
-        let min = IVec2::new(row as i32 * APART / 2 + i32::from(i) * APART, (16 - SIZE.y) / 2);
-        let low = row as i32 * HIGH;
-        [(IVec2::ZERO, 0, FOOT), (SLOPES, FOOT, HIGH)].map(|(inset, from, to)| {
-            let (min, max) = (min + inset, min + SIZE - inset);
-            let at = |p: IVec2, y: i32| IVec3::new(p.x, low + y, p.y).as_vec3() / 16.0;
-            Part::new(at(min, from), at(max, to))
+    // How wide and long one is, how far apart they lie, how much its top is in from each side, and how high its foot and all of
+    // it are.
+    const SIZE: IVec2 = IVec2::new(4, 14);
+    const APART: i32 = 5;
+    const SLOPES: i32 = 1;
+    const FOOT: i32 = 2;
+    const HIGH: i32 = 4;
+    let ingot = |i: u8| {
+        let (layer, along) = (i32::from(i / IN_LAYER), i32::from(i % IN_LAYER));
+        let min = IVec2::new(1 + along * APART, 1);
+        [(0, 0, FOOT), (SLOPES, FOOT, HIGH)].map(|(inset, from, to)| {
+            let at = |p: IVec2, y: i32| {
+                let p = if layer % 2 == 0 { p } else { p.yx() };
+                IVec3::new(p.x, layer * HIGH + y, p.y).as_vec3() / 16.0
+            };
+            Part::new(at(min + inset, from), at(min + SIZE - inset, to))
         })
     };
-    let all = (0..ROWS.len()).flat_map(|row| (0..ROWS[row]).map(move |i| (row, i)));
-    all.take(count.into()).flat_map(|(row, i)| ingot(row, i)).collect()
+    (0..count).flat_map(ingot).collect()
 }
 
 #[cfg(test)]

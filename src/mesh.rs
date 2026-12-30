@@ -1140,8 +1140,8 @@ fn add_rug(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
 /// Their feet are darker than their tops, and each is a bit darker or lighter than those beside it, or a stack would look like one
 /// lump.
 fn add_ingots(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
-    const SHADES: [f32; 3] = [1.0, 0.82, 0.92];
-    const FOOT: f32 = 0.55;
+    const SHADES: [f32; 3] = [1.0, 0.92, 0.96];
+    const FOOT: f32 = 0.72;
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
     let layer = textures::layer(block, 0);
