@@ -1395,7 +1395,7 @@ impl Block {
         match self {
             // Not level with snow around it, which would flicker.
             _ if self.bed().is_some() => 0.53,
-            _ if self.is_low_ice() => f32::from(self.ice_layers().unwrap_or(8)) / 8.0 - 0.01,
+            _ if self.is_low_ice() => f32::from(self.ice_layers().unwrap_or(8)) / 8.0,
             _ => self.snow().map_or(1.0, |(layers, _)| f32::from(layers) / 8.0),
         }
     }
