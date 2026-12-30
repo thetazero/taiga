@@ -12,7 +12,7 @@ use crate::digging::Claws;
 use crate::footing::{self, Spot, Treads, fits};
 use crate::hash::{HashMap, HashSet};
 use crate::heading;
-use crate::overland::{Key, apart};
+use crate::overland::{Key, ShutIn, apart};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::snow::DEEPEST;
@@ -931,7 +931,8 @@ impl World {
     pub(crate) fn are_shut_in(&self, gait: &Gait, all: &[Point]) -> (Vec<bool>, usize) {
         let ground = Ground::new(self, gait);
         let areas: Vec<_> = all.iter().map(|p| ground.treads.area(ground.start(*p, STANDS)?)).collect();
-        let (shut, looked) = self.shut_in(gait, areas.iter().flatten().copied(), MOST_AREAS_FAR);
+        let most = (MOST_AREAS_FAR, MOST_AREAS_FAR);
+        let ShutIn { shut, looked, .. } = self.shut_in(gait, areas.iter().flatten().copied(), most);
         // Who's in the air may still land where there's a way.
         (areas.iter().map(|area| area.is_some_and(|area| shut.contains(&area))).collect(), looked)
     }
@@ -940,8 +941,8 @@ impl World {
     pub(crate) fn pen_around(&self, gait: &Gait, pos: Point) -> (Option<HashSet<Key>>, usize) {
         let ground = Ground::new(self, gait);
         let Some(area) = ground.start(pos, STANDS).and_then(|p| ground.treads.area(p)) else { return (None, 0) };
-        let (pen, looked) = self.shut_in(gait, std::iter::once(area), PEN);
-        (Some(pen).filter(|pen| pen.contains(&area)), looked)
+        let ShutIn { shut, looked, .. } = self.shut_in(gait, std::iter::once(area), (PEN, PEN));
+        (Some(shut).filter(|pen| pen.contains(&area)), looked)
     }
 
     /// Whether one that would turn up here would be shut in, or may be, as too little around it is loaded to tell.
@@ -951,8 +952,9 @@ impl World {
         self.cross(gait, area, |_, _| false, |_, _| 0.0, ROOMY).knows || self.pen_around(gait, pos).0.is_some()
     }
 
-    /// The spots near one that's in a pen from where it could go anywhere.
-    pub(crate) fn beyond(&self, gait: &Gait, pos: Point, pen: &HashSet<Key>) -> PlaceSet<IVec3> {
+    /// The spots near one that's in a pen from where it could go anywhere, so not in the pen next to it, and how many areas
+    /// were looked at.
+    pub(crate) fn beyond(&self, gait: &Gait, pos: Point, pen: &HashSet<Key>) -> (PlaceSet<IVec3>, usize) {
         let treads = Treads::new(self);
         let here = pos.floor().as_ivec3();
         let columns = (-BEYOND..=BEYOND).flat_map(|x| (-BEYOND..=BEYOND).map(move |z| here + IVec3::new(x, 0, z)));
@@ -962,8 +964,8 @@ impl World {
         let spots = columns.flat_map(level);
         let near = spots.filter(|p| (p.y - here.y).abs() <= BEYOND_UP);
         let spots: Vec<_> = near.filter_map(|p| Some((p, treads.area(p)?))).filter(|(_, a)| !pen.contains(a)).collect();
-        let (shut, _) = self.shut_in(gait, spots.iter().map(|spot| spot.1), MOST_AREAS);
-        spots.into_iter().filter(|(_, area)| !shut.contains(area)).map(|(p, _)| p).collect()
+        let ShutIn { open, looked, .. } = self.shut_in(gait, spots.iter().map(|spot| spot.1), (PEN, MOST_AREAS));
+        (spots.into_iter().filter(|(_, area)| open.contains(area)).map(|(p, _)| p).collect(), looked)
     }
 
     /// Where something stands, floats or is about to land: the cell that others go to.

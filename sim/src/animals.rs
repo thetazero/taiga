@@ -2661,7 +2661,11 @@ impl Sim {
             let next_look = self.ticks + LOOKS_FOR_WAY_OUT;
             if let Some(pen) = pen {
                 let at = rat.pos;
-                let goals = || self.world.beyond(&gait, at, &pen);
+                let goals = || {
+                    let (goals, looked) = self.world.beyond(&gait, at, &pen);
+                    self.animals.looks.set(self.animals.looks.get() + looked);
+                    goals
+                };
                 match self.finds_way(rat, Aim::Out, (Through::Soft, false), goals) {
                     Some(true) => rat.digs_out = Some(at.floor().as_ivec3()),
                     Some(false) => rat.looked[Aim::Out as usize] = next_look,
@@ -3632,6 +3636,23 @@ mod tests {
         way.iter().skip(1).for_each(|&p| sim.world.set(p, Block::Air));
         sim.animals.burrows.push(crate::burrows::Burrow::new(Kind::Rat, way.to_vec()));
         way[0]
+    }
+
+    #[test]
+    fn a_rat_does_not_dig_its_way_out_into_the_garden_next_door() {
+        let (mut sim, middle) = garden();
+        // They share a fence, and it's by that.
+        for (x, z) in (3..=7).flat_map(|x| (-3i32..=3).map(move |z| (x, z))) {
+            if x == 7 || z.abs() == 3 {
+                sim.world.set(middle + IVec3::new(x, 0, z), Block::Fence);
+            }
+        }
+        let at = paths::center(middle + IVec3::X * 2);
+        let gait = Animal::at(Kind::Rat, at).gait();
+        let pen = sim.world.pen_around(&gait, at).0.expect("it's shut in");
+        let (goals, _) = sim.world.beyond(&gait, at, &pen);
+        let is_in = |x: i32, z: i32| goals.contains(&(middle + IVec3::new(x, 0, z)));
+        assert!(is_in(0, 5) && !is_in(5, 0) && !is_in(0, 0));
     }
 
     #[test]
