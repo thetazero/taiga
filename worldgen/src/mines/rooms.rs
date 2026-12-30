@@ -484,7 +484,7 @@ fn light_top(blocks: &mut Blocks, room: &Room, x: i32, z: i32) {
 fn fill_dig(blocks: &mut Blocks, room: &Room) {
     for (x, z) in (0..room.size.x).step_by(LAMPS).flat_map(|x| (0..room.size.z).step_by(LAMPS).map(move |z| (x, z))) {
         let off = [blocks.pick(1, 3), blocks.pick(1, 3)];
-        if blocks.is_lucky(0.6) {
+        if blocks.is_lucky(0.8) {
             light_top(blocks, room, (x + off[0]).min(room.size.x - 2), (z + off[1]).min(room.size.z - 2));
         }
     }

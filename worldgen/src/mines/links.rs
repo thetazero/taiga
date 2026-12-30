@@ -140,6 +140,7 @@ fn dig_shaft(blocks: &mut Blocks, from: IVec3, to: IVec3, way: IVec3) {
 /// Frames of wood hold it up, and there are rails.
 fn dig_timbered(blocks: &mut Blocks, link: &Link) {
     hollow(blocks, link, Block::Stone, Block::StoneStairs);
+    widen(blocks, link, 0.85);
     add_frames(blocks, link, 1.0);
     add_rails(blocks, link);
     add_lamps(blocks, link, 0.07);
@@ -163,26 +164,13 @@ fn dig_bricked(blocks: &mut Blocks, link: &Link) {
 /// Hacked through the rock in a hurry, with few props.
 fn dig_rough(blocks: &mut Blocks, link: &Link) {
     hollow(blocks, link, Block::Gravel, Block::StoneStairs);
-    for i in 2..link.path.len().saturating_sub(2) {
-        let (p, side) = (link.path[i], side_of(link.way(i)));
-        for aside in [-HALF - 1, HALF + 1] {
-            if blocks.is_lucky(0.35) {
-                let from = blocks.pick(0, 1);
-                (from..HIGH).for_each(|y| blocks.hollow(p + side * aside + IVec3::Y * y));
-                blocks.wall(p + side * aside + IVec3::Y * (from - 1), Block::Stone);
-            }
-        }
-        if blocks.is_lucky(0.3) {
-            blocks.hollow(p + IVec3::Y * HIGH);
-        }
-    }
+    widen(blocks, link, 0.35);
     add_frames(blocks, link, 0.3);
 }
 
 /// One whose roof came down in the middle: one can still squeeze past.
 fn dig_fallen(blocks: &mut Blocks, link: &Link) {
     hollow(blocks, link, Block::Stone, Block::StoneStairs);
-    add_frames(blocks, link, 0.6);
     // At a corner, or where another way meets this one, it would close it.
     let is_long = |i: &usize| {
         (i.saturating_sub(4)..=i + 4).all(|i| {
@@ -191,8 +179,10 @@ fn dig_fallen(blocks: &mut Blocks, link: &Link) {
         })
     };
     let Some(middle) = (4..link.path.len()).filter(is_long).min_by_key(|i| i.abs_diff(link.path.len() / 2)) else {
-        return;
+        return dig_timbered(blocks, link);
     };
+    widen(blocks, link, 0.5);
+    add_frames(blocks, link, 0.6);
     for i in middle - 3..middle + 3 {
         let (p, side) = (link.path[i], side_of(link.way(i)));
         for aside in 0..=HALF {
@@ -204,6 +194,28 @@ fn dig_fallen(blocks: &mut Blocks, link: &Link) {
                 }
             }
             blocks.hollow(p + side * aside + IVec3::Y * HIGH);
+        }
+    }
+}
+
+/// Cut back this much of the rock beside it and over it, but not where frames go, which stick out then, nor into anything else.
+fn widen(blocks: &mut Blocks, link: &Link, chance: f32) {
+    for i in (2..link.path.len().saturating_sub(2)).filter(|&i| i as i32 % FRAMES != 0 && is_plain(link, i)) {
+        let (p, side) = (link.path[i], side_of(link.way(i)));
+        for out in [side, -side] {
+            let wall = p + out * (HALF + 1);
+            let is_rock =
+                (-1..=HIGH).all(|y| (0..2).all(|k| !blocks.all.contains_key(&(wall + out * k + IVec3::Y * y))));
+            if is_rock && blocks.is_lucky(chance) {
+                let from = i32::from(blocks.is_lucky(0.25));
+                (from..HIGH).for_each(|y| blocks.hollow(wall + IVec3::Y * y));
+                blocks.wall(wall + IVec3::Y * (from - 1), Block::Stone);
+            }
+        }
+        let is_rock =
+            |aside: i32| (0..2).all(|y| !blocks.all.contains_key(&(p + side * aside + IVec3::Y * (HIGH + y))));
+        if (-HALF..=HALF).all(is_rock) && blocks.is_lucky(chance) {
+            (-HALF..=HALF).for_each(|aside| blocks.hollow(p + side * aside + IVec3::Y * HIGH));
         }
     }
 }
