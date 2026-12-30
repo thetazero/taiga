@@ -17,7 +17,7 @@ use taiga_sim::shape::{self, Beam, CROSS, Flap, Hung, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::{FULL, around_block, sixteenths};
-use taiga_sim::{Block, Chunk, ChunkPos, Item, World};
+use taiga_sim::{Block, Chunk, ChunkPos, Item, Metal, World};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -1270,8 +1270,11 @@ pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit
 
 /// A crate or a chest, of its wood or of stone, from the corner of its cell.
 pub fn crate_or_chest(out: &mut Vec<Vertex>, block: Block, light: Lit, place: impl Fn(Vec3) -> Vec3) {
+    if block.is_iron_bound() {
+        return iron_bound(out, block, light, place);
+    }
     let wood = block.wood().unwrap_or_default();
-    let (sides, trim) = if block.is_stone_store() {
+    let (sides, trim) = if block.is_sturdy_store() {
         // Dark enough to tell it from plain stone, also as small as it is in a slot.
         (textures::layer(block, 0), (textures::layer(Block::Slate, 0), 0.6))
     } else {
@@ -1282,6 +1285,68 @@ pub fn crate_or_chest(out: &mut Vec<Vertex>, block: Block, light: Lit, place: im
     } else {
         crate_boxes(out, sides, trim, light, place);
     }
+}
+
+/// The same, of wood with thin iron around it, and rivets in that.
+fn iron_bound(out: &mut Vec<Vertex>, block: Block, light: Lit, place: impl Fn(Vec3) -> Vec3) {
+    // By the light of a torch, that of iron looks like wood.
+    let (wood, iron) = (textures::layer(block, 0), textures::metal(Metal::Steel));
+    let (dark, bright) = (0.38, 0.75);
+    if !block.is_chest() {
+        crate_boxes(out, wood, (iron, dark), light, &place);
+    }
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, by: f32| {
+        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(by), &place);
+    };
+    // A band between two corners on each side, this far out. Those along x are a bit higher, or they'd flicker.
+    let band = |add: &mut dyn FnMut([f32; 3], [f32; 3], u16, f32), from: f32, to: f32, out: f32| {
+        for (near, far) in [(out, out + 0.03), (0.97 - out, 1.0 - out)] {
+            add([0.08, from, near], [0.92, to, far], iron, dark);
+            add([near, from + 0.003, 0.08], [far, to - 0.003, 0.92], iron, dark);
+        }
+    };
+    if !block.is_chest() {
+        for y in [0.1, 0.8] {
+            band(&mut add, y, y + 0.07, 0.022);
+            // Rivets in the posts, which go through the sides.
+            for x in [0.055, 0.915] {
+                add([x, y + 0.02, 0.002], [x + 0.03, y + 0.05, 0.998], iron, bright);
+                add([0.002, y + 0.021, x], [0.998, y + 0.049, x + 0.03], iron, bright);
+            }
+        }
+        return;
+    }
+    // The box, the gap under the lid, and the lid.
+    add([0.05, 0.002, 0.05], [0.95, 0.62, 0.95], wood, 0.9);
+    add([0.08, 0.62, 0.08], [0.92, 0.66, 0.92], iron, 0.1);
+    add([0.03, 0.66, 0.03], [0.97, 0.95, 0.97], wood, 1.0);
+    band(&mut add, 0.004, 0.07, 0.038);
+    band(&mut add, 0.665, 0.73, 0.018);
+    for (x, to_x) in [(0.03, 0.11), (0.89, 0.97)] {
+        for (z, to_z) in [(0.03, 0.11), (0.89, 0.97)] {
+            add([x, 0.0, z], [to_x, 0.615, to_z], iron, dark);
+        }
+    }
+    for (x, to_x) in [(0.012, 0.1), (0.9, 0.988)] {
+        for (z, to_z) in [(0.012, 0.1), (0.9, 0.988)] {
+            add([x, 0.662, z], [to_x, 0.962, to_z], iron, dark);
+        }
+    }
+    // Two straps, with rivets in front, at the back and on top.
+    for x in [0.24, 0.69] {
+        add([x, 0.001, 0.034], [x + 0.07, 0.612, 0.966], iron, dark);
+        add([x, 0.658, 0.014], [x + 0.07, 0.966, 0.986], iron, dark);
+        let (left, right) = (x + 0.02, x + 0.05);
+        for (y, z) in [(0.15, 0.024), (0.47, 0.024), (0.82, 0.004)] {
+            add([left, y, z], [right, y + 0.03, 1.0 - z], iron, bright);
+        }
+        for z in [0.18, 0.485, 0.79] {
+            add([left, 0.9, z], [right, 0.976, z + 0.03], iron, bright);
+        }
+    }
+    // The lock, and its keyhole.
+    add([0.42, 0.48, 0.008], [0.58, 0.74, 0.992], iron, 0.55);
+    add([0.48, 0.54, 0.002], [0.52, 0.62, 0.998], iron, 0.08);
 }
 
 /// A box with a rim around the top: what its sides are of, and then its posts, with how light those are. What's in it
@@ -2372,7 +2437,14 @@ mod tests {
     #[test]
     fn crates_and_chests_do_not_flicker_from_below() {
         let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
-        for block in [Block::Crate, Block::StoneCrate, Block::Chest, Block::StoneChest, Block::OldChest] {
+        for block in [
+            Block::Crate,
+            Block::StoneCrate,
+            Block::IronBoundCrate,
+            Block::Chest,
+            Block::StoneChest,
+            Block::IronBoundChest,
+        ] {
             let mut out = Vec::new();
             crate_or_chest(&mut out, block, lit, |p| p);
             assert_eq!(flicker::find(&out, vec![]), [], "{block:?}");

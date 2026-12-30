@@ -1,4 +1,4 @@
-//! Sleds, for moving crates with what's in them. They glide on snow and ice, and hardly move on bare ground. A player
+//! Sleds, for hauling what's in the crates on them. They glide on snow and ice, and hardly move on bare ground. A player
 //! pulls one by a rope, or ties that to a tame animal, and then takes another rope for the next one. Someone who sits on
 //! a seat at its front drives them: see `teams`.
 //!
@@ -15,7 +15,6 @@ use crate::food::{Batch, Holder, Stored};
 use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::load;
-use crate::paths::center;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::rails::{Rolled, holds, pulls_down};
@@ -109,9 +108,7 @@ const CLIMBS: f32 = 1.3;
 const ON_PACKED: f32 = 0.1;
 const ON_LOOSE: f32 = 0.2;
 const ON_GROUND: f32 = 1.2;
-/// How far it can be from a crate that's loaded onto it.
-const LOADS_FROM: f32 = 4.0;
-/// Seconds to unload a crate, or to take the sled.
+/// Seconds to take off a crate, or to take the sled.
 const UNLOADING: f32 = 0.5;
 /// How deep it's in the water when it floats, in blocks, and how fast it comes up, in blocks per second.
 const UNDER: f32 = 0.06;
@@ -219,10 +216,6 @@ impl Loaded {
             _ => return None,
         };
         Some(Self { stored: None, chest, wood: block.wood()? })
-    }
-
-    fn is_empty(&self) -> bool {
-        self.stored.is_none() && self.chest.as_ref().is_none_or(|chest| chest.is_empty())
     }
 
     /// Some food that's in it.
@@ -1164,8 +1157,7 @@ impl Sim {
         }
     }
 
-    /// Unload what's pointed at: a full crate or chest next to the player. Or take the sled, if it's empty. Returns
-    /// whether that's done.
+    /// Take off what's pointed at, with all that's in it. Or take the sled, if it's empty. Returns whether that's done.
     pub(crate) fn unload(&mut self, i: usize, part: SledPart) -> bool {
         let sled = &self.sleds[i];
         let from = sled.pos + Vec3::Y * 0.6;
@@ -1198,16 +1190,9 @@ impl Sim {
                 }
                 self.drop_item(Item::Block(crate::trains::ENGINE.block()), one, from);
             }
-            SledPart::Crate(n) if sled.crates[n].as_ref().is_some_and(|l| !l.is_empty()) => {
-                let Some(p) = self.spot_by(i) else { return false };
-                if let Some(loaded) = self.sleds[i].crates[n].take() {
-                    self.set_down(p, loaded);
-                }
-                return true;
-            }
             SledPart::Crate(n) => {
                 let Some(loaded) = self.sleds[i].crates[n].take() else { return false };
-                self.drop_item(Item::Block(loaded.block()), one, from);
+                self.spill_loaded(loaded, from);
             }
         }
         self.block_noise(Sound::Break, Block::Crate, from.floor().as_ivec3());
@@ -1226,52 +1211,15 @@ impl Sim {
         if stays { f32::INFINITY } else { UNLOADING }
     }
 
-    /// Where a crate from a sled goes: by the player, but not in the way of the sled.
-    fn spot_by(&self, i: usize) -> Option<IVec3> {
-        let sled = &self.sleds[i];
-        let beside = if sled.kind.couples() { CAR_WIDTH / 2.0 + 0.6 } else { 1.2 };
-        self.spot_by_player(|p| sled.to(center(p)).length() > beside)
-    }
-
-    /// Whether there's room for a crate here, on the ground.
-    pub(crate) fn takes_crate(&self, p: IVec3) -> bool {
-        self.world.at(p).is_some_and(Block::has_room)
-            && self.world.buried(p) < 8
-            && self.world.is_firm(p - IVec3::Y)
-            && self.world.at(p - IVec3::Y).is_some_and(|b| !b.is_thin_snow() && !b.has_step())
-            && !self.is_occupied(p, Block::Crate)
-    }
-
-    /// The nearest sled that a crate could be loaded onto.
-    pub(crate) fn sled_for(&self, crate_at: IVec3) -> Option<usize> {
-        let far = |s: &Sled| s.pos.distance(center(crate_at));
-        let near =
-            self.sleds.iter().enumerate().filter(|(_, s)| s.room().is_some() && far(s) < LOADS_FROM + s.longer());
-        near.min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|(i, _)| i)
-    }
-
-    /// Put a crate or a chest that's in the world on a sled, with what's in it.
-    pub(crate) fn load_sled(&mut self, i: usize, p: IVec3) {
-        let (Some(free), Some(block)) = (self.sleds[i].room(), self.world.at(p)) else { return };
-        self.sleds[i].crates[free] = Some(self.take_up(p, block));
-    }
-
-    /// Take a crate or a chest that's in the world to load it, with what's in it.
-    pub(crate) fn take_up(&mut self, p: IVec3, block: Block) -> Loaded {
-        let chest = self.chests.remove(&p).map(Box::new);
-        let loaded = Loaded { stored: self.crates.remove(&p), chest, wood: block.wood().unwrap_or_default() };
-        self.gather(p, block);
-        self.block_noise(Sound::Place, block, p);
-        loaded
-    }
-
-    /// Put a crate or a chest on the ground, with what's in it.
-    pub(crate) fn set_down(&mut self, p: IVec3, loaded: Loaded) {
-        let block = loaded.block();
-        self.world.set(p, block);
-        self.crates.extend(loaded.stored.map(|s| (p, s)));
-        self.chests.extend(loaded.chest.map(|chest| (p, *chest)));
-        self.block_noise(Sound::Place, block, p);
+    /// Leave a crate or a chest that was on a sled or in a boat lying there, and what was in it.
+    pub(crate) fn spill_loaded(&mut self, loaded: Loaded, from: Point) {
+        self.drop_item(Item::Block(loaded.block()), Batch { rot: 0.0, count: 1 }, from);
+        if let Some(stored) = loaded.stored {
+            self.spill_stored(stored, from);
+        }
+        if let Some(chest) = loaded.chest {
+            self.spill_items(*chest, from);
+        }
     }
 }
 
@@ -1315,26 +1263,6 @@ mod tests {
                 "{friction}"
             );
         }
-    }
-
-    #[test]
-    fn a_full_crate_lands_near_the_player_and_not_against_the_sled() {
-        let mut sim = crate::made::sim(1, 1);
-        let p = IVec3::Y * (crate::made::GROUND + 20);
-        for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
-            sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
-        }
-        let at = |x: i32| (p + IVec3::X * x).as_vec3() + Vec3::new(0.5, GAP, 0.5);
-        sim.sleds.push(Sled::at(at(0), 0.0));
-        for x in [2, 5] {
-            sim.player.pos = at(x).into();
-            let spot = sim.spot_by(0).expect("there's room");
-            assert!(sim.player.pos.distance(center(spot)) < 2.0, "{x}: {spot}");
-            assert!(sim.sleds[0].to(center(spot)).length() > 1.2, "{x}: {spot}");
-        }
-        // Not where the player isn't.
-        sim.player.pos = at(20).into();
-        assert_eq!(sim.spot_by(0), None);
     }
 
     #[test]

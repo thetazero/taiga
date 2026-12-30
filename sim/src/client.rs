@@ -2103,7 +2103,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chest_with_something_in_it_stays_and_an_empty_one_is_dug_out() {
+    fn a_chest_is_dug_out_with_or_without_something_in_it() {
         for full in [true, false] {
             let (mut party, who, at) = digger(Some(0.15));
             party.server.sim.world.set(at, Block::Chest);
@@ -2114,15 +2114,11 @@ mod tests {
             }
             party.play(1.0);
             party.all[who].heard.clear();
-            party.all[who].input = Input { dig: true, ..Input::default() };
-            for _ in 0..90 {
-                party.play(1.0 / 60.0);
-                let is_there = party.all[who].client.world.at(at) == Some(Block::Chest);
-                assert!(is_there || !full, "it doesn't seem to break");
-            }
-            assert_eq!(party.all[who].client.world.at(at) == Some(Block::Chest), full);
-            let breaks = party.all[who].heard.iter().any(|s| matches!(s, Sound::Break(_)));
-            assert!(breaks != full, "that's heard if it does");
+            dig_out(&mut party, who, at);
+            party.play(0.5);
+            assert_eq!(party.server.sim.world.at(at), Some(Block::Air));
+            assert!(party.server.sim.chests.is_empty());
+            assert!(party.all[who].heard.iter().any(|s| matches!(s, Sound::Break(_))), "{full}");
         }
     }
 
@@ -2158,21 +2154,17 @@ mod tests {
     }
 
     #[test]
-    fn who_loads_a_crate_on_a_sled_can_dig_on_once_they_let_go() {
+    fn who_takes_a_sled_can_dig_on_once_they_let_go() {
         let (mut party, who, at) = digger(Some(0.4));
-        party.server.sim.world.set(at, Block::Crate);
-        let mut stored = crate::food::Stored::new(Item::Rock);
-        stored.pile.add(crate::food::Batch { rot: 0.0, count: 3 });
-        party.server.sim.crates.insert(at, stored);
-        party.server.sim.sleds.push(crate::Sled::at(at.as_vec3() + Vec3::new(2.0, 1.0, 0.5), 0.0));
+        party.server.sim.sleds.push(crate::Sled::at(at.as_vec3() + Vec3::new(0.5, 1.0, 0.5), 0.0));
         party.play(2.0);
         party.all[who].input = Input { dig: true, ..Input::default() };
         let from = party.now;
         while !party.all[who].client.hands.is_lifted() {
-            assert!(party.now < from + 5.0, "it's never loaded");
+            assert!(party.now < from + 5.0, "it's never taken");
             party.play(1.0 / 60.0);
         }
-        assert!(party.server.sim.sleds[0].crates[0].is_some());
+        assert!(party.server.sim.sleds.is_empty());
         party.play(0.5);
         assert!(
             party.all[who].client.hands.digging().is_none(),

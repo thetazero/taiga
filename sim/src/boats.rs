@@ -6,7 +6,6 @@ use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::jobs::Job;
 use crate::metal::Tool;
-use crate::paths::center;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::shape::Part;
@@ -88,8 +87,6 @@ const CLIMBS_IN: f32 = 1.3;
 const SEAT_HEIGHT: f32 = 0.31;
 /// How far over it they're still taken along, as they jump.
 const JUMPS: f32 = 2.0;
-/// How far it can be from a crate that's loaded into it, and the player from where one is unloaded.
-const LOADS_FROM: f32 = 4.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Hull {
@@ -1164,10 +1161,7 @@ impl Sim {
                 }
                 let from = boat.place(boat.room_at(s, n)) + Vec3::Y * 0.4;
                 if let Some(Fitting::Crate(loaded)) = boat.sections[s].room[n].take() {
-                    self.drop_item(Item::Block(loaded.block()), Batch { rot: 0.0, count: 1 }, from);
-                    if let Some(stored) = loaded.stored {
-                        self.spill_stored(stored, from);
-                    }
+                    self.spill_loaded(loaded, from);
                 }
             }
         }
@@ -1464,21 +1458,12 @@ impl Sim {
         let s = part.section();
         let boat = &self.boats[i];
         let from = boat.place(Vec3::new(0.0, 0.5, boat.along(s)));
-        let (item, count) = match part {
-            BoatPart::Fitting(s, n) => {
-                if let Some(loaded) = boat.loaded(s, n).filter(|l| l.stored.is_some()).cloned() {
-                    // A full crate goes on the ground.
-                    let Some(p) = self.spot_by_player(|p| !self.boats[i].overlaps(p)) else { return false };
-                    self.boats[i].sections[s].room[n] = None;
-                    self.set_down(p, loaded);
-                    return true;
-                }
-                match self.boats[i].sections[s].room[n].take() {
-                    Some(Fitting::Seat) => (Item::Seat, 1),
-                    Some(Fitting::Crate(loaded)) => (Item::Block(loaded.block()), 1),
-                    None => return false,
-                }
-            }
+        match part {
+            BoatPart::Fitting(s, n) => match self.boats[i].sections[s].room[n].take() {
+                Some(Fitting::Seat) => self.drop_item(Item::Seat, Batch { rot: 0.0, count: 1 }, from),
+                Some(Fitting::Crate(loaded)) => self.spill_loaded(loaded, from),
+                None => return false,
+            },
             _ => {
                 let Some((item, count)) = boat.removable(s) else { return false };
                 let boat = &mut self.boats[i];
@@ -1490,37 +1475,11 @@ impl Sim {
                     Item::Ribs => boat.sections[s].width -= count as usize,
                     _ => boat.sections[s].hull = None,
                 }
-                (item, count)
+                self.drop_item(item, Batch { rot: 0.0, count }, from);
             }
-        };
-        self.drop_item(item, Batch { rot: 0.0, count }, from);
+        }
         self.block_noise(Sound::Break, Block::Planks, from.floor().as_ivec3());
         true
-    }
-
-    /// Where a crate from a boat or a sled goes: on the ground, as close to the player as there's room, where it
-    /// `may_be`.
-    pub(crate) fn spot_by_player(&self, may_be: impl Fn(IVec3) -> bool) -> Option<IVec3> {
-        let middle = self.player.pos.floor().as_ivec3();
-        let around = (-3..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-3..=3).map(move |z| IVec3::new(x, y, z))));
-        let far = |p: &IVec3| self.player.pos.distance(center(*p));
-        let spots = around.map(|d| middle + d).filter(|p| self.takes_crate(*p) && may_be(*p));
-        spots.filter(|p| far(p) < LOADS_FROM).min_by(|a, b| far(a).total_cmp(&far(b)))
-    }
-
-    /// The nearest room in a boat for a crate that's in the world.
-    pub(crate) fn boat_for(&self, crate_at: IVec3) -> Option<(usize, usize, usize)> {
-        let at = center(crate_at);
-        let boats = self.boats.iter().enumerate().filter(|(_, b)| b.is_whole() && b.water < 1.0);
-        let room = boats
-            .flat_map(|(i, b)| b.free_room().map(move |(s, n)| (b.place(b.room_at(s, n)).distance(at), (i, s, n))));
-        room.filter(|r| r.0 < LOADS_FROM).min_by(|a, b| a.0.total_cmp(&b.0)).map(|r| r.1)
-    }
-
-    /// Put a crate that's in the world there, with what's in it.
-    pub(crate) fn load_boat(&mut self, (i, s, n): (usize, usize, usize), p: IVec3) {
-        let Some(block) = self.world.at(p) else { return };
-        self.boats[i].sections[s].room[n] = Some(Fitting::Crate(self.take_up(p, block)));
     }
 }
 
