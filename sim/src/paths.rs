@@ -51,7 +51,7 @@ pub(crate) const LOOKS: u32 = 60;
 pub(crate) const LOOKS_QUICKLY: u32 = 20;
 /// And until the young that can't get to their mother look again, or geese that can't to their place in the flock: many can't
 /// for long, and finding that out takes the most.
-const LOOKS_FOR_OTHERS: u32 = 5 * LOOKS;
+pub(crate) const LOOKS_FOR_OTHERS: u32 = 5 * LOOKS;
 /// And for how long those that need room follow the way they found.
 const LOOKS_FOR_ROOM: u32 = 10 * LOOKS;
 /// How far down they go at once, in blocks.
@@ -967,8 +967,8 @@ fn ways_off(away: Vec3, going: Vec3) -> impl Iterator<Item = Vec3> {
 }
 
 /// How many ticks it takes until one that found no way looks for one again.
-pub(crate) fn gives_up_for(aim: Aim) -> u32 {
-    if matches!(aim, Aim::Mother | Aim::Flock) { LOOKS_FOR_OTHERS } else { LOOKS }
+fn gives_up_for(aim: Aim) -> u32 {
+    if aim == Aim::Mother { LOOKS_FOR_OTHERS } else { LOOKS }
 }
 
 impl Animal {

@@ -420,7 +420,7 @@ impl Animal {
             let far = |p: IVec3| paths::center(p).xz().distance(place);
             // To the end, as looking takes long, and its place is seldom another by then.
             self.pick(world, &gait, Aim::Flock, ticks + in_ticks(SHIFTS), |p, way| -far(p) - 0.3 * way);
-            let waits = if self.is_under_way(Aim::Flock) { paths::LOOKS } else { paths::gives_up_for(Aim::Flock) };
+            let waits = if self.is_under_way(Aim::Flock) { paths::LOOKS } else { paths::LOOKS_FOR_OTHERS };
             // Not all at once.
             self.looked[Aim::Flock as usize] = ticks + waits + (self.habit * waits as f32) as u32;
         }
