@@ -188,7 +188,7 @@ impl Sim {
             return None;
         }
         // The server takes it in once the rod isn't in hand, but that's yet to be told.
-        if self.line.is_some() && self.inventory.held() == Some(Item::FishingRod) {
+        if self.is_fishing() {
             // That only pulls it out.
             self.hands.arm.dig_held = input.dig;
             self.hands.arm.keep_swinging(false);

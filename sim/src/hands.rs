@@ -1015,7 +1015,7 @@ impl Sim {
     /// The first of these that there is comes first.
     fn click(&self, target: Option<Target>, pressed: bool) -> Option<Click> {
         // Any click only pulls that out, and only holds on to a face. See `use_hands`.
-        if self.line.is_some() || self.player.is_on_face() {
+        if self.is_fishing() || self.player.is_on_face() {
             return None;
         }
         if self.hands.arm.guard.holds() && !pressed {

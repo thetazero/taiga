@@ -233,6 +233,21 @@ mod tests {
     }
 
     #[test]
+    fn it_can_be_raised_while_the_line_is_yet_to_be_taken_in() {
+        let raises = |slot: usize| {
+            let mut sim = holding(Some(Item::FishingRod), None);
+            sim.inventory.add(Item::Shield, 1);
+            sim.cast();
+            sim.inventory.select(slot);
+            // As a client does it.
+            (0..30).for_each(|_| drop(sim.arm_now(&HOLDS)));
+            assert!(sim.line.is_some());
+            sim.is_guarding()
+        };
+        assert_eq!([0, 1].map(raises), [false, true]);
+    }
+
+    #[test]
     fn it_does_not_help_against_what_is_not_a_hit() {
         let mut sim = holding(Some(Item::Shield), None);
         hold(&mut sim, &HOLDS, 1.0);
