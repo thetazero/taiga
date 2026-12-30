@@ -474,7 +474,7 @@ pub fn hanging_cones(at: IVec3, around: impl Fn(IVec3) -> Block) -> Vec<Part> {
 fn cones(count: u8, at: IVec3) -> Vec<Part> {
     // The corner of each, in pixels, and whether it lies along x.
     let places =
-        [([2.0, 0.0, 5.0], true), ([9.0, 0.0, 4.0], false), ([4.0, 0.0, 10.0], true), ([6.0, 3.0, 5.0], false)];
+        [([2.0, 0.0, 5.0], true), ([9.0, 0.0, 4.0], false), ([4.0, 0.0, 10.0], true), ([5.0, 3.0, 5.0], false)];
     let cone = |(i, (corner, along_x)): (usize, ([f32; 3], bool))| {
         // Its scales, between its stalk, which is shorter, and its tip: from and to where, and how far that's in from the sides.
         let mut pieces = [(0.0, 1.0, 1.0), (1.0, 4.0, 0.0), (4.0, 6.0, 1.0)];
@@ -897,6 +897,8 @@ fn mound(heap: bool, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let mut parts = Vec::new();
     // Every step is on the one below it.
     let (mut low, mut high, mut bottom) = ([0.0; 2], [16.0f32; 2], 0.0);
+    // Where the corners left out of the one below end.
+    let mut cut = [(0.0f32, 16.0f32); 2];
     for (i, &(wide, top)) in steps.iter().enumerate() {
         let seed = 0xD100 + i as u32 * 8;
         let mut corners = [(0.0, 0.0); 2];
@@ -907,7 +909,10 @@ fn mound(heap: bool, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
             low[axis] = if goes_on[0] { 0.0 } else { (middle[axis] - reach[0]).max(low[axis]) };
             high[axis] = if goes_on[1] { 16.0 } else { (middle[axis] + reach[1]).min(high[axis]) };
             let corner = |goes_on: bool| if goes_on { 0.0 } else { (wide / 3.0).floor() };
-            corners[axis] = (corner(goes_on[0]), corner(goes_on[1]));
+            // At least what's left out below, or pixels would hang in the air there.
+            corners[axis] =
+                (corner(goes_on[0]).max(cut[axis].0 - low[axis]), corner(goes_on[1]).max(high[axis] - cut[axis].1));
+            cut[axis] = (low[axis] + corners[axis].0, high[axis] - corners[axis].1);
         }
         let step = round([low[0], bottom, low[1]], [high[0], top, high[1]], corners);
         // It has no corners to leave out where it goes on.
@@ -1437,6 +1442,42 @@ fn campfire(at: IVec3) -> Vec<Part> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether there's a part right under a pixel.
+    fn is_held(parts: &[Part], x: i32, y: f32, z: i32) -> bool {
+        let p = (Vec3::new(x as f32, 0.0, z as f32) + 0.5) * PIXEL;
+        parts.iter().any(|part| {
+            part.max.y == y && (part.min.x..part.max.x).contains(&p.x) && (part.min.z..part.max.z).contains(&p.z)
+        })
+    }
+
+    /// The pixels at the bottom of a part.
+    fn pixels_of(part: &Part) -> impl Iterator<Item = (i32, i32)> + use<> {
+        let [x, z] = [(part.min.x, part.max.x), (part.min.z, part.max.z)]
+            .map(|(from, to)| (from / PIXEL) as i32..(to / PIXEL) as i32);
+        x.flat_map(move |x| z.clone().map(move |z| (x, z)))
+    }
+
+    #[test]
+    fn no_dirt_of_a_heap_hangs_in_the_air() {
+        for (i, heap) in (0..400).flat_map(|i| [(i, true), (i, false)]) {
+            let next = |side: IVec3| if i % 4 == 0 && side == IVec3::X { Block::Mound } else { Block::Air };
+            let parts = mound(heap, IVec3::new(i, 60, i * 7), next);
+            for part in parts.iter().filter(|part| part.min.y > 0.0) {
+                assert!(pixels_of(part).all(|(x, z)| is_held(&parts, x, part.min.y, z)), "{i} {heap}: {part:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_cone_on_top_lies_on_the_others() {
+        for i in 0..64 {
+            let parts = cones(4, IVec3::new(i, 60, i * 7));
+            let (below, top) = parts.split_at(9);
+            let is_on = |part: &Part| pixels_of(part).any(|(x, z)| is_held(below, x, part.min.y, z));
+            assert!(top.iter().any(is_on), "{i}");
+        }
+    }
 
     #[test]
     fn barley_is_as_high_as_it_looks() {
