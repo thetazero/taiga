@@ -2155,7 +2155,9 @@ impl Sim {
         let mut all = std::mem::take(&mut self.animals.all);
         let (crowd, sees_dragons) = (self.whereabouts(), self.sees_dragons());
         self.tend_kills(&mut all);
-        all.retain(|a| (!a.is_dead() || a.gone_in() > 0.0) && !a.fell_apart);
+        let is_gone = |a: &Animal| a.is_dead() && a.gone_in() <= 0.0;
+        all.iter().filter(|a| a.kind == Kind::Skeleton && is_gone(a)).for_each(|miner| self.leave(miner));
+        all.retain(|a| !is_gone(a) && !a.fell_apart);
         if self.animals.spawning {
             let left = |a: &mut Animal| {
                 a.kind == Kind::IceDragon && !a.is_dead() && crowd.distance(a.pos.xz()) >= sees_dragons
