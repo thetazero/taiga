@@ -555,8 +555,13 @@ fn water_height(blocks: &Padded, p: IVec3, corner: IVec3) -> f32 {
             }
         }
     }
-    sum / count
+    let height = sum / count;
+    // A full cell ends where the next one begins.
+    if height.fract() == 0.0 { height } else { height - UNDER_PIXELS }
 }
+
+/// How much lower than whole pixels water is drawn, or it would flicker where a block that stands in it ends as high.
+const UNDER_PIXELS: f32 = 0.004;
 
 /// Whether what's right over a cell of water doesn't touch it everywhere, so that its surface shows between them.
 fn has_gap_over(blocks: &Padded, p: IVec3) -> bool {
@@ -577,8 +582,13 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     let start = mesh.solid.len();
     add_bare(mesh, blocks, chunk, p, block, buried);
+    let snow = f32::from(buried) / 8.0;
+    if block.is_low_ice() && snow == block.height() {
+        // Its top is the snow's.
+        remove_faces_at(&mut mesh.solid, start, p.y as f32 + snow);
+    }
     if buried > 0 && is_cut_off(block) {
-        cut_off_below(&mut mesh.solid, start, p.y as f32 + f32::from(buried) / 8.0);
+        cut_off_below(&mut mesh.solid, start, p.y as f32 + snow);
     }
 }
 
@@ -586,6 +596,14 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
 /// tilted can't be cut off level.
 fn is_cut_off(block: Block) -> bool {
     !block.is_low_ice() && !block.is_plant() && block.rails().is_none() && block.torch().is_none()
+}
+
+/// Leave out level faces at a height, of those from `start` on.
+fn remove_faces_at(faces: &mut Vec<Vertex>, start: usize, height: f32) {
+    let kept: Vec<_> =
+        faces[start..].chunks(4).filter(|f| f.iter().any(|v| v.pos[1] != height)).flatten().copied().collect();
+    faces.truncate(start);
+    faces.extend(kept);
 }
 
 /// Leave out what's in snow or ice up to a height, of the faces from `start` on. Where it's as wide as that, or ends as high,
@@ -926,7 +944,7 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
     // Only what's above low ice, which is as wide: their sides would flicker.
     let around = blocks.get(p);
     let bottom = if around.is_low_ice() { around.height() } else { 0.0 };
-    if height <= bottom {
+    if height < bottom {
         return;
     }
     let half = Vec3::new(0.5, (height - bottom) / 2.0, 0.5);
@@ -935,7 +953,8 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
         let next = p + out;
         let front = blocks.get(next);
         let hidden = front.is_opaque() || (front.is_thin_snow() && front.height() >= height);
-        if out == IVec3::NEG_Y || (out != IVec3::Y && hidden) {
+        // Where it's just as high as the ice, only its top is seen.
+        if out == IVec3::NEG_Y || (out != IVec3::Y && (hidden || height == bottom)) {
             continue;
         }
         let lit = if out == IVec3::Y && height < 1.0 { p } else { next };
@@ -2011,6 +2030,18 @@ mod tests {
     }
 
     #[test]
+    fn snow_as_high_as_the_ice_it_is_on_is_seen() {
+        for layers in 1..=7 {
+            let ice = shapes().find(|b| b.is_low_ice() && b.ice_layers() == Some(layers)).unwrap();
+            let top = P.y as f32 + ice.height();
+            let faces = drawn(ice, &[], layers);
+            let tops = faces.chunks(4).filter(|face| face.iter().all(|v| v.pos[1] == top));
+            let snow = textures::layer(Block::of_snow(layers), 1);
+            assert_eq!(tops.map(|face| face[0].layer()).collect::<Vec<_>>(), [snow], "{ice:?}");
+        }
+    }
+
+    #[test]
     fn blocks_are_on_the_grid_and_their_boxes_only_meet() {
         let mut failed = Vec::new();
         for block in shapes().filter(|&b| !is_off_grid(b)) {
@@ -2293,7 +2324,7 @@ mod tests {
             faces.filter(is_there).map(|face| face[0].y).collect::<Vec<_>>()
         };
         let surfaces = |stone, fill| surfaces_around(None, stone, fill);
-        let open = TOP as f32 + FULL;
+        let open = TOP as f32 + FULL - UNDER_PIXELS;
         assert_eq!(surfaces(TOP + 5..=TOP + 5, None), [open]);
         assert_eq!(surfaces(TOP + 1..=TOP + 1, None), [open]);
         // It touches the stone, and would flicker.
@@ -2302,10 +2333,13 @@ mod tests {
         assert_eq!(surfaces(TOP - 1..=TOP - 1, None), [open]);
         assert_eq!(surfaces(TOP - 1..=TOP - 1, Some(16)), [open]);
         // It sank, and there's air between them.
-        assert_eq!(surfaces(TOP - 1..=TOP - 1, Some(4)), [TOP as f32 - 1.75, open]);
+        assert_eq!(surfaces(TOP - 1..=TOP - 1, Some(4)), [TOP as f32 - 1.75 - UNDER_PIXELS, open]);
         // The same with a fence in the water, where it's always known how full that is.
         assert_eq!(surfaces_around(Some(Block::Fence), TOP - 1..=TOP - 1, Some(14)), [open]);
-        assert_eq!(surfaces_around(Some(Block::Fence), TOP - 1..=TOP - 1, Some(4)), [TOP as f32 - 1.75, open]);
+        assert_eq!(
+            surfaces_around(Some(Block::Fence), TOP - 1..=TOP - 1, Some(4)),
+            [TOP as f32 - 1.75 - UNDER_PIXELS, open]
+        );
         assert_eq!(surfaces_around(Some(Block::Fence), TOP + 1..=TOP + 1, Some(14)), [open]);
     }
 
