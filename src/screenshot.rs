@@ -216,6 +216,8 @@ pub struct Options {
     animals_hearts: Option<f32>,
     /// Whether grown moose are tame, and have a saddle on.
     animals_saddled: bool,
+    /// Which of the friends owns those, from 1. Then they're tame.
+    animals_owned: Option<u128>,
     /// What those are called, in order. Then they're tame.
     animals_named: Vec<String>,
     /// The log that those have in their mouths.
@@ -428,6 +430,7 @@ impl Options {
                 "--animals-saddled" => options.animals_saddled = value == "true",
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
                 "--animals-shorn" => options.animals_shorn = Some(value.parse().ok()?),
+                "--animals-owned" => options.animals_owned = Some(value.parse().ok()?),
                 "--animals-named" => options.animals_named = value.split(',').map(Into::into).collect(),
                 "--animals-hearts" => options.animals_hearts = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
@@ -1133,6 +1136,9 @@ pub fn take(options: &mut Options) {
         }
         if let Some(shorn) = options.animals_shorn {
             (animal.life.tame, animal.life.shorn) = (true, if *young { 0.0 } else { shorn });
+        }
+        if let Some(owner) = options.animals_owned {
+            (animal.life.tame, animal.life.owner) = (true, Some(PlayerId(owner)));
         }
         let is_ridden = kind == Kind::Moose && !*young && health > 0.0;
         if is_ridden && (options.animals_saddled || options.animals_ridden.is_some()) {
