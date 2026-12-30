@@ -2024,7 +2024,11 @@ mod tests {
         assert_eq!((sim.world.at(top.front), sim.inventory.count(iron)), (Some(one), 1));
         (0..=MOST_INGOTS).for_each(|_| sim.place(one, stack));
         assert_eq!(sim.world.at(top.front), Block::of_ingots(Metal::Copper, MOST_INGOTS));
-        assert_eq!((sim.world.at(stack.front), sim.inventory.count(copper)), (Some(one), 1), "on top of a full one");
+        assert_eq!(
+            (sim.world.at(stack.front), sim.inventory.count(copper)),
+            (Block::of_ingots(Metal::Copper, 2), 0),
+            "on top of a full one"
+        );
     }
 
     #[test]

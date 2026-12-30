@@ -46,7 +46,7 @@ pub(crate) fn stack(count: u8) -> Vec<Part> {
     const SIZE: IVec2 = IVec2::new(4, 14);
     const APART: i32 = 5;
     const SLOPES: i32 = 1;
-    const FOOT: i32 = 2;
+    const FOOT: i32 = 3;
     const HIGH: i32 = 4;
     let ingot = |i: u8| {
         let (layer, along) = (i32::from(i / IN_LAYER), i32::from(i % IN_LAYER));
