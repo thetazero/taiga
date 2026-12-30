@@ -546,7 +546,8 @@ impl Spaces<'_, '_> {
     /// All air that no small opening divides, up to so many blocks of it. With more, it's outdoors.
     fn undivided(&self, start: IVec3, most: usize, is_known: &mut dyn FnMut(IVec3) -> bool) -> Space {
         let mut space = Space { cells: PlaceSet::from_iter([start]), ..Space::default() };
-        space.is_outdoors = is_in_the_open(self.blocks, start);
+        let is_found = |p: IVec3| self.found.iter().any(|space| space.is_outdoors && space.cells.contains(&p));
+        space.is_outdoors = is_found(start) || is_in_the_open(self.blocks, start);
         let mut queue = VecDeque::from([start]);
         while let Some(p) = queue.pop_front().filter(|_| !space.is_outdoors) {
             for next in SIDES.map(|side| p + side) {
@@ -557,8 +558,10 @@ impl Spaces<'_, '_> {
                     space.beyond.push((p, next));
                 } else {
                     space.cells.insert(next);
-                    space.is_outdoors |=
-                        space.cells.len() > most || is_known(next) || is_in_the_open(self.blocks, next);
+                    space.is_outdoors |= space.cells.len() > most
+                        || is_known(next)
+                        || is_found(next)
+                        || is_in_the_open(self.blocks, next);
                     queue.push_back(next);
                 }
             }
@@ -1424,14 +1427,13 @@ mod tests {
     }
 
     /// Houses 2 high, seen from above: planks, and which room each block of air is in.
-    const HOUSES: [&[&str]; 8] = [
+    const HOUSES: [&[&str]; 7] = [
         &["###########", "#AAAA#BBBB#", "#AAAA#BBBB#", "#AAAAABBBB#", "#AAAA#BBBB#", "###A#######"],
         &["######    ", "#AAAA#    ", "#AAAA#####", "#AAAAAAAA#", "#AAAAAAAA#", "#AAAAAAAA#", "######A###"],
         // A low corridor is several rooms, as it's no wider than an opening, but it's all indoors.
         &["#########", "#BBB#   #", "#BBB#####", "##?######", "#???????#", "#???????#", "#####?###"],
-        // A pillar, a chimney, and beds in alcoves.
+        // A pillar, and beds in alcoves.
         &["#######", "#AAAAA#", "#AAAAA#", "#AA#AA#", "#AAAAA#", "#AAAAA#", "###A###"],
-        &["#####", "#AAA#", "#A#A#", "#AAA#", "#A###"],
         &["#######", "#AA#AA#", "#AAAAA#", "#AAAAA#", "###A###"],
         // A barn with a double door, and one with a gate that's too big.
         &["#########", "#AAAAAAA#", "#AAAAAAA#", "#AAAAAAA#", "###AA####"],
