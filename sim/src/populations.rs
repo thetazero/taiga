@@ -1930,6 +1930,7 @@ mod tests {
     /// it, and if `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the
     /// numbers, and how much is `really` there of what the ground bears. `beside` is what's left where the same regions
     /// aren't loaded. With `CAVE=1` it's around the nearest cave, and with `HERD=sheep` where their nearest herd is.
+    /// With `ROW=20`, it's in that row of squares, where the most hares live.
     /// `FROM` is the day it starts on. Lines with `count` are how many of a kind there are then, and eggs. `HUNTERS` is
     /// how many of each kind that hunts are put there at first, as there are few. Lines with `full` are how many of
     /// those there are then, and of those that graze in herds, and how full they are, on average.
@@ -1982,6 +1983,14 @@ mod tests {
             let (size, at) = near.expect("there's a herd of them");
             println!("{size} {name} at {at:?}");
             (sim.player.pos.x, sim.player.pos.z) = (at.x, at.z);
+        }
+        if let Some(row) = env("ROW") {
+            let z = row.parse::<i32>().unwrap() * crate::regions::SIDE;
+            let hares = number(Kind::Hare).unwrap();
+            let most = |x: &i32| nobody.would_be_in(hares, ChunkPos::new(*x, z).within(radius).into_iter());
+            let x = (0..CHUNKS).step_by(16).max_by(|a, b| most(a).total_cmp(&most(b))).unwrap();
+            println!("chunk {x} {z}, {:.0} hares", most(&x));
+            (sim.player.pos.x, sim.player.pos.z) = (((x * SIZE) as f32).into(), ((z * SIZE) as f32).into());
         }
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
