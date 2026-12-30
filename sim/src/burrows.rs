@@ -574,6 +574,15 @@ impl Sim {
         dug == Dug::Through
     }
 
+    /// Let the tunnel that one has just dug cave in, but not on anyone.
+    pub(crate) fn close_tunnel(&mut self, animal: &Animal) {
+        let here = cell(animal.pos);
+        let is_its = |b: &Burrow| b.kind == animal.kind && b.goes_on(here);
+        if let Some(i) = self.animals.burrows.iter().position(is_its) {
+            self.cave_in(i);
+        }
+    }
+
     /// Take away what's in a cell for a tunnel. If it's a new one, it starts at `from`.
     fn dig_tunnel(&mut self, kind: Kind, from: IVec3, p: IVec3) {
         let all = &mut self.animals.burrows;
@@ -659,7 +668,7 @@ impl Sim {
             return Some((start, bed.into()));
         }
         // Nor in a fenced garden: it would be shut in there.
-        if self.world.pen_around(&Animal::at(kind, pos).gait(), center(start)).0.is_some() {
+        if self.world.may_be_shut_in(&Animal::at(kind, pos).gait(), center(start)) {
             return None;
         }
         // Not if something was built in there.

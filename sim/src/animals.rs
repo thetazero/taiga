@@ -555,6 +555,8 @@ pub struct Animal {
     pub(crate) route: Option<Route>,
     pub(crate) looked: [u32; AIMS],
     pub(crate) hops: bool,
+    #[serde(skip)]
+    way_out: WayOut,
     /// The crate that a tame one that's very hungry is on its way to from far off.
     #[serde(skip)]
     pub(crate) store: Option<IVec3>,
@@ -715,8 +717,15 @@ fn decides(habit: f32, ticks: u32) -> bool {
     is_turn(habit, ticks, DECIDES)
 }
 
-/// What `Animal::looked` has for `Aim::Out` once a rat is through, and walks the rest of its way out: a tick that's over.
-const WALKS_OUT: u32 = 1;
+/// How far a rat is that digs out of where it's shut in.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub(crate) enum WayOut {
+    #[default]
+    None,
+    Digs,
+    /// It's through, and only has to walk the rest.
+    Walks,
+}
 
 /// What an animal goes on with until it decides again.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -2662,14 +2671,21 @@ impl Sim {
             if let Some(pen) = pen {
                 let at = rat.pos;
                 let goals = || self.world.beyond(&gait, at, &pen);
-                if self.finds_way(rat, Aim::Out, (Through::Soft, false), goals) == Some(false) {
-                    rat.looked[Aim::Out as usize] = next_look;
+                match self.finds_way(rat, Aim::Out, (Through::Soft, false), goals) {
+                    Some(true) => rat.way_out = WayOut::Digs,
+                    Some(false) => rat.looked[Aim::Out as usize] = next_look,
+                    None => {}
                 }
-            } else if rat.is_under_way(Aim::Out) && rat.looked[Aim::Out as usize] != WALKS_OUT {
-                // It's through, and only has to walk the rest, but not for longer, as something may get in its way.
+            } else if rat.is_under_way(Aim::Out) && rat.way_out == WayOut::Digs {
+                // Not for longer, as something may get in its way.
                 rat.go_on_until(self.ticks + 3 * LOOKS);
-                rat.looked[Aim::Out as usize] = WALKS_OUT;
+                rat.way_out = WayOut::Walks;
             } else {
+                if rat.way_out != WayOut::None {
+                    // Others would get in by its tunnel, and be shut in there later.
+                    self.close_tunnel(rat);
+                    rat.way_out = WayOut::None;
+                }
                 if rat.is_under_way(Aim::Out) {
                     rat.route = None;
                 }
@@ -3276,7 +3292,7 @@ impl Sim {
             return None;
         }
         // Nor do any get into a fenced garden, or out of it, that walk.
-        if !kind.swims() && !kind.flies() && self.world.pen_around(&animal.gait(), pos).0.is_some() {
+        if !kind.swims() && !kind.flies() && self.world.may_be_shut_in(&animal.gait(), pos) {
             return None;
         }
         // It's been in its burrow for a while.
@@ -3568,6 +3584,11 @@ mod tests {
     fn garden() -> (Sim, IVec3) {
         let mut sim = made::sim(1, 1);
         let middle = sim.player.pos.floor().as_ivec3();
+        fence_in(&mut sim, middle);
+        (sim, middle)
+    }
+
+    fn fence_in(sim: &mut Sim, middle: IVec3) {
         for (x, z) in (-7..=7).flat_map(|x| (-7..=7).map(move |z| (x, z))) {
             (-4..0).for_each(|y| sim.world.set(middle + IVec3::new(x, y, z), Block::Dirt));
             (0..6).for_each(|y| sim.world.set(middle + IVec3::new(x, y, z), Block::Air));
@@ -3575,7 +3596,6 @@ mod tests {
                 sim.world.set(middle + IVec3::new(x, 0, z), Block::Fence);
             }
         }
-        (sim, middle)
     }
 
     #[test]
@@ -3588,6 +3608,24 @@ mod tests {
         for kind in [Kind::Rat, Kind::Hare] {
             assert_eq!([0, 2, 5].map(|x| turns_up(kind, x)), [false, false, true], "{kind:?}");
         }
+    }
+
+    #[test]
+    fn none_turn_up_in_a_garden_of_which_only_half_is_loaded() {
+        let mut sim = made::sim(1, 1);
+        while !sim.world.is_settled() {
+            sim.stream();
+        }
+        let here = sim.player.pos.floor().as_ivec3();
+        let is_loaded = |x: &i32| sim.world.is_loaded_at((here + IVec3::X * *x).xz());
+        let last = (0..).take_while(is_loaded).last().unwrap();
+        let middle = here + IVec3::X * last;
+        fence_in(&mut sim, middle);
+        let mut turns_up = |x: i32| {
+            let at = paths::center(middle + IVec3::X * x);
+            sim.give_place(&Animal::at(Kind::Hare, at), at.xz()).is_some()
+        };
+        assert_eq!([-1, -5].map(&mut turns_up), [false, true]);
     }
 
     #[test]
@@ -3634,6 +3672,21 @@ mod tests {
                 off.abs().max_element() > 3.6
             });
             assert_eq!(left, gets_out, "{floor:?} {has_burrow}");
+            if gets_out && !has_burrow {
+                let is_whole = |sim: &Sim| {
+                    let floor = (-7..=7).flat_map(|x| (-7..=7).map(move |z| middle + IVec3::new(x, -1, z)));
+                    floor.clone().all(|p| sim.world.at(p).is_some_and(Block::is_solid))
+                };
+                assert!(!is_whole(&sim));
+                let closes = (0..60 * 20).any(|_| {
+                    sim.vitals = Default::default();
+                    // Nothing caves in near them.
+                    sim.player.pos = paths::center(middle) + Vec3::Y * 40.0;
+                    sim.tick(&Input::default());
+                    is_whole(&sim)
+                });
+                assert!(closes, "nobody else gets in by its tunnel");
+            }
             assert_eq!(sim.world.at(middle + IVec3::X * 3), Some(Block::Fence));
         }
     }

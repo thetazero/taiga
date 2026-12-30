@@ -57,6 +57,9 @@ const LOOKS_FOR_ROOM: u32 = 10 * LOOKS;
 pub(crate) const LOOKS_FOR_WAY_OUT: u32 = 10 * LOOKS;
 /// How many areas one gets to at most where it's shut in, or it has room enough there.
 const PEN: usize = 100;
+/// If one gets to fewer than this, nobody can tell yet, even if some of them are where loaded land ends: that may be one half
+/// of a garden.
+const ROOMY: usize = 8;
 /// How far off a rat looks for the other side of what shuts it in, in blocks.
 const BEYOND: i32 = 8;
 /// How far down they go at once, in blocks.
@@ -937,6 +940,13 @@ impl World {
         let Some(area) = ground.start(pos, STANDS).and_then(|p| ground.treads.area(p)) else { return (None, 0) };
         let (pen, looked) = self.shut_in(gait, std::iter::once(area), PEN);
         (Some(pen).filter(|pen| pen.contains(&area)), looked)
+    }
+
+    /// Whether one that would turn up here would be shut in, or may be, as too little around it is loaded to tell.
+    pub(crate) fn may_be_shut_in(&self, gait: &Gait, pos: Point) -> bool {
+        let ground = Ground::new(self, gait);
+        let Some(area) = ground.start(pos, STANDS).and_then(|p| ground.treads.area(p)) else { return false };
+        self.cross(gait, area, |_, _| false, |_, _| 0.0, ROOMY).knows || self.pen_around(gait, pos).0.is_some()
     }
 
     /// The spots near one that's in a pen from where it could go anywhere.
