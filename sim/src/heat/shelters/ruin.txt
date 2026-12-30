@@ -1,0 +1,9 @@
+# A stone house that lost one of its walls and half of its roof.
+origin -1202,50,35
+clear-trees 0,0,8
+fill -4,0,-4 4,5,4 air
+walls -2,0,-2 2,2,2 stone
+fill -2,3,-2 2,3,2 stone
+fill 0,3,-2 2,3,2 air
+fill 2,0,-2 2,2,1 air
+# Inside: -1202,50,35

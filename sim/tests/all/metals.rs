@@ -25,7 +25,8 @@ fn there_is_everything_but_steel_ore_and_nuggets() {
         assert_eq!(metal.ore().is_some_and(Block::is_ore), found);
         assert_eq!(Item::metals().any(|i| i == Item::Nugget(metal)), found);
     }
-    assert_eq!(Item::metals().count(), 4 + 5 + Metal::ALL.len() * Tool::ALL.len() + 5);
+    // Nuggets, ingots, tools, armor and shields.
+    assert_eq!(Item::metals().count(), 4 + 5 + Metal::ALL.len() * Tool::ALL.len() + 5 + 5);
     for item in Item::metals() {
         assert_eq!(Item::named(item.name()), Some(item));
         assert!(item.weight() > 0.0 && item.fuel().is_none());

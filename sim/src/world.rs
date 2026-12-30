@@ -15,6 +15,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::heat::{Far, Ground, Water};
 use crate::ice::Melting;
 use crate::land::{Land, LandNews, Made};
+use crate::pace::Pace;
 use crate::places::{PlaceSet, Places};
 use crate::saplings::Growing;
 use crate::skies::Skies;
@@ -44,6 +45,8 @@ pub struct World {
     pub(crate) turnover: u64,
     /// Wait for what other threads do, so that what happens doesn't depend on how fast they are. For tests.
     pub waits: bool,
+    /// How many chunks may catch up in a tick.
+    pub(crate) pace: Pace,
     /// Everywhere a block was changed.
     log: Log,
     /// Layers of loose snow around things that stand in it. Kept for all chunks there are.
@@ -158,6 +161,7 @@ const _: fn(World) = |world| {
         turnover: _,
         stirred: _,
         waits: _,
+        pace: _,
         start: _,
         snowed: _,
         unslid: _,
@@ -276,6 +280,7 @@ impl World {
             chunks,
             turnover: 0,
             waits: false,
+            pace: Pace::default(),
             log: Log::default(),
             buried: ByChunk::default(),
             stirred: HashMap::default(),

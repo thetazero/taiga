@@ -280,6 +280,8 @@ taiga_chunks::saved! {
         looks: Vec<u32>,
         /// Whether the land only feeds half as many as it did in older versions of the game: see `Sim::halve_animals`.
         halved: bool,
+        /// The same of the kinds in `populations::NOW_HALF`, which it feeds half as many of again.
+        halved_small: bool,
     }
     /// The regions in one of the squares that the world is split into, and where animals can go there. Chunks are by their
     /// place in it: in rows from the north.

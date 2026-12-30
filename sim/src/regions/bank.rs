@@ -3,7 +3,7 @@
 //! lodge, and nothing else: see `lodges`. As a pile's land loads, its beavers' share of the number becomes whole blocks, and
 //! as it unloads, all blocks that are there by then go back to it.
 
-use super::kinds::{BEAVER, GETS, KINDS};
+use super::kinds::{BEAVER, KINDS};
 use super::{BAND, BANDS, Region, Regions, STEP};
 use crate::Flat;
 use crate::animals::Kind;
@@ -16,7 +16,7 @@ pub(crate) const STORES: f32 = 2.3;
 
 /// How many kcal those that are only numbers get out of a block: it feeds them for as many days as real ones.
 fn worth() -> f32 {
-    BRANCHES_FEED * Kind::Beaver.species().efficiency * GETS
+    BRANCHES_FEED * Kind::Beaver.species().efficiency * KINDS[BEAVER].gets
 }
 
 /// What becomes of so much food that beavers found, if they need this much: how much of it they eat, or more if they eat from
