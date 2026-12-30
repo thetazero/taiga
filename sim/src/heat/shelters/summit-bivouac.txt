@@ -4,7 +4,4 @@ fill -3,0,-3 3,3,3 air
 walls -1,0,-2 1,0,1 stone
 fill -1,1,-2 1,1,1 stone brick slab
 fill 0,0,1 0,0,1 spruce trapdoor
-# Where one would be in it, and what to keep.
-origin -121,204,248
-wait 3
-export -16,-8,-16 16,12,16 summit-bivouac.schematic
+# Inside: -121,204,248

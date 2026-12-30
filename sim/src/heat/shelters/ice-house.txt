@@ -5,7 +5,4 @@ fill -3,0,-3 3,4,3 air
 walls -2,0,-2 2,1,2 block of ice
 fill -2,2,-2 2,2,2 block of ice
 door 0,0,2
-# Where one would be in it, and what to keep.
-origin 984,49,-9990
-wait 3
-export -16,-8,-16 16,12,16 ice-house.schematic
+# Inside: 984,49,-9990

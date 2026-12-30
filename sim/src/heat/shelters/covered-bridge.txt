@@ -6,7 +6,4 @@ fill -6,-1,-2 6,-1,2 pine planks
 fill -6,0,-2 6,2,-2 pine planks
 fill -6,0,2 6,2,2 pine planks
 fill -6,3,-2 6,3,2 pine planks
-# Where one would be in it, and what to keep.
-origin 599,76,-3848
-wait 3
-export -16,-8,-16 16,12,16 covered-bridge.schematic
+# Inside: 599,76,-3848

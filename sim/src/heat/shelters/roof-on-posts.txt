@@ -7,7 +7,4 @@ fill 2,0,-2 2,2,-2 birch log
 fill -2,0,2 -2,2,2 birch log
 fill 2,0,2 2,2,2 birch log
 fill -2,3,-2 2,3,2 birch planks
-# Where one would be in it, and what to keep.
-origin 1073,54,755
-wait 3
-export -16,-8,-16 16,12,16 roof-on-posts.schematic
+# Inside: 1073,54,755

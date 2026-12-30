@@ -8,7 +8,4 @@ fill -1,0,3 2,0,3 pine log along x
 fill -2,0,0 -2,2,1 pine leaves
 fill -2,0,2 -2,1,2 pine leaves
 fill 3,0,2 3,0,2 pine leaves
-# Where one would be in it, and what to keep.
-origin -1493,57,-223
-wait 3
-export -16,-8,-16 16,12,16 boulder-lean-to.schematic
+# Inside: -1493,57,-223

@@ -6,7 +6,4 @@ walls -2,0,-2 2,2,2 stone
 fill -2,3,-2 2,3,2 stone
 fill 0,3,-2 2,3,2 air
 fill 2,0,-2 2,2,1 air
-# Where one would be in it, and what to keep.
-origin -1202,50,35
-wait 3
-export -16,-8,-16 16,12,16 ruin.schematic
+# Inside: -1202,50,35

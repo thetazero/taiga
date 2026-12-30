@@ -4,7 +4,4 @@ clear-trees 0,0,8
 fill -4,0,-4 4,5,4 air
 walls -3,0,-3 3,2,3 pine log
 door 0,0,3
-# Where one would be in it, and what to keep.
-origin -1132,51,907
-wait 3
-export -16,-8,-16 16,12,16 palisade.schematic
+# Inside: -1132,51,907

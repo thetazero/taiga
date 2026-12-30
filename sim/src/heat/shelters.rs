@@ -1,8 +1,8 @@
 //! What players would build, and whether it's a room: shelters that should be, and other things that shouldn't.
 //!
 //! They were built in a world without looking at how rooms are found, for #1646, so don't change one to make its test pass. Each is
-//! a script in `shelters/`, and next to it, the schematic that `taiga edit --seed 1 --script FILE` exports, run in that folder:
-//! what's built, and the land around it.
+//! a script in `shelters/`, and next to it, the schematic that `shelters/build.sh` made with it: what's built, and the land
+//! around it.
 
 use super::Room;
 use crate::made;
@@ -39,7 +39,7 @@ shelters! {
     // Shelters.
     dugout = "dugout", true;
     log_cabin = "log-cabin", true;
-    #[ignore = "known failure: air gets out under its walls, through the thin snow that they stand on"]
+    #[ignore = "known failure: it goes on through the way in, as hollows in the snow count as indoors"]
     snow_hut = "snow-hut", true;
     pit_house = "pit-house", true;
     thatched_a_frame = "thatched-a-frame", true;

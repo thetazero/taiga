@@ -5,7 +5,4 @@ replace -11,0,-5 -11,6,9 air -> stone
 fill -11,0,1 -11,1,1 air
 fill -13,0,1 -12,2,1 air
 door -11,0,1
-# Where one would be in it, and what to keep.
-origin -1112,183,-1519
-wait 3
-export -16,-8,-16 16,12,16 walled-off-cave.schematic
+# Inside: -1112,183,-1519

@@ -1,12 +1,9 @@
 # A hut of packed snow on the tundra: one crawls in, and smoke gets out at the top.
-origin -769,75,-7595
+origin -769,74,-7595
 fill -4,0,-4 4,5,4 air
 walls -2,0,-2 2,1,2 packed snow
 fill -1,2,-1 1,2,1 packed snow
 walls -2,2,-2 2,2,2 packed snow
 fill 0,2,0 0,2,0 air
 fill 0,0,2 0,0,2 air
-# Where one would be in it, and what to keep.
-origin -769,75,-7595
-wait 3
-export -16,-8,-16 16,12,16 snow-hut.schematic
+# Inside: -769,74,-7595

@@ -8,7 +8,4 @@ fill -2,0,2 -2,1,2 air
 fill 2,0,2 2,1,2 air
 fill -2,2,-2 2,2,2 weathered planks
 door 0,0,2
-# Where one would be in it, and what to keep.
-origin 675,96,7429
-wait 3
-export -16,-8,-16 16,12,16 driftwood-hut-without-corners.schematic
+# Inside: 675,96,7429
