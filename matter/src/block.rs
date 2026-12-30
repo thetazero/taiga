@@ -1023,8 +1023,8 @@ pub const AXLE: f32 = 0.25;
 /// How wide a thin log is.
 pub const THIN_LOG: f32 = 6.0 / 16.0;
 
-/// How many miners still have their helmet, 0 to 1: about two in a mine.
-pub const HELMETS: f32 = 0.1;
+/// How many miners still have their helmet, 0 to 1. There's no end to miners, so there's none to helmets either.
+pub const HELMETS: f32 = 0.01;
 
 /// North, east, south and west.
 pub const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];

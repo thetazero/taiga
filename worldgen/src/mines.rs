@@ -983,12 +983,11 @@ mod tests {
     }
 
     #[test]
-    fn few_miners_have_a_helmet_but_most_mines_have_one() {
-        let count = |mine: &Mine, is: fn(Block) -> bool| mine.find(is).len() as f32;
-        let all: f32 = some().iter().map(|mine| count(mine, Block::is_bone_heap)).sum();
-        let helmets: f32 = some().iter().map(|mine| count(mine, |b| b == Block::BonesWithHelmet)).sum();
-        assert!(helmets > 0.0 && helmets < all / 4.0, "{helmets} of {all}");
-        assert!((1.5..3.0).contains(&(all / some().len() as f32 * taiga_matter::block::HELMETS)));
+    fn hardly_any_miner_has_a_helmet() {
+        let count = |is: fn(Block) -> bool| some().iter().map(|mine| mine.find(is).len()).sum::<usize>();
+        let (all, helmets) = (count(Block::is_bone_heap), count(|b| b == Block::BonesWithHelmet));
+        assert!(all > 20 && helmets <= all / 10, "{helmets} of {all}");
+        assert_eq!((0..1000).filter(|i| Block::bones_of(*i as f32 / 1000.0) == Block::BonesWithHelmet).count(), 10);
     }
 
     #[test]
