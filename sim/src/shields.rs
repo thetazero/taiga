@@ -1,0 +1,227 @@
+//! Holding up a shield. It's up for as long as the button is held, unless they hit something meanwhile, and stops what comes
+//! from where they look. That knocks it down for a while.
+
+use crate::damage::{Damage, Harm};
+use crate::sound::Material;
+use crate::{Input, Inventory, Item, OFF_HAND, Sim, Sound, TICK};
+use glam::Vec3;
+use serde::{Deserialize, Serialize};
+
+/// Seconds that it takes to raise or lower one. It stops nothing until it's all the way up.
+const RAISING: f32 = 0.15;
+/// How far from where they look a hit can come from to be stopped, as the cosine of that: a bit over 65 degrees.
+const FRONT: f32 = 0.4;
+
+/// The arm with the shield. As with the other one, a client knows its own player's best.
+#[derive(Default, Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub(crate) struct Guard {
+    /// Whether the button was down.
+    was_down: bool,
+    /// Whether it was pressed to raise the shield, and is still held.
+    holds: bool,
+    /// How far it's up, 0 to 1, at the last tick and at this one.
+    up: [f32; 2],
+}
+
+impl Guard {
+    /// Whether the button does nothing else until it's let go of.
+    pub fn holds(&self) -> bool {
+        self.holds
+    }
+
+    pub fn let_go(&mut self) {
+        self.holds = false;
+    }
+
+    /// How far it's up, `t` (0 to 1) of the way from the last tick to this one.
+    pub fn up(&self, t: f32) -> f32 {
+        self.up[0] + (self.up[1] - self.up[0]) * t
+    }
+
+    fn is_up(&self) -> bool {
+        self.up[1] >= 1.0
+    }
+
+    /// Raise or lower it for a tick.
+    fn go_on(&mut self, rises: bool) {
+        let step = TICK / RAISING;
+        let was = self.up[1];
+        self.up = [was, (was + if rises { step } else { -step }).clamp(0.0, 1.0)];
+    }
+}
+
+/// Whether what comes from `from`, seen from the middle of someone, hits the shield of whoever looks this way. Both are any
+/// length.
+fn is_in_front(look: Vec3, from: Vec3) -> bool {
+    look.normalize_or_zero().dot(from.normalize_or_zero()) >= FRONT
+}
+
+impl Sim {
+    /// Move the arm with the shield for a tick, if they have one in hand.
+    pub(crate) fn move_shield(&mut self, input: &Input) {
+        self.hands.shield_rests = (self.hands.shield_rests - TICK).max(0.0);
+        let pressed = input.use_held && !self.hands.arm.guard.was_down;
+        let has_one = self.inventory.shield().is_some();
+        let holds =
+            has_one && input.use_held && if pressed { self.clicks_shield() } else { self.hands.arm.guard.holds };
+        let rises = holds && !input.dig && self.hands.shield_rests <= 0.0;
+        let guard = &mut self.hands.arm.guard;
+        (guard.was_down, guard.holds) = (input.use_held, holds);
+        guard.go_on(rises);
+    }
+
+    /// Whether they hold a shield up, which slows them down.
+    pub(crate) fn is_guarding(&self) -> bool {
+        self.hands.arm.guard.is_up() && self.inventory.shield().is_some()
+    }
+
+    /// Stop a hit with a shield, if one is up and in its way. Returns whether it was.
+    pub(crate) fn block(&mut self, harm: &Harm) -> bool {
+        let Some((slot, shield)) = self.inventory.shield() else { return false };
+        let Some(from) = harm.from.filter(|_| harm.damage == Damage::Physical) else { return false };
+        let middle = self.player.pos + Vec3::Y;
+        let is_ready = self.is_guarding() && self.hands.shield_rests <= 0.0;
+        if !is_ready || !is_in_front(self.player.look_direction(), from - middle) {
+            return false;
+        }
+        self.hands.shield_rests = shield.shield_rests();
+        self.make_noise(Sound::Dig(Material::Wood), middle);
+        if self.inventory.wear_in(slot, (harm.amount * 10.0).round() as u32) {
+            self.make_noise(Sound::Snap, middle);
+        }
+        true
+    }
+}
+
+impl Inventory {
+    /// The shield that's held, and its slot: the one in the main hand, if there's one in each.
+    pub fn shield(&self) -> Option<(usize, Item)> {
+        let held = |i: usize| Some((i, self.slots()[i]?.0)).filter(|(_, item)| item.is_shield());
+        held(self.selected()).or_else(|| held(OFF_HAND))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::damage::Victim;
+    use crate::players::Motion;
+    use crate::{Block, Metal, Point, made};
+
+    const HOLDS: Input = Input { use_held: true, ..REST };
+    const REST: Input = Input {
+        walk: glam::Vec2::ZERO,
+        jump: false,
+        run: false,
+        crouch: false,
+        dig: false,
+        use_held: false,
+        flies: 0.0,
+    };
+
+    /// Someone who looks along x at nothing, with these in their hands.
+    fn holding(held: Option<Item>, off_hand: Option<Item>) -> Sim {
+        let mut sim = made::sim(1, 1);
+        sim.inventory = Inventory::default();
+        for (slot, item) in [(OFF_HAND, off_hand), (0, held)] {
+            if let Some(item) = item {
+                sim.inventory.add(item, 1);
+                sim.inventory.swap(0, slot);
+            }
+        }
+        sim.player.look_along(Vec3::X);
+        sim
+    }
+
+    fn hold(sim: &mut Sim, input: &Input, seconds: f32) {
+        (0..(seconds / TICK).ceil() as u32).for_each(|_| sim.use_hands(input));
+    }
+
+    /// How much health a hit of 10 from there takes.
+    fn hurts(sim: &mut Sim, from: Vec3) -> f32 {
+        let was = sim.vitals.health;
+        let from = Some(sim.player.pos + Vec3::Y + from);
+        sim.harm(Victim::Player(sim.id), Harm::accident(Damage::Physical, 10.0, crate::vitals::FELL, from));
+        was - sim.vitals.health
+    }
+
+    #[test]
+    fn only_what_comes_from_the_front_is_stopped() {
+        let ahead = [Vec3::X, Vec3::new(1.0, 0.0, 1.0), Vec3::new(1.0, -1.0, 0.0), Vec3::new(20.0, 3.0, -9.0)];
+        assert!(ahead.into_iter().all(|from| is_in_front(Vec3::X, from)));
+        let aside = [Vec3::NEG_X, Vec3::Z, Vec3::Y, Vec3::new(1.0, 0.0, 3.0), Vec3::ZERO];
+        assert!(!aside.into_iter().any(|from| is_in_front(Vec3::X, from)));
+        // What falls on them, if they look up.
+        assert!(is_in_front(Vec3::Y, Vec3::Y));
+    }
+
+    #[test]
+    fn a_shield_in_either_hand_stops_a_hit_and_is_down_for_a_while() {
+        let sword = Some(Item::Tool(crate::Tool::Sword, Metal::Iron));
+        for (held, off_hand) in [(Some(Item::Shield), None), (sword, Some(Item::Shield)), (None, Some(Item::Shield))] {
+            let mut sim = holding(held, off_hand);
+            assert_eq!(hurts(&mut sim, Vec3::X), 10.0, "it's not up yet");
+            hold(&mut sim, &HOLDS, RAISING + TICK);
+            assert_eq!([Vec3::X, Vec3::X].map(|from| hurts(&mut sim, from)), [0.0, 10.0], "{held:?} {off_hand:?}");
+            hold(&mut sim, &HOLDS, 1.0);
+            assert_eq!(hurts(&mut sim, Vec3::X), 10.0, "it's still down");
+            hold(&mut sim, &HOLDS, Item::Shield.shield_rests() - 1.0 + RAISING + TICK);
+            assert_eq!([Vec3::NEG_X, Vec3::X].map(|from| hurts(&mut sim, from)), [10.0, 0.0]);
+            let (slot, _) = sim.inventory.shield().unwrap();
+            assert_eq!(sim.inventory.worn()[slot], 200);
+        }
+    }
+
+    #[test]
+    fn it_does_not_help_against_what_is_not_a_hit() {
+        let mut sim = holding(Some(Item::Shield), None);
+        hold(&mut sim, &HOLDS, 1.0);
+        let from: Option<Point> = Some(sim.player.pos + Vec3::new(1.0, 1.0, 0.0));
+        let harms = [(Damage::Pure, from), (Damage::Physical, None)];
+        assert!(!harms.iter().any(|&(kind, from)| sim.block(&Harm::accident(kind, 1.0, crate::vitals::FELL, from))));
+    }
+
+    #[test]
+    fn hitting_or_letting_go_or_putting_it_away_lowers_it() {
+        let mut sim = holding(None, Some(Item::Shield));
+        for lowers in [Input { dig: true, ..HOLDS }, REST] {
+            hold(&mut sim, &HOLDS, 1.0);
+            assert!(sim.is_guarding());
+            hold(&mut sim, &lowers, TICK);
+            assert!(!sim.is_guarding(), "{lowers:?}");
+        }
+        hold(&mut sim, &HOLDS, 1.0);
+        sim.inventory.swap(OFF_HAND, 5);
+        assert!(!sim.is_guarding());
+    }
+
+    #[test]
+    fn a_click_that_does_something_else_does_not_raise_it() {
+        let mut sim = holding(Some(Item::Block(Block::Planks)), Some(Item::Shield));
+        let floor = sim.player.pos.floor().as_ivec3() + glam::IVec3::new(2, -1, 0);
+        sim.world.set(floor, Block::Stone);
+        sim.player.look_at(floor.as_vec3() + 0.5);
+        sim.use_hands_as(&HOLDS, &Default::default(), Motion::of(&sim.player), 0);
+        assert!(!sim.hands.arm.guard.holds());
+    }
+
+    #[test]
+    fn one_that_is_up_is_slow_to_walk_with() {
+        let walks = |use_held: bool| {
+            let mut sim = holding(Some(Item::Shield), None);
+            hold(&mut sim, &Input { use_held, ..REST }, 1.0);
+            sim.notice_carried();
+            sim.player.walk_speed(&Input { run: true, use_held, ..REST })
+        };
+        assert!(walks(true) < 0.5 * walks(false));
+    }
+
+    #[test]
+    fn a_worn_out_one_breaks() {
+        let mut sim = holding(Some(Item::RimmedShield(Metal::Iron)), None);
+        sim.inventory.set_worn_in(0, u32::MAX);
+        hold(&mut sim, &HOLDS, 1.0);
+        assert_eq!(hurts(&mut sim, Vec3::X), 0.0);
+        assert!(sim.inventory.shield().is_none() && sim.inventory.count(Item::Ingot(Metal::Iron)) == 1);
+    }
+}

@@ -224,6 +224,11 @@ impl Sim {
         if self.vitals.health <= 0.0 {
             return;
         }
+        // It still shoves them.
+        if self.block(harm) {
+            self.player.velocity += harm.push;
+            return;
+        }
         self.damage_player(harm.damage, harm.amount, harm.by.death(Some(self.id)));
         if let By::Player(id) = harm.by
             && id != self.id

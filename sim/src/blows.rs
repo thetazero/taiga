@@ -6,6 +6,7 @@ use crate::hands::HIT_INTERVAL;
 use crate::item::Item;
 use crate::limits::Doing;
 use crate::players::Motion;
+use crate::shields::Guard;
 use crate::{Input, Sim, TICK, hindsight};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,7 @@ pub(crate) struct Arm {
     swing: Option<f32>,
     /// Whether the other arm swings along, to hit with a knife in each hand.
     both_swing: bool,
+    pub guard: Guard,
     /// How many seconds later than everything else it's to be drawn, as steps don't come at the same time as the news.
     #[serde(skip)]
     pub later: f32,
@@ -73,6 +75,7 @@ impl Arm {
 
     pub fn hold_still(&mut self) {
         self.swing = None;
+        self.guard = Guard::default();
         self.lower();
     }
 
@@ -139,6 +142,7 @@ impl Sim {
     /// Move the player's arm for a tick.
     pub(crate) fn move_arm(&mut self, input: &Input) -> Moved {
         self.hands.arm.until_next_hit -= TICK;
+        self.move_shield(input);
         // Without arrows, a bow is like anything else.
         let has_arrows = self.inventory.count(Item::Arrow) > 0;
         let aims_with = self.inventory.held().filter(|&held| held.is_spear() || (held == Item::Bow && has_arrows));
