@@ -1,4 +1,4 @@
-//! Holding up a shield. It's up for as long as the button is held, unless they hit something meanwhile, and stops what comes
+//! Holding up a shield. It's up for as long as the button is held, but for while they hit something, and stops what comes
 //! from where they look. That knocks it down for a while.
 
 use crate::damage::{Damage, Harm};
@@ -64,7 +64,7 @@ impl Sim {
         let has_one = self.inventory.shield().is_some();
         let holds =
             has_one && input.use_held && if pressed { self.clicks_shield() } else { self.hands.arm.guard.holds };
-        let rises = holds && !input.dig && self.hands.shield_rests <= 0.0;
+        let rises = holds && !input.dig && !self.hands.arm.hits() && self.hands.shield_rests <= 0.0;
         let guard = &mut self.hands.arm.guard;
         (guard.was_down, guard.holds) = (input.use_held, holds);
         guard.go_on(rises);
@@ -105,6 +105,7 @@ impl Inventory {
 mod tests {
     use super::*;
     use crate::damage::Victim;
+    use crate::hands::HIT_INTERVAL;
     use crate::players::Motion;
     use crate::{Block, Metal, Point, made};
 
@@ -193,6 +194,54 @@ mod tests {
         hold(&mut sim, &HOLDS, 1.0);
         sim.inventory.swap(OFF_HAND, 5);
         assert!(!sim.is_guarding());
+    }
+
+    #[test]
+    fn it_stays_down_between_quick_hits() {
+        let mut sim = holding(None, Some(Item::Shield));
+        hold(&mut sim, &HOLDS, 1.0);
+        let mut moose = crate::Animal::at(crate::animals::Kind::Moose, sim.player.pos + Vec3::X * 2.0);
+        moose.tag = 7;
+        sim.player.look_at(moose.middle());
+        sim.animals.all = vec![moose];
+        for _ in 0..3 {
+            hold(&mut sim, &Input { dig: true, ..HOLDS }, 2.0 * TICK);
+            assert!(sim.hands.arm.hits());
+            for _ in 0..(HIT_INTERVAL / TICK) as u32 {
+                hold(&mut sim, &HOLDS, TICK);
+                assert!(!sim.is_guarding());
+            }
+        }
+        hold(&mut sim, &HOLDS, 1.0);
+        assert!(sim.is_guarding());
+    }
+
+    #[test]
+    fn a_spear_can_be_raised_and_thrown_while_the_button_for_the_shield_is_held() {
+        let mut sim = holding(Some(Item::Spear), Some(Item::Shield));
+        hold(&mut sim, &HOLDS, 1.0);
+        hold(&mut sim, &Input { dig: true, ..HOLDS }, 0.5);
+        assert!(sim.hands.takes_aim() && !sim.is_guarding());
+        hold(&mut sim, &HOLDS, TICK);
+        assert!(sim.inventory.count(Item::Spear) == 0 && sim.drops.iter().any(|drop| drop.flying));
+        // But pressing it keeps them from throwing.
+        let mut sim = holding(Some(Item::Spear), Some(Item::Shield));
+        hold(&mut sim, &Input { dig: true, ..REST }, 0.5);
+        hold(&mut sim, &Input { dig: true, ..HOLDS }, TICK);
+        assert!(!sim.hands.takes_aim());
+    }
+
+    #[test]
+    fn a_tame_animal_is_not_named_with_a_shield_in_hand() {
+        let names = |shield: Option<Item>| {
+            let mut sim = holding(None, shield);
+            let mut wolf = crate::Animal::at(crate::animals::Kind::Wolf, sim.player.pos + Vec3::X * 2.0);
+            (wolf.tag, wolf.life.tame) = (7, true);
+            sim.player.look_at(wolf.middle());
+            sim.animals.all = vec![wolf];
+            sim.to_name().is_some()
+        };
+        assert_eq!([None, Some(Item::Shield)].map(names), [true, false]);
     }
 
     #[test]

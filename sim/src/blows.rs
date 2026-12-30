@@ -38,6 +38,11 @@ pub(crate) struct Arm {
 }
 
 impl Arm {
+    /// Whether it's hitting something, or only just did.
+    pub fn hits(&self) -> bool {
+        self.swing.is_some() || self.until_next_hit > 0.0
+    }
+
     /// How long something took until it's drawn, `t` (0 to 1) of the way from the last tick to this one.
     fn drawn(&self, time: f32, t: f32) -> f32 {
         time - TICK * (1.0 - t) + self.later
@@ -142,13 +147,16 @@ impl Sim {
     /// Move the player's arm for a tick.
     pub(crate) fn move_arm(&mut self, input: &Input) -> Moved {
         self.hands.arm.until_next_hit -= TICK;
+        let held_shield = self.hands.arm.guard.holds();
         self.move_shield(input);
         // Without arrows, a bow is like anything else.
         let has_arrows = self.inventory.count(Item::Arrow) > 0;
         let aims_with = self.inventory.held().filter(|&held| held.is_spear() || (held == Item::Bow && has_arrows));
         let drawn = self.hands.arm.draw(1.0);
         let (stabs, throws) = aims_with.map_or((false, false), |with| self.hands.arm.take_aim(input, with));
-        if aims_with.is_none() || input.use_held {
+        // Pressing the other button does that, but not holding up a shield with it since before.
+        let keeps_shield = held_shield && self.hands.arm.guard.holds();
+        if aims_with.is_none() || (input.use_held && !keeps_shield) {
             self.hands.arm.lower();
         }
         self.hands.arm.dig_held = input.dig;
