@@ -91,6 +91,10 @@ impl Sim {
         // Someone may have fed it since.
         let is_off = animal.food < STAYS && animal.pull.is_none();
         let goes_on = is_off && animal.is_on_time(Aim::Ledge, self.ticks, GIVES_UP);
+        if !goes_on {
+            // Or it would stroll on along that.
+            animal.route.take_if(|r| r.aim == Aim::Ledge);
+        }
         goes_on.then(|| animal.walk(&self.world, WALKS))
     }
 
@@ -154,7 +158,7 @@ mod tests {
             assert_eq!((to.x, to.y), (3, -16), "{kind:?}");
             assert!(sim.leave_ledge(&mut animal).is_some());
             animal.food = 0.7;
-            assert_eq!(sim.leave_ledge(&mut animal), None, "it was fed on its way");
+            assert!(sim.leave_ledge(&mut animal).is_none() && animal.route.is_none(), "it was fed on its way");
             assert_eq!(sets_off(&sim, &mut animal, middle), None, "a fed one may stay");
         }
     }

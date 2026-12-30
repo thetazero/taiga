@@ -2320,12 +2320,13 @@ impl Sim {
             }
             Doing::GoesToFeeder => self.follow_feeder(animal, threats),
             Doing::LeavesLedge => {
+                let was_off = animal.route.as_ref().is_some_and(|r| r.aim == Aim::Ledge);
                 let goes_on = self.leave_ledge(animal);
-                if goes_on.is_some() || !animal.route.as_ref().is_some_and(|r| r.aim == Aim::Ledge) {
+                if goes_on.is_some() || !was_off {
                     return goes_on;
                 }
                 // It's there, and looks for food before its mother or herd calls it back.
-                (animal.route, animal.looked) = (None, [0; AIMS]);
+                animal.looked = [0; AIMS];
                 self.does(animal, Doing::Eats, scene)
             }
             Doing::Follows => self.follow(animal),
