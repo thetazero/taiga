@@ -555,9 +555,9 @@ pub struct Animal {
     pub(crate) route: Option<Route>,
     pub(crate) looked: [u32; AIMS],
     pub(crate) hops: bool,
-    /// Whether it digs its way out of where it's shut in.
+    /// Where it was last as it dug its way out of where it's shut in, until its tunnel is to close.
     #[serde(skip)]
-    digs_out: bool,
+    digs_out: Option<IVec3>,
     /// The crate that a tame one that's very hungry is on its way to from far off.
     #[serde(skip)]
     pub(crate) store: Option<IVec3>,
@@ -2663,19 +2663,17 @@ impl Sim {
                 let at = rat.pos;
                 let goals = || self.world.beyond(&gait, at, &pen);
                 match self.finds_way(rat, Aim::Out, (Through::Soft, false), goals) {
-                    Some(true) => rat.digs_out = true,
+                    Some(true) => rat.digs_out = Some(at.floor().as_ivec3()),
                     Some(false) => rat.looked[Aim::Out as usize] = next_look,
                     None => {}
                 }
-            } else if rat.digs_out && rat.is_under_way(Aim::Out) {
+            } else if let Some(tunnel) = rat.digs_out.take() {
+                self.close_tunnel(rat.kind, tunnel);
                 // It's through, and only has to walk the rest. Not for longer, as something may get in its way.
-                rat.go_on_until(self.ticks + 3 * LOOKS);
-                rat.digs_out = false;
-                self.close_tunnel(rat);
-            } else {
-                if std::mem::take(&mut rat.digs_out) {
-                    self.close_tunnel(rat);
+                if rat.is_under_way(Aim::Out) {
+                    rat.go_on_until(self.ticks + 3 * LOOKS);
                 }
+            } else {
                 if rat.is_under_way(Aim::Out) {
                     rat.route = None;
                 }
@@ -3688,12 +3686,16 @@ mod tests {
             });
             assert_eq!(left, gets_out, "{floor:?} {has_burrow}");
             if gets_out && !has_burrow {
+                // It runs off at once, and doesn't get to closing it before it's far away.
+                let rat = &mut sim.animals.all[0];
+                rat.pos = rat.pos + (rat.pos - paths::center(middle)).with_y(0.0).normalize() * 6.0;
+                (rat.previous_pos, rat.route) = (rat.pos, None);
                 let is_whole = |sim: &Sim| {
                     let floor = (-7..=7).flat_map(|x| (-7..=7).map(move |z| middle + IVec3::new(x, -1, z)));
                     floor.clone().all(|p| sim.world.at(p).is_some_and(Block::is_solid))
                 };
                 assert!(!is_whole(&sim));
-                let hole = middle.as_vec3() + (sim.animals.all[0].pos - paths::center(middle)).with_y(0.0);
+                let hole = middle.as_vec3() + (sim.animals.all[0].pos - paths::center(middle)).with_y(0.0) * 0.4;
                 let closes = (0..60 * 60).any(|tick| {
                     sim.vitals = Default::default();
                     // Nothing caves in near a player, so it has to try again once they leave.

@@ -576,11 +576,11 @@ impl Sim {
         dug == Dug::Through
     }
 
-    /// Have the tunnel that one is in cave in once nobody is in there.
-    pub(crate) fn close_tunnel(&mut self, animal: &Animal) {
-        let here = cell(animal.pos);
-        let mut all = self.animals.burrows.all.iter_mut();
-        if let Some(tunnel) = all.find(|b| b.kind == animal.kind && b.goes_on(here)) {
+    /// Have the tunnel by a cell, the nearest if there are more, cave in once nobody is in there.
+    pub(crate) fn close_tunnel(&mut self, kind: Kind, by: IVec3) {
+        let far = |b: &Burrow| b.way.iter().map(|w| off(*w, by).length_squared()).min();
+        let all = self.animals.burrows.all.iter_mut().filter(|b| b.kind == kind && b.goes_on(by));
+        if let Some(tunnel) = all.min_by_key(|b| far(b)) {
             tunnel.closes = true;
         }
     }
@@ -1015,7 +1015,7 @@ mod tests {
         let whole = land(&sim, outside);
         let dug = [1, 2, 3].map(|x| outside + IVec3::new(x, -1, 0));
         dug.iter().for_each(|&p| sim.dig_tunnel(Kind::Rat, outside, p));
-        sim.close_tunnel(&Animal::at(Kind::Rat, center(dug[2])));
+        sim.close_tunnel(Kind::Rat, dug[2]);
         sim.animals.all.push(Animal::at(Kind::Hare, center(dug[1])));
         sim.tick_burrows();
         assert!(dug.iter().all(|&p| sim.world.at(p) == Some(Block::Air)));
