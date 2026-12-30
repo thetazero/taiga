@@ -3,7 +3,8 @@ use crate::food::{CHEST_HOLDS, CRATE_HOLDS, STONE_HOLDS};
 use crate::torches::TorchKind;
 use crate::{COALS, FADES, Item, Metal};
 use glam::{IVec3, Vec3};
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::LazyLock;
 
 /// Something about each block, by its number. There's room for more of them.
@@ -15,7 +16,7 @@ const _: () = assert!(Block::ALL.len() <= size_of::<Table<u8>>());
 /// Defines `Block`, with a name for each: what the player and save files call it.
 macro_rules! blocks {
     ($($(#[$doc:meta])* $block:ident = $name:literal,)*) => {
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
         #[repr(u16)]
         pub enum Block {
             #[default]
@@ -872,6 +873,21 @@ blocks! {
     /// What miners smelted long ago, and nobody came back for.
     CopperIngots = "stack of copper ingots",
     IronIngots = "stack of iron ingots",
+}
+
+// By number. Derived code would match on each block, which takes long to compile.
+impl Serialize for Block {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_u16(*self as u16)
+    }
+}
+
+impl<'de> Deserialize<'de> for Block {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let number = u16::deserialize(from)?;
+        let block = Block::ALL.get(usize::from(number)).copied();
+        block.ok_or_else(|| D::Error::custom(format_args!("there's no block {number}")))
+    }
 }
 
 /// What's built in several shapes of the same thing.

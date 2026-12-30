@@ -9,8 +9,8 @@ use taiga_sim::{FAR_VIEW, Input, LOAD_RADIUS, Point, Sim, TICK_RATE};
 const SPEEDS: [f32; 2] = [25.0, 100.0];
 const SECONDS: f32 = 15.0;
 
-fn main() {
-    let args: Vec<i32> = std::env::args().skip(1).map(|arg| arg.parse().expect("land [SEED] [RADIUS]")).collect();
+pub fn main() {
+    let args: Vec<i32> = crate::args().map(|arg| arg.parse().expect("land [SEED] [RADIUS]")).collect();
     let (seed, radius) = (args.first().map_or(1, |&seed| seed as u32), args.get(1).map_or(32, |&radius| radius));
     // Taiga, the far north, the sea, and somewhere else.
     for (x, z) in [(0, 0), (4000, -9000), (-5000, 9000), (9000, 3000)] {

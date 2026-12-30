@@ -3,7 +3,7 @@
 To see whether a change makes the simulation faster or slower, run it in a saved world, before and after:
 
 ```
-cargo run --release -p taiga-sim --example ticks -- SAVE [ROUNDS] [HOUR]
+cargo run --release -p taiga-sim --example measure -- ticks SAVE [ROUNDS] [HOUR]
 ```
 
 - The world isn't saved. Still, copy a save that someone plays in, and use the copy.
@@ -17,7 +17,7 @@ cargo run --release -p taiga-sim --example ticks -- SAVE [ROUNDS] [HOUR]
 Only land with noticeable extra heat in it is simulated. How far off that is from simulating all land around rooms and fires, in a saved world:
 
 ```
-cargo run --release -p taiga-sim --example heat -- SAVE [ROUNDS]
+cargo run --release -p taiga-sim --example measure -- heat SAVE [ROUNDS]
 ```
 
 Both are worked out from the same world, side by side, so it takes much longer than playing it.
@@ -27,10 +27,10 @@ Both are worked out from the same world, side by side, so it takes much longer t
 How fast land is made, as far as so many chunks around a few places, and how long ticks take while someone flies:
 
 ```
-cargo run --release -p taiga-sim --example land -- [SEED] [RADIUS]
+cargo run --release -p taiga-sim --example measure -- land [SEED] [RADIUS]
 ```
 
-`cargo run --release -p taiga-sim --example known FILE` does the same for land that's known already: how long it takes to see all of it, how much memory it takes then, and how long the ticks are while someone flies over it. If there's no such file, it's made first, which tells how long saving takes and how big the file is.
+`cargo run --release -p taiga-sim --example measure -- known FILE` does the same for land that's known already: how long it takes to see all of it, how much memory it takes then, and how long the ticks are while someone flies over it. If there's no such file, it's made first, which tells how long saving takes and how big the file is.
 
 What it's like to fly over it as a spectator, so many blocks per second:
 
@@ -58,7 +58,7 @@ cargo run --release -- bench --save SAVE --size 3840,2160 --view-distance 2048 -
 `bench` without a window can't tell what waiting for the screen costs, nor what a separate server does. This can, on Linux with GNOME:
 
 ```
-cargo build --release --workspace --bins --example walkers
+cargo build --release --workspace --bins --example measure
 tools/window-bench.py SAVE
 ```
 
