@@ -9,8 +9,8 @@
 //!   very hungry, everyone sees that, and it goes back to the nearest crate with some, however far that is.
 //! - It doesn't know where to shelter from the cold, but for the bed that it has, if someone made one: see `beds`. Hares
 //!   also dig burrows, as wild ones do, if they have no bed or it's too cold in that.
-//! - A goose that's fed lays eggs in its bed, or without one in a nest wherever it's kept, also in winter. Each
-//!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones, but
+//! - A goose that's fed lays eggs in its bed, or without one in a nest wherever it's kept, also in winter: as often as
+//!   a wild one, and each takes as much out of it. It sits on them, and those that nobody takes hatch into tame ones, but
 //!   only if there's a free bed for the gosling: see `nests`.
 //! - A deer, a moose, a sheep or a hare only has young if there's a free bed for it: see `beds`.
 //! - Any that's grown and isn't a bird can be harnessed to a sled, also with others: see `teams`. It pulls it wherever it
@@ -42,7 +42,7 @@ use crate::sleds::Puller;
 use crate::stats::Stat;
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, Cure, DAY, Flat, Item, Meat, Piece, Point, Sim, Sound, TICK, TICK_RATE};
+use crate::{Block, Cure, Flat, Item, Meat, Piece, Point, Sim, Sound, TICK, TICK_RATE};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// Someone who holds out something to eat is followed from this near, until this near, and how fast, in blocks.
@@ -59,8 +59,6 @@ const GOES_BACK: f32 = 0.5;
 const WELL_FED: f32 = 0.9;
 /// For how many ticks it eats what grows where it is after it can't get any closer to that.
 const GIVES_UP: u32 = 30 * TICK_RATE as u32;
-/// About how many days it is from one egg of a goose that's fed to the next.
-const EGGS: f32 = 1.0;
 /// It makes another nest once it's this far from the one it has, in blocks.
 pub(crate) const NEST_LEFT: f32 = 16.0;
 /// How many seconds it is between its calls.
@@ -111,11 +109,6 @@ impl Animal {
     /// Those that are tame, or on the way to that, aren't in a herd, so they don't run or travel with one.
     pub(crate) fn leave_herd_if_tame(&mut self) {
         self.herd = self.herd.filter(|_| !self.life.is_kept());
-    }
-
-    /// How likely a tame goose is to lay an egg within this many days, which are few. It has to be as fat as a wild one.
-    fn lays(&self, days: f32) -> f32 {
-        if self.is_young() || self.food < self.kind.species().young.fat { 0.0 } else { days / EGGS }
     }
 }
 
@@ -376,8 +369,7 @@ impl Sim {
 
     /// Tame geese stay on land, and for the winter, and lay all year.
     pub(crate) fn tick_tame_goose(&mut self, goose: &mut Animal, threats: &[Creature]) {
-        let chance = goose.lays(goose.since_it_decided() / DAY as f32);
-        if chance > 0.0 && self.animals.random.next() < chance && self.is_home_loaded(goose) {
+        if goose.may_have_young() && self.is_home_loaded(goose) {
             self.lay(goose);
         }
         if !goose.asleep && !goose.is_tired(self.hour()) {
@@ -399,7 +391,7 @@ impl Sim {
             None => self.lay_in_nest(goose),
         };
         if laid {
-            goose.food = (goose.food - goose.kind.species().young.costs).max(0.0);
+            goose.had_young();
         }
     }
 
@@ -654,22 +646,14 @@ mod tests {
     }
 
     #[test]
-    fn grown_geese_that_are_fed_lay_an_egg_a_day() {
-        let (_, mut goose) = with(Kind::Goose, 0.75);
-        assert_eq!(goose.lays(0.01), 0.01);
-        goose.food = 0.65;
-        assert_eq!(goose.lays(0.01), 0.0, "it's hungry");
-        (goose.food, goose.life.age) = (0.75, 0.0);
-        assert_eq!(goose.lays(0.01), 0.0, "it's young");
-    }
-
-    #[test]
     fn a_goose_lays_into_its_nest_until_that_is_full() {
         let (mut sim, mut goose) = with(Kind::Goose, 0.6);
         let eggs = |sim: &Sim| sim.animals.ecology.nests.iter().map(|n| n.eggs.len()).collect::<Vec<_>>();
         sim.animals.ecology.nests.clear();
-        goose.food = 0.8;
+        (goose.food, goose.life.rested) = (0.8, goose.kind.species().young.every);
+        assert!(goose.may_have_young());
         sim.lay(&mut goose);
+        assert!(!goose.may_have_young() && goose.life.rested == 0.0, "it has to rest");
         assert_eq!(eggs(&sim), [1]);
         assert!((goose.food - 0.45).abs() < 1e-3, "as much as it costs wild ones: {}", goose.food);
         goose.pos.x += NEST_LEFT / 2.0;

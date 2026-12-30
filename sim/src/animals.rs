@@ -171,6 +171,8 @@ pub(crate) const SWIMS: f32 = 0.35;
 /// How deep they're in the water then, in blocks, and how much of a small one is at most.
 const DEEP: f32 = 0.3;
 const SUBMERGED: f32 = 0.4;
+/// How far ahead of it a fence is in its way in water, in blocks.
+const LOOKS_FOR_FENCES: f32 = 0.3;
 /// How far over its feet the water is that carries an animal along, in blocks.
 const AT_FEET: f32 = 0.15;
 /// How much of one that floats in loose snow is in it: all but its head.
@@ -625,6 +627,10 @@ pub(crate) const LOOKS_HIT: f32 = 5.0;
 /// blocks per second: over half a block high, so over no fence.
 const JOY: (f32, f32) = (20.0, 8.0);
 const JUMPS_FOR_JOY: f32 = 6.0;
+/// At least how fast they jump out of water, in blocks per second: onto a bank a block over it.
+const JUMPS_OUT: f32 = 9.35;
+/// How much less high they count on getting than a jump takes them, in blocks.
+const ROOM: f32 = 0.1;
 
 /// How far to a side one strays that's going somewhere, in radians.
 const STRAYS: f32 = 0.7;
@@ -942,6 +948,8 @@ impl Animal {
                 milk: fine(*milk),
                 shorn: fine(shorn),
                 saddled: is(13),
+                // Players can't see it.
+                rested: 0.0,
             },
             asleep: is(0),
             hibernating: is(1),
@@ -1136,8 +1144,19 @@ impl Animal {
     }
 
     /// Whether it's so deep in water that it swims.
-    fn is_deep_in(&self, world: &World) -> bool {
+    pub(crate) fn is_deep_in(&self, world: &World) -> bool {
         world.is_in_water(self.pos + Vec3::Y * DEEP.min(SUBMERGED * self.size().1))
+    }
+
+    /// Whether a fence that it can't leap on land is in its way. It doesn't jump at those in water either: that lifts it, and
+    /// it would get over.
+    fn is_fenced_in(&self, world: &World, wanted: Vec3) -> bool {
+        let half = Vec3::new(self.size().0 / 2.0, 0.0, self.size().0 / 2.0);
+        let ahead = wanted.with_y(0.0).normalize_or_zero() * LOOKS_FOR_FENCES;
+        let lo = (self.pos + (ahead.min(Vec3::ZERO) - half)).floor().as_ivec3();
+        let hi = (self.pos + (half + ahead.max(Vec3::ZERO))).floor().as_ivec3() + IVec3::Y;
+        let is_fence = |p: IVec3| world.at(p).is_some_and(|b| b.is_fence() && self.leaps() < b.standing_height());
+        crate::body::cells_between(lo, hi).any(is_fence)
     }
 
     /// Whether it went into the water in this tick, so that it's heard.
@@ -1188,8 +1207,8 @@ impl Animal {
         let change = (wanted * slow + current - self.velocity) * blend;
         self.velocity += change.with_y(0.0);
         let plunges = plunges(self.velocity.y) && !swimming;
-        if self.blocked && may_jump && (self.on_ground || swimming) {
-            self.velocity.y = self.jump_speed();
+        if self.blocked && may_jump && (self.on_ground || swimming) && !(swimming && self.is_fenced_in(world, wanted)) {
+            self.velocity.y = if swimming { self.jump_out_speed() } else { self.jump_speed() };
         } else if floats {
             self.velocity.y = self.float(world, cell);
         } else if swimming {
@@ -1370,7 +1389,16 @@ impl Animal {
 
     /// How high it gets with that, with some room, in blocks.
     pub(crate) fn leaps(&self) -> f32 {
-        self.jump_speed().powi(2) / (2.0 * GRAVITY) - 0.1
+        self.jump_speed().powi(2) / (2.0 * GRAVITY) - ROOM
+    }
+
+    fn jump_out_speed(&self) -> f32 {
+        self.jump_speed().max(JUMPS_OUT)
+    }
+
+    /// How high it gets out of water with that, from where it swims.
+    pub(crate) fn leaps_out(&self) -> f32 {
+        self.jump_out_speed().powi(2) / (2.0 * GRAVITY) - ROOM
     }
 
     /// Whether it's in the air from a leap for joy, by how fast it must have left the ground, and doesn't only drop off something.
@@ -3099,13 +3127,11 @@ impl Sim {
             let (world, populations) = (RefCell::new(&mut self.world), RefCell::new(&mut self.populations));
             let is_loaded =
                 |p: Flat| world.borrow().chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
-            let grows = |p: Flat, kind: Kind| populations.borrow().grows(p, kind);
             let eat = |at: Flat, kind: Kind, wanted: f32| eat_unseen(&mut populations.borrow_mut(), kind, at, wanted);
             let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
                 world.borrow().place_for_nest(kind, at, others, &up, false, random)
             };
-            let around =
-                Around { hunted: &hunted, is_loaded: &is_loaded, eat: &eat, grows: &grows, nest_place: &nest_place };
+            let around = Around { hunted: &hunted, is_loaded: &is_loaded, eat: &eat, nest_place: &nest_place };
             let born = ecology.advance(all, &around, self.time);
             born.iter().for_each(|new| self.bear(new));
             self.contend_for_lairs(crate::ecology::DAYS);

@@ -373,7 +373,7 @@ mod tests {
         let (its, near) = (p - IVec3::X * 4, p + IVec3::X * 4);
         put_large(&mut sim, its);
         let mut deer = tame(Kind::Deer, p);
-        deer.life.id = 1;
+        (deer.life.id, deer.life.rested) = (1, Kind::Deer.species().young.every);
         sim.animals.all = vec![deer];
         assert_eq!(born(&mut sim, Expected::Of(1)), [], "she'll have that one herself");
         sim.animals.all[0].bed = Some(its);
@@ -383,7 +383,7 @@ mod tests {
         put_large(&mut sim, near);
         assert_eq!(born(&mut sim, Expected::Of(1)), [Some(near)]);
         assert!(sim.animals.all[1].life.tame && sim.animals.all[1].is_young());
-        sim.animals.all[0].food = 0.9;
+        (sim.animals.all[0].food, sim.animals.all[0].life.rested) = (0.9, Kind::Deer.species().young.every);
         assert_eq!(born(&mut sim, Expected::Of(1)), [], "the first one has it");
     }
 
@@ -393,7 +393,7 @@ mod tests {
         let [its, near] = [2, 4].map(|x| p + IVec3::X * x);
         sim.world.set(its, Block::SmallBed);
         let mut hare = tame(Kind::Hare, p);
-        hare.life.id = 1;
+        (hare.life.id, hare.life.rested) = (1, Kind::Hare.species().young.every);
         sim.animals.all = vec![hare];
         assert_eq!(claimed(&mut sim), [Some(its)]);
         assert_eq!(born(&mut sim, Expected::Of(1)), []);
