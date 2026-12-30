@@ -715,6 +715,9 @@ fn decides(habit: f32, ticks: u32) -> bool {
     is_turn(habit, ticks, DECIDES)
 }
 
+/// What `Animal::looked` has for `Aim::Out` once a rat is through, and walks the rest of its way out: a tick that's over.
+const WALKS_OUT: u32 = 1;
+
 /// What an animal goes on with until it decides again.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum GoesOn {
@@ -1533,7 +1536,8 @@ impl Animal {
     /// Whether it's on its way somewhere since it got up, or was until just now, when it has to look again.
     fn knows_way(&self, ticks: u32) -> bool {
         let goes = |r: &Route| {
-            matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Cones | Aim::Mother) && r.next().is_some()
+            matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Cones | Aim::Mother | Aim::Out)
+                && r.next().is_some()
         };
         let is_new = |r: &Route| ticks < r.until.saturating_add(LOOKS_QUICKLY);
         self.route.as_ref().is_some_and(|r| goes(r) && is_new(r))
@@ -2649,24 +2653,27 @@ impl Sim {
     /// A rat that's shut in somewhere small, like a fenced garden, digs its way out, if it can: how it moves. Those that dig
     /// their way in would be stuck there once that caves in.
     fn dig_out_of_pen(&mut self, rat: &mut Animal) -> Option<Vec3> {
-        if rat.looks_again(Aim::Out, self.ticks) {
-            if self.has_to_wait(rat) {
-                return None;
-            }
+        // One that has to wait goes on as it does.
+        if rat.looks_again(Aim::Out, self.ticks) && !self.has_to_wait(rat) {
             let gait = rat.gait();
             let (pen, looked) = self.world.pen_around(&gait, rat.pos);
             self.animals.looks.set(self.animals.looks.get() + looked);
+            let next_look = self.ticks + LOOKS_FOR_WAY_OUT;
             if let Some(pen) = pen {
                 let at = rat.pos;
                 let goals = || self.world.beyond(&gait, at, &pen);
                 if self.finds_way(rat, Aim::Out, (Through::Soft, false), goals) == Some(false) {
-                    rat.looked[Aim::Out as usize] = self.ticks + LOOKS_FOR_WAY_OUT;
+                    rat.looked[Aim::Out as usize] = next_look;
                 }
-            } else if rat.is_under_way(Aim::Out) {
-                // It's through, and only has to walk the rest.
-                rat.go_on_until(self.ticks + LOOKS);
+            } else if rat.is_under_way(Aim::Out) && rat.looked[Aim::Out as usize] != WALKS_OUT {
+                // It's through, and only has to walk the rest, but not for longer, as something may get in its way.
+                rat.go_on_until(self.ticks + 3 * LOOKS);
+                rat.looked[Aim::Out as usize] = WALKS_OUT;
             } else {
-                rat.looked[Aim::Out as usize] = self.ticks + LOOKS_FOR_WAY_OUT;
+                if rat.is_under_way(Aim::Out) {
+                    rat.route = None;
+                }
+                rat.looked[Aim::Out as usize] = next_look;
             }
         }
         let next = rat.next_to(Aim::Out)?;
@@ -3584,11 +3591,34 @@ mod tests {
     }
 
     #[test]
+    fn none_that_sleep_turn_up_in_a_burrow_in_a_fenced_garden() {
+        let (mut sim, middle) = garden();
+        sim.time = (sim.time / DAY).floor() * DAY + 0.5 * DAY;
+        let home = dig_burrow(&mut sim, middle);
+        let at = |x: i32| paths::center(middle + IVec3::X * x);
+        let rat = sim.give_place(&Animal::at(Kind::Rat, at(6)), at(6).xz()).expect("there's room");
+        assert!(rat.home != Some(home) && (rat.pos - at(0)).x > 3.0, "{:?}", rat.pos - at(0));
+    }
+
+    /// A burrow of rats from inside of the garden to under its fence.
+    fn dig_burrow(sim: &mut Sim, middle: IVec3) -> IVec3 {
+        let way = [(1, 0), (2, -1), (3, -1)].map(|(x, y)| middle + IVec3::new(x, y, 0));
+        way.iter().skip(1).for_each(|&p| sim.world.set(p, Block::Air));
+        sim.animals.burrows.push(crate::burrows::Burrow::new(Kind::Rat, way.to_vec()));
+        way[0]
+    }
+
+    #[test]
     fn a_rat_digs_out_of_a_fenced_garden_unless_it_can_not() {
-        for (floor, gets_out) in [(Block::Dirt, true), (Block::Stone, false)] {
+        for (floor, has_burrow, gets_out) in
+            [(Block::Dirt, false, true), (Block::Dirt, true, true), (Block::Stone, false, false)]
+        {
             let (mut sim, middle) = garden();
             for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
                 sim.world.set(middle + IVec3::new(x, -1, z), floor);
+            }
+            if has_burrow {
+                dig_burrow(&mut sim, middle);
             }
             sim.animals.spawning = false;
             // They're up at night, and it isn't hungry.
@@ -3603,7 +3633,7 @@ mod tests {
                 let off = (sim.animals.all[0].pos - paths::center(middle)).with_y(0.0);
                 off.abs().max_element() > 3.6
             });
-            assert_eq!(left, gets_out, "{floor:?}");
+            assert_eq!(left, gets_out, "{floor:?} {has_burrow}");
             assert_eq!(sim.world.at(middle + IVec3::X * 3), Some(Block::Fence));
         }
     }

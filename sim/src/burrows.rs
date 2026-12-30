@@ -658,6 +658,10 @@ impl Sim {
         if self.animals.burrows[i].cave {
             return Some((start, bed.into()));
         }
+        // Nor in a fenced garden: it would be shut in there.
+        if self.world.pen_around(&Animal::at(kind, pos).gait(), center(start)).0.is_some() {
+            return None;
+        }
         // Not if something was built in there.
         let is_free = |b: Block| b.is_diggable() || b.is_snow() || (!b.is_solid() && !b.is_water());
         let free = |p: IVec3| self.world.at(p).is_some_and(is_free);
