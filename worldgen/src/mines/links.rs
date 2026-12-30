@@ -13,6 +13,9 @@ pub(super) const HALF: i32 = 1;
 const FRAMES: i32 = 4;
 /// How many cells in a row have to be level and straight for rails.
 const RAILED: usize = 5;
+/// How likely there's something left beside each cell of a way, and how likely a miner lies there at the very bottom.
+const THINGS: f32 = 0.12;
+const MINERS: f32 = 0.05;
 /// How far each goes straight on from a doorway, at least.
 const LEAD: i32 = 3;
 /// How far down a shaft with a ladder can go, and how likely there's one where there could be stairs. Climbing is no fun.
@@ -67,6 +70,7 @@ impl Link {
         for end in [Some(self.from), self.to].into_iter().flatten() {
             open(blocks, end);
         }
+        add_things(blocks, self);
     }
 }
 
@@ -252,6 +256,21 @@ fn add_rails(blocks: &mut Blocks, link: &Link) {
             }
         }
         run.clear();
+    }
+}
+
+/// What was left along the way, in what was cut out beside it, and now and then someone who never got out.
+fn add_things(blocks: &mut Blocks, link: &Link) {
+    const LEFT: [Block; 5] = [Block::DeadCrate, Block::DeadLog, Block::IronOre, Block::CopperOre, Block::DeadPlanks];
+    for i in (0..link.path.len()).filter(|&i| is_plain(link, i)) {
+        let side = side_of(link.way(i)) * if blocks.is_lucky(0.5) { 1 } else { -1 };
+        let luck = blocks.random.next();
+        if luck < THINGS {
+            let block = LEFT[blocks.pick(0, LEFT.len() as i32 - 1) as usize];
+            blocks.pile(link.path[i] + side * (HALF + 1), block);
+        } else if luck < THINGS + MINERS * link.deep() {
+            blocks.put(link.path[i] + side * HALF, Block::BoneHeap);
+        }
     }
 }
 

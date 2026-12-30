@@ -22,7 +22,7 @@ const LOWEST: i32 = 12;
 const COVER: i32 = 2;
 /// How much rock is left between rooms, along each axis, and how far apart they are at most when it's tried first.
 const APART: IVec3 = IVec3::new(5, 4, 5);
-const FAR: i32 = 9;
+const FAR: i32 = 4;
 /// How often it's tried to place a room, and a way.
 const PLACES: i32 = 60;
 const WAYS_TRIED: i32 = 50;
@@ -271,19 +271,20 @@ impl Plan {
         End { door: (room.kind.door)(room, &mut self.random), walls: room.kind.walls, deep: room.deep }
     }
 
-    /// A way from a doorway to a room that's free, if there is one.
+    /// The shortest of the ways tried from a doorway to a room that are free, if there is one.
     fn find_link(&mut self, from: End, room: Option<usize>, to: usize) -> Option<Link> {
-        (0..WAYS_TRIED).find_map(|n| {
+        let ways = (0..WAYS_TRIED).filter_map(|n| {
             let end = self.door(to);
             let [start, down] = [from.door.at, end.door.at - from.door.at];
             // If it's steep, it takes a detour.
             let short = down.y.abs() - down.x.abs() - down.z.abs();
-            let wander = 3 + n / 8 + (short / 2).max(0);
+            let wander = 1 + n / 8 + (short / 2).max(0);
             let columns = bend(from.door, end.door, wander, &mut self.random)?;
             let path = descend(&columns, start.y, end.door.at.y, &mut self.random)?;
             let skips = [room, Some(to)];
             self.is_free(&path, skips).then_some(Link { path, from, to: Some(end) })
-        })
+        });
+        ways.min_by_key(|link| link.path.len())
     }
 
     /// Whether nothing's in the way but caves and water, which it goes straight through, and there's ground over it. It may be next

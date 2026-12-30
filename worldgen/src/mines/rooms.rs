@@ -196,7 +196,8 @@ impl Room {
             // Between two walls, it would close the way past it.
             let is_open = |p: IVec3| {
                 let is_free = |way: IVec3| blocks.is_air(p + way) || blocks.is_air(p - way);
-                is_free(IVec3::X) && is_free(IVec3::Z)
+                let is_on_chest = blocks.all.get(&(p - IVec3::Y)) == Some(&Block::OldChest);
+                is_free(IVec3::X) && is_free(IVec3::Z) && !is_on_chest
             };
             let place = floor.filter(|&p| is_open(p));
             if left > 0 && place.is_some_and(|p| blocks.put(p, Block::OldChest)) {
@@ -214,9 +215,13 @@ impl Room {
                 break;
             }
             let at = [self.size.x, self.size.z].map(|long| blocks.pick(1, long - 2));
-            // They lie on whatever floor there is.
-            let floor = (0..self.size.y).map(|y| self.low + size(at[0], y, at[1])).find(|&p| blocks.is_air(p));
-            left -= usize::from(floor.is_some_and(|p| blocks.put(p, Block::BoneHeap)));
+            // Up on a gallery, too, from where they jump down on whoever comes in.
+            let column = (0..self.size.y).map(|y| self.low + size(at[0], y, at[1]));
+            let floors: Vec<_> = column.filter(|p| blocks.is_air(*p) && !blocks.is_air(*p - IVec3::Y)).collect();
+            if !floors.is_empty() {
+                let p = floors[blocks.pick(0, floors.len() as i32 - 1) as usize];
+                left -= usize::from(blocks.put(p, Block::BoneHeap));
+            }
         }
     }
 }
