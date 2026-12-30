@@ -132,7 +132,9 @@ mod tests {
     }
 
     fn hungry(kind: Kind, at: IVec3) -> Animal {
-        Animal { food: 0.5, ..Animal::at(kind, center(at)) }
+        let mut animal = Animal::at(kind, center(at));
+        animal.food = 0.5;
+        animal
     }
 
     /// Where it's off to, once it found nothing to eat.
@@ -155,10 +157,10 @@ mod tests {
             animal.food = 0.8;
             assert_eq!(sets_off(&sim, &mut animal), None, "a fed one may stay");
         }
-        // A step in between, from which it can walk on.
+        // It gets to one of them by a step in between, and looks for food there first.
         lay(&mut sim, middle - IVec3::Y * 3, (3..=3, 0..=0));
-        let off = sets_off(&sim, &mut hungry(Kind::Hare, middle)).expect("the lower floor leads nowhere either");
-        assert!(off.y < middle.y - 9, "it walks down two floors: {off}");
+        let next = sets_off(&sim, &mut hungry(Kind::Hare, middle)).expect("the lower floor leads nowhere either");
+        assert!([3, 6].contains(&(middle.y - next.y)), "{next}");
     }
 
     #[test]

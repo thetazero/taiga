@@ -2310,7 +2310,11 @@ impl Sim {
                 Some(if gets_down { Vec3::ZERO } else { self.go_and_eat(animal, meal, was_up) })
             }
             Doing::Strolls if was_up.is_some() => Some(Vec3::ZERO),
-            Doing::Strolls => Some(animal.wander(&self.world, self.ticks, 1.2, &mut self.animals.random)),
+            // It may have found out just now that it's stuck.
+            Doing::Strolls => Some(match self.leave_ledge(animal) {
+                Some(wanted) => wanted,
+                None => animal.wander(&self.world, self.ticks, 1.2, &mut self.animals.random),
+            }),
         }
     }
 

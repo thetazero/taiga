@@ -712,7 +712,8 @@ mod tests {
         sim.world.note_cones(p, Block::PineCones);
         assert_eq!(sim.world.cones_near(center(top), 0.0).len(), 1);
         let mut bear = Animal::at(Kind::Bear, center(top));
-        (bear.food, bear.on_ground) = (0.5, true);
+        // Not so hungry that it wonders whether it's stuck.
+        (bear.food, bear.on_ground) = (0.8, true);
         let mut looks = |bear: &mut Animal| {
             sim.animals.looks.set(0);
             assert_eq!(sim.find_meal(bear), None);
