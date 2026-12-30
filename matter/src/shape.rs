@@ -170,12 +170,12 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
 }
 
 /// How far apart rails are, from middle to middle. They're a pixel wide.
-const GAUGE: f32 = 11.0 * PIXEL;
+pub const GAUGE: f32 = 11.0 * PIXEL;
 /// Half of how long the ties under them are, and of how wide.
 const TIE: (f32, f32) = (7.0 * PIXEL, PIXEL);
 
 /// How far from the middle of the track the inside of wheels is, and the outside: other rails have a gap for that.
-const WHEELS: [f32; 2] = [0.2, 0.28];
+const WHEELS: [f32; 2] = [0.25, 0.3125];
 
 /// How far a place is from the middle of a route.
 fn across(route: &Route, p: Vec3) -> f32 {
@@ -212,10 +212,15 @@ pub fn rail_boxes(track: &Track) -> Vec<(Part, bool)> {
             let rise = route.slope(leg).abs();
             let ground = |out: f32| route.place(leg, out).y / PIXEL;
             let far = across(route, p);
+            // Around a bend, it's less far from one to the next on the inside.
+            let corner = (route.legs[0].way + route.legs[1].way).as_vec3() / 2.0;
+            let long = if route.is_bend() { (p - 0.5).with_y(0.0).distance(corner) * FRAC_PI_2 } else { 1.0 };
+            // So it goes up more from each pixel to the next there.
+            let step = rise / long;
             if (far - GAUGE / 2.0).abs() < PIXEL / 2.0 && (routes.len() == 1 || has_rail(p, n, &routes)) {
-                let top = ground(out) - rise / 2.0 + RAIL / PIXEL;
+                let top = ground(out) + step / 2.0 - rise.min(1.0) + RAIL / PIXEL;
                 // From the ties up. Each step of a slope goes down past the top of the last, or they'd only meet at an edge.
-                pixels.fill([x, z], ((top - 2.0 - rise).max(1.0), top), true);
+                pixels.fill([x, z], ((top - 2.0 - step).max(1.0), top), true);
             }
             // Others at a junction lie on the ties of the line that goes through, until they go up from it.
             let ties: &[f32] = match n {
@@ -223,9 +228,6 @@ pub fn rail_boxes(track: &Track) -> Vec<(Part, bool)> {
                 _ if route.legs[leg].goes_up() && !route.is_bend() => &[0.375],
                 _ => &[],
             };
-            // Around a bend, it's less far from one to the next on the inside.
-            let corner = (route.legs[0].way + route.legs[1].way).as_vec3() / 2.0;
-            let long = if route.is_bend() { (p - 0.5).with_y(0.0).distance(corner) * FRAC_PI_2 } else { 1.0 };
             let tie = ties.iter().find(|&tie| (out - tie).abs() * long < TIE.1 && far < TIE.0);
             if let Some(&tie) = tie {
                 let bottom = ground(tie) - 2.0 * rise;
@@ -396,8 +398,8 @@ impl TorchKind {
     }
 }
 
-/// How high the bottom of a torch on a wall is, in pixels.
-const TORCH_UP: f32 = 4.0;
+/// How high the bottom of a torch on a wall is, in pixels. There has to be room for its flame under a ceiling.
+const TORCH_UP: f32 = 2.0;
 
 /// Where the middle of the bottom of a torch is in its cell. It's upright, also on a wall.
 pub fn torch_foot(torch: Torch) -> Vec3 {
@@ -1383,6 +1385,49 @@ fn campfire() -> Vec<Part> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each of the two rails, also where they bend and go up, and on to the ones in the next cell.
+    #[test]
+    fn rails_are_in_one_piece() {
+        let ways = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let pairs = ways.into_iter().flat_map(|a| ways.map(|b| (a, b))).filter(|(a, b)| a != b);
+        for ((a, b), up) in pairs.flat_map(|pair| [(0, 0), (1, 0), (1, 1), (1, -1), (0, -1)].map(|up| (pair, up))) {
+            let is_rail = |to: IVec3| to == a + IVec3::Y * up.0 || to == b + IVec3::Y * up.1;
+            let next = |to: IVec3| {
+                if is_rail(to) { Block::Rails.rails_along(to.with_y(0).abs()) } else { Block::Air }
+            };
+            let track = Track::new(IVec3::Y, next);
+            assert_eq!(track.legs.len(), 2);
+            let mut left: std::collections::HashSet<IVec3> = Default::default();
+            for (part, _) in rail_boxes(&track).into_iter().filter(|(_, is_rail)| *is_rail) {
+                let [min, max] = [part.min, part.max].map(|p| (p / PIXEL).round().as_ivec3());
+                left.extend(
+                    (min.x..max.x).flat_map(|x| {
+                        (min.y..max.y).flat_map(move |y| (min.z..max.z).map(move |z| IVec3::new(x, y, z)))
+                    }),
+                );
+            }
+            for (way, up) in [(a, up.0), (b, up.1)].into_iter().filter(|leg| leg.1 >= 0) {
+                let is_at_end = |p: &&IVec3| p.y == 1 + 16 * up && (**p * 2 + 1 - 16).dot(way) == 15;
+                assert_eq!(left.iter().filter(is_at_end).count(), 2, "{a} {b} {up:?} at {way}");
+            }
+            let mut pieces = 0;
+            while let Some(&first) = left.iter().next() {
+                pieces += 1;
+                left.remove(&first);
+                let mut open = vec![first];
+                while let Some(p) = open.pop() {
+                    let beside = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z)));
+                    for q in beside.chain([IVec3::Y, IVec3::NEG_Y]).map(|to| p + to) {
+                        if left.remove(&q) {
+                            open.push(q);
+                        }
+                    }
+                }
+            }
+            assert_eq!(pieces, 2, "{a} {b} {up:?}");
+        }
+    }
 
     /// Whether there's a part right under a pixel.
     fn is_held(parts: &[Part], x: i32, y: f32, z: i32) -> bool {
