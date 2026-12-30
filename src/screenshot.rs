@@ -1156,7 +1156,7 @@ pub fn take(options: &mut Options) {
             animal = spiders::put_at(&sim.world, animal.pos.floor().as_ivec3(), up, animal.life);
             animal.yaw = yaw.to_radians();
         }
-        if kind == Kind::Skeleton {
+        if kind.rises() {
             let before = sim.animals.all.iter().filter(|a| a.kind == kind).count();
             animal.stands = TALL * options.skeletons_up.get(before).copied().unwrap_or(1.0);
             animal.attack = options.dragons_attack;

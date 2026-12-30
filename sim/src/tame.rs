@@ -105,7 +105,7 @@ impl Animal {
 
     /// Whether it keeps away from fires and torches. Tame ones live with people who have those, and dead miners fear nothing.
     pub(crate) fn fears_fires(&self) -> bool {
-        self.fights() && !self.life.tame && self.kind != Kind::Skeleton
+        self.fights() && !self.life.tame && !self.kind.rises()
     }
 
     /// Those that are tame, or on the way to that, aren't in a herd, so they don't run or travel with one.

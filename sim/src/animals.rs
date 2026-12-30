@@ -285,6 +285,8 @@ kinds! {
     Moose = 27, "moose",               (0.95, 2.45), 110.0, 100.0, 9.5, 0.8, 0.012, 10;
     // Undead: see `skeletons`.
     Skeleton = 28, "skeleton miner", skeletons::SIZE, 150.0, 0.0, skeletons::SPEED, 1.0, 0.04, 4;
+    /// Undead too. It's slower, takes more, and hits harder.
+    Smith = 29, "burnt smith",      skeletons::SIZE, 230.0, 0.0, skeletons::SMITH_SPEED, 1.0, 0.04, 4;
 }
 
 impl Kind {
@@ -352,6 +354,7 @@ impl Kind {
             Kind::Beetle => cave_life::BEETLE_BITE,
             Kind::CaveSpider => spiders::BITE,
             Kind::Skeleton => skeletons::PICK,
+            Kind::Smith => skeletons::HAMMER,
             _ => 16.0,
         }
     }
@@ -361,7 +364,7 @@ impl Kind {
         match self {
             Kind::Bear => 1.4,
             Kind::Beetle => 1.2,
-            Kind::Skeleton => skeletons::REACH,
+            Kind::Skeleton | Kind::Smith => skeletons::REACH,
             _ => 1.15,
         }
     }
@@ -373,7 +376,7 @@ impl Kind {
 
     /// Whether it fights back.
     pub(crate) fn fights(self) -> bool {
-        matches!(self, Kind::Wolf | Kind::Bear | Kind::IceDragon | Kind::CaveSpider | Kind::Beetle | Kind::Skeleton)
+        matches!(self, Kind::Wolf | Kind::Bear | Kind::IceDragon | Kind::CaveSpider | Kind::Beetle) || self.rises()
     }
 
     /// Whether it sleeps at this hour. `habit` is how late it does everything, 0 to 1.
@@ -383,7 +386,7 @@ impl Kind {
             Kind::Rat | Kind::Wolf | Kind::Owl | Kind::Bat => (7.0..17.0).contains(&hour),
             // It's always dark where they are.
             Kind::Beetle | Kind::Salamander => false,
-            Kind::FrostWalker | Kind::Skeleton => false,
+            Kind::FrostWalker | Kind::Skeleton | Kind::Smith => false,
             _ => !(5.0..21.0).contains(&hour),
         }
     }
@@ -393,7 +396,7 @@ impl Kind {
         match self {
             Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 1.2,
             Kind::Pike | Kind::Beetle | Kind::Salamander => 1.5,
-            Kind::Jay | Kind::Skeleton => 2.1,
+            Kind::Jay | Kind::Skeleton | Kind::Smith => 2.1,
             Kind::Wolf | Kind::Bear => 3.0,
             // They find prey from high up.
             Kind::Owl | Kind::Eagle => 4.5,
@@ -1035,7 +1038,11 @@ impl Animal {
             (fat, bones, skins, feathers)
         };
         let antlers = (Item::Block(Block::Antlers), u32::from(kind == Kind::Moose && !self.is_young()));
-        let trophy = if self.helmet { (Item::MinersHelmet, 1) } else { antlers };
+        let trophy = match kind {
+            _ if self.helmet => (Item::MinersHelmet, 1),
+            Kind::Smith => (Item::Nugget(crate::Metal::Iron), 2),
+            _ => antlers,
+        };
         let teeth = if kind == Kind::IceDragon { dragons::yields(1, self.life.size(kind), 1) } else { 0 };
         let teeth = (Item::Block(Block::DragonTooth), teeth);
         let [meat, fat, bones] = [kind.meat(&self.life), (Item::Fat, fat), (Item::Bone, bones)];
@@ -1072,7 +1079,7 @@ impl Animal {
         match self.kind {
             Kind::Moose => self.size().1 * STOOPS,
             // It rises only as far as there's room.
-            Kind::Skeleton => self.tall(),
+            Kind::Skeleton | Kind::Smith => self.tall(),
             _ => self.size().1,
         }
     }
@@ -1082,7 +1089,7 @@ impl Animal {
         match self.kind {
             Kind::FrostWalker => self.stands * self.formed(),
             // Its bones can be hit before it rises.
-            Kind::Skeleton => self.stands.clamp(skeletons::LIES, skeletons::TALL),
+            Kind::Skeleton | Kind::Smith => self.stands.clamp(skeletons::LIES, skeletons::TALL),
             _ => self.size().1,
         }
     }
@@ -1566,7 +1573,7 @@ impl Animal {
         self.fear = match self.kind {
             _ if self.is_young() => 6.0,
             Kind::Wolf => 0.4,
-            Kind::Bear | Kind::IceDragon | Kind::CaveSpider | Kind::Beetle | Kind::Skeleton => self.fear,
+            Kind::Bear | Kind::IceDragon | Kind::CaveSpider | Kind::Beetle | Kind::Skeleton | Kind::Smith => self.fear,
             _ => 6.0,
         };
     }
@@ -1648,7 +1655,7 @@ impl Others {
         if kind == Kind::Wolf && animal.fights() {
             self.wolves.push((animal.tag, animal.pos));
         }
-        if kind == Kind::Skeleton {
+        if kind.rises() {
             self.undead.push((animal.tag, animal.pos));
         }
         if animal.is_feared() && (kind == Kind::Wolf || !animal.asleep) {
@@ -1933,7 +1940,7 @@ impl Sim {
             fires: self.burning().collect(),
             ..Others::default()
         };
-        let has_undead = self.animals.living().any(|a| a.kind == Kind::Skeleton);
+        let has_undead = self.animals.living().any(|a| a.kind.rises());
         // Those in the water aren't in reach.
         let swims = |a: &Animal| self.world.is_swimming(a.pos);
         for (i, animal) in self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead()) {
@@ -2086,7 +2093,7 @@ impl Sim {
                 self.tick_bat(animal, &feared);
             } else if animal.kind == Kind::FrostWalker {
                 self.tick_walker(animal, warm);
-            } else if animal.kind == Kind::Skeleton {
+            } else if animal.kind.rises() {
                 bitten.extend(self.tick_skeleton(animal, &players, living, undead));
                 self.hear_paws(animal, walked);
             } else if animal.fights() {
@@ -2159,7 +2166,7 @@ impl Sim {
         let (crowd, sees_dragons) = (self.whereabouts(), self.sees_dragons());
         self.tend_kills(&mut all);
         let is_gone = |a: &Animal| a.is_dead() && a.gone_in() <= 0.0;
-        all.iter().filter(|a| a.kind == Kind::Skeleton && is_gone(a)).for_each(|miner| self.leave(miner));
+        all.iter().filter(|a| a.kind.rises() && is_gone(a)).for_each(|miner| self.leave(miner));
         all.retain(|a| !is_gone(a) && !a.fell_apart);
         if self.animals.spawning {
             let left = |a: &mut Animal| {
@@ -3126,7 +3133,7 @@ impl Sim {
         match kind {
             Kind::Wolf => self.make_noise(Sound::Yelp, at),
             Kind::Bear | Kind::IceDragon => self.make_noise(Sound::BearGrowl, at),
-            Kind::FrostWalker | Kind::Skeleton => self.make_noise(Sound::Creak(Material::Stone), at),
+            Kind::FrostWalker | Kind::Skeleton | Kind::Smith => self.make_noise(Sound::Creak(Material::Stone), at),
             _ => {}
         }
     }

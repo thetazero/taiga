@@ -1,15 +1,36 @@
 //! What skeleton miners look like: bones that something pale blue in their ribs holds together, a pickaxe, and on a few an old helmet.
+//! Smiths are the same, burnt black, with fire in their ribs, an apron and a hammer.
 
 use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::models::Model;
-use crate::textures::{self, BONES, FUR, PALE_GLOW};
+use crate::textures::{self, BONES, BURNT_BONES, CHAR, FUR, MOLTEN, PALE_GLOW};
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4};
+use taiga_sim::animals::Kind;
 use taiga_sim::dragons::Attack;
 use taiga_sim::metal::{Metal, Tool};
 use taiga_sim::skeletons::TALL;
 use taiga_sim::{Animal, Item, Sim};
+
+/// What burnt smiths have over that: an apron, and what's still hot in them, which shows through cracks.
+const APRON: [Bone; 3] = [
+    ([-0.2, 0.42, -0.17], [0.2, 0.98, -0.13]),
+    ([-0.14, 0.98, -0.17], [0.14, 1.3, -0.13]),
+    ([-0.21, 0.86, -0.13], [0.21, 0.94, 0.09]),
+];
+const CRACKS: [Bone; 4] = [
+    ([-0.045, 1.0, 0.075], [0.045, 1.05, 0.085]),
+    ([-0.045, 1.13, 0.075], [0.045, 1.18, 0.085]),
+    ([-0.045, 1.26, 0.075], [0.045, 1.31, 0.085]),
+    ([-0.03, 1.66, -0.156], [0.03, 1.68, -0.14]),
+];
+/// And its hammer: the handle, the head and its face, which is hot, along the way that it's held.
+const HAMMER: [(Bone, u16); 3] = [
+    (([-0.025, -0.25, -0.025], [0.025, 0.6, 0.025]), CHAR),
+    (([-0.1, 0.55, -0.2], [0.1, 0.75, 0.14]), textures::STEEL),
+    (([-0.08, 0.57, 0.14], [0.08, 0.73, 0.17]), MOLTEN),
+];
 
 /// What it holds, which looks as it does in a player's hand.
 const PICK: Item = Item::Tool(Tool::Pick, Metal::Iron);
@@ -153,8 +174,12 @@ impl Joins {
 pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, skeleton: &Animal, t: f32) {
     let mut pos = skeleton.previous_pos.lerp(skeleton.pos, t).raw();
     let shaken = shaken(skeleton.since_hit);
+    let is_smith = skeleton.kind == Kind::Smith;
     // What holds it together flares up as it's hit. There's no blood in it to show.
-    let lit = Lit { shade: 0.9, level: lights.at(pos + Vec3::Y).towards(Level::PALE, shaken) };
+    let lit = Lit {
+        shade: 0.9,
+        level: lights.at(pos + Vec3::Y).towards(if is_smith { Level::FIRE } else { Level::PALE }, shaken),
+    };
     // It gets up from the ground, and falls onto its side.
     let fallen = if skeleton.is_dead() { (skeleton.dead_for / 0.5).min(1.0).powi(2) } else { 0.0 };
     let (roll, side) = (fallen * FRAC_PI_2, skeleton.falls_to());
@@ -175,12 +200,16 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, skeleton: &A
     };
     let still = |p: Vec3| p;
     let iron = textures::metal(Metal::Iron);
-    BODY.into_iter().chain(SKULL).for_each(|bone| add(bone, BONES, &still));
+    let (bones, glows_as) = if is_smith { (BURNT_BONES, MOLTEN) } else { (BONES, PALE_GLOW) };
+    BODY.into_iter().chain(SKULL).for_each(|bone| add(bone, bones, &still));
+    if is_smith {
+        APRON.into_iter().for_each(|part| add(part, textures::TANNED, &still));
+    }
     if skeleton.helmet {
         HELMET.into_iter().for_each(|part| add(part, iron, &still));
         add(LAMP, FUR[4], &still);
     } else {
-        add(CROWN, BONES, &still);
+        add(CROWN, bones, &still);
     }
     // Its eyes and its nose.
     add(HOLES[2], FUR[4], &still);
@@ -197,10 +226,10 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, skeleton: &A
             if side > 0.0 { (min, max) } else { ([-max[0], min[1], min[2]], [-min[0], max[1], max[2]]) }
         };
         let arm = if side < 0.0 { pick } else { -swing };
-        for (bones, joint, angle) in [(LEG, HIP, side * swing), (ARM, SHOULDER, arm)] {
+        for (limb, joint, angle) in [(LEG, HIP, side * swing), (ARM, SHOULDER, arm)] {
             let (swings, joint) = (Mat3::from_rotation_x(angle), Vec3::Y * joint);
             let pose = |p: Vec3| joint + swings * (p - joint);
-            bones.into_iter().for_each(|bone| add(mirrored(bone), BONES, &pose));
+            limb.into_iter().for_each(|bone| add(mirrored(bone), bones, &pose));
             if side < 0.0 && joint.y == SHOULDER {
                 pick_at = Some((joint, swings));
             }
@@ -214,17 +243,30 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, skeleton: &A
         let hand = joint + swings * (HAND + Vec3::NEG_Z * 0.3 - joint);
         // It's the last to come.
         let joins = Joins { lies: Vec3::new(0.2, 0.1, -0.3), middle: hand, tumbled: FLAT, part: joined(TALL, up) };
-        Model::of(PICK).paint(out, lit, |p| place(joins.at(hand + held * p)));
+        if is_smith {
+            for ((min, max), layer) in HAMMER {
+                let lit = if layer == MOLTEN { Lit { shade: 1.0, level: Level::FIRE } } else { lit };
+                let at = |p: Vec3| place(joins.at(joint + swings * (HAND - joint + ahead * p)));
+                add_box(out, min.into(), max.into(), layer, lit, at);
+            }
+        } else {
+            Model::of(PICK).paint(out, lit, |p| place(joins.at(hand + held * p)));
+        }
     }
     if !skeleton.is_dead() {
-        let glow = Lit { shade: 1.0, level: Level::PALE };
+        let level = if is_smith { Level::FIRE } else { Level::PALE };
+        let glow = Lit { shade: 1.0, level };
         // It rises first, and pulls the bones after it.
         let sunk = Vec3::Y * (1.0 - smooth(up / LIFTS)) * (CORE.0[1] - 0.1);
         let big = glows(skeleton.health / skeleton.life.health(skeleton.kind));
-        add_box(out, CORE.0.into(), CORE.1.into(), PALE_GLOW, glow, |p| place(glow_at + (p - glow_at) * big - sunk));
+        add_box(out, CORE.0.into(), CORE.1.into(), glows_as, glow, |p| place(glow_at + (p - glow_at) * big - sunk));
         for (min, max) in [HOLES[0], HOLES[1]] {
             let joins = Joins::new(SKULL[0], &still, up);
-            add_box(out, min.into(), max.into(), PALE_GLOW, glow, |p| place(joins.at(p)));
+            add_box(out, min.into(), max.into(), glows_as, glow, |p| place(joins.at(p)));
+        }
+        for crack in CRACKS.into_iter().filter(|_| is_smith) {
+            let joins = Joins::new(crack, &still, up);
+            add_box(out, crack.0.into(), crack.1.into(), glows_as, glow, |p| place(joins.at(p)));
         }
     }
 }

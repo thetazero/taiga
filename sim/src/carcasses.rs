@@ -53,7 +53,7 @@ impl Animal {
     pub fn gone_in(&self) -> f32 {
         let lasts = match self.kind {
             Kind::FrostWalker => 0.0,
-            Kind::Skeleton => CRUMBLES,
+            Kind::Skeleton | Kind::Smith => CRUMBLES,
             _ if self.eaten => EATEN,
             _ => LASTS,
         };

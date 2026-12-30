@@ -201,7 +201,7 @@ impl Kind {
             Kind::Moose => 40.0,
             Kind::FrostWalker => walker::weight(),
             // Bones and a pickaxe.
-            Kind::Skeleton => 1.0,
+            Kind::Skeleton | Kind::Smith => 1.0,
         }
     }
 

@@ -2,6 +2,9 @@
 //! bones. One rises when anything alive gets near enough to be heard, and goes for it with its pickaxe, through walls too. Once
 //! it has lost everyone, it falls apart where it stands, and waits for the next. Once it's killed, it's gone for good.
 //!
+//! In the forges under volcanoes, they're smiths. Those rise from ashes and strike with hammers, slower and harder. Fire and lava do
+//! nothing to them.
+//!
 //! They have the body of an animal, but not its ways: they don't eat, sleep, breed or fear anything, and never back off. A blow
 //! of theirs takes a while to come down, and then a while until the next, which is when to hit them.
 
@@ -18,6 +21,7 @@ use crate::{Block, Material, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 
 pub(crate) const KILLED_BY_SKELETON: &str = "A skeleton miner killed you.";
+pub(crate) const KILLED_BY_SMITH: &str = "A burnt smith killed you.";
 
 pub const TALL: f32 = 1.8;
 /// How tall its heap of bones is.
@@ -25,9 +29,12 @@ pub(crate) const LIES: f32 = 0.3;
 pub(crate) const SIZE: (f32, f32) = (0.6, TALL);
 /// Blocks per second. The player walks at 4.5, and runs at 7.
 pub(crate) const SPEED: f32 = 4.8;
+/// One can walk away from those.
+pub(crate) const SMITH_SPEED: f32 = 3.4;
 /// How much health its pickaxe takes, how far that reaches from its middle, in blocks, and how near it gets before it strikes.
 /// See `Strike::times` for how long that takes.
 pub(crate) const PICK: f32 = 28.0;
+pub(crate) const HAMMER: f32 = 48.0;
 pub(crate) const REACH: f32 = 2.1;
 const STRIKES_FROM: f32 = 2.2;
 /// How fast it steps into a blow, in blocks per second, for as long as it turns after someone.
@@ -77,7 +84,27 @@ fn blow(skeleton: &Animal, way: Vec3) -> Harm {
 impl Kind {
     /// Whether it's alive, unlike the undead and what's only snow.
     pub(crate) fn lives(self) -> bool {
-        !matches!(self, Kind::Skeleton | Kind::FrostWalker)
+        !self.rises() && self != Kind::FrostWalker
+    }
+
+    /// Whether it's undead, and rises from what's left of it.
+    pub fn rises(self) -> bool {
+        matches!(self, Kind::Skeleton | Kind::Smith)
+    }
+
+    /// Whether fire and lava do nothing to it.
+    pub(crate) fn is_fireproof(self) -> bool {
+        self == Kind::Smith
+    }
+
+    /// What it strikes with.
+    fn strikes(self) -> Strike {
+        if self == Kind::Smith { Strike::Hammer } else { Strike::Pick }
+    }
+
+    /// Who rises from a heap.
+    fn risen_from(heap: Block) -> Self {
+        if heap == Block::AshHeap { Kind::Smith } else { Kind::Skeleton }
     }
 }
 
@@ -95,10 +122,20 @@ impl Animal {
         all.find(|c| c.who == who && c.pos.distance(self.pos) < FOLLOWS).copied()
     }
 
+    /// What's left of it, if it's undead.
+    fn heap(&self) -> Block {
+        match self.kind {
+            Kind::Smith => Block::AshHeap,
+            _ if self.helmet => Block::BonesWithHelmet,
+            _ => Block::BoneHeap,
+        }
+    }
+
     /// One that's about to rise from a heap of bones.
-    fn from_bones(p: IVec3) -> Self {
+    fn from_bones(p: IVec3, bones: Block) -> Self {
         let pos = Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        let mut skeleton = Self::at(Kind::Skeleton, pos);
+        let mut skeleton = Self::at(Kind::risen_from(bones), pos);
+        skeleton.helmet = bones == Block::BonesWithHelmet;
         skeleton.begin_to_rise();
         skeleton
     }
@@ -165,8 +202,7 @@ impl Sim {
 
     /// The same, if the bones are gone already.
     pub(crate) fn rise_from(&mut self, p: IVec3, bones: Block) {
-        let mut skeleton = Animal::from_bones(p);
-        skeleton.helmet = bones == Block::BonesWithHelmet;
+        let skeleton = Animal::from_bones(p, bones);
         self.make_noise(Sound::Creak(Material::Stone), skeleton.middle());
         self.animals.all.push(skeleton);
     }
@@ -214,7 +250,7 @@ impl Sim {
         let off = self.within_blow(skeleton.middle(), &foe, STRIKES_FROM).filter(|off| can_land(*off));
         if off.is_some_and(|off| off.length() < REACH || self.can_step_in(skeleton, off)) {
             let way = (foe.pos - skeleton.pos).with_y(0.0).normalize_or(skeleton.facing());
-            skeleton.attack = Some(Attack { strike: Strike::Pick, time: 0.0, way });
+            skeleton.attack = Some(Attack { strike: skeleton.kind.strikes(), time: 0.0, way });
             skeleton.step(&self.world, Vec3::ZERO, false);
         } else {
             self.go_at(skeleton, &foe, others);
@@ -282,13 +318,13 @@ impl Sim {
         let goal = || PlaceSet::from_iter([self.world.cell_under(foe.pos)]);
         self.finds_way(skeleton, Aim::Foe, (Through::Soft, true), goal);
         let to = (foe.pos - skeleton.pos).with_y(0.0);
-        let on = self.work_along(skeleton, Aim::Foe, foe.pos, SPEED);
+        let on = self.work_along(skeleton, Aim::Foe, foe.pos, skeleton.kind.speed());
         let wanted = on.unwrap_or_else(|| {
             // It gets no closer, so it digs away what they stand on, or are behind.
             let ahead = Point::from(foe.pos.raw().with_y(skeleton.middle().y));
             self.hew(skeleton, ahead);
             skeleton.turn_to(to);
-            if to.length() < BESIDE { Vec3::ZERO } else { to.normalize_or_zero() * SPEED }
+            if to.length() < BESIDE { Vec3::ZERO } else { to.normalize_or_zero() * skeleton.kind.speed() }
         });
         let apart = skeleton.keeps_apart(others);
         skeleton.step(&self.world, wanted + apart, skeleton.hops);
@@ -314,7 +350,7 @@ impl Sim {
     /// Become a heap of bones again.
     fn fall_apart(&mut self, skeleton: &mut Animal) {
         if let Some(p) = self.room_for_bones(skeleton) {
-            self.world.set(p, if skeleton.helmet { Block::BonesWithHelmet } else { Block::BoneHeap });
+            self.world.set(p, skeleton.heap());
             self.make_noise(Sound::Creak(Material::Stone), skeleton.middle());
             skeleton.fell_apart = true;
         }
@@ -351,6 +387,22 @@ mod tests {
         let hits = |metal| hits_to_kill(Kind::Skeleton, Item::Tool(Tool::Sword, metal));
         assert!((4..=9).contains(&hits(Metal::Copper)) && hits(Metal::Iron) <= hits(Metal::Copper));
         assert!((4..=6).contains(&((100.0 / PICK).ceil() as u32)));
+        assert_eq!((100.0 / HAMMER).ceil() as u32, 3, "of a smith");
+    }
+
+    #[test]
+    fn who_rises_leaves_the_heap_that_it_rose_from() {
+        for heap in [Block::BoneHeap, Block::BonesWithHelmet, Block::AshHeap] {
+            assert_eq!(Animal::from_bones(IVec3::ZERO, heap).heap(), heap);
+        }
+    }
+
+    #[test]
+    fn smiths_are_slower_and_show_their_blows_for_longer() {
+        let lands = |strike: Strike| strike.times().1;
+        assert!(SMITH_SPEED < 4.5, "one can walk away");
+        assert!(lands(Strike::Hammer) > lands(Strike::Pick) + 0.2);
+        assert!(STRIKES_FROM + 4.5 * lands(Strike::Hammer) * (1.0 - AIMS) > REACH + 0.5);
     }
 
     #[test]
@@ -372,7 +424,7 @@ mod tests {
 
     #[test]
     fn it_fears_no_fire_and_is_only_hit_as_far_as_it_has_risen() {
-        let mut skeleton = Animal::from_bones(IVec3::ZERO);
+        let mut skeleton = Animal::from_bones(IVec3::ZERO, Block::BoneHeap);
         let tall = |skeleton: &Animal| skeleton.upright().height;
         assert!(!skeleton.fears_fires() && (0.1..0.5).contains(&tall(&skeleton)), "{}", tall(&skeleton));
         skeleton.stands = TALL;
@@ -458,7 +510,7 @@ mod tests {
 
     #[test]
     fn its_first_blow_shoves_too() {
-        let skeleton = Animal::from_bones(IVec3::ZERO);
+        let skeleton = Animal::from_bones(IVec3::ZERO, Block::BoneHeap);
         assert!(skeleton.foe.is_none() && blow(&skeleton, Vec3::X).push.x > 1.0);
     }
 
@@ -522,7 +574,7 @@ mod tests {
 
     #[test]
     fn it_goes_for_whoever_shoots_it_though_it_does_not_hear_them() {
-        let mut miner = Animal::from_bones(IVec3::ZERO);
+        let mut miner = Animal::from_bones(IVec3::ZERO, Block::BoneHeap);
         let archer =
             Creature { noise: 0.0, ..Creature::animal(0, &Animal::at(Kind::Hare, Point::from(Vec3::X * 20.0))) };
         assert!(miner.who_hit_it([archer].iter()).is_none());

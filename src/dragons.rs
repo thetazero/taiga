@@ -162,7 +162,7 @@ impl Pose {
                 self.gapes = 0.5 * winds_up * (1.0 - after);
             }
             // Only skeletons have one.
-            Strike::Pick => {}
+            Strike::Pick | Strike::Hammer => {}
             Strike::Tail => self.tail = (0.02, 0.28 * back - 0.42 * over),
             Strike::Ice | Strike::Cold => {
                 // Back, and then straight at them.

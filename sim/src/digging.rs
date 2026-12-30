@@ -241,7 +241,7 @@ mod tests {
             Beehive,
         ] {
             assert!(
-                Kind::ALL.iter().all(|&kind| digs(kind, block) == [Kind::CaveSpider, Kind::Skeleton].contains(&kind)),
+                Kind::ALL.iter().all(|&kind| digs(kind, block) == (kind == Kind::CaveSpider || kind.rises())),
                 "{block:?}"
             );
         }
@@ -262,9 +262,9 @@ mod tests {
             IronBoundCrate,
             Mill,
         ] {
-            assert!(Kind::ALL.iter().all(|&kind| digs(kind, block) == (kind == Kind::Skeleton)), "{block:?}");
+            assert!(Kind::ALL.iter().all(|&kind| digs(kind, block) == kind.rises()), "{block:?}");
         }
-        let gnawers = [Kind::Beaver, Kind::CaveSpider, Kind::Skeleton];
+        let gnawers = [Kind::Beaver, Kind::CaveSpider, Kind::Skeleton, Kind::Smith];
         for block in [SpruceLog, Ice, ThickIce] {
             assert!(Kind::ALL.iter().all(|kind| digs(*kind, block) == gnawers.contains(kind)), "{block:?}");
         }

@@ -533,7 +533,8 @@ impl Kind {
             Kind::Salamander => &SALAMANDER,
             // It lasts for as long as it's cold: see `walker`.
             Kind::FrostWalker => &UNDEAD,
-            Kind::Skeleton => &SKELETON,
+            // Its hammer goes through as much.
+            Kind::Skeleton | Kind::Smith => &SKELETON,
         }
     }
 

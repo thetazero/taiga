@@ -131,6 +131,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         }
         Block::SpiderEggs => spider_eggs(at),
         Block::BoneHeap => bone_heap(at),
+        Block::AshHeap => ash_heap(at).into_iter().chain(bone_heap(at).split_off(7)).collect(),
         Block::BonesWithHelmet => {
             let bones = bone_heap(at);
             let helmet = bones.last().map(helmet_on);
@@ -490,6 +491,19 @@ fn bone_heap(at: IVec3) -> Vec<Part> {
     let half = Vec3::new(HEAD, 0.0, HEAD);
     let skull = Part::new(middle - half, middle + half + Vec3::Y * 0.24);
     (0..10).map(bone).chain([skull]).collect()
+}
+
+/// How many parts of a heap of ashes are the ashes: the first ones. Few bones stick out of those.
+pub const ASHES: usize = 3;
+
+fn ash_heap(at: IVec3) -> [Part; ASHES] {
+    std::array::from_fn(|i| {
+        let off = |salt: u32| (place_hash01(0xA54E ^ salt << 8, at.x, at.z) * 3.0).floor() - 1.0;
+        let middle = Vec3::new(8.0 + off(i as u32), 0.0, 8.0 + off(i as u32 + 9)) / 16.0;
+        // The highest is the narrowest.
+        let (half, high) = ([6.0, 4.0, 2.0][i] / 16.0, (i + 1) as f32 / 16.0);
+        Part::new(middle - Vec3::new(half, 0.0, half), middle + Vec3::new(half, high, half))
+    })
 }
 
 /// How many parts of a heap are its helmet: the last ones.

@@ -898,6 +898,8 @@ blocks! {
     /// Worn-down basalt, on the shores of volcanoes.
     BlackSand = "black sand",
     Lava = "lava",
+    /// What's left of a smith, who rises from it as miners do.
+    AshHeap = "heap of ashes",
 }
 
 // By number. Derived code would match on each block, which takes long to compile.
@@ -1602,9 +1604,9 @@ impl Block {
         if luck < HELMETS { Block::BonesWithHelmet } else { Block::BoneHeap }
     }
 
-    /// Whether a miner rises from it.
+    /// Whether a miner rises from it, or a smith.
     pub fn is_bone_heap(self) -> bool {
-        matches!(self, Block::BoneHeap | Block::BonesWithHelmet)
+        matches!(self, Block::BoneHeap | Block::BonesWithHelmet | Block::AshHeap)
     }
 
     /// Whether it holds a lot of one kind of thing, which is in `Sim::crates`.

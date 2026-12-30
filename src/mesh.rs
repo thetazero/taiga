@@ -1155,7 +1155,14 @@ fn add_bone_heap(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, bloc
     let parts = shape::parts(block, origin + p, |to| blocks.get(p + to));
     let bones = parts.len() - if block == Block::BonesWithHelmet { shape::HELMET_PARTS } else { 0 };
     for (i, part) in parts.into_iter().enumerate() {
-        let layer = if i < bones { textures::layer(block, 0) } else { textures::metal(Metal::Iron) };
+        let layer = match block {
+            // It still smolders in the middle.
+            Block::AshHeap if i + 1 == shape::ASHES => textures::EMBERS,
+            Block::AshHeap if i >= shape::ASHES => textures::BURNT_BONES,
+            _ if i < bones => textures::layer(block, 0),
+            _ => textures::metal(Metal::Iron),
+        };
+        let light = if layer == textures::EMBERS { Lit { shade: 1.0, level: Level::FIRE } } else { light };
         add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
     }
 }

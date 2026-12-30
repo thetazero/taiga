@@ -7,7 +7,7 @@ use crate::chat::{animal_died, called, with_killer};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
-use crate::skeletons::KILLED_BY_SKELETON;
+use crate::skeletons::{KILLED_BY_SKELETON, KILLED_BY_SMITH};
 use crate::sound::Sound;
 use crate::spiders::KILLED_BY_SPIDER;
 use crate::stats::{PLAYER, Stat};
@@ -75,6 +75,7 @@ impl By {
                 Kind::CaveSpider => KILLED_BY_SPIDER,
                 Kind::IceDragon => KILLED_BY_DRAGON,
                 Kind::Skeleton => KILLED_BY_SKELETON,
+                Kind::Smith => KILLED_BY_SMITH,
                 _ => KILLED_BY_WOLVES,
             },
         }
@@ -143,7 +144,7 @@ fn budges(animal: &Animal) -> f32 {
     match animal.kind {
         Kind::Bear | Kind::Moose => 0.4,
         // It means to get to whoever hits it.
-        Kind::Skeleton => 0.3,
+        Kind::Skeleton | Kind::Smith => 0.3,
         Kind::IceDragon => 0.4 / animal.life.size(animal.kind),
         _ => 1.0,
     }
@@ -235,7 +236,7 @@ impl Sim {
         }
         self.player.velocity += harm.push;
         let sound = match harm.by {
-            By::Animal(ref biter) if biter.kind != Kind::Skeleton => Sound::Bite,
+            By::Animal(ref biter) if !biter.kind.rises() => Sound::Bite,
             _ => Sound::Strike,
         };
         self.make_noise(sound, self.player.pos + Vec3::Y);
@@ -268,7 +269,7 @@ impl Sim {
         let sound = match &harm.by {
             // Spiders don't mind it from each other, or each meal would rouse them.
             By::Animal(biter) if biter.kind == Kind::CaveSpider => Some(Sound::Eat),
-            By::Animal(biter) if biter.kind != Kind::Skeleton => Some(Sound::Bite),
+            By::Animal(biter) if !biter.kind.rises() => Some(Sound::Bite),
             _ => (harm.damage == Damage::Physical).then_some(Sound::Strike),
         };
         let at = animal.middle();
@@ -312,7 +313,7 @@ impl Sim {
         for (rate, death) in
             vitals::dangers(self.world.burning_at(&animal.body()), animal.is_smothered(&self.world), smoke)
         {
-            if !animal.is_dead() {
+            if !animal.is_dead() && !(death == BURNED && animal.kind.is_fireproof()) {
                 let from = fire.filter(|_| death == BURNED).map(|p| Point::from(p.as_vec3() + 0.5));
                 self.wound(animal, &Harm::accident(Damage::Pure, rate * TICK_RATE as f32 * TICK, death, from));
             }
@@ -352,6 +353,25 @@ mod tests {
     use crate::{ARMOR, Item};
     use crate::{Block, Input, made};
     use glam::IVec3;
+
+    #[test]
+    fn lava_does_nothing_to_smiths_but_burns_miners() {
+        let mut sim = made::sim(1, 3);
+        sim.animals.spawning = false;
+        made::settle(&mut sim);
+        let at = sim.player.pos.floor().as_ivec3();
+        sim.world.set(at, Block::Lava);
+        let is_hurt = |kind: Kind| {
+            let mut animal = Animal::at(kind, Point::from(at.as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5)));
+            let was = animal.health;
+            for _ in 0..TICK_RATE as u32 {
+                sim.ticks += 1;
+                sim.endanger(&mut animal);
+            }
+            animal.health < was
+        };
+        assert_eq!([Kind::Smith, Kind::Skeleton].map(is_hurt), [false, true]);
+    }
 
     #[test]
     fn armor_helps_against_physical_damage_only_and_wears_only_from_that() {
