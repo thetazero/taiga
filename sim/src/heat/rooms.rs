@@ -586,9 +586,7 @@ fn part_around(
         beyond.extend(&next.beyond);
         chambers.push(next);
         if all.len() > MAX_ROOM {
-            // Then each is a room of its own.
-            chambers.truncate(1);
-            break;
+            return Err(not_a_room);
         }
     }
     // Without those that are too open, others may be too.
@@ -599,6 +597,9 @@ fn part_around(
         if chambers.len() == before {
             break;
         }
+    }
+    if !chambers.iter().any(|chamber| chamber.cells.contains(&start) || chamber.smaller.contains(&start)) {
+        return Err(not_a_room);
     }
     // What's left may no longer be joined.
     let mut cells = PlaceSet::from_iter([start]);
@@ -1271,6 +1272,19 @@ mod tests {
         open(&mut world, other + IVec3::X * 2, 9);
         assert_eq!([middle, doorway].map(|p| size(&world, p)), [Some((27 + 2, 2)); 2]);
         assert_eq!(size(&world, other), None);
+    }
+
+    #[test]
+    fn what_is_too_open_is_in_no_room_also_right_by_the_doorway_to_one() {
+        let (mut world, [middle, other]) = two();
+        open(&mut world, middle + IVec3::X * 2, 2);
+        // There are gaps over all of these.
+        for c in cells(-1, 2).filter(|c| c.x == 0) {
+            world.set(other + c + IVec3::X * 2, Block::Slab);
+            world.set(other + IVec3::new(c.z, c.y, 2), Block::Slab);
+        }
+        assert_eq!(size(&world, middle), Some((27 + 2, 2)));
+        cells(-1, 2).for_each(|c| assert_eq!(size(&world, other + c), None, "{c}"));
     }
 
     #[test]
