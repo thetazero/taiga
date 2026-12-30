@@ -382,12 +382,17 @@ impl World {
         })
     }
 
+    /// Where a goose floats, if there's nothing over it, so that a flock gets there and away again.
+    fn water_under_sky(&self, at: Flat) -> Option<Point> {
+        self.place_to_float(at).filter(|to| self.top_at(at).is_some_and(|top| (top as f32) < to.y))
+    }
+
     /// The nearest water around a place, as the middle of a flock may be ashore, or its water frozen just there.
     fn water_near(&self, at: Flat) -> Option<Point> {
         let around =
             |far: i32| (0..LOOKS).map(move |i| at + Vec2::from_angle(i as f32 / LOOKS as f32 * TAU) * (far * 2) as f32);
         let mut places = std::iter::once(at).chain((1..=(MOVES.1 / 2.0) as i32).flat_map(around));
-        places.find_map(|at| self.place_to_float(at))
+        places.find_map(|at| self.water_under_sky(at))
     }
 
     /// Other water that geese from here go to for a swim, if there's any: with land between. All flocks around prefer the same,
@@ -403,9 +408,9 @@ impl World {
         all.sort_by_rank(|pos| place_hash(self.seed() ^ 0x6EE5E, pos.x * SIZE, pos.z * SIZE));
         all.iter().find_map(|pos| {
             let at = middle(pos);
-            let to = self.place_to_float(at)?;
+            let to = self.water_under_sky(at)?;
             let open = [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y];
-            let is_open = open.iter().all(|way| self.place_to_float(at + *way * OPEN).is_some());
+            let is_open = open.iter().all(|way| self.water_under_sky(at + *way * OPEN).is_some());
             let far = at.distance(from.xz());
             let between = (1..far as i32).map(|i| from.xz().lerp(at, i as f32 / far));
             let land = || between.filter(|p| self.place_to_float(*p).is_none()).count() as f32;
@@ -1585,6 +1590,11 @@ mod tests {
         assert!(sim.world.place_to_float(home.xz()).is_none());
         let far = sim.world.water_near(home.xz()).unwrap().xz().distance(home.xz());
         assert!((3.0..9.0).contains(&far), "{far}");
+        // They'd never get out from under a roof.
+        for (x, z) in (4..=7).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+            sim.world.set(p + IVec3::new(x, 5, z), Block::Planks);
+        }
+        assert!(sim.world.water_near(home.xz()).is_none());
     }
 
     #[test]
