@@ -2,7 +2,7 @@
 
 use crate::light::{self, ChunkLight, Level, Light, Lights, eighth};
 use crate::{crates, textures, turning};
-use glam::{IVec3, Mat3, Quat, Vec3};
+use glam::{IVec3, Quat, Vec3};
 use std::sync::Arc;
 use taiga_sim::Sim;
 use taiga_sim::block::{Bed, Torch};
@@ -13,7 +13,7 @@ use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
-use taiga_sim::shape::{self, Beam, CROSS, Flap, Hung, MillPart, PIXEL, Part, Steps};
+use taiga_sim::shape::{self, Beam, CROSS, FirePart, Flap, Hung, MillPart, PIXEL, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::{FULL, around_block, sixteenths};
@@ -583,10 +583,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
 /// Whether what's in the snow around it is left out. Snow on low ice begins where that ends, and what's drawn as an X or
 /// tilted can't be cut off level.
 fn is_cut_off(block: Block) -> bool {
-    !block.is_low_ice()
-        && (!block.is_plant() || is_boxy_plant(block))
-        && block.rails().is_none()
-        && block.torch().is_none()
+    !block.is_low_ice() && (!block.is_plant() || is_boxy_plant(block)) && block.rails().is_none()
 }
 
 /// What counts as a plant, but is made of boxes.
@@ -724,8 +721,16 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
         let (middle, turn) = shape::sign_board(sign);
         let place = |p| base + middle + turn * p;
         let (board, face) = (shape::SIGN_BOARD, shape::SIGN_FACE);
-        add_box(&mut mesh.solid, -board, board, textures::trim(wood), light, place);
-        add_box(&mut mesh.solid, -face.with_z(0.0), face, textures::sign_face(wood), light, place);
+        add_box(&mut mesh.solid, -face, face, textures::sign_face(wood), light, place);
+        // Its frame: on both sides, and between those above and below.
+        for (min, max) in [
+            (-board, Vec3::new(-face.x, board.y, board.z)),
+            (Vec3::new(face.x, -board.y, -board.z), board),
+            (Vec3::new(-face.x, face.y, -board.z), Vec3::new(face.x, board.y, board.z)),
+            (Vec3::new(-face.x, -board.y, -board.z), Vec3::new(face.x, -face.y, board.z)),
+        ] {
+            add_box(&mut mesh.solid, min, max, textures::trim(wood), light, place);
+        }
         if let Some(post) = shape::sign_post(sign) {
             add_box(&mut mesh.solid, post.min, post.max, textures::trim(wood), light, |p| base + p);
         }
@@ -1247,53 +1252,44 @@ fn add_animal_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, blo
     }
 }
 
-/// A ring of stones, with logs that lean together in it. The flames are drawn by `flames.rs`.
+/// A ring of stones, with logs in it. The flames are drawn by `flames.rs`.
 fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let light = plain_light(blocks, p);
     let at = origin + p;
-    let middle = at.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-    let (stone, bark) = (textures::layer(Block::Stone, 0), textures::layer(Block::SpruceLog, 0));
+    let base = at.as_vec3();
     let ash = match block {
         Block::Campfire => textures::CHAR,
         Block::DyingCoals => textures::COALS,
         _ => textures::EMBERS,
     };
-    let mut bed = |wide: f32, high: f32, turn: f32| {
-        let turn = Mat3::from_rotation_y(turn);
-        let (min, max) = (Vec3::new(-wide, high / 4.0, -wide), Vec3::new(wide, high, wide));
-        add_box(&mut mesh.solid, min, max, ash, light, |p| middle + turn * p);
+    let burnt = match block {
+        Block::Coals => textures::COALS,
+        _ if block.has_flames() => textures::EMBERS,
+        _ => textures::CHAR,
     };
-    bed(0.27, 0.03, 0.4);
-    bed(0.16, 0.08, 1.1);
-    for (i, piece) in shape::fire_pieces(at).iter().enumerate() {
-        let mut add = |from: f32, to: f32, wide: f32, layer: u16, lit: Lit| {
-            let half = piece.half_width * wide;
-            let (min, max) = (Vec3::Y * from - half, Vec3::Y * to + half);
-            add_box(&mut mesh.solid, min, max, layer, lit, |p| middle + piece.place + piece.turn * p);
+    for (i, (kind, part)) in shape::fire_parts(at).into_iter().enumerate() {
+        let (layer, light) = match kind {
+            FirePart::Ash => (ash, light),
+            FirePart::Stone => {
+                let shade = 0.5 + 0.3 * taiga_sim::noise::place_hash01(0xCA80 + i as u32, at.x, at.z);
+                (textures::layer(Block::Stone, 0), light.times(shade))
+            }
+            FirePart::Bark => (textures::layer(Block::SpruceLog, 0), light),
+            FirePart::Burnt => (burnt, light),
         };
-        let between = |seed, from, to| shape::fire_random(at, piece.seed + seed, from, to);
-        if !piece.is_log {
-            add(piece.from, piece.to, 1.0, stone, light.times(between(5, 0.5, 0.8)));
-        } else {
-            // The upper end is burnt. Even once it's out, or the wood would be whole again.
-            let burnt = piece.to * between(4, 0.35, 0.5);
-            add(piece.from, burnt, 1.0, bark, light);
-            let end = match block {
-                _ if i % 2 == 1 => textures::CHAR,
-                Block::Coals => textures::COALS,
-                _ if block.has_flames() => textures::EMBERS,
-                _ => textures::CHAR,
-            };
-            add(burnt, piece.to, 0.9, end, light);
-        }
+        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
     }
 }
 
-/// A torch. Its flame is drawn by `flames.rs`.
+/// A torch, and what holds it on a wall. Its flame is drawn by `flames.rs`.
 fn add_torch(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, torch: Torch) {
-    let (foot, turn) = shape::torch_pose(torch);
-    let base = (origin + p).as_vec3() + foot;
-    torch_boxes(&mut mesh.solid, torch.kind, torch.lit, plain_light(blocks, p), |p| base + turn * p);
+    let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+    let foot = shape::torch_foot(torch);
+    torch_boxes(&mut mesh.solid, torch.kind, torch.lit, light, |p| base + foot + p);
+    if let Some(holder) = shape::torch_holder(torch) {
+        let bark = textures::layer(Block::SpruceLog, 0);
+        add_box(&mut mesh.solid, holder.min, holder.max, bark, light, |p| base + p);
+    }
 }
 
 /// A torch or a candle, from the middle of its bottom, upright.
@@ -1303,14 +1299,17 @@ pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit
         TorchKind::Candle => [textures::layer(Block::Candle, 0), textures::CHAR],
         TorchKind::Tallow => [textures::layer(Block::TallowCandle, 0), textures::CHAR],
     };
+    // The last pixel of its end glows.
+    let glows_from = if lit { kind.tip() - PIXEL } else { kind.tip() };
     for ((min, max), layer) in kind.parts().into_iter().zip(layers) {
-        add_box(out, min, max, layer, light, &place);
+        let top = max.y.min(glows_from);
+        if top > min.y {
+            add_box(out, min, max.with_y(top), layer, light, &place);
+        }
     }
-    // Its end glows.
     if lit {
-        let (half, tip) = (kind.parts()[1].1.x * 0.8, kind.tip());
-        let (min, max) = (Vec3::new(-half, tip, -half), Vec3::new(half, tip + 0.02, half));
-        add_box(out, min, max, textures::EMBERS, light, &place);
+        let (min, max) = kind.parts()[1];
+        add_box(out, min.with_y(glows_from), max, textures::EMBERS, light, &place);
     }
 }
 
@@ -2005,11 +2004,7 @@ mod tests {
     /// What isn't on the grid of pixels. Only plants that are drawn as an X, and what turns, may stay here.
     fn is_off_grid(block: Block) -> bool {
         let is_x = (block.is_plant() && !block.is_litter() && !is_boxy_plant(block)) || block == Block::Web;
-        let is_to_do = block.is_sign()
-            || is_needles(block)
-            || block.torch().is_some()
-            || block.is_campfire()
-            || block.rails().is_some();
+        let is_to_do = is_needles(block) || block.rails().is_some();
         is_x || block.turner().is_some() || block.is_water() || is_to_do
     }
 

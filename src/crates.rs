@@ -8,7 +8,7 @@ use crate::textures;
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::FRAC_PI_2;
 use taiga_sim::food::{MILL_HOLDS, RACK_HOLDS, Stored};
-use taiga_sim::shape::{BAR, is_rack_along_x};
+use taiga_sim::shape::{BAR, PIXEL, is_rack_along_x};
 use taiga_sim::tables::Thing;
 use taiga_sim::{Block, Cure, Item, Point, Sim};
 
@@ -145,7 +145,7 @@ fn strew(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
 /// How far the mouth of a cast is from the middle of its side, to the left and right, and up and down, as in its picture.
 const MOUTH: (f32, f32) = (3.0 / 16.0, 1.0 / 16.0);
 
-/// Molten metal is seen in the mouth on each side.
+/// Molten metal comes a pixel out of the mouth on each side.
 fn fill_cast(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
     if stored.molten().is_none() {
         return;
@@ -153,8 +153,8 @@ fn fill_cast(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
     let middle = p.as_vec3() + 0.5;
     for quarter in 0..4 {
         let turn = Mat3::from_rotation_y(quarter as f32 * FRAC_PI_2);
-        let half = Vec3::new(MOUTH.0, MOUTH.1, 0.003);
-        add_box(out, -half, half, textures::MOLTEN, lit, |v| middle + turn * (v + Vec3::Z * 0.5));
+        let (min, max) = (Vec3::new(-MOUTH.0, -MOUTH.1, 0.5), Vec3::new(MOUTH.0, MOUTH.1, 0.5 + PIXEL));
+        add_box(out, min, max, textures::MOLTEN, lit, |v| middle + turn * v);
     }
 }
 
