@@ -97,11 +97,8 @@ fn a_chest_keeps_what_is_in_it_as_it_was_until_it_is_emptied() {
     let items = &sim.chests[&p].items;
     assert_eq!((items.condition_in(0), items.slots()[1]), (worn, Some((BERRIES, 10))));
     assert!((items.rot(BERRIES) - rot).abs() < 0.01);
-    // It has to be emptied to be taken.
     sim.collapses = false;
     let dig = |sim: &mut Sim| (0..100).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
-    dig(&mut sim);
-    assert_eq!(sim.world.at(p), Some(Block::Chest));
     sim.open_chest = Some(OpenChest::At(p));
     (0..3).for_each(|i| send(&mut sim, CHEST_FROM + i));
     assert_eq!((sim.inventory.condition_in(0), sim.chests.len()), (worn, 0));

@@ -1576,7 +1576,8 @@ impl Block {
         matches!(self, IronBoundCrate | IronBoundChest | OldChest)
     }
 
-    /// Whether it's a crate or a chest of stone, or an iron-bound one. Rats can't get into those, and they're too heavy for sleds and boats.
+    /// Whether it's a crate or a chest of stone, or an iron-bound one. Rats can't get into those, and they don't go on sleds
+    /// or in boats.
     pub fn is_sturdy_store(self) -> bool {
         matches!(self, Block::StoneCrate | Block::StoneChest) || self.is_iron_bound()
     }

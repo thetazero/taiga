@@ -334,11 +334,6 @@ impl Sim {
             self.drop_worn(Item::Charcoal, Batch { rot: 0.0, count: stored.charcoal }, 0, from);
         }
     }
-
-    /// Whether it's a crate with something in it, which is too much to take along.
-    pub(crate) fn is_full_crate(&self, p: IVec3) -> bool {
-        self.world.at(p).is_some_and(Block::is_crate) && self.crates.contains_key(&p)
-    }
 }
 
 #[cfg(test)]
