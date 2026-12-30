@@ -84,8 +84,13 @@ impl Sim {
             animal.route = Some(route(next));
             return true;
         }
+        // If it stays, something may have grown by the next time.
+        animal.searched.clear();
+        // It floats up in loose snow, and lands on that.
+        let snow = |p: IVec3| world.snow_blocks_over(p - IVec3::Y);
+        let floats = |from| (snow(from) - animal.floats_deep()).max(0.0);
         if let Some((falls, from, to)) = ledge.lowest_drop(world, &gait)
-            && dares(falls, animal.food, animal.health)
+            && dares(falls + floats(from) - snow(to), animal.food, animal.health)
         {
             let mut off = route(from);
             off.points.push(to);
@@ -97,8 +102,9 @@ impl Sim {
     /// An animal goes on with what it does about being stuck on a ledge, if it is: how it moves.
     pub(crate) fn leave_ledge(&self, animal: &mut Animal) -> Option<Vec3> {
         let on_time = self.ticks + 1..=self.ticks + STROLL_TICKS;
-        let goes_on =
-            animal.is_under_way(Aim::Ledge) && animal.route.as_ref().is_some_and(|r| on_time.contains(&r.until));
+        let goes_on = animal.pull.is_none()
+            && animal.is_under_way(Aim::Ledge)
+            && animal.route.as_ref().is_some_and(|r| on_time.contains(&r.until));
         goes_on.then(|| animal.walk(&self.world, WALKS))
     }
 
@@ -182,6 +188,19 @@ mod tests {
     }
 
     #[test]
+    fn it_minds_how_high_it_is_on_snow_and_stays_in_harness() {
+        let (mut sim, middle) = floor(0);
+        lay(&mut sim, middle - IVec3::Y * 5, (-3..=3, -3..=3));
+        let mut hare = hungry(Kind::Hare, middle);
+        assert!(sets_off(&sim, &mut hare).is_some() && sim.leave_ledge(&mut hare).is_some());
+        hare.pull = Some(1.0);
+        assert_eq!(sim.leave_ledge(&mut hare), None);
+        hare.pull = None;
+        (0..2).for_each(|y| sim.world.put(middle + IVec3::Y * y, Block::Snow));
+        assert_eq!(sets_off(&sim, &mut hare), None, "it would fall farther");
+    }
+
+    #[test]
     fn one_that_can_walk_away_is_not_stuck() {
         let (mut sim, middle) = floor(2);
         let ground = IVec3::new(8, made::GROUND + 1, 8);
@@ -197,16 +216,20 @@ mod tests {
     fn it_looks_everywhere_on_the_ledge_first() {
         let (sim, middle) = floor(12);
         let mut hare = hungry(Kind::Hare, middle);
-        let mut looks = 0;
-        while let Some(to) = sets_off(&sim, &mut hare).filter(|to| to.y == middle.y) {
-            hare.pos = center(to);
-            looks += 1;
-            assert!(looks < 30, "it never ends");
-        }
-        assert!(looks >= 8, "{looks}");
-        assert_eq!(sets_off(&sim, &mut hare), None, "it would die");
-        hare.food = 0.2;
-        assert!(sets_off(&sim, &mut hare).unwrap().y < middle.y);
+        let mut looks_around = |food| {
+            hare.food = food;
+            for looks in 0..30 {
+                match sets_off(&sim, &mut hare) {
+                    Some(to) if to.y == middle.y => hare.pos = center(to),
+                    off => return (looks, off),
+                }
+            }
+            panic!("it never ends");
+        };
+        let (looks, off) = looks_around(0.5);
+        assert!(looks >= 8 && off.is_none(), "{looks}: it would die");
+        let (looks, off) = looks_around(0.2);
+        assert!(looks >= 8 && off.is_some(), "{looks}: something may have grown since");
         let (mut near, far) = (hungry(Kind::Hare, middle), middle + IVec3::X * 9);
         assert!(!sim.world.finds_plants_at(near.pos, far));
         near.pos = center(far);

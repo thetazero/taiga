@@ -500,7 +500,7 @@ impl World {
     }
 
     /// How many blocks of loose snow lie over a plant. That's how far over it those are who float on top.
-    fn snow_blocks_over(&self, p: IVec3) -> f32 {
+    pub(crate) fn snow_blocks_over(&self, p: IVec3) -> f32 {
         (self.over_loose_snow(p + IVec3::Y).y - p.y - 1) as f32
     }
 
