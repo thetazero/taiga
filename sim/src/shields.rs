@@ -29,6 +29,15 @@ impl Guard {
         self.holds
     }
 
+    /// Put it down at once, as while they can't hold one up. If the button is `down` by then, it takes another press.
+    pub fn put_down(&mut self, down: bool) {
+        *self = Self { was_down: down, ..Self::default() };
+    }
+
+    pub fn rest(&mut self) {
+        self.put_down(self.was_down);
+    }
+
     pub fn let_go(&mut self) {
         self.holds = false;
     }
@@ -77,10 +86,11 @@ impl Sim {
     /// Stop a hit with a shield, if one is up and in its way. Returns whether it was.
     pub(crate) fn block(&mut self, harm: &Harm) -> bool {
         let Some((slot, shield)) = self.inventory.shield() else { return false };
-        let Some(from) = harm.from.filter(|_| harm.damage == Damage::Physical) else { return false };
         let middle = self.player.pos + Vec3::Y;
+        let comes_from = harm.comes_from(middle).filter(|_| harm.damage == Damage::Physical);
+        let Some(from) = comes_from else { return false };
         let is_ready = self.is_guarding() && self.hands.shield_rests <= 0.0;
-        if !is_ready || !is_in_front(self.player.look_direction(), from - middle) {
+        if !is_ready || !is_in_front(self.player.look_direction(), from) {
             return false;
         }
         self.hands.shield_rests = shield.shield_rests();
@@ -170,6 +180,19 @@ mod tests {
             let (slot, _) = sim.inventory.shield().unwrap();
             assert_eq!(sim.inventory.worn()[slot], 200);
         }
+    }
+
+    #[test]
+    fn what_flies_is_stopped_by_the_way_it_comes_wherever_its_thrower_is() {
+        let stops = |look: Vec3, way: Vec3, thrower: Vec3| {
+            let mut sim = holding(Some(Item::Shield), None);
+            sim.player.look_along(look);
+            hold(&mut sim, &HOLDS, 1.0);
+            sim.block(&Harm::weapon(1.0, sim.id, sim.player.pos + thrower, way).flying(way))
+        };
+        // Their own arrow, as it comes down.
+        assert!(stops(Vec3::new(0.1, 1.0, 0.0).normalize(), Vec3::NEG_Y, Vec3::ZERO));
+        assert!(stops(Vec3::X, Vec3::NEG_X, Vec3::NEG_X * 5.0) && !stops(Vec3::X, Vec3::X, Vec3::X * 5.0));
     }
 
     #[test]

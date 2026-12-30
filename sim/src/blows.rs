@@ -80,7 +80,7 @@ impl Arm {
 
     pub fn hold_still(&mut self) {
         self.swing = None;
-        self.guard = Guard::default();
+        self.guard.rest();
         self.lower();
     }
 
@@ -184,6 +184,7 @@ impl Sim {
     pub(crate) fn arm_now(&mut self, input: &Input) -> Option<Moved> {
         if !self.is_up() || self.sleep.is_some() || self.player.is_on_face() {
             self.hands.arm = Arm { dig_held: input.dig, ..Arm::default() };
+            self.hands.arm.guard.put_down(input.use_held);
             return None;
         }
         // The server takes it in once the rod isn't in hand, but that's yet to be told.
@@ -191,6 +192,7 @@ impl Sim {
             // That only pulls it out.
             self.hands.arm.dig_held = input.dig;
             self.hands.arm.keep_swinging(false);
+            self.hands.arm.guard.put_down(input.use_held);
             return None;
         }
         Some(self.move_arm(input))

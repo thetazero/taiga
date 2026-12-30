@@ -545,6 +545,7 @@ impl Sim {
             self.hands.stop_digging();
             self.hands.needs = None;
             self.hands.arm.keep_swinging(false);
+            self.hands.arm.guard.put_down(input.use_held);
             return;
         }
         // Or it would keep them from hitting with what they hold by now.
@@ -558,6 +559,7 @@ impl Sim {
             self.hands.stop_digging();
             self.hands.needs = None;
             self.hands.arm.keep_swinging(false);
+            self.hands.arm.guard.put_down(input.use_held);
             if pressed {
                 self.pull_line();
             }
