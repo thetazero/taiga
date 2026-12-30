@@ -149,8 +149,10 @@ impl Pose {
         let (eats, mut inwards) = (usize::from(hands.eats_from_off_hand), [0.0; 2]);
         arms[eats] = mix(arms[eats], up + BITES * hands.chew(t), at_mouth);
         inwards[eats] = inward * at_mouth;
+        let mut guards = [0.0; 2];
         if let Some((slot, _)) = who.inventory.shield() {
             let (i, up) = (usize::from(slot == OFF_HAND), climbing::smooth(hands.guard(t)));
+            guards[i] = up;
             arms[i] = mix(arms[i], GUARDS, up);
             inwards[i] = mix(inwards[i], GUARDS_INWARDS, up);
         }
@@ -208,6 +210,7 @@ impl Pose {
         if let Some(hold) = &player.hold {
             let mut busy = [aim.max(draw).max(strikes[0] / STRIKES), draw.max(strikes[1] / STRIKES)];
             busy[eats] = busy[eats].max(at_mouth);
+            (0..2).for_each(|i| busy[i] = busy[i].max(guards[i]));
             let yet = (player.pos - player.previous_pos) * (1.0 - t);
             pose.climb(hold, player.facing(t), yet, busy);
         }

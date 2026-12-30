@@ -144,4 +144,23 @@ mod tests {
             assert_eq!(sim.noises[0], far);
         }
     }
+
+    #[test]
+    fn a_hit_on_a_shield_sounds_like_one() {
+        let sounds = |looks_at_them: bool| {
+            let mut sim = made::sim(1, 1);
+            let input = crate::Input { use_held: true, ..Default::default() };
+            sim.inventory = crate::Inventory::default();
+            sim.inventory.add(crate::Item::Shield, 1);
+            sim.player.look_along(if looks_at_them { Vec3::X } else { Vec3::NEG_X });
+            (0..30).for_each(|_| sim.use_hands(&input));
+            // Then it's the turn of someone who hits them.
+            let who = sim.id;
+            let mut hitter = crate::players::Person::new(crate::PlayerId(5), sim.player.pos + Vec3::X);
+            sim.trade(&mut hitter);
+            sim.others.push(hitter);
+            Ahead::default().strike(&sim, Victim::Player(who), None).map(|noise| noise.sound)
+        };
+        assert_eq!([true, false].map(sounds), [Some(shields::BLOCKED), Some(Sound::Strike)]);
+    }
 }
