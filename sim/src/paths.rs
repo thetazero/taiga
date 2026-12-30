@@ -51,6 +51,8 @@ pub(crate) const LOOKS: u32 = 60;
 pub(crate) const LOOKS_QUICKLY: u32 = 20;
 /// And until the young that can't get to their mother look again: many can't for long, and finding that out takes the most.
 const LOOKS_FOR_MOTHER: u32 = 5 * LOOKS;
+/// And for how long those that need room follow the way they found.
+const LOOKS_FOR_ROOM: u32 = 10 * LOOKS;
 /// How far down they go at once, in blocks.
 pub(crate) const DOWN: i32 = 4;
 /// How much worse than land most find water, in tenths of blocks.
@@ -79,7 +81,7 @@ const CHECKS: f32 = 0.5;
 /// By how much they turn aside for that, in radians: never back to what they run from.
 const TURNS_ASIDE: [f32; 5] = [0.0, 0.4, 0.8, 1.2, FRAC_PI_2];
 /// How close they come to the middle of a cell before they go on.
-const ARRIVES: f32 = 0.3;
+pub(crate) const ARRIVES: f32 = 0.3;
 
 /// How near a lit fire wolves and bears don't go, in blocks.
 pub(crate) const FEARS_FIRE: f32 = 6.0;
@@ -407,6 +409,20 @@ impl<'a> Ground<'a> {
 }
 
 impl Treads<'_> {
+    /// How high something this wide stands with its middle over a spot, if it fits there: on the highest that's under any of
+    /// it.
+    fn holds(&self, p: IVec3, width: f32, gait: &Gait) -> Option<f32> {
+        let here = self.at(p)?;
+        let (half, most) = (Vec3::new(width, 0.0, width) / 2.0, here.height() + gait.leaps + width / 2.0);
+        let (lo, hi) = ((center(p).raw() - half).floor().as_ivec3(), (center(p).raw() + half).floor().as_ivec3());
+        let mut room = (here.height(), here.ceiling());
+        for (x, z) in columns_between(lo, hi) {
+            let spot = self.column(x, z).iter().rev().find(|spot| spot.height() <= most)?;
+            room = (room.0.max(spot.height()), room.1.min(spot.ceiling()));
+        }
+        fits(room.1 - room.0, gait.tall).then_some(room.0)
+    }
+
     /// The spot that something this wide is on, or in the loose snow over.
     pub(crate) fn under(&self, pos: Point, width: f32) -> Option<IVec3> {
         let half = width / 2.0;
@@ -1166,6 +1182,43 @@ impl Sim {
     pub(crate) fn gets_to(&self, animal: &mut Animal, aim: Aim, at: Point) -> bool {
         let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);
         self.finds_way(animal, aim, (Through::Nothing, true), goal) == Some(true)
+    }
+
+    /// Set an animal that's wider than a block on its way to the nearest spot that `suits` it, given the cell that its feet are
+    /// in there. It only goes where all of it fits.
+    pub(crate) fn finds_room(&self, animal: &mut Animal, aim: Aim, suits: impl Fn(IVec3) -> bool) {
+        let is_fresh = animal.is_under_way(aim) && animal.route.as_ref().is_some_and(|r| self.ticks < r.until);
+        if is_fresh || self.ticks < animal.looked[aim as usize] || self.has_to_wait(animal) {
+            return;
+        }
+        animal.looked[aim as usize] = self.ticks + LOOKS;
+        let (gait, width) = (animal.gait(), animal.size().0);
+        let ground = Ground::new(&self.world, &gait);
+        let Some(start) = ground.start(animal.pos, width) else { return };
+        let known: RefCell<Places<IVec3, Option<f32>>> = RefCell::default();
+        let holds = |p: IVec3| *known.borrow_mut().entry(p).or_insert_with(|| ground.treads.holds(p, width, &gait));
+        let feet = |p: IVec3| p.with_y(holds(p).map_or(p.y, |y| y.floor() as i32));
+        let none = PlaceSet::default();
+        let steps = |from, go: &mut dyn FnMut(IVec3, u32)| {
+            let height = holds(from).unwrap_or(animal.pos.y);
+            ground.steps(from, &none, None, &mut |to, cost| {
+                if holds(to).is_some_and(|to| to - height <= gait.leaps) {
+                    go(to, cost);
+                }
+            });
+        };
+        let is_goal = |p| holds(p).is_some() && suits(feet(p));
+        let reach = Reach::spread(&gait, (animal.pos, start), (None, 1), is_goal, MOST, steps);
+        self.animals.looks.set(self.animals.looks.get() + reach.looked);
+        animal.route = reach.found.map(|to| Route {
+            aim,
+            points: reach.cells(to).into_iter().map(feet).collect(),
+            at: 0,
+            from: animal.pos,
+            goal: None,
+            arrives: true,
+            until: self.ticks + LOOKS_FOR_ROOM,
+        });
     }
 
     /// Whether all animals have looked at so much in this tick that the rest have to wait for the next.
