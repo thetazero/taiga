@@ -15,9 +15,9 @@ use taiga_sim::{Block, Cure, Item, Point, Sim};
 /// How far away it's drawn, in blocks.
 const SEEN: f32 = 48.0;
 /// The bottom of a crate, which isn't deep, so that what's in it can be seen from beside it.
-pub const BOTTOM: f32 = 0.78;
+pub const BOTTOM: f32 = 12.0 / 16.0;
 /// How wide a crate is inside.
-const INSIDE: f32 = 0.78;
+const INSIDE: f32 = 12.0 / 16.0;
 /// How wide pictures are that lie two by two in it, so that they don't overlap.
 const BY_TWO: f32 = INSIDE / 2.0;
 /// How many things hang on a full rack, how big each is, and how high.
@@ -132,7 +132,7 @@ fn strew(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
     for (i, item) in (0u32..).zip(kinds(stored, shown, stored.grinding())) {
         // On each side in turn.
         let side = Mat3::from_rotation_y((i % 4) as f32 * FRAC_PI_2);
-        let at = side * Vec3::new(((i / 4) as f32 - 2.0) * 0.1, 0.22, 0.39);
+        let at = side * Vec3::new(((i / 4) as f32 - 2.0) * 0.1, 4.0 / 16.0, 0.38);
         let (patch, half) = match item {
             Item::Flour => ([1, 6, 6, 1], Vec3::new(0.05, 0.018, 0.035)),
             _ => ([2, 2, 2, 1], Vec3::new(0.04, 0.014, 0.02)),
@@ -216,10 +216,10 @@ impl Lying {
             }
             Item::Block(block) if block.is_log() => {
                 let (row, thick) = if block.is_thin_log() { (6, 0.12) } else { (4, 0.185) };
-                Lying::Stacked { row, high: 3, deep: 1, size: Vec3::new(thick, thick, 0.76) }
+                Lying::Stacked { row, high: 3, deep: 1, size: Vec3::new(thick, thick, 0.74) }
             }
             Item::Block(block) if block.is_planks() => {
-                Lying::Stacked { row: 4, high: 4, deep: 1, size: Vec3::new(0.18, 0.06, 0.76) }
+                Lying::Stacked { row: 4, high: 4, deep: 1, size: Vec3::new(0.18, 0.06, 0.74) }
             }
             Item::Block(block) if !Model::of(item).is_flat => {
                 // Cubes are small, and other things big enough to tell what they are.
@@ -234,7 +234,7 @@ impl Lying {
                     Item::Shears | Item::Skis | Item::FishingRod | Item::Stick | Item::Bow | Item::Arrow
                 ) =>
             {
-                Lying::Flat { row: 1, high: 6, size: Vec3::new(0.76, 0.76, 0.05) }
+                Lying::Flat { row: 1, high: 6, size: Vec3::new(0.74, 0.74, 0.05) }
             }
             Item::DriedMushroom => Lying::Flat { row: 2, high: 5, size: Vec3::new(BY_TWO, BY_TWO, 0.04) },
             Item::Flatbread | Item::Meat(_, Cure::Dried) => {
