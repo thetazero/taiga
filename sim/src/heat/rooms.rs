@@ -10,6 +10,7 @@ use crate::world::Lookup;
 use crate::{Block, ChunkPos, Weather, World};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use taiga_matter::SIDES;
@@ -17,7 +18,10 @@ use taiga_matter::passing::{AIR_RESISTANCE, is_half, lets_air_by, material, pass
 
 /// Any bigger, and it's not a room.
 pub(super) const MAX_ROOM: usize = 512;
-/// Nor is it with more of what's around it open than this.
+/// How many blocks of air an opening may have for a room to end there, like a doorway or a window. A bigger one to the
+/// outdoors means that it isn't a room.
+const SMALL_OPENING: usize = 4;
+/// Nor is it if small openings add up to more of what's around it than this.
 const MAX_OPEN: f32 = 0.25;
 /// With more than this, it's a porch: an open door to it is as good as one to the outdoors.
 const MAX_OPEN_BEYOND_DOOR: f32 = 0.1;
@@ -375,10 +379,13 @@ fn survey_until(
         }
         return (Err(PlaceSet::from_iter([start])), beyond);
     }
-    let part = match part_around(blocks, start, is_known) {
+    let mut looked_at = PlaceSet::default();
+    let part = match part_around(blocks, start, is_known, &mut looked_at) {
         Ok(part) => part,
-        Err(cells) => return (Err(cells), beyond),
+        Err(cells) => return (Err(cells), looked_at),
     };
+    let is_porch = |part: &Part| part.open > MAX_OPEN_BEYOND_DOOR;
+    let is_closed = !is_porch(&part);
     let mut room = Room { cells: part.cells, holes: part.holes, ..Default::default() };
     let mut others = PlaceSet::default();
     for (p, side) in part.doors {
@@ -396,8 +403,8 @@ fn survey_until(
             continue;
         }
         if !others.contains(&other) && !beyond.contains(&other) {
-            match part_around(blocks, other, &mut |_| false) {
-                Ok(found) if part.is_closed && found.is_closed => others.extend(found.cells),
+            match part_around(blocks, other, &mut |_| false, &mut looked_at) {
+                Ok(found) if is_closed && !is_porch(&found) => others.extend(found.cells),
                 Ok(Part { cells, .. }) | Err(cells) => beyond.extend(cells),
             }
         }
@@ -412,6 +419,7 @@ fn survey_until(
         }
     }
     beyond.extend(others);
+    beyond.extend(looked_at);
     (Ok(room), beyond)
 }
 
@@ -429,62 +437,216 @@ struct Part {
     holes: Vec<(IVec3, IVec3)>,
     /// Cells beside open doors, and the side that each is on.
     doors: Vec<(IVec3, IVec3)>,
-    /// Whether it's more than a porch.
-    is_closed: bool,
+    /// How much of what's around it is open, 0 to 1.
+    open: f32,
 }
 
+/// Air that no small opening divides, and the smaller spaces that lead off it, like doorways, holes and nooks.
+struct Chamber {
+    /// It's the same whichever of these it was found from.
+    cells: PlaceSet<IVec3>,
+    smaller: PlaceSet<IVec3>,
+    /// Where small openings lead to somewhere bigger.
+    beyond: Vec<IVec3>,
+    /// It's too big for a room, or has a big opening to the outdoors. Then this is only what was found until that was known.
+    is_outdoors: bool,
+}
+
+impl Chamber {
+    fn all(&self) -> PlaceSet<IVec3> {
+        self.cells.iter().chain(&self.smaller).copied().collect()
+    }
+
+    /// How much of what's around it is open, 0 to 1, if these cells are in the same room.
+    fn open(&self, blocks: &Lookup, joined: &PlaceSet<IVec3>) -> f32 {
+        Part::within(blocks, self.all(), joined).open
+    }
+
+    fn is_joined_to(&self, cells: &PlaceSet<IVec3>) -> bool {
+        self.cells.iter().chain(&self.smaller).chain(&self.beyond).any(|p| cells.contains(p))
+    }
+}
+
+/// Whether air goes on in a block, up to open doors.
+fn is_free(blocks: &Lookup, p: IVec3) -> bool {
+    blocks.at(p).is_some_and(|block| material(block).is_none() && !block.is_open_door())
+}
+
+/// How many cells next to each other in the plane across `side` are like this one, up to one more than a small opening has.
+fn count_across(p: IVec3, side: IVec3, is_like: impl Fn(IVec3) -> bool) -> usize {
+    let mut found = vec![p];
+    let mut next = 0;
+    while let Some(&at) = found.get(next) {
+        for way in SIDES.into_iter().filter(|way| way.dot(side) == 0) {
+            if !found.contains(&(at + way)) && is_like(at + way) {
+                found.push(at + way);
+                if found.len() > SMALL_OPENING {
+                    return found.len();
+                }
+            }
+        }
+        next += 1;
+    }
+    found.len()
+}
+
+fn chamber_around(blocks: &Lookup, start: IVec3, is_known: &mut dyn FnMut(IVec3) -> bool) -> Chamber {
+    let (mut cells, mut smaller, mut beyond) = (PlaceSet::from_iter([start]), PlaceSet::default(), Vec::new());
+    let is_outdoors =
+        !has_walls(blocks, start) || !is_closed(blocks, start, is_known, &mut cells, &mut smaller, &mut beyond);
+    Chamber { cells, smaller, beyond, is_outdoors }
+}
+
+/// Find all of a chamber, and whether it may be one of a room.
+fn is_closed(
+    blocks: &Lookup,
+    start: IVec3,
+    is_known: &mut dyn FnMut(IVec3) -> bool,
+    cells: &mut PlaceSet<IVec3>,
+    smaller: &mut PlaceSet<IVec3>,
+    beyond: &mut Vec<IVec3>,
+) -> bool {
+    let (mut queue, mut openings) = (VecDeque::from([start]), Vec::new());
+    // What leads off it is only looked at once all of the chamber is known.
+    while let Some(p) = queue.pop_front().or_else(|| openings.pop()) {
+        let is_smaller = !cells.contains(&p);
+        if is_smaller && !smaller.insert(p) {
+            continue;
+        }
+        if cells.len() + smaller.len() > MAX_ROOM {
+            return false;
+        }
+        for side in SIDES {
+            let next = p + side;
+            if blocks.at(next).is_none() {
+                return false;
+            }
+            if !is_free(blocks, next) || cells.contains(&next) || smaller.contains(&next) {
+                continue;
+            }
+            if !has_walls(blocks, next) {
+                let is_open = |q| {
+                    is_free(blocks, q)
+                        && is_free(blocks, q + side)
+                        && has_walls(blocks, q)
+                        && !has_walls(blocks, q + side)
+                };
+                if count_across(p, side, is_open) > SMALL_OPENING {
+                    return false;
+                }
+                continue;
+            }
+            let width = |p| count_across(p, side, |q| is_free(blocks, q));
+            match width(next).cmp(&width(p)) {
+                Ordering::Greater => beyond.push(next),
+                Ordering::Equal if !is_smaller => {
+                    cells.insert(next);
+                    if is_known(next) {
+                        return false;
+                    }
+                    queue.push_back(next);
+                }
+                _ => openings.push(next),
+            }
+        }
+    }
+    true
+}
+
+/// The room around a cell, up to its open doors, or else cells there that aren't in one. It ends at small openings, unless
+/// what's beyond is closed enough to be in a room too, and they aren't too big together. All cells that it looked at are added
+/// to `looked_at`.
 fn part_around(
     blocks: &Lookup,
     start: IVec3,
     is_known: &mut dyn FnMut(IVec3) -> bool,
+    looked_at: &mut PlaceSet<IVec3>,
 ) -> Result<Part, PlaceSet<IVec3>> {
-    let mut cells = PlaceSet::from_iter([start]);
-    if !has_walls(blocks, start) {
-        return Err(cells);
+    let first = chamber_around(blocks, start, is_known);
+    let not_a_room = first.cells.clone();
+    looked_at.extend(first.all());
+    if first.is_outdoors {
+        return Err(not_a_room);
     }
-    let (mut holes, mut doors) = (Vec::new(), Vec::new());
-    let mut queue = VecDeque::from([start]);
-    let mut outdoors = PlaceSet::default();
-    let (mut walls, mut open) = (0, 0);
-    while let Some(p) = queue.pop_front() {
-        if blocks.at(p).is_none() {
-            return Err(cells);
+    // All that small openings join to it, and that may be in a room if what's beyond those is.
+    let mut beyond = first.beyond.clone();
+    let (mut all, mut outdoors) = (first.all(), PlaceSet::default());
+    let mut chambers = vec![first];
+    while let Some(p) = beyond.pop() {
+        if outdoors.contains(&p) || chambers.iter().any(|chamber| chamber.cells.contains(&p)) {
+            continue;
         }
-        for side in SIDES {
-            let next = p + side;
-            let Some(block) = blocks.at(next) else { return Err(cells) };
-            // There's a gap above or below a slab or a trapdoor in a wall. All this asks of blocks is in `is_same_wall`.
-            let beyond = next + side;
-            let gap = is_half(block)
-                && side.y == 0
-                && blocks.at(beyond).is_some_and(lets_air_by)
-                && (outdoors.contains(&beyond) || !has_walls(blocks, beyond));
-            if material(block).is_some() && !gap {
-                walls += 1;
-            } else if is_open_door(Some(block)) {
-                walls += 1;
-                doors.push((p, side));
-            } else if cells.contains(&next) {
-            } else if gap || outdoors.contains(&next) || !has_walls(blocks, next) {
-                outdoors.insert(if gap { beyond } else { next });
-                open += 1;
-                if holes.last().is_none_or(|&(last, _)| last != p) {
-                    holes.push((p, side));
+        let next = chamber_around(blocks, p, &mut |_| false);
+        looked_at.extend(next.all());
+        if next.is_outdoors || next.open(blocks, &next.beyond.iter().copied().collect()) > MAX_OPEN {
+            outdoors.extend(next.cells);
+            continue;
+        }
+        all.extend(next.all());
+        beyond.extend(&next.beyond);
+        chambers.push(next);
+        if all.len() > MAX_ROOM {
+            // Then each is a room of its own.
+            chambers.truncate(1);
+            break;
+        }
+    }
+    // Without those that are too open, others may be too.
+    loop {
+        let all = chambers.iter().flat_map(Chamber::all).collect();
+        let before = chambers.len();
+        chambers.retain(|chamber| chamber.open(blocks, &all) <= MAX_OPEN);
+        if chambers.len() == before {
+            break;
+        }
+    }
+    // What's left may no longer be joined.
+    let mut cells = PlaceSet::from_iter([start]);
+    while let Some(i) = chambers.iter().position(|chamber| chamber.is_joined_to(&cells)) {
+        let chamber = chambers.swap_remove(i);
+        cells.extend(chamber.all());
+        cells.extend(chamber.beyond.into_iter().filter(|p| chambers.iter().any(|other| other.cells.contains(p))));
+    }
+    let part = Part::new(blocks, cells);
+    if part.open > MAX_OPEN { Err(not_a_room) } else { Ok(part) }
+}
+
+impl Part {
+    fn new(blocks: &Lookup, cells: PlaceSet<IVec3>) -> Self {
+        Self::within(blocks, cells, &PlaceSet::default())
+    }
+
+    /// These cells of a room that has others too.
+    fn within(blocks: &Lookup, cells: PlaceSet<IVec3>, others: &PlaceSet<IVec3>) -> Self {
+        let is_inside = |p| cells.contains(&p) || others.contains(&p);
+        let (mut holes, mut doors) = (Vec::new(), Vec::new());
+        let (mut walls, mut open) = (0, 0);
+        for &p in &cells {
+            for side in SIDES {
+                let next = p + side;
+                let Some(block) = blocks.at(next) else { continue };
+                // There's a gap above or below a slab or a trapdoor in a wall. All this asks of blocks is in `is_same_wall`.
+                let beyond = next + side;
+                let gap = is_half(block)
+                    && side.y == 0
+                    && blocks.at(beyond).is_some_and(lets_air_by)
+                    && !is_inside(beyond)
+                    && !has_walls(blocks, beyond);
+                if material(block).is_some() && !gap {
+                    walls += 1;
+                } else if block.is_open_door() {
+                    walls += 1;
+                    doors.push((p, side));
+                } else if !is_inside(next) {
+                    open += 1;
+                    if holes.last().is_none_or(|&(last, _)| last != p) {
+                        holes.push((p, side));
+                    }
                 }
-            } else {
-                cells.insert(next);
-                if cells.len() > MAX_ROOM || is_known(next) {
-                    return Err(cells);
-                }
-                queue.push_back(next);
             }
         }
+        Self { cells, holes, doors, open: open as f32 / (open + walls).max(1) as f32 }
     }
-    let share = open as f32 / (open + walls) as f32;
-    if share > MAX_OPEN {
-        return Err(cells);
-    }
-    Ok(Part { cells, holes, doors, is_closed: share <= MAX_OPEN_BEYOND_DOOR })
 }
 
 /// The chunks that decided what `survey` found, if they were these cells, and their `Chunk::walls`. None if they're many.
@@ -495,8 +657,8 @@ fn looked_at(world: &World, cells: &PlaceSet<IVec3>) -> Option<Stamps> {
 
 /// The chunks that `survey` looks at to find these cells.
 fn chunks_around(cells: &PlaceSet<IVec3>) -> Option<impl Iterator<Item = ChunkPos>> {
-    // It looks at what's beside them, or past a slab there, and at the walls around that.
-    let reach = IVec3::splat(2 + WALL_REACH);
+    // It looks at what's beside them, past a slab there, or across an opening, and at the walls around that.
+    let reach = IVec3::splat(SMALL_OPENING as i32 + 1 + WALL_REACH);
     let first = cells.iter().copied().reduce(IVec3::min)? - reach;
     let last = cells.iter().copied().reduce(IVec3::max)? + reach;
     let (first, last) = (ChunkPos::of_block(first.x, first.z), ChunkPos::of_block(last.x, last.z));
@@ -1028,7 +1190,6 @@ mod tests {
         let mut world = made::world(1, 2);
         let middle = world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
         let shell = cells(-2, 3).filter(|c| c.abs().max_element() == 2);
-        // With only one side open, it'd be a room.
         let (sides, walls): (Vec<_>, Vec<_>) = shell.partition(|c| c.x.abs() == 2);
         cells(-8, 9).for_each(|c| world.set(middle + c, Block::Air));
         walls.into_iter().for_each(|c| world.set(middle + c, Block::Planks));
@@ -1061,6 +1222,7 @@ mod tests {
             sides.for_each(|c| world.set(start + c + IVec3::X * x, Block::Planks));
         };
         end(&mut world, -1);
+        end(&mut world, long);
         let mut surveys = Surveys::default();
         surveys.pass();
         assert!(surveys.room(&world, start + IVec3::X * (long - 1)).is_none());
@@ -1072,6 +1234,43 @@ mod tests {
         end(&mut world, 12);
         surveys.pass();
         assert_eq!(surveys.room(&world, start).map(|room| room.cells.len()), Some(12 * 9));
+    }
+
+    /// Two closed rooms with a wall between them, and their middles.
+    fn two() -> (World, [IVec3; 2]) {
+        let (mut world, middle) = closed();
+        let other = middle + IVec3::X * 4;
+        let shell = cells(-2, 3).filter(|c| c.x > -2);
+        shell.for_each(|c| world.set(other + c, if c.abs().max_element() == 2 { Block::Planks } else { Block::Air }));
+        (world, [middle, other])
+    }
+
+    /// Take some blocks out of a wall, from its lowest row on.
+    fn open(world: &mut World, wall: IVec3, blocks: usize) {
+        cells(-1, 2).filter(|c| c.x == 0).take(blocks).for_each(|c| world.set(wall + c, Block::Air));
+    }
+
+    #[test]
+    fn a_big_opening_to_the_outdoors_means_that_it_is_no_room() {
+        for (blocks, is_room) in [(1, true), (4, true), (6, false), (9, false)] {
+            let (mut world, middle) = closed();
+            // These are in the order in which they're next to each other.
+            open(&mut world, middle + IVec3::X * 2, blocks);
+            assert_eq!(Room::around(&world, middle).is_some(), is_room, "{blocks}");
+        }
+    }
+
+    #[test]
+    fn a_room_goes_on_through_a_doorway_only_to_another_that_is_closed() {
+        let (mut world, [middle, other]) = two();
+        open(&mut world, middle + IVec3::X * 2, 2);
+        let doorway = middle + IVec3::new(2, -1, -1);
+        for p in [middle, other, doorway] {
+            assert_eq!(size(&world, p), Some((27 + 2 + 27, 0)), "{p}");
+        }
+        open(&mut world, other + IVec3::X * 2, 9);
+        assert_eq!([middle, doorway].map(|p| size(&world, p)), [Some((27 + 2, 2)); 2]);
+        assert_eq!(size(&world, other), None);
     }
 
     #[test]
