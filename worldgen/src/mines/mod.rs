@@ -212,8 +212,14 @@ mod tests {
             }
             let bones = mine.find(|b| b == Block::BoneHeap);
             assert!(bones.len() >= 8, "{bones:?}");
+            let chests = mine.find(|b| b == Block::OldChest);
             let lost: Vec<_> = bones.iter().filter(|p| !seen.contains(p)).collect();
             assert!(lost.is_empty(), "{:?}: {lost:?} of {}, {:?}", mine.mouth, bones.len(), mine.rooms);
+            // One can stand beside each chest, too.
+            let by = |p: &IVec3| WAYS.iter().any(|way| (-1..=1).any(|y| seen.contains(&(*p + *way + IVec3::Y * y))));
+            assert!(chests.len() >= 4 && chests.iter().all(by), "{:?}: {chests:?}", mine.mouth);
+            let last = mine.rooms.iter().find(|r| r.0 == "last").unwrap().1;
+            assert_eq!(chests.iter().filter(|p| (**p - last).abs().max_element() <= 10).count(), 3, "{:?}", mine.mouth);
             for (name, at) in &mine.rooms {
                 let is_near = |p: &IVec3| (*p - *at).with_y(0).abs().max_element() <= 4 && (p.y - at.y).abs() < 12;
                 assert!(seen.iter().any(is_near), "{:?}: {name} at {at}", mine.mouth);

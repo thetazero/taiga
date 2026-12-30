@@ -15,8 +15,9 @@ const FRAMES: i32 = 4;
 const RAILED: usize = 5;
 /// How far each goes straight on from a doorway, at least.
 const LEAD: i32 = 3;
-/// From how far down there can be a shaft with a ladder.
-pub(super) const SHAFT: i32 = 6;
+/// How far down a shaft with a ladder can go, and how likely there's one where there could be stairs. Climbing is no fun.
+const SHAFT: [i32; 2] = [4, 7];
+const LADDERS: f32 = 0.1;
 
 /// What's at an end.
 #[derive(Clone, Copy, Debug)]
@@ -346,7 +347,8 @@ pub(super) fn descend(columns: &[IVec3], from: i32, to: i32, random: &mut Random
     let steps: Vec<_> = (2..last).filter(|&i| !turns(i) && !turns(i + 1)).collect();
     let shafts: Vec<_> = (4..last.saturating_sub(2)).filter(|&i| !(i - 3..=i + 3).any(turns)).collect();
     let fits = steps.len() as i32 >= down.abs();
-    let by_ladder = down.abs() >= SHAFT && !shafts.is_empty() && (!fits || random.next() < 0.3);
+    let is_short = (SHAFT[0]..=SHAFT[1]).contains(&down.abs());
+    let by_ladder = is_short && !shafts.is_empty() && (!fits || random.next() < LADDERS);
     let level = |y: i32, p: &IVec3| p.with_y(y);
     if by_ladder {
         let at = shafts[between(random, 0, shafts.len() as i32 - 1) as usize];
@@ -401,13 +403,18 @@ mod tests {
         let columns: Vec<_> = (0..30).map(|x| IVec3::X * x).collect();
         let mut ladders = 0;
         for _ in 0..50 {
-            let path = descend(&columns, 50, 40, &mut random).unwrap();
-            assert!(path[0].y == 50 && path.last().unwrap().y == 40);
+            let path = descend(&columns, 46, 40, &mut random).unwrap();
+            assert!(path[0].y == 46 && path.last().unwrap().y == 40);
             let drops: Vec<_> = path.windows(2).map(|w| w[0].y - w[1].y).filter(|d| *d != 0).collect();
-            assert!(drops == [10] || drops == [1; 10], "{drops:?}");
+            assert!(drops == [6] || drops == [1; 6], "{drops:?}");
             ladders += usize::from(drops.len() == 1);
         }
-        assert!((5..30).contains(&ladders), "{ladders}");
+        assert!((1..15).contains(&ladders), "{ladders}");
+        // Never a long one.
+        assert!((0..50).all(|_| {
+            let path = descend(&columns, 50, 40, &mut random).unwrap();
+            path.windows(2).all(|w| (w[0].y - w[1].y).abs() <= 1)
+        }));
         assert!(descend(&columns[..8], 50, 45, &mut random).is_none());
         assert!(descend(&columns, 40, 44, &mut random).unwrap().is_sorted_by_key(|p| p.y));
     }

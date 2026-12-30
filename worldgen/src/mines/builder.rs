@@ -36,6 +36,8 @@ const LONG: [i32; 2] = [9, 20];
 const TRIED: i32 = 12;
 /// How high its chimney sticks out of the hill, under its cap: snow gets deep there.
 const CHIMNEY: i32 = 3;
+/// And how long it is at most: nobody builds one through a whole mountain.
+const LONGEST: i32 = 30;
 
 /// A box of cells, both corners included.
 #[derive(Clone, Copy, Debug)]
@@ -194,7 +196,8 @@ impl Plan {
         let Some(chimney) = room.kind.smokes.then(|| self.chimney(room)) else { return true };
         // A boulder would close it.
         let top = chimney.high.xz() - 1;
-        square(top, 2).all(|p| boulders::at(self.seed, p.x, p.y).is_none())
+        chimney.high.y - chimney.low.y <= LONGEST
+            && square(top, 2).all(|p| boulders::at(self.seed, p.x, p.y).is_none())
             && self.rooms.iter().all(|other| !chimney.meets(&space_of(other), IVec3::ONE))
             && self.taken.iter().all(|other| !chimney.meets(other, IVec3::ONE * 4))
     }

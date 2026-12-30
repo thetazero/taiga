@@ -46,6 +46,8 @@ pub(super) struct Kind {
     /// Whether each mine has one, and how many more there are at most.
     pub needed: bool,
     pub more: usize,
+    /// The fewest and the most chests there are in it.
+    pub chests: [i32; 2],
     pub walls: Walls,
     /// Whether it has a chimney over its middle.
     pub smokes: bool,
@@ -56,8 +58,8 @@ pub(super) struct Kind {
 }
 
 const fn kind(name: &'static str, size: [IVec3; 2], deep: [f32; 2]) -> Kind {
-    let (needed, more, walls, smokes) = (false, 1, Walls::Bricks, false);
-    Kind { name, size, deep, needed, more, walls, smokes, door: any_door, dig: build, fill: |_, _| () }
+    let (needed, more, chests, walls, smokes) = (false, 1, [0, 0], Walls::Bricks, false);
+    Kind { name, size, deep, needed, more, chests, walls, smokes, door: any_door, dig: build, fill: |_, _| () }
 }
 
 const fn size(x: i32, y: i32, z: i32) -> IVec3 {
@@ -70,6 +72,7 @@ pub(super) static KINDS: [Kind; 9] = [
         needed: true,
         more: 2,
         walls: Walls::Wood,
+        chests: [0, 1],
         fill: fill_quarters,
         ..kind("quarters", [size(7, 4, 7), size(8, 4, 15)], [0.05, 0.5])
     },
@@ -82,11 +85,17 @@ pub(super) static KINDS: [Kind; 9] = [
         fill: fill_smelter,
         ..kind("smelter", [size(9, 4, 9), size(11, 4, 11)], [0.1, 0.5])
     },
-    Kind { needed: true, fill: fill_stores, ..kind("stores", [size(7, 4, 7), size(8, 4, 13)], [0.2, 0.7]) },
+    Kind {
+        needed: true,
+        chests: [1, 2],
+        fill: fill_stores,
+        ..kind("stores", [size(7, 4, 7), size(8, 4, 13)], [0.2, 0.7])
+    },
     Kind {
         more: 3,
         walls: Walls::Rock,
         dig: dig_stope,
+        chests: [0, 1],
         fill: fill_dig,
         ..kind("stope", [size(15, 4, 13), size(27, 5, 23)], [0.3, 0.9])
     },
@@ -95,6 +104,7 @@ pub(super) static KINDS: [Kind; 9] = [
         walls: Walls::Rock,
         door: door_of_slot,
         dig: dig_slot,
+        chests: [0, 1],
         fill: fill_dig,
         ..kind("slot", [size(5, 10, 16), size(7, 14, 26)], [0.3, 0.9])
     },
@@ -102,6 +112,7 @@ pub(super) static KINDS: [Kind; 9] = [
         walls: Walls::Rock,
         door: door_of_quarry,
         dig: dig_quarry,
+        chests: [0, 1],
         fill: fill_dig,
         ..kind("quarry", [size(17, 12, 17), size(25, 16, 25)], [0.4, 0.8])
     },
@@ -111,6 +122,8 @@ pub(super) static KINDS: [Kind; 9] = [
         walls: Walls::Rock,
         door: door_of_last,
         dig: dig_last,
+        // What all the miners there are in the way of.
+        chests: [3, 3],
         fill: fill_last,
         ..kind("last", [size(13, 6, 13), size(17, 8, 17)], [1.0, 1.0])
     },
@@ -134,6 +147,7 @@ impl Room {
     }
 
     pub fn fill(&self, blocks: &mut Blocks) {
+        self.put_chests(blocks);
         // First, or some would lie on top of things.
         self.put_miners(blocks);
         (self.kind.fill)(blocks, self);
@@ -167,6 +181,28 @@ impl Room {
                 self.low + along + out
             })
             .collect()
+    }
+
+    /// Beside a wall, on whatever floor is there.
+    fn put_chests(&self, blocks: &mut Blocks) {
+        let [least, most] = self.kind.chests;
+        let count = blocks.pick(least, most);
+        let mut left = count;
+        let all = self.along_walls();
+        for _ in 0..count * 40 {
+            let (p, _) = all[blocks.pick(0, all.len() as i32 - 1) as usize];
+            let into = (self.middle() - p).with_y(0).signum() * blocks.pick(0, 3);
+            let floor = (0..self.size.y).map(|y| p + into + IVec3::Y * y).find(|&p| blocks.is_air(p));
+            // Between two walls, it would close the way past it.
+            let is_open = |p: IVec3| {
+                let is_free = |way: IVec3| blocks.is_air(p + way) || blocks.is_air(p - way);
+                is_free(IVec3::X) && is_free(IVec3::Z)
+            };
+            let place = floor.filter(|&p| is_open(p));
+            if left > 0 && place.is_some_and(|p| blocks.put(p, Block::OldChest)) {
+                left -= 1;
+            }
+        }
     }
 
     fn put_miners(&self, blocks: &mut Blocks) {
@@ -311,9 +347,9 @@ fn dig_stope(blocks: &mut Blocks, room: &Room) {
 fn dig_slot(blocks: &mut Blocks, room: &Room) {
     let seed = blocks.seed;
     let is_in = |off: IVec3| {
-        // It's narrower at the top.
-        let left = ragged(seed, IVec2::new(room.low.x + off.y / 2, room.low.z + off.z)) / 2;
-        let is_side = off.x == room.size.x - 1 && left > 0;
+        // It's narrower at the top, so there are no ledges.
+        let left = ragged(seed, IVec2::new(room.low.x, room.low.z + off.z));
+        let is_side = off.x == room.size.x - 1 && left > 0 && off.y > GALLERY + 3 - left;
         !is_side && !(off.y == room.size.y - 1 && ragged(seed, (room.low + off).xz()) > 0)
     };
     hollow(blocks, room, is_in);
