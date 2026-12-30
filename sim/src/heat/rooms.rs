@@ -10,7 +10,6 @@ use crate::world::Lookup;
 use crate::{Block, ChunkPos, Weather, World};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use taiga_matter::SIDES;
@@ -22,7 +21,9 @@ pub(super) const MAX_ROOM: usize = 512;
 /// outdoors means that it isn't a room.
 const SMALL_OPENING: usize = 4;
 /// Nor is it if small openings add up to more of what's around it than this.
-const MAX_OPEN: f32 = 0.25;
+const MAX_OPEN: f32 = 0.17;
+/// Where it's wider than this, in blocks across, a small opening always ends a room.
+const WIDEST_DIVIDED: usize = 64;
 /// Fewer blocks of air than this are a nook, like a doorway: it's in the room that it opens into, if there's one.
 const SMALLEST_SPACE: usize = 8;
 /// With more than this, it's a porch: an open door to it is as good as one to the outdoors.
@@ -494,12 +495,35 @@ fn count_across(p: IVec3, side: IVec3, is_like: impl Fn(IVec3) -> bool) -> usize
     found.len()
 }
 
+/// Whether there are only pillars between a cell of air and the next, and no wall: several gaps, which take up half of the way
+/// across or more.
+fn is_among_pillars(blocks: &Lookup, p: IVec3, side: IVec3) -> bool {
+    let mut across = vec![p];
+    let mut next = 0;
+    while let Some(&at) = across.get(next) {
+        for way in SIDES.into_iter().filter(|way| way.dot(side) == 0) {
+            if !across.contains(&(at + way)) && is_free(blocks, at + way) {
+                across.push(at + way);
+            }
+        }
+        if across.len() > WIDEST_DIVIDED {
+            return false;
+        }
+        next += 1;
+    }
+    let gaps = across.iter().filter(|&&q| is_free(blocks, q + side)).count();
+    let gap = count_across(p + side, side, |q| is_free(blocks, q));
+    gaps > gap && gaps * 2 >= across.len()
+}
+
 /// Whether there's a small opening between two cells of air, whichever of them is asked about.
 fn is_small_opening(blocks: &Lookup, p: IVec3, side: IVec3) -> bool {
     let next = p + side;
     let width = |p| count_across(p, side, |q| is_free(blocks, q));
-    if width(p) != width(next) {
-        return true;
+    let (here, there) = (width(p), width(next));
+    if here != there {
+        let (wider, side) = if here > there { (p, side) } else { (next, -side) };
+        return !is_among_pillars(blocks, wider, side);
     }
     // A hole in a sloped roof is as wide as the outdoors, but what's outside has no walls.
     let is_walled = has_walls(blocks, p);
@@ -576,13 +600,17 @@ impl Spaces<'_, '_> {
         self.find(p, &mut |_| false)
     }
 
-    /// How much of what's around a space is open, 0 to 1. Nooks that lead nowhere else aren't.
+    /// How much of what's around a space is open to the outdoors, 0 to 1, also through nooks.
     fn open(&mut self, i: usize) -> f32 {
         let beyond = self.found[i].beyond.clone();
         let is_open = |(_, next): &&(IVec3, IVec3)| {
             let other = self.at(*next);
-            let (space, other) = (&self.found[i], &self.found[other]);
-            !other.is_nook() || other.beyond.iter().any(|(_, back)| !space.cells.contains(back))
+            let through = if self.found[other].is_nook() { self.found[other].beyond.clone() } else { Vec::new() };
+            self.found[other].is_outdoors
+                || through.into_iter().any(|(_, next)| {
+                    let last = self.at(next);
+                    self.found[last].is_outdoors
+                })
         };
         let open = beyond.iter().filter(is_open).count();
         let cells = &self.found[i].cells;
@@ -1393,6 +1421,46 @@ mod tests {
         open(&mut world, other + IVec3::X * 2, 9);
         assert_eq!([middle, doorway].map(|p| size(&world, p)), [Some((27 + 2, 2)); 2]);
         assert_eq!(size(&world, other), None);
+    }
+
+    /// Houses 2 high, seen from above: planks, and which room each block of air is in.
+    const HOUSES: [&[&str]; 8] = [
+        &["###########", "#AAAA#BBBB#", "#AAAA#BBBB#", "#AAAAABBBB#", "#AAAA#BBBB#", "###A#######"],
+        &["######    ", "#AAAA#    ", "#AAAA#####", "#AAAAAAAA#", "#AAAAAAAA#", "#AAAAAAAA#", "######A###"],
+        // A low corridor is several rooms, as it's no wider than an opening, but it's all indoors.
+        &["#########", "#BBB#   #", "#BBB#####", "##?######", "#???????#", "#???????#", "#####?###"],
+        // A pillar, a chimney, and beds in alcoves.
+        &["#######", "#AAAAA#", "#AAAAA#", "#AA#AA#", "#AAAAA#", "#AAAAA#", "###A###"],
+        &["#####", "#AAA#", "#A#A#", "#AAA#", "#A###"],
+        &["#######", "#AA#AA#", "#AAAAA#", "#AAAAA#", "###A###"],
+        // A barn with a double door, and one with a gate that's too big.
+        &["#########", "#AAAAAAA#", "#AAAAAAA#", "#AAAAAAA#", "###AA####"],
+        &["#########", "#.......#", "#.......#", "#.......#", "###...###"],
+    ];
+
+    #[test]
+    fn houses_have_the_rooms_that_one_would_expect() {
+        for house in HOUSES {
+            let (mut world, first) = hollow(IVec3::ZERO);
+            cells(-1, 1).for_each(|c| world.set(first + c, Block::Air));
+            let plan = || (0..).zip(house).flat_map(|(z, row)| (0..).zip(row.chars()).map(move |(x, c)| (x, z, c)));
+            for (x, z, c) in plan().filter(|(_, _, c)| *c != ' ') {
+                for y in -1..3 {
+                    let is_wall = c == '#' || y == -1 || y == 2;
+                    world.set(first + IVec3::new(x, y, z), if is_wall { Block::Planks } else { Block::Air });
+                }
+            }
+            let mut rooms = std::collections::BTreeMap::new();
+            for (x, z, c) in plan().filter(|(_, _, c)| !"# ".contains(*c)) {
+                for y in 0..2 {
+                    let found = Room::around(&world, first + IVec3::new(x, y, z)).map(|room| room.cells);
+                    assert_eq!(found.is_some(), c != '.', "{house:#?} at {x}, {z}");
+                    let same = *rooms.entry(c).or_insert(found.clone()) == found;
+                    assert!(same || c == '?', "{house:#?} at {x}, {z}");
+                }
+            }
+            assert!(!rooms.contains_key(&'B') || rooms.get(&'A') != rooms.get(&'B'), "{house:#?}");
+        }
     }
 
     #[test]
