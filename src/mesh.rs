@@ -2,7 +2,7 @@
 
 use crate::light::{self, ChunkLight, Level, Light, Lights, eighth};
 use crate::{crates, textures, turning};
-use glam::{IVec3, Quat, Vec3};
+use glam::{IVec3, Mat3, Quat, Vec3};
 use std::sync::Arc;
 use taiga_sim::Sim;
 use taiga_sim::block::{Bed, Torch};
@@ -13,7 +13,7 @@ use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
-use taiga_sim::shape::{self, CROSS, FirePart, Flap, Hung, MillPart, PIXEL, Part, Steps};
+use taiga_sim::shape::{self, Beam, CROSS, Flap, Hung, PIXEL, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::{FULL, around_block, sixteenths};
@@ -645,7 +645,7 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
     if let Some(eggs) = block.eggs() {
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
         let twigs = shape::nest().into_iter().map(|part| (part, textures::layer(block, 0)));
-        let shells = shape::eggs(eggs, shape::NEST_FLOOR).map(|part| (part, textures::EGGSHELL));
+        let shells = shape::eggs(eggs).map(|part| (part, textures::EGGSHELL));
         let parts: Vec<_> = if block.laid() == Some(Item::DragonEgg) {
             let ice = shape::dragon_nest().into_iter().map(|part| (part, textures::layer(block, 0)));
             ice.chain(shape::dragon_eggs(eggs).map(|part| (part, textures::DRAGON_EGGSHELL))).collect()
@@ -676,7 +676,9 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
     if block.has_cones() {
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
         for Part { min, max, .. } in shape::hanging_cones(origin + p, |to| blocks.get(p + to)) {
-            add_box(&mut mesh.solid, min, max, textures::CONE, light, |p| base + p);
+            // They hang where the leaves are, if those are round.
+            let moved = rounded_at(blocks, p, ((min + max) / 2.0).with_y(max.y));
+            add_box(&mut mesh.solid, min, max, textures::CONE, light, |p| base + p + moved);
         }
         // And the leaves that they're among.
         return add_block(mesh, blocks, chunk, p, block.without_cones(), 0);
@@ -729,16 +731,8 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
         let (middle, turn) = shape::sign_board(sign);
         let place = |p| base + middle + turn * p;
         let (board, face) = (shape::SIGN_BOARD, shape::SIGN_FACE);
-        add_box(&mut mesh.solid, -face, face, textures::sign_face(wood), light, place);
-        // Its frame: on both sides, and between those above and below.
-        for (min, max) in [
-            (-board, Vec3::new(-face.x, board.y, board.z)),
-            (Vec3::new(face.x, -board.y, -board.z), board),
-            (Vec3::new(-face.x, face.y, -board.z), Vec3::new(face.x, board.y, board.z)),
-            (Vec3::new(-face.x, -board.y, -board.z), Vec3::new(face.x, -face.y, board.z)),
-        ] {
-            add_box(&mut mesh.solid, min, max, textures::trim(wood), light, place);
-        }
+        add_box(&mut mesh.solid, -board, board, textures::trim(wood), light, place);
+        add_box(&mut mesh.solid, -face.with_z(0.0), face, textures::sign_face(wood), light, place);
         if let Some(post) = shape::sign_post(sign) {
             add_box(&mut mesh.solid, post.min, post.max, textures::trim(wood), light, |p| base + p);
         }
@@ -840,6 +834,9 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
         }
         push_face(if is_water { &mut mesh.water } else { &mut mesh.solid }, |r, u| {
             let mut pos = center + (out + right * r + up * u).as_vec3() * 0.5;
+            if is_needles(block) {
+                pos += rounded(blocks, p + (out + right * r + up * u + 1) / 2);
+            }
             let lit = if is_water {
                 // The surface is a bit below the top of the block. Below it, water fills whole blocks.
                 let corner = right * r + if out.y == 0 { out } else { up * u };
@@ -871,6 +868,44 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
             lit.vertex(pos, if across { [b, a] } else { [a, b] }, layer)
         });
     }
+}
+
+/// Whether it's the leaves of a pine, whose clumps are round.
+fn is_needles(block: Block) -> bool {
+    block.without_cones() == Block::PineLeaves
+}
+
+/// How far the outermost corners and edges of clumps of needles are moved inward, along each axis, in blocks.
+const ROUNDED: f32 = 0.18;
+
+/// How far a corner of clumps of needles is from where the corners of the blocks are, so that they look round. The same for all
+/// blocks that meet there, so they never come apart. What's next to anything else stays.
+fn rounded(blocks: &Padded, corner: IVec3) -> Vec3 {
+    let (mut inward, mut count) = (Vec3::ZERO, 0);
+    for i in 0..8 {
+        let back = IVec3::new(i & 1, i >> 1 & 1, i >> 2);
+        match blocks.get(corner - back) {
+            Block::Air => {}
+            block if is_needles(block) => {
+                inward += 0.5 - back.as_vec3();
+                count += 1;
+            }
+            _ => return Vec3::ZERO,
+        }
+    }
+    // Corners the most, edges less, and flat sides not.
+    inward * [0.0, 2.0 * ROUNDED, ROUNDED, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0][count]
+}
+
+/// How far what's at some place in or on a block is moved with its corners.
+fn rounded_at(blocks: &Padded, p: IVec3, at: Vec3) -> Vec3 {
+    if !is_needles(blocks.get(p)) {
+        return Vec3::ZERO;
+    }
+    let at = at.clamp(Vec3::ZERO, Vec3::ONE);
+    let corners = (0..8).map(|i| IVec3::new(i & 1, i >> 1 & 1, i >> 2));
+    let near = |to: IVec3| (1.0 - (to.as_vec3() - at).abs()).element_product();
+    corners.map(|to| rounded(blocks, p + to) * near(to)).sum()
 }
 
 /// Add a face whose corners are lit differently, by how far right and up they are: -1 or 1.
@@ -1117,9 +1152,9 @@ fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
     let [rails, wood] = [block, Block::SpruceLog].map(|block| textures::layer(block, 0));
-    for (part, is_rail) in shape::rail_boxes(track) {
+    for Beam { middle, half, turn, is_rail } in shape::beams(track) {
         let layer = if is_rail { rails } else { wood };
-        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+        add_box(&mut mesh.solid, -half, half, layer, light, |p| base + middle + turn * p);
     }
 }
 
@@ -1167,20 +1202,15 @@ fn add_ingots(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
 }
 
 /// Two stones, the lower one darker, with a hole and a handle. If an axle drives it, all but the lower one is drawn by
-/// `cogs.rs`, as that turns.
+/// `cogs.rs`.
 fn add_mill(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
     let [stone, wood] = [Block::Mill, Block::SpruceLog].map(|block| textures::layer(block, 0));
+    let looks = [(stone, 0.75), (stone, 0.75), (stone, 1.0), (stone, 1.0), (textures::CHAR, 1.0), (wood, 1.0)];
     let is_driven = driven_from(Block::Mill, |to| blocks.get(p + to)).is_some();
-    for (kind, part) in shape::mill(is_driven) {
-        let (layer, shade) = match kind {
-            MillPart::Lower => (stone, 0.75),
-            _ if is_driven => continue,
-            MillPart::Upper => (stone, 1.0),
-            MillPart::Hole => (textures::CHAR, 1.0),
-            MillPart::Wood | MillPart::Driven => (wood, 1.0),
-        };
+    let still = if is_driven { 2 } else { looks.len() };
+    for (part, (layer, shade)) in shape::mill(is_driven).into_iter().zip(looks).take(still) {
         add_box(&mut mesh.solid, part.min, part.max, layer, light.times(shade), |p| base + p);
     }
 }
@@ -1220,44 +1250,53 @@ fn add_animal_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, blo
     }
 }
 
-/// A ring of stones, with logs in it. The flames are drawn by `flames.rs`.
+/// A ring of stones, with logs that lean together in it. The flames are drawn by `flames.rs`.
 fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let light = plain_light(blocks, p);
     let at = origin + p;
-    let base = at.as_vec3();
+    let middle = at.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    let (stone, bark) = (textures::layer(Block::Stone, 0), textures::layer(Block::SpruceLog, 0));
     let ash = match block {
         Block::Campfire => textures::CHAR,
         Block::DyingCoals => textures::COALS,
         _ => textures::EMBERS,
     };
-    let burnt = match block {
-        Block::Coals => textures::COALS,
-        _ if block.has_flames() => textures::EMBERS,
-        _ => textures::CHAR,
+    let mut bed = |wide: f32, high: f32, turn: f32| {
+        let turn = Mat3::from_rotation_y(turn);
+        let (min, max) = (Vec3::new(-wide, high / 4.0, -wide), Vec3::new(wide, high, wide));
+        add_box(&mut mesh.solid, min, max, ash, light, |p| middle + turn * p);
     };
-    for (i, (kind, part)) in shape::fire_parts(at).into_iter().enumerate() {
-        let (layer, light) = match kind {
-            FirePart::Ash => (ash, light),
-            FirePart::Stone => {
-                let shade = 0.5 + 0.3 * taiga_sim::noise::place_hash01(0xCA80 + i as u32, at.x, at.z);
-                (textures::layer(Block::Stone, 0), light.times(shade))
-            }
-            FirePart::Bark => (textures::layer(Block::SpruceLog, 0), light),
-            FirePart::Burnt => (burnt, light),
+    bed(0.27, 0.03, 0.4);
+    bed(0.16, 0.08, 1.1);
+    for (i, piece) in shape::fire_pieces(at).iter().enumerate() {
+        let mut add = |from: f32, to: f32, wide: f32, layer: u16, lit: Lit| {
+            let half = piece.half_width * wide;
+            let (min, max) = (Vec3::Y * from - half, Vec3::Y * to + half);
+            add_box(&mut mesh.solid, min, max, layer, lit, |p| middle + piece.place + piece.turn * p);
         };
-        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+        let between = |seed, from, to| shape::fire_random(at, piece.seed + seed, from, to);
+        if !piece.is_log {
+            add(piece.from, piece.to, 1.0, stone, light.times(between(5, 0.5, 0.8)));
+        } else {
+            // The upper end is burnt. Even once it's out, or the wood would be whole again.
+            let burnt = piece.to * between(4, 0.35, 0.5);
+            add(piece.from, burnt, 1.0, bark, light);
+            let end = match block {
+                _ if i % 2 == 1 => textures::CHAR,
+                Block::Coals => textures::COALS,
+                _ if block.has_flames() => textures::EMBERS,
+                _ => textures::CHAR,
+            };
+            add(burnt, piece.to, 0.9, end, light);
+        }
     }
 }
 
-/// A torch, and what holds it on a wall. Its flame is drawn by `flames.rs`.
+/// A torch. Its flame is drawn by `flames.rs`.
 fn add_torch(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, torch: Torch) {
-    let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
-    let foot = shape::torch_foot(torch);
-    torch_boxes(&mut mesh.solid, torch.kind, torch.lit, light, |p| base + foot + p);
-    if let Some(holder) = shape::torch_holder(torch) {
-        let bark = textures::layer(Block::SpruceLog, 0);
-        add_box(&mut mesh.solid, holder.min, holder.max, bark, light, |p| base + p);
-    }
+    let (foot, turn) = shape::torch_pose(torch);
+    let base = (origin + p).as_vec3() + foot;
+    torch_boxes(&mut mesh.solid, torch.kind, torch.lit, plain_light(blocks, p), |p| base + turn * p);
 }
 
 /// A torch or a candle, from the middle of its bottom, upright.
@@ -1267,17 +1306,14 @@ pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit
         TorchKind::Candle => [textures::layer(Block::Candle, 0), textures::CHAR],
         TorchKind::Tallow => [textures::layer(Block::TallowCandle, 0), textures::CHAR],
     };
-    // The last pixel of its end glows.
-    let glows_from = if lit { kind.tip() - PIXEL } else { kind.tip() };
     for ((min, max), layer) in kind.parts().into_iter().zip(layers) {
-        let top = max.y.min(glows_from);
-        if top > min.y {
-            add_box(out, min, max.with_y(top), layer, light, &place);
-        }
+        add_box(out, min, max, layer, light, &place);
     }
+    // Its end glows.
     if lit {
-        let (min, max) = kind.parts()[1];
-        add_box(out, min.with_y(glows_from), max, textures::EMBERS, light, &place);
+        let (half, tip) = (kind.parts()[1].1.x * 0.8, kind.tip());
+        let (min, max) = (Vec3::new(-half, tip, -half), Vec3::new(half, tip + 0.02, half));
+        add_box(out, min, max, textures::EMBERS, light, &place);
     }
 }
 
@@ -1300,89 +1336,66 @@ pub fn crate_or_chest(out: &mut Vec<Vertex>, block: Block, light: Lit, place: im
     }
 }
 
-/// A box from corner to corner, in pixels, with what it's of and how light that is.
-type AddPixels<'a> = dyn FnMut([f32; 3], [f32; 3], u16, f32) + 'a;
-
-/// A plate 1 pixel thick on the front and the back of a block, and if it's `around`, also on both other sides, without the
-/// corners, which those have already: how far across it is, and how high.
-fn plate(add: &mut AddPixels, across: (f32, f32), up: (f32, f32), around: bool, (layer, by): (u16, f32)) {
-    for (near, far) in [(0.0, 1.0), (15.0, 16.0)] {
-        add([across.0, up.0, near], [across.1, up.1, far], layer, by);
-        let (from, to) = (across.0.max(1.0), across.1.min(15.0));
-        if around && from < to {
-            add([near, up.0, from], [far, up.1, to], layer, by);
-        }
-    }
-}
-
 /// The same, of wood with thin iron around it, and rivets in that.
 fn iron_bound(out: &mut Vec<Vertex>, block: Block, light: Lit, place: impl Fn(Vec3) -> Vec3) {
     // By the light of a torch, that of iron looks like wood.
-    let (wood, metal) = (textures::layer(block, 0), textures::metal(Metal::Steel));
-    let (iron, rivet) = ((metal, 0.38), (metal, 0.75));
+    let (wood, iron) = (textures::layer(block, 0), textures::metal(Metal::Steel));
+    let (dark, bright) = (0.38, 0.75);
     if !block.is_chest() {
-        crate_boxes(out, wood, iron, light, &place);
+        crate_boxes(out, wood, (iron, dark), light, &place);
     }
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, by: f32| {
-        add_box(out, Vec3::from(min) * PIXEL, Vec3::from(max) * PIXEL, layer, light.times(by), &place);
+        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(by), &place);
+    };
+    // A band between two corners on each side, this far out. Those along x are a bit higher, or they'd flicker.
+    let band = |add: &mut dyn FnMut([f32; 3], [f32; 3], u16, f32), from: f32, to: f32, out: f32| {
+        for (near, far) in [(out, out + 0.03), (0.97 - out, 1.0 - out)] {
+            add([0.08, from, near], [0.92, to, far], iron, dark);
+            add([near, from + 0.003, 0.08], [far, to - 0.003, 0.92], iron, dark);
+        }
     };
     if !block.is_chest() {
-        // Bands between the posts, with a rivet at each end.
-        for up in [(1.0, 2.0), (13.0, 14.0)] {
-            plate(&mut add, (3.0, 13.0), up, true, iron);
-            plate(&mut add, (2.0, 3.0), up, true, rivet);
-            plate(&mut add, (13.0, 14.0), up, true, rivet);
+        for y in [0.1, 0.8] {
+            band(&mut add, y, y + 0.07, 0.022);
+            // Rivets in the posts, which go through the sides.
+            for x in [0.055, 0.915] {
+                add([x, y + 0.02, 0.002], [x + 0.03, y + 0.05, 0.998], iron, bright);
+                add([0.002, y + 0.021, x], [0.998, y + 0.049, x + 0.03], iron, bright);
+            }
         }
         return;
     }
-    chest_box(&mut add, wood, iron);
-    // All iron is around that: on the edges, along the bottoms of the box and the lid, and two straps.
-    for (bottom, top) in [(0.0, 10.0), (11.0, 16.0)] {
-        plate(&mut add, (0.0, 2.0), (bottom, top), true, iron);
-        plate(&mut add, (14.0, 16.0), (bottom, top), true, iron);
-        plate(&mut add, (2.0, 14.0), (bottom, bottom + 1.0), true, iron);
-    }
-    for (x, z) in [(1.0, 1.0), (1.0, 14.0), (14.0, 1.0), (14.0, 14.0)] {
-        add([x, 15.0, z], [x + 1.0, 16.0, z + 1.0], iron.0, iron.1);
-    }
-    for x in [4.0, 11.0] {
-        let across = (x, x + 1.0);
-        for (from, to, look) in [
-            (1.0, 2.0, iron),
-            (2.0, 3.0, rivet),
-            (3.0, 7.0, iron),
-            (7.0, 8.0, rivet),
-            (8.0, 10.0, iron),
-            (12.0, 13.0, iron),
-            (13.0, 14.0, rivet),
-            (14.0, 16.0, iron),
-        ] {
-            plate(&mut add, across, (from, to), false, look);
-        }
-        for (from, to, (layer, by)) in
-            [(1.0, 3.0, iron), (3.0, 4.0, rivet), (4.0, 12.0, iron), (12.0, 13.0, rivet), (13.0, 15.0, iron)]
-        {
-            add([across.0, 15.0, from], [across.1, 16.0, to], layer, by);
+    // The box, the gap under the lid, and the lid.
+    add([0.05, 0.002, 0.05], [0.95, 0.62, 0.95], wood, 0.9);
+    add([0.08, 0.62, 0.08], [0.92, 0.66, 0.92], iron, 0.1);
+    add([0.03, 0.66, 0.03], [0.97, 0.95, 0.97], wood, 1.0);
+    band(&mut add, 0.004, 0.07, 0.038);
+    band(&mut add, 0.665, 0.73, 0.018);
+    for (x, to_x) in [(0.03, 0.11), (0.89, 0.97)] {
+        for (z, to_z) in [(0.03, 0.11), (0.89, 0.97)] {
+            add([x, 0.0, z], [to_x, 0.615, to_z], iron, dark);
         }
     }
-    // The lock, around its keyhole. It hangs from the band of the lid.
-    let lock = (metal, 0.55);
-    for (across, up, look) in [
-        ((6.0, 10.0), (7.0, 8.0), lock),
-        ((6.0, 7.0), (8.0, 9.0), lock),
-        ((7.0, 9.0), (8.0, 9.0), (metal, 0.08)),
-        ((9.0, 10.0), (8.0, 9.0), lock),
-        ((6.0, 10.0), (9.0, 11.0), lock),
-    ] {
-        plate(&mut add, across, up, false, look);
+    for (x, to_x) in [(0.012, 0.1), (0.9, 0.988)] {
+        for (z, to_z) in [(0.012, 0.1), (0.9, 0.988)] {
+            add([x, 0.662, z], [to_x, 0.962, to_z], iron, dark);
+        }
     }
-}
-
-/// The box of a chest, the gap under its lid, and the lid, a pixel in from the sides of the block and its top.
-fn chest_box(add: &mut AddPixels, sides: u16, (dark, shade): (u16, f32)) {
-    add([1.0, 0.0, 1.0], [15.0, 10.0, 15.0], sides, 0.9);
-    add([2.0, 10.0, 2.0], [14.0, 11.0, 14.0], dark, 0.4 * shade);
-    add([1.0, 11.0, 1.0], [15.0, 15.0, 15.0], sides, 1.0);
+    // Two straps, with rivets in front, at the back and on top.
+    for x in [0.24, 0.69] {
+        add([x, 0.001, 0.034], [x + 0.07, 0.612, 0.966], iron, dark);
+        add([x, 0.658, 0.014], [x + 0.07, 0.966, 0.986], iron, dark);
+        let (left, right) = (x + 0.02, x + 0.05);
+        for (y, z) in [(0.15, 0.024), (0.47, 0.024), (0.82, 0.004)] {
+            add([left, y, z], [right, y + 0.03, 1.0 - z], iron, bright);
+        }
+        for z in [0.18, 0.485, 0.79] {
+            add([left, 0.9, z], [right, 0.976, z + 0.03], iron, bright);
+        }
+    }
+    // The lock, and its keyhole.
+    add([0.42, 0.48, 0.008], [0.58, 0.74, 0.992], iron, 0.55);
+    add([0.48, 0.54, 0.002], [0.52, 0.62, 0.998], iron, 0.08);
 }
 
 /// A box with a rim around the top: what its sides are of, and then its posts, with how light those are. What's in it
@@ -1395,16 +1408,19 @@ fn crate_boxes(
     place: impl Fn(Vec3) -> Vec3,
 ) {
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, by: f32| {
-        add_box(out, Vec3::from(min) * PIXEL, Vec3::from(max) * PIXEL, layer, light.times(by), &place);
+        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(by), &place);
     };
-    let bottom = crates::BOTTOM / PIXEL;
-    add([2.0, bottom - 4.0, 2.0], [14.0, bottom, 14.0], sides, 0.75);
-    for (from, to) in [(1.0, 2.0), (14.0, 15.0)] {
-        add([from, 0.0, 2.0], [to, 15.0, 14.0], sides, 1.0);
-        add([2.0, 0.0, from], [14.0, 15.0, to], sides, 1.0);
-    }
-    for (x, z) in [(0.0, 0.0), (0.0, 14.0), (14.0, 0.0), (14.0, 14.0)] {
-        add([x, 0.0, z], [x + 2.0, 16.0, z + 2.0], posts, 1.1 * shade);
+    // Not quite at the edge, where the sides of snow are.
+    let (a, b, thick) = (0.03, 0.97, 0.08);
+    add([a + 0.01, 0.5, a + 0.01], [b - 0.01, crates::BOTTOM, b - 0.01], sides, 0.75);
+    for (from, to) in [(a, a + thick), (b - thick, b)] {
+        // Not quite as low as the posts.
+        add([from, 0.002, a], [to, 0.97, b], sides, 1.0);
+        add([a + thick, 0.002, from], [b - thick, 0.97, to], sides, 1.0);
+        for (from_z, to_z) in [(a, a + thick), (b - thick, b)] {
+            let grow = 0.02;
+            add([from - grow, 0.0, from_z - grow], [to + grow, 0.99, to_z + grow], posts, 1.1 * shade);
+        }
     }
 }
 
@@ -1412,16 +1428,19 @@ fn crate_boxes(
 /// the rest, with how light that is.
 fn chest_boxes(out: &mut Vec<Vertex>, sides: u16, (dark, shade): (u16, f32), light: Lit, place: impl Fn(Vec3) -> Vec3) {
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, by: f32| {
-        add_box(out, Vec3::from(min) * PIXEL, Vec3::from(max) * PIXEL, layer, light.times(by), &place);
+        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(by), &place);
     };
-    chest_box(&mut add, sides, (dark, shade));
-    for x in [3.0, 11.0] {
-        let across = (x, x + 2.0);
-        plate(&mut add, across, (0.0, 10.0), false, (dark, shade));
-        plate(&mut add, across, (11.0, 16.0), false, (dark, shade));
-        add([across.0, 15.0, 1.0], [across.1, 16.0, 15.0], dark, shade);
+    // Not quite as low as the straps, as chests on walls are seen from below.
+    add([0.05, 0.002, 0.05], [0.95, 0.62, 0.95], sides, 0.9);
+    // The gap under the lid.
+    add([0.08, 0.62, 0.08], [0.92, 0.66, 0.92], dark, 0.4 * shade);
+    add([0.03, 0.66, 0.03], [0.97, 0.97, 0.97], sides, 1.0);
+    for x in [0.18, 0.72] {
+        // Not quite as high as the box, whose top is seen under the lid.
+        add([x, 0.0, 0.035], [x + 0.1, 0.61, 0.965], dark, shade);
+        add([x, 0.655, 0.02], [x + 0.1, 0.985, 0.98], dark, shade);
     }
-    plate(&mut add, (7.0, 9.0), (8.0, 12.0), false, (dark, 1.2 * shade));
+    add([0.43, 0.52, 0.01], [0.57, 0.76, 0.99], dark, 1.2 * shade);
 }
 
 /// Something straight from one point to another, this far to each side of the line between them.
@@ -1933,6 +1952,8 @@ mod tests {
         const GAP: f32 = 0.02;
         // Such as a door's latch.
         const STICKS_OUT: f32 = 2.0 * PIXEL + 0.001;
+        // Needles are aimed at as whole blocks, though their clumps are round.
+        let gap = if is_needles(block) { ROUNDED + GAP } else { GAP };
         let next = |to| around.iter().find(|a| a.0 == to).map_or(Block::Air, |a| a.1);
         let parts = in_snow(shape::parts(block, P, next), buried);
         let points = seen(block, around, buried);
@@ -1941,7 +1962,7 @@ mod tests {
             let inside = points.iter().filter(|&&p| within(p, part, GAP));
             let (min, max) = inside.fold((Vec3::MAX, Vec3::MIN), |(min, max), &p| (min.min(p), max.max(p)));
             assert!(
-                (min - part.min).max(part.max - max).max_element() <= GAP,
+                (min - part.min).max(part.max - max).max_element() <= gap,
                 "there's a gap between {part:?} of {block:?} and what's seen: {min} to {max}; next to {around:?} in {buried} snow; see matter/src/shape.rs"
             );
         }
@@ -1963,15 +1984,30 @@ mod tests {
         Block::ALL.iter().copied().filter(|&b| b.in_spruce() == b)
     }
 
-    /// What counts as a plant, but is made of boxes.
-    fn is_boxy_plant(block: Block) -> bool {
-        block.is_nest() || block.is_hive() || block.cones().is_some() || block == Block::SpiderEggs
-    }
-
     /// What isn't on the grid of pixels. Only plants that are drawn as an X, what turns, and water, which slopes, may stay here.
     fn is_off_grid(block: Block) -> bool {
-        let is_x = (block.is_plant() && !block.is_litter() && !is_boxy_plant(block)) || block == Block::Web;
-        is_x || block.turner().is_some() || block.is_water()
+        let is_x = (block.is_plant() && !block.is_litter()) || block == Block::Web;
+        let is_to_do = block.has_slots()
+            || block.is_crate()
+            || block.is_chest()
+            || block.is_chair()
+            || block.bed().is_some()
+            || block.is_animal_bed()
+            || block.is_sign()
+            || block.is_trophy()
+            || block.is_dug_out()
+            || block.is_roots()
+            || block.is_nest()
+            || block.combs().is_some()
+            || block.cones().is_some()
+            || block.has_cones()
+            || is_needles(block)
+            || block.torch().is_some()
+            || block.is_campfire()
+            || block.rails().is_some()
+            || block.ingots().is_some()
+            || matches!(block, Block::Rack | Block::Rug | Block::Pot | Block::Mill | Block::Stump | Block::SpiderEggs);
+        is_x || block.turner().is_some() || block.is_water() || is_to_do
     }
 
     #[test]
@@ -1981,7 +2017,7 @@ mod tests {
             let is_snow = |face: &&[Vertex]| face[0].layer() == textures::layer(Block::of_snow(8), 1);
             drawn(block, &[], buried).chunks(4).filter(|face| !is_snow(face)).count()
         };
-        for block in [Block::Fence, Block::ThinSpruceLog] {
+        for block in [Block::Fence, Block::Chest, Block::ThinSpruceLog] {
             assert!(
                 drawn(block, &[], 0).chunks(4).any(|face| face.iter().all(|v| v.pos[1] == P.y as f32)),
                 "{block:?}"
@@ -2496,7 +2532,7 @@ mod tests {
                     solids.push(flicker::Solid::new(q.as_vec3(), q.as_vec3() + top));
                     buried.insert(q, layers);
                     // Where a side of a box is cut off, it isn't found as a whole one.
-                    if !is_off_grid(standing) {
+                    if !is_off_grid(standing) || standing.bed().is_some() {
                         let parts = shape::parts(standing, q, |_| Block::Air);
                         solids.extend(
                             parts.iter().map(|p| flicker::Solid::new(q.as_vec3() + p.min, q.as_vec3() + p.max)),
@@ -2631,6 +2667,20 @@ mod tests {
     }
 
     #[test]
+    fn cones_hang_on_round_needles() {
+        let around = [(IVec3::X, Block::PineLeaves), (IVec3::NEG_X, Block::PineLeaves)];
+        let points = seen(Block::PineCones, &around, 0);
+        // Where its needles end, along z.
+        let end = seen(Block::PineLeaves, &around, 0).iter().map(|p| p.z).fold(0.0, f32::max);
+        let cone = shape::hanging_cones(P, |to| around.iter().find(|a| a.0 == to).map_or(Block::Air, |a| a.1));
+        let out = cone.iter().map(|c| c.max.z).fold(0.0, f32::max);
+        let seen_out = points.iter().map(|p| p.z).fold(0.0, f32::max);
+        assert!(out > 1.1 && end < 0.9, "{out} {end}");
+        // As far out of the needles as out of a whole block.
+        assert!((seen_out - end - (out - 1.0)).abs() < 0.03, "{seen_out} {end} {out}");
+    }
+
+    #[test]
     fn limbs_that_turn_or_go_up_are_in_one_piece() {
         let (up, x, z) = (Block::ThinPineLog, Block::ThinPineLogX, Block::ThinPineLogZ);
         let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
@@ -2642,5 +2692,32 @@ mod tests {
                 assert_eq!(reaches, meets, "{block:?} {other:?} {to}");
             }
         }
+    }
+
+    #[test]
+    fn clumps_of_needles_are_round_and_stay_whole() {
+        let wide = |around: &[(IVec3, Block)]| {
+            let points = seen(Block::PineLeaves, around, 0);
+            let along =
+                |of: fn(&Vec3) -> f32| points.iter().map(of).fold((9.0f32, -9.0f32), |a, b| (a.0.min(b), a.1.max(b)));
+            along(|p| p.x)
+        };
+        let alone = wide(&[]);
+        assert!(alone.0 > 0.1 && alone.1 < 0.9 && alone.1 - alone.0 > 0.5, "{alone:?}");
+        // Not toward what else there is, like the log that it's on, which would leave a gap.
+        assert_eq!(wide(&[(IVec3::X, Block::PineLog)]).1, 1.0);
+        // Corners that two share are in the same place for both.
+        let [a, b] = [(IVec3::X, 1.0), (IVec3::NEG_X, 0.0)].map(|(to, side)| {
+            let mut shared: Vec<_> = seen(Block::PineLeaves, &[(to, Block::PineLeaves)], 0)
+                .into_iter()
+                .filter(|p| (p.x - side).abs() < 1e-4)
+                .map(|p| [p.y, p.z].map(|v| (v * 100.0).round() as i32))
+                .collect();
+            shared.sort_unstable();
+            shared.dedup();
+            shared
+        });
+        let ends = |all: &[[i32; 2]]| (all.first().copied(), all.last().copied());
+        assert!(!a.is_empty() && ends(&a) == ends(&b), "{a:?} {b:?}");
     }
 }

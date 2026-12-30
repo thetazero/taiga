@@ -1,5 +1,4 @@
-//! What tame animals are called. Anyone can name one, or call it something else, and everyone sees it. One that's wild
-//! again is only called that once it's tame again.
+//! What tame animals are called. Anyone can name one, or call it something else, and everyone sees it.
 
 use crate::character::checked_name;
 use crate::{Animal, Sim};

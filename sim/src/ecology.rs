@@ -11,7 +11,7 @@ use crate::lodges::Lodges;
 use crate::nests::{Egg, Nest};
 use crate::noise::Random;
 use crate::places::same;
-use crate::players::Crowd;
+use crate::players::{Crowd, PlayerId};
 use crate::ranks::Sorts;
 use crate::species::{Food, Site};
 use crate::tally::{Tally, Why};
@@ -157,8 +157,12 @@ pub(crate) struct Newborn {
 impl Newborn {
     pub const FOOD: f32 = BORN_WITH;
 
-    fn new(kind: Kind, pos: Flat, mother: u32, tame: bool) -> Self {
-        Self { kind, pos, life: Life::born(mother, tame), bed: None }
+    fn wild(kind: Kind, pos: Flat, mother: u32) -> Self {
+        Self { kind, pos, life: Life::born(mother, false, None), bed: None }
+    }
+
+    fn tame(kind: Kind, pos: Flat, mother: u32, owner: Option<PlayerId>) -> Self {
+        Self { kind, pos, life: Life::born(mother, true, owner), bed: None }
     }
 }
 
@@ -387,11 +391,11 @@ impl Ecology {
             }
             let pos = mother.pos.xz();
             match kind.nests() {
-                None => born.push(Newborn::new(kind, pos, id, false)),
+                None => born.push(Newborn::wild(kind, pos, id)),
                 Some(site) => {
                     // Dragons may be out to hunt.
                     let lair = mother.lair.filter(|_| site == Site::Lair).map_or(pos, |l| l.middle().xz());
-                    if !self.lay(kind, id, lair, Egg::of(false), around.nest_place) {
+                    if !self.lay(kind, id, lair, Egg::default(), around.nest_place) {
                         mother.life.rested = kind.species().young.every - LOOKS_FOR_NEST;
                         continue;
                     }
@@ -415,19 +419,19 @@ impl Ecology {
             Expected::Of(id) => {
                 let mother = all.iter_mut().find(|a| a.life.id == id && a.expects_tame())?;
                 mother.had_young();
-                Newborn::new(mother.kind, mother.pos.xz(), id, true)
+                Newborn::tame(mother.kind, mother.pos.xz(), id, mother.life.owner)
             }
             Expected::In(place) => {
                 let nest = self.nests.iter_mut().find(|n| n.place.is_some_and(|p| same(p, place)))?;
                 let (kind, pos, mother) = (nest.kind, nest.pos, nest.mother);
-                nest.eggs.remove(nest.eggs.iter().position(|egg| egg.tame && egg.hatches(kind))?);
+                let egg = nest.eggs.remove(nest.eggs.iter().position(|egg| egg.tame && egg.hatches(kind))?);
                 // The next one needs a bed of its own.
                 if nest.eggs.iter().any(|egg| egg.tame && egg.hatches(kind)) {
                     self.expected.push_back(young);
                 }
                 let is_there = mother > 0 && all.iter().any(|a| a.life.id == mother && !a.is_dead());
                 let mother = if is_there { mother } else { self.takes_to(all.iter_mut(), kind, pos) };
-                Newborn::new(kind, pos, mother, true)
+                Newborn::tame(kind, pos, mother, egg.owner)
             }
         };
         Some(Newborn { bed: Some(bed), ..new })
@@ -507,7 +511,7 @@ impl Ecology {
         let hatched = born.into_iter().map(|(kind, pos, mother)| {
             let all = all.iter_mut().map(|a| &mut **a);
             let mother = if mothers.contains(&mother) { mother } else { self.takes_to(all, kind, pos) };
-            Newborn::new(kind, pos, mother, false)
+            Newborn::wild(kind, pos, mother)
         });
         hatched.collect()
     }
@@ -680,7 +684,8 @@ mod tests {
         let nobody = Crowd::default();
         let every = Kind::Deer.species().young.every;
         let mut e = Ecology::on(made::land(1));
-        let mut all = vec![one(Kind::Deer, 0.9, Life { tame: true, ..Life::default() })];
+        let owner = Some(PlayerId(4));
+        let mut all = vec![one(Kind::Deer, 0.9, Life { tame: true, owner, ..Life::default() })];
         let mut breed = |all: &mut [Animal]| e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &around(&nobody)).len();
         breed(&mut all);
         assert_eq!(all[0].life.id, 0, "it has to rest");
@@ -693,6 +698,7 @@ mod tests {
         let mut deliver = |all: &mut [Animal]| e.deliver(all, Expected::Of(id), IVec3::X);
         let new = deliver(&mut all).unwrap();
         assert_eq!((new.life.mother, new.life.tame, new.bed), (id, true, Some(IVec3::X)));
+        assert_eq!(new.life.owner, owner, "it's her owner's too");
         assert!((all[0].food - (0.9 - Kind::Deer.species().young.costs)).abs() < 1e-6);
         all[0].food = 0.9;
         assert!(deliver(&mut all).is_none(), "she has to rest");
@@ -710,10 +716,10 @@ mod tests {
             e.last_id = 5;
             let mut all: Vec<_> =
                 mother.map(|id| one(Kind::Goose, 0.9, Life { id, ..Life::default() })).into_iter().collect();
-            let egg = Egg { warmed: HATCHES - STEP, ..Egg::of(tame) };
+            let egg = Egg { warmed: HATCHES - STEP, tame, owner: tame.then_some(PlayerId(4)), ..Egg::default() };
             let warm_at = if warm { WINTER } else { f64::NEG_INFINITY };
             let nest = Nest::new(Kind::Goose, 1, Vec2::ZERO.into());
-            e.nests.push(Nest { eggs: vec![egg, Egg::of(false)], place: Some(IVec3::ZERO), warm_at, ..nest });
+            e.nests.push(Nest { eggs: vec![egg, Egg::default()], place: Some(IVec3::ZERO), warm_at, ..nest });
             let nobody = Crowd::default();
             let around = Around { is_loaded: &|_| is_loaded, ..around(&nobody) };
             let born = e.hatch(&mut all.iter_mut().collect::<Vec<_>>(), &around, WINTER);
@@ -723,6 +729,7 @@ mod tests {
                 born = e.expected.pop_front().and_then(|young| e.deliver(&mut all, young, IVec3::X));
             }
             assert_eq!(e.nests[0].eggs.len(), if born.is_some() { 1 } else { 2 });
+            assert!(born.iter().all(|new| new.life.owner == egg.owner));
             born.map(|new| (new.life.mother, new.life.tame))
         };
         let hatches = |mother, warm, is_loaded| {

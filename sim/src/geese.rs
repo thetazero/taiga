@@ -412,17 +412,20 @@ impl Animal {
         if self.pos.xz().distance(place) < THERE {
             return Vec3::ZERO;
         }
-        let goes_on = self.route.as_ref().is_some_and(|r| r.aim == Aim::Flock && ticks < r.until);
-        // If it couldn't get any nearer, it waits before it looks again.
-        if !goes_on && ticks >= self.looked[Aim::Flock as usize] {
-            // Not all at once.
-            let until = ticks + paths::LOOKS + (self.habit * paths::LOOKS as f32) as u32;
-            self.looked[Aim::Flock as usize] = until;
+        let is_on_it = self.is_under_way(Aim::Flock) && self.route.as_ref().is_some_and(|r| ticks < r.until);
+        // Something may be in its way by now.
+        let goes_on = is_on_it && !self.blocked;
+        if !goes_on && ticks >= self.looked[Aim::Flock as usize] && !self.is_in_the_air() {
             let gait = self.gait();
             let far = |p: IVec3| paths::center(p).xz().distance(place);
-            self.pick(world, &gait, Aim::Flock, until, |p, way| -far(p) - 0.3 * way);
+            // To the end, as looking takes long, and its place is seldom another by then.
+            self.pick(world, &gait, Aim::Flock, ticks + in_ticks(SHIFTS), |p, way| -far(p) - 0.3 * way);
+            let waits = if self.is_under_way(Aim::Flock) { paths::LOOKS } else { paths::LOOKS_FOR_OTHERS };
+            // Not all at once.
+            self.looked[Aim::Flock as usize] = ticks + waits + (self.habit * waits as f32) as u32;
         }
-        self.walk(world, SWIMS)
+        // It may still have the way on which it fled.
+        if self.is_under_way(Aim::Flock) { self.walk(world, SWIMS) } else { Vec3::ZERO }
     }
 }
 
@@ -781,6 +784,54 @@ mod tests {
     }
 
     #[test]
+    fn one_looks_again_if_something_is_in_its_way_but_not_in_the_air() {
+        let sim = crate::made::sim(1, 1);
+        let mut goose = Animal::at(Kind::Goose, sim.player.pos);
+        let place = goose.pos.xz() + Vec2::X * 9.0;
+        let looks = |goose: &mut Animal, ticks| {
+            let looked = goose.looked[Aim::Flock as usize];
+            goose.swim_to_place(&sim.world, ticks, place);
+            goose.looked[Aim::Flock as usize] != looked
+        };
+        goose.airborne = 0.1;
+        assert!(!looks(&mut goose, 100));
+        goose.airborne = 0.0;
+        assert!(looks(&mut goose, 101));
+        let later = goose.looked[Aim::Flock as usize];
+        assert!(goose.is_under_way(Aim::Flock) && !looks(&mut goose, later));
+        goose.blocked = true;
+        assert!(looks(&mut goose, later));
+    }
+
+    #[test]
+    fn one_that_waits_to_look_does_not_go_on_fleeing() {
+        let sim = crate::made::sim(1, 1);
+        let mut goose = Animal::at(Kind::Goose, sim.player.pos);
+        let place = goose.pos.xz() + Vec2::X * 9.0;
+        goose.swim_to_place(&sim.world, 100, place);
+        goose.route.as_mut().unwrap().aim = Aim::Away;
+        assert_eq!(goose.swim_to_place(&sim.world, 101, place), Vec3::ZERO);
+    }
+
+    #[test]
+    fn one_looks_for_a_way_to_its_place_once_and_gets_there() {
+        let mut sim = crate::made::sim(1, 1);
+        let at = sim.world.prepare(0, 0);
+        let mut goose = Animal::at(Kind::Goose, at);
+        let place = at.xz() + Vec2::X * 6.0;
+        let (mut looks, mut ticks) = (0, 100);
+        while goose.pos.xz().distance(place) >= THERE && ticks < 100 + in_ticks(SHIFTS) {
+            let looked = goose.looked[Aim::Flock as usize];
+            let wanted = goose.swim_to_place(&sim.world, ticks, place);
+            goose.step(&sim.world, wanted, goose.hops);
+            looks += u32::from(goose.looked[Aim::Flock as usize] != looked);
+            ticks += 1;
+        }
+        assert!(goose.pos.xz().distance(place) < THERE, "{}", goose.pos.xz().distance(place));
+        assert_eq!(looks, 1);
+    }
+
+    #[test]
     fn all_of_a_flock_flee_from_what_one_of_it_is_afraid_of() {
         let mut geese = [goose_at(1, 0.0), goose_at(2, 20.0)];
         let raft = Raft::new(1, vec![1, 2], geese[0].pos, 0);
@@ -890,7 +941,7 @@ mod tests {
         let mut chick = goose(0, Some(tag));
         (chick.life.age, chick.life.mother) = (0.0, 1);
         sim.animals.all = vec![goose(1, Some(tag)), chick, goose(2, Some(tag)), goose(3, Some(tag)), goose(4, None)];
-        let nest = Nest { eggs: vec![Egg::of(false)], ..Nest::new(Kind::Goose, 2, sim.player.pos.xz()) };
+        let nest = Nest { eggs: vec![Egg::default()], ..Nest::new(Kind::Goose, 2, sim.player.pos.xz()) };
         sim.animals.ecology.nests = vec![nest];
         gathered(&mut sim);
         sim.send_off();
