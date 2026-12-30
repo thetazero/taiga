@@ -37,7 +37,7 @@ mod kept;
 pub(crate) mod kinds;
 mod lie;
 mod parts;
-mod reading;
+pub(crate) mod reading;
 pub mod real;
 pub mod record;
 mod shared;

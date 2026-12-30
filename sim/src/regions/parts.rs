@@ -348,6 +348,11 @@ impl Regions {
         self.food_of(self.part_at(region, pos), food as usize).1
     }
 
+    /// How much of a food there can be on the land of a chunk, in kcal.
+    pub(crate) fn most_at(&self, pos: ChunkPos, food: Food) -> f32 {
+        self.fits_at(super::index(pos.x, pos.z))[food as usize] * super::most(food as usize)
+    }
+
     /// How much of a food is left where the regions of loaded land aren't loaded, 0 to 1.
     pub(crate) fn left_beside(&self, food: Food) -> f32 {
         let beside = self.loaded.keys().map(|region| self.food_of((*region, false), food as usize));

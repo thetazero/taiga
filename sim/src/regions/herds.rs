@@ -679,6 +679,7 @@ mod tests {
     use super::super::*;
     use super::*;
     use crate::regions::GOOD_LAND;
+    use crate::regions::reading::woods;
 
     const GRASS: usize = Food::Grass as usize;
     const TWIGS: usize = Food::Twigs as usize;
@@ -842,7 +843,7 @@ mod tests {
         for pos in (0..SIDE / 2).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })) {
             world.load(pos, |_| false);
             let all = |share: f32| std::array::from_fn(|food| most(food) * share);
-            world.read_chunk(pos, all(here), || all(1.0));
+            world.read_chunk(pos, all(here), woods(1.0), |_| all(1.0));
         }
         world.sum_up();
         world.all[0].has[..FOOD].iter_mut().for_each(|has| *has *= there);

@@ -476,10 +476,11 @@ mod tests {
 
         // Until it's saved, it stays.
         sim.let_go_of_chunks();
-        assert!(sim.world.chunks.has(&far));
+        assert!(sim.world.chunks.has(&far) && sim.world.knows_trees_by(far));
         saver.finish(&mut sim).unwrap();
         let is_there = |sim: &Sim| (sim.world.chunks.has(&far), sim.world.land.has(far), sim.world.exists(far));
         assert_eq!(is_there(&sim), (false, false, true));
+        assert!(!sim.world.knows_trees_by(far));
         assert!(sim.world.chunks.in_memory().all(|pos| pos.is_within(here, 10)));
         assert!(sim.save().chunks == everything);
         // It can still be looked at.

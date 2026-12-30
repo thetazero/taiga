@@ -10,8 +10,7 @@
 use super::changes::chunks_of;
 use super::kept::known;
 use super::kinds::{FOOD, FOODS, KINDS, Layer};
-use super::lie::{self, Fits, Survey};
-use super::reading::seen_in;
+use super::lie::{self, Fits, Survey, learned};
 use super::real::all_likes;
 use super::{ALL, CHUNKS, LEFT_OVER, NONE, Region, Regions, SQUARES, chunk, first_of};
 use crate::Land;
@@ -165,7 +164,8 @@ impl Regions {
             self.holes.set(chunk(chunk_at(*place)?), holes);
         }
         for saved in &saved.fits {
-            let mut fits = [0.0; FOOD];
+            // One from an older version doesn't know how wooded it is.
+            let mut fits = self.fits.at(chunk_at(saved.place)?, false);
             let its = saved.foods.iter().filter_map(|&(food, fits)| Some(((*foods.get(usize::from(food))?)?, fits)));
             its.for_each(|(food, fit)| fits[food] = fit);
             self.fits.learn(chunk_at(saved.place)?, fits);
@@ -212,10 +212,7 @@ impl Regions {
                 saved.holes.push((place, self.holes.of(i).to_vec()));
             }
             if let Some(fits) = self.fits.known(i) {
-                saved.fits.push(SavedFits {
-                    place,
-                    foods: seen_in(Layer::Land).map(|food| (food as u8, fits[food])).collect(),
-                });
+                saved.fits.push(SavedFits { place, foods: learned().map(|food| (food as u8, fits[food])).collect() });
             }
             // As if it were unloaded.
             if self.real.contains(&i) {
@@ -279,6 +276,7 @@ mod tests {
     use super::super::most;
     use super::*;
     use crate::chunk::ChunkPos;
+    use crate::regions::reading::woods;
     use crate::ways::tests::{lake, river};
     use std::sync::LazyLock;
 
@@ -306,7 +304,7 @@ mod tests {
         for x in 0..8 {
             world.load(pos(x, 5), |_| false);
             let foods = |share: f32| std::array::from_fn(|food| most(food) * share);
-            world.read_chunk(pos(x, 5), foods(0.5), || foods(2.0));
+            world.read_chunk(pos(x, 5), foods(0.5), woods(1.0), |_| foods(2.0));
         }
         world.sum_up();
         world

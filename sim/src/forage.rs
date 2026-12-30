@@ -7,7 +7,7 @@ use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
 use crate::feeding::TREE;
 use crate::generate::{
     Lie, MUSHROOM_SHARE, Species, TREE_CELL, Tree, WATER_LEVEL, berries, lie_for_plants, reed_share, sedge_share,
-    shrub_share,
+    shrub_share, wooded_by,
 };
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
@@ -15,12 +15,14 @@ use crate::paths::center;
 use crate::places::{PlaceSet, same};
 use crate::ranks::Sorts;
 use crate::regions::kinds::{FOOD, Food};
+use crate::regions::reading::Woods;
 use crate::regions::real::grows_as;
-use crate::saplings::steps;
+use crate::saplings::{around, steps};
 use crate::torus::near;
 use crate::{Block, Bush, Point, World, grass};
 use glam::IVec3;
 use std::borrow::Cow;
+use std::hash::{DefaultHasher, Hash, Hasher};
 pub use taiga_matter::fodder::*;
 
 /// Whether animals eat the bark of a tree. That of giants is too thick.
@@ -286,22 +288,45 @@ impl World {
         all
     }
 
+    /// The trees that food in a chunk goes by, as they are now.
+    pub(crate) fn woods_in(&self, pos: ChunkPos) -> Woods {
+        let here = self.trees_in_chunk(pos);
+        let living = here.iter().filter(|t| t.species != Species::Dead).count();
+        let bark = here.iter().filter(|t| has_bark(t)).count() as f32 * TREE;
+        let mut trees = DefaultHasher::new();
+        for t in around(pos).flat_map(|pos| self.trees_in_chunk(pos)) {
+            (t.x, t.z, t.height, t.species as u32).hash(&mut trees);
+        }
+        Woods { wooded: wooded_by(living as f32), bark, trees: trees.finish() }
+    }
+
     /// How much of each there could be, going by its ground and trees as they are now.
     pub(crate) fn borne_in(&self, pos: ChunkPos, chunk: &Chunk) -> [f32; FOOD] {
-        let mut all = [0.0; FOOD];
+        let mut all = self.borne_by_trees(pos, chunk);
         for ((x, z), at) in all_columns().zip(pos.columns()) {
             let column = chunk.under_sky(x, z);
             borne(self.seed(), at, column, chunk.level(x, z), &mut all);
         }
         let fungi = self.holes(pos).iter().map(|hole| hole.fungi).sum::<u32>();
         all[Food::Fungi as usize] += fungi as f32 * Plant::Fungi.feeds();
-        // What squirrels brought here is there already.
-        let hoarded = chunk.filled().filter_map(|(_, b)| b.cones()).map(f32::from).sum::<f32>();
+        all
+    }
+
+    /// Only what's on its trees, or is them. That's a lot quicker than to look at the ground.
+    pub(crate) fn borne_by_trees(&self, pos: ChunkPos, chunk: &Chunk) -> [f32; FOOD] {
+        let mut all = [0.0; FOOD];
+        // What squirrels brought here is there already. Where beavers felled a tree, another can grow.
+        let (mut hoarded, mut stumps) = (0.0, 0.0);
+        for block in chunk.columns().flatten() {
+            if *block == Block::Stump {
+                stumps += 1.0;
+            } else if let Some(cones) = block.cones() {
+                hoarded += f32::from(cones);
+            }
+        }
         all[Food::Cones as usize] += (self.cone_spots(pos, chunk).len() as f32 + hoarded) * Plant::Cones.feeds();
         let trees = self.trees_in_chunk(pos);
         let count = |is: fn(&Tree) -> bool| trees.iter().filter(|t| is(t)).count() as f32;
-        // Where beavers felled one, another can grow.
-        let stumps = stumps_in(pos, chunk).count() as f32;
         add_trees(&mut all, count(is_for_beavers) + stumps, count(has_bark));
         all
     }
@@ -599,16 +624,20 @@ mod tests {
 
     #[test]
     fn about_as_many_trees_stand_on_new_land_as_it_seems() {
-        let (mut seems, mut stand) = ([0.0; 3], [0.0; 3]);
+        let (mut seems, mut stand, mut looks) = ([0.0; 3], [0.0; 3], 0.0);
         for i in 0..1500 {
             let (cell_x, cell_z) = (i % 40 * 11, i / 40 * 13);
             let lie = lie_for_plants(1, cell_x * TREE_CELL + 1, cell_z * TREE_CELL + 1);
+            looks += crate::generate::glimpse(1, cell_x * TREE_CELL + 1, cell_z * TREE_CELL + 1).wooded;
             seems.iter_mut().zip([lie.trees, lie.living, lie.barked]).for_each(|(all, share)| *all += share);
             let Some(tree) = crate::generate::tree(1, cell_x, cell_z) else { continue };
             let is = [true, is_for_beavers(&tree), has_bark(&tree)];
             stand.iter_mut().zip(is).for_each(|(all, is)| *all += f32::from(is));
         }
         assert!(stand[0] > 100.0, "{stand:?}");
+        // Or there'd be more or less food on trees once someone was there.
+        let wooded = wooded_by(stand[1] * (SIZE * SIZE / TREE_CELL / TREE_CELL) as f32 / 1500.0);
+        assert!((wooded / (looks / 1500.0) - 1.0).abs() < 0.2, "{wooded}");
         for (i, off) in [0.2, 0.2, 0.3].into_iter().enumerate() {
             assert!(f32::abs(seems[i] / stand[i] - 1.0) < off, "{seems:?} {stand:?}");
         }

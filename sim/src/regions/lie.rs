@@ -3,12 +3,12 @@
 //! Of the food whose plants are really there on loaded land, that's the plants that world generation puts on such land, times
 //! what each is worth: see `forage::new_land` and `feeding`. Honey is what fits in the bees' nests that are likely there: see
 //! `bees::honey_on_new_land`. The rest isn't made of anything that one
-//! could count, so how much of it there is where it's best is up to `FOODS`.
+//! could count, so how much of it there is where it's best is up to `FOODS`. Some of that goes by how wooded a place is. Once
+//! someone was there, that's by the trees that really stand there: see `reading`.
 
 use super::caves::Holes;
 use super::frost::tall_share;
 use super::kinds::{FOOD, Food, Layer};
-use super::reading::seen;
 use super::real::all_likes;
 use super::{SIDE, chunk, each_piece, index, most};
 use crate::bees::honey_on_new_land;
@@ -187,16 +187,22 @@ fn caves_of(land: &Land) -> String {
 /// It's worked out from the `Spot`s each time, as a table of it for the whole world would take hundreds of megabytes.
 #[derive(Clone)]
 pub(super) struct Fits {
-    /// What it's guessed to be, by chunk, and whether that's by water.
-    guess: Arc<dyn Fn(usize, bool) -> [f32; FOOD] + Send + Sync>,
+    /// What it's guessed to be, by chunk, whether that's by water, and how wooded it is, if that's known.
+    guess: Arc<Guess>,
     /// How good a mountain meadow each chunk is, 0 to 1: see `pasture`.
     pub meadow: Arc<dyn Fn(usize) -> f32 + Send + Sync>,
-    /// What's known better, of chunks whose ground was looked at: of the food whose plants are really there.
+    /// What's known better, of chunks whose ground was looked at: see `Food::is_learned`.
     known: HashMap<usize, [f32; FOOD]>,
     /// Another number if any of that was guessed in another way, or if animals like it less or more.
     pub rules: u64,
     /// As `Survey` has it.
     pub tall: Vec<f32>,
+}
+
+type Guess = dyn Fn(usize, bool, Option<f32>) -> [f32; FOOD] + Send + Sync;
+
+pub(super) fn learned() -> impl Iterator<Item = usize> {
+    Food::ALL.into_iter().filter(|food| food.is_learned()).map(|food| food as usize)
 }
 
 /// Some chunks from all over the world: one in each column of them.
@@ -205,10 +211,10 @@ fn some_chunks() -> impl Iterator<Item = usize> {
 }
 
 /// See `Fits::rules`. It goes by what some chunks are like, and by the survey's sample.
-fn rules(sample: &Sample, guess: &dyn Fn(usize, bool) -> [f32; FOOD]) -> u64 {
+fn rules(sample: &Sample, guess: &Guess) -> u64 {
     let mut all: Vec<u8> = [&sample.columns, &sample.caves].into_iter().flat_map(|text| text.bytes()).collect();
     for (i, by_water) in some_chunks().flat_map(|i| [(i, false), (i, true)]) {
-        let fits = guess(i, by_water);
+        let fits = guess(i, by_water, None);
         let full = (0..FOOD).map(|food| fits[food] * most(food));
         all.extend(full.chain(all_likes(&fits)).flat_map(f32::to_le_bytes));
     }
@@ -225,21 +231,36 @@ impl Fits {
     #[cfg(test)]
     pub fn guessed(guess: impl Fn(usize, bool) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
         let meadow = Arc::new(|_| 1.0);
+        // It's as wooded as can be.
+        let guess = move |i: usize, by_water: bool, woods: Option<f32>| {
+            let mut fits = guess(i, by_water);
+            let on_trees = Food::ALL.into_iter().filter(|food| food.is_by_woods() && *food != Food::SmallSeeds);
+            on_trees.for_each(|food| fits[food as usize] *= woods.unwrap_or(1.0));
+            fits
+        };
         Self { guess: Arc::new(guess), meadow, known: HashMap::default(), rules: 0, tall: Vec::new() }
     }
 
     pub fn at(&self, i: usize, by_water: bool) -> [f32; FOOD] {
-        let mut fits = (self.guess)(i, by_water);
+        let mut fits = (self.guess)(i, by_water, None);
         if let Some(known) = self.known.get(&i) {
-            seen().for_each(|food| fits[food] = known[food]);
+            learned().for_each(|food| fits[food] = known[food]);
         }
         fits
+    }
+
+    /// Put in how much there can be in a chunk of what goes by the woods, where it's this wooded.
+    pub fn go_by_woods(&self, i: usize, woods: f32, fits: &mut [f32; FOOD]) {
+        let known = (self.guess)(i, false, Some(woods));
+        for food in Food::ALL.into_iter().filter(|food| food.is_by_woods()) {
+            fits[food as usize] = known[food as usize];
+        }
     }
 
     /// Returns whether that's new.
     pub fn learn(&mut self, i: usize, fits: [f32; FOOD]) -> bool {
         let before = self.known.insert(i, fits);
-        before.is_none_or(|before| seen().any(|food| before[food] != fits[food]))
+        before.is_none_or(|before| learned().any(|food| before[food] != fits[food]))
     }
 
     pub fn forget(&mut self) {
@@ -276,7 +297,7 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
         let lie = &all[spot_of(i)];
         pasture(lie.height - generate::WATER_LEVEL as f32, lie.plants[GRASS] / most(Food::Grass as usize))
     };
-    let guess = move |i: usize, by_water: bool| {
+    let guess = move |i: usize, by_water: bool, woods: Option<f32>| {
         let lie = &spots[spot_of(i)];
         let salty = joined.get(i) && lie.wet;
         let fresh = by_water && !salty;
@@ -284,7 +305,7 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
         // There's hardly anything high up.
         let low = 1.0 - ((lie.height - generate::WATER_LEVEL as f32 - 60.0) / 60.0).clamp(0.0, 0.95);
         let bare = low * if lie.grassy { 1.0 } else { 0.25 };
-        let woods = lie.wooded.clamp(0.0, 1.0);
+        let woods = woods.unwrap_or(lie.wooded.clamp(0.0, 1.0));
         let of_most = |food: Food, kcal: f32| kcal / most(food as usize);
         let grown = |food: Food| {
             let kcal = GROW.iter().position(|grows| *grows == food).map_or(0.0, |i| lie.plants[i]);
@@ -294,7 +315,7 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
             Food::Grass | Food::Twigs | Food::Berries | Food::Honey | Food::Cones => grown(food),
             // Only by water that beavers live in.
             Food::Trees => yes(fresh) * grown(food),
-            Food::SmallSeeds => bare * (1.0 - 0.6 * woods),
+            Food::SmallSeeds => bare * (1.0 - 0.6 * woods.min(1.0)),
             Food::Buds | Food::Nuts | Food::Acorns | Food::Caterpillars => low * woods,
             Food::Roots | Food::Worms => bare,
             Food::Flies => (0.5 * low + yes(fresh)).min(1.0),
@@ -419,6 +440,25 @@ mod tests {
             assert!((kcal(7, food) / has - 1.0).abs() < 1e-3, "{food:?}");
         }
         assert!(kcal(7, Food::Trees) == 0.0, "there's no water");
+    }
+
+    #[test]
+    fn what_lives_on_trees_goes_by_those_that_stand_there_once_someone_looked() {
+        let mut fits = fits_with([0.0; GROW.len()]);
+        let guess = fits.at(7, false);
+        let mut with = |woods: f32| {
+            let mut now = guess;
+            fits.go_by_woods(7, woods, &mut now);
+            fits.learn(7, now);
+            fits.at(7, false)
+        };
+        assert_eq!(with(0.5), guess, "it's as wooded as it seemed");
+        let (felled, planted) = (with(0.0), with(1.0));
+        for food in [Food::Buds, Food::Nuts, Food::Acorns, Food::Caterpillars].map(|food| food as usize) {
+            assert!(felled[food] == 0.0 && (planted[food] / guess[food] - 2.0).abs() < 1e-3);
+        }
+        let seeds = Food::SmallSeeds as usize;
+        assert!(felled[seeds] > guess[seeds] && guess[seeds] > planted[seeds], "more in clearings");
     }
 
     #[test]

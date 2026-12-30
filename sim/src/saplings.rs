@@ -92,6 +92,12 @@ impl World {
         self.growing.get(&pos).into_iter().flatten().filter_map(Growing::tree).collect()
     }
 
+    /// Whether the trees in a chunk and those around it are in memory, but for land that's yet to be made. `trees_in_chunk` has
+    /// none of a chunk that was let go of.
+    pub(crate) fn knows_trees_by(&self, pos: ChunkPos) -> bool {
+        around(pos).all(|pos| self.chunks.has(&pos) || !self.exists(pos))
+    }
+
     /// Where a tree has leaves, but for those of the trees around it.
     pub(crate) fn leaves_of(&self, tree: &Tree) -> PlaceSet<IVec3> {
         let others = self.trees_blocks_around(tree.x, tree.z, tree.species.reach());
@@ -130,6 +136,18 @@ impl World {
             if all.is_empty() {
                 self.growing.remove(&pos);
             }
+        }
+    }
+
+    /// A block became another: a tree whose trunk that was isn't one any more, whoever or whatever broke it.
+    pub(crate) fn lose_trunk(&mut self, p: IVec3, before: Block, now: Block) {
+        if !before.is_log() || now.is_log() {
+            return;
+        }
+        let its = |t: &Tree| t.trunk().any(|log| log.y == p.y && same((log.x, log.z), (p.x, p.z)));
+        let all = self.growing.get(&ChunkPos::of_block(p.x, p.z)).into_iter().flatten();
+        if let Some(tree) = all.filter_map(Growing::tree).find(its) {
+            self.forget_tree(tree.x, tree.z);
         }
     }
 
