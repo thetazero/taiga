@@ -239,8 +239,11 @@ impl Sim {
     /// Use a bone on the tilled soil that's looked at, or that's under the crop that's looked at. Like sowing, that takes soil that isn't frozen. Returns
     /// whether that was possible.
     pub(crate) fn fertilize(&mut self, mut ground: IVec3) -> bool {
-        // It would be wasted on one that's ripe.
-        ground.y -= i32::from(self.world.at(ground).is_some_and(|b| b.is_crop() && !b.is_ripe_crop()));
+        ground.y -= i32::from(self.world.at(ground).is_some_and(Block::is_crop));
+        // It would be wasted under one that's ripe.
+        if self.world.at(ground + IVec3::Y).is_some_and(Block::is_ripe_crop) {
+            return false;
+        }
         let is_plain = |b: &Block| b.is_tilled() && !b.is_frozen_soil() && !b.is_fertilized();
         let Some(soil) = self.world.at(ground).filter(is_plain) else { return false };
         self.world.set(ground, soil.fertilized(true));
@@ -367,10 +370,12 @@ mod tests {
         let mut sim = made::sim(1, 1);
         let p = sim.world.prepare(0, 0).floor().as_ivec3();
         for (stage, works) in [(0, true), (2, true), (3, false)] {
-            sim.world.set(p - IVec3::Y, Block::Soil);
             sim.world.set(p, Sown::Barley.stage(stage));
-            assert_eq!(sim.fertilize(p), works, "stage {stage}");
-            assert_eq!(sim.world.at(p - IVec3::Y), Some(Block::Soil.fertilized(works)));
+            for looked_at in [p, p - IVec3::Y] {
+                sim.world.set(p - IVec3::Y, Block::Soil);
+                assert_eq!(sim.fertilize(looked_at), works, "stage {stage}");
+                assert_eq!(sim.world.at(p - IVec3::Y), Some(Block::Soil.fertilized(works)));
+            }
         }
     }
 
