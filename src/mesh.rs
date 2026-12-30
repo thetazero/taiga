@@ -2547,7 +2547,7 @@ mod tests {
                     solids.push(flicker::Solid::new(q.as_vec3(), q.as_vec3() + top));
                     buried.insert(q, layers);
                     // Where a side of a box is cut off, it isn't found as a whole one.
-                    if !is_off_grid(standing) || standing.bed().is_some() {
+                    if !is_off_grid(standing) {
                         let parts = shape::parts(standing, q, |_| Block::Air);
                         solids.extend(
                             parts.iter().map(|p| flicker::Solid::new(q.as_vec3() + p.min, q.as_vec3() + p.max)),
