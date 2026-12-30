@@ -115,8 +115,8 @@ impl Sim {
     /// Go up to someone: how it moves. It gives up on them if it can't get there.
     fn charge(&self, moose: &mut Animal, foe: &Creature) -> Vec3 {
         let at = foe.pos;
-        // Straight for those right there, as they step aside faster than it looks for another way.
-        let is_level = moose.rise_to_someone(&self.world, at).abs() < 1.0;
+        // Straight for those right there, as they step aside faster than it looks for another way. Not into a wall or a fence.
+        let is_level = !moose.blocked && moose.rise_to_someone(&self.world, at).abs() < 1.0;
         if is_level && at.distance(moose.pos) < CLOSE && bites_through(&self.world, moose.middle(), foe.seen_at) {
             return (at - moose.pos).with_y(0.0).normalize_or_zero() * moose.speed();
         }
@@ -248,6 +248,28 @@ mod tests {
         let wall = (at + Vec3::Z).floor().as_ivec3();
         (0..3).for_each(|y| sim.world.set(wall + glam::IVec3::Y * y, crate::Block::Stone));
         assert_eq!(kicks(&mut sim), Some(Victim::Animal(1)));
+    }
+
+    #[test]
+    fn it_gets_over_a_low_wall_to_who_hit_it() {
+        let mut sim = beside(4.0);
+        let at = sim.animals.all[0].pos.floor().as_ivec3();
+        (-6..=6).for_each(|z| sim.world.set(at + glam::IVec3::new(2, 0, z), crate::Block::Stone));
+        hit(&mut sim);
+        assert!((0..120).any(|_| {
+            sim.tick(&Input::default());
+            sim.vitals.health < 90.0
+        }));
+    }
+
+    #[test]
+    fn a_kick_does_not_have_a_wolf_bite_again_sooner() {
+        let mut sim = beside(30.0);
+        bitten_by(&mut sim, Kind::Wolf, Vec3::X * 1.2);
+        sim.animals.all[1].fear = 1.3;
+        let kick = Harm::bite(Biter::of(&sim.animals.all[0], damage(Strike::Kick, 1.0)), Vec3::ZERO);
+        sim.harm(Victim::Animal(1), kick);
+        assert_eq!(sim.animals.all[1].fear, 1.3);
     }
 
     #[test]

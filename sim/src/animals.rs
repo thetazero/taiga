@@ -1572,7 +1572,8 @@ impl Animal {
         }
         self.fear = match self.kind {
             _ if self.is_young() => 6.0,
-            Kind::Wolf => 0.4,
+            // It doesn't bite again any sooner for it.
+            Kind::Wolf => self.fear.max(0.4),
             Kind::Bear | Kind::IceDragon | Kind::CaveSpider | Kind::Beetle => self.fear,
             _ => 6.0,
         };
@@ -2176,7 +2177,8 @@ impl Sim {
         let Biter { kind: hunter, life, who, .. } = biter;
         let prey = &mut all[i];
         // What it's hunting itself doesn't scare it until it's badly hurt.
-        if prey.kind.preys_on(hunter, &life).is_some() && prey.health > prey.kind.health() / 2.0 {
+        let is_kick = hunter == Kind::Moose;
+        if !is_kick && prey.kind.preys_on(hunter, &life).is_some() && prey.health > prey.kind.health() / 2.0 {
             prey.fear = 0.0;
         }
         // It only eats what it hunts, and leaves who just fought it.
