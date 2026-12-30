@@ -21,8 +21,11 @@ pub struct Part {
     pub capped: bool,
 }
 
+/// How big a pixel is: blocks are made of whole ones.
+pub const PIXEL: f32 = 1.0 / 16.0;
+
 /// How high the snow on top of a part is.
-pub const CAP: f32 = 0.06;
+pub const CAP: f32 = PIXEL;
 /// How high the bar of a rack is.
 pub const BAR: f32 = 0.86;
 /// How far from its middle each upright picture of a plant reaches, along x and z.
@@ -33,6 +36,11 @@ impl Part {
 
     const fn new(min: Vec3, max: Vec3) -> Self {
         Self { min, max, capped: false }
+    }
+
+    /// The same, in pixels.
+    pub(crate) fn pixels(min: [f32; 3], max: [f32; 3]) -> Self {
+        Self::new(Vec3::from(min) * PIXEL, Vec3::from(max) * PIXEL)
     }
 
     /// Between any two opposite corners.
@@ -65,11 +73,11 @@ impl Part {
 /// Parts of a block and the layers of snow around it.
 pub fn in_snow(mut parts: Vec<Part>, layers: u8) -> Vec<Part> {
     if layers > 0 {
+        let top = f32::from(layers) / 8.0;
+        parts.retain(|part| part.max.y > top);
         for part in parts.iter_mut().filter(|part| part.capped) {
             part.max.y += CAP;
         }
-        let top = f32::from(layers) / 8.0;
-        parts.retain(|part| part.max.y > top);
         let snow = Part::new(Vec3::ZERO, Vec3::new(1.0, top, 1.0));
         // Unless it's all inside of something, like low ice.
         if !parts.iter().any(|part| part.around(snow) == Part { capped: false, ..*part }) {
@@ -137,7 +145,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             animal_bed(block.large_bed()).into_iter().chain(eggs_on_straw(block.eggs().unwrap_or(0))).collect()
         }
         _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
-        _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
+        _ if let Some(on) = block.ladder() => ladder(on),
         _ if let Some(on) = block.antlers() => antlers(on),
         _ if let Some(on) = block.tooth() => tooth(on),
         _ if let Some(back) = block.chair() => chair(back),
@@ -569,19 +577,19 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
     Part::new(middle - Vec3::new(wide, 0.0, wide), middle + Vec3::new(wide, high, wide))
 }
 
-/// A post, and rails to what's next to it. No top is level with snow around it, which would flicker.
+/// From where to where the two rails of fences and gates are, in pixels.
+const RAILS: [(f32, f32); 2] = [(6.0, 9.0), (12.0, 15.0)];
+
+/// A post, and rails to what's next to it.
 fn fence(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
-    let stacked = next(IVec3::Y).in_spruce() == Block::Fence;
-    let top = if stacked { 1.0 } else { 0.97 };
-    let post = Part::new(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.625, top, 0.625));
-    let mut parts = vec![Part { capped: !stacked, ..post }];
+    let post = Part::pixels([6.0, 0.0, 6.0], [10.0, 16.0, 10.0]);
+    let mut parts = vec![Part { capped: next(IVec3::Y) == Block::Air, ..post }];
     for side in FLAT_SIDES {
         let next = next(side);
         if next.in_fence() || next.is_wall() {
-            let (side, across) = (side.as_vec3(), (IVec3::ONE - side.abs()).with_y(0).as_vec3() * 0.06);
-            for y in [0.33, 0.73] {
-                let (a, b) = (Vec3::new(0.5, y, 0.5) + side * 0.125, Vec3::new(0.5, y + 0.15, 0.5) + side * 0.5);
-                parts.push(Part { min: a.min(b) - across, max: a.max(b) + across, capped: y > 0.5 });
+            for (nth, up) in RAILS.into_iter().enumerate() {
+                let rail = against(side, (0.0, 6.0 * PIXEL), (up.0 * PIXEL, up.1 * PIXEL), (-PIXEL, PIXEL));
+                parts.push(Part { capped: nth == 1, ..rail });
             }
         }
     }
@@ -595,13 +603,14 @@ fn brick_wall(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let above = next(IVec3::Y);
     // It goes on up to more of it, or holds up what's over it.
     let is_full = above.is_brick_wall() || (above.is_wall() && !above.is_snow());
-    // No top is level with snow around it, which would flicker.
-    let (post_top, top) = if is_full { (1.0, 1.0) } else { (0.97, 0.86) };
+    let top = if is_full { 1.0 } else { 14.0 * PIXEL };
+    // Snow lies on it, but not up in what's over it.
+    let is_open = above == Block::Air;
     // How far from the edges of the cell the post and the sides of the wall are.
     let (post, side) = (0.25, 0.3125);
     let part = |x: (f32, f32), z: (f32, f32), top: f32, along_x: bool| {
         let (min, max) = (Vec3::new(x.0, 0.0, z.0), Vec3::new(x.1, top, z.1));
-        Part { min: turned(min, along_x), max: turned(max, along_x), capped: !is_full }
+        Part { min: turned(min, along_x), max: turned(max, along_x), capped: is_open || top < 1.0 }
     };
     let across = (side, 1.0 - side);
     let [east, west, south, north] = FLAT_SIDES.map(joins);
@@ -609,7 +618,7 @@ fn brick_wall(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     if is_straight && (above == Block::Air || above.is_brick_wall()) {
         return vec![part((0.0, 1.0), across, top, east)];
     }
-    let mut parts = vec![part((post, 1.0 - post), (post, 1.0 - post), post_top, true)];
+    let mut parts = vec![part((post, 1.0 - post), (post, 1.0 - post), 1.0, true)];
     for (is_joined, is_far, along_x) in
         [(east, true, true), (west, false, true), (south, true, false), (north, false, false)]
     {
@@ -633,23 +642,23 @@ fn gate(open: bool, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
         next => u8::from(next.is_wall() && !next.is_snow()),
     };
     let along_x = joins(IVec3::X) + joins(IVec3::NEG_X) >= joins(IVec3::Z) + joins(IVec3::NEG_Z);
+    let is_open = next(IVec3::Y) == Block::Air;
     let mut parts = Vec::new();
-    // From and to where, along the fence, up, and across it.
+    // From and to where, along the fence, up, and across it, in pixels.
     let mut add = |along: (f32, f32), up: (f32, f32), across: (f32, f32), capped: bool| {
-        let (min, max) = (Vec3::new(along.0, up.0, across.0), Vec3::new(along.1, up.1, across.1));
+        let Part { min, max, .. } = Part::pixels([along.0, up.0, across.0], [along.1, up.1, across.1]);
         parts.push(Part { min: turned(min, along_x), max: turned(max, along_x), capped });
     };
     for far in [false, true] {
-        let side = |(a, b): (f32, f32)| if far { (1.0 - b, 1.0 - a) } else { (a, b) };
-        // Not quite at the edge, where the sides of snow are.
-        add(side((0.005, 0.135)), (0.0, 0.97), (0.41, 0.59), true);
+        let side = |(a, b): (f32, f32)| if far { (16.0 - b, 16.0 - a) } else { (a, b) };
+        add(side((0.0, 2.0)), (0.0, 16.0), (6.0, 10.0), is_open);
         // How far along the leaf its rails and its end are.
-        let leaf = if open { [(0.59, 0.85), (0.85, 0.98)] } else { [(0.135, 0.37), (0.37, 0.49)] };
-        for (part, up) in [(leaf[0], (0.33, 0.48)), (leaf[0], (0.73, 0.88)), (leaf[1], (0.33, 0.88))] {
+        let leaf = if open { [(10.0, 14.0), (14.0, 16.0)] } else { [(2.0, 6.0), (6.0, 8.0)] };
+        for (part, up) in [(leaf[0], RAILS[0]), (leaf[0], RAILS[1]), (leaf[1], (RAILS[0].0, RAILS[1].1))] {
             if open {
-                add(side((0.02, 0.12)), up, part, up.1 > 0.5);
+                add(side((0.0, 2.0)), up, part, up.1 > 9.0);
             } else {
-                add(side(part), up, (0.44, 0.56), up.1 > 0.5);
+                add(side(part), up, (7.0, 9.0), up.1 > 9.0);
             }
         }
     }
@@ -709,13 +718,14 @@ pub fn against(wall: IVec3, out: (f32, f32), up: (f32, f32), across: (f32, f32))
     Part::between(out_from(wall, out.0, up.0, across.0), out_from(wall, out.1, up.1, across.1))
 }
 
-/// Two poles and the rungs between them, against a wall. `goes_on` is whether there's more of it above.
-fn ladder(on: IVec3, goes_on: bool) -> Vec<Part> {
-    let part = |out, up, across| against(on, out, up, across);
-    // Its end isn't level with snow around it, which would flicker.
-    let top = if goes_on { 1.0 } else { 0.98 };
-    let poles = [(-0.38, -0.28), (0.28, 0.38)].map(|across| part((0.02, 0.12), (0.0, top), across));
-    let rungs = [0.15, 0.4, 0.65, 0.9].map(|y| part((0.04, 0.1), (y - 0.03, y + 0.03), (-0.28, 0.28)));
+/// Two poles and the rungs between them, against a wall.
+fn ladder(on: IVec3) -> Vec<Part> {
+    let part = |out: (f32, f32), up: (f32, f32), across: (f32, f32)| {
+        let [out, up, across] = [out, up, across].map(|(from, to)| (from * PIXEL, to * PIXEL));
+        against(on, out, up, across)
+    };
+    let poles = [(-6.0, -4.0), (4.0, 6.0)].map(|across| part((0.0, 2.0), (0.0, 16.0), across));
+    let rungs = [2.0, 6.0, 10.0, 14.0].map(|y| part((0.0, 1.0), (y, y + 1.0), (-4.0, 4.0)));
     poles.into_iter().chain(rungs).collect()
 }
 
@@ -1210,9 +1220,9 @@ impl Hung {
     /// The same for the leaf as if it were closed: how far from the hinges, up, and out from the middle of the boards.
     pub fn place_on_leaf(&self, a: Vec3, b: Vec3) -> Part {
         let leaf = |v: Vec3| match self.open {
-            // What's on it isn't quite where the side of the frame is.
-            true => Vec3::new(0.165 + v.z, v.y, 0.08 + v.x),
-            false => Vec3::new(0.08 + v.x, v.y, 0.5 + v.z),
+            // The ledge on it is right at the side of the frame.
+            true => Vec3::new(FRAME + LEAF + LEDGE + v.z, v.y, FRAME + v.x),
+            false => Vec3::new(FRAME + v.x, v.y, 0.5 + v.z),
         };
         self.place(leaf(a), leaf(b))
     }
@@ -1234,37 +1244,37 @@ impl Hung {
 
     /// How high in the cell the leaf begins and ends.
     pub fn bottom_and_top(&self) -> (f32, f32) {
-        (if self.is_top { 0.0 } else { 0.03 }, if self.has_top { 1.0 } else { 0.91 })
+        (if self.is_top { 0.0 } else { FRAME }, if self.has_top { 1.0 } else { 1.0 - FRAME })
     }
 
-    /// How far the frame is from the edges of the cell. An open one isn't quite there, where the sides of snow are.
-    pub fn edge(&self) -> f32 {
-        if self.open { 0.01 } else { 0.0 }
-    }
-
-    /// How high the frame is. The same goes for its top.
-    pub fn end(&self) -> f32 {
-        if self.open && !self.has_top { 0.995 } else { 1.0 }
+    /// The frame around the leaf, for so much of the thickness of the wall.
+    pub fn frame(&self, (from, to): (f32, f32)) -> Vec<Part> {
+        let part = |x: (f32, f32), y: (f32, f32)| self.place(Vec3::new(x.0, y.0, from), Vec3::new(x.1, y.1, to));
+        let far = 1.0 - FRAME;
+        let mut parts = vec![part((0.0, FRAME), (0.0, 1.0)), part((far, 1.0), (0.0, 1.0))];
+        if !self.has_top {
+            parts.push(part((FRAME, far), (far, 1.0)));
+        }
+        if !self.is_top {
+            parts.push(part((FRAME, far), (0.0, FRAME)));
+        }
+        parts
     }
 }
 
-/// How thick half of a door's leaf is.
-pub const LEAF: f32 = 0.05;
+/// How thick the frame of a door is.
+const FRAME: f32 = PIXEL;
+/// How thick half of a door's leaf is, how wide it is, and how thick the ledge on either side is.
+pub const LEAF: f32 = PIXEL;
+pub const LEAF_WIDE: f32 = 1.0 - 2.0 * FRAME;
+pub const LEDGE: f32 = PIXEL;
 
 /// The frame and the leaf.
 fn door(block: Block, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let hung = Hung::new(block, next);
-    let ((bottom, top), from) = (hung.bottom_and_top(), hung.edge());
-    let frame = |x: (f32, f32), y: (f32, f32)| hung.place(Vec3::new(x.0, y.0, from), Vec3::new(x.1, y.1, 1.0 - from));
-    let (side, end) = (from / 2.0, hung.end());
-    let mut parts = vec![frame((side, 0.08), (0.0, end)), frame((0.92, 1.0 - side), (0.0, end))];
-    if !hung.has_top {
-        parts.push(frame((0.08, 0.92), (top, end)));
-    }
-    if !hung.is_top {
-        parts.push(frame((0.08, 0.92), (0.0, bottom)));
-    }
-    parts.push(hung.place_on_leaf(Vec3::new(0.0, bottom, -LEAF), Vec3::new(0.84, top, LEAF)));
+    let (bottom, top) = hung.bottom_and_top();
+    let mut parts = hung.frame((0.0, 1.0));
+    parts.push(hung.place_on_leaf(Vec3::new(0.0, bottom, -LEAF), Vec3::new(LEAF_WIDE, top, LEAF)));
     parts
 }
 
@@ -1276,9 +1286,9 @@ pub struct Flap {
 impl Flap {
     /// How wide the posts at the sides of the hole are, and how high it is, from the sill. Without that, one would see
     /// that the ground under it isn't drawn.
-    const POST: f32 = 0.14;
-    const SILL: f32 = 0.04;
-    const HIGH: f32 = 0.9;
+    const POST: f32 = 2.0 * PIXEL;
+    const SILL: f32 = PIXEL;
+    const HIGH: f32 = 14.0 * PIXEL;
     const STRIPS: usize = 4;
 
     pub fn new(next: impl Fn(IVec3) -> Block) -> Self {
@@ -1304,15 +1314,15 @@ impl Flap {
 
     /// They overlap, every other one in front of those next to it.
     pub fn strips(&self) -> [Part; Self::STRIPS] {
-        const LAP: f32 = 0.02;
-        const THICK: f32 = 0.03;
+        const LAP: f32 = PIXEL;
+        const THICK: f32 = PIXEL;
         let wide = (1.0 - 2.0 * Self::POST) / Self::STRIPS as f32;
         std::array::from_fn(|i| {
             let from = Self::POST + wide * i as f32;
             let (a, b) = (if i == 0 { 0.0 } else { LAP }, if i + 1 == Self::STRIPS { 0.0 } else { LAP });
             let z = 0.5 - THICK * (i % 2) as f32;
             // Some are a bit shorter.
-            let bottom = Self::SILL + [0.01, 0.05, 0.02, 0.06][i];
+            let bottom = Self::SILL + [0.0, PIXEL, 0.0, PIXEL][i];
             self.hung.place(Vec3::new(from - a, bottom, z), Vec3::new(from + wide + b, Self::HIGH, z + THICK))
         })
     }
