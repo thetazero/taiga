@@ -930,7 +930,7 @@ impl World {
                 let room = (most.ceil() as i32 - self.snow_on(under)).max(0);
                 more(amount * factor).min(room)
             };
-            if block.is_spring() || self.melts_snow(under, block) {
+            if block.is_spring() || block.is_lava() || self.melts_snow(under, block) {
                 // It melts.
             } else if block == Block::RockSalt {
                 // Hardly any stays on salt.

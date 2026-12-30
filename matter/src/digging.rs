@@ -29,7 +29,7 @@ impl Block {
             || self.is_spring()
             || self.in_engine();
         let is_earth =
-            self.earth().is_some() || self.is_dug_out() || matches!(self, BogMoss | Peat | Mud | Clay | Gravel);
+            self.earth().is_some() || self.is_dug_out() || matches!(self, BogMoss | Peat | Mud | Clay | Gravel | BlackSand);
         let is_thin_ice = self == ThinIce || self.is_low_ice();
         match self {
             _ if is_stone => Tier::Stone,
@@ -60,7 +60,7 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Glass | Block::PaleLantern | Block::BoneHeap | Block::BonesWithHelmet => (0.6, None),
         _ if block.ingots().is_some() => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
-        _ if block.is_spring() || block.is_heart() => (f32::INFINITY, None),
+        _ if block.is_spring() || block.is_heart() || block.is_lava() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
         _ if block.is_thatch() => (0.5, None),
         _ if block.bed().is_some() || block.is_chair() || block.is_cut() || block.has_slots() => wooden,
@@ -122,7 +122,7 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         // The miner rises, and has its bones with it.
         _ if block.is_bone_heap() => vec![],
         // How thick ice on water is, `gather` knows, and `drop_torch` how much of a torch is left.
-        _ if block.is_wet() || block.torch().is_some() => vec![],
+        _ if block.is_wet() || block.is_lava() || block.torch().is_some() => vec![],
         _ if let Some(layers) = block.ice_layers() => vec![(ICE, layers.into())],
         // Wild barley is some of the grass that's going to seed.
         Block::TallGrass5 | Block::TallGrassTop5 => vec![(Item::Grain, half(0xBA)), (Item::Fiber, 2)],
@@ -222,7 +222,7 @@ impl Block {
             || self.toggled().is_some();
         let grows = self.is_log() || self.is_leaves() || self.is_tall_grass() || self.is_flower();
         let others =
-            matches!(self, Block::Gravel | Block::Clay | Block::Mud | Block::Glass | Block::Window | Block::Stump);
+            matches!(self, Block::Gravel | Block::BlackSand | Block::Clay | Block::Mud | Block::Glass | Block::Window | Block::Stump);
         is_of_ground || is_built || grows || others || self.is_ladder() || self.is_roots()
     }
 

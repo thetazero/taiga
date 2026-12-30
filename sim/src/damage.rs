@@ -309,7 +309,7 @@ impl Sim {
         }
         let fire = self.world.fire_at(&animal.body());
         let smoke = self.heat.chokes(animal.middle().floor().as_ivec3());
-        for (rate, death) in vitals::dangers(fire.is_some(), animal.is_smothered(&self.world), smoke) {
+        for (rate, death) in vitals::dangers(self.world.burning_at(&animal.body()), animal.is_smothered(&self.world), smoke) {
             if !animal.is_dead() {
                 let from = fire.filter(|_| death == BURNED).map(|p| Point::from(p.as_vec3() + 0.5));
                 self.wound(animal, &Harm::accident(Damage::Pure, rate * TICK_RATE as f32 * TICK, death, from));

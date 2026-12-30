@@ -15,6 +15,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::heat::{Far, Ground, Water};
 use crate::ice::Melting;
 use crate::land::{Land, LandNews, Made};
+use crate::lava::Plume;
 use crate::places::{PlaceSet, Places};
 use crate::saplings::Growing;
 use crate::skies::Skies;
@@ -118,6 +119,8 @@ pub struct World {
     pub(crate) dark: crate::dark::Known,
     /// How bright northern lights are, as a server told: see `climate::aurora`.
     pub(crate) told_aurora: f32,
+    /// The plumes that a player sees, as a server told: see `lava`.
+    pub(crate) told_plumes: Vec<Plume>,
     /// What a server told of the land that `land` is yet to learn.
     pub(crate) land_news: LandNews,
     /// The column that new players start in: `START`, unless the save says another.
@@ -148,6 +151,7 @@ const _: fn(World) = |world| {
         forage: _,
         told_current: _,
         told_aurora: _,
+        told_plumes: _,
         skies: _,
         cover: _,
         // Worked out anew from the chunks.
@@ -320,6 +324,7 @@ impl World {
             dark: Default::default(),
             footing: Footing::default(),
             told_aurora: 0.0,
+            told_plumes: Vec::new(),
             land_news: LandNews::default(),
             start: START,
         }
@@ -446,6 +451,7 @@ impl World {
         self.unsettle(p);
         self.drop_grass_top(p);
         self.lower_sticks(p);
+        self.quench(p, block);
         // Half a bed is no bed.
         if let Some(other) = bed.filter(|&other| self.at(other).is_some_and(|b| b.to_other_half().is_some())) {
             self.set(other, self.left_without(other));
@@ -799,6 +805,11 @@ impl World {
     /// How bright northern lights would be in a dark, clear sky, 0 to 1, for someone who was told.
     pub fn aurora(&self) -> f32 {
         self.told_aurora
+    }
+
+    /// The plumes over volcanoes in sight, for someone who was told.
+    pub fn plumes(&self) -> &[Plume] {
+        &self.told_plumes
     }
 
     /// Have there be land this far around the players, in chunks, for whoever sees it from afar. It's made in the

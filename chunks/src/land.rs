@@ -442,7 +442,7 @@ fn shows(chunk: &Chunk, x: i32, y: i32, z: i32, is_tree: bool) -> bool {
     let block = chunk.get(x, y, z);
     let passing = |b: Block| b.is_snow() || b.is_ice() || b.is_dug_out() || b.is_leaves();
     let beavers = |b: Block| matches!(b, Block::Lodge | Block::Branches | Block::Stump);
-    let stays = |b: Block| b.is_solid() && !passing(b) && !beavers(b) && !b.is_roots();
+    let stays = |b: Block| b.is_lava() || (b.is_solid() && !passing(b) && !beavers(b) && !b.is_roots());
     if !block.is_log() {
         return stays(block);
     }

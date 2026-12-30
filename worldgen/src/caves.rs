@@ -8,6 +8,7 @@
 use crate::START;
 use crate::generate::{self, WATER_LEVEL, bare_ground};
 use crate::rock;
+use crate::volcanoes;
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
@@ -311,7 +312,8 @@ pub(crate) fn planned(seed: u32, cell_x: i32, cell_z: i32) -> Option<IVec2> {
     let h = place_hash(seed ^ 0xCA7F, at.x, at.y);
     let by = IVec2::new((h % MOUTHS as u32) as i32, (h / 1024 % MOUTHS as u32) as i32);
     let is_at_start = (at + by - START).as_vec2().length() < 2.0 * OPEN;
-    (!is_at_start).then_some(corner + by)
+    let is_volcanic = || volcanoes::is_by(seed, corner.x + by.x, corner.y + by.y);
+    (!is_at_start && !is_volcanic()).then_some(corner + by)
 }
 
 /// The cave in a cell, if there is one.

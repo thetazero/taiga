@@ -1,7 +1,7 @@
 use crate::body::{Body, GAP, InSnow, STEP, WADES, broken_fall, columns_between, plunges, slowed, step_up};
 use crate::ladders::Hold;
 use crate::spiders::{HELD, SAGS};
-use crate::{Block, Point, TICK, World, chunk, eases, faces, heading, ladders, load, skis};
+use crate::{Block, Point, TICK, World, chunk, eases, faces, heading, ladders, load, skis, vitals};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -138,7 +138,13 @@ impl World {
 
     /// The fire that a body is in, if it is.
     pub(crate) fn fire_at(&self, body: &Body) -> Option<IVec3> {
-        burned_from(body).find(|&p| self.at(p).is_some_and(|b| b.fire() > 0.0))
+        burned_from(body).find(|&p| self.at(p).is_some_and(Block::burns_bodies))
+    }
+
+    /// How much health that takes, per second.
+    pub(crate) fn burning_at(&self, body: &Body) -> f32 {
+        let burnt = burned_from(body).filter_map(|p| self.at(p)).filter(|b| b.burns_bodies());
+        burnt.map(vitals::burning_hurts).fold(0.0, f32::max)
     }
 }
 
@@ -287,7 +293,7 @@ impl Player {
         (self.pos + Vec3::Y * SWIMS).floor().as_ivec3()
     }
 
-    /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
+    /// Whether they're standing in a lit fire or lava, or right on top of one. Brushing past its edge is fine.
     pub(crate) fn in_fire(&self, world: &World) -> bool {
         world.fire_at(&self.body()).is_some()
     }

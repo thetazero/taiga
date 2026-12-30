@@ -329,8 +329,8 @@ impl<'a> Ground<'a> {
             return None;
         }
         let nears = self.gait.flees.is_some_and(|(from, far)| from.distance(at) < far - 1.0);
-        // Nobody walks into a fire.
-        if self.world.at(p).is_some_and(|b| b.fire() > 0.0) {
+        // Nobody walks into a fire, or lava, which may be deep.
+        if self.world.at(p).is_some_and(Block::burns_bodies) {
             return None;
         }
         let is_wet = self.is_water(p);

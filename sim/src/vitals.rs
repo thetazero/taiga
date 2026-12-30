@@ -5,7 +5,7 @@ use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::skeletons::KILLED_BY_SKELETON;
 use crate::spiders::KILLED_BY_SPIDER;
-use crate::{Item, TICK};
+use crate::{Block, Item, TICK};
 use serde::{Deserialize, Serialize};
 
 /// Without clothes, the player warms up when it feels warmer than this, and gets colder when it doesn't.
@@ -52,6 +52,8 @@ pub(crate) fn death_named(death: &str) -> &'static str {
 
 /// How much health standing in a fire takes, per second.
 const BURNING_HURTS: f32 = 10.0;
+/// The same in lava. Nobody gets out of that alive but who's right at its edge.
+const LAVA_HURTS: f32 = 40.0;
 /// The same for having one's head in a block.
 const SUFFOCATING_HURTS: f32 = 10.0;
 /// The same for breathing smoke.
@@ -61,6 +63,11 @@ pub(crate) const SAFE_FALL: f32 = 4.0;
 const FALL_HURTS: f32 = 7.0;
 /// The same as `SAFE_FALL` for a crash.
 const SAFE_CRASH: f32 = 1.0;
+
+/// How much health what burns someone takes, per second.
+pub(crate) fn burning_hurts(by: Block) -> f32 {
+    if by.is_lava() { LAVA_HURTS } else { BURNING_HURTS }
+}
 
 /// How much health a fall takes, from how many blocks: or that would end as fast as this one, if water or snow broke it.
 pub(crate) fn fall_damage(fell: f32) -> f32 {
@@ -72,11 +79,11 @@ pub(crate) fn crash_damage(crashed: f32) -> f32 {
     (crashed - SAFE_CRASH).max(0.0) * FALL_HURTS
 }
 
-/// What hurts anyone who's in a fire, has their head in a block, or breathes smoke: how much health each takes, per second,
+/// What hurts anyone who's in a fire, which takes this much, has their head in a block, or breathes smoke: how much health each takes, per second,
 /// and what players die of then.
-pub(crate) fn dangers(burning: bool, smothered: bool, smoke: bool) -> impl Iterator<Item = (f32, &'static str)> {
+pub(crate) fn dangers(burning: f32, smothered: bool, smoke: bool) -> impl Iterator<Item = (f32, &'static str)> {
     let all =
-        [(burning, BURNING_HURTS, BURNED), (smothered, SUFFOCATING_HURTS, SUFFOCATED), (smoke, SMOKE_HURTS, CHOKED)];
+        [(burning > 0.0, burning, BURNED), (smothered, SUFFOCATING_HURTS, SUFFOCATED), (smoke, SMOKE_HURTS, CHOKED)];
     all.into_iter().filter(|d| d.0).map(|(_, rate, death)| (rate, death))
 }
 
@@ -126,7 +133,7 @@ impl Vitals {
     pub(crate) fn tick(
         &mut self,
         warming: f32,
-        burning: bool,
+        burning: f32,
         smoke: bool,
         smothered: bool,
         exertion: f32,
@@ -172,7 +179,7 @@ mod tests {
     fn hunger_hurts_and_stops_healing() {
         let lives = |food| {
             let mut vitals = Vitals { health: 50.0, food, ..Vitals::default() };
-            let hurt_by: Vec<_> = vitals.tick(0.0, false, false, false, 0.0).into_iter().map(|h| h.1).collect();
+            let hurt_by: Vec<_> = vitals.tick(0.0, 0.0, false, false, 0.0).into_iter().map(|h| h.1).collect();
             (hurt_by, vitals.health > 50.0)
         };
         assert_eq!((lives(0.0), lives(100.0)), ((vec![STARVED], false), (vec![], true)));
@@ -181,7 +188,7 @@ mod tests {
     #[test]
     fn a_full_player_lives_for_as_long_as_their_kcal_last() {
         let mut vitals = Vitals::default();
-        (0..60 * 100).for_each(|_| _ = vitals.tick(0.0, false, false, false, 0.0));
+        (0..60 * 100).for_each(|_| _ = vitals.tick(0.0, 0.0, false, false, 0.0));
         let used = (100.0 - vitals.food) / Vitals::filled_by(1.0);
         assert!((used / (6000.0 * TICK * LIVING) - 1.0).abs() < 0.01, "{used}");
         assert_eq!(Vitals::filled_by(FULL), 100.0);

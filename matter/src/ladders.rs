@@ -27,7 +27,7 @@ impl Block {
     /// Whether climbing picks hold in it: rock, bricks, ice, and the firm earth and packed snow that faces end in at the top. They
     /// don't in what's loose or soft, like sand and mud, nor in anything of wood.
     pub fn holds_picks(self) -> bool {
-        let is_soft = matches!(self, Block::Gravel | Block::Mud | Block::Peat | Block::BogMoss);
+        let is_soft = matches!(self, Block::Gravel | Block::BlackSand | Block::Mud | Block::Peat | Block::BogMoss);
         let is_firm = self.is_ground() && !is_soft && self.earth() != Some(Block::Sand);
         self.is_wall() && (is_firm || self.is_bricks() || self.is_any_ice() || self == Block::PackedSnow)
     }

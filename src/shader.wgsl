@@ -739,7 +739,8 @@ fn brightness(rgb: vec3f) -> f32 {
 
 fn glows(layer: u32) -> bool {
     let embers = globals.glowing_layers & 0xffffu;
-    return layer == embers || layer == embers + 1u || layer == globals.glowing_layers >> 16u;
+    let molten = globals.glowing_layers >> 16u;
+    return layer == embers || layer == embers + 1u || layer == molten || layer == molten + 1u;
 }
 
 // How a block, or something as small, looks in thermal vision.

@@ -747,7 +747,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         let into = lowest.filter(|&y| blocks.has_water(p + out - IVec3::Y * y));
         let hidden = hides(front, block);
         let shows_under = is_water && out.y > 0 && front.is_opaque() && has_gap_over(blocks, p);
-        let in_pane = block == Block::Glass && front == Block::Glass;
+        let in_pane = matches!(block, Block::Glass | Block::Lava) && front == block;
         if (hidden && !shows_under) || in_pane || (is_by_water && !steps) {
             continue;
         }

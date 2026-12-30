@@ -15,6 +15,7 @@ use crate::plan::{SHORES, bend, plan};
 use crate::rivers::{self, Lies, Tier};
 use crate::rock;
 use crate::soil::{self, BARELY, Soil};
+use crate::volcanoes;
 use glam::{IVec3, Vec2};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -130,7 +131,7 @@ pub fn bare_ground(seed: u32, x: i32, z: i32) -> i32 {
 pub(crate) fn boulder_lies(seed: u32, x: i32, z: i32, size: f32) -> Option<i32> {
     let middle = column(seed, x, z);
     let base = middle.height as i32;
-    if middle.away < size + 4.0 {
+    if middle.away < size + 4.0 || volcanoes::is_by(seed, x, z) {
         return None;
     }
     let side = size.ceil() as i32;
@@ -202,7 +203,7 @@ fn column(seed: u32, x: i32, z: i32) -> Column {
         height = height.max(here.island);
     }
     let open = open.and_then(|open| sunk_opening(open, height, here.sunk));
-    let height = height_at(height, here.sunk);
+    let height = volcanoes::shape(seed, x, z, height_at(height, here.sunk));
     let level = shaped.level.unwrap_or(WATER_LEVEL).max(WATER_LEVEL);
     let column = Column { height, level, away: shaped.away, spring: shaped.spring, open };
     KNOWN.with_borrow_mut(|known| known[index] = Some((key, column)));
@@ -231,6 +232,9 @@ fn salt(seed: u32, x: i32, z: i32) -> i32 {
     let distance = ((x - middle_x) as f32).hypot((z - middle_z) as f32);
     let ragged = place_hash01(seed ^ 0x5A18, x, z);
     if distance + ragged > SALT_REACH as f32 {
+        return 0;
+    }
+    if volcanoes::is_by(seed, middle_x, middle_z) {
         return 0;
     }
     // Neither in water or bogs, nor up on mountains.
@@ -615,6 +619,9 @@ pub fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
     if craters::is_core(seed, x, z) {
         return Ground::new(Block::Stone, Block::Stone);
     }
+    if let Some([top, under]) = volcanoes::ground(seed, x, z, y) {
+        return Ground::new(top, under);
+    }
     let up = y - WATER_LEVEL;
     let above_water = y - column.level;
     let bog = if up <= 1 { lay(seed, fx, fz).bog } else { 0.0 };
@@ -714,6 +721,10 @@ impl Glimpse {
 
 /// How high the ground of a column is, as in `glimpse`.
 fn glimpse_height(seed: u32, x: i32, z: i32, lay: &Lay) -> f32 {
+    volcanoes::shape(seed, x, z, glimpse_without_volcanoes(seed, x, z, lay))
+}
+
+fn glimpse_without_volcanoes(seed: u32, x: i32, z: i32, lay: &Lay) -> f32 {
     let height = rugged(seed, x as f32, z as f32, lay, f32::INFINITY, lay.height).0.max(lay.island);
     height_at(height, lay.sunk)
 }
@@ -722,6 +733,12 @@ fn glimpse_height(seed: u32, x: i32, z: i32, lay: &Lay) -> f32 {
 pub fn rough_height(seed: u32, x: i32, z: i32) -> f32 {
     let (x, z) = (wrap(x), wrap(z));
     glimpse_height(seed, x, z, &lay(seed, x as f32, z as f32))
+}
+
+/// The same before there were volcanoes.
+pub(crate) fn height_without_volcanoes(seed: u32, x: i32, z: i32) -> f32 {
+    let (x, z) = (wrap(x), wrap(z));
+    glimpse_without_volcanoes(seed, x, z, &lay(seed, x as f32, z as f32))
 }
 
 /// Faster than finding out what's really there, because it leaves out the beds of rivers, but not their valleys.
@@ -734,7 +751,10 @@ pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
     let (lift, forest) = (lift(seed, x, z), forest(seed, x, z, height as i32));
     let boggy = up < 2.0 && lay.bog > BOG;
     let lies = Slopes { up, above_water: up, steep: 0.0, away: f32::INFINITY };
+    let volcanic = volcanoes::ground(seed, x, z, height as i32);
     let ground = match () {
+        _ if volcanoes::lava(seed, x, z, height as i32).is_some() => Ground::new(Block::Lava, Block::Lava),
+        _ if let Some([top, under]) = volcanic => Ground::new(top, under),
         _ if up < 0.0 => Ground::new(Block::Mud, Block::Mud),
         _ if boggy => Ground { on_clay: true, ..Ground::new(Block::BogMoss, Block::Peat) },
         _ if up + lift * 0.4 > TREE_LINE - 10.0 => Ground::new(Block::Stone, Block::Stone),
@@ -743,6 +763,7 @@ pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
     let top = ground.top;
     let wooded = match () {
         _ if up < 0.0 || up + lift > TREE_LINE - 5.0 => 0.0,
+        _ if volcanic.is_some() => 0.0,
         _ if top == Block::Stone => CRACKS * smoothstep(0.0, 0.2, forest),
         _ => {
             let stands = stands(seed, x, z, ground.soil(up as i32), forest);
@@ -779,6 +800,8 @@ pub fn lie_for_plants(seed: u32, x: i32, z: i32) -> Lie {
     let boggy = up <= 1 && lay.bog > BOG;
     let ground = if boggy && up >= 0 {
         Ground { on_clay: true, ..Ground::new(Block::BogMoss, Block::Peat) }
+    } else if let Some([top, under]) = volcanoes::ground(seed, x, z, y) {
+        Ground::new(top, under)
     } else {
         ground_at(seed, x, z, (y, WATER_LEVEL, f32::INFINITY), || rises(height, |dx, dz| rough(x + dx, z + dz)))
     };

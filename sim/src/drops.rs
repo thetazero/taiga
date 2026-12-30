@@ -319,6 +319,7 @@ impl Sim {
         }
         self.heap_up();
         self.drops.retain(|drop| drop.age < LASTS);
+        self.burn_drops();
         self.each_up(|sim| {
             let (player, inventory) = (&sim.player, &mut sim.inventory);
             sim.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));

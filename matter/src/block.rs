@@ -892,6 +892,12 @@ blocks! {
     /// What miners smelted long ago, and nobody came back for.
     CopperIngots = "stack of copper ingots",
     IronIngots = "stack of iron ingots",
+    /// What volcanoes are made of, and what lava turns into where water gets to it: see `lava`.
+    Basalt = "basalt",
+    Obsidian = "obsidian",
+    /// Worn-down basalt, on the shores of volcanoes.
+    BlackSand = "black sand",
+    Lava = "lava",
 }
 
 // By number. Derived code would match on each block, which takes long to compile.
@@ -1151,7 +1157,7 @@ impl Block {
         // Either kind of candle is as bright.
         let on_table = self.has_lit_slots().then_some(TorchKind::Candle);
         let kind = on_table.or(self.torch().filter(|t| t.lit).map(|t| t.kind));
-        let other = if self.hue() == Hue::Pale { 0.35 } else { self.fire() };
+        let other = if self.hue() == Hue::Pale { 0.35 } else { f32::from(u8::from(self.is_lava())).max(self.fire()) };
         kind.map_or(other, |kind| 0.8 * kind.brightness())
     }
 
@@ -1316,7 +1322,7 @@ impl Block {
     }
 
     fn find_solid(self) -> bool {
-        !(matches!(self.in_spruce(), Block::Air | Block::Water | Block::ThinIce | Block::LooseDirt)
+        !(matches!(self.in_spruce(), Block::Air | Block::Water | Block::Lava | Block::ThinIce | Block::LooseDirt)
             || self.is_opened()
             || self.is_campfire()
             || self.torch().is_some()
@@ -1958,7 +1964,7 @@ pub fn sunk(layers: u8, sinks: u8) -> u8 {
 impl Block {
     pub fn is_ground(self) -> bool {
         use Block::*;
-        matches!(self, Gravel | Clay) || self.is_tilled() || self.is_rock() || self.is_spring() || self.is_soft_ground()
+        matches!(self, Gravel | Clay | BlackSand) || self.is_tilled() || self.is_rock() || self.is_spring() || self.is_soft_ground()
     }
 
     /// What animals and time turn into each other.

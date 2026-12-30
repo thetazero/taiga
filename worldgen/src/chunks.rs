@@ -5,7 +5,7 @@ use crate::generate::{
     plant, under_bridge,
 };
 use crate::lairs::Lairs;
-use crate::{boulders, caves, coal, copper, craters, depths, iron, lairs, mines, rock};
+use crate::{boulders, caves, coal, copper, craters, depths, iron, lairs, mines, rock, volcanoes};
 use glam::IVec3;
 use taiga_matter::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use taiga_matter::noise::place_hash01;
@@ -48,8 +48,13 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
             // Dirt wouldn't hold.
             let ground = if bridge.is_some() { Ground::new(ground.top, Block::Stone) } else { ground };
             let under = top - ground.reaches() - 1;
-            chunk.fill((x, z), 0..=under, Block::Stone);
-            (under.max(-1) + 1..=top).for_each(|y| chunk.lay(x, y, z, ground.at(top - y)));
+            let is_volcanic = volcanoes::is_by(seed, ox + x, oz + z);
+            let rock = if is_volcanic { Block::Basalt } else { Block::Stone };
+            chunk.fill((x, z), 0..=under, rock);
+            for y in under.max(-1) + 1..=top {
+                let block = ground.at(top - y);
+                chunk.lay(x, y, z, if block == Block::Stone { rock } else { block });
+            }
             let level = level(seed, ox + x, oz + z);
             if let Some([low, high]) = bridge {
                 let filled = |y: i32| if y <= level { Block::Water } else { Block::Air };
@@ -66,6 +71,9 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
             }
             chunk.set_level(x, z, level);
             chunk.fill((x, z), top + 1..=level, Block::Water);
+            if let Some(high) = volcanoes::lava(seed, ox + x, oz + z, top) {
+                chunk.fill((x, z), top + 1..=high, Block::Lava);
+            }
             if let Some([low, high]) = boulder {
                 // Ice brought them from where there's more of it.
                 chunk.fill((x, z), low..=high, Block::Granite);

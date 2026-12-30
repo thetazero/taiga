@@ -72,7 +72,7 @@ impl Block {
             ClayBricks => 1.8,
             RockSalt => 2.2,
             CoalSeam => 1.3,
-            Gravel => 1.8,
+            Gravel | BlackSand => 1.8,
             _ if self.is_planks() || self.is_shingles() => 1.0,
             Snow => 8.0 * LAYER,
             _ if self.is_any_ice() => ICE_WEIGHS * f32::from(self.ice_layers().unwrap_or(8)) / 8.0,

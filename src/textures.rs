@@ -32,6 +32,9 @@ layers! {
     Granite,
     Slate,
     Limestone,
+    Basalt,
+    Obsidian,
+    BlackSand,
     Dirt,
     GrassTop,
     GrassSide,
@@ -211,6 +214,8 @@ layers! {
     Hive,
     Comb,
     Molten,
+    /// Right after that, which glows too: see `glows` in the shader.
+    Lava,
     PaleGlow,
     ClayBricks,
     StoneBricks,
@@ -422,6 +427,10 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Granite => Granite,
         Block::Slate => Slate,
         Block::Limestone => Limestone,
+        Block::Basalt => Basalt,
+        Block::Obsidian => Obsidian,
+        Block::BlackSand => BlackSand,
+        Block::Lava => Lava,
         Block::Gravel => Gravel,
         Block::Dirt | Block::Mound | Block::LooseDirt => Dirt,
         Block::Grass => pick(GrassTop, GrassSide, Dirt),
@@ -2230,6 +2239,17 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             f if f < 0.65 => [255, 158, 44],
             _ => [246, 122, 28],
         },
+        Lava => {
+            // Crust in plates, and cracks between them that shine.
+            let (gap, plate) = tufts(seed, x, y, 5, 1);
+            let hot = 0.65 * gap + 0.35 * fine;
+            match () {
+                _ if hot > 0.62 => [255, 196, 78],
+                _ if hot > 0.42 => [250, 128, 28],
+                _ if plate < 0.4 => rough([196, 62, 14], 0.2),
+                _ => rough([226, 86, 18], 0.2),
+            }
+        }
         PaleGlow => match fine {
             f if f < 0.25 => [255, 255, 255],
             f if f < 0.7 => [228, 240, 255],
@@ -2271,6 +2291,18 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let pit = hash01(seed + 4, x / 2, y) > 0.975;
             shade(rough([151, 150, 145], 0.05), if pit { 0.89 } else { 0.95 + 0.09 * patch })
         }
+        Basalt => {
+            // It cooled into columns.
+            let column = hash01(seed + 3, x / 4, 0);
+            let joint = x % 4 == 0 || (y + (column * 16.0) as i32) % 16 == 0;
+            shade(rough([66, 65, 69], 0.12), if joint { 0.8 } else { 0.94 + 0.14 * column })
+        }
+        Obsidian => {
+            // Glass, which breaks into curves that catch the light.
+            let curve = ((x as f32 - 3.0).hypot(y as f32 - 19.0) * 0.9 + 2.0 * coarse).sin();
+            shade(rough([34, 30, 44], 0.1), if curve > 0.86 { 1.9 } else { 1.0 + 0.2 * curve })
+        }
+        BlackSand => shade(rough([52, 50, 54], 0.2), 0.92 + 0.16 * coarse),
         Gravel => {
             let pebble = hash01(seed + 3, (x + y / 3) / 3, y / 3);
             shade(rough([132, 124, 116], 0.14), 0.75 + 0.45 * pebble)

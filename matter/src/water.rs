@@ -77,6 +77,7 @@ impl Block {
             {
                 InWater::Holds
             }
+            Block::Lava => InWater::Stops,
             _ if !self.is_solid() => InWater::Breaks,
             // They're there to be shut.
             _ if self.is_door() || self.is_shut_trapdoor() => InWater::Stops,
