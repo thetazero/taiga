@@ -9,7 +9,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::FLAT_SIDES;
 use taiga_sim::fires::Burns;
 use taiga_sim::heat::{Room, lets_air_by, spread};
-use taiga_sim::noise::hash01;
+use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torus::near;
 use taiga_sim::water::Surface;
 use taiga_sim::{FADES, Point, Sim, TICK, lava};
@@ -65,7 +65,9 @@ const PLUME_HIGH: f32 = 150.0;
 /// How big a puff is when it leaves the pit, and at the end.
 const PLUME_SIZES: [f32; 2] = [7.0, 30.0];
 /// How high over the lava they're still lit by it.
-const PLUME_LIT: f32 = 70.0;
+const PLUME_LIT: f32 = 120.0;
+/// How far up it thickens: in the pit there's hardly any, or it would hide the lava.
+const PLUME_THICK: [f32; 2] = [25.0, 85.0];
 
 struct Puff {
     pos: Vec3,
@@ -132,9 +134,9 @@ fn plume(lava: Vec3, wide: f32, wind: Vec3, time: f64, puffs: &mut Vec<Puff>) {
         let random = |n: u32| hash01(n, born.rem_euclid(1e6) as i32, lava.x as i32) - 0.5;
         // It comes from anywhere in the pit, and the wind only gets to it once it's out of that.
         let from = lava + Vec3::new(random(0), 0.0, random(1)) * wide;
-        let pos = from + Vec3::Y * up + wind * (up - 0.3 * PLUME_LIT).max(0.0);
+        let pos = from + Vec3::Y * up + wind * (up - PLUME_THICK[0]).max(0.0);
         let size = PLUME_SIZES[0] + (PLUME_SIZES[1] - PLUME_SIZES[0]) * age.min(1.0);
-        let alpha = 0.6 * (up / 8.0).min(1.0) * (1.0 - age).clamp(0.0, 1.0).sqrt();
+        let alpha = 0.75 * smoothstep(PLUME_THICK[0], PLUME_THICK[1], up) * (1.0 - age).clamp(0.0, 1.0).sqrt();
         puffs.push(Puff { pos, size, alpha, what: What::Smoke, glow: (1.0 - up / PLUME_LIT).max(0.0) });
     }
 }
@@ -327,8 +329,8 @@ mod tests {
         let mut puffs = Vec::new();
         plume(Vec3::ZERO, 20.0, Vec3::X, 1000.0, &mut puffs);
         let (low, high): (Vec<_>, Vec<_>) = puffs.iter().partition(|p| p.pos.y < 20.0);
-        assert!(!low.is_empty() && low.iter().all(|p| p.pos.x.abs() <= 10.0 && p.glow > 0.5));
-        assert!(high.iter().any(|p| p.pos.x > 60.0 && p.glow == 0.0 && p.alpha < 0.3));
+        assert!(!low.is_empty() && low.iter().all(|p| p.pos.x.abs() <= 10.0 && p.glow > 0.5 && p.alpha == 0.0));
+        assert!(high.iter().any(|p| p.pos.x > 60.0 && p.glow == 0.0 && p.alpha > 0.0));
     }
 
     #[test]

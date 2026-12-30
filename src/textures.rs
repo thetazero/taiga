@@ -33,6 +33,7 @@ layers! {
     Slate,
     Limestone,
     Basalt,
+    BasaltTop,
     Obsidian,
     BlackSand,
     Dirt,
@@ -427,7 +428,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Granite => Granite,
         Block::Slate => Slate,
         Block::Limestone => Limestone,
-        Block::Basalt => Basalt,
+        Block::Basalt => pick(BasaltTop, Basalt, BasaltTop),
         Block::Obsidian => Obsidian,
         Block::BlackSand => BlackSand,
         Block::Lava => Lava,
@@ -2295,8 +2296,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             // It cooled into columns.
             let column = hash01(seed + 3, x / 4, 0);
             let joint = x % 4 == 0 || (y + (column * 16.0) as i32) % 16 == 0;
-            shade(rough([66, 65, 69], 0.12), if joint { 0.8 } else { 0.94 + 0.14 * column })
+            shade(rough([66, 65, 69], 0.12), if joint { 0.88 } else { 0.96 + 0.1 * column })
         }
+        BasaltTop => shade(rough([64, 63, 67], 0.14), 0.92 + 0.16 * coarse),
         Obsidian => {
             // Glass, which breaks into curves that catch the light.
             let curve = ((x as f32 - 3.0).hypot(y as f32 - 19.0) * 0.9 + 2.0 * coarse).sin();
