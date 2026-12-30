@@ -429,8 +429,9 @@ impl Sim {
         // It doesn't stop right in the middle.
         let half = Vec3::new(1.0, 0.0, 1.0) * (width / 2.0 + ARRIVES);
         self.finds_room(dragon, Aim::Dark, |feet| {
-            let head = center(feet) + Vec3::Y * tall;
-            !self.world.is_roofed((head + -half).floor().as_ivec3(), (head + half).floor().as_ivec3())
+            // Not wrapped around, or its sides could be at both ends of the world.
+            let head = center(feet).raw() + Vec3::Y * tall;
+            !self.world.is_roofed((head - half).floor().as_ivec3(), (head + half).floor().as_ivec3())
         });
         let wanted = if dragon.next_to(Aim::Dark).is_some() { dragon.walk(&self.world, WALKS) } else { Vec3::ZERO };
         dragon.step(&self.world, wanted, dragon.hops);
