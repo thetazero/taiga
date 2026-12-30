@@ -12,7 +12,7 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use taiga_sim::heading::{self, angle};
 use taiga_sim::ladders::Hold;
 use taiga_sim::torches::TorchKind;
-use taiga_sim::{Item, Point, Sim, Sled, Someone, TICK};
+use taiga_sim::{Block, Item, Point, Sim, Sled, Someone, TICK};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 200.0;
@@ -468,18 +468,21 @@ pub fn torch_tips(sim: &Sim, shows_player: bool, t: f32) -> impl Iterator<Item =
 
 /// Where the lanterns are that they hold, or have on their heads, and how bright. That's less than 0 for pale ones.
 fn lanterns(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, f32)> {
-    seen(sim).filter(|p| p.sleep.is_none()).filter_map(move |who| {
-        let bright = who.inventory.ember_light() - who.inventory.pale_light();
-        let is_lantern = |item: Option<Item>| matches!(item, Some(Item::Block(block)) if block.is_lantern());
-        let hands = [who.inventory.held(), who.inventory.off_hand()].map(is_lantern);
-        (bright != 0.0).then(|| {
-            let pose = Pose::of(sim, &who, t);
-            let at = match hands {
-                [false, false] => pose.place(Limb::Head, LAMP),
-                [is_right, _] => pose.hand(!is_right).0,
-            };
-            (at.into(), bright)
-        })
+    seen(sim).filter(|p| p.sleep.is_none()).flat_map(move |who| {
+        let of = |(lantern, bright): (Block, f32)| {
+            (bright != 0.0).then(|| {
+                let is_it = |item: Option<Item>| item == Some(Item::Block(lantern));
+                let pose = Pose::of(sim, &who, t);
+                let at = match [who.inventory.held(), who.inventory.off_hand()].map(is_it) {
+                    [false, false] => pose.place(Limb::Head, LAMP),
+                    [is_right, _] => pose.hand(!is_right).0,
+                };
+                (at.into(), bright)
+            })
+        };
+        let kinds =
+            [(Block::EmberLantern, who.inventory.ember_light()), (Block::PaleLantern, -who.inventory.pale_light())];
+        kinds.into_iter().filter_map(of).collect::<Vec<_>>()
     })
 }
 

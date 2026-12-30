@@ -47,6 +47,13 @@ impl World {
         let hearts = chunk.filled().filter(|(_, block)| block.is_heart());
         self.hearts.extend(hearts.map(|(i, _)| Chunk::cell(pos, i)));
     }
+
+    /// Where bones can lie next to one, whether it's on the floor or on a block.
+    fn places_for_bones(&self, heart: IVec3) -> Vec<IVec3> {
+        let around = (-DRAWS..=DRAWS).flat_map(|x| (-DRAWS..=DRAWS).map(move |z| (x, z)));
+        let around = around.flat_map(|(x, z)| [0, -1].map(|y| heart + IVec3::new(x, y, z)));
+        around.filter(|&p| self.fits_bones(p)).collect()
+    }
 }
 
 impl Sim {
@@ -69,7 +76,8 @@ impl Sim {
             let random = |i: i32| hash01(self.world.seed() ^ 0x4EA7 ^ i as u32, p.x ^ self.ticks as i32, p.z);
             if is && makes(self.miners_near(p), random(0), Job::Hearts.seconds()) {
                 let bones = if is_ember { Block::AshHeap } else { Block::bones_of(random(1)) };
-                if let Some(at) = self.place_for_bones(p, random(2)) {
+                let places = self.world.places_for_bones(p);
+                if let Some(&at) = places.get((random(2) * places.len() as f32) as usize) {
                     self.world.set(at, bones);
                     self.make_noise(Sound::Creak(Material::Stone), at.as_vec3() + 0.5);
                 }
@@ -82,13 +90,6 @@ impl Sim {
         let is_miner = |a: &&Animal| a.kind.rises() && a.pos.distance(Point::from(heart.as_vec3() + 0.5)) < NEAR;
         let lying = self.world.bones.iter().filter(|&&p| off(p, heart).as_vec3().length() < NEAR);
         self.animals.living().filter(is_miner).count() + lying.count()
-    }
-
-    /// Somewhere next to one where bones can lie, by luck.
-    fn place_for_bones(&self, heart: IVec3, luck: f32) -> Option<IVec3> {
-        let around = (-DRAWS..=DRAWS).flat_map(|x| (-DRAWS..=DRAWS).map(move |z| heart + IVec3::new(x, 0, z)));
-        let free: Vec<_> = around.filter(|&p| self.world.fits_bones(p)).collect();
-        free.get((luck * free.len() as f32) as usize).copied()
     }
 }
 
@@ -137,6 +138,15 @@ mod tests {
             sim.world.at(heart) == Some(Block::DarkHeart)
         });
         (went_dark, sim.miners_near(heart))
+    }
+
+    #[test]
+    fn there_is_room_for_smiths_around_the_heart_of_a_forge() {
+        let middle = crate::volcanoes::all(1)[0].middle;
+        let mut world = World::new(1, 1);
+        world.prepare(middle.x, middle.y);
+        let heart = world.hearts.iter().copied().next().expect("there's one");
+        assert!(world.places_for_bones(heart).len() > MOST);
     }
 
     #[test]
