@@ -17,7 +17,7 @@ const FRONT: f32 = 0.4;
 pub(crate) struct Guard {
     /// Whether the button was down.
     was_down: bool,
-    /// Whether it was pressed to raise the shield, and is still held.
+    /// Whether it was pressed to raise the shield, and is still held, also if the shield is gone by now.
     holds: bool,
     /// How far it's up, 0 to 1, at the last tick and at this one.
     up: [f32; 2],
@@ -62,9 +62,8 @@ impl Sim {
         self.hands.shield_rests = (self.hands.shield_rests - TICK).max(0.0);
         let pressed = input.use_held && !self.hands.arm.guard.was_down;
         let has_one = self.inventory.shield().is_some();
-        let holds =
-            has_one && input.use_held && if pressed { self.clicks_shield() } else { self.hands.arm.guard.holds };
-        let rises = holds && !input.dig && !self.hands.arm.hits() && self.hands.shield_rests <= 0.0;
+        let holds = input.use_held && if pressed { self.clicks_shield() } else { self.hands.arm.guard.holds };
+        let rises = has_one && holds && !input.dig && !self.hands.arm.hits() && self.hands.shield_rests <= 0.0;
         let guard = &mut self.hands.arm.guard;
         (guard.was_down, guard.holds) = (input.use_held, holds);
         guard.go_on(rises);
@@ -242,6 +241,29 @@ mod tests {
             sim.to_name().is_some()
         };
         assert_eq!([None, Some(Item::Shield)].map(names), [true, false]);
+    }
+
+    #[test]
+    fn the_button_places_nothing_once_the_shield_is_gone() {
+        let places = |raises: bool| {
+            let mut sim = holding(None, None);
+            for item in [Item::Block(Block::Planks), Item::Shield] {
+                sim.inventory.add(item, 1);
+            }
+            let floor = sim.player.pos.floor().as_ivec3() + glam::IVec3::new(2, -1, 0);
+            sim.world.set(floor, Block::Stone);
+            sim.world.set(floor + glam::IVec3::Y, Block::Air);
+            if raises {
+                sim.inventory.select(1);
+                hold(&mut sim, &HOLDS, 0.5);
+                assert!(sim.is_guarding());
+            }
+            sim.inventory.select(0);
+            sim.player.look_at(floor.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
+            hold(&mut sim, &HOLDS, 0.5);
+            sim.inventory.count(Item::Block(Block::Planks)) == 0
+        };
+        assert_eq!([false, true].map(places), [true, false]);
     }
 
     #[test]
