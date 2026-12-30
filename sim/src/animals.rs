@@ -2320,7 +2320,7 @@ impl Sim {
                 }
                 // It's there, and looks for food before its mother or herd calls it back.
                 (animal.route, animal.looked) = (None, [0; AIMS]);
-                self.does(animal, Doing::Eats, scene).or_else(|| self.leave_ledge(animal))
+                self.does(animal, Doing::Eats, scene)
             }
             Doing::Follows => self.follow(animal),
             Doing::KeepsToHerd => self.keep_to_herd(animal),
@@ -2342,7 +2342,9 @@ impl Sim {
                     _ if animal.pull.is_some() => HUNGRY,
                     kind => appetite(kind, self.time),
                 };
-                let meal = if animal.food < full { self.find_meal(animal) } else { None }?;
+                let meal = if animal.food < full { self.find_meal(animal) } else { None };
+                // It may have found out just now that it's stuck.
+                let Some(meal) = meal else { return self.leave_ledge(animal) };
                 // It stays where it is until it's down.
                 let gets_down = was_up.is_some_and(|r| r.nest != meal.0);
                 Some(if gets_down { Vec3::ZERO } else { self.go_and_eat(animal, meal, was_up) })

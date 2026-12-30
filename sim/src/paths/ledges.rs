@@ -185,6 +185,7 @@ mod tests {
 
     #[test]
     fn a_hungry_animal_gets_off_a_ledge_by_itself() {
+        let mut stuck = Vec::new();
         for kind in [Kind::Hare, Kind::Wolf, Kind::Moose, Kind::Bear] {
             let (mut sim, middle) = floor(1);
             lay(&mut sim, middle - IVec3::Y * 6, (-8..=8, -8..=8));
@@ -199,7 +200,8 @@ mod tests {
                 }
                 animal.on_ground && animal.pos.y < middle.y as f32 - 5.0
             });
-            assert!(gets_off, "{kind:?} is at {:?}, {:?}", animal.pos - center(middle), animal.doing);
+            stuck.extend((!gets_off).then_some((kind, animal.pos - center(middle), animal.doing)));
         }
+        assert!(stuck.is_empty(), "{stuck:?}");
     }
 }
