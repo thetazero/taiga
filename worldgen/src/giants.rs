@@ -234,7 +234,7 @@ impl<'a, F: FnMut(i32, i32, i32, Block)> Builder<'a, F> {
             let gone = far > radius - 0.8 && far > 1.0 && place_hash01(seed, x, z) < missing;
             far <= radius && !gone
         };
-        for (x, z) in reach(middle.x).flat_map(|x| reach(middle.y).map(move |z| (x, z))) {
+        for (x, z) in grid(reach(middle.x), reach(middle.y)) {
             // Not without the one that's next to it toward the middle.
             let to = middle - Vec2::new(x as f32, z as f32) - 0.5;
             let inward = if to.x.abs() > to.y.abs() { (x + sign(to.x), z) } else { (x, z + sign(to.y)) };

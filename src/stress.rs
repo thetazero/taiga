@@ -5,6 +5,7 @@ use crate::sight::Nearby;
 use glam::{IVec3, Vec3};
 use taiga_sim::changes::LogReader;
 use taiga_sim::chunk::{ChunkPos, HEIGHT, SIZE, in_chunk};
+use taiga_sim::grid::grid;
 use taiga_sim::hash::HashSet;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::places::Places;
@@ -81,7 +82,7 @@ impl Stress {
         let here = ChunkPos::containing(sim.player.pos);
         self.center = IVec3::new(here.x, 0, here.z);
         let around = -CHUNKS / 2..CHUNKS / 2;
-        let near = around.clone().flat_map(|x| around.clone().map(move |z| ChunkPos::new(here.x + x, here.z + z)));
+        let near = grid(around.clone(), around.clone()).map(|(x, z)| ChunkPos::new(here.x + x, here.z + z));
         let mut near: Vec<_> = near.filter(|&pos| sim.world.chunk(pos).is_some()).collect();
         near.sort_by_key(|pos| (pos.distance_squared(here), pos.x, pos.z));
         self.nearby.keep(queue, |pos| near.contains(pos));

@@ -19,6 +19,7 @@ use crate::places::same;
 use crate::ranks::Sorts;
 pub(crate) use away::{Colony, Ground};
 use away::{Forecast, Wilds};
+use taiga_matter::grid::cells;
 pub(crate) use territory::is_lair;
 
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
@@ -820,7 +821,7 @@ impl Sim {
     fn freeze_around(&mut self, middle: IVec3, size: f32) {
         let reach = size.ceil() as i32;
         let range = || -reach..=reach;
-        let cells = range().flat_map(|x| range().flat_map(move |y| range().map(move |z| IVec3::new(x, y, z))));
+        let cells = cells(range(), range(), range()).map(|(x, y, z)| IVec3::new(x, y, z));
         let mut cells: Vec<_> = cells.filter(|c| c.as_vec3().length() <= size).collect();
         cells.sort_by_rank(|c| (c.y, c.length_squared()));
         // Not its own egg, nor what bees or birds live in.

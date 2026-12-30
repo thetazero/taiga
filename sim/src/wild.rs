@@ -21,6 +21,7 @@ use crate::{Berry, Block, Bush, DAY, Sim, World, crops, flowers, grass};
 use glam::IVec3;
 use std::cell::{Cell, LazyCell};
 use std::sync::LazyLock;
+use taiga_matter::grid::grid;
 
 /// Each spot has one chance for something to happen in each of these, in seconds.
 const TURN: f64 = DAY / 4.0;
@@ -326,7 +327,7 @@ impl World {
             return None;
         }
         let reach = -BUSH_REACH..=BUSH_REACH;
-        let around = reach.clone().flat_map(|x| reach.clone().map(move |z| (x, z)));
+        let around = grid(reach.clone(), reach.clone());
         let around = around.filter(|(x, z)| x * x + z * z <= BUSH_REACH * BUSH_REACH);
         let cells = around.flat_map(|(x, z)| reach.clone().map(move |y| IVec3::new(x, y, z)));
         let bushes = cells.filter_map(|by| match self.at(p + by)?.bush()? {

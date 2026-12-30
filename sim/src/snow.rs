@@ -1054,7 +1054,7 @@ impl World {
                     }
                     if i + 1 == UNDER_ROOFS.len() && !shut {
                         let around = || -WINDSWEPT..=WINDSWEPT;
-                        for (dx, dz) in around().flat_map(|dx| around().map(move |dz| (dx, dz))) {
+                        for (dx, dz) in grid(around(), around()) {
                             let ground = ground(step.from + IVec3::new(dx, 0, dz));
                             // Not on top of the roof.
                             found.windswept.extend(ground.filter(|g| (g.y - step.from.y).abs() <= 2));

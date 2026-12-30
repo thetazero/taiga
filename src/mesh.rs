@@ -441,7 +441,7 @@ impl Looseness {
         let mut from_logs = vec![LOOSE as u8 * 10; corners as usize];
         // Logs of other chunks hold leaves in this one too.
         let columns = 1 - LOOSE..SIZE + LOOSE - 1;
-        for (x, z) in columns.clone().flat_map(|x| columns.clone().map(move |z| (x, z))) {
+        for (x, z) in grid(columns.clone(), columns.clone()) {
             let chunk = &around.chunks[((x.div_euclid(SIZE) + 1) * 3 + z.div_euclid(SIZE) + 1) as usize];
             let column = chunk.under_sky(x, z);
             let mut y = 0;

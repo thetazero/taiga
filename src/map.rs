@@ -200,7 +200,7 @@ fn sheets_of((min, max): Seen, level: u8) -> Vec<SheetPlace> {
     let half = ((max - min) / 2.0 * SPARE).min(Vec2::splat(AROUND as f32 / 2.0));
     let sheet = |v: f32| (v / (SHEET * width) as f32).floor() as i32;
     let along = |axis: usize| sheet((middle - half)[axis])..=sheet((middle + half)[axis]);
-    let mut all: Vec<_> = along(1).flat_map(|z| along(0).map(move |x| IVec2::new(x, z))).collect();
+    let mut all: Vec<_> = grid(along(1), along(0)).map(|(z, x)| IVec2::new(x, z)).collect();
     let far = |p: &IVec2| ((p.as_vec2() + 0.5) * (SHEET * width) as f32).distance_squared(middle);
     all.sort_by(|a, b| far(a).total_cmp(&far(b)));
     // Those at the seam have cells from both sides of it, which are in two different ones.

@@ -180,7 +180,7 @@ fn pond(day: f64) -> Sim {
 /// Where the top of the pond is, by column: the topmost block of water or ice.
 fn tops(sim: &Sim) -> Vec<IVec3> {
     let reach = -10..=10;
-    let columns = reach.clone().flat_map(|x| reach.clone().map(move |z| (made::POND.x + x, made::POND.y + z)));
+    let columns = grid(reach.clone(), reach.clone()).map(|(x, z)| (made::POND.x + x, made::POND.y + z));
     let wet = |p: &IVec3| at(sim, *p).is_water() || at(sim, *p).is_ice();
     columns.filter_map(|(x, z)| (0..100).rev().map(|y| IVec3::new(x, y, z)).find(wet)).collect()
 }

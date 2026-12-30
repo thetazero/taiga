@@ -251,7 +251,7 @@ impl Filled {
 pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Arc<System>> {
     let cells = |v: i32| (v - REACH).div_euclid(caves::CELL)..=(v + width + REACH).div_euclid(caves::CELL);
     let mut systems = Vec::new();
-    for (cx, cz) in cells(x).flat_map(|cx| cells(z).map(move |cz| (cx, cz))) {
+    for (cx, cz) in grid(cells(x), cells(z)) {
         systems.extend(starting_in(seed, cx, cz));
     }
     systems

@@ -10,6 +10,7 @@ use crate::torus::wrap;
 use crate::{Block, ChunkPos, World};
 use glam::IVec3;
 pub(crate) use taiga_chunks::cones::*;
+use taiga_matter::grid::grid;
 
 impl World {
     /// Where cones hang in a chunk, or can.
@@ -19,8 +20,7 @@ impl World {
         let mut spots = Vec::new();
         for tree in trees {
             let reach = -tree.species.reach()..=tree.species.reach();
-            let columns =
-                reach.clone().flat_map(|dx| reach.clone().map(move |dz| (wrap(tree.x + dx), wrap(tree.z + dz))));
+            let columns = grid(reach.clone(), reach.clone()).map(|(dx, dz)| (wrap(tree.x + dx), wrap(tree.z + dz)));
             for (x, z) in columns.filter(|&(x, z)| ChunkPos::of_block(x, z) == pos) {
                 let column = chunk.under_sky(x, z);
                 // Its top is only leaves.

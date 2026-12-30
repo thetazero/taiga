@@ -396,7 +396,7 @@ impl Plan {
         const WIDE: i32 = 1000;
         let seed = self.seed;
         let squares = -AROUND / 2 / lakes::SQUARE..AROUND / 2 / lakes::SQUARE;
-        let all = squares.clone().flat_map(|x| squares.clone().map(move |z| (x, z)));
+        let all = grid(squares.clone(), squares.clone());
         let all: Vec<_> = all.collect();
         let mut lakes = self::all(all.len(), |i| scattered(seed, all[i].0, all[i].1)).concat();
         // The big ones first, but not the biggest of those, so as not to leave out mostly small ones.

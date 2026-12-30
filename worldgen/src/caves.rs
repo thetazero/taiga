@@ -295,7 +295,7 @@ pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
         if found.len() > MOST_KEPT {
             found.clear();
         }
-        for (cx, cz) in cells(x).flat_map(|cx| cells(z).map(move |cz| (cx, cz))) {
+        for (cx, cz) in grid(cells(x), cells(z)) {
             caves.extend(found.entry((seed, cx, cz)).or_insert_with(|| find(seed, cx, cz).map(Rc::new)).clone());
         }
     });
@@ -424,7 +424,7 @@ pub(crate) fn opens_near(seed: u32, x: i32, z: i32, reach: f32) -> bool {
     let far = (OPEN + wide) as i32;
     let cells = |v: i32| (v - far - MOUTHS).div_euclid(CELL)..=(v + far).div_euclid(CELL);
     let at = Vec2::new(x as f32, z as f32);
-    cells(x).flat_map(|x| cells(z).map(move |z| (x, z))).filter_map(|(x, z)| planned(seed, x, z)).any(|mouth| {
+    grid(cells(x), cells(z)).filter_map(|(x, z)| planned(seed, x, z)).any(|mouth| {
         let from = mouth.as_vec2();
         let way = || to_hall(seed, mouth, way_in(seed, mouth, |x, z| bare_ground(seed, x, z))) * OPEN;
         from.distance(at) < OPEN + wide && {

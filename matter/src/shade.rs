@@ -1,5 +1,6 @@
 //! How much light trees leave to what grows under them.
 
+use crate::grid::grid;
 use glam::IVec3;
 
 /// Up to how much open sky around it a bush is in deep shade, where it dies: see `crops::next`.
@@ -17,7 +18,7 @@ pub const SHADED_FROM: i32 = 3;
 /// around it are.
 pub fn open_sky(p: IVec3, leaves: &dyn Fn(i32, i32) -> i32) -> f32 {
     let reach = -SHADED_FROM..=SHADED_FROM;
-    let around = reach.clone().flat_map(|x| reach.clone().map(move |z| (x, z)));
+    let around = grid(reach.clone(), reach.clone());
     let (mut open, mut all) = (0, 0);
     for (x, z) in around.filter(|(x, z)| x * x + z * z <= SHADED_FROM * SHADED_FROM) {
         all += 1;

@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread::JoinHandle;
+use taiga_matter::grid::grid;
 use taiga_say::say;
 
 /// How many blocks wide the finest cells of the map are.
@@ -202,7 +203,7 @@ impl Atlas {
                 return;
             }
             let along = |from: i32| from >> level..=(from + ACROSS - 1) >> level;
-            let coarser = along(corner.1).flat_map(|z| along(corner.0).map(move |x| (x, z)));
+            let coarser = grid(along(corner.1), along(corner.0)).map(|(z, x)| (x, z));
             // All four are in the same sheet.
             let coarser: Vec<_> = coarser
                 .map(|(x, z)| {

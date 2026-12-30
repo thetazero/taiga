@@ -2,6 +2,7 @@ use crate::common::{self, BERRIES, click, load};
 use glam::{IVec3, Vec3};
 use taiga_sim::bees::Hive;
 use taiga_sim::chunk::SIZE;
+use taiga_sim::grid::cells;
 use taiga_sim::grid::grid;
 use taiga_sim::{ARMOR, Block, DAY, Input, Item, Metal, Sim};
 
@@ -134,7 +135,7 @@ fn flowers_bloom_in_the_warm_seasons() {
         wait(&mut sim, 5.0);
         let p = sim.player.pos.floor().as_ivec3();
         let near = || -14..14;
-        let all = near().flat_map(|x| near().flat_map(move |z| (-4..6).map(move |y| p + IVec3::new(x, y, z))));
+        let all = cells(near(), near(), -4..6).map(|(x, z, y)| p + IVec3::new(x, y, z));
         all.filter(|&p| sim.world.at(p).is_some_and(Block::is_flower)).count()
     };
     let (summer, winter) = (flowers(SUMMER), flowers(MIDWINTER));

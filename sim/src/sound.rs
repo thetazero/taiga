@@ -9,6 +9,7 @@ use crate::songs::Song;
 use crate::{Block, Item, Point, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+use taiga_matter::grid::grid;
 
 /// What something sounds like when it's walked on, dug or placed.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -248,7 +249,7 @@ impl World {
     pub fn running_water(&self, around: Point) -> Vec<(IVec3, f32)> {
         let (x, z) = (around.x.floor() as i32, around.z.floor() as i32);
         let squares = |at: i32| (at.div_euclid(SQUARE) - SQUARES)..=(at.div_euclid(SQUARE) + SQUARES);
-        squares(x).flat_map(|x| squares(z).map(move |z| (x, z))).filter_map(|(x, z)| self.runs_in(x, z)).collect()
+        grid(squares(x), squares(z)).filter_map(|(x, z)| self.runs_in(x, z)).collect()
     }
 
     fn runs_in(&self, x: i32, z: i32) -> Option<(IVec3, f32)> {

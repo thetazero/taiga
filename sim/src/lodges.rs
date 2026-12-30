@@ -156,7 +156,7 @@ fn trees_around(land: &Land, middle: IVec3, only_liked: bool) -> Vec<IVec3> {
 fn trees_around_by(land: &Land, middle: IVec3, only_liked: bool, known: &mut Known) -> Vec<IVec3> {
     let cells = |v: i32| (v - FELLS).div_euclid(TREE_CELL)..=(v + FELLS).div_euclid(TREE_CELL);
     let mut trees = Vec::new();
-    for (x, z) in cells(middle.x).flat_map(|x| cells(middle.z).map(move |z| (x, z))) {
+    for (x, z) in grid(cells(middle.x), cells(middle.z)) {
         let (tree, by_water) = known.entry((x, z)).or_insert_with(|| (land.tree(x, z), None));
         let Some(tree) = *tree else { continue };
         let p = tree.foot();
@@ -655,7 +655,7 @@ impl World {
         let at = |p: IVec3| self.at(p).unwrap_or(Block::Stone);
         let range = || -FELLS..=FELLS;
         let mut logs = Vec::new();
-        for (dx, dz) in range().flat_map(|x| range().map(move |z| (x, z))) {
+        for (dx, dz) in grid(range(), range()) {
             let far = IVec2::new(dx, dz).as_vec2().length();
             if far > FELLS as f32 {
                 continue;

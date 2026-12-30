@@ -606,7 +606,7 @@ fn rats_swim_to_food_in_a_moored_boat_and_leave_the_shore_whole() {
     let (mut sim, middle) = shore_with(is_dirt);
     sim.time = 23.0 / 24.0 * DAY;
     let cells = |z: std::ops::RangeInclusive<i32>, y: std::ops::Range<i32>| -> Vec<_> {
-        let columns = (-14..=14).flat_map(|x| z.clone().map(move |z| (x, z)));
+        let columns = grid(-14..=14, z.clone());
         columns.flat_map(|(x, z)| y.clone().map(move |y| middle + IVec3::new(x, y, z))).collect()
     };
     let ground = [cells(1..=16, -5..0), cells(-9..=0, -5..-1)].concat();

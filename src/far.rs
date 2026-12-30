@@ -147,8 +147,8 @@ impl TilePos {
         let level = COARSEST_LEVEL;
         let width = (CELLS * (FINEST << level)) as f32;
         let range = |v: f32| ((v - distance) / width).floor() as i32..=((v + distance) / width).floor() as i32;
-        range(from.x)
-            .flat_map(|x| range(from.y).map(move |z| Self { level, x, z }))
+        grid(range(from.x), range(from.y))
+            .map(|(x, z)| Self { level, x, z })
             .filter(|tile| tile.distance(from) < distance)
             .collect()
     }

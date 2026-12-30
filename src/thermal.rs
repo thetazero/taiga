@@ -5,6 +5,7 @@ use glam::IVec3;
 use std::collections::HashSet;
 use taiga_sim::Sim;
 use taiga_sim::chunk::{HEIGHT, SIZE};
+use taiga_sim::grid::cells;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::torus::near;
 
@@ -60,7 +61,7 @@ impl Thermal {
             (0..HEIGHT / SIZE).contains(&s.y) && sim.world.chunk(taiga_sim::ChunkPos::new(s.x, s.z)).is_some()
         };
         let across = || -SECTIONS / 2..SECTIONS / 2;
-        let cube = across().flat_map(|x| across().flat_map(move |y| across().map(move |z| IVec3::new(x, y, z))));
+        let cube = cells(across(), across(), across()).map(|(x, y, z)| IVec3::new(x, y, z));
         let mut near: Vec<_> = cube.map(|d| self.center + d).filter(is_loaded).collect();
         // The nearest first.
         near.sort_by_key(|s| ((s - self.center).length_squared(), s.to_array()));

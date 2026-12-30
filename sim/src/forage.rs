@@ -22,6 +22,7 @@ use crate::{Block, Bush, Point, World, grass};
 use glam::IVec3;
 use std::borrow::Cow;
 pub use taiga_matter::fodder::*;
+use taiga_matter::grid::grid;
 
 /// Whether animals eat the bark of a tree. That of giants is too thick.
 pub(crate) fn has_bark(tree: &Tree) -> bool {
@@ -440,7 +441,7 @@ impl World {
         is_there: impl Fn(&Growth) -> bool,
     ) -> Vec<IVec3> {
         let range = |v: f32| ((v - far).floor() as i32).div_euclid(SIZE)..=((v + far) as i32).div_euclid(SIZE);
-        let chunks = range(at.x.raw()).flat_map(|x| range(at.z.raw()).map(move |z| ChunkPos::new(x, z)));
+        let chunks = grid(range(at.x.raw()), range(at.z.raw())).map(|(x, z)| ChunkPos::new(x, z));
         let distance = |g: &Growth| (center(g.p) - at).with_y(0.0).length();
         let here = at.floor().as_ivec3();
         let all = chunks.filter_map(|pos| all.get(&pos)).flatten();

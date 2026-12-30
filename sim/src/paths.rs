@@ -26,6 +26,7 @@ use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::f32::consts::FRAC_PI_2;
+use taiga_matter::grid::cells;
 
 /// How many cells one looks at, at most: for something, and for somewhere around it to go. Once all have looked at as
 /// many for something in a tick, the rest have to wait for the next.
@@ -729,7 +730,7 @@ impl Ground<'_> {
     fn free_steps(&self, from: IVec3, go: &mut dyn FnMut(IVec3, u32)) {
         if self.gait.flies {
             let sides = || -1..=1;
-            for d in sides().flat_map(|x| sides().flat_map(move |y| sides().map(move |z| IVec3::new(x, y, z)))) {
+            for d in cells(sides(), sides(), sides()).map(|(x, y, z)| IVec3::new(x, y, z)) {
                 // Not across corners.
                 let (lo, hi) = (d.min(IVec3::ZERO), d.max(IVec3::ZERO));
                 let mut cells = cells_between(lo, hi);

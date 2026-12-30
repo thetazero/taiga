@@ -15,6 +15,7 @@ use std::io::{self, Read, Write};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use taiga_matter::grid::cells;
 
 const HOST: PlayerId = PlayerId(1);
 const GUEST: PlayerId = PlayerId(2);
@@ -404,9 +405,7 @@ fn bandwidth_of_waking_up() {
                 // Each has a hut of their own, or they'd be snowed in.
                 let foot = sim.player.pos.floor().as_ivec3() + IVec3::new(id.0 as i32 * 4, 0, 3);
                 let range = |from: i32, to: i32| from..=to;
-                for (x, y, z) in
-                    range(-1, 1).flat_map(|x| range(0, 2).flat_map(move |y| range(-1, 2).map(move |z| (x, y, z))))
-                {
+                for (x, y, z) in cells(range(-1, 1), range(0, 2), range(-1, 2)) {
                     let inside = x == 0 && y < 2 && (0..2).contains(&z);
                     sim.world.set(foot + IVec3::new(x, y, z), if inside { Block::Air } else { Block::Planks });
                 }

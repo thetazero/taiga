@@ -9,6 +9,7 @@ mod tests {
     use crate::saplings::{Growing, Stage};
     use crate::{Block, ChunkPos, Sim, World, made};
     use glam::IVec3;
+    use taiga_matter::grid::grid;
 
     /// Flat ground of deep earth without trees, and its middle.
     fn field() -> (Sim, IVec3) {
@@ -201,7 +202,7 @@ mod tests {
     #[test]
     fn new_land_has_a_few_and_their_blocks_tell_which() {
         let near = |cell: i32| cell..cell + 75;
-        let cells = || near(4050).flat_map(|x| near(1250).map(move |z| (x, z)));
+        let cells = || grid(near(4050), near(1250));
         let trees: Vec<_> = cells().filter_map(|(x, z)| crate::generate::tree(3, x, z)).collect();
         let giants: Vec<_> = trees.iter().filter(|t| t.species.is_giant()).collect();
         assert!((1..trees.len() / 200).contains(&giants.len()), "{} of {}", giants.len(), trees.len());

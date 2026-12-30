@@ -1214,7 +1214,7 @@ impl Tree {
             // Of those at its edge, some are missing.
             let mut disk = |y: i32, squared: i32, missing: f32| {
                 let reach = -TREE_REACH..=TREE_REACH;
-                for (dx, dz) in reach.clone().flat_map(|dx| reach.clone().map(move |dz| (dx, dz))) {
+                for (dx, dz) in grid(reach.clone(), reach.clone()) {
                     let d = dx * dx + dz * dz;
                     let gone = |dx: i32, dz: i32| {
                         dx * dx + dz * dz > 1 && place_hash01(seed ^ y as u32, x + dx, z + dz) < missing

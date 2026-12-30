@@ -359,7 +359,7 @@ impl World {
         // First to one side of it, then all around, but not in front of it or over it.
         let beside = [side, side - direction, side * 2, -direction, side - direction * 2, side * 2 - direction];
         let reach = -HEAP_REACH..=HEAP_REACH;
-        let mut around: Vec<_> = reach.clone().flat_map(|x| reach.clone().map(move |z| IVec3::new(x, 0, z))).collect();
+        let mut around: Vec<_> = grid(reach.clone(), reach.clone()).map(|(x, z)| IVec3::new(x, 0, z)).collect();
         around.retain(|to| !beside.contains(to) && to.dot(side) != 0);
         around.sort_by_rank(|to| to.length_squared());
         let free = |b: Block| b == Block::Air || b.is_loose_snow() || b.is_tall_grass() || b.is_dug_out();

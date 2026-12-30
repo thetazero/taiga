@@ -39,6 +39,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
+use taiga_matter::grid::grid;
 use taiga_matter::swimming::matters;
 
 mod filed;
@@ -497,7 +498,7 @@ impl Unseen {
     fn within(areas: Vec<(i32, i32)>) -> impl Iterator<Item = ChunkPos> {
         let along = |v: i32| v * AREA..(v + 1) * AREA;
         let areas = areas.into_iter();
-        areas.flat_map(move |(x, z)| along(x).flat_map(move |x| along(z).map(move |z| ChunkPos::new(x, z))))
+        areas.flat_map(move |(x, z)| grid(along(x), along(z)).map(move |(x, z)| ChunkPos::new(x, z)))
     }
 
     /// The same in all of them.

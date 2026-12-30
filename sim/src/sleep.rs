@@ -6,6 +6,7 @@ use crate::ranks::Sorts;
 use crate::{Block, ChunkPos, Input, Player, Point, Sim, TICK, climate};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+use taiga_matter::grid::cells;
 
 /// Colder than this, and getting colder, the player doesn't sleep.
 const TOO_COLD: f32 = 30.0;
@@ -177,7 +178,7 @@ impl Sim {
         let foot = self.world.bed_at(head).unwrap_or(head);
 
         let range = |r: i32| -r..=r;
-        let around = range(4).flat_map(|x| range(3).flat_map(move |y| range(4).map(move |z| IVec3::new(x, y, z))));
+        let around = cells(range(4), range(3), range(4)).map(|(x, y, z)| IVec3::new(x, y, z));
         let mut around: Vec<IVec3> = around.map(|d| head + d).collect();
         around.sort_by_rank(|&p| {
             let far = |half: IVec3| (p - half).abs().element_sum();

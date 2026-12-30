@@ -28,6 +28,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use taiga_chunks::START;
 use taiga_chunks::restored::Restored;
+use taiga_matter::grid::grid;
 
 /// The chunks that someone can see, and what's known of them. Those around the players are loaded. All others there are, are
 /// only in the world's file: see `let_go` and `fetch`. A world that isn't saved has all of them here.
@@ -363,7 +364,7 @@ impl World {
         let ground = |p: IVec3| blocks.at(p).is_none_or(Block::is_ground);
         let deep = || (1..=2).all(|y| blocks.at(p - IVec3::Y * y).is_none_or(Block::is_solid));
         let range = || -WIDE_REACH..=WIDE_REACH;
-        let around = || range().flat_map(|x| range().map(move |z| IVec3::new(x, 0, z)));
+        let around = || grid(range(), range()).map(|(x, z)| IVec3::new(x, 0, z));
         let wide = || around().filter(|d| ground(p + *d)).take(WIDE).count() == WIDE;
         blocks.at(p).is_some_and(Block::is_ground) && deep() && wide()
     }

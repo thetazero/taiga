@@ -313,7 +313,7 @@ fn rivers_are_lower_than_the_land_beside_them() {
             .collect();
         let (mut beside, mut lower) = (0, 0);
         let inside = || BESIDE..FAR * 2 - BESIDE;
-        for (a, b) in inside().flat_map(|a| inside().map(move |b| (a, b))) {
+        for (a, b) in grid(inside(), inside()) {
             let at = |a: i32, b: i32| columns[a as usize * width + b as usize];
             let (None, y) = at(a, b) else { continue };
             let around = grid(-BESIDE..=BESIDE, -BESIDE..=BESIDE);
