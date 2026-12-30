@@ -2,7 +2,7 @@
 
 use crate::mesh::{Lit, Vertex, torch_boxes};
 use crate::models::Model;
-use crate::{bow, fishing, spear};
+use crate::{bow, fishing, shield, spear};
 use glam::{Mat3, Vec3};
 use taiga_sim::Item;
 use taiga_sim::torches::TorchKind;
@@ -37,6 +37,7 @@ pub enum Held {
     Torch(TorchKind, bool),
     Spear(Item),
     Bow,
+    Shield(Item),
     Rod,
     /// By the end of its handle, which is at the bottom left of the picture.
     Long(&'static Model),
@@ -66,6 +67,7 @@ impl Held {
         }
         match item {
             _ if item.is_spear() => Self::Spear(item),
+            _ if item.is_shield() => Self::Shield(item),
             Item::Bow => Self::Bow,
             Item::FishingRod => Self::Rod,
             _ => match Model::of(item) {
@@ -85,6 +87,7 @@ impl Held {
             }
             Self::Spear(item) => spear::paint(out, lit, item, |p| place(p + Vec3::Y * SPEAR_GRIP)),
             Self::Bow => bow::paint(out, lit, drawn, place),
+            Self::Shield(item) => shield::paint(out, lit, item, place),
             Self::Rod => fishing::paint_rod(out, lit, place),
             Self::Long(model) | Self::Flat(model) | Self::Thick(model) => model.paint(out, lit, place),
         }

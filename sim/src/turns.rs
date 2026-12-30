@@ -8,6 +8,7 @@ use crate::noise::hash;
 use crate::ranks::Sorts;
 use crate::torus::wrap_cell;
 use crate::{Heat, TICK, TICK_RATE, Weather, World};
+use std::time::Instant;
 
 /// Ticks between a chunk's turns to get snow, or for it to melt there. They're not all at once.
 pub(crate) const TURN: u32 = 30 * TICK_RATE as u32;
@@ -16,7 +17,7 @@ pub(crate) const TURN: u32 = 30 * TICK_RATE as u32;
 const GROUP: i32 = 4;
 const GROUP_TURN: u32 = 20;
 const _: () = assert!(TURN.is_multiple_of(GROUP_TURN) && (GROUP * GROUP) as u32 <= GROUP_TURN);
-/// How many chunks catch up at a time.
+/// How many chunks catch up in a tick, at most: see `pace`.
 const CATCH_UP: usize = 2;
 
 impl World {
@@ -57,7 +58,15 @@ impl World {
         let mut behind: Vec<_> = self.behind().collect();
         behind.sort_by_rank(|pos| chunks_from(centers, *pos));
         behind.truncate(CATCH_UP);
-        self.catch_up(&behind);
+        for pos in behind {
+            if !self.pace.has_time() {
+                break;
+            }
+            let start = Instant::now();
+            self.catch_up(&[pos]);
+            self.pace.add(start.elapsed());
+        }
+        self.pace.go_on();
     }
 
     pub(crate) fn catch_up(&mut self, chunks: &[ChunkPos]) {
@@ -96,5 +105,21 @@ impl World {
         }
         self.unslid.extend(chunks);
         self.shed_snow();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_time_left_only_one_chunk_catches_up_until_that_is_made_up_for() {
+        let here = [ChunkPos::new(0, 0)];
+        let mut world = crate::made::world(1, 4);
+        world.pace.begin(Instant::now());
+        // The first only asks for land.
+        (0..4).for_each(|_| world.stream(&here));
+        assert_eq!(world.caught_up.len(), 1);
+        assert!(world.behind().next().is_some());
     }
 }

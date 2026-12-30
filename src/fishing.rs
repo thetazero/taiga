@@ -1,9 +1,10 @@
 //! The rod, and its line and float once it's cast.
 
+use crate::bow::{FINE, add_rod};
 use crate::drops::BLOCK;
 use crate::hand;
 use crate::light::Lights;
-use crate::mesh::{Lit, Vertex, add_beam, add_box, wave};
+use crate::mesh::{Lit, Vertex, add_beam, wave};
 use crate::models::Model;
 use crate::perspective::Viewpoint;
 use crate::textures;
@@ -11,7 +12,9 @@ use glam::{Quat, Vec3};
 use taiga_sim::{Block, Line, Sim, TICK};
 
 /// How far its tip is from where it's held, in blocks.
-pub const TIP: f32 = 1.35;
+pub const TIP: f32 = 43.0 * FINE;
+/// How high the top of the float is over the water, where the line is tied to it.
+const FLOAT: f32 = 10.0 * FINE;
 /// Half of how thick the line is.
 const THIN: f32 = 0.006;
 /// How far a float dips with a bite, in blocks, and how much it bobs otherwise.
@@ -21,26 +24,20 @@ const BOBS: f32 = 0.02;
 /// Its tip points up, and it's held at zero.
 pub fn paint_rod(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let [wood, wrap] = [textures::layer(Block::Planks, 0), textures::STRAW];
-    let mut add = |from: f32, to: f32, thick: f32, layer: u16| {
-        add_box(out, Vec3::new(-thick, from, -thick), Vec3::new(thick, to, thick), layer, lit, &place);
-    };
-    add(-0.3, 0.45, 0.02, wood);
     // Two sticks, tied together.
-    add(0.38, 0.5, 0.026, wrap);
-    add(0.45, 0.95, 0.014, wood);
-    add(0.95, TIP, 0.009, wood);
-    add(TIP - 0.05, TIP + 0.002, 0.012, wrap);
+    for (ends, thick, layer) in
+        [([-10, 12], 1, wood), ([12, 16], 1, wrap), ([16, 30], 1, wood), ([30, 41], 1, wood), ([41, 43], 1, wrap)]
+    {
+        add_rod(out, lit, ends, thick, layer, &place);
+    }
 }
 
 /// The float stands up in the water, around zero.
 fn paint_float(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let [bark, dark] = [Block::BirchLog, Block::SpruceLog].map(|block| textures::layer(block, 0));
-    let mut add = |from: f32, to: f32, wide: f32, layer: u16| {
-        add_box(out, Vec3::new(-wide, from, -wide), Vec3::new(wide, to, wide), layer, lit, &place);
-    };
-    add(-0.18, -0.06, 0.045, dark);
-    add(-0.06, 0.15, 0.09, bark);
-    add(0.15, 0.3, 0.03, dark);
+    for (ends, thick, layer) in [([-6, -2], 3, dark), ([-2, 5], 5, bark), ([5, 10], 1, dark)] {
+        add_rod(out, lit, ends, thick, layer, &place);
+    }
 }
 
 /// The player's line, if it's out, as seen from their own eyes, `t` (0 to 1) of the way from the last tick to this one.
@@ -68,7 +65,7 @@ pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -
         // It hangs from it.
         Model::of(item).paint(&mut out, lit, |p| pos - Vec3::Y * (0.2 + BLOCK / 2.0) + p * BLOCK);
     }
-    let to = pos + turn * Vec3::Y * 0.3;
+    let to = pos + turn * Vec3::Y * FLOAT;
     // It's slack, unless something pulls at it.
     let slack = if line.floats && line.bitten.is_none() { (0.05 * from.distance(to)).min(0.35) } else { 0.0 };
     let at = |i: u32| {
@@ -84,15 +81,15 @@ pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flicker;
+    use crate::bow::check_pixels;
 
     #[test]
-    fn does_not_flicker() {
+    fn they_are_whole_pixels() {
         let lit = Lit { shade: 1.0, level: crate::light::Level::OUTDOORS };
         let (mut rod, mut float) = (Vec::new(), Vec::new());
         paint_rod(&mut rod, lit, |p| p);
         paint_float(&mut float, lit, |p| p);
-        assert_eq!(flicker::find(&rod, vec![]), []);
-        assert_eq!(flicker::find(&float, vec![]), []);
+        check_pixels(&rod);
+        check_pixels(&float);
     }
 }

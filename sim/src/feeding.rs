@@ -4,7 +4,6 @@
 
 use crate::animals::Kind;
 use crate::ecology::PECKISH;
-use crate::regions::kinds::GETS;
 use crate::regions::real;
 use crate::young::Life;
 pub use taiga_matter::feeding::*;
@@ -12,7 +11,7 @@ pub use taiga_matter::feeding::*;
 impl Kind {
     /// How many kcal of food it has to eat in a day, if it catches nothing.
     pub(crate) fn must_eat(self) -> f32 {
-        real::needs(self) / (self.species().efficiency * GETS)
+        real::needs(self) / (self.species().efficiency * real::gets(self))
     }
 
     /// How much fuller food with so many kcal makes it, 0 to 1: the bigger it is, the less.
@@ -102,7 +101,7 @@ mod tests {
 
     #[test]
     fn small_animals_use_up_fewer_plants_than_big_ones() {
-        let uses = [Kind::Beetle, Kind::Hare, Kind::Rat, Kind::Deer, Kind::Bear].map(Kind::uses_up);
+        let uses = [Kind::Beetle, Kind::Rat, Kind::Hare, Kind::Deer, Kind::Bear].map(Kind::uses_up);
         assert!(0.0 < uses[0] && uses.is_sorted() && uses[2] < 0.5 && uses[3] == 1.0, "{uses:?}");
     }
 

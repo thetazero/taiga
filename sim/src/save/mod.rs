@@ -34,6 +34,7 @@ use crate::land::Surveyed;
 use crate::overview::share;
 use crate::places::{PlaceSet, Places};
 use crate::plants::Growth;
+use crate::populations::NOW_HALF;
 use crate::ranks::Sorts;
 use crate::saplings;
 use crate::skies::{self, Skies};
@@ -836,7 +837,10 @@ impl Sim {
         (ecology.time, ecology.has_dragons) = (state.ecology_time, state.all_dragons);
         self.populations.restore(state.numbers.clone());
         if state.numbers.as_ref().is_some_and(|numbers| !numbers.halved) {
-            self.halve_animals();
+            self.halve_animals(|kind| kind != Kind::IceDragon);
+        }
+        if state.numbers.as_ref().is_some_and(|numbers| !numbers.halved_small) {
+            self.halve_animals(|kind| NOW_HALF.contains(&kind));
         }
         // Those that were built aren't on anything.
         for h in state.hives.iter().filter(|h| h.side.length_squared() <= 1) {
