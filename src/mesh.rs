@@ -1970,7 +1970,7 @@ mod tests {
             let is_bottom = |face: &[Vertex]| face.iter().all(|v| v.pos[1] == P.y as f32);
             drawn(block, &[], buried).chunks(4).any(is_bottom)
         };
-        assert!([Block::Stone, Block::PineLeaves, Block::Fence, Block::Chest].iter().all(|&b| has_underside(b, 0)));
+        assert!([Block::Stone, Block::Planks, Block::Fence, Block::Chest].iter().all(|&b| has_underside(b, 0)));
         assert!([Block::Fence, Block::Chest].iter().all(|&b| !has_underside(b, 1)));
     }
 
