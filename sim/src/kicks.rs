@@ -114,15 +114,14 @@ impl Sim {
 
     /// Go up to someone: how it moves. It gives up on them if it can't get there.
     fn charge(&self, moose: &mut Animal, foe: &Creature) -> Vec3 {
-        let at = foe.pos;
-        // Straight for those right there, as they step aside faster than it looks for another way. Not into a wall or a fence.
-        let is_level = !moose.blocked && moose.rise_to_someone(&self.world, at).abs() < 1.0;
-        if is_level && at.distance(moose.pos) < CLOSE && bites_through(&self.world, moose.middle(), foe.seen_at) {
-            return (at - moose.pos).with_y(0.0).normalize_or_zero() * moose.speed();
-        }
-        let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);
-        if self.finds_way(moose, Aim::Foe, (Through::Nothing, false), goal) == Some(false) {
+        let goal = || PlaceSet::from_iter([self.world.cell_under(foe.pos)]);
+        let gets_there = self.finds_way(moose, Aim::Foe, (Through::Nothing, false), goal);
+        if gets_there == Some(false) {
             moose.foe = None;
+        }
+        if gets_there == Some(true) && moose.next_to(Aim::Foe).is_none() {
+            // They stepped on since it looked for the way.
+            return (foe.pos - moose.pos).with_y(0.0).normalize_or_zero() * moose.speed();
         }
         moose.walk(&self.world, moose.speed())
     }
@@ -260,6 +259,21 @@ mod tests {
             sim.tick(&Input::default());
             sim.vitals.health < 90.0
         }));
+    }
+
+    #[test]
+    fn it_does_not_run_into_a_pit_in_front_of_who_hit_it() {
+        let mut sim = beside(4.0);
+        let start = sim.animals.all[0].pos;
+        let at = start.floor().as_ivec3();
+        for (z, y) in (-3..=3).flat_map(|z| (1..=5).map(move |y| (z, y))) {
+            (1..=2).for_each(|x| sim.world.set(at + glam::IVec3::new(x, -y, z), crate::Block::Air));
+        }
+        hit(&mut sim);
+        for _ in 0..120 {
+            sim.tick(&Input::default());
+            assert!(sim.animals.all[0].pos.y > start.y - 1.5);
+        }
     }
 
     #[test]
