@@ -1,8 +1,8 @@
 //! Old mines: a way into a hillside, down to rooms where miners lived and smelted, and tunnels from there that follow the ore
 //! there is. There are none where players start, and the farther north, the more there are.
 //!
-//! What's in them is only blocks, like all of the land. A miner rises from each heap of bones, so what's cleared
-//! stays cleared, and nobody has to remember it.
+//! What's in them is only blocks, like all of the land. A miner rises from each heap of bones.
+//! New ones only come from the pale heart in the last room, which is a block too: see `sim/src/hearts.rs`.
 
 use crate::boulders;
 use crate::caves;
