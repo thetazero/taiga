@@ -17,8 +17,8 @@ use taiga_matter::noise::{place_hash, place_hash01};
 pub(super) const LEVEL: i32 = 9;
 const UPHILL: i32 = 5;
 const UNEVEN: i32 = 2;
-/// How far nothing grows around the mouth: as far as the hill is cut away over it.
-pub(super) const CLEAR: i32 = LEVEL;
+/// How far nothing grows around the mouth: past where the hill is cut away over it, and past the back wall of a house.
+pub(super) const CLEAR: i32 = LEVEL + 2;
 /// How high the ground is there, at least, so that there's room for a mine under it.
 const LOWEST: i32 = 60;
 /// The highest steps of the hill that are cut away to go on with the roof.
