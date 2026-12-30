@@ -1,0 +1,14 @@
+# A hut on a warm beach. To save wood, the corners of its walls are left out.
+origin 675,96,7429
+fill -3,0,-3 3,4,3 air
+walls -2,0,-2 2,1,2 dead log
+fill -2,0,-2 -2,1,-2 air
+fill 2,0,-2 2,1,-2 air
+fill -2,0,2 -2,1,2 air
+fill 2,0,2 2,1,2 air
+fill -2,2,-2 2,2,2 weathered planks
+door 0,0,2
+# Where one would be in it, and what to keep.
+origin 675,96,7429
+wait 3
+export -16,-8,-16 16,12,16 driftwood-hut-without-corners.schematic

@@ -1,8 +1,0 @@
-# A hut of packed snow on the tundra: one crawls in, and smoke gets out at the top.
-origin -769,75,-7595
-fill -4,0,-4 4,5,4 air
-walls -2,0,-2 2,1,2 packed snow
-fill -1,2,-1 1,2,1 packed snow
-walls -2,2,-2 2,2,2 packed snow
-fill 0,2,0 0,2,0 air
-fill 0,0,2 0,0,2 air

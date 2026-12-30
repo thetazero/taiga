@@ -1,0 +1,11 @@
+# Three walls and a roof, with nothing at the front.
+origin -1169,108,-3499
+clear-trees 0,0,8
+fill -4,0,-4 4,5,4 air
+walls -2,0,-2 2,2,1 larch log
+fill -1,0,1 1,2,1 air
+fill -2,3,-2 2,3,1 larch planks
+# Where one would be in it, and what to keep.
+origin -1169,108,-3499
+wait 3
+export -16,-8,-16 16,12,16 three-sided-stall.schematic

@@ -1,0 +1,7 @@
+# A long, shallow hollow in the foot of a cliff.
+origin 485,133,1253
+fill -6,0,-1 -5,1,2 air
+# Where one would be in it, and what to keep.
+origin 479,133,1253
+wait 3
+export -16,-8,-16 16,12,16 ledge-under-a-cliff.schematic

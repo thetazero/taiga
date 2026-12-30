@@ -1,0 +1,11 @@
+# A hut of thatch on a marshy shore, with a doorway but no door.
+origin -7,56,1501
+clear-trees 0,0,6
+fill -3,0,-3 3,4,3 air
+walls -2,0,-2 1,1,2 thatch
+fill -2,2,-2 1,2,2 thatch slab
+fill 1,0,0 1,1,0 air
+# Where one would be in it, and what to keep.
+origin -8,56,1501
+wait 3
+export -16,-8,-16 16,12,16 reed-hut.schematic

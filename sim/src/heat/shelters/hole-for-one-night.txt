@@ -1,0 +1,8 @@
+# Night came: a hole just big enough to stand in, with dirt over one's head.
+origin 1156,54,602
+fill 0,-2,0 0,-1,0 air
+fill 0,0,0 0,0,0 dirt
+# Where one would be in it, and what to keep.
+origin 1156,52,602
+wait 3
+export -16,-8,-16 16,12,16 hole-for-one-night.schematic

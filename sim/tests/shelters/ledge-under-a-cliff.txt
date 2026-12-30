@@ -1,3 +1,0 @@
-# A long, shallow hollow in the foot of a cliff.
-origin 485,133,1253
-fill -6,0,-1 -5,1,2 air

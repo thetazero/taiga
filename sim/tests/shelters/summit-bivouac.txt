@@ -1,6 +1,0 @@
-# Stones piled up on a mountain, just big enough to lie in, under slabs.
-origin -121,204,248
-fill -3,0,-3 3,3,3 air
-walls -1,0,-2 1,0,1 stone
-fill -1,1,-2 1,1,1 stone brick slab
-fill 0,0,1 0,0,1 spruce trapdoor

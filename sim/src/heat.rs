@@ -24,6 +24,8 @@ mod full;
 mod ground;
 pub mod report;
 mod rooms;
+#[cfg(test)]
+mod shelters;
 mod sideways;
 mod truth;
 mod water;

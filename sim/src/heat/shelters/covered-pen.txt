@@ -1,0 +1,15 @@
+# A fence around animals, and a roof on posts above it.
+origin 160,84,-5260
+clear-trees 0,0,8
+fill -4,0,-4 4,5,4 air
+walls -2,0,-2 2,0,2 spruce fence
+fill -2,0,-2 -2,2,-2 spruce log
+fill 2,0,-2 2,2,-2 spruce log
+fill -2,0,2 -2,2,2 spruce log
+fill 2,0,2 2,2,2 spruce log
+fill 0,0,2 0,0,2 spruce fence gate
+fill -2,3,-2 2,3,2 spruce planks
+# Where one would be in it, and what to keep.
+origin 160,84,-5260
+wait 3
+export -16,-8,-16 16,12,16 covered-pen.schematic

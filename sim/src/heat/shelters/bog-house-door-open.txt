@@ -1,0 +1,12 @@
+# A house of peat with a roof of dead logs. Its door was left open.
+origin -1016,49,1356
+clear-trees 0,0,6
+fill -3,0,-3 3,4,3 air
+walls -2,0,-2 2,1,2 peat
+fill -2,2,-2 2,2,2 dead log along x
+fill 0,0,2 0,0,2 open weathered door
+fill 0,1,2 0,1,2 top of an open weathered door
+# Where one would be in it, and what to keep.
+origin -1016,49,1356
+wait 3
+export -16,-8,-16 16,12,16 bog-house-door-open.schematic
