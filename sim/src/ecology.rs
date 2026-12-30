@@ -285,8 +285,7 @@ impl Ecology {
         crate::young::nurse(&mut living, time);
         for animal in &mut living {
             self.feed(animal, around, time);
-            let eats = !animal.misses_meals(climate::hour(time));
-            animal.grow(DAYS, eats);
+            animal.grow(DAYS, time);
             if animal.food <= 0.0 || animal.life.is_over(animal.kind) {
                 animal.health = 0.0;
             }
@@ -763,7 +762,7 @@ mod tests {
             let mut age = |days: f32| {
                 (0..(days / DAYS) as u32).for_each(|_| {
                     animal.food = 1.0;
-                    animal.grow(DAYS, true);
+                    animal.grow(DAYS, 0.0);
                 });
                 (animal.life, animal.health)
             };

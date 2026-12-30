@@ -1925,7 +1925,7 @@ mod tests {
     /// `FROM` is the day it starts on. Lines with `count` are how many of a kind there are then, and eggs. `HUNTERS` is
     /// how many of each kind that hunts are put there at first, as there are few. Lines with `full` are how many of
     /// those there are then, and of those that graze in herds, and how full they are, on average.
-    /// Lines with `young` are how many of those there are, and how much of the time they had enough food to grow, on average.
+    /// Lines with `young` are how many of those there are, and how much of the time they had enough food to grow, how old they are in days, and how full, on average.
     /// Lines with `beavers` are how those there live: see `about_beavers`.
     #[test]
     #[ignore = "it's a report"]
@@ -2096,9 +2096,17 @@ mod tests {
                 }
                 for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
                     let its = sim.animals.living().filter(|a| is_wild(a) && a.kind == kind && a.is_young());
-                    let grew: Vec<_> = its.map(|a| a.life.grew_for() / a.life.age.max(0.01)).collect();
-                    let usual = grew.iter().sum::<f32>() / grew.len().max(1) as f32;
-                    println!("young {:.2} {} {} {usual:.2}", sim.time / DAY, kind.name().replace(' ', "_"), grew.len());
+                    let its: Vec<_> = its.collect();
+                    let usual =
+                        |of: fn(&Animal) -> f32| its.iter().map(|a| of(a)).sum::<f32>() / its.len().max(1) as f32;
+                    let [grew, age, full] =
+                        [usual(|a| a.life.grew_for() / a.life.age.max(0.01)), usual(|a| a.life.age), usual(|a| a.food)];
+                    println!(
+                        "young {:.2} {} {} {grew:.2} {age:.1} {full:.2}",
+                        sim.time / DAY,
+                        kind.name().replace(' ', "_"),
+                        its.len()
+                    );
                 }
                 let graze = Kind::ALL.into_iter().filter(|k| k.walks_in_herds());
                 for kind in hunters.iter().copied().chain(graze) {

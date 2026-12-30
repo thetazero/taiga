@@ -1,7 +1,7 @@
 //! How animals grow up and get old. Their bodies are made of food: those that don't get enough stay small for longer.
 
 use crate::animals::Kind;
-use crate::climate::{self, Season, YEAR, season};
+use crate::climate::{self, Season, WINTER, YEAR, season};
 use crate::dragons;
 use crate::hash::HashMap;
 use crate::paths::{Aim, Through};
@@ -17,7 +17,7 @@ const GROWN: f32 = YEAR_DAYS;
 /// How big one that was just born is, of a grown one, and how fast.
 const BORN_SIZE: f32 = 0.45;
 const BORN_SPEED: f32 = 0.65;
-/// It grows as long as it has at least this much food in it, or as much as it needs to hibernate.
+/// It grows as long as it has at least this much food in it, or in autumn as much as it needs to hibernate.
 const GROWS_FROM: f32 = 0.5;
 /// How full mothers keep their young, if they have more in them than those. The young of hunters don't hunt, so they also get
 /// what they grow by from her. Others find that themselves.
@@ -27,6 +27,8 @@ const GIVES_TO_GROW: f32 = 0.25;
 const NURSED_MOST: f32 = 0.95;
 /// How much more those that hibernate keep than they need for it, as they get hungry until winter starts.
 const SPARE: f32 = 0.05;
+/// For how many days before winter they see to that. Until then they have time to get fat again.
+const FATTENS: f64 = 2.0;
 /// How near she has to be for that, in blocks.
 const NURSES: f32 = 32.0;
 /// How wide and how high it is at least, so that it can be hit.
@@ -161,15 +163,16 @@ impl Kind {
         self == Kind::IceDragon || Item::RoastEgg.feeds() <= young.costs * yields.young * self.takes_to_fill()
     }
 
-    /// How much food one that hibernates keeps in autumn, whatever its young need: what it takes to sleep through winter.
+    /// How much food one that hibernates keeps when it's nearly winter, whatever its young need: what it takes to sleep through winter.
     pub(crate) fn keeps(self, time: f64) -> f32 {
-        let hibernates = self.species().hibernates.as_ref().filter(|_| season(time) == Season::Autumn);
-        hibernates.map_or(0.0, |h| h.fat + SPARE)
+        let soon = (WINTER - FATTENS * DAY..WINTER).contains(&time.rem_euclid(YEAR));
+        self.species().hibernates.as_ref().filter(|_| soon).map_or(0.0, |h| h.fat + SPARE)
     }
 
-    /// With how much food in them the young grow. Those that hibernate stay fat enough for that.
-    fn grows_from(self) -> f32 {
-        self.species().hibernates.as_ref().map_or(GROWS_FROM, |h| h.fat)
+    /// With how much food in them the young grow. In autumn, those that hibernate stay fat enough for that.
+    fn grows_from(self, time: f64) -> f32 {
+        let hibernates = self.species().hibernates.as_ref().filter(|_| season(time) == Season::Autumn);
+        hibernates.map_or(GROWS_FROM, |h| h.fat)
     }
 
     /// How much food, 0 to 1, it takes to grow for so many days.
@@ -180,8 +183,8 @@ impl Kind {
 }
 
 /// How much one gets from its mother, by how much food is in both. She shares what she has to keep it alive, until both are as
-/// full. For the young of hunters to grow, she only gives what she has over what she needs herself, and in autumn
-/// she always `keeps` some.
+/// full. For the young of hunters to grow, she only gives what she has over what she needs herself, which is
+/// as much as it takes to hibernate if she does. When it's nearly winter, she always `keeps` some.
 fn nursed(kind: Kind, mother: f32, young: f32, keeps: f32) -> f32 {
     let milk = kind.species().yields.milk;
     let spare = ((mother - keeps) * milk).max(0.0);
@@ -189,7 +192,7 @@ fn nursed(kind: Kind, mother: f32, young: f32, keeps: f32) -> f32 {
     if kind.species().hunts.is_none() {
         return alive;
     }
-    let from = kind.grows_from();
+    let from = kind.species().hibernates.as_ref().map_or(GROWS_FROM, |h| h.fat);
     let (mother, young) = (mother - alive / milk, young + alive);
     let most = (from + GIVES_TO_GROW).min(NURSED_MOST);
     alive + ((mother - from.max(keeps)) * milk).min(most - young).max(0.0)
@@ -221,14 +224,16 @@ pub(crate) fn nurse(all: &mut [&mut Animal], time: f64) {
 }
 
 impl Animal {
-    /// It gets older, and grows if it `eats` now and has enough food in it for that, which takes some of it.
-    pub(crate) fn grow(&mut self, days: f32, eats: bool) {
+    /// It gets older, and grows if it has enough food in it for that, which takes some of it. Those that doze when
+    /// they'd eat don't.
+    pub(crate) fn grow(&mut self, days: f32, time: f64) {
         let before = self.life.health(self.kind);
         let takes = self.kind.growing_takes(&self.life, days);
         self.life.age += days;
         self.life.rested += days;
         if takes > 0.0 {
-            if !eats || self.hibernating || self.food - takes < self.kind.grows_from() {
+            let misses = self.misses_meals(climate::hour(time));
+            if misses || self.hibernating || self.food - takes < self.kind.grows_from(time) {
                 self.life.stunted += days;
             } else {
                 self.food -= takes;
@@ -391,7 +396,7 @@ mod tests {
         let mut ate = kind.species().young.costs;
         while young.is_young() {
             young.food = 1.0;
-            young.grow(step, true);
+            young.grow(step, 0.0);
             ate += 1.0 - young.food;
         }
         ate * kind.takes_to_fill()
@@ -423,7 +428,7 @@ mod tests {
             fawn.life = Life::born(0, false, None);
             for _ in 0..GROWN as u32 {
                 fawn.food = food;
-                fawn.grow(1.0, true);
+                fawn.grow(1.0, 0.0);
             }
             assert_eq!(fawn.life.age, GROWN);
             (fawn.life.grown_up(), fawn.is_young(), fawn.food < food)
@@ -434,18 +439,19 @@ mod tests {
 
     #[test]
     fn the_young_stay_fat_enough_to_hibernate_and_do_not_grow_while_they_doze() {
-        let grew = |kind: Kind, food: f32, eats: bool| {
+        let grew = |kind: Kind, food: f32, dozes: bool, time: f64| {
             let mut young = Animal::at(kind, Vec3::ZERO);
-            (young.life, young.food) = (Life::born(0, false, None), food);
-            (0..320).for_each(|_| young.grow(1.0 / 32.0, eats));
+            (young.life, young.food, young.dozes) = (Life::born(0, false, None), food, dozes);
+            (0..320).for_each(|_| young.grow(1.0 / 32.0, time));
             (young.life.grown_up() > 0.0, young.food)
         };
         for kind in [Kind::Bear, Kind::Chipmunk] {
             let fat = kind.species().hibernates.as_ref().unwrap().fat;
-            let (grew, left) = grew(kind, 1.0, true);
+            let (grew, left) = grew(kind, 1.0, false, climate::AUTUMN + DAY / 2.0);
             assert!(grew && left >= fat, "{kind:?}: {left}");
         }
-        assert_eq!(grew(Kind::Bear, 1.0, false), (false, 1.0));
+        assert!(grew(Kind::Deer, 1.0, false, DAY / 2.0).0);
+        assert_eq!(grew(Kind::Deer, 1.0, true, DAY / 2.0), (false, 1.0));
     }
 
     #[test]
@@ -466,7 +472,7 @@ mod tests {
         assert!((mother - cub).abs() < 1e-6, "{mother} {cub}");
         assert_eq!(after(Kind::Deer, [0.3, 0.4], 2.0, false), [0.3, 0.4], "she has less");
         assert_eq!(after(Kind::Deer, [0.9, 0.4], NURSES + 1.0, false), [0.9, 0.4], "she's too far off");
-        let autumn = climate::AUTUMN + DAY / 2.0;
+        let autumn = WINTER - DAY / 2.0;
         assert_eq!(after_at(autumn, Kind::Bear, [0.9, 0.2], 2.0, false), [0.9, 0.2], "it's nearly winter");
         assert_eq!(after(Kind::Bear, [0.85, 0.6], 2.0, false), [0.85, 0.6], "she needs that to hibernate");
         assert_eq!(after(Kind::Bear, [0.9, 0.7], 2.0, true), [0.9, 0.7], "she hibernates");
