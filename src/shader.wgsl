@@ -937,7 +937,9 @@ const NEAR_DARKNESS = vec3f(0.07, 0.074, 0.085);
 
 // The light there is where none reaches.
 fn darkness(distance: f32) -> vec3f {
-    return mix(NEAR_DARKNESS, DARKNESS, smoothstep(3.0, 14.0, distance));
+    let dark = mix(NEAR_DARKNESS, DARKNESS, smoothstep(3.0, 14.0, distance));
+    // Seen from outdoors at night, what's in the shade, like a trunk behind leaves, is darker than what's in the open.
+    return mix(dark, min(dark, 0.5 * globals.daylight.rgb), globals.outdoors);
 }
 
 // How bright firelight is at the moment.
