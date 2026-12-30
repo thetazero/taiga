@@ -2,7 +2,7 @@
 //! hungry there looks for food everywhere that it can walk to, and if there's none, jumps off, by the lowest drop. If that
 //! would kill it, it only does once it's starving.
 
-use super::{Aim, Gait, Ground, MOST_AROUND, MOST_FAR, Reach, fits};
+use super::{Aim, Gait, Ground, MOST, MOST_AROUND, Reach, center, fits};
 use crate::animals::{Animal, FINDS_NOTHING, RESTLESS, STROLL_TICKS};
 use crate::ecology::HUNGRY;
 use crate::places::PlaceSet;
@@ -26,14 +26,14 @@ impl Reach {
         let Some(start) = ground.start(animal.pos, animal.size().0) else { return (None, 0) };
         let Some(area) = ground.treads.area(start) else { return (None, 0) };
         // By areas first: that's quick where the land goes on, as it mostly does.
-        let crossing = world.cross(gait, area, |key, area| world.is_edge(key, area), |_, _| 0.0, MOST_AROUND);
-        if crossing.arrives || !crossing.knows {
-            return (None, crossing.looked);
+        let (shut, looked) = world.shut_in(gait, std::iter::once(area), MOST_AROUND);
+        if !shut.contains(&area) {
+            return (None, looked);
         }
         let none = PlaceSet::default();
         let steps = |from, go: &mut dyn FnMut(IVec3, u32)| ground.steps(from, &none, None, go);
-        let reach = Self::spread(gait, (animal.pos, start), (None, 0), |_| false, MOST_FAR, steps);
-        let looked = crossing.looked + reach.looked;
+        let reach = Self::spread(gait, (animal.pos, start), (None, 0), |_| false, MOST, steps);
+        let looked = looked + reach.looked;
         (Some(reach).filter(|r| r.knows), looked)
     }
 
@@ -82,6 +82,8 @@ impl Sim {
         let route = |to| ledge.route(world, &gait, Aim::Ledge, to, until);
         if let Some(next) = ledge.seen.iter().copied().find(|p| !is_searched(&animal.searched, *p)) {
             animal.route = Some(route(next));
+            // Also if it doesn't get right there, or it would try forever.
+            animal.searched.push(center(next));
             return true;
         }
         // If it stays, something may have grown by the next time.
@@ -126,7 +128,6 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::paths::center;
     use crate::{Block, TICK_RATE, made};
 
     /// A floor of stone in the sky, so many blocks to each side of the cell that's returned. Nothing grows there.

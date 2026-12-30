@@ -149,7 +149,7 @@ impl World {
     }
 
     /// Whether an area is where loaded land ends.
-    pub(crate) fn is_edge(&self, key: Key, area: &Area) -> bool {
+    fn is_edge(&self, key: Key, area: &Area) -> bool {
         let is_out = |side: usize| {
             let next = ChunkPos::new(key.0.x + SIDES[side].0, key.0.z + SIDES[side].1);
             area.touches(side) && !self.chunks.is_loaded(&next)

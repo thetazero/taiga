@@ -2541,7 +2541,11 @@ impl Sim {
         animal.finds_nothing = true;
         // Not all at once.
         let looks_on = self.finds_itself_stuck(animal);
-        animal.looked[Aim::Meal as usize] = if looks_on { 0 } else { gives_up };
+        animal.looked[Aim::Meal as usize] = gives_up;
+        if looks_on {
+            // There may be some of any kind where it goes next.
+            [Aim::Meal, Aim::Honey, Aim::Cones].map(|aim| aim as usize).into_iter().for_each(|i| animal.looked[i] = 0);
+        }
         None
     }
 
