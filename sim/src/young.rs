@@ -19,8 +19,8 @@ const BORN_SIZE: f32 = 0.45;
 const BORN_SPEED: f32 = 0.65;
 /// It grows as long as it has at least this much food in it, or as much as it needs to hibernate.
 const GROWS_FROM: f32 = 0.5;
-/// How full mothers keep their young, if they have more in them than those. The young of hunters don't hunt, so they get all
-/// that they grow by from her. Others only get what keeps them alive, and find the rest themselves.
+/// How full mothers keep their young, if they have more in them than those. The young of hunters don't hunt, so they also get
+/// what they grow by from her. Others find that themselves.
 const NURSED: f32 = 0.5;
 /// What hunters give is this much more than their young grow from, up to `NURSED_MOST`.
 const GIVES_TO_GROW: f32 = 0.25;
@@ -165,38 +165,41 @@ impl Kind {
     }
 }
 
-/// Mothers give their young some of what they ate, by land or water, until both are as full: hunters most of all.
-/// Those that hibernate give none, and nobody does while they doze at an hour when they'd eat.
+/// How much one gets from its mother, by how much food is in both. She shares what she has to keep it alive, until both are as
+/// full. For the young of hunters to grow, she only gives what she has over what she needs herself.
+fn nursed(kind: Kind, mother: f32, young: f32) -> f32 {
+    let milk = kind.species().yields.milk;
+    let alive = ((mother - young) * milk / (1.0 + milk)).clamp(0.0, (NURSED - young).max(0.0));
+    if kind.species().hunts.is_none() {
+        return alive;
+    }
+    let from = kind.grows_from();
+    let (mother, young) = (mother - alive / milk, young + alive);
+    let most = (from + GIVES_TO_GROW).min(NURSED_MOST);
+    alive + ((mother - from) * milk).min(most - young).max(0.0)
+}
+
+/// Mothers give their young some of what they ate. Hunters also share each catch with theirs: this is for the days in
+/// between, as those that are full don't hunt. Those that hibernate give none, and nobody does while they doze at an hour when
+/// they'd eat.
 pub(crate) fn nurse(all: &mut [&mut Animal], hour: f32) {
-    let needs = |a: &Animal| {
-        let hunts = a.kind.species().hunts.is_some();
-        let most = if hunts { (a.kind.grows_from() + GIVES_TO_GROW).min(NURSED_MOST) } else { NURSED };
-        if a.is_young() && a.life.mother > 0 && !a.is_dead() && !a.hibernating && !a.misses_meals(hour) {
-            (most - a.food).max(0.0)
-        } else {
-            0.0
-        }
-    };
-    let hungry: Vec<_> = (0..all.len()).filter(|&i| needs(all[i]) > 0.0).collect();
-    if hungry.is_empty() {
+    let eats = |a: &Animal| !a.is_dead() && !a.hibernating && !a.misses_meals(hour);
+    let is_nursed = |a: &Animal| a.is_young() && a.life.mother > 0 && eats(a);
+    let young: Vec<_> = (0..all.len()).filter(|&i| is_nursed(all[i])).collect();
+    if young.is_empty() {
         return;
     }
-    let mothers: HashMap<u32, usize> = all
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| a.life.id > 0 && !a.is_dead() && !a.hibernating && !a.misses_meals(hour))
-        .map(|(i, a)| (a.life.id, i))
-        .collect();
-    for i in hungry {
+    let mothers: HashMap<u32, usize> =
+        all.iter().enumerate().filter(|(_, a)| a.life.id > 0 && eats(a)).map(|(i, a)| (a.life.id, i)).collect();
+    for i in young {
         let Some(&mother) = mothers.get(&all[i].life.mother) else { continue };
         if all[mother].pos.distance(all[i].pos) > NURSES {
             continue;
         }
-        let milk = all[i].kind.species().yields.milk;
-        // What makes both as full.
-        let gets = ((all[mother].food - all[i].food) * milk / (1.0 + milk)).clamp(0.0, needs(all[i]));
+        let kind = all[i].kind;
+        let gets = nursed(kind, all[mother].food, all[i].food);
         all[i].food += gets;
-        all[mother].food -= gets / milk;
+        all[mother].food -= gets / kind.species().yields.milk;
     }
 }
 
@@ -446,6 +449,7 @@ mod tests {
         assert!((mother - cub).abs() < 1e-6, "{mother} {cub}");
         assert_eq!(after(Kind::Deer, [0.3, 0.4], 2.0, false), [0.3, 0.4], "she has less");
         assert_eq!(after(Kind::Deer, [0.9, 0.4], NURSES + 1.0, false), [0.9, 0.4], "she's too far off");
+        assert_eq!(after(Kind::Bear, [0.85, 0.6], 2.0, false), [0.85, 0.6], "she needs that to hibernate");
         assert_eq!(after(Kind::Bear, [0.9, 0.7], 2.0, true), [0.9, 0.7], "she hibernates");
     }
 
