@@ -2,15 +2,21 @@
 //! heat, the smoke in rooms and past racks, what animals fear, what calms bees, and how they're drawn.
 
 use crate::engines::Engine;
-use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
+use crate::heat::{FIRE_HEAT, TORCH_HEAT, Warm, lets_air_by};
 use crate::paths::center;
 use crate::shape::torch_pose;
 use crate::torches::TorchKind;
 use crate::torus::off;
 use crate::trains::ENGINE;
-use crate::{Block, FADES, Point, Sim, World};
+use crate::{Block, FADES, Item, Point, Sim, World};
 use glam::{IVec3, Vec3};
 use taiga_matter::embers;
+
+/// How much heat an ember lantern gives off, per second, for as long as it's there: a lot less than a campfire, but it needs no
+/// wood.
+const EMBER_HEAT: f32 = 3.0 * TORCH_HEAT;
+/// How high over their feet someone holds a torch or a lantern: up next to the head.
+const HELD: f32 = 1.5;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Burns {
@@ -21,6 +27,8 @@ pub enum Burns {
     Torch(TorchKind),
     /// In someone's hand.
     Held(TorchKind),
+    /// An ember lantern, placed or in someone's hand. It's as strong as ever.
+    Lantern,
 }
 
 /// Something that burns, or a campfire that's down to coals.
@@ -46,9 +54,9 @@ pub struct Fire {
 }
 
 impl Fire {
-    /// Whether it's more than a torch or a candle.
+    /// Whether it's more than a torch, a candle or a lantern.
     pub(crate) fn is_big(&self) -> bool {
-        !matches!(self.what, Burns::Torch(_) | Burns::Held(_))
+        !matches!(self.what, Burns::Torch(_) | Burns::Held(_) | Burns::Lantern)
     }
 
     /// Whether wolves and bears stay away from it. The flame of a candle is too small, and coals have none.
@@ -97,7 +105,7 @@ impl Sim {
         let campfires = self.fires.keys().map(|&p| self.campfire(p));
         let engines =
             self.engines.iter().filter(|(_, engine)| engine.burns()).map(|(&p, engine)| self.engine(p, engine));
-        campfires.chain(engines).chain(self.locomotives()).chain(self.all_torches())
+        campfires.chain(engines).chain(self.locomotives()).chain(self.all_torches()).chain(self.lanterns())
     }
 
     /// One that smokes from its own cell, and has its flames in the middle of that.
@@ -185,12 +193,22 @@ impl Sim {
             let feet = someone.player.pos;
             let lit = TorchKind::ALL.into_iter().map(move |kind| (kind, someone.inventory.flame(kind)));
             lit.filter(|(_, flames)| *flames > 0.0).map(move |(kind, flames)| {
-                // Held up next to the head.
-                let at = feet + Vec3::Y * 1.5;
+                let at = feet + Vec3::Y * HELD;
                 Fire { bottom: feet, ..of(Burns::Held(kind), kind, someone.player.head(), at, flames) }
             })
         });
         placed.chain(on_tables).chain(held)
+    }
+
+    /// Ember lanterns. They don't smoke.
+    fn lanterns(&self) -> impl Iterator<Item = Fire> {
+        let one = |pos| Fire { heat: EMBER_HEAT, ..Self::fire_in(Burns::Lantern, pos) };
+        let held = self.those_up().filter(|who| who.inventory.holds(Item::Block(Block::EmberLantern)));
+        let held = held.map(move |who| {
+            let feet = who.player.pos;
+            Fire { bottom: feet, at: feet + Vec3::Y * HELD, ..one(who.player.head()) }
+        });
+        self.world.embers.iter().map(move |&p| one(p)).chain(held)
     }
 }
 
@@ -200,7 +218,7 @@ mod tests {
     use crate::animals::Kind;
     use crate::bellows::{BLOWN, Blow, SETTLES};
     use crate::block::EngineSize;
-    use crate::heat::{PLAYER_HEAT, TORCH_HEAT};
+    use crate::heat::PLAYER_HEAT;
     use crate::sleds::SledKind;
     use crate::torches::Placed;
     use crate::trains::Motor;
@@ -278,6 +296,19 @@ mod tests {
         }
         torch.torches.get_mut(&AT).unwrap().lit = false;
         assert_eq!(torch.all_fires().count(), 0);
+    }
+
+    #[test]
+    fn an_ember_lantern_warms_and_scares_wherever_it_is_without_smoke() {
+        let mut sim = made::sim(1, 1);
+        assert_eq!(sim.all_fires().count(), 0);
+        sim.inventory.add(Item::Block(Block::EmberLantern), 1);
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+        sim.world.set(p, Block::EmberLantern);
+        assert!(sim.all_fires().all(|f| f.scares() && !f.is_big() && f.smoke == 0.0 && f.heat > TORCH_HEAT));
+        assert_eq!((sim.all_fires().count(), sim.all_fires().filter(|f| f.pos == p).count()), (2, 1));
+        sim.world.set(p, Block::Air);
+        assert_eq!(sim.all_fires().count(), 1);
     }
 
     #[test]

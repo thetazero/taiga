@@ -1050,7 +1050,7 @@ pub const AXLE: f32 = 0.25;
 pub const THIN_LOG: f32 = 6.0 / 16.0;
 
 /// How bright an ember lantern is, where a fire is 1.
-pub const EMBER_GLOW: f32 = 0.7;
+const EMBER_GLOW: f32 = 0.7;
 
 /// How many miners still have their helmet, 0 to 1. There's no end to miners, so there's none to helmets either.
 pub const HELMETS: f32 = 0.01;

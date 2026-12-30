@@ -6,7 +6,7 @@
 //! All places are counted from the middle of the volcano, along x and z. What's in one is only blocks, like all of the land: a
 //! smith rises from each heap of ashes, and new ones come from the ember heart, see `sim/src/hearts.rs`.
 
-use crate::blocks::{Blocks, square, stairs_up};
+use crate::blocks::{Blocks, side_of, square, stairs_up};
 use crate::generate::{WATER_LEVEL, bare_ground};
 use crate::volcanoes::{self, LAVA, Volcano};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
@@ -105,7 +105,7 @@ struct Room {
 impl Room {
     /// A cell on its floor, so far in and so far to the side of the middle.
     fn at(&self, far: i32, aside: i32) -> IVec3 {
-        self.from + self.way * far + IVec3::new(-self.way.z, 0, self.way.x) * aside
+        self.from + self.way * far + side_of(self.way) * aside
     }
 }
 
@@ -252,7 +252,7 @@ impl Plan {
     /// From the top of the gallery straight out of the mountain. Returns where to stand in front of it.
     fn dig_gate(&mut self) -> IVec3 {
         let (way, from) = (self.way(0), self.side(0) - self.way(0));
-        let aside = IVec3::new(-way.z, 0, way.x);
+        let aside = side_of(way);
         let is_out = |plan: &Self, n: i32| {
             (-2..=2).all(|side| plan.ground((from + way * n + aside * side).xz()) < from.y + HIGH)
         };
@@ -388,7 +388,7 @@ impl Plan {
             self.blocks.set(p, if is_inside { Block::Air } else { Block::BasaltBricks });
         }
         // The way there, and through its wall.
-        let aside = IVec3::new(-way.z, 0, way.x);
+        let aside = side_of(way);
         for (n, side) in (-2..lead).flat_map(|n| (-1..=1).map(move |side| (n, side))) {
             let p = from + way * n + aside * side;
             let is_new = !self.blocks.is_air(p);
@@ -419,7 +419,7 @@ impl Plan {
     fn build_island(&mut self) -> IVec3 {
         let (lava, floor) = (WATER_LEVEL + LAVA, self.bottom);
         let way = self.way(self.quarters);
-        let aside = IVec3::new(-way.z, 0, way.x);
+        let aside = side_of(way);
         for (at, far) in Self::ring(0.0, ISLAND) {
             for y in lava - 6..=floor {
                 let is_rim = far > ISLAND - 1.2;

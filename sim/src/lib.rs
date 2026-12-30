@@ -905,7 +905,7 @@ impl Sim {
             Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow, waits: !is_turn }
         });
         let colds = self.animals.all.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));
-        let fires = self.all_fires().map(Warm::from).chain(self.embers());
+        let fires = self.all_fires().map(Warm::from);
         players.chain(fires).chain(animals).chain(colds).filter(|w| w.heat != 0.0)
     }
 

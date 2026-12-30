@@ -7,11 +7,11 @@
 use crate::animals::Animal;
 use crate::chunk::{Chunk, ChunkPos};
 use crate::jobs::Job;
-use crate::lava::SIDES;
 use crate::noise::hash01;
 use crate::torus::off;
 use crate::{Block, Material, Point, Sim, Sound, World};
 use glam::IVec3;
+use taiga_matter::SIDES;
 
 /// Over this, in degrees, it goes dark, and under this it wakes again. A campfire right next to it does it in a few minutes, and two
 /// sooner.

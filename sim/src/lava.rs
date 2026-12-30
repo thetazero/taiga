@@ -3,17 +3,12 @@
 
 use crate::chunk::{Chunk, ChunkPos};
 use crate::generate::WATER_LEVEL;
-use crate::heat::Warm;
 use crate::land::{Afar, Land};
-use crate::torches::TORCH_HEAT;
 use crate::torus::near;
-use crate::{Block, Item, Point, Sim, World, volcanoes};
+use crate::{Block, Point, Sim, World, volcanoes};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
-
-/// How much heat an ember lantern gives off, per second, for as long as it's there: a lot less than a campfire, but it needs no
-/// wood.
-const EMBER_HEAT: f32 = 3.0 * TORCH_HEAT;
+use taiga_matter::SIDES;
 
 /// How far off a plume is seen, in blocks.
 const PLUMES_SEEN: f32 = 1600.0;
@@ -43,8 +38,6 @@ pub(crate) fn plumes(land: &Land, from: Point) -> Vec<Plume> {
         .filter(|plume| is_there(land.seen(plume.at.x, plume.at.z)))
         .collect()
 }
-
-pub(crate) const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
 
 impl World {
     /// A block was put somewhere: if it's lava by something wet, or the other way around, the lava cools.
@@ -80,21 +73,6 @@ impl World {
 }
 
 impl Sim {
-    /// Ember lanterns, placed or in someone's hand. They don't smoke.
-    pub(crate) fn embers(&self) -> impl Iterator<Item = Warm> {
-        let warm = |pos: IVec3, at: Point| Warm {
-            pos,
-            heat: EMBER_HEAT,
-            flame: Some(at),
-            smoke: 0.0,
-            in_burrow: false,
-            waits: false,
-        };
-        let placed = self.world.embers.iter().map(move |&p| warm(p, Point::from(p.as_vec3() + 0.5)));
-        let held = self.those_up().filter(|who| who.inventory.holds(Item::Block(Block::EmberLantern)));
-        placed.chain(held.map(move |who| warm(who.player.head(), who.player.pos + glam::Vec3::Y * 1.2)))
-    }
-
     /// What lies in lava is gone.
     pub(crate) fn burn_drops(&mut self) {
         let world = &self.world;
@@ -106,7 +84,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::food::Batch;
-    use crate::{Item, Player, made};
+    use crate::{Item, Player, Target, made};
 
     /// A pool of lava, five wide, in the ground, and the middle of its surface.
     fn pool() -> (Sim, IVec3) {
@@ -160,6 +138,19 @@ mod tests {
     }
 
     #[test]
+    fn blocks_fill_it_in_but_nothing_small_goes_into_it() {
+        let (mut sim, middle) = pool();
+        let target = Target { pos: middle, front: middle + IVec3::Y };
+        sim.player.pos = Point::from((middle + IVec3::X * 3).as_vec3() + 0.5) + glam::Vec3::Y * 0.5;
+        for block in [Block::Torch, Block::Stone] {
+            sim.inventory.add(Item::Block(block), 1);
+            sim.place(block, target);
+            assert_eq!(sim.world.at(middle) == Some(block), block == Block::Stone, "{block:?}");
+        }
+        assert_eq!(sim.world.at(middle + IVec3::Y), Some(Block::Air));
+    }
+
+    #[test]
     fn nothing_finds_a_place_to_stand_in_it() {
         let (sim, middle) = pool();
         assert_eq!(sim.world.place_to_stand(Point::from(middle.as_vec3() + 0.5)), None);
@@ -171,20 +162,6 @@ mod tests {
         let land = Land::new(1);
         let told = |z: i32| plumes(&land, Point::from(IVec3::new(first.x, 60, first.y + z).as_vec3())).len();
         assert_eq!((told(-1000), told(-3000)), (1, 0));
-    }
-
-    #[test]
-    fn an_ember_lantern_warms_wherever_it_is_without_smoke() {
-        let mut sim = made::sim(1, 1);
-        let lantern = Item::Block(Block::EmberLantern);
-        assert_eq!(sim.embers().count(), 0);
-        sim.inventory.add(lantern, 1);
-        assert!(sim.inventory.holds(lantern) && sim.embers().count() == 1);
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
-        sim.world.set(p, Block::EmberLantern);
-        assert!(sim.embers().any(|warm| warm.pos == p) && sim.embers().all(|w| w.smoke == 0.0 && w.heat > 0.0));
-        sim.world.set(p, Block::Air);
-        assert_eq!(sim.embers().count(), 1);
     }
 
     #[test]
