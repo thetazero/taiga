@@ -232,6 +232,21 @@ mod tests {
     }
 
     #[test]
+    fn nothing_in_a_forge_comes_down() {
+        let middle = crate::volcanoes::all(1)[0].middle;
+        let mut world = World::new(1, 3);
+        // All of it is within 5 chunks of the middle, and those around a column are loaded with it.
+        let places = || (-2..=2).flat_map(|x| (-2..=2).map(move |z| (middle.x + 40 * x, middle.y + 40 * z)));
+        places().for_each(|(x, z)| drop(world.prepare(x, z)));
+        for pos in ChunkPos::of_block(middle.x, middle.y).within(5) {
+            let failing = world.failing(pos);
+            let what = |p: &IVec3| (*p, world.at(*p));
+            let all: Vec<_> = failing.floating.iter().chain(&failing.too_far).map(what).take(8).collect();
+            assert!(all.is_empty(), "{all:?}");
+        }
+    }
+
+    #[test]
     fn a_pale_heart_stays_up_by_itself_and_holds_what_is_on_it() {
         let mut world = with_pole(Block::Stone);
         let up = BASE + IVec3::Y * 4;
