@@ -158,7 +158,7 @@ pub(crate) const RESTLESS: f32 = 0.25;
 const ASLEEP_HEARS: f32 = 0.5;
 const BURROW_HEARS: f32 = 0.25;
 /// How far off rats smell food that's stored or lies around, in blocks.
-const SMELLS_FOOD: f32 = 20.0;
+pub(crate) const SMELLS_FOOD: f32 = 20.0;
 /// About how long one takes to eat a piece, in seconds, and from how far off it eats.
 const EATS_FOOD: f32 = 6.0;
 const FOOD_REACH: f32 = 0.8;
@@ -3648,6 +3648,28 @@ mod tests {
         way.iter().skip(1).for_each(|&p| sim.world.set(p, Block::Air));
         sim.animals.burrows.push(crate::burrows::Burrow::new(Kind::Rat, way.to_vec()));
         way[0]
+    }
+
+    #[test]
+    fn a_rat_digs_out_of_a_cellar() {
+        let (mut sim, middle) = garden();
+        let cells = |y: std::ops::Range<i32>, far: i32| {
+            let flat = (-far..=far).flat_map(move |x| (-far..=far).map(move |z| (x, z)));
+            flat.flat_map(move |(x, z)| y.clone().map(move |y| middle + IVec3::new(x, y, z)))
+        };
+        // 3 blocks high, with 3 of ground over it.
+        cells(-8..0, 7).for_each(|p| sim.world.set(p, Block::Dirt));
+        cells(-6..-3, 1).for_each(|p| sim.world.set(p, Block::Air));
+        cells(0..1, 7).for_each(|p| sim.world.set(p, Block::Air));
+        let mut rat = Animal::at(Kind::Rat, paths::center(middle - IVec3::Y * 6));
+        let gets_out = (0..60 * 60).any(|_| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            let wanted = sim.dig_out_of_pen(&mut rat).unwrap_or(Vec3::ZERO);
+            rat.step(&sim.world, wanted, rat.hops);
+            rat.pos.y > middle.y as f32 - 0.1
+        });
+        assert!(gets_out, "{:?}", rat.pos - paths::center(middle));
     }
 
     #[test]

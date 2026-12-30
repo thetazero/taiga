@@ -6,7 +6,7 @@
 //! and only go down in it where there's no room over it, or if that's where what they want is. Only those that can't walk
 //! somewhere look at the blocks around them, for where to dig.
 
-use crate::animals::{Animal, DECIDES, Kind, RAIDS, SWIMS};
+use crate::animals::{Animal, DECIDES, Kind, RAIDS, SMELLS_FOOD, SWIMS};
 use crate::body::{GAP, STEP, cells_between, columns_between};
 use crate::digging::Claws;
 use crate::footing::{self, Spot, Treads, fits};
@@ -62,6 +62,8 @@ const PEN: usize = 100;
 const ROOMY: usize = 8;
 /// How far off a rat looks for the other side of what shuts it in, in blocks.
 const BEYOND: i32 = 8;
+/// And how far up or down, as it may be in a cellar: as far off as it smells food there.
+const BEYOND_UP: i32 = SMELLS_FOOD as i32;
 /// How far down they go at once, in blocks.
 pub(crate) const DOWN: i32 = 4;
 /// How much worse than land most find water, in tenths of blocks.
@@ -958,7 +960,7 @@ impl World {
         let is_level = |spot: &&Spot| spot.height() == spot.y() as f32;
         let level = |p: IVec3| treads.column(p.x, p.z).iter().filter(is_level).map(move |spot| p.with_y(spot.y()));
         let spots = columns.flat_map(level);
-        let near = spots.filter(|p| (p.y - here.y).abs() <= DOWN);
+        let near = spots.filter(|p| (p.y - here.y).abs() <= BEYOND_UP);
         let spots: Vec<_> = near.filter_map(|p| Some((p, treads.area(p)?))).filter(|(_, a)| !pen.contains(a)).collect();
         let (shut, _) = self.shut_in(gait, spots.iter().map(|spot| spot.1), MOST_AREAS);
         spots.into_iter().filter(|(_, area)| !shut.contains(area)).map(|(p, _)| p).collect()
