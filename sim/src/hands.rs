@@ -2014,7 +2014,7 @@ mod tests {
         let mut sim = looking_at(Block::Stone);
         let on = sim.target().unwrap().pos;
         let top = Target { pos: on, front: on + IVec3::Y };
-        sim.inventory.add(copper, 14);
+        sim.inventory.add(copper, u32::from(MOST_INGOTS) + 2);
         sim.inventory.add(iron, 1);
         let one = copper.places().unwrap();
         sim.place(one, top);
@@ -2022,7 +2022,7 @@ mod tests {
         let stack = Target { pos: top.front, front: top.front + IVec3::Y };
         sim.place(iron.places().unwrap(), stack);
         assert_eq!((sim.world.at(top.front), sim.inventory.count(iron)), (Some(one), 1));
-        (0..13).for_each(|_| sim.place(one, stack));
+        (0..=MOST_INGOTS).for_each(|_| sim.place(one, stack));
         assert_eq!(sim.world.at(top.front), Block::of_ingots(Metal::Copper, MOST_INGOTS));
         assert_eq!((sim.world.at(stack.front), sim.inventory.count(copper)), (Some(Block::Air), 2), "it's full");
     }

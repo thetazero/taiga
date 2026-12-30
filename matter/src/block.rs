@@ -890,8 +890,6 @@ blocks! {
     CopperIngots8 = "stack of 8 copper ingots",
     CopperIngots9 = "stack of 9 copper ingots",
     CopperIngots10 = "stack of 10 copper ingots",
-    CopperIngots11 = "stack of 11 copper ingots",
-    CopperIngots12 = "stack of 12 copper ingots",
     IronIngots1 = "stack of 1 iron ingot",
     IronIngots2 = "stack of 2 iron ingots",
     IronIngots3 = "stack of 3 iron ingots",
@@ -902,8 +900,6 @@ blocks! {
     IronIngots8 = "stack of 8 iron ingots",
     IronIngots9 = "stack of 9 iron ingots",
     IronIngots10 = "stack of 10 iron ingots",
-    IronIngots11 = "stack of 11 iron ingots",
-    IronIngots12 = "stack of 12 iron ingots",
     SteelIngots1 = "stack of 1 steel ingot",
     SteelIngots2 = "stack of 2 steel ingots",
     SteelIngots3 = "stack of 3 steel ingots",
@@ -914,8 +910,6 @@ blocks! {
     SteelIngots8 = "stack of 8 steel ingots",
     SteelIngots9 = "stack of 9 steel ingots",
     SteelIngots10 = "stack of 10 steel ingots",
-    SteelIngots11 = "stack of 11 steel ingots",
-    SteelIngots12 = "stack of 12 steel ingots",
 }
 
 // By number. Derived code would match on each block, which takes long to compile.
