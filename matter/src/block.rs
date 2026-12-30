@@ -1566,7 +1566,7 @@ impl Block {
         matches!(self.in_spruce(), Block::Chest | Block::StoneChest | Block::OldChest)
     }
 
-    /// Whether it's a crate or a chest of stone. Rats can't get into those, and they're too heavy for sleds and boats.
+    /// Whether it's a crate or a chest of stone. Rats can't get into those, and they don't go on sleds or in boats.
     pub fn is_stone_store(self) -> bool {
         matches!(self, Block::StoneCrate | Block::StoneChest | Block::OldChest)
     }

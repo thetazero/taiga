@@ -95,18 +95,19 @@ fn take_rope(sim: &mut Sim) {
 }
 
 #[test]
-fn full_crates_are_loaded_and_unloaded() {
-    let (mut sim, middle) = flat(Some(Block::of_snow(2)));
+fn a_full_crate_breaks_as_it_is_taken_off() {
+    let (mut sim, _) = flat(Some(Block::of_snow(2)));
     place(&mut sim);
-    let p = middle + IVec3::new(2, 0, 7);
-    sim.world.set(p, Block::Crate);
+    sim.inventory.add(CRATE, 1);
+    hold_slot(&mut sim, Some(CRATE));
+    look_at_frame(&mut sim);
+    click(&mut sim);
+    let i = sim.sleds[0].crates.iter().position(Option::is_some).expect("there's one");
+    let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * sim.sleds[0].crate_at(i);
     sim.inventory.add(LOG, 9);
     hold_slot(&mut sim, Some(LOG));
-    sim.player.look_at(p.as_vec3() + 0.5);
+    sim.player.look_at(at + Vec3::Y * 0.6);
     click(&mut sim);
-    assert_eq!(sim.crates[&p].pile.count(), 9);
-    dig(&mut sim, 120);
-    assert_eq!((sim.world.at(p), sim.crates.len()), (Some(Block::Air), 0));
     let on_sled = |sim: &Sim| sim.sleds[0].crates.iter().flatten().filter_map(|l| l.stored.clone()).collect::<Vec<_>>();
     assert_eq!(on_sled(&sim)[0].pile.count(), 9);
 
@@ -120,13 +121,12 @@ fn full_crates_are_loaded_and_unloaded() {
     take_rope(&mut sim);
     dig(&mut sim, 120);
     assert_eq!(sim.sleds.len(), 1);
-    let i = sim.sleds[0].crates.iter().position(Option::is_some).expect("there's one");
     let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * sim.sleds[0].crate_at(i);
     sim.player.look_at(at + Vec3::Y * 0.5);
-    dig(&mut sim, 300);
-    let (&p, stored) = sim.crates.iter().next().expect("it's on the ground");
-    assert_eq!((sim.world.at(p), stored.pile.count()), (Some(Block::Crate), 9));
-    assert!(sim.drops.is_empty() && on_sled(&sim).is_empty());
+    dig(&mut sim, 60);
+    let had = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+    assert_eq!([LOG, CRATE].map(|item| had(item) + sim.inventory.count(item)), [9, 1]);
+    assert!(sim.crates.is_empty() && sim.sleds[0].crates.iter().all(Option::is_none));
 
     look_at_frame(&mut sim);
     dig(&mut sim, 60);
