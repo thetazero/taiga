@@ -99,8 +99,13 @@ impl Animal {
     fn from_bones(p: IVec3) -> Self {
         let pos = Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         let mut skeleton = Self::at(Kind::Skeleton, pos);
-        (skeleton.stands, skeleton.until_turn) = (0.0, WAITS);
+        skeleton.begin_to_rise();
         skeleton
+    }
+
+    /// Have it be only bones, that are about to rise.
+    pub(crate) fn begin_to_rise(&mut self) {
+        (self.stands, self.until_turn) = (0.0, WAITS);
     }
 }
 
@@ -322,6 +327,16 @@ mod tests {
     fn who_walks_by_wakes_them_and_who_sneaks_does_not() {
         assert!(wakes(6.0, WALK_NOISE) && wakes(10.0, RUN_NOISE) && !wakes(4.0, WALK_NOISE * 0.5));
         assert!(!wakes(16.0, RUN_NOISE), "not those in the next room");
+    }
+
+    #[test]
+    fn one_that_was_saved_while_it_rose_goes_on_from_its_bones() {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        sim.rise_from(sim.player.pos.floor().as_ivec3() + IVec3::X * 3);
+        let again = Sim::load(&sim.save(), 1).unwrap();
+        let stands: Vec<_> = again.animals.all.iter().filter(|a| a.kind == Kind::Skeleton).map(|a| a.stands).collect();
+        assert_eq!(stands, [0.0], "or it would stand up through what's over it");
     }
 
     #[test]
