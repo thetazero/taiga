@@ -3,12 +3,13 @@
 
 use super::{Aim, Gait, Ground, MOST, MOST_AROUND, Reach, center, fits};
 use crate::animals::{Animal, FINDS_NOTHING};
-use crate::ecology::HUNGRY;
 use crate::forage::{FINDS, FINDS_UP};
 use crate::places::PlaceSet;
 use crate::{FLAT_SIDES, Point, Sim, TICK_RATE, World};
 use glam::{IVec3, Vec3};
 
+/// How well fed one is that stays on its ledge. Below that, they eat all that they can, also bark.
+const STAYS: f32 = 0.6;
 /// How fast one walks around a ledge, and off it.
 const WALKS: f32 = 1.2;
 /// After how many ticks it gives up on getting somewhere there. That's time for over 300 blocks.
@@ -62,7 +63,7 @@ impl Sim {
     /// An animal found no food where it is. If it's hungry, and can't walk away from this land, it sets off to look on the
     /// rest of it, or jumps off once it has looked everywhere.
     pub(crate) fn look_off_ledge(&self, animal: &mut Animal) {
-        if animal.food >= HUNGRY || animal.pull.is_some() || animal.is_in_the_air() {
+        if animal.food >= STAYS || animal.pull.is_some() || animal.is_in_the_air() {
             return;
         }
         let (world, gait) = (&self.world, animal.gait());
@@ -87,7 +88,9 @@ impl Sim {
 
     /// An animal goes on around the ledge that it's stuck on, or off that, if it is: how it moves.
     pub(crate) fn leave_ledge(&self, animal: &mut Animal) -> Option<Vec3> {
-        let goes_on = animal.pull.is_none() && animal.is_on_time(Aim::Ledge, self.ticks, GIVES_UP);
+        // Someone may have fed it since.
+        let is_off = animal.food < STAYS && animal.pull.is_none();
+        let goes_on = is_off && animal.is_on_time(Aim::Ledge, self.ticks, GIVES_UP);
         goes_on.then(|| animal.walk(&self.world, WALKS))
     }
 
@@ -149,7 +152,9 @@ mod tests {
             let mut animal = hungry(kind, middle - IVec3::X);
             let to = sets_off(&sim, &mut animal, middle).expect("it's stuck");
             assert_eq!((to.x, to.y), (3, -16), "{kind:?}");
-            animal.food = 0.8;
+            assert!(sim.leave_ledge(&mut animal).is_some());
+            animal.food = 0.7;
+            assert_eq!(sim.leave_ledge(&mut animal), None, "it was fed on its way");
             assert_eq!(sets_off(&sim, &mut animal, middle), None, "a fed one may stay");
         }
     }
