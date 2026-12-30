@@ -83,11 +83,6 @@ impl Inventory {
         self.holds
     }
 
-    /// How full the open chest is by weight, 0 to 1.
-    pub fn chest_filled(&self) -> f32 {
-        self.chest().map_or(0.0, |chest| (chest.weight() / chest.holds).min(1.0))
-    }
-
     /// What's in a slot, which can be the open chest's.
     pub fn at(&self, slot: usize) -> Option<(Item, u32)> {
         match slot.checked_sub(CHEST_FROM) {

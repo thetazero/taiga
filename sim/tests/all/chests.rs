@@ -77,7 +77,10 @@ fn the_cursor_moves_things_in_and_out() {
     sim.world.set(p, Block::StoneChest);
     let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == PLANKS)).expect("they're back");
     send(&mut sim, slot);
-    assert_eq!((in_chest(&sim, p, 29), sim.inventory_and_chest().chest_filled()), (Some((PLANKS, 12)), 1.0));
+    assert_eq!(in_chest(&sim, p, 29), Some((PLANKS, 12)));
+    let inventory = sim.inventory_and_chest();
+    let chest = inventory.chest().expect("it's open");
+    assert_eq!(chest.weight(), chest.capacity());
 }
 
 #[test]
