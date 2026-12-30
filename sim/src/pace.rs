@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 const LEAST: Duration = Duration::from_millis(2);
 /// The usual is an average, in which the last one counts for one in so many.
 const LAST_COUNTS: u32 = 8;
+/// Whatever takes longer counts as this, about a tick: if the machine stalls once, chunks don't wait for seconds after it.
+const MOST: Duration = Duration::from_millis(16);
 
 #[derive(Default)]
 pub(crate) struct Pace {
@@ -50,7 +52,7 @@ impl Pace {
     /// One caught up, which took so long.
     pub fn add(&mut self, took: Duration) {
         self.chunk = usual(self.chunk, took);
-        self.owed = took;
+        self.owed = took.min(MOST);
     }
 
     /// That's all for this tick.
@@ -60,7 +62,7 @@ impl Pace {
 }
 
 fn usual(before: Duration, last: Duration) -> Duration {
-    (before * (LAST_COUNTS - 1) + last) / LAST_COUNTS
+    (before * (LAST_COUNTS - 1) + last.min(MOST)) / LAST_COUNTS
 }
 
 #[cfg(test)]
@@ -96,10 +98,13 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_chunk_does_not_keep_others_waiting_once_there_is_time() {
+    fn after_a_stall_chunks_go_on_as_soon_as_there_is_time() {
         let mut pace = busy();
-        pace.add(ms(40));
-        assert!(!pace.fits(ms(10)) && pace.fits(ms(16)));
+        pace.add(ms(500));
+        assert!(!pace.fits(ms(10)) && pace.fits(ms(12)));
+        // Nor do they wait for long without any.
+        (0..MOST.div_duration_f32(LEAST) as u32).for_each(|_| pace.end());
+        assert!(pace.fits(Duration::ZERO));
     }
 
     #[test]
