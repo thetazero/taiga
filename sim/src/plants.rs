@@ -7,11 +7,16 @@ use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::warmth;
 use crate::{Block, DAY, World};
 use glam::IVec3;
+pub(crate) use taiga_matter::shade::*;
 
 /// How many degrees over where it stops growing a plant grows as fast as it can.
 const WARM: f32 = 2.0;
 /// How many degrees under that is a hard frost for it, and for how many seconds it has to last.
 const FROST: f32 = 3.0;
+/// How cold tilled soil is when it freezes, in °C: when it's a hard frost for crops. It only thaws once it's warmer than that,
+/// or it would change back and forth.
+const SOIL_FREEZES: f32 = BARLEY.stops - FROST;
+const SOIL_THAWS: f32 = SOIL_FREEZES + 1.0;
 pub const FREEZES: f32 = 2.0 / 24.0 * DAY as f32;
 
 /// The daylight that a plant needs.
@@ -56,8 +61,6 @@ pub(crate) const FUNGI: Needs = needs(crate::regions::GROWS_BACK_BELOW, HARDY, L
 pub(crate) const MOSS: Needs = needs(2.0, HARDY, Light::Shade);
 /// What comes back on what stays.
 pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.0, 0.25));
-/// Up to how much open sky around it a bush is in deep shade, where it dies: see `Bush::next`.
-const DEEP_SHADE: f32 = 0.2;
 /// How bushes come up.
 pub(crate) const BUSH: Needs = needs(12.0, HARDY, Light::Sky(0.6, 0.9));
 /// How many warm days it takes a young bush until it can have berries: about a year where the player starts.
@@ -72,10 +75,12 @@ pub(crate) const BARK: Needs = needs(4.0, HARDY, Light::Shade);
 /// As fast as they grow back far away.
 pub(crate) const CONES: Needs = needs(crate::regions::GROWS_BACK, HARDY, Light::Shade);
 /// It takes two of those years.
-pub(crate) const TREE: Needs = needs(24.0, HARDY, Light::Sky(0.45, 0.75));
+pub(crate) const TREE: Needs = needs(taiga_chunks::growing::TREE_DAYS, HARDY, Light::Sky(0.45, 0.75));
 pub(crate) const TURNIP: Needs = crop(1.5);
 pub(crate) const BARLEY: Needs = crop(2.0);
 pub(crate) const CABBAGE: Needs = crop(2.5);
+/// How much faster crops grow where a bone was used on the soil.
+pub(crate) const FERTILIZED: f32 = 1.5;
 
 const fn crop(days: f32) -> Needs {
     needs(days, 0.0, Light::Sky(0.0, 0.75))
@@ -98,7 +103,12 @@ impl Needs {
         self.where_warmer(warmth(p.as_vec3().into()))
     }
 
-    /// The same, by how much warmer it usually is there than where the player starts.
+    /// The same, for a crop in soil that's fertilized, or isn't.
+    pub fn fertilized(&self, is_fertilized: bool) -> Needs {
+        Needs { days: self.days / if is_fertilized { FERTILIZED } else { 1.0 }, ..*self }
+    }
+
+    /// What it needs, by how much warmer it usually is there than where the player starts.
     fn where_warmer(&self, warmer: f32) -> Needs {
         let is_wild = self.stops == HARDY;
         Needs { stops: self.stops + if is_wild { HARDIER * warmer.min(0.0) } else { 0.0 }, ..*self }
@@ -138,12 +148,13 @@ impl Growth {
         self.chill >= FREEZES
     }
 
-    /// Let some seconds pass, in which the soil was this warm.
-    pub(crate) fn pass(&mut self, needs: &Needs, soil: f32, sky: Option<f32>, fit: f32, seconds: f32) {
+    /// Let some seconds pass, in which the soil was this warm, and frozen or not.
+    pub(crate) fn pass(&mut self, needs: &Needs, soil: (f32, bool), sky: Option<f32>, fit: f32, seconds: f32) {
         if self.is_dead() {
             return;
         }
-        if needs.is_frost(soil) {
+        let (soil, is_frozen) = soil;
+        if is_frozen {
             self.chill = (self.chill + seconds).min(FREEZES);
             return;
         }
@@ -153,13 +164,10 @@ impl Growth {
     }
 }
 
-/// Whether it's too dark for bushes, given how much of the sky is open around a place, or `None` under a roof.
-pub(crate) fn is_deep_shade(sky: Option<f32>) -> bool {
-    sky.is_none_or(|open| open <= DEEP_SHADE)
+/// Whether tilled soil that's this warm is frozen, if it was or wasn't before.
+pub(crate) fn is_soil_frozen(soil: f32, was: bool) -> bool {
+    soil < if was { SOIL_THAWS } else { SOIL_FREEZES }
 }
-
-/// How far around a plant trees shade it, in blocks.
-const SHADED_FROM: i32 = 3;
 
 /// The highest leaves in each column of some land, to look up how much light many plants get.
 pub(crate) struct Canopy {
@@ -192,18 +200,6 @@ impl Canopy {
     }
 }
 
-/// The same, given how high up the highest leaves in each column around it are.
-pub(crate) fn open_sky(p: IVec3, leaves: &dyn Fn(i32, i32) -> i32) -> f32 {
-    let reach = -SHADED_FROM..=SHADED_FROM;
-    let around = reach.clone().flat_map(|x| reach.clone().map(move |z| (x, z)));
-    let (mut open, mut all) = (0, 0);
-    for (x, z) in around.filter(|(x, z)| x * x + z * z <= SHADED_FROM * SHADED_FROM) {
-        all += 1;
-        open += i32::from(leaves(p.x + x, p.z + z) <= p.y);
-    }
-    open as f32 / all as f32
-}
-
 impl World {
     /// Whether a roof keeps daylight from a plant, or the sun from the land. Only what's right over it is one: a house beside it
     /// doesn't matter, so that crops grow in a small greenhouse too. Loose snow isn't one: it's gone before things grow, though
@@ -217,7 +213,8 @@ impl World {
         self.is_under(p, |b| !b.lets_daylight_by())
     }
 
-    fn is_under(&self, p: IVec3, is_it: impl Fn(Block) -> bool) -> bool {
+    /// Whether there's such a block anywhere over a cell.
+    pub(crate) fn is_under(&self, p: IVec3, is_it: impl Fn(Block) -> bool) -> bool {
         let column = self.chunk(ChunkPos::of_block(p.x, p.z)).map(|chunk| chunk.under_sky(p.x, p.z));
         let from = (p.y + 1).clamp(0, HEIGHT) as usize;
         column.is_some_and(|column| column.iter().skip(from).any(|&b| is_it(b)))
@@ -256,7 +253,7 @@ mod tests {
 
     fn after(needs: Needs, soil: f32, sky: Option<f32>, days: f32) -> Growth {
         let mut growth = Growth::default();
-        (0..100).for_each(|_| growth.pass(&needs, soil, sky, 1.0, days * DAY as f32 / 100.0));
+        (0..100).for_each(|_| growth.pass(&needs, (soil, needs.is_frost(soil)), sky, 1.0, days * DAY as f32 / 100.0));
         growth
     }
 
@@ -296,7 +293,7 @@ mod tests {
         assert!(after(BARLEY, 5.0, OPEN, 2.01).grown >= 1.0);
         let mut frozen = after(BARLEY, -4.0, OPEN, 0.1);
         assert!(frozen.is_dead());
-        frozen.pass(&BARLEY, 9.0, OPEN, 1.0, DAY as f32);
+        frozen.pass(&BARLEY, (9.0, false), OPEN, 1.0, DAY as f32);
         assert!(frozen.is_dead() && frozen.grown == 0.0);
     }
 

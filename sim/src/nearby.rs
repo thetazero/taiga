@@ -7,6 +7,7 @@ use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
+use taiga_chunks::msgpack;
 
 /// What they're told at. Routers don't pass it on. Tests have their own, and stay on this computer, or their worlds would
 /// show up in real games, and a firewall could be in the way.
@@ -98,7 +99,7 @@ impl Lookout {
 }
 
 fn hear(found: &mut Vec<(Nearby, Instant)>, bytes: &[u8], from: SocketAddr, now: Instant) {
-    let (Ok(Told(taiga, name, port)), SocketAddr::V4(from)) = (rmp_serde::from_slice(bytes), from) else { return };
+    let (Ok(Told(taiga, name, port)), SocketAddr::V4(from)) = (msgpack::from_slice(bytes), from) else { return };
     if taiga != TAIGA {
         return;
     }

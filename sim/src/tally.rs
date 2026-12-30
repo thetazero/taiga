@@ -75,17 +75,24 @@ impl Why {
         }
     }
 
-    /// Why an animal is dead that wasn't until now, but for one that froze.
-    pub(crate) fn died(animal: &Animal) -> Self {
-        if animal.eaten {
+    /// Why an animal is dead, if it just died. If it wasn't dead already before it got colder, that's why.
+    pub(crate) fn died(animal: &Animal, was_dead: bool) -> Option<Self> {
+        if !animal.is_dead() || animal.dead_for > 0.0 {
+            return None;
+        }
+        Some(if !was_dead {
+            Self::Froze
+        } else if animal.eaten {
             Self::Eaten
+        } else if animal.died_of.is_some() {
+            Self::Killed
         } else if animal.life.is_over(animal.kind) {
             Self::Aged
         } else if animal.food <= 0.0 {
             Self::Starved
         } else {
             Self::Killed
-        }
+        })
     }
 }
 
@@ -103,10 +110,10 @@ impl Tally {
         }
     }
 
-    /// Note one that just died. If it wasn't dead already before it got colder, that's why.
-    pub(crate) fn note_death(&mut self, animal: &Animal, was_dead: bool) {
-        if animal.is_dead() && animal.dead_for == 0.0 && !animal.life.tame {
-            self.note(animal.kind, if was_dead { Why::died(animal) } else { Why::Froze });
+    /// Note one that just died, if it was wild, and nobody had begun to tame it.
+    pub(crate) fn note_death(&mut self, animal: &Animal, why: Why) {
+        if !animal.life.is_kept() {
+            self.note(animal.kind, why);
         }
     }
 
@@ -124,6 +131,7 @@ impl Tally {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::damage::KILLED_BY_PLAYER;
     use crate::young::Life;
     use glam::Vec3;
 
@@ -143,15 +151,22 @@ mod tests {
 
     #[test]
     fn what_they_died_of() {
-        let died = |food: f32, eaten: bool, life: Life| {
+        let dead = |food: f32, eaten: bool, life: Life| {
             let mut hare = Animal::at(Kind::Hare, Vec3::ZERO);
-            (hare.food, hare.eaten, hare.life) = (food, eaten, life);
-            Why::died(&hare)
+            (hare.health, hare.food, hare.eaten, hare.life) = (0.0, food, eaten, life);
+            hare
         };
+        let died = |food: f32, eaten: bool, life: Life| Why::died(&dead(food, eaten, life), true).unwrap();
         let (grown, old) = (Life::default(), Life::aged(Kind::Hare.species().lives));
         assert_eq!(died(0.5, false, grown), Why::Killed);
         assert_eq!(died(0.0, false, grown), Why::Starved);
         assert_eq!(died(0.0, true, grown), Why::Eaten);
         assert_eq!(died(0.5, false, old), Why::Aged);
+        let mut shot = dead(0.0, false, old);
+        assert_eq!(Why::died(&shot, false), Some(Why::Froze));
+        shot.died_of = Some((KILLED_BY_PLAYER, None));
+        assert_eq!(Why::died(&shot, true), Some(Why::Killed), "however old and hungry it was");
+        shot.dead_for = 1.0;
+        assert_eq!(Why::died(&shot, true), None, "it's not news anymore");
     }
 }

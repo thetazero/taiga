@@ -2,13 +2,16 @@
 //! them come too late.
 
 use crate::chat::Chat;
+use crate::gpu_times::{GpuTimes, PARTS};
 use crate::hud::Screen;
+use crate::laps::{self, Frame, Laps, Part, spread};
 use crate::render::{Renderer, open_gpu};
 use crate::settings::{Setting, Settings};
-use crate::{SEED, screenshot};
+use crate::{SEED, app, screenshot, trial};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use taiga_say::say;
 use taiga_sim::chunk::SIZE;
 use taiga_sim::server::Start;
 use taiga_sim::worlds::{self, Saver};
@@ -16,9 +19,6 @@ use taiga_sim::{Action, ChunkPos, Client, DAY, FAR_VIEW, Input, LOAD_RADIUS, Sim
 
 /// How many frames can be on their way to the screen.
 const QUEUED: usize = 2;
-/// How fast the player turns while walking, in radians per second, so that new land keeps coming into view.
-const TURN: f32 = 0.1;
-
 /// In how many frames to look once at how much land is there.
 const LOOKS: usize = 10;
 /// How far apart to look for land in the far view, in blocks.
@@ -44,6 +44,10 @@ pub struct Options {
     rain: bool,
     /// Whether the land is there from the start as far as can be seen, as where someone has been for a while.
     known: bool,
+    /// A server to play on in a window instead.
+    join: Option<String>,
+    /// The key of who plays there.
+    key: Option<PathBuf>,
 }
 
 impl Options {
@@ -62,9 +66,16 @@ impl Options {
             storm: false,
             rain: false,
             known: false,
+            join: None,
+            key: None,
         };
+        let joins = args.iter().any(|arg| arg == "--join");
         for pair in args.chunks(2) {
             let [name, value] = pair else { return None };
+            if !fits(name, joins) {
+                say!("{name} does nothing {} --join", if joins { "with" } else { "without" });
+                return None;
+            }
             match name.as_str() {
                 "--low-graphics" => {
                     let low = value.parse::<bool>().ok()?;
@@ -85,6 +96,8 @@ impl Options {
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--storm" => options.storm = value.parse().ok()?,
                 "--rain" => options.rain = value.parse().ok()?,
+                "--join" => options.join = Some(value.into()),
+                "--key" => options.key = Some(value.into()),
                 "--known" => options.known = value.parse().ok()?,
                 "--fly" => options.flies = Some(value.parse().ok()?),
                 "--walk" => options.walks = value.parse().ok()?,
@@ -95,16 +108,13 @@ impl Options {
     }
 }
 
-/// How long the parts of a frame took.
-#[derive(Clone, Copy, Default)]
-struct Took {
-    client: Duration,
-    update: Duration,
-    draw: Duration,
-    wait: Duration,
-    whole: Duration,
-    /// By how much it missed its turn.
-    late: Duration,
+/// Whether an option does something. How the world is, on a server, is up to that, and a window goes by its screen.
+fn fits(option: &str, joins: bool) -> bool {
+    match option {
+        "--key" => joins,
+        "--save" | "--seed" | "--hour" | "--storm" | "--rain" | "--known" | "--fly" | "--frame-rate" => !joins,
+        _ => true,
+    }
 }
 
 /// How much of the land that should be there is.
@@ -157,7 +167,22 @@ impl There {
 }
 
 pub fn run(options: &Options) {
-    let file = std::env::temp_dir().join(format!("taiga-bench-{}.taiga", std::process::id()));
+    if let Some(address) = &options.join {
+        let trial = trial::Options {
+            address: address.clone(),
+            password: std::env::var("TAIGA_PASSWORD").ok(),
+            key: options.key.clone(),
+            size: options.size,
+            walks: options.walks,
+            warm_up: options.warm_up,
+            seconds: options.seconds,
+        };
+        return app::try_out(trial, options.settings);
+    }
+    // With what's kept next to a world.
+    let folder = std::env::temp_dir().join(format!("taiga-bench-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("couldn't make a folder");
+    let file = folder.join("bench.taiga");
     prepare(options, &file);
     let opened = Instant::now();
     let mut client = Client::start(Start::Load(file.clone()), LOAD_RADIUS, UNNAMED).expect("couldn't start the world");
@@ -166,11 +191,14 @@ pub fn run(options: &Options) {
     let (width, height) = options.size;
     let mut renderer = Renderer::new(device.clone(), queue, &client.world.land, screenshot::FORMAT, width, height);
     renderer.settings = options.settings;
+    renderer.gpu_times = GpuTimes::new(&device, renderer.queue());
     let view = screenshot::picture(&device, options.size).create_view(&Default::default());
     println!("on {}, with {} threads at once", adapter.get_info().name, cores());
 
     let mut submitted = std::collections::VecDeque::new();
-    let mut frames: Vec<Took> = Vec::new();
+    let mut frames: Vec<Frame> = Vec::new();
+    let mut late = 0;
+    let mut gpu: Vec<[f32; PARTS.len()]> = Vec::new();
     let (mut settled, mut went) = (None, 0.0);
     let (mut spectates, mut there) = (false, Vec::new());
     // Loading a new world takes far longer than the warm-up.
@@ -188,32 +216,32 @@ pub fn run(options: &Options) {
             counted_from = Some(begun);
             busy = busy_threads();
             frames.clear();
+            late = 0;
+            gpu.clear();
             went = 0.0;
         }
         if counted_from.is_some_and(|from| (begun - from).as_secs_f32() > options.seconds) {
             break;
         }
-        let mut took = Took::default();
+        let mut laps = Laps::start();
         let before = client.player.pos;
         if options.flies.is_some() && !client.player.is_spectating() && !spectates {
             client.act(Action::Spectate);
             spectates = true;
         }
-        if options.walks && options.flies.is_none() {
-            client.act(Action::Look { right: passed * TURN, up: 0.0 });
-        }
-        let walk = glam::Vec2::new(0.0, f32::from(u8::from(options.walks)));
+        let is_flying = options.flies.is_some();
+        client.act(Action::Look { right: laps::turn(options.walks && !is_flying, passed), up: 0.0 });
+        let input = laps::input(options.walks);
         let flies = options.flies.unwrap_or_default();
-        let jump = options.walks && options.flies.is_none();
-        let input = Input { walk, jump, run: options.walks, flies, ..Default::default() };
+        let input = Input { jump: input.jump && !is_flying, flies, ..input };
         client.frame(input, false, passed, |_| {});
         went += (client.player.pos - before).with_y(0.0).length();
-        took.client = begun.elapsed();
+        laps.done(Part::Client);
         if counted_from.is_some() && frames.len().is_multiple_of(LOOKS) {
             there.push(There::now(&client, &renderer));
+            laps.skip();
         }
 
-        let at = Instant::now();
         renderer.follow(&mut client, passed);
         if settled.is_none() && renderer.is_settled() {
             settled = Some(since_first);
@@ -223,33 +251,33 @@ pub fn run(options: &Options) {
             client.ask(questions);
         }
         renderer.prepare_map(&client);
-        took.update = at.elapsed();
+        laps.done(Part::Update);
 
-        let at = Instant::now();
         let camera = renderer.camera(&client, client.between(), true);
+        laps.done(Part::Camera);
+
         renderer.show(&view, &camera, &client, Some(&Screen::Playing), &Chat::default());
         submitted.push_back(renderer.queue().submit([]));
-        took.draw = at.elapsed();
+        laps.done(Part::Draw);
 
         // Like a window that has no picture left to draw into.
-        let at = Instant::now();
         if submitted.len() >= QUEUED {
             let submission_index = submitted.pop_front();
             let wait = wgpu::PollType::Wait { submission_index, timeout: None };
             device.poll(wait).expect("the GPU failed");
         }
-        took.wait = at.elapsed();
-        took.whole = begun.elapsed();
+        laps.done(Part::Acquire);
+        gpu.extend(renderer.gpu_times.iter().flat_map(GpuTimes::take));
+        frames.push(Frame { took: laps.took, whole: begun.elapsed() });
 
         let now = Instant::now();
         if now > due {
-            took.late = now - due;
+            late += 1;
             // The next time that the screen shows something.
             while due < now {
                 due += frame;
             }
         }
-        frames.push(took);
         std::thread::sleep(due - now);
         due += frame;
     }
@@ -266,8 +294,8 @@ pub fn run(options: &Options) {
     kinds.sort_by_key(|(name, count)| (std::cmp::Reverse(*count), *name));
     let kinds: Vec<_> = kinds.iter().map(|(name, count)| format!("{count} {name}")).collect();
     println!("{} animals are near: {}", client.animals.all.len(), kinds.join(", "));
-    report(&frames, options.seconds);
-    report_worst(&frames);
+    report(&frames, late, options.seconds);
+    report_gpu(&gpu);
     There::report(&there);
     println!("everything was there {settled:.1?} s after the first frame; the player went {went:.0} blocks");
     println!("memory: {} now, {} at most", status("VmRSS"), status("VmHWM"));
@@ -280,7 +308,7 @@ pub fn run(options: &Options) {
     let shown: Vec<_> = shown.map(|(ticks, name)| format!("{name} {:.0}%", *ticks as f32 / options.seconds)).collect();
     println!("threads, of one core: {}", shown.join(", "));
     drop(client);
-    let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 /// Save the world to play, so that nothing is played that's kept, and it saves itself like any other.
@@ -312,38 +340,26 @@ fn prepare(options: &Options, file: &Path) {
     println!("saved in {:.1} s, as {size} MB", begun.elapsed().as_secs_f32());
 }
 
-fn report(frames: &[Took], seconds: f32) {
-    let late = frames.iter().filter(|f| !f.late.is_zero()).count();
+fn report(frames: &[Frame], late: usize, seconds: f32) {
     println!(
         "{} frames in {seconds:.0} s: {:.1} per second, {late} late ({:.1}%)",
         frames.len(),
         frames.len() as f32 / seconds,
         late as f32 / frames.len() as f32 * 100.0
     );
-    println!("{:>8} {:>7} {:>7} {:>7} {:>7}  ms", "", "median", "95%", "99%", "most");
-    let parts: [(&str, fn(&Took) -> Duration); 5] = [
-        ("client", |f| f.client),
-        ("update", |f| f.update),
-        ("draw", |f| f.draw),
-        ("GPU wait", |f| f.wait),
-        ("whole", |f| f.whole),
-    ];
-    for (name, part) in parts {
-        let mut times: Vec<_> = frames.iter().map(part).collect();
-        times.sort();
-        let at = |share: f32| times[((times.len() - 1) as f32 * share) as usize].as_secs_f32() * 1000.0;
-        println!("{name:>8} {:>7.1} {:>7.1} {:>7.1} {:>7.1}", at(0.5), at(0.95), at(0.99), at(1.0));
-    }
+    laps::report(frames);
 }
 
-/// Tell of the frames that took the longest.
-fn report_worst(frames: &[Took]) {
-    let mut worst: Vec<_> = frames.iter().enumerate().collect();
-    worst.sort_by_key(|(_, f)| std::cmp::Reverse(f.whole));
-    for (i, f) in worst.into_iter().take(8) {
-        let [client, update, draw, wait] = [f.client, f.update, f.draw, f.wait].map(|part| part.as_secs_f32() * 1000.0);
-        println!("frame {i}: client {client:.1}, update {update:.1}, draw {draw:.1}, GPU wait {wait:.1} ms");
+/// What the GPU spent its time on, whether or not anything waited for it.
+pub fn report_gpu(frames: &[[f32; PARTS.len()]]) {
+    if frames.is_empty() {
+        return println!("the GPU can't tell how long it takes");
     }
+    println!("{:>20} {:>7} {:>7} {:>7} {:>7}  ms", "on the GPU", "median", "95%", "99%", "most");
+    for (i, name) in PARTS.iter().enumerate() {
+        println!("{name:>20} {}", spread(frames.iter().map(|f| f[i]).collect()));
+    }
+    println!("{:>20} {}", "all", spread(frames.iter().map(|f| f.iter().sum()).collect()));
 }
 
 fn cores() -> usize {
@@ -371,4 +387,18 @@ fn busy_threads() -> HashMap<String, (String, u64)> {
             Some((thread.file_name().into_string().ok()?, (name, ticks)))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_that_would_do_nothing_are_refused() {
+        let is_fine = |text: &str| Options::parse(&text.split(' ').map(String::from).collect::<Vec<_>>()).is_some();
+        assert!(is_fine("--save a.taiga --hour 0"));
+        assert!(is_fine("--size 640,360 --key a.key --join 127.0.0.1"));
+        assert!(!is_fine("--join 127.0.0.1 --hour 0"));
+        assert!(!is_fine("--key a.key"));
+    }
 }

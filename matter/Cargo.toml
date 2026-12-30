@@ -1,0 +1,10 @@
+[package]
+name = "taiga-matter"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "What things are, with no world around them."
+
+[dependencies]
+glam = { version = "0.34", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }

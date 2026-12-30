@@ -3,8 +3,9 @@
 
 use crate::chunk::ChunkPos;
 use crate::chunk::SIZE;
+use crate::chunk::chunks_from;
 use crate::noise::hash;
-use crate::players::chunks_from;
+use crate::ranks::Sorts;
 use crate::torus::wrap_cell;
 use crate::{Heat, TICK, TICK_RATE, Weather, World};
 
@@ -54,7 +55,7 @@ impl World {
     /// Let chunks catch up with the snow that fell and melted while they weren't loaded, the nearest first.
     pub(crate) fn catch_up_near(&mut self, centers: &[ChunkPos]) {
         let mut behind: Vec<_> = self.behind().collect();
-        behind.sort_unstable_by_key(|pos| chunks_from(centers, *pos));
+        behind.sort_by_rank(|pos| chunks_from(centers, *pos));
         behind.truncate(CATCH_UP);
         self.catch_up(&behind);
     }

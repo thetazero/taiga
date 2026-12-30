@@ -1,12 +1,15 @@
 //! A report on how heat behaves, to see what a change to it does: `taiga heat`.
 
-use super::passing::{AIR_RESISTANCE, material, passes};
+pub mod houses;
+
 use super::{FIRE_HEAT, Heat, Warm};
 use crate::bellows::BLOWN;
 use crate::climate::YEAR;
 use crate::{Block, DAY, Point, Weather, World};
 use glam::IVec3;
 use std::fmt::Write;
+use taiga_matter::embers::{after, gives, settled};
+use taiga_matter::passing::{AIR_RESISTANCE, material, passes};
 
 /// How cold it is outdoors.
 const OUTDOORS: f32 = -15.0;
@@ -27,6 +30,20 @@ const WALLS: [(&str, &[Block]); 5] = [
     ("1 thatch", &[Block::Thatch]),
 ];
 
+/// A world with flat land, and the lowest air in the middle of that.
+fn flat() -> (World, IVec3) {
+    let mut world = crate::made::world(1, 3);
+    let ground = world.prepare(0, 0).floor().as_ivec3();
+    for x in -FLAT..=FLAT {
+        for z in -FLAT..=FLAT {
+            for y in -FLAT..=FLAT * 2 {
+                world.set(ground + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
+            }
+        }
+    }
+    (world, ground)
+}
+
 /// A building, and nothing else that's warm.
 struct Site {
     world: World,
@@ -36,22 +53,15 @@ struct Site {
     corner: IVec3,
     size: IVec3,
     fires: Vec<IVec3>,
-    /// How many times as fast as usual those burn.
+    /// How many times as fast as usual those burn, and how hot they are.
     burns: f32,
+    embers: Option<f32>,
 }
 
 impl Site {
     /// All of it is as cold as outdoors. `wall` is from the inside out, and `cover` is what's above and below.
     fn new(size: IVec3, wall: &[Block], cover: &[Block]) -> Self {
-        let mut world = crate::made::world(1, 3);
-        let ground = world.prepare(0, 0).floor().as_ivec3();
-        for x in -FLAT..=FLAT {
-            for z in -FLAT..=FLAT {
-                for y in -FLAT..=FLAT * 2 {
-                    world.set(ground + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-                }
-            }
-        }
+        let (mut world, ground) = flat();
         let corner = ground - IVec3::new(size.x / 2, 0, size.z / 2);
         let thick = IVec3::new(wall.len() as i32, cover.len() as i32, wall.len() as i32);
         let (from, to) = (-thick, size + thick);
@@ -73,6 +83,11 @@ impl Site {
                 }
             }
         }
+        Self::built(world, corner, size, built)
+    }
+
+    /// `built` is all that was built, which gets as cold as outdoors.
+    fn built(world: World, corner: IVec3, size: IVec3, built: Vec<IVec3>) -> Self {
         let hours = (0..(YEAR / DAY) as u32 * 24).map(|h| f64::from(h) / 24.0 * DAY);
         let off = |w: &Weather| (w.outdoors(corner.as_vec3()) - OUTDOORS).abs();
         // The sun would warm it too.
@@ -82,8 +97,10 @@ impl Site {
             .filter(dark)
             .min_by(|a, b| off(a).total_cmp(&off(b)))
             .expect("a year has hours");
-        let mut site = Self { world, weather, heat: Heat::default(), corner, size, fires: Vec::new(), burns: 1.0 };
+        let mut site =
+            Self { world, weather, heat: Heat::default(), corner, size, fires: Vec::new(), burns: 1.0, embers: None };
         // What's around has to be simulated before it can be cooled.
+        site.heat.blocks.cover(&site.world, &[], &built, &[], &[], &site.weather);
         site.pass(1, 0.0);
         for p in built {
             site.heat.chill(p, site.weather.outdoors(p.as_vec3()));
@@ -98,12 +115,17 @@ impl Site {
 
     fn pass(&mut self, seconds: u32, heat: f32) {
         let inside = Warm { pos: self.inside(), heat, flame: None, smoke: 0.0, in_burrow: false, waits: false };
-        let fires = self.fires.iter().map(|&pos| {
-            let flame = Some(Point::from(pos.as_vec3() + 0.5));
-            Warm { pos, heat: FIRE_HEAT * self.burns, flame, smoke: self.burns, in_burrow: false, waits: false }
-        });
-        let warm: Vec<_> = fires.chain([inside]).collect();
         for _ in 0..seconds {
+            let air = self.fires.first().map_or(0.0, |&fire| self.heat.temperature(&self.world, &self.weather, fire));
+            let burns = FIRE_HEAT * self.burns;
+            let embers = self.embers.map_or_else(|| settled(burns, air), |was| after(was, burns, air, 1.0));
+            self.embers = Some(embers).filter(|_| !self.fires.is_empty());
+            let heat = gives(embers, air);
+            let fires = self.fires.iter().map(|&pos| {
+                let flame = Some(Point::from(pos.as_vec3() + 0.5));
+                Warm { pos, heat, flame, smoke: self.burns, in_burrow: false, waits: false }
+            });
+            let warm: Vec<_> = fires.chain([inside]).collect();
             self.heat.tick(&self.world, &[self.inside()], std::iter::empty(), &warm, &self.weather, 1.0);
             let head = self.inside();
             let feet = head.as_vec3() + glam::Vec3::new(0.5, -1.0, 0.5);
@@ -258,7 +280,7 @@ fn walled_in(out: &mut String) {
     }
 }
 
-/// Clay walls around a fire, with bellows in one.
+/// Clay walls around a fire, with bellows in one, and a cast in another.
 fn forges(out: &mut String) {
     const TIMES: [u32; 5] = [10, 30, 60, 120, 240];
     let times: String = TIMES.iter().map(|&t| format!(" {} |", duration(t as f32))).collect();
@@ -266,11 +288,15 @@ fn forges(out: &mut String) {
     for (holes, pumped) in [(false, false), (false, true), (true, false), (true, true)] {
         let with = if holes { "a hole for smoke" } else { "no hole" };
         let how = if pumped { "pumped" } else { "not pumped" };
-        *out += &format!("\n## Clay forge, {with}, bellows {how}\n\n{head}");
+        *out += &format!(
+            "\n## Clay forge, {with}, bellows {how}\n\nThe air, and a cast in the wall beside the fire.\n\n{head}"
+        );
         for (x, y, z) in [(1, 1, 1), (2, 1, 1), (3, 1, 1), (2, 2, 1), (2, 2, 2), (3, 2, 3), (9, 4, 6)] {
             let mut site = Site::new(IVec3::new(x, y, z), &[Block::Clay], &[Block::Clay]);
             site.world.set(site.corner - IVec3::X, Block::Bellows);
             site.heat.chill(site.corner - IVec3::X, site.weather.outdoors(site.corner.as_vec3()));
+            let cast = site.corner - IVec3::Z;
+            site.world.set(cast, Block::Cast);
             site.burns = if pumped { BLOWN } else { 1.0 };
             if holes {
                 site.light(1);
@@ -283,7 +309,8 @@ fn forges(out: &mut String) {
             for time in TIMES {
                 site.pass(time - passed, 0.0);
                 passed = time;
-                let _ = write!(out, " {}°C |", site.temperature().round() as i32);
+                let cast = site.heat.temperature(&site.world, &site.weather, cast);
+                let _ = write!(out, " {}, {}°C |", site.temperature().round() as i32, cast.round() as i32);
             }
             *out += "\n";
         }
@@ -298,5 +325,6 @@ pub fn report() -> String {
     walls(&mut out);
     walled_in(&mut out);
     forges(&mut out);
+    houses::report(&mut out);
     out
 }

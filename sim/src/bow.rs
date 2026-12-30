@@ -17,10 +17,18 @@ pub(crate) fn arrow_damage(velocity: Vec3) -> f32 {
 }
 
 impl Sim {
-    /// Shoot with the bow that's in hand. `drawn` is how far it is, 0 to 1.
-    pub(crate) fn shoot(&mut self, drawn: f32) {
+    /// Shoot with the bow that's in hand. `drawn` is how far it is, 0 to 1. `ago` is as for `throw_spear`.
+    pub(crate) fn shoot(&mut self, drawn: f32, ago: u32) {
+        let Some(arrow) = self.nock(drawn) else { return };
+        self.wear_tool(Item::Bow, 1);
+        self.make_noise(Sound::Shoot, arrow.pos);
+        self.let_fly(arrow, ago);
+    }
+
+    /// Take the arrow that's about to fly.
+    pub(crate) fn nock(&mut self, drawn: f32) -> Option<Drop> {
         if !self.inventory.take(Item::Arrow, 1) {
-            return;
+            return None;
         }
         let (eye, way) = (self.player.eye(1.0), self.player.look_direction());
         let mut arrow = Drop::at(Item::Arrow, Batch { rot: 0.0, count: 1 }, eye);
@@ -28,8 +36,6 @@ impl Sim {
         arrow.points = Some(way);
         arrow.flying = true;
         arrow.thrown_by = Some(self.id);
-        self.drops.push(arrow);
-        self.wear_tool(Item::Bow, 1);
-        self.make_noise(Sound::Shoot, eye);
+        Some(arrow)
     }
 }

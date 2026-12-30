@@ -38,7 +38,7 @@ COLORS = {
     "eagle": "#ef6c00", "deer": "#c77b30", "hare": "#b39d7a", "rat": "#78716c", "chipmunk": "#e59866",
     "beaver": "#212121", "grouse": "#9c6b9e", "jay": "#3f7fd9", "great tit": "#c0ca33", "warbler": "#9ccc65",
     "chaffinch": "#ec8f8f", "robin": "#e53935", "goose": "#8fa3ad", "perch": "#2e9e73", "pike": "#33691e",
-    "salmon": "#fa8072", "squirrel": "#b7410e", "cones": "#7b4a2b",
+    "salmon": "#fa8072", "sheep": "#d8c9a8", "squirrel": "#b7410e", "cones": "#7b4a2b", "moose": "#4e342e",
 }
 
 
@@ -345,6 +345,33 @@ def dragons(folder, out):
     plt.close(fig)
 
 
+def bank(folder, out):
+    """How full beavers' banks are, by band."""
+    if not (folder / "bank.csv").exists():
+        return
+    bands = defaultdict(list)
+    for r in table(folder, "bank"):
+        bands[int(r["row"])].append((float(r["beavers"]), float(r["blocks"]), float(r["full"])))
+    fig, axes = plt.subplots(2, -(-len(bands) // 2), figsize=(15, 5), sharex=True, sharey=True, squeeze=False)
+    for ax, (row, days) in zip(axes.flat, bands.items()):
+        bare(ax)
+        beavers, blocks, full = np.array(days).T
+        years = np.arange(len(blocks)) / 24
+        ax.plot(years, blocks / np.maximum(full, 1), color=BLUE, lw=1.4)
+        ax.set_title(f"rows {row} to {row + 9}: {short(beavers[-1])} beavers", loc="left", fontsize=10)
+        ax.set_ylim(0, 1.1)
+        ax.set_xlim(0, years[-1])
+        ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
+        ax.grid(axis="y", color=GRID, lw=0.7)
+        ax.tick_params(length=0, labelbottom=True)
+    fig.suptitle("How full the banks of beavers are over the years, from where players start through the south to the north.",
+                 x=0.01, ha="left", fontsize=12)
+    fig.supxlabel("years", color=DIM, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out / "bank.png", dpi=110)
+    plt.close(fig)
+
+
 def refill(folder, out):
     if not (folder / "refill.csv").exists():
         return
@@ -378,7 +405,7 @@ if __name__ == "__main__":
     folder = Path(sys.argv[1])
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else folder
     out.mkdir(parents=True, exist_ok=True)
-    for draw in (populations, changes, eaten, places, year, herds, dragons, refill):
+    for draw in (populations, changes, eaten, places, year, herds, dragons, bank, refill):
         draw(folder, out)
     if len(sys.argv) > 3:
         changes(folder, out, int(sys.argv[3]))

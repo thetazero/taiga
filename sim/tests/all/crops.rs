@@ -3,6 +3,7 @@
 use crate::common::{self, click, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::crops::{grown, ripens};
 use taiga_sim::{Animal, Berry, Block, Bush, Crop, DAY, Input, Item, Sim, Sown};
 
 /// A flat field at noon in late summer. Returns where the player's feet are.
@@ -59,6 +60,36 @@ fn each_crop_is_sown_ripens_and_gives_more_seeds() {
         assert!(sim.inventory.count(seed) >= 2 && sim.inventory.count(gives) >= 1, "{sown:?}");
         run(&mut sim, 0.6);
         assert!(sim.crops.is_empty());
+    }
+}
+
+#[test]
+fn a_bone_fertilizes_soil_until_a_ripe_crop_is_harvested() {
+    let (mut sim, feet) = field(Block::Soil);
+    let p = feet + IVec3::X * 2;
+    let ground = p - IVec3::Y;
+    sim.inventory.add(Item::Bone, 2);
+    hold(&mut sim, Item::Bone);
+    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+    for _ in 0..2 {
+        click(&mut sim);
+        assert_eq!((sim.world.at(ground), sim.inventory.count(Item::Bone)), (Some(Block::FertileSoil), 1));
+    }
+    // At a crop that already grows, too.
+    sim.world.set(ground, Block::Soil);
+    sim.world.set(p, Sown::Barley.stage(2));
+    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
+    click(&mut sim);
+    assert_eq!((sim.world.at(ground), sim.inventory.count(Item::Bone)), (Some(Block::FertileSoil), 0));
+    for (stage, left) in [(2, Block::FertileSoil), (3, Block::Soil)] {
+        sim.world.set(p, Sown::Barley.stage(stage));
+        for _ in 0..60 {
+            sim.tick(&Input { dig: true, ..Default::default() });
+            if sim.world.at(p) == Some(Block::Air) {
+                break;
+            }
+        }
+        assert_eq!((sim.world.at(p), sim.world.at(ground)), (Some(Block::Air), Some(left)), "stage {stage}");
     }
 }
 
@@ -147,7 +178,7 @@ fn animals_eat_what_is_planted() {
         // Or the bear would mind them.
         sim.player.pos -= Vec3::new(12.0, 0.0, 12.0);
         sim.world.set(p, sown.stage(3));
-        sim.crops.insert(p, Crop { sown, growth: sown.grown(sown.ripens(), 0.0), ..Crop::default() });
+        sim.crops.insert(p, Crop { sown, growth: grown(sown, ripens(sown), 0.0), ..Crop::default() });
         let mut animal = Animal::at(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 4.0));
         animal.food = 0.3;
         sim.animals.all.push(animal);

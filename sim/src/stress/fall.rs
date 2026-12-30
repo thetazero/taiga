@@ -1,12 +1,12 @@
 //! When to look at what may hang too far out, and how it creaks and comes down.
 
 use crate::body::Body;
+use crate::chunk::chunks_from;
 use crate::chunk::{ChunkPos, HEIGHT};
 use crate::damage::{Damage, Harm, Victim};
 use crate::food::Batch;
 use crate::item::Item;
 use crate::player::GRAVITY;
-use crate::players::chunks_from;
 use crate::torus::off;
 use crate::vitals::CRUSHED;
 use crate::{Block, Point, Sim, Sound, TICK, World};
@@ -28,13 +28,6 @@ const MAX_SPEED: f32 = 40.0;
 /// How much health a block takes from whoever it falls on.
 fn hurts(block: Block, speed: f32) -> f32 {
     block.weight() * speed * HURTS
-}
-
-impl Block {
-    /// Whether it stops what falls. Only snow doesn't, unless it's been made into a block to build with.
-    fn stops_falling(self) -> bool {
-        self.is_solid() && self != Block::Snow
-    }
 }
 
 impl World {
@@ -214,7 +207,11 @@ impl Sim {
         };
         let landed: Vec<_> = self.falling_blocks.extract_if(.., holds).collect();
         for (who, hurts, at) in hit {
-            self.harm(who, Harm::accident(Damage::Physical, hurts, CRUSHED, Some(at)));
+            let through = match who {
+                Victim::Player(id) => self.someone(id).map_or(1.0, |p| p.inventory.lets_falling_through()),
+                Victim::Animal(_) => 1.0,
+            };
+            self.harm(who, Harm::accident(Damage::Physical, hurts * through, CRUSHED, Some(at)));
         }
         for falling in landed {
             self.land_block(falling);

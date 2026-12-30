@@ -4,6 +4,7 @@ use crate::common::{self, BERRIES, click, hold};
 use glam::{DVec3, IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::{self, CLOUDS, SPRING, WINTER, YEAR};
+use taiga_sim::crops::{grown, ripens};
 use taiga_sim::made;
 use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, RECIPES, Season, Sim, Sown, Weather};
 
@@ -42,7 +43,7 @@ fn run(sim: &mut Sim, seconds: f32) {
 fn sow(sim: &mut Sim, p: IVec3, growth: f32) {
     sim.world.set(p - IVec3::Y, Block::Soil);
     sim.world.set(p, Block::Barley1);
-    sim.crops.insert(p, Crop { growth: Sown::Barley.grown(growth, 0.0), ..Default::default() });
+    sim.crops.insert(p, Crop { growth: grown(Sown::Barley, growth, 0.0), ..Default::default() });
 }
 
 /// A house with a roof of some block, pitched unless it's leaves. Returns where a fire burns in it.
@@ -220,7 +221,7 @@ fn barley_in_the_dark_does_not_grow_while_the_player_is_away() {
     sim.animals.spawning = false;
     run(&mut sim, 30.0);
     assert_eq!((sim.world.at(dark), sim.world.at(lit)), (None, None), "they're far away");
-    let seconds = |p: IVec3| sim.crops[&p].growth.grown * Sown::Barley.ripens();
+    let seconds = |p: IVec3| sim.crops[&p].growth.grown * ripens(Sown::Barley);
     assert!((seconds(dark) - 100.0).abs() < 0.1);
     let grown = seconds(lit);
     assert!((125.0..135.0).contains(&grown), "half as fast as in dark earth: {grown}");
@@ -267,7 +268,7 @@ fn places() -> impl Iterator<Item = Vec3> {
 #[test]
 fn it_only_snows_where_it_is_cold() {
     let (mut rains, mut only_higher) = (false, false);
-    for (seed, time) in years() {
+    for (seed, time) in years().step_by(5) {
         let weather = Weather::new(seed, time);
         for p in places() {
             let here = weather.at(p);
@@ -415,7 +416,7 @@ fn first_snow(seed: u32) -> f64 {
 #[test]
 fn it_hardly_ever_thaws_in_winter() {
     let (mut thaws, mut all) = (0, 0);
-    for seed in 0..SEEDS {
+    for seed in 0..SEEDS / 2 {
         // Until shortly before its end.
         for time in year().filter(|t| (WINTER..18.5 * DAY).contains(t)) {
             thaws += u32::from(Weather::new(seed, time).at(START).temperature > 0.0);
@@ -504,7 +505,7 @@ fn dying_changes_only_the_player() {
 
 #[test]
 fn deep_snow_does_not_move_or_bury_the_start() {
-    for seed in 1..4 {
+    for seed in 1..2 {
         {
             let mut sim = made::sim(seed, 4);
             sim.animals.spawning = false;

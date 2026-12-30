@@ -30,7 +30,7 @@ pub enum Food {
     Bark {
         below: f32,
     },
-    /// What it stored in the water by its lodge. It's all it eats in winter, if it has a lodge.
+    /// What it stored in the water by its lodge, for when it finds too little else.
     Branches,
     /// What the player sowed.
     Crops,
@@ -120,8 +120,9 @@ pub enum Site {
 
 /// How it has young: one grown animal, if it's fat enough, becomes one and a baby.
 pub struct Young {
-    /// How many it has in a day.
-    pub a_day: f32,
+    /// How many days it takes until it can have another. 0 if it never has any. Near players, about as long as makes as many
+    /// in a year as numbers become far away, if they have enough to eat.
+    pub every: f32,
     /// How fat it must be, and how much of that being born takes.
     pub fat: f32,
     pub costs: f32,
@@ -150,7 +151,7 @@ pub struct Species {
     pub(crate) full: f32,
     /// How cold it can be, in degrees, without hurting it: see `cold`.
     pub stands: f32,
-    /// How many layers of snow keep it from all food on the ground.
+    /// How many layers of snow keep it from all food on the ground. None do if it's infinite, nor do they slow it.
     pub(crate) digs: f32,
     /// How it digs: see `digging`.
     pub(crate) claws: Claws,
@@ -174,11 +175,11 @@ impl Species {
     }
 }
 
-const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, eggs: Eggs::None, hatches: HATCHES };
+const BORN: Young = Young { every: 0.0, fat: 0.7, costs: 0.35, eggs: Eggs::None, hatches: HATCHES };
 const SPAWNED: Young = Young { eggs: Eggs::Faked, ..BORN };
 
-const fn hatched(site: Site, a_day: f32) -> Young {
-    Young { a_day, eggs: Eggs::Nest(site), ..BORN }
+const fn hatched(site: Site, every: f32) -> Young {
+    Young { every, eggs: Eggs::Nest(site), ..BORN }
 }
 
 /// Through what's soft, this fast.
@@ -221,7 +222,7 @@ const HARE: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
     efficiency: 0.185,
     endures: 5.5,
-    young: Young { a_day: 0.75, ..BORN },
+    young: Young { every: 3.0, ..BORN },
     claws: digs_at(0.1),
     ..USUAL
 };
@@ -231,7 +232,7 @@ const RAT: Species = Species {
     efficiency: 0.28,
     endures: 3.0,
     digs: 12.0,
-    young: Young { a_day: 0.9, ..BORN },
+    young: Young { every: 3.0, ..BORN },
     lives: 4.0,
     stands: -15.0,
     claws: digs_at(0.1),
@@ -241,18 +242,49 @@ const RAT: Species = Species {
 const DEER: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
     endures: 13.0,
-    young: Young { a_day: 0.4, ..BORN },
+    // As far away, where the depth of snow isn't counted.
+    digs: f32::INFINITY,
+    young: Young { every: 11.0, ..BORN },
     lives: 12.0,
     stands: -35.0,
     ..USUAL
 };
 
+/// High in the mountains there are no trees, so it doesn't know bark, and winters are long: with its fleece it stands
+/// more cold than any other, it scrapes away much snow, and where that's too deep, it lives off its fat until spring.
+const SHEEP: Species = Species {
+    eats: &[Food::Greens, Food::Moss, Food::Crops],
+    endures: 26.0,
+    digs: 15.5,
+    young: Young { every: 11.0, ..BORN },
+    lives: 10.0,
+    stands: -45.0,
+    ..USUAL
+};
+
+/// It eats what deer do, but four times as much.
+const MOOSE: Species = Species {
+    young: Young { every: 20.0, ..BORN },
+    lives: 15.0,
+    // Unlike deer, it gets at nothing under deeper snow, and lives on bark then.
+    digs: 9.0,
+    stands: -40.0,
+    ..DEER
+};
+
 const WOLF: Species = Species {
     // Others aren't worth it, or fly off.
-    eats: &[prey(Kind::Deer), prey(Kind::Hare), quick(Kind::Beaver, 0.5), Food::Player],
+    eats: &[
+        prey(Kind::Deer),
+        prey(Kind::Sheep),
+        prey(Kind::Hare),
+        quick(Kind::Beaver, 0.5),
+        quick(Kind::Moose, 0.5),
+        Food::Player,
+    ],
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::All, pack: true }),
-    young: Young { a_day: 0.15, ..BORN },
+    young: Young { every: 11.0, ..BORN },
     lives: 12.0,
     stands: -40.0,
     ..USUAL
@@ -262,7 +294,7 @@ const CHIPMUNK: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
     efficiency: 0.21,
     endures: 3.0,
-    young: Young { a_day: 0.8, ..BORN },
+    young: Young { every: 3.0, ..BORN },
     hibernates: Some(Hibernation { fat: 0.7, uses: 0.06 }),
     fakes: &["needs less in autumn, as if it had a hoard"],
     stands: -15.0,
@@ -273,7 +305,7 @@ const CHIPMUNK: Species = Species {
 const SQUIRREL: Species = Species {
     eats: &[Food::Cones],
     efficiency: 0.2,
-    young: Young { a_day: 0.8, ..BORN },
+    young: Young { every: 3.0, ..BORN },
     // In its thick winter coat.
     stands: -35.0,
     ..USUAL
@@ -282,7 +314,7 @@ const SQUIRREL: Species = Species {
 const GROUSE: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
     efficiency: 0.36,
-    young: hatched(Site::Ground, 0.7),
+    young: hatched(Site::Ground, 6.0),
     ..USUAL
 };
 
@@ -291,7 +323,7 @@ const JAY: Species = Species {
     efficiency: 0.059,
     // It hid some in trees.
     digs: 10.0,
-    young: hatched(Site::Branch, 0.7),
+    young: hatched(Site::Branch, 6.0),
     lives: 8.0,
     stands: -35.0,
     ..USUAL
@@ -305,6 +337,7 @@ const BEAR: Species = Species {
         Food::Cones,
         prey(Kind::Salmon),
         prey(Kind::Deer),
+        quick(Kind::Moose, 0.5),
         Food::Greens,
         Food::Crops,
         Food::Player,
@@ -315,7 +348,7 @@ const BEAR: Species = Species {
     fasts: true,
     lean: true,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
-    young: Young { a_day: 0.04, fat: 0.6, costs: 0.1, ..BORN },
+    young: Young { every: 11.0, fat: 0.6, costs: 0.1, ..BORN },
     lives: 25.0,
     // It comes out thin. That's enough for a whole winter, even out in the open.
     hibernates: Some(Hibernation { fat: 0.85, uses: 0.32 }),
@@ -326,7 +359,7 @@ const BEAR: Species = Species {
 const PERCH: Species = Species {
     eats: &[Food::Bait, Food::Morsels],
     efficiency: 0.9,
-    young: Young { a_day: 0.7, ..SPAWNED },
+    young: Young { every: 1.5, ..SPAWNED },
     lives: 8.0,
     ..USUAL
 };
@@ -338,9 +371,8 @@ const BEAVER: Species = Species {
     endures: 11.0,
     // It doesn't eat all the time, so that it gets to swim.
     full: 0.85,
-    young: Young { a_day: 0.5, ..BORN },
+    young: Young { every: 5.0, ..BORN },
     lives: 12.0,
-    fakes: &["stores twigs from nowhere once no trees are left"],
     claws: Claws { gnaws: true, ..digs_at(0.1) },
     ..USUAL
 };
@@ -366,7 +398,7 @@ const OWL: Species = Species {
     ],
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::Night, pack: false }),
-    young: hatched(Site::Treetop, 0.2),
+    young: hatched(Site::Treetop, 10.0),
     lives: 12.0,
     stands: -35.0,
     ..USUAL
@@ -387,19 +419,19 @@ const EAGLE: Species = Species {
     ],
     endures: 6.0,
     hunts: Some(Hunt { hours: Hours::Day, pack: false }),
-    young: hatched(Site::Treetop, 0.15),
+    young: hatched(Site::Treetop, 23.0),
     lives: 20.0,
     stands: -35.0,
     ..USUAL
 };
 
 /// What's different about them is where they live, and their songs: see `birds`.
-const SONGBIRD: Species = Species { eats: &[Food::Tidbits], stands: -35.0, young: hatched(Site::Branch, 0.7), ..USUAL };
+const SONGBIRD: Species = Species { eats: &[Food::Tidbits], stands: -35.0, young: hatched(Site::Branch, 6.0), ..USUAL };
 
 const GOOSE: Species = Species {
     eats: &[Food::ShorePlants, Food::Greens],
     efficiency: 1.78,
-    young: hatched(Site::Shore, 0.25),
+    young: hatched(Site::Shore, 10.0),
     lives: 12.0,
     ..USUAL
 };
@@ -410,7 +442,7 @@ const PIKE: Species = Species {
     efficiency: 2.7,
     endures: 8.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
-    young: Young { a_day: 0.15, ..SPAWNED },
+    young: Young { every: 14.0, ..SPAWNED },
     lives: 12.0,
     ..USUAL
 };
@@ -419,18 +451,18 @@ const SALMON: Species = Species {
     eats: &[Food::Bait, Food::Morsels],
     efficiency: 7.1,
     endures: 6.0,
-    young: Young { a_day: 0.5, ..SPAWNED },
+    young: Young { every: 5.0, ..SPAWNED },
     lives: 8.0,
     ..USUAL
 };
 
 const ICE_DRAGON: Species = Species {
     // Only what's large.
-    eats: &[prey(Kind::Deer), prey(Kind::Bear), prey(Kind::Wolf), Food::Player],
+    eats: &[prey(Kind::Deer), prey(Kind::Moose), prey(Kind::Bear), prey(Kind::Wolf), prey(Kind::Sheep), Food::Player],
     endures: 20.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
-    // Every few years, as long as none of its young live with it.
-    young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 0.007) },
+    // This is from egg to egg: a year until it hatches, five that the young lives with it, and about six more.
+    young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 287.0) },
     lives: dragons::LIVES,
     // It's made of ice.
     stands: f32::NEG_INFINITY,
@@ -443,7 +475,7 @@ const CAVE_SPIDER: Species = Species {
     eats: &[prey(Kind::Beetle), quick(Kind::Salamander, 0.8), quick(Kind::Bat, 0.7)],
     endures: 150.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
-    young: Young { a_day: 0.004, ..BORN },
+    young: Young { every: 44.0, ..BORN },
     lives: 150.0,
     claws: Claws { tier: Tier::Firm, ..digs_at(0.4) },
     ..IN_CAVES
@@ -452,17 +484,22 @@ const CAVE_SPIDER: Species = Species {
 /// Caves are never cold. At night they may cross cold land to another cave, and that doesn't hurt them: only the sun does.
 const IN_CAVES: Species = Species { stands: -120.0, ..USUAL };
 
-const BAT: Species = Species { eats: &[Food::Gnats], young: Young { a_day: 0.3, ..BORN }, lives: 12.0, ..IN_CAVES };
+const BAT: Species = Species { eats: &[Food::Gnats], young: Young { every: 3.0, ..BORN }, lives: 12.0, ..IN_CAVES };
 
-const BEETLE: Species =
-    Species { eats: &[Food::Fungi], efficiency: 0.046, endures: 30.0, young: Young { a_day: 0.1, ..BORN }, ..IN_CAVES };
+const BEETLE: Species = Species {
+    eats: &[Food::Fungi],
+    efficiency: 0.046,
+    endures: 30.0,
+    young: Young { every: 11.0, ..BORN },
+    ..IN_CAVES
+};
 
 const SALAMANDER: Species = Species {
     // A bat only when it gets hold of one that hangs low.
     eats: &[prey(Kind::Beetle), quick(Kind::Bat, 0.5)],
     endures: 100.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
-    young: Young { a_day: 0.04, ..BORN },
+    young: Young { every: 20.0, ..BORN },
     lives: 20.0,
     ..IN_CAVES
 };
@@ -477,6 +514,8 @@ impl Kind {
             Kind::Hare => &HARE,
             Kind::Rat => &RAT,
             Kind::Deer => &DEER,
+            Kind::Sheep => &SHEEP,
+            Kind::Moose => &MOOSE,
             Kind::Wolf => &WOLF,
             Kind::Chipmunk => &CHIPMUNK,
             Kind::Squirrel => &SQUIRREL,
@@ -502,7 +541,7 @@ impl Kind {
 
     /// Whether it has young, and so lives on as populations far from players too.
     pub(crate) fn multiplies(self) -> bool {
-        self.species().young.a_day > 0.0
+        self.species().young.every > 0.0
     }
 
     pub(crate) fn eats(self, food: Food) -> bool {
@@ -587,13 +626,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deer_and_hares_dig_through_six_layers_of_snow() {
-        for species in [&DEER, &HARE] {
-            assert_eq!(species.finds_under(0.0), 1.0);
-            assert!((1..=6).all(|n| species.finds_under(n as f32) < species.finds_under(n as f32 - 1.0)));
-            assert!(species.finds_under(6.0) > 0.0);
-            assert_eq!(species.finds_under(7.0), 0.0);
-        }
+    fn hares_dig_through_six_layers_of_snow_and_nothing_slows_deer() {
+        assert_eq!(HARE.finds_under(0.0), 1.0);
+        assert!((1..=6).all(|n| HARE.finds_under(n as f32) < HARE.finds_under(n as f32 - 1.0)));
+        assert!(HARE.finds_under(6.0) > 0.0);
+        assert_eq!(HARE.finds_under(7.0), 0.0);
+        assert!([0.0, 6.0, 7.0, 255.0].iter().all(|n| DEER.finds_under(*n) == 1.0));
     }
 
     #[test]
@@ -605,7 +643,7 @@ mod tests {
             let only_hunts = species.eats.iter().all(|f| matches!(f, Food::Prey { .. } | Food::Player));
             assert!(species.efficiency > 0.0 && (!only_hunts || species.efficiency == 1.0), "{kind:?}");
             let others = species.eats.iter().any(|f| f.is_foraged() || f.is_fake());
-            assert!((hunts || others) && species.young.a_day > 0.0, "{kind:?}");
+            assert!((hunts || others) && species.young.every > 0.0, "{kind:?}");
         }
     }
 }

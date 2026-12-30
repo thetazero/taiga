@@ -16,7 +16,7 @@ use crate::overview::Progress;
 use crate::rate::Rate;
 use crate::regions::Regions;
 use crate::worlds::{self, Saver};
-use crate::{Action, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
+use crate::{Action, Advancements, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use taiga_say::say;
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(60);
 /// How much faster time goes by while everyone sleeps, and how long that may take each tick, at most.
@@ -94,6 +95,8 @@ pub(crate) enum Heard {
     /// The whitelist has changed.
     Listed,
     Gone(ClientId),
+    /// Someone who runs a server without a game wants to know something of its world.
+    Asked(Box<dyn FnOnce(&Sim) + Send>),
     /// Save, and stop. Only for a server without a game.
     Stop,
 }
@@ -369,12 +372,15 @@ pub struct Host {
 
 impl Host {
     /// Whoever comes before the world is ready, which can take long, is told that it's starting up: see `ready`.
-    /// `ticks` is what to do with how long ticks took, every few seconds.
+    /// `most_public` is how many public waypoints each player can have, and `ticks` is what to do with how long ticks took,
+    /// every few seconds.
     pub fn start(
         start: Start,
         load_radius: i32,
         port: u16,
         guard: Guard,
+        most_public: u32,
+        advancements: Advancements,
         ticks: Option<fn(&Took)>,
     ) -> Result<Self, String> {
         let (to, heard) = channel();
@@ -387,8 +393,13 @@ impl Host {
         let run = move || {
             let begin = || -> Result<Server, String> {
                 let (mut sim, mut saver) = open(start, load_radius, &seen)?;
+                sim.most_public = most_public;
+                sim.advancements = advancements;
                 // Better to know now if it can't be.
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
+                // There are no ticks until someone comes.
+                metrics::count_animals(&sim.animals.all);
+                metrics::FAR_DRAGONS.set(sim.animals.ecology.dragons.len() as u64);
                 let mut server = Server::apart(sim, saver);
                 server.heard = Some(heard_by);
                 server.tells_ticks = ticks;
@@ -428,9 +439,30 @@ impl Host {
         }
     }
 
+    /// How to ask about its world while it runs.
+    pub fn asker(&self) -> Asker {
+        Asker(self.to.clone())
+    }
+
     /// Wait until it has stopped. Returns how saving went.
     pub fn wait(self) -> Result<(), String> {
         self.thread.join().unwrap_or_else(|_| Err("it crashed".into()))
+    }
+}
+
+/// Asks a `Host` about its world, also while nobody's there.
+#[derive(Clone)]
+pub struct Asker(Sender<Heard>);
+
+impl Asker {
+    /// Waits until this was found out, between two ticks. It holds up the next one, so it has to be quick. It's `None` if the
+    /// server has stopped.
+    pub fn ask<T: Send + 'static>(&self, find: impl FnOnce(&Sim) -> T + Send + 'static) -> Option<T> {
+        let (tell, told) = channel();
+        // They may no longer wait for it.
+        let find = move |sim: &Sim| drop(tell.send(find(sim)));
+        self.0.send(Heard::Asked(Box::new(find))).ok()?;
+        told.recv().ok()
     }
 }
 
@@ -466,6 +498,12 @@ impl Took {
     }
 }
 
+/// What the log says when someone came or left, with how many play now. The world also goes on for those who still load.
+fn logged(what: &str, playing: usize, waits: bool) -> String {
+    let now = if waits { "The world waits until someone's there.".into() } else { format!("Playing now: {playing}.") };
+    format!("{what} {now}").trim_start().into()
+}
+
 /// What to call someone who's here.
 fn name_of(sim: &Sim, player: PlayerId) -> String {
     sim.someone(player).map_or_else(String::new, |someone| called(someone.character).into())
@@ -479,14 +517,16 @@ struct Connection {
     /// Whether they don't have all that they need yet.
     loading: bool,
     teller: Teller,
-    /// What the player does that's yet to be done.
-    todo: VecDeque<Action>,
+    /// What the player does that's yet to be done, and how much news they had seen then.
+    todo: VecDeque<(Action, u64)>,
     /// How many actions have been done.
     heard: u64,
     /// How many steps were left at least in the last so many ticks, and how many to take besides the next.
     least: usize,
     ticks: u32,
     spare: usize,
+    /// Seconds that were skipped here, of less than a tick.
+    skipped: f32,
     paused: bool,
     questions: Vec<Question>,
     /// How much news there was, and how much of that the client has taken in.
@@ -518,6 +558,7 @@ impl Connection {
             least: usize::MAX,
             ticks: 0,
             spare: 0,
+            skipped: 0.0,
             paused: false,
             questions: Vec::new(),
             told: 0,
@@ -538,17 +579,26 @@ impl Connection {
     }
 
     fn steps_left(&self) -> usize {
-        self.todo.iter().filter(|action| matches!(action, Action::Step { .. })).count()
+        self.todo.iter().filter(|(action, _)| matches!(action, Action::Step { .. })).count()
+    }
+
+    /// So many seconds were skipped here. They went on meanwhile, and would be that much ahead from then on.
+    fn lose(&mut self, seconds: f32) {
+        self.skipped += seconds;
+        let ticks = (self.skipped / TICK) as usize;
+        self.skipped -= ticks as f32 * TICK;
+        self.spare += ticks;
     }
 
     /// Do what the player did up to and with their next so many steps. They take those in the next tick.
     fn act(&mut self, sim: &mut Sim, mut steps: usize) {
         while steps > 0
-            && let Some(action) = self.todo.pop_front()
+            && let Some((action, seen)) = self.todo.pop_front()
         {
             self.heard += 1;
             steps -= usize::from(matches!(action, Action::Step { .. }));
-            sim.act(&action);
+            // There's news for each tick.
+            sim.act_seeing(&action, self.told.saturating_sub(seen) as u32);
         }
     }
 
@@ -595,7 +645,8 @@ impl Connection {
             _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
             _ => CHUNKS,
         };
-        let mut news = self.teller.tell_with(sim, noises.to_vec(), most, (self.client != HERE).then_some(roll));
+        let noises = noises.iter().filter(|noise| noise.foretold != Some(self.player)).copied().collect();
+        let mut news = self.teller.tell_with(sim, noises, most, (self.client != HERE).then_some(roll));
         (news.heard, news.loading) = (self.heard, loading);
         news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
         (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
@@ -744,6 +795,20 @@ impl Server {
         }
         let tick = Duration::from_secs_f32(TICK);
         self.rate.count(now);
+        self.next += tick;
+        if now > self.next + tick * MAX_BEHIND as u32 {
+            // Only as far as the client here has already gone, after the step that this tick takes.
+            let next = now.saturating_sub(tick * self.steps_left().saturating_sub(1) as u32);
+            let late = std::mem::replace(&mut self.next, next);
+            let lost = self.next.saturating_sub(late).as_secs_f32();
+            // Before the tick, which takes the steps that came meanwhile.
+            for connection in &mut self.connections {
+                self.sim.as_player(connection.player, |sim| sim.hands.limits.wait(lost));
+                if connection.client != HERE {
+                    connection.lose(lost);
+                }
+            }
+        }
         let start = Instant::now();
         self.tick();
         let took = start.elapsed();
@@ -756,11 +821,6 @@ impl Server {
             if self.took.ticks == TOLD_TICKS {
                 tell(&std::mem::take(&mut self.took));
             }
-        }
-        self.next += tick;
-        if now > self.next + tick * MAX_BEHIND as u32 {
-            // Only as far as the client here has already gone.
-            self.next = now.saturating_sub(tick * self.steps_left() as u32);
         }
         true
     }
@@ -812,7 +872,6 @@ impl Server {
                 self.connections.push(Connection { has_come, death: death.flatten(), ..connection });
                 metrics::PLAYERS.set(self.connections.len() as u64);
                 self.tell_one(self.connections.len() - 1, &[]);
-                self.log("Someone joined");
             }
             Heard::Gone(client) => self.part(client),
             Heard::Listed => {
@@ -820,6 +879,7 @@ impl Server {
                 let off: Vec<_> = self.connections.iter().filter(off).map(|c| c.client).collect();
                 off.into_iter().for_each(|client| self.part(client));
             }
+            Heard::Asked(find) => find(&self.sim),
             // That's up to `run`.
             Heard::Stop => {}
         }
@@ -864,15 +924,19 @@ impl Server {
         if let Some((of, killer)) = died_of.flatten().filter(|_| death.is_none() && has_come) {
             self.say(Said::Event(died(&name_of(&self.sim, player), of, killer.as_deref())));
         }
-        if has_come {
-            self.say(Said::Event(format!("{} left.", name_of(&self.sim, player))));
-        }
+        let left = has_come.then(|| format!("{} left.", name_of(&self.sim, player)));
         self.sim.part(player);
-        self.log("Someone left");
+        if let Some(left) = left {
+            self.log(&left);
+            self.say(Said::Event(left));
+        } else if self.connections.is_empty() {
+            // The last to go was still loading, so it wasn't said that they came.
+            self.log("");
+        }
         if self.connections.is_empty()
             && let Err(error) = self.finish_saving()
         {
-            eprintln!("Couldn't save: {error}");
+            say!("Couldn't save: {error}");
         }
     }
 
@@ -884,10 +948,8 @@ impl Server {
     /// Say what happened, if it's a server without a game.
     fn log(&self, what: &str) {
         if self.here().is_none() {
-            match self.connections.len() {
-                0 => eprintln!("{what}. The world waits until someone's there."),
-                count => eprintln!("{what}. Playing now: {count}."),
-            }
+            let playing = self.connections.iter().filter(|c| c.has_come).count();
+            say!("{}", logged(what, playing, self.connections.is_empty()));
         }
     }
 
@@ -899,7 +961,7 @@ impl Server {
             Request::Frame { paused, seen } => {
                 (connection.paused, connection.seen) = (paused, Some(seen.min(connection.told)))
             }
-            Request::Act(action) => connection.todo.push_back(action),
+            Request::Act(action) => connection.todo.push_back((action, connection.seen.unwrap_or(connection.told))),
             Request::Ask(question) => connection.questions.push(question),
             Request::Finish { .. } if !is_here => {
                 connection.finished = Some(Ok(()));
@@ -909,7 +971,12 @@ impl Server {
             Request::Finish { leave } => {
                 // Whatever they did before that is to be saved too.
                 for connection in &mut self.connections {
-                    self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
+                    self.sim.as_player(connection.player, |sim| {
+                        connection.act(sim, usize::MAX);
+                        if sim.has_steps() {
+                            sim.catch_up();
+                        }
+                    });
                 }
                 let finished = self.finish_saving();
                 if leave && finished.is_ok() {
@@ -939,7 +1006,7 @@ impl Server {
     pub fn tick(&mut self) {
         // Someone alone in a world of their own sees what became of them.
         let is_alone = self.connections.len() == 1 && self.here().is_some();
-        let (mut said, mut has_died) = (Vec::new(), false);
+        let (mut said, mut joined, mut has_died) = (Vec::new(), Vec::new(), false);
         for connection in &mut self.connections {
             let death = self.sim.as_player(connection.player, |sim| {
                 // Before they start again.
@@ -951,7 +1018,9 @@ impl Server {
             // What they're called is the first that their client says.
             if !connection.has_come && connection.heard > 0 {
                 connection.has_come = true;
-                said.push(Said::Event(format!("{} joined.", name())));
+                let what = format!("{} joined.", name());
+                joined.push(what.clone());
+                said.push(Said::Event(what));
             }
             let death = death.flatten();
             if let Some((of, killer)) = death.as_ref().filter(|_| connection.death.is_none() && !is_alone) {
@@ -964,6 +1033,7 @@ impl Server {
             // Those whose connection is stuck aren't sent away yet, but may already be coming back.
             self.tell_door();
         }
+        joined.iter().for_each(|what| self.log(what));
         said.into_iter().for_each(|said| self.say(said));
         let mut noises = Vec::new();
         if self.sim.is_alone() && self.here().is_some_and(|here| here.paused) && !self.sim.has_steps() {
@@ -982,6 +1052,9 @@ impl Server {
                     noises.extend_from_slice(&self.sim.noises);
                 }
             }
+            for what in std::mem::take(&mut self.sim.to_say) {
+                self.say(Said::Event(what));
+            }
             if self.last_save.elapsed() > SAVE_INTERVAL {
                 self.save();
             }
@@ -990,7 +1063,7 @@ impl Server {
         if let Some(Err(error)) = self.saver.as_mut().and_then(|saver| saver.poll(&mut self.sim)) {
             match self.connections.first_mut().filter(|c| c.client == HERE) {
                 Some(here) => here.not_saved = Some(error),
-                None => eprintln!("Couldn't save: {error}"),
+                None => say!("Couldn't save: {error}"),
             }
         }
         lap.end(&metrics::SAVING);
@@ -1050,6 +1123,15 @@ mod tests {
         (0..1000).for_each(|i| hear(&mut untold, Said::Event(i.to_string())));
         assert_eq!(untold.len(), MOST_SAID);
         assert_eq!(untold.last(), Some(&Said::Event("999".into())));
+    }
+
+    #[test]
+    fn the_log_says_who_came_or_left_and_how_many_are_there() {
+        assert_eq!(logged("Zoë joined.", 2, false), "Zoë joined. Playing now: 2.");
+        assert_eq!(logged("Zoë left.", 0, true), "Zoë left. The world waits until someone's there.");
+        // Someone else still loads, and then gives up.
+        assert_eq!(logged("Zoë left.", 0, false), "Zoë left. Playing now: 0.");
+        assert_eq!(logged("", 0, true), "The world waits until someone's there.");
     }
 
     #[test]

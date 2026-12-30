@@ -25,6 +25,7 @@ pub(crate) struct NewsKnown {
     chest: Vec<u8>,
     rooms: Vec<u8>,
     here: Vec<u8>,
+    theirs: Vec<u8>,
     current: Vec<u8>,
     aurora: Vec<u8>,
     centers: Vec<u8>,
@@ -50,6 +51,7 @@ impl Default for NewsKnown {
             chest: Vec::new(),
             rooms: Vec::new(),
             here: Vec::new(),
+            theirs: Vec::new(),
             current: Vec::new(),
             aurora: Vec::new(),
             centers: Vec::new(),
@@ -269,6 +271,7 @@ impl Message for News {
             flocks,
             noises,
             others,
+            theirs,
             swung,
             centers,
             chunks,
@@ -297,6 +300,7 @@ impl Message for News {
         write_new(&mut out, chest.as_ref().map(|c| &c.0), &mut known.chest);
         write_new(&mut out, rooms.as_ref().map(|r| &r.0), &mut known.rooms);
         write_new(&mut out, here.as_ref().map(|h| &h.0), &mut known.here);
+        write_new(&mut out, theirs.as_ref().map(|t| &t.0), &mut known.theirs);
         parts.push(("chest, rooms, here", out.0.len()));
         out.uint(others.len() as u64);
         known.others.resize(others.len(), Vec::new());
@@ -365,6 +369,7 @@ impl Message for News {
 
         let chest = read_new(from, &mut known.chest)?;
         let (rooms, here) = (read_new(from, &mut known.rooms)?, read_new(from, &mut known.here)?);
+        let theirs = read_new(from, &mut known.theirs)?;
         known.others.resize(from.count()?, Vec::new());
         let others = known.others.iter_mut().map(|known| from.news(known)).collect::<Option<_>>()?;
 
@@ -420,6 +425,7 @@ impl Message for News {
             flocks,
             noises,
             others,
+            theirs,
             swung,
             centers,
             chunks,

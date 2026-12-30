@@ -61,7 +61,7 @@ impl Heavy for Sled {
 
     fn footing(&self, world: &World) -> Footing {
         if !self.kind.has_wheels() || world.on_rails(self.pos).is_none() {
-            return Footing::Under(vec![self.body()]);
+            return Footing::Under(self.bodies().collect());
         }
         // Long ones are on two of them.
         let on = if self.kind.couples() { self.wheels(world).to_vec() } else { vec![self.pos] };
@@ -98,6 +98,23 @@ impl Heavy for Animal {
 
     fn went(&self) -> [Point; 2] {
         [self.previous_pos, self.pos]
+    }
+}
+
+/// An animal, and how heavy the player on it is.
+struct Ridden<'a>(&'a Animal, f32);
+
+impl Heavy for Ridden<'_> {
+    fn heaviness(&self) -> f32 {
+        self.0.heaviness() + self.1
+    }
+
+    fn footing(&self, world: &World) -> Footing {
+        self.0.footing(world)
+    }
+
+    fn went(&self) -> [Point; 2] {
+        self.0.went()
     }
 }
 
@@ -179,7 +196,9 @@ impl Kind {
             Kind::IceDragon => 4.0,
             Kind::Wolf => 4.5,
             Kind::Deer => 10.0,
+            Kind::Sheep => 6.0,
             Kind::Bear => 25.0,
+            Kind::Moose => 40.0,
             Kind::FrostWalker => walker::weight(),
         }
     }
@@ -192,7 +211,7 @@ impl Kind {
 
 impl Animal {
     /// Its weight, by how big it is, with the log in its mouth.
-    fn weight(&self) -> f32 {
+    pub(crate) fn weight(&self) -> f32 {
         let log = self.carries.map_or(0.0, |log| Item::Block(log).weight());
         self.kind.weight() * self.life.size(self.kind).powi(3) * self.formed() + log
     }
@@ -247,7 +266,11 @@ impl Sim {
         self.sleds.iter().for_each(|s| each(s));
         self.boats.iter().for_each(|b| each(b));
         let animals = self.animals.all.iter().filter(|a| a.kind.may_be_heavy() && a.weight() > UNNOTICED);
-        animals.for_each(|a| each(a));
+        let riders: Vec<_> = self.those_up().filter_map(|p| Some((p.player.rides?, p.heaviness()))).collect();
+        animals.for_each(|a| match riders.iter().find(|r| r.0 == a.life.id) {
+            Some(&(_, weight)) => each(&Ridden(a, weight)),
+            None => each(a),
+        });
     }
 
     /// What each of those presses on, without those that are only on what never breaks, as nearly all are.
@@ -272,6 +295,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::made;
+    use crate::ranks::Sorts;
     use crate::sleds::SledKind;
     use crate::young::Life;
     use glam::Vec3;
@@ -306,7 +330,7 @@ mod tests {
         let load = Load::of(world, thing, thing.footing(world)).expect("it's not in the air");
         let part = |(p, weight): &(IVec3, f32)| (crate::torus::off(*p, BASE).to_array(), weight / thing.heaviness());
         let mut parts: Vec<_> = load.blocks.iter().map(part).collect();
-        parts.sort_by_key(|part| part.0);
+        parts.sort_by_rank(|part| part.0);
         parts
     }
 

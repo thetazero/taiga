@@ -12,6 +12,7 @@ use crate::FLAT_SIDES;
 use crate::chunk::ChunkPos;
 #[cfg(test)]
 use crate::chunk::SIZE;
+use crate::chunk::chunks_from;
 use crate::climate::{self, Season, WINTER, withers};
 use crate::damage::{Damage, Harm, Victim};
 use crate::fires::Fire;
@@ -21,17 +22,17 @@ use crate::forage::{FINDS_BERRIES, FINDS_BERRIES_UP};
 use crate::generate::{Species, Tree};
 use crate::hands::march;
 use crate::hash::HashMap;
+use crate::jobs::Job;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::center;
 use crate::places::same;
-use crate::players::chunks_from;
+use crate::ranks::Sorts;
 use crate::torus::{near, off};
-use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, TICK_RATE, Weather, World};
+use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+pub use taiga_matter::bees::*;
 
-/// The most combs of honey in a hive that someone built, and how many steps nests and hives look fuller in.
-pub const COMBS: u8 = 3;
 /// The most in a nest of wild bees. Nests are rare, and bears all over the world live off them: how many bears there are far
 /// away goes by this.
 const NEST_COMBS: f32 = 26.0;
@@ -78,8 +79,7 @@ const SWARM_FROM: f32 = 2.0 / 3.0;
 const SWARM_TAKES: f32 = 1.0;
 /// About how many seconds of good weather it takes until bees move into a hive that was built near enough flowers.
 const MOVE_IN: f32 = 0.5 * DAY as f32;
-/// Ticks between seeing to all of them, and how many of those until their flowers are counted again.
-const TICKS: u32 = TICK_RATE as u32;
+/// How many times it's seen to all of them until their flowers are counted again.
 const COUNT: u32 = 20;
 /// How many chunks are searched for them at a time.
 const CHUNKS: usize = 16;
@@ -112,11 +112,6 @@ pub struct Hive {
     pub(crate) shown: bool,
     /// Whether its flowers were counted since its land was loaded.
     pub(crate) counted: bool,
-}
-
-/// What so many combs give.
-pub(crate) fn out_of_combs(combs: u32) -> [(Item, u32); 2] {
-    [(Item::Honey, combs), (Item::Wax, combs)]
 }
 
 impl Hive {
@@ -232,30 +227,6 @@ pub(crate) fn honey_by_chunk(hives: &[Hive]) -> HashMap<ChunkPos, (f32, f32)> {
     all
 }
 
-impl Block {
-    /// How full of honey it looks, up to `COMBS`, if it's a nest of bees or a hive for them. In one that was built, that's
-    /// how many combs there are.
-    pub fn combs(self) -> Option<u8> {
-        self.nth(Block::Hive, Block::Hive3).or_else(|| self.nth(Block::Beehive, Block::Beehive3))
-    }
-
-    /// Whether it's a nest of wild bees.
-    pub fn is_hive(self) -> bool {
-        self.nth(Block::Hive, Block::Hive3).is_some()
-    }
-
-    /// Whether it's a hive that someone built.
-    pub fn is_beehive(self) -> bool {
-        self.nth(Block::Beehive, Block::Beehive3).is_some()
-    }
-
-    /// The same nest or hive, looking this full.
-    fn with_combs(self, combs: u8) -> Self {
-        let first = if self.is_beehive() { Block::Beehive } else { Block::Hive };
-        first.plus(combs.min(COMBS))
-    }
-}
-
 /// The columns around a place where flowers count for a nest.
 fn columns_near(p: IVec3) -> impl Iterator<Item = (i32, i32)> {
     let near = || -REACH..=REACH;
@@ -273,7 +244,8 @@ impl World {
 
     /// Where bees would nest on a tree, and which way its trunk is from there.
     fn hive_site(&self, tree: &Tree) -> Option<(IVec3, IVec3)> {
-        if !matches!(tree.species, Species::Spruce | Species::Pine | Species::Larch | Species::Dead) {
+        let nested = matches!(tree.species, Species::Spruce | Species::Pine | Species::Larch | Species::Dead);
+        if !nested && !tree.species.is_giant() {
             return None;
         }
         let trunk = IVec3::new(tree.x, tree.y, tree.z);
@@ -310,9 +282,9 @@ impl World {
 }
 
 /// Whether the flowers near a hive are counted now: once its land is loaded, and then every `COUNT` turns, also if there were none.
-/// That takes long. While animals live `alone`, more time than that goes by from one step to the next, so it's in each.
-fn counts_flowers(turn: u32, was_counted: bool, alone: bool) -> bool {
-    alone || !was_counted || turn.is_multiple_of(COUNT)
+/// That takes long.
+fn counts_flowers(turn: u32, was_counted: bool) -> bool {
+    !was_counted || turn.is_multiple_of(COUNT)
 }
 
 /// How many flowers a hive has near, as far as that's known, if so many were counted. If not all land in reach `is_there`, there
@@ -334,11 +306,11 @@ impl Sim {
 
     pub(crate) fn tick_bees(&mut self) {
         self.sting();
-        if !self.ticks.is_multiple_of(TICKS) {
+        if !self.is_due(Job::Bees) {
             return;
         }
         self.find_hives();
-        self.live_bees(TICKS as f32 * TICK);
+        self.live_bees(Job::Bees.seconds());
     }
 
     /// Let some seconds pass for all bees.
@@ -347,7 +319,7 @@ impl Sim {
         let mut hives = std::mem::take(&mut self.hives);
         for (i, hive) in hives.iter_mut().enumerate() {
             hive.live(&weather, self.time, seconds);
-            let turn = (self.ticks / TICKS).wrapping_add(i as u32);
+            let turn = (self.ticks / Job::Bees.ticks()).wrapping_add(i as u32);
             self.tick_hive(hive, turn);
             self.move_in(hive, &weather, seconds);
         }
@@ -394,13 +366,12 @@ impl Sim {
         closest.map(|(who, at, _)| (who, at))
     }
 
-    /// Whether bees can fly straight from their hive to someone. The hive itself isn't in the way, nor what they're on part of,
-    /// like a slab.
+    /// Whether bees can fly straight from their hive to someone. Leaves aren't in the way, nor is the hive itself, or what
+    /// they're on part of, like a slab.
     fn bees_get_to(&self, hive: Point, at: Point) -> bool {
         let ends = [hive, at].map(|end| end.floor().as_ivec3());
-        let is_solid = |p: IVec3| self.world.at(p).is_none_or(Block::is_solid);
         let is_end = |p: IVec3| ends.iter().any(|end| same(*end, p));
-        let stops = |p: IVec3| !is_end(p) && is_solid(p);
+        let stops = |p: IVec3| !is_end(p) && self.world.stops_birds(p);
         let mut cells = march(hive, (at - hive).normalize_or_zero(), hive.distance(at));
         !cells.any(|step| stops(step.pos)) && self.world.ice_between(hive, at).is_none()
     }
@@ -410,8 +381,7 @@ impl Sim {
         let (world, centers) = (&self.world, self.centers());
         let new = world.chunks.loaded().filter(|p| !self.searched.contains(*p) && world.is_surrounded(**p));
         let mut new: Vec<_> = new.copied().collect();
-        // The same whichever were loaded first.
-        new.sort_unstable_by_key(|pos| (chunks_from(&centers, *pos), pos.x, pos.z));
+        new.sort_by_rank(|pos| chunks_from(&centers, *pos));
         let any = !new.is_empty();
         for pos in new.into_iter().take(CHUNKS) {
             self.searched.insert(pos);
@@ -472,7 +442,7 @@ impl Sim {
         hive.shown = true;
         let is_there = self.world.is_surrounded(ChunkPos::of_block(p.x, p.z));
         // While not all that's in reach is there, there's no hurry.
-        if counts_flowers(turn, hive.counted || !is_there, self.animals.alone) {
+        if counts_flowers(turn, hive.counted || !is_there) {
             hive.counted |= is_there;
             let mut flowers = self.world.flowers_near(p);
             hive.flowers = flowers_known(flowers.len() as f32, is_there, hive);
@@ -480,7 +450,7 @@ impl Sim {
             flowers = flowers.into_iter().step_by(every).collect();
             hive.blossoms = flowers;
         }
-        let heard = !self.animals.alone && hive.out && self.far_from_players(hive.middle()) < HEARD;
+        let heard = hive.out && self.far_from_players(hive.middle()) < HEARD;
         if heard && turn.is_multiple_of(BUZZ_INTERVAL) {
             self.make_noise(Sound::Buzz, hive.middle());
         }
@@ -591,6 +561,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TICK_RATE;
     use crate::animals::{Animal, Kind, Meal};
     use crate::made;
 
@@ -702,8 +673,8 @@ mod tests {
 
     #[test]
     fn flowers_are_counted_once_a_hive_is_loaded_and_then_only_in_turn() {
-        assert!(counts_flowers(1, false, false) && counts_flowers(1, true, true));
-        let counted = (0..2 * COUNT).filter(|&turn| counts_flowers(turn, true, false)).count();
+        assert!(counts_flowers(1, false));
+        let counted = (0..2 * COUNT).filter(|&turn| counts_flowers(turn, true)).count();
         assert_eq!(counted, 2);
     }
 
@@ -823,7 +794,7 @@ mod tests {
         const WIDE: i32 = 4;
         let mut sim = Sim::new(1, 5);
         let places = std::env::var("PLACES").map_or(1, |places| places.parse().expect("it's a number"));
-        let mut random = crate::animals::Random(places);
+        let mut random = crate::noise::Random(places);
         let (mut real, mut guess, mut chunks) = (0, 0.0, 0);
         for _ in 0..80 {
             let [x, z] = [0, 1].map(|_| random.next() * crate::torus::AROUND as f32);

@@ -58,7 +58,7 @@ own-bed ID 3,1,2
 - First make the ground fit: raise or lower it with `fill`, in steps of a block or two so that it meets the land around it, with `lush grass` or whatever is on the land there on top.
 - Then paste, and bring everyone, or only some. The game on their computer is the same player in every world and version, so they have their things in the new one.
 - Tame animals in it come along. For those that are outside, see the end of `docs/editing-worlds.md`.
-- `cheats on` if it had them. Whether it's hardcore is in the `.json` file next to the world.
+- `cheats on` if it had them. Whether it's hardcore, and has advancements, is in the `.json` file next to the world.
 - Marks on the map stay behind.
 
 Another house goes in the same way, with `--save` instead of `--seed`.

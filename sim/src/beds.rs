@@ -1,7 +1,9 @@
-//! Beds of tame animals, which players make: small ones for geese and hares, and large ones, two blocks long, for deer. A tame
-//! animal claims the nearest free one that it gets to, and has it for as long as both are there. By day it goes where it
-//! likes. When the sun is down, or when it's too cold outside for it, it comes home and lies down in it, unless it's too
-//! hungry to sleep. A hare whose bed is too cold for it sleeps in a burrow, as wild ones do, if it can dig one: see `cold`. Until it's late, it still gets up to eat, or for someone who holds out food.
+//! Beds of tame animals, which players make: small ones for geese and hares, and large ones, two blocks long, for
+//! deer and sheep. A tame animal claims the nearest free one that it gets to, and has it for as long as both are
+//! there. By day it goes where it likes. When the sun is down, or when it's too cold outside for it, it comes home
+//! and lies down in it, unless it's too hungry to sleep. A hare whose bed is too cold for it sleeps in a burrow, as
+//! wild ones do, if it can dig one: see `cold`. Until it's late, it still gets up to eat, or for someone who holds
+//! out food.
 //!
 //! Tame animals only have young if there's another free bed that fits, close to the mother or to the nest: the young has that
 //! from then on. `ecology` tells who expects some, and they look for one here, one after the other, so that no tick takes long
@@ -13,7 +15,6 @@
 //! A large bed is known by its first half: the one whose other half is to the east or the south.
 
 use crate::animals::{Animal, Animals, Kind, RESTLESS};
-use crate::block::WAYS;
 use crate::chunk::Chunk;
 use crate::ecology::Expected;
 use crate::heading;
@@ -44,7 +45,7 @@ impl Kind {
             Kind::Goose => bed.is_small_bed(),
             // Not on the eggs of a goose.
             Kind::Hare => bed == Block::SmallBed,
-            Kind::Deer => bed.large_bed().is_some(),
+            Kind::Deer | Kind::Sheep | Kind::Moose => bed.large_bed().is_some(),
             _ => false,
         }
     }
@@ -52,38 +53,6 @@ impl Kind {
     /// The bed that a tame one needs.
     pub fn needs_bed(self) -> Option<Block> {
         [Block::SmallBed, Block::LargeBed].into_iter().find(|bed| self.fits_in(*bed))
-    }
-}
-
-impl Block {
-    /// Where the other half of a large bed for animals is from this one.
-    pub fn large_bed(self) -> Option<IVec3> {
-        self.nth(Block::LargeBed, Block::LargeBedWest).map(|i| WAYS[usize::from(i)])
-    }
-
-    /// Half of one, whose other half is that way.
-    pub fn of_large_bed(to_other: IVec3) -> Self {
-        let i = WAYS.iter().position(|&w| w == to_other).expect("it's one of the four ways");
-        Block::LargeBed.plus(i as u8)
-    }
-
-    /// Whatever is in it.
-    pub fn is_small_bed(self) -> bool {
-        self.nth(Block::SmallBed, Block::SmallBed4).is_some()
-    }
-
-    pub fn is_animal_bed(self) -> bool {
-        self.is_small_bed() || self.large_bed().is_some()
-    }
-
-    /// Where the other half is of what's half a bed, of players or of animals.
-    pub fn to_other_half(self) -> Option<IVec3> {
-        self.bed().map(|bed| bed.to_other).or(self.large_bed())
-    }
-
-    /// Whether a bed for animals is known by where this is.
-    fn is_first_half(self) -> bool {
-        self.is_small_bed() || self.large_bed().is_some_and(|to| to.element_sum() > 0)
     }
 }
 
@@ -129,7 +98,7 @@ impl Sim {
         let fits = |p: &IVec3| {
             self.world.at(*p).is_some_and(Block::has_room) && self.world.at(p - IVec3::Y).is_some_and(Block::is_level)
         };
-        let halves = [(p, Block::of_large_bed(way)), (p + way, Block::of_large_bed(-way))];
+        let halves = [(p, Block::LargeBed.put_to(way)), (p + way, Block::LargeBed.put_to(-way))];
         if halves.iter().all(|(p, _)| fits(p)) { halves.into() } else { Vec::new() }
     }
 
@@ -404,7 +373,7 @@ mod tests {
         let (its, near) = (p - IVec3::X * 4, p + IVec3::X * 4);
         put_large(&mut sim, its);
         let mut deer = tame(Kind::Deer, p);
-        deer.life.id = 1;
+        (deer.life.id, deer.life.rested) = (1, Kind::Deer.species().young.every);
         sim.animals.all = vec![deer];
         assert_eq!(born(&mut sim, Expected::Of(1)), [], "she'll have that one herself");
         sim.animals.all[0].bed = Some(its);
@@ -414,7 +383,7 @@ mod tests {
         put_large(&mut sim, near);
         assert_eq!(born(&mut sim, Expected::Of(1)), [Some(near)]);
         assert!(sim.animals.all[1].life.tame && sim.animals.all[1].is_young());
-        sim.animals.all[0].food = 0.9;
+        (sim.animals.all[0].food, sim.animals.all[0].life.rested) = (0.9, Kind::Deer.species().young.every);
         assert_eq!(born(&mut sim, Expected::Of(1)), [], "the first one has it");
     }
 
@@ -424,7 +393,7 @@ mod tests {
         let [its, near] = [2, 4].map(|x| p + IVec3::X * x);
         sim.world.set(its, Block::SmallBed);
         let mut hare = tame(Kind::Hare, p);
-        hare.life.id = 1;
+        (hare.life.id, hare.life.rested) = (1, Kind::Hare.species().young.every);
         sim.animals.all = vec![hare];
         assert_eq!(claimed(&mut sim), [Some(its)]);
         assert_eq!(born(&mut sim, Expected::Of(1)), []);
@@ -537,14 +506,5 @@ mod tests {
         sim.world.loosen(p + IVec3::X);
         assert_eq!(sim.world.at(p), Some(Block::Air));
         assert_eq!(sim.world.broken.len(), 1);
-    }
-
-    #[test]
-    fn a_large_bed_is_known_by_one_of_its_halves() {
-        for to in WAYS {
-            assert_eq!(Block::of_large_bed(to).large_bed(), Some(to));
-            assert_eq!(Block::of_large_bed(to).as_carried(), Block::LargeBed);
-            assert_ne!(Block::of_large_bed(to).is_first_half(), Block::of_large_bed(-to).is_first_half());
-        }
     }
 }

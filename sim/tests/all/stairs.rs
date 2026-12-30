@@ -34,15 +34,15 @@ fn walks_over_corners() {
             // Two sides of something that's a block high, which meet there.
             let in_or_out = if inner { -1 } else { 1 };
             for n in 0..4 {
-                sim.world.set(corner + side * n * in_or_out, Block::Stairs.up_to(way));
-                sim.world.set(corner + way * n * in_or_out, Block::StoneStairs.up_to(side));
+                sim.world.set(corner + side * n * in_or_out, Block::Stairs.put_to(way));
+                sim.world.set(corner + way * n * in_or_out, Block::StoneStairs.put_to(side));
             }
             for (a, b) in (-6..=6).flat_map(|a| (-6..=6).map(move |b| (a, b))) {
                 if if inner { a > 0 || b > 0 } else { a > 0 && b > 0 } {
                     sim.world.set(corner + way * a + side * b, Block::Planks);
                 }
             }
-            sim.world.set(corner, Block::Stairs.up_to(way));
+            sim.world.set(corner, Block::Stairs.put_to(way));
             sim.player = Player::at(feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
             let to = (way + side).as_vec3();
             sim.player.yaw = to.x.atan2(-to.z);

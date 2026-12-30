@@ -13,20 +13,22 @@
 //! The block of a nest isn't saved: it's put there again.
 
 use crate::FLAT_SIDES;
-use crate::animals::{Animal, Animals, Kind, RESTLESS, Random};
+use crate::animals::{Animal, Animals, Kind, RESTLESS};
 use crate::chunk::SIZE;
 use crate::ecology::{Ecology, Newborn};
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
+use crate::noise::Random;
 use crate::paths::{Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::populations::is_number;
+use crate::ranks::Sorts;
 use crate::raptors;
 use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Flat, Item, Point, Sim, TICK, World, dragons, tame};
+use crate::{Block, ChunkPos, DAY, Flat, Point, Sim, TICK, World, dragons, tame};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// The most eggs in a nest.
@@ -63,8 +65,6 @@ const SHUNS_PLAYER: f32 = 8.0;
 const ON_BRANCH: (i32, i32) = (2, 8);
 /// How far from water nests on the shore are, in blocks.
 const ASHORE: i32 = 4;
-/// Ticks between seeing to all of them.
-const TICKS: u32 = 30;
 /// How far from its middle a bird is in it.
 pub(crate) const IN: f32 = 0.7;
 /// How close to its nest a dragon is to see to it, and how much higher or lower than where it lies that may be, in blocks.
@@ -177,38 +177,6 @@ impl Nest {
     /// How many eggs are seen in it.
     fn looks(&self) -> u8 {
         self.eggs.len().min(self.kind.clutch().into()) as u8
-    }
-}
-
-impl Block {
-    /// How many eggs are in it, if it's a nest, or the bed of a goose.
-    pub fn eggs(self) -> Option<u8> {
-        let nest = self.nth(Block::Nest, Block::Nest4).or(self.nth(Block::DragonNest, Block::DragonNest1));
-        nest.or(self.nth(Block::SmallBed, Block::SmallBed4))
-    }
-
-    /// What's in it, if there can be eggs in it.
-    pub fn laid(self) -> Option<Item> {
-        let is_dragons = matches!(self, Block::DragonNest | Block::DragonNest1);
-        self.eggs().map(|_| if is_dragons { Item::DragonEgg } else { Item::Egg })
-    }
-
-    /// Whether it's one that a bird made.
-    pub fn is_nest(self) -> bool {
-        self.eggs().is_some() && !self.is_small_bed()
-    }
-
-    fn holds_eggs(self) -> bool {
-        self.eggs().is_some()
-    }
-
-    /// The same nest without eggs.
-    fn emptied(self) -> Self {
-        match self.laid() {
-            Some(Item::DragonEgg) => Block::DragonNest,
-            _ if self.is_small_bed() => Block::SmallBed,
-            _ => Block::Nest,
-        }
     }
 }
 
@@ -364,7 +332,7 @@ impl World {
             let mut trees = self.trees_around(x, z, reach(kind));
             // The highest is best.
             trees.retain(|t| kind != Kind::Owl || raptors::is_old(t));
-            trees.sort_by_key(|t| -(t.y + t.height));
+            trees.sort_by_rank(|t| -(t.y + t.height));
             return trees.iter().filter_map(|t| self.nest_site(site, t.x, t.z)).find(&mut fits).or(by_player);
         }
         let reach = reach(kind);
@@ -422,9 +390,6 @@ impl Sim {
 
     /// See to all nests, and which birds near players have one.
     pub(crate) fn tick_nests(&mut self) {
-        if !self.ticks.is_multiple_of(TICKS) {
-            return;
-        }
         for p in std::mem::take(&mut self.animals.ecology.old_nests) {
             if self.world.at(p).is_none_or(Block::holds_eggs) {
                 self.world.show_nest(p, None);
@@ -767,6 +732,8 @@ mod tests {
             world.set(home + IVec3::new(x, 1, z), Block::of_snow(3));
         }
         let lair = Lair { at: home, age: 100.0 };
+        // Or it'd pick all those of the world.
+        world.land.have_lairs(vec![lair]);
         let mut sim = Sim::empty(world, Player::at(middle(home + IVec3::X * 60)));
         let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
         (dragon.life, dragon.lair) = (Life { id: 1, ..Life::aged(lair.age) }, Some(lair));
@@ -870,7 +837,6 @@ mod tests {
         sim.world.set(at, Block::Shrub);
         let nest = |mother| Nest { eggs: vec![Egg::default()], ..Nest::new(Kind::Grouse, mother, middle(at).xz()) };
         sim.animals.ecology.nests = vec![nest(1), nest(2)];
-        sim.ticks = 0;
         for nests in [2, 1] {
             sim.tick_nests();
             let nests_now = &sim.animals.ecology.nests;
@@ -1018,6 +984,7 @@ mod tests {
             sim.animals.all.retain(|a| birds.contains(&a.life.id));
             for bird in &mut sim.animals.all {
                 (bird.food, bird.health) = (0.95, bird.kind.health());
+                bird.life.rested = bird.kind.species().young.every;
             }
             for egg in sim.animals.ecology.nests.iter_mut().flat_map(|n| &mut n.eggs) {
                 egg.warmed = egg.warmed.max(HATCHES - 0.25 * DAY);

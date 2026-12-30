@@ -1,11 +1,15 @@
 //! How a server is run: a small JSON file next to its world, which is read when it starts. What's allowed in the world is in
 //! another, that goes with it: see `Rules`.
 
+use crate::ask;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use taiga_sim::{LONGEST_PASSWORD, Opening, PORT, Rules, fits_password, keep_secret, metrics};
+use taiga_say::say;
+use taiga_sim::{
+    Advancements, LONGEST_PASSWORD, MOST_PUBLIC, Opening, PORT, Rules, fits_password, keep_secret, metrics,
+};
 
 /// Not `server.json`: that's where the rules of a world called Server are, on systems where case doesn't matter.
 const FILE: &str = "taiga-server.json";
@@ -23,8 +27,15 @@ pub struct Settings {
     pub port: u16,
     /// The port to tell how it's doing at.
     pub metrics_port: u16,
+    /// The port that `taiga-server animals` and `where` ask at, only from this machine.
+    pub ask_port: u16,
     /// How many can play at once. Without one, there's no limit.
     pub max_players: Option<NonZeroUsize>,
+    /// How many waypoints that everyone sees each of them can have.
+    pub public_waypoints: u32,
+    /// The file with the advancements that can be earned, from the folder that this is in. Without one, it's those that come with the
+    /// game.
+    pub advancements: Option<PathBuf>,
     /// Nobody gets in before this. Without it, it's open at once.
     pub opens: Option<Opening>,
 }
@@ -58,7 +69,10 @@ impl Default for Settings {
             whitelist: None,
             port: PORT,
             metrics_port: metrics::PORT,
+            ask_port: ask::PORT,
             max_players: None,
+            public_waypoints: MOST_PUBLIC,
+            advancements: None,
             opens: None,
         }
     }
@@ -101,7 +115,7 @@ impl Settings {
                 if settings.password.is_some()
                     && let Err(error) = hide(file)
                 {
-                    eprintln!("Others who use this computer may be able to read {}: {error}", file.display());
+                    say!("Others who use this computer may be able to read {}: {error}", file.display());
                 }
                 Ok(settings)
             }
@@ -136,6 +150,12 @@ impl Settings {
         }
         Ok(whitelist)
     }
+
+    /// The advancements to play with, if the settings are in this file.
+    pub fn advancements(&self, file: &Path) -> Result<Advancements, String> {
+        let own = self.advancements.as_ref().map(|own| Advancements::load(&file.with_file_name("").join(own)));
+        own.unwrap_or_else(|| Ok(Advancements::default()))
+    }
 }
 
 #[cfg(test)]
@@ -148,7 +168,17 @@ mod tests {
         let file = Settings::file(&folder.join("Server.taiga")).unwrap();
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
         let written = std::fs::read_to_string(&file).unwrap();
-        for setting in ["password", "whitelist", "port", "metrics_port", "max_players", "opens"] {
+        for setting in [
+            "password",
+            "whitelist",
+            "port",
+            "metrics_port",
+            "ask_port",
+            "max_players",
+            "public_waypoints",
+            "advancements",
+            "opens",
+        ] {
             assert!(written.contains(&format!("\"{setting}\": ")), "{setting}");
         }
         assert_eq!(Settings::load(&file), Ok(Settings::default()));
@@ -230,6 +260,20 @@ mod tests {
     }
 
     #[test]
+    fn advancements_are_next_to_the_settings_or_those_of_the_game() {
+        let folder = std::env::temp_dir().join(format!("taiga-server-advancements-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let own = |name: &str| Settings { advancements: Some(name.into()), ..Settings::default() };
+        let read = |settings: &Settings| settings.advancements(&folder.join(FILE));
+        assert_eq!(read(&Settings::default()), Ok(Advancements::default()));
+        std::fs::write(folder.join("none.json"), r#"{"lines": []}"#).unwrap();
+        std::fs::write(folder.join("wrong.json"), "{}").unwrap();
+        assert!(read(&own("none.json")).unwrap().lines().is_empty());
+        assert!(["wrong.json", "typo.json"].iter().all(|name| read(&own(name)).unwrap_err().contains(name)));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn settings_that_make_no_sense_are_refused() {
         let read = |text: &str| serde_json::from_str::<Settings>(text);
         let error = read(r#"{"password": 12345678}"#).unwrap_err().to_string();
@@ -241,6 +285,7 @@ mod tests {
             r#"{"max_players": 0}"#,
             r#"{"max_players": "8"}"#,
             r#"{"max_player": 8}"#,
+            r#"{"public_waypoints": -1}"#,
             r#"{"opens": "18:00"}"#,
             r#"{"port": 70000}"#,
         ] {

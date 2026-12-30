@@ -4,12 +4,14 @@
 //! They only come out at dusk, when some leave for another cave: see `regions::caves`. The sun hurts them, so by day whoever is
 //! outside heads for the nearest dark.
 
-use crate::animals::{Animal, BACK_OFF, Kind, Quarry, Random};
+use crate::animals::{Animal, BACK_OFF, Kind, Quarry};
 use crate::body::GAP;
 use crate::ecology::would_hunt;
 use crate::hands::march;
+use crate::noise::Random;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
+use crate::ranks::Sorts;
 use crate::senses::Creature;
 use crate::sun::{beam, sun};
 use crate::torus::off;
@@ -164,7 +166,7 @@ impl Sim {
         let here = cell_of(animal);
         let nearest = |first: bool| {
             let mut all: Vec<_> = self.ways_out(animal, out, first).into_iter().collect();
-            all.sort_unstable_by_key(|p| (off(*p, here).length_squared(), p.y, p.x, p.z));
+            all.sort_by_rank(|p| (off(*p, here).length_squared(), p.y, p.x, p.z));
             all.truncate(TRIES);
             all
         };

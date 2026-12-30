@@ -6,12 +6,13 @@
 //! autumn they also bring cones down to hoards on the ground, and in winter they eat from those. Players and bears take cones
 //! from both, which the squirrels then lack.
 
-use crate::animals::{Animal, Doing, GoesOn, Kind, Random};
+use crate::animals::{Animal, Doing, GoesOn, Kind};
 use crate::body::cells_between;
 use crate::climate::Season;
 use crate::ecology::PECKISH;
 use crate::generate::Tree;
 use crate::heading;
+use crate::noise::Random;
 use crate::paths::{self, Aim, Through, beside};
 use crate::places::{PlaceSet, same};
 use crate::senses::Creature;
@@ -138,11 +139,11 @@ impl World {
         self.at(p).filter(|b| b.is_log()).map(|b| 0.5 - b.inset().x)
     }
 
-    /// The trees near a place that a squirrel climbs.
+    /// The trees near a place that a squirrel climbs. It can't get around the trunks of giants.
     fn climbable(&self, at: Point, reach: i32) -> Vec<Tree> {
         let p = at.floor().as_ivec3();
         let mut all = self.trees_around(p.x, p.z, reach);
-        all.retain(|t| t.trunk().count() >= LEAST_TRUNK && (t.foot().y - p.y).abs() <= 6);
+        all.retain(|t| !t.species.is_giant() && t.trunk().count() >= LEAST_TRUNK && (t.foot().y - p.y).abs() <= 6);
         all
     }
 
@@ -579,6 +580,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::climate::{YEAR, season};
+    use crate::ranks::Sorts;
     use crate::{DAY, Input, made};
 
     #[test]
@@ -790,7 +792,7 @@ mod tests {
         // Nothing can stand beside it, but the way up from there is as free as before.
         let mut cells: Vec<_> = beside(nearest.foot()).into_iter().collect();
         // From the bottom up, or it could stand on what was put there.
-        cells.sort_unstable_by_key(|p| p.y);
+        cells.sort_by_rank(|p| p.y);
         for p in cells {
             if sim.world.at(p - IVec3::Y).is_some_and(Block::is_solid) && !sim.world.stops_birds(p) {
                 sim.world.set(p, Block::Stone);

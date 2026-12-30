@@ -3,7 +3,7 @@
 use crate::common::{self, hold};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
-use taiga_sim::{Block, Input, Item, Player, Point, Sim, Sled};
+use taiga_sim::{Action, Block, Input, Item, Player, Point, Sim, Sled};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const RAILS: Item = Item::Block(Block::Rails);
@@ -250,11 +250,11 @@ fn players_ride_in_carts() {
     for holds in [true, false] {
         sim.tick(&Input { use_held: true, crouch: true, ..Default::default() });
         sim.tick(&Input { crouch: true, ..Default::default() });
-        assert_eq!((sim.sleds[0].pulled.is_some(), rider(&sim)), (holds, None));
+        assert_eq!((sim.sleds[0].ropes.len() == 1, rider(&sim)), (holds, None));
     }
     walk(&mut sim, Vec2::ZERO, 0.3);
     use_at(&mut sim, frame);
-    assert!(sim.player.seated && rider(&sim).is_some() && sim.sleds[0].pulled.is_none());
+    assert!(sim.player.seated && rider(&sim).is_some() && sim.sleds[0].ropes.is_empty());
     assert!((sim.player.pos - sim.sleds[0].pos).length() < 0.5);
     let saved = common::load(&sim.save(), 4).unwrap();
     assert!(saved.player.seated && saved.sleds[0].rider == Some(saved.id));
@@ -281,7 +281,7 @@ fn players_ride_in_carts() {
     let at = sim.sleds[0].pos - Point::from(junction.as_vec3());
     assert!((at.z - 0.5).abs() < 0.01 && (4.4..4.8).contains(&at.x), "{at}");
 
-    sim.tick(&Input { jump: true, ..Default::default() });
+    sim.act(&Action::GetOut);
     walk(&mut sim, Vec2::ZERO, 0.5);
     assert!(!sim.player.seated && rider(&sim).is_none() && !sim.player.is_stuck(&sim.world));
     // Next to it, and not on the rails.

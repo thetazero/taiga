@@ -4,10 +4,10 @@ use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
 use crate::food::Batch;
 use crate::heading;
-use crate::item::{CHEST_FROM, Inventory, Item, ON_CURSOR};
 use crate::players::PlayerId;
 use crate::species::Food;
-use crate::{Point, Sim, Sound, TICK, World};
+use crate::stats::Stat;
+use crate::{CHEST_FROM, Inventory, Item, ON_CURSOR, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -60,12 +60,6 @@ pub struct Line {
     pub bitten: Option<f32>,
     /// Where it's being pulled out from, if it is, and for how many seconds.
     pulled: Option<(Point, f32)>,
-}
-
-impl Item {
-    pub fn is_bait(self) -> bool {
-        matches!(self, Item::Berries(_) | Item::DriedBerries(_) | Item::Meat(..))
-    }
 }
 
 impl Kind {
@@ -334,6 +328,7 @@ impl Sim {
         {
             // It took the bait, and hangs there instead.
             self.animals.all[i].health = 0.0;
+            self.stats.add_of(Stat::Caught, self.animals.all[i].kind.name(), 1.0);
             (line.on, line.caught) = (None, true);
         }
         self.hands.swing = Some(0.0);

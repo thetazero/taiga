@@ -106,7 +106,7 @@ mod tests {
         let mut sim = before(Kind::Deer);
         sim.sleds.push(Sled::at(sim.player.pos + Vec3::NEG_X * 3.0, 0.0));
         for (id, puller) in [(0, Puller::Player(sim.id)), (3, Puller::Animal(3))] {
-            (sim.animals.all[0].life.id, sim.sleds[0].pulled) = (id, Some(puller));
+            (sim.animals.all[0].life.id, sim.sleds[0].ropes) = (id, vec![puller]);
             assert_eq!(sim.to_name(), None, "it's tied to the sled, or untied");
         }
     }

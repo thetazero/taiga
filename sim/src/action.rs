@@ -2,10 +2,10 @@
 //!
 //! Some of it, the client does to what it knows too, so that it shows at once: see `foresee`.
 
-use crate::hands::Use;
+use crate::hands::Did;
 use crate::places::same;
-use crate::players::{Motion, Step};
-use crate::{CHEST_FROM, CHEST_SLOTS, Character, Input, Inventory, RECIPES, Sign, Sim, Waypoint};
+use crate::players::{Later, Motion, Step};
+use crate::{CHEST_FROM, CHEST_SLOTS, Character, Input, Inventory, Item, RECIPES, Sign, Sim, Stat, Waypoint};
 use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
 
@@ -17,8 +17,8 @@ pub enum Action {
         /// Where that took the player, as their client has it, and the `Sim::moves` that it knew of.
         went: Motion,
         moves: u64,
-        /// What they placed then, if anything.
-        used: Option<Use>,
+        /// What they did with their hands then, as far as that's for their client to say.
+        did: Did,
     },
     /// Turn the head, in radians.
     Look {
@@ -34,6 +34,8 @@ pub enum Action {
         slot: usize,
         all: bool,
     },
+    /// Get out of a boat, a cart or a chair, or off an animal.
+    GetOut,
     /// Take in hand what's looked at.
     PickBlock,
     /// Don't throw or shoot after all.
@@ -55,6 +57,8 @@ pub enum Action {
     AddWaypoint(Waypoint),
     /// Which one, and what's on it now.
     SetSign(usize, Sign),
+    /// Whether everyone sees it.
+    SetPublic(usize, bool),
     Rename(usize, String),
     RemoveWaypoint(usize),
     /// Where the player died.
@@ -90,7 +94,8 @@ pub enum Move {
 }
 
 impl Move {
-    pub fn make(&self, inventory: &mut Inventory) {
+    /// Returns what it crafted, if that's what it was for, and how many.
+    pub fn make(&self, inventory: &mut Inventory) -> Option<(Item, u32)> {
         match *self {
             Move::Select(i) => inventory.select(i),
             Move::Scroll(by) => inventory.scroll(by),
@@ -102,14 +107,12 @@ impl Move {
             Move::Gather => inventory.gather(),
             Move::SendAcross(slot) => inventory.send_across(slot),
             Move::Craft { recipe, all } => {
-                let Some(recipe) = RECIPES.get(recipe) else { return };
-                if all {
-                    inventory.craft_all(recipe);
-                } else {
-                    inventory.craft(recipe);
-                }
+                let recipe = RECIPES.get(recipe)?;
+                let times = if all { inventory.craft_all(recipe) } else { inventory.craft(recipe).into() };
+                return Some((recipe.makes.0, recipe.makes.1 * times));
             }
         }
+        None
     }
 
     /// Whether the slots are there. The chest may have been closed since the player did it.
@@ -127,6 +130,18 @@ impl Move {
 impl Sim {
     /// Do what a client asks for.
     pub fn act(&mut self, action: &Action) {
+        self.act_seeing(action, 0);
+    }
+
+    /// The same, for whoever saw the world as it was so many ticks ago.
+    pub(crate) fn act_seeing(&mut self, action: &Action, ago: u32) {
+        let way = (self.player.yaw, self.player.pitch);
+        // Those steps are yet to be taken, and this comes after them.
+        if !matches!(action, Action::Step { .. } | Action::Look { .. })
+            && let Some(step) = self.steps.last_mut()
+        {
+            return step.then.push(Later { action: action.clone(), way, ago });
+        }
         // Someone else may have just broken it.
         self.tick_chest();
         match *action {
@@ -139,8 +154,8 @@ impl Sim {
                 }
             }
             Action::NameAnimal(tag, ref name) => self.name_animal(tag, name),
+            Action::GetOut if self.is_up() && self.player.seated => self.leave_seat(),
             Action::PickBlock => self.pick_block(),
-            Action::LowerHands => self.hands.lower(),
             Action::CloseInventory => {
                 self.clear_cursor();
                 self.open_chest = None;
@@ -167,8 +182,8 @@ impl Sim {
                 }
             }
             // For the next tick.
-            Action::Step { input, went, moves, used } if input.walk.is_finite() => {
-                self.steps.push(Step { input, went: Some((went, moves)), used });
+            Action::Step { input, went, moves, did } if input.walk.is_finite() => {
+                self.steps.push(Step { input, went: Some((went, moves)), way, did, ago, then: Vec::new() });
             }
             Action::Step { .. } => {}
             _ => self.foresee(action),
@@ -187,9 +202,14 @@ impl Sim {
         match *action {
             Action::Step { ref input, .. } if self.walks() => self.walk(input),
             Action::Look { right, up } => self.player.look(right, up),
+            Action::LowerHands => self.hands.lower(),
             Action::Spectate if self.rules.cheats && self.walks() => self.player.spectate(),
             Action::Move(ref step) if step.is_possible(self.open_chest.is_some()) => {
-                self.with_chest(|sim| step.make(&mut sim.inventory));
+                self.with_chest(|sim| {
+                    if let Some((item, count)) = step.make(&mut sim.inventory) {
+                        sim.stats.add_of(Stat::Crafted, item.name(), count.into());
+                    }
+                });
             }
             Action::CloseInventory => {
                 self.inventory.clear_cursor();
@@ -197,11 +217,8 @@ impl Sim {
             }
             Action::Write(p, ref text) => self.write_sign(p, text),
             Action::Become(ref character) => self.character = character.checked(),
-            Action::AddWaypoint(ref waypoint) => {
-                let mut added = Waypoint { name: String::new(), ..*waypoint };
-                added.rename(&waypoint.name);
-                self.waypoints.push(added);
-            }
+            Action::AddWaypoint(ref waypoint) => self.add_waypoint(waypoint),
+            Action::SetPublic(i, public) => self.set_public(i, public),
             Action::SetSign(i, sign) => self.waypoints.get_mut(i).into_iter().for_each(|w| w.sign = sign),
             Action::Rename(i, ref name) => self.waypoints.get_mut(i).into_iter().for_each(|w| w.rename(name)),
             Action::RemoveWaypoint(i) if i < self.waypoints.len() => {

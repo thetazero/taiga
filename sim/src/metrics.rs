@@ -2,10 +2,12 @@
 //! next to nothing, but tells nobody.
 
 use crate::animals::{Animal, Kind};
+use crate::regions::real::REAL;
 use std::hash::{BuildHasher, RandomState};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::LazyLock;
 use std::time::Instant;
+pub(crate) use taiga_chunks::metrics::{CHUNK_MAKING, CHUNK_WAIT, CHUNKS_WAITING};
 use taiga_metrics::{Counter, Gauge, Histogram, Page, Seconds};
 
 /// Where it's told, unless another port is given.
@@ -28,13 +30,13 @@ pub(crate) static SPOILING: Seconds = Seconds::new();
 pub(crate) static SAVING: Seconds = Seconds::new();
 pub(crate) static TELLING: Seconds = Seconds::new();
 
-pub(crate) static CHUNK_MAKING: Histogram = Histogram::new();
-pub(crate) static CHUNK_WAIT: Histogram = Histogram::new();
-pub(crate) static CHUNKS_WAITING: Gauge = Gauge::new();
-
 pub(crate) static PLAYERS: Gauge = Gauge::new();
 /// Of each kind, in the order of `Kind::ALL`.
 static ANIMALS_NOW: [Gauge; Kind::ALL.len()] = [const { Gauge::new() }; Kind::ALL.len()];
+/// Of each kind, in the order of `REAL`.
+static FAR_ANIMALS: [Gauge; REAL.len()] = [const { Gauge::new() }; REAL.len()];
+/// Ice dragons are none of those: each is there, wherever it is.
+pub(crate) static FAR_DRAGONS: Gauge = Gauge::new();
 pub(crate) static CHUNKS_LOADED: Gauge = Gauge::new();
 
 /// Which running server this is: another each time one starts, and the same until it stops.
@@ -49,6 +51,13 @@ fn new_pod() -> String {
 pub(crate) fn count_animals(all: &[Animal]) {
     for (gauge, count) in ANIMALS_NOW.iter().zip(by_kind(all)) {
         gauge.set(count);
+    }
+}
+
+/// There are so many on land that isn't loaded, in the order of `REAL`.
+pub(crate) fn count_far_animals(counts: &[f64; REAL.len()]) {
+    for (gauge, count) in FAR_ANIMALS.iter().zip(counts) {
+        gauge.set(count.round() as u64);
     }
 }
 
@@ -107,6 +116,9 @@ fn page() -> String {
     page.add("taiga_players", "Players who are there.", &PLAYERS);
     let animals = Kind::ALL.into_iter().map(Kind::name).zip(&ANIMALS_NOW);
     page.add_each("taiga_animals", "Animals on loaded land, by kind.", "kind", animals);
+    let animals = REAL.into_iter().map(Kind::name).zip(&FAR_ANIMALS).chain([(Kind::IceDragon.name(), &FAR_DRAGONS)]);
+    let about = "Animals on land that isn't loaded, by kind, as of the last step of the numbers. Those on loaded land aren't in it.";
+    page.add_each("taiga_far_animals", about, "kind", animals);
     // Only Linux has it there.
     if let Some(bytes) = std::fs::read_to_string("/proc/self/status").ok().and_then(|status| resident(&status)) {
         let memory = Gauge::new();
@@ -151,6 +163,14 @@ mod tests {
         assert_eq!(counts.iter().sum::<u64>(), 3);
         for kind in Kind::ALL {
             assert!(page().contains(&format!("\ntaiga_animals{{kind=\"{}\"}} ", kind.name())), "{}", kind.name());
+        }
+    }
+
+    #[test]
+    fn those_far_away_are_told_by_kind() {
+        // Other tests may set how many there are.
+        for kind in REAL.into_iter().chain([Kind::IceDragon]) {
+            assert!(page().contains(&format!("\ntaiga_far_animals{{kind=\"{}\"}} ", kind.name())), "{}", kind.name());
         }
     }
 

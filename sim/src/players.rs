@@ -7,19 +7,24 @@
 
 use crate::animals::is_clear;
 use crate::body::{Body, GAP};
+use crate::chat::called;
 use crate::chunk::HEIGHT;
-use crate::hands::{Use, march};
+use crate::hands::{Did, march};
 use crate::heat::Here;
 use crate::key::Me;
 use crate::ladders::Hold;
 use crate::player::Input;
+use crate::ranks::Sorts;
 use crate::shape::in_snow;
 use crate::sleds::Puller;
+use crate::stats::{Stats, Trek};
 use crate::{
-    Character, ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals,
+    Action, Character, ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, TICK, Vitals,
+    Waypoint, vitals,
 };
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
@@ -67,44 +72,72 @@ pub struct Motion {
     velocity: Vec3,
     on_ground: bool,
     fell: f32,
+    crashed: f32,
     rise: f32,
+    /// Without these, someone on skis would come down the same step again and again.
+    stood: f32,
+    came_down: f32,
     crouched: f32,
     hold: Option<Hold>,
 }
 
 impl Motion {
     pub(crate) fn of(player: &Player) -> Self {
-        let Player { pos, velocity, on_ground, fell, rise, crouched, hold, .. } = *player;
-        Self { pos, velocity, on_ground, fell, rise, crouched, hold }
+        let Player { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold, .. } = *player;
+        Self { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold }
     }
 
     pub(crate) fn give(self, player: &mut Player) {
-        let Self { pos, velocity, on_ground, fell, rise, crouched, hold } = self;
+        let Self { pos, velocity, on_ground, fell, crashed, rise, stood, came_down, crouched, hold } = self;
         (player.pos, player.velocity, player.on_ground) = (pos, velocity, on_ground);
+        (player.crashed, player.stood, player.came_down) = (crashed, stood, came_down);
         (player.fell, player.rise, player.crouched, player.hold) = (fell, rise, crouched, hold);
     }
 }
 
 impl Motion {
     fn is_finite(&self) -> bool {
-        let Self { pos, velocity, fell, rise, crouched, .. } = self;
-        pos.raw().is_finite() && velocity.is_finite() && (fell + rise + crouched).is_finite()
+        let Self { pos, velocity, fell, crashed, rise, stood, came_down, crouched, .. } = self;
+        pos.raw().is_finite()
+            && velocity.is_finite()
+            && (fell + crashed + rise + stood + came_down + crouched).is_finite()
     }
 
     /// Whether that's somewhere a client may have its player, who was last known to be here.
     pub(crate) fn is_near(&self, pos: Point) -> bool {
-        self.pos.distance(pos) < AHEAD
+        self.is_finite() && self.pos.distance(pos) < AHEAD
     }
 }
 
 /// What a player did for a tick.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Step {
     pub input: Input,
     /// Where they got to by that, if it's known, and the `moves` that they knew of then.
     pub went: Option<(Motion, u64)>,
-    /// What they placed then, if their client says that.
-    pub used: Option<Use>,
+    /// Which way they looked: their yaw and pitch.
+    pub way: (f32, f32),
+    /// What their client says that they did with their hands.
+    pub did: Did,
+    /// How many ticks ago what they saw then was.
+    pub ago: u32,
+    /// What else they did after this and before the next one, in order.
+    pub then: Vec<Later>,
+}
+
+impl Step {
+    /// A step of someone who's right here.
+    pub fn here(input: Input) -> Self {
+        Self { input, went: None, way: (0.0, 0.0), did: Did::default(), ago: 0, then: Vec::new() }
+    }
+}
+
+/// Something that isn't a step, which way they looked then, and how many ticks ago what they saw was.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Later {
+    pub action: Action,
+    pub way: (f32, f32),
+    pub ago: u32,
 }
 
 macro_rules! own {
@@ -163,10 +196,11 @@ own! {
     waypoints: Vec<Waypoint> = Vec::new(),
     deaths: Vec<IVec2> = Vec::new(),
     times_died: u32 = 0,
+    stats: Stats = Stats::default(),
+    treks: [Trek; 2] = Default::default(),
+    earned: BTreeSet<String> = BTreeSet::new(),
     steps: Vec<Step> = Vec::new(),
-    /// What of those was placed, and from where.
-    uses: Vec<(Use, Motion)> = Vec::new(),
-    /// Whether their client says what they place, so it's not for the server to find out.
+    /// Whether their client says what they place, dig and hit, so it's not for the server to find out.
     told_uses: bool = false,
     held: Input = Input::default(),
     doing: Input = Input::default(),
@@ -193,6 +227,24 @@ pub struct Someone<'a> {
     /// How often they died in this world.
     pub times_died: u32,
     pub(crate) input: &'a Input,
+}
+
+/// Where someone is who ever played here, or was when they left, for whoever runs a server.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Whereabouts {
+    pub id: PlayerId,
+    pub name: String,
+    /// As the game shows it.
+    pub at: [f32; 3],
+    pub is_here: bool,
+    pub is_dead: bool,
+}
+
+impl Whereabouts {
+    fn of(someone: Someone, is_here: bool) -> Self {
+        let Someone { id, character, player, is_dead, .. } = someone;
+        Self { id, name: called(character).into(), at: player.pos.raw().into(), is_here, is_dead }
+    }
 }
 
 /// Whether someone is alive and has arrived, and is neither looking at the end of the winter nor only around.
@@ -341,6 +393,14 @@ impl Sim {
         std::iter::once((self.id, self.player.pos, &self.inventory)).chain(rest)
     }
 
+    /// The same with what they're called, and whether they're here now. A tick can wait for it: it takes 0.1 ms for 1000 players.
+    pub fn whereabouts_of_all(&self) -> Vec<Whereabouts> {
+        let here = self.everyone().map(|p| Whereabouts::of(p, !self.is_empty));
+        let away = self.away.iter().map(|p| Whereabouts::of(p.seen(), false));
+        // A new world has someone in it before anyone joins.
+        here.chain(away).filter(|p| p.id != UNNAMED).collect()
+    }
+
     /// All but the one whose turn it is.
     pub fn others(&self) -> impl Iterator<Item = Someone<'_>> {
         self.others.iter().map(Person::seen)
@@ -420,7 +480,7 @@ impl Sim {
     pub(crate) fn centers(&self) -> Vec<ChunkPos> {
         let mut centers: Vec<_> = self.everyone().map(|p| ChunkPos::containing(p.player.pos)).collect();
         // The same whoever's turn it is.
-        centers.sort_unstable_by_key(|pos| (pos.x, pos.z));
+        centers.sort_by_rank(|pos| (pos.x, pos.z));
         centers.dedup();
         centers
     }
@@ -510,9 +570,8 @@ impl Sim {
             // What they were doing when it was saved.
             for sled in &mut self.sleds {
                 sled.rider = sled.rider.map(|rider| if rider == was { id } else { rider });
-                if sled.pulled == Some(Puller::Player(was)) {
-                    sled.pulled = Some(Puller::Player(id));
-                }
+                let mine = sled.ropes.iter_mut().filter(|who| **who == Puller::Player(was));
+                mine.for_each(|who| *who = Puller::Player(id));
             }
             for boat in &mut self.boats {
                 let rowers = boat.rowers.iter_mut().map(|(rower, _)| rower);
@@ -591,13 +650,18 @@ impl Sim {
         self.away.push(person);
     }
 
-    /// Have the player be done with everything, before they go.
-    fn finish_up(&mut self) {
-        // They may have gone on since the last tick.
+    /// Do what they did since the last tick, without another.
+    pub(crate) fn catch_up(&mut self) {
         self.add_up_input();
         if self.is_up() {
             self.take_steps();
         }
+        self.do_steps();
+    }
+
+    /// Have the player be done with everything, before they go.
+    fn finish_up(&mut self) {
+        self.catch_up();
         if self.player.is_spectating() {
             self.player.spectate();
         }
@@ -618,8 +682,7 @@ impl Sim {
     /// Let go of what the player pulls.
     pub(crate) fn let_go(&mut self) {
         let id = self.id;
-        let rope = Some(Puller::Player(id));
-        self.sleds.iter_mut().filter(|sled| sled.pulled == rope).for_each(|sled| sled.pulled = None);
+        self.sleds.iter_mut().for_each(|sled| sled.lose_rope(Puller::Player(id)));
         self.boats.iter_mut().for_each(|boat| boat.dragged = boat.dragged.filter(|d| d.0 != id));
     }
 
@@ -643,16 +706,16 @@ impl Sim {
     /// Where the player ended up after what they did since the last tick, and what they do in this one.
     pub(crate) fn take_steps(&mut self) {
         self.notice_move();
-        let from = self.player.pos;
-        let mut fell = 0.0_f32;
-        self.player.load = self.inventory.load();
+        let (from, risen) = (self.player.pos, self.player.rise);
+        let (mut fell, mut crashed) = (0.0_f32, 0.0_f32);
+        self.notice_carried();
         let steps = std::mem::take(&mut self.steps);
         if let Some(last) = steps.last() {
             self.told_uses = last.went.is_some();
         }
-        self.uses = steps.iter().filter_map(|step| Some((step.used?, step.went?.0))).collect();
         if self.walks() {
-            for step in steps {
+            for step in &steps {
+                self.player.grips = step.input.use_held;
                 match step.went.filter(|w| w.1 == self.moves && w.0.is_finite()) {
                     // Each player's own computer knows best, or they'd be put back again and again when it's slow to
                     // tell.
@@ -660,16 +723,53 @@ impl Sim {
                     None => self.walk(&step.input),
                 }
                 fell = fell.max(self.player.fell);
+                crashed = crashed.max(self.player.crashed);
             }
         } else {
             let doing = self.doing;
             self.walk(&doing);
-            fell = self.player.fell;
+            (fell, crashed) = (self.player.fell, self.player.crashed);
             // Whatever their own computer has by now is of no use.
             self.moves += 1;
         }
-        (self.player.previous_pos, self.player.fell) = (from, fell);
+        (self.player.previous_pos, self.player.previous_rise) = (from, risen);
+        self.wear_picks();
+        (self.player.fell, self.player.crashed) = (fell, crashed);
         self.left_at = Some((self.player.pos, self.player.velocity));
+        // What they do with their hands comes later in the tick.
+        self.steps = steps;
+    }
+
+    /// What else the player did in the steps that this tick took: with their hands, and in between. All of it's done as if it
+    /// had come on time, one step after another, from where they were and looked then. So it comes to the same however late
+    /// it is, and nothing else has to know of that.
+    pub(crate) fn do_steps(&mut self) {
+        let mut last = self.player.previous_pos;
+        let mut is_moved = false;
+        for Step { input, went, way, did, ago, then } in std::mem::take(&mut self.steps) {
+            let now = (Motion::of(&self.player), (self.player.yaw, self.player.pitch));
+            // If something else moved them since, like a chair that they sat down on, their client didn't know.
+            let told = went.map(|w| w.0).filter(|w| !is_moved && (w.is_near(last) || w.is_near(self.player.pos)));
+            let theirs = told.unwrap_or(now.0);
+            last = theirs.pos;
+            // As with their steps, only the server knows where a ride has them by now, and what else is on it.
+            let from = if self.walks() { theirs } else { now.0 };
+            let is_known = went.is_some() && !is_moved;
+            // Whoever says that they took more steps than there was time for does nothing in those.
+            let has_time = self.hands.limits.step(input.dig);
+            // Whether their hands were busy on a face then, and not by now.
+            self.player.grips = input.use_held;
+            if has_time && self.is_up() && !self.sleeps_on(&input) {
+                self.standing(from, if is_known { way } else { now.1 }, |sim| {
+                    sim.use_hands_as(&input, &did, theirs, ago);
+                });
+            }
+            for Later { action, way, ago } in then {
+                let from = if Motion::of(&self.player) == now.0 { from } else { Motion::of(&self.player) };
+                self.standing(from, if is_known { way } else { now.1 }, |sim| sim.act_seeing(&action, ago));
+            }
+            is_moved |= Motion::of(&self.player) != now.0;
+        }
     }
 
     /// What the player does in this tick: all that they did since the last one. If nothing has come, they're most likely
@@ -677,9 +777,11 @@ impl Sim {
     pub(crate) fn add_up_input(&mut self) {
         let mut doing = self.steps.last().map_or(self.held, |step| step.input);
         self.held = doing;
+        self.hands.limits.wait(TICK);
         for Step { input, .. } in &self.steps {
             // However short it was.
             (doing.jump, doing.dig) = (doing.jump | input.jump, doing.dig | input.dig);
+            doing.crouch |= input.crouch;
             doing.use_held |= input.use_held;
         }
         self.doing = doing;
@@ -717,11 +819,6 @@ impl Crowd {
     }
 }
 
-/// How far a chunk is from the closest of some others, squared.
-pub(crate) fn chunks_from(centers: &[ChunkPos], pos: ChunkPos) -> i32 {
-    centers.iter().map(|center| pos.distance_squared(*center)).min().unwrap_or(i32::MAX)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -730,6 +827,47 @@ mod tests {
     use crate::{Block, DAY, Item, made};
 
     const FRIEND: PlayerId = PlayerId(5);
+
+    #[test]
+    fn what_someone_does_on_a_ride_is_done_where_that_is_by_now() {
+        for seated in [false, true] {
+            let mut sim = made::sim(1, 1);
+            sim.inventory = Inventory::default();
+            sim.inventory.add(Item::Rock, 1);
+            sim.drops.clear();
+            sim.player.seated = seated;
+            sim.hands.limits.wait(TICK);
+            let behind = Motion { pos: sim.player.pos + Vec3::NEG_X * 2.0, ..Motion::of(&sim.player) };
+            let throw = Later { action: Action::Throw { all: true }, way: (0.0, 0.0), ago: 0 };
+            sim.steps =
+                vec![Step { went: Some((behind, sim.moves)), then: vec![throw], ..Step::here(Input::default()) }];
+            sim.do_steps();
+            let from = if seated { sim.player.pos } else { behind.pos };
+            assert!(sim.drops[0].pos.xz().distance(from.xz()) < 1.0, "seated: {seated}");
+        }
+    }
+
+    #[test]
+    fn hands_are_busy_on_a_face_only_in_the_steps_that_hold_on_to_it() {
+        let hold = Hold { top: Point::ZERO, on: IVec3::NEG_Z, firm: 0.5, picks: true, climbed: 0.0 };
+        let [holds, lets_go] = [true, false].map(|use_held| Input { use_held, dig: true, ..Input::default() });
+        for (first, last, digs) in [(lets_go, holds, true), (holds, lets_go, false)] {
+            let mut sim = made::sim(1, 1);
+            sim.told_uses = true;
+            sim.player.pitch = -1.5;
+            sim.player.hold = Some(hold);
+            let under = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+            sim.world.set(under, Block::Snow);
+            (0..60).for_each(|_| sim.hands.limits.wait(TICK));
+            let here = Some((Motion::of(&sim.player), sim.moves));
+            let way = (sim.player.yaw, sim.player.pitch);
+            let did = Did { dug: Some(under), ..Did::default() };
+            sim.steps =
+                vec![Step { went: here, way, did, ..Step::here(first) }, Step { went: here, way, ..Step::here(last) }];
+            sim.do_steps();
+            assert_eq!(sim.world.at(under) != Some(Block::Snow), digs);
+        }
+    }
 
     /// Two on flat land, this far from each other.
     fn two(apart: f32) -> Sim {
@@ -819,9 +957,9 @@ mod tests {
             let at = friend(&mut sim, |sim| sim.player.pos) + Vec3::Y;
             sim.player.look_at(at);
             if throws {
-                sim.throw_spear(item)
+                sim.throw_spear(item, 0)
             } else {
-                sim.shoot(1.0)
+                sim.shoot(1.0, 0)
             }
             ticks(&mut sim, 30);
             assert!(health(&mut sim) < before - 10.0, "{item:?}");
@@ -901,7 +1039,7 @@ mod tests {
         let mut sim = two(5.0);
         sim.inventory.add(Item::Arrow, 1);
         sim.player.pitch = std::f32::consts::FRAC_PI_2;
-        sim.shoot(0.0);
+        sim.shoot(0.0, 0);
         ticks(&mut sim, 30);
         assert_eq!(sim.vitals.health, 100.0);
         ticks(&mut sim, 60 * 8);
@@ -1070,6 +1208,36 @@ mod tests {
     }
 
     #[test]
+    fn everyone_who_ever_played_is_somewhere() {
+        const ME: PlayerId = PlayerId(7);
+        let mut sim = made::sim(1, 1);
+        sim.part(UNNAMED);
+        assert_eq!(sim.whereabouts_of_all(), []);
+        sim.join(ME);
+        sim.character.name = "Zoë".into();
+        sim.join(FRIEND);
+        let at = |sim: &Sim, id| {
+            let all = sim.whereabouts_of_all();
+            assert_eq!(all.len(), 2);
+            let one = all.into_iter().find(|p| p.id == id).unwrap();
+            (one.name, one.at, one.is_here)
+        };
+        let place = friend(&mut sim, |sim| {
+            sim.player.pos.x += 3.0;
+            sim.player.pos.raw().to_array()
+        });
+        let mine = sim.player.pos.raw().to_array();
+        assert_eq!(at(&sim, ME), ("Zoë".into(), mine, true));
+        assert_eq!(at(&sim, FRIEND), ("Someone".into(), place, true));
+        sim.part(FRIEND);
+        assert_eq!(at(&sim, FRIEND), ("Someone".into(), place, false));
+        assert!(at(&sim, ME).2);
+        // The last to leave is still the one whose turn it is.
+        sim.part(ME);
+        assert_eq!(at(&sim, ME), ("Zoë".into(), mine, false));
+    }
+
+    #[test]
     fn ids_are_read_as_theyre_shown() {
         for id in [PlayerId(0x1f), PlayerId(u128::from(u64::MAX) + 1), PlayerId(u128::MAX)] {
             assert_eq!(id.to_string().parse(), Ok(id));
@@ -1204,14 +1372,14 @@ mod tests {
         let at = friend(&mut sim, |sim| sim.player.pos);
         let car = |kind| crate::Sled { kind, ..crate::Sled::at(at, 0.0) };
         sim.sleds = vec![car(crate::sleds::SledKind::EngineCar), car(crate::sleds::SledKind::Sled)];
-        (sim.sleds[0].rider, sim.sleds[1].pulled) = (Some(FRIEND), Some(Puller::Player(FRIEND)));
+        (sim.sleds[0].rider, sim.sleds[1].ropes) = (Some(FRIEND), vec![Puller::Player(FRIEND)]);
         friend(&mut sim, |sim| {
             (sim.player.seated, sim.player.aboard) = (true, true);
             sim.damage_player(Damage::Pure, 1000.0, vitals::FELL);
             sim.live(false);
             assert!(sim.death.is_some() && !sim.player.seated && !sim.player.aboard);
         });
-        assert_eq!((sim.sleds[0].rider, sim.sleds[1].pulled), (None, None));
+        assert!(sim.sleds[0].rider.is_none() && sim.sleds[1].ropes.is_empty());
     }
 
     #[test]

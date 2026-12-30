@@ -5,7 +5,7 @@
 //! They hold on to anything, so walls and ceilings are as good as floors to them, and dig through all that's softer than
 //! stone. What they shoot turns into webs around whom it hits, which hold anyone but them.
 
-use crate::animals::{Animal, Biter, Kind, Random, is_clear};
+use crate::animals::{Animal, Biter, Kind, is_clear};
 use crate::body::{Body, cells_between};
 use crate::damage::{Harm, Victim};
 use crate::digging::Dug;
@@ -13,6 +13,7 @@ use crate::dragons::{Bolt, Thrown, throw};
 use crate::ecology::would_hunt;
 use crate::hash::HashMap;
 use crate::heat::SIDES;
+use crate::noise::Random;
 use crate::places::PlaceSet;
 use crate::senses::{Creature, Foe};
 use crate::sound::Material;
@@ -549,9 +550,9 @@ mod tests {
     use crate::animals::hits_to_kill;
     use crate::depths::UNFELT;
     use crate::hands::HIT_INTERVAL;
-    use crate::item::{Inventory, Item};
     use crate::metal::{Metal, Tool};
     use crate::{Input, made};
+    use crate::{Inventory, Item};
 
     #[test]
     fn mining_and_fighting_rouse_them_but_not_walking() {

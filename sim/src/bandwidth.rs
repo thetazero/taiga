@@ -6,6 +6,7 @@ use crate::client::Client;
 use crate::hash::HashMap;
 use crate::net::{Message, Reader, Writer};
 use crate::news::{News, Question, Teller};
+use crate::ranks::Sorts;
 use crate::server::{Heard, Link, Request, Server};
 use crate::{Block, DAY, Input, LOAD_RADIUS, PlayerId, Sim, climate};
 use glam::{IVec3, Vec3};
@@ -237,7 +238,7 @@ impl Guest {
             self.coding.as_secs_f64() * 1000.0 / self.ticks as f64
         });
         let mut parts: Vec<_> = self.parts.iter().filter(|(_, p)| p.bytes > 0).collect();
-        parts.sort_by_key(|(_, p)| std::cmp::Reverse(p.bytes));
+        parts.sort_by_rank(|(_, p)| std::cmp::Reverse(p.bytes));
         for (name, part) in parts.iter().take(9) {
             println!("    {name:<14} {:>8.1} kB of {:>9.1}", kb(part.bytes), kb(part.raw));
         }
