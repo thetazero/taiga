@@ -391,6 +391,10 @@ impl<'a> Ground<'a> {
             // Its sides may be over a drop, however deep, as its middle holds it up.
             let sides = [next(aside, f32::INFINITY)?, next(-aside, f32::INFINITY)?];
             here = next(Vec3::ZERO, DOWN as f32)?;
+            let feet = (pos + way * (i as f32 * CHECKS)).floor().as_ivec3().with_y(here.y());
+            if [feet, feet + IVec3::Y].iter().any(|&p| self.world.at(p).is_some_and(Block::burns_bodies)) {
+                return None;
+            }
             meets_water |= here.is_wet() || sides.into_iter().any(Spot::is_wet);
         }
         Some(if start.is_wet() { here.is_wet() } else { meets_water })
@@ -1500,6 +1504,19 @@ mod tests {
         let mut deer = Animal::at(Kind::Deer, center(middle) + Vec3::Z * 0.3);
         let way = deer.run_from(&sim.world, deer.pos + Vec3::X * -5.0, 6.0);
         assert!(way.x > 5.9, "{way}");
+    }
+
+    #[test]
+    fn a_deer_never_runs_into_lava() {
+        let (mut sim, middle) = bare();
+        // All along the east, over a floor.
+        for (x, z) in (2..=12).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+            sim.world.put(middle + IVec3::new(x, -4, z), Block::Stone);
+            (-3..0).for_each(|y| sim.world.put(middle + IVec3::new(x, y, z), Block::Lava));
+        }
+        let mut deer = Animal::at(Kind::Deer, center(middle + IVec3::X));
+        let way = deer.run_from(&sim.world, deer.pos + Vec3::X * -5.0, 1.0);
+        assert!(way.x < 0.1 && way.length() > 0.9, "{way}");
     }
 
     #[test]

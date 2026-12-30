@@ -7,6 +7,7 @@ use crate::torus::near;
 use crate::{Block, Point, Sim, World, volcanoes};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
+use taiga_matter::SIDES;
 
 /// How far off a plume is seen, in blocks.
 const PLUMES_SEEN: f32 = 1600.0;
@@ -36,8 +37,6 @@ pub(crate) fn plumes(land: &Land, from: Point) -> Vec<Plume> {
         .filter(|plume| is_there(land.seen(plume.at.x, plume.at.z)))
         .collect()
 }
-
-const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
 
 impl World {
     /// A block was put somewhere: if it's lava by something wet, or the other way around, the lava cools.
@@ -69,7 +68,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::food::Batch;
-    use crate::{Item, Player, made};
+    use crate::{Item, Player, Target, made};
 
     /// A pool of lava, five wide, in the ground, and the middle of its surface.
     fn pool() -> (Sim, IVec3) {
@@ -120,6 +119,19 @@ mod tests {
         assert!(sim.world.at(gap).is_some_and(Block::is_snow));
         assert_eq!(sim.world.at(gap - IVec3::X), Some(Block::Obsidian));
         assert_eq!(sim.world.at(middle), Some(Block::Lava));
+    }
+
+    #[test]
+    fn blocks_fill_it_in_but_nothing_small_goes_into_it() {
+        let (mut sim, middle) = pool();
+        let target = Target { pos: middle, front: middle + IVec3::Y };
+        sim.player.pos = Point::from((middle + IVec3::X * 3).as_vec3() + 0.5) + glam::Vec3::Y * 0.5;
+        for block in [Block::Torch, Block::Stone] {
+            sim.inventory.add(Item::Block(block), 1);
+            sim.place(block, target);
+            assert_eq!(sim.world.at(middle) == Some(block), block == Block::Stone, "{block:?}");
+        }
+        assert_eq!(sim.world.at(middle + IVec3::Y), Some(Block::Air));
     }
 
     #[test]
