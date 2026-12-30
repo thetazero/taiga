@@ -2,6 +2,7 @@
 //! from where they look. That knocks it down for a while.
 
 use crate::damage::{Damage, Harm};
+use crate::players::Someone;
 use crate::sound::Material;
 use crate::{Input, Inventory, Item, OFF_HAND, Sim, Sound, TICK};
 use glam::Vec3;
@@ -11,6 +12,9 @@ use serde::{Deserialize, Serialize};
 const RAISING: f32 = 0.15;
 /// How far from where they look a hit can come from to be stopped, as the cosine of that: a bit over 65 degrees.
 const FRONT: f32 = 0.4;
+
+/// How a hit on one sounds.
+pub(crate) const BLOCKED: Sound = Sound::Dig(Material::Wood);
 
 /// The arm with the shield. As with the other one, a client knows its own player's best.
 #[derive(Default, Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -59,19 +63,31 @@ impl Guard {
     }
 }
 
-/// Whether what comes from `from`, seen from the middle of someone, hits the shield of whoever looks this way. Both are any
+/// Whether what comes from `from`, seen from someone, hits the shield of whoever looks this way. Both are any
 /// length.
 fn is_in_front(look: Vec3, from: Vec3) -> bool {
     look.normalize_or_zero().dot(from.normalize_or_zero()) >= FRONT
 }
 
+/// Whether they hold up a shield that stops a hit that comes from there, seen from them.
+pub(crate) fn stops(who: &Someone, from: Vec3) -> bool {
+    let is_ready = who.hands.arm.guard.is_up() && who.hands.shield_rests <= 0.0 && who.inventory.shield().is_some();
+    is_ready && is_in_front(who.player.look_direction(), from)
+}
+
 impl Sim {
-    /// Move the arm with the shield for a tick, if they have one in hand.
-    pub(crate) fn move_shield(&mut self, input: &Input) {
+    /// Move the arm with the shield for a tick, if they have one in hand. `told` is whether the button holds it up, if
+    /// their client said so.
+    pub(crate) fn move_shield(&mut self, input: &Input, told: Option<bool>) {
         self.hands.shield_rests = (self.hands.shield_rests - TICK).max(0.0);
         let pressed = input.use_held && !self.hands.arm.guard.was_down;
         let has_one = self.inventory.shield().is_some();
-        let holds = input.use_held && if pressed { self.clicks_shield() } else { self.hands.arm.guard.holds };
+        let holds = input.use_held
+            && match told {
+                Some(told) => told,
+                None if pressed => self.clicks_shield(),
+                None => self.hands.arm.guard.holds,
+            };
         let rises = has_one && holds && !input.dig && !self.hands.arm.hits() && self.hands.shield_rests <= 0.0;
         let guard = &mut self.hands.arm.guard;
         (guard.was_down, guard.holds) = (input.use_held, holds);
@@ -86,15 +102,14 @@ impl Sim {
     /// Stop a hit with a shield, if one is up and in its way. Returns whether it was.
     pub(crate) fn block(&mut self, harm: &Harm) -> bool {
         let Some((slot, shield)) = self.inventory.shield() else { return false };
-        let middle = self.player.pos + Vec3::Y;
-        let comes_from = harm.comes_from(middle).filter(|_| harm.damage == Damage::Physical);
-        let Some(from) = comes_from else { return false };
-        let is_ready = self.is_guarding() && self.hands.shield_rests <= 0.0;
-        if !is_ready || !is_in_front(self.player.look_direction(), from) {
+        let from = harm.comes_from(self.player.pos).filter(|_| harm.damage == Damage::Physical);
+        let is_stopped = |from| self.someone(self.id).is_some_and(|who| stops(&who, from));
+        if !from.is_some_and(is_stopped) {
             return false;
         }
+        let middle = self.player.pos + Vec3::Y;
         self.hands.shield_rests = shield.shield_rests();
-        self.make_noise(Sound::Dig(Material::Wood), middle);
+        self.make_noise(BLOCKED, middle);
         if self.inventory.wear_in(slot, (harm.amount * 10.0).round() as u32) {
             self.make_noise(Sound::Snap, middle);
         }
@@ -179,6 +194,28 @@ mod tests {
             assert_eq!([Vec3::NEG_X, Vec3::X].map(|from| hurts(&mut sim, from)), [10.0, 0.0]);
             let (slot, _) = sim.inventory.shield().unwrap();
             assert_eq!(sim.inventory.worn()[slot], 200);
+        }
+    }
+
+    #[test]
+    fn a_blow_from_right_ahead_is_stopped_also_by_who_looks_a_little_up() {
+        for up in [-0.4_f32, 0.0, 0.45, 0.8] {
+            let mut sim = holding(Some(Item::Shield), None);
+            sim.player.look_along(Vec3::new(up.cos(), up.sin(), 0.0));
+            hold(&mut sim, &HOLDS, 1.0);
+            // By the feet of whoever hits them.
+            assert!(sim.block(&Harm::weapon(1.0, sim.id, sim.player.pos + Vec3::X, Vec3::NEG_X)), "{up}");
+        }
+    }
+
+    #[test]
+    fn the_server_goes_by_whether_a_client_raised_it() {
+        for guards in [false, true] {
+            let mut sim = holding(Some(Item::Shield), None);
+            sim.told_uses = true;
+            let did = crate::hands::Did { guards, ..Default::default() };
+            (0..30).for_each(|_| sim.use_hands_as(&HOLDS, &did, Motion::of(&sim.player), 0));
+            assert_eq!(sim.is_guarding(), guards);
         }
     }
 

@@ -144,11 +144,11 @@ pub(crate) struct Moved {
 }
 
 impl Sim {
-    /// Move the player's arm for a tick.
-    pub(crate) fn move_arm(&mut self, input: &Input) -> Moved {
+    /// Move the player's arm for a tick. `guards` is whether the button holds up a shield, if their client said so.
+    pub(crate) fn move_arm(&mut self, input: &Input, guards: Option<bool>) -> Moved {
         self.hands.arm.until_next_hit -= TICK;
         let held_shield = self.hands.arm.guard.holds();
-        self.move_shield(input);
+        self.move_shield(input, guards);
         // Without arrows, a bow is like anything else.
         let has_arrows = self.inventory.count(Item::Arrow) > 0;
         let aims_with = self.inventory.held().filter(|&held| held.is_spear() || (held == Item::Bow && has_arrows));
@@ -195,7 +195,7 @@ impl Sim {
             self.hands.arm.guard.put_down(input.use_held);
             return None;
         }
-        Some(self.move_arm(input))
+        Some(self.move_arm(input, None))
     }
 
     /// Do what the player does, to what they saw so many ticks ago.

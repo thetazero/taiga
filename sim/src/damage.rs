@@ -120,9 +120,10 @@ impl Harm {
         Self { flew: Some(way), ..self }
     }
 
-    /// Which way it comes from, for someone whose middle is there. None if that's nowhere.
-    pub fn comes_from(&self, middle: Point) -> Option<Vec3> {
-        self.flew.map(|way| -way).or_else(|| Some(self.from? - middle))
+    /// Which way it comes from, for someone whose feet are there, as whoever hits them is known by their feet too. None if that's
+    /// nowhere.
+    pub fn comes_from(&self, feet: Point) -> Option<Vec3> {
+        self.flew.map(|way| -way).or_else(|| Some(self.from? - feet))
     }
 }
 

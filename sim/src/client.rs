@@ -184,7 +184,7 @@ impl Seen {
                 if !is_done {
                     self.sim.foresee(action);
                 }
-                let Action::Step { went, did: Did { blow, dug, used }, .. } = action else { continue };
+                let Action::Step { went, did: Did { blow, dug, used, .. }, .. } = action else { continue };
                 if let Some(blow) = blow {
                     self.sim.spend(blow);
                 }
@@ -256,7 +256,7 @@ impl Seen {
         }
         self.untold.extend(sim.noises.drain(heard..));
         self.ahead.extend_from_slice(&sim.world.log()[logged..]);
-        Did { blow, dug, used }
+        Did { blow, dug, used, guards: self.sim.hands.arm.guard.holds() }
     }
 
     /// The next step that the player takes. `act` finds out where that goes.

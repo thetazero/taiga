@@ -318,6 +318,8 @@ pub struct Did {
     /// The cell that they're through with digging something out of.
     pub(crate) dug: Option<IVec3>,
     pub(crate) used: Option<Use>,
+    /// Whether the button holds up a shield. What it would do instead may be elsewhere by now.
+    pub(crate) guards: bool,
 }
 
 /// The chunks that something done in a cell may change something in: a bed is two blocks long.
@@ -567,7 +569,7 @@ impl Sim {
         }
         let target = self.target();
         self.hands.until_dig_sound -= TICK;
-        let Moved { aims, digs: dig, victim, blow } = self.move_arm(input);
+        let Moved { aims, digs: dig, victim, blow } = self.move_arm(input, self.told_uses.then_some(did.guards));
         self.hands.lifted &= input.dig;
         // What the player's client says goes, as that's what they saw.
         if !self.told_uses {
@@ -629,7 +631,7 @@ impl Sim {
             return;
         }
         let again = input.use_held && self.hands.until_next_use <= 0.0 && !self.hands.pressed_to_eat;
-        if pressed || again {
+        if (pressed || again) && !self.hands.arm.guard.holds() {
             self.hands.until_next_use = PLACE_INTERVAL;
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
