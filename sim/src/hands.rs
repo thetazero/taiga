@@ -1407,6 +1407,9 @@ impl Sim {
         if let Some(pair) = block.with_another().filter(|_| self.world.at(target.pos) == Some(block)) {
             return if self.sticks_out(target.pos) { vec![(target.pos, pair)] } else { Vec::new() };
         }
+        if let Some((p, more)) = self.higher_stack(block, target) {
+            return if self.is_occupied(p, more) { Vec::new() } else { vec![(p, more)] };
+        }
         let target = self.place_at(target);
         if self.is_in_the_way(target.pos) {
             return Vec::new();
@@ -1475,6 +1478,15 @@ impl Sim {
 
     fn fits(&self, p: IVec3, block: Block) -> bool {
         self.has_room(p) && !self.is_occupied(p, block)
+    }
+
+    /// The stack that an ingot goes on, and what that becomes: the one that's looked at, or that's on what's looked at.
+    fn higher_stack(&self, ingot: Block, Target { pos, front }: Target) -> Option<(IVec3, Block)> {
+        let (metal, _) = ingot.ingots()?;
+        [pos, front].into_iter().find_map(|p| {
+            let stack = self.world.at(p).filter(|b| b.ingots().is_some_and(|(of, _)| of == metal))?;
+            Some((p, stack.with_another_ingot()?))
+        })
     }
 
     /// Where a rock or stick would lie: on the ground, or on the snow there. Sticks that fell aren't lost to it.
@@ -1638,7 +1650,8 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::milk::Vessel;
-    use crate::{Cure, Meat, Piece};
+    use crate::{Cure, Meat, Metal, Piece};
+    use taiga_matter::ingots::MOST_INGOTS;
 
     #[test]
     fn nobody_can_be_told_to_look_nowhere() {
@@ -1992,6 +2005,25 @@ mod tests {
         // A tool is of no use by itself, but what's eaten is, even by who isn't hungry.
         assert!(places(click_at(Block::Stone, Item::Hatchet, Some(stick), true), Block::LoneStick));
         assert_eq!(click_at(Block::Stone, Item::Turnip, Some(stick), true), Some(Click::Eat(Item::Turnip)));
+    }
+
+    #[test]
+    fn ingots_are_stacked_on_the_floor_and_only_on_those_of_the_same_metal() {
+        let (copper, iron) = (Item::Ingot(Metal::Copper), Item::Ingot(Metal::Iron));
+        let mut sim = looking_at(Block::Stone);
+        let on = sim.target().unwrap().pos;
+        let top = Target { pos: on, front: on + IVec3::Y };
+        sim.inventory.add(copper, 14);
+        sim.inventory.add(iron, 1);
+        let one = copper.places().unwrap();
+        sim.place(one, top);
+        assert_eq!(sim.world.at(top.front), Some(one));
+        let stack = Target { pos: top.front, front: top.front + IVec3::Y };
+        sim.place(iron.places().unwrap(), stack);
+        assert_eq!((sim.world.at(top.front), sim.inventory.count(iron)), (Some(one), 1));
+        (0..13).for_each(|_| sim.place(one, stack));
+        assert_eq!(sim.world.at(top.front), Block::of_ingots(Metal::Copper, MOST_INGOTS));
+        assert_eq!((sim.world.at(stack.front), sim.inventory.count(copper)), (Some(Block::Air), 2), "it's full");
     }
 
     #[test]

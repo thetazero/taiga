@@ -229,6 +229,10 @@ layers! {
     Earthenware,
     CastSide,
     RetortSide,
+    /// Smooth, unlike metal that was hammered.
+    CopperIngot,
+    IronIngot,
+    SteelIngot,
     /// The side of a forge's door that's away from the fire.
     ForgeDoorFront,
     Wax,
@@ -478,6 +482,11 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         Block::Rug => RugFur,
         _ if block.is_antlers() => Antler,
+        _ if let Some((metal, _)) = block.ingots() => match metal {
+            Metal::Copper => CopperIngot,
+            Metal::Iron => IronIngot,
+            _ => SteelIngot,
+        },
         // As in its mouth.
         _ if block.is_tooth() => DragonBelly,
         _ if block.turner().is_some() => SpruceBark,
@@ -2501,6 +2510,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             }
         }
         Copper => rough(metal_colors(Metal::Copper)[1], 0.08),
+        CopperIngot => rough(metal_colors(Metal::Copper)[2], 0.02),
+        IronIngot => rough(metal_colors(Metal::Iron)[2], 0.02),
+        SteelIngot => rough(metal_colors(Metal::Steel)[2], 0.02),
         Iron => rough(metal_colors(Metal::Iron)[1], 0.08),
         Steel => rough(metal_colors(Metal::Steel)[1], 0.08),
         Titanium => rough(metal_colors(Metal::Titanium)[1], 0.08),
