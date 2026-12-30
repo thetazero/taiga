@@ -33,7 +33,12 @@ impl Animal {
 
     /// It was just hurt, and may want to kick who did it.
     pub(crate) fn resent(&mut self, harm: &Harm) {
-        let Some((who, from)) = harm.by.who().zip(harm.from).filter(|_| self.kicks()) else { return };
+        let Some(from) = harm.from.filter(|_| self.kicks()) else { return };
+        let Some(who) = harm.by.who() else {
+            // It's a fire: it gets out of that first.
+            self.foe = None;
+            return;
+        };
         let is_wolf = matches!(&harm.by, By::Animal(biter) if biter.kind == Kind::Wolf);
         if let Some(seconds) = is_out_for(from.distance(self.pos), is_wolf) {
             self.anger_at(who, from, seconds);
@@ -243,6 +248,16 @@ mod tests {
         let wall = (at + Vec3::Z).floor().as_ivec3();
         (0..3).for_each(|y| sim.world.set(wall + glam::IVec3::Y * y, crate::Block::Stone));
         assert_eq!(kicks(&mut sim), Some(Victim::Animal(1)));
+    }
+
+    #[test]
+    fn it_runs_out_of_a_fire_rather_than_stand_against_wolves() {
+        let mut sim = beside(30.0);
+        bitten_by(&mut sim, Kind::Wolf, Vec3::X * 1.2);
+        let at = sim.animals.all[0].pos;
+        let burn = Harm::accident(crate::damage::Damage::Pure, 1.0, crate::vitals::BURNED, Some(at));
+        sim.harm(Victim::Animal(0), burn);
+        assert!(kicks(&mut sim).is_none() && sim.animals.all[0].fear > 0.0);
     }
 
     #[test]
