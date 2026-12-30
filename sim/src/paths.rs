@@ -1210,9 +1210,11 @@ impl Sim {
         let is_goal = |p| holds(p).is_some() && suits(feet(p));
         let reach = Reach::spread(&gait, (animal.pos, start), (None, 1), is_goal, MOST, steps);
         self.animals.looks.set(self.animals.looks.get() + reach.looked);
+        // It may not fit in the middle of the cell that it's in, as beside a wall.
+        let points = |to| reach.cells(to).into_iter().skip(usize::from(to != start)).map(feet).collect();
         animal.route = reach.found.map(|to| Route {
             aim,
-            points: reach.cells(to).into_iter().map(feet).collect(),
+            points: points(to),
             at: 0,
             from: animal.pos,
             goal: None,

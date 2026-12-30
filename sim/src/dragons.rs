@@ -23,7 +23,7 @@ pub(crate) use territory::is_lair;
 
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
 use crate::birds::stops_flight;
-use crate::body::{Body, InSnow, columns_between};
+use crate::body::{Body, InSnow, cells_between, columns_between};
 use crate::ecology::would_hunt;
 use crate::hands::march;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
@@ -338,9 +338,9 @@ impl Animal {
         self.body().nearest(to).distance(to)
     }
 
-    /// Whether it's where it lies at home, or right over that.
+    /// Whether it's where it lies at home, or right over or under that.
     pub(crate) fn is_at(&self, home: Point) -> bool {
-        flat(home - self.pos).length() <= 1.0 && self.pos.y - home.y <= 4.0
+        flat(home - self.pos).length() <= 1.0 && (self.pos.y - home.y).abs() <= 4.0
     }
 
     /// How far its breath gets, the way it goes, before something stops it.
@@ -412,9 +412,14 @@ impl Sim {
         // It comes down where it wants to be.
         let over = if far > 2.0 { highest + OVER } else { f32::MIN };
         let (lo, hi) = dragon.body().cells();
-        if over > dragon.pos.y && self.world.is_roofed(lo, hi) {
+        // Also from right under where it wants to be, unless that's under the same roof.
+        let below = to.y.ceil() as i32 - 1;
+        let is_between = || cells_between(lo.with_y(hi.y + 1), hi.with_y(below)).any(|p| self.world.stops_birds(p));
+        if over > dragon.pos.y && self.world.is_roofed(lo, hi) || below > hi.y && is_between() {
             return self.walk_out(dragon);
         }
+        // The next roof has another way out.
+        dragon.route = dragon.route.take().filter(|route| route.aim != Aim::Dark);
         let height = to.y.max(over);
         let up = height - dragon.pos.y;
         // First up, and then on.
@@ -1173,6 +1178,12 @@ mod tests {
     }
 
     #[test]
+    fn far_under_its_nest_it_is_not_at_home() {
+        let dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
+        assert_eq!([0.0, -3.0, 20.0].map(|up| dragon.is_at(dragon.pos + Vec3::Y * up)), [true, true, false]);
+    }
+
+    #[test]
     fn it_wakes_up_when_its_nest_is_elsewhere() {
         for (off, asleep) in [(0.0, true), (400.0, false)] {
             let mut sim = crate::made::sim(1, 1);
@@ -1259,6 +1270,25 @@ mod tests {
             let (is_over, _) = flies_off(&mut sim, &mut dragon, 20.0, hall.0 as f32 + 4.0);
             assert!(is_over, "{years} years: at {}", dragon.pos - center(floor));
         }
+    }
+
+    #[test]
+    fn it_gets_out_from_beside_a_wall_also_to_right_over_it_and_forgets_the_way() {
+        let width = |years: f32| size(years) * Kind::IceDragon.size().0;
+        // Its middle is farther from the wall than that of any cell where it fits.
+        let years = (1..=OLDEST as i32).map(|y| y as f32).find(|y| width(*y) >= 3.9).unwrap();
+        let mut sim = crate::made::sim(1, 3);
+        let (mut dragon, floor) = in_hall(&mut sim, years, (8, 4), false);
+        dragon.pos.z += 9.5 - width(years) / 2.0 - 0.01;
+        let to = dragon.pos + Vec3::Y * 25.0;
+        let is_over = (0..(20.0 / TICK) as u32).any(|_| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.soar(&mut dragon, to, FLIES);
+            dragon.pos.y > to.y - 12.0
+        });
+        assert!(is_over, "at {}", dragon.pos - center(floor));
+        assert!(dragon.next_to(Aim::Dark).is_none());
     }
 
     #[test]
