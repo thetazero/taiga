@@ -89,11 +89,6 @@ pub const PLAYER: &str = "player";
 /// The ways around the world: along x and along z.
 pub const WAYS: [&str; 2] = ["east to west", "north to south"];
 
-/// Whether it's what a block is counted as.
-fn is_plain_block(name: &str) -> bool {
-    Block::named(name).is_some_and(|block| block.counted_as().name() == name)
-}
-
 /// What there's a way to get, by what it's counted as once it's placed: by digging, by hand, or in the world. Not water, or a
 /// crop as it grows.
 static COME_BY: LazyLock<HashSet<Item>> = LazyLock::new(|| {
@@ -123,13 +118,7 @@ impl Stat {
             }),
             // By the block, as an item may have the same name, like mushrooms.
             // Litter is picked up, not dug.
-            By::Item
-                if self == Self::Dug
-                    && matches!(Item::named(name), Some(Item::Ingot(metal)) if Block::of_ingots(metal, 1).is_some()) =>
-            {
-                true
-            }
-            By::Item if self == Self::Dug => is_plain_block(name) && !Block::named(name).is_some_and(Block::is_litter),
+            By::Item if self == Self::Dug => Block::ALL.iter().any(|b| !b.is_litter() && b.counted_as().name() == name),
             // Not by a name that it once had, as it isn't counted by that.
             By::Item => Item::named(name).filter(|item| item.name() == name).is_some_and(|item| match (self, item) {
                 (Self::Placed, Item::Keel) => true,
@@ -437,6 +426,7 @@ mod tests {
         for (stat, can, cannot) in [
             (Stat::Dug, "mushroom", "open door"),
             (Stat::Dug, "reeds", "rock"),
+            (Stat::Dug, "copper ingot", "titanium ingot"),
             (Stat::Dug, "stone", Block::Pebbles.name()),
             (Stat::Placed, "sled", "wool"),
             (Stat::Placed, "keel", "barley grain"),
