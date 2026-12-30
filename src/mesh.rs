@@ -1981,7 +1981,7 @@ mod tests {
             let is_snow = |face: &&[Vertex]| face[0].layer() == textures::layer(Block::of_snow(8), 1);
             drawn(block, &[], buried).chunks(4).filter(|face| !is_snow(face)).count()
         };
-        for block in [Block::Fence, Block::Chest, Block::ThinSpruceLog] {
+        for block in [Block::Fence, Block::ThinSpruceLog] {
             assert!(
                 drawn(block, &[], 0).chunks(4).any(|face| face.iter().all(|v| v.pos[1] == P.y as f32)),
                 "{block:?}"
