@@ -17,12 +17,14 @@ const GROWN: f32 = YEAR_DAYS;
 /// How big one that was just born is, of a grown one, and how fast.
 const BORN_SIZE: f32 = 0.45;
 const BORN_SPEED: f32 = 0.65;
-/// It grows as long as it has at least this much food in it.
+/// It grows as long as it has at least this much food in it, or as much as it needs to hibernate.
 const GROWS_FROM: f32 = 0.5;
 /// How full mothers keep their young, if they have more in them than those. The young of hunters don't hunt, so they get all
 /// that they grow by from her. Others only get what keeps them alive, and find the rest themselves.
 const NURSED: f32 = 0.5;
-const NURSED_BY_HUNTERS: f32 = 0.75;
+/// What hunters give is this much more than their young grow from, up to `NURSED_MOST`.
+const GIVES_TO_GROW: f32 = 0.25;
+const NURSED_MOST: f32 = 0.95;
 /// How near she has to be for that, in blocks.
 const NURSES: f32 = 32.0;
 /// How wide and how high it is at least, so that it can be hit.
@@ -151,6 +153,11 @@ impl Kind {
         (young.costs - body).max(0.0) * yields.young
     }
 
+    /// With how much food in them the young grow. Those that hibernate stay fat enough for that.
+    fn grows_from(self) -> f32 {
+        self.species().hibernates.as_ref().map_or(GROWS_FROM, |h| h.fat)
+    }
+
     /// How much food, 0 to 1, it takes to grow for so many days.
     pub(crate) fn growing_takes(self, life: &Life, days: f32) -> f32 {
         let then = Life { age: life.age + days, ..*life };
@@ -159,17 +166,27 @@ impl Kind {
 }
 
 /// Mothers give their young some of what they ate, by land or water, until both are as full: hunters most of all.
-pub(crate) fn nurse(all: &mut [&mut Animal]) {
+/// Those that hibernate give none, and nobody does while they doze at an hour when they'd eat.
+pub(crate) fn nurse(all: &mut [&mut Animal], hour: f32) {
     let needs = |a: &Animal| {
-        let most = if a.kind.species().hunts.is_some() { NURSED_BY_HUNTERS } else { NURSED };
-        if a.is_young() && a.life.mother > 0 && !a.is_dead() { (most - a.food).max(0.0) } else { 0.0 }
+        let hunts = a.kind.species().hunts.is_some();
+        let most = if hunts { (a.kind.grows_from() + GIVES_TO_GROW).min(NURSED_MOST) } else { NURSED };
+        if a.is_young() && a.life.mother > 0 && !a.is_dead() && !a.hibernating && !a.misses_meals(hour) {
+            (most - a.food).max(0.0)
+        } else {
+            0.0
+        }
     };
     let hungry: Vec<_> = (0..all.len()).filter(|&i| needs(all[i]) > 0.0).collect();
     if hungry.is_empty() {
         return;
     }
-    let mothers: HashMap<u32, usize> =
-        all.iter().enumerate().filter(|(_, a)| a.life.id > 0 && !a.is_dead()).map(|(i, a)| (a.life.id, i)).collect();
+    let mothers: HashMap<u32, usize> = all
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.life.id > 0 && !a.is_dead() && !a.hibernating && !a.misses_meals(hour))
+        .map(|(i, a)| (a.life.id, i))
+        .collect();
     for i in hungry {
         let Some(&mother) = mothers.get(&all[i].life.mother) else { continue };
         if all[mother].pos.distance(all[i].pos) > NURSES {
@@ -184,14 +201,14 @@ pub(crate) fn nurse(all: &mut [&mut Animal]) {
 }
 
 impl Animal {
-    /// It gets older, and grows if it has enough food in it for that, which takes some of it.
-    pub(crate) fn grow(&mut self, days: f32) {
+    /// It gets older, and grows if it `eats` now and has enough food in it for that, which takes some of it.
+    pub(crate) fn grow(&mut self, days: f32, eats: bool) {
         let before = self.life.health(self.kind);
         let takes = self.kind.growing_takes(&self.life, days);
         self.life.age += days;
         self.life.rested += days;
         if takes > 0.0 {
-            if self.hibernating || self.food - takes < GROWS_FROM {
+            if !eats || self.hibernating || self.food - takes < self.kind.grows_from() {
                 self.life.stunted += days;
             } else {
                 self.food -= takes;
@@ -354,7 +371,7 @@ mod tests {
         let mut ate = kind.species().young.costs;
         while young.is_young() {
             young.food = 1.0;
-            young.grow(step);
+            young.grow(step, true);
             ate += 1.0 - young.food;
         }
         ate * kind.takes_to_fill()
@@ -387,7 +404,7 @@ mod tests {
             fawn.life = Life::born(0, false, None);
             for _ in 0..GROWN as u32 {
                 fawn.food = food;
-                fawn.grow(1.0);
+                fawn.grow(1.0, true);
             }
             assert_eq!(fawn.life.age, GROWN);
             (fawn.life.grown_up(), fawn.is_young(), fawn.food < food)
@@ -397,21 +414,39 @@ mod tests {
     }
 
     #[test]
+    fn the_young_stay_fat_enough_to_hibernate_and_do_not_grow_while_they_doze() {
+        let grew = |kind: Kind, food: f32, eats: bool| {
+            let mut young = Animal::at(kind, Vec3::ZERO);
+            (young.life, young.food) = (Life::born(0, false, None), food);
+            (0..320).for_each(|_| young.grow(1.0 / 32.0, eats));
+            (young.life.grown_up() > 0.0, young.food)
+        };
+        for kind in [Kind::Bear, Kind::Chipmunk] {
+            let fat = kind.species().hibernates.as_ref().unwrap().fat;
+            let (grew, left) = grew(kind, 1.0, true);
+            assert!(grew && left >= fat, "{kind:?}: {left}");
+        }
+        assert_eq!(grew(Kind::Bear, 1.0, false), (false, 1.0));
+    }
+
+    #[test]
     fn mothers_feed_their_young_until_they_are_as_full() {
-        let after = |kind: Kind, foods: [f32; 2], far: f32| {
+        let after = |kind: Kind, foods: [f32; 2], far: f32, sleeps: bool| {
             let mut both = [(); 2].map(|_| Animal::at(kind, Vec3::ZERO));
             (both[0].food, both[1].food) = foods.into();
             both[0].life.id = 1;
             (both[1].life, both[1].pos) = (Life::born(1, false, None), (Vec3::X * far).into());
-            nurse(&mut both.iter_mut().collect::<Vec<_>>());
+            both[0].hibernating = sleeps;
+            nurse(&mut both.iter_mut().collect::<Vec<_>>(), 12.0);
             both.map(|a| a.food)
         };
-        let [mother, fawn] = after(Kind::Deer, [0.9, 0.4], 2.0);
+        let [mother, fawn] = after(Kind::Deer, [0.9, 0.4], 2.0, false);
         assert!((fawn - NURSED).abs() < 1e-6 && (0.9 - mother - 0.1 / 0.8).abs() < 1e-6, "{mother} {fawn}");
-        let [mother, cub] = after(Kind::Wolf, [0.6, 0.2], 2.0);
+        let [mother, cub] = after(Kind::Wolf, [0.6, 0.2], 2.0, false);
         assert!((mother - cub).abs() < 1e-6, "{mother} {cub}");
-        assert_eq!(after(Kind::Deer, [0.3, 0.4], 2.0), [0.3, 0.4], "she has less");
-        assert_eq!(after(Kind::Deer, [0.9, 0.4], NURSES + 1.0), [0.9, 0.4], "she's too far off");
+        assert_eq!(after(Kind::Deer, [0.3, 0.4], 2.0, false), [0.3, 0.4], "she has less");
+        assert_eq!(after(Kind::Deer, [0.9, 0.4], NURSES + 1.0, false), [0.9, 0.4], "she's too far off");
+        assert_eq!(after(Kind::Bear, [0.9, 0.7], 2.0, true), [0.9, 0.7], "she hibernates");
     }
 
     #[test]

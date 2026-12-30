@@ -210,7 +210,7 @@ impl Kind {
 
     /// Whether one is a chick, which can't fly yet. Young dragons can.
     pub(crate) fn is_chick(self, life: &Life) -> bool {
-        self.nests().is_some_and(|site| site != Site::Lair) && life.age < FLEDGES
+        self.nests().is_some_and(|site| site != Site::Lair) && life.grew_for() < FLEDGES
     }
 }
 
@@ -515,8 +515,7 @@ impl Sim {
         Some(place.is_some())
     }
 
-    /// Give a nest without a place one. If there's none, its eggs, which were birds as long as they were only numbers, are
-    /// grown ones. Returns whether there still is a nest.
+    /// Give a nest without a place one. If there's none, its eggs are gone. Returns whether there still is a nest.
     fn settle_nest(&mut self, nest: &mut Nest, others: &[IVec3], may_look: &mut bool) -> bool {
         if nest.kind.nests() == Some(Site::Lair) {
             nest.place = self.place_in_lair(nest);
@@ -526,11 +525,7 @@ impl Sim {
         if self.find_place(nest, others, may_look) != Some(false) {
             return true;
         }
-        let birds = nest.birds();
-        self.populations.let_come(nest.kind, nest.pos, birds);
-        let tally = &mut self.animals.ecology.tally;
-        tally.note_some(nest.kind, Why::Hatched, birds);
-        tally.note_some(nest.kind, Why::Spoiled, nest.take_all() - birds);
+        self.animals.ecology.tally.note_some(nest.kind, Why::Taken, nest.take_all());
         false
     }
 
@@ -788,7 +783,7 @@ mod tests {
     }
 
     #[test]
-    fn eggs_on_land_that_loaded_are_birds_if_there_is_no_place_for_a_nest_once_all_of_it_is_there() {
+    fn eggs_on_land_that_loaded_are_gone_if_there_is_no_place_for_a_nest_once_all_of_it_is_there() {
         let mut sim = made::sim(1, 2);
         let at = sim.player.pos.xz();
         let mut dead = Egg::default();
@@ -800,7 +795,8 @@ mod tests {
         sim.world.caught_up.extend(sim.world.chunks.loaded().copied());
         assert!(!sim.tick_nest(&mut nest, &[], &mut true) && nest.eggs.is_empty());
         let count = |why| sim.animals.ecology.tally.count(Kind::Grouse, why);
-        assert_eq!([Why::Hatched, Why::Spoiled, Why::Taken].map(count), [1, 1, 0]);
+        assert_eq!([Why::Hatched, Why::Spoiled, Why::Taken].map(count), [0, 0, 2]);
+        assert_eq!(sim.populations.waiting_for_room(Kind::Grouse).count(), 0, "no bird comes of them");
     }
 
     #[test]

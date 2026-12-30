@@ -281,11 +281,12 @@ impl Ecology {
         let mut away = std::mem::take(&mut self.dragons);
         let living = all.iter_mut().filter(|a| !a.is_dead() && a.kind.multiplies());
         let mut living: Vec<_> = living.chain(&mut away).collect();
-        crate::young::nurse(&mut living);
+        crate::young::nurse(&mut living, climate::hour(time));
         for animal in &mut living {
             hibernate(animal, time);
             self.feed(animal, around, time);
-            animal.grow(DAYS);
+            let eats = !animal.misses_meals(climate::hour(time));
+            animal.grow(DAYS, eats);
             if animal.food <= 0.0 || animal.life.is_over(animal.kind) {
                 animal.health = 0.0;
             }
@@ -457,7 +458,7 @@ impl Ecology {
     }
 
     /// There's an egg on land that loaded, which was laid some time ago, in the nest of the nearest wild one of its kind
-    /// that has room for it. Returns whether there's any. A new nest gets its place later: see
+    /// that has room for it and enough food in it to pay for one. Returns whether there's any. A new nest gets its place later: see
     /// `Sim::settle_nest`.
     pub(crate) fn lay_among(&mut self, all: &mut [Animal], kind: Kind, at: Flat) -> bool {
         let far = |a: &Animal| a.pos.xz().distance(at);
@@ -465,10 +466,13 @@ impl Ecology {
             let its = self.nests.iter().find(|n| id > 0 && n.mother == id);
             its.is_none_or(|n| n.eggs.len() < kind.clutch().into())
         };
-        let nests = |a: &Animal| a.kind == kind && !a.life.tame && !a.is_young() && !a.is_dead();
+        let costs = kind.species().young.costs;
+        let nests =
+            |a: &Animal| a.kind == kind && !a.life.tame && !a.is_young() && !a.is_dead() && a.food > 2.0 * costs;
         let near = all.iter_mut().filter(|a| nests(a) && far(a) < AREA && has_room(a.life.id));
         let Some(mother) = near.min_by(|a, b| far(a).total_cmp(&far(b))) else { return false };
         let egg = Egg::warmed(kind.species().young.hatches * f64::from(self.random.next()));
+        mother.food -= costs;
         mother.life.rested = mother.life.rested.min((egg.warmed / DAY) as f32);
         let id = self.name(&mut mother.life);
         match self.nests.iter_mut().find(|n| n.mother == id) {
@@ -743,7 +747,7 @@ mod tests {
             let mut age = |days: f32| {
                 (0..(days / DAYS) as u32).for_each(|_| {
                     animal.food = 1.0;
-                    animal.grow(DAYS);
+                    animal.grow(DAYS, true);
                 });
                 (animal.life, animal.health)
             };
@@ -871,7 +875,15 @@ mod tests {
         let mut jay = vec![one(Kind::Jay, 0.8, grown)];
         assert!(!e.lay_among(&mut jay, Kind::Jay, Vec2::new(AREA + 1.0, 0.0).into()), "it's too far off");
         let clutch = usize::from(Kind::Jay.clutch());
-        let laid = (0..clutch + 2).filter(|_| e.lay_among(&mut jay, Kind::Jay, here)).count();
+        let laid = (0..clutch + 2)
+            .filter(|_| {
+                jay[0].food = 0.8;
+                let laid = e.lay_among(&mut jay, Kind::Jay, here);
+                let pays = if laid { Kind::Jay.species().young.costs } else { 0.0 };
+                assert!((0.8 - jay[0].food - pays).abs() < 1e-6, "she pays for each");
+                laid
+            })
+            .count();
         assert_eq!((laid, e.nests.len(), e.nests[0].birds()), (clutch, 1, clutch));
         assert!(jay[0].life.id > 0 && e.nests[0].mother == jay[0].life.id);
         assert!(e.nests[0].eggs.iter().all(|egg| (0.0..HATCHES).contains(&egg.warmed)));

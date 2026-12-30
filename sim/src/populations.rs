@@ -329,6 +329,7 @@ impl Populations {
     }
 
     /// Some grown ones become real around here once there's room.
+    #[cfg(test)]
     pub(crate) fn let_come(&mut self, kind: Kind, at: Flat, count: usize) {
         self.waiting.extend(std::iter::repeat_n(Head { kind, at, herd: None, grown: 1.0 }, count));
     }
@@ -1385,7 +1386,12 @@ mod tests {
         sim.animals.ecology.nests.extend(nests);
         let hatching = sim.animals.ecology.nests.iter_mut().find(|n| n.birds() > 0).unwrap();
         hatching.eggs.pop();
-        let new = Newborn { kind: Kind::Jay, pos: hatching.pos, life: Life { age: 0.0, ..Life::default() }, bed: None };
+        let new = Newborn {
+            kind: Kind::Jay,
+            pos: sim.player.pos.xz(),
+            life: Life { age: 0.0, ..Life::default() },
+            bed: None,
+        };
         sim.bear(&new);
         assert!((all(&sim) - 3001.0).abs() < 0.01, "{}", all(&sim));
 
