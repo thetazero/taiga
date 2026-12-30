@@ -546,8 +546,7 @@ impl Spaces<'_, '_> {
     /// All air that no small opening divides, up to so many blocks of it. With more, it's outdoors.
     fn undivided(&self, start: IVec3, most: usize, is_known: &mut dyn FnMut(IVec3) -> bool) -> Space {
         let mut space = Space { cells: PlaceSet::from_iter([start]), ..Space::default() };
-        let is_found = |p: IVec3| self.found.iter().any(|space| space.is_outdoors && space.cells.contains(&p));
-        space.is_outdoors = is_found(start) || is_in_the_open(self.blocks, start);
+        space.is_outdoors = is_in_the_open(self.blocks, start);
         let mut queue = VecDeque::from([start]);
         while let Some(p) = queue.pop_front().filter(|_| !space.is_outdoors) {
             for next in SIDES.map(|side| p + side) {
@@ -558,10 +557,8 @@ impl Spaces<'_, '_> {
                     space.beyond.push((p, next));
                 } else {
                     space.cells.insert(next);
-                    space.is_outdoors |= space.cells.len() > most
-                        || is_known(next)
-                        || is_found(next)
-                        || is_in_the_open(self.blocks, next);
+                    space.is_outdoors |=
+                        space.cells.len() > most || is_known(next) || is_in_the_open(self.blocks, next);
                     queue.push_back(next);
                 }
             }
