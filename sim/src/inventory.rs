@@ -78,6 +78,11 @@ impl Inventory {
         self.chest.as_deref()
     }
 
+    /// The weight of what fits in it, if it's what's in a chest.
+    pub fn capacity(&self) -> f32 {
+        self.holds
+    }
+
     /// How full the open chest is by weight, 0 to 1.
     pub fn chest_filled(&self) -> f32 {
         self.chest().map_or(0.0, |chest| (chest.weight() / chest.holds).min(1.0))

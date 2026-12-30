@@ -17,7 +17,7 @@ use taiga_sim::shape::{self, Beam, CROSS, Flap, Hung, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::{FULL, around_block, sixteenths};
-use taiga_sim::{Block, Chunk, ChunkPos, Item, World};
+use taiga_sim::{Block, Chunk, ChunkPos, Item, Metal, World};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -1252,8 +1252,11 @@ pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit
 
 /// A crate or a chest, of its wood or of stone, from the corner of its cell.
 pub fn crate_or_chest(out: &mut Vec<Vertex>, block: Block, light: Lit, place: impl Fn(Vec3) -> Vec3) {
+    if block.is_iron_bound() {
+        return iron_bound(out, block, light, place);
+    }
     let wood = block.wood().unwrap_or_default();
-    let (sides, trim) = if block.is_stone_store() {
+    let (sides, trim) = if block.is_sturdy_store() {
         // Dark enough to tell it from plain stone, also as small as it is in a slot.
         (textures::layer(block, 0), (textures::layer(Block::Slate, 0), 0.6))
     } else {
@@ -1264,6 +1267,43 @@ pub fn crate_or_chest(out: &mut Vec<Vertex>, block: Block, light: Lit, place: im
     } else {
         crate_boxes(out, sides, trim, light, place);
     }
+}
+
+/// The same, of old wood with iron around it.
+fn iron_bound(out: &mut Vec<Vertex>, block: Block, light: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let (wood, iron) = (textures::layer(block, 0), textures::metal(Metal::Iron));
+    if !block.is_chest() {
+        crate_boxes(out, wood, (iron, 0.5), light.times(0.75), &place);
+    }
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, by: f32| {
+        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(by), &place);
+    };
+    // Bands around it, between its corners. Those along x and along z aren't quite as high, or they'd flicker.
+    let (a, b) = (0.025, 0.975);
+    let bands = if block.is_chest() { [(0.02, 0.12), (0.53, 0.64)] } else { [(0.08, 0.2), (0.76, 0.88)] };
+    for (from, to) in bands {
+        for (near, far) in [(a, a + 0.03), (b - 0.03, b)] {
+            add([0.08, from, near], [0.92, to, far], iron, 0.42);
+            add([near, from + 0.003, 0.08], [far, to - 0.003, 0.92], iron, 0.42);
+        }
+    }
+    if !block.is_chest() {
+        return;
+    }
+    // The box, the gap under the lid, and the lid, which is flat.
+    add([0.05, 0.002, 0.05], [0.95, 0.66, 0.95], wood, 0.7);
+    add([0.08, 0.66, 0.08], [0.92, 0.7, 0.92], iron, 0.15);
+    add([0.05, 0.7, 0.05], [0.95, 0.95, 0.95], wood, 0.8);
+    for (x, to_x) in [(0.01, 0.17), (0.83, 0.99)] {
+        for (z, to_z) in [(0.01, 0.17), (0.83, 0.99)] {
+            add([x, 0.0, z], [to_x, 0.655, to_z], iron, 0.5);
+            add([x, 0.705, z], [to_x, 0.975, to_z], iron, 0.55);
+        }
+    }
+    // A strap over the lid, and a lock on either side.
+    add([0.42, 0.703, 0.03], [0.58, 0.97, 0.97], iron, 0.5);
+    add([0.36, 0.38, 0.012], [0.64, 0.82, 0.988], iron, 0.7);
+    add([0.46, 0.48, 0.002], [0.54, 0.62, 0.998], iron, 0.12);
 }
 
 /// A box with a rim around the top: what its sides are of, and then its posts, with how light those are. What's in it
@@ -2354,7 +2394,14 @@ mod tests {
     #[test]
     fn crates_and_chests_do_not_flicker_from_below() {
         let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
-        for block in [Block::Crate, Block::StoneCrate, Block::Chest, Block::StoneChest, Block::OldChest] {
+        for block in [
+            Block::Crate,
+            Block::StoneCrate,
+            Block::IronBoundCrate,
+            Block::Chest,
+            Block::StoneChest,
+            Block::IronBoundChest,
+        ] {
             let mut out = Vec::new();
             crate_or_chest(&mut out, block, lit, |p| p);
             assert_eq!(flicker::find(&out, vec![]), [], "{block:?}");

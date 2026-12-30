@@ -14,6 +14,8 @@ pub const CRATE_HOLDS: f32 = 40.0;
 pub const CHEST_HOLDS: f32 = 10.0;
 /// How much more fits in a crate or a chest of stone, as a factor.
 pub const STONE_HOLDS: f32 = 1.2;
+/// The same, of an iron-bound one.
+pub const IRON_BOUND_HOLDS: f32 = 1.5;
 /// How much hangs on a rack.
 pub const RACK_HOLDS: u32 = 10;
 /// How much is taken from one at a time, and what part of it once the button is held, if that's more.

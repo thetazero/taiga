@@ -22,7 +22,15 @@ impl Block {
         let is_stone = self.is_stone()
             || matches!(
                 self.whole(),
-                StoneBricks | CrackedStoneBricks | StoneWall | StoneChest | OldChest | StoneCrate | Mill
+                StoneBricks
+                    | CrackedStoneBricks
+                    | StoneWall
+                    | StoneChest
+                    | IronBoundChest
+                    | OldChest
+                    | StoneCrate
+                    | IronBoundCrate
+                    | Mill
             )
             || self.is_ore()
             || self.is_spring()
@@ -55,7 +63,7 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Ice => (3.0, Some((Tool::Pick, 0.8))),
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
-        _ if block == Block::RockSalt || block.is_stone_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
+        _ if block == Block::RockSalt || block.is_sturdy_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
         Block::Glass | Block::PaleLantern => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),

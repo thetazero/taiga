@@ -252,8 +252,10 @@ mod tests {
             SmallEngine,
             EnginePart,
             StoneChest,
+            IronBoundChest,
             OldChest,
             StoneCrate,
+            IronBoundCrate,
             Mill,
         ] {
             assert!(Kind::ALL.iter().all(|&kind| !digs(kind, block)), "{block:?}");

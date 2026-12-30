@@ -867,8 +867,8 @@ impl Sim {
         let buried = self.world.buried(pos);
         let is_full = buried == 0 && self.is_full_crate(pos);
         let is_full_chest = buried == 0 && (self.chests.contains_key(&pos) || dug.loot().is_some());
-        let sled = self.sled_for(pos).filter(|_| (is_full || is_full_chest) && !dug.is_stone_store());
-        let boat = self.boat_for(pos).filter(|_| is_full && !dug.is_stone_store());
+        let sled = self.sled_for(pos).filter(|_| (is_full || is_full_chest) && !dug.is_sturdy_store());
+        let boat = self.boat_for(pos).filter(|_| is_full && !dug.is_sturdy_store());
         // Nor does metal come out of a cast before it has set.
         let is_molten = self.crates.get(&pos).is_some_and(|stored| stored.molten().is_some());
         match (sled, boat) {
