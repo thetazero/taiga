@@ -443,7 +443,8 @@ impl Stored {
             self.hung = (block == Block::Rack && !around.flooded).then_some(hung);
         }
         match self.hung {
-            Some(Hung::InTheOpen) if around.rain > 0.0 => {
+            // The fire keeps it dry while it hangs in the smoke of that.
+            Some(Hung::InTheOpen) if around.rain > 0.0 && around.smoke == 0.0 => {
                 // Hides only stay wet.
                 if self.item.keeps().is_some() {
                     self.pile.rain_on(around.rain, dt);
@@ -574,6 +575,14 @@ mod tests {
         let hide = left(Item::Hide, rain, DRYING + 2.0);
         assert_eq!((hide.item, hide.dried, hide.pile.rotten()), (Item::Hide, 0.0, 0));
         assert_eq!(left(Item::Hide, Around { rain: 0.0, ..rain }, DRYING + 2.0).item, Item::Rawhide);
+    }
+
+    #[test]
+    fn a_fire_keeps_what_hangs_in_its_smoke_dry_in_the_rain() {
+        let around = Around { rain: 1.0, open: true, smoke: 0.5, ..HUNG };
+        assert_eq!(left(Item::Hide, around, DRYING + 2.0).item, Item::Rawhide);
+        let grain = left(Item::Grain, around, RUINING + 2.0);
+        assert!(grain.pile.rotten() == 0 && grain.dried > 0.0);
     }
 
     #[test]
