@@ -45,6 +45,7 @@ use crate::fires::Fire;
 use crate::hash::HashMap;
 use crate::places::{PlaceSet, Places};
 use crate::snow::Past;
+use crate::torus::off;
 use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
 use blocks::{Blocks, CELLS, SWEEP, Section, cells, is_noticeable, section_of, settled};
 use flames::{Flame, Hits, radiates};
@@ -61,6 +62,11 @@ const CHOKING: f32 = 0.5;
 /// How thick the smoke that rises from a fire is, and how high it stays that thick, in blocks.
 const RISING_SMOKE: f32 = 0.5;
 const SMOKE_RISES: i32 = 4;
+/// How far to the side it stays that thick, where a roof leads it there.
+const SMOKE_GOES_ALONG: i32 = 8;
+/// How far smoke is followed up outdoors, in blocks, and how many cells are searched there for a way up.
+const RISE: i32 = 12;
+const SEARCHED: usize = 600;
 /// How many steps there are to a degree of extra heat in saves.
 const EXTRA_STEPS: f32 = 512.0;
 /// How much colder the heaviest rain makes whoever it falls on.
@@ -211,16 +217,38 @@ impl Heat {
         Some(Room::joined_at(&self.rooms, fire)?.smoke_way(fire))
     }
 
+    /// The way that smoke from a fire goes, also outdoors: from one cell to the next, and never through anything. The second is
+    /// whether it gets outdoors.
+    pub fn smoke_path(&self, world: &World, fire: IVec3) -> (Vec<IVec3>, bool) {
+        let is_free = |p: IVec3| world.at(p).is_some_and(lets_air_by);
+        let (mut way, gets_out) = self.smoke_way(fire).unwrap_or((vec![fire], true));
+        if !gets_out {
+            return (way, false);
+        }
+        let out = way.pop().unwrap_or(fire);
+        let outdoors = spread(out, is_free, |p| p.y >= out.y + RISE, SEARCHED);
+        match outdoors.out {
+            Some(top) => way.extend(outdoors.way_to(top)),
+            None => way.extend((0..=RISE).map(|y| out + IVec3::Y * y).take_while(|&p| p == out || is_free(p))),
+        }
+        (way, true)
+    }
+
     /// How thick the smoke in a cell is, 0 to 1.
     pub fn smoke_at(&self, p: IVec3) -> f32 {
         let room = self.room_at(p).filter(|r| r.smoky.contains(&p));
         room.map_or(0.0, |r| r.thickness()[&p.y])
     }
 
-    /// The same, with what's only rising past from a fire below.
+    /// The same, with what's only going past from a fire below, on its way out.
     pub(crate) fn smoke_passing(&self, world: &World, fires: &[Fire], p: IVec3) -> f32 {
-        let over_fire = fires.iter().any(|fire| fire.smokes_past(world, p, SMOKE_RISES));
-        self.smoke_at(p).max(if over_fire { RISING_SMOKE } else { 0.0 })
+        let goes_past = |fire: &Fire| {
+            let is_near = |(up, aside)| (1..=SMOKE_RISES).contains(&up) && aside <= SMOKE_GOES_ALONG;
+            fire.smokes_past(world, p, SMOKE_RISES)
+                || fire.smoke_to(p).is_some_and(is_near)
+                    && self.smoke_path(world, fire.smokes).0.iter().any(|&cell| off(cell, p) == IVec3::ZERO)
+        };
+        self.smoke_at(p).max(if fires.iter().any(goes_past) { RISING_SMOKE } else { 0.0 })
     }
 
     /// Whether smoke there chokes.

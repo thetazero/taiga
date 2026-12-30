@@ -1,7 +1,7 @@
 //! Tables and shelves have a few slots, and each holds one thing. This is where those are.
 
 use crate::Block;
-use crate::shape::{PIXEL, SHELF_BOARDS, SHELF_DEPTH, TABLE_TOP, out_from};
+use crate::shape::{SHELF_BOARDS, SHELF_DEPTH, TABLE_TOP, out_from};
 use crate::torches::TorchKind;
 use glam::{IVec3, Vec3};
 
@@ -28,7 +28,7 @@ impl Block {
     pub fn slot_at(self, place: Vec3) -> usize {
         if let Some(back) = self.shelf() {
             let right = back.as_vec3().cross(Vec3::Y);
-            return usize::from((place - 0.5).dot(right) > 0.0) + 2 * usize::from(place.y >= SHELF_BOARDS[1] - PIXEL);
+            return usize::from((place - 0.5).dot(right) > 0.0) + 2 * usize::from(place.y >= SHELF_BOARDS[1] - 0.05);
         }
         usize::from(place.x > 0.5) + 2 * usize::from(place.z > 0.5)
     }
