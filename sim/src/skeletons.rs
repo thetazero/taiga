@@ -340,7 +340,7 @@ mod tests {
     fn one_that_was_saved_while_it_rose_goes_on_from_its_bones() {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
-        sim.rise_from(sim.player.pos.floor().as_ivec3() + IVec3::X * 3);
+        sim.rise_from(sim.player.pos.floor().as_ivec3() + IVec3::X * 3, Block::BoneHeap);
         let again = Sim::load(&sim.save(), 1).unwrap();
         let stands: Vec<_> = again.animals.all.iter().filter(|a| a.kind == Kind::Skeleton).map(|a| a.stands).collect();
         assert_eq!(stands, [0.0], "or it would stand up through what's over it");
