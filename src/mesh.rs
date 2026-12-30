@@ -581,11 +581,6 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     leave_out_doubled(&mut mesh.solid, before, start);
 }
 
-/// What counts as a plant, but is made of boxes.
-fn is_boxy_plant(block: Block) -> bool {
-    block.is_nest() || block.is_hive() || block.cones().is_some() || block == Block::SpiderEggs
-}
-
 /// Leave out what would flicker of the faces from `start` on: where they're level with one of the snow or ice around them,
 /// which are those from `before` to `start`. What's inside of it stays, for those who are down in loose snow.
 fn leave_out_doubled(faces: &mut Vec<Vertex>, before: usize, start: usize) {
@@ -1966,6 +1961,11 @@ mod tests {
     /// All blocks, but of one wood only: the others are drawn the same.
     fn shapes() -> impl Iterator<Item = Block> {
         Block::ALL.iter().copied().filter(|&b| b.in_spruce() == b)
+    }
+
+    /// What counts as a plant, but is made of boxes.
+    fn is_boxy_plant(block: Block) -> bool {
+        block.is_nest() || block.is_hive() || block.cones().is_some() || block == Block::SpiderEggs
     }
 
     /// What isn't on the grid of pixels. Only plants that are drawn as an X, and what turns, may stay here.
