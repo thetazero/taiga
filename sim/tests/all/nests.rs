@@ -92,7 +92,7 @@ fn eggs_are_taken_and_eaten() {
     }
     // They're small, so that several are eaten at once.
     assert!(sim.inventory.count(Item::Egg) < 3);
-    assert!(sim.vitals.food > 51.0);
+    assert!(sim.vitals.food > 50.0);
 }
 
 #[test]

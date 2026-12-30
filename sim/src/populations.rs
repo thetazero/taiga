@@ -1925,7 +1925,8 @@ mod tests {
     /// `FROM` is the day it starts on. Lines with `count` are how many of a kind there are then, and eggs. `HUNTERS` is
     /// how many of each kind that hunts are put there at first, as there are few. Lines with `full` are how many of
     /// those there are then, and of those that graze in herds, and how full they are, on average.
-    /// Lines with `young` are how many of those there are, and how much of the time they had enough food to grow, how old they are in days, and how full, on average.
+    /// Lines with `young` are how many of those there are, how much of the time they had enough food to grow, how old they
+    /// are in days, and how full, on average.
     /// Lines with `beavers` are how those there live: see `about_beavers`.
     #[test]
     #[ignore = "it's a report"]
