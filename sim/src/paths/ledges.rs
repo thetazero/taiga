@@ -87,21 +87,16 @@ impl Sim {
 
     /// An animal goes on around the ledge that it's stuck on, or off that, if it is: how it moves.
     pub(crate) fn leave_ledge(&self, animal: &mut Animal) -> Option<Vec3> {
-        // Ticks start over when a world is loaded.
-        let on_time = self.ticks + 1..=self.ticks + GIVES_UP;
-        let goes_on =
-            animal.is_under_way(Aim::Ledge) && animal.route.as_ref().is_some_and(|r| on_time.contains(&r.until));
-        (goes_on && animal.pull.is_none()).then(|| animal.walk(&self.world, WALKS))
+        let goes_on = animal.pull.is_none() && animal.is_on_time(Aim::Ledge, self.ticks, GIVES_UP);
+        goes_on.then(|| animal.walk(&self.world, WALKS))
     }
 
     /// The same for one that finds nothing to eat right now, but doesn't look for that with `find_meal`: now and then, it finds
     /// out whether it's stuck.
     pub(crate) fn hunts_in_vain(&self, animal: &mut Animal) -> Option<Vec3> {
+        let is_off = animal.is_under_way(Aim::Ledge);
         let looks = &mut animal.looked[Aim::Meal as usize];
-        if !animal.route.as_ref().is_some_and(|r| r.aim == Aim::Ledge && r.next().is_some())
-            && self.ticks >= *looks
-            && !self.have_looked_enough()
-        {
+        if !is_off && self.ticks >= *looks && !self.have_looked_enough() {
             *looks = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
             self.look_off_ledge(animal);
         }
