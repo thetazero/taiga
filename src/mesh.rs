@@ -1146,13 +1146,12 @@ fn add_ingots(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
     let base = (origin + p).as_vec3();
     let layer = textures::layer(block, 0);
     for (i, part) in shape::parts(block, origin + p, |to| blocks.get(p + to)).into_iter().enumerate() {
-        // Only what's over the snow, or it'd flicker where that's as high.
-        let min = part.min.with_y(part.min.y.max(f32::from(buried) / 8.0));
-        if min.y >= part.max.y {
+        // What's under the snow isn't seen, and would flicker where it's as high as that.
+        if part.max.y <= f32::from(buried) / 8.0 {
             continue;
         }
         let shade = SHADES[i / 2 % SHADES.len()] * if i % 2 == 0 { FOOT } else { 1.0 };
-        add_box(&mut mesh.solid, min, part.max, layer, light.times(shade), |p| base + p);
+        add_box(&mut mesh.solid, part.min, part.max, layer, light.times(shade), |p| base + p);
     }
 }
 
