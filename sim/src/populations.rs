@@ -855,7 +855,8 @@ impl Sim {
                 waiting.extend(heads);
                 fresh.insert(pos);
             } else if let Some(was) = was {
-                if regions.is_read(pos) {
+                // If trees around are gone from memory already, what was read of it last is right, not what's left to see now.
+                if regions.is_read(pos) && self.world.knows_trees_by(pos) {
                     let (world, (has, holds)) = (&self.world, honey.get(&pos).copied().unwrap_or_default());
                     let stands = with_honey(world.standing_in(pos, &was), has);
                     let borne = |of| with_honey(borne(world, pos, &was, of), holds);

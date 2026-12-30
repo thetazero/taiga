@@ -92,6 +92,12 @@ impl World {
         self.growing.get(&pos).into_iter().flatten().filter_map(Growing::tree).collect()
     }
 
+    /// Whether the trees in a chunk and those around it are in memory, but for land that's yet to be made. `trees_in_chunk` has
+    /// none of a chunk that was let go of.
+    pub(crate) fn knows_trees_by(&self, pos: ChunkPos) -> bool {
+        around(pos).all(|pos| self.chunks.has(&pos) || !self.exists(pos))
+    }
+
     /// Where a tree has leaves, but for those of the trees around it.
     pub(crate) fn leaves_of(&self, tree: &Tree) -> PlaceSet<IVec3> {
         let others = self.trees_blocks_around(tree.x, tree.z, tree.species.reach());
