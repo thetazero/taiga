@@ -545,7 +545,7 @@ fn water_height(blocks: &Padded, p: IVec3, corner: IVec3) -> f32 {
         for beside in [(i + 1) % 4, (i + 3) % 4].map(|i| columns[i].with_y(q.y)) {
             if blocks.has_water(beside) && blocks.has_ice(beside + IVec3::Y) {
                 // It's up against the ice over there.
-                return up + 1.0;
+                return up + 1.0 - UNDER_PIXELS;
             }
             let dry = !blocks.has_water(beside) && !blocks.has_ice(beside) && !blocks.get(beside).is_opaque();
             if dry && blocks.has_water(beside - IVec3::Y) && goes_on(blocks, q, beside).is_none() {
@@ -555,9 +555,7 @@ fn water_height(blocks: &Padded, p: IVec3, corner: IVec3) -> f32 {
             }
         }
     }
-    let height = sum / count;
-    // A full cell ends where the next one begins.
-    if height.fract() == 0.0 { height } else { height - UNDER_PIXELS }
+    sum / count - UNDER_PIXELS
 }
 
 /// How much lower than whole pixels water is drawn, or it would flicker where a block that stands in it ends as high.
@@ -566,7 +564,7 @@ const UNDER_PIXELS: f32 = 0.004;
 /// Whether what's right over a cell of water doesn't touch it everywhere, so that its surface shows between them.
 fn has_gap_over(blocks: &Padded, p: IVec3) -> bool {
     let corners = [IVec3::new(-1, 0, -1), IVec3::new(1, 0, -1), IVec3::new(1, 0, 1), IVec3::new(-1, 0, 1)];
-    is_surface(blocks, p) && corners.into_iter().any(|corner| water_height(blocks, p, corner) < 1.0)
+    is_surface(blocks, p) && corners.into_iter().any(|corner| water_height(blocks, p, corner) < 1.0 - UNDER_PIXELS)
 }
 
 fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: Block, buried: u8) {
@@ -860,8 +858,8 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
                 if is_bottom && steps {
                     pos.y = center.y - 0.5 + water_height(blocks, p + out, right * r - out);
                 }
-                if falls {
-                    // Not in the side of what it runs over, which would flicker.
+                if falls || steps {
+                    // Not in the side of what it runs over or what stands in it, which would flicker.
                     pos += out.as_vec3() * 0.004;
                 }
                 if front == Block::Glass {
@@ -2338,7 +2336,45 @@ mod tests {
         }
     }
 
-    /// Blocks next to all sorts of others, and in snow.
+    /// Neither its surface, however full it is, nor its side where it's a step down to lower water.
+    #[test]
+    fn water_does_not_flicker_on_what_stands_in_it() {
+        let middle = IVec3::new(8, 5, 8);
+        let flickers = |block: Block, fill: u8, is_step: bool| {
+            let mut chunk = Chunk::default();
+            for (x, z) in (5..12).flat_map(|x| (5..12).map(move |z| (x, z))) {
+                chunk.set(x, 4, z, Block::Stone);
+                chunk.set(x, 5, z, Block::Water);
+            }
+            chunk.set(middle.x, middle.y, middle.z, block);
+            if is_step {
+                chunk.set(middle.x, middle.y + 1, middle.z, Block::Water);
+            }
+            let air = &*AIR;
+            let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
+            chunks[4] = Arc::new(chunk);
+            let around = Neighborhood {
+                pos: ChunkPos::new(0, 0),
+                chunks,
+                buried: Places::default(),
+                fills: (5..12).flat_map(|x| (5..12).map(move |z| (IVec3::new(x, 5, z), fill))).collect(),
+                stripped: PlaceSet::default(),
+            };
+            let mesh = around.mesh_in(Light::unlit(&around.chunks));
+            !flicker::find(&[mesh.solid, mesh.water].concat(), vec![]).is_empty()
+        };
+        let trapdoors = shapes().filter(|b| b.is_open_trapdoor());
+        let mut found = Vec::new();
+        for block in trapdoors.chain([Block::Fence, Block::Ladder, Block::ClayWall]) {
+            for (fill, is_step) in [(14, false), (16, false), (14, true), (16, true)] {
+                if flickers(block, fill, is_step) {
+                    found.push((block, fill, is_step));
+                }
+            }
+        }
+        assert_eq!(found, []);
+    }
+
     /// Leaves move in the wind, but not where they're on a log, which doesn't. Even if that's in another chunk.
     #[test]
     fn only_leaves_move_in_the_wind() {
