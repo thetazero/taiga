@@ -24,6 +24,8 @@ const MAX_OPEN_BEYOND_DOOR: f32 = 0.1;
 /// Air is indoors if there's something this near, in blocks, in at least so many of the six directions.
 const WALL_REACH: i32 = 8;
 const WALLS: usize = 4;
+/// Leaves only count this near, so that a hut can be of them, but it's not indoors between trees.
+const LEAVES_REACH: i32 = 4;
 /// Among how many chunks a place is still remembered.
 const MOST_CHUNKS: usize = 64;
 /// How many times heat passes until a place is forgotten, unless it's asked for.
@@ -326,9 +328,13 @@ pub(crate) fn is_indoors(world: &World, p: IVec3) -> bool {
     has_walls(&Lookup::new(world), p)
 }
 
+/// Whether a block makes it indoors so many blocks away.
+fn is_wall_from(block: Block, away: i32) -> bool {
+    material(block).is_some() && (away <= LEAVES_REACH || !block.is_leaves())
+}
+
 fn has_walls(blocks: &Lookup, p: IVec3) -> bool {
-    let is_wall = |p| blocks.at(p).is_some_and(|block| material(block).is_some());
-    let walled = |side: IVec3| (1..=WALL_REACH).any(|i| is_wall(p + side * i));
+    let walled = |side: IVec3| (1..=WALL_REACH).any(|i| blocks.at(p + side * i).is_some_and(|b| is_wall_from(b, i)));
     // It's asked all the time, so only as many are looked at as it takes. Most likely, it's open above.
     let (mut walls, mut open) = (0, 0);
     for side in SIDES.into_iter().rev() {
@@ -797,6 +803,26 @@ mod tests {
         let shell = cells(-2, 3).filter(|c| c.abs().max_element() == 2);
         shell.for_each(|c| world.set(middle + c, Block::Planks));
         (world, middle)
+    }
+
+    #[test]
+    fn a_gap_in_the_roof_is_just_a_hole_also_between_trees() {
+        let (mut world, middle) = closed();
+        // Crowns on all sides.
+        for c in cells(-7, 8).filter(|c| c.y > 2 && c.x.abs().max(c.z.abs()) == 7) {
+            world.set(middle + c, Block::SpruceLeaves);
+        }
+        assert_eq!(size(&world, middle), Some((27, 0)));
+        world.set(middle + IVec3::Y * 2, Block::Air);
+        assert_eq!(size(&world, middle), Some((28, 1)));
+    }
+
+    #[test]
+    fn leaves_are_walls_only_when_near() {
+        assert!(
+            is_wall_from(Block::SpruceLeaves, LEAVES_REACH) && !is_wall_from(Block::SpruceLeaves, LEAVES_REACH + 1)
+        );
+        assert!(is_wall_from(Block::Planks, WALL_REACH) && !is_wall_from(Block::Air, 1));
     }
 
     /// Put a door at the bottom of two blocks.
