@@ -1154,15 +1154,17 @@ fn add_bone_heap(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, bloc
     }
 }
 
-/// Each a bit darker or lighter than those beside it and under it, or a stack would look like one lump.
+/// Their feet are darker than their tops, and each is a bit darker or lighter than those beside it, or a pile would look like one
+/// lump.
 fn add_ingots(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
-    const SHADES: [f32; 5] = [1.0, 0.7, 0.88, 0.62, 0.8];
+    const SHADES: [f32; 3] = [1.0, 0.82, 0.92];
+    const FOOT: f32 = 0.55;
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
     let layer = textures::layer(block, 0);
-    for (part, shade) in shape::parts(block, origin + p, |to| blocks.get(p + to)).into_iter().zip(SHADES.iter().cycle())
-    {
-        add_box(&mut mesh.solid, part.min, part.max, layer, light.times(*shade), |p| base + p);
+    for (i, part) in shape::parts(block, origin + p, |to| blocks.get(p + to)).into_iter().enumerate() {
+        let shade = SHADES[i / 2 % SHADES.len()] * if i % 2 == 0 { FOOT } else { 1.0 };
+        add_box(&mut mesh.solid, part.min, part.max, layer, light.times(shade), |p| base + p);
     }
 }
 
