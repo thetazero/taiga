@@ -4,7 +4,6 @@
 
 use crate::animals::Kind;
 use crate::ecology::PECKISH;
-use crate::regions::kinds::GETS;
 use crate::regions::real;
 use crate::young::Life;
 pub use taiga_matter::feeding::*;
@@ -12,7 +11,7 @@ pub use taiga_matter::feeding::*;
 impl Kind {
     /// How many kcal of food it has to eat in a day, if it catches nothing.
     pub(crate) fn must_eat(self) -> f32 {
-        real::needs(self) / (self.species().efficiency * GETS)
+        real::needs(self) / (self.species().efficiency * real::gets(self))
     }
 
     /// How much fuller food with so many kcal makes it, 0 to 1: the bigger it is, the less.

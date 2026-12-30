@@ -124,6 +124,7 @@ impl Regions {
             mapped: true,
             rules: self.fits.rules,
             halved: true,
+            halved_small: true,
             ..SavedNumbers::default()
         }
     }

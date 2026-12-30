@@ -5,8 +5,8 @@ Change the numbers here, never those there. To see what a change does: run this,
 `tools/plot-regions.py FOLDER`.
 
 A kind breaks even where how well it eats, times how much there is per chunk, is what one needs in a day: `dies` x `kcal` /
-`keeps`, and more in the cold: see `BURNS`. Of what isn't an animal it has to eat more, as it only gets `GETS` of
-that. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
+`keeps`, and more in the cold: see `BURNS`. Of what isn't an animal it has to eat more, as it only gets a part of
+that: `gets`. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
 animals should live on it. Only for food that isn't really there, though: of grass, twigs, trees, berries, honey, fungi and cones,
 there's as much as the plants and bees' nests are worth that world generation puts there, see `sim/src/regions/lie.rs`.
 
@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 
 FILE = Path(__file__).parent.parent / "sim/src/regions/kinds.rs"
-# As `GETS` there: how many kcal animals get out of each in what they eat that isn't an animal.
+# How many kcal animals get out of each in what they eat that isn't an animal, but for those with a `gets` of their own.
 GETS = 0.5
 # How much 1 kcal per square meter and year is at most in a chunk. A chunk is 256 square meters, a year is 13 days of summer
 # long, and what's eaten bare grows back in 8, but for what's in `LONGER`.
@@ -40,6 +40,8 @@ GOOD = {
 FEEDS = {"Berries": 0.25}
 
 # - `goes`, `kcal`, `keeps`, `dies`, `grows`, `flows` and `starts` are as in `Kind`.
+# - `gets` is as in `Kind` too. Of the kinds that there would be the most of, it's half as much as of others, so that half as
+#   many live on the same food.
 # - `supports`: how many should live on good land, per chunk, if nothing hunts them. The food grows to be enough for that.
 # - `eats`: how much of what one needs it gets from each food when there's only `scarce` of all that there can be. It breaks
 #   even there if these add up to 1.
@@ -49,8 +51,8 @@ KINDS = [
     dict(name="deer", goes="Walks", kcal=140000.0, keeps=0.5, dies=0.01, grows=0.03, flows=0,
          starts=65, supports=0.035, scarce=0.325,
          eats={"Grass": 0.9, "Twigs": 0.1}),
-    dict(name="hare", goes="Walks", kcal=3600, keeps=0.5, dies=0.04, grows=0.07, flows=1.5,
-         starts=1.05, supports=0.5,
+    dict(name="hare", goes="Walks", kcal=3600, gets=0.25, keeps=0.5, dies=0.04, grows=0.07, flows=1.5,
+         starts=0.525, supports=0.25,
          eats={"Grass": 0.1, "Twigs": 0.9}),
     dict(name="wolf", goes="Walks", kcal=58000.0, keeps=0.12, dies=0.02, grows=0.03, flows=12,
          starts=0.008,
@@ -71,8 +73,8 @@ KINDS = [
     dict(name="rat", goes="Walks", kcal=390, keeps=0.5, dies=0.08, grows=0.07, flows=1.5,
          starts=0.355, supports=0.15,
          eats={"Roots": 0.97, "Berries": 0.03}),
-    dict(name="chipmunk", goes="Walks", kcal=390, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
-         starts=0.375, supports=0.125,
+    dict(name="chipmunk", goes="Walks", kcal=390, gets=0.25, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+         starts=0.1875, supports=0.0625,
          eats={"Nuts": 0.97, "Berries": 0.03}),
     dict(name="grouse", goes="Flies", kcal=1000, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.185, supports=0.06,
@@ -89,8 +91,8 @@ KINDS = [
     dict(name="chaffinch", goes="Flies", kcal=26, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.55, supports=0.1,
          eats={"SmallSeeds": 1}),
-    dict(name="robin", goes="Flies", kcal=26, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
-         starts=0.38, supports=0.1,
+    dict(name="robin", goes="Flies", kcal=26, gets=0.25, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+         starts=0.19, supports=0.05,
          eats={"Worms": 1}),
     dict(name="owl", goes="Flies", kcal=1400, keeps=0.08, dies=0.04, grows=0.05, flows=12,
          starts=0.00425,
@@ -127,8 +129,8 @@ KINDS = [
          starts=0.15,
          hunts={"beetle": (1, 0.85), "bat": (0.02, 0.35), "salamander": (0.05, 0.175)}),
     # Only bears eat cones too, or squirrels and chipmunks couldn't both live in the same woods.
-    dict(name="squirrel", goes="Walks", kcal=500, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
-         starts=0.3, supports=0.1,
+    dict(name="squirrel", goes="Walks", kcal=500, gets=0.25, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+         starts=0.15, supports=0.05,
          eats={"Cones": 1}),
     # They eat the same as deer, but only live high up: see `Habits::high` in `sim/src/regions/herds.rs`.
     # What grows there is thin, so they need more of it than deer, or there'd be more and more of them.
@@ -165,6 +167,11 @@ def needs(kind):
     return kind["dies"] * BURNS[kind["name"]] * kind["kcal"] / kind["keeps"]
 
 
+def gets(kind):
+    """How many kcal it gets out of each that it eats."""
+    return kind.get("gets", GETS)
+
+
 def grows():
     """How much of each food grows in a year where it's best, in kcal per square meter."""
     most = dict.fromkeys(GOOD, 0)
@@ -174,7 +181,7 @@ def grows():
                 continue
             warm = 1 if food in BELOW else SUMMER
             left = 1 - kind.get("scarce", SCARCE)
-            most[food] += part * kind["supports"] * needs(kind) / GETS / (256 / 13 * GOOD[food] * warm * left)
+            most[food] += part * kind["supports"] * needs(kind) / gets(kind) / (256 / 13 * GOOD[food] * warm * left)
     return {food: COUNTED.get(food, short(kcal)) for food, kcal in most.items()}
 
 
@@ -185,12 +192,12 @@ def row(kind, foods):
     for food, part in kind.get("eats", {}).items():
         part, there = part if isinstance(part, tuple) else (part, None)
         there = there or foods[food] / FEEDS.get(food, 1) * AT_MOST * LONGER.get(food, 1) * GOOD[food] * kind.get("scarce", SCARCE)
-        eats.append(f"(Food::{food}, {short(part * needs(kind) / GETS / there)})")
+        eats.append(f"(Food::{food}, {short(part * needs(kind) / gets(kind) / there)})")
     for prey, (part, there) in kind.get("hunts", {}).items():
         hunts.append(f"({prey.upper().replace(' ', '_')}, {short(part * needs(kind) / (there * kcal[prey]))})")
     return (
         f'    Kind {{ name: "{kind["name"]}", goes: Goes::{kind["goes"]}, kcal: {float(kind["kcal"])}, '
-        f'keeps: {kind["keeps"]}, dies: {kind["dies"]}, grows: {kind["grows"]}, eats: &[{", ".join(eats)}], '
+        f'gets: {gets(kind)}, keeps: {kind["keeps"]}, dies: {kind["dies"]}, grows: {kind["grows"]}, eats: &[{", ".join(eats)}], '
         f'hunts: &[{", ".join(hunts)}],\n        flows: {float(kind["flows"])}, starts: {float(kind["starts"])} }},\n'
     )
 
