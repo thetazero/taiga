@@ -1,0 +1,8 @@
+# A bridge with a roof and sides, as wide open at both ends as it is inside.
+origin 599,76,-3848
+clear-trees 0,0,10
+fill -6,0,-3 6,4,3 air
+fill -6,-1,-2 6,-1,2 pine planks
+fill -6,0,-2 6,2,-2 pine planks
+fill -6,0,2 6,2,2 pine planks
+fill -6,3,-2 6,3,2 pine planks

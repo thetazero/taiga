@@ -1,0 +1,8 @@
+# A pit in a meadow, with logs across it and a trapdoor to climb in through.
+origin -160,106,-1410
+clear-trees 0,0,6
+fill -3,0,-3 3,3,3 air
+fill -1,-2,-1 1,-1,1 air
+fill -2,0,-1 2,0,1 birch log along x
+fill 1,0,0 1,0,0 birch trapdoor hinged on the east
+fill 1,-2,0 1,-1,0 birch ladder on a wall to the east
