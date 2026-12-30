@@ -415,8 +415,8 @@ impl TorchKind {
     }
 }
 
-/// How high the bottom of a torch on a wall is, in pixels.
-const TORCH_UP: f32 = 4.0;
+/// How high the bottom of a torch on a wall is, in pixels. There has to be room for its flame under a ceiling.
+const TORCH_UP: f32 = 2.0;
 
 /// Where the middle of the bottom of a torch is in its cell. It's upright, also on a wall.
 pub fn torch_foot(torch: Torch) -> Vec3 {
