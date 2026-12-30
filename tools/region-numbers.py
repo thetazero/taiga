@@ -40,9 +40,8 @@ GOOD = {
 FEEDS = {"Berries": 0.25}
 
 # - `goes`, `kcal`, `keeps`, `dies`, `grows`, `flows` and `starts` are as in `Kind`.
-# - `gets` is as in `Kind` too. Of the kinds that there would be the most of, it's half as much as of others, so that half as
-#   many live on the same food. Hares are also 1.75 times as easy to catch:
-#   hunters keep many of them down, not food, and with less food alone there'd be only a quarter fewer.
+# - `gets` is as in `Kind` too. Of squirrels, chipmunks and robins, it's half as much as of others, so that half as many live
+#   on the same food. Hares are worth twice as much instead, as wolves live on them: half as many feed as many wolves.
 # - `supports`: how many should live on good land, per chunk, if nothing hunts them. The food grows to be enough for that.
 # - `eats`: how much of what one needs it gets from each food when there's only `scarce` of all that there can be. It breaks
 #   even there if these add up to 1.
@@ -52,12 +51,12 @@ KINDS = [
     dict(name="deer", goes="Walks", kcal=140000.0, keeps=0.5, dies=0.01, grows=0.03, flows=0,
          starts=65, supports=0.035, scarce=0.325,
          eats={"Grass": 0.9, "Twigs": 0.1}),
-    dict(name="hare", goes="Walks", kcal=3600, gets=0.25, keeps=0.5, dies=0.04, grows=0.07, flows=1.5,
+    dict(name="hare", goes="Walks", kcal=7200, keeps=0.5, dies=0.04, grows=0.07, flows=1.5,
          starts=0.525, supports=0.25,
          eats={"Grass": 0.1, "Twigs": 0.9}),
     dict(name="wolf", goes="Walks", kcal=58000.0, keeps=0.12, dies=0.02, grows=0.03, flows=12,
          starts=0.008,
-         hunts={"deer": (0.5, 0.05), "hare": (1, 0.13), "beaver": (0.05, 0.015), "sheep": (0.3, 0.05),
+         hunts={"deer": (0.5, 0.05), "hare": (1, 0.1125), "beaver": (0.05, 0.015), "sheep": (0.3, 0.05),
                 "moose": (0.05, 0.006)}),
     # Like brown bears in Sweden, which get about 45% of their energy from berries, 14-30% from moose, mostly calves and
     # carcasses, 14-22% from insects and 12-18% from greens (Dahle et al. 1998), but with salmon, as in Alaska. Honey stands
@@ -97,11 +96,11 @@ KINDS = [
          eats={"Worms": 1}),
     dict(name="owl", goes="Flies", kcal=1400, keeps=0.08, dies=0.04, grows=0.05, flows=12,
          starts=0.00425,
-         hunts={"rat": (0.7, 0.06), "chipmunk": (0.15, 0.06), "hare": (0.05, 0.043), "grouse": (0.05, 0.05),
+         hunts={"rat": (0.7, 0.06), "chipmunk": (0.15, 0.06), "hare": (0.05, 0.0375), "grouse": (0.05, 0.05),
                 "jay": (0.03, 0.05), "great tit": (0.01, 0.05), "warbler": (0.01, 0.05), "chaffinch": (0.01, 0.05), "robin": (0.01, 0.05)}),
     dict(name="eagle", goes="Flies", kcal=7000, keeps=0.1, dies=0.02, grows=0.03, flows=4,
          starts=0.01,
-         hunts={"perch": (0.45, 0.09), "salmon": (0.3, 0.05), "goose": (0.2, 0.025), "hare": (0.3, 0.057),
+         hunts={"perch": (0.45, 0.09), "salmon": (0.3, 0.05), "goose": (0.2, 0.025), "hare": (0.3, 0.05),
                 "grouse": (0.35, 0.055), "squirrel": (0.015, 0.05)}),
     dict(name="goose", goes="Flies", kcal=5000, keeps=0.5, dies=0.04, grows=0.05, flows=0,
          starts=43, supports=0.06,

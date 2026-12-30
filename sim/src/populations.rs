@@ -61,9 +61,8 @@ const VIEW: (f32, f32) = (10.0, 36.0);
 /// How many chunks are looked at in a tick for whether animals can still go the same ways.
 const LOOKS: usize = 4;
 
-/// The kinds that there used to be the most of, and wolves, which live on those hares. The land feeds half as many of them
-/// as it did: see `Sim::halve_animals`. With all the wolves there were, there'd be too few hares for years.
-pub(crate) const NOW_HALF: [Kind; 5] = [Kind::Hare, Kind::Squirrel, Kind::Chipmunk, Kind::Robin, Kind::Wolf];
+/// The kinds that there used to be the most of. The land feeds half as many of them as it did: see `Sim::halve_animals`.
+pub(crate) const NOW_HALF: [Kind; 4] = [Kind::Hare, Kind::Squirrel, Kind::Chipmunk, Kind::Robin];
 
 /// Whether those of a kind that aren't on loaded land are numbers: all but ice dragons, which come with their lairs, and
 /// frost walkers, which come with the cold.
@@ -1158,7 +1157,7 @@ mod tests {
     }
 
     #[test]
-    fn a_world_from_when_there_were_twice_as_many_hares_and_wolves_loses_half_of_those_once() {
+    fn a_world_from_when_there_were_twice_as_many_hares_loses_half_of_those_once_and_no_wolves() {
         let mut sim = Sim::new(1, 2);
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
         let at = sim.player.pos;
@@ -1171,7 +1170,7 @@ mod tests {
         let mut again = Sim::load(&save, 2).unwrap();
         for _ in 0..2 {
             let left = |kind: Kind| again.animals.all.iter().filter(|a| a.kind == kind).count();
-            assert_eq!([Kind::Hare, Kind::Wolf, Kind::Deer].map(left), [3, 2, 4]);
+            assert_eq!([Kind::Hare, Kind::Wolf, Kind::Deer].map(left), [3, 4, 4]);
             let counts = &again.populations.saved.as_ref().unwrap().regions[0].animals;
             let expected = REAL.map(|kind| if NOW_HALF.contains(&kind) { 4.0 } else { 8.0 });
             assert_eq!(*counts, expected);
