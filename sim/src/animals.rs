@@ -159,9 +159,6 @@ const ASLEEP_HEARS: f32 = 0.5;
 const BURROW_HEARS: f32 = 0.25;
 /// How far off rats smell food that's stored or lies around, in blocks.
 const SMELLS_FOOD: f32 = 20.0;
-/// For how many ticks one leaves food alone that it didn't get to. Finding that out takes long, above all if it's shut in
-/// where no rat can dig.
-const LEAVES_FOOD: u32 = 60 * crate::TICK_RATE as u32;
 /// About how long one takes to eat a piece, in seconds, and from how far off it eats.
 const EATS_FOOD: f32 = 6.0;
 const FOOD_REACH: f32 = 0.8;
@@ -1533,6 +1530,11 @@ impl Animal {
         self.until_turn <= 0.0
     }
 
+    /// For how many ticks it doesn't look again for food that it didn't get to. Not all look again at once.
+    fn gives_up_for(&self) -> u32 {
+        ((1.0 + self.habit) * FINDS_NOTHING) as u32
+    }
+
     /// Whether it's on its way somewhere since it got up, or was until just now, when it has to look again.
     fn knows_way(&self, ticks: u32) -> bool {
         let goes = |r: &Route| {
@@ -2524,7 +2526,7 @@ impl Sim {
             // Unless those were all of them.
             (deepest.is_finite(), Meal::Plant, &deep_plants),
         ];
-        let gives_up = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
+        let gives_up = self.ticks + animal.gives_up_for();
         // It looks on where it was when it had to wait, or it would never get to the last of them, and so never give up.
         let looked_for = looks_on(std::mem::take(&mut animal.looked_for), self.ticks);
         for (i, (_, meal, find)) in far.chain(choices).enumerate().skip(looked_for).filter(|(_, c)| c.0) {
@@ -2561,7 +2563,6 @@ impl Sim {
             }
         }
         animal.finds_nothing = true;
-        // Not all at once.
         animal.looked[Aim::Meal as usize] = gives_up;
         None
     }
@@ -2593,7 +2594,7 @@ impl Sim {
         };
         let found = self.finds_way(rat, Aim::Store, (Through::Soft, false), goals);
         if found == Some(false) {
-            wanted.drain().for_each(|p| _ = out_of_reach.insert(p, self.ticks + LEAVES_FOOD));
+            wanted.drain().for_each(|p| _ = out_of_reach.insert(p, self.ticks + rat.gives_up_for()));
         }
         rat.out_of_reach = out_of_reach;
         if found != Some(true) {
@@ -3559,7 +3560,8 @@ mod tests {
             }
             (goes, looks)
         };
-        assert_eq!(raids(&mut sim, &mut rat, LEAVES_FOOD), (false, 1));
+        let leaves_it = rat.gives_up_for();
+        assert_eq!(raids(&mut sim, &mut rat, leaves_it), (false, 1));
         // It's opened, and the rat finds out in the end.
         (0..=1).for_each(|y| sim.world.set(p + IVec3::new(-1, y, 0), Block::Air));
         assert!(raids(&mut sim, &mut rat, 2 * paths::LOOKS).0);
