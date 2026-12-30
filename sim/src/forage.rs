@@ -482,6 +482,11 @@ impl World {
 
     /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.
     pub(crate) fn plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
+        self.plants_within(FINDS, at, deepest, eats)
+    }
+
+    /// The same, but no farther off than this.
+    pub(crate) fn plants_within(&self, far: f32, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
         let edible = |g: &Growth| {
             let up = g.p.y as f32 - at.y;
             eats(Plant::of(g.block))
@@ -489,7 +494,7 @@ impl World {
                 && self.is_edible(g, deepest)
                 && -up - self.snow_blocks_over(g.p) < FINDS_UP
         };
-        self.growth_near(&self.forage.plants, at, (FINDS, f32::INFINITY), edible)
+        self.growth_near(&self.forage.plants, at, (far, f32::INFINITY), edible)
     }
 
     /// How many blocks of loose snow lie over a plant. That's how far over it those are who float on top.
@@ -869,6 +874,27 @@ mod tests {
         let meal = Some((shrub, Meal::Plant));
         assert_eq!(finds(&mut deer, usize::MAX, 0), None);
         assert_eq!(finds(&mut deer, 0, 1), meal);
+    }
+
+    #[test]
+    fn a_hare_eats_what_is_beside_it_and_goes_for_other_plants_if_it_does_not_get_to_that() {
+        let mut sim = made::sim(1, 1);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let (beside, far) = (top + IVec3::X, top - IVec3::X * 4);
+        let finds = |sim: &mut Sim, beside: IVec3| {
+            let growth = |p| Growth { p, block: Block::Shrub, rank: 0.5 };
+            let plants = [beside, far].map(growth).to_vec();
+            sim.world.forage.plants = [(ChunkPos::of_block(top.x, top.z), plants)].into_iter().collect();
+            [beside, far].iter().for_each(|&p| sim.world.set(p, Block::Shrub));
+            let mut hare = Animal::at(Kind::Hare, center(top) + Vec3::X * 0.3);
+            hare.food = 0.1;
+            sim.animals.looks.set(0);
+            sim.find_meal(&mut hare)
+        };
+        assert_eq!(finds(&mut sim, beside), Some((beside, Meal::Plant)));
+        // Up on a wall.
+        (0..2).for_each(|y| sim.world.set(beside + IVec3::Y * y, Block::Stone));
+        assert_eq!(finds(&mut sim, beside + IVec3::Y * 2), Some((far, Meal::Plant)));
     }
 
     #[test]

@@ -2494,6 +2494,8 @@ impl Sim {
         };
         let by_water = |p: &IVec3| kind != Kind::Beaver || world.is_by_water(*p);
         let wants_bark = kind.wants_bark(animal.food);
+        // Mostly what it just ate from. That saves looking at all plants around, and for a way to the nearest.
+        let beside = || world.plants_within(Meal::Plant.reach(), pos, deepest * DIGS_GLADLY, wants);
         let plants = || world.plants_near(pos, deepest * DIGS_GLADLY, wants);
         let deep_plants = || world.plants_near(pos, deepest, wants);
         let berries = || world.berries_near(pos, deepest);
@@ -2511,8 +2513,9 @@ impl Sim {
                 _ => (true, Meal::Plant, &berries),
             }
         });
-        let choices: [(bool, Meal, Search); 4] = [
+        let choices: [(bool, Meal, Search); 5] = [
             (kind.prefers_bark() && wants_bark, Meal::Tree, &best_bark),
+            (true, Meal::Plant, &beside),
             (true, Meal::Plant, &plants),
             (wants_bark, Meal::Tree, &bark),
             // Unless those were all of them.
