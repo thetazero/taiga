@@ -24,11 +24,14 @@ struct Still {
     size: (f32, f32),
     /// The only chunk that matters to it, and what that was like.
     chunk: ChunkPos,
-    like: (u64, u64),
+    like: Like,
 }
 
+/// What a chunk is like.
+pub(crate) type Like = (u64, u64);
+
 /// A chunk's blocks and the snow around them are the same as long as this is.
-fn like(world: &World, pos: ChunkPos) -> Option<(u64, u64)> {
+pub(crate) fn like(world: &World, pos: ChunkPos) -> Option<Like> {
     Some((world.chunk(pos)?.stamp(), world.stirred.get(&pos).copied().unwrap_or(0)))
 }
 

@@ -4,7 +4,9 @@
 
 use crate::FLAT_SIDES;
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
-use crate::body::{Body, GAP, InSnow, STEP, Surroundings, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
+use crate::body::{
+    Body, GAP, InSnow, Kept, STEP, Surroundings, WADES, broken_fall, eighths_up, plunges, slowed, step_up,
+};
 use crate::burrows::{Burrows, toward};
 use crate::cave_life;
 use crate::climate::{Season, season};
@@ -566,6 +568,8 @@ pub struct Animal {
     pub(crate) level: Option<f32>,
     #[serde(skip)]
     rest: Rest,
+    #[serde(skip)]
+    around: Kept,
     /// Seconds that it's been out of the water since it last swam.
     #[serde(skip)]
     ashore: f32,
@@ -1254,6 +1258,7 @@ impl Animal {
                 self.velocity[axis] = 0.0;
             }
         }
+        self.around.put(around);
         self.airborne = if self.on_ground || swimming { 0.0 } else { self.airborne + TICK };
         let moved = (self.pos - self.previous_pos).with_y(0.0);
         self.walked += moved.length();
@@ -1268,13 +1273,13 @@ impl Animal {
         let (goes, falls) = (self.velocity * TICK, Vec3::NEG_Y * GRAVITY * TICK * TICK);
         let low = Vec3::ZERO.min(goes + falls).min(wanted * TICK);
         let high = (Vec3::Y * AT_FEET).max(goes).max(wanted * TICK);
-        let look = |animal: &Self| Surroundings::new(world, &animal.body(), low, high);
-        let around = look(self);
+        let body = self.body();
+        let around = self.around.take(world, &body, low, high);
         if around.touches(&self.body()) == Some(false) {
             return around;
         }
         self.climb_out(world);
-        look(self)
+        Surroundings::new(world, &self.body(), low, high)
     }
 
     /// Whether its middle is in something without air that it can't get out of, as `Player::is_smothered`. Dens aren't made
