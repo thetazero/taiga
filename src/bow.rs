@@ -6,8 +6,8 @@ use glam::{IVec3, Quat, Vec3};
 use taiga_sim::Block;
 use taiga_sim::shape::PIXEL;
 
-/// How big the pixels of what's held are, in blocks: as those of items that are pictures, which are drawn half as big as a
-/// block.
+/// How big the pixels of bows, arrows, spears and fishing rods are, in blocks. They're thin: with those of blocks, the string
+/// of a bow would hide much of the view.
 pub const FINE: f32 = PIXEL / 2.0;
 /// Of an arrow, in blocks.
 pub const LENGTH: f32 = 32.0 * FINE;
@@ -110,14 +110,16 @@ pub fn add_rod(
     add_box(out, min * FINE, max * FINE, layer, lit, place);
 }
 
-/// Check that all that's drawn of an item is whole pixels next to each other, and doesn't flicker. They begin half a pixel
-/// from the middle, as they're an odd number wide.
+/// Check that all that's drawn of an item is whole pixels next to each other, and doesn't flicker. Along each axis, all of
+/// them may begin half a pixel from the middle, as what's an odd number wide does.
 #[cfg(test)]
 pub fn check_pixels(out: &[Vertex]) {
-    let is_whole = |v: f32, from: f32| ((v / FINE - from) - (v / FINE - from).round()).abs() < 1e-3;
-    for v in out {
-        let on_grid = v.pos.iter().all(|&v| is_whole(v, 0.0) || is_whole(v, 0.5));
-        assert!(on_grid, "{:?}", Vec3::from(v.pos) / FINE);
+    for axis in 0..3 {
+        let is_on = |from: f32| {
+            let off = |v: &Vertex| v.pos[axis] / FINE - from;
+            out.iter().all(|v| (off(v) - off(v).round()).abs() < 1e-3)
+        };
+        assert!(is_on(0.0) || is_on(0.5), "along axis {axis}");
     }
     assert_eq!(crate::flicker::overlaps(out), []);
     assert_eq!(crate::flicker::find(out, vec![]), []);
