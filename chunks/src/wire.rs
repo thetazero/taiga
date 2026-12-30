@@ -333,6 +333,16 @@ mod tests {
     use crate::noise::Random;
 
     #[test]
+    fn blocks_are_told_by_number() {
+        for (number, &block) in crate::Block::ALL.iter().enumerate() {
+            let told = to_bytes(&block);
+            assert_eq!(told, to_bytes(&(number as u32)));
+            assert_eq!(In(&told).get(), Some(block));
+        }
+        assert!(In(&to_bytes(&crate::Block::ALL.len())).get::<crate::Block>().is_none(), "there's no such block");
+    }
+
+    #[test]
     fn numbers_of_any_size_come_back() {
         let all = [0, 1, -1, 63, -64, 64, 300, i64::from(i32::MIN), i64::MAX, i64::MIN];
         let mut out = Out::default();

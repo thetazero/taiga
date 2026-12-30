@@ -11,8 +11,8 @@ const SPEED: f32 = 100.0;
 const SECONDS: f32 = 10.0;
 const SEES: i32 = FAR_VIEW / SIZE / 2;
 
-fn main() {
-    let path = std::env::args().nth(1).expect("known FILE");
+pub fn main() {
+    let path = crate::args().next().expect("known FILE");
     let path = Path::new(&path);
     if !path.exists() {
         make(path);
