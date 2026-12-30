@@ -15,15 +15,19 @@ concurrency:
 
 jobs:
   test:
-    # And again with the seam of the world right where everyone starts: everything has to work across it. See
-    # `matter/src/torus.rs`.
+    # All tests run twice: as usual, and with the seam of the world right where everyone starts, as everything has to work
+    # across it. See `matter/src/torus.rs`.
+    #
+    # Unit tests of the libraries have a job of their own, as they need `taiga-sim` compiled with its tests in it, and all
+    # else needs it without them. It takes most of the build, so no job should compile it both ways.
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: test, set: "" }
-          - { name: seam, set: "TAIGA_SEAM=1" }
+          - { name: units, targets: "--lib", worlds: "usual seam" }
+          - { name: test, targets: "--bins --examples --test '*'", worlds: "usual" }
+          - { name: seam, targets: "--bins --examples --test '*'", worlds: "seam" }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -43,6 +47,7 @@ jobs:
         timeout-minutes: 5
       - uses: Swatinem/rust-cache@v2
         with:
+          # This one needs all the dependencies that `units` does, and more.
           save-if: ${{ matrix.name == 'test' }}
           # Or after a change to how dependencies are compiled, every build would start without them, and be too slow.
           cache-on-failure: true
@@ -51,7 +56,7 @@ jobs:
         # In seconds, like the tests' limit below. If it's too little, make it compile faster.
         run: |
           code=0
-          timeout 260 cargo test --workspace --locked --no-run || code=$?
+          timeout 260 cargo test --workspace --locked --no-run ${{ matrix.targets }} || code=$?
           if [ $code = 124 ]; then echo "::error::The build took more than 260 s. Make it compile faster."; fi
           exit $code
       - name: Test
@@ -59,11 +64,17 @@ jobs:
           # It fails those that take over 5 s by themselves, unless they're in slow-tests.txt.
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/tools/time-tests.py
         # In seconds, as GitHub's own limits are in whole minutes. If it's too little, make the tests faster.
+        # That's for both worlds together, where a job has both.
         run: |
-          code=0
-          ${{ matrix.set }} timeout 270 cargo test --workspace --locked --no-fail-fast || code=$?
-          if [ $code = 124 ]; then echo "::error::The tests took more than 270 s. Make them faster."; fi
-          exit $code
+          failed=0
+          for world in ${{ matrix.worlds }}; do
+            if [ $world = seam ]; then export TAIGA_SEAM=1; fi
+            code=0
+            timeout $((270 - SECONDS)) cargo test --workspace --locked --no-fail-fast ${{ matrix.targets }} || code=$?
+            if [ $code = 124 ]; then echo "::error::The tests took more than 270 s. Make them faster."; exit 1; fi
+            if [ $code != 0 ]; then failed=1; echo "::error::Tests failed in the $world world."; fi
+          done
+          exit $failed
       - name: The server runs in its container
         if: matrix.name == 'test'
         run: server/container.sh target/debug/taiga-server taiga-server

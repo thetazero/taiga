@@ -27,6 +27,8 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::f32::consts::FRAC_PI_2;
 
+mod ledges;
+
 /// How many cells one looks at, at most: for something, and for somewhere around it to go. Once all have looked at as
 /// many for something in a tick, the rest have to wait for the next.
 pub(crate) const MOST: usize = 2000;
@@ -49,8 +51,9 @@ const PLACES: usize = 12;
 /// Ticks between looking for a way, also for whoever is after someone that moves.
 pub(crate) const LOOKS: u32 = 60;
 pub(crate) const LOOKS_QUICKLY: u32 = 20;
-/// And until the young that can't get to their mother look again: many can't for long, and finding that out takes the most.
-const LOOKS_FOR_MOTHER: u32 = 5 * LOOKS;
+/// And until the young that can't get to their mother look again, or geese that can't to their place in the flock: many can't
+/// for long, and finding that out takes the most.
+pub(crate) const LOOKS_FOR_OTHERS: u32 = 5 * LOOKS;
 /// And for how long those that need room follow the way they found.
 const LOOKS_FOR_ROOM: u32 = 10 * LOOKS;
 /// And until a rat looks again whether it's shut in.
@@ -175,6 +178,8 @@ pub(crate) enum Aim {
     Cones,
     /// Of where it's shut in.
     Out,
+    /// Around a ledge that it's stuck on, or off that: see `ledges`. It isn't one of the `AIMS`, as it knows the way.
+    Ledge,
 }
 
 pub(crate) const AIMS: usize = Aim::Out as usize + 1;
@@ -1012,7 +1017,7 @@ fn ways_off(away: Vec3, going: Vec3) -> impl Iterator<Item = Vec3> {
 
 /// How many ticks it takes until one that found no way looks for one again.
 fn gives_up_for(aim: Aim) -> u32 {
-    if aim == Aim::Mother { LOOKS_FOR_MOTHER } else { LOOKS }
+    if aim == Aim::Mother { LOOKS_FOR_OTHERS } else { LOOKS }
 }
 
 impl Animal {
@@ -1511,7 +1516,7 @@ mod tests {
             looked
         };
         assert!(looks(&sim) && !looks(&sim));
-        sim.ticks += LOOKS_FOR_MOTHER - 1;
+        sim.ticks += LOOKS_FOR_OTHERS - 1;
         assert!(!looks(&sim));
         sim.ticks += 1 + LOOKS_QUICKLY;
         assert!(looks(&sim));

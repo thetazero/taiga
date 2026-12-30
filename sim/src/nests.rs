@@ -28,7 +28,7 @@ use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Flat, Point, Sim, TICK, World, dragons, tame};
+use crate::{Block, ChunkPos, DAY, Flat, PlayerId, Point, Sim, TICK, World, dragons, tame};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// The most eggs in a nest.
@@ -78,11 +78,14 @@ pub struct Egg {
     pub cold: f64,
     /// Whether who laid it was tame, so that what hatches is.
     pub tame: bool,
+    /// Whose that one was, and what hatches is.
+    pub owner: Option<PlayerId>,
 }
 
 impl Egg {
-    pub(crate) fn of(tame: bool) -> Self {
-        Self { tame, ..Self::default() }
+    /// Of a tame one that belongs to this player.
+    pub(crate) fn tame(owner: Option<PlayerId>) -> Self {
+        Self { tame: true, owner, ..Self::default() }
     }
 
     /// One that has been warm for so many seconds.
@@ -439,7 +442,7 @@ impl Sim {
     }
 
     /// Let geese leave eggs that only wait for a bed for the gosling: tame ones for a bed of their own, or they could never
-    /// sleep in it, and those that are wild again for good, or they could never go after their herd.
+    /// sleep in it, and wild ones for good, or they could never go after their herd.
     fn leave_ready_eggs(&self, nests: &mut [Nest]) {
         let waits = |n: &&mut Nest| n.mother > 0 && n.eggs.iter().any(|egg| egg.tame) && !n.needs_warmth();
         for nest in nests.iter_mut().filter(waits) {
@@ -871,7 +874,7 @@ mod tests {
     fn birds_that_doze_keep_their_eggs_warm_wherever_they_are() {
         let mut sim = made::sim(1, 2);
         let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 5;
-        let nest = Nest { place: Some(p), eggs: vec![Egg::of(false)], ..Nest::new(Kind::Goose, 1, middle(p).xz()) };
+        let nest = Nest { place: Some(p), eggs: vec![Egg::default()], ..Nest::new(Kind::Goose, 1, middle(p).xz()) };
         // Too cold without a bird.
         sim.time = 0.0;
         let mut goose = Animal::at(Kind::Goose, middle(p) + Vec3::X * 20.0);

@@ -5,7 +5,7 @@ use crate::climate::YEAR;
 use crate::dragons;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
-use crate::{Animal, DAY, Flat, Point, Sim};
+use crate::{Animal, DAY, Flat, PlayerId, Point, Sim};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +34,8 @@ pub struct Life {
     pub mother: u32,
     /// Whether someone fed it as often as it takes, or its mother.
     pub tame: bool,
+    /// Whose it is, if it's tame: see `tame`. Nobody's if that isn't known.
+    pub owner: Option<PlayerId>,
     /// How many of its hearts are full while it isn't tame yet, with a part of one for what it had of the next: see `taming`.
     pub hearts: f32,
     /// How much milk it has to give, of the most it can: see `milk`.
@@ -53,6 +55,7 @@ impl Default for Life {
             id: 0,
             mother: 0,
             tame: false,
+            owner: None,
             hearts: 0.0,
             rested: 0.0,
             milk: 0.0,
@@ -76,8 +79,8 @@ impl Life {
     }
 
     /// Of one that was just born, or hatched.
-    pub(crate) fn born(mother: u32, tame: bool) -> Self {
-        Self { age: 0.0, mother, tame, ..Self::default() }
+    pub(crate) fn born(mother: u32, tame: bool, owner: Option<PlayerId>) -> Self {
+        Self { age: 0.0, mother, tame, owner, ..Self::default() }
     }
 
     pub fn is_young(&self) -> bool {
