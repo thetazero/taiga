@@ -679,23 +679,23 @@ const SHINGLES_FROM_LOGS: &[Recipe] = from_logs!(
 
 /// What's made of planks or shingles, of those of each wood.
 macro_rules! of_each_wood {
-    ($group:ident $count:literal, $made:ident, $planks:ident $n:literal $(, $item:ident $of_it:literal)*) => {
+    ($group:ident $count:literal, $made:ident, $planks:ident $n:literal $(, $item:ident $(($metal:ident))? $of_it:literal)*) => {
         Recipe {
             group: Group::$group,
             makes: (Item::Block(Block::$made), $count),
-            needs: &[(One(Item::Block(Block::$planks)), $n) $(, (One(Item::$item), $of_it))*],
+            needs: &[(One(Item::Block(Block::$planks)), $n) $(, (One(Item::$item $((Metal::$metal))?), $of_it))*],
         }
     };
     (
         $group:ident $count:literal [$spruce:ident $pine:ident $larch:ident $birch:ident $dead:ident]:
-        planks $n:literal $(, $item:ident $of_it:literal)?
+        planks $n:literal $(, $item:ident $(($metal:ident))? $of_it:literal)?
     ) => {
         [
-            of_each_wood!($group $count, $spruce, Planks $n $(, $item $of_it)?),
-            of_each_wood!($group $count, $pine, PinePlanks $n $(, $item $of_it)?),
-            of_each_wood!($group $count, $larch, LarchPlanks $n $(, $item $of_it)?),
-            of_each_wood!($group $count, $birch, BirchPlanks $n $(, $item $of_it)?),
-            of_each_wood!($group $count, $dead, DeadPlanks $n $(, $item $of_it)?),
+            of_each_wood!($group $count, $spruce, Planks $n $(, $item $(($metal))? $of_it)?),
+            of_each_wood!($group $count, $pine, PinePlanks $n $(, $item $(($metal))? $of_it)?),
+            of_each_wood!($group $count, $larch, LarchPlanks $n $(, $item $(($metal))? $of_it)?),
+            of_each_wood!($group $count, $birch, BirchPlanks $n $(, $item $(($metal))? $of_it)?),
+            of_each_wood!($group $count, $dead, DeadPlanks $n $(, $item $(($metal))? $of_it)?),
         ]
     };
     ($group:ident $count:literal [$spruce:ident $pine:ident $larch:ident $birch:ident $dead:ident]: shingles $n:literal) => {
@@ -709,7 +709,7 @@ macro_rules! of_each_wood {
     };
 }
 
-const WOODEN: [[Recipe; Wood::ALL.len()]; 16] = [
+const WOODEN: [[Recipe; Wood::ALL.len()]; 18] = [
     of_each_wood!(Building 4 [Stairs PineStairs LarchStairs BirchStairs DeadStairs]: planks 3),
     of_each_wood!(Building 2 [Slab PineSlab LarchSlab BirchSlab DeadSlab]: planks 1),
     of_each_wood!(Building 1 [Door PineDoor LarchDoor BirchDoor DeadDoor]: planks 3),
@@ -721,6 +721,8 @@ const WOODEN: [[Recipe; Wood::ALL.len()]; 16] = [
     of_each_wood!(Building 1 [Gate PineGate LarchGate BirchGate DeadGate]: planks 2, Stick 2),
     of_each_wood!(Home 1 [Crate PineCrate LarchCrate BirchCrate DeadCrate]: planks 4, Stick 2),
     of_each_wood!(Home 1 [Chest PineChest LarchChest BirchChest DeadChest]: planks 6, Fiber 4),
+    of_each_wood!(Home 1 [IronBoundCrate PineIronBoundCrate LarchIronBoundCrate BirchIronBoundCrate DeadIronBoundCrate]: planks 4, Ingot(Iron) 2),
+    of_each_wood!(Home 1 [IronBoundChest PineIronBoundChest LarchIronBoundChest BirchIronBoundChest DeadIronBoundChest]: planks 4, Ingot(Iron) 2),
     of_each_wood!(Home 1 [Table PineTable LarchTable BirchTable DeadTable]: planks 2, Stick 4),
     of_each_wood!(Home 1 [Shelf PineShelf LarchShelf BirchShelf DeadShelf]: planks 2, Stick 2),
     of_each_wood!(Home 1 [Rack PineRack LarchRack BirchRack DeadRack]: planks 2, Fiber 2),
@@ -939,6 +941,11 @@ const SIMPLE: &[Recipe] = &[
     },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Cast), 1), needs: &[(One(Item::Block(Block::Clay)), 1)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Retort), 1), needs: &[(One(Item::Block(Block::Clay)), 2)] },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::ForgeDoor), 1),
+        needs: &[(One(Item::Block(Block::Clay)), 1)],
+    },
     Recipe { group: Group::Home, makes: (Item::UnfiredPot, 1), needs: &[(One(Item::Block(Block::Clay)), 2)] },
     Recipe { group: Group::Home, makes: (Item::Bucket, 1), needs: &[(One(Item::Ingot(Metal::Copper)), 2)] },
     Recipe { group: Group::Tools, makes: (Item::Shears, 1), needs: &[(One(Item::Ingot(Metal::Copper)), 2)] },

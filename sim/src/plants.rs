@@ -206,7 +206,8 @@ impl World {
         self.is_under(p, |b| !b.lets_daylight_by())
     }
 
-    fn is_under(&self, p: IVec3, is_it: impl Fn(Block) -> bool) -> bool {
+    /// Whether there's such a block anywhere over a cell.
+    pub(crate) fn is_under(&self, p: IVec3, is_it: impl Fn(Block) -> bool) -> bool {
         let column = self.chunk(ChunkPos::of_block(p.x, p.z)).map(|chunk| chunk.under_sky(p.x, p.z));
         let from = (p.y + 1).clamp(0, HEIGHT) as usize;
         column.is_some_and(|column| column.iter().skip(from).any(|&b| is_it(b)))

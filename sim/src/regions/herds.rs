@@ -6,7 +6,8 @@
 //!
 //! In its region, a herd is around one chunk, its spot, and goes to another each day. That's where those of it that load are,
 //! and where the real ones walk to: see `herding`. It goes by how much is left to eat there, whether that's loaded or not. The
-//! real ones also look for another as soon as they find too little.
+//! real ones also look for another as soon as they find too little. Once they're hungry, they go off south instead, to where
+//! nothing is loaded.
 //!
 //! Routes drift at random. Herds that get too big split, and small ones that meet become one.
 
@@ -15,8 +16,9 @@ use super::{CHUNKS, KINDS, NONE_LEFT, Regions, SIDE, STEPS, YEAR_DAYS, chunk, in
 use crate::DAY;
 use crate::Flat;
 use crate::chunk::SIZE;
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use glam::Vec2;
+use std::collections::VecDeque;
 
 /// How a kind goes in herds.
 struct Habits {
@@ -93,6 +95,9 @@ const STAYS: f32 = 0.2;
 /// How often it goes to one that's no nearer to where it's headed.
 const ASIDE: f32 = 0.25;
 
+/// Through how many regions a herd goes at most to get to where nothing is loaded.
+const FLEES: usize = 6;
+
 /// Whether a kind only lives in herds.
 pub(super) fn is_in_herds(kind: usize) -> bool {
     ALL_HABITS.iter().any(|h| h.kind == kind)
@@ -149,14 +154,57 @@ impl Regions {
         self.count_herds();
     }
 
-    /// The same, but only those of some kinds, and without counting them.
+    /// The same, but only those of some kinds, as many more herds as it takes for the animals that are missing, and
+    /// without counting them.
     pub(super) fn add_herds_of(&mut self, some: impl Fn(usize) -> bool) {
         for habits in ALL_HABITS.iter().filter(|h| KINDS[h.kind].starts > 0.0 && some(h.kind)) {
             let places: Vec<_> = (0..self.all.len()).filter(|&i| self.is_home(habits.kind, i)).collect();
             let chunks: u32 = places.iter().map(|&i| self.all[i].size).sum();
-            for _ in 0..chunks / habits.room {
+            // None come to loaded land: all of a herd would be there at once.
+            let places: Vec<_> = places.into_iter().filter(|&i| self.all[i].out() > 0).collect();
+            if places.is_empty() {
+                continue;
+            }
+            // Not by how many herds there are: those of a new world soon split.
+            let its = self.herds.iter().filter(|h| h.kind == habits.kind);
+            let there: f32 = its.map(|h| h.size + h.here as f32).sum();
+            let missing = (chunks / habits.room) as f32 - there / KINDS[habits.kind].starts;
+            for _ in 0..missing.round() as u32 {
                 let at = places[(self.random.next() * places.len() as f32) as usize];
                 self.add_herd(habits.kind, at as u32, KINDS[habits.kind].starts);
+                self.keep_off_loaded_land(self.herds.len() - 1);
+            }
+        }
+    }
+
+    /// On a day when herds of its kind are away, a new one is too: as far as it goes, but not where all is loaded.
+    pub(super) fn send_out(&mut self, i: usize, day: usize) {
+        let (kind, at) = (self.herds[i].kind, self.herds[i].at());
+        if !(habits(kind).leaves..habits(kind).returns).contains(&day) {
+            return;
+        }
+        let mut route = self.find_route(kind, at as u32);
+        if day == habits(kind).leaves {
+            // It has yet to leave, now or when it's its turn, or it would take where it gets to for its summer place.
+            self.herds[i].route = route;
+            return;
+        }
+        while route.len() > 1 && self.all[route[route.len() - 1] as usize].out() == 0 {
+            route.pop();
+        }
+        let spot = self.find_spot(kind, route[route.len() - 1] as usize);
+        let herd = &mut self.herds[i];
+        (herd.along, herd.route, herd.spot, herd.from) = (route.len() - 1, route, spot, spot);
+        self.keep_off_loaded_land(i);
+    }
+
+    /// If a herd is on loaded land, it's elsewhere in its region instead.
+    fn keep_off_loaded_land(&mut self, i: usize) {
+        let (kind, at) = (self.herds[i].kind, self.herds[i].at());
+        if self.real.contains(&self.herds[i].spot) {
+            let real = self.real.clone();
+            if let Some(spot) = self.other_spot(kind, at, |i| !real.contains(&i)) {
+                (self.herds[i].spot, self.herds[i].from) = (spot, spot);
             }
         }
     }
@@ -290,6 +338,94 @@ impl Regions {
         true
     }
 
+    /// The herd with this tag goes to the nearest region further south that none of is loaded, where it's only a number. If
+    /// there's no way to one, it stays in its region. Returns whether there is.
+    pub(crate) fn go_south(&mut self, tag: u32) -> bool {
+        let Some(i) = self.herds.iter().position(|h| h.tag == tag) else { return false };
+        let kind = self.herds[i].kind;
+        // Sheep keep to their mountains.
+        if habits(kind).long == 0 {
+            return false;
+        }
+        let Herd { route, along, .. } = &self.herds[i];
+        // If its own way leads to one, it only goes on along that.
+        let ahead = (along + 1..route.len()).find(|&n| !self.loaded.contains_key(&(route[n] as usize)));
+        let way = if ahead.is_none() { self.way_south(kind, route[*along]) } else { None };
+        let was = self.herds[i].at();
+        let herd = &mut self.herds[i];
+        match (ahead, way) {
+            (Some(ahead), _) => herd.along = ahead,
+            (None, Some(way)) => {
+                herd.route.truncate(herd.along + 1);
+                herd.route.extend(&way);
+                herd.along = herd.route.len() - 1;
+            }
+            (None, None) => return false,
+        }
+        let at = self.herds[i].at();
+        // Those of it that are numbers go too: what's left of them there.
+        let others = self.herds.iter().filter(|h| h.kind == kind && h.tag != tag && h.at() == was);
+        let (size, others) = (self.herds[i].size, others.map(|h| h.size).sum::<f32>());
+        let its = if size > 0.0 { self.all[was].count(kind) * size / (size + others) } else { 0.0 };
+        self.herds[i].size = its;
+        for (region, more) in [(was, -its), (at, its)] {
+            let count = self.all[region].count(kind) + more;
+            self.all[region].set_count(kind, count.max(0.0));
+        }
+        let spot = self.find_spot(kind, at);
+        self.herds[i].from = std::mem::replace(&mut self.herds[i].spot, spot);
+        true
+    }
+
+    /// So many real ones of the herd with this tag are stuck around here, so they're a herd that lives here from now on. If it
+    /// has none but those, it's the same herd. Returns its tag.
+    pub(crate) fn settle(&mut self, tag: u32, stuck: u32, others: bool, here: Flat) -> Option<u32> {
+        let i = self.herds.iter().position(|h| h.tag == tag)?;
+        let kind = self.herds[i].kind;
+        let region = self.region_near(kind, here)? as u32;
+        let is_all = !others && self.herds[i].size < NONE_LEFT;
+        let is_home = self.is_high_enough(kind, region as usize);
+        let (i, tag) = if is_all {
+            (i, tag)
+        } else {
+            self.herds[i].here = self.herds[i].here.saturating_sub(stuck);
+            let tag = self.split_off(i, 0.0, stuck);
+            (self.herds.len() - 1, tag)
+        };
+        let pos = crate::chunk::ChunkPos::of_block(here.x.floor() as i32, here.z.floor() as i32);
+        let herd = &mut self.herds[i];
+        // It still has the rest of its way before it, if this is on that.
+        match herd.route.iter().position(|r| *r == region) {
+            Some(along) => herd.along = along,
+            // Sheep that strayed from their mountains still live there.
+            None if !is_home => {}
+            None => (herd.route, herd.along) = (vec![region], 0),
+        }
+        (herd.spot, herd.from) = (index(pos.x, pos.z), index(pos.x, pos.z));
+        Some(tag)
+    }
+
+    /// The regions on the way to that one, without the first.
+    fn way_south(&self, kind: usize, from: u32) -> Option<Vec<u32>> {
+        let mut ways = VecDeque::from([vec![from]]);
+        let mut seen = HashSet::from_iter([from]);
+        while let Some(way) = ways.pop_front() {
+            let here = way[way.len() - 1];
+            if self.nearer(here, from) > 0.0 && !self.loaded.contains_key(&(here as usize)) {
+                return Some(way[1..].to_vec());
+            }
+            if way.len() > FLEES {
+                continue;
+            }
+            for &(to, _) in self.all[here as usize].ways(kind) {
+                if self.is_high_enough(kind, to as usize) && seen.insert(to) {
+                    ways.push_back([&way[..], &[to]].concat());
+                }
+            }
+        }
+        None
+    }
+
     /// How many of each herd are real, by its tag.
     pub fn count_here(&mut self, real: &HashMap<u32, u32>) {
         self.herds.iter_mut().for_each(|h| h.here = real.get(&h.tag).copied().unwrap_or(0));
@@ -331,7 +467,7 @@ impl Regions {
 
     /// Whether herds of a kind go on from a region in autumn because it isn't warm enough there. Those that go only so far
     /// always do.
-    fn is_cold(&self, kind: usize, region: u32) -> bool {
+    pub(super) fn is_cold(&self, kind: usize, region: u32) -> bool {
         habits(kind).warm.is_none_or(|warm| warmth(self.all[region as usize].row()) < warm)
     }
 
@@ -459,7 +595,7 @@ impl Regions {
         Some(self.split_off(i, 0.0, real / 2))
     }
 
-    fn split_herds(&mut self) {
+    pub(super) fn split_herds(&mut self) {
         for i in 0..self.herds.len() {
             let Herd { kind, size, here, .. } = self.herds[i];
             // Those that are real count too, but only the others leave here: see `split_real` for them.
@@ -722,6 +858,65 @@ mod tests {
         };
         let (bare_here, alike, bare_there) = (goes_here(0.0, 0.7), goes_here(0.7, 0.7), goes_here(0.7, 0.0));
         assert!(bare_here < 40 && (60..140).contains(&alike) && bare_there > 160, "{bare_here} {alike} {bare_there}");
+    }
+
+    #[test]
+    fn a_herd_goes_south_past_all_regions_with_loaded_land_and_keeps_its_way_back() {
+        let mut world = strip(10.0);
+        let tag = world.herds[0].tag;
+        // The first and the second region from its own on are loaded in part.
+        for z in [SIDE - 1, SIDE] {
+            world.load(ChunkPos { x: 0, z }, |_| false);
+        }
+        assert!(world.go_south(tag));
+        let herd = &world.herds[0];
+        assert_eq!((herd.at(), &herd.route[..]), (200, &[0, 100, 200][..]));
+        assert_eq!(world.land_of(DEER, herd.spot), Some(200));
+        // Those that are numbers are still there after that.
+        assert_eq!([0, 200].map(|region| world.all[region].count(DEER)), [0.0, 10.0]);
+        world.size_herds();
+        assert_eq!(world.herds[0].size, 10.0);
+        // It keeps the rest of its way.
+        (world.herds[0].route, world.herds[0].along) = (vec![0, 100, 200, 300], 0);
+        world.count_herds();
+        assert!(world.go_south(tag));
+        assert_eq!((world.herds[0].at(), world.herds[0].route.len()), (200, 4));
+        // From the southern end there's no way on.
+        (world.herds[0].route, world.herds[0].along) = (vec![1900], 0);
+        world.count_herds();
+        assert!(!world.go_south(tag) && world.herds[0].at() == 1900);
+        world.add_herd(SHEEP, 0, 10.0);
+        assert!(!world.go_south(world.herds[1].tag), "sheep stay in their mountains");
+    }
+
+    #[test]
+    fn a_herd_that_goes_south_takes_nothing_from_others() {
+        let mut world = strip(10.0);
+        // One that's a number too, and one that's all real, and wasn't counted yet as the world was just loaded.
+        world.add_herd(DEER, 0, 20.0);
+        world.add_herd(DEER, 0, 0.0);
+        world.all[0].set_count(DEER, 30.0);
+        assert!(world.go_south(world.herds[0].tag));
+        assert_eq!(world.herds.iter().map(|h| h.size).collect::<Vec<_>>(), [10.0, 20.0, 0.0]);
+        assert_eq!([0, world.herds[0].at()].map(|region| world.all[region].count(DEER)), [20.0, 10.0]);
+    }
+
+    #[test]
+    fn stuck_ones_live_where_they_are_and_the_rest_of_their_herd_stays_where_it_went() {
+        let mut world = strip(10.0);
+        let tag = world.herds[0].tag;
+        (world.herds[0].route, world.herds[0].along, world.herds[0].here) = (vec![0, 100, 200], 2, 5);
+        world.count_herds();
+        let here = middle(index(3, SIDE + 3));
+        let new = world.settle(tag, 5, false, here).unwrap();
+        let of = |world: &Regions, tag| world.herds.iter().find(|h| h.tag == tag).cloned().unwrap();
+        let (old, stuck) = (of(&world, tag), of(&world, new));
+        assert_eq!((old.at(), old.size, old.here), (200, 10.0, 0));
+        assert_eq!((stuck.at(), stuck.size, stuck.here, middle(stuck.spot)), (100, 0.0, 5, here));
+        // It has none elsewhere, so it's still the same one.
+        assert!(world.go_south(new));
+        assert_eq!(world.settle(new, 5, false, here), Some(new));
+        assert_eq!((of(&world, new).at(), world.herds.len()), (100, 2));
     }
 
     #[test]

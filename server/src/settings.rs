@@ -27,7 +27,7 @@ pub struct Settings {
     pub port: u16,
     /// The port to tell how it's doing at.
     pub metrics_port: u16,
-    /// The port that `taiga-server animals` asks at, only from this machine.
+    /// The port that `taiga-server animals` and `where` ask at, only from this machine.
     pub ask_port: u16,
     /// How many can play at once. Without one, there's no limit.
     pub max_players: Option<NonZeroUsize>,

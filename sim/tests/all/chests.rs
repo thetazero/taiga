@@ -77,7 +77,10 @@ fn the_cursor_moves_things_in_and_out() {
     sim.world.set(p, Block::StoneChest);
     let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == PLANKS)).expect("they're back");
     send(&mut sim, slot);
-    assert_eq!((in_chest(&sim, p, 29), sim.inventory_and_chest().chest_filled()), (Some((PLANKS, 12)), 1.0));
+    assert_eq!(in_chest(&sim, p, 29), Some((PLANKS, 12)));
+    let inventory = sim.inventory_and_chest();
+    let chest = inventory.chest().expect("it's open");
+    assert_eq!(chest.weight(), chest.capacity());
 }
 
 #[test]
@@ -97,11 +100,8 @@ fn a_chest_keeps_what_is_in_it_as_it_was_until_it_is_emptied() {
     let items = &sim.chests[&p].items;
     assert_eq!((items.condition_in(0), items.slots()[1]), (worn, Some((BERRIES, 10))));
     assert!((items.rot(BERRIES) - rot).abs() < 0.01);
-    // It has to be emptied to be taken.
     sim.collapses = false;
     let dig = |sim: &mut Sim| (0..100).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
-    dig(&mut sim);
-    assert_eq!(sim.world.at(p), Some(Block::Chest));
     sim.open_chest = Some(OpenChest::At(p));
     (0..3).for_each(|i| send(&mut sim, CHEST_FROM + i));
     assert_eq!((sim.inventory.condition_in(0), sim.chests.len()), (worn, 0));

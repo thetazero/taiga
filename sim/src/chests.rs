@@ -109,13 +109,21 @@ impl Sim {
         }
     }
 
+    /// Which kind of chest is open.
+    pub fn open_chest_block(&self) -> Option<Block> {
+        match self.open_chest? {
+            OpenChest::At(p) => self.world.at(p),
+            OpenChest::On(i, n) => Some(self.sleds.get(i)?.crates.get(n)?.as_ref()?.block()),
+        }
+    }
+
     /// The same, if it's on a sled.
     pub(crate) fn chest_on(&mut self, open: OpenChest) -> Option<&mut Chest> {
         let OpenChest::On(i, n) = open else { return None };
         self.sleds.get_mut(i)?.crates.get_mut(n)?.as_mut()?.chest.as_deref_mut()
     }
 
-    /// Put what's in a chest that nobody has opened yet into it, if this is one. From then on, it's a stone chest like any
+    /// Put what's in a chest that nobody has opened yet into it, if this is one. From then on, it's an iron-bound chest like any
     /// other. It's the same whoever does it, and whenever.
     pub(crate) fn unseal(&mut self, p: IVec3) {
         let Some(table) = self.world.at(p).and_then(Block::loot) else { return };
@@ -124,7 +132,7 @@ impl Sim {
         for (item, count) in table.roll(&mut Random(start)) {
             chest.items.add(item, count);
         }
-        self.world.set(p, Block::StoneChest);
+        self.world.set(p, Block::DeadIronBoundChest);
         self.put_chest(p, chest);
     }
 
@@ -172,7 +180,7 @@ impl Sim {
     /// Some food in a chest that rats can get at.
     pub(crate) fn chest_feeds_rats(&self, p: IVec3) -> Option<Item> {
         let food = self.chests.get(&p)?.food()?;
-        (!self.world.at(p).is_some_and(Block::is_stone_store)).then_some(food)
+        (!self.world.at(p).is_some_and(Block::is_sturdy_store)).then_some(food)
     }
 
     /// Remove a piece of food from a chest.
@@ -185,14 +193,20 @@ impl Sim {
     /// Have all that's in a chest fall out of it.
     pub(crate) fn spill_chest(&mut self, p: IVec3) {
         self.unseal(p);
-        let Some(mut chest) = self.chests.remove(&p) else { return };
+        if let Some(chest) = self.chests.remove(&p) {
+            self.spill_items(chest, Point::from(p.as_vec3() + 0.5));
+        }
+    }
+
+    /// The same, for what was in one.
+    pub(crate) fn spill_items(&mut self, mut chest: Chest, from: Point) {
         for (item, batch) in chest.items.take_all_bait() {
-            self.drop_item(item, batch, p.as_vec3() + 0.5);
+            self.drop_item(item, batch, from);
         }
         for slot in 0..CHEST_SLOTS {
             let Some((item, batches, worn)) = chest.items.take_from(slot, u32::MAX) else { continue };
             for batch in batches {
-                self.drop_worn(item, batch, worn, p.as_vec3() + 0.5);
+                self.drop_worn(item, batch, worn, from);
             }
         }
     }
@@ -221,7 +235,7 @@ mod tests {
         [&mut sim, &mut other].into_iter().for_each(|sim| sim.unseal(AT));
         let found = holds(&sim, AT);
         assert!(found.iter().any(|s| s.0 == Item::WeakPotion) && found.len() > 1, "{found:?}");
-        assert_eq!((sim.world.at(AT), &holds(&other, AT)), (Some(Block::StoneChest), &found));
+        assert_eq!((sim.world.at(AT), &holds(&other, AT)), (Some(Block::DeadIronBoundChest), &found));
         sim.chests.remove(&AT);
         sim.unseal(AT);
         assert!(holds(&sim, AT).is_empty());

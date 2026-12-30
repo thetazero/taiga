@@ -20,10 +20,8 @@ impl Block {
     pub fn tier(self) -> Tier {
         use Block::*;
         let is_stone = self.is_stone()
-            || matches!(
-                self.whole(),
-                StoneBricks | CrackedStoneBricks | StoneWall | StoneChest | OldChest | StoneCrate | Mill
-            )
+            || matches!(self.whole(), StoneBricks | CrackedStoneBricks | StoneWall | StoneChest | StoneCrate | Mill)
+            || self.is_iron_bound()
             || self.is_ore()
             || self.is_spring()
             || self.in_engine();
@@ -55,7 +53,7 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Ice => (3.0, Some((Tool::Pick, 0.8))),
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
-        _ if block == Block::RockSalt || block.is_stone_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
+        _ if block == Block::RockSalt || block.is_sturdy_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
         Block::Glass | Block::PaleLantern => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
@@ -63,6 +61,8 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_thatch() => (0.5, None),
         _ if block.bed().is_some() || block.is_chair() || block.is_cut() || block.has_slots() => wooden,
         _ if block.is_planks() || block.is_shingles() || block.is_beehive() || block.turner().is_some() => wooden,
+        // Like all of clay.
+        _ if block.forge_door().is_some() => dig_time(Block::Cast),
         _ if block.in_fence() || block.toggled().is_some() => wooden,
         Block::Window | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => wooden,
         _ if block.in_engine() => (3.0, Some((Tool::Pick, 1.0))),
