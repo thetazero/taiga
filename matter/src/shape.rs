@@ -497,12 +497,12 @@ fn bone_heap(at: IVec3) -> Vec<Part> {
 pub const ASHES: usize = 3;
 
 fn ash_heap(at: IVec3) -> [Part; ASHES] {
-    std::array::from_fn(|i| {
-        let off = |salt: u32| (place_hash01(0xA54E ^ salt << 8, at.x, at.z) * 3.0).floor() - 1.0;
-        let middle = Vec3::new(8.0 + off(i as u32), 0.0, 8.0 + off(i as u32 + 9)) / 16.0;
-        // The highest is the narrowest.
-        let (half, high) = ([6.0, 4.0, 2.0][i] / 16.0, (i + 1) as f32 / 16.0);
-        Part::new(middle - Vec3::new(half, 0.0, half), middle + Vec3::new(half, high, half))
+    let off = |salt: u32| (place_hash01(0xA54E ^ salt << 8, at.x, at.z) * 3.0).floor() - 1.0;
+    let middle = Vec3::new(8.0 + off(0), 0.0, 8.0 + off(1)) / 16.0;
+    // The highest is the narrowest. Each is a bit lower than a layer of snow would be, not to flicker with one.
+    [6.0, 4.0, 2.0].map(|half| {
+        let out = Vec3::new(half, 0.0, half) / 16.0;
+        Part::new(middle - out, middle + out + Vec3::Y * ((8.0 - half) / 32.0 - 0.005))
     })
 }
 
