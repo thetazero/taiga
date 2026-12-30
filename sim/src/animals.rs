@@ -2069,6 +2069,9 @@ impl Sim {
                 animal.be_led();
                 animal.step(&self.world, back, true);
                 self.hear_paws(animal, walked);
+                if let Some(foe) = self.to_kick(animal, &feared) {
+                    bitten.extend(self.kick(animal, &foe));
+                }
             } else if let Some(foe) = self.to_kick(animal, &feared) {
                 bitten.extend(self.tick_kicks(animal, &foe));
             } else if animal.kind == Kind::CaveSpider {
