@@ -1536,7 +1536,8 @@ impl Animal {
     /// Whether it's on its way somewhere since it got up, or was until just now, when it has to look again.
     fn knows_way(&self, ticks: u32) -> bool {
         let goes = |r: &Route| {
-            matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Cones | Aim::Mother) && r.next().is_some()
+            matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Cones | Aim::Mother | Aim::Ledge)
+                && r.next().is_some()
         };
         let is_new = |r: &Route| ticks < r.until.saturating_add(LOOKS_QUICKLY);
         self.route.as_ref().is_some_and(|r| goes(r) && is_new(r))
