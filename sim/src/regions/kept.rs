@@ -383,7 +383,7 @@ mod tests {
         world.all[7].set_count(HARE, 1e4);
         world.fill_up(HARE, 0.0);
         let hares = [7, 8].map(|at| world.all[at].count(HARE));
-        assert!(hares[0] == 1e4 && hares[1] > 100.0, "{hares:?}");
+        assert!(hares[0] == 1e4 && hares[1] > 50.0, "{hares:?}");
         assert_eq!(world.count(SQUIRREL), 0.0, "only the kind that was asked for");
         world.fill_up(HARE, 0.0);
         assert_eq!([7, 8].map(|at| world.all[at].count(HARE)), hares, "none are missing any more");

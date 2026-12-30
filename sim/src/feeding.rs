@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn small_animals_use_up_fewer_plants_than_big_ones() {
-        let uses = [Kind::Beetle, Kind::Hare, Kind::Rat, Kind::Deer, Kind::Bear].map(Kind::uses_up);
+        let uses = [Kind::Beetle, Kind::Rat, Kind::Hare, Kind::Deer, Kind::Bear].map(Kind::uses_up);
         assert!(0.0 < uses[0] && uses.is_sorted() && uses[2] < 0.5 && uses[3] == 1.0, "{uses:?}");
     }
 
