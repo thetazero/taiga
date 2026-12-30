@@ -304,7 +304,7 @@ mod tests {
         for x in 0..8 {
             world.load(pos(x, 5), |_| false);
             let foods = |share: f32| std::array::from_fn(|food| most(food) * share);
-            world.read_chunk(pos(x, 5), foods(0.5), woods(1.0), || foods(2.0));
+            world.read_chunk(pos(x, 5), foods(0.5), woods(1.0), |_| foods(2.0));
         }
         world.sum_up();
         world

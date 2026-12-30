@@ -20,6 +20,7 @@ use crate::players::Crowd;
 use crate::regions::caves::is_dusk;
 use crate::regions::fares::Fares;
 use crate::regions::kinds::{FOOD, Food};
+use crate::regions::reading::Of;
 use crate::regions::real::{Head, eats_most, goes_in_herds, grows_as, number};
 use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers, Squares};
@@ -83,6 +84,14 @@ fn stays_in(kind: Kind, time: f64, warmth: f32) -> bool {
 fn with_honey(mut foods: [f32; FOOD], honey: f32) -> [f32; FOOD] {
     foods[Food::Honey as usize] = honey;
     foods
+}
+
+/// How much of each food there can be in a chunk.
+fn borne(world: &World, pos: ChunkPos, chunk: &Chunk, of: Of) -> [f32; FOOD] {
+    match of {
+        Of::All => world.borne_in(pos, chunk),
+        Of::Trees => world.borne_by_trees(pos, chunk),
+    }
 }
 
 /// How late most do everything: see `Kind::sleeps`.
@@ -431,7 +440,7 @@ impl Populations {
         for &pos in all.iter().filter(|pos| world.is_snowed(**pos) && searched.contains(*pos)) {
             let Some(chunk) = world.chunk(pos) else { continue };
             let (has, holds) = honey.get(&pos).copied().unwrap_or_default();
-            let borne = || with_honey(world.borne_in(pos, chunk), holds);
+            let borne = |of| with_honey(borne(world, pos, chunk, of), holds);
             regions.read_chunk(pos, with_honey(world.standing_in(pos, chunk), has), world.woods_in(pos), borne);
         }
     }
@@ -809,7 +818,7 @@ impl Sim {
                 if regions.is_read(pos) {
                     let (world, (has, holds)) = (&self.world, honey.get(&pos).copied().unwrap_or_default());
                     let stands = with_honey(world.standing_in(pos, &was), has);
-                    let borne = || with_honey(world.borne_in(pos, &was), holds);
+                    let borne = |of| with_honey(borne(world, pos, &was, of), holds);
                     regions.read_chunk(pos, stands, world.woods_in(pos), borne);
                 }
                 regions.unload(pos, []);

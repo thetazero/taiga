@@ -54,8 +54,18 @@ struct Plants {
 pub(crate) struct Woods {
     /// How wooded it is: see `wooded_by`.
     pub wooded: f32,
+    /// How many kcal of twigs the bark of those here is.
+    pub bark: f32,
     /// Another number once any tree here or in the chunks around comes, goes or grows: branches reach over from those.
     pub trees: u64,
+}
+
+/// What's asked for of what a chunk bears.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Of {
+    All,
+    /// Only what `is_of_trees` has to be right.
+    Trees,
 }
 
 /// What hangs on trees, or is them. The ground bears the rest without them. What animals ate of that may have left other
@@ -115,9 +125,9 @@ impl Regions {
         self.sights.get(&index(pos.x, pos.z)).is_some_and(|sight| sight.plants.is_some())
     }
 
-    /// This stands in a loaded chunk now, in kcal, among these trees. `borne` is only asked for what the ground bears at first,
-    /// and once the trees are others.
-    pub(crate) fn read_chunk(&mut self, pos: ChunkPos, now: Foods, woods: Woods, borne: impl Fn() -> Foods) {
+    /// This stands in a loaded chunk now, in kcal, among these trees. `borne` is only asked for all that the ground bears at first,
+    /// which takes long, and for what's on trees once those are others.
+    pub(crate) fn read_chunk(&mut self, pos: ChunkPos, now: Foods, woods: Woods, borne: impl Fn(Of) -> Foods) {
         let i = index(pos.x, pos.z);
         let mut fits = self.fits_at(i);
         let Some(sight) = self.sights.get_mut(&i) else { return };
@@ -126,10 +136,14 @@ impl Regions {
         let is_out_of_reach = |food: usize| food == Food::Trees as usize && !in_reach_of_beavers;
         let in_reach = |all: Foods| std::array::from_fn(|food| if is_out_of_reach(food) { 0.0 } else { all[food] });
         let is_new = sight.plants.as_ref().is_none_or(|plants| plants.woods != woods);
-        if is_new && sight.plants.is_some() {
-            sight.bears(&in_reach(borne()));
+        if let Some(plants) = sight.plants.as_ref().filter(|_| is_new) {
+            let mut all = in_reach(borne(Of::Trees));
+            // Shrubs are twigs too, and are as they were when it loaded.
+            let twigs = Food::Twigs as usize;
+            all[twigs] = (plants.borne[twigs] - plants.woods.bark + woods.bark).max(0.0);
+            sight.bears(&all);
         }
-        let borne: Foods = sight.plants.as_ref().map_or_else(|| in_reach(borne()), |plants| plants.borne);
+        let borne: Foods = sight.plants.as_ref().map_or_else(|| in_reach(borne(Of::All)), |plants| plants.borne);
         // Plants in excess aren't food for the numbers, or losing them would count as less food on land that's still full.
         let now: Foods = in_reach(now);
         let now = std::array::from_fn(|food| now[food].min(borne[food]));
@@ -233,7 +247,7 @@ impl Regions {
 /// Trees that make it this wooded.
 #[cfg(test)]
 pub(super) fn woods(wooded: f32) -> Woods {
-    Woods { wooded, trees: u64::from(wooded.to_bits()) }
+    Woods { wooded, bark: 0.0, trees: u64::from(wooded.to_bits()) }
 }
 
 #[cfg(test)]
@@ -260,7 +274,7 @@ mod tests {
     /// So much stands in a chunk, of 100 that its ground bears, which is as much as the numbers have.
     fn see(world: &mut Regions, pos: ChunkPos, stands: f32) {
         let all = |part: f32| std::array::from_fn(|food| most(food) * part / 100.0);
-        world.read_chunk(pos, all(stands), woods(1.0), || all(100.0));
+        world.read_chunk(pos, all(stands), woods(1.0), |_| all(100.0));
         world.sum_up();
     }
 
@@ -321,7 +335,7 @@ mod tests {
         let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks);
         let has = |stands: f32| {
             let mut world = world(0.7, &[POS]);
-            [3.5, stands].iter().for_each(|stands| world.read_chunk(POS, all(*stands), woods(1.0), || all(5.0)));
+            [3.5, stands].iter().for_each(|stands| world.read_chunk(POS, all(*stands), woods(1.0), |_| all(5.0)));
             world.unload(POS, []);
             world.all[0].has[GRASS] / most(GRASS)
         };
@@ -335,7 +349,7 @@ mod tests {
         let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks);
         for _ in 0..3 {
             for pos in &square {
-                [5.0, 4.0].iter().for_each(|stands| world.read_chunk(*pos, all(*stands), woods(1.0), || all(5.0)));
+                [5.0, 4.0].iter().for_each(|stands| world.read_chunk(*pos, all(*stands), woods(1.0), |_| all(5.0)));
             }
             square.iter().for_each(|pos| world.unload(*pos, []));
             assert!((left(&world, POS) - 0.8).abs() < 0.01, "{}", left(&world, POS));
@@ -365,7 +379,7 @@ mod tests {
         let before = world.whole(0).has[GRASS];
         world.sum_up();
         assert!((left(&world, POS) - 0.7).abs() < 1e-3, "nobody looked yet");
-        world.read_chunk(POS, [0.0; FOOD], woods(1.0), || [0.0; FOOD]);
+        world.read_chunk(POS, [0.0; FOOD], woods(1.0), |_| [0.0; FOOD]);
         world.sum_up();
         assert_eq!(left(&world, POS), 0.0);
         world.unload(POS, []);
@@ -381,7 +395,7 @@ mod tests {
             let mut world = Regions::of(Ways::all_land(), Fits::by(move |_| [fits; FOOD]));
             world.load(POS, |_| false);
             let eats = |stands: f32, world: &mut Regions| {
-                world.read_chunk(POS, [stands; FOOD], woods(1.0), || [6000.0; FOOD]);
+                world.read_chunk(POS, [stands; FOOD], woods(1.0), |_| [6000.0; FOOD]);
                 world.sum_up();
                 world.food_of((0, true), GRASS)
             };
@@ -405,7 +419,7 @@ mod tests {
         let left = |first: ChunkPos| {
             let mut world = world(0.7, &square);
             for stands in [15.0, 0.5] {
-                world.read_chunk(POS, all(stands), woods(1.0), || all(15.0));
+                world.read_chunk(POS, all(stands), woods(1.0), |_| all(15.0));
             }
             let rest = square.iter().filter(|pos| **pos != first);
             [&first].into_iter().chain(rest).for_each(|pos| world.unload(*pos, []));
@@ -449,8 +463,8 @@ mod tests {
             };
             [POS, BESIDE]
                 .iter()
-                .for_each(|pos| world.read_chunk(*pos, trees(100.0 * share), woods(1.0), || trees(100.0)));
-            world.read_chunk(POS, trees(stand), woods(bears / 100.0), || trees(bears));
+                .for_each(|pos| world.read_chunk(*pos, trees(100.0 * share), woods(1.0), |_| trees(100.0)));
+            world.read_chunk(POS, trees(stand), woods(bears / 100.0), |_| trees(bears));
             world.sum_up();
             let saved = world.shares_to_save(0)[TREES];
             assert!((saved - expected).abs() < 0.01, "{saved} rather than {expected}");
@@ -467,13 +481,29 @@ mod tests {
         let mut world = world(1.0, &[POS]);
         let full = world.all[0].full[GRASS];
         let all = |part: f32| std::array::from_fn(|food| most(food) * part);
-        world.read_chunk(POS, all(1.0), woods(1.0), || all(1.0));
+        world.read_chunk(POS, all(1.0), woods(1.0), |_| all(1.0));
         // Where it was, the ground bears none for now.
-        world.read_chunk(POS, all(0.5), woods(0.9), || all(0.5));
+        world.read_chunk(POS, all(0.5), woods(0.9), |_| all(0.5));
         world.unload(POS, []);
         let [full, has] =
             [world.all[0].full[GRASS] - full, world.all[0].has[GRASS] - full].map(|kcal| kcal / most(GRASS));
         assert!((full - 1.0).abs() < 0.01 && (has - 0.5).abs() < 0.01, "{has} of {full}");
+    }
+
+    #[test]
+    fn felled_trees_take_only_their_own_twigs_along_and_the_ground_isnt_looked_at_again() {
+        const TWIGS: usize = Food::Twigs as usize;
+        let mut world = world(1.0, &[POS]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let among = |bark: f32, trees| Woods { wooded: 1.0, bark, trees };
+        for woods in [among(300.0, 1), among(300.0, 1), among(100.0, 2)] {
+            world.read_chunk(POS, [1000.0; FOOD], woods, |of| {
+                asked.borrow_mut().push(of);
+                [1000.0; FOOD]
+            });
+        }
+        assert_eq!(asked.take(), [Of::All, Of::Trees]);
+        assert_eq!(world.sights[&index(POS.x, POS.z)].there(TWIGS), (800.0, 800.0));
     }
 
     #[test]
@@ -484,7 +514,7 @@ mod tests {
         world.load(POS, |_| false);
         let all = |part: f32| std::array::from_fn(|food| most(food) * part);
         for (trees, part) in [(1, 0.0), (2, 1.0)] {
-            world.read_chunk(POS, all(part), Woods { wooded: 1.0, trees }, || all(part));
+            world.read_chunk(POS, all(part), Woods { wooded: 1.0, bark: 0.0, trees }, |_| all(part));
         }
         world.unload(POS, []);
         assert!((world.all[0].full[CONES] / full - 1.0).abs() < 1e-3);
@@ -502,8 +532,8 @@ mod tests {
             // They're as they were when someone left.
             let (was, stood) =
                 world.fits.known(index(POS.x, POS.z)).map_or((1.0, 0.7), |fits| (fits[CONES], fits[CONES]));
-            world.read_chunk(POS, all(stood), woods(was), || all(was));
-            world.read_chunk(POS, all(stands), woods(wooded), || all(wooded));
+            world.read_chunk(POS, all(stood), woods(was), |_| all(was));
+            world.read_chunk(POS, all(stands), woods(wooded), |_| all(wooded));
             world.unload(POS, []);
             for food in [CONES, NUTS] {
                 let here = (world.all[0].full[food] - rest[food]) / most(food);
@@ -517,7 +547,7 @@ mod tests {
     fn nobody_finds_food_of_trees_where_none_are_left() {
         let mut world = world(1.0, &[POS]);
         for (wooded, finds) in [(1.0, 1.0), (0.0, 0.0)] {
-            world.read_chunk(POS, [0.0; FOOD], woods(wooded), || [0.0; FOOD]);
+            world.read_chunk(POS, [0.0; FOOD], woods(wooded), |_| [0.0; FOOD]);
             for food in [Food::Buds, Food::Nuts, Food::Acorns, Food::Caterpillars] {
                 assert_eq!((world.left(POS, food), world.eaten(POS, food, 1.0)), (Some(finds), finds), "{food:?}");
             }

@@ -290,30 +290,43 @@ impl World {
 
     /// The trees that food in a chunk goes by, as they are now.
     pub(crate) fn woods_in(&self, pos: ChunkPos) -> Woods {
-        let living = self.trees_in_chunk(pos).iter().filter(|t| t.species != Species::Dead).count();
+        let here = self.trees_in_chunk(pos);
+        let living = here.iter().filter(|t| t.species != Species::Dead).count();
+        let bark = here.iter().filter(|t| has_bark(t)).count() as f32 * TREE;
         let mut trees = DefaultHasher::new();
         for t in around(pos).flat_map(|pos| self.trees_in_chunk(pos)) {
             (t.x, t.z, t.height, t.species as u32).hash(&mut trees);
         }
-        Woods { wooded: wooded_by(living), trees: trees.finish() }
+        Woods { wooded: wooded_by(living), bark, trees: trees.finish() }
     }
 
     /// How much of each there could be, going by its ground and trees as they are now.
     pub(crate) fn borne_in(&self, pos: ChunkPos, chunk: &Chunk) -> [f32; FOOD] {
-        let mut all = [0.0; FOOD];
+        let mut all = self.borne_by_trees(pos, chunk);
         for ((x, z), at) in all_columns().zip(pos.columns()) {
             let column = chunk.under_sky(x, z);
             borne(self.seed(), at, column, chunk.level(x, z), &mut all);
         }
         let fungi = self.holes(pos).iter().map(|hole| hole.fungi).sum::<u32>();
         all[Food::Fungi as usize] += fungi as f32 * Plant::Fungi.feeds();
-        // What squirrels brought here is there already.
-        let hoarded = chunk.filled().filter_map(|(_, b)| b.cones()).map(f32::from).sum::<f32>();
+        all
+    }
+
+    /// Only what's on its trees, or is them. That's a lot quicker than to look at the ground.
+    pub(crate) fn borne_by_trees(&self, pos: ChunkPos, chunk: &Chunk) -> [f32; FOOD] {
+        let mut all = [0.0; FOOD];
+        // What squirrels brought here is there already. Where beavers felled a tree, another can grow.
+        let (mut hoarded, mut stumps) = (0.0, 0.0);
+        for block in chunk.columns().flatten() {
+            if *block == Block::Stump {
+                stumps += 1.0;
+            } else if let Some(cones) = block.cones() {
+                hoarded += f32::from(cones);
+            }
+        }
         all[Food::Cones as usize] += (self.cone_spots(pos, chunk).len() as f32 + hoarded) * Plant::Cones.feeds();
         let trees = self.trees_in_chunk(pos);
         let count = |is: fn(&Tree) -> bool| trees.iter().filter(|t| is(t)).count() as f32;
-        // Where beavers felled one, another can grow.
-        let stumps = stumps_in(pos, chunk).count() as f32;
         add_trees(&mut all, count(is_for_beavers) + stumps, count(has_bark));
         all
     }
