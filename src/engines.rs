@@ -1,12 +1,14 @@
-//! Steam engines, with their flywheel and piston as far along as the axle has turned.
+//! Steam engines, with their flywheel and piston as far along as the axle has turned. All that stands still is made of
+//! whole pixels.
 
 use crate::light::Level;
 use crate::mesh::{self, Lit, Vertex};
 use crate::textures;
 use crate::turning::UNEVEN;
-use glam::{IVec3, Mat3, Quat, Vec3};
+use glam::{IVec3, Mat3, Vec3, Vec3Swizzles};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 use taiga_sim::block::{AXLE, EngineSize};
+use taiga_sim::shape::PIXEL;
 use taiga_sim::{Block, Sim};
 
 /// Instead of a texture: steel that's darker than the rest, for what's around and between that.
@@ -52,18 +54,22 @@ struct Builder<'a, P> {
 }
 
 impl<P: Fn(Vec3) -> Vec3 + Copy> Builder<'_, P> {
-    fn add(&mut self, min: [f32; 3], max: [f32; 3], layer: u16) {
-        add_box(self.out, min.into(), max.into(), layer, self.lit, self.place);
+    /// From and to these pixels from the middle of the axle's cell, as is all else that stands still.
+    fn add(&mut self, min: [i32; 3], max: [i32; 3], layer: u16) {
+        let [min, max] = [min, max].map(|p| IVec3::from(p).as_vec3() * PIXEL);
+        add_box(self.out, min, max, layer, self.lit, self.place);
     }
 
-    /// Something round, from one point to another.
-    fn round(&mut self, from: Vec3, to: Vec3, radius: f32, layer: u16) {
-        let (turn, long) = (Quat::from_rotation_arc(Vec3::Z, (to - from).normalize()), from.distance(to));
-        let wide = radius * (FRAC_PI_4 / 2.0).tan();
-        for i in 0..4 {
-            let (around, uneven) = (Quat::from_rotation_z(i as f32 * FRAC_PI_4), i as f32 * UNEVEN);
-            let (min, max) = (Vec3::new(-wide, -radius, uneven), Vec3::new(wide, radius, long - uneven));
-            add_box(self.out, min, max, layer, self.lit, |p| (self.place)(from + turn * (around * p)));
+    /// Something round along one of the axes, around a point: `radius` pixels to all sides, and from one place to another.
+    fn round(&mut self, along: Axis, [across, up]: [i32; 2], radius: i32, [from, to]: [i32; 2], layer: u16) {
+        for [min, max] in disc(radius) {
+            let [min, max] = [(min, from), (max, to)].map(|([a, b], c)| IVec3::new(across + a, up + b, c));
+            let turned = |p: IVec3| match along {
+                Axis::X => p.zyx(),
+                Axis::Y => p.xzy(),
+                Axis::Z => p,
+            };
+            self.add(turned(min).to_array(), turned(max).to_array(), layer);
         }
     }
 
@@ -83,8 +89,15 @@ impl<P: Fn(Vec3) -> Vec3 + Copy> Builder<'_, P> {
         }
     }
 
-    /// The crank on the axle, the piston rod that turns it, and the cylinder that this goes into, on one side.
-    fn piston(&mut self, angle: f32, side: f32, crank: f32, cylinder: [f32; 2], thick: f32) {
+    /// The crank on the axle, the piston rod that turns it, and the cylinder that this goes into, on one side. That's from
+    /// one place to another, in pixels, and has a cap at the near end.
+    fn piston(&mut self, angle: f32, side: i32, crank: f32, [near, far]: [i32; 2], [thick, cap]: [i32; 2]) {
+        let mut round = |a: i32, b: i32, radius: i32, layer: u16| {
+            self.round(Axis::X, [0, 0], radius, [(side * a).min(side * b), (side * a).max(side * b)], layer);
+        };
+        round(near, near + 1, cap, TRIM);
+        round(near + 1, far, thick, textures::STEEL);
+        let (side, cylinder) = (side as f32, [near, far].map(|x| x as f32 * PIXEL));
         let pin = Vec3::new(angle.cos(), angle.sin(), 0.0) * crank;
         let rod = cylinder[0] - 0.02;
         // It's held level where it goes into the cylinder.
@@ -98,45 +111,81 @@ impl<P: Fn(Vec3) -> Vec3 + Copy> Builder<'_, P> {
         };
         bar(out, Vec3::ZERO, pin, 0.045, -0.055, TRIM);
         bar(out, pin, joint, 0.025, 0.0, textures::STEEL);
-        let end = Vec3::X * side * (cylinder[1] - 0.03);
+        let end = Vec3::X * side * (cylinder[1] - 0.06);
         bar(out, joint, end, 0.03, 0.055, TRIM);
-        let [near, far] = cylinder.map(|x| Vec3::X * side * x);
-        self.round(near, far, thick, textures::STEEL);
-        self.round(near - Vec3::X * side * 0.01, near + Vec3::X * side * 0.04, thick + 0.025, TRIM);
     }
 
-    /// The opening of the firebox at the back, with as much in it as there's fuel.
-    fn door(&mut self, x: f32, bottom: f32, half: f32, high: f32, z: f32, fuel: f32) {
-        self.add([x - half, bottom, z - 0.012], [x + half, bottom + high, z + 0.05], textures::CHAR);
-        for side in [-1.0, 1.0] {
-            let at = x + side * (half + 0.02);
-            self.add([at - 0.025, bottom - 0.03, z - 0.03], [at + 0.025, bottom + high + 0.03, z + 0.05], TRIM);
-        }
-        for y in [bottom - 0.02, bottom + high + 0.02] {
-            self.add([x - half, y - 0.025, z - 0.026], [x + half, y + 0.025, z + 0.05], TRIM);
-        }
-        if fuel > 0.0 {
+    /// A firebox of bricks. In the middle of its back is an opening with a frame around it, a pixel deep, with as much in
+    /// it as there's fuel. The opening is `half` to both sides, and that high.
+    fn firebox(&mut self, min: [i32; 3], max: [i32; 3], [half, bottom, high]: [i32; 3], fuel: f32) {
+        let bricks = textures::layer(Block::ClayBricks, 0);
+        let ([left, low, back], [right, top, _]) = (min, max);
+        let (x, over) = ((left + right) / 2, bottom + high);
+        self.add([left, low, back + 1], max, bricks);
+        // Around the opening, and the frame on that.
+        self.add([left, low, back], [x - half, top, back + 1], bricks);
+        self.add([x + half, low, back], [right, top, back + 1], bricks);
+        self.add([x - half, low, back], [x + half, bottom, back + 1], bricks);
+        self.add([x - half, over, back], [x + half, top, back + 1], bricks);
+        self.add([x - half - 1, bottom - 1, back - 1], [x - half, over + 1, back], TRIM);
+        self.add([x + half, bottom - 1, back - 1], [x + half + 1, over + 1, back], TRIM);
+        self.add([x - half, bottom - 1, back - 1], [x + half, bottom, back], TRIM);
+        self.add([x - half, over, back - 1], [x + half, over + 1, back], TRIM);
+        let full = bottom + full(fuel, high);
+        if full > bottom {
             let lit = std::mem::replace(&mut self.lit, Lit { shade: 1.0, level: Level::FIRE });
-            let top = bottom + 0.005 + (high - 0.01) * (0.25 + 0.75 * fuel.min(1.0));
-            self.add([x - half + 0.005, bottom + 0.005, z - 0.02], [x + half - 0.005, top, z], textures::EMBERS);
+            self.add([x - half, bottom, back], [x + half, full, back + 1], textures::EMBERS);
             self.lit = lit;
+        }
+        if full < over {
+            self.add([x - half, full, back], [x + half, over, back + 1], textures::CHAR);
         }
     }
 
     /// The plates that it stands on and has on top, as far across and as high as it is, and the posts between them.
-    fn frame(&mut self, right: f32, top: f32) {
-        self.add([-0.48, -0.495, -0.47], [right - 0.02, -0.43, 0.47], TRIM);
-        self.add([-0.48, top - 0.05, -0.47], [right - 0.02, top - 0.005, 0.47], textures::STEEL);
-        for (x, z) in [-0.44, right - 0.06].into_iter().flat_map(|x| [-0.43, 0.43].map(move |z| (x, z))) {
-            self.add([x - 0.03, -0.43, z - 0.03], [x + 0.03, top - 0.05, z + 0.03], TRIM);
+    fn frame(&mut self, right: i32, top: i32) {
+        self.add([-8, -8, -8], [right, -7, 8], TRIM);
+        self.add([-8, top - 1, -8], [right, top, 8], textures::STEEL);
+        for (x, z) in [-8, right - 1].into_iter().flat_map(|x| [-8, 7].map(move |z| (x, z))) {
+            self.add([x, -7, z], [x + 1, top - 1, z + 1], TRIM);
         }
     }
 
-    fn chimney(&mut self, x: f32, from: f32, high: f32, radius: f32) {
-        let at = |y: f32| Vec3::new(x, from + y, 0.0);
-        self.round(at(-0.02), at(high), radius, textures::STEEL);
-        self.round(at(high - 0.12), at(high + 0.02), radius + 0.035, TRIM);
+    /// On top of it all, with a wider end.
+    fn chimney(&mut self, x: i32, from: i32, high: i32, radius: i32) {
+        self.round(Axis::Y, [x, 0], radius, [from, from + high - 2], textures::STEEL);
+        self.round(Axis::Y, [x, 0], radius + 1, [from + high - 2, from + high], TRIM);
     }
+}
+
+#[derive(Clone, Copy)]
+enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+/// The pixels of a disc, as boxes that only meet: from one corner to the other.
+fn disc(radius: i32) -> Vec<[[i32; 2]; 2]> {
+    // Half of how wide it is, in a row of pixels that far from the middle.
+    let wide = |row: i32| {
+        let row = row as f32 + 0.5;
+        ((radius * radius) as f32 - row * row).sqrt().round() as i32
+    };
+    let rows: Vec<_> = (0..radius).map(|row| (row, wide(row))).collect();
+    let alike: Vec<_> = rows.chunk_by(|a, b| a.1 == b.1).map(|rows| (rows[0].0, rows[rows.len() - 1].0 + 1)).collect();
+    let boxes = alike.into_iter().flat_map(|(from, to)| {
+        let wide = wide(from);
+        // The middle is one box.
+        let sides = if from == 0 { vec![(-to, to)] } else { vec![(from, to), (-to, -from)] };
+        sides.into_iter().map(move |(from, to)| [[-wide, from], [wide, to]])
+    });
+    boxes.collect()
+}
+
+/// How many pixels of the opening of a firebox glow. If there's any fuel, some do.
+fn full(fuel: f32, high: i32) -> i32 {
+    if fuel > 0.0 { ((high as f32 * fuel).ceil() as i32).clamp(1, high) } else { 0 }
 }
 
 pub fn build(
@@ -146,7 +195,6 @@ pub fn build(
     lit: Lit,
     place: impl Fn(Vec3) -> Vec3 + Copy,
 ) {
-    let bricks = textures::layer(Block::ClayBricks, 0);
     let mut b = Builder { out, lit, place };
     // The axle, of steel inside.
     let spin = Mat3::from_rotation_z(angle);
@@ -156,44 +204,47 @@ pub fn build(
     }
     match size {
         EngineSize::Small => {
-            b.frame(0.5, 0.5);
-            b.add([-0.38, -0.43, -0.45], [0.38, -0.1, -0.02], bricks);
-            b.door(0.0, -0.36, 0.2, 0.2, -0.45, fuel);
-            b.round(Vec3::new(0.0, 0.265, -0.44), Vec3::new(0.0, 0.265, 0.22), 0.185, textures::STEEL);
-            b.round(Vec3::new(0.0, 0.265, -0.2), Vec3::new(0.0, 0.265, -0.16), 0.2, TRIM);
-            b.piston(angle, -1.0, 0.07, [0.21, 0.47], 0.07);
+            b.frame(8, 8);
+            b.firebox([-6, -7, -7], [6, -2, 0], [3, -6, 3], fuel);
+            for (from, to, layer) in [(-7, -4, textures::STEEL), (-4, -3, TRIM), (-3, 4, textures::STEEL)] {
+                b.round(Axis::Z, [0, 4], 3, [from, to], layer);
+            }
+            b.piston(angle, -1, 0.075, [3, 7], [1, 2]);
             b.flywheel(angle, 0.4, 0.33);
             if chimney {
-                b.chimney(0.0, 0.5, 0.7, 0.09);
+                b.chimney(0, 8, 11, 1);
             }
         }
         EngineSize::Medium => {
-            b.frame(1.5, 0.5);
-            b.add([0.56, -0.43, -0.45], [1.43, -0.06, 0.45], bricks);
-            b.door(1.0, -0.36, 0.27, 0.23, -0.45, fuel);
-            b.round(Vec3::new(1.0, -0.07, 0.0), Vec3::new(1.0, 0.46, 0.0), 0.39, textures::STEEL);
-            b.round(Vec3::new(1.0, 0.16, 0.0), Vec3::new(1.0, 0.22, 0.0), 0.41, TRIM);
-            b.piston(angle, 1.0, 0.1, [0.28, 0.66], 0.12);
+            b.frame(24, 8);
+            b.firebox([9, -7, -7], [23, -2, 7], [4, -6, 3], fuel);
+            for (from, to, radius, layer) in [(-2, 2, 6, textures::STEEL), (2, 3, 7, TRIM), (3, 7, 6, textures::STEEL)]
+            {
+                b.round(Axis::Y, [16, 0], radius, [from, to], layer);
+            }
+            b.piston(angle, 1, 0.1, [5, 10], [2, 3]);
             b.flywheel(angle, 0.42, 0.33);
             b.flywheel(angle + FRAC_PI_4 / 2.0, 0.42, -0.33);
             if chimney {
-                b.chimney(1.0, 0.5, 0.85, 0.13);
+                b.chimney(16, 8, 14, 2);
             }
         }
         EngineSize::Large => {
-            b.frame(1.5, 1.5);
-            b.add([0.56, -0.43, -0.45], [1.43, 0.56, 0.45], bricks);
-            b.door(1.0, -0.34, 0.32, 0.55, -0.45, fuel);
-            b.round(Vec3::new(-0.46, 1.0, 0.0), Vec3::new(1.46, 1.0, 0.0), 0.43, textures::STEEL);
-            for x in [-0.4, 0.1, 0.6, 1.1, 1.36] {
-                b.round(Vec3::new(x, 1.0, 0.0), Vec3::new(x + 0.05, 1.0, 0.0), 0.448, TRIM);
+            b.frame(24, 24);
+            b.firebox([9, -7, -7], [23, 9, 7], [5, -6, 9], fuel);
+            // The boiler, with bands around it.
+            let ends = [-7, -6, -5, 1, 2, 9, 10, 17, 18, 21, 22, 23];
+            for (i, ends) in ends.windows(2).enumerate() {
+                let layer = if i % 2 == 1 { TRIM } else { textures::STEEL };
+                b.round(Axis::X, [0, 16], 7, [ends[0], ends[1]], layer);
             }
-            b.round(Vec3::new(0.42, 0.1, 0.0), Vec3::new(0.42, 0.65, 0.0), 0.05, TRIM);
-            b.piston(angle, 1.0, 0.13, [0.3, 0.6], 0.16);
+            // From the cylinder up to it.
+            b.round(Axis::Y, [7, 0], 1, [3, 9], TRIM);
+            b.piston(angle, 1, 0.13, [5, 9], [3, 4]);
             b.flywheel(angle, 0.42, 0.33);
             b.flywheel(angle + FRAC_PI_2 / 4.0, 0.42, -0.33);
             if chimney {
-                b.chimney(1.0, 1.5, 0.95, 0.19);
+                b.chimney(16, 24, 15, 3);
             }
         }
     }
@@ -221,6 +272,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn what_stands_still_is_on_the_grid_and_only_meets() {
+        for size in EngineSize::ALL {
+            // What's in the same place, however far around it is.
+            let [mut still, turned] = [0.0, 0.3].map(|angle| {
+                let mut out = Vec::new();
+                let state = State { angle, fuel: 0.5, chimney: true };
+                build(&mut out, size, state, Lit { shade: 1.0, level: Level::OUTDOORS }, |p| p);
+                out
+            });
+            let is_same = |a: &[Vertex], b: &[Vertex]| a.iter().zip(b).all(|(a, b)| a.pos == b.pos);
+            let boxes = still.chunks(24).zip(turned.chunks(24)).filter(|(a, b)| is_same(a, b));
+            still = boxes.flat_map(|(a, _)| a.iter().copied()).collect();
+            assert!(still.len() > 20 * 24, "{size:?}");
+            let is_off = |p: &Vec3| (*p * 16.0 - (*p * 16.0).round()).abs().max_element() > 1e-3;
+            assert_eq!(still.iter().map(|v| Vec3::from(v.pos)).find(is_off), None, "{size:?}");
+            assert_eq!(flicker::overlaps(&still), [], "{size:?}");
+        }
+    }
+
+    #[test]
+    fn embers_are_as_high_as_there_is_fuel() {
+        assert_eq!([0.0, 0.01, 0.5, 1.0].map(|fuel| full(fuel, 4)), [0, 1, 2, 4]);
     }
 
     #[test]

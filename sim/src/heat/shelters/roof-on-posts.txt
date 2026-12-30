@@ -1,0 +1,10 @@
+# A roof to stay dry under, and no walls.
+origin 1073,54,755
+clear-trees 0,0,8
+fill -4,0,-4 4,5,4 air
+fill -2,0,-2 -2,2,-2 birch log
+fill 2,0,-2 2,2,-2 birch log
+fill -2,0,2 -2,2,2 birch log
+fill 2,0,2 2,2,2 birch log
+fill -2,3,-2 2,3,2 birch planks
+# Inside: 1073,54,755

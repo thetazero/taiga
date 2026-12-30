@@ -352,7 +352,9 @@ impl Sim {
         let goals = || to.iter().flat_map(|t| beside(t.foot())).collect();
         match self.finds_way(squirrel, Aim::Tree, (Through::Nothing, false), goals) {
             Some(true) => {}
-            Some(false) if wants_cones && is_hungry(squirrel.food) => return self.eat_cone_there(squirrel),
+            Some(false) if wants_cones && is_hungry(squirrel.food) => {
+                return self.eat_cone_there(squirrel).or_else(|| self.hunts_in_vain(squirrel));
+            }
             _ => return None,
         }
         Some(squirrel.walk(&self.world, if afraid { squirrel.speed() } else { WALKS }))

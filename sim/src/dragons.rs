@@ -813,7 +813,7 @@ impl Sim {
             return false;
         }
         if let (Some((who, _)), Some(by)) = (hit, &bolt.by) {
-            self.harm(who, Harm::bite(by.clone(), flat(direction) * 4.0));
+            self.harm(who, Harm::bite(by.clone(), flat(direction) * 4.0).flying(direction));
         }
         // Around whoever it hit, so it's at their feet.
         let middle = match hit {
