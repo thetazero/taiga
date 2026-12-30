@@ -453,8 +453,8 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4, from: &Viewpoint) {
                 && !b.is_sign()
                 && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
         };
-        if sim.world.at(target.pos).is_some_and(|b| b == Block::Rug || b.is_animal_bed() || b.rails().is_some()) {
-            // Not each of its rows, boards or steps.
+        if sim.world.at(target.pos).is_some_and(|b| b == Block::Rug || b.is_animal_bed()) {
+            // Not each of its rows, or boards.
             let whole = sim.world.shape(target.pos).into_iter().reduce(Part::around);
             whole.into_iter().for_each(|part| outline(ui, eye, part, view_proj));
         } else if !sim.world.at(target.pos).is_some_and(is_boxy) {

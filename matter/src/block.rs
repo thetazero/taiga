@@ -271,6 +271,11 @@ blocks! {
     /// The same, when it's too cold for crops: see `Block::when`.
     FrozenSoil = "frozen soil",
     FrozenDarkSoil = "frozen dark earth",
+    /// The same four, once a bone was used on them: see `Block::fertilized`.
+    FertileSoil = "fertilized soil",
+    FertileDarkSoil = "fertilized dark earth",
+    FrozenFertileSoil = "frozen fertilized soil",
+    FrozenFertileDarkSoil = "frozen fertilized dark earth",
     /// What animals dug out of a burrow: the heap, and what's strewn around it.
     Mound = "mound of dirt",
     LooseDirt = "loose dirt",
@@ -1393,7 +1398,8 @@ impl Block {
     /// `shape`.
     pub fn height(self) -> f32 {
         match self {
-            _ if self.bed().is_some() => 9.0 / 16.0,
+            // Not level with snow around it, which would flicker.
+            _ if self.bed().is_some() => 0.53,
             _ if self.is_low_ice() => f32::from(self.ice_layers().unwrap_or(8)) / 8.0,
             _ => self.snow().map_or(1.0, |(layers, _)| f32::from(layers) / 8.0),
         }
@@ -1416,7 +1422,7 @@ impl Block {
             None if self.is_roots() => 0.5,
             None if matches!(self, Block::Mound | Block::Stump | Block::Mill) => 0.5,
             // Too high to walk onto without jumping.
-            None if self.bed().is_some() => self.height(),
+            None if self.bed().is_some() => 0.53,
             None if self.is_chair() => SEAT,
             None if self == Block::PaleLantern => 13.0 / 16.0,
             None if let Some((_, count)) = self.ingots() => crate::ingots::height(count),
@@ -1760,8 +1766,10 @@ impl Block {
     pub fn earth(self) -> Option<Self> {
         use Block::*;
         match self {
-            Dirt | Grass | Needles | Moss | Lichen | Soil | FrozenSoil => Some(Dirt),
-            DarkEarth | LushGrass | DarkSoil | FrozenDarkSoil => Some(DarkEarth),
+            Dirt | Grass | Needles | Moss | Lichen | Soil | FrozenSoil | FertileSoil | FrozenFertileSoil => Some(Dirt),
+            DarkEarth | LushGrass | DarkSoil | FrozenDarkSoil | FertileDarkSoil | FrozenFertileDarkSoil => {
+                Some(DarkEarth)
+            }
             Sand | SandyLichen => Some(Sand),
             _ => None,
         }
@@ -1778,7 +1786,7 @@ impl Block {
     }
 
     pub fn is_tilled(self) -> bool {
-        matches!(self, Block::Soil | Block::DarkSoil) || self.is_frozen_soil()
+        matches!(self, Block::Soil | Block::DarkSoil) || self.is_frozen_soil() || self.is_fertilized()
     }
 
     /// Whether tall grass and flowers grow on it.

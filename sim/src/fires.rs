@@ -4,7 +4,7 @@
 use crate::engines::Engine;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
 use crate::paths::center;
-use crate::shape::torch_foot;
+use crate::shape::torch_pose;
 use crate::torches::TorchKind;
 use crate::torus::off;
 use crate::trains::ENGINE;
@@ -172,7 +172,8 @@ impl Sim {
         };
         let placed = self.torches.iter().filter(|(_, torch)| torch.lit).map(move |(&p, torch)| {
             let block = self.world.at(p).and_then(Block::torch);
-            let tip = block.map(torch_foot).map_or(Vec3::splat(0.5), |foot| foot + Vec3::Y * torch.kind.tip());
+            let tip =
+                block.map(torch_pose).map_or(Vec3::splat(0.5), |(foot, turn)| foot + turn * Vec3::Y * torch.kind.tip());
             let fire = of(Burns::Torch(torch.kind), torch.kind, p, Point::from(p.as_vec3() + tip), torch.flame());
             Fire { is_there: block.is_some_and(|b| b.lit), ..fire }
         });
@@ -330,5 +331,24 @@ mod tests {
         }
         sim.world.set(AT + IVec3::Y, Block::Air);
         assert!(!fire.smokes_past(&sim.world, rack, 1) && !fire.smokes_past(&sim.world, rack + IVec3::X, 3));
+    }
+
+    #[test]
+    fn smoke_goes_past_racks_on_its_way_to_a_gap_beside_the_fire() {
+        let mut sim = with_campfire(100.0);
+        // A roof two blocks over it.
+        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+            sim.world.set(AT + IVec3::new(x, 2, z), Block::Planks);
+        }
+        let gap = AT + IVec3::new(1, 2, 0);
+        sim.world.set(gap, Block::Air);
+        let fires: Vec<_> = sim.all_fires().collect();
+        let passes = |sim: &Sim, p| sim.heat.smoke_passing(&sim.world, &fires, p) > 0.0;
+        let rack = gap - IVec3::Y;
+        sim.world.set(rack, Block::Rack);
+        assert!(passes(&sim, rack));
+        assert!(!passes(&sim, rack + IVec3::X) && !passes(&sim, AT + IVec3::X), "it doesn't go there");
+        sim.world.set(rack, Block::Planks);
+        assert!(!passes(&sim, rack), "it can't get there");
     }
 }

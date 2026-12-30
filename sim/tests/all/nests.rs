@@ -13,6 +13,7 @@ const MOTHER: Life = Life {
     id: 900_000,
     mother: 0,
     tame: false,
+    owner: None,
     milk: 0.0,
     shorn: 0.0,
     saddled: false,

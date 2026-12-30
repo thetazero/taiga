@@ -8,7 +8,7 @@ use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_4, TAU};
 use taiga_sim::Block;
 use taiga_sim::driving::{COGS, Driven};
-use taiga_sim::shape::{self, MILL_WHEEL, MillPart};
+use taiga_sim::shape::{self, MILL_WHEEL};
 
 /// How far the cogs are from the axis, and half of how wide they are.
 const COGS_AT: f32 = 0.235;
@@ -84,11 +84,11 @@ fn add_millstone(out: &mut Vec<Vertex>, side: IVec3, angle: f32, lit: Lit, middl
         let turn = Mat3::from_rotation_y(turn + angle);
         add_box(out, min, max, layer, lit, |p| middle + turn * (p - 0.5));
     };
-    let parts = shape::mill(true).into_iter().filter(|(kind, _)| *kind != MillPart::Lower);
-    // All but the wheel, which is last.
-    let still = parts.clone().count() - 1;
-    for (kind, part) in parts.take(still) {
-        add(out, 0.0, part.min, part.max, if kind == MillPart::Upper { stone } else { wood });
+    let [_, _, a, b, post, _] = shape::mill(true)[..] else { return };
+    for (part, layer) in [(a, stone), (b, stone), (post, wood)] {
+        // Not on the same level at the bottom either.
+        let uneven = Vec3::Y * if part == b { UNEVEN } else { 0.0 };
+        add(out, 0.0, part.min + uneven, part.max, layer);
     }
     let (radius, bottom, top) = MILL_WHEEL;
     let (inner, high) = (radius - 0.08, (bottom, top));

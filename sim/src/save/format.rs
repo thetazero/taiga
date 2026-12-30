@@ -338,6 +338,8 @@ taiga_chunks::saved! {
         /// Where a dragon lives, and the kind of animal that it has in its claws.
         lair: Option<DVec3>, prey: Option<Name>, }
     Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, shorn: f32, saddled: bool, hearts: f32,
+        /// The player who owns it. Older saves don't say.
+        owner: Option<u128>,
         /// Saves from before animals had to wait until they have young again don't have it.
         rested: Option<f32>, }
     Burrow { kind: Name, way: Vec<IVec3>,
@@ -359,7 +361,9 @@ taiga_chunks::saved! {
         built: bool,
         clutch: Vec<Egg>,
     }
-    Egg { warmed: f64, cold: f64, tame: bool, }
+    Egg { warmed: f64, cold: f64, tame: bool,
+        /// Like `Life::owner`.
+        owner: Option<u128>, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
     /// That isn't on water.
     Ice { at: IVec3, heat: f32, until: f64, }
