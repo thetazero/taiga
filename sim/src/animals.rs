@@ -722,9 +722,10 @@ fn decides(habit: f32, ticks: u32) -> bool {
 pub(crate) enum WayOut {
     #[default]
     None,
-    Digs,
-    /// It's through, and only has to walk the rest.
-    Walks,
+    /// By or in its tunnel, here.
+    Digs(IVec3),
+    /// It's through, and only has to walk the rest. Its tunnel was here.
+    Walks(IVec3),
 }
 
 /// What an animal goes on with until it decides again.
@@ -2672,18 +2673,21 @@ impl Sim {
                 let at = rat.pos;
                 let goals = || self.world.beyond(&gait, at, &pen);
                 match self.finds_way(rat, Aim::Out, (Through::Soft, false), goals) {
-                    Some(true) => rat.way_out = WayOut::Digs,
+                    Some(true) => rat.way_out = WayOut::Digs(at.floor().as_ivec3()),
                     Some(false) => rat.looked[Aim::Out as usize] = next_look,
                     None => {}
                 }
-            } else if rat.is_under_way(Aim::Out) && rat.way_out == WayOut::Digs {
+            } else if let WayOut::Digs(tunnel) = rat.way_out
+                && rat.is_under_way(Aim::Out)
+            {
                 // Not for longer, as something may get in its way.
                 rat.go_on_until(self.ticks + 3 * LOOKS);
-                rat.way_out = WayOut::Walks;
+                rat.way_out = WayOut::Walks(tunnel);
             } else {
-                if rat.way_out != WayOut::None {
-                    // Others would get in by its tunnel, and be shut in there later.
-                    self.close_tunnel(rat);
+                // Others would get in by its tunnel, and be shut in there later. It tries again if someone is in the way.
+                if let WayOut::Digs(tunnel) | WayOut::Walks(tunnel) = rat.way_out
+                    && self.close_tunnel(rat.kind, tunnel)
+                {
                     rat.way_out = WayOut::None;
                 }
                 if rat.is_under_way(Aim::Out) {
@@ -3678,10 +3682,12 @@ mod tests {
                     floor.clone().all(|p| sim.world.at(p).is_some_and(Block::is_solid))
                 };
                 assert!(!is_whole(&sim));
-                let closes = (0..60 * 20).any(|_| {
+                let hole = middle.as_vec3() + (sim.animals.all[0].pos - paths::center(middle)).with_y(0.0);
+                let closes = (0..60 * 60).any(|tick| {
                     sim.vitals = Default::default();
-                    // Nothing caves in near them.
-                    sim.player.pos = paths::center(middle) + Vec3::Y * 40.0;
+                    // Nothing caves in near a player, so it has to try again once they leave.
+                    let up = if tick < 60 * 15 { 0.0 } else { 40.0 };
+                    sim.player.pos = Point::from(hole) + Vec3::Y * up;
                     sim.tick(&Input::default());
                     is_whole(&sim)
                 });

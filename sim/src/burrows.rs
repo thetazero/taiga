@@ -574,13 +574,11 @@ impl Sim {
         dug == Dug::Through
     }
 
-    /// Let the tunnel that one has just dug cave in, but not on anyone.
-    pub(crate) fn close_tunnel(&mut self, animal: &Animal) {
-        let here = cell(animal.pos);
-        let is_its = |b: &Burrow| b.kind == animal.kind && b.goes_on(here);
-        if let Some(i) = self.animals.burrows.iter().position(is_its) {
-            self.cave_in(i);
-        }
+    /// Let the tunnel by a cell cave in, but not on anyone. Returns whether none is left there.
+    pub(crate) fn close_tunnel(&mut self, kind: Kind, by: IVec3) -> bool {
+        let Some(i) = self.animals.burrows.iter().position(|b| b.kind == kind && b.goes_on(by)) else { return true };
+        self.cave_in(i);
+        self.animals.burrows[i].way.is_empty()
     }
 
     /// Take away what's in a cell for a tunnel. If it's a new one, it starts at `from`.
