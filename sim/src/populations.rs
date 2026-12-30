@@ -1362,7 +1362,7 @@ mod tests {
         let nest = |kind, eggs| Nest { eggs, ..Nest::new(kind, 0, sim.player.pos.xz()) };
         let mut dead = Egg::warmed(0.0);
         dead.pass(false, DAY);
-        let nests = [nest(Kind::Goose, vec![Egg::of(true)]), nest(Kind::Jay, vec![dead])];
+        let nests = [nest(Kind::Goose, vec![Egg::tame(None)]), nest(Kind::Jay, vec![dead])];
         sim.animals.ecology.nests.extend(nests);
         let hatching = sim.animals.ecology.nests.iter_mut().find(|n| n.birds() > 0).unwrap();
         hatching.eggs.pop();

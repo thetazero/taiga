@@ -85,6 +85,8 @@ const FEARS_WALKERS: f32 = 12.0;
 /// How many seconds they're angry for then, and after they were hurt.
 const ANGRY: f32 = 5.0;
 const HURT_ANGRY: f32 = 20.0;
+/// For how many seconds most run from what hurt them.
+const HURT_RUNS: f32 = 6.0;
 /// How near wolves keep away from who's dangerous, in blocks.
 const SHUNS: f32 = 30.0;
 /// How near to where its foe was last noticed an animal gives up, in blocks.
@@ -944,6 +946,8 @@ impl Animal {
                 id: *id as u32,
                 mother: *mother as u32,
                 tame: is(3),
+                // Players aren't told.
+                owner: None,
                 hearts: fine(hearts),
                 milk: fine(*milk),
                 shorn: fine(shorn),
@@ -1558,22 +1562,24 @@ impl Animal {
         };
     }
 
-    /// It was hurt from here: it fights who did it, if someone did, or runs. It's wild again if that was a player.
+    /// It was hurt from here: it fights who did it, if someone did, or runs. A tame one only runs
+    /// from a player.
     pub(crate) fn blame(&mut self, who: Option<Who>, at: Point) {
         self.since_hit = 0.0;
         self.warned_of = None;
         self.flees_from = at;
         if matches!(who, Some(Who::Player(_))) {
-            self.life.turn_wild();
+            self.life.hearts = 0.0;
         }
         if let Some(who) = who.filter(|_| self.fights()) {
-            self.anger_at(who, at, HURT_ANGRY);
+            let spares = self.life.tame && matches!(who, Who::Player(_));
+            self.anger_at(who, at, if spares { HURT_RUNS } else { HURT_ANGRY });
         }
         self.fear = match self.kind {
-            _ if self.is_young() => 6.0,
+            _ if self.is_young() => HURT_RUNS,
             Kind::Wolf => 0.4,
             Kind::Bear | Kind::IceDragon | Kind::CaveSpider | Kind::Beetle => self.fear,
-            _ => 6.0,
+            _ => HURT_RUNS,
         };
     }
 
@@ -2725,7 +2731,9 @@ impl Sim {
         if let Some(from) = scary {
             return WolfDoes::Flees(from);
         }
-        let gives_up = wolf.health < WOLF_GIVES_UP;
+        // It never bites players once it's tame, even if they hit it.
+        let spares = wolf.life.tame && wolf.foe.is_some_and(|f| matches!(f.who, Who::Player(_)));
+        let gives_up = wolf.health < WOLF_GIVES_UP || spares;
         let is_fed = wolf.food >= if wolf.life.tame { HUNGRY } else { PECKISH };
         let tired = is_fed && wolf.kind.sleeps(self.hour(), wolf.habit);
         if tired && danger.is_none() && !hunting && !gives_up && wolf.foe.is_none() {

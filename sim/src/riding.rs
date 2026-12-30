@@ -3,7 +3,7 @@
 //! which it doesn't by itself. It wades through snow that slows those on foot, swims, and pulls its sled along. `Action::GetOut`
 //! gets them off, as from any seat.
 //!
-//! `Player::rides` is whose back they're on. The saddle is in `Life::saddled`, and comes off when the moose dies or turns wild.
+//! `Player::rides` is whose back they're on. The saddle is in `Life::saddled`, and comes off when the moose dies.
 
 use crate::animals::{Animal, Kind};
 use crate::body::{Body, GAP};
@@ -224,7 +224,7 @@ impl Sim {
         self.hands.swing = Some(0.0);
     }
 
-    /// An animal that died or turned wild loses its saddle.
+    /// An animal that died loses its saddle.
     pub(crate) fn shed_saddle(&mut self, animal: &mut Animal) {
         if std::mem::take(&mut animal.life.saddled) {
             self.drop_item(Item::Saddle, Batch { rot: 0.0, count: 1 }, animal.middle());

@@ -14,7 +14,7 @@ pub enum Why {
     Arrived,
     Born,
     Hatched,
-    /// They were tame.
+    /// They were on the way to getting tame.
     Strayed,
     /// Their land isn't loaded anymore.
     Unloaded,

@@ -318,7 +318,7 @@ mod tests {
         let mut goose = tame(Kind::Goose, p);
         (goose.bed, goose.life.id) = (Some(p), 1);
         let nest = Nest::new(Kind::Goose, 1, paths::center(p).xz());
-        sim.animals.ecology.nests = vec![Nest { place: Some(p), built: true, eggs: vec![Egg::of(true); 2], ..nest }];
+        sim.animals.ecology.nests = vec![Nest { place: Some(p), built: true, eggs: vec![Egg::tame(None); 2], ..nest }];
         sim.animals.all = vec![goose];
         sim.ticks = 0;
         sim.tick_nests();

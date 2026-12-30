@@ -890,7 +890,7 @@ mod tests {
         let mut chick = goose(0, Some(tag));
         (chick.life.age, chick.life.mother) = (0.0, 1);
         sim.animals.all = vec![goose(1, Some(tag)), chick, goose(2, Some(tag)), goose(3, Some(tag)), goose(4, None)];
-        let nest = Nest { eggs: vec![Egg::of(false)], ..Nest::new(Kind::Goose, 2, sim.player.pos.xz()) };
+        let nest = Nest { eggs: vec![Egg::default()], ..Nest::new(Kind::Goose, 2, sim.player.pos.xz()) };
         sim.animals.ecology.nests = vec![nest];
         gathered(&mut sim);
         sim.send_off();

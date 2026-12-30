@@ -240,7 +240,7 @@ impl Sim {
     /// Hurt an animal that's alive.
     pub(crate) fn wound(&mut self, animal: &mut Animal, harm: &Harm) {
         animal.health -= harm.amount;
-        let (was_tame, was_kept) = (animal.life.tame, animal.life.is_kept());
+        let was_kept = animal.life.is_kept();
         if let Some(from) = harm.from {
             animal.blame(harm.by.who(), from);
         }
@@ -257,9 +257,6 @@ impl Sim {
         if was_kept && !animal.life.is_kept() {
             self.animals.ecology.tally.note(animal.kind, Why::Strayed);
         }
-        if was_tame && !animal.life.tame {
-            self.shed_saddle(animal);
-        }
         animal.velocity += harm.push * budges(animal);
         let sound = match &harm.by {
             // Spiders don't mind it from each other, or each meal would rouse them.
@@ -273,7 +270,7 @@ impl Sim {
     }
 
     /// Count an animal that just died, and have everyone told, if it was tame. Of one that a player killed, only if it has a
-    /// name: it's wild from their first blow, and many are kept to be eaten.
+    /// name: many are kept to be eaten.
     pub(crate) fn note_death(&mut self, animal: &Animal, why: Why) {
         self.animals.ecology.tally.note_death(animal, why);
         let (death, killer) = match (why, &animal.died_of) {
@@ -284,7 +281,8 @@ impl Sim {
             _ => return,
         };
         let name = self.names.get(&animal.life.id).map(String::as_str);
-        if animal.life.tame || death == KILLED_BY_PLAYER && name.is_some() {
+        let is_told = if death == KILLED_BY_PLAYER { name.is_some() } else { true };
+        if animal.life.tame && is_told {
             self.to_say.push(animal_died(name, animal.kind, death, killer));
         }
     }
