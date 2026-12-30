@@ -3590,14 +3590,18 @@ mod tests {
             for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
                 sim.world.set(middle + IVec3::new(x, -1, z), floor);
             }
-            let mut rat = Animal::at(Kind::Rat, paths::center(middle));
-            let is_out = |rat: &Animal| (rat.pos - paths::center(middle)).with_y(0.0).abs().max_element() > 3.6;
-            let left = (0..60 * 30).any(|_| {
-                sim.ticks += 1;
-                sim.animals.looks.set(0);
-                let wanted = sim.dig_out_of_pen(&mut rat).unwrap_or(Vec3::ZERO);
-                rat.step(&sim.world, wanted, rat.hops);
-                is_out(&rat)
+            sim.animals.spawning = false;
+            // They're up at night, and it isn't hungry.
+            sim.time = (sim.time / DAY).floor() * DAY + 22.0 / 24.0 * DAY;
+            sim.player.pos += Vec3::Y * 40.0;
+            sim.goes_on = true;
+            let rat = Animal::at(Kind::Rat, paths::center(middle));
+            sim.animals.all = vec![Animal { food: 1.0, ..rat }];
+            let left = (0..60 * 20).any(|_| {
+                sim.vitals = Default::default();
+                sim.tick(&Input::default());
+                let off = (sim.animals.all[0].pos - paths::center(middle)).with_y(0.0);
+                off.abs().max_element() > 3.6
             });
             assert_eq!(left, gets_out, "{floor:?}");
             assert_eq!(sim.world.at(middle + IVec3::X * 3), Some(Block::Fence));
