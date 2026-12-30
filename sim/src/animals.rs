@@ -2758,7 +2758,9 @@ impl Sim {
                 return WolfDoes::Hunts(quarry);
             }
         }
-        let from = wolf.foe.map(|f| f.at).or(danger.map(|c| c.pos));
+        // It may not keep an eye on who hurt it, as on a moose that kicked it.
+        let hurt_from = (gives_up && wolf.since_hit < ANGRY).then_some(wolf.flees_from);
+        let from = wolf.foe.map(|f| f.at).or(danger.map(|c| c.pos)).or(hurt_from);
         from.map_or(WolfDoes::Roams, WolfDoes::BacksOff)
     }
 

@@ -8,7 +8,7 @@ use crate::dragons::{Attack, Strike, damage, reach};
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::senses::Creature;
-use crate::{Point, Sim, TICK};
+use crate::{Sim, TICK};
 use glam::{Mat3, Vec3};
 
 /// How close whoever hurts it has to be for it to kick back, in blocks. A spear in hand reaches 4.
@@ -52,25 +52,30 @@ impl Animal {
 }
 
 impl Sim {
-    /// Whom a moose is out to kick now, of some that may have hurt it. Of wolves, it's always the
-    /// nearest, whichever bit it.
+    /// Whom a moose is out to kick now, of some that may have hurt it. Of wolves, that's the
+    /// nearest that it gets at, whichever bit it.
     pub(crate) fn to_kick(&self, moose: &mut Animal, others: &[Creature]) -> Option<Creature> {
         let mut foe = moose.foe.filter(|_| moose.kicks())?;
         foe.left -= moose.since_it_decided();
         let is_near = |c: &Creature| c.pos.distance(moose.pos) < LEFT_ALONE;
         let hurt_it = others.iter().find(|c| c.who == foe.who && c.kind != Some(Kind::Wolf)).copied();
         let is_wolf = |c: &Creature| c.kind == Some(Kind::Wolf) && (!c.tame || c.who == foe.who);
-        let there = hurt_it.or_else(|| moose.nearest(others, is_wolf)).filter(|c| foe.left > 0.0 && is_near(c));
+        let in_reach = || moose.nearest(others, |c| is_wolf(c) && self.gets_at_to_kick(moose, c));
+        let nearest = || in_reach().or_else(|| moose.nearest(others, is_wolf));
+        let there = hurt_it.or_else(nearest).filter(|c| foe.left > 0.0 && is_near(c));
         moose.foe = there.map(|_| foe);
         there
     }
 
-    /// Kick someone, if they're in reach, and it's ready to.
-    pub(crate) fn kick(&mut self, moose: &mut Animal, foe: &Creature) -> Option<(Victim, Harm)> {
+    fn gets_at_to_kick(&self, moose: &Animal, foe: &Creature) -> bool {
         let from = moose.middle();
         let at = foe.as_player().and_then(|id| self.someone(id)).map_or(foe.seen_at, |p| p.nearest(from));
-        let in_reach = from.distance(at) < reach(Strike::Kick, 1.0) && bites_through(&self.world, from, at);
-        if moose.until_attack > 0.0 || !in_reach {
+        from.distance(at) < reach(Strike::Kick, 1.0) && bites_through(&self.world, from, at)
+    }
+
+    /// Kick someone, if they're in reach, and it's ready to.
+    pub(crate) fn kick(&mut self, moose: &mut Animal, foe: &Creature) -> Option<(Victim, Harm)> {
+        if moose.until_attack > 0.0 || !self.gets_at_to_kick(moose, foe) {
             return None;
         }
         let way = (foe.pos - moose.pos).with_y(0.0).normalize_or_zero();
@@ -96,14 +101,20 @@ impl Sim {
             }
             Vec3::ZERO
         } else {
-            self.charge(moose, foe.pos)
+            self.charge(moose, foe)
         };
         moose.step(&self.world, wanted, moose.hops);
         kicked
     }
 
     /// Go up to someone: how it moves. It gives up on them if it can't get there.
-    fn charge(&self, moose: &mut Animal, at: Point) -> Vec3 {
+    fn charge(&self, moose: &mut Animal, foe: &Creature) -> Vec3 {
+        let at = foe.pos;
+        // Straight for those right there, as they step aside faster than it looks for another way.
+        let is_level = moose.rise_to_someone(&self.world, at).abs() < 1.0;
+        if is_level && at.distance(moose.pos) < CLOSE && bites_through(&self.world, moose.middle(), foe.seen_at) {
+            return (at - moose.pos).with_y(0.0).normalize_or_zero() * moose.speed();
+        }
         let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);
         if self.finds_way(moose, Aim::Foe, (Through::Nothing, false), goal) == Some(false) {
             moose.foe = None;
@@ -221,6 +232,43 @@ mod tests {
             sim.animals.all.push(Animal::at(Kind::Wolf, at + Vec3::Z * 1.2));
             assert_eq!(kicks(&mut sim), Some(Victim::Animal(2)), "{far}");
         }
+    }
+
+    #[test]
+    fn it_kicks_the_wolf_that_it_gets_at_rather_than_a_nearer_one_behind_a_wall() {
+        let mut sim = beside(30.0);
+        bitten_by(&mut sim, Kind::Wolf, Vec3::X * 1.5);
+        let at = sim.animals.all[0].pos;
+        sim.animals.all.push(Animal::at(Kind::Wolf, at + Vec3::Z * 1.3));
+        let wall = (at + Vec3::Z).floor().as_ivec3();
+        (0..3).for_each(|y| sim.world.set(wall + glam::IVec3::Y * y, crate::Block::Stone));
+        assert_eq!(kicks(&mut sim), Some(Victim::Animal(1)));
+    }
+
+    #[test]
+    fn it_goes_after_who_steps_back_after_the_blow() {
+        let mut sim = beside(3.0);
+        hit(&mut sim);
+        let kicked = (0..100).any(|_| {
+            // About as fast as someone walks.
+            sim.player.pos.x += 4.5 * TICK;
+            sim.tick(&Input::default());
+            sim.vitals.health < 90.0
+        });
+        assert!(kicked);
+    }
+
+    #[test]
+    fn a_wolf_that_was_kicked_twice_runs() {
+        let mut sim = beside(30.0);
+        bitten_by(&mut sim, Kind::Wolf, Vec3::X * 1.2);
+        for _ in 0..2 {
+            let kick = Harm::bite(Biter::of(&sim.animals.all[0], damage(Strike::Kick, 1.0)), Vec3::ZERO);
+            sim.harm(Victim::Animal(1), kick);
+        }
+        (0..90).for_each(|_| sim.tick(&Input::default()));
+        let [moose, wolf] = &sim.animals.all[..] else { panic!() };
+        assert!(!wolf.is_dead() && wolf.pos.distance(moose.pos) > 5.0);
     }
 
     #[test]
