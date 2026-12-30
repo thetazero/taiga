@@ -1271,9 +1271,10 @@ pub fn crate_or_chest(out: &mut Vec<Vertex>, block: Block, light: Lit, place: im
 
 /// The same, of old wood with iron around it.
 fn iron_bound(out: &mut Vec<Vertex>, block: Block, light: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let (wood, iron) = (textures::layer(block, 0), textures::metal(Metal::Iron));
+    // Steel looks more like iron by the light of a torch, next to wood.
+    let (wood, iron) = (textures::layer(block, 0), textures::metal(Metal::Steel));
     if !block.is_chest() {
-        crate_boxes(out, wood, (iron, 0.5), light.times(0.75), &place);
+        crate_boxes(out, wood, (iron, 0.95), light.times(0.55), &place);
     }
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, by: f32| {
         add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(by), &place);
@@ -1283,17 +1284,17 @@ fn iron_bound(out: &mut Vec<Vertex>, block: Block, light: Lit, place: impl Fn(Ve
     let bands = if block.is_chest() { [(0.02, 0.12), (0.53, 0.64)] } else { [(0.08, 0.2), (0.76, 0.88)] };
     for (from, to) in bands {
         for (near, far) in [(a, a + 0.03), (b - 0.03, b)] {
-            add([0.08, from, near], [0.92, to, far], iron, 0.42);
-            add([near, from + 0.003, 0.08], [far, to - 0.003, 0.92], iron, 0.42);
+            add([0.08, from, near], [0.92, to, far], iron, 0.45);
+            add([near, from + 0.003, 0.08], [far, to - 0.003, 0.92], iron, 0.45);
         }
     }
     if !block.is_chest() {
         return;
     }
     // The box, the gap under the lid, and the lid, which is flat.
-    add([0.05, 0.002, 0.05], [0.95, 0.66, 0.95], wood, 0.7);
-    add([0.08, 0.66, 0.08], [0.92, 0.7, 0.92], iron, 0.15);
-    add([0.05, 0.7, 0.05], [0.95, 0.95, 0.95], wood, 0.8);
+    add([0.05, 0.002, 0.05], [0.95, 0.66, 0.95], wood, 0.5);
+    add([0.08, 0.66, 0.08], [0.92, 0.7, 0.92], iron, 0.1);
+    add([0.05, 0.7, 0.05], [0.95, 0.95, 0.95], wood, 0.58);
     for (x, to_x) in [(0.01, 0.17), (0.83, 0.99)] {
         for (z, to_z) in [(0.01, 0.17), (0.83, 0.99)] {
             add([x, 0.0, z], [to_x, 0.655, to_z], iron, 0.5);
