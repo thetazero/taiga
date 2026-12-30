@@ -59,9 +59,15 @@ mod tests {
         sim.animals.spawning = false;
         sim.collapses = false;
         let at = sim.player.pos.floor().as_ivec3();
-        let reach = |p: IVec3| (p - from).abs().with_y(0).max_element();
-        for (p, block) in mine.blocks().filter(|(p, _)| reach(*p) <= 5) {
-            let is_way = reach(p) == 5 && p.y >= floor && !block.is_solid();
+        // Its walls are over the doorways, too.
+        let is_wall = |p: &IVec3| mine.find(|b| b.is_bricks()).contains(p);
+        let to_wall = |way: IVec3| (4..10).find(|&k| is_wall(&(from + way * k + IVec3::Y * 3))).expect("a wall");
+        let half = IVec3::new(to_wall(IVec3::X), 0, to_wall(IVec3::Z));
+        let off = |p: IVec3| (p - from).abs();
+        let is_in = |p: IVec3| off(p).x <= half.x && off(p).z <= half.z && p.y >= floor - 1;
+        for (p, block) in mine.blocks().filter(|(p, _)| is_in(*p)) {
+            let is_at_wall = off(p).x == half.x || off(p).z == half.z;
+            let is_way = is_at_wall && p.y >= floor && !block.is_solid();
             let is_miner = block == Block::BoneHeap;
             let block = if is_way {
                 Block::StoneBricks
@@ -104,7 +110,12 @@ mod tests {
             }
             let head = sim.player.eye(1.0).floor().as_ivec3();
             if blocked {
-                sim.world.set(IVec3::new(head.x, fires[0].y + 4, head.z), Block::StoneBricks);
+                let up = IVec3::new(head.x, fires[0].y, head.z);
+                let shaft = (3..9).map(|y| up + IVec3::Y * y).find(|&p| {
+                    let around = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+                    around.iter().all(|&way| sim.world.at(p + way).is_some_and(|b| b.is_bricks()))
+                });
+                sim.world.set(shaft.expect("a chimney"), Block::StoneBricks);
             }
             (0..(250.0 / TICK) as u32).any(|_| {
                 sim.tick(&Input::default());

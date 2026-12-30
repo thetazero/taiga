@@ -142,7 +142,7 @@ fn dig_timbered(blocks: &mut Blocks, link: &Link) {
     hollow(blocks, link, Block::Stone, Block::StoneStairs);
     add_frames(blocks, link, 1.0);
     add_rails(blocks, link);
-    add_lamps(blocks, link, 0.05);
+    add_lamps(blocks, link, 0.07);
 }
 
 /// With walls and a roof of bricks.

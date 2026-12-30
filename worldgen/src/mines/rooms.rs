@@ -17,6 +17,8 @@ pub(super) const GALLERY: i32 = 5;
 const SPACE: [f32; 2] = [130.0, 28.0];
 /// How many are in one room at most, but for the last.
 const MOST: usize = 7;
+/// How far apart lamps are where they dug.
+const LAMPS: usize = 7;
 /// How many nuggets they dropped in the smelter.
 const NUGGETS: usize = 8;
 
@@ -467,15 +469,29 @@ fn blocks_side(room: &Room) -> i32 {
     room.size.x / 2 - 1
 }
 
-/// Where they dug: rubble, a few props, and a lamp or two.
+/// A lamp on whatever floor is highest in this column of a room.
+fn light_top(blocks: &mut Blocks, room: &Room, x: i32, z: i32) {
+    let mut ys = (0..room.size.y).rev().map(|y| room.low + size(x, y, z)).skip_while(|&p| !blocks.is_air(p));
+    let lowest = ys.by_ref().take_while(|&p| blocks.is_air(p)).last();
+    if let Some(p) = lowest {
+        blocks.put(p, Block::PaleLantern);
+    }
+}
+
+/// Where they dug: rubble, a few props, and lamps, so that one sees how big it is.
 fn fill_dig(blocks: &mut Blocks, room: &Room) {
+    for (x, z) in (0..room.size.x).step_by(LAMPS).flat_map(|x| (0..room.size.z).step_by(LAMPS).map(move |z| (x, z))) {
+        let off = [blocks.pick(1, 3), blocks.pick(1, 3)];
+        if blocks.is_lucky(0.6) {
+            light_top(blocks, room, (x + off[0]).min(room.size.x - 2), (z + off[1]).min(room.size.z - 2));
+        }
+    }
     let floor = room.size.x * room.size.z;
     for _ in 0..floor / 70 {
         let off = size(blocks.pick(2, room.size.x - 3), 0, blocks.pick(2, room.size.z - 3));
         let Some(p) = (0..room.size.y).map(|y| room.low + off.with_y(y)).find(|&p| blocks.is_air(p)) else { continue };
-        match blocks.pick(0, 3) {
-            0 => _ = blocks.put(p, Block::PaleLantern),
-            1 => blocks.pile(p, Block::DeadLog),
+        match blocks.pick(0, 2) {
+            0 => blocks.pile(p, Block::DeadLog),
             _ => {
                 let high = blocks.pick(1, 2);
                 blocks.heap(p, high);
@@ -493,6 +509,16 @@ fn fill_last(blocks: &mut Blocks, room: &Room) {
         blocks.put(p, block);
     }
     blocks.over(at + IVec3::Y, Block::PaleLantern);
+    let far = room.size.x.min(room.size.z) / 2 - 3;
+    for way in WAYS {
+        let side = side_of(way);
+        light_top(
+            blocks,
+            room,
+            room.size.x / 2 + (way.x + side.x) * far * 3 / 4,
+            room.size.z / 2 + (way.z + side.z) * far * 3 / 4,
+        );
+    }
 }
 
 /// This likely, a part of the roof came down: a hole in it by a wall, and what it was under that.
