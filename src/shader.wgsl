@@ -933,7 +933,7 @@ const PALELIGHT = vec3f(0.45, 0.76, 1.2);
 // Enough to make out that there's something in the dark.
 const DARKNESS = vec3f(0.02, 0.021, 0.025);
 // The same near the eye: enough to make out shapes, and climb out of a hole.
-const NEAR_DARKNESS = vec3f(0.07, 0.074, 0.085);
+const NEAR_DARKNESS = vec3f(0.035, 0.037, 0.043);
 
 // The light there is where none reaches.
 fn darkness(distance: f32) -> vec3f {
