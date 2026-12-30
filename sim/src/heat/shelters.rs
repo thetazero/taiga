@@ -5,8 +5,8 @@
 //! around it.
 
 use super::{Room, lets_air_by};
-use crate::made;
 use crate::save::Schematic;
+use crate::{Block, Sim, World, made};
 use glam::IVec3;
 
 /// Where one would be in it, from the lowest corner of the schematic, or on the snow that fell in there.
@@ -14,20 +14,46 @@ const INSIDE: IVec3 = IVec3::new(16, 8, 16);
 /// High up, where nothing else is around.
 const CORNER: IVec3 = IVec3::new(0, 200, 0);
 
-fn is_room(schematic: &[u8]) -> bool {
+fn paste(schematic: &[u8]) -> Sim {
     let mut sim = made::sim(1, 1);
     let schematic = Schematic::from_bytes(schematic).expect("it can be read");
     let gone = sim.paste(&schematic, CORNER, 0, &[]).expect("it fits");
     assert!(gone.is_empty(), "these blocks are no longer in the game: {gone:?}");
+    sim
+}
+
+fn room(world: &World) -> Option<Room> {
     let inside = (0..2).map(|y| CORNER + INSIDE + IVec3::Y * y);
-    let room = inside.filter(|&p| sim.world.at(p).is_some_and(lets_air_by)).find_map(|p| Room::around(&sim.world, p));
-    if let Some(room) = &room {
-        for &p in &room.cells {
-            let same = Room::around(&sim.world, p).is_some_and(|other| other.cells == room.cells);
-            assert!(same, "it's another room from {p}");
+    inside.filter(|&p| world.at(p).is_some_and(lets_air_by)).find_map(|p| Room::around(world, p))
+}
+
+fn is_room(schematic: &[u8]) -> bool {
+    let mut world = paste(schematic).world;
+    let Some(found) = room(&world) else { return false };
+    for &p in &found.cells {
+        let same = Room::around(&world, p).is_some_and(|other| other.cells == found.cells);
+        assert!(same, "it's another room from {p}");
+    }
+    // It stays one with a shell around it, with a doorway in that, and a hole in its roof.
+    let first = found.cells.iter().copied().reduce(IVec3::min).expect("it has cells") - 5;
+    let last = found.cells.iter().copied().reduce(IVec3::max).expect("it has cells") + 5;
+    let doorway = [IVec3::new(first.x, first.y + 5, first.z + 5), IVec3::new(first.x + 5, last.y, first.z + 5)];
+    let mut built = paste(schematic).world;
+    for (x, y) in (first.x..=last.x).flat_map(|x| (first.y..=last.y).map(move |y| (x, y))) {
+        for p in (first.z..=last.z).map(|z| IVec3::new(x, y, z)) {
+            let is_shell = p.cmpeq(first).any() || p.cmpeq(last).any();
+            if is_shell && built.at(p).is_some_and(lets_air_by) && !doorway.contains(&p) {
+                built.set(p, Block::Planks);
+            }
         }
     }
-    room.is_some()
+    assert!(room(&built).is_some(), "it's no room with a shell around it");
+    // And with its holes plugged, one after another.
+    for (p, side) in found.holes {
+        world.set(p + side, Block::Planks);
+        assert!(room(&world).is_some(), "it's no room with {p} plugged");
+    }
+    true
 }
 
 /// Those that the game gets wrong are ignored, as known failures. Once one is fixed, take that away.
