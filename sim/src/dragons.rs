@@ -120,10 +120,12 @@ pub enum Strike {
     Ice,
     /// It breathes cold.
     Cold,
+    /// Only moose do: see `kicks`.
+    Kick,
 }
 
 impl Strike {
-    pub const ALL: [Strike; 4] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold];
+    pub const ALL: [Strike; 5] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold, Strike::Kick];
 
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
@@ -131,6 +133,7 @@ impl Strike {
             "tail" => Strike::Tail,
             "ice" => Strike::Ice,
             "cold" => Strike::Cold,
+            "kick" => Strike::Kick,
             _ => return None,
         })
     }
@@ -142,6 +145,7 @@ impl Strike {
             Strike::Tail => (0.9, 0.4, 1.0),
             Strike::Ice => (1.0, 0.55, 2.0),
             Strike::Cold => (3.0, 0.5, 2.5),
+            Strike::Kick => (0.5, 0.0, 1.3),
         }
     }
 }
@@ -228,23 +232,26 @@ pub(crate) fn yields(hatched: u32, size: f32, dimensions: i32) -> u32 {
 }
 
 /// How much health each attack takes.
-fn damage(strike: Strike, size: f32) -> f32 {
+pub(crate) fn damage(strike: Strike, size: f32) -> f32 {
     match strike {
         Strike::Claws => 20.0 * size.powf(0.75),
         Strike::Tail => 12.0 * size.powf(0.75),
         Strike::Ice => 14.0 * size.powf(0.5),
         // That's up to how cold it is.
         Strike::Cold => 0.0,
+        // Two make a wolf give up.
+        Strike::Kick => 20.0 * size,
     }
 }
 
-/// How far each attack reaches, in blocks: from its body, or its mouth.
+/// How far each attack reaches, in blocks: from its body, its mouth, or for a kick, its middle.
 pub fn reach(strike: Strike, size: f32) -> f32 {
     match strike {
         Strike::Claws => 0.6 + 0.45 * size,
         Strike::Tail => 1.2 + 0.9 * size,
         Strike::Ice => 24.0 + 7.0 * size,
         Strike::Cold => 6.0 + 3.0 * size,
+        Strike::Kick => 2.0 * size,
     }
 }
 
@@ -727,6 +734,7 @@ impl Sim {
                 self.make_noise(Sound::Throw, from);
                 Vec::new()
             }
+            Strike::Kick => Vec::new(),
             Strike::Cold => {
                 self.make_noise_as_loud(Sound::ColdBreath, dragon.mouth(), size.sqrt());
                 Vec::new()

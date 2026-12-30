@@ -73,6 +73,7 @@ pub mod inventory;
 mod jobs;
 pub mod kept;
 mod key;
+mod kicks;
 pub mod kills;
 pub mod ladders;
 pub mod land;

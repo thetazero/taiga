@@ -57,6 +57,7 @@ use std::sync::Arc;
 
 pub const KILLED_BY_WOLVES: &str = "Wolves killed you.";
 pub const KILLED_BY_BEAR: &str = "A bear killed you.";
+pub(crate) const KILLED_BY_MOOSE: &str = "A moose killed you.";
 /// These only kill animals.
 pub(crate) const KILLED_BY_EAGLE: &str = "An eagle killed you.";
 pub(crate) const KILLED_BY_OWL: &str = "An owl killed you.";
@@ -504,7 +505,7 @@ pub struct Animal {
     pub(crate) warned_of: Option<Point>,
     /// Where what it last ran from was.
     pub(crate) flees_from: Point,
-    /// Whom a wolf, bear or dragon is angry at.
+    /// Whom a wolf, bear or dragon is angry at, or a moose is out to kick.
     pub(crate) foe: Option<Foe>,
     /// Whom a predator is hunting. See `Animal::tracks`.
     #[serde(skip)]
@@ -1832,7 +1833,7 @@ pub(crate) fn is_clear(world: &World, from: Point, to: Point) -> bool {
 }
 
 /// The same for whoever bites, as animals and whom they're after are in the loose snow that they float in.
-fn bites_through(world: &World, from: Point, to: Point) -> bool {
+pub(crate) fn bites_through(world: &World, from: Point, to: Point) -> bool {
     let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
     let is_solid = |p: IVec3| world.at(p).is_none_or(Block::is_solid) && !world.is_loose_snow(p);
     !march(from, direction, distance).any(|s| is_solid(s.pos)) && world.ice_between(from, to).is_none()
@@ -2029,6 +2030,7 @@ impl Sim {
                 self.note_death(animal, why);
                 self.shed_saddle(animal);
             }
+            animal.kick_on();
             let walked = animal.walked;
             if animal.kind.swims() && !animal.is_dead() {
                 self.startle(animal);
@@ -2055,10 +2057,15 @@ impl Sim {
                 }
             } else if ridden.contains(&animal.life.id) {
                 // It went on already: see `riding` and `teams`.
+                if let Some(foe) = self.to_kick(animal, &feared) {
+                    bitten.extend(self.kick(animal, &foe));
+                }
             } else if let Some(back) = self.keeps_up(animal) {
                 animal.be_led();
                 animal.step(&self.world, back, true);
                 self.hear_paws(animal, walked);
+            } else if let Some(foe) = self.to_kick(animal, &feared) {
+                bitten.extend(self.tick_kicks(animal, &foe));
             } else if animal.kind == Kind::CaveSpider {
                 let bites = self.tick_spider(animal, &players, &known.for_spiders, spiders);
                 bitten.extend(bites.map(|i| caught(animal, i)));
