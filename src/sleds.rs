@@ -8,6 +8,7 @@ use crate::mesh::{Lit, Vertex, add_beam, add_box, crate_or_chest};
 use crate::textures;
 use glam::{Quat, Vec3};
 use std::f32::consts::FRAC_PI_4;
+use taiga_sim::shape::GAUGE;
 use taiga_sim::sleds::{AXLE, BENCH_ON_SLED, CAR_AXLE, CAR_FRAME, CART_FRAME, Puller, SIDES, SledKind};
 use taiga_sim::trains::Link;
 use taiga_sim::{Block, Metal, Point, Sim, Sled};
@@ -172,7 +173,7 @@ fn car_wheels(out: &mut Vec<Vertex>, metal: u16, lit: Lit, place: impl Fn(Vec3) 
     for z in [-CAR_AXLE, CAR_AXLE] {
         let (from, to) = (Vec3::new(-0.39, high - 0.04, z - 0.04), Vec3::new(0.39, high + 0.04, z + 0.04));
         add_box(out, from, to, metal, lit.times(0.7), &place);
-        for x in [-0.31, 0.31] {
+        for x in [-GAUGE / 2.0, GAUGE / 2.0] {
             wheel(out, CAR_WHEEL, metal, lit, |p| place(Vec3::new(x, high, z) + p));
         }
     }
@@ -193,7 +194,7 @@ fn wheels(out: &mut Vec<Vertex>, axle: f32, metal: u16, rim: u16, lit: Lit, plac
         add_box(out, Vec3::new(-0.38, 0.11, z - 0.025), Vec3::new(0.38, 0.16, z + 0.025), metal, lit, &place);
     }
     // Wheels: two squares, one of them turned, make eight sides.
-    for (z, x) in [-axle, axle].into_iter().flat_map(|z| [-0.31, 0.31].map(|x| (z, x))) {
+    for (z, x) in [-axle, axle].into_iter().flat_map(|z| [-GAUGE / 2.0, GAUGE / 2.0].map(|x| (z, x))) {
         for (turn, wide) in [(0.0, 0.035), (FRAC_PI_4, 0.03)] {
             let turn = Quat::from_rotation_x(turn);
             let half = Vec3::new(wide, 0.125, 0.125);

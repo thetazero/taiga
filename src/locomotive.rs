@@ -7,6 +7,7 @@ use crate::sleds;
 use crate::textures;
 use glam::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
+use taiga_sim::shape::GAUGE;
 use taiga_sim::sleds::{BENCH, CAR_AXLE, CAR_FRAME};
 use taiga_sim::trains::{CHIMNEY, ENGINE, GEAR, Motor};
 use taiga_sim::{Block, Metal};
@@ -16,7 +17,7 @@ const TURNS: f32 = 10.0;
 const WHEEL: f32 = GEAR / TURNS;
 const AXLE: f32 = WHEEL + 0.01;
 /// How far to the sides the wheels are, the rod that joins them, and the one that turns them.
-const WHEELS: f32 = 0.31;
+const WHEELS: f32 = GAUGE / 2.0;
 const JOINS: f32 = 0.42;
 const DRIVES: f32 = 0.5;
 /// How far from the middle of a wheel the rods hold it, and how long the one that turns it is.
