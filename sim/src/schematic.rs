@@ -2,7 +2,6 @@
 //! players from one world to another. For `taiga edit`: see `docs/editing-worlds.md`.
 
 use crate::bees::Hive;
-use crate::block::Torch;
 use crate::chunk::HEIGHT;
 use crate::engines::Engine;
 use crate::hash::{HashMap, HashSet};
@@ -14,46 +13,7 @@ use crate::young::Life;
 use crate::{Animal, Block, Boat, Drop, Person, Player, PlayerId, Point, Sim, Sled, World};
 use glam::{DVec3, IVec3, Vec3, Vec3Swizzles};
 use std::f32::consts::FRAC_PI_2;
-
-impl Block {
-    /// The same after some quarter turns to the right, seen from above.
-    fn spun(self, turns: u8) -> Self {
-        if let Some(bed) = self.bed() {
-            return Block::of_bed(bed.is_head, spin(bed.way, turns));
-        }
-        if let Some(to_other) = self.large_bed() {
-            return Block::of_large_bed(spin(to_other, turns));
-        }
-        if let Some(stairs) = self.stairs() {
-            return self.up_to(spin(stairs.way, turns));
-        }
-        if let Some(axis) = self.rails() {
-            return self.rails_along(spin(axis, turns));
-        }
-        if let Some(on) = self.ladder() {
-            return self.hung_on(spin(on, turns));
-        }
-        if let Some(trapdoor) = self.trapdoor() {
-            return self.hinged_on(spin(trapdoor.hinge, turns));
-        }
-        if let Some(back) = self.chair() {
-            return self.backed_to(spin(back, turns));
-        }
-        if let Some(back) = self.shelf() {
-            return self.shelf_on(spin(back, turns));
-        }
-        if self.is_sign() {
-            return self.sign_spun(turns);
-        }
-        let torch = self.torch().and_then(|t| Torch { on: spin(t.on, turns), ..t }.block());
-        torch.unwrap_or_else(|| self.turned(spin(self.axis(), turns)))
-    }
-}
-
-/// Turn a direction to the right, seen from above.
-pub(crate) fn spin(d: IVec3, turns: u8) -> IVec3 {
-    (0..turns % 4).fold(d, |d, _| IVec3::new(-d.z, d.y, d.x))
-}
+pub(crate) use taiga_matter::spun::spin;
 
 /// Some of a world, from its lowest corner. Everything in a schematic is from there.
 struct Part {
@@ -194,6 +154,7 @@ impl Sim {
         let all = self.state();
         let mut sleds = part.keep_loose(all.sleds, |s| &mut s.pos);
         sleds.iter_mut().for_each(|s| (s.pulled, s.puller, s.ridden) = (false, 0, false));
+        sleds.iter_mut().for_each(|s| s.team.clear());
         let mut boats = part.keep_loose(all.boats, |b| &mut b.pos);
         boats.iter_mut().for_each(|b| (b.dragged_by_bow, b.rower) = (None, None));
         let mut animals = all.animals;
@@ -319,8 +280,15 @@ impl Sim {
             self.drops.push(new);
         }
         for sled in from.sleds {
-            let Sled { crates, kind, links, motor, .. } = sled;
-            self.sleds.push(Sled { crates, kind, links, motor, ..Sled::at(spot.place(sled.pos), spot.yaw(sled.yaw)) });
+            let Sled { crates, seat, kind, links, motor, .. } = sled;
+            self.sleds.push(Sled {
+                crates,
+                seat,
+                kind,
+                links,
+                motor,
+                ..Sled::at(spot.place(sled.pos), spot.yaw(sled.yaw))
+            });
         }
         for boat in from.boats {
             let Boat { sections, water, .. } = boat;
@@ -360,6 +328,8 @@ impl Sim {
         (person.vitals, person.inventory) = (was.vitals, was.inventory.clone());
         (person.winters, person.won, person.death, person.died_at) = (was.winters, was.won, was.death, was.died_at);
         person.killer = was.killer.clone();
+        // Or they'd earn it all again.
+        (person.stats, person.earned, person.times_died) = (was.stats.clone(), was.earned.clone(), was.times_died);
         if self.id == id {
             self.trade(&mut person);
         } else {
@@ -390,6 +360,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::block::EngineSize;
+    use crate::block::Torch;
     use crate::food::{Batch, Hung, Stored};
     use crate::torches::{Placed, TorchKind};
     use crate::{Crop, Item, made};
@@ -421,7 +392,7 @@ mod tests {
         put(1, 1, 3, Block::Rack);
         put(2, 1, 3, Block::Crate);
         put(3, 1, 3, Block::LitCampfire);
-        put(4, 1, 3, Block::BirchShelf.shelf_on(IVec3::Z));
+        put(4, 1, 3, Block::BirchShelf.put_to(IVec3::Z));
         put(3, 2, 1, Block::LitTorchNorth);
         put(4, 0, 1, Block::Soil);
         put(4, 1, 1, Block::Barley2);
@@ -432,7 +403,7 @@ mod tests {
         sim.put_engine(floor + IVec3::new(1, 5, 1), EngineSize::Large, Engine::new(IVec3::Z, 70.0));
         sim.crops.insert(
             floor + IVec3::new(4, 1, 1),
-            Crop { growth: crate::Sown::Barley.grown(700.0, 0.0), sky: Some(1.0), ..Crop::default() },
+            Crop { growth: crate::crops::grown(crate::Sown::Barley, 700.0, 0.0), sky: Some(1.0), ..Crop::default() },
         );
         for (x, item) in [(1, Item::Mushroom), (2, Item::Berries(crate::Berry::Blueberry))] {
             let mut stored = Stored::new(item);
@@ -487,14 +458,14 @@ mod tests {
                 assert_eq!(new.crates[&to(x, 1, 3)], old.crates[&(floor + IVec3::new(x, 1, 3))]);
             }
             let way = spin(IVec3::Z, turns);
-            assert_eq!(at(4, 1, 3), Block::BirchShelf.shelf_on(way));
+            assert_eq!(at(4, 1, 3), Block::BirchShelf.put_to(way));
             assert_eq!(new.tables[&to(4, 1, 3)], old.tables[&(floor + IVec3::new(4, 1, 3))]);
             assert_eq!(new.engines[&to(1, 5, 1)], Engine::new(way, 70.0));
             assert_eq!((at(3, 1, 3), new.fires[&to(3, 1, 3)]), (Block::LitCampfire, 500.0));
             let on = to(3, 2, 0) - to(3, 2, 1);
             assert_eq!(at(3, 2, 1).torch(), Some(Torch { kind: TorchKind::Torch, lit: true, on }));
             assert_eq!(new.torches[&to(3, 2, 1)].left, 99.0);
-            let grown = crate::Sown::Barley.grown(700.0, 0.0);
+            let grown = crate::crops::grown(crate::Sown::Barley, 700.0, 0.0);
             assert_eq!((at(4, 1, 1), new.crops[&to(4, 1, 1)].growth), (Block::Barley2, grown));
             assert_eq!(at(3, 1, 1), crate::Berry::Raspberry.bush(crate::Bush::Bare));
             assert!(same(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));
@@ -584,6 +555,8 @@ mod tests {
         let mut guest = Person::new(PlayerId(2), Vec3::ZERO);
         guest.inventory.add(Item::Spear, 1);
         guest.vitals.health = 20.0;
+        guest.stats.add(crate::Stat::Walked, 5.0);
+        guest.earned.insert("Ahoy".into());
         old.away.push(guest);
         let mut new = made::sim(7, 1);
         new.id = PlayerId(1);
@@ -597,5 +570,7 @@ mod tests {
         let away: Vec<_> = new.away.iter().map(|p| (p.id.0, p.inventory.count(Item::Spear), p.vitals.health)).collect();
         assert_eq!(away, [(2, 1, 20.0)]);
         assert!(new.away[0].player.pos.distance(to) < 0.1);
+        assert_eq!(new.away[0].stats.total(crate::Stat::Walked, None), 5.0);
+        assert!(new.away[0].earned.contains("Ahoy"));
     }
 }

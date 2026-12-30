@@ -4,16 +4,16 @@
 //!
 //! What a small animal eats is often left as it was, as it eats so little of it: see `Kind::uses_up`.
 
-use crate::animals::{Animal, Kind, Random};
-use crate::chunk::ChunkPos;
+use crate::animals::{Animal, Kind};
 use crate::ecology::finds;
 use crate::feeding::TREE;
 use crate::fishing::Line;
 use crate::food::Holder;
 use crate::forage::eaten_at_once;
-use crate::lodges::{GNAWED, Lodges};
+use crate::lodges::{GNAWED, Lodge};
 use crate::populations::Populations;
-use crate::regions::real::eats_most;
+use crate::regions::Regions;
+use crate::regions::bank::BRANCHES_FEED;
 use crate::{Block, Flat, Inventory, Item, Sim, World};
 use glam::IVec3;
 
@@ -83,34 +83,16 @@ pub(crate) fn eat_unseen(populations: &mut Populations, kind: Kind, at: Flat, wa
     Mouthful(populations.take_food(kind, at, found))
 }
 
-/// The same for what is there, where nothing walks to it: see `alone`. It gets as much as if it had looked for it all around.
-/// What's gone of that is gone here.
-pub(crate) fn eat_alone(
-    world: &mut World,
-    populations: &mut Populations,
-    (kind, at): (Kind, Flat),
-    wanted: f32,
-    random: &mut Random,
-) -> Mouthful {
-    let Some(food) = eats_most(kind).filter(|food| food.is_seen()) else {
-        return eat_unseen(populations, kind, at, wanted);
-    };
-    let found = wanted * finds(populations.left(at, kind));
-    let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-    world.graze(pos, food, kind.uses_up() * found, || random.next());
-    Mouthful(found)
-}
-
-/// A beaver eats up to so many kcal of what's stored by a lodge: see `Lodges::eat`.
-pub(crate) fn eat_branches(lodges: &mut Lodges, lodge: usize, wanted: f32, stored: Option<f32>) -> Mouthful {
-    Mouthful(lodges.eat(lodge, wanted, stored))
-}
-
 impl Line {
     /// A fish eats what's on the hook.
     pub(crate) fn eat_bait(&mut self) -> Mouthful {
         Mouthful(self.on.take_if(|_| !self.caught).map_or(0.0, |(bait, _)| bait.feeds()))
     }
+}
+
+/// Eat a block of branches of what's banked in a region.
+pub(crate) fn eat_from_bank(regions: &mut Regions, region: usize) -> Mouthful {
+    if regions.take_block(region) { Mouthful(BRANCHES_FEED) } else { Mouthful::NOTHING }
 }
 
 impl World {
@@ -124,6 +106,11 @@ impl World {
             self.lose_growth(p, false);
         }
         eaten
+    }
+
+    /// Eat a block of branches from the pile of a lodge.
+    pub(crate) fn eat_branches(&mut self, lodge: &Lodge) -> Mouthful {
+        if self.take_from_pile(lodge) { Mouthful(BRANCHES_FEED) } else { Mouthful::NOTHING }
     }
 
     /// Eat the bark of a tree.

@@ -6,11 +6,11 @@
 //! `heat.rs`.
 
 use crate::animals::{Animal, Kind};
-use crate::body::Body;
 use crate::heat::{FIRE_HEAT, Warm};
+use crate::jobs::Job;
 use crate::noise::hash01;
 use crate::paths::{Aim, Through};
-use crate::{Block, FLAT_SIDES, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
+use crate::{Block, FLAT_SIDES, Material, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec3};
 
 /// It appears where it's colder than this outdoors, and melts where it's warmer than the second.
@@ -21,8 +21,8 @@ const WARY: f32 = 3.0;
 const UNEASY: f32 = 1.0;
 /// The colder it is, the more of them appear: about one in this many seconds for each player, by how many degrees colder it is
 /// than that.
-const UNTIL: f32 = 3000.0;
-/// Each that's already this near to the player, in blocks, makes that half as likely. It's about as far as they walk from: what's
+const UNTIL: f32 = 6000.0;
+/// Each that's already this near to the player, in blocks, makes that a quarter as likely. It's about as far as they walk from: what's
 /// farther away isn't loaded.
 const NEARBY: f32 = 256.0;
 /// How near and far from the player that is, in blocks.
@@ -44,7 +44,7 @@ const STRIDE: f32 = 1.4;
 const CREAKS: u32 = 5;
 
 /// The heat that it gives off, per second: like this many campfires, with a minus sign.
-const HEAT: f32 = -5.0 * FIRE_HEAT;
+const HEAT: f32 = -2.5 * FIRE_HEAT;
 
 /// Closer than this, in blocks, nothing draws it more.
 const DRAWN: f32 = 4.0;
@@ -64,15 +64,6 @@ impl Animal {
             return 1.0;
         }
         (self.health / self.life.health(self.kind)).clamp(0.0, 1.0)
-    }
-
-    /// Its body as others see it: a frost walker only stoops to get through somewhere.
-    pub(crate) fn upright(&self) -> Body {
-        let body = self.body();
-        if self.kind != Kind::FrostWalker {
-            return body;
-        }
-        Body { height: self.stands * self.formed(), ..body }
     }
 
     /// The heat that a frost walker takes, less of it while there's less of it.
@@ -99,7 +90,7 @@ impl Animal {
 
 /// How many appear around each player per second when it's this cold outdoors, and there are already so many nearby.
 fn appear(outdoors: f32, nearby: usize) -> f32 {
-    (APPEARS - outdoors).max(0.0) / UNTIL * 0.5f32.powi(nearby as i32)
+    (APPEARS - outdoors).max(0.0) / UNTIL * 0.25f32.powi(nearby as i32)
 }
 
 /// Something that gives off heat: where it is, and how much.
@@ -177,7 +168,7 @@ impl Sim {
 
     /// Maybe some appear, somewhere around the players.
     pub(crate) fn raise_walkers(&mut self) {
-        if self.ticks.is_multiple_of(TICK_RATE as u32) {
+        if self.is_due(Job::Walkers) {
             self.each_up(Self::raise_walker);
         }
     }
@@ -225,12 +216,12 @@ mod tests {
     #[test]
     fn the_more_there_are_the_fewer_appear() {
         assert!((0..20).all(|n| appear(-60.0, n + 1) < appear(-60.0, n)));
-        // If it stayed this cold for a whole year, it'd be 150 without that.
+        // If it stayed this cold for a whole year, it'd be 77 without that.
         let mut there = 0.0;
         for _ in 0..crate::climate::YEAR as u32 {
             there += appear(-60.0, there as usize);
         }
-        assert!((4.0..10.0).contains(&there), "{there}");
+        assert!((3.0..5.0).contains(&there), "{there}");
     }
 
     #[test]
@@ -262,5 +253,15 @@ mod tests {
         let seen = |sim: &Sim| sim.animals.all.iter().map(|w| (w.kind, w.pos, w.yaw, w.formed())).collect::<Vec<_>>();
         assert_eq!(seen(&sim).len(), 1);
         assert_eq!(seen(&made::load(&sim.save(), 1).expect("it was just saved")), seen(&sim));
+    }
+
+    #[test]
+    fn it_takes_heat_as_fires_give_it() {
+        let mut walker = Animal::at(Kind::FrostWalker, Vec3::ZERO);
+        let takes = |a: &Animal| a.radiates_cold().map(|cold| cold.heat);
+        assert_eq!((takes(&walker), takes(&Animal::at(Kind::Deer, Vec3::ZERO))), (Some(HEAT), None));
+        assert!(HEAT < 0.0);
+        walker.health /= 2.0;
+        assert_eq!(takes(&walker), Some(HEAT / 2.0));
     }
 }

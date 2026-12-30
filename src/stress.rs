@@ -139,7 +139,7 @@ fn ghost(blocks: &[(IVec3, Block)], stress: u8) -> Vec<Vertex> {
         // Not quite as big as its cell, so that its sides don't flicker against others.
         let pos = middle + (Vec3::from(vertex.pos) - middle) * 0.98;
         vertex.pos = (first.as_vec3() + pos).to_array();
-        vertex.level[3] = stress;
+        vertex.level[2] = stress;
     }
     ghost
 }

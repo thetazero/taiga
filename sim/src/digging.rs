@@ -7,19 +7,10 @@ use crate::hands::stone_tool_time;
 use crate::sound::Material;
 use crate::{Block, Sim, Sound, World};
 use glam::IVec3;
+pub use taiga_matter::digging::*;
 
 /// Ticks between the sounds of digging.
 const SOUNDS: u32 = 21;
-
-/// How hard it is to get through something, the softest first.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(crate) enum Tier {
-    /// Snow, leaves, thin ice and earth.
-    Soft,
-    /// All that's softer than stone.
-    Firm,
-    Stone,
-}
 
 /// How an animal digs.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -40,30 +31,6 @@ pub(crate) enum Dug {
     NotYet,
     /// It can't.
     Never,
-}
-
-impl Block {
-    pub(crate) fn tier(self) -> Tier {
-        use Block::*;
-        let is_stone = self.is_stone()
-            || matches!(self.whole(), StoneBricks | StoneWall | StoneChest | StoneCrate | Mill)
-            || self.is_ore()
-            || self.is_spring()
-            || self.in_engine();
-        let is_earth =
-            self.earth().is_some() || self.is_dug_out() || matches!(self, BogMoss | Peat | Mud | Clay | Gravel);
-        let is_thin_ice = self == ThinIce || self.is_low_ice();
-        match self {
-            _ if is_stone => Tier::Stone,
-            _ if is_earth || is_thin_ice || self.is_leaves() || self.lying_snow().is_some() => Tier::Soft,
-            _ => Tier::Firm,
-        }
-    }
-
-    /// Whether it has to be dug away for something to get through.
-    fn is_in_the_way(self) -> bool {
-        self.is_solid() || self.lying_snow().is_some()
-    }
 }
 
 impl Claws {
@@ -216,12 +183,14 @@ mod tests {
         }
     }
 
-    const WALKERS: [Kind; 9] = [
+    const WALKERS: [Kind; 11] = [
         Kind::Hare,
         Kind::Rat,
         Kind::Chipmunk,
         Kind::Squirrel,
         Kind::Deer,
+        Kind::Sheep,
+        Kind::Moose,
         Kind::Wolf,
         Kind::Bear,
         Kind::Beaver,
@@ -275,6 +244,7 @@ mod tests {
         for block in [
             Stone,
             StoneBricks,
+            CrackedStoneBricks,
             StoneSlab,
             StoneWall,
             IronOre,
@@ -282,7 +252,10 @@ mod tests {
             SmallEngine,
             EnginePart,
             StoneChest,
+            IronBoundChest,
+            OldChest,
             StoneCrate,
+            IronBoundCrate,
             Mill,
         ] {
             assert!(Kind::ALL.iter().all(|&kind| !digs(kind, block)), "{block:?}");

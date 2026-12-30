@@ -3,6 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// What decides how a world goes on, and what's sent to players: this crate, and those of ours that it's built on. Not
+/// `metrics`, which only counts.
+const SOURCES: [&str; 5] = ["src", "../chunks/src", "../climate/src", "../matter/src", "../worldgen/src"];
+
 fn sources(folder: &Path, all: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(folder).expect("there are sources").flatten() {
         let path = entry.path();
@@ -31,9 +35,11 @@ fn last_release() -> Option<String> {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=src");
     let mut all = Vec::new();
-    sources(Path::new("src"), &mut all);
+    for folder in SOURCES {
+        println!("cargo:rerun-if-changed={folder}");
+        sources(Path::new(folder), &mut all);
+    }
     all.sort();
     // FNV-1a, which is the same everywhere.
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;

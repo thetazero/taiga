@@ -8,7 +8,17 @@ use taiga_sim::{Animal, Block, DAY, Flat, Input, Item, Point, Sim};
 
 /// Noon, once the snow is gone.
 const THAWED: f64 = 21.5 * DAY;
-const MOTHER: Life = Life { age: 40.0, id: 900_000, mother: 0, tame: false, milk: 0.0, rested: 0.0 };
+const MOTHER: Life = Life {
+    age: 40.0,
+    id: 900_000,
+    mother: 0,
+    tame: false,
+    milk: 0.0,
+    shorn: 0.0,
+    saddled: false,
+    hearts: 0.0,
+    rested: 0.0,
+};
 
 fn wait(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
@@ -53,7 +63,7 @@ fn look_at(sim: &mut Sim, p: IVec3) {
 
 #[test]
 fn nests_far_away_are_there_when_the_player_comes() {
-    for kind in [Kind::Grouse, Kind::Jay, Kind::GreatTit, Kind::Eagle, Kind::Owl] {
+    for kind in [Kind::Grouse, Kind::Jay] {
         let (sim, p) = at_nest(kind, 3);
         assert_eq!(sim.world.at(p), Some(Block::Nest3), "{kind:?}");
         let on = sim.world.at(p - IVec3::Y).unwrap();

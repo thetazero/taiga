@@ -1,5 +1,5 @@
 [workspace]
-members = ["launcher", "metrics", "sim", "server"]
+members = ["chunks", "climate", "launcher", "matter", "metrics", "say", "sim", "server", "worldgen"]
 
 [package]
 name = "taiga"
@@ -8,6 +8,7 @@ edition = "2024"
 license = "AGPL-3.0-only"
 
 [dependencies]
+taiga-say = { path = "say" }
 taiga-sim = { path = "sim" }
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 bytemuck = { version = "1.25", features = ["derive"] }
@@ -20,6 +21,10 @@ font8x8 = "0.3.1"
 half = "2"
 cpal = "0.18"
 
+# Small functions of `matter` are asked all the time in `sim`. Without this, ticks take about 5% longer.
+[profile.release]
+lto = "thin"
+
 # A debug build should still be playable.
 [profile.dev]
 opt-level = 1
@@ -28,6 +33,15 @@ opt-level = 1
 debug = false
 [profile.dev.package."*"]
 opt-level = 3
-# Its tests simulate days.
+# Their tests simulate days.
+[profile.dev.package.taiga-chunks]
+opt-level = 3
+[profile.dev.package.taiga-climate]
+opt-level = 3
+[profile.dev.package.taiga-matter]
+opt-level = 3
+# At 3, it takes half as long again to compile, for tests that are 5% faster.
 [profile.dev.package.taiga-sim]
+opt-level = 2
+[profile.dev.package.taiga-worldgen]
 opt-level = 3

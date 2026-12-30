@@ -25,7 +25,7 @@ fn there_is_everything_but_steel_ore_and_nuggets() {
         assert_eq!(metal.ore().is_some_and(Block::is_ore), found);
         assert_eq!(Item::metals().any(|i| i == Item::Nugget(metal)), found);
     }
-    assert_eq!(Item::metals().count(), 4 + 5 + 35 + 5);
+    assert_eq!(Item::metals().count(), 4 + 5 + Metal::ALL.len() * Tool::ALL.len() + 5);
     for item in Item::metals() {
         assert_eq!(Item::named(item.name()), Some(item));
         assert!(item.weight() > 0.0 && item.fuel().is_none());
@@ -37,7 +37,7 @@ fn there_is_everything_but_steel_ore_and_nuggets() {
 
 #[test]
 fn tools_take_sticks_and_ingots() {
-    let ingots = [3, 3, 1, 2, 1, 1, 2];
+    let ingots = [3, 3, 1, 2, 1, 1, 2, 1];
     for metal in Metal::ALL {
         for (tool, ingots) in Tool::ALL.into_iter().zip(ingots) {
             let made = Item::Tool(tool, metal);
@@ -62,7 +62,7 @@ fn tools_that_wear_out_may_leave_an_ingot() {
         inventory.wear(item, item.durability().unwrap() - 1);
         assert_eq!((inventory.count(item), inventory.count(ingot)), (1, 0));
         inventory.wear(item, 1);
-        let left = u32::from(!matches!(tool, Tool::Shovel | Tool::Spear | Tool::Knife));
+        let left = u32::from(!matches!(tool, Tool::Shovel | Tool::Spear | Tool::Knife | Tool::ClimbingPick));
         assert_eq!((inventory.count(item), inventory.count(ingot)), (0, left), "{item:?}");
     }
 }

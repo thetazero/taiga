@@ -30,7 +30,7 @@ pub enum Food {
     Bark {
         below: f32,
     },
-    /// What it stored in the water by its lodge. It's all it eats in winter, if it has a lodge.
+    /// What it stored in the water by its lodge, for when it finds too little else.
     Branches,
     /// What the player sowed.
     Crops,
@@ -151,7 +151,7 @@ pub struct Species {
     pub(crate) full: f32,
     /// How cold it can be, in degrees, without hurting it: see `cold`.
     pub stands: f32,
-    /// How many layers of snow keep it from all food on the ground.
+    /// How many layers of snow keep it from all food on the ground. None do if it's infinite, nor do they slow it.
     pub(crate) digs: f32,
     /// How it digs: see `digging`.
     pub(crate) claws: Claws,
@@ -242,15 +242,46 @@ const RAT: Species = Species {
 const DEER: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
     endures: 13.0,
+    // As far away, where the depth of snow isn't counted.
+    digs: f32::INFINITY,
     young: Young { every: 11.0, ..BORN },
     lives: 12.0,
     stands: -35.0,
     ..USUAL
 };
 
+/// High in the mountains there are no trees, so it doesn't know bark, and winters are long: with its fleece it stands
+/// more cold than any other, it scrapes away much snow, and where that's too deep, it lives off its fat until spring.
+const SHEEP: Species = Species {
+    eats: &[Food::Greens, Food::Moss, Food::Crops],
+    endures: 26.0,
+    digs: 15.5,
+    young: Young { every: 11.0, ..BORN },
+    lives: 10.0,
+    stands: -45.0,
+    ..USUAL
+};
+
+/// It eats what deer do, but four times as much.
+const MOOSE: Species = Species {
+    young: Young { every: 20.0, ..BORN },
+    lives: 15.0,
+    // Unlike deer, it gets at nothing under deeper snow, and lives on bark then.
+    digs: 9.0,
+    stands: -40.0,
+    ..DEER
+};
+
 const WOLF: Species = Species {
     // Others aren't worth it, or fly off.
-    eats: &[prey(Kind::Deer), prey(Kind::Hare), quick(Kind::Beaver, 0.5), Food::Player],
+    eats: &[
+        prey(Kind::Deer),
+        prey(Kind::Sheep),
+        prey(Kind::Hare),
+        quick(Kind::Beaver, 0.5),
+        quick(Kind::Moose, 0.5),
+        Food::Player,
+    ],
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::All, pack: true }),
     young: Young { every: 11.0, ..BORN },
@@ -306,6 +337,7 @@ const BEAR: Species = Species {
         Food::Cones,
         prey(Kind::Salmon),
         prey(Kind::Deer),
+        quick(Kind::Moose, 0.5),
         Food::Greens,
         Food::Crops,
         Food::Player,
@@ -341,7 +373,6 @@ const BEAVER: Species = Species {
     full: 0.85,
     young: Young { every: 5.0, ..BORN },
     lives: 12.0,
-    fakes: &["stores twigs from nowhere once no trees are left"],
     claws: Claws { gnaws: true, ..digs_at(0.1) },
     ..USUAL
 };
@@ -427,7 +458,7 @@ const SALMON: Species = Species {
 
 const ICE_DRAGON: Species = Species {
     // Only what's large.
-    eats: &[prey(Kind::Deer), prey(Kind::Bear), prey(Kind::Wolf), Food::Player],
+    eats: &[prey(Kind::Deer), prey(Kind::Moose), prey(Kind::Bear), prey(Kind::Wolf), prey(Kind::Sheep), Food::Player],
     endures: 20.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // This is from egg to egg: a year until it hatches, five that the young lives with it, and about six more.
@@ -483,6 +514,8 @@ impl Kind {
             Kind::Hare => &HARE,
             Kind::Rat => &RAT,
             Kind::Deer => &DEER,
+            Kind::Sheep => &SHEEP,
+            Kind::Moose => &MOOSE,
             Kind::Wolf => &WOLF,
             Kind::Chipmunk => &CHIPMUNK,
             Kind::Squirrel => &SQUIRREL,
@@ -593,13 +626,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deer_and_hares_dig_through_six_layers_of_snow() {
-        for species in [&DEER, &HARE] {
-            assert_eq!(species.finds_under(0.0), 1.0);
-            assert!((1..=6).all(|n| species.finds_under(n as f32) < species.finds_under(n as f32 - 1.0)));
-            assert!(species.finds_under(6.0) > 0.0);
-            assert_eq!(species.finds_under(7.0), 0.0);
-        }
+    fn hares_dig_through_six_layers_of_snow_and_nothing_slows_deer() {
+        assert_eq!(HARE.finds_under(0.0), 1.0);
+        assert!((1..=6).all(|n| HARE.finds_under(n as f32) < HARE.finds_under(n as f32 - 1.0)));
+        assert!(HARE.finds_under(6.0) > 0.0);
+        assert_eq!(HARE.finds_under(7.0), 0.0);
+        assert!([0.0, 6.0, 7.0, 255.0].iter().all(|n| DEER.finds_under(*n) == 1.0));
     }
 
     #[test]

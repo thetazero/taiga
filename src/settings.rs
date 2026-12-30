@@ -3,6 +3,7 @@
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
+use taiga_say::say;
 use taiga_sim::character::Feature;
 use taiga_sim::{Character, Key, Me, PlayerId, UNNAMED, kept};
 
@@ -19,6 +20,11 @@ pub enum Setting {
     FieldOfView,
     /// On or off.
     LowGraphics,
+    /// The same: which waypoints are on the map.
+    YourWaypoints,
+    OthersWaypoints,
+    /// Whether the map is a torus, as the world is, rather than flat.
+    Torus,
 }
 
 /// What a setting can be.
@@ -30,7 +36,18 @@ struct Range {
 }
 
 impl Setting {
-    pub const ALL: [Self; 5] = [Self::Volume, Self::Mouse, Self::ViewDistance, Self::FieldOfView, Self::LowGraphics];
+    pub const ALL: [Self; 8] = [
+        Self::Volume,
+        Self::Mouse,
+        Self::ViewDistance,
+        Self::FieldOfView,
+        Self::LowGraphics,
+        Self::YourWaypoints,
+        Self::OthersWaypoints,
+        Self::Torus,
+    ];
+    /// Those that are set on the map, rather than in the menu.
+    pub const ON_MAP: [Self; 3] = [Self::YourWaypoints, Self::OthersWaypoints, Self::Torus];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -39,12 +56,20 @@ impl Setting {
             Self::ViewDistance => "View distance",
             Self::FieldOfView => "Field of view",
             Self::LowGraphics => "Low graphics",
+            Self::YourWaypoints => "Your waypoints",
+            Self::OthersWaypoints => "Others' waypoints",
+            Self::Torus => "Torus",
         }
     }
 
     /// Whether it's only on or off.
     pub fn is_switch(self) -> bool {
-        self == Self::LowGraphics
+        self == Self::LowGraphics || Self::ON_MAP.contains(&self)
+    }
+
+    /// Those in the menu.
+    pub fn in_menu() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(|setting| !Self::ON_MAP.contains(setting))
     }
 
     fn range(self) -> Range {
@@ -57,7 +82,8 @@ impl Setting {
             Self::ViewDistance => range(512, taiga_sim::FAR_VIEW, 256, taiga_sim::FAR_VIEW),
             // Degrees, up and down.
             Self::FieldOfView => range(50, 110, 5, 70),
-            Self::LowGraphics => range(0, 1, 1, 0),
+            Self::LowGraphics | Self::Torus => range(0, 1, 1, 0),
+            Self::YourWaypoints | Self::OthersWaypoints => range(0, 1, 1, 1),
         }
     }
 }
@@ -136,7 +162,11 @@ impl Settings {
     }
 
     pub fn low_graphics(&self) -> bool {
-        self.get(Setting::LowGraphics) != 0
+        self.is_on(Setting::LowGraphics)
+    }
+
+    pub fn is_on(&self, switch: Setting) -> bool {
+        self.get(switch) != 0
     }
 
     /// What's in this file, or by default, if it isn't there yet.
@@ -174,6 +204,8 @@ pub struct Identity {
     pub address: String,
     /// None until they've made one.
     pub character: Option<Character>,
+    /// Where that's kept, with the key beside it.
+    pub file: PathBuf,
 }
 
 impl Identity {
@@ -186,7 +218,7 @@ impl Identity {
     fn load_from(file: &Path) -> Self {
         let key = Key::load(&file.with_file_name(KEY_FILE)).unwrap_or_else(|error| {
             // Saving won't work then, so they won't be anyone else in a world.
-            eprintln!("Couldn't load who you are: {error}");
+            say!("Couldn't load who you are: {error}");
             Key::new().expect("the system has random numbers")
         });
         let new = || PlayerId(RandomState::new().hash_one(0).max(1).into());
@@ -195,6 +227,7 @@ impl Identity {
             was: new(),
             address: String::new(),
             character: None,
+            file: file.into(),
         })
     }
 
@@ -216,12 +249,12 @@ impl Identity {
             character
         });
         let address = find("Address").unwrap_or_default().trim().into();
-        (was != UNNAMED).then_some(Self { key, was, address, character })
+        (was != UNNAMED).then_some(Self { key, was, address, character, file: file.into() })
     }
 
     /// What others can know them by. Only once it's saved, or they'd be someone else the next time.
     pub fn id_to_share(&self) -> io::Result<PlayerId> {
-        self.id_once_saved(&identity_file())
+        self.id_once_saved(&self.file)
     }
 
     fn id_once_saved(&self, file: &Path) -> io::Result<PlayerId> {
@@ -229,7 +262,7 @@ impl Identity {
     }
 
     pub fn save(&self) -> io::Result<()> {
-        self.save_to(&identity_file())
+        self.save_to(&self.file)
     }
 
     fn save_to(&self, file: &Path) -> io::Result<()> {
@@ -312,8 +345,13 @@ mod tests {
         let key = Key::from_secret([7; 32]);
         // Also without a name, or they'd be asked again.
         for character in [character, Character::default()] {
-            let identity =
-                Identity { key: key.clone(), was: PlayerId(7), address: String::new(), character: Some(character) };
+            let identity = Identity {
+                key: key.clone(),
+                was: PlayerId(7),
+                address: String::new(),
+                character: Some(character),
+                file: file.clone(),
+            };
             identity.save_to(&file).unwrap();
             assert_eq!(Identity::load_from(&file), identity);
         }
@@ -325,7 +363,9 @@ mod tests {
         let file = std::env::temp_dir().join(format!("taiga-settings-{}.txt", std::process::id()));
         assert_eq!(Settings::load(&file), Settings::default());
         let mut settings = Settings::default();
-        Setting::ALL.into_iter().for_each(|s| settings.set_part(s, if s.is_switch() { 1.0 } else { 0.3 }));
+        Setting::ALL
+            .into_iter()
+            .for_each(|s| if s.is_switch() { settings.switch(s) } else { settings.set_part(s, 0.3) });
         assert_ne!(settings, Settings::default());
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);

@@ -1,10 +1,10 @@
-use crate::TICK;
 use crate::animals::{KILLED_BY_BEAR, KILLED_BY_WOLVES};
 use crate::bees::STUNG;
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::spiders::KILLED_BY_SPIDER;
+use crate::{Item, TICK};
 use serde::{Deserialize, Serialize};
 
 /// Without clothes, the player warms up when it feels warmer than this, and gets colder when it doesn't.
@@ -26,8 +26,11 @@ pub(crate) const BURNED: &str = "You burned to death.";
 pub(crate) const CHOKED: &str = "You choked on smoke.";
 pub(crate) const SUFFOCATED: &str = "You suffocated.";
 pub(crate) const FELL: &str = "You fell to your death.";
+pub(crate) const CRASHED: &str = "You skied into something.";
 pub(crate) const CRUSHED: &str = "You were crushed.";
 pub(crate) const STARVED: &str = "You starved.";
+/// Only animals do.
+pub(crate) const AGED: &str = "You died of old age.";
 
 /// What the player died of, from a save or a server. If it's no longer in the game, they froze.
 pub(crate) fn death_named(death: &str) -> &'static str {
@@ -41,7 +44,7 @@ pub(crate) fn death_named(death: &str) -> &'static str {
         KILLED_BY_OWN,
         STUNG,
     ];
-    let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRUSHED].into_iter().chain(attacked);
+    let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRASHED, CRUSHED].into_iter().chain(attacked);
     deaths.into_iter().find(|d| *d == death).unwrap_or(FROZE)
 }
 
@@ -54,10 +57,17 @@ const SMOKE_HURTS: f32 = 2.0;
 /// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
 pub(crate) const SAFE_FALL: f32 = 4.0;
 const FALL_HURTS: f32 = 7.0;
+/// The same as `SAFE_FALL` for a crash.
+const SAFE_CRASH: f32 = 1.0;
 
 /// How much health a fall takes, from how many blocks: or that would end as fast as this one, if water or snow broke it.
 pub(crate) fn fall_damage(fell: f32) -> f32 {
     (fell - SAFE_FALL).max(0.0) * FALL_HURTS
+}
+
+/// The same of being stopped by something in the way as hard as after such a fall. No legs soften that.
+pub(crate) fn crash_damage(crashed: f32) -> f32 {
+    (crashed - SAFE_CRASH).max(0.0) * FALL_HURTS
 }
 
 /// What hurts anyone who's in a fire, has their head in a block, or breathes smoke: how much health each takes, per second,
@@ -99,6 +109,11 @@ pub fn warming_in_water(water: f32) -> f32 {
 }
 
 impl Vitals {
+    /// Whether something to eat or drink does them any good now.
+    pub(crate) fn have_use_for(&self, item: Item) -> bool {
+        if item.heals().is_some() { self.health < 100.0 } else { self.food < 99.0 }
+    }
+
     /// How much fuller so many kcal make a player, in percent.
     pub(crate) fn filled_by(kcal: f32) -> f32 {
         kcal / FULL * 100.0
@@ -133,6 +148,13 @@ impl Vitals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Cure, Meat, Piece};
+
+    #[test]
+    fn no_piece_of_meat_is_more_than_a_player_can_eat() {
+        let most = Meat::Game(Piece::Large).food(Cure::Roast);
+        assert!(Vitals::filled_by(most) < 60.0);
+    }
 
     #[test]
     fn farther_falls_hurt_more_and_kill() {

@@ -4,8 +4,9 @@ use crate::background;
 use crate::by_chunk::ByChunk;
 use crate::changes::{Log, LogReader};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
-use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, Stored, gone};
+use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, gone};
 use crate::cover::{self, Cover};
+use crate::crops::Tilled;
 use crate::currents::{Borders, Within};
 use crate::footing::Footing;
 use crate::forage::Forage;
@@ -13,7 +14,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Far, Ground, Water};
 use crate::ice::Melting;
-use crate::land::{Land, LandNews, Made, Surveyed};
+use crate::land::{Land, LandNews, Made};
 use crate::places::{PlaceSet, Places};
 use crate::saplings::Growing;
 use crate::skies::Skies;
@@ -25,6 +26,8 @@ use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::sync::Arc;
+use taiga_chunks::START;
+use taiga_chunks::restored::Restored;
 
 /// The chunks that someone can see, and what's known of them. Those around the players are loaded. All others there are, are
 /// only in the world's file: see `let_go` and `fetch`. A world that isn't saved has all of them here.
@@ -98,6 +101,7 @@ pub struct World {
     pub(crate) bodies: Vec<Point>,
     /// Where there are axles and wheels in loaded chunks.
     pub(crate) turners: Turners,
+    pub(crate) tilled: Tilled,
     /// Where there are beds for animals in loaded chunks: see `beds`.
     pub(crate) animal_beds: PlaceSet<IVec3>,
     /// What animals ate.
@@ -177,6 +181,7 @@ const _: fn(World) = |world| {
         tended: _,
         bodies: _,
         turners: _,
+        tilled: _,
         animal_beds: _,
         covering: _,
     } = world;
@@ -223,9 +228,6 @@ const SURVEYS: usize = 2;
 const WIDE: usize = 15;
 const WIDE_REACH: i32 = 3;
 
-/// The column where new players start, in every new world.
-pub(crate) const START: IVec2 = IVec2::ZERO;
-
 /// When this many were let go of in one go, as after someone went far away, their memory is given back to the system. Not when
 /// someone walks on: others take it then, and those who hold on to memory may have to wait while it's given back.
 const MANY_CHUNKS: usize = 20_000;
@@ -245,23 +247,6 @@ impl Left {
         }
         std::mem::take(&mut self.0) >= MANY_CHUNKS
     }
-}
-
-/// A chunk from a save, with all that's kept by chunk, ready to be put where it is. Several can be made at once.
-pub(crate) struct Restored {
-    pub blocks: Stored,
-    /// Unless that's known.
-    pub surveyed: Option<Surveyed>,
-    pub has_work: bool,
-    pub trees: Vec<Growing>,
-    pub tended: Option<i64>,
-    pub stripped: PlaceSet<IVec3>,
-    pub snowed: Option<f64>,
-    pub borders: Borders,
-    pub currents: Within,
-    pub waters: Option<Vec<Water>>,
-    pub buried: Places<IVec3, u8>,
-    pub fills: Places<IVec3, u8>,
 }
 
 impl World {
@@ -320,6 +305,7 @@ impl World {
             tended: ByChunk::default(),
             bodies: Vec::new(),
             turners: Turners::default(),
+            tilled: Tilled::default(),
             animal_beds: PlaceSet::default(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
@@ -364,7 +350,9 @@ impl World {
         for pos in self.unsurveyed.iter().copied().take(most).collect::<Vec<_>>() {
             self.unsurveyed.remove(&pos);
             if let Some(chunk) = self.known_chunk(pos) {
-                self.land.resurvey(pos, &chunk, self.trees_in_chunk(pos));
+                if let Some(survey) = self.land.resurvey(pos, &chunk, self.trees_in_chunk(pos)) {
+                    self.chunks.atlas.put(pos, &survey.cells());
+                }
             }
         }
     }
@@ -483,11 +471,16 @@ impl World {
     pub(crate) fn set_snow(&mut self, p: IVec3, block: Block) {
         // It may have been snow that kept water out.
         self.touch_water(p, self.at(p), block);
+        let was_floor = self.at(p) == Some(Block::Snow) && !block.is_level();
         self.bury(p, 0);
         self.put(p, block);
         self.unsettle(p);
         self.drop_grass_top(p);
         self.lower_sticks(p);
+        // Deep snow holds up what needs a floor, until it melts.
+        if was_floor && self.at(p + IVec3::Y).is_some_and(Block::needs_floor) {
+            self.loosen(p + IVec3::Y);
+        }
     }
 
     /// A chunk as it is now, loaded or not. It takes a moment to unpack one that isn't, or to read it.
@@ -504,6 +497,7 @@ impl World {
     pub(crate) fn put(&mut self, p: IVec3, block: Block) {
         if let Some(before) = self.at(p) {
             self.turners.change(p, before, block);
+            self.tilled.change(p, before, block);
             self.change_animal_bed(p, before, block);
             if is_bed_head(before) && !is_bed_head(block) {
                 self.beds_gone.push(p);
@@ -572,7 +566,7 @@ impl World {
         self.snowed.share(pos, restored.snowed.map(Arc::new));
         self.borders.share(pos, Some(Arc::new(restored.borders)));
         self.currents.share(pos, Some(Arc::new(restored.currents)));
-        self.waters.share(pos, restored.waters.map(Arc::new));
+        self.waters.share(pos, crate::save::waters(&restored.waters).map(Arc::new));
         let Restored { stripped, buried, fills, .. } = restored;
         self.forage.stripped.share(pos, (!stripped.is_empty()).then(|| Arc::new(stripped)));
         self.buried.share(pos, (!buried.is_empty()).then(|| Arc::new(buried)));
@@ -659,8 +653,9 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 18] = [
+        let kept: [&mut dyn ChunkListener; 19] = [
             &mut self.turners,
+            &mut self.tilled,
             &mut self.animal_beds,
             &mut self.windswept,
             &mut self.unslid,
@@ -687,6 +682,7 @@ impl World {
         self.turnover += 1;
         if let Some(chunk) = self.chunks.get(&pos).cloned() {
             self.turners.find_in(pos, &chunk);
+            self.tilled.find_in(pos, &chunk);
             self.find_animal_beds(pos, &chunk);
         }
     }
@@ -775,6 +771,7 @@ impl World {
         wanted.into_iter().for_each(|pos| self.load_chunk(pos));
         self.tell_of_chunks();
         self.survey(SURVEYS);
+        self.chunks.atlas.go_on();
         self.catch_up_near(centers);
         self.grow_near(centers);
         if self.chunks.move_to(centers) {

@@ -77,7 +77,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
                         let on = |p: Vec3| place(at + (p - Vec3::new(0.5, 0.0, 0.5)) * CRATE_SIZE);
                         crate_or_chest(&mut out, loaded.block(), lit, on);
                         if let Some(stored) = &loaded.stored {
-                            crates::fill(&mut out, stored, lit, on);
+                            crates::fill(&mut out, stored, loaded.block().capacity(), lit, on);
                         }
                     }
                     None => {}

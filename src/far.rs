@@ -327,7 +327,7 @@ impl Cell {
         let (x, z) = (x + width / 2, z + width / 2);
         if trees
             && let Some(tree) = land.tree(x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL))
-            && tree.height >= FULL_GROWN
+            && tree.shows_afar()
             && let Some(color) = leaves(tree.species)
         {
             let ground = (tree.y + 1) as f32;
@@ -491,6 +491,10 @@ fn mesh(land: &Land, tile: TilePos) -> Mesh {
         for tree in (tx..tx + CELLS).flat_map(|x| (tz..tz + CELLS).filter_map(move |z| land.tree(x, z))) {
             let base = Vec3::new(tree.x as f32 + 0.5, (tree.y + 1) as f32, tree.z as f32 + 0.5);
             let height = tree.height as f32;
+            // A thick trunk isn't in the middle of a block.
+            let stems = tree.stems().map(|(x, z, _)| Vec3::new(x as f32 + 0.5, base.y, z as f32 + 0.5));
+            let stems: Vec<_> = stems.collect();
+            let base = stems.iter().sum::<Vec3>() / stems.len() as f32;
             let mut tier = |radius: f32, from: f32, to: f32, color: [u8; 4]| {
                 let side = Vec3::new(radius, 0.0, radius);
                 let (min, max) = (base + Vec3::Y * from - side, base + Vec3::Y * to + side);
@@ -516,6 +520,22 @@ fn mesh(land: &Land, tile: TilePos) -> Mesh {
                     tier(0.5, height - 4.5, height - 4.0, bark);
                     tier(2.0, height - 4.0, height - 1.0, leaves);
                     tier(1.2, height - 1.0, height + 2.0, leaves);
+                }
+                Species::GiantPine => {
+                    tier(1.0, 0.0, height - 2.0, bark);
+                    tier(3.4, height * 0.5, height * 0.5 + 2.0, leaves);
+                    tier(4.6, height * 0.5 + 4.0, height * 0.5 + 6.5, leaves);
+                    tier(4.0, height - 4.0, height + 0.5, leaves);
+                    tier(2.2, height + 0.5, height + 2.5, leaves);
+                }
+                Species::GiantLarch => {
+                    tier(1.0, 0.0, height * 0.7, bark);
+                    // With gaps, as between its limbs.
+                    for (from, radius) in [(0.27, 4.2), (0.39, 3.8), (0.51, 3.2), (0.63, 2.5), (0.75, 1.8)] {
+                        tier(radius, height * from, height * (from + 0.07), leaves);
+                    }
+                    tier(1.0, height * 0.7, height * 0.92, leaves);
+                    tier(0.5, height * 0.92, height + 1.0, leaves);
                 }
                 Species::YoungSpruce | Species::BogSpruce => {
                     tier(1.0, 0.0, height * 0.6, leaves);
@@ -631,9 +651,6 @@ fn layers(top: f32, bottom: f32, thick: f32, rock: &Rock) -> Vec<(f32, f32, Bloc
     }
     layers
 }
-
-/// Trees that are shorter than this don't show from very far away.
-pub const FULL_GROWN: i32 = 8;
 
 /// The color of a tree's leaves, if it has any.
 pub fn leaves(species: Species) -> Option<[u8; 4]> {

@@ -160,7 +160,7 @@ fn fate(food: Food, goes: &[Vec<bool>], share: f32, grows: &[f32; YEAR_DAYS]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::climate::latitude_warmth;
+    use crate::latitude::latitude_warmth;
     use crate::{Sim, chunk::ChunkPos};
 
     /// A year in which something only goes in one step.

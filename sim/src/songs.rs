@@ -8,8 +8,9 @@
 //!   whoever it is from where they're safe.
 //! - Those that live near each other sing alike. Over the land and the years, how they do changes bit by bit.
 
-use crate::animals::{Animal, Kind, Random};
+use crate::animals::{Animal, Kind};
 use crate::climate::{YEAR, daylight, hour, season};
+use crate::noise::Random;
 use crate::noise::{hash01, noise_over, place_hash, smoothstep};
 use crate::senses::{Creature, WALK_NOISE};
 use crate::{DAY, Material, Point, Season, Sim, Sound, TICK};

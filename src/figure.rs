@@ -2,13 +2,15 @@
 
 use crate::light::Level;
 use crate::mesh::{Lit, Vertex, add_box};
-use crate::textures::{self, FUR, LINEN, TANNED, WARM_FUR};
+use crate::textures::{self, FUR, LINEN, PALE_GLOW, TANNED, WARM_FUR, WOOLEN};
 use glam::Vec3;
 use taiga_sim::character::{Beard, Hair};
-use taiga_sim::{ARMOR, CLOTHES, Character, FUR_CLOTHES, Inventory, Item, LINEN_CLOTHES};
+use taiga_sim::{ARMOR, Block, CLOTHES, Character, FUR_CLOTHES, Inventory, Item, LINEN_CLOTHES, Metal, WOOL_CLOTHES};
 
 /// How high the middle is, in blocks.
 const MIDDLE: f32 = 0.92;
+/// How thick skis are, in blocks, which are under where the feet are.
+pub const SKI: f32 = 0.05;
 const OUTDOORS: Lit = Lit { shade: 1.0, level: Level::OUTDOORS };
 
 /// What moves as one. The sides are those of the player: the right one is at less x.
@@ -20,15 +22,20 @@ pub enum Limb {
     LeftArm,
     RightLeg,
     LeftLeg,
+    /// They stay level, under the feet.
+    RightSki,
+    LeftSki,
 }
 
 const LEGS: [Limb; 2] = [Limb::LeftLeg, Limb::RightLeg];
+const SKIS: [Limb; 2] = [Limb::LeftSki, Limb::RightSki];
 const ARMS: [Limb; 2] = [Limb::LeftArm, Limb::RightArm];
 
 /// Four vertices per face, around the middle, facing z. Boxes don't overlap, so that they can be sorted by depth.
 pub fn faces(character: &Character, inventory: &Inventory) -> Vec<Vertex> {
     let mut out = Vec::new();
     paint(&mut out, character, inventory, OUTDOORS, |_, p| p - Vec3::Y * MIDDLE);
+    paint_skis(&mut out, inventory, OUTDOORS, |_, p| p - Vec3::Y * MIDDLE);
     out
 }
 
@@ -48,6 +55,7 @@ pub fn paint(
 pub fn worn(inventory: &Inventory, i: usize) -> Option<u16> {
     match () {
         _ if inventory.wears(FUR_CLOTHES[i]) => Some(WARM_FUR),
+        _ if inventory.wears(WOOL_CLOTHES[i]) => Some(WOOLEN),
         _ if inventory.wears(CLOTHES[i]) => Some(TANNED),
         _ if inventory.wears(LINEN_CLOTHES[i]) => Some(LINEN),
         _ => None,
@@ -65,8 +73,8 @@ pub fn paint_body(
     let shirt = textures::cloth(character.shirt);
     let (mitten, cuff, dark) = (FUR[0], FUR[3], FUR[4]);
     let mut add = |limb: Limb, min: [f32; 3], max: [f32; 3], layer: u16| {
-        // So that pieces of the same leather, fur or linen can be told apart.
-        let shade = if [TANNED, WARM_FUR, LINEN].contains(&layer) && max[1] < 0.8 { 0.75 } else { 1.0 };
+        // So that pieces of the same leather, fur, wool or linen can be told apart.
+        let shade = if [TANNED, WARM_FUR, WOOLEN, LINEN].contains(&layer) && max[1] < 0.8 { 0.75 } else { 1.0 };
         add_box(out, min.into(), max.into(), layer, lit.times(shade), |p| place(limb, p));
     };
     // Both sides of something, from how far out to how far out.
@@ -116,6 +124,21 @@ pub fn paint_body(
     }
 }
 
+/// The skis that they wear, if they do.
+pub fn paint_skis(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl Fn(Limb, Vec3) -> Vec3) {
+    if !inventory.wears(Item::Skis) {
+        return;
+    }
+    let wood = textures::layer(Block::Planks, 0);
+    for (limb, middle) in SKIS.into_iter().zip([0.14, -0.14]) {
+        // The tips bend up.
+        for (from, to, up) in [(-0.6, 0.75, 0.0), (0.75, 0.85, 0.03), (0.85, 0.93, 0.07)] {
+            let (min, max) = (Vec3::new(middle - 0.06, up - SKI, from), Vec3::new(middle + 0.06, up, to));
+            add_box(out, min, max, wood, lit, |p| place(limb, p));
+        }
+    }
+}
+
 fn paint_head(
     out: &mut Vec<Vertex>,
     character: &Character,
@@ -125,9 +148,15 @@ fn paint_head(
 ) {
     let (cuff, hair) = (FUR[3], textures::hair(character.hair_color));
     let mut add = |min: [f32; 3], max: [f32; 3], layer| add_box(out, min.into(), max.into(), layer, lit, &place);
-    let hat = worn(inventory, 0);
+    let helmet = inventory.wears(Item::MinersHelmet).then(|| textures::metal(Metal::Iron));
+    let hat = worn(inventory, 0).or(helmet);
     add([-0.2, 1.38, -0.2], [0.2, if hat.is_some() { 1.66 } else { 1.7 }, 0.2], textures::skin(character.skin));
-    if let Some(hat) = hat {
+    if let Some(iron) = helmet {
+        // A brim, the top, and the lamp in front.
+        add([-0.27, 1.66, -0.27], [0.27, 1.7, 0.29], iron);
+        add([-0.23, 1.7, -0.23], [0.23, 1.86, 0.23], iron);
+        add([-0.08, 1.71, 0.23], [0.08, 1.83, 0.27], FUR[4]);
+    } else if let Some(hat) = hat {
         add([-0.24, 1.66, -0.24], [0.24, 1.72, 0.24], cuff);
         add([-0.24, 1.72, -0.24], [0.24, 1.88, 0.24], hat);
         // Over the ears.
@@ -169,6 +198,10 @@ fn paint_head(
             add([-0.13, 1.18, 0.235], [0.13, 1.45, 0.275], hair);
         }
     }
+    if helmet.is_some() {
+        let glow = Lit { shade: 1.0, level: Level::PALE };
+        add_box(out, Vec3::new(-0.055, 1.735, 0.27), Vec3::new(0.055, 1.805, 0.285), PALE_GLOW, glow, &place);
+    }
 }
 
 /// The eyes, which go on top of all that.
@@ -193,12 +226,14 @@ mod tests {
 
     #[test]
     fn the_player_does_not_flicker() {
-        let sets = [CLOTHES, FUR_CLOTHES, LINEN_CLOTHES];
-        for (worn, set) in (0..32).flat_map(|worn| sets.map(|set| (worn, set))) {
+        let miner = [Item::MinersHelmet, CLOTHES[1], CLOTHES[2], CLOTHES[3]];
+        let sets = [CLOTHES, FUR_CLOTHES, WOOL_CLOTHES, LINEN_CLOTHES, miner];
+        for (worn, set) in (0..64).flat_map(|worn| sets.map(|set| (worn, set))) {
             let mut inventory = Inventory::default();
             let [hat, coat, trousers, boots] = set;
-            let pieces = [hat, coat, trousers, boots, Item::Armor(taiga_sim::Metal::Iron)];
-            for item in (0..5).filter(|i| worn >> i & 1 > 0).map(|i| pieces[i]) {
+            let pieces = [hat, coat, trousers, boots, Item::Armor(taiga_sim::Metal::Iron), Item::Skis];
+            // Skis and boots go in the same place.
+            for item in (0..6).filter(|i| worn >> i & 1 > 0 && !(*i == 3 && worn >> 5 > 0)).map(|i| pieces[i]) {
                 inventory.add(item, 1);
                 inventory.send_across(0);
                 assert!(inventory.wears(item));

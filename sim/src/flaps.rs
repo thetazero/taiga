@@ -1,7 +1,7 @@
 //! Animal flaps: holes in a wall with strips of hide in them. They keep air, light and water out like a door does. Animals
 //! that fit through get in and out by themselves, whoever they are: geese, but also what eats them. Nobody opens one.
 
-use crate::{Animal, Block};
+use crate::Animal;
 
 /// The widest and the highest that gets through, in blocks: a goose, and a wolf.
 const FITS: (f32, f32) = (0.6, 0.9);
@@ -9,12 +9,6 @@ const FITS: (f32, f32) = (0.6, 0.9);
 /// Whether what's this wide and high does.
 fn fits((width, height): (f32, f32)) -> bool {
     width <= FITS.0 && height <= FITS.1
-}
-
-impl Block {
-    pub fn is_flap(self) -> bool {
-        self.in_spruce() == Block::Flap
-    }
 }
 
 impl Animal {
@@ -26,6 +20,7 @@ impl Animal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Block;
     use crate::animals::Kind;
     use crate::body::cells_between;
     use crate::made;
@@ -38,7 +33,9 @@ mod tests {
         for kind in [Kind::Goose, Kind::Wolf, Kind::Beaver, Kind::Hare, Kind::Rat] {
             assert!(fits(kind.size()), "{kind:?}");
         }
-        for kind in [Kind::Deer, Kind::Bear, Kind::IceDragon, Kind::CaveSpider, Kind::Beetle, Kind::FrostWalker] {
+        for kind in
+            [Kind::Deer, Kind::Sheep, Kind::Bear, Kind::IceDragon, Kind::CaveSpider, Kind::Beetle, Kind::FrostWalker]
+        {
             assert!(!fits(kind.size()), "{kind:?}");
         }
     }

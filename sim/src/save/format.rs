@@ -1,74 +1,13 @@
 //! What's in a save, as it's written. See the top of `save` before changing anything here.
 
 use super::Save;
-use crate::Block;
-use crate::chunk::in_chunk;
-use crate::chunk_manager::{Packed, Stored as Kept};
 use crate::dark::Hole;
 use glam::{DVec2, DVec3, IVec2, IVec3, Vec3};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
-use std::sync::Arc;
 
-/// Of a block, an item, a kind of animal and so on.
-pub type Name = Cow<'static, str>;
+pub use taiga_chunks::saved::*;
 
-/// How hard to compress it. More hardly makes it any smaller.
-const LEVEL: i32 = 3;
-
-pub(crate) fn to_bytes(saved: &impl Serialize) -> Result<Vec<u8>, String> {
-    let bytes = rmp_serde::to_vec_named(saved).map_err(|error| error.to_string())?;
-    zstd::encode_all(&bytes[..], LEVEL).map_err(|error| error.to_string())
-}
-
-pub(crate) fn from_bytes<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
-    let bytes = zstd::decode_all(bytes).map_err(|error| error.to_string())?;
-    rmp_serde::from_slice(&bytes).map_err(|error| error.to_string())
-}
-
-/// Many bytes take as little room as they do, unlike a list of numbers.
-pub(super) mod bytes {
-    use serde::de::{Deserializer, Error, Visitor};
-
-    pub fn serialize<S: serde::Serializer>(bytes: &[u8], to: S) -> Result<S::Ok, S::Error> {
-        to.serialize_bytes(bytes)
-    }
-
-    pub fn deserialize<'a, D: Deserializer<'a>>(from: D) -> Result<Vec<u8>, D::Error> {
-        struct Bytes;
-        impl Visitor<'_> for Bytes {
-            type Value = Vec<u8>;
-
-            fn expecting(&self, to: &mut std::fmt::Formatter) -> std::fmt::Result {
-                to.write_str("bytes")
-            }
-
-            fn visit_bytes<E: Error>(self, bytes: &[u8]) -> Result<Vec<u8>, E> {
-                Ok(bytes.into())
-            }
-
-            fn visit_byte_buf<E: Error>(self, bytes: Vec<u8>) -> Result<Vec<u8>, E> {
-                Ok(bytes)
-            }
-        }
-        from.deserialize_byte_buf(Bytes)
-    }
-}
-
-macro_rules! saved {
-    ($($(#[$about:meta])* $name:ident { $($(#[$field_about:meta])* $field:ident: $kind:ty,)* })*) => {$(
-        $(#[$about])*
-        #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
-        // What an older save doesn't have.
-        #[serde(default)]
-        pub struct $name {
-            $($(#[$field_about])* pub $field: $kind,)*
-        }
-    )*};
-}
-
-saved! {
+taiga_chunks::saved! {
     /// What's shown of a world before it's loaded.
     Summary {
         day: u32,
@@ -92,64 +31,14 @@ saved! {
     /// The snow and ice all over the world, as `cover` has it.
     SavedCover { until: Vec<i64>, numbers: Vec<f32>, }
 
-    /// A chunk. Places in it are by `within`. Numbers are saved the same however big their type is, so that one can be made
-    /// bigger.
-    Chunk {
-        /// All of its blocks, with their names, and the levels of its water: as `land::pack`, compressed. It's the same in
-        /// memory, so it needn't be unpacked to be saved, or packed after it's read.
-        #[serde(with = "bytes")]
-        blocks: Vec<u8>,
-        /// The columns of big lakes.
-        lakes: Vec<u16>,
-        /// When it last had the snow it should have, unless it's in `State::caught_up`.
-        snowed: Option<f64>,
-        waters: Vec<Water>,
-        buried: Vec<(u32, u8)>,
-        /// See `water::kept`: how full it is, and what's around the block there.
-        fills: Vec<(u32, u8)>,
-        /// Whether water is around blocks in it. It wasn't in older versions of the game.
-        soaks: bool,
-        /// Where water goes over its borders.
-        borders: Vec<Crossing>,
-        /// As `currents::Within`.
-        currents: Vec<(u8, [i8; 2])>,
-        /// Trees without bark.
-        stripped: Vec<u32>,
-        /// All trees, and saplings.
-        growing: Vec<Growing>,
-        /// When its trees were last brought up to date, in steps of half a day.
-        trees_at: Option<i64>,
-        /// The ways into caves with their mouth in it.
-        dens: Vec<Vec<IVec3>>,
-    }
-
-    /// What a chunk looks like from afar, as `land::Surveyed`: it's made from the chunk, and read without it.
-    Far {
-        names: Vec<Name>,
-        /// By column, as `land::Column`. Blocks are by their number in `names`.
-        ys: Vec<u16>,
-        tops: Vec<u16>,
-        grounds: Vec<u16>,
-        levels: Vec<u16>,
-        trees: Vec<FarTree>,
-        springs: Vec<(u32, u16)>,
-        rock: Vec<Vec<(u16, u16)>>,
-        dens: Vec<Vec<IVec3>>,
-    }
-    FarTree { ground: u32, species: Name, height: i32, }
-
-    /// For so many columns in a row.
-    Water { columns: u16, top: f32, bottom: f32, ice: f32, warm: f32, }
-    /// Over a border, by its number, how far along that, at what y, and how much comes in.
-    Crossing { side: u8, along: u8, y: i32, flow: f32, }
-    Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, most: i32, }
-
     /// All but the chunks.
     State {
         version: u32,
         seed: u32,
         hardcore: bool,
         cheats: bool,
+        /// Older saves don't say, and have none.
+        advancements: bool,
         time: f64,
         pos: DVec3,
         yaw: f32,
@@ -168,15 +57,22 @@ saved! {
         bed: Option<IVec3>,
         /// The one they sit in.
         chair: Option<IVec3>,
+        /// The `Life::id` of the animal that they ride.
+        rides: Option<u32>,
         inventory: Slots,
         selected: u32,
         /// Where new players start.
         start: Option<IVec2>,
         ecology_time: Option<f64>,
+        /// What they're called, for others who see what they marked. Older saves don't say.
+        called: String,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
         /// Older saves don't say.
         times_died: Option<u32>,
+        stats: Vec<Counted>,
+        treks: Vec<DVec3>,
+        earned: Vec<String>,
         fires: Vec<Fire>,
         engines: Vec<Engine>,
         torches: Vec<Torch>,
@@ -244,17 +140,25 @@ saved! {
         bed: Option<IVec3>,
         inventory: Slots,
         selected: u32,
+        /// What they're called, for others who see what they marked. Older saves don't say.
+        called: String,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
         /// Older saves don't say.
         times_died: Option<u32>,
+        stats: Vec<Counted>,
+        treks: Vec<DVec3>,
+        earned: Vec<String>,
     }
+
+    /// How much there is of a stat. `of` is empty if it isn't counted by anything.
+    Counted { stat: Name, of: Name, count: f64, }
 
     Slots { slots: Vec<Slot>, old: Vec<OldFood>, }
     Slot { slot: u32, item: Name, count: u32, worn: u32, bait: Option<OldFood>, }
     /// Or bait on a fishing rod, which may be fresh.
     OldFood { item: Name, rot: f32, count: u32, }
-    Waypoint { at: IVec2, sign: Name, name: String, }
+    Waypoint { at: IVec2, sign: Name, name: String, public: bool, }
     Fire { at: IVec3, fuel: f32, }
     Engine { at: IVec3, way: IVec3, fuel: f32, }
     Torch { at: IVec3, kind: Name, left: f32, lit: bool, }
@@ -285,6 +189,7 @@ saved! {
         temperature: f32,
         /// Whether it hasn't cooled since it was.
         from_ore: bool,
+        smelted: u32,
     }
     Batch { rot: f32, count: u32, }
     Chest { at: IVec3, items: Slots, room: Option<f32>, }
@@ -296,7 +201,8 @@ saved! {
     Loaded { stored: Option<Stored>, chest: Option<Slots>, room: Option<f32>, planks: Option<Name>, }
     /// `kind` is what it's carried as. `coupled` is whether
     /// its front and its back are, and `fuel` what's in its engine, if it has one. `pulled` is by who's in
-    /// `State::player`, and `puller` the `id` of the animal that does, if it isn't 0. `ridden` is by that player too.
+    /// `State::player`, and `team` the `id`s of the animals that do. Older saves have one of those at most, in `puller`, if
+    /// it isn't 0. `ridden` is by that player too. `seat` is whether there's one on it.
     Sled {
         pos: DVec3,
         yaw: f32,
@@ -306,7 +212,9 @@ saved! {
         rolling: Vec3,
         pulled: bool,
         puller: u32,
+        team: Vec<u32>,
         ridden: bool,
+        seat: bool,
         crates: Vec<Option<Loaded>>,
     }
     Boat {
@@ -321,7 +229,12 @@ saved! {
     /// A seat or a crate.
     Fitting { seat: bool, loaded: Option<Loaded>, }
     Dropped { item: Name, rot: f32, count: u32, pos: DVec3, age: f32, worn: u32, points: Option<Vec3>, }
-    Heat { section: IVec3, temperatures: Vec<u32>, }
+    Heat {
+        section: IVec3,
+        temperatures: Vec<u32>,
+        /// How much of those is because of rooms and fires. Empty in older saves.
+        extra: Vec<i32>,
+    }
 
     /// In a room, with the cells of that, those where the smoke is, and how many blocks of air of it there are.
     Smoke { room: Vec<IVec3>, smoky: Vec<IVec3>, amount: f32, }
@@ -365,6 +278,8 @@ saved! {
         rules: u64,
         /// The chunks that were yet to be looked at for where animals can go, by `regions::index`.
         looks: Vec<u32>,
+        /// Whether the land only feeds half as many as it did in older versions of the game: see `Sim::halve_animals`.
+        halved: bool,
     }
     /// The regions in one of the squares that the world is split into, and where animals can go there. Chunks are by their
     /// place in it: in rows from the north.
@@ -410,6 +325,8 @@ saved! {
         loaded: Vec<f32>,
         full: Vec<f32>,
         loaded_full: Vec<f32>,
+        /// How many blocks of branches beavers banked there, also on the piles that were loaded. Older saves don't say.
+        bank: Option<f32>,
     }
     /// It goes through the regions with these chunks, and is around `spot`.
     SavedHerd { kind: Name, tag: u32, size: f32, route: Vec<u32>, along: u32, spot: Option<u32>, }
@@ -420,18 +337,16 @@ saved! {
     SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, life: Life,
         /// Where a dragon lives, and the kind of animal that it has in its claws.
         lair: Option<DVec3>, prey: Option<Name>, }
-    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32,
+    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, shorn: f32, saddled: bool, hearts: f32,
         /// Saves from before animals had to wait until they have young again don't have it.
         rested: Option<f32>, }
     Burrow { kind: Name, way: Vec<IVec3>,
         /// Older saves don't say. A cave must not cave in, so any den of a bear is taken for one then.
         cave: Option<bool>, tunnel: bool, }
     Lodge { middle: IVec3, out: IVec3,
-        /// Only of older saves: how many blocks of branches it has, how many of them are in the world, if it's there at all,
-        /// which they may not say, and whether it was yet to be put there, or changed.
-        pile: f32, shown: Option<(u32, u32)>, outdated: bool,
-        /// How much of the top block of its pile is eaten.
-        eaten: Option<f32>,
+        /// Only of older saves: how many blocks of its pile were in the world, if it was there at all, and whether it was yet to
+        /// be put there.
+        shown: Option<(u32, u32)>, outdated: bool,
         /// Whether they're still building it.
         unfinished: bool,
         /// When its land was last loaded, unless it was as this was saved.
@@ -448,24 +363,6 @@ saved! {
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
     /// That isn't on water.
     Ice { at: IVec3, heat: f32, until: f64, }
-}
-
-impl Chunk {
-    fn unpacked(&self) -> Option<Arc<crate::chunk::Chunk>> {
-        Some(Kept::Packed(Arc::new(Packed::of_saved(&self.blocks, &self.lakes, |_| {})?)).chunk())
-    }
-
-    /// The name of the block that's somewhere, if it's saved.
-    pub fn block(&self, p: IVec3) -> Option<&'static str> {
-        Some(self.unpacked()?.at(p).name())
-    }
-
-    pub fn set_block(&mut self, p: IVec3, name: &'static str) {
-        let mut blocks = self.unpacked().expect("it has blocks");
-        let (x, z) = in_chunk(p.x, p.z);
-        Arc::make_mut(&mut blocks).set(x, p.y, z, Block::named(name).expect("there's such a block"));
-        (self.blocks, self.lakes) = Kept::Whole(blocks).to_saved();
-    }
 }
 
 impl Save {

@@ -2999,9 +2999,35 @@ dependencies = [
  "half",
  "png",
  "pollster",
+ "taiga-say",
  "taiga-sim",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "taiga-chunks"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "postcard",
+ "redb",
+ "rmp-serde",
+ "serde",
+ "taiga-matter",
+ "taiga-metrics",
+ "taiga-say",
+ "taiga-worldgen",
+ "zstd",
+]
+
+[[package]]
+name = "taiga-climate"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "taiga-matter",
 ]
 
 [[package]]
@@ -3019,16 +3045,30 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "taiga-say",
  "tar",
  "ureq",
  "wgpu",
+ "windows",
  "winit",
  "winresource",
  "zip",
 ]
 
 [[package]]
+name = "taiga-matter"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+]
+
+[[package]]
 name = "taiga-metrics"
+version = "0.1.0"
+
+[[package]]
+name = "taiga-say"
 version = "0.1.0"
 
 [[package]]
@@ -3038,6 +3078,7 @@ dependencies = [
  "ctrlc",
  "serde",
  "serde_json",
+ "taiga-say",
  "taiga-sim",
 ]
 
@@ -3056,9 +3097,22 @@ dependencies = [
  "serde_json",
  "sha2",
  "socket2",
+ "taiga-chunks",
+ "taiga-climate",
+ "taiga-matter",
  "taiga-metrics",
- "thread-priority",
+ "taiga-say",
  "zstd",
+]
+
+[[package]]
+name = "taiga-worldgen"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "taiga-matter",
+ "thread-priority",
 ]
 
 [[package]]

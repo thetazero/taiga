@@ -3,8 +3,8 @@
 use crate::common::{self, click, hold_slot};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::sleds::{Loaded, Puller};
-use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim, Sled, Vessel};
+use taiga_sim::sleds::{Loaded, Puller, SledKind};
+use taiga_sim::{Action, Animal, Block, DAY, Input, Item, Player, Point, Sim, Sled, Vessel};
 
 /// How many fit on one.
 const CRATES: usize = 4;
@@ -95,18 +95,19 @@ fn take_rope(sim: &mut Sim) {
 }
 
 #[test]
-fn full_crates_are_loaded_and_unloaded() {
-    let (mut sim, middle) = flat(Some(Block::of_snow(2)));
+fn a_full_crate_breaks_as_it_is_taken_off() {
+    let (mut sim, _) = flat(Some(Block::of_snow(2)));
     place(&mut sim);
-    let p = middle + IVec3::new(2, 0, 7);
-    sim.world.set(p, Block::Crate);
+    sim.inventory.add(CRATE, 1);
+    hold_slot(&mut sim, Some(CRATE));
+    look_at_frame(&mut sim);
+    click(&mut sim);
+    let i = sim.sleds[0].crates.iter().position(Option::is_some).expect("there's one");
+    let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * sim.sleds[0].crate_at(i);
     sim.inventory.add(LOG, 9);
     hold_slot(&mut sim, Some(LOG));
-    sim.player.look_at(p.as_vec3() + 0.5);
+    sim.player.look_at(at + Vec3::Y * 0.6);
     click(&mut sim);
-    assert_eq!(sim.crates[&p].pile.count(), 9);
-    dig(&mut sim, 120);
-    assert_eq!((sim.world.at(p), sim.crates.len()), (Some(Block::Air), 0));
     let on_sled = |sim: &Sim| sim.sleds[0].crates.iter().flatten().filter_map(|l| l.stored.clone()).collect::<Vec<_>>();
     assert_eq!(on_sled(&sim)[0].pile.count(), 9);
 
@@ -120,13 +121,12 @@ fn full_crates_are_loaded_and_unloaded() {
     take_rope(&mut sim);
     dig(&mut sim, 120);
     assert_eq!(sim.sleds.len(), 1);
-    let i = sim.sleds[0].crates.iter().position(Option::is_some).expect("there's one");
     let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * sim.sleds[0].crate_at(i);
     sim.player.look_at(at + Vec3::Y * 0.5);
-    dig(&mut sim, 300);
-    let (&p, stored) = sim.crates.iter().next().expect("it's on the ground");
-    assert_eq!((sim.world.at(p), stored.pile.count()), (Some(Block::Crate), 9));
-    assert!(sim.drops.is_empty() && on_sled(&sim).is_empty());
+    dig(&mut sim, 60);
+    let had = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+    assert_eq!([LOG, CRATE].map(|item| had(item) + sim.inventory.count(item)), [9, 1]);
+    assert!(sim.crates.is_empty() && sim.sleds[0].crates.iter().all(Option::is_none));
 
     look_at_frame(&mut sim);
     dig(&mut sim, 60);
@@ -157,7 +157,7 @@ fn sleds_stay_where_they_are_left_and_get_up_hills() {
         sim.tick(&Input { walk: Vec2::Y, jump: true, ..Default::default() });
     }
     let sled = &sim.sleds[0];
-    assert!(sled.pulled.is_some() && sled.pos.y >= middle.y as f32 + 1.0, "{} from {middle}", sled.pos);
+    assert!(sled.ropes.len() == 1 && sled.pos.y >= middle.y as f32 + 1.0, "{} from {middle}", sled.pos);
     assert!(sled.pos.z - middle.z < 0.0);
 }
 
@@ -232,10 +232,10 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
     // Some may have fallen.
     clear_snow(&mut sim, p);
     take_rope(&mut sim);
-    assert!(sim.sleds[0].pulled.is_some());
+    assert!(sim.sleds[0].ropes.len() == 1);
     (sim.player.yaw, sim.player.pitch) = (std::f32::consts::PI, 0.0);
     walk(&mut sim, Vec2::Y, 2.0);
-    assert!(sim.sleds[0].pulled.is_some() && sim.sleds[0].pos.y >= top, "{} of {top}", sim.sleds[0].pos.y);
+    assert!(sim.sleds[0].ropes.len() == 1 && sim.sleds[0].pos.y >= top, "{} of {top}", sim.sleds[0].pos.y);
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn sleds_glide_over_the_edges_of_steps() {
     // Its middle is over the edge.
     sim.sleds[0].pos.x = (middle.x as f32 + 1.2).into();
     walk(&mut sim, Vec2::ZERO, 0.1);
-    assert!(sim.sleds[0].pulled.is_some() && sim.sleds[0].pos.y > middle.y as f32, "it's still up there");
+    assert!(sim.sleds[0].ropes.len() == 1 && sim.sleds[0].pos.y > middle.y as f32, "it's still up there");
     assert!(sim.slows() < glides + 0.01, "{} and {glides}", sim.slows());
 }
 
@@ -333,7 +333,7 @@ fn harness(sim: &mut Sim) {
     sim.inventory.add(Item::Stick, 1);
     hold_slot(sim, Some(Item::Stick));
     press_deer(sim);
-    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))), "{:?}", sim.sleds[0].pulled);
+    assert!(matches!(sim.sleds[0].ropes[..], [Puller::Animal(_)]), "{:?}", sim.sleds[0].ropes);
 }
 
 fn press_deer(sim: &mut Sim) {
@@ -364,14 +364,14 @@ fn a_deer_waits_with_its_sled_until_the_rope_is_taken_back() {
     // It's still in harness after loading.
     let mut sim = common::load(&sim.save().reread().unwrap(), 4).unwrap();
     walk(&mut sim, Vec2::ZERO, 0.5);
-    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));
+    assert!(matches!(sim.sleds[0].ropes[..], [Puller::Animal(_)]));
     press_deer(&mut sim);
-    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Player(_))));
+    assert!(matches!(sim.sleds[0].ropes[..], [Puller::Player(_)]));
     press_deer(&mut sim);
-    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));
+    assert!(matches!(sim.sleds[0].ropes[..], [Puller::Animal(_)]));
     sim.animals.all[0].health = 0.0;
     walk(&mut sim, Vec2::ZERO, 0.1);
-    assert_eq!(sim.sleds[0].pulled, None);
+    assert!(sim.sleds[0].ropes.is_empty());
 }
 
 #[test]
@@ -385,5 +385,65 @@ fn deer_are_milked_in_harness() {
     hold_slot(&mut sim, Some(Item::Block(Block::Pot)));
     press_deer(&mut sim);
     assert!(sim.inventory.slots().iter().flatten().any(|s| s.0 == Item::Milk(Vessel::Pot)));
-    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));
+    assert!(matches!(sim.sleds[0].ropes[..], [Puller::Animal(_)]));
+}
+
+#[test]
+fn someone_drives_a_team_from_a_seat() {
+    let (mut sim, _) = flat(Some(Block::of_snow(3)));
+    place(&mut sim);
+    sim.sleds[0].kind = SledKind::BigSled;
+    // A seat takes the front row, and crates the rest.
+    sim.inventory.add(Item::Seat, 2);
+    for _ in 0..2 {
+        hold_slot(&mut sim, Some(Item::Seat));
+        look_at_frame(&mut sim);
+        click(&mut sim);
+    }
+    assert!(sim.sleds[0].seat && sim.inventory.count(Item::Seat) == 1, "only one fits");
+    sim.inventory.take(Item::Seat, 1);
+    sim.sleds[0].ropes.clear();
+    sim.inventory.add(CRATE, 8);
+    for _ in 0..8 {
+        hold_slot(&mut sim, Some(CRATE));
+        look_at_frame(&mut sim);
+        click(&mut sim);
+    }
+    let taken: Vec<_> = sim.sleds[0].crates.iter().map(Option::is_some).collect();
+    assert_eq!(taken, [false, false, true, true, true, true, true, true]);
+    let left = sim.inventory.count(CRATE);
+    sim.inventory.take(CRATE, left);
+
+    // Each animal is tied on with a rope of its own.
+    sim.sleds[0].ropes.clear();
+    hold_slot(&mut sim, None);
+    let front = sim.sleds[0].pos + Vec3::NEG_Z * 2.5;
+    for (i, kind) in [Kind::Deer, Kind::Hare].into_iter().enumerate() {
+        let one = sim.add_tame(kind, front + Vec3::X * (i as f32 * 2.0 - 1.0), false);
+        sim.animals.all.swap(0, one);
+        sim.sleds[0].ropes.push(Puller::Player(sim.id));
+        let at = sim.animals.all[0].pos;
+        sim.player.pos = at + Vec3::NEG_Z * 1.6;
+        sim.player.look_at(at + Vec3::Y * 0.3 * sim.animals.all[0].size().1);
+        click(&mut sim);
+    }
+    assert!(matches!(sim.sleds[0].ropes[..], [Puller::Animal(a), Puller::Animal(b)] if a != b));
+
+    let seat = sim.sleds[0].drawn(1.0).0 + sim.sleds[0].seat_at() + Vec3::Y * 0.2;
+    sim.player.pos = sim.sleds[0].pos + Vec3::new(1.6, 0.0, -0.9);
+    sim.player.look_at(seat);
+    click(&mut sim);
+    assert_eq!(sim.sleds[0].rider, Some(sim.id));
+
+    // All of it is saved.
+    let mut sim = common::load(&sim.save().reread().unwrap(), 4).unwrap();
+    assert!(sim.player.seated && sim.sleds[0].seat && sim.sleds[0].rider == Some(sim.id));
+    assert_eq!((sim.sleds[0].kind, sim.sleds[0].ropes.len()), (SledKind::BigSled, 2));
+    let start = sim.sleds[0].pos;
+    sim.player.yaw = 0.0;
+    walk(&mut sim, Vec2::Y, 2.0);
+    assert!(sim.sleds[0].pos.z - start.z < -1.5, "{} from {start}", sim.sleds[0].pos);
+    sim.act(&Action::GetOut);
+    walk(&mut sim, Vec2::ZERO, 0.1);
+    assert!(!sim.player.seated && sim.sleds[0].rider.is_none());
 }

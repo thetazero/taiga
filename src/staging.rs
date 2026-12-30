@@ -1,10 +1,12 @@
 //! What can be put into a screenshot that takes more than a block: boats with people in them, and people who fish.
 
+use crate::feats::Page;
 use glam::Vec2;
+use taiga_sim::advancements::Feats;
 use taiga_sim::boats::{Boat, Fitting, Hull, Section, WIDEST};
 use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Input, Item, PlayerId, Sim, TICK};
+use taiga_sim::{Advancements, Block, Input, Item, PlayerId, Sim, Stat, Stats, TICK};
 
 /// What's on the hook of those who fish.
 const BAIT: &str = "small raw meat";
@@ -15,6 +17,49 @@ pub fn with_height(s: &str) -> Option<(f32, Option<f32>)> {
         Some((x, y)) => Some((x.parse().ok()?, Some(y.parse().ok()?))),
         None => Some((s.parse().ok()?, None)),
     }
+}
+
+/// What someone may have done who played for some weeks, in a world with advancements or without.
+pub fn some_feats(advancements: bool) -> Page {
+    let mut stats = Stats::default();
+    let totals = [
+        (Stat::Played, 95_000.0),
+        (Stat::Winters, 1.0),
+        (Stat::Died, 4.0),
+        (Stat::Walked, 38_250.0),
+        (Stat::Skied, 6_420.0),
+        (Stat::Swum, 310.0),
+        (Stat::Boated, 740.0),
+    ];
+    totals.into_iter().for_each(|(stat, count)| stats.add(stat, count));
+    for (stat, of, count) in [
+        (Stat::Killed, "deer", 23.0),
+        (Stat::Killed, "hare", 11.0),
+        (Stat::Killed, "wolf", 5.0),
+        (Stat::Killed, "bear", 1.0),
+        (Stat::Tamed, "deer", 3.0),
+        (Stat::Tamed, "wolf", 1.0),
+        (Stat::Dug, "stone", 912.0),
+        (Stat::Dug, "spruce log", 401.0),
+        (Stat::Placed, "spruce planks", 640.0),
+        (Stat::Placed, "stone", 288.0),
+        (Stat::Placed, "torch", 57.0),
+        (Stat::Crafted, "spruce planks", 820.0),
+        (Stat::Crafted, "stone pick", 9.0),
+        (Stat::Crafted, "copper pick", 2.0),
+        (Stat::Smelted, "copper ingot", 17.0),
+        (Stat::Eaten, "blueberries", 210.0),
+        (Stat::Eaten, "flatbread", 34.0),
+    ] {
+        stats.add_of(stat, of, count);
+    }
+    if !advancements {
+        return Page::of(Feats { stats, ..Feats::default() });
+    }
+    let all = Advancements::default();
+    let earned = all.all().filter(|one| one.is_reached(|stat, of| stats.total(stat, of))).map(|one| one.name.clone());
+    let earned = earned.collect();
+    Page::of(Feats { stats, lines: all.lines().to_vec(), earned })
 }
 
 /// A boat to put somewhere.

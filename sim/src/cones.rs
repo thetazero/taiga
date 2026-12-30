@@ -3,82 +3,13 @@
 //! Neither frost nor winter takes them. Squirrels bring some to their hoards: see `squirrels`.
 
 use crate::chunk::Chunk;
-use crate::generate::{Species, TREE_REACH, Tree};
 use crate::noise::place_hash01;
+use crate::ranks::Sorts;
 use crate::saplings::around;
 use crate::torus::wrap;
 use crate::{Block, ChunkPos, World};
 use glam::IVec3;
-
-/// How many of the leaves of a tree that bears cones can have some.
-const SHARE: f32 = 0.04;
-
-impl Block {
-    /// Whether it's leaves, or twigs, with cones on them.
-    pub fn has_cones(self) -> bool {
-        matches!(self, Block::SpruceCones | Block::PineCones | Block::LarchCones | Block::LarchTwigCones)
-    }
-
-    /// The same leaves without any. Anything else is as it is.
-    pub fn without_cones(self) -> Self {
-        match self {
-            Block::SpruceCones => Block::SpruceLeaves,
-            Block::PineCones => Block::PineLeaves,
-            Block::LarchCones => Block::LarchLeaves,
-            Block::LarchTwigCones => Block::LarchTwigs,
-            other => other,
-        }
-    }
-
-    /// The other way around, if cones grow on it.
-    fn with_cones(self) -> Option<Self> {
-        match self {
-            Block::SpruceLeaves => Some(Block::SpruceCones),
-            Block::PineLeaves => Some(Block::PineCones),
-            Block::LarchLeaves => Some(Block::LarchCones),
-            Block::LarchTwigs => Some(Block::LarchTwigCones),
-            _ => None,
-        }
-    }
-
-    /// How many cones there are to eat, on a tree or in a hoard, if any.
-    pub(crate) fn cone_count(self) -> Option<u8> {
-        if self.has_cones() { Some(1) } else { self.cones() }
-    }
-}
-
-impl Species {
-    pub(crate) fn bears_cones(self) -> bool {
-        matches!(self, Species::Spruce | Species::Pine | Species::Larch)
-    }
-
-    /// How many cones hang on one in new land, on average.
-    pub(crate) fn usual_cones(self) -> f32 {
-        let leaves = match self {
-            Species::Spruce => 83.0,
-            Species::Pine => 63.0,
-            Species::Larch => 25.0,
-            _ => 0.0,
-        };
-        leaves * SHARE
-    }
-}
-
-/// Whether leaves in a place are among those that cones grow on.
-fn is_spot(seed: u32, p: IVec3) -> bool {
-    place_hash01(seed ^ 0xC04E ^ (p.y as u32) << 16, p.x, p.z) < SHARE
-}
-
-impl Tree {
-    /// Put all its blocks as they are in new land: with all the cones that there can be.
-    pub(crate) fn put_with_cones(&self, seed: u32, put: &mut impl FnMut(i32, i32, i32, Block)) {
-        let bears = self.species.bears_cones();
-        self.put(seed, &mut |x, y, z, block| {
-            let cones = block.with_cones().filter(|_| bears && is_spot(seed, IVec3::new(x, y, z)));
-            put(x, y, z, cones.unwrap_or(block));
-        });
-    }
-}
+pub(crate) use taiga_chunks::cones::*;
 
 impl World {
     /// Where cones hang in a chunk, or can.
@@ -87,7 +18,7 @@ impl World {
         let trees = around(pos).flat_map(|pos| self.trees_in_chunk(pos)).filter(|t| t.species.bears_cones());
         let mut spots = Vec::new();
         for tree in trees {
-            let reach = -TREE_REACH..=TREE_REACH;
+            let reach = -tree.species.reach()..=tree.species.reach();
             let columns =
                 reach.clone().flat_map(|dx| reach.clone().map(move |dz| (wrap(tree.x + dx), wrap(tree.z + dz))));
             for (x, z) in columns.filter(|&(x, z)| ChunkPos::of_block(x, z) == pos) {
@@ -100,7 +31,7 @@ impl World {
             }
         }
         // Branches of several trees can be in the same column.
-        spots.sort_unstable_by_key(|p| (p.x, p.z, p.y));
+        spots.sort_by_rank(|p| (p.x, p.z, p.y));
         spots.dedup();
         spots
     }
@@ -145,20 +76,6 @@ mod tests {
     use crate::chunk::HEIGHT;
     use crate::generate::{TREE_CELL, lie_for_plants};
     use crate::{Input, Item, Sim, made};
-
-    const ALL: [Block; 4] = [Block::SpruceCones, Block::PineCones, Block::LarchCones, Block::LarchTwigCones];
-
-    #[test]
-    fn leaves_with_cones_are_leaves_like_any_other() {
-        for block in ALL {
-            assert_eq!(block.without_cones().with_cones(), Some(block));
-            let same = |is: fn(Block) -> bool| is(block) == is(block.without_cones());
-            assert!(block.is_leaves() && same(Block::is_solid) && same(Block::stops_rain) && same(Block::is_shed));
-            assert!(!block.lit_differently(block.without_cones()), "{block:?}");
-        }
-        assert_eq!(Block::LarchTwigCones.in_leaf(), Block::LarchCones, "winter doesn't take them");
-        assert_eq!(Block::BirchLeaves.with_cones(), None);
-    }
 
     /// The numbers go by that where nobody was.
     #[test]
@@ -206,8 +123,8 @@ mod tests {
         let mut sim = settled();
         let (mut hang, mut spots) = around_player(&sim);
         let key = |p: &IVec3| (p.x, p.z, p.y);
-        hang.sort_unstable_by_key(key);
-        spots.sort_unstable_by_key(key);
+        hang.sort_by_rank(key);
+        spots.sort_by_rank(key);
         assert!(hang.len() > 10 && hang == spots, "{} in {} spots", hang.len(), spots.len());
         hang.iter().for_each(|p| sim.world.take_cones(*p, 1));
         assert!(around_player(&sim).0.is_empty());

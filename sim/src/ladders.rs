@@ -1,4 +1,4 @@
-//! Ladders: they hang on a wall, and are climbed by walking into it.
+//! Ladders: they hang on a wall, and are climbed by walking into it. Faces of rock are climbed without any: see `faces`.
 
 use crate::block::WAYS;
 use crate::food::Batch;
@@ -9,16 +9,16 @@ use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// How fast they're climbed, up or down, in blocks a second.
-const CLIMBS: f32 = 2.5;
+pub(crate) const CLIMBS: f32 = 2.5;
 /// How much of their way has to be into the wall for that to mean up.
-const INTO_WALL: f32 = 0.3;
+pub(crate) const INTO_WALL: f32 = 0.3;
 /// How far above their feet what they hold on to can be, in blocks: so they get on from the water, or a bit below its end.
 const HOLDS_AT: f32 = 0.4;
 
 /// How many seconds it takes to get hold of one, or to let go.
 const GRABS: f32 = 0.15;
 /// How far over their feet it matters where a ladder ends, in blocks: nobody reaches further.
-const REACHES: i32 = 3;
+pub(crate) const REACHES: i32 = 3;
 
 /// How someone holds on to a ladder, for drawing them.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -29,14 +29,37 @@ pub struct Hold {
     pub on: IVec3,
     /// How far they got hold of it, 0 to 1.
     pub firm: f32,
+    /// Whether there's no ladder, and it's with a climbing pick in each hand. Then `top` is right ahead of them.
+    pub picks: bool,
+    /// How far they've got on a face since they took hold of it, in any direction, but less again on the way down. Hands and
+    /// feet go by that.
+    pub climbed: f32,
+}
+
+/// How much further someone on a face has climbed who got this far: less again if it's down.
+fn further(by: Vec3) -> f32 {
+    let all = by.length();
+    if by.y < -0.1 * all { -all } else { all }
 }
 
 impl Hold {
-    /// What becomes of it in a tick, when they're `at` this ladder, which is on a wall that's that way, or at none.
-    fn next(before: Option<Self>, at: Option<(Point, IVec3)>) -> Option<Self> {
+    /// How far they had climbed when they were yet to get this far, for `climbed`.
+    pub fn climbed_before(&self, by: Vec3) -> f32 {
+        self.climbed - further(by)
+    }
+
+    /// What becomes of it in a tick, when they're `at` this ladder, which is on a wall that's that way, or at none. It
+    /// may be a face, which they're at with `picks`.
+    fn next(before: Option<Self>, at: Option<(Point, IVec3)>, picks: bool) -> Option<Self> {
         let (firm, step) = (before.map_or(0.0, |hold| hold.firm), TICK / GRABS);
         match at {
-            Some((top, on)) => Some(Self { top, on, firm: (firm + step).min(1.0) }),
+            Some((top, on)) => Some(Self {
+                top,
+                on,
+                firm: (firm + step).min(1.0),
+                picks,
+                climbed: before.map_or(0.0, |hold| hold.climbed),
+            }),
             None => before.map(|hold| Self { firm: firm - step, ..hold }).filter(|hold| hold.firm > 0.0),
         }
     }
@@ -48,33 +71,6 @@ pub(crate) fn climbs(into_wall: f32, input: &Input) -> f32 {
         _ if input.jump || into_wall > INTO_WALL => CLIMBS,
         _ if input.crouch => 0.0,
         _ => -CLIMBS,
-    }
-}
-
-impl Block {
-    /// Where the wall is that a ladder is on.
-    pub fn ladder(self) -> Option<IVec3> {
-        WAYS.get((self.in_spruce() as usize).checked_sub(Block::Ladder as usize)?).copied()
-    }
-
-    pub fn is_ladder(self) -> bool {
-        self.ladder().is_some()
-    }
-
-    /// The same ladder, on a wall that's that way from it.
-    pub(crate) fn hung_on(self, on: IVec3) -> Self {
-        let i = WAYS.iter().position(|&way| way == on).expect("it's one of the four ways");
-        self.in_its_wood(|_| Block::Ladder.plus(i as u8))
-    }
-
-    /// Where the wall is that it hangs on, if it does: a ladder or a sign.
-    fn hung(self) -> Option<IVec3> {
-        self.ladder().or_else(|| self.sign()?.on)
-    }
-
-    /// Whether ladders and signs can be on it. Loose snow gives way.
-    pub(crate) fn holds_ladder(self) -> bool {
-        self.is_wall() && self != Block::Snow
     }
 }
 
@@ -104,12 +100,12 @@ impl Player {
         at(0.0).or_else(|| at(HOLDS_AT))
     }
 
-    /// Whether they hang on a ladder, rather than only standing or walking at the foot of one.
+    /// Whether they hang on a ladder or a face, rather than only standing or walking at the foot of one.
     pub(crate) fn hangs(&self, world: &World) -> bool {
-        !self.on_ground && !self.in_water(world) && self.ladder(world).is_some()
+        !self.on_ground && !self.in_water(world) && (self.ladder(world).is_some() || self.face(world).is_some())
     }
 
-    /// Get hold of the ladder that they hang on, or let go.
+    /// Get hold of the ladder or the face that they hang on, or let go.
     pub(crate) fn hold_on(&mut self, world: &World) {
         let at = self.ladder_at(world).filter(|_| self.hangs(world)).map(|(p, on)| {
             let goes_on = |up: &i32| world.climbed_at(p + IVec3::Y * *up) == Some(on);
@@ -117,7 +113,12 @@ impl Player {
             let top = p.as_vec3() + Vec3::new(0.5, parts as f32, 0.5) + on.as_vec3() * 0.5;
             (top.into(), on)
         });
-        self.hold = Hold::next(self.hold, at);
+        let face = || self.face(world).filter(|_| self.hangs(world)).map(|on| (self.top_of_face(world, on), on));
+        let (at, picks) = at.map_or_else(|| (face(), true), |at| (Some(at), false));
+        self.hold = Hold::next(self.hold, at, picks);
+        if let Some(hold) = self.hold.as_mut().filter(|hold| hold.picks) {
+            hold.climbed += further(self.pos - self.previous_pos);
+        }
     }
 }
 
@@ -135,15 +136,24 @@ impl Sim {
             let end = |way: IVec3| {
                 let next = (1..).map(|i| from + way * i).find(|&p| !is_more(p))?;
                 let near = self.player.eye(1.0).distance(next.as_vec3() + 0.5) <= REACH;
-                (near && room(next) && holds(next, on)).then(|| (next, held.hung_on(on)))
+                (near && room(next) && holds(next, on)).then(|| (next, held.put_to(on)))
             };
             return end(IVec3::Y).or_else(|| end(IVec3::NEG_Y));
         }
         let on = [target.pos - pos, self.player.way()].into_iter().find(|&on| WAYS.contains(&on) && holds(pos, on))?;
-        room(pos).then(|| (pos, held.hung_on(on)))
+        room(pos).then(|| (pos, held.put_to(on)))
     }
 
-    /// Ladders and signs come down when their wall is gone.
+    /// Which way what a sign or a trophy is put on is from it: the wall that's looked at, or else down, if the floor is level.
+    pub(crate) fn put_on(&self, target: Target, pos: IVec3) -> Option<IVec3> {
+        let on = target.pos - pos;
+        if WAYS.contains(&on) && self.world.at(target.pos).is_some_and(Block::holds_ladder) {
+            return Some(on);
+        }
+        self.world.at(pos - IVec3::Y).is_some_and(Block::is_level).then_some(IVec3::NEG_Y)
+    }
+
+    /// Ladders, signs and trophies come down when their wall is gone.
     pub(crate) fn tick_ladders(&mut self) {
         for p in std::mem::take(&mut self.world.unhung) {
             let Some(block) = self.world.at(p) else { continue };
@@ -162,7 +172,6 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wood::Wood;
 
     #[test]
     fn climbs_up_into_the_wall_and_down_otherwise() {
@@ -177,26 +186,24 @@ mod tests {
     }
 
     #[test]
-    fn gets_hold_of_one_and_lets_go() {
-        let at = Some((Point::ZERO, IVec3::X));
-        let after = |from, at| (0..(GRABS / TICK).ceil() as u32 + 1).fold(from, |hold, _| Hold::next(hold, at));
-        let begun = Hold::next(None, at).unwrap();
-        assert!(begun.firm > 0.0 && begun.firm < 1.0);
-        let held = after(None, at);
-        assert_eq!(held.unwrap().firm, 1.0);
-        let gone = Hold::next(held, None).unwrap();
-        assert!(gone.firm < 1.0 && gone.on == IVec3::X);
-        assert_eq!((after(held, None), Hold::next(None, None)), (None, None));
+    fn hands_step_alike_whichever_way_along_a_face_they_go() {
+        for x in [-0.7, 0.0, 0.7] {
+            assert!((1.0..1.3).contains(&further(Vec3::new(x, 1.0, 0.0))));
+            assert!((-1.3..=-1.0).contains(&further(Vec3::new(x, -1.0, 0.0))));
+        }
+        assert_eq!(further(Vec3::X), further(Vec3::NEG_X));
     }
 
     #[test]
-    fn ladders_know_their_wall() {
-        for way in WAYS {
-            for ladder in [Block::Ladder, Block::BirchLadder] {
-                assert_eq!(ladder.hung_on(way).ladder(), Some(way));
-                assert_eq!(ladder.hung_on(way).as_carried(), ladder);
-            }
-        }
-        assert_eq!(Block::ALL.iter().filter(|b| b.is_ladder()).count(), Wood::ALL.len() * WAYS.len());
+    fn gets_hold_of_one_and_lets_go() {
+        let at = Some((Point::ZERO, IVec3::X));
+        let after = |from, at| (0..(GRABS / TICK).ceil() as u32 + 1).fold(from, |hold, _| Hold::next(hold, at, false));
+        let begun = Hold::next(None, at, false).unwrap();
+        assert!(begun.firm > 0.0 && begun.firm < 1.0);
+        let held = after(None, at);
+        assert_eq!(held.unwrap().firm, 1.0);
+        let gone = Hold::next(held, None, true).unwrap();
+        assert!(gone.firm < 1.0 && gone.on == IVec3::X && !gone.picks);
+        assert_eq!((after(held, None), Hold::next(None, None, false)), (None, None));
     }
 }

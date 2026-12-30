@@ -5,21 +5,24 @@
 //! farther and farther only once there's too little left there. It never goes where it'd get too warm for it.
 
 use super::territory::which;
-use super::{FLIES, HUNTS, WARMEST, melts, territory};
-use crate::animals::{Animal, Kind, Random};
-use crate::climate::{Weather, YEAR, latitude, latitude_warmth};
+use super::{FLIES, HUNTS, KILLED_BY_DRAGON, WARMEST, melts, territory};
+use crate::animals::{Animal, Kind};
+use crate::climate::{Weather, YEAR};
 use crate::eating::{Mouthful, eat_prey};
 use crate::ecology::{self, Ecology, feast, newcomer, would_hunt};
 use crate::lairs::Lair;
+use crate::latitude::{latitude, latitude_warmth};
+use crate::noise::Random;
+use crate::ranks::Sorts;
 use crate::regions::Regions;
 use crate::young::Life;
-use crate::{DAY, Flat, Land};
+use crate::{DAY, Flat, Land, TICK};
 use std::sync::Arc;
 
 /// How much of what it flies over it sees, 0 to 1: most hides under trees.
-const FINDS: f32 = 0.1;
+const FINDS: f32 = 0.2;
 /// How many blocks of land there are for each large animal that's real, as far as it knows: it doesn't know where they are.
-const LONE: f32 = 320.0 * 320.0;
+const LONE: f32 = 450.0 * 450.0;
 /// How close to where it hunts it starts to look around, in blocks, and how far from there it finds something.
 const THERE: f32 = 30.0;
 pub(super) const LOOKS: f32 = 300.0;
@@ -65,6 +68,11 @@ fn choose(from: Flat, grounds: &[Ground], is_cold: impl Fn(&Ground) -> bool) -> 
     grounds.iter().filter(|g| is_worth_it(g.dense)).fold(None, nearer).map(|best| best.1)
 }
 
+/// Whether it's cold enough for it to go where it's usually this warm.
+fn suits(usual: f32) -> bool {
+    usual < WARMEST - SPARE
+}
+
 /// Whether it's usually cold enough on the way to a place, while it hunts there, and on the way back, if it leaves now.
 /// `usual` tells how warm it is so many seconds later at a z.
 fn is_cold(from: Flat, ground: &Ground, usual: impl Fn(f32, f32) -> f32) -> bool {
@@ -73,7 +81,7 @@ fn is_cold(from: Flat, ground: &Ground, usual: impl Fn(f32, f32) -> f32) -> bool
     (0..=STOPS).all(|i| {
         let share = i as f32 / STOPS as f32;
         let z = (from + to * share).z.raw();
-        [share * flies, whole - share * flies].into_iter().all(|after| usual(after, z) < WARMEST - SPARE)
+        [share * flies, whole - share * flies].into_iter().all(|after| suits(usual(after, z)))
     })
 }
 
@@ -92,6 +100,11 @@ impl Forecast {
         self.0[hour].typical_of(latitude_warmth(z)).temperature
     }
 
+    /// Whether it's cold enough here for it to leave now. If not, it can't go anywhere: see `is_cold`.
+    fn lets_leave(&self, from: Flat) -> bool {
+        suits(self.usual(0.0, from.z.raw()))
+    }
+
     fn outdoors(&self, at: Flat, height: f32) -> f32 {
         self.0[0].outdoors(at.with_y(height))
     }
@@ -108,6 +121,8 @@ pub(super) struct Wilds<'a> {
     pub random: &'a mut Random,
     /// Whether one may still think about where to hunt. It's slow, so they don't all do so at once.
     pub may_choose: bool,
+    /// Those that were real, and that they caught.
+    pub caught: Vec<Animal>,
 }
 
 fn is_game(animal: &Animal) -> bool {
@@ -116,6 +131,10 @@ fn is_game(animal: &Animal) -> bool {
 
 impl Wilds<'_> {
     pub fn choose(&self, from: Flat) -> Option<Flat> {
+        // Going over all there is takes long.
+        if !self.forecast.lets_leave(from) {
+            return None;
+        }
         let mut grounds = self.regions.as_ref().map_or(Vec::new(), |r| r.grounds());
         let real = self.real.iter().filter(|a| is_game(a)).map(|a| a.pos.xz());
         grounds.extend(real.chain(self.players.iter().copied()).map(|at| Ground { at, dense: 1.0 / LONE }));
@@ -134,13 +153,20 @@ impl Wilds<'_> {
             return Some(None);
         }
         let mut caught = match near {
-            Some(i) => self.real.remove(i),
+            Some(i) => {
+                let mut caught = self.real.remove(i);
+                (caught.health, caught.died_of) = (0.0, Some((KILLED_BY_DRAGON, None)));
+                self.caught.push(caught.clone());
+                caught
+            }
             None => {
                 let kind = self.regions.as_mut()?.lose_game(at)?;
                 newcomer(kind, at, self.time, self.random)
             }
         };
         (caught.health, caught.asleep, caught.hibernating) = (0.0, false, false);
+        // It's not one that just died if players get to see it.
+        caught.dead_for = TICK;
         Some(Some(caught))
     }
 }
@@ -290,6 +316,7 @@ impl Colony {
                 time,
                 random: &mut self.ecology.random,
                 may_choose: true,
+                caught: Vec::new(),
             };
             let more = live_all(&mut self.ecology.dragons, STEP, &mut wilds, &self.land);
             self.became.melted += more.melted;
@@ -310,7 +337,7 @@ impl Colony {
 fn bring(all: &mut [Animal], i: usize, eaten: Mouthful) {
     let life = all[i].life;
     let mut eat: Vec<_> = all.iter_mut().filter(|a| a.kind.shares(&life, &a.life)).collect();
-    eat.sort_by(|a, b| a.food.total_cmp(&b.food));
+    eat.sort_by_rank(|a| a.food);
     feast(Kind::IceDragon, eaten, eat.into_iter().map(|a| &mut a.food));
 }
 
@@ -318,6 +345,7 @@ fn bring(all: &mut [Animal], i: usize, eaten: Mouthful) {
 mod tests {
     use super::*;
     use crate::climate::WINTER;
+    use crate::tally::Why;
     use glam::IVec3;
 
     fn dragon(years: f32, food: f32, lair: Lair) -> Animal {
@@ -367,13 +395,26 @@ mod tests {
     }
 
     #[test]
+    fn where_it_is_too_warm_to_leave_nowhere_is_cold_enough() {
+        let all = [0.0, 0.5, WINTER / DAY + 4.0].map(|day| Forecast::new(&Weather::new(1, day * DAY), day * DAY));
+        let zs = || (-9..=0).map(|z| z as f32 * 1000.0);
+        let starts = all.iter().flat_map(|forecast| zs().map(move |z| (forecast, at(0.0, z))));
+        let (cold, warm): (Vec<_>, Vec<_>) = starts.partition(|(forecast, from)| forecast.lets_leave(*from));
+        assert!(!cold.is_empty() && !warm.is_empty());
+        for (forecast, from) in warm {
+            let usual = |after, z| forecast.usual(after, z);
+            assert!(!zs().any(|z| is_cold(from, &Ground { at: at(500.0, z), dense: 1e-3 }, usual)));
+        }
+    }
+
+    #[test]
     fn it_carries_home_what_it_catches_and_eats_it_there() {
         let mut one = dragon(100.0, 0.5, lair(0));
         let prey = Animal::at(Kind::Deer, one.pos + glam::Vec3::X * 1500.0);
         let forecast = Forecast::new(&Weather::new(1, WINTER + 4.0 * DAY), WINTER + 4.0 * DAY);
         let mut real = vec![prey];
         let mut random = Random(1);
-        let mut far = 0.0f32;
+        let (mut far, mut caught) = (0.0f32, Vec::new());
         let brought = (0..200).find_map(|_| {
             let mut wilds = Wilds {
                 regions: None,
@@ -383,13 +424,20 @@ mod tests {
                 time: WINTER + 4.0 * DAY,
                 random: &mut random,
                 may_choose: true,
+                caught: Vec::new(),
             };
             let brought = live(&mut one, 10.0, &mut wilds);
+            caught.append(&mut wilds.caught);
+            // It'd be told of twice.
+            assert!(one.carcass.as_ref().is_none_or(|c| Why::died(c, true).is_none()));
             far = far.max(one.pos.distance(lair(0).middle()));
             brought
         });
         assert!(brought.is_some_and(|eaten| eaten.kcal() > 0.0) && real.is_empty() && far > 1200.0, "{far}");
         assert!(one.pos.distance(lair(0).middle()) < 2.0 * THERE && one.carcass.is_none());
+        let [deer] = &caught[..] else { panic!("it caught {}", caught.len()) };
+        assert_eq!(Why::died(deer, true), Some(Why::Killed));
+        assert_eq!(deer.died_of, Some((KILLED_BY_DRAGON, None)));
     }
 
     #[test]

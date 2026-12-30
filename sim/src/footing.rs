@@ -43,8 +43,10 @@ const AHEAD: usize = 2;
 
 const WET: u8 = 1;
 const FLAP: u8 = 2;
+/// It's on top of a fence.
+const FENCE: u8 = 4;
 /// How many bits those take.
-const FLAGS: u32 = 2;
+const FLAGS: u32 = 3;
 
 /// What a block is to those who walk.
 #[derive(Clone, Copy, PartialEq)]
@@ -53,6 +55,7 @@ struct Tread {
     filled: f32,
     is_water: bool,
     is_flap: bool,
+    is_fence: bool,
 }
 
 fn tread(block: Block) -> Tread {
@@ -60,7 +63,7 @@ fn tread(block: Block) -> Tread {
         Block::table(|b| {
             let is_loose = b.lying_snow().is_some_and(|(_, packed)| !packed);
             let filled = if is_loose { 0.0 } else { b.standing_height() };
-            Tread { filled, is_water: b.is_water(), is_flap: b.is_flap() }
+            Tread { filled, is_water: b.is_water(), is_flap: b.is_flap(), is_fence: b.is_fence() }
         })
     });
     TREADS[block as usize]
@@ -115,9 +118,11 @@ impl Spot {
         self.flags() & FLAP != 0
     }
 
-    /// How far up it is to one beside it.
+    /// How far up it is to one beside it. A fence in water is as high for those who swim there as one on land, or it wouldn't
+    /// keep them.
     pub fn rise(self, to: Self) -> f32 {
-        to.height() - self.height()
+        let is_fenced = self.is_wet() && to.flags() & FENCE != 0;
+        to.height() - self.height() + if is_fenced { AFLOAT } else { 0.0 }
     }
 
     /// How tall one can be to get to one beside it. As it steps up, its head is still over where it was.
@@ -156,7 +161,8 @@ fn spots_in(column: &[Block]) -> Vec<Spot> {
         } else if here.is_flap {
             stands.and_then(|height| Spot::new(height, ceiling.min(bottom + 1.0), FLAP))
         } else if here.filled == 0.0 {
-            stands.and_then(|height| Spot::new(height, ceiling, 0))
+            let flags = if y > 0 && at(y - 1).is_fence { FENCE } else { 0 };
+            stands.and_then(|height| Spot::new(height, ceiling, flags))
         } else if here.filled < 1.0 {
             Spot::new(bottom + here.filled, ceiling, 0)
         } else {
@@ -353,6 +359,8 @@ pub(crate) struct Footing {
     chunks: HashMap<ChunkPos, Known>,
     /// Those that nobody looked at since they were loaded.
     next: VecDeque<ChunkPos>,
+    /// Those whose links aren't known anymore, as something changed there or beside them.
+    again: VecDeque<ChunkPos>,
 }
 
 fn neighbor(pos: ChunkPos, side: usize) -> ChunkPos {
@@ -363,8 +371,8 @@ impl Footing {
     /// The links from and to a chunk are others now.
     fn unlink(&mut self, pos: ChunkPos) {
         for pos in (0..SIDES.len()).map(|side| neighbor(pos, side)).chain([pos]) {
-            if let Some(known) = self.chunks.get_mut(&pos) {
-                known.links.take();
+            if self.chunks.get_mut(&pos).is_some_and(|known| known.links.take().is_some()) {
+                self.again.push_back(pos);
             }
         }
     }
@@ -414,10 +422,11 @@ impl World {
         !self.footing.next.is_empty()
     }
 
-    /// Look at some chunks that were loaded, before anyone has to wait for that.
+    /// Look at some chunks that were loaded or changed, before anyone has to wait for that: a long way may go by many.
     pub(crate) fn look_for_footing(&mut self) {
         for _ in 0..AHEAD {
-            let Some(pos) = self.footing.next.pop_front() else { return };
+            let Footing { next, again, .. } = &mut self.footing;
+            let Some(pos) = next.pop_front().or_else(|| again.pop_front()) else { return };
             self.links(pos);
         }
     }
@@ -592,6 +601,20 @@ mod tests {
             let (now, anew) = (world.spots(pos).unwrap(), Spots::of(world.chunk(pos).unwrap()));
             assert!(now.all == anew.all && now.starts == anew.starts);
         }
+    }
+
+    #[test]
+    fn what_changed_is_looked_at_again_before_anyone_asks() {
+        let (mut world, y) = floor();
+        while world.awaits_footing() {
+            world.look_for_footing();
+        }
+        world.set(IVec3::new(4, y, 4), Block::Planks);
+        let is_known = |world: &World| world.footing.chunks[&ChunkPos::new(0, 0)].links.get().is_some();
+        assert!(!is_known(&world) && !world.awaits_footing(), "herds don't wait for that");
+        // The ones beside it, too.
+        (0..(1 + SIDES.len()).div_ceil(AHEAD)).for_each(|_| world.look_for_footing());
+        assert!(is_known(&world) && world.footing.again.is_empty());
     }
 
     #[test]

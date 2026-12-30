@@ -8,6 +8,7 @@ use crate::background;
 use crate::climate::YEAR;
 use crate::generate::WATER_LEVEL;
 use crate::heat::{Water, snow_on_ice};
+use crate::ranks::Sorts;
 use crate::skies::Skies;
 use crate::snow::{MAX_COVER, PAST_STEP, SETTLE_RATE, rate, settled};
 use crate::torus::{AROUND, settle};
@@ -191,7 +192,7 @@ impl CoverTold {
                 let off = (z as i32 - here).rem_euclid(SPOTS as i32);
                 off.min(SPOTS as i32 - off)
             };
-            new.sort_unstable_by_key(|z| off(*z));
+            new.sort_by_rank(|z| off(*z));
             new.truncate(most);
         }
         for &z in &new {
@@ -243,7 +244,7 @@ fn due(z: usize, time: f64) -> i64 {
 
 /// The weather in the middle of some minutes.
 fn minutes(skies: &Skies, minutes: std::ops::Range<i64>) -> Vec<Weather> {
-    minutes.map(|minute| Weather::of(skies, (minute as f64 + 0.5) * PAST_STEP)).collect()
+    minutes.map(|minute| skies.weather((minute as f64 + 0.5) * PAST_STEP)).collect()
 }
 
 /// How many minutes there are in a year.
@@ -275,7 +276,7 @@ fn fill(weather: &[Weather], until: i64, wanted: &Weak<()>) -> Vec<Row> {
         let threads: Vec<_> = (0..count).map(|_| background::spawn_in(scope, work)).collect();
         threads.into_iter().flat_map(|thread| thread.join().expect("it can be worked out")).collect()
     });
-    rows.sort_unstable_by_key(|(z, _)| *z);
+    rows.sort_by_rank(|(z, _)| *z);
     rows.into_iter().map(|(_, row)| row).collect()
 }
 

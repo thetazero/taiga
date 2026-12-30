@@ -1,8 +1,8 @@
 //! Heat that radiates from flames, to whatever they can see, and from the sun, straight down.
 
 use super::Heat;
-use super::blocks::section_of;
-use super::passing::{AIR_RESISTANCE, Material, lets_air_by, material};
+use super::blocks::{section_of, sections_touching};
+use super::rooms::THICKEST_ROOF;
 use crate::chunk::SIZE;
 use crate::hands::{Step, march};
 use crate::hash::HashMap;
@@ -12,18 +12,18 @@ use crate::sun::feels_like;
 use crate::world::Lookup;
 use crate::{Block, ChunkPos, Point, Weather, World};
 use glam::{IVec3, Vec3};
+pub(crate) use taiga_matter::FIRE_HEAT;
+pub(super) use taiga_matter::embers::RADIATED;
+use taiga_matter::passing::{AIR_RESISTANCE, Material, lets_air_by, material};
+pub(crate) use taiga_matter::torches::TORCH_HEAT;
 
-/// The heat that a fire gives off, per second, and a torch, and the player. Animals are in `Kind::heat`.
-pub(crate) const FIRE_HEAT: f32 = 700.0;
-pub(crate) const TORCH_HEAT: f32 = 50.0;
+/// The heat that the player gives off, per second. Animals are in `Kind::heat`.
 pub(crate) const PLAYER_HEAT: f32 = 20.0;
-/// How much of the heat of flames and coals they radiate. The rest goes into the air.
-pub(super) const RADIATED: f32 = 0.5;
 /// How far that gets, in blocks. From a fire, there's hardly any left by then.
 const RADIATES: f32 = 16.0;
 /// How much of it each ray carries, per second, at most, unless that takes more rays than a campfire has: those go everywhere
 /// closely enough, however much they carry.
-const RAY: f32 = 2.0;
+const RAY: f32 = 3.6;
 const MOST_RAYS: f32 = RADIATED * FIRE_HEAT / RAY;
 /// They go elsewhere in each sweep. What things get is the average of about this many, so that it's steady: snow melts by
 /// whether it's warm enough right then. With 10 times as many rays, always the same, it'd be no closer.
@@ -32,6 +32,12 @@ const AVERAGED: f32 = 20.0;
 const NEGLIGIBLE: f32 = 0.001;
 /// The closest that something can be to a flame, in blocks.
 const CLOSEST: f32 = 0.5;
+
+/// How much of the heat of something with a flame it radiates. What's cold, like frost walkers and the breath of dragons,
+/// radiates all of it: that's how it's felt outdoors, where there's no air to cool.
+pub(super) fn radiates(heat: f32) -> f32 {
+    if heat < 0.0 { heat } else { RADIATED * heat }
+}
 
 /// Something that radiates.
 #[derive(Clone, Copy)]
@@ -109,6 +115,10 @@ fn fade(hits: &mut Hits) {
 
 /// How much of the heat that a block's face gets goes into it. The rest goes to the air in front.
 fn goes_into(world: &World, p: IVec3, snow: bool) -> f32 {
+    // It goes in at their mouth, and doesn't get out again.
+    if world.at(p).is_some_and(Block::heats_through) {
+        return 1.0;
+    }
     let there = world.at(p).map(|block| world.around(p, block).unwrap_or(block));
     goes_into_of(there.and_then(material).filter(|_| !snow))
 }
@@ -190,11 +200,15 @@ impl Heat {
         airs
     }
 
-    /// Let the sun shine on what's simulated: on the first in each column that daylight doesn't get through, or water. Returns the
+    /// Let the sun shine on what's simulated, and on rooms: on the first in each column that daylight doesn't get through, or water. Returns the
     /// heat that each block gets, per second, and that the air over it gets. What has snow on it gets none: that takes it.
     pub(super) fn shine_sun(&self, world: &World, weather: &Weather) -> [Places<IVec3, f32>; 2] {
         let [mut blocks, mut airs] = [Places::default(), Places::default()];
-        for &section in self.blocks.sections.keys() {
+        let mut sections = sections_touching(self.in_rooms.iter().map(|(p, _)| p));
+        // A thick roof may go up into the next.
+        sections.extend(self.in_rooms.iter().map(|(&p, _)| section_of(p + IVec3::Y * THICKEST_ROOF)));
+        sections.extend(self.blocks.sections.keys());
+        for section in sections {
             // It's about as cloudy everywhere in one.
             let heat = weather.at((section * SIZE + SIZE / 2).as_vec3()).sun;
             let pos = ChunkPos::new(section.x, section.z);
@@ -232,6 +246,11 @@ mod tests {
     }
 
     #[test]
+    fn fires_radiate_most_of_their_heat_and_what_is_cold_all_of_it() {
+        assert_eq!([100.0, 0.0, -100.0].map(radiates), [RADIATED * 100.0, 0.0, -100.0]);
+    }
+
+    #[test]
     fn cold_is_heat_with_a_minus_sign() {
         let (mut world, fire, mut heat) = lit();
         world.set(fire + IVec3::X * 3, Block::Planks);
@@ -244,6 +263,19 @@ mod tests {
         assert!(felt > 0.0 && heat.radiation_at(&world, at) == -felt);
         assert!(!caught.is_empty() && caught.iter().all(|(p, h)| heat.caught(*p) == -h));
         assert!(!airs.is_empty() && airs.iter().all(|(p, h)| colder[p] == -h));
+    }
+
+    #[test]
+    fn a_campfire_keeps_bodies_warm_in_the_cold_right_next_to_it_but_a_torch_does_not() {
+        let (world, fire, mut heat) = lit();
+        let mut feels = |burns: f32, away: f32| {
+            heat.flames[0].radiates = RADIATED * burns;
+            -15.0 + heat.radiation_at(&world, fire.as_vec3() + 0.5 + Vec3::X * away)
+        };
+        let [close, near, far] = [1.0, 2.0, 8.0].map(|away| feels(FIRE_HEAT, away));
+        assert!(close > crate::vitals::COMFORTABLE && near < crate::vitals::COMFORTABLE, "{close} {near}");
+        assert!(near > -10.0 && far < -13.0, "{near} {far}");
+        assert!(feels(TORCH_HEAT, 1.0) < -10.0);
     }
 
     #[test]
@@ -313,7 +345,7 @@ mod tests {
             world.set(p + IVec3::new(x, 12, z), roof);
         }
         let mut heat = Heat::default();
-        heat.blocks.cover(&world, &[], &[p + IVec3::Y * 10], &[], weather);
+        heat.blocks.cover(&world, &[], &[p + IVec3::Y * 10], &[], &[], weather);
         let [blocks, _] = heat.shine_sun(&world, weather);
         let mean = |y: i32| {
             let near = (-4..=4).flat_map(|x| (-4..=4).map(move |z| p + IVec3::new(x, y, z)));

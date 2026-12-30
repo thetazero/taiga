@@ -1,34 +1,15 @@
 //! Chairs: to sit in, which is only for looks.
 
-use crate::block::WAYS;
 use crate::body::GAP;
 use crate::places::same;
 use crate::{Block, Point, Sim, World};
 use glam::{IVec3, Vec3};
+pub use taiga_matter::chairs::*;
 
-/// How high the seat is. Like a bed, that's too high to walk onto without jumping.
-pub const SEAT: f32 = 0.53;
 /// Where who sits in one is, from the middle of its bottom: how far up, and towards its back. Their hips are higher.
 const SITS_AT: (f32, f32) = (0.24, 0.06);
 /// More layers of snow than this bury the seat.
 const BURIED: u8 = 4;
-
-impl Block {
-    /// Which way the back of a chair is. It faces the other way.
-    pub fn chair(self) -> Option<IVec3> {
-        Some(WAYS[usize::from(self.in_spruce().nth(Block::Chair, Block::ChairWest)?)])
-    }
-
-    pub fn is_chair(self) -> bool {
-        self.chair().is_some()
-    }
-
-    /// The same chair, with its back that way.
-    pub(crate) fn backed_to(self, back: IVec3) -> Self {
-        let i = WAYS.iter().position(|&way| way == back).expect("it's one of the four ways");
-        self.in_its_wood(|_| Block::Chair.plus(i as u8))
-    }
-}
 
 impl World {
     /// Whether someone can sit in a chair here: if it's there, not buried or under water, and has room over it.
@@ -87,7 +68,8 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Input, Item, Player, made};
+    use crate::block::WAYS;
+    use crate::{Action, Input, Item, Player, made};
 
     /// A chair with its back to the north, on a floor in the air, and the player in it.
     fn sitting() -> (Sim, IVec3) {
@@ -105,13 +87,12 @@ mod tests {
     }
 
     #[test]
-    fn who_sits_faces_away_from_the_back_until_they_jump() {
+    fn who_sits_faces_away_from_the_back_until_they_get_out() {
         let (mut sim, p) = sitting();
         sim.tick_boats();
         assert!(sim.player.seated && sim.player.look_direction().z > 0.99);
         assert_eq!(sim.player.pos.floor().as_ivec3(), p);
-        sim.doing = Input { jump: true, ..Input::default() };
-        sim.tick_boats();
+        sim.act(&Action::GetOut);
         assert!(!sim.player.seated && sim.player.chair.is_none());
         assert_eq!(sim.player.pos.floor().as_ivec3(), p + IVec3::Z);
         assert!(!sim.player.is_stuck(&sim.world));
@@ -188,7 +169,7 @@ mod tests {
     #[test]
     fn it_turns_with_its_wood() {
         for back in WAYS {
-            let chair = Block::BirchChair.backed_to(back);
+            let chair = Block::BirchChair.put_to(back);
             assert_eq!((chair.chair(), chair.as_carried()), (Some(back), Block::BirchChair));
         }
     }

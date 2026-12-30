@@ -1,0 +1,87 @@
+{
+  "announce": true,
+  "lines": [
+    {
+      "name": "Stone to steel",
+      "icon": "stone pick",
+      "advancements": [
+        {"name": "The right tool", "when": [{"stat": "crafted", "of": "stone pick", "reaches": 1}]},
+        {"name": "Copper Age", "after": "The right tool", "when": [{"stat": "smelted", "of": "copper ingot", "reaches": 1}]},
+        {"name": "Iron Age", "after": "Copper Age", "when": [{"stat": "smelted", "of": "iron ingot", "reaches": 1}]},
+        {"name": "Age of steel", "after": "Iron Age", "when": [{"stat": "smelted", "of": "steel ingot", "reaches": 1}]},
+        {"name": "Nerves of steel", "after": "Age of steel", "when": [{"stat": "crafted", "of": "steel armor", "reaches": 1}]},
+        {"name": "Knight of the taiga", "after": "Iron Age", "when": [{"stat": "crafted", "of": "iron armor", "reaches": 1}]},
+        {"name": "Full steam ahead", "after": "Iron Age", "when": [{"stat": "placed", "of": "small steam engine", "reaches": 1}]}
+      ]
+    },
+    {
+      "name": "The hunt",
+      "icon": "bow",
+      "advancements": [
+        {"name": "First hunt", "icon": "spear", "when": [{"stat": "killed", "reaches": 1}]},
+        {"name": "Straight shooter", "after": "First hunt", "when": [{"stat": "crafted", "of": "bow", "reaches": 1}]},
+        {"name": "Bear with me", "icon": "large raw meat", "after": "Straight shooter", "when": [{"stat": "killed", "of": "bear", "reaches": 1}]},
+        {"name": "Dragon slayer", "icon": "dragon egg", "after": "Bear with me", "when": [{"stat": "killed", "of": "ice dragon", "reaches": 1}]},
+        {"name": "Big game", "icon": "moose antlers", "after": "First hunt", "when": [{"stat": "killed", "of": "moose", "reaches": 1}]},
+        {"name": "Along came a spider", "icon": "spider web", "after": "First hunt", "when": [{"stat": "killed", "of": "cave spider", "reaches": 1}]},
+        {"name": "Dead of winter", "icon": "bone", "after": "Along came a spider", "when": [{"stat": "killed", "of": "frost walker", "reaches": 1}]}
+      ]
+    },
+    {
+      "name": "By the water",
+      "icon": "fishing rod",
+      "advancements": [
+        {"name": "Gone fishing", "icon": "fishing rod", "when": [{"stat": "caught", "reaches": 1}]},
+        {"name": "Swimming upstream", "icon": "medium raw fish", "after": "Gone fishing", "when": [{"stat": "caught", "of": "salmon", "reaches": 1}]},
+        {"name": "Pike's peak", "icon": "large raw fish", "after": "Gone fishing", "when": [{"stat": "caught", "of": "pike", "reaches": 1}]},
+        {"name": "Plenty of fish", "icon": "spruce crate", "after": "Swimming upstream", "when": [{"stat": "caught", "reaches": 50}]},
+        {"name": "Cold plunge", "icon": "block of ice", "when": [{"stat": "swum", "reaches": 500}]}
+      ]
+    },
+    {
+      "name": "Good company",
+      "icon": "saddle",
+      "advancements": [
+        {"name": "Best friends", "icon": "fiber", "when": [{"stat": "tamed", "reaches": 1}]},
+        {"name": "Leader of the pack", "icon": "medium raw meat", "after": "Best friends", "when": [{"stat": "tamed", "of": "wolf", "reaches": 3}]},
+        {"name": "In the saddle", "icon": "saddle", "after": "Best friends", "when": [{"stat": "ridden", "reaches": 1000}]},
+        {"name": "Counting sheep", "icon": "wool", "after": "Best friends", "when": [{"stat": "tamed", "of": "sheep", "reaches": 5}]}
+      ]
+    },
+    {
+      "name": "Through winter",
+      "icon": "campfire",
+      "advancements": [
+        {"name": "Gather round", "when": [{"stat": "placed", "of": "campfire", "reaches": 1}]},
+        {"name": "Wrapped up warm", "after": "Gather round", "when": [{"stat": "crafted", "of": "fur coat", "reaches": 1}]},
+        {"name": "Snowed in no more", "icon": "snow layer", "after": "Wrapped up warm", "when": [{"stat": "winters survived", "reaches": 1}]},
+        {"name": "Winter is home", "icon": "packed snow", "after": "Snowed in no more", "when": [{"stat": "winters survived", "reaches": 5}]},
+        {"name": "Home sweet home", "icon": "spruce door", "after": "Gather round", "when": [{"stat": "placed", "reaches": 200}]},
+        {"name": "Master builder", "icon": "stone bricks", "after": "Home sweet home", "when": [{"stat": "placed", "reaches": 5000}]}
+      ]
+    },
+    {
+      "name": "Daily bread",
+      "icon": "flatbread",
+      "advancements": [
+        {"name": "Berry good", "when": [{"stat": "eaten", "of": "blueberries", "reaches": 10}]},
+        {"name": "Reap what you sow", "icon": "barley grain", "after": "Berry good", "when": [{"stat": "dug", "of": "ripe barley", "reaches": 10}]},
+        {"name": "Our daily bread", "after": "Reap what you sow", "when": [{"stat": "eaten", "of": "flatbread", "reaches": 1}]},
+        {"name": "Say cheese", "after": "Berry good", "when": [{"stat": "eaten", "of": "cheese", "reaches": 1}]}
+      ]
+    },
+    {
+      "name": "Far and wide",
+      "icon": "skis",
+      "advancements": [
+        {"name": "Out for a walk", "icon": "leather boots", "when": [{"stat": "walked", "reaches": 1000}]},
+        {"name": "Marathon", "icon": "stick", "after": "Out for a walk", "when": [{"stat": "walked", "reaches": 42195}]},
+        {"name": "Around the world", "icon": "grass", "after": "Marathon", "when": [{"stat": "around the world", "of": "north to south", "reaches": 1}]},
+        {"name": "The other way around", "icon": "stone", "after": "Around the world", "when": [{"stat": "around the world", "of": "east to west", "reaches": 1}]},
+        {"name": "Fresh tracks", "icon": "skis", "after": "Out for a walk", "when": [{"stat": "skied", "reaches": 1000}]},
+        {"name": "Ahoy", "icon": "keel", "after": "Out for a walk", "when": [{"stat": "boated", "reaches": 1000}]},
+        {"name": "All aboard", "icon": "cart", "after": "Ahoy", "when": [{"stat": "driven", "reaches": 1000}]}
+      ]
+    }
+  ]
+}

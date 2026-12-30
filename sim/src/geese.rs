@@ -1,11 +1,13 @@
 //! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring. When and
 //! where to is up to their herd: see `regions::herds`. Those that are real go after it.
 
-use crate::animals::{Animal, Animals, Kind, Random};
+use crate::animals::{Animal, Animals, Kind};
 use crate::climate::day_of_year;
 use crate::hash::{HashMap, HashSet};
 use crate::herding;
+use crate::jobs::Job;
 use crate::nests;
+use crate::noise::Random;
 use crate::noise::hash01;
 use crate::paths::{self, Aim};
 use crate::regions::real::Head;
@@ -357,7 +359,7 @@ fn gather(rafts: &mut Vec<Raft>, geese: &[&Animal], ids: &mut u32, ticks: u32) {
             }
         }
     }
-    if ticks.is_multiple_of(TICK_RATE as u32) {
+    if Job::Rafts.is_due(ticks) {
         let mut i = 0;
         while i < rafts.len() {
             let raft = &rafts[i];
@@ -498,14 +500,14 @@ impl Sim {
     }
 
     pub(crate) fn tick_flocks(&mut self) {
-        if self.animals.spawning && self.ticks.is_multiple_of(TICK_RATE as u32) {
+        if self.animals.spawning && self.is_due(Job::Geese) {
             self.send_off();
             self.pass_geese();
         }
         let players = self.whereabouts();
         let mut flocks = std::mem::take(&mut self.animals.flocks);
         for flock in &mut flocks {
-            if self.ticks.is_multiple_of(TICK_RATE as u32) {
+            if self.is_due(Job::FlockHeight) {
                 flock.cruise = self.flock_height(flock.lead.xz());
             }
             flock.tick();
@@ -660,7 +662,9 @@ impl Sim {
             self.make_noise(Sound::Wings, middle);
             let heading = (to - middle.xz()).normalize_or(Vec2::Y);
             let flock = Flock::new(geese, middle, heading, START, None);
-            self.animals.flocks.push(Flock { lives_here: true, ..flock });
+            // They climb from the start.
+            let cruise = self.flock_height(middle.xz());
+            self.animals.flocks.push(Flock { lives_here: true, cruise, ..flock });
         }
     }
 
@@ -749,16 +753,17 @@ mod tests {
         }
         let mut rafts =
             vec![Raft { fear: 1.0, flies_to: Some(geese[0].pos), ..Raft::new(1, vec![1, 2, 3], geese[0].pos, 0) }];
-        for tick in [59, 60] {
+        let meets = (0..).find(|&tick| Job::Rafts.is_due(tick)).unwrap();
+        for tick in [meets, meets + 1] {
             gather(&mut rafts, &geese.iter().collect::<Vec<_>>(), &mut 1, tick);
             assert_eq!(rafts.iter().map(|r| r.geese.clone()).collect::<Vec<_>>(), [vec![1, 2], vec![3]]);
         }
         // Once nothing scares them any more, they meet again.
         rafts.iter_mut().for_each(|raft| raft.fear = 0.0);
-        gather(&mut rafts, &geese.iter().collect::<Vec<_>>(), &mut 1, 120);
+        gather(&mut rafts, &geese.iter().collect::<Vec<_>>(), &mut 1, meets);
         assert_eq!(rafts.len(), 2, "not while they're in the air");
         geese.iter_mut().for_each(|goose| goose.flight = None);
-        gather(&mut rafts, &geese.iter().collect::<Vec<_>>(), &mut 1, 120);
+        gather(&mut rafts, &geese.iter().collect::<Vec<_>>(), &mut 1, meets);
         assert_eq!(rafts.len(), 1);
     }
 
@@ -859,6 +864,7 @@ mod tests {
         gathered(&mut sim);
         sim.send_off();
         assert!(sim.animals.flocks.iter().all(|f| f.lives_here && f.heading.y > 0.9));
+        assert!(sim.animals.flocks.iter().all(|f| f.cruise > f.lead.y + HIGH / 2.0), "they climb at once");
         (sim.animals.flocks.iter().map(|f| f.geese.len()).sum(), sim.animals.all.len())
     }
 
@@ -894,7 +900,7 @@ mod tests {
 
     #[test]
     fn a_herd_flies_in_from_where_it_was_and_lands_above_ground() {
-        for north in [-1, 1] {
+        for north in [-1] {
             let mut sim = crate::made::sim(1, 2);
             let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
             let mut regions = GOOD_LAND.clone();

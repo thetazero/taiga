@@ -51,6 +51,8 @@ pub(crate) const LOOKS: u32 = 60;
 pub(crate) const LOOKS_QUICKLY: u32 = 20;
 /// And until the young that can't get to their mother look again: many can't for long, and finding that out takes the most.
 const LOOKS_FOR_MOTHER: u32 = 5 * LOOKS;
+/// And for how long those that need room follow the way they found.
+const LOOKS_FOR_ROOM: u32 = 10 * LOOKS;
 /// How far down they go at once, in blocks.
 pub(crate) const DOWN: i32 = 4;
 /// How much worse than land most find water, in tenths of blocks.
@@ -60,7 +62,10 @@ const DIGGING: f32 = 40.0;
 const NEARS: u32 = 60;
 /// How eager those are who dig: walking all around it first wouldn't help, as they know that they can't walk there.
 const DIGS_ON: u32 = 10;
-/// How much speed it loses before it's out of the water, as it jumps.
+/// How full the topmost block of water has to be for them to swim as high up as `footing` has it. In less, they're lower
+/// down or stand on the bottom.
+const AFLOAT_IN: f32 = 0.8;
+/// About how much speed that costs a jump out of it.
 const SLOWED: f32 = 2.4;
 /// Half as wide as any of them is, with some room.
 const HALF: f32 = 0.46;
@@ -79,7 +84,7 @@ const CHECKS: f32 = 0.5;
 /// By how much they turn aside for that, in radians: never back to what they run from.
 const TURNS_ASIDE: [f32; 5] = [0.0, 0.4, 0.8, 1.2, FRAC_PI_2];
 /// How close they come to the middle of a cell before they go on.
-const ARRIVES: f32 = 0.3;
+pub(crate) const ARRIVES: f32 = 0.3;
 
 /// How near a lit fire wolves and bears don't go, in blocks.
 pub(crate) const FEARS_FIRE: f32 = 6.0;
@@ -91,6 +96,8 @@ pub(crate) struct Gait {
     pub tall: f32,
     pub leaps: f32,
     pub leaps_out: f32,
+    /// The same out of shallow water, also from where it would swim if that were full.
+    pub leaps_from_shallows: f32,
     /// How much worse than land it finds water, in tenths of blocks, if it goes in at all.
     pub wet: Option<u32>,
     /// How fast water can run for it to go in, in blocks per second, if that matters.
@@ -303,6 +310,15 @@ impl<'a> Ground<'a> {
         self.treads.at(p).filter(|spot| self.gait.fits_flaps || !spot.is_flap()).map(Spot::height)
     }
 
+    /// How far up it gets from a cell, which may be of water.
+    fn leaps_from(&self, p: IVec3, is_wet: bool) -> f32 {
+        match is_wet {
+            false => self.gait.leaps,
+            true if self.world.fill(p) >= AFLOAT_IN => self.gait.leaps_out,
+            true => self.gait.leaps_from_shallows,
+        }
+    }
+
     /// What it takes to get a cell out of the way.
     fn work(&self, p: IVec3) -> Option<u32> {
         let claws = self.gait.claws.as_ref()?;
@@ -377,8 +393,9 @@ impl<'a> Ground<'a> {
         let start = self.treads.at(self.start(pos, width)?)?;
         let aside = aside(way, width);
         let (mut here, mut meets_water) = (start, false);
+        let mut at = pos.floor().as_ivec3();
         for i in 1..=(far / CHECKS) as i32 {
-            let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
+            let leaps = self.leaps_from(at.with_y(here.y()), here.is_wet());
             let next = |side: Vec3, falls: f32| {
                 let p = (pos + side + way * (i as f32 * CHECKS)).floor().as_ivec3();
                 let gets_to = |spot: &&Spot| {
@@ -391,6 +408,7 @@ impl<'a> Ground<'a> {
             // Its sides may be over a drop, however deep, as its middle holds it up.
             let sides = [next(aside, f32::INFINITY)?, next(-aside, f32::INFINITY)?];
             here = next(Vec3::ZERO, DOWN as f32)?;
+            at = (pos + way * (i as f32 * CHECKS)).floor().as_ivec3();
             meets_water |= here.is_wet() || sides.into_iter().any(Spot::is_wet);
         }
         Some(if start.is_wet() { here.is_wet() } else { meets_water })
@@ -407,6 +425,20 @@ impl<'a> Ground<'a> {
 }
 
 impl Treads<'_> {
+    /// How high something this wide stands with its middle over a spot, if it fits there: on the highest that's under any of
+    /// it.
+    fn holds(&self, p: IVec3, width: f32, gait: &Gait) -> Option<f32> {
+        let here = self.at(p)?;
+        let (half, most) = (Vec3::new(width, 0.0, width) / 2.0, here.height() + gait.leaps + width / 2.0);
+        let (lo, hi) = ((center(p).raw() - half).floor().as_ivec3(), (center(p).raw() + half).floor().as_ivec3());
+        let mut room = (here.height(), here.ceiling());
+        for (x, z) in columns_between(lo, hi) {
+            let spot = self.column(x, z).iter().rev().find(|spot| spot.height() <= most)?;
+            room = (room.0.max(spot.height()), room.1.min(spot.ceiling()));
+        }
+        fits(room.1 - room.0, gait.tall).then_some(room.0)
+    }
+
     /// The spot that something this wide is on, or in the loose snow over.
     pub(crate) fn under(&self, pos: Point, width: f32) -> Option<IVec3> {
         let half = width / 2.0;
@@ -717,7 +749,7 @@ impl Ground<'_> {
     /// Whether it gets from a spot at one of the `goals` beside it that it can't stand in: it's not too high, and nothing else
     /// is in between.
     fn gets_at(&self, from: IVec3, here: Spot, goal: IVec3, goals: &PlaceSet<IVec3>) -> bool {
-        let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
+        let leaps = self.leaps_from(from, here.is_wet());
         let (height, to) = (here.height(), goal.y as f32);
         to - height <= leaps && self.in_the_way((from, height), (goal, to)).all(|p| goals.contains(&p))
     }
@@ -752,7 +784,7 @@ impl Ground<'_> {
             let is_open = gait.fits_flaps || !spot.is_flap();
             is_open && here.rise(spot) <= most && fits(here.clearance(spot), gait.tall)
         };
-        let leaps = if here.is_wet() { gait.leaps_out } else { gait.leaps };
+        let leaps = self.leaps_from(from, here.is_wet());
         let mut level = [false; 4];
         for (i, side) in FLAT_SIDES.into_iter().enumerate() {
             let beside = from + side;
@@ -798,13 +830,15 @@ impl Ground<'_> {
         let height = floor.unwrap_or(from.y as f32);
         let stands = floor.is_some() || self.filled(from - IVec3::Y) > 0.0;
         let up = self.gait.leaps.ceil() as i32;
-        let leaps = if self.is_water(from) { self.gait.leaps_out } else { self.gait.leaps };
+        let leaps = self.leaps_from(from, self.is_water(from));
+        let here = self.treads.at(from);
+        let rise = |to: IVec3, h: f32| here.zip(self.treads.at(to)).map_or(h - height, |(a, b)| a.rise(b));
         for side in FLAT_SIDES.into_iter().filter(|_| stands) {
             for dy in -DOWN..=up {
                 let to = from + side + IVec3::Y * dy;
                 let is_goal = goals.contains(&to);
                 // What's too high may be dug down.
-                let floor = self.floor(to).filter(|h| h - height <= leaps);
+                let floor = self.floor(to).filter(|h| rise(to, *h) <= leaps);
                 let h = match floor {
                     Some(h) => h,
                     None if is_goal => to.y as f32,
@@ -880,6 +914,15 @@ impl World {
         (places, looked)
     }
 
+    /// Whether each at some points has no way on foot to where loaded land ends, and how many areas were looked at.
+    pub(crate) fn are_shut_in(&self, gait: &Gait, all: &[Point]) -> (Vec<bool>, usize) {
+        let ground = Ground::new(self, gait);
+        let areas: Vec<_> = all.iter().map(|p| ground.treads.area(ground.start(*p, STANDS)?)).collect();
+        let (shut, looked) = self.shut_in(gait, areas.iter().flatten().copied(), MOST_AREAS_FAR);
+        // Who's in the air may still land where there's a way.
+        (areas.iter().map(|area| area.is_some_and(|area| shut.contains(&area))).collect(), looked)
+    }
+
     /// Where something stands, floats or is about to land: the cell that others go to.
     pub(crate) fn cell_under(&self, pos: Point) -> IVec3 {
         let p = (pos + Vec3::Y * 0.1).floor().as_ivec3();
@@ -929,7 +972,6 @@ fn gives_up_for(aim: Aim) -> u32 {
 
 impl Animal {
     pub(crate) fn gait(&self) -> Gait {
-        let jump = self.kind.jump_speed();
         let wet = match self.kind {
             Kind::Beaver | Kind::Goose => Some(0),
             // They're swept off.
@@ -941,10 +983,11 @@ impl Animal {
         // Nor do rats go in where they would be. Those that are in it already get out wherever they can.
         let stems = (self.kind == Kind::Rat && self.on_ground).then_some(RAIDS * SWIMS);
         Gait {
-            tall: self.size().1,
+            tall: self.stooped(),
             fits_flaps: self.fits_flaps(),
-            leaps: self.kind.leaps(),
-            leaps_out: (jump - SLOWED).powi(2) / (2.0 * GRAVITY),
+            leaps: self.leaps(),
+            leaps_out: self.leaps_out(),
+            leaps_from_shallows: (self.jump_speed() - SLOWED).powi(2) / (2.0 * GRAVITY),
             wet,
             stems,
             swims: self.kind.swims(),
@@ -1028,7 +1071,8 @@ impl Animal {
         let ground = Ground::new(world, &gait);
         let top = |y: i32| y as f32 + ground.filled(ahead.with_y(y));
         let filled = |y: &i32| top(*y) > *y as f32;
-        (ahead.y..ahead.y + 4).take_while(filled).last().is_some_and(|y| top(y) - self.pos.y <= gait.leaps)
+        let leaps = if self.is_deep_in(world) { gait.leaps_out } else { gait.leaps };
+        (ahead.y..ahead.y + 4).take_while(filled).last().is_some_and(|y| top(y) - self.pos.y <= leaps)
     }
 
     /// Set off to about a point nearby, to a cell that suits it. Where it can't get there, it's as close as it finds.
@@ -1159,6 +1203,45 @@ impl Sim {
         self.finds_way(animal, aim, (Through::Nothing, true), goal) == Some(true)
     }
 
+    /// Set an animal that's wider than a block on its way to the nearest spot that `suits` it, given the cell that its feet are
+    /// in there. It only goes where all of it fits.
+    pub(crate) fn finds_room(&self, animal: &mut Animal, aim: Aim, suits: impl Fn(IVec3) -> bool) {
+        let is_fresh = animal.is_under_way(aim) && animal.route.as_ref().is_some_and(|r| self.ticks < r.until);
+        if is_fresh || self.ticks < animal.looked[aim as usize] || self.has_to_wait(animal) {
+            return;
+        }
+        animal.looked[aim as usize] = self.ticks + LOOKS;
+        let (gait, width) = (animal.gait(), animal.size().0);
+        let ground = Ground::new(&self.world, &gait);
+        let Some(start) = ground.start(animal.pos, width) else { return };
+        let known: RefCell<Places<IVec3, Option<f32>>> = RefCell::default();
+        let holds = |p: IVec3| *known.borrow_mut().entry(p).or_insert_with(|| ground.treads.holds(p, width, &gait));
+        let feet = |p: IVec3| p.with_y(holds(p).map_or(p.y, |y| y.floor() as i32));
+        let none = PlaceSet::default();
+        let steps = |from, go: &mut dyn FnMut(IVec3, u32)| {
+            let height = holds(from).unwrap_or(animal.pos.y);
+            ground.steps(from, &none, None, &mut |to, cost| {
+                if holds(to).is_some_and(|to| to - height <= gait.leaps) {
+                    go(to, cost);
+                }
+            });
+        };
+        let is_goal = |p| holds(p).is_some() && suits(feet(p));
+        let reach = Reach::spread(&gait, (animal.pos, start), (None, 1), is_goal, MOST, steps);
+        self.animals.looks.set(self.animals.looks.get() + reach.looked);
+        // It may not fit in the middle of the cell that it's in, as beside a wall.
+        let points = |to| reach.cells(to).into_iter().skip(usize::from(to != start)).map(feet).collect();
+        animal.route = reach.found.map(|to| Route {
+            aim,
+            points: points(to),
+            at: 0,
+            from: animal.pos,
+            goal: None,
+            arrives: true,
+            until: self.ticks + LOOKS_FOR_ROOM,
+        });
+    }
+
     /// Whether all animals have looked at so much in this tick that the rest have to wait for the next.
     pub(crate) fn have_looked_enough(&self) -> bool {
         self.animals.looks.get() >= MOST
@@ -1214,7 +1297,7 @@ impl Sim {
         }
         animal.looked[aim as usize] = self.ticks + apart + gives_up_for(aim);
         let goals = goals();
-        let fires = if animal.fights() { self.burning().collect() } else { Vec::new() };
+        let fires = if animal.fears_fires() { self.burning().collect() } else { Vec::new() };
         // Those that would work their way to something also get at it without.
         let reaches_in = through != Through::Nothing;
         let gait = Gait {
