@@ -9,7 +9,7 @@ use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::senses::Creature;
 use crate::{Point, Sim, TICK};
-use glam::Vec3;
+use glam::{Mat3, Vec3};
 
 /// How close whoever hurts it has to be for it to kick back, in blocks. A spear in hand reaches 4.
 const CLOSE: f32 = 5.0;
@@ -74,7 +74,9 @@ impl Sim {
             return None;
         }
         let way = (foe.pos - moose.pos).with_y(0.0).normalize_or_zero();
-        moose.attack = Some(Attack { strike: Strike::Kick, time: 0.0, way });
+        // As seen from it, whose front is at -z, so that it goes on with the same leg as it turns.
+        let seen = Mat3::from_rotation_y(moose.yaw) * way;
+        moose.attack = Some(Attack { strike: Strike::Kick, time: 0.0, way: seen });
         moose.until_attack = Strike::Kick.times().2;
         let kick = Harm::bite(Biter::of(moose, damage(Strike::Kick, 1.0)), way * SHOVES.0 + Vec3::Y * SHOVES.1);
         if foe.kind != Some(Kind::Wolf) {
@@ -88,7 +90,10 @@ impl Sim {
         (moose.asleep, moose.is_idle, moose.skipped, moose.doing) = (false, false, 0, None);
         let kicked = self.kick(moose, foe);
         let wanted = if kicked.is_some() || foe.kind == Some(Kind::Wolf) {
-            moose.turn_to((foe.pos - moose.pos).with_y(0.0));
+            // Not while it kicks.
+            if moose.attack.is_none() {
+                moose.turn_to((foe.pos - moose.pos).with_y(0.0));
+            }
             Vec3::ZERO
         } else {
             self.charge(moose, foe.pos)
@@ -187,6 +192,22 @@ mod tests {
             assert_eq!(sim.animals.all[0].foe.is_some(), stays, "{kind:?}");
             sim.animals.all[0].until_attack = 0.0;
             assert_eq!(kicks(&mut sim).is_some(), stays, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn it_kicks_with_the_same_leg_until_it_is_done_also_as_it_turns_away() {
+        for (behind, sign) in [(false, -1.0), (true, 1.0)] {
+            let mut sim = beside(1.2);
+            let to = sim.player.pos - sim.animals.all[0].pos;
+            sim.animals.all[0].yaw = crate::heading::yaw(if behind { -to } else { to });
+            hit(&mut sim);
+            assert!(kicks(&mut sim).is_some());
+            let way = |sim: &Sim| sim.animals.all[0].attack.map(|a| a.way);
+            let first = way(&sim).unwrap();
+            assert!(first.z * sign > 0.9, "{first}");
+            (0..15).for_each(|_| sim.tick(&Input::default()));
+            assert_eq!(way(&sim), Some(first));
         }
     }
 

@@ -234,7 +234,7 @@ impl Sim {
         }
         self.player.velocity += harm.push;
         let sound = match &harm.by {
-            By::Animal(biter) if biter.kind != Kind::Moose => Sound::Bite,
+            By::Animal(biter) => biter.sound(),
             _ => Sound::Strike,
         };
         self.make_noise(sound, self.player.pos + Vec3::Y);
@@ -268,7 +268,7 @@ impl Sim {
         let sound = match &harm.by {
             // Spiders don't mind it from each other, or each meal would rouse them.
             By::Animal(biter) if biter.kind == Kind::CaveSpider => Some(Sound::Eat),
-            By::Animal(biter) if biter.kind != Kind::Moose => Some(Sound::Bite),
+            By::Animal(biter) => Some(biter.sound()),
             _ => (harm.damage == Damage::Physical).then_some(Sound::Strike),
         };
         let at = animal.middle();

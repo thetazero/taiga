@@ -1695,6 +1695,11 @@ pub(crate) struct Biter {
 }
 
 impl Biter {
+    /// What it sounds like when it hurts someone.
+    pub fn sound(&self) -> Sound {
+        if self.kind == Kind::Moose { Sound::Strike } else { Sound::Bite }
+    }
+
     pub fn of(animal: &Animal, hurts: f32) -> Self {
         Self {
             kind: animal.kind,

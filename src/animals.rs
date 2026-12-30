@@ -918,9 +918,7 @@ const KICKS_OUT: f32 = 0.12;
 /// or behind. It kicks with a leg at the end that's nearer to whom it kicks, and on the side that they're on.
 fn kicks(animal: &Animal, (side, end): (f32, f32), t: f32) -> f32 {
     let Some(attack) = animal.attack.filter(|a| a.strike == Strike::Kick && !animal.is_dead()) else { return 0.0 };
-    // As it's seen from the animal, whose front is at -z.
-    let way = Mat3::from_rotation_y(animal.yaw) * attack.way;
-    let is_it = (end > 0.0) == (way.z > 0.0) && (side > 0.0) == (way.x > 0.0);
+    let is_it = (end > 0.0) == (attack.way.z > 0.0) && (side > 0.0) == (attack.way.x > 0.0);
     let time = (attack.time - TICK * (1.0 - t)).max(0.0);
     let (lasts, ..) = Strike::Kick.times();
     let out = if time < KICKS_OUT { time / KICKS_OUT } else { (lasts - time) / (lasts - KICKS_OUT) };

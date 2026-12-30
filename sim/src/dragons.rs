@@ -156,7 +156,7 @@ pub struct Attack {
     pub strike: Strike,
     /// How long it has been, in seconds.
     pub time: f32,
-    /// Where to.
+    /// Where to. For a kick, that's as seen from the moose as it began.
     pub way: Vec3,
 }
 
