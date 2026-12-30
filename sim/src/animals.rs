@@ -1519,12 +1519,17 @@ impl Animal {
             && self.climb.is_none()
     }
 
+    /// Whether it's on its way somewhere, and still has time for that, of so many ticks. Ticks start over when a world is
+    /// loaded.
+    pub(crate) fn is_on_time(&self, aim: Aim, ticks: u32, of: u32) -> bool {
+        let on_time = ticks + 1..=ticks + of;
+        self.is_under_way(aim) && self.route.as_ref().is_some_and(|r| on_time.contains(&r.until))
+    }
+
     /// Whether it has been where it went for long enough, or where it gave up on getting there.
     pub(crate) fn sets_off(&mut self, ticks: u32) -> bool {
         if self.is_under_way(Aim::Anywhere) {
-            // Ticks start over when a world is loaded.
-            let on_time = ticks + 1..=ticks + STROLL_TICKS;
-            if self.route.as_ref().is_some_and(|r| on_time.contains(&r.until)) {
+            if self.is_on_time(Aim::Anywhere, ticks, STROLL_TICKS) {
                 return false;
             }
             self.route = None;
