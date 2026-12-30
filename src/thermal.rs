@@ -86,12 +86,9 @@ impl Thermal {
         }
     }
 
-    /// How warm the block that's looked at is, as its color shows.
+    /// How warm the block that's looked at is. Colors end at `FIRE`.
     pub fn told(&self, sim: &Sim) -> Option<String> {
-        let block = sim.world.at(sim.looked_at(TOLD)?)?;
-        if block.glow() > 0.0 {
-            return Some(format!("{FIRE}°C+"));
-        }
+        sim.looked_at(TOLD)?;
         // Until there's an answer, that's still of what was looked at before.
         let temperature = self.looked_at?;
         // A whole number, so that it's never -0.

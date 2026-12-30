@@ -1,6 +1,7 @@
 //! The source of the shader, `shader.wgsl`, after what it has to know of the rest of the game: constants are only ever
 //! written down in Rust.
 
+use crate::light;
 use crate::sight::Sight;
 use crate::smoke::What;
 use crate::{cover, far, flow, friends, globe, hud, map, mesh, precipitation, render, shelter, stress, thermal};
@@ -52,11 +53,13 @@ fn constants(samples: u32) -> String {
         ("CLOUDS_FAR", &render::CLOUDS_FAR),
         ("DOORS", &render::DOORS),
         ("TORCHES", &friends::TORCHES),
+        ("BREAKING", &render::BREAKING),
         ("SHELTER_SIZE", &shelter::SIZE),
         ("COVER_SPACING", &cover::SPACING),
         ("COVER_LOWEST", &cover::LOWEST),
         ("COVER_HEIGHTS", &cover::HEIGHTS),
         ("MAX_COVER", &snow::MAX_COVER),
+        ("HUES", &light::HUES),
         ("GUSTS", &wind::WAVES.len()),
         ("GUSTY", &wind::GUSTY),
         ("LULL", &wind::LULL),

@@ -170,7 +170,7 @@ impl Sim {
 
     /// For a client, after each step: the same, as far as its player can.
     pub(crate) fn arm_now(&mut self, input: &Input) -> Option<Moved> {
-        if !self.is_up() || self.sleep.is_some() {
+        if !self.is_up() || self.sleep.is_some() || self.player.is_on_face() {
             self.hands.arm = Arm { dig_held: input.dig, ..Arm::default() };
             return None;
         }

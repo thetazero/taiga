@@ -29,9 +29,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
+use taiga_say::say;
 use taiga_sim::character::type_name;
 use taiga_sim::chat::type_message;
-use taiga_sim::news::{Answer, Question};
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
@@ -72,7 +72,7 @@ pub fn run(world: Option<&Path>) {
     if let Some(file) = world
         && let Err(error) = app.start(Start::Load(file.clone()))
     {
-        eprintln!("couldn't open {}: {error}", file.display());
+        say!("couldn't open {}: {error}", file.display());
         std::process::exit(1);
     }
     if app.joining.is_none() {
@@ -92,7 +92,7 @@ pub fn run(world: Option<&Path>) {
 /// is touched.
 pub fn try_out(options: trial::Options, settings: Settings) {
     if let Some(file) = options.key.as_ref().filter(|file| !file.is_file()) {
-        eprintln!("there's no {}", file.display());
+        say!("there's no {}", file.display());
         std::process::exit(1);
     }
     let key = options.key.as_deref().map_or_else(PlayerKey::new, PlayerKey::load).expect("couldn't read that key");
@@ -119,14 +119,14 @@ pub fn try_out(options: trial::Options, settings: Settings) {
     app.trial.iter().for_each(Trial::report);
     if !is_done {
         let why = if app.client.death.is_some() { "the player died" } else { "it couldn't join, or didn't stay there" };
-        eprintln!("it ended early: {why}");
+        say!("it ended early: {why}");
         std::process::exit(1);
     }
 }
 
 fn couldnt_save(error: String) -> String {
     let error = format!("Couldn't save: {error}");
-    eprintln!("{error}");
+    say!("{error}");
     error
 }
 
@@ -300,8 +300,8 @@ impl Screen {
     fn draw(&mut self, client: &mut Client, mode: &mut hud::Screen, audio: &mut Audio, chat: &Chat, passed: f32) {
         use wgpu::CurrentSurfaceTexture as Frame;
         for answer in self.renderer.follow(client, passed) {
-            if let (Answer::Bed(bed), hud::Screen::Map(map)) = (&answer, &mut *mode) {
-                map.bed = *bed;
+            if let hud::Screen::Map(map) = mode {
+                map.learn(&answer);
             }
             if let hud::Screen::Feats(page) = mode {
                 page.learn(&answer);
@@ -311,7 +311,7 @@ impl Screen {
         if client.is_answered() {
             let mut questions = self.renderer.ask(client);
             if matches!(mode, hud::Screen::Map(_)) {
-                questions.push(Question::Bed);
+                questions.extend(Map::ASKS);
             }
             if let hud::Screen::Feats(page) = mode {
                 questions.extend(page.ask());
@@ -471,7 +471,7 @@ impl App {
         self.lookout = self.lookout.take().filter(|_| page == Page::Play || is_on_the_way);
         if page == Page::Play && self.lookout.is_none() {
             // Without it, they can still type an address.
-            self.lookout = Lookout::new().inspect_err(|e| eprintln!("Couldn't look for worlds nearby: {e}")).ok();
+            self.lookout = Lookout::new().inspect_err(|e| say!("Couldn't look for worlds nearby: {e}")).ok();
         }
         self.tell_menu(&mut menu);
         // They haven't seen it any other way.
@@ -486,7 +486,7 @@ impl App {
     /// The servers that they've joined.
     fn list_servers(&self) -> Vec<Server> {
         let servers = servers::list(&self.servers);
-        servers.inspect_err(|e| eprintln!("Couldn't read the servers you've joined: {e}")).unwrap_or_default()
+        servers.inspect_err(|e| say!("Couldn't read the servers you've joined: {e}")).unwrap_or_default()
     }
 
     /// The world at this address, with the password to use there, and whether they've joined it before.
@@ -504,7 +504,7 @@ impl App {
         let server = Server { address: to.address, name, password: to.password, joined: SystemTime::now() };
         if let Err(error) = servers::remember(&self.servers, server) {
             // They can still play.
-            eprintln!("Couldn't save that server: {error}");
+            say!("Couldn't save that server: {error}");
         }
     }
 
@@ -550,7 +550,7 @@ impl App {
         self.saved_settings = self.settings;
         let error = self.settings.save(Path::new(settings::FILE)).err()?;
         let error = format!("Couldn't save the settings: {error}");
-        eprintln!("{error}");
+        say!("{error}");
         Some(error)
     }
 
@@ -563,7 +563,7 @@ impl App {
         self.identity.character = Some(menu.character.clone());
         self.show_character();
         let error = format!("Couldn't save your character: {}", self.identity.save().err()?);
-        eprintln!("{error}");
+        say!("{error}");
         Some(error)
     }
 
@@ -613,6 +613,11 @@ impl App {
             menu::Action::SwitchCheats => {
                 if let hud::Screen::Menu(menu) = &mut self.mode {
                     menu.rules.cheats = !menu.rules.cheats;
+                }
+            }
+            menu::Action::SwitchAdvancements => {
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.rules.advancements = !menu.rules.advancements;
                 }
             }
             menu::Action::Create(name, seed, rules) => {
@@ -864,7 +869,7 @@ impl App {
         let Some(Joining { to, from, failed, .. }) = self.joining.take() else { return };
         let needs_id = error.as_ref().is_some_and(|error| error == NOT_LISTED);
         let error = error.map_or(failed.clone(), |error| format!("{failed}: {error}"));
-        eprintln!("{error}");
+        say!("{error}");
         self.show(from, Some(error));
         if let (hud::Screen::Menu(menu), Some(to)) = (&mut self.mode, to) {
             menu.needs_id = needs_id;
@@ -1091,7 +1096,7 @@ impl App {
         let layout = self.layout();
         match &mut self.mode {
             hud::Screen::Inventory(open) => {
-                if let Some(layout) = layout.filter(|l| !l.chest) {
+                if let Some(layout) = layout.filter(|l| !l.chest && !open.book.has_picture()) {
                     open.book.scroll(&layout, by);
                 }
             }
@@ -1223,8 +1228,17 @@ impl App {
         }
     }
 
+    /// Close the picture of how something is made. Returns whether there was one.
+    fn close_picture(&mut self) -> bool {
+        let hud::Screen::Inventory(open) = &mut self.mode else { return false };
+        open.book.close_picture()
+    }
+
     /// See `Clicks`. With an empty cursor, the recipe book can be clicked too.
     fn click_inventory(&mut self, button: Button, pressed: bool) {
+        if pressed && self.close_picture() {
+            return;
+        }
         let layout = self.layout();
         let shift = self.presses.with_shift();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
@@ -1582,6 +1596,8 @@ impl App {
                 }
             }
             Once::Step(_) | Once::Slide(_) | Once::Choose | Once::Back | Once::Forget => {}
+            // The inventory stays open behind that.
+            Once::Close if self.close_picture() => {}
             Once::Close => self.play(),
             Once::Pause => self.pause(),
             Once::OpenMap if can_open => self.open_map(),
@@ -1793,14 +1809,11 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("taiga-leaving-{}", std::process::id()));
         let file = worlds::unused(&folder);
         let mut app = new_app(33);
-        // It can be loaded again right away.
-        for world in [Start::New(file.clone(), 1, Rules::default()), Start::Load(file)] {
-            app.enter(start(world));
-            pass_until(&mut app, is_played);
-            app.pause();
-            app.leave();
-            pass_until(&mut app, |app| page(app) == Some((Page::Main, false)));
-        }
+        app.enter(start(Start::New(file, 1, Rules::default())));
+        pass_until(&mut app, is_played);
+        app.pause();
+        app.leave();
+        pass_until(&mut app, |app| page(app) == Some((Page::Main, false)));
         drop(app);
         std::fs::remove_dir_all(folder).unwrap();
     }

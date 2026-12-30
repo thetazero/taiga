@@ -1,14 +1,14 @@
 //! What's in crates, casts and mills, and on racks, tables and shelves. It lies in rows, and what's small in a heap.
 //! Nothing is at random: the same things look the same everywhere.
 
-use crate::light::Lights;
+use crate::light::{Level, Lights};
 use crate::mesh::{FACES, Lit, Vertex, add_box, torch_boxes};
 use crate::models::Model;
 use crate::textures;
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::FRAC_PI_2;
-use taiga_sim::food::{CRATE_HOLDS, MILL_HOLDS, RACK_HOLDS, Stored};
-use taiga_sim::shape::{BAR, HOLLOW, HOLLOW_HALF, HOLLOWS, is_rack_along_x};
+use taiga_sim::food::{MILL_HOLDS, RACK_HOLDS, Stored};
+use taiga_sim::shape::{BAR, is_rack_along_x};
 use taiga_sim::tables::Thing;
 use taiga_sim::{Block, Cure, Item, Point, Sim};
 
@@ -38,14 +38,15 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
             let along_x = is_rack_along_x(|side| sim.world.at(p + side).unwrap_or(Block::Air));
             hang(&mut out, stored, p, along_x, lit(p));
         } else if sim.world.at(p) == Some(Block::Cast) {
-            fill_cast(&mut out, stored, p, lit(p));
-        } else if sim.world.at(p) == Some(Block::Pot) {
-            // Its lid is on.
+            fill_cast(&mut out, stored, p, Lit { shade: 1.0, level: Level::OUTDOORS });
+        } else if sim.world.at(p) == Some(Block::Retort) {
+            // It's closed.
         } else if sim.world.at(p) == Some(Block::Mill) {
             strew(&mut out, stored, p, lit(p));
         } else if sim.world.at(above) == Some(Block::Air) {
             // Otherwise, snow or a block on top hides it.
-            fill(&mut out, stored, lit(above), |v| p.as_vec3() + v);
+            let holds = sim.world.at(p).unwrap_or(Block::Crate).capacity();
+            fill(&mut out, stored, holds, lit(above), |v| p.as_vec3() + v);
         }
     }
     for (&p, laid) in sim.tables.iter().filter(|(p, _)| eye.distance(p.as_vec3()) < SEEN) {
@@ -93,9 +94,9 @@ fn seen(stored: &Stored, full: f32, most: u32) -> u32 {
     ((full * most as f32).ceil() as u32).min(stored.pile.count()).clamp(1, most)
 }
 
-/// The same, in a crate. Light things are seen even though a lot more of them would fit.
-fn seen_in_crate(stored: &Stored, most: u32) -> u32 {
-    seen(stored, (stored.weight() / CRATE_HOLDS).sqrt(), most)
+/// The same, in a crate that holds this much. Light things are seen even though a lot more of them would fit.
+fn seen_in_crate(stored: &Stored, holds: f32, most: u32) -> u32 {
+    seen(stored, (stored.weight() / holds).sqrt(), most)
 }
 
 /// What each of the things that are seen is. Any that's bad shows, and how far along drying or smoking it is.
@@ -141,33 +142,19 @@ fn strew(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
     }
 }
 
-/// One in each hollow.
+/// How far the mouth of a cast is from the middle of its side, to the left and right, and up and down, as in its picture.
+const MOUTH: (f32, f32) = (3.0 / 16.0, 1.0 / 16.0);
+
+/// Molten metal is seen in the mouth on each side.
 fn fill_cast(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
-    let (bottom, top) = HOLLOW;
-    let hollows = HOLLOWS.into_iter().flat_map(|z| HOLLOWS.map(|x| Vec3::new(x, bottom, z)));
-    for (i, at) in (0..stored.pile.count()).zip(hollows) {
-        let at = p.as_vec3() + at;
-        if stored.molten().is_some() {
-            let half = Vec3::new(HOLLOW_HALF - 0.002, 0.0, HOLLOW_HALF - 0.002);
-            let max = half.with_y((top - bottom) * 0.8);
-            add_box(out, -half.with_y(0.0), max, textures::MOLTEN, lit, |v| at + v);
-            continue;
-        }
-        let model = Model::of(stored.item);
-        let (turn, scale, height) = if model.is_flat {
-            // Thick, as ingots are.
-            let size = Vec3::new(1.0, 1.0, 0.08 / model.size.z / (HOLLOW_HALF * 2.0)) * HOLLOW_HALF * 2.0;
-            (Mat3::from_rotation_x(-FRAC_PI_2), size, 0.04)
-        } else {
-            let size = HOLLOW_HALF * 1.4;
-            (Mat3::IDENTITY, Vec3::splat(size), size * model.size.y / 2.0)
-        };
-        model.paint(out, lit, |v| at + turn * (v * scale) + Vec3::Y * (height + 0.003));
-        if i < stored.charcoal {
-            // A lump on top of each.
-            let (half, on) = (Vec3::new(0.06, 0.0, 0.05), Vec3::Y * (height * 2.0 + 0.005));
-            add_box(out, on - half, on + half.with_y(0.08), textures::CHAR, lit, |v| at + v);
-        }
+    if stored.molten().is_none() {
+        return;
+    }
+    let middle = p.as_vec3() + 0.5;
+    for quarter in 0..4 {
+        let turn = Mat3::from_rotation_y(quarter as f32 * FRAC_PI_2);
+        let half = Vec3::new(MOUTH.0, MOUTH.1, 0.003);
+        add_box(out, -half, half, textures::MOLTEN, lit, |v| middle + turn * (v + Vec3::Z * 0.5));
     }
 }
 
@@ -277,8 +264,8 @@ fn shade(place: u32) -> f32 {
     [0.93, 1.05, 0.99][place as usize % 3]
 }
 
-/// From the corner of the crate; `place` puts it in the world.
-pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+/// What's in a crate that holds this much, from its corner; `place` puts it in the world.
+pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, holds: f32, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let bottom = Vec3::new(0.5, BOTTOM, 0.5);
     // The middle of a place in a row of them, from the middle of the crate.
     let across = |i: u32, row: u32| ((i as f32 + 0.5) / row as f32 - 0.5) * INSIDE;
@@ -287,7 +274,7 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, lit: Lit, place: impl Fn(Vec
         Lying::Loose { row, high, size, patches } => {
             let pitch = INSIDE / row as f32;
             // How high it's heaped at each place.
-            let columns = heap(row, high, seen_in_crate(stored, row * row * high));
+            let columns = heap(row, high, seen_in_crate(stored, holds, row * row * high));
             let kinds = kinds(stored, columns.len() as u32, stored.becoming());
             for (n, (&(i, layers), item)) in columns.iter().zip(kinds).enumerate() {
                 let height = layers as f32 * pitch;
@@ -302,7 +289,7 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, lit: Lit, place: impl Fn(Vec
         Lying::Flat { row, high, size } => {
             let each = row * row;
             // The first few are all seen.
-            let shown = seen_in_crate(stored, each * high).max(stored.pile.count().min(each.max(3)));
+            let shown = seen_in_crate(stored, holds, each * high).max(stored.pile.count().min(each.max(3)));
             // Those on top of each other are alike, so that as many are bad as look it.
             let kinds = kinds(stored, shown.min(each), stored.becoming());
             for i in 0..shown {
@@ -328,7 +315,7 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, lit: Lit, place: impl Fn(Vec
         }
         Lying::Stacked { row, high, deep, size } => {
             let spots = stack(row, high, deep);
-            let shown = seen_in_crate(stored, spots.len() as u32);
+            let shown = seen_in_crate(stored, holds, spots.len() as u32);
             let model = Model::of(stored.item);
             let is_laid = matches!(stored.item, Item::Block(block) if block.is_log());
             let lay = if is_laid { Mat3::from_rotation_x(FRAC_PI_2) } else { Mat3::IDENTITY };
@@ -390,7 +377,21 @@ fn heap(row: u32, high: u32, count: u32) -> Vec<(u32, u32)> {
 mod tests {
     use super::*;
     use crate::flicker;
+    use taiga_sim::food::Batch;
     use taiga_sim::{Berry, Vessel};
+
+    #[test]
+    fn a_crate_looks_full_only_once_it_is() {
+        let planks = Item::Block(Block::Planks);
+        for block in [Block::Crate, Block::StoneCrate, Block::IronBoundCrate] {
+            let seen = |count: f32| {
+                let mut stored = Stored::new(planks);
+                stored.pile.add(Batch { rot: 0.0, count: count as u32 });
+                seen_in_crate(&stored, block.capacity(), 20)
+            };
+            assert!(seen(block.capacity()) == 20 && seen(block.capacity() * 0.7) < 20, "{block:?}");
+        }
+    }
 
     #[test]
     fn heaps_have_as_much_as_there_is() {
@@ -463,7 +464,7 @@ mod tests {
                 stored.pile.add(taiga_sim::food::Batch { rot: 0.0, count });
                 let mut out = Vec::new();
                 crate::mesh::crate_or_chest(&mut out, Block::Crate, lit, |p| p);
-                fill(&mut out, &stored, lit, |p| p);
+                fill(&mut out, &stored, Block::Crate.capacity(), lit, |p| p);
                 let found = flicker::find_from_above(&out);
                 if !found.is_empty() {
                     failed.push(format!("{item:?} {count}: {} {:?}", found.len(), found[0]));

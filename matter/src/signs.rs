@@ -1,8 +1,6 @@
 //! How signs are put.
 
 use crate::Block;
-use crate::block::WAYS;
-use crate::spun::spin;
 use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
 
@@ -38,8 +36,8 @@ impl Block {
             return Some(Sign { on: None, turn });
         }
         // They face away from the wall.
-        let i = block.nth(Block::SignOnNorth, Block::SignOnWest)?;
-        Some(Sign { on: Some(WAYS[usize::from(i)]), turn: i * TURNS / 4 })
+        let on = block.way_from(Block::SignOnNorth)?;
+        Some(Sign { on: Some(on), turn: turned_to(-on.as_vec3()) })
     }
 
     pub fn is_sign(self) -> bool {
@@ -53,23 +51,20 @@ impl Block {
 
     /// The same sign, on a wall that's that way from it.
     pub fn sign_on(self, on: IVec3) -> Self {
-        let i = WAYS.iter().position(|&way| way == on).expect("it's one of the four ways");
-        self.in_its_wood(|_| Block::SignOnNorth.plus(i as u8))
+        self.in_its_wood(|_| Block::SignOnNorth.put_to(on))
     }
 
-    /// The same sign after some quarter turns to the right, seen from above.
-    pub fn sign_spun(self, turns: u8) -> Self {
-        match self.sign() {
-            Some(Sign { on: Some(on), .. }) => self.sign_on(spin(on, turns)),
-            Some(Sign { turn, .. }) => self.sign_turned(turn + turns % 4 * (TURNS / 4)),
-            None => self,
-        }
+    /// The same sign after some quarter turns to the right, seen from above, if it's one that stands on the ground.
+    pub(crate) fn sign_spun(self, turns: u8) -> Option<Self> {
+        let sign = self.sign().filter(|sign| sign.on.is_none())?;
+        Some(self.sign_turned(sign.turn + turns % 4 * (TURNS / 4)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::WAYS;
     use crate::wood::Wood;
 
     #[test]
@@ -92,9 +87,9 @@ mod tests {
 
     #[test]
     fn they_are_turned_with_what_they_are_in() {
-        assert_eq!(Block::SignSsw.sign_spun(1), Block::SignWnw);
-        assert_eq!(Block::PineSignSse.sign_spun(1), Block::PineSignWsw);
-        assert_eq!(Block::SignOnNorth.sign_spun(3), Block::SignOnWest);
+        assert_eq!(Block::SignSsw.spun(1), Block::SignWnw);
+        assert_eq!(Block::PineSignSse.spun(1), Block::PineSignWsw);
+        assert_eq!(Block::SignOnNorth.spun(3), Block::SignOnWest);
     }
 
     #[test]

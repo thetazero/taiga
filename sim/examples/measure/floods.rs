@@ -75,8 +75,8 @@ fn look(spot: &Spot, minutes: u32) -> String {
     line + &format!(" at {:?}", last.iter().step_by((last.len() / 3).max(1)).take(3).collect::<Vec<_>>())
 }
 
-fn main() {
-    let args: Vec<u32> = std::env::args().skip(1).map(|a| a.parse().expect("floods SEEDS MINUTES THREADS")).collect();
+pub fn main() {
+    let args: Vec<u32> = crate::args().map(|a| a.parse().expect("floods SEEDS MINUTES THREADS")).collect();
     let &[seeds, minutes, threads] = &args[..] else { panic!("floods SEEDS MINUTES THREADS") };
     let mut spots = Vec::new();
     for seed in 1..=seeds {

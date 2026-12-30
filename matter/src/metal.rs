@@ -14,10 +14,13 @@ pub enum Tool {
     Knife,
     /// There's none of stone.
     Sword,
+    /// One in each hand holds on to rock faces: see `climbing`. There's none of stone.
+    ClimbingPick,
 }
 
 impl Tool {
-    pub const ALL: [Self; 7] = [Tool::Axe, Tool::Pick, Tool::Shovel, Tool::Hoe, Tool::Spear, Tool::Knife, Tool::Sword];
+    pub const ALL: [Self; 8] =
+        [Tool::Axe, Tool::Pick, Tool::Shovel, Tool::Hoe, Tool::Spear, Tool::Knife, Tool::Sword, Tool::ClimbingPick];
 
     /// The one of stone.
     pub fn of_stone(self) -> Option<Item> {
@@ -28,7 +31,7 @@ impl Tool {
             Tool::Hoe => Item::Hoe,
             Tool::Spear => Item::Spear,
             Tool::Knife => Item::Knife,
-            Tool::Sword => return None,
+            Tool::Sword | Tool::ClimbingPick => return None,
         })
     }
 
@@ -37,7 +40,7 @@ impl Tool {
         match self {
             Tool::Axe | Tool::Pick => 3,
             Tool::Hoe | Tool::Sword => 2,
-            Tool::Shovel | Tool::Spear | Tool::Knife => 1,
+            Tool::Shovel | Tool::Spear | Tool::Knife | Tool::ClimbingPick => 1,
         }
     }
 
@@ -45,11 +48,11 @@ impl Tool {
         match self {
             Tool::Axe | Tool::Pick | Tool::Shovel | Tool::Hoe => 2,
             Tool::Spear => 3,
-            Tool::Knife | Tool::Sword => 1,
+            Tool::Knife | Tool::Sword | Tool::ClimbingPick => 1,
         }
     }
 
-    /// How often one of stone can be used, or for a sword, half of what a copper one can.
+    /// How often one of stone can be used, or for what there's none of, half of what a copper one can.
     fn lasts(self) -> u32 {
         match self {
             // Two or three trees.
@@ -61,6 +64,8 @@ impl Tool {
             // Strokes: about five deer.
             Tool::Knife => 100,
             Tool::Sword => 30,
+            // Blocks climbed: a copper pair gets up several mountains and down again.
+            Tool::ClimbingPick => 1000,
         }
     }
 }
@@ -104,6 +109,7 @@ macro_rules! metals {
                         (Metal::$metal, Tool::Spear) => concat!($name, " spear"),
                         (Metal::$metal, Tool::Knife) => concat!($name, " knife"),
                         (Metal::$metal, Tool::Sword) => concat!($name, " sword"),
+                        (Metal::$metal, Tool::ClimbingPick) => concat!($name, " climbing pick"),
                     )*
                 }
             }
@@ -138,8 +144,9 @@ impl Metal {
             Metal::Copper => Some(1085.0),
             // With the carbon that it takes up from charcoal. By itself, it'd be 1538.
             Metal::Iron => Some(1150.0),
-            // With less of that. A small forge takes minutes of pumping to get there.
-            Metal::Steel => Some(1500.0),
+            // With less of that, and hot enough to pour. A forge hardly gets there by hand: something that turns fast has to
+            // drive the bellows.
+            Metal::Steel => Some(1600.0),
             _ => None,
         }
     }
@@ -172,6 +179,9 @@ impl Block {
     }
 }
 
+/// How many times as long as an iron spear one with a dragon's tooth lasts.
+const TOOTH_LASTS: u32 = 10;
+
 impl Item {
     /// The nuggets, ingots, tools and armor of all metals.
     pub fn metals() -> impl Iterator<Item = Self> {
@@ -186,6 +196,7 @@ impl Item {
     pub fn tool(self) -> Option<Tool> {
         match self {
             Item::Tool(tool, _) => Some(tool),
+            Item::ToothSpear => Some(Tool::Spear),
             _ => Tool::ALL.into_iter().find(|tool| tool.of_stone() == Some(self)),
         }
     }
@@ -196,7 +207,11 @@ impl Item {
 
     /// How many steps better than stone it is.
     fn tier(self) -> u32 {
-        if let Item::Tool(_, metal) | Item::Armor(metal) = self { metal.tier() } else { 0 }
+        match self {
+            Item::Tool(_, metal) | Item::Armor(metal) => metal.tier(),
+            Item::ToothSpear => Metal::Iron.tier(),
+            _ => 0,
+        }
     }
 
     /// How fast a tool is, compared to one of stone.
@@ -222,7 +237,8 @@ impl Item {
 
     /// How often it can be used before it's worn out, if it's a tool.
     pub fn tool_lasts(self) -> Option<u32> {
-        Some(self.tool()?.lasts() << self.tier())
+        let longer = if self == Item::ToothSpear { TOOTH_LASTS } else { 1 };
+        Some((self.tool()?.lasts() << self.tier()) * longer)
     }
 
     /// The metal that it melts into in a cast, if anything gets hot enough for that.
@@ -244,5 +260,18 @@ impl Item {
             Item::Shears => Some(Item::Ingot(Metal::Copper)),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dragon_tooth_spear_is_as_good_as_an_iron_one_and_lasts_ten_times_as_long() {
+        let (tooth, iron) = (Item::ToothSpear, Item::Tool(Tool::Spear, Metal::Iron));
+        assert!(tooth.is_spear() && tooth.is_single());
+        assert_eq!(tooth.sharpness(), iron.sharpness());
+        assert_eq!(tooth.durability(), iron.durability().map(|n| 10 * n));
     }
 }

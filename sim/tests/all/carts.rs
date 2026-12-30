@@ -250,11 +250,11 @@ fn players_ride_in_carts() {
     for holds in [true, false] {
         sim.tick(&Input { use_held: true, crouch: true, ..Default::default() });
         sim.tick(&Input { crouch: true, ..Default::default() });
-        assert_eq!((sim.sleds[0].pulled.is_some(), rider(&sim)), (holds, None));
+        assert_eq!((sim.sleds[0].ropes.len() == 1, rider(&sim)), (holds, None));
     }
     walk(&mut sim, Vec2::ZERO, 0.3);
     use_at(&mut sim, frame);
-    assert!(sim.player.seated && rider(&sim).is_some() && sim.sleds[0].pulled.is_none());
+    assert!(sim.player.seated && rider(&sim).is_some() && sim.sleds[0].ropes.is_empty());
     assert!((sim.player.pos - sim.sleds[0].pos).length() < 0.5);
     let saved = common::load(&sim.save(), 4).unwrap();
     assert!(saved.player.seated && saved.sleds[0].rider == Some(saved.id));

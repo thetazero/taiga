@@ -1,6 +1,6 @@
 # Running a server
 
-`taiga-server "World 1"` runs that world of yours, `taiga-server worlds/Ours.taiga` the one in that file, and without either, it's one called Server. If it isn't there yet, it's a new one: hardcore with `--hardcore`, and with cheats with `--cheats`. Everyone needs the same version of the game as the server.
+`taiga-server "World 1"` runs that world of yours, `taiga-server worlds/Ours.taiga` the one in that file, and without either, it's one called Server. If it isn't there yet, it's a new one: hardcore with `--hardcore`, with cheats with `--cheats`, and with [advancements](advancements.md) with `--advancements`. Later, change those in the `.json` file with the name of the world, next to it. Everyone needs the same version of the game as the server.
 
 Ctrl+C saves the world and stops it. Don't have the same world open in the game meanwhile.
 
@@ -17,7 +17,7 @@ They're in `taiga-server.json`, next to the world. Restart the server after chan
 | `ask_port` | `24545` | For `taiga-server animals` and `where`, only from the same machine |
 | `max_players` | `8` | |
 | `public_waypoints` | `10` | How many waypoints each player can show everyone. `0` for none |
-| `advancements` | `"ours.json"` | A file with your own advancements, instead of those that come with the game: [how to write one](advancements.md) |
+| `advancements` | `"ours.json"` | A file with your own advancements, instead of those that come with the game, for a world that has them on: [how to write one](advancements.md) |
 | `opens` | `"2026-12-31T18:00:00Z"` | Whoever joins before then waits, and time stands still |
 
 ## Where a player is

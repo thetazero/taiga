@@ -34,7 +34,7 @@ impl Block {
     fn is_made(self) -> bool {
         use Block::*;
         let is_built = self.is_thatch() || self.is_stairs() || self.is_slab() || self.is_fence();
-        let opens = self.is_door() || self.trapdoor().is_some();
+        let opens = self.is_door() || self.trapdoor().is_some() || self.forge_door().is_some();
         let works = self.turner().is_some() || self.engine().is_some() || self.has_slots() || self.is_beehive();
         let other = matches!(
             self.in_spruce(),
@@ -42,13 +42,17 @@ impl Block {
                 | ClayWall
                 | PackedSnow
                 | Cast
+                | Retort
                 | Pot
                 | Mill
                 | Window
                 | Crate
                 | Chest
                 | StoneChest
+                | IronBoundChest
+                | OldChest
                 | StoneCrate
+                | IronBoundCrate
                 | Bellows
                 | Rack
                 | OpenGate
@@ -63,7 +67,7 @@ impl Block {
         match self {
             _ if !self.holds() => 0.0,
             _ if self.is_stone() || self.is_spring() || self.is_ore() => 2.6,
-            StoneBricks => 2.6,
+            StoneBricks | CrackedStoneBricks => 2.6,
             ClayBricks => 1.8,
             RockSalt => 2.2,
             CoalSeam => 1.3,
@@ -77,7 +81,7 @@ impl Block {
             _ if self.is_thin_log() => 2.0,
             _ if self.is_log() => 4.0,
             _ if self.is_leaves() => 0.05,
-            Glass => 0.5,
+            Glass | PaleLantern => 0.5,
             // All of what an engine weighs is in the block with its axle.
             EnginePart => 0.1,
             // Dirt, sand and clay, and what grows on them.
@@ -103,6 +107,8 @@ impl Item {
         match self {
             // However it's put.
             Item::Block(block) if block.as_carried() != block => Item::Block(block.as_carried()).weight(),
+            // As much as an ingot, which makes a spear too.
+            Item::Block(Block::DragonTooth) => INGOT,
             // Firing it changes nothing.
             Item::Block(Block::Pot) => Item::UnfiredPot.weight(),
             Item::Block(block) => match (block.own_weight(), block.snow()) {
@@ -112,6 +118,7 @@ impl Item {
                 (weight, None) => weight,
             },
             Item::Rock => 0.3,
+            Item::MinersHelmet => INGOT + Item::Block(Block::PaleLantern).weight() / 2.0,
             // Half of a block.
             Item::Coal => 0.65,
             // As a nugget makes an ingot.
@@ -121,7 +128,7 @@ impl Item {
             Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
             Item::Dough | Item::Honey | Item::Cheese => 0.05,
             Item::Milk(vessel) => vessel.empty().weight() + 0.2 * vessel.potfuls() as f32,
-            Item::Cabbage | Item::Sauerkraut => 0.1,
+            Item::Cabbage | Item::Sauerkraut | Item::WeakPotion => 0.1,
             Item::Turnip | Item::RoastTurnip => 0.05,
             Item::Stick | Item::Charcoal => 0.05,
             Item::Berries(_)

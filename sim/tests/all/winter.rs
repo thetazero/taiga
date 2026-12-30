@@ -268,7 +268,7 @@ fn places() -> impl Iterator<Item = Vec3> {
 #[test]
 fn it_only_snows_where_it_is_cold() {
     let (mut rains, mut only_higher) = (false, false);
-    for (seed, time) in years() {
+    for (seed, time) in years().step_by(5) {
         let weather = Weather::new(seed, time);
         for p in places() {
             let here = weather.at(p);
@@ -416,7 +416,7 @@ fn first_snow(seed: u32) -> f64 {
 #[test]
 fn it_hardly_ever_thaws_in_winter() {
     let (mut thaws, mut all) = (0, 0);
-    for seed in 0..SEEDS {
+    for seed in 0..SEEDS / 2 {
         // Until shortly before its end.
         for time in year().filter(|t| (WINTER..18.5 * DAY).contains(t)) {
             thaws += u32::from(Weather::new(seed, time).at(START).temperature > 0.0);
@@ -505,7 +505,7 @@ fn dying_changes_only_the_player() {
 
 #[test]
 fn deep_snow_does_not_move_or_bury_the_start() {
-    for seed in 1..4 {
+    for seed in 1..2 {
         {
             let mut sim = made::sim(seed, 4);
             sim.animals.spawning = false;

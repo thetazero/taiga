@@ -732,6 +732,8 @@ mod tests {
             world.set(home + IVec3::new(x, 1, z), Block::of_snow(3));
         }
         let lair = Lair { at: home, age: 100.0 };
+        // Or it'd pick all those of the world.
+        world.land.have_lairs(vec![lair]);
         let mut sim = Sim::empty(world, Player::at(middle(home + IVec3::X * 60)));
         let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
         (dragon.life, dragon.lair) = (Life { id: 1, ..Life::aged(lair.age) }, Some(lair));

@@ -61,7 +61,7 @@ impl Heavy for Sled {
 
     fn footing(&self, world: &World) -> Footing {
         if !self.kind.has_wheels() || world.on_rails(self.pos).is_none() {
-            return Footing::Under(vec![self.body()]);
+            return Footing::Under(self.bodies().collect());
         }
         // Long ones are on two of them.
         let on = if self.kind.couples() { self.wheels(world).to_vec() } else { vec![self.pos] };
@@ -211,7 +211,7 @@ impl Kind {
 
 impl Animal {
     /// Its weight, by how big it is, with the log in its mouth.
-    fn weight(&self) -> f32 {
+    pub(crate) fn weight(&self) -> f32 {
         let log = self.carries.map_or(0.0, |log| Item::Block(log).weight());
         self.kind.weight() * self.life.size(self.kind).powi(3) * self.formed() + log
     }

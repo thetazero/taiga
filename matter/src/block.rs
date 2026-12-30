@@ -1,9 +1,10 @@
 use crate::chairs::SEAT;
-use crate::food::{CHEST_HOLDS, CRATE_HOLDS, STONE_HOLDS};
+use crate::food::{CHEST_HOLDS, CRATE_HOLDS, IRON_BOUND_HOLDS, STONE_HOLDS};
 use crate::torches::TorchKind;
 use crate::{COALS, FADES, Item};
 use glam::{IVec3, Vec3};
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::LazyLock;
 
 /// Something about each block, by its number. There's room for more of them.
@@ -15,7 +16,7 @@ const _: () = assert!(Block::ALL.len() <= size_of::<Table<u8>>());
 /// Defines `Block`, with a name for each: what the player and save files call it.
 macro_rules! blocks {
     ($($(#[$doc:meta])* $block:ident = $name:literal,)*) => {
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
         #[repr(u16)]
         pub enum Block {
             #[default]
@@ -338,13 +339,28 @@ blocks! {
     Bellows = "bellows",
     /// What metal is melted in, to become ingots.
     Cast = "clay cast",
-    /// With its lid on, no air gets in, so what's heated in it doesn't burn. Milk goes in it too: see `Vessel`.
+    /// Milk goes in it: see `Vessel`.
     Pot = "clay pot",
+    /// No air gets in, so what's heated in it doesn't burn.
+    Retort = "retort",
+    /// Of clay, in the wall of a forge, by which way the fire is from it: see `forge_doors`.
+    ForgeDoor = "forge door",
+    ForgeDoorEast = "forge door with its back to the east",
+    ForgeDoorSouth = "forge door with its back to the south",
+    ForgeDoorWest = "forge door with its back to the west",
+    OpenForgeDoor = "open forge door",
+    OpenForgeDoorEast = "open forge door with its back to the east",
+    OpenForgeDoorSouth = "open forge door with its back to the south",
+    OpenForgeDoorWest = "open forge door with its back to the west",
     /// Made in a fire, like stone bricks and glass.
     ClayBricks = "clay bricks",
     StoneBricks = "stone bricks",
+    /// Of stone bricks that went into a fire once more.
+    CrackedStoneBricks = "cracked stone bricks",
     /// It can be seen through, and lets all light by.
     Glass = "glass",
+    /// It shines forever, but only weakly, and in another color than fire: see `Hue`.
+    PaleLantern = "pale lantern",
     /// Built for bees, by how many combs of honey are in it. The first is also the item.
     Beehive = "beehive",
     Beehive1 = "beehive with a comb",
@@ -497,6 +513,8 @@ blocks! {
     PineSignOnEast = "pine sign on a wall to the east",
     PineSignOnSouth = "pine sign on a wall to the south",
     PineSignOnWest = "pine sign on a wall to the west",
+    PineIronBoundChest = "pine iron-bound chest",
+    PineIronBoundCrate = "pine iron-bound crate",
     LarchStairs = "larch stairs",
     LarchStairsEast = "larch stairs up to the east",
     LarchStairsSouth = "larch stairs up to the south",
@@ -576,6 +594,8 @@ blocks! {
     LarchSignOnEast = "larch sign on a wall to the east",
     LarchSignOnSouth = "larch sign on a wall to the south",
     LarchSignOnWest = "larch sign on a wall to the west",
+    LarchIronBoundChest = "larch iron-bound chest",
+    LarchIronBoundCrate = "larch iron-bound crate",
     BirchStairs = "birch stairs",
     BirchStairsEast = "birch stairs up to the east",
     BirchStairsSouth = "birch stairs up to the south",
@@ -655,6 +675,8 @@ blocks! {
     BirchSignOnEast = "birch sign on a wall to the east",
     BirchSignOnSouth = "birch sign on a wall to the south",
     BirchSignOnWest = "birch sign on a wall to the west",
+    BirchIronBoundChest = "birch iron-bound chest",
+    BirchIronBoundCrate = "birch iron-bound crate",
     DeadStairs = "weathered stairs",
     DeadStairsEast = "weathered stairs up to the east",
     DeadStairsSouth = "weathered stairs up to the south",
@@ -734,6 +756,8 @@ blocks! {
     DeadSignOnEast = "weathered sign on a wall to the east",
     DeadSignOnSouth = "weathered sign on a wall to the south",
     DeadSignOnWest = "weathered sign on a wall to the west",
+    DeadIronBoundChest = "weathered iron-bound chest",
+    DeadIronBoundCrate = "weathered iron-bound crate",
     /// Of an ice dragon, by how many eggs are in it: see `nests`.
     DragonNest = "dragon nest",
     DragonNest1 = "dragon nest with an egg",
@@ -821,8 +845,13 @@ blocks! {
     CaveFungus = "cave fungus",
     /// Like a wooden one, but rats can't get into it.
     StoneChest = "stone chest",
+    /// Of wood with iron around it. The same, but it holds more.
+    IronBoundChest = "spruce iron-bound chest",
+    /// An iron-bound one that nobody has opened yet. What's in it is only decided once someone does: see `loot`.
+    OldChest = "old chest",
     /// The same, for a crate.
     StoneCrate = "stone crate",
+    IronBoundCrate = "spruce iron-bound crate",
     /// What the leaves of birches and larches are in winter: see `twigs`.
     BirchTwigs = "birch twigs",
     LarchTwigs = "larch twigs",
@@ -844,20 +873,41 @@ blocks! {
     AntlersEast = "moose antlers on an eastern wall",
     AntlersSouth = "moose antlers on a southern wall",
     AntlersWest = "moose antlers on a western wall",
+    /// Of an ice dragon, on the floor, and on a wall to the north, and to the east, south and west.
+    DragonTooth = "dragon tooth",
+    DragonToothOnNorth = "dragon tooth on a northern wall",
+    DragonToothOnEast = "dragon tooth on an eastern wall",
+    DragonToothOnSouth = "dragon tooth on a southern wall",
+    DragonToothOnWest = "dragon tooth on a western wall",
+}
+
+// By number. Derived code would match on each block, which takes long to compile.
+impl Serialize for Block {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_u16(*self as u16)
+    }
+}
+
+impl<'de> Deserialize<'de> for Block {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let number = u16::deserialize(from)?;
+        let block = Block::ALL.get(usize::from(number)).copied();
+        block.ok_or_else(|| D::Error::custom(format_args!("there's no block {number}")))
+    }
 }
 
 /// What's built in several shapes of the same thing.
-struct Shapes {
+pub(crate) struct Shapes {
     whole: Block,
     /// The first of them, and the first of those that are upside down. The very first is also the item.
-    stairs: [Block; 2],
+    pub(crate) stairs: [Block; 2],
     /// In the lower half of its cell, which is also the item, and in the upper half.
     slabs: [Block; 2],
     /// If there's one.
     fence: Option<Block>,
 }
 
-const SHAPES: [Shapes; 13] = [
+pub(crate) const SHAPES: [Shapes; 13] = [
     Shapes {
         whole: Block::Planks,
         stairs: [Block::Stairs, Block::UpsideDownStairs],
@@ -940,9 +990,8 @@ const SHAPES: [Shapes; 13] = [
 
 impl Shapes {
     fn stairs(&self, block: Block) -> Option<Stairs> {
-        let way = |first: Block| WAYS.get((block as usize).checked_sub(first as usize)?).copied();
         let [upright, upside_down] = self.stairs;
-        let stairs = |first, upside_down| Some(Stairs { way: way(first)?, upside_down });
+        let stairs = |first, upside_down| Some(Stairs { way: block.way_from(first)?, upside_down });
         stairs(upright, false).or_else(|| stairs(upside_down, true))
     }
 }
@@ -1052,7 +1101,7 @@ impl Torch {
         if self.on == IVec3::NEG_Y {
             return Some(ground);
         }
-        WAYS.iter().position(|&way| way == self.on).map(|i| wall.plus(i as u8))
+        WAYS.contains(&self.on).then(|| wall.put_to(self.on))
     }
 
     fn all() -> impl Iterator<Item = Self> {
@@ -1061,6 +1110,15 @@ impl Torch {
             move |kind| [false, true].into_iter().flat_map(move |lit| places().map(move |on| Torch { kind, lit, on }));
         TorchKind::ALL.into_iter().flat_map(of)
     }
+}
+
+/// The colors that light comes in. Each spreads by itself, and where they meet, they mix.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hue {
+    /// The orange of all that burns.
+    Fire,
+    /// A pale blue.
+    Pale,
 }
 
 impl Block {
@@ -1077,20 +1135,23 @@ impl Block {
         // Either kind of candle is as bright.
         let on_table = self.has_lit_slots().then_some(TorchKind::Candle);
         let kind = on_table.or(self.torch().filter(|t| t.lit).map(|t| t.kind));
-        kind.map_or(self.fire(), |kind| 0.8 * kind.brightness())
+        let other = if self == Block::PaleLantern { 0.35 } else { self.fire() };
+        kind.map_or(other, |kind| 0.8 * kind.brightness())
+    }
+
+    /// The color of its light, if it gives any.
+    pub fn hue(self) -> Hue {
+        if self == Block::PaleLantern { Hue::Pale } else { Hue::Fire }
     }
 
     pub fn bed(self) -> Option<Bed> {
-        let i = (self as usize).checked_sub(Block::Bed as usize).filter(|&i| i < 2 * WAYS.len())?;
-        let (is_head, way) = (i >= WAYS.len(), WAYS[i % WAYS.len()]);
-        Some(Bed { is_head, way, to_other: if is_head { -way } else { way } })
+        let foot = self.way_from(Block::Bed).map(|way| Bed { is_head: false, way, to_other: way });
+        foot.or_else(|| self.way_from(Block::BedHead).map(|way| Bed { is_head: true, way, to_other: -way }))
     }
 
     /// Half of a bed whose head is that way from its foot.
     pub fn of_bed(is_head: bool, way: IVec3) -> Self {
-        let first = if is_head { Block::BedHead } else { Block::Bed };
-        let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
-        Self::ALL[first as usize + i]
+        if is_head { Block::BedHead } else { Block::Bed }.put_to(way)
     }
 
     pub fn stairs(self) -> Option<Stairs> {
@@ -1103,13 +1164,7 @@ impl Block {
     /// Stairs of the same, put like that. Anything else is as it is.
     pub fn put_as(self, Stairs { way, upside_down }: Stairs) -> Self {
         let Some(shapes) = SHAPES.iter().find(|shapes| shapes.stairs(self).is_some()) else { return self };
-        let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
-        Self::ALL[shapes.stairs[usize::from(upside_down)] as usize + i]
-    }
-
-    /// The same stairs, going up that way. Anything else is as it is.
-    pub fn up_to(self, way: IVec3) -> Self {
-        self.stairs().map_or(self, |stairs| self.put_as(Stairs { way, ..stairs }))
+        shapes.stairs[usize::from(upside_down)].put_to(way)
     }
 
     pub fn is_stairs(self) -> bool {
@@ -1172,17 +1227,20 @@ impl Block {
             None if self == Block::LitTable => Block::Table,
             None if self.shelf().is_some() => Block::Shelf,
             None if self.trapdoor().is_some() => Block::Trapdoor,
+            None if self.forge_door().is_some() => Block::ForgeDoor,
             None if self.rails().is_some() => self.rails_along(IVec3::Z),
             None if self.turner().is_some() => self.turned(IVec3::Z),
             None if self.is_ladder() => Block::Ladder,
             None if self.is_chair() => Block::Chair,
             None if self.is_sign() => Block::Sign,
             None if self.is_antlers() => Block::Antlers,
+            None if self.is_tooth() => Block::DragonTooth,
             None if self.is_campfire() => Block::Campfire,
             None if let Some(torch) = self.torch() => {
                 Torch { lit: false, on: IVec3::NEG_Y, ..torch }.block().unwrap_or(self)
             }
             None if self.is_beehive() => Block::Beehive,
+            None if self.loot().is_some() => Block::DeadIronBoundChest,
             None => self,
         }
     }
@@ -1204,6 +1262,8 @@ impl Block {
             && !self.has_slots()
             && !self.has_step()
             && !self.is_shut_trapdoor()
+            // What stood on one would float once it's open.
+            && self.forge_door().is_none()
             && self.standing_height() >= 1.0
     }
 
@@ -1249,7 +1309,7 @@ impl Block {
             || self.is_animal_bed()
             || self.is_ladder()
             || self.is_sign()
-            || self.is_antlers()
+            || self.is_trophy()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -1316,10 +1376,11 @@ impl Block {
             // Low enough to walk onto.
             None if self.is_low_slab() => 0.5,
             None if self.is_roots() => 0.5,
-            None if matches!(self, Block::Mound | Block::Stump | Block::Mill | Block::Cast) => 0.5,
+            None if matches!(self, Block::Mound | Block::Stump | Block::Mill) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_chair() => SEAT,
+            None if self == Block::PaleLantern => 13.0 / 16.0,
             None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
             None if self.turner().is_some() => 0.5 + AXLE / 2.0,
@@ -1450,13 +1511,16 @@ impl Block {
             Block::OpenDoorTop => Block::DoorTop,
             Block::Gate => Block::OpenGate,
             Block::OpenGate => Block::Gate,
-            _ => return self.swung(),
+            _ => return self.swung().or_else(|| self.forge_door_swung()),
         })
     }
 
-    /// Whether it's a door, gate or trapdoor that's open, so that water and whoever walks get through.
+    /// Whether it's a door of any kind, a gate or a trapdoor that's open, so that water and whoever walks get through.
     pub fn is_opened(self) -> bool {
-        self.is_open_door() || self.is_open_trapdoor() || self.in_spruce() == Block::OpenGate
+        self.is_open_door()
+            || self.is_open_trapdoor()
+            || self.is_open_forge_door()
+            || self.in_spruce() == Block::OpenGate
     }
 
     /// Whether it's half of a door, open or closed.
@@ -1495,28 +1559,45 @@ impl Block {
     /// Whether things can be put in or on it: in a mill, only while an axle drives it.
     pub fn holds_things(self) -> bool {
         use Block::*;
-        matches!(self.in_spruce(), Rack | Cast | Pot | Mill) || self.is_crate() || self.is_chest()
+        matches!(self.in_spruce(), Rack | Mill) || self.heats_through() || self.is_crate() || self.is_chest()
+    }
+
+    /// Whether what's in it is heated from outside: that's as hot as the block itself, which is a whole one.
+    pub fn heats_through(self) -> bool {
+        matches!(self, Block::Cast | Block::Retort)
     }
 
     /// Whether it holds a lot of one kind of thing, which is in `Sim::crates`.
     pub fn is_crate(self) -> bool {
-        matches!(self.in_spruce(), Block::Crate | Block::StoneCrate)
+        matches!(self.in_spruce(), Block::Crate | Block::StoneCrate | Block::IronBoundCrate)
     }
 
     /// Whether it holds many kinds of things, which are in `Sim::chests`.
     pub fn is_chest(self) -> bool {
-        matches!(self.in_spruce(), Block::Chest | Block::StoneChest)
+        use Block::*;
+        matches!(self.in_spruce(), Chest | StoneChest | IronBoundChest | OldChest)
     }
 
-    /// Whether it's a crate or a chest of stone. Rats can't get into those, and they're too heavy for sleds and boats.
-    pub fn is_stone_store(self) -> bool {
-        matches!(self, Block::StoneCrate | Block::StoneChest)
+    /// Whether it's a crate or a chest of wood with iron around it.
+    pub fn is_iron_bound(self) -> bool {
+        use Block::*;
+        matches!(self.in_spruce(), IronBoundCrate | IronBoundChest | OldChest)
+    }
+
+    /// Whether it's a crate or a chest of stone, or an iron-bound one. Rats can't get into those, and they don't go on sleds
+    /// or in boats.
+    pub fn is_sturdy_store(self) -> bool {
+        matches!(self, Block::StoneCrate | Block::StoneChest) || self.is_iron_bound()
     }
 
     /// The weight of what fits in a crate or a chest. That of planks is 1.
     pub fn capacity(self) -> f32 {
         let of_wood = if self.is_chest() { CHEST_HOLDS } else { CRATE_HOLDS };
-        if self.is_stone_store() { of_wood * STONE_HOLDS } else { of_wood }
+        match self {
+            _ if self.is_iron_bound() => of_wood * IRON_BOUND_HOLDS,
+            _ if self.is_sturdy_store() => of_wood * STONE_HOLDS,
+            _ => of_wood,
+        }
     }
 
     pub fn is_table(self) -> bool {
@@ -1525,15 +1606,8 @@ impl Block {
 
     /// Which way the back of a shelf is.
     pub fn shelf(self) -> Option<IVec3> {
-        let i = self.in_spruce().nth(Block::Shelf, Block::LitShelfWest)?;
-        Some(WAYS[usize::from(i) % WAYS.len()])
-    }
-
-    /// The same shelf, with its back that way.
-    pub fn shelf_on(self, back: IVec3) -> Self {
-        let i = WAYS.iter().position(|&way| way == back).expect("it's one of the four ways");
-        let first = if self.has_lit_slots() { Block::LitShelf } else { Block::Shelf };
-        self.in_its_wood(|_| first.plus(i as u8))
+        let block = self.in_spruce();
+        block.way_from(Block::Shelf).or_else(|| block.way_from(Block::LitShelf))
     }
 
     /// Whether it has slots for one thing each, which are in `Sim::tables`.
@@ -1544,14 +1618,14 @@ impl Block {
     /// And whether a candle burns in one.
     fn has_lit_slots(self) -> bool {
         let block = self.in_spruce();
-        block == Block::LitTable || block.nth(Block::LitShelf, Block::LitShelfWest).is_some()
+        block == Block::LitTable || block.way_from(Block::LitShelf).is_some()
     }
 
     /// The same table or shelf, with a candle on it that burns, or not.
     pub fn with_lit_slots(self, lit: bool) -> Self {
         self.in_its_wood(|block| match (block.shelf(), lit) {
-            (Some(back), true) => Block::LitShelf.shelf_on(back),
-            (Some(back), false) => Block::Shelf.shelf_on(back),
+            (Some(back), true) => Block::LitShelf.put_to(back),
+            (Some(back), false) => Block::Shelf.put_to(back),
             (None, true) => Block::LitTable,
             (None, false) => Block::Table,
         })
@@ -1597,6 +1671,7 @@ impl Block {
             || self == Block::Rug
             || self.is_animal_bed()
             || self.sign().is_some_and(|sign| sign.on.is_none())
+            || self == Block::DragonTooth
     }
 
     /// Whether it's made by cave spiders.
@@ -1727,11 +1802,12 @@ impl Block {
             || self.is_chair()
             || self.is_open_door()
             || self.is_open_trapdoor()
+            || self.is_open_forge_door()
             || self.is_dug_out()
             || self == Block::Stump
             || self.is_roots()
             || self.is_low_ice()
-            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
+            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Pot | Block::PaleLantern)
             || self.torch().is_some()
             || self.rails().is_some()
             || self == Block::Rug
@@ -1739,7 +1815,7 @@ impl Block {
             || self.turner().is_some()
             || self.is_ladder()
             || self.is_sign()
-            || self.is_antlers()
+            || self.is_trophy()
             || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
@@ -1747,14 +1823,22 @@ impl Block {
     /// Whether it keeps light out. Fences, thin logs and axles are too thin to, as are the leaves of birches and
     /// larches. Beds, chairs, mounds, stumps, roots and mills are too low. What holds things, beehives and engines aren't whole
     /// blocks, and ice and glass are clear. How much gets through a window is up to `light.rs`.
+    #[inline]
     pub fn blocks_light(self) -> bool {
+        // It's asked for all blocks of each chunk that's drawn, several times.
+        static BLOCKS: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(Block::find_blocks_light));
+        BLOCKS[self as usize]
+    }
+
+    fn find_blocks_light(self) -> bool {
         let low = self.is_dug_out() || self.is_roots() || matches!(self, Block::Stump | Block::Mill);
         let thin = low || self.is_fence() || self.is_thin_log() || self.turner().is_some() || self.is_shed();
         self.is_solid()
             && !thin
             && self.bed().is_none()
             && !self.is_chair()
-            && !self.holds_things()
+            && (!self.holds_things() || self.heats_through())
+            && !matches!(self, Block::Pot | Block::PaleLantern)
             && !self.has_slots()
             && !self.is_beehive()
             && !self.in_engine()
@@ -1769,7 +1853,7 @@ impl Block {
             || self.is_leaves() != other.is_leaves()
             || (self.in_spruce() == Block::Window) != (other.in_spruce() == Block::Window)
             || ((self.is_cut() || other.is_cut()) && self != other)
-            || self.glow() != other.glow()
+            || (self.glow(), self.hue()) != (other.glow(), other.hue())
     }
 
     /// Whether daylight gets through from above, for plants and the sun's heat, and how it looks. It does through leaves, but not
@@ -1784,7 +1868,7 @@ impl Block {
 
     /// Whether it's made of bricks, in any shape.
     pub fn is_bricks(self) -> bool {
-        matches!(self.whole(), Block::ClayBricks | Block::StoneBricks)
+        matches!(self.whole(), Block::ClayBricks | Block::StoneBricks | Block::CrackedStoneBricks)
     }
 
     /// Whether it's what roofs are covered with, which lies in rows, in any shape.
@@ -1803,7 +1887,14 @@ impl Block {
     }
 
     /// Whether it completely hides what's behind it.
+    #[inline]
     pub fn is_opaque(self) -> bool {
+        // As for `blocks_light`.
+        static OPAQUE: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(Block::find_opaque));
+        OPAQUE[self as usize]
+    }
+
+    fn find_opaque(self) -> bool {
         (self.blocks_light() && !self.is_leaves() && !self.is_cut() && !self.is_shut_trapdoor())
             || self.is_ice()
             || self == Block::IceBlock

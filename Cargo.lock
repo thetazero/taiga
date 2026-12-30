@@ -2999,6 +2999,7 @@ dependencies = [
  "half",
  "png",
  "pollster",
+ "taiga-say",
  "taiga-sim",
  "wgpu",
  "winit",
@@ -3015,6 +3016,7 @@ dependencies = [
  "serde",
  "taiga-matter",
  "taiga-metrics",
+ "taiga-say",
  "taiga-worldgen",
  "zstd",
 ]
@@ -3043,6 +3045,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "taiga-say",
  "tar",
  "ureq",
  "wgpu",
@@ -3065,12 +3068,17 @@ name = "taiga-metrics"
 version = "0.1.0"
 
 [[package]]
+name = "taiga-say"
+version = "0.1.0"
+
+[[package]]
 name = "taiga-server"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
  "serde",
  "serde_json",
+ "taiga-say",
  "taiga-sim",
 ]
 
@@ -3093,6 +3101,7 @@ dependencies = [
  "taiga-climate",
  "taiga-matter",
  "taiga-metrics",
+ "taiga-say",
  "zstd",
 ]
 
