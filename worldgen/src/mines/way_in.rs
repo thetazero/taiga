@@ -1,9 +1,9 @@
 //! The ways into mines, and what's in front of them: into a hillside, or down from a house on level ground.
 
 use super::CELL;
-use super::blocks::{Blocks, rails_along, side_of, square, stairs_up};
 use super::links::{HALF, HIGH};
 use super::rooms::Door;
+use crate::blocks::{Blocks, rails_along, side_of, square, stairs_up};
 use crate::boulders;
 use crate::caves;
 use crate::generate::{bare_ground, is_wet};

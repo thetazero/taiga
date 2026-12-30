@@ -1,9 +1,13 @@
 //! Pale hearts: what miners found in the end. As long as one is cold, it draws bones together, so that miners never run out around
 //! it. By a fire it goes dark and does nothing, until it's cold again. Nothing breaks one.
+//!
+//! Ember hearts are what smiths found under volcanoes, and the other way around: they make smiths out of ashes until water, ice or
+//! snow is beside them. Ice melts there, so that doesn't last unless there's a lot of it.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::Animal;
 use crate::chunk::{Chunk, ChunkPos};
 use crate::jobs::Job;
+use crate::lava::SIDES;
 use crate::noise::hash01;
 use crate::torus::off;
 use crate::{Block, Material, Point, Sim, Sound, World};
@@ -51,15 +55,20 @@ impl Sim {
         let mut hearts: Vec<_> = self.world.hearts.iter().copied().collect();
         hearts.sort_unstable_by_key(|p| p.to_array());
         for p in hearts {
-            let was = self.world.at(p) == Some(Block::PaleHeart);
-            let is = is_awake(was, self.temperature(p));
+            let block = self.world.at(p).unwrap_or_default();
+            let is_ember = block.is_ember_heart();
+            let [awake, asleep] =
+                if is_ember { [Block::EmberHeart, Block::QuenchedHeart] } else { [Block::PaleHeart, Block::DarkHeart] };
+            let was = block == awake;
+            let is_quenched = || SIDES.iter().any(|&side| self.world.at(p + side).is_some_and(Block::quenches));
+            let is = if is_ember { !is_quenched() } else { is_awake(was, self.temperature(p)) };
             if is != was {
-                self.world.set(p, if is { Block::PaleHeart } else { Block::DarkHeart });
+                self.world.set(p, if is { awake } else { asleep });
                 self.make_noise(Sound::Creak(Material::Stone), p.as_vec3() + 0.5);
             }
             let random = |i: i32| hash01(self.world.seed() ^ 0x4EA7 ^ i as u32, p.x ^ self.ticks as i32, p.z);
             if is && makes(self.miners_near(p), random(0), Job::Hearts.seconds()) {
-                let bones = Block::bones_of(random(1));
+                let bones = if is_ember { Block::AshHeap } else { Block::bones_of(random(1)) };
                 if let Some(at) = self.place_for_bones(p, random(2)) {
                     self.world.set(at, bones);
                     self.make_noise(Sound::Creak(Material::Stone), at.as_vec3() + 0.5);
@@ -70,8 +79,7 @@ impl Sim {
 
     /// How many are up or lie around one.
     fn miners_near(&self, heart: IVec3) -> usize {
-        let is_miner =
-            |a: &&Animal| a.kind == Kind::Skeleton && a.pos.distance(Point::from(heart.as_vec3() + 0.5)) < NEAR;
+        let is_miner = |a: &&Animal| a.kind.rises() && a.pos.distance(Point::from(heart.as_vec3() + 0.5)) < NEAR;
         let lying = self.world.bones.iter().filter(|&&p| off(p, heart).as_vec3().length() < NEAR);
         self.animals.living().filter(is_miner).count() + lying.count()
     }
@@ -129,6 +137,32 @@ mod tests {
             sim.world.at(heart) == Some(Block::DarkHeart)
         });
         (went_dark, sim.miners_near(heart))
+    }
+
+    #[test]
+    fn an_ember_heart_makes_smiths_until_ice_is_beside_it() {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        let heart = sim.player.pos.floor().as_ivec3() + IVec3::new(4, 1, 0);
+        for off in cells_between(IVec3::new(-3, -2, -3), IVec3::new(3, 2, 3)) {
+            sim.world.set(heart + off, if off.y < 0 { Block::Basalt } else { Block::Air });
+        }
+        sim.world.set(heart, Block::EmberHeart);
+        let mut wait = |sim: &mut Sim| {
+            for _ in 0..600 {
+                sim.ticks += Job::Hearts.ticks();
+                sim.tick_hearts();
+            }
+            sim.world.bones.iter().filter(|&&p| sim.world.at(p) == Some(Block::AshHeap)).count()
+        };
+        assert_eq!(wait(&mut sim), MOST);
+        for p in sim.world.bones.iter().copied().collect::<Vec<_>>() {
+            sim.world.set(p, Block::Air);
+        }
+        sim.world.set(heart + IVec3::Y, Block::Ice);
+        assert_eq!((wait(&mut sim), sim.world.at(heart)), (0, Some(Block::QuenchedHeart)));
+        sim.world.set(heart + IVec3::Y, Block::Air);
+        assert!(wait(&mut sim) > 0);
     }
 
     #[test]

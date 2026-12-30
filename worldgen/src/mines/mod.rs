@@ -7,7 +7,6 @@
 //! What's in them is only blocks, like all of the land. A miner rises from each heap of bones. New ones only come from the pale
 //! heart in the last room, which is a block too: see `sim/src/hearts.rs`.
 
-mod blocks;
 mod builder;
 mod links;
 mod rooms;
@@ -159,10 +158,10 @@ impl Mine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocks::square;
     use crate::boulders;
     use crate::chunks::generate_new;
     use crate::generate::bare_ground;
-    use blocks::square;
     use std::sync::LazyLock;
     use taiga_matter::block::WAYS;
     use taiga_matter::hash::HashSet;

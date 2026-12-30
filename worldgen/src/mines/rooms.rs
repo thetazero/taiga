@@ -1,7 +1,7 @@
 //! The rooms there can be in a mine. Each kind is a row in `KINDS`, and knows only about itself: how big and how deep it is, where
 //! doorways can be, and what's in it.
 
-use super::blocks::{Blocks, between, side_of, square, stairs_up};
+use crate::blocks::{Blocks, between, side_of, square, stairs_up};
 use glam::{IVec2, IVec3, Vec3Swizzles};
 use taiga_matter::Block;
 use taiga_matter::block::WAYS;

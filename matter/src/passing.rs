@@ -46,7 +46,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
         _ if block.turner().is_some() || block.in_engine() => return None,
         Block::Stump | Block::Branches | Block::PineRoots | Block::LarchRoots => return None,
-        Block::Pot | Block::PaleLantern => return None,
+        Block::Pot | Block::PaleLantern | Block::EmberLantern => return None,
         _ if block.is_beehive() || block.is_chair() || block.has_slots() => return None,
         _ if block.is_log() => (0.22, 100.0),
         _ if block.is_stairs() => return find_material(block.whole()),
@@ -67,7 +67,7 @@ fn find_material(block: Block) -> Option<Material> {
         Block::Clay => (0.15, 150.0),
         // They hold as much heat as stone, but keep it in better.
         Block::ClayBricks => (0.4, 250.0),
-        Block::StoneBricks | Block::CrackedStoneBricks => (0.8, 250.0),
+        Block::StoneBricks | Block::CrackedStoneBricks | Block::BasaltBricks => (0.8, 250.0),
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
         _ if block.is_leaves() => (1.1, 20.0),

@@ -162,6 +162,7 @@ impl Material {
             }
             Block::Pot
             | Block::PaleLantern
+            | Block::EmberLantern
             | Block::Retort
             | Block::StoneChest
             | Block::IronBoundChest

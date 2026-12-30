@@ -123,9 +123,13 @@ impl Volcano {
     }
 
     /// How far a column is from the middle along x and z, the short way around the world.
-    fn off(&self, x: i32, z: i32) -> Vec2 {
+    pub(crate) fn off(&self, x: i32, z: i32) -> Vec2 {
         let (x, z) = (x as f32, z as f32);
         Vec2::new(x - closest(self.middle.x as f32, x), z - closest(self.middle.y as f32, z))
+    }
+
+    pub(crate) fn is_by(&self, x: i32, z: i32) -> bool {
+        self.off(x, z).length() <= self.radius * OUT
     }
 
     /// How high it is somewhere, over the ocean: less than 0 at its foot. It's `None` where there's nothing of it.
@@ -270,10 +274,14 @@ mod tests {
         let v = &all(1)[0];
         let pos = ChunkPos { x: v.middle.x.div_euclid(SIZE), z: v.middle.y.div_euclid(SIZE) };
         let chunk = generate_new(1, pos);
+        let (forges, i) = crate::forges::by(1, v.middle.x, v.middle.y).expect("each has one");
+        let forge = &forges[i];
         for (x, z) in all_columns() {
             let ground = generate::bare_ground(1, pos.x * SIZE + x, pos.z * SIZE + z);
             let top = WATER_LEVEL + LAVA;
-            if ground >= top {
+            let on_lake = v.off(pos.x * SIZE + x, pos.z * SIZE + z).as_ivec2();
+            // Neither the wall of the pit nor the island.
+            if ground >= top || forge.has_column(on_lake) {
                 continue;
             }
             assert!((ground + 1..=top).all(|y| chunk.get(x, y, z) == Block::Lava), "{x} {z} {ground}");

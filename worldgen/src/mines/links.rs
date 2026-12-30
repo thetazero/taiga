@@ -1,7 +1,7 @@
 //! The ways between rooms. Each kind is a row in `KINDS`, and knows only where it goes along and what's at its two ends.
 
-use super::blocks::{Blocks, between, rails_along, side_of, stairs_up};
 use super::rooms::{Door, Walls};
+use crate::blocks::{Blocks, between, rails_along, side_of, stairs_up};
 use glam::IVec3;
 use taiga_matter::Block;
 use taiga_matter::noise::Random;

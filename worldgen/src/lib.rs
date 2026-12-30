@@ -6,6 +6,7 @@
 
 pub mod areas;
 pub mod background;
+mod blocks;
 pub mod boulders;
 pub mod caves;
 pub mod chunks;
@@ -15,6 +16,7 @@ pub mod copper;
 pub mod craters;
 pub mod depths;
 pub mod flowers;
+pub mod forges;
 pub mod generate;
 pub mod geothermal;
 pub mod giants;

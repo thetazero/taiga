@@ -1,10 +1,10 @@
 //! Where the rooms of a mine are, and the ways between them. It knows nothing of what any of them is like inside.
 
-use super::blocks::{Blocks, between, square};
 use super::links::{End, HALF, HIGH, Link, bend, descend};
 use super::rooms::{self, Room, Walls};
 use super::way_in::WayIn;
 use super::{Mine, REACH};
+use crate::blocks::{Blocks, between, square};
 use crate::generate::{bare_ground, has_water};
 use crate::{boulders, caves, coal, copper, depths, iron};
 use glam::{IVec2, IVec3, Vec3Swizzles};
@@ -354,7 +354,7 @@ impl Plan {
                 let mut way = from.door.way;
                 for n in 1..between(&mut self.random, LONG[0], LONG[1]) {
                     if n % 6 == 5 && self.random.next() < 0.5 {
-                        let side = super::blocks::side_of(from.door.way);
+                        let side = crate::blocks::side_of(from.door.way);
                         way = if way != from.door.way { from.door.way } else { side };
                     }
                     path.push(path[path.len() - 1] + way);

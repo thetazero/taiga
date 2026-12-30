@@ -58,6 +58,8 @@ A few in each world, each an island by itself in the deep ocean in the south. Th
 
 Each is up to 100 blocks high, with beaches of black sand, woods on the good soil above those, bare basalt higher up, and a pit in the top with a lake of lava. Smoke rises from it, which shows from far off. Lava shines, burns whoever falls in and whatever is dropped into it, and turns into obsidian where water, ice or snow touches it. See `worldgen/src/volcanoes.rs`.
 
+In each is a **forge**, planned once the volcano is there. From a gate on the flank, a gallery winds down around the pit, with windows onto the lava and rooms on its other side, wherever there's enough rock for them. It ends at a bridge to an island in the lake, with an ember heart on it, which makes more smiths until something wet or frozen is beside it. A new kind of room is a row in `KINDS`, in `worldgen/src/forges.rs`. Smiths rise from the heaps of ashes: see `sim/src/skeletons.rs`.
+
 ## Soil, and what grows
 
 Three things change from region to region, each on its own: how well the soil drains (clay to sand), how deep it is, and how rich. The shape of the land changes them too: hollows are deeper and wetter, ridges and slopes thinner and drier, and rivers leave rich silt.

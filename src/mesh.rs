@@ -691,8 +691,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Mill {
         return add_mill(mesh, blocks, origin, p);
     }
-    if block == Block::PaleLantern {
-        return add_pale_lantern(mesh, blocks, origin, p);
+    if block.is_lantern() {
+        return add_lantern(mesh, blocks, origin, p, block);
     }
     if block.is_heart() {
         return add_heart(mesh, blocks, origin, p, block);
@@ -1196,10 +1196,13 @@ fn add_mill(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
 }
 
 /// A frame of stone, and what shines in it, which is as bright as its light can be.
-fn add_pale_lantern(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+fn add_lantern(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let base = (origin + p).as_vec3();
-    let frame = (textures::layer(Block::PaleLantern, 0), plain_light(blocks, p));
-    let glow = (textures::PALE_GLOW, Lit { shade: 1.0, level: Level::PALE });
+    let frame = (textures::layer(block, 0), plain_light(blocks, p));
+    let glow = match block {
+        Block::PaleLantern => (textures::PALE_GLOW, Lit { shade: 1.0, level: Level::PALE }),
+        _ => (textures::MOLTEN, Lit { shade: 1.0, level: Level::FIRE }),
+    };
     for (i, part) in shape::pale_lantern().into_iter().enumerate() {
         let (layer, light) = if i == 0 { glow } else { frame };
         add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
@@ -1212,6 +1215,7 @@ fn add_heart(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     let rock = (textures::layer(block, 0), light);
     let core = match block {
         Block::PaleHeart => (textures::PALE_GLOW, Lit { shade: 1.0, level: Level::PALE }),
+        Block::EmberHeart => (textures::MOLTEN, Lit { shade: 1.0, level: Level::FIRE }),
         _ => (textures::CHAR, light),
     };
     for (i, part) in shape::heart().into_iter().enumerate() {

@@ -108,7 +108,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_roots() => roots(at, next),
         Block::Mill => mill(driven_from(block, next).is_some()),
         Block::Pot => pot(),
-        Block::PaleLantern => pale_lantern(),
+        _ if block.is_lantern() => pale_lantern(),
         _ if block.is_heart() => heart(),
         Block::DragonNest | Block::DragonNest1 => {
             dragon_nest().into_iter().chain(dragon_eggs(block.eggs().unwrap_or(0))).collect()

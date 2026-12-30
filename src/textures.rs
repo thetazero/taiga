@@ -34,6 +34,7 @@ layers! {
     Limestone,
     Basalt,
     BasaltTop,
+    BasaltBricks,
     Obsidian,
     BlackSand,
     Dirt,
@@ -429,7 +430,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Slate => Slate,
         Block::Limestone => Limestone,
         Block::Basalt => pick(BasaltTop, Basalt, BasaltTop),
-        Block::Obsidian => Obsidian,
+        Block::Obsidian | Block::EmberHeart | Block::QuenchedHeart => Obsidian,
+        Block::BasaltBricks => BasaltBricks,
         Block::BlackSand => BlackSand,
         Block::Lava => Lava,
         Block::Gravel => Gravel,
@@ -502,6 +504,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Retort => pick(Earthenware, RetortSide, Earthenware),
         Block::Pot => Earthenware,
         Block::PaleLantern | Block::PaleHeart | Block::DarkHeart => Stone,
+        Block::EmberLantern => Steel,
         _ if block.forge_door().is_some() => Clay,
         _ if block.bed().is_some() => Blanket,
         _ if block.is_animal_bed() => Straw,
@@ -1106,6 +1109,10 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (
         Item::Block(Block::PaleLantern),
         ["   ss   ", " SSSSSS ", " S?W??S ", " S????S ", " S?W??S ", " S????S ", " ssssss ", ""],
+    ),
+    (
+        Item::Block(Block::EmberLantern),
+        ["   ss   ", " SSSSSS ", " SmMMmS ", " SMWWMS ", " SMWWMS ", " SmMMmS ", " ssssss ", ""],
     ),
     (Item::Milk(Vessel::Pot), ["", "  HWWH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (
@@ -2300,6 +2307,16 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let column = hash01(seed + 3, x / 4, 0);
             let joint = x % 4 == 0 || (y + (column * 16.0) as i32) % 16 == 0;
             shade(rough([66, 65, 69], 0.12), if joint { 0.88 } else { 0.96 + 0.1 * column })
+        }
+        BasaltBricks => {
+            // Wide and low, with light joints, or one wouldn't see them.
+            let (row, along) = (y / 4, (x + y / 4 % 2 * 4) % 8);
+            if y % 4 == 3 || along == 7 {
+                rough([38, 36, 40], 0.1)
+            } else {
+                let edge = if y % 4 == 0 { 1.2 } else { 1.0 };
+                shade(rough([80, 77, 82], 0.09), edge * (0.86 + 0.26 * hash01(seed + 3, (x + row % 2 * 4) / 8, row)))
+            }
         }
         BasaltTop => shade(rough([64, 63, 67], 0.14), 0.92 + 0.16 * coarse),
         Obsidian => {

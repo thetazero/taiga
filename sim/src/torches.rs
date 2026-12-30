@@ -1,7 +1,7 @@
 //! Torches: they light up the dark for a while, held, on the ground or on a wall, until they've burned down or get wet.
 //! Candles are the same, but dimmer, and last far longer. What else is said here of torches goes for both. Only tallow candles smoke.
 
-use crate::block::Torch;
+use crate::block::{EMBER_GLOW, Torch};
 use crate::chunk::HEIGHT;
 use crate::climate::Local;
 use crate::food::Batch;
@@ -61,7 +61,12 @@ impl Inventory {
 
     /// How bright the brightest that's in hand is, 0 to 1.
     pub fn torchlight(&self) -> f32 {
-        TorchKind::ALL.into_iter().map(|kind| kind.brightness() * self.flame(kind)).fold(0.0, f32::max)
+        TorchKind::ALL.into_iter().map(|kind| kind.brightness() * self.flame(kind)).fold(self.ember_light(), f32::max)
+    }
+
+    /// The same of an ember lantern, which is as bright as ever.
+    pub fn ember_light(&self) -> f32 {
+        if self.holds(Item::Block(Block::EmberLantern)) { EMBER_GLOW } else { 0.0 }
     }
 
     /// How bright the pale light in hand or on the head is, next to a new torch in hand, 0 to 1. It's as much dimmer as it is once both are placed.
