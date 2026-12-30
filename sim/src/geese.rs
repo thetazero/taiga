@@ -72,6 +72,8 @@ const BY_NEST: f32 = 30.0;
 const THERE: f32 = 1.5;
 /// Seconds that one keeps the same place in it, and that a flock stays somewhere, and how far it goes then.
 const SHIFTS: f32 = 15.0;
+/// Seconds until one that can't get any nearer to its place looks for a way again, at least.
+const STUCK: f32 = 5.0;
 const STAYS: (f32, f32) = (20.0, 60.0);
 const MOVES: (f32, f32) = (8.0, 20.0);
 /// How often it goes to water, rather than ashore.
@@ -412,15 +414,15 @@ impl Animal {
         if self.pos.xz().distance(place) < THERE {
             return Vec3::ZERO;
         }
-        let goes_on = self.route.as_ref().is_some_and(|r| r.aim == Aim::Flock && ticks < r.until);
-        // If it couldn't get any nearer, it waits before it looks again.
+        let goes_on = self.is_under_way(Aim::Flock) && self.route.as_ref().is_some_and(|r| ticks < r.until);
         if !goes_on && ticks >= self.looked[Aim::Flock as usize] {
-            // Not all at once.
-            let until = ticks + paths::LOOKS + (self.habit * paths::LOOKS as f32) as u32;
-            self.looked[Aim::Flock as usize] = until;
             let gait = self.gait();
             let far = |p: IVec3| paths::center(p).xz().distance(place);
-            self.pick(world, &gait, Aim::Flock, until, |p, way| -far(p) - 0.3 * way);
+            // To the end, as looking takes long, and its place is seldom another by then.
+            self.pick(world, &gait, Aim::Flock, ticks + in_ticks(SHIFTS), |p, way| -far(p) - 0.3 * way);
+            let waits = if self.is_under_way(Aim::Flock) { paths::LOOKS } else { in_ticks(STUCK) };
+            // Not all at once.
+            self.looked[Aim::Flock as usize] = ticks + waits + (self.habit * waits as f32) as u32;
         }
         self.walk(world, SWIMS)
     }
@@ -778,6 +780,24 @@ mod tests {
         goose.route = None;
         goose.swim_to_place(&sim.world, 101, place);
         assert!(goose.route.is_none() && goose.looked[Aim::Flock as usize] == until);
+    }
+
+    #[test]
+    fn one_looks_for_a_way_to_its_place_once_and_gets_there() {
+        let mut sim = crate::made::sim(1, 1);
+        let at = sim.world.prepare(0, 0);
+        let mut goose = Animal::at(Kind::Goose, at);
+        let place = at.xz() + Vec2::X * 6.0;
+        let (mut looks, mut ticks) = (0, 100);
+        while goose.pos.xz().distance(place) >= THERE && ticks < 100 + in_ticks(SHIFTS) {
+            let looked = goose.looked[Aim::Flock as usize];
+            let wanted = goose.swim_to_place(&sim.world, ticks, place);
+            goose.step(&sim.world, wanted, goose.hops);
+            looks += u32::from(goose.looked[Aim::Flock as usize] != looked);
+            ticks += 1;
+        }
+        assert!(goose.pos.xz().distance(place) < THERE, "{}", goose.pos.xz().distance(place));
+        assert_eq!(looks, 1);
     }
 
     #[test]
