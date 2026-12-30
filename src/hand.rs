@@ -38,9 +38,11 @@ const MOUTH: Vec3 = Vec3::new(0.06, -0.42, -0.68);
 const BITE: Vec3 = Vec3::new(-0.01, 0.035, 0.03);
 const TO_MOUTH: (f32, f32) = (30.0, 20.0);
 
-/// How far a shield is turned aside at rest, in degrees, and where the hand is with one that's held up.
-const SHIELD_ASIDE: f32 = -55.0;
-const GUARDS: Vec3 = Vec3::new(0.24, -0.5, -0.85);
+/// How far a shield is turned aside at rest, in degrees, and how far the hand is moved then, or it'd hide much of the view. And
+/// where the hand is with one that's held up.
+const SHIELD_ASIDE: f32 = -105.0;
+const SHIELD_DOWN: Vec3 = Vec3::new(0.08, -0.16, 0.0);
+const GUARDS: Vec3 = Vec3::new(0.24, -0.48, -0.85);
 
 /// Which way a fishing rod points.
 const ROD: Vec3 = Vec3::new(-0.3, 0.55, -0.8);
@@ -264,6 +266,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
     let raised = (aim / BOW_RAISED).min(1.0);
     let hand = hand + if held == Some(Item::Bow) { SHOOTS * raised } else { RAISED * aim };
     let guards = climbing::smooth(guards);
+    let hand = if held.is_some_and(Item::is_shield) { hand + SHIELD_DOWN } else { hand };
     let hand = hand.lerp(GUARDS, guards) + sways;
     // It lets go to hit something.
     let busy = at_mouth.max(struck(swing));
