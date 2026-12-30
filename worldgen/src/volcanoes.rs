@@ -23,6 +23,8 @@ const TRIES: i32 = 400;
 /// The first is one that players get to first: so far south, and at most so far to the east or west.
 const FIRST_SOUTH: [f32; 2] = [4500.0, 7000.0];
 const FIRST_ASIDE: f32 = 2500.0;
+/// None has its middle farther north than this. It's how one tells that there's none without planning the world.
+const NORTHMOST: f32 = 3300.0;
 /// How far apart the middles of two are at least, in blocks.
 const APART: f32 = 1400.0;
 /// How deep the ocean has to be around one, in blocks.
@@ -68,17 +70,7 @@ pub struct Volcano {
 /// All that there are in the world. The first is the one that's closest to where players start.
 pub fn all(seed: u32) -> Arc<Vec<Volcano>> {
     static KNOWN: BySeed<Arc<Vec<Volcano>>> = BySeed::new(100);
-    thread_local! {
-        static LAST: RefCell<Option<(u32, Arc<Vec<Volcano>>)>> = const { RefCell::new(None) };
-    }
-    LAST.with_borrow_mut(|last| {
-        if let Some((_, volcanoes)) = last.as_ref().filter(|l| l.0 == seed) {
-            return volcanoes.clone();
-        }
-        let volcanoes = KNOWN.get(seed, || Arc::new(sites(seed)));
-        *last = Some((seed, volcanoes.clone()));
-        volcanoes
-    })
+    KNOWN.get(seed, || Arc::new(sites(seed)))
 }
 
 fn sites(seed: u32) -> Vec<Volcano> {
@@ -95,8 +87,13 @@ fn sites(seed: u32) -> Vec<Volcano> {
             p.as_ivec2()
         };
         let volcano = Volcano::new(hash(seed ^ 0x70CC, i, 0));
+        let is_south = |p: &IVec2| p.y as f32 >= NORTHMOST;
         let is_apart = |p: &IVec2| volcanoes.iter().all(|v| v.off(p.x, p.y).length() > APART);
-        let found = (0..TRIES).map(place).filter(is_apart).find(|&p| is_open_sea(seed, p, volcano.radius * OUT));
+        let found = (0..TRIES)
+            .map(place)
+            .filter(is_south)
+            .filter(is_apart)
+            .find(|&p| is_open_sea(seed, p, volcano.radius * OUT));
         volcanoes.extend(found.map(|middle| Volcano { middle, ..volcano }));
     }
     volcanoes
@@ -156,9 +153,22 @@ impl Volcano {
 
 /// The volcano that a column is on or by, if any, and how far it is from its middle.
 fn at(seed: u32, x: i32, z: i32) -> Option<(Volcano, Vec2)> {
-    all(seed).iter().find_map(|v| {
-        let off = v.off(x, z);
-        (off.length() <= v.radius * OUT).then(|| (v.clone(), off))
+    let south = closest(z as f32, AROUND as f32 / 4.0);
+    if south < NORTHMOST - RADII[1] * OUT {
+        return None;
+    }
+    // It's asked for each column of all land, by many threads at once, so each has its own.
+    thread_local! {
+        static LAST: RefCell<Option<(u32, Vec<Volcano>)>> = const { RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        if last.as_ref().is_none_or(|l| l.0 != seed) {
+            *last = Some((seed, all(seed).to_vec()));
+        }
+        last.iter().flat_map(|l| &l.1).find_map(|v| {
+            let off = v.off(x, z);
+            (off.length_squared() <= (v.radius * OUT).powi(2)).then(|| (v.clone(), off))
+        })
     })
 }
 
@@ -213,7 +223,7 @@ mod tests {
         for seed in 1..3 {
             let volcanoes = all(seed);
             assert!(volcanoes.len() >= 3, "{} in {seed}", volcanoes.len());
-            assert!(volcanoes.iter().all(|v| v.middle.y > 3000), "{volcanoes:?}");
+            assert!(volcanoes.iter().all(|v| v.middle.y as f32 >= NORTHMOST), "{volcanoes:?}");
             assert!(volcanoes[0].middle.as_vec2().length() < 7500.0, "the first isn't too far away");
         }
     }
@@ -232,6 +242,15 @@ mod tests {
             }
             assert!(v.rise(Vec2::ZERO).unwrap() < LAVA as f32 - 3.0);
         }
+    }
+
+    #[test]
+    fn they_are_there_from_the_other_way_around_the_world_too() {
+        let p = all(1)[0].middle;
+        for lap in [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::NEG_ONE] {
+            assert!(is_by(1, p.x + lap.x * AROUND, p.y + lap.y * AROUND), "{lap}");
+        }
+        assert!(!is_by(1, p.x, 0) && !is_by(1, p.x, -p.y));
     }
 
     #[test]
