@@ -24,7 +24,7 @@ use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE, chunks_from};
 use crate::currents::{beside, goes_on};
 use crate::hash::{HashMap, HashSet};
-use crate::land::{Made, Surveyed, blocks_in, is_whole, names_in, pack, unpack};
+use crate::land::{Made, Surveyed, blocks_in, is_whole, names_in, pack, runs_in, unpack};
 use crate::places::PlaceSet;
 use crate::ranks::Sorts;
 use crate::restored::Restored;
@@ -164,6 +164,11 @@ impl Packed {
 
     fn bytes(&self) -> Vec<u8> {
         zstd::decode_all(&self.blocks[..]).expect("it was packed here")
+    }
+
+    /// How often each block is there in a row, as by `Chunk::runs`, without unpacking it. A run may go on in the next one.
+    pub fn runs(&self) -> Vec<(Block, usize)> {
+        runs_in(&self.bytes()).expect("it was packed here")
     }
 
     fn unpack(&self) -> Chunk {
