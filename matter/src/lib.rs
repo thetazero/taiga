@@ -30,6 +30,7 @@ pub mod grass;
 pub mod ground;
 pub mod hash;
 pub mod ice;
+pub mod ingots;
 pub mod item;
 pub mod ladders;
 pub mod latitude;

@@ -688,6 +688,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::PaleLantern {
         return add_pale_lantern(mesh, blocks, origin, p);
     }
+    if block.ingots().is_some() {
+        return add_ingots(mesh, blocks, origin, p, block, buried);
+    }
     if matches!(block.in_spruce(), Block::Rack | Block::Pot)
         || block.in_fence()
         || block.is_dug_out()
@@ -1131,6 +1134,24 @@ fn add_rug(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
                 light(at).times(face_light).vertex(base + at, uv, layer)
             });
         }
+    }
+}
+
+/// Their feet are darker than their tops, and each is a bit darker or lighter than those beside it, or a stack would look like one
+/// lump.
+fn add_ingots(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, buried: u8) {
+    const SHADES: [f32; 3] = [1.0, 0.92, 0.96];
+    const FOOT: f32 = 0.72;
+    let light = plain_light(blocks, p);
+    let base = (origin + p).as_vec3();
+    let layer = textures::layer(block, 0);
+    for (i, part) in shape::parts(block, origin + p, |to| blocks.get(p + to)).into_iter().enumerate() {
+        // What's under the snow isn't seen, and would flicker where it's as high as that.
+        if part.max.y <= f32::from(buried) / 8.0 {
+            continue;
+        }
+        let shade = SHADES[i / 2 % SHADES.len()] * if i % 2 == 0 { FOOT } else { 1.0 };
+        add_box(&mut mesh.solid, part.min, part.max, layer, light.times(shade), |p| base + p);
     }
 }
 

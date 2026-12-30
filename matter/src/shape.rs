@@ -34,7 +34,7 @@ pub const CROSS: f32 = 0.45;
 impl Part {
     pub const CELL: Self = Self::new(Vec3::ZERO, Vec3::ONE);
 
-    const fn new(min: Vec3, max: Vec3) -> Self {
+    pub(crate) const fn new(min: Vec3, max: Vec3) -> Self {
         Self { min, max, capped: false }
     }
 
@@ -116,6 +116,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Mill => mill(driven_from(block, next).is_some()),
         Block::Pot => pot(),
         Block::PaleLantern => pale_lantern(),
+        _ if let Some((_, count)) = block.ingots() => crate::ingots::stack(count),
         Block::DragonNest | Block::DragonNest1 => {
             dragon_nest().into_iter().chain(dragon_eggs(block.eggs().unwrap_or(0))).collect()
         }
