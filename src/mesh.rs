@@ -583,7 +583,10 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
 /// Whether what's in the snow around it is left out. Snow on low ice begins where that ends, and what's drawn as an X or
 /// tilted can't be cut off level.
 fn is_cut_off(block: Block) -> bool {
-    !block.is_low_ice() && !block.is_plant() && block.rails().is_none() && block.torch().is_none()
+    // These count as plants, but are made of boxes.
+    let is_boxes = block.is_nest() || block.is_hive() || block.cones().is_some() || block == Block::SpiderEggs;
+    let is_flat = block.is_plant() && !is_boxes;
+    !block.is_low_ice() && !is_flat && block.rails().is_none() && block.torch().is_none()
 }
 
 /// Leave out what's in snow or ice up to a height, of the faces from `start` on. Where it's as wide as that, or ends as high,
@@ -1998,18 +2001,10 @@ mod tests {
     fn is_off_grid(block: Block) -> bool {
         let is_x = (block.is_plant() && !block.is_litter()) || block == Block::Web;
         let is_to_do = block.is_sign()
-            || block.is_trophy()
-            || block.is_dug_out()
-            || block.is_roots()
-            || block.is_nest()
-            || block.combs().is_some()
-            || block.cones().is_some()
-            || block.has_cones()
             || is_needles(block)
             || block.torch().is_some()
             || block.is_campfire()
-            || block.rails().is_some()
-            || matches!(block, Block::Stump | Block::SpiderEggs);
+            || block.rails().is_some();
         is_x || block.turner().is_some() || block.is_water() || is_to_do
     }
 
