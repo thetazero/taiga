@@ -21,7 +21,7 @@ pub enum Way {
     Drying,
     /// On a rack over a fire.
     Smoke,
-    /// In a retort or a cast, in the wall of a closed forge with bellows.
+    /// In a retort or a cast, in the wall of a closed forge with bellows: see `FORGE`.
     Retort,
     Cast,
     /// From a tame deer with young.
@@ -29,6 +29,10 @@ pub enum Way {
     /// From a tame sheep, and the shears are left.
     Sheep,
 }
+
+/// How to build one. Its edges matter: without them, all of its sides are out in the cold.
+const FORGE: &str =
+    "Build a cube of clay, 3 blocks wide, around a campfire. In the middle of its sides go bellows, a forge door and";
 
 impl Way {
     pub const ALL: [Self; 10] = [
@@ -123,8 +127,8 @@ impl Method {
                 "Hang it on a rack over a burning campfire. The thicker the smoke, the sooner it's done.".into()
             }
             Way::Retort => format!(
-                "Close clay around a campfire, with a retort and bellows in the walls. Put logs in the retort, and pump the \
-                 bellows until it's {CHARS_AT}°C."
+                "{FORGE} a retort. Put logs in the retort, light the fire, shut the door, and pump the bellows until it's \
+                 {CHARS_AT}°C."
             ),
             Way::Cast => {
                 let melts_at = match made {
@@ -137,8 +141,7 @@ impl Method {
                     _ => "pump the bellows",
                 };
                 format!(
-                    "Close clay around a campfire, with a cast and bellows in the walls. Fill the cast, and {blow} until it's \
-                     {melts_at}°C."
+                    "{FORGE} a cast. Fill the cast, light the fire, shut the door, and {blow} until it's {melts_at}°C."
                 )
             }
             Way::Deer => "Right-click a tame deer with it. She gives milk while she's fed and has young.".into(),

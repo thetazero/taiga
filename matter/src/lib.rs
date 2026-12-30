@@ -25,6 +25,7 @@ pub mod feeding;
 pub mod flowers;
 pub mod fodder;
 pub mod food;
+pub mod forge_doors;
 pub mod grass;
 pub mod ground;
 pub mod hash;

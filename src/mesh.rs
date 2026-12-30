@@ -8,6 +8,7 @@ use taiga_sim::Sim;
 use taiga_sim::block::{Bed, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE, in_chunk};
 use taiga_sim::driving::driven_from;
+use taiga_sim::forge_doors::ForgeDoor;
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
@@ -647,6 +648,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if let Some(trapdoor) = block.trapdoor() {
         return add_trapdoor(mesh, blocks, origin, p, block, trapdoor);
+    }
+    if let Some(door) = block.forge_door() {
+        return add_forge_door(mesh, blocks, origin, p, door);
     }
     if let Some(bed) = block.bed() {
         return add_bed(mesh, blocks, origin, p, bed);
@@ -1579,6 +1583,27 @@ fn add_flap(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Bl
             let pixels = from_corner([part.min, part.max], face);
             add_side(&mut mesh.solid, [part.min, part.max], face, textures::STRIP, pixels, lit, |p| base + p);
         }
+    }
+}
+
+/// The door of a forge. Its front is towards whoever put it there, and has a hatch in it, which swings in.
+fn add_forge_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, door: ForgeDoor) {
+    let base = (origin + p).as_vec3();
+    let clay = textures::layer(Block::Clay, 0);
+    if !door.open {
+        for face in FACES.into_iter().filter(|face| !blocks.get(p + face.0).is_opaque()) {
+            let layer = if face.0 == -door.back { textures::FORGE_DOOR_FRONT } else { clay };
+            let (whole, light) = ([Vec3::ZERO, Vec3::ONE], plain_light(blocks, p + face.0));
+            add_side(&mut mesh.solid, whole, face, layer, from_corner(whole, face), light, |p| base + p);
+        }
+        return;
+    }
+    let light = plain_light(blocks, p);
+    for (i, part) in door.parts().into_iter().enumerate() {
+        let layer = if i == 0 { textures::EARTHENWARE } else { clay };
+        // A bit smaller, or it would flicker where snow lies in it.
+        let [min, max] = [part.min, part.max].map(|v| Vec3::splat(0.5) + (v - 0.5) * 0.996);
+        add_box(&mut mesh.solid, min, max, layer, light, |p| base + p);
     }
 }
 

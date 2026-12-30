@@ -143,6 +143,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             flap.frame().into_iter().chain(flap.strips()).collect()
         }
         _ if let Some(trapdoor) = block.trapdoor() => vec![trapdoor.part()],
+        _ if let Some(door) = block.forge_door().filter(|d| d.open) => door.parts().to_vec(),
         _ if block.is_thin_log() => {
             let log = Part::new(block.inset(), 1.0 - block.inset());
             std::iter::once(log).chain(arms(block, next).into_iter().map(|arm| arm.2)).collect()
