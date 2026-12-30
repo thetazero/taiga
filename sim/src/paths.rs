@@ -1337,6 +1337,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::made;
+    use taiga_matter::grid::grid;
 
     #[test]
     fn nobody_plans_to_go_through_packed_snow_that_lies_on_loose_snow() {
@@ -1344,7 +1345,7 @@ mod tests {
         world.prepare(0, 0);
         let here = IVec3::new(3, made::GROUND + 20, 3);
         // One column of loose snow, with stone all around.
-        for p in columns((-1..=1).flat_map(|x| (-1..=1).map(move |z| here + IVec3::new(x, 0, z))), 1, 1) {
+        for p in columns(grid(-1..=1, -1..=1).map(|(x, z)| here + IVec3::new(x, 0, z)), 1, 1) {
             let is_open = (p.x, p.z) == (here.x, here.z) && p.y >= here.y;
             world.set(p, if is_open { Block::Snow } else { Block::Stone });
         }
@@ -1360,7 +1361,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let middle = IVec3::Y * (made::GROUND + 1);
-        for (x, z) in (-5..=5).flat_map(|x| (-5..=5).map(move |z| (x, z))) {
+        for (x, z) in grid(-5..=5, -5..=5) {
             (-1..6).for_each(|y| {
                 let block = [Block::Stone, Block::Snow, Block::Snow][(y + 1).min(2) as usize];
                 sim.world.set(middle + IVec3::new(x, y, z), if y < 2 { block } else { Block::Air });
@@ -1386,7 +1387,7 @@ mod tests {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
         let middle = IVec3::Y * (made::GROUND + 1);
-        for (x, z) in (-7..=7).flat_map(|x| (-7..=7).map(move |z| (x, z))) {
+        for (x, z) in grid(-7..=7, -7..=7) {
             (-2..5).for_each(|y| {
                 let is_lake = x > 3 && y == -1;
                 let block = if is_lake {
@@ -1420,7 +1421,7 @@ mod tests {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
         let middle = IVec3::Y * (made::GROUND + 1);
-        for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
+        for (x, z) in grid(-12..=12, -12..=12) {
             let ground = if x > -5 { Block::Water } else { Block::Stone };
             world.set(middle + IVec3::new(x, -2, z), Block::Stone);
             world.set(middle + IVec3::new(x, -1, z), ground);
@@ -1477,7 +1478,7 @@ mod tests {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
         let (here, side) = (IVec3::new(3, made::GROUND + 20, 3), IVec3::X);
-        for p in columns((-2..=4).flat_map(|x| (-2..=2).map(move |z| here + IVec3::new(x, 0, z))), 1, 3) {
+        for p in columns(grid(-2..=4, -2..=2).map(|(x, z)| here + IVec3::new(x, 0, z)), 1, 3) {
             world.set(p, if p.y < here.y { Block::Stone } else { Block::Air });
         }
         // There's only one way out, up half a block.
@@ -1501,7 +1502,7 @@ mod tests {
             sim.stream();
         }
         let middle = IVec3::Y * (made::GROUND + 30);
-        let all = (-WIDE..=WIDE).flat_map(|x| (-WIDE..=WIDE).map(move |z| middle + IVec3::new(x, -1, z)));
+        let all = grid(-WIDE..=WIDE, -WIDE..=WIDE).map(|(x, z)| middle + IVec3::new(x, -1, z));
         all.for_each(|p| sim.world.put(p, Block::Stone));
         (sim, middle)
     }
@@ -1580,7 +1581,7 @@ mod tests {
     fn a_deer_only_runs_into_water_if_it_has_to_and_gets_out_where_its_near() {
         let (mut sim, middle) = bare();
         // Water all along the east, over a floor.
-        for (x, z) in (2..=12).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+        for (x, z) in grid(2..=12, -20..=20) {
             sim.world.put(middle + IVec3::new(x, -2, z), Block::Stone);
             sim.world.put(middle + IVec3::new(x, -1, z), Block::Water);
         }

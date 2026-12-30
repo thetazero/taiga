@@ -1,5 +1,6 @@
 //! The chunks that the world is cut up into: where each is, which columns are in it, and the blocks of one.
 
+use crate::grid::grid;
 use crate::passing::is_same_wall;
 use crate::ranks::Sorts;
 use crate::torus::{AROUND, wrap_cell};
@@ -17,7 +18,7 @@ pub const HEIGHT: i32 = 512;
 
 /// All columns of a chunk, in the order of `nth_column`.
 pub fn all_columns() -> impl Iterator<Item = (i32, i32)> + Clone {
-    (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)))
+    grid(0..SIZE, 0..SIZE)
 }
 
 /// Where a column of the world is in its chunk.
@@ -96,8 +97,8 @@ impl ChunkPos {
 
     /// The same in no particular order, which is quicker.
     pub fn around(self, radius: i32) -> impl Iterator<Item = Self> {
-        (-radius..=radius)
-            .flat_map(move |x| (-radius..=radius).map(move |z| Self::new(self.x + x, self.z + z)))
+        grid(-radius..=radius, -radius..=radius)
+            .map(move |(x, z)| Self::new(self.x + x, self.z + z))
             .filter(move |p| p.distance_squared(self) <= radius * radius)
     }
 }

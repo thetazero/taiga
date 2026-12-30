@@ -5,6 +5,7 @@ use crate::chunk::{ChunkPos, all_columns};
 use crate::{Block, Sim, caves, depths, torus};
 use glam::IVec3;
 use std::collections::{HashMap, HashSet};
+use taiga_matter::grid::grid;
 
 const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
@@ -66,7 +67,7 @@ fn there_is_something_to_forage() {
         let (mut food, mut rocks, mut sticks) = (0.0, 0, 0);
         for pos in ChunkPos::containing(sim.player.pos).within(8) {
             let chunk = generate_new(seed, pos);
-            for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            for (x, z) in grid(0..16, 0..16) {
                 for y in 48..160 {
                     match chunk.get(x, y, z) {
                         block if block.is_ripe_bush() => food += block.worth(),

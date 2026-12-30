@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use taiga_matter::SIDES;
+use taiga_matter::grid::grid;
 use taiga_matter::passing::{AIR_RESISTANCE, is_half, lets_air_by, material, passes};
 
 /// Any bigger, and it's not a room.
@@ -500,7 +501,7 @@ fn chunks_around(cells: &PlaceSet<IVec3>) -> Option<impl Iterator<Item = ChunkPo
     let first = cells.iter().copied().reduce(IVec3::min)? - reach;
     let last = cells.iter().copied().reduce(IVec3::max)? + reach;
     let (first, last) = (ChunkPos::of_block(first.x, first.z), ChunkPos::of_block(last.x, last.z));
-    Some((first.x..=last.x).flat_map(move |x| (first.z..=last.z).map(move |z| ChunkPos::new(x, z))))
+    Some(grid(first.x..=last.x, first.z..=last.z).map(move |(x, z)| ChunkPos::new(x, z)))
 }
 
 type Stamps = Vec<(ChunkPos, Option<u64>)>;
@@ -772,6 +773,7 @@ mod tests {
     use crate::heat::blocks::cells;
     use crate::ranks::Sorts;
     use crate::{Block, made};
+    use taiga_matter::grid;
     use taiga_matter::passing::is_same_wall;
 
     #[test]
@@ -779,7 +781,7 @@ mod tests {
         for wall in [Block::SpruceLog, Block::SpruceLeaves] {
             let mut world = made::world(1, 2);
             let middle = world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
-            for (x, y, z) in (-2..=2).flat_map(|x| (-2..=2).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+            for (x, y, z) in grid::cells(-2..=2, -2..=2, -2..=2) {
                 let d = IVec3::new(x, y, z);
                 let is_wall = d.abs().max_element() == 2;
                 world.set(middle + d, if is_wall { wall } else { Block::Air });
@@ -814,7 +816,7 @@ mod tests {
         let (mut world, middle) = closed();
         let door = middle + IVec3::new(2, -1, 0);
         // It has a floor, a roof, and a wall at one side.
-        for (x, z) in (1..4).flat_map(|x| (-2..3).map(move |z| (x, z))) {
+        for (x, z) in grid(1..4, -2..3) {
             [-1, 3].map(|y| world.set(door + IVec3::new(x, y, z), Block::Planks));
         }
         (0..3).for_each(|y| (1..4).for_each(|x| world.set(door + IVec3::new(x, y, 2), Block::Planks)));
@@ -831,7 +833,7 @@ mod tests {
         // A hall of 2 blocks between the room and the outdoors.
         let (mut world, middle) = closed();
         let inner = middle + IVec3::new(2, -1, 0);
-        for (x, y) in (1..3).flat_map(|x| (-1..3).map(move |y| (x, y))) {
+        for (x, y) in grid(1..3, -1..3) {
             (-1..2).for_each(|z| world.set(inner + IVec3::new(x, y, z), Block::Planks));
         }
         let hall = inner + IVec3::X;

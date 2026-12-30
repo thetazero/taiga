@@ -7,6 +7,7 @@ use crate::torus::{AROUND, near, off_flat, wrap_chunk};
 use crate::{Block, Chest, ChunkPos, Input, Item, Land, Point, Sim, Weather, caves, made, rivers};
 use glam::{IVec2, IVec3, Vec3};
 use std::sync::Arc;
+use taiga_matter::grid::grid;
 
 const HALF: i32 = AROUND / 2;
 
@@ -52,7 +53,7 @@ fn what_is_found_in_the_land_is_where_it_was_asked_for() {
     let near = |p: IVec2, of: IVec2| (p - of).abs().max_element() < 4000;
     for at in [IVec2::new(HALF, 10), IVec2::new(-HALF, 10), IVec2::new(AROUND, -AROUND)] {
         let cell = at / TREE_CELL;
-        let trees = (0..40).flat_map(|x| (0..40).map(move |z| (cell.x + x, cell.y + z)));
+        let trees = grid(0..40, 0..40).map(|(x, z)| (cell.x + x, cell.y + z));
         let trees: Vec<_> = trees.filter_map(|(x, z)| land.tree(x, z).map(|t| (x, z, t))).collect();
         assert!(!trees.is_empty());
         assert!(trees.iter().all(|(x, z, t)| (t.x.div_euclid(TREE_CELL), t.z.div_euclid(TREE_CELL)) == (*x, *z)));

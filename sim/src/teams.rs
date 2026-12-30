@@ -178,6 +178,7 @@ mod tests {
     use crate::sleds::SledKind;
     use crate::{Block, Item, TICK_RATE, load, made};
     use glam::{IVec3, Vec2};
+    use taiga_matter::grid::grid;
 
     fn tame(kind: Kind) -> Animal {
         let mut animal = Animal::at(kind, Vec3::ZERO);
@@ -189,7 +190,7 @@ mod tests {
     fn driving(team: &[Kind], kind: SledKind) -> Sim {
         let mut sim = made::sim(1, 3);
         let p = sim.player.pos.floor().as_ivec3();
-        for (x, z) in (-14..=14).flat_map(|x| (-36..=6).map(move |z| (x, z))) {
+        for (x, z) in grid(-14..=14, -36..=6) {
             sim.world.set(p + IVec3::new(x, -1, z), Block::PackedSnow);
             (0..4).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Air));
         }
@@ -301,7 +302,7 @@ mod tests {
     fn a_team_that_cannot_get_on_keeps_its_ropes() {
         let mut sim = driving(&[Kind::Deer; 2], SledKind::Sled);
         let p = sim.sleds[0].pos.floor().as_ivec3();
-        for (x, y) in (-14..=14).flat_map(|x| (0..4).map(move |y| (x, y))) {
+        for (x, y) in grid(-14..=14, 0..4) {
             sim.world.set(p + IVec3::new(x, y, -8), Block::Stone);
         }
         drive(&mut sim, 0.0, 4.0);
@@ -357,7 +358,7 @@ mod tests {
         let mut sim = driving(&[Kind::Deer], SledKind::Sled);
         sim.time = 2.0 * crate::DAY;
         let p = sim.animals.all[0].pos.floor().as_ivec3();
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             sim.world.set(p + IVec3::new(x, -2, z), Block::Stone);
             sim.world.set(p + IVec3::new(x, -1, z), Block::Water);
         }

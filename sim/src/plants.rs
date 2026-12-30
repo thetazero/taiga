@@ -7,6 +7,7 @@ use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::warmth;
 use crate::{Block, DAY, World};
 use glam::IVec3;
+use taiga_matter::grid::grid;
 pub(crate) use taiga_matter::shade::*;
 
 /// How many degrees over where it stops growing a plant grows as fast as it can.
@@ -182,7 +183,7 @@ impl Canopy {
     fn over(world: &World, corner: (i32, i32), width: i32) -> Self {
         let corner = (corner.0 - SHADED_FROM, corner.1 - SHADED_FROM);
         let width = width + 2 * SHADED_FROM;
-        let columns = (0..width).flat_map(|x| (0..width).map(move |z| (corner.0 + x, corner.1 + z)));
+        let columns = grid(0..width, 0..width).map(|(x, z)| (corner.0 + x, corner.1 + z));
         let top = |(x, z): (i32, i32)| {
             let column = world.chunk(ChunkPos::of_block(x, z))?.under_sky(x, z);
             column.iter().rposition(|b| b.is_leaves()).map(|y| y as i32)

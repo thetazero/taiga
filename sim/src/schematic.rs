@@ -13,6 +13,7 @@ use crate::young::Life;
 use crate::{Animal, Block, Boat, Drop, Person, Player, PlayerId, Point, Sim, Sled, World};
 use glam::{DVec3, IVec3, Vec3, Vec3Swizzles};
 use std::f32::consts::FRAC_PI_2;
+use taiga_matter::grid;
 pub(crate) use taiga_matter::spun::spin;
 
 /// Some of a world, from its lowest corner. Everything in a schematic is from there.
@@ -96,7 +97,7 @@ fn is_skipped(block: Block, skip: &[Block]) -> bool {
 
 /// All cells of something this big, from the bottom up.
 fn cells(size: IVec3) -> impl Iterator<Item = IVec3> {
-    (0..size.y).flat_map(move |y| (0..size.z).flat_map(move |z| (0..size.x).map(move |x| IVec3::new(x, y, z))))
+    grid::cells(0..size.y, 0..size.z, 0..size.x).map(move |(y, z, x)| IVec3::new(x, y, z))
 }
 
 impl Schematic {

@@ -46,12 +46,13 @@ pub fn flower(seed: u32, turn: u32, x: i32, z: i32) -> Option<Block> {
 mod tests {
     use super::*;
     use crate::{generate, grass};
+    use taiga_matter::grid::grid;
 
     #[test]
     fn wild_crops_are_within_a_walk() {
         const FAR: i32 = 250;
         for seed in 0..4 {
-            let columns = (-FAR..FAR).flat_map(|x| (-FAR..FAR).map(move |z| (x, z)));
+            let columns = grid(-FAR..FAR, -FAR..FAR);
             let mut near = [f32::MAX; WILD_CROPS.len()];
             let mut count = [0; WILD_CROPS.len()];
             for (x, z) in columns {

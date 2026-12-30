@@ -5,13 +5,14 @@ use crate::generate::{Species, Tree};
 use crate::torus::wrap;
 use glam::IVec3;
 pub(crate) use taiga_chunks::soil::*;
+use taiga_matter::grid::grid;
 
 impl World {
     /// What a tree of some kind gets, or would, if it grew this high on this ground. Others take their share of the food,
     /// the bigger ones more.
     pub(crate) fn soil_for(&self, species: Species, ground: IVec3, height: i32) -> Soil {
         let reach = species.roots();
-        let around = || (-reach..=reach).flat_map(move |x| (-reach..=reach).map(move |z| IVec3::new(x, 0, z)));
+        let around = || grid(-reach..=reach, -reach..=reach).map(move |(x, z)| IVec3::new(x, 0, z));
         // As far as the widest roots could meet these.
         let others: Vec<Tree> = self.trees_around(ground.x, ground.z, reach + WIDEST);
         let (mut depth, mut water, mut food, mut found) = (0, 0.0, 0.0, 0);
@@ -40,7 +41,7 @@ impl World {
 
     /// How far the nearest water is under some ground, if there's any beside it.
     pub(crate) fn height_over_water(&self, ground: IVec3) -> f32 {
-        let beside = || (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z) * 2));
+        let beside = || grid(-2..=2, -2..=2).map(|(x, z)| IVec3::new(x, 0, z) * 2);
         let is_water = |p: IVec3| self.is_wet_at(p);
         let down = (0..OVER_WATER as i32).find(|&down| beside().any(|by| is_water(ground + by - IVec3::Y * down)));
         down.map_or(f32::INFINITY, |down| down as f32)

@@ -235,6 +235,7 @@ mod tests {
     use super::*;
     use crate::heat::blocks::cells;
     use crate::made;
+    use taiga_matter::grid::grid;
 
     /// A world with nothing for a while around a cell in mid-air, and a flame there.
     fn lit() -> (World, IVec3, Heat) {
@@ -339,7 +340,7 @@ mod tests {
     fn sunlit(roof: Block, weather: &Weather) -> [f32; 2] {
         let mut world = made::world(1, 3);
         let p = world.prepare(0, 0).floor().as_ivec3();
-        for (x, z) in (-40..=40).flat_map(|x| (-40..=40).map(move |z| (x, z))) {
+        for (x, z) in grid(-40..=40, -40..=40) {
             (0..60).for_each(|y| world.set(p + IVec3::new(x, y, z), Block::Air));
             world.set(p + IVec3::new(x, 9, z), Block::Dirt);
             world.set(p + IVec3::new(x, 12, z), roof);
@@ -348,7 +349,7 @@ mod tests {
         heat.blocks.cover(&world, &[], &[p + IVec3::Y * 10], &[], &[], weather);
         let [blocks, _] = heat.shine_sun(&world, weather);
         let mean = |y: i32| {
-            let near = (-4..=4).flat_map(|x| (-4..=4).map(move |z| p + IVec3::new(x, y, z)));
+            let near = grid(-4..=4, -4..=4).map(|(x, z)| p + IVec3::new(x, y, z));
             near.map(|p| blocks.get(&p).copied().unwrap_or(0.0)).sum::<f32>() / 81.0
         };
         [mean(9), mean(12)]

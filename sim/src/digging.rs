@@ -172,6 +172,7 @@ mod tests {
     use crate::places::PlaceSet;
     use crate::{Item, TICK, made};
     use glam::Vec3;
+    use taiga_matter::grid::grid;
 
     #[test]
     fn digging_sounds_as_often_however_often_an_animal_decides() {
@@ -202,7 +203,7 @@ mod tests {
         let mut sim = made::sim(1, 2);
         sim.world.prepare(0, 0);
         let middle = IVec3::Y * (made::GROUND + 1);
-        for (x, z) in (-7..=7).flat_map(|x| (-7..=7).map(move |z| (x, z))) {
+        for (x, z) in grid(-7..=7, -7..=7) {
             (-3..12).for_each(|y| {
                 sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air })
             });
@@ -347,7 +348,7 @@ mod tests {
         for kind in WALKERS {
             // Across all of the way, over a lintel or not.
             for lintel in [false, true] {
-                for p in (-7..=7).flat_map(|z| (0..4).map(move |y| middle + IVec3::new(0, y, z))) {
+                for p in grid(-7..=7, 0..4).map(|(z, y)| middle + IVec3::new(0, y, z)) {
                     let is_lintel = lintel && p.y >= middle.y + 2;
                     sim.world.set(p, if is_lintel { Block::Planks } else { Block::Snow });
                 }

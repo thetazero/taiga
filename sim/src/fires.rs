@@ -205,6 +205,7 @@ mod tests {
     use crate::torches::Placed;
     use crate::trains::Motor;
     use crate::{Animal, COALS, Sled, made};
+    use taiga_matter::grid::grid;
 
     /// High up, where there's only air.
     const AT: IVec3 = IVec3::new(4, 300, 4);
@@ -337,7 +338,7 @@ mod tests {
     fn smoke_goes_past_racks_on_its_way_to_a_gap_beside_the_fire() {
         let mut sim = with_campfire(100.0);
         // A roof two blocks over it.
-        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        for (x, z) in grid(-3..=3, -3..=3) {
             sim.world.set(AT + IVec3::new(x, 2, z), Block::Planks);
         }
         let gap = AT + IVec3::new(1, 2, 0);

@@ -15,6 +15,7 @@ use crate::torus::off;
 use crate::{Block, Sim, Weather, World, sun};
 use glam::{IVec3, Vec3};
 use taiga_matter::SIDES;
+use taiga_matter::grid::grid;
 use taiga_matter::passing::{
     AIR_RESISTANCE, ICE_CONDUCTIVITY, SNOW_RESISTANCE, TOUCHING, WATER_MASS, lets_air_by, passes, under_snow,
 };
@@ -261,7 +262,7 @@ impl World {
     fn change_water(&mut self, pos: ChunkPos, becomes: impl Fn(&World, IVec3, i32, Water, f32) -> Water) {
         let mut waters = self.waters.remove(&pos).unwrap_or_default();
         let mut any = false;
-        let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+        let around = grid(-1..=1, -1..=1).map(|(x, z)| ChunkPos::new(pos.x + x, pos.z + z));
         let springs: Vec<_> = around.flat_map(|pos| self.land.springs(pos)).collect();
         for p in self.surface(pos) {
             let warm = self.flow.warm(p);

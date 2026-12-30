@@ -564,6 +564,7 @@ mod tests {
     use crate::TICK_RATE;
     use crate::animals::{Animal, Kind, Meal};
     use crate::made;
+    use taiga_matter::grid::grid;
 
     /// A hive with honey in it, and a bear a few blocks from below it.
     fn bear_by_a_hive(up: i32, honey: f32) -> (Sim, Animal, IVec3) {
@@ -809,7 +810,7 @@ mod tests {
             sim.hives.clear();
             while sim.find_hives() {}
             let corner = ChunkPos::containing(sim.player.pos);
-            let its: Vec<_> = (0..WIDE).flat_map(|x| (0..WIDE).map(move |z| (x - WIDE / 2, z - WIDE / 2))).collect();
+            let its: Vec<_> = grid(0..WIDE, 0..WIDE).map(|(x, z)| (x - WIDE / 2, z - WIDE / 2)).collect();
             let its: Vec<_> = its.into_iter().map(|(x, z)| ChunkPos::new(corner.x + x, corner.z + z)).collect();
             real += sim.hives.iter().filter(|h| its.contains(&h.chunk())).count();
             let columns = its.iter().map(|pos| (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2));

@@ -346,6 +346,7 @@ mod tests {
     use crate::{ARMOR, Item};
     use crate::{Block, Input, made};
     use glam::IVec3;
+    use taiga_matter::grid::cells;
 
     #[test]
     fn armor_helps_against_physical_damage_only_and_wears_only_from_that() {
@@ -444,7 +445,7 @@ mod tests {
     fn stone_smothers_animals_too_but_leaves_smother_nobody() {
         let inside = |block: Block| {
             lose(1.5, |sim, foot| {
-                let cells = (-2..=2).flat_map(|x| (-2..=2).flat_map(move |z| (0..8).map(move |y| IVec3::new(x, y, z))));
+                let cells = cells(-2..=2, -2..=2, 0..8).map(|(x, z, y)| IVec3::new(x, y, z));
                 cells.for_each(|p| sim.world.set(foot + p, block));
                 Point::from(foot.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
             })

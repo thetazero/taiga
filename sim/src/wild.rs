@@ -493,6 +493,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::made;
+    use taiga_matter::grid::grid;
 
     fn settled() -> World {
         let mut world = made::world(1, 4);
@@ -598,7 +599,7 @@ mod tests {
             world.set(IVec3::new(x, 200, z), if is_bare { earth } else { around });
             (201..HEIGHT).for_each(|y| world.set(IVec3::new(x, y, z), Block::Air));
         }
-        let columns = (-out..=out).flat_map(|x| (-out..=out).map(move |z| (x, z)));
+        let columns = grid(-out..=out, -out..=out);
         columns.map(|(x, z)| IVec3::new(8 + x, 200, 8 + z)).collect()
     }
 
@@ -668,7 +669,7 @@ mod tests {
         let mut world = settled();
         let is_moss = |b: Block| b == Block::Moss;
         let in_moss = |world: &World, p: &IVec3| {
-            let around = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
+            let around = grid(-2..=2, -2..=2).map(|(x, z)| IVec3::new(x, 0, z));
             around.into_iter().all(|by| world.at(*p + by) == Some(Block::Moss))
         };
         let moss = all(&world, is_moss);

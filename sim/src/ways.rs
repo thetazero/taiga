@@ -28,6 +28,7 @@ use glam::IVec2;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use taiga_matter::grid::grid;
 use taiga_matter::swimming::{holds, is_wet};
 
 /// How many chunks there are around the world.
@@ -282,10 +283,10 @@ impl Ways {
         let is_deep = |x: i32, z: i32| deep[(z.rem_euclid(squares) * squares + x.rem_euclid(squares)) as usize];
         let corner = |i: i32| i * SQUARE - CHUNKS / 2;
         let chunks = |x: i32, z: i32| {
-            (0..SQUARE).flat_map(move |dx| (0..SQUARE).map(move |dz| ChunkPos::new(corner(x) + dx, corner(z) + dz)))
+            grid(0..SQUARE, 0..SQUARE).map(move |(dx, dz)| ChunkPos::new(corner(x) + dx, corner(z) + dz))
         };
         let is_shore = |x: i32, z: i32| (-1..=1).any(|dx| (-1..=1).any(|dz| is_deep(x + dx, z + dz) != is_deep(x, z)));
-        let all = || (0..squares).flat_map(|z| (0..squares).map(move |x| (x, z)));
+        let all = || grid(0..squares, 0..squares).map(|(z, x)| (x, z));
         all()
             .filter(|&(x, z)| is_deep(x, z))
             .for_each(|(x, z)| chunks(x, z).for_each(|pos| ways.set(pos, false, true)));
@@ -531,7 +532,7 @@ impl Seen {
     /// The same for what's dark in them. Only for those that are all around known, as light comes in from beside.
     pub fn change_holes(&self, seed: u32, holes: &mut Holes) {
         let known = self.0.places();
-        let around = |pos: ChunkPos| (-1..=1).flat_map(move |x| (-1..=1).map(move |z| next_to(pos, x, z)));
+        let around = |pos: ChunkPos| grid(-1..=1, -1..=1).map(move |(x, z)| next_to(pos, x, z));
         // Those near each other go together, as each needs those beside it. Only a few are ever in memory.
         let mut squares: HashMap<(i32, i32), Vec<ChunkPos>> = HashMap::default();
         for pos in known.iter().filter(|pos| around(**pos).all(|pos| known.contains(&pos))) {
@@ -699,7 +700,7 @@ pub(crate) mod tests {
     #[test]
     fn fish_get_as_far_once_the_edges_are_forgotten() {
         let mut ways = Ways::all_land();
-        let all: Vec<_> = (-1..9).flat_map(|x| (-1..4).map(move |z| ChunkPos::new(x, z))).collect();
+        let all: Vec<_> = grid(-1..9, -1..4).map(|(x, z)| ChunkPos::new(x, z)).collect();
         // Lakes, rivers that end at them or not, and dams, some at the edges.
         for pos in all.iter().filter(|pos| (0..8).contains(&pos.x) && (0..3).contains(&pos.z)) {
             match (pos.x * 5 + pos.z * 3).rem_euclid(7) {

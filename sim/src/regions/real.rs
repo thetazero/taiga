@@ -17,6 +17,7 @@ use crate::ranks::Sorts;
 use crate::ways::MOST;
 use glam::Vec2;
 use std::sync::LazyLock;
+use taiga_matter::grid::grid;
 
 /// What ice dragons hunt.
 static GAME: LazyLock<Vec<usize>> =
@@ -497,7 +498,7 @@ impl Regions {
     pub(super) fn region_near(&self, kind: usize, at: Flat) -> Option<usize> {
         let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
         let near = |far: i32| {
-            let around = (-far..=far).flat_map(|x| (-far..=far).map(move |z| index(pos.x + x, pos.z + z)));
+            let around = grid(-far..=far, -far..=far).map(|(x, z)| index(pos.x + x, pos.z + z));
             around.filter_map(|i| self.region_of(layer_of(kind), (i, 0))).next()
         };
         self.region_here(kind, at).or_else(|| (0..=NEAR).find_map(near))
@@ -651,7 +652,7 @@ mod tests {
     }
 
     fn square() -> impl Iterator<Item = ChunkPos> {
-        (0..SIDE).flat_map(|x| (0..SIDE).map(move |z| pos(x, z)))
+        grid(0..SIDE, 0..SIDE).map(|(x, z)| pos(x, z))
     }
 
     /// Good land with this many of a kind in the first square.

@@ -6,6 +6,7 @@ use crate::player::GRAVITY;
 use crate::sound::Sound;
 use crate::{Block, Player, Point, Sim, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
+use taiga_matter::grid::grid;
 
 /// How much of the weight it takes to slide, and how much the air slows someone at a speed, for each block per second of it
 /// squared, also while they make themselves small.
@@ -204,7 +205,7 @@ impl World {
             ((lo + hi) / 2.0, hi.min(AROUND) - lo.max(-AROUND))
         };
         let mut found = Vec::with_capacity(36);
-        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        for (x, z) in grid(-3..=3, -3..=3) {
             let ((dx, wide), (dz, long)) = (share(x, within.x), share(z, within.z));
             if wide <= 0.0 || long <= 0.0 {
                 continue;
@@ -383,7 +384,7 @@ mod tests {
         let mut world = made::world(1, 2);
         world.prepare(0, 0);
         let high = |z: i32| made::GROUND + 12 + z.div_euclid(2);
-        for (x, z) in (-4..=4).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
+        for (x, z) in grid(-4..=4, -20..=14) {
             for y in made::GROUND - 2..made::GROUND + 40 {
                 let block = match y - high(z) {
                     ..0 => Block::Stone,
@@ -416,7 +417,7 @@ mod tests {
     fn the_more_they_carry_the_less_they_glide_until_skis_are_worse_than_none() {
         let mut flat = made::world(1, 2);
         flat.prepare(0, 0);
-        for (x, z) in (-4..=4).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
+        for (x, z) in grid(-4..=4, -20..=14) {
             (0..6).for_each(|y| {
                 flat.set(IVec3::new(x, made::GROUND + y, z), if y < 1 { Block::Snow } else { Block::Air })
             });
@@ -486,7 +487,7 @@ mod tests {
             let mut world = made::world(1, 1);
             world.prepare(0, 0);
             let floor = made::GROUND + 1;
-            for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+            for (x, z) in grid(-6..=6, -6..=6) {
                 world.set(IVec3::new(x, floor - 1, z), Block::Stone);
                 (0..30).for_each(|y| {
                     world.set(IVec3::new(x, floor + y, z), if y < deep { Block::Snow } else { Block::Air })
@@ -510,7 +511,7 @@ mod tests {
         // Nor do they get around that by running and jumping.
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
-        for (x, z) in (-6..=6).flat_map(|x| (-20..=6).map(move |z| (x, z))) {
+        for (x, z) in grid(-6..=6, -20..=6) {
             (0..6).for_each(|y| {
                 world.set(IVec3::new(x, made::GROUND + y, z), if y == 0 { Block::Stone } else { Block::Air })
             });

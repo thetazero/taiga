@@ -695,13 +695,14 @@ mod tests {
     use crate::nests::{Egg, Nest};
     use crate::regions::GOOD_LAND;
     use crate::{Block, DAY, Material};
+    use taiga_matter::grid::cells;
 
     /// A scared goose that's inside of something, so many blocks high.
     fn scared_in(block: Block, high: i32) -> (Sim, Animal) {
         let mut sim = crate::made::sim(1, 1);
         sim.collapses = false;
         let p = sim.player.pos.floor().as_ivec3();
-        for off in (-1..=1).flat_map(|x| (-1..=1).flat_map(move |z| (0..high).map(move |y| IVec3::new(x, y, z)))) {
+        for off in cells(-1..=1, -1..=1, 0..high).map(|(x, z, y)| IVec3::new(x, y, z)) {
             sim.world.set(p + off, block);
         }
         let mut goose = Animal::at(Kind::Goose, p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));

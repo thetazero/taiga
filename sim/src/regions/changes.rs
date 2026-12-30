@@ -480,6 +480,7 @@ mod tests {
     use crate::regions::lie::Fits;
     use crate::ways::tests::{lake, river};
     use std::sync::LazyLock;
+    use taiga_matter::grid::grid;
 
     const GRASS: usize = Food::Grass as usize;
 
@@ -575,7 +576,7 @@ mod tests {
         let mut world = GOOD_LAND.clone();
         world.at(pos(0, 0), false).unwrap().set_count(HARES, 80.0);
         // The west half is loaded, with all of its animals.
-        let half = || (0..SIDE / 2).flat_map(|x| (0..SIDE).map(move |z| pos(x, z)));
+        let half = || grid(0..SIDE / 2, 0..SIDE).map(|(x, z)| pos(x, z));
         let mut real = 0;
         for pos in half() {
             real += world.load(pos, |_| true).len();

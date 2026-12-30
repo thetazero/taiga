@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 use taiga_matter::Block;
 use taiga_matter::chunk::{ChunkPos, SIZE};
+use taiga_matter::grid::grid;
 use taiga_matter::hash::{HashMap, HashSet};
 use taiga_matter::noise::{along, hash01, mix, noise, noise_over, smoothstep};
 use taiga_matter::ranks::Sorts;
@@ -218,7 +219,7 @@ impl<T> BySquare<T> {
 
     fn squares(&self) -> impl Iterator<Item = Cell> + use<T> {
         let (first, along) = (self.first, self.along);
-        (0..along).flat_map(move |x| (0..along).map(move |z| (first.x + x, first.y + z)))
+        grid(0..along, 0..along).map(move |(x, z)| (first.x + x, first.y + z))
     }
 }
 
@@ -432,7 +433,7 @@ fn squares(from: Vec2, to: Vec2, far: f32, width: i32) -> impl Iterator<Item = C
         let middle = corner_of(*square, width);
         middle.distance(from.lerp(to, along([from, to], middle))) < far + width as f32 * 0.71
     };
-    (low.x..=high.x).flat_map(move |x| (low.y..=high.y).map(move |z| (x, z))).filter(near)
+    grid(low.x..=high.x, low.y..=high.y).filter(near)
 }
 
 /// The tile that a place in the middle of the world is in.
@@ -937,9 +938,7 @@ impl Deep {
         let can_wade = Sill::new(course.half[0], course.flow as f32).cut == 0.0;
         let chunks: HashSet<_> =
             course.points.iter().map(|(p, _)| ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32)).collect();
-        for pos in chunks
-            .iter()
-            .flat_map(|&c| (-1..=1).flat_map(move |x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z))))
+        for pos in chunks.iter().flat_map(|&c| grid(-1..=1, -1..=1).map(move |(x, z)| ChunkPos::new(c.x + x, c.z + z)))
         {
             let corner = IVec2::new(pos.x, pos.z).as_vec2() * SIZE as f32;
             let corners = [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE].map(|c| corner + c * SIZE as f32);
@@ -963,14 +962,14 @@ impl Deep {
         let far = lake.reach() * 1.4 + SIZE as f32;
         let [low, high] = [middle - far, middle + far].map(|p| (p / SIZE as f32).floor().as_ivec2());
         let is_wet = |x: f32, z: f32| lake.away(short(bend(seed, Vec2::new(x, z)) - lake.middle)) < -1.0;
-        for (x, z) in (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| (x, z))) {
+        for (x, z) in grid(low.x..=high.x, low.y..=high.y) {
             let corner = Vec2::new(x as f32, z as f32) * SIZE as f32;
             let at = |i: i32| (i as f32 + 0.5) * (SIZE / LOOKS) as f32;
             if lake.smooth(short(bend(seed, corner + SIZE as f32 / 2.0) - lake.middle)) > lake.half * 0.4 + SIZE as f32
             {
                 continue;
             }
-            let spots = (0..LOOKS).flat_map(|a| (0..LOOKS).map(move |b| (at(a), at(b))));
+            let spots = grid(0..LOOKS, 0..LOOKS).map(|(a, b)| (at(a), at(b)));
             let count = spots.filter(|(a, b)| is_wet(corner.x + a, corner.y + b)).count() as i32;
             let pos = ChunkPos::new(x, z);
             if count >= LOOKS * LOOKS / 4 {

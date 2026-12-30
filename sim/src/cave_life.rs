@@ -357,6 +357,7 @@ mod tests {
     use crate::body::cells_between;
     use crate::damage::{Harm, Victim};
     use crate::{DAY, Input, made};
+    use taiga_matter::grid::cells;
 
     /// An empty hall in stone, 4 high, with the player in one corner of it. Returns the middle of its floor.
     fn hall(reach: i32) -> (Sim, IVec3) {
@@ -572,8 +573,7 @@ mod tests {
         sim.world.lose_growth(at, false);
         assert_eq!(sim.world.at(at), Some(Block::Air));
         sim.world.let_grow(12.0);
-        let others =
-            (-24..24).flat_map(|x| (-24..24).flat_map(move |z| (-8..8).map(move |y| at + IVec3::new(x, y, z))));
+        let others = cells(-24..24, -24..24, -8..8).map(|(x, z, y)| at + IVec3::new(x, y, z));
         assert!(others.filter(|&p| sim.world.at(p) == Some(Block::CaveFungus)).count() > 0, "there are others");
     }
 }

@@ -17,6 +17,7 @@ use glam::{IVec2, IVec3};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 pub(crate) use taiga_matter::dark::*;
+use taiga_matter::grid::grid;
 
 /// How many chunks are asked in a tick whether they changed, at most. Only one is looked at.
 const ASKED: usize = 16;
@@ -70,7 +71,7 @@ impl Hole {
 
     /// So much of its chunk is part of it, too, as all that's dark of a guessed cave there is one hole.
     pub(crate) fn add(&mut self, seed: u32, corner: IVec2, dark: Dark) {
-        for by in (0..GUESSED).flat_map(|x| (0..GUESSED).map(move |z| IVec2::new(x, z))) {
+        for by in grid(0..GUESSED, 0..GUESSED).map(|(x, z)| IVec2::new(x, z)) {
             let at = corner + by;
             let (x, z) = in_chunk(at.x, at.y);
             let [low, high] = [dark.low as i16, dark.high as i16];
@@ -175,13 +176,13 @@ pub(crate) fn has_roofed(chunk: &Chunk) -> bool {
 /// The dark holes in a chunk, given the one that's so many chunks from it along x and z. Those that aren't there let no light in.
 pub(crate) fn holes_in<'a>(seed: u32, pos: ChunkPos, get: impl Fn(i32, i32) -> Option<&'a Chunk>) -> Vec<Hole> {
     let Some(chunk) = get(0, 0).filter(|chunk| has_roofed(chunk)) else { return Vec::new() };
-    let around: Vec<_> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).map(|(x, z)| get(x, z)).collect();
+    let around: Vec<_> = grid(-1..=1, -1..=1).map(|(x, z)| get(x, z)).collect();
     let column = |x: i32, z: i32| {
         let (x, z) = (x - LIT, z - LIT);
         let chunk = around[((x.div_euclid(SIZE) + 1) * 3 + z.div_euclid(SIZE) + 1) as usize]?;
         Some(chunk.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE)))
     };
-    let columns = || (0..WIDE).flat_map(|x| (0..WIDE).map(move |z| (x, z)));
+    let columns = || grid(0..WIDE, 0..WIDE);
     // One more, so that there's always something over them.
     let high = columns().filter_map(|(x, z)| column(x, z)).map(<[Block]>::len).max().unwrap_or(0) + 1;
     let at = |x: i32, y: usize, z: i32| (x * WIDE + z) as usize * high + y;
@@ -392,7 +393,7 @@ impl World {
             if !self.chunks.is_loaded(&pos) {
                 continue;
             }
-            let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z)));
+            let around = grid(-1..=1, -1..=1);
             // No two chunks have the same, nor do those go down.
             let like = around
                 .map(|(x, z)| self.chunk(beside(pos, x, z)).map_or(0, |chunk| chunk.walls() + chunk.lights()))
@@ -402,7 +403,7 @@ impl World {
             }
             let holes = self.holes_now(pos);
             self.dark.all.insert(pos, (like, Arc::new(holes)));
-            let mut around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| beside(pos, x, z)));
+            let mut around = grid(-1..=1, -1..=1).map(|(x, z)| beside(pos, x, z));
             if around.all(|pos| self.chunks.is_loaded(&pos)) && !self.dark.news.contains(&pos) {
                 self.dark.news.push(pos);
             }
@@ -498,7 +499,7 @@ mod tests {
 
     #[test]
     fn fungi_have_their_spots_on_about_as_much_of_the_floor_as_they_should() {
-        let spots = (0..100).flat_map(|x| (0..100).map(move |z| IVec3::new(x, 20, z)));
+        let spots = grid(0..100, 0..100).map(|(x, z)| IVec3::new(x, 20, z));
         let share = spots.filter(|p| bears_fungus(1, *p)).count() as f32 / 10_000.0;
         assert!((share / FUNGI - 1.0).abs() < 0.2, "{share}");
     }

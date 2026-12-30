@@ -439,6 +439,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::climate::YEAR;
+    use taiga_matter::grid::grid;
 
     #[test]
     fn it_follows_the_seasons_less_and_later_the_deeper_it_is() {
@@ -481,7 +482,7 @@ mod tests {
         world.prepare(8, 8);
         let top = world.column(8, 8).unwrap().top;
         // A tunnel right under the topmost block, 3 wide, and what's built on the ground.
-        for (x, z) in (6..=10).flat_map(|x| (7..=9).map(move |z| (x, z))) {
+        for (x, z) in grid(6..=10, 7..=9) {
             world.set(IVec3::new(x, top - 1, z), Block::Air);
         }
         let wall = IVec3::new(3, top + 1, 8);

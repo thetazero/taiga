@@ -703,6 +703,7 @@ mod tests {
     use super::*;
     use crate::made;
     use crate::vitals::fall_damage;
+    use taiga_matter::grid::grid;
 
     /// How far north of the middle someone got.
     fn north(player: &Player) -> f32 {
@@ -714,7 +715,7 @@ mod tests {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
         let floor = made::GROUND + 1;
-        for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+        for (x, z) in grid(-6..=6, -6..=6) {
             for y in 0..8 {
                 world.set(IVec3::new(x, floor + y, z), if y < 3 && z <= -2 { snow } else { Block::Air });
             }
@@ -806,7 +807,7 @@ mod tests {
         world.prepare(0, 0);
         let floor = made::GROUND + 1;
         let mut far = |snow: Block, jump: bool| -> f32 {
-            for (x, z) in (-2..=2).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+            for (x, z) in grid(-2..=2, -14..=14) {
                 (0..8).for_each(|y| world.set(IVec3::new(x, floor + y, z), if y < 4 { snow } else { Block::Air }));
             }
             let mut player = Player::at(Vec3::new(0.5, floor as f32 + 4.0, 12.5));
@@ -828,7 +829,7 @@ mod tests {
     fn skis_keep_them_on_top_of_loose_snow() {
         for (snow, height) in [(Block::Snow, 3.0), (Block::Snow5, 2.625)] {
             let (mut world, player, floor) = before_a_drift(Block::Snow);
-            for (x, z) in (-6..=6).flat_map(|x| (-6..=-2).map(move |z| (x, z))) {
+            for (x, z) in grid(-6..=6, -6..=-2) {
                 world.set(IVec3::new(x, floor as i32 + 2, z), snow);
             }
             let after = |mut player: Player, ticks: i32, input: Input| {
@@ -881,7 +882,7 @@ mod tests {
     #[test]
     fn they_go_through_loose_snow_where_there_is_no_room_on_top() {
         let (mut world, mut player, floor) = before_a_drift(Block::Snow);
-        for (x, z) in (-6..=6).flat_map(|x| (-6..=-2).map(move |z| (x, z))) {
+        for (x, z) in grid(-6..=6, -6..=-2) {
             world.set(IVec3::new(x, floor as i32 + 2, z), Block::Planks);
         }
         (0..240).for_each(|_| player.tick(&world, &Input { walk: Vec2::Y, ..Input::default() }));
@@ -893,7 +894,7 @@ mod tests {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
         let floor = made::GROUND + 1;
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             (0..20).for_each(|y| world.set(IVec3::new(x, floor + y, z), Block::Water));
         }
         let mut player = Player::at(Vec3::new(0.5, floor as f32 + 17.0, 0.5));
@@ -907,7 +908,7 @@ mod tests {
         assert!(speeds.iter().zip(wanted).all(|(speed, wanted)| (speed - wanted).abs() < 0.05), "{speeds:?}");
 
         let mut hurt = |depth: i32, height: f32| {
-            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            for (x, z) in grid(-1..=1, -1..=1) {
                 let block = |y| if y < depth { Block::Water } else { Block::Air };
                 (0..20).for_each(|y| world.set(IVec3::new(x, floor + y, z), block(y)));
             }
@@ -927,7 +928,7 @@ mod tests {
         // In the clearing.
         let surface = IVec3::Y * made::GROUND;
         let is_pool = |x: i32, z: i32| x.abs() <= 1 && z.abs() <= 1;
-        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+        for (x, z) in grid(-4..=4, -4..=4) {
             for y in -5..=8 {
                 let block = match y {
                     _ if y <= -depth => Block::Stone,

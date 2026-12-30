@@ -16,6 +16,7 @@ use crate::turns::TURN;
 use crate::{Block, DAY, Point, TICK, TICK_RATE, Weather, World, sun};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::sync::LazyLock;
+use taiga_matter::grid::grid;
 
 /// Layers per second, when it snows as hard as it can.
 const SNOW_RATE: f32 = 0.6 * 24.0 / DAY as f32;
@@ -285,10 +286,8 @@ impl Heights {
 
     fn new(world: &World, pos: ChunkPos) -> Self {
         let origin = IVec3::new(pos.x * SIZE - Self::MARGIN, 0, pos.z * SIZE - Self::MARGIN);
-        let heights = (0..Self::WIDTH)
-            .flat_map(|x| (0..Self::WIDTH).map(move |z| (x, z)))
-            .map(|(x, z)| world.highest(origin.x + x, origin.z + z))
-            .collect();
+        let heights =
+            grid(0..Self::WIDTH, 0..Self::WIDTH).map(|(x, z)| world.highest(origin.x + x, origin.z + z)).collect();
         Self { origin, heights }
     }
 
@@ -700,7 +699,7 @@ impl World {
     /// Whether it has its own, or won't get it, as not all around it will be loaded.
     fn has_own_if_ever(&self, pos: ChunkPos) -> bool {
         let loads = |p: ChunkPos| self.is_near(p) || self.chunks.is_loaded(&p);
-        let around = || (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+        let around = || grid(-1..=1, -1..=1).map(|(x, z)| ChunkPos::new(pos.x + x, pos.z + z));
         self.is_snowed(pos) || !around().all(loads)
     }
 
@@ -1371,7 +1370,7 @@ mod tests {
         let p = world.prepare(0, 0).floor().as_ivec3();
         let pos = ChunkPos::of_block(p.x, p.z);
         let corner = IVec3::new(pos.x * SIZE + 4, world.highest(pos.x * SIZE + 7, pos.z * SIZE + 7), pos.z * SIZE + 4);
-        for (x, z) in (-2..9).flat_map(|x| (-2..9).map(move |z| (x, z))) {
+        for (x, z) in grid(-2..9, -2..9) {
             let (is_under, is_post) = ((0..7).contains(&x) && (0..7).contains(&z), x % 6 == 0 && z % 6 == 0);
             for y in -8..=8 {
                 let block = match y {

@@ -236,6 +236,7 @@ impl Block {
 mod tests {
     use super::*;
     use crate::Berry;
+    use crate::grid::grid;
     use crate::torches::TorchKind;
 
     #[test]
@@ -310,7 +311,7 @@ mod tests {
 
     /// What ten of a plant give, each in its own place.
     fn ten_give(block: Block, item: Item) -> u32 {
-        let places = (1..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
+        let places = grid(1..=2, -2..=2).map(|(x, z)| IVec3::new(x, 0, z));
         places.flat_map(|p| drops(block, p, 0)).filter(|d| d.0 == item).map(|d| d.1).sum()
     }
 

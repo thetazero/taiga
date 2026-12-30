@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use taiga_matter::grid::grid;
 
 /// What this version of the game is.
 const VERSION: &str = env!("TAIGA_VERSION");
@@ -129,7 +130,7 @@ impl Survey {
 fn plants_around(seed: u32, middle: glam::IVec2, ways: &Ways) -> [f32; GROW.len()] {
     let has_land = || {
         let at = |i: i32| (2 * i + 1 - EVERY) * SIZE / 2;
-        let mut chunks = (0..EVERY).flat_map(|x| (0..EVERY).map(move |z| (at(x), at(z))));
+        let mut chunks = grid(0..EVERY, 0..EVERY).map(|(x, z)| (at(x), at(z)));
         chunks.any(|(x, z)| ways.can_walk(ChunkPos::of_block(middle.x + x, middle.y + z)))
     };
     let look = |looks| plants_seen(seed, middle, looks);
@@ -140,7 +141,7 @@ fn plants_around(seed: u32, middle: glam::IVec2, ways: &Ways) -> [f32; GROW.len(
 fn plants_seen(seed: u32, middle: glam::IVec2, looks: i32) -> Option<[f32; GROW.len()]> {
     let wide = EVERY * SIZE;
     let at = |i: i32| (2 * i + 1 - looks) * wide / looks / 2;
-    let columns = (0..looks).flat_map(|x| (0..looks).map(move |z| (at(x), at(z))));
+    let columns = grid(0..looks, 0..looks).map(|(x, z)| (at(x), at(z)));
     let some = columns.filter_map(|(x, z)| new_land(seed, middle.x + x, middle.y + z));
     let (mut all, mut flowers, mut trees, mut count) = ([0.0; GROW.len()], 0.0, 0.0, 0.0);
     for column in some {
@@ -463,7 +464,7 @@ mod tests {
         let (at, plants) = island.expect("there's one");
         let mut ways = Ways::all_land();
         assert_eq!(plants_around(1, at, &ways), plants);
-        for (x, z) in (-EVERY..EVERY).flat_map(|x| (-EVERY..EVERY).map(move |z| (x, z))) {
+        for (x, z) in grid(-EVERY..EVERY, -EVERY..EVERY) {
             ways.set(ChunkPos::of_block(at.x + x * SIZE, at.y + z * SIZE), false, true);
         }
         assert_eq!(plants_around(1, at, &ways), [0.0; GROW.len()]);

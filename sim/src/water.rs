@@ -30,6 +30,7 @@ use crate::{Block, Point, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 pub(crate) use taiga_chunks::currents::SIDES;
+use taiga_matter::grid::grid;
 pub use taiga_matter::water::*;
 
 /// Ticks between steps, and how long that is.
@@ -789,7 +790,7 @@ impl World {
     pub fn fills_around(&self, pos: ChunkPos) -> Places<IVec3, u8> {
         let is_by = |v: i32, chunk: i32| (chunk * SIZE - 1..=(chunk + 1) * SIZE).contains(&v);
         let corner = IVec3::new(pos.x, 0, pos.z) * SIZE;
-        let chunks = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+        let chunks = grid(-1..=1, -1..=1).map(|(x, z)| ChunkPos::new(pos.x + x, pos.z + z));
         let fills = chunks.filter_map(|pos| self.fills.get(&pos)).flatten().map(|(&p, &fill)| (near(p, corner), fill));
         fills.filter(|(p, _)| is_by(p.x, pos.x) && is_by(p.z, pos.z)).collect()
     }
@@ -1431,7 +1432,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let p = IVec3::Y * (made::GROUND + 20);
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             (-1..=3).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
         }
         (1..=3).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
@@ -1468,7 +1469,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let p = IVec3::Y * (made::GROUND + 20);
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             (-1..=2).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
         }
         // A trunk and a column of water beside it, the lower half of both wet.
@@ -1496,7 +1497,7 @@ mod tests {
             let mut sim = made::sim(1, 1);
             sim.world.prepare(0, 0);
             let p = IVec3::Y * (made::GROUND + 20);
-            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            for (x, z) in grid(-1..=1, -1..=1) {
                 (-1..=2).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
             }
             let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1523,7 +1524,7 @@ mod tests {
         sim.world.prepare(0, 0);
         // A trench full of water.
         let trench = IVec3::new(2, made::GROUND + 20, 8);
-        for (x, z) in (-1..=12).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=12, -1..=1) {
             (-1..=0).for_each(|y| sim.world.set(trench + IVec3::new(x, y, z), Block::Stone));
         }
         for x in 0..=11 {
@@ -1558,7 +1559,7 @@ mod tests {
         sim.world.prepare(0, 0);
         // A pit full of water at one end of a slab of stone.
         let pit = IVec3::new(4, made::GROUND + 20, 8);
-        for (x, z) in (-1..=8).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=8, -1..=1) {
             (-1..=0).for_each(|y| sim.world.set(pit + IVec3::new(x, y, z), Block::Stone));
         }
         let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1615,7 +1616,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let pit = IVec3::new(8, made::GROUND + 20, 8);
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             (-1..=0).for_each(|y| sim.world.set(pit + IVec3::new(x, y, z), Block::Stone));
         }
         let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1639,7 +1640,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let p = IVec3::Y * (made::GROUND + 20);
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             (-1..=2).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
         }
         let cells = [p, p + IVec3::Y];
@@ -1662,7 +1663,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
         let p = IVec3::Y * (made::GROUND + 20);
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             (-1..=DEEP).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
         }
         let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1682,7 +1683,7 @@ mod tests {
             let mut sim = made::sim(1, 1);
             sim.world.prepare(0, 0);
             let p = IVec3::Y * (made::GROUND + 20);
-            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            for (x, z) in grid(-1..=1, -1..=1) {
                 (-1..=9).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
             }
             let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1709,7 +1710,7 @@ mod tests {
             let mut sim = made::sim(1, 1);
             sim.world.prepare(0, 0);
             let p = IVec3::Y * (made::GROUND + 20);
-            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            for (x, z) in grid(-1..=1, -1..=1) {
                 (-1..=5).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
             }
             let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
@@ -1814,7 +1815,7 @@ mod tests {
                 tick(&mut sim, -30, 1);
             }
             if dams {
-                for (x, y) in (180..=220).flat_map(|x| (45..=64).map(move |y| (x, y))) {
+                for (x, y) in grid(180..=220, 45..=64) {
                     sim.world.set(IVec3::new(x, y, row + 1), Block::Stone);
                 }
             }

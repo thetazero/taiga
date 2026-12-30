@@ -3,6 +3,7 @@
 
 use glam::Vec2;
 use std::f32::consts::PI;
+use taiga_matter::grid::grid;
 use taiga_matter::latitude::latitude_warmth;
 use taiga_matter::noise::{mix, noise_over, place_hash01, smoothstep};
 
@@ -46,7 +47,7 @@ pub fn at(seed: u32, x: i32, z: i32) -> Area {
     let aside = |salt: u32| RAGGED * noise_over(seed ^ 0xA4EA ^ salt, x as f32, z as f32, 20.0);
     let p = Vec2::new(x as f32 + aside(1), z as f32 + aside(2));
     let cell = (p / WIDE as f32).floor().as_ivec2();
-    let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (cell.x + dx, cell.y + dz)));
+    let around = grid(-1..=1, -1..=1).map(|(dx, dz)| (cell.x + dx, cell.y + dz));
     let middle = |(cx, cz): (i32, i32)| {
         let random = |salt: u32| place_hash01(seed ^ 0xA4EB ^ salt << 12, cx * WIDE, cz * WIDE);
         Vec2::new(cx as f32 + random(1), cz as f32 + random(2)) * WIDE as f32
@@ -66,7 +67,7 @@ pub fn at(seed: u32, x: i32, z: i32) -> Area {
 /// How high rocks lie that came down, in a column with this much room. One can always get by over them.
 pub(crate) fn rocks(seed: u32, (x, z): (i32, i32), room: i32) -> i32 {
     let (cell_x, cell_z) = (x.div_euclid(ROCKS), z.div_euclid(ROCKS));
-    let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (cell_x + dx, cell_z + dz)));
+    let around = grid(-1..=1, -1..=1).map(|(dx, dz)| (cell_x + dx, cell_z + dz));
     let high = around.map(|(cx, cz)| {
         let random = |salt: u32| place_hash01(seed ^ 0xA4ED ^ salt << 12, cx * ROCKS, cz * ROCKS);
         if random(0) > ROCKY {
@@ -118,7 +119,7 @@ mod tests {
     const ALL: [Area; 5] = [Area::Plain, Area::Fallen, Area::Clefts, Area::Muddy, Area::Ice];
 
     fn shares(z: i32) -> [f32; 5] {
-        let columns = (0..120).flat_map(|i| (0..20).map(move |j| (i * 97, z + j * 41)));
+        let columns = grid(0..120, 0..20).map(|(i, j)| (i * 97, z + j * 41));
         let all: Vec<_> = columns.map(|(x, z)| at(1, x, z)).collect();
         ALL.map(|area| all.iter().filter(|&&a| a == area).count() as f32 / all.len() as f32)
     }
@@ -133,7 +134,7 @@ mod tests {
 
     #[test]
     fn one_gets_by_over_rocks_and_ice() {
-        for (x, z) in (0..80).flat_map(|x| (0..80).map(move |z| (x, z))) {
+        for (x, z) in grid(0..80, 0..80) {
             let room = 2 + (x + z) % 14;
             let rocks = rocks(1, (x, z), room);
             assert!(rocks == 0 || room - rocks >= 3);

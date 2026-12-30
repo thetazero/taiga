@@ -30,6 +30,7 @@ use crate::tally::Why;
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Flat, Point, Sim, TICK, World, dragons, tame};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
+use taiga_matter::grid::grid;
 
 /// The most eggs in a nest.
 pub const CLUTCH: u8 = 4;
@@ -263,7 +264,7 @@ impl World {
         }
         // No wider apart than chunks.
         let steps = reach / SIZE + 1;
-        let ways = (-steps..=steps).flat_map(|x| (-steps..=steps).map(move |z| IVec2::new(x, z)));
+        let ways = grid(-steps..=steps, -steps..=steps).map(|(x, z)| IVec2::new(x, z));
         ways.map(|way| at + way.as_vec2() * reach as f32 / steps as f32).all(|p| self.is_snowed_if_ever(chunk(p)))
     }
 
@@ -726,7 +727,7 @@ mod tests {
         let home = IVec3::new(0, 100, 0);
         let mut world = World::new(1, 2);
         ChunkPos::of_block(0, 0).within(2).into_iter().for_each(|pos| world.chunks.load(pos, Arc::default()));
-        for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
+        for (x, z) in grid(-12..=12, -12..=12) {
             world.set(home + IVec3::new(x, -1, z), Block::Stone);
             world.set(home + IVec3::new(x, 0, z), Block::Snow);
             world.set(home + IVec3::new(x, 1, z), Block::of_snow(3));
@@ -761,7 +762,7 @@ mod tests {
         let home = IVec3::new(8, 100, 8);
         let mut world = World::new(1, 2);
         ChunkPos::of_block(8, 8).within(2).into_iter().for_each(|pos| world.chunks.load(pos, Arc::default()));
-        for (x, z) in (-20..=20).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+        for (x, z) in grid(-20..=20, -20..=20) {
             (1..=3).for_each(|down| world.set(home + IVec3::new(x, -down, z), Block::Dirt));
             world.set(home + IVec3::new(x, 0, z), Block::of_snow(3));
         }
@@ -902,7 +903,7 @@ mod tests {
             let trees = sim.world.trees_around(x, z, reach);
             return trees.iter().any(|t| (kind != Kind::Owl || raptors::is_old(t)) && fits(t.x, t.z));
         }
-        let mut ways = (-reach..=reach).flat_map(|x| (-reach..=reach).map(move |z| IVec2::new(x, z)));
+        let mut ways = grid(-reach..=reach, -reach..=reach).map(|(x, z)| IVec2::new(x, z));
         ways.any(|way| way.length_squared() <= reach * reach && fits(x + way.x, z + way.y))
     }
 

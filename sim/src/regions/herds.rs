@@ -679,6 +679,7 @@ mod tests {
     use super::super::*;
     use super::*;
     use crate::regions::GOOD_LAND;
+    use taiga_matter::grid::grid;
 
     const GRASS: usize = Food::Grass as usize;
     const TWIGS: usize = Food::Twigs as usize;
@@ -839,7 +840,7 @@ mod tests {
     /// The first square, the west half of which is loaded, with so much left to eat there and in the other.
     fn half(here: f32, there: f32) -> Regions {
         let mut world = GOOD_LAND.clone();
-        for pos in (0..SIDE / 2).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })) {
+        for pos in grid(0..SIDE / 2, 0..SIDE).map(|(x, z)| ChunkPos { x, z }) {
             world.load(pos, |_| false);
             let all = |share: f32| std::array::from_fn(|food| most(food) * share);
             world.read_chunk(pos, all(here), || all(1.0));

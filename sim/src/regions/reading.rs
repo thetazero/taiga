@@ -206,6 +206,7 @@ mod tests {
     use crate::regions::GOOD_LAND;
     use crate::regions::lie::Fits;
     use crate::ways::Ways;
+    use taiga_matter::grid::grid;
 
     const GRASS: usize = Food::Grass as usize;
     const POS: ChunkPos = ChunkPos { x: 3, z: 3 };
@@ -292,7 +293,7 @@ mod tests {
 
     #[test]
     fn as_much_is_left_when_one_comes_back_to_rich_land() {
-        let square: Vec<_> = (0..SIDE).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })).collect();
+        let square: Vec<_> = grid(0..SIDE, 0..SIDE).map(|(x, z)| ChunkPos { x, z }).collect();
         let mut world = world(1.0, &square);
         let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks);
         for _ in 0..3 {
@@ -362,7 +363,7 @@ mod tests {
 
     #[test]
     fn whats_eaten_is_gone_whichever_chunk_of_a_loaded_region_unloads_first() {
-        let square: Vec<_> = (0..SIDE).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })).collect();
+        let square: Vec<_> = grid(0..SIDE, 0..SIDE).map(|(x, z)| ChunkPos { x, z }).collect();
         let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks);
         let left = |first: ChunkPos| {
             let mut world = world(0.7, &square);

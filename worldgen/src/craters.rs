@@ -263,6 +263,7 @@ pub(crate) fn ore(seed: u32, x: i32, z: i32, top: i32) -> Vec<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taiga_matter::grid::grid;
 
     /// Fewer than there are plans kept of, so that other tests needn't plan their world again.
     const SEEDS: std::ops::Range<u32> = 1..2;
@@ -376,7 +377,7 @@ mod tests {
     fn ore_in(c: &Crater, far: f32) -> f32 {
         let at = c.middle.as_ivec2() + glam::IVec2::new((far * c.core()) as i32, 0);
         let (low, high) = (c.floor as i32 - 2, c.floor as i32 + 1);
-        let columns = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (at.x + x, at.y + z)));
+        let columns = grid(-1..=1, -1..=1).map(|(x, z)| (at.x + x, at.y + z));
         let found: usize = columns.map(|(x, z)| ore(1, x, z, high).into_iter().filter(|y| *y > low).count()).sum();
         found as f32 / (9 * (high - low)) as f32
     }

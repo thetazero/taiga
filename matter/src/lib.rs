@@ -27,6 +27,7 @@ pub mod fodder;
 pub mod food;
 pub mod forge_doors;
 pub mod grass;
+pub mod grid;
 pub mod ground;
 pub mod hash;
 pub mod ice;

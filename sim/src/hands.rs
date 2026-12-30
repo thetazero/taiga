@@ -1664,6 +1664,7 @@ mod tests {
     use super::*;
     use crate::milk::Vessel;
     use crate::{Cure, Meat, Metal, Piece};
+    use taiga_matter::grid::cells;
     use taiga_matter::ingots::MOST_INGOTS;
 
     #[test]
@@ -1838,7 +1839,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 2);
         sim.animals.spawning = false;
         let feet = sim.player.pos.floor().as_ivec3();
-        for (x, y, z) in (-4..=4).flat_map(|x| (-1..4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
+        for (x, y, z) in cells(-4..=4, -1..4, -4..=4) {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
         }
         let (bush, next) = (feet - IVec3::Z * 2, feet - IVec3::new(1, 0, 2));

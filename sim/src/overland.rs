@@ -203,13 +203,14 @@ mod tests {
     use crate::chunk::SIZE;
     use crate::{Block, made};
     use glam::Vec2;
+    use taiga_matter::grid::grid;
 
     /// Loaded land around the origin with a floor of stone in the sky, `HALF` blocks to each side, and the y over it.
     fn floor() -> (World, i32) {
         let mut world = made::world(1, 2);
         world.prepare(0, 0);
         let y = made::GROUND + 40;
-        for (x, z) in (-HALF..HALF).flat_map(|x| (-HALF..HALF).map(move |z| (x, z))) {
+        for (x, z) in grid(-HALF..HALF, -HALF..HALF) {
             world.put(IVec3::new(x, y - 1, z), Block::Stone);
         }
         (world, y)

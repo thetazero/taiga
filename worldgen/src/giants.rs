@@ -8,6 +8,7 @@ use crate::{boulders, caves};
 use glam::{IVec3, Vec2};
 use std::f32::consts::TAU;
 use taiga_matter::Block;
+use taiga_matter::grid::grid;
 use taiga_matter::noise::{place_hash, place_hash01};
 
 /// How far away all other living trees have to be, in blocks along x or z.
@@ -111,7 +112,7 @@ pub(crate) fn with_room(seed: u32, tree: Tree, size: i32, soil: Soil) -> Tree {
     let mut room = ROOM;
     // Most have another one close by, so look there first.
     for ring in 1..=ROOM / TREE_CELL {
-        for (dx, dz) in (-ring..=ring).flat_map(|dx| (-ring..=ring).map(move |dz| (dx, dz))) {
+        for (dx, dz) in grid(-ring..=ring, -ring..=ring) {
             if dx.abs().max(dz.abs()) == ring {
                 room = room.min(self::room(&tree, usual_tree(seed, cell_x + dx, cell_z + dz).map(|other| other.0)));
             }

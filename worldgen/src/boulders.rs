@@ -105,6 +105,7 @@ pub(crate) fn at(seed: u32, x: i32, z: i32) -> Option<[i32; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taiga_matter::grid::grid;
 
     fn of_size(size: f32) -> impl Iterator<Item = Boulder> {
         (0..200).map(move |random| Boulder { middle: Vec2::ZERO, size, random })
@@ -112,7 +113,7 @@ mod tests {
 
     /// Those of its columns that are over flat ground: how many, and how high the highest is.
     fn extent(boulder: &Boulder) -> (usize, i32) {
-        let columns = (-REACH..=REACH).flat_map(|x| (-REACH..=REACH).map(move |z| Vec2::new(x as f32, z as f32)));
+        let columns = grid(-REACH..=REACH, -REACH..=REACH).map(|(x, z)| Vec2::new(x as f32, z as f32));
         let highest: Vec<_> = columns.filter_map(|c| boulder.layers(c)).map(|l| l[1] + 1).filter(|&h| h > 0).collect();
         (highest.len(), highest.into_iter().max().unwrap_or(0))
     }

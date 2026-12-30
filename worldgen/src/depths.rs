@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use taiga_matter::Block;
 use taiga_matter::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use taiga_matter::dark;
+use taiga_matter::grid::grid;
 use taiga_matter::hash::{HashMap, HashSet};
 use taiga_matter::noise::Random;
 use taiga_matter::noise::{mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
@@ -217,7 +218,7 @@ impl System {
 
     /// How far a floor is under those around it, on average, and how much of what's around is rock.
     fn around(&self, (x, z): (i32, i32), floor: i32) -> (f32, f32) {
-        let around = (-AROUND_IT..=AROUND_IT).flat_map(|dx| (-AROUND_IT..=AROUND_IT).map(move |dz| (x + dx, z + dz)));
+        let around = grid(-AROUND_IT..=AROUND_IT, -AROUND_IT..=AROUND_IT).map(|(dx, dz)| (x + dx, z + dz));
         let (mut higher, mut open, mut all) = (0, 0, 0);
         for at in around {
             all += 1;
@@ -264,7 +265,7 @@ fn luck(seed: u32, cell_x: i32, cell_z: i32) -> f32 {
 /// Whether another, that comes first, could reach as far as the one in a cell does. The seed alone tells.
 fn is_crowded(seed: u32, cell_x: i32, cell_z: i32) -> bool {
     let far = 2 * REACH / caves::CELL + 1;
-    let around = (-far..=far).flat_map(|dx| (-far..=far).map(move |dz| (cell_x + dx, cell_z + dz)));
+    let around = grid(-far..=far, -far..=far).map(|(dx, dz)| (cell_x + dx, cell_z + dz));
     let here = luck(seed, cell_x, cell_z);
     around.filter(|&(x, z)| luck(seed, x, z) < here).any(|(x, z)| caves::planned(seed, x, z).is_some())
 }
@@ -640,7 +641,7 @@ impl<'a> Digger<'a> {
     /// Fill what's hollow up to so far from a column that stands. It's wider at the foot and at the ceiling.
     fn thicken(&mut self, (x, z): (i32, i32), wide: f32) {
         const REACH: i32 = 4;
-        for (dx, dz) in (-REACH..=REACH).flat_map(|dx| (-REACH..=REACH).map(move |dz| (dx, dz))) {
+        for (dx, dz) in grid(-REACH..=REACH, -REACH..=REACH) {
             let at = (x + dx, z + dz);
             let ragged = 0.6 * noise_over(self.seed ^ 0xD18, at.0 as f32, at.1 as f32, 3.0);
             let far = (dx as f32).hypot(dz as f32) + ragged - wide;
@@ -1020,7 +1021,7 @@ fn flares(height: i32, far: f32) -> [i32; 2] {
 /// What's hollow in the columns of a box that's so much bigger on every side.
 fn columns(low: Vec2, high: Vec2, by: f32, hollow: impl Fn(Vec2) -> Vec<Span>) -> Columns {
     let (low, high) = ((low - by).floor().as_ivec2(), (high + by).ceil().as_ivec2());
-    let all = (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| (x, z)));
+    let all = grid(low.x..=high.x, low.y..=high.y);
     all.flat_map(|(x, z)| hollow(Vec2::new(x as f32, z as f32)).into_iter().map(move |span| ((x, z), span))).collect()
 }
 
@@ -1072,7 +1073,7 @@ mod tests {
     fn few_caves_go_on_far_down() {
         // As many cells as in 2,000 blocks by 2,000.
         let across = 2000 / caves::CELL;
-        let cells = (0..across).flat_map(|x| (0..across).map(move |z| (x, z)));
+        let cells = grid(0..across, 0..across);
         let may = cells.filter(|&(x, z)| luck(1, x, z) < RARE).count();
         assert!((1..12).contains(&may), "{may}");
     }
@@ -1104,10 +1105,10 @@ mod tests {
 
     #[test]
     fn webs_are_only_in_some_halls_and_denser_in_the_middle() {
-        let halls = (0..40).flat_map(|x| (0..40).map(move |z| ((x, z), 20))).collect();
+        let halls = grid(0..40, 0..40).map(|(x, z)| ((x, z), 20)).collect();
         let system = System { halls, webbed: vec![IVec3::new(20, 20, 20)], ..empty() };
         let count = |range: std::ops::Range<f32>| {
-            let cells = (0..40).flat_map(|x| (0..40).map(move |z| (x, z)));
+            let cells = grid(0..40, 0..40);
             let cells = cells.filter(|&(x, z)| range.contains(&((x - 20) as f32).hypot((z - 20) as f32)));
             let each: Vec<_> = cells.map(|at| system.webs(1, at, 20, [20, 30]).iter().flatten().count()).collect();
             each.iter().sum::<usize>() as f32 / each.len() as f32

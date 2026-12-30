@@ -7,6 +7,7 @@ use crate::world::Lookup;
 use crate::{Block, Point, World};
 use glam::{IVec3, Vec3};
 use std::sync::LazyLock;
+use taiga_matter::grid::{cells, grid};
 
 /// Kept between a body and what it touches, so rounding never puts it inside.
 pub(crate) const GAP: f32 = 0.001;
@@ -340,12 +341,12 @@ pub(crate) fn risen(world: &World, y: f32, touched: impl Fn(f32) -> Vec<IVec3>) 
 
 /// All the cells from the lowest to the highest.
 pub(crate) fn cells_between(lo: IVec3, hi: IVec3) -> impl Iterator<Item = IVec3> {
-    (lo.x..=hi.x).flat_map(move |x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))))
+    cells(lo.x..=hi.x, lo.y..=hi.y, lo.z..=hi.z).map(move |(x, y, z)| IVec3::new(x, y, z))
 }
 
 /// The columns that those are in.
 pub(crate) fn columns_between(lo: IVec3, hi: IVec3) -> impl Iterator<Item = (i32, i32)> {
-    (lo.x..=hi.x).flat_map(move |x| (lo.z..=hi.z).map(move |z| (x, z)))
+    grid(lo.x..=hi.x, lo.z..=hi.z)
 }
 
 impl Body {
@@ -394,7 +395,7 @@ impl Body {
         let (lo, hi) = ((min - Vec3::Y * NEAR).floor().as_ivec3(), max.floor().as_ivec3());
         let (mut found, blocks) = (Vec::new(), Lookup::new(world));
         // From one lower, because fences are higher than their block.
-        for (x, y) in (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=min.y.floor() as i32).map(move |y| (x, y))) {
+        for (x, y) in grid(lo.x..=hi.x, lo.y - 1..=min.y.floor() as i32) {
             for cell in (lo.z..=hi.z).map(|z| IVec3::new(x, y, z)) {
                 let parts = world.obstacles(blocks.at(base + cell), base + cell, cell.as_vec3(), self, true);
                 let under = |part: &Part| part.min.y < min.y && part.max.y > min.y - NEAR;
@@ -464,7 +465,7 @@ impl Body {
     pub fn touched(&self, world: &World) -> Vec<IVec3> {
         let (base, min, max) = self.local();
         let (lo, hi) = (min.floor().as_ivec3(), max.floor().as_ivec3());
-        let cells = (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=hi.y).map(move |y| (x, y)));
+        let cells = grid(lo.x..=hi.x, lo.y - 1..=hi.y);
         let cells = cells.flat_map(|(x, y)| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
         let blocks = Lookup::new(world);
         let solid = |p: &IVec3| {

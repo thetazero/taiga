@@ -213,6 +213,7 @@ mod tests {
     use crate::DAY;
     use crate::nests::{Egg, Nest};
     use crate::{Item, made};
+    use taiga_matter::grid::grid;
 
     const NOON: f64 = 1.5 * DAY;
     const NIGHT: f64 = 1.98 * DAY;
@@ -223,7 +224,7 @@ mod tests {
         sim.world.prepare(0, 0);
         sim.time = time;
         let middle = IVec3::Y * (made::GROUND + 10);
-        for (x, z) in (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z))) {
+        for (x, z) in grid(-9..=9, -9..=9) {
             (-2..4).for_each(|y| {
                 sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air })
             });
@@ -288,7 +289,7 @@ mod tests {
         let (mut sim, p) = bare(NOON);
         let bed = p + IVec3::X * 4;
         sim.world.set(bed, Block::SmallBed);
-        for d in (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z))).filter(|d| *d != IVec3::ZERO) {
+        for d in grid(-1..=1, -1..=1).map(|(x, z)| IVec3::new(x, 0, z)).filter(|d| *d != IVec3::ZERO) {
             (0..3).for_each(|y| sim.world.set(bed + d + IVec3::Y * y, Block::Planks));
         }
         sim.animals.all = vec![tame(Kind::Goose, p)];

@@ -589,6 +589,7 @@ mod tests {
     use crate::eating::Mouthful;
     use crate::{Animal, Berry, DAY, Input, Sim, made};
     use glam::Vec3;
+    use taiga_matter::grid::grid;
 
     fn settled() -> Sim {
         let mut sim = made::sim(1, 4);
@@ -927,7 +928,7 @@ mod tests {
         let eats_after = |deep: i32| {
             let mut sim = made::sim(1, 3);
             let foot = sim.world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 30;
-            let floor = |far: i32| (-far..=far).flat_map(move |x| (-far..=far).map(move |z| IVec3::new(x, 0, z)));
+            let floor = |far: i32| grid(-far..=far, -far..=far).map(move |(x, z)| IVec3::new(x, 0, z));
             floor(20).for_each(|p| sim.world.put(foot + p - IVec3::Y, Block::Stone));
             (0..deep).for_each(|y| floor(8).for_each(|p| sim.world.put(foot + p + IVec3::Y * y, Block::Snow)));
             let lichen = foot + IVec3::new(4, -1, 0);

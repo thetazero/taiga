@@ -18,6 +18,7 @@ use crate::torus::AROUND;
 use crate::ways::SIDES;
 use crate::{DAY, Flat, Weather};
 use serde::{Deserialize, Serialize};
+use taiga_matter::grid::grid;
 
 /// How far one gets in a night, in blocks, on foot and in the air. Neither goes straight there, nor all the time.
 const WALKS: f32 = 500.0;
@@ -159,7 +160,7 @@ impl Doors {
 
     fn from_door(&self, kind: usize, here: &Door) -> impl Iterator<Item = usize> {
         let (x, z) = cell_of(here.at);
-        let around = (-1..=1).flat_map(move |dx| (-1..=1).map(move |dz| (x + dx, z + dz)));
+        let around = grid(-1..=1, -1..=1).map(move |(dx, dz)| (x + dx, z + dz));
         let around = around.map(|(x, z)| (x.rem_euclid(CELLS), z.rem_euclid(CELLS)));
         let flies = KINDS[kind].goes == Goes::Flies;
         let gets_to = move |there: &Door| {
@@ -812,7 +813,7 @@ mod tests {
         let both = |world: &Regions| [BAT, SALAMANDER].map(|kind| reach(world, kind).contains(&cave_at(world, there)));
         assert_eq!(both(&world), [true, true]);
         let mut ways = world.ways.clone();
-        let around = (10..=14).flat_map(|x| (6..=10).map(move |z| (x, z)));
+        let around = grid(10..=14, 6..=10);
         let moat: Vec<_> = around.filter(|(x, z)| (x - 12i32).abs() == 2 || (z - 8i32).abs() == 2).collect();
         moat.iter().for_each(|&(x, z)| ways.set(ChunkPos { x, z }, false, true));
         world.change(ways);
@@ -1019,14 +1020,13 @@ mod tests {
         let at = source[0].at;
         let ChunkPos { x, z } = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
         for (wide, long) in [(1, 1), (2, 2), (3, 4)] {
-            let chunks = |x: i32, z: i32| (0..wide).flat_map(move |dx| (0..long).map(move |dz| (x + dx, z + dz)));
+            let chunks = |x: i32, z: i32| grid(0..wide, 0..long).map(move |(dx, dz)| (x + dx, z + dz));
             let is_free = |(x, z): &(i32, i32)| {
-                let around = (-1..=wide).flat_map(|dx| (-1..=long).map(move |dz| index(x + dx, z + dz)));
+                let around = grid(-1..=wide, -1..=long).map(|(dx, dz)| index(x + dx, z + dz));
                 let land = world.region_of(Layer::Land, (index(*x, *z), 0)).map(|land| label_lands(&world.all)[land]);
                 around.into_iter().all(|i| world.holes.of(i).is_empty()) && land.is_some() && land == source[0].land
             };
-            let around =
-                (2..25).flat_map(|r: i32| (-r..=r).flat_map(move |dx| (-r..=r).map(move |dz| (x + dx, z + dz))));
+            let around = (2..25).flat_map(|r: i32| grid(-r..=r, -r..=r).map(move |(dx, dz)| (x + dx, z + dz)));
             let (x, z) = around.into_iter().find(is_free).expect("there's room");
             let hall = halls(&[chunks(x, z).map(|(x, z)| index(x, z)).collect()]);
             let mut dug = world.clone();

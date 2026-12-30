@@ -16,6 +16,7 @@ use crate::{Block, DAY, FLAT_SIDES, Point, Sim, World};
 use glam::{IVec3, Vec3};
 pub use taiga_chunks::growing::Stage;
 pub(crate) use taiga_chunks::growing::{Growing, blocks_of};
+use taiga_matter::grid::grid;
 
 /// They're brought up to date each time this many seconds passed.
 const STEP: f64 = DAY / 2.0;
@@ -52,11 +53,11 @@ pub(crate) fn steps(time: f64) -> i64 {
 }
 
 pub(crate) fn around(pos: ChunkPos) -> impl Iterator<Item = ChunkPos> {
-    (-1..=1).flat_map(move |x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)))
+    grid(-1..=1, -1..=1).map(move |(x, z)| ChunkPos::new(pos.x + x, pos.z + z))
 }
 
 fn square(reach: i32) -> impl Iterator<Item = (i32, i32)> {
-    (-reach..=reach).flat_map(move |x| (-reach..=reach).map(move |z| (x, z)))
+    grid(-reach..=reach, -reach..=reach)
 }
 
 impl World {
@@ -78,7 +79,7 @@ impl World {
     pub(crate) fn trees_around(&self, x: i32, z: i32, reach: i32) -> Vec<Tree> {
         let near = |t: &Tree| wrap(t.x - x).abs().max(wrap(t.z - z).abs()) <= reach && !same((t.x, t.z), (x, z));
         let (from, to) = (ChunkPos::of_block(x - reach, z - reach), ChunkPos::of_block(x + reach, z + reach));
-        let chunks = (from.x..=to.x).flat_map(|x| (from.z..=to.z).map(move |z| ChunkPos::new(x, z)));
+        let chunks = grid(from.x..=to.x, from.z..=to.z).map(|(x, z)| ChunkPos::new(x, z));
         let all = chunks.filter_map(|pos| self.growing.get(&pos)).flatten();
         let all = all.filter_map(Growing::tree).filter(|t| near(t) && self.stands(t));
         // As they are from here, and in the same order whichever was there first.

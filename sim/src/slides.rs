@@ -14,6 +14,7 @@ use crate::ranks::Sorts;
 use crate::snow::{DEEPEST, STEEPEST, lets_snow_by};
 use crate::{Block, World};
 use glam::IVec3;
+use taiga_matter::grid::grid;
 
 /// How many layers stay where it's steep.
 pub(crate) const STICKS: i32 = 2;
@@ -203,7 +204,7 @@ impl Slopes {
     /// Let what lies on the steep ground of a chunk slide, the lowest first.
     fn shed(&mut self, world: &World, pos: ChunkPos) {
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
-        let all = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| corner + IVec3::new(x, 0, z)));
+        let all = grid(0..SIZE, 0..SIZE).map(|(x, z)| corner + IVec3::new(x, 0, z));
         let mut deep: Vec<_> = all
             .map(|p| self.top(world, p))
             .filter(|c| c.kind == Kind::Ground && c.snow > STICKS.max(c.built))
@@ -218,7 +219,7 @@ impl Slopes {
         }
         // What leaned on that, also in the chunks beside it, until it all holds. What slid there earlier may lean on it from
         // farther up, as on a roof. Those that are yet to slide do so on their own.
-        let around = (-1..=SIZE).flat_map(|x| (-1..=SIZE).map(move |z| corner + IVec3::new(x, 0, z)));
+        let around = grid(-1..=SIZE, -1..=SIZE).map(|(x, z)| corner + IVec3::new(x, 0, z));
         let mut leaning: Vec<_> =
             around.map(|p| self.top(world, p)).filter(|c| c.kind == Kind::Ground).map(|c| c.under).collect();
         let mut known: HashSet<_> = leaning.iter().copied().collect();
@@ -374,7 +375,7 @@ mod tests {
         let p = world.prepare(0, 0).floor().as_ivec3();
         let pos = ChunkPos::of_block(p.x, p.z);
         let corner = IVec3::new(pos.x * SIZE + 4, world.highest(pos.x * SIZE + 7, pos.z * SIZE + 7), pos.z * SIZE + 4);
-        for (x, z) in (-2..9).flat_map(|x| (-2..9).map(move |z| (x, z))) {
+        for (x, z) in grid(-2..9, -2..9) {
             for y in -8..=8 {
                 let is_roof = y == 4 && (0..7).contains(&x) && (0..7).contains(&z);
                 let ground = if y <= 0 { Block::Stone } else { Block::Air };
@@ -448,7 +449,7 @@ mod tests {
             let world = &world;
             let mut slopes = Slopes::default();
             let (mut deep, mut towers) = (0, Vec::new());
-            for p in (x - 48..x + 48).flat_map(|x| (z - 48..z + 48).map(move |z| IVec3::new(x, 0, z))) {
+            for p in grid(x - 48..x + 48, z - 48..z + 48).map(|(x, z)| IVec3::new(x, 0, z)) {
                 let here = slopes.top(world, p);
                 if here.snow <= STEEP || world.unslid.contains(&ChunkPos::of_block(p.x, p.z)) {
                     continue;

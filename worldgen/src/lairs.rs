@@ -12,6 +12,7 @@ use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 use taiga_matter::by_seed::BySeed;
 use taiga_matter::chunk::{ChunkPos, SIZE, in_chunk};
+use taiga_matter::grid::grid;
 use taiga_matter::latitude::latitude;
 use taiga_matter::noise::{hash, hash01, noise_over, place_hash01};
 use taiga_matter::ranks::Sorts;
@@ -77,7 +78,7 @@ fn fits(ground: Grounds, (x, z): (i32, i32)) -> Option<(i32, i32)> {
         return None;
     }
     let (mut low, mut high) = (i32::MAX, i32::MIN);
-    for (dx, dz) in (0..PATCH).flat_map(|dx| (0..PATCH).map(move |dz| (dx, dz))) {
+    for (dx, dz) in grid(0..PATCH, 0..PATCH) {
         let y = ground(x + dx, z + dz);
         (low, high) = (low.min(y), high.max(y));
         if low < HIGH || high - low > UNEVEN {
@@ -90,7 +91,7 @@ fn fits(ground: Grounds, (x, z): (i32, i32)) -> Option<(i32, i32)> {
 /// The middle of the most level patch of a chunk where a dragon can nest. It's over the highest column there, as something
 /// that big can't get lower.
 fn site(pos: ChunkPos, ground: Grounds) -> Option<IVec3> {
-    let patches = (0..=SIZE - PATCH).flat_map(|x| (0..=SIZE - PATCH).map(move |z| (x, z)));
+    let patches = grid(0..=SIZE - PATCH, 0..=SIZE - PATCH);
     let fit = patches.filter_map(|p| Some((fits(ground, p)?, p)));
     let ((_, high), (x, z)) = fit.min_by_key(|((uneven, _), _)| *uneven)?;
     Some(IVec3::new(pos.x * SIZE + x + PATCH / 2, high + 1, pos.z * SIZE + z + PATCH / 2))
@@ -117,8 +118,8 @@ fn pick_along(seed: u32, z: Range<i32>) -> Vec<Lair> {
         let look = |rows: &[i32]| -> Vec<_> {
             let squares = rows.iter().flat_map(|&z| (-half..half).step_by(step).map(move |x| ChunkPos::new(x, z)));
             let hilly = squares.filter(|p| rough(*p, LOOKS * SIZE / 2, LOOKS * SIZE / 2) >= FOOTHILLS);
-            let chunks = hilly
-                .flat_map(|p| (0..LOOKS).flat_map(move |x| (0..LOOKS).map(move |z| ChunkPos::new(p.x + x, p.z + z))));
+            let chunks =
+                hilly.flat_map(|p| grid(0..LOOKS, 0..LOOKS).map(move |(x, z)| ChunkPos::new(p.x + x, p.z + z)));
             chunks.filter(is_high).collect()
         };
         let all: Vec<_> = rows.chunks(rows.len().div_ceil(threads)).map(|r| scope.spawn(move || look(r))).collect();
@@ -253,7 +254,7 @@ pub fn ice(
     let middle = Vec2::new((x + width / 2) as f32, (z + width / 2) as f32);
     let lairs = lairs();
     let near = lairs.iter().filter(|l| l.is_first() && off(middle, l.at).abs().max_element() < (REACH + width) as f32);
-    let columns = || (0..width).flat_map(move |dx| (0..width).map(move |dz| (x + dx, z + dz)));
+    let columns = || grid(0..width, 0..width).map(move |(dx, dz)| (x + dx, z + dz));
     // Not down a cliff.
     let is_level = |l: &Lair, x: i32, z: i32| (top(x, z) + 1 - l.at.y).abs() <= UNEVEN;
     near.flat_map(|l| columns().filter(|c| is_level(l, c.0, c.1)).map(|(x, z)| (x, z, l.ice(seed, x, z))))

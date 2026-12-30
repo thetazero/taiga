@@ -1231,6 +1231,7 @@ mod tests {
     use crate::player::WALK_SPEED;
     use crate::rails::resists;
     use crate::{Animal, Metal};
+    use taiga_matter::grid::grid;
 
     const LOG: Item = Item::Block(Block::SpruceLog);
 
@@ -1295,7 +1296,7 @@ mod tests {
     fn a_big_one_is_put_down_next_to_higher_snow() {
         let mut sim = crate::made::sim(1, 1);
         let p = IVec3::Y * (crate::made::GROUND + 20) + IVec3::new(8, 0, 8);
-        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+        for (x, z) in grid(-4..=4, -4..=4) {
             sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
             sim.world.set(p + IVec3::new(x, 0, z), Block::of_snow(if z < 0 { 3 } else { 1 }));
         }
@@ -1322,7 +1323,7 @@ mod tests {
     fn nobody_sits_down_on_one_whose_middle_is_under_a_low_roof() {
         let mut sim = crate::made::sim(1, 1);
         let p = IVec3::new(8, crate::made::GROUND + 20, 8);
-        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        for (x, z) in grid(-3..=3, -3..=3) {
             sim.world.set(p + IVec3::new(x, -1, z), Block::PackedSnow);
         }
         let at = p.as_vec3() + Vec3::new(0.5, GAP, 0.1);
@@ -1342,7 +1343,7 @@ mod tests {
         let mut world = crate::made::world(1, 1);
         world.prepare(0, 0);
         let p = IVec3::new(8, crate::made::GROUND + 20, 8);
-        for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+        for (x, z) in grid(-6..=6, -6..=6) {
             world.set(p + IVec3::new(x, -1, z), Block::PackedSnow);
             // A wall ahead, and one to the right.
             if x == 1 || z == -2 {
@@ -1373,12 +1374,12 @@ mod tests {
         let mut world = crate::made::world(1, 1);
         world.prepare(0, 0);
         let p = IVec3::new(8, crate::made::GROUND + 5, 8);
-        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        for (x, z) in grid(-3..=3, -3..=3) {
             world.set(p + IVec3::new(x, -1, z), Block::Stone);
         }
         let sled = Sled { kind: SledKind::BigSled, ..Sled::at(p.as_vec3() + Vec3::new(0.5, GAP, 0.5), 0.0) };
         assert!(sled.lies(&world).1.abs() < 0.01);
-        let ahead = |y: i32| (-1..=1).flat_map(move |x| (-3..=-1).map(move |z| p + IVec3::new(x, y, z)));
+        let ahead = |y: i32| grid(-1..=1, -3..=-1).map(move |(x, z)| p + IVec3::new(x, y, z));
         ahead(0).for_each(|p| world.set(p, Block::Stone));
         let (up, pitch) = sled.lies(&world);
         assert!(up > 0.4 && pitch > 0.3, "{up} {pitch}");

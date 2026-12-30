@@ -8,6 +8,7 @@ use crate::lairs::Lairs;
 use crate::{boulders, caves, coal, copper, craters, depths, iron, lairs, rock};
 use glam::IVec3;
 use taiga_matter::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use taiga_matter::grid::grid;
 use taiga_matter::noise::place_hash01;
 use taiga_matter::shade::{is_deep_shade, open_sky};
 use taiga_matter::{Block, dark, torus};
@@ -77,7 +78,7 @@ pub fn generate(seed: u32, pos: ChunkPos, trees: &Trees, lairs: &Lairs) -> Chunk
     for cave in caves::near(seed, ox, oz, SIZE) {
         // Soil wouldn't hold over it, or look like a cave beside it.
         for (&(x, z), hollow) in &cave.hollows {
-            for (cx, cz) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (x + dx - ox, z + dz - oz))) {
+            for (cx, cz) in grid(-1..=1, -1..=1).map(|(dx, dz)| (x + dx - ox, z + dz - oz)) {
                 if !(0..SIZE).contains(&cx) || !(0..SIZE).contains(&cz) {
                     continue;
                 }
@@ -203,6 +204,7 @@ pub(crate) fn generate_new(seed: u32, pos: ChunkPos) -> Chunk {
 mod tests {
     use super::*;
     use taiga_matter::chunk::all_columns;
+    use taiga_matter::grid::cells;
     use taiga_matter::ranks::Sorts;
 
     #[test]
@@ -215,8 +217,8 @@ mod tests {
     #[test]
     fn berries_grow_in_rich_patches() {
         let mut bushes = Vec::new();
-        for (seed, x, z) in (1..=2).flat_map(|seed| (-6..6).flat_map(move |x| (-6..6).map(move |z| (seed, x, z)))) {
-            let chunk = generate_new(seed, ChunkPos::new(x * 6, z * 6));
+        for (seed, x, z) in cells(1..=2, -6..6, -6..6) {
+            let chunk = generate_new(seed as u32, ChunkPos::new(x * 6, z * 6));
             let columns = all_columns();
             let is_bush = |(x, z): &(i32, i32)| (0..HEIGHT).any(|y| chunk.get(*x, y, *z).is_ripe_bush());
             bushes.push(columns.filter(is_bush).count());
@@ -232,7 +234,7 @@ mod tests {
     /// How much of the rock is copper ore, and how many nuggets there are, in a square of chunks.
     fn copper(seed: u32, from: ChunkPos, width: i32) -> (f32, u32) {
         let (mut rock, mut ore, mut nuggets) = (0, 0, 0);
-        for (x, z) in (0..width).flat_map(|x| (0..width).map(move |z| (x, z))) {
+        for (x, z) in grid(0..width, 0..width) {
             let chunk = generate_new(seed, ChunkPos::new(from.x + x, from.z + z));
             for (x, z) in all_columns() {
                 for block in chunk.column(x, z) {
@@ -248,8 +250,8 @@ mod tests {
     #[test]
     fn copper_is_almost_everywhere_but_more_in_some_regions() {
         let seed = 1;
-        let mut squares: Vec<_> = (-8..8)
-            .flat_map(|x| (-5..5).map(move |z| (x * 800, z * 800)))
+        let mut squares: Vec<_> = grid(-8..8, -5..5)
+            .map(|(x, z)| (x * 800, z * 800))
             .map(|(x, z)| (crate::copper::richness(seed, x, z), ChunkPos::of_block(x, z)))
             .collect();
         squares.sort_by_rank(|a| a.0);

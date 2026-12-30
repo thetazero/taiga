@@ -1,6 +1,7 @@
 //! Axles, and the wheels, sails and engines on them.
 
 use crate::block::{EngineSize, Turner};
+use crate::grid::grid;
 use glam::{IVec3, Vec3};
 
 /// How far paddles and sails reach from the axis, in blocks.
@@ -42,7 +43,7 @@ impl Turner {
         let reach = self.reach().unwrap_or(0.0);
         let cells = reach.ceil() as i32;
         let across = IVec3::Y.cross(axis);
-        let all = (-cells..=cells).flat_map(move |a| (-cells..=cells).map(move |up| across * a + IVec3::Y * up));
+        let all = grid(-cells..=cells, -cells..=cells).map(move |(a, up)| across * a + IVec3::Y * up);
         // By the corner that's the nearest.
         all.filter(move |d| *d != IVec3::ZERO && (d.as_vec3().abs() - 0.5).max(Vec3::ZERO).length() < reach)
     }

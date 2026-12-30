@@ -1090,6 +1090,7 @@ mod tests {
     use super::*;
     use glam::Vec3Swizzles;
     use taiga_chunks::lairs::{OLDEST, YOUNGEST};
+    use taiga_matter::grid::grid;
 
     #[test]
     fn one_is_there_only_while_a_player_could_see_it() {
@@ -1227,7 +1228,7 @@ mod tests {
     fn in_hall(sim: &mut Sim, years: f32, (high, open): (i32, i32), has_shaft: bool) -> (Animal, IVec3) {
         let floor = IVec3::Y * (crate::made::GROUND + 30);
         sim.world.prepare(0, 0);
-        for (x, z) in (-10..=18i32).flat_map(|x| (-10..=10i32).map(move |z| (x, z))) {
+        for (x, z) in grid(-10..=18i32, -10..=10i32) {
             let is_wall = x == -10 || x <= 10 && z.abs() == 10 || x == 10 && z.abs() > open;
             let is_shaft = has_shaft && x.abs() <= 5 && z.abs() <= 5;
             let is_rock = |up: i32| up == 0 || is_wall || up > high && x <= 10 && !is_shaft;

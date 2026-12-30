@@ -464,6 +464,7 @@ mod tests {
     use crate::food::{Batch, Stored};
     use crate::made;
     use crate::vitals::CRUSHED;
+    use taiga_matter::grid::cells;
 
     /// Someone's tame animal, next to where the player starts.
     fn with(kind: Kind, food: f32) -> (Sim, Animal) {
@@ -491,7 +492,7 @@ mod tests {
                 let at = wolf.pos.floor().as_ivec3() + IVec3::X * away;
                 sim.crates.insert(at, stored);
                 // Those behind it are walled in.
-                for (x, y, z) in (-2..=2).flat_map(|x| (-1..=3).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+                for (x, y, z) in cells(-2..=2, -1..=3, -2..=2) {
                     if away < 0 && (x, y, z) != (0, 0, 0) {
                         sim.world.set(at + IVec3::new(x, y, z), Block::Stone);
                     }

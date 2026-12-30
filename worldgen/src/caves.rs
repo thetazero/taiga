@@ -15,6 +15,7 @@ use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
 use taiga_matter::Block;
 use taiga_matter::dark;
+use taiga_matter::grid::grid;
 use taiga_matter::hash::{HashMap, HashSet};
 use taiga_matter::noise::{along, mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
 use taiga_matter::{reach, torus};
@@ -132,7 +133,7 @@ impl Cave {
         let mut bed = None;
         while let Some(p) = queue.pop_front() {
             let here = &self.hollows[&p];
-            let mut roomy = (-ROOMY..=ROOMY).flat_map(|dx| (-ROOMY..=ROOMY).map(move |dz| (p.0 + dx, p.1 + dz)));
+            let mut roomy = grid(-ROOMY..=ROOMY, -ROOMY..=ROOMY).map(|(dx, dz)| (p.0 + dx, p.1 + dz));
             let level = |q| self.hollows.get(&q).is_some_and(|h| h.floor == here.floor && !h.open);
             if roomy.all(level) {
                 bed = Some(p);
@@ -220,7 +221,7 @@ impl Part {
     fn columns(&self, reach: f32) -> impl Iterator<Item = (i32, i32)> + use<> {
         let low = (self.ends[0].min(self.ends[1]) - reach).floor().as_ivec2();
         let high = (self.ends[0].max(self.ends[1]) + reach).ceil().as_ivec2();
-        (low.x..=high.x).flat_map(move |x| (low.y..=high.y).map(move |z| (x, z)))
+        grid(low.x..=high.x, low.y..=high.y)
     }
 
     /// How far from its middle it gets at most, in blocks.
@@ -381,7 +382,7 @@ pub fn guess(seed: u32, cell_x: i32, cell_z: i32) -> Option<Guess> {
         let wide = part.lobes.iter().map(|(at, wide)| at.distance(part.ends[0]) + wide).fold(part.radius, f32::max);
         let cell = |p: Vec2| (p / GUESSED as f32).floor().as_ivec2();
         let [low, high] = [cell(part.ends[0].min(part.ends[1]) - wide), cell(part.ends[0].max(part.ends[1]) + wide)];
-        for corner in (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| IVec2::new(x, z) * GUESSED)) {
+        for corner in grid(low.x..=high.x, low.y..=high.y).map(|(x, z)| IVec2::new(x, z) * GUESSED) {
             let p = corner.as_vec2() + (GUESSED - 1) as f32 / 2.0;
             let far = p.distance(from) - lit as f32;
             let is_in = |(at, wide): &(Vec2, f32)| p.distance(*at) < wide - NARROWER;
@@ -697,7 +698,7 @@ mod tests {
 
     #[test]
     fn what_would_fall_is_only_what_is_far_from_walls_or_hangs() {
-        let square = |wide: i32| (0..wide).flat_map(|x| (0..wide).map(move |z| (x, z))).collect::<HashSet<_>>();
+        let square = |wide: i32| grid(0..wide, 0..wide).collect::<HashSet<_>>();
         let none = HashSet::default();
         let reach = reach::REACH;
         assert!(too_far(&square(2 * reach), &none).is_empty());
@@ -710,19 +711,19 @@ mod tests {
     #[test]
     fn a_bump_in_a_ceiling_is_loose_with_all_of_it_that_hangs() {
         // Two high, over the middle of a room, with a layer that's as low beside it only further up.
-        let room = (0..3).flat_map(|x| (0..3).map(move |z| (x, z)));
+        let room = grid(0..3, 0..3);
         let spans = room.map(|at| (at, [0, if at == (1, 1) { 2 } else { 4 }]));
         assert_eq!(loose(spans), [((1, 1), 3), ((1, 1), 4)]);
     }
 
     #[test]
     fn rooms_are_level_in_the_middle_and_uneven_by_the_walls() {
-        let columns = || (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z)));
+        let columns = || grid(-12..=12, -12..=12);
         let (mut floors, mut ceilings) = (0, 0);
         for seed in 0..20 {
             let room = Part::room(Vec2::ZERO, 60, 5.0, 5.0, |i| place_hash01(seed, i as i32, 0));
             let of = |(x, z): (i32, i32)| room.hollow(seed, x, z);
-            let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z)));
+            let around = grid(-1..=1, -1..=1);
             assert!(around.filter_map(of).filter(|h| h.0 == 60 && h.1 > 62).count() == 9, "one can lie there");
             let all: Vec<_> = columns().filter_map(of).collect();
             let distinct = |of: fn(&(i32, i32)) -> i32| all.iter().map(of).collect::<HashSet<_>>().len();

@@ -110,12 +110,13 @@ mod tests {
     use super::*;
     use crate::places::PlaceSet;
     use crate::{Sim, made};
+    use taiga_matter::grid::grid;
 
     /// How many ticks it takes a beaver to get out of a pool, with this many layers of snow on its banks. Only the beaver moves, so nothing depends on what else happens in a world.
     fn gets_out(sim: &mut Sim, layers: i32, packed: bool, way: Vec3) -> Option<u32> {
         // In the clearing.
         let surface = IVec3::Y * made::GROUND;
-        let columns = || (-6..=6).flat_map(|x| (-6..=6).map(move |z| IVec3::new(x, 0, z)));
+        let columns = || grid(-6..=6, -6..=6).map(|(x, z)| IVec3::new(x, 0, z));
         for (column, y) in columns().flat_map(|c| (-3..=6).map(move |y| (c, y))) {
             let is_pool = column.abs().max_element() <= 1;
             let block = match y {
@@ -154,7 +155,7 @@ mod tests {
     /// A pool with a bank all around it, made of these blocks from the pool's topmost water up.
     fn pool(sim: &mut Sim, bank: [Block; 3]) -> Point {
         let surface = IVec3::Y * made::GROUND;
-        for column in (-6..=6).flat_map(|x| (-6..=6).map(move |z| IVec3::new(x, 0, z))) {
+        for column in grid(-6..=6, -6..=6).map(|(x, z)| IVec3::new(x, 0, z)) {
             let is_pool = column.abs().max_element() <= 1;
             for y in -3..=5 {
                 let block = match y {
@@ -225,7 +226,7 @@ mod tests {
         }
         // There's land all around the fence, a block lower than its top.
         let from = pool(&mut sim, [Block::Stone, Block::Air, Block::Air]);
-        for (x, z) in (-2..=2_i32).flat_map(|x| (-2..=2_i32).map(move |z| (x, z))) {
+        for (x, z) in grid(-2..=2_i32, -2..=2_i32) {
             if x.abs().max(z.abs()) == 2 {
                 sim.world.set(from.floor().as_ivec3() + IVec3::new(x, 0, z), Block::Fence);
             }
@@ -239,7 +240,7 @@ mod tests {
     /// Have a pool be one block deep, and this full, in sixteenths. Returns where one stands on the bottom.
     fn make_shallow(sim: &mut Sim, from: Point, fill: u8) -> Point {
         let bed = from.floor().as_ivec3();
-        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for (x, z) in grid(-1..=1, -1..=1) {
             sim.world.set(bed + IVec3::new(x, -1, z), Block::Stone);
             sim.world.set_fill(bed + IVec3::new(x, 0, z), Some(fill));
         }

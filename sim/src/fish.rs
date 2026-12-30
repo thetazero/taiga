@@ -13,6 +13,7 @@ use crate::senses::{Creature, Who};
 use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec3};
 pub(crate) use taiga_chunks::terrain::DEPTH;
+use taiga_matter::grid::grid;
 
 /// How near another is for them to keep together, in blocks, and how near is near enough.
 const SCHOOL: f32 = 14.0;
@@ -141,7 +142,7 @@ impl World {
     /// Which way there's deeper water near a cell, if there is.
     fn way_deeper(&self, from: IVec3) -> Option<Vec3> {
         let here = self.depth_from(from);
-        let ways = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z))).filter(|way| *way != IVec3::ZERO);
+        let ways = grid(-1..=1, -1..=1).map(|(x, z)| IVec3::new(x, 0, z)).filter(|way| *way != IVec3::ZERO);
         let found = ways.flat_map(|way| {
             let along = (1..=FINDS_DEEPER).map(move |far| (far, from + way * far));
             let open = along.take_while(|(_, p)| self.at(*p).is_some() && !self.is_firm(*p));
@@ -484,6 +485,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::made;
+    use taiga_matter::grid::cells;
 
     #[test]
     fn a_fish_that_decides_less_often_is_afraid_for_as_long_and_swims_in_every_tick() {
@@ -491,7 +493,7 @@ mod tests {
         sim.animals.spawning = false;
         sim.world.prepare(0, 0);
         let middle = IVec3::Y * (made::GROUND + 20);
-        for c in (-7..=7).flat_map(|x| (-3..=3).flat_map(move |y| (-7..=7).map(move |z| IVec3::new(x, y, z)))) {
+        for c in cells(-7..=7, -3..=3, -7..=7).map(|(x, y, z)| IVec3::new(x, y, z)) {
             let is_edge = c.x.abs() == 7 || c.z.abs() == 7 || c.y == -3;
             sim.world.set(middle + c, if is_edge { Block::Stone } else { Block::Water });
         }
@@ -525,7 +527,7 @@ mod tests {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
         let edge = IVec3::Y * (made::GROUND + 20);
-        for (x, y, z) in (-3..3).flat_map(|x| (-3..=0).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+        for (x, y, z) in cells(-3..3, -3..=0, -2..=2) {
             let block = match (x < 0, y) {
                 (_, -3) => Block::Stone,
                 (false, 0) => Block::Air,
@@ -551,7 +553,7 @@ mod tests {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
         let surface = IVec3::Y * (made::GROUND + 20);
-        for (x, y, z) in (-2..8).flat_map(|x| (-4..=0).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+        for (x, y, z) in cells(-2..8, -4..=0, -2..=2) {
             world.set(surface + IVec3::new(x, y, z), if y == -4 { Block::Stone } else { Block::Water });
         }
         let mut fish = Animal::at(Kind::Salmon, surface.as_vec3() + Vec3::new(0.5, -1.0, 0.5));
@@ -573,7 +575,7 @@ mod tests {
         sim.animals.spawning = false;
         sim.world.prepare(0, 0);
         let surface = IVec3::Y * (made::GROUND + 20);
-        for (x, y, z) in (-6..=6i32).flat_map(|x| (-4..=0).flat_map(move |y| (-6..=6i32).map(move |z| (x, y, z)))) {
+        for (x, y, z) in cells(-6..=6i32, -4..=0, -6..=6i32) {
             let is_edge = x.abs() == 6 || z.abs() == 6 || y == -4;
             sim.world.set(surface + IVec3::new(x, y, z), if is_edge { Block::Stone } else { Block::Water });
             if !is_edge && y == 0 {
@@ -595,7 +597,7 @@ mod tests {
         sim.animals.spawning = false;
         sim.world.prepare(0, 0);
         let bed = IVec3::Y * (made::GROUND + 20);
-        for (x, y, z) in (-6..=6i32).flat_map(|x| (-3..=0).flat_map(move |y| (-6..=6i32).map(move |z| (x, y, z)))) {
+        for (x, y, z) in cells(-6..=6i32, -3..=0, -6..=6i32) {
             let is_rock = x.abs() == 6 || z.abs() == 6 || y == -3 || x < 2 && y < 0;
             let p = bed + IVec3::new(x, y, z);
             sim.world.set(p, if is_rock { Block::Stone } else { Block::Water });
@@ -637,13 +639,13 @@ mod tests {
             sim.animals.spawning = false;
             sim.world.prepare(0, 0);
             let p = IVec3::Y * (made::GROUND + 20);
-            for (x, y, z) in (-3..=3).flat_map(|x| (-3..=0).flat_map(move |y| (-3..=3).map(move |z| (x, y, z)))) {
+            for (x, y, z) in cells(-3..=3, -3..=0, -3..=3) {
                 sim.world.set(p + IVec3::new(x, y, z), Block::Water);
             }
             sim.world.set(p, Block::Ladder);
             sim.world.set(p - IVec3::Y, below);
             let mut fish = Animal::at(Kind::Perch, p.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
-            for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+            for (x, z) in grid(-3..=3, -3..=3) {
                 (0..thick).for_each(|y| sim.world.freeze(p + IVec3::new(x, -y, z), Block::ThickIce));
             }
             assert!(sim.world.ice_in(p).is_some());
@@ -661,7 +663,7 @@ mod tests {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
         let p = IVec3::Y * (made::GROUND + 20);
-        for (x, y, z) in (-3..=3).flat_map(|x| (-3..=0).flat_map(move |y| (-3..=3).map(move |z| (x, y, z)))) {
+        for (x, y, z) in cells(-3..=3, -3..=0, -3..=3) {
             world.set(p + IVec3::new(x, y, z), Block::Water);
         }
         world.set(p, Block::Ladder);
@@ -680,7 +682,7 @@ mod tests {
             sim.world.prepare(0, 0);
             // What's left in a bed of stone, with a pit at one end.
             let bed = IVec3::Y * (made::GROUND + 20);
-            for (x, y, z) in (-6i32..=6).flat_map(|x| (-4..=2).flat_map(move |y| (-3i32..=3).map(move |z| (x, y, z)))) {
+            for (x, y, z) in cells(-6i32..=6, -4..=2, -3i32..=3) {
                 let block = match y {
                     _ if x.abs() == 6 || z.abs() == 3 || y == -4 => Block::Stone,
                     1.. => Block::Air,

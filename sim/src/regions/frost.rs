@@ -18,6 +18,7 @@ use crate::snow::Past;
 use crate::soils::Soils;
 use crate::torus::AROUND;
 use crate::{DAY, Flat};
+use taiga_matter::grid::grid;
 
 /// How many places along a row are looked at.
 const PLACES: i32 = 6;
@@ -104,7 +105,7 @@ fn in_row(past: &Past, row: usize, grows: &[f32; YEAR_DAYS], share: f32) -> [Opt
 pub(super) fn tall_share(seed: u32, row: usize) -> f32 {
     let north = row as i32 * SIDE * SIZE;
     let at = |i: i32, looks: i32, wide: i32| (2 * i + 1) * (wide / looks) / 2;
-    let columns = (0..LOOKS.0).flat_map(|x| (0..LOOKS.1).map(move |z| (x, z)));
+    let columns = grid(0..LOOKS.0, 0..LOOKS.1);
     let grass = columns
         .filter_map(|(x, z)| grass_on_new_land(seed, at(x, LOOKS.0, AROUND), north + at(z, LOOKS.1, SIDE * SIZE)));
     let (tall, all) = grass.fold((0.0, 0.0), |sum, some| (sum.0 + some.0, sum.1 + some.1));

@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::{Arc, OnceLock, RwLock, TryLockError, TryLockResult};
+use taiga_matter::grid::grid;
 
 pub struct Land {
     /// Unless a client was told of it.
@@ -544,7 +545,7 @@ impl Survey {
             return Vec::new();
         }
         let bottom = (low - (high - low)).max(0);
-        let squares = (0..SIZE / ROCK).flat_map(|x| (0..SIZE / ROCK).map(move |z| (x, z)));
+        let squares = grid(0..SIZE / ROCK, 0..SIZE / ROCK);
         let middles = squares.map(|(x, z)| (x * ROCK + ROCK / 2, z * ROCK + ROCK / 2));
         middles.map(|(x, z)| Rock::of(chunk.column(x, z), columns[nth_column(x, z)].ground.into(), bottom)).collect()
     }

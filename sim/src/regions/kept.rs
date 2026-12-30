@@ -308,6 +308,7 @@ mod tests {
     use crate::regions::lie::Fits;
     use crate::ways::Ways;
     use crate::ways::tests::river;
+    use taiga_matter::grid::grid;
 
     #[test]
     fn numbers_are_the_same_after_saving() {
@@ -472,7 +473,7 @@ mod tests {
             ways.set(pos, is_land, false);
         }
         let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
-        let some = (0..long - SIDE / 2).flat_map(|x| (row..row + SIDE).map(move |z| index(x, z)));
+        let some = grid(0..long - SIDE / 2, row..row + SIDE).map(|(x, z)| index(x, z));
         some.for_each(|i| world.note_loaded(i));
         world.fill_up(DEER, 0.0);
         assert_eq!(world.herds.len(), 1);

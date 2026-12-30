@@ -26,6 +26,7 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::sync::Arc;
 use taiga_matter::by_seed::BySeed;
+use taiga_matter::grid::grid;
 use taiga_matter::noise::{self, fractal_over, hash, hash01, noise_over, smoothstep};
 use taiga_matter::torus::AROUND;
 
@@ -434,7 +435,7 @@ impl Plan {
             };
             let at = square(middle);
             let far = ((lake.extent + 1000.0) / WIDE as f32).ceil() as i32;
-            let mut others = (-far..=far).flat_map(|x| (-far..=far).map(move |z| (x, z)));
+            let mut others = grid(-far..=far, -far..=far);
             if !(0..huge).all(|i| has_room(&i))
                 || !others.all(|(x, z)| near[index(at.x + x, at.y + z)].iter().all(has_room))
                 || off_guides(guides, middle) < lake.reach() + if lake.is_big() { KEEPS_OFF } else { 90.0 }
@@ -469,7 +470,7 @@ impl Plan {
         for (i, Placed { lake, .. }) in self.lakes.iter().enumerate() {
             let far = lake.reach() + SHORES;
             let [low, high] = [lake.middle - far, lake.middle + far].map(|p| (p / SQUARE as f32).floor().as_ivec2());
-            for (x, z) in (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| (x, z))) {
+            for (x, z) in grid(low.x..=high.x, low.y..=high.y) {
                 // Huge ones aren't in every square around them.
                 let to = (Vec2::new(x as f32, z as f32) + 0.5) * SQUARE as f32 - lake.middle;
                 if lake.smooth(to) < lake.half.min(SWINGS) * 0.5 + SHORES + SQUARE as f32 * 0.75 {

@@ -16,6 +16,7 @@ use crate::{Block, Material, Point, World};
 use glam::{IVec3, Vec2, Vec3};
 use std::ops::Range;
 use std::sync::LazyLock;
+use taiga_matter::grid::grid;
 
 /// How many rays go out from the ears, and how far each goes in all, in blocks.
 const RAYS: usize = 192;
@@ -414,8 +415,7 @@ impl World {
     /// Whether a cell is out in the open air: nothing's over it but leaves, nor over enough of what's around. At the bottom of
     /// a shaft or under a hole in a roof, it isn't, but by a wall or in the corner of two, it is.
     fn is_outdoors(&self, p: IVec3) -> bool {
-        let around =
-            || (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z))).filter(|by| *by != IVec3::ZERO);
+        let around = || grid(-1..=1, -1..=1).map(|(x, z)| IVec3::new(x, 0, z)).filter(|by| *by != IVec3::ZERO);
         let clear = || around().filter(|&by| self.is_under_sky(p + by * WIDE)).take(CLEAR).count();
         self.is_under_sky(p) && clear() == CLEAR
     }
@@ -437,6 +437,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::made;
+    use taiga_matter::grid::cells;
 
     /// Where the houses and caves of these tests are, high up in the air, and someone's ears in there.
     const MIDDLE: IVec3 = IVec3::new(0, made::GROUND + 12, 0);
@@ -450,8 +451,7 @@ mod tests {
         let mut world = made::world(1, 3);
         world.prepare(0, 0);
         let all = hollow + thick;
-        for (x, y, z) in (-all..=all).flat_map(|x| (-all..=all).flat_map(move |y| (-all..=all).map(move |z| (x, y, z))))
-        {
+        for (x, y, z) in cells(-all..=all, -all..=all, -all..=all) {
             let p = IVec3::new(x, y, z);
             world.set(MIDDLE + p, if p.abs().max_element() > hollow { block } else { Block::Air });
         }
@@ -527,7 +527,7 @@ mod tests {
     fn snow_on_treetops_is_no_roof_but_snow_on_roofs_is() {
         let is_open = |under: Block| {
             let mut world = boxed(Block::Air, 5, 0);
-            for (x, z) in (-5..=5).flat_map(|x| (-5..=5).map(move |z| (x, z))) {
+            for (x, z) in grid(-5..=5, -5..=5) {
                 for (y, block) in [(3, under), (4, Block::Snow), (5, Block::Snow)] {
                     world.set(MIDDLE + IVec3::new(x, y, z), block);
                 }
@@ -542,7 +542,7 @@ mod tests {
     /// How something is heard that's 10 blocks away and so high, on or in a floor of a block that's as high as `MIDDLE`.
     fn over_floor(floor: Block, high: f32) -> Way {
         let mut world = boxed(Block::Air, 12, 0);
-        for (x, z) in (-12..=12).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        for (x, z) in grid(-12..=12, -3..=3) {
             world.set(MIDDLE + IVec3::new(x, 0, z), floor);
         }
         let ears = ears() + Vec3::Y * 1.62;

@@ -12,6 +12,7 @@ mod tests {
     use crate::torus::AROUND;
     use crate::{Block, ChunkPos, Point, Sim, World, made};
     use glam::{IVec2, IVec3, Vec2};
+    use taiga_matter::grid::grid;
     fn start() -> (Sim, IVec3) {
         let sim = made::sim(1, 2);
         let feet = sim.player.pos.floor().as_ivec3();
@@ -20,7 +21,7 @@ mod tests {
     }
 
     fn square(middle: IVec3, by: i32) -> impl Iterator<Item = IVec3> {
-        (-by..=by).flat_map(move |x| (-by..=by).map(move |z| middle + IVec3::new(x, 0, z)))
+        grid(-by..=by, -by..=by).map(move |(x, z)| middle + IVec3::new(x, 0, z))
     }
 
     #[test]
@@ -32,7 +33,7 @@ mod tests {
             for pos in ChunkPos::new(seed as i32 * 40, 0).within(6) {
                 world.make_chunk(pos);
                 let cells = SIZE / TREE_CELL;
-                for (x, z) in (0..cells).flat_map(|x| (0..cells).map(move |z| (x, z))) {
+                for (x, z) in grid(0..cells, 0..cells) {
                     let cell = (pos.x * cells + x, pos.z * cells + z);
                     assert_eq!(land.tree(cell.0, cell.1), generated.tree(cell.0, cell.1));
                 }
@@ -50,7 +51,7 @@ mod tests {
     fn felled_trees_are_gone_from_afar() {
         let (mut sim, ground) = start();
         let cells = |pos: ChunkPos| {
-            let all = (0..4).flat_map(|x| (0..4).map(move |z| (x, z)));
+            let all = grid(0..4, 0..4);
             all.map(move |(x, z)| (pos.x * 4 + x, pos.z * 4 + z))
         };
         let mut trees = ChunkPos::of_block(ground.x, ground.z)

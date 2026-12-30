@@ -15,6 +15,7 @@ use crate::torus::{off, settle_chunk};
 use crate::{Block, ChunkPos, Weather, World};
 use glam::IVec3;
 use taiga_matter::SIDES;
+use taiga_matter::grid;
 use taiga_matter::passing::{AIR_RESISTANCE, material, passes, stays_as_warm, under_snow};
 
 /// Seconds between sweeps over the blocks.
@@ -373,7 +374,7 @@ impl Blocks {
         let within = 0..SIZE;
         let outdoors: Vec<_> = (-1..=SIZE).map(|y| weather.outdoors((origin + IVec3::Y * y).as_vec3())).collect();
         let mut grid = Grid::default();
-        for (x, z) in (-1..=SIZE).flat_map(|x| (-1..=SIZE).map(move |z| (x, z))) {
+        for (x, z) in grid::grid(-1..=SIZE, -1..=SIZE) {
             // Nothing touches the edges.
             let ys = match (within.contains(&x), within.contains(&z)) {
                 (true, true) => -1..SIZE + 1,

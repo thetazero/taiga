@@ -323,6 +323,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::torches::TorchKind;
+    use taiga_matter::grid::cells;
 
     use crate::{CANDLE, LIT_CANDLE, LIT_TORCH, TALLOW_CANDLE, TORCH, made};
 
@@ -332,7 +333,7 @@ mod tests {
     fn at_table(slot: usize) -> (Sim, IVec3) {
         let mut sim = made::sim(1, 1);
         let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 20, 0);
-        for (x, y, z) in (-2..3).flat_map(|x| (-1..4).flat_map(move |y| (-2..3).map(move |z| (x, y, z)))) {
+        for (x, y, z) in cells(-2..3, -1..4, -2..3) {
             sim.world.set(p + IVec3::new(x, y, z), if y < 0 { Block::Planks } else { Block::Air });
         }
         sim.world.set(p, Block::PineTable);

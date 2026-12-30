@@ -1120,6 +1120,7 @@ pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> = std::sync::LazyLock:
 mod tests {
     use super::kinds::{BEAR, BEETLE, CHIPMUNK, DEER, EAGLE, HARE, OWL, PERCH, RAT, WOLF};
     use super::*;
+    use taiga_matter::grid::grid;
 
     const GRASS: usize = Food::Grass as usize;
 
@@ -1357,7 +1358,7 @@ mod tests {
         };
         let here = world.region_of(Layer::Caves, (CAVES[0][0], 0)).unwrap();
         world.all[here].set_count(BEETLE, 30.0);
-        let square: Vec<_> = (0..SIDE).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })).collect();
+        let square: Vec<_> = grid(0..SIDE, 0..SIDE).map(|(x, z)| ChunkPos { x, z }).collect();
         let heads: Vec<_> = square.iter().flat_map(|pos| world.load(*pos, |_| true)).collect();
         let is_in = |head: &real::Head| {
             let pos = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);

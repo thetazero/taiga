@@ -16,6 +16,7 @@ use crate::torus::{near, off};
 use crate::{Block, DAY, FLAT_SIDES, Item, Point, Sim, Sound, World, heading};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use std::ops::Deref;
+use taiga_matter::grid::grid;
 
 /// How far off animals look for a burrow of their kind, in blocks, and how many share one.
 const FINDS: f32 = 40.0;
@@ -391,7 +392,7 @@ impl World {
 
     /// Dirt from burrows that lies around a place and can slide away, the nearest first.
     fn heaped_around(&self, at: IVec3) -> Vec<IVec3> {
-        let cube = |n: i32| (-n..=n).flat_map(move |x| (-n..=n).map(move |z| IVec3::new(x, 0, z)));
+        let cube = |n: i32| grid(-n..=n, -n..=n).map(move |(x, z)| IVec3::new(x, 0, z));
         let columns = cube(HEAP_REACH).flat_map(|to| (-HEAP_SLOPE..=HEAP_SLOPE).map(move |y| at + to.with_y(y)));
         let is_free = |p: &IVec3| self.at(*p + IVec3::Y).is_some_and(|b| !b.is_solid() || b.is_snow());
         let mut all: Vec<_> = columns.filter(|&p| self.at(p).is_some_and(Block::is_dug_out)).filter(is_free).collect();
@@ -871,7 +872,7 @@ mod tests {
 
     /// How high the ground around there is, and how many blocks of ground there are.
     fn land(sim: &Sim, around: IVec3) -> (Vec<i32>, usize) {
-        let columns = (-9..=9).flat_map(|x| (-9..=9).map(move |z| around + IVec3::new(x, 0, z)));
+        let columns = grid(-9..=9, -9..=9).map(|(x, z)| around + IVec3::new(x, 0, z));
         let ground = |p: IVec3| {
             let is_ground = move |y: &i32| sim.world.at(p + IVec3::Y * *y).is_some_and(Block::is_diggable);
             (-6..12).filter(is_ground).collect::<Vec<_>>()
@@ -1091,7 +1092,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 2);
         sim.world.prepare(0, 0);
         let middle = IVec3::Y * (crate::made::GROUND + 1);
-        for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
+        for (x, z) in grid(-12..=12, -12..=12) {
             for y in -5..12 {
                 sim.world.set(middle + IVec3::new(x, y, z), if y < x.max(0) / 2 { Block::Dirt } else { Block::Air });
             }
