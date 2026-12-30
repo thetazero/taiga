@@ -1984,7 +1984,7 @@ mod tests {
         Block::ALL.iter().copied().filter(|&b| b.in_spruce() == b)
     }
 
-    /// What isn't on the grid of pixels. Only plants that are drawn as an X, what turns, and water, which slopes, may stay here.
+    /// What isn't on the grid of pixels. Only plants that are drawn as an X, and what turns, may stay here.
     fn is_off_grid(block: Block) -> bool {
         let is_x = (block.is_plant() && !block.is_litter()) || block == Block::Web;
         let is_to_do = block.has_slots()
