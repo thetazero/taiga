@@ -232,7 +232,7 @@ mod tests {
         }
         for kind in walkers() {
             let is_kept = kept().any(|k| k == kind);
-            assert_eq!(sees_and_gets_out(&sim, kind, from, 1).0, !is_kept, "{kind:?}");
+            assert_eq!(sees_and_gets_out(&sim, kind, from, 1), (!is_kept, !is_kept), "{kind:?}");
         }
     }
 

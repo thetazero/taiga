@@ -14,6 +14,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::heading;
 use crate::overland::{Key, apart};
 use crate::places::{PlaceSet, Places, same};
+use crate::player::GRAVITY;
 use crate::snow::DEEPEST;
 use crate::torus::{near, off};
 use crate::vitals::SAFE_FALL;
@@ -59,17 +60,11 @@ const DIGGING: f32 = 40.0;
 const NEARS: u32 = 60;
 /// How eager those are who dig: walking all around it first wouldn't help, as they know that they can't walk there.
 const DIGS_ON: u32 = 10;
-/// How far up from where they swim they get out of water, in blocks: onto land a block higher than what's around the water
-/// mostly is. Those that get over fences on land also do in water.
-const LEAPS_OUT: f32 = 1.48;
-const LEAPS_FAR_OUT: f32 = 1.6;
-/// How full the topmost block of water has to be for that. In less, they're lower down or stand on the bottom, and only get
-/// so far up from where they would swim: see `Ground::leaps_from`.
+/// How full the topmost block of water has to be for them to swim as high up as `footing` has it. In less, they're lower
+/// down or stand on the bottom.
 const AFLOAT_IN: f32 = 0.8;
-const LEAPS_FROM_SHALLOWS: f32 = 0.69;
-const LEAPS_FAR_FROM_SHALLOWS: f32 = 1.32;
-/// How high a fence is.
-pub(crate) const FENCE: f32 = 1.5;
+/// About how much speed that costs a jump out of it.
+const SLOWED: f32 = 2.4;
 /// Half as wide as any of them is, with some room.
 const HALF: f32 = 0.46;
 /// As wide as what they go to is, about.
@@ -99,6 +94,8 @@ pub(crate) struct Gait {
     pub tall: f32,
     pub leaps: f32,
     pub leaps_out: f32,
+    /// The same out of shallow water, also from where it would swim if that were full.
+    pub leaps_from_shallows: f32,
     /// How much worse than land it finds water, in tenths of blocks, if it goes in at all.
     pub wet: Option<u32>,
     /// How fast water can run for it to go in, in blocks per second, if that matters.
@@ -313,8 +310,11 @@ impl<'a> Ground<'a> {
 
     /// How far up it gets from a cell, which may be of water.
     fn leaps_from(&self, p: IVec3, is_wet: bool) -> f32 {
-        let gait = self.gait;
-        if !is_wet { gait.leaps } else { leaps_out(self.world.fill(p), gait.leaps) }
+        match is_wet {
+            false => self.gait.leaps,
+            true if self.world.fill(p) >= AFLOAT_IN => self.gait.leaps_out,
+            true => self.gait.leaps_from_shallows,
+        }
     }
 
     /// What it takes to get a cell out of the way.
@@ -928,16 +928,6 @@ fn aside(way: Vec3, width: f32) -> Vec3 {
     Vec3::new(-way.z, 0.0, way.x) * (width / 2.0 - GAP)
 }
 
-/// How far up one that gets so far up on land gets out of water this full, from where they would swim if it were full.
-fn leaps_out(fill: f32, leaps: f32) -> f32 {
-    match (fill >= AFLOAT_IN, leaps > FENCE) {
-        (true, true) => LEAPS_FAR_OUT,
-        (true, false) => LEAPS_OUT,
-        (false, true) => LEAPS_FAR_FROM_SHALLOWS,
-        (false, false) => LEAPS_FROM_SHALLOWS,
-    }
-}
-
 /// The ways that lead away from something, the straightest first. Of two that are as good, it's the one on the side that
 /// it's `going` to already.
 fn ways_off(away: Vec3, going: Vec3) -> impl Iterator<Item = Vec3> {
@@ -971,7 +961,8 @@ impl Animal {
             tall: self.stooped(),
             fits_flaps: self.fits_flaps(),
             leaps: self.leaps(),
-            leaps_out: leaps_out(1.0, self.leaps()),
+            leaps_out: self.leaps_out(),
+            leaps_from_shallows: (self.jump_speed() - SLOWED).powi(2) / (2.0 * GRAVITY),
             wet,
             stems,
             swims: self.kind.swims(),

@@ -629,8 +629,10 @@ pub(crate) const LOOKS_HIT: f32 = 5.0;
 /// blocks per second: over half a block high, so over no fence.
 const JOY: (f32, f32) = (20.0, 8.0);
 const JUMPS_FOR_JOY: f32 = 6.0;
-/// At least how fast they jump out of water: onto a bank a block over it, but not over a fence there. See `paths::LEAPS_OUT`.
-const JUMPS_OUT: f32 = 9.3;
+/// At least how fast they jump out of water, in blocks per second: onto a bank a block over it.
+const JUMPS_OUT: f32 = 9.35;
+/// How much less high they count on getting than a jump takes them, in blocks.
+const ROOM: f32 = 0.1;
 
 /// How far to a side one strays that's going somewhere, in radians.
 const STRAYS: f32 = 0.7;
@@ -1153,8 +1155,8 @@ impl Animal {
         let ahead = wanted.with_y(0.0).normalize_or_zero() * LOOKS_FOR_FENCES;
         let lo = (self.pos + (ahead.min(Vec3::ZERO) - half)).floor().as_ivec3();
         let hi = (self.pos + (half + ahead.max(Vec3::ZERO))).floor().as_ivec3() + IVec3::Y;
-        let is_fence = |p: IVec3| world.at(p).is_some_and(|b| crate::footing::filled(b) >= paths::FENCE);
-        self.leaps() < paths::FENCE && crate::body::cells_between(lo, hi).any(is_fence)
+        let is_fence = |p: IVec3| world.at(p).is_some_and(|b| b.is_fence() && self.leaps() < b.standing_height());
+        crate::body::cells_between(lo, hi).any(is_fence)
     }
 
     /// Whether it went into the water in this tick, so that it's heard.
@@ -1206,7 +1208,7 @@ impl Animal {
         self.velocity += change.with_y(0.0);
         let plunges = plunges(self.velocity.y) && !swimming;
         if self.blocked && may_jump && (self.on_ground || swimming) && !(swimming && self.is_fenced_in(world, wanted)) {
-            self.velocity.y = if swimming { self.jump_speed().max(JUMPS_OUT) } else { self.jump_speed() };
+            self.velocity.y = if swimming { self.jump_out_speed() } else { self.jump_speed() };
         } else if floats {
             self.velocity.y = self.float(world, cell);
         } else if swimming {
@@ -1387,7 +1389,16 @@ impl Animal {
 
     /// How high it gets with that, with some room, in blocks.
     pub(crate) fn leaps(&self) -> f32 {
-        self.jump_speed().powi(2) / (2.0 * GRAVITY) - 0.1
+        self.jump_speed().powi(2) / (2.0 * GRAVITY) - ROOM
+    }
+
+    fn jump_out_speed(&self) -> f32 {
+        self.jump_speed().max(JUMPS_OUT)
+    }
+
+    /// How high it gets out of water with that, from where it swims.
+    pub(crate) fn leaps_out(&self) -> f32 {
+        self.jump_out_speed().powi(2) / (2.0 * GRAVITY) - ROOM
     }
 
     /// Whether it's in the air from a leap for joy, by how fast it must have left the ground, and doesn't only drop off something.
