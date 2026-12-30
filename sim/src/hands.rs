@@ -1483,7 +1483,8 @@ impl Sim {
     /// The stack that an ingot goes on, and what that becomes: the one that's looked at, or that's on what's looked at.
     fn higher_stack(&self, ingot: Block, Target { pos, front }: Target) -> Option<(IVec3, Block)> {
         let (metal, _) = ingot.ingots()?;
-        [pos, front].into_iter().find_map(|p| {
+        // What's buried has to be dug out first.
+        [pos, front].into_iter().filter(|&p| self.world.buried(p) < 8).find_map(|p| {
             let stack = self.world.at(p).filter(|b| b.ingots().is_some_and(|(of, _)| of == metal))?;
             Some((p, stack.with_another_ingot()?))
         })
