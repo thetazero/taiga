@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use taiga_sim::animals::Kind;
 use taiga_sim::character::type_name;
 use taiga_sim::climate::{DAYS_IN_YEAR, time_of, year_and_day};
+use taiga_sim::regions::real::number;
 use taiga_sim::save::Schematic;
 use taiga_sim::signs::{LETTERS, ROWS, type_on};
 use taiga_sim::torus::near;
@@ -113,6 +114,8 @@ enum Command {
         young: bool,
         name: String,
     },
+    /// As many as are missing in the whole world of what a new one has.
+    Wild(Kind),
     /// The year and the day in it, as the game shows them, and the hour, if that's to change too.
     Date(u32, u32, Option<f64>),
 }
@@ -184,6 +187,14 @@ fn item(name: &str) -> Result<Item, String> {
 fn tamable(name: &str) -> Result<Kind, String> {
     let is = |kind: &Kind| kind.is_tamable() && kind.name() == name;
     Kind::ALL.into_iter().find(is).ok_or_else(|| format!("there's no animal called {name:?} that gets tame"))
+}
+
+fn wild(name: &str) -> Result<Kind, String> {
+    let is = |kind: &Kind| number(*kind).is_some() && kind.name() == name;
+    Kind::ALL
+        .into_iter()
+        .find(is)
+        .ok_or_else(|| format!("there's no animal called {name:?} that lives all over the world"))
 }
 
 fn hour(s: &str) -> Result<f64, String> {
@@ -329,6 +340,7 @@ impl Command {
                 }
                 Self::Tame { at: place(at)?, kind, young, name: called }
             }
+            "wild" => Self::Wild(wild(rest)?),
             "date" => {
                 let (date, at) = word(rest);
                 let [year, day] = numbers(date)?;
@@ -575,6 +587,10 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
                 sim.give_name(i, &name);
             }
         }
+        Command::Wild(kind) => {
+            let [before, now] = sim.fill_up(kind).ok_or("those aren't counted")?;
+            println!("{} on land that isn't loaded: {before:.0} before, {now:.0} now", kind.name());
+        }
         Command::Date(year, day, hour) => {
             let mut save = sim.save();
             save.set_time(time_of(year, day, hour.unwrap_or(sim.hour().into())));
@@ -721,6 +737,8 @@ mod tests {
         let young = Command::Tame { at, kind: Kind::Deer, young: true, name: String::new() };
         assert_eq!(line("tame 1,0,-2 young deer # a fawn"), young);
         assert!(Command::parse("tame 1,0,-2 bear").is_err(), "bears don't get tame");
+        assert_eq!(line("wild great tit # as many as in a new world"), Command::Wild(Kind::GreatTit));
+        assert!(Command::parse("wild ice dragon").is_err(), "those come with their lairs");
         assert_eq!(Command::parse("  # nothing"), Ok(None));
         for wrong in ["write 0,0,0 a | b | c | d | e", "write 0,0,0 Привет"] {
             assert!(Command::parse(wrong).is_err(), "{wrong}");

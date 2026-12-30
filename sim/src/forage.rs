@@ -45,8 +45,8 @@ pub(crate) struct Eaten {
 }
 
 /// How far off animals find something to eat, in blocks, and up or down.
-const FINDS: f32 = 8.0;
-const FINDS_UP: f32 = 2.5;
+pub(crate) const FINDS: f32 = 8.0;
+pub(crate) const FINDS_UP: f32 = 2.5;
 /// The same for berries and those that like them best, and for honey.
 pub(crate) const FINDS_BERRIES: f32 = 22.0;
 pub(crate) const FINDS_BERRIES_UP: f32 = 5.0;
@@ -705,7 +705,8 @@ mod tests {
         sim.world.note_cones(p, Block::PineCones);
         assert_eq!(sim.world.cones_near(center(top), 0.0).len(), 1);
         let mut bear = Animal::at(Kind::Bear, center(top));
-        (bear.food, bear.on_ground) = (0.5, true);
+        // Not so hungry that it wonders whether it's stuck.
+        (bear.food, bear.on_ground) = (0.8, true);
         let mut looks = |bear: &mut Animal| {
             sim.animals.looks.set(0);
             assert_eq!(sim.find_meal(bear), None);
@@ -869,6 +870,34 @@ mod tests {
         let meal = Some((shrub, Meal::Plant));
         assert_eq!(finds(&mut deer, usize::MAX, 0), None);
         assert_eq!(finds(&mut deer, 0, 1), meal);
+    }
+
+    #[test]
+    fn a_hare_goes_on_with_what_it_ate_from_without_looking_around_but_not_from_below() {
+        let mut sim = made::sim(1, 1);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let shrub = top + IVec3::X * 3;
+        let growth = Growth { p: shrub, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants = [(ChunkPos::of_block(top.x, top.z), vec![growth])].into_iter().collect();
+        sim.world.set(shrub, Block::Shrub);
+        let mut hare = Animal::at(Kind::Hare, center(top));
+        hare.food = 0.1;
+        let meal = Some((shrub, Meal::Plant));
+        assert_eq!(sim.find_meal(&mut hare), meal);
+        // It's there, and has just swallowed. Nobody may look for a way in this tick.
+        sim.animals.looks.set(usize::MAX);
+        let goes_on = |sim: &Sim, off: Vec3| {
+            let mut hare = hare.clone();
+            hare.pos = center(shrub) + off;
+            hare.finish_meal(0);
+            sim.find_meal(&mut hare)
+        };
+        assert_eq!(goes_on(&sim, Vec3::NEG_X * 0.7), meal);
+        assert_eq!(goes_on(&sim, Vec3::NEG_X * 2.0), None, "it's too far off");
+        (1..=2).for_each(|down| sim.world.set(shrub - IVec3::new(1, down, 0), Block::Air));
+        assert_eq!(goes_on(&sim, Vec3::new(-0.7, -2.0, 0.0)), None, "it's too far down");
+        sim.world.set(shrub, Block::Air);
+        assert_eq!(goes_on(&sim, Vec3::NEG_X * 0.7), None, "it's gone");
     }
 
     #[test]

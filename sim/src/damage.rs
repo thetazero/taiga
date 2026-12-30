@@ -1,7 +1,9 @@
 //! Whatever hurts someone, whoever they are: weapons, teeth, falling blocks, fire and so on find a `Victim`, and do it
 //! `Harm`. None of them has a rule of its own for whom it can hurt. Only cold and hunger work differently for each kind.
 
-use crate::animals::{Animal, Biter, KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_OWL, KILLED_BY_WOLVES, Kind, is_clear};
+use crate::animals::{
+    Animal, Biter, KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_MOOSE, KILLED_BY_OWL, KILLED_BY_WOLVES, Kind, is_clear,
+};
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::chat::{animal_died, called, with_killer};
 use crate::dragons::KILLED_BY_DRAGON;
@@ -53,7 +55,7 @@ pub(crate) enum By {
 }
 
 impl By {
-    fn who(&self) -> Option<Who> {
+    pub(crate) fn who(&self) -> Option<Who> {
         match self {
             Self::Accident(_) => None,
             Self::Player(id) => Some(Who::Player(*id)),
@@ -70,6 +72,7 @@ impl By {
             Self::Animal(biter) => match biter.kind {
                 Kind::Bear => KILLED_BY_BEAR,
                 Kind::Beetle => KILLED_BY_BEETLE,
+                Kind::Moose => KILLED_BY_MOOSE,
                 Kind::Eagle => KILLED_BY_EAGLE,
                 Kind::Owl => KILLED_BY_OWL,
                 Kind::CaveSpider => KILLED_BY_SPIDER,
@@ -252,8 +255,8 @@ impl Sim {
             }
         }
         self.player.velocity += harm.push;
-        let sound = match harm.by {
-            By::Animal(ref biter) if biter.kind != Kind::Skeleton => Sound::Bite,
+        let sound = match &harm.by {
+            By::Animal(biter) => biter.sound(),
             _ => Sound::Strike,
         };
         self.make_noise(sound, self.player.pos + Vec3::Y);
@@ -262,9 +265,10 @@ impl Sim {
     /// Hurt an animal that's alive.
     pub(crate) fn wound(&mut self, animal: &mut Animal, harm: &Harm) {
         animal.health -= harm.amount;
-        let (was_tame, was_kept) = (animal.life.tame, animal.life.is_kept());
+        let was_kept = animal.life.is_kept();
         if let Some(from) = harm.from {
             animal.blame(harm.by.who(), from);
+            animal.resent(harm);
         }
         if animal.is_dead() {
             if let By::Player(id) = harm.by {
@@ -279,14 +283,11 @@ impl Sim {
         if was_kept && !animal.life.is_kept() {
             self.animals.ecology.tally.note(animal.kind, Why::Strayed);
         }
-        if was_tame && !animal.life.tame {
-            self.shed_saddle(animal);
-        }
         animal.velocity += harm.push * budges(animal);
         let sound = match &harm.by {
             // Spiders don't mind it from each other, or each meal would rouse them.
             By::Animal(biter) if biter.kind == Kind::CaveSpider => Some(Sound::Eat),
-            By::Animal(biter) if biter.kind != Kind::Skeleton => Some(Sound::Bite),
+            By::Animal(biter) => Some(biter.sound()),
             _ => (harm.damage == Damage::Physical).then_some(Sound::Strike),
         };
         let at = animal.middle();
@@ -295,7 +296,7 @@ impl Sim {
     }
 
     /// Count an animal that just died, and have everyone told, if it was tame. Of one that a player killed, only if it has a
-    /// name: it's wild from their first blow, and many are kept to be eaten.
+    /// name: many are kept to be eaten.
     pub(crate) fn note_death(&mut self, animal: &Animal, why: Why) {
         self.animals.ecology.tally.note_death(animal, why);
         let (death, killer) = match (why, &animal.died_of) {
@@ -306,7 +307,8 @@ impl Sim {
             _ => return,
         };
         let name = self.names.get(&animal.life.id).map(String::as_str);
-        if animal.life.tame || death == KILLED_BY_PLAYER && name.is_some() {
+        let is_told = if death == KILLED_BY_PLAYER { name.is_some() } else { true };
+        if animal.life.tame && is_told {
             self.to_say.push(animal_died(name, animal.kind, death, killer));
         }
     }

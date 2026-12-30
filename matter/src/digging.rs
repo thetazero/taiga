@@ -55,6 +55,7 @@ pub fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
         _ if block == Block::RockSalt || block.is_sturdy_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
         Block::Glass | Block::PaleLantern | Block::BoneHeap => (0.6, None),
+        _ if block.ingots().is_some() => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
@@ -164,6 +165,7 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
         Block::IronNugget => vec![(Item::Nugget(Metal::Iron), 1)],
         _ if let Some(item) = block.lone() => vec![(item, 1)],
+        _ if let Some((metal, count)) = block.ingots() => vec![(Item::Ingot(metal), count.into())],
         _ => vec![(Item::Block(block.as_carried().upright()), 1)],
     }
 }
@@ -184,6 +186,7 @@ impl Block {
                 return ICE;
             }
             _ if let Some(item) = self.lone() => return item,
+            _ if let Some((metal, _)) = self.ingots() => return Item::Ingot(metal),
             Block::ReedsTop => Block::Reeds,
             _ if self.is_tall_grass() || self.snowy_grass().is_some() => Block::TallGrass3,
             _ if self.is_snow() && self != Block::PackedSnow => Block::Snow1,

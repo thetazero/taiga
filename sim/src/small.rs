@@ -53,6 +53,9 @@ impl Sim {
             if block.is_small_bed() {
                 self.lose_eggs(p);
             }
+            if block.is_ripe_crop() {
+                self.use_up_bone(p);
+            }
             let given = combs.map_or_else(|| all_drops(block, p, self.ticks), |combs| out_of_combs(combs).into());
             for (item, count) in given {
                 self.drop_item(item, Batch { rot: 0.0, count }, p.as_vec3() + 0.5);
@@ -91,6 +94,19 @@ mod tests {
         let fire = Block::of_fire(100.0);
         for built in [SteelRails, fire, Rug] {
             assert_eq!(broken(built, Water), [built]);
+        }
+    }
+
+    #[test]
+    fn a_ripe_crop_that_is_washed_away_uses_up_the_bone_too() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        for (crop, left) in [(Block::Barley3, Block::FertileSoil), (Block::RipeBarley, Block::Soil)] {
+            sim.world.set(p - IVec3::Y, Block::FertileSoil);
+            sim.world.set(p, crop);
+            sim.world.set(p, Block::Water);
+            sim.drop_broken();
+            assert_eq!(sim.world.at(p - IVec3::Y), Some(left), "{crop:?}");
         }
     }
 

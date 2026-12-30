@@ -169,8 +169,8 @@ impl Material {
             | Block::StoneCrate
             | Block::IronBoundCrate => Material::Stone,
             _ if block.forge_door().is_some() => Material::Stone,
-            // It rings, if not quite like that.
-            _ if block.in_engine() => Material::Stone,
+            // They ring, if not quite like that.
+            _ if block.ingots().is_some() || block.in_engine() => Material::Stone,
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
             _ if block.is_thatch() => Material::Grass,
             _ if block.is_planks() || block.is_shingles() => Material::Wood,

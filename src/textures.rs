@@ -222,6 +222,10 @@ layers! {
     DarkSoil,
     FrozenSoil,
     FrozenDarkSoil,
+    FertileSoil,
+    FertileDarkSoil,
+    FrozenFertileSoil,
+    FrozenFertileDarkSoil,
     Sand,
     SandyLichenTop,
     SandyLichenSide,
@@ -229,6 +233,10 @@ layers! {
     Earthenware,
     CastSide,
     RetortSide,
+    /// Smooth, unlike metal that was hammered.
+    CopperIngot,
+    IronIngot,
+    SteelIngot,
     /// The side of a forge's door that's away from the fire.
     ForgeDoorFront,
     Wax,
@@ -478,6 +486,11 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         Block::Rug => RugFur,
         _ if block.is_antlers() || block == Block::BoneHeap => Antler,
+        _ if let Some((metal, _)) = block.ingots() => match metal {
+            Metal::Copper => CopperIngot,
+            Metal::Iron => IronIngot,
+            _ => SteelIngot,
+        },
         // As in its mouth.
         _ if block.is_tooth() => DragonBelly,
         _ if block.turner().is_some() => SpruceBark,
@@ -539,6 +552,10 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::DarkSoil => pick(DarkSoil, DarkEarth, DarkEarth),
         Block::FrozenSoil => pick(FrozenSoil, Dirt, Dirt),
         Block::FrozenDarkSoil => pick(FrozenDarkSoil, DarkEarth, DarkEarth),
+        Block::FertileSoil => pick(FertileSoil, Dirt, Dirt),
+        Block::FertileDarkSoil => pick(FertileDarkSoil, DarkEarth, DarkEarth),
+        Block::FrozenFertileSoil => pick(FrozenFertileSoil, Dirt, Dirt),
+        Block::FrozenFertileDarkSoil => pick(FrozenFertileDarkSoil, DarkEarth, DarkEarth),
         Block::Barley1 => Barley1,
         Block::Barley2 => Barley2,
         Block::Barley3 => Barley3,
@@ -2084,6 +2101,12 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         d if d as i32 % 2 == 0 => rough(wood, 0.06),
         _ => shade(rough(wood, 0.06), 0.84),
     };
+    // Bits of bone in tilled soil, one or two pixels long.
+    let with_bone = |soil: Layer| {
+        let [r, g, b, _] = pixel(soil, x, y);
+        let is_bit = |x: i32| hash01(seed + 5, x, y) < 0.05;
+        if is_bit(x) || is_bit(x - 1) && hash01(seed + 6, x, y) < 0.5 { rough([222, 216, 200], 0.1) } else { [r, g, b] }
+    };
     let leaves = |color, holes: f32| if fine < holes { None } else { Some(rough(color, 0.35)) };
 
     if let Some((stage, bottom)) = tall_grass(layer) {
@@ -2308,6 +2331,10 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         DarkSoil => shade(rough([46, 34, 28], 0.16), if y % 4 < 2 { 0.75 } else { 1.05 }),
         FrozenSoil => frosted([104, 88, 78]),
         FrozenDarkSoil => frosted([70, 64, 64]),
+        FertileSoil => with_bone(Soil),
+        FertileDarkSoil => with_bone(DarkSoil),
+        FrozenFertileSoil => with_bone(FrozenSoil),
+        FrozenFertileDarkSoil => with_bone(FrozenDarkSoil),
         LushGrassTop => rough([54, 82, 40], 0.22),
         LushGrassSide => over(dark_earth(), LushGrassTop),
         Sand => {
@@ -2512,6 +2539,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             }
         }
         Copper => rough(metal_colors(Metal::Copper)[1], 0.08),
+        CopperIngot => rough(metal_colors(Metal::Copper)[2], 0.05),
+        IronIngot => rough(metal_colors(Metal::Iron)[2], 0.05),
+        SteelIngot => rough(metal_colors(Metal::Steel)[2], 0.05),
         Iron => rough(metal_colors(Metal::Iron)[1], 0.08),
         Steel => rough(metal_colors(Metal::Steel)[1], 0.08),
         Titanium => rough(metal_colors(Metal::Titanium)[1], 0.08),
