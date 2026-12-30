@@ -121,9 +121,11 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Crate
         | Block::Chest
         | Block::StoneChest
+        | Block::IronBoundChest
         | Block::OldChest
         | Block::ForemansChest
-        | Block::StoneCrate => {
+        | Block::StoneCrate
+        | Block::IronBoundCrate => {
             vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))]
         }
         Block::SpiderEggs => spider_eggs(at),

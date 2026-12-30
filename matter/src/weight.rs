@@ -49,9 +49,11 @@ impl Block {
                 | Crate
                 | Chest
                 | StoneChest
+                | IronBoundChest
                 | OldChest
                 | ForemansChest
                 | StoneCrate
+                | IronBoundCrate
                 | Bellows
                 | Rack
                 | OpenGate

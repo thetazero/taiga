@@ -164,9 +164,11 @@ impl Material {
             | Block::PaleLantern
             | Block::Retort
             | Block::StoneChest
+            | Block::IronBoundChest
             | Block::OldChest
             | Block::ForemansChest
-            | Block::StoneCrate => Material::Stone,
+            | Block::StoneCrate
+            | Block::IronBoundCrate => Material::Stone,
             _ if block.forge_door().is_some() => Material::Stone,
             // They ring, if not quite like that.
             _ if block.ingots().is_some() || block.in_engine() => Material::Stone,

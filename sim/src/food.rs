@@ -260,7 +260,7 @@ impl Sim {
     /// Some food in a crate or on a rack that rats can get at.
     pub(crate) fn stored_feeds_rats(&self, p: IVec3) -> Option<Item> {
         let food = self.crates.get(&p).map(|s| s.item).filter(|item| item.keeps().is_some())?;
-        (!self.world.at(p).is_some_and(Block::is_stone_store)).then_some(food)
+        (!self.world.at(p).is_some_and(Block::is_sturdy_store)).then_some(food)
     }
 
     /// What's in a crate or on a rack, or some food in a chest on a sled: what `lose_stored` removes a piece of.
@@ -363,7 +363,10 @@ mod tests {
     #[test]
     fn a_stone_crate_holds_a_fifth_more_than_a_wooden_one_and_a_rack_little() {
         let planks = Item::Block(Block::Planks);
-        assert_eq!([Block::Crate, Block::StoneCrate].map(|b| stored(b, &[(planks, 100)]).1), [40, 48]);
+        assert_eq!(
+            [Block::Crate, Block::StoneCrate, Block::IronBoundCrate].map(|b| stored(b, &[(planks, 100)]).1),
+            [40, 48, 60]
+        );
         assert_eq!(stored(Block::Rack, &[(RAW, RACK_HOLDS + 3)]), (RAW, RACK_HOLDS));
     }
 
