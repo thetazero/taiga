@@ -436,7 +436,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::ClayBricks => ClayBricks,
         Block::StoneBricks => StoneBricks,
         Block::CrackedStoneBricks => CrackedStoneBricks,
-        _ if block.is_iron_bound() => DeadPlanks,
+        Block::OldChest => DeadPlanks,
         Block::Glass => Glass,
         Block::Bellows => pick(Planks, Bellows, Planks),
         _ if block.in_engine() => Steel,

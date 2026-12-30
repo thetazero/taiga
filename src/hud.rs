@@ -1133,7 +1133,7 @@ mod tests {
         assert_eq!(fills(Item::RoastTurnip).as_deref(), Some("840 kcal"));
         assert_eq!(fills(Item::Stick), None);
         assert_eq!(fills(Item::Block(Block::IronBoundChest)).as_deref(), Some("holds 15"));
-        assert_eq!(title(Block::IronBoundChest), "Iron-bound chest");
+        assert_eq!(title(Block::IronBoundChest), "Spruce iron-bound chest");
         assert_eq!((filled(7.51, 15.0), filled(15.0, 15.0).1), (("7.5 / 15".into(), GRAY), RED));
     }
 

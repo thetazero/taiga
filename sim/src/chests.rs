@@ -132,7 +132,7 @@ impl Sim {
         for (item, count) in table.roll(&mut Random(start)) {
             chest.items.add(item, count);
         }
-        self.world.set(p, Block::IronBoundChest);
+        self.world.set(p, Block::DeadIronBoundChest);
         self.put_chest(p, chest);
     }
 
@@ -235,7 +235,7 @@ mod tests {
         [&mut sim, &mut other].into_iter().for_each(|sim| sim.unseal(AT));
         let found = holds(&sim, AT);
         assert!(found.iter().any(|s| s.0 == Item::WeakPotion) && found.len() > 1, "{found:?}");
-        assert_eq!((sim.world.at(AT), &holds(&other, AT)), (Some(Block::IronBoundChest), &found));
+        assert_eq!((sim.world.at(AT), &holds(&other, AT)), (Some(Block::DeadIronBoundChest), &found));
         sim.chests.remove(&AT);
         sim.unseal(AT);
         assert!(holds(&sim, AT).is_empty());

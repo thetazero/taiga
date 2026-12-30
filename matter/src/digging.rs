@@ -20,18 +20,8 @@ impl Block {
     pub fn tier(self) -> Tier {
         use Block::*;
         let is_stone = self.is_stone()
-            || matches!(
-                self.whole(),
-                StoneBricks
-                    | CrackedStoneBricks
-                    | StoneWall
-                    | StoneChest
-                    | IronBoundChest
-                    | OldChest
-                    | StoneCrate
-                    | IronBoundCrate
-                    | Mill
-            )
+            || matches!(self.whole(), StoneBricks | CrackedStoneBricks | StoneWall | StoneChest | StoneCrate | Mill)
+            || self.is_iron_bound()
             || self.is_ore()
             || self.is_spring()
             || self.in_engine();
