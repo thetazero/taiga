@@ -26,6 +26,8 @@ pub(crate) struct Crossing {
     pub knows: bool,
     /// How many areas it looked at.
     pub looked: usize,
+    /// All that it gets to, if it `knows` that there's no way.
+    pub shut: Vec<Key>,
 }
 
 /// How far, in blocks, it is between two boxes.
@@ -99,7 +101,8 @@ impl World {
         let before = |key: &Key| reached[key].from;
         let mut way: Vec<_> = std::iter::successors(Some(end.unwrap_or(best.1)), before).collect();
         way.reverse();
-        Crossing { way, arrives: end.is_some(), knows: end.is_some() || looked < most, looked }
+        let shut = if end.is_none() && looked < most { reached.keys().copied().collect() } else { Vec::new() };
+        Crossing { way, arrives: end.is_some(), knows: end.is_some() || looked < most, looked, shut }
     }
 
     /// Whether nothing leads from an area to any of some others, and how many it looked at to tell: it looks back from those,
@@ -155,21 +158,24 @@ impl World {
     }
 
     /// Which of some areas are shut in: no way leads from them to where loaded land ends, nor to one from where it does. It
-    /// looks at so many for each, and if there are more, it can't tell, so that one isn't. Also returns how many it looked at.
+    /// looks at so many in all, and those that it can't tell of by then aren't. Also returns how many it looked at.
     pub(crate) fn shut_in(&self, gait: &Gait, all: impl Iterator<Item = Key>, most: usize) -> (HashSet<Key>, usize) {
         let (mut shut, mut open, mut looked) = (HashSet::default(), HashSet::default(), 0);
         for start in all {
+            if looked >= most {
+                break;
+            }
             if shut.contains(&start) || open.contains(&start) {
                 continue;
             }
             let is_goal = |key: Key, area: &Area| open.contains(&key) || self.is_edge(key, area);
-            let crossing = self.cross(gait, start, is_goal, |_, _| 0.0, most);
+            let crossing = self.cross(gait, start, is_goal, |_, _| 0.0, most - looked);
             looked += crossing.looked;
             if crossing.arrives || !crossing.knows {
                 open.extend(crossing.way);
-                open.insert(start);
             } else {
-                shut.insert(start);
+                // From any of those, a way out would be one from here too.
+                shut.extend(crossing.shut);
             }
         }
         (shut, looked)

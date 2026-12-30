@@ -25,6 +25,8 @@ const MOVES_ON: f32 = 0.25;
 /// A herd that got no nearer to where it goes by so many blocks, in so many seconds, goes around.
 const GAINS: f32 = 5.0;
 const HELD_UP: f32 = 40.0;
+/// After how many seconds those that were stuck see again whether they get away.
+const TRIES_AGAIN: f32 = 300.0;
 /// How near the edge of loaded land one leaves it, in blocks, if its herd goes on there.
 const EDGE: f32 = 8.0;
 /// From how far off one hears its herd's warning.
@@ -304,6 +306,7 @@ impl Sim {
         let Some(new) = regions.settle(tag, stuck.len() as u32, goes_on, middle.xz()) else { return true };
         let its = self.animals.all.iter_mut().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
         its.filter(|a| stuck.contains_key(&a.tag)).for_each(|a| a.herd = Some(new));
+        self.animals.settled.insert(new, self.ticks);
         goes_on
     }
 
@@ -314,9 +317,13 @@ impl Sim {
         if self.animals.are_aside() {
             return;
         }
+        let ticks = self.ticks;
+        let is_new = |since: u32| ticks.checked_sub(since).is_some_and(|t| (t as f32) < TRIES_AGAIN * crate::TICK_RATE);
+        self.animals.settled.retain(|_, since| is_new(*since));
         let mut herds: HashMap<u32, Hunger> = HashMap::default();
         for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
-            if let Some(tag) = animal.herd {
+            // Those that are stuck live where they are.
+            if let Some(tag) = animal.herd.filter(|tag| !self.animals.settled.contains_key(tag)) {
                 let herd = herds.entry(tag).or_default();
                 herd.all += 1;
                 herd.find_nothing += u32::from(animal.finds_nothing);
@@ -646,6 +653,9 @@ mod tests {
                 sim.animals.all[i].pos += Vec3::Y * 12.0;
             }
             let goes_on = sim.part_from_stuck(tag);
+            // However hungry they are, they aren't sent off again at once.
+            sim.animals.all.iter_mut().for_each(|a| (a.food, a.finds_nothing) = (0.1, true));
+            sim.move_herds_on();
             let herds = &sim.populations.regions().unwrap().herds;
             let parts = herds.iter().map(|h| (of(&sim, h.tag).len(), sim.is_leaving(h.tag)));
             (goes_on, parts.collect::<Vec<_>>())

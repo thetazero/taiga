@@ -308,8 +308,7 @@ impl Regions {
         // If its own way leads to one, it only goes on along that.
         let ahead = (along + 1..route.len()).find(|&n| !self.loaded.contains_key(&(route[n] as usize)));
         let way = if ahead.is_none() { self.way_south(kind, route[*along]) } else { None };
-        // Those of it that are numbers go too.
-        self.size_herds();
+        let was = self.herds[i].at();
         let herd = &mut self.herds[i];
         match (ahead, way) {
             (Some(ahead), _) => herd.along = ahead,
@@ -320,9 +319,18 @@ impl Regions {
             }
             (None, None) => return false,
         }
-        let spot = self.find_spot(kind, self.herds[i].at());
+        let at = self.herds[i].at();
+        // Those of it that are numbers go too: what's left of them there.
+        let others = self.herds.iter().filter(|h| h.kind == kind && h.tag != tag && h.at() == was);
+        let (size, others) = (self.herds[i].size, others.map(|h| h.size).sum::<f32>());
+        let its = if size > 0.0 { self.all[was].count(kind) * size / (size + others) } else { 0.0 };
+        self.herds[i].size = its;
+        for (region, more) in [(was, -its), (at, its)] {
+            let count = self.all[region].count(kind) + more;
+            self.all[region].set_count(kind, count.max(0.0));
+        }
+        let spot = self.find_spot(kind, at);
         self.herds[i].from = std::mem::replace(&mut self.herds[i].spot, spot);
-        self.count_herds();
         true
     }
 
@@ -835,6 +843,18 @@ mod tests {
         assert!(!world.go_south(tag) && world.herds[0].at() == 1900);
         world.add_herd(SHEEP, 0, 10.0);
         assert!(!world.go_south(world.herds[1].tag), "sheep stay in their mountains");
+    }
+
+    #[test]
+    fn a_herd_that_goes_south_takes_nothing_from_others() {
+        let mut world = strip(10.0);
+        // One that's a number too, and one that's all real, and wasn't counted yet as the world was just loaded.
+        world.add_herd(DEER, 0, 20.0);
+        world.add_herd(DEER, 0, 0.0);
+        world.all[0].set_count(DEER, 30.0);
+        assert!(world.go_south(world.herds[0].tag));
+        assert_eq!(world.herds.iter().map(|h| h.size).collect::<Vec<_>>(), [10.0, 20.0, 0.0]);
+        assert_eq!([0, world.herds[0].at()].map(|region| world.all[region].count(DEER)), [20.0, 10.0]);
     }
 
     #[test]
