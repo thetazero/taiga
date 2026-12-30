@@ -993,10 +993,14 @@ fn hotbar(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: Option<&Ope
     }
 }
 
-/// The name of a block, as over a list of what's in it.
+/// What a chest or a crate is of, as over a list of what's in it. Which wood isn't said, as it changes nothing.
 fn title(block: Block) -> String {
-    let (first, rest) = block.name().split_at(1);
-    first.to_uppercase() + rest
+    let of = match block {
+        _ if block.is_iron_bound() => "Iron-bound",
+        _ if block.is_sturdy_store() => "Stone",
+        _ => "Wooden",
+    };
+    format!("{of} {}", if block.is_chest() { "chest" } else { "crate" })
 }
 
 /// How much of the weight that fits in something is in it, like `7.5 / 15`, which is red once it's full.
@@ -1133,7 +1137,8 @@ mod tests {
         assert_eq!(fills(Item::RoastTurnip).as_deref(), Some("840 kcal"));
         assert_eq!(fills(Item::Stick), None);
         assert_eq!(fills(Item::Block(Block::IronBoundChest)).as_deref(), Some("holds 15"));
-        assert_eq!(title(Block::IronBoundChest), "Spruce iron-bound chest");
+        let titles = [Block::DeadIronBoundChest, Block::StoneCrate, Block::PineChest].map(title);
+        assert_eq!(titles, ["Iron-bound chest", "Stone crate", "Wooden chest"]);
         assert_eq!((filled(7.51, 15.0), filled(15.0, 15.0).1), (("7.5 / 15".into(), GRAY), RED));
     }
 
