@@ -70,6 +70,8 @@ pub struct Hands {
     pub(crate) until_next_use: f32,
     /// What the other button is for.
     pub(crate) arm: Arm,
+    /// Seconds until a shield can be raised again, after it took a hit.
+    pub(crate) shield_rests: f32,
     /// The crate or rack that things are being taken from, for as long as the button is held.
     taking_from: Option<Holder>,
     /// Whether a sled or part of a boat was taken, or what's on one, for as long as the button is held.
@@ -139,6 +141,11 @@ impl Hands {
         self.arm.draw(t)
     }
 
+    /// How far a shield is held up, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
+    pub fn guard(&self, t: f32) -> f32 {
+        self.arm.guard.up(t)
+    }
+
     /// How far a hand is raised to the mouth, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
     pub fn at_mouth(&self, t: f32) -> f32 {
         let [from, to] = self.at_mouth;
@@ -157,9 +164,10 @@ impl Hands {
         self.arm.takes_aim()
     }
 
-    /// Don't throw or shoot after all.
+    /// Don't throw or shoot after all, nor hold up a shield.
     pub fn lower(&mut self) {
         self.arm.lower();
+        self.arm.guard.let_go();
     }
 
     fn stop_digging(&mut self) {
@@ -287,6 +295,8 @@ enum Click {
     Eat(Item),
     ThrowAway(Item),
     PutOn(Item),
+    /// Hold up a shield: see `shields`.
+    Guard,
     Salt,
     Till(Item, IVec3),
     Sow(Item, IVec3, Sown),
@@ -308,6 +318,8 @@ pub struct Did {
     /// The cell that they're through with digging something out of.
     pub(crate) dug: Option<IVec3>,
     pub(crate) used: Option<Use>,
+    /// Whether the button holds up a shield. What it would do instead may be elsewhere by now.
+    pub(crate) guards: bool,
 }
 
 /// The chunks that something done in a cell may change something in: a bed is two blocks long.
@@ -535,6 +547,7 @@ impl Sim {
             self.hands.stop_digging();
             self.hands.needs = None;
             self.hands.arm.keep_swinging(false);
+            self.hands.arm.guard.put_down(input.use_held);
             return;
         }
         // Or it would keep them from hitting with what they hold by now.
@@ -548,6 +561,7 @@ impl Sim {
             self.hands.stop_digging();
             self.hands.needs = None;
             self.hands.arm.keep_swinging(false);
+            self.hands.arm.guard.put_down(input.use_held);
             if pressed {
                 self.pull_line();
             }
@@ -555,7 +569,7 @@ impl Sim {
         }
         let target = self.target();
         self.hands.until_dig_sound -= TICK;
-        let Moved { aims, digs: dig, victim, blow } = self.move_arm(input);
+        let Moved { aims, digs: dig, victim, blow } = self.move_arm(input, self.told_uses.then_some(did.guards));
         self.hands.lifted &= input.dig;
         // What the player's client says goes, as that's what they saw.
         if !self.told_uses {
@@ -617,7 +631,7 @@ impl Sim {
             return;
         }
         let again = input.use_held && self.hands.until_next_use <= 0.0 && !self.hands.pressed_to_eat;
-        if pressed || again {
+        if (pressed || again) && !self.hands.arm.guard.holds() {
             self.hands.until_next_use = PLACE_INTERVAL;
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
@@ -1001,8 +1015,11 @@ impl Sim {
     /// The first of these that there is comes first.
     fn click(&self, target: Option<Target>, pressed: bool) -> Option<Click> {
         // Any click only pulls that out, and only holds on to a face. See `use_hands`.
-        if self.line.is_some() || self.player.is_on_face() {
+        if self.is_fishing() || self.player.is_on_face() {
             return None;
+        }
+        if self.hands.arm.guard.holds() && !pressed {
+            return Some(Click::Guard);
         }
         let flour_at_water = || self.inventory.held() == Some(Item::Flour) && self.looks_at_water();
         self.click_on_animal()
@@ -1024,6 +1041,11 @@ impl Sim {
         let (held, other) = (self.inventory.held()?, self.inventory.off_hand()?);
         let of_use = |item: Item| self.vitals.have_use_for(item);
         (held.is_eaten() && !of_use(held) && other.is_eaten() && of_use(other)).then_some(other)
+    }
+
+    /// Whether pressing the button now raises a shield.
+    pub(crate) fn clicks_shield(&self) -> bool {
+        self.click(self.target(), true) == Some(Click::Guard)
     }
 
     /// The sign that the button would write on now.
@@ -1084,6 +1106,7 @@ impl Sim {
     fn click_with(&self, item: Item, target: Option<Target>, pressed: bool) -> Option<Click> {
         Some(match item {
             _ if item.is_eaten() => Click::Eat(item),
+            _ if item.is_shield() => Click::Guard,
             _ if worn_in(item).is_some() => Click::PutOn(item),
             Item::Flour if self.looks_at_water() => Click::MakeDough,
             Item::Rotten => Click::ThrowAway(item),
@@ -1228,7 +1251,8 @@ impl Sim {
                 self.peel(pos);
                 self.hands.swing = Some(0.0);
             }
-            Click::Wait => {}
+            // The arm does that: see `move_shield`.
+            Click::Guard | Click::Wait => {}
         }
     }
 

@@ -112,6 +112,7 @@ mod seats;
 mod senses;
 pub mod server;
 pub mod shape;
+mod shields;
 pub mod signs;
 pub mod skeletons;
 mod skies;
@@ -775,6 +776,7 @@ impl Sim {
         self.player.load = self.inventory.load();
         self.player.skis = self.inventory.wears(Item::Skis);
         self.player.picks = self.inventory.climbing_picks().map(faces::speed);
+        self.player.guards = self.is_guarding();
     }
 
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.

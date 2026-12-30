@@ -50,6 +50,7 @@ pub mod reeds;
 pub mod saplings;
 pub mod shade;
 pub mod shape;
+pub mod shields;
 pub mod signs;
 pub mod small;
 pub mod spun;
