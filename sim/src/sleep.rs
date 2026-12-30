@@ -101,6 +101,7 @@ impl Sim {
         let Some(sleep) = &mut self.sleep else { return false };
         // So that a click to get up doesn't go right back to bed, and a later one works.
         self.hands.use_held = input.use_held;
+        self.hands.arm.guard.put_down(input.use_held);
         let moves = input.walk != Vec2::ZERO || input.jump || input.dig || input.use_held;
         if moves && !sleep.restless {
             self.sleep = None;
@@ -328,5 +329,30 @@ mod tests {
         }
         println!("{:.0} s of night in {:.1} s", sim.time - from, waited.as_secs_f32());
         println!("a tick: mean {mean:.2} ms, median {:.2}, 99% {:.2}, 99.9% {:.2}", part(0.5), part(0.99), part(0.999));
+    }
+
+    #[test]
+    fn a_button_that_was_down_as_they_woke_raises_no_shield_for_them_or_on_the_server() {
+        let holds = Input { use_held: true, ..Input::default() };
+        for is_client in [true, false] {
+            let mut sim = crate::made::sim(1, 1);
+            sim.inventory = crate::Inventory::default();
+            sim.inventory.add(crate::Item::Shield, 1);
+            sim.player.look_along(glam::Vec3::Y);
+            let (head, way) = (IVec3::ZERO, IVec3::X);
+            sim.sleep = Some(Sleep { head, way, time: 1.0, restless: false, health: 100.0 });
+            if is_client {
+                sim.arm_now(&holds);
+            } else {
+                assert!(!sim.sleeps_on(&holds));
+            }
+            sim.sleep = None;
+            (0..30).for_each(|_| sim.use_hands(&holds));
+            assert!(!sim.is_guarding());
+            // Until it's pressed again.
+            sim.use_hands(&Input::default());
+            (0..30).for_each(|_| sim.use_hands(&holds));
+            assert!(sim.is_guarding());
+        }
     }
 }

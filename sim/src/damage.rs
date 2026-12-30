@@ -91,6 +91,8 @@ pub(crate) struct Harm {
     pub by: By,
     /// Where it came from, which animals run from. None if that's nowhere.
     pub from: Option<Point>,
+    /// Which way it flew, if it did: whoever threw it may be elsewhere by the time that it hits.
+    pub flew: Option<Vec3>,
     /// How fast it shoves them, in blocks per second, if they aren't too heavy.
     pub push: Vec3,
 }
@@ -99,19 +101,30 @@ impl Harm {
     /// A weapon of a player, who's here, that hits this way.
     pub fn weapon(amount: f32, by: PlayerId, from: Point, direction: Vec3) -> Self {
         let push = direction.with_y(0.0).normalize_or_zero() * 5.0 + Vec3::Y * 3.0;
-        Self { damage: Damage::Physical, amount, by: By::Player(by), from: Some(from), push }
+        Self { damage: Damage::Physical, amount, by: By::Player(by), from: Some(from), flew: None, push }
     }
 
     /// Teeth hold on, so only other blows `push`, and only whom it fights: game isn't thrown out of its reach, whoever that is.
     pub fn bite(biter: Biter, push: Vec3) -> Self {
         let push = if biter.fights { push } else { Vec3::ZERO };
         let (amount, from) = (biter.hurts, Some(biter.at));
-        Self { damage: Damage::Physical, amount, by: By::Animal(biter), from, push }
+        Self { damage: Damage::Physical, amount, by: By::Animal(biter), from, flew: None, push }
     }
 
     /// What nobody did.
     pub fn accident(damage: Damage, amount: f32, death: &'static str, from: Option<Point>) -> Self {
-        Self { damage, amount, by: By::Accident(death), from, push: Vec3::ZERO }
+        Self { damage, amount, by: By::Accident(death), from, flew: None, push: Vec3::ZERO }
+    }
+
+    /// The same, but it flew there, this way.
+    pub fn flying(self, way: Vec3) -> Self {
+        Self { flew: Some(way), ..self }
+    }
+
+    /// Which way it comes from, for someone whose feet are there, as whoever hits them is known by their feet too. None if that's
+    /// nowhere.
+    pub fn comes_from(&self, feet: Point) -> Option<Vec3> {
+        self.flew.map(|way| -way).or_else(|| Some(self.from? - feet))
     }
 }
 
@@ -221,6 +234,11 @@ impl Sim {
 
     fn harm_player(&mut self, harm: &Harm) {
         if self.vitals.health <= 0.0 {
+            return;
+        }
+        // It still shoves them.
+        if self.block(harm) {
+            self.player.velocity += harm.push;
             return;
         }
         self.damage_player(harm.damage, harm.amount, harm.by.death(Some(self.id)));

@@ -3,7 +3,7 @@
 
 use crate::blows::{Blow, What};
 use crate::damage::Victim;
-use crate::{Drop, Noise, Sim, Sound, TICK};
+use crate::{Drop, Noise, Sim, Sound, TICK, shields};
 use glam::Vec3;
 
 /// Seconds for which a hit is known to be the player's own, and for which the server may still tell how it sounds.
@@ -38,7 +38,7 @@ impl Ahead {
         match blow.what {
             What::Strike => {
                 if let Some(victim) = sim.victim_in_reach() {
-                    let noise = self.strike(sim, victim);
+                    let noise = self.strike(sim, victim, None);
                     self.noises.extend(noise);
                 }
             }
@@ -52,15 +52,23 @@ impl Ahead {
         }
     }
 
-    /// Someone was hit. Returns how that sounds.
-    fn strike(&mut self, sim: &Sim, victim: Victim) -> Option<Noise> {
+    /// Someone was hit, by what flew this way if it did. Returns how that sounds.
+    fn strike(&mut self, sim: &Sim, victim: Victim, flew: Option<Vec3>) -> Option<Noise> {
         let at = match victim {
             Victim::Animal(i) => {
                 let animal = &sim.animals.all[i];
                 self.struck.push(Struck { tag: animal.tag(), since: 0.0 });
                 animal.middle()
             }
-            Victim::Player(id) => sim.someone(id)?.player.pos + Vec3::Y,
+            Victim::Player(id) => {
+                let who = sim.someone(id)?;
+                let feet = who.player.pos;
+                let from = flew.map_or_else(|| sim.player.pos - feet, |way| -way);
+                if shields::stops(&who, from) {
+                    return Some(Noise::new(shields::BLOCKED, feet + Vec3::Y, 1.0));
+                }
+                feet + Vec3::Y
+            }
         };
         Some(Noise::new(Sound::Strike, at, 1.0))
     }
@@ -93,7 +101,7 @@ impl Ahead {
                 if !drop.flying {
                     drop.step(&sim.world);
                 } else if let Some((victim, direction)) = sim.fly_on(drop, 0) {
-                    let noise = self.strike(sim, victim);
+                    let noise = self.strike(sim, victim, Some(direction));
                     sim.noises.extend(noise);
                     drop.bounce_off(direction);
                 }
@@ -135,5 +143,24 @@ mod tests {
             assert_eq!(sim.noises.len(), 1 + left);
             assert_eq!(sim.noises[0], far);
         }
+    }
+
+    #[test]
+    fn a_hit_on_a_shield_sounds_like_one() {
+        let sounds = |looks_at_them: bool| {
+            let mut sim = made::sim(1, 1);
+            let input = crate::Input { use_held: true, ..Default::default() };
+            sim.inventory = crate::Inventory::default();
+            sim.inventory.add(crate::Item::Shield, 1);
+            sim.player.look_along(if looks_at_them { Vec3::X } else { Vec3::NEG_X });
+            (0..30).for_each(|_| sim.use_hands(&input));
+            // Then it's the turn of someone who hits them.
+            let who = sim.id;
+            let mut hitter = crate::players::Person::new(crate::PlayerId(5), sim.player.pos + Vec3::X);
+            sim.trade(&mut hitter);
+            sim.others.push(hitter);
+            Ahead::default().strike(&sim, Victim::Player(who), None).map(|noise| noise.sound)
+        };
+        assert_eq!([true, false].map(sounds), [Some(shields::BLOCKED), Some(Sound::Strike)]);
     }
 }

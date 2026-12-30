@@ -112,6 +112,11 @@ pub fn needs(kind: Kind) -> f32 {
     number(kind).map_or(if kind == Kind::IceDragon { DRAGON_NEEDS } else { 0.0 }, of)
 }
 
+/// How many kcal one of a kind gets out of each in what it eats that isn't an animal.
+pub fn gets(kind: Kind) -> f32 {
+    number(kind).map_or(1.0, |k| KINDS[k].gets)
+}
+
 /// An animal, as it goes from being a number to being real, and back.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Head {

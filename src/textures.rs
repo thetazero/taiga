@@ -356,7 +356,7 @@ use Layer::*;
 const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * RUNNING.len() as u32;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools, armor and, but for steel, a nugget.
-const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 3) - 1) as u32;
+const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 4) - 1) as u32;
 pub const LAYER_COUNT: u32 = ICONS_FROM + ICONS.len() as u32;
 /// `corner` has 11 bits for them, and any GPU for desktops has room for as many.
 const _: () = assert!(LAYER_COUNT <= 1 << 11);
@@ -861,7 +861,7 @@ pub fn icon(item: Item) -> u16 {
             let i = Item::meats().position(|m| m == item).expect("it's one of them");
             return (MEATS_FROM as usize + i) as u16;
         }
-        Item::Tool(..) | Item::Armor(_) | Item::Nugget(_) | Item::Ingot(_) => {
+        Item::Tool(..) | Item::Armor(_) | Item::RimmedShield(_) | Item::Nugget(_) | Item::Ingot(_) => {
             let i = Item::metals().position(|m| m == item).expect("it's one of them");
             return (METALS_FROM as usize + i) as u16;
         }
@@ -1048,6 +1048,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
     // A sheaf of them.
     (Item::Reeds, [" m  m m ", " mM mM  ", "  tMtm  ", "  tott  ", "  EEEE  ", "  totM  ", " tMtto  ", " t ot t "]),
     (Item::Knife, KNIFE),
+    (Item::Shield, ["BBBBBBBB", "BMMbMMbB", "BMMbMMbB", "BMMBBMbB", "BMMBBMbB", "BMMbMMbB", " BMbMbB ", "  BBBB  "]),
     (
         Item::Block(Block::Antlers),
         ["t t  t t", "ttt  ttt", "tMt  tMt", "ttt  ttt", " tMttMt ", "  MccM  ", "   cc   ", ""],
@@ -1353,6 +1354,9 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Armor(_) => {
             ["SS    SS", "ASS  SSs", "AASSSSSs", " ASASSs ", " ASASSs ", " ssssss ", " ASSSSs ", "  ssss  "]
         }
+        Item::RimmedShield(_) => {
+            ["AAAAAAAS", "AMMbMMbS", "AMMbMMbS", "SMMASMbS", "SMMSsMbs", "SMMbMMbs", " SMbMbs ", "  SSss  "]
+        }
         Item::Ingot(_) => ["", "", "   AAAA ", "  AAAAAs", " AAAAAss", " SSSSSss", " SSSSSs ", ""],
         _ => ["", "", "   AS   ", "  ASSS  ", " SSSASs ", " SsSSSs ", "  sSss  ", ""],
     }
@@ -1371,7 +1375,12 @@ fn metal_colors(metal: Metal) -> [[u8; 3]; 3] {
 }
 
 fn metal_pixel(item: Item, x: i32, y: i32) -> [u8; 4] {
-    let (Item::Tool(_, metal) | Item::Armor(metal) | Item::Nugget(metal) | Item::Ingot(metal)) = item else {
+    let (Item::Tool(_, metal)
+    | Item::Armor(metal)
+    | Item::RimmedShield(metal)
+    | Item::Nugget(metal)
+    | Item::Ingot(metal)) = item
+    else {
         return [0; 4];
     };
     let letter = metal_sprite(item)[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');
