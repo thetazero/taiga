@@ -672,12 +672,13 @@ fn gather(rafts: &mut Vec<Raft>, geese: &[&Animal], aside: &[Animal], ids: &mut 
         let mut i = 0;
         while i < rafts.len() {
             let raft = &rafts[i];
-            // Those that go home again stay by themselves, and so do those that more of come down to.
-            let is_apart = |raft: &Raft| raft.outing.home.is_some() || raft.more_land == Some(ticks);
+            // Those that go home again only join others from there. None join those that more come down to.
+            let waits = |raft: &Raft| raft.more_land == Some(ticks);
             let meets = |other: &Raft| {
                 raft.fear.max(other.fear) <= 0.0
-                    && !is_apart(raft)
-                    && !is_apart(other)
+                    && raft.outing.home == other.outing.home
+                    && !waits(raft)
+                    && !waits(other)
                     && !is_up(raft)
                     && !is_up(other)
                     && raft.geese.len() + other.geese.len() <= MOST
@@ -843,7 +844,7 @@ impl Sim {
             if self.is_due(Job::FlockHeight) {
                 flock.cruise = self.flock_height(flock.lead.xz()) - HIGH + flock.high;
             }
-            if flock.goal.is_some() && self.ticks.is_multiple_of(6) {
+            if flock.goal.is_some() {
                 // Under it, and a bit ahead.
                 let tops = [0.0, 8.0, 16.0].into_iter().filter_map(|ahead| {
                     let at = (flock.lead.xz() + flock.heading * ahead).floor();
@@ -990,6 +991,11 @@ impl Sim {
                 let regions = self.populations.regions();
                 regions.zip(herd).is_none_or(|(regions, herd)| regions.left_behind(herd, to.xz()).is_none())
             };
+            if home.is_some_and(|home| !suits(home)) {
+                // Its herd has moved on from there, so it lives here now.
+                raft.outing.home = None;
+                continue;
+            }
             let goal = match home {
                 Some(home) => self.world.water_near(home.xz()).filter(|home| suits(*home)),
                 None => self.world.other_water(middle, suits),
@@ -1206,8 +1212,8 @@ mod tests {
             assert_eq!(rafts.iter().map(|r| r.geese.clone()).collect::<Vec<_>>(), [vec![1, 2], vec![3]]);
         }
         assert!(rafts.iter().all(|raft| raft.outing.home.is_some()), "they all know their home");
-        // Once nothing scares them any more, they meet again, if they don't fly home.
-        rafts.iter_mut().for_each(|raft| (raft.fear, raft.outing.home) = (0.0, None));
+        // Once nothing scares them any more, they meet again: they have the same home.
+        rafts.iter_mut().for_each(|raft| raft.fear = 0.0);
         gather(&mut rafts, &geese.iter().collect::<Vec<_>>(), &[], &mut 1, meets());
         assert_eq!(rafts.len(), 2, "not while they're in the air");
         geese.iter_mut().for_each(|goose| goose.flight = None);
@@ -1473,6 +1479,23 @@ mod tests {
         sim.fly_out();
         let outing = sim.animals.rafts[0].outing;
         assert!(sim.animals.flocks.is_empty() && outing.home == home && outing.thought.is_some());
+    }
+
+    #[test]
+    fn a_flock_whose_herd_moved_away_from_its_home_lives_where_it_is() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.time = YEAR + (1.0 + 19.9 / 24.0) * DAY;
+        let here = ChunkPos::containing(sim.player.pos.floor());
+        let mut regions = GOOD_LAND.clone();
+        let tag = regions.add_real_herd(Kind::Goose, here, 3);
+        sim.populations.set(regions, &sim.world.chunks);
+        let mut goose = Animal::at(Kind::Goose, sim.player.pos);
+        goose.herd = Some(tag);
+        sim.animals.all = vec![goose; 3];
+        gathered(&mut sim);
+        sim.animals.rafts[0].outing.home = Some(sim.player.pos + Vec3::Z * 1600.0);
+        sim.fly_out();
+        assert!(sim.animals.flocks.is_empty() && sim.animals.rafts[0].outing.home.is_none());
     }
 
     #[test]
