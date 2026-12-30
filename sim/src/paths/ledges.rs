@@ -82,6 +82,8 @@ impl Sim {
         if let Some((from, to)) = ledge.lowest_drop(world, &gait) {
             let mut off = route(from);
             off.points.push(to);
+            // Or it would count as there while it's still on the edge, over deep snow.
+            off.goal = Some(to);
             animal.route = Some(off);
         }
     }
@@ -190,9 +192,12 @@ mod tests {
     #[test]
     fn a_hungry_animal_gets_off_a_ledge_by_itself() {
         let mut stuck = Vec::new();
-        for kind in [Kind::Hare, Kind::Wolf, Kind::Moose, Kind::Bear] {
+        let kinds = [Kind::Hare, Kind::Wolf, Kind::Deer, Kind::Moose, Kind::Bear];
+        for (kind, snow) in kinds.into_iter().flat_map(|kind| [(kind, 0), (kind, 2)]) {
             let (mut sim, middle) = floor(1);
             lay(&mut sim, middle - IVec3::Y * 6, (-8..=8, -8..=8));
+            let below = (-8..=8).flat_map(|x| (-8..=8).map(move |z| middle + IVec3::new(x, -6, z)));
+            below.for_each(|p| (0..snow).for_each(|y| sim.world.put(p + IVec3::Y * y, Block::Snow)));
             let mut animal = hungry(kind, middle);
             let gets_off = (0..15 * TICK_RATE as u32).any(|_| {
                 sim.ticks += 1;
@@ -202,9 +207,9 @@ mod tests {
                 } else {
                     sim.tick_prey(&mut animal, &[]);
                 }
-                animal.on_ground && animal.pos.y < middle.y as f32 - 5.0
+                animal.pos.y < middle.y as f32 - 3.0
             });
-            stuck.extend((!gets_off).then_some((kind, animal.pos - center(middle), animal.doing)));
+            stuck.extend((!gets_off).then_some((kind, snow, animal.pos - center(middle), animal.doing)));
         }
         assert!(stuck.is_empty(), "{stuck:?}");
     }
