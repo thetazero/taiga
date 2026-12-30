@@ -1585,14 +1585,16 @@ impl Animal {
             return self.flee_to_water(world, self.pos - from, speed, random);
         }
         self.until_turn -= self.since_it_decided();
-        let end = self.route.as_ref().filter(|_| self.is_under_way(Aim::Away)).and_then(Route::end);
-        let far = |p: Point| p.xz().distance(from.xz());
-        let gains = end.map(|end| far(paths::center(end)) - far(self.pos));
-        if gains.is_none_or(|gains| !flees_on(gains, FLEEING_TURNS - self.until_turn)) {
+        let way = self.next_to(Aim::Away).zip(self.route.as_ref().and_then(Route::end));
+        let leads_off = way.map(|(next, end)| leads_off(from, self.pos, paths::center(next), paths::center(end)));
+        if leads_off.is_none_or(|leads_off| !flees_on(leads_off, FLEEING_TURNS - self.until_turn)) {
             let gait = self.gait().fleeing(from, self.pos);
             let score = |p: IVec3, way: f32| paths::center(p).xz().distance(from.xz()) - 0.3 * way;
             self.pick(world, &gait, Aim::Away, u32::MAX, score);
-            self.until_turn = FLEEING_TURNS;
+            // In the air, it can't look, and does so once it lands.
+            if !self.is_in_the_air() {
+                self.until_turn = FLEEING_TURNS;
+            }
         }
         self.walk(world, speed)
     }
@@ -3295,10 +3297,16 @@ fn plops(ashore: &mut f32, wet: bool, deep: bool) -> bool {
     false
 }
 
-/// Whether an animal keeps to the way it has fled on for so many seconds, which gets it so many blocks farther off by its
-/// end, rather than look for a better one. What it runs from may have moved since.
-fn flees_on(gains: f32, seconds: f32) -> bool {
-    seconds < if gains > 1.0 { FLEES_ON } else { FLEEING_TURNS }
+/// Whether an animal at a point gets farther `from` another one by the end of its way, and doesn't go toward it now.
+fn leads_off(from: Point, at: Point, next: Point, end: Point) -> bool {
+    let gains = end.xz().distance(from.xz()) - at.xz().distance(from.xz());
+    gains > 1.0 && (next - at).with_y(0.0).dot(at - from) >= 0.0
+}
+
+/// Whether it keeps to the way that it has fled on for so many seconds, rather than look for a better one. What it runs from
+/// may have moved since.
+fn flees_on(leads_off: bool, seconds: f32) -> bool {
+    seconds < if leads_off { FLEES_ON } else { FLEEING_TURNS }
 }
 
 /// How fast what's this fast flees, with so many seconds left until it's tired.
@@ -3568,8 +3576,12 @@ mod tests {
 
     #[test]
     fn it_keeps_to_the_way_it_flees_unless_that_leads_back_to_what_it_runs_from() {
-        assert_eq!([0.1, 0.5, 1.5].map(|seconds| flees_on(5.0, seconds)), [true, true, false]);
-        assert_eq!([0.1, 0.5, 1.5].map(|seconds| flees_on(-2.0, seconds)), [true, false, false]);
+        assert_eq!([0.1, 0.5, 1.5].map(|seconds| flees_on(true, seconds)), [true, true, false]);
+        assert_eq!([0.1, 0.5, 1.5].map(|seconds| flees_on(false, seconds)), [true, false, false]);
+        let [at, next, end] = [0.0, 2.0, 8.0].map(|x| Point::from(Vec3::X * x));
+        // Behind it, right on its way, and past the end of that.
+        let leads_off = [-3.0, 3.0, 9.0].map(|x| leads_off(Point::from(Vec3::X * x), at, next, end));
+        assert_eq!(leads_off, [true, false, false]);
     }
 
     #[test]
