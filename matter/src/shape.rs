@@ -31,7 +31,7 @@ pub const CROSS: f32 = 0.45;
 impl Part {
     pub const CELL: Self = Self::new(Vec3::ZERO, Vec3::ONE);
 
-    const fn new(min: Vec3, max: Vec3) -> Self {
+    pub(crate) const fn new(min: Vec3, max: Vec3) -> Self {
         Self { min, max, capped: false }
     }
 
