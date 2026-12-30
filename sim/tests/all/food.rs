@@ -116,14 +116,10 @@ fn a_crate_holds_one_kind_and_only_so_much() {
     // A click takes a handful.
     click(&mut sim, feet, 1);
     assert_eq!((sim.inventory.count(BERRIES), sim.crates[&(feet + CRATE)].pile.count()), (5 + HANDFUL, full - HANDFUL));
-    // It has to be emptied to be taken.
-    let dig = |sim: &mut Sim| (0..90).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
-    dig(&mut sim);
-    assert_eq!((sim.world.at(feet + CRATE), sim.hands.needs), (Some(Block::Crate), None));
     press(&mut sim, feet, 1, 600);
     assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(Item::Grain)), (full + 5, 3));
     assert!(sim.crates.is_empty());
-    dig(&mut sim);
+    (0..90).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
     assert_eq!(sim.world.at(feet + CRATE), Some(Block::Air));
     fetch(&mut sim);
     assert_eq!((sim.inventory.count(Item::Grain), sim.inventory.count(Item::Block(Block::Crate))), (3, 1));

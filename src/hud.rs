@@ -874,12 +874,19 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
     let molten = if stored.molten().is_some() { "molten " } else { "" };
     let title = format!("{} {molten}{}", stored.pile.count(), stored.item.name());
     let left = 30.0;
-    let wide = (title.len() as f32 * LETTER).max(ages_width(ages));
-    let ages_high = ages.len() as f32 * AGE;
-    let size = Vec2::new(left + wide + 6.0, 24.0 + ages_high + 18.0 * bars.len() as f32);
+    let holds = block.is_crate().then(|| (self::title(block), filled(stored.weight(), block.capacity())));
+    let holds_wide = holds.as_ref().map_or(0, |(name, (filled, _))| name.len() + 2 + filled.len());
+    let wide = (title.len().max(holds_wide) as f32 * LETTER).max(ages_width(ages));
+    let (ages_high, down) = (ages.len() as f32 * AGE, if holds.is_some() { 13.0 } else { 0.0 });
+    let size = Vec2::new(left + wide + 6.0, 24.0 + down + ages_high + 18.0 * bars.len() as f32);
     let hotbar = layout.slot(0);
     let at = Vec2::new(hotbar.x + (HOTBAR as f32 * SLOT - size.x) / 2.0, hotbar.y - 3.0 - size.y).round();
     ui.boxed(at, size, None, SHADE);
+    if let Some((name, (filled, color))) = holds {
+        ui.text(at.x + 6.0, at.y + 6.0, &name, WHITE);
+        ui.text(at.x + size.x - 6.0 - filled.len() as f32 * LETTER, at.y + 6.0, &filled, color);
+    }
+    let at = at + Vec2::Y * down;
     ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item, [255; 3]);
     ui.text(at.x + left, at.y + 8.0, &title, WHITE);
     paint_ages(ui, at + Vec2::new(left, 22.0), ages);
@@ -934,9 +941,12 @@ pub fn label(ui: &mut Painter, slot: Vec2, name: &str) {
     ui.text(x, slot.y - 13.0, name, WHITE);
 }
 
-/// How many calories are in one of these, if it can be eaten.
+/// How many calories are in one of these, if it can be eaten, or how much weight fits in it, if it's a chest or a crate.
 pub fn fills(item: Item) -> Option<String> {
-    item.food().map(|kcal| format!("{kcal} kcal"))
+    match item {
+        Item::Block(block) if block.is_chest() || block.is_crate() => Some(format!("holds {}", block.capacity())),
+        _ => item.food().map(|kcal| format!("{kcal} kcal")),
+    }
 }
 
 /// A box by the cursor, hiding what's behind it, for what's said of what's pointed at. Returns its top left.
@@ -983,20 +993,32 @@ fn hotbar(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: Option<&Ope
     }
 }
 
-/// What's in the open chest, and how heavy that is.
-fn chest(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
-    if seen.chest().is_none() {
-        return;
-    }
+/// What a chest or a crate is of, as over a list of what's in it. Which wood isn't said, as it changes nothing.
+fn title(block: Block) -> String {
+    let of = match block {
+        _ if block.is_iron_bound() => "Iron-bound",
+        _ if block.is_sturdy_store() => "Stone",
+        _ => "Wooden",
+    };
+    format!("{of} {}", if block.is_chest() { "chest" } else { "crate" })
+}
+
+/// How much of the weight that fits in something is in it, like `7.5 / 15`, which is red once it's full.
+fn filled(weight: f32, holds: f32) -> (String, Color) {
+    let tenths = |weight: f32| (weight * 10.0).round() / 10.0;
+    (format!("{} / {}", tenths(weight), tenths(holds)), if weight > 0.99 * holds { RED } else { GRAY })
+}
+
+/// What's in the open chest, which is this block, and how heavy that is.
+fn chest(ui: &mut Painter, block: Block, seen: &Inventory, layout: &Layout, open: &Open) {
+    let Some(chest) = seen.chest() else { return };
     let first = layout.slot(CHEST_FROM);
     let (corner, size) = layout.slots_panel(CHEST_FROM, CHEST_SLOTS);
     ui.boxed(corner, size, None, PANEL);
-    ui.text(first.x, first.y - 13.0, "Chest", WHITE);
+    ui.text(first.x, first.y - 13.0, &title(block), WHITE);
     let right = first.x + HOTBAR as f32 * SLOT - 2.0;
-    let filled = seen.chest_filled();
-    let color = if filled > 0.99 { RED } else { GRAY };
-    ui.text(right - AGE_BAR.x - 6.0 - 6.0 * LETTER, first.y - 13.0, "Weight", WHITE);
-    bar(ui, Vec2::new(right - AGE_BAR.x, first.y - 12.0), filled, color);
+    let (filled, color) = filled(chest.weight(), chest.capacity());
+    ui.text(right - filled.len() as f32 * LETTER, first.y - 13.0, &filled, color);
     for i in CHEST_FROM..CHEST_FROM + CHEST_SLOTS {
         slot(ui, seen, layout, i, Some(open));
     }
@@ -1007,7 +1029,7 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
     let is_free = sim.inventory.on_cursor().is_none();
     let pointed_at = open.book.at(layout, open.cursor).filter(|_| is_free && !layout.chest && !open.book.has_picture());
     if layout.chest {
-        chest(ui, seen, layout, open);
+        chest(ui, sim.open_chest_block().unwrap_or(Block::Chest), seen, layout, open);
     } else {
         open.book.paint(ui, sim, layout, pointed_at);
     }
@@ -1114,6 +1136,10 @@ mod tests {
     fn only_food_says_how_many_calories_it_has() {
         assert_eq!(fills(Item::RoastTurnip).as_deref(), Some("840 kcal"));
         assert_eq!(fills(Item::Stick), None);
+        assert_eq!(fills(Item::Block(Block::IronBoundChest)).as_deref(), Some("holds 15"));
+        let titles = [Block::DeadIronBoundChest, Block::StoneCrate, Block::PineChest].map(title);
+        assert_eq!(titles, ["Iron-bound chest", "Stone crate", "Wooden chest"]);
+        assert_eq!((filled(7.51, 15.0), filled(15.0, 15.0).1), (("7.5 / 15".into(), GRAY), RED));
     }
 
     #[test]

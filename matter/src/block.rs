@@ -1,5 +1,5 @@
 use crate::chairs::SEAT;
-use crate::food::{CHEST_HOLDS, CRATE_HOLDS, STONE_HOLDS};
+use crate::food::{CHEST_HOLDS, CRATE_HOLDS, IRON_BOUND_HOLDS, STONE_HOLDS};
 use crate::torches::TorchKind;
 use crate::{COALS, FADES, Item};
 use glam::{IVec3, Vec3};
@@ -513,6 +513,8 @@ blocks! {
     PineSignOnEast = "pine sign on a wall to the east",
     PineSignOnSouth = "pine sign on a wall to the south",
     PineSignOnWest = "pine sign on a wall to the west",
+    PineIronBoundChest = "pine iron-bound chest",
+    PineIronBoundCrate = "pine iron-bound crate",
     LarchStairs = "larch stairs",
     LarchStairsEast = "larch stairs up to the east",
     LarchStairsSouth = "larch stairs up to the south",
@@ -592,6 +594,8 @@ blocks! {
     LarchSignOnEast = "larch sign on a wall to the east",
     LarchSignOnSouth = "larch sign on a wall to the south",
     LarchSignOnWest = "larch sign on a wall to the west",
+    LarchIronBoundChest = "larch iron-bound chest",
+    LarchIronBoundCrate = "larch iron-bound crate",
     BirchStairs = "birch stairs",
     BirchStairsEast = "birch stairs up to the east",
     BirchStairsSouth = "birch stairs up to the south",
@@ -671,6 +675,8 @@ blocks! {
     BirchSignOnEast = "birch sign on a wall to the east",
     BirchSignOnSouth = "birch sign on a wall to the south",
     BirchSignOnWest = "birch sign on a wall to the west",
+    BirchIronBoundChest = "birch iron-bound chest",
+    BirchIronBoundCrate = "birch iron-bound crate",
     DeadStairs = "weathered stairs",
     DeadStairsEast = "weathered stairs up to the east",
     DeadStairsSouth = "weathered stairs up to the south",
@@ -750,6 +756,8 @@ blocks! {
     DeadSignOnEast = "weathered sign on a wall to the east",
     DeadSignOnSouth = "weathered sign on a wall to the south",
     DeadSignOnWest = "weathered sign on a wall to the west",
+    DeadIronBoundChest = "weathered iron-bound chest",
+    DeadIronBoundCrate = "weathered iron-bound crate",
     /// Of an ice dragon, by how many eggs are in it: see `nests`.
     DragonNest = "dragon nest",
     DragonNest1 = "dragon nest with an egg",
@@ -837,10 +845,13 @@ blocks! {
     CaveFungus = "cave fungus",
     /// Like a wooden one, but rats can't get into it.
     StoneChest = "stone chest",
-    /// The same, but nobody has opened it yet. What's in it is only decided once someone does: see `loot`.
+    /// Of wood with iron around it. The same, but it holds more.
+    IronBoundChest = "spruce iron-bound chest",
+    /// An iron-bound one that nobody has opened yet. What's in it is only decided once someone does: see `loot`.
     OldChest = "old chest",
     /// The same, for a crate.
     StoneCrate = "stone crate",
+    IronBoundCrate = "spruce iron-bound crate",
     /// What the leaves of birches and larches are in winter: see `twigs`.
     BirchTwigs = "birch twigs",
     LarchTwigs = "larch twigs",
@@ -1231,7 +1242,7 @@ impl Block {
                 Torch { lit: false, on: IVec3::NEG_Y, ..torch }.block().unwrap_or(self)
             }
             None if self.is_beehive() => Block::Beehive,
-            None if self == Block::OldChest => Block::StoneChest,
+            None if self.loot().is_some() => Block::DeadIronBoundChest,
             None => self,
         }
     }
@@ -1561,23 +1572,35 @@ impl Block {
 
     /// Whether it holds a lot of one kind of thing, which is in `Sim::crates`.
     pub fn is_crate(self) -> bool {
-        matches!(self.in_spruce(), Block::Crate | Block::StoneCrate)
+        matches!(self.in_spruce(), Block::Crate | Block::StoneCrate | Block::IronBoundCrate)
     }
 
     /// Whether it holds many kinds of things, which are in `Sim::chests`.
     pub fn is_chest(self) -> bool {
-        matches!(self.in_spruce(), Block::Chest | Block::StoneChest | Block::OldChest)
+        use Block::*;
+        matches!(self.in_spruce(), Chest | StoneChest | IronBoundChest | OldChest)
     }
 
-    /// Whether it's a crate or a chest of stone. Rats can't get into those, and they're too heavy for sleds and boats.
-    pub fn is_stone_store(self) -> bool {
-        matches!(self, Block::StoneCrate | Block::StoneChest | Block::OldChest)
+    /// Whether it's a crate or a chest of wood with iron around it.
+    pub fn is_iron_bound(self) -> bool {
+        use Block::*;
+        matches!(self.in_spruce(), IronBoundCrate | IronBoundChest | OldChest)
+    }
+
+    /// Whether it's a crate or a chest of stone, or an iron-bound one. Rats can't get into those, and they don't go on sleds
+    /// or in boats.
+    pub fn is_sturdy_store(self) -> bool {
+        matches!(self, Block::StoneCrate | Block::StoneChest) || self.is_iron_bound()
     }
 
     /// The weight of what fits in a crate or a chest. That of planks is 1.
     pub fn capacity(self) -> f32 {
         let of_wood = if self.is_chest() { CHEST_HOLDS } else { CRATE_HOLDS };
-        if self.is_stone_store() { of_wood * STONE_HOLDS } else { of_wood }
+        match self {
+            _ if self.is_iron_bound() => of_wood * IRON_BOUND_HOLDS,
+            _ if self.is_sturdy_store() => of_wood * STONE_HOLDS,
+            _ => of_wood,
+        }
     }
 
     pub fn is_table(self) -> bool {
