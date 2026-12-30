@@ -21,10 +21,13 @@
 //! real, and set out for better regions by the same rule. See `parts`, `real` and `fares`. What there is on it is told by the
 //! real land, and read as the same numbers: see `reading`.
 //!
+//! Beavers bank what they cut beyond what they need, and eat from that when they can't find enough: see `bank`.
+//!
 //! That's the same for all of them, but deer and geese go in herds instead: see `herds`. Only where those go is left to
 //! chance. Birds live on land, and get to all land around theirs. Those on land that eat fish get them from the water that
 //! touches it.
 
+pub(crate) mod bank;
 pub(crate) mod caves;
 mod changes;
 pub mod fares;
@@ -56,7 +59,7 @@ use crate::plants::TREE;
 use crate::save::Squares;
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
-use kinds::{FOOD, Food, GETS, Goes, HUNTERS, SALMON, layer_of};
+use kinds::{BEAVER, FOOD, Food, GETS, Goes, HUNTERS, SALMON, layer_of};
 use lie::{Fits, Survey};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -127,6 +130,8 @@ pub struct Region {
     room: [f32; KINDS.len()],
     /// Which share of its honey was eaten in the last step.
     robbed: f32,
+    /// How many blocks of branches beavers banked here, but for those on loaded land: see `bank`.
+    bank: f32,
 }
 
 #[derive(Clone)]
@@ -367,9 +372,10 @@ impl Regions {
         let grows = regions.average_growth();
         for region in &mut regions.all {
             region.settle(region.grows(grows[region.row()]));
+            region.fill_bank();
             region.has[..FOOD].iter_mut().for_each(|food| *food *= LEFT_OVER);
             // Nobody else fells trees.
-            if !region.has_any(kinds::BEAVER) {
+            if !region.has_any(BEAVER) {
                 region.has[Food::Trees as usize] = region.full[Food::Trees as usize];
             }
         }
@@ -564,6 +570,18 @@ impl Regions {
         self.all.iter().filter(|r| r.suits(kind)).map(|r| f64::from(r.count(kind))).sum()
     }
 
+    /// About where those of a kind are, and how many: in the middle of the square that their region is in, or in each chunk of
+    /// a cave, as those go on through several squares.
+    pub(crate) fn places_of(&self, kind: usize) -> impl Iterator<Item = (Flat, f32)> {
+        self.all.iter().enumerate().filter(move |(_, r)| r.has_any(kind)).flat_map(move |(i, region)| {
+            let count = region.count(kind);
+            let cave = if region.layer == Layer::Caves { self.shares_of_cave(i) } else { Vec::new() };
+            // One without any floor left is somewhere too.
+            let whole = cave.is_empty().then(|| (region.middle(), count));
+            cave.into_iter().map(move |(at, share)| (at, count * share)).chain(whole)
+        })
+    }
+
     /// How many of each kind there are, in the order of `KINDS`.
     pub(crate) fn counts(&self) -> [f64; KINDS.len()] {
         let mut counts = [0.0; KINDS.len()];
@@ -598,14 +616,15 @@ impl Regions {
 
     /// Let that step pass, but for what herds do then: that's for `pass_herds`. What real animals did since it was begun
     /// counts too.
-    pub(crate) fn pass_numbers(&mut self, Passed { time, more, burns, robbed, moves }: &Passed) {
+    pub(crate) fn pass_numbers(&mut self, Passed { time, more, burns, robbed, banked, moves }: &Passed) {
         let remade = std::mem::take(&mut self.remade);
-        let all = self.all.iter_mut().zip(more).zip(burns).zip(robbed).enumerate();
+        let all = self.all.iter_mut().zip(more).zip(burns).zip(robbed).zip(banked).enumerate();
         // Here, as going over all regions takes a while. Where they go from here on, there are as many.
         let mut counts = [0.0; KINDS.len()];
-        for (i, (((region, more), burns), robbed)) in all {
+        for (i, ((((region, more), burns), robbed), banked)) in all {
             if !remade.contains(&i) {
                 (region.burns, region.robbed) = (*burns, *robbed);
+                region.bank = (region.bank + banked).max(0.0);
                 // Some that were eaten or left in it may have become real meanwhile.
                 region.has.iter_mut().zip(more).for_each(|(has, more)| *has = (*has + more).max(0.0));
                 // Or it loaded.
@@ -667,6 +686,8 @@ pub(crate) struct Passed {
     burns: Vec<[f32; KINDS.len()]>,
     /// The same for which share of its honey was eaten.
     robbed: Vec<f32>,
+    /// How many more blocks are in its bank.
+    banked: Vec<f32>,
     /// Who goes from cave to cave after that.
     moves: Vec<caves::Move>,
 }
@@ -674,6 +695,7 @@ pub(crate) struct Passed {
 impl Step {
     pub fn work_out(mut self) -> Passed {
         let before: Vec<_> = self.all.iter().map(|r| r.has).collect();
+        let bank: Vec<_> = self.all.iter().map(|r| r.bank).collect();
         live(&mut self.all, &self.grows, &self.frost, &self.weather);
         let more = self.all.iter().zip(&before).map(|(region, before)| {
             // Fish are only noted on land while those there eat them.
@@ -682,8 +704,9 @@ impl Step {
         });
         let burns = self.all.iter().map(|r| r.burns).collect();
         let robbed = self.all.iter().map(|r| r.robbed).collect();
+        let banked = self.all.iter().zip(bank).map(|(r, before)| r.bank - before).collect();
         let (more, moves) = (more.collect(), caves::flow(&self.all, &self.weather));
-        Passed { time: self.weather.time, more, burns, robbed, moves }
+        Passed { time: self.weather.time, more, burns, robbed, banked, moves }
     }
 }
 
@@ -796,6 +819,7 @@ impl Region {
             burns: [1.0; KINDS.len()],
             room: [0.0; KINDS.len()],
             robbed: 0.0,
+            bank: 0.0,
         }
     }
 
@@ -961,8 +985,11 @@ impl Region {
     /// What passes in a step here, where things grow this well. What becomes of animals is added to `tally`.
     fn pass(&mut self, grows: f32, winter: bool, tally: &mut Tally) {
         let before = self.has;
-        let appetites: [f32; KINDS.len()] =
+        let mut appetites: [f32; KINDS.len()] =
             std::array::from_fn(|k| if self.suits(k) { self.appetite(k, winter) } else { 0.0 });
+        if self.suits(BEAVER) {
+            appetites[BEAVER] = self.beavers_cut(winter);
+        }
         // Those that hibernate neither eat nor are eaten.
         let is_out = |k: usize| !hibernates(k, winter);
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
@@ -983,6 +1010,9 @@ impl Region {
                 self.has[what] -= eaten;
                 ate += eaten * gets(what);
                 tally.ate[k][what] += f64::from(eaten * kcal(what));
+            }
+            if k == BEAVER {
+                ate = self.bank(ate);
             }
             let more = kind.keeps * ate / kind.kcal - many * self.dies(k) * STEP;
             self.has[FOOD + k] += more;
@@ -1107,6 +1137,23 @@ mod tests {
         let before = land.thrives(RAT, 1.0);
         land.full[Food::Berries as usize] *= 8.0;
         assert!((land.thrives(RAT, 1.0) / before - 1.0).abs() < 0.15);
+    }
+
+    #[test]
+    fn animals_are_found_in_the_square_that_they_are_in() {
+        let mut regions = Regions::empty(Ways::all_land(), Fits::by(|_| [1.0; FOOD]));
+        // In the second square of the third row.
+        let square = 2 * (CHUNKS / SIDE) as usize + 1;
+        for (layer, hares, perch) in [(Layer::Land, 2.5, 0.0), (Layer::Land, 0.0, 0.0), (Layer::Water, 0.0, 7.0)] {
+            let mut region = Region { square, ..region(layer) };
+            region.set_count(HARE, hares);
+            region.set_count(PERCH, perch);
+            regions.all.push(region);
+        }
+        let wide = (SIDE * SIZE) as f32;
+        let at = Flat::new(1.5 * wide, 2.5 * wide);
+        assert_eq!(regions.places_of(HARE).collect::<Vec<_>>(), [(at, 2.5)]);
+        assert_eq!(regions.places_of(PERCH).collect::<Vec<_>>(), [(at, 7.0)]);
     }
 
     #[test]

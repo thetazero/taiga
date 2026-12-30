@@ -80,7 +80,7 @@ impl Inventory {
 /// What things are stored in.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Holder {
-    /// A crate, a rack, a cast, a pot or a mill.
+    /// A crate, a rack, a cast, a retort or a mill.
     Block(IVec3),
     /// Which crate on which sled.
     Sled(usize, usize),
@@ -112,6 +112,10 @@ impl Sim {
     pub(crate) fn spoil_food(&mut self, dt: f32) {
         self.spoil_chests(dt);
         self.each(|sim| sim.inventory.spoil(sim.heat.air(), dt));
+        // In older worlds, wood was charred in pots.
+        let is_pot = |&&p: &&IVec3| self.world.at(p) == Some(Block::Pot);
+        let pots: Vec<_> = self.crates.keys().filter(is_pot).copied().collect();
+        pots.into_iter().for_each(|p| self.world.set(p, Block::Retort));
         let weather = self.weather();
         let fires: Vec<_> = self.all_fires().filter(Fire::is_big).collect();
         let (world, heat) = (&self.world, &self.heat);
@@ -214,7 +218,7 @@ impl Sim {
         }
     }
 
-    /// Put what's in hand in a crate, a cast, a pot or a mill, or on a rack. Returns whether it's for that, even if it's full.
+    /// Put what's in hand in a crate, a cast, a retort or a mill, or on a rack. Returns whether it's for that, even if it's full.
     pub(crate) fn store(&mut self, holder: Holder) -> bool {
         // Sleds and boats have crates.
         let block = if let Holder::Block(p) = holder { self.world.at(p).map(Block::in_spruce) } else { None };
@@ -227,7 +231,7 @@ impl Sim {
         is_for_it
     }
 
-    /// What's in the crate, the cast, the pot or the mill, or on the rack, that the player is looking at, and which of
+    /// What's in the crate, the cast, the retort or the mill, or on the rack, that the player is looking at, and which of
     /// those it is, of spruce, if they can reach it.
     pub fn stored_in_reach(&self) -> Option<(Block, &Stored)> {
         if self.animal_in_reach().is_some() {
@@ -256,7 +260,7 @@ impl Sim {
     /// Some food in a crate or on a rack that rats can get at.
     pub(crate) fn stored_feeds_rats(&self, p: IVec3) -> Option<Item> {
         let food = self.crates.get(&p).map(|s| s.item).filter(|item| item.keeps().is_some())?;
-        (!self.world.at(p).is_some_and(Block::is_stone_store)).then_some(food)
+        (!self.world.at(p).is_some_and(Block::is_sturdy_store)).then_some(food)
     }
 
     /// What's in a crate or on a rack, or some food in a chest on a sled: what `lose_stored` removes a piece of.
@@ -282,7 +286,7 @@ impl Sim {
         }
     }
 
-    /// Take this much out of a crate, a cast, a pot or a mill, or off a rack, and all that's gone bad, but nothing molten.
+    /// Take this much out of a crate, a cast, a retort or a mill, or off a rack, and all that's gone bad, but nothing molten.
     /// Tools are taken one by one. Returns whether there was any, and room for it.
     pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
         if !self.stored_in(holder).is_some_and(|s| s.molten().is_none() && self.inventory.has_room_for(s.item)) {
@@ -330,11 +334,6 @@ impl Sim {
             self.drop_worn(Item::Charcoal, Batch { rot: 0.0, count: stored.charcoal }, 0, from);
         }
     }
-
-    /// Whether it's a crate with something in it, which is too much to take along.
-    pub(crate) fn is_full_crate(&self, p: IVec3) -> bool {
-        self.world.at(p).is_some_and(Block::is_crate) && self.crates.contains_key(&p)
-    }
 }
 
 #[cfg(test)]
@@ -359,8 +358,40 @@ mod tests {
     #[test]
     fn a_stone_crate_holds_a_fifth_more_than_a_wooden_one_and_a_rack_little() {
         let planks = Item::Block(Block::Planks);
-        assert_eq!([Block::Crate, Block::StoneCrate].map(|b| stored(b, &[(planks, 100)]).1), [40, 48]);
+        assert_eq!(
+            [Block::Crate, Block::StoneCrate, Block::IronBoundCrate].map(|b| stored(b, &[(planks, 100)]).1),
+            [40, 48, 60]
+        );
         assert_eq!(stored(Block::Rack, &[(RAW, RACK_HOLDS + 3)]), (RAW, RACK_HOLDS));
+    }
+
+    #[test]
+    fn a_pot_with_wood_in_it_from_an_older_world_becomes_a_retort() {
+        let mut sim = crate::made::sim(1, 1);
+        let [full, empty] = [4, 6].map(|x| IVec3::new(x, 300, 4));
+        [full, empty].into_iter().for_each(|p| sim.world.set(p, Block::Pot));
+        let mut logs = Stored::new(Item::Block(Block::SpruceLog));
+        logs.add(Batch { rot: 0.0, count: 4 });
+        sim.crates.insert(full, logs);
+        sim.spoil_food(1.0);
+        assert_eq!([full, empty].map(|p| sim.world.at(p)), [Some(Block::Retort), Some(Block::Pot)]);
+        assert_eq!(sim.crates[&full].pile.count(), 4);
+    }
+
+    #[test]
+    fn food_in_a_crate_rots_as_warm_as_it_is_there() {
+        let rotten = |day: f64| {
+            let mut sim = crate::made::sim(1, 1);
+            sim.time = day * DAY;
+            let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+            sim.world.set(p, Block::Crate);
+            let mut meat = Stored::new(RAW);
+            meat.add(Batch { rot: 0.0, count: 4 });
+            sim.crates.insert(p, meat);
+            sim.spoil_food(2.0 * DAY as f32);
+            sim.crates[&p].pile.rotten()
+        };
+        assert_eq!([rotten(1.5), rotten(14.5)], [4, 0], "in summer and in winter");
     }
 
     #[test]

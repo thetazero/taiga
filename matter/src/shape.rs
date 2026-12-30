@@ -106,8 +106,8 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Stump => stump(),
         _ if block.is_roots() => roots(at, next),
         Block::Mill => mill(driven_from(block, next).is_some()),
-        Block::Cast => cast(),
         Block::Pot => pot(),
+        Block::PaleLantern => pale_lantern(),
         Block::DragonNest | Block::DragonNest1 => {
             dragon_nest().into_iter().chain(dragon_eggs(block.eggs().unwrap_or(0))).collect()
         }
@@ -117,7 +117,13 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             body.into_iter().chain(combs).collect()
         }
         // Its corners. The boards between them are a bit further in.
-        Block::Crate | Block::Chest | Block::StoneChest | Block::StoneCrate => {
+        Block::Crate
+        | Block::Chest
+        | Block::StoneChest
+        | Block::IronBoundChest
+        | Block::OldChest
+        | Block::StoneCrate
+        | Block::IronBoundCrate => {
             vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))]
         }
         Block::SpiderEggs => spider_eggs(at),
@@ -133,6 +139,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
         _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
         _ if let Some(on) = block.antlers() => antlers(on),
+        _ if let Some(on) = block.tooth() => tooth(on),
         _ if let Some(back) = block.chair() => chair(back),
         _ if let Some(sign) = block.sign() => self::sign(sign),
         _ if block.is_door() => door(block, next),
@@ -141,6 +148,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             flap.frame().into_iter().chain(flap.strips()).collect()
         }
         _ if let Some(trapdoor) = block.trapdoor() => vec![trapdoor.part()],
+        _ if let Some(door) = block.forge_door().filter(|d| d.open) => door.parts().to_vec(),
         _ if block.is_thin_log() => {
             let log = Part::new(block.inset(), 1.0 - block.inset());
             std::iter::once(log).chain(arms(block, next).into_iter().map(|arm| arm.2)).collect()
@@ -732,6 +740,27 @@ fn antlers(on: IVec3) -> Vec<Part> {
     std::iter::once(skull).chain(sides).collect()
 }
 
+/// How many pieces a tooth is made of, how long it is, and half of how wide it is at its root.
+const TOOTH_PIECES: u8 = 9;
+const TOOTH_LONG: f32 = 0.82;
+const TOOTH_WIDE: f32 = 0.15;
+
+/// It bends to one side, ever more, up from the floor or down against a wall.
+fn tooth(on: IVec3) -> Vec<Part> {
+    let piece = |i: u8| {
+        let [from, to] = [i, i + 1].map(|i| f32::from(i) / f32::from(TOOTH_PIECES));
+        let (off, half) = (0.13 * from * from - 0.04, TOOTH_WIDE * (1.0 - from));
+        let (across, thick) = ((off - half, off + half), 0.8 * half);
+        let [from, to] = [from, to].map(|share| share * TOOTH_LONG);
+        if on == IVec3::NEG_Y {
+            against(IVec3::NEG_Z, (0.5 - thick, 0.5 + thick), (from, to), across)
+        } else {
+            against(on, (0.02, 0.02 + 2.0 * thick), (0.92 - to, 0.92 - from), across)
+        }
+    };
+    (0..TOOTH_PIECES).map(piece).collect()
+}
+
 /// Legs, a seat, and a back between the two that are longer, which is that way.
 fn chair(back: IVec3) -> Vec<Part> {
     let (way, side) = (back.as_vec3(), back.as_vec3().cross(Vec3::Y));
@@ -957,26 +986,6 @@ pub const HOLLOW: (f32, f32) = (0.28, 0.4);
 pub const HOLLOWS: [f32; 2] = [0.32, 0.68];
 pub const HOLLOW_HALF: f32 = 0.14;
 
-/// Four hollows, each for an ingot.
-fn cast() -> Vec<Part> {
-    let part =
-        |x: (f32, f32), y: (f32, f32), z: (f32, f32)| Part::new(Vec3::new(x.0, y.0, z.0), Vec3::new(x.1, y.1, z.1));
-    let (bottom, top) = HOLLOW;
-    let (edges, inside) = ((0.08, 0.92), (0.18, 0.82));
-    let (first, middle, last) = ((0.18, 0.46), (0.46, 0.54), (0.54, 0.82));
-    let (near, far) = ((0.08, 0.18), (0.82, 0.92));
-    vec![
-        part(inside, (0.0, bottom), inside),
-        part(near, (0.0, top + 0.02), edges),
-        part(far, (0.0, top + 0.02), edges),
-        part(inside, (0.0, top + 0.02), near),
-        part(inside, (0.0, top + 0.02), far),
-        part(inside, (bottom, top), middle),
-        part(middle, (bottom, top), first),
-        part(middle, (bottom, top), last),
-    ]
-}
-
 /// From the bottom up: its foot, its belly, which is widest in the middle, its neck, and a lid with a knob.
 fn pot() -> Vec<Part> {
     let ring = |half: f32, bottom: f32, top: f32| {
@@ -991,6 +1000,21 @@ fn pot() -> Vec<Part> {
         ring(0.32, 0.8, 0.88),
         ring(0.08, 0.88, 0.97),
     ]
+}
+
+/// What shines in it is first, then its foot, its lid and the posts between them. None ends where a layer of snow does,
+/// which is every two sixteenths, or they'd flicker.
+pub fn pale_lantern() -> Vec<Part> {
+    let part = |min: [f32; 3], max: [f32; 3]| Part::new(Vec3::from(min) / 16.0, Vec3::from(max) / 16.0);
+    let mut parts = vec![
+        part([5.5, 1.0, 5.5], [10.5, 9.0, 10.5]),
+        part([4.0, 0.0, 4.0], [12.0, 1.0, 12.0]),
+        part([4.0, 9.0, 4.0], [12.0, 11.0, 12.0]),
+        part([6.0, 11.0, 6.0], [10.0, 13.0, 10.0]),
+    ];
+    let ends = [(4.0, 5.0), (11.0, 12.0)];
+    parts.extend(ends.into_iter().flat_map(|x| ends.map(|z| part([x.0, 1.0, z.0], [x.1, 9.0, z.1]))));
+    parts
 }
 
 /// A bowl of twigs: its bottom, and a rim without corners.

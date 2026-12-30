@@ -2,8 +2,9 @@
 //! have that. So each region is known by its first chunk, see `Regions::firsts`, and if the land was changed since, what was in
 //! it is in the one that has that chunk now.
 
+use super::bank::STORES;
 use super::herds::{Herd, day_of, is_in_herds};
-use super::kinds::{FOOD, FOODS, KINDS, Layer, SALMON, layer_of};
+use super::kinds::{BEAVER, FOOD, FOODS, KINDS, Layer, SALMON, layer_of};
 use super::reading::seen_in;
 use super::real::REAL;
 use super::{CHUNKS, Region, Regions, YEAR_DAYS, each_piece};
@@ -100,6 +101,7 @@ impl Regions {
             loaded: self.shares_to_save(i),
             full: region.full.to_vec(),
             loaded_full: self.loaded_full_to_save(i),
+            bank: Some(region.bank),
         });
         let herds = self.herds.iter().map(|herd| SavedHerd {
             kind: KINDS[herd.kind].name.into(),
@@ -179,8 +181,10 @@ impl Regions {
                 region.has[food] = region.full[food] * out.or(loaded).unwrap_or(0.0);
             }
         }
+        self.all.iter_mut().for_each(|region| region.bank = 0.0);
         for &(at, saved) in &regions {
             let region = &mut self.all[at];
+            region.bank += saved.bank.unwrap_or(0.0);
             for (kind, count) in kinds.iter().zip(&saved.animals).filter_map(|(k, count)| Some(((*k)?, count))) {
                 let all = region.count(kind) + count;
                 region.set_count(kind, all);
@@ -262,8 +266,13 @@ impl Regions {
                 continue;
             }
             let new = out[i] * self.whole(i).count_in_new(kind, region.grows(growth[region.row()]));
-            if new > region.count(kind) {
+            let come = new - region.count(kind);
+            if come > 0.0 {
                 self.all[i].set_count(kind, new);
+                if kind == BEAVER {
+                    // As in a new world, or they'd starve in their first winter.
+                    self.all[i].bank += come * STORES;
+                }
             }
         }
     }
@@ -290,7 +299,7 @@ impl Regions {
 
 #[cfg(test)]
 mod tests {
-    use super::super::kinds::{BEAVER, BEETLE, DEER, Food, GOOSE, HARE, MOOSE, SALMON, SHEEP, SQUIRREL};
+    use super::super::kinds::{BEETLE, DEER, Food, GOOSE, HARE, MOOSE, SALMON, SHEEP, SQUIRREL};
     use super::super::{CAVES, SIDE, SQUARES, index};
     use super::*;
     use crate::DAY;
@@ -425,6 +434,7 @@ mod tests {
         world.fill_up(BEAVER, 0.0);
         let [dry, all] = [0, 1].map(|at| world.all[at].count(BEAVER));
         assert!(all > 1.0 && dry < all * 0.05, "{dry} {all}");
+        assert!((world.all[1].bank / (all * STORES) - 1.0).abs() < 1e-3, "they have food for the winter");
     }
 
     #[test]

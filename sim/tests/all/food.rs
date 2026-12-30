@@ -97,27 +97,6 @@ fn smoked_meat_keeps_much_longer() {
 }
 
 #[test]
-fn an_unheated_shed_keeps_food_in_winter_and_a_warm_house_does_not() {
-    for (warm, rotten) in [(false, 0), (true, 8)] {
-        let (mut sim, feet) = room(WINTER + DAY);
-        sim.inventory.add(RAW_MEAT, 8);
-        click(&mut sim, feet, 0);
-        assert_eq!((sim.inventory.count(RAW_MEAT), sim.crates[&(feet + CRATE)].pile.count()), (0, 8));
-        // In the warm one, it's all rotten after a third of this.
-        let end = sim.time + DAY;
-        while sim.time < end && sim.crates[&(feet + CRATE)].pile.rotten() < 8 {
-            wait(&mut sim, 0.05, warm.then_some(feet + IVec3::new(0, 0, 2)));
-        }
-        assert_eq!(sim.crates[&(feet + CRATE)].pile.rotten(), rotten);
-        // What's taken ends up in the empty hand, and doesn't go back in while the button is held.
-        press(&mut sim, feet, 0, 60);
-        assert_eq!(sim.inventory.held(), Some(if warm { Item::Rotten } else { RAW_MEAT }));
-        assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(Item::Rotten)), (8 - rotten, rotten));
-        assert!(sim.crates.is_empty());
-    }
-}
-
-#[test]
 fn a_crate_holds_one_kind_and_only_so_much() {
     let (mut sim, feet) = room(DAY / 2.0);
     let full = (CRATE_HOLDS / BERRIES.weight()).round() as u32;
@@ -137,14 +116,10 @@ fn a_crate_holds_one_kind_and_only_so_much() {
     // A click takes a handful.
     click(&mut sim, feet, 1);
     assert_eq!((sim.inventory.count(BERRIES), sim.crates[&(feet + CRATE)].pile.count()), (5 + HANDFUL, full - HANDFUL));
-    // It has to be emptied to be taken.
-    let dig = |sim: &mut Sim| (0..90).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
-    dig(&mut sim);
-    assert_eq!((sim.world.at(feet + CRATE), sim.hands.needs), (Some(Block::Crate), None));
     press(&mut sim, feet, 1, 600);
     assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(Item::Grain)), (full + 5, 3));
     assert!(sim.crates.is_empty());
-    dig(&mut sim);
+    (0..90).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
     assert_eq!(sim.world.at(feet + CRATE), Some(Block::Air));
     fetch(&mut sim);
     assert_eq!((sim.inventory.count(Item::Grain), sim.inventory.count(Item::Block(Block::Crate))), (3, 1));
@@ -252,26 +227,6 @@ fn meat_is_smoked_in_a_smoky_room_dries_far_away_and_is_roasted_with_the_button_
 fn meat_is_told_apart_by_its_name() {
     for meat in Item::meats() {
         assert_eq!(Item::named(meat.name()), Some(meat));
-    }
-}
-
-#[test]
-fn smoke_rises_past_racks_outdoors_unless_something_is_in_the_way() {
-    for (between, item) in
-        [(Block::Air, Item::SmokedMushroom), (Block::Rack, Item::SmokedMushroom), (Block::Planks, Item::Mushroom)]
-    {
-        let (mut sim, feet) = room(WINTER + DAY);
-        sim.inventory.add(Item::Mushroom, 5);
-        click(&mut sim, feet, 0);
-        let p = feet + CRATE;
-        let stored = sim.crates.remove(&p).expect("there's something in it");
-        let up = p + IVec3::Y * 6;
-        for (y, block) in [(-3, Block::Planks), (-2, Block::LitCampfire), (-1, between), (0, Block::Rack)] {
-            sim.world.set(up + IVec3::Y * y, block);
-        }
-        sim.crates.insert(up, stored);
-        wait(&mut sim, 0.4, Some(up - IVec3::Y * 2));
-        assert_eq!(sim.crates[&up].item, item, "with {between:?} in between");
     }
 }
 

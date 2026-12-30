@@ -19,7 +19,7 @@ pub enum Wood {
 }
 
 /// What there is of each wood but the planks, of spruce. The blocks of every other wood follow each other in this order.
-const MADE: [Block; 79] = [
+const MADE: [Block; 81] = [
     Block::Stairs,
     Block::StairsEast,
     Block::StairsSouth,
@@ -99,6 +99,8 @@ const MADE: [Block; 79] = [
     Block::SignOnEast,
     Block::SignOnSouth,
     Block::SignOnWest,
+    Block::IronBoundChest,
+    Block::IronBoundCrate,
 ];
 
 impl Wood {

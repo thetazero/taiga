@@ -22,6 +22,7 @@ mod bow;
 pub mod burrows;
 mod carcasses;
 mod cave_life;
+pub mod census;
 mod chairs;
 pub mod changes;
 pub mod character;
@@ -45,6 +46,7 @@ mod drops;
 mod eating;
 pub mod ecology;
 pub mod engines;
+pub mod faces;
 mod feeding;
 pub mod fires;
 mod fish;
@@ -54,6 +56,7 @@ pub mod flowers;
 pub mod food;
 mod footing;
 pub mod forage;
+pub mod forge_doors;
 mod geese;
 mod giants;
 pub mod grass;
@@ -134,6 +137,9 @@ pub mod tables;
 pub mod tally;
 mod tame;
 mod taming;
+mod teams;
+mod teeth;
+mod thermal;
 pub mod torches;
 pub mod trains;
 pub mod trapdoors;
@@ -207,6 +213,7 @@ pub use taiga_chunks::{
 pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
 
 // What things are, with no world around them.
+#[cfg(debug_assertions)]
 pub(crate) use taiga_matter::by_seed;
 pub use taiga_matter::food::CHEST_HOLDS;
 pub use taiga_matter::{
@@ -285,8 +292,10 @@ pub struct Sim {
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: Places<IVec3, f32>,
-    /// Fires that bellows blew on, and for how many more seconds that makes a difference.
-    blown: Places<IVec3, f32>,
+    /// How hot campfires are themselves. See `Sim::fire_temperature`.
+    embers: Places<IVec3, fires::Ember>,
+    /// Fires that bellows blew on.
+    blown: Places<IVec3, Vec<bellows::Blow>>,
     /// Torches that have been put somewhere.
     pub torches: Places<IVec3, torches::Placed>,
     /// What was sown, and bushes that were planted.
@@ -502,6 +511,7 @@ impl Sim {
             populations,
             bolts: Vec::new(),
             fires: Places::default(),
+            embers: Places::default(),
             blown: Places::default(),
             torches: Places::default(),
             crops: Places::default(),
@@ -763,6 +773,7 @@ impl Sim {
     pub(crate) fn notice_carried(&mut self) {
         self.player.load = self.inventory.load();
         self.player.skis = self.inventory.wears(Item::Skis);
+        self.player.picks = self.inventory.climbing_picks().map(faces::speed);
     }
 
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.

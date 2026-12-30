@@ -334,7 +334,16 @@ impl Regions {
         (0..holes.len()).filter(its).map(|nth| holes[nth].floor as f32).sum()
     }
 
-    /// The same for each loaded chunk that it has some in.
+    /// The middle of each chunk of a cave that isn't loaded, and which share of the floor of all those it has.
+    pub(super) fn shares_of_cave(&self, cave: usize) -> Vec<(Flat, f32)> {
+        let out = self.all[cave].spots.iter().filter(|spot| !self.real.contains(&spot.0));
+        let floors: Vec<_> =
+            out.map(|spot| (spot.0, self.hole(*spot).floor as f32)).filter(|(_, f)| *f > 0.0).collect();
+        let all: f32 = floors.iter().map(|(_, floor)| floor).sum();
+        floors.into_iter().map(|(i, floor)| (super::herds::middle(i), floor / all)).collect()
+    }
+
+    /// How much floor it has in each loaded chunk that it has some in.
     fn loaded_floors(&self, cave: usize) -> Vec<(usize, f32)> {
         let mut real: Vec<_> = self.all[cave].spots.iter().map(|s| s.0).filter(|i| self.real.contains(i)).collect();
         real.dedup();
@@ -679,6 +688,18 @@ mod tests {
             (pos, crate::dark::holes(1, pos, &spans))
         };
         chunks.into_iter().map(holes).collect()
+    }
+
+    #[test]
+    fn those_in_a_cave_are_told_from_square_to_square() {
+        // It goes on from the last chunk of a square into the next one.
+        let world = on_land(&[vec![19, 20, 21]]);
+        let places: Vec<_> = world.places_of(BAT).collect();
+        assert_eq!(
+            places.iter().map(|place| place.0).collect::<Vec<_>>(),
+            [19, 20, 21].map(super::super::herds::middle)
+        );
+        assert!(places.iter().all(|(_, count)| (count - 100.0 / 3.0).abs() < 0.01), "{places:?}");
     }
 
     #[test]

@@ -64,7 +64,7 @@ mod tests {
     #[test]
     fn slots_are_where_they_are_pointed_at() {
         for slot in 0..TABLE_SLOTS {
-            for on in WAYS.map(|way| Block::BirchShelf.shelf_on(way)).into_iter().chain([Block::Table]) {
+            for on in WAYS.map(|way| Block::BirchShelf.put_to(way)).into_iter().chain([Block::Table]) {
                 assert_eq!(on.slot_at(on.spot(slot)), slot, "{on:?}");
             }
         }
@@ -74,9 +74,9 @@ mod tests {
     fn shelves_know_their_back() {
         for (way, lit) in WAYS.into_iter().flat_map(|way| [(way, false), (way, true)]) {
             for shelf in [Block::Shelf, Block::LarchShelf] {
-                let put = shelf.shelf_on(way).with_lit_slots(lit);
+                let put = shelf.put_to(way).with_lit_slots(lit);
                 assert_eq!((put.shelf(), put.glow() > 0.0, put.as_carried()), (Some(way), lit, shelf));
-                assert_eq!(put.shelf_on(IVec3::X), shelf.shelf_on(IVec3::X).with_lit_slots(lit));
+                assert_eq!(put.put_to(IVec3::X), shelf.put_to(IVec3::X).with_lit_slots(lit));
             }
         }
     }

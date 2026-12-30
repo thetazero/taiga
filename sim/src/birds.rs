@@ -80,8 +80,8 @@ pub(crate) struct Alarm {
     pub at: Point,
     /// Where the danger is.
     pub danger: Point,
-    /// Whether that's a player, whom tame ones don't mind.
-    pub is_player: bool,
+    /// Whether tame ones don't mind it: see `Creature::is_friend_of_tame`.
+    pub spares_tame: bool,
     /// Which herd it's for, if it isn't for all.
     pub herd: Option<u32>,
 }
@@ -397,7 +397,7 @@ impl Animal {
     pub(crate) fn hear_alarm(&mut self, world: &World, alarm: &Alarm) {
         let deaf = self.kind.swims() || self.kind.fights() || self.hibernating || self.den.is_some();
         let deaf = deaf || self.kind.is_raptor() || world.is_under_snow(self);
-        let deaf = deaf || self.life.tame && alarm.is_player;
+        let deaf = deaf || self.life.tame && alarm.spares_tame;
         let far = match alarm.herd {
             Some(_) if alarm.herd != self.herd => return,
             Some(_) => herding::WARNS,
@@ -810,8 +810,8 @@ impl Sim {
             // It doesn't call right after that.
             jay.until_voice = jay.until_voice.max(CALLS.0);
             self.make_noise(Sound::JayScream, jay.pos);
-            let is_player = danger.as_player().is_some();
-            self.animals.alarms.push(Alarm { at: jay.pos, danger: danger.pos, is_player, herd: None });
+            let spares_tame = danger.is_friend_of_tame();
+            self.animals.alarms.push(Alarm { at: jay.pos, danger: danger.pos, spares_tame, herd: None });
         }
     }
 }
@@ -831,20 +831,20 @@ impl Animal {
         if self.asleep {
             return None;
         }
-        let mut danger = None;
-        for (i, calm) in [(2, sitting), (1, players)] {
-            if let Some(noticed) = calm.iter().find(|c| self.notices(c)) {
-                if self.until_scream[i] <= 0.0 {
-                    danger = Some(noticed);
-                }
-                self.until_scream[i] = USED_TO;
+        // One that tame animals fear comes first, or they'd ignore the scream.
+        let worst = |all: &'a [Creature]| all.iter().filter(|c| self.notices(c)).min_by_key(|c| c.is_friend_of_tame());
+        let mut danger: Option<&Creature> = None;
+        for (i, noticed) in [hunters, players, sitting].map(worst).into_iter().enumerate() {
+            let Some(noticed) = noticed else { continue };
+            let is_due = self.until_scream[i] <= 0.0;
+            if is_due && danger.is_none_or(|d| d.is_friend_of_tame() && !noticed.is_friend_of_tame()) {
+                danger = Some(noticed);
             }
-        }
-        if self.until_scream[0] <= 0.0
-            && let Some(hunter) = hunters.iter().find(|h| self.notices(h))
-        {
-            danger = Some(hunter);
-            self.until_scream[0] = voices.between(SCREAMS.0, SCREAMS.1);
+            if i > 0 {
+                self.until_scream[i] = USED_TO;
+            } else if is_due {
+                self.until_scream[i] = voices.between(SCREAMS.0, SCREAMS.1);
+            }
         }
         danger
     }
@@ -866,6 +866,23 @@ mod tests {
         };
         assert_eq!([[&[][..]; 3], [&[], &near, &[]], [&[], &[], &near]].map(screams), [0, 1, 1]);
         assert!(screams([&near, &[], &[]]) > 1, "hunters stay dangerous");
+    }
+
+    #[test]
+    fn jays_scream_at_what_tame_animals_fear_before_a_tame_wolf() {
+        let near = |kind, tame| {
+            let mut animal = Animal::at(kind, Vec3::X * 8.0);
+            animal.life.tame = tame;
+            Creature::animal(0, &animal)
+        };
+        let [tame, wild] = [true, false].map(|tame| near(Kind::Wolf, tame));
+        let owl = near(Kind::Owl, false);
+        let spares_tame = |hunters: &[Creature], sitting: &[Creature]| {
+            let mut jay = Animal::at(Kind::Jay, Vec3::ZERO);
+            jay.screams_at(hunters, &[], sitting, &mut Random(1)).unwrap().is_friend_of_tame()
+        };
+        assert!(spares_tame(&[tame], &[]));
+        assert!(!spares_tame(&[tame, wild], &[]) && !spares_tame(&[wild, tame], &[]) && !spares_tame(&[tame], &[owl]));
     }
 
     #[test]

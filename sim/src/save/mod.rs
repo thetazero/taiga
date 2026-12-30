@@ -400,6 +400,7 @@ impl Sim {
             seed: world.seed(),
             hardcore: self.rules.hardcore,
             cheats: self.rules.cheats,
+            advancements: self.rules.advancements,
             time: self.time,
             chair: self.player.chair,
             rides: self.player.rides,
@@ -451,8 +452,10 @@ impl Sim {
                     fuel: s.motor.map(|motor| motor.fuel),
                     rolling: s.rolling,
                     // Others come back later, with nothing in their hands.
-                    pulled: s.pulled == Some(Puller::Player(self.id)),
-                    puller: if let Some(Puller::Animal(id)) = s.pulled { id } else { 0 },
+                    pulled: s.is_pulled_by(Puller::Player(self.id)),
+                    puller: 0,
+                    team: s.team().collect(),
+                    seat: s.seat,
                     ridden: s.rider == Some(self.id),
                     crates: s.crates.iter().map(|c| c.as_ref().map(loaded)).collect(),
                 })
@@ -486,7 +489,6 @@ impl Sim {
                 .map(|l| Lodge {
                     middle: l.middle,
                     out: l.out,
-                    eaten: Some(l.eaten),
                     unfinished: l.unfinished,
                     left: l.left,
                     ..Lodge::default()
@@ -642,7 +644,7 @@ impl Sim {
     }
 
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
-        self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore };
+        self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore, advancements: state.advancements };
         self.time = state.time;
         self.trade(&mut unguest(&state.me(), unclear));
         (self.player.chair, self.player.rides) = (state.chair, state.rides);
@@ -680,13 +682,14 @@ impl Sim {
         }
         self.signs.extend(state.signs.iter().map(|s| (s.at, s.text.clone())));
         for s in &state.sleds {
-            let animal = (s.puller > 0).then_some(Puller::Animal(s.puller));
-            let pulled = animal.or(s.pulled.then_some(Puller::Player(self.id)));
+            let team = s.team.iter().copied().chain((s.puller > 0).then_some(s.puller)).map(Puller::Animal);
+            let ropes = team.chain(s.pulled.then_some(Puller::Player(self.id))).collect();
             let kind = sled_kind(s, unclear);
             let links = [s.coupled.0, s.coupled.1].map(|is| if is { Link::Coupled } else { Link::Open });
             let mut sled = crate::Sled {
-                pulled,
+                ropes,
                 kind,
+                seat: s.seat && !kind.has_wheels(),
                 links,
                 motor: s.fuel.map(Motor::new),
                 rolling: s.rolling,
@@ -695,7 +698,7 @@ impl Sim {
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
             }
-            sled.rider = (s.ridden && kind.has_wheels()).then_some(self.id);
+            sled.rider = (s.ridden && (kind.has_wheels() || sled.seat)).then_some(self.id);
             self.player.seated |= sled.rider.is_some();
             self.sleds.push(sled);
         }
@@ -796,13 +799,11 @@ impl Sim {
         }
         let ecology = &mut self.animals.ecology;
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
-            if l.eaten.is_none() && l.shown.is_none() && l.outdated {
+            if l.shown.is_none() && l.outdated {
                 // It was never put into the world.
                 continue;
             }
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
-            let not_there = || l.shown.map_or(0.0, |shown| shown.0 as f32 - l.pile);
-            lodge.eaten = l.eaten.unwrap_or_else(not_there);
             lodge.unfinished = l.unfinished;
             // It looks around once its land is loaded.
             lodge.left = Some(l.left.unwrap_or(state.time));
@@ -1163,6 +1164,7 @@ mod tests {
             seed: 1,
             hardcore: false,
             cheats: false,
+            advancements: true,
             time: 12_345.5,
             pos: DVec3::new(8.5, 90.0, 8.5),
             yaw: 1.0,
@@ -1221,10 +1223,8 @@ mod tests {
             lodges: vec![Lodge {
                 middle: at + IVec3::X * 500,
                 out,
-                pile: 2.0,
-                outdated: false,
                 shown: Some((1, 0)),
-                eaten: Some(0.5),
+                outdated: false,
                 unfinished: true,
                 left: Some(300.0),
             }],
@@ -1403,6 +1403,16 @@ mod tests {
             let again = unloaded(&loaded(&put), &mut unclear);
             assert_eq!((again.block(), unclear.len()), (block, 0));
         }
+    }
+
+    #[test]
+    fn a_sled_of_an_older_save_keeps_its_one_animal() {
+        let one = Sled { puller: 5, ..Sled::default() };
+        let team = Sled { team: vec![5, 7], ..Sled::default() };
+        let state = State { sleds: vec![one, team], ..everything().0 };
+        let (sim, _) = Sim::load_noting(&Save { state, ..Save::default() }, 1, Some(made::land(1)), None).unwrap();
+        let teams: Vec<Vec<u32>> = sim.sleds.iter().map(|sled| sled.team().collect()).collect();
+        assert_eq!(teams, [vec![5], vec![5, 7]]);
     }
 
     #[test]

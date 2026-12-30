@@ -47,7 +47,7 @@ use crate::places::{PlaceSet, Places};
 use crate::snow::Past;
 use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
 use blocks::{Blocks, CELLS, SWEEP, Section, cells, is_noticeable, section_of, settled};
-use flames::{Flame, Hits, RADIATED};
+use flames::{Flame, Hits, radiates};
 use glam::IVec3;
 use rooms::{Found, Surveys, all_joined, behind_walls, sun_through};
 use serde::{Deserialize, Serialize};
@@ -267,7 +267,7 @@ impl Heat {
             found.add(surveys, world, head);
         }
         self.flames.clear();
-        let flames = warm.iter().filter_map(|w| Some(Flame { at: w.flame?, radiates: RADIATED * w.heat }));
+        let flames = warm.iter().filter_map(|w| Some(Flame { at: w.flame?, radiates: radiates(w.heat) }));
         self.flames.extend(flames.filter(|f| world.at(f.at.floor().as_ivec3()).is_some()));
         for start in left {
             found.add(surveys, world, start);
@@ -283,7 +283,7 @@ impl Heat {
                 continue;
             }
             if let Some(room) = found.add(surveys, world, w.pos) {
-                room.heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
+                room.heat += w.heat - w.flame.map_or(0.0, |_| radiates(w.heat));
                 if w.smoke > 0.0 {
                     room.add_smoke(w.pos, w.smoke);
                 }
@@ -513,6 +513,7 @@ impl World {
 impl Sim {
     /// Let heat pass for a while in and around rooms and fires, and tell how warm it is around the players.
     pub(crate) fn pass_heat(&mut self, dt: f32) {
+        self.heat_fires(dt);
         let heads: Vec<_> = self.everyone().map(|p| p.player.head()).collect();
         let weather = self.weather();
         let warm: Vec<_> = self.warm().collect();
@@ -560,8 +561,10 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::{Animal, Kind};
     use crate::jobs::Job;
     use crate::made;
+    use glam::Vec3;
 
     /// A closed room high up in the air, 3 blocks in each direction, and its middle. It's midnight, so no sun warms it.
     fn closed() -> (Sim, IVec3) {
@@ -579,6 +582,18 @@ mod tests {
     fn pass(heat: &mut Heat, sim: &Sim, seconds: usize, heads: &[IVec3], warm: &[Warm]) {
         for _ in 0..seconds {
             heat.tick(&sim.world, heads, std::iter::empty(), warm, &sim.weather(), 1.0);
+        }
+    }
+
+    #[test]
+    fn a_frost_walker_cools_the_room_that_its_in() {
+        let (sim, pos) = closed();
+        let mut heat = Heat::default();
+        let walker = Animal::at(Kind::FrostWalker, pos.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        pass(&mut heat, &sim, 60, &[], &[walker.radiates_cold().expect("it's cold")]);
+        for p in [pos, pos + IVec3::X * 2] {
+            let warmer = heat.temperature(&sim.world, &sim.weather(), p) - sim.weather().outdoors(p.as_vec3());
+            assert!(warmer < -0.5, "{warmer}");
         }
     }
 

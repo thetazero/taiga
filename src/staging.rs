@@ -19,8 +19,8 @@ pub fn with_height(s: &str) -> Option<(f32, Option<f32>)> {
     }
 }
 
-/// What someone may have done who played for some weeks.
-pub fn some_feats() -> Page {
+/// What someone may have done who played for some weeks, in a world with advancements or without.
+pub fn some_feats(advancements: bool) -> Page {
     let mut stats = Stats::default();
     let totals = [
         (Stat::Played, 95_000.0),
@@ -52,6 +52,9 @@ pub fn some_feats() -> Page {
         (Stat::Eaten, "flatbread", 34.0),
     ] {
         stats.add_of(stat, of, count);
+    }
+    if !advancements {
+        return Page::of(Feats { stats, ..Feats::default() });
     }
     let all = Advancements::default();
     let earned = all.all().filter(|one| one.is_reached(|stat, of| stats.total(stat, of))).map(|one| one.name.clone());

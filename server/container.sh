@@ -49,6 +49,11 @@ if [ "$(said "/metrics")" != 0 ]; then
     exit 1
   fi
 fi
+# The same.
+if [ "$(said "taiga-server animals")" != 0 ] && ! docker exec "$name" taiga-server animals moose | grep "^moose: "; then
+  echo "It didn't tell how many moose there are."
+  exit 1
+fi
 docker stop "$name"
 wait_for "^Saved" 1
 docker start "$name"

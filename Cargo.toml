@@ -1,5 +1,5 @@
 [workspace]
-members = ["chunks", "climate", "launcher", "matter", "metrics", "sim", "server", "worldgen"]
+members = ["chunks", "climate", "launcher", "matter", "metrics", "say", "sim", "server", "worldgen"]
 
 [package]
 name = "taiga"
@@ -8,6 +8,7 @@ edition = "2024"
 license = "AGPL-3.0-only"
 
 [dependencies]
+taiga-say = { path = "say" }
 taiga-sim = { path = "sim" }
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 bytemuck = { version = "1.25", features = ["derive"] }
@@ -39,7 +40,8 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.taiga-matter]
 opt-level = 3
+# At 3, it takes half as long again to compile, for tests that are 5% faster.
 [profile.dev.package.taiga-sim]
-opt-level = 3
+opt-level = 2
 [profile.dev.package.taiga-worldgen]
 opt-level = 3

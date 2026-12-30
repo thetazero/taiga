@@ -44,7 +44,7 @@ const STRIDE: f32 = 1.4;
 const CREAKS: u32 = 5;
 
 /// The heat that it gives off, per second: like this many campfires, with a minus sign.
-const HEAT: f32 = -5.0 * FIRE_HEAT;
+const HEAT: f32 = -2.5 * FIRE_HEAT;
 
 /// Closer than this, in blocks, nothing draws it more.
 const DRAWN: f32 = 4.0;
@@ -253,5 +253,15 @@ mod tests {
         let seen = |sim: &Sim| sim.animals.all.iter().map(|w| (w.kind, w.pos, w.yaw, w.formed())).collect::<Vec<_>>();
         assert_eq!(seen(&sim).len(), 1);
         assert_eq!(seen(&made::load(&sim.save(), 1).expect("it was just saved")), seen(&sim));
+    }
+
+    #[test]
+    fn it_takes_heat_as_fires_give_it() {
+        let mut walker = Animal::at(Kind::FrostWalker, Vec3::ZERO);
+        let takes = |a: &Animal| a.radiates_cold().map(|cold| cold.heat);
+        assert_eq!((takes(&walker), takes(&Animal::at(Kind::Deer, Vec3::ZERO))), (Some(HEAT), None));
+        assert!(HEAT < 0.0);
+        walker.health /= 2.0;
+        assert_eq!(takes(&walker), Some(HEAT / 2.0));
     }
 }

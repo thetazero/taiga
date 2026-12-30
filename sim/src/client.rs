@@ -2103,7 +2103,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chest_with_something_in_it_stays_and_an_empty_one_is_dug_out() {
+    fn a_chest_is_dug_out_with_or_without_something_in_it() {
         for full in [true, false] {
             let (mut party, who, at) = digger(Some(0.15));
             party.server.sim.world.set(at, Block::Chest);
@@ -2114,15 +2114,11 @@ mod tests {
             }
             party.play(1.0);
             party.all[who].heard.clear();
-            party.all[who].input = Input { dig: true, ..Input::default() };
-            for _ in 0..90 {
-                party.play(1.0 / 60.0);
-                let is_there = party.all[who].client.world.at(at) == Some(Block::Chest);
-                assert!(is_there || !full, "it doesn't seem to break");
-            }
-            assert_eq!(party.all[who].client.world.at(at) == Some(Block::Chest), full);
-            let breaks = party.all[who].heard.iter().any(|s| matches!(s, Sound::Break(_)));
-            assert!(breaks != full, "that's heard if it does");
+            dig_out(&mut party, who, at);
+            party.play(0.5);
+            assert_eq!(party.server.sim.world.at(at), Some(Block::Air));
+            assert!(party.server.sim.chests.is_empty());
+            assert!(party.all[who].heard.iter().any(|s| matches!(s, Sound::Break(_))), "{full}");
         }
     }
 
@@ -2142,21 +2138,33 @@ mod tests {
     }
 
     #[test]
-    fn who_loads_a_crate_on_a_sled_can_dig_on_once_they_let_go() {
+    fn others_see_how_far_along_what_someone_digs_is() {
+        let (mut party, who, at) = digger(Some(0.05));
+        party.all[who].input = Input { dig: true, ..Input::default() };
+        let from = party.now;
+        let mut seen = Vec::new();
+        while party.all[0].client.world.at(at) == Some(Block::Dirt) {
+            assert!(party.now < from + 3.0, "it's never dug out");
+            party.play(1.0 / 60.0);
+            let digs = party.all[0].client.others().next().unwrap().hands.digging();
+            seen.extend(digs.filter(|&(pos, _)| crate::places::same(pos, at)).map(|(_, progress)| progress));
+        }
+        assert!(seen.is_sorted(), "{seen:?}");
+        assert!(seen[0] < 0.2 && seen.last().unwrap() > &0.8, "{seen:?}");
+    }
+
+    #[test]
+    fn who_takes_a_sled_can_dig_on_once_they_let_go() {
         let (mut party, who, at) = digger(Some(0.4));
-        party.server.sim.world.set(at, Block::Crate);
-        let mut stored = crate::food::Stored::new(Item::Rock);
-        stored.pile.add(crate::food::Batch { rot: 0.0, count: 3 });
-        party.server.sim.crates.insert(at, stored);
-        party.server.sim.sleds.push(crate::Sled::at(at.as_vec3() + Vec3::new(2.0, 1.0, 0.5), 0.0));
+        party.server.sim.sleds.push(crate::Sled::at(at.as_vec3() + Vec3::new(0.5, 1.0, 0.5), 0.0));
         party.play(2.0);
         party.all[who].input = Input { dig: true, ..Input::default() };
         let from = party.now;
         while !party.all[who].client.hands.is_lifted() {
-            assert!(party.now < from + 5.0, "it's never loaded");
+            assert!(party.now < from + 5.0, "it's never taken");
             party.play(1.0 / 60.0);
         }
-        assert!(party.server.sim.sleds[0].crates[0].is_some());
+        assert!(party.server.sim.sleds.is_empty());
         party.play(0.5);
         assert!(
             party.all[who].client.hands.digging().is_none(),
@@ -2773,7 +2781,9 @@ mod tests {
 
     #[test]
     fn what_someone_earns_is_told_to_all_and_their_stats_to_them() {
-        let mut party = Party::of_two(calm(), 0.05, 0.0);
+        let mut sim = calm();
+        sim.rules.advancements = true;
+        let mut party = Party::of_two(sim, 0.05, 0.0);
         party.play(0.5);
         party.all.iter_mut().for_each(|friend| drop(friend.client.said()));
         party.server.sim.as_player(PlayerId(1), |sim| sim.stats.add_of(Stat::Smelted, "copper ingot", 1.0));
@@ -2873,15 +2883,36 @@ mod tests {
     }
 
     fn serve_guarded(start: Start, guard: Guard) -> (Host, String) {
-        serve_at(0, start, guard)
-    }
-
-    fn serve_at(port: u16, start: Start, guard: Guard) -> (Host, String) {
-        let host =
-            Host::start(start, 2, port, guard, crate::MOST_PUBLIC, crate::Advancements::default(), None).unwrap();
+        let host = Host::start(start, 2, 0, guard, crate::MOST_PUBLIC, crate::Advancements::default(), None).unwrap();
         host.ready().unwrap();
         let port = host.address.rsplit_once(':').unwrap().1.to_string();
         (host, format!("127.0.0.1:{port}"))
+    }
+
+    #[test]
+    fn a_server_saves_where_everyone_is_when_its_stopped() {
+        let folder = std::env::temp_dir().join(format!("taiga-stopped-{}", std::process::id()));
+        let file = crate::worlds::unused(&folder);
+        let (host, address) = serve(Start::New(file.clone(), 1, Rules::default()));
+        let mut a = Client::join(&address, &key(21), UNNAMED, None).unwrap();
+        let from = a.player.pos;
+        a.act(Action::Move(Move::Select(4)));
+        play_all(&mut [&mut a], Some(WALK), |all| all[0].player.pos.distance(from) > 3.0);
+        // They stand still, and the server has heard of all of the walk.
+        let walked = a.actions;
+        play_all(&mut [&mut a], IDLE, |all| all[0].unheard.iter().all(|(number, _)| *number > walked));
+        host.stopper()();
+        host.wait().unwrap();
+        play_all(&mut [&mut a], IDLE, |all| all[0].is_lost());
+        let at = a.player.pos;
+        drop(a);
+        let (host, address) = serve(Start::Load(file));
+        let a = Client::join(&address, &key(21), UNNAMED, None).unwrap();
+        assert!(a.player.pos.distance(at) < 1.0 && a.inventory.selected() == 4, "{} from {at}", a.player.pos);
+        drop(a);
+        host.stopper()();
+        host.wait().unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -2907,6 +2938,16 @@ mod tests {
         host.wait().unwrap();
         wait(false);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_server_can_be_asked_about_its_world_while_nobody_is_there() {
+        let (host, _) = serve(Start::Made(1));
+        let asker = host.asker();
+        assert_eq!(asker.ask(|sim| sim.count_animals().len()), Some(crate::animals::Kind::ALL.len()));
+        host.stopper()();
+        host.wait().unwrap();
+        assert_eq!(asker.ask(|_| ()), None);
     }
 
     #[test]
@@ -3027,84 +3068,6 @@ mod tests {
             _ => false,
         });
         assert!(waited);
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn those_who_wait_get_in_even_if_the_server_restarts_before_it_opens() {
-        let opens = Some(std::time::SystemTime::now() + Duration::from_secs(2));
-        let guard = || Guard { opens, ..Guard::default() };
-        let (host, address) = serve_guarded(Start::Made(1), guard());
-        let port = address.rsplit_once(':').unwrap().1.parse().unwrap();
-        let (told, heard) = std::sync::mpsc::channel();
-        let joined = std::thread::spawn(move || {
-            Client::join_telling(&address, &key(64), UNNAMED, None, "", |wait| told.send(wait).is_ok())
-        });
-        assert!(matches!(heard.recv().unwrap(), Wait::Opens(..)));
-        host.stopper()();
-        host.wait().unwrap();
-        assert!(heard.iter().any(|wait| wait == Wait::Returns));
-        let (host, _) = serve_at(port, Start::Made(1), guard());
-        assert!(heard.iter().any(|wait| matches!(wait, Wait::Loads(_))));
-        // It only goes on while someone listens.
-        heard.iter().for_each(drop);
-        drop(joined.join().unwrap().unwrap());
-        host.stopper()();
-        host.wait().unwrap();
-    }
-
-    #[test]
-    fn a_server_keeps_where_everyone_was_and_what_they_had() {
-        let folder = std::env::temp_dir().join(format!("taiga-host-{}", std::process::id()));
-        let file = crate::worlds::unused(&folder);
-        let (me, friend) = (key(21), key(22));
-        // It was played alone before.
-        let mut alone = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, me.id()).unwrap();
-        alone.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
-        alone.leave().unwrap();
-        drop(alone);
-
-        let (host, address) = serve(Start::Load(file.clone()));
-        // Nobody else can open it meanwhile.
-        assert!(Client::start(Start::Load(file.clone()), 2, me.id()).is_err());
-        let mut b = Client::join(&address, &friend, UNNAMED, None).unwrap();
-        assert!(b.waypoints.is_empty() && b.is_alone());
-        // Whoever joins has loaded only once it's known how much snow there is all over the world.
-        assert!(b.world.cover.is_known());
-        let mut a = Client::join(&address, &me, UNNAMED, None).unwrap();
-        assert_eq!(a.waypoints, [Waypoint::new(IVec2::new(3, 4))]);
-        let from = a.player.pos;
-        play_all(&mut [&mut a, &mut b], Some(WALK), |all| all[0].player.pos.distance(from) > 3.0);
-        let at = a.player.pos;
-        a.leave().unwrap();
-        drop(a);
-        b.act(Action::Move(Move::Select(4)));
-        let is_step = |(_, action): &(u64, Action)| matches!(action, Action::Step { .. });
-        play_all(&mut [&mut b], IDLE, |all| all[0].unheard.iter().all(is_step));
-        drop(b);
-        let mut a = Client::join(&address, &me, UNNAMED, None).unwrap();
-        assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
-
-        // It's stopped, with someone in it, and started again.
-        host.stopper()();
-        host.wait().unwrap();
-        play_all(&mut [&mut a], IDLE, |all| all[0].is_lost());
-        drop(a);
-        let (host, address) = serve(Start::Load(file.clone()));
-        let (a, b) = (
-            Client::join(&address, &me, UNNAMED, None).unwrap(),
-            Client::join(&address, &friend, UNNAMED, None).unwrap(),
-        );
-        assert!(a.player.pos.distance(at) < 1.0 && a.waypoints.len() == 1);
-        assert!(b.inventory.selected() == 4 && b.waypoints.is_empty());
-        host.stopper()();
-        host.wait().unwrap();
-        drop((a, b));
-
-        // Both find their things when they play it alone, too.
-        let b = Client::start(Start::Load(file.clone()), 2, friend.id()).unwrap();
-        assert!(b.inventory.selected() == 4 && b.waypoints.is_empty());
-        drop(b);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

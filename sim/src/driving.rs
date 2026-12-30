@@ -1,6 +1,6 @@
 //! What axles drive: the bellows and mills that they end at. The cogs that join them are there by themselves.
 
-use crate::bellows::SETTLES;
+use crate::bellows::{Blow, SETTLES};
 use crate::turning::Shaft;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::IVec3;
@@ -9,15 +9,15 @@ pub use taiga_matter::driving::*;
 
 /// How many cogs are on the wheel at the end of an axle. Each makes for a stroke of the bellows.
 pub const COGS: u32 = 8;
-/// How fast an axle has to turn to blow as hard as by hand, in radians per second. Slower, and there's less air. It's what
-/// a wheel in a river that flows well does with a long axle, as that's slow, but strong.
-const BLOWS_FULLY: f32 = 0.1;
+/// How fast an axle has to turn to blow as hard as by hand, in radians per second. The faster, the more air there is, up to
+/// `MOST_BLOWN`. It's what a wheel in a river that flows well does with a long axle, as that's slow, but strong.
+const BLOWS_AS_BY_HAND: f32 = 0.1;
 /// How many radians an axle turns to grind one piece of grain.
 const PER_GRAIN: f32 = 0.25;
 
-/// How hard bellows blow, 0 to 1, if what drives them turns this fast.
+/// How much air bellows give, next to what they do by hand, if what drives them turns this fast.
 fn blows(speed: f32) -> f32 {
-    (speed.abs() / BLOWS_FULLY).min(1.0)
+    speed.abs() / BLOWS_AS_BY_HAND
 }
 
 /// Whether another cog comes past while an axle turns from one angle to another.
@@ -68,9 +68,9 @@ impl Sim {
         let all: Vec<_> = turning.flat_map(of).collect();
         for (Driven { at, block, .. }, speed, passes) in all {
             if block == Block::Bellows {
-                self.blow(at, SETTLES * blows(speed) + TICK);
+                self.blow(Blow::new(at, blows(speed), SETTLES + TICK));
                 if passes {
-                    self.make_noise_as_loud(Sound::Pump, at.as_vec3() + 0.5, blows(speed));
+                    self.make_noise_as_loud(Sound::Pump, at.as_vec3() + 0.5, blows(speed).min(1.0));
                 }
             } else if self.world.mill_is_clear(at)
                 && let Some(stored) = self.crates.get_mut(&at)
@@ -88,9 +88,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn faster_axles_blow_harder_up_to_as_hard_as_by_hand() {
-        assert_eq!([0.0, -BLOWS_FULLY, 10.0].map(blows), [0.0, 1.0, 1.0]);
-        assert!((blows(BLOWS_FULLY / 2.0) - 0.5).abs() < 1e-6);
+    fn faster_axles_blow_harder_also_than_by_hand() {
+        assert_eq!([0.0, -BLOWS_AS_BY_HAND].map(blows), [0.0, 1.0]);
+        assert!((blows(BLOWS_AS_BY_HAND / 2.0) - 0.5).abs() < 1e-6 && blows(1.0) > 5.0);
     }
 
     #[test]

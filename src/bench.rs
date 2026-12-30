@@ -11,6 +11,7 @@ use crate::{SEED, app, screenshot, trial};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use taiga_say::say;
 use taiga_sim::chunk::SIZE;
 use taiga_sim::server::Start;
 use taiga_sim::worlds::{self, Saver};
@@ -72,7 +73,7 @@ impl Options {
         for pair in args.chunks(2) {
             let [name, value] = pair else { return None };
             if !fits(name, joins) {
-                eprintln!("{name} does nothing {} --join", if joins { "with" } else { "without" });
+                say!("{name} does nothing {} --join", if joins { "with" } else { "without" });
                 return None;
             }
             match name.as_str() {

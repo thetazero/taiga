@@ -47,8 +47,13 @@ const CLIMBS_UP: f32 = 1.9;
 const CLIMBS_AWAY: f32 = 0.6;
 /// How far from the middle of the ladder they are, in blocks, which is less than others see, or they'd be out of view.
 const CLIMBS_APART: f32 = 0.13;
-/// How far up and down from the middle of the view they get at most, for each block away.
+/// The same three with picks, which take more room, and stick out over the hands.
+const PICKS_UP: f32 = 1.7;
+const PICKS_AWAY: f32 = 0.85;
+const PICKS_APART: f32 = 0.11;
+/// How far up and down from the middle of the view they get at most, and aside, for each block away.
 const IN_VIEW: f32 = 0.6;
+const IN_VIEW_ASIDE: f32 = 0.6;
 /// Where an empty off-hand comes up from, next to where it would hold something.
 const DOWN: Vec3 = Vec3::new(0.0, -0.7, 0.0);
 /// How far hands that hold something go on a ladder, next to empty ones.
@@ -77,7 +82,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
     };
     // It may have been the last piece.
     let eats = |off_hand: bool, item: Option<Item>| {
-        let is_it = sim.hands.eats_from_off_hand == off_hand && item.is_none_or(|item| item.food().is_some());
+        let is_it = sim.hands.eats_from_off_hand == off_hand && item.is_none_or(Item::is_eaten);
         if is_it { (sim.hands.at_mouth(t), sim.hands.chew(t)) } else { (0.0, 0.0) }
     };
     let off_hand = sim.inventory.off_hand();
@@ -106,35 +111,43 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
     out
 }
 
-/// Where an empty hand holds on to a ladder, in front of the rung that's seen there, and how far it does, 0 to 1. The left
-/// one is a mirror image. Those who look away from the ladder don't see it.
+/// Where an empty hand holds on to a ladder, in front of the rung that's seen there, or one with a pick to a face, and how
+/// far it does, 0 to 1. The left one is a mirror image. Those who look away from what they climb don't see it.
 fn grip(sim: &Sim, is_left: bool, wider: f32, t: f32) -> Option<(Vec3, f32)> {
     let holds = if is_left { sim.inventory.off_hand() } else { sim.inventory.held() };
-    let hold = sim.player.hold.as_ref().filter(|_| holds.is_none())?;
+    let hold = sim.player.hold.as_ref().filter(|hold| holds.is_none() || hold.picks)?;
     let faces = (climbing::yaw(hold) - sim.player.facing(t)).cos();
     let firm = climbing::smooth(hold.firm) * climbing::smooth(((faces - 0.2) / 0.4).clamp(0.0, 1.0));
-    let feet = sim.player.previous_pos.lerp(sim.player.pos, t).y;
+    let feet = sim.player.previous_pos.lerp(sim.player.pos, t).raw();
     // How far off the ladder it is can't be seen, and this close by it would swing far aside.
-    let (up, _) = climbing::hand(hold, feet, CLIMBS_UP, is_left);
+    let (up, away, apart) =
+        if hold.picks { (PICKS_UP, PICKS_AWAY, PICKS_APART) } else { (CLIMBS_UP, CLIMBS_AWAY, CLIMBS_APART) };
+    let (up, _) = climbing::hand(hold, feet, yet(sim, t), up, is_left);
     let (on, side) = (hold.on.as_vec3(), if is_left { -1.0 } else { 1.0 });
-    let at = hold.top + on.cross(Vec3::Y) * side * CLIMBS_APART + on * -climbing::HAND_OUT;
-    let seen = from_eye(sim, at.with_y(feet + up) - sim.eye(t), wider, t) * Vec3::new(side, 1.0, 1.0);
-    (firm > 0.0).then(|| (in_view(seen), firm))
+    let at = climbing::ahead(hold, feet) + on.cross(Vec3::Y) * side * apart + on * -climbing::HAND_OUT;
+    let seen = from_eye(sim, Point::from(at.with_y(feet.y + up)) - sim.eye(t), wider, t) * Vec3::new(side, 1.0, 1.0);
+    (firm > 0.0).then(|| (in_view(seen, away), firm))
 }
 
-/// Where to draw a hand that's seen there. In the middle of the view it's right there, only farther away, and it doesn't
-/// get out of that at the top or the bottom.
-fn in_view(seen: Vec3) -> Vec3 {
+/// Where to draw a hand that's seen there. In the middle of the view it's right there, only at least so far `away`, and it doesn't
+/// get out of that.
+fn in_view(seen: Vec3, away: f32) -> Vec3 {
     let ahead = (-seen.z).max(0.05);
-    let way = Vec3::new(seen.x / ahead, IN_VIEW * (seen.y / ahead / IN_VIEW).tanh(), -1.0);
-    way * CLIMBS_AWAY.max(ahead)
+    let aside = (seen.x / ahead).clamp(-IN_VIEW_ASIDE, IN_VIEW_ASIDE);
+    let way = Vec3::new(aside, IN_VIEW * (seen.y / ahead / IN_VIEW).tanh(), -1.0);
+    way * away.max(ahead)
+}
+
+/// How far the player is yet to get from where they're drawn, in this tick.
+fn yet(sim: &Sim, t: f32) -> Vec3 {
+    (sim.player.pos - sim.player.previous_pos) * (1.0 - t)
 }
 
 /// How far a hand that holds something is moved as its owner climbs. The left one is a mirror image.
 fn sways(sim: &Sim, is_left: bool, t: f32) -> Vec3 {
     let Some(hold) = &sim.player.hold else { return Vec3::ZERO };
-    let feet = sim.player.previous_pos.lerp(sim.player.pos, t).y;
-    let (under, off) = climbing::goes(feet, !is_left);
+    let at = sim.player.previous_pos.lerp(sim.player.pos, t).raw();
+    let (under, off) = climbing::goes(climbing::climbed(hold, at, yet(sim, t)), !is_left);
     Vec3::new(0.0, 0.25 - under, off) * SWAYS * climbing::smooth(hold.firm)
 }
 
@@ -251,7 +264,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit:
     add_box(out, min, max, FUR[0], lit, |p| hand + arm * p);
 
     for vertex in &mut out[start..] {
-        vertex.level[3] = thermal::MITTEN;
+        vertex.set_heat(thermal::MITTEN);
     }
 
     let Some(held) = held.map(Held::of) else { return };
@@ -310,11 +323,12 @@ mod tests {
     #[test]
     fn climbing_hands_stay_in_view() {
         for seen in [Vec3::new(0.1, 0.3, -0.2), Vec3::new(0.1, -0.5, -0.2), Vec3::new(0.1, 0.3, 0.1)] {
-            let at = in_view(seen);
+            let at = in_view(seen, CLIMBS_AWAY);
+            assert!((at.x / at.z).abs() <= IN_VIEW_ASIDE + 1e-4, "{seen}: {at}");
             assert!((at.y / at.z).abs() <= IN_VIEW && at.y * seen.y > 0.0 && at.z <= -CLIMBS_AWAY, "{seen}: {at}");
         }
         // On the rung that's seen there.
-        let (seen, at) = (Vec3::new(0.1, 0.02, -0.2), in_view(Vec3::new(0.1, 0.02, -0.2)));
+        let (seen, at) = (Vec3::new(0.1, 0.02, -0.2), in_view(Vec3::new(0.1, 0.02, -0.2), CLIMBS_AWAY));
         assert!((at / at.z - seen / seen.z).length() < 0.01, "{at}");
     }
 

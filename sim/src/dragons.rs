@@ -99,7 +99,7 @@ const BEATS: f32 = 1.7;
 
 /// The heat of a breath of cold, per second, for one as big as a bear: like so many fires, with a minus sign. It's spread
 /// over so many places along the way.
-const COLD: f32 = -12.0 * FIRE_HEAT;
+const COLD: f32 = -6.0 * FIRE_HEAT;
 const COLDS: u8 = 8;
 
 /// How fast ice is thrown and falls, in blocks per second, and per second squared, and after how many seconds it's gone.
@@ -220,7 +220,7 @@ pub(crate) fn toughness(size: f32) -> f32 {
 }
 
 /// How many of something the carcass of one this big gives, if one that has just hatched gives so many: what fills it goes
-/// by its volume, in 3 dimensions, and its hide by its surface, in 2.
+/// by its volume, in 3 dimensions, its hide by its surface, in 2, and its teeth by its length, in 1.
 pub(crate) fn yields(hatched: u32, size: f32, dimensions: i32) -> u32 {
     (hatched as f32 * size.powi(dimensions)).round() as u32
 }
@@ -888,7 +888,7 @@ impl Sim {
     }
 
     /// In a new world, some lairs in the far north have one. Picking those takes a moment.
-    pub(crate) fn settle_dragons(&mut self) {
+    pub fn settle_dragons(&mut self) {
         // Older saves have none, and no tick should have to wait for them.
         self.world.land.lairs();
         // What was loaded before that.
@@ -1218,15 +1218,16 @@ mod tests {
         let gives = |years: f32| {
             let mut dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
             dragon.life = Life::aged(years);
-            let [meat, _, bones, hide, ..] = dragon.gives().map(|g| g.1);
-            [meat, bones, hide]
+            let [meat, _, bones, hide, _, _, teeth] = dragon.gives().map(|g| g.1);
+            [meat, bones, hide, teeth]
         };
         let ages = [0.0, 10.0, MATURE, 100.0, OLDEST].map(gives);
-        assert_eq!(ages[0], [8, 8, 4]);
+        assert_eq!(ages[0], [8, 8, 4, 1]);
         for i in 0..3 {
             assert!(ages.is_sorted_by(|a, b| a[i] < b[i]), "{ages:?}");
         }
-        let [meat, _, hide] = ages[4];
+        assert_eq!(ages.map(|gives| gives[3]), [1, 1, 2, 3, 4]);
+        let [meat, _, hide, _] = ages[4];
         assert!(meat > 500 && hide < meat / 5, "{ages:?}");
     }
 

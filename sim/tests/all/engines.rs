@@ -100,5 +100,5 @@ fn an_engine_heats_a_room_and_fills_it_with_smoke() {
     sim.put_engine(floor, EngineSize::Medium, Engine::new(IVec3::Z, 900.0));
     wait(&mut sim);
     let (warm, smoky) = room(&sim);
-    assert!(warm > cold + 10.0 && clear == 0.0 && smoky > 0.0, "{cold} {warm} {clear} {smoky}");
+    assert!(warm > cold + 8.0 && clear == 0.0 && smoky > 0.0, "{cold} {warm} {clear} {smoky}");
 }

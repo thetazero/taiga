@@ -160,7 +160,15 @@ impl Material {
             Block::Gravel | Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Mill | Block::Cast => {
                 Material::Stone
             }
-            Block::Pot | Block::StoneChest | Block::StoneCrate => Material::Stone,
+            Block::Pot
+            | Block::PaleLantern
+            | Block::Retort
+            | Block::StoneChest
+            | Block::IronBoundChest
+            | Block::OldChest
+            | Block::StoneCrate
+            | Block::IronBoundCrate => Material::Stone,
+            _ if block.forge_door().is_some() => Material::Stone,
             // It rings, if not quite like that.
             _ if block.in_engine() => Material::Stone,
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
@@ -184,9 +192,7 @@ impl Material {
             _ if block.torch().is_some() || block.rails().is_some() || block.is_ladder() || block.is_cut() => {
                 Material::Wood
             }
-            _ if block.turner().is_some() || block.is_chair() || block.is_sign() || block.is_antlers() => {
-                Material::Wood
-            }
+            _ if block.turner().is_some() || block.is_chair() || block.is_sign() || block.is_trophy() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,
             // As soft.
@@ -314,12 +320,14 @@ impl Sim {
         if in_water && !was_in_water && falling > HEARD_FALL {
             self.make_noise(Sound::Break(Material::Water), at);
         }
-        // Its rungs are heard like steps.
+        // Its rungs are heard like steps, and so are picks.
         let climbing = self.player.hangs(&self.world);
         if !self.player.on_ground && !in_water && !climbing {
             return;
         }
-        let aboard = (self.player.aboard || climbing).then_some(Material::Wood);
+        let face = self.player.face(&self.world).filter(|_| climbing && self.player.is_on_face());
+        let rock = face.and_then(|on| Material::of(self.world.at(self.player.held_face(&self.world, on)?)?));
+        let aboard = rock.or_else(|| (self.player.aboard || climbing).then_some(Material::Wood));
         let Some(material) = aboard.or_else(|| Material::under(&self.world, &self.player.body())) else { return };
         if falling > HEARD_FALL && !in_water && !climbing {
             self.stride = 0.0;
@@ -330,7 +338,13 @@ impl Sim {
             true => self.player.velocity * TICK,
             false => at - self.player.previous_pos,
         };
-        let moved = if climbing { moved.y.abs() } else { moved.with_y(0.0).length() };
+        let moved = if rock.is_some() {
+            moved.length()
+        } else if climbing {
+            moved.y.abs()
+        } else {
+            moved.with_y(0.0).length()
+        };
         // Standing still, the next step starts anew, half of the way along.
         if moved < 0.3 * TICK {
             self.stride = 0.5 * STRIDE;

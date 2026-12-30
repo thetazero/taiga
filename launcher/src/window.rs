@@ -6,6 +6,7 @@ use crate::applications;
 use egui::{Context, FullOutput, RawInput, ViewportCommand, ViewportId};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use taiga_say::say;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{StartCause, WindowEvent};
@@ -292,7 +293,7 @@ impl Painter {
 /// Without a window or somewhere to draw there's nothing to do.
 fn or_quit<T>(done: Result<T, String>) -> T {
     done.unwrap_or_else(|error| {
-        eprintln!("The window failed: {error}");
+        say!("The window failed: {error}");
         std::process::exit(1)
     })
 }

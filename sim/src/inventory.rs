@@ -78,9 +78,9 @@ impl Inventory {
         self.chest.as_deref()
     }
 
-    /// How full the open chest is by weight, 0 to 1.
-    pub fn chest_filled(&self) -> f32 {
-        self.chest().map_or(0.0, |chest| (chest.weight() / chest.holds).min(1.0))
+    /// The weight of what fits in it, if it's what's in a chest.
+    pub fn capacity(&self) -> f32 {
+        self.holds
     }
 
     /// What's in a slot, which can be the open chest's.
@@ -206,6 +206,17 @@ impl Inventory {
     pub(crate) fn second_knife(&self) -> Option<Item> {
         let is_knife = |item: &Item| item.tool() == Some(Tool::Knife);
         self.held().filter(is_knife).and(self.off_hand()).filter(is_knife)
+    }
+
+    /// The climbing picks in both hands, if there's one in each.
+    pub fn climbing_picks(&self) -> Option<[Item; 2]> {
+        let is_one = |item: &Item| item.tool() == Some(Tool::ClimbingPick);
+        Some([self.held().filter(is_one)?, self.off_hand().filter(is_one)?])
+    }
+
+    /// Wear what's in both hands by this much. Returns whether any of it broke.
+    pub(crate) fn wear_both_hands(&mut self, by: u32) -> bool {
+        [self.selected, OFF_HAND].into_iter().fold(false, |broke, i| self.wear_in(i, by) || broke)
     }
 
     /// Use a tool this many times. If that wears it out, it's gone, but for an ingot of what took several, and another
@@ -644,6 +655,11 @@ impl Inventory {
         (1.0 - self.heat_lost()) / FUR_CLOTHES.iter().map(|c| c.insulates()).sum::<f32>()
     }
 
+    /// How much of what a falling block does gets through what's on the head, 0 to 1.
+    pub(crate) fn lets_falling_through(&self) -> f32 {
+        if self.wears(Item::MinersHelmet) { 0.5 } else { 1.0 }
+    }
+
     /// How much of what hits the player the armor that's worn keeps off, compared to the best armor, 0 to 1.
     pub fn protection(&self) -> f32 {
         let keeps_off = |armor: Item| 1.0 - armor.lets_through();
@@ -653,7 +669,7 @@ impl Inventory {
 
     /// Wear clothes for a second. Returns whether any wore out.
     pub(crate) fn wear_clothes(&mut self) -> bool {
-        let warm = |item: Item| item != Item::Skis;
+        let warm = |item: Item| item.clothes().is_some();
         let worn = (CLOTHES_FROM..ARMOR).filter(|&i| self.slots[i].is_some_and(|s| warm(s.0))).collect::<Vec<_>>();
         worn.into_iter().fold(false, |tore, i| self.wear_in(i, 1) || tore)
     }
@@ -670,8 +686,8 @@ impl Inventory {
         (damage * armor.lets_through(), self.wear_in(ARMOR, (damage * 10.0).round() as u32))
     }
 
-    /// Wear what's worn in a slot by this much. If that wears it out, it's gone, but for what remains of it, and another that's
-    /// carried is put on. Returns whether it did.
+    /// Wear what's worn or held in a slot by this much. If that wears it out, it's gone, but for what remains of it, and another
+    /// that's carried takes its place. Returns whether it did.
     fn wear_in(&mut self, slot: usize, by: u32) -> bool {
         let Some((item, durability)) = self.slots[slot].and_then(|s| Some((s.0, s.0.durability()?))) else {
             return false;
@@ -681,7 +697,10 @@ impl Inventory {
             return false;
         }
         (self.slots[slot], self.worn[slot]) = (None, 0);
-        if let Some(spare) = self.find_carried(item) {
+        // The main hand keeps its own.
+        let is_spare =
+            |&i: &usize| self.slots[i].is_some_and(|s| s.0 == item) && (slot != OFF_HAND || i != self.selected);
+        if let Some(spare) = (0..SLOTS).find(is_spare) {
             self.swap(slot, spare);
         }
         if let Some(remains) = item.remains() {
@@ -814,6 +833,7 @@ pub fn worn_in(item: Item) -> Option<usize> {
     match item {
         Item::Armor(_) => Some(ARMOR),
         Item::Skis => Some(FEET),
+        Item::MinersHelmet => Some(CLOTHES_FROM),
         _ => item.clothes().map(|i| CLOTHES_FROM + i),
     }
 }
@@ -828,6 +848,31 @@ mod tests {
     use super::*;
     use crate::item::{PLANKS, THICK_LOGS, THIN_LOGS};
     use crate::{Block, RECIPES};
+
+    #[test]
+    fn a_miners_helmet_helps_against_falling_blocks_only_where_it_is_worn_and_nobody_makes_one() {
+        let mut inventory = Inventory::default();
+        inventory.add(Item::MinersHelmet, 1);
+        assert_eq!(inventory.lets_falling_through(), 1.0);
+        inventory.put_on(Item::MinersHelmet);
+        assert!(inventory.wears(Item::MinersHelmet) && inventory.lets_falling_through() == 0.5);
+        assert!(!inventory.wear_clothes() && inventory.heat_lost() == 1.0, "it doesn't wear out, or keep one warm");
+        assert!(RECIPES.iter().all(|recipe| recipe.makes.0 != Item::MinersHelmet));
+    }
+
+    #[test]
+    fn spare_climbing_picks_go_into_both_hands() {
+        let pick = Item::Tool(Tool::ClimbingPick, Metal::Copper);
+        let mut inventory = Inventory::default();
+        inventory.add(pick, 1);
+        inventory.swap_hands();
+        inventory.add(pick, 3);
+        assert_eq!(inventory.climbing_picks(), Some([pick; 2]));
+        let lasts = pick.durability().unwrap();
+        assert!(!inventory.wear_both_hands(lasts - 1) && inventory.wear_both_hands(1));
+        assert_eq!((inventory.climbing_picks(), inventory.count(pick)), (Some([pick; 2]), 2));
+        assert!(inventory.wear_both_hands(lasts) && inventory.climbing_picks().is_none());
+    }
 
     #[test]
     fn only_the_stack_is_taken_from() {

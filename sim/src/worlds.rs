@@ -431,13 +431,13 @@ mod tests {
         let (mut sim, mut saver) = create(&path, 1);
         let opened = || open(&path, 2).map(|(sim, _)| sim.rules);
         // One without such a file gets one.
-        sim.rules.hardcore = true;
+        (sim.rules.hardcore, sim.rules.advancements) = (true, true);
         saver.finish(&mut sim).unwrap();
         drop(saver);
-        let old = Rules { cheats: false, hardcore: true };
+        let old = Rules { cheats: false, hardcore: true, advancements: true };
         assert_eq!((opened(), Rules::read(&path)), (Ok(old), Ok(Some(old))));
 
-        let new = Rules { cheats: true, hardcore: false };
+        let new = Rules { cheats: true, ..Rules::default() };
         new.write(&path).unwrap();
         assert_eq!(opened(), Ok(new));
         std::fs::write(Rules::file(&path), "cheats please").unwrap();
