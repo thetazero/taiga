@@ -72,8 +72,9 @@ struct Plan {
 pub(super) fn build(seed: u32, mouth: IVec2, random: Random) -> Option<Mine> {
     let way_in = WayIn::find(seed, mouth)?;
     let end = way_in.end().at;
-    let from = way_in.cell(-6, 0, end.y);
-    let around = IVec3::new(HALF + 1, 1, HALF + 1);
+    let from = way_in.cell(-6, 0, way_in.ground);
+    // The walls of a house are farther out.
+    let around = IVec3::new(HALF + 2, 1, HALF + 2);
     let taken = vec![Space { low: from.min(end) - around, high: from.max(end) + around + IVec3::Y * HIGH }];
     let (rooms, links, floors, ground) = (Vec::new(), Vec::new(), HashMap::default(), HashMap::default());
     let hollows = hollows_around(seed, mouth);
@@ -310,7 +311,7 @@ impl Plan {
                     let is_end = (0..2).any(|e| ends[e] == Some(i) && near[e]);
                     is_end || !space.meets(&space_of(room), IVec3::ONE)
                 });
-                let from_mouth = ends[0].is_none() && n < LEAD + 2;
+                let from_mouth = ends[0].is_none() && n < LEAD + 3;
                 let taken = if from_mouth { &self.taken[1..] } else { &self.taken[..] };
                 let is_apart = is_apart && taken.iter().all(|other| !space.meets(other, IVec3::ONE));
                 // Two that cross are at the same height, or well apart.
@@ -406,7 +407,7 @@ impl Plan {
         }
         columns.values_mut().for_each(|column| column.sort_unstable_by_key(|c| c.0));
         let rooms = rooms.iter().map(|room| (room.kind.name, room.middle())).collect();
-        Some(Mine { door, mouth, chimney, blocks: columns, rooms })
+        Some(Mine { door, mouth, chimney, is_house: way_in.is_house, blocks: columns, rooms })
     }
 }
 

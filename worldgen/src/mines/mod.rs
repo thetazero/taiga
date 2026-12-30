@@ -42,6 +42,8 @@ pub struct Mine {
     pub mouth: IVec3,
     /// The top of its chimney, which lets the smoke of the forges out.
     pub chimney: IVec3,
+    /// Whether it goes down from a house, and not into a hillside.
+    pub is_house: bool,
     /// What it's made of, by x and z, with the air in it.
     blocks: HashMap<(i32, i32), Vec<(i32, Block)>>,
     /// The middle of each room, on its floor, and what it is.
@@ -120,7 +122,7 @@ impl Mine {
         let blocks = self.blocks.iter().map(|(&(x, z), column)| ((x + by.x, z + by.y), column.clone()));
         let [door, mouth, chimney] = [self.door, self.mouth, self.chimney].map(|p| p + by3);
         let rooms = self.rooms.iter().map(|&(name, p)| (name, p + by3)).collect();
-        Self { door, mouth, chimney, blocks: blocks.collect(), rooms }
+        Self { door, mouth, chimney, is_house: self.is_house, blocks: blocks.collect(), rooms }
     }
 
     /// Put what's in a chunk of it there. `tops` are how high the ground is in each column, which is as high as its roof or
@@ -253,6 +255,9 @@ mod tests {
     #[test]
     fn the_hill_has_no_little_steps_by_the_roof_of_the_way_in() {
         for mine in some() {
+            if mine.is_house {
+                continue;
+            }
             let way = (mine.mouth - mine.door).signum().xz();
             let roof = mine.mouth.y + links::HIGH;
             for (along, aside) in (0..=way_in::LEVEL).flat_map(|a| (-2..=2).map(move |b| (a, b))) {
