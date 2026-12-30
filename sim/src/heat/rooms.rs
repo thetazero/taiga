@@ -525,12 +525,7 @@ fn is_closed(
                 continue;
             }
             if !has_walls(blocks, next) {
-                let is_open = |q| {
-                    is_free(blocks, q)
-                        && is_free(blocks, q + side)
-                        && has_walls(blocks, q)
-                        && !has_walls(blocks, q + side)
-                };
+                let is_open = |q| is_free(blocks, q) && is_free(blocks, q + side) && has_walls(blocks, q);
                 if count_across(p, side, is_open) > SMALL_OPENING {
                     return false;
                 }
@@ -1259,6 +1254,20 @@ mod tests {
             open(&mut world, middle + IVec3::X * 2, blocks);
             assert_eq!(Room::around(&world, middle).is_some(), is_room, "{blocks}");
         }
+    }
+
+    #[test]
+    fn a_big_opening_is_no_smaller_with_an_awning_at_one_end_of_it() {
+        let (mut world, middle) = closed();
+        open(&mut world, middle + IVec3::X * 2, 6);
+        // Under the awning, it counts as indoors.
+        let under = middle + IVec3::new(3, 0, -1);
+        for y in -1..1 {
+            world.set(under + IVec3::new(1, y, 0), Block::Planks);
+        }
+        [under + IVec3::Y, under - IVec3::Y * 2].map(|p| world.set(p, Block::Planks));
+        assert!(is_indoors(&world, under), "it's no test of that");
+        assert_eq!(size(&world, middle), None);
     }
 
     #[test]
