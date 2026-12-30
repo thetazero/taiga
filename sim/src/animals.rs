@@ -133,7 +133,7 @@ const RESTS: (f32, f32) = (5.0, 20.0);
 /// they stay at all.
 const HALTS: (f32, f32) = (2.2, 5.0);
 /// Ticks until it gives up on getting there, as when it fell into a hole on the way.
-pub(crate) const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
+const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 /// How far from the player those that can't get to them wait.
 const PROWLS: f32 = 6.0;
 /// Seconds that prey can run before it tires.
@@ -1491,12 +1491,17 @@ impl Animal {
             && self.climb.is_none()
     }
 
+    /// Whether it's on its way somewhere, and still has time for that, of so many ticks. Ticks start over when a world is
+    /// loaded.
+    pub(crate) fn is_on_time(&self, aim: Aim, ticks: u32, of: u32) -> bool {
+        let on_time = ticks + 1..=ticks + of;
+        self.is_under_way(aim) && self.route.as_ref().is_some_and(|r| on_time.contains(&r.until))
+    }
+
     /// Whether it has been where it went for long enough, or where it gave up on getting there.
     pub(crate) fn sets_off(&mut self, ticks: u32) -> bool {
         if self.is_under_way(Aim::Anywhere) {
-            // Ticks start over when a world is loaded.
-            let on_time = ticks + 1..=ticks + STROLL_TICKS;
-            if self.route.as_ref().is_some_and(|r| on_time.contains(&r.until)) {
+            if self.is_on_time(Aim::Anywhere, ticks, STROLL_TICKS) {
                 return false;
             }
             self.route = None;
@@ -2286,7 +2291,23 @@ impl Sim {
                 })
             }
             Doing::GoesToFeeder => self.follow_feeder(animal, threats),
-            Doing::LeavesLedge => self.leave_ledge(animal),
+            Doing::LeavesLedge => {
+                // Someone may have put down fodder for it.
+                let is_at_it = animal.route.as_ref().is_some_and(|r| r.aim == Aim::Ledge);
+                if is_at_it
+                    && animal.life.tame
+                    && let Some(wanted) = self.eat_fodder(animal)
+                {
+                    return Some(wanted);
+                }
+                let goes_on = self.leave_ledge(animal);
+                if goes_on.is_some() || !self.is_there_on_ledge(animal) {
+                    return goes_on;
+                }
+                let eats = self.does(animal, Doing::Eats, scene);
+                let waits = self.ticks >= animal.looked[Aim::Meal as usize] && self.has_to_wait(animal);
+                eats.or_else(|| self.leave_ledge(animal)).or(waits.then_some(Vec3::ZERO))
+            }
             Doing::Follows => self.follow(animal),
             Doing::KeepsToHerd => self.keep_to_herd(animal),
             Doing::EatsCrops => {
@@ -2535,6 +2556,7 @@ impl Sim {
                 animal.meal = found.iter().find(is_there).map(|p| (*p, meal));
                 animal.checked_at = Some(animal.pos);
                 animal.finds_nothing = false;
+                animal.searched.clear();
                 return animal.meal;
             }
         }
@@ -2805,7 +2827,9 @@ impl Sim {
         };
         let goals = || noticed.into_iter().collect();
         // On land, it may only see from up close where to dig.
-        let way = if swims { (Through::Nothing, false) } else { (Through::Soft, true) };
+        // Off a ledge that it's stuck on, it only turns back for what it really gets to.
+        let closer = !hunter.is_under_way(Aim::Ledge);
+        let way = if swims { (Through::Nothing, false) } else { (Through::Soft, closer) };
         if self.finds_way(hunter, Aim::Prey, way, goals) != Some(true) {
             return None;
         }

@@ -482,21 +482,20 @@ impl World {
 
     /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.
     pub(crate) fn plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
-        let edible = |g: &Growth| {
-            let up = g.p.y as f32 - at.y;
-            eats(Plant::of(g.block))
-                && up < FINDS_UP
-                && self.is_edible(g, deepest)
-                && -up - self.snow_blocks_over(g.p) < FINDS_UP
-        };
+        let edible =
+            |g: &Growth| eats(Plant::of(g.block)) && self.finds_at_height(at, g.p, g.p) && self.is_edible(g, deepest);
         self.growth_near(&self.forage.plants, at, (FINDS, f32::INFINITY), edible)
     }
 
     /// Whether an animal that looked for plants from a point would have found one that it stands on or in at a cell.
     pub(crate) fn finds_plants_at(&self, from: Point, p: IVec3) -> bool {
+        (center(p) - from).with_y(0.0).length() < FINDS && self.finds_at_height(from, p, p - IVec3::Y)
+    }
+
+    /// Whether something at a cell isn't too far up or down to be found from a point, given what the snow over it lies on.
+    fn finds_at_height(&self, from: Point, p: IVec3, under: IVec3) -> bool {
         let up = p.y as f32 - from.y;
-        let far = (center(p) - from).with_y(0.0).length();
-        far < FINDS && up < FINDS_UP && -up - self.snow_blocks_over(p - IVec3::Y) < FINDS_UP
+        up < FINDS_UP && -up - self.snow_blocks_over(under) < FINDS_UP
     }
 
     /// How many blocks of loose snow lie over a plant. That's how far over it those are who float on top.

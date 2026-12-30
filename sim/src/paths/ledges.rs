@@ -3,15 +3,17 @@
 //! would kill it, it only does once it's starving.
 
 use super::{Aim, Gait, Ground, MOST, MOST_AROUND, Reach, center, fits};
-use crate::animals::{Animal, FINDS_NOTHING, RESTLESS, STROLL_TICKS};
+use crate::animals::{Animal, FINDS_NOTHING, RESTLESS};
 use crate::ecology::HUNGRY;
 use crate::places::PlaceSet;
 use crate::vitals::{SAFE_FALL, fall_damage};
-use crate::{FLAT_SIDES, Sim, World};
+use crate::{FLAT_SIDES, Sim, TICK_RATE, World};
 use glam::{IVec3, Vec3};
 
 /// How fast one walks around a ledge, and off it.
 const WALKS: f32 = 1.2;
+/// After how many ticks it gives up on getting somewhere there. That's time for over 300 blocks.
+const GIVES_UP: u32 = 5 * 60 * TICK_RATE as u32;
 
 /// Whether one jumps down so many blocks, with this much food and health.
 fn dares(falls: f32, food: f32, health: f32) -> bool {
@@ -38,9 +40,10 @@ impl Reach {
     }
 
     /// The lowest drop from here to where it can't walk, and the nearest of those: how far, from which cell, and
-    /// to which.
-    fn lowest_drop(&self, world: &World, gait: &Gait) -> Option<(f32, IVec3, IVec3)> {
+    /// to which. It floats up in loose snow, and lands on that.
+    fn lowest_drop(&self, world: &World, gait: &Gait, floats_deep: f32) -> Option<(f32, IVec3, IVec3)> {
         let ground = Ground::new(world, gait);
+        let snow = |p: IVec3| world.snow_blocks_over(p - IVec3::Y);
         let mut lowest: Option<(f32, IVec3, IVec3)> = None;
         for &from in &self.seen {
             let Some(here) = ground.treads.at(from) else { continue };
@@ -50,7 +53,11 @@ impl Reach {
                 let (to, falls) = (beside.with_y(spot.y()), -here.rise(*spot));
                 let is_open = fits(here.clearance(*spot), gait.tall) && (gait.fits_flaps || !spot.is_flap());
                 let is_off = falls > SAFE_FALL && !self.nodes.contains_key(&to);
-                if is_open && is_off && lowest.is_none_or(|l| falls < l.0) && ground.cost(to).is_some() {
+                if !is_open || !is_off || ground.cost(to).is_none() {
+                    continue;
+                }
+                let falls = falls + (snow(from) - floats_deep).max(0.0) - snow(to);
+                if lowest.is_none_or(|l| falls < l.0) {
                     lowest = Some((falls, from, to));
                 }
             }
@@ -78,7 +85,7 @@ impl Sim {
         if !is_searched(&animal.searched, ledge.start) {
             animal.searched.push(animal.pos);
         }
-        let until = self.ticks + STROLL_TICKS;
+        let until = self.ticks + GIVES_UP;
         let route = |to| ledge.route(world, &gait, Aim::Ledge, to, until);
         if let Some(next) = ledge.seen.iter().copied().find(|p| !is_searched(&animal.searched, *p)) {
             animal.route = Some(route(next));
@@ -88,11 +95,8 @@ impl Sim {
         }
         // If it stays, something may have grown by the next time.
         animal.searched.clear();
-        // It floats up in loose snow, and lands on that.
-        let snow = |p: IVec3| world.snow_blocks_over(p - IVec3::Y);
-        let floats = |from| (snow(from) - animal.floats_deep()).max(0.0);
-        if let Some((falls, from, to)) = ledge.lowest_drop(world, &gait)
-            && dares(falls + floats(from) - snow(to), animal.food, animal.health)
+        if let Some((falls, from, to)) = ledge.lowest_drop(world, &gait, animal.floats_deep())
+            && dares(falls, animal.food, animal.health)
         {
             let mut off = route(from);
             off.points.push(to);
@@ -103,14 +107,16 @@ impl Sim {
 
     /// An animal goes on with what it does about being stuck on a ledge, if it is: how it moves.
     pub(crate) fn leave_ledge(&self, animal: &mut Animal) -> Option<Vec3> {
-        let on_time = self.ticks + 1..=self.ticks + STROLL_TICKS;
-        let goes_on = animal.pull.is_none()
-            && animal.is_under_way(Aim::Ledge)
-            && animal.route.as_ref().is_some_and(|r| on_time.contains(&r.until));
+        let goes_on = animal.pull.is_none() && animal.is_on_time(Aim::Ledge, self.ticks, GIVES_UP);
         goes_on.then(|| animal.walk(&self.world, WALKS))
     }
 
-    /// The same for one that finds no food right now, but doesn't look for plants: now and then, it finds out whether it's
+    /// Whether an animal is at the end of its way to somewhere on a ledge, where it looks for food before anything else.
+    pub(crate) fn is_there_on_ledge(&self, animal: &Animal) -> bool {
+        animal.pull.is_none() && animal.route.as_ref().is_some_and(|r| r.aim == Aim::Ledge && r.next().is_none())
+    }
+
+    /// What `leave_ledge` does, for one that finds no food right now, but doesn't look for plants: now and then, it finds out whether it's
     /// stuck.
     pub(crate) fn look_off_ledge(&self, animal: &mut Animal) -> Option<Vec3> {
         let goes_on = self.leave_ledge(animal);
@@ -128,7 +134,8 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::{Block, TICK_RATE, made};
+    use crate::{Block, made};
+    use glam::Vec3Swizzles;
 
     /// A floor of stone in the sky, so many blocks to each side of the cell that's returned. Nothing grows there.
     fn floor(half: i32) -> (Sim, IVec3) {
@@ -150,6 +157,22 @@ mod tests {
         let mut animal = Animal::at(kind, center(at));
         animal.food = 0.5;
         animal
+    }
+
+    #[test]
+    fn it_looks_for_food_where_it_gets_to_before_its_mother_calls_it_back() {
+        let (mut sim, middle) = floor(12);
+        let mut deer = hungry(Kind::Deer, middle);
+        sim.finds_itself_stuck(&mut deer);
+        let to = deer.route.as_ref().and_then(|r| r.end()).unwrap();
+        deer.pos = center(to);
+        assert!(sim.leave_ledge(&mut deer).is_some() && sim.is_there_on_ledge(&deer));
+        deer.life.age = 0.0;
+        deer.mother_at = Some(center(middle));
+        deer.on_ground = true;
+        sim.tick_prey(&mut deer, &[]);
+        assert!(deer.finds_nothing && !deer.following, "it looked, and goes on to the next place");
+        assert_ne!(deer.route.as_ref().and_then(|r| r.end()), Some(to));
     }
 
     /// Where it's off to, once it found nothing to eat.
@@ -199,6 +222,11 @@ mod tests {
         hare.pull = None;
         (0..2).for_each(|y| sim.world.put(middle + IVec3::Y * y, Block::Snow));
         assert_eq!(sets_off(&sim, &mut hare), None, "it would fall farther");
+        // Deep snow on one side, though the ground there is lower.
+        lay(&mut sim, middle - IVec3::Y * 6, (1..=1, 0..=0));
+        sim.world.put(middle + IVec3::new(1, -6, 0), Block::Snow);
+        (-6..-2).for_each(|y| sim.world.put(middle + IVec3::new(1, y, 0), Block::Snow));
+        assert_eq!(sets_off(&sim, &mut hare).map(|to| to.xz()), Some((middle + IVec3::X).xz()));
     }
 
     #[test]
