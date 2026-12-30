@@ -1989,7 +1989,7 @@ mod tests {
         block.is_nest() || block.is_hive() || block.cones().is_some() || block == Block::SpiderEggs
     }
 
-    /// What isn't on the grid of pixels. Only plants that are drawn as an X, and what turns, may stay here.
+    /// What isn't on the grid of pixels. Only plants that are drawn as an X, what turns, and water, which slopes, may stay here.
     fn is_off_grid(block: Block) -> bool {
         let is_x = (block.is_plant() && !block.is_litter() && !is_boxy_plant(block)) || block == Block::Web;
         let is_to_do = block.has_slots()
