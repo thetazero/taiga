@@ -10,7 +10,7 @@ use crate::rails::{RAIL, Route, Track};
 use crate::signs::Sign;
 use crate::torches::TorchKind;
 use crate::{Berry, Block, Bush};
-use glam::{IVec3, Mat3, Vec2, Vec2Swizzles, Vec3};
+use glam::{IVec3, Mat3, Vec2, Vec3};
 use std::f32::consts::TAU;
 
 /// A box, from corner to corner. From the corner of its cell, unless it says otherwise.
@@ -442,21 +442,25 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
     sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
 }
 
-/// Layers of 3 ingots, each across the one below, with gaps in between.
+/// A pile of ingots: 5, 4 on those and 3 on top. Each is its foot, and then its top, which is narrower, as they're cast that way.
 fn ingots() -> Vec<Part> {
-    const LAYER: u32 = 3;
-    // Half of how wide and how long one is, how high, and how far apart they lie.
-    const HALF: Vec2 = Vec2::new(0.1, 0.42);
-    const HIGH: f32 = 0.16;
-    const APART: f32 = 0.3;
-    let ingot = |i: u32| {
-        let (n, aside) = (i / LAYER, ((i % LAYER) as f32 - 1.0) * APART);
-        let (off, half) = (Vec2::new(aside, 0.0), HALF);
-        let (off, half) = if n % 2 == 1 { (off.yx(), half.yx()) } else { (off, half) };
-        let (min, max, low) = (off - half + 0.5, off + half + 0.5, n as f32 * HIGH);
-        Part::new(Vec3::new(min.x, low, min.y), Vec3::new(max.x, low + HIGH, max.y))
+    const ROWS: [u32; 3] = [5, 4, 3];
+    const _: () = assert!(ROWS[0] + ROWS[1] + ROWS[2] == INGOTS);
+    // Half of how wide and how long one is, how much narrower its top is on each side, how high both are, and how far apart they lie.
+    const HALF: Vec2 = Vec2::new(0.085, 0.36);
+    const SLOPES: f32 = 0.03;
+    const FOOT: f32 = 0.103;
+    const HIGH: f32 = 0.171;
+    const APART: f32 = 0.193;
+    let ingot = |row: usize, i: u32| {
+        let middle = Vec2::new(0.5 + (i as f32 - (ROWS[row] - 1) as f32 / 2.0) * APART, 0.5);
+        let low = row as f32 * HIGH;
+        [(HALF, 0.0, FOOT), (HALF - SLOPES, FOOT, HIGH)].map(|(half, from, to)| {
+            let (min, max) = (middle - half, middle + half);
+            Part::new(Vec3::new(min.x, low + from, min.y), Vec3::new(max.x, low + to, max.y))
+        })
     };
-    (0..INGOTS).map(ingot).collect()
+    (0..ROWS.len()).flat_map(|row| (0..ROWS[row]).flat_map(move |i| ingot(row, i))).collect()
 }
 
 /// A skull on top of bones that lie every way. Each is a bit off from all others in every direction, so that no sides are in
