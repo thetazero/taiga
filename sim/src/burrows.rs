@@ -588,6 +588,10 @@ impl Sim {
             all.push(Burrow { tunnel: true, ..Burrow::new(kind, vec![from]) });
             all.len() - 1
         });
+        // Tilled soil is only earth once it's dug, and falls in again as that.
+        if let Some(earth) = self.world.outermost(p).filter(|b| b.is_tilled()).and_then(Block::earth) {
+            self.world.set(p, earth);
+        }
         // What isn't ground doesn't fall in again.
         if self.world.outermost(p).is_some_and(Block::is_diggable) {
             let way = &mut self.animals.burrows.all[i].way;

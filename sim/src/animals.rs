@@ -3674,9 +3674,12 @@ mod tests {
 
     #[test]
     fn a_rat_digs_out_of_a_fenced_garden_unless_it_can_not() {
-        for (floor, has_burrow, gets_out) in
-            [(Block::Dirt, false, true), (Block::Dirt, true, true), (Block::Stone, false, false)]
-        {
+        for (floor, has_burrow, gets_out) in [
+            (Block::Dirt, false, true),
+            (Block::Dirt, true, true),
+            (Block::Soil, false, true),
+            (Block::Stone, false, false),
+        ] {
             let (mut sim, middle) = garden();
             for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
                 sim.world.set(middle + IVec3::new(x, -1, z), floor);
