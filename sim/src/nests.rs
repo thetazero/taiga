@@ -49,8 +49,6 @@ const RETURNS: (f32, f32) = (40.0, 100.0);
 const SITS: (f32, f32) = (25.0, 60.0);
 /// The same until it's there to sleep.
 const TURNS_IN: f32 = 15.0;
-/// How fast a tame one walks to it, in blocks per second.
-const WALKS: f32 = 1.5;
 /// How far it flies to it, in blocks.
 const FARTHEST: f32 = 70.0;
 /// How far around where it laid the place for a nest is, in blocks, and how far from a bird on water.
@@ -695,7 +693,7 @@ impl Sim {
             return false;
         }
         goose.asleep = false;
-        let wanted = goose.walk(&self.world, WALKS);
+        let wanted = goose.walk(&self.world, goose.heads_on(&self.world));
         goose.step(&self.world, wanted, goose.hops);
         true
     }
