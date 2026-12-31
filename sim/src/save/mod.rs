@@ -567,7 +567,7 @@ impl Sim {
         if everything {
             dirty.extend(self.world.chunks.in_memory());
         }
-        self.world.saving.extend(&dirty);
+        self.world.chunks.save(&dirty);
         let air = self.world.skies.kept_mut().map(|kept| kept.take_unsaved(everything)).unwrap_or_default();
         let cover = self.world.covering.as_mut().and_then(|covering| covering.take_unsaved(everything));
         let cover = cover.map(|(until, numbers)| SavedCover { until, numbers });

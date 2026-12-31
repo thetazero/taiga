@@ -9,9 +9,9 @@ use crate::hash::HashMap;
 use crate::places::{Places, same};
 use crate::snow::DEEPEST;
 use crate::sun::feels_like;
-use crate::world::Lookup;
 use crate::{Block, ChunkPos, Point, Weather, World};
 use glam::{IVec3, Vec3};
+use taiga_chunks::lookup::Lookup;
 pub(crate) use taiga_matter::FIRE_HEAT;
 pub(super) use taiga_matter::embers::RADIATED;
 use taiga_matter::passing::{AIR_RESISTANCE, Material, lets_air_by, material};
@@ -75,7 +75,7 @@ fn hit_by(world: &World, step: &Step, block: Block, from: impl Into<Vec3>, direc
 /// What radiation of flames from a point runs into first.
 fn first_hit(world: &World, from: impl Into<Vec3>, direction: Vec3, reach: f32) -> Option<Hit> {
     let from = from.into();
-    let blocks = Lookup::new(world);
+    let blocks = Lookup::new(&world.chunks);
     for step in march(from, direction, reach) {
         let block = blocks.at(step.pos)?;
         if let Some(hit) = hit_by(world, &step, block, from, direction) {

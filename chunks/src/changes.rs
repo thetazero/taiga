@@ -1,12 +1,21 @@
 //! What changed in the world, for those who catch up with it now and then.
 
-use crate::world::Change;
+use glam::IVec3;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 
+/// Somewhere that a block was changed.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub at: IVec3,
+    /// Whether that also changes the light around it.
+    pub relit: bool,
+}
+
 /// Every change to a loaded block, oldest first, until all who read it have seen it: see `trim`.
 #[derive(Default)]
-pub(crate) struct Log {
+pub struct Log {
     changes: Vec<Change>,
     /// How much of `changes` each reader has seen. Those that are gone are dropped in `trim`.
     readers: Mutex<Vec<Weak<AtomicUsize>>>,
@@ -63,7 +72,6 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::IVec3;
 
     fn change(x: i32) -> Change {
         Change { at: IVec3::new(x, 0, 0), relit: false }

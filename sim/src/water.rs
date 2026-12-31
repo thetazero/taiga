@@ -890,7 +890,7 @@ impl World {
         }
         flow.unsurveyed.extend(&self.flow.unsurveyed);
         if flow.steps.is_multiple_of(SURVEY_STEPS) {
-            self.unsurveyed.extend(flow.unsurveyed.drain());
+            flow.unsurveyed.drain().for_each(|pos| self.chunks.survey_later(pos));
             // So that it's saved.
             self.note_borders(&flow, |_| true);
         }
