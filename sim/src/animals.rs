@@ -3111,13 +3111,9 @@ impl Sim {
         Some(*nearest)
     }
 
-    /// Whom a predator is after, of some prey and `players`, who are prey like any other. It leaves players alone while it
-    /// notices nearer prey, also if that's more than it has room for.
+    /// Whom a predator is after, of some prey and `players`, who are prey like any other.
     fn quarry_of(&self, hunter: &mut Animal, prey: &[Creature], players: &[Creature]) -> Option<Quarry> {
-        let far = |c: &Creature| c.seen_at.distance(hunter.middle());
-        let too_big = prey.iter().filter(|p| !hunter.has_room_for(p) && hunter.notices(p));
-        let nearest = too_big.map(far).fold(f32::INFINITY, f32::min);
-        let players = players.iter().filter(|c| c.as_player().is_some() && far(c) < nearest);
+        let players = players.iter().filter(|c| c.as_player().is_some());
         let all: Vec<_> = prey.iter().chain(players).copied().collect();
         let c = self.creature_in_reach(hunter, &all)?;
         Some(match c.index {
@@ -4239,25 +4235,6 @@ mod tests {
             sim.animals.looks.set(0);
             assert!(sim.quarry_of(&mut hunter, &[deer(10.0)], &[player]).is_some());
             assert!(hunter.hunts == Some(player.who), "{kind:?}: the player is nearer than the deer beside them");
-        }
-    }
-
-    #[test]
-    fn hungry_wolves_and_bears_leave_players_alone_while_prey_that_is_too_big_is_nearer() {
-        for (kind, big) in [(Kind::Wolf, Kind::Moose), (Kind::Bear, Kind::Deer)] {
-            let (mut sim, top) = at_noon();
-            let middle = paths::center(top);
-            sim.player.pos = middle + Vec3::X * 8.0;
-            let player = Creature::player(sim.those_up().next().expect("there's a player"));
-            let hunts = |food: f32, x: f32| {
-                let prey = Creature::animal(0, &Animal { tag: 1, ..Animal::at(big, middle + Vec3::X * x) });
-                let mut hunter = Animal { food, on_ground: true, ..Animal::at(kind, middle) };
-                sim.animals.looks.set(0);
-                sim.quarry_of(&mut hunter, &[prey], &[player]).and(hunter.hunts)
-            };
-            assert!(hunts(0.4, -5.0).is_none(), "{kind:?}");
-            assert!(hunts(0.4, -11.0) == Some(player.who), "{kind:?}: the player is nearer");
-            assert!(hunts(0.2, -5.0) == Some(Who::Animal(1)), "{kind:?} takes anything once it's famished");
         }
     }
 
