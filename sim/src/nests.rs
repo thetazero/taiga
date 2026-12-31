@@ -957,7 +957,7 @@ mod tests {
             world.place_for_nest(Kind::Grouse, middle(home).xz(), &[], &seen, Keeps::Unseen, &mut Random(1))
         };
         assert_eq!((find(&world, &[], &seen), unseen(&world)), (Some(p), None), "a player would see it appear");
-        let other = home + IVec3::new(-10, 0, 4);
+        let other = home + IVec3::new(-4, 0, 4);
         world.set(other + IVec3::X, Block::Shrub);
         world.set(other, Block::Air);
         assert_eq!(unseen(&world), Some(other), "it looks on");
