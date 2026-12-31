@@ -81,11 +81,14 @@ fn is_over(block: Block) -> bool {
     block == Block::Air || block.is_leaves() || block.is_plant() || block.is_thin_log() || is_loose_snow
 }
 
-/// Whether grass, moss and lichen spread onto the ground right under it: under anything but full blocks, snow, water and ice.
+/// Whether grass, moss and lichen spread onto the ground right under it: under plants, webs and
+/// anything else that isn't a full block, but not under snow, water or ice.
 fn lets_spread_under(block: Block) -> bool {
     // It's asked all the time.
     static LETS: LazyLock<Table<bool>> = LazyLock::new(|| {
-        Block::table(|b| !fills_cell(b) && b.lying_snow().is_none() && !b.is_water() && !b.is_any_ice())
+        Block::table(|b| {
+            (b.is_plant() || !fills_cell(b)) && b.lying_snow().is_none() && !b.is_water() && !b.is_any_ice()
+        })
     });
     LETS[block as usize]
 }
@@ -680,6 +683,7 @@ mod tests {
             Torch,
             StoneWall,
             Shrub,
+            Web,
             ThinBirchLog,
         ];
         assert!(not_full.into_iter().all(lets_spread_under));
