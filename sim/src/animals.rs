@@ -277,7 +277,7 @@ kinds! {
     // One that has just hatched. It grows: see `dragons`. It's as cold as what's around it, as are all in caves but bats.
     IceDragon = 19, "ice dragon",      (1.0, 1.3), 120.0, 0.0, dragons::FLIES, 1.0, 0.01, 8;
     // All but its legs. It fits in a cell, whichever side of that it holds on to.
-    CaveSpider = 20, "cave spider",    (0.9, 0.7), 120.0, 0.0, spiders::RUNS, 1.0, 0.01, 0;
+    CaveSpider = 20, "cave spider",    (0.9, 0.7), 175.0, 0.0, spiders::RUNS, 1.0, 0.01, 0;
     // Those that hardly see aren't wary. The next two can be walked away from.
     Bat = 21, "bat",                   (0.4, 0.5), 3.0, 0.3, 7.5, 0.5, 0.02, 1;
     // Its shell is as good as a bone.
@@ -1910,7 +1910,7 @@ fn hit_with(weapon: Option<Item>) -> (f32, f32) {
     let (damage, reach) = match weapon.and_then(Item::tool) {
         Some(Tool::Spear) => (20.0, 4.0),
         Some(Tool::Axe) => (14.0, 3.0),
-        // 30 of copper.
+        // 36 of copper.
         Some(Tool::Sword) => (25.0, 3.0),
         Some(Tool::Knife) => (8.0, 3.0),
         _ => (5.0, 3.0),
@@ -3574,7 +3574,7 @@ mod tests {
         sim.inventory.add(Item::Armor(Metal::Copper), 1);
         sim.inventory.send_across(0);
         let armored = hurts(&mut sim);
-        assert!((bare / armored - 1.2).abs() < 0.01, "{bare} {armored}");
+        assert!((bare / armored - 1.44).abs() < 0.01, "{bare} {armored}");
         assert!(sim.inventory.condition_in(crate::ARMOR) < Some(1.0));
         sim.world.set(there + IVec3::Y, Block::PackedSnow);
         assert!(!sim.bite(&wolf, sim.id));
