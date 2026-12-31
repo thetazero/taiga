@@ -244,17 +244,18 @@ impl Sim {
                 let room = room_for(all.len(), (ROOM, ROOM_EACH));
                 let looks = |to| {
                     // One at a time, as it takes long.
-                    if self.have_looked_enough() || self.world.awaits_footing() {
+                    if self.have_looked_enough() || self.world.footing.is_behind() {
                         return None;
                     }
                     let far = |p: &&Point| p.distance(middle);
                     let from = all.iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(&middle);
-                    let (way, looked) = self.world.way_over_land(&Animal::at(kind, *from).gait(), *from, to, room);
+                    let (way, looked) =
+                        self.world.paths().way_over_land(&Animal::at(kind, *from).gait(), *from, to, room);
                     self.animals.looks.set(self.animals.looks.get() + looked);
                     Some(way)
                 };
                 // To give up takes a look at who's stuck, so that's for one at a time too, and it waits until it can.
-                let busy = self.have_looked_enough() || self.world.awaits_footing() || !lost.is_empty();
+                let busy = self.have_looked_enough() || self.world.footing.is_behind() || !lost.is_empty();
                 if headway.went_around && headway.is_held_up(ticks) && busy {
                     return headway;
                 }
@@ -294,7 +295,7 @@ impl Sim {
         let its = self.entities.animals.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
         let (tags, all): (Vec<_>, Vec<_>) = its.clone().map(|a| (a.tag, a.pos)).unzip();
         let Some(gait) = its.map(|a| Animal::at(a.kind, a.pos).gait()).next() else { return true };
-        let (is_stuck, looked) = self.world.are_shut_in(&gait, &all);
+        let (is_stuck, looked) = self.world.paths().are_shut_in(&gait, &all);
         self.animals.looks.set(self.animals.looks.get() + looked);
         let stuck: HashMap<u32, Point> =
             tags.into_iter().zip(all).zip(is_stuck).filter(|one| one.1).map(|one| one.0).collect();

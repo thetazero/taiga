@@ -1,17 +1,33 @@
 //! The way over land from one area to the next, by the links between them: see `footing`. That's rough, but quick, however
-//! far it is. So it's looked for first, and only then how to get through those areas: see `paths`. Herds go by it around what
-//! holds them up: see `herding`.
+//! far it is. So it's looked for first, and only then how to get through those areas: see `reach`.
 
-use crate::chunk::ChunkPos;
-use crate::footing::{Area, Link};
-use crate::hash::{HashMap, HashSet};
-use crate::paths::Gait;
-use crate::torus::near;
-use crate::ways::SIDES;
-use crate::{Flat, World};
-use glam::{IVec2, IVec3};
+use crate::footing::{Area, Link, Spot, Treads};
+use crate::moves::Moves;
+use crate::reach::MOST_AREAS;
+use crate::{Gait, Ground, Reach, center};
+use glam::{IVec2, IVec3, Vec3Swizzles};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use taiga_chunks::rivers::SIDES;
+use taiga_matter::hash::{HashMap, HashSet};
+use taiga_matter::places::PlaceSet;
+use taiga_matter::torus::near;
+use taiga_matter::{ChunkPos, FLAT_SIDES, Flat, Point};
+
+/// How many areas a herd that's held up looks at for a way over land, at most, and how many cells on the way through those.
+const MOST_AREAS_FAR: usize = 10_000;
+const MOST_FAR: usize = 10_000;
+/// Every how many cells of a long way are places to go by.
+const PLACES: usize = 12;
+/// How many areas one gets to at most where it's shut in, or it has room enough there.
+const PEN: usize = 100;
+/// If one gets to fewer than this, nobody can tell yet, even if some of them are where loaded land ends: that may be one half
+/// of a garden.
+const ROOMY: usize = 8;
+/// How far off a rat looks for the other side of what shuts it in, in blocks.
+const BEYOND: i32 = 8;
+/// As wide as what they go to is, about.
+pub(crate) const STANDS: f32 = 0.6;
 
 /// An area, by its chunk and which of those there it is.
 pub(crate) type Key = (ChunkPos, u16);
@@ -40,6 +56,9 @@ pub(crate) struct ShutIn {
     pub looked: usize,
 }
 
+/// Where someone is shut in: all areas that they get to.
+pub struct Pen(HashSet<Key>);
+
 /// How far, in blocks, it is between two boxes.
 pub(crate) fn apart((low, high): (IVec3, IVec3), (to_low, to_high): (IVec3, IVec3)) -> f32 {
     let by = near(to_low, low) - low;
@@ -53,15 +72,15 @@ struct Reached {
     done: bool,
 }
 
-impl World {
-    pub(crate) fn area(&self, key: Key) -> Option<&Area> {
+impl<'a> Ground<'a> {
+    pub(crate) fn area(self, key: Key) -> Option<&'a Area> {
         self.areas(key.0)?.all.get(usize::from(key.1))
     }
 
     /// Looks for the way from an area to the first that `is_goal`, among at most so many. `left` is how far it still is from
     /// one, in blocks, at least.
     pub(crate) fn cross(
-        &self,
+        self,
         gait: &Gait,
         start: Key,
         is_goal: impl Fn(Key, &Area) -> bool,
@@ -118,7 +137,7 @@ impl World {
     /// Whether nothing leads from an area to any of some others, and how many it looked at to tell: it looks back from those,
     /// at most at so many. If there are more, it can't tell.
     pub(crate) fn is_shut_off(
-        &self,
+        self,
         gait: &Gait,
         from: impl Iterator<Item = Key>,
         start: Key,
@@ -154,12 +173,12 @@ impl World {
     }
 
     /// Whether the chunk is loaded that a column is in.
-    pub(crate) fn is_loaded_at(&self, column: IVec2) -> bool {
+    pub fn is_loaded_at(self, column: IVec2) -> bool {
         self.chunks.is_loaded(&ChunkPos::of_block(column.x, column.y))
     }
 
     /// Whether an area is where loaded land ends.
-    fn is_edge(&self, key: Key, area: &Area) -> bool {
+    fn is_edge(self, key: Key, area: &Area) -> bool {
         let is_out = |side: usize| {
             let next = ChunkPos::new(key.0.x + SIDES[side].0, key.0.z + SIDES[side].1);
             area.touches(side) && !self.chunks.is_loaded(&next)
@@ -170,7 +189,7 @@ impl World {
     /// Which of some areas are shut in: no way leads from them to where loaded land ends, nor to one from where it does. It
     /// looks at so many for each, and in all. One that it can't tell of by then counts as open, and one that it didn't get to
     /// is neither.
-    pub(crate) fn shut_in(&self, gait: &Gait, all: impl Iterator<Item = Key>, (each, most): (usize, usize)) -> ShutIn {
+    pub(crate) fn shut_in(self, gait: &Gait, all: impl Iterator<Item = Key>, (each, most): (usize, usize)) -> ShutIn {
         let ShutIn { mut shut, mut open, mut looked } = ShutIn::default();
         for start in all {
             if looked >= most {
@@ -194,7 +213,7 @@ impl World {
 
     /// The areas on the way from one to so near a point, among at most so many. If nothing is known of the land there, it ends
     /// where that begins, as if the rest was straight.
-    pub(crate) fn cross_to(&self, gait: &Gait, start: Key, to: Flat, near_it: f32, most: usize) -> Crossing {
+    pub(crate) fn cross_to(self, gait: &Gait, start: Key, to: Flat, near_it: f32, most: usize) -> Crossing {
         let goal = to.floor().as_ivec2();
         let leaves = !self.is_loaded_at(goal);
         let far = |key: Key, area: &Area| {
@@ -207,51 +226,129 @@ impl World {
     }
 }
 
+impl Ground<'_> {
+    /// The way on foot from a point to so near another, by a place every few blocks, if there's one: see `cross_to`. Also
+    /// returns how many cells and areas were looked at.
+    pub fn way_over_land(self, gait: &Gait, from: Point, to: Flat, near_it: f32) -> (Option<Vec<Flat>>, usize) {
+        let moves = Moves::new(self, gait);
+        let treads = &moves.treads;
+        let Some(start) = moves.start(from, 0.0) else { return (None, 0) };
+        let Some(first) = treads.area(start) else { return (None, 0) };
+        let crossing = self.cross_to(gait, first, to, near_it, MOST_AREAS_FAR);
+        let mut looked = crossing.looked;
+        let end = crossing.way.last().copied().filter(|_| crossing.arrives);
+        let Some((end, area)) = end.and_then(|end| Some((end, self.area(end)?))) else { return (None, looked) };
+        let (lo, hi) = area.bounds(end.0);
+        let bounds = (near(lo, start), near(lo, start) + (hi - lo));
+        let corridor: HashSet<Key> = crossing.way.into_iter().collect();
+        let far = |p: IVec3| center(p).xz().distance(to);
+        let leaves = !self.is_loaded_at(to.floor().as_ivec2());
+        let is_there = |p: IVec3| {
+            let is_out = |side: IVec3| !self.is_loaded_at((p + side).xz());
+            if leaves { FLAT_SIDES.into_iter().any(is_out) } else { far(p) <= near_it }
+        };
+        let none = PlaceSet::default();
+        let mut look = |corridor: Option<&HashSet<Key>>| {
+            let steps = |from, go: &mut dyn FnMut(IVec3, u32)| moves.steps(from, &none, corridor, go);
+            let reach = Reach::spread(gait, (from, start), (Some(bounds), 1), is_there, MOST_FAR, steps);
+            looked += reach.looked;
+            // Or as near as the last area gets.
+            let last = reach.seen.iter().copied().filter(|p| treads.area(*p) == Some(end));
+            let nearest = || last.min_by(|a, b| far(*a).total_cmp(&far(*b)));
+            let to = reach.found.or_else(nearest)?;
+            Some(reach.cells(to))
+        };
+        let cells = look(Some(&corridor)).or_else(|| look(None));
+        // The end is always one of them.
+        let places = cells.map(|cells| {
+            let mut places: Vec<_> = cells.iter().rev().step_by(PLACES).map(|p| center(*p).xz()).collect();
+            places.reverse();
+            places
+        });
+        (places, looked)
+    }
+
+    /// Whether each at some points has no way on foot to where loaded land ends, and how many areas were looked at.
+    pub fn are_shut_in(self, gait: &Gait, all: &[Point]) -> (Vec<bool>, usize) {
+        let moves = Moves::new(self, gait);
+        let areas: Vec<_> = all.iter().map(|p| moves.treads.area(moves.start(*p, STANDS)?)).collect();
+        let most = (MOST_AREAS_FAR, MOST_AREAS_FAR);
+        let ShutIn { shut, looked, .. } = self.shut_in(gait, areas.iter().flatten().copied(), most);
+        // Who's in the air may still land where there's a way.
+        (areas.iter().map(|area| area.is_some_and(|area| shut.contains(&area))).collect(), looked)
+    }
+
+    /// All areas that one here is shut in with, if it is, and there are few of them, and how many were looked at.
+    pub fn pen_around(self, gait: &Gait, pos: Point) -> (Option<Pen>, usize) {
+        let moves = Moves::new(self, gait);
+        let Some(area) = moves.start(pos, STANDS).and_then(|p| moves.treads.area(p)) else { return (None, 0) };
+        let ShutIn { shut, looked, .. } = self.shut_in(gait, std::iter::once(area), (PEN, PEN));
+        (Some(shut).filter(|pen| pen.contains(&area)).map(Pen), looked)
+    }
+
+    /// Whether one that would turn up here would be shut in, or may be, as too little around it is loaded to tell.
+    pub fn may_be_shut_in(self, gait: &Gait, pos: Point) -> bool {
+        let moves = Moves::new(self, gait);
+        let Some(area) = moves.start(pos, STANDS).and_then(|p| moves.treads.area(p)) else { return false };
+        self.cross(gait, area, |_, _| false, |_, _| 0.0, ROOMY).knows || self.pen_around(gait, pos).0.is_some()
+    }
+
+    /// The spots near one that's in a pen, no more than so far up or down, from where it could go anywhere, so not in the pen next to it, and how many areas
+    /// were looked at.
+    pub fn beyond(self, gait: &Gait, pos: Point, pen: &Pen, up: i32) -> (PlaceSet<IVec3>, usize) {
+        let treads = Treads::new(self);
+        let here = pos.floor().as_ivec3();
+        let columns = (-BEYOND..=BEYOND).flat_map(|x| (-BEYOND..=BEYOND).map(move |z| here + IVec3::new(x, 0, z)));
+        // Not on top of the fence itself.
+        let is_level = |spot: &&Spot| spot.height() == spot.y() as f32;
+        let level = |p: IVec3| treads.column(p.x, p.z).iter().filter(is_level).map(move |spot| p.with_y(spot.y()));
+        let spots = columns.flat_map(level);
+        let near = spots.filter(|p| (p.y - here.y).abs() <= up);
+        let spots: Vec<_> =
+            near.filter_map(|p| Some((p, treads.area(p)?))).filter(|(_, a)| !pen.0.contains(a)).collect();
+        let ShutIn { open, looked, .. } = self.shut_in(gait, spots.iter().map(|spot| spot.1), (PEN, MOST_AREAS));
+        (spots.into_iter().filter(|(_, area)| open.contains(area)).map(|(p, _)| p).collect(), looked)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::{Animal, Kind};
-    use crate::chunk::SIZE;
-    use crate::{Block, made};
+    use crate::sky::{Sky, Y, walker};
     use glam::Vec2;
-
-    /// Loaded land around the origin with a floor of stone in the sky, `HALF` blocks to each side, and the y over it.
-    fn floor() -> (World, i32) {
-        let mut world = made::world(1, 2);
-        world.prepare(0, 0);
-        let y = made::GROUND + 40;
-        for (x, z) in (-HALF..HALF).flat_map(|x| (-HALF..HALF).map(move |z| (x, z))) {
-            world.put(IVec3::new(x, y - 1, z), Block::Stone);
-        }
-        (world, y)
-    }
+    use taiga_matter::Block;
+    use taiga_matter::chunk::SIZE;
 
     const HALF: i32 = SIZE;
 
-    /// The way of a deer from one side to the other.
-    fn way(world: &World, y: i32) -> Option<Vec<Flat>> {
-        let from = crate::paths::center(IVec3::new(-10, y, 0));
-        world.way_over_land(&Animal::at(Kind::Deer, from).gait(), from, Vec2::new(10.0, 0.0).into(), 1.0).0
+    /// A floor that ends within loaded land.
+    fn floor() -> Sky {
+        Sky::new(HALF, 2)
+    }
+
+    fn at(x: i32) -> Point {
+        center(IVec3::new(x, Y, 0))
+    }
+
+    /// The way from one side to the other.
+    fn way(sky: &Sky) -> Option<Vec<Flat>> {
+        sky.ground().way_over_land(&walker(), at(-10), Vec2::new(10.0, 0.0).into(), 1.0).0
     }
 
     #[test]
     fn only_those_with_no_way_to_the_end_of_loaded_land_are_shut_in() {
-        let (mut world, y) = floor();
+        let mut sky = floor();
         // A pen in the middle.
         let ring = (-4..=4).flat_map(|i| [(i, -4), (i, 4), (-4, i), (4, i)]);
         for (x, z) in ring {
-            (0..4).for_each(|up| world.put(IVec3::new(x, y + up, z), Block::Stone));
+            (0..4).for_each(|up| sky.put(IVec3::new(x, Y + up, z), Block::Stone));
         }
-        let at = |x: i32| crate::paths::center(IVec3::new(x, y, 0));
-        let gait = Animal::at(Kind::Deer, at(0)).gait();
-        let is_shut_in = world.are_shut_in(&gait, &[at(0), at(2), at(8), at(12)]).0;
+        let gait = walker();
+        let is_shut_in = sky.ground().are_shut_in(&gait, &[at(0), at(2), at(8), at(12)]).0;
         assert_eq!(is_shut_in, [true, true, false, false]);
         // One that leads far doesn't keep it from telling of the next.
-        let area = |x: i32| {
-            let treads = crate::footing::Treads::new(&world);
-            treads.area(IVec3::new(x, y, 0)).expect("one can stand there")
-        };
-        let of = |most| world.shut_in(&gait, [area(8), area(0)].into_iter(), most);
+        let area = |x: i32| Treads::new(sky.ground()).area(IVec3::new(x, Y, 0)).expect("one can stand there");
+        let of = |most| sky.ground().shut_in(&gait, [area(8), area(0)].into_iter(), most);
         let pen = of((100, 100)).shut.len();
         let (each, both) = (of((pen + 1, 100)), of((1, 1)));
         assert!(each.open.contains(&area(8)) && each.shut.contains(&area(0)));
@@ -260,14 +357,14 @@ mod tests {
 
     #[test]
     fn it_goes_around_a_wall_but_over_a_step() {
-        let (mut world, y) = floor();
-        let farthest = |world: &World| {
+        let mut sky = floor();
+        let farthest = |sky: &Sky| {
             let aside = |at: &Flat| (*at - Flat::default()).y;
-            way(world, y).map(|way| way.iter().map(aside).fold(0.0, f32::max))
+            way(sky).map(|way| way.iter().map(aside).fold(0.0, f32::max))
         };
         let mut wall = |up: i32, zs: std::ops::Range<i32>, block| {
-            zs.for_each(|z| world.put(IVec3::new(4, y + up, z), block));
-            farthest(&world)
+            zs.for_each(|z| sky.put(IVec3::new(4, Y + up, z), block));
+            farthest(&sky)
         };
         assert!(wall(0, -HALF..HALF, Block::Stone).unwrap() < 8.0);
         wall(2, -HALF..HALF, Block::Stone);
@@ -275,77 +372,52 @@ mod tests {
         for up in 0..3 {
             wall(up, HALF - 2..HALF, Block::Air);
         }
-        assert!(farthest(&world).unwrap() > 8.0);
+        assert!(farthest(&sky).unwrap() > 8.0);
     }
 
     #[test]
     fn it_only_has_to_get_near_a_goal_and_ends_where_loaded_land_does() {
-        let (world, y) = floor();
-        let from = crate::paths::center(IVec3::new(-10, y, 0));
-        let gait = Animal::at(Kind::Deer, from).gait();
-        let to = |x: f32, near| world.way_over_land(&gait, from, Vec2::new(x, 0.0).into(), near).0;
+        let sky = floor();
+        let (from, gait) = (at(-10), walker());
+        let to = |x: f32, near| sky.ground().way_over_land(&gait, from, Vec2::new(x, 0.0).into(), near).0;
         // It can't get down from the floor.
         assert_eq!([4.0, 12.0].map(|near| to(HALF as f32 + 10.0, near).is_some()), [false, true]);
-        let below = crate::paths::center(IVec3::new(0, made::GROUND + 1, 0));
-        let end = *world.way_over_land(&gait, below, Vec2::new(500.0, 0.0).into(), 1.0).0.unwrap().last().unwrap();
+        let below = center(IVec3::ZERO);
+        let end =
+            *sky.ground().way_over_land(&gait, below, Vec2::new(500.0, 0.0).into(), 1.0).0.unwrap().last().unwrap();
         let end = ChunkPos::of_block((end - Flat::default()).x as i32, (end - Flat::default()).y as i32);
-        assert!(world.chunk(end).is_some() && world.chunk(ChunkPos::new(end.x + 1, end.z)).is_none());
+        assert!(sky.chunks.get(&end).is_some() && sky.chunks.get(&ChunkPos::new(end.x + 1, end.z)).is_none());
     }
 
     #[test]
     fn it_gets_to_the_edge_of_loaded_land_even_if_that_leads_away_first() {
-        let (mut world, _) = floor();
-        let y = made::GROUND + 1;
+        let mut sky = floor();
         // Shut in but for the west.
         let ends = (-6..=6).map(|z| (4, z));
         let sides = (-10..=4).flat_map(|x| [(x, -6), (x, 6)]);
         for (x, z) in ends.chain(sides) {
-            (-4..6).for_each(|up| world.put(IVec3::new(x, y + up, z), Block::Stone));
+            (0..6).for_each(|y| sky.put(IVec3::new(x, y, z), Block::Stone));
         }
-        let from = crate::paths::center(IVec3::new(2, y, 0));
-        let gait = Animal::at(Kind::Deer, from).gait();
-        let way = world.way_over_land(&gait, from, Vec2::new(500.0, 0.0).into(), 1.0).0.expect("there's a way");
+        let from = center(IVec3::new(2, 0, 0));
+        let way =
+            sky.ground().way_over_land(&walker(), from, Vec2::new(500.0, 0.0).into(), 1.0).0.expect("there's a way");
         let end = (*way.last().unwrap() - Flat::default()).floor().as_ivec2();
         let beside = SIDES.map(|(x, z)| end + IVec2::new(x, z));
-        assert!(world.is_loaded_at(end) && beside.into_iter().any(|p| !world.is_loaded_at(p)), "{end}");
+        assert!(sky.ground().is_loaded_at(end) && beside.into_iter().any(|p| !sky.ground().is_loaded_at(p)), "{end}");
     }
 
     #[test]
     fn what_is_fenced_in_is_shut_off_however_much_land_is_around() {
-        let (mut world, y) = floor();
-        let gait = Animal::at(Kind::Wolf, crate::paths::center(IVec3::new(0, y, 0))).gait();
-        let is_shut = |world: &World, most| {
-            let area = |p| crate::footing::Treads::new(world).area(p).unwrap();
-            let (inside, outside) = (area(IVec3::new(7, y, 7)), area(IVec3::new(-10, y, -10)));
-            world.is_shut_off(&gait, std::iter::once(inside), outside, most).0
+        let mut sky = floor();
+        let is_shut = |sky: &Sky, most| {
+            let area = |p| Treads::new(sky.ground()).area(p).unwrap();
+            let (inside, outside) = (area(IVec3::new(7, Y, 7)), area(IVec3::new(-10, Y, -10)));
+            sky.ground().is_shut_off(&walker(), std::iter::once(inside), outside, most).0
         };
-        assert!(!is_shut(&world, 100));
+        assert!(!is_shut(&sky, 100));
         let fence = (4..=10).flat_map(|i| [(i, 4), (i, 10), (4, i), (10, i)]);
-        fence.for_each(|(x, z)| (0..3).for_each(|up| world.put(IVec3::new(x, y + up, z), Block::Stone)));
-        assert!(is_shut(&world, 100) && !is_shut(&world, 0));
-    }
-
-    #[test]
-    #[ignore = "a report"]
-    fn report_longest_look_of_a_herd() {
-        let mut sim = made::sim(1, crate::LOAD_RADIUS);
-        let from = sim.world.prepare(8, 8);
-        while !sim.world.is_settled() {
-            sim.stream();
-        }
-        let world = &mut sim.world;
-        println!("{} chunks", world.chunks.loaded().count());
-        let gait = Animal::at(Kind::Deer, from).gait();
-        while world.awaits_footing() {
-            world.look_for_footing();
-        }
-        // Nobody gets so near to anywhere.
-        for (name, to, near) in [("nothing", 100.0, -1.0), ("nearby", 60.0, 10.0), ("off land", 2000.0, 10.0)] {
-            let start = std::time::Instant::now();
-            let (way, looked) = world.way_over_land(&gait, from, Vec2::new(to, 0.0).into(), near);
-            let took = start.elapsed().as_secs_f64() * 1000.0;
-            println!("{name}: found {}, looked at {looked}, {took:.1} ms", way.is_some());
-        }
+        fence.for_each(|(x, z)| (0..3).for_each(|up| sky.put(IVec3::new(x, Y + up, z), Block::Stone)));
+        assert!(is_shut(&sky, 100) && !is_shut(&sky, 0));
     }
 
     #[test]
