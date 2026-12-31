@@ -45,9 +45,17 @@ impl World {
         self.hearts.iter().copied().filter(is_one).collect()
     }
 
+    /// And what lava still has to run down.
     pub(crate) fn find_hearts(&mut self, pos: ChunkPos, chunk: &Chunk) {
-        let hearts = chunk.filled().filter(|(_, block)| block.is_heart());
-        self.hearts.extend(hearts.map(|(i, _)| Chunk::cell(pos, i)));
+        let mut lava = Vec::new();
+        for (i, block) in chunk.filled() {
+            if block.is_heart() {
+                self.hearts.extend([Chunk::cell(pos, i)]);
+            } else if block.is_lava() {
+                lava.push(Chunk::cell(pos, i));
+            }
+        }
+        self.find_loose_lava(lava);
     }
 }
 
