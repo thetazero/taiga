@@ -22,7 +22,7 @@ const MAKES: usize = 3;
 /// How much lava without a heart moves each time.
 const RUNS: usize = 60;
 /// How far down it runs from the heart.
-const DEEPEST: i32 = 60;
+pub(crate) const DEEPEST: i32 = 60;
 /// What's looked at of a heart's lava. There's room for less within its reach, but for deep holes that players dig.
 const MOST: usize = 40_000;
 

@@ -379,6 +379,8 @@ impl Kind {
             Kind::Bear => 1.4,
             Kind::Beetle => 1.2,
             Kind::Skeleton => skeletons::REACH,
+            Kind::MagmaWorm => lava_life::LUNGES,
+            Kind::ObsidianCrab => lava_life::PINCHES,
             _ => 1.15,
         }
     }
@@ -410,7 +412,7 @@ impl Kind {
         match self {
             Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 1.2,
             Kind::Pike | Kind::Beetle | Kind::Salamander => 1.5,
-            Kind::Jay | Kind::Skeleton => 2.1,
+            Kind::Jay | Kind::Skeleton | Kind::MagmaWorm | Kind::ObsidianCrab => 2.1,
             Kind::Wolf | Kind::Bear => 3.0,
             // They find prey from high up.
             Kind::Owl | Kind::Eagle => 4.5,

@@ -8,14 +8,17 @@
 //! Obsidian crabs climb out, and go for whoever is near. They chew through what lava turns into, and so may let it out, but not
 //! through brick or anything else that's built.
 
-use crate::animals::{Animal, Biter, Kind, bites_through};
-use crate::damage::{Harm, Victim};
+use crate::animals::{Animal, Kind};
+use crate::damage::Victim;
 use crate::dragons::{Attack, Strike};
 use crate::jobs::Job;
+use crate::lava_flow::DEEPEST;
 use crate::noise::hash01;
 use crate::senses::Creature;
+use crate::skeletons::{AIMS, blow};
 use crate::{Block, Material, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
+use taiga_matter::lava::REACH;
 
 pub(crate) const KILLED_BY_WORM: &str = "A magma worm killed you.";
 pub(crate) const KILLED_BY_CRAB: &str = "An obsidian crab killed you.";
@@ -34,20 +37,22 @@ const WORMS: f32 = 0.6;
 /// How many seconds it bubbles until one is up.
 pub const RISES: f32 = 2.2;
 
-/// How far they notice players, in blocks.
-const NOTICES: f32 = 18.0;
+/// How far they follow players, in blocks. How near those have to be to be noticed goes by the noise they make.
+const FOLLOWS: f32 = 24.0;
+/// How far from a heart there may be lava with someone near it, as far as that matters here: as far out and as far down as it gets.
+const BY_HEART: f32 = REACH + DEEPEST as f32;
 /// How fast a worm swims, in blocks per second, and how far under the top of the lava its belly is.
 pub(crate) const SWIMS: f32 = 4.2;
 const DRAFT: f32 = 0.45;
 /// How much health a lunge takes, how far it reaches from the worm's middle, from how far off it rears up for one, and how many
 /// seconds it stays away after that. Rearing up takes as long as a skeleton's blow does to come down.
 pub(crate) const LUNGE: f32 = 24.0;
-const LUNGES: f32 = 2.9;
+pub(crate) const LUNGES: f32 = 2.9;
 const LUNGES_FROM: f32 = 2.6;
 const BACKS_OFF: f32 = 2.4;
 /// The same for a crab, which only pinches.
 pub(crate) const PINCH: f32 = 12.0;
-const PINCHES: f32 = 1.4;
+pub(crate) const PINCHES: f32 = 1.4;
 const PINCHES_EVERY: f32 = 1.1;
 /// How many seconds it takes a crab to chew through a block.
 const CHEWS: f32 = 1.6;
@@ -108,7 +113,7 @@ impl Sim {
             animal.fell_apart = !is_near(animal, GONE);
         }
         // Lava is only by hearts, or where they were.
-        let by_heart = |p: &Point| self.world.hearts_of(true).iter().any(|h| p.distance(h.as_vec3()) < 90.0);
+        let by_heart = |p: &Point| self.world.hearts_of(true).iter().any(|h| p.distance(h.as_vec3()) < BY_HEART);
         let by_lava: Vec<_> = players.iter().copied().enumerate().filter(|(_, p)| by_heart(p)).collect();
         for (i, player) in by_lava {
             let random = |salt: u32| hash01(self.world.seed() ^ 0x1A7A ^ salt, self.ticks as i32, i as i32);
@@ -116,7 +121,7 @@ impl Sim {
                 continue;
             }
             let open = self.world.open_lava(player.floor().as_ivec3());
-            let is_one = |a: &&Animal| a.kind.is_of_lava() && a.pos.distance(player) < NOTICES + 6.0;
+            let is_one = |a: &&Animal| a.kind.is_of_lava() && a.pos.distance(player) < GONE;
             if self.animals.living().filter(is_one).count() >= how_many(open.len()) {
                 continue;
             }
@@ -148,9 +153,7 @@ impl Sim {
             self.make_noise(Sound::Creak(Material::Stone), animal.middle());
             return;
         }
-        let far = |c: &&Creature| c.pos.distance(animal.pos);
-        let near = players.iter().filter(|c| far(c) < NOTICES).min_by(|a, b| far(a).total_cmp(&far(b)));
-        let foe = near.copied().filter(|_| animal.stands >= 1.0);
+        let foe = animal.picks(players.iter(), FOLLOWS, |_| true).copied().filter(|_| animal.stands >= 1.0);
         if is_worm { self.tick_worm(animal, foe) } else { self.tick_crab(animal, foe) }
     }
 
@@ -180,9 +183,9 @@ impl Sim {
     /// Go on with a lunge. It turns after whom it's for until shortly before. Returns how it moves.
     fn lunge(&mut self, worm: &mut Animal, attack: Attack, foe: Option<Creature>) -> Vec3 {
         let (lasts, lands, _) = attack.strike.times();
-        let mut now = Attack { time: attack.time + TICK, ..attack };
+        let (mut now, is_landing) = attack.a_tick_on();
         let off = foe.map(|foe| foe.pos - worm.pos);
-        if let Some(off) = off.filter(|_| now.time < lands * 0.6) {
+        if let Some(off) = off.filter(|_| now.time < lands * AIMS) {
             now.way = off.with_y(0.0).normalize_or(now.way);
         }
         worm.turn_to(now.way);
@@ -190,13 +193,13 @@ impl Sim {
         if worm.attack.is_none() {
             worm.until_attack = BACKS_OFF;
         }
-        if attack.time < lands && now.time >= lands {
+        if is_landing {
             self.make_noise(Sound::Throw, worm.middle());
             let is_hit = |foe: &Creature| {
-                off.is_some_and(|off| off.normalize_or_zero().dot(now.way) > 0.4) && self.strikes_at(worm, foe, LUNGES)
+                off.is_some_and(|off| off.normalize_or_zero().dot(now.way) > 0.4) && self.strikes_at(worm, foe)
             };
             if let Some(foe) = foe.filter(is_hit) {
-                self.hurt_by_lava_creature(worm, &foe, now.way * 5.0 + Vec3::Y * 3.0);
+                self.harm(Victim::of(&foe), blow(worm, now.way));
             }
         }
         if (lands..lands + 0.15).contains(&now.time) { now.way * SWIMS * 2.0 } else { Vec3::ZERO }
@@ -213,13 +216,12 @@ impl Sim {
         let to = (foe.pos - crab.pos).with_y(0.0);
         let way = to.normalize_or(crab.facing());
         crab.turn_to(way);
-        let reaches = self.strikes_at(crab, &foe, PINCHES);
+        let reaches = self.strikes_at(crab, &foe);
         if let Some(attack) = crab.attack {
-            let (lasts, lands, _) = attack.strike.times();
-            let now = Attack { time: attack.time + TICK, ..attack };
-            crab.attack = Some(now).filter(|a| a.time < lasts);
-            if attack.time < lands && now.time >= lands && reaches {
-                self.hurt_by_lava_creature(crab, &foe, way * 2.0);
+            let (now, is_landing) = attack.a_tick_on();
+            crab.attack = Some(now).filter(|a| a.time < a.strike.times().0);
+            if is_landing && reaches {
+                self.harm(Victim::of(&foe), blow(crab, way));
             }
         } else if reaches && crab.until_attack <= 0.0 {
             crab.until_attack = PINCHES_EVERY;
@@ -256,15 +258,10 @@ impl Sim {
     }
 
     /// Whether one reaches someone with nothing in between.
-    fn strikes_at(&self, animal: &Animal, foe: &Creature, reach: f32) -> bool {
+    fn strikes_at(&self, animal: &Animal, foe: &Creature) -> bool {
+        // Over the edge of the lava.
         let from = animal.middle() + Vec3::Y * 0.4;
-        let at = foe.as_player().and_then(|id| self.someone(id)).map(|p| p.nearest(from));
-        at.is_some_and(|at| from.distance(at) < reach && bites_through(&self.world, from, at))
-    }
-
-    fn hurt_by_lava_creature(&mut self, animal: &Animal, foe: &Creature, push: Vec3) {
-        let harm = Harm { push, ..Harm::bite(Biter::of(animal, animal.kind.bite()), push) };
-        self.harm(Victim::of(foe), harm);
+        self.within_blow(from, foe, animal.kind.bite_reach()).is_some()
     }
 }
 

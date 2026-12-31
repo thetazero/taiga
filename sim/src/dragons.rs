@@ -164,6 +164,15 @@ pub struct Attack {
     pub way: Vec3,
 }
 
+impl Attack {
+    /// It a tick later, and whether it comes down in that.
+    pub(crate) fn a_tick_on(self) -> (Self, bool) {
+        let (_, lands, _) = self.strike.times();
+        let now = Self { time: self.time + TICK, ..self };
+        (now, self.time < lands && now.time >= lands)
+    }
+}
+
 /// What can be thrown like that: ice by dragons, and webs by spiders.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Thrown {
