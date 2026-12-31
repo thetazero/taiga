@@ -3304,7 +3304,7 @@ impl Sim {
                 |p: Flat| world.borrow().chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let eat = |at: Flat, kind: Kind, wanted: f32| eat_unseen(&mut populations.borrow_mut(), kind, at, wanted);
             let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
-                world.borrow().place_for_nest(kind, at, others, &up, false, random)
+                world.borrow().place_for_nest(kind, at, others, &up, crate::nests::Keeps::Away, random)
             };
             let around = Around { hunted: &hunted, is_loaded: &is_loaded, eat: &eat, nest_place: &nest_place };
             let born = ecology.advance(all, &around, self.time);

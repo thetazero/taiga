@@ -74,6 +74,17 @@ pub(crate) const IN: f32 = 0.7;
 const BESIDE: f32 = 4.0;
 const UNEVEN: i32 = 3;
 
+/// How far from players a nest is to be.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Keeps {
+    /// Not right beside them.
+    Away,
+    /// The same, but if there's no other place, it may be.
+    AwayIfItCan,
+    /// So far that they don't see it appear.
+    Unseen,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Egg {
     /// For how many seconds it has been warm, and for how many it's been cold since it last was.
@@ -337,15 +348,14 @@ impl World {
         }
     }
 
-    /// A place for a bird's nest around here, away from `others` and from players, if there's any. If not, and it's `needed`,
-    /// it may be by a player.
+    /// A place for a bird's nest around here, away from `others`, and as far from players as it `keeps`, if there's any.
     pub(crate) fn place_for_nest(
         &self,
         kind: Kind,
         at: Flat,
         others: &[IVec3],
         players: &[Point],
-        needed: bool,
+        keeps: Keeps,
         random: &mut Random,
     ) -> Option<IVec3> {
         let site = kind.nests()?;
@@ -356,8 +366,9 @@ impl World {
             if others.iter().any(|o| middle(*o).distance(at) <= APART) {
                 return false;
             }
-            let is_away = players.iter().all(|p| at.distance(*p) > SHUNS_PLAYER);
-            if needed && !is_away {
+            let far = if keeps == Keeps::Unseen { TURNS_UP } else { SHUNS_PLAYER };
+            let is_away = players.iter().all(|p| at.distance(*p) > far);
+            if keeps == Keeps::AwayIfItCan && !is_away {
                 by_player.get_or_insert(*p);
             }
             is_away
@@ -543,7 +554,7 @@ impl Sim {
         *may_look = false;
         let players = self.positions_up();
         let random = &mut self.animals.random;
-        let place = self.world.place_for_nest(nest.kind, nest.pos, others, &players, true, random);
+        let place = self.world.place_for_nest(nest.kind, nest.pos, others, &players, Keeps::AwayIfItCan, random);
         if let Some(p) = place {
             (nest.place, nest.pos) = (place, middle(p).xz());
         }
@@ -763,8 +774,8 @@ impl Sim {
         } else {
             nests.iter_mut().filter(|n| n.mother == mother).for_each(|n| n.mother = 0);
             let random = &mut self.animals.random;
-            let place = self.world.place_for_nest(kind, at, &others, &players, false, random);
-            place.filter(|p| is_unseen(*p)).map(|p| Nest { built: true, ..Nest::at(kind, mother, p) })
+            let place = self.world.place_for_nest(kind, at, &others, &players, Keeps::Unseen, random);
+            place.map(|p| Nest { built: true, ..Nest::at(kind, mother, p) })
         };
         // Its block has to be there at once, or the chick would walk off.
         let nest = nest.and_then(|mut nest| self.tick_nest(&mut nest, &others, &mut false).then_some(nest));
@@ -930,7 +941,7 @@ mod tests {
         world.set(p, Block::Air);
         let snowed: Vec<_> = world.chunks.loaded().copied().collect();
         let find = |world: &World, others: &[IVec3], players: &[Point]| {
-            world.place_for_nest(Kind::Grouse, middle(home).xz(), others, players, false, &mut Random(1))
+            world.place_for_nest(Kind::Grouse, middle(home).xz(), others, players, Keeps::Away, &mut Random(1))
         };
         assert_eq!(find(&world, &[], &[]), None, "its snow isn't there yet");
         world.caught_up.extend(snowed);
@@ -938,8 +949,19 @@ mod tests {
         assert_eq!(find(&world, &[p + IVec3::Z * 3], &[]), None, "it's by another");
         assert_eq!(find(&world, &[], &[middle(p) + Vec3::X * 5.0]), None, "a player is near");
         let near = [middle(p) + Vec3::X * 5.0];
-        let needed = world.place_for_nest(Kind::Grouse, middle(home).xz(), &[], &near, true, &mut Random(1));
+        let needed =
+            world.place_for_nest(Kind::Grouse, middle(home).xz(), &[], &near, Keeps::AwayIfItCan, &mut Random(1));
         assert_eq!(needed, Some(p), "eggs that are there take it anyway");
+        let seen = [middle(p) + Vec3::X * 15.0];
+        let unseen = |world: &World| {
+            world.place_for_nest(Kind::Grouse, middle(home).xz(), &[], &seen, Keeps::Unseen, &mut Random(1))
+        };
+        assert_eq!((find(&world, &[], &seen), unseen(&world)), (Some(p), None), "a player would see it appear");
+        let other = home + IVec3::new(-10, 0, 4);
+        world.set(other + IVec3::X, Block::Shrub);
+        world.set(other, Block::Air);
+        assert_eq!(unseen(&world), Some(other), "it looks on");
+        world.set(other, Block::of_snow(3));
         world.set(p, Block::of_snow(1));
         assert_eq!(find(&world, &[], &[]), None, "snow lies there");
     }
