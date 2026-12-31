@@ -74,10 +74,12 @@ impl Animal {
 }
 
 impl Sim {
-    /// The carcass that the player looks at, if they can reach it: where it is in `animals.all`.
+    /// The carcass that the player looks at, if they can reach it: where it is in `animals.all`. Not a miner, which falls apart
+    /// before it could be cut up.
     pub fn carcass_in_reach(&self) -> Option<usize> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let dead = self.animals.all.iter().enumerate().filter(|(_, a)| a.is_dead() && !a.eaten);
+        let dead =
+            self.animals.all.iter().enumerate().filter(|(_, a)| a.is_dead() && !a.eaten && a.kind != Kind::Skeleton);
         let hits = dead.filter_map(|(i, a)| Some((i, a.lying(&self.world).hit(eye, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
         (distance <= REACH && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)
@@ -155,6 +157,18 @@ mod tests {
         assert!(sim.animals.all.is_empty());
         let bones = sim.drops.iter().filter(|d| d.item == Item::Bone).count();
         assert!(bones > 0);
+    }
+
+    #[test]
+    fn a_dead_miner_is_not_there_to_cut_up() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.player.pitch = -1.5;
+        for (kind, is_there) in [(Kind::Hare, true), (Kind::Skeleton, false)] {
+            let mut dead = Animal::at(kind, sim.player.pos);
+            dead.health = 0.0;
+            sim.animals.all = vec![dead];
+            assert_eq!(sim.carcass_in_reach().is_some(), is_there, "{kind:?}");
+        }
     }
 
     #[test]
