@@ -2,9 +2,9 @@
 //!
 //! Far away, there's only a number of each kind, and each 1 of it is worth the same at any time: `Kind::kcal_each`. As land
 //! unloads, all that's in the animals there adds to that: their bodies and stomachs, their young and their eggs. As land
-//! loads, animals are picked, one after another, until what the number was worth is used up: how old and how fat they are goes
-//! by the time of year, and by how much there is to eat there. If there's too little left for the one that was picked, it's
-//! a smaller one. What's too little for a newborn stays a number.
+//! loads, animals are picked, one after another, until what the number was worth is used up. Some have a young one with them.
+//! How many do, how big those are and how fat all are goes by the time of year, and by how much there is to eat there. If
+//! there's too little left for the last one, it's a thinner one, and what's too little even for that stays a number.
 
 use crate::animals::{Animal, Kind};
 use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
@@ -23,18 +23,19 @@ const MORE_OR_LESS: f32 = 0.2;
 const SLEEPERS_DIFFER: f32 = 0.1;
 /// How many of those that hibernate were fat enough for that.
 const USUALLY_FAT: f32 = 0.9;
-/// The least food in one that's picked.
+/// The least food in one, and in the last one if there's too little left for it otherwise.
 const THINNEST: f32 = 0.1;
+const LAST: f32 = 0.4;
 
-/// Which share of all is less than a year old, where there's just enough to eat. Where they starve there are none, and where
-/// they do best twice as many.
-const YOUNG: f32 = 0.3;
+/// How many have a young one with them, where there's just enough to eat: 1 in 3. Where they starve none do, and where they do
+/// best twice as many.
+const WITH_YOUNG: f32 = 1.0 / 3.0;
 /// When those were born: from when, until when, and which share of them. Most are in spring, and few in winter.
 const BIRTHS: [(f64, f64, f32); 4] =
     [(SPRING, YEAR, 0.6), (0.0, AUTUMN, 0.25), (AUTUMN, WINTER, 0.1), (WINTER, SPRING, 0.05)];
 
-/// More than any animal is, as a number.
-const MOST: f32 = 2.0;
+/// More than any animal and its young are, as a number.
+const MOST: f32 = 3.0;
 
 /// How one is that becomes real.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -63,10 +64,16 @@ impl Place {
 }
 
 impl Kind {
+    /// How much food most have in them. Those that hunt in caves live off what they caught at some time: see `Kind::holds`.
+    fn usually_fed(self) -> f32 {
+        let hoards = self.lives_in_caves() && self.species().hunts.is_some();
+        if hoards { (PECKISH + self.holds()) / 2.0 } else { USUALLY_FED }
+    }
+
     /// How many kcal each is worth far away, where there's only a number of them: as many as are in a grown one that's as
     /// well fed as most.
     pub(crate) fn kcal_each(self) -> f32 {
-        self.kcal_with(&Life::default(), USUALLY_FED)
+        self.kcal_with(&Life::default(), self.usually_fed())
     }
 
     /// How much of a number an egg is.
@@ -88,11 +95,10 @@ impl Animal {
     }
 }
 
-/// How much food those have in them that become real, and how much more or less some have. Those that hunt in caves live off
-/// what they caught at some time: see `Kind::holds`.
+/// How much food those have in them that become real, and how much more or less some have.
 fn fed(kind: Kind, place: &Place, hibernating: bool) -> (f32, f32) {
     if kind.lives_in_caves() && kind.species().hunts.is_some() {
-        return ((PECKISH + kind.holds()) / 2.0, (kind.holds() - PECKISH) / 2.0);
+        return (kind.usually_fed(), kind.usually_fed() - PECKISH);
     }
     let season = season(place.time);
     let by_place = USUALLY_FED + place.thrives * if place.thrives > 0.0 { FEASTING } else { STARVING };
@@ -122,22 +128,21 @@ fn age_of_young(time: f64, random: &mut Random) -> f32 {
 impl Body {
     /// Of a grown one that's as well fed as most, which is just 1.
     pub fn usual(kind: Kind, random: &mut Random) -> Self {
-        Self { life: Life::grown(kind, random), food: USUALLY_FED, hibernating: false }
+        Self { life: Life::grown(kind, random), food: kind.usually_fed(), hibernating: false }
     }
 
-    /// Of one of those that would be somewhere.
-    pub(crate) fn pick(kind: Kind, place: &Place, random: &mut Random) -> Self {
+    /// Of one of those that would be somewhere, living like this.
+    fn living(kind: Kind, life: Life, place: &Place, random: &mut Random) -> Self {
         let sleeps = kind.hibernates() && season(place.time) == Season::Winter;
         let hibernating = sleeps && random.next() < USUALLY_FAT;
         let (food, differs) = fed(kind, place, hibernating);
         let food = (food + random.between(-differs, differs)).clamp(THINNEST, kind.holds());
-        let life = if random.next() < YOUNG * (1.0 + place.thrives) {
-            let age = age_of_young(place.time, random);
-            Life { age, rested: age, ..Life::default() }
-        } else {
-            Life::grown(kind, random)
-        };
         Self { life, food, hibernating }
+    }
+
+    /// Of a grown one of those that would be somewhere.
+    pub(crate) fn pick(kind: Kind, place: &Place, random: &mut Random) -> Self {
+        Self::living(kind, Life::grown(kind, random), place, random)
     }
 
     /// How much of a number it is.
@@ -145,52 +150,54 @@ impl Body {
         kind.kcal_with(&self.life, self.food) / kind.kcal_each()
     }
 
-    /// The same if there's only so much of a number for it: it's as fat, but younger, or if that isn't enough, a newborn
-    /// that's thinner. There's none if even that takes more.
+    /// The same if there's only so much of a number for it: it may be thinner, but not by too much.
     fn within(self, kind: Kind, most: f32) -> Option<Self> {
         if self.makes(kind) <= most {
             return Some(self);
         }
-        let kcal = most * kind.kcal_each();
-        let body = kcal - self.food * kind.takes_to_fill();
-        if body > 0.0 {
-            let age = Life::default().age * body / kind.worth(&Life::default());
-            return Some(Self { life: Life { age, rested: age, ..Life::default() }, ..self });
-        }
-        let food = kcal / kind.takes_to_fill();
-        (food >= kind.born_with()).then(|| Self { life: Life::born(0, false, None), food, ..self })
+        let food = (most * kind.kcal_each() - kind.worth(&self.life)) / kind.takes_to_fill();
+        (food >= LAST).then_some(Self { food, ..self })
     }
 }
 
-/// Animals out of what `there` is of a number, for about so much of it, and what's left of it then. On average it's just as
-/// much, and never more than there is. If all of it is to be real, only what's too little for a newborn is left.
-pub(crate) fn split(kind: Kind, there: f32, about: f32, place: &Place, random: &mut Random) -> (Vec<Body>, f32) {
+/// One that would be somewhere, and its young, if it has one with it.
+fn pick_family(kind: Kind, place: &Place, random: &mut Random) -> Vec<Body> {
+    let mut all = vec![Body::pick(kind, place, random)];
+    if random.next() < WITH_YOUNG * (1.0 + place.thrives) {
+        let age = age_of_young(place.time, random);
+        let life = Life { age, rested: age, ..Life::default() };
+        let can_come = !place.from_afar || !kind.is_chick(&life);
+        all.extend(can_come.then(|| Body::living(kind, life, place, random)));
+    }
+    all
+}
+
+/// Animals out of what `there` is of a number, for about so much of it, and what's left of it then: each with its young after
+/// it. On average it's just as much, and never more than there is. If all of it is to be real, only what's too little for one
+/// is left.
+pub(crate) fn split(kind: Kind, there: f32, about: f32, place: &Place, random: &mut Random) -> (Vec<Vec<Body>>, f32) {
+    let make = |family: &[Body]| family.iter().map(|body| body.makes(kind)).sum::<f32>();
     let (mut left, mut all) = (there, Vec::new());
-    let pick = |random: &mut Random| {
-        let can_come = |body: &Body| !place.from_afar || !kind.is_chick(&body.life);
-        // All young are chicks for long, but not all are young.
-        (0..100).map(|_| Body::pick(kind, place, random)).find(can_come)
-    };
     // As if all were in a row, each as long as what it makes, and those that begin on this part of it were real. The part
     // begins somewhere on one, which is likelier to be a big one.
     let mut at = 0.0;
-    while about < there && at == 0.0 {
-        let Some(first) = pick(random).map(|body| body.makes(kind)) else { break };
+    while about > 0.0 && about < there && at == 0.0 {
+        let first = make(&pick_family(kind, place, random));
         if random.next() * MOST < first {
             at = (first * random.next()).max(f32::MIN_POSITIVE);
         }
     }
     while at < about && left > 0.0 {
-        let Some(body) = pick(random).and_then(|body| body.within(kind, left)) else { break };
-        if place.from_afar && kind.is_chick(&body.life) {
-            break;
+        let mut family = pick_family(kind, place, random);
+        if make(&family) > left {
+            family.truncate(1);
+            let Some(last) = family[0].within(kind, left) else { break };
+            family[0] = last;
         }
-        let makes = body.makes(kind);
+        let makes = make(&family);
         (at, left) = (at + makes, (left - makes).max(0.0));
-        all.push(body);
+        all.push(family);
     }
-    // So that the young find a mother that's there already.
-    all.sort_by_key(|body| body.life.is_young());
     (all, left)
 }
 
@@ -216,8 +223,8 @@ mod tests {
     }
 
     fn picked(kind: Kind, time: f64, thrives: f32) -> Vec<Body> {
-        let mut random = Random(1);
-        (0..2000).map(|_| Body::pick(kind, &Place { thrives, ..Place::usual(time) }, &mut random)).collect()
+        let (mut random, place) = (Random(1), Place { thrives, ..Place::usual(time) });
+        (0..2000).flat_map(|_| pick_family(kind, &place, &mut random)).collect()
     }
 
     fn mean(all: &[Body], of: impl Fn(&Body) -> f32) -> f32 {
@@ -243,14 +250,14 @@ mod tests {
     fn animals_have_as_many_calories_as_the_number_they_were_made_of() {
         let mut random = Random(1);
         for kind in numbers() {
-            let newborn = kind.born_with() * kind.takes_to_fill() / kind.kcal_each();
+            let least = Body { food: LAST, ..Body::usual(kind, &mut random) }.makes(kind);
             for (time, there) in TIMES.into_iter().flat_map(|time| [0.01, 0.4, 1.0, 7.3, 60.0].map(|n| (time, n))) {
-                let place = Place::usual(time);
-                let (all, left) = split(kind, there, there, &place, &mut random);
-                let makes = all.iter().map(|body| body.makes(kind)).sum::<f32>();
+                let (all, left) = split(kind, there, there, &Place::usual(time), &mut random);
+                let makes = all.iter().flatten().map(|body| body.makes(kind)).sum::<f32>();
                 assert!((makes + left - there).abs() < 1e-4 * there.max(1.0), "{kind:?}: {makes} {left} of {there}");
-                assert!(left <= newborn && all.is_empty() == (there < newborn), "{kind:?}: {left} of {there}");
-                assert!(all.iter().all(|body| body.food > 0.0 && body.food <= kind.holds()), "{kind:?}");
+                assert!(left < least + 1e-4 && all.is_empty() == (there < least), "{kind:?}: {left} of {there}");
+                assert!(all.iter().flatten().all(|body| body.food > 0.0 && body.food <= kind.holds()), "{kind:?}");
+                assert!(all.iter().all(|family| !family[0].life.is_young()), "{kind:?}: no young one is alone");
             }
         }
     }
@@ -258,14 +265,15 @@ mod tests {
     #[test]
     fn part_of_a_number_is_as_much_on_average_and_of_the_same_ages_as_all_of_it() {
         let (kind, place) = (Kind::Hare, Place::usual(SUMMER));
-        let usual = mean(&picked(kind, SUMMER, 0.0), |body| f32::from(body.life.is_young()));
+        let are_young = |all: &[Body]| mean(all, |body| f32::from(body.life.is_young()));
+        let usual = are_young(&picked(kind, SUMMER, 0.0));
         let mut random = Random(1);
         for about in [0.1, 0.7, 4.0] {
-            let all: Vec<_> = (0..8000).flat_map(|_| split(kind, 50.0, about, &place, &mut random).0).collect();
+            let all = (0..8000).flat_map(|_| split(kind, 50.0, about, &place, &mut random).0);
+            let all: Vec<_> = all.flatten().collect();
             let each = all.iter().map(|body| body.makes(kind)).sum::<f32>() / 8000.0;
             assert!((each / about - 1.0).abs() < 0.08, "{each} of {about}");
-            let young = mean(&all, |body| f32::from(body.life.is_young()));
-            assert!((young - usual).abs() < 0.05, "{about}: {young} {usual}");
+            assert!((are_young(&all) - usual).abs() < 0.05, "{about}: {} {usual}", are_young(&all));
         }
     }
 
@@ -281,7 +289,7 @@ mod tests {
             (mean(&all, |body| f32::from(body.life.is_young())), mean(&all, |body| body.food))
         });
         assert!(starve.0 == 0.0 && usual.0 < thrive.0 && starve.1 < usual.1 && usual.1 < thrive.1);
-        assert!((usual.0 - YOUNG).abs() < 0.05 && starve.1 > 0.5, "{usual:?} {starve:?}");
+        assert!((usual.0 - 0.25).abs() < 0.03 && starve.1 > 0.5, "{usual:?} {starve:?}");
     }
 
     #[test]
@@ -300,8 +308,11 @@ mod tests {
         let mut random = Random(1);
         for there in [0.3, 1.5, 40.0] {
             let (all, left) = split(Kind::Goose, there, there, &place, &mut random);
-            let makes = all.iter().map(|body| body.makes(Kind::Goose)).sum::<f32>();
-            assert!(all.iter().all(|body| !Kind::Goose.is_chick(&body.life)) && (makes + left - there).abs() < 1e-3);
+            let makes = all.iter().flatten().map(|body| body.makes(Kind::Goose)).sum::<f32>();
+            assert!(
+                all.iter().flatten().all(|body| !Kind::Goose.is_chick(&body.life))
+                    && (makes + left - there).abs() < 1e-3
+            );
         }
     }
 

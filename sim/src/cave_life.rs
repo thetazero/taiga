@@ -299,14 +299,12 @@ impl Sim {
     ) -> Option<usize> {
         salamander.until_attack -= TICK;
         let is_calm = salamander.fear <= 0.0 && salamander.hears_any(threats).is_none();
-        if is_calm && salamander.feeds_itself() && would_hunt(salamander.kind, salamander.food, self.time) {
+        if is_calm && !salamander.is_young() && would_hunt(salamander.kind, salamander.food, self.time) {
             // Those on a high ceiling it can't get at.
             let low = |at: Point| {
                 (1..=2).any(|y| self.world.at(at.floor().as_ivec3() - IVec3::Y * y).is_some_and(Block::is_solid))
             };
-            // A grown beetle would kill a young one.
-            let is_weak = |p: &Creature| !salamander.is_young() || !p.fights;
-            let prey: Vec<_> = prey.iter().copied().filter(|p| is_weak(p) && low(p.seen_at)).collect();
+            let prey: Vec<_> = prey.iter().copied().filter(|p| low(p.seen_at)).collect();
             if let Some((i, at)) = self.prey_in_reach(salamander, &prey, f32::INFINITY) {
                 if salamander.until_attack > 0.0 {
                     salamander.step(&self.world, Vec3::ZERO, false);
@@ -358,7 +356,6 @@ mod tests {
     use super::*;
     use crate::body::cells_between;
     use crate::damage::{Harm, Victim};
-    use crate::young::Life;
     use crate::{DAY, Input, made};
 
     /// An empty hall in stone, 4 high, with the player in one corner of it. Returns the middle of its floor.
@@ -489,7 +486,7 @@ mod tests {
         });
         // A young one that has no mother there does, too.
         let mut young = Animal::at(Kind::Beetle, outside);
-        young.life = Life { age: 0.1, ..Default::default() };
+        young.life = crate::young::Life { age: 0.1, ..Default::default() };
         assert!(young.is_young());
         (sim.animals.all, sim.time) = (vec![young], 0.5 * DAY);
         assert!(alone(&mut sim, 60.0, |sim| sim.world.is_in_a_hole(cell_of(&sim.animals.all[0]))));
@@ -531,29 +528,6 @@ mod tests {
         assert!(!until(&mut sim, 5.0, |sim| sim.vitals.health < 100.0 || sim.animals.all[0].foe.is_some()));
         sim.harm(Victim::Animal(0), Harm::weapon(5.0, sim.id, sim.player.pos, Vec3::X));
         assert!(until(&mut sim, 10.0, |sim| sim.vitals.health < 100.0));
-    }
-
-    #[test]
-    fn a_young_salamander_without_a_mother_catches_young_beetles_but_leaves_grown_ones_alone() {
-        let born = Life::born(1, false, None);
-        let eats = |beetle: Life| {
-            let (mut sim, middle) = hall(4);
-            let mut young = Animal::at(Kind::Salamander, center(middle + IVec3::new(0, 0, 3)));
-            (young.life, young.food, young.health) = (born, Kind::Salamander.born_with(), born.health(young.kind));
-            let mut prey = Animal::at(Kind::Beetle, center(middle + IVec3::new(3, 0, 3)));
-            prey.life = beetle;
-            sim.animals.all = vec![young, prey];
-            // Out of the way.
-            sim.player.pos = center(middle + IVec3::Y * 40);
-            let fed = until(&mut sim, 30.0, |sim| {
-                let salamander = sim.animals.all.iter().find(|a| a.kind == Kind::Salamander);
-                salamander.is_some_and(|a| a.food > Kind::Salamander.born_with())
-            });
-            let lives = sim.animals.living().any(|a| a.kind == Kind::Salamander);
-            assert!(lives, "a beetle killed it");
-            fed
-        };
-        assert!(eats(Life::aged(0.5)) && !eats(Life::aged(1.0)));
     }
 
     #[test]

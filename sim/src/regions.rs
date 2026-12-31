@@ -86,8 +86,8 @@ const FROZEN: f32 = -9.0;
 const WARMER: f32 = 10.0;
 /// How much of all food is left in a new world, as animals have lived there for long.
 const LEFT_OVER: f32 = 0.7;
-/// Fewer of a kind than this in a region, or in a herd, are none, if they're getting fewer. There can be less than one, which
-/// is one that's there some of the time, but they'd never die out in a place otherwise. More can be on their way there.
+/// Fewer of a kind than this in a region, or in a herd, are none, if they're getting fewer. There can be less than one,
+/// which is too little for one to become real, but they'd never die out in a place otherwise. More can be on their way there.
 const NONE_LEFT: f32 = 0.005;
 /// How many rows of squares are in each band that what becomes of animals is counted by, and how many bands there are.
 const BAND: usize = 10;

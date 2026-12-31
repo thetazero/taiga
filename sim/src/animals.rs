@@ -30,7 +30,7 @@ use crate::lodges::Den;
 use crate::meat::{Cure, Meat, Piece};
 use crate::metal::Tool;
 use crate::noise::{Random, place_hash01, smoothstep};
-use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS, LOOKS_QUICKLY, Route, Through};
+use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS, LOOKS_FOR_WAY_OUT, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
@@ -165,7 +165,7 @@ pub(crate) const RESTLESS: f32 = 0.25;
 const ASLEEP_HEARS: f32 = 0.5;
 const BURROW_HEARS: f32 = 0.25;
 /// How far off rats smell food that's stored or lies around, in blocks.
-const SMELLS_FOOD: f32 = 20.0;
+pub(crate) const SMELLS_FOOD: f32 = 20.0;
 /// About how long one takes to eat a piece, in seconds, and from how far off it eats.
 const EATS_FOOD: f32 = 6.0;
 const FOOD_REACH: f32 = 0.8;
@@ -564,6 +564,9 @@ pub struct Animal {
     pub(crate) route: Option<Route>,
     pub(crate) looked: [u32; AIMS],
     pub(crate) hops: bool,
+    /// Where it was last as it dug its way out of where it's shut in, until its tunnel is to close.
+    #[serde(skip)]
+    digs_out: Option<IVec3>,
     /// The crate that a tame one that's very hungry is on its way to from far off.
     #[serde(skip)]
     pub(crate) store: Option<IVec3>,
@@ -682,6 +685,8 @@ pub(crate) enum Doing {
     Raids,
     EatsFodder,
     Eats,
+    /// Of where it's shut in.
+    GetsOut,
     Strolls,
 }
 
@@ -711,6 +716,7 @@ impl Doing {
                 Raids,
                 EatsFodder,
                 Eats,
+                GetsOut,
                 Strolls,
             ]
         };
@@ -1568,7 +1574,7 @@ impl Animal {
     /// Whether it's on its way somewhere since it got up, or was until just now, when it has to look again.
     fn knows_way(&self, ticks: u32) -> bool {
         let goes = |r: &Route| {
-            matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Cones | Aim::Mother | Aim::Ledge)
+            matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Cones | Aim::Mother | Aim::Out | Aim::Ledge)
                 && r.next().is_some()
         };
         let is_new = |r: &Route| ticks < r.until.saturating_add(LOOKS_QUICKLY);
@@ -1654,7 +1660,7 @@ pub(crate) struct Others {
     wolves: Vec<(u32, Point)>,
     /// Wolves, and bears and the like that are up.
     fighters: Vec<Creature>,
-    /// Raptors that are up, and hunt: those that sit, and those that fly.
+    /// Raptors that are up, and not young: those that sit, and those that fly.
     sitting: Vec<Creature>,
     flying: Vec<Creature>,
     /// What jays scream at.
@@ -1703,7 +1709,7 @@ impl Others {
         if animal.is_feared() && !animal.asleep {
             self.hunters.push(it);
         }
-        if kind.is_raptor() && !animal.asleep && !animal.is_chick() && animal.feeds_itself() {
+        if kind.is_raptor() && !animal.asleep && !animal.is_young() {
             if animal.airborne > 0.0 { &mut self.flying } else { &mut self.sitting }.push(it);
         }
         if kind.swims() {
@@ -2406,6 +2412,8 @@ impl Sim {
                 let gets_down = was_up.is_some_and(|r| r.nest != meal.0);
                 Some(if gets_down { Vec3::ZERO } else { self.go_and_eat(animal, meal, was_up) })
             }
+            Doing::GetsOut if was_up.is_none() && animal.kind.eats(Food::Stores) => self.dig_out_of_pen(animal),
+            Doing::GetsOut => None,
             Doing::Strolls if was_up.is_some() => Some(Vec3::ZERO),
             Doing::Strolls => Some(animal.wander(&self.world, self.ticks, 1.2, &mut self.animals.random)),
         }
@@ -2733,12 +2741,55 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
+        Some(self.dig_on(rat, next))
+    }
+
+    /// A rat goes to the next cell on its way, and digs through what's in between: how it moves.
+    fn dig_on(&mut self, rat: &mut Animal, next: IVec3) -> Vec3 {
         if let Some(p) = self.obstacle(rat, next)
             && !self.tunnel(rat, p)
         {
-            return Some(Vec3::ZERO);
+            return Vec3::ZERO;
         }
-        Some(rat.walk(&self.world, RAIDS))
+        rat.walk(&self.world, RAIDS)
+    }
+
+    /// A rat that's shut in somewhere small, like a fenced garden, digs its way out, if it can: how it moves. Those that dig
+    /// their way in would be stuck there once that caves in.
+    fn dig_out_of_pen(&mut self, rat: &mut Animal) -> Option<Vec3> {
+        // One that has to wait goes on as it does.
+        if rat.looks_again(Aim::Out, self.ticks) && !self.has_to_wait(rat) {
+            let gait = rat.gait();
+            let (pen, looked) = self.world.pen_around(&gait, rat.pos);
+            self.animals.looks.set(self.animals.looks.get() + looked);
+            let next_look = self.ticks + LOOKS_FOR_WAY_OUT;
+            if let Some(pen) = pen {
+                let at = rat.pos;
+                let goals = || {
+                    let (goals, looked) = self.world.beyond(&gait, at, &pen);
+                    self.animals.looks.set(self.animals.looks.get() + looked);
+                    goals
+                };
+                match self.finds_way(rat, Aim::Out, (Through::Soft, false), goals) {
+                    Some(true) => rat.digs_out = Some(at.floor().as_ivec3()),
+                    Some(false) => rat.looked[Aim::Out as usize] = next_look,
+                    None => {}
+                }
+            } else if let Some(tunnel) = rat.digs_out.take() {
+                self.close_tunnel(rat.kind, tunnel);
+                // It's through, and only has to walk the rest. Not for longer, as something may get in its way.
+                if rat.is_under_way(Aim::Out) {
+                    rat.go_on_until(self.ticks + 3 * LOOKS);
+                }
+            } else {
+                if rat.is_under_way(Aim::Out) {
+                    rat.route = None;
+                }
+                rat.looked[Aim::Out as usize] = next_look;
+            }
+        }
+        let next = rat.next_to(Aim::Out)?;
+        Some(self.dig_on(rat, next))
     }
 
     /// A rat eats from a piece of food, which takes a while. Returns whether the piece is gone now. One that's too big is as
@@ -3345,6 +3396,10 @@ impl Sim {
         if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world).is_empty() {
             return None;
         }
+        // Nor do any get into a fenced garden, or out of it, that walk.
+        if !kind.swims() && !kind.flies() && self.world.may_be_shut_in(&animal.gait(), pos) {
+            return None;
+        }
         // It's been in its burrow for a while.
         animal.keeps_in = self.is_too_cold_out(kind, pos);
         let tired = animal.is_tired(self.hour());
@@ -3639,6 +3694,165 @@ mod tests {
                 sim.raid(&mut rat);
             }
             assert_eq!((left(&sim), rat.food > 0.1), if eats { (4, true) } else { (5, false) }, "{block:?}");
+        }
+    }
+
+    /// A garden on a field of dirt with a fence around it, and the cell in its middle.
+    fn garden() -> (Sim, IVec3) {
+        let mut sim = made::sim(1, 1);
+        let middle = sim.player.pos.floor().as_ivec3();
+        fence_in(&mut sim, middle);
+        (sim, middle)
+    }
+
+    fn fence_in(sim: &mut Sim, middle: IVec3) {
+        for (x, z) in (-7..=7).flat_map(|x| (-7..=7).map(move |z| (x, z))) {
+            (-4..0).for_each(|y| sim.world.set(middle + IVec3::new(x, y, z), Block::Dirt));
+            (0..6).for_each(|y| sim.world.set(middle + IVec3::new(x, y, z), Block::Air));
+            if x.abs().max(z.abs()) == 3 {
+                sim.world.set(middle + IVec3::new(x, 0, z), Block::Fence);
+            }
+        }
+    }
+
+    #[test]
+    fn none_turn_up_in_a_fenced_garden() {
+        let (mut sim, middle) = garden();
+        let mut turns_up = |kind: Kind, x: i32| {
+            let at = paths::center(middle + IVec3::X * x);
+            sim.give_place(&Animal::at(kind, at), at.xz()).is_some()
+        };
+        for kind in [Kind::Rat, Kind::Hare] {
+            assert_eq!([0, 2, 5].map(|x| turns_up(kind, x)), [false, false, true], "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn none_turn_up_in_a_garden_of_which_only_half_is_loaded() {
+        let mut sim = made::sim(1, 1);
+        while !sim.world.is_settled() {
+            sim.stream();
+        }
+        let here = sim.player.pos.floor().as_ivec3();
+        let is_loaded = |x: &i32| sim.world.is_loaded_at((here + IVec3::X * *x).xz());
+        let last = (0..).take_while(is_loaded).last().unwrap();
+        let middle = here + IVec3::X * last;
+        fence_in(&mut sim, middle);
+        let mut turns_up = |x: i32| {
+            let at = paths::center(middle + IVec3::X * x);
+            sim.give_place(&Animal::at(Kind::Hare, at), at.xz()).is_some()
+        };
+        assert_eq!([-1, -5].map(&mut turns_up), [false, true]);
+    }
+
+    #[test]
+    fn none_that_sleep_turn_up_in_a_burrow_in_a_fenced_garden() {
+        let (mut sim, middle) = garden();
+        sim.time = (sim.time / DAY).floor() * DAY + 0.5 * DAY;
+        let home = dig_burrow(&mut sim, middle);
+        let at = |x: i32| paths::center(middle + IVec3::X * x);
+        let rat = sim.give_place(&Animal::at(Kind::Rat, at(6)), at(6).xz()).expect("there's room");
+        assert!(rat.home != Some(home) && (rat.pos - at(0)).x > 3.0, "{:?}", rat.pos - at(0));
+    }
+
+    /// A burrow of rats from inside of the garden to under its fence.
+    fn dig_burrow(sim: &mut Sim, middle: IVec3) -> IVec3 {
+        let way = [(1, 0), (2, -1), (3, -1)].map(|(x, y)| middle + IVec3::new(x, y, 0));
+        way.iter().skip(1).for_each(|&p| sim.world.set(p, Block::Air));
+        sim.animals.burrows.push(crate::burrows::Burrow::new(Kind::Rat, way.to_vec()));
+        way[0]
+    }
+
+    #[test]
+    fn a_rat_does_not_dig_its_way_out_into_the_garden_next_door() {
+        let (mut sim, middle) = garden();
+        // They share a fence, and it's by that.
+        for (x, z) in (3..=7).flat_map(|x| (-3i32..=3).map(move |z| (x, z))) {
+            if x == 7 || z.abs() == 3 {
+                sim.world.set(middle + IVec3::new(x, 0, z), Block::Fence);
+            }
+        }
+        let at = paths::center(middle + IVec3::X * 2);
+        let gait = Animal::at(Kind::Rat, at).gait();
+        let pen = sim.world.pen_around(&gait, at).0.expect("it's shut in");
+        let (goals, _) = sim.world.beyond(&gait, at, &pen);
+        let is_in = |x: i32, z: i32| goals.contains(&(middle + IVec3::new(x, 0, z)));
+        assert!(is_in(0, 5) && !is_in(5, 0) && !is_in(0, 0));
+    }
+
+    #[test]
+    fn a_rat_digs_out_of_a_cellar() {
+        let (mut sim, middle) = garden();
+        let cells = |y: std::ops::Range<i32>, far: i32| {
+            let flat = (-far..=far).flat_map(move |x| (-far..=far).map(move |z| (x, z)));
+            flat.flat_map(move |(x, z)| y.clone().map(move |y| middle + IVec3::new(x, y, z)))
+        };
+        // 3 blocks high, with 3 of ground over it.
+        cells(-8..0, 7).for_each(|p| sim.world.set(p, Block::Dirt));
+        cells(-6..-3, 1).for_each(|p| sim.world.set(p, Block::Air));
+        cells(0..1, 7).for_each(|p| sim.world.set(p, Block::Air));
+        let mut rat = Animal::at(Kind::Rat, paths::center(middle - IVec3::Y * 6));
+        let gets_out = (0..60 * 60).any(|_| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            let wanted = sim.dig_out_of_pen(&mut rat).unwrap_or(Vec3::ZERO);
+            rat.step(&sim.world, wanted, rat.hops);
+            rat.pos.y > middle.y as f32 - 0.1
+        });
+        assert!(gets_out, "{:?}", rat.pos - paths::center(middle));
+    }
+
+    #[test]
+    fn a_rat_digs_out_of_a_fenced_garden_unless_it_can_not() {
+        for (floor, has_burrow, gets_out) in [
+            (Block::Dirt, false, true),
+            (Block::Dirt, true, true),
+            (Block::Soil, false, true),
+            (Block::Stone, false, false),
+        ] {
+            let (mut sim, middle) = garden();
+            for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+                sim.world.set(middle + IVec3::new(x, -1, z), floor);
+            }
+            if has_burrow {
+                dig_burrow(&mut sim, middle);
+            }
+            sim.animals.spawning = false;
+            // They're up at night, and it isn't hungry.
+            sim.time = (sim.time / DAY).floor() * DAY + 22.0 / 24.0 * DAY;
+            sim.player.pos += Vec3::Y * 40.0;
+            sim.goes_on = true;
+            let rat = Animal::at(Kind::Rat, paths::center(middle));
+            sim.animals.all = vec![Animal { food: 1.0, ..rat }];
+            let left = (0..60 * 20).any(|_| {
+                sim.vitals = Default::default();
+                sim.tick(&Input::default());
+                let off = (sim.animals.all[0].pos - paths::center(middle)).with_y(0.0);
+                off.abs().max_element() > 3.6
+            });
+            assert_eq!(left, gets_out, "{floor:?} {has_burrow}");
+            if gets_out && !has_burrow {
+                // It runs off at once, and doesn't get to closing it before it's far away.
+                let rat = &mut sim.animals.all[0];
+                rat.pos = rat.pos + (rat.pos - paths::center(middle)).with_y(0.0).normalize() * 6.0;
+                (rat.previous_pos, rat.route) = (rat.pos, None);
+                let is_whole = |sim: &Sim| {
+                    let floor = (-7..=7).flat_map(|x| (-7..=7).map(move |z| middle + IVec3::new(x, -1, z)));
+                    floor.clone().all(|p| sim.world.at(p).is_some_and(Block::is_solid))
+                };
+                assert!(!is_whole(&sim));
+                let hole = middle.as_vec3() + (sim.animals.all[0].pos - paths::center(middle)).with_y(0.0) * 0.4;
+                let closes = (0..60 * 60).any(|tick| {
+                    sim.vitals = Default::default();
+                    // Nothing caves in near a player, so it has to try again once they leave.
+                    let up = if tick < 60 * 15 { 0.0 } else { 40.0 };
+                    sim.player.pos = Point::from(hole) + Vec3::Y * up;
+                    sim.tick(&Input::default());
+                    is_whole(&sim)
+                });
+                assert!(closes, "nobody else gets in by its tunnel");
+            }
+            assert_eq!(sim.world.at(middle + IVec3::X * 3), Some(Block::Fence));
         }
     }
 

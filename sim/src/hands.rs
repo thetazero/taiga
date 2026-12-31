@@ -514,7 +514,7 @@ impl Sim {
             None => [Item::Block(block.upright()); 2],
         };
         // Of what it may give, too: that's not the same everywhere.
-        let gives = drops(block, pos, self.ticks).into_iter().map(|d| d.0);
+        let gives = self.with_its_eggs(pos, block, drops(block, pos, self.ticks)).into_iter().map(|d| d.0);
         let _ = same.into_iter().chain(gives).any(|item| self.inventory.take_in_hand(item));
     }
 
@@ -2024,7 +2024,8 @@ mod tests {
         sim.animals.spawning = false;
         let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 1, -2);
         sim.world.set(p, block);
-        sim.player.look_at(p.as_vec3() + 0.5);
+        // Low enough for what doesn't fill its cell, like a campfire.
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.25, 0.5));
         assert_eq!(sim.target().map(|t| t.pos), Some(p));
         sim
     }

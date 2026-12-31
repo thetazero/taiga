@@ -102,6 +102,7 @@ pub fn biggest_prey(kind: Kind) -> f32 {
 }
 
 /// How many more of a kind there are in a day at most, for each there is.
+#[cfg(test)]
 pub(crate) fn grows_at_most(kind: Kind) -> f32 {
     number(kind).map_or(0.0, |k| KINDS[k].grows)
 }
@@ -378,10 +379,11 @@ impl Regions {
     ) {
         let place = self.place(kind, region, from_afar);
         let there = self.all[region].count(kind);
-        let (bodies, left) = split(REAL[kind], there, about.min(there), &place, &mut self.random);
+        let (families, left) = split(REAL[kind], there, about.min(there), &place, &mut self.random);
         self.all[region].set_count(kind, left);
-        for body in bodies {
-            heads.push(Head::real(REAL[kind], self.somewhere_in(kind, to), None, body));
+        for family in families {
+            let at = self.somewhere_in(kind, to);
+            heads.extend(family.into_iter().map(|body| Head::real(REAL[kind], at, None, body)));
         }
     }
 
@@ -390,14 +392,15 @@ impl Regions {
         let (kind, tag, at) = (self.herds[herd].kind, self.herds[herd].tag, self.herds[herd].at());
         let size = self.herds[herd].size;
         let place = self.place(kind, at, from_afar);
-        let (bodies, left) = split(REAL[kind], size, about.min(size), &place, &mut self.random);
+        let (families, left) = split(REAL[kind], size, about.min(size), &place, &mut self.random);
         self.herds[herd].size = left;
-        self.herds[herd].here += bodies.len() as u32;
+        self.herds[herd].here += families.iter().map(Vec::len).sum::<usize>() as u32;
         // What became of them today isn't in the size of the herd yet.
         let all = self.all[at].count(kind) - (size - left);
         self.all[at].set_count(kind, all.max(0.0));
-        for body in bodies {
-            heads.push(Head::real(REAL[kind], self.somewhere_in(kind, (i, at)), Some(tag), body));
+        for family in families {
+            let at = self.somewhere_in(kind, (i, at));
+            heads.extend(family.into_iter().map(|body| Head::real(REAL[kind], at, Some(tag), body)));
         }
     }
 
@@ -684,10 +687,10 @@ mod tests {
         heads.iter().map(|head| head.makes).sum()
     }
 
-    /// Whether all of so many came: only less than a newborn may be left.
+    /// Whether all of so many came: only what's too little for one may be left.
     fn all_came(world: &Regions, kind: usize, heads: &[Head], count: f32) -> bool {
         let left = world.count(kind) as f32;
-        left < 0.2 && (makes(heads) + left - count).abs() < 0.01
+        left < 1.0 && (makes(heads) + left - count).abs() < 0.01
     }
 
     /// Good land with this many of a kind in the first square.
@@ -770,12 +773,12 @@ mod tests {
     }
 
     #[test]
-    fn half_a_hare_is_a_young_one_and_what_is_less_than_a_newborn_stays_a_number() {
-        for (there, comes) in [(0.5, true), (0.01, false)] {
+    fn whats_too_little_for_a_thin_one_stays_a_number() {
+        for (there, comes) in [(0.9, true), (0.5, false)] {
             let mut world = world(HARE, there);
             let came: Vec<_> = square().flat_map(|p| world.load(p, |_| true)).collect();
             assert_eq!(came.len(), usize::from(comes));
-            assert!(came.iter().all(|h| h.body.unwrap().life.is_young()));
+            assert!(came.iter().all(|h| h.body.unwrap().food < 0.7));
             assert!((world.count(HARE) as f32 + makes(&came) - there).abs() < 1e-4);
         }
     }
@@ -838,11 +841,11 @@ mod tests {
         // As if they had all been killed.
         world.count_here(&HashMap::default());
         world.count_herds();
-        assert!(world.herds.is_empty());
+        assert!(world.herds.iter().all(|herd| herd.size < 1.0), "only what was too little for one is left");
         square().for_each(|p| world.unload(p, []));
         real.into_iter().for_each(|head| world.leave(head));
         world.count_herds();
-        assert!(world.herds.len() == 1 && (world.count(DEER) - 30.0).abs() < 0.2, "{}", world.count(DEER));
+        assert!(!world.herds.is_empty() && (world.count(DEER) - 30.0).abs() < 1.0, "{}", world.count(DEER));
     }
 
     #[test]
