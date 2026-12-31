@@ -35,6 +35,7 @@ use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
 use crate::ranks::Sorts;
+use crate::regions::kinds::Food as Wild;
 use crate::regions::real;
 use crate::rest::Rest;
 use crate::senses::{Creature, Foe, Who};
@@ -2024,7 +2025,7 @@ impl Sim {
             let at = animal.middle();
             for (hunter, prey) in HUNTERS.into_iter().zip(&mut around.prey) {
                 let in_reach = || hunter.swims() || !kind.swims() || self.world.is_in_shallows(at);
-                if hunter.preys_on(kind, &animal.life).is_some() && in_reach() {
+                if kind.is_hunted_by(hunter) && in_reach() {
                     prey.push(Creature::animal(i, animal));
                 }
             }
@@ -2238,11 +2239,11 @@ impl Sim {
         let prey = &mut all[i];
         // What it's hunting itself doesn't scare it until it's badly hurt.
         let is_kick = hunter == Kind::Moose;
-        if !is_kick && prey.kind.preys_on(hunter, &life).is_some() && prey.health > prey.kind.health() / 2.0 {
+        if !is_kick && hunter.is_hunted_by(prey.kind) && prey.health > prey.kind.health() / 2.0 {
             prey.fear = 0.0;
         }
         // It only eats what it hunts, and leaves who just fought it.
-        let caught_it = prey.is_dead() && hunter.preys_on(prey.kind, &prey.life).is_some();
+        let caught_it = prey.is_dead() && prey.kind.is_hunted_by(hunter);
         // Dragons eat at home.
         let brings_it_home = hunter == Kind::IceDragon;
         let pos = prey.middle();
@@ -2478,9 +2479,9 @@ impl Sim {
         if meal == Meal::Tree {
             return self.world.eat_bark(p, used_up);
         }
-        let food = Food::of(self.world.plant_at(p));
+        let plant = self.world.plant_at(p);
         let eaten = self.world.eat_plant(p, used_up);
-        if !animal.kind.fattens_on(food) {
+        if !animal.kind.fattens_on(plant) {
             animal.grazed += eaten.kcal();
         }
         eaten
@@ -2586,9 +2587,8 @@ impl Sim {
         let deepest = kind.species().digs;
         let grazed = animal.grazed;
         let wants = |plant: Plant| {
-            let food = Food::of(plant);
             // It gets at cones in another way.
-            kind.eats(food) && food != Food::Cones && (grazed <= 0.0 || kind.fattens_on(food))
+            kind.grazes_on(plant) && plant != Plant::Cones && (grazed <= 0.0 || kind.fattens_on(plant))
         };
         let by_water = |p: &IVec3| kind != Kind::Beaver || world.is_by_water(*p);
         let wants_bark = kind.wants_bark(animal.food);
@@ -2613,8 +2613,8 @@ impl Sim {
         // What it likes best comes first.
         let far = kind.goes_far_for().map(|food| -> (bool, Meal, Search) {
             match food {
-                Food::Honey => (true, Meal::Nest, &nests),
-                Food::Cones => (true, Meal::Cones, &cones),
+                Wild::Honey => (true, Meal::Nest, &nests),
+                Wild::Cones => (true, Meal::Cones, &cones),
                 _ => (true, Meal::Plant, &berries),
             }
         });

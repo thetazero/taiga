@@ -59,7 +59,7 @@ use crate::plants::TREE;
 use crate::save::Squares;
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
-use kinds::{BEAVER, FOOD, Food, Goes, HUNTERS, SALMON, layer_of};
+use kinds::{BEAVER, FOOD, Food, Goes, HUNTERS, SALMON, eats, hunts, layer_of, lives_on, meals};
 use lie::{Fits, Survey};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -916,13 +916,13 @@ impl Region {
     fn thrives(&self, k: usize, grows: f32) -> f32 {
         let kind = &KINDS[k];
         // Hunters live where their prey does, if there's enough of it for them.
-        let prey = kind.hunts.iter().map(|h| kind.lives_on(h) * self.thrives(h.0, grows)).fold(0.0, f32::max);
+        let prey = hunts(k).iter().map(|h| lives_on(k, h) * self.thrives(h.0, grows)).fold(0.0, f32::max);
         let there = |food: Food| self.full[food as usize] / self.wide();
-        let finds: f32 = kind.eats.iter().map(|(food, well)| well * there(*food) * kind.gets).sum();
+        let finds: f32 = eats(k).iter().map(|(food, well)| well * there(*food) * kind.gets).sum();
         // How many times what it needs it finds when nothing is eaten.
         let times = kind.keeps * finds / (kind.kcal * kind.dies);
         let best = |food: Food| there(food) / most(food as usize);
-        let share = kind.eats.iter().map(|e| best(e.0) * real::matters(k, e)).fold(0.0, f32::max);
+        let share = eats(k).iter().map(|e| best(e.0) * real::matters(k, e)).fold(0.0, f32::max);
         prey.max(share * grows * (1.0 - 1.0 / times.max(1.0)))
     }
 
@@ -957,7 +957,7 @@ impl Region {
         if hibernates(kind, winter) {
             return 0.0;
         }
-        KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what, winter) * gets(kind, what)).sum()
+        meals(kind).map(|(what, well)| well * self.per_chunk(what, winter) * gets(kind, what)).sum()
     }
 
     /// How many of a kind die in a day here if there's no food, of all.
@@ -1006,7 +1006,7 @@ impl Region {
             let many = before[FOOD + k];
             let eaters = if is_out(k) { many } else { 0.0 };
             let mut ate = 0.0;
-            for (what, well) in kind.meals() {
+            for (what, well) in meals(k) {
                 let there = if what >= FOOD && !is_out(what - FOOD) { 0.0 } else { before[what] };
                 // There's no more than that.
                 let eaten = (well * there / self.spread() * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));

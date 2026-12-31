@@ -691,7 +691,7 @@ mod tests {
             });
             assert!(eats, "{up} up: {:?}, it's at {}", sim.world.at(p), sim.animals.all[0].pos);
         }
-        assert!(!Kind::Deer.eats(crate::species::Food::Cones));
+        assert!(!Kind::Deer.finds(Food::Cones));
     }
 
     #[test]

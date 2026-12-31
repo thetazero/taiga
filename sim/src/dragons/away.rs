@@ -127,7 +127,7 @@ pub(super) struct Wilds<'a> {
 }
 
 fn is_game(animal: &Animal) -> bool {
-    !animal.is_dead() && Kind::IceDragon.preys_on(animal.kind, &animal.life).is_some()
+    !animal.is_dead() && animal.kind.is_hunted_by(Kind::IceDragon)
 }
 
 impl Wilds<'_> {
