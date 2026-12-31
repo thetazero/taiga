@@ -94,7 +94,7 @@ impl Animal {
     /// One that's about to come up out of a cell of lava.
     fn of_lava(kind: Kind, p: IVec3) -> Self {
         let mut animal = Self::at(kind, Point::from(p.as_vec3() + Vec3::new(0.5, 1.0 - DRAFT, 0.5)));
-        animal.stands = 0.0;
+        (animal.stands, animal.until_turn) = (0.0, CHEWS);
         animal
     }
 }
@@ -225,24 +225,25 @@ impl Sim {
         if reaches || crab.attack.is_some() {
             return crab.step(&self.world, Vec3::ZERO, false);
         }
+        // Along the side that it would be stuck at.
+        let ahead = if way.x.abs() > way.z.abs() { Vec3::X * way.x.signum() } else { Vec3::Z * way.z.signum() };
+        let ahead = (crab.middle() + ahead * 0.9).floor().as_ivec3();
         if crab.blocked {
-            self.chew(crab, way, foe.pos);
-        } else {
-            crab.until_turn = CHEWS;
+            self.chew(crab, ahead, foe.pos);
         }
-        crab.step(&self.world, way * crab.kind.speed(), true);
+        // It doesn't hop at walls that it can't get over.
+        let gets_over = self.world.at(ahead + IVec3::Y).is_some_and(|b| !b.is_solid());
+        crab.step(&self.world, way * crab.kind.speed(), gets_over);
     }
 
     /// Have a crab that got stuck work on what's in front of it, if it can be chewed.
-    fn chew(&mut self, crab: &mut Animal, way: Vec3, to: Point) {
+    fn chew(&mut self, crab: &mut Animal, first: IVec3, to: Point) {
         crab.until_turn -= TICK;
         if crab.until_turn > 0.0 {
             return;
         }
         crab.until_turn = CHEWS;
-        // Along the side that it's stuck at, and one up if they're higher.
-        let ahead = if way.x.abs() > way.z.abs() { Vec3::X * way.x.signum() } else { Vec3::Z * way.z.signum() };
-        let first = (crab.middle() + ahead * 0.9).floor().as_ivec3();
+        // And one up if they're higher.
         let up = (to.y > crab.pos.y + 0.5).then_some(first + IVec3::Y);
         let chewed = [Some(first), up].into_iter().flatten().find(|&p| self.world.at(p).is_some_and(is_chewed));
         if let Some(p) = chewed {

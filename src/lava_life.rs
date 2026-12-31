@@ -16,11 +16,12 @@ const LONG: f32 = 0.42;
 
 pub fn paint_one(out: &mut Vec<Vertex>, lights: &Lights, animal: &Animal, t: f32) {
     let pos = animal.previous_pos.lerp(animal.pos, t).raw();
-    if animal.stands < 1.0 && !animal.is_dead() {
-        bubble(out, pos, animal.stands);
+    let stands = animal.stands.min(1.0);
+    if stands < 1.0 && !animal.is_dead() {
+        bubble(out, pos, stands);
     }
     // It comes up at the very end, and sinks once it's dead.
-    let sunk = if animal.is_dead() { animal.dead_for * 0.8 } else { ((1.0 - animal.stands) * 4.0).min(1.0) };
+    let sunk = if animal.is_dead() { animal.dead_for * 0.8 } else { ((1.0 - stands) * 4.0).min(1.0) };
     let pos = pos - Vec3::Y * sunk;
     let level = lights.at(pos + Vec3::Y * 0.9).with(Level { fire: 0.45, ..Level::DARK }, f32::max);
     let rock = Lit { shade: if animal.since_hit < 0.15 { 1.6 } else { 1.0 }, level };
@@ -112,7 +113,7 @@ fn crab(out: &mut Vec<Vertex>, crab: &Animal, pos: Vec3, lit: Lit) {
         // Its claws, which close as it pinches. The right one is bigger.
         let big = if side > 0.0 { 1.0 } else { 0.75 };
         let opens = crab.attack.map_or(0.05, |a| if a.time < a.strike.times().1 { 0.14 } else { 0.0 });
-        mirrored([0.3, 0.2, -0.5], [0.42, 0.3, -0.3], obsidian, lit);
+        mirrored([0.29, 0.21, -0.5], [0.4, 0.285, -0.3], obsidian, lit);
         mirrored([0.24, 0.16, -0.5 - 0.28 * big], [0.46, 0.26, -0.48], obsidian, lit);
         mirrored([0.24, 0.27 + opens, -0.5 - 0.26 * big], [0.46, 0.35 + opens, -0.48], obsidian, lit);
         mirrored([0.27, 0.24, -0.52], [0.43, 0.29 + opens, -0.47], MOLTEN, GLOW);
