@@ -3,7 +3,6 @@
 //! a log for a beaver's pile, or it's where a den goes.
 
 use crate::animals::{Animal, Kind};
-use crate::hands::stone_tool_time;
 use crate::sound::Material;
 use crate::{Block, Sim, Sound, World};
 use glam::IVec3;
@@ -11,17 +10,6 @@ pub use taiga_matter::digging::*;
 
 /// Ticks between the sounds of digging.
 const SOUNDS: u32 = 21;
-
-/// How an animal digs.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct Claws {
-    /// How fast it is, of someone with tools of stone.
-    pub strength: f32,
-    /// The hardest that it gets through.
-    pub tier: Tier,
-    /// Whether it also gnaws through logs, and through the ice on water.
-    pub gnaws: bool,
-}
 
 /// What came of digging at something for a tick.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -31,15 +19,6 @@ pub(crate) enum Dug {
     NotYet,
     /// It can't.
     Never,
-}
-
-impl Claws {
-    /// Seconds to dig a block, or a layer of snow, if it can.
-    pub(crate) fn time(&self, block: Block) -> Option<f32> {
-        let can =
-            block.is_in_the_way() && (block.tier() <= self.tier || (self.gnaws && (block.is_log() || block.is_ice())));
-        can.then(|| stone_tool_time(block) / self.strength)
-    }
 }
 
 impl Kind {
@@ -56,13 +35,7 @@ impl World {
 
     /// Seconds to get all that's in a cell out of the way, if these claws can.
     pub(crate) fn clearing_time(&self, p: IVec3, claws: &Claws) -> Option<f32> {
-        let (block, snow) = (self.at(p)?, self.snow_at(p));
-        let snow = snow.map(|(layers, _)| Some(f32::from(layers) * claws.time(Block::Snow1)?));
-        match snow {
-            Some(time) if block.lying_snow().is_some() || !block.is_solid() => time,
-            Some(time) => Some(time? + claws.time(block)?),
-            None => claws.time(block),
-        }
+        taiga_paths::clearing_time(&self.chunks, p, claws)
     }
 
     /// Whether there's nothing but loose snow in a cell that would be in the way.
@@ -168,6 +141,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::animals::DECIDES;
+    use crate::hands::stone_tool_time;
     use crate::paths::center;
     use crate::places::PlaceSet;
     use crate::{Item, TICK, made};
