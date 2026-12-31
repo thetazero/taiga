@@ -63,6 +63,7 @@ mod servers;
 mod settings;
 mod shader;
 mod shelter;
+mod shield;
 mod sight;
 mod signs;
 mod sky;

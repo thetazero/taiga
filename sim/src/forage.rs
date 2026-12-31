@@ -45,8 +45,8 @@ pub(crate) struct Eaten {
 }
 
 /// How far off animals find something to eat, in blocks, and up or down.
-const FINDS: f32 = 8.0;
-const FINDS_UP: f32 = 2.5;
+pub(crate) const FINDS: f32 = 8.0;
+pub(crate) const FINDS_UP: f32 = 2.5;
 /// The same for berries and those that like them best, and for honey.
 pub(crate) const FINDS_BERRIES: f32 = 22.0;
 pub(crate) const FINDS_BERRIES_UP: f32 = 5.0;
@@ -705,7 +705,8 @@ mod tests {
         sim.world.note_cones(p, Block::PineCones);
         assert_eq!(sim.world.cones_near(center(top), 0.0).len(), 1);
         let mut bear = Animal::at(Kind::Bear, center(top));
-        (bear.food, bear.on_ground) = (0.5, true);
+        // Not so hungry that it wonders whether it's stuck.
+        (bear.food, bear.on_ground) = (0.8, true);
         let mut looks = |bear: &mut Animal| {
             sim.animals.looks.set(0);
             assert_eq!(sim.find_meal(bear), None);

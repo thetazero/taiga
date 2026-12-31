@@ -220,7 +220,7 @@ const fn only_young(kind: Kind) -> Food {
 
 const HARE: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
-    efficiency: 0.185,
+    efficiency: 0.37,
     endures: 5.5,
     young: Young { every: 3.0, ..BORN },
     claws: digs_at(0.1),
@@ -292,7 +292,7 @@ const WOLF: Species = Species {
 
 const CHIPMUNK: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
-    efficiency: 0.21,
+    efficiency: 0.42,
     endures: 3.0,
     young: Young { every: 3.0, ..BORN },
     hibernates: Some(Hibernation { fat: 0.7, uses: 0.06 }),
@@ -304,7 +304,7 @@ const CHIPMUNK: Species = Species {
 
 const SQUIRREL: Species = Species {
     eats: &[Food::Cones],
-    efficiency: 0.2,
+    efficiency: 0.4,
     young: Young { every: 3.0, ..BORN },
     // In its thick winter coat.
     stands: -35.0,
@@ -428,6 +428,9 @@ const EAGLE: Species = Species {
 /// What's different about them is where they live, and their songs: see `birds`.
 const SONGBIRD: Species = Species { eats: &[Food::Tidbits], stands: -35.0, young: hatched(Site::Branch, 6.0), ..USUAL };
 
+/// It finds as much as the others, but gets less out of it: see `regions::kinds::Kind::gets`.
+const ROBIN: Species = Species { efficiency: 2.0, ..SONGBIRD };
+
 const GOOSE: Species = Species {
     eats: &[Food::ShorePlants, Food::Greens],
     efficiency: 1.78,
@@ -529,7 +532,8 @@ impl Kind {
             Kind::Goose => &GOOSE,
             Kind::Pike => &PIKE,
             Kind::Salmon => &SALMON,
-            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => &SONGBIRD,
+            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch => &SONGBIRD,
+            Kind::Robin => &ROBIN,
             Kind::IceDragon => &ICE_DRAGON,
             Kind::CaveSpider => &CAVE_SPIDER,
             Kind::Bat => &BAT,
