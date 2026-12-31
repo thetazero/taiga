@@ -51,15 +51,16 @@ pub(crate) fn loses(iced: bool) -> f32 {
 /// How heat changes water.
 pub(crate) trait Warms {
     /// Let heat through between the air and water this many blocks deep, with layers of snow on it. `sun` is the heat that
-    /// shines on it, per second.
-    fn pass(&mut self, air: f32, sun: f32, depth: i32, snow: f32, seconds: f32);
+    /// shines on it, per second. Outdoors, some of that dries it. What dries in a room stays in there, heat and all.
+    fn pass(&mut self, air: f32, sun: f32, outdoors: bool, depth: i32, snow: f32, seconds: f32);
     /// Take in heat from above, or lose it if that's less than 0.
     fn soak(&mut self, heat: f32);
 }
 
 impl Warms for Water {
-    fn pass(&mut self, air: f32, sun: f32, depth: i32, snow: f32, seconds: f32) {
+    fn pass(&mut self, air: f32, sun: f32, outdoors: bool, depth: i32, snow: f32, seconds: f32) {
         let takes = match () {
+            _ if self.ice == 0.0 && outdoors => sun::stays_in(self.top),
             _ if self.ice == 0.0 => 1.0,
             _ if snow > 0.0 => sun::SNOW_TAKES,
             _ => sun::ICE_TAKES,
@@ -138,7 +139,7 @@ impl PastAir {
     /// What becomes of water this many blocks deep, and of the layers of snow on it, if it's this open to the sun, 0 to 1.
     pub fn over(&self, mut water: Water, depth: i32, mut snow: f32, open: f32) -> (Water, f32) {
         for &(air, sun, fell) in &self.steps {
-            water.pass(air, sun * open, depth, snow, self.seconds);
+            water.pass(air, sun * open, true, depth, snow, self.seconds);
             snow = snow_on_ice(&water, snow, self.keep, fell);
         }
         (water, snow)
@@ -198,7 +199,7 @@ impl World {
             let room = world.air_over_water.get(&above).copied();
             let air = room.or_else(|| world.air_underground(above)).unwrap_or(here.temperature);
             let sun = if here.sun > 0.0 && !world.has_roof(p) { here.sun } else { 0.0 };
-            water.pass(air, sun, depth, snow, seconds);
+            water.pass(air, sun, room.is_none(), depth, snow, seconds);
             water.soak(heat.caught(p) * seconds);
             water
         });
@@ -349,6 +350,17 @@ mod tests {
         }
         assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice]);
         assert!(frozen(come_back(7.0 + passed / DAY + 1.0).0.ice).is_ice());
+    }
+
+    #[test]
+    fn warm_water_takes_in_more_of_the_sun_in_a_room_than_outdoors_but_cold_water_as_much() {
+        let warmer = |top: f32, outdoors: bool| {
+            let mut water = Water { top, bottom: top, ..Water::default() };
+            water.pass(top, 20.0, outdoors, 1, 0.0, 60.0);
+            water.top - top
+        };
+        assert!(warmer(24.0, true) < 0.3 * warmer(24.0, false));
+        assert_eq!(warmer(0.0, true), warmer(0.0, false));
     }
 
     /// A cell of water on stone, with a block in it, and what makes the water there this warm and its ice this thick.
@@ -645,7 +657,7 @@ mod tests {
         let mut water = Water { top: 0.0, ice: 1.0, ..Water::default() };
         for second in 0..900 {
             let here = Weather::new(1, 1.5 * DAY + f64::from(second)).at(Vec3::new(0.0, WATER_LEVEL as f32, 0.0));
-            water.pass(here.temperature, here.sun, 3, 0.0, 1.0);
+            water.pass(here.temperature, here.sun, true, 3, 0.0, 1.0);
         }
         assert_eq!(frozen(water.ice), Block::Water, "{water:?}");
     }

@@ -304,6 +304,19 @@ impl Sim {
         Some(animal.walk(&self.world, if animal.pull.is_some() { animal.trots() } else { COMES }))
     }
 
+    /// How far off the nearest fodder is that a tame animal would go to now, if it's hungry.
+    pub(crate) fn nearest_fodder(&self, animal: &Animal) -> Option<f32> {
+        if animal.food >= HUNGRY {
+            return None;
+        }
+        let kind = animal.kind;
+        let lying = self.drops.iter().filter(|d| d.is_at_rest() && kind.likes(d.item)).map(|d| d.cell());
+        let stored = self.crates.iter().filter(|(_, s)| kind.likes(s.item)).map(|(p, _)| *p);
+        let far = goes_for_fodder(animal.food, animal.pull.is_some());
+        let away = lying.chain(stored).map(|p| animal.pos.distance(paths::center(p)));
+        away.filter(|away| *away < far).min_by(f32::total_cmp)
+    }
+
     /// Get to fodder and eat it, if it's hungry and there's a way: how a tame animal moves.
     pub(crate) fn eat_fodder(&mut self, animal: &mut Animal) -> Option<Vec3> {
         // Others also graze. A wolf has nothing else to get fuller by, and heals only then.
@@ -388,6 +401,8 @@ impl Sim {
             self.make_noise(Sound::Eat, animal.middle());
             let eaten = self.eat_piece(larder, true);
             animal.eats_piece(eaten);
+            // It looks for what's nearest again.
+            animal.route = None;
         }
     }
 

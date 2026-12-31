@@ -1270,28 +1270,34 @@ fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     }
 }
 
-/// A torch. Its flame is drawn by `flames.rs`.
+/// A torch, and what holds it on a wall. Its flame is drawn by `flames.rs`.
 fn add_torch(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, torch: Torch) {
-    let (foot, turn) = shape::torch_pose(torch);
-    let base = (origin + p).as_vec3() + foot;
-    torch_boxes(&mut mesh.solid, torch.kind, torch.lit, plain_light(blocks, p), |p| base + turn * p);
+    let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+    let foot = shape::torch_foot(torch);
+    torch_boxes(&mut mesh.solid, torch.kind, torch.lit, light, |p| base + foot + p);
+    if let Some(holder) = shape::torch_holder(torch) {
+        let bark = textures::layer(Block::SpruceLog, 0);
+        add_box(&mut mesh.solid, holder.min, holder.max, bark, light, |p| base + p);
+    }
 }
 
 /// A torch or a candle, from the middle of its bottom, upright.
 pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let layers = match kind {
+    let [stick, end] = match kind {
         TorchKind::Torch => [textures::layer(Block::SpruceLog, 0), textures::layer(Block::BirchLog, 0)],
         TorchKind::Candle => [textures::layer(Block::Candle, 0), textures::CHAR],
         TorchKind::Tallow => [textures::layer(Block::TallowCandle, 0), textures::CHAR],
     };
-    for ((min, max), layer) in kind.parts().into_iter().zip(layers) {
-        add_box(out, min, max, layer, light, &place);
-    }
-    // Its end glows.
-    if lit {
-        let (half, tip) = (kind.parts()[1].1.x * 0.8, kind.tip());
-        let (min, max) = (Vec3::new(-half, tip, -half), Vec3::new(half, tip + 0.02, half));
-        add_box(out, min, max, textures::EMBERS, light, &place);
+    // The last pixel of its end glows.
+    let glows_from = if lit { kind.tip() - PIXEL } else { kind.tip() };
+    for (i, &(min, max)) in kind.parts().iter().enumerate() {
+        let top = max.y.min(glows_from);
+        if top > min.y {
+            add_box(out, min, max.with_y(top), if i == 0 { stick } else { end }, light, &place);
+        }
+        if max.y > top {
+            add_box(out, min.with_y(top), max, textures::EMBERS, light, &place);
+        }
     }
 }
 
@@ -1993,8 +1999,7 @@ mod tests {
     /// What isn't on the grid of pixels. Only plants that are drawn as an X, what turns, and water, which slopes, may stay here.
     fn is_off_grid(block: Block) -> bool {
         let is_x = (block.is_plant() && !block.is_litter() && !is_boxy_plant(block)) || block == Block::Web;
-        let is_to_do = block.torch().is_some();
-        is_x || block.turner().is_some() || block.is_water() || is_to_do
+        is_x || block.turner().is_some() || block.is_water()
     }
 
     #[test]

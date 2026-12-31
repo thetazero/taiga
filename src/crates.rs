@@ -71,7 +71,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
 fn lay(out: &mut Vec<Vertex>, thing: &Thing, on: Block, spot: Vec3, lit: Lit) {
     let at = spot + Vec3::Y * 0.003;
     if let Some(candle) = thing.candle {
-        return torch_boxes(out, candle.kind, candle.lit, lit, |v| at + v);
+        return torch_boxes(out, candle.kind, candle.lit, lit, |v| at + candle.kind.aside() + v);
     }
     let model = Model::of(thing.block().map_or(thing.item(), Item::Block));
     // Away from the back of a shelf.
