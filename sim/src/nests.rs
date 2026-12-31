@@ -821,7 +821,9 @@ mod tests {
             let grown = Life { age: FLEDGES, ..chick.life };
             let tame = Life { tame: true, ..chick.life };
             for life in [grown, tame] {
-                assert!(!sim.stays_in_nest(&mut Animal { life, ..chick.clone() }), "{kind:?}");
+                let mut other = chick.clone();
+                other.life = life;
+                assert!(!sim.stays_in_nest(&mut other), "{kind:?}");
             }
             sim.world.set(p, Block::Air);
             assert!(!sim.stays_in_nest(&mut chick), "{kind:?}");

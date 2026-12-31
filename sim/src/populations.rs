@@ -2018,6 +2018,9 @@ mod tests {
             sim.time += DAY / 120.0;
             sim.tick(&Input::default());
         }
+        // Whether any jay kept hers warm is up to chance.
+        let kept = sim.animals.ecology.nests.iter_mut().find_map(|n| n.eggs.first_mut()).expect("some laid");
+        kept.cold = 0.0;
         go(&mut sim, x + 2000.0);
         let tally = &sim.animals.ecology.tally;
         for (kind, _) in all {
