@@ -248,7 +248,7 @@ impl Hands {
                 inventory.add(empty, count);
             }
             // More, for as long as none of it goes to waste.
-            self.eating = (vitals.food + fills <= 100.0).then_some((item, 0.0));
+            self.eating = (vitals.food + fills <= MOST).then_some((item, 0.0));
         }
         (was < CHEW_FROM && time >= CHEW_FROM).then_some(Sound::Eat)
     }

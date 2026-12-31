@@ -45,7 +45,8 @@ fn perch(sim: &mut Sim, birds: &[(Kind, f32)]) {
 fn listen(sim: &mut Sim, seconds: u32, input: &Input) -> Vec<(f32, Point, Sound)> {
     let (mut heard, time) = (Vec::new(), sim.time);
     for tick in 0..seconds * TICK_RATE as u32 {
-        (sim.entities.me.vitals, sim.time) = (Default::default(), time);
+        sim.heal();
+        sim.time = time;
         sim.tick(input);
         let is_theirs = |s: Sound| matches!(s, Sound::Song(_) | Sound::Scold(..) | Sound::Seet);
         let theirs = sim.noises.iter().filter(|n| is_theirs(n.sound));
