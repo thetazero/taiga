@@ -95,8 +95,8 @@ pub(crate) struct Pool {
     /// How much is, and how high up the water stood when it froze.
     pub(crate) frozen: f32,
     froze_at: f32,
-    /// What was last noted of it as `Water::sunk`.
-    sunk: f32,
+    /// What was last noted of it as `Water::holds`.
+    noted: f32,
     /// How much warmer it is than water that's always been there, as in `Water`.
     warm: f32,
     links: Vec<u32>,
@@ -435,7 +435,7 @@ impl Flow {
                 water: 0.0,
                 frozen: 0.0,
                 froze_at: 0.0,
-                sunk: 0.0,
+                noted: 0.0,
                 warm: 0.0,
                 links: Vec::new(),
                 cells: 0,
@@ -735,6 +735,14 @@ impl World {
         if poured || before.lets_water_by() != after.lets_water_by() {
             self.flow.touched.push((p, poured));
         }
+        let moves = self.flow.near.contains(&ChunkPos::of_block(p.x, p.z));
+        if is_wet != was_wet
+            && !moves
+            && let Some(water) = self.water_at(p)
+        {
+            // It's as much as it looks like now.
+            water.holds = 0.0;
+        }
         let stays_iced = around.is_some() && after.holds_water();
         if around.unwrap_or(before).is_frozen() && !after.is_frozen() && !stays_iced {
             // The next one down is the topmost now, if there's any.
@@ -751,7 +759,7 @@ impl World {
                 }
             }
         }
-        if poured && !self.flow.near.contains(&ChunkPos::of_block(p.x, p.z)) {
+        if poured && !moves {
             // Once it moves there, it's not to be taken for a river that nothing has happened to.
             self.set_fill(p, Some((FULL * 16.0) as u8));
         }
@@ -814,7 +822,7 @@ impl World {
     }
 
     /// Have the water of a cell gone, frozen or not, or it'd come back there.
-    pub(crate) fn take_from_pool(&mut self, p: IVec3) {
+    fn take_from_pool(&mut self, p: IVec3) {
         if self.is_wet_at(p) {
             self.flow.dried.entry(IVec2::new(p.x, p.z)).or_default().push(p.y);
             self.flow.touched.push((p, false));
@@ -1230,34 +1238,32 @@ impl World {
             };
             let ice = (floor..y).rev().find(|&y| self.ice_in(IVec3::new(column.x, y, column.y)).is_some());
             // It's on the topmost water.
-            let Water { ice: thick, sunk, warm, .. } = self.water_in(IVec3::new(column.x, 0, column.y));
+            let Water { ice: thick, holds, warm, .. } = self.water_in(IVec3::new(column.x, 0, column.y));
             let is_topmost = kind == Kind::Free
-                && (thick, sunk) != (0.0, 0.0)
+                && (thick, holds) != (0.0, 0.0)
                 && (cells > 0 || ice.is_some())
                 && !(y..HEIGHT).any(|y| wet(&y));
-            // What's seen under ice that water has sunk away from is without that.
             let is_over = ice.is_some_and(|ice| ice >= floor + cells);
-            let stood = water;
-            let water = if is_topmost && old.is_none() && !is_over { (water - sunk).max(0.0) } else { water };
-            let frozen = match (is_topmost, old) {
-                (false, _) => 0.0,
-                // It was too thin to see, or something took its place.
-                _ if ice.is_none() => 0.0,
-                (_, None) if is_over => thick,
-                _ => thick.min(water),
+            let all = match old {
+                None if is_topmost && holds > 0.0 => holds,
+                // What's seen under ice that water has sunk away from is without that.
+                None if is_topmost && is_over => water + thick,
+                _ => water,
             };
+            // It may have been too thin to see, or something took its place.
+            let frozen = if is_topmost && ice.is_some() { thick.min(all) } else { 0.0 };
             let i = flow.add_pool(Pool {
                 column,
                 kind,
                 floor,
                 ceiling: y,
-                water: if is_over && old.is_none() { water } else { water - frozen },
+                water: all - frozen,
                 frozen,
-                froze_at: ice.map_or(0.0, |y| match is_over {
-                    true => y as f32 + self.stood(IVec3::new(column.x, y, column.y)),
-                    false => (floor as f32 + stood).clamp(y as f32, y as f32 + 1.0),
+                froze_at: ice.map_or(0.0, |y| match old {
+                    None => y as f32 + self.stood(IVec3::new(column.x, y, column.y)),
+                    Some(_) => (floor as f32 + all).clamp(y as f32, y as f32 + 1.0),
                 }),
-                sunk: if is_topmost { sunk } else { 0.0 },
+                noted: if is_topmost { holds } else { 0.0 },
                 warm: if kind == Kind::Lake { 0.0 } else { warm },
                 links: Vec::new(),
                 cells,
@@ -1420,22 +1426,33 @@ impl World {
             return thick.min(was.ice);
         }
         let deep = (0..).take_while(|&y| self.is_wet_at(p - IVec3::Y * y)).count() as i32;
-        let deep = ((deep - 1).max(0) as f32 + self.stood(p) - was.sunk).max(0.0);
-        freezes(was.ice, thick, deep, deep)
+        let deep = (deep - 1).max(0) as f32 + self.stood(p);
+        freezes(was.ice, thick, (self.held(p, was) - was.ice).max(0.0), deep)
     }
 
     /// Take so many layers of ice off the water in a cell, and out of what there is, and leave ice this thick, if any.
     pub(crate) fn take_ice(&mut self, p: IVec3, layers: u8, left: f32) {
-        let Some(pool) = self.free_pool(p) else { return };
-        let all = (pool.water + pool.frozen - f32::from(layers) / 8.0).max(0.0);
+        let taken = f32::from(layers) / 8.0;
+        let Some(pool) = self.free_pool(p) else { return self.note_change(p, -taken) };
+        let all = (pool.water + pool.frozen - taken).max(0.0);
         pool.frozen = left.min(all);
         pool.water = all - pool.frozen;
     }
 
     /// Ice that was put on the water in a cell is part of what's frozen there.
     pub(crate) fn add_ice(&mut self, p: IVec3, thick: f32) {
-        if let Some(pool) = self.free_pool(p) {
-            pool.frozen += thick;
+        match self.free_pool(p) {
+            Some(pool) => pool.frozen += thick,
+            None => self.note_change(p, thick),
+        }
+    }
+
+    /// Note that there's so much more in a column of water that doesn't move now, by its topmost cell.
+    fn note_change(&mut self, p: IVec3, more: f32) {
+        let held = self.held(p, self.water_in(p));
+        if let Some(water) = self.water_at(p) {
+            // As 0 is for what isn't known.
+            water.holds = (held + more).max(0.01);
         }
     }
 
@@ -1445,19 +1462,22 @@ impl World {
         if self.has_fill(p) { self.fill(p) } else { STANDS }
     }
 
-    /// Note how much less water there is under ice than it looks like, as in `Water::sunk`, once that has changed.
-    fn note_sunk(&mut self, pool: &mut Pool) {
-        let ice = pool.ice.filter(|&y| y < pool.floor + pool.cells);
-        let sunk = ice.map_or(0.0, |_| pool.gap());
-        if (sunk - pool.sunk).abs() < 0.05 && (sunk == 0.0) == (pool.sunk == 0.0) {
+    /// Note how much there is in a pool with ice, as `Water::holds`, once that has changed.
+    fn note_held(&mut self, pool: &mut Pool) {
+        let all = if pool.ice.is_some() { pool.water + pool.frozen } else { 0.0 };
+        if (all - pool.noted).abs() < 0.04 && (all == 0.0) == (pool.noted == 0.0) {
             return;
         }
-        pool.sunk = sunk;
-        let at = |y: i32| IVec3::new(pool.column.x, y, pool.column.y);
-        let seen = ice.map(|y| (y - pool.floor) as f32 + self.stood(at(y)));
-        if let Some(water) = self.water_at(at(pool.floor)) {
-            water.sunk = seen.map_or(0.0, |seen| ((seen - pool.water - pool.frozen) * 16.0).round() / 16.0);
+        pool.noted = (all * 16.0).round() / 16.0;
+        if let Some(water) = self.water_at(IVec3::new(pool.column.x, 0, pool.column.y)) {
+            water.holds = pool.noted;
         }
+    }
+
+    /// How much there is in a column of water that doesn't move now, frozen or not, by its topmost cell.
+    fn held(&self, p: IVec3, water: Water) -> f32 {
+        let deep = (0..).take_while(|&y| self.is_wet_at(p - IVec3::Y * y)).count() as i32;
+        if water.holds > 0.0 { water.holds } else { (deep - 1).max(0) as f32 + self.stood(p) }
     }
 
     /// The pool that a cell is in, if its water comes and goes.
@@ -1499,12 +1519,15 @@ impl World {
         } else {
             p.y += 1;
         }
+        let touched = self.flow.touched.len();
         while sixteenths > 0.0 && (self.is_wet_at(p) || self.at(p) == Some(Block::Air)) {
             self.wet(p);
             self.set_fill(p, Some(sixteenths.min(16.0) as u8));
             sixteenths -= 16.0;
             p.y += 1;
         }
+        // It's as full as it looks once it moves, and not as if a whole block had been poured.
+        self.flow.touched.truncate(touched);
     }
 
     /// Let water into a cell. It goes under ice, and washes away what doesn't hold it.
@@ -1577,7 +1600,7 @@ impl World {
                 self.log_change(at(top), false);
             }
         }
-        self.note_sunk(pool);
+        self.note_held(pool);
     }
 
     /// Whether there's no water in a cell, if it's not ice.

@@ -1409,7 +1409,7 @@ fn cell_color(cell: &Cell, north: &Cell, p: IVec2, texel: i32, snow: &Cover, loa
     };
     let (y, level) = (i32::from(cell.y), i32::from(cell.level));
     if cell.is_wet() {
-        let water = far::water(level - y, top);
+        let water = far::water(level, level - y, top);
         return water_color(water, loaded.ice(p).unwrap_or_else(|| Ice::usual(water, p, snow)));
     }
     let layers = snow.snow(Vec3::new(p.x as f32, y as f32, p.y as f32));
@@ -1431,7 +1431,7 @@ pub fn draw_world(land: &Land, time: f64, width: usize) -> Vec<[u8; 4]> {
         let (y, top) = land.top(p.x, p.y);
         let level = land.level(p.x, p.y);
         if y < level {
-            let water = far::water(level - y, top);
+            let water = far::water(level, level - y, top);
             return water_color(water, Ice::usual(water, p, &snow));
         }
         let layers = snow.snow(Vec3::new(p.x as f32, y as f32, p.y as f32));
@@ -1575,7 +1575,7 @@ fn each_pixel(width: usize, pixel: impl Fn(usize, usize) -> Vec3 + Sync) -> Vec<
 /// The color of a block in the middle of the world, going by a glimpse of it.
 pub fn glimpse_color(glimpse: &Glimpse, p: IVec2, snow: &Cover) -> Vec3 {
     if glimpse.is_wet() {
-        let water = far::water((WATER_LEVEL as f32 - glimpse.height).ceil() as i32, glimpse.top);
+        let water = far::water(WATER_LEVEL, (WATER_LEVEL as f32 - glimpse.height).ceil() as i32, glimpse.top);
         return water_color(water, Ice::usual(water, p, snow));
     }
     let layers = snow.snow(Vec3::new(p.x as f32, glimpse.height, p.y as f32));
@@ -1613,7 +1613,7 @@ impl Ice {
     /// What there is on water like this that has been there for long.
     fn usual(water: [u8; 4], p: IVec2, snow: &Cover) -> Self {
         let ice = snow.ice(p.as_vec2());
-        Self { thickness: ice[usize::from(water[3])], snow: ice.w }
+        Self { thickness: far::ice_on(water[3], ice.truncate().into()), snow: ice.w }
     }
 }
 
@@ -1887,7 +1887,7 @@ mod tests {
         }
 
         fn is_wet(&self, p: IVec3) -> bool {
-            self.at(p).distance(rgb(far::water(1, Block::Dirt))) < 3.0
+            self.at(p).distance(rgb(far::water(WATER_LEVEL, 1, Block::Dirt))) < 3.0
         }
     }
 

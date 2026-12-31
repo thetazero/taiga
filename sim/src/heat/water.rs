@@ -53,9 +53,9 @@ pub struct Water {
     /// How much warmer than that all of it is, because it came from a hot spring. The flow carries that along, and what it
     /// loses to the air is up to that too: see `crate::water`.
     pub warm: f32,
-    /// How much less water there is than it looks like, in blocks, as ice stays where it froze: see `crate::water`. It's
-    /// less than 0 if there's more.
-    pub sunk: f32,
+    /// How much water there is, frozen or not, in blocks, as ice stays where it froze when that sinks: see `crate::water`.
+    /// If it's 0, there's as much as it looks like.
+    pub holds: f32,
 }
 
 /// How much is kept in by what's between the air and ice that's melting in the open, with layers of snow on it.
@@ -70,7 +70,7 @@ pub(crate) fn loses(iced: bool) -> f32 {
 
 impl Default for Water {
     fn default() -> Self {
-        Self { top: HEAVIEST, bottom: HEAVIEST, ice: 0.0, warm: 0.0, sunk: 0.0 }
+        Self { top: HEAVIEST, bottom: HEAVIEST, ice: 0.0, warm: 0.0, holds: 0.0 }
     }
 }
 
@@ -276,7 +276,7 @@ impl World {
                         if water.ice > 0.0 {
                             self.trade_ice(p, *water, 0.0);
                         }
-                        *water = Water { ice: 0.0, warm: 0.0, sunk: 0.0, ..becomes(self, p, 1, *water, 0.0) };
+                        *water = Water { ice: 0.0, warm: 0.0, holds: 0.0, ..becomes(self, p, 1, *water, 0.0) };
                     }
                 }
                 continue;
@@ -464,6 +464,48 @@ mod tests {
     }
 
     #[test]
+    fn however_far_water_sank_under_ice_it_is_as_much_once_it_was_away() {
+        for sunk in [0.2, 0.5, 0.7, 1.0, 1.1] {
+            let (mut sim, p) = pit();
+            freeze_to(&mut sim, 0.75);
+            flow(&mut sim);
+            for p in [p, p + IVec3::X] {
+                let i = sim.world.flow.pool_at(p).unwrap();
+                sim.world.flow.pools[i as usize].water -= sunk;
+            }
+            flow(&mut sim);
+            let (before, _) = held(&sim, p);
+            for ice in [0.75, 0.0] {
+                reload(&mut sim);
+                // It melts while nothing moves.
+                freeze_to(&mut sim, ice);
+                flow(&mut sim);
+                let (after, _) = held(&sim, p);
+                assert!((after - before).abs() < 0.15, "{sunk}, {ice}: {before}, {after}");
+            }
+        }
+    }
+
+    #[test]
+    fn ice_mined_or_broken_where_nothing_moves_counts_once_it_does() {
+        for (mines, taken) in [(true, 0.75), (false, 0.0)] {
+            let (mut sim, p) = pit();
+            freeze_to(&mut sim, 0.75);
+            flow(&mut sim);
+            let (before, _) = held(&sim, p);
+            reload(&mut sim);
+            if mines {
+                drop(sim.world.mine_ice(p))
+            } else {
+                sim.world.break_ice(p)
+            }
+            flow(&mut sim);
+            let (after, _) = held(&sim, p);
+            assert!((before - after - taken).abs() < 0.15, "{mines}: {before}, {after}");
+        }
+    }
+
+    #[test]
     fn water_that_sank_from_the_ice_and_came_back_is_as_much_once_it_was_away() {
         let (mut sim, p) = pit();
         freeze_to(&mut sim, 0.5);
@@ -508,7 +550,7 @@ mod tests {
         let (mut sim, p) = pit();
         sim.world.flow = Default::default();
         freeze_to(&mut sim, 0.0);
-        [p, p + IVec3::X].iter().for_each(|&p| sim.world.water_at(p).unwrap().sunk = 1.25);
+        [p, p + IVec3::X].iter().for_each(|&p| sim.world.water_at(p).unwrap().holds = 0.625);
         freeze_to(&mut sim, 1.0);
         assert_eq!(sim.world.water_in(p).ice, 0.625);
     }
@@ -536,7 +578,7 @@ mod tests {
         sim.world.mine_ice(p);
         flow(&mut sim);
         let (before, _) = held(&sim, p);
-        assert!(sim.world.water_in(p + IVec3::X).sunk > 0.1);
+        assert!(sim.world.water_in(p + IVec3::X).holds > 0.0);
         freeze_to(&mut sim, 0.0);
         flow(&mut sim);
         reload(&mut sim);
@@ -576,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn what_a_dragon_freezes_is_out_of_the_water_on_top_or_under_a_dock() {
+    fn what_a_dragon_freezes_is_out_of_the_open_water() {
         let (mut sim, p) = pit();
         let (before, _) = held(&sim, p);
         freeze_to(&mut sim, 0.25);
@@ -586,13 +628,11 @@ mod tests {
         assert_eq!((sim.world.water_in(p).ice, sim.world.at(p)), (1.25, Some(Block::ThickIce)));
         flow(&mut sim);
         assert!((held(&sim, p).0 - before).abs() < 0.01);
+        // It doesn't get at what's under a dock.
         let (mut sim, p) = pit();
         sim.world.set(p + IVec3::Y, Block::Planks);
         sim.world.freeze_over(p);
-        assert_eq!((sim.world.at(p), sim.world.water_in(p).ice), (Some(Block::IceBlock), 0.0));
-        flow(&mut sim);
-        let (after, _) = held(&sim, p - IVec3::Y);
-        assert!((before - after - crate::water::FULL).abs() < 0.1, "{before}, {after}");
+        assert_eq!((sim.world.at(p), sim.world.water_in(p).ice), (Some(Block::Water), 0.0));
     }
 
     #[test]

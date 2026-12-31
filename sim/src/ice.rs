@@ -181,7 +181,7 @@ impl World {
             let water = &mut waters[nth_column(p.x, p.z)];
             let was = *water;
             melted = was.ice;
-            *water = Water { top: 0.0, ice: 0.0, sunk: 0.0, ..*water };
+            *water = Water { top: 0.0, ice: 0.0, ..*water };
             // It melts there.
             self.trade_ice(p, was, 0.0);
         }
@@ -280,13 +280,11 @@ impl World {
         self.show_ice(to, water);
     }
 
-    /// Freeze up to a block more of the water in a column, as much as there is. Under something, it's the cell itself that
-    /// freezes.
+    /// Freeze up to a block more of the water in a column, as much as there is, unless something lies over that.
     pub(crate) fn freeze_over(&mut self, p: IVec3) {
         let (p, is_open) = self.floats_to(p);
         if !is_open {
-            self.take_from_pool(p);
-            return self.set(p, Block::IceBlock);
+            return;
         }
         let was = self.water_in(p);
         let water = Water { top: 0.0, ice: self.trade_ice(p, was, was.ice + 1.0), ..was };
