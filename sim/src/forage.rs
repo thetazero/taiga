@@ -719,7 +719,7 @@ mod tests {
         let stripped = sim.world.forage.stripped.iter().map(|(_, all)| all.len()).sum::<usize>();
         assert!(stripped > trees / 4 && stripped < trees * 3 / 4, "{stripped} of {trees}");
         // And that's saved.
-        let loaded = made::load(&sim.save(), 4).unwrap().world;
+        let loaded = made::load(&sim.save(), 4).unwrap().around.world;
         assert_eq!(loaded.forage.stripped.iter().map(|(_, all)| all.len()).sum::<usize>(), stripped);
     }
 
@@ -739,13 +739,13 @@ mod tests {
             let goes = sim.find_meal(&mut bear);
             assert_eq!(goes, left.map(|_| (p, Meal::Cones)), "{up} up");
             let Some(left) = left else { continue };
-            sim.animals.all = vec![bear];
+            sim.entities.animals = vec![bear];
             let eats = (0..1200).any(|_| {
                 sim.entities.me.player.pos = Point::from(center(top) + Vec3::X * 60.0);
                 sim.tick(&Input::default());
                 sim.world.at(p) == Some(left)
             });
-            assert!(eats, "{up} up: {:?}, it's at {}", sim.world.at(p), sim.animals.all[0].pos);
+            assert!(eats, "{up} up: {:?}, it's at {}", sim.world.at(p), sim.entities.animals[0].pos);
         }
         assert!(!Kind::Deer.finds(Food::Cones));
     }
@@ -818,7 +818,7 @@ mod tests {
 
     #[test]
     fn other_trees_are_felled_later() {
-        let mut world = settled().world;
+        let mut world = settled().around.world;
         let pos = *world.grown.keys().max_by_key(|pos| world.trees_to_fell(**pos).len()).unwrap();
         let first = world.trees_to_fell(pos);
         assert!(first.len() > 3 && first == world.trees_to_fell(pos));
@@ -1022,7 +1022,7 @@ mod tests {
             sim.world.forage.trees.clear();
             let mut deer = Animal::at(Kind::Deer, center(foot + IVec3::Y * deep));
             deer.food = 0.5;
-            sim.animals.all = vec![deer];
+            sim.entities.animals = vec![deer];
             (0..60 * 30).find(|_| {
                 sim.heal();
                 sim.tick(&Input::default());
@@ -1080,13 +1080,13 @@ mod tests {
             let tree = birches.min_by(|a, b| distance(a).total_cmp(&distance(b))).expect("there are some").p;
             let mut deer = Animal::at(Kind::Deer, tree.as_vec3() + Vec3::new(1.5, 1.0, 0.5));
             deer.food = 0.2;
-            sim.animals.all.push(deer);
+            sim.entities.animals.push(deer);
             let stripped = |sim: &Sim| sim.world.forage.stripped.iter().map(|(_, all)| all.len()).sum::<usize>();
             for _ in 0..60 * 60 {
                 (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
                 sim.tick(&Input::default());
             }
-            assert!(sim.animals.all[0].food > 0.2);
+            assert!(sim.entities.animals[0].food > 0.2);
             assert_eq!(stripped(&sim) == 0, plants_left);
         }
     }

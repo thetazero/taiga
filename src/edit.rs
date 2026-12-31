@@ -430,17 +430,17 @@ fn list(sim: &Sim, area: Area) {
     for (p, fuel) in sim.fires.iter().filter(|(p, _)| area.contains(**p)) {
         tell(p, format!("a fire that burns for {fuel:.0} more seconds"));
     }
-    for drop in sim.drops.iter().filter(|d| area.contains_point(d.pos)) {
+    for drop in sim.entities.drops.iter().filter(|d| area.contains_point(d.pos)) {
         println!("lying at {}: {} {}", drop.pos, drop.batch.count, drop.item.name());
     }
-    for sled in sim.sleds.iter().filter(|s| area.contains_point(s.pos)) {
+    for sled in sim.entities.sleds.iter().filter(|s| area.contains_point(s.pos)) {
         println!("at {}: {}, with {} crates", sled.pos, sled.item().name(), sled.crates.iter().flatten().count());
     }
-    for boat in sim.boats.iter().filter(|b| area.contains_point(b.pos)) {
+    for boat in sim.entities.boats.iter().filter(|b| area.contains_point(b.pos)) {
         println!("at {}: a boat of {} sections", boat.pos, boat.sections.len());
     }
     let is_tame = |a: &&taiga_sim::Animal| a.life.tame && !a.is_dead() && area.contains_point(a.pos);
-    for animal in sim.animals.all.iter().filter(is_tame) {
+    for animal in sim.entities.animals.iter().filter(is_tame) {
         println!("at {}: a tame {} {}", animal.pos, animal.kind.name(), sim.name_of(animal).unwrap_or_default());
     }
 }
@@ -805,12 +805,12 @@ mod tests {
     #[test]
     fn a_tame_animal_is_put_there_with_its_name() {
         let mut sim = taiga_sim::made::sim(1, 1);
-        sim.animals.all.clear();
+        sim.entities.animals.clear();
         let mut origin = IVec3::ZERO;
         for command in ["tame 1,80,2 sheep Dolly", "tame 3,80,2 young deer"] {
             act(&mut sim, &mut origin, None, line(command)).unwrap();
         }
-        let [sheep, deer] = &sim.animals.all[..] else { panic!("there are two") };
+        let [sheep, deer] = &sim.entities.animals[..] else { panic!("there are two") };
         assert!(sheep.life.tame && !sheep.is_young() && deer.life.tame && deer.is_young());
         assert_eq!((sim.name_of(sheep), sim.name_of(deer)), (Some("Dolly"), None));
         assert_eq!(sheep.pos.floor().as_ivec3(), IVec3::new(1, 80, 2));

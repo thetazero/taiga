@@ -43,12 +43,12 @@ fn break_planks(sim: &mut Sim, feet: IVec3) -> IVec3 {
 fn what_is_broken_falls_and_is_picked_up() {
     let (mut sim, feet) = flat();
     let p = break_planks(&mut sim, feet);
-    assert_eq!((sim.drops.len(), sim.entities.me.inventory.count(PLANKS)), (1, 0));
-    let drop = &sim.drops[0];
+    assert_eq!((sim.entities.drops.len(), sim.entities.me.inventory.count(PLANKS)), (1, 0));
+    let drop = &sim.entities.drops[0];
     assert!((drop.pos.y - feet.y as f32).abs() < 0.01, "on the ground: {}", drop.pos);
     assert!((drop.pos - p.as_vec3().into() - 0.5).with_y(0.0).length() < 1.0);
     run(&mut sim, 30, Input { walk: Vec2::Y, ..Default::default() });
-    assert_eq!((sim.drops.len(), sim.entities.me.inventory.count(PLANKS)), (0, 1));
+    assert_eq!((sim.entities.drops.len(), sim.entities.me.inventory.count(PLANKS)), (0, 1));
 }
 
 #[test]
@@ -57,16 +57,16 @@ fn items_lie_in_heaps() {
     for _ in 0..8 {
         break_planks(&mut sim, feet);
     }
-    assert!(sim.drops.len() < 5, "{}", sim.drops.len());
-    assert_eq!(sim.drops.iter().map(|d| d.batch.count).sum::<u32>(), 8);
+    assert!(sim.entities.drops.len() < 5, "{}", sim.entities.drops.len());
+    assert_eq!(sim.entities.drops.iter().map(|d| d.batch.count).sum::<u32>(), 8);
 }
 
 #[test]
 fn items_stay_on_top() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);
-    let cell = sim.drops[0].pos.floor().as_ivec3();
-    let height = |sim: &Sim| sim.drops[0].pos.y - feet.y as f32;
+    let cell = sim.entities.drops[0].pos.floor().as_ivec3();
+    let height = |sim: &Sim| sim.entities.drops[0].pos.y - feet.y as f32;
     for (block, expected) in [(Block::Snow4, 0.5), (Block::Dirt, 1.0), (Block::Air, 0.0)] {
         sim.world.set(cell, block);
         run(&mut sim, 60, Input::default());
@@ -78,7 +78,7 @@ fn items_stay_on_top() {
     }
     sim.world.set(cell, Block::Dirt);
     run(&mut sim, 60, Input::default());
-    assert!(height(&sim).abs() < 0.01 && sim.drops[0].pos.floor().as_ivec3() != cell);
+    assert!(height(&sim).abs() < 0.01 && sim.entities.drops[0].pos.floor().as_ivec3() != cell);
 }
 
 #[test]
@@ -88,7 +88,11 @@ fn items_fall_through_leaves_but_not_planks() {
         // Right under what's broken.
         sim.world.set(feet - IVec3::Z * 3, floor);
         break_planks(&mut sim, feet);
-        assert!((sim.drops[0].pos.y - feet.y as f32 - up).abs() < 0.01, "{floor:?}: {}", sim.drops[0].pos);
+        assert!(
+            (sim.entities.drops[0].pos.y - feet.y as f32 - up).abs() < 0.01,
+            "{floor:?}: {}",
+            sim.entities.drops[0].pos
+        );
     }
 }
 
@@ -96,7 +100,7 @@ fn items_fall_through_leaves_but_not_planks() {
 fn items_float() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);
-    let cell = sim.drops[0].pos.floor().as_ivec3();
+    let cell = sim.entities.drops[0].pos.floor().as_ivec3();
     // In a well.
     for (x, y, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().flat_map(|(x, z)| [(x, 0, z), (x, 1, z)]) {
         sim.world.set(cell + IVec3::new(x, y, z), Block::Stone);
@@ -104,7 +108,7 @@ fn items_float() {
     sim.world.set(cell, Block::Water);
     sim.world.set(cell + IVec3::Y, Block::Water);
     run(&mut sim, 180, Input::default());
-    let height = sim.drops[0].pos.y - cell.y as f32;
+    let height = sim.entities.drops[0].pos.y - cell.y as f32;
     assert!((height - 1.85).abs() < 0.05, "{height}");
 }
 
@@ -113,7 +117,7 @@ fn items_are_saved() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);
     let loaded = common::load(&sim.save(), 3).unwrap();
-    let all = |sim: &Sim| sim.drops.iter().map(|d| (d.item, d.batch, d.pos)).collect::<Vec<_>>();
+    let all = |sim: &Sim| sim.entities.drops.iter().map(|d| (d.item, d.batch, d.pos)).collect::<Vec<_>>();
     assert_eq!(all(&loaded), all(&sim));
 }
 
@@ -121,10 +125,10 @@ fn items_are_saved() {
 fn food_goes_bad_where_it_lies() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);
-    sim.drops[0].item = RAW_MEAT;
-    sim.drops[0].batch.rot = 0.9999;
+    sim.entities.drops[0].item = RAW_MEAT;
+    sim.entities.drops[0].batch.rot = 0.9999;
     run(&mut sim, 600, Input::default());
-    assert_eq!(sim.drops[0].item, Item::Rotten);
+    assert_eq!(sim.entities.drops[0].item, Item::Rotten);
 }
 
 #[test]
@@ -151,8 +155,8 @@ fn what_you_carried_drops_where_you_died() {
     assert!(sim.entities.me.player.pos.distance(died) > 3.0, "{} to {}", died, sim.entities.me.player.pos);
     assert!(sim.entities.me.inventory.slots().iter().all(Option::is_none));
     run(&mut sim, 120, Input::default());
-    assert_eq!(sim.drops.len(), 4);
-    for drop in &sim.drops {
+    assert_eq!(sim.entities.drops.len(), 4);
+    for drop in &sim.entities.drops {
         assert!((drop.pos - died).with_y(0.0).length() < 1.5, "{:?} at {}", drop.item, drop.pos);
     }
     let mut sim = common::load(&sim.save(), 3).unwrap();
@@ -162,7 +166,7 @@ fn what_you_carried_drops_where_you_died() {
     sim.entities.me.inventory.wear(Item::Hatchet, 25);
     sim.entities.me.player.pos = died;
     run(&mut sim, 60, Input::default());
-    assert!(sim.drops.is_empty());
+    assert!(sim.entities.drops.is_empty());
     assert_eq!([PLANKS, RAW_MEAT, Item::Hatchet].map(|i| sim.entities.me.inventory.count(i)), [70, 3, 3]);
     let mut left: Vec<_> =
         (0..SLOTS).filter_map(|i| sim.entities.me.inventory.condition_in(i)).map(|c| (c * 45.0).round()).collect();
@@ -179,9 +183,9 @@ fn items_are_gone_after_five_minutes() {
     let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     run(&mut sim, 90 * 60, Input::default());
-    assert_eq!(sim.drops.iter().filter(|d| d.item == PLANKS).count(), 1);
+    assert_eq!(sim.entities.drops.iter().filter(|d| d.item == PLANKS).count(), 1);
     run(&mut sim, 20 * 60, Input::default());
-    assert_eq!(sim.drops.iter().filter(|d| d.item == PLANKS).count(), 0);
+    assert_eq!(sim.entities.drops.iter().filter(|d| d.item == PLANKS).count(), 0);
 }
 
 #[test]
@@ -189,7 +193,7 @@ fn items_wait_where_the_player_is_not() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);
     let far = sim.entities.me.player.pos + Vec3::X * 2000.0;
-    sim.drops[0].pos = far;
+    sim.entities.drops[0].pos = far;
     run(&mut sim, 310 * 60, Input::default());
-    assert!(sim.drops.iter().any(|d| d.item == PLANKS));
+    assert!(sim.entities.drops.iter().any(|d| d.item == PLANKS));
 }

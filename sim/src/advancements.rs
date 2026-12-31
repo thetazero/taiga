@@ -309,7 +309,7 @@ impl Sim {
             self.entities.me.earned.insert(new.name.clone());
             new.gives.iter().for_each(|&(item, count)| self.entities.me.inventory.add(item, count));
             if new.announce {
-                self.to_say.push(told(&self.entities.me.character.name, self.is_alone(), &new.name));
+                self.around.to_say.push(told(&self.entities.me.character.name, self.is_alone(), &new.name));
             }
         }
     }

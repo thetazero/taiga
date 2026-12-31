@@ -316,7 +316,7 @@ impl Sim {
     /// Have a fish that isn't scared go for the player's bait, or bite. Returns which way it swims then.
     pub(crate) fn tempt(&mut self, fish: &mut Animal, middle: Point) -> Option<Vec3> {
         let id = self.entities.me.id;
-        self.entities.me.line.as_mut()?.tempt(&self.world, id, fish, middle)
+        self.entities.me.line.as_mut()?.tempt(&self.around.world, id, fish, middle)
     }
 
     /// Pull out the line, with the fish that's biting, if one is.
@@ -326,11 +326,11 @@ impl Sim {
         line.pulled = Some((line.pos, 0.0));
         let (at, floats) = (line.pos, line.floats);
         if line.bitten.take().is_some()
-            && let Some(i) = self.animals.all.iter().position(|a| a.bites == Some(*id) && !a.is_dead())
+            && let Some(i) = self.entities.animals.iter().position(|a| a.bites == Some(*id) && !a.is_dead())
         {
             // It took the bait, and hangs there instead.
-            self.animals.all[i].health = 0.0;
-            stats.add_of(Stat::Caught, self.animals.all[i].kind.name(), 1.0);
+            self.entities.animals[i].health = 0.0;
+            stats.add_of(Stat::Caught, self.entities.animals[i].kind.name(), 1.0);
             (line.on, line.caught) = (None, true);
         }
         self.entities.me.hands.swing = Some(0.0);
@@ -345,7 +345,8 @@ impl Sim {
         self.entities.me.inventory.take_off_line(&line);
         if line.caught {
             // The fish falls at their feet.
-            let catch = self.animals.all.iter_mut().filter(|a| a.bites == Some(self.entities.me.id) && a.is_dead());
+            let catch =
+                self.entities.animals.iter_mut().filter(|a| a.bites == Some(self.entities.me.id) && a.is_dead());
             catch.for_each(|fish| fish.bites = None);
             self.wear_tool(Item::FishingRod, 1);
         }
@@ -375,7 +376,7 @@ impl Sim {
             let hand = eye + Vec3::NEG_Y * 0.5;
             line.pos = from.lerp(hand, along) + Vec3::Y * 4.0 * along * (1.0 - along);
             if line.caught {
-                let catch = self.animals.all.iter_mut().filter(|a| a.bites == Some(id) && a.is_dead());
+                let catch = self.entities.animals.iter_mut().filter(|a| a.bites == Some(id) && a.is_dead());
                 for fish in catch {
                     fish.hold_still();
                     fish.velocity = Vec3::ZERO;
@@ -384,10 +385,10 @@ impl Sim {
             }
             return;
         }
-        let fell_in = line.step(&self.world, eye);
+        let fell_in = line.step(&self.around.world, eye);
         let at = line.pos;
         // It may have let go, or been speared.
-        let biter = self.animals.all.iter_mut().find(|a| a.bites == Some(id) && !a.is_dead());
+        let biter = self.entities.animals.iter_mut().find(|a| a.bites == Some(id) && !a.is_dead());
         if biter.is_none() || !line.floats {
             line.bitten = None;
         }

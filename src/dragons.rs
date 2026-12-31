@@ -359,7 +359,7 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, dragon: &Ani
 pub fn bolts(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     let layer = textures::layer(Block::IceBlock, 0);
-    for bolt in &sim.bolts {
+    for bolt in &sim.entities.bolts {
         if bolt.what == Thrown::Web {
             spiders::paint_web(&mut out, sim, lights, bolt, t);
             continue;
@@ -382,7 +382,7 @@ pub fn bolts(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
 
 /// The steam off those that are too warm, as where, how big and how thick.
 pub fn melting(sim: &Sim, t: f32, time: f64) -> Vec<(Vec3, f32, f32)> {
-    let melt = sim.animals.all.iter().filter(|a| a.too_warm && !a.is_dead());
+    let melt = sim.entities.animals.iter().filter(|a| a.too_warm && !a.is_dead());
     let puffs = melt.flat_map(|dragon| {
         let size = dragon.life.size(dragon.kind);
         let middle = dragon.pos.raw() - dragon.velocity * TICK * (1.0 - t);
@@ -405,7 +405,7 @@ pub fn melting(sim: &Sim, t: f32, time: f64) -> Vec<(Vec3, f32, f32)> {
 /// Where the puffs of breath are: for each, its middle, its size and how thick it is.
 pub fn breath(sim: &Sim, t: f32) -> Vec<(Vec3, f32, f32)> {
     let mut puffs = Vec::new();
-    for dragon in sim.animals.all.iter().filter(|a| !a.is_dead()) {
+    for dragon in sim.entities.animals.iter().filter(|a| !a.is_dead()) {
         let Some((from, way, far)) = dragon.breath(&sim.world) else { continue };
         let Some(attack) = dragon.attack else { continue };
         let size = dragon.life.size(dragon.kind);

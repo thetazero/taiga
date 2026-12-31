@@ -226,7 +226,7 @@ fn ice_is_mined_in_layers() {
         digging += 1;
         assert!(digging < 60 * 20, "it doesn't break");
     }
-    let given: u32 = sim.drops.iter().filter(|d| d.item == LAYER).map(|d| d.batch.count).sum();
+    let given: u32 = sim.entities.drops.iter().filter(|d| d.item == LAYER).map(|d| d.batch.count).sum();
     assert!((6..=8).contains(&given), "{given} of thick ice");
     assert!(at(&sim, p).is_water());
 }

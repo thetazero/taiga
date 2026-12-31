@@ -238,13 +238,13 @@ impl Sim {
         if bird.until_voice > 0.0 {
             return;
         }
-        let voices = &mut self.animals.voices;
+        let voices = &mut self.around.animals.voices;
         bird.until_voice = voices.between(TRIES.0, TRIES.1);
         if !aloft || bird.singer.quiet > 0.0 || bird.is_young() {
             return;
         }
         // Not into another's song, above all of its own kind.
-        let mut sung = self.animals.sung.iter().filter(|s| s.at.distance(bird.pos) < HEARS);
+        let mut sung = self.around.animals.sung.iter().filter(|s| s.at.distance(bird.pos) < HEARS);
         if let Some(other) = sung.find(|s| s.song.kind == bird.kind || voices.next() < WAITS) {
             bird.until_voice = other.left + voices.between(0.3, 1.5);
             return;
@@ -462,14 +462,14 @@ mod tests {
         for (i, food) in [0.9, 0.8].into_iter().enumerate() {
             let mut bird = Animal::at(Kind::Robin, top);
             (bird.food, bird.tag) = (food, 1000 + i as u32);
-            sim.animals.all.push(bird);
+            sim.entities.animals.push(bird);
         }
         let mut hottest = 0;
         for _ in 0..600 * 60 {
-            if sim.animals.all.iter().any(|b| b.flight.is_some()) {
+            if sim.entities.animals.iter().any(|b| b.flight.is_some()) {
                 break;
             }
-            for bird in &mut sim.animals.all {
+            for bird in &mut sim.entities.animals {
                 (bird.until_flight, bird.until_nest) = (100.0, 100.0);
             }
             sim.heal();
@@ -479,7 +479,7 @@ mod tests {
         }
         assert!(hottest >= 60, "{hottest}");
         // The weaker one.
-        assert_eq!(sim.animals.all.iter().map(|b| b.flight.is_some()).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(sim.entities.animals.iter().map(|b| b.flight.is_some()).collect::<Vec<_>>(), [false, true]);
     }
 
     #[test]

@@ -61,7 +61,7 @@ fn built_climbed_and_brought_down() {
     sim.world.set(feet + IVec3::new(0, 2, -1), Block::Air);
     ticks(&mut sim, 2, IDLE);
     assert_eq!(ladders(&sim), 4);
-    assert_eq!(sim.drops.iter().filter(|d| d.item == ladder).count(), 1);
+    assert_eq!(sim.entities.drops.iter().filter(|d| d.item == ladder).count(), 1);
 }
 
 /// Only the player moves.
@@ -73,7 +73,7 @@ fn climbs_onto_what_is_covered_in_snow() {
             sim.world.set(feet + IVec3::Y * y, Block::Ladder);
         }
         (-10..0).for_each(|z| sim.world.set(feet + IVec3::new(0, 5, z), snow));
-        (0..180).for_each(|_| sim.entities.me.player.tick(&sim.world, &UP));
+        (0..180).for_each(|_| sim.entities.me.player.tick(&sim.around.world, &UP));
         let went = sim.entities.me.player.pos - Point::from(feet.as_vec3());
         assert!(went.y > 5.0 && went.z < -0.5, "{snow:?}: {went}");
     }

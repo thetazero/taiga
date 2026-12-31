@@ -145,8 +145,12 @@ fn is_under(sim: &Sim, animal: &Animal) -> bool {
 /// What tame animals that the eye can see are called, and where that goes, from the eye.
 pub fn names(sim: &Sim, screen: &Screen, t: f32) -> Vec<(Vec3, String)> {
     let eye = screen.eye;
-    let named =
-        sim.animals.all.iter().filter(|a| !is_under(sim, a)).filter_map(|animal| Some((animal, sim.name_of(animal)?)));
+    let named = sim
+        .entities
+        .animals
+        .iter()
+        .filter(|a| !is_under(sim, a))
+        .filter_map(|animal| Some((animal, sim.name_of(animal)?)));
     let seen = named.filter(|(animal, _)| is_seen(sim, eye, animal, t));
     seen.map(|(animal, name)| (screen.over(screen.top(sim, animal, t), true).0 - eye, name.into())).collect()
 }
@@ -154,7 +158,7 @@ pub fn names(sim: &Sim, screen: &Screen, t: f32) -> Vec<(Vec3, String)> {
 /// They face the eye.
 pub fn paint(sim: &Sim, lights: &Lights, screen: &Screen, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
-    for animal in &sim.animals.all {
+    for animal in &sim.entities.animals {
         let pos = animal.drawn_at(t);
         let (item, hearts) = (need(animal), hearts(animal));
         if item.is_none() && hearts.is_none() || pos.distance(screen.eye) >= SEEN || is_under(sim, animal) {

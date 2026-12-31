@@ -892,7 +892,7 @@ mod tests {
     fn report_bushes() {
         let years = std::env::var("YEARS").map_or(40, |years| years.parse().expect("a number"));
         let report = |seed: u32| {
-            let mut world = Sim::new(seed, 7).world;
+            let mut world = Sim::new(seed, 7).around.world;
             let middle = ChunkPos::containing(world.prepare(0, 0));
             while !world.is_settled() {
                 world.stream(&[middle]);

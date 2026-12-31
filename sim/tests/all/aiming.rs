@@ -48,6 +48,6 @@ fn what_is_thin_is_only_pointed_at_where_it_is_and_looking_goes_farther_than_rea
     sim.world.set(water, Block::Water);
     assert_eq!(sim.looked_at(48.0), Some(water));
     let bear = Animal::at(Kind::Bear, feet.as_vec3() + Vec3::new(3.5, 0.5, 0.5));
-    sim.animals.all.push(bear);
+    sim.entities.animals.push(bear);
     assert_eq!(sim.looked_at(48.0), None);
 }

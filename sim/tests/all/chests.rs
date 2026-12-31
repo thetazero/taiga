@@ -74,7 +74,7 @@ fn the_cursor_moves_things_in_and_out() {
     sim.with_chest(|sim| sim.entities.me.inventory.swap(CHEST_FROM + 29, OFF_HAND + 1));
     assert_eq!(in_chest(&sim, p, 29), Some((PLANKS, 10)));
     sim.with_chest(|sim| sim.throw_from(CHEST_FROM + 29, false));
-    assert_eq!((in_chest(&sim, p, 29), sim.drops.len()), (Some((PLANKS, 9)), 1));
+    assert_eq!((in_chest(&sim, p, 29), sim.entities.drops.len()), (Some((PLANKS, 9)), 1));
     // One of stone holds a fifth more.
     sim.clear_cursor();
     sim.world.set(p, Block::StoneChest);

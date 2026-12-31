@@ -289,11 +289,11 @@ pub fn run(options: &Options) {
         weather.rain
     );
     let mut kinds: HashMap<_, usize> = HashMap::new();
-    client.animals.all.iter().for_each(|a| *kinds.entry(a.kind.name()).or_default() += 1);
+    client.entities.animals.iter().for_each(|a| *kinds.entry(a.kind.name()).or_default() += 1);
     let mut kinds: Vec<_> = kinds.into_iter().collect();
     kinds.sort_by_key(|(name, count)| (std::cmp::Reverse(*count), *name));
     let kinds: Vec<_> = kinds.iter().map(|(name, count)| format!("{count} {name}")).collect();
-    println!("{} animals are near: {}", client.animals.all.len(), kinds.join(", "));
+    println!("{} animals are near: {}", client.entities.animals.len(), kinds.join(", "));
     report(&frames, late, options.seconds);
     report_gpu(&gpu);
     There::report(&there);

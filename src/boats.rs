@@ -57,7 +57,7 @@ fn add_sheet(out: &mut Vec<Vertex>, corners: [Vec3; 4], layer: u16, lit: Lit, pl
 /// `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
-    for boat in &sim.boats {
+    for boat in &sim.entities.boats {
         let (pos, yaw) = boat.drawn(t);
         if pos.distance(eye) > SEEN {
             continue;
@@ -105,7 +105,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
 pub fn lids(sim: &Sim, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
-    for boat in sim.boats.iter().filter(|b| b.water < 1.0 && b.is_whole()) {
+    for boat in sim.entities.boats.iter().filter(|b| b.water < 1.0 && b.is_whole()) {
         let (pos, yaw) = boat.drawn(t);
         if pos.distance(eye) > SEEN {
             continue;

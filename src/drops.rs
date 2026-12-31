@@ -29,7 +29,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
         let length = if d.item == Item::Arrow { bow::LENGTH } else { spear::LENGTH };
         far < SEEN && !(d.flying && far < length + JUST_THROWN)
     };
-    for drop in sim.drops.iter().filter(seen) {
+    for drop in sim.entities.drops.iter().filter(seen) {
         paint_one(&mut out, sim, lights, drop, t);
     }
     out

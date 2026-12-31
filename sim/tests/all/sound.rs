@@ -59,14 +59,14 @@ fn wolves_and_fights() {
     // Nothing comes up on it.
     let (mut sim, feet) = flat(Block::Clay);
     sim.time = 23.0 / 24.0 * DAY;
-    sim.animals.all.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(0.5, 0.0, -13.5)));
+    sim.entities.animals.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(0.5, 0.0, -13.5)));
     let mut bitten = 0;
     let mut heard = Vec::new();
     for _ in 0..600 {
         let health = sim.entities.me.player.health;
         // They only hit back.
         if bitten > 0 {
-            let wolf = sim.animals.all[0].pos;
+            let wolf = sim.entities.animals[0].pos;
             sim.entities.me.player.look_at(wolf + Vec3::Y * 0.5);
         }
         sim.tick(&Input { dig: true, ..Input::default() });
@@ -86,7 +86,7 @@ fn hear_animal(sim: &mut Sim, seconds: u32) -> Vec<(Sound, f32)> {
     for _ in 0..seconds * 60 {
         (sim.entities.me.vitals.warmth, sim.entities.me.vitals.food) = (100.0, 100.0);
         sim.tick(&Input::default());
-        let at = sim.animals.all[0].pos;
+        let at = sim.entities.animals[0].pos;
         heard.extend(sim.noises.iter().map(|n| (n.sound, n.at.distance(at))));
     }
     heard
@@ -104,10 +104,10 @@ fn bears_and_deer_are_heard_from_where_they_are() {
     ] {
         let (mut sim, feet) = flat(Block::Dirt);
         sim.time = day * DAY;
-        sim.animals.all.push(Animal::at(kind, feet.as_vec3() + Vec3::new(0.5, 0.0, -far)));
+        sim.entities.animals.push(Animal::at(kind, feet.as_vec3() + Vec3::new(0.5, 0.0, -far)));
         if kind == Kind::Bear {
             // Or it would hunt the player.
-            sim.animals.all[0].food = 1.0;
+            sim.entities.animals[0].food = 1.0;
         }
         let heard = (0..300).find_map(|_| hear_animal(&mut sim, 1).into_iter().find(|h| h.0 == sound));
         assert!(heard.is_some_and(|h| h.1 < 2.0), "{sound:?}: {heard:?}");
@@ -131,7 +131,10 @@ fn rocks_and_sticks_are_picked_up_at_once() {
         assert!(aim, "{block:?}");
         sim.tick(&button);
         assert_eq!(sim.noises.iter().map(|n| n.sound).collect::<Vec<_>>(), [Sound::PickUp(material)]);
-        assert_eq!((sim.world.at(p), sim.entities.me.inventory.count(item), sim.drops.len()), (Some(Block::Air), 2, 0));
+        assert_eq!(
+            (sim.world.at(p), sim.entities.me.inventory.count(item), sim.entities.drops.len()),
+            (Some(Block::Air), 2, 0)
+        );
     }
 }
 

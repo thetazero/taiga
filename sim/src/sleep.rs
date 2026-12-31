@@ -140,7 +140,7 @@ impl Sim {
         let way = self.entities.me.player.way();
         let head = foot + way;
         let fits = [foot, head].into_iter().all(|p| {
-            let someone = self.someone_overlaps(p) || self.animals.overlap(p);
+            let someone = self.someone_overlaps(p) || self.entities.animal_overlaps(p);
             self.world.at(p).is_some_and(Block::has_room) && self.world.is_firm(p - IVec3::Y) && !someone
         });
         if fits { vec![(foot, Block::of_bed(false, way)), (head, Block::of_bed(true, way))] } else { Vec::new() }
@@ -170,7 +170,7 @@ impl Sim {
     }
 
     fn keep_beds(&mut self, stays: impl Fn(IVec3) -> bool) {
-        let all = self.entities.me.all_mut().chain(&mut self.away).map(|p| &mut p.bed);
+        let all = self.entities.me.all_mut().chain(&mut self.around.away).map(|p| &mut p.bed);
         all.for_each(|bed| *bed = bed.filter(|p| stays(*p)));
     }
 
@@ -283,7 +283,7 @@ mod tests {
         let count = |sim: &Sim| {
             // How many of each kind there are, and how many of those are on their way to a region elsewhere.
             let mut kinds = std::collections::BTreeMap::<_, (usize, usize)>::new();
-            for animal in sim.animals.living() {
+            for animal in sim.entities.living() {
                 let (all, bound) = kinds.entry(animal.kind.name()).or_default();
                 (*all, *bound) = (*all + 1, *bound + usize::from(animal.bound.is_some()));
             }
@@ -302,7 +302,7 @@ mod tests {
             took.push(start.elapsed());
         }
         let mut awake = std::collections::BTreeMap::<_, usize>::new();
-        sim.animals.all.iter().filter(|a| !a.dozes).for_each(|a| *awake.entry(a.kind.name()).or_default() += 1);
+        sim.entities.animals.iter().filter(|a| !a.dozes).for_each(|a| *awake.entry(a.kind.name()).or_default() += 1);
         println!("awake: {awake:?}");
         // As the server does it.
         let (tick, mut waited, mut i) = (Duration::from_secs_f32(TICK), Duration::ZERO, 0);

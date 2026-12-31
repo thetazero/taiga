@@ -280,7 +280,7 @@ impl Sim {
     /// Players fall through thin ice, and none forms around them. Nor is any left where sleds move through it.
     pub(crate) fn fall_through_ice(&mut self) {
         let moves = |s: &&Sled| s.velocity.y < -1.0 || s.moved().with_y(0.0) != Vec3::ZERO;
-        let sleds = self.sleds.iter().filter(moves).map(Sled::body);
+        let sleds = self.entities.sleds.iter().filter(moves).map(Sled::body);
         let players = self.those_up().map(|p| p.player).filter(|p| !p.seated && !p.aboard);
         let bodies: Vec<_> = sleds.chain(players.map(Player::body)).collect();
         for body in bodies {
@@ -358,8 +358,8 @@ impl Sim {
                 air.heat(into)
             };
             let heat = self.melt_layers(p, heat);
-            if let Some(ice) = self.world.melting.get_mut(&p) {
-                *ice = Melting { heat, until: self.time };
+            if let Some(ice) = self.around.world.melting.get_mut(&p) {
+                *ice = Melting { heat, until: self.around.time };
             }
         }
     }

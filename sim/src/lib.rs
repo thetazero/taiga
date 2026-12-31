@@ -239,6 +239,7 @@ use crate::populations::Populations;
 use glam::{IVec2, IVec3, Vec3};
 use heat::Warm;
 use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 /// Simulation steps per second.
@@ -258,11 +259,18 @@ const ROOM_TURNS: u32 = 5 * TICK_RATE as u32 / Job::Heat.ticks();
 /// The middle of the player's body, from their feet.
 const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 
-/// What's somewhere in the world, like fires and crates, has to come along with schematics, in `schematic.rs`.
+/// A world, and all that moves in it. It's read as what's around those, so that's where `sim.world` is.
 pub struct Sim {
-    pub world: World,
     /// All that moves.
     pub entities: Entities,
+    pub around: Surroundings,
+}
+
+/// All of a world but what moves in it. Whoever has their turn gets this and `Entities` apart from each other.
+///
+/// What's somewhere in the world, like fires and crates, has to come along with schematics, in `schematic.rs`.
+pub struct Surroundings {
+    pub world: World,
     /// Whether nobody's here, so that it's only the turn of who left last. No time may go by then.
     is_empty: bool,
     /// Whether time goes by even if the only one here is dead, as on a separate server.
@@ -282,8 +290,6 @@ pub struct Sim {
     pub(crate) to_say: Vec<String>,
     /// How many animals there are in all of the world, and where they can go.
     pub populations: Populations,
-    /// Ice that dragons threw, while it flies.
-    pub bolts: Vec<dragons::Bolt>,
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: Places<IVec3, f32>,
@@ -305,16 +311,10 @@ pub struct Sim {
     pub tables: Places<IVec3, tables::Laid>,
     /// What's written on the signs that aren't empty.
     pub signs: Places<IVec3, String>,
-    pub sleds: Vec<Sled>,
     /// Nests of bees.
     pub hives: Vec<bees::Hive>,
     /// Where those have been looked for.
     searched: HashSet<ChunkPos>,
-    pub boats: Vec<Boat>,
-    /// Items lying in the world.
-    pub drops: Vec<Drop>,
-    /// Blocks that nothing held up anymore, until they land.
-    pub falling_blocks: Vec<FallingBlock>,
     /// What's too far from what holds it up.
     pub creaks: Vec<Creak>,
     /// Whether things fall if they aren't held up well enough.
@@ -346,6 +346,22 @@ pub struct Sim {
     /// Steam engines, by the block that their axle is in.
     pub engines: Places<IVec3, engines::Engine>,
     ticks: u32,
+}
+
+impl Deref for Sim {
+    type Target = Surroundings;
+
+    #[inline]
+    fn deref(&self) -> &Surroundings {
+        &self.around
+    }
+}
+
+impl DerefMut for Sim {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Surroundings {
+        &mut self.around
+    }
 }
 
 impl Sim {
@@ -400,9 +416,8 @@ impl Sim {
         let animals = Animals::new(world.land.clone());
         let populations = Populations::new(world.land.clone());
         let me = Person { player, ..Person::new(UNNAMED, Vec3::ZERO) };
-        Self {
+        let around = Surroundings {
             world,
-            entities: Entities { me: Players::only(me) },
             is_empty: false,
             goes_on: false,
             rules: Rules::default(),
@@ -414,7 +429,6 @@ impl Sim {
             names: BTreeMap::new(),
             to_say: Vec::new(),
             populations,
-            bolts: Vec::new(),
             fires: Places::default(),
             embers: Places::default(),
             blown: Places::default(),
@@ -425,12 +439,8 @@ impl Sim {
             chests: Places::default(),
             tables: Places::default(),
             signs: Places::default(),
-            sleds: Vec::new(),
             hives: Vec::new(),
             searched: HashSet::default(),
-            boats: Vec::new(),
-            drops: Vec::new(),
-            falling_blocks: Vec::new(),
             creaks: Vec::new(),
             collapses: true,
             flows: true,
@@ -447,7 +457,8 @@ impl Sim {
             shafts: Vec::new(),
             engines: Places::default(),
             ticks: 0,
-        }
+        };
+        Self { entities: Entities::only(me), around }
     }
 
     /// The time of day, from 0 up to 24.
@@ -470,7 +481,7 @@ impl Sim {
     pub(crate) fn pass(&mut self) {
         let mut lap = metrics::Lap::start();
         self.world.trim_log();
-        self.late_noises = self.noises.split_off(self.heard.min(self.noises.len()));
+        self.late_noises = self.around.noises.split_off(self.around.heard.min(self.around.noises.len()));
         (self.noises, self.heard) = (Vec::new(), 0);
         self.each(Self::tick_chest);
         self.each(Self::add_up_input);
@@ -493,7 +504,7 @@ impl Sim {
         self.drift_on(f64::from(TICK));
         // Before the players move, so that they're never left inside of it.
         let weather = self.weather();
-        self.world.pass_weather(&weather, &self.heat);
+        self.around.world.pass_weather(&weather, &self.around.heat);
         self.world.settle_snow();
         lap.end(&metrics::WEATHER);
         self.each_up(|sim| {
@@ -521,7 +532,7 @@ impl Sim {
         lap.end(&metrics::STREAMING);
         if self.flows {
             let centers = self.centers();
-            self.world.tick_water(&centers, self.ticks);
+            self.around.world.tick_water(&centers, self.around.ticks);
         }
         lap.end(&metrics::WATER);
         self.drop_sticks();
@@ -643,7 +654,11 @@ impl Sim {
     /// Whether the player sits in or on what goes without any work of theirs, like a train.
     fn is_carried(&self) -> bool {
         self.entities.me.player.rides.is_some()
-            || self.sleds.iter().any(|sled| sled.rider == Some(self.entities.me.id) && !sled.kind.is_pushed_by_rider())
+            || self
+                .entities
+                .sleds
+                .iter()
+                .any(|sled| sled.rider == Some(self.entities.me.id) && !sled.kind.is_pushed_by_rider())
     }
 
     /// Whether the player does run, and not only hold the key: nobody swims, climbs or rides a cart any faster for that, and a
@@ -654,7 +669,7 @@ impl Sim {
             && !self.entities.me.here.in_water
             && !self.entities.me.player.hangs(&self.world)
             && self.entities.me.player.rides.is_none()
-            && !self.sleds.iter().any(|sled| sled.rider == Some(self.entities.me.id))
+            && !self.entities.sleds.iter().any(|sled| sled.rider == Some(self.entities.me.id))
     }
 
     /// Have the player be as slow, and stay as high up on snow, as what they carry and wear makes them.
@@ -668,7 +683,7 @@ impl Sim {
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.
     pub(crate) fn walk(&mut self, input: &Input) {
         self.notice_carried();
-        self.entities.me.player.tick(&self.world, input);
+        self.entities.me.player.tick(&self.around.world, input);
     }
 
     /// After getting through a winter: keep playing.
@@ -716,12 +731,8 @@ impl Sim {
     /// For drawing while time stands still.
     pub fn hold_still(&mut self) {
         self.each(Self::lie_still);
-        self.animals.hold_still();
-        self.bolts.iter_mut().for_each(|bolt| bolt.hold_still());
-        self.sleds.iter_mut().for_each(Sled::hold_still);
-        self.boats.iter_mut().for_each(Boat::hold_still);
-        self.drops.iter_mut().for_each(|drop| drop.hold_still());
-        self.falling_blocks.iter_mut().for_each(|falling| falling.hold_still());
+        self.entities.hold_still();
+        self.animals.flocks.iter_mut().for_each(|flock| flock.hold_still());
         self.moved.hold_still();
         self.shafts.iter_mut().for_each(turning::Shaft::hold_still);
     }
@@ -760,8 +771,8 @@ impl Sim {
 
     fn burn(&mut self) {
         self.settle_fires();
-        let (world, blown) = (&mut self.world, &self.blown);
-        self.fires.retain(|&p, fuel| {
+        let (world, blown) = (&mut self.around.world, &self.around.blown);
+        self.around.fires.retain(|&p, fuel| {
             // Put out by water.
             if world.at(p).is_some_and(|b| b.fire() == 0.0) {
                 return false;
@@ -784,13 +795,13 @@ impl Sim {
         });
         let burrows: PlaceSet<IVec3> =
             self.animals.burrows.iter().filter(|b| !b.tunnel).flat_map(|b| b.way.iter().copied()).collect();
-        let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(move |a| {
+        let animals = self.entities.animals.iter().filter(|a| a.health > 0.0).map(move |a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = burrows.contains(&pos);
             let is_turn = a.tag.wrapping_add(self.ticks / Job::Heat.ticks()).is_multiple_of(ROOM_TURNS);
             Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow, waits: !is_turn }
         });
-        let colds = self.animals.all.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));
+        let colds = self.entities.animals.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));
         let fires = self.all_fires().map(Warm::from);
         players.chain(fires).chain(animals).chain(colds).filter(|w| w.heat != 0.0)
     }
@@ -848,7 +859,7 @@ mod tests {
         sim.entities.me.here.in_water = false;
         let mut cart = Sled::at(sim.entities.me.player.pos, 0.0);
         cart.rider = Some(sim.entities.me.id);
-        sim.sleds.push(cart);
+        sim.entities.sleds.push(cart);
         assert!(!sim.is_running());
     }
 
@@ -857,9 +868,9 @@ mod tests {
         use sleds::SledKind::{Cart, EngineCar, TrainCar};
         let mut sim = made::sim(1, 1);
         assert!(!sim.is_carried());
-        sim.sleds.push(Sled { rider: Some(sim.entities.me.id), ..Sled::at(sim.entities.me.player.pos, 0.0) });
+        sim.entities.sleds.push(Sled { rider: Some(sim.entities.me.id), ..Sled::at(sim.entities.me.player.pos, 0.0) });
         let carried = [Cart, EngineCar, TrainCar].map(|kind| {
-            sim.sleds[0].kind = kind;
+            sim.entities.sleds[0].kind = kind;
             sim.is_carried()
         });
         assert_eq!(carried, [false, true, true]);

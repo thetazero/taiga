@@ -778,7 +778,7 @@ fn put_train(sim: &mut Sim, [x, z, yaw]: [f32; 3], cars: &[String]) {
                 _ => *place = None,
             }
         }
-        sim.sleds.push(car);
+        sim.entities.sleds.push(car);
     }
 }
 
@@ -825,11 +825,11 @@ fn go_away(viewer: &mut Viewer, sim: &mut Sim, days: f64) {
 
 /// Let each dragon that's near have laid an egg so many days ago.
 fn lay_dragon_eggs(sim: &mut Sim, days: f32) {
-    for (dragon, id) in sim.animals.all.iter_mut().filter(|a| a.kind == Kind::IceDragon).zip(1 << 30..) {
+    for (dragon, id) in sim.entities.animals.iter_mut().filter(|a| a.kind == Kind::IceDragon).zip(1 << 30..) {
         dragon.life.id = id;
         let mut nest = Nest::new(dragon.kind, id, dragon.pos.xz());
         nest.eggs.push(Egg::warmed(f64::from(days) * DAY));
-        sim.animals.ecology.nests.push(nest);
+        sim.around.animals.ecology.nests.push(nest);
     }
 }
 
@@ -848,7 +848,7 @@ fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
         };
         let ways = (0..16).map(|i| glam::Vec2::from_angle(i as f32 * std::f32::consts::TAU / 16.0));
         let eye = ways.map(|way| at + glam::Vec3::new(way.x * 1.5, 0.9, way.y * 1.5)).find(sees)?;
-        let birds = sim.animals.all.iter().filter(|a| a.in_nest && a.pos.distance(at) < 1.0).count();
+        let birds = sim.entities.animals.iter().filter(|a| a.in_nest && a.pos.distance(at) < 1.0).count();
         Some(((birds, eggs), eye, (at - eye).normalize()))
     });
     views.max_by_key(|v| v.0).map(|v| (v.1, v.2))
@@ -949,7 +949,7 @@ pub fn take(options: &mut Options) {
     }
     if !options.animals.is_empty() || options.burrow.is_some() {
         sim.animals.spawning = false;
-        sim.animals.all.clear();
+        sim.entities.animals.clear();
     }
     for &item in &options.wear {
         sim.entities.me.inventory.add(item, 1);
@@ -1001,7 +1001,7 @@ pub fn take(options: &mut Options) {
         let mut animal = Animal::at(kind, bed);
         (animal.asleep, animal.hibernating) = (true, true);
         animal.food = options.animals_fed.unwrap_or(animal.food);
-        sim.animals.all.push(animal);
+        sim.entities.animals.push(animal);
         viewer.settle(&sim);
     }
     if let Some(layers) = options.snow {
@@ -1045,7 +1045,8 @@ pub fn take(options: &mut Options) {
     if let Some((far, robbed)) = options.hive {
         let count = sim.hives.len();
         let distance = |h: &taiga_sim::bees::Hive| h.middle().distance(sim.entities.me.player.pos);
-        let hives = sim.hives.iter_mut().filter(|h| !h.gone && sim.world.at(h.place).is_some_and(Block::is_hive));
+        let hives =
+            sim.around.hives.iter_mut().filter(|h| !h.gone && sim.around.world.at(h.place).is_some_and(Block::is_hive));
         let hive = hives.min_by(|a, b| distance(a).total_cmp(&distance(b))).expect("there's no bees' nest");
         println!("of {} bees' nests, one is at {}, with {} flowers near it", count, hive.place, hive.flowers);
         hive.angry = robbed;
@@ -1077,7 +1078,7 @@ pub fn take(options: &mut Options) {
     }
     if let Some(progress) = options.dig {
         let done =
-            |sim: &Sim| sim.carcass_in_reach().map_or(sim.entities.me.hands.progress, |i| sim.animals.all[i].cut);
+            |sim: &Sim| sim.carcass_in_reach().map_or(sim.entities.me.hands.progress, |i| sim.entities.animals[i].cut);
         while done(&sim) < progress {
             sim.tick(&Input { dig: true, ..Default::default() });
             assert!(done(&sim) > 0.0, "there's nothing to dig, or it broke");
@@ -1185,14 +1186,14 @@ pub fn take(options: &mut Options) {
                 };
                 deer.hold_still();
                 animal.kill = Some(Kill::seen(grip));
-                sim.animals.all.push(deer);
+                sim.entities.animals.push(deer);
             }
         }
         animal.health = health * animal.life.health(kind);
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
-        sim.animals.all.push(animal);
+        sim.entities.animals.push(animal);
     }
-    if let [.., lives, comes] = &mut sim.animals.all[..]
+    if let [.., lives, comes] = &mut sim.entities.animals[..]
         && options.dragons_raid
     {
         lives.be_raided_by(comes, 1500);
@@ -1200,7 +1201,7 @@ pub fn take(options: &mut Options) {
         sim.animals.spawning = true;
     }
     for (i, name) in options.animals_named.iter().enumerate() {
-        sim.animals.all[i].life.tame = true;
+        sim.entities.animals[i].life.tame = true;
         sim.give_name(i, name);
     }
     if let Some([x, z, yaw, crates]) = options.sled {
@@ -1213,12 +1214,12 @@ pub fn take(options: &mut Options) {
         let first = if sled.seat { 2 } else { 0 };
         load(&mut sled, first + crates as usize);
         sled.crates[..first].fill(None);
-        for (i, animal) in sim.animals.all.iter_mut().enumerate() {
+        for (i, animal) in sim.entities.animals.iter_mut().enumerate() {
             // Nobody else is called that.
             (animal.life.tame, animal.life.id) = (true, u32::MAX - i as u32);
             sled.ropes.push(Puller::Animal(animal.life.id));
         }
-        sim.sleds.push(sled);
+        sim.entities.sleds.push(sled);
     }
     for &[x, z, yaw, crates] in &options.carts {
         let (cell_x, cell_z) = (x.floor() as i32, z.floor() as i32);
@@ -1228,7 +1229,7 @@ pub fn take(options: &mut Options) {
         let y = (0..=top as i32).rev().find(is_rails).map_or(top, |y| y as f32);
         let mut cart = Sled::cart_at(glam::Vec3::new(x, y, z), yaw.to_radians());
         load(&mut cart, crates as usize);
-        sim.sleds.push(cart);
+        sim.entities.sleds.push(cart);
     }
     for (at, cars) in &options.trains {
         put_train(&mut sim, *at, cars);
@@ -1271,21 +1272,23 @@ pub fn take(options: &mut Options) {
     options.boats.iter().for_each(|boat| boat.launch(&mut sim, &mut rowers));
     if let Some(by_player) = options.carts_ridden {
         let mut riders = by_player.then_some(sim.entities.me.id).into_iter().chain(&mut rowers);
-        for cart in sim.sleds.iter_mut().filter(|s| s.kind.has_wheels() && s.crates.iter().all(Option::is_none)) {
+        for cart in
+            sim.entities.sleds.iter_mut().filter(|s| s.kind.has_wheels() && s.crates.iter().all(Option::is_none))
+        {
             cart.rider = riders.next();
         }
         pass(&mut sim, 0.5);
     }
     if let Some(by_player) = options.sled_driven {
         let driver = if by_player { sim.entities.me.id } else { PlayerId(1) };
-        let yaw = sim.sleds[0].yaw;
-        sim.sleds[0].rider = Some(driver);
+        let yaw = sim.entities.sleds[0].yaw;
+        sim.entities.sleds[0].rider = Some(driver);
         sim.as_player(driver, |sim| (sim.entities.me.player.seated, sim.entities.me.player.yaw) = (true, yaw));
         pass(&mut sim, 0.2);
     }
     if let Some(by_player) = options.animals_ridden {
         let mut riders = by_player.then_some(sim.entities.me.id).into_iter().chain(&mut rowers);
-        let saddled = (0..sim.animals.all.len()).filter(|&i| sim.animals.all[i].life.saddled);
+        let saddled = (0..sim.entities.animals.len()).filter(|&i| sim.entities.animals[i].life.saddled);
         for i in saddled.collect::<Vec<_>>() {
             riders.next().and_then(|id| sim.as_player(id, |sim| sim.get_on(i)));
         }
@@ -1461,7 +1464,7 @@ pub fn take(options: &mut Options) {
             let frames_per_tick = if options.frame_ticks.is_some() { 1 } else { FRAMES_PER_TICK };
             let part = frame % frames_per_tick;
             for _ in 0..if part == 0 { options.frame_ticks.unwrap_or(1) } else { 0 } {
-                let drives = |id: PlayerId| sim.sleds.iter().any(|sled| sled.seat && sled.rider == Some(id));
+                let drives = |id: PlayerId| sim.entities.sleds.iter().any(|sled| sled.seat && sled.rider == Some(id));
                 if sim.entities.me.player.rides.is_some() || drives(sim.entities.me.id) {
                     // What they ride goes, as fast as it does by itself.
                     sim.tick(&Input { walk: glam::Vec2::Y, run: speed > GALLOPS, ..Default::default() });

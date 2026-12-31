@@ -398,7 +398,7 @@ impl Host {
                 // Better to know now if it can't be.
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 // There are no ticks until someone comes.
-                metrics::count_animals(&sim.animals.all);
+                metrics::count_animals(&sim.entities.animals);
                 metrics::FAR_DRAGONS.set(sim.animals.ecology.dragons.len() as u64);
                 let mut server = Server::apart(sim, saver);
                 server.heard = Some(heard_by);
@@ -818,7 +818,7 @@ impl Server {
         metrics::TICK.add(took);
         metrics::LATE.add(u64::from(is_late(took)));
         metrics::ALL_ASLEEP.set(u64::from(self.sim.all_sleep()));
-        metrics::count_animals(&self.sim.animals.all);
+        metrics::count_animals(&self.sim.entities.animals);
         metrics::CHUNKS_LOADED.set(self.sim.world.chunks.count() as u64);
         if let Some(tell) = self.tells_ticks {
             self.took.add(took);
@@ -1079,7 +1079,7 @@ impl Server {
     /// Tell everyone what's new, but those who are still busy with what was.
     pub fn tell(&mut self, noises: &[Noise]) {
         if self.connections.iter().any(|c| c.client != HERE) {
-            self.roll.update(&self.sim.animals.all, self.sim.ticks);
+            self.roll.update(&self.sim.entities.animals, self.sim.ticks);
         }
         for i in (0..self.connections.len()).rev() {
             if self.connections[i].unseen() < MAX_UNSEEN {

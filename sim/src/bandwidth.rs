@@ -347,7 +347,7 @@ fn bandwidth_of_busy_places() {
             for n in 0..40 {
                 let at = guest.top(n % 8 * 5 - 20, n / 8 * 5 - 12);
                 let pos = at.as_vec3() + Vec3::new(0.5, 1.0, 0.5);
-                guest.sim().animals.all.push(Animal::at(kinds[n as usize % kinds.len()], pos));
+                guest.sim().entities.animals.push(Animal::at(kinds[n as usize % kinds.len()], pos));
             }
         }
         if is(2) {

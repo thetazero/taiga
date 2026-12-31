@@ -146,7 +146,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
             rise(&HELD_CANDLE, &above(sim, tip), IVec3::ZERO, time, high, &mut puffs);
         }
     }
-    for sled in &sim.sleds {
+    for sled in &sim.entities.sleds {
         let Some(motor) = sled.motor.filter(|motor| motor.burns()) else { continue };
         let from = sled.chimney(t);
         let cell = from.floor().as_ivec3();

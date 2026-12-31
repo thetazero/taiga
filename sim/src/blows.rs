@@ -266,7 +266,7 @@ mod tests {
         sim.entities.me.told_uses = true;
         let from = Motion::of(&sim.entities.me.player);
         sim.use_hands_as(&Input::default(), &Did { blow: Some(blow), ..Did::default() }, from, 0);
-        assert!(sim.entities.me.line.is_none() && sim.drops.iter().any(|drop| drop.flying));
+        assert!(sim.entities.me.line.is_none() && sim.entities.drops.iter().any(|drop| drop.flying));
     }
 
     #[test]
@@ -278,7 +278,7 @@ mod tests {
             let mut deer = Animal::at(Kind::Deer, sim.entities.me.player.pos + glam::Vec3::X * 2.0);
             deer.tag = 7;
             sim.entities.me.player.look_at(deer.middle());
-            sim.animals.all = vec![deer];
+            sim.entities.animals = vec![deer];
             let blow =
                 Blow { what: What::Strike, yaw: sim.entities.me.player.yaw, pitch: sim.entities.me.player.pitch };
             let (went, moves) = (Motion::of(&sim.entities.me.player), sim.entities.me.moves);
@@ -291,7 +291,7 @@ mod tests {
             sim.entities.me.told_uses = true;
             sim.do_steps();
             assert_eq!(sim.entities.me.inventory.selected(), 1);
-            Kind::Deer.health() - sim.animals.all[0].health
+            Kind::Deer.health() - sim.entities.animals[0].health
         };
         assert!(hurts(true) > hurts(false) && hurts(false) > 0.0);
     }

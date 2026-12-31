@@ -166,7 +166,7 @@ impl Sim {
             self.world.drop_snow(snow);
         }
         let pos = p.as_vec3();
-        self.falling_blocks.push(FallingBlock { entity: Entity::at(pos), block, gives });
+        self.entities.falling_blocks.push(FallingBlock { entity: Entity::at(pos), block, gives });
     }
 
     #[cfg(test)]
@@ -184,13 +184,13 @@ impl Sim {
             (Victim::Player(p.id), bodies, p.body().pos - p.was_at())
         });
         let players: Vec<_> = players.collect();
-        let world = &self.world;
-        for falling in &mut self.falling_blocks {
+        let world = &self.around.world;
+        for falling in &mut self.entities.falling_blocks {
             falling.hold_still();
             falling.fall(TICK, MAX_SPEED);
             falling.pos.y += falling.velocity.y * TICK;
             let hurts = hurts(falling.block, -falling.velocity.y);
-            let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
+            let animals = self.entities.animals.iter().enumerate().filter(|(_, a)| !a.is_dead());
             let animals = animals.filter(|(_, a)| falling.hits(&[a.body()], a.moved()));
             let players = players.iter().filter(|(_, bodies, moved)| falling.hits(bodies, *moved));
             let those = animals.map(|(i, _)| Victim::Animal(i)).chain(players.map(|(who, ..)| *who));
@@ -200,7 +200,7 @@ impl Sim {
             let cell = f.pos.floor().as_ivec3();
             cell.y < 0 || world.at(cell).is_none() || world.stops_falling(cell)
         };
-        let landed: Vec<_> = self.falling_blocks.extract_if(.., holds).collect();
+        let landed: Vec<_> = self.entities.falling_blocks.extract_if(.., holds).collect();
         for (who, hurts, at) in hit {
             let through = match who {
                 Victim::Player(id) => self.someone(id).map_or(1.0, |p| p.inventory.lets_falling_through()),
@@ -252,7 +252,7 @@ mod tests {
         sim.world.set(p, Block::PineCones);
         sim.let_fall(p);
         assert_eq!(sim.world.at(p), Some(Block::Air));
-        let falling = &sim.falling_blocks[0];
+        let falling = &sim.entities.falling_blocks[0];
         assert_eq!(falling.block, Block::PineLeaves);
         assert!(falling.gives.iter().any(|(item, batch)| *item == crate::Item::Cone && batch.count == 1));
     }

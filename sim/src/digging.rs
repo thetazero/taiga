@@ -159,8 +159,8 @@ impl Sim {
 
     /// Where a block has changed, what's there now is whole.
     pub(crate) fn forget_dug(&mut self) {
-        let world = &self.world;
-        self.animals.dug.retain(|p, (block, _)| [world.outermost(*p), world.ice_in(*p)].contains(&Some(*block)));
+        let world = &self.around.world;
+        self.around.animals.dug.retain(|p, (block, _)| [world.outermost(*p), world.ice_in(*p)].contains(&Some(*block)));
     }
 }
 
@@ -273,13 +273,13 @@ mod tests {
         let p = p + IVec3::X * 2;
         for (kind, block) in [(Kind::Wolf, Block::Dirt), (Kind::Bear, Block::Clay), (Kind::CaveSpider, Block::Planks)] {
             sim.world.set(p, block);
-            sim.drops.clear();
+            sim.entities.drops.clear();
             let mut animal = Animal::at(kind, center(p - IVec3::X));
             let ticks = (1..).find(|_| sim.dig_through(&mut animal, p) == Dug::Through).unwrap();
             let seconds = stone_tool_time(block) / kind.claws().strength;
             assert!((ticks as f32 * TICK - seconds).abs() < 0.1, "{kind:?}: {ticks} ticks, and not {seconds} s");
             assert_eq!(sim.world.at(p), Some(Block::Air));
-            assert!(sim.drops.iter().any(|d| d.item == Item::Block(block)), "{block:?}");
+            assert!(sim.entities.drops.iter().any(|d| d.item == Item::Block(block)), "{block:?}");
         }
         sim.world.set(p, Block::Planks);
         assert_eq!(sim.dig_through(&mut Animal::at(Kind::Bear, center(p)), p), Dug::Never);
@@ -295,7 +295,7 @@ mod tests {
         sim.crates.insert(p, stored);
         let mut spider = Animal::at(Kind::CaveSpider, center(p - IVec3::X));
         (0..60 * 60).find(|_| sim.dig_through(&mut spider, p) == Dug::Through).expect("it gets through");
-        let dropped = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+        let dropped = |item| sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
         assert_eq!([Item::Rock, Item::Block(Block::Rails)].map(dropped), [7, 1]);
     }
 

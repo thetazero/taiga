@@ -415,7 +415,7 @@ mod tests {
             );
             sim.world.set(p + at, block);
             sim.tick_tables(false);
-            let mut items: Vec<_> = sim.drops.iter().map(|d| d.item.name()).collect();
+            let mut items: Vec<_> = sim.entities.drops.iter().map(|d| d.item.name()).collect();
             items.sort_unstable();
             assert_eq!((items, sim.tables.len()), (vec!["candle", "goose egg"], 0));
             assert!(!sim.lay_on_table(p, 0, Item::Egg(EggOf::Goose), FRESH, 0));
@@ -470,7 +470,7 @@ mod tests {
         for (block, lit) in [(Block::PineTable, [true, true]), (Block::BirchShelf, [false, true])] {
             sim.world.set(p, block);
             [0, 2].map(|slot| assert!(sim.lay_on_table(p, slot, LIT_CANDLE, FRESH, 100)));
-            sim.world.set_soaked(p, sim.world.at(p).unwrap(), Some(6));
+            sim.around.world.set_soaked(p, sim.around.world.at(p).unwrap(), Some(6));
             sim.tick_tables(true);
             assert_eq!([0, 2].map(|slot| sim.thing(p, slot).unwrap().is_lit()), lit, "{block:?}");
             sim.tables.clear();

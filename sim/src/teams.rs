@@ -91,7 +91,7 @@ impl Sim {
         let strength = |who: &Puller| match who {
             Puller::Player(_) => PLAYER_PULLS,
             Puller::Animal(id) => {
-                self.animals.all.iter().find(|a| a.life.id == *id).map_or(0.0, |animal| animal.strength())
+                self.entities.animals.iter().find(|a| a.life.id == *id).map_or(0.0, |animal| animal.strength())
             }
         };
         sled.ropes.iter().map(strength).sum::<f32>().max(f32::MIN_POSITIVE)
@@ -99,9 +99,9 @@ impl Sim {
 
     /// Teams go where their drivers want, but for those of them that are `ridden`. Returns the `Life::id`s of all that did.
     pub(crate) fn drive_teams(&mut self, ridden: &[u32]) -> Vec<u32> {
-        let driven: Vec<_> = (0..self.sleds.len()).flat_map(|i| self.drive_team(i, ridden)).collect();
+        let driven: Vec<_> = (0..self.entities.sleds.len()).flat_map(|i| self.drive_team(i, ridden)).collect();
         // The others in harness get their breath back, of whatever kind they are.
-        for animal in self.animals.all.iter_mut().filter(|animal| animal.pull.is_some()) {
+        for animal in self.entities.animals.iter_mut().filter(|animal| animal.pull.is_some()) {
             if !driven.contains(&animal.life.id) && !ridden.contains(&animal.life.id) {
                 animal.breathe(RESTS * TICK);
             }
@@ -110,7 +110,7 @@ impl Sim {
     }
 
     fn drive_team(&mut self, i: usize, ridden: &[u32]) -> Vec<u32> {
-        let sled = &self.sleds[i];
+        let sled = &self.entities.sleds[i];
         let driver = sled.rider.filter(|_| sled.seat).and_then(|id| self.someone(id)).filter(|who| who.is_up);
         let Some((input, wanted)) = driver.map(|who| (*who.input, who.player.heads(who.input.walk))) else {
             return Vec::new();
@@ -120,8 +120,8 @@ impl Sim {
         }
         let way = bends(sled.facing(), wanted.normalize());
         let ids: Vec<_> = sled.team().collect();
-        let find = |id: &u32| self.animals.all.iter().position(|a| a.life.id == *id && a.can_pull());
-        // Which of `animals.all`, and how far it is from its place.
+        let find = |id: &u32| self.entities.animals.iter().position(|a| a.life.id == *id && a.can_pull());
+        // Which of `entities.animals`, and how far it is from its place.
         let team: Vec<_> = ids
             .iter()
             .enumerate()
@@ -129,31 +129,31 @@ impl Sim {
             .filter_map(|(n, id)| {
                 let animal = find(id)?;
                 let place = sled.pos + place((n, ids.len()), sled.rope(Puller::Animal(*id)), way);
-                Some((animal, (place - self.animals.all[animal].pos).with_y(0.0)))
+                Some((animal, (place - self.entities.animals[animal].pos).with_y(0.0)))
             })
             .collect();
         let speed = self.team_speed(team.iter().map(|t| t.0), input) * wanted.length();
         let speed = speed * waits(team.iter().map(|t| t.1.length()).fold(0.0, f32::max));
         for &(a, off) in &team {
-            let animal = &mut self.animals.all[a];
+            let animal = &mut self.entities.animals[a];
             animal.breathe(if input.run { -TIRES } else { RESTS } * TICK);
             animal.be_led();
             let walked = animal.walked;
             let catches_up = (off * CATCHES_UP).clamp_length_max(animal.trots());
-            animal.step(&self.world, way * speed + catches_up, true);
+            animal.step(&self.around.world, way * speed + catches_up, true);
             // It decides again once nobody drives it.
             animal.goes_on = None;
-            let animal = self.animals.all[a].clone();
+            let animal = self.entities.animals[a].clone();
             self.hear_steps_of(&animal, walked);
         }
-        team.into_iter().map(|(a, _)| self.animals.all[a].life.id).collect()
+        team.into_iter().map(|(a, _)| self.entities.animals[a].life.id).collect()
     }
 
-    /// How fast some of `animals.all` go together: as the slowest.
+    /// How fast some of `entities.animals` go together: as the slowest.
     fn team_speed(&self, team: impl Iterator<Item = usize> + Clone, input: Input) -> f32 {
-        let runs = input.run && team.clone().all(|a| self.animals.all[a].stamina > 0.0);
+        let runs = input.run && team.clone().all(|a| self.entities.animals[a].stamina > 0.0);
         let speed = |a: usize| {
-            let animal = &self.animals.all[a];
+            let animal = &self.entities.animals[a];
             if runs { animal.gallops() } else { animal.trots() }
         };
         team.map(speed).fold(f32::INFINITY, f32::min)
@@ -164,7 +164,7 @@ impl Sim {
         // Most have none.
         animal.pull?;
         let who = Puller::Animal(animal.life.id);
-        let sled = self.sleds.iter().find(|sled| sled.ropes.len() > 1 && sled.is_pulled_by(who))?;
+        let sled = self.entities.sleds.iter().find(|sled| sled.ropes.len() > 1 && sled.is_pulled_by(who))?;
         let to = (sled.pos - animal.pos).with_y(0.0);
         (to.length() > sled.rope(who) + LAGS).then(|| to.normalize() * animal.trots())
     }
@@ -195,28 +195,28 @@ mod tests {
         }
         let mut sled =
             Sled { kind, seat: true, rider: Some(sim.entities.me.id), ..Sled::at(sim.entities.me.player.pos, 0.0) };
-        sim.animals.all.clear();
+        sim.entities.animals.clear();
         for (i, kind) in team.iter().enumerate() {
             let mut animal = tame(*kind);
             animal.life.id = 70 + i as u32;
             sled.ropes.push(Puller::Animal(animal.life.id));
             let at = place((i, team.len()), sled.rope(sled.ropes[i]), Vec3::NEG_Z);
             (animal.pos, animal.previous_pos) = (sled.pos + at, sled.pos + at);
-            sim.animals.all.push(animal);
+            sim.entities.animals.push(animal);
         }
-        sim.sleds.push(sled);
+        sim.entities.sleds.push(sled);
         (sim.entities.me.player.seated, sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (true, 0.0, 0.0);
         sim
     }
 
     fn drive(sim: &mut Sim, yaw: f32, seconds: f32) -> Vec3 {
-        let start = sim.sleds[0].pos;
+        let start = sim.entities.sleds[0].pos;
         for _ in 0..(seconds * TICK_RATE) as u32 {
             sim.entities.me.vitals.warmth = 100.0;
             sim.entities.me.player.yaw = yaw;
             sim.tick(&Input { walk: Vec2::Y, ..Input::default() });
         }
-        sim.sleds[0].pos - start
+        sim.entities.sleds[0].pos - start
     }
 
     #[test]
@@ -272,18 +272,19 @@ mod tests {
         let went = drive(&mut sim, 0.0, 3.0);
         assert!(went.z < -3.0 * WALK_SPEED * 0.8 && went.x.abs() < 0.5, "{went}");
         assert!(
-            (sim.entities.me.player.pos - sim.sleds[0].pos).with_y(0.0).length() < 1.5 && sim.entities.me.player.seated
+            (sim.entities.me.player.pos - sim.entities.sleds[0].pos).with_y(0.0).length() < 1.5
+                && sim.entities.me.player.seated
         );
         let went = drive(&mut sim, std::f32::consts::FRAC_PI_2, 2.0);
         assert!(went.x > 3.0, "to the right: {went}");
-        assert_eq!(sim.sleds[0].ropes.len(), 3, "nobody is lost");
-        let apart = sim.animals.all[0].pos.distance(sim.animals.all[1].pos);
+        assert_eq!(sim.entities.sleds[0].ropes.len(), 3, "nobody is lost");
+        let apart = sim.entities.animals[0].pos.distance(sim.entities.animals[1].pos);
         assert!(apart > 0.8, "{apart}");
         // They stop when nobody drives them on.
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
-        let stood = sim.sleds[0].pos;
+        let stood = sim.entities.sleds[0].pos;
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
-        assert!(sim.sleds[0].pos.distance(stood) < 0.1);
+        assert!(sim.entities.sleds[0].pos.distance(stood) < 0.1);
     }
 
     #[test]
@@ -291,10 +292,10 @@ mod tests {
         let [one, four] = [1, 4].map(|count| {
             let mut sim = driving(&[Kind::Deer; 4][..count], SledKind::Sled);
             // As much as a few thousand kg.
-            sim.sleds[0].crates[2] = crate::sleds::Loaded::of(Block::Crate);
+            sim.entities.sleds[0].crates[2] = crate::sleds::Loaded::of(Block::Crate);
             let mut stored = crate::food::Stored::new(Item::Block(Block::Stone));
             stored.pile.add(crate::food::Batch { rot: 0.0, count: 2000 });
-            sim.sleds[0].crates[2].as_mut().unwrap().stored = Some(stored);
+            sim.entities.sleds[0].crates[2].as_mut().unwrap().stored = Some(stored);
             -drive(&mut sim, 0.0, 2.0).z
         });
         assert!(four > 1.5 * one, "{four} and {one}");
@@ -303,12 +304,12 @@ mod tests {
     #[test]
     fn a_team_that_cannot_get_on_keeps_its_ropes() {
         let mut sim = driving(&[Kind::Deer; 2], SledKind::Sled);
-        let p = sim.sleds[0].pos.floor().as_ivec3();
+        let p = sim.entities.sleds[0].pos.floor().as_ivec3();
         for (x, y) in (-14..=14).flat_map(|x| (0..4).map(move |y| (x, y))) {
             sim.world.set(p + IVec3::new(x, y, -8), Block::Stone);
         }
         drive(&mut sim, 0.0, 4.0);
-        assert_eq!(sim.sleds[0].ropes.len(), 2);
+        assert_eq!(sim.entities.sleds[0].ropes.len(), 2);
     }
 
     #[test]
@@ -318,10 +319,10 @@ mod tests {
             for day in [1.5, 2.0] {
                 let mut sim = driving(&[kind], SledKind::Sled);
                 sim.time = day * crate::DAY;
-                let start = sim.animals.all[0].pos;
+                let start = sim.entities.animals[0].pos;
                 (0..5 * TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
-                assert!(sim.animals.all[0].pos.distance(start) < 1.0, "{kind:?} on day {day}");
-                assert_eq!(sim.sleds[0].ropes.len(), 1);
+                assert!(sim.entities.animals[0].pos.distance(start) < 1.0, "{kind:?} on day {day}");
+                assert_eq!(sim.entities.sleds[0].ropes.len(), 1);
             }
         }
     }
@@ -330,9 +331,9 @@ mod tests {
     fn all_get_their_breath_back_as_they_wait() {
         let mut sim = driving(&[Kind::Deer, Kind::Wolf], SledKind::Sled);
         sim.tick(&Input::default());
-        sim.animals.all.iter_mut().for_each(|animal| animal.stamina = 0.0);
+        sim.entities.animals.iter_mut().for_each(|animal| animal.stamina = 0.0);
         (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
-        for animal in &sim.animals.all {
+        for animal in &sim.entities.animals {
             assert!((animal.stamina - 2.0 * RESTS).abs() < 0.05, "{:?} {}", animal.kind, animal.stamina);
         }
     }
@@ -345,9 +346,10 @@ mod tests {
             sim.time = 1.5 * crate::DAY;
             (0..6 + wait).for_each(|_| sim.tick(&Input::default()));
             // Both of these stay in their rows.
-            let deer = |sim: &Sim| [71, 73].map(|id| sim.animals.all.iter().find(|a| a.life.id == id).unwrap().pos);
+            let deer =
+                |sim: &Sim| [71, 73].map(|id| sim.entities.animals.iter().find(|a| a.life.id == id).unwrap().pos);
             let before = deer(&sim);
-            sim.sleds[0].lose_rope(Puller::Animal(70));
+            sim.entities.sleds[0].lose_rope(Puller::Animal(70));
             (0..TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
             for (now, before) in deer(&sim).into_iter().zip(before) {
                 assert!(now.distance(before) < 0.5, "{wait}: {}", now.distance(before));
@@ -359,22 +361,22 @@ mod tests {
     fn one_in_harness_leaves_the_water_to_sleep() {
         let mut sim = driving(&[Kind::Deer], SledKind::Sled);
         sim.time = 2.0 * crate::DAY;
-        let p = sim.animals.all[0].pos.floor().as_ivec3();
+        let p = sim.entities.animals[0].pos.floor().as_ivec3();
         for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
             sim.world.set(p + IVec3::new(x, -2, z), Block::Stone);
             sim.world.set(p + IVec3::new(x, -1, z), Block::Water);
         }
-        let deer = &mut sim.animals.all[0];
+        let deer = &mut sim.entities.animals[0];
         deer.pos = deer.pos + Vec3::NEG_Y;
         deer.hold_still();
         let is_dry = |sim: &Sim| {
-            let pos = sim.animals.all[0].pos;
+            let pos = sim.entities.animals[0].pos;
             !sim.world.reaches_water(pos.floor().as_ivec3(), pos.y)
         };
         assert!(!is_dry(&sim));
         let sleeps = (0..40 * TICK_RATE as u32).any(|_| {
             sim.tick(&Input::default());
-            sim.animals.all[0].asleep
+            sim.entities.animals[0].asleep
         });
         assert!(sleeps && is_dry(&sim));
     }
@@ -382,11 +384,11 @@ mod tests {
     #[test]
     fn a_sheep_is_shorn_in_harness() {
         let mut sim = driving(&[Kind::Sheep], SledKind::Sled);
-        sim.sleds[0].rider = None;
+        sim.entities.sleds[0].rider = None;
         sim.entities.me.player.seated = false;
-        let at = sim.animals.all[0].pos;
+        let at = sim.entities.animals[0].pos;
         sim.entities.me.player.pos = at + Vec3::X * 1.8;
-        sim.entities.me.player.look_at(sim.animals.all[0].middle());
+        sim.entities.me.player.look_at(sim.entities.animals[0].middle());
         assert!(matches!(sim.click_on_animal(), Some(crate::tame::AnimalClick::Harness(..))));
         sim.entities.me.inventory.add(Item::Shears, 1);
         assert_eq!(sim.click_on_animal(), Some(crate::tame::AnimalClick::Shear(0)));
@@ -395,12 +397,12 @@ mod tests {
     #[test]
     fn who_pulls_with_another_keeps_up_with_it() {
         let mut sim = driving(&[Kind::Deer; 2], SledKind::Sled);
-        sim.sleds[0].rider = None;
+        sim.entities.sleds[0].rider = None;
         sim.entities.me.player.seated = false;
         sim.tick_sleds();
-        assert_eq!(sim.keeps_up(&sim.animals.all[0]), None);
-        sim.animals.all[0].pos += Vec3::NEG_Z * 1.5;
-        let back = sim.keeps_up(&sim.animals.all[0]).expect("it's too far off");
+        assert_eq!(sim.keeps_up(&sim.entities.animals[0]), None);
+        sim.entities.animals[0].pos += Vec3::NEG_Z * 1.5;
+        let back = sim.keeps_up(&sim.entities.animals[0]).expect("it's too far off");
         assert!(back.z > 0.0, "{back}");
     }
 }

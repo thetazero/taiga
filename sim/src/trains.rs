@@ -436,14 +436,15 @@ impl World {
 impl Sim {
     /// The end that one is coupled to.
     fn coupled_to(&self, at: (usize, usize)) -> Option<(usize, usize)> {
-        let is_coupled = self.sleds[at.0].links[at.1] == Link::Coupled;
-        next_to(&self.sleds, at, BENDS, true).filter(|_| is_coupled)
+        let is_coupled = self.entities.sleds[at.0].links[at.1] == Link::Coupled;
+        next_to(&self.entities.sleds, at, BENDS, true).filter(|_| is_coupled)
     }
 
     /// Whether another car is close enough to an end to couple it to that, or uncouple it.
     pub(crate) fn can_link(&self, car: usize, end: usize) -> bool {
-        self.sleds[car].kind.couples()
-            && (self.coupled_to((car, end)).is_some() || next_to(&self.sleds, (car, end), REACHES, false).is_some())
+        self.entities.sleds[car].kind.couples()
+            && (self.coupled_to((car, end)).is_some()
+                || next_to(&self.entities.sleds, (car, end), REACHES, false).is_some())
     }
 
     /// Uncouple what's coupled at an end, or couple it to what's close.
@@ -451,7 +452,7 @@ impl Sim {
         let at = (car, end);
         let (other, link) = if let Some(other) = self.coupled_to(at) {
             (other, Link::Loose)
-        } else if let Some(other) = next_to(&self.sleds, at, REACHES, false) {
+        } else if let Some(other) = next_to(&self.entities.sleds, at, REACHES, false) {
             (other, Link::Coupled)
         } else {
             return;
@@ -460,28 +461,28 @@ impl Sim {
     }
 
     fn link(&mut self, ends: [(usize, usize); 2], link: Link) {
-        ends.into_iter().for_each(|(i, end)| self.sleds[i].links[end] = link);
-        self.block_noise(Sound::Place, ENGINE.block(), self.sleds[ends[0].0].cell());
+        ends.into_iter().for_each(|(i, end)| self.entities.sleds[i].links[end] = link);
+        self.block_noise(Sound::Place, ENGINE.block(), self.entities.sleds[ends[0].0].cell());
     }
 
     /// Forget about what ends were coupled to that's gone, or not on rails anymore, and about what they were uncoupled from
     /// once that's away.
     pub(crate) fn tend_links(&mut self) {
-        for i in 0..self.sleds.len() {
-            if !self.sleds[i].kind.couples() {
+        for i in 0..self.entities.sleds.len() {
+            if !self.entities.sleds[i].kind.couples() {
                 continue;
             }
             // Where it isn't loaded, it waits.
-            let is_loaded = self.world.at(self.sleds[i].cell()).is_some();
-            let derailed = is_loaded && self.world.on_rails(self.sleds[i].pos).is_none();
+            let is_loaded = self.world.at(self.entities.sleds[i].cell()).is_some();
+            let derailed = is_loaded && self.world.on_rails(self.entities.sleds[i].pos).is_none();
             for end in [FRONT, BACK] {
-                let stays = match self.sleds[i].links[end] {
+                let stays = match self.entities.sleds[i].links[end] {
                     Link::Open => true,
                     Link::Coupled => !derailed && self.coupled_to((i, end)).is_some(),
-                    Link::Loose => next_to(&self.sleds, (i, end), REACHES, false).is_some(),
+                    Link::Loose => next_to(&self.entities.sleds, (i, end), REACHES, false).is_some(),
                 };
                 if !stays {
-                    self.sleds[i].links[end] = Link::Open;
+                    self.entities.sleds[i].links[end] = Link::Open;
                 }
             }
         }
@@ -489,12 +490,12 @@ impl Sim {
 
     /// All of them, with those that aren't coupled each by themselves.
     pub(crate) fn trains(&self) -> Vec<Train> {
-        let mut is_in = vec![false; self.sleds.len()];
+        let mut is_in = vec![false; self.entities.sleds.len()];
         let next = |i: usize| [FRONT, BACK].map(|end| self.coupled_to((i, end)));
         let mut trains = Vec::new();
         // Those at an end first. What's left after that goes around in circles.
         for at_end in [true, false] {
-            for first in 0..self.sleds.len() {
+            for first in 0..self.entities.sleds.len() {
                 if is_in[first] || (at_end && next(first).iter().all(Option::is_some)) {
                     continue;
                 }
@@ -520,16 +521,17 @@ impl Sim {
     /// Have all that are on rails roll on them.
     pub(crate) fn roll_trains(&mut self, trains: &[Train], wanted: &[Vec3], weights: &[f32]) {
         for train in trains {
-            if train.cars().all(|i| self.sleds[i].kind.has_wheels() && self.world.on_rails(self.sleds[i].pos).is_some())
-            {
-                train.tick(&mut self.sleds, &self.world, wanted, weights);
+            if train.cars().all(|i| {
+                self.entities.sleds[i].kind.has_wheels() && self.world.on_rails(self.entities.sleds[i].pos).is_some()
+            }) {
+                train.tick(&mut self.entities.sleds, &self.around.world, wanted, weights);
             }
         }
     }
 
     /// How much each weighs with all that move along with it: those that are coupled, and that touch on rails.
     pub(crate) fn weights(&self, trains: &[Train]) -> Vec<f32> {
-        let mut weights: Vec<_> = self.sleds.iter().map(Sled::weight).collect();
+        let mut weights: Vec<_> = self.entities.sleds.iter().map(Sled::weight).collect();
         let rolls = self.rolling_carts();
         let mut left: Vec<&Train> = trains.iter().collect();
         while let Some(first) = left.pop() {
@@ -538,7 +540,7 @@ impl Sim {
             while i < row.len() {
                 let a = row[i];
                 let touches = |&b: &usize| {
-                    let [one, other] = [&self.sleds[a], &self.sleds[b]];
+                    let [one, other] = [&self.entities.sleds[a], &self.entities.sleds[b]];
                     let within = touch(one, other) + 0.05;
                     rolls.contains(&b) && contact(&self.world, one, other, within).is_some()
                 };
@@ -556,17 +558,17 @@ impl Sim {
 
     /// After one was moved from somewhere, as by who pushes it, have those that are coupled to it move along.
     pub(crate) fn take_along(&mut self, trains: &[Train], car: usize, from: Point) {
-        let moved = (self.sleds[car].pos - from).with_y(0.0);
+        let moved = (self.entities.sleds[car].pos - from).with_y(0.0);
         let Some(train) = trains.iter().find(|train| !train.is_lone() && train.cars().any(|i| i == car)) else {
             return;
         };
-        if moved == Vec3::ZERO || train.cars().any(|i| self.world.on_rails(self.sleds[i].pos).is_none()) {
+        if moved == Vec3::ZERO || train.cars().any(|i| self.world.on_rails(self.entities.sleds[i].pos).is_none()) {
             return;
         }
-        let speed = self.sleds[car].rolling.length();
-        self.sleds[car].pos = from;
-        train.roll(&mut self.sleds, &self.world, (car, moved), moved.length(), 0.0);
-        train.go_on(&mut self.sleds, &self.world, (car, moved), speed);
+        let speed = self.entities.sleds[car].rolling.length();
+        self.entities.sleds[car].pos = from;
+        train.roll(&mut self.entities.sleds, &self.around.world, (car, moved), moved.length(), 0.0);
+        train.go_on(&mut self.entities.sleds, &self.around.world, (car, moved), speed);
     }
 
     /// Those that run into each other push each other, and couple if they can.
@@ -581,7 +583,7 @@ impl Sim {
             for (n, &(i, a)) in carts.iter().enumerate() {
                 for &(j, b) in carts[n + 1..].iter().filter(|other| other.1 != a) {
                     let pair = [(i, &trains[a]), (j, &trains[b])];
-                    if let Some(ends) = bump(&mut self.sleds, &self.world, pair, pass < carts.len()) {
+                    if let Some(ends) = bump(&mut self.entities.sleds, &self.around.world, pair, pass < carts.len()) {
                         bumped = true;
                         touched.push(ends);
                     }
@@ -592,7 +594,9 @@ impl Sim {
             }
         }
         for ends in touched {
-            if ends.iter().all(|&(i, end)| self.sleds[i].kind.couples() && self.sleds[i].links[end] == Link::Open) {
+            if ends.iter().all(|&(i, end)| {
+                self.entities.sleds[i].kind.couples() && self.entities.sleds[i].links[end] == Link::Open
+            }) {
                 self.link(ends, Link::Coupled);
             }
         }
@@ -601,9 +605,9 @@ impl Sim {
     /// Turn the engines in trains as these went, and burn what's in them.
     pub(crate) fn tick_motors(&mut self) {
         let mut heard = Vec::new();
-        let world = &self.world;
+        let world = &self.around.world;
         // Where it isn't loaded, they wait, like engines that are built somewhere.
-        for sled in self.sleds.iter_mut().filter(|sled| world.at(sled.cell()).is_some()) {
+        for sled in self.entities.sleds.iter_mut().filter(|sled| world.at(sled.cell()).is_some()) {
             // Put out by water.
             if sled.is_wet(world)
                 && let Some(motor) = &mut sled.motor
@@ -622,28 +626,28 @@ impl Sim {
     /// Put the engine that's in hand in the slot for it.
     pub(crate) fn fit_motor(&mut self, car: usize) -> bool {
         let engine = Item::Block(ENGINE.block());
-        let sled = &self.sleds[car];
+        let sled = &self.entities.sleds[car];
         if !sled.kind.is_engine() || sled.motor.is_some() || self.entities.me.inventory.held() != Some(engine) {
             return false;
         }
         if self.entities.me.inventory.take(engine, 1) {
-            self.sleds[car].motor = Some(Motor::default());
-            self.block_noise(Sound::Place, ENGINE.block(), self.sleds[car].cell());
+            self.entities.sleds[car].motor = Some(Motor::default());
+            self.block_noise(Sound::Place, ENGINE.block(), self.entities.sleds[car].cell());
         }
         true
     }
 
     /// Put fuel in the engine of an engine car from either hand. Returns whether there was any, even if it's full.
     pub(crate) fn stoke_motor(&mut self, car: usize) -> bool {
-        let Some(motor) = self.sleds[car].motor else { return false };
+        let Some(motor) = self.entities.sleds[car].motor else { return false };
         let in_hand = |slot: usize| {
             let (item, _) = self.entities.me.inventory.slots()[slot]?;
             Some((item, item.engine_fuel()?))
         };
         let Some((item, fuel)) = self.hand_slots().into_iter().find_map(in_hand) else { return false };
         if motor.fuel + fuel <= ENGINE.holds() && self.entities.me.inventory.take(item, 1) {
-            self.sleds[car].motor = Some(Motor { fuel: motor.fuel + fuel, ..motor });
-            self.block_noise(Sound::Place, Block::Campfire, self.sleds[car].cell());
+            self.entities.sleds[car].motor = Some(Motor { fuel: motor.fuel + fuel, ..motor });
+            self.block_noise(Sound::Place, Block::Campfire, self.entities.sleds[car].cell());
         }
         true
     }
@@ -780,9 +784,9 @@ mod tests {
         sim.tick(&crate::Input::default());
         let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Y * 3;
         sim.world.set(p, Block::Water);
-        sim.sleds = [0.0, 4.0, 500.0].map(|x| engine_car(p.as_vec3() + Vec3::new(x + 0.5, 0.0, 0.5))).into();
+        sim.entities.sleds = [0.0, 4.0, 500.0].map(|x| engine_car(p.as_vec3() + Vec3::new(x + 0.5, 0.0, 0.5))).into();
         sim.tick_motors();
-        let fuel = [0, 1, 2].map(|i| sim.sleds[i].motor.unwrap().fuel);
+        let fuel = [0, 1, 2].map(|i| sim.entities.sleds[i].motor.unwrap().fuel);
         assert!(fuel[0] == 0.0 && (99.0..100.0).contains(&fuel[1]) && fuel[2] == 100.0, "{fuel:?}");
     }
 }

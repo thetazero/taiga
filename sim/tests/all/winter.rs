@@ -26,7 +26,7 @@ fn flat(time: f64) -> (Sim, IVec3) {
 /// Wait until everything is loaded.
 fn settle(sim: &mut Sim) {
     loop {
-        sim.world.stream(&[taiga_sim::ChunkPos::containing(sim.entities.me.player.pos)]);
+        sim.around.world.stream(&[taiga_sim::ChunkPos::containing(sim.entities.me.player.pos)]);
         if sim.world.is_settled() {
             break;
         }
@@ -107,7 +107,7 @@ fn a_hoe_tills_the_ground() {
     sim.world.set(p + IVec3::Y, Block::TallGrassTop4);
     click(&mut sim);
     assert_eq!([-1, 0, 1].map(|y| sim.world.at(p + IVec3::Y * y).unwrap()), [Block::Soil, Block::Air, Block::Air]);
-    assert!(sim.drops.iter().any(|d| d.item == Item::Fiber));
+    assert!(sim.entities.drops.iter().any(|d| d.item == Item::Fiber));
 }
 
 #[test]
@@ -463,7 +463,7 @@ fn dying_changes_only_the_player() {
     let (mut sim, feet) = flat(WINTER + NOON);
     house(&mut sim, feet, Block::SpruceLog, Block::Planks);
     sow(&mut sim, feet - IVec3::X * 8, 0.5);
-    sim.animals.all.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::X * 10.0));
+    sim.entities.animals.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::X * 10.0));
     run(&mut sim, 1.0);
     sim.world.add_snow(12.0);
     run(&mut sim, 1.0);
@@ -482,7 +482,7 @@ fn dying_changes_only_the_player() {
     assert_eq!(saved(&sim), before);
     assert!(!sim.fires.is_empty());
     assert!(!sim.crops.is_empty());
-    assert!(!sim.animals.all.is_empty());
+    assert!(!sim.entities.animals.is_empty());
 }
 
 #[test]

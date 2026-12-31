@@ -154,7 +154,7 @@ impl Sim {
     }
 
     fn locomotives(&self) -> impl Iterator<Item = Fire> {
-        let lit = self.sleds.iter().filter_map(|sled| Some((sled, sled.motor.filter(|motor| motor.burns())?)));
+        let lit = self.entities.sleds.iter().filter_map(|sled| Some((sled, sled.motor.filter(|motor| motor.burns())?)));
         lit.map(|(sled, motor)| Fire {
             smokes: sled.chimney(1.0).floor().as_ivec3(),
             flames: (motor.fuel / FADES).min(1.0),
@@ -218,7 +218,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         let mut car = Sled::at(AT.as_vec3() + 0.5, 0.0);
         (car.kind, car.motor) = (SledKind::EngineCar, Some(Motor::new(fuel)));
-        sim.sleds.push(car);
+        sim.entities.sleds.push(car);
         sim
     }
 
@@ -290,7 +290,7 @@ mod tests {
             assert_eq!(fire.smoke_to(fire.pos + IVec3::Y), None);
             sim.entities.me.inventory.douse_torches();
             assert_eq!(sim.all_fires().count(), 0);
-            sim.animals.all = [Kind::Deer, Kind::Perch].map(|kind| Animal::at(kind, AT.as_vec3())).into();
+            sim.entities.animals = [Kind::Deer, Kind::Perch].map(|kind| Animal::at(kind, AT.as_vec3())).into();
             let warm: Vec<_> = sim.warm().map(|warm| warm.heat).collect();
             assert_eq!(warm, [PLAYER_HEAT, Kind::Deer.heat()], "but no fish");
         }

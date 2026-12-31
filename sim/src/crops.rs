@@ -182,9 +182,9 @@ impl Sim {
     pub(crate) fn tick_crops(&mut self, dt: f32) {
         self.freeze_soil();
         let weather = self.weather();
-        let world = &mut self.world;
-        let turn = self.ticks / Job::Crops.ticks();
-        self.crops.retain(|&p, crop| {
+        let world = &mut self.around.world;
+        let turn = self.around.ticks / Job::Crops.ticks();
+        self.around.crops.retain(|&p, crop| {
             // Dug up, eaten, built over or washed away.
             if world.at(p).is_some_and(|b| !crop.sown.is(b)) {
                 return false;
@@ -203,7 +203,7 @@ impl Sim {
     pub(crate) fn keep_loaded(&mut self) {
         let alive = self.crops.iter().filter(|(_, c)| c.indoors && !c.is_dead()).map(|(p, _)| *p);
         let tame =
-            self.animals.all.iter().filter(|a| a.life.is_kept() && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
+            self.entities.animals.iter().filter(|a| a.life.is_kept() && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
         let chunks: HashSet<_> = alive.chain(tame).map(|p| ChunkPos::of_block(p.x, p.z)).collect();
         let kept = chunks.into_iter().flat_map(|pos| pos.within(KEPT)).collect();
         self.world.chunks.keep(kept);

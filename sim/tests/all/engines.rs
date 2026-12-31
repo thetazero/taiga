@@ -60,7 +60,7 @@ fn an_engine_is_made_fed_and_turns_an_axle_until_it_is_taken_down() {
     assert!(speed(&saved) > 1.0, "{}", speed(&saved));
 
     let hits = |sim: &taiga_sim::Sim| {
-        sim.drops.iter().any(|d| d.item == engine) || sim.entities.me.inventory.count(engine) > 0
+        sim.entities.drops.iter().any(|d| d.item == engine) || sim.entities.me.inventory.count(engine) > 0
     };
     for _ in 0..60 * 5 {
         sim.tick(&Input { dig: true, ..Default::default() });

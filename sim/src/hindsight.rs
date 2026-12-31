@@ -38,7 +38,7 @@ impl Sim {
             if self.past.0.len() > MOST as usize { self.past.0.pop_front() } else { None }.unwrap_or_default();
         then.animals.clear();
         let crowd = self.whereabouts();
-        let near = self.animals.all.iter().filter(|a| a.tag != 0 && crowd.distance(a.pos.xz()) < NEAR);
+        let near = self.entities.animals.iter().filter(|a| a.tag != 0 && crowd.distance(a.pos.xz()) < NEAR);
         then.animals.extend(near.map(|a| (a.tag, a.pos)));
         // Not where the dead lie: they may start again elsewhere.
         then.players = self.those_up().map(|p| (p.id, p.body().pos)).collect();
@@ -50,7 +50,7 @@ impl Sim {
         let Some(then) = self.past.ago(ago).filter(|_| ago > 0) else { return Vec3::ZERO };
         let moved = match who {
             Victim::Animal(i) => {
-                let animal = &self.animals.all[i];
+                let animal = &self.entities.animals[i];
                 // Geese that were just taken out of their flock weren't among those.
                 let was = then.animals.get(&animal.tag);
                 Some(was.map_or_else(|| flown_since(animal.velocity, ago), |was| animal.pos - *was))
@@ -80,9 +80,9 @@ mod tests {
         let mut sim = made::sim(1, 1);
         let mut deer = Animal::at(Kind::Deer, sim.entities.me.player.pos);
         deer.tag = 7;
-        sim.animals.all = vec![deer];
+        sim.entities.animals = vec![deer];
         for _ in 0..3 * MOST {
-            sim.animals.all[0].pos += Vec3::X * 0.125;
+            sim.entities.animals[0].pos += Vec3::X * 0.125;
             sim.remember();
         }
         let since = |ago: u32| sim.moved_since(Victim::Animal(0), ago).x;
@@ -122,10 +122,10 @@ mod tests {
         let start = sim.entities.me.player.pos + Vec3::X * 2.0;
         let mut deer = Animal::at(Kind::Deer, start);
         deer.tag = 7;
-        sim.animals.all = vec![deer];
+        sim.entities.animals = vec![deer];
         for _ in 0..20 {
             sim.remember();
-            sim.animals.all[0].pos += Vec3::Z * 0.2;
+            sim.entities.animals[0].pos += Vec3::Z * 0.2;
         }
         sim.entities.me.player.look_at(start + Vec3::Y);
         assert_eq!([0, MOST].map(|ago| sim.victim_seen(ago)), [None, Some(Victim::Animal(0))]);

@@ -655,7 +655,7 @@ impl Sim {
         if was == UNNAMED || !was.is_old() || self.known().any(|(known, ..)| known == id) {
             return;
         }
-        let Animals { all, ecology, .. } = &mut self.animals;
+        let (all, Animals { ecology, .. }) = (&mut self.entities.animals, &mut self.around.animals);
         let eggs = ecology.nests.iter_mut().flat_map(|n| &mut n.eggs).map(|egg| &mut egg.owner);
         let owners = all.iter_mut().map(|a| &mut a.life.owner).chain(eggs);
         owners.filter(|owner| **owner == Some(was)).for_each(|owner| *owner = Some(id));
@@ -664,12 +664,12 @@ impl Sim {
         } else if self.entities.me.id == was {
             self.entities.me.id = id;
             // What they were doing when it was saved.
-            for sled in &mut self.sleds {
+            for sled in &mut self.entities.sleds {
                 sled.rider = sled.rider.map(|rider| if rider == was { id } else { rider });
                 let mine = sled.ropes.iter_mut().filter(|who| **who == Puller::Player(was));
                 mine.for_each(|who| *who = Puller::Player(id));
             }
-            for boat in &mut self.boats {
+            for boat in &mut self.entities.boats {
                 let rowers = boat.rowers.iter_mut().map(|(rower, _)| rower);
                 rowers
                     .chain(boat.dragged.as_mut().map(|(by, _)| by))
@@ -771,8 +771,8 @@ impl Sim {
     /// Let go of what the player pulls.
     pub(crate) fn let_go(&mut self) {
         let id = self.entities.me.id;
-        self.sleds.iter_mut().for_each(|sled| sled.lose_rope(Puller::Player(id)));
-        self.boats.iter_mut().for_each(|boat| boat.dragged = boat.dragged.filter(|d| d.0 != id));
+        self.entities.sleds.iter_mut().for_each(|sled| sled.lose_rope(Puller::Player(id)));
+        self.entities.boats.iter_mut().for_each(|boat| boat.dragged = boat.dragged.filter(|d| d.0 != id));
     }
 
     /// Those that a client is told of.
@@ -929,7 +929,7 @@ mod tests {
             let mut sim = made::sim(1, 1);
             sim.entities.me.inventory = Inventory::default();
             sim.entities.me.inventory.add(Item::Rock, 1);
-            sim.drops.clear();
+            sim.entities.drops.clear();
             sim.entities.me.player.seated = seated;
             sim.entities.me.hands.limits.wait(TICK);
             let behind =
@@ -942,7 +942,7 @@ mod tests {
             }];
             sim.do_steps();
             let from = if seated { sim.entities.me.player.pos } else { behind.pos };
-            assert!(sim.drops[0].pos.xz().distance(from.xz()) < 1.0, "seated: {seated}");
+            assert!(sim.entities.drops[0].pos.xz().distance(from.xz()) < 1.0, "seated: {seated}");
         }
     }
 
@@ -1125,7 +1125,7 @@ mod tests {
                 hits += u32::from(health < last);
                 last = health;
             }
-            assert!(sim.falling_blocks.is_empty());
+            assert!(sim.entities.falling_blocks.is_empty());
             hits
         };
         for half in [0, 1] {
@@ -1197,7 +1197,12 @@ mod tests {
             sim.entities.me.player.pos
         });
         let sticks = |sim: &Sim| -> u32 {
-            sim.drops.iter().filter(|d| d.item == Item::Stick && d.pos.distance(at) < 2.0).map(|d| d.batch.count).sum()
+            sim.entities
+                .drops
+                .iter()
+                .filter(|d| d.item == Item::Stick && d.pos.distance(at) < 2.0)
+                .map(|d| d.batch.count)
+                .sum()
         };
         assert_eq!(sticks(&sim), 3);
         sim.entities.me.player.pos = at;
@@ -1265,7 +1270,7 @@ mod tests {
         let at = friend(&mut sim, |sim| sim.entities.me.player.pos);
         let mut wolf = Animal::at(Kind::Wolf, at + Vec3::X * 8.0);
         wolf.food = 0.2;
-        sim.animals.all.push(wolf);
+        sim.entities.animals.push(wolf);
         let mut seconds = 0;
         while friend(&mut sim, |sim| sim.entities.me.player.health) > 99.0 {
             ticks(&mut sim, 60);
@@ -1353,20 +1358,20 @@ mod tests {
         let mut sim = made::sim(1, 2);
         sim.start_as(PlayerId(7));
         sim.entities.me.inventory.add(Item::Stick, 3);
-        sim.boats.push(crate::Boat::at(sim.entities.me.player.pos, 0.0));
-        sim.boats[0].rowers = vec![(PlayerId(7), (0, 0))];
+        sim.entities.boats.push(crate::Boat::at(sim.entities.me.player.pos, 0.0));
+        sim.entities.boats[0].rowers = vec![(PlayerId(7), (0, 0))];
         sim.join(FRIEND);
         friend(&mut sim, |sim| sim.entities.me.inventory.add(Item::Stick, 5));
         sim.part(FRIEND);
         let i = sim.add_tame(crate::animals::Kind::Deer, sim.entities.me.player.pos, false);
-        sim.animals.all[i].life.owner = Some(FRIEND);
+        sim.entities.animals[i].life.owner = Some(FRIEND);
         for (id, was) in [(ids[0], PlayerId(7)), (ids[1], FRIEND)] {
             sim.claim(Me { id, was });
         }
-        assert_eq!(sim.animals.all[i].life.owner, Some(ids[1]));
+        assert_eq!(sim.entities.animals[i].life.owner, Some(ids[1]));
         sim.join(ids[1]);
         assert_eq!(ids.map(|id| sticks(&mut sim, id)), [3, 5]);
-        assert_eq!(sim.boats[0].rowers, [(ids[0], (0, 0))]);
+        assert_eq!(sim.entities.boats[0].rowers, [(ids[0], (0, 0))]);
         // Nobody else gets them by that number, nor by an ID, nor by none.
         let thief = crate::Key::from_secret([3; 32]).id();
         [PlayerId(7), FRIEND, ids[0], ids[1], UNNAMED].into_iter().for_each(|was| sim.claim(Me { id: thief, was }));
@@ -1438,9 +1443,9 @@ mod tests {
         let mut boat = crate::Boat::at(sim.entities.me.player.pos, 0.0);
         boat.sections = vec![crate::boats::Section { width: 1, ..Default::default() }; 2];
         boat.rowers = vec![(UNNAMED, (0, 0)), (FRIEND, (1, 0))];
-        sim.boats.push(boat);
+        sim.entities.boats.push(boat);
         sim.part(FRIEND);
-        assert_eq!(sim.boats[0].rowers, [(UNNAMED, (0, 0))]);
+        assert_eq!(sim.entities.boats[0].rowers, [(UNNAMED, (0, 0))]);
     }
 
     #[test]
@@ -1491,8 +1496,8 @@ mod tests {
         let mut sim = two(3.0);
         let at = friend(&mut sim, |sim| sim.entities.me.player.pos);
         let car = |kind| crate::Sled { kind, ..crate::Sled::at(at, 0.0) };
-        sim.sleds = vec![car(crate::sleds::SledKind::EngineCar), car(crate::sleds::SledKind::Sled)];
-        (sim.sleds[0].rider, sim.sleds[1].ropes) = (Some(FRIEND), vec![Puller::Player(FRIEND)]);
+        sim.entities.sleds = vec![car(crate::sleds::SledKind::EngineCar), car(crate::sleds::SledKind::Sled)];
+        (sim.entities.sleds[0].rider, sim.entities.sleds[1].ropes) = (Some(FRIEND), vec![Puller::Player(FRIEND)]);
         friend(&mut sim, |sim| {
             (sim.entities.me.player.seated, sim.entities.me.player.aboard) = (true, true);
             sim.damage_player(Damage::Pure, 1000.0, vitals::FELL);
@@ -1501,7 +1506,7 @@ mod tests {
                 sim.entities.me.death.is_some() && !sim.entities.me.player.seated && !sim.entities.me.player.aboard
             );
         });
-        assert!(sim.sleds[0].rider.is_none() && sim.sleds[1].ropes.is_empty());
+        assert!(sim.entities.sleds[0].rider.is_none() && sim.entities.sleds[1].ropes.is_empty());
     }
 
     #[test]
@@ -1514,7 +1519,7 @@ mod tests {
             body
         });
         let boat = sim.entities.me.player.pos + Vec3::Z * 9.0;
-        sim.boats.push(crate::Boat { sections: vec![Default::default(); 2], ..crate::Boat::at(boat, 0.0) });
+        sim.entities.boats.push(crate::Boat { sections: vec![Default::default(); 2], ..crate::Boat::at(boat, 0.0) });
         sim.tick_trees();
         let near = |p: Point| sim.world.bodies.iter().any(|b| b.distance(p) < 1.5);
         assert!(near(body) && near(boat) && !near(body + Vec3::Y * 30.0));

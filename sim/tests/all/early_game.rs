@@ -351,7 +351,7 @@ fn rocks_and_sticks_are_put_back_on_the_ground() {
         assert_eq!(put_down(&sim), [(p - IVec3::Y, block)]);
         sim.world.set(p - IVec3::Y * 2, Block::Water);
         run(&mut sim, 1, &IDLE);
-        let dropped: u32 = sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum();
+        let dropped: u32 = sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum();
         assert_eq!((put_down(&sim), dropped), (vec![], 1));
     }
 }

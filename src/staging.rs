@@ -115,7 +115,7 @@ impl Moored {
         boat.sections = self.sections.clone();
         boat.rowers =
             self.taken.iter().map(|&seat| (rowers.next().expect("there aren't enough friends to row"), seat)).collect();
-        sim.boats.push(boat);
+        sim.entities.boats.push(boat);
     }
 }
 

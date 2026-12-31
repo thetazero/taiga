@@ -37,8 +37,9 @@ use crate::water::{Flowing, Surface};
 use crate::wind::Door;
 use crate::wire::{In, Out};
 use crate::{
-    Animal, Block, Boat, Character, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, OpenChest,
-    Person, Player, Point, Rules, Sim, Sled, Sleep, Theirs, Vitals, Waypoint, World, food, tables, torches, water,
+    Animal, Block, Boat, Character, Chest, ChunkPos, Drop, Entities, FADES, Hands, Inventory, Land, Line, Noise,
+    OpenChest, Person, Player, Point, Rules, Sim, Sled, Sleep, Surroundings, Theirs, Vitals, Waypoint, World, food,
+    tables, torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -141,13 +142,13 @@ same! {
     tables: Places<IVec3, tables::Laid> = tables,
     signs: Places<IVec3, String> = signs,
     open_chest: Option<OpenChest> = entities.me.open_chest,
-    sleds: Vec<Sled> = sleds,
-    bolts: Vec<Bolt> = bolts,
+    sleds: Vec<Sled> = entities.sleds,
+    bolts: Vec<Bolt> = entities.bolts,
     hives: Vec<Hive> = hives,
     line: Option<Line> = entities.me.line,
-    boats: Vec<Boat> = boats,
-    drops: Vec<Drop> = drops,
-    falling_blocks: Vec<FallingBlock> = falling_blocks,
+    boats: Vec<Boat> = entities.boats,
+    drops: Vec<Drop> = entities.drops,
+    falling_blocks: Vec<FallingBlock> = entities.falling_blocks,
     creaks: Vec<Creak> = creaks,
     shafts: Vec<Shaft> = shafts,
     engines: Places<IVec3, Engine> = engines,
@@ -164,12 +165,13 @@ same! {
     killer: Option<String> = entities.me.killer,
 }
 
-/// A field of `Sim` that's new has to be told of too, unless clients needn't know it. Then it goes to the latter here.
+/// What's new in any of these has to be told of too, unless clients needn't know it. Then it goes to the latter here.
 const _: fn(Sim) = |sim| {
-    let Sim {
+    let Entities { me: _, animals: _, sleds: _, boats: _, drops: _, falling_blocks: _, bolts: _, aside: _ } =
+        sim.entities;
+    let Surroundings {
         // Told in their own ways.
         world: _,
-        entities: _,
         heat: _,
         full_heat: _,
         animals: _,
@@ -186,12 +188,7 @@ const _: fn(Sim) = |sim| {
         pots: _,
         tables: _,
         signs: _,
-        sleds: _,
-        bolts: _,
         hives: _,
-        boats: _,
-        drops: _,
-        falling_blocks: _,
         creaks: _,
         shafts: _,
         engines: _,
@@ -219,7 +216,7 @@ const _: fn(Sim) = |sim| {
         to_say: _,
         // See `Question::Stats`.
         advancements: _,
-    } = sim;
+    } = sim.around;
 };
 
 /// The same for what's a player's own.
@@ -543,7 +540,7 @@ impl Teller {
             aurora: climate::aurora(sim.world.seed(), sim.time),
             animals: match roll {
                 Some(roll) => Shown::New(self.roll.news(roll, here, is_seen)),
-                None => Shown::Whole(sim.animals.all.iter().filter(|a| is_seen(a.pos)).cloned().collect()),
+                None => Shown::Whole(sim.entities.animals.iter().filter(|a| is_seen(a.pos)).cloned().collect()),
             },
             flocks: sim.animals.flocks.clone(),
             noises,
@@ -699,8 +696,9 @@ impl News {
         let before = seen.time;
         self.same.learn(seen);
         seen.entities.me.death = self.death.map_or(seen.entities.me.death, |new| new.0);
-        seen.world.time = seen.time;
-        seen.world.skies.learn(self.skies, seen.time);
+        let time = seen.time;
+        seen.world.time = time;
+        seen.world.skies.learn(self.skies, time);
         seen.world.cover.learn(self.cover);
         seen.drift_on(seen.time - before);
         if let Some((chest,)) = self.chest {
@@ -714,7 +712,7 @@ impl News {
             seen.entities.me.here = here;
         }
         (seen.world.told_current, seen.world.told_aurora) = (self.current, self.aurora);
-        (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals.all(), self.flocks, self.noises);
+        (seen.entities.animals, seen.animals.flocks, seen.noises) = (self.animals.all(), self.flocks, self.noises);
         seen.moved.learn(self.swung);
     }
 }

@@ -773,14 +773,14 @@ fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]>
     };
     sim.set_up_animals(&Progress::default()).expect("nobody cancels it");
     settle(&mut sim);
-    let birds: Vec<_> = sim.animals.all.iter().filter(|a| a.kind == kind).map(|a| a.pos.xz()).collect();
+    let birds: Vec<_> = sim.entities.animals.iter().filter(|a| a.kind == kind).map(|a| a.pos.xz()).collect();
     let near = |p: &Flat| birds.iter().filter(|b| b.distance(*p) < 60.0).count();
     if let Some(there) = birds.iter().copied().max_by_key(near) {
         sim.entities.me.player.pos = sim.world.prepare(there.x.floor() as i32, there.z.floor() as i32);
     }
     sim.time = time;
     settle(&mut sim);
-    let count = |kind| sim.animals.all.iter().filter(|a| a.kind == kind).count();
+    let count = |kind| sim.entities.animals.iter().filter(|a| a.kind == kind).count();
     println!("{kind:?}: {:?}", Kind::SONGBIRDS.map(|k| (k.name(), count(k))));
     record(library, &mut sim, 20.0, WOODS, |sim, tick| {
         let on = walks && (0..(WOODS / 3.0 / TICK) as i32).contains(&(tick - (10.0 / TICK) as i32));

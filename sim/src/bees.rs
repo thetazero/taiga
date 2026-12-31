@@ -351,7 +351,7 @@ impl Sim {
     /// Whom angry bees go for, and where that is: the closest that nothing solid is in the way to. They don't get into burrows
     /// and lodges, and don't follow anyone under water.
     fn closest_to_bees(&self, hive: Point) -> Option<(Victim, Point)> {
-        let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && !a.is_underground());
+        let animals = self.entities.animals.iter().enumerate().filter(|(_, a)| !a.is_dead() && !a.is_underground());
         let animals = animals.map(|(i, a)| (Victim::Animal(i), a.middle(), a.middle()));
         let players = self.those_up().map(|p| {
             // In bed, that's right over them, as the bed fills its cell.
@@ -426,7 +426,7 @@ impl Sim {
             if block.is_hive() {
                 // It comes down with its tree.
                 let count = hive.combs();
-                self.world.show_hive(p, self.world.left_without(p));
+                self.around.world.show_hive(p, self.around.world.left_without(p));
                 for (item, count) in out_of_combs(count).into_iter().filter(|given| given.1 > 0) {
                     self.drop_item(item, Batch { rot: 0.0, count }, hive.middle());
                 }
@@ -551,8 +551,10 @@ impl Sim {
     /// Bears far away ate for a step: nests that were found, on land that isn't loaded now, lose as big a share as the numbers
     /// there.
     pub(crate) fn rob_nests(&mut self) {
-        let Some(regions) = self.populations.regions() else { return };
-        for hive in self.hives.iter_mut().filter(|h| !h.is_built() && !self.world.chunks.is_loaded(&h.chunk())) {
+        let Some(regions) = self.around.populations.regions() else { return };
+        for hive in
+            self.around.hives.iter_mut().filter(|h| !h.is_built() && !self.around.world.chunks.is_loaded(&h.chunk()))
+        {
             hive.honey *= 1.0 - regions.robbed(hive.chunk());
         }
     }

@@ -76,7 +76,7 @@ impl Sim {
         let Some(engine) = self.engines.remove(&p) else { return };
         for rest in size.rest(engine.way).map(|d| p + d) {
             if self.world.at(rest) == Some(Block::EnginePart) {
-                self.world.set(rest, self.world.left_without(rest));
+                self.around.world.set(rest, self.around.world.left_without(rest));
             }
         }
     }
@@ -85,7 +85,7 @@ impl Sim {
     pub(crate) fn stoke(&mut self, p: IVec3, item: Item) -> bool {
         let Some(fuel) = item.engine_fuel() else { return false };
         let Some((at, size)) = self.engine_at(p) else { return false };
-        let Some(engine) = self.engines.get_mut(&at) else { return false };
+        let Some(engine) = self.around.engines.get_mut(&at) else { return false };
         if engine.fuel + fuel > size.holds() || !self.entities.me.inventory.take(item, 1) {
             return false;
         }
@@ -94,13 +94,13 @@ impl Sim {
     }
 
     pub(crate) fn tick_engines(&mut self) {
-        let world = &self.world;
-        self.engines.retain(|&p, _| world.at(p).is_none_or(|b| b.engine().is_some()));
+        let world = &self.around.world;
+        self.around.engines.retain(|&p, _| world.at(p).is_none_or(|b| b.engine().is_some()));
         self.engines.values_mut().for_each(|engine| engine.speed = 0.0);
         let mut heard = Vec::new();
-        for shaft in &self.shafts {
+        for shaft in &self.around.shafts {
             for p in shaft.cells() {
-                let Some(engine) = self.engines.get_mut(&p) else { continue };
+                let Some(engine) = self.around.engines.get_mut(&p) else { continue };
                 engine.speed = shaft.speed;
                 if engine.burns() && beats(shaft.turned(0.0), shaft.turned(1.0)) {
                     heard.push(p);
@@ -110,9 +110,9 @@ impl Sim {
         for p in heard {
             self.make_noise(Sound::Chuff, p.as_vec3() + Vec3::splat(0.5));
         }
-        for (&p, engine) in self.engines.iter_mut() {
+        for (&p, engine) in self.around.engines.iter_mut() {
             // Where it isn't loaded, nothing needs the work, and nobody knows how big it is.
-            if let Some(size) = self.world.at(p).and_then(Block::engine) {
+            if let Some(size) = self.around.world.at(p).and_then(Block::engine) {
                 engine.fuel = (engine.fuel - TICK * size.burns()).max(0.0);
             }
         }

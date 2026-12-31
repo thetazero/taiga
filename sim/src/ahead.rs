@@ -56,7 +56,7 @@ impl Ahead {
     fn strike(&mut self, sim: &Sim, victim: Victim, flew: Option<Vec3>) -> Option<Noise> {
         let at = match victim {
             Victim::Animal(i) => {
-                let animal = &sim.animals.all[i];
+                let animal = &sim.entities.animals[i];
                 self.struck.push(Struck { tag: animal.tag(), since: 0.0 });
                 animal.middle()
             }
@@ -75,8 +75,8 @@ impl Ahead {
 
     /// Before there's news.
     pub fn take_back(&mut self, sim: &mut Sim) {
-        let left = sim.drops.len().saturating_sub(std::mem::take(&mut self.shown));
-        sim.drops.truncate(left);
+        let left = sim.entities.drops.len().saturating_sub(std::mem::take(&mut self.shown));
+        sim.entities.drops.truncate(left);
     }
 
     /// After news of another tick, unless time stands still. The server has done as many actions as that by now.
@@ -113,10 +113,10 @@ impl Ahead {
         for struck in &self.struck {
             let is_it = |a: &&mut crate::Animal| a.tag() == struck.tag && struck.tag != 0;
             // As the server has it, it would have been later, and it would flash again.
-            sim.animals.all.iter_mut().filter(is_it).for_each(|a| a.since_hit = struck.since);
+            sim.entities.animals.iter_mut().filter(is_it).for_each(|a| a.since_hit = struck.since);
         }
         self.shown = self.flying.len();
-        sim.drops.extend(self.flying.iter().map(|(_, drop)| drop.clone()));
+        sim.entities.drops.extend(self.flying.iter().map(|(_, drop)| drop.clone()));
     }
 }
 

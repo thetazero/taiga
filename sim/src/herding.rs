@@ -193,15 +193,15 @@ impl Sim {
     /// Of a herd that has too many, those nearest to where the new one goes are that. The young stay with their mothers.
     fn split_herds(&mut self) {
         let mut counts: HashMap<u32, u32> = HashMap::default();
-        let its = self.animals.all.iter().filter(|a| a.keeps_to_herd());
+        let its = self.entities.animals.iter().filter(|a| a.keeps_to_herd());
         its.filter_map(|a| a.herd).for_each(|tag| *counts.entry(tag).or_default() += 1);
-        let Some(regions) = self.populations.regions_mut() else { return };
+        let Some(regions) = self.around.populations.regions_mut() else { return };
         let counts: Vec<_> = counts.into_iter().collect();
         for (tag, count) in counts {
             let Some(new) = regions.split_real(tag, count) else { continue };
             let Some(spot) = regions.herd_spot(new) else { continue };
             let is_its = |a: &&mut Animal| a.keeps_to_herd() && a.herd == Some(tag);
-            let mut its: Vec<_> = self.animals.all.iter_mut().filter(is_its).collect();
+            let mut its: Vec<_> = self.entities.animals.iter_mut().filter(is_its).collect();
             its.sort_by_rank(|a| a.pos.xz().distance(spot));
             its.iter_mut().take(count as usize / 2).for_each(|a| a.herd = Some(new));
             let herds: HashMap<_, _> =
@@ -215,22 +215,22 @@ impl Sim {
     /// Where each herd goes from where it is now.
     pub(crate) fn gather_herds(&mut self) {
         // Those that are aside are of some herd too.
-        if !self.animals.are_aside() {
+        if !self.entities.are_aside() {
             self.split_herds();
         }
         let mut herds: HashMap<u32, (Kind, Vec<Point>, usize)> = HashMap::default();
-        for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
+        for animal in self.entities.animals.iter().filter(|a| a.keeps_to_herd()) {
             if let Some(tag) = animal.herd {
                 let (_, all, rest) = herds.entry(tag).or_insert((animal.kind, Vec::new(), 0));
                 all.push(animal.pos);
                 *rest += usize::from(animal.asleep || animal.dozes || animal.fear > 0.0);
             }
         }
-        let spot = |tag| self.populations.regions().and_then(|regions| regions.herd_spot(tag));
-        let (mut before, ticks) = (std::mem::take(&mut self.animals.headways), self.ticks);
+        let spot = |tag| self.around.populations.regions().and_then(|regions| regions.herd_spot(tag));
+        let (mut before, ticks) = (std::mem::take(&mut self.around.animals.headways), self.ticks);
         let (mut gathered, mut headways) = (HashMap::default(), HashMap::default());
         // Until all are there again, it's as it was.
-        let waits = self.animals.are_aside();
+        let waits = self.entities.are_aside();
         let mut lost = Vec::new();
         for (tag, (kind, all, rest)) in herds {
             let Some(middle) = Point::middle_of(all.iter().copied()) else { continue };
@@ -291,21 +291,24 @@ impl Sim {
     /// A herd that leaves was held up for long, and gives up. Those of it that have no way off loaded land are stuck: they're a
     /// herd of their own from now on, which lives where it is and decides for itself. Returns whether any others go on.
     fn part_from_stuck(&mut self, tag: u32) -> bool {
-        let its = self.animals.all.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
+        let its = self.entities.animals.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
         let (tags, all): (Vec<_>, Vec<_>) = its.clone().map(|a| (a.tag, a.pos)).unzip();
         let Some(gait) = its.map(|a| Animal::at(a.kind, a.pos).gait()).next() else { return true };
         let (is_stuck, looked) = self.world.are_shut_in(&gait, &all);
         self.animals.looks.set(self.animals.looks.get() + looked);
         let stuck: HashMap<u32, Point> =
             tags.into_iter().zip(all).zip(is_stuck).filter(|one| one.1).map(|one| one.0).collect();
-        let goes_on =
-            self.animals.all.iter().any(|a| a.keeps_to_herd() && a.herd == Some(tag) && !stuck.contains_key(&a.tag));
+        let goes_on = self
+            .entities
+            .animals
+            .iter()
+            .any(|a| a.keeps_to_herd() && a.herd == Some(tag) && !stuck.contains_key(&a.tag));
         let Some(middle) = Point::middle_of(stuck.values().copied()) else { return true };
         let Some(regions) = self.populations.regions_mut() else { return true };
         let Some(new) = regions.settle(tag, stuck.len() as u32, goes_on, middle.xz()) else { return true };
-        let its = self.animals.all.iter_mut().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
+        let its = self.entities.animals.iter_mut().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
         its.filter(|a| stuck.contains_key(&a.tag)).for_each(|a| a.herd = Some(new));
-        self.animals.settled.insert(new, self.ticks);
+        self.around.animals.settled.insert(new, self.around.ticks);
         goes_on
     }
 
@@ -313,14 +316,14 @@ impl Sim {
     /// around here any longer, wherever they are: they walk off south.
     pub(crate) fn move_herds_on(&mut self) {
         // Those that are left wouldn't tell how the herd fares.
-        if self.animals.are_aside() {
+        if self.entities.are_aside() {
             return;
         }
         let ticks = self.ticks;
         let is_new = |since: u32| ticks.checked_sub(since).is_some_and(|t| (t as f32) < TRIES_AGAIN * crate::TICK_RATE);
         self.animals.settled.retain(|_, since| is_new(*since));
         let mut herds: HashMap<u32, Hunger> = HashMap::default();
-        for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
+        for animal in self.entities.animals.iter().filter(|a| a.keeps_to_herd()) {
             // Those that are stuck live where they are.
             if let Some(tag) = animal.herd.filter(|tag| !self.animals.settled.contains_key(tag)) {
                 let herd = herds.entry(tag).or_default();
@@ -340,7 +343,7 @@ impl Sim {
                 self.populations.move_on(tag, true);
             }
             // They look again where they get to.
-            self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
+            self.entities.animals.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
                 (a.finds_nothing, a.looked[Aim::Meal as usize], a.looked_for) = (false, 0, (0, 0));
             });
         }
@@ -349,8 +352,8 @@ impl Sim {
     /// A herd that's warned goes on to a spot away from the danger, once it has run far enough, unless it's on its way to
     /// one already.
     pub(crate) fn leave_danger(&mut self, alarm: &Alarm) {
-        let Some((tag, regions)) = alarm.herd.zip(self.populations.regions_mut()) else { return };
-        let (Some(herd), Some(last)) = (self.animals.herds.get(&tag), regions.herd_spot(tag)) else { return };
+        let Some((tag, regions)) = alarm.herd.zip(self.around.populations.regions_mut()) else { return };
+        let (Some(herd), Some(last)) = (self.around.animals.herds.get(&tag), regions.herd_spot(tag)) else { return };
         let (here, was_there, danger) = ((herd.middle.xz(), herd.room), herd.arrived, alarm.danger.xz());
         if is_safe(here, danger, last) {
             return;
@@ -472,19 +475,19 @@ mod tests {
     fn herd_in(radius: i32, apart: f32) -> Sim {
         let mut sim = crate::made::sim(1, radius);
         sim.animals.spawning = false;
-        sim.animals.all.clear();
+        sim.entities.animals.clear();
         for i in 0..5 {
             let at = sim.entities.me.player.pos + Vec3::new(20.0, 0.0, (i as f32 - 2.0) * apart);
             let pos = sim.world.place_to_stand(at).expect("it's a field");
             let mut deer = Animal::at(Kind::Deer, pos);
             (deer.herd, deer.food) = (Some(3), 1.0);
-            sim.animals.all.push(deer);
+            sim.entities.animals.push(deer);
         }
         sim
     }
 
     fn farthest(sim: &Sim) -> f32 {
-        let all = &sim.animals.all;
+        let all = &sim.entities.animals;
         let far = all.iter().flat_map(|a| all.iter().map(|b| a.pos.distance(b.pos)));
         far.fold(0.0, f32::max)
     }
@@ -493,7 +496,7 @@ mod tests {
     fn those_that_strayed_come_back_to_their_herd() {
         let mut sim = herd(8.0);
         assert!(farthest(&sim) > 30.0);
-        let herd = Gathering::of(5, sim.animals.all[2].pos, None);
+        let herd = Gathering::of(5, sim.entities.animals[2].pos, None);
         let together = (0..30 * crate::TICK_RATE as u32).any(|_| {
             sim.tick(&Input::default());
             farthest(&sim) < 2.0 * herd.room
@@ -504,11 +507,11 @@ mod tests {
     #[test]
     fn what_one_notices_scares_only_its_herd() {
         let mut sim = herd(3.0);
-        sim.animals.all[4].herd = None;
-        let alarm = sim.animals.all[0].warns(sim.entities.me.player.pos).unwrap();
-        let world = &sim.world;
-        sim.animals.all.iter_mut().for_each(|a| a.hear_alarm(world, &alarm));
-        let scared: Vec<_> = sim.animals.all.iter().map(|a| a.fear > 0.0).collect();
+        sim.entities.animals[4].herd = None;
+        let alarm = sim.entities.animals[0].warns(sim.entities.me.player.pos).unwrap();
+        let world = &sim.around.world;
+        sim.entities.animals.iter_mut().for_each(|a| a.hear_alarm(world, &alarm));
+        let scared: Vec<_> = sim.entities.animals.iter().map(|a| a.fear > 0.0).collect();
         assert_eq!(scared, [true, true, true, true, false]);
     }
 
@@ -528,7 +531,7 @@ mod tests {
         let spot = |sim: &Sim| sim.populations.regions().unwrap().herd_spot(tag).unwrap();
         let first = spot(&sim);
         let mut warned = |danger: Vec3| {
-            let deer = &sim.animals.all[0];
+            let deer = &sim.entities.animals[0];
             let alarm = deer.warns(deer.pos + danger).unwrap();
             sim.leave_danger(&alarm);
             assert!(spot(&sim).distance(alarm.danger.xz()) > SAFE);
@@ -552,8 +555,8 @@ mod tests {
         let to = sim.entities.me.player.pos + Vec3::X * east;
         let to = ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32);
         let tag = regions.add_real_herd(Kind::Deer, to, 5);
-        sim.animals.all.iter_mut().for_each(|a| a.herd = Some(tag));
-        sim.populations.set(regions, &sim.world.chunks);
+        sim.entities.animals.iter_mut().for_each(|a| a.herd = Some(tag));
+        sim.around.populations.set(regions, &sim.around.world.chunks);
         // Nobody's there to run from.
         sim.entities.me.player.pos.x -= 25.0;
         for _ in 0..(seconds * crate::TICK_RATE) as u32 {
@@ -566,7 +569,7 @@ mod tests {
     }
 
     fn of(sim: &Sim, tag: u32) -> Vec<Point> {
-        sim.animals.all.iter().filter(|a| a.herd == Some(tag)).map(|a| a.pos).collect()
+        sim.entities.animals.iter().filter(|a| a.herd == Some(tag)).map(|a| a.pos).collect()
     }
 
     #[test]
@@ -605,9 +608,14 @@ mod tests {
         let spot = |sim: &Sim| sim.populations.regions().unwrap().herd_spot(tag).unwrap();
         let first = spot(&sim);
         sim.gather_herds();
-        sim.animals.all.iter_mut().for_each(|a| a.finds_nothing = false);
+        sim.entities.animals.iter_mut().for_each(|a| a.finds_nothing = false);
         let mut hungry = |count: usize| {
-            sim.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).take(count).for_each(|a| a.finds_nothing = true);
+            sim.entities
+                .animals
+                .iter_mut()
+                .filter(|a| a.herd == Some(tag))
+                .take(count)
+                .for_each(|a| a.finds_nothing = true);
             sim.move_herds_on();
             spot(&sim) != first
         };
@@ -627,7 +635,7 @@ mod tests {
                 )
             };
             let (region, spot) = is(&sim);
-            sim.animals.all.iter_mut().for_each(|a| (a.food, a.finds_nothing) = (food, true));
+            sim.entities.animals.iter_mut().for_each(|a| (a.food, a.finds_nothing) = (food, true));
             sim.move_herds_on();
             let (next, to) = is(&sim);
             assert_ne!(to, spot);
@@ -645,15 +653,15 @@ mod tests {
             while !sim.world.is_settled() {
                 sim.stream();
             }
-            (1..).zip(&mut sim.animals.all).for_each(|(i, a)| a.tag = i);
+            (1..).zip(&mut sim.entities.animals).for_each(|(i, a)| a.tag = i);
             for i in 0..stuck {
-                let foot = sim.animals.all[i].pos.floor().as_ivec3();
+                let foot = sim.entities.animals[i].pos.floor().as_ivec3();
                 (0..12).for_each(|y| sim.world.set(foot + IVec3::Y * y, Block::Stone));
-                sim.animals.all[i].pos += Vec3::Y * 12.0;
+                sim.entities.animals[i].pos += Vec3::Y * 12.0;
             }
             let goes_on = sim.part_from_stuck(tag);
             // However hungry they are, they aren't sent off again at once.
-            sim.animals.all.iter_mut().for_each(|a| (a.food, a.finds_nothing) = (0.1, true));
+            sim.entities.animals.iter_mut().for_each(|a| (a.food, a.finds_nothing) = (0.1, true));
             sim.move_herds_on();
             let herds = &sim.populations.regions().unwrap().herds;
             let parts = herds.iter().map(|h| (of(&sim, h.tag).len(), sim.is_leaving(h.tag)));
@@ -674,17 +682,17 @@ mod tests {
                 sim.entities.me.player.pos.z.floor() as i32,
             );
             let tag = regions.add_real_herd(Kind::Deer, here, count as u32);
-            sim.populations.set(regions, &sim.world.chunks);
-            sim.animals.all[0].herd = Some(tag);
-            sim.animals.all[0].life.id = 1;
-            let deer = sim.animals.all[0].clone();
-            sim.animals.all = vec![deer; count];
+            sim.around.populations.set(regions, &sim.around.world.chunks);
+            sim.entities.animals[0].herd = Some(tag);
+            sim.entities.animals[0].life.id = 1;
+            let deer = sim.entities.animals[0].clone();
+            sim.entities.animals = vec![deer; count];
             // The last is a young one, of the first.
-            sim.animals.all[1..].iter_mut().for_each(|a| a.life.id = 0);
-            let young = &mut sim.animals.all[count - 1];
+            sim.entities.animals[1..].iter_mut().for_each(|a| a.life.id = 0);
+            let young = &mut sim.entities.animals[count - 1];
             (young.life.age, young.life.mother) = (0.0, 1);
             sim.gather_herds();
-            assert_eq!(sim.animals.all[count - 1].herd, sim.animals.all[0].herd);
+            assert_eq!(sim.entities.animals[count - 1].herd, sim.entities.animals[0].herd);
             let regions = sim.populations.regions().unwrap();
             let all: Vec<_> = regions.herds.iter().map(|h| (of(&sim, h.tag).len(), h.spot)).collect();
             all

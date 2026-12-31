@@ -20,7 +20,7 @@ fn at_hive(time: f64, honey: f32) -> (Sim, IVec3) {
     sim.time = time;
     let mut sim = load(&sim.save(), 2).unwrap();
     (sim.animals.spawning, sim.collapses) = (false, false);
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     wait(&mut sim, 3.0);
     let feet = sim.entities.me.player.pos.floor().as_ivec3();
     let trunk = feet - IVec3::Z * 3;
@@ -119,7 +119,7 @@ fn a_nest_comes_down_with_its_tree() {
     wait(&mut sim, 1.1);
     assert!(sim.hives[0].gone && sim.world.at(p) == Some(Block::Air));
     assert_eq!(sim.hives[0].honey, 0.0, "or it would be there again if bees come back");
-    let dropped = |item: Item| sim.drops.iter().any(|d| d.item == item && d.batch.count == 2);
+    let dropped = |item: Item| sim.entities.drops.iter().any(|d| d.item == item && d.batch.count == 2);
     assert!(dropped(Item::Honey) && dropped(Item::Wax));
 }
 
@@ -150,7 +150,7 @@ fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
     sim.time = time;
     let mut sim = load(&sim.save(), 2).unwrap();
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     // In the middle of a chunk, so that all land in reach of the hive is loaded.
     let middle = |v: i32| v.div_euclid(SIZE) * SIZE + SIZE / 2;
     let start = sim.entities.me.player.pos.floor().as_ivec3();

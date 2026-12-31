@@ -411,7 +411,7 @@ fn stays_as_it_is(from: (i32, i32)) {
     sim.world.waits = true;
     sim.time = 1.5 * DAY;
     sim.animals.spawning = false;
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     sim.entities.me.player.pos = sim.world.prepare(x, z);
     common::settle(&mut sim);
     let run = |sim: &mut Sim, seconds: u32| {

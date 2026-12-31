@@ -250,6 +250,7 @@ impl Sim {
 
     /// `is_put` is whether the block there is.
     fn put_things(&mut self, from: Self, spot: &Spot, is_put: impl Fn(IVec3) -> bool) {
+        let Self { entities, around: from } = from;
         let to = |p: IVec3| is_put(p).then(|| spot.cell(p));
         self.fires.extend(from.fires.into_iter().filter_map(|(p, fuel)| Some((to(p)?, fuel))));
         self.torches.extend(from.torches.into_iter().filter_map(|(p, torch)| Some((to(p)?, torch))));
@@ -274,14 +275,14 @@ impl Sim {
             self.animals.ecology.nests.push(Nest { mother: 0, pos, place: Some(p), shown: false, ..nest });
         }
 
-        for drop in from.drops {
+        for drop in entities.drops {
             let mut new = Drop::at(drop.item, drop.batch, spot.place(drop.pos));
             new.worn = drop.worn;
-            self.drops.push(new);
+            self.entities.drops.push(new);
         }
-        for sled in from.sleds {
+        for sled in entities.sleds {
             let Sled { entity, crates, seat, kind, links, motor, .. } = sled;
-            self.sleds.push(Sled {
+            self.entities.sleds.push(Sled {
                 crates,
                 seat,
                 kind,
@@ -290,20 +291,24 @@ impl Sim {
                 ..Sled::at(spot.place(entity.pos), spot.yaw(entity.yaw))
             });
         }
-        for boat in from.boats {
+        for boat in entities.boats {
             let Boat { entity, sections, water, .. } = boat;
-            self.boats.push(Boat { sections, water, ..Boat::at(spot.place(entity.pos), spot.yaw(entity.yaw)) });
+            self.entities.boats.push(Boat {
+                sections,
+                water,
+                ..Boat::at(spot.place(entity.pos), spot.yaw(entity.yaw))
+            });
         }
-        for animal in from.animals.all {
+        for animal in entities.animals {
             let mut new = Animal::at(animal.kind, spot.place(animal.pos));
             (new.food, new.health, new.yaw) = (animal.food, animal.health, spot.yaw(animal.yaw));
             // What its young know it by may be another's here.
             new.life = Life { id: 0, mother: 0, ..animal.life };
             if let Some(name) = from.names.get(&animal.life.id) {
-                self.names.insert(self.animals.ecology.name(&mut new.life), name.clone());
+                self.around.names.insert(self.around.animals.ecology.name(&mut new.life), name.clone());
             }
             new.bed = animal.bed.and_then(to);
-            self.animals.all.push(new);
+            self.entities.animals.push(new);
         }
         self.keep_loaded();
     }
@@ -349,7 +354,7 @@ impl Sim {
         let head = IVec3::new(settle(head.x), head.y, settle(head.z));
         // One that was there before isn't this one.
         self.lose_beds();
-        let person = self.entities.me.all_mut().chain(&mut self.away).find(|p| p.id == id);
+        let person = self.entities.me.all_mut().chain(&mut self.around.away).find(|p| p.id == id);
         person.ok_or("they never played here")?.bed = Some(head);
         Ok(())
     }
@@ -414,15 +419,15 @@ mod tests {
         }
         assert!(sim.lay_on_table(floor + IVec3::new(4, 1, 3), 1, Item::Rock, Batch { rot: 0.0, count: 1 }, 0));
         sim.entities.me.bed = Some(floor + IVec3::new(2, 1, 1));
-        sim.drops.push(Drop::at(
+        sim.entities.drops.push(Drop::at(
             Item::Stick,
             Batch { rot: 0.0, count: 3 },
             floor.as_vec3() + Vec3::new(3.25, 1.0, 2.5),
         ));
         let mut goose = Animal::at(crate::animals::Kind::Goose, floor.as_vec3() + Vec3::new(3.5, 1.0, 2.5));
         goose.life.tame = true;
-        sim.animals.all.push(goose);
-        sim.give_name(sim.animals.all.len() - 1, "Ada");
+        sim.entities.animals.push(goose);
+        sim.give_name(sim.entities.animals.len() - 1, "Ada");
         sim.entities.me.player = Player::at(floor.as_vec3() + Vec3::new(3.5, 1.0, 2.5));
         (sim, floor)
     }
@@ -467,7 +472,7 @@ mod tests {
             let grown = crate::crops::grown(crate::Sown::Barley, 700.0, 0.0);
             assert_eq!((at(4, 1, 1), new.crops[&to(4, 1, 1)].growth), (Block::Barley2, grown));
             assert_eq!(at(3, 1, 1), crate::Berry::Raspberry.bush(crate::Bush::Bare));
-            assert!(same(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));
+            assert!(same(new.entities.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));
         }
     }
 

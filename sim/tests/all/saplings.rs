@@ -124,7 +124,7 @@ fn a_clearing_grows_back() {
     // Nothing that grew falls apart, and all of it is saved.
     let saved = common::load(&grown.save(), RADIUS).unwrap();
     tick(&mut grown, 600, &Input::default());
-    assert!(grown.falling_blocks.is_empty() && logs(&grown) == after);
+    assert!(grown.entities.falling_blocks.is_empty() && logs(&grown) == after);
     for (x, z) in (-8..=8).flat_map(|dx| (-8..=8).map(move |dz| (x + dx, z + dz))) {
         for y in sim.world.land.ground(x, z)..120 {
             let [a, b] = [&grown, &saved].map(|s| s.world.block(x, y, z).unwrap());
@@ -259,7 +259,7 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
     let g = ground(&sim, 6, 0);
     for (sapling, stage) in SAPLINGS.into_iter().flat_map(|s| [(s, Stage::Young), (s, Stage::Full)]) {
         sim.entities.me.player.pos = (g + IVec3::new(-8, 1, 0)).as_vec3().into();
-        sim.drops.clear();
+        sim.entities.drops.clear();
         tick(&mut sim, 1, &Input::default());
         assert!(sim.grow_at(g, sapling, stage), "{sapling:?} {stage:?}");
         let log = sim.world.at(g + IVec3::Y).unwrap();
@@ -275,7 +275,7 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
             sim.entities.me.player.pos = Vec3::new(g.x as f32 - 1.5, y, g.z as f32 + 0.5).into();
             (sim.entities.me.player.pitch, sim.entities.me.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
             tick(&mut sim, 1, &Input { dig: true, walk: Vec2::ZERO, ..Default::default() });
-            if sim.falling_blocks.iter().any(|f| f.block.is_log()) {
+            if sim.entities.falling_blocks.iter().any(|f| f.block.is_log()) {
                 break;
             }
             assert!(i < 1499, "{sapling:?} {stage:?}");
@@ -285,7 +285,8 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
         assert!((3..20).all(|y| !sim.world.at(g + IVec3::Y * y).unwrap().is_log()));
         sim.world.set(g + IVec3::Y, Block::Air);
         sim.world.set(g + IVec3::Y * 2, Block::Air);
-        let count = sim.drops.iter().filter(|d| d.item == Item::Block(log)).map(|d| d.batch.count).sum::<u32>();
+        let count =
+            sim.entities.drops.iter().filter(|d| d.item == Item::Block(log)).map(|d| d.batch.count).sum::<u32>();
         assert!(count + sim.entities.me.inventory.count(Item::Block(log)) >= 2, "{sapling:?} {stage:?}");
     }
 }

@@ -164,7 +164,7 @@ impl Sim {
             if self.world.at(p + on).is_none_or(Block::holds_ladder) {
                 continue;
             }
-            self.world.set(p, self.world.left_without(p));
+            self.around.world.set(p, self.around.world.left_without(p));
             self.block_noise(Sound::Break, block, p);
             self.drop_item(Item::Block(block.as_carried()), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
         }

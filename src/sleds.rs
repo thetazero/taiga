@@ -30,7 +30,7 @@ const HELD: f32 = 0.9;
 /// `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
-    for sled in &sim.sleds {
+    for sled in &sim.entities.sleds {
         let pos = sled.drawn(t).0;
         if pos.distance(eye) > SEEN {
             continue;
@@ -67,7 +67,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
                 Puller::Animal(id) => {
                     let i = before;
                     before += 1;
-                    let Some(animal) = sim.animals.all.iter().find(|a| a.life.id == *id && !a.is_dead()) else {
+                    let Some(animal) = sim.entities.animals.iter().find(|a| a.life.id == *id && !a.is_dead()) else {
                         continue;
                     };
                     let straps = animals::strap(sim, animal, t).map(|to| Point::from(to).near(pos));

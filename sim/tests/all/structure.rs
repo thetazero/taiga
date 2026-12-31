@@ -47,7 +47,7 @@ fn count(sim: &Sim, middle: IVec3, block: Block, ys: std::ops::Range<i32>) -> us
 
 /// How many of a block lie around as items.
 fn dropped(sim: &Sim, block: Block) -> u32 {
-    sim.drops.iter().filter(|d| d.item == Item::Block(block)).map(|d| d.batch.count).sum()
+    sim.entities.drops.iter().filter(|d| d.item == Item::Block(block)).map(|d| d.batch.count).sum()
 }
 
 /// A roof as wide as it reaches from both sides stays, with any snow.
@@ -74,7 +74,7 @@ fn roofs_lose(roofs: &[(i32, usize)]) {
         assert_eq!(sim.creaks.is_empty(), lost == 0);
         run(&mut sim, 5);
         assert_eq!(before - count(&sim, middle, Block::Planks, 3..4), lost, "{wide}");
-        assert!(sim.creaks.is_empty() && sim.falling_blocks.is_empty(), "the rest holds");
+        assert!(sim.creaks.is_empty() && sim.entities.falling_blocks.is_empty(), "the rest holds");
         assert_eq!(dropped(&sim, Block::Planks), lost as u32, "it can be picked up");
     }
 }
@@ -88,7 +88,7 @@ fn dig(ground: Block, wide: i32) -> usize {
     }
     let room = count(&sim, floor, Block::Air, 3..9);
     run(&mut sim, 12);
-    assert!(sim.creaks.is_empty() && sim.falling_blocks.is_empty(), "{ground:?} {wide}");
+    assert!(sim.creaks.is_empty() && sim.entities.falling_blocks.is_empty(), "{ground:?} {wide}");
     assert_eq!(count(&sim, middle, Block::Air, -2..0), 0, "it doesn't get to the surface");
     count(&sim, floor, Block::Air, 3..9) - room
 }
@@ -116,7 +116,7 @@ fn what_nothing_holds_falls_at_once() {
     run(&mut sim, 3);
     assert_eq!(count(&sim, middle, Block::Stone, 0..6), 0);
     assert_eq!(dropped(&sim, Block::Stone), 25);
-    assert!(sim.falling_blocks.is_empty());
+    assert!(sim.entities.falling_blocks.is_empty());
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn trees_fall_when_dug_out() {
     for _ in 0..30 {
         sim.tick(&Input::default());
     }
-    assert!(sim.falling_blocks.iter().any(|f| f.block.is_log()));
+    assert!(sim.entities.falling_blocks.iter().any(|f| f.block.is_log()));
     assert_eq!(sim.world.at(foot), Some(Block::Air));
 }
 
@@ -189,7 +189,7 @@ fn whatever_is_solid_stops_what_falls() {
         while dropped(&sim, Block::Stone) == 0 {
             sim.tick(&Input::default());
             let is_over = |f: &FallingBlock| f.block != Block::Stone || f.pos.y > middle.y as f32 + 2.0;
-            assert!(sim.falling_blocks.iter().all(is_over), "{floor:?}");
+            assert!(sim.entities.falling_blocks.iter().all(is_over), "{floor:?}");
         }
         assert_eq!(sim.world.at(middle + IVec3::Y * 2), Some(floor));
     }
@@ -202,7 +202,7 @@ fn what_falls_goes_through_snow() {
         sim.world.set(middle, snow);
         sim.world.set(middle + IVec3::Y * 9, Block::Stone);
         run(&mut sim, 4);
-        assert!(sim.falling_blocks.is_empty(), "{snow:?}");
+        assert!(sim.entities.falling_blocks.is_empty(), "{snow:?}");
         assert_eq!((sim.world.at(middle), dropped(&sim, Block::Stone)), (Some(snow), 1), "{snow:?}");
     }
 }
@@ -216,12 +216,12 @@ fn falling_blocks_hurt_animals() {
             sim.world.set(middle + IVec3::new(x, y, z), Block::Dirt);
         }
     }
-    sim.animals.all.push(Animal::at(Kind::Bear, middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
+    sim.entities.animals.push(Animal::at(Kind::Bear, middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
     sim.world.set(middle + IVec3::Y * 5, Block::Stone);
     for _ in 0..180 {
         sim.tick(&Input::default());
     }
-    let lost = Kind::Bear.health() - sim.animals.all[0].health;
+    let lost = Kind::Bear.health() - sim.entities.animals[0].health;
     assert!((1.0..5.0).contains(&lost), "once: {lost}");
 }
 
@@ -230,19 +230,19 @@ fn animals_do_not_blame_the_player_for_what_falls_on_them() {
     for kind in [Kind::Bear, Kind::Wolf] {
         let (mut sim, middle) = flat(Block::Dirt);
         sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.1, 18.5));
-        sim.animals.all.push(Animal::at(kind, middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
-        sim.animals.all[0].food = 1.0;
+        sim.entities.animals.push(Animal::at(kind, middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
+        sim.entities.animals[0].food = 1.0;
         let walls = [(-1, 0), (1, 0), (0, -1), (0, 1)].map(|(x, z)| middle + IVec3::new(x, 0, z));
         let walls: Vec<_> = walls.into_iter().flat_map(|p| [p, p + IVec3::Y]).collect();
         walls.iter().for_each(|&p| sim.world.set(p, Block::Dirt));
         sim.world.set(middle + IVec3::Y * 5, Block::Planks);
         for _ in 0..180 {
             sim.tick(&Input::default());
-            if sim.animals.all[0].health < kind.health() {
+            if sim.entities.animals[0].health < kind.health() {
                 break;
             }
         }
-        assert!(sim.animals.all[0].health < kind.health());
+        assert!(sim.entities.animals[0].health < kind.health());
         // Now it could get at them.
         walls.iter().for_each(|&p| sim.world.set(p, Block::Air));
         run(&mut sim, 15);

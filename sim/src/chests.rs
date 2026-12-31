@@ -105,7 +105,7 @@ impl Sim {
     pub(crate) fn look_in(&self, open: OpenChest) -> Option<&Chest> {
         match open {
             OpenChest::At(p) => self.chests.get(&p),
-            OpenChest::On(i, n) => self.sleds.get(i)?.crates.get(n)?.as_ref()?.chest.as_deref(),
+            OpenChest::On(i, n) => self.entities.sleds.get(i)?.crates.get(n)?.as_ref()?.chest.as_deref(),
         }
     }
 
@@ -113,14 +113,14 @@ impl Sim {
     pub fn open_chest_block(&self) -> Option<Block> {
         match self.entities.me.open_chest? {
             OpenChest::At(p) => self.world.at(p),
-            OpenChest::On(i, n) => Some(self.sleds.get(i)?.crates.get(n)?.as_ref()?.block()),
+            OpenChest::On(i, n) => Some(self.entities.sleds.get(i)?.crates.get(n)?.as_ref()?.block()),
         }
     }
 
     /// The same, if it's on a sled.
     pub(crate) fn chest_on(&mut self, open: OpenChest) -> Option<&mut Chest> {
         let OpenChest::On(i, n) = open else { return None };
-        self.sleds.get_mut(i)?.crates.get_mut(n)?.as_mut()?.chest.as_deref_mut()
+        self.entities.sleds.get_mut(i)?.crates.get_mut(n)?.as_mut()?.chest.as_deref_mut()
     }
 
     /// Put what's in a chest that nobody has opened yet into it, if this is one. From then on, it's an iron-bound chest like any
@@ -151,7 +151,7 @@ impl Sim {
                 self.world.at(p).is_some_and(|b| b.is_chest()).then(|| Point::from(p.as_vec3() + 0.5))
             }
             Some(open @ OpenChest::On(i, n)) => {
-                self.look_in(open).map(|_| self.sleds[i].crate_place(n) + Vec3::Y * 0.5)
+                self.look_in(open).map(|_| self.entities.sleds[i].crate_place(n) + Vec3::Y * 0.5)
             }
         };
         let is_near = at.is_some_and(|at| self.entities.me.player.eye(1.0).distance(at) < CLOSES);
@@ -163,9 +163,9 @@ impl Sim {
     pub(crate) fn spoil_chests(&mut self, dt: f32) {
         let weather = self.weather();
         let fires: Vec<_> = self.all_fires().filter(Fire::is_big).collect();
-        let world = &self.world;
+        let world = &self.around.world;
         let mut spilled = Vec::new();
-        self.chests.retain(|&p, chest| {
+        self.around.chests.retain(|&p, chest| {
             let block = world.at(p);
             chest.items.spoil(temperature(&mut chest.room, p, None, world, &fires, &weather), dt);
             // There may be no slot for what has gone bad.
@@ -245,6 +245,6 @@ mod tests {
     fn what_is_in_an_old_chest_falls_out_of_it_if_it_breaks() {
         let mut sim = with_an_old_chest();
         sim.spill(AT);
-        assert!(sim.drops.iter().any(|drop| drop.item == Item::WeakPotion));
+        assert!(sim.entities.drops.iter().any(|drop| drop.item == Item::WeakPotion));
     }
 }

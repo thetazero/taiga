@@ -69,13 +69,13 @@ impl Sim {
                 return;
             }
         }
-        self.drops.push(drop);
+        self.entities.drops.push(drop);
     }
 
     pub(crate) fn tick_flying(&mut self) {
-        let mut drops = std::mem::take(&mut self.drops);
+        let mut drops = std::mem::take(&mut self.entities.drops);
         drops.retain_mut(|drop| !drop.flying || self.fly(drop, 0));
-        self.drops = drops;
+        self.entities.drops = drops;
     }
 
     /// Move for a tick, past where everyone was so many ticks `ago`. Returns whether it's still whole.

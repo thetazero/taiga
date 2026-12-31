@@ -284,7 +284,7 @@ mod tests {
         let mut moose = crate::Animal::at(crate::animals::Kind::Moose, sim.entities.me.player.pos + Vec3::X * 2.0);
         moose.tag = 7;
         sim.entities.me.player.look_at(moose.middle());
-        sim.animals.all = vec![moose];
+        sim.entities.animals = vec![moose];
         for _ in 0..3 {
             hold(&mut sim, &Input { dig: true, ..HOLDS }, 2.0 * TICK);
             assert!(sim.entities.me.hands.arm.hits());
@@ -304,7 +304,7 @@ mod tests {
         hold(&mut sim, &Input { dig: true, ..HOLDS }, 0.5);
         assert!(sim.entities.me.hands.takes_aim() && !sim.is_guarding());
         hold(&mut sim, &HOLDS, TICK);
-        assert!(sim.entities.me.inventory.count(Item::Spear) == 0 && sim.drops.iter().any(|drop| drop.flying));
+        assert!(sim.entities.me.inventory.count(Item::Spear) == 0 && sim.entities.drops.iter().any(|drop| drop.flying));
         // But pressing it keeps them from throwing.
         let mut sim = holding(Some(Item::Spear), Some(Item::Shield));
         hold(&mut sim, &Input { dig: true, ..REST }, 0.5);
@@ -319,7 +319,7 @@ mod tests {
             let mut wolf = crate::Animal::at(crate::animals::Kind::Wolf, sim.entities.me.player.pos + Vec3::X * 2.0);
             (wolf.tag, wolf.life.tame) = (7, true);
             sim.entities.me.player.look_at(wolf.middle());
-            sim.animals.all = vec![wolf];
+            sim.entities.animals = vec![wolf];
             sim.to_name().is_some()
         };
         assert_eq!([None, Some(Item::Shield)].map(names), [true, false]);

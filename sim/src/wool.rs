@@ -42,12 +42,12 @@ impl Sim {
     /// The animal that's looked at, if it's one to shear and shears are in hand.
     pub(crate) fn to_shear(&self) -> Option<usize> {
         self.entities.me.inventory.held().filter(|item| *item == Item::Shears)?;
-        self.animal_in_reach().filter(|&i| self.animals.all[i].is_sheared())
+        self.animal_in_reach().filter(|&i| self.entities.animals[i].is_sheared())
     }
 
     /// Shear one to the skin, if that gives any wool. What isn't a whole piece is lost.
     pub(crate) fn shear(&mut self, i: usize) {
-        let animal = &mut self.animals.all[i];
+        let animal = &mut self.entities.animals[i];
         let (wool, at) = (animal.wool(), animal.middle());
         if wool == 0 {
             return;

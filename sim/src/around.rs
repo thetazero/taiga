@@ -102,7 +102,7 @@ fn lived_in() -> (Sim, IVec3) {
     sim.fires.insert(home + IVec3::X, 3000.0);
     sim.world.set(home + IVec3::Z, Block::Chest);
     sim.chests.insert(home + IVec3::Z, filled());
-    sim.sleds.push(crate::Sled::at(home.as_vec3() + Vec3::new(0.5, 0.0, 3.5), 0.0));
+    sim.entities.sleds.push(crate::Sled::at(home.as_vec3() + Vec3::new(0.5, 0.0, 3.5), 0.0));
     (sim, home)
 }
 
@@ -122,8 +122,8 @@ fn assert_is_home(sim: &Sim, home: IVec3) {
     assert!(sim.fires.contains_key(&(home + IVec3::X)), "{:?}", sim.fires);
     assert_eq!(sim.world.at(home + IVec3::Z), Some(Block::Chest));
     assert_eq!(sim.chests.get(&(home + IVec3::Z)).map(|c| &c.items), Some(&filled().items));
-    assert!(sim.sleds[0].pos.distance(sim.entities.me.player.pos) < 20.0);
-    assert_eq!((sim.chests.len(), sim.fires.len(), sim.sleds.len()), (1, 1, 1));
+    assert!(sim.entities.sleds[0].pos.distance(sim.entities.me.player.pos) < 20.0);
+    assert_eq!((sim.chests.len(), sim.fires.len(), sim.entities.sleds.len()), (1, 1, 1));
 }
 
 #[test]

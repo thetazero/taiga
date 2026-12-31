@@ -234,7 +234,7 @@ fn a_chopped_tree_comes_down_but_for_its_stump() {
     // Some hang on to the next tree.
     assert!(leaves(&sim) * 2 < before, "{} of {before}", leaves(&sim));
     let item = Item::Block(Block::ThinBirchLog);
-    let count = sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+    let count = sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
     assert_eq!(count + sim.entities.me.inventory.count(item), logs);
 }
 

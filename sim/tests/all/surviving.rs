@@ -791,7 +791,8 @@ fn doors_are_two_blocks_high() {
     }
     assert_eq!(door(&sim), [Block::Air; 2]);
     wait(&mut sim, 2.0);
-    let lying: u32 = sim.drops.iter().filter(|d| d.item == Item::Block(Block::Door)).map(|d| d.batch.count).sum();
+    let lying: u32 =
+        sim.entities.drops.iter().filter(|d| d.item == Item::Block(Block::Door)).map(|d| d.batch.count).sum();
     assert_eq!(sim.entities.me.inventory.count(Item::Block(Block::Door)) + lying, 1);
 }
 

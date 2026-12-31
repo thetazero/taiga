@@ -148,9 +148,9 @@ mod tests {
             let mut wolf = Animal::at(Kind::Wolf, sim.entities.me.player.pos + Vec3::X * far);
             (wolf.food, wolf.life.hearts, wolf.life.tame) = (0.95, hearts, tame);
             sim.animals.spawning = false;
-            sim.animals.all = vec![wolf];
+            sim.entities.animals = vec![wolf];
             (0..4).for_each(|_| sim.tick_animals());
-            assert_eq!(sim.animals.all[0].foe.is_some(), charges, "{hearts} hearts, tame: {tame}, {far} off");
+            assert_eq!(sim.entities.animals[0].foe.is_some(), charges, "{hearts} hearts, tame: {tame}, {far} off");
         }
     }
 
@@ -160,9 +160,9 @@ mod tests {
         let mut sim = made::sim(1, 1);
         let mut moose = Animal::at(Kind::Moose, sim.entities.me.player.pos);
         moose.life.hearts = 3.0;
-        sim.animals.all = vec![moose];
+        sim.entities.animals = vec![moose];
         sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X));
-        let life = sim.animals.all[0].life;
+        let life = sim.entities.animals[0].life;
         assert_eq!((life.hearts, life.is_kept()), (0.0, false));
     }
 

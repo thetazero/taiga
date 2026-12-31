@@ -422,7 +422,7 @@ impl Sim {
         if shoots && !self.world.is_webbed(&body) && is_clear(&self.world, from, middle) {
             spider.crawl.until_web = self.animals.random.between(WEBS.0, WEBS.1);
             let by = Biter::of(spider, 0.0);
-            self.bolts.push(Bolt::new(Thrown::Web, from, throw(middle - from), 0.3, by));
+            self.entities.bolts.push(Bolt::new(Thrown::Web, from, throw(middle - from), 0.3, by));
             self.make_noise(Sound::Throw, from);
         }
         false
@@ -456,13 +456,13 @@ impl Sim {
         if spider.crawl.way.is_empty() && spider.until_turn <= 0.0 {
             let here = spider.cell();
             let is_away = spider.middle().distance(home.as_vec3() + 0.5) > STRAYS;
-            let random = &mut self.animals.random;
+            let random = &mut self.around.animals.random;
             spider.until_turn = random.between(RESTS.0, RESTS.1);
             spider.crawl.way = if is_away {
                 self.world.crawlway(here, home, false, &PlaceSet::default())
             } else {
                 let steps = random.between(2.0, 7.0) as usize;
-                let way = self.world.stray(here, steps, random);
+                let way = self.around.world.stray(here, steps, random);
                 way.into_iter().take_while(|p| (p - home).as_vec3().length() < STRAYS).collect()
             };
         }
@@ -489,10 +489,10 @@ impl Sim {
 
     /// The same as `cave_comes` for a spider.
     pub(crate) fn spider_comes(&mut self, new: &Animal, floor: IVec3) -> Option<Animal> {
-        let random = &mut self.animals.random;
+        let random = &mut self.around.animals.random;
         let steps = random.between(0.0, 14.0) as usize;
-        let open = Some(floor).filter(|&p| self.world.toll(p, false).is_some())?;
-        let at = self.world.stray(open, steps, random).pop().unwrap_or(open);
+        let open = Some(floor).filter(|&p| self.around.world.toll(p, false).is_some())?;
+        let at = self.around.world.stray(open, steps, random).pop().unwrap_or(open);
         let middle = Point::from(at.as_vec3() + 0.5);
         if self.would_see(middle) {
             return None;
@@ -621,11 +621,11 @@ mod tests {
             sim.world.set(at, Block::Web);
         }
         let prey = Animal::at(kind, at.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
-        sim.animals.all = vec![spider, prey];
+        sim.entities.animals = vec![spider, prey];
         (0..15 * 60).any(|_| {
             (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
             sim.tick(&Input::default());
-            let spider = &sim.animals.all[0];
+            let spider = &sim.entities.animals[0];
             assert!(!spider.is_roused(), "its own meal roused it");
             spider.food > food
         })
@@ -685,7 +685,7 @@ mod tests {
             sim.entities.me.player.velocity = Vec3::ZERO;
             let from = sim.entities.me.player.pos;
             let input = Input { walk: glam::Vec2::Y, jump: true, ..Default::default() };
-            (0..30).for_each(|_| sim.entities.me.player.tick(&sim.world, &input));
+            (0..30).for_each(|_| sim.entities.me.player.tick(&sim.around.world, &input));
             sim.entities.me.player.pos.distance(from)
         };
         assert!(goes(&mut sim) > 1.5);

@@ -72,11 +72,11 @@ fn what_is_thrown_stays_there_and_what_is_carried_is_felt() {
     assert_eq!(sim.entities.me.inventory.count(LOG), 2);
     walk(&mut sim, Vec2::ZERO, 4.0);
     assert_eq!(sim.entities.me.inventory.count(LOG), 2, "it isn't picked up again from here");
-    let far = (sim.drops[0].pos - sim.entities.me.player.pos).with_y(0.0).length();
+    let far = (sim.entities.drops[0].pos - sim.entities.me.player.pos).with_y(0.0).length();
     assert!((4.5..6.5).contains(&far), "it lies {far} blocks away");
     sim.throw(true);
     assert_eq!(sim.entities.me.inventory.count(LOG), 0);
-    assert_eq!(sim.drops.iter().map(|d| d.batch.count).sum::<u32>(), 3);
+    assert_eq!(sim.entities.drops.iter().map(|d| d.batch.count).sum::<u32>(), 3);
     walk(&mut sim, Vec2::ZERO, 2.5);
     walk(&mut sim, Vec2::Y, 2.5);
     assert_eq!(sim.entities.me.inventory.count(LOG), 3);

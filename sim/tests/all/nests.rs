@@ -42,7 +42,7 @@ fn at_nest(kind: Kind, eggs: usize) -> (Sim, IVec3) {
     sim.time = THAWED;
     let mut sim = load(&sim.save(), 5).unwrap();
     sim.animals.spawning = false;
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     common::settle(&mut sim);
     let near = sim.entities.me.player.pos.xz() + Vec2::new(30.0, 0.0);
     sim.animals.ecology.nests = vec![nest(kind, near, eggs)];
@@ -101,14 +101,15 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
     sim.animals.spawning = true;
     wait(&mut sim, 1);
     // The land has its animals now. They'd get in the way.
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     sim.animals.ecology.nests.retain(|n| n.mother == MOTHER.id);
     let mut mother = Animal::at(Kind::Jay, p.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     (mother.life, mother.food) = (MOTHER, 0.6);
-    sim.animals.all.push(mother);
+    sim.entities.animals.push(mother);
     sim.animals.ecology.nests[0].eggs = vec![Egg::warmed(HATCHES); 2];
-    let hers =
-        |sim: &Sim| sim.animals.all.iter().filter(|a| a.life.mother == MOTHER.id).map(|a| a.pos).collect::<Vec<_>>();
+    let hers = |sim: &Sim| {
+        sim.entities.animals.iter().filter(|a| a.life.mother == MOTHER.id).map(|a| a.pos).collect::<Vec<_>>()
+    };
     for _ in 0..120 {
         wait(&mut sim, 1);
         if hers(&sim).len() == 2 {
@@ -120,10 +121,10 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
     // She may have laid another since.
     assert!(sim.animals.ecology.nests[0].eggs.iter().all(|egg| egg.warmed < HATCHES));
     sim.animals.spawning = false;
-    sim.animals.all.retain(|a| a.life.id == MOTHER.id || a.life.mother == MOTHER.id);
+    sim.entities.animals.retain(|a| a.life.id == MOTHER.id || a.life.mother == MOTHER.id);
     wait(&mut sim, 20);
     assert_eq!(hers(&sim).iter().filter(|p| in_nest(p)).count(), 2, "{:?}", hers(&sim));
-    for chick in sim.animals.all.iter_mut().filter(|a| a.life.mother == MOTHER.id) {
+    for chick in sim.entities.animals.iter_mut().filter(|a| a.life.mother == MOTHER.id) {
         chick.life.age = FLEDGES;
     }
     let flew = (0..240).any(|_| {
@@ -140,12 +141,12 @@ fn a_bird_comes_back_to_its_eggs() {
     let pos = sim.world.prepare(far.x.floor() as i32, far.z.floor() as i32);
     let mut mother = Animal::at(Kind::Jay, pos);
     mother.life = MOTHER;
-    sim.animals.all.push(mother);
+    sim.entities.animals.push(mother);
     let there = (0..120).any(|_| {
         wait(&mut sim, 1);
-        sim.animals.all[0].in_nest
+        sim.entities.animals[0].in_nest
     });
-    assert!(there, "{} {p}", sim.animals.all[0].pos);
+    assert!(there, "{} {p}", sim.entities.animals[0].pos);
 }
 
 #[test]

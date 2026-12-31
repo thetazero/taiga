@@ -41,7 +41,7 @@ fn dig_out_under(on_top: Block) -> (Sim, IVec3) {
 }
 
 fn lying(sim: &Sim, item: Item) -> u32 {
-    sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum()
+    sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum()
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn nothing_is_taken_out_of_a_crate_without_room_for_it() {
     for _ in 0..120 {
         sim.tick(&Input { use_held: true, ..Default::default() });
     }
-    assert_eq!((sim.crates[&p].pile.count(), sim.drops.len()), (100, 0));
+    assert_eq!((sim.crates[&p].pile.count(), sim.entities.drops.len()), (100, 0));
 }
 
 #[test]

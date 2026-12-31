@@ -145,8 +145,8 @@ mod tests {
         sim.drop_broken();
         let bush = Block::BlueberryBush.harvest().expect("it's a bush")[0].0;
         for item in [Item::Nugget(Metal::Copper), bush, Item::Block(Block::Campfire)] {
-            assert_eq!(sim.drops.iter().filter(|d| d.item == item).count(), 1, "{item:?}");
+            assert_eq!(sim.entities.drops.iter().filter(|d| d.item == item).count(), 1, "{item:?}");
         }
-        assert!(sim.drops.len() > 3, "the berries too");
+        assert!(sim.entities.drops.len() > 3, "the berries too");
     }
 }

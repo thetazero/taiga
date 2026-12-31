@@ -127,8 +127,8 @@ impl Sim {
         self.heat_pots(dt);
         let weather = self.weather();
         let fires: Vec<_> = self.all_fires().filter(Fire::is_big).collect();
-        let (world, pots) = (&self.world, &self.pots);
-        self.crates.retain(|&p, stored| {
+        let (world, pots) = (&self.around.world, &self.around.pots);
+        self.around.crates.retain(|&p, stored| {
             let block = world.at(p).map(Block::in_spruce);
             let air = temperature(&mut stored.room, p, None, world, &fires, &weather);
             let around = Around {
@@ -143,7 +143,7 @@ impl Sim {
             stored.leave(around, dt);
             block.is_none_or(Block::holds_things)
         });
-        for (&p, laid) in &mut self.tables {
+        for (&p, laid) in &mut self.around.tables {
             let on = world.at(p);
             let things = laid.0.iter_mut().enumerate().filter_map(|(slot, thing)| Some((slot, thing.as_mut()?)));
             for (slot, Stored { item, pile, room, .. }) in things.map(|(slot, thing)| (slot, &mut thing.stored)) {
@@ -153,7 +153,7 @@ impl Sim {
         }
         // There may be no slot for what has gone bad.
         let mut spilled = Vec::new();
-        for sled in &mut self.sleds {
+        for sled in &mut self.entities.sleds {
             let p = sled.cell();
             for stored in sled.crates.iter_mut().flatten().filter_map(|l| l.stored.as_mut()) {
                 let temperature = temperature(&mut stored.room, p, None, world, &fires, &weather);
@@ -166,14 +166,14 @@ impl Sim {
                 spilled.extend(chest.items.take_spilled().into_iter().map(|(item, batch)| (item, batch, at)));
             }
         }
-        for boat in &mut self.boats {
+        for boat in &mut self.entities.boats {
             let p = (boat.pos + Vec3::Y * 0.1).floor().as_ivec3();
             for stored in boat.stored_mut() {
                 let temperature = temperature(&mut stored.room, p, None, world, &fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
             }
         }
-        for drop in &mut self.drops {
+        for drop in &mut self.entities.drops {
             drop.spoil(world.temperature(&weather, drop.pos.floor().as_ivec3()), dt);
         }
         for (item, batch, at) in spilled {
@@ -199,8 +199,8 @@ impl Sim {
     fn stored_in(&self, holder: Holder) -> Option<&Stored> {
         match holder {
             Holder::Block(p) => self.crates.get(&p),
-            Holder::Sled(i, n) => self.sleds.get(i)?.crates[n].as_ref()?.stored.as_ref(),
-            Holder::Boat(i, s, n) => self.boats.get(i)?.loaded(s, n)?.stored.as_ref(),
+            Holder::Sled(i, n) => self.entities.sleds.get(i)?.crates[n].as_ref()?.stored.as_ref(),
+            Holder::Boat(i, s, n) => self.entities.boats.get(i)?.loaded(s, n)?.stored.as_ref(),
         }
     }
 
@@ -213,8 +213,8 @@ impl Sim {
     fn take_all(&mut self, holder: Holder) -> Option<Stored> {
         match holder {
             Holder::Block(p) => self.crates.remove(&p),
-            Holder::Sled(i, n) => self.sleds.get_mut(i)?.crates[n].as_mut()?.stored.take(),
-            Holder::Boat(i, s, n) => self.boats.get_mut(i)?.loaded_mut(s, n)?.stored.take(),
+            Holder::Sled(i, n) => self.entities.sleds.get_mut(i)?.crates[n].as_mut()?.stored.take(),
+            Holder::Boat(i, s, n) => self.entities.boats.get_mut(i)?.loaded_mut(s, n)?.stored.take(),
         }
     }
 
@@ -233,12 +233,12 @@ impl Sim {
                 self.crates.insert(p, stored);
             }
             Holder::Sled(i, n) => {
-                if let Some(loaded) = &mut self.sleds[i].crates[n] {
+                if let Some(loaded) = &mut self.entities.sleds[i].crates[n] {
                     loaded.stored = Some(stored);
                 }
             }
             Holder::Boat(i, s, n) => {
-                if let Some(loaded) = self.boats[i].loaded_mut(s, n) {
+                if let Some(loaded) = self.entities.boats[i].loaded_mut(s, n) {
                     loaded.stored = Some(stored);
                 }
             }
@@ -300,7 +300,7 @@ impl Sim {
     /// What's in a crate or on a rack, or some food in a chest on a sled: what `lose_stored` removes a piece of.
     pub(crate) fn held_in(&self, holder: Holder) -> Option<Item> {
         if let Holder::Sled(i, n) = holder
-            && let Some(chest) = &self.sleds.get(i)?.crates[n].as_ref()?.chest
+            && let Some(chest) = &self.entities.sleds.get(i)?.crates[n].as_ref()?.chest
         {
             return chest.food();
         }
@@ -310,7 +310,7 @@ impl Sim {
     /// Remove a piece of what's in a crate or on a rack, the oldest.
     pub(crate) fn lose_stored(&mut self, holder: Holder) {
         if let Holder::Sled(i, n) = holder
-            && let Some(chest) = self.sleds[i].crates[n].as_mut().and_then(|l| l.chest.as_mut())
+            && let Some(chest) = self.entities.sleds[i].crates[n].as_mut().and_then(|l| l.chest.as_mut())
         {
             return chest.lose_food();
         }

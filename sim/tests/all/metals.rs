@@ -77,11 +77,15 @@ fn spears_can_be_thrown_and_fetched() {
         sim.tick(&DIG);
     }
     sim.tick(&Input::default());
-    assert!(sim.drops[0].item == spear && sim.drops[0].flying && sim.entities.me.inventory.count(spear) == 0);
+    assert!(
+        sim.entities.drops[0].item == spear
+            && sim.entities.drops[0].flying
+            && sim.entities.me.inventory.count(spear) == 0
+    );
     for _ in 0..180 {
         sim.tick(&Input::default());
     }
-    sim.entities.me.player.pos = sim.drops[0].pos;
+    sim.entities.me.player.pos = sim.entities.drops[0].pos;
     sim.tick(&Input::default());
     assert_eq!(sim.entities.me.inventory.count(spear), 1);
 }

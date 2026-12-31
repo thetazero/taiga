@@ -725,7 +725,7 @@ impl Sim {
             Strike::Ice => {
                 let (from, size) = (dragon.mouth(), 0.8 + 0.3 * size);
                 let velocity = throw(target.at - from);
-                self.bolts.push(Bolt::new(Thrown::Ice, from, velocity, size, Biter::of(dragon, hurts)));
+                self.entities.bolts.push(Bolt::new(Thrown::Ice, from, velocity, size, Biter::of(dragon, hurts)));
                 self.make_noise(Sound::Throw, from);
                 Vec::new()
             }
@@ -756,9 +756,9 @@ impl Sim {
 
     /// Let ice fly that dragons threw.
     pub(crate) fn tick_bolts(&mut self) {
-        let mut bolts = std::mem::take(&mut self.bolts);
+        let mut bolts = std::mem::take(&mut self.entities.bolts);
         bolts.retain_mut(|bolt| self.fly_bolt(bolt));
-        self.bolts = bolts;
+        self.entities.bolts = bolts;
     }
 
     /// Returns whether it still flies.
@@ -775,7 +775,8 @@ impl Sim {
             Thrown::Ice => a.kind == Kind::IceDragon && lives_with(a),
         };
         let mine = |a: &Animal| passes(a) || bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.tag()));
-        let who = self.hit_between(from, to, 0, |sim, who| who.as_animal().is_some_and(|i| mine(&sim.animals.all[i])));
+        let who =
+            self.hit_between(from, to, 0, |sim, who| who.as_animal().is_some_and(|i| mine(&sim.entities.animals[i])));
         let stops = |p: IVec3| self.world.at(p).is_none_or(|b| b.is_solid() && !b.is_leaves() || b.is_water());
         let stops = |p: IVec3| stops(p) || self.world.snow_at(p).is_some_and(|s| s.0 >= 4);
         let ground = march(from, direction, far).find(|s| stops(s.pos)).map(|s| (s.enters, s.front));
@@ -795,7 +796,7 @@ impl Sim {
         if bolt.what == Thrown::Web {
             let caught = hit.and_then(|(who, _)| match who {
                 Victim::Player(id) => self.someone(id).map(|p| p.body()),
-                Victim::Animal(i) => Some(self.animals.all[i].body()),
+                Victim::Animal(i) => Some(self.entities.animals[i].body()),
             });
             // From its feet to its head.
             let held = caught.map(|body| {
@@ -884,11 +885,11 @@ impl Sim {
         if !away.is_empty() {
             self.live_away(&mut away);
         }
-        let Animals { all, random, .. } = &mut self.animals;
+        let (all, Animals { random, .. }) = (&mut self.entities.animals, &mut self.around.animals);
         territory::meet_real(all, random);
         territory::meet_across(&mut away, all, random);
         away.retain(|d| !d.is_dead());
-        territory::drive_out(&mut away, all, &self.world.land, random);
+        territory::drive_out(&mut away, all, &self.around.world.land, random);
         self.animals.ecology.dragons = away;
         self.move_eggs();
         let away = std::mem::take(&mut self.animals.ecology.dragons);
@@ -903,11 +904,11 @@ impl Sim {
                     if let Some(mut prey) = dragon.carcass {
                         prey.pos = new.in_claws(&prey);
                         prey.hold_still();
-                        self.animals.all.push(*prey);
-                        let last = self.animals.all.len() - 1;
-                        new.kill = Some(Kill { grip: Grip::Held, ..Kill::of(self.animals.tagged(last)) });
+                        self.entities.animals.push(*prey);
+                        let last = self.entities.animals.len() - 1;
+                        new.kill = Some(Kill { grip: Grip::Held, ..Kill::of(self.tagged(last)) });
                     }
-                    self.animals.all.push(new);
+                    self.entities.animals.push(new);
                 }
                 None => self.animals.ecology.dragons.push(dragon),
             }
@@ -943,18 +944,18 @@ impl Sim {
 
     /// Let time pass for those that no player could see, and let others think about where to hunt.
     fn live_away(&mut self, away: &mut Vec<Animal>) {
-        let last = self.animals.ecology.flew.replace(self.time).unwrap_or(self.time);
+        let last = self.around.animals.ecology.flew.replace(self.around.time).unwrap_or(self.time);
         let seconds = (self.time - last).clamp(0.0, DAY);
         let (land, players) = (self.world.land.clone(), self.whereabouts().0);
         let forecast = Forecast::new(&self.weather(), self.time);
-        let Animals { all, random, .. } = &mut self.animals;
-        let regions = self.populations.regions_mut();
+        let (all, Animals { random, .. }) = (&mut self.entities.animals, &mut self.around.animals);
+        let regions = self.around.populations.regions_mut();
         let mut wilds = Wilds {
             regions,
             real: all,
             players: &players,
             forecast: &forecast,
-            time: self.time,
+            time: self.around.time,
             random,
             may_choose: true,
             caught: Vec::new(),
@@ -982,12 +983,13 @@ impl Sim {
             let is_free = !a.is_dead() && !a.is_young() && !a.too_warm && a.kill.is_none();
             a.kind == Kind::IceDragon && is_free && a.would_hunt(self.time)
         };
-        let mut hunt: Vec<usize> = (0..self.animals.all.len()).filter(|&i| is_out(&self.animals.all[i])).collect();
+        let mut hunt: Vec<usize> =
+            (0..self.entities.animals.len()).filter(|&i| is_out(&self.entities.animals[i])).collect();
         hunt.retain(|&i| {
-            let dragon = &mut self.animals.all[i];
+            let dragon = &mut self.entities.animals[i];
             dragon.until_meal -= seconds;
             let there = dragon.hunts_at.is_some_and(|at| at.distance(dragon.pos.xz()) < away::LOOKS);
-            if there && self.animals.random.next() < seconds / SEARCHES {
+            if there && self.around.animals.random.next() < seconds / SEARCHES {
                 dragon.hunts_at = None;
             }
             dragon.hunts_at.is_none() && dragon.until_meal <= 0.0
@@ -997,14 +999,14 @@ impl Sim {
         }
         let players = self.whereabouts().0;
         let forecast = Forecast::new(&self.weather(), self.time);
-        let Animals { all, random, .. } = &mut self.animals;
-        let regions = self.populations.regions_mut();
+        let (all, Animals { random, .. }) = (&mut self.entities.animals, &mut self.around.animals);
+        let regions = self.around.populations.regions_mut();
         let wilds = Wilds {
             regions,
             real: all,
             players: &players,
             forecast: &forecast,
-            time: self.time,
+            time: self.around.time,
             random,
             may_choose: true,
             caught: Vec::new(),
@@ -1021,7 +1023,7 @@ impl Sim {
         if !self.animals.ecology.has_dragons {
             return;
         }
-        let Animals { all, ecology, random, .. } = &mut self.animals;
+        let (all, Animals { ecology, random, .. }) = (&mut self.entities.animals, &mut self.around.animals);
         territory::contend(&mut ecology.dragons, all, (&land, &land.lairs()), random, days);
         ecology.dragons.retain(|d| !d.is_dead());
         self.move_eggs();
@@ -1029,7 +1031,7 @@ impl Sim {
 
     /// The eggs go where their mother moved to, before the young would go back to them.
     fn move_eggs(&mut self) {
-        let Animals { all, ecology, .. } = &mut self.animals;
+        let (all, Animals { ecology, .. }) = (&mut self.entities.animals, &mut self.around.animals);
         let left = territory::take_eggs_along(&mut ecology.nests, all.iter().chain(&ecology.dragons));
         ecology.old_nests.extend(left);
     }
@@ -1064,14 +1066,14 @@ impl Sim {
             dragon.lair = lair;
             return Some(dragon);
         }
-        let random = &mut self.animals.random;
+        let random = &mut self.around.animals.random;
         // Where it is, if that's far enough off.
         let comes_by = (players.distance(at) > PASSES * near).then_some(at);
         let to = (0..8).find_map(|i| {
             let way = Vec2::from_angle(random.between(0.0, std::f32::consts::TAU));
             let around = players.nearest(at)? + way * (near - 5.0);
             let to = comes_by.filter(|_| i == 0).unwrap_or(around);
-            let ground = self.world.skyline(to.with_y(0.0))?;
+            let ground = self.around.world.skyline(to.with_y(0.0))?;
             (players.distance(to) > PASSES * near).then_some(to.with_y(ground + COMES_HIGH))
         })?;
         let mut dragon = Animal::at(Kind::IceDragon, to);
@@ -1103,11 +1105,11 @@ mod tests {
         sim.animals.ecology.dragons = vec![dragon];
         let wait = |sim: &mut Sim| {
             (0..240).for_each(|_| sim.tick(&crate::Input::default()));
-            let here = sim.animals.all.iter().filter(|a| a.kind == Kind::IceDragon).count();
+            let here = sim.entities.animals.iter().filter(|a| a.kind == Kind::IceDragon).count();
             (here, sim.animals.ecology.dragons.len())
         };
         assert_eq!(wait(&mut sim), (1, 0));
-        let dragon = sim.animals.all.iter_mut().find(|a| a.kind == Kind::IceDragon).unwrap();
+        let dragon = sim.entities.animals.iter_mut().find(|a| a.kind == Kind::IceDragon).unwrap();
         dragon.pos.x += 2000.0;
         sim.tick(&crate::Input::default());
         assert_eq!(sim.animals.ecology.dragons.len(), 1);
@@ -1157,15 +1159,15 @@ mod tests {
             let mut dragon = Animal::at(Kind::IceDragon, here + Vec3::new(off, 0.0, 20.0));
             (dragon.food, dragon.life, dragon.lair) = (1.0, Life::aged(years), Some(lair));
             dragon.health = dragon.life.health(dragon.kind);
-            sim.animals.all.push(dragon);
+            sim.entities.animals.push(dragon);
         };
         dragon(100.0, 20.0, nest);
         dragon(160.0, -20.0, home);
-        sim.animals.all[1].drives_out = Some(nest);
+        sim.entities.animals[1].drives_out = Some(nest);
         let mut hurt = [false; 2];
         let is_over = (0..(120.0 / TICK) as u32).any(|_| {
             sim.tick(&crate::Input::default());
-            let Animals { all, ecology, .. } = &sim.animals;
+            let (all, Animals { ecology, .. }) = (&sim.entities.animals, &sim.animals);
             let mut dragons = all.iter().chain(&ecology.dragons).filter(|a| a.kind == Kind::IceDragon);
             let [Some(small), Some(big)] =
                 [false, true].map(|big| dragons.clone().find(|d| (d.life.years() > 130.0) == big))

@@ -50,14 +50,14 @@ impl Sim {
     /// The animal that's looked at, if it's one to milk, and what's in hand to milk it into.
     pub(crate) fn to_milk(&self) -> Option<(usize, Vessel)> {
         let vessel = self.entities.me.inventory.held().and_then(Item::vessel)?;
-        self.animal_in_reach().filter(|&i| self.animals.all[i].is_milked()).map(|i| (i, vessel))
+        self.animal_in_reach().filter(|&i| self.entities.animals[i].is_milked()).map(|i| (i, vessel))
     }
 
     /// Milk one into what's in hand, if it has enough to fill that.
     pub(crate) fn milk(&mut self, i: usize, vessel: Vessel) {
-        let has_enough = self.animals.all[i].life.milk + ROUNDING >= vessel.takes();
+        let has_enough = self.entities.animals[i].life.milk + ROUNDING >= vessel.takes();
         if has_enough && self.entities.me.inventory.take(vessel.empty(), 1) {
-            let animal = &mut self.animals.all[i];
+            let animal = &mut self.entities.animals[i];
             animal.life.milk = (animal.life.milk - vessel.takes()).max(0.0);
             let at = animal.middle();
             self.entities.me.inventory.add(Item::Milk(vessel), 1);

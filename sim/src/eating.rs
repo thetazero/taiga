@@ -159,7 +159,7 @@ impl Sim {
     /// What `eat_piece` eats.
     pub(crate) fn piece_in(&self, larder: Larder) -> Option<Item> {
         match larder {
-            Larder::Lying(i) => self.drops.get(i).map(|d| d.item),
+            Larder::Lying(i) => self.entities.drops.get(i).map(|d| d.item),
             Larder::Stored(holder) => self.held_in(holder),
             Larder::Chest(p) => self.chests.get(&p)?.food(),
             Larder::Table(p) => self.tables.get(&p)?.food(),
@@ -239,7 +239,7 @@ mod tests {
         let mut stored = Stored::new(item);
         stored.pile.add(batch);
         sim.crates.insert(p, stored);
-        sim.drops.clear();
+        sim.entities.drops.clear();
         sim.drop_item(item, batch, Vec3::ZERO);
         for larder in [Larder::Lying(0), Larder::Stored(Holder::Block(p))] {
             assert_eq!(sim.eat_piece(larder, false), Mouthful(item.feeds()), "a small one leaves it there");

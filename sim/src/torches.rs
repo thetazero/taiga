@@ -147,7 +147,7 @@ impl Sim {
         for (p, torch) in self.torches.iter().map(|(p, t)| (*p, *t)).collect::<Vec<_>>() {
             if torch.left <= 0.0 {
                 self.torches.remove(&p);
-                self.world.set(p, self.world.left_without(p));
+                self.around.world.set(p, self.around.world.left_without(p));
                 continue;
             }
             // Where it isn't loaded, it just burns.
@@ -158,7 +158,7 @@ impl Sim {
                 continue;
             };
             if !self.world.holds_torch(p, on) {
-                self.world.set(p, self.world.left_without(p));
+                self.around.world.set(p, self.around.world.left_without(p));
                 self.drop_torch(p);
             } else if torch.lit && look_at_weather {
                 let rained_on = is_wet(&weather.at(p.as_vec3())) && !self.is_covered(p);

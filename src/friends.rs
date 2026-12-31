@@ -166,12 +166,12 @@ impl Pose {
             // On the seat, with the legs along the bottom.
             legs = [1.45; 2];
             // Carts tilt.
-            if let Some(cart) = sim.sleds.iter().find(|sled| sled.rider == Some(who.id)) {
+            if let Some(cart) = sim.entities.sleds.iter().find(|sled| sled.rider == Some(who.id)) {
                 tilt = Mat3::from_quat(cart.turned(t) * Sled::turn(cart.drawn(t).1).inverse());
             }
             pos -= tilt * Vec3::Y * (HIPS - 0.42);
         }
-        let mount = player.rides.and_then(|id| sim.animals.all.iter().find(|a| a.life.id == id && !a.is_dead()));
+        let mount = player.rides.and_then(|id| sim.entities.animals.iter().find(|a| a.life.id == id && !a.is_dead()));
         let astride = if mount.is_some() { ASTRIDE } else { 0.0 };
         if mount.is_some() {
             legs = [RIDES; 2];
@@ -182,7 +182,7 @@ impl Pose {
         // It's the way that legs go, even when looking straight up. Those in a chair, on an animal or on a sled only turn their head.
         let chair = player.chair.and_then(|p| sim.world.at(p)?.chair());
         let went = player.moved().with_y(0.0);
-        let driven = sim.sleds.iter().find(|sled| sled.rider == Some(who.id) && !sled.kind.has_wheels());
+        let driven = sim.entities.sleds.iter().find(|sled| sled.rider == Some(who.id) && !sled.kind.has_wheels());
         let body = match (chair, mount) {
             (Some(back), _) => heading::yaw(-back.as_vec3()),
             (_, Some(animal)) => animal.yaw,

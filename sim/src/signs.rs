@@ -94,7 +94,7 @@ impl Sim {
 
     /// What signs said that are gone is forgotten.
     pub(crate) fn tick_signs(&mut self) {
-        self.signs.retain(|p, _| self.world.at(*p).is_none_or(Block::is_sign));
+        self.around.signs.retain(|p, _| self.around.world.at(*p).is_none_or(Block::is_sign));
     }
 }
 
@@ -175,7 +175,7 @@ mod tests {
         sim.break_block(p - IVec3::Y, Block::Stone);
         sim.drop_broken();
         assert_eq!(sim.world.at(p), Some(Block::Water));
-        let signs = sim.drops.iter().filter(|drop| drop.item == Item::Block(Block::LarchSign));
+        let signs = sim.entities.drops.iter().filter(|drop| drop.item == Item::Block(Block::LarchSign));
         assert_eq!(signs.map(|drop| drop.batch.count).sum::<u32>(), 1);
     }
 
@@ -189,6 +189,6 @@ mod tests {
         sim.world.set(wall, Block::Air);
         sim.tick_ladders();
         assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Air));
-        assert!(sim.drops.iter().any(|drop| drop.item == Item::Block(Block::LarchSign)));
+        assert!(sim.entities.drops.iter().any(|drop| drop.item == Item::Block(Block::LarchSign)));
     }
 }

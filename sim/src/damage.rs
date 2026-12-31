@@ -25,7 +25,7 @@ pub(crate) const KILLED_BY_OWN: &str = "You died of your own weapon.";
 /// Someone who's alive, and can be hurt.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Victim {
-    /// Which of `animals.all` it is.
+    /// Which of `entities.animals` it is.
     Animal(usize),
     Player(PlayerId),
 }
@@ -170,7 +170,7 @@ impl Sim {
         ago: u32,
         spared: impl Fn(Victim) -> bool,
     ) -> Option<(Victim, f32)> {
-        let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
+        let animals = self.entities.animals.iter().enumerate().filter(|(_, a)| !a.is_dead());
         // Rather than put them back to where they were, it comes from as far off.
         let from = |who: Victim| from + self.moved_since(who, ago);
         let animals = animals.map(|(i, a)| (Victim::Animal(i), a));
@@ -189,7 +189,8 @@ impl Sim {
         ago: u32,
         spared: impl Fn(&Self, Victim) -> bool,
     ) -> Option<(Victim, f32)> {
-        self.animals.single_out(from, to, ago);
+        let goose = self.around.animals.single_out(from, to, ago);
+        self.entities.animals.extend(goose);
         let direction = (to - from).normalize_or_zero();
         self.first_hit(from, direction, ago, |who| spared(self, who)).filter(|hit| hit.1 <= from.distance(to))
     }
@@ -208,7 +209,7 @@ impl Sim {
         (distance <= self.weapon_reach() && is_clear(&self.world, eye, eye + direction * distance)).then_some(who)
     }
 
-    /// The same if it's an animal: where it is in `animals.all`.
+    /// The same if it's an animal: where it is in `entities.animals`.
     pub fn animal_in_reach(&self) -> Option<usize> {
         self.victim_in_reach()?.as_animal()
     }
@@ -217,14 +218,14 @@ impl Sim {
     pub(crate) fn harm(&mut self, victim: Victim, harm: Harm) {
         match victim {
             Victim::Animal(i) => {
-                let mut all = std::mem::take(&mut self.animals.all);
+                let mut all = std::mem::take(&mut self.entities.animals);
                 if !all[i].is_dead() {
                     self.wound(&mut all[i], &harm);
                     if let By::Animal(biter) = harm.by {
                         self.feed_on(&mut all, i, biter);
                     }
                 }
-                self.animals.all = all;
+                self.entities.animals = all;
             }
             Victim::Player(id) => {
                 self.as_player(id, |sim| sim.harm_player(&harm));
@@ -303,10 +304,10 @@ impl Sim {
             (_, Some((death, killer))) => (*death, killer.as_deref()),
             _ => return,
         };
-        let name = self.names.get(&animal.life.id).map(String::as_str);
+        let name = self.around.names.get(&animal.life.id).map(String::as_str);
         let is_told = if death == KILLED_BY_PLAYER { name.is_some() } else { true };
         if animal.life.tame && is_told {
-            self.to_say.push(animal_died(name, animal.kind, death, killer));
+            self.around.to_say.push(animal_died(name, animal.kind, death, killer));
         }
     }
 
@@ -393,14 +394,14 @@ mod tests {
         let at = sim.world.prepare(0, 0);
         let mut deer = Animal::at(Kind::Deer, at);
         (deer.life.tame, deer.asleep) = (tame, true);
-        sim.animals.all = vec![deer];
+        sim.entities.animals = vec![deer];
         if !name.is_empty() {
             sim.give_name(0, name);
         }
-        let mut all = std::mem::take(&mut sim.animals.all);
+        let mut all = std::mem::take(&mut sim.entities.animals);
         dies(&mut sim, &mut all[0]);
         assert!(all[0].is_dead());
-        sim.animals.all = all;
+        sim.entities.animals = all;
         (0..3).for_each(|_| sim.tick(&Input::default()));
         std::mem::take(&mut sim.to_say)
     }
@@ -437,13 +438,13 @@ mod tests {
         // It stays there.
         (deer.asleep, deer.life.tame) = (true, true);
         let whole = deer.health;
-        sim.animals.all = vec![deer];
+        sim.entities.animals = vec![deer];
         (sim.entities.me.player.pos, sim.entities.me.player.previous_pos, sim.entities.me.player.velocity) =
             (at, at, Vec3::ZERO);
         let mut least = whole;
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input::default());
-            least = sim.animals.all.first().map_or(0.0, |a| least.min(a.health));
+            least = sim.entities.animals.first().map_or(0.0, |a| least.min(a.health));
         }
         [whole - least, 100.0 - sim.entities.me.player.health]
     }
@@ -501,12 +502,12 @@ mod tests {
             if fights {
                 dragon.anger_at(Who::Player(sim.entities.me.id), sim.entities.me.player.pos, 5.0);
             }
-            sim.animals.all = vec![deer];
-            (sim.entities.me.player.velocity, sim.animals.all[0].velocity) = (Vec3::ZERO, Vec3::ZERO);
+            sim.entities.animals = vec![deer];
+            (sim.entities.me.player.velocity, sim.entities.animals[0].velocity) = (Vec3::ZERO, Vec3::ZERO);
             for victim in [Victim::Animal(0), Victim::Player(sim.entities.me.id)] {
                 sim.harm(victim, Harm::bite(Biter::of(&dragon, 1.0), Vec3::X * 4.0));
             }
-            [sim.animals.all[0].velocity.x, sim.entities.me.player.velocity.x]
+            [sim.entities.animals[0].velocity.x, sim.entities.me.player.velocity.x]
         };
         assert_eq!([shoves(true), shoves(false)], [[4.0; 2], [0.0; 2]]);
     }
@@ -522,14 +523,14 @@ mod tests {
         (hare.asleep, hare.home) = (true, Some(hare.pos.floor().as_ivec3()));
         let deer = Animal::at(Kind::Deer, sim.entities.me.player.pos + Vec3::X * 3.0);
         let cell = deer.middle().floor().as_ivec3();
-        sim.animals.all = vec![deer, hare];
+        sim.entities.animals = vec![deer, hare];
         // Who lost health in a while: the player, the deer, and the hare, which is in its burrow.
         let stings = |sim: &mut Sim| {
             sim.entities.me.player.health = 100.0;
-            sim.animals.all[0].health = Kind::Deer.health();
+            sim.entities.animals[0].health = Kind::Deer.health();
             sim.hives[0].angry = 5.0;
             (0..90).for_each(|_| sim.tick_bees());
-            let [deer, hare] = [0, 1].map(|i| &sim.animals.all[i]).map(|a| a.health < a.kind.health());
+            let [deer, hare] = [0, 1].map(|i| &sim.entities.animals[i]).map(|a| a.health < a.kind.health());
             [sim.entities.me.player.health < 100.0, deer, hare]
         };
         assert_eq!(stings(&mut sim), [false, true, false], "the deer is closer");

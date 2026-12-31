@@ -39,7 +39,7 @@ fn look(spot: &Spot, minutes: u32) -> String {
     sim.world.waits = true;
     sim.time = day * DAY;
     sim.animals.spawning = false;
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     sim.entities.me.player.pos = sim.world.prepare(at.0, at.1);
     let pos = sim.entities.me.player.pos;
     let tick = |sim: &mut Sim| {

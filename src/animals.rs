@@ -846,7 +846,7 @@ pub fn paint(
     is_seen: impl Fn(&Animal) -> bool,
 ) {
     let flying = sim.animals.flocks.iter().flat_map(|f| &f.geese);
-    let all = sim.animals.all.iter().chain(flying);
+    let all = sim.entities.animals.iter().chain(flying);
     for animal in all.filter(|a| is_seen(a) && !sim.world.is_under_snow(a)) {
         // Things look as big as they're far ahead, not as they're far away. The nearest of it counts.
         let ahead = (animal.pos - eye).dot(direction) - reach(animal);
@@ -1542,7 +1542,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         }
     }
     let pulls = |s: &taiga_sim::Sled| s.is_pulled_by(Puller::Animal(animal.life.id));
-    if !animal.is_dead() && sim.sleds.iter().any(pulls) {
+    if !animal.is_dead() && sim.entities.sleds.iter().any(pulls) {
         let ((half, low, high), (from, to)) = (strap_around(animal), harness(animal.kind).0);
         let (min, max) = boxes.add([-half, low, from], [half, high, to], Joint::Body);
         add_box(out, min / 16.0, max / 16.0, DARK, light, &|p| pos - lower + turn * p);
@@ -1785,7 +1785,7 @@ mod tests {
         let mut sim = Sim::new(1, 1);
         let mut sled = taiga_sim::Sled::at(Vec3::ZERO, 0.0);
         sled.ropes = vec![Puller::Animal(1)];
-        sim.sleds.push(sled);
+        sim.entities.sleds.push(sled);
         let mut found = Vec::new();
         for kind in Kind::ALL {
             let poses = ["standing", "walking", "asleep", "in a nest", "flying", "with a log", "with a thin log"];

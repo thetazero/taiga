@@ -244,9 +244,9 @@ impl Sim {
         let id = self.entities.me.id;
         let goes = Goes {
             rides: self.entities.me.player.rides.is_some(),
-            drives: self.sleds.iter().any(|sled| sled.rider == Some(id)),
+            drives: self.entities.sleds.iter().any(|sled| sled.rider == Some(id)),
             boated: self.entities.me.player.aboard
-                || self.boats.iter().any(|boat| boat.rowers.iter().any(|(who, _)| *who == id)),
+                || self.entities.boats.iter().any(|boat| boat.rowers.iter().any(|(who, _)| *who == id)),
             swims: self.entities.me.here.in_water,
             skis: self.entities.me.player.skis,
         };
@@ -422,7 +422,7 @@ mod tests {
         sim.world.set(at, Block::Air);
         sim.entities.me.inventory.add(Item::Sled, 1);
         sim.place_sled(crate::hands::Target { pos: ground, front: at }, SledKind::Sled);
-        assert_eq!((sim.entities.me.stats.total(Stat::Placed, Some("sled")), sim.sleds.len()), (1.0, 1));
+        assert_eq!((sim.entities.me.stats.total(Stat::Placed, Some("sled")), sim.entities.sleds.len()), (1.0, 1));
     }
 
     #[test]

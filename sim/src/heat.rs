@@ -547,13 +547,15 @@ impl Sim {
         let weather = self.weather();
         let warm: Vec<_> = self.warm().collect();
         let grows = self.crops.keys().copied().chain(self.world.roofed_bushes()).collect::<Vec<_>>().into_iter();
-        if let Some(full) = &mut self.full_heat {
-            full.tick(&self.world, &heads, grows.clone(), &warm, &weather, dt);
+        if let Some(full) = &mut self.around.full_heat {
+            full.tick(&self.around.world, &heads, grows.clone(), &warm, &weather, dt);
         }
-        self.heat.with_heated(&mut self.world, |heat, world| heat.tick(world, &heads, grows, &warm, &weather, dt));
+        self.around
+            .heat
+            .with_heated(&mut self.around.world, |heat, world| heat.tick(world, &heads, grows, &warm, &weather, dt));
         for person in self.entities.me.all_mut() {
             let (feet, head) = (person.player.pos, person.player.head());
-            self.heat.feel(&mut person.here, &self.world, feet, head, &weather);
+            self.around.heat.feel(&mut person.here, &self.around.world, feet, head, &weather);
         }
         self.warm_water();
         self.melt_ice();
@@ -563,9 +565,9 @@ impl Sim {
     /// Between that, do a tick's share of what it takes.
     pub(crate) fn go_on_with_heat(&mut self) {
         let weather = self.weather();
-        self.heat.with_heated(&mut self.world, |heat, world| heat.go_on(world, &weather));
-        if let Some(full) = &mut self.full_heat {
-            full.go_on(&self.world, &weather);
+        self.around.heat.with_heated(&mut self.around.world, |heat, world| heat.go_on(world, &weather));
+        if let Some(full) = &mut self.around.full_heat {
+            full.go_on(&self.around.world, &weather);
         }
     }
 
@@ -587,9 +589,9 @@ impl Sim {
                 heat.chill(p, weather.outdoors(p.as_vec3()));
             }
         };
-        self.heat.with_heated(&mut self.world, chill);
-        if let Some(full) = &mut self.full_heat {
-            chill(full, &self.world);
+        self.around.heat.with_heated(&mut self.around.world, chill);
+        if let Some(full) = &mut self.around.full_heat {
+            chill(full, &self.around.world);
         }
     }
 }
@@ -698,10 +700,10 @@ mod tests {
             let at = |x: i32| crate::Point::from((middle + IVec3::X * x).as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5));
             let mut deer = crate::animals::Animal::at(crate::animals::Kind::Deer, at(0));
             deer.tag = 7;
-            sim.animals.all = vec![deer];
+            sim.entities.animals = vec![deer];
             for i in 0..1200 {
                 sim.ticks += Job::Heat.ticks();
-                let deer = &mut sim.animals.all[0];
+                let deer = &mut sim.entities.animals[0];
                 deer.hold_still();
                 if walks {
                     deer.pos = at(i % 2);

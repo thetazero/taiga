@@ -68,7 +68,7 @@ fn water_floods_a_hole_beside_it_and_does_not_go_down() {
 fn water_does_not_flicker_where_a_shore_is_dug_away() {
     let (mut sim, p) = shore();
     sim.animals.spawning = false;
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     let around: Vec<_> =
         (-4..8).flat_map(|x| (-6..=6).flat_map(move |z| (-1..=1).map(move |y| p + IVec3::new(x, y, z)))).collect();
     let wet = |sim: &Sim| around.iter().map(|&q| at(sim, q).is_water()).collect::<Vec<_>>();

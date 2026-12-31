@@ -131,12 +131,12 @@ fn hunger_wolves_and_cold_wake() {
     sim.world.set(feet + IVec3::new(3, 0, 3), Block::Campfire);
     sim.fires.clear();
     lie_down(&mut sim);
-    sim.animals.all.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(2.5, 0.0, 0.5)));
+    sim.entities.animals.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(2.5, 0.0, 0.5)));
     assert!(sleep(&mut sim) < 1.0);
     assert!(sim.entities.me.since_hurt < 0.1 && sim.entities.me.death.is_none());
 
     // Cold does before it hurts, and then keeps them up.
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     sim.time += 10.0 * DAY;
     (sim.entities.me.player.health, sim.entities.me.vitals.warmth) = (100.0, 35.0);
     lie_down(&mut sim);

@@ -57,7 +57,7 @@ fn off_hand_is_saved_dropped_and_left_alone() {
     assert_eq!(common::load(&sim.save(), 3).unwrap().entities.me.inventory.off_hand(), held);
     sim.respawn();
     assert_eq!(sim.entities.me.inventory.off_hand(), None);
-    assert!(sim.drops.iter().any(|d| Some(d.item) == held));
+    assert!(sim.entities.drops.iter().any(|d| Some(d.item) == held));
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn made_of_bark_peeled_off_birches() {
     sim.animals.spawning = true;
     wait(&mut sim, 20.0);
     sim.animals.spawning = false;
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     let cells = (-10..10).flat_map(|x| (-10..10).map(move |z| (x, z)));
     let p = sim.entities.me.player.pos.floor().as_ivec3() / TREE_CELL;
     let trees = cells.filter_map(|(x, z)| sim.world.land.tree(p.x + x, p.z + z));
@@ -225,7 +225,7 @@ fn held_torches_scare_wolves() {
         let at = feet.as_vec3() + Vec3::new(0.5, 0.0, 9.5);
         let mut wolf = Animal::at(Kind::Wolf, at);
         (wolf.yaw, wolf.food) = (PI, 0.0);
-        sim.animals.all.push(wolf);
+        sim.entities.animals.push(wolf);
         let mut bitten = false;
         for _ in 0..(30.0 * TICK_RATE) as u32 {
             sim.entities.me.vitals.warmth = 100.0;

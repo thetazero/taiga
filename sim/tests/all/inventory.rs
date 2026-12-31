@@ -55,7 +55,7 @@ fn saving_keeps_slots_and_wear() {
     sim.entities.me.inventory.select(1);
     sim.throw(true);
     assert_eq!(
-        (sim.entities.me.inventory.count(Item::Shovel), sim.entities.me.inventory.held(), sim.drops.len()),
+        (sim.entities.me.inventory.count(Item::Shovel), sim.entities.me.inventory.held(), sim.entities.drops.len()),
         (1, None, 1)
     );
 }
@@ -131,7 +131,7 @@ fn what_the_cursor_holds_is_never_lost() {
     sim.entities.me.inventory.lift(2, false);
     sim.entities.me.inventory.add(Item::Shovel, SLOTS as u32 - 3);
     sim.clear_cursor();
-    assert_eq!((sim.entities.me.inventory.on_cursor(), sim.drops.len()), (None, 1));
+    assert_eq!((sim.entities.me.inventory.on_cursor(), sim.entities.drops.len()), (None, 1));
     assert!(sim.entities.me.inventory.take(Item::Shovel, SLOTS as u32 - 3));
     for _ in 0..60 {
         sim.tick(&taiga_sim::Input::default());

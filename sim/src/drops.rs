@@ -200,9 +200,9 @@ impl Drop {
 impl Sim {
     /// One of what's lying there is gone.
     pub(crate) fn lose_drop(&mut self, i: usize) {
-        self.drops[i].batch.count -= 1;
-        if self.drops[i].batch.count == 0 {
-            self.drops.remove(i);
+        self.entities.drops[i].batch.count -= 1;
+        if self.entities.drops[i].batch.count == 0 {
+            self.entities.drops.remove(i);
         }
     }
 
@@ -245,10 +245,10 @@ impl Sim {
         if !self.is_up() || self.entities.me.sleep.is_some() {
             return;
         }
-        let first = self.drops.len();
+        let first = self.entities.drops.len();
         self.drop_slot(slot, if all { u32::MAX } else { 1 }, self.entities.me.player.eye(1.0) + Vec3::NEG_Y * 0.3);
         let velocity = self.entities.me.player.look_direction() * THROWN + Vec3::Y * 2.0;
-        for drop in &mut self.drops[first..] {
+        for drop in &mut self.entities.drops[first..] {
             drop.velocity += velocity;
             drop.age = -STAYS;
         }
@@ -284,13 +284,13 @@ impl Sim {
         if batch.count == 0 {
             return;
         }
-        let n = self.drops.len() as i32;
+        let n = self.entities.drops.len() as i32;
         let random = |salt: u32| hash01(0xD0 + salt, self.ticks as i32, n) * 2.0 - 1.0;
         let aside = Vec3::new(random(0), 0.0, random(1));
         let mut drop = Drop::at(item, batch, from + aside * 0.2);
         drop.worn = worn;
         drop.velocity = aside * 0.8 + Vec3::Y * 2.0;
-        self.drops.push(drop);
+        self.entities.drops.push(drop);
     }
 
     pub(crate) fn tick_drops(&mut self) {
@@ -300,31 +300,35 @@ impl Sim {
             }
         });
         self.tick_flying();
-        for drop in self.drops.iter_mut().filter(|d| !d.flying) {
+        for drop in self.entities.drops.iter_mut().filter(|d| !d.flying) {
             let was_at_rest = drop.is_at_rest();
-            drop.step(&self.world);
+            drop.step(&self.around.world);
             // Only what just landed can be new to a heap.
             drop.landed = drop.is_at_rest() && !was_at_rest;
         }
         self.heap_up();
-        self.drops.retain(|drop| drop.age < LASTS);
+        self.entities.drops.retain(|drop| drop.age < LASTS);
         self.each_up(|sim| {
             let Person { player, inventory, .. } = &mut *sim.entities.me;
-            sim.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));
+            sim.entities
+                .drops
+                .retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));
         });
     }
 
     fn heap_up(&mut self) {
         let mut i = 0;
-        while i < self.drops.len() {
-            let new = &self.drops[i];
-            let heap = new.landed.then(|| (0..self.drops.len()).find(|&j| j != i && self.drops[j].goes_with(new)));
+        while i < self.entities.drops.len() {
+            let new = &self.entities.drops[i];
+            let heap = new
+                .landed
+                .then(|| (0..self.entities.drops.len()).find(|&j| j != i && self.entities.drops[j].goes_with(new)));
             if let Some(heap) = heap.flatten() {
-                let (batch, age) = (self.drops[i].batch, self.drops[i].age);
-                self.drops[heap].batch.merge(batch);
+                let (batch, age) = (self.entities.drops[i].batch, self.entities.drops[i].age);
+                self.entities.drops[heap].batch.merge(batch);
                 // It lasts as long as the newest of it.
-                self.drops[heap].age = self.drops[heap].age.min(age);
-                self.drops.remove(i);
+                self.entities.drops[heap].age = self.entities.drops[heap].age.min(age);
+                self.entities.drops.remove(i);
             } else {
                 i += 1;
             }

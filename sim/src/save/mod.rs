@@ -380,20 +380,20 @@ impl Sim {
         let me = saved(&self.entities.me);
         let mut guests: Vec<_> = self.entities.me.others().chain(&self.away).map(saved).collect();
         guests.sort_by_key(|g| g.id);
-        drops.extend(self.drops.iter().map(|d| Dropped {
+        drops.extend(self.entities.drops.iter().map(|d| Dropped {
             age: d.age.max(0.0),
             worn: d.worn,
             points: d.points.filter(|_| !d.flying),
             ..dropped(d.item, d.batch, d.pos.into())
         }));
         // What blocks that are falling will give. Leaves may give no sticks.
-        let falling = self.falling_blocks.iter().flat_map(|f| f.gives.iter().map(move |g| (f.middle(), g)));
+        let falling = self.entities.falling_blocks.iter().flat_map(|f| f.gives.iter().map(move |g| (f.middle(), g)));
         drops.extend(falling.filter(|(_, (_, b))| b.count > 0).map(|(p, &(item, b))| dropped(item, b, p.into())));
 
         let ecology = &self.animals.ecology;
         let roamers = ecology.dragons.iter().map(roamer).collect();
         // Those on their way are there.
-        let mut all = self.animals.all.clone();
+        let mut all = self.entities.animals.clone();
         for flock in &self.animals.flocks {
             if let Some(pos) = flock.goal {
                 all.extend(flock.geese.iter().cloned().map(|mut goose| {
@@ -454,6 +454,7 @@ impl Sim {
                 .collect(),
             signs: self.signs.iter().map(|(&at, text)| Written { at, text: text.clone() }).collect(),
             sleds: self
+                .entities
                 .sleds
                 .iter()
                 .map(|s| Sled {
@@ -472,7 +473,7 @@ impl Sim {
                     crates: s.crates.iter().map(|c| c.as_ref().map(loaded)).collect(),
                 })
                 .collect(),
-            boats: self.boats.iter().map(|b| boat(b, self.entities.me.id)).collect(),
+            boats: self.entities.boats.iter().map(|b| boat(b, self.entities.me.id)).collect(),
             drops,
             heat: (self.heat.saved(&self.world.chunks.heated))
                 .map(|(section, t, extra)| Heat { section, temperatures: t.to_vec(), extra })
@@ -641,8 +642,8 @@ impl Sim {
         self.keep_loaded();
         self.world.survey(usize::MAX);
         // Not all land of some in older saves was made yet, so they aren't whole.
-        let exists = |l: &crate::lodges::Lodge| l.chunks().all(|pos| self.world.exists(pos));
-        self.animals.ecology.lodges.all.retain(exists);
+        let exists = |l: &crate::lodges::Lodge| l.chunks().all(|pos| self.around.world.exists(pos));
+        self.around.animals.ecology.lodges.all.retain(exists);
         // What's as it was saved took nothing's place just now.
         self.world.broken.clear();
         self.world.beds_gone.clear();
@@ -718,12 +719,12 @@ impl Sim {
             }
             sled.rider = (s.ridden && (kind.has_wheels() || sled.seat)).then_some(self.entities.me.id);
             self.entities.me.player.seated |= sled.rider.is_some();
-            self.sleds.push(sled);
+            self.entities.sleds.push(sled);
         }
         for b in &state.boats {
             let boat = unboat(b, self.entities.me.id, unclear);
             self.entities.me.player.seated |= !boat.rowers.is_empty();
-            self.boats.push(boat);
+            self.entities.boats.push(boat);
         }
         for d in &state.drops {
             let Some(item) = known(Item::named(&d.item), &d.item, unclear) else { continue };
@@ -734,11 +735,13 @@ impl Sim {
                 drop.yaw += i as f32;
                 (drop.age, drop.points) = (d.age, d.points.and_then(Vec3::try_normalize));
                 drop.worn = item.durability().map_or(0, |most| d.worn.min(most - 1));
-                self.drops.push(drop);
+                self.entities.drops.push(drop);
             }
         }
         for h in &state.heat {
-            self.heat.with_heated(&mut self.world, |heat, _| heat.restore(h.section, h.temperatures.clone(), &h.extra));
+            self.around.heat.with_heated(&mut self.around.world, |heat, _| {
+                heat.restore(h.section, h.temperatures.clone(), &h.extra)
+            });
         }
         for s in &state.smoke {
             self.heat.restore_smoke(&s.room, &s.smoky, s.amount);
@@ -787,15 +790,15 @@ impl Sim {
             // In older saves, they were still in one.
             animal.leave_herd_if_tame();
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
-            *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());
-            self.animals.all.push(animal);
+            *places.last_mut().expect("it was just put there") = Some(self.entities.animals.len());
+            self.entities.animals.push(animal);
         }
         for (a, &place) in state.animals.iter().zip(&places) {
             let (Some(place), Some(saved)) = (place, &a.kill) else { continue };
             let Some(grip) = known(Grip::named(&saved.grip), &saved.grip, unclear) else { continue };
             let Some(killed) = places.get(saved.animal as usize).copied().flatten() else { continue };
-            let kill = Kill { grip, ..Kill::of(self.animals.tagged(killed)) };
-            self.animals.all[place].kill = Some(kill);
+            let kill = Kill { grip, ..Kill::of(self.tagged(killed)) };
+            self.entities.animals[place].kill = Some(kill);
         }
         for r in &state.roamers {
             let Some(kind) = known(Kind::named(&r.kind), &r.kind, unclear) else { continue };
@@ -1350,13 +1353,13 @@ mod tests {
         (dragon.life, dragon.tag) = (young::Life::aged(100.0), 3);
         for grip in [Grip::Lies, Grip::Held, Grip::Eaten] {
             dragon.kill = Some(Kill { grip, ..Kill::of(&deer) });
-            sim.animals.all = vec![eaten.clone(), dragon.clone(), deer.clone()];
+            sim.entities.animals = vec![eaten.clone(), dragon.clone(), deer.clone()];
             let mut save = sim.save().reread().unwrap();
             // What's no longer in the game doesn't mix them up.
             save.state.animals.insert(0, SavedAnimal { kind: "no such animal".into(), ..SavedAnimal::default() });
             save.state.animals[1].kill.as_mut().unwrap().animal += 1;
             let mut again = Sim::load_noting(&save, 1, Some(made::land(1)), None).unwrap().0;
-            let mut all = std::mem::take(&mut again.animals.all);
+            let mut all = std::mem::take(&mut again.entities.animals);
             again.tend_kills(&mut all);
             let [dragon, deer] = &all[..] else { panic!("{} animals", all.len()) };
             assert!(dragon.has_in_grip(grip) && dragon.kill.unwrap().tag == deer.tag, "{grip:?}");
@@ -1372,7 +1375,7 @@ mod tests {
         dragon.carcass = Some(Box::new(Animal::at(Kind::Bear, dragon.pos)));
         sim.animals.ecology.dragons = vec![dragon.clone()];
         sim.animals.ecology.has_dragons = true;
-        let again = Sim::load_on(&sim.save(), 1, Some(made::land(1))).unwrap().animals.ecology;
+        let again = Sim::load_on(&sim.save(), 1, Some(made::land(1))).unwrap().around.animals.ecology;
         let [d] = &again.dragons[..] else { panic!("{} dragons", again.dragons.len()) };
         assert!(again.has_dragons && d.lair.unwrap().middle() == stays.middle() && d.pos.xz() == dragon.pos.xz());
         assert!(d.carcass.as_ref().is_some_and(|c| c.kind == Kind::Bear && c.is_dead()));
@@ -1384,7 +1387,7 @@ mod tests {
         let mut dragon = Animal::at(Kind::IceDragon, Vec3::new(3000.0, 0.0, -7000.0));
         let stays = Lair { at: IVec3::new(4000, 5, -7000), age: 0.0 };
         dragon.lair = Some(stays);
-        sim.animals.all = vec![Animal::at(Kind::IceDragon, stays.middle())];
+        sim.entities.animals = vec![Animal::at(Kind::IceDragon, stays.middle())];
         sim.animals.ecology.dragons = vec![dragon];
         let mut save = sim.save();
         let lair = Lair { at: IVec3::new(1000, 150, -8000), age: 90.0 };
@@ -1395,7 +1398,7 @@ mod tests {
         assert_eq!(again.save().state.lairs, save.state.lairs);
         assert!(again.animals.ecology.dragons[0].lair.unwrap().middle() == stays.middle());
 
-        assert_eq!(again.animals.all[0].pos.y.floor() as i32, stays.at.y);
+        assert_eq!(again.entities.animals[0].pos.y.floor() as i32, stays.at.y);
 
         // Older saves had none, and dragons in caves.
         save.state.lairs = None;
@@ -1403,7 +1406,7 @@ mod tests {
         let at = older.animals.ecology.dragons[0].lair.unwrap().at;
         let y = older.world.land.ground(at.x, at.z) + 1;
         assert!(Lair { at, age: 0.0 }.middle() == Lair { at: stays.at.with_y(y), age: 0.0 }.middle());
-        assert_eq!(older.animals.all[0].pos.y.floor() as i32, y);
+        assert_eq!(older.entities.animals[0].pos.y.floor() as i32, y);
     }
 
     #[test]
@@ -1416,15 +1419,15 @@ mod tests {
         (dragon.life, dragon.food, dragon.tag) = (young::Life::aged(100.0), 0.3, 2);
         dragon.health = dragon.life.health(dragon.kind);
         dragon.kill = Some(Kill { grip: Grip::Held, ..Kill::of(&deer) });
-        sim.animals.all = vec![dragon, deer];
+        sim.entities.animals = vec![dragon, deer];
         let mut sim = Sim::load_on(&sim.save().reread().unwrap(), 1, Some(made::land(1))).unwrap();
         sim.animals.spawning = false;
         let home = crate::lairs::Lair { at: IVec3::new(60, 220, 8), age: 0.0 };
-        sim.animals.all[0].lair = Some(home);
-        let far = |sim: &Sim| sim.animals.all[0].pos.distance(home.middle());
+        sim.entities.animals[0].lair = Some(home);
+        let far = |sim: &Sim| sim.entities.animals[0].pos.distance(home.middle());
         let before = far(&sim);
         (0..60).for_each(|_| sim.tick_animals());
-        let [dragon, deer] = &sim.animals.all[..] else { panic!("one is gone") };
+        let [dragon, deer] = &sim.entities.animals[..] else { panic!("one is gone") };
         assert!(dragon.has_in_grip(Grip::Held) && deer.pos.distance(dragon.pos) < 4.0);
         assert!(far(&sim) < before - 2.0, "{} of {before} left", far(&sim));
     }
@@ -1436,9 +1439,9 @@ mod tests {
         wild.herd = Some(3);
         let mut tame = wild.clone();
         tame.life.tame = true;
-        sim.animals.all = vec![wild, tame];
+        sim.entities.animals = vec![wild, tame];
         let again = made::load(&sim.save(), 1).unwrap();
-        assert_eq!(again.animals.all.iter().map(|a| a.herd).collect::<Vec<_>>(), [Some(3), None]);
+        assert_eq!(again.entities.animals.iter().map(|a| a.herd).collect::<Vec<_>>(), [Some(3), None]);
     }
 
     #[test]
@@ -1470,7 +1473,7 @@ mod tests {
         let team = Sled { team: vec![5, 7], ..Sled::default() };
         let state = State { sleds: vec![one, team], ..everything().0 };
         let (sim, _) = Sim::load_noting(&Save { state, ..Save::default() }, 1, Some(made::land(1)), None).unwrap();
-        let teams: Vec<Vec<u32>> = sim.sleds.iter().map(|sled| sled.team().collect()).collect();
+        let teams: Vec<Vec<u32>> = sim.entities.sleds.iter().map(|sled| sled.team().collect()).collect();
         assert_eq!(teams, [vec![5], vec![5, 7]]);
     }
 

@@ -64,7 +64,7 @@ fn goes(animal: &Animal, gallops: bool) -> f32 {
 }
 
 impl Sim {
-    /// Which of `animals.all` the player rides, if they do and it still lets them.
+    /// Which of `entities.animals` the player rides, if they do and it still lets them.
     pub(crate) fn mount(&self) -> Option<usize> {
         self.mount_of(self.entities.me.id)
     }
@@ -72,13 +72,13 @@ impl Sim {
     /// The same of anyone.
     pub(crate) fn mount_of(&self, who: PlayerId) -> Option<usize> {
         let id = self.someone(who)?.player.rides?;
-        self.animals.all.iter().position(|a| a.life.id == id && a.is_rideable())
+        self.entities.animals.iter().position(|a| a.life.id == id && a.is_rideable())
     }
 
     /// What someone rides, as those who hunt them see it.
     pub(crate) fn mount_seen(&self, who: PlayerId) -> Option<Mount> {
         let index = self.mount_of(who)?;
-        let animal = &self.animals.all[index];
+        let animal = &self.entities.animals[index];
         Some(Mount { index, pos: animal.pos, middle: animal.middle() })
     }
 
@@ -92,16 +92,16 @@ impl Sim {
         animal.is_rideable() && !self.entities.me.player.seated && !self.is_ridden(animal)
     }
 
-    /// Get on one of `animals.all`, if there's room over it.
+    /// Get on one of `entities.animals`, if there's room over it.
     pub fn get_on(&mut self, i: usize) {
-        if !self.could_mount(&self.animals.all[i]) || self.is_cramped(&self.animals.all[i]) {
+        if !self.could_mount(&self.entities.animals[i]) || self.is_cramped(&self.entities.animals[i]) {
             return;
         }
         // It has its sled to pull, and they've no hand for theirs.
         self.let_go();
         self.give_up_seat();
-        let animal = &mut self.animals.all[i];
-        let id = self.animals.ecology.name(&mut animal.life);
+        let animal = &mut self.entities.animals[i];
+        let id = self.around.animals.ecology.name(&mut animal.life);
         (animal.asleep, animal.fear) = (false, 0.0);
         (self.entities.me.player.seated, self.entities.me.player.rides) = (true, Some(id));
         self.entities.me.player.yaw = animal.yaw.rem_euclid(std::f32::consts::TAU);
@@ -121,7 +121,7 @@ impl Sim {
 
     /// Where the player sits, if it's on an animal.
     pub(crate) fn saddle_seat(&self) -> Option<Point> {
-        Some(self.animals.all[self.mount()?].saddle())
+        Some(self.entities.animals[self.mount()?].saddle())
     }
 
     /// Whether what the player rode is gone, or won't have them any longer.
@@ -134,7 +134,7 @@ impl Sim {
         if self.entities.me.player.rides.is_none() {
             return false;
         }
-        let mount = self.mount().map(|i| &self.animals.all[i]);
+        let mount = self.mount().map(|i| &self.entities.animals[i]);
         let at = mount.map_or(self.entities.me.player.pos, |a| a.pos);
         let falls = mount.filter(|a| !a.on_ground && a.velocity.y < -FALLS).map(|a| a.velocity);
         self.give_up_seat();
@@ -162,26 +162,26 @@ impl Sim {
         let input = if self.is_up() { self.entities.me.doing } else { Input::default() };
         let load = self.entities.me.inventory.load();
         let way = self.entities.me.player.heads(input.walk);
-        let animal = &mut self.animals.all[i];
+        let animal = &mut self.entities.animals[i];
         let gallops = input.run && way != Vec3::ZERO;
         let speed = goes(animal, gallops) * load::hauling_speed(animal.strength(), load);
-        let was_in_way = self.in_way(&self.animals.all[i]);
-        let animal = &mut self.animals.all[i];
+        let was_in_way = self.in_way(&self.entities.animals[i]);
+        let animal = &mut self.entities.animals[i];
         animal.breathe(if gallops { -TIRES } else { RESTS } * TICK);
         let (before, walked) = (animal.pos, animal.walked);
         animal.be_led();
-        let leaps = input.jump && animal.on_ground && !self.world.is_webbed(&animal.body());
+        let leaps = input.jump && animal.on_ground && !self.around.world.is_webbed(&animal.body());
         if leaps {
             animal.velocity.y = LEAPS;
         }
         // Or it'd only hop up what's in front of it.
-        animal.step(&self.world, way * speed, way != Vec3::ZERO && !leaps);
+        animal.step(&self.around.world, way * speed, way != Vec3::ZERO && !leaps);
         // It decides again once nobody rides it.
         animal.goes_on = None;
         // If something got in the way meanwhile, it can still go out from under that, but not on into more.
         let gets_in_way = |sim: &Self, a: &Animal| sim.in_way(a).iter().any(|p| !was_in_way.contains(p));
-        if gets_in_way(self, &self.animals.all[i]) {
-            let went = &self.animals.all[i];
+        if gets_in_way(self, &self.entities.animals[i]) {
+            let went = &self.entities.animals[i];
             let (moved, velocity) = (went.pos - before, went.velocity);
             let level = |v: Vec3| v.with_y(v.y.min(0.0));
             // Under a ceiling, it goes on without the leap. Otherwise it slides along what's there, the way that it gets further.
@@ -195,7 +195,7 @@ impl Sim {
                 (slid.pos, slid.velocity) = (before + moved, velocity);
                 (!gets_in_way(self, &slid) && slid.body().touched(&self.world.chunks).is_empty()).then_some(slid)
             });
-            let animal = &mut self.animals.all[i];
+            let animal = &mut self.entities.animals[i];
             (animal.pos, animal.velocity) = match slides {
                 Some(slid) => (slid.pos, slid.velocity),
                 // Down is fine, but not on, or up.
@@ -203,16 +203,16 @@ impl Sim {
             };
             animal.walked = walked + (animal.pos - before).with_y(0.0).length();
         }
-        let animal = self.animals.all[i].clone();
+        let animal = self.entities.animals[i].clone();
         // They land as hard as it does.
         self.entities.me.player.fell = animal.fell;
         self.hear_steps_of(&animal, walked);
     }
 
-    /// Put the saddle in hand on one of `animals.all`.
+    /// Put the saddle in hand on one of `entities.animals`.
     pub(crate) fn put_saddle_on(&mut self, i: usize) {
         if self.entities.me.inventory.take(Item::Saddle, 1) {
-            let animal = &mut self.animals.all[i];
+            let animal = &mut self.entities.animals[i];
             animal.life.saddled = true;
             let at = animal.middle();
             self.entities.me.hands.swing = Some(0.0);
@@ -222,7 +222,7 @@ impl Sim {
 
     /// Take it off again.
     pub(crate) fn take_saddle_off(&mut self, i: usize) {
-        self.animals.all[i].life.saddled = false;
+        self.entities.animals[i].life.saddled = false;
         self.entities.me.inventory.add(Item::Saddle, 1);
         self.entities.me.hands.swing = Some(0.0);
     }
@@ -252,14 +252,14 @@ mod tests {
         let mut sim = made::sim(1, 3);
         let mut moose = Animal::at(Kind::Moose, sim.entities.me.player.pos + Vec3::NEG_Z * 2.0);
         (moose.life.tame, moose.life.id, moose.food) = (true, 77, 1.0);
-        sim.animals.all = vec![moose];
-        sim.entities.me.player.look_at(sim.animals.all[0].middle());
+        sim.entities.animals = vec![moose];
+        sim.entities.me.player.look_at(sim.entities.animals[0].middle());
         sim
     }
 
     fn riding() -> Sim {
         let mut sim = before();
-        sim.animals.all[0].life.saddled = true;
+        sim.entities.animals[0].life.saddled = true;
         sim.get_on(0);
         assert_eq!((sim.entities.me.player.rides, sim.entities.me.player.seated), (Some(77), true));
         sim
@@ -268,7 +268,7 @@ mod tests {
     fn goes_at(input: Input, seconds: f32, deep: bool, mounted: bool) -> f32 {
         let mut sim = if mounted { riding() } else { before() };
         if !mounted {
-            sim.animals.all.clear();
+            sim.entities.animals.clear();
         }
         let start = sim.entities.me.player.pos;
         if deep {
@@ -303,13 +303,13 @@ mod tests {
             [(Block::Fence, 1, false, false), (Block::Fence, 1, true, true), (Block::Planks, 2, true, false)]
         {
             let mut sim = riding();
-            let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::NEG_Z * 4;
+            let p = sim.entities.animals[0].pos.floor().as_ivec3() + IVec3::NEG_Z * 4;
             for (x, y) in (-9..=9).flat_map(|x| (0..high).map(move |y| (x, y))) {
                 sim.world.set(p + IVec3::new(x, y, 0), block);
             }
             (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&Input { jump, ..walk() }));
-            let went = (sim.animals.all[0].pos - Point::from(p.as_vec3())).z < 0.0;
-            assert_eq!(went, gets_over, "{block:?}, {high} high, {jump}: {}", sim.animals.all[0].pos);
+            let went = (sim.entities.animals[0].pos - Point::from(p.as_vec3())).z < 0.0;
+            assert_eq!(went, gets_over, "{block:?}, {high} high, {jump}: {}", sim.entities.animals[0].pos);
             assert!(sim.entities.me.player.rides.is_some());
         }
     }
@@ -318,14 +318,14 @@ mod tests {
     fn it_trots_on_under_a_ceiling_while_its_rider_jumps() {
         let went = |jump| {
             let mut sim = riding();
-            let start = sim.animals.all[0].pos;
+            let start = sim.entities.animals[0].pos;
             let p = start.floor().as_ivec3();
             for (x, z) in (-2..=2).flat_map(|x| (-20..=2).map(move |z| (x, z))) {
                 sim.world.set(p + IVec3::new(x, 4, z), Block::Planks);
             }
-            assert!(!sim.is_cramped(&sim.animals.all[0]));
+            assert!(!sim.is_cramped(&sim.entities.animals[0]));
             (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&Input { jump, ..walk() }));
-            (sim.animals.all[0].pos - start).with_y(0.0).length()
+            (sim.entities.animals[0].pos - start).with_y(0.0).length()
         };
         let (trots, jumps) = (went(false), went(true));
         assert!(trots > 8.0 && jumps > 0.8 * trots, "{trots} {jumps}");
@@ -335,12 +335,13 @@ mod tests {
     fn who_cannot_reach_the_rider_bites_what_they_ride() {
         for (kind, bites_rider) in [(Kind::Wolf, false), (Kind::Bear, true)] {
             let mut sim = riding();
-            let mut hunter = Animal::at(kind, sim.animals.all[0].pos + Vec3::X * 4.0);
+            let mut hunter = Animal::at(kind, sim.entities.animals[0].pos + Vec3::X * 4.0);
             hunter.anger_at(Who::Player(sim.entities.me.id), sim.entities.me.player.pos, 60.0);
-            sim.animals.all.push(hunter);
-            let full = (sim.entities.me.player.health, sim.animals.all[0].health);
-            let hurt =
-                |sim: &Sim| (sim.entities.me.player.health < full.0 - 3.0, sim.animals.all[0].health < full.1 - 3.0);
+            sim.entities.animals.push(hunter);
+            let full = (sim.entities.me.player.health, sim.entities.animals[0].health);
+            let hurt = |sim: &Sim| {
+                (sim.entities.me.player.health < full.0 - 3.0, sim.entities.animals[0].health < full.1 - 3.0)
+            };
             let bit = (0..10 * TICK_RATE as u32).find_map(|_| {
                 sim.tick(&Input::default());
                 Some(hurt(&sim)).filter(|h| h.0 || h.1)
@@ -353,16 +354,17 @@ mod tests {
     fn it_leaps_from_where_it_stood_and_comes_down_unhurt() {
         let mut sim = riding();
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
-        let (low, full) = (sim.animals.all[0].pos.y, (sim.entities.me.player.health, sim.animals.all[0].health));
+        let (low, full) =
+            (sim.entities.animals[0].pos.y, (sim.entities.me.player.health, sim.entities.animals[0].health));
         sim.tick(&Input { jump: true, ..Input::default() });
         let highs = (0..TICK_RATE as u32).map(|_| {
             sim.tick(&Input::default());
-            sim.animals.all[0].pos.y - low
+            sim.entities.animals[0].pos.y - low
         });
         let high = highs.fold(0.0, f32::max);
         assert!((1.5..2.0).contains(&high), "{high}");
-        assert!(sim.animals.all[0].on_ground);
-        assert!(sim.entities.me.player.health > full.0 - 1.0 && sim.animals.all[0].health > full.1 - 1.0);
+        assert!(sim.entities.animals[0].on_ground);
+        assert!(sim.entities.me.player.health > full.0 - 1.0 && sim.entities.animals[0].health > full.1 - 1.0);
     }
 
     #[test]
@@ -385,13 +387,13 @@ mod tests {
         sim.entities.me.inventory.add(Item::Saddle, 1);
         assert_eq!(sim.click_on_animal(), Some(AnimalClick::PutSaddleOn(0)));
         sim.put_saddle_on(0);
-        assert_eq!((sim.animals.all[0].life.saddled, sim.entities.me.inventory.count(Item::Saddle)), (true, 0));
+        assert_eq!((sim.entities.animals[0].life.saddled, sim.entities.me.inventory.count(Item::Saddle)), (true, 0));
         assert_eq!(sim.click_on_animal(), Some(AnimalClick::Mount(0)));
         sim.entities.me.player.crouched = 1.0;
-        sim.entities.me.player.look_at(sim.animals.all[0].middle());
+        sim.entities.me.player.look_at(sim.entities.animals[0].middle());
         assert_eq!(sim.click_on_animal(), Some(AnimalClick::TakeSaddleOff(0)));
         sim.take_saddle_off(0);
-        assert_eq!((sim.animals.all[0].life.saddled, sim.entities.me.inventory.count(Item::Saddle)), (false, 1));
+        assert_eq!((sim.entities.animals[0].life.saddled, sim.entities.me.inventory.count(Item::Saddle)), (false, 1));
     }
 
     #[test]
@@ -405,27 +407,27 @@ mod tests {
     fn whoever_gets_off_is_beside_it() {
         let mut sim = riding();
         sim.tick(&Input::default());
-        let up = sim.entities.me.player.pos.y - sim.animals.all[0].pos.y;
+        let up = sim.entities.me.player.pos.y - sim.entities.animals[0].pos.y;
         assert!((1.4..1.8).contains(&up), "{up}");
         assert_eq!(sim.animal_in_reach(), None, "their own is never in the way");
         sim.act(&Action::GetOut);
         sim.tick(&Input::default());
         assert_eq!((sim.entities.me.player.rides, sim.entities.me.player.seated), (None, false));
-        let far = (sim.entities.me.player.pos - sim.animals.all[0].pos).with_y(0.0).length();
+        let far = (sim.entities.me.player.pos - sim.entities.animals[0].pos).with_y(0.0).length();
         assert!((ASIDE..2.5).contains(&far), "{far}");
     }
 
     #[test]
     fn it_stops_before_what_its_rider_would_hit() {
         let mut sim = riding();
-        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -5);
+        let p = sim.entities.animals[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -5);
         (-3..=3).for_each(|x| sim.world.set(p + IVec3::X * x, Block::Planks));
         // It stands on posts, with room between them for the moose.
         [-3, 3].iter().flat_map(|&x| [1, 2].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
             sim.world.set(p + d, Block::Planks);
         });
         (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
-        assert!((sim.animals.all[0].pos - Point::from(p.as_vec3())).z > 1.0, "{}", sim.animals.all[0].pos);
+        assert!((sim.entities.animals[0].pos - Point::from(p.as_vec3())).z > 1.0, "{}", sim.entities.animals[0].pos);
         assert!(sim.entities.me.player.rides.is_some());
     }
 
@@ -433,7 +435,7 @@ mod tests {
     fn it_slides_along_what_its_rider_would_hit_and_stands_before_it() {
         for (aside, slides) in [(0.8, true), (0.0, false)] {
             let mut sim = riding();
-            let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -3);
+            let p = sim.entities.animals[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -3);
             // Eaves, with a wall behind that holds them.
             for x in -9..=9 {
                 sim.world.set(p + IVec3::X * x, Block::Planks);
@@ -441,9 +443,9 @@ mod tests {
             }
             sim.entities.me.player.yaw = aside;
             (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
-            let (before, walked) = (sim.animals.all[0].pos, sim.animals.all[0].walked);
+            let (before, walked) = (sim.entities.animals[0].pos, sim.entities.animals[0].walked);
             (0..TICK_RATE as u32 / 2).for_each(|_| sim.tick(&walk()));
-            let animal = &sim.animals.all[0];
+            let animal = &sim.entities.animals[0];
             let went = (animal.pos - before).with_y(0.0).length();
             assert_eq!(went > 1.0, slides, "{went}");
             assert!((animal.walked - walked - went).abs() < 0.1, "{} for {went}", animal.walked - walked);
@@ -462,28 +464,28 @@ mod tests {
     #[test]
     fn it_brushes_through_leaves_that_are_as_low_as_its_rider() {
         let mut sim = riding();
-        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -4);
+        let p = sim.entities.animals[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -4);
         for _ in 0..2 * TICK_RATE as u32 {
             // On no tree, they'd wither.
             (-3..=3).for_each(|x| sim.world.set(p + IVec3::X * x, Block::SpruceLeaves));
             sim.tick(&walk());
         }
-        assert!((sim.animals.all[0].pos - Point::from(p.as_vec3())).z < -1.0, "{}", sim.animals.all[0].pos);
+        assert!((sim.entities.animals[0].pos - Point::from(p.as_vec3())).z < -1.0, "{}", sim.entities.animals[0].pos);
     }
 
     #[test]
     fn it_turns_around_under_something_low() {
         let mut sim = riding();
-        let p = sim.animals.all[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -3);
+        let p = sim.entities.animals[0].pos.floor().as_ivec3() + IVec3::new(0, 2, -3);
         (-3..=3).for_each(|x| sim.world.set(p + IVec3::X * x, Block::Planks));
         [-3, 3].iter().flat_map(|&x| [1, 2].map(|y| IVec3::new(x, -y, 0))).for_each(|d| {
             sim.world.set(p + d, Block::Planks);
         });
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
-        let before = sim.animals.all[0].pos;
+        let before = sim.entities.animals[0].pos;
         sim.entities.me.player.yaw += std::f32::consts::PI;
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
-        let went = (sim.animals.all[0].pos - before).z;
+        let went = (sim.entities.animals[0].pos - before).z;
         assert!(went > 2.0, "{went}");
     }
 
@@ -495,7 +497,7 @@ mod tests {
         (0..30).for_each(|_| sim.tick(&walk()));
         sim.entities.me.won = true;
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
-        let moose = &sim.animals.all[0];
+        let moose = &sim.entities.animals[0];
         assert!(moose.previous_pos.distance(moose.pos) < 0.001 && sim.entities.me.player.rides.is_some());
         // It dies meanwhile.
         sim.harm(Victim::Animal(0), Harm::accident(Damage::Pure, 1000.0, crate::vitals::FELL, None));
@@ -506,10 +508,10 @@ mod tests {
     #[test]
     fn one_that_pulls_a_sled_can_be_saddled() {
         let mut sim = before();
-        sim.sleds.push(crate::Sled::at(sim.entities.me.player.pos.raw() + Vec3::X * 3.0, 0.0));
+        sim.entities.sleds.push(crate::Sled::at(sim.entities.me.player.pos.raw() + Vec3::X * 3.0, 0.0));
         sim.entities.me.inventory.add(Item::Saddle, 1);
         for puller in [Puller::Animal(77), Puller::Player(sim.entities.me.id)] {
-            sim.sleds[0].ropes = vec![puller];
+            sim.entities.sleds[0].ropes = vec![puller];
             assert_eq!(sim.click_on_animal(), Some(AnimalClick::PutSaddleOn(0)));
         }
     }
@@ -517,16 +519,16 @@ mod tests {
     #[test]
     fn whoever_crouches_gets_the_saddle_off_one_that_pulls_a_sled() {
         let mut sim = before();
-        sim.animals.all[0].life.saddled = true;
-        sim.sleds.push(crate::Sled::at(sim.entities.me.player.pos.raw() + Vec3::X * 3.0, 0.0));
-        sim.sleds[0].ropes = vec![Puller::Animal(77)];
+        sim.entities.animals[0].life.saddled = true;
+        sim.entities.sleds.push(crate::Sled::at(sim.entities.me.player.pos.raw() + Vec3::X * 3.0, 0.0));
+        sim.entities.sleds[0].ropes = vec![Puller::Animal(77)];
         sim.entities.me.player.crouched = 1.0;
-        sim.entities.me.player.look_at(sim.animals.all[0].middle());
+        sim.entities.me.player.look_at(sim.entities.animals[0].middle());
         assert_eq!(sim.click_on_animal(), Some(AnimalClick::Harness(0, 0, false)));
-        sim.sleds[0].ropes = vec![Puller::Player(sim.entities.me.id)];
+        sim.entities.sleds[0].ropes = vec![Puller::Player(sim.entities.me.id)];
         assert_eq!(sim.click_on_animal(), Some(AnimalClick::TakeSaddleOff(0)));
         sim.entities.me.player.crouched = 0.0;
-        sim.entities.me.player.look_at(sim.animals.all[0].middle());
+        sim.entities.me.player.look_at(sim.entities.animals[0].middle());
         assert_eq!(sim.click_on_animal(), Some(AnimalClick::Harness(0, 0, true)));
     }
 
@@ -534,17 +536,17 @@ mod tests {
     fn a_fall_hurts_both() {
         for (high, hurts) in [(2.0, false), (8.0, true)] {
             let mut sim = riding();
-            let full = (sim.entities.me.player.health, sim.animals.all[0].health);
-            sim.animals.all[0].pos.y += high;
+            let full = (sim.entities.me.player.health, sim.entities.animals[0].health);
+            sim.entities.animals[0].pos.y += high;
             (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
-            assert!(sim.animals.all[0].on_ground);
-            let hurt = (sim.entities.me.player.health < full.0 - 1.0, sim.animals.all[0].health < full.1 - 1.0);
+            assert!(sim.entities.animals[0].on_ground);
+            let hurt = (sim.entities.me.player.health < full.0 - 1.0, sim.entities.animals[0].health < full.1 - 1.0);
             assert_eq!(
                 hurt,
                 (hurts, hurts),
                 "from {high}: {} {}",
                 sim.entities.me.player.health,
-                sim.animals.all[0].health
+                sim.entities.animals[0].health
             );
         }
     }
@@ -552,39 +554,39 @@ mod tests {
     #[test]
     fn it_gets_away_from_what_is_put_beside_its_rider() {
         let mut sim = riding();
-        let p = sim.animals.all[0].pos.floor().as_ivec3();
+        let p = sim.entities.animals[0].pos.floor().as_ivec3();
         (0..3).for_each(|y| sim.world.set(p + IVec3::new(1, y, 0), Block::Stone));
-        sim.animals.all[0].pos.x += 0.4;
-        assert!(sim.is_cramped(&sim.animals.all[0]));
-        let before = sim.animals.all[0].pos;
+        sim.entities.animals[0].pos.x += 0.4;
+        assert!(sim.is_cramped(&sim.entities.animals[0]));
+        let before = sim.entities.animals[0].pos;
         sim.entities.me.player.yaw = std::f32::consts::FRAC_PI_2;
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
-        let went = (sim.animals.all[0].pos - before).with_y(0.0).length();
+        let went = (sim.entities.animals[0].pos - before).with_y(0.0).length();
         assert!(went > 2.0, "{went}");
     }
 
     #[test]
     fn it_does_not_go_on_into_a_low_tunnel() {
         let mut sim = riding();
-        let p = sim.animals.all[0].pos.floor().as_ivec3();
+        let p = sim.entities.animals[0].pos.floor().as_ivec3();
         for (x, z) in (-1..=1).flat_map(|x| (-12..0).map(move |z| (x, z))) {
             (0..2).filter(|_| x != 0).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Stone));
             sim.world.set(p + IVec3::new(x, 2, z), Block::Stone);
         }
         // One is put at their head, too.
         sim.world.set(p + IVec3::Y * 2, Block::Stone);
-        assert!(sim.is_cramped(&sim.animals.all[0]));
-        let before = sim.animals.all[0].pos;
+        assert!(sim.is_cramped(&sim.entities.animals[0]));
+        let before = sim.entities.animals[0].pos;
         sim.entities.me.player.yaw = 0.0;
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&walk()));
-        let went = (before - sim.animals.all[0].pos).z;
+        let went = (before - sim.entities.animals[0].pos).z;
         assert!(went < 1.0, "{went}");
     }
 
     #[test]
     fn a_fall_hurts_only_once() {
         let mut sim = riding();
-        sim.animals.all[0].pos.y += 8.0;
+        sim.entities.animals[0].pos.y += 8.0;
         let full = sim.entities.me.player.health;
         let mut landed = None;
         for _ in 0..2 * TICK_RATE as u32 {
@@ -607,10 +609,10 @@ mod tests {
     fn getting_off_in_the_air_saves_nobody() {
         let hurt = |jumps: bool| {
             let mut sim = riding();
-            sim.animals.all[0].pos.y += 8.0;
+            sim.entities.animals[0].pos.y += 8.0;
             let full = sim.entities.me.player.health;
             for _ in 0..2 * TICK_RATE as u32 {
-                let is_low = sim.animals.all[0].velocity.y < -14.0;
+                let is_low = sim.entities.animals[0].velocity.y < -14.0;
                 if jumps && is_low {
                     sim.act(&Action::GetOut);
                 }
@@ -626,11 +628,11 @@ mod tests {
     #[test]
     fn whoever_rides_takes_no_rope() {
         let mut sim = riding();
-        sim.sleds.push(crate::Sled::at(sim.entities.me.player.pos.raw() + Vec3::X * 2.0, 0.0));
+        sim.entities.sleds.push(crate::Sled::at(sim.entities.me.player.pos.raw() + Vec3::X * 2.0, 0.0));
         for puller in [None, Some(Puller::Animal(77))] {
-            sim.sleds[0].ropes = Vec::from_iter(puller);
+            sim.entities.sleds[0].ropes = Vec::from_iter(puller);
             sim.use_sled(0, crate::sleds::SledPart::Frame, true);
-            assert_eq!(sim.sleds[0].ropes, Vec::from_iter(puller));
+            assert_eq!(sim.entities.sleds[0].ropes, Vec::from_iter(puller));
         }
     }
 
@@ -655,14 +657,14 @@ mod tests {
         sim.harm(Victim::Animal(0), Harm::accident(Damage::Pure, 1000.0, crate::vitals::FELL, None));
         (0..3).for_each(|_| sim.tick(&Input::default()));
         assert_eq!((sim.entities.me.player.rides, sim.entities.me.player.seated), (None, false));
-        assert_eq!(sim.drops.iter().filter(|d| d.item == Item::Saddle).count(), 1);
-        assert!(!sim.animals.all[0].life.saddled);
+        assert_eq!(sim.entities.drops.iter().filter(|d| d.item == Item::Saddle).count(), 1);
+        assert!(!sim.entities.animals[0].life.saddled);
     }
 
     #[test]
     fn nobody_else_gets_on_one_that_is_ridden() {
         let mut sim = riding();
-        assert!(sim.is_ridden(&sim.animals.all[0]));
+        assert!(sim.is_ridden(&sim.entities.animals[0]));
         let friend = crate::PlayerId(9);
         sim.join(friend);
         sim.as_player(friend, |sim| {
@@ -677,6 +679,6 @@ mod tests {
         let mut again = made::load(&sim.save(), 2).expect("it loads");
         again.tick(&Input::default());
         assert_eq!((again.entities.me.player.rides, again.entities.me.player.seated), (Some(77), true));
-        assert!(again.animals.all.iter().any(|a| a.life.id == 77 && a.life.saddled));
+        assert!(again.entities.animals.iter().any(|a| a.life.id == 77 && a.life.saddled));
     }
 }

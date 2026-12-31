@@ -81,8 +81,8 @@ impl Sim {
     }
 
     pub(crate) fn settle_fires(&mut self) {
-        let world = &self.world;
-        self.blown.retain(|&p, blows| {
+        let world = &self.around.world;
+        self.around.blown.retain(|&p, blows| {
             blows.iter_mut().for_each(|b| b.left -= TICK);
             blows.retain(|b| b.left > 0.0);
             !blows.is_empty() && world.at(p).is_some_and(|b: Block| b.fire() > 0.0)

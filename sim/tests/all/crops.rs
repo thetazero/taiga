@@ -124,10 +124,10 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
         assert_eq!(sim.world.at(p), Some(Block::Air));
         let young = berry.bush(Bush::Young);
         assert!(
-            sim.drops.iter().any(|d| d.item == Item::Block(young))
+            sim.entities.drops.iter().any(|d| d.item == Item::Block(young))
                 || sim.entities.me.inventory.count(Item::Block(young)) == 1
         );
-        sim.drops.clear();
+        sim.entities.drops.clear();
         sim.entities.me.inventory = Default::default();
 
         // It only grows on soil.
@@ -184,13 +184,13 @@ fn animals_eat_what_is_planted() {
         sim.crops.insert(p, Crop { sown, growth: grown(sown, ripens(sown), 0.0), ..Crop::default() });
         let mut animal = Animal::at(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 4.0));
         animal.food = 0.3;
-        sim.animals.all.push(animal);
+        sim.entities.animals.push(animal);
         for _ in 0..60 {
             if sim.world.at(p) == Some(left) {
                 break;
             }
             // A hare often leaves it there.
-            sim.animals.all[0].food = 0.3;
+            sim.entities.animals[0].food = 0.3;
             run(&mut sim, 1.0);
         }
         assert_eq!(sim.world.at(p), Some(left), "{kind:?} {sown:?}");
@@ -209,13 +209,13 @@ fn animals_eat_berries_off_bushes_by_the_house() {
         (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
         let mut animal = Animal::at(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 4.0));
         animal.food = 0.3;
-        sim.animals.all.push(animal);
+        sim.entities.animals.push(animal);
         for _ in 0..60 {
             if sim.world.at(p) == Some(berry.bush(Bush::Bare)) {
                 break;
             }
             // Also if it found something else first.
-            sim.animals.all[0].food = 0.3;
+            sim.entities.animals[0].food = 0.3;
             run(&mut sim, 1.0);
         }
         assert_eq!(sim.world.at(p), Some(berry.bush(Bush::Bare)), "{kind:?}");

@@ -69,12 +69,12 @@ fn a_click_in_time_catches_a_fish() {
         wait(&mut sim, 1);
         assert!(sim.entities.me.line.is_none());
         // It lies at the player's feet.
-        assert_eq!(sim.animals.all.len(), 4);
-        let fish = sim.animals.all.iter().find(|a| a.is_dead()).unwrap();
+        assert_eq!(sim.entities.animals.len(), 4);
+        let fish = sim.entities.animals.iter().find(|a| a.is_dead()).unwrap();
         assert!(fish.pos.distance(sim.entities.me.player.pos) < 1.0, "{}", fish.pos);
         butcher(&mut sim);
         assert_eq!((sim.entities.me.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (1, Some((bait, 1))));
-        assert_eq!(sim.animals.all.len(), 3);
+        assert_eq!(sim.entities.animals.len(), 3);
         assert!(sim.entities.me.inventory.condition(Item::FishingRod).unwrap() < 1.0);
     }
 }
@@ -84,11 +84,11 @@ const MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 /// Cast, and then have one fish of a kind see the bait.
 fn fishing_for(kind: Kind, bait: Item) -> Sim {
     let (mut sim, feet) = fishing(DAYTIME, bait);
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     click(&mut sim);
     wait(&mut sim, 3);
     add_kind(&mut sim, kind, feet, [-2.0, -2.5, -11.0]);
-    sim.animals.all[0].yaw = PI;
+    sim.entities.animals[0].yaw = PI;
     sim
 }
 
@@ -104,7 +104,7 @@ fn pike_and_salmon_can_be_caught() {
         wait(&mut sim, 1);
         butcher(&mut sim);
         assert_eq!(
-            (sim.entities.me.inventory.count(raw_fish(piece)), sim.animals.all.len()),
+            (sim.entities.me.inventory.count(raw_fish(piece)), sim.entities.animals.len()),
             (meat, 0),
             "{kind:?}, {bait:?}"
         );
@@ -137,13 +137,13 @@ fn too_late_the_bait_is_gone() {
     click(&mut sim);
     wait(&mut sim, 1);
     assert_eq!((sim.entities.me.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (0, Some((BERRIES, 1))));
-    assert_eq!(sim.animals.all.len(), 4);
+    assert_eq!(sim.entities.animals.len(), 4);
 }
 
 #[test]
 fn bait_comes_back_if_nothing_bit() {
     let (mut sim, _) = fishing(DAYTIME, BERRIES);
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     click(&mut sim);
     wait(&mut sim, 3);
     let floats = sim.entities.me.line.as_ref().unwrap();
@@ -179,7 +179,7 @@ fn noise_scares_fish_off_the_bait() {
     assert!(bites(&mut sim, 60, quietly));
     // Jump down from a little higher.
     sim.entities.me.player.pos.y += 1.5;
-    sim.animals.all.iter_mut().for_each(|a| a.pos.y = a.pos.y.min(sim.entities.me.player.pos.y - 2.0));
+    sim.entities.animals.iter_mut().for_each(|a| a.pos.y = a.pos.y.min(sim.entities.me.player.pos.y - 2.0));
     let line = sim.entities.me.line.as_ref().unwrap().pos;
     let near = line.distance(sim.entities.me.player.pos) < 9.0;
     for _ in 0..50 {
@@ -201,7 +201,7 @@ fn fish_that_are_awake_bite_through_a_hole_in_ice() {
         add(&mut sim, feet, [i as f32 - 2.0, -3.0, -5.0]);
     }
     // They'd see it.
-    sim.animals.all.iter_mut().for_each(|a| a.yaw = PI);
+    sim.entities.animals.iter_mut().for_each(|a| a.yaw = PI);
     sim.entities.me.player.look(0.0, -0.7);
     click(&mut sim);
     assert!(!bites(&mut sim, 10, quietly), "they're asleep");

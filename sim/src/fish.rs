@@ -440,20 +440,20 @@ impl Sim {
     /// With others of its kind, or away from what it fears. Salmon leap.
     fn swim_on(&mut self, fish: &mut Animal, water: &Water, scared: bool, others: &[Creature]) {
         let Water { middle, lowest, highest, .. } = *water;
-        let world = &self.world;
+        let world = &self.around.world;
         if fish.kind == Kind::Salmon {
             fish.until_leap -= fish.since_it_decided();
             if fish.until_leap <= 0.0 && water.is_open && water.level - middle.y.floor() as i32 <= LEAPS_FROM {
                 // If it can't here, it tries again soon.
                 fish.until_leap = 1.0;
                 if world.can_leap(fish.pos, fish.heading) {
-                    fish.until_leap = self.animals.random.between(LEAPS.0, LEAPS.1);
+                    fish.until_leap = self.around.animals.random.between(LEAPS.0, LEAPS.1);
                     (fish.leap, fish.airborne) = (Some(0.0), 0.0);
                 }
             }
         }
         fish.until_turn -= fish.since_it_decided();
-        let random = &mut self.animals.random;
+        let random = &mut self.around.animals.random;
         if scared && fish.until_turn <= 0.0 {
             let away = middle - fish.flees_from;
             fish.heading = heading::yaw(away) + random.between(-0.4, 0.4);
@@ -509,16 +509,16 @@ mod tests {
         }
         let mut fish = Animal::at(Kind::Perch, middle.as_vec3() + 0.5);
         (fish.fear, fish.flees_from) = (2.0, middle.as_vec3().into());
-        sim.animals.all = vec![fish];
+        sim.entities.animals = vec![fish];
         let (mut decided, mut stood) = (0, 0);
         for _ in 0..60 {
             sim.ticks += 1;
             sim.tick_animals();
-            let fish = &sim.animals.all[0];
+            let fish = &sim.entities.animals[0];
             decided += u32::from(fish.went_on() == 0);
             stood += u32::from(fish.pos == fish.previous_pos);
         }
-        let left = sim.animals.all[0].fear;
+        let left = sim.entities.animals[0].fear;
         assert!((left - 1.0).abs() < 2.5 * TICK, "it's afraid for {left} s more");
         assert!(decided <= 22 && stood < 10, "it decided {decided} times, and stood in {stood} ticks");
     }
@@ -633,12 +633,12 @@ mod tests {
         let fish = Animal::at(Kind::Perch, p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
         assert!(sim.world.is_in_water(fish.pos + Vec3::Y * fish.size().1 / 2.0));
         let health = fish.health;
-        sim.animals.all = vec![fish];
+        sim.entities.animals = vec![fish];
         for _ in 0..60 {
             sim.ticks += 1;
             sim.tick_animals();
         }
-        assert!(sim.animals.all.iter().all(|fish| fish.health < health));
+        assert!(sim.entities.animals.iter().all(|fish| fish.health < health));
     }
 
     #[test]

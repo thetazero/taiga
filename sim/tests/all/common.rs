@@ -92,7 +92,7 @@ pub fn clear_year(sim: &Sim) -> f64 {
 
 /// Fetch everything that lies around.
 pub fn fetch(sim: &mut Sim) {
-    for drop in std::mem::take(&mut sim.drops) {
+    for drop in std::mem::take(&mut sim.entities.drops) {
         sim.entities.me.inventory.add(drop.item, drop.batch.count);
     }
 }
@@ -102,14 +102,14 @@ pub fn butcher(sim: &mut Sim) {
     let (before, slot) =
         ((sim.entities.me.player.yaw, sim.entities.me.player.pitch), sim.entities.me.inventory.selected());
     let empty = sim.entities.me.inventory.slots().iter().position(Option::is_none).expect("a hand is free");
-    while let Some(carcass) = sim.animals.all.iter_mut().find(|a| a.is_dead()) {
+    while let Some(carcass) = sim.entities.animals.iter_mut().find(|a| a.is_dead()) {
         carcass.pos = sim.entities.me.player.pos + Vec3::NEG_Z * 1.5;
         carcass.cut = 1.0;
         (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, -0.8);
         sim.entities.me.inventory.select(empty);
-        let left = sim.animals.all.len();
+        let left = sim.entities.animals.len();
         sim.tick(&Input { dig: true, ..Default::default() });
-        assert!(sim.animals.all.len() < left, "it's out of reach");
+        assert!(sim.entities.animals.len() < left, "it's out of reach");
     }
     (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = before;
     sim.entities.me.inventory.select(slot);

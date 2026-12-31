@@ -45,7 +45,7 @@ fn sunken(time: f64, ground: Block, depth: i32) -> (Sim, IVec3) {
 
 fn add(sim: &mut Sim, kind: Kind, feet: IVec3, x: f32, z: f32) {
     let pos = feet.as_vec3() + Vec3::new(x + 0.5, 0.0, z + 0.5);
-    sim.animals.all.push(Animal::at(kind, pos));
+    sim.entities.animals.push(Animal::at(kind, pos));
 }
 
 fn add_pack(sim: &mut Sim, feet: IVec3) {
@@ -71,12 +71,12 @@ fn wolves_kill() {
     assert_eq!(sim.entities.me.death, Some("Wolves killed you."));
     let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!(loaded.entities.me.death, sim.entities.me.death);
-    assert_eq!(loaded.animals.all.len(), 3);
+    assert_eq!(loaded.entities.animals.len(), 3);
 }
 
 fn add_hungry_bear(sim: &mut Sim, feet: IVec3) {
     add(sim, Kind::Bear, feet, 0.0, 9.0);
-    sim.animals.all[0].food = 0.4;
+    sim.entities.animals[0].food = 0.4;
 }
 
 #[test]
@@ -140,12 +140,12 @@ fn wolves_dig_under_a_fence_for_prey_too() {
     sim.entities.me.player.pos = sim.world.prepare(feet.x + 40, feet.z);
     add(&mut sim, Kind::Hare, feet, 0.0, 0.0);
     add_pack(&mut sim, feet);
-    sim.animals.all.iter_mut().for_each(|a| a.food = 0.3);
+    sim.entities.animals.iter_mut().for_each(|a| a.food = 0.3);
     let mut growled = false;
     let caught = (0..60 * 60).any(|_| {
         sim.tick(&Input::default());
         growled |= sim.noises.iter().any(|n| n.sound == Sound::Growl);
-        !sim.animals.all.iter().any(|a| a.kind == Kind::Hare && !a.is_dead())
+        !sim.entities.animals.iter().any(|a| a.kind == Kind::Hare && !a.is_dead())
     });
     assert!(growled && caught);
 }
@@ -195,12 +195,12 @@ fn fire_scares_wolves_outdoors() {
     for _ in 0..20 {
         assert!(wait(&mut sim, 1));
         let near = |a: &Animal| a.pos.distance(fire.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        assert!(sim.animals.all.iter().all(|a| near(a) > 5.0));
+        assert!(sim.entities.animals.iter().all(|a| near(a) > 5.0));
     }
     assert_eq!(sim.entities.me.player.health, 100.0);
     // It burns out, and they're back.
     sim.fires.insert(fire, 0.1);
-    sim.animals.all.clear();
+    sim.entities.animals.clear();
     add_pack(&mut sim, feet);
     assert!(!wait(&mut sim, 60));
 }
@@ -213,7 +213,7 @@ fn wolves_run_from_a_fire_lit_next_to_them() {
     light(&mut sim, fire);
     assert!(wait(&mut sim, 3));
     assert_eq!(sim.entities.me.player.health, 100.0);
-    assert!(sim.animals.all[0].pos.distance(fire.as_vec3()) > 5.0);
+    assert!(sim.entities.animals[0].pos.distance(fire.as_vec3()) > 5.0);
 }
 
 #[test]
@@ -230,12 +230,12 @@ fn wolves_hunt_deer_and_hares() {
         sim.entities.me.player.pos = sim.world.prepare(feet.x + 40, feet.z);
         add(&mut sim, kind, feet, 8.0, 4.0);
         add(&mut sim, Kind::Wolf, feet, 8.0, -4.0);
-        sim.animals.all[1].food = 0.4;
-        let wolf = |sim: &Sim| sim.animals.all.iter().find(|a| a.kind == Kind::Wolf).map(|a| a.food);
+        sim.entities.animals[1].food = 0.4;
+        let wolf = |sim: &Sim| sim.entities.animals.iter().find(|a| a.kind == Kind::Wolf).map(|a| a.food);
         let before = wolf(&sim).unwrap();
         wait(&mut sim, 60);
-        assert!(sim.animals.all.iter().all(|a| a.kind == Kind::Wolf), "the {kind:?} got away");
-        assert!(wolf(&sim).is_some_and(|food| food > before) && sim.drops.is_empty());
+        assert!(sim.entities.animals.iter().all(|a| a.kind == Kind::Wolf), "the {kind:?} got away");
+        assert!(wolf(&sim).is_some_and(|food| food > before) && sim.entities.drops.is_empty());
     }
 }
 
@@ -246,7 +246,7 @@ fn hunting_gives_meat_to_roast() {
     sim.entities.me.inventory.add(Item::Spear, 1);
     for _ in 0..3 {
         // It doesn't get away.
-        sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5));
+        sim.entities.animals[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5));
         sim.entities.me.player.pitch = -0.4;
         sim.tick(&Input { dig: true, ..Default::default() });
         for _ in 0..40 {
@@ -255,9 +255,9 @@ fn hunting_gives_meat_to_roast() {
     }
     // It lies there, and can't be hit any more.
     wait(&mut sim, 5);
-    sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5));
+    sim.entities.animals[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5));
     sim.entities.me.player.pitch = -0.7;
-    assert!(sim.animals.all[0].is_dead() && sim.drops.is_empty());
+    assert!(sim.entities.animals[0].is_dead() && sim.entities.drops.is_empty());
     assert!(sim.animal_in_reach().is_none() && sim.carcass_in_reach().is_some());
     // It's cut up with a knife, and stays cut as far as it is.
     sim.entities.me.inventory.add(Item::Knife, 1);
@@ -265,11 +265,11 @@ fn hunting_gives_meat_to_roast() {
     sim.entities.me.inventory.select(knife);
     hold(&mut sim, 2.0);
     let loaded = common::load(&sim.save(), 3).unwrap();
-    let (seen, saved) = (&sim.animals.all[0], &loaded.animals.all[0]);
+    let (seen, saved) = (&sim.entities.animals[0], &loaded.entities.animals[0]);
     assert!(saved.is_dead() && saved.cut > 0.2 && saved.dead_for > 5.0);
     assert_eq!((saved.cut, saved.dead_for), (seen.cut, seen.dead_for));
     hold(&mut sim, 4.0);
-    assert!(sim.animals.all.is_empty() && sim.entities.me.inventory.condition(Item::Knife) < Some(1.0));
+    assert!(sim.entities.animals.is_empty() && sim.entities.me.inventory.condition(Item::Knife) < Some(1.0));
     fetch(&mut sim);
     let parts = [RAW_MEAT, Item::Fat, Item::Bone, Item::Hide];
     assert_eq!(parts.map(|item| sim.entities.me.inventory.count(item)), [14, 1, 4, 2]);
@@ -306,7 +306,7 @@ fn rats_run_from_the_player_and_die_at_a_blow() {
 
     add(&mut sim, Kind::Rat, feet, 0.0, -1.5);
     wait(&mut sim, 2);
-    assert!(sim.animals.all[0].pos.distance(sim.entities.me.player.pos) > 4.0);
+    assert!(sim.entities.animals[0].pos.distance(sim.entities.me.player.pos) > 4.0);
 }
 
 #[test]
@@ -317,11 +317,11 @@ fn a_spear_only_works_in_hand_and_a_knife_in_each() {
     // How much it hurts from this far, and whether the other arm swings along.
     let hit = |sim: &mut Sim, far: f32| {
         let at = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5 - far));
-        sim.animals.all[0].health = 100.0;
+        sim.entities.animals[0].health = 100.0;
         sim.entities.me.player.look_at(at + Vec3::Y * 0.8);
         // A quick click.
         for _ in 0..7 {
-            sim.animals.all[0].pos = at;
+            sim.entities.animals[0].pos = at;
             sim.tick(&Input { dig: true, ..Default::default() });
         }
         let mut both = false;
@@ -329,7 +329,7 @@ fn a_spear_only_works_in_hand_and_a_knife_in_each() {
             sim.tick(&Input::default());
             both |= sim.entities.me.hands.off_hand_swing(1.0) > 0.0;
         }
-        (100.0 - sim.animals.all[0].health, both)
+        (100.0 - sim.entities.animals[0].health, both)
     };
     sim.entities.me.inventory.select(1);
     let (by_hand, _) = hit(&mut sim, 2.0);
@@ -337,7 +337,7 @@ fn a_spear_only_works_in_hand_and_a_knife_in_each() {
     assert_eq!(hit(&mut sim, 4.0).0, 0.0, "out of reach");
     sim.entities.me.inventory.select(0);
     assert!(by_hand < 20.0 && hit(&mut sim, 4.0).0 == 20.0);
-    assert!(sim.drops.is_empty() && sim.entities.me.inventory.condition(Item::Spear) < Some(1.0));
+    assert!(sim.entities.drops.is_empty() && sim.entities.me.inventory.condition(Item::Spear) < Some(1.0));
 
     // Both knives hurt, and wear.
     sim.entities.me.inventory.select(1);
@@ -360,7 +360,7 @@ fn prey_flees() {
     for _ in 0..60 {
         sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
     }
-    let deer = &sim.animals.all[0];
+    let deer = &sim.entities.animals[0];
     assert!(deer.pos.distance(sim.entities.me.player.pos) > 7.0, "{}", deer.pos.distance(sim.entities.me.player.pos));
 }
 
@@ -387,7 +387,8 @@ fn escapes(fence: Block, snow: f32) -> bool {
     let mut out = false;
     for _ in 0..600 {
         sim.tick(&Input::default());
-        let from = (sim.animals.all.first().expect("it's near").pos - pen.as_vec3().into() - 0.5).with_y(0.0).abs();
+        let from =
+            (sim.entities.animals.first().expect("it's near").pos - pen.as_vec3().into() - 0.5).with_y(0.0).abs();
         out |= from.max_element() > 3.6;
     }
     out
@@ -492,7 +493,7 @@ fn add_birds(sim: &mut Sim, kind: Kind, start: Point, distance: f32) {
     for i in 0..8 {
         let at = start.xz() + Vec2::from_angle(i as f32) * distance;
         let ground = sim.world.land.ground(at.x.floor() as i32, at.z.floor() as i32);
-        sim.animals.all.push(Animal::at(kind, at.with_y(ground as f32 + 1.0)));
+        sim.entities.animals.push(Animal::at(kind, at.with_y(ground as f32 + 1.0)));
     }
 }
 
@@ -509,7 +510,7 @@ fn birds_fly_off_into_trees() {
         add_birds(&mut sim, kind, start, 1.5);
         assert!(wait(&mut sim, 7));
         let gone = |a: &&Animal| a.pos.distance(start) > 10.0 && a.airborne == 0.0 && in_tree(&sim, a.pos);
-        let gone = sim.animals.all.iter().filter(gone).count();
+        let gone = sim.entities.animals.iter().filter(gone).count();
         assert!(gone >= 6, "{kind:?} {gone}");
     }
 }
@@ -520,12 +521,14 @@ fn birds_sleep_in_trees() {
     sim.time = NIGHT;
     add_birds(&mut sim, Kind::Grouse, start, 9.0);
     assert!(wait(&mut sim, 30));
-    let roosting = sim.animals.all.iter().filter(|a| a.asleep && in_tree(&sim, a.pos)).count();
+    let roosting = sim.entities.animals.iter().filter(|a| a.asleep && in_tree(&sim, a.pos)).count();
     assert!(roosting >= 6, "{roosting}");
     // It stays there when it's loaded.
     let loaded = common::load(&sim.save(), 4).unwrap();
-    assert_eq!(loaded.animals.all.len(), sim.animals.all.len());
-    assert!(loaded.animals.all.iter().zip(&sim.animals.all).all(|(a, b)| a.pos == b.pos && a.asleep == b.asleep));
+    assert_eq!(loaded.entities.animals.len(), sim.entities.animals.len());
+    assert!(
+        loaded.entities.animals.iter().zip(&sim.entities.animals).all(|(a, b)| a.pos == b.pos && a.asleep == b.asleep)
+    );
 }
 
 /// A cold night with deep snow.
@@ -550,12 +553,12 @@ fn on_cold_night(sim: &Sim) -> Sim {
 /// Let grouse go to sleep there.
 fn add_grouse(sim: &mut Sim, start: Point) {
     add_birds(sim, Kind::Grouse, start, 12.0);
-    sim.animals.all.iter_mut().for_each(|a| a.food = 0.8);
+    sim.entities.animals.iter_mut().for_each(|a| a.food = 0.8);
     assert!(wait(sim, 60));
 }
 
 fn under_snow(sim: &Sim) -> usize {
-    sim.animals.all.iter().filter(|a| sim.world.is_under_snow(a)).count()
+    sim.entities.animals.iter().filter(|a| sim.world.is_under_snow(a)).count()
 }
 
 #[test]
@@ -574,12 +577,12 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
     assert_eq!(under_snow(&loaded), before);
 
     // Those that the player runs over burst out.
-    let i = sim.animals.all.iter().position(|a| sim.world.is_under_snow(a)).unwrap();
-    let bed = sim.animals.all[i].pos;
+    let i = sim.entities.animals.iter().position(|a| sim.world.is_under_snow(a)).unwrap();
+    let bed = sim.entities.animals[i].pos;
     sim.entities.me.player.pos = bed + Vec3::new(1.5, 1.5, 0.0);
     (0..60).for_each(|_| sim.tick(&Input { walk: Vec2::Y, run: true, ..Input::default() }));
-    assert!(!sim.world.is_under_snow(&sim.animals.all[i]));
-    assert!(sim.animals.all[i].pos.y > bed.y + 0.5);
+    assert!(!sim.world.is_under_snow(&sim.entities.animals[i]));
+    assert!(sim.entities.animals[i].pos.y > bed.y + 0.5);
 
     // Also by day, if it's so cold that it would hurt them.
     let is_deadly = |sim: &Sim| sim.weather().outdoors(start) < Kind::Grouse.species().stands;
@@ -594,7 +597,7 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
         sim.time += DAY;
     }
     assert!(wait(&mut sim, 5));
-    assert!(!sim.animals.all.is_empty());
+    assert!(!sim.entities.animals.is_empty());
     assert_eq!(under_snow(&sim), 0);
 }
 
@@ -605,7 +608,7 @@ fn grouse_sleep_in_trees_without_deep_snow() {
     sim.time = 11.0 * DAY + NIGHT;
     add_grouse(&mut sim, start);
     assert_eq!(under_snow(&sim), 0);
-    assert!(sim.animals.all.iter().filter(|a| a.asleep && in_tree(&sim, a.pos)).count() >= 5);
+    assert!(sim.entities.animals.iter().filter(|a| a.asleep && in_tree(&sim, a.pos)).count() >= 5);
 }
 
 #[test]
@@ -613,10 +616,10 @@ fn birds_come_down_to_eat() {
     let (mut sim, start) = forest();
     sim.time = DAYTIME - 0.15 * DAY;
     add_birds(&mut sim, Kind::Grouse, start, 12.0);
-    sim.animals.all.iter_mut().for_each(|a| a.food = 0.3);
+    sim.entities.animals.iter_mut().for_each(|a| a.food = 0.3);
     assert!(wait(&mut sim, 90));
-    let fed = sim.animals.all.iter().filter(|a| a.food > 0.4).count();
-    assert!(fed >= 5, "{:?}", sim.animals.all.iter().map(|a| (a.food, a.pos - start)).collect::<Vec<_>>());
+    let fed = sim.entities.animals.iter().filter(|a| a.food > 0.4).count();
+    assert!(fed >= 5, "{:?}", sim.entities.animals.iter().map(|a| (a.food, a.pos - start)).collect::<Vec<_>>());
 }
 
 #[test]
@@ -635,7 +638,8 @@ fn a_grouse_can_be_speared() {
 fn animals_call_by_day_but_not_in_storms_and_jays_scream_at_wolves() {
     let (mut sim, start) = forest();
     [Kind::Grouse, Kind::Jay, Kind::GreatTit].into_iter().for_each(|kind| add_birds(&mut sim, kind, start, 12.0));
-    (0..4).for_each(|i| sim.animals.all.push(Animal::at(Kind::Deer, start + Vec3::new(18.0, 0.0, i as f32 * 3.0))));
+    (0..4)
+        .for_each(|i| sim.entities.animals.push(Animal::at(Kind::Deer, start + Vec3::new(18.0, 0.0, i as f32 * 3.0))));
     // How often grouse, jays, songbirds and deer call, and jays scream.
     let count = |sim: &mut Sim, time: f64, weather: &str, seconds: u32| {
         (sim.time, sim.forced_weather) = (time, taiga_sim::Forced::named(weather));
@@ -661,12 +665,12 @@ fn animals_call_by_day_but_not_in_storms_and_jays_scream_at_wolves() {
     assert_eq!(count(&mut sim, DAYTIME, "blizzard", 40)[..4], [0; 4]);
     // Jays scream at a wolf, but not at a deer.
     for (kind, screams) in [(Kind::Deer, false), (Kind::Wolf, true)] {
-        let jay = sim.animals.all.iter().find(|a| a.kind == Kind::Jay).expect("they're all there").pos;
-        sim.animals.all.push(Animal::at(kind, jay + Vec3::X * 5.0));
-        sim.animals.all.last_mut().unwrap().food = 0.1;
+        let jay = sim.entities.animals.iter().find(|a| a.kind == Kind::Jay).expect("they're all there").pos;
+        sim.entities.animals.push(Animal::at(kind, jay + Vec3::X * 5.0));
+        sim.entities.animals.last_mut().unwrap().food = 0.1;
         assert_eq!(count(&mut sim, DAYTIME, "clear", 1)[4] > 0, screams, "{kind:?}");
     }
-    sim.animals.all.retain(|a| a.kind != Kind::Wolf);
+    sim.entities.animals.retain(|a| a.kind != Kind::Wolf);
     count(&mut sim, NIGHT, "clear", 30);
     assert_eq!(count(&mut sim, NIGHT, "clear", 30)[..3], [0; 3]);
 }
@@ -692,9 +696,9 @@ fn screams_alarm_others() {
             add(&mut sim, Kind::Jay, feet, -7.0, 6.0);
         }
         let player = sim.entities.me.player.pos;
-        let before: Vec<_> = sim.animals.all[..2].iter().map(|a| a.pos.distance(player)).collect();
+        let before: Vec<_> = sim.entities.animals[..2].iter().map(|a| a.pos.distance(player)).collect();
         assert!(wait(&mut sim, 1));
-        for (animal, before) in sim.animals.all[..2].iter().zip(before) {
+        for (animal, before) in sim.entities.animals[..2].iter().zip(before) {
             let fled = animal.pos.distance(player) - before;
             assert_eq!(fled > 1.5, jay, "{:?} {fled}", animal.kind);
         }
@@ -706,7 +710,7 @@ fn bears_go_for_who_comes_close() {
     let (mut sim, feet) = flat(DAYTIME, Block::Stone);
     add(&mut sim, Kind::Bear, feet, 0.0, 4.0);
     // It isn't hungry.
-    sim.animals.all[0].food = 1.0;
+    sim.entities.animals[0].food = 1.0;
     assert!(!wait(&mut sim, 20));
     assert_eq!(sim.entities.me.death, Some("A bear killed you."));
     assert_eq!(common::load(&sim.save(), 3).unwrap().entities.me.death, sim.entities.me.death);
@@ -717,11 +721,11 @@ fn bears_warn_and_then_attack_for_their_cub() {
     let (mut sim, feet) = flat(DAYTIME, Block::Stone);
     add(&mut sim, Kind::Bear, feet, 0.0, 9.0);
     add(&mut sim, Kind::Bear, feet, 0.0, 11.0);
-    (sim.animals.all[0].food, sim.animals.all[0].life.id) = (0.9, 1);
-    sim.animals.all[1].life = Life { age: 1.0, mother: 1, ..Life::default() };
-    let from = sim.animals.all[0].pos;
+    (sim.entities.animals[0].food, sim.entities.animals[0].life.id) = (0.9, 1);
+    sim.entities.animals[1].life = Life { age: 1.0, mother: 1, ..Life::default() };
+    let from = sim.entities.animals[0].pos;
     wait(&mut sim, 8);
-    assert!(sim.animals.all[0].pos.distance(from) < 0.5, "it only warns");
+    assert!(sim.entities.animals[0].pos.distance(from) < 0.5, "it only warns");
     assert_eq!(sim.entities.me.player.health, 100.0);
     wait(&mut sim, 6);
     assert!(sim.entities.me.player.health < 100.0);
@@ -734,7 +738,7 @@ fn walls_and_fire_keep_bears_off() {
         add(&mut sim, Kind::Bear, feet, 0.0, 2.0);
         sim.entities.me.player.look(std::f32::consts::PI, -0.4);
         hold(&mut sim, 0.1);
-        assert!(sim.animals.all[0].health < Kind::Bear.health());
+        assert!(sim.entities.animals[0].health < Kind::Bear.health());
         sim.entities.me.player.health = 100.0;
         if fire {
             light(&mut sim, feet + IVec3::new(1, 0, 1));
@@ -746,7 +750,7 @@ fn walls_and_fire_keep_bears_off() {
             }
         }
         // It was hit before that.
-        sim.animals.all[0].pos.z += 2.0;
+        sim.entities.animals[0].pos.z += 2.0;
         assert!(wait(&mut sim, 30), "fire: {fire}");
         assert_eq!(sim.entities.me.player.health, 100.0);
     }
@@ -768,24 +772,24 @@ fn a_thrown_spear_hurts_and_can_be_fetched() {
     sim.entities.me.player.look(0.0, -0.05);
     // Not before it's let go of.
     for _ in 0..60 {
-        sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5));
+        sim.entities.animals[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5));
         sim.tick(&Input { dig: true, ..Default::default() });
     }
-    assert!(sim.drops.is_empty() && sim.entities.me.inventory.count(Item::Spear) == 1);
+    assert!(sim.entities.drops.is_empty() && sim.entities.me.inventory.count(Item::Spear) == 1);
     sim.tick(&Input::default());
-    assert!(sim.drops[0].flying && sim.entities.me.inventory.count(Item::Spear) == 0);
+    assert!(sim.entities.drops[0].flying && sim.entities.me.inventory.count(Item::Spear) == 0);
     for _ in 0..60 {
-        if !sim.drops[0].flying {
+        if !sim.entities.drops[0].flying {
             break;
         }
-        sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5));
+        sim.entities.animals[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5));
         sim.tick(&Input::default());
     }
-    assert_eq!(sim.animals.all[0].health, Kind::Wolf.health() - 30.0);
-    sim.animals.all.clear();
+    assert_eq!(sim.entities.animals[0].health, Kind::Wolf.health() - 30.0);
+    sim.entities.animals.clear();
     wait(&mut sim, 2);
-    assert_eq!(sim.drops.len(), 1);
-    sim.entities.me.player.pos = sim.drops[0].pos;
+    assert_eq!(sim.entities.drops.len(), 1);
+    sim.entities.me.player.pos = sim.entities.drops[0].pos;
     sim.tick(&Input::default());
     assert_eq!(sim.entities.me.inventory.count(Item::Spear), 1);
     assert!(sim.entities.me.inventory.condition(Item::Spear) < Some(1.0));
@@ -810,12 +814,12 @@ fn a_thrown_spear_sticks_in_the_ground_but_not_in_walls() {
             sim.entities.me.inventory.count(Item::Spear) == 1
                 && sim.entities.me.inventory.condition(Item::Spear) == Some(1.0)
         );
-        let spear = &sim.drops[0];
+        let spear = &sim.entities.drops[0];
         assert!(!spear.flying && spear.points.is_none() == wall);
         assert!((spear.pos.y - feet.y as f32).abs() < 0.01, "{}", spear.pos.y);
         assert!(!wall || spear.pos.z - feet.z > -4.0);
         let loaded = common::load(&sim.save(), 3).unwrap();
-        assert_eq!(loaded.drops[0].points.is_some(), !wall);
+        assert_eq!(loaded.entities.drops[0].points.is_some(), !wall);
     }
 }
 
@@ -871,18 +875,18 @@ fn archer() -> (Sim, IVec3) {
 fn deer_are_hunted_with_a_bow() {
     let (mut sim, feet) = archer();
     let there = feet.as_vec3() + Vec3::new(0.5, 0.0, -11.5);
-    sim.animals.all.push(Animal::at(Kind::Deer, there));
+    sim.entities.animals.push(Animal::at(Kind::Deer, there));
     sim.entities.me.player.look(0.0, -0.05);
     for shots in 1..=2 {
-        sim.animals.all[0].pos = there.into();
+        sim.entities.animals[0].pos = there.into();
         hold(&mut sim, 1.2);
         assert_eq!(sim.entities.me.inventory.count(Item::Arrow), 4 - shots);
-        assert!(sim.drops.last().is_some_and(|d| d.item == Item::Arrow && d.flying));
-        while sim.drops.iter().any(|d| d.flying) {
-            sim.animals.all[0].pos = there.into();
+        assert!(sim.entities.drops.last().is_some_and(|d| d.item == Item::Arrow && d.flying));
+        while sim.entities.drops.iter().any(|d| d.flying) {
+            sim.entities.animals[0].pos = there.into();
             sim.tick(&Input::default());
         }
-        assert_eq!(sim.animals.all[0].is_dead(), shots == 2);
+        assert_eq!(sim.entities.animals[0].is_dead(), shots == 2);
     }
     assert!(sim.entities.me.inventory.condition(Item::Bow) < Some(1.0));
     // The arrows can be fetched.
@@ -899,10 +903,10 @@ fn a_bow_shoots_farther_the_more_it_is_drawn() {
         sim.entities.me.player.look(0.0, -0.1);
         hold(&mut sim, seconds);
         wait(&mut sim, 3);
-        let [arrow] = &sim.drops[..] else { return None };
+        let [arrow] = &sim.entities.drops[..] else { return None };
         // It sticks in the ground, also after loading.
         assert!(!arrow.flying && arrow.points.is_some());
-        assert!(common::load(&sim.save(), 3).unwrap().drops[0].points.is_some());
+        assert!(common::load(&sim.save(), 3).unwrap().entities.drops[0].points.is_some());
         Some(-(arrow.pos.z - feet.z))
     };
     // A quick click doesn't shoot.
@@ -927,13 +931,13 @@ fn a_bow_is_not_shot_by_accident() {
         sim.tick(&Input { dig: true, use_held: lowers, ..Default::default() });
         sim.tick(&dig);
         sim.tick(&Input::default());
-        assert!(sim.drops.is_empty() && sim.entities.me.inventory.count(Item::Arrow) == 4);
+        assert!(sim.entities.drops.is_empty() && sim.entities.me.inventory.count(Item::Arrow) == 4);
     }
     // Without arrows, nothing is.
     sim.entities.me.inventory.take(Item::Arrow, 4);
     sim.entities.me.player.look(0.0, 0.5);
     hold(&mut sim, 1.2);
-    assert!(sim.drops.is_empty() && sim.entities.me.inventory.condition(Item::Bow) == Some(1.0));
+    assert!(sim.entities.drops.is_empty() && sim.entities.me.inventory.condition(Item::Bow) == Some(1.0));
 }
 
 #[test]
@@ -945,16 +949,16 @@ fn bears_hunt_deer_until_they_are_fat() {
         sim.entities.me.player.pos += (pillar + IVec3::Y * 20).as_vec3();
         add(&mut sim, Kind::Bear, feet, -3.0, 0.0);
         add(&mut sim, Kind::Deer, feet, 3.0, 0.0);
-        sim.animals.all[0].food = food;
+        sim.entities.animals[0].food = food;
         for p in (-5..=5).flat_map(|i| [(i, -5), (i, 5), (-5, i), (5, i)]) {
             (0..4).for_each(|y| sim.world.set(feet + IVec3::new(p.0, y, p.1), Block::Stone));
         }
         (0..20).for_each(|y| sim.world.set(feet + pillar + IVec3::Y * y, Block::Stone));
         assert!(wait(&mut sim, 60));
-        let deer = sim.animals.all.iter().any(|a| a.kind == Kind::Deer);
+        let deer = sim.entities.animals.iter().any(|a| a.kind == Kind::Deer);
         assert_eq!(!deer, hunts, "{food}");
-        assert!(sim.animals.all[0].food >= food && sim.drops.is_empty());
-        assert!(!hunts || sim.animals.all[0].food > food + 0.05);
+        assert!(sim.entities.animals[0].food >= food && sim.entities.drops.is_empty());
+        assert!(!hunts || sim.entities.animals[0].food > food + 0.05);
     }
 }
 
@@ -965,12 +969,12 @@ fn geese_can_be_shot_out_of_a_flock() {
     sim.add_flock(there.into(), 3, true, None);
     sim.entities.me.player.look(0.0, 0.0);
     hold(&mut sim, 1.2);
-    while sim.drops.iter().any(|d| d.flying) {
+    while sim.entities.drops.iter().any(|d| d.flying) {
         sim.animals.flocks[0].geese.iter_mut().for_each(|g| g.pos = there.into());
         sim.tick(&Input::default());
     }
     assert_eq!(sim.animals.flocks[0].geese.len(), 2);
-    assert!(sim.animals.all.len() == 1 && sim.animals.all[0].is_dead());
+    assert!(sim.entities.animals.len() == 1 && sim.entities.animals[0].is_dead());
 }
 
 /// Put a wall here.
@@ -986,7 +990,7 @@ fn wolves_and_bears_get_out_of_a_dead_end_to_the_player() {
         let (mut sim, feet) = flat(NIGHT, Block::Stone);
         add(&mut sim, kind, feet, 0.0, 4.0);
         // It's hungry, or angry as it saw the player so close.
-        sim.animals.all[0].food = 0.1;
+        sim.entities.animals[0].food = 0.1;
         sim.tick(&Input::default());
         // It's open away from the player.
         let sides = (3..=9).flat_map(|z| [(-3, z), (3, z)]);
@@ -1001,7 +1005,7 @@ fn wolves_and_bears_run_around_corners() {
         let (mut sim, feet) = flat(NIGHT, Block::Stone);
         add(&mut sim, kind, feet, 0.4, 4.0);
         // It's hungry, or angry as it saw the player so close.
-        sim.animals.all[0].food = 0.1;
+        sim.entities.animals[0].food = 0.1;
         sim.tick(&Input::default());
         // A passage that's as wide as a bear, nearly.
         wall(&mut sim, feet, 4, (-2..=2).flat_map(|x| [(x, -2), (x, 6)]));
@@ -1018,13 +1022,13 @@ fn wolves_run_around_a_wall_to_fight_a_bear() {
     go_down(&mut sim, feet);
     add(&mut sim, Kind::Bear, feet, 0.0, 4.0);
     add(&mut sim, Kind::Wolf, feet, 0.0, 7.0);
-    sim.animals.all.iter_mut().for_each(|a| a.food = 1.0);
+    sim.entities.animals.iter_mut().for_each(|a| a.food = 1.0);
     // They're angry at each other by now.
     sim.tick(&Input::default());
     wall(&mut sim, feet, 4, (-4..=4).map(|x| (x, 5)));
     assert!((0..8).any(|_| {
         wait(&mut sim, 1);
-        sim.animals.all.iter().any(|a| a.health < a.kind.health())
+        sim.entities.animals.iter().any(|a| a.health < a.kind.health())
     }));
 }
 
@@ -1047,7 +1051,7 @@ fn birds_fly_out_of_a_house_by_the_door() {
         for _ in 0..20 * 60 {
             (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
             sim.tick(&Input::default());
-            let bird = &sim.animals.all[0];
+            let bird = &sim.entities.animals[0];
             out |= (bird.pos - feet.as_vec3().into()).xz().abs().max_element() > 4.0;
         }
         assert_eq!(out, open);
@@ -1070,13 +1074,13 @@ fn animals_know_which_crops_they_can_get_to() {
             sim.world.set(feet, Block::Barley1);
             sim.crops.insert(feet, Default::default());
             add(&mut sim, kind, feet, 0.0, 4.0);
-            sim.animals.all[0].food = 0.3;
+            sim.entities.animals[0].food = 0.3;
             let (mut farthest, mut jumps, mut eaten): (f32, _, _) = (0.0, 0, false);
             for _ in 0..40 * 60 {
                 (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
-                sim.animals.all[0].food = 0.3;
+                sim.entities.animals[0].food = 0.3;
                 sim.tick(&Input::default());
-                let animal = &sim.animals.all[0];
+                let animal = &sim.entities.animals[0];
                 farthest = farthest.max((animal.pos - feet.as_vec3().into()).xz().length());
                 jumps += usize::from(animal.velocity.y > 8.0);
                 eaten |= !sim.world.at(feet).unwrap().is_crop();
@@ -1106,12 +1110,12 @@ fn bears_and_wolves_fight_each_other() {
     go_down(&mut sim, feet);
     add(&mut sim, Kind::Bear, feet, 0.0, 6.0);
     add(&mut sim, Kind::Wolf, feet, 0.0, 9.0);
-    sim.animals.all.iter_mut().for_each(|a| a.food = 1.0);
+    sim.entities.animals.iter_mut().for_each(|a| a.food = 1.0);
     let (mut bear, mut wolf) = (f32::MAX, f32::MAX);
     for _ in 0..20 * 60 {
         sim.entities.me.player.health = 100.0;
         sim.tick(&Input::default());
-        for a in &sim.animals.all {
+        for a in &sim.entities.animals {
             let least = if a.kind == Kind::Bear { &mut bear } else { &mut wolf };
             *least = least.min(a.health);
         }
@@ -1124,13 +1128,13 @@ fn a_bear_that_a_wolf_bit_does_not_blame_the_player() {
     let (mut sim, feet) = flat(DAYTIME, Block::Stone);
     add(&mut sim, Kind::Bear, feet, 0.0, 8.0);
     add(&mut sim, Kind::Wolf, feet, 0.0, 10.5);
-    sim.animals.all.iter_mut().for_each(|a| a.food = 1.0);
+    sim.entities.animals.iter_mut().for_each(|a| a.food = 1.0);
     // Whoever strikes first, it lives to bite back.
-    sim.animals.all[1].health = 10.0 * Kind::Wolf.health();
+    sim.entities.animals[1].health = 10.0 * Kind::Wolf.health();
     let mut bitten = false;
     for _ in 0..20 {
         assert!(wait(&mut sim, 1));
-        bitten |= sim.animals.all.iter().any(|a| a.kind == Kind::Bear && a.health < Kind::Bear.health());
+        bitten |= sim.entities.animals.iter().any(|a| a.kind == Kind::Bear && a.health < Kind::Bear.health());
     }
     assert!(bitten);
     assert_eq!(sim.entities.me.player.health, 100.0);
@@ -1141,13 +1145,13 @@ fn a_bear_that_the_player_hurt_from_afar_goes_for_them() {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
     sim.entities.me.inventory.add(Item::Spear, 1);
     add(&mut sim, Kind::Bear, feet, 0.0, -10.0);
-    sim.animals.all[0].food = 1.0;
+    sim.entities.animals[0].food = 1.0;
     sim.entities.me.player.look(0.0, -0.05);
     hold(&mut sim, 1.0);
     for _ in 0..60 {
         sim.tick(&Input::default());
     }
-    assert!(sim.animals.all[0].health < Kind::Bear.health());
+    assert!(sim.entities.animals[0].health < Kind::Bear.health());
     wait(&mut sim, 10);
     assert!(sim.entities.me.player.health < 100.0);
 }

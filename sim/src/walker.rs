@@ -99,7 +99,7 @@ pub(crate) type Source = (Point, f32);
 impl Sim {
     /// What draws frost walkers, also through walls, if there are any.
     pub(crate) fn draws_walkers(&self) -> Vec<Source> {
-        if !self.animals.living().any(|a| a.kind == Kind::FrostWalker) {
+        if !self.entities.living().any(|a| a.kind == Kind::FrostWalker) {
             return Vec::new();
         }
         let middle = |p: IVec3| Point::from(p.as_vec3() + 0.5);
@@ -177,7 +177,7 @@ impl Sim {
     fn raise_walker(&mut self) {
         let weather = self.weather();
         let random = |i: i32| hash01(self.world.seed() ^ 0xF057 ^ self.entities.me.id.0 as u32, self.time as i32, i);
-        let walkers = self.animals.living().filter(|a| a.kind == Kind::FrostWalker);
+        let walkers = self.entities.living().filter(|a| a.kind == Kind::FrostWalker);
         let nearby = walkers.filter(|w| w.pos.distance(self.entities.me.player.pos) < NEARBY).count();
         if random(0) >= appear(weather.outdoors(self.entities.me.player.pos), nearby) {
             return;
@@ -189,7 +189,7 @@ impl Sim {
             let is_cold = weather.outdoors(place) < APPEARS;
             (is_cold && self.warmth_for_walker(Animal::risen(place).middle()) < MELTS - WARY).then_some(place)
         });
-        self.animals.all.extend(place.map(Animal::risen));
+        self.entities.animals.extend(place.map(Animal::risen));
     }
 
     /// The top of the ground in a column, if it's loaded, with nothing but snow on it.
@@ -242,15 +242,16 @@ mod tests {
             sim.time = time;
             sim.raise_walker();
         }
-        assert!(sim.animals.all.is_empty(), "it isn't cold enough");
+        assert!(sim.entities.animals.is_empty(), "it isn't cold enough");
         for time in times(&sim, -60.0..-41.0).take(3000) {
             sim.time = time;
             sim.raise_walker();
-            if !sim.animals.all.is_empty() {
+            if !sim.entities.animals.is_empty() {
                 break;
             }
         }
-        let seen = |sim: &Sim| sim.animals.all.iter().map(|w| (w.kind, w.pos, w.yaw, w.formed())).collect::<Vec<_>>();
+        let seen =
+            |sim: &Sim| sim.entities.animals.iter().map(|w| (w.kind, w.pos, w.yaw, w.formed())).collect::<Vec<_>>();
         assert_eq!(seen(&sim).len(), 1);
         assert_eq!(seen(&made::load(&sim.save(), 1).expect("it was just saved")), seen(&sim));
     }
