@@ -395,7 +395,8 @@ impl World {
         }
         // Slabs, stairs and the like keep daylight from what's further below, but not from the ground they're on.
         let (ground, on, here) = if lets_spread_under(on) {
-            let below = ground - IVec3::Y;
+            // Doors are two blocks high.
+            let below = ground - IVec3::Y * if on.is_door_top() { 2 } else { 1 };
             let Some(earth) = self.at(below) else { return false };
             (below, earth, on)
         } else {
@@ -420,7 +421,7 @@ impl World {
             return None;
         }
         let over = p + IVec3::Y;
-        if !lets_spread_under(above) || self.buried(over) > 0 || self.has_water_with(over, above) {
+        if !lets_spread_under(above) || self.buried(over) > 0 || self.is_soaked_with(over, above) {
             return None;
         }
         let around = (0..27).map(|i| p + IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1));
@@ -692,11 +693,14 @@ mod tests {
             let dirt = bare(&mut world, Grass, Dirt, 1);
             for &p in &dirt {
                 world.set(p + IVec3::Y, over);
+                if over == Door {
+                    world.set(p + IVec3::Y * 2, DoorTop);
+                }
                 world.set(p + IVec3::Y * 4, higher);
             }
             left_of(&mut world, &dirt, Dirt, 50)[49]
         };
-        assert_eq!([Fence, Slab, Stairs].map(|over| left_under(over, Air)), [0; 3]);
+        assert_eq!([Fence, Slab, Stairs, Door].map(|over| left_under(over, Air)), [0; 4]);
         assert_eq!(left_under(Planks, Air), 9);
         assert_eq!([Fence, Slab].map(|over| left_under(over, Planks)), [9; 2], "there's a roof over it");
     }
