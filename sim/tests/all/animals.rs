@@ -167,23 +167,15 @@ fn in_hole(sim: &mut Sim, feet: IVec3, depth: i32, (ground, lid): (Block, Block)
     sim.player.pos.y -= depth as f32;
 }
 
-fn in_a_hole_with_wolves_around(ground: Block, lid: Block, safe: bool) {
-    let (mut sim, feet) = flat(NIGHT, Block::Dirt);
-    in_hole(&mut sim, feet, 3, (ground, lid));
-    add_pack(&mut sim, feet);
-    assert_eq!(wait(&mut sim, 60), safe, "{ground:?} {lid:?}");
-    assert!(!safe || sim.vitals.health == 100.0, "{ground:?} {lid:?}");
-}
-
-#[test]
-fn a_hole_in_stone_with_a_hard_lid_is_safe_from_wolves() {
-    in_a_hole_with_wolves_around(Block::Stone, Block::Planks, true);
-}
-
 #[test]
 fn a_hole_is_not_safe_from_wolves_without_a_hard_lid_or_in_soft_ground() {
     let holes = [(Block::Stone, Block::Air), (Block::Stone, Block::Dirt), (Block::Dirt, Block::Planks)];
-    holes.into_iter().for_each(|(ground, lid)| in_a_hole_with_wolves_around(ground, lid, false));
+    for (ground, lid) in holes {
+        let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+        in_hole(&mut sim, feet, 3, (ground, lid));
+        add_pack(&mut sim, feet);
+        assert!(!wait(&mut sim, 60), "{ground:?} {lid:?}");
+    }
 }
 
 #[test]

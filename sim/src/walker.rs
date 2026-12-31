@@ -256,6 +256,30 @@ mod tests {
     }
 
     #[test]
+    fn it_gets_close_to_a_fire_but_not_as_close_to_a_bigger_one() {
+        let mut sim = made::sim(1, 1);
+        sim.animals.spawning = false;
+        let (seed, at) = (sim.world.seed(), sim.player.pos);
+        let cold = |t: &f64| (-52.0..-48.0).contains(&Weather::new(seed, *t).outdoors(at));
+        sim.time = (0..(4.0 * YEAR) as i32).map(f64::from).find(cold).expect("it's that cold at some time");
+        let fire = IVec3::new(0, made::GROUND + 1, 0);
+        // How near it gets to the edge of so many fires in a row, going by how warm it is there.
+        let mut near = |across: i32| {
+            for p in (0..across).flat_map(|x| (0..across).map(move |z| fire + IVec3::new(-x, 0, z - across / 2))) {
+                sim.world.set(p - IVec3::Y, Block::Stone);
+                sim.world.set(p, Block::LitCampfire);
+                sim.fires.insert(p, 500.0);
+            }
+            (0..60).for_each(|_| sim.tick(&crate::Input::default()));
+            let middle = |far: f32| Point::from(fire.as_vec3() + Vec3::new(0.5 + far, TALL / 2.0, 0.5));
+            let steps = (0..60).map(|i| i as f32 * 0.2);
+            steps.rev().take_while(|far| sim.warmth_for_walker(middle(*far)) < MELTS - WARY).last().unwrap()
+        };
+        let (one, nine) = (near(1), near(3));
+        assert!(one < 4.0 && (one + 1.0..10.0).contains(&nine), "{one} {nine}");
+    }
+
+    #[test]
     fn it_takes_heat_as_fires_give_it() {
         let mut walker = Animal::at(Kind::FrostWalker, Vec3::ZERO);
         let takes = |a: &Animal| a.radiates_cold().map(|cold| cold.heat);

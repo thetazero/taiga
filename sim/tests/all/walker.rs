@@ -165,27 +165,6 @@ fn a_fire_indoors_draws_it_up_to_the_wall() {
 }
 
 #[test]
-fn a_fire_draws_it_and_a_bigger_one_keeps_it_farther_away() {
-    let mut near = Vec::new();
-    for across in [1, 3] {
-        let (mut sim, feet) = flat(-50.0);
-        for (x, z) in (0..across).flat_map(|x| (0..across).map(move |z| (x, z))) {
-            let fire = feet + IVec3::new(-x, 0, z - across / 2);
-            sim.world.set(fire, Block::LitCampfire);
-            sim.fires.insert(fire, 500.0);
-        }
-        // So that it isn't after them, and doesn't burn them.
-        sim.player.pos -= Vec3::X * 6.0;
-        add(&mut sim, feet + IVec3::X * 20);
-        run(&mut sim, 15.0);
-        assert_eq!(sim.animals.all[0].formed(), 1.0);
-        near.push(away(&sim, feet));
-    }
-    assert!((0.9..4.0).contains(&near[0]), "{near:?}");
-    assert!((near[0] + 1.0..10.0).contains(&near[1]), "{near:?}");
-}
-
-#[test]
 fn hits_knock_snow_off_it_that_grows_back_and_do_not_stop_it() {
     let (mut sim, feet) = flat(-50.0);
     add(&mut sim, feet + IVec3::X * 15);

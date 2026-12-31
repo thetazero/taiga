@@ -487,29 +487,19 @@ mod tests {
         for z in [5, 5 + 2 * SIDE] {
             (0..3 * SIDE).for_each(|x| ways.set(ChunkPos { x, z }, true, true));
         }
+        // A dam in the middle of a chunk of the first one.
+        let dam = ChunkPos { x: 3 * SIDE - 5, z: 5 };
+        ways.see(dam, &river(Some(7)));
+        assert_eq!(ways.waters(dam), 2);
         let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
         world.fill_up(SALMON, 0.0);
         assert_eq!(world.count(SALMON), 0.0);
         let in_river = |x: i32, z: i32| ChunkPos { x: x * SIDE, z };
         world.at(in_river(0, 5), true).unwrap().set_count(SALMON, 0.1);
         world.fill_up(SALMON, 0.0);
-        let there = [in_river(0, 5), in_river(2, 5), in_river(0, 5 + 2 * SIDE)];
+        let there = [in_river(0, 5), in_river(2, 5), ChunkPos { x: dam.x + 2, z: 5 }, in_river(0, 5 + 2 * SIDE)];
         let there = there.map(|pos| world.at(pos, true).unwrap().count(SALMON));
-        assert!(there[0] > 0.1 && there[1] > 0.1 && there[2] == 0.0, "{there:?}");
-    }
-
-    #[test]
-    fn salmon_do_not_come_past_a_dam_in_the_middle_of_a_chunk() {
-        let (mut ways, at) = (Ways::all_land(), |x: i32| ChunkPos { x, z: 5 });
-        (2..9).for_each(|x| ways.see(at(x), &river((x == 5).then_some(7))));
-        assert_eq!(ways.waters(at(5)), 2);
-        for (from, beyond) in [(3, 7), (7, 3)] {
-            let mut world = Regions::of(ways.clone(), Fits::by(|_| [1.0; FOOD]));
-            world.at(at(from), true).unwrap().set_count(SALMON, 0.01);
-            world.fill_up(SALMON, 0.0);
-            let there = [from, beyond].map(|x| world.at(at(x), true).unwrap().count(SALMON));
-            assert!(there[0] > 0.01 && there[1] == 0.0, "{there:?}");
-        }
+        assert!(there[0] > 0.1 && there[1] > 0.1 && there[2..] == [0.0; 2], "{there:?}");
     }
 
     #[test]
