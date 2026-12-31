@@ -633,13 +633,13 @@ mod tests {
         let guard = Guard { password: Some("owl".into()), ..Guard::default() };
         let door = Door::open(0, "", 1, None, guard, progress, heard).unwrap();
         let address = format!("127.0.0.1:{}", door.address.rsplit_once(':').unwrap().1);
-        let why =
-            |password| join(&address, &Key::from_secret([41; 32]), PlayerId(0), Some(password), "", |_| true).err();
+        let why = |password| join(&address, &Key::from_secret([41; 32]), PlayerId(0), password, "", |_| true).err();
         // Those who can't come in anyway hear that first.
-        assert_eq!(why("elk"), Some(Refusal::Password { is_wrong: true }));
-        assert_eq!(why("owl"), Some(Refusal::Gone("it's still starting up (40%). Try again soon".into())));
+        assert_eq!(why(None), Some(Refusal::Password { is_wrong: false }));
+        assert_eq!(why(Some("elk")), Some(Refusal::Password { is_wrong: true }));
+        assert_eq!(why(Some("owl")), Some(Refusal::Gone("it's still starting up (40%). Try again soon".into())));
         door.let_in();
-        assert_eq!(why("owl"), None);
+        assert_eq!(why(Some("owl")), None);
     }
 
     #[test]
