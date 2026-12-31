@@ -3,6 +3,7 @@
 use crate::meat::{Cure, Meat, once_named};
 use crate::metal::{Metal, Tool};
 use crate::milk::Vessel;
+use crate::nests::{self, EggOf};
 use crate::wood::Wood;
 use crate::{Berry, Block};
 use Need::{Any, One};
@@ -122,10 +123,8 @@ pub enum Item {
     /// Worn instead of boots, to glide over snow: see `skis` in `sim`.
     Skis,
     /// Out of nests.
-    Egg,
-    RoastEgg,
-    DragonEgg,
-    RoastDragonEgg,
+    Egg(EggOf),
+    RoastEgg(EggOf),
     /// A comb of it, out of bees' nests.
     Honey,
     /// Heals whoever drinks it. It's only ever found.
@@ -239,10 +238,8 @@ impl Item {
             Item::FeltBoots => "felt boots",
             Item::MinersHelmet => "miner's helmet",
             Item::Skis => "skis",
-            Item::Egg => "egg",
-            Item::RoastEgg => "roast egg",
-            Item::DragonEgg => "dragon egg",
-            Item::RoastDragonEgg => "roast dragon egg",
+            Item::Egg(of) => of.name(false),
+            Item::RoastEgg(of) => of.name(true),
             Item::Honey => "honey",
             Item::WeakPotion => "weak health potion",
             Item::Wax => "wax",
@@ -337,10 +334,6 @@ impl Item {
             Item::FeltBoots,
             Item::MinersHelmet,
             Item::Skis,
-            Item::Egg,
-            Item::RoastEgg,
-            Item::DragonEgg,
-            Item::RoastDragonEgg,
             Item::Honey,
             Item::WeakPotion,
             Item::Wax,
@@ -359,6 +352,7 @@ impl Item {
         items
             .into_iter()
             .chain(Berry::ALL.into_iter().flat_map(|berry| [Item::Berries(berry), Item::DriedBerries(berry)]))
+            .chain(EggOf::ALL.into_iter().flat_map(|of| [Item::Egg(of), Item::RoastEgg(of)]))
             .chain(Vessel::ALL.into_iter().map(Item::Milk))
             .chain(Item::meats())
             .chain(Item::metals())
@@ -372,7 +366,10 @@ impl Item {
     pub fn named(name: &str) -> Option<Self> {
         // Blocks last: the mushroom that's carried is the food, not the block.
         let thing = Self::things().find(|i| i.name() == name);
-        thing.or_else(|| Block::named(name).map(Item::Block)).or_else(|| once_named(name))
+        thing
+            .or_else(|| Block::named(name).map(Item::Block))
+            .or_else(|| once_named(name))
+            .or_else(|| nests::once_named(name))
     }
 
     /// Whether it doesn't stack, as tools and clothes don't: each wears by itself.
@@ -446,17 +443,16 @@ impl Item {
     /// How many kcal a player gets from it.
     pub fn food(self) -> Option<f32> {
         match self {
-            Item::Berries(_) | Item::DriedBerries(_) | Item::Cone => Some(90.0),
+            Item::Berries(_) | Item::DriedBerries(_) => Some(180.0),
+            Item::Cone => Some(90.0),
             Item::Turnip => Some(420.0),
             Item::RoastTurnip => Some(840.0),
             Item::Cabbage | Item::Sauerkraut => Some(1080.0),
             Item::Mushroom | Item::SmokedMushroom | Item::DriedMushroom | Item::SaltedMushroom => Some(540.0),
             Item::Meat(meat, cure) => Some(meat.food(cure)),
             Item::Flatbread => Some(900.0),
-            Item::Egg => Some(300.0),
-            Item::RoastEgg => Some(720.0),
-            Item::DragonEgg => Some(2100.0),
-            Item::RoastDragonEgg => Some(4200.0),
+            Item::Egg(of) => Some(of.food(false)),
+            Item::RoastEgg(of) => Some(of.food(true)),
             Item::Honey => Some(1200.0),
             Item::Milk(vessel) => Some(vessel.feeds()),
             Item::Cheese => Some(900.0),

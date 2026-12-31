@@ -581,9 +581,9 @@ mod tests {
         world.at(pos(0, 0), false).unwrap().set_count(HARES, 80.0);
         // The west half is loaded, with all of its animals.
         let half = || (0..SIDE / 2).flat_map(|x| (0..SIDE).map(move |z| pos(x, z)));
-        let mut real = 0;
+        let mut real = 0.0;
         for pos in half() {
-            real += world.load(pos, |_| true).len();
+            real += world.load(pos, |_| true).iter().map(|head| head.makes).sum::<f32>();
             let foods = |share: f32| std::array::from_fn(|food| most(food) * share);
             world.read_chunk(pos, foods(0.25), || foods(1.0));
         }
@@ -599,7 +599,7 @@ mod tests {
             assert!((left(z, 3, Food::Nuts) - 0.5).abs() < 1e-3 && (left(z, 15, Food::Nuts) - 1.0).abs() < 1e-3);
         }
         let numbers = || world.all[north].count(HARES) + world.all[south].count(HARES);
-        assert!(real > 20 && (numbers() + real as f32 - 80.0).abs() < 0.01, "{real} {}", numbers());
+        assert!(real > 20.0 && (numbers() + real - 80.0).abs() < 0.01, "{real} {}", numbers());
         assert_eq!(world.all[north].real + world.all[south].real, 190);
         // It all adds up once it unloads.
         half().for_each(|pos| world.unload(pos, []));

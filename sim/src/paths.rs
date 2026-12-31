@@ -18,7 +18,6 @@ use crate::player::GRAVITY;
 use crate::snow::DEEPEST;
 use crate::torus::{near, off};
 use crate::vitals::SAFE_FALL;
-use crate::world::Lookup;
 use crate::{Block, FLAT_SIDES, Flat, Point, Sim, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
@@ -26,6 +25,7 @@ use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::f32::consts::FRAC_PI_2;
+use taiga_chunks::lookup::Lookup;
 
 mod ledges;
 
@@ -304,7 +304,7 @@ struct Ground<'a> {
 
 impl<'a> Ground<'a> {
     fn new(world: &'a World, gait: &'a Gait) -> Self {
-        Self { world, gait, blocks: Lookup::new(world), treads: Treads::new(world), worked: RefCell::default() }
+        Self { world, gait, blocks: Lookup::new(&world.chunks), treads: Treads::new(world), worked: RefCell::default() }
     }
 
     /// How much of a cell is in the way, from the bottom.

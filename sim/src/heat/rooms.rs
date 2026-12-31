@@ -6,12 +6,12 @@ use super::blocks::{Blocks, MARGIN, SWEEP};
 use crate::hash::HashMap;
 use crate::places::{PlaceSet, Places};
 use crate::sun::feels_like;
-use crate::world::Lookup;
 use crate::{Block, ChunkPos, Weather, World};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
+use taiga_chunks::lookup::Lookup;
 use taiga_matter::SIDES;
 use taiga_matter::passing::{AIR_RESISTANCE, is_half, lets_air_by, material, passes};
 
@@ -331,7 +331,7 @@ fn smoke_after(smoke: f32, makes: f32, holes: usize, most: f32, dt: f32) -> f32 
 /// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
 /// hole in it.
 pub(crate) fn is_indoors(world: &World, p: IVec3) -> bool {
-    has_walls(&Lookup::new(world), p)
+    has_walls(&Lookup::new(&world.chunks), p)
 }
 
 fn has_walls(blocks: &Lookup, p: IVec3) -> bool {
@@ -364,7 +364,7 @@ fn survey_until(
     start: IVec3,
     is_known: &mut dyn FnMut(IVec3) -> bool,
 ) -> (Result<Room, PlaceSet<IVec3>>, PlaceSet<IVec3>) {
-    let blocks = &Lookup::new(world);
+    let blocks = &Lookup::new(&world.chunks);
     let mut beyond = PlaceSet::default();
     if is_open_door(blocks.at(start)) {
         // If there's a room on both sides, it's in one of them.

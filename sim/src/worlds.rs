@@ -288,7 +288,7 @@ impl Saver {
         }
         self.shelf = Some(shelf);
         if self.is_of(sim) {
-            sim.world.saving.clear();
+            sim.world.chunks.saved();
             sim.populations.squares_are_saved();
         }
         Ok(())

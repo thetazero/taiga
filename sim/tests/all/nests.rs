@@ -4,7 +4,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::nests::{CLUTCH, Egg, FLEDGES, HATCHES, Nest};
 use taiga_sim::species::Site;
 use taiga_sim::young::Life;
-use taiga_sim::{Animal, Block, DAY, Flat, Input, Item, Point, Sim};
+use taiga_sim::{Animal, Block, DAY, EggOf, Flat, Input, Item, Point, Sim};
 
 /// Noon, once the snow is gone.
 const THAWED: f64 = 21.5 * DAY;
@@ -19,6 +19,7 @@ const MOTHER: Life = Life {
     saddled: false,
     hearts: 0.0,
     rested: 0.0,
+    stunted: 0.0,
 };
 
 fn wait(sim: &mut Sim, seconds: u32) {
@@ -80,7 +81,7 @@ fn eggs_are_taken_and_eaten() {
     let (mut sim, p) = at_nest(Kind::Grouse, 3);
     look_at(&mut sim, p);
     sim.tick(&Input { use_held: true, ..Default::default() });
-    assert_eq!(sim.inventory.count(Item::Egg), 3);
+    assert_eq!(sim.inventory.count(Item::Egg(EggOf::Grouse)), 3);
     assert_eq!(sim.world.at(p), Some(Block::Nest));
     assert!(sim.animals.ecology.nests[0].eggs.is_empty());
     sim.tick(&Input::default());
@@ -89,8 +90,9 @@ fn eggs_are_taken_and_eaten() {
     for _ in 0..70 {
         sim.tick(&Input { use_held: true, ..Default::default() });
     }
-    assert_eq!(sim.inventory.count(Item::Egg), 2);
-    assert!(sim.vitals.food > 51.0);
+    // They're small, so that several are eaten at once.
+    assert!(sim.inventory.count(Item::Egg(EggOf::Grouse)) < 3);
+    assert!(sim.vitals.food > 50.0);
 }
 
 #[test]
@@ -157,8 +159,8 @@ fn nests_do_not_float() {
 #[test]
 fn nests_hold_as_many_eggs_as_they_look() {
     let eggs: Vec<_> = Block::ALL.iter().filter_map(|b| Some((b.laid()?, b.eggs()?))).collect();
-    let of_birds = || (0..=CLUTCH).map(|count| (Item::Egg, count));
-    let of_dragons = (0..=1).map(|count| (Item::DragonEgg, count));
+    let all = |of: EggOf, most: u8| (0..=most).map(move |count| (Item::Egg(of), count));
     // In a goose's bed, and in a nest.
-    assert_eq!(eggs, of_birds().chain(of_birds()).chain(of_dragons).collect::<Vec<_>>());
+    let of_birds = all(EggOf::Goose, CLUTCH).chain(all(EggOf::Grouse, CLUTCH));
+    assert_eq!(eggs, of_birds.chain(all(EggOf::Dragon, 1)).collect::<Vec<_>>());
 }

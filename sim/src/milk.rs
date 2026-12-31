@@ -8,10 +8,8 @@ use crate::sound::Material;
 use crate::{Item, Sim, Sound};
 pub use taiga_matter::milk::*;
 
-/// How much milk one that's fed makes in a day, of the most that it has, and how much food all of that takes: about two
-/// thirds of what it eats in a day besides.
+/// How much milk one that's fed makes in a day, of the most that it has.
 const A_DAY: f32 = 1.0;
-const COSTS: f32 = 0.1;
 /// It makes some as long as it has at least this much food in it.
 const FED: f32 = 0.5;
 /// Float sums fall a little short.
@@ -20,6 +18,11 @@ const ROUNDING: f32 = 1e-3;
 impl Kind {
     fn gives_milk(self) -> bool {
         self == Kind::Deer
+    }
+
+    /// How much food all the milk that it has at most takes: more than that is worth.
+    fn milk_costs(self) -> f32 {
+        Vessel::Bucket.feeds() / self.species().yields.milk / self.takes_to_fill()
     }
 }
 
@@ -38,7 +41,7 @@ pub(crate) fn make(all: &mut [&mut Animal], days: f32) {
         if !r.is_dead() && r.food > FED && !r.life.is_young() && nursed.contains(&r.life.id) {
             let made = (A_DAY * days).min(1.0 - r.life.milk).max(0.0);
             r.life.milk += made;
-            r.food -= made * COSTS;
+            r.food -= made * r.kind.milk_costs();
         }
     }
 }
@@ -112,9 +115,15 @@ mod tests {
     #[test]
     fn milk_takes_food() {
         let (milk, food) = after_a_day(0.9, true);
-        assert!((milk - 1.0).abs() < ROUNDING && (food - COSTS).abs() < ROUNDING, "{milk}, {food}");
+        assert!((milk - 1.0).abs() < ROUNDING && (food - Kind::Deer.milk_costs()).abs() < ROUNDING, "{milk}, {food}");
         assert_eq!(after_a_day(FED, true), (0.0, 0.0));
         assert_eq!(after_a_day(0.9, false), (0.0, 0.0));
+    }
+
+    #[test]
+    fn hay_gives_four_fifths_of_its_calories_as_milk() {
+        let hay = Kind::Deer.milk_costs() / Kind::Deer.filled_by_piece(Item::Fiber.feeds()) * Item::Fiber.feeds();
+        assert!((Vessel::Bucket.feeds() / hay - 0.8).abs() < 1e-3, "{hay}");
     }
 
     #[test]

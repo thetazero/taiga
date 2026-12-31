@@ -568,7 +568,8 @@ impl Regions {
             let floors = self.loaded_floors(to);
             for _ in 0..(about + self.random.next()).floor() as usize {
                 if let Some(i) = pick(&floors, self.random.next()) {
-                    self.take(kind, from, (i, to), 1.0, heads);
+                    let place = self.place_from_afar(kind, from);
+                    self.take(kind, from, (i, to), 1.0, &place, heads);
                 }
             }
         }
@@ -1077,9 +1078,9 @@ mod tests {
         let mut world = GOOD_LAND.clone();
         let here = cave_at(&world, CAVES[0][0]);
         world.all[here].set_count(BEETLE, 30.0);
-        let came = world.load(chunk(CAVES[0][0]), |_| true).len() as f32;
+        let came = world.load(chunk(CAVES[0][0]), |_| true).iter().map(|head| head.makes).sum::<f32>();
         assert!((5.0..15.0).contains(&came), "{came}");
-        assert_eq!(world.all[here].count(BEETLE), 30.0 - came);
+        assert!((world.all[here].count(BEETLE) + came - 30.0).abs() < 0.01);
         // Only what's in the other part gets eaten there.
         world.eaten(chunk(CAVES[0][1]), Food::Gnats, 1e9);
         assert_eq!(world.left(chunk(CAVES[0][1]), Food::Gnats), Some(0.0));

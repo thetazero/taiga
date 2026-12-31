@@ -93,12 +93,12 @@ impl Food {
 /// water. Of food that's really there, see `Food::is_seen`, there's as much as that is
 /// worth: see `lie`. For that, the number here only tells how much animals like a place, and how many a new world has there.
 pub const FOODS: [(&str, f32, bool); FOOD] = [
-    ("grass", 420.0, false),
+    ("grass", 630.0, false),
     ("twigs", 110.0, false),
     ("trees by water", 56.0, false),
     ("plants by water", 18.0, false),
     ("buds", 4.6, false),
-    ("berries", 17.0, false),
+    ("berries", 34.0, false),
     ("honey", 11.0, false),
     ("nuts", 3.9, false),
     ("acorns", 0.63, false),

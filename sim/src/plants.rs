@@ -51,14 +51,14 @@ const HARDIER: f32 = 0.8;
 
 /// What comes up by itself. It's warm enough for about 12 days a year where the player starts, and most of it is gone after
 /// each winter.
-pub(crate) const GRASS: Needs = needs(8.0 / 3.0, HARDY, Light::Sky(0.0, 0.5));
+pub(crate) const GRASS: Needs = needs(16.0 / 9.0, HARDY, Light::Sky(0.0, 0.5));
 pub(crate) const MUSHROOMS: Needs = needs(6.0, HARDY, Light::Shade);
 /// And shrubs and sedge. They stand for years.
 pub(crate) const REEDS: Needs = needs(12.0, HARDY, Light::Sky(0.0, 0.25));
 /// As fast as they grow back in caves far away.
 pub(crate) const FUNGI: Needs = needs(crate::regions::GROWS_BACK_BELOW, HARDY, Light::Dark);
 /// How long it takes to spread by a block. Far away, it counts as grass, so it has to be as quick as that.
-pub(crate) const MOSS: Needs = needs(2.0, HARDY, Light::Shade);
+pub(crate) const MOSS: Needs = needs(4.0 / 3.0, HARDY, Light::Shade);
 /// What comes back on what stays.
 pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.0, 0.25));
 /// How bushes come up.
