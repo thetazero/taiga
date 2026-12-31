@@ -366,6 +366,39 @@ mod tests {
     }
 
     #[test]
+    fn charcoal_and_ore_go_in_a_cast_whichever_is_first() {
+        let (ore, charcoal) = (Item::Block(Block::IronOre), Item::Charcoal);
+        for items in [[(ore, 3), (charcoal, 4)], [(charcoal, 4), (ore, 3)]] {
+            let mut in_cast = None;
+            for (item, count) in items {
+                let mut inventory = Inventory::default();
+                inventory.add(item, count);
+                assert!(inventory.store(&mut in_cast, Some(Block::Cast), false));
+                assert_eq!(inventory.count(item), 0);
+            }
+            let in_cast = in_cast.expect("they're in it");
+            assert_eq!((in_cast.item, in_cast.pile.count(), in_cast.charcoal), (ore, 3, 4));
+            let mut sim = crate::made::sim(1, 1);
+            let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+            sim.world.set(p, Block::Cast);
+            sim.crates.insert(p, in_cast);
+            assert_eq!(crate::made::load(&sim.save(), 1).expect("it loads").crates[&p], sim.crates[&p]);
+        }
+    }
+
+    #[test]
+    fn charcoal_that_was_not_needed_is_left_once_the_ingots_are_out() {
+        let mut sim = crate::made::sim(1, 1);
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+        let mut iron = Stored { charcoal: 2, ..Stored::new(Item::Ingot(Metal::Iron)) };
+        iron.add(Batch { rot: 0.0, count: 3 });
+        sim.crates.insert(p, iron);
+        assert!(sim.take_stored(Holder::Block(p), 3));
+        assert_eq!(sim.inventory.count(Item::Ingot(Metal::Iron)), 3);
+        assert_eq!((sim.crates[&p].item, sim.crates[&p].pile.count()), (Item::Charcoal, 2));
+    }
+
+    #[test]
     fn a_pot_with_wood_in_it_from_an_older_world_becomes_a_retort() {
         let mut sim = crate::made::sim(1, 1);
         let [full, empty] = [4, 6].map(|x| IVec3::new(x, 300, 4));

@@ -3555,7 +3555,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wolf_bites_through_armor_and_the_loose_snow_it_floats_in_but_not_through_packed_snow() {
+    fn a_wolf_bites_through_armor_and_the_loose_snow_it_floats_in_but_not_through_walls() {
         let mut sim = made::sim(1, 1);
         let foot = sim.world.prepare(0, 0).floor().as_ivec3();
         let there = foot + IVec3::X;
@@ -3576,8 +3576,10 @@ mod tests {
         let armored = hurts(&mut sim);
         assert!((bare / armored - 1.2).abs() < 0.01, "{bare} {armored}");
         assert!(sim.inventory.condition_in(crate::ARMOR) < Some(1.0));
-        sim.world.set(there + IVec3::Y, Block::PackedSnow);
-        assert!(!sim.bite(&wolf, sim.id));
+        for block in [Block::PackedSnow, Block::Planks] {
+            sim.world.set(there + IVec3::Y, block);
+            assert!(!sim.bite(&wolf, sim.id), "{block:?}");
+        }
     }
 
     #[test]

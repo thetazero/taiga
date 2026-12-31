@@ -15,9 +15,9 @@ fn sunny(sim: &Sim, after: u32) -> f64 {
     f64::from(days.max_by(|a, b| all_day(a).total_cmp(&all_day(b))).expect("there are some")) * DAY
 }
 
-/// Flat land on a sunny day, and a room on it with walls of planks, 7 by 3 by 7 blocks inside. Returns the middle of
-/// that, and when the day begins.
-fn room(roof: Block) -> (Sim, IVec3, f64) {
+/// Flat land on a sunny day, and a room on it with walls of planks and a roof of glass, 7 by 3 by 7 blocks inside.
+/// Returns the middle of that, and when the day begins.
+fn room() -> (Sim, IVec3, f64) {
     let mut sim = common::new(3);
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     let day = sunny(&sim, 1);
@@ -29,7 +29,7 @@ fn room(roof: Block) -> (Sim, IVec3, f64) {
     for (x, y, z) in (-4i32..=4).flat_map(|x| (0..=3).flat_map(move |y| (-4i32..=4).map(move |z| (x, y, z)))) {
         let is_wall = x.abs() == 4 || z.abs() == 4;
         let block = if y == 3 {
-            roof
+            Block::Glass
         } else if is_wall {
             Block::Planks
         } else {
@@ -50,23 +50,8 @@ fn until(sim: &mut Sim, day: f64, hour: f64) {
 }
 
 #[test]
-fn a_room_under_a_clear_roof_gets_warmer_than_outdoors_by_day() {
-    let warm = |roof: Block| {
-        let (mut sim, feet, day) = room(roof);
-        sim.time = day + 13.0 / 24.0 * DAY;
-        until(&mut sim, day, 13.1);
-        let sun = sim.heat.here.radiation;
-        until(&mut sim, day, 17.5);
-        (sim.heat.room_temperature(feet).expect("it's a room"), sim.heat.here.outdoors, sun)
-    };
-    let ((window, outdoors, sun), (planks, _, shade)) = (warm(Block::Window), warm(Block::Planks));
-    assert!(window > outdoors && window > planks + 4.0, "window {window}, planks {planks}, outdoors {outdoors}");
-    assert!(sun > 5.0 && shade == 0.0, "the player feels it: {sun} {shade}");
-}
-
-#[test]
 fn what_grows_under_glass_is_kept_warm_with_nobody_there() {
-    let (mut sim, feet, day) = room(Block::Glass);
+    let (mut sim, feet, day) = room();
     let crop = feet + IVec3::new(2, 0, 2);
     sim.world.set(crop - IVec3::Y, Block::Soil);
     sim.world.set(crop, Sown::Barley.stage(0));

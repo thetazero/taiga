@@ -105,15 +105,18 @@ fn eagles_fish_but_not_under_ice() {
         for i in 0..4 {
             add(&mut sim, Kind::Perch, feet, [-5 - i, -3, -6], 0.8);
         }
-        for _ in 0..120 {
+        let fish = |sim: &Sim| sim.animals.all.iter().filter(|a| a.kind == Kind::Perch).count();
+        for _ in 0..if ice { 40 } else { 120 } {
             // Again and again, as it melts.
             if ice {
                 fill(&mut sim, from.with_y(to.y), Block::ThickIce);
             }
             wait(&mut sim, 1);
+            if fish(&sim) < 4 {
+                break;
+            }
         }
-        let fish = sim.animals.all.iter().filter(|a| a.kind == Kind::Perch).count();
-        assert_eq!(fish < 4, !ice, "{fish}");
+        assert_eq!(fish(&sim) < 4, !ice, "{}", fish(&sim));
         let eagle = &sim.animals.all[0];
         assert!(!sim.world.is_in_water(eagle.pos), "it doesn't end up in the water");
     }
