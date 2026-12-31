@@ -444,8 +444,7 @@ mod tests {
         for (kind, egg) in Kind::ALL.into_iter().filter_map(|k| Some((k, k.egg()?))) {
             let roast = egg.roasted().unwrap().feeds();
             let went_into_it = kind.kcal_in_egg();
-            // Of songbirds, a robin's has the least.
-            let least = if egg == Item::Egg(EggOf::Songbird) { 0.7 } else { 0.95 };
+            let least = if egg == Item::Egg(EggOf::Songbird) { 0.85 } else { 0.95 };
             assert!((least..=1.0).contains(&(roast / went_into_it)), "{kind:?}: {roast} of {went_into_it}");
         }
     }

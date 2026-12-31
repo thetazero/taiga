@@ -41,13 +41,13 @@ impl EggOf {
     /// How many kcal are in one: what its mother put into it, which a test in `sim` checks.
     fn kcal(self) -> f32 {
         match self {
-            EggOf::Songbird => 7.0,
+            EggOf::Songbird => 6.0,
             EggOf::Jay => 29.0,
             EggOf::Grouse => 265.0,
             EggOf::Goose => 500.0,
             EggOf::Owl => 980.0,
             EggOf::Eagle => 2350.0,
-            EggOf::Dragon => 384_000.0,
+            EggOf::Dragon => 380_000.0,
         }
     }
 
@@ -117,5 +117,18 @@ impl Block {
             _ if self.is_small_bed() => Block::SmallBed,
             _ => Block::Nest,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eggs_from_before_each_was_of_a_kind_are_still_eggs() {
+        assert_eq!(Item::named("egg"), Some(Item::Egg(EggOf::Goose)));
+        assert_eq!(Item::named("roast egg"), Some(Item::RoastEgg(EggOf::Goose)));
+        assert_eq!(Item::named("dragon egg"), Some(Item::Egg(EggOf::Dragon)));
+        assert!(EggOf::ALL.into_iter().all(|of| Item::named(of.name(true)) == Some(Item::RoastEgg(of))));
     }
 }
