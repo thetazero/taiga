@@ -11,8 +11,9 @@
 //!
 //! It's saved along with the regions: see `regions::squares`.
 
-use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
-use crate::chunk_manager::{AllChunks, ChunkManager};
+use crate::block::Table;
+use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns};
+use crate::chunk_manager::{AllChunks, ChunkManager, Packed, Stored};
 use crate::dark;
 use crate::fish::DEPTH;
 use crate::hash::HashMap;
@@ -26,8 +27,8 @@ use crate::torus::AROUND;
 use crate::{Block, Land, torus};
 use glam::IVec2;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, LazyLock};
 use taiga_matter::swimming::{holds, is_wet};
 
 /// How many chunks there are around the world.
@@ -70,13 +71,6 @@ fn next(pos: ChunkPos, side: usize) -> ChunkPos {
     ChunkPos { x: pos.x + dx, z: pos.z + dz }
 }
 
-/// Whether the water in a column, given from the bottom up, is too deep to walk through. Ice and snow on it don't count, nor
-/// do leaves over it. Anything else to stand on does, like a bridge.
-fn is_deep(column: &[Block]) -> bool {
-    let over_ground = column.iter().rev().take_while(|b| !holds(**b));
-    over_ground.filter(|b| is_wet(**b)).count() >= DEPTH as usize
-}
-
 /// The water in a column: the y of its lowest and highest blocks, and whether nothing's over it.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 struct Wet {
@@ -86,13 +80,6 @@ struct Wet {
 }
 
 impl Wet {
-    /// The highest water in a column, given from the bottom up. Ice and snow on it don't cover it, nor do leaves.
-    fn of(column: &[Block]) -> Option<Self> {
-        let top = column.iter().rposition(|b| is_wet(*b))?;
-        let bottom = column[..top].iter().rposition(|b| !is_wet(*b)).map_or(0, |y| y + 1);
-        Some(Self { bottom: bottom as u16, top: top as u16, open: !column[top..].iter().any(|b| holds(*b)) })
-    }
-
     fn is_deep(self) -> bool {
         i32::from(self.top - self.bottom) + 1 >= DEPTH
     }
@@ -101,6 +88,67 @@ impl Wet {
     fn meets(self, other: Self) -> bool {
         let falls = self.open && other.open && i32::from(self.top.abs_diff(other.top)) <= FALL;
         falls || self.bottom <= other.top && other.bottom <= self.top
+    }
+}
+
+/// What a column is like to those that swim, or walk around water.
+#[derive(Clone, Copy, Default)]
+struct Column {
+    /// How many blocks of water there are over all that something can stand on, like the ground or a bridge.
+    over_ground: usize,
+    /// The highest water. Ice and snow on it don't cover it, nor do leaves.
+    wet: Option<Wet>,
+}
+
+impl Column {
+    /// There are so many of a block from this y on, over all that's in it so far.
+    fn add(&mut self, block: Block, y: usize, count: usize) {
+        static MATTERS: LazyLock<Table<(bool, bool)>> = LazyLock::new(|| Block::table(|b| (is_wet(b), holds(b))));
+        let (is_wet, holds) = MATTERS[block as usize];
+        if is_wet {
+            let goes_on = self.wet.filter(|wet| usize::from(wet.top) + 1 == y);
+            let bottom = goes_on.map_or(y as u16, |wet| wet.bottom);
+            self.wet = Some(Wet { bottom, top: (y + count - 1) as u16, open: true });
+            self.over_ground += count;
+        } else if holds {
+            self.over_ground = 0;
+            self.wet.iter_mut().for_each(|wet| wet.open = false);
+        }
+    }
+
+    /// Whether the water is too deep to walk through.
+    fn is_deep(&self) -> bool {
+        self.over_ground >= DEPTH as usize
+    }
+
+    /// All of a chunk.
+    fn all(chunk: &Chunk) -> Vec<Self> {
+        let of = |(x, z)| {
+            let (mut column, mut y) = (Self::default(), 0);
+            for run in chunk.under_sky(x, z).chunk_by(|a, b| a == b) {
+                column.add(run[0], y, run.len());
+                y += run.len();
+            }
+            column
+        };
+        all_columns().map(of).collect()
+    }
+
+    /// The same for one that's packed.
+    fn all_packed(chunk: &Packed) -> Vec<Self> {
+        let mut all = vec![Self::default(); (SIZE * SIZE) as usize];
+        let mut from = 0;
+        for (block, count) in chunk.runs() {
+            let to = from + count;
+            // It may go on in the next columns.
+            while from < to {
+                let (column, y) = (from / HEIGHT as usize, from % HEIGHT as usize);
+                let here = (to - from).min(HEIGHT as usize - y);
+                all[column].add(block, y, here);
+                from += here;
+            }
+        }
+        all
     }
 }
 
@@ -119,9 +167,9 @@ pub(crate) struct Waters {
 
 impl Waters {
     /// The largest is first. Those that fish can neither live in nor get through don't count, nor do those in caves.
-    fn of(chunk: &Chunk) -> Option<Self> {
+    fn of(columns: &[Column]) -> Option<Self> {
         let at = |x: i32, z: i32| (x * SIZE + z) as usize;
-        let wet: Vec<_> = all_columns().map(|(x, z)| Wet::of(chunk.under_sky(x, z))).collect();
+        let wet: Vec<_> = columns.iter().map(|column| column.wet).collect();
         let mut seen = vec![false; wet.len()];
         let mut found: Vec<Vec<(i32, i32)>> = Vec::new();
         for start in all_columns() {
@@ -220,15 +268,26 @@ fn edge(side: usize, x: i32, z: i32) -> Option<usize> {
 }
 
 /// What a chunk is like that was looked at.
-struct Look {
+pub(crate) struct Look {
     walk: bool,
     waters: Option<Waters>,
 }
 
 impl Look {
-    fn at(chunk: &Chunk) -> Self {
-        let deep = all_columns().filter(|&(x, z)| is_deep(chunk.under_sky(x, z))).count();
-        Self { walk: deep < (SIZE * SIZE) as usize, waters: Waters::of(chunk) }
+    pub fn at(chunk: &Chunk) -> Self {
+        Self::of(&Column::all(chunk))
+    }
+
+    /// The same without unpacking it, which would take longer than all the rest.
+    pub fn at_stored(chunk: &Stored) -> Self {
+        match chunk {
+            Stored::Whole(chunk) => Self::at(chunk),
+            Stored::Packed(chunk) => Self::of(&Column::all_packed(chunk)),
+        }
+    }
+
+    fn of(columns: &[Column]) -> Self {
+        Self { walk: !columns.iter().all(Column::is_deep), waters: Waters::of(columns) }
     }
 }
 
@@ -393,7 +452,7 @@ impl Ways {
         self.waters.insert(i as u32, waters);
     }
 
-    fn put(&mut self, pos: ChunkPos, Look { walk, waters }: Look) {
+    pub(crate) fn put(&mut self, pos: ChunkPos, Look { walk, waters }: Look) {
         let i = index(pos);
         self.walk.set(i, walk);
         self.swim.set(i, waters.is_some());
@@ -584,8 +643,29 @@ pub(crate) mod tests {
     use Block::{Air, Ice, Mud, Planks, Snow, SpruceLeaves, Stone, Water};
     use taiga_matter::swimming::matters;
 
+    /// One with these blocks at its bottom.
+    fn column(blocks: &[Block]) -> Column {
+        let mut column = Column::default();
+        blocks.iter().enumerate().for_each(|(y, &block)| column.add(block, y, 1));
+        column
+    }
+
+    fn waters_of(chunk: &Chunk) -> Option<Waters> {
+        Look::at(chunk).waters
+    }
+
+    #[test]
+    fn a_packed_chunk_looks_the_same() {
+        for (chunk, walk, count) in [(lake(0), false, 1), (river(Some(7)), true, 2), (Chunk::default(), true, 0)] {
+            let look = Look::at_stored(&Stored::packed(&chunk));
+            assert_eq!((look.walk, look.waters.as_ref().map_or(0, |w| w.count)), (walk, count));
+            assert!(look.waters == waters_of(&chunk));
+        }
+    }
+
     #[test]
     fn deep_water_is_what_nobody_can_stand_in() {
+        let is_deep = |blocks: &[Block]| column(blocks).is_deep();
         assert!(is_deep(&[Stone, Mud, Water, Water]));
         assert!(is_deep(&[Mud, Water, Water, Ice, Snow]), "lakes that froze over aren't land");
         assert!(is_deep(&[Mud, Water, Water, Air, Air, SpruceLeaves]));
@@ -742,7 +822,7 @@ pub(crate) mod tests {
     #[test]
     fn waters_are_the_same_once_saved() {
         for chunk in [lake(0), river(None), river(Some(7))] {
-            let waters = Waters::of(&chunk).unwrap();
+            let waters = waters_of(&chunk).unwrap();
             assert!(Waters::of_saved(&waters.saved(3)).as_ref() == Some(&waters));
         }
         assert!(Waters::of_saved(&SavedWaters::default()).is_none());
@@ -781,7 +861,7 @@ pub(crate) mod tests {
 
     #[test]
     fn waters_meet_where_fish_get_through() {
-        let of = |blocks: &[Block]| Wet::of(blocks).unwrap();
+        let of = |blocks: &[Block]| column(blocks).wet.unwrap();
         let lake = of(&[Mud, Water, Water, Water, Air]);
         assert!(lake.meets(of(&[Mud, Water, Water, Water, Air, Planks])), "under a bridge");
         assert!(lake.meets(of(&[Mud, Mud, Mud, Water, Ice, Snow])));
@@ -789,12 +869,12 @@ pub(crate) mod tests {
         let fall = |high: i32| of(&[vec![Mud; high as usize], vec![Water; 4]].concat());
         assert!(lake.meets(fall(FALL)) && fall(FALL).meets(lake));
         assert!(!lake.meets(fall(FALL + 1)));
-        assert_eq!(Wet::of(&[Stone, Mud]), None);
+        assert_eq!(column(&[Stone, Mud]).wet, None);
     }
 
     #[test]
     fn waters_in_one_chunk_are_told_apart() {
-        let count = |chunk: &Chunk| Waters::of(chunk).map_or(0, |w| w.count);
+        let count = |chunk: &Chunk| waters_of(chunk).map_or(0, |w| w.count);
         assert_eq!([count(&river(None)), count(&river(Some(7)))], [1, 2]);
         assert_eq!(count(&lake(SIZE)), 1, "fish go under a bridge");
         let mut puddle = river(None);

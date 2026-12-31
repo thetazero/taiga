@@ -13,9 +13,9 @@ use super::{
     ALL, CHUNKS, KINDS, NONE, Region, Regions, SIDE, Spot, beside, chunk, chunks_in, grows_on, is_by_water, most,
     spots, spread, square_of,
 };
-use crate::chunk::{Chunk, ChunkPos};
+use crate::chunk::ChunkPos;
 use crate::hash::{HashMap, HashSet};
-use crate::ways::{Was, Ways};
+use crate::ways::{Look, Was, Ways};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The chunks that changed in a square, and what they were like.
@@ -77,11 +77,16 @@ impl Regions {
         self.fits.at(i, is_by_water(&self.ways, i))
     }
 
+    #[cfg(test)]
+    pub(crate) fn see(&mut self, pos: ChunkPos, chunk: &crate::chunk::Chunk) -> Vec<u32> {
+        self.look_at(pos, Look::at(chunk))
+    }
+
     /// This is what a chunk is like now. Returns the regions that changed.
-    pub(crate) fn see(&mut self, pos: ChunkPos, chunk: &Chunk) -> Vec<u32> {
+    pub(crate) fn look_at(&mut self, pos: ChunkPos, look: Look) -> Vec<u32> {
         let i = super::index(pos.x, pos.z);
         let (was, links, dry) = (self.ways.as_it_is(pos), self.ways.links(pos), self.dry_around(i));
-        self.ways.see(pos, chunk);
+        self.ways.put(pos, look);
         let mut changed = Vec::new();
         let is_same = links == self.ways.links(pos);
         if !is_same {
@@ -476,7 +481,7 @@ mod tests {
     use super::super::{GOOD_LAND, index};
     use super::*;
     use crate::Block;
-    use crate::chunk::all_columns;
+    use crate::chunk::{Chunk, all_columns};
     use crate::regions::lie::Fits;
     use crate::ways::tests::{lake, river};
     use std::sync::LazyLock;

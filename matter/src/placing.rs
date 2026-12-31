@@ -45,7 +45,8 @@ impl Block {
 
     /// What's taken from the inventory to place it.
     pub fn placed_from(self) -> Item {
-        self.lone().unwrap_or(Item::Block(self))
+        let ingot = self.ingots().map(|(metal, _)| Item::Ingot(metal));
+        self.lone().or(ingot).unwrap_or(Item::Block(self))
     }
 }
 
@@ -56,6 +57,7 @@ impl Item {
             Item::Block(block) => Some(block),
             Item::Rock => Some(Block::LoneRock),
             Item::Stick => Some(Block::LoneStick),
+            Item::Ingot(metal) => Block::of_ingots(metal, 1),
             _ => None,
         }
     }

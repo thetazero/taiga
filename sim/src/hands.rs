@@ -70,6 +70,8 @@ pub struct Hands {
     pub(crate) until_next_use: f32,
     /// What the other button is for.
     pub(crate) arm: Arm,
+    /// Seconds until a shield can be raised again, after it took a hit.
+    pub(crate) shield_rests: f32,
     /// The crate or rack that things are being taken from, for as long as the button is held.
     taking_from: Option<Holder>,
     /// Whether a sled or part of a boat was taken, or what's on one, for as long as the button is held.
@@ -139,6 +141,11 @@ impl Hands {
         self.arm.draw(t)
     }
 
+    /// How far a shield is held up, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
+    pub fn guard(&self, t: f32) -> f32 {
+        self.arm.guard.up(t)
+    }
+
     /// How far a hand is raised to the mouth, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
     pub fn at_mouth(&self, t: f32) -> f32 {
         let [from, to] = self.at_mouth;
@@ -157,9 +164,10 @@ impl Hands {
         self.arm.takes_aim()
     }
 
-    /// Don't throw or shoot after all.
+    /// Don't throw or shoot after all, nor hold up a shield.
     pub fn lower(&mut self) {
         self.arm.lower();
+        self.arm.guard.let_go();
     }
 
     fn stop_digging(&mut self) {
@@ -287,9 +295,13 @@ enum Click {
     Eat(Item),
     ThrowAway(Item),
     PutOn(Item),
+    /// Hold up a shield: see `shields`.
+    Guard,
     Salt,
     Till(Item, IVec3),
     Sow(Item, IVec3, Sown),
+    /// With a bone.
+    Fertilize(IVec3),
     PlaceSled(Target, SledKind),
     LayKeel(Target),
     Place(Block, Target),
@@ -308,6 +320,8 @@ pub struct Did {
     /// The cell that they're through with digging something out of.
     pub(crate) dug: Option<IVec3>,
     pub(crate) used: Option<Use>,
+    /// Whether the button holds up a shield. What it would do instead may be elsewhere by now.
+    pub(crate) guards: bool,
 }
 
 /// The chunks that something done in a cell may change something in: a bed is two blocks long.
@@ -535,6 +549,7 @@ impl Sim {
             self.hands.stop_digging();
             self.hands.needs = None;
             self.hands.arm.keep_swinging(false);
+            self.hands.arm.guard.put_down(input.use_held);
             return;
         }
         // Or it would keep them from hitting with what they hold by now.
@@ -548,6 +563,7 @@ impl Sim {
             self.hands.stop_digging();
             self.hands.needs = None;
             self.hands.arm.keep_swinging(false);
+            self.hands.arm.guard.put_down(input.use_held);
             if pressed {
                 self.pull_line();
             }
@@ -555,7 +571,7 @@ impl Sim {
         }
         let target = self.target();
         self.hands.until_dig_sound -= TICK;
-        let Moved { aims, digs: dig, victim, blow } = self.move_arm(input);
+        let Moved { aims, digs: dig, victim, blow } = self.move_arm(input, self.told_uses.then_some(did.guards));
         self.hands.lifted &= input.dig;
         // What the player's client says goes, as that's what they saw.
         if !self.told_uses {
@@ -617,7 +633,7 @@ impl Sim {
             return;
         }
         let again = input.use_held && self.hands.until_next_use <= 0.0 && !self.hands.pressed_to_eat;
-        if pressed || again {
+        if (pressed || again) && !self.hands.arm.guard.holds() {
             self.hands.until_next_use = PLACE_INTERVAL;
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
@@ -961,6 +977,9 @@ impl Sim {
             self.lose_eggs(pos);
         }
         self.world.set(pos, left);
+        if block.is_ripe_crop() {
+            self.use_up_bone(pos);
+        }
         // Ice that was around it stays.
         let left = self.world.at(pos).unwrap_or(left);
         self.fires.remove(&pos);
@@ -1001,8 +1020,11 @@ impl Sim {
     /// The first of these that there is comes first.
     fn click(&self, target: Option<Target>, pressed: bool) -> Option<Click> {
         // Any click only pulls that out, and only holds on to a face. See `use_hands`.
-        if self.line.is_some() || self.player.is_on_face() {
+        if self.is_fishing() || self.player.is_on_face() {
             return None;
+        }
+        if self.hands.arm.guard.holds() && !pressed {
+            return Some(Click::Guard);
         }
         let flour_at_water = || self.inventory.held() == Some(Item::Flour) && self.looks_at_water();
         self.click_on_animal()
@@ -1024,6 +1046,11 @@ impl Sim {
         let (held, other) = (self.inventory.held()?, self.inventory.off_hand()?);
         let of_use = |item: Item| self.vitals.have_use_for(item);
         (held.is_eaten() && !of_use(held) && other.is_eaten() && of_use(other)).then_some(other)
+    }
+
+    /// Whether pressing the button now raises a shield.
+    pub(crate) fn clicks_shield(&self) -> bool {
+        self.click(self.target(), true) == Some(Click::Guard)
     }
 
     /// The sign that the button would write on now.
@@ -1084,12 +1111,14 @@ impl Sim {
     fn click_with(&self, item: Item, target: Option<Target>, pressed: bool) -> Option<Click> {
         Some(match item {
             _ if item.is_eaten() => Click::Eat(item),
+            _ if item.is_shield() => Click::Guard,
             _ if worn_in(item).is_some() => Click::PutOn(item),
             Item::Flour if self.looks_at_water() => Click::MakeDough,
             Item::Rotten => Click::ThrowAway(item),
             Item::Salt => Click::Salt,
             _ if item.tool() == Some(Tool::Hoe) => Click::Till(item, target?.pos),
             _ if let Some(sown) = item.sows() => Click::Sow(item, target?.pos, sown),
+            Item::Bone => Click::Fertilize(target?.pos),
             _ if let Some(kind) = SledKind::of(item) => Click::PlaceSled(target?, kind),
             Item::Keel => Click::LayKeel(target?),
             _ => {
@@ -1164,6 +1193,12 @@ impl Sim {
                     self.block_noise(Sound::Place, Block::Soil, pos);
                 }
             }
+            Click::Fertilize(pos) => {
+                if self.fertilize(pos) {
+                    self.inventory.take(Item::Bone, 1);
+                    self.block_noise(Sound::Place, Block::Soil, pos);
+                }
+            }
             Click::Place(block, target) => {
                 // Or else the player's client says when, and where.
                 if !self.told_uses {
@@ -1228,7 +1263,8 @@ impl Sim {
                 self.peel(pos);
                 self.hands.swing = Some(0.0);
             }
-            Click::Wait => {}
+            // The arm does that: see `move_shield`.
+            Click::Guard | Click::Wait => {}
         }
     }
 
@@ -1414,6 +1450,9 @@ impl Sim {
         if let Some(pair) = block.with_another().filter(|_| self.world.at(target.pos) == Some(block)) {
             return if self.sticks_out(target.pos) { vec![(target.pos, pair)] } else { Vec::new() };
         }
+        if let Some((p, more)) = self.higher_stack(block, target) {
+            return if self.is_occupied(p, more) { Vec::new() } else { vec![(p, more)] };
+        }
         let target = self.place_at(target);
         if self.is_in_the_way(target.pos) {
             return Vec::new();
@@ -1488,6 +1527,16 @@ impl Sim {
 
     fn fits(&self, p: IVec3, block: Block) -> bool {
         self.has_room(p, block) && !self.is_occupied(p, block)
+    }
+
+    /// The stack that an ingot goes on, and what that becomes: the one that's looked at, or that's on what's looked at.
+    fn higher_stack(&self, ingot: Block, Target { pos, front }: Target) -> Option<(IVec3, Block)> {
+        let (metal, _) = ingot.ingots()?;
+        // What's buried has to be dug out first.
+        [pos, front].into_iter().filter(|&p| self.world.buried(p) < 8).find_map(|p| {
+            let stack = self.world.at(p).filter(|b| b.ingots().is_some_and(|(of, _)| of == metal))?;
+            Some((p, stack.with_another_ingot()?))
+        })
     }
 
     /// Where a rock or stick would lie: on the ground, or on the snow there. Sticks that fell aren't lost to it.
@@ -1651,7 +1700,8 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::milk::Vessel;
-    use crate::{Cure, Meat, Piece};
+    use crate::{Cure, Meat, Metal, Piece};
+    use taiga_matter::ingots::MOST_INGOTS;
 
     #[test]
     fn nobody_can_be_told_to_look_nowhere() {
@@ -2005,6 +2055,29 @@ mod tests {
         // A tool is of no use by itself, but what's eaten is, even by who isn't hungry.
         assert!(places(click_at(Block::Stone, Item::Hatchet, Some(stick), true), Block::LoneStick));
         assert_eq!(click_at(Block::Stone, Item::Turnip, Some(stick), true), Some(Click::Eat(Item::Turnip)));
+    }
+
+    #[test]
+    fn ingots_are_stacked_on_the_floor_and_only_on_those_of_the_same_metal() {
+        let (copper, iron) = (Item::Ingot(Metal::Copper), Item::Ingot(Metal::Iron));
+        let mut sim = looking_at(Block::Stone);
+        let on = sim.target().unwrap().pos;
+        let top = Target { pos: on, front: on + IVec3::Y };
+        sim.inventory.add(copper, u32::from(MOST_INGOTS) + 2);
+        sim.inventory.add(iron, 1);
+        let one = copper.places().unwrap();
+        sim.place(one, top);
+        assert_eq!(sim.world.at(top.front), Some(one));
+        let stack = Target { pos: top.front, front: top.front + IVec3::Y };
+        sim.place(iron.places().unwrap(), stack);
+        assert_eq!((sim.world.at(top.front), sim.inventory.count(iron)), (Some(one), 1));
+        (0..=MOST_INGOTS).for_each(|_| sim.place(one, stack));
+        assert_eq!(sim.world.at(top.front), Block::of_ingots(Metal::Copper, MOST_INGOTS));
+        assert_eq!(
+            (sim.world.at(stack.front), sim.inventory.count(copper)),
+            (Block::of_ingots(Metal::Copper, 2), 0),
+            "on top of a full one"
+        );
     }
 
     #[test]

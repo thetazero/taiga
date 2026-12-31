@@ -228,6 +228,10 @@ layers! {
     DarkSoil,
     FrozenSoil,
     FrozenDarkSoil,
+    FertileSoil,
+    FertileDarkSoil,
+    FrozenFertileSoil,
+    FrozenFertileDarkSoil,
     Sand,
     SandyLichenTop,
     SandyLichenSide,
@@ -238,6 +242,7 @@ layers! {
     /// Smooth, unlike metal that was hammered.
     CopperIngot,
     IronIngot,
+    SteelIngot,
     /// The side of a forge's door that's away from the fire.
     ForgeDoorFront,
     Wax,
@@ -357,7 +362,7 @@ use Layer::*;
 const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * RUNNING.len() as u32;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools, armor and, but for steel, a nugget.
-const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 3) - 1) as u32;
+const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 4) - 1) as u32;
 pub const LAYER_COUNT: u32 = ICONS_FROM + ICONS.len() as u32;
 /// `corner` has 11 bits for them, and any GPU for desktops has room for as many.
 const _: () = assert!(LAYER_COUNT <= 1 << 11);
@@ -491,8 +496,11 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         Block::Rug => RugFur,
         _ if block.is_antlers() || block.is_bone_heap() => Antler,
-        Block::CopperIngots => CopperIngot,
-        Block::IronIngots => IronIngot,
+        _ if let Some((metal, _)) = block.ingots() => match metal {
+            Metal::Copper => CopperIngot,
+            Metal::Iron => IronIngot,
+            _ => SteelIngot,
+        },
         // As in its mouth.
         _ if block.is_tooth() => DragonBelly,
         _ if block.turner().is_some() => SpruceBark,
@@ -554,6 +562,10 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::DarkSoil => pick(DarkSoil, DarkEarth, DarkEarth),
         Block::FrozenSoil => pick(FrozenSoil, Dirt, Dirt),
         Block::FrozenDarkSoil => pick(FrozenDarkSoil, DarkEarth, DarkEarth),
+        Block::FertileSoil => pick(FertileSoil, Dirt, Dirt),
+        Block::FertileDarkSoil => pick(FertileDarkSoil, DarkEarth, DarkEarth),
+        Block::FrozenFertileSoil => pick(FrozenFertileSoil, Dirt, Dirt),
+        Block::FrozenFertileDarkSoil => pick(FrozenFertileDarkSoil, DarkEarth, DarkEarth),
         Block::Barley1 => Barley1,
         Block::Barley2 => Barley2,
         Block::Barley3 => Barley3,
@@ -861,7 +873,7 @@ pub fn icon(item: Item) -> u16 {
             let i = Item::meats().position(|m| m == item).expect("it's one of them");
             return (MEATS_FROM as usize + i) as u16;
         }
-        Item::Tool(..) | Item::Armor(_) | Item::Nugget(_) | Item::Ingot(_) => {
+        Item::Tool(..) | Item::Armor(_) | Item::RimmedShield(_) | Item::Nugget(_) | Item::Ingot(_) => {
             let i = Item::metals().position(|m| m == item).expect("it's one of them");
             return (METALS_FROM as usize + i) as u16;
         }
@@ -1048,6 +1060,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
     // A sheaf of them.
     (Item::Reeds, [" m  m m ", " mM mM  ", "  tMtm  ", "  tott  ", "  EEEE  ", "  totM  ", " tMtto  ", " t ot t "]),
     (Item::Knife, KNIFE),
+    (Item::Shield, ["BBBBBBBB", "BMMbMMbB", "BMMbMMbB", "BMMBBMbB", "BMMBBMbB", "BMMbMMbB", " BMbMbB ", "  BBBB  "]),
     (
         Item::Block(Block::Antlers),
         ["t t  t t", "ttt  ttt", "tMt  tMt", "ttt  ttt", " tMttMt ", "  MccM  ", "   cc   ", ""],
@@ -1353,6 +1366,9 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Armor(_) => {
             ["SS    SS", "ASS  SSs", "AASSSSSs", " ASASSs ", " ASASSs ", " ssssss ", " ASSSSs ", "  ssss  "]
         }
+        Item::RimmedShield(_) => {
+            ["AAAAAAAS", "AMMbMMbS", "AMMbMMbS", "SMMASMbS", "SMMSsMbs", "SMMbMMbs", " SMbMbs ", "  SSss  "]
+        }
         Item::Ingot(_) => ["", "", "   AAAA ", "  AAAAAs", " AAAAAss", " SSSSSss", " SSSSSs ", ""],
         _ => ["", "", "   AS   ", "  ASSS  ", " SSSASs ", " SsSSSs ", "  sSss  ", ""],
     }
@@ -1371,7 +1387,12 @@ fn metal_colors(metal: Metal) -> [[u8; 3]; 3] {
 }
 
 fn metal_pixel(item: Item, x: i32, y: i32) -> [u8; 4] {
-    let (Item::Tool(_, metal) | Item::Armor(metal) | Item::Nugget(metal) | Item::Ingot(metal)) = item else {
+    let (Item::Tool(_, metal)
+    | Item::Armor(metal)
+    | Item::RimmedShield(metal)
+    | Item::Nugget(metal)
+    | Item::Ingot(metal)) = item
+    else {
         return [0; 4];
     };
     let letter = metal_sprite(item)[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');
@@ -2090,6 +2111,12 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         d if d as i32 % 2 == 0 => rough(wood, 0.06),
         _ => shade(rough(wood, 0.06), 0.84),
     };
+    // Bits of bone in tilled soil, one or two pixels long.
+    let with_bone = |soil: Layer| {
+        let [r, g, b, _] = pixel(soil, x, y);
+        let is_bit = |x: i32| hash01(seed + 5, x, y) < 0.05;
+        if is_bit(x) || is_bit(x - 1) && hash01(seed + 6, x, y) < 0.5 { rough([222, 216, 200], 0.1) } else { [r, g, b] }
+    };
     let leaves = |color, holes: f32| if fine < holes { None } else { Some(rough(color, 0.35)) };
 
     if let Some((stage, bottom)) = tall_grass(layer) {
@@ -2338,6 +2365,10 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         DarkSoil => shade(rough([46, 34, 28], 0.16), if y % 4 < 2 { 0.75 } else { 1.05 }),
         FrozenSoil => frosted([104, 88, 78]),
         FrozenDarkSoil => frosted([70, 64, 64]),
+        FertileSoil => with_bone(Soil),
+        FertileDarkSoil => with_bone(DarkSoil),
+        FrozenFertileSoil => with_bone(FrozenSoil),
+        FrozenFertileDarkSoil => with_bone(FrozenDarkSoil),
         LushGrassTop => rough([54, 82, 40], 0.22),
         LushGrassSide => over(dark_earth(), LushGrassTop),
         Sand => {
@@ -2542,8 +2573,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             }
         }
         Copper => rough(metal_colors(Metal::Copper)[1], 0.08),
-        CopperIngot => rough(metal_colors(Metal::Copper)[2], 0.02),
-        IronIngot => rough(metal_colors(Metal::Iron)[2], 0.02),
+        CopperIngot => rough(metal_colors(Metal::Copper)[2], 0.05),
+        IronIngot => rough(metal_colors(Metal::Iron)[2], 0.05),
+        SteelIngot => rough(metal_colors(Metal::Steel)[2], 0.05),
         Iron => rough(metal_colors(Metal::Iron)[1], 0.08),
         Steel => rough(metal_colors(Metal::Steel)[1], 0.08),
         Titanium => rough(metal_colors(Metal::Titanium)[1], 0.08),

@@ -1,6 +1,7 @@
 //! Miners that magic went wrong with, long dead, that it still holds together: it glows in their ribs. They lie as heaps of
 //! bones. One rises when anything alive gets near enough to be heard, and goes for it with its pickaxe, through walls too. Once
-//! it has lost everyone, it falls apart where it stands, and waits for the next. Once it's killed, it's gone for good.
+//! it has lost everyone, it falls apart where it stands, and waits for the next. That heals it: who backs off to rest has to
+//! start over. Once it's killed, it's gone for good.
 //!
 //! They have the body of an animal, but not its ways: they don't eat, sleep, breed or fear anything, and never back off. A blow
 //! of theirs takes a while to come down, and then a while until the next, which is when to hit them.
@@ -61,6 +62,12 @@ fn reels(until: f32) -> bool {
 fn can_land(off: Vec3) -> bool {
     let near = off.with_y(0.0).length().min(BESIDE - SIZE.0 / 2.0);
     near.hypot(off.y) < REACH
+}
+
+/// Whether they don't go for someone, as those are over all that a blow reaches from where it stands: spiders on a ceiling, or
+/// squirrels up a tree. They go for players wherever those are.
+fn is_overhead(stands: Point, who: &Creature) -> bool {
+    who.kind.is_some() && (who.seen_at - stands).y > TALL / 2.0 + REACH
 }
 
 /// Whether someone who's off by this is in front of a blow that goes this way.
@@ -148,7 +155,8 @@ impl Sim {
         let living: Vec<_> = players.iter().copied().chain(animals.map(|(i, a)| Creature::animal(i, a))).collect();
         let hears = |p: &IVec3| {
             let at = Point::from(p.as_vec3() + 0.5);
-            living.iter().any(|c| wakes(c.pos.distance(at), c.noise))
+            let stands = at + Vec3::NEG_Y * 0.5;
+            living.iter().any(|c| wakes(c.pos.distance(at), c.noise) && !is_overhead(stands, c))
         };
         let mut woken: Vec<_> = self.world.bones.iter().copied().filter(hears).collect();
         woken.sort_unstable_by_key(|p| p.to_array());
@@ -179,7 +187,9 @@ impl Sim {
         living: &[Creature],
         others: &[(u32, Point)],
     ) -> Vec<(Victim, Harm)> {
-        let noticed = skeleton.picks(players.iter().chain(living), FOLLOWS, |_| true).copied();
+        let stands = skeleton.pos;
+        let gets_at = |c: &Creature| !is_overhead(stands, c);
+        let noticed = skeleton.picks(players.iter().chain(living), FOLLOWS, gets_at).copied();
         let foe = noticed.or_else(|| skeleton.who_hit_it(players.iter().chain(living)));
         let sinks = foe.is_none() && skeleton.until_turn <= 0.0 && self.room_for_bones(skeleton).is_some();
         let rises = if sinks { -TICK } else { TICK } * TALL / RISES;
@@ -536,6 +546,14 @@ mod tests {
     fn what_flies_does_not_distract_it() {
         let hunted = |kind| Animal::at(kind, Point::from(Vec3::Y * 20.0)).is_hunted_by_undead();
         assert!(hunted(Kind::Hare) && !hunted(Kind::Bat) && !hunted(Kind::Grouse));
+    }
+
+    #[test]
+    fn what_hangs_over_it_does_not_distract_it() {
+        let up = |y: f32| Creature::animal(0, &Animal::at(Kind::CaveSpider, Point::from(Vec3::Y * y)));
+        let player = Creature { kind: None, ..up(5.0) };
+        let stands = Point::from(Vec3::ZERO);
+        assert!(is_overhead(stands, &up(4.0)) && !is_overhead(stands, &up(0.0)) && !is_overhead(stands, &player));
     }
 
     #[test]

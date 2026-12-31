@@ -43,8 +43,10 @@ const AHEAD: usize = 2;
 
 const WET: u8 = 1;
 const FLAP: u8 = 2;
+/// It's on top of a fence.
+const FENCE: u8 = 4;
 /// How many bits those take.
-const FLAGS: u32 = 2;
+const FLAGS: u32 = 3;
 
 /// What a block is to those who walk.
 #[derive(Clone, Copy, PartialEq)]
@@ -53,6 +55,7 @@ struct Tread {
     filled: f32,
     is_water: bool,
     is_flap: bool,
+    is_fence: bool,
 }
 
 fn tread(block: Block) -> Tread {
@@ -60,7 +63,7 @@ fn tread(block: Block) -> Tread {
         Block::table(|b| {
             let is_loose = b.lying_snow().is_some_and(|(_, packed)| !packed);
             let filled = if is_loose { 0.0 } else { b.standing_height() };
-            Tread { filled, is_water: b.is_water(), is_flap: b.is_flap() }
+            Tread { filled, is_water: b.is_water(), is_flap: b.is_flap(), is_fence: b.is_fence() }
         })
     });
     TREADS[block as usize]
@@ -115,9 +118,11 @@ impl Spot {
         self.flags() & FLAP != 0
     }
 
-    /// How far up it is to one beside it.
+    /// How far up it is to one beside it. A fence in water is as high for those who swim there as one on land, or it wouldn't
+    /// keep them.
     pub fn rise(self, to: Self) -> f32 {
-        to.height() - self.height()
+        let is_fenced = self.is_wet() && to.flags() & FENCE != 0;
+        to.height() - self.height() + if is_fenced { AFLOAT } else { 0.0 }
     }
 
     /// How tall one can be to get to one beside it. As it steps up, its head is still over where it was.
@@ -156,7 +161,8 @@ fn spots_in(column: &[Block]) -> Vec<Spot> {
         } else if here.is_flap {
             stands.and_then(|height| Spot::new(height, ceiling.min(bottom + 1.0), FLAP))
         } else if here.filled == 0.0 {
-            stands.and_then(|height| Spot::new(height, ceiling, 0))
+            let flags = if y > 0 && at(y - 1).is_fence { FENCE } else { 0 };
+            stands.and_then(|height| Spot::new(height, ceiling, flags))
         } else if here.filled < 1.0 {
             Spot::new(bottom + here.filled, ceiling, 0)
         } else {

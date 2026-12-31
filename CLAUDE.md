@@ -15,6 +15,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - `site/` is the page at https://taiga.losha.dev: a container that `projects/taiga.yml` in thetazero/box runs, pinned by digest.
 - The server at taigaserver.losha.dev is a release's or release candidate's, as a container (`server/Dockerfile`), in `projects/taigaserver.yml` there. Its password is in that file, and may never be in this repo, its issues, PRs or logs, which are public.
 - `src/` draws what `Client` knows, and changes the world only through `Action`. Single player works the same way.
+- Art style: blocks and items are aligned to a 16 × 16 × 16 grid, never shifted or tilted off it. Only plants drawn as an X, and what turns, like wheels and axles, may leave it. Animals and vehicles don't have to fit the grid, but should match the look: boxy, like the rest of the game.
 - The world wraps around, and nothing is ever moved for that: keep things by `ChunkPos`, in `Places`, or at a `Point`. Work with how far things are from each other, not with `raw` coordinates. Read the top of `matter/src/torus.rs` before adding what stays somewhere, or is random by place.
 - Mostly unit tests, and few but good integration tests. Put a rule, like a rate, a threshold or what becomes of something, in a small function, and test that next to it, in `mod tests`. What runs a whole world is only to test that parts work together, about once per feature, and stops once it knows.
 - Test: run only the tests for what you changed, like `cargo test --workspace sled`. Never run the full suite locally: push, and CI runs it.
@@ -25,7 +26,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - Try something in a world, with things built and gear to wear: `taiga edit` and `taiga play`, in `docs/editing-worlds.md`. Don't write code for it.
 - Keep existing worlds working when that's simple, as when blocks or items are added or removed. Don't do anything crazy for it: major changes may break them.
 - Try out changes to the ecology with quick, cheap runs. A PR with a major one ends with a report with animal counts and plots: use the `ecology-report` skill.
-- A PR that could make a tick longer gives the longest tick, before and after.
+- A PR that could make ticks longer says what share of a tick its code takes: time only that code. If that's negligible, say so and stop there. If not, benchmark whole ticks before and after (`docs/timing.md`), and only report a difference that's clearly over the noise, never a single slowest tick.
 - A PR that changes game mechanics a player can see shows them in pictures or videos.
 - Before marking a PR ready, look at its screenshots and fix anything obviously wrong, above all snow: floating, missing or in towers.
 - `README.md` is only for getting started: get the game, build it, run a server. New features don't go in it. A new server setting is a row in `docs/server.md`.

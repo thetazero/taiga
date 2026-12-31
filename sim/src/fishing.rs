@@ -295,6 +295,12 @@ impl Inventory {
 }
 
 impl Sim {
+    /// Whether they have a line out, with the rod still in hand. The server takes the line in once it isn't, which a client hears
+    /// of a bit later.
+    pub(crate) fn is_fishing(&self) -> bool {
+        self.line.is_some() && self.inventory.held() == Some(Item::FishingRod)
+    }
+
     /// Cast the rod that's in hand, with one of the bait on it, if there's any.
     pub(crate) fn cast(&mut self) {
         let on = self.inventory.take_one_bait(self.inventory.selected());

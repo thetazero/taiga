@@ -161,8 +161,8 @@ impl Pose {
                 self.leans += 0.3 * back + 0.12 * over;
                 self.gapes = 0.5 * winds_up * (1.0 - after);
             }
-            // Only skeletons have one.
-            Strike::Pick => {}
+            // Only moose and skeletons have these.
+            Strike::Kick | Strike::Pick => {}
             Strike::Tail => self.tail = (0.02, 0.28 * back - 0.42 * over),
             Strike::Ice | Strike::Cold => {
                 // Back, and then straight at them.

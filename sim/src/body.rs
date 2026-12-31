@@ -1,10 +1,11 @@
 //! How the player and animals bump into blocks. A body is a box; its position is the middle of its bottom.
 
 use crate::block::Table;
+use crate::rest::{Like, like};
 use crate::shape::{self, Part, Steps};
 use crate::water::FULL;
 use crate::world::Lookup;
-use crate::{Block, Point, World};
+use crate::{Block, ChunkPos, Point, World};
 use glam::{IVec3, Vec3};
 use std::sync::LazyLock;
 
@@ -205,6 +206,37 @@ pub(crate) struct Surroundings {
     pub has_loose_snow: bool,
     pub has_water: bool,
     pub has_web: bool,
+    fits_flaps: bool,
+    /// The only chunk that it depends on, and what that was like. None if it takes more to know whether it's still so.
+    like: Option<(ChunkPos, Like)>,
+}
+
+/// What was around a body when it last moved, for the next time. It's no part of what's known of it.
+#[derive(Default)]
+pub(crate) struct Kept(Option<Surroundings>);
+
+impl PartialEq for Kept {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Clone for Kept {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Kept {
+    /// The same as `Surroundings::new`, which takes several times as long. In most ticks, a body stays in the same cells.
+    pub fn take(&mut self, world: &World, body: &Body, low: Vec3, high: Vec3) -> Surroundings {
+        let kept = self.0.take().filter(|around| around.is_same(world, body, low, high));
+        kept.unwrap_or_else(|| Surroundings::new(world, body, low, high))
+    }
+
+    pub fn put(&mut self, around: Surroundings) {
+        self.0 = Some(around);
+    }
 }
 
 impl Surroundings {
@@ -212,13 +244,19 @@ impl Surroundings {
     /// on where they go.
     pub fn new(world: &World, body: &Body, low: Vec3, high: Vec3) -> Self {
         debug_assert!(!matches!(body.in_snow, InSnow::Wades(_) | InSnow::Skis(_)));
-        // More than a sweep keeps free, so that rounding never makes it look anywhere else.
-        let (lo, hi) = body.cells_within(low - 2.0 * GAP, high + 2.0 * GAP);
-        // From one lower, because fences are higher than their block.
-        let lo = lo - IVec3::Y;
+        let (lo, hi) = Self::cells(body, low, high);
         let blocks = Lookup::new(world);
-        let mut around =
-            Self { lo, hi, stops: Vec::with_capacity(16), has_loose_snow: false, has_water: false, has_web: false };
+        let mut around = Self {
+            lo,
+            hi,
+            stops: Vec::with_capacity(16),
+            has_loose_snow: false,
+            has_water: false,
+            has_web: false,
+            fits_flaps: body.fits_flaps,
+            like: None,
+        };
+        let mut has_stairs = false;
         for p in cells_between(lo, hi) {
             let block = blocks.at(p);
             if block == Some(Block::Air) && p.y >= 0 {
@@ -226,6 +264,7 @@ impl Surroundings {
             }
             around.has_water |= block.is_some_and(|b| world.has_water_with(p, b));
             around.has_web |= block == Some(Block::Web);
+            has_stairs |= block.is_some_and(|b| b.stairs().is_some());
             let may_have_snow = |b: Block| b.stands_in_snow() || b.lying_snow().is_some();
             around.has_loose_snow |= !around.has_loose_snow
                 && block.is_some_and(may_have_snow)
@@ -233,7 +272,29 @@ impl Surroundings {
             let parts = world.obstacles(block, p, Vec3::ZERO, body, false);
             around.stops.extend(parts.map(|part| (p - lo, part)));
         }
+        let chunk = ChunkPos::of_block(lo.x, lo.z);
+        // Stairs go by what's beside them, which may be in another.
+        if !has_stairs && chunk == ChunkPos::of_block(hi.x, hi.z) {
+            around.like = like(world, chunk).map(|like| (chunk, like));
+        }
         around
+    }
+
+    /// The lowest cell and the highest to look at.
+    fn cells(body: &Body, low: Vec3, high: Vec3) -> (IVec3, IVec3) {
+        // More than a sweep keeps free, so that rounding never makes it look anywhere else.
+        let (lo, hi) = body.cells_within(low - 2.0 * GAP, high + 2.0 * GAP);
+        // From one lower, because fences are higher than their block.
+        (lo - IVec3::Y, hi)
+    }
+
+    /// Whether these are also what's around a body like that one now, if it goes that far.
+    fn is_same(&self, world: &World, body: &Body, low: Vec3, high: Vec3) -> bool {
+        let (lo, hi) = Self::cells(body, low, high);
+        let is_in = lo.cmpge(self.lo).all() && hi.cmple(self.hi).all();
+        is_in
+            && self.fits_flaps == body.fits_flaps
+            && self.like.is_some_and(|(chunk, was)| like(world, chunk) == Some(was))
     }
 
     /// Whether a body is inside of something solid. None if it's not all in what was looked at.
@@ -542,6 +603,29 @@ mod tests {
 
     fn animal(pos: Point) -> Body {
         Body { pos, width: 0.8, height: 0.9, in_snow: InSnow::Swims(0.6), fits_flaps: false }
+    }
+
+    #[test]
+    fn what_is_kept_of_its_surroundings_is_let_go_of_once_that_changes_or_it_goes_elsewhere() {
+        let (mut world, p) = clutter(8);
+        let at = |x: f32| animal(Point::from(p.as_vec3()) + Vec3::new(x, 0.3, 0.5));
+        let near = |x: f32| Surroundings::new(&world, &at(x), Vec3::ZERO, Vec3::ZERO);
+        let is_same =
+            |around: &Surroundings, world: &World, body: &Body| around.is_same(world, body, Vec3::ZERO, Vec3::ZERO);
+        let around = near(0.45);
+        assert!(is_same(&around, &world, &at(0.45)) && is_same(&around, &world, &at(0.5)));
+        assert!(!is_same(&around, &world, &at(0.7)), "it got to another cell");
+        assert!(!is_same(&around, &world, &Body { fits_flaps: true, ..at(0.45) }));
+        let by_edge = near(7.9);
+        assert!(!is_same(&by_edge, &world, &at(7.9)), "it's in two chunks");
+        world.bury(p, 4);
+        assert!(!is_same(&around, &world, &at(0.45)));
+        let around = Surroundings::new(&world, &at(0.45), Vec3::ZERO, Vec3::ZERO);
+        world.set(p, Block::Planks);
+        assert!(!is_same(&around, &world, &at(0.45)));
+        world.set(p, Block::Stairs);
+        let around = Surroundings::new(&world, &at(0.45), Vec3::ZERO, Vec3::ZERO);
+        assert!(!is_same(&around, &world, &at(0.45)), "stairs go by more than that");
     }
 
     #[test]

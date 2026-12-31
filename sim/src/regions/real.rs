@@ -100,10 +100,21 @@ pub fn biggest_prey(kind: Kind) -> f32 {
     hunts.iter().map(|(prey, _)| KINDS[*prey].kcal).fold(0.0, f32::max)
 }
 
+/// How many more of a kind there are in a day at most, for each there is.
+#[cfg(test)]
+pub(crate) fn grows_at_most(kind: Kind) -> f32 {
+    number(kind).map_or(0.0, |k| KINDS[k].grows)
+}
+
 /// How many kcal one of a kind needs in a day.
 pub fn needs(kind: Kind) -> f32 {
     let of = |k: usize| KINDS[k].dies * KINDS[k].kcal / KINDS[k].keeps;
     number(kind).map_or(if kind == Kind::IceDragon { DRAGON_NEEDS } else { 0.0 }, of)
+}
+
+/// How many kcal one of a kind gets out of each in what it eats that isn't an animal.
+pub fn gets(kind: Kind) -> f32 {
+    number(kind).map_or(1.0, |k| KINDS[k].gets)
 }
 
 /// An animal, as it goes from being a number to being real, and back.
@@ -205,6 +216,22 @@ impl Regions {
     /// Whether what's in a chunk is real.
     pub fn is_real(&self, pos: ChunkPos) -> bool {
         self.real.contains(&index(pos.x, pos.z))
+    }
+
+    /// Which share of a kind lives in what isn't loaded of each region, by how much it likes the chunks there.
+    pub(super) fn shares_out(&self, kind: usize) -> Vec<f32> {
+        let mut loaded = vec![0.0; self.all.len()];
+        for &i in &self.real {
+            for region in self.regions_in(kind, i) {
+                let is_cave = layer_of(kind) == Layer::Caves;
+                loaded[region] += if is_cave { self.floor_in(region, i) } else { self.likes(kind, i) };
+            }
+        }
+        let share = |(region, loaded): (&super::Region, f32)| {
+            let out = region.room[kind].max(0.0);
+            if region.out() == 0 || out == 0.0 { 0.0 } else { out / (out + loaded) }
+        };
+        self.all.iter().zip(loaded).map(share).collect()
     }
 
     /// Note that a chunk is part of the numbers, or isn't.

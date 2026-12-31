@@ -2,7 +2,7 @@
 //! Shut, it's as good as any other wall of clay.
 
 use crate::Block;
-use crate::shape::Part;
+use crate::shape::{PIXEL, Part};
 use glam::{IVec3, Vec3};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -25,7 +25,7 @@ impl ForgeDoor {
         let part = |a: [f32; 3], b: [f32; 3]| Part::between(place(a.into()), place(b.into()));
         let far = 1.0 - FRAME;
         [
-            part([FRAME, FRAME, 0.05], [FRAME + HATCH, far, 0.8]),
+            part([FRAME, FRAME, PIXEL], [FRAME + HATCH, far, 13.0 * PIXEL]),
             part([0.0, 0.0, 0.0], [FRAME, 1.0, 1.0]),
             part([far, 0.0, 0.0], [1.0, 1.0, 1.0]),
             part([FRAME, 0.0, 0.0], [far, FRAME, 1.0]),
