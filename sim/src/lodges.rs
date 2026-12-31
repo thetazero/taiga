@@ -1769,6 +1769,8 @@ mod tests {
         let middle = sim.animals.ecology.lodges.all[0].middle.as_vec3();
         assert!(goes_about(&mut sim, &mut beaver, 60, |_, beaver| beaver.asleep), "it's at {}", beaver.pos);
         assert!(beaver.pos.distance(middle) < 2.5);
+        // As after loading: a save doesn't have it.
+        beaver.den = None;
         sim.time = 1.5 * DAY;
         assert!(goes_about(&mut sim, &mut beaver, 60, |_, beaver| beaver.den.is_none()), "it's at {}", beaver.pos);
         assert!(beaver.pos.distance(middle) > 2.6);
