@@ -17,8 +17,7 @@ const ROOM: f32 = 6.0;
 const ROOM_EACH: f32 = 2.0;
 /// How near one comes, of that, once it goes.
 const COMES: f32 = 0.7;
-/// How fast it goes there, in blocks per second, and how fast if it's far off, of how fast it can.
-const WALKS: f32 = 1.6;
+/// How fast it goes there if it's far off, of how fast it can.
 const HURRIES: f32 = 0.5;
 /// The share of a herd that finds nothing to eat for all of it to move on.
 const MOVES_ON: f32 = 0.25;
@@ -380,7 +379,7 @@ impl Sim {
         if !self.gets_to(animal, Aim::Flock, to) {
             return None;
         }
-        let speed = if far > 2.0 * room { HURRIES * animal.speed() } else { WALKS };
+        let speed = if far > 2.0 * room { HURRIES * animal.speed() } else { animal.heads_on(&self.world) };
         Some(animal.walk(&self.world, speed))
     }
 }

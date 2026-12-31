@@ -16,6 +16,8 @@ use glam::{IVec3, Vec3};
 /// How many seconds of breath a second of galloping takes, as it paces itself, and how many come back in one otherwise.
 pub(crate) const TIRES: f32 = 0.3;
 pub(crate) const RESTS: f32 = 0.3;
+/// How much faster than in harness it goes with a rider, unless it's in harness too: the rest of its team has to keep up.
+const URGED: f32 = 1.3;
 /// How fast it leaves the ground when it leaps, in blocks per second: over a fence, but not 2 blocks up.
 const LEAPS: f32 = 10.0;
 /// Where who rides it is, over its feet, of how tall it is. Their hips are higher, on its back.
@@ -57,7 +59,8 @@ impl Animal {
 
 /// How fast one goes that's ridden, in blocks per second, before what it carries slows it.
 fn goes(animal: &Animal, gallops: bool) -> f32 {
-    if gallops && animal.stamina > 0.0 { animal.gallops() } else { animal.trots() }
+    let urged = if animal.pull.is_some() { 1.0 } else { URGED };
+    urged * if gallops && animal.stamina > 0.0 { animal.gallops() } else { animal.trots() }
 }
 
 impl Sim {
@@ -237,7 +240,7 @@ mod tests {
     use super::*;
     use crate::damage::{Damage, Harm, Victim};
     use crate::made;
-    use crate::player::WALK_SPEED;
+    use crate::player::RUN_SPEED;
     use crate::senses::Who;
     use crate::sleds::Puller;
     use crate::tame::AnimalClick;
@@ -286,11 +289,12 @@ mod tests {
     fn it_gallops_until_it_is_out_of_breath() {
         let mut moose = Animal::at(Kind::Moose, Vec3::ZERO);
         (moose.life.age, moose.stamina) = (1000.0, 1.0);
-        let (trots, fast) = (goes(&moose, false), Kind::Moose.speed());
-        assert_eq!(goes(&moose, true), fast);
-        assert!(trots > WALK_SPEED && trots < fast);
+        let (trots, fast) = (goes(&moose, false), goes(&moose, true));
+        assert!(trots > 1.2 * RUN_SPEED && fast > 1.2 * trots, "{trots} {fast}");
         moose.stamina = 0.0;
         assert_eq!(goes(&moose, true), trots);
+        moose.pull = Some(0.0);
+        assert_eq!(goes(&moose, false), moose.trots(), "its team keeps up");
     }
 
     #[test]

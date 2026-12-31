@@ -338,12 +338,12 @@ impl Sim {
             return None;
         }
         let Some(store) = animal.store else {
-            return Some(animal.walk(&self.world, 1.5));
+            return Some(animal.walk(&self.world, animal.heads_on(&self.world)));
         };
         // It can't look all the way there at once, so it gets closer, and looks again.
         let looks = animal.looks_again(Aim::Store, self.ticks);
         if self.finds_way(animal, Aim::Store, (Through::Nothing, true), || paths::beside(store))? {
-            return Some(animal.walk(&self.world, 1.5));
+            return Some(animal.walk(&self.world, animal.heads_on(&self.world)));
         }
         if looks {
             (animal.store, animal.no_store_until) = (None, self.ticks + GIVES_UP);

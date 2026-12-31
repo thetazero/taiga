@@ -40,8 +40,6 @@ const STRUGGLES: f32 = 60.0;
 const LOOKS_AGAIN: f32 = 2.0;
 /// By how many degrees the sun has to warm one to kill it in a second.
 const SCORCHES: f32 = 600.0;
-/// How fast those that walk leave, in blocks per second.
-const STROLLS: f32 = 1.5;
 /// How far off they know of somewhere dark, and of a way out, in blocks.
 const KNOWS: i32 = 32;
 /// How many of the nearest they try to get to.
@@ -180,7 +178,7 @@ impl Sim {
         let out = self.wants_out(animal).filter(|_| animal.fear <= 0.0)?;
         let to = animal.clone();
         let goes = self.finds_way(animal, Aim::Dark, (Through::Nothing, true), || self.ways_out(&to, out, false));
-        let speed = if out { STROLLS } else { animal.speed() };
+        let speed = if out { animal.heads_on(&self.world) } else { animal.speed() };
         (goes == Some(true)).then(|| animal.walk(&self.world, speed))
     }
 

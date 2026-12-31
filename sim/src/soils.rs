@@ -154,7 +154,7 @@ impl World {
             self.soils.remove(&pos);
             return;
         }
-        let soil = self.grounds.get(&pos).and_then(|ground| ground.soil());
+        let soil = self.chunks.soil_in(pos);
         let time = self.time;
         let soils = self.soils.entry(pos).or_default();
         if let Some(soil) = soil.or(soils.spans.back().map(|last| last.soil)) {
