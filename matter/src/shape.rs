@@ -9,7 +9,7 @@ use crate::rails::{RAIL, Route, Track};
 use crate::signs::Sign;
 use crate::torches::TorchKind;
 use crate::{Berry, Block, Bush};
-use glam::{IVec3, Mat3, Vec2, Vec3};
+use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// A box, from corner to corner. From the corner of its cell, unless it says otherwise.
@@ -407,69 +407,65 @@ pub fn torch_pose(torch: Torch) -> (Vec3, Mat3) {
     (Vec3::new(0.5, 0.2, 0.5) + on * 0.44, Mat3::from_axis_angle(on.cross(Vec3::Y), 0.4))
 }
 
+/// One of so many whole numbers from 0 on, at random by place.
+fn pick(seed: u32, at: IVec3, of: u32) -> f32 {
+    (place_hash01(seed, at.x, at.z) * of as f32).floor()
+}
+
 /// Round sacs, close together, not the same everywhere.
 fn spider_eggs(at: IVec3) -> Vec<Part> {
-    let random = |salt: u32| place_hash01(0xE66 ^ salt << 8, at.x, at.z);
-    let sac = |i: u32, (x, z): (f32, f32), wide: f32| {
-        let (wide, at) = (wide * (0.8 + 0.4 * random(i)), Vec3::new(x, 0.0, z));
-        // A lower one that's wider, and a higher one, look round.
-        [(wide, 0.12, 0.8), (wide * 0.72, 0.0, 1.0)].map(|(wide, from, to)| {
-            let (low, high) = (2.0 * wide * from, 2.2 * wide * to);
-            Part::new(at + Vec3::new(-wide, low, -wide), at + Vec3::new(wide, high, wide))
-        })
+    // The middle of each, half of how wide it is, and by how much more it may be, in pixels.
+    let sacs = [((5.0, 5.0), 2.0, 2), ((12.0, 4.0), 2.0, 1), ((11.0, 11.0), 2.0, 2), ((4.0, 12.0), 2.0, 1)];
+    let sac = |(i, ((x, z), wide, more)): (usize, ((f32, f32), f32, u32))| {
+        let wide = wide + pick(0xE66 ^ (i as u32) << 8, at, more);
+        // Its bottom and its top are narrower, which looks round.
+        [(wide - 1.0, 0.0, 1.0), (wide, 1.0, 2.0 * wide - 1.0), (wide - 1.0, 2.0 * wide - 1.0, 2.0 * wide)]
+            .map(|(half, from, to)| Part::pixels([x - half, from, z - half], [x + half, to, z + half]))
     };
-    let sacs = [((0.32, 0.34), 0.16), ((0.72, 0.28), 0.11), ((0.66, 0.68), 0.17), ((0.26, 0.76), 0.1)];
-    sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
+    sacs.into_iter().enumerate().flat_map(sac).collect()
 }
 
 /// Cones that hang on leaves, given what's around those: out of the bottom, and out of the sides, where there's room. They
 /// aren't in the way of anything.
 pub fn hanging_cones(at: IVec3, around: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let is_free = |to: IVec3| !around(to).is_solid() && !around(to).is_leaves();
-    let random = |salt: u32| place_hash01(salt ^ (at.y as u32) << 8, at.x, at.z);
-    let cone =
-        |middle: Vec3, long: f32| Part::new(middle - Vec3::new(0.08, long, 0.08), middle + Vec3::new(0.08, 0.0, 0.08));
+    let random = |salt: u32, of: u32| pick(salt ^ (at.y as u32) << 8, at, of);
+    // From its top corner, 3 pixels wide and 4 long.
+    let cone = |top: Vec3| Part::pixels((top - Vec3::Y * 4.0).to_array(), (top + Vec3::new(3.0, 0.0, 3.0)).to_array());
     let mut cones = Vec::new();
     if is_free(IVec3::NEG_Y) {
-        for (i, (x, z)) in [(0.25, 0.3), (0.7, 0.65)].into_iter().enumerate() {
-            let off = |salt| (random(salt + i as u32) - 0.5) * 0.2;
-            cones.push(cone(Vec3::new(x + off(0xC1), 0.02, z + off(0xC3)), 0.28));
+        for (i, (x, z)) in [(2.0, 3.0), (9.0, 8.0)].into_iter().enumerate() {
+            cones.push(cone(Vec3::new(x + random(0xC1 + i as u32, 4), 0.0, z + random(0xC3 + i as u32, 4))));
         }
     }
     for (i, side) in FLAT_SIDES.into_iter().enumerate().filter(|(_, side)| is_free(*side)) {
-        let along = IVec3::new(side.z, 0, side.x).as_vec3() * (random(0xC5 + i as u32) - 0.5) * 0.6;
-        let up = 0.45 + 0.4 * random(0xCB + i as u32);
-        cones.push(cone(Vec3::new(0.5, up, 0.5) + side.as_vec3() * 0.57 + along, 0.28));
+        let along = 2.0 + random(0xC5 + i as u32, 10);
+        let up = 7.0 + random(0xCB + i as u32, 7);
+        // Right outside of the cell.
+        let out = |way: i32| match way {
+            0 => along,
+            1.. => 16.0,
+            _ => -3.0,
+        };
+        cones.push(cone(Vec3::new(out(side.x), up, out(side.z))));
     }
     cones
 }
 
 /// Cones that a squirrel hoarded, which lie next to each other and on top, not the same everywhere.
 fn cones(count: u8, at: IVec3) -> Vec<Part> {
-    let random = |salt: u32| place_hash01(0xC04E ^ salt << 8, at.x, at.z);
-    // The middle of each, and whether it lies along x.
+    // The corner of each, in pixels, and whether it lies along x.
     let places =
-        [((0.34, 0.0, 0.4), true), ((0.68, 0.0, 0.44), false), ((0.42, 0.0, 0.7), true), ((0.5, 0.15, 0.52), false)];
-    let cone = |(i, ((x, y, z), along_x)): (usize, ((f32, f32, f32), bool))| {
-        // Not so different that the top of one is level with some layers of snow, which would flicker.
-        let size = 0.95 + 0.08 * random(i as u32);
-        let turned = if random(i as u32 + 8) < 0.5 { -1.0 } else { 1.0 };
-        let middle = Vec3::new(x, y + 0.1 * size, z);
-        // How wide it is, from its stalk to its tip.
-        let scales = [
-            (0.06, -0.17, -0.13),
-            (0.1, -0.13, -0.04),
-            (0.085, -0.04, 0.0),
-            (0.095, 0.0, 0.07),
-            (0.065, 0.07, 0.13),
-            (0.04, 0.13, 0.18),
-        ];
-        scales.map(|(half, from, to)| {
-            let part = |along: f32, side: f32| {
-                let along = along * turned;
-                middle + if along_x { Vec3::new(along, side, side) } else { Vec3::new(side, side, along) } * size
-            };
-            Part::between(part(from, -half), part(to, half))
+        [([2.0, 0.0, 5.0], true), ([9.0, 0.0, 4.0], false), ([4.0, 0.0, 10.0], true), ([5.0, 3.0, 5.0], false)];
+    let cone = |(i, (corner, along_x)): (usize, ([f32; 3], bool))| {
+        // Its scales, between its stalk, which is shorter, and its tip: from and to where, and how far that's in from the sides.
+        let mut pieces = [(0.0, 1.0, 1.0), (1.0, 4.0, 0.0), (4.0, 6.0, 1.0)];
+        if pick(0xC04E ^ (i as u32) << 8, at, 2) == 0.0 {
+            pieces = pieces.map(|(from, to, inset)| (6.0 - to, 6.0 - from, inset));
+        }
+        pieces.map(|(from, to, inset)| {
+            let place = |along: f32, side: f32| Vec3::from(corner) + turned(Vec3::new(along, side, side), along_x);
+            Part::pixels(place(from, inset).to_array(), place(to, 3.0 - inset).to_array())
         })
     };
     places.into_iter().enumerate().take(count.into()).flat_map(cone).collect()
@@ -694,12 +690,15 @@ pub fn against(wall: IVec3, out: (f32, f32), up: (f32, f32), across: (f32, f32))
     Part::between(out_from(wall, out.0, up.0, across.0), out_from(wall, out.1, up.1, across.1))
 }
 
+/// The same, in pixels.
+fn against_in_pixels(wall: IVec3, out: (f32, f32), up: (f32, f32), across: (f32, f32)) -> Part {
+    let [out, up, across] = [out, up, across].map(|(from, to)| (from * PIXEL, to * PIXEL));
+    against(wall, out, up, across)
+}
+
 /// Two poles and the rungs between them, against a wall.
 fn ladder(on: IVec3) -> Vec<Part> {
-    let part = |out: (f32, f32), up: (f32, f32), across: (f32, f32)| {
-        let [out, up, across] = [out, up, across].map(|(from, to)| (from * PIXEL, to * PIXEL));
-        against(on, out, up, across)
-    };
+    let part = |out, up, across| against_in_pixels(on, out, up, across);
     let poles = [(-6.0, -4.0), (4.0, 6.0)].map(|across| part((0.0, 2.0), (0.0, 16.0), across));
     let rungs = [2.0, 6.0, 10.0, 14.0].map(|y| part((0.0, 1.0), (y, y + 1.0), (-4.0, 4.0)));
     poles.into_iter().chain(rungs).collect()
@@ -707,44 +706,42 @@ fn ladder(on: IVec3) -> Vec<Part> {
 
 /// What's left of the skull, and on either side of it a flat blade with points along its edge, against a wall.
 fn antlers(on: IVec3) -> Vec<Part> {
-    let skull = against(on, (0.02, 0.2), (0.06, 0.34), (-0.1, 0.1));
+    let skull = against_in_pixels(on, (0.0, 3.0), (1.0, 5.0), (-2.0, 2.0));
     // Out from the wall, up, and across from the middle.
-    const HALF: [[(f32, f32); 3]; 8] = [
-        [(0.06, 0.16), (0.22, 0.33), (0.08, 0.22)],
-        [(0.08, 0.18), (0.26, 0.7), (0.16, 0.43)],
-        [(0.09, 0.17), (0.7, 0.86), (0.17, 0.23)],
-        [(0.09, 0.17), (0.7, 0.98), (0.27, 0.33)],
-        [(0.09, 0.17), (0.7, 0.92), (0.37, 0.43)],
-        [(0.09, 0.17), (0.56, 0.62), (0.43, 0.49)],
-        [(0.09, 0.17), (0.38, 0.44), (0.43, 0.49)],
+    const HALF: [[(f32, f32); 3]; 7] = [
+        [(1.0, 3.0), (4.0, 11.0), (2.0, 7.0)],
+        [(1.0, 3.0), (11.0, 14.0), (2.0, 3.0)],
+        [(1.0, 3.0), (11.0, 16.0), (4.0, 5.0)],
+        [(1.0, 3.0), (11.0, 15.0), (6.0, 7.0)],
+        [(1.0, 3.0), (9.0, 10.0), (7.0, 8.0)],
+        [(1.0, 3.0), (6.0, 7.0), (7.0, 8.0)],
         // In front of the brow.
-        [(0.16, 0.36), (0.24, 0.3), (0.14, 0.2)],
+        [(3.0, 6.0), (4.0, 5.0), (2.0, 3.0)],
     ];
     let sides = [-1.0, 1.0]
         .into_iter()
-        .flat_map(|side| HALF.map(|[out, up, (from, to)]| against(on, out, up, (side * from, side * to))));
+        .flat_map(|side| HALF.map(|[out, up, (from, to)]| against_in_pixels(on, out, up, (side * from, side * to))));
     std::iter::once(skull).chain(sides).collect()
 }
 
-/// How many pieces a tooth is made of, how long it is, and half of how wide it is at its root.
-const TOOTH_PIECES: u8 = 9;
-const TOOTH_LONG: f32 = 0.82;
-const TOOTH_WIDE: f32 = 0.15;
-
 /// It bends to one side, ever more, up from the floor or down against a wall.
 fn tooth(on: IVec3) -> Vec<Part> {
-    let piece = |i: u8| {
-        let [from, to] = [i, i + 1].map(|i| f32::from(i) / f32::from(TOOTH_PIECES));
-        let (off, half) = (0.13 * from * from - 0.04, TOOTH_WIDE * (1.0 - from));
-        let (across, thick) = ((off - half, off + half), 0.8 * half);
-        let [from, to] = [from, to].map(|share| share * TOOTH_LONG);
+    // From its root on: from and to where, how far across, and half of how thick it is.
+    const PIECES: [((f32, f32), (f32, f32), f32); 5] = [
+        ((0.0, 2.0), (-3.0, 2.0), 2.0),
+        ((2.0, 5.0), (-2.0, 2.0), 2.0),
+        ((5.0, 8.0), (-1.0, 2.0), 1.0),
+        ((8.0, 11.0), (0.0, 2.0), 1.0),
+        ((11.0, 13.0), (1.0, 2.0), 1.0),
+    ];
+    let piece = |((from, to), across, thick): ((f32, f32), (f32, f32), f32)| {
         if on == IVec3::NEG_Y {
-            against(IVec3::NEG_Z, (0.5 - thick, 0.5 + thick), (from, to), across)
+            against_in_pixels(IVec3::NEG_Z, (8.0 - thick, 8.0 + thick), (from, to), across)
         } else {
-            against(on, (0.02, 0.02 + 2.0 * thick), (0.92 - to, 0.92 - from), across)
+            against_in_pixels(on, (0.0, 2.0 * thick), (15.0 - to, 15.0 - from), across)
         }
     };
-    (0..TOOTH_PIECES).map(piece).collect()
+    PIECES.map(piece).to_vec()
 }
 
 /// Legs, a seat, and a back between the two that are longer, which is that way.
@@ -858,51 +855,62 @@ fn rack(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     parts.map(|part| Part { min: turned(part.min, along_x), max: turned(part.max, along_x), ..part }).collect()
 }
 
-/// A heap of dirt, in uneven steps, which goes on into one next to it; or only a little of it. No top is level with
-/// snow around it, which would flicker.
+/// Something round, as wide as from `min` to `max`: without its corners, which are that big. In pixels.
+fn round(min: [f32; 3], max: [f32; 3], [x, z]: [(f32, f32); 2]) -> [Part; 3] {
+    let (near, far) = (min[2] + z.0, max[2] - z.1);
+    [
+        Part::pixels([min[0], min[1], near], [max[0], max[1], far]),
+        Part::pixels([min[0] + x.0, min[1], min[2]], [max[0] - x.1, max[1], near]),
+        Part::pixels([min[0] + x.0, min[1], far], [max[0] - x.1, max[1], max[2]]),
+    ]
+}
+
+/// A heap of dirt, in uneven steps, which goes on into one next to it; or only a little of it.
 fn mound(heap: bool, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
-    // How far from the middle each step reaches, and how high it is.
+    // How far from the middle each step reaches, and how high it is, in pixels.
     let steps: &[(f32, f32)] = match heap {
-        true => &[(0.49, 0.11), (0.46, 0.2), (0.4, 0.31), (0.31, 0.43), (0.2, 0.54)],
-        false => &[(0.44, 0.04), (0.27, 0.09)],
+        true => &[(7.0, 2.0), (6.0, 3.0), (5.0, 5.0), (4.0, 6.0), (3.0, 8.0)],
+        false => &[(6.0, 1.0), (3.0, 2.0)],
     };
-    let random = |seed: u32, by: f32| (place_hash01(seed, at.x, at.z) - 0.5) * by;
+    // A pixel less, as much, or one more.
+    let random = |seed: u32| pick(seed, at, 3) - 1.0;
     let joins = |side: IVec3| heap && next(side) == Block::Mound;
-    // No two sides are in the same place, nor those of heaps next to each other, which would flicker too: they're all
-    // on a grid, but each is off it by as much as no other.
-    const GRID: f32 = 0.04;
-    let snap = |v: Vec3| (v / GRID).round() * GRID;
-    let odd = (at.x + at.z).rem_euclid(2) as f32;
-    let middle = snap(Vec3::new(0.5, 0.0, 0.5) + Vec3::new(random(0xD0, 0.2), 0.0, random(0xD1, 0.2)));
+    let middle = [8.0 + random(0xD0), 8.0 + random(0xD1)];
     let mut parts = Vec::new();
-    for (i, &(wide, high)) in steps.iter().enumerate() {
+    // Every step is on the one below it.
+    let (mut low, mut high, mut bottom) = ([0.0; 2], [16.0f32; 2], 0.0);
+    // Where the corners left out of the one below end.
+    let mut cut = [(0.0f32, 16.0f32); 2];
+    for (i, &(wide, top)) in steps.iter().enumerate() {
         let seed = 0xD100 + i as u32 * 8;
-        // Without its corners, so that it's round.
-        for (j, round) in [(0, Vec3::new(1.0, 0.0, 0.6)), (1, Vec3::new(0.6, 0.0, 1.0))] {
-            let reach = |k: u32| round * (wide + random(seed + 2 * j + k, 0.14));
-            let step = 2 * i as u32 + j;
-            let off = 0.0015 * step as f32 + 0.018 * odd;
-            let (mut min, mut max) = (middle - snap(reach(0)) - off, middle + snap(reach(1)) + off);
+        let mut corners = [(0.0, 0.0); 2];
+        for (axis, side) in [IVec3::X, IVec3::Z].into_iter().enumerate() {
             // The saddle between two heaps is lower than they are.
-            let low = i + 2 < steps.len();
-            let past = 0.0015 * (step + 1) as f32;
-            for (axis, side) in [(0, IVec3::X), (2, IVec3::Z)] {
-                min[axis] = if low && joins(-side) { -past } else { min[axis].max(GRID - off) };
-                max[axis] = if low && joins(side) { 1.0 + past } else { max[axis].min(1.0 - GRID + off) };
-            }
-            max.y = high - j as f32 * 0.02 - odd * 0.004;
-            parts.push(Part { min: min.with_y(0.0), max, capped: heap && i + 1 == steps.len() });
+            let goes_on = [-side, side].map(|side| i + 2 < steps.len() && joins(side));
+            let reach = [0, 1].map(|end| wide + random(seed + 2 * axis as u32 + end));
+            low[axis] = if goes_on[0] { 0.0 } else { (middle[axis] - reach[0]).max(low[axis]) };
+            high[axis] = if goes_on[1] { 16.0 } else { (middle[axis] + reach[1]).min(high[axis]) };
+            let corner = |goes_on: bool| if goes_on { 0.0 } else { (wide / 3.0).floor() };
+            // At least what's left out below, or pixels would hang in the air there.
+            corners[axis] =
+                (corner(goes_on[0]).max(cut[axis].0 - low[axis]), corner(goes_on[1]).max(high[axis] - cut[axis].1));
+            cut[axis] = (low[axis] + corners[axis].0, high[axis] - corners[axis].1);
         }
+        let step = round([low[0], bottom, low[1]], [high[0], top, high[1]], corners);
+        // It has no corners to leave out where it goes on.
+        let is_there = |part: &Part| (part.max - part.min).min_element() > 0.0;
+        let capped = heap && i + 1 == steps.len();
+        parts.extend(step.into_iter().filter(is_there).map(|part| Part { capped, ..part }));
+        bottom = top;
     }
     parts
 }
 
 /// Gnawed to a blunt point.
 fn stump() -> Vec<Part> {
-    let steps = [(0.27, 0.16), (0.22, 0.29), (0.16, 0.41), (0.09, 0.53)];
-    let part = |(wide, high): (f32, f32)| {
-        Part::new(Vec3::new(0.5 - wide, 0.0, 0.5 - wide), Vec3::new(0.5 + wide, high, 0.5 + wide))
-    };
+    let steps = [(4.0, 0.0, 3.0), (3.0, 3.0, 5.0), (2.0, 5.0, 7.0), (1.0, 7.0, 8.0)];
+    let part =
+        |(wide, from, to): (f32, f32, f32)| Part::pixels([8.0 - wide, from, 8.0 - wide], [8.0 + wide, to, 8.0 + wide]);
     steps.map(part).to_vec()
 }
 
@@ -925,19 +933,20 @@ pub fn arms(block: Block, next: impl Fn(IVec3) -> Block) -> Vec<(IVec3, Block, P
 fn roots(at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let sides = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
     let Some(trunk) = sides.into_iter().find(|&side| next(side).is_full_log()) else {
-        return vec![Part::new(Vec3::new(0.2, 0.0, 0.2), Vec3::new(0.8, 0.15, 0.8))];
+        return vec![Part::pixels([3.0, 0.0, 3.0], [13.0, 2.0, 13.0])];
     };
-    let random = |salt| place_hash01(salt, at.x, at.z);
-    let middle = 0.3 * (random(0x4007) - 0.5);
-    let way = if random(0x4008) < 0.5 { -1.0 } else { 1.0 };
-    let long = 0.8 + 0.2 * random(0x4009);
-    let steps = [(0.22, 0.8, 0.27), (0.45, 0.52, 0.22), (0.7, 0.3, 0.17), (1.0, 0.14, 0.12)];
-    let big = steps.map(|(out, high, half)| ((0.0, out * long), high, (middle - half, middle + half)));
-    let small = [(0.25, 0.3, 0.09), (0.55, 0.15, 0.07)].map(|(out, high, half)| {
-        let middle = middle + way * 0.3;
-        ((0.0, out), high, (middle - half, middle + half))
+    let middle = pick(0x4007, at, 5) - 2.0;
+    let way = if pick(0x4008, at, 2) == 0.0 { -1.0 } else { 1.0 };
+    let end = 13.0 + pick(0x4009, at, 4);
+    // From and to how far out, how high, and half of how wide, in pixels.
+    let big = [(0.0, 4.0, 13.0, 4.0), (4.0, 7.0, 8.0, 3.0), (7.0, 11.0, 5.0, 3.0), (11.0, end, 2.0, 2.0)]
+        .map(|(from, to, high, half)| ((from, to), high, (middle - half, middle + half)));
+    let small = [(0.0, 4.0, 5.0), (4.0, 9.0, 2.0)].map(|(from, to, high)| {
+        let middle = middle + way * 5.0;
+        ((from, to), high, (middle - 1.0, middle + 1.0))
     });
-    big.into_iter().chain(small).map(|(out, high, along)| against(trunk, out, (0.0, high), along)).collect()
+    let parts = big.into_iter().chain(small);
+    parts.map(|(out, high, along)| against_in_pixels(trunk, out, (0.0, high), along)).collect()
 }
 
 /// The wheel on a mill that an axle drives: how far its teeth reach from its middle, and its bottom and top.
@@ -1025,16 +1034,14 @@ pub const NEST_FLOOR: f32 = 1.0;
 
 /// A bowl of twigs: its bottom, and a rim without corners.
 pub fn nest() -> Vec<Part> {
-    let part = |x: (f32, f32), y: f32, z: (f32, f32)| Part::new(Vec3::new(x.0, 0.0, z.0), Vec3::new(x.1, y, z.1));
-    let (across, near, far) = ((0.3, 0.7), (0.17, 0.28), (0.72, 0.83));
-    let mut parts = vec![part((0.25, 0.75), NEST_FLOOR * PIXEL, (0.25, 0.75))];
+    let part = |x: (f32, f32), y: f32, z: (f32, f32)| Part::pixels([x.0, 0.0, z.0], [x.1, y, z.1]);
+    let (across, near, far) = ((5.0, 11.0), (3.0, 5.0), (11.0, 13.0));
+    let mut parts = vec![part(across, NEST_FLOOR, across)];
     for side in [near, far] {
-        parts.extend([part(side, 0.22, across), part(across, 0.22, side)]);
-        for other in [(0.23, 0.35), (0.65, 0.77)] {
-            let side = if side == near { (0.23, 0.35) } else { (0.65, 0.77) };
-            parts.push(part(side, 0.2, other));
-        }
+        parts.extend([part(side, 3.0, across), part(across, 3.0, side)]);
     }
+    let corners = [(4.0, 5.0), (11.0, 12.0)];
+    parts.extend(corners.into_iter().flat_map(|x| corners.map(|z| part(x, 3.0, z))));
     parts
 }
 
@@ -1042,38 +1049,36 @@ pub fn nest() -> Vec<Part> {
 pub fn hive(combs: u8, next: impl Fn(IVec3) -> Block) -> (Vec<Part>, Vec<Part>) {
     let sides = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
     let trunk = sides.into_iter().find(|&side| next(side).is_full_log()).unwrap_or(IVec3::NEG_Z);
-    // From the trunk out, up, and along it.
+    // From the trunk out, up, and along it, in pixels.
     let part = |out: (f32, f32), y: (f32, f32), along: (f32, f32)| {
         let place = |out: f32, y: f32, along: f32| {
+            let [out, y, along] = [out, y, along].map(|v| v * PIXEL);
             let (way, across) = (trunk.as_vec3(), IVec3::new(trunk.z, 0, trunk.x).abs().as_vec3());
             Vec3::new(0.5, y, 0.5) + way * (0.5 - out) + across * (along - 0.5)
         };
         Part::between(place(out.0, y.0, along.0), place(out.1, y.1, along.1))
     };
     let body = vec![
-        part((0.01, 0.4), (0.82, 0.95), (0.25, 0.75)),
-        part((0.01, 0.6), (0.42, 0.82), (0.12, 0.88)),
-        part((0.01, 0.5), (0.3, 0.42), (0.2, 0.8)),
+        part((0.0, 6.0), (13.0, 15.0), (4.0, 12.0)),
+        part((0.0, 10.0), (7.0, 13.0), (2.0, 14.0)),
+        part((0.0, 8.0), (5.0, 7.0), (3.0, 13.0)),
     ];
-    let places = [0.5, 0.3, 0.7].into_iter().zip([0.06, 0.12, 0.1]);
-    let combs =
-        places.take(combs.into()).map(|(along, low)| part((0.06, 0.44), (low, 0.3), (along - 0.05, along + 0.05)));
+    let places = [7.0, 4.0, 10.0].into_iter().zip([1.0, 3.0, 2.0]);
+    let combs = places.take(combs.into()).map(|(along, low)| part((1.0, 7.0), (low, 5.0), (along, along + 2.0)));
     (body, combs.collect())
 }
 
 /// A box for bees under a roof, and the combs of honey that are seen through gaps between its boards.
 pub fn beehive(combs: u8) -> (Vec<Part>, Vec<Part>) {
-    let around = |from: f32, to: f32, inset: f32| {
-        Part::new(Vec3::new(inset, from, inset), Vec3::new(1.0 - inset, to, 1.0 - inset))
-    };
+    let around = |from: f32, to: f32, inset: f32| Part::pixels([inset, from, inset], [16.0 - inset, to, 16.0 - inset]);
     // The way in is under the lowest board.
-    let mut body = vec![around(0.0, 0.1, 0.06), around(0.86, 0.99, 0.01)];
-    let floors = [0.1, 0.35, 0.6];
-    body.extend(floors.map(|y| around(y + 0.06, y + 0.26, 0.1)));
+    let mut body = vec![around(0.0, 2.0, 1.0), around(14.0, 16.0, 0.0)];
+    let floors = [2.0, 6.0, 10.0];
+    body.extend(floors.map(|y| around(y + 1.0, y + 4.0, 2.0)));
     let gaps = floors.into_iter().enumerate();
     let (full, empty): (Vec<_>, Vec<_>) = gaps.partition(|(i, _)| *i < combs.into());
-    body.extend(empty.into_iter().map(|(_, y)| around(y, y + 0.06, 0.16)));
-    (body, full.into_iter().map(|(_, y)| around(y, y + 0.06, 0.13)).collect())
+    body.extend(empty.into_iter().map(|(_, y)| around(y, y + 1.0, 4.0)));
+    (body, full.into_iter().map(|(_, y)| around(y, y + 1.0, 2.0)).collect())
 }
 
 /// Those in a nest, that far up, in pixels.
@@ -1084,25 +1089,34 @@ pub fn eggs(count: u8, up: f32) -> impl Iterator<Item = Part> {
 
 /// Pieces of ice around a dragon's egg, some of them higher.
 pub fn dragon_nest() -> Vec<Part> {
-    let pieces = [0.3, 0.18, 0.36, 0.22, 0.28, 0.16, 0.34, 0.24].into_iter().enumerate();
-    let pieces = pieces.map(|(i, high)| {
-        let way = Vec2::from_angle(i as f32 * std::f32::consts::TAU / 8.0);
-        let (at, half) = (0.5 + way * 0.37, 0.12);
-        Part::new(Vec3::new(at.x - half, 0.0, at.y - half), Vec3::new(at.x + half, high, at.y + half))
-    });
-    pieces.chain([Part::new(Vec3::new(0.2, 0.0, 0.2), Vec3::new(0.8, 0.08, 0.8))]).collect()
+    // The middle of each, and how high it is.
+    let pieces = [
+        ((14.0, 8.0), 5.0),
+        ((12.0, 12.0), 3.0),
+        ((8.0, 14.0), 6.0),
+        ((4.0, 12.0), 4.0),
+        ((2.0, 8.0), 5.0),
+        ((4.0, 4.0), 3.0),
+        ((8.0, 2.0), 6.0),
+        ((12.0, 4.0), 4.0),
+    ];
+    let pieces = pieces.map(|((x, z), high)| Part::pixels([x - 2.0, 0.0, z - 2.0], [x + 2.0, high, z + 2.0]));
+    pieces.into_iter().chain(round([4.0, 0.0, 4.0], [12.0, 1.0, 12.0], [(2.0, 2.0); 2])).collect()
 }
 
 /// The one in there, if there is one. It's in slices, each of them without corners.
 pub fn dragon_eggs(count: u8) -> impl Iterator<Item = Part> {
-    let slices = [(0.16, 0.08), (0.24, 0.14), (0.28, 0.24), (0.25, 0.49), (0.2, 0.64), (0.13, 0.76), (0.07, 0.83)];
-    let ends = slices.into_iter().skip(1).map(|s| s.1).chain([0.88]);
-    let slices = slices.into_iter().zip(ends).filter(move |_| count > 0);
-    slices.flat_map(|((wide, from), to)| {
-        // Beside each other, as faces in the same place would flicker.
-        let near = 0.8 * wide;
-        [((-wide, wide), (-near, near)), ((-near, near), (-wide, -near)), ((-near, near), (near, wide))]
-            .map(|(x, z)| Part::new(Vec3::new(0.5 + x.0, from, 0.5 + z.0), Vec3::new(0.5 + x.1, to, 0.5 + z.1)))
+    // Half of how wide each is, from where to where, and how big its corners are.
+    let slices = [
+        (3.0, (1.0, 2.0), 1.0),
+        (4.0, (2.0, 4.0), 2.0),
+        (4.0, (4.0, 9.0), 1.0),
+        (3.0, (9.0, 12.0), 1.0),
+        (2.0, (12.0, 14.0), 1.0),
+    ];
+    let slices = slices.into_iter().filter(move |_| count > 0);
+    slices.flat_map(|(half, (from, to), corner)| {
+        round([8.0 - half, from, 8.0 - half], [8.0 + half, to, 8.0 + half], [(corner, corner); 2])
     })
 }
 
@@ -1451,6 +1465,42 @@ mod tests {
                 }
             }
             assert_eq!(pieces, 2, "{a} {b} {up:?}");
+        }
+    }
+
+    /// Whether there's a part right under a pixel.
+    fn is_held(parts: &[Part], x: i32, y: f32, z: i32) -> bool {
+        let p = (Vec3::new(x as f32, 0.0, z as f32) + 0.5) * PIXEL;
+        parts.iter().any(|part| {
+            part.max.y == y && (part.min.x..part.max.x).contains(&p.x) && (part.min.z..part.max.z).contains(&p.z)
+        })
+    }
+
+    /// The pixels at the bottom of a part.
+    fn pixels_of(part: &Part) -> impl Iterator<Item = (i32, i32)> + use<> {
+        let [x, z] = [(part.min.x, part.max.x), (part.min.z, part.max.z)]
+            .map(|(from, to)| (from / PIXEL) as i32..(to / PIXEL) as i32);
+        x.flat_map(move |x| z.clone().map(move |z| (x, z)))
+    }
+
+    #[test]
+    fn no_dirt_of_a_heap_hangs_in_the_air() {
+        for (i, heap) in (0..400).flat_map(|i| [(i, true), (i, false)]) {
+            let next = |side: IVec3| if i % 4 == 0 && side == IVec3::X { Block::Mound } else { Block::Air };
+            let parts = mound(heap, IVec3::new(i, 60, i * 7), next);
+            for part in parts.iter().filter(|part| part.min.y > 0.0) {
+                assert!(pixels_of(part).all(|(x, z)| is_held(&parts, x, part.min.y, z)), "{i} {heap}: {part:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_cone_on_top_lies_on_the_others() {
+        for i in 0..64 {
+            let parts = cones(4, IVec3::new(i, 60, i * 7));
+            let (below, top) = parts.split_at(9);
+            let is_on = |part: &Part| pixels_of(part).any(|(x, z)| is_held(below, x, part.min.y, z));
+            assert!(top.iter().any(is_on), "{i}");
         }
     }
 

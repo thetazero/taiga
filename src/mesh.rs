@@ -2006,21 +2006,15 @@ mod tests {
         Block::ALL.iter().copied().filter(|&b| b.in_spruce() == b)
     }
 
-    /// What isn't on the grid of pixels. Only plants that are drawn as an X, and what turns, may stay here.
+    /// What counts as a plant, but is made of boxes.
+    fn is_boxy_plant(block: Block) -> bool {
+        block.is_nest() || block.is_hive() || block.cones().is_some() || block == Block::SpiderEggs
+    }
+
+    /// What isn't on the grid of pixels. Only plants that are drawn as an X, what turns, and water, which slopes, may stay here.
     fn is_off_grid(block: Block) -> bool {
-        let is_x = (block.is_plant() && !block.is_litter()) || block == Block::Web;
-        let is_to_do = block.is_sign()
-            || block.is_trophy()
-            || block.is_dug_out()
-            || block.is_roots()
-            || block.is_nest()
-            || block.combs().is_some()
-            || block.cones().is_some()
-            || block.has_cones()
-            || is_needles(block)
-            || block.torch().is_some()
-            || block.is_campfire()
-            || matches!(block, Block::Stump | Block::SpiderEggs);
+        let is_x = (block.is_plant() && !block.is_litter() && !is_boxy_plant(block)) || block == Block::Web;
+        let is_to_do = block.is_sign() || is_needles(block) || block.torch().is_some() || block.is_campfire();
         is_x || block.turner().is_some() || block.is_water() || is_to_do
     }
 

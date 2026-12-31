@@ -30,6 +30,16 @@ pub(crate) struct Crossing {
     pub shut: Vec<Key>,
 }
 
+/// What came of looking which areas are shut in.
+#[derive(Default)]
+pub(crate) struct ShutIn {
+    pub shut: HashSet<Key>,
+    /// Those that aren't, or that lead too far to tell.
+    pub open: HashSet<Key>,
+    /// How many it looked at.
+    pub looked: usize,
+}
+
 /// How far, in blocks, it is between two boxes.
 pub(crate) fn apart((low, high): (IVec3, IVec3), (to_low, to_high): (IVec3, IVec3)) -> f32 {
     let by = near(to_low, low) - low;
@@ -158,9 +168,10 @@ impl World {
     }
 
     /// Which of some areas are shut in: no way leads from them to where loaded land ends, nor to one from where it does. It
-    /// looks at so many in all, and those that it can't tell of by then aren't. Also returns how many it looked at.
-    pub(crate) fn shut_in(&self, gait: &Gait, all: impl Iterator<Item = Key>, most: usize) -> (HashSet<Key>, usize) {
-        let (mut shut, mut open, mut looked) = (HashSet::default(), HashSet::default(), 0);
+    /// looks at so many for each, and in all. One that it can't tell of by then counts as open, and one that it didn't get to
+    /// is neither.
+    pub(crate) fn shut_in(&self, gait: &Gait, all: impl Iterator<Item = Key>, (each, most): (usize, usize)) -> ShutIn {
+        let ShutIn { mut shut, mut open, mut looked } = ShutIn::default();
         for start in all {
             if looked >= most {
                 break;
@@ -169,7 +180,7 @@ impl World {
                 continue;
             }
             let is_goal = |key: Key, area: &Area| open.contains(&key) || self.is_edge(key, area);
-            let crossing = self.cross(gait, start, is_goal, |_, _| 0.0, most - looked);
+            let crossing = self.cross(gait, start, is_goal, |_, _| 0.0, each.min(most - looked));
             looked += crossing.looked;
             if crossing.arrives || !crossing.knows {
                 open.extend(crossing.way);
@@ -178,7 +189,7 @@ impl World {
                 shut.extend(crossing.shut);
             }
         }
-        (shut, looked)
+        ShutIn { shut, open, looked }
     }
 
     /// The areas on the way from one to so near a point, among at most so many. If nothing is known of the land there, it ends
@@ -235,6 +246,16 @@ mod tests {
         let gait = Animal::at(Kind::Deer, at(0)).gait();
         let is_shut_in = world.are_shut_in(&gait, &[at(0), at(2), at(8), at(12)]).0;
         assert_eq!(is_shut_in, [true, true, false, false]);
+        // One that leads far doesn't keep it from telling of the next.
+        let area = |x: i32| {
+            let treads = crate::footing::Treads::new(&world);
+            treads.area(IVec3::new(x, y, 0)).expect("one can stand there")
+        };
+        let of = |most| world.shut_in(&gait, [area(8), area(0)].into_iter(), most);
+        let pen = of((100, 100)).shut.len();
+        let (each, both) = (of((pen + 1, 100)), of((1, 1)));
+        assert!(each.open.contains(&area(8)) && each.shut.contains(&area(0)));
+        assert!(both.open.contains(&area(8)) && !both.open.contains(&area(0)) && !both.shut.contains(&area(0)));
     }
 
     #[test]

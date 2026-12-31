@@ -86,13 +86,15 @@ pub struct Burrow {
     pub(crate) tunnel: bool,
     /// Whether something is in the way that they can't dig through, so nobody goes in anymore.
     given_up: bool,
+    /// Whether it caves in once nobody is in there: others would get in by it, and be shut in there later.
+    closes: bool,
     /// How many live in it.
     residents: usize,
 }
 
 impl Burrow {
     pub(crate) fn new(kind: Kind, way: Vec<IVec3>) -> Self {
-        Self { kind, way, cave: false, tunnel: false, given_up: false, residents: 0 }
+        Self { kind, way, cave: false, tunnel: false, given_up: false, closes: false, residents: 0 }
     }
 
     /// Whether some of it is open, or may be, where it isn't loaded.
@@ -570,6 +572,15 @@ impl Sim {
         dug == Dug::Through
     }
 
+    /// Have the tunnel by a cell, the nearest if there are more, cave in once nobody is in there.
+    pub(crate) fn close_tunnel(&mut self, kind: Kind, by: IVec3) {
+        let far = |b: &Burrow| b.way.iter().map(|w| off(*w, by).length_squared()).min();
+        let all = self.animals.burrows.all.iter_mut().filter(|b| b.kind == kind && b.goes_on(by));
+        if let Some(tunnel) = all.min_by_key(|b| far(b)) {
+            tunnel.closes = true;
+        }
+    }
+
     /// Take away what's in a cell for a tunnel. If it's a new one, it starts at `from`.
     fn dig_tunnel(&mut self, kind: Kind, from: IVec3, p: IVec3) {
         let all = &mut self.animals.burrows;
@@ -577,6 +588,10 @@ impl Sim {
             all.push(Burrow { tunnel: true, ..Burrow::new(kind, vec![from]) });
             all.len() - 1
         });
+        // Tilled soil is only earth once it's dug, and falls in again as that.
+        if let Some(earth) = self.world.outermost(p).filter(|b| b.is_tilled()).and_then(Block::earth) {
+            self.world.set(p, earth);
+        }
         // What isn't ground doesn't fall in again.
         if self.world.outermost(p).is_some_and(Block::is_diggable) {
             let way = &mut self.animals.burrows.all[i].way;
@@ -653,6 +668,10 @@ impl Sim {
         let bed = way.last()?.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
         if self.animals.burrows[i].cave {
             return Some((start, bed.into()));
+        }
+        // Nor in a fenced garden: it would be shut in there.
+        if self.world.may_be_shut_in(&Animal::at(kind, pos).gait(), center(start)) {
+            return None;
         }
         // Not if something was built in there.
         let is_free = |b: Block| b.is_diggable() || b.is_snow() || (!b.is_solid() && !b.is_water());
@@ -803,7 +822,8 @@ impl Sim {
             let Some(&p) = burrow.way.first().filter(|_| burrow.is_dug(&self.world)) else { continue };
             let often = if burrow.residents > 0 { CAVES_IN } else { ABANDONED };
             let chance = often * (1.0 + RAIN * weather.at(p.as_vec3()).rain) * days as f32;
-            if self.animals.random.next() < chance {
+            let is_left = burrow.closes && !burrow.way.iter().skip(1).any(|&p| self.animals.overlap(p));
+            if self.animals.random.next() < chance || is_left {
                 self.cave_in(i);
             }
         }
@@ -980,6 +1000,24 @@ mod tests {
             assert_eq!([-1, -2, -3].map(is_solid), [dirt, dirt, true]);
             assert_eq!(land(&sim, outside) == whole, dirt);
         }
+    }
+
+    #[test]
+    fn a_way_out_closes_once_nobody_is_in_there() {
+        let (mut sim, way) = hare_at_home();
+        sim.animals.all.clear();
+        sim.cave_in(0);
+        let outside = way[0] - IVec3::X * 6;
+        let whole = land(&sim, outside);
+        let dug = [1, 2, 3].map(|x| outside + IVec3::new(x, -1, 0));
+        dug.iter().for_each(|&p| sim.dig_tunnel(Kind::Rat, outside, p));
+        sim.close_tunnel(Kind::Rat, dug[2]);
+        sim.animals.all.push(Animal::at(Kind::Hare, center(dug[1])));
+        sim.tick_burrows();
+        assert!(dug.iter().all(|&p| sim.world.at(p) == Some(Block::Air)));
+        sim.animals.all.clear();
+        sim.tick_burrows();
+        assert!(land(&sim, outside) == whole);
     }
 
     #[test]
