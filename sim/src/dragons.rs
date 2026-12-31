@@ -509,7 +509,8 @@ impl Sim {
         }
         // Its mother feeds it in its first year.
         let hungry = !dragon.is_young() && !dragon.too_warm && dragon.gives_way <= 0.0 && dragon.would_hunt(self.time);
-        if !hungry {
+        // Once it ate, it chooses again by how hungry it still is.
+        if !hungry || dragon.kill.is_some() {
             dragon.hunts_at = None;
         }
         let too_far = |f: &Foe| !hungry && rival.is_none() && f.at.distance(home) > LEASH;
@@ -983,7 +984,8 @@ impl Sim {
     /// Those that are there think about where to hunt, too.
     pub(crate) fn plan_hunts(&mut self, seconds: f32) {
         let is_out = |a: &Animal| {
-            a.kind == Kind::IceDragon && !a.is_dead() && !a.is_young() && !a.too_warm && a.would_hunt(self.time)
+            let is_free = !a.is_dead() && !a.is_young() && !a.too_warm && a.kill.is_none();
+            a.kind == Kind::IceDragon && is_free && a.would_hunt(self.time)
         };
         let mut hunt: Vec<usize> = (0..self.animals.all.len()).filter(|&i| is_out(&self.animals.all[i])).collect();
         hunt.retain(|&i| {
@@ -1126,6 +1128,22 @@ mod tests {
             sim.game_of(&mut dragon, &players, &[]).is_some()
         };
         assert_eq!([0.4, 0.6].map(hunts), [true, false]);
+    }
+
+    #[test]
+    fn it_forgets_where_it_was_off_to_once_it_caught_something() {
+        let mut sim = crate::made::sim(1, 1);
+        // Or it's too warm to hunt.
+        sim.time = crate::climate::WINTER + 4.5 * DAY;
+        let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::Y * 6.0);
+        (dragon.food, dragon.life) = (0.4, Life::aged(100.0));
+        let deer = Animal::at(Kind::Deer, dragon.pos + Vec3::X * 20.0);
+        let mut stays = |kill| {
+            (dragon.kill, dragon.hunts_at) = (kill, Some(sim.player.pos.xz()));
+            sim.tick_dragon(&mut dragon, &[], &[], &[]);
+            dragon.hunts_at.is_some()
+        };
+        assert_eq!([None, Some(Kill::of(&deer))].map(&mut stays), [true, false]);
     }
 
     #[test]
