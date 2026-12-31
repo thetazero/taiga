@@ -268,7 +268,7 @@ fn places() -> impl Iterator<Item = Vec3> {
 #[test]
 fn it_only_snows_where_it_is_cold() {
     let (mut rains, mut only_higher) = (false, false);
-    for (seed, time) in years().step_by(20) {
+    for (seed, time) in years().step_by(5) {
         let weather = Weather::new(seed, time);
         for p in places() {
             let here = weather.at(p);
@@ -338,7 +338,7 @@ fn storms_give_warning() {
     for seed in 0..SEEDS {
         let at = |time: f64| Weather::new(seed, time).at(here);
         let (mut clear, mut stormy) = (f64::MAX, true);
-        for time in (0..(YEAR / 5.0) as u32).map(|i| f64::from(i) * 5.0) {
+        for time in (0..(YEAR / 2.0) as u32).map(|i| f64::from(i) * 2.0) {
             let weather = at(time);
             if weather.clouds < 0.5 {
                 (clear, stormy) = (time, false);
@@ -357,7 +357,7 @@ fn storms_give_warning() {
 fn storms(seed: u32) -> Vec<(f64, f64, f32)> {
     let here = START;
     let mut storms: Vec<(f64, f64, f32)> = Vec::new();
-    for time in year() {
+    for time in (0..(YEAR / 5.0) as u32).map(|i| f64::from(i) * 5.0) {
         let weather = Weather::new(seed, time).at(here);
         if weather.storm > 0.5 {
             let day = time / DAY;
@@ -374,14 +374,13 @@ fn storms(seed: u32) -> Vec<(f64, f64, f32)> {
 /// To see what they're like: `cargo test -p taiga-sim storms_differ -- --nocapture`.
 #[test]
 fn storms_differ_in_strength() {
-    let winters: Vec<_> = (0..SEEDS).map(storms).collect();
-    for (seed, storms) in winters.iter().enumerate().take(4) {
+    let all: Vec<_> = (0..SEEDS).flat_map(storms).collect();
+    for seed in 0..4 {
         println!("Seed {seed}");
-        for (start, end, coldest) in storms {
+        for (start, end, coldest) in storms(seed) {
             println!("| {start:.1} | {:.1} | {coldest:.0} |", (end - start) * 24.0);
         }
     }
-    let all: Vec<_> = winters.concat();
     let (strong, rest): (Vec<&(f64, f64, f32)>, Vec<_>) = all.iter().partition(|s| s.2 < -46.0);
     println!("{} reach -49°C", all.iter().filter(|s| s.2 < -49.0).count());
     let mild = rest.iter().filter(|s: &&&(f64, f64, f32)| s.2 > -32.0).count();
@@ -419,7 +418,7 @@ fn it_hardly_ever_thaws_in_winter() {
     let (mut thaws, mut all) = (0, 0);
     for seed in 0..SEEDS / 2 {
         // Until shortly before its end.
-        for time in year().filter(|t| (WINTER..18.5 * DAY).contains(t)).step_by(5) {
+        for time in year().filter(|t| (WINTER..18.5 * DAY).contains(t)) {
             thaws += u32::from(Weather::new(seed, time).at(START).temperature > 0.0);
             all += 1;
         }
