@@ -729,8 +729,16 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
         let (middle, turn) = shape::sign_board(sign);
         let place = |p| base + middle + turn * p;
         let (board, face) = (shape::SIGN_BOARD, shape::SIGN_FACE);
-        add_box(&mut mesh.solid, -board, board, textures::trim(wood), light, place);
-        add_box(&mut mesh.solid, -face.with_z(0.0), face, textures::sign_face(wood), light, place);
+        add_box(&mut mesh.solid, -face, face, textures::sign_face(wood), light, place);
+        // Its frame: on both sides, and between those above and below.
+        for (min, max) in [
+            (-board, Vec3::new(-face.x, board.y, board.z)),
+            (Vec3::new(face.x, -board.y, -board.z), board),
+            (Vec3::new(-face.x, face.y, -board.z), Vec3::new(face.x, board.y, board.z)),
+            (Vec3::new(-face.x, -board.y, -board.z), Vec3::new(face.x, -face.y, board.z)),
+        ] {
+            add_box(&mut mesh.solid, min, max, textures::trim(wood), light, place);
+        }
         if let Some(post) = shape::sign_post(sign) {
             add_box(&mut mesh.solid, post.min, post.max, textures::trim(wood), light, |p| base + p);
         }
@@ -1958,7 +1966,7 @@ mod tests {
     /// What isn't on the grid of pixels. Only plants that are drawn as an X, what turns, and water, which slopes, may stay here.
     fn is_off_grid(block: Block) -> bool {
         let is_x = (block.is_plant() && !block.is_litter() && !is_boxy_plant(block)) || block == Block::Web;
-        let is_to_do = block.is_sign() || block.torch().is_some();
+        let is_to_do = block.torch().is_some();
         is_x || block.turner().is_some() || block.is_water() || is_to_do
     }
 
