@@ -81,7 +81,7 @@ fn is_over(block: Block) -> bool {
     block == Block::Air || block.is_leaves() || block.is_plant() || block.is_thin_log() || is_loose_snow
 }
 
-/// Whether what covers the ground spreads under it when it's right on top: all that isn't a full block, or snow, water or ice.
+/// Whether grass, moss and lichen spread onto the ground right under it: under anything but full blocks, snow, water and ice.
 fn lets_spread_under(block: Block) -> bool {
     // It's asked all the time.
     static LETS: LazyLock<Table<bool>> = LazyLock::new(|| {
