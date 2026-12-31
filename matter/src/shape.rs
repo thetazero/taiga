@@ -186,14 +186,10 @@ fn across(route: &Route, p: Vec3) -> f32 {
 
 /// Whether a rail of one of the routes isn't left out at a place on it, for what's on the others.
 fn has_rail(p: Vec3, n: usize, routes: &[Route]) -> bool {
-    // It's only up to the line that it meets.
-    let is_to_side = routes[n].legs[1].to.is_none();
     routes.iter().enumerate().filter(|&(other, _)| other != n).all(|(_, route)| {
-        let is_beyond = route.legs[route.nearest(p).0].to.is_none();
-        let far = across(route, p);
         // Two curves only cross each other at the far side, where gaps for both would leave nothing.
         let both_bend = route.is_bend() && routes[n].is_bend();
-        is_beyond || if is_to_side { far >= WHEELS[1] } else { both_bend || !(WHEELS[0]..WHEELS[1]).contains(&far) }
+        both_bend || !(WHEELS[0]..WHEELS[1]).contains(&across(route, p))
     })
 }
 
@@ -205,31 +201,21 @@ pub fn rail_boxes(track: &Track) -> Vec<(Part, bool)> {
         for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
             let p = Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5) * PIXEL;
             let (leg, out) = route.nearest(p);
-            if routes.len() > 1 && route.legs[leg].to.is_none() {
-                continue;
-            }
             // How far up it goes from this pixel to the next, and how high the ground is there, in pixels.
             let rise = route.slope(leg).abs();
             let ground = |out: f32| route.place(leg, out).y / PIXEL;
             let far = across(route, p);
-            // Around a bend, it's less far from one to the next on the inside.
+            if (far - GAUGE / 2.0).abs() < PIXEL / 2.0 && has_rail(p, n, &routes) {
+                let top = ground(out) + rise / 2.0 - rise.min(1.0) + RAIL / PIXEL;
+                // From the ties up. Each step of a slope goes down past the top of the last, or they'd only meet at an edge.
+                pixels.fill([x, z], ((top - 2.0 - rise).max(1.0), top), true);
+            }
+            // Around a bend, it's less far along the inside.
             let corner = (route.legs[0].way + route.legs[1].way).as_vec3() / 2.0;
             let long = if route.is_bend() { (p - 0.5).with_y(0.0).distance(corner) * FRAC_PI_2 } else { 1.0 };
-            // So it goes up more from each pixel to the next there.
-            let step = rise / long;
-            if (far - GAUGE / 2.0).abs() < PIXEL / 2.0 && (routes.len() == 1 || has_rail(p, n, &routes)) {
-                let top = ground(out) + step / 2.0 - rise.min(1.0) + RAIL / PIXEL;
-                // From the ties up. Each step of a slope goes down past the top of the last, or they'd only meet at an edge.
-                pixels.fill([x, z], ((top - 2.0 - step).max(1.0), top), true);
-            }
-            // Others at a junction lie on the ties of the line that goes through, until they go up from it.
-            let ties: &[f32] = match n {
-                0 => &[0.125, 0.375],
-                _ if route.legs[leg].goes_up() && !route.is_bend() => &[0.375],
-                _ => &[],
-            };
-            let tie = ties.iter().find(|&tie| (out - tie).abs() * long < TIE.1 && far < TIE.0);
-            if let Some(&tie) = tie {
+            let tie = [0.125, 0.375].into_iter().find(|tie| (out - tie).abs() * long < TIE.1 && far < TIE.0);
+            // Others at a junction lie on the ties of the line that goes through.
+            if let Some(tie) = tie.filter(|_| n == 0) {
                 let bottom = ground(tie) - 2.0 * rise;
                 pixels.fill([x, z], (bottom, bottom + 1.0), false);
             }
@@ -1425,18 +1411,23 @@ fn campfire(at: IVec3) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    /// Each of the two rails, also where they bend and go up, and on to the ones in the next cell.
+    /// Each of the two rails, also where they bend or go up, and on to the ones in the next cell.
     #[test]
     fn rails_are_in_one_piece() {
         let ways = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
         let pairs = ways.into_iter().flat_map(|a| ways.map(|b| (a, b))).filter(|(a, b)| a != b);
-        for ((a, b), up) in pairs.flat_map(|pair| [(0, 0), (1, 0), (1, 1), (1, -1), (0, -1)].map(|up| (pair, up))) {
+        let climbs = [(0, 0), (1, 0), (1, 1), (1, -1), (0, -1)];
+        for ((a, b), up) in pairs.flat_map(|pair| climbs.map(|up| (pair, up))) {
+            // Only straight ones climb.
+            if a != -b && up != (0, 0) {
+                continue;
+            }
             let is_rail = |to: IVec3| to == a + IVec3::Y * up.0 || to == b + IVec3::Y * up.1;
             let next = |to: IVec3| {
                 if is_rail(to) { Block::Rails.rails_along(to.with_y(0).abs()) } else { Block::Air }
             };
-            let track = Track::new(IVec3::Y, next);
-            assert_eq!(track.legs.len(), 2);
+            let track = Track::new(a.abs(), next);
+            assert_eq!(track.legs.iter().filter(|leg| leg.to.is_some()).count(), 2);
             let mut left: std::collections::HashSet<IVec3> = Default::default();
             for (part, _) in rail_boxes(&track).into_iter().filter(|(_, is_rail)| *is_rail) {
                 let [min, max] = [part.min, part.max].map(|p| (p / PIXEL).round().as_ivec3());
