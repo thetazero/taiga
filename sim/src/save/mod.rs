@@ -225,9 +225,9 @@ impl World {
         Some(Parts {
             blocks: self.chunks.share(&pos)?,
             snowed: self.snowed.get(&pos).copied(),
-            waters: self.waters.shared(&pos),
-            buried: self.buried.shared(&pos),
-            fills: self.fills.shared(&pos),
+            waters: self.chunks.waters.shared(&pos),
+            buried: self.chunks.buried.shared(&pos),
+            fills: self.chunks.fills.shared(&pos),
             borders: self.borders.shared(&pos),
             currents: self.currents.shared(&pos),
             stripped: self.forage.stripped.shared(&pos),
@@ -240,12 +240,13 @@ impl World {
 
     /// The chunks that are to be saved, by what changed there.
     pub(crate) fn unsaved(&mut self) -> [&mut HashSet<ChunkPos>; 10] {
+        let [blocks, waters, buried, fills] = self.chunks.all_unsaved();
         [
-            self.chunks.unsaved(),
+            blocks,
+            waters,
+            buried,
+            fills,
             self.snowed.dirty(),
-            self.waters.dirty(),
-            self.buried.dirty(),
-            self.fills.dirty(),
             self.borders.dirty(),
             self.currents.dirty(),
             self.forage.stripped.dirty(),
@@ -1289,6 +1290,32 @@ mod tests {
             ..Chunk::default()
         };
         (state, chunk)
+    }
+
+    /// Or it would be as it was before, once the world is loaded again.
+    #[test]
+    fn a_chunk_is_saved_again_whatever_changes_in_it() {
+        let mut sim = made::sim(1, 1);
+        let changes: [(&str, fn(&mut World, ChunkPos)); 10] = [
+            ("blocks", |world, _| _ = world.set(IVec3::new(3, 100, 3), Block::Planks)),
+            ("snowed", |world, pos| world.snowed.insert(pos, 5.0)),
+            ("waters", |world, pos| _ = world.chunks.waters.or_default(pos)),
+            ("buried", |world, pos| _ = world.chunks.buried.or_default(pos)),
+            ("fills", |world, pos| _ = world.chunks.fills.or_default(pos)),
+            ("borders", |world, pos| _ = world.borders.or_default(pos)),
+            ("currents", |world, pos| _ = world.currents.or_default(pos)),
+            ("stripped", |world, pos| _ = world.forage.stripped.or_default(pos)),
+            ("growing", |world, pos| _ = world.growing.or_default(pos)),
+            ("tended", |world, pos| world.tended.insert(pos, 5)),
+        ];
+        let pos = ChunkPos::new(0, 0);
+        let saved = |sim: &mut Sim| sim.snapshot(false).chunks.iter().map(|(pos, _)| *pos).collect::<Vec<_>>();
+        assert!(saved(&mut sim).contains(&pos), "it's new");
+        assert_eq!(saved(&mut sim), []);
+        for (what, change) in changes {
+            change(&mut sim.world, pos);
+            assert_eq!(saved(&mut sim), [pos], "{what}");
+        }
     }
 
     #[test]

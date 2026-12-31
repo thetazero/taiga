@@ -105,6 +105,10 @@ fn bears_and_deer_are_heard_from_where_they_are() {
         let (mut sim, feet) = flat(Block::Dirt);
         sim.time = day * DAY;
         sim.animals.all.push(Animal::at(kind, feet.as_vec3() + Vec3::new(0.5, 0.0, -far)));
+        if kind == Kind::Bear {
+            // Or it would hunt the player.
+            sim.animals.all[0].food = 1.0;
+        }
         let heard = (0..300).find_map(|_| hear_animal(&mut sim, 1).into_iter().find(|h| h.0 == sound));
         assert!(heard.is_some_and(|h| h.1 < 2.0), "{sound:?}: {heard:?}");
     }

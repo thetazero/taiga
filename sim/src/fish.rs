@@ -342,7 +342,7 @@ impl Sim {
         }
         let beside = |p: &Creature| p.pos.with_y(middle.y.clamp(p.pos.y, p.pos.y + 1.8));
         let players = players.iter().map(|p| Creature { pos: beside(p), ..*p });
-        let hunts_it = |c: &Creature| c.kind.is_some_and(|k| k.preys_on(fish.kind, &fish.life).is_some());
+        let hunts_it = |c: &Creature| c.kind.is_some_and(|k| fish.kind.is_hunted_by(k));
         let hunters = hunters.iter().filter(|h| hunts_it(h)).copied();
         let far = |c: &Creature| c.pos.distance(fish.pos);
         let noticed = players.chain(hunters).filter(|c| fish.fears(c));
@@ -431,7 +431,7 @@ impl Sim {
             let reach = fish.notices_most();
             let near = |p: &Creature| p.seen_at.distance(water.middle) < reach && self.world.is_wet(p.seen_at);
             let prey: Vec<_> = prey.iter().copied().filter(near).collect();
-            if let Some((i, at)) = self.prey_in_reach(fish, &prey, f32::INFINITY) {
+            if let Some((i, at)) = self.prey_in_reach(fish, &prey) {
                 return FishDoes::Hunts(i, at);
             }
         }

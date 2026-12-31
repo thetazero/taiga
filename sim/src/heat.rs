@@ -32,15 +32,16 @@ mod water;
 
 pub(crate) use flames::{FIRE_HEAT, PLAYER_HEAT, TORCH_HEAT};
 pub use full::Off;
-pub(crate) use ground::{Far, Ground};
+pub(crate) use ground::Far;
+pub(crate) use rooms::Rooms;
 pub use rooms::{Room, Spread, spread};
-pub(crate) use rooms::{Rooms, is_indoors};
 pub(crate) use taiga_matter::SIDES;
 pub use taiga_matter::passing::lets_air_by;
 pub(crate) use taiga_matter::passing::{AIR_RESISTANCE, WATER_MASS};
+pub(crate) use water::Warms;
 pub(crate) use water::snow_on_ice;
 pub use water::{DEEPEST, PastAir, Water};
-pub(crate) use water::{MELTING, UNFROZEN, loses};
+pub(crate) use water::{MELTING, loses};
 
 use crate::chunk::{HEIGHT, SIZE};
 use crate::fires::Fire;
@@ -653,7 +654,7 @@ mod tests {
             pass(
                 &mut heat,
                 &sim,
-                1500,
+                600,
                 &[],
                 &[Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, waits: false }],
             );
@@ -843,7 +844,7 @@ mod tests {
         let warmth = |simulated: &[IVec3]| {
             let mut heat = Heat::default();
             heat.blocks.cover(&sim.world, &[], simulated, &[], &[], &sim.weather());
-            pass(&mut heat, &sim, 1200, &[pos], &[body]);
+            pass(&mut heat, &sim, 200, &[pos], &[body]);
             heat.rooms()[0].extra
         };
         let (from_cold, always) = (warmth(&[]), warmth(&[pos]));

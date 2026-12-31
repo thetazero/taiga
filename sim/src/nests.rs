@@ -5,6 +5,9 @@
 //!
 //! A bird that finds no place for a nest, as where snow lies, lays no egg.
 //!
+//! Chicks live in the nest until they can fly, and their mother feeds them there: see `young`. So do those that are there as
+//! land loads. Only those of tame geese walk after her, and have beds.
+//!
 //! A wild egg counts as a bird from when it's laid. On land that isn't loaded there are no eggs, only numbers of birds: see
 //! `populations`. Only those of tame geese aren't part of that, and wait there until it's loaded.
 //!
@@ -13,7 +16,7 @@
 //! The block of a nest isn't saved: it's put there again.
 
 use crate::FLAT_SIDES;
-use crate::animals::{Animal, Animals, Kind, RESTLESS};
+use crate::animals::{Animal, Animals, Kind, RESTLESS, TURNS_UP};
 use crate::chunk::SIZE;
 use crate::ecology::{Ecology, Newborn};
 use crate::hash::{HashMap, HashSet};
@@ -42,15 +45,13 @@ const KEEPS: f64 = 1.75 * DAY;
 const STAYS_WARM: f64 = 150.0;
 /// How warm a room has to be to do without, in degrees.
 const WARM: f32 = 20.0;
-/// How many days old chicks are that get to fly, and how long those that leave the nest at once are in it.
+/// How many days old chicks are that get to fly, and leave the nest.
 pub const FLEDGES: f32 = 1.5;
 /// Seconds between a bird's visits to its nest, and that it stays.
 const RETURNS: (f32, f32) = (40.0, 100.0);
 const SITS: (f32, f32) = (25.0, 60.0);
 /// The same until it's there to sleep.
 const TURNS_IN: f32 = 15.0;
-/// How fast a tame one walks to it, in blocks per second.
-const WALKS: f32 = 1.5;
 /// How far it flies to it, in blocks.
 const FARTHEST: f32 = 70.0;
 /// How far around where it laid the place for a nest is, in blocks, and how far from a bird on water.
@@ -70,6 +71,17 @@ pub(crate) const IN: f32 = 0.7;
 /// How close to its nest a dragon is to see to it, and how much higher or lower than where it lies that may be, in blocks.
 const BESIDE: f32 = 4.0;
 const UNEVEN: i32 = 3;
+
+/// How far from players a nest is to be.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Keeps {
+    /// Not right beside them.
+    Away,
+    /// The same, but if there's no other place, it may be.
+    AwayIfItCan,
+    /// So far that they don't see it appear.
+    Unseen,
+}
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Egg {
@@ -203,9 +215,9 @@ impl Kind {
         empty.plus(eggs.min(self.clutch()))
     }
 
-    /// Whether its chicks stay in the nest, and don't walk after their mother.
-    fn chicks_stay(self) -> bool {
-        matches!(self.nests(), Some(Site::Branch | Site::Treetop))
+    /// Whether it nests where its chicks can walk after it, if they have no nest any more.
+    fn nests_low(self) -> bool {
+        matches!(self.nests(), Some(Site::Ground | Site::Shore))
     }
 
     /// Whether one is a chick, which can't fly yet. Young dragons can.
@@ -219,6 +231,16 @@ impl Animal {
         self.kind.is_chick(&self.life)
     }
 
+    /// Whether it's a chick that lives in a nest, if it's still there.
+    fn is_nestling(&self) -> bool {
+        self.is_chick() && !self.life.tame
+    }
+
+    /// Whether it sits in the nest, where it only gets what its mother brings.
+    pub(crate) fn is_fed_in_nest(&self) -> bool {
+        self.in_nest && self.is_nestling()
+    }
+
     /// Whether it's where it has to be to see to its nest.
     fn is_at_nest(&self, p: IVec3) -> bool {
         match self.kind.nests() {
@@ -227,12 +249,25 @@ impl Animal {
         }
     }
 
+    /// Be in this nest from now on, as a chick.
+    pub(crate) fn settle_in(&mut self, nest: IVec3) {
+        self.pos = middle(nest);
+        (self.previous_pos, self.nest, self.in_nest) = (self.pos, Some(nest), true);
+    }
+
     /// Stay in a nest for a tick.
     fn nestle(&mut self) {
         (self.previous_pos, self.velocity) = (self.pos, Vec3::ZERO);
         (self.flight, self.airborne, self.fear, self.warned_of) = (None, 0.0, 0.0, None);
         self.since_hit += TICK;
         self.in_nest = true;
+    }
+}
+
+impl Animals {
+    /// The `Life::id` of each that has chicks. Those don't leave them.
+    pub(crate) fn with_chicks(&self) -> HashSet<u32> {
+        self.living().filter(|a| a.is_chick()).map(|a| a.life.mother).filter(|&id| id > 0).collect()
     }
 }
 
@@ -258,8 +293,8 @@ impl World {
         self.at(p).is_some_and(what)
     }
 
-    /// Whether a place is loaded, and all land this far around it has the snow it should have, or won't get it.
-    fn is_there_around(&self, at: Flat, reach: i32) -> bool {
+    /// Whether a place is loaded, and all chunks this far around it are like this.
+    fn is_all_around(&self, at: Flat, reach: i32, is_so: impl Fn(ChunkPos) -> bool) -> bool {
         let chunk = |p: Flat| ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32);
         if !self.chunks.is_loaded(&chunk(at)) {
             return false;
@@ -267,7 +302,12 @@ impl World {
         // No wider apart than chunks.
         let steps = reach / SIZE + 1;
         let ways = (-steps..=steps).flat_map(|x| (-steps..=steps).map(move |z| IVec2::new(x, z)));
-        ways.map(|way| at + way.as_vec2() * reach as f32 / steps as f32).all(|p| self.is_snowed_if_ever(chunk(p)))
+        ways.map(|way| at + way.as_vec2() * reach as f32 / steps as f32).all(|p| is_so(chunk(p)))
+    }
+
+    /// Whether a place is loaded, and all land this far around it has the snow it should have, or won't get it.
+    fn is_there_around(&self, at: Flat, reach: i32) -> bool {
+        self.is_all_around(at, reach, |pos| self.is_snowed_if_ever(pos))
     }
 
     /// A free place for a nest in a column, once that has the snow it should.
@@ -306,15 +346,14 @@ impl World {
         }
     }
 
-    /// A place for a bird's nest around here, away from `others` and from players, if there's any. If not, and it's `needed`,
-    /// it may be by a player.
+    /// A place for a bird's nest around here, away from `others`, and as far from players as it `keeps`, if there's any.
     pub(crate) fn place_for_nest(
         &self,
         kind: Kind,
         at: Flat,
         others: &[IVec3],
         players: &[Point],
-        needed: bool,
+        keeps: Keeps,
         random: &mut Random,
     ) -> Option<IVec3> {
         let site = kind.nests()?;
@@ -325,8 +364,9 @@ impl World {
             if others.iter().any(|o| middle(*o).distance(at) <= APART) {
                 return false;
             }
-            let is_away = players.iter().all(|p| at.distance(*p) > SHUNS_PLAYER);
-            if needed && !is_away {
+            let far = if keeps == Keeps::Unseen { TURNS_UP } else { SHUNS_PLAYER };
+            let is_away = players.iter().all(|p| at.distance(*p) > far);
+            if keeps == Keeps::AwayIfItCan && !is_away {
                 by_player.get_or_insert(*p);
             }
             is_away
@@ -411,18 +451,21 @@ impl Sim {
         self.leave_ready_eggs(&mut nests);
         self.settle_in_beds(&mut nests);
         self.adopt_nests(&mut nests);
-        let chicks = self.animals.all.iter().filter(|a| a.is_chick() && !a.is_dead());
-        let chicks: HashSet<_> = chicks.map(|a| a.life.mother).collect();
+        let chicks = self.animals.all.iter().filter(|a| a.is_nestling() && !a.is_dead());
+        let (in_nest, on_ground): (Vec<_>, Vec<_>) = chicks.partition(|a| a.in_nest);
+        let [in_nest, on_ground] =
+            [in_nest, on_ground].map(|all| all.iter().map(|a| a.life.mother).collect::<HashSet<_>>());
         // The first that each has.
         let nest_of: HashMap<_, _> = nests.iter().rev().filter(|n| n.mother > 0).map(|n| (n.mother, n)).collect();
         for bird in self.animals.all.iter_mut().filter(|a| a.kind.nests().is_some()) {
             let (id, chick) = (bird.life.id, bird.is_chick());
-            let has_chicks = id > 0 && chicks.contains(&id);
+            // An empty nest is nothing to those whose chicks walk.
+            let has_chicks = id > 0 && in_nest.contains(&id);
             let mother = if chick { bird.life.mother } else { id };
             let nest = nest_of.get(&mother).copied();
-            let busy = |n: &&Nest| !n.built || !n.eggs.is_empty() || (has_chicks && bird.kind.chicks_stay());
+            let busy = |n: &&Nest| !n.built || !n.eggs.is_empty() || has_chicks;
             bird.nest = nest.filter(|n| chick || busy(n)).and_then(|n| n.place);
-            bird.leads_chicks = has_chicks && !bird.kind.chicks_stay();
+            bird.leads_chicks = on_ground.contains(&id) && id > 0 && bird.kind.nests_low();
             if bird.kind.nests() == Some(Site::Lair) {
                 bird.nest = None;
                 // It may only have turned out now where it lies.
@@ -510,7 +553,7 @@ impl Sim {
         *may_look = false;
         let players = self.positions_up();
         let random = &mut self.animals.random;
-        let place = self.world.place_for_nest(nest.kind, nest.pos, others, &players, true, random);
+        let place = self.world.place_for_nest(nest.kind, nest.pos, others, &players, Keeps::AwayIfItCan, random);
         if let Some(p) = place {
             (nest.place, nest.pos) = (place, middle(p).xz());
         }
@@ -695,21 +738,51 @@ impl Sim {
             return false;
         }
         goose.asleep = false;
-        let wanted = goose.walk(&self.world, WALKS);
+        let wanted = goose.walk(&self.world, goose.heads_on(&self.world));
         goose.step(&self.world, wanted, goose.hops);
         true
     }
 
-    /// A chick sits in its nest, or is on the ground.
-    pub(crate) fn tick_chick(&mut self, chick: &mut Animal, threats: &[Creature]) {
-        let nest = chick.nest.filter(|p| self.world.is(*p, Block::holds_eggs) && middle(*p).distance(chick.pos) < IN);
-        if chick.kind.chicks_stay() && nest.is_some() {
-            chick.nestle();
-            chick.asleep = chick.kind.sleeps(self.hour(), chick.habit);
-            return;
+    /// A chick sits in its nest, if that's still there. Returns whether it does.
+    pub(crate) fn stays_in_nest(&self, chick: &mut Animal) -> bool {
+        let is_there = |p: IVec3| self.world.is(p, Block::holds_eggs) && middle(p).distance(chick.pos) < IN;
+        if !chick.is_nestling() || !chick.nest.is_some_and(is_there) {
+            return false;
         }
-        chick.flight = None;
-        self.tick_prey(chick, threats);
+        chick.nestle();
+        chick.asleep = chick.kind.sleeps(self.hour(), chick.habit);
+        true
+    }
+
+    /// Whether it can be told by now if there's a place for a nest around here: all of the land is there, with its snow.
+    /// At the edge of what's loaded, that's only once a player comes closer.
+    pub(crate) fn knows_nest_sites(&self, kind: Kind, at: Flat) -> bool {
+        self.world.is_all_around(at, reach(kind), |pos| self.world.is_snowed(pos))
+    }
+
+    /// Where a chick is that turns up here with its mother: in her nest, or in a new one if she has none here. `None` if
+    /// there's no place for that, or a player would see it appear.
+    pub(crate) fn nest_for_chick(&mut self, kind: Kind, mother: u32, at: Flat) -> Option<IVec3> {
+        let players = self.positions_up();
+        let is_unseen = |p: IVec3| players.iter().all(|player| player.distance(middle(p)) >= TURNS_UP);
+        let mut nests = std::mem::take(&mut self.animals.ecology.nests);
+        let others: Vec<_> = nests.iter().filter_map(|n| n.place).collect();
+        let is_here = |n: &Nest| n.place.is_some_and(|p| self.world.at(p).is_some());
+        let nest = if let Some(i) = nests.iter().position(|n| n.mother == mother && is_here(n)) {
+            Some(nests.remove(i))
+        } else {
+            nests.iter_mut().filter(|n| n.mother == mother).for_each(|n| n.mother = 0);
+            let random = &mut self.animals.random;
+            let place = self.world.place_for_nest(kind, at, &others, &players, Keeps::Unseen, random);
+            place.map(|p| Nest { built: true, ..Nest::at(kind, mother, p) })
+        };
+        // Its block has to be there at once, or the chick would walk off.
+        let nest = nest.and_then(|mut nest| self.tick_nest(&mut nest, &others, &mut false).then_some(nest));
+        let place =
+            nest.as_ref().and_then(|n| n.place).filter(|p| is_unseen(*p) && self.world.is(*p, Block::holds_eggs));
+        nests.extend(nest);
+        self.animals.ecology.nests = nests;
+        place
     }
 
     /// Where a dragon lives, given somewhere that it gets to from there.
@@ -764,6 +837,47 @@ mod tests {
                 let lying: Vec<_> = eggs.map(|d| (d.item, d.batch.count)).collect();
                 assert_eq!(lying, [(Item::Egg(egg), 3)], "{kind:?} {way}");
             }
+        }
+    }
+
+    #[test]
+    fn wild_chicks_of_all_birds_stay_in_their_nest_until_they_can_fly_or_it_is_gone() {
+        for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some_and(|site| site != Site::Lair)) {
+            let mut sim = made::sim(1, 1);
+            sim.world.prepare(0, 0);
+            let p = IVec3::Y * (made::GROUND + 20);
+            sim.world.set(p, kind.nest_with(0));
+            let mut chick = Animal::at(kind, Vec3::ZERO);
+            chick.settle_in(p);
+            chick.life = Life::born(1, false, None);
+            assert!(sim.stays_in_nest(&mut chick) && chick.is_fed_in_nest(), "{kind:?}");
+            let grown = Life { age: FLEDGES, ..chick.life };
+            let tame = Life { tame: true, ..chick.life };
+            for life in [grown, tame] {
+                let mut other = chick.clone();
+                other.life = life;
+                assert!(!sim.stays_in_nest(&mut other), "{kind:?}");
+            }
+            sim.world.set(p, Block::Air);
+            assert!(!sim.stays_in_nest(&mut chick), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_grouse_stays_with_chicks_on_the_ground_and_only_goes_to_a_nest_with_some_in_it() {
+        for (in_nest, leads) in [(true, false), (false, true)] {
+            let mut sim = made::sim(1, 1);
+            let mut both = [(); 2].map(|_| Animal::at(Kind::Grouse, Vec3::ZERO));
+            both[0].life.id = 1;
+            (both[1].life, both[1].in_nest) = (Life::born(1, false, None), in_nest);
+            sim.animals.all = both.into();
+            sim.world.prepare(0, 0);
+            let p = IVec3::Y * (made::GROUND + 20);
+            sim.world.set(p - IVec3::Y, Block::Planks);
+            sim.animals.ecology.nests = vec![Nest { built: true, ..Nest::at(Kind::Grouse, 1, p) }];
+            sim.tick_nests();
+            let mother = &sim.animals.all[0];
+            assert_eq!((mother.leads_chicks, mother.nest), (leads, in_nest.then_some(p)));
         }
     }
 
@@ -831,7 +945,7 @@ mod tests {
         world.set(p, Block::Air);
         let snowed: Vec<_> = world.chunks.loaded().copied().collect();
         let find = |world: &World, others: &[IVec3], players: &[Point]| {
-            world.place_for_nest(Kind::Grouse, middle(home).xz(), others, players, false, &mut Random(1))
+            world.place_for_nest(Kind::Grouse, middle(home).xz(), others, players, Keeps::Away, &mut Random(1))
         };
         assert_eq!(find(&world, &[], &[]), None, "its snow isn't there yet");
         world.caught_up.extend(snowed);
@@ -839,8 +953,19 @@ mod tests {
         assert_eq!(find(&world, &[p + IVec3::Z * 3], &[]), None, "it's by another");
         assert_eq!(find(&world, &[], &[middle(p) + Vec3::X * 5.0]), None, "a player is near");
         let near = [middle(p) + Vec3::X * 5.0];
-        let needed = world.place_for_nest(Kind::Grouse, middle(home).xz(), &[], &near, true, &mut Random(1));
+        let needed =
+            world.place_for_nest(Kind::Grouse, middle(home).xz(), &[], &near, Keeps::AwayIfItCan, &mut Random(1));
         assert_eq!(needed, Some(p), "eggs that are there take it anyway");
+        let seen = [middle(p) + Vec3::X * 15.0];
+        let unseen = |world: &World| {
+            world.place_for_nest(Kind::Grouse, middle(home).xz(), &[], &seen, Keeps::Unseen, &mut Random(1))
+        };
+        assert_eq!((find(&world, &[], &seen), unseen(&world)), (Some(p), None), "a player would see it appear");
+        let other = home + IVec3::new(-4, 0, 4);
+        world.set(other + IVec3::X, Block::Shrub);
+        world.set(other, Block::Air);
+        assert_eq!(unseen(&world), Some(other), "it looks on");
+        world.set(other, Block::of_snow(3));
         world.set(p, Block::of_snow(1));
         assert_eq!(find(&world, &[], &[]), None, "snow lies there");
     }

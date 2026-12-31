@@ -222,9 +222,9 @@ pub(crate) use taiga_matter::by_seed;
 pub use taiga_matter::food::CHEST_HOLDS;
 pub use taiga_matter::{
     Berry, Block, Bush, CANDLE, CLOTHES, COALS, Chunk, ChunkPos, Cure, DAY, EggOf, FADES, FLAT_SIDES, FUR_CLOTHES,
-    Flat, Group, Item, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Piece, Point,
-    RECIPES, Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash, item,
-    latitude, meat, metal, noise, places, point, ranks, torus, wood,
+    Flat, Group, Item, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Noodles, Piece,
+    Point, RECIPES, Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash, item,
+    latitude, meat, metal, noise, places, point, pots, ranks, torus, wood,
 };
 
 use crate::damage::Damage;
@@ -306,6 +306,8 @@ pub struct Sim {
     pub crops: Places<IVec3, Crop>,
     /// What's in the crates and on the racks that aren't empty.
     pub crates: Places<IVec3, food::Stored>,
+    /// How warm the water is in pots over fires, and in those that are still warm from one. In others, it's as warm as the air.
+    pub pots: Places<IVec3, f32>,
     /// The chests that aren't empty.
     pub chests: Places<IVec3, Chest>,
     /// What's on the tables and shelves that aren't empty.
@@ -520,6 +522,7 @@ impl Sim {
             torches: Places::default(),
             crops: Places::default(),
             crates: Places::default(),
+            pots: Places::default(),
             chests: Places::default(),
             tables: Places::default(),
             signs: Places::default(),

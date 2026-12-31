@@ -203,10 +203,15 @@ impl Audio {
         Self { output, composer, ..silent }
     }
 
-    /// Plays nothing, as when there's nothing to play it on, which is also what tests want.
+    /// Plays nothing, as when there's nothing to play it on.
     pub fn silent() -> Self {
+        Self::of(Library::new())
+    }
+
+    /// The same, with these sounds.
+    pub fn of(library: Library) -> Self {
         Self {
-            library: Library::new(),
+            library,
             listener: Listener::new(),
             waters: Waters::new(),
             until_water: 0,
@@ -836,7 +841,7 @@ mod tests {
     #[test]
     fn it_listens_anew_where_the_player_is_put() {
         let mut sim = taiga_sim::made::sim(1, 2);
-        let (mut listener, library) = (Listener::new(), Library::new());
+        let (mut listener, library) = (Listener::new(), Library::silent());
         for by in [0.0, 1.0, 20.0] {
             sim.player.pos += Vec3::X * by;
             listener.listen(&sim, &library, &Waters::new(), |_| {});
@@ -847,7 +852,7 @@ mod tests {
     #[test]
     fn it_works_without_a_device() {
         let sim = taiga_sim::made::sim(1, 2);
-        let mut audio = Audio::silent();
+        let mut audio = Audio::of(Library::silent());
         audio.play(&sim);
         audio.update(&sim, 1.0);
 
