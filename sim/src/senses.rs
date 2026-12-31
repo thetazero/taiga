@@ -4,7 +4,6 @@
 
 use crate::animals::{Animal, Kind};
 use crate::players::PlayerId;
-use crate::species::Food;
 use crate::{Item, Point, Sim, Someone};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -169,11 +168,6 @@ impl Animal {
         let is_after = hunted == Some(other.who);
         let noise = if is_after { other.noise.max(WALK_NOISE) } else { other.noise };
         self.notices(&Creature { noise, ..*other })
-    }
-
-    /// Whether players are prey to it. Tame ones never hunt them, and the young don't hunt.
-    pub(crate) fn hunts_players(&self) -> bool {
-        self.kind.eats(Food::Player) && !self.life.tame && !self.is_young()
     }
 
     /// Whom of `game` a predator goes for: the nearest that it notices within `far` blocks and gets at. If something only

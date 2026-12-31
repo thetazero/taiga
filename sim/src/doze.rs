@@ -5,10 +5,9 @@
 //! there again in each that has a `Job` that goes over all of them, and between ticks.
 
 use crate::animals::{Animal, Animals, Kind};
-use crate::ecology::would_hunt;
 use crate::players::Crowd;
 use crate::ranks::Sorts;
-use crate::{Sim, climate, jobs};
+use crate::{Sim, jobs};
 
 /// Animals this close to a player who sleeps go on as always, in blocks.
 const NEAR: f32 = 32.0;
@@ -19,9 +18,7 @@ impl Animal {
         // They may be out to get someone, or warm or cool what's around them.
         let is_wild = !self.life.is_kept() && !matches!(self.kind, Kind::IceDragon | Kind::FrostWalker);
         let is_busy = self.fear > 0.0 || self.flight.is_some();
-        let is_up = !self.hibernating && !self.is_tired(climate::hour(time));
-        let hunts = is_up && self.hunts_players() && would_hunt(self.kind, self.food, time);
-        far > NEAR && is_wild && !is_busy && !self.is_dead() && !hunts
+        far > NEAR && is_wild && !is_busy && !self.is_dead() && !self.is_after_players(time)
     }
 
     /// Whether it dozes when it would be out to eat. Then it isn't to get hungry.
