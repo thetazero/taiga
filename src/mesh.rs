@@ -2,7 +2,7 @@
 
 use crate::light::{self, ChunkLight, Level, Light, Lights, eighth};
 use crate::{crates, textures, turning};
-use glam::{IVec3, Quat, Vec3};
+use glam::{IVec3, Mat3, Quat, Vec3};
 use std::sync::Arc;
 use taiga_sim::Sim;
 use taiga_sim::block::{Bed, Torch};
@@ -13,7 +13,7 @@ use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
-use taiga_sim::shape::{self, CROSS, FirePart, Flap, Hung, MillPart, PIXEL, Part, Steps};
+use taiga_sim::shape::{self, CROSS, Flap, Hung, MillPart, PIXEL, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::{FULL, around_block, sixteenths};
@@ -729,16 +729,8 @@ fn add_bare(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: 
         let (middle, turn) = shape::sign_board(sign);
         let place = |p| base + middle + turn * p;
         let (board, face) = (shape::SIGN_BOARD, shape::SIGN_FACE);
-        add_box(&mut mesh.solid, -face, face, textures::sign_face(wood), light, place);
-        // Its frame: on both sides, and between those above and below.
-        for (min, max) in [
-            (-board, Vec3::new(-face.x, board.y, board.z)),
-            (Vec3::new(face.x, -board.y, -board.z), board),
-            (Vec3::new(-face.x, face.y, -board.z), Vec3::new(face.x, board.y, board.z)),
-            (Vec3::new(-face.x, -board.y, -board.z), Vec3::new(face.x, -face.y, board.z)),
-        ] {
-            add_box(&mut mesh.solid, min, max, textures::trim(wood), light, place);
-        }
+        add_box(&mut mesh.solid, -board, board, textures::trim(wood), light, place);
+        add_box(&mut mesh.solid, -face.with_z(0.0), face, textures::sign_face(wood), light, place);
         if let Some(post) = shape::sign_post(sign) {
             add_box(&mut mesh.solid, post.min, post.max, textures::trim(wood), light, |p| base + p);
         }
@@ -1220,32 +1212,45 @@ fn add_animal_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, blo
     }
 }
 
-/// A ring of stones, with logs in it. The flames are drawn by `flames.rs`.
+/// A ring of stones, with logs that lean together in it. The flames are drawn by `flames.rs`.
 fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let light = plain_light(blocks, p);
     let at = origin + p;
-    let base = at.as_vec3();
+    let middle = at.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    let (stone, bark) = (textures::layer(Block::Stone, 0), textures::layer(Block::SpruceLog, 0));
     let ash = match block {
         Block::Campfire => textures::CHAR,
         Block::DyingCoals => textures::COALS,
         _ => textures::EMBERS,
     };
-    let burnt = match block {
-        Block::Coals => textures::COALS,
-        _ if block.has_flames() => textures::EMBERS,
-        _ => textures::CHAR,
+    let mut bed = |wide: f32, high: f32, turn: f32| {
+        let turn = Mat3::from_rotation_y(turn);
+        let (min, max) = (Vec3::new(-wide, high / 4.0, -wide), Vec3::new(wide, high, wide));
+        add_box(&mut mesh.solid, min, max, ash, light, |p| middle + turn * p);
     };
-    for (i, (kind, part)) in shape::fire_parts(at).into_iter().enumerate() {
-        let (layer, light) = match kind {
-            FirePart::Ash => (ash, light),
-            FirePart::Stone => {
-                let shade = 0.5 + 0.3 * taiga_sim::noise::place_hash01(0xCA80 + i as u32, at.x, at.z);
-                (textures::layer(Block::Stone, 0), light.times(shade))
-            }
-            FirePart::Bark => (textures::layer(Block::SpruceLog, 0), light),
-            FirePart::Burnt => (burnt, light),
+    bed(0.27, 0.03, 0.4);
+    bed(0.16, 0.08, 1.1);
+    for (i, piece) in shape::fire_pieces(at).iter().enumerate() {
+        let mut add = |from: f32, to: f32, wide: f32, layer: u16, lit: Lit| {
+            let half = piece.half_width * wide;
+            let (min, max) = (Vec3::Y * from - half, Vec3::Y * to + half);
+            add_box(&mut mesh.solid, min, max, layer, lit, |p| middle + piece.place + piece.turn * p);
         };
-        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+        let between = |seed, from, to| shape::fire_random(at, piece.seed + seed, from, to);
+        if !piece.is_log {
+            add(piece.from, piece.to, 1.0, stone, light.times(between(5, 0.5, 0.8)));
+        } else {
+            // The upper end is burnt. Even once it's out, or the wood would be whole again.
+            let burnt = piece.to * between(4, 0.35, 0.5);
+            add(piece.from, burnt, 1.0, bark, light);
+            let end = match block {
+                _ if i % 2 == 1 => textures::CHAR,
+                Block::Coals => textures::COALS,
+                _ if block.has_flames() => textures::EMBERS,
+                _ => textures::CHAR,
+            };
+            add(burnt, piece.to, 0.9, end, light);
+        }
     }
 }
 
@@ -1971,7 +1976,8 @@ mod tests {
     /// What isn't on the grid of pixels. Only plants that are drawn as an X, what turns, and water, which slopes, may stay here.
     fn is_off_grid(block: Block) -> bool {
         let is_x = (block.is_plant() && !block.is_litter() && !is_boxy_plant(block)) || block == Block::Web;
-        is_x || block.turner().is_some() || block.is_water()
+        let is_to_do = block.is_sign() || block.is_campfire();
+        is_x || block.turner().is_some() || block.is_water() || is_to_do
     }
 
     #[test]

@@ -9,8 +9,8 @@ use crate::rails::{RAIL, Route, Track};
 use crate::signs::Sign;
 use crate::torches::TorchKind;
 use crate::{Berry, Block, Bush};
-use glam::{IVec3, Mat3, Vec3, Vec3Swizzles};
-use std::f32::consts::FRAC_PI_2;
+use glam::{IVec3, Mat3, Vec3};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// A box, from corner to corner. From the corner of its cell, unless it says otherwise.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -135,7 +135,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if let Some(count) = block.cones() => cones(count, at),
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
-        _ if block.is_campfire() => campfire(),
+        _ if block.is_campfire() => campfire(at),
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
         Block::Rug => rug(next),
         _ if block.is_animal_bed() => {
@@ -751,25 +751,40 @@ fn chair(back: IVec3) -> Vec<Part> {
 }
 
 /// Half of how big the board of a sign is: across, up and thick.
-pub const SIGN_BOARD: Vec3 = Vec3::new(8.0 * PIXEL, 5.0 * PIXEL, PIXEL);
-/// The same for what's written on, inside of its frame.
-pub const SIGN_FACE: Vec3 = Vec3::new(7.0 * PIXEL, 4.0 * PIXEL, PIXEL);
+pub const SIGN_BOARD: Vec3 = Vec3::new(0.46, 0.25, 0.04);
+/// The same for what's written on, inside of its frame. That's thicker, so that its front sticks out a bit.
+pub const SIGN_FACE: Vec3 = Vec3::new(0.435, 0.225, 0.05);
+/// Half of how thick its post is.
+const SIGN_POST: f32 = 0.05;
+/// How many boxes a board that's turned is pointed at as.
+const SIGN_PIECES: usize = 8;
 
 /// The middle of the board of a sign, from the corner of its cell, and how it's turned: its front is along z.
 pub fn sign_board(sign: Sign) -> (Vec3, Mat3) {
-    let middle = sign.on.map_or(Vec3::new(0.5, 11.0 * PIXEL, 0.5), |on| out_from(on, SIGN_BOARD.z, 0.5, 0.0));
+    // Neither is level with snow around it, which would flicker.
+    let middle = sign.on.map_or(Vec3::new(0.5, 0.72, 0.5), |on| out_from(on, 0.02 + SIGN_BOARD.z, 0.52, 0.0));
     (middle, Mat3::from_rotation_y(-sign.angle()))
 }
 
 /// What a sign stands on, unless it's on a wall.
 pub fn sign_post(sign: Sign) -> Option<Part> {
-    sign.on.is_none().then(|| Part::pixels([7.0, 0.0, 7.0], [9.0, 6.0, 9.0]))
+    let top = sign_board(sign).0.y - SIGN_BOARD.y;
+    let (min, max) = (0.5 - SIGN_POST, 0.5 + SIGN_POST);
+    sign.on.is_none().then(|| Part::new(Vec3::new(min, 0.0, min), Vec3::new(max, top, max)))
 }
 
 fn sign(sign: Sign) -> Vec<Part> {
     let (middle, turn) = sign_board(sign);
-    let reach = (turn * SIGN_BOARD).abs();
-    std::iter::once(Part::new(middle - reach, middle + reach)).chain(sign_post(sign)).collect()
+    let [along, front] = [turn.x_axis, turn.z_axis].map(Vec3::abs);
+    let is_straight = along.x.min(along.z) < 0.01;
+    let pieces = if is_straight { 1 } else { SIGN_PIECES };
+    let half = SIGN_BOARD.x / pieces as f32;
+    let reach = along * half + front * SIGN_BOARD.z + Vec3::Y * SIGN_BOARD.y;
+    let board = (0..pieces).map(|i| {
+        let at = middle + turn.x_axis * ((2 * i + 1) as f32 * half - SIGN_BOARD.x);
+        Part::new(at - reach, at + reach)
+    });
+    board.chain(sign_post(sign)).collect()
 }
 
 /// How high the top of a table is.
@@ -1303,69 +1318,94 @@ impl Flap {
     }
 }
 
-/// What a part of a campfire is.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum FirePart {
-    Ash,
-    Stone,
-    /// The ends of logs, and the rest of them, which is burnt.
-    Bark,
-    Burnt,
+/// A stone or a log of a campfire: a box that's turned, and then moved.
+pub struct FirePiece {
+    pub is_log: bool,
+    pub half_width: Vec3,
+    /// How far up it goes before it's turned.
+    pub from: f32,
+    pub to: f32,
+    pub turn: Mat3,
+    /// From the middle of the cell's bottom.
+    pub place: Vec3,
+    /// For anything else that's random about it: 4 and up for a log, 5 and up for a stone.
+    pub seed: u32,
 }
 
-/// A ring of stones, with ash and logs that lie across each other in it.
-pub fn fire_parts(at: IVec3) -> Vec<(FirePart, Part)> {
-    // From the corner of each stone to the other, seen from above.
-    const STONES: [[f32; 4]; 12] = [
-        [5.0, 1.0, 8.0, 3.0],
-        [8.0, 1.0, 11.0, 3.0],
-        [11.0, 3.0, 13.0, 5.0],
-        [13.0, 5.0, 15.0, 8.0],
-        [13.0, 8.0, 15.0, 11.0],
-        [11.0, 11.0, 13.0, 13.0],
-        [8.0, 13.0, 11.0, 15.0],
-        [5.0, 13.0, 8.0, 15.0],
-        [3.0, 11.0, 5.0, 13.0],
-        [1.0, 8.0, 3.0, 11.0],
-        [1.0, 5.0, 3.0, 8.0],
-        [3.0, 3.0, 5.0, 5.0],
-    ];
-    let stones = STONES.into_iter().enumerate().map(|(i, [x, z, to_x, to_z])| {
-        // At least one is as high as the ring is.
-        let high = if i == 0 { FIRE_RING } else { FIRE_RING - pick(0xCA00 + i as u32, at, 2) };
-        (FirePart::Stone, Part::pixels([x, 0.0, z], [to_x, high, to_z]))
-    });
-    let ash = round([3.0, 0.0, 3.0], [13.0, 1.0, 13.0], [(2.0, 2.0); 2]);
-    // Whether each lies along x, how far across it is and how high, and where it starts.
-    let logs = [
-        (true, 5.0, 1.0, 4.0),
-        (true, 9.0, 1.0, 4.0),
-        (false, 5.0, 3.0, 4.0),
-        (false, 9.0, 3.0, 4.0),
-        (true, 7.0, 5.0, 5.0),
-    ];
-    let logs = logs.into_iter().flat_map(|(along_x, across, up, start)| {
-        let end = 16.0 - start;
-        [
-            (FirePart::Bark, start, start + 2.0),
-            (FirePart::Burnt, start + 2.0, end - 2.0),
-            (FirePart::Bark, end - 2.0, end),
-        ]
-        .map(|(kind, from, to)| {
-            let (min, max) = (Vec3::new(from, up, across), Vec3::new(to, up + 2.0, across + 2.0));
-            let turned = |p: Vec3| if along_x { p } else { p.zyx() }.to_array();
-            (kind, Part::pixels(turned(min), turned(max)))
-        })
-    });
-    ash.map(|part| (FirePart::Ash, part)).into_iter().chain(stones).chain(logs).collect()
+/// Something random about a campfire.
+pub fn fire_random(at: IVec3, seed: u32, from: f32, to: f32) -> f32 {
+    from + (to - from) * place_hash01(seed, at.x, at.z)
 }
 
-/// How high the ring of stones is, in pixels.
-const FIRE_RING: f32 = 3.0;
+/// A ring of stones, with logs that lean together in it.
+pub fn fire_pieces(at: IVec3) -> Vec<FirePiece> {
+    const STONES: u32 = 10;
+    const LOGS: u32 = 6;
+    let between = |seed: u32, from: f32, to: f32| fire_random(at, seed, from, to);
+    let stones = (0..STONES).map(|i| {
+        let seed = 0xCA00 + i * 8;
+        let turn = Mat3::from_rotation_y((i as f32 + between(seed, -0.15, 0.15)) / STONES as f32 * TAU);
+        // Not as high as a layer of snow, which would flicker.
+        let half =
+            Vec3::new(between(seed + 1, 0.075, 0.11), between(seed + 2, 0.0695, 0.1), between(seed + 3, 0.06, 0.08));
+        FirePiece {
+            is_log: false,
+            half_width: half.with_y(0.0),
+            from: -half.y,
+            to: half.y,
+            turn: turn * Mat3::from_rotation_y(between(seed + 4, -0.25, 0.25)),
+            // Those next to each other aren't as deep in the ground.
+            place: turn * Vec3::new(0.0, half.y - 0.01 + 0.002 * (i % 2) as f32, 0.385),
+            seed,
+        }
+    });
+    let logs = (0..LOGS).map(|i| {
+        let seed = 0xCB00 + i * 8;
+        let around = Mat3::from_rotation_y((i as f32 + between(seed, -0.2, 0.2)) / LOGS as f32 * TAU);
+        let wide = between(seed + 2, 0.038, 0.052);
+        FirePiece {
+            is_log: true,
+            half_width: Vec3::new(wide, 0.0, wide),
+            from: 0.0,
+            to: between(seed + 3, 0.46, 0.58),
+            // They pass each other at the top.
+            turn: around * Mat3::from_rotation_z(between(seed + 1, 0.12, 0.25)) * Mat3::from_rotation_x(-0.72),
+            place: around * Vec3::new(0.0, 0.03, 0.33),
+            seed,
+        }
+    });
+    stones.chain(logs).collect()
+}
 
 /// The ring, and what sticks out of it.
-fn campfire() -> Vec<Part> {
-    vec![Part::pixels([1.0, 0.0, 1.0], [15.0, FIRE_RING, 15.0]), Part::pixels([4.0, FIRE_RING, 4.0], [12.0, 7.0, 12.0])]
+fn campfire(at: IVec3) -> Vec<Part> {
+    let pieces = fire_pieces(at);
+    let corners = |piece: &FirePiece| -> Vec<Vec3> {
+        let corner = |i: usize| {
+            let side = |bit: usize| if i & bit > 0 { 1.0 } else { -1.0 };
+            let y = if i & 4 > 0 { piece.to } else { piece.from };
+            let p = piece.half_width * Vec3::new(side(1), 0.0, side(2)) + Vec3::Y * y;
+            Vec3::new(0.5, 0.0, 0.5) + piece.place + piece.turn * p
+        };
+        (0..8).map(corner).collect()
+    };
+    let bounds = |points: &[Vec3]| {
+        let of = |from: Vec3, f: fn(Vec3, Vec3) -> Vec3| points.iter().copied().fold(from, f);
+        Part::new(of(Vec3::MAX, Vec3::min), of(Vec3::MIN, Vec3::max))
+    };
+    let stones: Vec<_> = pieces.iter().filter(|p| !p.is_log).flat_map(corners).collect();
+    let mut ring = bounds(&stones);
+    ring.min.y = 0.0;
+    // The edges of the logs, from where they leave the ring.
+    let logs = pieces.iter().filter(|p| p.is_log).map(corners);
+    let above: Vec<_> = logs
+        .flat_map(|c| (0..4).map(move |i| (c[i], c[i + 4])))
+        .filter(|(_, top)| top.y > ring.max.y)
+        .flat_map(|(foot, top)| [foot.lerp(top, (ring.max.y - foot.y) / (top.y - foot.y)), top])
+        .collect();
+    let mut pile = bounds(&above);
+    pile.min.y = ring.max.y;
+    vec![ring, pile]
 }
 
 #[cfg(test)]
