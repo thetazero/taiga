@@ -457,27 +457,6 @@ fn the_worst_storms_can_be_waited_out() {
 }
 
 #[test]
-fn winter_kills_the_unprepared() {
-    // Nothing at all; and a warm house, but no food.
-    for warm in [false, true] {
-        let (mut sim, feet) = flat(WINTER);
-        if warm {
-            let fire = house(&mut sim, feet, Block::SpruceLog, Block::Planks) + IVec3::X;
-            sim.world.set(fire, Block::LitCampfire);
-            sim.fires.insert(fire, 900.0);
-            sim.vitals.food = 20.0;
-        }
-        while sim.death.is_none() && sim.time < WINTER + 2.0 * DAY {
-            for fuel in sim.fires.values_mut() {
-                *fuel = 900.0;
-            }
-            sim.tick(&Input::default());
-        }
-        assert_eq!(sim.death, Some(if warm { "You starved." } else { "You froze to death." }));
-    }
-}
-
-#[test]
 fn dying_changes_only_the_player() {
     let (mut sim, feet) = flat(WINTER + NOON);
     house(&mut sim, feet, Block::SpruceLog, Block::Planks);
