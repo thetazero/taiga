@@ -1,0 +1,8 @@
+# A cave in the mountains, with its mouth walled off with rocks, and a door.
+origin -1093,183,-1520
+replace -11,0,-4 -11,6,8 snow -> air
+replace -11,0,-5 -11,6,9 air -> stone
+fill -11,0,1 -11,1,1 air
+fill -13,0,1 -12,2,1 air
+door -11,0,1
+# Inside: -1112,183,-1519

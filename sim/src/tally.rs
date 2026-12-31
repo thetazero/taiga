@@ -14,7 +14,7 @@ pub enum Why {
     Arrived,
     Born,
     Hatched,
-    /// They were tame.
+    /// They were on the way to getting tame.
     Strayed,
     /// Their land isn't loaded anymore.
     Unloaded,
@@ -30,9 +30,7 @@ pub enum Why {
     Tamed,
     /// What becomes of eggs, which aren't among the animals until they've `Hatched`.
     Laid,
-    /// One that `Loaded` is still an egg.
-    Found,
-    /// Their land isn't loaded anymore, so they're numbers.
+    /// Their land isn't loaded anymore, so they're only numbers, by the calories in them.
     Counted,
     /// They got too cold.
     Spoiled,
@@ -41,7 +39,7 @@ pub enum Why {
 }
 
 impl Why {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 17] = [
         Self::Loaded,
         Self::Arrived,
         Self::Born,
@@ -56,7 +54,6 @@ impl Why {
         Self::Killed,
         Self::Tamed,
         Self::Laid,
-        Self::Found,
         Self::Counted,
         Self::Spoiled,
         Self::Taken,
@@ -70,7 +67,6 @@ impl Why {
             Self::Unloaded | Self::Left | Self::Tamed => (-1, 0),
             Self::Starved | Self::Aged | Self::Froze | Self::Eaten | Self::Killed => (-1, 0),
             Self::Laid => (0, 1),
-            Self::Found => (-1, 1),
             Self::Counted | Self::Spoiled | Self::Taken => (0, -1),
         }
     }

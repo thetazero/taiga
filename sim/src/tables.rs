@@ -322,6 +322,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::EggOf;
     use crate::torches::TorchKind;
 
     use crate::{CANDLE, LIT_CANDLE, LIT_TORCH, TALLOW_CANDLE, TORCH, made};
@@ -405,13 +406,16 @@ mod tests {
     fn things_fall_without_a_table_or_room_over_it() {
         for (at, block) in [(IVec3::ZERO, Block::Air), (IVec3::Y, Block::Planks)] {
             let (mut sim, p) = at_table(0);
-            assert!(sim.lay_on_table(p, 0, LIT_CANDLE, FRESH, 0) && sim.lay_on_table(p, 3, Item::Egg, FRESH, 0));
+            assert!(
+                sim.lay_on_table(p, 0, LIT_CANDLE, FRESH, 0)
+                    && sim.lay_on_table(p, 3, Item::Egg(EggOf::Goose), FRESH, 0)
+            );
             sim.world.set(p + at, block);
             sim.tick_tables(false);
             let mut items: Vec<_> = sim.drops.iter().map(|d| d.item.name()).collect();
             items.sort_unstable();
-            assert_eq!((items, sim.tables.len()), (vec!["candle", "egg"], 0));
-            assert!(!sim.lay_on_table(p, 0, Item::Egg, FRESH, 0));
+            assert_eq!((items, sim.tables.len()), (vec!["candle", "goose egg"], 0));
+            assert!(!sim.lay_on_table(p, 0, Item::Egg(EggOf::Goose), FRESH, 0));
         }
     }
 

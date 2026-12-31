@@ -34,6 +34,7 @@ use crate::land::Surveyed;
 use crate::overview::share;
 use crate::places::{PlaceSet, Places};
 use crate::plants::Growth;
+use crate::populations::NOW_HALF;
 use crate::ranks::Sorts;
 use crate::saplings;
 use crate::skies::{self, Skies};
@@ -317,9 +318,18 @@ fn slots(inventory: &Inventory) -> Slots {
     Slots { slots: filled.collect(), old: inventory.old_food().map(food).collect() }
 }
 
+fn egg(e: &crate::nests::Egg) -> Egg {
+    Egg { warmed: e.warmed, cold: e.cold, tame: e.tame, owner: e.owner.map(|p| p.0) }
+}
+
+fn unegg(e: &Egg) -> crate::nests::Egg {
+    crate::nests::Egg { warmed: e.warmed, cold: e.cold, tame: e.tame, owner: e.owner.map(PlayerId) }
+}
+
 fn life(life: young::Life) -> Life {
-    let young::Life { age, id, mother, tame, milk, shorn, saddled, hearts, rested } = life;
-    Life { age, id, mother, tame, milk, shorn, saddled, hearts, rested: Some(rested) }
+    let young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted } = life;
+    let owner = owner.map(|p| p.0);
+    Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested: Some(rested), stunted }
 }
 
 /// Nothing is left of those that were eaten.
@@ -504,7 +514,7 @@ impl Sim {
                     pos: n.pos.into(),
                     y: n.place.map(|p| p.y),
                     built: n.built,
-                    clutch: n.eggs.iter().map(|e| Egg { warmed: e.warmed, cold: e.cold, tame: e.tame }).collect(),
+                    clutch: n.eggs.iter().map(egg).collect(),
                 })
                 .collect(),
             hives: self
@@ -557,7 +567,7 @@ impl Sim {
         if everything {
             dirty.extend(self.world.chunks.in_memory());
         }
-        self.world.saving.extend(&dirty);
+        self.world.chunks.save(&dirty);
         let air = self.world.skies.kept_mut().map(|kept| kept.take_unsaved(everything)).unwrap_or_default();
         let cover = self.world.covering.as_mut().and_then(|covering| covering.take_unsaved(everything));
         let cover = cover.map(|(until, numbers)| SavedCover { until, numbers });
@@ -637,9 +647,10 @@ impl Sim {
     }
 
     fn load_life(&mut self, saved: &Life, kind: Kind, at: Flat) -> young::Life {
-        let Life { age, id, mother, tame, milk, shorn, saddled, hearts, rested } = *saved;
-        let rested = rested.unwrap_or_else(|| young::Life::rested(kind, at));
-        let life = young::Life { age, id, mother, tame, milk, shorn, saddled, hearts, rested };
+        let Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted } = *saved;
+        let owner = owner.map(PlayerId);
+        let rested = rested.unwrap_or_else(|| young::Life::rested_at(kind, at));
+        let life = young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
         life
@@ -819,15 +830,17 @@ impl Sim {
             let mut nest = crate::nests::Nest::new(kind, n.mother, n.pos.into());
             nest.place = n.y.map(|y| IVec3::new(n.pos.x.floor() as i32, y, n.pos.y.floor() as i32));
             nest.built = n.built;
-            let egg = |e: &Egg| crate::nests::Egg { warmed: e.warmed, cold: e.cold, tame: e.tame };
-            nest.eggs = n.clutch.iter().map(egg).collect();
+            nest.eggs = n.clutch.iter().map(unegg).collect();
             ecology.last_id = ecology.last_id.max(n.mother);
             ecology.nests.push(nest);
         }
         (ecology.time, ecology.has_dragons) = (state.ecology_time, state.all_dragons);
         self.populations.restore(state.numbers.clone());
         if state.numbers.as_ref().is_some_and(|numbers| !numbers.halved) {
-            self.halve_animals();
+            self.halve_animals(|kind| kind != Kind::IceDragon);
+        }
+        if state.numbers.as_ref().is_some_and(|numbers| !numbers.halved_small) {
+            self.halve_animals(|kind| NOW_HALF.contains(&kind));
         }
         // Those that were built aren't on anything.
         for h in state.hives.iter().filter(|h| h.side.length_squared() <= 1) {
@@ -1165,12 +1178,14 @@ mod tests {
             age: 30.0,
             id: 5,
             mother: 2,
-            tame: false,
+            tame: true,
+            owner: Some(1 << 100),
             milk: 0.0,
             shorn: 0.5,
             saddled: true,
             hearts: 2.5,
             rested: Some(1.5),
+            stunted: 3.5,
         };
         let state = State {
             version: VERSION,

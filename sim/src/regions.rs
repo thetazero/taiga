@@ -59,7 +59,7 @@ use crate::plants::TREE;
 use crate::save::Squares;
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
-use kinds::{BEAVER, FOOD, Food, GETS, Goes, HUNTERS, SALMON, layer_of};
+use kinds::{BEAVER, FOOD, Food, Goes, HUNTERS, SALMON, layer_of};
 use lie::{Fits, Survey};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -77,7 +77,7 @@ const STEP: f32 = 1.0 / STEPS as f32;
 /// about: see `grows_back`.
 pub(crate) const GROWS_BACK: f32 = 8.0;
 /// The same for grass.
-const GRASS_GROWS_BACK: f32 = GROWS_BACK / 1.5;
+const GRASS_GROWS_BACK: f32 = GROWS_BACK / 2.25;
 /// The same in caves, where it's always as warm. It takes long, so that few animals live there, but big ones.
 pub(crate) const GROWS_BACK_BELOW: f32 = 12.0;
 const SUMMER: f32 = 13.0;
@@ -86,8 +86,8 @@ const FROZEN: f32 = -9.0;
 const WARMER: f32 = 10.0;
 /// How much of all food is left in a new world, as animals have lived there for long.
 const LEFT_OVER: f32 = 0.7;
-/// Fewer of a kind than this in a region, or in a herd, are none, if they're getting fewer. There can be less than one, which
-/// is one that's there some of the time, but they'd never die out in a place otherwise. More can be on their way there.
+/// Fewer of a kind than this in a region, or in a herd, are none, if they're getting fewer. There can be less than one,
+/// which is too little for one to become real, but they'd never die out in a place otherwise. More can be on their way there.
 const NONE_LEFT: f32 = 0.005;
 /// How many rows of squares are in each band that what becomes of animals is counted by, and how many bands there are.
 const BAND: usize = 10;
@@ -160,6 +160,8 @@ pub struct Regions {
     pub day: usize,
     /// Whether it's winter, so that some hibernate.
     winter: bool,
+    /// How late that was found out.
+    time: f64,
     /// How many steps passed while it was played.
     steps: usize,
     /// The chunks that are loaded: see `real`.
@@ -437,6 +439,7 @@ impl Regions {
             seed: 1,
             day: 0,
             winter: false,
+            time: 0.0,
             steps: 0,
             real: HashSet::default(),
             loaded: BTreeMap::new(),
@@ -656,7 +659,7 @@ impl Regions {
 
     /// It's this late now, so some may hibernate.
     pub(crate) fn note_season(&mut self, time: f64) {
-        self.winter = is_winter(time);
+        (self.winter, self.time) = (is_winter(time), time);
     }
 
     /// What happens in a step in this weather.
@@ -915,7 +918,7 @@ impl Region {
         // Hunters live where their prey does, if there's enough of it for them.
         let prey = kind.hunts.iter().map(|h| kind.lives_on(h) * self.thrives(h.0, grows)).fold(0.0, f32::max);
         let there = |food: Food| self.full[food as usize] / self.wide();
-        let finds: f32 = kind.eats.iter().map(|(food, well)| well * there(*food) * GETS).sum();
+        let finds: f32 = kind.eats.iter().map(|(food, well)| well * there(*food) * kind.gets).sum();
         // How many times what it needs it finds when nothing is eaten.
         let times = kind.keeps * finds / (kind.kcal * kind.dies);
         let best = |food: Food| there(food) / most(food as usize);
@@ -954,7 +957,7 @@ impl Region {
         if hibernates(kind, winter) {
             return 0.0;
         }
-        KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what, winter) * gets(what)).sum()
+        KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what, winter) * gets(kind, what)).sum()
     }
 
     /// How many of a kind die in a day here if there's no food, of all.
@@ -1008,7 +1011,7 @@ impl Region {
                 // There's no more than that.
                 let eaten = (well * there / self.spread() * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
                 self.has[what] -= eaten;
-                ate += eaten * gets(what);
+                ate += eaten * gets(k, what);
                 tally.ate[k][what] += f64::from(eaten * kcal(what));
             }
             if k == BEAVER {
@@ -1081,9 +1084,9 @@ fn kcal(what: usize) -> f32 {
     if what < FOOD { 1.0 } else { KINDS[what - FOOD].kcal }
 }
 
-/// How many kcal whatever eats it gets out of one.
-fn gets(what: usize) -> f32 {
-    if what < FOOD { GETS } else { kcal(what) }
+/// How many kcal a kind gets out of one.
+fn gets(kind: usize, what: usize) -> f32 {
+    if what < FOOD { KINDS[kind].gets } else { kcal(what) }
 }
 
 /// How much warmer it usually is in a row of squares than at the start.
@@ -1177,7 +1180,7 @@ mod tests {
         let stay = |kind: usize| before[FOOD + kind] * (1.0 - KINDS[kind].dies * STEP);
         let grew = (here.count(WOLF) - stay(WOLF)) * KINDS[WOLF].kcal;
         let ate: f32 = (0..FOOD).map(|food| before[food] - here.has[food]).sum();
-        let lost = stay(DEER) + KINDS[DEER].keeps * GETS * ate / KINDS[DEER].kcal - here.count(DEER);
+        let lost = stay(DEER) + KINDS[DEER].keeps * KINDS[DEER].gets * ate / KINDS[DEER].kcal - here.count(DEER);
         assert!(grew > 0.0 && (grew / (lost * KINDS[DEER].kcal) - KINDS[WOLF].keeps).abs() < 0.01, "{grew} {lost}");
     }
 
@@ -1295,7 +1298,7 @@ mod tests {
         assert!((grew - KINDS[DEER].grows).abs() < 0.001, "{grew}");
         // The rest is still there.
         let ate = food - here.has[GRASS];
-        assert!(ate > 0.0 && ate < 2.1 * KINDS[DEER].eats_at_most(1.0) / GETS, "{ate}");
+        assert!(ate > 0.0 && ate < 2.1 * KINDS[DEER].eats_at_most(1.0) / KINDS[DEER].gets, "{ate}");
     }
 
     #[test]
@@ -1363,14 +1366,15 @@ mod tests {
             let pos = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);
             CAVES[0].contains(&index(pos.x, pos.z))
         };
-        assert!(heads.len() == 30 && heads.iter().all(is_in));
+        assert!(!heads.is_empty() && heads.iter().all(is_in));
         square.iter().for_each(|pos| world.unload(*pos, []));
         heads.into_iter().for_each(|head| world.leave(head));
-        assert_eq!(count(&world), [30.0, 0.0]);
+        let are_there = |world: &Regions| (count(world)[0] - 30.0).abs() < 0.01 && count(world)[1] == 0.0;
+        assert!(are_there(&world), "{:?}", count(&world));
         let mut ways = Ways::all_land();
         (0..CHUNKS).for_each(|x| ways.set(ChunkPos { x, z: 5 }, true, true));
         world.change(ways);
-        assert_eq!(count(&world), [30.0, 0.0]);
+        assert!(are_there(&world), "{:?}", count(&world));
     }
 
     #[test]

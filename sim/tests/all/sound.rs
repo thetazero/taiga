@@ -56,7 +56,8 @@ fn digging_and_placing() {
 
 #[test]
 fn wolves_and_fights() {
-    let (mut sim, feet) = flat(Block::Dirt);
+    // Nothing comes up on it.
+    let (mut sim, feet) = flat(Block::Clay);
     sim.time = 23.0 / 24.0 * DAY;
     sim.animals.all.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(0.5, 0.0, -13.5)));
     let mut bitten = 0;

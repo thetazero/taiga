@@ -8,7 +8,7 @@ use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_4, TAU};
 use taiga_sim::Block;
 use taiga_sim::driving::{COGS, Driven};
-use taiga_sim::shape::{self, MILL_WHEEL};
+use taiga_sim::shape::{self, MILL_WHEEL, MillPart};
 
 /// How far the cogs are from the axis, and half of how wide they are.
 const COGS_AT: f32 = 0.235;
@@ -65,12 +65,12 @@ fn lifted(angle: f32) -> f32 {
 fn add_bar(out: &mut Vec<Vertex>, way: f32, up: f32, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let [wood, boards] = [Block::SpruceLog, Block::Planks].map(|block| textures::layer(block, 0));
     let up = up + COG;
-    for (min, max, from, to, layer) in [
-        ([0.15, up], [0.3, up + 0.06], 0.37, 0.46, wood),
-        ([0.275, up - 0.02], [0.375, up + 0.33], 0.36, 0.47, boards),
-        ([-0.38, up + 0.29], [0.4, up + 0.36], 0.35, 0.48, wood),
-    ] {
-        let (min, max) = along(way, min, max, from, to);
+    // From the axis, and up from the cog, in pixels. Only how high it is isn't on the grid, as it moves.
+    for (min, max, layer) in
+        [([2.0, 0.0], [5.0, 1.0], wood), ([5.0, 0.0], [7.0, 5.0], boards), ([-6.0, 5.0], [7.0, 6.0], wood)]
+    {
+        let [min, max] = [min, max].map(|[x, y]| [x * shape::PIXEL, up + y * shape::PIXEL]);
+        let (min, max) = along(way, min, max, 0.5 - 2.0 * shape::PIXEL, 0.5);
         add_box(out, min, max, layer, lit, &place);
     }
 }
@@ -84,11 +84,11 @@ fn add_millstone(out: &mut Vec<Vertex>, side: IVec3, angle: f32, lit: Lit, middl
         let turn = Mat3::from_rotation_y(turn + angle);
         add_box(out, min, max, layer, lit, |p| middle + turn * (p - 0.5));
     };
-    let [_, _, a, b, post, _] = shape::mill(true)[..] else { return };
-    for (part, layer) in [(a, stone), (b, stone), (post, wood)] {
-        // Not on the same level at the bottom either.
-        let uneven = Vec3::Y * if part == b { UNEVEN } else { 0.0 };
-        add(out, 0.0, part.min + uneven, part.max, layer);
+    let parts = shape::mill(true).into_iter().filter(|(kind, _)| *kind != MillPart::Lower);
+    // All but the wheel, which is last.
+    let still = parts.clone().count() - 1;
+    for (kind, part) in parts.take(still) {
+        add(out, 0.0, part.min, part.max, if kind == MillPart::Upper { stone } else { wood });
     }
     let (radius, bottom, top) = MILL_WHEEL;
     let (inner, high) = (radius - 0.08, (bottom, top));

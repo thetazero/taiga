@@ -51,6 +51,7 @@ pub mod reeds;
 pub mod saplings;
 pub mod shade;
 pub mod shape;
+pub mod shields;
 pub mod signs;
 pub mod small;
 pub mod spun;
@@ -76,6 +77,7 @@ pub use item::{
 pub use meat::{Cure, Meat, Piece};
 pub use metal::{Metal, Tool};
 pub use milk::Vessel;
+pub use nests::EggOf;
 pub use point::{Flat, Point};
 
 use glam::IVec3;

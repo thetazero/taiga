@@ -8,7 +8,7 @@ use taiga_sim::character::{Dye, HairColor, Skin};
 use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
-use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Piece, Tool, Vessel};
+use taiga_sim::{Berry, Block, Cure, EggOf, Item, Meat, Metal, Piece, Tool, Vessel};
 
 pub const SIZE: usize = 16;
 
@@ -356,7 +356,7 @@ use Layer::*;
 const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * RUNNING.len() as u32;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools, armor and, but for steel, a nugget.
-const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 3) - 1) as u32;
+const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 4) - 1) as u32;
 pub const LAYER_COUNT: u32 = ICONS_FROM + ICONS.len() as u32;
 /// `corner` has 11 bits for them, and any GPU for desktops has room for as many.
 const _: () = assert!(LAYER_COUNT <= 1 << 11);
@@ -428,7 +428,8 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Slate => Slate,
         Block::Limestone => Limestone,
         Block::Gravel => Gravel,
-        Block::Dirt | Block::Mound | Block::LooseDirt => Dirt,
+        _ if let Some((ground, _)) = block.dug_out() => return self::layer(ground, up),
+        Block::Dirt => Dirt,
         Block::Grass => pick(GrassTop, GrassSide, Dirt),
         Block::Needles => pick(NeedlesTop, NeedlesSide, Dirt),
         Block::Moss => pick(MossTop, MossSide, Dirt),
@@ -861,7 +862,7 @@ pub fn icon(item: Item) -> u16 {
             let i = Item::meats().position(|m| m == item).expect("it's one of them");
             return (MEATS_FROM as usize + i) as u16;
         }
-        Item::Tool(..) | Item::Armor(_) | Item::Nugget(_) | Item::Ingot(_) => {
+        Item::Tool(..) | Item::Armor(_) | Item::RimmedShield(_) | Item::Nugget(_) | Item::Ingot(_) => {
             let i = Item::metals().position(|m| m == item).expect("it's one of them");
             return (METALS_FROM as usize + i) as u16;
         }
@@ -886,10 +887,10 @@ pub fn icon(item: Item) -> u16 {
         Item::FurCoat => FurCoatIcon,
         Item::FurTrousers => FurTrousersIcon,
         Item::FurBoots => FurBootsIcon,
-        Item::Egg => Egg,
-        Item::RoastEgg => RoastEgg,
-        Item::DragonEgg => DragonEgg,
-        Item::RoastDragonEgg => RoastDragonEgg,
+        Item::Egg(EggOf::Goose) => Egg,
+        Item::RoastEgg(EggOf::Goose) => RoastEgg,
+        Item::Egg(EggOf::Dragon) => DragonEgg,
+        Item::RoastEgg(EggOf::Dragon) => RoastDragonEgg,
         Item::Honey => Honey,
         Item::Feather => Feather,
         Item::Rotten => Rotten,
@@ -1048,6 +1049,23 @@ const ICONS: &[(Item, [&str; 8])] = &[
     // A sheaf of them.
     (Item::Reeds, [" m  m m ", " mM mM  ", "  tMtm  ", "  tott  ", "  EEEE  ", "  totM  ", " tMtto  ", " t ot t "]),
     (Item::Knife, KNIFE),
+    (Item::Egg(EggOf::Songbird), ["", "", "", "   WW   ", "  WSWS  ", "  SWSs  ", "   Ss   ", ""]),
+    (Item::RoastEgg(EggOf::Songbird), ["", "", "", "   tt   ", "  tHth  ", "  tthh  ", "   hh   ", ""]),
+    (Item::Egg(EggOf::Jay), ["", "", "   cc   ", "  cGct  ", "  cctG  ", "  Gctt  ", "   tt   ", ""]),
+    (Item::RoastEgg(EggOf::Jay), ["", "", "   tt   ", "  ttth  ", "  tHth  ", "  tthh  ", "   hh   ", ""]),
+    (Item::Egg(EggOf::Grouse), ["", "   tt   ", "  tBtt  ", "  tttB  ", " tBttth ", " ttthBh ", "  Bthh  ", ""]),
+    (Item::RoastEgg(EggOf::Grouse), ["", "   tt   ", "  tHtt  ", "  tttH  ", " tHttth ", " ttthHh ", "  Hthh  ", ""]),
+    (Item::Egg(EggOf::Owl), ["", "", "  WWWc  ", " WWWWWc ", " WWWWcc ", " WWWccc ", "  cccc  ", ""]),
+    (Item::RoastEgg(EggOf::Owl), ["", "", "  ttth  ", " tttHth ", " tHtthh ", " ttthhh ", "  hhhh  ", ""]),
+    (
+        Item::Egg(EggOf::Eagle),
+        ["   WW   ", "  WWtc  ", " WWWWWc ", " WtWWtc ", "WWWWWWcc", "WWtWWccc", " WWcctc ", "  cccc  "],
+    ),
+    (
+        Item::RoastEgg(EggOf::Eagle),
+        ["   tt   ", "  tttH  ", " ttHtth ", " tttttH ", "tHttttHh", "tttHtthh", " ttthhh ", "  hhhh  "],
+    ),
+    (Item::Shield, ["BBBBBBBB", "BMMbMMbB", "BMMbMMbB", "BMMBBMbB", "BMMBBMbB", "BMMbMMbB", " BMbMbB ", "  BBBB  "]),
     (
         Item::Block(Block::Antlers),
         ["t t  t t", "ttt  ttt", "tMt  tMt", "ttt  ttt", " tMttMt ", "  MccM  ", "   cc   ", ""],
@@ -1353,6 +1371,9 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Armor(_) => {
             ["SS    SS", "ASS  SSs", "AASSSSSs", " ASASSs ", " ASASSs ", " ssssss ", " ASSSSs ", "  ssss  "]
         }
+        Item::RimmedShield(_) => {
+            ["AAAAAAAS", "AMMbMMbS", "AMMbMMbS", "SMMASMbS", "SMMSsMbs", "SMMbMMbs", " SMbMbs ", "  SSss  "]
+        }
         Item::Ingot(_) => ["", "", "   AAAA ", "  AAAAAs", " AAAAAss", " SSSSSss", " SSSSSs ", ""],
         _ => ["", "", "   AS   ", "  ASSS  ", " SSSASs ", " SsSSSs ", "  sSss  ", ""],
     }
@@ -1371,7 +1392,12 @@ fn metal_colors(metal: Metal) -> [[u8; 3]; 3] {
 }
 
 fn metal_pixel(item: Item, x: i32, y: i32) -> [u8; 4] {
-    let (Item::Tool(_, metal) | Item::Armor(metal) | Item::Nugget(metal) | Item::Ingot(metal)) = item else {
+    let (Item::Tool(_, metal)
+    | Item::Armor(metal)
+    | Item::RimmedShield(metal)
+    | Item::Nugget(metal)
+    | Item::Ingot(metal)) = item
+    else {
         return [0; 4];
     };
     let letter = metal_sprite(item)[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');

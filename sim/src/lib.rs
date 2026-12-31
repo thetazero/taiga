@@ -24,7 +24,6 @@ mod carcasses;
 mod cave_life;
 pub mod census;
 mod chairs;
-pub mod changes;
 pub mod character;
 pub mod chat;
 pub mod chests;
@@ -73,6 +72,7 @@ pub mod inventory;
 mod jobs;
 pub mod kept;
 mod key;
+mod kicks;
 pub mod kills;
 pub mod ladders;
 pub mod land;
@@ -88,9 +88,11 @@ mod names;
 mod nearby;
 pub mod nests;
 pub(crate) mod net;
+mod newcomers;
 pub mod news;
 pub mod opening;
 mod overland;
+mod pace;
 mod paths;
 pub mod plants;
 pub mod player;
@@ -112,6 +114,7 @@ mod seats;
 mod senses;
 pub mod server;
 pub mod shape;
+mod shields;
 pub mod signs;
 mod skies;
 pub mod skis;
@@ -207,8 +210,8 @@ pub use taiga_climate::{Forced, Season, Weather};
 
 // The chunks, and what was there before anyone touched it. Making one is only for `ChunkManager`: see `taiga_chunks`.
 pub use taiga_chunks::{
-    areas, atlas, background, boulders, caves, coal, copper, craters, depths, generate, geothermal, iron, lairs, lakes,
-    mountains, overview, plan, rivers, rock, veins,
+    areas, atlas, background, boulders, caves, changes, coal, copper, craters, depths, generate, geothermal, iron,
+    lairs, lakes, mountains, overview, plan, rivers, rock, veins,
 };
 pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
 
@@ -217,10 +220,10 @@ pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
 pub(crate) use taiga_matter::by_seed;
 pub use taiga_matter::food::CHEST_HOLDS;
 pub use taiga_matter::{
-    Berry, Block, Bush, CANDLE, CLOTHES, COALS, Chunk, ChunkPos, Cure, DAY, FADES, FLAT_SIDES, FUR_CLOTHES, Flat,
-    Group, Item, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Piece, Point, RECIPES,
-    Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash, item, latitude, meat,
-    metal, noise, places, point, ranks, torus, wood,
+    Berry, Block, Bush, CANDLE, CLOTHES, COALS, Chunk, ChunkPos, Cure, DAY, EggOf, FADES, FLAT_SIDES, FUR_CLOTHES,
+    Flat, Group, Item, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Piece, Point,
+    RECIPES, Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash, item,
+    latitude, meat, metal, noise, places, point, ranks, torus, wood,
 };
 
 use crate::damage::Damage;
@@ -774,6 +777,7 @@ impl Sim {
         self.player.load = self.inventory.load();
         self.player.skis = self.inventory.wears(Item::Skis);
         self.player.picks = self.inventory.climbing_picks().map(faces::speed);
+        self.player.guards = self.is_guarding();
     }
 
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.

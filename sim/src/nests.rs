@@ -28,7 +28,7 @@ use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Flat, Point, Sim, TICK, World, dragons, tame};
+use crate::{Block, ChunkPos, DAY, Flat, Item, PlayerId, Point, Sim, TICK, World, dragons, tame};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// The most eggs in a nest.
@@ -78,11 +78,14 @@ pub struct Egg {
     pub cold: f64,
     /// Whether who laid it was tame, so that what hatches is.
     pub tame: bool,
+    /// Whose that one was, and what hatches is.
+    pub owner: Option<PlayerId>,
 }
 
 impl Egg {
-    pub(crate) fn of(tame: bool) -> Self {
-        Self { tame, ..Self::default() }
+    /// Of a tame one that belongs to this player.
+    pub(crate) fn tame(owner: Option<PlayerId>) -> Self {
+        Self { tame: true, owner, ..Self::default() }
     }
 
     /// One that has been warm for so many seconds.
@@ -207,7 +210,7 @@ impl Kind {
 
     /// Whether one is a chick, which can't fly yet. Young dragons can.
     pub(crate) fn is_chick(self, life: &Life) -> bool {
-        self.nests().is_some_and(|site| site != Site::Lair) && life.age < FLEDGES
+        self.nests().is_some_and(|site| site != Site::Lair) && life.grew_for() < FLEDGES
     }
 }
 
@@ -390,6 +393,8 @@ impl Sim {
 
     /// See to all nests, and which birds near players have one.
     pub(crate) fn tick_nests(&mut self) {
+        // Which eggs were in those that broke goes by whose nests they were.
+        self.drop_broken();
         for p in std::mem::take(&mut self.animals.ecology.old_nests) {
             if self.world.at(p).is_none_or(Block::holds_eggs) {
                 self.world.show_nest(p, None);
@@ -439,7 +444,7 @@ impl Sim {
     }
 
     /// Let geese leave eggs that only wait for a bed for the gosling: tame ones for a bed of their own, or they could never
-    /// sleep in it, and those that are wild again for good, or they could never go after their herd.
+    /// sleep in it, and wild ones for good, or they could never go after their herd.
     fn leave_ready_eggs(&self, nests: &mut [Nest]) {
         let waits = |n: &&mut Nest| n.mother > 0 && n.eggs.iter().any(|egg| egg.tame) && !n.needs_warmth();
         for nest in nests.iter_mut().filter(waits) {
@@ -512,8 +517,8 @@ impl Sim {
         Some(place.is_some())
     }
 
-    /// Give a nest without a place one. If there's none, its eggs, which were birds as long as they were only numbers, are
-    /// grown ones. Returns whether there still is a nest.
+    /// Give a nest without a place one: a dragon's, or one in a world from when those were laid first. If there's none, its
+    /// eggs are gone. Returns whether there still is a nest.
     fn settle_nest(&mut self, nest: &mut Nest, others: &[IVec3], may_look: &mut bool) -> bool {
         if nest.kind.nests() == Some(Site::Lair) {
             nest.place = self.place_in_lair(nest);
@@ -523,11 +528,7 @@ impl Sim {
         if self.find_place(nest, others, may_look) != Some(false) {
             return true;
         }
-        let birds = nest.birds();
-        self.populations.let_come(nest.kind, nest.pos, birds);
-        let tally = &mut self.animals.ecology.tally;
-        tally.note_some(nest.kind, Why::Hatched, birds);
-        tally.note_some(nest.kind, Why::Spoiled, nest.take_all() - birds);
+        self.animals.ecology.tally.note_some(nest.kind, Why::Taken, nest.take_all());
         false
     }
 
@@ -585,6 +586,22 @@ impl Sim {
             nest.shown = true;
         }
         true
+    }
+
+    /// What the eggs in a block here are, if there can be any in it: nests of all birds look the same.
+    pub(crate) fn egg_in(&self, p: IVec3, block: Block) -> Option<Item> {
+        let nest = self.animals.ecology.nests.iter().find(|n| n.place.is_some_and(|place| same(place, p)));
+        block.laid().map(|egg| nest.and_then(|n| n.kind.egg()).unwrap_or(egg))
+    }
+
+    /// What a block here gives when it breaks, with the eggs of whose nest it is.
+    pub(crate) fn with_its_eggs(&self, p: IVec3, block: Block, mut given: Vec<(Item, u32)>) -> Vec<(Item, u32)> {
+        let egg = self.egg_in(p, block);
+        given
+            .iter_mut()
+            .filter(|(item, _)| Some(*item) == block.laid())
+            .for_each(|(item, _)| *item = egg.unwrap_or(*item));
+        given
     }
 
     /// Take the eggs out of a nest, which stays. Returns how many, and how many feathers were around them: geese pluck
@@ -718,8 +735,52 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::EggOf;
     use crate::{Player, made};
     use std::sync::Arc;
+
+    #[test]
+    fn a_nest_gives_the_eggs_of_its_bird_whichever_way_it_breaks() {
+        for (kind, egg) in [(Kind::Jay, EggOf::Jay), (Kind::Chaffinch, EggOf::Songbird), (Kind::Eagle, EggOf::Eagle)] {
+            let ways: [fn(&mut Sim, IVec3); 3] = [
+                |sim, p| sim.break_block(p, sim.world.at(p).unwrap()),
+                |sim, p| sim.break_block(p - IVec3::Y, Block::Planks),
+                |sim, p| {
+                    sim.world.set(p, Block::Planks);
+                    sim.tick_nests();
+                },
+            ];
+            for (way, breaks) in ways.into_iter().enumerate() {
+                let mut sim = made::sim(1, 1);
+                sim.world.prepare(0, 0);
+                let p = IVec3::Y * (made::GROUND + 20);
+                sim.world.set(p - IVec3::Y, Block::Planks);
+                sim.world.set(p, kind.nest_with(3));
+                let mut nest = Nest::new(kind, 1, Flat::default());
+                (nest.place, nest.eggs) = (Some(p), vec![Egg::default(); 3]);
+                sim.animals.ecology.nests = vec![nest];
+                breaks(&mut sim, p);
+                let eggs = sim.drops.iter().filter(|d| matches!(d.item, Item::Egg(_)));
+                let lying: Vec<_> = eggs.map(|d| (d.item, d.batch.count)).collect();
+                assert_eq!(lying, [(Item::Egg(egg), 3)], "{kind:?} {way}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_nest_that_is_picked_gives_the_eggs_of_its_bird() {
+        let mut sim = made::sim(1, 1);
+        sim.world.prepare(0, 0);
+        sim.player.pitch = -1.5;
+        let p = sim.target().unwrap().pos;
+        sim.world.set(p, Kind::Eagle.nest_with(3));
+        let mut nest = Nest::new(Kind::Eagle, 1, Flat::default());
+        nest.place = Some(p);
+        sim.animals.ecology.nests = vec![nest];
+        [EggOf::Grouse, EggOf::Eagle].into_iter().for_each(|egg| _ = sim.inventory.add(Item::Egg(egg), 1));
+        sim.pick_block();
+        assert_eq!(sim.inventory.held(), Some(Item::Egg(EggOf::Eagle)));
+    }
 
     #[test]
     fn a_dragon_lays_one_egg_at_a_time_beside_it_in_the_snow() {
@@ -785,7 +846,7 @@ mod tests {
     }
 
     #[test]
-    fn eggs_on_land_that_loaded_are_birds_if_there_is_no_place_for_a_nest_once_all_of_it_is_there() {
+    fn eggs_from_older_worlds_without_a_place_are_gone_if_there_is_none_once_all_of_the_land_is_there() {
         let mut sim = made::sim(1, 2);
         let at = sim.player.pos.xz();
         let mut dead = Egg::default();
@@ -797,7 +858,8 @@ mod tests {
         sim.world.caught_up.extend(sim.world.chunks.loaded().copied());
         assert!(!sim.tick_nest(&mut nest, &[], &mut true) && nest.eggs.is_empty());
         let count = |why| sim.animals.ecology.tally.count(Kind::Grouse, why);
-        assert_eq!([Why::Hatched, Why::Spoiled, Why::Taken].map(count), [1, 1, 0]);
+        assert_eq!([Why::Hatched, Why::Spoiled, Why::Taken].map(count), [0, 0, 2]);
+        assert_eq!(sim.populations.waiting_for_room(Kind::Grouse).count(), 0, "no bird comes of them");
     }
 
     #[test]
@@ -871,7 +933,7 @@ mod tests {
     fn birds_that_doze_keep_their_eggs_warm_wherever_they_are() {
         let mut sim = made::sim(1, 2);
         let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 5;
-        let nest = Nest { place: Some(p), eggs: vec![Egg::of(false)], ..Nest::new(Kind::Goose, 1, middle(p).xz()) };
+        let nest = Nest { place: Some(p), eggs: vec![Egg::default()], ..Nest::new(Kind::Goose, 1, middle(p).xz()) };
         // Too cold without a bird.
         sim.time = 0.0;
         let mut goose = Animal::at(Kind::Goose, middle(p) + Vec3::X * 20.0);

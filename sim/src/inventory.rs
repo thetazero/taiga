@@ -377,9 +377,9 @@ impl Inventory {
         self.spoil_bait(temperature, dt);
     }
 
-    /// How old the food of a kind is, the oldest first.
+    /// How old the food of a kind is, the oldest first, if it goes bad.
     pub fn ages(&self, item: Item) -> &[Batch] {
-        self.food.get(&item).map_or(&[], Pile::batches)
+        self.food.get(&item).filter(|_| item.goes_bad()).map_or(&[], Pile::batches)
     }
 
     /// How bad the oldest of a food is, 0 to 1.
@@ -688,7 +688,7 @@ impl Inventory {
 
     /// Wear what's worn or held in a slot by this much. If that wears it out, it's gone, but for what remains of it, and another
     /// that's carried takes its place. Returns whether it did.
-    fn wear_in(&mut self, slot: usize, by: u32) -> bool {
+    pub(crate) fn wear_in(&mut self, slot: usize, by: u32) -> bool {
         let Some((item, durability)) = self.slots[slot].and_then(|s| Some((s.0, s.0.durability()?))) else {
             return false;
         };

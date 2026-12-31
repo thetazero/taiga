@@ -1,0 +1,7 @@
+# Walls and a door, and no roof.
+origin -1132,51,907
+clear-trees 0,0,8
+fill -4,0,-4 4,5,4 air
+walls -3,0,-3 3,2,3 pine log
+door 0,0,3
+# Inside: -1132,51,907

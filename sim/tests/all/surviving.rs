@@ -506,8 +506,9 @@ fn holes_let_out_heat() {
         assert_eq!(sim.heat.room().unwrap().holes.len(), holes.len());
         sim.heat.room().unwrap().temperature - sim.heat.here.outdoors
     };
-    let wall: Vec<_> = (0..6).map(|i| IVec3::new(-1, i % 2, i / 2)).collect();
-    let [none, one, all] = [0, 1, 6].map(|n| warmer(&wall[6 - n..]));
+    // With one more, it's no longer a room.
+    let wall: Vec<_> = (0..4).map(|i| IVec3::new(-1, i % 2, i / 2)).collect();
+    let [none, one, all] = [0, 1, 4].map(|n| warmer(&wall[..n]));
     println!("{none} {one} {all}");
     assert!(none > one && one > all, "{none} {one} {all}");
     assert!(one > 15.0 && all < 10.0, "{one} {all}");
@@ -602,10 +603,10 @@ fn holding_the_button_eats_until_full_without_waste() {
     };
     let mut sim = at_hour(12.0);
     sim.player.pitch = 1.5;
-    sim.vitals.food = 95.0;
+    sim.vitals.food = 93.0;
     sim.inventory.add(BERRIES, 25);
-    // Small things are eaten five at a time.
-    for (left, ticks) in [(25, 59), (20, 2), (20, 58), (15, 2), (15, 300)] {
+    // Small things are eaten several at a time.
+    for (left, ticks) in [(25, 59), (22, 2), (22, 58), (19, 2), (19, 300)] {
         eat(&mut sim, ticks);
         assert_eq!(sim.inventory.count(BERRIES), left, "they all take the same time");
     }
@@ -619,7 +620,7 @@ fn holding_the_button_eats_until_full_without_waste() {
     eat(&mut sim, 1);
     sim.inventory.select(0);
     eat(&mut sim, 200);
-    assert_eq!(sim.inventory.count(BERRIES), 15);
+    assert_eq!(sim.inventory.count(BERRIES), 19);
     // What comes to be in hand while the button is held for something else isn't eaten.
     let mut sim = at_hour(12.0);
     sim.player.pitch = 1.5;
@@ -632,7 +633,7 @@ fn holding_the_button_eats_until_full_without_waste() {
     sim.inventory.swap_hands();
     sim.tick(&Input::default());
     eat(&mut sim, 65);
-    assert!(sim.inventory.count(BERRIES) == 5 && sim.vitals.food > 21.0);
+    assert!(sim.inventory.count(BERRIES) == 7 && sim.vitals.food > 21.0);
 }
 
 #[test]

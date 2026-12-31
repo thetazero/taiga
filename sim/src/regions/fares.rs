@@ -15,7 +15,7 @@ use crate::hash::HashMap;
 /// How far off a region beside one's own is looked for, in chunks.
 const FAR: i32 = 2 * SIDE;
 
-/// How good some parts of regions are for each kind, and how much more of them there'd be in a day for each there is.
+/// How good some parts of regions are for each kind.
 #[derive(Default)]
 pub struct Fares {
     all: HashMap<Part, Fare>,
@@ -24,7 +24,6 @@ pub struct Fares {
 
 struct Fare {
     good: [f32; KINDS.len()],
-    feeds: [f32; KINDS.len()],
 }
 
 impl Fares {
@@ -54,7 +53,7 @@ impl Regions {
             let of = |rate: fn(&Region, usize, bool) -> f32| {
                 std::array::from_fn(|k| if region.suits(k) { rate(&region, k, self.winter) } else { 0.0 })
             };
-            (part, Fare { good: of(Region::good), feeds: of(Region::feeds) })
+            (part, Fare { good: of(Region::good) })
         };
         let parts = all.into_iter().flat_map(|i| [(i, false), (i, true)]).filter(|part| self.size_of(*part) > 0);
         Fares { all: parts.map(fare).collect(), borders: self.borders() }
@@ -64,16 +63,6 @@ impl Regions {
     fn part_here(&self, kind: usize, at: Flat) -> Option<Part> {
         let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
         Some(self.part_at(self.region_here(kind, at)?, pos))
-    }
-
-    /// How much more of a kind there'd be in a day where one is, for each there is: less than 0 if there's too little to eat.
-    pub(crate) fn grows(&self, fares: &Fares, kind: Kind, at: Flat) -> Option<f32> {
-        let kind = number(kind)?;
-        let part = self.part_here(kind, at)?;
-        // Animals on land that just loaded aren't read yet, and it's like the rest of its region, if there's any.
-        let like = if self.size_of((part.0, false)) > 0 { (part.0, false) } else { part };
-        let new = || self.part(like).feeds(kind, self.winter);
-        Some(fares.all.get(&part).map_or_else(new, |fare| fare.feeds[kind]))
     }
 
     /// Where one on loaded land goes that leaves for a better region in a step, if it does: as many do as in
@@ -163,12 +152,17 @@ mod tests {
         std::iter::repeat_n((Kind::Hare, here(), 1.0), count)
     }
 
+    /// How many more of a kind there'd be in a day on the loaded land, for each there is.
+    fn grows_here(world: &Regions, kind: usize) -> f32 {
+        world.part(world.part_here(kind, here()).unwrap()).feeds(kind, world.winter)
+    }
+
     #[test]
     fn real_ones_starve_where_the_food_is_gone_and_multiply_no_faster_than_numbers() {
         let grows = |left: f32| {
             let mut world = world(left);
             world.read_animals(hares(5));
-            world.grows(&world.fares(), Kind::Hare, here()).unwrap()
+            grows_here(&world, HARE)
         };
         assert!((grows(1.0) - KINDS[HARE].grows).abs() < 1e-6 && (grows(0.0) + KINDS[HARE].dies).abs() < 1e-6);
     }
@@ -192,19 +186,9 @@ mod tests {
         let mut world = world(1.0);
         let mut grows = |hares: usize| {
             world.read_animals(self::hares(hares).chain([(Kind::Wolf, here(), 1.0)]));
-            world.grows(&world.fares(), Kind::Wolf, here()).unwrap()
+            grows_here(&world, number(Kind::Wolf).unwrap())
         };
         assert!(grows(0) < 0.0 && grows(1000) > 0.0);
-    }
-
-    #[test]
-    fn hunters_find_the_prey_of_their_region_on_land_that_just_loaded() {
-        use super::super::kinds::{OWL, RAT};
-        let mut world = GOOD_LAND.clone();
-        world.all[0].set_count(RAT, 4000.0);
-        world.load(ChunkPos { x: 6, z: 6 }, |_| true);
-        let grows = world.grows(&Fares::default(), Kind::Owl, here()).unwrap();
-        assert!(grows > -KINDS[OWL].dies, "{grows}");
     }
 
     /// How many hares walk off loaded land in a day, and how many come, with so much food left on it and elsewhere.

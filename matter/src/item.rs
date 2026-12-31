@@ -3,6 +3,7 @@
 use crate::meat::{Cure, Meat, once_named};
 use crate::metal::{Metal, Tool};
 use crate::milk::Vessel;
+use crate::nests::{self, EggOf};
 use crate::wood::Wood;
 use crate::{Berry, Block};
 use Need::{Any, One};
@@ -34,6 +35,9 @@ pub enum Item {
     Tool(Tool, Metal),
     /// Worn over clothes.
     Armor(Metal),
+    /// Of wood, to hold up against hits: see `shields`.
+    Shield,
+    RimmedShield(Metal),
     /// Found, unless it's steel, and to be melted into an ingot.
     Nugget(Metal),
     Ingot(Metal),
@@ -119,10 +123,8 @@ pub enum Item {
     /// Worn instead of boots, to glide over snow: see `skis` in `sim`.
     Skis,
     /// Out of nests.
-    Egg,
-    RoastEgg,
-    DragonEgg,
-    RoastDragonEgg,
+    Egg(EggOf),
+    RoastEgg(EggOf),
     /// A comb of it, out of bees' nests.
     Honey,
     /// Heals whoever drinks it. It's only ever found.
@@ -171,6 +173,8 @@ impl Item {
             Item::Knife => "stone knife",
             Item::Tool(tool, metal) => metal.tool_name(tool),
             Item::Armor(metal) => metal.armor_name(),
+            Item::Shield => "wooden shield",
+            Item::RimmedShield(metal) => metal.shield_name(),
             Item::Nugget(metal) => metal.nugget_name(),
             Item::Ingot(metal) => metal.ingot_name(),
             Item::Charcoal => "charcoal",
@@ -234,10 +238,8 @@ impl Item {
             Item::FeltBoots => "felt boots",
             Item::MinersHelmet => "miner's helmet",
             Item::Skis => "skis",
-            Item::Egg => "egg",
-            Item::RoastEgg => "roast egg",
-            Item::DragonEgg => "dragon egg",
-            Item::RoastDragonEgg => "roast dragon egg",
+            Item::Egg(of) => of.name(false),
+            Item::RoastEgg(of) => of.name(true),
             Item::Honey => "honey",
             Item::WeakPotion => "weak health potion",
             Item::Wax => "wax",
@@ -276,6 +278,7 @@ impl Item {
             Item::Spear,
             Item::ToothSpear,
             Item::Knife,
+            Item::Shield,
             Item::Bow,
             Item::Arrow,
             Item::FishingRod,
@@ -331,10 +334,6 @@ impl Item {
             Item::FeltBoots,
             Item::MinersHelmet,
             Item::Skis,
-            Item::Egg,
-            Item::RoastEgg,
-            Item::DragonEgg,
-            Item::RoastDragonEgg,
             Item::Honey,
             Item::WeakPotion,
             Item::Wax,
@@ -353,6 +352,7 @@ impl Item {
         items
             .into_iter()
             .chain(Berry::ALL.into_iter().flat_map(|berry| [Item::Berries(berry), Item::DriedBerries(berry)]))
+            .chain(EggOf::ALL.into_iter().flat_map(|of| [Item::Egg(of), Item::RoastEgg(of)]))
             .chain(Vessel::ALL.into_iter().map(Item::Milk))
             .chain(Item::meats())
             .chain(Item::metals())
@@ -366,14 +366,17 @@ impl Item {
     pub fn named(name: &str) -> Option<Self> {
         // Blocks last: the mushroom that's carried is the food, not the block.
         let thing = Self::things().find(|i| i.name() == name);
-        thing.or_else(|| Block::named(name).map(Item::Block)).or_else(|| once_named(name))
+        thing
+            .or_else(|| Block::named(name).map(Item::Block))
+            .or_else(|| once_named(name))
+            .or_else(|| nests::once_named(name))
     }
 
     /// Whether it doesn't stack, as tools and clothes don't: each wears by itself.
     pub fn is_single(self) -> bool {
         let is_worn = matches!(self, Item::Skis | Item::MinersHelmet | Item::Armor(_));
         let is_other = is_worn || matches!(self, Item::Bow | Item::FishingRod | Item::Shears);
-        self.tool().is_some() || is_other || self.clothes().is_some()
+        self.tool().is_some() || self.is_shield() || is_other || self.clothes().is_some()
     }
 
     /// Which part of a set of clothes it is, if it's one, from 0 for the head to 3 for the feet.
@@ -405,7 +408,7 @@ impl Item {
         }
     }
 
-    /// How often it can be used before it's worn out, if it's a tool, a torch, a candle, armor or clothes.
+    /// How often it can be used before it's worn out, if it's a tool, a torch, a candle, armor, a shield or clothes.
     pub fn durability(self) -> Option<u32> {
         match self {
             // In arrows.
@@ -416,6 +419,7 @@ impl Item {
             Item::Shears => Some(40),
             // In tenths of damage.
             Item::Armor(_) => Some(self.armor_lasts()),
+            Item::Shield | Item::RimmedShield(_) => Some(self.shield_lasts()),
             // In seconds of gliding over snow.
             Item::Skis => Some(2400),
             // In seconds in the cold: 5 days.
@@ -439,17 +443,16 @@ impl Item {
     /// How many kcal a player gets from it.
     pub fn food(self) -> Option<f32> {
         match self {
-            Item::Berries(_) | Item::DriedBerries(_) | Item::Cone => Some(90.0),
+            Item::Berries(_) | Item::DriedBerries(_) => Some(180.0),
+            Item::Cone => Some(90.0),
             Item::Turnip => Some(420.0),
             Item::RoastTurnip => Some(840.0),
             Item::Cabbage | Item::Sauerkraut => Some(1080.0),
             Item::Mushroom | Item::SmokedMushroom | Item::DriedMushroom | Item::SaltedMushroom => Some(540.0),
             Item::Meat(meat, cure) => Some(meat.food(cure)),
             Item::Flatbread => Some(900.0),
-            Item::Egg => Some(300.0),
-            Item::RoastEgg => Some(720.0),
-            Item::DragonEgg => Some(2100.0),
-            Item::RoastDragonEgg => Some(4200.0),
+            Item::Egg(of) => Some(of.food(false)),
+            Item::RoastEgg(of) => Some(of.food(true)),
             Item::Honey => Some(1200.0),
             Item::Milk(vessel) => Some(vessel.feeds()),
             Item::Cheese => Some(900.0),
@@ -748,6 +751,19 @@ macro_rules! armor {
 
 const METAL_ARMOR: [Recipe; Metal::ALL.len()] = armor!(Copper Iron Steel Titanium Mystery);
 
+/// The shields with a rim of each metal.
+macro_rules! rimmed_shields {
+    ($($metal:ident)*) => {
+        [$(Recipe {
+            group: Group::Tools,
+            makes: (Item::RimmedShield(Metal::$metal), 1),
+            needs: &[(Any(&PLANKS), 4), (One(Item::Stick), 1), (One(Item::Ingot(Metal::$metal)), 2)],
+        }),*]
+    };
+}
+
+const RIMMED_SHIELDS: [Recipe; Metal::ALL.len()] = rimmed_shields!(Copper Iron Steel Titanium Mystery);
+
 pub const RECIPES: &[Recipe] = &{
     let parts = [
         PLANKS_FROM_LOGS,
@@ -757,6 +773,7 @@ pub const RECIPES: &[Recipe] = &{
         SIMPLE,
         METAL_TOOLS.as_flattened(),
         &METAL_ARMOR,
+        &RIMMED_SHIELDS,
     ];
     const COUNT: usize = PLANKS_FROM_LOGS.len()
         + WOODEN.as_flattened().len()
@@ -764,7 +781,8 @@ pub const RECIPES: &[Recipe] = &{
         + OF_SHINGLES.as_flattened().len()
         + SIMPLE.len()
         + METAL_TOOLS.as_flattened().len()
-        + METAL_ARMOR.len();
+        + METAL_ARMOR.len()
+        + RIMMED_SHIELDS.len();
     let mut all = [SIMPLE[0]; COUNT];
     let (mut i, mut part) = (0, 0);
     while part < parts.len() {
@@ -778,7 +796,7 @@ pub const RECIPES: &[Recipe] = &{
     all
 };
 
-/// All but planks and shingles, what comes in each kind of them, and the tools and armor of metal.
+/// All but planks and shingles, what comes in each kind of them, and the tools, armor and shields of metal.
 const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(Any(&PLANKS), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Fiber, 1), needs: &[(One(Item::Reeds), 1)] },
@@ -829,6 +847,11 @@ const SIMPLE: &[Recipe] = &[
         group: Group::Tools,
         makes: (Item::Knife, 1),
         needs: &[(One(Item::Stick), 1), (One(Item::Fiber), 1), (One(Item::Rock), 1)],
+    },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Shield, 1),
+        needs: &[(Any(&PLANKS), 4), (One(Item::Stick), 1), (One(Item::Fiber), 4)],
     },
     Recipe { group: Group::Tools, makes: (Item::Bow, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rawhide), 1)] },
     Recipe {

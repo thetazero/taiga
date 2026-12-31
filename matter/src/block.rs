@@ -276,9 +276,19 @@ blocks! {
     FertileDarkSoil = "fertilized dark earth",
     FrozenFertileSoil = "frozen fertilized soil",
     FrozenFertileDarkSoil = "frozen fertilized dark earth",
-    /// What animals dug out of a burrow: the heap, and what's strewn around it.
+    /// What animals dug out of a burrow: the heap, and what's strewn around it, of each kind of ground. See `Block::dug_out`.
     Mound = "mound of dirt",
     LooseDirt = "loose dirt",
+    DarkEarthMound = "mound of dark earth",
+    LooseDarkEarth = "loose dark earth",
+    SandMound = "mound of sand",
+    LooseSand = "loose sand",
+    MudMound = "mound of mud",
+    LooseMud = "loose mud",
+    ClayMound = "mound of clay",
+    LooseClay = "loose clay",
+    GravelMound = "mound of gravel",
+    LooseGravel = "loose gravel",
     /// Stages of growth, in order, and frozen: as many of each crop that's sown, in the order of `Sown::FIELD`.
     Barley1 = "sprouting barley",
     Barley2 = "young barley",
@@ -1344,7 +1354,8 @@ impl Block {
     }
 
     fn find_solid(self) -> bool {
-        !(matches!(self.in_spruce(), Block::Air | Block::Water | Block::ThinIce | Block::LooseDirt)
+        !(matches!(self.in_spruce(), Block::Air | Block::Water | Block::ThinIce)
+            || self.is_strewn()
             || self.is_opened()
             || self.is_campfire()
             || self.torch().is_some()
@@ -1398,9 +1409,8 @@ impl Block {
     /// `shape`.
     pub fn height(self) -> f32 {
         match self {
-            // Not level with snow around it, which would flicker.
-            _ if self.bed().is_some() => 0.53,
-            _ if self.is_low_ice() => f32::from(self.ice_layers().unwrap_or(8)) / 8.0 - 0.01,
+            _ if self.bed().is_some() => 9.0 / 16.0,
+            _ if self.is_low_ice() => f32::from(self.ice_layers().unwrap_or(8)) / 8.0,
             _ => self.snow().map_or(1.0, |(layers, _)| f32::from(layers) / 8.0),
         }
     }
@@ -1420,9 +1430,9 @@ impl Block {
             // Low enough to walk onto.
             None if self.is_low_slab() => 0.5,
             None if self.is_roots() => 0.5,
-            None if matches!(self, Block::Mound | Block::Stump | Block::Mill) => 0.5,
+            None if self.is_mound() || matches!(self, Block::Stump | Block::Mill) => 0.5,
             // Too high to walk onto without jumping.
-            None if self.bed().is_some() => 0.53,
+            None if self.bed().is_some() => self.height(),
             None if self.is_chair() => SEAT,
             None if self == Block::PaleLantern => 13.0 / 16.0,
             None if let Some((_, count)) = self.ingots() => crate::ingots::height(count),
@@ -1797,11 +1807,6 @@ impl Block {
     /// Whether it's what mushrooms grow on.
     pub fn is_forest_floor(self) -> bool {
         matches!(self, Block::Needles | Block::Moss | Block::Lichen)
-    }
-
-    /// Whether it's dirt from a burrow.
-    pub fn is_dug_out(self) -> bool {
-        matches!(self, Block::Mound | Block::LooseDirt)
     }
 
     /// Rocks, nuggets or sticks lying on the ground.

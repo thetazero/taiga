@@ -211,6 +211,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::DAY;
+    use crate::EggOf;
     use crate::nests::{Egg, Nest};
     use crate::{Item, made};
 
@@ -318,7 +319,7 @@ mod tests {
         let mut goose = tame(Kind::Goose, p);
         (goose.bed, goose.life.id) = (Some(p), 1);
         let nest = Nest::new(Kind::Goose, 1, paths::center(p).xz());
-        sim.animals.ecology.nests = vec![Nest { place: Some(p), built: true, eggs: vec![Egg::of(true); 2], ..nest }];
+        sim.animals.ecology.nests = vec![Nest { place: Some(p), built: true, eggs: vec![Egg::tame(None); 2], ..nest }];
         sim.animals.all = vec![goose];
         sim.ticks = 0;
         sim.tick_nests();
@@ -485,7 +486,7 @@ mod tests {
         sim.world.loosen(p);
         sim.drop_broken();
         let lying = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
-        assert_eq!([Item::Block(Block::SmallBed), Item::Egg].map(lying), [1, 2]);
+        assert_eq!([Item::Block(Block::SmallBed), Item::Egg(EggOf::Goose)].map(lying), [1, 2]);
         // Not in another that's put there at once.
         sim.world.set(p, Block::SmallBed);
         sim.tick_nests();

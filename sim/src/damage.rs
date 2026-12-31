@@ -1,7 +1,9 @@
 //! Whatever hurts someone, whoever they are: weapons, teeth, falling blocks, fire and so on find a `Victim`, and do it
 //! `Harm`. None of them has a rule of its own for whom it can hurt. Only cold and hunger work differently for each kind.
 
-use crate::animals::{Animal, Biter, KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_OWL, KILLED_BY_WOLVES, Kind, is_clear};
+use crate::animals::{
+    Animal, Biter, KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_MOOSE, KILLED_BY_OWL, KILLED_BY_WOLVES, Kind, is_clear,
+};
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::chat::{animal_died, called, with_killer};
 use crate::dragons::KILLED_BY_DRAGON;
@@ -52,7 +54,7 @@ pub(crate) enum By {
 }
 
 impl By {
-    fn who(&self) -> Option<Who> {
+    pub(crate) fn who(&self) -> Option<Who> {
         match self {
             Self::Accident(_) => None,
             Self::Player(id) => Some(Who::Player(*id)),
@@ -69,6 +71,7 @@ impl By {
             Self::Animal(biter) => match biter.kind {
                 Kind::Bear => KILLED_BY_BEAR,
                 Kind::Beetle => KILLED_BY_BEETLE,
+                Kind::Moose => KILLED_BY_MOOSE,
                 Kind::Eagle => KILLED_BY_EAGLE,
                 Kind::Owl => KILLED_BY_OWL,
                 Kind::CaveSpider => KILLED_BY_SPIDER,
@@ -88,6 +91,8 @@ pub(crate) struct Harm {
     pub by: By,
     /// Where it came from, which animals run from. None if that's nowhere.
     pub from: Option<Point>,
+    /// Which way it flew, if it did: whoever threw it may be elsewhere by the time that it hits.
+    pub flew: Option<Vec3>,
     /// How fast it shoves them, in blocks per second, if they aren't too heavy.
     pub push: Vec3,
 }
@@ -96,19 +101,30 @@ impl Harm {
     /// A weapon of a player, who's here, that hits this way.
     pub fn weapon(amount: f32, by: PlayerId, from: Point, direction: Vec3) -> Self {
         let push = direction.with_y(0.0).normalize_or_zero() * 5.0 + Vec3::Y * 3.0;
-        Self { damage: Damage::Physical, amount, by: By::Player(by), from: Some(from), push }
+        Self { damage: Damage::Physical, amount, by: By::Player(by), from: Some(from), flew: None, push }
     }
 
     /// Teeth hold on, so only other blows `push`, and only whom it fights: game isn't thrown out of its reach, whoever that is.
     pub fn bite(biter: Biter, push: Vec3) -> Self {
         let push = if biter.fights { push } else { Vec3::ZERO };
         let (amount, from) = (biter.hurts, Some(biter.at));
-        Self { damage: Damage::Physical, amount, by: By::Animal(biter), from, push }
+        Self { damage: Damage::Physical, amount, by: By::Animal(biter), from, flew: None, push }
     }
 
     /// What nobody did.
     pub fn accident(damage: Damage, amount: f32, death: &'static str, from: Option<Point>) -> Self {
-        Self { damage, amount, by: By::Accident(death), from, push: Vec3::ZERO }
+        Self { damage, amount, by: By::Accident(death), from, flew: None, push: Vec3::ZERO }
+    }
+
+    /// The same, but it flew there, this way.
+    pub fn flying(self, way: Vec3) -> Self {
+        Self { flew: Some(way), ..self }
+    }
+
+    /// Which way it comes from, for someone whose feet are there, as whoever hits them is known by their feet too. None if that's
+    /// nowhere.
+    pub fn comes_from(&self, feet: Point) -> Option<Vec3> {
+        self.flew.map(|way| -way).or_else(|| Some(self.from? - feet))
     }
 }
 
@@ -220,6 +236,11 @@ impl Sim {
         if self.vitals.health <= 0.0 {
             return;
         }
+        // It still shoves them.
+        if self.block(harm) {
+            self.player.velocity += harm.push;
+            return;
+        }
         self.damage_player(harm.damage, harm.amount, harm.by.death(Some(self.id)));
         if let By::Player(id) = harm.by
             && id != self.id
@@ -230,8 +251,8 @@ impl Sim {
             }
         }
         self.player.velocity += harm.push;
-        let sound = match harm.by {
-            By::Animal(_) => Sound::Bite,
+        let sound = match &harm.by {
+            By::Animal(biter) => biter.sound(),
             _ => Sound::Strike,
         };
         self.make_noise(sound, self.player.pos + Vec3::Y);
@@ -240,9 +261,10 @@ impl Sim {
     /// Hurt an animal that's alive.
     pub(crate) fn wound(&mut self, animal: &mut Animal, harm: &Harm) {
         animal.health -= harm.amount;
-        let (was_tame, was_kept) = (animal.life.tame, animal.life.is_kept());
+        let was_kept = animal.life.is_kept();
         if let Some(from) = harm.from {
             animal.blame(harm.by.who(), from);
+            animal.resent(harm);
         }
         if animal.is_dead() {
             if let By::Player(id) = harm.by {
@@ -257,14 +279,11 @@ impl Sim {
         if was_kept && !animal.life.is_kept() {
             self.animals.ecology.tally.note(animal.kind, Why::Strayed);
         }
-        if was_tame && !animal.life.tame {
-            self.shed_saddle(animal);
-        }
         animal.velocity += harm.push * budges(animal);
         let sound = match &harm.by {
             // Spiders don't mind it from each other, or each meal would rouse them.
             By::Animal(biter) if biter.kind == Kind::CaveSpider => Some(Sound::Eat),
-            By::Animal(_) => Some(Sound::Bite),
+            By::Animal(biter) => Some(biter.sound()),
             _ => (harm.damage == Damage::Physical).then_some(Sound::Strike),
         };
         let at = animal.middle();
@@ -273,7 +292,7 @@ impl Sim {
     }
 
     /// Count an animal that just died, and have everyone told, if it was tame. Of one that a player killed, only if it has a
-    /// name: it's wild from their first blow, and many are kept to be eaten.
+    /// name: many are kept to be eaten.
     pub(crate) fn note_death(&mut self, animal: &Animal, why: Why) {
         self.animals.ecology.tally.note_death(animal, why);
         let (death, killer) = match (why, &animal.died_of) {
@@ -284,7 +303,8 @@ impl Sim {
             _ => return,
         };
         let name = self.names.get(&animal.life.id).map(String::as_str);
-        if animal.life.tame || death == KILLED_BY_PLAYER && name.is_some() {
+        let is_told = if death == KILLED_BY_PLAYER { name.is_some() } else { true };
+        if animal.life.tame && is_told {
             self.to_say.push(animal_died(name, animal.kind, death, killer));
         }
     }

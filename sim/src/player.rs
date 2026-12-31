@@ -16,6 +16,8 @@ const CROUCHING: f32 = 0.12;
 pub(crate) const WALK_SPEED: f32 = 4.5;
 const RUN_SPEED: f32 = 7.0;
 const CROUCH_SPEED: f32 = 1.5;
+/// With a shield held up.
+const GUARD_SPEED: f32 = 2.0;
 const SWIM_SPEED: f32 = 1.5;
 /// How deep in water they have to be to swim, in blocks.
 const SWIMS: f32 = 0.4;
@@ -82,6 +84,8 @@ pub struct Player {
     /// with those.
     pub(crate) picks: Option<f32>,
     pub(crate) grips: bool,
+    /// Whether they hold up a shield.
+    pub(crate) guards: bool,
     /// How far they climbed since the picks last wore, in blocks.
     pub(crate) climbed: f32,
     /// The same as `load` for the sled that they move.
@@ -159,6 +163,7 @@ impl Player {
             skis: false,
             picks: None,
             grips: false,
+            guards: false,
             climbed: 0.0,
             pull: 0.0,
             fell: 0.0,
@@ -344,8 +349,7 @@ impl Player {
             _ if swimming => SWIM_SPEED,
             _ if hangs && let Some((_, speed)) = face => speed,
             _ if crouches && !tucks || ducks || hangs => CROUCH_SPEED,
-            _ if self.runs(input) => RUN_SPEED,
-            _ => WALK_SPEED,
+            _ => self.walk_speed(input),
         };
         // Loose snow is slow going.
         self.dives = crouches && !tucks && !hangs && !self.aboard;
@@ -653,7 +657,16 @@ impl Player {
 
     /// Nobody runs crouched, also where they can't stand up.
     pub(crate) fn runs(&self, input: &Input) -> bool {
-        input.run && !input.crouch && self.crouched < 1.0
+        input.run && !self.guards && !input.crouch && self.crouched < 1.0
+    }
+
+    /// How fast they go on foot, upright and on good ground.
+    pub(crate) fn walk_speed(&self, input: &Input) -> f32 {
+        match () {
+            _ if self.guards => GUARD_SPEED,
+            _ if self.runs(input) => RUN_SPEED,
+            _ => WALK_SPEED,
+        }
     }
 
     pub(crate) fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {

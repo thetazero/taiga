@@ -8,6 +8,7 @@ use crate::{dragons, spiders, walker};
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::animals::Kind;
+use taiga_sim::dragons::Strike;
 use taiga_sim::shape::Flap;
 use taiga_sim::sleds::Puller;
 use taiga_sim::{Animal, Point, Sim, TICK};
@@ -909,6 +910,21 @@ fn stands_at(sim: &Sim, animal: &Animal, t: f32) -> (Vec3, bool) {
     (pos, floats)
 }
 
+/// How far out a moose's leg is while it kicks, in radians, and after how many seconds it's out the farthest.
+const KICKS: f32 = 1.4;
+const KICKS_OUT: f32 = 0.12;
+
+/// How far one of its legs is out to kick, in radians, forward if that's more than 0: on its left (-1) or right, and in front (-1)
+/// or behind. It kicks with a leg at the end that's nearer to whom it kicks, and on the side that they're on.
+fn kicks(animal: &Animal, (side, end): (f32, f32), t: f32) -> f32 {
+    let Some(attack) = animal.attack.filter(|a| a.strike == Strike::Kick && !animal.is_dead()) else { return 0.0 };
+    let is_it = (end > 0.0) == (attack.way.z > 0.0) && (side > 0.0) == (attack.way.x > 0.0);
+    let time = (attack.time - TICK * (1.0 - t)).max(0.0);
+    let (lasts, ..) = Strike::Kick.times();
+    let out = if time < KICKS_OUT { time / KICKS_OUT } else { (lasts - time) / (lasts - KICKS_OUT) };
+    if is_it { -end * KICKS * out.clamp(0.0, 1.0) } else { 0.0 }
+}
+
 fn is_flying(animal: &Animal) -> bool {
     animal.kind.flies() && animal.airborne > 0.15 && !animal.is_dead()
 }
@@ -1629,6 +1645,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         // The one in the middle of a side goes with the other two across from it.
         let is_first = if animal.kind == Kind::Beetle { (side < 0.0) == (end != 0.0) } else { side == end };
         let angle = (animal.walked * 3.5 + if is_first { 0.0 } else { PI }).sin() * swing;
+        let kicks = kicks(animal, (side, end), t);
+        let angle = if kicks == 0.0 { angle } else { kicks };
         let hip = Vec3::new(side * aside, length, end * along) / 16.0;
         let swung = Mat3::from_rotation_y(-side * angle * f32::from(u8::from(sprawls > 0.0)))
             * Mat3::from_rotation_z(side * sprawls)

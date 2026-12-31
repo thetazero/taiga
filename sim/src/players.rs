@@ -5,7 +5,7 @@
 //! one of them does is written as if there were no others, and done for each with `Sim::each`. What's about all of them
 //! goes by `Sim::everyone`, or by who's the `nearest`.
 
-use crate::animals::is_clear;
+use crate::animals::{Animals, is_clear};
 use crate::body::{Body, GAP};
 use crate::chat::called;
 use crate::chunk::HEIGHT;
@@ -563,6 +563,10 @@ impl Sim {
         if was == UNNAMED || !was.is_old() || self.known().any(|(known, ..)| known == id) {
             return;
         }
+        let Animals { all, ecology, .. } = &mut self.animals;
+        let eggs = ecology.nests.iter_mut().flat_map(|n| &mut n.eggs).map(|egg| &mut egg.owner);
+        let owners = all.iter_mut().map(|a| &mut a.life.owner).chain(eggs);
+        owners.filter(|owner| **owner == Some(was)).for_each(|owner| *owner = Some(id));
         if let Some(person) = self.away.iter_mut().find(|p| p.id == was) {
             person.id = id;
         } else if self.id == was {
@@ -1257,9 +1261,12 @@ mod tests {
         sim.join(FRIEND);
         friend(&mut sim, |sim| sim.inventory.add(Item::Stick, 5));
         sim.part(FRIEND);
+        let i = sim.add_tame(crate::animals::Kind::Deer, sim.player.pos, false);
+        sim.animals.all[i].life.owner = Some(FRIEND);
         for (id, was) in [(ids[0], PlayerId(7)), (ids[1], FRIEND)] {
             sim.claim(Me { id, was });
         }
+        assert_eq!(sim.animals.all[i].life.owner, Some(ids[1]));
         sim.join(ids[1]);
         assert_eq!(ids.map(|id| sticks(&mut sim, id)), [3, 5]);
         assert_eq!(sim.boats[0].rowers, [(ids[0], (0, 0))]);

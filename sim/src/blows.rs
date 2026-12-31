@@ -6,6 +6,7 @@ use crate::hands::HIT_INTERVAL;
 use crate::item::Item;
 use crate::limits::Doing;
 use crate::players::Motion;
+use crate::shields::Guard;
 use crate::{Input, Sim, TICK, hindsight};
 use serde::{Deserialize, Serialize};
 
@@ -30,12 +31,18 @@ pub(crate) struct Arm {
     swing: Option<f32>,
     /// Whether the other arm swings along, to hit with a knife in each hand.
     both_swing: bool,
+    pub guard: Guard,
     /// How many seconds later than everything else it's to be drawn, as steps don't come at the same time as the news.
     #[serde(skip)]
     pub later: f32,
 }
 
 impl Arm {
+    /// Whether it's hitting something, or only just did.
+    pub fn hits(&self) -> bool {
+        self.swing.is_some() || self.until_next_hit > 0.0
+    }
+
     /// How long something took until it's drawn, `t` (0 to 1) of the way from the last tick to this one.
     fn drawn(&self, time: f32, t: f32) -> f32 {
         time - TICK * (1.0 - t) + self.later
@@ -73,6 +80,7 @@ impl Arm {
 
     pub fn hold_still(&mut self) {
         self.swing = None;
+        self.guard.rest();
         self.lower();
     }
 
@@ -136,15 +144,19 @@ pub(crate) struct Moved {
 }
 
 impl Sim {
-    /// Move the player's arm for a tick.
-    pub(crate) fn move_arm(&mut self, input: &Input) -> Moved {
+    /// Move the player's arm for a tick. `guards` is whether the button holds up a shield, if their client said so.
+    pub(crate) fn move_arm(&mut self, input: &Input, guards: Option<bool>) -> Moved {
         self.hands.arm.until_next_hit -= TICK;
+        let held_shield = self.hands.arm.guard.holds();
+        self.move_shield(input, guards);
         // Without arrows, a bow is like anything else.
         let has_arrows = self.inventory.count(Item::Arrow) > 0;
         let aims_with = self.inventory.held().filter(|&held| held.is_spear() || (held == Item::Bow && has_arrows));
         let drawn = self.hands.arm.draw(1.0);
         let (stabs, throws) = aims_with.map_or((false, false), |with| self.hands.arm.take_aim(input, with));
-        if aims_with.is_none() || input.use_held {
+        // Pressing the other button does that, but not holding up a shield with it since before.
+        let keeps_shield = held_shield && self.hands.arm.guard.holds();
+        if aims_with.is_none() || (input.use_held && !keeps_shield) {
             self.hands.arm.lower();
         }
         self.hands.arm.dig_held = input.dig;
@@ -172,16 +184,18 @@ impl Sim {
     pub(crate) fn arm_now(&mut self, input: &Input) -> Option<Moved> {
         if !self.is_up() || self.sleep.is_some() || self.player.is_on_face() {
             self.hands.arm = Arm { dig_held: input.dig, ..Arm::default() };
+            self.hands.arm.guard.put_down(input.use_held);
             return None;
         }
         // The server takes it in once the rod isn't in hand, but that's yet to be told.
-        if self.line.is_some() && self.inventory.held() == Some(Item::FishingRod) {
+        if self.is_fishing() {
             // That only pulls it out.
             self.hands.arm.dig_held = input.dig;
             self.hands.arm.keep_swinging(false);
+            self.hands.arm.guard.put_down(input.use_held);
             return None;
         }
-        Some(self.move_arm(input))
+        Some(self.move_arm(input, None))
     }
 
     /// Do what the player does, to what they saw so many ticks ago.
