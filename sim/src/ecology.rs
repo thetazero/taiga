@@ -35,14 +35,15 @@ const SLUGGISH: f32 = 0.5;
 const SCARCE: f32 = 0.15;
 /// How many times what it needs an animal eats, at most.
 const FEAST: f32 = 3.0;
-/// A predator hunts once it has less food in it than this. Wolves then also go for players, and so do bears in winter.
+/// A predator hunts once it has less food in it than this, but for bears. Below this, wolves also go for players, and in
+/// winter so do bears.
 pub(crate) const HUNTS_FROM: f32 = 0.5;
 /// Once it caught something, it goes on until it has this much, or those that live on small prey would never be fat enough
 /// to have young.
 pub(crate) const PECKISH: f32 = 0.85;
 /// With less than this, it also hunts what it can't finish.
 const FAMISHED: f32 = 0.25;
-/// Animals with less than this don't heal, and are glad about what they're given.
+/// Animals that don't hunt only heal with more food in them than this. With less, they're glad about what they're given.
 pub(crate) const HUNGRY: f32 = 0.75;
 /// From how far away those that hunt players roam to one, in blocks.
 const ROAMS_TO_PLAYER: f32 = 400.0;
@@ -51,7 +52,7 @@ const PACK: usize = 5;
 /// How much of its health a fed animal heals in a day.
 pub(crate) const HEALS: f32 = 0.5;
 
-/// A bear only hunts when it's this much less fat than it usually is.
+/// A bear hunts when it's this much less fat than it usually is.
 const CRAVES: f32 = 0.1;
 /// How fat bears usually are on a day of the year. That's their food: it lasts them through winter.
 const BEAR_FAT: [(f32, f32); 5] = [(0.0, 0.75), (5.0, 0.97), (9.0, 0.97), (19.33, 0.42), (24.0, 0.75)];
@@ -86,8 +87,12 @@ pub(crate) fn appetite(kind: Kind, life: &Life, time: f64) -> f32 {
 /// Whether a grown predator that's awake would hunt now. `unsated` is whether it's in the middle of a meal: see
 /// `Animal::unsated`.
 pub(crate) fn would_hunt(kind: Kind, food: f32, unsated: bool, time: f64) -> bool {
-    let until = if unsated { PECKISH } else { HUNTS_FROM };
-    let until = if kind == Kind::Bear { until.min(bear_appetite(time) - CRAVES) } else { until };
+    let until = match kind {
+        // It has to get fat before winter.
+        Kind::Bear => bear_appetite(time) - CRAVES,
+        _ if unsated => PECKISH,
+        _ => HUNTS_FROM,
+    };
     kind.is_out(time) && food < until
 }
 
@@ -348,6 +353,7 @@ impl Ecology {
         }
         animal.food =
             (animal.food + kind.filled_by(eaten.kcal()) - uses * DAYS / species.endures).clamp(0.0, kind.holds());
+        animal.unsated &= animal.food < PECKISH;
         animal.grazed = (animal.grazed - needs * burns).max(0.0);
         heal(animal);
     }
@@ -518,7 +524,12 @@ fn hibernate(animal: &mut Animal, time: f64) {
 
 /// Let an animal that's fed heal.
 fn heal(animal: &mut Animal) {
-    let fed = if animal.kind == Kind::Bear { EMPTY } else { HUNGRY };
+    let fed = match animal.kind {
+        Kind::Bear => EMPTY,
+        // As long as they rest.
+        kind if kind.species().hunts.is_some() => HUNTS_FROM,
+        _ => HUNGRY,
+    };
     let most = animal.life.health(animal.kind);
     if animal.food > fed {
         animal.health = (animal.health + most * HEALS * DAYS).min(most);
@@ -818,11 +829,7 @@ mod tests {
             assert_eq!([0.4, 0.55].map(|food| hunts(kind, food, false)), [true, false], "{kind:?}");
         }
         let bear = |food, time| would_hunt(Kind::Bear, food, false, time);
-        assert_eq!(
-            [bear(0.4, WINTER), bear(0.6, WINTER), bear(0.4, SPRING)],
-            [true, false, false],
-            "it's thin by spring"
-        );
+        assert_eq!([bear(0.7, WINTER - DAY), bear(0.4, SPRING)], [true, false], "it gets fat for winter");
         assert_eq!([0.55, 0.9].map(|food| hunts(Kind::Wolf, food, true)), [true, false]);
         let mut owl = one(Kind::Owl, 0.45, Life::default());
         let mut eat = |kind: Kind| {
@@ -831,6 +838,23 @@ mod tests {
         };
         assert_eq!([Kind::Rat, Kind::Hare].map(&mut eat), [true, false], "a rat is only a bite, and a hare fills it");
         assert!(!eat(Kind::Rat));
+        let mut fed = one(Kind::Wolf, 0.95, Life::default());
+        fed.unsated = true;
+        pass(&mut Ecology::on(made::land(1)), std::slice::from_mut(&mut fed), SUMMER, 1.0);
+        assert!(!fed.unsated, "it was fed something else");
+    }
+
+    #[test]
+    fn hurt_hunters_heal_until_they_hunt_again() {
+        let heals = |kind: Kind, food: f32| {
+            let mut hurt = one(kind, food, Life::default());
+            hurt.health /= 2.0;
+            let was = hurt.health;
+            heal(&mut hurt);
+            hurt.health > was
+        };
+        assert_eq!([0.6, 0.4].map(|food| heals(Kind::Wolf, food)), [true, false]);
+        assert!(!heals(Kind::Deer, 0.6));
     }
 
     #[test]

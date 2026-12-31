@@ -588,7 +588,8 @@ impl Sim {
     fn game_of(&self, dragon: &mut Animal, others: &[Creature], prey: &[Creature]) -> Option<Target> {
         let from = dragon.middle();
         let players = others.iter().filter(|c| c.as_player().is_some());
-        let nearest = dragon.picks(players.chain(prey), HUNTS, |c| is_clear(&self.world, from, c.seen_at));
+        let game: Vec<_> = players.chain(prey).filter(|c| dragon.has_room_for(c)).collect();
+        let nearest = dragon.picks(game.into_iter(), HUNTS, |c| is_clear(&self.world, from, c.seen_at));
         nearest.map(Target::of)
     }
 
