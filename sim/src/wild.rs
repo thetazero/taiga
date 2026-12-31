@@ -40,8 +40,8 @@ const BUSH_REACH: i32 = 3;
 const BUSH_SHARE: f32 = 0.06;
 const LONE_BUSH_SHARE: f32 = 0.0002;
 /// The same for clover, where grass grows. On tilled soil nothing else comes up, so there it takes every spot near another.
-const CLOVER_SHARE: f32 = 0.03;
-const LONE_CLOVER_SHARE: f32 = 0.00003;
+const CLOVER_SHARE: f32 = 0.005;
+const LONE_CLOVER_SHARE: f32 = 0.00001;
 
 /// What spreads onto bare ground beside it: the first of these that can. Grass is quicker than the others.
 const SPREADING: [Block; 6] =
@@ -950,7 +950,7 @@ mod tests {
     fn one_clover_fills_a_field_but_stays_sparse_in_the_grass() {
         // About a year where the player starts.
         assert!(clover_after(12.0, Block::Soil) > 230, "of 256");
-        assert!((2..60).contains(&clover_after(12.0, Block::Grass)));
+        assert!(clover_after(12.0, Block::Grass) < 10);
         assert_eq!(clover_after(12.0, Block::Moss), 1);
     }
 
