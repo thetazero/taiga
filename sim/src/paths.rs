@@ -377,6 +377,11 @@ impl<'a> Ground<'a> {
         let start = self.treads.at(self.start(pos, width)?)?;
         let aside = aside(way, width);
         let (mut here, mut meets_water) = (start, false);
+        let burns = |pos: Point| {
+            let body = Body { pos, width, height: 1.0, in_snow: InSnow::Solid, fits_flaps: false };
+            self.world.fire_at(&body).is_some()
+        };
+        let mut burning = burns(pos);
         for i in 1..=(far / CHECKS) as i32 {
             let leaps = if here.is_wet() { self.gait.leaps_out } else { self.gait.leaps };
             let next = |side: Vec3, falls: f32| {
@@ -391,15 +396,15 @@ impl<'a> Ground<'a> {
             // Its sides may be over a drop, however deep, as its middle holds it up.
             let sides = [next(aside, f32::INFINITY)?, next(-aside, f32::INFINITY)?];
             here = next(Vec3::ZERO, DOWN as f32)?;
-            // They may not be over lava or a fire, though.
-            let there = (pos + way * (i as f32 * CHECKS)).with_y(here.height());
-            let body = Body { pos: there, width, height: 1.0, in_snow: InSnow::Solid, fits_flaps: false };
-            if self.world.fire_at(&body).is_some() {
+            // They may not get over lava or a fire, though, only out of what it's in.
+            let was_burning = burning;
+            burning = burns((pos + way * (i as f32 * CHECKS)).with_y(here.height()));
+            if burning && !was_burning {
                 return None;
             }
             meets_water |= here.is_wet() || sides.into_iter().any(Spot::is_wet);
         }
-        Some(if start.is_wet() { here.is_wet() } else { meets_water })
+        (!burning).then_some(if start.is_wet() { here.is_wet() } else { meets_water })
     }
 
     /// The cell that an animal here counts as in: the one it stands on most.
@@ -1535,6 +1540,22 @@ mod tests {
             let there = Body { pos: deer.pos + way * (part as f32 / 10.0), ..deer.body() };
             assert_eq!(sim.world.fire_at(&there), None, "{way}");
         }
+    }
+
+    #[test]
+    fn a_deer_runs_out_of_a_fire_and_never_farther_into_lava() {
+        let (mut sim, middle) = bare();
+        sim.world.put(middle, Block::LitCampfire);
+        let runs = |sim: &Sim, at: Point, from: Vec3| Animal::at(Kind::Deer, at).run_from(&sim.world, at + from, 3.0);
+        let out = runs(&sim, center(middle), Vec3::X * -5.0);
+        assert!(out.length() > 2.9, "{out}");
+        // With one side over a pool.
+        sim.world.put(middle, Block::Air);
+        for (x, z) in (1..=12).flat_map(|x| (-9..=9).map(move |z| (x, z))) {
+            sim.world.put(middle + IVec3::new(x, -1, z), Block::Lava);
+        }
+        let back = runs(&sim, center(middle) + Vec3::X * 0.4, Vec3::new(-5.0, 0.0, -5.0));
+        assert!(back.length() > 2.9 && back.x < 0.0, "{back}");
     }
 
     #[test]

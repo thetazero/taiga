@@ -41,16 +41,21 @@ pub(crate) fn plumes(land: &Land, from: Point) -> Vec<Plume> {
 impl World {
     /// A block was put somewhere: if it's lava by something wet, or the other way around, the lava cools.
     pub(crate) fn quench(&mut self, p: IVec3, block: Block) {
-        let is = |world: &Self, p: IVec3, what: fn(Block) -> bool| world.at(p).is_some_and(what);
         if block.is_lava() {
-            if SIDES.iter().any(|&side| is(self, p + side, Block::quenches)) {
+            let cools = |p: IVec3| self.at(p).is_some_and(|b| b.quenches() || self.is_soaked_with(p, b));
+            if SIDES.iter().any(|&side| cools(p + side)) {
                 self.set(p, Block::Obsidian);
             }
         } else if block.quenches() {
-            for beside in SIDES.map(|side| p + side) {
-                if is(self, beside, Block::is_lava) {
-                    self.set(beside, Block::Obsidian);
-                }
+            self.cool_beside(p);
+        }
+    }
+
+    /// Have the lava beside a cell cool, as there's something wet in that, maybe around a block.
+    pub(crate) fn cool_beside(&mut self, p: IVec3) {
+        for beside in SIDES.map(|side| p + side) {
+            if self.at(beside).is_some_and(Block::is_lava) {
+                self.set(beside, Block::Obsidian);
             }
         }
     }
@@ -100,6 +105,18 @@ mod tests {
         assert_eq!(sim.world.at(middle + IVec3::X), Some(Block::Lava));
         sim.world.set(middle, Block::Lava);
         assert_eq!(sim.world.at(middle), Some(Block::Obsidian), "nor does it stay beside water that's there");
+    }
+
+    #[test]
+    fn water_around_a_block_cools_it_too() {
+        let (mut sim, middle) = pool();
+        let over = middle + IVec3::Y;
+        sim.world.set(over, Block::Slab);
+        assert_eq!(sim.world.at(middle), Some(Block::Lava));
+        sim.world.wet(over);
+        assert_eq!([over, middle].map(|p| sim.world.at(p)), [Some(Block::Slab), Some(Block::Obsidian)]);
+        sim.world.set(middle, Block::Lava);
+        assert_eq!(sim.world.at(middle), Some(Block::Obsidian));
     }
 
     #[test]
