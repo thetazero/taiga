@@ -797,7 +797,11 @@ impl Sim {
             }
             match self.burrow_through(animal, burrow, p) {
                 Dug::Through => {}
-                Dug::NotYet => return Vec3::ZERO,
+                Dug::NotYet => {
+                    // Or it'd float up again in the snow around its hole.
+                    animal.level = Some(from.y as f32);
+                    return Vec3::ZERO;
+                }
                 Dug::Never => {
                     // It's given up.
                     self.animals.burrows.give_up(burrow);
