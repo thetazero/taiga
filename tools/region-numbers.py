@@ -99,13 +99,13 @@ KINDS = [
     dict(name="owl", goes="Flies", kcal=1400, keeps=0.08, dies=0.04, grows=0.05, flows=12,
          starts=0.00425,
          hunts={"rat": (0.7, 0.0173), "chipmunk": (0.15, 0.06), "hare": (0.05, 0.03), "grouse": (0.05, 0.0222),
-                "jay": (0.03, 0.05), "great tit": (0.14, 0.05), "warbler": (0.14, 0.05), "chaffinch": (0.14, 0.05), "robin": (0.14, 0.05)}),
-    # Small ones it finds about as easily as squirrels, so they're a small part of what it eats, as there's little in each.
+                "jay": (0.03, 0.05), "great tit": (0.01, 0.05), "warbler": (0.01, 0.05), "chaffinch": (0.01, 0.05), "robin": (0.01, 0.05)}),
+    # Songbirds and jays are a small part of what it eats.
     dict(name="eagle", goes="Flies", kcal=7000, keeps=0.1, dies=0.02, grows=0.03, flows=4,
          starts=0.01,
          hunts={"perch": (0.45, 0.04), "salmon": (0.3, 0.05), "goose": (0.2, 0.025), "hare": (0.3, 0.04),
                 "grouse": (0.35, 0.0244), "squirrel": (0.015, 0.0123), "chipmunk": (0.012, 0.05), "jay": (0.004, 0.05),
-                "great tit": (0.014, 0.05), "warbler": (0.014, 0.05), "chaffinch": (0.014, 0.05), "robin": (0.014, 0.05)}),
+                "great tit": (0.001, 0.05), "warbler": (0.001, 0.05), "chaffinch": (0.001, 0.05), "robin": (0.001, 0.05)}),
     dict(name="goose", goes="Flies", kcal=5000, keeps=0.5, dies=0.04, grows=0.05, flows=0,
          starts=43, supports=0.06,
          eats={"ShorePlants": 0.97, "Grass": 0.03}),
