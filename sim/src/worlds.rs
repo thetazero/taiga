@@ -341,14 +341,14 @@ mod tests {
     fn worlds_are_saved_listed_and_loaded() {
         let folder = folder("worlds");
         assert!(list(&folder).is_empty());
-        drop(create(&folder.join("world.taiga"), 1));
+        let other = &mut crate::made::sim(7, 1);
+        Saver::new(folder.join("world.taiga"), None).finish(other).unwrap();
         let path = unused(&folder);
-        drop(create(&path, 7));
+        drop(create(&path, 1));
         assert_ne!(unused(&folder), path);
 
         let worlds = list(&folder);
-        let seed = |w: &Saved| read(&w.path, 2).unwrap().world.seed();
-        let mut seeds: Vec<_> = worlds.iter().map(|w| (seed(w), w.day)).collect();
+        let mut seeds: Vec<_> = worlds.iter().map(|w| (Store::seed(&w.path).unwrap(), w.day)).collect();
         seeds.sort();
         assert_eq!(seeds, [(1, Some(1)), (7, Some(1))]);
 
@@ -396,7 +396,7 @@ mod tests {
     fn a_world_is_kept_as_it_was() {
         let folder = folder("kept-before");
         let path = folder.join("Home.taiga");
-        drop(create(&path, 7));
+        drop(create(&path, 1));
         let saved = || list(&folder).remove(0);
         assert!(saved().is_of_this_release());
         let world = Saved { release: Some("0.5.0".into()), ..saved() };

@@ -20,7 +20,7 @@ use crate::players::Crowd;
 use crate::regions::caves::is_dusk;
 use crate::regions::fares::Fares;
 use crate::regions::kinds::{FOOD, Food, KINDS};
-use crate::regions::real::{Head, REAL, eats_most, goes_in_herds, grows_as, number};
+use crate::regions::real::{Head, REAL, goes_in_herds, grows_as, number};
 use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers, Squares};
 use crate::store::Shelf;
@@ -354,13 +354,13 @@ impl Populations {
         let Some(regions) = &self.regions else { return 1.0 };
         // What lives in caves finds nothing outside of them.
         let nowhere = if kind.lives_in_caves() { 0.0 } else { 1.0 };
-        eats_most(kind).and_then(|food| regions.left_at(at, food)).unwrap_or(nowhere)
+        kind.unseen().and_then(|food| regions.left_at(at, food)).unwrap_or(nowhere)
     }
 
     /// A real animal eats up to so many kcal of what its kind eats that isn't really there. Returns how much it got. What's
     /// gone is what it gets from that.
     pub(crate) fn take_food(&mut self, kind: Kind, at: Flat, kcal: f32) -> f32 {
-        let (Some(regions), Some(food)) = (&mut self.regions, eats_most(kind)) else { return kcal };
+        let (Some(regions), Some(food)) = (&mut self.regions, kind.unseen()) else { return kcal };
         let uses = kind.species().efficiency;
         regions.eaten_at(at, food, kcal * uses) / uses
     }
@@ -1014,7 +1014,7 @@ impl Sim {
         let cell = |f: &[i16; 3]| IVec3::new(pos.x * SIZE, 0, pos.z * SIZE) + IVec3::from(f.map(i32::from));
         let mut floors: Vec<_> = its.flat_map(|hole| &hole.floors).map(cell).collect();
         let grown = |p: &IVec3| bears_fungus(self.world.seed(), *p);
-        if head.kind.eats(crate::species::Food::Fungi) && floors.iter().any(grown) {
+        if head.kind.finds(Food::Fungi) && floors.iter().any(grown) {
             floors.retain(grown);
         }
         for _ in 0..SPOTS {
@@ -1971,9 +1971,17 @@ mod tests {
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         sim.animals.all.iter_mut().find(|a| a.kind == Kind::Jay).unwrap().life.age = 1e6;
-        for _ in 0..120 {
+        // They leave while there's a living egg: later, all may have spoiled.
+        let has_egg = |sim: &Sim| sim.animals.ecology.nests.iter().any(|n| n.kind == Kind::Jay && n.birds() > 0);
+        for step in 0..120 {
+            if step >= 40 && has_egg(&sim) {
+                break;
+            }
             sim.vitals = Default::default();
             sim.time += DAY / 120.0;
+            // No bird gets back to its nest while time jumps like that, and some eggs are to be left.
+            let time = sim.time;
+            sim.animals.ecology.nests.iter_mut().for_each(|nest| nest.warm_at = time);
             sim.tick(&Input::default());
         }
         go(&mut sim, x + 2000.0);

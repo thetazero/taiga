@@ -1758,6 +1758,25 @@ mod tests {
     }
 
     #[test]
+    fn wolves_get_into_a_hole_unless_its_in_stone_with_a_hard_lid() {
+        let (mut sim, middle) = bare();
+        let mut wolf = Animal::at(Kind::Wolf, center(middle + IVec3::X * 5));
+        let hole = middle - IVec3::Y * 3;
+        let mut gets_in = |ground: Block, lid: Block| {
+            for (x, y, z) in (-2..=2).flat_map(|x| (-4..0).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+                sim.world.put(middle + IVec3::new(x, y, z), ground);
+            }
+            (0..2).for_each(|up| sim.world.put(hole + IVec3::Y * up, Block::Air));
+            sim.world.put(middle - IVec3::Y, lid);
+            sim.animals.looks.set(0);
+            (wolf.route, wolf.looked) = (None, Default::default());
+            sim.finds_way(&mut wolf, Aim::Player, (Through::Soft, false), || PlaceSet::from_iter([hole]))
+        };
+        let holes = [(Block::Stone, Block::Dirt), (Block::Dirt, Block::Planks), (Block::Stone, Block::Planks)];
+        assert_eq!(holes.map(|(ground, lid)| gets_in(ground, lid)), [Some(true), Some(true), Some(false)]);
+    }
+
+    #[test]
     fn rats_get_at_no_food_through_a_floor_or_on_a_high_shelf() {
         let (mut sim, middle) = bare();
         let mut rat = Animal::at(Kind::Rat, center(middle));

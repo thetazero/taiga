@@ -157,6 +157,8 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
             let built = (Item::Block(Block::Beehive), u32::from(block.is_beehive()));
             std::iter::once(built).chain(out_of_combs(combs.into())).collect()
         }
+        // The water is poured out.
+        Block::PotOfWater => vec![(Item::Block(Block::Pot), 1)],
         Block::Mushroom | Block::CaveFungus => vec![(Item::Mushroom, 1)],
         _ if let Some(count) = block.cones() => vec![(Item::Cone, count.into())],
         Block::Pebbles => vec![(Item::Rock, 2)],

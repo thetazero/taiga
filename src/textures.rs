@@ -8,7 +8,7 @@ use taiga_sim::character::{Dye, HairColor, Skin};
 use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
-use taiga_sim::{Berry, Block, Cure, EggOf, Item, Meat, Metal, Piece, Tool, Vessel};
+use taiga_sim::{Berry, Block, Cure, EggOf, Item, Meat, Metal, Noodles, Piece, Tool, Vessel};
 
 pub const SIZE: usize = 16;
 
@@ -498,7 +498,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         _ if block.is_beehive() => Planks,
         Block::Cast => pick(Clay, CastSide, Clay),
         Block::Retort => pick(Earthenware, RetortSide, Earthenware),
-        Block::Pot => Earthenware,
+        _ if block.is_pot() => Earthenware,
         _ if block.forge_door().is_some() => Clay,
         Block::PaleLantern => Stone,
         _ if block.bed().is_some() => Blanket,
@@ -818,6 +818,7 @@ pub fn spear_head(spear: Item) -> u16 {
 pub fn icon(item: Item) -> u16 {
     let item = match item {
         Item::Block(block) if !block.is_ladder() && !block.is_planks() => Item::Block(block.in_spruce()),
+        Item::Noodles(_, noodles) => Item::Noodles(EggOf::Goose, noodles),
         _ => item,
     };
     if let Some(i) = ICONS.iter().position(|i| i.0 == item) {
@@ -1121,6 +1122,23 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (
         Item::Block(Block::PaleLantern),
         ["   ss   ", " SSSSSS ", " S?W??S ", " S????S ", " S?W??S ", " S????S ", " ssssss ", ""],
+    ),
+    // Without its lid.
+    (Item::Block(Block::PotOfWater), ["", " H[[[[H ", " HH[[HH ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
+    // A tangle, the same of every egg.
+    (
+        Item::Noodles(EggOf::Goose, Noodles::Raw),
+        ["", "  (( (  ", " ()()(( ", "()(()()(", "(()()(()", " ()(()( ", "  (()(  ", ""],
+    ),
+    // Hung up in a bundle.
+    (
+        Item::Noodles(EggOf::Goose, Noodles::Dried),
+        [" )))))) ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " )t)t)t ", " ) ) )  ", ""],
+    ),
+    // Loose and swollen.
+    (
+        Item::Noodles(EggOf::Goose, Noodles::Boiled),
+        ["", " ((W((  ", "((()(((W", "()((W)((", "W(()((((", "((((()(W", " (W(((( ", ""],
     ),
     (Item::Milk(Vessel::Pot), ["", "  HWWH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (
@@ -1569,6 +1587,10 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'=' => [212, 188, 144],
         b'~' => [88, 84, 78],
         b'^' => [128, 124, 116],
+        // Noodles, and water in a pot.
+        b'(' => [246, 220, 142],
+        b')' => [214, 176, 94],
+        b'[' => [66, 104, 140],
         _ => return None,
     })
 }

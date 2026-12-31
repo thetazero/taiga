@@ -259,7 +259,6 @@ impl Light {
 
     /// Take in something that's cut, from the corner of all chunks. Returns which eighths of its cell it fills there.
     fn cut(&mut self, chunks: &[Arc<Chunk>; 9], p: IVec3, block: Block) -> u8 {
-        self.has_cut = true;
         let get = |p: IVec3| {
             if !(0..WIDTH).contains(&p.x) || !(0..WIDTH).contains(&p.z) || !(0..HEIGHT).contains(&p.y) {
                 return Block::Air;
@@ -267,9 +266,15 @@ impl Light {
             let (chunk, x, z) = column(chunks, p.x, p.z);
             chunk.get(x, p.y, z)
         };
-        let filled = find_filled(block, |to| get(p + to));
+        self.cut_at(p - IVec3::new(SIZE, 0, SIZE), block, |to| get(p + to))
+    }
+
+    /// The same, from the corner of the middle chunk. `next` is the block that's some way from it.
+    pub fn cut_at(&mut self, p: IVec3, block: Block, next: impl Fn(IVec3) -> Block) -> u8 {
+        self.has_cut = true;
+        let filled = find_filled(block, next);
         if filled != self::filled(block) {
-            self.corners.insert(p - IVec3::new(SIZE, 0, SIZE), filled);
+            self.corners.insert(p, filled);
         }
         filled
     }
@@ -566,11 +571,17 @@ mod tests {
         assert!(house(true).get(above_ground(11, 1, 7)).fire < 0.1);
     }
 
+    /// Stairs and slabs, one of each shape: light goes by nothing else.
+    fn cut_shapes() -> impl Iterator<Item = Block> {
+        let first = |b: &Block| Block::ALL.iter().copied().find(|a| a.is_cut() && filled(*a) == filled(*b));
+        Block::ALL.iter().copied().filter(move |b| b.is_cut() && first(b) == Some(*b))
+    }
+
     /// Light gets by stairs and slabs where they're open, and not through where they aren't.
     #[test]
     fn stairs_and_slabs_let_light_by() {
-        let kinds = Block::ALL.iter().copied().filter(|b| b.is_cut());
-        for block in kinds {
+        assert_eq!(cut_shapes().count(), 10);
+        for block in cut_shapes() {
             // As a roof.
             let roof = light(|c| {
                 room(c, Block::Planks);
@@ -596,7 +607,7 @@ mod tests {
     /// Straight stairs close a doorway on their high side, but ones that turn a corner are low on a part of it.
     #[test]
     fn light_gets_by_where_stairs_turn_a_corner() {
-        for block in Block::ALL.iter().copied().filter(|b| b.is_stairs()) {
+        for block in cut_shapes().filter(|b| b.is_stairs()) {
             let way = block.stairs().unwrap().way;
             // The stairs are in a doorway that's a block high, and go up to the outside.
             let door = IVec3::new(7, 1, 7) + way * 3;
@@ -619,7 +630,7 @@ mod tests {
     /// Under the sky or by a fire, they're as bright as the air on a whole block.
     #[test]
     fn stairs_and_low_slabs_are_as_bright_as_whole_blocks() {
-        for block in Block::ALL.iter().copied().filter(|b| b.has_step()) {
+        for block in cut_shapes().filter(|b| b.has_step()) {
             let light = light(|c| {
                 room(c, Block::Planks);
                 c.set(7, GROUND + 2, 7, Block::LitCampfire);

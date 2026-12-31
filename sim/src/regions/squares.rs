@@ -374,7 +374,7 @@ mod tests {
         // It's guessed that a river goes on from one square into the next, but there it turns out not to.
         let mut ways = Ways::all_land();
         [18, 19, 20, 21].iter().for_each(|&x| ways.set(pos(x, 5), true, true));
-        let mut world = Regions::of(ways, fits());
+        let mut world = Regions::on_good_land_with(ways, fits());
         let mut squares = world.take_changed();
         world.load(pos(20, 5), |_| false);
         world.see(pos(20, 5), &river(Some(0)));

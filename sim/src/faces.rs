@@ -9,7 +9,7 @@ use crate::{Block, Input, Item, Point, Sim, Sound, World};
 use glam::{IVec3, Vec3};
 
 /// How fast they'd be climbed with picks of stone, in any direction, in blocks a second.
-const CLIMBS: f32 = 0.65;
+const CLIMBS: f32 = 0.5;
 /// How far from a body a face can be, and how high over the feet what holds the picks, in blocks.
 const REACH: f32 = 0.25;
 const HOLDS_AT: f32 = 1.3;

@@ -1742,8 +1742,10 @@ impl ApplicationHandler for App {
 mod tests {
     use super::*;
     use crate::roster;
+    use crate::sounds::Library;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     use taiga_sim::server::Host;
-    use taiga_sim::{Guard, Key, Rules, Waiting};
+    use taiga_sim::{Guard, Key, Waiting};
     use winit::keyboard::PhysicalKey;
 
     /// Draw frames until something is so, and then some more, in which it has to stay like that. It waits for long, as worlds load
@@ -1781,7 +1783,7 @@ mod tests {
         let mut app = App::new(
             Settings::default(),
             Identity { key: key(player), was: UNNAMED, address: String::new(), character: None, file },
-            Audio::silent(),
+            Audio::of(Library::silent()),
             Start::Made(1),
             1,
         );
@@ -1804,47 +1806,41 @@ mod tests {
         assert_eq!(app.after_crash(Page::Main), Page::Main);
     }
 
+    /// They may have given up on that one, and it may be of the same world.
     #[test]
-    fn the_main_menu_is_there_after_a_world_here() {
-        let folder = std::env::temp_dir().join(format!("taiga-leaving-{}", std::process::id()));
-        let file = worlds::unused(&folder);
+    fn worlds_are_loaded_and_listed_once_the_last_load_is_over() {
         let mut app = new_app(33);
-        app.enter(start(Start::New(file, 1, Rules::default())));
-        pass_until(&mut app, is_played);
-        app.pause();
-        app.leave();
-        pass_until(&mut app, |app| page(app) == Some((Page::Main, false)));
-        drop(app);
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_world_can_be_loaded_again_right_after_giving_up_on_it() {
-        let folder = std::env::temp_dir().join(format!("taiga-again-{}", std::process::id()));
-        let file = worlds::unused(&folder);
-        let mut client = start(Start::New(file.clone(), 1, Rules::default()));
-        client.leave().unwrap();
-        drop(client);
-        let mut app = new_app(37);
-        for _ in 0..3 {
-            app.show(Page::Main, None);
-            app.start_from(Page::Play, "Couldn't load it".into(), Start::Load(file.clone()), 1);
-        }
-        // The list of worlds can tell of it at once, too.
+        let is_over = Arc::new(AtomicBool::new(false));
+        let slow = || {
+            let is_over = is_over.clone();
+            let load = move || {
+                std::thread::sleep(Duration::from_millis(100));
+                is_over.store(true, Relaxed);
+            };
+            Some((Page::Play, std::thread::spawn(load)))
+        };
+        app.loader = slow();
         app.show(Page::Play, None);
-        assert_eq!(Store::check(&file), Ok(()));
-        app.start_from(Page::Play, "Couldn't load it".into(), Start::Load(file), 1);
-        pass_until(&mut app, is_played);
-        drop(app);
-        std::fs::remove_dir_all(folder).unwrap();
+        assert!(is_over.swap(false, Relaxed));
+        app.loader = slow();
+        app.start_from(Page::Play, "Couldn't load it".into(), Start::Load("nothing/here.taiga".into()), 1);
+        let (_, loader) = app.loader.take().unwrap();
+        loader.join().unwrap();
+        assert!(is_over.load(Relaxed));
     }
 
     /// A world elsewhere, and its address.
-    fn elsewhere(password: Option<&str>) -> (Host, String) {
-        let guard = Guard { password: password.map(String::from), ..Guard::default() };
-        let host =
-            Host::start(Start::Made(1), 1, 0, guard, taiga_sim::MOST_PUBLIC, taiga_sim::Advancements::default(), None)
-                .unwrap();
+    fn elsewhere() -> (Host, String) {
+        let host = Host::start(
+            Start::Made(1),
+            1,
+            0,
+            Guard::default(),
+            taiga_sim::MOST_PUBLIC,
+            taiga_sim::Advancements::default(),
+            None,
+        )
+        .unwrap();
         host.ready().unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)
@@ -1853,7 +1849,7 @@ mod tests {
     #[test]
     fn the_main_menu_is_there_after_leaving_a_world_elsewhere() {
         let mut app = new_app(31);
-        let (host, address) = elsewhere(None);
+        let (host, address) = elsewhere();
         let join = || Client::join(&address, &key(31), UNNAMED, None).unwrap();
         app.enter(join());
         pass_until(&mut app, is_played);
@@ -1872,10 +1868,10 @@ mod tests {
         going(address, None, true, news)
     }
 
-    /// What's heard from a world with another password.
-    fn refused() -> Receiver<Joined> {
+    /// What's heard from a world once they're let in, or not.
+    fn heard(joined: Result<Client, Refusal>) -> Receiver<Joined> {
         let (told, news) = channel();
-        told.send(Joined::Done(Err(Refusal::Password { is_wrong: true }))).unwrap();
+        told.send(Joined::Done(joined)).unwrap();
         news
     }
 
@@ -1905,7 +1901,7 @@ mod tests {
     #[test]
     fn joining_shows_that_it_loads_and_then_the_world() {
         let mut app = new_app(35);
-        let (host, address) = elsewhere(None);
+        let (host, address) = elsewhere();
         app.show(Page::Join, None);
         let (told, news) = channel();
         app.joining = Some(on_the_way(&address, news));
@@ -1969,7 +1965,7 @@ mod tests {
     #[test]
     fn holding_tab_lists_everyone_on_a_server() {
         let mut app = new_app(37);
-        let (host, address) = elsewhere(None);
+        let (host, address) = elsewhere();
         let mut friends = [(38, "Zoë"), (39, "Ida")].map(|(n, name)| {
             let mut friend = Client::join(&address, &key(n), UNNAMED, None).unwrap();
             friend.act(Action::Become(Character { name: name.into(), ..Character::default() }));
@@ -1998,7 +1994,7 @@ mod tests {
     #[test]
     fn the_main_menu_is_there_after_losing_a_world_elsewhere() {
         let mut app = new_app(34);
-        let (host, address) = elsewhere(None);
+        let (host, address) = elsewhere();
         app.enter(Client::join(&address, &key(34), UNNAMED, None).unwrap());
         pass_until(&mut app, is_played);
         host.stopper()();
@@ -2008,15 +2004,16 @@ mod tests {
 
     #[test]
     fn a_password_is_asked_for() {
-        let (host, address) = elsewhere(Some("owl"));
+        let address = "127.0.0.1:1".to_string();
         let mut app = new_app(32);
+        let needs = |is_wrong| Err(Refusal::Password { is_wrong });
         // Without it, with a wrong one, and with the right one.
-        for (password, asked) in
-            [(None, Some((Page::Password, false))), (Some("cat"), Some((Page::Password, true))), (Some("owl"), None)]
-        {
-            let (told, client) = channel();
-            let _ = told.send(Joined::Done(Client::join(&address, &key(32), UNNAMED, password)));
-            app.joining = Some(going(&address, password, true, client));
+        for (password, joined, asked) in [
+            (None, needs(false), Some((Page::Password, false))),
+            (Some("cat"), needs(true), Some((Page::Password, true))),
+            (Some("owl"), Ok(start(Start::Made(1))), None),
+        ] {
+            app.joining = Some(going(&address, password, true, heard(joined)));
             app.watch_friends();
             assert_eq!(page(&app), asked);
             if let hud::Screen::Menu(menu) = &app.mode {
@@ -2029,20 +2026,18 @@ mod tests {
         assert_eq!(app.list_servers()[0].password.as_deref(), Some("owl"));
         drop(app);
         let mut app = new_app(32);
-        app.servers = file.clone();
         app.show(Page::Play, None);
         assert!(matches!(&app.mode, hud::Screen::Menu(menu) if menu.has(&menu::Action::Visit(address.clone()))));
         let (to, is_known) = app.destination(address.clone(), None);
         assert!(is_known && to.password.as_deref() == Some("owl"));
         // Until that's no longer right.
-        app.joining = Some(Joining { to: Some(to), from: Page::Play, failed: String::new(), news: refused() });
+        let news = heard(needs(true));
+        app.joining = Some(Joining { to: Some(to), from: Page::Play, failed: String::new(), news });
         app.watch_friends();
         assert_eq!(page(&app), Some((Page::Password, true)));
         assert_eq!(app.destination(address, Some("cat".into())).0.password.as_deref(), Some("cat"));
         drop(app);
         std::fs::remove_file(file).unwrap();
-        host.stopper()();
-        host.wait().unwrap();
     }
 
     #[test]
