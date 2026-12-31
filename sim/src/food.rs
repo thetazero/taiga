@@ -182,7 +182,8 @@ impl Sim {
             // Where it isn't loaded, or has been dug out, it's forgotten.
             self.world.at(p).filter(|&block| block == Block::PotOfWater)?;
             let (air, fire) = (self.temperature(p), self.fire_temperature(p - IVec3::Y));
-            let water = pots::after(self.pots.get(&p).copied().unwrap_or(air), fire, air, dt);
+            let food = self.crates.get(&p).map_or(0.0, Stored::weight);
+            let water = pots::after(self.pots.get(&p).copied().unwrap_or(air), food, fire, air, dt);
             (fire.is_some() || !pots::is_as_warm_as(water, air)).then_some((p, water))
         };
         self.pots = places.iter().filter_map(after).collect();
@@ -249,7 +250,7 @@ impl Sim {
         if let Holder::Block(p) = holder
             && let Some(water) = self.pots.get_mut(&p)
         {
-            *water = pots::with(*water, weight(&stored) - before);
+            *water = pots::with(*water, before, weight(&stored) - before);
         }
         if let Some(stored) = stored {
             self.put_stored(holder, stored);
@@ -421,7 +422,7 @@ mod tests {
         assert_eq!(sim.inventory.count(raw), 1);
         sim.spoil_food(1.0);
         assert_eq!(sim.crates[&over_fire].item, raw, "it isn't hot yet");
-        (0..90).for_each(|_| sim.spoil_food(1.0));
+        (0..180).for_each(|_| sim.spoil_food(1.0));
         assert_eq!([over_fire, elsewhere].map(|p| sim.crates[&p].item), [boiled, raw]);
         // More of it is cold.
         assert!(sim.take_stored(Holder::Block(over_fire), POT_HOLDS));
@@ -431,7 +432,7 @@ mod tests {
         // It cools down once the fire is gone.
         sim.fires.clear();
         sim.world.set(over_fire - IVec3::Y, Block::Air);
-        sim.spoil_food(1000.0);
+        sim.spoil_food(3000.0);
         assert!(sim.pots.is_empty());
         let warm = |sim: &Sim| sim.crates[&over_fire].temperature;
         assert!(warm(&sim) < BOILS / 2.0, "{}", warm(&sim));

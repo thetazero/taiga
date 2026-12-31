@@ -11,22 +11,24 @@ const COLD: f32 = 0.0;
 pub const WATER_WEIGHS: f32 = 0.2;
 /// How many things fit in it.
 pub const POT_HOLDS: u32 = 10;
-/// Heat it takes to warm the water by a degree. A block of water weighs 1.
-const MASS: f32 = WATER_WEIGHS * WATER_MASS;
 /// Water that's this close to as warm as the air, in degrees, is as warm as that.
 const ALIKE: f32 = 1.0;
 
-/// How warm water is after a while, with a fire under it that's this hot, if there's one. The fire heats it from below, and it
-/// loses heat to the air over it. A campfire boils it in about half a minute, coals in longer.
-pub fn after(water: f32, fire: Option<f32>, air: f32, seconds: f32) -> f32 {
+/// How warm water is after a while, with food of this weight in it, which is as warm as the water, and with a fire under it
+/// that's this hot, if there's one. The fire heats it from below, and it loses heat to the air over it. A campfire boils the
+/// water alone in about 40 seconds. More food takes longer, and so do coals.
+pub fn after(water: f32, food: f32, fire: Option<f32>, air: f32, seconds: f32) -> f32 {
     let face = passes(AIR_RESISTANCE, 0.0);
     let (faces, settles) = fire.map_or((1.0, air), |fire| (2.0, (fire + air) / 2.0));
-    (settles + (water - settles) * (-faces * face / MASS * seconds).exp()).min(BOILS)
+    // A block of water weighs 1.
+    let mass = (WATER_WEIGHS + food) * WATER_MASS;
+    (settles + (water - settles) * (-faces * face / mass * seconds).exp()).min(BOILS)
 }
 
-/// How warm water is once something of this weight is put in it.
-pub fn with(water: f32, weight: f32) -> f32 {
-    COLD + (water - COLD) * WATER_WEIGHS / (WATER_WEIGHS + weight)
+/// How warm water with food of this weight in it is once more is put in, which never warms it.
+pub fn with(water: f32, food: f32, more: f32) -> f32 {
+    let cold = COLD.min(water);
+    cold + (water - cold) * (WATER_WEIGHS + food) / (WATER_WEIGHS + food + more)
 }
 
 pub fn is_as_warm_as(water: f32, air: f32) -> bool {
@@ -55,12 +57,13 @@ mod tests {
     use crate::embers::settled;
     use crate::{Block, Cure, EggOf, FIRE_HEAT, Meat, Piece};
 
-    /// How many seconds it takes until it boils, where the air is this warm, if it does within 5 minutes.
-    fn boils_after(burns: Block, air: f32) -> Option<u32> {
+    /// How many seconds it takes until it boils with food of this weight in it, where the air is this warm, if it does within 5
+    /// minutes.
+    fn boils_after(burns: Block, food: f32, air: f32) -> Option<u32> {
         let fire = settled(burns.fire() * FIRE_HEAT, air);
-        let mut water = 0.0;
+        let mut water = with(air.min(0.0), 0.0, food);
         (1..=300).find(|_| {
-            water = after(water, Some(fire), air, 1.0);
+            water = after(water, food, Some(fire), air, 1.0);
             water >= BOILS
         })
     }
@@ -68,18 +71,30 @@ mod tests {
     #[test]
     fn a_campfire_boils_water_in_under_a_minute_also_in_the_cold() {
         for air in [-30.0, 0.0, 20.0] {
-            let seconds = boils_after(Block::LitCampfire, air).expect("it boils");
+            let seconds = boils_after(Block::LitCampfire, 0.0, air).expect("it boils");
             assert!((20..60).contains(&seconds), "{seconds} s at {air}");
         }
-        let [fire, coals] = [Block::LitCampfire, Block::Coals].map(|burns| boils_after(burns, 0.0).unwrap_or(u32::MAX));
+        let [fire, coals] =
+            [Block::LitCampfire, Block::Coals].map(|burns| boils_after(burns, 0.0, 0.0).unwrap_or(u32::MAX));
         assert!(coals > fire * 3 / 2, "{coals} s over coals");
     }
 
     #[test]
+    fn more_food_takes_longer_to_boil_also_in_the_cold() {
+        let noodles = Item::Noodles(EggOf::Goose, Noodles::Raw).weight();
+        for air in [-30.0, 0.0, 20.0] {
+            let [none, one, full] = [0, 1, POT_HOLDS]
+                .map(|count| boils_after(Block::LitCampfire, noodles * count as f32, air).expect("it boils"));
+            assert!(none <= one && one < full, "{none}, {one} and {full} s at {air}");
+        }
+        assert_eq!(with(-30.0, 0.0, 0.4), -30.0, "it doesn't warm the water");
+    }
+
+    #[test]
     fn it_cools_down_without_a_fire_and_with_something_cold_in_it() {
-        assert!(after(BOILS, None, 10.0, 60.0) < 80.0);
-        assert!((after(BOILS, None, 10.0, 3000.0) - 10.0).abs() < 0.1);
-        assert!(with(BOILS, 0.05) < BOILS && with(BOILS, 0.5) < with(BOILS, 0.05));
+        assert!(after(BOILS, 0.0, None, 10.0, 60.0) < 80.0);
+        assert!((after(BOILS, 0.0, None, 10.0, 3000.0) - 10.0).abs() < 0.1);
+        assert!(with(BOILS, 0.0, 0.05) < BOILS && with(BOILS, 0.0, 0.5) < with(BOILS, 0.0, 0.05));
     }
 
     #[test]
