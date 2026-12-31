@@ -29,7 +29,7 @@
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
-use crate::animals::{Animal, Animals, EATS_PLANT, Kind};
+use crate::animals::{Animal, Animals, EATS_PLANT, Kind, is_clear};
 use crate::drops::Drop;
 use crate::eating::{Larder, Mouthful, eat_from_hand};
 use crate::ecology::{HUNGRY, PECKISH};
@@ -46,11 +46,13 @@ use crate::young::Life;
 use crate::{Block, Cure, Flat, Item, Meat, Piece, Point, Sim, Sound, TICK, TICK_RATE};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
-/// Someone who holds out something to eat is followed from this near, until this near, and how fast, in blocks. A moose
+/// Someone who holds out something to eat is followed from this near, until this near, and how fast, in blocks. What's big
 /// stops earlier: see `Animal::comes_to`.
 pub(crate) const COMES_FROM: f32 = 14.0;
 const COMES_TO: f32 = 2.2;
 const COMES: f32 = 3.2;
+/// How far its nose is from their middle as it stops, at least. It still slides on by 0.3.
+const NOSE_OFF: f32 = 1.0;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
 const EATS_FROM: f32 = 1.5;
@@ -70,6 +72,11 @@ impl Kind {
     /// Whether it gets tame when it's fed often enough.
     pub fn is_tamable(self) -> bool {
         matches!(self, Kind::Deer | Kind::Moose | Kind::Sheep | Kind::Goose | Kind::Hare | Kind::Wolf)
+    }
+
+    /// How far ahead of its middle the nose of one that can be tame is at most, when it's grown, in blocks.
+    fn nose(self) -> f32 {
+        if self == Kind::Moose { 2.2 } else { 1.2 }
     }
 
     /// What players see that it wants when it's hungry.
@@ -103,11 +110,10 @@ impl Animal {
         wants && !self.is_dead()
     }
 
-    /// How near it comes to who holds out something to eat, from its middle to theirs, in blocks. It still slides on a bit
-    /// from there, and then its nose, which a moose has far ahead of it, mustn't touch them. They have to reach it, too.
+    /// How near it comes to who holds out something to eat, from its middle to theirs, in blocks: its nose mustn't touch
+    /// them, but they have to reach it.
     pub fn comes_to(&self) -> f32 {
-        let nose = if self.kind == Kind::Moose { 2.2 * self.life.size(self.kind) } else { 0.0 };
-        COMES_TO.max(nose + 1.0)
+        COMES_TO.max(self.kind.nose() * self.life.size(self.kind) + NOSE_OFF)
     }
 
     /// Whether it keeps away from fires and torches. Tame ones live with people who have those.
@@ -281,9 +287,12 @@ impl Sim {
         }
         let near = |c: &Creature| c.offers_to(animal.kind) && c.pos.distance(animal.pos) < COMES_FROM;
         let owns = |c: &Creature| animal.life.owner.is_some() && c.as_player() == animal.life.owner;
-        let feeder = animal.nearest(others, |c| owns(c) && near(c)).or_else(|| animal.nearest(others, near))?.pos;
+        let feeder = animal.nearest(others, |c| owns(c) && near(c)).or_else(|| animal.nearest(others, near))?;
+        let (feeder, seen_at) = (feeder.pos, feeder.seen_at);
         let to = (feeder - animal.pos).with_y(0.0);
-        if to.length() < animal.comes_to() && (feeder.y - animal.pos.y).abs() < 2.0 {
+        // Not on the other side of a wall, if it can go around that.
+        let is_there = |far: f32| far < COMES_TO || is_clear(&self.world, animal.middle(), seen_at);
+        if to.length() < animal.comes_to() && is_there(to.length()) && (feeder.y - animal.pos.y).abs() < 2.0 {
             animal.turn_to(to);
             return Some(Vec3::ZERO);
         }
@@ -717,6 +726,19 @@ mod tests {
             sim.inventory = Default::default();
             assert!(far < sim.weapon_reach() - 0.2, "{kind:?} is {far} away");
         }
+    }
+
+    #[test]
+    fn a_moose_does_not_stop_behind_a_wall() {
+        let (mut sim, mut moose) = with(Kind::Moose, 0.5);
+        let feet = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
+        (sim.player.pos, moose.pos) = (paths::center(feet), paths::center(feet) + Vec3::NEG_Z * 3.0);
+        let feeder = Creature { offers: Some(Item::Fiber), ..Creature::player(sim.everyone().next().unwrap()) };
+        assert_eq!(sim.follow_feeder(&mut moose, &[feeder]), Some(Vec3::ZERO));
+        for up in 0..3 {
+            sim.world.set(feet + IVec3::new(0, up, -1), Block::Stone);
+        }
+        assert_ne!(sim.follow_feeder(&mut moose, &[feeder]), Some(Vec3::ZERO));
     }
 
     #[test]
