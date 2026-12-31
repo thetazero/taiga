@@ -476,6 +476,24 @@ impl Regions {
 }
 
 #[cfg(test)]
+impl Regions {
+    /// A new world that's `GOOD_LAND` but for these ways. All of a world takes a while to split, so only the first square is,
+    /// and those where its ways are others. What `fits` only matters there, and for land, only where some can't be walked on.
+    pub(crate) fn on_good_land_with(ways: Ways, fits: super::lie::Fits) -> Self {
+        let mut world = super::GOOD_LAND.clone();
+        world.fits = fits;
+        world.change(ways);
+        // Its land is only split if some of that changed.
+        let mut was = world.ways.as_it_is(chunk(0));
+        was.walk = false;
+        world.split_again(0, &Changed::from([(0, was)]));
+        // As in a new world, all that can grow there does.
+        world.all.iter_mut().for_each(|r| r.has[..FOOD].copy_from_slice(&r.full));
+        world
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::super::kinds::{DEER, Food, PERCH};
     use super::super::{GOOD_LAND, index};
@@ -522,17 +540,19 @@ mod tests {
         }
     }
 
-    fn on(ways: &Ways) -> Regions {
-        Regions::of(ways.clone(), Fits::by(|i| [0.5 + (i / 5 % 7) as f32 / 14.0; FOOD]))
+    /// How good the land is differs from chunk to chunk in the squares that have the lakes.
+    fn fits() -> Fits {
+        let lakes = [0, SIDE].map(|x| square_of(index(x, 0)));
+        Fits::by(move |i| [if lakes.contains(&square_of(i)) { 0.5 + (i / 5 % 7) as f32 / 14.0 } else { 1.0 }; FOOD])
     }
 
-    /// Two lakes in the first two squares, with land in between. It takes a while to set up, so it's done once.
+    /// Two lakes in the first two squares, with land in between.
     static LAKES: LazyLock<Regions> = LazyLock::new(|| {
         let mut ways = Ways::all_land();
         for x in (2..8).chain(14..26) {
             (2..12).for_each(|z| ways.see(pos(x, z), &lake(0)));
         }
-        on(&ways)
+        Regions::on_good_land_with(ways, fits())
     });
 
     #[test]
@@ -550,7 +570,7 @@ mod tests {
             ways.see(*pos, chunk);
             world.see(*pos, chunk);
         }
-        assert_same(&world, &on(&ways));
+        assert_same(&world, &Regions::with_caves(ways, fits(), GOOD_LAND.holes.clone()));
         // And back.
         world.change(LAKES.ways.clone());
         assert_same(&world, &LAKES);
@@ -612,10 +632,9 @@ mod tests {
 
     #[test]
     fn animals_of_a_pond_that_is_filled_in_go_to_the_water_beside_it() {
-        let mut ways = Ways::all_land();
+        let mut world = GOOD_LAND.clone();
         // The last chunk of a river that begins in the square before.
-        (SIDE - 5..=SIDE).for_each(|x| ways.see(pos(x, 5), &river(None)));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        (SIDE - 5..=SIDE).for_each(|x| _ = world.see(pos(x, 5), &river(None)));
         world.at(pos(SIDE, 5), true).unwrap().set_count(PERCH, 7.0);
         world.see(pos(SIDE, 5), &Chunk::default());
         assert!(world.at(pos(SIDE, 5), true).is_none());
@@ -654,9 +673,8 @@ mod tests {
             chunk
         };
         let (both, west, east) = (wet(&[0..7, 9..16]), wet(&[0..7]), wet(&[9..16]));
-        let mut ways = Ways::all_land();
-        [(4, &lake(0)), (5, &both), (6, &lake(0))].iter().for_each(|(x, chunk)| ways.see(pos(*x, 5), chunk));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut world = GOOD_LAND.clone();
+        [(4, &lake(0)), (5, &both), (6, &lake(0))].iter().for_each(|(x, chunk)| _ = world.see(pos(*x, 5), chunk));
         let count = |world: &Regions, x: i32| world.all[world.of_chunk[1][index(x, 5)] as usize].count(PERCH);
         // Only of loaded chunks is it known where exactly the water is.
         world.load(pos(5, 5), |_| false);

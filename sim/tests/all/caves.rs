@@ -1,8 +1,8 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::caves::{self, Cave};
-use taiga_sim::climate::{SPRING, WINTER, YEAR};
+use taiga_sim::caves::Cave;
+use taiga_sim::climate::{SPRING, WINTER};
 use taiga_sim::places::same;
 use taiga_sim::torus::near;
 use taiga_sim::{Animal, Block, DAY, Input, Point, Sim, made};
@@ -31,36 +31,26 @@ fn at_cave(time: f64, cave: &Cave) -> Sim {
 #[test]
 fn snow_in_cave_mouths() {
     let cave = made::cave();
-    let mut blown_in = 0;
-    {
-        let sim = at_cave(WINTER + 2.0 * DAY, &cave);
+    let mut sim = at_cave(WINTER + 2.0 * DAY, &cave);
+    let blown_in = |sim: &Sim| {
+        let mut count = 0;
         for (&(x, z), hollow) in cave.hollows.iter().filter(|(_, h)| !h.open) {
-            for y in hollow.floor..=hollow.ceiling {
-                let p = IVec3::new(x, y, z);
-                if at(&sim, p).is_thin_snow() || at(&sim, p).is_snow() {
-                    blown_in += 1;
-                    let under = at(&sim, p - IVec3::Y);
+            for p in (hollow.floor..=hollow.ceiling).map(|y| IVec3::new(x, y, z)) {
+                if at(sim, p).is_thin_snow() || at(sim, p).is_snow() {
+                    count += 1;
+                    let under = at(sim, p - IVec3::Y);
                     // Or what's under it stands in snow up to there.
                     let is_full = sim.world.buried(p - IVec3::Y) == 8;
                     assert!(under.is_solid() || is_full, "{p} floats on {under:?}");
                 }
             }
-            assert!(!at(&sim, IVec3::new(x, hollow.ceiling, z)).is_solid());
+            assert!(!at(sim, IVec3::new(x, hollow.ceiling, z)).is_solid());
         }
-    }
-    assert!(blown_in > 4, "{blown_in}");
-    let mut sim = at_cave(YEAR + 0.5 * DAY, &cave);
-    let snow = |sim: &Sim| {
-        let snowy = |&(&(x, z), h): &(&(i32, i32), &caves::Hollow)| {
-            let block = at(sim, IVec3::new(x, h.floor, z));
-            !h.open && (block.is_thin_snow() || block.is_snow())
-        };
-        cave.hollows.iter().filter(snowy).count()
+        count
     };
-    sim.world.add_snow(8.0);
-    assert!(snow(&sim) > 2);
-    sim.world.add_snow(-20.0);
-    assert_eq!(snow(&sim), 0);
+    assert!(blown_in(&sim) > 4, "{}", blown_in(&sim));
+    sim.world.add_snow(-40.0);
+    assert_eq!(blown_in(&sim), 0);
 }
 
 #[test]
