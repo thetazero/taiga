@@ -10,6 +10,7 @@ use taiga_sim::FLAT_SIDES;
 use taiga_sim::fires::Burns;
 use taiga_sim::heat::{Room, lets_air_by};
 use taiga_sim::noise::hash01;
+use taiga_sim::pots::BOILS;
 use taiga_sim::water::Surface;
 use taiga_sim::{FADES, Point, Sim, TICK};
 
@@ -24,14 +25,18 @@ struct Plume {
     size: f32,
     /// How far they go before they're seen, which is above the flames, in blocks.
     unseen: f32,
+    what: What,
 }
 
-const FIRE: Plume = Plume { speed: 1.3, size: 1.0, unseen: 0.6 };
+const FIRE: Plume = Plume { speed: 1.3, size: 1.0, unseen: 0.6, what: What::Smoke };
 /// A train's comes right out of its chimney, with no flames under it.
 const CHIMNEY: Plume = Plume { unseen: -0.3, ..FIRE };
-const CANDLE: Plume = Plume { speed: 0.4, size: 0.25, unseen: 0.06 };
+const CANDLE: Plume = Plume { speed: 0.4, size: 0.25, unseen: 0.06, what: What::Smoke };
+/// Steam from a pot, and where that comes out of it.
+const POT: Plume = Plume { speed: 0.5, size: 0.7, unseen: 0.05, what: What::Steam };
+const POT_MOUTH: Vec3 = Vec3::new(0.5, 0.75, 0.5);
 /// They're drawn smaller in a hand.
-const HELD_CANDLE: Plume = Plume { speed: 0.25, size: 0.13, unseen: 0.04 };
+const HELD_CANDLE: Plume = Plume { speed: 0.25, size: 0.13, unseen: 0.04, what: What::Smoke };
 /// How far a candle's goes before it's gone, in blocks, and how far off it's drawn.
 const CANDLE_RISE: usize = 2;
 const CANDLE_SEEN: f32 = 48.0;
@@ -158,6 +163,11 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], view: &Viewpoint, t: 
             }
         }
     }
+    for (&p, &water) in sim.pots.iter().filter(|(p, _)| eye.distance(p.as_vec3()) < STEAM_SEEN) {
+        // The hotter it is, the more, and it's thickest once it boils.
+        let thick = ((water / BOILS - 0.5) * 2.0).clamp(0.0, 1.0);
+        rise(&POT, &above(sim, p.as_vec3() + POT_MOUTH), p, time, thick, &mut puffs);
+    }
     let weather = sim.weather();
     for water in warm {
         let at = IVec3::new(water.x, water.y, water.z);
@@ -258,7 +268,7 @@ fn rise(plume: &Plume, path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs:
         pos += Vec3::new(random(0), random(1), random(2)) * spread;
         let fade = ((length - went) / FADE.min(length / 2.0)).min(1.0);
         let alpha = 0.9 * thick * ((went - plume.unseen) * 2.0 / plume.size).clamp(0.0, 1.0) * fade;
-        puffs.push(Puff { pos, size, alpha, what: What::Smoke });
+        puffs.push(Puff { pos, size, alpha, what: plume.what });
     }
 }
 

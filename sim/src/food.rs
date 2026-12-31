@@ -4,6 +4,7 @@
 
 use crate::boats::BoatPart;
 use crate::fires::Fire;
+use crate::places::PlaceSet;
 use crate::sleds::SledPart;
 use crate::stats::Stat;
 use crate::torus::off;
@@ -11,6 +12,7 @@ use crate::{Block, Inventory, Item, Metal, Point, Sim, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_matter::food::*;
+use taiga_matter::pots;
 
 /// A fire this near may be in the same room, in blocks.
 const SAME_ROOM: f32 = 16.0;
@@ -80,7 +82,7 @@ impl Inventory {
 /// What things are stored in.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Holder {
-    /// A crate, a rack, a cast, a retort or a mill.
+    /// A crate, a rack, a cast, a retort, a mill or a pot of water.
     Block(IVec3),
     /// Which crate on which sled.
     Sled(usize, usize),
@@ -118,18 +120,21 @@ impl Sim {
         let is_pot = |&&p: &&IVec3| self.world.at(p) == Some(Block::Pot);
         let pots: Vec<_> = self.crates.keys().filter(is_pot).copied().collect();
         pots.into_iter().for_each(|p| self.world.set(p, Block::Retort));
+        self.heat_pots(dt);
         let weather = self.weather();
         let fires: Vec<_> = self.all_fires().filter(Fire::is_big).collect();
-        let world = &self.world;
+        let (world, pots) = (&self.world, &self.pots);
         self.crates.retain(|&p, stored| {
             let block = world.at(p).map(Block::in_spruce);
+            let air = temperature(&mut stored.room, p, None, world, &fires, &weather);
             let around = Around {
                 block,
-                temperature: temperature(&mut stored.room, p, None, world, &fires, &weather),
+                temperature: air,
                 smoke: if block == Some(Block::Rack) { world.smoke_passing(&fires, p) } else { 0.0 },
                 rain: weather.at(p.as_vec3()).rain,
                 open: block.is_some() && !world.is_covered(p),
                 flooded: world.is_flooded(p, HANGS),
+                water: (block == Some(Block::PotOfWater)).then(|| pots.get(&p).copied().unwrap_or(air)),
             };
             stored.leave(around, dt);
             block.is_none_or(Block::holds_things)
@@ -169,6 +174,21 @@ impl Sim {
         for (item, batch, at) in spilled {
             self.drop_item(item, batch, at + Vec3::Y);
         }
+    }
+
+    /// Let water in pots get warmer over a fire, and colder without one.
+    fn heat_pots(&mut self, dt: f32) {
+        let over_fires = self.fires.keys().map(|&fire| fire + IVec3::Y);
+        let places: PlaceSet<IVec3> = over_fires.chain(self.pots.keys().copied()).collect();
+        let after = |&p: &IVec3| {
+            // Where it isn't loaded, or has been dug out, it's forgotten.
+            self.world.at(p).filter(|&block| block == Block::PotOfWater)?;
+            let (air, fire) = (self.temperature(p), self.fire_temperature(p - IVec3::Y));
+            let food = self.crates.get(&p).map_or(0.0, Stored::weight);
+            let water = pots::after(self.pots.get(&p).copied().unwrap_or(air), food, fire, air, dt);
+            (fire.is_some() || !pots::is_as_warm_as(water, air)).then_some((p, water))
+        };
+        self.pots = places.iter().filter_map(after).collect();
     }
 
     fn stored_in(&self, holder: Holder) -> Option<&Stored> {
@@ -226,7 +246,14 @@ impl Sim {
         let block = if let Holder::Block(p) = holder { self.world.at(p).map(Block::in_spruce) } else { None };
         let is_driven = matches!(holder, Holder::Block(p) if self.world.driven_from(p).is_some());
         let mut stored = self.take_all(holder);
+        let weight = |stored: &Option<Stored>| stored.as_ref().map_or(0.0, Stored::weight);
+        let before = weight(&stored);
         let is_for_it = self.inventory.store(&mut stored, block, is_driven);
+        if let Holder::Block(p) = holder
+            && let Some(water) = self.pots.get_mut(&p)
+        {
+            *water = pots::with(*water, before, weight(&stored) - before);
+        }
         if let Some(stored) = stored {
             self.put_stored(holder, stored);
         }
@@ -341,8 +368,9 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Berry, Cure, DAY};
+    use crate::{Berry, Cure, DAY, EggOf, Noodles};
     use crate::{LIT_TORCH, Meat, Piece, TORCH};
+    use taiga_matter::pots::{BOILS, POT_HOLDS};
 
     const RAW: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 
@@ -368,6 +396,39 @@ mod tests {
     }
 
     #[test]
+    fn charcoal_and_ore_go_in_a_cast_whichever_is_first() {
+        let (ore, charcoal) = (Item::Block(Block::IronOre), Item::Charcoal);
+        for items in [[(ore, 3), (charcoal, 4)], [(charcoal, 4), (ore, 3)]] {
+            let mut in_cast = None;
+            for (item, count) in items {
+                let mut inventory = Inventory::default();
+                inventory.add(item, count);
+                assert!(inventory.store(&mut in_cast, Some(Block::Cast), false));
+                assert_eq!(inventory.count(item), 0);
+            }
+            let in_cast = in_cast.expect("they're in it");
+            assert_eq!((in_cast.item, in_cast.pile.count(), in_cast.charcoal), (ore, 3, 4));
+            let mut sim = crate::made::sim(1, 1);
+            let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+            sim.world.set(p, Block::Cast);
+            sim.crates.insert(p, in_cast);
+            assert_eq!(crate::made::load(&sim.save(), 1).expect("it loads").crates[&p], sim.crates[&p]);
+        }
+    }
+
+    #[test]
+    fn charcoal_that_was_not_needed_is_left_once_the_ingots_are_out() {
+        let mut sim = crate::made::sim(1, 1);
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+        let mut iron = Stored { charcoal: 2, ..Stored::new(Item::Ingot(Metal::Iron)) };
+        iron.add(Batch { rot: 0.0, count: 3 });
+        sim.crates.insert(p, iron);
+        assert!(sim.take_stored(Holder::Block(p), 3));
+        assert_eq!(sim.inventory.count(Item::Ingot(Metal::Iron)), 3);
+        assert_eq!((sim.crates[&p].item, sim.crates[&p].pile.count()), (Item::Charcoal, 2));
+    }
+
+    #[test]
     fn a_pot_with_wood_in_it_from_an_older_world_becomes_a_retort() {
         let mut sim = crate::made::sim(1, 1);
         let [full, empty] = [4, 6].map(|x| IVec3::new(x, 300, 4));
@@ -378,6 +439,42 @@ mod tests {
         sim.spoil_food(1.0);
         assert_eq!([full, empty].map(|p| sim.world.at(p)), [Some(Block::Retort), Some(Block::Pot)]);
         assert_eq!(sim.crates[&full].pile.count(), 4);
+    }
+
+    #[test]
+    fn noodles_in_a_pot_over_a_campfire_are_done_once_the_water_boils() {
+        let mut sim = crate::made::sim(1, 1);
+        let [over_fire, elsewhere] = [4, 8].map(|x| IVec3::new(x, 301, 4));
+        sim.world.set(over_fire - IVec3::Y, Block::LitCampfire);
+        sim.fires.insert(over_fire - IVec3::Y, 900.0);
+        let [raw, boiled] = [Noodles::Raw, Noodles::Boiled].map(|noodles| Item::Noodles(EggOf::Goose, noodles));
+        sim.inventory = Inventory::default();
+        sim.inventory.add(raw, 2 * POT_HOLDS + 1);
+        for p in [over_fire, elsewhere] {
+            sim.world.set(p, Block::PotOfWater);
+            assert!(sim.store(Holder::Block(p)));
+        }
+        assert_eq!(sim.inventory.count(raw), 1);
+        sim.spoil_food(1.0);
+        assert_eq!(sim.crates[&over_fire].item, raw, "it isn't hot yet");
+        (0..180).for_each(|_| sim.spoil_food(1.0));
+        assert_eq!([over_fire, elsewhere].map(|p| sim.crates[&p].item), [boiled, raw]);
+        // More of it is cold.
+        assert!(sim.take_stored(Holder::Block(over_fire), POT_HOLDS));
+        assert!(sim.inventory.count(boiled) == POT_HOLDS && sim.pots[&over_fire] == BOILS);
+        sim.inventory.take_in_hand(raw);
+        assert!(sim.store(Holder::Block(over_fire)) && sim.pots[&over_fire] < BOILS);
+        // It cools down once the fire is gone.
+        sim.fires.clear();
+        sim.world.set(over_fire - IVec3::Y, Block::Air);
+        sim.spoil_food(3000.0);
+        assert!(sim.pots.is_empty());
+        let warm = |sim: &Sim| sim.crates[&over_fire].temperature;
+        assert!(warm(&sim) < BOILS / 2.0, "{}", warm(&sim));
+        // Also if it was forgotten while it was hot, as when its land unloads.
+        sim.crates.get_mut(&over_fire).unwrap().temperature = 60.0;
+        sim.spoil_food(1.0);
+        assert!(warm(&sim) < BOILS / 2.0, "{}", warm(&sim));
     }
 
     #[test]

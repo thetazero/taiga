@@ -4,7 +4,7 @@
 use crate::engines::Engine;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
 use crate::paths::center;
-use crate::shape::torch_pose;
+use crate::shape::torch_foot;
 use crate::torches::TorchKind;
 use crate::torus::off;
 use crate::trains::ENGINE;
@@ -172,13 +172,12 @@ impl Sim {
         };
         let placed = self.torches.iter().filter(|(_, torch)| torch.lit).map(move |(&p, torch)| {
             let block = self.world.at(p).and_then(Block::torch);
-            let tip =
-                block.map(torch_pose).map_or(Vec3::splat(0.5), |(foot, turn)| foot + turn * Vec3::Y * torch.kind.tip());
+            let tip = block.map(torch_foot).map_or(Vec3::splat(0.5), |foot| foot + Vec3::Y * torch.kind.tip());
             let fire = of(Burns::Torch(torch.kind), torch.kind, p, Point::from(p.as_vec3() + tip), torch.flame());
             Fire { is_there: block.is_some_and(|b| b.lit), ..fire }
         });
         let on_tables = self.candles_on_tables().filter(|(.., candle)| candle.lit).map(move |(p, foot, candle)| {
-            let tip = Point::from(foot + Vec3::Y * candle.kind.tip());
+            let tip = Point::from(foot + candle.kind.aside() + Vec3::Y * candle.kind.tip());
             of(Burns::Torch(candle.kind), candle.kind, p, tip, candle.flame())
         });
         let held = self.those_up().flat_map(move |someone| {

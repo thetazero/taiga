@@ -211,6 +211,9 @@ blocks! {
     RipeRaspberryBush = "ripe raspberry bush",
     UnhealthyRaspberryBush = "unhealthy raspberry bush",
     DeadRaspberryBush = "dead raspberry bush",
+    /// Only animals eat it. The first is also the item, to plant.
+    SmallClover = "small clover",
+    Clover = "clover",
     Mushroom = "mushroom",
     /// Low, without any berries yet.
     Shrub = "low shrub",
@@ -356,6 +359,8 @@ blocks! {
     Cast = "clay cast",
     /// Milk goes in it: see `Vessel`.
     Pot = "clay pot",
+    /// Without its lid. Over a fire, what's in it is boiled: see `pots`.
+    PotOfWater = "pot of water",
     /// No air gets in, so what's heated in it doesn't burn.
     Retort = "retort",
     /// Of clay, in the wall of a forge, by which way the fire is from it: see `forge_doors`.
@@ -1434,7 +1439,7 @@ impl Block {
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => self.height(),
             None if self.is_chair() => SEAT,
-            None if self == Block::PaleLantern => 13.0 / 16.0,
+            None if matches!(self, Block::PaleLantern | Block::PotOfWater) => 13.0 / 16.0,
             None if let Some((_, count)) = self.ingots() => crate::ingots::height(count),
             None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
@@ -1614,7 +1619,14 @@ impl Block {
     /// Whether things can be put in or on it: in a mill, only while an axle drives it.
     pub fn holds_things(self) -> bool {
         use Block::*;
-        matches!(self.in_spruce(), Rack | Mill) || self.heats_through() || self.is_crate() || self.is_chest()
+        matches!(self.in_spruce(), Rack | Mill | PotOfWater)
+            || self.heats_through()
+            || self.is_crate()
+            || self.is_chest()
+    }
+
+    pub fn is_pot(self) -> bool {
+        matches!(self, Block::Pot | Block::PotOfWater)
     }
 
     /// Whether what's in it is heated from outside: that's as hot as the block itself, which is a whole one.
@@ -1750,7 +1762,7 @@ impl Block {
     /// Small things that lie or grow on the ground, nests, and webs.
     pub fn is_plant(self) -> bool {
         matches!(self, Block::Shrub | Block::Sedge | Block::Reeds | Block::ReedsTop)
-            || self.is_bush()
+            || self.regrows()
             || matches!(
                 self,
                 Block::Mushroom
@@ -1860,7 +1872,8 @@ impl Block {
             || self == Block::Stump
             || self.is_roots()
             || self.is_low_ice()
-            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Pot | Block::PaleLantern)
+            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::PaleLantern)
+            || self.is_pot()
             || self.torch().is_some()
             || self.rails().is_some()
             || self == Block::Rug

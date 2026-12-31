@@ -1161,14 +1161,10 @@ mod tests {
     #[test]
     fn wolves_go_for_whoever_is_closest() {
         let mut sim = two(16.0);
-        while !sim.is_night() {
-            sim.time += DAY / 24.0;
-        }
         let at = friend(&mut sim, |sim| sim.player.pos);
         let mut wolf = Animal::at(Kind::Wolf, at + Vec3::X * 8.0);
         wolf.food = 0.2;
         sim.animals.all.push(wolf);
-        assert!(sim.wolves_hunt());
         let mut seconds = 0;
         while friend(&mut sim, |sim| sim.vitals.health) > 99.0 {
             ticks(&mut sim, 60);

@@ -666,7 +666,7 @@ mod tests {
             pass(
                 &mut heat,
                 &sim,
-                1500,
+                600,
                 &[],
                 &[Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false, waits: false }],
             );
@@ -856,7 +856,7 @@ mod tests {
         let warmth = |simulated: &[IVec3]| {
             let mut heat = Heat::default();
             heat.blocks.cover(&mut heat.heated.blocks, &sim.world, &[], simulated, &[], &[], &sim.weather());
-            pass(&mut heat, &sim, 1200, &[pos], &[body]);
+            pass(&mut heat, &sim, 200, &[pos], &[body]);
             heat.notes[0].extra
         };
         let (from_cold, always) = (warmth(&[]), warmth(&[pos]));

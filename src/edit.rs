@@ -756,7 +756,7 @@ mod tests {
 
     #[test]
     fn whoever_is_in_an_old_save_is_the_one_who_plays() {
-        let mut sim = Sim::new(1, 1);
+        let mut sim = taiga_sim::made::sim(1, 1);
         sim.inventory.add(Item::Hatchet, 1);
         name_player(&mut sim, PlayerId(5));
         sim.start_as(PlayerId(5));
@@ -766,21 +766,15 @@ mod tests {
     }
 
     #[test]
-    fn whoever_plays_is_brought_from_a_world_from_before_keys() {
+    fn whoever_plays_is_known_in_a_world_from_before_keys() {
         let me = Me { id: taiga_sim::Key::from_secret([1; 32]).id(), was: PlayerId(7) };
+        let mut from = taiga_sim::made::sim(1, 1);
+        from.start_as(me.was);
         // Either by their ID, or by the number they had.
-        for asked in [me.id, me.was] {
-            let mut from = Sim::new(1, 1);
-            from.start_as(me.was);
-            from.inventory.add(Item::Hatchet, 1);
-            let mut sim = Sim::new(2, 1);
-            name_player(&mut sim, me.id);
-            let id = claimed(&mut from, Some(me), asked);
-            sim.bring_player(&from, id, Vec3::new(0.5, 80.0, 0.5), None).unwrap();
-            assert_eq!((sim.id, sim.inventory.count(Item::Hatchet)), (me.id, 1));
-        }
+        assert_eq!([me.id, me.was].map(|asked| claimed(&mut from, Some(me), asked)), [me.id; 2]);
+        assert_eq!(from.id, me.id);
         // Someone else is who they are.
-        assert_eq!(claimed(&mut Sim::new(1, 1), Some(me), PlayerId(8)), PlayerId(8));
+        assert_eq!(claimed(&mut from, Some(me), PlayerId(8)), PlayerId(8));
     }
 
     #[test]
@@ -799,7 +793,7 @@ mod tests {
 
     #[test]
     fn a_tame_animal_is_put_there_with_its_name() {
-        let mut sim = Sim::new(1, 1);
+        let mut sim = taiga_sim::made::sim(1, 1);
         sim.animals.all.clear();
         let mut origin = IVec3::ZERO;
         for command in ["tame 1,80,2 sheep Dolly", "tame 3,80,2 young deer"] {

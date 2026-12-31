@@ -7,8 +7,8 @@
 //! lets players get. Once one is, it stays where it is when the players are away, like tame ones, and isn't in a herd any more.
 //! If a player hits it before it's tame, they're all empty again.
 //!
-//! Until it's tame, a wolf goes for players as any wild one does: at night if it's hungry, and by day if they're too close. It
-//! also does if they hold out meat, so whoever feeds it stays out of its reach. With each heart, that's closer.
+//! Until it's tame, a wolf goes for players as any wild one does: if it's hungry, or they're too close. It also does if they
+//! hold out meat, so whoever feeds it stays out of its reach. With each heart, one that isn't hungry lets them closer.
 
 use crate::animals::{Animal, Kind};
 use crate::ecology::HUNGRY;

@@ -77,6 +77,10 @@ impl Scene {
                 sprites.push((on_fire, &FLAME));
                 one(Block::LitCampfire)
             }
+            Way::Boiling => {
+                sprites.push((on_fire, &FLAME));
+                mesh::alone(&[(IVec3::ZERO, Block::LitCampfire), (IVec3::Y, Block::PotOfWater)])
+            }
             Way::Smoke => {
                 sprites.push((on_fire, &FLAME));
                 sprites.extend([(0.35, 2.0), (0.65, 2.35)].map(|(x, y)| (Vec3::new(x, y, 0.5), &SMOKE[..])));
@@ -190,6 +194,7 @@ pub fn sign(way: Way) -> Option<Item> {
         Way::Mill => Block::Mill,
         Way::Water => Block::Water,
         Way::Fire => Block::LitCampfire,
+        Way::Boiling => Block::PotOfWater,
         Way::Salt => return Some(Item::Salt),
         Way::Drying | Way::Smoke => Block::Rack,
         Way::Retort => Block::Retort,

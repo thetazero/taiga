@@ -161,6 +161,7 @@ impl Material {
                 Material::Stone
             }
             Block::Pot
+            | Block::PotOfWater
             | Block::PaleLantern
             | Block::Retort
             | Block::StoneChest

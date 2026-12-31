@@ -3,14 +3,17 @@
 
 use crate::{Inventory, Sim};
 
+/// How much people can carry and pull: twice this is twice the weight for the same trouble, in all that a load does to them.
+/// Animals are as many times as strong as they are.
+pub(crate) const CARRIES: f32 = 1.5;
 /// What's carried without noticing. The weight of planks is 1.
-const LIGHT: f32 = 12.0;
+const LIGHT: f32 = 12.0 * CARRIES;
 /// How much more than that halves the player's speed.
-const HALVES_SPEED: f32 = 60.0;
+const HALVES_SPEED: f32 = 60.0 * CARRIES;
 /// How much more makes walking take as much more food as living does.
-const HUNGER: f32 = 40.0;
+const HUNGER: f32 = 40.0 * CARRIES;
 /// How much more makes them sink another layer into snow, and the most layers that does: no more than what's walked up.
-const SINKS: f32 = 20.0;
+const SINKS: f32 = 20.0 * CARRIES;
 const DEEPEST: u8 = 4;
 
 impl Inventory {

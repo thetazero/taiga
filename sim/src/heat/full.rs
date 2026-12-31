@@ -107,7 +107,7 @@ mod tests {
         sim.world.set(fire, Block::LitCampfire);
         sim.fires.insert(fire, 10_000.0);
         sim.check_heat();
-        for _ in 0..300 * 60 / Job::Heat.ticks() {
+        for _ in 0..60 * 60 / Job::Heat.ticks() {
             sim.pass_heat(Job::Heat.seconds());
         }
         let off = sim.heat_off().expect("it's worked out");

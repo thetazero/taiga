@@ -1,9 +1,11 @@
 //! Things that can be carried, and what can be made of them.
 
+use crate::feeding::{FLOUR_KCAL, FLOUR_PER_DOUGH};
 use crate::meat::{Cure, Meat, once_named};
 use crate::metal::{Metal, Tool};
 use crate::milk::Vessel;
 use crate::nests::{self, EggOf};
+use crate::noodles::Noodles;
 use crate::wood::Wood;
 use crate::{Berry, Block};
 use Need::{Any, One};
@@ -125,6 +127,8 @@ pub enum Item {
     /// Out of nests.
     Egg(EggOf),
     RoastEgg(EggOf),
+    /// Of an egg and flour.
+    Noodles(EggOf, Noodles),
     /// A comb of it, out of bees' nests.
     Honey,
     /// Heals whoever drinks it. It's only ever found.
@@ -240,6 +244,7 @@ impl Item {
             Item::Skis => "skis",
             Item::Egg(of) => of.name(false),
             Item::RoastEgg(of) => of.name(true),
+            Item::Noodles(of, noodles) => noodles.name(of),
             Item::Honey => "honey",
             Item::WeakPotion => "weak health potion",
             Item::Wax => "wax",
@@ -353,6 +358,7 @@ impl Item {
             .into_iter()
             .chain(Berry::ALL.into_iter().flat_map(|berry| [Item::Berries(berry), Item::DriedBerries(berry)]))
             .chain(EggOf::ALL.into_iter().flat_map(|of| [Item::Egg(of), Item::RoastEgg(of)]))
+            .chain(EggOf::ALL.into_iter().flat_map(|of| Noodles::ALL.map(|noodles| Item::Noodles(of, noodles))))
             .chain(Vessel::ALL.into_iter().map(Item::Milk))
             .chain(Item::meats())
             .chain(Item::metals())
@@ -450,9 +456,10 @@ impl Item {
             Item::Cabbage | Item::Sauerkraut => Some(1080.0),
             Item::Mushroom | Item::SmokedMushroom | Item::DriedMushroom | Item::SaltedMushroom => Some(540.0),
             Item::Meat(meat, cure) => Some(meat.food(cure)),
-            Item::Flatbread => Some(900.0),
+            Item::Flatbread => Some(FLOUR_PER_DOUGH as f32 * FLOUR_KCAL),
             Item::Egg(of) => Some(of.food(false)),
             Item::RoastEgg(of) => Some(of.food(true)),
+            Item::Noodles(of, noodles) => Some(noodles.food(of)),
             Item::Honey => Some(1200.0),
             Item::Milk(vessel) => Some(vessel.feeds()),
             Item::Cheese => Some(900.0),
@@ -712,6 +719,19 @@ macro_rules! of_each_wood {
     };
 }
 
+/// Noodles of the eggs of each bird, and of dragons.
+macro_rules! noodles {
+    ($($of:ident)*) => {
+        [$(Recipe {
+            group: Group::Food,
+            makes: (Item::Noodles(EggOf::$of, Noodles::Raw), 1),
+            needs: &[(One(Item::Egg(EggOf::$of)), 1), (One(Item::Flour), 1)],
+        }),*]
+    };
+}
+
+const NOODLES: [Recipe; EggOf::ALL.len()] = noodles!(Songbird Jay Grouse Goose Owl Eagle Dragon);
+
 const WOODEN: [[Recipe; Wood::ALL.len()]; 18] = [
     of_each_wood!(Building 4 [Stairs PineStairs LarchStairs BirchStairs DeadStairs]: planks 3),
     of_each_wood!(Building 2 [Slab PineSlab LarchSlab BirchSlab DeadSlab]: planks 1),
@@ -774,6 +794,7 @@ pub const RECIPES: &[Recipe] = &{
         METAL_TOOLS.as_flattened(),
         &METAL_ARMOR,
         &RIMMED_SHIELDS,
+        &NOODLES,
     ];
     const COUNT: usize = PLANKS_FROM_LOGS.len()
         + WOODEN.as_flattened().len()
@@ -782,7 +803,8 @@ pub const RECIPES: &[Recipe] = &{
         + SIMPLE.len()
         + METAL_TOOLS.as_flattened().len()
         + METAL_ARMOR.len()
-        + RIMMED_SHIELDS.len();
+        + RIMMED_SHIELDS.len()
+        + NOODLES.len();
     let mut all = [SIMPLE[0]; COUNT];
     let (mut i, mut part) = (0, 0);
     while part < parts.len() {

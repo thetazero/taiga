@@ -1519,6 +1519,31 @@ mod tests {
     }
 
     #[test]
+    fn ice_stays_where_it_froze_as_the_water_under_it_runs_off_until_it_melts() {
+        let mut sim = made::sim(1, 1);
+        sim.world.prepare(0, 0);
+        let top = IVec3::new(8, made::GROUND + 30, 8);
+        // A shaft with water at its top, and a floor under that.
+        let (floor, bottom) = (top - IVec3::Y * 3, top - IVec3::Y * 9);
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            (bottom.y..=top.y).for_each(|y| sim.world.set(IVec3::new(top.x + x, y, top.z + z), Block::Stone));
+        }
+        (floor.y + 1..=top.y).for_each(|y| sim.world.set(top.with_y(y), Block::Air));
+        (floor.y + 1..=top.y).for_each(|y| sim.world.set(top.with_y(y), Block::Water));
+        let tick = |sim: &mut Sim| (0..600).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
+        tick(&mut sim);
+        sim.world.freeze(top, Block::Ice);
+        (bottom.y + 1..=floor.y).for_each(|y| sim.world.set(top.with_y(y), Block::Air));
+        tick(&mut sim);
+        let under = top - IVec3::Y;
+        assert_eq!([top, under].map(|p| sim.world.at(p)), [Some(Block::Ice), Some(Block::Air)], "the water sank");
+        sim.world.freeze(top, Block::Water);
+        tick(&mut sim);
+        assert_eq!([top, under].map(|p| sim.world.at(p)), [Some(Block::Air); 2], "it leaves no water in the air");
+        assert!(sim.world.has_water(bottom + IVec3::Y));
+    }
+
+    #[test]
     fn ice_around_a_block_stays_when_the_water_sinks_to_it() {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
@@ -1665,9 +1690,9 @@ mod tests {
         assert!(past_edge(0.0, [50.2, 50.0], false) > 0.0);
     }
 
-    /// How much comes into a chunk down a river, as is known once a player who was there for long has left upstream, and once
-    /// they've been back so many times, for so many seconds each. They may dam it right above there as they come.
-    fn left_after(visits: u32, seconds: u32, dams: bool) -> (f32, f32) {
+    /// How much comes into a chunk down a river, as is known once a player who was there for long has left upstream.
+    #[test]
+    fn a_river_goes_on_as_it_was_when_a_player_left_upstream() {
         let mut sim = made::sim(1, 4);
         sim.animals.spawning = false;
         let tick = |sim: &mut Sim, z: i32, seconds: u32| {
@@ -1690,35 +1715,34 @@ mod tests {
             assert!(!sim.world.flow.near.contains(&below), "it's frozen by now");
             comes(sim)
         };
+        // Until it's near again.
+        let come_back = |sim: &mut Sim| {
+            sim.world.prepare(made::river_x(-30), -30);
+            while !sim.world.flow.near.contains(&below) {
+                tick(sim, -30, 1);
+            }
+        };
         sim.world.prepare(made::river_x(-30), -30);
         tick(&mut sim, -30, 45);
         let before = leave(&mut sim);
-        let mut after = before;
-        for _ in 0..visits {
-            sim.world.prepare(made::river_x(-30), -30);
-            while !sim.world.flow.near.contains(&below) {
-                tick(&mut sim, -30, 1);
+        // Also if they only run by, and it doesn't fade if they do often. One of those times, a wave may just be passing.
+        for (visits, seconds) in [(1, 1), (6, 5)] {
+            let mut after = 0.0;
+            for _ in 0..visits {
+                come_back(&mut sim);
+                tick(&mut sim, -30, seconds);
+                after = leave(&mut sim);
             }
-            if dams {
-                for (x, y) in (180..=220).flat_map(|x| (45..=64).map(move |y| (x, y))) {
-                    sim.world.set(IVec3::new(x, y, row + 1), Block::Stone);
-                }
-            }
-            tick(&mut sim, -30, seconds);
-            after = leave(&mut sim);
-        }
-        (before, after)
-    }
-
-    #[test]
-    fn a_river_goes_on_as_it_was_when_a_player_left_upstream() {
-        // Also if they only run by, and it doesn't fade if they do often.
-        for (visits, seconds) in [(1, 1), (12, 5)] {
-            let (before, after) = left_after(visits, seconds, false);
             let same = before > 1.0 && (after / before - 1.0).abs() < 0.1;
             assert!(same, "after {visits} times {seconds} s: {after} of {before}");
         }
-        let (before, after) = left_after(1, 10, true);
+        // They dam it right above there.
+        come_back(&mut sim);
+        for (x, y) in (180..=220).flat_map(|x| (45..=64).map(move |y| (x, y))) {
+            sim.world.set(IVec3::new(x, y, row + 1), Block::Stone);
+        }
+        tick(&mut sim, -30, 10);
+        let after = leave(&mut sim);
         assert!(after < 0.1 * before, "dammed: {after} of {before}");
     }
 

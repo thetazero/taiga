@@ -51,15 +51,16 @@ pub(crate) fn loses(iced: bool) -> f32 {
 /// How heat changes water.
 pub(crate) trait Warms {
     /// Let heat through between the air and water this many blocks deep, with layers of snow on it. `sun` is the heat that
-    /// shines on it, per second.
-    fn pass(&mut self, air: f32, sun: f32, depth: i32, snow: f32, seconds: f32);
+    /// shines on it, per second. Outdoors, some of that dries it. What dries in a room stays in there, heat and all.
+    fn pass(&mut self, air: f32, sun: f32, outdoors: bool, depth: i32, snow: f32, seconds: f32);
     /// Take in heat from above, or lose it if that's less than 0.
     fn soak(&mut self, heat: f32);
 }
 
 impl Warms for Water {
-    fn pass(&mut self, air: f32, sun: f32, depth: i32, snow: f32, seconds: f32) {
+    fn pass(&mut self, air: f32, sun: f32, outdoors: bool, depth: i32, snow: f32, seconds: f32) {
         let takes = match () {
+            _ if self.ice == 0.0 && outdoors => sun::stays_in(self.top),
             _ if self.ice == 0.0 => 1.0,
             _ if snow > 0.0 => sun::SNOW_TAKES,
             _ => sun::ICE_TAKES,
@@ -138,7 +139,7 @@ impl PastAir {
     /// What becomes of water this many blocks deep, and of the layers of snow on it, if it's this open to the sun, 0 to 1.
     pub fn over(&self, mut water: Water, depth: i32, mut snow: f32, open: f32) -> (Water, f32) {
         for &(air, sun, fell) in &self.steps {
-            water.pass(air, sun * open, depth, snow, self.seconds);
+            water.pass(air, sun * open, true, depth, snow, self.seconds);
             snow = snow_on_ice(&water, snow, self.keep, fell);
         }
         (water, snow)
@@ -198,7 +199,7 @@ impl World {
             let room = world.air_over_water.get(&above).copied();
             let air = room.or_else(|| world.air_underground(above)).unwrap_or(here.temperature);
             let sun = if here.sun > 0.0 && !world.has_roof(p) { here.sun } else { 0.0 };
-            water.pass(air, sun, depth, snow, seconds);
+            water.pass(air, sun, room.is_none(), depth, snow, seconds);
             water.soak(heat.caught(p) * seconds);
             water
         });
@@ -351,6 +352,17 @@ mod tests {
         assert!(frozen(come_back(7.0 + passed / DAY + 1.0).0.ice).is_ice());
     }
 
+    #[test]
+    fn warm_water_takes_in_more_of_the_sun_in_a_room_than_outdoors_but_cold_water_as_much() {
+        let warmer = |top: f32, outdoors: bool| {
+            let mut water = Water { top, bottom: top, ..Water::default() };
+            water.pass(top, 20.0, outdoors, 1, 0.0, 60.0);
+            water.top - top
+        };
+        assert!(warmer(24.0, true) < 0.3 * warmer(24.0, false));
+        assert_eq!(warmer(0.0, true), warmer(0.0, false));
+    }
+
     /// A cell of water on stone, with a block in it, and what makes the water there this warm and its ice this thick.
     fn around(block: Block) -> (crate::Sim, IVec3, impl Fn(&mut World, f32, f32)) {
         let mut sim = crate::made::sim(1, 1);
@@ -444,6 +456,50 @@ mod tests {
         };
         let (ice, planks) = (on(0.5, crate::water::FULL), on(1.5, 1.0));
         assert!(ice > 0.0 && (ice - planks).abs() < 0.01, "{ice}, {planks}");
+    }
+
+    #[test]
+    fn a_heavy_sled_breaks_thin_ice_and_is_hauled_out_once_it_is_empty() {
+        use crate::food::{Batch, Stored};
+        use crate::sleds::{Loaded, Puller};
+        let (mut sim, corner, becomes) = around(Block::Air);
+        let p = corner + IVec3::new(8, 0, 8);
+        for (x, z) in (-5..=5).flat_map(|x| (-8..=5).map(move |z| (x, z))) {
+            sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
+            let is_edge = i32::max(x.abs(), z.abs()) >= 5;
+            sim.world.set(p + IVec3::new(x, 0, z), if is_edge { Block::Stone } else { Block::Water });
+        }
+        becomes(&mut sim.world, 0.0, 0.4);
+        let top = p.y as f32 + crate::water::FULL;
+        let mut sled = crate::Sled::at(p.as_vec3() + Vec3::new(0.5, crate::water::FULL + crate::body::GAP, 0.5), 0.0);
+        sled.ropes = vec![Puller::Player(sim.id)];
+        sim.sleds = vec![sled];
+        // Out of the way, and near enough to keep the rope.
+        sim.player.pos = (p.as_vec3() + Vec3::new(0.5, 1.0, -1.5)).into();
+        let step = |sim: &mut crate::Sim| {
+            sim.tick_sleds();
+            sim.fall_through_ice();
+            let loads = sim.loads_that_strain();
+            sim.strain_ice(&loads);
+        };
+        let holes = |sim: &crate::Sim| (-1..=1).filter(|&z| sim.world.at(p + IVec3::Z * z).unwrap().is_water()).count();
+        (0..60).for_each(|_| step(&mut sim));
+        assert_eq!((holes(&sim), sim.sleds[0].pos.y >= top), (0, true), "it holds an empty one");
+        let mut logs = Stored::new(crate::Item::Block(Block::SpruceLog));
+        logs.pile.add(Batch { rot: 0.0, count: 60 });
+        sim.sleds[0].crates[..4].fill(Some(Loaded { stored: Some(logs), ..Default::default() }));
+        (0..60).for_each(|_| step(&mut sim));
+        assert!(holes(&sim) > 0 && sim.sleds[0].pos.y < top - 0.5, "it sinks: {} of {top}", sim.sleds[0].pos.y);
+        sim.sleds[0].crates = Default::default();
+        (0..120).for_each(|_| step(&mut sim));
+        // Onto the stone, as ice breaks where it moves.
+        for _ in 0..240 {
+            sim.player.previous_pos = sim.player.pos;
+            sim.player.pos += Vec3::NEG_Z * 0.03;
+            step(&mut sim);
+        }
+        let sled = &sim.sleds[0];
+        assert!(sled.ropes.len() == 1 && sled.pos.z - p.z < -4.0 && sled.pos.y >= top, "{} of {top}", sled.pos);
     }
 
     #[test]
@@ -601,7 +657,7 @@ mod tests {
         let mut water = Water { top: 0.0, ice: 1.0, ..Water::default() };
         for second in 0..900 {
             let here = Weather::new(1, 1.5 * DAY + f64::from(second)).at(Vec3::new(0.0, WATER_LEVEL as f32, 0.0));
-            water.pass(here.temperature, here.sun, 3, 0.0, 1.0);
+            water.pass(here.temperature, here.sun, true, 3, 0.0, 1.0);
         }
         assert_eq!(frozen(water.ice), Block::Water, "{water:?}");
     }
