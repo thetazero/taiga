@@ -1,4 +1,4 @@
-//! Signs: they stand on the ground, turned any way, or hang flat on a wall, and anyone can write on them. What they say is
+//! Signs: they stand on the ground, facing one of 4 ways, or hang flat on a wall, and anyone can write on them. What they say is
 //! in `Sim::signs`.
 
 use crate::character::fits_name;

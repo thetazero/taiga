@@ -751,40 +751,25 @@ fn chair(back: IVec3) -> Vec<Part> {
 }
 
 /// Half of how big the board of a sign is: across, up and thick.
-pub const SIGN_BOARD: Vec3 = Vec3::new(0.46, 0.25, 0.04);
-/// The same for what's written on, inside of its frame. That's thicker, so that its front sticks out a bit.
-pub const SIGN_FACE: Vec3 = Vec3::new(0.435, 0.225, 0.05);
-/// Half of how thick its post is.
-const SIGN_POST: f32 = 0.05;
-/// How many boxes a board that's turned is pointed at as.
-const SIGN_PIECES: usize = 8;
+pub const SIGN_BOARD: Vec3 = Vec3::new(8.0 * PIXEL, 5.0 * PIXEL, PIXEL);
+/// The same for what's written on, inside of its frame.
+pub const SIGN_FACE: Vec3 = Vec3::new(7.0 * PIXEL, 4.0 * PIXEL, PIXEL);
 
 /// The middle of the board of a sign, from the corner of its cell, and how it's turned: its front is along z.
 pub fn sign_board(sign: Sign) -> (Vec3, Mat3) {
-    // Neither is level with snow around it, which would flicker.
-    let middle = sign.on.map_or(Vec3::new(0.5, 0.72, 0.5), |on| out_from(on, 0.02 + SIGN_BOARD.z, 0.52, 0.0));
+    let middle = sign.on.map_or(Vec3::new(0.5, 11.0 * PIXEL, 0.5), |on| out_from(on, SIGN_BOARD.z, 0.5, 0.0));
     (middle, Mat3::from_rotation_y(-sign.angle()))
 }
 
 /// What a sign stands on, unless it's on a wall.
 pub fn sign_post(sign: Sign) -> Option<Part> {
-    let top = sign_board(sign).0.y - SIGN_BOARD.y;
-    let (min, max) = (0.5 - SIGN_POST, 0.5 + SIGN_POST);
-    sign.on.is_none().then(|| Part::new(Vec3::new(min, 0.0, min), Vec3::new(max, top, max)))
+    sign.on.is_none().then(|| Part::pixels([7.0, 0.0, 7.0], [9.0, 6.0, 9.0]))
 }
 
 fn sign(sign: Sign) -> Vec<Part> {
     let (middle, turn) = sign_board(sign);
-    let [along, front] = [turn.x_axis, turn.z_axis].map(Vec3::abs);
-    let is_straight = along.x.min(along.z) < 0.01;
-    let pieces = if is_straight { 1 } else { SIGN_PIECES };
-    let half = SIGN_BOARD.x / pieces as f32;
-    let reach = along * half + front * SIGN_BOARD.z + Vec3::Y * SIGN_BOARD.y;
-    let board = (0..pieces).map(|i| {
-        let at = middle + turn.x_axis * ((2 * i + 1) as f32 * half - SIGN_BOARD.x);
-        Part::new(at - reach, at + reach)
-    });
-    board.chain(sign_post(sign)).collect()
+    let reach = (turn * SIGN_BOARD).abs();
+    std::iter::once(Part::new(middle - reach, middle + reach)).chain(sign_post(sign)).collect()
 }
 
 /// How high the top of a table is.
