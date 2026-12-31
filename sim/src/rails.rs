@@ -79,7 +79,7 @@ impl World {
     }
 
     /// Roll so many blocks along the rails from somewhere on them, the way that's closest to `way`. At their end it goes on
-    /// past them, unless something is in its way.
+    /// past them, unless something is in its way, or rails that these don't join.
     pub(crate) fn roll(&self, body: Body, way: Vec3, far: f32) -> Option<Rolled> {
         let mut spot = self.on_rails_towards(body.pos, way)?;
         let mut left = far;
@@ -133,8 +133,9 @@ impl World {
     fn roll_off(&self, spot: &Spot, body: Body, far: f32) -> Rolled {
         let (way, start) = (spot.route.legs[spot.leg].way, spot.pos());
         let axis = if way.x != 0 { 0 } else { 2 };
-        // Not to where the world isn't loaded yet.
-        let wanted = if self.at(spot.cell + way).is_some() { far } else { far.min(0.5 - spot.out) };
+        // Not to where the world isn't loaded yet, or onto rails that these don't join, like a slope's from its side.
+        let may_leave = self.at(spot.cell + way).is_some_and(|next| next.rails().is_none());
+        let wanted = if may_leave { far } else { far.min((0.5 - GAP - spot.out).max(0.0)) };
         let moved = Body { pos: start, ..body }.free_distance(self, axis, wanted * way[axis] as f32).abs();
         let out = spot.out + moved;
         let on = Spot { out: out.min(0.5), track: spot.track.clone(), ..*spot };
@@ -236,5 +237,16 @@ mod tests {
     fn it_rolls_off_the_end() {
         let (to, rolled) = rolled(&[([0, 0, 0], Z), ([0, 0, 1], Z)], Vec3::Z, 2.0);
         assert!(to.distance(Vec3::Z * 2.0) < 1e-3 && !rolled.goes_on, "{to}");
+    }
+
+    #[test]
+    fn it_stops_at_the_side_of_a_slope() {
+        let line = [([0, 0, 0], X), ([-1, 0, 0], X)];
+        let (foot, top) = ([([1, 0, 0], Z), ([1, 1, 1], Z)], [([1, -1, -1], Z), ([1, 0, 0], Z)]);
+        for slope in [foot, top] {
+            let (to, rolled) = rolled(&[line, slope].concat(), Vec3::X, 2.0);
+            assert!(to.distance(Vec3::X * 0.5) < 0.01 && to.x < 0.5, "{to}");
+            assert!(rolled.is_stopped && !rolled.goes_on);
+        }
     }
 }
