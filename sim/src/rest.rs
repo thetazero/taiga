@@ -32,7 +32,7 @@ pub(crate) type Like = (u64, u64);
 
 /// A chunk's blocks and the snow around them are the same as long as this is.
 pub(crate) fn like(world: &World, pos: ChunkPos) -> Option<Like> {
-    Some((world.chunk(pos)?.stamp(), world.stirred.get(&pos).copied().unwrap_or(0)))
+    Some((world.chunk(pos)?.stamp(), world.chunks.stirred(&pos)))
 }
 
 impl Rest {

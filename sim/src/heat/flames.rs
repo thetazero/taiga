@@ -223,7 +223,7 @@ impl Heat {
                 }
                 // The top of the ground dries, as in `ground.rs`. Roofs are dry, and what dries in a room stays in there, heat
                 // and all.
-                let dries = !self.in_rooms.contains_key(&over) && world.ground_at(p).is_some();
+                let dries = !self.in_rooms.contains_key(&over) && world.chunks.ground_at(p).is_some();
                 let warm = self.blocks.at(p).filter(|_| dries);
                 let heat = heat * warm.map_or(1.0, stays_in);
                 let into = goes_into(world, p, false);
@@ -342,9 +342,9 @@ mod tests {
 
     /// Level ground, 9 blocks high in the air, with a roof of some block over it, and the heat that the sun gives each.
     fn sunlit(roof: Block, weather: &Weather) -> [f32; 2] {
-        let mut world = made::world(1, 3);
-        let p = world.prepare(0, 0).floor().as_ivec3();
-        for (x, z) in (-40..=40).flat_map(|x| (-40..=40).map(move |z| (x, z))) {
+        let mut world = made::world(1, 1);
+        let p = world.prepare(8, 8).floor().as_ivec3();
+        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
             (0..60).for_each(|y| world.set(p + IVec3::new(x, y, z), Block::Air));
             world.set(p + IVec3::new(x, 9, z), Block::Dirt);
             world.set(p + IVec3::new(x, 12, z), roof);

@@ -5,42 +5,26 @@
 //!
 //! It isn't saved: where it isn't known, it follows from the weather of the last year.
 
-use super::rooms::is_indoors;
-use super::water::Water;
-use crate::FLAT_SIDES;
-use crate::chunk::{ChunkPos, SIZE, nth_column};
+use super::water::{Warms, Water};
+use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::altitude_chill;
 use crate::hash::HashMap;
 use crate::places::PlaceSet;
-use crate::rivers::HOT;
 use crate::snow::{MAX_COVER, Past, rate, settled};
 use crate::soils::Soils;
-use crate::{Block, DAY, Sim, Weather, World, sun};
+use crate::{DAY, Sim, Weather, World, sun};
 use glam::{IVec2, IVec3, Vec3};
-use taiga_matter::passing::{EARTH, EARTH_MASS, ICE_CONDUCTIVITY, TOUCHING, lets_air_by, passes, under_snow};
+use taiga_chunks::chunk_manager::ground::{Column, LAYERS, THICK};
+use taiga_matter::passing::{EARTH, EARTH_MASS, TOUCHING, passes, under_snow};
 
-/// How thick layers are, from the top, in blocks. Below the last, it's as warm as that.
-pub(super) const THICK: [f32; LAYERS] = [1.0, 1.0, 2.0, 4.0, 8.0, 16.0];
-pub(super) const LAYERS: usize = 6;
-/// How deep their middles are.
-const MIDDLES: [f32; LAYERS] = [0.5, 1.5, 3.0, 6.0, 12.0, 24.0];
 /// How often the last year is gone through to find out how warm the ground is, as it takes years to get deep down.
 const YEARS: usize = 4;
-/// How far from the side of a cliff that makes a difference, in blocks.
-const ASIDE: i32 = 3;
 /// How deep the water is, in blocks, that the ground under any is taken to have been under.
 const DEPTH: i32 = 4;
 /// Seconds after which ground that isn't loaded, but has something on or in it, is brought up to date.
 const FAR_TURN: f64 = 30.0;
 /// Seconds after which what's beside a chunk has changed too much, so how warm its ground is follows from the weather again.
 const FORGOTTEN: f64 = DAY;
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct Column {
-    /// The y of its topmost block.
-    pub(super) top: i32,
-    pub(super) layers: [f32; LAYERS],
-}
 
 /// The heat that passes between a layer and the one above it, per degree of difference.
 pub(super) fn between(i: usize) -> f32 {
@@ -52,36 +36,21 @@ fn through(resistance: f32) -> f32 {
     passes(resistance, THICK[0] * EARTH)
 }
 
-impl Column {
-    /// How warm it is at a y, if that's not above it.
-    pub fn at(&self, y: i32) -> Option<f32> {
-        (y <= self.top).then(|| self.at_depth((self.top - y) as f32 + 0.5))
-    }
-
-    fn at_depth(&self, depth: f32) -> f32 {
-        let Some(below) = MIDDLES.iter().position(|&m| m > depth) else { return self.layers[LAYERS - 1] };
-        let Some(above) = below.checked_sub(1) else { return self.layers[0] };
-        let along = (depth - MIDDLES[above]) / (MIDDLES[below] - MIDDLES[above]);
-        self.layers[above] + (self.layers[below] - self.layers[above]) * along
-    }
-
-    /// Ground was dug away, or put on top. What's left stays as warm.
-    fn move_top(&mut self, top: i32) {
-        if top != self.top {
-            let lower = (self.top - top) as f32;
-            let layers = MIDDLES.map(|m| self.at_depth((m + lower).max(0.0)));
-            *self = Self { top, layers };
-        }
-    }
-
+/// How heat gets through the ground.
+pub(super) trait Passes {
     /// Let heat through for a while, from air and the sun over it, through layers of snow.
+    fn pass_air(&mut self, air: f32, sun: f32, snow: f32, seconds: f32);
+    /// The same from what's on it, through something that keeps in this much.
+    fn pass(&mut self, over: f32, resistance: f32, seconds: f32);
+}
+
+impl Passes for Column {
     fn pass_air(&mut self, air: f32, sun: f32, snow: f32, seconds: f32) {
         let over =
             air + sun::feels_like(sun * if snow > 0.0 { sun::SNOW_TAKES } else { sun::stays_in(self.layers[0]) });
         self.pass(over, under_snow(snow), seconds);
     }
 
-    /// The same from what's on it, through something that keeps in this much.
     fn pass(&mut self, over: f32, resistance: f32, seconds: f32) {
         let t = self.layers;
         // What goes into each from above.
@@ -93,23 +62,6 @@ impl Column {
         for i in 0..LAYERS {
             self.layers[i] += (heat[i] - heat[i + 1]) * seconds / (EARTH_MASS * THICK[i]);
         }
-    }
-}
-
-/// The ground in a chunk.
-#[derive(Default)]
-pub(crate) struct Ground {
-    /// Along z, then x.
-    pub(super) columns: Vec<Column>,
-    /// Until when its past is known.
-    until: f64,
-}
-
-impl Ground {
-    /// How warm the topmost of it is, on average.
-    pub fn soil(&self) -> Option<f32> {
-        let count = self.columns.len();
-        (count > 0).then(|| self.columns.iter().map(|c| c.layers[0]).sum::<f32>() / count as f32)
     }
 }
 
@@ -144,10 +96,9 @@ impl PastGround {
     }
 }
 
-/// Ground that isn't loaded.
+/// What there is to ground that isn't loaded, besides how warm it is.
 #[derive(Clone, Copy)]
 pub(crate) struct Far {
-    column: Column,
     snow: f32,
     until: f64,
 }
@@ -194,115 +145,20 @@ impl Past {
     }
 }
 
-/// The ground in a column, to ask about many places in it: what's around it is only looked up once.
-pub(super) struct GroundIn<'a> {
-    world: &'a World,
-    /// In the column, at the bottom of the world.
-    foot: IVec3,
-    pub(super) column: &'a Column,
-    /// The tops of those on each side of it, by how far away they are, once they're known.
-    around: [Option<[Option<i32>; 4]>; ASIDE as usize],
-}
-
-impl GroundIn<'_> {
-    /// How warm it is in a place, if that's in the ground. In a cliff or a boulder, it's as deep as it's far from the side.
-    pub(super) fn at(&mut self, y: i32) -> Option<f32> {
-        match self.depth(y) {
-            Some(depth) => Some(self.column.at_depth(depth)),
-            None => self.over_hole(y),
-        }
-    }
-
-    /// How warm it is in what's left of the ground over a hole, like a burrow, whose floor is the top of the column. It's
-    /// thin, so that's as warm as the topmost of the nearest ground beside it, if there's only ground up to there.
-    fn over_hole(&mut self, y: i32) -> Option<f32> {
-        let (world, p) = (self.world, self.foot.with_y(y));
-        let is_ground = |p: IVec3| world.at(p).is_some_and(Block::is_ground);
-        if !is_ground(p) {
-            return None;
-        }
-        for far in 1..=ASIDE {
-            for (top, side) in self.tops(far).into_iter().zip(FLAT_SIDES) {
-                if top.is_some_and(|top| top >= y) && (1..=far).all(|i| is_ground(p + side * i)) {
-                    let beside = p + side * far;
-                    return world.column(beside.x, beside.z).map(|c| c.layers[0]);
-                }
-            }
-        }
-        None
-    }
-
-    /// The tops of the columns this far beside it.
-    fn tops(&mut self, far: i32) -> [Option<i32>; 4] {
-        let (world, foot) = (self.world, self.foot);
-        *self.around[far as usize - 1].get_or_insert_with(|| {
-            FLAT_SIDES.map(|side| foot + side * far).map(|p| world.column(p.x, p.z).map(|c| c.top))
-        })
-    }
-
-    fn depth(&mut self, y: i32) -> Option<f32> {
-        let depth = self.column.top - y;
-        if depth < 0 {
-            return None;
-        }
-        let depth = (1..=depth.min(ASIDE)).find(|&d| self.is_open(y, d)).map_or(depth, |d| d - 1);
-        Some(depth as f32 + 0.5)
-    }
-
-    /// Whether there's air this far beside it. Water doesn't count: the ground beside it has its heat from `sideways.rs`.
-    fn is_open(&mut self, y: i32, far: i32) -> bool {
-        let (world, foot) = (self.world, self.foot);
-        let beside = FLAT_SIDES.map(|side| foot + side * far);
-        let is_dry = |p: IVec3| !world.is_wet_at(p.with_y(y));
-        self.tops(far).iter().zip(beside).any(|(top, p)| top.is_some_and(|top| top < y) && is_dry(p))
-    }
-}
-
 impl World {
-    /// The ground in a column, if it's known.
-    pub(super) fn column(&self, x: i32, z: i32) -> Option<&Column> {
-        match self.grounds.get(&ChunkPos::of_block(x, z)) {
-            Some(ground) => ground.columns.get(nth_column(x, z)),
-            None => self.far_grounds.get(&IVec2::new(x, z)).map(|far| &far.column),
-        }
-    }
-
     /// Whether it's known how warm the ground is in a column. Until then, it counts as warm as the air.
     pub(crate) fn knows_ground(&self, p: IVec3) -> bool {
-        self.column(p.x, p.z).is_some()
-    }
-
-    /// How warm the ground is in a place, if there is any.
-    pub(super) fn ground_at(&self, p: IVec3) -> Option<f32> {
-        self.ground_in(p.x, p.z)?.at(p.y)
-    }
-
-    fn ground_depth(&self, p: IVec3) -> Option<f32> {
-        self.ground_in(p.x, p.z)?.depth(p.y)
-    }
-
-    /// The same for a whole column, if it's known.
-    pub(super) fn ground_in(&self, x: i32, z: i32) -> Option<GroundIn<'_>> {
-        let column = self.column(x, z)?;
-        Some(GroundIn { world: self, foot: IVec3::new(x, 0, z), column, around: [None; ASIDE as usize] })
+        self.chunks.knows_ground(p)
     }
 
     /// Where there's air underground, how warm that is, unless something heats it.
     pub(super) fn air_underground(&self, p: IVec3) -> Option<f32> {
-        let ground = self.column(p.x, p.z)?.at(p.y)?;
-        (self.at(p).is_none() || is_indoors(self, p)).then_some(ground)
+        self.chunks.air_underground(p)
     }
 
     /// How deep in the ground a place is, if it's as warm as that is when nothing heats it.
     pub(crate) fn depth(&self, p: IVec3) -> Option<f32> {
-        match self.at(p) {
-            Some(block) if block.is_wet() => None,
-            Some(block) if !lets_air_by(block) => self.ground_depth(p),
-            block => {
-                let depth = self.column(p.x, p.z)?.top - p.y;
-                (depth >= 0 && (block.is_none() || is_indoors(self, p))).then_some(depth as f32 + 0.5)
-            }
-        }
+        self.chunks.depth(p)
     }
 
     /// How warm it is in a place that nothing heats. `Heat::temperature` is the same for any place.
@@ -312,27 +168,12 @@ impl World {
 
     /// The same, by how warm it is outdoors there.
     pub(super) fn unheated_by(&self, outdoors: impl Fn() -> f32, p: IVec3) -> f32 {
-        match self.at(p) {
-            Some(block) if self.has_water_with(p, block) => {
-                let water = self.water_in(p);
-                let is_top = !self.is_wet_at(p + IVec3::Y);
-                self.warm_at(p) + if is_top { water.top } else { water.bottom }
-            }
-            Some(block) if block.is_ice() || self.is_iced_with(p, block) => {
-                // In the middle of it, with water of 0 degrees below.
-                let ice = self.water_in(p).ice / ICE_CONDUCTIVITY;
-                outdoors().min(0.0) * 0.5 * ice * passes(ice, under_snow(self.snow_on(p) as f32))
-            }
-            // It's as warm as what comes out of it.
-            Some(Block::HotSpring) => HOT,
-            Some(block) if !lets_air_by(block) => self.ground_at(p).unwrap_or_else(outdoors),
-            _ => self.air_underground(p).unwrap_or_else(outdoors),
-        }
+        self.chunks.unheated_by(outdoors, p)
     }
 
     /// The ground in a loaded chunk gets as warm as it should be. `past` is all that matters.
     pub(super) fn catch_up_ground(&mut self, pos: ChunkPos, past: &Past) {
-        if self.grounds.contains_key(&pos) {
+        if self.chunks.grounds.contains_key(&pos) {
             return self.change_ground(pos);
         }
         let height = self.ground_height(pos);
@@ -350,7 +191,8 @@ impl World {
             let colder = altitude_chill(p.y as f32) - altitude_chill(height.y);
             (Column { top: p.y, layers: found.dry.map(|t| t - colder) }, through(under_snow(found.snow)))
         });
-        self.grounds.insert(pos, Ground { columns, until: self.time });
+        self.chunks.grounds.insert(pos, columns);
+        self.ground_until.insert(pos, self.time);
         self.soils.entry(pos).or_insert_with(|| found.soils(self.time));
     }
 
@@ -362,15 +204,16 @@ impl World {
 
     /// The ground in a loaded chunk gets warmer or colder by the weather since its last turn.
     pub(super) fn change_ground(&mut self, pos: ChunkPos) {
-        let Some(mut ground) = self.grounds.remove(&pos) else { return };
-        if (self.time - ground.until).abs() > FORGOTTEN {
+        let Some(mut ground) = self.chunks.grounds.remove(&pos) else { return };
+        let until = self.ground_until.get(&pos).copied().unwrap_or(f64::NEG_INFINITY);
+        if (self.time - until).abs() > FORGOTTEN {
             return self.catch_up_ground(pos, &self.past());
         }
-        let past = self.past_since(ground.until);
+        let past = self.past_since(until);
         let height = self.ground_height(pos);
         let air: Vec<_> = past.weather.iter().map(|w| w.at(height)).map(|here| (here.temperature, here.sun)).collect();
         let over: Vec<_> = (0..)
-            .zip(&mut ground.columns)
+            .zip(&mut ground)
             .map(|(i, column)| {
                 let (x, z) = (pos.x * SIZE + i / SIZE, pos.z * SIZE + i % SIZE);
                 let top = IVec3::new(x, self.ground(x, z).unwrap_or(0), z);
@@ -382,49 +225,53 @@ impl World {
             .collect();
         self.pass_sideways(pos, &mut ground, air.len(), past.step, |ground, step| {
             let (air, sun) = air[step];
-            for (column, &(wet, snow, colder)) in ground.columns.iter_mut().zip(&over) {
+            for (column, &(wet, snow, colder)) in ground.iter_mut().zip(&over) {
                 match wet {
                     Some(water) => column.pass(water, TOUCHING, past.step),
                     None => column.pass_air(air - colder, sun, snow, past.step),
                 }
             }
         });
-        ground.until = self.time;
-        self.grounds.insert(pos, ground);
+        self.chunks.grounds.insert(pos, ground);
+        self.ground_until.insert(pos, self.time);
         self.note_soil(pos);
     }
 
     /// Keep track of how warm the ground is in some columns, where it isn't loaded.
     fn know_far_ground(&mut self, columns: &PlaceSet<IVec2>) {
-        let far = |&IVec2 { x, y: z }: &IVec2| !self.grounds.contains_key(&ChunkPos::of_block(x, z));
+        let far = |&IVec2 { x, y: z }: &IVec2| !self.chunks.grounds.contains_key(&ChunkPos::of_block(x, z));
         let columns: Vec<_> = columns.iter().copied().filter(far).collect();
         let mut before = std::mem::take(&mut self.far_grounds);
+        let mut columns_before = std::mem::take(&mut self.chunks.far_grounds);
         let mut all_past = None;
         let mut pasts: HashMap<u64, Past> = HashMap::default();
         for at in columns {
             let (x, z) = (at.x, at.y);
-            if let Some(far) = before.get(&at).filter(|f| (self.time - f.until).abs() < FAR_TURN) {
-                self.far_grounds.insert(at, *far);
+            let known = before.remove(&at).zip(columns_before.remove(&at));
+            if let Some((far, column)) = known.filter(|(far, _)| (self.time - far.until).abs() < FAR_TURN) {
+                self.far_grounds.insert(at, far);
+                self.chunks.far_grounds.insert(at, column);
                 continue;
             }
             let (top, wet) = (self.land.ground(x, z), self.land.is_wet(x, z));
             let p = IVec3::new(x, top, z).as_vec3();
-            let far = if let Some(mut far) = before.remove(&at) {
+            let (far, column) = if let Some((mut far, mut column)) = known {
                 let since = || self.past_since(far.until);
                 let past = pasts.entry(far.until.to_bits()).or_insert_with(since);
-                far.column.move_top(top);
+                column.move_top(top);
                 for here in past.weather.iter().map(|w| w.at(p)).filter(|_| !wet) {
                     far.snow = settled(far.snow, &here, past.step);
-                    far.column.pass_air(here.temperature, here.sun, far.snow, past.step);
+                    column.pass_air(here.temperature, here.sun, far.snow, past.step);
                 }
-                Far { until: self.time, ..far }
+                (Far { until: self.time, ..far }, column)
             } else {
                 let past = all_past.get_or_insert_with(|| self.past());
                 let PastGround { dry, wet: under_water, snow, .. } = past.ground(p, wet);
                 let column = Column { top, layers: if wet { under_water } else { dry } };
-                Far { column, snow, until: self.time }
+                (Far { snow, until: self.time }, column)
             };
             self.far_grounds.insert(at, far);
+            self.chunks.far_grounds.insert(at, column);
         }
     }
 }
@@ -446,6 +293,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Block;
     use crate::climate::YEAR;
     use taiga_matter::latitude::SOUTH_RING;
 
@@ -467,7 +315,7 @@ mod tests {
     fn ground_beside_a_pit_is_as_deep_as_it_is_far_from_that_unless_there_is_water() {
         let mut world = crate::made::world(1, 1);
         world.prepare(8, 8);
-        let top = world.column(8, 8).unwrap().top;
+        let top = world.chunks.column(8, 8).unwrap().top;
         // A pit with some water at the bottom.
         for y in top - 5..=top {
             world.set(IVec3::new(8, y, 8), if y < top - 3 { Block::Water } else { Block::Air });
@@ -475,20 +323,20 @@ mod tests {
         world.change_ground(ChunkPos::new(0, 0));
         // How deep each place is, from the top down.
         let depths = |x: i32| {
-            let mut ground = world.ground_in(x, 8).unwrap();
+            let mut ground = world.chunks.ground_in(x, 8).unwrap();
             [0, 1, 2, 3, 4, 5].map(|down| ground.depth(top - down).unwrap())
         };
         assert_eq!(depths(9), [0.5, 0.5, 0.5, 0.5, 4.5, 5.5]);
         assert_eq!(depths(10), [0.5, 1.5, 1.5, 1.5, 4.5, 5.5]);
         assert_eq!(depths(12), [0.5, 1.5, 2.5, 3.5, 4.5, 5.5]);
-        assert!(world.ground_in(9, 8).unwrap().at(top + 1).is_none());
+        assert!(world.chunks.ground_in(9, 8).unwrap().at(top + 1).is_none());
     }
 
     #[test]
     fn ground_over_a_burrow_is_as_warm_as_the_ground_beside_it() {
         let mut world = crate::made::world(1, 1);
         world.prepare(8, 8);
-        let top = world.column(8, 8).unwrap().top;
+        let top = world.chunks.column(8, 8).unwrap().top;
         // A tunnel right under the topmost block, 3 wide, and what's built on the ground.
         for (x, z) in (6..=10).flat_map(|x| (7..=9).map(move |z| (x, z))) {
             world.set(IVec3::new(x, top - 1, z), Block::Air);
@@ -496,17 +344,17 @@ mod tests {
         let wall = IVec3::new(3, top + 1, 8);
         world.set(wall, Block::Dirt);
         world.change_ground(ChunkPos::new(0, 0));
-        assert_eq!(world.column(8, 8).unwrap().top, top - 2, "its floor is the ground");
-        let beside = world.column(8, 6).unwrap().layers[0];
+        assert_eq!(world.chunks.column(8, 8).unwrap().top, top - 2, "its floor is the ground");
+        let beside = world.chunks.column(8, 6).unwrap().layers[0];
         for z in [7, 8] {
-            let roof = world.ground_at(IVec3::new(8, top, z)).unwrap();
+            let roof = world.chunks.ground_at(IVec3::new(8, top, z)).unwrap();
             assert!((roof - beside).abs() < 1.0, "{roof} beside {beside}");
         }
-        assert!(world.ground_at(IVec3::new(8, top - 1, 8)).is_none(), "there's air in it");
-        assert!(world.ground_at(wall).is_none(), "it isn't in the ground");
+        assert!(world.chunks.ground_at(IVec3::new(8, top - 1, 8)).is_none(), "there's air in it");
+        assert!(world.chunks.ground_at(wall).is_none(), "it isn't in the ground");
         // Nor are planks over a hole.
         world.set(IVec3::new(8, top, 8), Block::Planks);
-        assert!(world.ground_at(IVec3::new(8, top, 8)).is_none());
+        assert!(world.chunks.ground_at(IVec3::new(8, top, 8)).is_none());
     }
 
     /// The sun warms the ground, but in the south, most of its heat goes into drying it.

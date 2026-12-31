@@ -7,8 +7,7 @@ use crate::FLAT_SIDES;
 use crate::body::{Body, columns_between};
 use crate::chunk::{ChunkPos, SIZE, in_chunk, nth_column};
 use crate::hash::HashMap;
-use crate::heat::{DEEPEST, MELTING, UNFROZEN, Water};
-use crate::noise::noise_over;
+use crate::heat::{DEEPEST, MELTING, Water};
 use crate::snow::Past;
 use crate::stress::{ICE_WEIGHS, Load};
 use crate::water::FLOODS;
@@ -19,27 +18,18 @@ pub use taiga_matter::ice::*;
 /// Seconds between turns of ice that isn't on water to melt, and after how many it's only known what the weather was.
 const MELT_EVERY: f64 = 1.0;
 const AWAY: f64 = 60.0;
-/// By how much of that it differs from place to place.
-const PATCHY: f32 = 0.35;
-/// And by how many blocks besides.
-const EARLY: f32 = 0.06;
 /// How much thicker than it has to be it creaks, in blocks.
 const CREAKS: f32 = 0.08;
 
 impl World {
     /// How thick the ice is in one place, on this water.
     fn ice_at(&self, p: IVec3, water: Water) -> f32 {
-        let patch = noise_over(self.seed() ^ 0x1CED, p.x as f32, p.z as f32, 9.0);
-        // Some freezes a bit before the rest, so that chunks' edges don't show.
-        let first =
-            (water.ice.min(1.0) - (water.top + water.warm) * EARLY / UNFROZEN) * (1.0 + PATCHY * patch) + EARLY * patch;
-        first.min(1.0) + (water.ice - 1.0).max(0.0)
+        self.chunks.ice_at(p, water)
     }
 
     /// How thick the ice is on the water that this is the top of.
     fn ice_thickness(&self, p: IVec3) -> Option<f32> {
-        let waters = self.waters.get(&ChunkPos::of_block(p.x, p.z))?;
-        waters.get(nth_column(p.x, p.z)).map(|&water| self.ice_at(p, water))
+        self.chunks.ice_thickness(p)
     }
 
     /// Put the ice there is on this water, by its topmost block.
@@ -176,7 +166,7 @@ impl World {
 
     /// The same, as if there had been no ice before: a chunk isn't saved because of it.
     pub(crate) fn open_ice(&mut self, p: IVec3) {
-        if let Some(waters) = self.waters.get_mut(&ChunkPos::of_block(p.x, p.z)).filter(|w| !w.is_empty()) {
+        if let Some(waters) = self.chunks.waters.get_mut(&ChunkPos::of_block(p.x, p.z)).filter(|w| !w.is_empty()) {
             let water = &mut waters[nth_column(p.x, p.z)];
             *water = Water { top: 0.0, ice: 0.0, ..*water };
         }
@@ -190,34 +180,18 @@ impl World {
 
     /// The topmost cell with water in a column, frozen or not, with a block in it or not.
     pub(crate) fn surface_in(&self, x: i32, z: i32) -> IVec3 {
-        let pos = ChunkPos::of_block(x, z);
-        let Some(chunk) = self.chunks.get(&pos).filter(|_| self.fills.contains_key(&pos)) else {
-            return IVec3::new(x, self.water_top(x, z), z);
-        };
-        let column = chunk.under_sky(x, z);
-        let is_soaked = |y: &i32| self.is_soaked_with(IVec3::new(x, *y, z), column[*y as usize]);
-        let soaked = (0..column.len() as i32).rev().find(is_soaked);
-        IVec3::new(x, chunk.water_top_with(x, z, soaked), z)
+        self.chunks.surface_in(x, z)
     }
 
     /// Whether there's ice somewhere in the water over a cell.
     pub(crate) fn is_under_ice(&self, p: IVec3) -> bool {
-        let mut over = (p.y + 1..).map(|y| p.with_y(y)).take_while(|&p| self.is_wet_at(p));
-        over.any(|p| self.ice_in(p).is_some())
+        self.chunks.is_under_ice(p)
     }
 
     /// The topmost cell in each column of a chunk that has water along with a block, and what's around that there: water, or
     /// some kind of ice.
     pub fn soaked_tops(&self, pos: ChunkPos) -> impl Iterator<Item = ((i32, i32), (i32, Block))> + use<> {
-        let mut tops: HashMap<_, (i32, Block)> = HashMap::default();
-        for &p in self.fills.get(&pos).into_iter().flat_map(|fills| fills.keys()) {
-            let Some(around) = self.at(p).and_then(|block| self.around(p, block)) else { continue };
-            let top = tops.entry(in_chunk(p.x, p.z)).or_insert((p.y, around));
-            if p.y > top.0 {
-                *top = (p.y, around);
-            }
-        }
-        tops.into_iter()
+        self.chunks.soaked_tops(pos)
     }
 
     /// Take a block of ice off water, or what there is of one. If there's more, that floats up. Returns how many layers
@@ -263,7 +237,7 @@ impl World {
             return self.set(to, Block::of_ice(layers));
         }
         let pos = ChunkPos::of_block(to.x, to.z);
-        self.waters.or_default(pos).resize((SIZE * SIZE) as usize, Water::default());
+        self.chunks.waters.or_default(pos).resize((SIZE * SIZE) as usize, Water::default());
         let Some(water) = self.water_at(to) else { return };
         *water = Water { top: 0.0, ice: water.ice + f32::from(layers) / 8.0, ..*water };
         let water = *water;

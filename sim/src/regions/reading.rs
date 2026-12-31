@@ -340,7 +340,9 @@ mod tests {
     fn a_plant_is_worth_the_same_wherever_it_grows() {
         // However much the numbers have there.
         for fits in [0.1, 1.0] {
-            let mut world = Regions::of(Ways::all_land(), Fits::by(move |_| [fits; FOOD]));
+            let mut world = Regions::on_good_land_with(Ways::all_land(), Fits::by(move |_| [fits; FOOD]));
+            let there = world.all[0].full[GRASS] / most(GRASS) / 400.0;
+            assert!((there - fits).abs() < 1e-3, "{there}");
             world.load(POS, |_| false);
             let eats = |stands: f32, world: &mut Regions| {
                 world.read_chunk(POS, [stands; FOOD], || [6000.0; FOOD]);
@@ -385,7 +387,7 @@ mod tests {
             // The numbers have no trees there either way.
             let mut fits = [1.0; FOOD];
             (fits[TREES], fits[Food::ShorePlants as usize]) = (0.0, by_water);
-            let mut world = Regions::of(Ways::all_land(), Fits::by(move |_| fits));
+            let mut world = Regions::on_good_land_with(Ways::all_land(), Fits::by(move |_| fits));
             (world.all[0].full[TREES], world.all[0].has[TREES]) = (100.0, 40.0);
             let left = world.left_as_it_loads(POS, Food::Trees, 0.0);
             assert_eq!(left, if by_water > 0.0 { 0.4 } else { 1.0 });

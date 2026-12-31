@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Work out the numbers in `sim/src/regions/kinds.rs`, and write them there. Usage: tools/region-numbers.py
+"""Work out the numbers in `sim/src/regions/kinds.rs`, and how well animals find what they eat in `sim/src/species.rs`, and
+write them there. Usage: tools/region-numbers.py
 
-Change the numbers here, never those there. To see what a change does: run this, then `taiga regions FOLDER`, then
+Change the numbers here, never those there. What each kind eats is the list in `species.rs`: this fails if it isn't the same here. To see what a change does: run this, then `taiga regions FOLDER`, then
 `tools/plot-regions.py FOLDER`.
 
 A kind breaks even where how well it eats, times how much there is per chunk, is what one needs in a day: `dies` x `kcal` /
@@ -16,6 +17,7 @@ import re
 from pathlib import Path
 
 FILE = Path(__file__).parent.parent / "sim/src/regions/kinds.rs"
+SPECIES = Path(__file__).parent.parent / "sim/src/species.rs"
 # How many kcal animals get out of each in what they eat that isn't an animal, but for those with a `gets` of their own.
 GETS = 0.5
 # How much 1 kcal per square meter and year is at most in a chunk. A chunk is 256 square meters, a year is 13 days of summer
@@ -69,19 +71,19 @@ KINDS = [
          hunts={"deer": (0.5, 0.025), "salmon": (0.6, 0.05), "moose": (0.05, 0.006)}),
     dict(name="beaver", goes="Walks", kcal=30000.0, keeps=0.5, dies=0.04, grows=0.05, flows=1.5,
          starts=0.17, supports=0.025,
-         eats={"Trees": 0.9, "ShorePlants": 0.1}),
+         eats={"Trees": 0.9, "Grass": 0.05}),
     dict(name="rat", goes="Walks", kcal=390, keeps=0.5, dies=0.08, grows=0.07, flows=1.5,
          starts=0.355, supports=0.15,
-         eats={"Roots": 0.97, "Berries": 0.06}),
+         eats={"Roots": 0.94, "Berries": 0.06, "Grass": 0.03}),
     dict(name="chipmunk", goes="Walks", kcal=390, gets=0.25, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.1875, supports=0.0625,
-         eats={"Nuts": 0.97, "Berries": 0.06}),
+         eats={"Nuts": 0.94, "Berries": 0.06, "Grass": 0.03}),
     dict(name="grouse", goes="Flies", kcal=1000, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.185, supports=0.06,
-         eats={"Buds": 0.97, "Berries": 0.06}),
+         eats={"Buds": 0.94, "Berries": 0.06, "Grass": 0.03}),
     dict(name="jay", goes="Flies", kcal=110, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.3, supports=0.075,
-         eats={"Acorns": 1}),
+         eats={"Acorns": 0.94, "Berries": 0.06, "Grass": 0.03}),
     dict(name="great tit", goes="Flies", kcal=26, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.37, supports=0.1,
          eats={"Caterpillars": 1}),
@@ -98,13 +100,15 @@ KINDS = [
          starts=0.00425,
          hunts={"rat": (0.7, 0.06), "chipmunk": (0.15, 0.06), "hare": (0.05, 0.0375), "grouse": (0.05, 0.05),
                 "jay": (0.03, 0.05), "great tit": (0.01, 0.05), "warbler": (0.01, 0.05), "chaffinch": (0.01, 0.05), "robin": (0.01, 0.05)}),
+    # Small ones it finds about as easily as squirrels, so they're a small part of what it eats, as they weigh little.
     dict(name="eagle", goes="Flies", kcal=7000, keeps=0.1, dies=0.02, grows=0.03, flows=4,
          starts=0.01,
          hunts={"perch": (0.45, 0.09), "salmon": (0.3, 0.05), "goose": (0.2, 0.025), "hare": (0.3, 0.05),
-                "grouse": (0.35, 0.055), "squirrel": (0.015, 0.05)}),
+                "grouse": (0.35, 0.055), "squirrel": (0.015, 0.05), "chipmunk": (0.012, 0.05), "jay": (0.004, 0.05),
+                "great tit": (0.001, 0.05), "warbler": (0.001, 0.05), "chaffinch": (0.001, 0.05), "robin": (0.001, 0.05)}),
     dict(name="goose", goes="Flies", kcal=5000, keeps=0.5, dies=0.04, grows=0.05, flows=0,
          starts=43, supports=0.06,
-         eats={"ShorePlants": 1}),
+         eats={"ShorePlants": 0.97, "Grass": 0.03}),
     dict(name="perch", goes="Swims", kcal=1000, keeps=0.5, dies=0.04, grows=0.15, flows=6,
          starts=1.35, supports=1.25,
          eats={"WaterLife": 1}),
@@ -185,20 +189,37 @@ def grows():
     return {food: COUNTED.get(food, short(kcal)) for food, kcal in most.items()}
 
 
-def row(kind, foods):
-    """What `Kind` it is."""
+def finds(kind, foods):
+    """How well it finds each that it eats, by what that is in `species.rs`."""
     kcal = {k["name"]: k["kcal"] for k in KINDS}
-    eats, hunts = [], []
+    all = {}
     for food, part in kind.get("eats", {}).items():
         part, there = part if isinstance(part, tuple) else (part, None)
         there = there or foods[food] / FEEDS.get(food, 1) * AT_MOST * LONGER.get(food, 1) * GOOD[food] * kind.get("scarce", SCARCE)
-        eats.append(f"(Food::{food}, {short(part * needs(kind) / gets(kind) / there)})")
+        all[f"Wild(Wild::{food}"] = short(part * needs(kind) / gets(kind) / there)
     for prey, (part, there) in kind.get("hunts", {}).items():
-        hunts.append(f"({prey.upper().replace(' ', '_')}, {short(part * needs(kind) / (there * kcal[prey]))})")
+        all[f"Prey(Kind::{prey.title().replace(' ', '')}"] = short(part * needs(kind) / (there * kcal[prey]))
+    return all
+
+
+def with_finds(code, kind, foods):
+    """`species.rs` with the numbers of a kind in it."""
+    start = code.index(f'const {kind["name"].upper().replace(" ", "_")}: Species')
+    start = code.index("eats: &[", start)
+    end = code.index("]", start)
+    numbers, its = finds(kind, foods), code[start:end]
+    listed = re.findall(r"Food::((?:Wild|Prey)\(\w+::\w+)", its)
+    assert sorted(listed) == sorted(numbers), f'{kind["name"]}: {sorted(set(listed) ^ set(numbers))} is only here or there'
+    its = re.sub(r"Food::((?:Wild|Prey)\(\w+::\w+), [\d.e-]+", lambda m: f"Food::{m[1]}, {numbers[m[1]]}", its)
+    return code[:start] + its + code[end:]
+
+
+def row(kind):
+    """What `Kind` it is."""
     return (
         f'    Kind {{ name: "{kind["name"]}", goes: Goes::{kind["goes"]}, kcal: {float(kind["kcal"])}, '
-        f'gets: {gets(kind)}, keeps: {kind["keeps"]}, dies: {kind["dies"]}, grows: {kind["grows"]}, eats: &[{", ".join(eats)}], '
-        f'hunts: &[{", ".join(hunts)}],\n        flows: {float(kind["flows"])}, starts: {float(kind["starts"])} }},\n'
+        f'gets: {gets(kind)}, keeps: {kind["keeps"]}, dies: {kind["dies"]}, grows: {kind["grows"]},\n'
+        f'        flows: {float(kind["flows"])}, starts: {float(kind["starts"])} }},\n'
     )
 
 
@@ -212,8 +233,12 @@ def main():
     listed = re.sub(r'(\("[^"]+", )[\d.]+', lambda m: f"{m[1]}{next(kcal)}", code[start:end])
     code = code[:start] + listed + code[end:]
     start = code.index("= [\n", code.index("pub static KINDS")) + 4
-    code = code[:start] + "".join(row(kind, foods) for kind in KINDS) + code[code.index("];", start):]
+    code = code[:start] + "".join(row(kind) for kind in KINDS) + code[code.index("];", start):]
     FILE.write_text(code)
+    species = SPECIES.read_text()
+    for kind in KINDS:
+        species = with_finds(species, kind, foods)
+    SPECIES.write_text(species)
 
 
 if __name__ == "__main__":

@@ -817,6 +817,7 @@ impl Server {
         let took = start.elapsed();
         metrics::TICK.add(took);
         metrics::LATE.add(u64::from(is_late(took)));
+        metrics::ALL_ASLEEP.set(u64::from(self.sim.all_sleep()));
         metrics::count_animals(&self.sim.animals.all);
         metrics::CHUNKS_LOADED.set(self.sim.world.chunks.count() as u64);
         if let Some(tell) = self.tells_ticks {
@@ -893,8 +894,9 @@ impl Server {
         let mut connection = self.connections.remove(i);
         metrics::PLAYERS.set(self.connections.len() as u64);
         if self.connections.is_empty() {
-            // The world stands still, so nothing would tell that they're done.
+            // The world stands still, so nothing would tell that they're done, or that nobody sleeps any more.
             metrics::CHUNKS_WAITING.set(0);
+            metrics::ALL_ASLEEP.set(0);
         }
         self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
         connection.player
