@@ -29,7 +29,7 @@
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
-use crate::animals::{Animal, Animals, EATS_PLANT, Kind, bites_through};
+use crate::animals::{Animal, Animals, EATS_PLANT, Kind, is_clear};
 use crate::drops::Drop;
 use crate::eating::{Larder, Mouthful, eat_from_hand};
 use crate::ecology::{HUNGRY, PECKISH};
@@ -290,8 +290,9 @@ impl Sim {
         let feeder = animal.nearest(others, |c| owns(c) && near(c)).or_else(|| animal.nearest(others, near))?;
         let (feeder, seen_at) = (feeder.pos, feeder.seen_at);
         let to = (feeder - animal.pos).with_y(0.0);
-        // Not on the other side of a wall, if it can go around that.
-        let is_there = |far: f32| far < COMES_TO || bites_through(&self.world, animal.middle(), seen_at);
+        // Farther off, only where they can feed it: not behind a wall. Its back is what sticks out of deep snow.
+        let back = animal.pos + Vec3::Y * (animal.size().1 - 0.1);
+        let is_there = |far: f32| far < COMES_TO || is_clear(&self.world, seen_at, back);
         if to.length() < animal.comes_to() && is_there(to.length()) && (feeder.y - animal.pos.y).abs() < 2.0 {
             animal.turn_to(to);
             return Some(Vec3::ZERO);
@@ -729,17 +730,20 @@ mod tests {
     }
 
     #[test]
-    fn a_moose_stops_early_in_deep_snow_but_not_behind_a_wall() {
-        let (mut sim, mut moose) = with(Kind::Moose, 0.5);
-        let feet = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
-        (sim.player.pos, moose.pos) = (paths::center(feet), paths::center(feet) + Vec3::NEG_Z * 3.0);
-        let feeder = Creature { offers: Some(Item::Fiber), ..Creature::player(sim.everyone().next().unwrap()) };
-        assert_eq!(sim.follow_feeder(&mut moose, &[feeder]), Some(Vec3::ZERO));
-        let put = |sim: &mut Sim, block| (0..3).for_each(|up| sim.world.set(feet + IVec3::new(0, up, -1), block));
-        put(&mut sim, Block::Snow);
-        assert_eq!(sim.follow_feeder(&mut moose, &[feeder]), Some(Vec3::ZERO));
-        put(&mut sim, Block::Stone);
-        assert_ne!(sim.follow_feeder(&mut moose, &[feeder]), Some(Vec3::ZERO));
+    fn a_moose_stops_early_only_where_it_can_be_fed() {
+        // Whether it does, with so many blocks of something in front of the player, and its feet so far up.
+        let stops = |block, high, up| {
+            let (mut sim, mut moose) = with(Kind::Moose, 0.5);
+            let feet = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
+            (sim.player.pos, moose.pos) = (paths::center(feet), paths::center(feet) + Vec3::new(0.0, up, -3.0));
+            (0..high).for_each(|y| sim.world.set(feet + IVec3::new(0, y, -1), block));
+            let feeder = Creature { offers: Some(Item::Fiber), ..Creature::player(sim.everyone().next().unwrap()) };
+            sim.follow_feeder(&mut moose, &[feeder]) == Some(Vec3::ZERO)
+        };
+        assert!(stops(Block::Air, 0, 0.0));
+        assert!(!stops(Block::Stone, 3, 0.0), "it goes around a wall");
+        assert!(stops(Block::Snow, 1, -1.0), "it stands deep in snow, with only its back out of it");
+        assert!(!stops(Block::Snow, 3, 1.0), "they're in a pit in the snow");
     }
 
     #[test]
