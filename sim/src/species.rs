@@ -211,7 +211,7 @@ const HARE: Species = Species {
 const RAT: Species = Species {
     eats: &[
         Food::Stores,
-        Food::Wild(Wild::Grass, 0.0016),
+        Food::Wild(Wild::Grass, 0.00099),
         Food::Wild(Wild::Berries, 0.0061),
         Food::Crops,
         Food::Wild(Wild::Roots, 1.1),
@@ -280,7 +280,7 @@ const WOLF: Species = Species {
 
 const CHIPMUNK: Species = Species {
     eats: &[
-        Food::Wild(Wild::Grass, 0.0025),
+        Food::Wild(Wild::Grass, 0.0015),
         Food::Wild(Wild::Berries, 0.0092),
         Food::Crops,
         Food::Wild(Wild::Nuts, 2.6),
@@ -306,7 +306,7 @@ const SQUIRREL: Species = Species {
 
 const GROUSE: Species = Species {
     eats: &[
-        Food::Wild(Wild::Grass, 0.0031),
+        Food::Wild(Wild::Grass, 0.0018),
         Food::Wild(Wild::Berries, 0.011),
         Food::Crops,
         Food::Wild(Wild::Buds, 2.7),
@@ -319,7 +319,7 @@ const GROUSE: Species = Species {
 
 const JAY: Species = Species {
     eats: &[
-        Food::Wild(Wild::Grass, 0.00032),
+        Food::Wild(Wild::Grass, 0.00019),
         Food::Wild(Wild::Berries, 0.0012),
         Food::Crops,
         Food::Wild(Wild::Acorns, 2.2),
@@ -370,7 +370,7 @@ const PERCH: Species = Species {
 };
 
 const BEAVER: Species = Species {
-    eats: &[Food::Branches, Food::Wild(Wild::Trees, 6.6), Food::Wild(Wild::Grass, 0.11), Food::Crops],
+    eats: &[Food::Branches, Food::Wild(Wild::Trees, 6.6), Food::Wild(Wild::Grass, 0.055), Food::Crops],
     efficiency: 2.1,
     strips: 0.8,
     // Fat, as there's less to eat by water.
@@ -441,7 +441,7 @@ const CHAFFINCH: Species = Species { eats: &[Food::Wild(Wild::SmallSeeds, 1.6)],
 const ROBIN: Species = Species { eats: &[Food::Wild(Wild::Worms, 3.2)], efficiency: 2.0, ..SONGBIRD };
 
 const GOOSE: Species = Species {
-    eats: &[Food::Wild(Wild::ShorePlants, 2.7), Food::Wild(Wild::Grass, 0.019)],
+    eats: &[Food::Wild(Wild::ShorePlants, 2.7), Food::Wild(Wild::Grass, 0.0056)],
     efficiency: 1.78,
     young: hatched(Site::Shore, 5.0),
     yields: LAYS,

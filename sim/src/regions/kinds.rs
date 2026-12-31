@@ -98,17 +98,17 @@ pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("grass", 630.0, false),
     ("twigs", 110.0, false),
     ("trees by water", 56.0, false),
-    ("plants by water", 13.0, false),
-    ("buds", 4.4, false),
+    ("plants by water", 14.0, false),
+    ("buds", 4.5, false),
     ("berries", 34.0, false),
     ("honey", 11.0, false),
-    ("nuts", 3.7, false),
-    ("acorns", 0.58, false),
+    ("nuts", 3.8, false),
+    ("acorns", 0.59, false),
     ("small seeds", 0.26, false),
     ("worms", 0.2, false),
     ("caterpillars", 0.2, false),
     ("flying insects", 0.12, false),
-    ("scraps and roots", 5.9, false),
+    ("scraps and roots", 6.0, false),
     ("fungi in caves", 17.5, false),
     ("gnats in caves", 1.1, false),
     ("small water life", 24.0, true),
@@ -205,16 +205,6 @@ pub const BEAVER: usize = 4;
 pub const RAT: usize = 5;
 #[cfg(test)]
 pub const CHIPMUNK: usize = 6;
-#[cfg(test)]
-pub const JAY: usize = 8;
-#[cfg(test)]
-pub const GREAT_TIT: usize = 9;
-#[cfg(test)]
-pub const WARBLER: usize = 10;
-#[cfg(test)]
-pub const CHAFFINCH: usize = 11;
-#[cfg(test)]
-pub const ROBIN: usize = 12;
 #[cfg(test)]
 pub const OWL: usize = 13;
 #[cfg(test)]
