@@ -211,6 +211,9 @@ blocks! {
     RipeRaspberryBush = "ripe raspberry bush",
     UnhealthyRaspberryBush = "unhealthy raspberry bush",
     DeadRaspberryBush = "dead raspberry bush",
+    /// Only animals eat it. The first is also the item, to plant.
+    SmallClover = "small clover",
+    Clover = "clover",
     Mushroom = "mushroom",
     /// Low, without any berries yet.
     Shrub = "low shrub",
@@ -1759,7 +1762,7 @@ impl Block {
     /// Small things that lie or grow on the ground, nests, and webs.
     pub fn is_plant(self) -> bool {
         matches!(self, Block::Shrub | Block::Sedge | Block::Reeds | Block::ReedsTop)
-            || self.is_bush()
+            || self.regrows()
             || matches!(
                 self,
                 Block::Mushroom

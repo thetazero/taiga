@@ -291,7 +291,7 @@ impl Ecology {
         } * burns;
         let needs = kind.must_eat() * DAYS;
         let mut eaten = Mouthful::NOTHING;
-        if !animal.hibernating && !animal.life.tame {
+        if !animal.hibernating && !animal.life.tame && !animal.is_fed_in_nest() {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, &animal.life, time) - animal.food) / DAYS * species.endures;
             // The young eat what they grow by on top.

@@ -71,6 +71,9 @@ pub(crate) const BUSH_SICKENS: f32 = 6.0;
 pub(crate) const BUSH_DIES: f32 = 12.0;
 pub(crate) const BUSH_ROTS: f32 = 6.0;
 pub(crate) const BUSH_RECOVERS: f32 = 4.0;
+/// How clover comes up, much faster than bushes, and how long it takes to be grown, also once it's cut.
+pub(crate) const CLOVER: Needs = needs(2.0, HARDY, Light::Sky(0.0, 0.5));
+pub(crate) const CLOVER_GROWS: f32 = 0.75;
 pub(crate) const BARK: Needs = needs(4.0, HARDY, Light::Shade);
 /// As fast as they grow back far away.
 pub(crate) const CONES: Needs = needs(crate::regions::GROWS_BACK, HARDY, Light::Shade);

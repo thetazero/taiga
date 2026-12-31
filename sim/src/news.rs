@@ -278,8 +278,8 @@ impl World {
             pos,
             blocks: self.chunks.get(&pos)?.clone(),
             snowed: self.is_snowed(pos),
-            buried: self.buried.shared(&pos),
-            fills: self.fills.shared(&pos),
+            buried: self.chunks.buried.shared(&pos),
+            fills: self.chunks.fills.shared(&pos),
             stripped: self.forage.stripped.get(&pos).cloned().unwrap_or_default(),
         })
     }
@@ -292,16 +292,16 @@ impl World {
         } else {
             self.caught_up.remove(&pos);
         }
-        self.buried.share(pos, news.buried);
-        self.fills.share(pos, news.fills);
+        self.chunks.buried.share(pos, news.buried);
+        self.chunks.fills.share(pos, news.fills);
         self.forage.stripped.share(pos, Some(Arc::new(news.stripped)));
     }
 
     fn forget_chunk(&mut self, pos: ChunkPos) {
         self.chunks.evict(&pos);
         // Even if the player did something there, a client saves nothing.
-        self.buried.share(pos, None);
-        self.fills.share(pos, None);
+        self.chunks.buried.share(pos, None);
+        self.chunks.fills.share(pos, None);
     }
 }
 

@@ -11,8 +11,6 @@ use glam::{IVec3, Vec3};
 
 /// How well fed one is that stays on its ledge. Below that, they eat all that they can, also bark.
 const STAYS: f32 = 0.6;
-/// How fast one walks around a ledge, and off it.
-const WALKS: f32 = 1.2;
 /// After how many ticks it gives up on getting somewhere there. That's time for over 300 blocks.
 const GIVES_UP: u32 = 5 * 60 * TICK_RATE as u32;
 
@@ -98,7 +96,7 @@ impl Sim {
             // Or it would stroll on along that.
             animal.route.take_if(|r| r.aim == Aim::Ledge);
         }
-        goes_on.then(|| animal.walk(&self.world, WALKS))
+        goes_on.then(|| animal.walk(&self.world, animal.strolls(&self.world)))
     }
 
     /// The same for one that finds nothing to eat right now, but doesn't look for that with `find_meal`: now and then, it finds

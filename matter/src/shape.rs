@@ -501,6 +501,8 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
             (Berry::Lingonberry, _) => (8.0, 8.0),
             (Berry::Raspberry, _) => (8.0, 14.0),
         },
+        Block::SmallClover => (6.0, 6.0),
+        Block::Clover => (8.0, 10.0),
         Block::Mushroom => (6.0, 10.0),
         Block::CaveFungus => (8.0, 12.0),
         Block::Shrub => (8.0, 6.0),

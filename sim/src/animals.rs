@@ -140,6 +140,10 @@ const RESTS: (f32, f32) = (5.0, 20.0);
 /// The same for those that look for food, for prey or for somewhere else to live, and those that go in and out of the water, if
 /// they stay at all.
 const HALTS: (f32, f32) = (2.2, 5.0);
+/// How much faster it walks to somewhere it knows than it strolls.
+const HEADS_ON: f32 = 4.0 / 3.0;
+/// How fast a calm beaver swims, in blocks per second: faster than it waddles, or rivers would carry it off.
+const PADDLES: f32 = 1.2;
 /// Ticks until it gives up on getting there, as when it fell into a hole on the way.
 const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 /// How far from the player those that can't get to them wait.
@@ -304,6 +308,18 @@ impl Kind {
 
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// How fast it strolls, in blocks per second: long legs take long strides, and beavers waddle.
+    fn strolls(self) -> f32 {
+        match self {
+            Kind::Moose => 2.2,
+            Kind::Wolf => 1.8,
+            Kind::Bear => 1.5,
+            Kind::Beaver => 0.8,
+            // Herds of deer and sheep that go any faster leave some behind at corners.
+            _ => 1.2,
+        }
     }
 
     /// Its meat, by how many calories are in it. Those that aren't grown have as much less as they're smaller.
@@ -488,7 +504,7 @@ pub struct Animal {
     pub(crate) until_nest: f32,
     /// Whether it sits in it.
     pub in_nest: bool,
-    /// Whether it has chicks that walk after it.
+    /// Whether it has chicks that walk after it, as their nest is gone.
     pub(crate) leads_chicks: bool,
     /// How long a salmon has been leaping out of the water, in seconds, if it is, and how long until it does.
     pub leap: Option<f32>,
@@ -1385,6 +1401,16 @@ impl Animal {
         (REACHES_NESTS * self.life.size(self.kind)) as i32
     }
 
+    /// How fast it strolls where it is, in blocks per second.
+    pub(crate) fn strolls(&self, world: &World) -> f32 {
+        if self.kind == Kind::Beaver && world.is_swimming(self.pos) { PADDLES } else { self.kind.strolls() }
+    }
+
+    /// The same when it's on its way to somewhere it knows, like its herd, its mother or its bed.
+    pub(crate) fn heads_on(&self, world: &World) -> f32 {
+        HEADS_ON * self.strolls(world)
+    }
+
     /// Go about, now this way, now that, and rest in between.
     pub(crate) fn wander(&mut self, world: &World, ticks: u32, speed: f32, random: &mut Random) -> Vec3 {
         // In harness, it stands and waits.
@@ -2179,8 +2205,10 @@ impl Sim {
                     bitten.extend(bites.map(|i| caught(animal, i)));
                 }
                 self.hear_paws(animal, walked);
+            } else if self.stays_in_nest(animal) {
             } else if animal.is_chick() && animal.kind != Kind::Goose {
-                self.tick_chick(animal, &feared);
+                animal.flight = None;
+                self.tick_prey(animal, &feared);
             } else if animal.kind == Kind::Goose {
                 self.tick_goose(animal, &feared);
             } else if animal.kind.is_raptor() {
@@ -2441,7 +2469,9 @@ impl Sim {
             Doing::GetsOut if was_up.is_none() && animal.kind.eats(Food::Stores) => self.dig_out_of_pen(animal),
             Doing::GetsOut => None,
             Doing::Strolls if was_up.is_some() => Some(Vec3::ZERO),
-            Doing::Strolls => Some(animal.wander(&self.world, self.ticks, 1.2, &mut self.animals.random)),
+            Doing::Strolls => {
+                Some(animal.wander(&self.world, self.ticks, animal.strolls(&self.world), &mut self.animals.random))
+            }
         }
     }
 
@@ -2456,7 +2486,7 @@ impl Sim {
     /// An animal goes to its meal, and eats it once it's there: how it moves.
     fn go_and_eat(&mut self, animal: &mut Animal, (p, meal): (IVec3, Meal), was_up: Option<Raid>) -> Vec3 {
         if !self.gets_at(animal, (p, meal)) {
-            return animal.walk(&self.world, 1.2);
+            return animal.walk(&self.world, animal.strolls(&self.world));
         }
         let time = match meal {
             Meal::Tree => EATS_BARK,
@@ -2938,7 +2968,12 @@ impl Sim {
                 let looks = wolf.food < if wolf.life.tame { HUNGRY } else { PECKISH };
                 match off_ledge {
                     Some(wanted) => wanted,
-                    None => wolf.wander(&self.world, self.ticks, if looks { 3.0 } else { 1.8 }, random),
+                    None => wolf.wander(
+                        &self.world,
+                        self.ticks,
+                        if looks { 3.0 } else { wolf.strolls(&self.world) },
+                        random,
+                    ),
                 }
             }
             WolfDoes::Sleeps => self.turn_in(wolf),
@@ -3363,7 +3398,7 @@ impl Sim {
                 |p: Flat| world.borrow().chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let eat = |at: Flat, kind: Kind, wanted: f32| eat_unseen(&mut populations.borrow_mut(), kind, at, wanted);
             let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
-                world.borrow().place_for_nest(kind, at, others, &up, false, random)
+                world.borrow().place_for_nest(kind, at, others, &up, crate::nests::Keeps::Away, random)
             };
             let around = Around { is_loaded: &is_loaded, eat: &eat, nest_place: &nest_place };
             let born = ecology.advance(all, &around, self.time);
@@ -4242,9 +4277,9 @@ mod tests {
         chunks.into_iter().for_each(|pos| sim.world.find_plants(pos));
     }
 
-    fn grow(sim: &mut Sim, shrub: IVec3) {
-        sim.world.set(shrub, Block::Shrub);
-        sim.world.find_plants(ChunkPos::of_block(shrub.x, shrub.z));
+    fn grow(sim: &mut Sim, grass: IVec3) {
+        sim.world.set(grass, Block::TallGrass3);
+        sim.world.find_plants(ChunkPos::of_block(grass.x, grass.z));
     }
 
     fn fill_crate(sim: &mut Sim, p: IVec3, item: Item) {
@@ -4259,14 +4294,14 @@ mod tests {
         for (sown, wild) in [(2, 5), (5, 2)] {
             let (mut sim, top) = at_noon();
             clear_around(&mut sim, top);
-            let (crop, shrub) = (top - IVec3::X * sown, top + IVec3::X * wild);
-            grow(&mut sim, shrub);
+            let (crop, grass) = (top - IVec3::X * sown, top + IVec3::X * wild);
+            grow(&mut sim, grass);
             sim.world.set(crop, Block::Barley1);
             sim.crops.insert(crop, Default::default());
             for kind in [Kind::Hare, Kind::Rat, Kind::Chipmunk, Kind::Deer, Kind::Bear] {
                 sim.animals.looks.set(0);
                 let mut animal = Animal { food: 0.1, ..Animal::at(kind, paths::center(top)) };
-                let nearest = if sown < wild { (crop, Meal::Crop) } else { (shrub, Meal::Plant) };
+                let nearest = if sown < wild { (crop, Meal::Crop) } else { (grass, Meal::Plant) };
                 assert_eq!(sim.find_meal(&mut animal), Some(nearest), "{kind:?}");
             }
         }
@@ -4282,13 +4317,13 @@ mod tests {
             {
                 let (mut sim, top) = at_noon();
                 clear_around(&mut sim, top);
-                let shrub = top + IVec3::X * wild;
+                let grass = top + IVec3::X * wild;
                 fill_crate(&mut sim, top - IVec3::X * stored, item);
-                grow(&mut sim, shrub);
+                grow(&mut sim, grass);
                 if walled {
                     let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z)));
                     for p in around.filter(|p| *p != IVec3::ZERO) {
-                        (0..3).for_each(|y| sim.world.set(shrub + p + IVec3::Y * y, Block::Stone));
+                        (0..3).for_each(|y| sim.world.set(grass + p + IVec3::Y * y, Block::Stone));
                     }
                 }
                 let mut animal = Animal { food: 0.1, ..Animal::at(kind, paths::center(top)) };
@@ -4411,6 +4446,17 @@ mod tests {
         deer.fear = 1.0;
         tick(&mut deer);
         assert_eq!(deer.doing, Some(Doing::Flees), "at once");
+    }
+
+    #[test]
+    fn moose_stroll_faster_than_others_and_beavers_slower_and_no_young_has_to_run_to_keep_up() {
+        for kind in Kind::ALL {
+            let mut young = Animal::at(kind, Vec3::ZERO);
+            young.life.age = 0.0;
+            assert!(HEADS_ON * kind.strolls() < young.speed(), "{kind:?}");
+            assert!(kind == Kind::Moose || kind.strolls() < Kind::Moose.strolls(), "{kind:?}");
+            assert!(kind == Kind::Beaver || kind.strolls() > Kind::Beaver.strolls(), "{kind:?}");
+        }
     }
 
     #[test]
