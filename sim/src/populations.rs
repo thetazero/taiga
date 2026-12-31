@@ -1974,6 +1974,9 @@ mod tests {
         for _ in 0..120 {
             sim.vitals = Default::default();
             sim.time += DAY / 120.0;
+            // No bird gets back to its nest while time jumps like that, and some eggs are to be left.
+            let time = sim.time;
+            sim.animals.ecology.nests.iter_mut().for_each(|nest| nest.warm_at = time);
             sim.tick(&Input::default());
         }
         go(&mut sim, x + 2000.0);
