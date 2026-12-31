@@ -1398,12 +1398,12 @@ impl Animal {
         seconds / if self.is_young() { JOY.1 } else { JOY.0 }
     }
 
-    /// Leap up on the spot, if it's a hare that stands on something, and not in its burrow.
+    /// Leap up on the spot, also from sleep, if it's a hare that's on something, and not in its burrow.
     pub(crate) fn jump_for_joy(&mut self, world: &World) {
         let over = (self.pos + Vec3::Y * 1.1).floor().as_ivec3();
         let has_room = (0..2).all(|y| world.at(over + IVec3::Y * y).is_some_and(|b| !b.is_solid()));
         if self.kind == Kind::Hare && self.on_ground && has_room && !self.is_dead() {
-            (self.velocity.y, self.is_idle) = (JUMPS_FOR_JOY, false);
+            (self.velocity.y, self.is_idle, self.asleep) = (JUMPS_FOR_JOY, false, false);
         }
     }
 

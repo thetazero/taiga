@@ -237,7 +237,6 @@ impl Sim {
             animal.leave_herd_if_tame();
             // One that fights is only backing off for its next bite.
             animal.fear = if animal.fights() { animal.fear } else { 0.0 };
-            animal.asleep = false;
             // So that it's seen that it's tame now, or full.
             let is_tame = animal.life.tame;
             if is_tame {
@@ -588,6 +587,28 @@ mod tests {
         assert_eq!(fed, [Kind::Hare, Kind::Deer, Kind::Wolf, Kind::Goose, Kind::Sheep, Kind::Moose]);
         assert!(fed.iter().all(|kind| kind.is_tamable() && kind.likes(kind.fodder())));
         assert!(!Kind::Wolf.likes(Item::Fiber) && !Kind::Deer.likes(Kind::Wolf.fodder()));
+    }
+
+    #[test]
+    fn one_that_lies_down_to_sleep_stays_down_when_its_fed() {
+        for kind in [Kind::Deer, Kind::Moose] {
+            let (mut sim, mut animal) = with(kind, 0.5);
+            sim.animals.spawning = false;
+            sim.time = 2.0 * crate::DAY;
+            (animal.asleep, animal.on_ground) = (true, true);
+            sim.animals.all = vec![animal];
+            sim.inventory.add(Item::Fiber, 60);
+            for tick in 0..TICK_RATE as u32 {
+                let food = sim.animals.all[0].food;
+                if tick % 10 == 5 {
+                    sim.feed(0, Item::Fiber, true);
+                    assert!(sim.animals.all[0].food > food, "{kind:?} ate");
+                }
+                assert!(sim.animals.all[0].asleep, "{kind:?} got up in tick {tick}");
+                sim.tick_animals();
+                sim.ticks += 1;
+            }
+        }
     }
 
     #[test]
