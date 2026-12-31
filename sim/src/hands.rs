@@ -2022,7 +2022,8 @@ mod tests {
         sim.animals.spawning = false;
         let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 1, -2);
         sim.world.set(p, block);
-        sim.player.look_at(p.as_vec3() + 0.5);
+        // Low enough for what doesn't fill its cell, like a campfire.
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.25, 0.5));
         assert_eq!(sim.target().map(|t| t.pos), Some(p));
         sim
     }

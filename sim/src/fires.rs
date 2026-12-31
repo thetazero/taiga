@@ -177,7 +177,7 @@ impl Sim {
             Fire { is_there: block.is_some_and(|b| b.lit), ..fire }
         });
         let on_tables = self.candles_on_tables().filter(|(.., candle)| candle.lit).map(move |(p, foot, candle)| {
-            let tip = Point::from(foot + Vec3::Y * candle.kind.tip());
+            let tip = Point::from(foot + candle.kind.aside() + Vec3::Y * candle.kind.tip());
             of(Burns::Torch(candle.kind), candle.kind, p, tip, candle.flame())
         });
         let held = self.those_up().flat_map(move |someone| {
