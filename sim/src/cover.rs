@@ -7,7 +7,7 @@
 use crate::background;
 use crate::climate::YEAR;
 use crate::generate::WATER_LEVEL;
-use crate::heat::{Water, snow_on_ice};
+use crate::heat::{Warms, Water, snow_on_ice};
 use crate::ranks::Sorts;
 use crate::skies::Skies;
 use crate::snow::{MAX_COVER, PAST_STEP, SETTLE_RATE, rate, settled};

@@ -6,7 +6,7 @@
 //! It isn't saved: where it isn't known, it follows from the weather of the last year.
 
 use super::rooms::is_indoors;
-use super::water::Water;
+use super::water::{Warms, Water};
 use crate::FLAT_SIDES;
 use crate::chunk::{ChunkPos, SIZE, nth_column};
 use crate::climate::altitude_chill;

@@ -25,7 +25,6 @@ use crate::heat::{WATER_MASS, loses};
 use crate::places::Places;
 use crate::ranks::Sorts;
 use crate::rivers::{STANDS, Tier};
-use crate::torus::near;
 use crate::{Block, Point, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -69,9 +68,6 @@ const AT_ONCE: usize = 6;
 const CLOSE: i32 = 4;
 /// A pool that isn't one.
 const NONE: u32 = u32::MAX;
-
-/// What's this close to the top of the ice around a block is on it.
-const ON_ICE: f32 = 0.05;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Kind {
@@ -576,98 +572,88 @@ fn without(mut ranges: Vec<(f32, f32)>, cells: &[i32]) -> Vec<(f32, f32)> {
 impl World {
     /// Whether there's water in a cell along with a block. That's so if it's known how full it is.
     pub fn is_soaked(&self, p: IVec3) -> bool {
-        self.at(p).is_some_and(|block| self.is_soaked_with(p, block))
+        self.chunks.is_soaked(p)
     }
 
     /// The same, for the block that's there.
     #[inline]
     pub(crate) fn is_soaked_with(&self, p: IVec3, block: Block) -> bool {
-        block.holds_water() && self.has_fill(p)
+        self.chunks.is_soaked_with(p, block)
     }
 
     /// Whether there's water in a cell, even if there's thin ice on it, with a block in it or not.
     pub fn has_water(&self, p: IVec3) -> bool {
-        self.at(p).is_some_and(|block| self.has_water_with(p, block))
+        self.chunks.has_water(p)
     }
 
     /// The same, for the block that's there.
     #[inline]
     pub(crate) fn has_water_with(&self, p: IVec3, block: Block) -> bool {
-        block.is_water() || (self.is_soaked_with(p, block) && !self.is_iced_with(p, block))
+        self.chunks.has_water_with(p, block)
     }
 
     /// What there is around the block that's in a cell, if that's in water: that, or some kind of ice.
     pub(crate) fn around(&self, p: IVec3, block: Block) -> Option<Block> {
-        // That's asked for every block around every body, so what's quick to tell comes first.
-        if !block.holds_water() {
-            return None;
-        }
-        self.fills.get(&ChunkPos::of_block(p.x, p.z))?.get(&p).map(|&fill| around_block(fill))
+        self.chunks.around(p, block)
     }
 
     /// Whether there's ice around a block that carries what's on it.
     #[inline]
     pub(crate) fn is_iced_with(&self, p: IVec3, block: Block) -> bool {
-        self.around(p, block).is_some_and(Block::is_ice)
+        self.chunks.is_iced_with(p, block)
     }
 
     /// Whether there's something solid in a cell, or ice around a block that isn't, as a ladder.
     pub(crate) fn is_firm(&self, p: IVec3) -> bool {
-        self.at(p).is_some_and(|block| block.is_solid() || self.is_iced_with(p, block))
+        self.chunks.is_firm(p)
     }
 
     /// The ice in a cell that something with its bottom this high up is in, rather than on top of.
     pub(crate) fn ice_against(&self, p: IVec3, bottom: f32) -> Option<Block> {
-        let is_on_it = || bottom > p.y as f32 + FULL - ON_ICE && self.at(p).is_some_and(|b| self.is_iced_with(p, b));
-        self.ice_in(p).filter(|_| !is_on_it())
+        self.chunks.ice_against(p, bottom)
     }
 
     /// Whether something with its bottom this high up is over the ice around a block, as on top of the block, and not on it.
     pub(crate) fn is_over_ice(&self, p: IVec3, bottom: f32) -> bool {
-        bottom > p.y as f32 + FULL + ON_ICE && self.at(p).is_some_and(|block| self.is_iced_with(p, block))
+        self.chunks.is_over_ice(p, bottom)
     }
 
     /// Whether the block in a cell bears what's over that by itself, whatever is around it, as upper slabs do.
     pub(crate) fn bears_over_water(&self, p: IVec3) -> bool {
-        self.at(p).is_some_and(|b| b.holds_water() && b.bears_snow())
+        self.chunks.bears_over_water(p)
     }
 
     /// The ice in a cell, even if it's thin, with a block in it or not.
     pub(crate) fn ice_in(&self, p: IVec3) -> Option<Block> {
-        let block = self.at(p)?;
-        Some(self.around(p, block).unwrap_or(block)).filter(|b| b.is_frozen())
+        self.chunks.ice_in(p)
     }
 
     /// Have the water around a block freeze or thaw. A chunk isn't saved because of that.
     pub(crate) fn freeze_around(&mut self, p: IVec3, ice: Block) {
-        let pos = ChunkPos::of_block(p.x, p.z);
-        if let Some(fill) = self.fills.get_mut(&pos).and_then(|fills| fills.get_mut(&p)) {
-            *fill = kept(sixteenths(*fill), ice);
+        if self.chunks.freeze_around(p, ice) {
             self.flow.frozen.push(p);
-            *self.stirred.entry(pos).or_default() += 1;
             self.log_change(p, false);
         }
     }
 
     /// Whether something in a cell, at this height, is in the water there. With no block to stand on, it is, or soon will be.
     pub(crate) fn reaches_water(&self, p: IVec3, y: f32) -> bool {
-        self.has_water(p) && (!self.is_soaked(p) || y < p.y as f32 + self.fill(p))
+        self.chunks.reaches_water(p, y)
     }
 
     /// Whether there's water in a cell that's higher than this in it, frozen or not.
     pub(crate) fn is_flooded(&self, p: IVec3, up: f32) -> bool {
-        self.is_wet_at(p) && self.fill(p) > up
+        self.chunks.is_flooded(p, up)
     }
 
     /// Whether an animal here swims, and doesn't stand on something over the water.
     pub(crate) fn is_swimming(&self, pos: Point) -> bool {
-        let at = pos + Vec3::Y * 0.3;
-        self.reaches_water(at.floor().as_ivec3(), at.y)
+        self.chunks.is_swimming(pos)
     }
 
     /// There may be a block in it, and it may be frozen.
     pub(crate) fn is_wet_at(&self, p: IVec3) -> bool {
-        self.at(p).is_some_and(|block| block.is_wet() || self.is_soaked_with(p, block))
+        self.chunks.is_wet_at(p)
     }
 
     /// Note that a block was changed.
@@ -701,7 +687,7 @@ impl World {
     }
 
     fn kept_in(&self, p: IVec3) -> Option<u8> {
-        self.fills.get(&ChunkPos::of_block(p.x, p.z))?.get(&p).copied()
+        self.chunks.kept_in(p)
     }
 
     /// Have water around a block that holds it, this many sixteenths of the cell, or none.
@@ -712,7 +698,7 @@ impl World {
             self.bury(p, 0);
         }
         // The block is the same, so nothing else tells what rests there.
-        *self.stirred.entry(ChunkPos::of_block(p.x, p.z)).or_default() += 1;
+        self.chunks.stir(ChunkPos::of_block(p.x, p.z));
         self.log_change(p, false);
     }
 
@@ -743,8 +729,7 @@ impl World {
 
     /// What there is in a cell once this is put there: without a block, the water or ice that was around the last one stays.
     pub(crate) fn left_by(&self, p: IVec3, block: Block) -> Block {
-        let around = self.at(p).filter(|_| block == Block::Air).and_then(|there| self.around(p, there));
-        around.unwrap_or(block)
+        self.chunks.left_by(p, block)
     }
 
     /// Have the water of a cell gone, frozen or not, or it'd come back there.
@@ -757,62 +742,42 @@ impl World {
 
     /// How many sixteenths of a cell the water around a block fills, if there is any.
     pub(crate) fn soaked_by(&self, p: IVec3) -> Option<u8> {
-        self.kept_in(p).filter(|_| self.is_soaked(p)).map(sixteenths)
+        self.chunks.soaked_by(p)
     }
 
     /// How full a cell of water is, 0 to 1.
     pub fn fill(&self, p: IVec3) -> f32 {
-        if self.is_wet_at(p + IVec3::Y) {
-            return 1.0;
-        }
-        self.kept_in(p).map_or(FULL, |fill| f32::from(sixteenths(fill)) / 16.0)
+        self.chunks.fill(p)
     }
 
     pub(crate) fn has_fill(&self, p: IVec3) -> bool {
-        self.kept_in(p).is_some()
+        self.chunks.has_fill(p)
     }
 
     /// In sixteenths.
     pub(crate) fn set_fill(&mut self, p: IVec3, fill: Option<u8>) {
-        let pos = ChunkPos::of_block(p.x, p.z);
-        if let Some(fill) = fill {
-            self.fills.or_default(pos).insert(p, fill);
-            // Rivers get there from afar.
-            self.chunks.note(pos);
-        } else if let Some(fills) = self.fills.get_mut(&pos) {
-            fills.remove(&p);
-        }
+        self.chunks.set_fill(p, fill)
     }
 
     /// How full the topmost cells of water are in a chunk and right around it, in sixteenths, unless that's as usual. They
     /// have coordinates next to those of the chunk.
     pub fn fills_around(&self, pos: ChunkPos) -> Places<IVec3, u8> {
-        let is_by = |v: i32, chunk: i32| (chunk * SIZE - 1..=(chunk + 1) * SIZE).contains(&v);
-        let corner = IVec3::new(pos.x, 0, pos.z) * SIZE;
-        let chunks = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
-        let fills = chunks.filter_map(|pos| self.fills.get(&pos)).flatten().map(|(&p, &fill)| (near(p, corner), fill));
-        fills.filter(|(p, _)| is_by(p.x, pos.x) && is_by(p.z, pos.z)).collect()
+        self.chunks.fills_around(pos)
     }
 
     /// Whether a point is in water.
     pub fn is_in_water(&self, at: impl Into<Point>) -> bool {
-        let at = at.into();
-        let p = at.floor().as_ivec3();
-        self.has_water(p) && at.y - at.y.floor() < self.fill(p)
+        self.chunks.is_in_water(at)
     }
 
     /// How much of the way up from a point is in water, in blocks.
     pub(crate) fn water_between(&self, from: Vec3, up: f32) -> f32 {
-        let (lo, hi) = (from.y, from.y + up);
-        let cells = (lo.floor() as i32..=hi.floor() as i32).map(|y| from.floor().as_ivec3().with_y(y));
-        let wet = cells.filter(|&p| self.has_water(p));
-        wet.map(|p| (hi.min(p.y as f32 + self.fill(p)) - lo.max(p.y as f32)).max(0.0)).sum()
+        self.chunks.water_between(from, up)
     }
 
     /// The y of the topmost water in a column, frozen or not, or if there's none, where it was.
     pub(crate) fn water_top(&self, x: i32, z: i32) -> i32 {
-        let Some(chunk) = self.chunks.get(&ChunkPos::of_block(x, z)) else { return WATER_LEVEL };
-        chunk.water_top(x, z)
+        self.chunks.water_top(x, z)
     }
 
     /// What the water in a cell does, if it's near the player and not a big lake. Clients don't know, and ask
@@ -946,7 +911,7 @@ impl World {
         }
         let new: Vec<_> = flow.near.iter().copied().filter(|pos| !before.contains(pos)).collect();
         for pos in new {
-            let fills = self.fills.get(&pos).into_iter().flatten();
+            let fills = self.chunks.fills.get(&pos).into_iter().flatten();
             let soaked: HashSet<_> = fills.filter(|f| self.is_soaked(*f.0)).map(|(p, _)| in_chunk(p.x, p.z)).collect();
             for (x, z) in all_columns() {
                 let column = IVec2::new(pos.x * SIZE + x, pos.z * SIZE + z);

@@ -765,10 +765,10 @@ mod tests {
                 for &pos in chunks() {
                     let [theirs, real] = [seen, sim].map(|sim| sim.world.chunk(pos).unwrap());
                     assert!(theirs.runs() == real.runs() && theirs.levels() == real.levels());
-                    assert!(seen.world.buried.shared(&pos) == sim.world.buried.shared(&pos));
+                    assert!(seen.world.chunks.buried.shared(&pos) == sim.world.chunks.buried.shared(&pos));
                     let afar = |sim: &Sim, (x, z)| (sim.world.land.top(x, z), sim.world.land.tree_in(x, z));
                     assert!(pos.columns().all(|at| afar(seen, at) == afar(sim, at)));
-                    assert!(seen.world.fills.shared(&pos) == sim.world.fills.shared(&pos));
+                    assert!(seen.world.chunks.fills.shared(&pos) == sim.world.chunks.fills.shared(&pos));
                     assert_eq!(seen.world.is_snowed(pos), sim.world.is_snowed(pos));
                 }
                 assert!(seen.player == sim.player && seen.vitals == sim.vitals && seen.hands.is_as_told(&sim.hands));

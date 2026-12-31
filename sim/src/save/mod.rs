@@ -225,9 +225,9 @@ impl World {
         Some(Parts {
             blocks: self.chunks.share(&pos)?,
             snowed: self.snowed.get(&pos).copied(),
-            waters: self.waters.shared(&pos),
-            buried: self.buried.shared(&pos),
-            fills: self.fills.shared(&pos),
+            waters: self.chunks.waters.shared(&pos),
+            buried: self.chunks.buried.shared(&pos),
+            fills: self.chunks.fills.shared(&pos),
             borders: self.borders.shared(&pos),
             currents: self.currents.shared(&pos),
             stripped: self.forage.stripped.shared(&pos),
@@ -240,12 +240,13 @@ impl World {
 
     /// The chunks that are to be saved, by what changed there.
     pub(crate) fn unsaved(&mut self) -> [&mut HashSet<ChunkPos>; 10] {
+        let [blocks, waters, buried, fills] = self.chunks.all_unsaved();
         [
-            self.chunks.unsaved(),
+            blocks,
+            waters,
+            buried,
+            fills,
             self.snowed.dirty(),
-            self.waters.dirty(),
-            self.buried.dirty(),
-            self.fills.dirty(),
             self.borders.dirty(),
             self.currents.dirty(),
             self.forage.stripped.dirty(),

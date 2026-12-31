@@ -16,8 +16,9 @@
 //! tick, a few of those that nobody can see at all go: see `Unseen`. So how much memory a world takes goes by where its
 //! players are, not by how much of it there is.
 //!
-//! What else is known by chunk, like its snow, is in `World`. That's told first, as soon as chunks were loaded or evicted, by
-//! `World::tell_of_chunks`: what's among those there is let go of along with the chunks.
+//! What a player can see or feel about a place is here too: its blocks, the water, snow and ice there. What a simulation only
+//! notes for itself is in `World`. That's told first, as soon as chunks were loaded or evicted, by `World::tell_of_chunks`:
+//! what's among those there is let go of along with the chunks.
 
 use crate::atlas::Atlas;
 use crate::background;
@@ -28,7 +29,7 @@ use crate::currents::{beside, goes_on};
 use crate::generate::Tree;
 use crate::hash::{HashMap, HashSet};
 use crate::land::{Made, Surveyed, blocks_in, is_whole, names_in, pack, runs_in, unpack};
-use crate::places::PlaceSet;
+use crate::places::{PlaceSet, Places};
 use crate::ranks::Sorts;
 use crate::restored::Restored;
 use crate::shelf::Shelf;
@@ -49,10 +50,14 @@ mod filed;
 mod generator;
 mod left;
 mod loaded;
+mod snow;
+mod water;
 
 pub(crate) use filed::Filed;
 use left::Left;
 use loaded::Loaded;
+pub use snow::{DEEPEST as DEEPEST_SNOW, falls_past, lets_snow_by};
+pub use water::{DEEPEST as DEEPEST_WATER, HEAVIEST, UNFROZEN, Water};
 
 const GENERATOR_THREADS: usize = 3;
 /// Few enough that the nearest chunks still come first when the player moves.
@@ -603,6 +608,15 @@ pub struct ChunkManager {
     /// Chunks that are being written to the world's file. Until that's done, it doesn't have them as they are.
     saving: HashSet<ChunkPos>,
     left: Left,
+    /// Layers of loose snow around things that stand in it, for all chunks in memory. `bury` changes it.
+    pub buried: ByChunk<Places<IVec3, u8>>,
+    /// How full the topmost blocks of water are, in sixteenths, unless it's as usual, and how frozen it is around blocks: see
+    /// `matter/src/water.rs`. Kept like `buried`. `set_fill` changes it.
+    pub fills: ByChunk<Places<IVec3, u8>>,
+    /// The columns of water in chunks, if there are any. Kept like `buried`.
+    pub waters: ByChunk<Vec<Water>>,
+    /// How often `buried` or `fills` changed in loaded chunks: see `stirred`.
+    stirred: HashMap<ChunkPos, u64>,
 }
 
 impl ChunkManager {
@@ -669,6 +683,10 @@ impl ChunkManager {
             unsurveyed: HashSet::default(),
             saving: HashSet::default(),
             left: Left::default(),
+            buried: ByChunk::default(),
+            fills: ByChunk::default(),
+            waters: ByChunk::default(),
+            stirred: HashMap::default(),
         };
         (manager, asked, does)
     }
@@ -799,6 +817,11 @@ impl ChunkManager {
     /// Those that have to be saved again.
     pub fn unsaved(&mut self) -> &mut HashSet<ChunkPos> {
         &mut self.dirty
+    }
+
+    /// The same, and those where only what's kept along with the blocks has to be.
+    pub fn all_unsaved(&mut self) -> [&mut HashSet<ChunkPos>; 4] {
+        [&mut self.dirty, self.waters.dirty(), self.buried.dirty(), self.fills.dirty()]
     }
 
     /// These are being written to the world's file now, as they are.
@@ -1221,10 +1244,14 @@ impl ChunkManager {
         !self.centers.is_empty() && self.wanted.is_empty() && self.pending.is_empty()
     }
 
-    /// What happened since this was last asked, for what `World` keeps. Everyone else is still to be told of it.
+    /// What happened since this was last asked, for what `World` keeps. Everyone else is still to be told of it. What's kept
+    /// here by chunk is let go of now.
     pub fn events_for_world(&mut self) -> Vec<ChunkEvent> {
         let new = self.events[self.told_world..].to_vec();
         self.told_world = self.events.len();
+        let kept: [&mut dyn ChunkListener; 4] =
+            [&mut self.buried, &mut self.fills, &mut self.waters, &mut self.stirred];
+        kept.into_iter().for_each(|kept| kept.hear(&new));
         new
     }
 

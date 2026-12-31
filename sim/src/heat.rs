@@ -38,9 +38,10 @@ pub(crate) use rooms::{Rooms, is_indoors};
 pub(crate) use taiga_matter::SIDES;
 pub use taiga_matter::passing::lets_air_by;
 pub(crate) use taiga_matter::passing::{AIR_RESISTANCE, WATER_MASS};
+pub(crate) use water::Warms;
 pub(crate) use water::snow_on_ice;
 pub use water::{DEEPEST, PastAir, Water};
-pub(crate) use water::{MELTING, UNFROZEN, loses};
+pub(crate) use water::{MELTING, loses};
 
 use crate::chunk::{HEIGHT, SIZE};
 use crate::fires::Fire;

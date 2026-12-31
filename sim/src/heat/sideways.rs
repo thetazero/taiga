@@ -2,7 +2,7 @@
 //! it ground or water, and heat passes by how much of it does, and by what both keep in.
 
 use super::ground::{Column, Ground, LAYERS, THICK, between};
-use super::water::{DEEPEST, Water, mass_below};
+use super::water::{DEEPEST, Warms, Water, mass_below};
 use crate::World;
 use crate::chunk::{ChunkPos, SIZE, nth_column};
 use glam::IVec3;
@@ -241,7 +241,7 @@ impl World {
         if y <= ground || !self.is_wet_at(p) {
             return None;
         }
-        let Water { top, bottom, ice, .. } = match self.waters.get(&pos).is_some_and(|w| !w.is_empty()) {
+        let Water { top, bottom, ice, .. } = match self.chunks.waters.get(&pos).is_some_and(|w| !w.is_empty()) {
             true => self.water_in(p),
             false => usual,
         };
@@ -315,7 +315,7 @@ impl World {
         if waters.is_empty() {
             return;
         }
-        let Some(kept) = self.waters.get_mut(&pos) else { return };
+        let Some(kept) = self.chunks.waters.get_mut(&pos) else { return };
         for (p, top, below) in waters {
             if let Some(water) = kept.get_mut(nth_column(p.x, p.z)) {
                 water.soak(top);

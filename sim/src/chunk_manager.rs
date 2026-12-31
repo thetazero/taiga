@@ -222,10 +222,10 @@ mod tests {
             ("forage", forage.grows_in(pos)),
         ];
         let of_saved = [
-            ("buried", world.buried.contains_key(&pos)),
-            ("fills", world.fills.contains_key(&pos)),
+            ("buried", world.chunks.buried.contains_key(&pos)),
+            ("fills", world.chunks.fills.contains_key(&pos)),
             ("snowed", world.snowed.contains_key(&pos)),
-            ("waters", world.waters.contains_key(&pos)),
+            ("waters", world.chunks.waters.contains_key(&pos)),
             ("stripped", forage.stripped.contains_key(&pos)),
             ("tended", world.tended.contains_key(&pos)),
         ];
@@ -247,10 +247,10 @@ mod tests {
         world.grounds.insert(pos, Ground::default());
         world.soils.insert(pos, Default::default());
         world.forage.stripped.or_default(pos).insert(p);
-        world.buried.or_default(pos);
-        world.fills.or_default(pos);
+        world.chunks.buried.or_default(pos);
+        world.chunks.fills.or_default(pos);
         world.snowed.insert(pos, 0.0);
-        world.waters.or_default(pos);
+        world.chunks.waters.or_default(pos);
         world.tended.insert(pos, 0);
     }
 
@@ -274,7 +274,7 @@ mod tests {
         let mut world = made::world(1, 1);
         go(&mut world, HERE);
         let other = ChunkPos::new(-20, 0);
-        world.buried.or_default(other);
+        world.chunks.buried.or_default(other);
         world.chunks.note(other);
         assert_eq!(known_of(&world, other), [vec![], vec!["buried"]]);
         go(&mut world, ChunkPos::new(1, 0));
