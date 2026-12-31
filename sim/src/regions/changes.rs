@@ -612,10 +612,9 @@ mod tests {
 
     #[test]
     fn animals_of_a_pond_that_is_filled_in_go_to_the_water_beside_it() {
-        let mut ways = Ways::all_land();
+        let mut world = GOOD_LAND.clone();
         // The last chunk of a river that begins in the square before.
-        (SIDE - 5..=SIDE).for_each(|x| ways.see(pos(x, 5), &river(None)));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        (SIDE - 5..=SIDE).for_each(|x| _ = world.see(pos(x, 5), &river(None)));
         world.at(pos(SIDE, 5), true).unwrap().set_count(PERCH, 7.0);
         world.see(pos(SIDE, 5), &Chunk::default());
         assert!(world.at(pos(SIDE, 5), true).is_none());
@@ -654,9 +653,8 @@ mod tests {
             chunk
         };
         let (both, west, east) = (wet(&[0..7, 9..16]), wet(&[0..7]), wet(&[9..16]));
-        let mut ways = Ways::all_land();
-        [(4, &lake(0)), (5, &both), (6, &lake(0))].iter().for_each(|(x, chunk)| ways.see(pos(*x, 5), chunk));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut world = GOOD_LAND.clone();
+        [(4, &lake(0)), (5, &both), (6, &lake(0))].iter().for_each(|(x, chunk)| _ = world.see(pos(*x, 5), chunk));
         let count = |world: &Regions, x: i32| world.all[world.of_chunk[1][index(x, 5)] as usize].count(PERCH);
         // Only of loaded chunks is it known where exactly the water is.
         world.load(pos(5, 5), |_| false);
