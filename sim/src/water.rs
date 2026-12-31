@@ -1635,6 +1635,31 @@ mod tests {
     }
 
     #[test]
+    fn ice_stays_where_it_froze_as_the_water_under_it_runs_off_until_it_melts() {
+        let mut sim = made::sim(1, 1);
+        sim.world.prepare(0, 0);
+        let top = IVec3::new(8, made::GROUND + 30, 8);
+        // A shaft with water at its top, and a floor under that.
+        let (floor, bottom) = (top - IVec3::Y * 3, top - IVec3::Y * 9);
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            (bottom.y..=top.y).for_each(|y| sim.world.set(IVec3::new(top.x + x, y, top.z + z), Block::Stone));
+        }
+        (floor.y + 1..=top.y).for_each(|y| sim.world.set(top.with_y(y), Block::Air));
+        (floor.y + 1..=top.y).for_each(|y| sim.world.set(top.with_y(y), Block::Water));
+        let tick = |sim: &mut Sim| (0..600).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
+        tick(&mut sim);
+        sim.world.freeze(top, Block::Ice);
+        (bottom.y + 1..=floor.y).for_each(|y| sim.world.set(top.with_y(y), Block::Air));
+        tick(&mut sim);
+        let under = top - IVec3::Y;
+        assert_eq!([top, under].map(|p| sim.world.at(p)), [Some(Block::Ice), Some(Block::Air)], "the water sank");
+        sim.world.freeze(top, Block::Water);
+        tick(&mut sim);
+        assert_eq!([top, under].map(|p| sim.world.at(p)), [Some(Block::Air); 2], "it leaves no water in the air");
+        assert!(sim.world.has_water(bottom + IVec3::Y));
+    }
+
+    #[test]
     fn ice_around_a_block_stays_when_the_water_sinks_to_it() {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);

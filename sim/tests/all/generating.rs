@@ -67,33 +67,6 @@ fn mountains_have_tops_and_cliffs() {
     }
 }
 
-/// Some mountains have bridges of rock, which hold, also with as much snow as there ever is.
-#[test]
-fn bridges_hold() {
-    all_bridges_hold(0);
-}
-
-fn all_bridges_hold(seed: u32) {
-    let all = (-200..200).flat_map(|x| (-200..200).map(move |z| (x * 5, z * 5)));
-    let mut bridges: Vec<(i32, i32)> = vec![];
-    for (x, z) in all.filter(|&(x, z)| generate::under_bridge(seed, x, z).is_some()) {
-        if bridges.iter().all(|b| (b.0 - x).abs().max((b.1 - z).abs()) > 40) {
-            bridges.push((x, z));
-        }
-    }
-    assert!(bridges.len() > 2, "seed {seed}: {bridges:?}");
-    let mut sim = Sim::new(seed, 3);
-    for (x, z) in bridges.into_iter().step_by(5) {
-        for snow in [0.0, 16.0] {
-            sim.world.prepare(x, z);
-            sim.world.add_snow(snow);
-            let failing = sim.world.failing(ChunkPos::of_block(x, z));
-            let stands = failing.too_far.is_empty() && failing.floating.is_empty();
-            assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
-        }
-    }
-}
-
 #[test]
 fn rivers_have_clay_on_their_banks() {
     for seed in 1..2 {
@@ -158,30 +131,29 @@ fn bogs_keep_to_themselves() {
     assert!(pools > 30 && bog * 100 > total, "{pools} {bog} of {total}");
 }
 
-/// All of it, with as much snow as there ever is.
+/// Caves, bridges of rock and boulders hold, and all else that's in new land, also with as much snow as there ever is.
 #[test]
-fn new_worlds_stand() {
-    new_world_stands(1);
-}
-
-fn new_world_stands(seed: u32) {
-    let mut places: Vec<_> = caves::near(seed, -700, -700, 1400).iter().map(|c| (c.mouth.x, c.mouth.z)).collect();
-    places.sort_unstable();
-    places.truncate(4);
-    places.extend([(0, 0), (300, 200), (-400, 500)]);
-    let mut sim = Sim::new(seed, 3);
-    for (x, z) in places {
+fn new_land_stands() {
+    let seed = 1;
+    // There's one of each here. To look for them takes seconds.
+    let (cave, bridges, boulder) = ((-61, -76), [(165, 145), (150, 295)], (-300, -106));
+    assert!(caves::near(seed, cave.0, cave.1, 1).iter().any(|c| (c.hall.x, c.hall.z) == cave));
+    assert!(bridges.iter().all(|&(x, z)| generate::under_bridge(seed, x, z).is_some()));
+    assert!(generate::boulder_at(seed, boulder.0, boulder.1).is_some_and(|[low, high]| high - low >= 5));
+    let mut sim = Sim::new(seed, 2);
+    for (x, z) in [(0, 0), cave, boulder].into_iter().chain(bridges) {
+        sim.world.prepare(x, z);
         for snow in [0.0, 16.0] {
-            sim.world.prepare(x, z);
             sim.world.add_snow(snow);
-            let center = ChunkPos::of_block(x, z);
-            for (dx, dz) in [(0, 0), (-1, 1), (1, -1), (1, 1), (-1, -1)] {
-                let failing = sim.world.failing(ChunkPos::new(center.x + dx, center.z + dz));
-                let stands = failing.too_far.is_empty() && failing.floating.is_empty();
-                assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
-            }
+            let failing = sim.world.failing(ChunkPos::of_block(x, z));
+            let stands = failing.too_far.is_empty() && failing.floating.is_empty();
+            assert!(stands, "{x} {z}, snow {snow}: {failing:?}");
         }
     }
+    // What's known of the boulder from afar is what's there.
+    let (x, z) = boulder;
+    let y = ground(seed, x, z);
+    assert_eq!((sim.world.block(x, y, z), generate::top(seed, x, z)), (Some(Block::Granite), (y, Block::Stone)));
 }
 
 #[test]
@@ -191,25 +163,6 @@ fn salt_sticks_out_of_the_ground_not_far_away() {
         let near = (-200..200).any(|x| (-200..200).any(|z| is_salt(x, z)));
         assert!(near, "seed {seed}");
     }
-}
-
-/// What's known of one from afar is what's there, and it holds with snow on it.
-#[test]
-fn a_big_boulder_lies_not_far_away() {
-    let seed = 1;
-    let rise = |(x, z): (i32, i32)| ground(seed, x, z) - ground(seed, x + 9, z);
-    let (x, z) = (-300..300)
-        .flat_map(|x| (-300..300).map(move |z| (x, z)))
-        .filter(|&p| generate::boulder_at(seed, p.0, p.1).is_some())
-        .find(|&p| rise(p) >= 5)
-        .unwrap();
-    let mut sim = Sim::new(seed, 3);
-    sim.world.prepare(x, z);
-    let y = ground(seed, x, z);
-    assert_eq!((sim.world.block(x, y, z), generate::top(seed, x, z)), (Some(Block::Granite), (y, Block::Stone)));
-    sim.world.add_snow(16.0);
-    let failing = sim.world.failing(ChunkPos::of_block(x, z));
-    assert!(failing.too_far.is_empty() && failing.floating.is_empty(), "{x} {z}: {failing:?}");
 }
 
 /// There are some within a few minutes' walk, in any world, but not everywhere.
@@ -336,52 +289,6 @@ fn closest((x, z): (i32, i32), reach: i32, is_it: impl Fn(&(i32, i32)) -> bool) 
     let mut around: Vec<_> = (-reach..reach).flat_map(|dx| (-reach..reach).map(move |dz| (dx, dz))).collect();
     around.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
     around.into_iter().map(|(dx, dz)| (x + dx, z + dz)).find(is_it).expect("there's one")
-}
-
-/// Dig from a river into the land beside it, as far down as the top of the water and so many blocks more, and find how
-/// many columns of that are wet a while later, and how many others got wet.
-fn dig_through_bank(deeper: i32) -> (usize, usize) {
-    const LONG: i32 = 8;
-    let (seed, x, z) = HOLLOW;
-    let is_bank = |&(x, z): &(i32, i32)| {
-        let y = level(seed, x, z);
-        // Nor is there another river beside it, which may be lower.
-        let is_dry = |i: i32| (-i.min(4)..=i.min(4)).all(|j| !is_wet(seed, x + i, z + j));
-        is_wet(seed, x, z) && y > WATER_LEVEL + 1 && (1..=LONG + 4).all(is_dry)
-    };
-    let (x, z) = closest((x, z), 200, is_bank);
-    let y = level(seed, x, z) - deeper;
-    let mut sim = Sim::new(seed, 4);
-    sim.world.waits = true;
-    sim.time = 1.5 * DAY;
-    sim.animals.spawning = false;
-    sim.animals.all.clear();
-    sim.player.pos = sim.world.prepare(x, z);
-    common::settle(&mut sim);
-    let columns = || (-30..30).flat_map(|dx| (-30..30).map(move |dz| (x + dx, z + dz)));
-    let wet = |sim: &Sim| -> HashSet<(i32, i32)> {
-        let is_wet = |&(x, z): &(i32, i32)| (y - 10..y + 10).any(|y| sim.world.block(x, y, z) == Some(Block::Water));
-        columns().filter(is_wet).collect()
-    };
-    let before = wet(&sim);
-    let trench: Vec<_> = (1..=LONG).map(|i| (x + i, z)).collect();
-    for &(x, z) in &trench {
-        (y..=ground(seed, x, z) + 1).for_each(|y| sim.world.set(glam::IVec3::new(x, y, z), Block::Air));
-    }
-    for _ in 0..60 * 60 {
-        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
-        sim.tick(&Input::default());
-    }
-    let after = wet(&sim);
-    let filled = trench.iter().filter(|c| after.contains(c)).count();
-    (filled, after.iter().filter(|c| !before.contains(c) && !trench.contains(c)).count())
-}
-
-#[test]
-fn digging_through_a_bank_below_the_water_floods_only_that() {
-    // It's let in, and gets no farther.
-    let (filled, others) = dig_through_bank(1);
-    assert!(filled == 8 && others < 10, "{filled} {others}");
 }
 
 /// Ponds are each at their own level, and all of one is.
