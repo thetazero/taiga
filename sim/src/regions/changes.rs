@@ -476,6 +476,21 @@ impl Regions {
 }
 
 #[cfg(test)]
+impl Regions {
+    /// A new world that's `GOOD_LAND` but for these ways. All of a world takes a while to split, so only the first square is,
+    /// and those where its ways are others: only there does it matter what `fits`.
+    pub(crate) fn on_good_land_with(ways: Ways, fits: super::lie::Fits) -> Self {
+        let mut world = super::GOOD_LAND.clone();
+        world.fits = fits;
+        world.change(ways);
+        world.split_again(0, &Changed::from([(0, world.ways.as_it_is(chunk(0)))]));
+        // As in a new world, all that can grow there does.
+        world.all.iter_mut().for_each(|r| r.has[..FOOD].copy_from_slice(&r.full));
+        world
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::super::kinds::{DEER, Food, PERCH};
     use super::super::{GOOD_LAND, index};
@@ -534,13 +549,7 @@ mod tests {
         for x in (2..8).chain(14..26) {
             (2..12).for_each(|z| ways.see(pos(x, z), &lake(0)));
         }
-        // All of the world takes a while to split, and other tests need this one too.
-        let mut world = GOOD_LAND.clone();
-        world.fits = fits();
-        world.change(ways);
-        // As in a new world, all that can grow there does.
-        world.all.iter_mut().for_each(|r| r.has[..FOOD].copy_from_slice(&r.full));
-        world
+        Regions::on_good_land_with(ways, fits())
     });
 
     #[test]
@@ -623,7 +632,7 @@ mod tests {
         let mut ways = Ways::all_land();
         // The last chunk of a river that begins in the square before.
         (SIDE - 5..=SIDE).for_each(|x| ways.see(pos(x, 5), &river(None)));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut world = Regions::on_good_land_with(ways, Fits::by(|_| [1.0; FOOD]));
         world.at(pos(SIDE, 5), true).unwrap().set_count(PERCH, 7.0);
         world.see(pos(SIDE, 5), &Chunk::default());
         assert!(world.at(pos(SIDE, 5), true).is_none());
@@ -664,7 +673,7 @@ mod tests {
         let (both, west, east) = (wet(&[0..7, 9..16]), wet(&[0..7]), wet(&[9..16]));
         let mut ways = Ways::all_land();
         [(4, &lake(0)), (5, &both), (6, &lake(0))].iter().for_each(|(x, chunk)| ways.see(pos(*x, 5), chunk));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut world = Regions::on_good_land_with(ways, Fits::by(|_| [1.0; FOOD]));
         let count = |world: &Regions, x: i32| world.all[world.of_chunk[1][index(x, 5)] as usize].count(PERCH);
         // Only of loaded chunks is it known where exactly the water is.
         world.load(pos(5, 5), |_| false);

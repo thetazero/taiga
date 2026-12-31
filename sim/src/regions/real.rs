@@ -759,7 +759,7 @@ mod tests {
             2 => with(Food::Roots, 0.5),
             _ => [0.25; FOOD],
         });
-        let world = Regions::of(crate::ways::Ways::all_land(), fits);
+        let world = Regions::on_good_land_with(crate::ways::Ways::all_land(), fits);
         let likes = |i: usize| world.likes(RAT, i) / world.likes(RAT, 0);
         assert!(likes(1) < 1.1 && (likes(2) - 2.0).abs() < 0.01, "{} {}", likes(1), likes(2));
     }
@@ -1007,7 +1007,7 @@ mod tests {
     fn fish_are_only_in_water() {
         let mut ways = Ways::all_land();
         (5..10).for_each(|x| ways.set(pos(x, 5), false, true));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut world = Regions::on_good_land_with(ways, Fits::by(|_| [1.0; FOOD]));
         world.at(pos(5, 5), true).unwrap().set_count(PERCH, 50.0);
         assert!(world.load(pos(0, 0), |_| true).is_empty());
         let fish: Vec<_> = (5..10).flat_map(|x| world.load(pos(x, 5), |_| true)).collect();
@@ -1019,7 +1019,7 @@ mod tests {
         use crate::ways::tests::river;
         let mut ways = Ways::all_land();
         (2..12).for_each(|x| ways.see(pos(x, 5), &river((x == 6).then_some(7))));
-        let new = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let new = Regions::on_good_land_with(ways, Fits::by(|_| [1.0; FOOD]));
         let mut world = new.clone();
         // Only above the dam, and none below.
         world.at(pos(11, 5), true).unwrap().set_count(PERCH, 60.0);

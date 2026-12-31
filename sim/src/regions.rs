@@ -1407,7 +1407,7 @@ mod tests {
     fn those_on_land_eat_fish_from_the_water_that_touches_it() {
         let mut ways = Ways::all_land();
         (5..10).for_each(|x| ways.set(ChunkPos { x, z: 5 }, false, true));
-        let mut world = Regions::of(ways, Fits::by(|_| [0.0; FOOD]));
+        let mut world = Regions::on_good_land_with(ways, Fits::by(|_| [0.0; FOOD]));
         let (land, water) = (ChunkPos { x: 0, z: 0 }, ChunkPos { x: 5, z: 5 });
         world.at(water, true).unwrap().set_count(PERCH, 100.0);
         world.at(land, false).unwrap().set_count(EAGLE, 10.0);
@@ -1449,7 +1449,7 @@ mod tests {
     fn birds_get_over_water_and_others_dont() {
         let mut ways = Ways::all_land();
         (0..CHUNKS).for_each(|z| ways.set(ChunkPos { x: SIDE, z }, false, true));
-        let mut world = Regions::of(ways, Fits::by(|_| [0.0; FOOD]));
+        let mut world = Regions::on_good_land_with(ways, Fits::by(|_| [0.0; FOOD]));
         let here = world.at(ChunkPos { x: 0, z: 0 }, false).unwrap().clone();
         let there = world.of_chunk[0][index(SIDE + 1, 0)];
         let gets = |kind: usize| here.ways(kind).iter().any(|b| b.0 == there);
@@ -1465,7 +1465,7 @@ mod tests {
         (12..40).for_each(|x| ways.set(pos(x, 5), true, true));
         (50..58).for_each(|x| (2..12).for_each(|z| ways.set(pos(x, z), false, true)));
         let big = lie::joined_to(&ways, |i| i == index(3, 3));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut world = Regions::on_good_land_with(ways, Fits::by(|_| [1.0; FOOD]));
         world.all.iter_mut().for_each(|r| r.settle(1.0));
         world.keep_salmon_in(&big);
         let salmon = [5, 30, 55].map(|x| world.at(pos(x, 5), true).unwrap().count(SALMON));
@@ -1480,7 +1480,7 @@ mod tests {
         for x in (2..12).chain(50..60) {
             (2..12).for_each(|z| ways.set(pos(x, z), false, true));
         }
-        let mut world = Regions::of(ways.clone(), Fits::by(|_| [1.0; FOOD]));
+        let mut world = Regions::on_good_land_with(ways.clone(), Fits::by(|_| [1.0; FOOD]));
         let [full, empty] = [pos(5, 5), pos(55, 5)];
         world.at(full, true).unwrap().set_count(PERCH, 4000.0);
         let after = |world: &mut Regions, days: usize| {
@@ -1506,7 +1506,7 @@ mod tests {
         let mut ways = Ways::all_land();
         (2..12).for_each(|x| ways.see(pos(x), &river((x == 4).then_some(7))));
         let fits = Fits::by(|i| if (index(2, 5)..index(12, 5)).contains(&i) { [1.0; FOOD] } else { [0.0; FOOD] });
-        let mut world = Regions::of(ways.clone(), fits);
+        let mut world = Regions::on_good_land_with(ways.clone(), fits);
         let part = |world: &mut Regions, x: i32| {
             let part = world.at(pos(x), true).unwrap();
             (part.size, part.beside.len(), part.count(PERCH).round())

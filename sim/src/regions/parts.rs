@@ -431,7 +431,7 @@ mod tests {
         use crate::ways::tests::river;
         let mut ways = Ways::all_land();
         (2..12).for_each(|x| ways.see(pos(x, 5), &river((x == 6).then_some(7))));
-        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let mut world = Regions::on_good_land_with(ways, Fits::by(|_| [1.0; FOOD]));
         let i = index(6, 5);
         let was: Vec<_> = world.all_in(i).iter().map(|&r| world.all[r].full).collect();
         world.load(pos(6, 5), |_| false);
