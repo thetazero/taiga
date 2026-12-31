@@ -329,6 +329,8 @@ pub struct Setting {
     pub noises: Vec<Noise>,
     /// What made one in the tick before, after the animals had listened.
     late_noises: Vec<Noise>,
+    /// What animals did to others in their turns. No animal hears it: it's only added to `noises` after all turns.
+    fights: Vec<Noise>,
     /// How many of `noises` they've heard.
     heard: usize,
     /// How many of those can be public, for each player.
@@ -449,6 +451,7 @@ impl Sim {
             forced_weather: None,
             noises: Vec::new(),
             late_noises: Vec::new(),
+            fights: Vec::new(),
             heard: 0,
             most_public: MOST_PUBLIC,
             theirs: Vec::new(),

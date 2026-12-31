@@ -2297,6 +2297,7 @@ impl Sim {
             }
         }
         self.around.hear_songs(&mut self.entities.animals);
+        self.around.noises.append(&mut self.around.fights);
         let (crowd, sees_dragons) = (self.entities.me.whereabouts(), self.sees_dragons());
         let all = &mut self.entities.animals;
         self.around.tend_kills(all);

@@ -562,6 +562,31 @@ mod tests {
     }
 
     #[test]
+    fn a_spider_does_not_mind_that_others_bite_each_other() {
+        // Whether it has its turn before they do, or after.
+        for spider_at in [0, 2] {
+            let (mut sim, middle) = hall(9);
+            let mut all = vec![
+                Animal::at(Kind::Salamander, center(middle + IVec3::new(5, 0, 7))),
+                Animal::at(Kind::Beetle, center(middle + IVec3::new(7, 0, 7))),
+            ];
+            all[0].food = 0.4;
+            all.insert(spider_at, Animal::at(Kind::CaveSpider, center(middle - IVec3::X * 8)));
+            sim.entities.animals.extend(all);
+            // Out of the way.
+            sim.entities.me.player.pos = center(middle + IVec3::Y * 40);
+            let mut roused = false;
+            let bitten = until(&mut sim, 60.0, |sim| {
+                roused |= sim.entities.animals.iter().any(|a| a.kind == Kind::CaveSpider && a.is_roused());
+                sim.entities.animals.iter().any(|a| a.kind == Kind::Beetle && a.health < Kind::Beetle.health())
+            });
+            sim.tick(&Input::default());
+            roused |= sim.entities.animals.iter().any(|a| a.kind == Kind::CaveSpider && a.is_roused());
+            assert!(bitten && !roused, "the spider is number {spider_at}, bitten: {bitten}, roused: {roused}");
+        }
+    }
+
+    #[test]
     fn beetles_graze_on_fungi_and_those_grow_back_in_winter() {
         let mut sim = made::sim(1, 4);
         (sim.animals.spawning, sim.time) = (false, crate::climate::WINTER + DAY);
