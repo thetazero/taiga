@@ -304,7 +304,7 @@ impl Sim {
                 (1..=2).any(|y| self.world.at(at.floor().as_ivec3() - IVec3::Y * y).is_some_and(Block::is_solid))
             };
             let prey: Vec<_> = prey.iter().copied().filter(|p| low(p.seen_at)).collect();
-            if let Some((i, at)) = self.prey_in_reach(salamander, &prey, f32::INFINITY) {
+            if let Some((i, at)) = self.prey_in_reach(salamander, &prey) {
                 if salamander.until_attack > 0.0 {
                     salamander.step(&self.world, Vec3::ZERO, false);
                     return None;

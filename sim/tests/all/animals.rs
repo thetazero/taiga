@@ -74,11 +74,6 @@ fn wolves_kill() {
     assert_eq!(loaded.animals.all.len(), 3);
 }
 
-/// On a winter night, when bears that don't hibernate hunt the player.
-fn bear_night() -> (Sim, IVec3) {
-    flat(taiga_sim::climate::WINTER + 2.0 * DAY + NIGHT, Block::Dirt)
-}
-
 fn add_hungry_bear(sim: &mut Sim, feet: IVec3) {
     add(sim, Kind::Bear, feet, 0.0, 9.0);
     sim.animals.all[0].food = 0.4;
@@ -87,7 +82,7 @@ fn add_hungry_bear(sim: &mut Sim, feet: IVec3) {
 #[test]
 fn a_pillar_is_not_safe_from_bears() {
     for (height, width) in [(2, 1), (8, 1), (6, 2)] {
-        let (mut sim, feet) = bear_night();
+        let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
         sim.collapses = true;
         for (y, x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
             sim.world.set(feet + IVec3::new(x, y, 0), Block::Dirt);
@@ -110,7 +105,7 @@ fn wall_in(sim: &mut Sim, feet: IVec3, block: Block) -> Vec<IVec3> {
 #[test]
 fn soft_walls_are_not_safe_from_bears() {
     for block in [Block::Dirt, Block::PackedSnow] {
-        let (mut sim, feet) = bear_night();
+        let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
         wall_in(&mut sim, feet, block);
         add_hungry_bear(&mut sim, feet);
         assert!(!wait(&mut sim, 120), "{block:?}");
@@ -179,7 +174,7 @@ fn a_hole_is_not_safe_from_wolves_without_a_hard_lid_or_in_soft_ground() {
 #[test]
 fn a_soft_lid_on_a_hole_is_not_safe_from_bears() {
     for lid in [Block::Dirt, Block::PackedSnow] {
-        let (mut sim, feet) = bear_night();
+        let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
         in_hole(&mut sim, feet, 2, (Block::Dirt, lid));
         add_hungry_bear(&mut sim, feet);
         assert!(!wait(&mut sim, 120), "{lid:?}");
@@ -203,8 +198,10 @@ fn fire_scares_wolves_outdoors() {
         assert!(sim.animals.all.iter().all(|a| near(a) > 5.0));
     }
     assert_eq!(sim.vitals.health, 100.0);
-    // It burns out.
+    // It burns out, and they're back.
     sim.fires.insert(fire, 0.1);
+    sim.animals.all.clear();
+    add_pack(&mut sim, feet);
     assert!(!wait(&mut sim, 60));
 }
 
@@ -217,27 +214,6 @@ fn wolves_run_from_a_fire_lit_next_to_them() {
     assert!(wait(&mut sim, 3));
     assert_eq!(sim.vitals.health, 100.0);
     assert!(sim.animals.all[0].pos.distance(fire.as_vec3()) > 5.0);
-}
-
-#[test]
-fn hungry_packs_come_at_night() {
-    for (hour, food, come) in [(17.0, 0.4, false), (21.0, 0.4, true), (21.0, 0.6, false)] {
-        let mut sim = common::new(4);
-        sim.time = hour / 24.0 * DAY;
-        wait(&mut sim, 1);
-        for x in [-2.0, 2.0] {
-            let at = sim.player.pos + Vec3::new(x, 0.0, 30.0);
-            let at = sim.world.prepare(at.x.floor() as i32, at.z.floor() as i32);
-            let mut wolf = Animal::at(Kind::Wolf, at);
-            wolf.food = food;
-            sim.animals.all.push(wolf);
-        }
-        let hurt = (0..if come { 60 } else { 30 }).any(|_| {
-            wait(&mut sim, 1);
-            sim.vitals.health < 100.0
-        });
-        assert_eq!(hurt, come, "at {hour}:00, {food}");
-    }
 }
 
 #[test]
@@ -729,6 +705,8 @@ fn screams_alarm_others() {
 fn bears_go_for_who_comes_close() {
     let (mut sim, feet) = flat(DAYTIME, Block::Stone);
     add(&mut sim, Kind::Bear, feet, 0.0, 4.0);
+    // It isn't hungry.
+    sim.animals.all[0].food = 1.0;
     assert!(!wait(&mut sim, 20));
     assert_eq!(sim.death, Some("A bear killed you."));
     assert_eq!(common::load(&sim.save(), 3).unwrap().death, sim.death);
@@ -739,7 +717,7 @@ fn bears_warn_and_then_attack_for_their_cub() {
     let (mut sim, feet) = flat(DAYTIME, Block::Stone);
     add(&mut sim, Kind::Bear, feet, 0.0, 9.0);
     add(&mut sim, Kind::Bear, feet, 0.0, 11.0);
-    (sim.animals.all[0].food, sim.animals.all[0].life.id) = (0.6, 1);
+    (sim.animals.all[0].food, sim.animals.all[0].life.id) = (0.9, 1);
     sim.animals.all[1].life = Life { age: 1.0, mother: 1, ..Life::default() };
     let from = sim.animals.all[0].pos;
     wait(&mut sim, 8);
@@ -978,17 +956,6 @@ fn bears_hunt_deer_until_they_are_fat() {
 }
 
 #[test]
-fn bears_that_dont_hibernate_hunt_the_player_on_winter_nights() {
-    let winter = taiga_sim::climate::WINTER + 2.0 * DAY;
-    for (time, food, comes) in [(NIGHT, 0.4, false), (winter + NIGHT, 0.4, true), (winter + NIGHT, 0.6, false)] {
-        let (mut sim, feet) = flat(time, Block::Stone);
-        add(&mut sim, Kind::Bear, feet, 0.0, 13.0);
-        sim.animals.all[0].food = food;
-        assert_eq!(!wait(&mut sim, 20), comes, "{time} {food}");
-    }
-}
-
-#[test]
 fn geese_can_be_shot_out_of_a_flock() {
     let (mut sim, feet) = archer();
     let there = feet.as_vec3() + Vec3::new(0.5, 1.2, -7.5);
@@ -1154,6 +1121,7 @@ fn a_bear_that_a_wolf_bit_does_not_blame_the_player() {
     let (mut sim, feet) = flat(DAYTIME, Block::Stone);
     add(&mut sim, Kind::Bear, feet, 0.0, 8.0);
     add(&mut sim, Kind::Wolf, feet, 0.0, 10.5);
+    sim.animals.all.iter_mut().for_each(|a| a.food = 1.0);
     // Whoever strikes first, it lives to bite back.
     sim.animals.all[1].health = 10.0 * Kind::Wolf.health();
     let mut bitten = false;

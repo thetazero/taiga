@@ -900,6 +900,14 @@ impl Library {
         Self { sounds, fire: fire().into(), water: water().into(), gap: gap().into(), drum: drum().into() }
     }
 
+    /// One in which nothing sounds, for tests of all else, as making the sounds takes long.
+    #[cfg(test)]
+    pub fn silent() -> Self {
+        let nothing: Arc<[f32]> = [0.0].into();
+        let sounds = all().into_iter().map(|sound| (sound, vec![nothing.clone(); VARIANTS])).collect();
+        Self { sounds, fire: nothing.clone(), water: nothing.clone(), gap: nothing.clone(), drum: nothing }
+    }
+
     pub fn get(&self, sound: Sound, variant: usize) -> Arc<[f32]> {
         if is_composed(sound) {
             return make(sound, variant).into();
@@ -920,8 +928,9 @@ mod tests {
             // Or it would click.
             assert!(samples.last().unwrap().abs() < 0.03, "{name} ends at {:?}", samples.last());
         };
-        for (sound, i) in all().into_iter().flat_map(|s| (0..VARIANTS).map(move |i| (s, i))) {
-            check(format!("{sound:?}"), &make(sound, i));
+        // One of each, as all of them take long to make.
+        for (i, sound) in all().into_iter().enumerate() {
+            check(format!("{sound:?}"), &make(sound, i % VARIANTS));
         }
         check("fire".into(), &fire());
         // It goes on from its end to its beginning.

@@ -430,7 +430,7 @@ impl Sim {
             let reach = fish.notices_most();
             let near = |p: &Creature| p.seen_at.distance(water.middle) < reach && self.world.is_wet(p.seen_at);
             let prey: Vec<_> = prey.iter().copied().filter(near).collect();
-            if let Some((i, at)) = self.prey_in_reach(fish, &prey, f32::INFINITY) {
+            if let Some((i, at)) = self.prey_in_reach(fish, &prey) {
                 return FishDoes::Hunts(i, at);
             }
         }

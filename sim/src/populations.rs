@@ -1971,7 +1971,12 @@ mod tests {
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         sim.animals.all.iter_mut().find(|a| a.kind == Kind::Jay).unwrap().life.age = 1e6;
-        for _ in 0..120 {
+        // They leave while there's a living egg: later, all may have spoiled.
+        let has_egg = |sim: &Sim| sim.animals.ecology.nests.iter().any(|n| n.kind == Kind::Jay && n.birds() > 0);
+        for step in 0..120 {
+            if step >= 40 && has_egg(&sim) {
+                break;
+            }
             sim.vitals = Default::default();
             sim.time += DAY / 120.0;
             sim.tick(&Input::default());

@@ -11,14 +11,13 @@ use crate::lodges::Lodges;
 use crate::nests::{Egg, Nest};
 use crate::noise::Random;
 use crate::places::same;
-use crate::players::{Crowd, PlayerId};
-use crate::ranks::Sorts;
+use crate::players::PlayerId;
 use crate::senses::Creature;
-use crate::species::{Food, Site};
+use crate::species::Site;
 use crate::tally::{Tally, Why};
 use crate::young::Life;
-use crate::{DAY, Flat, Land, climate, heading};
-use glam::{IVec3, Vec3Swizzles};
+use crate::{DAY, Flat, Land, climate};
+use glam::IVec3;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -35,8 +34,8 @@ const SLUGGISH: f32 = 0.5;
 const SCARCE: f32 = 0.15;
 /// How many times what it needs an animal eats, at most.
 const FEAST: f32 = 3.0;
-/// A predator hunts once it has less food in it than this, but for bears. Below this, wolves also go for players, and in
-/// winter so do bears.
+/// A predator hunts once it has less food in it than this, but for bears, which get fat for winter. Only below this do
+/// they and wolves go for players.
 pub(crate) const HUNTS_FROM: f32 = 0.5;
 /// Once it caught something, it goes on until it has this much, or those that live on small prey would never be fat enough
 /// to have young.
@@ -45,9 +44,7 @@ pub(crate) const PECKISH: f32 = 0.85;
 const FAMISHED: f32 = 0.25;
 /// Animals that don't hunt only heal with more food in them than this. With less, they're glad about what they're given.
 pub(crate) const HUNGRY: f32 = 0.75;
-/// From how far away those that hunt players roam to one, in blocks.
-const ROAMS_TO_PLAYER: f32 = 400.0;
-/// How many wolves at most come for a player, and how many bears.
+/// How many wolves share what one catches, as far as it knows.
 const PACK: usize = 5;
 /// How much of its health a fed animal heals in a day.
 pub(crate) const HEALS: f32 = 0.5;
@@ -96,11 +93,11 @@ pub(crate) fn would_hunt(kind: Kind, food: f32, unsated: bool, time: f64) -> boo
     kind.is_out(time) && food < until
 }
 
-/// Whether a predator with this much food in it has room for prey with so many kcal, which packs share. If not, it only
-/// hunts that when it's famished.
-fn has_room(hunter: Kind, food: f32, kcal: f32) -> bool {
-    let share = if hunter.hunts_in_packs() { kcal / PACK as f32 } else { kcal };
-    food < FAMISHED || food + hunter.filled_by_catch(share) <= hunter.holds()
+/// Whether a predator with this much food in it has room for prey with so many kcal. Packs share it, and others do with their
+/// young, which have so much `young_room`. If not, it only hunts that when it's famished.
+fn has_room(hunter: Kind, food: f32, young_room: f32, kcal: f32) -> bool {
+    let (share, young) = if hunter.hunts_in_packs() { (kcal / PACK as f32, 0.0) } else { (kcal, young_room) };
+    food < FAMISHED || hunter.filled_by_catch(share) <= hunter.holds() - food + young
 }
 
 impl Animal {
@@ -108,8 +105,13 @@ impl Animal {
         would_hunt(self.kind, self.food, self.unsated, time)
     }
 
+    /// How much more food fits in it.
+    pub(crate) fn room(&self) -> f32 {
+        (self.kind.holds() - self.food).max(0.0)
+    }
+
     pub(crate) fn has_room_for(&self, prey: &Creature) -> bool {
-        has_room(self.kind, self.food, prey.kcal)
+        has_room(self.kind, self.food, self.young_room, prey.kcal)
     }
 }
 
@@ -118,17 +120,12 @@ pub(crate) fn bear_appetite(time: f64) -> f32 {
     if season(time) == Season::Winter { 1.0 } else { usual_fat(time) }
 }
 
-/// Whether a bear is after the player too, like wolves: it wasn't fat enough to hibernate.
-pub(crate) fn bear_is_desperate(food: f32, hibernating: bool, time: f64) -> bool {
-    season(time) == Season::Winter && !hibernating && food < HUNTS_FROM
-}
-
 /// Share what predators of some kind ate of what they caught. The first get theirs first, and what they
 /// can't eat is lost: see `Kind::holds`.
 pub(crate) fn feast<'a>(hunter: Kind, eaten: Mouthful, eaters: impl Iterator<Item = &'a mut Animal>) {
     let mut left = hunter.filled_by_catch(eaten.kcal());
     for eater in eaters {
-        let eats = left.min(hunter.holds() - eater.food).max(0.0);
+        let eats = left.min(eater.room());
         eater.unsated = (eater.unsated || eater.food < HUNTS_FROM) && eater.food + eats < PECKISH;
         eater.food += eats;
         left -= eats;
@@ -174,8 +171,6 @@ pub(crate) type NestPlace<'a> = dyn Fn(Kind, Flat, &[IVec3], &mut Random) -> Opt
 
 /// What's around the animals.
 pub(crate) struct Around<'a> {
-    /// The players that those that are hungry roam to.
-    pub hunted: &'a Crowd,
     pub is_loaded: &'a dyn Fn(Flat) -> bool,
     /// Has one that wants so many kcal eat what it finds somewhere of what its kind eats that isn't really there.
     pub eat: &'a dyn Fn(Flat, Kind, f32) -> Mouthful,
@@ -288,7 +283,6 @@ impl Ecology {
                 animal.health = 0.0;
             }
         }
-        come_for(&mut living, around.hunted, time);
         crate::milk::make(&mut living, DAYS);
         crate::wool::grow(&mut living, DAYS);
         let mut born = self.breed(&mut living, around, time);
@@ -301,13 +295,8 @@ impl Ecology {
 
     /// Let a step pass for dragons where there are no players. Returns how many hatched.
     pub(crate) fn step_away(&mut self, time: f64) -> usize {
-        let nobody = Crowd::default();
-        let around = Around {
-            hunted: &nobody,
-            is_loaded: &|_| false,
-            eat: &|_, _, _| Mouthful::NOTHING,
-            nest_place: &|_, _, _, _| None,
-        };
+        let around =
+            Around { is_loaded: &|_| false, eat: &|_, _, _| Mouthful::NOTHING, nest_place: &|_, _, _, _| None };
         let born = self.step(&mut [], &around, time);
         born.iter().filter(|new| self.bear_away(new)).count()
     }
@@ -536,31 +525,6 @@ fn heal(animal: &mut Animal) {
     }
 }
 
-/// Whether one roams to players from afar: hungry wolves that aren't tame, and bears that weren't fat enough to hibernate.
-pub(crate) fn wants_player(animal: &Animal, time: f64) -> bool {
-    let hungry = match animal.kind {
-        Kind::Wolf => animal.food < HUNTS_FROM && !animal.life.tame,
-        Kind::Bear => bear_is_desperate(animal.food, animal.hibernating, time),
-        _ => false,
-    };
-    hungry && animal.kind.eats(Food::Player) && !animal.is_young() && !animal.is_dead()
-}
-
-/// Head those for players that want them, but no more than a pack of wolves, or a bear, for each.
-fn come_for(all: &mut [&mut Animal], hunted: &Crowd, time: f64) {
-    for player in &hunted.0 {
-        let far = |a: &Animal| a.pos.xz().distance(*player);
-        for (kind, most) in [(Kind::Wolf, PACK), (Kind::Bear, 1)] {
-            let come = all.iter_mut().filter(|a| a.kind == kind && far(a) < ROAMS_TO_PLAYER && wants_player(a, time));
-            let mut come: Vec<_> = come.collect();
-            come.sort_by_rank(|a| far(a));
-            for animal in come.into_iter().take(most) {
-                animal.heading = heading::yaw((*player - animal.pos.xz()).extend(0.0).xzy());
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -572,19 +536,14 @@ mod tests {
     const SUMMER: f64 = 20.5 * DAY;
 
     fn one(kind: Kind, food: f32, life: Life) -> Animal {
-        let mut animal = Animal::at(kind, Vec2::ZERO.extend(0.0).xzy());
+        let mut animal = Animal::at(kind, glam::Vec3::ZERO);
         (animal.food, animal.life, animal.health) = (food, life, life.health(kind));
         animal
     }
 
     /// Loaded land with enough food, and a place for a nest wherever a bird is.
-    fn around(nobody: &Crowd) -> Around<'_> {
-        Around {
-            hunted: nobody,
-            is_loaded: &|_| true,
-            eat: &|_, _, wanted| Mouthful::of(wanted * finds(1.0)),
-            nest_place: &has_place,
-        }
+    fn around() -> Around<'static> {
+        Around { is_loaded: &|_| true, eat: &|_, _, wanted| Mouthful::of(wanted * finds(1.0)), nest_place: &has_place }
     }
 
     fn has_place(_: Kind, at: Flat, _: &[IVec3], _: &mut Random) -> Option<IVec3> {
@@ -593,20 +552,18 @@ mod tests {
 
     /// Let steps pass on loaded land, where this much is left of all food. Returns who was born.
     fn pass(e: &mut Ecology, all: &mut [Animal], time: f64, left: f32) -> Vec<Newborn> {
-        let nobody = Crowd::default();
-        e.step(all, &Around { eat: &|_, _, wanted| Mouthful::of(wanted * finds(left)), ..around(&nobody) }, time)
+        e.step(all, &Around { eat: &|_, _, wanted| Mouthful::of(wanted * finds(left)), ..around() }, time)
     }
 
     #[test]
     fn the_fat_have_young_unless_they_hibernate() {
-        let nobody = Crowd::default();
         let wild = || Kind::ALL.into_iter().filter(|k| k.species().young.every > 0.0 && *k != Kind::IceDragon);
         for kind in wild() {
             for (food, hibernating, has) in [(0.9, false, true), (0.5, false, false), (0.9, true, false)] {
                 let mut e = Ecology::on(made::land(1));
                 let mut all = vec![one(kind, food, Life::default())];
                 (all[0].life.rested, all[0].hibernating) = (kind.species().young.every, hibernating);
-                let mut breed = || e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &around(&nobody), SUMMER);
+                let mut breed = || e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &around(), SUMMER);
                 let young = breed();
                 assert!(breed().is_empty(), "it has to rest");
                 if kind.nests().is_some() {
@@ -649,8 +606,7 @@ mod tests {
 
     #[test]
     fn a_bird_without_a_place_for_a_nest_lays_no_egg() {
-        let nobody = Crowd::default();
-        let around = Around { nest_place: &|_, _, _, _| None, ..around(&nobody) };
+        let around = Around { nest_place: &|_, _, _, _| None, ..around() };
         for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some_and(|site| site != Site::Lair)) {
             let mut e = Ecology::on(made::land(1));
             let every = kind.species().young.every;
@@ -681,13 +637,11 @@ mod tests {
 
     #[test]
     fn a_tame_one_has_the_young_that_it_expects_only_once_there_is_a_bed() {
-        let nobody = Crowd::default();
         let every = Kind::Deer.species().young.every;
         let mut e = Ecology::on(made::land(1));
         let owner = Some(PlayerId(4));
         let mut all = vec![one(Kind::Deer, 0.9, Life { tame: true, owner, ..Life::default() })];
-        let mut breed =
-            |all: &mut [Animal]| e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &around(&nobody), SUMMER).len();
+        let mut breed = |all: &mut [Animal]| e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &around(), SUMMER).len();
         breed(&mut all);
         assert_eq!(all[0].life.id, 0, "it has to rest");
         all[0].life.rested = every;
@@ -721,8 +675,7 @@ mod tests {
             let warm_at = if warm { WINTER } else { f64::NEG_INFINITY };
             let nest = Nest::new(Kind::Goose, 1, Vec2::ZERO.into());
             e.nests.push(Nest { eggs: vec![egg, Egg::default()], place: Some(IVec3::ZERO), warm_at, ..nest });
-            let nobody = Crowd::default();
-            let around = Around { is_loaded: &|_| is_loaded, ..around(&nobody) };
+            let around = Around { is_loaded: &|_| is_loaded, ..around() };
             let born = e.hatch(&mut all.iter_mut().collect::<Vec<_>>(), &around, WINTER);
             let mut born = born.into_iter().next();
             if tame {
@@ -859,25 +812,14 @@ mod tests {
 
     #[test]
     fn hunters_leave_what_they_have_no_room_for_until_they_are_famished() {
-        let hunts = |hunter: Kind, food, prey: Kind| has_room(hunter, food, prey.worth(&Life::default()));
+        let hunts = |hunter: Kind, food, prey: Kind| has_room(hunter, food, 0.0, prey.worth(&Life::default()));
         assert_eq!([0.45, 0.3, 0.2].map(|food| hunts(Kind::Eagle, food, Kind::Hare)), [false, false, true]);
         assert!(hunts(Kind::Eagle, 0.45, Kind::Squirrel) && hunts(Kind::IceDragon, 0.45, Kind::Moose));
+        let hare = Kind::Hare.worth(&Life::default());
+        assert!(has_room(Kind::Eagle, 0.45, 1.2, hare), "two eaglets at 40% help her finish it");
         // A pack shares a deer, but a moose is too much even for that.
         assert_eq!([Kind::Deer, Kind::Moose].map(|prey| hunts(Kind::Wolf, 0.4, prey)), [true, false]);
         assert!(hunts(Kind::Salamander, PECKISH, Kind::Beetle));
-    }
-
-    #[test]
-    fn a_pack_of_hungry_wolves_and_one_thin_bear_roam_to_a_player() {
-        let player = Crowd(vec![Vec2::new(200.0, 0.0).into()]);
-        let come = |kind: Kind, food: f32, time: f64| {
-            let mut all = vec![one(kind, food, Life::default()); 8];
-            come_for(&mut all.iter_mut().collect::<Vec<_>>(), &player, time);
-            all.iter().filter(|a| a.heading != 0.0).count()
-        };
-        assert_eq!([come(Kind::Wolf, 0.4, SUMMER), come(Kind::Wolf, 0.6, SUMMER)], [PACK, 0]);
-        assert_eq!([come(Kind::Bear, 0.4, WINTER + DAY), come(Kind::Bear, 0.4, SUMMER)], [1, 0]);
-        assert_eq!(come(Kind::Deer, 0.4, SUMMER), 0);
     }
 
     #[test]

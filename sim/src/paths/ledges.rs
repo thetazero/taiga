@@ -204,7 +204,7 @@ mod tests {
                 sim.ticks += 1;
                 sim.animals.looks.set(0);
                 if kind == Kind::Wolf {
-                    sim.tick_wolf(&mut animal, false, &[], &[], &[], &[]);
+                    sim.tick_wolf(&mut animal, &[], &[], &[], &[]);
                 } else {
                     sim.tick_prey(&mut animal, &[]);
                 }
@@ -224,7 +224,7 @@ mod tests {
             let mut tick = |wolf: &mut Animal| {
                 sim.ticks += 1;
                 sim.animals.looks.set(0);
-                sim.tick_wolf(wolf, false, &[], &[], &[], &[]);
+                sim.tick_wolf(wolf, &[], &[], &[], &[]);
             };
             if was_hungry {
                 let is_off = |wolf: &Animal| wolf.route.as_ref().is_some_and(|r| r.aim == Aim::Ledge);
