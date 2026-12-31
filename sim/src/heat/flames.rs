@@ -223,8 +223,8 @@ impl Heat {
                 }
                 // The top of the ground dries, as in `ground.rs`. Roofs are dry, and what dries in a room stays in there, heat
                 // and all.
-                let is_ground = world.column(p.x, p.z).is_some_and(|c| c.top == p.y);
-                let warm = self.blocks.at(p).filter(|_| is_ground && !self.in_rooms.contains_key(&over));
+                let dries = !self.in_rooms.contains_key(&over) && world.ground_at(p).is_some();
+                let warm = self.blocks.at(p).filter(|_| dries);
                 let heat = heat * warm.map_or(1.0, stays_in);
                 let into = goes_into(world, p, false);
                 *blocks.entry(p).or_default() += heat * into;
@@ -380,22 +380,27 @@ mod tests {
     }
 
     #[test]
-    fn ground_near_fires_takes_in_less_of_the_sun_the_warmer_it_is_like_all_ground() {
+    fn ground_near_fires_takes_in_less_of_the_sun_the_warmer_it_is_also_over_a_hole() {
         let mut world = made::world(1, 1);
-        let p = world.prepare(8, 8).floor().as_ivec3();
+        world.prepare(8, 8);
+        let p = IVec3::new(8, world.ground(8, 8).expect("it's loaded"), 8);
         let weather = Weather::new(1, 1.5 * crate::DAY).forced(crate::climate::Forced::named("clear"));
-        let mut takes = |warm: f32| {
-            let columns = &mut world.grounds.get_mut(&ChunkPos::new(0, 0)).expect("it's loaded").columns;
-            columns.iter_mut().for_each(|c| c.layers = [warm; _]);
-            let mut heat = Heat::default();
-            heat.blocks.cover(&world, &[], &[p], &[], &[], &weather);
-            let [blocks, _] = heat.shine_sun(&world, &weather);
-            let is_top = |p: &IVec3| world.column(p.x, p.z).is_some_and(|c| c.top == p.y);
-            let here = blocks.iter().filter(|(p, _)| ChunkPos::of_block(p.x, p.z) == ChunkPos::new(0, 0) && is_top(p));
-            here.map(|(_, heat)| heat).sum::<f32>()
-        };
-        let (cold, warm) = (takes(0.0), takes(30.0));
-        assert!(cold > 0.0 && (warm / cold / stays_in(30.0) - 1.0).abs() < 0.05, "{cold} {warm}");
+        for is_hollow in [false, true] {
+            if is_hollow {
+                world.set(p - IVec3::Y, Block::Air);
+                world.change_ground(ChunkPos::new(0, 0));
+                assert!(world.column(p.x, p.z).is_some_and(|c| c.top < p.y));
+            }
+            let mut takes = |warm: f32| {
+                let columns = &mut world.grounds.get_mut(&ChunkPos::new(0, 0)).expect("it's loaded").columns;
+                columns.iter_mut().for_each(|c| c.layers = [warm; _]);
+                let mut heat = Heat::default();
+                heat.blocks.cover(&world, &[], &[p + IVec3::Y], &[], &[], &weather);
+                heat.shine_sun(&world, &weather)[0].get(&p).copied().unwrap_or(0.0)
+            };
+            let (cold, warm) = (takes(0.0), takes(30.0));
+            assert!(cold > 0.0 && (warm / cold / stays_in(30.0) - 1.0).abs() < 0.05, "{is_hollow}: {cold} {warm}");
+        }
     }
 
     #[test]
