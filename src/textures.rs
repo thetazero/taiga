@@ -1048,7 +1048,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
     // A sheaf of them.
     (Item::Reeds, [" m  m m ", " mM mM  ", "  tMtm  ", "  tott  ", "  EEEE  ", "  totM  ", " tMtto  ", " t ot t "]),
     (Item::Knife, KNIFE),
-    (Item::Egg(EggOf::Songbird), ["", "", "", "   KK   ", "  KKKk  ", "  KKkk  ", "   kk   ", ""]),
+    (Item::Egg(EggOf::Songbird), ["", "", "", "   WW   ", "  WSWS  ", "  SWSs  ", "   Ss   ", ""]),
     (Item::RoastEgg(EggOf::Songbird), ["", "", "", "   tt   ", "  tHth  ", "  tthh  ", "   hh   ", ""]),
     (Item::Egg(EggOf::Jay), ["", "", "   cc   ", "  cGct  ", "  cctG  ", "  Gctt  ", "   tt   ", ""]),
     (Item::RoastEgg(EggOf::Jay), ["", "", "   tt   ", "  ttth  ", "  tHth  ", "  tthh  ", "   hh   ", ""]),
