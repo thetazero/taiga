@@ -1022,12 +1022,12 @@ impl Sim {
         if self.hands.arm.guard.holds() && !pressed {
             return Some(Click::Guard);
         }
-        let flour_at_water = || self.inventory.held() == Some(Item::Flour) && self.looks_at_water();
         self.click_on_animal()
             .map(Click::OfAnimal)
             .or_else(|| self.sled_in_reach().map(|(i, part)| Click::UseSled(i, part)))
             .or_else(|| self.boat_in_reach().map(|(i, part)| Click::UseBoat(i, part)))
-            .or_else(|| flour_at_water().then_some(Click::MakeDough))
+            // Before what's seen through the water.
+            .or_else(|| self.click_at_water(self.inventory.held()?))
             .or_else(|| self.click_on_block(target?.pos, pressed))
             .or_else(|| self.eats_from_other_hand().map(Click::Eat))
             .or_else(|| self.click_with_held(target, pressed))
@@ -1102,6 +1102,16 @@ impl Sim {
         }
     }
 
+    /// What the button does with an item at water that's looked at.
+    fn click_at_water(&self, item: Item) -> Option<Click> {
+        let click = match item {
+            Item::Flour => Click::MakeDough,
+            Item::Block(Block::Pot) => Click::FillPot,
+            _ => return None,
+        };
+        self.looks_at_water().then_some(click)
+    }
+
     /// What the button does with an item that's in either hand, if that's of use by itself here.
     /// It goes by whether there's a target, never by where that is, as `uses_held` has none to give.
     fn click_with(&self, item: Item, target: Option<Target>, pressed: bool) -> Option<Click> {
@@ -1109,8 +1119,7 @@ impl Sim {
             _ if item.is_eaten() => Click::Eat(item),
             _ if item.is_shield() => Click::Guard,
             _ if worn_in(item).is_some() => Click::PutOn(item),
-            Item::Flour if self.looks_at_water() => Click::MakeDough,
-            Item::Block(Block::Pot) if self.looks_at_water() => Click::FillPot,
+            _ if let Some(click) = self.click_at_water(item) => click,
             Item::Rotten => Click::ThrowAway(item),
             Item::Salt => Click::Salt,
             _ if item.tool() == Some(Tool::Hoe) => Click::Till(item, target?.pos),
@@ -1814,14 +1823,17 @@ mod tests {
         let p = sim.player.eye(1.0).floor().as_ivec3() - IVec3::Y * 2;
         (1..=2).for_each(|up| sim.world.set(p + IVec3::Y * up, Block::Air));
         sim.world.set(p, Block::Water);
-        sim.world.set(p - IVec3::Y, Block::Stone);
         sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
         let [pot, full] = [Block::Pot, Block::PotOfWater].map(Item::Block);
-        sim.inventory = Inventory::default();
-        sim.inventory.add(pot, 1);
-        for pressed in [true, false] {
-            sim.use_held(sim.target(), pressed);
-            assert_eq!([pot, full].map(|item| sim.inventory.count(item)), [0, 1]);
+        // Also if there's something of use in the water.
+        for under in [Block::Stone, Block::Crate] {
+            sim.world.set(p - IVec3::Y, under);
+            sim.inventory = Inventory::default();
+            sim.inventory.add(pot, 1);
+            for pressed in [true, false] {
+                sim.use_held(sim.target(), pressed);
+                assert_eq!([pot, full].map(|item| sim.inventory.count(item)), [0, 1], "{under:?} {pressed}");
+            }
         }
     }
 
