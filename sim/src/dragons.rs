@@ -900,6 +900,7 @@ impl Sim {
                     (new.food, new.health, new.life) = (dragon.food, dragon.health, dragon.life);
                     (new.hunts_at, new.drives_out, new.gives_way) =
                         (dragon.hunts_at, dragon.drives_out, dragon.gives_way);
+                    new.unsated = dragon.unsated;
                     new.gives_up_nest = dragon.gives_up_nest;
                     if let Some(mut prey) = dragon.carcass {
                         prey.pos = new.in_claws(&prey);

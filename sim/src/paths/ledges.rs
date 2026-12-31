@@ -214,4 +214,18 @@ mod tests {
         }
         assert!(stuck.is_empty(), "{stuck:?}");
     }
+
+    #[test]
+    fn a_wolf_that_would_not_hunt_yet_stays_on_a_ledge() {
+        let (mut sim, middle) = floor(1);
+        lay(&mut sim, middle - IVec3::Y * 6, (-8..=8, -8..=8));
+        let mut wolf = hungry(Kind::Wolf, middle);
+        wolf.food = 0.55;
+        for _ in 0..15 * TICK_RATE as u32 {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.tick_wolf(&mut wolf, false, &[], &[], &[], &[]);
+        }
+        assert!(wolf.pos.y > middle.y as f32 - 1.0);
+    }
 }
