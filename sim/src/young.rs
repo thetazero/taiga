@@ -276,6 +276,11 @@ impl Animal {
         self.life.is_young()
     }
 
+    /// Whether it has to hunt for itself, if its kind hunts: once it's grown, or if its mother isn't near to feed it.
+    pub(crate) fn feeds_itself(&self) -> bool {
+        !self.is_young() || self.mother_at.is_none_or(|m| m.distance(self.pos) > NURSES)
+    }
+
     /// Whether it hunts, and fights back. The young only run, but for dragons, which lie in their mother's lair.
     pub(crate) fn fights(&self) -> bool {
         self.kind.fights() && (!self.is_young() || self.kind == Kind::IceDragon)
@@ -491,6 +496,17 @@ mod tests {
         assert_eq!(after_at(autumn, Kind::Bear, [0.9, 0.2], 2.0, false), [0.9, 0.2], "it's nearly winter");
         assert_eq!(after(Kind::Bear, [0.85, 0.6], 2.0, false), [0.85, 0.6], "she needs that to hibernate");
         assert_eq!(after(Kind::Bear, [0.9, 0.7], 2.0, true), [0.9, 0.7], "she hibernates");
+    }
+
+    #[test]
+    fn the_young_feed_themselves_once_their_mother_is_not_near() {
+        let feeds_itself = |age: f32, mother: Option<f32>| {
+            let mut young = Animal::at(Kind::Salamander, Vec3::ZERO);
+            (young.life.age, young.mother_at) = (age, mother.map(|far| (Vec3::X * far).into()));
+            young.feeds_itself()
+        };
+        assert!(!feeds_itself(1.0, Some(2.0)));
+        assert!(feeds_itself(1.0, None) && feeds_itself(1.0, Some(NURSES + 1.0)) && feeds_itself(GROWN, Some(2.0)));
     }
 
     #[test]

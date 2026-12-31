@@ -1654,7 +1654,7 @@ pub(crate) struct Others {
     wolves: Vec<(u32, Point)>,
     /// Wolves, and bears and the like that are up.
     fighters: Vec<Creature>,
-    /// Raptors that are up, and not young: those that sit, and those that fly.
+    /// Raptors that are up, and hunt: those that sit, and those that fly.
     sitting: Vec<Creature>,
     flying: Vec<Creature>,
     /// What jays scream at.
@@ -1703,7 +1703,7 @@ impl Others {
         if animal.is_feared() && !animal.asleep {
             self.hunters.push(it);
         }
-        if kind.is_raptor() && !animal.asleep && !animal.is_young() {
+        if kind.is_raptor() && !animal.asleep && !animal.is_chick() && animal.feeds_itself() {
             if animal.airborne > 0.0 { &mut self.flying } else { &mut self.sitting }.push(it);
         }
         if kind.swims() {

@@ -79,8 +79,8 @@ impl Sim {
     /// Returns which prey it struck, if it did.
     pub(crate) fn tick_raptor(&mut self, bird: &mut Animal, feared: &[Creature], prey: &[Creature]) -> Option<usize> {
         bird.until_meal -= bird.since_it_decided();
-        // The young are fed by their mother.
-        let hungry = would_hunt(bird.kind, bird.food, self.time) && !bird.is_young();
+        // The young are fed by their mother, if she's near.
+        let hungry = would_hunt(bird.kind, bird.food, self.time) && bird.feeds_itself();
         let hunts = hungry && bird.until_meal <= 0.0 && bird.fear <= 0.0;
         let quarry = if hunts { self.quarry(bird, prey) } else { None };
         let way = quarry.and_then(|(i, at)| Some((i, at, self.swoop(bird, at)?)));

@@ -307,8 +307,8 @@ impl Sim {
         for left in [&mut spider.until_attack, &mut spider.until_turn, &mut crawl.until_look, &mut crawl.until_web] {
             *left -= TICK;
         }
-        // The young stay at home, and are fed there.
-        if spider.is_young() {
+        // The young stay at home, and are fed there, if their mother is near.
+        if !spider.feeds_itself() {
             self.laze(spider, home);
             return None;
         }
