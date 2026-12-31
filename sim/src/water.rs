@@ -27,7 +27,8 @@ use crate::ranks::Sorts;
 use crate::rivers::{STANDS, Tier};
 use crate::{Block, Point, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
-use serde::{Deserialize, Serialize};
+pub use taiga_chunks::chunk_manager::streams::{FASTEST, Flowing, STEPS, Surface};
+use taiga_chunks::chunk_manager::streams::{Kind, Stream, Streams};
 pub(crate) use taiga_chunks::currents::SIDES;
 pub use taiga_matter::water::*;
 
@@ -58,8 +59,6 @@ const STILL_SEEN: f32 = 0.03;
 pub(crate) const FLOODS: f32 = 0.75;
 /// What isn't deep enough to be seen, and stands still, soaks in this fast, in blocks per second.
 const SOAKS: f32 = 0.004;
-/// From how fast on it's white, and where it's all white, in blocks per second.
-const WHITE: (f32, f32) = (1.1, 2.6);
 /// How much warmer than other water it has to be for that to matter, in degrees.
 const LUKEWARM: f32 = 0.02;
 /// How many chunks water starts to move in at a time.
@@ -69,63 +68,37 @@ const CLOSE: i32 = 4;
 /// A pool that isn't one.
 const NONE: u32 = u32::MAX;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Kind {
-    /// Its water comes and goes.
-    Free,
-    /// It's a big lake.
-    Lake,
-    /// It's past what's near, and frozen in place.
-    Edge,
-}
-
+/// What only the flow notes of a pool. What's seen of it is a `Stream`.
+#[derive(Default)]
 pub(crate) struct Pool {
-    column: IVec2,
-    pub(crate) kind: Kind,
-    /// The y of its lowest cell, and of what's over its highest.
-    floor: i32,
-    ceiling: i32,
-    /// How deep it is. If that's more than there's room for, it's under pressure.
-    pub(crate) water: f32,
-    /// How much warmer it is than water that's always been there, as in `Water`.
-    warm: f32,
     links: Vec<u32>,
-    /// How many of its cells are seen to have water in them, and how full the topmost is.
-    cells: i32,
+    /// How full its topmost cell with water is seen to be, in sixteenths.
     fill: u8,
-    /// The y of the ice on it.
-    ice: Option<i32>,
     /// Whether there are pools beside it, for its water to get to.
     surrounded: bool,
-    /// How fast it goes along x and z, how much goes through, and how white it is, 0 to 1. Evened out over time.
-    velocity: Vec2,
-    pub(crate) through: f32,
-    white: f32,
     /// What leaves it, in this step.
     leaves: f32,
     /// How fast water comes in from all sides, less how fast it leaves, in blocks per second.
     gathers: f32,
 }
 
-impl Pool {
-    fn room(&self) -> f32 {
-        (self.ceiling - self.floor) as f32
-    }
+/// What water in a pool does.
+trait Moves {
+    /// How high it stands.
+    fn level(&self) -> f32;
+    /// Pour in some that's this much warmer than other water.
+    fn pour(&mut self, water: f32, warm: f32);
+}
 
-    /// How high the water stands.
-    pub(crate) fn level(&self) -> f32 {
+impl Moves for Stream {
+    fn level(&self) -> f32 {
         let (floor, room) = (self.floor as f32, self.room());
         if self.water > room { floor + room + (self.water - room) * PRESSURE } else { floor + self.water }
     }
 
-    /// Pour in some that's this much warmer than other water.
     fn pour(&mut self, water: f32, warm: f32) {
         self.warm = mixed((self.water, self.warm), (water, warm));
         self.water += water;
-    }
-
-    fn has(&self, y: i32) -> bool {
-        (self.floor..self.ceiling).contains(&y)
     }
 }
 
@@ -160,7 +133,7 @@ fn unusual(speed: f32, usual: f32) -> f32 {
 }
 
 /// How fast water goes from one pool to the other when it starts to move there, if both have a current, and how much does.
-fn starts(pools: [&Pool; 2], along_x: bool, (bottom, top): (f32, f32)) -> (f32, f32) {
+fn starts(pools: [&Stream; 2], along_x: bool, (bottom, top): (f32, f32)) -> (f32, f32) {
     let [a, b] = pools.map(|p| (if along_x { p.velocity.x } else { p.velocity.y }) * p.water.clamp(SEEN, DEEP));
     let depth = (pools[0].level().max(pools[1].level()).min(top) - bottom).min(DEEP);
     if a * b <= 0.0 || depth <= FILM {
@@ -192,14 +165,35 @@ fn cooled(depth: f32, iced: bool, seconds: f32) -> f32 {
     (-loses(iced) * seconds / (WATER_MASS * depth.max(SEEN))).exp()
 }
 
+/// What's left in the place of one that's gone.
+fn gone(column: IVec2) -> Stream {
+    let (floor, ceiling) = (i32::MAX, i32::MAX);
+    let (velocity, through, white) = (Vec2::ZERO, 0.0, 0.0);
+    Stream {
+        column,
+        kind: Kind::Edge,
+        floor,
+        ceiling,
+        water: 0.0,
+        warm: 0.0,
+        cells: 0,
+        ice: None,
+        velocity,
+        through,
+        white,
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Flow {
-    /// Those whose `floor` is `i32::MAX` are gone, and so are links whose ends are `NONE`.
+    /// What's seen of the pools, while water moves. Otherwise, `ChunkManager` has that. Those whose `floor` is `i32::MAX` are
+    /// gone, and so are links whose ends are `NONE`.
+    streams: Streams,
+    /// What else there is to each of those.
     pub(crate) pools: Vec<Pool>,
     links: Vec<Link>,
     unused_pools: Vec<u32>,
     unused_links: Vec<u32>,
-    columns: Places<IVec2, Vec<u32>>,
     pub(crate) near: HashSet<ChunkPos>,
     /// What `World::turnover` was when that was last looked at.
     turnover: Option<u64>,
@@ -218,60 +212,24 @@ pub(crate) struct Flow {
     unsurveyed: HashSet<ChunkPos>,
 }
 
-/// The water in a cell.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Flowing {
-    /// In blocks per second.
-    pub velocity: Vec3,
-    /// How much goes through, in blocks of water per second.
-    pub amount: f32,
-}
-
-/// The water in a column, as it's seen.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Surface {
-    pub x: i32,
-    /// The topmost cell.
-    pub y: i32,
-    pub z: i32,
-    pub velocity: Vec2,
-    /// How white it is, 0 to 1.
-    pub white: f32,
-    /// How warm it is, in °C.
-    pub temperature: f32,
-}
-
 /// How many blocks of water around the player are seen to flow, along x and z.
 pub const SHOWN: usize = 256;
-/// How fast water is told apart from water that's faster yet, in blocks per second, and in how many steps.
-pub const FASTEST: f32 = 4.0;
-pub const STEPS: f32 = 127.0;
 
-impl Surface {
-    /// As in `Rows`, as exact as it's drawn.
-    pub(crate) fn row(&self) -> [i32; 7] {
-        let speed = |v: f32| (v / FASTEST * STEPS).round().clamp(-STEPS, STEPS) as i32;
-        let white = (self.white.clamp(0.0, 1.0) * STEPS).round() as i32;
-        [self.x, self.z, self.y, speed(self.velocity.x), speed(self.velocity.y), white, self.temperature.round() as i32]
-    }
-
-    pub(crate) fn of_row([x, z, y, along_x, along_z, white, temperature]: [i32; 7]) -> Self {
-        let velocity = Vec2::new(along_x as f32, along_z as f32) * FASTEST / STEPS;
-        Self { x, y, z, velocity, white: white as f32 / STEPS, temperature: temperature as f32 }
-    }
-}
-
-/// Keep only some of these. Returns where each is now, or `NONE`.
-fn without_gaps<T>(all: &mut Vec<T>, stays: impl Fn(&T) -> bool) -> Vec<u32> {
+/// Where each of these is once only those that stay are left, or `NONE`.
+fn places_left(stays: impl Iterator<Item = bool>) -> Vec<u32> {
     let mut count = 0;
-    let places = all.iter().map(|one| {
-        let place = if stays(one) { count } else { NONE };
-        count += u32::from(place != NONE);
+    let places = stays.map(|stays| {
+        let place = if stays { count } else { NONE };
+        count += u32::from(stays);
         place
     });
-    let places = places.collect();
-    all.retain(stays);
-    places
+    places.collect()
+}
+
+/// Keep only those that have a place, in order.
+fn keep_left<T>(all: &mut Vec<T>, places: &[u32]) {
+    let mut places = places.iter();
+    all.retain(|_| places.next().is_some_and(|&place| place != NONE));
 }
 
 fn chunk_of(column: IVec2) -> ChunkPos {
@@ -292,54 +250,41 @@ impl Flow {
         self.unsurveyed.contains(pos)
     }
 
-    pub(crate) fn pools_in(&self, column: IVec2) -> &[u32] {
-        self.columns.get(&column).map_or(&[], |pools| pools)
-    }
-
-    pub(crate) fn pool_at(&self, p: IVec3) -> Option<u32> {
-        self.pools_in(IVec2::new(p.x, p.z)).iter().copied().find(|&i| self.pools[i as usize].has(p.y))
-    }
-
-    /// How much warmer the water in a cell is than other water, if it's water that moves here.
-    pub(crate) fn warm(&self, p: IVec3) -> Option<f32> {
-        let pool = &self.pools[self.pool_at(p)? as usize];
-        (pool.kind == Kind::Free).then_some(pool.warm)
-    }
-
-    fn add_pool(&mut self, pool: Pool) -> u32 {
-        let column = pool.column;
+    fn add_pool(&mut self, stream: Stream, pool: Pool) -> u32 {
+        let column = stream.column;
         let i = match self.unused_pools.pop() {
             Some(i) => {
-                self.pools[i as usize] = pool;
+                (self.streams.all[i as usize], self.pools[i as usize]) = (stream, pool);
                 i
             }
             None => {
+                self.streams.all.push(stream);
                 self.pools.push(pool);
                 self.pools.len() as u32 - 1
             }
         };
-        self.columns.entry(column).or_default().push(i);
+        self.streams.columns.entry(column).or_default().push(i);
         i
     }
 
     /// Link a pool to those beside it.
     fn link(&mut self, i: u32) {
         let (column, floor, ceiling) = {
-            let pool = &self.pools[i as usize];
-            (pool.column, pool.floor, pool.ceiling)
+            let stream = &self.streams.all[i as usize];
+            (stream.column, stream.floor, stream.ceiling)
         };
         for side in SIDES {
-            for other in self.pools_in(column + side).to_vec() {
-                let there = &self.pools[other as usize];
+            for other in self.streams.in_column(column + side).to_vec() {
+                let there = &self.streams.all[other as usize];
                 let (bottom, top) = (floor.max(there.floor), ceiling.min(there.ceiling));
-                let both_fixed = there.kind != Kind::Free && self.pools[i as usize].kind != Kind::Free;
+                let both_fixed = there.kind != Kind::Free && self.streams.all[i as usize].kind != Kind::Free;
                 if top <= bottom || both_fixed {
                     continue;
                 }
                 let ends = if side.x + side.y > 0 { [i, other] } else { [other, i] };
                 let (bottom, top) = (bottom as f32, top as f32);
                 let along_x = side.x != 0;
-                let (speed, usual) = starts([&self.pools[i as usize], there], along_x, (bottom, top));
+                let (speed, usual) = starts([&self.streams.all[i as usize], there], along_x, (bottom, top));
                 let link = Link { ends, along_x, bottom, top, speed, flow: 0.0, usual, held: 0.0 };
                 let id = match self.unused_links.pop() {
                     Some(id) => {
@@ -358,9 +303,9 @@ impl Flow {
     }
 
     /// Take away the pools of a column. Those beside it lose what's next to them.
-    fn remove(&mut self, column: IVec2) -> Vec<Pool> {
+    fn remove(&mut self, column: IVec2) -> Vec<Stream> {
         let mut removed = Vec::new();
-        for i in self.columns.remove(&column).unwrap_or_default() {
+        for i in self.streams.columns.remove(&column).unwrap_or_default() {
             for id in std::mem::take(&mut self.pools[i as usize].links) {
                 let link = &mut self.links[id as usize];
                 let other = if link.ends[0] == i { link.ends[1] } else { link.ends[0] };
@@ -371,25 +316,8 @@ impl Flow {
                 other.links.retain(|&l| l != id);
                 other.surrounded = false;
             }
-            let gone = Pool {
-                column,
-                kind: Kind::Edge,
-                floor: i32::MAX,
-                ceiling: i32::MAX,
-                water: 0.0,
-                warm: 0.0,
-                links: Vec::new(),
-                cells: 0,
-                fill: 0,
-                ice: None,
-                surrounded: true,
-                velocity: Vec2::ZERO,
-                through: 0.0,
-                white: 0.0,
-                leaves: 0.0,
-                gathers: 0.0,
-            };
-            removed.push(std::mem::replace(&mut self.pools[i as usize], gone));
+            self.pools[i as usize] = Pool { surrounded: true, ..Pool::default() };
+            removed.push(std::mem::replace(&mut self.streams.all[i as usize], gone(column)));
             self.unused_pools.push(i);
         }
         removed
@@ -399,7 +327,7 @@ impl Flow {
     fn forget(&mut self, column: IVec2) {
         self.remove(column);
         for side in SIDES.map(|s| column + s) {
-            for &i in self.columns.get(&side).into_iter().flatten() {
+            for &i in self.streams.in_column(side) {
                 self.pools[i as usize].surrounded = false;
             }
         }
@@ -411,28 +339,31 @@ impl Flow {
         if !is_sparse(&self.unused_pools, self.pools.len()) && !is_sparse(&self.unused_links, self.links.len()) {
             return;
         }
-        let pools = without_gaps(&mut self.pools, |p| p.floor != i32::MAX);
-        let links = without_gaps(&mut self.links, |l| l.ends[0] != NONE);
+        let pools = places_left(self.streams.all.iter().map(|s| s.floor != i32::MAX));
+        let links = places_left(self.links.iter().map(|l| l.ends[0] != NONE));
+        keep_left(&mut self.streams.all, &pools);
+        keep_left(&mut self.pools, &pools);
+        keep_left(&mut self.links, &links);
         self.unused_pools.clear();
         self.unused_links.clear();
         self.links.iter_mut().flat_map(|l| &mut l.ends).for_each(|i| *i = pools[*i as usize]);
         self.pools.iter_mut().flat_map(|p| &mut p.links).for_each(|i| *i = links[*i as usize]);
-        self.columns.values_mut().flatten().for_each(|i| *i = pools[*i as usize]);
+        self.streams.columns.values_mut().flatten().for_each(|i| *i = pools[*i as usize]);
     }
 
     /// Move water for a step.
     fn step(&mut self) {
-        let Self { pools, links, .. } = self;
+        let Self { streams: Streams { all: streams, .. }, pools, links, .. } = self;
         for link in links.iter().filter(|l| l.ends[0] != NONE) {
             pools[link.ends[0] as usize].gathers -= link.speed;
             pools[link.ends[1] as usize].gathers += link.speed;
         }
         // Others take any, without rising.
-        for pool in pools.iter_mut().filter(|p| p.kind != Kind::Free) {
+        for (_, pool) in streams.iter().zip(pools.iter_mut()).filter(|(s, _)| s.kind != Kind::Free) {
             pool.gathers = 0.0;
         }
         for link in links.iter_mut().filter(|l| l.ends[0] != NONE) {
-            let [a, b] = link.ends.map(|i| &pools[i as usize]);
+            let [a, b] = link.ends.map(|i| &streams[i as usize]);
             let levels = [a.level(), b.level()].map(|level| level.max(link.bottom));
             if let Some(edge) = [a, b].iter().position(|p| p.kind == Kind::Edge) {
                 let flow = past_edge(link.held, levels, levels[edge] > link.bottom);
@@ -470,7 +401,8 @@ impl Flow {
             let speed = speed / (1.0 + STEP * (calms + THICK + DRAG * speed.abs() / depth));
             // What this link itself adds is as of now, not of a step ago, or it'd overshoot.
             let free = [a, b].iter().filter(|p| p.kind == Kind::Free).count() as f32;
-            let others = a.gathers - b.gathers + free * link.speed;
+            let [into_a, into_b] = link.ends.map(|i| pools[i as usize].gathers);
+            let others = into_a - into_b + free * link.speed;
             let speed = (speed + STEP * RESISTS * others) / (1.0 + STEP * RESISTS * free);
             let depth = depth.min(DEEP);
             // As fast as waves go, like water that runs over an edge.
@@ -480,17 +412,17 @@ impl Flow {
             let from = link.ends[usize::from(link.speed <= 0.0)];
             pools[from as usize].leaves += link.flow.abs() * STEP;
         }
-        for pool in pools.iter_mut() {
+        for (stream, pool) in streams.iter().zip(pools.iter_mut()) {
             // No more than there is.
-            pool.leaves = match pool.kind {
-                Kind::Free if pool.leaves > pool.water => pool.water / pool.leaves,
+            pool.leaves = match stream.kind {
+                Kind::Free if pool.leaves > stream.water => stream.water / pool.leaves,
                 _ => 1.0,
             };
         }
-        for pool in pools.iter_mut() {
-            pool.velocity *= 1.0 - EVENS;
-            pool.through *= 1.0 - EVENS;
-            pool.white *= 1.0 - EVENS;
+        for stream in streams.iter_mut() {
+            stream.velocity *= 1.0 - EVENS;
+            stream.through *= 1.0 - EVENS;
+            stream.white *= 1.0 - EVENS;
         }
         for link in links.iter_mut() {
             link.usual *= 1.0 - STEADIES;
@@ -502,40 +434,35 @@ impl Flow {
             link.usual += link.flow * STEADIES;
             let flow = link.flow.abs();
             // How far down it falls.
-            let falls = pools[from as usize].level() - pools[to as usize].level().max(link.bottom - 1.0);
+            let falls = streams[from as usize].level() - streams[to as usize].level().max(link.bottom - 1.0);
             let white = ((falls - 0.3) * 1.5).clamp(0.0, 1.0) * (flow * 8.0).min(1.0);
-            let warm = pools[from as usize].warm;
+            let warm = streams[from as usize].warm;
             for i in [from, to] {
-                let pool = &mut pools[i as usize];
-                if pool.kind == Kind::Free && i == from {
-                    pool.water = (pool.water - flow * STEP).max(0.0);
-                } else if pool.kind == Kind::Free {
-                    pool.pour(flow * STEP, warm);
+                let stream = &mut streams[i as usize];
+                if stream.kind == Kind::Free && i == from {
+                    stream.water = (stream.water - flow * STEP).max(0.0);
+                } else if stream.kind == Kind::Free {
+                    stream.pour(flow * STEP, warm);
                 }
                 // What comes in on one side leaves on the other.
                 let axis = if link.along_x { Vec2::X } else { Vec2::Y };
-                pool.velocity += axis * link.flow / 2.0 / pool.water.clamp(SEEN, DEEP) * EVENS;
-                pool.through += flow / 2.0 * EVENS;
-                pool.white = pool.white.max(white * 0.9);
+                stream.velocity += axis * link.flow / 2.0 / stream.water.clamp(SEEN, DEEP) * EVENS;
+                stream.through += flow / 2.0 * EVENS;
+                stream.white = stream.white.max(white * 0.9);
             }
         }
-        for pool in pools.iter_mut() {
+        for (stream, pool) in streams.iter_mut().zip(pools.iter_mut()) {
             (pool.leaves, pool.gathers) = (0.0, 0.0);
-            if pool.kind == Kind::Free && pool.water < SEEN && pool.through < 0.004 {
-                pool.water = (pool.water - SOAKS * STEP).max(0.0);
+            if stream.kind == Kind::Free && stream.water < SEEN && stream.through < 0.004 {
+                stream.water = (stream.water - SOAKS * STEP).max(0.0);
             }
-            if pool.warm != 0.0 {
-                pool.warm *= cooled(pool.water, pool.ice.is_some(), STEP);
-                if pool.warm.abs() < LUKEWARM {
-                    pool.warm = 0.0;
+            if stream.warm != 0.0 {
+                stream.warm *= cooled(stream.water, stream.ice.is_some(), STEP);
+                if stream.warm.abs() < LUKEWARM {
+                    stream.warm = 0.0;
                 }
             }
         }
-    }
-
-    fn white(pool: &Pool) -> f32 {
-        let fast = (pool.velocity.length() - WHITE.0) / (WHITE.1 - WHITE.0);
-        pool.white.max(fast).clamp(0.0, 1.0)
     }
 }
 
@@ -783,9 +710,7 @@ impl World {
     /// What the water in a cell does, if it's near the player and not a big lake. Clients don't know, and ask
     /// `Question::Flowing`.
     pub fn flowing(&self, p: IVec3) -> Option<Flowing> {
-        let pool = &self.flow.pools[self.flow.pool_at(p)? as usize];
-        let wet = pool.kind == Kind::Free && p.y < pool.floor + pool.cells;
-        wet.then(|| Flowing { velocity: Vec3::new(pool.velocity.x, 0.0, pool.velocity.y), amount: pool.through })
+        self.chunks.flowing(p)
     }
 
     /// How fast the water at a point carries what's in it. None where there isn't any.
@@ -804,18 +729,7 @@ impl World {
 
     /// The same, but only in some columns, as how warm it is takes a while to work out.
     pub(crate) fn surfaces_in(&self, is_in: impl Fn(IVec2) -> bool) -> impl Iterator<Item = Surface> {
-        let pools = self.flow.pools.iter().filter(move |p| p.kind == Kind::Free && p.cells > 0 && is_in(p.column));
-        pools.map(|p| {
-            let at = IVec3::new(p.column.x, p.floor + p.cells - 1, p.column.y);
-            Surface {
-                x: at.x,
-                y: at.y,
-                z: at.z,
-                velocity: p.velocity,
-                white: Flow::white(p),
-                temperature: if p.ice == Some(at.y) { 0.0 } else { self.water_in(at).top + p.warm },
-            }
-        })
+        self.chunks.surfaces_in(is_in)
     }
 
     /// Move the water near the player for a tick.
@@ -823,7 +737,7 @@ impl World {
         if !moves_in(tick) {
             return;
         }
-        let mut flow = std::mem::take(&mut self.flow);
+        let mut flow = self.take_flow();
         // What's changed meanwhile is by the water.
         self.flow.busy = true;
         if flow.turnover != Some(self.turnover) {
@@ -838,10 +752,10 @@ impl World {
         }
         flow.dried = Places::default();
         for p in std::mem::take(&mut flow.frozen) {
-            if let Some(i) = flow.pool_at(p) {
-                let pool = &mut flow.pools[i as usize];
+            if let Some(i) = flow.streams.at(p) {
+                let stream = &mut flow.streams.all[i as usize];
                 let is_ice = |y: &i32| self.ice_in(p.with_y(*y)).is_some();
-                pool.ice = (pool.floor..pool.ceiling).rev().find(is_ice);
+                stream.ice = (stream.floor..stream.ceiling).rev().find(is_ice);
             }
         }
         self.spring(&mut flow);
@@ -850,7 +764,7 @@ impl World {
         flow.steps = flow.steps.wrapping_add(1);
         if flow.steps.is_multiple_of(SHOW_STEPS) {
             for i in 0..flow.pools.len() {
-                self.show(&mut flow.pools[i]);
+                self.show(&mut flow.streams.all[i], &mut flow.pools[i]);
             }
         }
         flow.unsurveyed.extend(&self.flow.unsurveyed);
@@ -865,6 +779,16 @@ impl World {
         for &pos in flow.near.iter().filter(turn) {
             self.note_currents(&flow, pos);
         }
+        self.put_back_flow(flow);
+    }
+
+    /// Take out the water that moves, to change it.
+    fn take_flow(&mut self) -> Flow {
+        Flow { streams: std::mem::take(&mut self.chunks.streams), ..std::mem::take(&mut self.flow) }
+    }
+
+    fn put_back_flow(&mut self, mut flow: Flow) {
+        self.chunks.streams = std::mem::take(&mut flow.streams);
         self.flow = flow;
     }
 
@@ -903,9 +827,9 @@ impl World {
                     flow.remove(column);
                     continue;
                 }
-                for i in flow.pools_in(column).to_vec() {
+                for i in flow.streams.in_column(column).to_vec() {
                     let pool = &mut flow.pools[i as usize];
-                    pool.surrounded &= pool.kind != Kind::Free;
+                    pool.surrounded &= flow.streams.all[i as usize].kind != Kind::Free;
                 }
             }
         }
@@ -973,7 +897,7 @@ impl World {
             }
         }
         for link in flow.links.iter().filter(|l| l.ends[0] != NONE && l.usual.abs() > TRICKLE) {
-            let [a, b] = link.ends.map(|i| flow.pools[i as usize].column);
+            let [a, b] = link.ends.map(|i| flow.streams.all[i as usize].column);
             let from = [a, b].map(chunk_of);
             if from[0] == from[1] {
                 continue;
@@ -994,8 +918,8 @@ impl World {
     /// The same for how it goes in one of them.
     fn note_currents(&mut self, flow: &Flow, pos: ChunkPos) {
         let of = |(x, z): (i32, i32)| {
-            let pools = flow.pools_in(IVec2::new(pos.x * SIZE + x, pos.z * SIZE + z)).iter();
-            let pools = pools.map(|&i| &flow.pools[i as usize]).filter(|p| p.kind == Kind::Free && p.cells > 0);
+            let pools = flow.streams.in_column(IVec2::new(pos.x * SIZE + x, pos.z * SIZE + z)).iter();
+            let pools = pools.map(|&i| &flow.streams.all[i as usize]).filter(|p| p.kind == Kind::Free && p.cells > 0);
             let pool = pools.max_by_key(|p| p.floor)?;
             currents::current((x, z), pool.velocity * pool.water.clamp(SEEN, DEEP))
         };
@@ -1025,9 +949,9 @@ impl World {
             let others = self.water_in(p + IVec3::X).top;
             let warm = tier.heated_to().map_or(0.0, |t| (t - others).max(0.0));
             for &i in &to {
-                let pool = &mut flow.pools[i as usize];
-                if pool.kind == Kind::Free && pool.water < pool.room() {
-                    pool.pour(tier.gives() as f32 * PART * STEP / to.len() as f32, warm);
+                let stream = &mut flow.streams.all[i as usize];
+                if stream.kind == Kind::Free && stream.water < stream.room() {
+                    stream.pour(tier.gives() as f32 * PART * STEP / to.len() as f32, warm);
                 }
             }
         }
@@ -1037,18 +961,18 @@ impl World {
     fn pool_for(&self, flow: &mut Flow, p: IVec3) -> Option<u32> {
         self.at(p).filter(|b| b.lets_water_by())?;
         self.add_column(flow, IVec2::new(p.x, p.z));
-        flow.pool_at(p)
+        flow.streams.at(p)
     }
 
     /// Give the water in pools somewhere to go.
     fn surround(&self, flow: &mut Flow) {
         for i in 0..flow.pools.len() {
-            let pool = &mut flow.pools[i];
-            if pool.surrounded || pool.kind != Kind::Free || pool.water <= FILM {
+            let (stream, pool) = (&flow.streams.all[i], &mut flow.pools[i]);
+            if pool.surrounded || stream.kind != Kind::Free || stream.water <= FILM {
                 continue;
             }
             pool.surrounded = true;
-            let column = pool.column;
+            let column = stream.column;
             for side in SIDES {
                 self.add_column(flow, column + side);
             }
@@ -1057,7 +981,7 @@ impl World {
 
     /// Put pools in a column, unless there are some.
     fn add_column(&self, flow: &mut Flow, column: IVec2) {
-        if !flow.columns.contains_key(&column) {
+        if !flow.streams.columns.contains_key(&column) {
             self.make_column(flow, column, None);
         }
     }
@@ -1071,7 +995,7 @@ impl World {
         let (x, z) = in_chunk(column.x, column.y);
         let blocks = chunk.whole_column(x, z);
         // So that it's known not to have any.
-        flow.columns.entry(column).or_default();
+        flow.streams.columns.entry(column).or_default();
         let mut lost: f32 = old.iter().flat_map(|o| o.iter()).map(|(from, to)| to - from).sum();
         let mut y = 0;
         while y < HEIGHT {
@@ -1122,28 +1046,24 @@ impl World {
                 }
                 _ => seen,
             };
-            let i = flow.add_pool(Pool {
+            let stream = Stream {
                 column,
                 kind,
                 floor,
                 ceiling: y,
                 water,
                 warm: if kind == Kind::Lake { 0.0 } else { self.water_in(IVec3::new(column.x, 0, column.y)).warm },
-                links: Vec::new(),
                 cells,
-                fill: (fill * 16.0) as u8,
                 ice: (floor..y).rev().find(|&y| self.ice_in(IVec3::new(column.x, y, column.y)).is_some()),
-                surrounded: false,
                 velocity: goes / water.clamp(SEEN, DEEP),
                 through: goes.length(),
                 white: 0.0,
-                leaves: 0.0,
-                gathers: 0.0,
-            });
+            };
+            let i = flow.add_pool(stream, Pool { fill: (fill * 16.0) as u8, ..Pool::default() });
             flow.link(i);
             for id in flow.pools[i as usize].links.clone() {
                 let link = flow.links[id as usize];
-                let ends = link.ends.map(|i| &flow.pools[i as usize]);
+                let ends = link.ends.map(|i| &flow.streams.all[i as usize]);
                 let [from, to] = ends.map(|p| chunk_of(p.column));
                 if from != to {
                     // What's evened out goes on from how it was. From 0, it'd be too low for a while.
@@ -1187,11 +1107,11 @@ impl World {
     /// Whether there's no water in a column, nor right beside it. Only its pool knows that there's none under ice.
     fn is_dry_around(&self, flow: &Flow, column: IVec2) -> bool {
         let is_dry = |&i: &u32| {
-            let pool = &flow.pools[i as usize];
+            let pool = &flow.streams.all[i as usize];
             pool.kind == Kind::Free && pool.water <= 0.0 && pool.cells == 0 && pool.ice.is_none()
         };
         let mut all = SIDES.iter().map(|&s| column + s).chain([column]);
-        all.all(|c| !self.may_bring_water(flow, c) && flow.pools_in(c).iter().all(is_dry))
+        all.all(|c| !self.may_bring_water(flow, c) && flow.streams.in_column(c).iter().all(is_dry))
     }
 
     /// Catch up with a block that was changed.
@@ -1200,7 +1120,7 @@ impl World {
         if !flow.near.contains(&chunk_of(column)) {
             return;
         }
-        let known = flow.columns.contains_key(&column);
+        let known = flow.streams.columns.contains_key(&column);
         if !known {
             let beside = SIDES.map(|s| p + IVec3::new(s.x, 0, s.y)).into_iter().chain([p + IVec3::Y, p]);
             let open = self.at(p).is_some_and(Block::lets_water_by);
@@ -1223,28 +1143,29 @@ impl World {
         was.extend(poured.then_some((p.y as f32, p.y as f32 + FULL)).filter(|_| known));
         let was = merged(was);
         let lost = self.make_column(flow, column, known.then_some(&was));
-        let here = flow.pools_in(column).to_vec();
+        let here = flow.streams.in_column(column).to_vec();
         for &i in &here {
-            let pool = &mut flow.pools[i as usize];
-            if pool.kind != Kind::Free {
+            let (stream, pool) = (&mut flow.streams.all[i as usize], &mut flow.pools[i as usize]);
+            if stream.kind != Kind::Free {
                 continue;
             }
-            pool.warm = warm.map_or(pool.warm, |w| w.1);
+            stream.warm = warm.map_or(stream.warm, |w| w.1);
             // What was held up by what's gone comes down.
             let wet = |y: &i32| self.is_wet_at(IVec3::new(p.x, *y, p.z));
             let is_ice = |y: i32| self.ice_in(IVec3::new(p.x, y, p.z)).is_some();
-            let cells = (pool.floor..pool.ceiling).take_while(wet).count() as i32;
-            let hanging: Vec<i32> = (pool.floor + cells..pool.ceiling).filter(wet).filter(|&y| !is_ice(y)).collect();
+            let cells = (stream.floor..stream.ceiling).take_while(wet).count() as i32;
+            let hanging: Vec<i32> =
+                (stream.floor + cells..stream.ceiling).filter(wet).filter(|&y| !is_ice(y)).collect();
             if !hanging.is_empty() {
-                (pool.cells, pool.fill) = (cells, 0);
+                (stream.cells, pool.fill) = (cells, 0);
                 for y in hanging {
                     self.dry(IVec3::new(p.x, y, p.z));
                 }
-                self.show(pool);
+                self.show(stream, pool);
             }
         }
         for &i in &here {
-            let pool = &flow.pools[i as usize];
+            let pool = &flow.streams.all[i as usize];
             if pool.kind == Kind::Lake {
                 // It fills what's dug out of its bottom.
                 for y in pool.floor..pool.ceiling.min(WATER_LEVEL + 1) {
@@ -1255,8 +1176,8 @@ impl World {
                 }
             }
         }
-        if here.iter().any(|&i| flow.pools[i as usize].kind == Kind::Free) {
-            let is_wet = here.iter().any(|&i| flow.pools[i as usize].water > 0.0);
+        if here.iter().any(|&i| flow.streams.all[i as usize].kind == Kind::Free) {
+            let is_wet = here.iter().any(|&i| flow.streams.all[i as usize].water > 0.0);
             for side in SIDES.map(|s| column + s) {
                 // Dry columns don't add other dry ones, or they'd spread over all land where snow comes and goes.
                 if is_wet || self.may_bring_water(flow, side) {
@@ -1265,14 +1186,14 @@ impl World {
             }
         }
         // What was there makes way.
-        let beside = SIDES.iter().flat_map(|&s| flow.pools_in(column + s).to_vec());
+        let beside = SIDES.iter().flat_map(|&s| flow.streams.in_column(column + s).to_vec());
         let is_wet = |i: &u32| {
-            let pool = &flow.pools[*i as usize];
+            let pool = &flow.streams.all[*i as usize];
             pool.kind == Kind::Free && pool.water > FILM && pool.water < pool.room() && pool.level() > p.y as f32
         };
         let beside: Vec<_> = beside.filter(is_wet).collect();
         for &i in &beside {
-            flow.pools[i as usize].water += lost / beside.len() as f32;
+            flow.streams.all[i as usize].water += lost / beside.len() as f32;
         }
     }
 
@@ -1300,44 +1221,44 @@ impl World {
     }
 
     /// Change blocks to how much water there is.
-    fn show(&mut self, pool: &mut Pool) {
-        if pool.kind != Kind::Free {
+    fn show(&mut self, stream: &mut Stream, pool: &mut Pool) {
+        if stream.kind != Kind::Free {
             return;
         }
-        let at = |y: i32| IVec3::new(pool.column.x, y, pool.column.y);
-        let water = pool.water.min(pool.room());
+        let at = |y: i32| IVec3::new(stream.column.x, y, stream.column.y);
+        let water = stream.water.min(stream.room());
         let full = water.floor() as i32;
         let part = water - full as f32;
-        let mut cells = full + i32::from(part >= if pool.cells > full { STILL_SEEN } else { SEEN });
+        let mut cells = full + i32::from(part >= if stream.cells > full { STILL_SEEN } else { SEEN });
         let fill = if cells == full { 1.0 } else { part };
-        if let Some(ice) = pool.ice {
-            let under = ice + 1 - pool.floor;
+        if let Some(ice) = stream.ice {
+            let under = ice + 1 - stream.floor;
             if water >= under as f32 + FLOODS {
                 self.freeze(at(ice), Block::Water);
-                pool.ice = None;
+                stream.ice = None;
             } else {
                 cells = cells.min(under);
             }
         }
-        let top = pool.floor + cells - 1;
-        if cells != pool.cells {
+        let top = stream.floor + cells - 1;
+        if cells != stream.cells {
             // With a block in it, that's how it's known to be wet, and it's full once there's more on top.
-            let was_top = at(pool.floor + pool.cells - 1);
-            if pool.cells > 0 && !self.is_soaked(was_top) {
+            let was_top = at(stream.floor + stream.cells - 1);
+            if stream.cells > 0 && !self.is_soaked(was_top) {
                 self.set_fill(was_top, None);
             }
-            for y in pool.floor + pool.cells..=top {
+            for y in stream.floor + stream.cells..=top {
                 self.wet(at(y));
             }
-            for y in (top + 1..pool.floor + pool.cells).rev() {
+            for y in (top + 1..stream.floor + stream.cells).rev() {
                 self.dry(at(y));
             }
-            pool.cells = cells;
+            stream.cells = cells;
             pool.fill = 0;
         }
         // Ice doesn't move. There may be more of it than the topmost.
         let is_ice = || self.ice_in(at(top)).is_some();
-        if cells > 0 && pool.ice != Some(top) && (fill * 16.0 - f32::from(pool.fill)).abs() > 0.8 && !is_ice() {
+        if cells > 0 && stream.ice != Some(top) && (fill * 16.0 - f32::from(pool.fill)).abs() > 0.8 && !is_ice() {
             pool.fill = (fill * 16.0).round().clamp(1.0, 16.0) as u8;
             self.set_fill(at(top), Some(pool.fill));
             if self.has_water(at(top)) {
@@ -1348,11 +1269,7 @@ impl World {
 
     /// Whether there's no water in a cell, if it's not ice.
     pub(crate) fn is_over_water(&self, p: IVec3) -> bool {
-        let pool = self.flow.pool_at(p).map(|i| &self.flow.pools[i as usize]).filter(|pool| pool.kind == Kind::Free);
-        match pool {
-            Some(pool) => p.y >= pool.floor + pool.cells,
-            None => self.at(p - IVec3::Y) == Some(Block::Air),
-        }
+        self.chunks.is_over_water(p)
     }
 }
 
@@ -1409,8 +1326,8 @@ mod tests {
         sim.world.set(p, Block::Fence);
         tick(&mut sim);
         // As if it came in from beside it.
-        let i = sim.world.flow.pool_at(p).unwrap();
-        sim.world.flow.pools[i as usize].water += 1.5;
+        let i = sim.world.chunks.streams.at(p).unwrap();
+        sim.world.chunks.streams.all[i as usize].water += 1.5;
         tick(&mut sim);
         assert_eq!(sim.world.at(p), Some(Block::Fence));
         assert!(sim.world.has_water(p) && sim.world.has_water(p + IVec3::Y));
@@ -1477,7 +1394,7 @@ mod tests {
             cells.map(|p| sim.world.set_soaked(p, block, None));
             tick(&mut sim);
             assert!(cells.iter().all(|&p| !sim.world.is_wet_at(p)), "{block:?}, {is_icy}");
-            let left = sim.world.flow.pool_at(p).map_or(0.0, |i| sim.world.flow.pools[i as usize].water);
+            let left = sim.world.chunks.streams.at(p).map_or(0.0, |i| sim.world.chunks.streams.all[i as usize].water);
             assert!(left < 0.01, "{block:?}, {is_icy}: {left}");
         }
     }
@@ -1496,23 +1413,25 @@ mod tests {
             sim.world.set(trench + IVec3::X * x, Block::Water);
         }
         (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
-        let flow = &mut sim.world.flow;
+        let flow = &mut sim.world.take_flow();
         // The first of them come before those that are left.
         let left = [9, 10, 11].map(|x| IVec2::new(trench.x + x, trench.z));
-        let gone: Vec<_> = flow.columns.keys().copied().filter(|column| !left.contains(column)).collect();
+        let gone: Vec<_> = flow.streams.columns.keys().copied().filter(|column| !left.contains(column)).collect();
         gone.iter().for_each(|&column| drop(flow.remove(column)));
         // Each pool by its column and floor, with its water and what it's linked to.
         let all = |flow: &Flow| {
-            let place = |i: u32| (flow.pools[i as usize].column, flow.pools[i as usize].floor);
-            let pools = left.iter().flat_map(|&column| flow.pools_in(column));
+            let place = |i: u32| (flow.streams.all[i as usize].column, flow.streams.all[i as usize].floor);
+            let pools = left.iter().flat_map(|&column| flow.streams.in_column(column));
             let ends = |i: u32| flow.pools[i as usize].links.iter().map(|&l| flow.links[l as usize].ends.map(place));
-            pools.map(|&i| (place(i), flow.pools[i as usize].water, ends(i).collect::<Vec<_>>())).collect::<Vec<_>>()
+            pools
+                .map(|&i| (place(i), flow.streams.all[i as usize].water, ends(i).collect::<Vec<_>>()))
+                .collect::<Vec<_>>()
         };
         let before = all(flow);
         assert!(before.iter().any(|(_, water, links)| *water > 0.0 && !links.is_empty()));
         flow.close_gaps();
         assert_eq!(all(flow), before);
-        assert_eq!(flow.pools.len(), before.len());
+        assert_eq!((flow.pools.len(), flow.streams.all.len()), (before.len(), before.len()));
         assert!(flow.links.iter().all(|l| l.ends[0] != NONE));
         assert!(flow.unused_pools.is_empty() && flow.unused_links.is_empty());
     }
@@ -1529,7 +1448,7 @@ mod tests {
         let tick = |sim: &mut Sim| (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
         [Block::Air, Block::Water].into_iter().for_each(|block| sim.world.set(pit, block));
         tick(&mut sim);
-        let is_known = |sim: &Sim, x: i32| sim.world.flow.columns.contains_key(&IVec2::new(pit.x + x, pit.z));
+        let is_known = |sim: &Sim, x: i32| sim.world.chunks.streams.columns.contains_key(&IVec2::new(pit.x + x, pit.z));
         // As when snow comes and goes.
         for block in [Block::Stone, Block::Air, Block::Stone, Block::Air] {
             for x in 1..=6 {
@@ -1564,10 +1483,10 @@ mod tests {
         let is_shore = |&c: &IVec2| !sim.world.in_big_lake(c) && sim.world.in_big_lake(c + IVec2::X);
         let shore = columns.into_iter().find(is_shore).unwrap();
         // Water was on it, so it's known, but the lake beside it isn't.
-        let mut flow = std::mem::take(&mut sim.world.flow);
+        let mut flow = sim.world.take_flow();
         SIDES.iter().for_each(|&side| drop(flow.remove(shore + side)));
         sim.world.add_column(&mut flow, shore);
-        sim.world.flow = flow;
+        sim.world.put_back_flow(flow);
         let dug = IVec3::new(shore.x, WATER_LEVEL, shore.y);
         assert!(!sim.world.has_water(dug));
         sim.world.set(dug, Block::Air);
@@ -1588,8 +1507,8 @@ mod tests {
         tick(&mut sim);
         sim.world.freeze(pit, Block::Ice);
         tick(&mut sim);
-        let pool = sim.world.flow.pool_at(pit).unwrap();
-        sim.world.flow.pools[pool as usize].water = 0.0;
+        let pool = sim.world.chunks.streams.at(pit).unwrap();
+        sim.world.chunks.streams.all[pool as usize].water = 0.0;
         tick(&mut sim);
         for block in [Block::Stone, Block::Air] {
             sim.world.set(pit + IVec3::Y, block);
@@ -1613,12 +1532,12 @@ mod tests {
         sim.world.set(p, Block::Fence);
         (0..60).for_each(|i| sim.world.tick_water(&[ChunkPos::new(0, 0)], i));
         cells.map(|p| sim.world.freeze(p, Block::Ice));
-        let i = sim.world.flow.pool_at(p).unwrap() as usize;
-        let mut flow = std::mem::take(&mut sim.world.flow);
-        let pool = &mut flow.pools[i];
-        (pool.ice, pool.water) = (Some(p.y + 1), 0.5);
-        sim.world.show(pool);
-        assert_eq!((pool.cells, sim.world.ice_in(p)), (1, Some(Block::Ice)));
+        let i = sim.world.chunks.streams.at(p).unwrap() as usize;
+        let mut flow = sim.world.take_flow();
+        let stream = &mut flow.streams.all[i];
+        (stream.ice, stream.water) = (Some(p.y + 1), 0.5);
+        sim.world.show(stream, &mut flow.pools[i]);
+        assert_eq!((stream.cells, sim.world.ice_in(p)), (1, Some(Block::Ice)));
     }
 
     #[test]
@@ -1654,7 +1573,9 @@ mod tests {
             (0..9).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
             (0..9).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Water));
             tick(&mut sim);
-            let water = |sim: &Sim| sim.world.flow.pool_at(p).map_or(0.0, |i| sim.world.flow.pools[i as usize].water);
+            let water = |sim: &Sim| {
+                sim.world.chunks.streams.at(p).map_or(0.0, |i| sim.world.chunks.streams.all[i as usize].water)
+            };
             let before = water(&sim);
             (0..2).for_each(|y| sim.world.set_soaked(p + IVec3::Y * y, block, None));
             tick(&mut sim);
@@ -1686,7 +1607,7 @@ mod tests {
                 sim.world.set(p + IVec3::Y * 3, Block::Water);
             }
             tick(&mut sim);
-            sim.world.flow.pool_at(p).map_or(0.0, |i| sim.world.flow.pools[i as usize].water)
+            sim.world.chunks.streams.at(p).map_or(0.0, |i| sim.world.chunks.streams.all[i as usize].water)
         };
         let (none, once, thrice) = (pours(0), pours(1), pours(3));
         assert!(once > none + 0.5 && (once - thrice).abs() < 0.05, "{none}, {once}, {thrice}");
