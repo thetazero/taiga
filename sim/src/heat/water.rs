@@ -487,6 +487,29 @@ mod tests {
     }
 
     #[test]
+    fn ice_in_the_cell_under_the_surface_goes_on_getting_thicker_once_it_was_away() {
+        for moves in [true, false] {
+            let (mut sim, p) = pit();
+            for p in [p, p + IVec3::X] {
+                let i = sim.world.flow.pool_at(p).unwrap();
+                sim.world.flow.pools[i as usize].water = 1.3;
+                // As in a river that nothing was poured into.
+                sim.world.set_fill(p - IVec3::Y, None);
+            }
+            flow(&mut sim);
+            freeze_to(&mut sim, 0.1);
+            flow(&mut sim);
+            assert!(sim.world.ice_in(p - IVec3::Y).is_some());
+            reload(&mut sim);
+            if moves {
+                flow(&mut sim);
+            }
+            freeze_to(&mut sim, 0.75);
+            assert_eq!(sim.world.water_in(p).ice, 0.75, "{moves}");
+        }
+    }
+
+    #[test]
     fn ice_mined_or_broken_where_nothing_moves_counts_once_it_does() {
         for (mines, taken) in [(true, 0.75), (false, 0.0)] {
             let (mut sim, p) = pit();

@@ -1588,6 +1588,11 @@ impl World {
             for y in (top + 1..pool.floor + pool.cells).rev() {
                 self.dry(at(y));
             }
+            // There was more on top of the ice's cell when that froze.
+            if cells > 0 && pool.ice == Some(top) && !self.has_fill(at(top)) {
+                let stood = (pool.froze_at - top as f32) * 16.0;
+                self.set_fill(at(top), Some(stood.round().clamp(1.0, 16.0) as u8));
+            }
             pool.cells = cells;
             pool.fill = 0;
         }
