@@ -52,7 +52,6 @@ pub mod fishing;
 mod flaps;
 pub mod flowers;
 pub mod food;
-mod footing;
 pub mod forage;
 pub mod forge_doors;
 mod geese;
@@ -60,7 +59,6 @@ mod giants;
 pub mod grass;
 pub mod hands;
 pub mod hardcore;
-pub mod heading;
 pub mod hearing;
 pub mod heat;
 mod herding;
@@ -90,7 +88,6 @@ pub(crate) mod net;
 mod newcomers;
 pub mod news;
 pub mod opening;
-mod overland;
 mod pace;
 mod paths;
 pub mod plants;
@@ -225,8 +222,8 @@ pub use taiga_matter::food::CHEST_HOLDS;
 pub use taiga_matter::{
     Berry, Block, Bush, CANDLE, CLOTHES, COALS, Chunk, ChunkPos, Cure, DAY, EggOf, FADES, FLAT_SIDES, FUR_CLOTHES,
     Flat, Group, Item, LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Metal, Need, Noodles, Piece,
-    Point, RECIPES, Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash, item,
-    latitude, meat, metal, noise, places, point, pots, ranks, torus, wood,
+    Point, RECIPES, Recipe, Sown, TALLOW_CANDLE, TORCH, Tool, Vessel, WOOL_CLOTHES, block, charcoal, chunk, hash,
+    heading, item, latitude, meat, metal, noise, places, point, pots, ranks, torus, wood,
 };
 
 use crate::damage::Damage;
