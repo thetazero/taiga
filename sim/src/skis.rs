@@ -2,6 +2,7 @@
 //! block that they come down makes them faster, and each that they get up slower. How they're drawn, and what they see, goes
 //! along a plane through the steps around them.
 
+use crate::load::CARRIES;
 use crate::player::GRAVITY;
 use crate::sound::Sound;
 use crate::{Block, Player, Point, Sim, TICK, World};
@@ -42,8 +43,8 @@ const FASTEST: f32 = 30.0;
 /// From how fast on those who crouch only make themselves small.
 const TUCKS: f32 = 3.0;
 /// The load with which skis start to drag in the snow, and that with which they don't glide at all.
-const STARTS_TO_DRAG: f32 = 10.0;
-const ALL_DRAG: f32 = 32.0;
+const STARTS_TO_DRAG: f32 = 10.0 * CARRIES;
+const ALL_DRAG: f32 = 32.0 * CARRIES;
 /// How fast they go then, next to someone with such a load on foot.
 pub(crate) const TRUDGES: f32 = 0.75;
 /// How fast the ground other than snow slows them, in blocks per second squared, and how much of their speed is left on it.
@@ -293,10 +294,10 @@ mod tests {
             "{speeds:?}"
         );
         let tucked = after(Skier { tucks: true, ..skier(NORTH) }, NORTH * 5.0, 0.5, 20.0).length();
-        let loaded = after(Skier { load: 60.0, ..skier(NORTH) }, Vec2::ZERO, 0.5, 20.0).length();
+        let loaded = after(Skier { load: 60.0 * CARRIES, ..skier(NORTH) }, Vec2::ZERO, 0.5, 20.0).length();
         assert!(tucked > speeds[2] + 2.0 && loaded > speeds[2] + 2.0, "{tucked} {loaded}");
         // Up is slow, and slower with a load.
-        let climbs = |load| after(Skier { load, ..skier(NORTH) }, Vec2::ZERO, -1.0, 5.0).length();
+        let climbs = |load| after(Skier { load: load * CARRIES, ..skier(NORTH) }, Vec2::ZERO, -1.0, 5.0).length();
         assert!(climbs(0.0) < 3.0 && 0.0 < climbs(60.0) && climbs(60.0) < climbs(0.0), "{}", climbs(0.0));
     }
 
@@ -423,7 +424,7 @@ mod tests {
         }
         let start = Player::at(Vec3::new(0.5, made::GROUND as f32 + 1.0, 12.5));
         let gets = |world: &World, start: &Player, skis: bool, load: f32| {
-            let mut player = Player { skis, load, on_ground: true, ..start.clone() };
+            let mut player = Player { skis, load: load * CARRIES, on_ground: true, ..start.clone() };
             (0..150).for_each(|_| player.tick(world, &Input { walk: Vec2::Y, ..Input::default() }));
             ((start.pos - player.pos).z, player.pos.y)
         };
