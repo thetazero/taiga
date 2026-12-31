@@ -13,7 +13,7 @@ use crate::hash::HashSet;
 use crate::jobs::Job;
 use crate::places::PlaceSet;
 use crate::plants::{self, Growth, Needs};
-use crate::{Block, ChunkPos, DAY, Sim, TICK_RATE, World};
+use crate::{Block, ChunkPos, DAY, Setting, Sim, TICK_RATE, World};
 use glam::IVec3;
 pub use taiga_matter::crops::*;
 
@@ -225,7 +225,7 @@ impl Sim {
     pub(crate) fn till(&mut self, ground: IVec3) {
         let p = ground + IVec3::Y;
         if let Some(above) = self.world.at(p).filter(|b| b.is_tall_grass()) {
-            self.break_block(p, above);
+            self.turn().break_block(p, above);
         }
         if let Some(tilled) = self.world.at(ground).and_then(Block::tilled) {
             self.world.set(ground, tilled);
@@ -256,7 +256,9 @@ impl Sim {
         self.world.set(ground, soil.fertilized(true));
         true
     }
+}
 
+impl Setting {
     /// A ripe crop was harvested here, which uses up the bone in the soil.
     pub(crate) fn use_up_bone(&mut self, crop: IVec3) {
         let ground = crop - IVec3::Y;
@@ -264,7 +266,9 @@ impl Sim {
             self.world.set(ground, soil.fertilized(false));
         }
     }
+}
 
+impl Sim {
     /// A crop begins to grow here.
     fn grow_crop(&mut self, p: IVec3, sown: Sown) {
         self.world.set(p, sown.stage(0));

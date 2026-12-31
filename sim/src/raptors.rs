@@ -5,7 +5,7 @@ use crate::birds::Flight;
 use crate::generate::Tree;
 use crate::noise::Random;
 use crate::senses::Creature;
-use crate::{Flat, Point, Sim, Sound, TICK, World};
+use crate::{Flat, Point, Setting, Sound, TICK, Turn, World};
 use glam::{Vec2, Vec3};
 
 /// How high a tree is that's old, in blocks.
@@ -63,11 +63,11 @@ impl World {
     }
 }
 
-impl Sim {
+impl Turn<'_> {
     /// The nearest prey that a bird of prey notices and gets straight at, unless a player is close to it.
     fn quarry(&self, bird: &mut Animal, prey: &[Creature]) -> Option<(usize, Point)> {
         let from = bird.middle();
-        let players = self.positions_up();
+        let players = self.entities.me.positions_up();
         let is_shunned = |at: Point| players.iter().any(|p| p.distance(at) <= SHUNS_PLAYER);
         let game: Vec<_> = prey.iter().filter(|p| bird.has_room_for(p) && !is_shunned(p.seen_at)).collect();
         // Or it would wait for what's behind a wall or under the ground.
@@ -102,7 +102,9 @@ impl Sim {
         }
         strikes.then_some(i)
     }
+}
 
+impl Setting {
     /// The way to prey, if a bird of prey gets to it. Otherwise it leaves it alone for a while.
     fn swoop(&self, bird: &mut Animal, prey: Point) -> Option<Flight> {
         // Over it, as it may be on the ground.

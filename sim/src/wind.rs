@@ -197,7 +197,7 @@ impl Sim {
         let mut noises = Vec::new();
         for (&p, door) in &mut moved.doors {
             let push = if door.exposed { self.push(p, blowing(p)) } else { Vec3::ZERO };
-            if let Some(hit) = door.tick(&self.world, p, push, self.someone_overlaps(p)) {
+            if let Some(hit) = door.tick(&self.world, p, push, self.entities.me.someone_overlaps(p)) {
                 let loud = (hit / LOUD).sqrt().min(1.0);
                 noises.push((Sound::Knock, p.as_vec3() + Vec3::new(0.5, 1.0, 0.5), loud));
             }

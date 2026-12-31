@@ -45,7 +45,7 @@ impl Sim {
     pub(crate) fn drop_broken(&mut self) {
         for (p, block) in std::mem::take(&mut self.world.broken) {
             // More combs than it looks like.
-            let combs = if block.is_hive() { self.break_hive(p) } else { None };
+            let combs = if block.is_hive() { self.turn().break_hive(p) } else { None };
             if block.is_small_bed() {
                 self.lose_eggs(p);
             }
@@ -55,7 +55,7 @@ impl Sim {
             let given = combs.map_or_else(|| all_drops(block, p, self.ticks), |combs| out_of_combs(combs).into());
             let given = self.with_its_eggs(p, block, given);
             for (item, count) in given {
-                self.drop_item(item, Batch { rot: 0.0, count }, p.as_vec3() + 0.5);
+                self.turn().drop_item(item, Batch { rot: 0.0, count }, p.as_vec3() + 0.5);
             }
         }
     }

@@ -5,7 +5,7 @@ use crate::food::{Batch, Stored};
 use crate::hands::REACH;
 use crate::shape::Part;
 use crate::torches::{Placed, is_wet};
-use crate::{Block, Item, Point, Sim, Sound, TICK, Vessel};
+use crate::{Block, Item, Point, Setting, Sim, Sound, TICK, Turn, Vessel};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_matter::tables::*;
@@ -125,7 +125,9 @@ impl Sim {
             block => block.is_some_and(Block::has_slots),
         }
     }
+}
 
+impl Setting {
     /// Have the table be one that gives light, or not, as the candles on it do.
     fn show_lit(&mut self, p: IVec3) {
         let Some(block) = self.world.at(p).filter(|b| b.has_slots()) else { return };
@@ -135,7 +137,9 @@ impl Sim {
             self.world.set(p, now);
         }
     }
+}
 
+impl Sim {
     /// How far along a ray the first thing on a table or a shelf is, and its slot.
     pub(crate) fn thing_hit(&self, table: IVec3, from: Point, way: Vec3) -> Option<(f32, usize)> {
         let on = self.world.at(table)?;
@@ -232,7 +236,9 @@ impl Sim {
     fn thing(&self, p: IVec3, slot: usize) -> Option<&Thing> {
         self.tables.get(&p)?.0[slot].as_ref()
     }
+}
 
+impl Setting {
     fn remove_thing(&mut self, p: IVec3, slot: usize) -> Option<Thing> {
         let laid = self.tables.get_mut(&p)?;
         let thing = laid.0[slot].take();
@@ -250,7 +256,9 @@ impl Sim {
             self.remove_thing(p, slot);
         }
     }
+}
 
+impl Turn<'_> {
     /// Have all that's on a table or a shelf fall off.
     pub(crate) fn clear_table(&mut self, p: IVec3) {
         let Some(laid) = self.tables.remove(&p) else { return };
@@ -263,7 +271,9 @@ impl Sim {
         }
         self.show_lit(p);
     }
+}
 
+impl Sim {
     /// Candles on tables and shelves burn down, and rain and snow put them out. `look_at_weather` is whether those may do
     /// that now. What has no table or no room anymore falls.
     pub(crate) fn tick_tables(&mut self, look_at_weather: bool) {
@@ -271,7 +281,7 @@ impl Sim {
         for p in self.tables.keys().copied().collect::<Vec<_>>() {
             // Where it isn't loaded, it just burns.
             if self.world.at(p).is_some() && !self.has_room_on(p) {
-                self.clear_table(p);
+                self.turn().clear_table(p);
                 continue;
             }
             let Some(laid) = self.tables.get_mut(&p) else { continue };
@@ -311,7 +321,9 @@ impl Sim {
         }
         self.world.buried(p).saturating_sub((on.spot(slot).y * 8.0) as u8)
     }
+}
 
+impl Setting {
     /// The candles on tables and shelves: the cell that each is in, the middle of its bottom, and the candle.
     pub fn candles_on_tables(&self) -> impl Iterator<Item = (IVec3, Vec3, Placed)> {
         self.tables.iter().flat_map(|(&p, laid)| {

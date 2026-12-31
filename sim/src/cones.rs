@@ -143,7 +143,7 @@ mod tests {
         let leaves = sim.world.at(p).unwrap().without_cones();
         let pick = |sim: &mut Sim| {
             let block = sim.world.at(p).unwrap();
-            sim.gather(p, block).iter().map(|(item, batch)| (*item, batch.count)).collect::<Vec<_>>()
+            sim.turn().gather(p, block).iter().map(|(item, batch)| (*item, batch.count)).collect::<Vec<_>>()
         };
         assert_eq!(pick(&mut sim), [(Item::Cone, 1)]);
         assert_eq!(sim.world.at(p), Some(leaves));

@@ -997,7 +997,7 @@ impl Sim {
         let body = head.body?;
         let corner = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);
         let corner = Vec2::new((corner.x * SIZE) as f32, (corner.z * SIZE) as f32);
-        let players = self.whereabouts();
+        let players = self.entities.me.whereabouts();
         if head.kind.lives_in_caves() {
             return self.place_in_cave_for(head, &body).map(|animal| (animal, head.at));
         }
@@ -1200,7 +1200,7 @@ mod tests {
         for around in [1, 6] {
             let mut sim = crate::made::sim(1, around);
             sim.around.populations.set(GOOD_LAND.clone(), &sim.around.world.chunks);
-            let crowd = sim.whereabouts();
+            let crowd = sim.entities.me.whereabouts();
             sim.around.populations.begin_reading(&sim.around.world, &crowd);
             let goes_on = |sim: &mut Sim| {
                 let shares =

@@ -21,7 +21,7 @@ use crate::heading;
 use crate::paths::{self, Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::senses::Creature;
-use crate::{Block, ChunkPos, Point, Sim, TICK_RATE, World};
+use crate::{Block, ChunkPos, Point, Setting, Sim, TICK_RATE, Turn, World};
 use glam::{IVec3, Vec3};
 
 /// How far off an animal finds a bed, in blocks.
@@ -157,7 +157,9 @@ impl Sim {
             self.bear(&new);
         }
     }
+}
 
+impl Setting {
     /// Whether a tame animal that has a bed would be in it now.
     pub(crate) fn is_bedtime(&self, animal: &Animal) -> bool {
         // In harness, it stays with the sled.
@@ -165,7 +167,9 @@ impl Sim {
         let may = has_bed && animal.pull.is_none() && animal.food > RESTLESS;
         may && (self.is_night() || animal.keeps_in || animal.kind.sleeps(self.hour(), animal.habit))
     }
+}
 
+impl Turn<'_> {
     /// Get to its bed and lie down, if it's time to, and it has one that it gets closer to: how it moves.
     pub(crate) fn come_home(&mut self, animal: &mut Animal, others: &[Creature]) -> Option<Vec3> {
         let bed = animal.bed.filter(|_| self.is_bedtime(animal))?;
@@ -331,7 +335,7 @@ mod tests {
         assert_eq!(sim.world.at(p), Some(Block::SmallBed2));
         assert_eq!(claimed(&mut sim), [Some(p)], "it's still its bed");
         let mut goose = sim.entities.animals[0].clone();
-        sim.tick_tame_goose(&mut goose, &[]);
+        sim.turn().tick_tame_goose(&mut goose, &[]);
         assert!(goose.asleep && goose.in_nest);
         sim.entities.animals = vec![goose];
         sim.ticks = 0;
@@ -409,7 +413,7 @@ mod tests {
         sim.world.set(p, Block::SmallBed);
         let mut hare = tame(Kind::Hare, p);
         (hare.pos, hare.bed, hare.home, hare.keeps_in) = (sim.world.animal_bed(p).1.into(), Some(p), Some(p), true);
-        sim.come_home(&mut hare, &[]);
+        sim.turn().come_home(&mut hare, &[]);
         assert!(hare.asleep);
         assert_eq!(hare.home, None);
     }

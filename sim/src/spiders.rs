@@ -18,7 +18,7 @@ use crate::senses::{Creature, Foe};
 use crate::sound::Material;
 use crate::torus::near;
 use crate::young::Life;
-use crate::{Block, Point, Sim, Sound, TICK, World};
+use crate::{Block, Point, Setting, Sim, Sound, TICK, Turn, World};
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -285,7 +285,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Turn<'_> {
     /// What it does in a tick. `prey` is what it could hunt, and `crowd` is where the others are. Returns which animal it
     /// bit, if it did.
     pub(crate) fn tick_spider(
@@ -376,7 +376,9 @@ impl Sim {
         }
         None
     }
+}
 
+impl Setting {
     /// Notice who mines, fights, or is near, or who hit it from somewhere. Returns whom it knows to be where they are.
     fn feel(&mut self, spider: &mut Animal, players: &[Creature], hit_by: Option<Point>) -> Option<Creature> {
         let from = spider.middle();
@@ -403,13 +405,15 @@ impl Sim {
         }
         prey
     }
+}
 
+impl Turn<'_> {
     /// Bite someone, if they're in reach, or shoot a web at them. Returns whether it stays where it is for that.
     fn attack_from(&mut self, spider: &mut Animal, prey: &Creature) -> bool {
         let Some(id) = prey.as_player() else { return false };
         let from = spider.middle();
-        let Some(body) = self.someone(id).map(|p| p.body()) else { return false };
-        let Some(nearest) = self.someone(id).map(|p| p.nearest(from)) else { return false };
+        let Some(body) = self.entities.me.someone(id).map(|p| p.body()) else { return false };
+        let Some(nearest) = self.entities.me.someone(id).map(|p| p.nearest(from)) else { return false };
         if from.distance(nearest) < REACH && is_clear(&self.world, from, nearest) {
             if spider.until_attack <= 0.0 {
                 spider.until_attack = BITES;
@@ -477,7 +481,9 @@ impl Sim {
             spider.crawl.way.clear();
         }
     }
+}
 
+impl Sim {
     /// Put webs where someone was hit by one, or in an empty cell.
     pub(crate) fn weave(&mut self, cells: impl IntoIterator<Item = IVec3>) {
         for p in cells {

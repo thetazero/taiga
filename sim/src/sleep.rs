@@ -3,7 +3,7 @@
 
 use crate::places::same;
 use crate::ranks::Sorts;
-use crate::{Block, ChunkPos, Input, Player, Point, Sim, TICK, climate};
+use crate::{Block, ChunkPos, Input, Player, Point, Setting, Sim, TICK, climate};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -46,12 +46,14 @@ pub(crate) fn is_bed_head(block: Block) -> bool {
     block.bed().is_some_and(|bed| bed.is_head)
 }
 
-impl Sim {
+impl Setting {
     /// Whether the sun is down.
     pub fn is_night(&self) -> bool {
         climate::is_night(self.time)
     }
+}
 
+impl Sim {
     /// Where the player's eyes are, `t` (0 to 1) of the way from the last tick to this one.
     pub fn eye(&self, t: f32) -> Point {
         match &self.entities.me.sleep {
@@ -140,7 +142,7 @@ impl Sim {
         let way = self.entities.me.player.way();
         let head = foot + way;
         let fits = [foot, head].into_iter().all(|p| {
-            let someone = self.someone_overlaps(p) || self.entities.animal_overlaps(p);
+            let someone = self.entities.me.someone_overlaps(p) || self.entities.animal_overlaps(p);
             self.world.at(p).is_some_and(Block::has_room) && self.world.is_firm(p - IVec3::Y) && !someone
         });
         if fits { vec![(foot, Block::of_bed(false, way)), (head, Block::of_bed(true, way))] } else { Vec::new() }

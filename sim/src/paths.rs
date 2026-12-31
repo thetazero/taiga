@@ -18,7 +18,7 @@ use crate::places::{PlaceSet, Places, same};
 use crate::snow::DEEPEST;
 use crate::torus::{near, off};
 use crate::vitals::SAFE_FALL;
-use crate::{Block, FLAT_SIDES, Flat, Point, Sim, World};
+use crate::{Block, FLAT_SIDES, Flat, Point, Setting, Sim, Turn, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -1216,7 +1216,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Setting {
     /// What's in an animal's way to the cell it goes to next.
     pub(crate) fn obstacle(&self, animal: &Animal, next: IVec3) -> Option<IVec3> {
         let gait = animal.gait();
@@ -1233,7 +1233,9 @@ impl Sim {
         let mut in_the_way = ground.in_the_way(from, (next, height));
         in_the_way.find(|p| ground.work(*p).is_some())
     }
+}
 
+impl Sim {
     /// The nearest by foot of some cells that an animal gets to. If it's too far to tell, it's the nearest one.
     pub(crate) fn nearest_reached(&self, animal: &Animal, goals: &PlaceSet<IVec3>) -> Option<IVec3> {
         let looks = &self.animals.looks;
@@ -1246,13 +1248,17 @@ impl Sim {
         let nearest = || goals.iter().copied().min_by(|a, b| far(a).total_cmp(&far(b)));
         reach.goal.or_else(|| nearest().filter(|_| !reach.knows))
     }
+}
 
+impl Turn<'_> {
     /// Set an animal on its way to a point, or at least closer. Returns whether it can.
     pub(crate) fn gets_to(&self, animal: &mut Animal, aim: Aim, at: Point) -> bool {
         let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);
         self.finds_way(animal, aim, (Through::Nothing, true), goal) == Some(true)
     }
+}
 
+impl Setting {
     /// Set an animal that's wider than a block on its way to the nearest spot that `suits` it, given the cell that its feet are
     /// in there. It only goes where all of it fits.
     pub(crate) fn finds_room(&self, animal: &mut Animal, aim: Aim, suits: impl Fn(IVec3) -> bool) {
@@ -1301,7 +1307,9 @@ impl Sim {
     pub(crate) fn has_to_wait(&self, animal: &Animal) -> bool {
         animal.cant_turn() || self.have_looked_enough()
     }
+}
 
+impl Turn<'_> {
     /// Whom an animal keeps away from on its way to something, or it would go by them and be scared off again and again.
     /// If one is right by its lodge, it gets by them anyway. If one is close to it already, it can still go away from them.
     fn shunned_by(&self, animal: &Animal, aim: Aim, goals: &PlaceSet<IVec3>) -> Vec<(Point, f32)> {
@@ -1311,7 +1319,7 @@ impl Sim {
         }
         let far = animal.kind.keeps_off();
         let is_by_goal = |at: Point| goals.iter().any(|g| center(*g).distance(at) < far);
-        let players = self.those_up().map(|p| p.player.pos);
+        let players = self.entities.me.those_up().map(|p| p.player.pos);
         let shunned = players.filter(|&at| aim != Aim::Home || !is_by_goal(at));
         shunned.map(|at| (at, far.min(at.distance(animal.pos) - 1.0))).collect()
     }
@@ -1422,7 +1430,7 @@ mod tests {
             let gets_there = (0..60 * 60).any(|_| {
                 sim.ticks += 1;
                 sim.animals.looks.set(0);
-                sim.finds_way(&mut animal, Aim::Meal, (Through::Nothing, false), goals);
+                sim.turn().finds_way(&mut animal, Aim::Meal, (Through::Nothing, false), goals);
                 let wanted = animal.walk(&sim.world, 1.2);
                 animal.step(&sim.world, wanted, animal.hops);
                 (animal.pos - center(middle + IVec3::X * 2)).length() < ARRIVES + 0.05
@@ -1507,19 +1515,19 @@ mod tests {
         let mut sim = made::sim(1, 1);
         let mut hare = Animal::at(crate::animals::Kind::Hare, sim.world.prepare(8, 8));
         // Nothing to get to.
-        let mut looks = |sim: &Sim| {
+        let mut looks = |sim: &mut Sim| {
             let mut looked = false;
-            sim.finds_way(&mut hare, Aim::Mother, (Through::Nothing, true), || {
+            sim.turn().finds_way(&mut hare, Aim::Mother, (Through::Nothing, true), || {
                 looked = true;
                 PlaceSet::default()
             });
             looked
         };
-        assert!(looks(&sim) && !looks(&sim));
+        assert!(looks(&mut sim) && !looks(&mut sim));
         sim.ticks += LOOKS_FOR_OTHERS - 1;
-        assert!(!looks(&sim));
+        assert!(!looks(&mut sim));
         sim.ticks += 1 + LOOKS_QUICKLY;
-        assert!(looks(&sim));
+        assert!(looks(&mut sim));
     }
 
     #[test]
@@ -1639,16 +1647,16 @@ mod tests {
             let mut deer = Animal::at(Kind::Deer, center(at));
             deer.run_from(&sim.world, center(at + from), 1.0)
         };
-        let along = way(&sim, middle + IVec3::X, IVec3::X * -5);
+        let along = way(&mut sim, middle + IVec3::X, IVec3::X * -5);
         assert!(along.x < 0.1 && along.length() > 0.9, "{along}");
         // The bank is only so long.
         for z in [-2, 2] {
             wall(&mut sim, middle + IVec3::X, z..=z, 4, Block::Stone);
         }
-        let narrow = way(&sim, middle + IVec3::X, IVec3::X * -5);
+        let narrow = way(&mut sim, middle + IVec3::X, IVec3::X * -5);
         assert!(narrow.x < 0.1 && narrow.length() > 0.9, "{narrow}");
         // From in there, with the danger to the south, land is to the west.
-        let out = way(&sim, middle + IVec3::new(3, -1, 10), IVec3::Z * 5);
+        let out = way(&mut sim, middle + IVec3::new(3, -1, 10), IVec3::Z * 5);
         assert!(out.x < -0.5, "{out}");
     }
 
@@ -1663,10 +1671,10 @@ mod tests {
     }
 
     /// The way that an animal finds, after looking once.
-    fn way(sim: &Sim, animal: &mut Animal, through: Through, goal: IVec3) -> Option<Route> {
+    fn way(sim: &mut Sim, animal: &mut Animal, through: Through, goal: IVec3) -> Option<Route> {
         sim.animals.looks.set(0);
         (animal.route, animal.looked) = (None, Default::default());
-        sim.finds_way(animal, Aim::Meal, (through, false), || PlaceSet::from_iter([goal]));
+        sim.turn().finds_way(animal, Aim::Meal, (through, false), || PlaceSet::from_iter([goal]));
         animal.route.clone()
     }
 
@@ -1683,7 +1691,7 @@ mod tests {
         assert!(hare.could_reach(&sim.world, &PlaceSet::from_iter([goal])));
         // It plans only some of the way at a time.
         let plans = (1..200).find(|_| {
-            let route = way(&sim, &mut hare, Through::Nothing, goal).expect("there's a way");
+            let route = way(&mut sim, &mut hare, Through::Nothing, goal).expect("there's a way");
             assert_eq!(route.goal(), Some(goal));
             hare.pos = center(route.end().unwrap());
             route.end() == Some(goal)
@@ -1700,7 +1708,7 @@ mod tests {
         }
         let goal = middle + IVec3::X * 28;
         let mut hare = Animal::at(Kind::Hare, center(middle - IVec3::X * 28));
-        let mut route = way(&sim, &mut hare, Through::Nothing, goal).expect("there's a way");
+        let mut route = way(&mut sim, &mut hare, Through::Nothing, goal).expect("there's a way");
         assert!(route.ends_partway() && !route.is_through_a_part() && !hare.looks_again(Aim::Meal, sim.ticks));
         hare.pos = center(route.end().unwrap());
         route.at = route.points.len();
@@ -1708,7 +1716,7 @@ mod tests {
         assert!(hare.looks_again(Aim::Meal, sim.ticks));
         sim.animals.looks.set(0);
         let goals = || PlaceSet::from_iter([goal]);
-        assert_eq!(sim.finds_way(&mut hare, Aim::Meal, (Through::Nothing, false), goals), Some(true));
+        assert_eq!(sim.turn().finds_way(&mut hare, Aim::Meal, (Through::Nothing, false), goals), Some(true));
         assert!(hare.is_under_way(Aim::Meal));
     }
 
@@ -1718,14 +1726,14 @@ mod tests {
         wall(&mut sim, middle + IVec3::X * 3, -WIDE..=WIDE - 1, 3, Block::Dirt);
         let goal = middle + IVec3::X * 6;
         let mut wolf = Animal::at(Kind::Wolf, center(middle));
-        let goes_through = |sim: &Sim, wolf: &mut Animal| {
+        let goes_through = |sim: &mut Sim, wolf: &mut Animal| {
             let route = way(sim, wolf, Through::Soft, goal).expect("there's a way");
             route.points.iter().all(|p| p.z.abs() < 10)
         };
-        assert!(!goes_through(&sim, &mut wolf), "it can go around, though that's far");
+        assert!(!goes_through(&mut sim, &mut wolf), "it can go around, though that's far");
         wall(&mut sim, middle + IVec3::X * 3, WIDE..=WIDE, 3, Block::Dirt);
-        assert!(goes_through(&sim, &mut wolf));
-        assert!(way(&sim, &mut wolf, Through::Nothing, goal).is_none());
+        assert!(goes_through(&mut sim, &mut wolf));
+        assert!(way(&mut sim, &mut wolf, Through::Nothing, goal).is_none());
     }
 
     #[test]
@@ -1737,19 +1745,19 @@ mod tests {
         let goal = middle + IVec3::X * 8;
         let mut deer = Animal::at(Kind::Deer, center(middle - IVec3::X * 8));
         let turns = |route: Route| route.points[..route.points.len() - 1].to_vec();
-        let before = way(&sim, &mut deer, Through::Nothing, goal).map(turns);
+        let before = way(&mut sim, &mut deer, Through::Nothing, goal).map(turns);
         for x in (-WIDE..=WIDE).filter(|x| *x != 0) {
             wall(&mut sim, middle + IVec3::X * x, -5..=5, 3, Block::Snow);
         }
         wall(&mut sim, middle, 0..=0, 2, Block::Snow);
         let top = goal + IVec3::Y * 3;
         deer.pos.y += 3.0;
-        assert_eq!(way(&sim, &mut deer, Through::Nothing, top).map(turns), before);
+        assert_eq!(way(&mut sim, &mut deer, Through::Nothing, top).map(turns), before);
         let (mut lowest, mut highest) = (f32::INFINITY, f32::NEG_INFINITY);
         let gets_there = (0..60 * 60).any(|_| {
             sim.ticks += 1;
             sim.animals.looks.set(0);
-            sim.finds_way(&mut deer, Aim::Meal, (Through::Nothing, false), || PlaceSet::from_iter([top]));
+            sim.turn().finds_way(&mut deer, Aim::Meal, (Through::Nothing, false), || PlaceSet::from_iter([top]));
             let wanted = deer.walk(&sim.world, 2.0);
             deer.step(&sim.world, wanted, deer.hops);
             let up = deer.pos.y - middle.y as f32;
@@ -1772,7 +1780,7 @@ mod tests {
             sim.world.put(middle - IVec3::Y, lid);
             sim.animals.looks.set(0);
             (wolf.route, wolf.looked) = (None, Default::default());
-            sim.finds_way(&mut wolf, Aim::Player, (Through::Soft, false), || PlaceSet::from_iter([hole]))
+            sim.turn().finds_way(&mut wolf, Aim::Player, (Through::Soft, false), || PlaceSet::from_iter([hole]))
         };
         let holes = [(Block::Stone, Block::Dirt), (Block::Dirt, Block::Planks), (Block::Stone, Block::Planks)];
         assert_eq!(holes.map(|(ground, lid)| gets_in(ground, lid)), [Some(true), Some(true), Some(false)]);
@@ -1786,7 +1794,7 @@ mod tests {
             let goal = middle + IVec3::new(5, up, 0);
             sim.world.put(goal - IVec3::Y, foot);
             sim.world.put(goal, Block::Crate);
-            let finds = way(&sim, &mut rat, Through::Soft, goal).is_some();
+            let finds = way(&mut sim, &mut rat, Through::Soft, goal).is_some();
             sim.world.put(goal, Block::Air);
             finds
         };
@@ -1829,20 +1837,23 @@ mod tests {
 
     #[test]
     fn a_wild_beaver_at_work_shuns_players() {
-        let sim = made::sim(1, 1);
+        let mut sim = made::sim(1, 1);
         let mut beaver = Animal::at(Kind::Beaver, sim.entities.me.player.pos);
         let here = PlaceSet::from_iter([sim.entities.me.player.pos.floor().as_ivec3()]);
-        let shuns = |beaver: &Animal, aim| !sim.shunned_by(beaver, aim, &here).is_empty();
-        assert!(shuns(&beaver, Aim::Tree) && !shuns(&beaver, Aim::Meal));
-        assert!(!shuns(&beaver, Aim::Home), "it still gets home");
-        assert_eq!(sim.shunned_by(&beaver, Aim::Home, &PlaceSet::default()).len(), 1);
-        let far_at = |away: f32| {
+        let shuns = |sim: &mut Sim, beaver: &Animal, aim| !sim.turn().shunned_by(beaver, aim, &here).is_empty();
+        assert!(shuns(&mut sim, &beaver, Aim::Tree) && !shuns(&mut sim, &beaver, Aim::Meal));
+        assert!(!shuns(&mut sim, &beaver, Aim::Home), "it still gets home");
+        assert_eq!(sim.turn().shunned_by(&beaver, Aim::Home, &PlaceSet::default()).len(), 1);
+        let far_at = |sim: &mut Sim, away: f32| {
             let beaver = Animal::at(Kind::Beaver, sim.entities.me.player.pos + Vec3::X * away);
-            sim.shunned_by(&beaver, Aim::Tree, &here)[0].1
+            sim.turn().shunned_by(&beaver, Aim::Tree, &here)[0].1
         };
-        assert!(far_at(5.0) < 5.0 && far_at(20.0) == Kind::Beaver.keeps_off(), "it can always leave");
+        assert!(
+            far_at(&mut sim, 5.0) < 5.0 && far_at(&mut sim, 20.0) == Kind::Beaver.keeps_off(),
+            "it can always leave"
+        );
         beaver.life.tame = true;
-        assert!(!shuns(&beaver, Aim::Tree));
+        assert!(!shuns(&mut sim, &beaver, Aim::Tree));
     }
 
     #[test]
@@ -1863,7 +1874,7 @@ mod tests {
         (4..8).for_each(|x| wall(&mut sim, middle + IVec3::X * x, -3..=3, 3, Block::Snow));
         let goal = middle + IVec3::X * 5;
         let mut rat = Animal::at(Kind::Rat, center(middle));
-        let route = way(&sim, &mut rat, Through::Soft, goal).expect("it digs");
+        let route = way(&mut sim, &mut rat, Through::Soft, goal).expect("it digs");
         assert_eq!((route.end(), route.goal()), (Some(goal), Some(goal)));
     }
 
@@ -1920,7 +1931,7 @@ mod tests {
             let top = middle + IVec3::new(3, 2, 0);
             let mut animal = Animal::at(kind, center(middle + IVec3::new(-3, 2, 0)));
             (0..60).for_each(|_| animal.step(&sim.world, Vec3::ZERO, false));
-            sim.finds_way(&mut animal, Aim::Player, (Through::Soft, true), || PlaceSet::from_iter([top]));
+            sim.turn().finds_way(&mut animal, Aim::Player, (Through::Soft, true), || PlaceSet::from_iter([top]));
             assert!(animal.is_under_way(Aim::Player));
             let arrives = (0..60 * 10).any(|_| {
                 let wanted = animal.walk(&sim.world, 2.0);
@@ -1947,7 +1958,7 @@ mod tests {
         let gets_there = (0..20 * 60).any(|_| {
             sim.ticks += 1;
             sim.animals.looks.set(0);
-            sim.finds_way(&mut deer, Aim::Meal, (Through::Nothing, false), || PlaceSet::from_iter([goal]));
+            sim.turn().finds_way(&mut deer, Aim::Meal, (Through::Nothing, false), || PlaceSet::from_iter([goal]));
             let wanted = deer.walk(&sim.world, 2.0);
             deer.step(&sim.world, wanted, deer.hops);
             deer.pos.distance(center(goal)) < 0.5

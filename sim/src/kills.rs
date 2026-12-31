@@ -7,7 +7,7 @@ use crate::dragons::FLIES;
 use crate::dragons::{Strike, reach};
 use crate::eating::eat_prey;
 use crate::lairs::Lair;
-use crate::{Point, Sim, Sound, TICK, World, eases};
+use crate::{Point, Setting, Sound, TICK, World, eases};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -119,7 +119,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Setting {
     /// Fetch what it killed, get home with it, and eat it there.
     pub(crate) fn bring_home(&mut self, dragon: &mut Animal, lair: &Lair, mut kill: Kill) {
         dragon.asleep = false;
@@ -145,7 +145,9 @@ impl Sim {
         }
         dragon.kill = Some(kill);
     }
+}
 
+impl Setting {
     /// Have what dragons killed be where they have it, after all animals moved, and let them eat.
     pub(crate) fn tend_kills(&mut self, all: &mut [Animal]) {
         for i in 0..all.len() {
@@ -187,7 +189,7 @@ impl Sim {
                 let (eater, pos) = ((dragon.kind, dragon.life), carcass.pos);
                 let eaten = eat_prey(carcass);
                 // Its young get some too.
-                share_catch(all, (eater.0, &eater.1), eaten, pos);
+                share_catch(all.iter_mut(), (eater.0, &eater.1), eaten, pos);
             }
         }
     }
@@ -196,6 +198,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Sim;
     use crate::animals::Kind;
     use crate::young::Life;
     use crate::{Player, World};

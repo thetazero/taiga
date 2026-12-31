@@ -10,7 +10,7 @@ use crate::animals::{Animal, Kind, RESTLESS};
 use crate::ecology::HEALS;
 use crate::paths;
 use crate::vitals::COMFORTABLE;
-use crate::{DAY, Point, Sim, TICK, TICK_RATE};
+use crate::{DAY, Point, Setting, Sim, TICK, TICK_RATE};
 
 /// By how many degrees it has to be too cold to kill a healthy animal in a day.
 const FREEZES: f32 = 15.0;
@@ -108,7 +108,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Setting {
     /// An animal near players gets weaker where it's too cold for it.
     pub(crate) fn chill_animal(&self, animal: &mut Animal) {
         let is_due = self.ticks.wrapping_add(animal.tag).is_multiple_of(TICK_RATE as u32);
@@ -145,7 +145,9 @@ impl Sim {
             (animal.asleep, animal.is_idle) = (false, false);
         }
     }
+}
 
+impl Sim {
     /// Whether an animal stays in its shelter because of the weather.
     pub(crate) fn is_too_cold_out(&self, kind: Kind, pos: Point) -> bool {
         kind.keeps_in_at(self.weather().outdoors(pos))

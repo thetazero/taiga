@@ -462,7 +462,7 @@ impl Sim {
 
     fn link(&mut self, ends: [(usize, usize); 2], link: Link) {
         ends.into_iter().for_each(|(i, end)| self.entities.sleds[i].links[end] = link);
-        self.block_noise(Sound::Place, ENGINE.block(), self.entities.sleds[ends[0].0].cell());
+        self.around.block_noise(Sound::Place, ENGINE.block(), self.entities.sleds[ends[0].0].cell());
     }
 
     /// Forget about what ends were coupled to that's gone, or not on rails anymore, and about what they were uncoupled from
@@ -632,7 +632,7 @@ impl Sim {
         }
         if self.entities.me.inventory.take(engine, 1) {
             self.entities.sleds[car].motor = Some(Motor::default());
-            self.block_noise(Sound::Place, ENGINE.block(), self.entities.sleds[car].cell());
+            self.around.block_noise(Sound::Place, ENGINE.block(), self.entities.sleds[car].cell());
         }
         true
     }
@@ -647,7 +647,7 @@ impl Sim {
         let Some((item, fuel)) = self.hand_slots().into_iter().find_map(in_hand) else { return false };
         if motor.fuel + fuel <= ENGINE.holds() && self.entities.me.inventory.take(item, 1) {
             self.entities.sleds[car].motor = Some(Motor { fuel: motor.fuel + fuel, ..motor });
-            self.block_noise(Sound::Place, Block::Campfire, self.entities.sleds[car].cell());
+            self.around.block_noise(Sound::Place, Block::Campfire, self.entities.sleds[car].cell());
         }
         true
     }

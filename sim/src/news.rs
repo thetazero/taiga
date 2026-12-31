@@ -38,8 +38,8 @@ use crate::wind::Door;
 use crate::wire::{In, Out};
 use crate::{
     Animal, Block, Boat, Character, Chest, ChunkPos, Drop, Entities, FADES, Hands, Inventory, Land, Line, Noise,
-    OpenChest, Person, Player, Point, Rules, Sim, Sled, Sleep, Surroundings, Theirs, Vitals, Waypoint, World, food,
-    tables, torches, water,
+    OpenChest, Person, Player, Point, Rules, Setting, Sim, Sled, Sleep, Theirs, Vitals, Waypoint, World, food, tables,
+    torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -169,7 +169,7 @@ same! {
 const _: fn(Sim) = |sim| {
     let Entities { me: _, animals: _, sleds: _, boats: _, drops: _, falling_blocks: _, bolts: _, aside: _ } =
         sim.entities;
-    let Surroundings {
+    let Setting {
         // Told in their own ways.
         world: _,
         heat: _,

@@ -10,7 +10,7 @@ use crate::heat::{FIRE_HEAT, Warm};
 use crate::jobs::Job;
 use crate::noise::hash01;
 use crate::paths::{Aim, Through};
-use crate::{Block, FLAT_SIDES, Material, Point, Sim, Sound, TICK, World, eases};
+use crate::{Block, FLAT_SIDES, Material, Point, Setting, Sim, Sound, TICK, Turn, World, eases};
 use glam::{IVec3, Vec3};
 
 /// It appears where it's colder than this outdoors, and melts where it's warmer than the second.
@@ -106,13 +106,17 @@ impl Sim {
         // What's in a burrow is hidden from it.
         self.warm().filter(|w| !w.in_burrow && w.heat > 0.0).map(|w| (middle(w.pos), w.heat)).collect()
     }
+}
 
+impl Setting {
     /// How warm a place feels to a walker.
     fn warmth_for_walker(&self, p: Point) -> f32 {
         let radiation = self.heat.warm_radiation_at(&self.world, p) + self.world.sun_on_body(&self.weather(), p);
         self.temperature(p.floor().as_ivec3()) + radiation
     }
+}
 
+impl Turn<'_> {
     /// It grows or melts, and goes to what's warm.
     pub(crate) fn tick_walker(&mut self, walker: &mut Animal, sources: &[Source]) {
         let (warmth, whole) = (self.warmth_for_walker(walker.middle()), walker.life.health(walker.kind));
@@ -165,7 +169,9 @@ impl Sim {
             walker.turn_to(to);
         }
     }
+}
 
+impl Sim {
     /// Maybe some appear, somewhere around the players.
     pub(crate) fn raise_walkers(&mut self) {
         if self.is_due(Job::Walkers) {
@@ -278,7 +284,7 @@ mod tests {
             for _ in 0..(8.0 / TICK) as u32 {
                 sim.ticks += 1;
                 sim.animals.looks.set(0);
-                sim.tick_walker(&mut walker, &sources);
+                sim.turn().tick_walker(&mut walker, &sources);
             }
             assert_eq!(walker.formed(), 1.0);
             walker.pos.distance(Point::from(fire.as_vec3() + Vec3::new(0.5, 0.0, 0.5)))

@@ -9,7 +9,7 @@ use crate::ecology::HUNGRY;
 use crate::hash::HashMap;
 use crate::paths::Aim;
 use crate::ranks::Sorts;
-use crate::{Flat, Point, Sim};
+use crate::{Flat, Point, Sim, Turn};
 use glam::{Vec2, Vec3};
 
 /// How far from the middle of its herd one grazes: at least this, and so much more the more there are.
@@ -364,7 +364,9 @@ impl Sim {
             regions.move_to(tag, was_there, |spot| spot.distance(danger) > SAFE);
         }
     }
+}
 
+impl Turn<'_> {
     /// Go after its herd, if that's too far off: how it moves.
     pub(crate) fn keep_to_herd(&self, animal: &mut Animal) -> Option<Vec3> {
         if !animal.keeps_to_herd() || animal.pull.is_some() {

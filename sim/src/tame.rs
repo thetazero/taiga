@@ -43,7 +43,7 @@ use crate::sleds::Puller;
 use crate::stats::Stat;
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, Cure, Flat, Item, Meat, Piece, Point, Sim, Sound, TICK, TICK_RATE};
+use crate::{Block, Cure, Flat, Item, Meat, Piece, Point, Setting, Sim, Sound, TICK, TICK_RATE, Turn};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// Someone who holds out something to eat is followed from this near, until this near, and how fast, in blocks. What's big
@@ -277,12 +277,16 @@ impl Sim {
             self.keep_loaded();
         }
     }
+}
 
+impl Setting {
     /// Whether what's around an animal is loaded, as it always is around tame ones.
     pub(crate) fn is_home_loaded(&self, animal: &Animal) -> bool {
         crate::crops::kept_around(animal.pos.floor().as_ivec3()).all(|pos| self.world.chunk(pos).is_some())
     }
+}
 
+impl Turn<'_> {
     /// Go to whoever holds out something to eat, if it's tame, and rather to its owner than others: how it moves.
     pub(crate) fn follow_feeder(&self, animal: &mut Animal, others: &[Creature]) -> Option<Vec3> {
         if !animal.life.tame {
@@ -423,7 +427,9 @@ impl Sim {
         goose.until_flight = 0.0;
         self.tick_prey(goose, threats);
     }
+}
 
+impl Setting {
     /// Lay an egg in its bed, or without one in its nest, which it makes where it is if it has none near, unless that's
     /// full. That takes food.
     fn lay(&mut self, goose: &mut Animal) {
@@ -576,12 +582,12 @@ mod tests {
     fn one_that_got_to_no_meat_goes_to_what_is_thrown_near_it() {
         let (mut sim, mut wolf) = with(Kind::Wolf, 0.4);
         wolf.on_ground = true;
-        assert_eq!(sim.eat_fodder(&mut wolf), None);
+        assert_eq!(sim.turn().eat_fodder(&mut wolf), None);
         assert!(sim.ticks < wolf.no_store_until, "it hunts");
         let batch = Batch { rot: 0.0, count: 1 };
         sim.entities.drops.push(Drop::at(Kind::Wolf.fodder(), batch, wolf.pos + Vec3::X * 4.0));
         sim.ticks += 2 * TICK_RATE as u32;
-        assert!(sim.eat_fodder(&mut wolf).is_some());
+        assert!(sim.turn().eat_fodder(&mut wolf).is_some());
         assert_eq!(wolf.no_store_until, 0);
     }
 
@@ -593,7 +599,7 @@ mod tests {
             let mut stored = Stored::new(Kind::Wolf.fodder());
             stored.pile.add(Batch { rot: 0.0, count: 5 });
             sim.crates.insert(wolf.pos.floor().as_ivec3() + IVec3::X, stored);
-            assert_eq!((wolf.is_young(), sim.eat_fodder(&mut wolf)), (young, Some(Vec3::ZERO)));
+            assert_eq!((wolf.is_young(), sim.turn().eat_fodder(&mut wolf)), (young, Some(Vec3::ZERO)));
         }
     }
 
@@ -716,7 +722,7 @@ mod tests {
 
     #[test]
     fn it_goes_to_its_owner_if_several_hold_out_food_and_to_nobody_without() {
-        let (sim, mut deer) = with(Kind::Deer, 0.9);
+        let (mut sim, mut deer) = with(Kind::Deer, 0.9);
         deer.on_ground = true;
         let [owner, other] = [PlayerId(4), PlayerId(5)];
         let someone = Creature::player(sim.everyone().next().unwrap());
@@ -724,11 +730,11 @@ mod tests {
             |id, x: f32, offers| Creature { who: Who::Player(id), pos: deer.pos + Vec3::X * x, offers, ..someone };
         let hay = Some(Item::Fiber);
         // Which way it goes, if any, with the other one nearer.
-        let goes = |whose, has, others_have| {
+        let mut goes = |whose, has, others_have| {
             let mut deer = deer.clone();
             deer.life.owner = whose;
             let all = [there(owner, 6.0, has), there(other, -4.0, others_have)];
-            sim.follow_feeder(&mut deer, &all).map(|v| v.x.signum())
+            sim.turn().follow_feeder(&mut deer, &all).map(|v| v.x.signum())
         };
         assert_eq!(goes(Some(owner), hay, hay), Some(1.0));
         assert_eq!(goes(Some(owner), None, hay), Some(-1.0), "only the other one has some");
@@ -758,7 +764,7 @@ mod tests {
                 (paths::center(feet), paths::center(feet) + Vec3::new(0.0, up, -3.0));
             high.for_each(|y| sim.world.set(feet + IVec3::new(0, y, -1), block));
             let feeder = Creature { offers: Some(Item::Fiber), ..Creature::player(sim.everyone().next().unwrap()) };
-            sim.follow_feeder(&mut moose, &[feeder]) == Some(Vec3::ZERO)
+            sim.turn().follow_feeder(&mut moose, &[feeder]) == Some(Vec3::ZERO)
         };
         assert!(stops(Block::Air, 0..1, 0.0));
         assert!(!stops(Block::Stone, 0..3, 0.0), "it goes around a wall");
@@ -915,7 +921,7 @@ mod tests {
                 if sim.crates[&p].pile.count() < 60 {
                     break;
                 }
-                sim.eat_fodder(&mut deer);
+                sim.turn().eat_fodder(&mut deer);
             }
             assert_eq!(sim.crates[&p].pile.count() == 59, eats, "{item:?}, {food}");
             assert_eq!(deer.food > food, eats);
@@ -937,7 +943,7 @@ mod tests {
             let mut stored = Stored::new(Item::Fiber);
             stored.pile.add(Batch { rot: 0.0, count: 60 });
             sim.crates.insert(p, stored);
-            let moves = sim.eat_fodder(&mut goose);
+            let moves = sim.turn().eat_fodder(&mut goose);
             assert_eq!(moves.is_some_and(|v| v.x > 0.0), goes, "{food}: {moves:?}");
         }
     }

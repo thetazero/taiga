@@ -106,7 +106,7 @@ impl Sim {
         let (uses, climbed) = uses(self.entities.me.player.climbed, further);
         self.entities.me.player.climbed = climbed;
         if uses > 0 && self.entities.me.inventory.wear_both_hands(uses) {
-            self.make_noise(Sound::Snap, self.entities.me.player.eye(1.0));
+            self.around.make_noise(Sound::Snap, self.entities.me.player.eye(1.0));
         }
     }
 }

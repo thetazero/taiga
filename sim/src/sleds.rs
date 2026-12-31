@@ -892,7 +892,7 @@ impl Sim {
             let rails = self.world.at(cell).filter(|b| b.rails().is_some() && load > holds(b.rail_metal()));
             let Some(rails) = rails else { continue };
             self.block_noise(Sound::Break, rails, cell);
-            self.break_block(cell, rails);
+            self.turn().break_block(cell, rails);
         }
     }
 
@@ -1091,7 +1091,7 @@ impl Sim {
             sled.pos.y += up;
             sled.hold_still();
             sled.bodies().all(|body| body.touched(&self.world.chunks).is_empty())
-                && !self.someone_overlaps(target.front)
+                && !self.entities.me.someone_overlaps(target.front)
         };
         if is_free && self.entities.me.inventory.take(sled.item(), 1) {
             self.block_noise(Sound::Place, Block::Planks, sled.cell());
@@ -1116,14 +1116,14 @@ impl Sim {
             && let Some(free) = self.entities.sleds[i].room()
         {
             if self.entities.me.inventory.take(item, 1) {
-                self.block_noise(Sound::Place, loaded.block(), self.entities.sleds[i].cell());
+                self.around.block_noise(Sound::Place, loaded.block(), self.entities.sleds[i].cell());
                 self.entities.sleds[i].crates[free] = Some(loaded);
             }
             return;
         }
         if pressed && held == Some(Item::Seat) && self.entities.sleds[i].has_room_for_seat() {
             if self.entities.me.inventory.take(Item::Seat, 1) {
-                self.block_noise(Sound::Place, Block::Planks, self.entities.sleds[i].cell());
+                self.around.block_noise(Sound::Place, Block::Planks, self.entities.sleds[i].cell());
                 self.entities.sleds[i].seat = true;
             }
             return;
@@ -1135,7 +1135,7 @@ impl Sim {
             SledPart::Crate(n) if self.entities.sleds[i].crates[n].as_ref().is_some_and(|l| l.chest.is_some()) => {
                 if pressed {
                     self.entities.me.open_chest = Some(OpenChest::On(i, n));
-                    self.block_noise(Sound::Place, Block::Chest, self.entities.sleds[i].cell());
+                    self.around.block_noise(Sound::Place, Block::Chest, self.entities.sleds[i].cell());
                 }
             }
             SledPart::Crate(n) => {
@@ -1182,20 +1182,20 @@ impl Sim {
                         *on -= 1;
                     }
                 });
-                self.drop_item(item, one, from);
+                self.turn().drop_item(item, one, from);
             }
             SledPart::Seat => {
                 if sled.rider.is_some() {
                     return false;
                 }
                 self.entities.sleds[i].seat = false;
-                self.drop_item(Item::Seat, one, from);
+                self.turn().drop_item(Item::Seat, one, from);
             }
             SledPart::Motor => {
                 if sled.rider.is_some() || self.entities.sleds[i].motor.take().is_none() {
                     return false;
                 }
-                self.drop_item(Item::Block(crate::trains::ENGINE.block()), one, from);
+                self.turn().drop_item(Item::Block(crate::trains::ENGINE.block()), one, from);
             }
             SledPart::Crate(n) => {
                 let Some(loaded) = self.entities.sleds[i].crates[n].take() else { return false };
@@ -1220,12 +1220,12 @@ impl Sim {
 
     /// Leave a crate or a chest that was on a sled or in a boat lying there, and what was in it.
     pub(crate) fn spill_loaded(&mut self, loaded: Loaded, from: Point) {
-        self.drop_item(Item::Block(loaded.block()), Batch { rot: 0.0, count: 1 }, from);
+        self.turn().drop_item(Item::Block(loaded.block()), Batch { rot: 0.0, count: 1 }, from);
         if let Some(stored) = loaded.stored {
-            self.spill_stored(stored, from);
+            self.turn().spill_stored(stored, from);
         }
         if let Some(chest) = loaded.chest {
-            self.spill_items(*chest, from);
+            self.turn().spill_items(*chest, from);
         }
     }
 }

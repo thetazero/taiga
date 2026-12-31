@@ -8,7 +8,7 @@ use crate::places::PlaceSet;
 use crate::sleds::SledPart;
 use crate::stats::Stat;
 use crate::torus::off;
-use crate::{Block, Inventory, Item, Metal, Point, Sim, Weather, World};
+use crate::{Block, Boat, Inventory, Item, Metal, Point, Setting, Sim, Sled, Turn, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_matter::food::*;
@@ -177,7 +177,7 @@ impl Sim {
             drop.spoil(world.temperature(&weather, drop.pos.floor().as_ivec3()), dt);
         }
         for (item, batch, at) in spilled {
-            self.drop_item(item, batch, at + Vec3::Y);
+            self.turn().drop_item(item, batch, at + Vec3::Y);
         }
     }
 
@@ -195,20 +195,30 @@ impl Sim {
         };
         self.pots = places.iter().filter_map(after).collect();
     }
+}
 
-    fn stored_in(&self, holder: Holder) -> Option<&Stored> {
+impl Setting {
+    fn stored_in<'a>(&'a self, sleds: &'a [Sled], boats: &'a [Boat], holder: Holder) -> Option<&'a Stored> {
         match holder {
             Holder::Block(p) => self.crates.get(&p),
-            Holder::Sled(i, n) => self.entities.sleds.get(i)?.crates[n].as_ref()?.stored.as_ref(),
-            Holder::Boat(i, s, n) => self.entities.boats.get(i)?.loaded(s, n)?.stored.as_ref(),
+            Holder::Sled(i, n) => sleds.get(i)?.crates[n].as_ref()?.stored.as_ref(),
+            Holder::Boat(i, s, n) => boats.get(i)?.loaded(s, n)?.stored.as_ref(),
         }
+    }
+}
+
+impl Sim {
+    fn stored_in(&self, holder: Holder) -> Option<&Stored> {
+        self.around.stored_in(&self.entities.sleds, &self.entities.boats, holder)
     }
 
     /// How much is in there.
     pub(crate) fn count_in(&self, holder: Holder) -> u32 {
         self.stored_in(holder).map_or(0, |s| s.pile.count())
     }
+}
 
+impl Turn<'_> {
     /// Take everything out, to put it back with `put_stored`.
     fn take_all(&mut self, holder: Holder) -> Option<Stored> {
         match holder {
@@ -244,13 +254,15 @@ impl Sim {
             }
         }
     }
+}
 
+impl Sim {
     /// Put what's in hand in a crate, a cast, a retort or a mill, or on a rack. Returns whether it's for that, even if it's full.
     pub(crate) fn store(&mut self, holder: Holder) -> bool {
         // Sleds and boats have crates.
         let block = if let Holder::Block(p) = holder { self.world.at(p).map(Block::in_spruce) } else { None };
         let is_driven = matches!(holder, Holder::Block(p) if self.world.driven_from(p).is_some());
-        let mut stored = self.take_all(holder);
+        let mut stored = self.turn().take_all(holder);
         let weight = |stored: &Option<Stored>| stored.as_ref().map_or(0.0, Stored::weight);
         let before = weight(&stored);
         let is_for_it = self.entities.me.inventory.store(&mut stored, block, is_driven);
@@ -260,7 +272,7 @@ impl Sim {
             *water = pots::with(*water, before, weight(&stored) - before);
         }
         if let Some(stored) = stored {
-            self.put_stored(holder, stored);
+            self.turn().put_stored(holder, stored);
         }
         is_for_it
     }
@@ -290,13 +302,17 @@ impl Sim {
             block => block.is_some_and(Block::holds_things),
         }
     }
+}
 
+impl Setting {
     /// Some food in a crate or on a rack that rats can get at.
     pub(crate) fn stored_feeds_rats(&self, p: IVec3) -> Option<Item> {
         let food = self.crates.get(&p).map(|s| s.item).filter(|item| item.keeps().is_some())?;
         (!self.world.at(p).is_some_and(Block::is_sturdy_store)).then_some(food)
     }
+}
 
+impl Turn<'_> {
     /// What's in a crate or on a rack, or some food in a chest on a sled: what `lose_stored` removes a piece of.
     pub(crate) fn held_in(&self, holder: Holder) -> Option<Item> {
         if let Holder::Sled(i, n) = holder
@@ -304,7 +320,7 @@ impl Sim {
         {
             return chest.food();
         }
-        Some(self.stored_in(holder)?.item)
+        Some(self.around.stored_in(self.entities.sleds, self.entities.boats, holder)?.item)
     }
 
     /// Remove a piece of what's in a crate or on a rack, the oldest.
@@ -319,7 +335,9 @@ impl Sim {
             self.put_stored(holder, stored);
         }
     }
+}
 
+impl Sim {
     /// Take this much out of a crate, a cast, a retort or a mill, or off a rack, and all that's gone bad, but nothing molten.
     /// Tools are taken one by one. Returns whether there was any, and room for it.
     pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
@@ -329,7 +347,7 @@ impl Sim {
         {
             return false;
         }
-        let Some(mut stored) = self.take_all(holder) else { return false };
+        let Some(mut stored) = self.turn().take_all(holder) else { return false };
         let count = if stored.item.is_single() { 1 } else { count };
         // The bad food is the oldest, so it comes out first.
         let taken = stored.pile.take(stored.pile.rotten().saturating_add(count));
@@ -337,16 +355,19 @@ impl Sim {
         let smelted = stored.smelted.min(taken.iter().map(|batch| batch.count).sum());
         stored.smelted -= smelted;
         self.entities.me.stats.add_of(Stat::Smelted, item.name(), smelted.into());
-        self.put_stored(holder, stored);
+        self.turn().put_stored(holder, stored);
         for batch in taken {
             let becomes = if item.keeps().is_some() && batch.rot >= 1.0 { item.gone_bad() } else { item };
             if !self.entities.me.inventory.pick_up(becomes, batch, worn) {
-                self.drop_worn(item, batch, worn, self.entities.me.player.pos + Vec3::Y * 0.5);
+                let at = self.entities.me.player.pos + Vec3::Y * 0.5;
+                self.turn().drop_worn(item, batch, worn, at);
             }
         }
         true
     }
+}
 
+impl Turn<'_> {
     /// Have all that's in a crate or a chest, or on a rack, a table or a shelf, fall out of it.
     pub(crate) fn spill(&mut self, p: IVec3) {
         if let Some(stored) = self.crates.remove(&p) {

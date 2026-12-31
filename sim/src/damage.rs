@@ -2,7 +2,8 @@
 //! `Harm`. None of them has a rule of its own for whom it can hurt. Only cold and hunger work differently for each kind.
 
 use crate::animals::{
-    Animal, Biter, KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_MOOSE, KILLED_BY_OWL, KILLED_BY_WOLVES, Kind, is_clear,
+    Animal, Biter, KILLED_BY_BEAR, KILLED_BY_EAGLE, KILLED_BY_MOOSE, KILLED_BY_OWL, KILLED_BY_WOLVES, Kind, catch,
+    feed, is_clear,
 };
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::chat::{animal_died, called, with_killer};
@@ -14,7 +15,7 @@ use crate::spiders::KILLED_BY_SPIDER;
 use crate::stats::{PLAYER, Stat};
 use crate::tally::Why;
 use crate::vitals::{self, AGED, BURNED, FELL, FROZE, STARVED};
-use crate::{Inventory, Point, Sim, TICK, TICK_RATE};
+use crate::{Inventory, Players, Point, Setting, Sim, TICK, TICK_RATE, Turn};
 use glam::Vec3;
 
 /// What `KILLED_BY_PLAYER` starts with, in place of what they're called.
@@ -214,25 +215,46 @@ impl Sim {
         self.victim_in_reach()?.as_animal()
     }
 
-    /// Hurt someone, if they're still alive. While animals are ticked, that only works for players.
+    /// Hurt someone, if they're still alive.
     pub(crate) fn harm(&mut self, victim: Victim, harm: Harm) {
-        match victim {
-            Victim::Animal(i) => {
-                let mut all = std::mem::take(&mut self.entities.animals);
-                if !all[i].is_dead() {
-                    self.wound(&mut all[i], &harm);
-                    if let By::Animal(biter) = harm.by {
-                        self.feed_on(&mut all, i, biter);
-                    }
-                }
-                self.entities.animals = all;
-            }
-            Victim::Player(id) => {
-                self.as_player(id, |sim| sim.harm_player(&harm));
-            }
-        }
+        self.turn().hit(None, victim, &harm);
+    }
+}
+
+impl Turn<'_> {
+    /// Hurt someone, if they're still alive. What that does to them is up to them.
+    pub(crate) fn harm(&mut self, victim: Victim, harm: Harm) {
+        self.hit(None, victim, &harm);
     }
 
+    /// The same for what an animal does in its own turn.
+    pub(crate) fn strike(&mut self, biter: &mut Animal, victim: Victim, harm: Harm) {
+        self.hit(Some(biter), victim, &harm);
+    }
+
+    fn hit(&mut self, biter: Option<&mut Animal>, victim: Victim, harm: &Harm) {
+        let i = match victim {
+            Victim::Animal(i) => i,
+            Victim::Player(id) => {
+                self.as_player(id, |turn| turn.harm_player(harm));
+                return;
+            }
+        };
+        let is_later = self.entities.animals.is_later(i);
+        let Some(animal) = self.entities.animals.get_mut(i).filter(|a| !a.is_dead()) else { return };
+        let before = animal.fear;
+        self.around.wound(self.entities.me, animal, harm);
+        if let By::Animal(by) = &harm.by {
+            let caught = catch(animal, by.kind);
+            if is_later {
+                animal.put_off_scare(before, self.around.ticks);
+            }
+            feed(biter.into_iter().chain(self.entities.animals.iter_mut()), by, caught);
+        }
+    }
+}
+
+impl Turn<'_> {
     fn harm_player(&mut self, harm: &Harm) {
         if self.entities.me.player.is_dead() {
             return;
@@ -246,9 +268,11 @@ impl Sim {
         if let By::Player(id) = harm.by
             && id != self.entities.me.id
         {
-            self.entities.me.killer = self.someone(id).map(|p| called(p.character).into());
+            self.entities.me.killer = self.entities.me.someone(id).map(|p| called(p.character).into());
             if self.entities.me.player.is_dead() {
-                self.as_player(id, |sim| sim.entities.me.stats.add_of(Stat::Killed, PLAYER, 1.0));
+                if let Some(by) = self.entities.me.get_mut(id) {
+                    by.stats.add_of(Stat::Killed, PLAYER, 1.0);
+                }
             }
         }
         self.entities.me.player.velocity += harm.push;
@@ -256,11 +280,13 @@ impl Sim {
             By::Animal(biter) => biter.sound(),
             _ => Sound::Strike,
         };
-        self.make_noise(sound, self.entities.me.player.pos + Vec3::Y);
+        self.around.make_noise(sound, self.entities.me.player.pos + Vec3::Y);
     }
+}
 
+impl Setting {
     /// Hurt an animal that's alive.
-    pub(crate) fn wound(&mut self, animal: &mut Animal, harm: &Harm) {
+    pub(crate) fn wound(&mut self, players: &mut Players, animal: &mut Animal, harm: &Harm) {
         animal.health -= harm.amount;
         let was_kept = animal.life.is_kept();
         if let Some(from) = harm.from {
@@ -269,10 +295,12 @@ impl Sim {
         }
         if animal.is_dead() {
             if let By::Player(id) = harm.by {
-                self.as_player(id, |sim| sim.entities.me.stats.add_of(Stat::Killed, animal.kind.name(), 1.0));
+                if let Some(by) = players.get_mut(id) {
+                    by.stats.add_of(Stat::Killed, animal.kind.name(), 1.0);
+                }
             }
             let killer = match harm.by {
-                By::Player(id) => self.someone(id).map(|p| called(p.character).into()),
+                By::Player(id) => players.someone(id).map(|p| called(p.character).into()),
                 _ => None,
             };
             animal.died_of = Some((harm.by.death(None), killer));
@@ -292,7 +320,9 @@ impl Sim {
         sound.into_iter().for_each(|sound| self.make_noise(sound, at));
         self.cry_out(animal.kind, at);
     }
+}
 
+impl Setting {
     /// Count an animal that just died, and have everyone told, if it was tame. Of one that a player killed, only if it has a
     /// name: many are kept to be eaten.
     pub(crate) fn note_death(&mut self, animal: &Animal, why: Why) {
@@ -304,13 +334,15 @@ impl Sim {
             (_, Some((death, killer))) => (*death, killer.as_deref()),
             _ => return,
         };
-        let name = self.around.names.get(&animal.life.id).map(String::as_str);
+        let name = self.names.get(&animal.life.id).map(String::as_str);
         let is_told = if death == KILLED_BY_PLAYER { name.is_some() } else { true };
         if animal.life.tame && is_told {
-            self.around.to_say.push(animal_died(name, animal.kind, death, killer));
+            self.to_say.push(animal_died(name, animal.kind, death, killer));
         }
     }
+}
 
+impl Turn<'_> {
     /// Hurt an animal by where it is: by fire, smoke, what its head is in, or the ground that it fell onto. Players have the
     /// same in `live` and `land`.
     pub(crate) fn endanger(&mut self, animal: &mut Animal) {
@@ -319,7 +351,7 @@ impl Sim {
             return;
         }
         if fell > 0.0 {
-            self.wound(animal, &Harm::accident(Damage::Pure, fell, FELL, None));
+            self.around.wound(self.entities.me, animal, &Harm::accident(Damage::Pure, fell, FELL, None));
         }
         // Going over what's around each of them takes long, so that's only once a second.
         if !self.ticks.wrapping_add(animal.tag()).is_multiple_of(TICK_RATE as u32) || !self.is_home_loaded(animal) {
@@ -330,16 +362,24 @@ impl Sim {
         for (rate, death) in vitals::dangers(fire.is_some(), animal.is_smothered(&self.world), smoke) {
             if !animal.is_dead() {
                 let from = fire.filter(|_| death == BURNED).map(|p| Point::from(p.as_vec3() + 0.5));
-                self.wound(animal, &Harm::accident(Damage::Pure, rate * TICK_RATE as f32 * TICK, death, from));
+                self.around.wound(
+                    self.entities.me,
+                    animal,
+                    &Harm::accident(Damage::Pure, rate * TICK_RATE as f32 * TICK, death, from),
+                );
             }
         }
     }
+}
 
+impl Sim {
     /// What the player is told that they died of, if they're dead.
     pub fn died_of(&self) -> Option<String> {
         Some(with_killer(self.entities.me.death?, self.entities.me.killer.as_deref()))
     }
+}
 
+impl Turn<'_> {
     /// Take some of the player's health, before armor. If that's too much for them, `by` is what they died of. Nothing
     /// else may take any.
     pub(crate) fn damage_player(&mut self, damage: Damage, amount: f32, by: &'static str) {
@@ -349,7 +389,7 @@ impl Sim {
         }
         let (hurts, broke) = damage.get_through(amount, &mut self.entities.me.inventory);
         if broke {
-            self.make_noise(Sound::Snap, self.entities.me.player.pos + glam::Vec3::Y);
+            self.around.make_noise(Sound::Snap, self.entities.me.player.pos + glam::Vec3::Y);
         }
         self.entities.me.player.health = (self.entities.me.player.health - hurts).max(0.0);
         (self.entities.me.hurt_by, self.entities.me.killer) = (by, None);
@@ -410,15 +450,16 @@ mod tests {
     fn everyone_is_told_once_what_a_tame_animal_died_of() {
         let bear = |sim: &mut Sim, deer: &mut Animal| {
             let bear = Biter::of(&Animal::at(Kind::Bear, deer.pos), 1000.0);
-            sim.wound(deer, &Harm::bite(bear, Vec3::ZERO));
+            sim.around.wound(&mut sim.entities.me, deer, &Harm::bite(bear, Vec3::ZERO));
         };
         let falls = |sim: &mut Sim, deer: &mut Animal| {
-            sim.wound(deer, &Harm::accident(Damage::Pure, 1000.0, FELL, None));
+            sim.around.wound(&mut sim.entities.me, deer, &Harm::accident(Damage::Pure, 1000.0, FELL, None));
         };
         // As in `ecology`.
         let starves = |_: &mut Sim, deer: &mut Animal| (deer.food, deer.health) = (0.0, 0.0);
         let player = |sim: &mut Sim, deer: &mut Animal| {
-            sim.wound(deer, &Harm::weapon(1000.0, sim.entities.me.id, deer.pos, Vec3::X));
+            let by = sim.entities.me.id;
+            sim.around.wound(&mut sim.entities.me, deer, &Harm::weapon(1000.0, by, deer.pos, Vec3::X));
         };
         assert_eq!(told(true, "", bear), ["A bear killed a tame deer."]);
         assert_eq!(told(true, "Bella", falls), ["Bella fell to their death."]);

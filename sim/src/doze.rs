@@ -66,7 +66,7 @@ impl Sim {
     /// After what's done with all animals, and before each does something.
     pub(crate) fn settle_animals(&mut self) {
         if !self.entities.are_aside() && self.all_sleep() && jobs::need_all_animals(self.ticks) {
-            let sleepers = self.whereabouts();
+            let sleepers = self.entities.me.whereabouts();
             self.entities.settle_down(&sleepers, self.around.time);
             self.entities.put_aside();
         }

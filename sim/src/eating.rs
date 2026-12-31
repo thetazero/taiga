@@ -14,7 +14,7 @@ use crate::lodges::{GNAWED, Lodge};
 use crate::populations::Populations;
 use crate::regions::Regions;
 use crate::regions::bank::BRANCHES_FEED;
-use crate::{Block, Flat, Inventory, Item, Sim, World};
+use crate::{Block, Flat, Inventory, Item, Setting, Turn, World};
 use glam::IVec3;
 
 /// How many kcal something ate.
@@ -136,12 +136,14 @@ impl World {
     }
 }
 
-impl Sim {
+impl Setting {
     /// Eat a comb out of a nest of bees or a beehive.
     pub(crate) fn eat_comb(&mut self, p: IVec3) -> Mouthful {
         Mouthful(self.take_comb(p) as f32 * Item::Honey.feeds())
     }
+}
 
+impl Turn<'_> {
     /// Eat from a piece of food, which is then gone if it's `used_up`.
     pub(crate) fn eat_piece(&mut self, larder: Larder, used_up: bool) -> Mouthful {
         let Some(item) = self.piece_in(larder) else { return Mouthful::NOTHING };
@@ -240,12 +242,12 @@ mod tests {
         stored.pile.add(batch);
         sim.crates.insert(p, stored);
         sim.entities.drops.clear();
-        sim.drop_item(item, batch, Vec3::ZERO);
+        sim.turn().drop_item(item, batch, Vec3::ZERO);
         for larder in [Larder::Lying(0), Larder::Stored(Holder::Block(p))] {
-            assert_eq!(sim.eat_piece(larder, false), Mouthful(item.feeds()), "a small one leaves it there");
-            assert_eq!(twice(|| sim.eat_piece(larder, true)), Mouthful(item.feeds()), "{larder:?}");
+            assert_eq!(sim.turn().eat_piece(larder, false), Mouthful(item.feeds()), "a small one leaves it there");
+            assert_eq!(twice(|| sim.turn().eat_piece(larder, true)), Mouthful(item.feeds()), "{larder:?}");
         }
-        assert_eq!([Larder::Chest(p), Larder::Table(p)].map(|l| sim.eat_piece(l, true)), [Mouthful::NOTHING; 2]);
+        assert_eq!([Larder::Chest(p), Larder::Table(p)].map(|l| sim.turn().eat_piece(l, true)), [Mouthful::NOTHING; 2]);
         sim.entities.me.inventory.add(item, 1);
         assert_eq!(twice(|| eat_from_hand(&mut sim.entities.me.inventory, item)), Mouthful(item.feeds()));
     }

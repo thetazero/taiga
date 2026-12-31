@@ -5,7 +5,7 @@
 //! Which way it faces and what's left of its fuel is in `Sim::engines`, by the block with the axle.
 
 use crate::block::EngineSize;
-use crate::{Block, Item, Sim, Sound, TICK};
+use crate::{Block, Item, Setting, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
@@ -45,7 +45,7 @@ pub(crate) fn beats(from: f32, to: f32) -> bool {
     beat(from) != beat(to)
 }
 
-impl Sim {
+impl Setting {
     /// The engine that a cell is part of: where its axle is, and how big it is.
     pub fn engine_at(&self, p: IVec3) -> Option<(IVec3, EngineSize)> {
         let block = self.world.at(p)?;
@@ -63,24 +63,30 @@ impl Sim {
             size.rest(way).any(|rest| rest == d).then_some((p - d, size))
         })
     }
+}
 
+impl Sim {
     /// Put one somewhere, whatever's there.
     pub fn put_engine(&mut self, p: IVec3, size: EngineSize, engine: Engine) {
         self.world.set(p, size.block());
         size.rest(engine.way).for_each(|d| self.world.set(p + d, Block::EnginePart));
         self.engines.insert(p, engine);
     }
+}
 
+impl Setting {
     /// Take away all of one but the block with the axle.
     pub(crate) fn take_apart(&mut self, p: IVec3, size: EngineSize) {
         let Some(engine) = self.engines.remove(&p) else { return };
         for rest in size.rest(engine.way).map(|d| p + d) {
             if self.world.at(rest) == Some(Block::EnginePart) {
-                self.around.world.set(rest, self.around.world.left_without(rest));
+                self.world.set(rest, self.world.left_without(rest));
             }
         }
     }
+}
 
+impl Sim {
     /// Put a piece of fuel in, if there's room for it. Returns whether there was.
     pub(crate) fn stoke(&mut self, p: IVec3, item: Item) -> bool {
         let Some(fuel) = item.engine_fuel() else { return false };

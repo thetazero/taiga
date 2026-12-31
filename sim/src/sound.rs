@@ -6,7 +6,7 @@ use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::players::PlayerId;
 use crate::songs::Song;
-use crate::{Block, Item, Point, Sim, TICK, World};
+use crate::{Block, Item, Point, Setting, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -279,7 +279,7 @@ impl World {
     }
 }
 
-impl Sim {
+impl Setting {
     pub(crate) fn make_noise(&mut self, sound: Sound, at: impl Into<Point>) {
         let at = at.into();
         self.make_noise_as_loud(sound, at, 1.0);
@@ -293,22 +293,28 @@ impl Sim {
     pub(crate) fn audible(&self) -> impl Iterator<Item = &Noise> {
         self.late_noises.iter().chain(&self.noises)
     }
+}
 
+impl Sim {
     /// Use a tool or weapon, which may be the last time.
     pub(crate) fn wear_tool(&mut self, tool: Item, uses: u32) {
         let before = self.entities.me.inventory.count(tool);
         self.entities.me.inventory.wear(tool, uses);
         if self.entities.me.inventory.count(tool) < before {
-            self.make_noise(Sound::Snap, self.entities.me.player.eye(1.0));
+            self.around.make_noise(Sound::Snap, self.entities.me.player.eye(1.0));
         }
     }
+}
 
+impl Setting {
     pub(crate) fn block_noise(&mut self, sound: impl Fn(Material) -> Sound, block: Block, p: IVec3) {
         if let Some(material) = Material::of(block) {
             self.make_noise(sound(material), p.as_vec3() + 0.5);
         }
     }
+}
 
+impl Sim {
     /// After the player has moved.
     pub(crate) fn hear_steps(&mut self) {
         let (falling, running) = (self.entities.me.falling, self.entities.me.player.runs(&self.entities.me.doing));

@@ -100,7 +100,7 @@ impl Sim {
             // It has been going bad since it died.
             let mut batch = Batch { rot: 0.0, count };
             batch.spoil(item, temperature, animal.dead_for);
-            self.drop_item(item, batch, at + Vec3::Y * 0.2);
+            self.turn().drop_item(item, batch, at + Vec3::Y * 0.2);
         }
     }
 }

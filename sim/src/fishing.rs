@@ -7,7 +7,7 @@ use crate::heading;
 use crate::players::{Person, PlayerId};
 use crate::species::Food;
 use crate::stats::Stat;
-use crate::{CHEST_FROM, Entity, Inventory, Item, ON_CURSOR, Point, Sim, Sound, TICK, World, is_entity};
+use crate::{CHEST_FROM, Entity, Inventory, Item, ON_CURSOR, Point, Sim, Sound, TICK, Turn, World, is_entity};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -312,13 +312,17 @@ impl Sim {
         self.entities.me.hands.swing = Some(0.0);
         self.make_noise(Sound::Throw, eye);
     }
+}
 
+impl Turn<'_> {
     /// Have a fish that isn't scared go for the player's bait, or bite. Returns which way it swims then.
     pub(crate) fn tempt(&mut self, fish: &mut Animal, middle: Point) -> Option<Vec3> {
         let id = self.entities.me.id;
         self.entities.me.line.as_mut()?.tempt(&self.around.world, id, fish, middle)
     }
+}
 
+impl Sim {
     /// Pull out the line, with the fish that's biting, if one is.
     pub(crate) fn pull_line(&mut self) {
         let Person { id, line, stats, .. } = &mut *self.entities.me;
@@ -351,13 +355,17 @@ impl Sim {
             self.wear_tool(Item::FishingRod, 1);
         }
     }
+}
 
+impl Turn<'_> {
     /// Whether it's a fish on a line that's being pulled in.
     pub(crate) fn hangs(&self, animal: &Animal) -> bool {
-        let who = animal.bites.and_then(|id| self.someone(id));
+        let who = animal.bites.and_then(|id| self.entities.me.someone(id));
         who.and_then(|who| who.line).is_some_and(|line| line.caught)
     }
+}
 
+impl Sim {
     pub(crate) fn tick_fishing(&mut self) {
         let eye = self.entities.me.player.eye(1.0);
         let holds_rod = self.entities.me.inventory.held() == Some(Item::FishingRod) && self.entities.me.sleep.is_none();

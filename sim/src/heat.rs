@@ -48,7 +48,7 @@ use crate::hash::HashMap;
 use crate::places::{PlaceSet, Places};
 use crate::snow::Past;
 use crate::torus::off;
-use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
+use crate::{BODY, Block, ChunkPos, Point, Setting, Sim, Weather, World};
 use blocks::{Blocks, SWEEP, Section, is_noticeable};
 use flames::{Flame, Hits, radiates};
 use glam::IVec3;
@@ -570,13 +570,17 @@ impl Sim {
             full.go_on(&self.around.world, &weather);
         }
     }
+}
 
+impl Setting {
     /// How warm it feels in a place, to any animal, if it's dry there.
     pub fn feels(&self, body: impl Into<Point>) -> f32 {
         let body = body.into();
         self.temperature(body.floor().as_ivec3()) + self.heat.feels_warmer(&self.world, &self.weather(), body)
     }
+}
 
+impl Sim {
     /// For a block that was just placed, or fell there. It's cold, or else digging out and placing blocks would warm a
     /// room for free.
     pub(crate) fn chill(&mut self, p: IVec3) {

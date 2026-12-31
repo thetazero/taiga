@@ -37,7 +37,7 @@ impl Sim {
         let mut then =
             if self.past.0.len() > MOST as usize { self.past.0.pop_front() } else { None }.unwrap_or_default();
         then.animals.clear();
-        let crowd = self.whereabouts();
+        let crowd = self.entities.me.whereabouts();
         let near = self.entities.animals.iter().filter(|a| a.tag != 0 && crowd.distance(a.pos.xz()) < NEAR);
         then.animals.extend(near.map(|a| (a.tag, a.pos)));
         // Not where the dead lie: they may start again elsewhere.

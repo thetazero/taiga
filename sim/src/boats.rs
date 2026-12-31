@@ -1164,7 +1164,7 @@ impl Sim {
     /// It went under: whoever and whatever is in it comes out.
     fn spill_boat(&mut self, i: usize) {
         for (id, _) in self.entities.boats[i].rowers.clone() {
-            self.make_noise(Sound::Break(Material::Water), self.entities.boats[i].pos);
+            self.around.make_noise(Sound::Break(Material::Water), self.entities.boats[i].pos);
             self.as_player(id, Self::leave_seat);
         }
         for s in 0..self.entities.boats[i].len() {
@@ -1478,7 +1478,7 @@ impl Sim {
         let from = boat.place(Vec3::new(0.0, 0.5, boat.along(s)));
         match part {
             BoatPart::Fitting(s, n) => match self.entities.boats[i].sections[s].room[n].take() {
-                Some(Fitting::Seat) => self.drop_item(Item::Seat, Batch { rot: 0.0, count: 1 }, from),
+                Some(Fitting::Seat) => self.turn().drop_item(Item::Seat, Batch { rot: 0.0, count: 1 }, from),
                 Some(Fitting::Crate(loaded)) => self.spill_loaded(loaded, from),
                 None => return false,
             },
@@ -1493,7 +1493,7 @@ impl Sim {
                     Item::Ribs => boat.sections[s].width -= count as usize,
                     _ => boat.sections[s].hull = None,
                 }
-                self.drop_item(item, Batch { rot: 0.0, count }, from);
+                self.turn().drop_item(item, Batch { rot: 0.0, count }, from);
             }
         }
         self.block_noise(Sound::Break, Block::Planks, from.floor().as_ivec3());

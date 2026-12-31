@@ -13,7 +13,7 @@ use crate::climate::{YEAR, daylight, hour, season};
 use crate::noise::Random;
 use crate::noise::{hash01, noise_over, place_hash, smoothstep};
 use crate::senses::{Creature, WALK_NOISE};
-use crate::{DAY, Material, Point, Season, Sim, Sound, TICK};
+use crate::{DAY, Material, Point, Season, Setting, Sound, TICK};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -231,20 +231,20 @@ impl Singer {
     }
 }
 
-impl Sim {
+impl Setting {
     /// From a tree, if it's time to.
     pub(crate) fn sing(&mut self, bird: &mut Animal, aloft: bool) {
         bird.until_voice -= bird.since_it_decided();
         if bird.until_voice > 0.0 {
             return;
         }
-        let voices = &mut self.around.animals.voices;
+        let voices = &mut self.animals.voices;
         bird.until_voice = voices.between(TRIES.0, TRIES.1);
         if !aloft || bird.singer.quiet > 0.0 || bird.is_young() {
             return;
         }
         // Not into another's song, above all of its own kind.
-        let mut sung = self.around.animals.sung.iter().filter(|s| s.at.distance(bird.pos) < HEARS);
+        let mut sung = self.animals.sung.iter().filter(|s| s.at.distance(bird.pos) < HEARS);
         if let Some(other) = sung.find(|s| s.song.kind == bird.kind || voices.next() < WAITS) {
             bird.until_voice = other.left + voices.between(0.3, 1.5);
             return;
@@ -320,7 +320,9 @@ impl Sim {
             self.animals.warnings.push(Warning::Scold(eye));
         }
     }
+}
 
+impl Setting {
     /// What songbirds make of what they heard in this tick.
     pub(crate) fn hear_songs(&mut self, all: &mut [Animal]) {
         let mut sung = std::mem::take(&mut self.animals.sung);

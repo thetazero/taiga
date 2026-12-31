@@ -7,7 +7,7 @@ use crate::noise::hash01;
 use crate::player::HEIGHT;
 use crate::players::{Person, PlayerId};
 use crate::water::FULL;
-use crate::{Block, Entity, ON_CURSOR, Player, Point, Sim, TICK, World, is_entity};
+use crate::{Block, Entity, ON_CURSOR, Player, Point, Sim, TICK, Turn, World, is_entity};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -197,7 +197,7 @@ impl Drop {
     }
 }
 
-impl Sim {
+impl Turn<'_> {
     /// One of what's lying there is gone.
     pub(crate) fn lose_drop(&mut self, i: usize) {
         self.entities.drops[i].batch.count -= 1;
@@ -211,26 +211,28 @@ impl Sim {
         let from = from.into();
         self.drop_worn(item, batch, 0, from);
     }
+}
 
+impl Sim {
     /// Drop all that the player carries where they are.
     pub(crate) fn drop_inventory(&mut self) {
         let mut carried = std::mem::take(&mut self.entities.me.inventory);
         carried.douse_torches();
         let from = self.entities.me.player.pos + Vec3::Y * 0.5;
         for (item, batch) in carried.take_spilled() {
-            self.drop_item(item, batch, from);
+            self.turn().drop_item(item, batch, from);
         }
         for (item, batch) in carried.take_all_bait() {
-            self.drop_item(item, batch, from);
+            self.turn().drop_item(item, batch, from);
         }
         let slots = carried.slots().iter().copied().zip(*carried.worn()).collect::<Vec<_>>();
         for (item, count, worn) in slots.into_iter().filter_map(|(slot, worn)| slot.map(|s| (s.0, s.1, worn))) {
             if item.keeps().is_some() {
                 for batch in carried.take_food(item, count) {
-                    self.drop_item(item, batch, from);
+                    self.turn().drop_item(item, batch, from);
                 }
             } else {
-                self.drop_worn(item, Batch { rot: 0.0, count }, worn, from);
+                self.turn().drop_worn(item, Batch { rot: 0.0, count }, worn, from);
             }
         }
     }
@@ -261,7 +263,7 @@ impl Sim {
         // It goes out.
         let item = item.put_out();
         for batch in batches {
-            self.drop_worn(item, batch, worn, from);
+            self.turn().drop_worn(item, batch, worn, from);
         }
     }
 
@@ -270,7 +272,9 @@ impl Sim {
         self.entities.me.inventory.clear_cursor();
         self.drop_slot(ON_CURSOR, u32::MAX, self.entities.me.player.pos + Vec3::Y * 0.5);
     }
+}
 
+impl Turn<'_> {
     /// Have items come out of a point in the world, of tools and torches that may have been used. Of several, one has.
     pub(crate) fn drop_worn(&mut self, item: Item, batch: Batch, worn: u32, from: impl Into<Point>) {
         let from = from.into();
@@ -292,11 +296,14 @@ impl Sim {
         drop.velocity = aside * 0.8 + Vec3::Y * 2.0;
         self.entities.drops.push(drop);
     }
+}
 
+impl Sim {
     pub(crate) fn tick_drops(&mut self) {
         self.each(|sim| {
             for (item, batch) in sim.entities.me.inventory.take_spilled() {
-                sim.drop_item(item, batch, sim.entities.me.player.pos + Vec3::Y * 0.5);
+                let at = sim.entities.me.player.pos + Vec3::Y * 0.5;
+                sim.turn().drop_item(item, batch, at);
             }
         });
         self.tick_flying();

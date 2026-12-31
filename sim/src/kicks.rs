@@ -8,7 +8,7 @@ use crate::dragons::{Attack, Strike, damage, reach};
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::senses::Creature;
-use crate::{Sim, TICK};
+use crate::{TICK, Turn};
 use glam::{Mat3, Vec3};
 
 /// How close whoever hurts it has to be for it to kick back, in blocks. A spear in hand reaches 4.
@@ -56,7 +56,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Turn<'_> {
     /// Whom a moose is out to kick now, of some that may have hurt it. Of wolves, that's the
     /// nearest that it gets at, whichever bit it.
     pub(crate) fn to_kick(&self, moose: &mut Animal, others: &[Creature]) -> Option<Creature> {
@@ -74,14 +74,14 @@ impl Sim {
 
     fn gets_at_to_kick(&self, moose: &Animal, foe: &Creature) -> bool {
         let from = moose.middle();
-        let at = foe.as_player().and_then(|id| self.someone(id)).map_or(foe.seen_at, |p| p.nearest(from));
+        let at = foe.as_player().and_then(|id| self.entities.me.someone(id)).map_or(foe.seen_at, |p| p.nearest(from));
         from.distance(at) < reach(Strike::Kick, 1.0) && bites_through(&self.world, from, at)
     }
 
-    /// Kick someone, if they're in reach, and it's ready to.
-    pub(crate) fn kick(&mut self, moose: &mut Animal, foe: &Creature) -> Option<(Victim, Harm)> {
+    /// Kick someone, if they're in reach, and it's ready to. Returns whether it did.
+    pub(crate) fn kick(&mut self, moose: &mut Animal, foe: &Creature) -> bool {
         if moose.until_attack > 0.0 || !self.gets_at_to_kick(moose, foe) {
-            return None;
+            return false;
         }
         let way = (foe.pos - moose.pos).with_y(0.0).normalize_or_zero();
         // As seen from it, whose front is at -z, so that it goes on with the same leg as it turns.
@@ -92,14 +92,15 @@ impl Sim {
         if foe.kind != Some(Kind::Wolf) {
             moose.foe = None;
         }
-        Some((Victim::of(foe), kick))
+        self.strike(moose, Victim::of(foe), kick);
+        true
     }
 
     /// A moose that's out to kick someone does nothing else.
-    pub(crate) fn tick_kicks(&mut self, moose: &mut Animal, foe: &Creature) -> Option<(Victim, Harm)> {
+    pub(crate) fn tick_kicks(&mut self, moose: &mut Animal, foe: &Creature) {
         (moose.asleep, moose.is_idle, moose.skipped, moose.doing) = (false, false, 0, None);
         let kicked = self.kick(moose, foe);
-        let wanted = if kicked.is_some() || foe.kind == Some(Kind::Wolf) {
+        let wanted = if kicked || foe.kind == Some(Kind::Wolf) {
             // Not while it kicks.
             if moose.attack.is_none() {
                 moose.turn_to((foe.pos - moose.pos).with_y(0.0));
@@ -109,7 +110,6 @@ impl Sim {
             self.charge(moose, foe)
         };
         moose.step(&self.world, wanted, moose.hops);
-        kicked
     }
 
     /// Go up to someone: how it moves. It gives up on them if it can't get there.
@@ -130,6 +130,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Sim;
     use crate::{Input, made};
 
     /// A moose on flat ground, calm and awake, with the player this far from it.
@@ -157,11 +158,9 @@ mod tests {
     fn kicks(sim: &mut Sim) -> Option<Victim> {
         let mut others: Vec<_> = sim.those_up().map(Creature::player).collect();
         others.extend(sim.entities.animals.iter().enumerate().skip(1).map(|(i, a)| Creature::animal(i, a)));
-        let mut moose = sim.entities.animals[0].clone();
-        let foe = sim.to_kick(&mut moose, &others);
-        let kicked = foe.and_then(|foe| sim.kick(&mut moose, &foe));
-        sim.entities.animals[0] = moose;
-        kicked.map(|k| k.0)
+        let (moose, mut turn) = sim.turn_of(0);
+        let foe = turn.to_kick(moose, &others)?;
+        turn.kick(moose, &foe).then(|| Victim::of(&foe))
     }
 
     #[test]

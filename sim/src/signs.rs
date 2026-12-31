@@ -158,7 +158,7 @@ mod tests {
         sim.act(&Action::Write(p, "Away".into()));
         assert_eq!(sim.signs.get(&p).map(String::as_str), Some("Home"));
         // Without what it stands on, it falls.
-        sim.break_block(p - IVec3::Y, Block::Stone);
+        sim.turn().break_block(p - IVec3::Y, Block::Stone);
         sim.tick_signs();
         assert!(sim.world.at(p) == Some(Block::Air) && sim.signs.is_empty());
     }
@@ -172,7 +172,7 @@ mod tests {
         assert!(sim.world.has_water(p));
         sim.tick_signs();
         assert_eq!(sim.signs.len(), 1);
-        sim.break_block(p - IVec3::Y, Block::Stone);
+        sim.turn().break_block(p - IVec3::Y, Block::Stone);
         sim.drop_broken();
         assert_eq!(sim.world.at(p), Some(Block::Water));
         let signs = sim.entities.drops.iter().filter(|drop| drop.item == Item::Block(Block::LarchSign));

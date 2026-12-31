@@ -8,7 +8,7 @@ use crate::noise::Random;
 use crate::paths::Aim;
 use crate::players::PlayerId;
 use crate::senses::{Creature, Who};
-use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};
+use crate::{Block, Flat, Land, Point, Setting, Sound, TICK, Turn, World, eases};
 use glam::{IVec3, Vec3};
 use taiga_chunks::lookup::Lookup;
 pub(crate) use taiga_chunks::terrain::DEPTH;
@@ -279,7 +279,7 @@ pub(crate) fn hunts_fish(animal: &Animal) -> bool {
     animal.kind.swims() && !animal.asleep && !animal.is_young() && hunts()
 }
 
-impl Sim {
+impl Turn<'_> {
     /// `others` is what fish there are, `hunters` is those of them that `hunts_fish`, and `prey` is what pike hunt. Returns
     /// which of those it bit, if it did.
     pub(crate) fn tick_fish(
@@ -354,9 +354,11 @@ impl Sim {
         fish.asleep = !scared && !hunts && fish.is_tired(self.hour());
 
         // Until the bait is gone, or it's scared.
-        let holds = |id: &PlayerId| self.someone(*id).and_then(|p| p.line).is_some_and(|line| line.bitten.is_some());
+        let holds = |id: &PlayerId| {
+            self.entities.me.someone(*id).and_then(|p| p.line).is_some_and(|line| line.bitten.is_some())
+        };
         fish.bites = fish.bites.filter(|id| !scared && holds(id));
-        let mut lines: Vec<_> = self.everyone().filter(|p| p.line.is_some()).map(|p| p.id).collect();
+        let mut lines: Vec<_> = self.entities.me.everyone().filter(|p| p.line.is_some()).map(|p| p.id).collect();
         lines.retain(|id| !scared && !fish.asleep && fish.bites.is_none_or(|by| by == *id));
         let wanted = lines.into_iter().find_map(|id| self.as_player(id, |sim| sim.tempt(fish, middle)).flatten());
         let water = self.world.water_around(middle, fish.size().1);
@@ -391,7 +393,9 @@ impl Sim {
         }
         None
     }
+}
 
+impl Setting {
     /// Have a fish hear what was loud just now, which is only there for a tick.
     pub(crate) fn startle(&self, fish: &mut Animal) {
         let (middle, hears) = (fish.middle(), fish.hears());
@@ -403,7 +407,9 @@ impl Sim {
             fish.fear = fish.fear.max(STARTLED);
         }
     }
+}
 
+impl Turn<'_> {
     /// What matters the most to a fish now. `bait` is how it would go for some.
     fn fish_does(
         &self,
@@ -436,24 +442,26 @@ impl Sim {
         }
         FishDoes::SwimsOn
     }
+}
 
+impl Setting {
     /// With others of its kind, or away from what it fears. Salmon leap.
     fn swim_on(&mut self, fish: &mut Animal, water: &Water, scared: bool, others: &[Creature]) {
         let Water { middle, lowest, highest, .. } = *water;
-        let world = &self.around.world;
+        let world = &self.world;
         if fish.kind == Kind::Salmon {
             fish.until_leap -= fish.since_it_decided();
             if fish.until_leap <= 0.0 && water.is_open && water.level - middle.y.floor() as i32 <= LEAPS_FROM {
                 // If it can't here, it tries again soon.
                 fish.until_leap = 1.0;
                 if world.can_leap(fish.pos, fish.heading) {
-                    fish.until_leap = self.around.animals.random.between(LEAPS.0, LEAPS.1);
+                    fish.until_leap = self.animals.random.between(LEAPS.0, LEAPS.1);
                     (fish.leap, fish.airborne) = (Some(0.0), 0.0);
                 }
             }
         }
         fish.until_turn -= fish.since_it_decided();
-        let random = &mut self.around.animals.random;
+        let random = &mut self.animals.random;
         if scared && fish.until_turn <= 0.0 {
             let away = middle - fish.flees_from;
             fish.heading = heading::yaw(away) + random.between(-0.4, 0.4);
@@ -596,7 +604,7 @@ mod tests {
         fish.pos.y = surface.y as f32 + 0.3125 - fish.size().1 / 2.0 + 0.02;
         assert!(!sim.world.is_in_water(fish.middle()));
         for _ in 0..60 {
-            sim.tick_fish(&mut fish, &[], &[], &[], &[]);
+            sim.turn().tick_fish(&mut fish, &[], &[], &[], &[]);
         }
         assert!(sim.world.is_in_water(fish.middle()), "{}", fish.pos);
     }
@@ -618,7 +626,7 @@ mod tests {
         let mut pike = Animal::at(Kind::Pike, bed.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         assert!(pike.size().1 == 0.5 && !sim.world.is_in_water(pike.middle()));
         for _ in 0..240 {
-            sim.tick_fish(&mut pike, &[], &[], &[], &[]);
+            sim.turn().tick_fish(&mut pike, &[], &[], &[], &[]);
         }
         assert!(sim.world.is_in_water(pike.middle()), "{}", pike.pos);
     }
@@ -659,7 +667,7 @@ mod tests {
                 (0..thick).for_each(|y| sim.world.freeze(p + IVec3::new(x, -y, z), Block::ThickIce));
             }
             assert!(sim.world.ice_in(p).is_some());
-            sim.tick_fish(&mut fish, &[], &[], &[], &[]);
+            sim.turn().tick_fish(&mut fish, &[], &[], &[], &[]);
             assert!(
                 fish.pos.y < (p.y + 1 - thick) as f32 && sim.world.has_water(fish.pos.floor().as_ivec3()),
                 "{below:?}, {thick}: {}",
@@ -709,7 +717,7 @@ mod tests {
             // It was on its way elsewhere, and doesn't come by as it turns around.
             (fish.heading, fish.until_turn) = (heading::yaw(Vec3::NEG_X), 100.0);
             let gets_there = (0..6 * 60).any(|_| {
-                sim.tick_fish(&mut fish, &[], &[], &[], &[]);
+                sim.turn().tick_fish(&mut fish, &[], &[], &[], &[]);
                 fish.pos.x - 2 > 0.0 && sim.world.is_wet(fish.middle())
             });
             assert!(gets_there && !fish.is_dead(), "{left:?}: {}", fish.pos);

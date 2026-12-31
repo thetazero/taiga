@@ -4,7 +4,7 @@ use crate::fires::Fire;
 use crate::food::{CHEST_HOLDS, temperature};
 use crate::hands::REACH;
 use crate::noise::{Random, place_hash};
-use crate::{Block, Inventory, Item, Point, Sim};
+use crate::{Block, Inventory, Item, Point, Setting, Sim, Turn};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -122,7 +122,9 @@ impl Sim {
         let OpenChest::On(i, n) = open else { return None };
         self.entities.sleds.get_mut(i)?.crates.get_mut(n)?.as_mut()?.chest.as_deref_mut()
     }
+}
 
+impl Setting {
     /// Put what's in a chest that nobody has opened yet into it, if this is one. From then on, it's an iron-bound chest like any
     /// other. It's the same whoever does it, and whenever.
     pub(crate) fn unseal(&mut self, p: IVec3) {
@@ -142,7 +144,9 @@ impl Sim {
             self.chests.insert(p, chest);
         }
     }
+}
 
+impl Sim {
     /// Close the open chest, if it's gone or out of reach.
     pub(crate) fn tick_chest(&mut self) {
         let at = match self.entities.me.open_chest {
@@ -173,10 +177,12 @@ impl Sim {
             block.is_none_or(|b| b.is_chest()) && !chest.is_empty()
         });
         for (p, (item, batch)) in spilled {
-            self.drop_item(item, batch, p.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
+            self.turn().drop_item(item, batch, p.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
         }
     }
+}
 
+impl Setting {
     /// Some food in a chest that rats can get at.
     pub(crate) fn chest_feeds_rats(&self, p: IVec3) -> Option<Item> {
         let food = self.chests.get(&p)?.food()?;
@@ -189,7 +195,9 @@ impl Sim {
         chest.lose_food();
         self.put_chest(p, chest);
     }
+}
 
+impl Turn<'_> {
     /// Have all that's in a chest fall out of it.
     pub(crate) fn spill_chest(&mut self, p: IVec3) {
         self.unseal(p);
@@ -244,7 +252,7 @@ mod tests {
     #[test]
     fn what_is_in_an_old_chest_falls_out_of_it_if_it_breaks() {
         let mut sim = with_an_old_chest();
-        sim.spill(AT);
+        sim.turn().spill(AT);
         assert!(sim.entities.drops.iter().any(|drop| drop.item == Item::WeakPotion));
     }
 }

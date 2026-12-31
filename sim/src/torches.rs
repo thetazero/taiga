@@ -6,7 +6,7 @@ use crate::chunk::HEIGHT;
 use crate::climate::Local;
 use crate::food::Batch;
 use crate::jobs::Job;
-use crate::{Block, Inventory, Item, OFF_HAND, Sim, Sound, TICK, Target, World};
+use crate::{Block, Inventory, Item, OFF_HAND, Sim, Sound, TICK, Target, Turn, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_matter::torches::*;
@@ -109,14 +109,18 @@ impl Sim {
         self.torches.entry(pos).or_insert(Placed { kind: torch.kind, left: torch.kind.lasts() as f32, lit }).lit = lit;
         true
     }
+}
 
+impl Turn<'_> {
     /// The torch that was here falls down, and goes out.
     pub(crate) fn drop_torch(&mut self, pos: IVec3) {
         if let Some(torch) = self.torches.remove(&pos) {
             self.drop_worn(torch.kind.item(false), Batch { rot: 0.0, count: 1 }, torch.uses(), pos.as_vec3() + 0.5);
         }
     }
+}
 
+impl Sim {
     /// Those that the player carries burn down, and water and rain put them out. `look_at_weather` is whether rain may do that now.
     fn tick_carried_torches(&mut self, look_at_weather: bool) {
         let burning = TorchKind::ALL
@@ -154,12 +158,12 @@ impl Sim {
             let Some(block) = self.world.at(p) else { continue };
             let Some(Torch { on, .. }) = block.torch() else {
                 // Something else is there now, such as water.
-                self.drop_torch(p);
+                self.turn().drop_torch(p);
                 continue;
             };
             if !self.world.holds_torch(p, on) {
                 self.around.world.set(p, self.around.world.left_without(p));
-                self.drop_torch(p);
+                self.turn().drop_torch(p);
             } else if torch.lit && look_at_weather {
                 let rained_on = is_wet(&weather.at(p.as_vec3())) && !self.is_covered(p);
                 if rained_on || self.world.buried(p) >= torch.kind.buried() {
@@ -176,11 +180,8 @@ impl Sim {
         if self.entities.me.inventory.has_room_for(Item::BirchBark) {
             self.entities.me.inventory.add(Item::BirchBark, BARK);
         } else {
-            self.drop_item(
-                Item::BirchBark,
-                Batch { rot: 0.0, count: BARK },
-                self.entities.me.player.pos + Vec3::Y * 0.5,
-            );
+            let at = self.entities.me.player.pos + Vec3::Y * 0.5;
+            self.turn().drop_item(Item::BirchBark, Batch { rot: 0.0, count: BARK }, at);
         }
     }
 

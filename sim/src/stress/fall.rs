@@ -148,7 +148,7 @@ impl Sim {
     fn let_fall(&mut self, p: IVec3) {
         let Some(whole) = self.world.at(p).filter(|b| b.holds()) else { return };
         // Gathering cones leaves the leaves that they were on.
-        let cones = if whole.has_cones() { self.gather(p, whole) } else { Vec::new() };
+        let cones = if whole.has_cones() { self.turn().gather(p, whole) } else { Vec::new() };
         let block = whole.without_cones();
         self.crash(block, p);
         if let Some((layers, _)) = block.snow() {
@@ -159,7 +159,7 @@ impl Sim {
         }
         let mut snow = p;
         snow.y = self.world.door_at(p).map_or(p.y, |other| p.y.max(other.y));
-        let mut gives = self.gather(p, block);
+        let mut gives = self.turn().gather(p, block);
         gives.extend(cones);
         // The ice that was around it stays, with the snow on that.
         if !self.world.at(snow).is_some_and(Block::is_ice) {
@@ -221,7 +221,7 @@ impl Sim {
         }
         self.crash(falling.block, p);
         for (item, batch) in falling.gives {
-            self.drop_item(item, batch, p.as_vec3() + 0.5);
+            self.turn().drop_item(item, batch, p.as_vec3() + 0.5);
         }
     }
 }

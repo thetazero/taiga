@@ -369,9 +369,10 @@ mod tests {
         sim.join(other);
         let mut deer = Animal::at(Kind::Deer, sim.entities.me.player.pos);
         let blow = |by, amount| Harm::weapon(amount, by, Point::from(Vec3::ZERO), Vec3::X);
-        sim.wound(&mut deer, &blow(sim.entities.me.id, 1.0));
+        let me = sim.entities.me.id;
+        sim.around.wound(&mut sim.entities.me, &mut deer, &blow(me, 1.0));
         assert_eq!(sim.entities.me.stats.total(Stat::Killed, None), 0.0);
-        sim.wound(&mut deer, &blow(other, 1000.0));
+        sim.around.wound(&mut sim.entities.me, &mut deer, &blow(other, 1000.0));
         assert_eq!(sim.entities.me.stats.total(Stat::Killed, None), 0.0);
         let killed = sim.as_player(other, |sim| sim.entities.me.stats.total(Stat::Killed, Some("deer")));
         assert_eq!(killed, Some(1.0));

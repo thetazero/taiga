@@ -4,7 +4,7 @@
 
 use crate::animals::{Animal, Kind};
 use crate::players::PlayerId;
-use crate::{Item, Point, Sim, Someone};
+use crate::{Item, Point, Setting, Someone};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -215,7 +215,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Setting {
     /// Keep an eye on whom it's angry at. Returns it if it's noticed.
     pub(crate) fn watch_foe(&self, animal: &mut Animal, others: &[Creature]) -> Option<Creature> {
         let mut foe = animal.foe?;

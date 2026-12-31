@@ -10,7 +10,7 @@ use crate::body::{Body, GAP};
 use crate::food::Batch;
 use crate::senses::Mount;
 use crate::sound::Material;
-use crate::{Input, Item, Player, PlayerId, Point, Sim, Sound, TICK, heading, load};
+use crate::{Input, Item, Player, PlayerId, Point, Sim, Sound, TICK, Turn, heading, load};
 use glam::{IVec3, Vec3};
 
 /// How many seconds of breath a second of galloping takes, as it paces itself, and how many come back in one otherwise.
@@ -226,7 +226,9 @@ impl Sim {
         self.entities.me.inventory.add(Item::Saddle, 1);
         self.entities.me.hands.swing = Some(0.0);
     }
+}
 
+impl Turn<'_> {
     /// An animal that died loses its saddle.
     pub(crate) fn shed_saddle(&mut self, animal: &mut Animal) {
         if std::mem::take(&mut animal.life.saddled) {

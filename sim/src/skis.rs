@@ -264,7 +264,7 @@ impl Sim {
         }
         let by = if self.world.is_skied(self.entities.me.player.pos) { 1 } else { DRY_WEARS };
         if self.entities.me.inventory.wear_skis(by) {
-            self.make_noise(Sound::Snap, self.entities.me.player.pos);
+            self.around.make_noise(Sound::Snap, self.entities.me.player.pos);
         }
     }
 }

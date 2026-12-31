@@ -14,7 +14,7 @@ use crate::regions::real::Head;
 use crate::senses::Creature;
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Flat, Point, Sim, Sound, TICK, TICK_RATE, World, heading};
+use crate::{Flat, Point, Sim, Sound, TICK, TICK_RATE, Turn, World, heading};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -447,7 +447,9 @@ impl Sim {
             plans.extend(raft.geese.iter().map(|tag| (*tag, raft.plan())));
         }
     }
+}
 
+impl Turn<'_> {
     pub(crate) fn tick_goose(&mut self, goose: &mut Animal, threats: &[Creature]) {
         if goose.flight.is_some() {
             return goose.fly(&self.world);
@@ -502,13 +504,15 @@ impl Sim {
             }
         }
     }
+}
 
+impl Sim {
     pub(crate) fn tick_flocks(&mut self) {
         if self.animals.spawning && self.is_due(Job::Geese) {
             self.send_off();
             self.pass_geese();
         }
-        let players = self.whereabouts();
+        let players = self.entities.me.whereabouts();
         let mut flocks = std::mem::take(&mut self.animals.flocks);
         for flock in &mut flocks {
             if self.is_due(Job::FlockHeight) {
@@ -611,7 +615,7 @@ impl Sim {
         let at = herd.and_then(|(tag, regions)| regions.herd_spot(tag)).unwrap_or(first.at);
         let was = herd.and_then(|(tag, regions)| regions.herd_from(tag)).unwrap_or(at);
         let back_there = (was - at).normalize_or(Vec2::Y);
-        let player = self.whereabouts().nearest(at).unwrap_or(at);
+        let player = self.entities.me.whereabouts().nearest(at).unwrap_or(at);
         let aside = self.animals.random.between(-60.0, 60.0);
         let from = player + starts(at - player + back_there.perp() * aside, back_there);
         let goal = self.landing_place(at);
@@ -684,7 +688,7 @@ impl Sim {
         if self.is_night() || self.storm() > 0.2 {
             return;
         }
-        let players = self.whereabouts();
+        let players = self.entities.me.whereabouts();
         let random = &mut self.animals.random;
         if random.next() > 1.0 / PASSES {
             return;
@@ -724,7 +728,7 @@ mod tests {
         sim.entities.animals = vec![goose.clone()];
         sim.tick_rafts(&[]);
         sim.entities.animals.clear();
-        sim.tick_goose(goose, &[]);
+        sim.turn().tick_goose(goose, &[]);
     }
 
     /// Let them all be in flocks.

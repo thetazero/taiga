@@ -317,6 +317,54 @@ impl Players {
     fn position(&self, id: PlayerId) -> Option<usize> {
         self.all.iter().position(|p| p.id == id)
     }
+
+    /// Everyone who's here, also those who died and are yet to start again.
+    pub fn everyone(&self) -> impl Iterator<Item = Someone<'_>> {
+        self.all().map(Person::seen)
+    }
+
+    /// Those that animals and the like have to do with.
+    pub(crate) fn those_up(&self) -> impl Iterator<Item = Someone<'_>> {
+        self.everyone().filter(|p| p.is_up)
+    }
+
+    pub fn someone(&self, id: PlayerId) -> Option<Someone<'_>> {
+        self.everyone().find(|p| p.id == id)
+    }
+
+    /// The same for `those_up`.
+    pub(crate) fn positions_up(&self) -> Vec<Point> {
+        self.those_up().map(|p| p.player.pos).collect()
+    }
+
+    /// Where everyone is, along x and z.
+    pub(crate) fn whereabouts(&self) -> Crowd {
+        Crowd(self.everyone().map(|p| p.player.pos.xz()).collect())
+    }
+
+    /// Whether any part of a player is in a cell.
+    pub(crate) fn someone_overlaps(&self, cell: IVec3) -> bool {
+        self.someone_overlaps_under(cell, f32::INFINITY)
+    }
+
+    /// The same, for those whose feet are lower than this. Nothing is left of the dead.
+    pub(crate) fn someone_overlaps_under(&self, cell: IVec3, top: f32) -> bool {
+        self.everyone().any(|p| !p.is_dead && p.player.overlaps(cell) && p.player.stands_at().y < top)
+    }
+
+    pub(crate) fn get_mut(&mut self, id: PlayerId) -> Option<&mut Person> {
+        self.position(id).map(|i| &mut self.all[i])
+    }
+
+    /// Make it the turn of a player. Returns whose it was until then, for `pass_back`. None if they aren't here.
+    pub(crate) fn pass_to(&mut self, id: PlayerId) -> Option<usize> {
+        let i = self.position(id)?;
+        Some(std::mem::replace(&mut self.turn, i))
+    }
+
+    pub(crate) fn pass_back(&mut self, before: usize) {
+        self.turn = before;
+    }
 }
 
 /// What of a player matters to others.
@@ -507,16 +555,16 @@ impl Sim {
 
     /// Everyone who's here, also those who died and are yet to start again.
     pub fn everyone(&self) -> impl Iterator<Item = Someone<'_>> {
-        self.entities.me.all().map(Person::seen)
+        self.entities.me.everyone()
     }
 
     /// Those that animals and the like have to do with.
     pub(crate) fn those_up(&self) -> impl Iterator<Item = Someone<'_>> {
-        self.everyone().filter(|p| p.is_up)
+        self.entities.me.those_up()
     }
 
     pub fn someone(&self, id: PlayerId) -> Option<Someone<'_>> {
-        self.everyone().find(|p| p.id == id)
+        self.entities.me.someone(id)
     }
 
     /// Whether nothing solid is between two points.
@@ -565,16 +613,6 @@ impl Sim {
         self.everyone().map(|p| p.player.pos).collect()
     }
 
-    /// The same for `those_up`.
-    pub(crate) fn positions_up(&self) -> Vec<Point> {
-        self.those_up().map(|p| p.player.pos).collect()
-    }
-
-    /// Where everyone is, along x and z.
-    pub(crate) fn whereabouts(&self) -> Crowd {
-        Crowd(self.everyone().map(|p| p.player.pos.xz()).collect())
-    }
-
     /// The chunks that they're in.
     pub(crate) fn centers(&self) -> Vec<ChunkPos> {
         let mut centers: Vec<_> = self.everyone().map(|p| ChunkPos::containing(p.player.pos)).collect();
@@ -582,16 +620,6 @@ impl Sim {
         centers.sort_by_rank(|pos| (pos.x, pos.z));
         centers.dedup();
         centers
-    }
-
-    /// Whether any part of a player is in a cell.
-    pub(crate) fn someone_overlaps(&self, cell: IVec3) -> bool {
-        self.someone_overlaps_under(cell, f32::INFINITY)
-    }
-
-    /// The same, for those whose feet are lower than this. Nothing is left of the dead.
-    pub(crate) fn someone_overlaps_under(&self, cell: IVec3, top: f32) -> bool {
-        self.everyone().any(|p| !p.is_dead && p.player.overlaps(cell) && p.player.stands_at().y < top)
     }
 
     /// Do something for each player, as if it were their turn.
@@ -1174,7 +1202,7 @@ mod tests {
     #[test]
     fn one_dies_and_the_others_go_on() {
         let mut sim = two(3.0);
-        friend(&mut sim, |sim| sim.damage_player(Damage::Pure, 1000.0, vitals::FELL));
+        friend(&mut sim, |sim| sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL));
         ticks(&mut sim, 30);
         assert_eq!(friend(&mut sim, |sim| sim.entities.me.death), Some(vitals::FELL));
         assert!(sim.entities.me.death.is_none() && sim.those_up().count() == 1);
@@ -1191,7 +1219,7 @@ mod tests {
         let mut sim = two(6.0);
         let at = friend(&mut sim, |sim| {
             sim.entities.me.inventory.add(Item::Stick, 3);
-            sim.damage_player(Damage::Pure, 1000.0, vitals::FELL);
+            sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL);
             sim.live(false);
             assert!(sim.entities.me.death.is_some() && sim.entities.me.inventory.count(Item::Stick) == 0);
             sim.entities.me.player.pos
@@ -1279,7 +1307,7 @@ mod tests {
         }
         assert!(sim.entities.me.player.health > 99.0);
         // Once they're dead, it's the other's turn.
-        friend(&mut sim, |sim| sim.damage_player(Damage::Pure, 1000.0, vitals::FROZE));
+        friend(&mut sim, |sim| sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FROZE));
         ticks(&mut sim, 1200);
         assert!(sim.entities.me.player.health < 99.0);
     }
@@ -1429,7 +1457,7 @@ mod tests {
             let mut sim = two(3.0);
             sim.part(FRIEND);
             sim.goes_on = goes_on;
-            sim.damage_player(Damage::Pure, 1000.0, vitals::FELL);
+            sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL);
             ticks(&mut sim, 5);
             let time = sim.time;
             ticks(&mut sim, 5);
@@ -1481,14 +1509,14 @@ mod tests {
             sim.entities.me.player.pos += Vec3::new(0.0, 10.0, 0.0);
         });
         let eye = cell(&mut sim);
-        assert!(!sim.someone_overlaps(eye) && sim.someone_overlaps(body));
+        assert!(!sim.entities.me.someone_overlaps(eye) && sim.entities.me.someone_overlaps(body));
         assert!(!sim.is_occupied(eye, Block::Planks) && sim.is_occupied(body, Block::Planks));
         friend(&mut sim, |sim| {
             sim.entities.me.player.spectate();
-            sim.damage_player(Damage::Pure, 1000.0, vitals::FELL);
+            sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL);
         });
         ticks(&mut sim, 1);
-        assert!(!sim.someone_overlaps(body));
+        assert!(!sim.entities.me.someone_overlaps(body));
     }
 
     #[test]
@@ -1500,7 +1528,7 @@ mod tests {
         (sim.entities.sleds[0].rider, sim.entities.sleds[1].ropes) = (Some(FRIEND), vec![Puller::Player(FRIEND)]);
         friend(&mut sim, |sim| {
             (sim.entities.me.player.seated, sim.entities.me.player.aboard) = (true, true);
-            sim.damage_player(Damage::Pure, 1000.0, vitals::FELL);
+            sim.turn().damage_player(Damage::Pure, 1000.0, vitals::FELL);
             sim.live(false);
             assert!(
                 sim.entities.me.death.is_some() && !sim.entities.me.player.seated && !sim.entities.me.player.aboard

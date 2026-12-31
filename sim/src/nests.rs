@@ -31,7 +31,7 @@ use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::tally::Why;
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Flat, Item, PlayerId, Point, Sim, TICK, World, dragons, tame};
+use crate::{Block, ChunkPos, DAY, Flat, Item, PlayerId, Point, Setting, Sim, TICK, Turn, World, dragons, tame};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// The most eggs in a nest.
@@ -551,7 +551,7 @@ impl Sim {
             return None;
         }
         *may_look = false;
-        let players = self.positions_up();
+        let players = self.entities.me.positions_up();
         let random = &mut self.around.animals.random;
         let place = self.around.world.place_for_nest(nest.kind, nest.pos, others, &players, Keeps::AwayIfItCan, random);
         if let Some(p) = place {
@@ -630,7 +630,9 @@ impl Sim {
         }
         true
     }
+}
 
+impl Setting {
     /// What the eggs in a block here are, if there can be any in it: nests of all birds look the same.
     pub(crate) fn egg_in(&self, p: IVec3, block: Block) -> Option<Item> {
         let nest = self.animals.ecology.nests.iter().find(|n| n.place.is_some_and(|place| same(place, p)));
@@ -646,7 +648,9 @@ impl Sim {
             .for_each(|(item, _)| *item = egg.unwrap_or(*item));
         given
     }
+}
 
+impl Sim {
     /// Take the eggs out of a nest, which stays. Returns how many, and how many feathers were around them: geese pluck
     /// some to keep each warm.
     pub(crate) fn take_eggs(&mut self, p: IVec3) -> (u32, u32) {
@@ -662,7 +666,9 @@ impl Sim {
         self.world.show_nest(p, Some(block.emptied()));
         (eggs.into(), feathers)
     }
+}
 
+impl Setting {
     /// What was in a nest or a bed that broke isn't there any more.
     pub(crate) fn lose_eggs(&mut self, p: IVec3) {
         let is_there = |n: &&mut Nest| n.place.is_some_and(|place| same(place, p));
@@ -697,7 +703,9 @@ impl Sim {
         let sits = random.between(SITS.0, SITS.1);
         self.fly_to(bird, at, sits, false)
     }
+}
 
+impl Turn<'_> {
     /// Let a tame goose walk to its nest and sit there now and then, and at night. It leaves to eat, for who holds out
     /// something, and when it's afraid. Returns whether it's busy with that.
     pub(crate) fn tend_nest(&mut self, goose: &mut Animal, others: &[Creature]) -> bool {
@@ -743,7 +751,9 @@ impl Sim {
         goose.step(&self.world, wanted, goose.hops);
         true
     }
+}
 
+impl Setting {
     /// A chick sits in its nest, if that's still there. Returns whether it does.
     pub(crate) fn stays_in_nest(&self, chick: &mut Animal) -> bool {
         let is_there = |p: IVec3| self.world.is(p, Block::holds_eggs) && middle(p).distance(chick.pos) < IN;
@@ -754,7 +764,9 @@ impl Sim {
         chick.asleep = chick.kind.sleeps(self.hour(), chick.habit);
         true
     }
+}
 
+impl Sim {
     /// Whether it can be told by now if there's a place for a nest around here: all of the land is there, with its snow.
     /// At the edge of what's loaded, that's only once a player comes closer.
     pub(crate) fn knows_nest_sites(&self, kind: Kind, at: Flat) -> bool {
@@ -764,7 +776,7 @@ impl Sim {
     /// Where a chick is that turns up here with its mother: in her nest, or in a new one if she has none here. `None` if
     /// there's no place for that, or a player would see it appear.
     pub(crate) fn nest_for_chick(&mut self, kind: Kind, mother: u32, at: Flat) -> Option<IVec3> {
-        let players = self.positions_up();
+        let players = self.entities.me.positions_up();
         let is_unseen = |p: IVec3| players.iter().all(|player| player.distance(middle(p)) >= TURNS_UP);
         let mut nests = std::mem::take(&mut self.animals.ecology.nests);
         let others: Vec<_> = nests.iter().filter_map(|n| n.place).collect();
@@ -785,13 +797,17 @@ impl Sim {
         self.animals.ecology.nests = nests;
         place
     }
+}
 
+impl Setting {
     /// Where a dragon lives, given somewhere that it gets to from there.
     pub(crate) fn home_of(&self, life: &Life, at: Flat) -> Option<Lair> {
         let lair = self.world.land.lair_near(at, 2.0 * dragons::RANGE)?;
         Some(lair_of_young(&self.animals.ecology.nests, life, lair))
     }
+}
 
+impl Sim {
     /// Where one that just hatched is in its nest, if that's loaded.
     pub(crate) fn in_nest(&self, chick: &Newborn) -> Option<Point> {
         chick.kind.nests()?;
@@ -817,8 +833,11 @@ mod tests {
     fn a_nest_gives_the_eggs_of_its_bird_whichever_way_it_breaks() {
         for (kind, egg) in [(Kind::Jay, EggOf::Jay), (Kind::Chaffinch, EggOf::Songbird), (Kind::Eagle, EggOf::Eagle)] {
             let ways: [fn(&mut Sim, IVec3); 3] = [
-                |sim, p| sim.break_block(p, sim.world.at(p).unwrap()),
-                |sim, p| sim.break_block(p - IVec3::Y, Block::Planks),
+                |sim, p| {
+                    let nest = sim.world.at(p).unwrap();
+                    sim.turn().break_block(p, nest)
+                },
+                |sim, p| sim.turn().break_block(p - IVec3::Y, Block::Planks),
                 |sim, p| {
                     sim.world.set(p, Block::Planks);
                     sim.tick_nests();

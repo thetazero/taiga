@@ -10,7 +10,7 @@ use crate::animals::Animal;
 use crate::heading::{self, angle};
 use crate::riding::{RESTS, TIRES};
 use crate::sleds::{Puller, Sled};
-use crate::{Input, Sim, TICK};
+use crate::{Input, Sim, TICK, Turn};
 use glam::{Quat, Vec3};
 
 /// How strong a player is next to others who pull the same: the measure of it.
@@ -158,7 +158,9 @@ impl Sim {
         };
         team.map(speed).fold(f32::INFINITY, f32::min)
     }
+}
 
+impl Turn<'_> {
     /// How an animal moves to keep up with a sled that others pull too, if that got too far from it.
     pub(crate) fn keeps_up(&self, animal: &Animal) -> Option<Vec3> {
         // Most have none.
@@ -400,9 +402,13 @@ mod tests {
         sim.entities.sleds[0].rider = None;
         sim.entities.me.player.seated = false;
         sim.tick_sleds();
-        assert_eq!(sim.keeps_up(&sim.entities.animals[0]), None);
+        let keeps_up = |sim: &mut Sim| {
+            let (deer, turn) = sim.turn_of(0);
+            turn.keeps_up(deer)
+        };
+        assert_eq!(keeps_up(&mut sim), None);
         sim.entities.animals[0].pos += Vec3::NEG_Z * 1.5;
-        let back = sim.keeps_up(&sim.entities.animals[0]).expect("it's too far off");
+        let back = keeps_up(&mut sim).expect("it's too far off");
         assert!(back.z > 0.0, "{back}");
     }
 }

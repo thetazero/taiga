@@ -383,7 +383,7 @@ impl Sim {
             }
             heat -= LAYER * f32::from(melts);
             if melts == layers {
-                self.gather(top, block);
+                self.turn().gather(top, block);
                 self.world.drop_snow(top);
             } else {
                 self.world.set(top, Block::of_ice(layers - melts));

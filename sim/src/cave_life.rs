@@ -14,7 +14,7 @@ use crate::ranks::Sorts;
 use crate::senses::Creature;
 use crate::sun::{beam, sun};
 use crate::torus::off;
-use crate::{Block, Point, Sim, TICK, World};
+use crate::{Block, Point, Setting, Sim, TICK, Turn, World};
 use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -115,7 +115,7 @@ fn scorches(warmer: f32) -> f32 {
     warmer / SCORCHES
 }
 
-impl Sim {
+impl Setting {
     /// The sun hurts what lives in caves, for a second.
     pub(crate) fn scorch(&self, animal: &mut Animal) {
         if animal.kind.lives_in_caves() {
@@ -172,7 +172,9 @@ impl Sim {
         all.extend(if out { Vec::new() } else { nearest(false) });
         all
     }
+}
 
+impl Turn<'_> {
     /// Whether it goes there on foot, and how it moves then.
     fn go_in_or_out(&self, animal: &mut Animal) -> Option<Vec3> {
         let out = self.wants_out(animal).filter(|_| animal.fear <= 0.0)?;
@@ -198,7 +200,9 @@ impl Sim {
         let goes_on = bat.bound.is_some() && !self.is_sunny() && !self.world.is_in_a_hole(cell_of(bat));
         goes_on && (self.take_off(bat, None, true) || self.take_off(bat, None, false))
     }
+}
 
+impl Setting {
     /// The same for a spider: the cells that it tries to crawl to, the best first.
     pub(crate) fn crawls_in_or_out(&self, spider: &Animal) -> Vec<IVec3> {
         if let Some(out) = self.wants_out(spider) {
@@ -209,7 +213,9 @@ impl Sim {
         let at = self.world.place_to_stand(spider.pos + Vec3::new(on.x, 0.0, on.y));
         at.into_iter().map(|at| at.floor().as_ivec3()).collect()
     }
+}
 
+impl Turn<'_> {
     /// It hangs from the ceiling, by day for long and at night only now and then, and flies off from whoever comes near.
     pub(crate) fn tick_bat(&mut self, bat: &mut Animal, threats: &[Creature]) {
         let was_webbed = self.world.is_webbed(&bat.body());
@@ -326,7 +332,9 @@ impl Sim {
         }
         self.tick_prey(animal, threats);
     }
+}
 
+impl Sim {
     /// One that comes to the dark floor of a cave, if none of the players would see it turn up.
     pub(crate) fn cave_comes(&mut self, like: &Animal, floor: IVec3) -> Option<Animal> {
         if like.kind == Kind::CaveSpider {
@@ -531,21 +539,26 @@ mod tests {
 
     #[test]
     fn a_hungry_salamander_hunts_a_beetle_which_fights_back() {
-        let (mut sim, middle) = hall(4);
-        for (kind, at) in [(Kind::Beetle, IVec3::new(3, 0, 3)), (Kind::Salamander, IVec3::new(0, 0, 3))] {
-            let mut animal = Animal::at(kind, center(middle + at));
-            animal.food = 0.4;
-            sim.entities.animals.push(animal);
+        // Whichever has its turn first.
+        for first in [Kind::Beetle, Kind::Salamander] {
+            let (mut sim, middle) = hall(4);
+            let mut both = [(Kind::Beetle, IVec3::new(3, 0, 3)), (Kind::Salamander, IVec3::new(0, 0, 3))];
+            both.sort_by_key(|(kind, _)| *kind != first);
+            for (kind, at) in both {
+                let mut animal = Animal::at(kind, center(middle + at));
+                animal.food = 0.4;
+                sim.entities.animals.push(animal);
+            }
+            // Out of the way.
+            sim.entities.me.player.pos = center(middle + IVec3::Y * 40);
+            let mut fought = false;
+            let fed = until(&mut sim, 90.0, |sim| {
+                let salamander = sim.entities.animals.iter().find(|a| a.kind == Kind::Salamander).unwrap();
+                fought |= salamander.health < Kind::Salamander.health();
+                salamander.food > 0.5
+            });
+            assert!(fed && fought, "{first:?} first, fed: {fed}, fought: {fought}");
         }
-        // Out of the way.
-        sim.entities.me.player.pos = center(middle + IVec3::Y * 40);
-        let mut fought = false;
-        let fed = until(&mut sim, 90.0, |sim| {
-            let salamander = sim.entities.animals.iter().find(|a| a.kind == Kind::Salamander).unwrap();
-            fought |= salamander.health < Kind::Salamander.health();
-            salamander.food > 0.5
-        });
-        assert!(fed && fought, "fed: {fed}, fought: {fought}");
     }
 
     #[test]

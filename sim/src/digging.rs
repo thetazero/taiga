@@ -5,7 +5,7 @@
 use crate::animals::{Animal, Kind};
 use crate::hands::stone_tool_time;
 use crate::sound::Material;
-use crate::{Block, Sim, Sound, World};
+use crate::{Block, Sim, Sound, Turn, World};
 use glam::IVec3;
 pub use taiga_matter::digging::*;
 
@@ -84,7 +84,7 @@ impl Animal {
     }
 }
 
-impl Sim {
+impl Turn<'_> {
     /// An animal digs at what's in a cell for a tick, and what it digs drops its item.
     pub(crate) fn dig_through(&mut self, animal: &mut Animal, p: IVec3) -> Dug {
         self.dig_and(animal, p, Self::dig_out)
@@ -156,7 +156,9 @@ impl Sim {
         }
         Dug::Through
     }
+}
 
+impl Sim {
     /// Where a block has changed, what's there now is whole.
     pub(crate) fn forget_dug(&mut self) {
         let world = &self.around.world;
@@ -275,14 +277,14 @@ mod tests {
             sim.world.set(p, block);
             sim.entities.drops.clear();
             let mut animal = Animal::at(kind, center(p - IVec3::X));
-            let ticks = (1..).find(|_| sim.dig_through(&mut animal, p) == Dug::Through).unwrap();
+            let ticks = (1..).find(|_| sim.turn().dig_through(&mut animal, p) == Dug::Through).unwrap();
             let seconds = stone_tool_time(block) / kind.claws().strength;
             assert!((ticks as f32 * TICK - seconds).abs() < 0.1, "{kind:?}: {ticks} ticks, and not {seconds} s");
             assert_eq!(sim.world.at(p), Some(Block::Air));
             assert!(sim.entities.drops.iter().any(|d| d.item == Item::Block(block)), "{block:?}");
         }
         sim.world.set(p, Block::Planks);
-        assert_eq!(sim.dig_through(&mut Animal::at(Kind::Bear, center(p)), p), Dug::Never);
+        assert_eq!(sim.turn().dig_through(&mut Animal::at(Kind::Bear, center(p)), p), Dug::Never);
     }
 
     #[test]
@@ -294,7 +296,7 @@ mod tests {
         stored.pile.add(crate::food::Batch { rot: 0.0, count: 7 });
         sim.crates.insert(p, stored);
         let mut spider = Animal::at(Kind::CaveSpider, center(p - IVec3::X));
-        (0..60 * 60).find(|_| sim.dig_through(&mut spider, p) == Dug::Through).expect("it gets through");
+        (0..60 * 60).find(|_| sim.turn().dig_through(&mut spider, p) == Dug::Through).expect("it gets through");
         let dropped = |item| sim.entities.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
         assert_eq!([Item::Rock, Item::Block(Block::Rails)].map(dropped), [7, 1]);
     }
@@ -308,7 +310,7 @@ mod tests {
             let beaver = &mut Animal::at(Kind::Beaver, center(p - IVec3::X));
             let ticks = (1..60 * 60).find(|_| {
                 sim.forget_dug();
-                sim.dig_ice(beaver, p) == Dug::Through
+                sim.turn().dig_ice(beaver, p) == Dug::Through
             });
             assert_eq!((sim.world.at(p), sim.world.ice_in(p)), (Some(block), None));
             ticks.expect("it gets through") as f32 * TICK
@@ -328,7 +330,7 @@ mod tests {
             sim.world.bury(p, layers);
             let is_stump = |sim: &Sim| sim.world.at(p) == Some(Block::Stump);
             let ticks = (1..60 * 60).find(|_| {
-                sim.dig_and(beaver, p, |sim, p| sim.world.set(p, Block::Stump));
+                sim.turn().dig_and(beaver, p, |sim, p| sim.world.set(p, Block::Stump));
                 is_stump(&sim)
             });
             ticks.expect("it gets through") as f32 * TICK
