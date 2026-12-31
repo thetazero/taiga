@@ -101,6 +101,7 @@ pub fn biggest_prey(kind: Kind) -> f32 {
 }
 
 /// How many more of a kind there are in a day at most, for each there is.
+#[cfg(test)]
 pub(crate) fn grows_at_most(kind: Kind) -> f32 {
     number(kind).map_or(0.0, |k| KINDS[k].grows)
 }

@@ -13,7 +13,6 @@ use crate::noise::Random;
 use crate::places::same;
 use crate::players::{Crowd, PlayerId};
 use crate::ranks::Sorts;
-use crate::regions::real;
 use crate::species::{Food, Site};
 use crate::tally::{Tally, Why};
 use crate::young::Life;
@@ -152,18 +151,6 @@ pub(crate) fn newcomer(kind: Kind, at: Flat, time: f64, random: &mut Random) -> 
     new.food = (food + random.between(-differs, differs)).clamp(0.1, kind.holds());
     (new.hibernating, new.life) = (hibernating, Life::grown(kind, at));
     new
-}
-
-/// How many eggs there are for each bird on land that loads: as many as those that are well fed lay in the time those take
-/// to hatch, or fewer if there aren't as many more of them in a day as there can be at most.
-pub(crate) fn unhatched(kind: Kind, grows: f32) -> f32 {
-    let lays = kind.nests().is_some_and(|site| site != Site::Lair);
-    let young = &kind.species().young;
-    if !lays {
-        return 0.0;
-    }
-    let well = (grows / real::grows_at_most(kind)).clamp(0.0, 1.0);
-    well * (young.hatches / DAY) as f32 / young.every
 }
 
 /// How easily an animal finds a food of which this much is left, of all there can be: 0 to 1.
@@ -485,32 +472,6 @@ impl Ecology {
         true
     }
 
-    /// There's an egg on land that loaded, which was laid some time ago, in the nest of the nearest wild one of its kind
-    /// that has room for it and enough food in it to pay for one. Returns whether there's any. A new nest gets its place later: see
-    /// `Sim::settle_nest`.
-    pub(crate) fn lay_among(&mut self, all: &mut [Animal], kind: Kind, at: Flat) -> bool {
-        let far = |a: &Animal| a.pos.xz().distance(at);
-        let has_room = |id: u32| {
-            let its = self.nests.iter().find(|n| id > 0 && n.mother == id);
-            its.is_none_or(|n| n.eggs.len() < kind.clutch().into())
-        };
-        let costs = kind.species().young.costs;
-        let nests = |a: &Animal| {
-            a.kind == kind && !a.life.tame && !a.is_young() && !a.is_dead() && a.food >= kind.species().young.fat
-        };
-        let near = all.iter_mut().filter(|a| nests(a) && far(a) < AREA && has_room(a.life.id));
-        let Some(mother) = near.min_by(|a, b| far(a).total_cmp(&far(b))) else { return false };
-        let egg = Egg::warmed(kind.species().young.hatches * f64::from(self.random.next()));
-        mother.food -= costs;
-        mother.life.rested = mother.life.rested.min((egg.warmed / DAY) as f32);
-        let id = self.name(&mut mother.life);
-        match self.nests.iter_mut().find(|n| n.mother == id) {
-            Some(nest) => nest.eggs.push(egg),
-            None => self.nests.push(Nest { eggs: vec![egg], ..Nest::new(kind, id, mother.pos.xz()) }),
-        }
-        true
-    }
-
     /// Eggs hatch once they were kept warm for long enough, and those of tame ones once there's a bed too: see `nests`.
     /// On land that isn't loaded, nothing becomes of those that are still there. What's left of empty nests is gone after
     /// winter, if their birds are.
@@ -618,6 +579,7 @@ mod tests {
     use crate::climate::{AUTUMN, SPRING};
     use crate::made;
     use crate::nests::HATCHES;
+    use crate::regions::real;
     use glam::Vec2;
 
     const SUMMER: f64 = 20.5 * DAY;
@@ -911,43 +873,6 @@ mod tests {
     }
 
     #[test]
-    fn there_are_as_many_eggs_as_were_laid_in_the_time_those_take_to_hatch() {
-        let most = real::grows_at_most(Kind::Jay);
-        assert!((unhatched(Kind::Jay, most) - 1.25 / 6.0).abs() < 1e-6);
-        assert!((unhatched(Kind::Jay, most / 2.0) - 1.25 / 12.0).abs() < 1e-6);
-        assert_eq!(unhatched(Kind::Jay, -0.06), 0.0, "they starve");
-        assert_eq!(unhatched(Kind::Hare, 0.07), 0.0);
-    }
-
-    #[test]
-    fn eggs_on_land_that_loads_are_in_nests_of_wild_birds_near_them() {
-        let mut e = Ecology::on(made::land(1));
-        let here = Flat::from(Vec2::ZERO);
-        let grown = Life::default();
-        let mut others = vec![
-            one(Kind::Jay, 0.8, Life { tame: true, ..grown }),
-            one(Kind::Jay, 0.8, Life { age: 1.0, ..grown }),
-            one(Kind::Robin, 0.8, grown),
-        ];
-        assert!(!e.lay_among(&mut others, Kind::Jay, here), "none of them would");
-        let mut jay = vec![one(Kind::Jay, 0.8, grown)];
-        assert!(!e.lay_among(&mut jay, Kind::Jay, Vec2::new(AREA + 1.0, 0.0).into()), "it's too far off");
-        let clutch = usize::from(Kind::Jay.clutch());
-        let laid = (0..clutch + 2)
-            .filter(|_| {
-                jay[0].food = 0.8;
-                let laid = e.lay_among(&mut jay, Kind::Jay, here);
-                let pays = if laid { Kind::Jay.species().young.costs } else { 0.0 };
-                assert!((0.8 - jay[0].food - pays).abs() < 1e-6, "she pays for each");
-                laid
-            })
-            .count();
-        assert_eq!((laid, e.nests.len(), e.nests[0].birds()), (clutch, 1, clutch));
-        assert!(jay[0].life.id > 0 && e.nests[0].mother == jay[0].life.id);
-        assert!(e.nests[0].eggs.iter().all(|egg| (0.0..HATCHES).contains(&egg.warmed)));
-    }
-
-    #[test]
     fn animals_become_numbers_by_the_calories_in_them() {
         let year = Life::aged(1.0).age;
         let deer = |age: f32, food: f32| makes(&one(Kind::Deer, food, Life { age, ..Life::default() }), SUMMER);
@@ -964,7 +889,7 @@ mod tests {
             }
         }
         // Laying makes nothing.
-        for kind in Kind::ALL.into_iter().filter(|k| unhatched(*k, 1.0) > 0.0) {
+        for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some_and(|site| site != Site::Lair)) {
             let costs = kind.species().young.costs;
             let [before, after] = [1.0, 1.0 - costs].map(|food| makes(&one(kind, food, Life::default()), SUMMER));
             let egg = egg_makes(kind, SUMMER);
