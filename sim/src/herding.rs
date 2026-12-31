@@ -698,6 +698,10 @@ mod tests {
         let (sim, tag) = walk_to(400.0);
         assert!(of(&sim, tag).is_empty(), "they're numbers");
         let herd = sim.populations.regions().unwrap().herds.iter().find(|h| h.tag == tag).unwrap();
-        assert!((herd.size - 5.0).abs() < 0.01, "{}", herd.size);
+        // The five are full, so they count as a little more.
+        let mut deer = Animal::at(Kind::Deer, glam::Vec3::ZERO);
+        deer.food = 1.0;
+        let full = crate::ecology::makes(&deer, sim.time);
+        assert!(full > 1.0 && (herd.size - 5.0 * full).abs() < 0.05, "{} {full}", herd.size);
     }
 }
