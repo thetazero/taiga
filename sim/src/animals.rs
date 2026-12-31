@@ -881,6 +881,15 @@ impl Raid {
 }
 
 impl Animal {
+    /// A young one where its mother is.
+    pub(crate) fn beside(mother: &Self, life: Life) -> Self {
+        let mut young = Self { life, ..Self::at(mother.kind, mother.pos) };
+        (young.den, young.crawl, young.heading) = (mother.den, mother.crawl.clone(), mother.heading);
+        young.herd = mother.herd;
+        young.home = mother.home.filter(|_| young.shares_den());
+        young
+    }
+
     /// Only what's seen of it, and no more exactly than that, for those to whom each byte takes a while. As a row, as in
     /// `Rows`.
     pub(crate) fn row(&self) -> [i32; ANIMAL] {
@@ -3335,11 +3344,7 @@ impl Sim {
         } else if self.animals.ecology.bear_away(new) {
             return;
         } else if let Some(mother) = mother {
-            let mut young = Animal::at(kind, mother.pos);
-            (young.den, young.crawl, young.heading) = (mother.den, mother.crawl.clone(), mother.heading);
-            young.herd = mother.herd;
-            young.home = mother.home.filter(|_| young.shares_den());
-            young
+            Animal::beside(mother, life)
         } else {
             let Some(at) = self.world.place_to_stand(pos.with_y(0.0)) else {
                 if !life.tame {
@@ -3377,7 +3382,7 @@ impl Sim {
         let random = &mut self.animals.random;
         let pos = match r.kind {
             // Only where there are old trees.
-            Kind::Owl => match self.world.roost(Kind::Owl, pos, random) {
+            Kind::Owl if !r.is_chick() => match self.world.roost(Kind::Owl, pos, random) {
                 Some(roost) => roost,
                 None => return None,
             },

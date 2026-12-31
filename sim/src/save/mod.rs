@@ -649,7 +649,7 @@ impl Sim {
     fn load_life(&mut self, saved: &Life, kind: Kind, at: Flat) -> young::Life {
         let Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted } = *saved;
         let owner = owner.map(PlayerId);
-        let rested = rested.unwrap_or_else(|| young::Life::rested(kind, at));
+        let rested = rested.unwrap_or_else(|| young::Life::rested_at(kind, at));
         let life = young::Life { age, id, mother, tame, owner, milk, shorn, saddled, hearts, rested, stunted };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);

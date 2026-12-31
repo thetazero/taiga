@@ -346,7 +346,7 @@ impl Populations {
 
     /// Where those of a kind are that are real, but have no room yet.
     pub(crate) fn waiting_for_room(&self, kind: Kind) -> impl Iterator<Item = Flat> {
-        self.waiting.iter().filter(move |head| head.kind == kind).map(|head| head.at)
+        self.waiting.iter().filter(move |head| head.kind == kind).flat_map(|head| head.each()).map(|head| head.at)
     }
 
     /// How much is left where one is of what its kind eats that isn't really there, 0 to 1.
@@ -516,7 +516,7 @@ impl Populations {
         let mut here = HashMap::default();
         let flying = animals.flocks.iter().flat_map(|flock| &flock.geese);
         let real = animals.all.iter().chain(flying).filter(|a| is_wild(a)).map(|a| a.herd);
-        let real = real.chain(self.waiting.iter().map(|h| h.herd));
+        let real = real.chain(self.waiting.iter().flat_map(|h| h.each()).map(|h| h.herd));
         real.flatten().for_each(|tag| *here.entry(tag).or_default() += 1);
         regions.count_here(&here);
         // Some left since they were last read, and herds would count those twice.
@@ -787,8 +787,9 @@ impl Sim {
             let comes = |kind, pos| !stays_in(kind, time, warmth(pos));
             let arrived = regions.arrivals(&fares, dusk, |kind, pos| is_number(kind) && comes(kind, pos));
             let tally = &mut self.animals.ecology.tally;
-            arrived.iter().for_each(|head| tally.note(head.kind, Why::Arrived));
+            arrived.iter().for_each(|head| tally.note_some(head.kind, Why::Arrived, head.each().count()));
             let (geese, others): (Vec<_>, Vec<_>) = arrived.into_iter().partition(|h| h.kind == Kind::Goose);
+            let geese: Vec<_> = geese.into_iter().flat_map(Head::each).collect();
             waiting.extend(others);
             self.populations.fares = fares;
             for herd in geese.chunk_by(|a, b| a.herd == b.herd) {
@@ -856,7 +857,7 @@ impl Sim {
         for (pos, was) in changed {
             if was.is_none() && chunks.is_loaded(&pos) {
                 let heads = regions.load(pos, |_| true);
-                heads.iter().for_each(|head| tally.note(head.kind, Why::Loaded));
+                heads.iter().for_each(|head| tally.note_some(head.kind, Why::Loaded, head.each().count()));
                 waiting.extend(heads);
             } else if let Some(was) = was {
                 if regions.is_read(pos) {
@@ -914,7 +915,7 @@ impl Sim {
             h.kind.lives_in_caves() && self.world.known_holes(chunk_of(h.at)).is_some_and(|holes| holes.is_empty())
         };
         for head in waiting.extract_if(.., |h| !chunks.is_loaded(&chunk_of(h.at)) || is_shut(h)) {
-            tally.note(head.kind, Why::Unloaded);
+            tally.note_some(head.kind, Why::Unloaded, head.each().count());
             regions.leave(head);
         }
         let waiting = std::mem::take(waiting);
@@ -926,8 +927,9 @@ impl Sim {
                 roomless.push(head);
             } else if walks && std::mem::replace(&mut has_walker, true) {
                 later.push(head);
-            } else if let Some(animal) = self.turn_up(&head) {
+            } else if let Some((animal, young)) = self.turn_up(&head) {
                 self.animals.all.push(animal);
+                self.animals.all.extend(young);
             } else {
                 roomless.push(head);
             }
@@ -939,27 +941,43 @@ impl Sim {
     }
 
     /// One that just became real, somewhere in its chunk, if there's room and no player would see it appear.
-    fn turn_up(&mut self, head: &Head) -> Option<Animal> {
-        let mut animal = self.place_for(head)?;
-        let Animals { all, ecology, .. } = &mut self.animals;
+    /// Its young turns up with it.
+    fn turn_up(&mut self, head: &Head) -> Option<(Animal, Option<Animal>)> {
+        let (mut animal, at) = self.place_for(head)?;
         if animal.is_young() && animal.life.mother == 0 {
+            let Animals { all, ecology, .. } = &mut self.animals;
             animal.life.mother = ecology.takes_to(all.iter_mut(), animal.kind, animal.pos.xz());
-            // The young of hunters would starve without one, so they wait until they're near one.
-            if animal.life.mother == 0 && animal.kind.species().hunts.is_some() {
-                return None;
-            }
         }
-        Some(animal)
+        let young = head.young.map(|young| self.place_beside(&mut animal, at, young));
+        Some((animal, young))
     }
 
-    fn place_for(&mut self, head: &Head) -> Option<Animal> {
+    /// The young of one that just turned up around a place. Birds may be up in a tree, where chicks can't get.
+    fn place_beside(&mut self, mother: &mut Animal, at: Flat, mut body: Body) -> Animal {
+        body.life.mother = self.animals.ecology.name(&mut mother.life);
+        let new = newcomer(mother.kind, &body, at);
+        // Those that sleep in burrows have one each.
+        let is_apart = mother.kind.nests().is_some() || mother.home.is_some() && !new.shares_den();
+        let found = if is_apart { self.give_place(&new, at) } else { None };
+        let mut young = found.unwrap_or_else(|| {
+            let mut young = Animal::beside(mother, new.life);
+            young.asleep = mother.asleep;
+            young
+        });
+        (young.food, young.health, young.life, young.hibernating) = (new.food, new.health, new.life, new.hibernating);
+        young.herd = mother.herd;
+        young
+    }
+
+    /// A place for it, and about where that is on the ground.
+    fn place_for(&mut self, head: &Head) -> Option<(Animal, Flat)> {
         // Only what stays a number has no body.
         let body = head.body?;
         let corner = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);
         let corner = Vec2::new((corner.x * SIZE) as f32, (corner.z * SIZE) as f32);
         let players = self.whereabouts();
         if head.kind.lives_in_caves() {
-            return self.place_in_cave_for(head, &body);
+            return self.place_in_cave_for(head, &body).map(|animal| (animal, head.at));
         }
         for i in 0..SPOTS {
             let random = &mut self.animals.random;
@@ -978,7 +996,7 @@ impl Sim {
                 if !animal.is_young() {
                     ecology.give_nest(&mut animal, all);
                 }
-                return Some(animal);
+                return Some((animal, at));
             }
         }
         None
@@ -1079,6 +1097,31 @@ mod tests {
             })
             .collect();
         assert_eq!(there, [[1, 2], [2, 2], [3, 2]]);
+    }
+
+    #[test]
+    fn young_turn_up_beside_their_mother_and_chicks_on_the_ground() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.animals.all.clear();
+        let at = sim.player.pos.xz();
+        sim.player.pos.x += 1000.0;
+        let young = Body { life: crate::young::Life::aged(0.1), food: 0.5, hibernating: false };
+        // A jay may fly off to a tree near there.
+        for kind in [Kind::Deer, Kind::Wolf, Kind::Jay] {
+            let head = Head {
+                young: Some(young),
+                ..Head::real(kind, at, None, Body::usual(kind, &mut crate::noise::Random(1)))
+            };
+            let (mother, young) = sim.turn_up(&head).expect("there's room");
+            let young = young.unwrap();
+            assert!(young.life.mother > 0 && young.life.mother == mother.life.id, "{kind:?}");
+            let far = young.pos.xz().distance(mother.pos.xz());
+            assert!(young.is_young() && young.food == 0.5 && far < 32.0, "{kind:?} {} {far}", young.food);
+        }
+        // No old tree is near, where a grown one would be.
+        let owl = |body| newcomer(Kind::Owl, &body, at);
+        assert!(sim.give_place(&owl(Body::usual(Kind::Owl, &mut crate::noise::Random(1))), at).is_none());
+        assert!(sim.give_place(&owl(young), at).is_some());
     }
 
     #[test]
@@ -1731,7 +1774,7 @@ mod tests {
         assert!(looks(&mut sim, true));
         // As from another cave at dusk.
         let head = Animal::at(Kind::Beetle, middle.as_vec3()).head();
-        let come = sim.turn_up(&head).expect("there's room");
+        let (come, _) = sim.turn_up(&head).expect("there's room");
         assert!(sim.world.is_in_a_hole(come.pos.floor().as_ivec3()));
         let under = middle - IVec3::Y * 3;
         sim.world.set(under, crate::Block::Air);
@@ -1905,7 +1948,7 @@ mod tests {
     fn all_real(sim: &Sim, kind: Kind) -> (i64, i64) {
         let is_there = |a: &Animal| is_wild(a) || a.is_dead() && a.dead_for == 0.0 && !a.life.is_kept();
         let flocks = sim.animals.flocks.iter().filter(|f| f.lives_here || f.goal.is_some()).flat_map(|f| &f.geese);
-        let waiting = sim.populations.waiting.iter().filter(|h| h.kind == kind).count();
+        let waiting = sim.populations.waiting.iter().filter(|h| h.kind == kind).flat_map(|h| h.each()).count();
         let real = sim.animals.all.iter().chain(flocks).filter(|a| a.kind == kind && is_there(a)).count();
         let nests = sim.animals.ecology.nests.iter().filter(|n| n.kind == kind);
         let eggs = nests.flat_map(|n| &n.eggs).filter(|egg| !egg.tame).count();

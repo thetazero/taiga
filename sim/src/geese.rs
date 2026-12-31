@@ -579,7 +579,7 @@ impl Sim {
         }
         let geese = (0..count).map(|i| {
             let mut goose = Animal::at(Kind::Goose, flock.place(i));
-            (goose.food, goose.life.rested) = (0.9, Life::rested(Kind::Goose, goose.pos.xz()));
+            (goose.food, goose.life.rested) = (0.9, Life::rested_at(Kind::Goose, goose.pos.xz()));
             goose.yaw = heading::yaw(Vec3::new(flock.heading.x, 0.0, flock.heading.y));
             goose
         });

@@ -568,7 +568,8 @@ impl Regions {
             let floors = self.loaded_floors(to);
             for _ in 0..(about + self.random.next()).floor() as usize {
                 if let Some(i) = pick(&floors, self.random.next()) {
-                    self.take(kind, from, (i, to), 1.0, true, heads);
+                    let place = self.place_from_afar(kind, from);
+                    self.take(kind, from, (i, to), 1.0, &place, heads);
                 }
             }
         }

@@ -256,7 +256,7 @@ pub(super) fn live_all(away: &mut Vec<Animal>, seconds: f64, wilds: &mut Wilds, 
 
 /// The dragon that has always lived in a lair.
 pub(super) fn dragon_of(lair: &Lair, food: f32, time: f64) -> Animal {
-    let rested = Life::rested(Kind::IceDragon, lair.middle().xz());
+    let rested = Life::rested_at(Kind::IceDragon, lair.middle().xz());
     let life = Life { rested, ..Life::aged(lair.age + (time / YEAR) as f32) };
     let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
     (dragon.food, dragon.health, dragon.life) = (food, life.health(Kind::IceDragon), life);

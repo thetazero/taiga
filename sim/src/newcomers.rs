@@ -132,9 +132,7 @@ impl Body {
     }
 
     /// Of one of those that would be somewhere, living like this.
-    fn living(kind: Kind, life: Life, place: &Place, random: &mut Random) -> Self {
-        let sleeps = kind.hibernates() && season(place.time) == Season::Winter;
-        let hibernating = sleeps && random.next() < USUALLY_FAT;
+    fn living(kind: Kind, life: Life, hibernating: bool, place: &Place, random: &mut Random) -> Self {
         let (food, differs) = fed(kind, place, hibernating);
         let food = (food + random.between(-differs, differs)).clamp(THINNEST, kind.holds());
         Self { life, food, hibernating }
@@ -142,7 +140,9 @@ impl Body {
 
     /// Of a grown one of those that would be somewhere.
     pub(crate) fn pick(kind: Kind, place: &Place, random: &mut Random) -> Self {
-        Self::living(kind, Life::grown(kind, random), place, random)
+        let sleeps = kind.hibernates() && season(place.time) == Season::Winter;
+        let hibernating = sleeps && random.next() < USUALLY_FAT;
+        Self::living(kind, Life::grown(kind, random), hibernating, place, random)
     }
 
     /// How much of a number it is.
@@ -160,14 +160,16 @@ impl Body {
     }
 }
 
-/// One that would be somewhere, and its young, if it has one with it.
+/// One that would be somewhere, and its young, if it has one with it. That hibernates if its mother does, or nobody would feed
+/// it.
 fn pick_family(kind: Kind, place: &Place, random: &mut Random) -> Vec<Body> {
-    let mut all = vec![Body::pick(kind, place, random)];
+    let mother = Body::pick(kind, place, random);
+    let mut all = vec![mother];
     if random.next() < WITH_YOUNG * (1.0 + place.thrives) {
         let age = age_of_young(place.time, random);
         let life = Life { age, rested: age, ..Life::default() };
         let can_come = !place.from_afar || !kind.is_chick(&life);
-        all.extend(can_come.then(|| Body::living(kind, life, place, random)));
+        all.extend(can_come.then(|| Body::living(kind, life, mother.hibernating, place, random)));
     }
     all
 }
@@ -300,6 +302,14 @@ mod tests {
             let asleep = mean(&picked(kind, WINTER + DAY, 0.0), |body| f32::from(body.hibernating));
             assert!((asleep - USUALLY_FAT).abs() < 0.05, "{kind:?} {asleep}");
         }
+    }
+
+    #[test]
+    fn cubs_hibernate_if_their_mother_does() {
+        let (place, mut random) = (Place { thrives: 1.0, ..Place::usual(WINTER + DAY) }, Random(1));
+        let families: Vec<_> = (0..500).map(|_| pick_family(Kind::Bear, &place, &mut random)).collect();
+        assert!(families.iter().any(|family| family.len() == 2 && !family[0].hibernating));
+        assert!(families.iter().all(|family| family.iter().all(|body| body.hibernating == family[0].hibernating)));
     }
 
     #[test]

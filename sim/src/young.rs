@@ -89,12 +89,17 @@ impl Life {
     /// Of a grown animal that turned up here. They aren't all the same age, and don't all have young at once.
     pub(crate) fn grown(kind: Kind, random: &mut Random) -> Self {
         let age = GROWN + (kind.species().lives * YEAR_DAYS - GROWN) * 0.6 * random.next();
-        Self { age, rested: random.next() * kind.species().young.every, ..Self::default() }
+        Self { age, rested: Self::rested(kind, random.next()), ..Self::default() }
     }
 
-    /// How long ago one had young of which that isn't known. It's not the same for all, or they'd all have some at once.
-    pub(crate) fn rested(kind: Kind, at: Flat) -> f32 {
-        at.luck(0x4E57) * kind.species().young.every
+    /// How long ago one had young of which that isn't known. It's not the same for all, or they'd all have some at once: `luck` is 0 to 1.
+    pub(crate) fn rested(kind: Kind, luck: f32) -> f32 {
+        luck * kind.species().young.every
+    }
+
+    /// The same by where one is.
+    pub(crate) fn rested_at(kind: Kind, at: Flat) -> f32 {
+        Self::rested(kind, at.luck(0x4E57))
     }
 
     /// Of one that was just born, or hatched.
