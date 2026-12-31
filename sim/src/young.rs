@@ -110,6 +110,10 @@ impl Life {
         if kind == Kind::IceDragon {
             return dragons::size(self.years());
         }
+        // They come out of lava as they are, and never grow.
+        if kind.is_of_lava() {
+            return 1.0;
+        }
         BORN_SIZE + (1.0 - BORN_SIZE) * self.grown_up()
     }
 
