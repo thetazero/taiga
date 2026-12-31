@@ -12,7 +12,7 @@ use crate::hash::HashSet;
 use crate::noise::place_hash01;
 use crate::places::{PlaceSet, Places};
 use crate::torus::off;
-use crate::{Block, Sim, World};
+use crate::{Block, FLAT_SIDES, Sim, World};
 use glam::{IVec3, Vec3Swizzles};
 use taiga_matter::SIDES;
 use taiga_matter::lava::REACH;
@@ -25,8 +25,6 @@ const RUNS: usize = 60;
 pub(crate) const DEEPEST: i32 = 60;
 /// What's looked at of a heart's lava. There's room for less within its reach, but for deep holes that players dig.
 const MOST: usize = 40_000;
-
-const LEVEL: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 /// How the lava of a world flows.
 #[derive(Default)]
@@ -118,7 +116,7 @@ impl World {
     /// Where lava that nothing feeds runs to, if anywhere: down, or over an edge beside it.
     fn runs_to(&self, p: IVec3) -> Option<IVec3> {
         let under = p - IVec3::Y;
-        let over_edge = || LEVEL.into_iter().find(|&s| self.lava_fits(p + s) && self.lava_fits(under + s));
+        let over_edge = || FLAT_SIDES.into_iter().find(|&s| self.lava_fits(p + s) && self.lava_fits(under + s));
         if self.lava_fits(under) { Some(under) } else { over_edge().map(|s| p + s) }
     }
 
@@ -273,7 +271,7 @@ mod tests {
     #[test]
     fn walls_right_around_a_heart_stop_it() {
         let (mut sim, _) = on_floor(1, ring(1, 1));
-        for side in LEVEL {
+        for side in FLAT_SIDES {
             sim.world.set(IVec3::Y * (FLOOR + 1) + side, Block::StoneBricks);
         }
         (0..5).for_each(|_| sim.flow_lava());
