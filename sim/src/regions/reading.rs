@@ -341,6 +341,8 @@ mod tests {
         // However much the numbers have there.
         for fits in [0.1, 1.0] {
             let mut world = Regions::on_good_land_with(Ways::all_land(), Fits::by(move |_| [fits; FOOD]));
+            let there = world.all[0].full[GRASS] / most(GRASS) / 400.0;
+            assert!((there - fits).abs() < 1e-3, "{there}");
             world.load(POS, |_| false);
             let eats = |stands: f32, world: &mut Regions| {
                 world.read_chunk(POS, [stands; FOOD], || [6000.0; FOOD]);
