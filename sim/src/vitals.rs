@@ -3,6 +3,7 @@ use crate::bees::STUNG;
 use crate::cave_life::KILLED_BY_BEETLE;
 use crate::damage::{KILLED_BY_OWN, KILLED_BY_PLAYER};
 use crate::dragons::KILLED_BY_DRAGON;
+use crate::lava_life::{KILLED_BY_CRAB, KILLED_BY_WORM};
 use crate::skeletons::KILLED_BY_SKELETON;
 use crate::spiders::KILLED_BY_SPIDER;
 use crate::{Block, Item, TICK};
@@ -43,6 +44,8 @@ pub(crate) fn death_named(death: &str) -> &'static str {
         KILLED_BY_SPIDER,
         KILLED_BY_BEETLE,
         KILLED_BY_SKELETON,
+        KILLED_BY_WORM,
+        KILLED_BY_CRAB,
         KILLED_BY_PLAYER,
         KILLED_BY_OWN,
         STUNG,
@@ -173,7 +176,9 @@ mod tests {
         let health = Vitals::default().health;
         assert!(hurt[3] < health && hurt[4] >= health, "{hurt:?}");
         assert_eq!(death_named(FELL), FELL, "it's saved by its name");
-        assert_eq!(death_named(KILLED_BY_SKELETON), KILLED_BY_SKELETON);
+        for death in [KILLED_BY_SKELETON, KILLED_BY_WORM, KILLED_BY_CRAB] {
+            assert_eq!(death_named(death), death);
+        }
     }
 
     #[test]
