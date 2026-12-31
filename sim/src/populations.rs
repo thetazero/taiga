@@ -1974,6 +1974,8 @@ mod tests {
         for _ in 0..120 {
             sim.vitals = Default::default();
             sim.time += DAY / 120.0;
+            // Time goes by too fast for jays to be sure to keep any of their eggs warm.
+            sim.animals.ecology.nests.iter_mut().flat_map(|n| &mut n.eggs).for_each(|egg| egg.cold = 0.0);
             sim.tick(&Input::default());
         }
         go(&mut sim, x + 2000.0);
