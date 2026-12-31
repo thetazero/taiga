@@ -16,7 +16,7 @@
 //! tick, a few of those that nobody can see at all go: see `Unseen`. So how much memory a world takes goes by where its
 //! players are, not by how much of it there is.
 //!
-//! What a player can see or feel about a place is here too: its blocks, the water, snow and ice there. What a simulation only
+//! What a player can see or feel about a place is here too: its blocks, the water, snow and ice there, and how warm the ground is. What a simulation only
 //! notes for itself is in `World`. That's told first, as soon as chunks were loaded or evicted, by `World::tell_of_chunks`:
 //! what's among those there is let go of along with the chunks.
 
@@ -35,7 +35,7 @@ use crate::restored::Restored;
 use crate::shelf::Shelf;
 use crate::torus::wrap_chunk;
 use crate::{Block, Land, metrics};
-use glam::IVec3;
+use glam::{IVec2, IVec3};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::{Bound, Index};
@@ -48,6 +48,7 @@ use taiga_matter::swimming::matters;
 mod blocks;
 mod filed;
 mod generator;
+pub mod ground;
 mod left;
 mod loaded;
 mod snow;
@@ -55,6 +56,7 @@ pub mod streams;
 mod water;
 
 pub(crate) use filed::Filed;
+use ground::Column;
 use left::Left;
 use loaded::Loaded;
 pub use snow::{DEEPEST as DEEPEST_SNOW, falls_past, lets_snow_by};
@@ -619,6 +621,10 @@ pub struct ChunkManager {
     pub waters: ByChunk<Vec<Water>>,
     /// The water that moves. Whoever moves it takes it out for that long.
     pub streams: Streams,
+    /// How warm the ground in loaded chunks is, by column, along z, then x.
+    pub grounds: HashMap<ChunkPos, Vec<Column>>,
+    /// The same in columns that matter elsewhere.
+    pub far_grounds: Places<IVec2, Column>,
     /// How often `buried` or `fills` changed in loaded chunks: see `stirred`.
     stirred: HashMap<ChunkPos, u64>,
 }
@@ -691,6 +697,8 @@ impl ChunkManager {
             fills: ByChunk::default(),
             waters: ByChunk::default(),
             streams: Streams::default(),
+            grounds: HashMap::default(),
+            far_grounds: Places::default(),
             stirred: HashMap::default(),
         };
         (manager, asked, does)
@@ -1254,8 +1262,8 @@ impl ChunkManager {
     pub fn events_for_world(&mut self) -> Vec<ChunkEvent> {
         let new = self.events[self.told_world..].to_vec();
         self.told_world = self.events.len();
-        let kept: [&mut dyn ChunkListener; 4] =
-            [&mut self.buried, &mut self.fills, &mut self.waters, &mut self.stirred];
+        let kept: [&mut dyn ChunkListener; 5] =
+            [&mut self.buried, &mut self.fills, &mut self.waters, &mut self.grounds, &mut self.stirred];
         kept.into_iter().for_each(|kept| kept.hear(&new));
         new
     }

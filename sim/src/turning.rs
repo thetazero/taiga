@@ -8,7 +8,6 @@ use crate::block::{EngineSize, Turner};
 use crate::chunk::{Chunk, ChunkPos};
 use crate::chunk_manager::{ChunkEvent, ChunkListener};
 use crate::engines::Engine;
-use crate::heat::is_indoors;
 use crate::places::{PlaceSet, Places};
 use crate::ranks::Sorts;
 use crate::{Block, Sim, TICK, Weather, World};
@@ -248,7 +247,8 @@ impl World {
                 Turner::Windmill => {
                     let across = IVec3::Y.cross(axis);
                     let tips = [across, -across, IVec3::Y, -IVec3::Y].map(|way| p + way * SAILS as i32);
-                    let share = tips.iter().filter(|&&tip| !is_indoors(self, tip)).count() as f32 / tips.len() as f32;
+                    let share =
+                        tips.iter().filter(|&&tip| !self.chunks.is_indoors(tip)).count() as f32 / tips.len() as f32;
                     power.add_wind(axis, weather.blows(p.as_vec3() + 0.5), share);
                 }
                 Turner::Engine(size) => {

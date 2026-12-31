@@ -32,9 +32,9 @@ mod water;
 
 pub(crate) use flames::{FIRE_HEAT, PLAYER_HEAT, TORCH_HEAT};
 pub use full::Off;
-pub(crate) use ground::{Far, Ground};
+pub(crate) use ground::Far;
+pub(crate) use rooms::Rooms;
 pub use rooms::{Room, Spread, spread};
-pub(crate) use rooms::{Rooms, is_indoors};
 pub(crate) use taiga_matter::SIDES;
 pub use taiga_matter::passing::lets_air_by;
 pub(crate) use taiga_matter::passing::{AIR_RESISTANCE, WATER_MASS};
