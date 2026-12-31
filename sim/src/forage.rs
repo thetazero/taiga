@@ -508,8 +508,11 @@ impl World {
         self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), |g| liked(g) && self.is_bark(g))
     }
 
-    /// Whether a plant that an animal found is still there, and not under more than so many layers of snow.
+    /// Whether a plant that an animal found, wild or a crop, is still there, and not under more than so many layers of snow.
     pub(crate) fn has_plant(&self, p: IVec3, deepest: f32) -> bool {
+        if self.at(p).is_some_and(Block::is_edible_crop) {
+            return f32::from(self.snow_hiding(p)) <= deepest;
+        }
         let plants = self.forage.plants.get(&ChunkPos::of_block(p.x, p.z));
         plants.into_iter().flatten().find(|g| same(g.p, p)).is_some_and(|g| self.is_edible(g, deepest))
     }
@@ -578,6 +581,10 @@ impl World {
     pub(crate) fn lose_growth(&mut self, p: IVec3, is_tree: bool) {
         if is_tree {
             return self.set_stripped(p, true);
+        }
+        if self.at(p).is_some_and(Block::is_crop) {
+            self.set(p, self.left_without(p));
+            return;
         }
         let plants = self.forage.plants.get(&ChunkPos::of_block(p.x, p.z));
         if let Some(growth) = plants.and_then(|all| all.iter().find(|g| same(g.p, p))).copied() {
