@@ -209,7 +209,10 @@ impl Turn<'_> {
 
     /// The same for what an animal does in its own turn.
     pub(crate) fn strike(&mut self, biter: &mut Animal, victim: Who, harm: Harm) {
+        let before = self.noises.len();
         self.hit(Some(biter), victim, &harm);
+        let made = self.around.noises.split_off(before);
+        self.fights.extend(made);
     }
 
     fn hit(&mut self, biter: Option<&mut Animal>, victim: Who, harm: &Harm) {
