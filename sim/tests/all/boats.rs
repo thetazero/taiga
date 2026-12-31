@@ -28,7 +28,8 @@ fn shore_with(is_dirt: impl Fn(i32, i32) -> bool) -> (Sim, IVec3) {
                 y if is_dirt(z, y) => Block::Dirt,
                 y if y >= 0 => Block::Air,
                 -3..=-1 if is_pool => Block::Water,
-                _ => Block::Dirt,
+                // Nothing comes up on it.
+                _ => Block::Clay,
             };
             sim.world.set(middle + IVec3::new(x, y, z), block);
         }

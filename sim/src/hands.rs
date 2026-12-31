@@ -45,7 +45,7 @@ const GRIND_INTERVAL: f32 = SWING;
 /// time, as it sounds.
 const EAT_TIME: f32 = 1.0;
 /// How many kcal of small things, like berries, are eaten at once, and how many of them at most.
-const MOUTHFUL: (f32, f32) = (500.0, 5.0);
+const MOUTHFUL: (f32, f32) = (600.0, 5.0);
 const CHEW_FROM: f32 = 0.25;
 const CHEW_TIME: f32 = 0.2;
 const CHEWS: f32 = 3.0;
@@ -1758,7 +1758,7 @@ mod tests {
     fn small_things_are_eaten_by_the_handful() {
         let small = Item::Meat(Meat::Game(Piece::Small), Cure::Roast);
         let few = [Item::Berries(crate::Berry::Blueberry), small, Item::Turnip, Item::Honey];
-        assert_eq!(few.map(|item| mouthful(item.food().unwrap())), [5, 5, 1, 1]);
+        assert_eq!(few.map(|item| mouthful(item.food().unwrap())), [3, 5, 1, 1]);
         let (mut hands, mut inventory, mut vitals) =
             (Hands::default(), Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
         inventory.add(small, 7);
