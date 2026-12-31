@@ -48,6 +48,13 @@ const HEART: i32 = 3;
 /// How far from the heart the shell stood that someone built around it, and how high.
 const SHELL: [f32; 2] = [3.6, 4.9];
 const SHELL_HIGH: i32 = 6;
+/// Smiths who worked with its lava had a forge just out of reach of that. How far from the heart its middle is, how far around the
+/// crater from the middle of the gap, in radians, how far its walls are from its middle, and how high they were.
+const FORGE: (f32, f32) = (40.0, 0.36);
+const FORGE_HALF: i32 = 3;
+const FORGE_HIGH: i32 = 4;
+/// How far from its wall the lava that ran against it is piled up.
+const PILED: i32 = 5;
 /// How far from the middle there's nothing of one any more, where the shore is at 1. Its foot is that wide under water.
 const OUT: f32 = 1.7;
 /// How steep it is under water.
@@ -305,6 +312,62 @@ impl Volcano {
     }
 }
 
+impl Volcano {
+    /// Where the middle of the forge is, from the heart, and which way its door is, away from there.
+    fn forge_at(&self) -> (IVec2, IVec2) {
+        let at = Vec2::from_angle(FORGE.1).rotate(self.open) * FORGE.0;
+        let door = if at.x.abs() > at.y.abs() { Vec2::X * at.x.signum() } else { Vec2::Y * at.y.signum() };
+        (at.as_ivec2(), door.as_ivec2())
+    }
+
+    /// What's left of the forge in a column, on ground that's so high over the ocean. Lava ran into it from the side of the heart
+    /// once, and is rock now.
+    fn forge(&self, off: IVec2, ground: i32) -> Vec<Block> {
+        let (middle, door) = self.forge_at();
+        let p = off - middle;
+        if p.abs().max_element() > FORGE_HALF + PILED {
+            return Vec::new();
+        }
+        let floor = self.spot(middle.as_vec2()).map_or(LAVA, |spot| spot.rise as i32) + 1;
+        // How far it is from the middle towards the door, and aside.
+        let (out, aside) = (p.dot(door), p.dot(door.perp()));
+        let random = |salt: u32| hash01(self.salt ^ salt, p.x, p.y);
+        // It's highest at the wall that it ran against and over, and lower to all sides.
+        let piled = 3.6 - 0.75 * (out + FORGE_HALF).abs() as f32 - 0.5 * (aside.abs() - 2).max(0) as f32;
+        let buried = (piled + 0.9 * random(0x5E13)) as i32;
+        if p.abs().max_element() > FORGE_HALF {
+            return if out < 0 {
+                vec![Block::Basalt; (floor + buried - ground - 1).max(0) as usize]
+            } else {
+                Vec::new()
+            };
+        }
+        let is_wall = p.abs().max_element() == FORGE_HALF;
+        // The corners by the door stand best.
+        let stood = if out > 0 && aside.abs() == FORGE_HALF { FORGE_HIGH + 1 } else { FORGE_HIGH };
+        let kept = stood - (3.4 * random(0x5E14)) as i32 - i32::from(out == -FORGE_HALF);
+        let is_door = out == FORGE_HALF && aside == 0;
+        let at = |y: i32| match (is_wall, y) {
+            (_, ..0) => Block::StoneBricks,
+            (true, _) if is_door => Block::Air,
+            (true, _) if y < kept => match hash01(self.salt ^ 0x5E15 ^ y as u32, p.x, p.y) {
+                luck if luck < 0.35 => Block::CrackedStoneBricks,
+                _ => Block::StoneBricks,
+            },
+            // What they worked with, along the wall beside the door.
+            (false, 0) if out == 2 => match aside {
+                2 => Block::Cast,
+                1 => Block::Campfire,
+                -2 => Block::IronIngots12,
+                _ => Block::Air,
+            },
+            _ if y < buried && out < 2 => Block::Basalt,
+            _ => Block::Air,
+        };
+        (ground + 1 - floor..FORGE_HIGH + 1).map(at).collect()
+    }
+}
+
 /// So high, but mostly on steps this high, with cliffs between them.
 fn terraced(high: f32, step: f32) -> f32 {
     let steps = high / step;
@@ -350,15 +413,16 @@ pub fn lava(seed: u32, x: i32, z: i32, y: i32) -> Option<i32> {
     (y < top && volcano.spot(off)?.is == Lies::Bed && off.length() < REACH).then_some(top)
 }
 
-/// What stands on the ground of a column: the heart, or what's left of the shell around that. From the lowest up.
-pub(crate) fn stands(seed: u32, x: i32, z: i32) -> Vec<Block> {
+/// What stands on the ground of a column, given how high that is: the heart, or what's left of the shell around that, or of the
+/// forge. From the lowest up.
+pub(crate) fn stands(seed: u32, x: i32, z: i32, top: i32) -> Vec<Block> {
     let Some((volcano, off)) = at(seed, x, z) else { return Vec::new() };
     let far = off.length();
     if off == Vec2::ZERO {
         return vec![Block::LavaHeart];
     }
     if !(SHELL[0]..SHELL[1]).contains(&far) {
-        return Vec::new();
+        return volcano.forge(off.as_ivec2(), top - WATER_LEVEL);
     }
     // It burst on the side where the crater is open, and is worn down elsewhere.
     let whole = 0.55 - 0.45 * off.dot(volcano.open) / far;
@@ -425,6 +489,20 @@ mod tests {
             assert!(out.iter().all(|&y| y < (LAVA + HEART + 4) as f32), "{out:?}");
             assert!(out[..v.radius as usize].windows(2).all(|w| (w[0] - w[1]).abs() < 3.0), "{out:?}");
             assert!(ways.clone().all(|way| rise(way, (v.radius * OUT) as i32 - 1).unwrap() < -10.0), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn its_forge_is_half_buried_and_out_of_reach_of_the_lava() {
+        for v in (0..20).map(|i| Volcano::new(hash(i, 0, 0))) {
+            let (middle, door) = v.forge_at();
+            let ground = v.spot(middle.as_vec2()).unwrap().rise as i32;
+            let all: Vec<_> = (-3..=3).flat_map(|x| (-3..=3).map(move |z| middle + IVec2::new(x, z))).collect();
+            assert!(all.iter().all(|p| p.as_vec2().length() > REACH), "{v:?}");
+            let count = |block: Block| all.iter().flat_map(|&p| v.forge(p, ground)).filter(|&b| b == block).count();
+            assert_eq!([Block::Cast, Block::Campfire, Block::IronIngots12].map(count), [1; 3]);
+            assert!(count(Block::Basalt) > 10 && count(Block::StoneBricks) > 20);
+            assert_eq!(v.forge(middle + door * 3, ground)[..2], [Block::Air; 2]);
         }
     }
 
