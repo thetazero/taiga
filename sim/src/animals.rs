@@ -78,8 +78,8 @@ const BESIDE: f32 = 0.8;
 /// Below this much health, a wolf gives up, and a bear.
 const WOLF_GIVES_UP: f32 = 18.0;
 const BEAR_GIVES_UP: f32 = 25.0;
-/// A bear that notices someone dangerous this close warns them, as in `standoff`, and goes for them at once when they're
-/// even closer, in blocks.
+/// A bear that isn't hunting warns someone dangerous that it notices this close, as in `standoff`. Even closer, any bear
+/// goes for them at once. In blocks.
 const BEAR_WARNS: f32 = 12.0;
 const BEAR_CHARGES: f32 = 5.0;
 /// The same for a wolf.
@@ -3104,7 +3104,7 @@ impl Sim {
             return BearDoes::Leaves(close.map_or(from, |c| c.pos), left);
         }
         let hungry = !bear.hibernating && !gives_up && would_hunt(bear.kind, bear.food, self.time);
-        let hunts = hungry && !bear.is_tired(self.hour()) && close.is_none();
+        let hunts = hungry && !bear.is_tired(self.hour());
         let players = if bear.is_after_players(self.time) { others } else { &[] };
         if let Some(quarry) = hunts.then(|| self.quarry_of(bear, game, players)).flatten() {
             return BearDoes::Hunts(quarry);
@@ -4006,6 +4006,24 @@ mod tests {
             assert!(!hunts(kind, 0.4, false, player.noise / 2.0), "{kind:?} doesn't notice who crouches there");
         }
         assert!(!hunts(Kind::Wolf, 0.4, true, player.noise), "it's tame");
+    }
+
+    #[test]
+    fn a_hungry_bear_hunts_even_if_a_wolf_is_near() {
+        let (sim, top) = at_noon();
+        let middle = paths::center(top);
+        let deer = Creature::animal(0, &Animal { tag: 1, ..Animal::at(Kind::Deer, middle + Vec3::X * 8.0) });
+        let mut wolf = Animal { tag: 2, ..Animal::at(Kind::Wolf, middle + Vec3::NEG_X * 8.0) };
+        for tame in [false, true] {
+            wolf.life.tame = tame;
+            let wolf = Creature::animal(1, &wolf);
+            let does = |food| {
+                let mut bear = Animal { food, on_ground: true, ..Animal::at(Kind::Bear, middle) };
+                sim.bear_does(&mut bear, (None, Some(wolf)), &[wolf], &[deer])
+            };
+            assert!(matches!(does(0.3), BearDoes::Hunts(_)), "tame: {tame}");
+            assert!(matches!(does(0.95), BearDoes::Warns(_)), "a fed one warns the wolf, tame: {tame}");
+        }
     }
 
     /// Put stone around whoever stands here.
