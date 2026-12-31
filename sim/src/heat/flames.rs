@@ -221,9 +221,10 @@ impl Heat {
                 if section_of(p) != section || [p, over].iter().any(|&p| world.snow_at(p).is_some()) {
                     continue;
                 }
-                // The top of the ground dries, as in `ground.rs`. Roofs are dry.
+                // The top of the ground dries, as in `ground.rs`. Roofs are dry, and what dries in a room stays in there, heat
+                // and all.
                 let is_ground = world.column(p.x, p.z).is_some_and(|c| c.top == p.y);
-                let warm = self.blocks.at(p).filter(|_| is_ground);
+                let warm = self.blocks.at(p).filter(|_| is_ground && !self.in_rooms.contains_key(&over));
                 let heat = heat * warm.map_or(1.0, stays_in);
                 let into = goes_into(world, p, false);
                 *blocks.entry(p).or_default() += heat * into;
