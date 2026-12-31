@@ -263,20 +263,27 @@ mod tests {
         let cold = |t: &f64| (-52.0..-48.0).contains(&Weather::new(seed, *t).outdoors(at));
         sim.time = (0..(4.0 * YEAR) as i32).map(f64::from).find(cold).expect("it's that cold at some time");
         let fire = IVec3::new(0, made::GROUND + 1, 0);
-        // How near it gets to the edge of so many fires in a row, going by how warm it is there.
+        // How near it gets to the edge of so many fires in a row.
         let mut near = |across: i32| {
+            let mut sources = Vec::new();
             for p in (0..across).flat_map(|x| (0..across).map(move |z| fire + IVec3::new(-x, 0, z - across / 2))) {
                 sim.world.set(p - IVec3::Y, Block::Stone);
                 sim.world.set(p, Block::LitCampfire);
                 sim.fires.insert(p, 500.0);
+                sources.push((Point::from(p.as_vec3() + 0.5), FIRE_HEAT));
             }
             (0..60).for_each(|_| sim.tick(&crate::Input::default()));
-            let middle = |far: f32| Point::from(fire.as_vec3() + Vec3::new(0.5 + far, TALL / 2.0, 0.5));
-            let steps = (0..60).map(|i| i as f32 * 0.2);
-            steps.rev().take_while(|far| sim.warmth_for_walker(middle(*far)) < MELTS - WARY).last().unwrap()
+            let mut walker = Animal::at(Kind::FrostWalker, fire.as_vec3() + Vec3::new(12.5, 0.0, 0.5));
+            for _ in 0..(8.0 / TICK) as u32 {
+                sim.ticks += 1;
+                sim.animals.looks.set(0);
+                sim.tick_walker(&mut walker, &sources);
+            }
+            assert_eq!(walker.formed(), 1.0);
+            walker.pos.distance(Point::from(fire.as_vec3() + Vec3::new(0.5, 0.0, 0.5)))
         };
         let (one, nine) = (near(1), near(3));
-        assert!(one < 4.0 && (one + 1.0..10.0).contains(&nine), "{one} {nine}");
+        assert!((0.9..4.0).contains(&one) && (one + 1.0..10.0).contains(&nine), "{one} {nine}");
     }
 
     #[test]
