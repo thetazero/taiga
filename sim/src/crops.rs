@@ -272,14 +272,6 @@ impl Sim {
         self.world.set(p, sown.stage(0));
         self.crops.insert(p, Crop { sown, ..Crop::default() });
     }
-
-    /// The crops around here that an animal would eat, and that aren't under more than so many layers of snow.
-    pub(crate) fn crops_near(&self, pos: Point, within: f32, deepest: f32) -> impl Iterator<Item = IVec3> {
-        let distance = move |p: &IVec3| pos.distance(center(*p));
-        let edible = move |p: &IVec3| self.world.has_plant(*p, deepest);
-        let here = pos.floor().as_ivec3();
-        self.crops.keys().copied().filter(move |p| distance(p) < within && edible(p)).map(move |p| near(p, here))
-    }
 }
 
 #[cfg(test)]

@@ -577,7 +577,7 @@ impl Kind {
     }
 
     pub(crate) fn grazes_on(self, plant: Plant) -> bool {
-        self.finds(grows_as(Some(plant)))
+        if plant == Plant::Crops { self.eats(Food::Crops) } else { self.finds(grows_as(Some(plant))) }
     }
 
     /// Whether it goes and eats plants or bark.
@@ -604,7 +604,7 @@ impl Kind {
 
     /// Whether it can get fat on a plant, and not just live on it.
     pub(crate) fn fattens_on(self, plant: Plant) -> bool {
-        !(self.species().lean && grows_as(Some(plant)) == Wild::Grass)
+        !self.species().lean || plant == Plant::Crops || grows_as(Some(plant)) != Wild::Grass
     }
 
     /// The invisible food that it eats, if it does: it gets that wherever it is. No kind eats more than one.

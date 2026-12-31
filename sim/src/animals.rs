@@ -101,9 +101,7 @@ const SHARES: f32 = 16.0;
 pub(crate) const TURNS_UP: f32 = 24.0;
 /// How well fed animals are if nothing else is known.
 const FED: f32 = 0.45;
-/// How far off prey smells crops, in blocks.
-const SMELLS_CROPS: f32 = 10.0;
-/// About how long it takes to eat a plant or a crop that's under no snow, and the bark of a tree, in seconds.
+/// About how long it takes to eat a plant that's under no snow, and the bark of a tree, in seconds.
 pub(crate) const EATS_PLANT: f32 = 2.5;
 const EATS_BARK: f32 = 8.0;
 /// The same for a comb of honey.
@@ -815,9 +813,9 @@ struct Scene<'a> {
 /// What an animal goes to eat.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Meal {
+    /// Wild or sown.
+    #[serde(alias = "Crop")]
     Plant,
-    /// What the player sowed.
-    Crop,
     /// The bark and twigs of one.
     Tree,
     /// The honey in a nest of bees or a beehive.
@@ -850,7 +848,6 @@ impl Meal {
     fn reach(self) -> f32 {
         match self {
             Meal::Plant => 0.8,
-            Meal::Crop => 0.9,
             Meal::Tree | Meal::Nest | Meal::Cones => 1.4,
         }
     }
@@ -860,7 +857,7 @@ impl Meal {
         match self {
             Meal::Nest => Aim::Honey,
             Meal::Cones => Aim::Cones,
-            Meal::Plant | Meal::Crop | Meal::Tree => Aim::Meal,
+            Meal::Plant | Meal::Tree => Aim::Meal,
         }
     }
 
@@ -2491,7 +2488,7 @@ impl Sim {
             Meal::Tree => EATS_BARK,
             Meal::Nest => EATS_COMB,
             // Snow may have fallen since it was found.
-            Meal::Plant | Meal::Crop | Meal::Cones => {
+            Meal::Plant | Meal::Cones => {
                 EATS_PLANT / animal.kind.species().finds_under(f32::from(self.world.snow_hiding(p)))
             }
         };
@@ -2523,19 +2520,10 @@ impl Sim {
         }
         let plant = self.world.plant_at(p);
         let eaten = self.world.eat_plant(p, used_up);
-        // Crops make any animal fat.
-        if meal != Meal::Crop && !animal.kind.fattens_on(plant) {
+        if !animal.kind.fattens_on(plant) {
             animal.grazed += eaten.kcal();
         }
         eaten
-    }
-
-    /// The crops around here that an animal would eat, if it eats any, and that aren't under more snow than that.
-    fn crops_for(&self, animal: &Animal, deepest: f32) -> Vec<IVec3> {
-        if !animal.kind.eats(Food::Crops) {
-            return Vec::new();
-        }
-        self.crops_near(animal.pos, SMELLS_CROPS, deepest).collect()
     }
 
     /// Whether an animal found just now that it gets to nothing that grows here.
@@ -2547,8 +2535,7 @@ impl Sim {
     fn nearest_growing(&self, animal: &Animal) -> Option<f32> {
         let (kind, pos) = (animal.kind, animal.pos);
         let deepest = kind.species().digs * DIGS_GLADLY;
-        let mut all = self.crops_for(animal, deepest);
-        all.extend(self.world.plants_near(pos, deepest, |plant| kind.wants_plant(plant, animal.grazed)));
+        let mut all = self.plants_near(pos, deepest, |plant| kind.wants_plant(plant, animal.grazed));
         if kind.wants_bark(animal.food) {
             all.extend(self.world.bark_near(pos, false));
         }
@@ -2583,7 +2570,7 @@ impl Sim {
             Meal::Nest | Meal::Cones => {
                 self.world.gets_at(meal, p, self.world.cell_under(animal.pos), animal.reaches_nests())
             }
-            Meal::Plant | Meal::Crop | Meal::Tree => true,
+            Meal::Plant | Meal::Tree => true,
         };
         toward(animal, p).length() <= meal.reach() && is_there()
     }
@@ -2596,7 +2583,7 @@ impl Sim {
 
     fn has_meal_left(&self, animal: &Animal, (p, meal): (IVec3, Meal)) -> bool {
         match meal {
-            Meal::Plant | Meal::Crop | Meal::Cones => self.world.has_plant(p, animal.kind.species().digs),
+            Meal::Plant | Meal::Cones => self.world.has_plant(p, animal.kind.species().digs),
             Meal::Tree => self.world.has_bark_left(p),
             Meal::Nest => self.world.at(p).and_then(Block::combs).is_some_and(|n| n > 0),
         }
@@ -2607,7 +2594,6 @@ impl Sim {
         let reaches = animal.reaches_nests();
         match meal {
             Meal::Plant => paths::columns(found.iter().copied(), 1, 1),
-            Meal::Crop => paths::columns(found.iter().copied(), 0, 1),
             Meal::Tree => found.iter().flat_map(|p| paths::beside(*p)).collect(),
             Meal::Nest | Meal::Cones => found.iter().flat_map(|p| self.world.below(meal, *p, reaches)).collect(),
         }
@@ -2670,18 +2656,15 @@ impl Sim {
         let wants_bark = kind.wants_bark(animal.food);
         // Small ones leave most of a plant. That saves looking at all others, and for a way to one.
         let likes_better = kind.goes_far_for().next().is_some() || kind.prefers_bark() && wants_bark;
-        let is_crop = |p: &IVec3| world.at(*p).is_some_and(Block::is_crop);
-        let suits =
-            |p: &IVec3| if is_crop(p) { kind.eats(Food::Crops) } else { wants(world.plant_at(*p)) && by_water(p) };
-        let is_left = |p: &IVec3| world.has_plant(*p, deepest * DIGS_GLADLY) && suits(p);
+        let is_left =
+            |p: &IVec3| world.has_plant(*p, deepest * DIGS_GLADLY) && wants(world.plant_at(*p)) && by_water(p);
         let left = if likes_better { None } else { self.plant_it_went_to(animal, is_left) };
         if let Some(p) = left {
-            let meal = if is_crop(&p) { Meal::Crop } else { Meal::Plant };
-            (animal.meal, animal.checked_at, animal.finds_nothing) = (Some((p, meal)), Some(pos), false);
+            (animal.meal, animal.checked_at, animal.finds_nothing) = (Some((p, Meal::Plant)), Some(pos), false);
             return animal.meal;
         }
-        let plants = || world.plants_near(pos, deepest * DIGS_GLADLY, wants);
-        let deep_plants = || world.plants_near(pos, deepest, wants);
+        let plants = || self.plants_near(pos, deepest * DIGS_GLADLY, wants);
+        let deep_plants = || self.plants_near(pos, deepest, wants);
         let berries = || world.berries_near(pos, deepest);
         let cones = || world.cones_near(pos, deepest);
         let bark = || world.bark_near(pos, false);
@@ -2707,11 +2690,6 @@ impl Sim {
         let gives_up = self.ticks + animal.gives_up_for();
         // It looks on where it was when it had to wait, or it would never get to the last of them, and so never give up.
         let looked_for = looks_on(std::mem::take(&mut animal.looked_for), self.ticks);
-        // It eats crops rather than go farther for what it likes better, unless other plants are nearer than those.
-        let mut crops = self.crops_for(animal, deepest * DIGS_GLADLY);
-        let liked = kind.goes_far_for().count() + 1;
-        let away = |all: &[IVec3]| all.iter().map(|p| pos.distance(paths::center(*p))).fold(f32::INFINITY, f32::min);
-        let crops_first = likes_better && !crops.is_empty() && away(&crops) < away(&plants());
         for (i, (_, meal, find)) in far.chain(choices).enumerate().skip(looked_for).filter(|(_, c)| c.0) {
             let aim = meal.aim();
             if meal.is_given_up() && self.ticks < animal.looked[aim as usize] {
@@ -2724,14 +2702,7 @@ impl Sim {
                 return None;
             }
             let found: Vec<_> = find().into_iter().filter(by_water).collect();
-            let mut goals = self.cells_for(animal, meal, &found);
-            // The last of the choices is what's deep down.
-            if i == liked + 2 {
-                crops = self.crops_for(animal, deepest);
-            }
-            if i >= liked || crops_first {
-                goals.extend(self.cells_for(animal, Meal::Crop, &crops));
-            }
+            let goals = self.cells_for(animal, meal, &found);
             let gets_there = self.finds_way(animal, aim, (Through::Nothing, false), || goals);
             // The search for a way takes long if there's none, and others have to look for theirs too.
             if meal.is_given_up() && gets_there == Some(false) {
@@ -2742,12 +2713,11 @@ impl Sim {
                 let is_beside =
                     |p: &IVec3, far: i32| (p.xz() - end.xz()).abs().element_sum() == far && (p.y - end.y).abs() <= 1;
                 let is_there = |p: &&IVec3| match meal {
-                    Meal::Plant | Meal::Crop => is_beside(p, 0),
+                    Meal::Plant => is_beside(p, 0),
                     Meal::Tree => is_beside(p, 1),
                     Meal::Nest | Meal::Cones => world.gets_at(meal, **p, end, reaches),
                 };
-                let crop = || crops.iter().find(|p| is_beside(p, 0)).map(|p| (*p, Meal::Crop));
-                animal.meal = found.iter().find(is_there).map(|p| (*p, meal)).or_else(crop);
+                animal.meal = found.iter().find(is_there).map(|p| (*p, meal));
                 animal.checked_at = Some(animal.pos);
                 animal.finds_nothing = false;
                 animal.searched.clear();
@@ -4321,8 +4291,8 @@ mod tests {
             for kind in [Kind::Hare, Kind::Rat, Kind::Chipmunk, Kind::Deer, Kind::Bear] {
                 sim.animals.looks.set(0);
                 let mut animal = Animal { food: 0.1, ..Animal::at(kind, paths::center(top)) };
-                let nearest = if sown < wild { (crop, Meal::Crop) } else { (grass, Meal::Plant) };
-                assert_eq!(sim.find_meal(&mut animal), Some(nearest), "{kind:?}");
+                let nearest = if sown < wild { crop } else { grass };
+                assert_eq!(sim.find_meal(&mut animal), Some((nearest, Meal::Plant)), "{kind:?}");
             }
         }
     }
@@ -4341,30 +4311,28 @@ mod tests {
             }
             let mut hare = Animal { food: 0.1, ..Animal::at(Kind::Hare, paths::center(top)) };
             sim.animals.looks.set(0);
-            let best = if has_grass { (grass, Meal::Plant) } else { (crop, Meal::Crop) };
-            assert_eq!(sim.find_meal(&mut hare), Some(best));
+            let best = if has_grass { grass } else { crop };
+            assert_eq!(sim.find_meal(&mut hare), Some((best, Meal::Plant)));
         }
     }
 
     #[test]
-    fn a_hare_leaves_most_crops_as_often_as_grass_and_a_deer_none() {
+    fn a_hare_leaves_crops_as_often_as_grass_and_a_deer_never() {
         let (mut sim, top) = at_noon();
         clear_around(&mut sim, top);
-        let mut gone = |kind: Kind, meal: Meal| {
+        let mut goes = |kind: Kind, plant: Block| {
             let mut animal = Animal::at(kind, paths::center(top));
-            let eaten = (0..400).filter(|_| {
-                match meal {
-                    Meal::Crop => sim.world.set(top, Block::Barley1),
-                    _ => grow(&mut sim, top),
-                }
-                assert!(sim.eat_meal(&mut animal, (top, meal)).kcal() > 0.0);
+            let gone = (0..400).filter(|_| {
+                sim.world.set(top, plant);
+                sim.world.find_plants(ChunkPos::of_block(top.x, top.z));
+                assert!(sim.eat_meal(&mut animal, (top, Meal::Plant)).kcal() > 0.0);
                 sim.world.at(top) == Some(Block::Air)
             });
-            eaten.count() as f32 / 400.0
+            gone.count() as f32 / 400.0
         };
-        for meal in [Meal::Crop, Meal::Plant] {
-            assert!((gone(Kind::Hare, meal) - Kind::Hare.uses_up()).abs() < 0.1, "{meal:?}");
-            assert_eq!(gone(Kind::Deer, meal), 1.0, "{meal:?}");
+        for plant in [Block::Barley1, Block::TallGrass3] {
+            assert!((goes(Kind::Hare, plant) - Kind::Hare.uses_up()).abs() < 0.1, "{plant:?}");
+            assert_eq!(goes(Kind::Deer, plant), 1.0, "{plant:?}");
         }
     }
 

@@ -69,14 +69,15 @@ pub(crate) fn goes_in_herds(kind: Kind) -> bool {
     number(kind).is_some_and(herds::is_in_herds)
 }
 
-/// Which food a plant is, or else a tree that something other than a beaver eats the bark of.
+/// Which food a plant is, or else a tree that something other than a beaver eats the bark of. Crops are most like grass, but
+/// no region counts them.
 pub fn grows_as(plant: Option<Plant>) -> Food {
     match plant {
         Some(Plant::Berries) => Food::Berries,
         Some(Plant::Cones) => Food::Cones,
         Some(Plant::Fungi) => Food::Fungi,
         None | Some(Plant::Shrubs) => Food::Twigs,
-        Some(Plant::Grass | Plant::Moss | Plant::Mushrooms) => Food::Grass,
+        Some(Plant::Grass | Plant::Moss | Plant::Mushrooms | Plant::Crops) => Food::Grass,
     }
 }
 

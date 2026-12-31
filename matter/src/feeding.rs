@@ -29,7 +29,7 @@ impl Plant {
     /// How many kcal are in one: what's harvested from it.
     pub fn feeds(self) -> f32 {
         match self {
-            Plant::Grass | Plant::Moss => LEAVES,
+            Plant::Grass | Plant::Moss | Plant::Crops => LEAVES,
             Plant::Shrubs => HAY,
             Plant::Mushrooms | Plant::Fungi => Item::Mushroom.feeds(),
             Plant::Berries => Berry::Blueberry.bush(Bush::Ripe).harvested(),

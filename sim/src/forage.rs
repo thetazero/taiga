@@ -18,7 +18,7 @@ use crate::regions::kinds::{FOOD, Food};
 use crate::regions::real::grows_as;
 use crate::saplings::steps;
 use crate::torus::near;
-use crate::{Block, Bush, Point, World, grass};
+use crate::{Block, Bush, Point, Sim, World, grass};
 use glam::IVec3;
 use std::borrow::Cow;
 pub use taiga_matter::fodder::*;
@@ -485,16 +485,17 @@ impl World {
         self.growth_near(&self.forage.plants, at, (tree.species.reach() as f32 + 0.1, f32::INFINITY), its)
     }
 
-    /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.
-    pub(crate) fn plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
-        let edible = |g: &Growth| {
-            let up = g.p.y as f32 - at.y;
-            eats(Plant::of(g.block))
-                && up < FINDS_UP
-                && self.is_edible(g, deepest)
-                && -up - self.snow_blocks_over(g.p) < FINDS_UP
-        };
+    /// The wild plants around here that an animal eats, and that aren't under more than so many layers of snow. With crops:
+    /// `Sim::plants_near`.
+    pub(crate) fn wild_plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
+        let edible = |g: &Growth| eats(Plant::of(g.block)) && self.is_level(at, g.p) && self.is_edible(g, deepest);
         self.growth_near(&self.forage.plants, at, (FINDS, f32::INFINITY), edible)
+    }
+
+    /// Whether a plant isn't too far up or down for an animal to find.
+    fn is_level(&self, at: Point, p: IVec3) -> bool {
+        let up = p.y as f32 - at.y;
+        up < FINDS_UP && -up - self.snow_blocks_over(p) < FINDS_UP
     }
 
     /// How many blocks of loose snow lie over a plant. That's how far over it those are who float on top.
@@ -600,13 +601,24 @@ impl World {
     }
 }
 
+impl Sim {
+    /// The plants around here that an animal eats, wild or sown, and that aren't under more than so many layers of snow.
+    pub(crate) fn plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
+        let world = &self.world;
+        let is_near = |p: &IVec3| (center(*p) - at).with_y(0.0).length() < FINDS && world.is_level(at, *p);
+        let crops = self.crops.keys().filter(|p| eats(Plant::Crops) && is_near(p) && world.has_plant(**p, deepest));
+        let crops: Vec<_> = crops.map(|p| near(*p, at.floor().as_ivec3())).collect();
+        [world.wild_plants_near(at, deepest, eats), crops].concat()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::animals::{Kind, Meal};
     use crate::climate::YEAR;
     use crate::eating::Mouthful;
-    use crate::{Animal, Berry, DAY, Input, Sim, made};
+    use crate::{Animal, Berry, DAY, Input, made};
     use glam::Vec3;
 
     fn settled() -> Sim {
@@ -986,7 +998,7 @@ mod tests {
         sim.world.forage.plants.insert(ChunkPos::of_block(p.x, p.z), vec![growth]);
         let who_finds = |sim: &Sim, up: i32| {
             let on_top = center(p + IVec3::Y * up);
-            let finds = |kind: &Kind| !sim.world.plants_near(on_top, kind.species().digs, |_| true).is_empty();
+            let finds = |kind: &Kind| !sim.plants_near(on_top, kind.species().digs, |_| true).is_empty();
             [Kind::Deer, Kind::Moose, Kind::Sheep].into_iter().filter(finds).collect::<Vec<_>>()
         };
         assert_eq!(who_finds(&sim, 1), [Kind::Deer, Kind::Moose, Kind::Sheep]);
