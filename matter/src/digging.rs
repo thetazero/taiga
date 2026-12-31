@@ -131,7 +131,7 @@ pub fn drops(block: Block, p: IVec3, now: u32) -> Vec<(Item, u32)> {
         _ if block == Block::TallGrass2 || block.snowy_grass().is_some() => vec![(Item::Fiber, half(0xF1B))],
         _ if block.is_tall_grass() => vec![],
         _ if let Some(harvest) = block.harvest() => harvest,
-        _ if block.is_dug_out() => vec![(Item::Block(Block::Dirt), 1)],
+        _ if let Some((ground, _)) = block.dug_out() => vec![(Item::Block(ground), 1)],
         Block::Lodge => vec![(Item::Stick, 1), (Item::Block(Block::Mud), third())],
         Block::Branches | Block::Sticks => vec![(Item::Stick, 2)],
         _ if block == Block::Stump || block.is_roots() => vec![(Item::Stick, 1)],

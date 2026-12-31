@@ -110,7 +110,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if let Some(back) = block.shelf() => shelf(back, next),
         _ if let Some(stairs) = block.stairs() => Steps::new(stairs, next).parts().into_iter().flatten().collect(),
         _ if block.is_slab() => vec![slab(block)],
-        _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
+        _ if block.is_dug_out() => mound(block.is_mound(), at, next),
         Block::Stump => stump(),
         _ if block.is_roots() => roots(at, next),
         Block::Mill => mill(driven_from(block, next).is_some()).into_iter().map(|(_, part)| part).collect(),
@@ -845,7 +845,7 @@ fn mound(heap: bool, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     };
     // A pixel less, as much, or one more.
     let random = |seed: u32| pick(seed, at, 3) - 1.0;
-    let joins = |side: IVec3| heap && next(side) == Block::Mound;
+    let joins = |side: IVec3| heap && next(side).is_mound();
     let middle = [8.0 + random(0xD0), 8.0 + random(0xD1)];
     let mut parts = Vec::new();
     // Every step is on the one below it.

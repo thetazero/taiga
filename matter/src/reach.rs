@@ -30,7 +30,7 @@ impl Block {
 
     fn find_reach(self) -> Option<u8> {
         use Block::*;
-        let holds = (self.is_solid() && self != Mound) || self.is_opened() || self.in_fence();
+        let holds = (self.is_solid() && !self.is_mound()) || self.is_opened() || self.in_fence();
         holds.then(|| match self.in_spruce() {
             // It's loose, but one can dig a tunnel through it.
             Snow => 1,
