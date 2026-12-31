@@ -1870,33 +1870,25 @@ mod tests {
 
     /// What's drawn of a block that's at `P`.
     fn drawn(block: Block, around: &[(IVec3, Block)], buried: u8) -> Vec<Vertex> {
-        let mut chunk = Chunk::default();
-        chunk.set(P.x, P.y, P.z, block);
+        let mut blocks = Padded::of_column(P, [Block::Air, block, Block::Air]);
         for &(to, block) in around {
-            let p = P + to;
-            chunk.set(p.x, p.y, p.z, block);
+            blocks.blocks[(Padded::column(P + to) * HEIGHT + P.y + to.y) as usize] = block;
         }
-        let air = &*AIR;
-        let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
-        chunks[4] = Arc::new(chunk);
+        let mut light = Light::default();
+        for (to, block) in around.iter().copied().chain([(IVec3::ZERO, block)]).filter(|b| light::is_cut(b.1)) {
+            light.cut_at(P + to, block, |next| blocks.get(P + to + next));
+        }
+        blocks.light = light;
         let pos = ChunkPos::new(0, 0);
-        let around = Neighborhood {
-            pos,
-            chunks,
-            buried: Places::default(),
-            fills: Places::default(),
-            stripped: PlaceSet::default(),
-        };
-        let blocks = Padded::new(&around, Light::unlit(&around.chunks));
-        let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: blocks.light.middle() };
+        let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: ChunkLight::default() };
         add_block(&mut mesh, &blocks, pos, P, block, buried);
         mesh.solid
     }
 
-    /// What's seen of a block, from its corner: the corners of every filled pixel.
-    fn seen(block: Block, around: &[(IVec3, Block)], buried: u8) -> Vec<Vec3> {
+    /// What's seen of the faces of a block, from its corner: the corners of every filled pixel.
+    fn seen(faces: &[Vertex]) -> Vec<Vec3> {
         let mut points = Vec::new();
-        for face in drawn(block, around, buried).chunks_exact(4) {
+        for face in faces.chunks_exact(4) {
             let picture = |i: usize| textures::from_corner([face[i].tex[0], face[i].tex[1], face[i].tex[2]]);
             let corner = |i: usize| {
                 let [u, v] = picture(i).0;
@@ -1922,17 +1914,25 @@ mod tests {
         points
     }
 
-    /// Check that the parts of a block are as big as what's seen of it.
-    fn check(block: Block, around: &[(IVec3, Block)], buried: u8) {
+    /// The parts of a block, and what's drawn of it: where each corner is, and what of which picture is there.
+    type Look = (Vec<Part>, Vec<([f32; 3], [u8; 4])>);
+
+    /// Check that the parts of a block are as big as what's seen of it, unless it's `known` to look like that.
+    fn check(block: Block, around: &[(IVec3, Block)], buried: u8, known: &mut Vec<Look>) {
         // Hardly any.
         const GAP: f32 = 0.02;
         // Such as a door's latch.
         const STICKS_OUT: f32 = 2.0 * PIXEL + 0.001;
         let next = |to| around.iter().find(|a| a.0 == to).map_or(Block::Air, |a| a.1);
         let parts = in_snow(shape::parts(block, P, next), buried);
-        let points = seen(block, around, buried);
+        let faces = drawn(block, around, buried);
+        let look = (parts, faces.iter().map(|v| (v.pos, v.tex)).collect());
+        if known.contains(&look) {
+            return;
+        }
+        let (parts, points) = (&look.0, seen(&faces));
         let within = |p: Vec3, part: &Part, by: f32| p.cmpge(part.min - by).all() && p.cmple(part.max + by).all();
-        for part in &parts {
+        for part in parts {
             let inside = points.iter().filter(|&&p| within(p, part, GAP));
             let (min, max) = inside.fold((Vec3::MAX, Vec3::MIN), |(min, max), &p| (min.min(p), max.max(p)));
             assert!(
@@ -1951,6 +1951,7 @@ mod tests {
                 "{block:?} sticks out of its parts at {p}; next to {around:?} in {buried} snow; see matter/src/shape.rs"
             );
         }
+        known.push(look);
     }
 
     /// All blocks, but of one wood only: the others are drawn the same.
@@ -2052,19 +2053,9 @@ mod tests {
     /// and outlined cell by cell.
     #[test]
     fn blocks_look_as_big_as_they_are() {
-        look_as_big_as_they_are(0);
-    }
-
-    #[test]
-    fn other_blocks_look_as_big_as_they_are() {
-        look_as_big_as_they_are(1);
-    }
-
-    /// Every other block, as all of them take long.
-    fn look_as_big_as_they_are(part: usize) {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places = [&x[..], &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
-        for block in shapes().skip(part).step_by(2) {
+        for block in shapes() {
             // What turns is never the same for long.
             if block == Block::Air
                 || block.is_water()
@@ -2076,9 +2067,15 @@ mod tests {
             {
                 continue;
             }
-            check(block, &[], 0);
+            // Next to most blocks, it looks the same as by itself.
+            let mut known = Vec::new();
+            check(block, &[], 0, &mut known);
             // What's next to whole blocks and snow hides some of them.
             if block.is_thin_snow() || shape::parts(block, P, |_| Block::Air) == [Part::CELL] {
+                continue;
+            }
+            // Stairs of all materials are alike.
+            if block.stairs().is_some_and(|stairs| Block::Stairs.put_as(stairs) != block) {
                 continue;
             }
             // Stairs of another material, around a corner.
@@ -2089,12 +2086,12 @@ mod tests {
                     // What's right over them hides the snow on top.
                     let in_snow = other.is_stairs() && block.has_step() && !places.contains(&IVec3::Y);
                     let most = if in_snow { 8 } else { 0 };
-                    (0..=most).for_each(|layers| check(block, &around, layers));
+                    (0..=most).for_each(|layers| check(block, &around, layers, &mut known));
                 }
             }
             if block.stands_in_snow() {
                 for layers in 1..=8 {
-                    check(block, &[], layers);
+                    check(block, &[], layers, &mut known);
                 }
             }
         }
@@ -2632,8 +2629,9 @@ mod tests {
         let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
         for block in [up, x, z] {
             for (to, other) in sides.into_iter().flat_map(|to| [up, x, z].map(|other| (to, other))) {
-                check(block, &[(to, other)], 0);
-                let reaches = seen(block, &[(to, other)], 0).iter().any(|p| (*p - 0.5).dot(to.as_vec3()) > 0.49);
+                check(block, &[(to, other)], 0, &mut Vec::new());
+                let reaches =
+                    seen(&drawn(block, &[(to, other)], 0)).iter().any(|p| (*p - 0.5).dot(to.as_vec3()) > 0.49);
                 let meets = block.axis() == to.abs() || other.axis() == to.abs();
                 assert_eq!(reaches, meets, "{block:?} {other:?} {to}");
             }

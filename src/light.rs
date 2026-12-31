@@ -259,7 +259,6 @@ impl Light {
 
     /// Take in something that's cut, from the corner of all chunks. Returns which eighths of its cell it fills there.
     fn cut(&mut self, chunks: &[Arc<Chunk>; 9], p: IVec3, block: Block) -> u8 {
-        self.has_cut = true;
         let get = |p: IVec3| {
             if !(0..WIDTH).contains(&p.x) || !(0..WIDTH).contains(&p.z) || !(0..HEIGHT).contains(&p.y) {
                 return Block::Air;
@@ -267,9 +266,15 @@ impl Light {
             let (chunk, x, z) = column(chunks, p.x, p.z);
             chunk.get(x, p.y, z)
         };
-        let filled = find_filled(block, |to| get(p + to));
+        self.cut_at(p - IVec3::new(SIZE, 0, SIZE), block, |to| get(p + to))
+    }
+
+    /// The same, from the corner of the middle chunk. `next` is the block that's some way from it.
+    pub fn cut_at(&mut self, p: IVec3, block: Block, next: impl Fn(IVec3) -> Block) -> u8 {
+        self.has_cut = true;
+        let filled = find_filled(block, next);
         if filled != self::filled(block) {
-            self.corners.insert(p - IVec3::new(SIZE, 0, SIZE), filled);
+            self.corners.insert(p, filled);
         }
         filled
     }
