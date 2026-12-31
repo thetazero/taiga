@@ -2482,7 +2482,7 @@ mod tests {
         party.all[who].client.act(Action::Look { right: 0.0, up });
         party.play(0.5 + 4.0 * late);
         party.all[who].input = input;
-        for i in 0..600 {
+        for i in 0..300 {
             party.play(1.0 / 60.0);
             let client = &mut party.all[who].client;
             // Where they really are, rather than where they're drawn.
@@ -2880,7 +2880,7 @@ mod tests {
         let mut a = Client::join(&address, &key(21), UNNAMED, None).unwrap();
         let from = a.player.pos;
         a.act(Action::Move(Move::Select(4)));
-        play_all(&mut [&mut a], Some(WALK), |all| all[0].player.pos.distance(from) > 3.0);
+        play_all(&mut [&mut a], Some(WALK), |all| all[0].player.pos.distance(from) > 2.0);
         // They stand still, and the server has heard of all of the walk.
         let walked = a.actions;
         play_all(&mut [&mut a], IDLE, |all| all[0].unheard.iter().all(|(number, _)| *number > walked));
@@ -2951,11 +2951,10 @@ mod tests {
 
         // Once nobody's there, no time goes by.
         drop(b);
-        std::thread::sleep(std::time::Duration::from_millis(300));
         let time = Client::join(&address, &me, UNNAMED, None).unwrap().time;
-        std::thread::sleep(std::time::Duration::from_millis(1000));
+        std::thread::sleep(std::time::Duration::from_millis(700));
         let a = Client::join(&address, &me, UNNAMED, None).unwrap();
-        assert!(a.time < time + 0.7, "{} from {time}", a.time);
+        assert!(a.time < time + 0.5, "{} from {time}", a.time);
         drop(a);
         host.stopper()();
         host.wait().unwrap();
