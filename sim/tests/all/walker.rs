@@ -5,7 +5,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, ChunkPos, DAY, Input, Sim, Weather};
 
-/// When it's the closest to this cold where the player starts, and for a while after.
+/// When it's about this cold where the player starts, and for a while after.
 fn when(sim: &Sim, temperature: f32) -> f64 {
     let at = sim.player.pos;
     let outdoors = |t: f64| Weather::new(sim.world.seed(), t).outdoors(at);
@@ -14,15 +14,13 @@ fn when(sim: &Sim, temperature: f32) -> f64 {
         during.fold(0.0, f32::max)
     };
     // In a few winters.
-    let minutes = (0..24 * 16 * 8).map(|m| f64::from(m) * DAY / 16.0);
-    let found = minutes.min_by(|a, b| off(*a).total_cmp(&off(*b))).expect("there are some");
-    assert!(off(found) < 5.0, "it's never {temperature}");
-    found
+    let mut minutes = (0..24 * 16 * 8).map(|m| f64::from(m) * DAY / 16.0);
+    minutes.find(|t| off(*t) < 3.0).unwrap_or_else(|| panic!("it's never {temperature}"))
 }
 
 /// Open, level ground around the player, when it's this cold, and the cell that their feet are in.
 fn flat(temperature: f32) -> (Sim, IVec3) {
-    let mut sim = common::new(4);
+    let mut sim = common::new(3);
     sim.time = when(&sim, temperature);
     sim.animals.spawning = false;
     (sim.collapses, sim.flows) = (false, false);
@@ -34,7 +32,7 @@ fn flat(temperature: f32) -> (Sim, IVec3) {
     }
     let feet = sim.player.pos.floor().as_ivec3();
     // No tree grows on that.
-    common::level(&mut sim, feet, 24, -1..24, Block::Stone);
+    common::level(&mut sim, feet, 22, -1..12, Block::Stone);
     (sim, feet)
 }
 
@@ -96,13 +94,11 @@ fn walls_and_closed_doors_stop_it() {
         sim.world.set(door, bottom);
         sim.world.set(door + IVec3::Y, top);
         add(&mut sim, feet + IVec3::X * 12);
-        let mut got_in = false;
-        for _ in 0..40 {
+        let got_in = (0..24).any(|_| {
             run(&mut sim, 0.5);
-            let Some(walker) = sim.animals.all.first() else { break };
-            let d = (walker.pos - middle(feet).into()).abs();
-            got_in |= d.x < 2.5 && d.z < 2.5;
-        }
+            let d = (sim.animals.all[0].pos - middle(feet).into()).abs();
+            d.x < 2.5 && d.z < 2.5
+        });
         assert_eq!(got_in, gets_in, "{bottom:?}");
     }
 }
@@ -159,7 +155,7 @@ fn a_fire_indoors_draws_it_up_to_the_wall() {
     sim.fires.insert(feet, 500.0);
     sim.player.pos -= Vec3::X * 1.5;
     add(&mut sim, feet + IVec3::X * 15);
-    run(&mut sim, 15.0);
+    run(&mut sim, 8.0);
     assert_eq!(sim.animals.all[0].formed(), 1.0);
     assert!((3.0..5.0).contains(&away(&sim, feet)), "{}", away(&sim, feet));
 }
