@@ -12,7 +12,6 @@ use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::{ChunkPos, SIZE, all_columns, in_chunk};
 use crate::dragons::Ground;
-use crate::ecology::would_hibernate;
 use crate::forage::Plant;
 use crate::hash::HashMap;
 use crate::newcomers::{Body, Place, split};
@@ -145,14 +144,6 @@ impl Head {
     fn family(kind: Kind, at: Flat, herd: Option<u32>, family: &[Body]) -> Self {
         let makes = family.iter().map(|body| body.makes(kind)).sum();
         Self { kind, at, herd, makes, body: family.first().copied(), young: family.get(1).copied() }
-    }
-
-    /// It hibernates as real ones do while it waits for room, and its young with it.
-    pub(crate) fn hibernate(&mut self, time: f64) {
-        let Some(body) = &mut self.body else { return };
-        body.hibernating = would_hibernate(self.kind, body.food, body.hibernating, time);
-        let hibernating = body.hibernating;
-        self.young.iter_mut().for_each(|young| young.hibernating = hibernating);
     }
 
     /// It and its young, each on its own.
@@ -970,22 +961,6 @@ mod tests {
         assert_eq!(caught.iter().filter(|k| **k == Kind::Wolf).count(), 2);
         assert_eq!((caught.len(), world.count(WOLF), world.count(DEER)), (102, 0.0, 0.0));
         assert!(world.lose_game(ground.at).is_none() && world.grounds().is_empty());
-    }
-
-    #[test]
-    fn those_that_wait_for_room_as_winter_starts_hibernate_too() {
-        use crate::climate::{SPRING, WINTER};
-        let body = |food: f32| Body { food, ..Body::usual(Kind::Bear, &mut crate::noise::Random(1)) };
-        for (food, sleeps) in [(1.0, true), (0.3, false)] {
-            let mut head = Head::family(Kind::Bear, herds::middle(0), None, &[body(food), body(0.5)]);
-            let mut at = |time: f64| {
-                head.hibernate(time);
-                [head.body, head.young].map(|body| body.unwrap().hibernating)
-            };
-            assert_eq!(at(WINTER - 100.0), [false; 2]);
-            assert_eq!(at(WINTER + 100.0), [sleeps; 2], "{food}");
-            assert_eq!(at(SPRING + 100.0), [false; 2]);
-        }
     }
 
     #[test]
