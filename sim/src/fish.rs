@@ -278,7 +278,7 @@ impl Animal {
 /// Whether other fish have to look out for this one. There are few, so that each fish needn't look at all the others.
 pub(crate) fn hunts_fish(animal: &Animal) -> bool {
     let hunts = || Kind::ALL.into_iter().any(|k| k.swims() && k.is_hunted_by(animal.kind));
-    animal.kind.swims() && !animal.asleep && animal.feeds_itself() && hunts()
+    animal.kind.swims() && !animal.asleep && !animal.is_young() && hunts()
 }
 
 impl Sim {
@@ -352,7 +352,7 @@ impl Sim {
         }
         fish.fear -= fish.since_it_decided();
         let scared = fish.fear > 0.0;
-        let hunts = fish.feeds_itself() && would_hunt(fish.kind, fish.food, self.time);
+        let hunts = !fish.is_young() && would_hunt(fish.kind, fish.food, self.time);
         fish.asleep = !scared && !hunts && fish.is_tired(self.hour());
 
         // Until the bait is gone, or it's scared.
@@ -525,13 +525,11 @@ mod tests {
     }
 
     #[test]
-    fn fish_only_look_out_for_pike_that_hunt() {
+    fn fish_only_look_out_for_grown_pike_that_are_awake() {
         let of = |kind| Animal::at(kind, Vec3::ZERO);
         assert!(Kind::ALL.into_iter().all(|kind| hunts_fish(&of(kind)) == (kind == Kind::Pike)));
         let (mut young, mut asleep) = (of(Kind::Pike), of(Kind::Pike));
         (young.life.age, asleep.asleep) = (0.0, true);
-        assert!(hunts_fish(&young), "it has no mother");
-        young.mother_at = Some(young.pos);
         assert!(!hunts_fish(&young) && !hunts_fish(&asleep));
     }
 

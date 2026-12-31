@@ -43,8 +43,6 @@ pub(crate) struct Creature {
     /// Which of all animals it is, if it isn't a player.
     pub index: Option<usize>,
     pub tame: bool,
-    /// Whether it's an animal that fights back.
-    pub fights: bool,
     pub pos: Point,
     /// What others see of it.
     pub seen_at: Point,
@@ -88,19 +86,7 @@ impl Creature {
         let in_bed = someone.sleep.map(|sleep| sleep.halves()[0]);
         let (pos, seen_at) = in_bed.map_or((player.pos, player.eye(1.0)), |bed| (bed, bed + Vec3::Y * 1.05));
         let moves = walks || input.jump || speed > 1.0;
-        Self {
-            who,
-            kind: None,
-            index: None,
-            tame: false,
-            fights: false,
-            pos,
-            seen_at,
-            noise,
-            moves,
-            offers,
-            mount: None,
-        }
+        Self { who, kind: None, index: None, tame: false, pos, seen_at, noise, moves, offers, mount: None }
     }
 
     /// Which player it is, if it's one.
@@ -124,7 +110,6 @@ impl Creature {
             kind: Some(animal.kind),
             index: Some(index),
             tame: animal.life.tame,
-            fights: animal.fights(),
             pos: animal.pos,
             seen_at: animal.middle(),
             noise: animal.noise(),

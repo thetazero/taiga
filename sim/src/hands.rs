@@ -514,7 +514,7 @@ impl Sim {
             None => [Item::Block(block.upright()); 2],
         };
         // Of what it may give, too: that's not the same everywhere.
-        let gives = drops(block, pos, self.ticks).into_iter().map(|d| d.0);
+        let gives = self.with_its_eggs(pos, block, drops(block, pos, self.ticks)).into_iter().map(|d| d.0);
         let _ = same.into_iter().chain(gives).any(|item| self.inventory.take_in_hand(item));
     }
 
