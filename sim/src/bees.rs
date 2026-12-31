@@ -301,7 +301,7 @@ impl Sim {
     /// Whether smoke gets to a place.
     pub(crate) fn is_smoked(&self, p: IVec3) -> bool {
         let gets_there = |fire: Fire| fire.smoke_to(p).is_some_and(|(up, by)| up <= SMOKE_BELOW && by <= SMOKE_ASIDE);
-        self.heat.smoke_at(p) > 0.0 || self.all_fires().any(gets_there)
+        self.world.smoke_at(p) > 0.0 || self.all_fires().any(gets_there)
     }
 
     pub(crate) fn tick_bees(&mut self) {

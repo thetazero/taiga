@@ -79,6 +79,7 @@ impl Kind {
 mod tests {
     use super::*;
     use crate::Item;
+    use crate::animals::Animal;
 
     use crate::eating::Mouthful;
 
@@ -125,9 +126,11 @@ mod tests {
     #[test]
     fn hunters_in_caves_waste_nothing_of_what_they_catch() {
         for kind in [Kind::Salamander, Kind::CaveSpider] {
-            let mut food = PECKISH;
+            let mut hunter = Animal::at(kind, glam::Vec3::ZERO);
+            hunter.food = PECKISH;
             let kcal = Kind::Beetle.worth(&Life::default());
-            crate::ecology::feast(kind, Mouthful::of(kcal), std::iter::once(&mut food));
+            crate::ecology::feast(kind, Mouthful::of(kcal), std::iter::once(&mut hunter));
+            let food = hunter.food;
             assert!((food - PECKISH - kind.filled_by_catch(kcal)).abs() < 1e-4, "{kind:?} {food}");
         }
         assert_eq!([Kind::Wolf, Kind::Owl, Kind::Bat, Kind::Beetle].map(Kind::holds), [1.0; 4]);

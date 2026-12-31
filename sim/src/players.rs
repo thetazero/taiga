@@ -1342,10 +1342,10 @@ mod tests {
     #[test]
     fn whoever_comes_back_is_in_none_of_the_rooms_of_before() {
         let mut sim = two(3.0);
-        friend(&mut sim, |sim| sim.heat.learn(None, Some(crate::heat::Here::in_room(7))));
+        friend(&mut sim, |sim| sim.heat.learn(Some(crate::heat::Here::in_room(7))));
         sim.part(FRIEND);
         sim.join(FRIEND);
-        assert!(friend(&mut sim, |sim| sim.heat.room().is_none()));
+        assert!(friend(&mut sim, |sim| sim.room().is_none()));
         ticks(&mut sim, 2);
     }
 

@@ -356,7 +356,7 @@ fn scene(sim: &Sim, hearing: &Hearing, waters: &Waters) -> Scene {
 fn gaps(sim: &Sim, ears: Point) -> Vec<(IVec3, f32, f32)> {
     let weather = sim.weather();
     let mut found = Vec::new();
-    for room in sim.heat.rooms() {
+    for room in sim.world.rooms() {
         let mut left: Vec<_> = room.holes.iter().map(|&(p, side)| p + side).collect();
         while let Some(first) = left.pop() {
             let mut gap = vec![first];

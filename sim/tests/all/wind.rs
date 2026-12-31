@@ -86,7 +86,7 @@ fn wind_blows_in_through_holes() {
         sim.world.set(fire, Block::LitCampfire);
         sim.fires.insert(fire, 960.0);
         count(&mut sim, 60);
-        sim.heat.room().expect("it's a room").temperature - sim.heat.here.outdoors
+        sim.room().expect("it's a room").temperature - sim.heat.here.outdoors
     };
     let part = |hole: bool| warmer("storm", hole) / warmer("clear", hole);
     let (hole, closed) = (part(true), part(false));

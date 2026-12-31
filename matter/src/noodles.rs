@@ -1,7 +1,7 @@
 //! Egg noodles: they keep for a year once they're dried, and are only worth all that went into them once they're boiled.
 
 use crate::feeding::FLOUR_KCAL;
-use crate::meat::{KEPT, RAW};
+use crate::meat::{DRIED, RAW};
 use crate::{EggOf, Item, Keeps};
 use serde::{Deserialize, Serialize};
 
@@ -32,11 +32,11 @@ impl Noodles {
         names!(of, self, Songbird "songbird", Jay "jay", Grouse "grouse", Goose "goose", Owl "owl", Eagle "eagle", Dragon "dragon")
     }
 
-    /// How many kcal a player gets from those made of an egg and flour. As of meat, it's only all of them once they're cooked.
+    /// How many kcal a player gets from those made of an egg and flour. Raw or dried, it's as much of them as of meat.
     pub fn food(self, of: EggOf) -> f32 {
         let share = match self {
             Noodles::Raw => RAW,
-            Noodles::Dried => KEPT,
+            Noodles::Dried => DRIED,
             Noodles::Boiled => 1.0,
         };
         // Whole, as it's shown.
@@ -72,7 +72,7 @@ mod tests {
             let all = Item::RoastEgg(of).kcal().unwrap() + flour;
             let [raw, dried, boiled] = Noodles::ALL.map(|noodles| Item::Noodles(of, noodles).kcal().unwrap());
             assert_eq!(boiled, all);
-            assert!((raw - 0.3 * all).abs() <= 0.5 && (dried - 0.6 * all).abs() <= 0.5, "{of:?}: {raw} {dried}");
+            assert!((raw - 0.4 * all).abs() <= 0.5 && (dried - 0.85 * all).abs() <= 0.5, "{of:?}: {raw} {dried}");
             assert!(RECIPES.iter().any(|r| r.makes == (Item::Noodles(of, Noodles::Raw), 1)));
         }
     }

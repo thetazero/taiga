@@ -104,9 +104,9 @@ const fn raw(name: &'static str, weight: f32, kcal: f32, keeps: Keeps) -> About 
     About { food: Some(Food { kcal, eaten_raw: false, keeps }), ..thing(name, weight) }
 }
 
-const BERRIES: f32 = 180.0;
-const MUSHROOM: f32 = 540.0;
-const CABBAGE: f32 = 1080.0;
+const BERRIES: f32 = 20.0;
+const MUSHROOM: f32 = 60.0;
+const CABBAGE: f32 = 120.0;
 
 impl Item {
     pub fn about(self) -> About {
@@ -178,8 +178,8 @@ impl Item {
             Item::Dough => raw("dough", 0.05, FLOUR_PER_DOUGH as f32 * HAY, Days(1.0)),
             Item::Flatbread => food("flatbread", 0.05, FLOUR_PER_DOUGH as f32 * FLOUR_KCAL, Days(30.0)),
             Item::Salt => thing("salt", 0.05),
-            Item::Turnip => food("turnip", 0.05, 420.0, Days(10.0)),
-            Item::RoastTurnip => food("roast turnip", 0.05, 840.0, Days(2.0)),
+            Item::Turnip => food("turnip", 0.05, 47.0, Days(10.0)),
+            Item::RoastTurnip => food("roast turnip", 0.05, 93.0, Days(2.0)),
             Item::Cabbage => food("cabbage", 0.1, CABBAGE, Days(5.0)),
             // Longer than a winter.
             Item::Sauerkraut => food("sauerkraut", 0.1, CABBAGE, Days(15.0)),
@@ -216,7 +216,7 @@ impl Item {
             Item::Egg(of) => food(of.name(false), of.weight(), of.food(false), Days(3.0)),
             Item::RoastEgg(of) => food(of.name(true), of.weight(), of.food(true), Days(2.0)),
             Item::Noodles(of, noodles) => food(noodles.name(of), noodles.weight(of), noodles.food(of), noodles.keeps()),
-            Item::Honey => food("honey", 0.05, 1200.0, Forever),
+            Item::Honey => food("honey", 0.05, 133.0, Forever),
             Item::WeakPotion => About { heals: Some(30.0), ..thing("weak health potion", 0.1) },
             Item::Wax => thing("wax", 0.02),
             Item::UnfiredPot => made("unfired pot"),
@@ -228,8 +228,8 @@ impl Item {
                 food(vessel.of_milk(), weight, vessel.feeds(), Days(1.0))
             }
             // Longer than a winter, as cones.
-            Item::Cheese => food("cheese", 0.05, 900.0, Days(15.0)),
-            Item::Cone => food("cone", 0.02, 90.0, Days(15.0)),
+            Item::Cheese => food("cheese", 0.05, 100.0, Days(15.0)),
+            Item::Cone => food("cone", 0.02, 10.0, Days(15.0)),
             Item::Feather => thing("feather", 0.01),
             Item::Fat => thing("fat", 0.1),
             Item::Bone => thing("bone", 0.1),

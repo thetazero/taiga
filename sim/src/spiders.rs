@@ -10,7 +10,6 @@ use crate::body::{Body, cells_between};
 use crate::damage::{Harm, Victim};
 use crate::digging::Dug;
 use crate::dragons::{Bolt, Thrown, throw};
-use crate::ecology::would_hunt;
 use crate::hash::HashMap;
 use crate::heat::SIDES;
 use crate::noise::Random;
@@ -339,7 +338,7 @@ impl Sim {
     /// Wait for what comes by, if it's hungry, and go and bite it. Returns which animal it bit, if it did.
     fn lurk(&mut self, spider: &mut Animal, home: IVec3, prey: &[Creature], crowd: &PlaceSet<IVec3>) -> Option<usize> {
         spider.foe = spider.foe.map(|f| Foe { left: f.left - TICK, ..f }).filter(|f| f.left > 0.0);
-        let hungry = would_hunt(spider.kind, spider.food, self.time);
+        let hungry = spider.would_hunt(self.time);
         let quarry = spider.nearest(prey, |c| {
             let far = spider.middle().distance(c.seen_at);
             let webbed = self.world.at(c.seen_at.floor().as_ivec3()) == Some(Block::Web);
@@ -633,10 +632,10 @@ mod tests {
 
     #[test]
     fn hungry_ones_eat_what_comes_close_and_bats_only_from_webs() {
-        assert!(eats(Kind::Beetle, 0.5, false));
-        assert!(eats(Kind::Salamander, 0.5, true));
-        assert!(eats(Kind::Bat, 0.5, true));
-        assert!(!eats(Kind::Bat, 0.5, false));
+        assert!(eats(Kind::Beetle, 0.4, false));
+        assert!(eats(Kind::Salamander, 0.4, true));
+        assert!(eats(Kind::Bat, 0.4, true));
+        assert!(!eats(Kind::Bat, 0.4, false));
         assert!(!eats(Kind::Beetle, 0.95, false), "it isn't hungry");
     }
 

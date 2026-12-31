@@ -3,10 +3,13 @@
 use crate::{Item, Keeps};
 use serde::{Deserialize, Serialize};
 
-/// How much of its kcal a player gets from raw meat, and from what's smoked, dried or salted, which keeps. Roast, it's all of
-/// them.
-pub(crate) const RAW: f32 = 0.3;
-pub(crate) const KEPT: f32 = 0.6;
+/// How much of its kcal a player gets from raw meat, and from what's salted, roast or dried. Smoked, it's all of them. The more
+/// work it is, the more: roasting takes a moment, drying half a day, and smoking a fire that's kept going. Salting is quick and
+/// keeps it the longest, but is mostly for making something better of it later.
+pub(crate) const RAW: f32 = 0.4;
+const SALTED: f32 = 0.5;
+const ROAST: f32 = 0.7;
+pub(crate) const DRIED: f32 = 0.85;
 
 /// What a piece of meat is of, and how big it is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -56,10 +59,10 @@ impl Piece {
     /// How many kcal are in one.
     fn kcal(self) -> f32 {
         match self {
-            Piece::Tiny => 10.0,
-            Piece::Small => 100.0,
-            Piece::Medium => 1000.0,
-            Piece::Large => 10_000.0,
+            Piece::Tiny => 1.1,
+            Piece::Small => 11.0,
+            Piece::Medium => 110.0,
+            Piece::Large => 1100.0,
         }
     }
 
@@ -116,12 +119,14 @@ impl Meat {
     /// How many kcal a player gets from it.
     pub fn food(self, cure: Cure) -> f32 {
         let share = match cure {
-            Cure::Roast => 1.0,
             Cure::Raw => RAW,
-            Cure::Smoked | Cure::Dried | Cure::Salted => KEPT,
+            Cure::Salted => SALTED,
+            Cure::Roast => ROAST,
+            Cure::Dried => DRIED,
+            Cure::Smoked => 1.0,
         };
-        // Whole, as it's shown.
-        (self.piece().kcal() * share).round()
+        // To a tenth, as it's shown. Whole, ten tiny pieces would come to more than a small one.
+        (self.piece().kcal() * share * 10.0).round() / 10.0
     }
 
     /// Smoked and dried, it has lost its water.
@@ -168,9 +173,17 @@ mod tests {
 
     #[test]
     fn pieces_are_as_big_as_they_can_be_and_have_about_all_the_calories() {
-        let cuts = [4.0, 26.0, 390.0, 3600.0, 140_000.0].map(Piece::cut_from);
+        let cuts = [0.4, 2.89, 43.3, 400.0, 15_600.0].map(Piece::cut_from);
         let expected = [(Piece::Tiny, 0), (Piece::Tiny, 3), (Piece::Small, 4), (Piece::Medium, 4), (Piece::Large, 14)];
         assert_eq!(cuts, expected);
+    }
+
+    #[test]
+    fn ten_pieces_feed_no_more_than_one_of_the_next_size() {
+        for cure in Cure::ALL {
+            let feeds = Piece::ALL.map(|piece| Meat::Game(piece).food(cure));
+            assert!(feeds.windows(2).all(|two| two[0] * 10.0 <= two[1] * 1.1), "{cure:?} {feeds:?}");
+        }
     }
 
     #[test]
@@ -184,11 +197,10 @@ mod tests {
     }
 
     #[test]
-    fn roasting_gets_more_out_of_meat() {
+    fn the_more_work_goes_into_meat_the_more_it_feeds() {
         for meat in Meat::ALL {
-            assert!(Cure::ALL.iter().all(|&cure| meat.food(cure) <= meat.food(Cure::Roast)));
-            assert!(meat.food(Cure::Raw) < meat.food(Cure::Smoked), "keeping it is worth the work");
-            assert_eq!(meat.food(Cure::Raw).fract(), 0.0, "{meat:?}");
+            let feeds = [Cure::Raw, Cure::Salted, Cure::Roast, Cure::Dried, Cure::Smoked].map(|cure| meat.food(cure));
+            assert!(feeds[0] > 0.0 && feeds.is_sorted_by(|a, b| a < b), "{meat:?} {feeds:?}");
         }
     }
 }

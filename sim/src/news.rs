@@ -352,7 +352,7 @@ pub enum Answer {
 impl Sim {
     pub fn answer(&self, question: &Question) -> Answer {
         match *question {
-            Question::Warmth(s) => Answer::Warmth(s, self.heat.seen(&self.world, &self.weather(), s)),
+            Question::Warmth(s) => Answer::Warmth(s, self.world.warmth_in(&self.weather(), s)),
             Question::Temperature(p) => Answer::Temperature(self.looks_warm(p)),
             Question::Stress(pos) => Answer::Stress(pos, self.world.stresses(pos)),
             Question::StressOfPlacing => {
@@ -527,7 +527,7 @@ impl Teller {
             same: self.same.news(sim),
             death: self.death.news(&sim.death),
             chest: self.chest.news(&chest),
-            rooms: self.rooms.news(sim.heat.shared_rooms()),
+            rooms: self.rooms.news(&sim.world.chunks.heated.rooms),
             here: self.here.news(&sim.heat.here),
             current: sim.player.current(&sim.world),
             aurora: climate::aurora(sim.world.seed(), sim.time),
@@ -691,7 +691,11 @@ impl News {
         if let Some((chest,)) = self.chest {
             seen.chests = chest.into_iter().collect();
         }
-        seen.heat.learn(self.rooms.map(|new| new.0), self.here.map(|new| new.0));
+        // First, as the other says which of them the player is in.
+        if let Some(rooms) = self.rooms {
+            seen.world.chunks.heated.rooms = rooms.0;
+        }
+        seen.heat.learn(self.here.map(|new| new.0));
         (seen.world.told_current, seen.world.told_aurora) = (self.current, self.aurora);
         (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals.all(), self.flocks, self.noises);
         seen.moved.learn(self.swung);

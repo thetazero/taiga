@@ -3,7 +3,7 @@
 
 use crate::far::Vertex;
 use glam::{IVec3, Vec3};
-use taiga_sim::heat::{Room, lets_air_by};
+use taiga_sim::heat::{Room, lets_air_by, room_around};
 use taiga_sim::places::PlaceSet;
 use taiga_sim::torus::near;
 use taiga_sim::{Point, Sim};
@@ -28,9 +28,9 @@ pub fn paint(sim: &Sim) -> Vec<Vertex> {
         let (at, look) = (sim.looked_at(SHOWN)?, sim.player.look_direction());
         // Whether anything warms it or not.
         let mut seen = SIDES.iter().filter(|side| side.as_vec3().dot(look) < 0.0);
-        seen.find_map(|side| Room::around(&sim.world, at + side))
+        seen.find_map(|side| room_around(&sim.world, at + side))
     };
-    let room = sim.heat.room().cloned().or_else(looked_into);
+    let room = sim.room().cloned().or_else(looked_into);
     let is_open = |p| sim.world.at(p).is_none_or(lets_air_by);
     room.map_or(Vec::new(), |room| faces(&room, is_open, sim.player.pos))
 }

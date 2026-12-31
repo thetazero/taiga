@@ -4,7 +4,7 @@ use crate::{Block, Item};
 use serde::{Deserialize, Serialize};
 
 /// How many kcal are in a potful.
-const POTFUL: f32 = 900.0;
+const POTFUL: f32 = 100.0;
 
 /// What milk is carried in.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]

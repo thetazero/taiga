@@ -3,10 +3,11 @@
 //! changes nothing in the world. `sim/examples/measure/heat.rs` does this in a saved world.
 
 use super::Heat;
-use super::blocks::{cells, is_noticeable};
+use super::blocks::is_noticeable;
 use crate::chunk::SIZE;
 use crate::{ChunkPos, Sim, Weather, World};
 use glam::IVec3;
+use taiga_chunks::chunk_manager::heated::{Heated, cells};
 use taiga_matter::passing::material;
 
 /// How far off heat is from what it would be with nothing left out, in degrees.
@@ -30,24 +31,24 @@ pub struct Off {
 
 impl Heat {
     /// The same, as warm as it is now, with nothing left out from now on.
-    fn to_full(&self) -> Self {
-        let mut full = self.clone();
+    fn to_full(&self, now: &Heated) -> Self {
+        let mut full = Self { heated: now.clone(), ..self.clone() };
         full.blocks.is_full = true;
         full
     }
 
-    fn off_from(&self, full: &Self, world: &World, weather: &Weather) -> Off {
+    fn off_from(&self, now: &Heated, full: &Self, world: &World, weather: &Weather) -> Off {
         let is_loaded = |s: &&IVec3| world.chunk(ChunkPos::new(s.x, s.z)).is_some();
         let count = |heat: &Self| heat.blocks.sections.keys().filter(is_loaded).count();
         let mut off = Off { cubes: count(self), all_cubes: count(full), ..Off::default() };
-        let only_full = full.rooms().iter().filter(|r| r.cells.iter().all(|&p| self.room_temperature(p).is_none()));
-        for room in self.rooms().iter().chain(only_full) {
+        let only_full = full.heated.rooms.iter().filter(|r| r.cells.iter().all(|&p| now.room_temperature(p).is_none()));
+        for room in now.rooms.iter().chain(only_full) {
             let Some(&p) = room.cells.iter().next() else { continue };
-            let is_in_both = [self, full].iter().all(|heat| heat.room_temperature(p).is_some());
+            let is_in_both = [now, &full.heated].iter().all(|heat| heat.room_temperature(p).is_some());
             // What the air there comes from when only one of them has it.
             let unheated =
                 room.cells.iter().map(|&p| world.unheated(weather, p)).sum::<f32>() / room.cells.len() as f32;
-            let [ours, theirs] = [self, full].map(|heat| heat.room_temperature(p).unwrap_or(unheated));
+            let [ours, theirs] = [now, &full.heated].map(|heat| heat.room_temperature(p).unwrap_or(unheated));
             let air = (ours - theirs).abs();
             off.rooms += 1;
             off.rooms_in_one += usize::from(!is_in_both);
@@ -77,12 +78,14 @@ impl Sim {
     /// From now on, also work out heat with nothing left out, and go on also when the player is dead.
     pub fn check_heat(&mut self) {
         self.goes_on = true;
-        self.full_heat = Some(Box::new(self.heat.to_full()));
+        self.full_heat = Some(Box::new(self.heat.to_full(&self.world.chunks.heated)));
     }
 
     /// How far off heat is from that, if it's being worked out.
     pub fn heat_off(&self) -> Option<Off> {
-        self.full_heat.as_ref().map(|full| self.heat.off_from(full, &self.world, &self.weather()))
+        self.full_heat
+            .as_ref()
+            .map(|full| self.heat.off_from(&self.world.chunks.heated, full, &self.world, &self.weather()))
     }
 }
 

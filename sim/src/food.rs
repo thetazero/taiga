@@ -8,7 +8,7 @@ use crate::places::PlaceSet;
 use crate::sleds::SledPart;
 use crate::stats::Stat;
 use crate::torus::off;
-use crate::{Block, Heat, Inventory, Item, Metal, Point, Sim, Weather, World};
+use crate::{Block, Inventory, Item, Metal, Point, Sim, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 pub use taiga_matter::food::*;
@@ -18,9 +18,13 @@ use taiga_matter::pots;
 const SAME_ROOM: f32 = 16.0;
 
 impl Inventory {
-    /// Turn one of an item into what it becomes in a fire.
+    /// Turn one of an item into what it becomes in a fire. Meat is no fresher for it.
     pub(crate) fn roast(&mut self, item: Item, roast: Item) {
-        if self.take(item, 1) {
+        if matches!(item, Item::Meat(..)) {
+            for batch in self.take_food(item, 1) {
+                self.add_food(roast, batch);
+            }
+        } else if self.take(item, 1) {
             self.add(roast, item.roasts_into());
             if let Some(empty) = item.emptied() {
                 self.add(empty, 1);
@@ -96,24 +100,26 @@ pub(crate) fn temperature(
     p: IVec3,
     up: Option<f32>,
     world: &World,
-    heat: &Heat,
     fires: &[Fire],
     weather: &Weather,
 ) -> f32 {
     if let Some(holder) = world.at(p) {
         // What's under water is as warm as that.
-        *room = heat.room_temperature(p).filter(|_| !world.is_flooded(p, up.unwrap_or_else(|| floods_from(holder))));
+        *room = world.room_temperature(p).filter(|_| !world.is_flooded(p, up.unwrap_or_else(|| floods_from(holder))));
     } else if !fires.iter().any(|f| off(f.pos, p).as_vec3().length() < SAME_ROOM) {
         // Whatever kept it warm has burned down.
         *room = None;
     }
-    room.unwrap_or_else(|| heat.temperature(world, weather, p))
+    room.unwrap_or_else(|| world.temperature(weather, p))
 }
 
 impl Sim {
     pub(crate) fn spoil_food(&mut self, dt: f32) {
         self.spoil_chests(dt);
-        self.each(|sim| sim.inventory.spoil(sim.heat.air(), dt));
+        self.each(|sim| {
+            let air = sim.air();
+            sim.inventory.spoil(air, dt);
+        });
         // In older worlds, wood was charred in pots.
         let is_pot = |&&p: &&IVec3| self.world.at(p) == Some(Block::Pot);
         let pots: Vec<_> = self.crates.keys().filter(is_pot).copied().collect();
@@ -121,14 +127,14 @@ impl Sim {
         self.heat_pots(dt);
         let weather = self.weather();
         let fires: Vec<_> = self.all_fires().filter(Fire::is_big).collect();
-        let (world, heat, pots) = (&self.world, &self.heat, &self.pots);
+        let (world, pots) = (&self.world, &self.pots);
         self.crates.retain(|&p, stored| {
             let block = world.at(p).map(Block::in_spruce);
-            let air = temperature(&mut stored.room, p, None, world, heat, &fires, &weather);
+            let air = temperature(&mut stored.room, p, None, world, &fires, &weather);
             let around = Around {
                 block,
                 temperature: air,
-                smoke: if block == Some(Block::Rack) { heat.smoke_passing(world, &fires, p) } else { 0.0 },
+                smoke: if block == Some(Block::Rack) { world.smoke_passing(&fires, p) } else { 0.0 },
                 rain: weather.at(p.as_vec3()).rain,
                 open: block.is_some() && !world.is_covered(p),
                 flooded: world.is_flooded(p, HANGS),
@@ -142,7 +148,7 @@ impl Sim {
             let things = laid.0.iter_mut().enumerate().filter_map(|(slot, thing)| Some((slot, thing.as_mut()?)));
             for (slot, Stored { item, pile, room, .. }) in things.map(|(slot, thing)| (slot, &mut thing.stored)) {
                 let up = on.map(|on| on.spot(slot).y);
-                pile.spoil(*item, temperature(room, p, up, world, heat, &fires, &weather), dt);
+                pile.spoil(*item, temperature(room, p, up, world, &fires, &weather), dt);
             }
         }
         // There may be no slot for what has gone bad.
@@ -150,11 +156,11 @@ impl Sim {
         for sled in &mut self.sleds {
             let p = sled.cell();
             for stored in sled.crates.iter_mut().flatten().filter_map(|l| l.stored.as_mut()) {
-                let temperature = temperature(&mut stored.room, p, None, world, heat, &fires, &weather);
+                let temperature = temperature(&mut stored.room, p, None, world, &fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
             }
             for chest in sled.crates.iter_mut().flatten().filter_map(|l| l.chest.as_mut()) {
-                let outdoors = temperature(&mut chest.room, p, None, world, heat, &fires, &weather);
+                let outdoors = temperature(&mut chest.room, p, None, world, &fires, &weather);
                 chest.items.spoil(outdoors, dt);
                 spilled.extend(chest.items.take_spilled().into_iter().map(|(item, batch)| (item, batch, sled.pos)));
             }
@@ -162,12 +168,12 @@ impl Sim {
         for boat in &mut self.boats {
             let p = (boat.pos + Vec3::Y * 0.1).floor().as_ivec3();
             for stored in boat.stored_mut() {
-                let temperature = temperature(&mut stored.room, p, None, world, heat, &fires, &weather);
+                let temperature = temperature(&mut stored.room, p, None, world, &fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
             }
         }
         for drop in &mut self.drops {
-            drop.spoil(heat.temperature(world, &weather, drop.pos.floor().as_ivec3()), dt);
+            drop.spoil(world.temperature(&weather, drop.pos.floor().as_ivec3()), dt);
         }
         for (item, batch, at) in spilled {
             self.drop_item(item, batch, at + Vec3::Y);
@@ -512,6 +518,17 @@ mod tests {
         inventory.spoil(WARM, 2.0 * DAY as f32);
         assert_eq!([RAW, salted].map(|i| inventory.count(i)), [0, 3]);
         assert_eq!(Item::named(salted.name()), Some(salted), "it's saved by its name");
+    }
+
+    #[test]
+    fn roasting_makes_meat_no_fresher() {
+        let roast = RAW.roasted().expect("it can be");
+        let mut inventory = Inventory::default();
+        inventory.add_food(RAW, Batch { rot: 0.5, count: 2 });
+        inventory.roast(RAW, roast);
+        assert_eq!([RAW, roast].map(|i| (inventory.count(i), inventory.rot(i))), [(1, 0.5); 2]);
+        let kept = [Cure::Roast, Cure::Smoked, Cure::Dried];
+        assert!(kept.iter().all(|&cure| Item::Meat(Meat::Game(Piece::Medium), cure).roasted().is_none()));
     }
 
     #[test]

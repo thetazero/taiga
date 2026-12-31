@@ -45,7 +45,7 @@ const GRIND_INTERVAL: f32 = SWING;
 /// time, as it sounds.
 const EAT_TIME: f32 = 1.0;
 /// How many kcal of small things, like berries, are eaten at once, and how many of them at most.
-const MOUTHFUL: (f32, f32) = (600.0, 5.0);
+const MOUTHFUL: (f32, f32) = (67.0, 5.0);
 const CHEW_FROM: f32 = 0.25;
 const CHEW_TIME: f32 = 0.2;
 const CHEWS: f32 = 3.0;
@@ -1803,7 +1803,7 @@ mod tests {
             (bucketful, &[(Item::Cheese, 2), (bucket, 1)]),
             (Item::Turnip, &[(Item::RoastTurnip, 1)]),
             (Item::Meat(Meat::Game(Piece::Small), Cure::Raw), &[(ROAST_MEAT, 1)]),
-            (Item::Meat(Meat::Game(Piece::Small), Cure::Smoked), &[(ROAST_MEAT, 1)]),
+            (Item::Meat(Meat::Game(Piece::Small), Cure::Salted), &[(ROAST_MEAT, 1)]),
         ] {
             let Some(Tending::Roast(roast)) = Block::LitCampfire.tended_with(from) else { panic!("{from:?}") };
             let mut inventory = Inventory::default();

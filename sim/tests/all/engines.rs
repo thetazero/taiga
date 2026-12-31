@@ -93,8 +93,8 @@ fn an_engine_heats_a_room_and_fills_it_with_smoke() {
     sim.put_engine(floor, EngineSize::Medium, Engine::new(IVec3::Z, 0.0));
     wait(&mut sim);
     let room = |sim: &taiga_sim::Sim| {
-        let high = sim.heat.smoke_at(head + IVec3::Y * 2);
-        (sim.heat.room_temperature(head).unwrap(), high)
+        let high = sim.world.smoke_at(head + IVec3::Y * 2);
+        (sim.world.room_temperature(head).unwrap(), high)
     };
     let (cold, clear) = room(&sim);
     sim.put_engine(floor, EngineSize::Medium, Engine::new(IVec3::Z, 900.0));

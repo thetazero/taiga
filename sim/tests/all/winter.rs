@@ -453,7 +453,7 @@ fn the_worst_storms_can_be_waited_out() {
     let fire = house(&mut sim, feet, Block::Planks, Block::Planks);
     light(&mut sim, fire + IVec3::X);
     run(&mut sim, 240.0);
-    assert!(sim.warming() > 0.0 && sim.fires.contains_key(&fire), "{}", sim.heat.felt());
+    assert!(sim.warming() > 0.0 && sim.fires.contains_key(&fire), "{}", sim.felt());
 }
 
 #[test]
