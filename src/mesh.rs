@@ -2399,31 +2399,9 @@ mod tests {
         assert!(!logs.is_empty() && logs.iter().all(|v| loose(v).is_none()));
     }
 
-    /// All blocks take long, so each of these tests has every fourth.
     #[test]
-    fn blocks_do_not_flicker_1() {
-        do_not_flicker(0);
-    }
-
-    #[test]
-    fn blocks_do_not_flicker_2() {
-        do_not_flicker(1);
-    }
-
-    #[test]
-    fn blocks_do_not_flicker_3() {
-        do_not_flicker(2);
-    }
-
-    #[test]
-    fn blocks_do_not_flicker_4() {
-        do_not_flicker(3);
-    }
-
-    const FLICKER_PARTS: usize = 4;
-
-    fn do_not_flicker(part: usize) {
-        let failed = flickering(part);
+    fn blocks_do_not_flicker() {
+        let failed = flickering();
         assert!(failed.is_empty(), "{} {}", failed.len(), failed.join("\n"));
     }
 
@@ -2438,31 +2416,36 @@ mod tests {
     }
 
     impl Setting {
-        /// Every one of a part of all blocks.
-        fn all(part: usize) -> Vec<Self> {
+        /// All of them that may flicker in a way that none before did.
+        fn all() -> Vec<Self> {
             const X: [IVec3; 2] = [IVec3::X, IVec3::NEG_X];
             const Y: [IVec3; 2] = [IVec3::Y, IVec3::NEG_Y];
             const Z: [IVec3; 2] = [IVec3::Z, IVec3::NEG_Z];
             const PLACES: [&[IVec3]; 9] = [&[], &X, &Z, &Y, &[X[0]], &[Z[0]], &[Y[0]], &[Y[1]], &[IVec3::X, IVec3::Z]];
             let mut all = Vec::new();
-            for block in shapes().skip(part).step_by(FLICKER_PARTS) {
+            for block in shapes() {
                 // Whole blocks can't.
                 let is_whole = shape::parts(block, P, |_| Block::Air) == [Part::CELL];
                 if block == Block::Air || block.is_water() || (is_whole && block != Block::Stone) {
                     continue;
                 }
+                let mut known = Vec::new();
                 let others = [Block::Stone, Block::Fence, Block::Gate, Block::Snow3, block];
                 let across = block.stairs().map(|s| block.put_to(s.way.cross(IVec3::Y)));
                 for other in others.into_iter().chain(across).filter(|b| b.to_other_half().is_none()) {
                     // By itself, it's the same whatever else there is.
                     for places in PLACES.into_iter().filter(|places| !places.is_empty() || other == Block::Stone) {
                         let most = if block.stands_in_snow() { 8 } else { 0 };
+                        let bare = Self { block, other, places, layers: 0, in_ice: false };
+                        if !bare.is_new(&mut known) {
+                            continue;
+                        }
                         // Not all that there are, which would take long.
                         for layers in [0, 1, 3, 4, 8].into_iter().filter(|&n| n <= most) {
-                            all.push(Self { block, other, places, layers, in_ice: false });
+                            all.push(Self { layers, ..bare });
                             // In ice, it's enough to look at it by itself.
                             if block.holds_water() && places.is_empty() && layers == 0 {
-                                all.push(Self { block, other, places, layers, in_ice: true });
+                                all.push(Self { in_ice: true, ..bare });
                             }
                         }
                     }
@@ -2475,6 +2458,39 @@ mod tests {
         fn alone_at(&self) -> Option<[IVec3; 2]> {
             let is_random = self.block.is_dug_out() || self.block.is_campfire();
             is_random.then_some([P, IVec3::new(5, 8, 10)])
+        }
+
+        /// What's beside the block.
+        fn beside(&self) -> Vec<(IVec3, Block)> {
+            // There's never half a bed.
+            let rest = self.block.bed().map(|bed| {
+                let is_rest = |b: &&Block| b.bed().is_some_and(|b| b.way == bed.way && b.is_head != bed.is_head);
+                (bed.to_other, *Block::ALL.iter().find(is_rest).unwrap())
+            });
+            let rest = rest.or(self.block.large_bed().map(|to| (to, Block::LargeBed.put_to(-to))));
+            let beside = self.places.iter().map(|&to| (to, self.other)).filter(|b| rest.is_none_or(|r| r.0 != b.0));
+            beside.chain(rest).collect()
+        }
+
+        /// Whether to look at it, after others of the same block without snow, whose faces are `known`. Next to most blocks,
+        /// it has the same faces as by itself, or only some of them, also in snow. What's all in its own cell can't flicker
+        /// against what's beside it, and that has settings of its own.
+        fn is_new(&self, known: &mut Vec<HashMap<[IVec3; 4], usize>>) -> bool {
+            const FINE: f32 = 4096.0;
+            let place = |v: &Vertex| ((Vec3::from(v.pos) - P.as_vec3()) * FINE).round().as_ivec3();
+            let faces = drawn(self.block, &self.beside(), self.layers);
+            // Two in the same place are what flickers.
+            let mut count = HashMap::default();
+            for face in faces.chunks_exact(4) {
+                *count.entry([0, 1, 2, 3].map(|i| place(&face[i]))).or_insert(0) += 1;
+            }
+            let is_in_cell = |p: &IVec3| p.min_element() >= 0 && p.max_element() <= FINE as i32;
+            let has_all = |all: &HashMap<_, usize>| count.iter().all(|(face, n)| all.get(face).is_some_and(|m| n <= m));
+            if count.keys().flatten().all(is_in_cell) && known.iter().any(has_all) {
+                return false;
+            }
+            known.push(count);
+            true
         }
 
         /// Put it there. The ground under it isn't drawn, but hides what's there, like whole blocks and snow do.
@@ -2498,14 +2514,7 @@ mod tests {
                 }
             };
             bury(p, block);
-            // There's never half a bed.
-            let rest = block.bed().map(|bed| {
-                let is_rest = |b: &&Block| b.bed().is_some_and(|b| b.way == bed.way && b.is_head != bed.is_head);
-                (bed.to_other, *Block::ALL.iter().find(is_rest).unwrap())
-            });
-            let rest = rest.or(block.large_bed().map(|to| (to, Block::LargeBed.put_to(-to))));
-            let beside = places.iter().map(|&to| (to, other)).filter(|b| rest.is_none_or(|r| r.0 != b.0));
-            for (q, other) in beside.chain(rest).map(|(to, other)| (p + to, other)) {
+            for (q, other) in self.beside().into_iter().map(|(to, other)| (p + to, other)) {
                 chunk.set(q.x, q.y, q.z, other);
                 if other.stands_in_snow() {
                     bury(q, other);
@@ -2518,13 +2527,13 @@ mod tests {
         }
     }
 
-    /// What flickers, of one part of all blocks. As many as fit are in the same chunk, too far apart to change each other: to
+    /// What flickers of all blocks. As many as fit are in the same chunk, too far apart to change each other: to
     /// draw one takes about as long as to draw all of them.
-    fn flickering(part: usize) -> Vec<String> {
+    fn flickering() -> Vec<String> {
         const APART: i32 = 4;
         const ACROSS: i32 = SIZE / APART;
         let place = |i: usize| IVec3::new(i as i32 % ACROSS * APART + 2, P.y, i as i32 / ACROSS * APART + 2);
-        let (random, same): (Vec<_>, Vec<_>) = Setting::all(part).into_iter().partition(|s| s.alone_at().is_some());
+        let (random, same): (Vec<_>, Vec<_>) = Setting::all().into_iter().partition(|s| s.alone_at().is_some());
         let mut failed = Vec::new();
         for settings in same.chunks((ACROSS * ACROSS) as usize) {
             failed.extend(flickering_in(settings.iter().enumerate().map(|(i, s)| (place(i), s)).collect()));
