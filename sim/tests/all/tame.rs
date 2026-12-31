@@ -297,6 +297,21 @@ fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
 }
 
 #[test]
+fn a_tame_goose_with_enough_fodder_keeps_laying_and_gives_back_most_of_it() {
+    let (mut sim, feet) = with(Kind::Goose, NOON, 0.0);
+    let store = shelter(&mut sim, feet, Item::Fiber);
+    tame(&mut sim.animals.all[0]);
+    let mut eggs = 0;
+    for _ in 0..100 {
+        wait(&mut sim, 1.0);
+        eggs += sim.animals.ecology.nests.iter_mut().map(|n| std::mem::take(&mut n.eggs).len()).sum::<usize>();
+    }
+    let ate = (60 - sim.crates.get(&store).map_or(0, |s| s.pile.count())) as f32 * Item::Fiber.feeds();
+    let gave = eggs as f32 * Item::RoastEgg(EggOf::Goose).feeds();
+    assert!(eggs >= 2 && gave > ate / 2.0 && gave < ate, "{eggs} eggs, {gave} of {ate} kcal");
+}
+
+#[test]
 fn a_tame_goose_sits_on_eggs_that_nobody_takes_until_they_hatch() {
     // When wild ones are away, and also if another laid them.
     let (mut sim, feet) = with(Kind::Goose, MIDWINTER, 0.0);
