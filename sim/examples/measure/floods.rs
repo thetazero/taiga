@@ -43,7 +43,7 @@ fn look(spot: &Spot, minutes: u32) -> String {
     sim.player.pos = sim.world.prepare(at.0, at.1);
     let pos = sim.player.pos;
     let tick = |sim: &mut Sim| {
-        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.player.pos = pos;
         sim.tick(&Input::default());
     };

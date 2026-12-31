@@ -741,12 +741,13 @@ impl Sim {
             _ if self.is_carried() => 0.0,
             _ => load::effort(self.player.load + self.player.pull) + if self.is_running() { 0.8 } else { 0.0 },
         };
-        if self.vitals.health > 0.0 {
-            for (hurts, by) in self.vitals.tick(self.warming(), burning, smoke, smothered, exertion) {
+        if self.player.health > 0.0 {
+            let warming = self.warming();
+            for (hurts, by) in self.vitals.tick(&mut self.player.health, warming, burning, smoke, smothered, exertion) {
                 self.damage_player(Damage::Pure, hurts, by);
             }
         }
-        self.death = (self.vitals.health <= 0.0).then_some(self.hurt_by);
+        self.death = (self.player.health <= 0.0).then_some(self.hurt_by);
         if self.death.is_some() {
             let p = self.player.pos.floor().as_ivec3();
             self.deaths.push(IVec2::new(p.x, p.z));
@@ -919,6 +920,12 @@ impl Sim {
     /// How high the flames of a fire are, 0 to 1. Coals have none.
     pub fn flames(&self, fire: IVec3) -> f32 {
         self.fires.get(&fire).map_or(0.0, |fuel| (fuel / FADES).clamp(0.0, 1.0))
+    }
+
+    /// Have the player be as well as anyone can be.
+    pub fn heal(&mut self) {
+        self.vitals = Vitals::default();
+        self.player.health = vitals::MOST;
     }
 
     /// After dying: start again in the same world, at the same time, by the bed if there is one.

@@ -139,7 +139,7 @@ fn what_you_carried_drops_where_you_died() {
     sim.inventory.add(RAW_MEAT, 3);
     sim.inventory.add(Item::Hatchet, 2);
     sim.inventory.wear(Item::Hatchet, 20);
-    sim.vitals.health = 0.0;
+    sim.player.health = 0.0;
     sim.tick(&Input::default());
     assert!(sim.death.is_some());
     // It works from the death screen of a save, too.

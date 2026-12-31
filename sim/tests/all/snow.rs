@@ -442,7 +442,7 @@ fn snow_is_there_after_coming_back() {
         }
         sim.player.pos = start + Vec3::X * 400.0 + Vec3::Y * 60.0;
         settle(&mut sim);
-        sim.vitals = Default::default();
+        sim.heal();
         sim.time += 2.0 * DAY;
         sim.player.pos = start + Vec3::Y * 60.0;
         sim.player.velocity = Vec3::ZERO;
@@ -654,7 +654,7 @@ fn go_away_and_back(sim: &mut Sim, seconds: f64) {
     let start = sim.player.pos;
     sim.player.pos = start + Vec3::X * 400.0 + Vec3::Y * 60.0;
     settle(sim);
-    sim.vitals = Default::default();
+    sim.heal();
     sim.time += seconds;
     sim.player.pos = start;
     sim.player.velocity = Vec3::ZERO;

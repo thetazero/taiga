@@ -35,7 +35,7 @@ fn settle(sim: &mut Sim) {
 
 fn run(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        sim.vitals = Default::default();
+        sim.heal();
         sim.tick(&Input::default());
     }
 }
@@ -465,7 +465,7 @@ fn dying_changes_only_the_player() {
     run(&mut sim, 1.0);
     sim.world.add_snow(12.0);
     run(&mut sim, 1.0);
-    sim.vitals.health = 0.0;
+    sim.player.health = 0.0;
     sim.tick(&Input::default());
     let saved = |sim: &Sim| {
         let mut save = sim.save();
@@ -494,7 +494,7 @@ fn deep_snow_does_not_move_or_bury_the_start() {
             run(&mut sim, 5.0);
             sim.world.add_snow(12.0);
             run(&mut sim, 1.0);
-            sim.vitals.health = 0.0;
+            sim.player.health = 0.0;
             sim.tick(&Input::default());
             sim.respawn();
             for _ in 0..300 {

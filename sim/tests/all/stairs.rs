@@ -18,7 +18,7 @@ fn open() -> (Sim, IVec3) {
 
 fn pass(sim: &mut Sim, ticks: u32, input: &Input) {
     for _ in 0..ticks {
-        sim.vitals = Default::default();
+        sim.heal();
         sim.tick(input);
     }
 }

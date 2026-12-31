@@ -124,7 +124,7 @@ fn hunger_wolves_and_cold_wake() {
     sim.vitals.food = 5.0;
     lie_down(&mut sim);
     assert!(sleep(&mut sim) < 2.0);
-    assert!(sim.vitals.food == 0.0 && sim.vitals.health > 99.0);
+    assert!(sim.vitals.food == 0.0 && sim.player.health > 99.0);
 
     sim.vitals.food = 100.0;
     // Fire would keep the wolf away.
@@ -138,10 +138,10 @@ fn hunger_wolves_and_cold_wake() {
     // Cold does before it hurts, and then keeps them up.
     sim.animals.all.clear();
     sim.time += 10.0 * DAY;
-    (sim.vitals.health, sim.vitals.warmth) = (100.0, 35.0);
+    (sim.player.health, sim.vitals.warmth) = (100.0, 35.0);
     lie_down(&mut sim);
     assert!(sleep(&mut sim) < 8.0);
-    assert!((25.0..30.0).contains(&sim.vitals.warmth) && sim.vitals.health == 100.0, "{:?}", sim.vitals);
+    assert!((25.0..30.0).contains(&sim.vitals.warmth) && sim.player.health == 100.0, "{:?}", sim.vitals);
     lie_down(&mut sim);
     assert!(sim.sleep.is_none(), "they went on sleeping, in the cold");
 }
@@ -215,7 +215,7 @@ fn a_bed_is_in_the_way() {
 
 /// Dead, and back again.
 fn die(sim: &mut Sim) {
-    sim.vitals.health = 0.0;
+    sim.player.health = 0.0;
     sim.tick(&Input::default());
     assert!(sim.death.is_some());
     sim.respawn();

@@ -42,7 +42,7 @@ fn at(sim: &Sim, p: IVec3) -> Block {
 
 fn run(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        sim.vitals.health = 100.0;
+        sim.player.health = 100.0;
         sim.vitals.warmth = 100.0;
         sim.vitals.food = 100.0;
         sim.tick(&Input::default());

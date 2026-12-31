@@ -50,9 +50,9 @@ fn honey_is_taken_a_comb_at_a_time_and_bees_sting_unless_there_is_smoke() {
     sim.inventory.send_across(0);
     click(&mut sim);
     assert_eq!((sim.inventory.count(Item::Honey), sim.world.at(p)), (1, Some(Block::Hive1)));
-    let health = sim.vitals.health;
+    let health = sim.player.health;
     wait(&mut sim, 5.0);
-    assert!(sim.vitals.health < health - 5.0);
+    assert!(sim.player.health < health - 5.0);
     assert!(sim.inventory.condition_in(ARMOR).unwrap() < 1.0, "armor helps against stings");
     click(&mut sim);
     click(&mut sim);
@@ -171,7 +171,7 @@ fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
 fn bright(sim: &mut Sim, seconds: f32, until: impl Fn(&Sim) -> bool) -> bool {
     let mut left = seconds;
     while left > 0.0 && !until(sim) {
-        (sim.vitals.health, sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0, 100.0);
+        sim.heal();
         wait(sim, 1.0);
         left -= 1.0;
     }

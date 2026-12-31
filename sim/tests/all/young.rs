@@ -91,7 +91,7 @@ fn the_young_of_wolves_and_bears_do_not_attack() {
         add(&mut sim, kind, middle + Vec3::X * 3.0, YOUNG);
         sim.animals.all[0].food = 0.3;
         wait(&mut sim, 20.0);
-        assert_eq!(sim.vitals.health, 100.0, "{kind:?}");
+        assert_eq!(sim.player.health, 100.0, "{kind:?}");
     }
 }
 

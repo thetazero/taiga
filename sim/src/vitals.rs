@@ -84,17 +84,19 @@ pub(crate) fn dangers(burning: bool, smothered: bool, smoke: bool) -> impl Itera
 const FULL: f32 = 18_000.0;
 const LIVING: f32 = 18.0;
 
-/// Each 0 to 100, in percent. Food is how full they are, of `FULL`.
+/// The most health, warmth and food that a player can have.
+pub const MOST: f32 = 100.0;
+
+/// What of a player isn't seen: each 0 to 100, in percent. Their health is in their `Entity`. Food is how full they are, of `FULL`.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Vitals {
-    pub health: f32,
     pub warmth: f32,
     pub food: f32,
 }
 
 impl Default for Vitals {
     fn default() -> Self {
-        Self { health: 100.0, warmth: 100.0, food: 100.0 }
+        Self { warmth: MOST, food: MOST }
     }
 }
 
@@ -111,8 +113,8 @@ pub fn warming_in_water(water: f32) -> f32 {
 
 impl Vitals {
     /// Whether something to eat or drink does them any good now.
-    pub(crate) fn have_use_for(&self, item: Item) -> bool {
-        if item.heals().is_some() { self.health < 100.0 } else { self.food < 99.0 }
+    pub(crate) fn have_use_for(&self, health: f32, item: Item) -> bool {
+        if item.heals().is_some() { health < MOST } else { self.food < 99.0 }
     }
 
     /// How much fuller so many kcal make a player, in percent.
@@ -124,6 +126,7 @@ impl Vitals {
     /// living. Returns what hurts the player now: how much health each takes, and what they die of if that's too much.
     pub(crate) fn tick(
         &mut self,
+        health: &mut f32,
         warming: f32,
         burning: bool,
         smoke: bool,
@@ -140,7 +143,7 @@ impl Vitals {
         let harms = dangers(burning, smothered, smoke).chain(harms);
         let harms: Vec<_> = harms.map(|(rate, death)| (rate * TICK, death)).collect();
         if harms.is_empty() && self.warmth > 40.0 && self.food > 25.0 {
-            self.health = (self.health + 0.5 * TICK).min(100.0);
+            *health = (*health + 0.5 * TICK).min(MOST);
         }
         harms
     }
@@ -161,7 +164,7 @@ mod tests {
     fn farther_falls_hurt_more_and_kill() {
         let hurt = [5.0, 8.0, 12.0, 16.0, 20.0].map(fall_damage);
         assert!(hurt[0] > 0.0 && hurt.is_sorted_by(|a, b| a < b), "{hurt:?}");
-        let health = Vitals::default().health;
+        let health = MOST;
         assert!(hurt[3] < health && hurt[4] >= health, "{hurt:?}");
         assert_eq!(death_named(FELL), FELL, "it's saved by its name");
     }
@@ -169,9 +172,10 @@ mod tests {
     #[test]
     fn hunger_hurts_and_stops_healing() {
         let lives = |food| {
-            let mut vitals = Vitals { health: 50.0, food, ..Vitals::default() };
-            let hurt_by: Vec<_> = vitals.tick(0.0, false, false, false, 0.0).into_iter().map(|h| h.1).collect();
-            (hurt_by, vitals.health > 50.0)
+            let (mut health, mut vitals) = (50.0, Vitals { food, ..Vitals::default() });
+            let hurt_by: Vec<_> =
+                vitals.tick(&mut health, 0.0, false, false, false, 0.0).into_iter().map(|h| h.1).collect();
+            (hurt_by, health > 50.0)
         };
         assert_eq!((lives(0.0), lives(100.0)), ((vec![STARVED], false), (vec![], true)));
     }
@@ -179,7 +183,7 @@ mod tests {
     #[test]
     fn a_full_player_lives_for_as_long_as_their_kcal_last() {
         let mut vitals = Vitals::default();
-        (0..60 * 100).for_each(|_| _ = vitals.tick(0.0, false, false, false, 0.0));
+        (0..60 * 100).for_each(|_| _ = vitals.tick(&mut 100.0, 0.0, false, false, false, 0.0));
         let used = (100.0 - vitals.food) / Vitals::filled_by(1.0);
         assert!((used / (6000.0 * TICK * LIVING) - 1.0).abs() < 0.01, "{used}");
         assert_eq!(Vitals::filled_by(FULL), 100.0);

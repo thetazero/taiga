@@ -1039,7 +1039,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
         pitch: p.player.pitch,
         // So that loading doesn't break a fall.
         falling: p.player.velocity.y.min(0.0),
-        health: p.vitals.health,
+        health: p.player.health,
         warmth: p.vitals.warmth,
         food: p.vitals.food,
         death: p.death.map(Into::into),
@@ -1075,9 +1075,9 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     // That's a bit over the ground already.
     (p.player.pos, p.player.previous_pos) = (g.pos.into(), g.pos.into());
     (p.player.yaw, p.player.pitch, p.player.velocity.y) = (g.yaw, g.pitch, g.falling);
-    (p.vitals.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
+    (p.player.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
     if let Some(death) = &g.death {
-        p.vitals.health = 0.0;
+        p.player.health = 0.0;
         (p.death, p.killer, p.died_at) = (Some(death_named(death)), g.killer.clone(), g.died_at);
     }
     (p.winters, p.won, p.bed) = (g.winters, g.won, g.bed);

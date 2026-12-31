@@ -63,14 +63,14 @@ fn wolves_and_fights() {
     let mut bitten = 0;
     let mut heard = Vec::new();
     for _ in 0..600 {
-        let health = sim.vitals.health;
+        let health = sim.player.health;
         // They only hit back.
         if bitten > 0 {
             let wolf = sim.animals.all[0].pos;
             sim.player.look_at(wolf + Vec3::Y * 0.5);
         }
         sim.tick(&Input { dig: true, ..Input::default() });
-        bitten += u32::from(sim.vitals.health < health - 5.0);
+        bitten += u32::from(sim.player.health < health - 5.0);
         heard.extend(sim.noises.iter().map(|n| n.sound));
     }
     let count = |sound| heard.iter().filter(|&&s| s == sound).count() as u32;

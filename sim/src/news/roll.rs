@@ -108,10 +108,10 @@ fn read_some(from: &mut In) -> Option<Row> {
 type Undergoes = ([f32; 7], [bool; 6], Option<IVec3>, Option<Block>);
 
 fn undergoes(animal: &Animal) -> Undergoes {
-    let Animal { health, food, cut, asleep, hibernating, in_nest, eaten, home, carries, .. } = *animal;
+    let Animal { food, cut, asleep, hibernating, in_nest, eaten, home, carries, .. } = *animal;
     let life = &animal.life;
     (
-        [health, food, cut, life.age, life.milk, life.shorn, life.hearts],
+        [animal.health, food, cut, life.age, life.milk, life.shorn, life.hearts],
         [life.tame, life.saddled, asleep, hibernating, in_nest, eaten],
         home,
         carries,

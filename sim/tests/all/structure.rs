@@ -126,9 +126,9 @@ fn falling_blocks_hurt() {
     run(&mut sim, 1);
     sim.world.set(middle + IVec3::Y * 8, Block::Stone);
     run(&mut sim, 3);
-    assert!((90.0..99.0).contains(&sim.vitals.health), "once: {}", sim.vitals.health);
+    assert!((90.0..99.0).contains(&sim.player.health), "once: {}", sim.player.health);
     assert!(!sim.player.is_stuck(&sim.world));
-    sim.vitals.health = 1.0;
+    sim.player.health = 1.0;
     sim.world.set(middle + IVec3::Y * 8, Block::Stone);
     run(&mut sim, 3);
     assert_eq!(sim.death, Some("You were crushed."));
@@ -246,6 +246,6 @@ fn animals_do_not_blame_the_player_for_what_falls_on_them() {
         // Now it could get at them.
         walls.iter().for_each(|&p| sim.world.set(p, Block::Air));
         run(&mut sim, 15);
-        assert_eq!(sim.vitals.health, 100.0, "{kind:?}");
+        assert_eq!(sim.player.health, 100.0, "{kind:?}");
     }
 }

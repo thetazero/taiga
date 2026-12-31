@@ -85,7 +85,7 @@ impl Sim {
         let is_taken = self.others().any(|p| p.sleep.is_some_and(|sleep| same(sleep.head, head)));
         if self.can_sleep(head) && !is_taken {
             self.bed = Some(head);
-            self.sleep = Some(Sleep { head, way: bed.way, time: 0.0, restless: true, health: self.vitals.health });
+            self.sleep = Some(Sleep { head, way: bed.way, time: 0.0, restless: true, health: self.player.health });
         }
     }
 
@@ -114,7 +114,7 @@ impl Sim {
     /// Wake up in the morning, or when something's wrong.
     pub(crate) fn wake(&mut self) {
         let Some(sleep) = &mut self.sleep else { return };
-        let hurt = self.vitals.health < std::mem::replace(&mut sleep.health, self.vitals.health);
+        let hurt = self.player.health < std::mem::replace(&mut sleep.health, self.player.health);
         let head = sleep.head;
         if hurt || self.death.is_some() || self.won || !self.can_sleep(head) {
             self.sleep = None;
@@ -272,7 +272,7 @@ mod tests {
         sim.world.set(foot - IVec3::Z, Block::BedHead);
         // What was skipped is caught up with.
         for _ in 0..600 {
-            sim.vitals = Default::default();
+            sim.heal();
             sim.pass();
         }
         let hours = std::env::var("HOURS").ok().and_then(|h| h.parse().ok()).unwrap_or(24.0);
@@ -289,7 +289,7 @@ mod tests {
         let (from, before) = (sim.time, count(&sim));
         let mut took = Vec::new();
         while sim.is_night() && sim.time - from < hours * DAY / 24.0 {
-            sim.vitals = Default::default();
+            sim.heal();
             if sim.sleep.is_none() {
                 sim.go_to_sleep(foot);
             }

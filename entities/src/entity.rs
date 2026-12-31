@@ -17,6 +17,8 @@ pub struct Entity {
     /// Which way it's turned, in radians: 0 is along -z, and more is to the right.
     pub yaw: f32,
     pub on_ground: bool,
+    /// Once it's 0, it's dead. What can't be hurt has no end of it.
+    pub health: f32,
 }
 
 impl Default for Entity {
@@ -26,10 +28,14 @@ impl Default for Entity {
 }
 
 impl Entity {
-    /// One that stands still.
+    /// One that stands still, and can't be hurt.
     pub fn at(pos: impl Into<Point>) -> Self {
         let pos = pos.into();
-        Self { pos, previous_pos: pos, velocity: Vec3::ZERO, yaw: 0.0, on_ground: false }
+        Self { pos, previous_pos: pos, velocity: Vec3::ZERO, yaw: 0.0, on_ground: false, health: f32::INFINITY }
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.health <= 0.0
     }
 
     /// It's where it was a tick ago.

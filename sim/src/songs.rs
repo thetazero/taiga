@@ -470,7 +470,7 @@ mod tests {
             for bird in &mut sim.animals.all {
                 (bird.until_flight, bird.until_nest) = (100.0, 100.0);
             }
-            sim.vitals = Default::default();
+            sim.heal();
             sim.tick(&crate::Input::default());
             let heat = |s: Sound| if let Sound::Song(song) = s { song.heat } else { 0 };
             hottest = sim.noises.iter().map(|n| heat(n.sound)).fold(hottest, u8::max);

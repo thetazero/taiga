@@ -15,12 +15,12 @@ fn flat() -> (Sim, IVec3) {
 fn fall(sim: &mut Sim, feet: IVec3, height: f32) -> f32 {
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, height, 0.5));
     sim.player.velocity = Vec3::ZERO;
-    sim.vitals.health = 100.0;
+    sim.player.health = 100.0;
     sim.death = None;
     let mut lowest = 100.0f32;
     for _ in 0..240 {
         sim.tick(&Input::default());
-        lowest = lowest.min(sim.vitals.health);
+        lowest = lowest.min(sim.player.health);
     }
     100.0 - lowest
 }
@@ -40,7 +40,7 @@ fn small_drops_do_not_hurt() {
     for _ in 0..120 {
         sim.tick(&Input::default());
     }
-    assert!(sim.player.on_ground && sim.vitals.health == 100.0);
+    assert!(sim.player.on_ground && sim.player.health == 100.0);
 }
 
 #[test]

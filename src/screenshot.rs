@@ -785,7 +785,7 @@ fn put_train(sim: &mut Sim, [x, z, yaw]: [f32; 3], cars: &[String]) {
 /// Let time pass, which doesn't harm the player.
 pub fn pass(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds / TICK) as u32 {
-        (sim.vitals.health, sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(&Input::default());
     }
 }
@@ -1093,10 +1093,10 @@ pub fn take(options: &mut Options) {
     }
     if let Some(seconds) = options.out_for {
         (sim.death, sim.out_for) = (Some("You froze to death."), seconds);
-        (sim.vitals.health, sim.vitals.warmth) = (0.0, 0.0);
+        (sim.player.health, sim.vitals.warmth) = (0.0, 0.0);
     }
     if let Some((ago, health)) = options.hurt {
-        (sim.since_hurt, sim.vitals.health) = (ago, health);
+        (sim.since_hurt, sim.player.health) = (ago, health);
     }
     if let Some(at) = options.flock {
         sim.add_flock(at.into(), 11, true, None);

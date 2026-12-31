@@ -1925,7 +1925,7 @@ mod tests {
         sim.animals.all = vec![animal];
         let mut last = start;
         for _ in 0..240 * crate::TICK_RATE as u32 {
-            sim.vitals = Default::default();
+            sim.heal();
             // No others are in its way.
             sim.animals.all.truncate(1);
             let Some(animal) = sim.animals.all.first() else { break };
@@ -1982,7 +1982,7 @@ mod tests {
         let start = std::time::Instant::now();
         const TICKS: u32 = 1200;
         for _ in 0..TICKS {
-            sim.vitals = Default::default();
+            sim.heal();
             sim.tick(&Input::default());
         }
         println!("{:.2} ms a tick", start.elapsed().as_secs_f32() * 1000.0 / TICKS as f32);
@@ -2047,7 +2047,7 @@ mod tests {
             if step >= 40 && has_egg(&sim) {
                 break;
             }
-            sim.vitals = Default::default();
+            sim.heal();
             sim.time += DAY / 120.0;
             // No bird gets back to its nest while time jumps like that, and some eggs are to be left.
             let time = sim.time;
@@ -2084,7 +2084,7 @@ mod tests {
         go(&mut sim, x);
         let (days, start) = (number_of("DAYS", 2.0), std::time::Instant::now());
         for _ in 0..(days * DAY * f64::from(crate::TICK_RATE)) as u32 {
-            sim.vitals = Default::default();
+            sim.heal();
             sim.tick(&Input::default());
         }
         println!("{:.1} s for {days} days", start.elapsed().as_secs_f32());
@@ -2302,7 +2302,7 @@ mod tests {
                     println!("full {:.2} {} {} {usual:.2}", sim.time / DAY, kind.name().replace(' ', "_"), full.len());
                 }
             }
-            sim.vitals = Default::default();
+            sim.heal();
             let start = std::time::Instant::now();
             sim.tick(&Input::default());
             // The world is still being set up at first.
@@ -2380,7 +2380,7 @@ mod tests {
         };
         let half = (DAY as f32 * crate::TICK_RATE as f32 / 2.0) as u32;
         for step in 1..=(days * 2.0) as u32 * half {
-            sim.vitals = Default::default();
+            sim.heal();
             sim.tick(&Input::default());
             catch_up(&sim, &mut nobody);
             if step % half == 0 {
@@ -2468,7 +2468,7 @@ mod tests {
                 }
             }
             for _ in 0..crate::TICK_RATE as u32 {
-                sim.vitals = Default::default();
+                sim.heal();
                 sim.tick(&Input::default());
             }
         }

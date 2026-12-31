@@ -27,7 +27,7 @@ fn settle(sim: &mut Sim) {
 
 fn tick(sim: &mut Sim, ticks: u32, input: &Input) {
     for _ in 0..ticks {
-        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(input);
     }
 }

@@ -534,7 +534,7 @@ const STORM: f32 = 40.0;
 
 /// Have a tick go by in which nothing happens to the player.
 fn calmly(sim: &mut Sim) {
-    sim.vitals = taiga_sim::Vitals::default();
+    sim.heal();
     sim.tick(&Input::default());
 }
 
@@ -758,7 +758,7 @@ fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]>
     sim.time = time;
     sim.player.pos = sim.world.prepare(0, 0);
     let go_on = |sim: &mut Sim, input: &Input| {
-        sim.vitals = taiga_sim::Vitals::default();
+        sim.heal();
         sim.tick(input);
     };
     let settle = |sim: &mut Sim| {

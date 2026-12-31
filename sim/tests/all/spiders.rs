@@ -48,7 +48,7 @@ fn one_comes_through_planks_for_who_mines_and_webs_them() {
         until(&mut sim, 60.0, &mines, |sim| {
             let at = sim.player.pos.floor().as_ivec3();
             webbed |= (0..2).any(|y| sim.world.at(at + IVec3::Y * y) == Some(Block::Web));
-            hurt |= sim.vitals.health < 60.0;
+            hurt |= sim.player.health < 60.0;
             webbed && hurt
         }),
         "webbed: {webbed}, hurt: {hurt}"

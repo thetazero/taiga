@@ -18,7 +18,7 @@ fn new(time: f64) -> Sim {
 
 fn wait(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
-        (sim.vitals.food, sim.vitals.warmth, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(&Input::default());
     }
 }

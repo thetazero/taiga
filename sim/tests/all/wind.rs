@@ -19,7 +19,7 @@ fn windy(weather: &str) -> (Sim, IVec3) {
 fn count(sim: &mut Sim, seconds: u32) -> [usize; 2] {
     let mut heard = [0; 2];
     for _ in 0..seconds * 60 {
-        sim.vitals = Vitals::default();
+        sim.heal();
         sim.tick(&Input::default());
         for (heard, sound) in heard.iter_mut().zip([Sound::Knock, Sound::Groan]) {
             *heard += sim.noises.iter().filter(|n| n.sound == sound).count();

@@ -258,7 +258,7 @@ mod tests {
         hit(&mut sim);
         assert!((0..120).any(|_| {
             sim.tick(&Input::default());
-            sim.vitals.health < 90.0
+            sim.player.health < 90.0
         }));
     }
 
@@ -305,7 +305,7 @@ mod tests {
             // About as fast as someone walks.
             sim.player.pos.x += 4.5 * TICK;
             sim.tick(&Input::default());
-            sim.vitals.health < 90.0
+            sim.player.health < 90.0
         });
         assert!(kicked);
     }
@@ -329,11 +329,11 @@ mod tests {
         let from = sim.player.pos;
         let kicked = (0..60).any(|_| {
             sim.tick(&Input::default());
-            sim.vitals.health < 90.0
+            sim.player.health < 90.0
         });
         assert!(kicked && sim.player.pos.distance(from) < 3.0);
-        let health = sim.vitals.health;
+        let health = sim.player.health;
         (0..90).for_each(|_| sim.tick(&Input::default()));
-        assert!(sim.animals.all[0].pos.distance(sim.player.pos) > 6.0 && sim.vitals.health > health - 1.0);
+        assert!(sim.animals.all[0].pos.distance(sim.player.pos) > 6.0 && sim.player.health > health - 1.0);
     }
 }

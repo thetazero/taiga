@@ -416,7 +416,7 @@ fn stays_as_it_is(from: (i32, i32)) {
     common::settle(&mut sim);
     let run = |sim: &mut Sim, seconds: u32| {
         for _ in 0..seconds * 60 {
-            (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+            sim.heal();
             sim.tick(&Input::default());
         }
     };

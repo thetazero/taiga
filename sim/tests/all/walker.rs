@@ -38,7 +38,7 @@ fn flat(temperature: f32) -> (Sim, IVec3) {
 
 fn run(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        sim.vitals = Default::default();
+        sim.heal();
         sim.tick(&Input::default());
     }
 }

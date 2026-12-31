@@ -413,14 +413,14 @@ fn bandwidth_of_waking_up() {
                 for (p, is_head) in [(foot, false), (foot + IVec3::Z, true)] {
                     sim.world.set(p, Block::of_bed(is_head, IVec3::Z));
                 }
-                sim.vitals = Default::default();
+                sim.heal();
                 sim.go_to_sleep(foot);
                 assert!(sim.sleep.is_some());
             });
         }
         // So that nothing wakes them before the morning.
         while guest.server.sim.all_sleep() {
-            guest.sim().each(|sim| sim.vitals = Default::default());
+            guest.sim().each(|sim| sim.heal());
             guest.tick();
         }
         let (woke, hour) = (guest.ticks, guest.server.sim.hour());
@@ -454,7 +454,7 @@ fn bandwidth_of_a_server_that_was_left_running() {
     for turn in 0..=of("HOURS").parse::<usize>().unwrap() * 4 {
         if turn > 0 {
             for _ in 0..RATE * 60 * 15 {
-                (sim.vitals.health, sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0, 100.0);
+                sim.heal();
                 sim.tick(&Input::default());
                 teller.tell(&sim, Vec::new(), usize::MAX);
             }

@@ -545,7 +545,9 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             sim.world.prepare(cell.x, cell.z);
             let (yaw, pitch) =
                 look.map_or((sim.player.yaw, sim.player.pitch), |(yaw, pitch)| (yaw.to_radians(), pitch.to_radians()));
+            let health = sim.player.health;
             sim.player = Player::at(pos);
+            sim.player.health = health;
             (sim.player.yaw, sim.player.pitch) = (yaw, pitch);
         }
         Command::Give(count, item) => add(&mut sim.inventory, item, count)?,
@@ -556,7 +558,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             sim.inventory.swap(from, slot);
         }
         Command::Empty => sim.inventory = Inventory::default(),
-        Command::Heal => sim.vitals = Vitals::default(),
+        Command::Heal => sim.heal(),
         // Only ever ahead.
         Command::Hour(hour) => sim.time += DAY * (hour / 24.0 - sim.time / DAY).rem_euclid(1.0),
         Command::Cheats(are_on) => sim.rules.cheats = are_on,

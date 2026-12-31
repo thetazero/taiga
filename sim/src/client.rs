@@ -1066,7 +1066,7 @@ mod tests {
         test.tick(Input::default());
         assert_eq!(walks(&test), [true; 3]);
 
-        test.server.sim.vitals.health = 0.0;
+        test.server.sim.player.health = 0.0;
         test.tick(Input::default());
         assert_eq!(walks(&test), [false; 3]);
         test.act(Action::Respawn);
@@ -1075,7 +1075,7 @@ mod tests {
 
         // In a hardcore world, they're told how long they have to wait.
         test.server.sim.rules.hardcore = true;
-        test.server.sim.vitals.health = 0.0;
+        test.server.sim.player.health = 0.0;
         (0..2).for_each(|_| test.tick(Input::default()));
         test.act(Action::Respawn);
         test.tick(Input::default());
@@ -2532,7 +2532,7 @@ mod tests {
                 for at in [party.pos(id), party.all[who].client.player.pos] {
                     assert!((at.y - top).abs() < 0.01 && sides(at) < 0.01, "{delay:?} {cells:?}: {from} to {at}");
                 }
-                assert_eq!(party.all[who].client.vitals.health, 100.0);
+                assert_eq!(party.all[who].client.player.health, 100.0);
             }
         }
     }
@@ -2546,7 +2546,7 @@ mod tests {
             (1..5).for_each(|up| party.server.sim.world.set(feet + IVec3::Y * up, Block::Stone));
             party.play(3.0);
             let client = &party.all[who].client;
-            assert!((60.0..85.0).contains(&client.vitals.health), "{delay:?}: {}", client.vitals.health);
+            assert!((60.0..85.0).contains(&client.player.health), "{delay:?}: {}", client.player.health);
             assert!(client.death.is_none());
             party.play(9.0);
             assert_eq!(party.all[who].client.death, Some(crate::vitals::SUFFOCATED), "{delay:?}");
@@ -2764,7 +2764,7 @@ mod tests {
         party.all[1].client.say(" Hello\n".into());
         party.all[1].client.say(" ".into());
         party.play(0.5);
-        party.server.sim.as_player(PlayerId(1), |sim| (sim.vitals.health, sim.hurt_by) = (0.0, crate::vitals::FELL));
+        party.server.sim.as_player(PlayerId(1), |sim| (sim.player.health, sim.hurt_by) = (0.0, crate::vitals::FELL));
         party.play(0.5);
         let all = [Said::Message { name: "Zoë".into(), text: "Hello".into() }, event("Zoë fell to their death.")];
         assert!(party.all.iter_mut().all(|friend| friend.client.said() == all));
@@ -3005,7 +3005,7 @@ mod tests {
         party.play(0.5);
         party.all[0].client.said();
         let id = party.server.sim.others().next().unwrap().id;
-        party.server.sim.as_player(id, |sim| sim.vitals.health = 0.0);
+        party.server.sim.as_player(id, |sim| sim.player.health = 0.0);
         party.play(0.5);
         assert!(party.server.sim.is_alone());
         assert_eq!(party.all[1].told.try_recv().err(), Some(TryRecvError::Disconnected));
@@ -3026,7 +3026,7 @@ mod tests {
             let mut sim = made::sim(1, 1);
             sim.rules.hardcore = true;
             sim.join(me.id());
-            sim.as_player(me.id(), |sim| (sim.vitals.health, sim.death) = (0.0, Some(crate::vitals::FELL)));
+            sim.as_player(me.id(), |sim| (sim.player.health, sim.death) = (0.0, Some(crate::vitals::FELL)));
             let file = crate::worlds::unused(&folder);
             sim.rules.write(&file).unwrap();
             sim.as_player(me.id(), |sim| sim.died_at = Some(crate::hardcore::now() - 600.0 + left));

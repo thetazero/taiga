@@ -39,7 +39,7 @@ fn add(sim: &mut Sim, at: Flat) {
 
 fn tick(sim: &mut Sim, ticks: u32) {
     for _ in 0..ticks {
-        (sim.vitals.health, sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(&Input::default());
     }
 }

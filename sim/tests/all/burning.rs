@@ -27,7 +27,7 @@ fn standing_in_a_lit_fire_hurts_and_kills() {
     let (mut sim, fire) = by_fire(true);
     let middle = fire.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
     stand(&mut sim, middle, 2);
-    assert!((75.0..85.0).contains(&sim.vitals.health), "{:?}", sim.vitals);
+    assert!((75.0..85.0).contains(&sim.player.health), "{:?}", sim.vitals);
     assert!(sim.since_hurt < 0.1 && sim.death.is_none());
     stand(&mut sim, middle, 10);
     assert_eq!(sim.death, Some("You burned to death."));
@@ -42,7 +42,7 @@ fn standing_over_a_lit_fire_hurts() {
     // On the block next to it, but mostly over the flames.
     sim.world.set(fire + IVec3::X, Block::Dirt);
     stand(&mut sim, fire.as_vec3() + Vec3::new(0.75, 1.01, 0.5), 1);
-    assert!(sim.player.on_ground && sim.vitals.health < 95.0, "{:?}", sim.vitals);
+    assert!(sim.player.on_ground && sim.player.health < 95.0, "{:?}", sim.vitals);
 }
 
 #[test]
@@ -50,13 +50,13 @@ fn a_fire_that_is_out_does_not_hurt() {
     let (mut sim, fire) = by_fire(false);
     let middle = fire.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
     stand(&mut sim, middle, 3);
-    assert_eq!(sim.vitals.health, 100.0);
+    assert_eq!(sim.player.health, 100.0);
     // Coals hurt until they go out.
     let (mut sim, _) = by_fire(true);
     sim.fires.insert(fire, 1.0 - COALS);
     stand(&mut sim, middle, 2);
-    let health = sim.vitals.health;
+    let health = sim.player.health;
     assert!(health < 95.0);
     stand(&mut sim, middle, 2);
-    assert!(sim.vitals.health > health);
+    assert!(sim.player.health > health);
 }

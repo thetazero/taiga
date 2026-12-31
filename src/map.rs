@@ -2017,7 +2017,7 @@ mod tests {
         sim.animals.spawning = false;
         let run = |sim: &mut Sim, seconds: u32| {
             for _ in 0..seconds * 60 {
-                (sim.vitals.health, sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0, 100.0);
+                sim.heal();
                 sim.tick(&Default::default());
             }
         };

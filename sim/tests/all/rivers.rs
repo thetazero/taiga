@@ -42,7 +42,7 @@ fn springs_stay_open_in_winter_and_hot_ones_are_warm() {
     assert!(sim.world.at(far_down).is_some_and(Block::is_ice), "nothing warm has flowed there yet");
     // The water is warm in a minute, but the ground takes longer.
     for _ in 0..60 * 60 * 4 {
-        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(&Input::default());
     }
     let stream: Vec<_> = sim.world.surfaces().filter(|s| s.x == p.x && (p.z - 8..p.z).contains(&s.z)).collect();
@@ -63,7 +63,7 @@ fn springs_stay_open_in_winter_and_hot_ones_are_warm() {
     sim.player.pos = (p.as_vec3() + Vec3::new(1.5, -0.9, 0.5)).into();
     sim.vitals.warmth = 30.0;
     for _ in 0..60 * 10 {
-        (sim.vitals.food, sim.vitals.health) = (100.0, 100.0);
+        (sim.vitals.food, sim.player.health) = (100.0, 100.0);
         sim.tick(&Input::default());
     }
     assert!(sim.vitals.warmth > 32.0, "{}", sim.vitals.warmth);

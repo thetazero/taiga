@@ -618,7 +618,7 @@ impl Teller {
 const SUMMARIES: usize = 4;
 /// How exact a client elsewhere knows how long flames last, a part of a second, and how the player is, of 100.
 const FLAME_STEPS: f32 = 8.0;
-const VITALS_STEPS: f32 = 32.0;
+pub(crate) const VITALS_STEPS: f32 = 32.0;
 /// The same for how much fuel is in an engine, in seconds.
 const ENGINE_STEP: f32 = 30.0;
 
@@ -645,8 +645,9 @@ impl News {
         }
         same.hands.iter_mut().for_each(|hands| hands.0.thin());
         same.drops.iter_mut().flat_map(|drops| &mut drops.0).for_each(|drop| drop.age = 0.0);
+        same.player.iter_mut().for_each(|player| player.0.thin());
         if let Some((vitals,)) = &mut same.vitals {
-            for v in [&mut vitals.health, &mut vitals.warmth, &mut vitals.food] {
+            for v in [&mut vitals.warmth, &mut vitals.food] {
                 *v = part(*v, VITALS_STEPS);
             }
         }

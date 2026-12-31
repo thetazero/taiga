@@ -38,7 +38,7 @@ fn look_at(sim: &mut Sim, p: IVec3) {
 
 fn pass(sim: &mut Sim, seconds: f32, input: &Input) {
     for _ in 0..(seconds * 60.0) as u32 {
-        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(input);
     }
 }

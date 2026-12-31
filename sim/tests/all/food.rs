@@ -32,7 +32,7 @@ fn room(time: f64) -> (Sim, IVec3) {
 
 fn wait(sim: &mut Sim, days: f64, fire: Option<IVec3>) {
     for _ in 0..(days * DAY * 60.0) as u32 {
-        sim.vitals = Default::default();
+        sim.heal();
         if let Some(fire) = fire {
             sim.world.set(fire, Block::LitCampfire);
             sim.fires.insert(fire, 900.0);

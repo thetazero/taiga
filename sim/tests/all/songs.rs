@@ -76,7 +76,7 @@ fn each_sings_only_its_own_song_and_waits_for_its_own_kind() {
     let mut last = [(-100.0, Point::ZERO); 4];
     let mut count = [0; 4];
     for tick in 0..180 * TICK_RATE as u32 {
-        sim.vitals = Default::default();
+        sim.heal();
         sim.tick(&Input::default());
         for noise in &sim.noises {
             let Sound::Song(song) = noise.sound else { continue };

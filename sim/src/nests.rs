@@ -1136,7 +1136,7 @@ mod tests {
         let mut settled: HashSet<u32> = HashSet::default();
         let steps = (number_of("DAYS", 0.5) * DAY * f64::from(crate::TICK_RATE)) as u32;
         for step in 0..steps {
-            sim.vitals = Default::default();
+            sim.heal();
             sim.tick(&crate::Input::default());
             let nests = &sim.animals.ecology.nests;
             let places: Vec<_> = nests.iter().filter_map(|n| n.place).collect();

@@ -338,8 +338,8 @@ mod tests {
             let mut hunter = Animal::at(kind, sim.animals.all[0].pos + Vec3::X * 4.0);
             hunter.anger_at(Who::Player(sim.id), sim.player.pos, 60.0);
             sim.animals.all.push(hunter);
-            let full = (sim.vitals.health, sim.animals.all[0].health);
-            let hurt = |sim: &Sim| (sim.vitals.health < full.0 - 3.0, sim.animals.all[0].health < full.1 - 3.0);
+            let full = (sim.player.health, sim.animals.all[0].health);
+            let hurt = |sim: &Sim| (sim.player.health < full.0 - 3.0, sim.animals.all[0].health < full.1 - 3.0);
             let bit = (0..10 * TICK_RATE as u32).find_map(|_| {
                 sim.tick(&Input::default());
                 Some(hurt(&sim)).filter(|h| h.0 || h.1)
@@ -352,7 +352,7 @@ mod tests {
     fn it_leaps_from_where_it_stood_and_comes_down_unhurt() {
         let mut sim = riding();
         (0..TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
-        let (low, full) = (sim.animals.all[0].pos.y, (sim.vitals.health, sim.animals.all[0].health));
+        let (low, full) = (sim.animals.all[0].pos.y, (sim.player.health, sim.animals.all[0].health));
         sim.tick(&Input { jump: true, ..Input::default() });
         let highs = (0..TICK_RATE as u32).map(|_| {
             sim.tick(&Input::default());
@@ -361,7 +361,7 @@ mod tests {
         let high = highs.fold(0.0, f32::max);
         assert!((1.5..2.0).contains(&high), "{high}");
         assert!(sim.animals.all[0].on_ground);
-        assert!(sim.vitals.health > full.0 - 1.0 && sim.animals.all[0].health > full.1 - 1.0);
+        assert!(sim.player.health > full.0 - 1.0 && sim.animals.all[0].health > full.1 - 1.0);
     }
 
     #[test]
@@ -533,12 +533,12 @@ mod tests {
     fn a_fall_hurts_both() {
         for (high, hurts) in [(2.0, false), (8.0, true)] {
             let mut sim = riding();
-            let full = (sim.vitals.health, sim.animals.all[0].health);
+            let full = (sim.player.health, sim.animals.all[0].health);
             sim.animals.all[0].pos.y += high;
             (0..2 * TICK_RATE as u32).for_each(|_| sim.tick(&Input::default()));
             assert!(sim.animals.all[0].on_ground);
-            let hurt = (sim.vitals.health < full.0 - 1.0, sim.animals.all[0].health < full.1 - 1.0);
-            assert_eq!(hurt, (hurts, hurts), "from {high}: {} {}", sim.vitals.health, sim.animals.all[0].health);
+            let hurt = (sim.player.health < full.0 - 1.0, sim.animals.all[0].health < full.1 - 1.0);
+            assert_eq!(hurt, (hurts, hurts), "from {high}: {} {}", sim.player.health, sim.animals.all[0].health);
         }
     }
 
@@ -578,7 +578,7 @@ mod tests {
     fn a_fall_hurts_only_once() {
         let mut sim = riding();
         sim.animals.all[0].pos.y += 8.0;
-        let full = sim.vitals.health;
+        let full = sim.player.health;
         let mut landed = None;
         for _ in 0..2 * TICK_RATE as u32 {
             // They get off right after.
@@ -586,10 +586,10 @@ mod tests {
                 sim.act(&Action::GetOut);
             }
             sim.tick(&Input::default());
-            landed = landed.or((sim.vitals.health < full - 1.0).then_some(sim.vitals.health));
+            landed = landed.or((sim.player.health < full - 1.0).then_some(sim.player.health));
         }
         assert_eq!(sim.player.rides, None);
-        assert!(sim.vitals.health > landed.expect("it hurts") - 1.0, "{landed:?}, then {}", sim.vitals.health);
+        assert!(sim.player.health > landed.expect("it hurts") - 1.0, "{landed:?}, then {}", sim.player.health);
     }
 
     #[test]
@@ -597,7 +597,7 @@ mod tests {
         let hurt = |jumps: bool| {
             let mut sim = riding();
             sim.animals.all[0].pos.y += 8.0;
-            let full = sim.vitals.health;
+            let full = sim.player.health;
             for _ in 0..2 * TICK_RATE as u32 {
                 let is_low = sim.animals.all[0].velocity.y < -14.0;
                 if jumps && is_low {
@@ -606,7 +606,7 @@ mod tests {
                 sim.tick(&Input::default());
             }
             assert_eq!(sim.player.rides.is_none(), jumps);
-            full - sim.vitals.health
+            full - sim.player.health
         };
         let (rides, jumps) = (hurt(false), hurt(true));
         assert!(rides > 1.0 && jumps > 0.8 * rides, "{rides} {jumps}");

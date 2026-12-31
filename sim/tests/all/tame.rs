@@ -31,7 +31,7 @@ fn with(kind: Kind, time: f64, away: f32) -> (Sim, IVec3) {
 
 fn wait(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        (sim.vitals.health, sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(&Input::default());
     }
 }
@@ -118,8 +118,8 @@ fn a_wolf_bites_who_feeds_it_until_it_is_tame_and_then_never_hunts_players() {
         // Once it no longer charges from there, it backs off, and they go after it.
         let wolf = sim.animals.all[0].pos;
         sim.player.pos = wolf + (sim.player.pos - wolf).with_y(0.0).normalize() * 2.0;
-        hurt |= sim.vitals.health < 100.0;
-        sim.vitals.health = 100.0;
+        hurt |= sim.player.health < 100.0;
+        sim.player.health = 100.0;
     }
     let wolf = &sim.animals.all[0];
     assert!(hurt && wolf.life.tame, "hurt: {hurt}, {} hearts", wolf.life.hearts);
@@ -129,7 +129,7 @@ fn a_wolf_bites_who_feeds_it_until_it_is_tame_and_then_never_hunts_players() {
     sim.animals.all[0].food = 0.3;
     for _ in 0..10 * 60 {
         sim.tick(&Input::default());
-        assert_eq!(sim.vitals.health, 100.0);
+        assert_eq!(sim.player.health, 100.0);
     }
     // It comes to who holds out meat, and eats what's in a crate.
     pen(&mut sim, feet, Block::Air);

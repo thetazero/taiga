@@ -74,7 +74,7 @@ fn walks_up_and_down_stairs() {
             (0..60).for_each(|_| sim.tick(&Input::default()));
             let mut walk = |forward: f32, until: &dyn Fn(f32) -> bool| {
                 (0..600).any(|_| {
-                    sim.vitals = Default::default();
+                    sim.heal();
                     sim.tick(&Input { walk: Vec2::Y * forward, ..Default::default() });
                     assert!(!sim.player.is_stuck(&sim.world));
                     until(sim.player.pos.y - feet.y as f32)
@@ -82,7 +82,7 @@ fn walks_up_and_down_stairs() {
             };
             assert!(walk(0.5, &|y| y > 4.95), "up, {turns}, {snow} snow");
             assert!(walk(-0.5, &|y| y < 1.0), "down, {turns}, {snow} snow");
-            assert_eq!(sim.vitals.health, 100.0);
+            assert_eq!(sim.player.health, 100.0);
         }
     }
 }
@@ -394,7 +394,7 @@ fn only_who_crouches_fits_into_a_low_gap() {
 fn spectators_fly_through_anything_and_come_back_to_their_body() {
     let mut sim = common::new(2);
     sim.tick(&Input::default());
-    let (body, vitals) = (sim.player.pos, sim.vitals.health);
+    let (body, vitals) = (sim.player.pos, sim.player.health);
     sim.act(&Action::Spectate);
     assert!(!sim.player.is_spectating(), "without cheats");
     sim.rules.cheats = true;
@@ -405,7 +405,7 @@ fn spectators_fly_through_anything_and_come_back_to_their_body() {
     let ahead = Input { walk: glam::Vec2::Y, flies: 400.0, ..Default::default() };
     (0..60).for_each(|_| sim.tick(&ahead));
     assert!(sim.player.pos.distance(body) > 300.0);
-    assert_eq!(sim.vitals.health, vitals);
+    assert_eq!(sim.player.health, vitals);
     // Whoever saves and leaves is where their body is.
     let loaded = common::load(&sim.save(), 2).unwrap();
     assert!(loaded.player.pos.distance(body) < 0.1 && !loaded.player.is_spectating());

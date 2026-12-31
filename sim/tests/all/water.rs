@@ -46,7 +46,7 @@ fn dig(sim: &mut Sim, p: IVec3) {
 /// Give water time to get somewhere.
 fn flow(sim: &mut Sim) {
     for _ in 0..60 * 12 {
-        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(&Input::default());
     }
 }
@@ -78,7 +78,7 @@ fn water_does_not_flicker_where_a_shore_is_dug_away() {
             sim.world.set(p + IVec3::new(x, y, z), Block::Air);
         }
         for _ in 0..90 {
-            (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+            sim.heal();
             sim.tick(&Input::default());
             let now = wet(&sim);
             for (i, n) in changes.iter_mut().enumerate() {

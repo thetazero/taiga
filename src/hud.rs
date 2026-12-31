@@ -665,7 +665,7 @@ fn pip(ui: &mut Painter, at: Vec2, item: Item, parts: u8, kind: u8, color: Color
 
 fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
     let v = sim.vitals;
-    let bars = [("Health", v.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
+    let bars = [("Health", sim.player.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
     let top = ui.size.y - 59.0;
     ui.rect(6.0, top - 5.0, 136.0, 58.0, SHADE);
     for (i, (name, value, color)) in bars.into_iter().enumerate() {
@@ -675,7 +675,7 @@ fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
         ui.rect(66.0, y, (70.0 * value / 100.0).ceil(), 8.0, color);
     }
     // Health flashes when it's lost.
-    ui.rect(66.0, top, (70.0 * v.health / 100.0).ceil(), 8.0, [255, 255, 255, (pain * 200.0) as u8]);
+    ui.rect(66.0, top, (70.0 * sim.player.health / 100.0).ceil(), 8.0, [255, 255, 255, (pain * 200.0) as u8]);
     weight(ui, sim, top + bars.len() as f32 * 13.0);
 }
 

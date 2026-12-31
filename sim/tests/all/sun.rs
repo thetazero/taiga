@@ -44,7 +44,7 @@ fn room() -> (Sim, IVec3, f64) {
 /// Until some hour of a day.
 fn until(sim: &mut Sim, day: f64, hour: f64) {
     while sim.time < day + hour / 24.0 * DAY {
-        sim.vitals = Default::default();
+        sim.heal();
         sim.tick(&Input::default());
     }
 }

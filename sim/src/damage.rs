@@ -233,7 +233,7 @@ impl Sim {
     }
 
     fn harm_player(&mut self, harm: &Harm) {
-        if self.vitals.health <= 0.0 {
+        if self.player.health <= 0.0 {
             return;
         }
         // It still shoves them.
@@ -246,7 +246,7 @@ impl Sim {
             && id != self.id
         {
             self.killer = self.someone(id).map(|p| called(p.character).into());
-            if self.vitals.health <= 0.0 {
+            if self.player.health <= 0.0 {
                 self.as_player(id, |sim| sim.stats.add_of(Stat::Killed, PLAYER, 1.0));
             }
         }
@@ -343,14 +343,14 @@ impl Sim {
     /// else may take any.
     pub(crate) fn damage_player(&mut self, damage: Damage, amount: f32, by: &'static str) {
         // They died of something else already.
-        if self.vitals.health <= 0.0 {
+        if self.player.health <= 0.0 {
             return;
         }
         let (hurts, broke) = damage.get_through(amount, &mut self.inventory);
         if broke {
             self.make_noise(Sound::Snap, self.player.pos + glam::Vec3::Y);
         }
-        self.vitals.health = (self.vitals.health - hurts).max(0.0);
+        self.player.health = (self.player.health - hurts).max(0.0);
         (self.hurt_by, self.killer) = (by, None);
         if is_felt(by) {
             self.since_hurt = 0.0;
@@ -444,7 +444,7 @@ mod tests {
             sim.tick(&Input::default());
             least = sim.animals.all.first().map_or(0.0, |a| least.min(a.health));
         }
-        [whole - least, 100.0 - sim.vitals.health]
+        [whole - least, 100.0 - sim.player.health]
     }
 
     #[test]
@@ -524,12 +524,12 @@ mod tests {
         sim.animals.all = vec![deer, hare];
         // Who lost health in a while: the player, the deer, and the hare, which is in its burrow.
         let stings = |sim: &mut Sim| {
-            sim.vitals.health = 100.0;
+            sim.player.health = 100.0;
             sim.animals.all[0].health = Kind::Deer.health();
             sim.hives[0].angry = 5.0;
             (0..90).for_each(|_| sim.tick_bees());
             let [deer, hare] = [0, 1].map(|i| &sim.animals.all[i]).map(|a| a.health < a.kind.health());
-            [sim.vitals.health < 100.0, deer, hare]
+            [sim.player.health < 100.0, deer, hare]
         };
         assert_eq!(stings(&mut sim), [false, true, false], "the deer is closer");
         // With leaves all around it, and then walls.

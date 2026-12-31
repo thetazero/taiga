@@ -326,6 +326,7 @@ impl Sim {
         let (yaw, pitch) = look.unwrap_or((was.player.yaw, was.player.pitch));
         person.player.look(yaw, pitch);
         (person.vitals, person.inventory) = (was.vitals, was.inventory.clone());
+        person.player.health = was.player.health;
         (person.winters, person.won, person.death, person.died_at) = (was.winters, was.won, was.death, was.died_at);
         person.killer = was.killer.clone();
         // Or they'd earn it all again.
@@ -554,7 +555,7 @@ mod tests {
         old.inventory.add(Item::Hatchet, 1);
         let mut guest = Person::new(PlayerId(2), Vec3::ZERO);
         guest.inventory.add(Item::Spear, 1);
-        guest.vitals.health = 20.0;
+        guest.player.health = 20.0;
         guest.stats.add(crate::Stat::Walked, 5.0);
         guest.earned.insert("Ahoy".into());
         old.away.push(guest);
@@ -567,7 +568,7 @@ mod tests {
         assert!(new.bring_player(&old, PlayerId(3), to, None).is_err());
         let new = made::load(&new.save(), 1).unwrap();
         assert_eq!((new.id, new.inventory.count(Item::Hatchet)), (PlayerId(1), 1));
-        let away: Vec<_> = new.away.iter().map(|p| (p.id.0, p.inventory.count(Item::Spear), p.vitals.health)).collect();
+        let away: Vec<_> = new.away.iter().map(|p| (p.id.0, p.inventory.count(Item::Spear), p.player.health)).collect();
         assert_eq!(away, [(2, 1, 20.0)]);
         assert!(new.away[0].player.pos.distance(to) < 0.1);
         assert_eq!(new.away[0].stats.total(crate::Stat::Walked, None), 5.0);

@@ -164,10 +164,10 @@ mod tests {
 
     /// How much health a hit of 10 from there takes.
     fn hurts(sim: &mut Sim, from: Vec3) -> f32 {
-        let was = sim.vitals.health;
+        let was = sim.player.health;
         let from = Some(sim.player.pos + Vec3::Y + from);
         sim.harm(Victim::Player(sim.id), Harm::accident(Damage::Physical, 10.0, crate::vitals::FELL, from));
-        was - sim.vitals.health
+        was - sim.player.health
     }
 
     #[test]

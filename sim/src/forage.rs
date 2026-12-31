@@ -987,7 +987,7 @@ mod tests {
             deer.food = 0.5;
             sim.animals.all = vec![deer];
             (0..60 * 30).find(|_| {
-                sim.vitals = Default::default();
+                sim.heal();
                 sim.tick(&Input::default());
                 sim.world.at(lichen) != Some(Block::Lichen)
             })

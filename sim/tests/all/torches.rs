@@ -31,7 +31,7 @@ fn wall(sim: &Sim) -> (IVec3, IVec3) {
 
 fn wait(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * TICK_RATE) as u32 {
-        (sim.vitals.food, sim.vitals.warmth, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.heal();
         sim.tick(&Input::default());
     }
 }
@@ -230,7 +230,7 @@ fn held_torches_scare_wolves() {
         for _ in 0..(30.0 * TICK_RATE) as u32 {
             sim.vitals.warmth = 100.0;
             sim.tick(&Input::default());
-            bitten |= sim.vitals.health < 99.0;
+            bitten |= sim.player.health < 99.0;
         }
         assert_eq!(bitten, !torch);
     }

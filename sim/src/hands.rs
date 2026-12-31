@@ -19,7 +19,7 @@ use crate::sleds::{SledKind, SledPart};
 use crate::sound::Material;
 use crate::stats::{Stat, Stats};
 use crate::tame::AnimalClick;
-use crate::vitals::Vitals;
+use crate::vitals::{MOST, Vitals};
 use crate::{Block, ChunkPos, EggOf, Input, OpenChest, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -219,6 +219,7 @@ impl Hands {
         &mut self,
         in_hand: Option<Item>,
         inventory: &mut Inventory,
+        health: &mut f32,
         vitals: &mut Vitals,
         stats: &mut Stats,
     ) -> Option<Sound> {
@@ -229,12 +230,12 @@ impl Hands {
             self.eating = Some((item, time));
         } else if let Some(heals) = item.heals() {
             // Whoever has just been killed isn't brought back.
-            if vitals.health <= 0.0 || !inventory.take(item, 1) {
+            if *health <= 0.0 || !inventory.take(item, 1) {
                 return None;
             }
-            vitals.health = (vitals.health + heals).min(100.0);
+            *health = (*health + heals).min(MOST);
             // More, by the same rule as food.
-            self.eating = (vitals.health + heals <= 100.0).then_some((item, 0.0));
+            self.eating = (*health + heals <= MOST).then_some((item, 0.0));
         } else if let Some(kcal) = item.food() {
             let count = mouthful(kcal).min(inventory.count(item));
             if count == 0 || !inventory.take(item, count) {
@@ -525,7 +526,9 @@ impl Sim {
         let off_hand = self.hands.eats_from_off_hand;
         let in_hand = if off_hand { self.inventory.off_hand() } else { self.inventory.held() };
         let in_hand = in_hand.filter(|_| input.use_held && !input.dig);
-        if let Some(sound) = self.hands.eat(in_hand, &mut self.inventory, &mut self.vitals, &mut self.stats) {
+        if let Some(sound) =
+            self.hands.eat(in_hand, &mut self.inventory, &mut self.player.health, &mut self.vitals, &mut self.stats)
+        {
             self.make_noise(sound, self.player.eye(1.0));
         }
         let chewed = CHEW_FROM + CHEW_TIME * CHEWS;
@@ -1040,7 +1043,7 @@ impl Sim {
     /// someone who's hurt but full, or food for someone who's hungry but well.
     fn eats_from_other_hand(&self) -> Option<Item> {
         let (held, other) = (self.inventory.held()?, self.inventory.off_hand()?);
-        let of_use = |item: Item| self.vitals.have_use_for(item);
+        let of_use = |item: Item| self.vitals.have_use_for(self.player.health, item);
         (held.is_eaten() && !of_use(held) && other.is_eaten() && of_use(other)).then_some(other)
     }
 
@@ -1258,7 +1261,7 @@ impl Sim {
             Click::Cast => self.cast(),
             Click::Eat(item) => {
                 // It takes a click, as it may only just have been roasted or picked.
-                if self.vitals.have_use_for(item) {
+                if self.vitals.have_use_for(self.player.health, item) {
                     self.hands.eating = Some((item, 0.0));
                     self.hands.pressed_to_eat = true;
                     self.hands.eats_from_off_hand = self.inventory.held() != Some(item);
@@ -1787,7 +1790,7 @@ mod tests {
             (Hands::default(), Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
         inventory.add(small, 7);
         hands.eating = Some((small, EAT_TIME));
-        hands.eat(Some(small), &mut inventory, &mut vitals, &mut Stats::default());
+        hands.eat(Some(small), &mut inventory, &mut 100.0, &mut vitals, &mut Stats::default());
         assert_eq!(inventory.count(small), 2);
         assert_eq!(vitals.food, 50.0 + Vitals::filled_by(5.0 * small.food().unwrap()));
     }
@@ -1872,7 +1875,9 @@ mod tests {
             inventory.add(item, 1);
             let ticks = (1.5 / TICK) as u32;
             let heard: Vec<_> = (0..ticks)
-                .filter_map(|_| hands.eat(inventory.held(), &mut inventory, &mut vitals, &mut Stats::default()))
+                .filter_map(|_| {
+                    hands.eat(inventory.held(), &mut inventory, &mut 100.0, &mut vitals, &mut Stats::default())
+                })
                 .collect();
             assert_eq!((heard, inventory.held()), (vec![Sound::Eat], left));
             assert!(inventory.count(item) == 0 && vitals.food > 50.0 + feeds);
@@ -1886,12 +1891,12 @@ mod tests {
         sim.inventory = Inventory::default();
         sim.inventory.add(potion, 3);
         let hold = |sim: &mut Sim, health: f32, seconds: f32| {
-            sim.vitals.health = health;
+            sim.player.health = health;
             sim.hands.hold_still();
             sim.use_held(None, true);
             let input = Input { use_held: true, ..Input::default() };
             (0..(seconds / TICK) as u32).for_each(|_| sim.eat(&input));
-            (sim.vitals.health, sim.inventory.count(potion))
+            (sim.player.health, sim.inventory.count(potion))
         };
         assert_eq!(hold(&mut sim, 100.0, 1.5), (100.0, 3), "it's not wasted");
         assert_eq!(hold(&mut sim, 40.0, 0.8), (40.0, 3), "it isn't instant");
@@ -1911,7 +1916,7 @@ mod tests {
             sim.inventory.swap_hands();
             sim.inventory.add(held, 1);
             for (health, food, eaten) in [(20.0, 100.0, potion), (100.0, 20.0, turnip), (20.0, 20.0, held)] {
-                (sim.vitals.health, sim.vitals.food) = (health, food);
+                (sim.player.health, sim.vitals.food) = (health, food);
                 assert_eq!(sim.click(None, true), Some(Click::Eat(eaten)), "{held:?} {health} {food}");
             }
         }

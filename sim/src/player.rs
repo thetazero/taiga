@@ -1,7 +1,8 @@
 use crate::body::{Body, GAP, InSnow, STEP, WADES, broken_fall, columns_between, plunges, slowed, step_up};
 use crate::ladders::Hold;
+use crate::news::VITALS_STEPS;
 use crate::spiders::{HELD, SAGS};
-use crate::{Block, Entity, Point, TICK, World, chunk, eases, faces, heading, is_entity, ladders, load, skis};
+use crate::{Block, Entity, Point, TICK, World, chunk, eases, faces, heading, is_entity, ladders, load, skis, vitals};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -147,7 +148,7 @@ impl Player {
         // Not exactly on the ground, which could round to inside it.
         let pos = pos + Vec3::Y * GAP;
         Self {
-            entity: Entity::at(pos),
+            entity: Entity { health: vitals::MOST, ..Entity::at(pos) },
             pitch: 0.0,
             turned: 0.0,
             load: 0.0,
@@ -172,6 +173,11 @@ impl Player {
             aboard: false,
             body: None,
         }
+    }
+
+    /// Leave out of their health what doesn't matter to clients elsewhere. It's only 0 if they're dead.
+    pub(crate) fn thin(&mut self) {
+        self.health = (self.health * VITALS_STEPS).ceil() / VITALS_STEPS;
     }
 
     /// Whether they're more down in a crouch than up.

@@ -5,7 +5,7 @@ use glam::IVec3;
 use taiga_sim::{Block, DAY, Input, Sim, made};
 
 fn tick(sim: &mut Sim) {
-    (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+    sim.heal();
     sim.tick(&Input::default());
 }
 

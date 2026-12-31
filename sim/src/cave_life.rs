@@ -523,9 +523,9 @@ mod tests {
         let (mut sim, middle) = hall(4);
         sim.player.pos = center(middle - IVec3::X);
         sim.animals.all.push(Animal::at(Kind::Beetle, center(middle + IVec3::X)));
-        assert!(!until(&mut sim, 5.0, |sim| sim.vitals.health < 100.0 || sim.animals.all[0].foe.is_some()));
+        assert!(!until(&mut sim, 5.0, |sim| sim.player.health < 100.0 || sim.animals.all[0].foe.is_some()));
         sim.harm(Victim::Animal(0), Harm::weapon(5.0, sim.id, sim.player.pos, Vec3::X));
-        assert!(until(&mut sim, 10.0, |sim| sim.vitals.health < 100.0));
+        assert!(until(&mut sim, 10.0, |sim| sim.player.health < 100.0));
     }
 
     #[test]

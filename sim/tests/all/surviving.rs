@@ -297,7 +297,7 @@ fn gaps_in_walls_keep_heat_in() {
         light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
         // So that smoke doesn't matter.
         for _ in 0..120 * 60 {
-            sim.vitals.health = 100.0;
+            sim.player.health = 100.0;
             sim.tick(&Input::default());
         }
         sim.world.room_temperature(feet).expect("it's a room")
@@ -453,7 +453,7 @@ fn smoke_stays_until_there_is_a_hole() {
     // The world stops once the player is dead.
     let an_hour = |sim: &mut Sim| {
         for _ in 0..40 {
-            sim.vitals.health = 100.0;
+            sim.player.health = 100.0;
             (0..60).for_each(|_| sim.tick(&Input::default()));
         }
     };
@@ -489,7 +489,7 @@ fn holes_let_out_heat() {
             sim.world.set(feet + hole, Block::Air);
         }
         for _ in 0..60 * 120 {
-            sim.vitals = Default::default();
+            sim.heal();
             sim.tick(&Input::default());
         }
         assert_eq!(sim.room().unwrap().holes.len(), holes.len());

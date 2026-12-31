@@ -701,14 +701,14 @@ mod tests {
         wolf.pos += Vec3::X * 1.5;
         sim.animals.all = vec![wolf];
         sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.id, sim.player.pos, Vec3::X));
-        let health = sim.vitals.health;
+        let health = sim.player.health;
         for _ in 0..2 * TICK_RATE as u32 {
             sim.tick_animals();
             sim.ticks += 1;
         }
         let wolf = &sim.animals.all[0];
         assert!(wolf.life.tame && wolf.pos.distance(sim.player.pos) > 4.0, "{}", wolf.pos);
-        assert_eq!(sim.vitals.health, health);
+        assert_eq!(sim.player.health, health);
     }
 
     #[test]

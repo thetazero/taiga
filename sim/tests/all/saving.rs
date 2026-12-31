@@ -178,7 +178,7 @@ fn time_to_save() {
         for _ in 0..5 {
             let walk = Input { walk: Vec2::Y, run: true, ..Input::default() };
             for _ in 0..60 * 60 {
-                sim.vitals = Default::default();
+                sim.heal();
                 sim.tick(&walk);
             }
             let start = Instant::now();

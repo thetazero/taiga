@@ -197,7 +197,7 @@ fn fire_scares_wolves_outdoors() {
         let near = |a: &Animal| a.pos.distance(fire.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         assert!(sim.animals.all.iter().all(|a| near(a) > 5.0));
     }
-    assert_eq!(sim.vitals.health, 100.0);
+    assert_eq!(sim.player.health, 100.0);
     // It burns out, and they're back.
     sim.fires.insert(fire, 0.1);
     sim.animals.all.clear();
@@ -212,7 +212,7 @@ fn wolves_run_from_a_fire_lit_next_to_them() {
     let fire = feet + IVec3::Z * 2;
     light(&mut sim, fire);
     assert!(wait(&mut sim, 3));
-    assert_eq!(sim.vitals.health, 100.0);
+    assert_eq!(sim.player.health, 100.0);
     assert!(sim.animals.all[0].pos.distance(fire.as_vec3()) > 5.0);
 }
 
@@ -640,7 +640,7 @@ fn animals_call_by_day_but_not_in_storms_and_jays_scream_at_wolves() {
         (sim.time, sim.forced_weather) = (time, taiga_sim::Forced::named(weather));
         let mut heard = [0; 5];
         for _ in 0..seconds * 60 {
-            sim.vitals = Default::default();
+            sim.heal();
             sim.tick(&Input::default());
             for noise in &sim.noises {
                 match noise.sound {
@@ -721,9 +721,9 @@ fn bears_warn_and_then_attack_for_their_cub() {
     let from = sim.animals.all[0].pos;
     wait(&mut sim, 8);
     assert!(sim.animals.all[0].pos.distance(from) < 0.5, "it only warns");
-    assert_eq!(sim.vitals.health, 100.0);
+    assert_eq!(sim.player.health, 100.0);
     wait(&mut sim, 6);
-    assert!(sim.vitals.health < 100.0);
+    assert!(sim.player.health < 100.0);
 }
 
 #[test]
@@ -734,7 +734,7 @@ fn walls_and_fire_keep_bears_off() {
         sim.player.look(std::f32::consts::PI, -0.4);
         hold(&mut sim, 0.1);
         assert!(sim.animals.all[0].health < Kind::Bear.health());
-        sim.vitals.health = 100.0;
+        sim.player.health = 100.0;
         if fire {
             light(&mut sim, feet + IVec3::new(1, 0, 1));
         } else {
@@ -747,7 +747,7 @@ fn walls_and_fire_keep_bears_off() {
         // It was hit before that.
         sim.animals.all[0].pos.z += 2.0;
         assert!(wait(&mut sim, 30), "fire: {fire}");
-        assert_eq!(sim.vitals.health, 100.0);
+        assert_eq!(sim.player.health, 100.0);
     }
 }
 
@@ -987,7 +987,7 @@ fn wolves_and_bears_get_out_of_a_dead_end_to_the_player() {
         // It's open away from the player.
         let sides = (3..=9).flat_map(|z| [(-3, z), (3, z)]);
         wall(&mut sim, feet, 4, (-3..=3).map(|x| (x, 3)).chain(sides));
-        assert!((0..15).any(|_| !wait(&mut sim, 1) || sim.vitals.health < 100.0), "{kind:?}");
+        assert!((0..15).any(|_| !wait(&mut sim, 1) || sim.player.health < 100.0), "{kind:?}");
     }
 }
 
@@ -1004,7 +1004,7 @@ fn wolves_and_bears_run_around_corners() {
         wall(&mut sim, feet, 4, (-2..=6).flat_map(|z| [(-3, z), (3, z)]));
         wall(&mut sim, feet, 4, (-2..=1).map(|x| (x, 3)));
         wall(&mut sim, feet, 4, (-1..=2).map(|x| (x, 1)));
-        assert!((0..6).any(|_| !wait(&mut sim, 1) || sim.vitals.health < 100.0), "{kind:?}");
+        assert!((0..6).any(|_| !wait(&mut sim, 1) || sim.player.health < 100.0), "{kind:?}");
     }
 }
 
@@ -1105,7 +1105,7 @@ fn bears_and_wolves_fight_each_other() {
     sim.animals.all.iter_mut().for_each(|a| a.food = 1.0);
     let (mut bear, mut wolf) = (f32::MAX, f32::MAX);
     for _ in 0..20 * 60 {
-        sim.vitals.health = 100.0;
+        sim.player.health = 100.0;
         sim.tick(&Input::default());
         for a in &sim.animals.all {
             let least = if a.kind == Kind::Bear { &mut bear } else { &mut wolf };
@@ -1129,7 +1129,7 @@ fn a_bear_that_a_wolf_bit_does_not_blame_the_player() {
         bitten |= sim.animals.all.iter().any(|a| a.kind == Kind::Bear && a.health < Kind::Bear.health());
     }
     assert!(bitten);
-    assert_eq!(sim.vitals.health, 100.0);
+    assert_eq!(sim.player.health, 100.0);
 }
 
 #[test]
@@ -1145,5 +1145,5 @@ fn a_bear_that_the_player_hurt_from_afar_goes_for_them() {
     }
     assert!(sim.animals.all[0].health < Kind::Bear.health());
     wait(&mut sim, 10);
-    assert!(sim.vitals.health < 100.0);
+    assert!(sim.player.health < 100.0);
 }

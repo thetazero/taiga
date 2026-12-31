@@ -147,7 +147,7 @@ fn clothes_wear_out_in_the_cold() {
     sim.inventory.add(Item::LeatherHat, 1);
     let soak = |sim: &mut Sim| {
         for _ in 0..600 {
-            sim.vitals = Default::default();
+            sim.heal();
             let p = sim.player.pos.floor().as_ivec3();
             (0..2).for_each(|y| {
                 sim.world.set(p + glam::IVec3::Y * y, taiga_sim::Block::Water);
@@ -181,7 +181,7 @@ fn clothes_are_heard_when_they_wear_out() {
     sim.inventory.set_worn_in(CLOTHES_FROM + 1, Item::LeatherCoat.durability().unwrap() - 3);
     let mut heard = 0;
     for _ in 0..900 {
-        sim.vitals = Default::default();
+        sim.heal();
         let p = sim.player.pos.floor().as_ivec3();
         (0..2).for_each(|y| {
             sim.world.set(p + glam::IVec3::Y * y, taiga_sim::Block::Water);
