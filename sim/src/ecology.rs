@@ -68,7 +68,7 @@ const HOARD: f32 = 0.6;
 /// With how little food left they get up early.
 const EMPTY: f32 = 0.12;
 /// How many days it takes until a bird that found no place for a nest looks again. That's slow, so they don't all do at once.
-const LOOKS_FOR_NEST: f32 = 1.0;
+pub(crate) const LOOKS_FOR_NEST: f32 = 1.0;
 
 /// How fat bears usually are at a time of year. They don't eat more than it takes.
 fn usual_fat(time: f64) -> f32 {

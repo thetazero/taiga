@@ -15,7 +15,7 @@
 use crate::FLAT_SIDES;
 use crate::animals::{Animal, Animals, Kind, RESTLESS};
 use crate::chunk::SIZE;
-use crate::ecology::{Ecology, Newborn};
+use crate::ecology::{Ecology, LOOKS_FOR_NEST, Newborn};
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
 use crate::noise::Random;
@@ -527,7 +527,7 @@ impl Sim {
         if self.find_place(nest, others, may_look) != Some(false) {
             return true;
         }
-        self.animals.ecology.tally.note_some(nest.kind, Why::Taken, nest.take_all());
+        self.give_up(nest);
         false
     }
 
@@ -542,8 +542,20 @@ impl Sim {
         if self.find_place(nest, &others, may_look) != Some(false) {
             return true;
         }
-        self.animals.ecology.tally.note_some(nest.kind, Why::Taken, nest.take_all());
+        self.give_up(nest);
         false
+    }
+
+    /// There's no place for a nest, so there are no eggs, and its mother has what they took of her again. She looks for a
+    /// place again later.
+    fn give_up(&mut self, nest: &mut Nest) {
+        let (kind, eggs) = (nest.kind, nest.take_all());
+        self.animals.ecology.tally.note_some(kind, Why::Taken, eggs);
+        if let Some(mother) = self.animals.all.iter_mut().find(|a| nest.mother > 0 && a.life.id == nest.mother) {
+            let young = &kind.species().young;
+            mother.food = (mother.food + eggs as f32 * young.costs).min(kind.holds());
+            mother.life.rested = young.every - LOOKS_FOR_NEST;
+        }
     }
 
     /// Show a nest as it is. Returns whether there still is one.
@@ -839,7 +851,13 @@ mod tests {
         sim.world.caught_up.clear();
         assert!(sim.tick_nest(&mut nest, &[], &mut true) && nest.eggs.len() == 2, "its snow isn't there yet");
         sim.world.caught_up.extend(sim.world.chunks.loaded().copied());
+        let mut mother = Animal::at(Kind::Grouse, sim.player.pos);
+        (mother.life.id, mother.food) = (1, 0.1);
+        sim.animals.all = vec![mother];
         assert!(!sim.tick_nest(&mut nest, &[], &mut true) && nest.eggs.is_empty());
+        let mother = &sim.animals.all[0];
+        assert!((mother.food - 0.1 - 2.0 * Kind::Grouse.species().young.costs).abs() < 1e-3, "{}", mother.food);
+        assert!(!mother.may_have_young(), "she looks again later");
         let count = |why| sim.animals.ecology.tally.count(Kind::Grouse, why);
         assert_eq!([Why::Hatched, Why::Spoiled, Why::Taken].map(count), [0, 0, 2]);
         assert_eq!(sim.populations.waiting_for_room(Kind::Grouse).count(), 0, "no bird comes of them");
