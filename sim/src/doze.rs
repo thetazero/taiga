@@ -8,7 +8,7 @@ use crate::animals::{Animal, Animals, Kind};
 use crate::ecology::would_hunt;
 use crate::players::Crowd;
 use crate::ranks::Sorts;
-use crate::{Sim, jobs};
+use crate::{Sim, climate, jobs};
 
 /// Animals this close to a player who sleeps go on as always, in blocks.
 const NEAR: f32 = 32.0;
@@ -19,7 +19,8 @@ impl Animal {
         // They may be out to get someone, or warm or cool what's around them.
         let is_wild = !self.life.is_kept() && !matches!(self.kind, Kind::IceDragon | Kind::FrostWalker);
         let is_busy = self.fear > 0.0 || self.flight.is_some();
-        let hunts = self.hunts_players() && !self.hibernating && would_hunt(self.kind, self.food, time);
+        let is_up = !self.hibernating && !self.is_tired(climate::hour(time));
+        let hunts = is_up && self.hunts_players() && would_hunt(self.kind, self.food, time);
         far > NEAR && is_wild && !is_busy && !self.is_dead() && !hunts
     }
 
@@ -107,6 +108,7 @@ mod tests {
         assert!(!dozes(Kind::Hare, FAR, |a| a.life.tame = true));
         assert!(!dozes(Kind::IceDragon, FAR, |_| {}));
         assert!(dozes(Kind::Wolf, FAR, |a| a.food = 0.9));
+        assert!(dozes(Kind::Bear, FAR, |a| a.food = 0.3), "it sleeps at night");
         assert!(!dozes(Kind::Wolf, FAR, |a| a.food = 0.3), "hungry ones roam, and may find them");
     }
 

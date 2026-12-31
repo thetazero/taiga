@@ -208,8 +208,10 @@ fn fire_scares_wolves_outdoors() {
         assert!(sim.animals.all.iter().all(|a| near(a) > 5.0));
     }
     assert_eq!(sim.vitals.health, 100.0);
-    // It burns out.
+    // It burns out, and they're back.
     sim.fires.insert(fire, 0.1);
+    sim.animals.all.clear();
+    add_pack(&mut sim, feet);
     assert!(!wait(&mut sim, 60));
 }
 
