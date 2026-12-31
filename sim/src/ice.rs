@@ -176,10 +176,11 @@ impl World {
 
     /// The same, as if there had been no ice before: a chunk isn't saved because of it.
     pub(crate) fn open_ice(&mut self, p: IVec3) {
-        let mut was = 0.0;
+        let mut melted = 0.0;
         if let Some(waters) = self.waters.get_mut(&ChunkPos::of_block(p.x, p.z)).filter(|w| !w.is_empty()) {
             let water = &mut waters[nth_column(p.x, p.z)];
-            was = water.ice;
+            let was = *water;
+            melted = was.ice;
             *water = Water { top: 0.0, ice: 0.0, sunk: 0.0, ..*water };
             // It melts there.
             self.trade_ice(p, was, 0.0);
@@ -190,7 +191,7 @@ impl World {
             self.freeze(below, Block::Water);
             below.y -= 1;
         }
-        self.drip(p, was);
+        self.drip(p, melted);
     }
 
     /// The topmost cell with water in a column, frozen or not, with a block in it or not.
@@ -282,7 +283,7 @@ impl World {
     /// Freeze as much of the water that this is the top of as there is, up to a block.
     pub(crate) fn freeze_over(&mut self, p: IVec3) {
         let was = self.water_in(p);
-        let water = Water { top: 0.0, ice: self.trade_ice(p, was.ice, was.ice + 1.0), ..was };
+        let water = Water { top: 0.0, ice: self.trade_ice(p, was, was.ice + 1.0), ..was };
         self.waters.or_default(ChunkPos::of_block(p.x, p.z)).resize((SIZE * SIZE) as usize, Water::default());
         if let Some(there) = self.water_at(p) {
             *there = water;

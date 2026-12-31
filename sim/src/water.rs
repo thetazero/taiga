@@ -732,6 +732,13 @@ impl World {
         if around.unwrap_or(before).is_frozen() && !after.is_frozen() && !stays_iced {
             // The next one down is the topmost now, if there's any.
             self.flow.frozen.push(p);
+            // Without one, all that was frozen is water, and makes way for what's there now.
+            if after != Block::Water
+                && self.ice_in(p - IVec3::Y).is_none()
+                && let Some(water) = self.water_at(p)
+            {
+                water.ice = 0.0;
+            }
         }
         if poured && !self.flow.near.contains(&ChunkPos::of_block(p.x, p.z)) {
             // Once it moves there, it's not to be taken for a river that nothing has happened to.
@@ -1223,6 +1230,8 @@ impl World {
             let water = if is_topmost && old.is_none() && !is_over { (water - sunk).max(0.0) } else { water };
             let frozen = match (is_topmost, old) {
                 (false, _) => 0.0,
+                // It was too thin to see, or something took its place.
+                _ if ice.is_none() => 0.0,
                 (_, None) if is_over => thick,
                 _ => thick.min(water),
             };
@@ -1386,8 +1395,8 @@ impl World {
     }
 
     /// The ice on the water in a cell would be this thick by the cold or the warmth. What freezes or melts comes from that
-    /// water, or goes there. Returns how thick it gets, given how thick it was.
-    pub(crate) fn trade_ice(&mut self, p: IVec3, was: f32, thick: f32) -> f32 {
+    /// water, or goes there. Returns how thick it gets, given how the water was.
+    pub(crate) fn trade_ice(&mut self, p: IVec3, was: Water, thick: f32) -> f32 {
         if let Some(pool) = self.free_pool(p) {
             return pool.freeze(thick);
         }
@@ -1396,11 +1405,11 @@ impl World {
         }
         // It doesn't move here now, and will be told apart from its ice once it does: see `make_column`.
         if self.under_hanging_ice(p).is_some() {
-            return thick.min(was);
+            return thick.min(was.ice);
         }
         let deep = (0..).take_while(|&y| self.is_wet_at(p - IVec3::Y * y)).count() as i32;
-        let deep = (deep - 1).max(0) as f32 + self.stood(p);
-        freezes(was, thick, deep, deep)
+        let deep = ((deep - 1).max(0) as f32 + self.stood(p) - was.sunk).max(0.0);
+        freezes(was.ice, thick, deep, deep)
     }
 
     /// Take so many layers of ice off the water in a cell, and out of what there is, and leave ice this thick, if any.

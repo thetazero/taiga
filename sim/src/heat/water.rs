@@ -274,9 +274,11 @@ impl World {
                     water.warm = warm.unwrap_or(water.warm);
                     if !self.is_wet_at(p) {
                         if water.ice > 0.0 {
-                            self.trade_ice(p, water.ice, 0.0);
+                            self.trade_ice(p, *water, 0.0);
                         }
                         *water = Water { ice: 0.0, warm: 0.0, sunk: 0.0, ..becomes(self, p, 1, *water, 0.0) };
+                    } else {
+                        water.sunk = self.sunk(p).unwrap_or(water.sunk);
                     }
                 }
                 continue;
@@ -284,7 +286,7 @@ impl World {
             any = true;
             waters.resize((SIZE * SIZE) as usize, Water::default());
             let water = &mut waters[nth_column(p.x, p.z)];
-            let was = water.ice;
+            let was = *water;
             water.warm = warm.unwrap_or(water.warm);
             *water = becomes(self, p, depth, *water, self.snow_on(p) as f32);
             // What has just come out of the ground doesn't freeze.
@@ -296,13 +298,13 @@ impl World {
             if springs.iter().any(from_spring) {
                 *water = Water { top: water.top.max(UNFROZEN), ice: 0.0, ..*water };
             }
-            if water.ice != was {
+            if water.ice != was.ice {
                 water.ice = self.trade_ice(p, was, water.ice);
             }
             water.sunk = self.sunk(p).unwrap_or(water.sunk);
             let water = *water;
             self.show_ice(p, water);
-            self.drip(p, was - water.ice);
+            self.drip(p, was.ice - water.ice);
         }
         if any || !waters.is_empty() {
             self.waters.insert(pos, waters);
@@ -454,9 +456,7 @@ mod tests {
         let (all, _) = held(&sim, p);
         assert!((before - all - 0.75).abs() < 0.01, "{before}, {all}");
         assert!(sim.world.ice_in(p + IVec3::X).is_some(), "the rest stays where it froze");
-        // As when its chunk is let go of, and comes back.
-        sim.world.change_water(ChunkPos::new(0, 0), |_, _, _, water, _| water);
-        sim.world.flow = Default::default();
+        reload(&mut sim);
         flow(&mut sim);
         let (after, _) = held(&sim, p);
         assert!((after - all).abs() < 0.15, "{all}, {after}");
@@ -483,8 +483,50 @@ mod tests {
         assert!(sim.world.is_over_water(p));
         change(&mut sim, 1.0);
         assert!(!sim.world.is_over_water(p));
+        reload(&mut sim);
+        flow(&mut sim);
+        let (after, _) = held(&sim, p);
+        assert!((after - before).abs() < 0.15, "{before}, {after}");
+    }
+
+    /// As when its chunk is let go of, and comes back.
+    fn reload(sim: &mut Sim) {
         sim.world.change_water(ChunkPos::new(0, 0), |_, _, _, water, _| water);
         sim.world.flow = Default::default();
+    }
+
+    #[test]
+    fn thin_ice_that_is_built_over_is_water_again() {
+        let (mut sim, p) = pit();
+        freeze_to(&mut sim, 0.1);
+        flow(&mut sim);
+        assert_eq!(sim.world.at(p), Some(Block::ThinIce));
+        [p, p + IVec3::X].iter().for_each(|&p| sim.world.set(p, Block::Planks));
+        flow(&mut sim);
+        let (all, frozen) = held(&sim, p - IVec3::Y);
+        assert!(all > 1.9 && frozen == 0.0 && sim.world.water_in(p).ice == 0.0, "{all}, {frozen}");
+    }
+
+    #[test]
+    fn ice_gets_no_thicker_than_the_water_there_was_where_nothing_moves() {
+        let (mut sim, p) = pit();
+        sim.world.flow = Default::default();
+        freeze_to(&mut sim, 0.0);
+        [p, p + IVec3::X].iter().for_each(|&p| sim.world.water_at(p).unwrap().sunk = 1.25);
+        freeze_to(&mut sim, 1.0);
+        assert_eq!(sim.world.water_in(p).ice, 0.625);
+    }
+
+    #[test]
+    fn water_that_sank_under_ice_with_a_block_on_it_stays_away() {
+        let (mut sim, p) = pit();
+        freeze_to(&mut sim, 0.75);
+        flow(&mut sim);
+        sim.world.set(p + IVec3::new(1, 1, 0), Block::Planks);
+        sim.world.mine_ice(p);
+        flow(&mut sim);
+        let (before, _) = held(&sim, p);
+        reload(&mut sim);
         flow(&mut sim);
         let (after, _) = held(&sim, p);
         assert!((after - before).abs() < 0.15, "{before}, {after}");
