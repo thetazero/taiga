@@ -2908,8 +2908,7 @@ impl Sim {
         if !gives_up && wolf.foe.is_some() {
             return WolfDoes::Fights;
         }
-        let hunts =
-            if wolf.life.tame { self.ticks < wolf.no_store_until } else { wolf.would_hunt(self.time) };
+        let hunts = if wolf.life.tame { self.ticks < wolf.no_store_until } else { wolf.would_hunt(self.time) };
         if !gives_up && hunts {
             let eats_player = hunting && wolf.food < HUNTS_FROM && wolf.kind.eats(Food::Player);
             let players = if eats_player { others } else { &[] };

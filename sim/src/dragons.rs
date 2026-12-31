@@ -507,10 +507,7 @@ impl Sim {
             foe.at = rival.seen.pos;
         }
         // Its mother feeds it in its first year.
-        let hungry = !dragon.is_young()
-            && !dragon.too_warm
-            && dragon.gives_way <= 0.0
-            && dragon.would_hunt(self.time);
+        let hungry = !dragon.is_young() && !dragon.too_warm && dragon.gives_way <= 0.0 && dragon.would_hunt(self.time);
         if !hungry {
             dragon.hunts_at = None;
         }
@@ -982,11 +979,7 @@ impl Sim {
     /// Those that are there think about where to hunt, too.
     pub(crate) fn plan_hunts(&mut self, seconds: f32) {
         let is_out = |a: &Animal| {
-            a.kind == Kind::IceDragon
-                && !a.is_dead()
-                && !a.is_young()
-                && !a.too_warm
-                && a.would_hunt(self.time)
+            a.kind == Kind::IceDragon && !a.is_dead() && !a.is_young() && !a.too_warm && a.would_hunt(self.time)
         };
         let mut hunt: Vec<usize> = (0..self.animals.all.len()).filter(|&i| is_out(&self.animals.all[i])).collect();
         hunt.retain(|&i| {
