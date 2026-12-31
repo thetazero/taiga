@@ -152,6 +152,10 @@ const NEW: usize = 2;
 /// A section, and the cells around it.
 const PADDED: i32 = SIZE + 2;
 
+/// How much heat lava gives to what it lies against, per degree and side, per second. It clings to that and shines on it, so
+/// it's far more than what passes between other blocks.
+const CLINGS: f32 = 25.0;
+
 fn padded(p: IVec3) -> usize {
     (((p.x + 1) * PADDED + p.z + 1) * PADDED + p.y + 1) as usize
 }
@@ -164,12 +168,20 @@ struct Grid {
     resistance: Vec<f32>,
     temperature: Vec<f32>,
     extra: Vec<f32>,
+    /// Where there's lava.
+    lava: Vec<IVec3>,
 }
 
 impl Default for Grid {
     fn default() -> Self {
         let all = |value: f32| vec![value; PADDED.pow(3) as usize];
-        Self { mass: all(f32::INFINITY), resistance: all(AIR_RESISTANCE), temperature: all(0.0), extra: all(0.0) }
+        Self {
+            mass: all(f32::INFINITY),
+            resistance: all(AIR_RESISTANCE),
+            temperature: all(0.0),
+            extra: all(0.0),
+            lava: Vec::new(),
+        }
     }
 }
 
@@ -178,6 +190,27 @@ impl Grid {
         let i = padded(c);
         (self.mass[i], self.resistance[i], self.temperature[i]) = (mass, resistance, temperature);
         self.extra[i] = extra;
+    }
+
+    /// The heat that blocks get from the lava beside them, per second, by their `index`.
+    fn from_lava(&self) -> HashMap<usize, f32> {
+        // How many sides of each there's lava at, and how hot that is, all added up.
+        let mut beside: HashMap<IVec3, (f32, f32)> = HashMap::default();
+        for &lava in &self.lava {
+            for c in SIDES.map(|side| lava + side).into_iter().filter(|&c| section_of(c) == IVec3::ZERO) {
+                let (sides, hot) = beside.entry(c).or_default();
+                (*sides, *hot) = (*sides + 1.0, *hot + self.temperature[padded(lava)]);
+            }
+        }
+        let solid = beside.into_iter().filter(|(c, _)| self.mass[padded(*c)].is_finite());
+        solid
+            .map(|(c, (sides, hot))| {
+                let mass = self.mass[padded(c)];
+                // However light it is, it never gets hotter than the lava.
+                let share = 1.0 - (-CLINGS * sides * SWEEP / mass).exp();
+                (index(c), mass * share * (hot / sides - self.temperature[padded(c)]) / SWEEP)
+            })
+            .collect()
     }
 }
 
@@ -338,6 +371,8 @@ impl Blocks {
                 grid.set(c, f32::INFINITY, AIR_RESISTANCE, temperature, extra);
             }
         }
+        // None of that is extra, as it's as hot there without rooms and fires. So it's only simulated around what matters.
+        grid.from_lava().into_iter().for_each(|(i, heat)| gains[i] += heat);
         // A column at a time, so that the compiler does several cells at once.
         const N: usize = SIZE as usize;
         let (mut temperatures, mut extras) = (Vec::with_capacity(CELLS), Vec::with_capacity(CELLS));
@@ -405,6 +440,9 @@ impl Blocks {
                     grid.set(IVec3::new(x, y, z), f32::INFINITY, resistance, air, 0.0);
                     continue;
                 };
+                if block.is_lava() {
+                    grid.lava.push(IVec3::new(x, y, z));
+                }
                 if stays_as_warm(block, around.is_some()) {
                     let temperature = world.unheated(weather, p);
                     grid.set(IVec3::new(x, y, z), f32::INFINITY, m.resistance(), temperature, 0.0);

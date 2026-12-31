@@ -317,6 +317,7 @@ impl World {
             }
             // It's as warm as what comes out of it.
             Some(Block::HotSpring) => HOT,
+            Some(Block::Lava) => self.lava_temperature(p),
             Some(block) if !lets_air_by(block) => self.ground_at(p).unwrap_or_else(outdoors),
             _ => self.air_underground(p).unwrap_or_else(outdoors),
         }

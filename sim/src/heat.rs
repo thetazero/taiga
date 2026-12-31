@@ -153,6 +153,8 @@ pub struct Heat {
     sunny: Vec<IVec3>,
     /// Where something grows in a room: those are simulated even if nothing in them gives off heat.
     sheltered: Vec<IVec3>,
+    /// Casts and the like that lava heats.
+    by_lava: Vec<IVec3>,
     /// Seconds since the last sweep.
     unswept: f32,
     surveys: Surveys,
@@ -175,6 +177,7 @@ impl Default for Heat {
             caught: Places::default(),
             sunny: Vec::new(),
             sheltered: Vec::new(),
+            by_lava: Vec::new(),
             unswept: 0.0,
             surveys: Surveys::default(),
             away: Vec::new(),
@@ -307,7 +310,7 @@ impl Heat {
             let air = old.smoky.iter().filter(|&&p| world.at(p).is_some_and(|b| material(b).is_none()));
             air.copied().take_while(|&p| found.add(surveys, world, p).is_some()).for_each(drop);
         }
-        let mut open_fires = Vec::new();
+        let mut open_fires = self.by_lava.clone();
         for w in warm.iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
             if w.waits && found.at(w.pos).is_none() && !self.in_rooms.contains_key(&w.pos) {
                 continue;
@@ -436,7 +439,7 @@ impl Heat {
     pub(crate) fn feel(&mut self, world: &World, feet: Point, head: IVec3, weather: &Weather) {
         let place = self.rooms.iter().position(|r| r.cells.contains(&head));
         let (outdoors, unheated) = (weather.outdoors(head.as_vec3()), world.unheated(weather, head));
-        let radiation = self.feels_warmer(world, weather, feet + BODY);
+        let radiation = self.feels_warmer(world, weather, feet + BODY) + world.warmth_of_lava(feet + BODY);
         self.here = Here { place, outdoors, unheated, radiation, ..self.here };
     }
 
@@ -548,9 +551,12 @@ impl Sim {
         let weather = self.weather();
         let warm: Vec<_> = self.warm().collect();
         let grows = self.crops.keys().copied().chain(self.world.roofed_bushes()).collect::<Vec<_>>().into_iter();
+        let by_lava = self.heated_by_lava();
         if let Some(full) = &mut self.full_heat {
+            full.by_lava = by_lava.clone();
             full.tick(&self.world, &heads, grows.clone(), &warm, &weather, dt);
         }
+        self.heat.by_lava = by_lava;
         self.heat.tick(&self.world, &heads, grows, &warm, &weather, dt);
         self.each(|sim| sim.heat.feel(&sim.world, sim.player.pos, sim.player.head(), &weather));
         self.warm_water();

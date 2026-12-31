@@ -3,14 +3,23 @@
 
 use crate::generate::WATER_LEVEL;
 use crate::land::{Afar, Land};
-use crate::torus::near;
+use crate::torus::{near, off};
 use crate::{Block, Point, Sim, World, volcanoes};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
-use taiga_matter::SIDES;
+use taiga_matter::{SIDES, lava};
 
 /// How far off a plume is seen, in blocks.
 const PLUMES_SEEN: f32 = 1600.0;
+
+/// How much warmer someone feels right by lava, in degrees, and how far from it there's nothing of that any more, in blocks.
+const FEELS_WARMER: f32 = 40.0;
+const FELT_FROM: i32 = 6;
+
+/// How much warmer it feels so far from the closest lava.
+fn feels_warmer(far: f32) -> f32 {
+    FEELS_WARMER * (1.0 - far / FELT_FROM as f32).max(0.0)
+}
 
 /// Smoke that rises from the pit of a volcano.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -56,6 +65,25 @@ impl World {
         SIDES.iter().any(|&side| cools(p + side))
     }
 
+    /// How hot the lava in a cell is.
+    pub(crate) fn lava_temperature(&self, p: IVec3) -> f32 {
+        let away = self.hearts_of(true).into_iter().map(|heart| off(p, heart).as_vec3().length());
+        lava::temperature(away.fold(f32::INFINITY, f32::min))
+    }
+
+    /// How much warmer a body feels for the lava around it, in degrees.
+    pub(crate) fn warmth_of_lava(&self, body: Point) -> f32 {
+        // It's only by hearts, and that's quick to tell.
+        if self.hearts_of(true).is_empty() {
+            return 0.0;
+        }
+        let around = move || -FELT_FROM..=FELT_FROM;
+        let all = around().flat_map(|x| around().flat_map(move |y| around().map(move |z| IVec3::new(x, y, z))));
+        let cell = body.floor().as_ivec3();
+        let lava = all.map(|by| cell + by).filter(|&p| self.at(p) == Some(Block::Lava));
+        feels_warmer(lava.map(|p| body.distance(p.as_vec3() + 0.5)).fold(f32::INFINITY, f32::min))
+    }
+
     /// Have the lava beside a cell cool, as there's something wet in that, maybe around a block.
     pub(crate) fn cool_beside(&mut self, p: IVec3) {
         for beside in SIDES.map(|side| p + side) {
@@ -67,6 +95,13 @@ impl World {
 }
 
 impl Sim {
+    /// The casts with something in them that lava is right beside.
+    pub(crate) fn heated_by_lava(&self) -> Vec<IVec3> {
+        let is_by = |p: &IVec3| SIDES.iter().any(|&side| self.world.at(*p + side) == Some(Block::Lava));
+        let is_heated = |p: &IVec3| self.world.at(*p).is_some_and(Block::heats_through);
+        self.crates.keys().copied().filter(|p| is_heated(p) && is_by(p)).collect()
+    }
+
     /// What lies in lava is gone.
     pub(crate) fn burn_drops(&mut self) {
         let world = &self.world;
@@ -212,5 +247,43 @@ mod tests {
         sim.drop_item(Item::Stick, Batch { rot: 0.0, count: 1 }, beside);
         sim.burn_drops();
         assert!(sim.drops.iter().all(|drop| drop.item == Item::Stick) && sim.drops.len() == 1);
+    }
+
+    /// How hot a cast in a block of clay bricks gets that has lava on so many of its sides, after some seconds. With a heart next
+    /// to that, or not.
+    fn cast_by_lava(sides: usize, is_by_heart: bool, seconds: f32) -> f32 {
+        let mut sim = crate::made::sim(1, 1);
+        (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
+        let cast = sim.world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 4;
+        for (x, y, z) in (-3..=3).flat_map(|x| (-1..=1).flat_map(move |y| (-3..=3).map(move |z| (x, y, z)))) {
+            sim.world.put(cast + IVec3::new(x, y, z), Block::ClayBricks);
+        }
+        if is_by_heart {
+            sim.world.set(cast + IVec3::X * 2, Block::LavaHeart);
+        }
+        sim.world.set(cast, Block::Cast);
+        SIDES.iter().take(sides).for_each(|&side| sim.world.set(cast + side, Block::Lava));
+        sim.crates.insert(cast, crate::food::Stored::new(crate::Item::Block(Block::CopperOre)));
+        for _ in 0..(seconds / crate::TICK) as u32 {
+            sim.tick(&crate::Input::default());
+        }
+        sim.temperature(cast)
+    }
+
+    #[test]
+    fn a_cast_gets_hot_by_lava_alone() {
+        use crate::Metal::{Copper, Iron, Steel};
+        let [copper, iron, steel] = [Copper, Iron, Steel].map(|metal| metal.melts_at().unwrap());
+        assert!(cast_by_lava(0, false, 10.0) < 100.0);
+        let [one, two] = [1, 2].map(|sides| cast_by_lava(sides, false, 20.0));
+        assert!(one > copper && two > iron && two < steel, "{one} {two}");
+        let hottest = cast_by_lava(2, true, 20.0);
+        assert!(hottest > steel, "{hottest}");
+    }
+
+    #[test]
+    fn it_feels_warmer_the_closer_lava_is() {
+        assert!(feels_warmer(1.0) > 2.0 * feels_warmer(4.0) && feels_warmer(4.0) > 5.0);
+        assert_eq!(feels_warmer(f32::INFINITY), 0.0);
     }
 }

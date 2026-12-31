@@ -56,7 +56,7 @@ impl Sim {
     }
 
     pub(crate) fn burns(&self, fire: IVec3) -> f32 {
-        if self.world.is_by_lava(fire) { MOST_BLOWN } else { burns(&self.blown, fire) }
+        burns(&self.blown, fire)
     }
 
     /// A stroke of the bellows at a cell.
