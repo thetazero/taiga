@@ -31,8 +31,7 @@ const LOOKS: u32 = TICK_RATE as u32;
 /// Ticks between one that expects young and the next looking for a bed for it. `LOOKS` is no multiple of it, or it'd always be
 /// the same ones that can't look for their own in that tick, as this may use up all the looking there is.
 const LOOKS_FOR_YOUNG: u32 = 7;
-/// How fast it walks home, how close to the middle of its bed it lies down, and how close it stays lying, in blocks.
-const WALKS: f32 = 2.0;
+/// How close to the middle of its bed it lies down, and how close it stays lying, in blocks.
 const LIES: f32 = 0.1;
 const STAYS: f32 = 0.3;
 /// Through how much snow over its bed it still gets to that, in blocks.
@@ -198,7 +197,7 @@ impl Sim {
         match self.finds_way(animal, Aim::Home, (Through::Nothing, true), || cells) {
             Some(true) => {
                 animal.asleep = false;
-                Some(animal.walk(&self.world, WALKS))
+                Some(animal.walk(&self.world, animal.kind.heads_on()))
             }
             // It can't tell yet.
             None => Some(Vec3::ZERO),

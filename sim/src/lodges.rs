@@ -70,8 +70,6 @@ const OUTSIDE: i32 = 6;
 /// How fast beavers swim through it, and when they're scared.
 const SWIMS: f32 = 1.8;
 const DARTS: f32 = 4.0;
-/// And how fast they move with a log.
-const CARRIES: f32 = 1.5;
 /// Seconds that they stay by the pile to eat, and in between: the least and the most.
 const EATS: f32 = 5.0;
 const RESTS: (f32, f32) = (40.0, 120.0);
@@ -1159,8 +1157,7 @@ impl Sim {
         }
         let speed = match () {
             _ if flees => animal.speed(),
-            _ if brings => CARRIES,
-            _ => 2.0,
+            _ => animal.kind.heads_on(),
         };
         let goals = || paths::columns([surface], 2, 2);
         if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) != Some(true) {
@@ -1209,7 +1206,7 @@ impl Sim {
                 animal.felling = None;
                 return None;
             }
-            return Some(animal.walk(&self.world, 1.5));
+            return Some(animal.walk(&self.world, animal.kind.heads_on()));
         }
         let Some(log) = self.world.at(tree).filter(|b| b.is_log()) else {
             animal.felling = None;
@@ -1256,7 +1253,7 @@ impl Sim {
         if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
             return None;
         }
-        Some(animal.walk(&self.world, 1.5))
+        Some(animal.walk(&self.world, animal.kind.heads_on()))
     }
 }
 

@@ -728,7 +728,7 @@ impl Sim {
         let Some(home) = animal.home else {
             // Where it is, once it's out of the water.
             if animal.airborne > 0.0 || self.world.reaches_water(cell(animal.pos), animal.pos.y) {
-                return animal.wander_off(&self.world, self.ticks, 1.2, &mut self.animals.random);
+                return animal.wander_off(&self.world, self.ticks, animal.kind.strolls(), &mut self.animals.random);
             }
             animal.asleep = true;
             return Vec3::ZERO;
@@ -751,7 +751,7 @@ impl Sim {
                 animal.home = None;
                 return Vec3::ZERO;
             }
-            return animal.walk(&self.world, 2.0);
+            return animal.walk(&self.world, animal.kind.heads_on());
         };
         let at = at.min(way.len() - 1);
         let Some(&next) = way.get(at + 1) else {

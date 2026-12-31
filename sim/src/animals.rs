@@ -139,6 +139,8 @@ const RESTS: (f32, f32) = (5.0, 20.0);
 /// The same for those that look for food, for prey or for somewhere else to live, and those that go in and out of the water, if
 /// they stay at all.
 const HALTS: (f32, f32) = (2.2, 5.0);
+/// How much faster it walks to somewhere it knows than it strolls.
+const HEADS_ON: f32 = 1.4;
 /// Ticks until it gives up on getting there, as when it fell into a hole on the way.
 const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 /// How far from the player those that can't get to them wait.
@@ -298,6 +300,23 @@ impl Kind {
 
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// How fast it strolls, in blocks per second: long legs take long strides, and beavers waddle.
+    pub(crate) fn strolls(self) -> f32 {
+        match self {
+            Kind::Moose => 2.2,
+            Kind::Wolf => 1.8,
+            Kind::Deer => 1.6,
+            Kind::Bear => 1.5,
+            Kind::Beaver => 0.8,
+            _ => 1.2,
+        }
+    }
+
+    /// The same when it's on its way to somewhere it knows, like its herd, its mother or its bed.
+    pub(crate) fn heads_on(self) -> f32 {
+        HEADS_ON * self.strolls()
     }
 
     /// Its meat, by how many calories are in it. Those that aren't grown have as much less as they're smaller.
@@ -2424,14 +2443,16 @@ impl Sim {
             Doing::GetsOut if was_up.is_none() && animal.kind.eats(Food::Stores) => self.dig_out_of_pen(animal),
             Doing::GetsOut => None,
             Doing::Strolls if was_up.is_some() => Some(Vec3::ZERO),
-            Doing::Strolls => Some(animal.wander(&self.world, self.ticks, 1.2, &mut self.animals.random)),
+            Doing::Strolls => {
+                Some(animal.wander(&self.world, self.ticks, animal.kind.strolls(), &mut self.animals.random))
+            }
         }
     }
 
     /// An animal goes to a crop, and eats it once it's there: how it moves.
     fn go_and_eat_crop(&mut self, animal: &mut Animal, crop: IVec3) -> Vec3 {
         if (paths::center(crop) - animal.pos).with_y(0.0).length() > 0.9 {
-            return animal.walk(&self.world, 1.2);
+            return animal.walk(&self.world, animal.kind.strolls());
         }
         if self.animals.random.next() < animal.since_it_did() / EATS_CROP {
             animal.eats(self.eat_crop(crop));
@@ -2442,7 +2463,7 @@ impl Sim {
     /// An animal goes to its meal, and eats it once it's there: how it moves.
     fn go_and_eat(&mut self, animal: &mut Animal, (p, meal): (IVec3, Meal), was_up: Option<Raid>) -> Vec3 {
         if !self.gets_at(animal, (p, meal)) {
-            return animal.walk(&self.world, 1.2);
+            return animal.walk(&self.world, animal.kind.strolls());
         }
         let time = match meal {
             Meal::Tree => EATS_BARK,
@@ -2870,7 +2891,7 @@ impl Sim {
                 let looks = wolf.food < if wolf.life.tame { HUNGRY } else { PECKISH };
                 match off_ledge {
                     Some(wanted) => wanted,
-                    None => wolf.wander(&self.world, self.ticks, if looks { 3.0 } else { 1.8 }, random),
+                    None => wolf.wander(&self.world, self.ticks, if looks { 3.0 } else { wolf.kind.strolls() }, random),
                 }
             }
             WolfDoes::Sleeps => self.turn_in(wolf),
@@ -4185,6 +4206,17 @@ mod tests {
         deer.fear = 1.0;
         tick(&mut deer);
         assert_eq!(deer.doing, Some(Doing::Flees), "at once");
+    }
+
+    #[test]
+    fn moose_stroll_faster_than_others_and_beavers_slower_and_no_young_has_to_run_to_keep_up() {
+        for kind in Kind::ALL {
+            let mut young = Animal::at(kind, Vec3::ZERO);
+            young.life.age = 0.0;
+            assert!(kind.strolls() < kind.heads_on() && kind.heads_on() < young.speed(), "{kind:?}");
+            assert!(kind == Kind::Moose || kind.strolls() < Kind::Moose.strolls(), "{kind:?}");
+            assert!(kind == Kind::Beaver || kind.strolls() > Kind::Beaver.strolls(), "{kind:?}");
+        }
     }
 
     #[test]
