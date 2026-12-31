@@ -165,7 +165,7 @@ fn a_fire_in_a_hut_thaws_the_ice() {
 /// Water of each of these depths, on a day.
 fn waters(seed: u32, day: f64, depths: [i32; 3]) -> [Water; 3] {
     let air = Past::new(seed, day * DAY).over_water(Vec3::new(0.0, WATER_LEVEL as f32, 0.0));
-    depths.map(|depth| air.over(Water::default(), depth, 0.0, 1.0).0)
+    depths.map(|depth| air.over(Water::default(), depth, 1.0, 0.0, 1.0).0)
 }
 
 #[test]

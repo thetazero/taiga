@@ -395,7 +395,7 @@ impl Body {
         (-half, half.with_y(self.height))
     }
 
-    /// The column it's in, and its corners from there: so how it touches things is the same anywhere in the chunks.
+    /// The column it's in, and its corners from there: so how it touches things is the same anywhere in the world.
     fn local(&self) -> (IVec3, Vec3, Vec3) {
         let base = self.pos.floor().as_ivec3().with_y(0);
         let (min, max) = self.reaches();
@@ -404,7 +404,7 @@ impl Body {
     }
 
     /// The lowest and the highest of the cells that it's in. Both are counted from where it is, so those in between are all
-    /// the others, also across the seam of the chunks.
+    /// the others, also across the seam of the world.
     pub fn cells(&self) -> (IVec3, IVec3) {
         self.cells_within(Vec3::ZERO, Vec3::ZERO)
     }

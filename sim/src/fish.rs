@@ -3,7 +3,6 @@
 
 use crate::animals::{Animal, GoesOn, Kind, PREY_REACH, is_clear};
 use crate::body::{cells_between, columns_between};
-use crate::ecology::would_hunt;
 use crate::heading::{self, ahead};
 use crate::noise::Random;
 use crate::paths::Aim;
@@ -351,7 +350,7 @@ impl Sim {
         }
         fish.fear -= fish.since_it_decided();
         let scared = fish.fear > 0.0;
-        let hunts = !fish.is_young() && would_hunt(fish.kind, fish.food, self.time);
+        let hunts = !fish.is_young() && fish.would_hunt(self.time);
         fish.asleep = !scared && !hunts && fish.is_tired(self.hour());
 
         // Until the bait is gone, or it's scared.

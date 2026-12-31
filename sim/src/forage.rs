@@ -18,7 +18,7 @@ use crate::regions::kinds::{FOOD, Food};
 use crate::regions::real::grows_as;
 use crate::saplings::steps;
 use crate::torus::near;
-use crate::{Block, Bush, Point, World, grass};
+use crate::{Block, Bush, Point, Sim, World, grass};
 use glam::IVec3;
 use std::borrow::Cow;
 pub use taiga_matter::fodder::*;
@@ -485,16 +485,17 @@ impl World {
         self.growth_near(&self.forage.plants, at, (tree.species.reach() as f32 + 0.1, f32::INFINITY), its)
     }
 
-    /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.
-    pub(crate) fn plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
-        let edible = |g: &Growth| {
-            let up = g.p.y as f32 - at.y;
-            eats(Plant::of(g.block))
-                && up < FINDS_UP
-                && self.is_edible(g, deepest)
-                && -up - self.snow_blocks_over(g.p) < FINDS_UP
-        };
+    /// The wild plants around here that an animal eats, and that aren't under more than so many layers of snow. With crops:
+    /// `Sim::plants_near`.
+    pub(crate) fn wild_plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
+        let edible = |g: &Growth| eats(Plant::of(g.block)) && self.is_level(at, g.p) && self.is_edible(g, deepest);
         self.growth_near(&self.forage.plants, at, (FINDS, f32::INFINITY), edible)
+    }
+
+    /// Whether a plant isn't too far up or down for an animal to find.
+    fn is_level(&self, at: Point, p: IVec3) -> bool {
+        let up = p.y as f32 - at.y;
+        up < FINDS_UP && -up - self.snow_blocks_over(p) < FINDS_UP
     }
 
     /// How many blocks of loose snow lie over a plant. That's how far over it those are who float on top.
@@ -508,8 +509,11 @@ impl World {
         self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), |g| liked(g) && self.is_bark(g))
     }
 
-    /// Whether a plant that an animal found is still there, and not under more than so many layers of snow.
+    /// Whether a plant that an animal found, wild or a crop, is still there, and not under more than so many layers of snow.
     pub(crate) fn has_plant(&self, p: IVec3, deepest: f32) -> bool {
+        if self.at(p).is_some_and(Block::is_edible_crop) {
+            return self.is_dug_up(p, deepest);
+        }
         let plants = self.forage.plants.get(&ChunkPos::of_block(p.x, p.z));
         plants.into_iter().flatten().find(|g| same(g.p, p)).is_some_and(|g| self.is_edible(g, deepest))
     }
@@ -540,9 +544,16 @@ impl World {
         over.fold(around, |deep: u8, (layers, _)| deep.saturating_add(layers))
     }
 
+    /// Whether an animal that digs through less than so many layers of snow gets at what's here. At just as many, it would
+    /// take forever: see `Species::finds_under`.
+    fn is_dug_up(&self, p: IVec3, deepest: f32) -> bool {
+        let snow = f32::from(self.snow_hiding(p));
+        snow == 0.0 || snow < deepest
+    }
+
     fn is_edible(&self, &Growth { p, block, .. }: &Growth, deepest: f32) -> bool {
         let Some(here) = self.at(p) else { return false };
-        if f32::from(self.snow_hiding(p)) > deepest {
+        if !self.is_dug_up(p, deepest) {
             return false;
         }
         match block {
@@ -579,10 +590,25 @@ impl World {
         if is_tree {
             return self.set_stripped(p, true);
         }
+        if self.at(p).is_some_and(Block::is_crop) {
+            self.set(p, self.left_without(p));
+            return;
+        }
         let plants = self.forage.plants.get(&ChunkPos::of_block(p.x, p.z));
         if let Some(growth) = plants.and_then(|all| all.iter().find(|g| same(g.p, p))).copied() {
             if growth.block.cone_count().is_some() { self.take_cones(p, 1) } else { self.remove_plant(&growth) }
         }
+    }
+}
+
+impl Sim {
+    /// The plants around here that an animal eats, wild or sown, and that aren't under more than so many layers of snow.
+    pub(crate) fn plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
+        let world = &self.world;
+        let is_near = |p: &IVec3| (center(*p) - at).with_y(0.0).length() < FINDS && world.is_level(at, *p);
+        let crops = self.crops.keys().filter(|p| eats(Plant::Crops) && is_near(p) && world.has_plant(**p, deepest));
+        let crops: Vec<_> = crops.map(|p| near(*p, at.floor().as_ivec3())).collect();
+        [world.wild_plants_near(at, deepest, eats), crops].concat()
     }
 }
 
@@ -592,7 +618,7 @@ mod tests {
     use crate::animals::{Kind, Meal};
     use crate::climate::YEAR;
     use crate::eating::Mouthful;
-    use crate::{Animal, Berry, DAY, Input, Sim, made};
+    use crate::{Animal, Berry, DAY, Input, made};
     use glam::Vec3;
 
     fn settled() -> Sim {
@@ -635,6 +661,17 @@ mod tests {
         }
         before.iter().for_each(|&p| sim.world.put(p, Block::Snow2));
         assert!(grass(&sim).is_empty());
+    }
+
+    #[test]
+    fn nothing_is_food_under_as_much_snow_as_an_animal_can_dig_through() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        sim.world.set(p - IVec3::Y, Block::Soil);
+        sim.world.set(p, Block::Barley1);
+        sim.world.set_layers(p, 4);
+        assert_eq!(sim.world.snow_hiding(p), 4);
+        assert_eq!([3.0, 4.0, 4.5, f32::INFINITY].map(|digs| sim.world.has_plant(p, digs)), [false, false, true, true]);
     }
 
     #[test]
@@ -961,7 +998,7 @@ mod tests {
         sim.world.forage.plants.insert(ChunkPos::of_block(p.x, p.z), vec![growth]);
         let who_finds = |sim: &Sim, up: i32| {
             let on_top = center(p + IVec3::Y * up);
-            let finds = |kind: &Kind| !sim.world.plants_near(on_top, kind.species().digs, |_| true).is_empty();
+            let finds = |kind: &Kind| !sim.plants_near(on_top, kind.species().digs, |_| true).is_empty();
             [Kind::Deer, Kind::Moose, Kind::Sheep].into_iter().filter(finds).collect::<Vec<_>>()
         };
         assert_eq!(who_finds(&sim, 1), [Kind::Deer, Kind::Moose, Kind::Sheep]);

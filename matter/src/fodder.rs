@@ -41,12 +41,15 @@ pub enum Plant {
     Fungi,
     /// On trees, and in the hoards of squirrels.
     Cones,
+    /// What a player sowed.
+    Crops,
 }
 
-/// How many kinds there are.
+/// How many kinds the land grows.
 pub const PLANTS: usize = 7;
 
 impl Plant {
+    /// Those that the land grows.
     pub const ALL: [Plant; PLANTS] =
         [Plant::Grass, Plant::Berries, Plant::Moss, Plant::Shrubs, Plant::Mushrooms, Plant::Fungi, Plant::Cones];
 
@@ -59,6 +62,7 @@ impl Plant {
             Block::Mushroom => Plant::Mushrooms,
             Block::CaveFungus => Plant::Fungi,
             _ if block.cone_count().is_some() => Plant::Cones,
+            _ if block.is_crop() => Plant::Crops,
             _ => Plant::Grass,
         }
     }

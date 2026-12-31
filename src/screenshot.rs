@@ -942,7 +942,10 @@ pub fn take(options: &mut Options) {
         sim.world.let_grow(hours as f32 / 24.0);
     }
     if let Some((x, z)) = options.at.or(options.eye.map(|e| (e.x.floor(), e.z.floor()))) {
+        // As hurt as they were.
+        let health = sim.player.health;
         sim.player = Player::at(sim.world.prepare(x as i32, z as i32));
+        sim.player.health = health;
     }
     if !options.animals.is_empty() || options.burrow.is_some() {
         sim.animals.spawning = false;
