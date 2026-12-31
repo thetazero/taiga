@@ -5,8 +5,9 @@
 //! one of them does is written as if there were no others, and done for each with `Sim::each`. What's about all of them
 //! goes by `Sim::everyone`, or by who's the `nearest`.
 
-use crate::animals::is_clear;
+use crate::animals::{Animals, is_clear};
 use crate::body::{Body, GAP};
+use crate::chat::called;
 use crate::chunk::HEIGHT;
 use crate::hands::{Did, march};
 use crate::heat::Here;
@@ -228,6 +229,24 @@ pub struct Someone<'a> {
     pub(crate) input: &'a Input,
 }
 
+/// Where someone is who ever played here, or was when they left, for whoever runs a server.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Whereabouts {
+    pub id: PlayerId,
+    pub name: String,
+    /// As the game shows it.
+    pub at: [f32; 3],
+    pub is_here: bool,
+    pub is_dead: bool,
+}
+
+impl Whereabouts {
+    fn of(someone: Someone, is_here: bool) -> Self {
+        let Someone { id, character, player, is_dead, .. } = someone;
+        Self { id, name: called(character).into(), at: player.pos.raw().into(), is_here, is_dead }
+    }
+}
+
 /// Whether someone is alive and has arrived, and is neither looking at the end of the winter nor only around.
 fn is_up(is_dead: bool, won: bool, arriving: bool, player: &Player) -> bool {
     !is_dead && !won && !arriving && !player.is_spectating()
@@ -372,6 +391,14 @@ impl Sim {
     pub fn known(&self) -> impl Iterator<Item = (PlayerId, Point, &Inventory)> {
         let rest = self.others.iter().chain(&self.away).map(|p| (p.id, p.player.pos, &p.inventory));
         std::iter::once((self.id, self.player.pos, &self.inventory)).chain(rest)
+    }
+
+    /// The same with what they're called, and whether they're here now. A tick can wait for it: it takes 0.1 ms for 1000 players.
+    pub fn whereabouts_of_all(&self) -> Vec<Whereabouts> {
+        let here = self.everyone().map(|p| Whereabouts::of(p, !self.is_empty));
+        let away = self.away.iter().map(|p| Whereabouts::of(p.seen(), false));
+        // A new world has someone in it before anyone joins.
+        here.chain(away).filter(|p| p.id != UNNAMED).collect()
     }
 
     /// All but the one whose turn it is.
@@ -536,6 +563,10 @@ impl Sim {
         if was == UNNAMED || !was.is_old() || self.known().any(|(known, ..)| known == id) {
             return;
         }
+        let Animals { all, ecology, .. } = &mut self.animals;
+        let eggs = ecology.nests.iter_mut().flat_map(|n| &mut n.eggs).map(|egg| &mut egg.owner);
+        let owners = all.iter_mut().map(|a| &mut a.life.owner).chain(eggs);
+        owners.filter(|owner| **owner == Some(was)).for_each(|owner| *owner = Some(id));
         if let Some(person) = self.away.iter_mut().find(|p| p.id == was) {
             person.id = id;
         } else if self.id == was {
@@ -1181,6 +1212,36 @@ mod tests {
     }
 
     #[test]
+    fn everyone_who_ever_played_is_somewhere() {
+        const ME: PlayerId = PlayerId(7);
+        let mut sim = made::sim(1, 1);
+        sim.part(UNNAMED);
+        assert_eq!(sim.whereabouts_of_all(), []);
+        sim.join(ME);
+        sim.character.name = "Zoë".into();
+        sim.join(FRIEND);
+        let at = |sim: &Sim, id| {
+            let all = sim.whereabouts_of_all();
+            assert_eq!(all.len(), 2);
+            let one = all.into_iter().find(|p| p.id == id).unwrap();
+            (one.name, one.at, one.is_here)
+        };
+        let place = friend(&mut sim, |sim| {
+            sim.player.pos.x += 3.0;
+            sim.player.pos.raw().to_array()
+        });
+        let mine = sim.player.pos.raw().to_array();
+        assert_eq!(at(&sim, ME), ("Zoë".into(), mine, true));
+        assert_eq!(at(&sim, FRIEND), ("Someone".into(), place, true));
+        sim.part(FRIEND);
+        assert_eq!(at(&sim, FRIEND), ("Someone".into(), place, false));
+        assert!(at(&sim, ME).2);
+        // The last to leave is still the one whose turn it is.
+        sim.part(ME);
+        assert_eq!(at(&sim, ME), ("Zoë".into(), mine, false));
+    }
+
+    #[test]
     fn ids_are_read_as_theyre_shown() {
         for id in [PlayerId(0x1f), PlayerId(u128::from(u64::MAX) + 1), PlayerId(u128::MAX)] {
             assert_eq!(id.to_string().parse(), Ok(id));
@@ -1200,9 +1261,12 @@ mod tests {
         sim.join(FRIEND);
         friend(&mut sim, |sim| sim.inventory.add(Item::Stick, 5));
         sim.part(FRIEND);
+        let i = sim.add_tame(crate::animals::Kind::Deer, sim.player.pos, false);
+        sim.animals.all[i].life.owner = Some(FRIEND);
         for (id, was) in [(ids[0], PlayerId(7)), (ids[1], FRIEND)] {
             sim.claim(Me { id, was });
         }
+        assert_eq!(sim.animals.all[i].life.owner, Some(ids[1]));
         sim.join(ids[1]);
         assert_eq!(ids.map(|id| sticks(&mut sim, id)), [3, 5]);
         assert_eq!(sim.boats[0].rowers, [(ids[0], (0, 0))]);

@@ -32,6 +32,7 @@ One command per line, and `#` for comments. `A` and `B` are opposite corners, li
 | `chest X,Y,Z 8 coal, 2 torch` | Or `stone-chest` |
 | `write X,Y,Z To the \| lake` | On a sign that's there, like `pine sign facing west` or `birch sign on a wall to the north`. ` \| ` is where the next row starts. There can't be a comment after it, as `#` is written too |
 | `tame X,Y,Z sheep Dolly` | A tame `deer`, `moose`, `sheep`, `goose`, `hare` or `wolf`, and what it's called, which can be left out. `tame X,Y,Z young sheep` is for a young one |
+| `wild moose` | Bring back a kind of wild animal, or bring one to a world from before there were any: as many come, all over the world, as are missing of what a new world has. Where there are more, they stay. Those in herds, `deer`, `goose` and `sheep`, come as whole herds, about as many as it takes, and `salmon` only to water that they can reach from others. None come to the land that was loaded when the world was saved: they get there by themselves. The first time in a world takes a while |
 | `player X,Y,Z YAW,PITCH` | Where they stand, like `0.5,0,0.5`. The second part can be left out |
 | `give 12 arrow` | |
 | `wear fur coat` | |

@@ -12,6 +12,11 @@ impl Block {
         self.fire() > 0.0 || self.is_lava()
     }
 
+    /// Whether it can be put into this, if that's lava: only what's solid can.
+    pub fn fills_in(self, lava: Block) -> bool {
+        lava.is_lava() && self.is_solid()
+    }
+
     /// Whether lava that touches it cools at once: water, snow and ice.
     pub fn quenches(self) -> bool {
         self.is_wet() || self.is_any_ice() || self.is_snow()

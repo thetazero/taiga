@@ -1419,7 +1419,7 @@ fn cell_color(cell: &Cell, north: &Cell, p: IVec2, texel: i32, snow: &Cover, loa
     if let Some((species, leaves)) = cell.tree.and_then(|species| Some((species, far::leaves(species)?))) {
         return tree_color(species, p.y as f32, leaves, layers, time) * light;
     }
-    rgb(far::color(top)).lerp(SNOW, layers.min(1.0)) * light
+    snowed(top, layers) * light
 }
 
 /// The whole world, from the north, as a square this many pixels wide. Where the player starts is in the middle.
@@ -1441,7 +1441,7 @@ pub fn draw_world(land: &Land, time: f64, width: usize) -> Vec<[u8; 4]> {
             return tree_color(tree.species, tree.z as f32, leaves, layers, time);
         }
         let slope = (y - land.ground(p.x, p.y - 8)) as f32 / 8.0;
-        rgb(far::color(top)).lerp(SNOW, layers.min(1.0)) * (1.0 + slope * 0.3).clamp(0.6, 1.15)
+        snowed(top, layers) * (1.0 + slope * 0.3).clamp(0.6, 1.15)
     };
     each_pixel(width, pixel)
 }
@@ -1579,9 +1579,14 @@ pub fn glimpse_color(glimpse: &Glimpse, p: IVec2, snow: &Cover) -> Vec3 {
         return water_color(water, Ice::usual(water, p, snow));
     }
     let layers = snow.snow(Vec3::new(p.x as f32, glimpse.height, p.y as f32));
-    let ground = rgb(far::color(glimpse.top)).lerp(SNOW, layers.min(1.0));
+    let ground = snowed(glimpse.top, layers);
     let leaves = far::leaves(generate::Species::Spruce).expect("spruces have leaves");
     ground.lerp(evergreen_color(leaves, layers), glimpse.wooded)
+}
+
+/// The color of open ground with this much snow around it, none of which stays on lava.
+fn snowed(top: Block, layers: f32) -> Vec3 {
+    rgb(far::color(top)).lerp(SNOW, if top.is_lava() { 0.0 } else { layers.min(1.0) })
 }
 
 fn evergreen_color(leaves: [u8; 4], layers: f32) -> Vec3 {
@@ -1632,6 +1637,12 @@ fn water_color(water: [u8; 4], ice: Ice) -> Vec3 {
 mod tests {
     use super::*;
     use taiga_sim::news::Answer;
+
+    #[test]
+    fn snow_covers_the_ground_but_not_lava() {
+        assert_eq!(snowed(Block::Basalt, 3.0), SNOW);
+        assert_eq!(snowed(Block::Lava, 3.0), snowed(Block::Lava, 0.0));
+    }
 
     const WINDOW: (u32, u32) = (1600, 900);
 

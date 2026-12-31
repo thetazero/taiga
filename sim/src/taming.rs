@@ -5,7 +5,7 @@
 //!
 //! From the first bite on, players see its hearts, and when it's hungry. The more of them are full, the closer it
 //! lets players get. Once one is, it stays where it is when the players are away, like tame ones, and isn't in a herd any more.
-//! If a player hits it, they're all empty again.
+//! If a player hits it before it's tame, they're all empty again.
 //!
 //! Until it's tame, a wolf goes for players as any wild one does: at night if it's hungry, and by day if they're too close. It
 //! also does if they hold out meat, so whoever feeds it stays out of its reach. With each heart, that's closer.
@@ -28,10 +28,6 @@ impl Life {
     /// Whether it's tame, or has a full heart. Then it's no longer one of the wild ones, and stays.
     pub fn is_kept(&self) -> bool {
         self.tame || self.hearts >= 1.0
-    }
-
-    pub(crate) fn turn_wild(&mut self) {
-        (self.tame, self.hearts) = (false, 0.0);
     }
 }
 

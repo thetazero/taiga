@@ -86,7 +86,7 @@ impl Sim {
         // Whoever let it go may have left by now.
         let by = drop.thrown_by.unwrap_or(self.id);
         let at = self.someone(by).map_or(drop.pos, |p| p.player.pos);
-        self.harm(victim, Harm::weapon(damage, by, at, direction));
+        self.harm(victim, Harm::weapon(damage, by, at, direction).flying(direction));
         drop.bounce_off(direction);
         // Arrows don't wear.
         let Some(most) = drop.item.durability() else { return true };

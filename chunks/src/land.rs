@@ -690,6 +690,21 @@ pub(crate) fn blocks_in(packed: &[u8]) -> Option<Vec<Block>> {
     Reader(packed).blocks()
 }
 
+/// The same as `Chunk::runs`, without unpacking it. A run may go on in the next one.
+pub(crate) fn runs_in(packed: &[u8]) -> Option<Vec<(Block, usize)>> {
+    let mut read = Reader(packed);
+    let blocks = read.blocks()?;
+    let columns = (SIZE * SIZE) as usize;
+    read.skip_runs(columns, 256).then_some(())?;
+    let (mut runs, mut left) = (Vec::new(), columns * HEIGHT as usize);
+    while left > 0 {
+        let (block, count) = (*blocks.get(usize::from(read.u8()?))?, usize::from(read.u8()?) + 1);
+        left = left.checked_sub(count)?;
+        runs.push((block, count));
+    }
+    Some(runs)
+}
+
 /// What those are called.
 pub(crate) fn names_in(packed: &[u8]) -> Option<Vec<&str>> {
     Reader(packed).names()

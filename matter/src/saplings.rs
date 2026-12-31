@@ -21,7 +21,7 @@ impl Block {
 
     /// Whether there may be roots in it, under soil.
     pub fn has_roots(self) -> bool {
-        self.is_soil() || self.is_rock() || matches!(self, Block::Gravel | Block::Mud | Block::Clay)
+        self.is_soil() || self.is_rock() || matches!(self, Block::Gravel | Block::BlackSand | Block::Mud | Block::Clay)
     }
 
     /// Whether a tree's block can take the place of another.

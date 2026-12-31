@@ -47,6 +47,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.turner().is_some() || block.in_engine() => return None,
         Block::Stump | Block::Branches | Block::PineRoots | Block::LarchRoots => return None,
         Block::Pot | Block::PaleLantern => return None,
+        _ if block.ingots().is_some() => return None,
         _ if block.is_beehive() || block.is_chair() || block.has_slots() => return None,
         _ if block.is_log() => (0.22, 100.0),
         _ if block.is_stairs() => return find_material(block.whole()),

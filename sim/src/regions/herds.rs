@@ -154,14 +154,57 @@ impl Regions {
         self.count_herds();
     }
 
-    /// The same, but only those of some kinds, and without counting them.
+    /// The same, but only those of some kinds, as many more herds as it takes for the animals that are missing, and
+    /// without counting them.
     pub(super) fn add_herds_of(&mut self, some: impl Fn(usize) -> bool) {
         for habits in ALL_HABITS.iter().filter(|h| KINDS[h.kind].starts > 0.0 && some(h.kind)) {
             let places: Vec<_> = (0..self.all.len()).filter(|&i| self.is_home(habits.kind, i)).collect();
             let chunks: u32 = places.iter().map(|&i| self.all[i].size).sum();
-            for _ in 0..chunks / habits.room {
+            // None come to loaded land: all of a herd would be there at once.
+            let places: Vec<_> = places.into_iter().filter(|&i| self.all[i].out() > 0).collect();
+            if places.is_empty() {
+                continue;
+            }
+            // Not by how many herds there are: those of a new world soon split.
+            let its = self.herds.iter().filter(|h| h.kind == habits.kind);
+            let there: f32 = its.map(|h| h.size + h.here as f32).sum();
+            let missing = (chunks / habits.room) as f32 - there / KINDS[habits.kind].starts;
+            for _ in 0..missing.round() as u32 {
                 let at = places[(self.random.next() * places.len() as f32) as usize];
                 self.add_herd(habits.kind, at as u32, KINDS[habits.kind].starts);
+                self.keep_off_loaded_land(self.herds.len() - 1);
+            }
+        }
+    }
+
+    /// On a day when herds of its kind are away, a new one is too: as far as it goes, but not where all is loaded.
+    pub(super) fn send_out(&mut self, i: usize, day: usize) {
+        let (kind, at) = (self.herds[i].kind, self.herds[i].at());
+        if !(habits(kind).leaves..habits(kind).returns).contains(&day) {
+            return;
+        }
+        let mut route = self.find_route(kind, at as u32);
+        if day == habits(kind).leaves {
+            // It has yet to leave, now or when it's its turn, or it would take where it gets to for its summer place.
+            self.herds[i].route = route;
+            return;
+        }
+        while route.len() > 1 && self.all[route[route.len() - 1] as usize].out() == 0 {
+            route.pop();
+        }
+        let spot = self.find_spot(kind, route[route.len() - 1] as usize);
+        let herd = &mut self.herds[i];
+        (herd.along, herd.route, herd.spot, herd.from) = (route.len() - 1, route, spot, spot);
+        self.keep_off_loaded_land(i);
+    }
+
+    /// If a herd is on loaded land, it's elsewhere in its region instead.
+    fn keep_off_loaded_land(&mut self, i: usize) {
+        let (kind, at) = (self.herds[i].kind, self.herds[i].at());
+        if self.real.contains(&self.herds[i].spot) {
+            let real = self.real.clone();
+            if let Some(spot) = self.other_spot(kind, at, |i| !real.contains(&i)) {
+                (self.herds[i].spot, self.herds[i].from) = (spot, spot);
             }
         }
     }
@@ -424,7 +467,7 @@ impl Regions {
 
     /// Whether herds of a kind go on from a region in autumn because it isn't warm enough there. Those that go only so far
     /// always do.
-    fn is_cold(&self, kind: usize, region: u32) -> bool {
+    pub(super) fn is_cold(&self, kind: usize, region: u32) -> bool {
         habits(kind).warm.is_none_or(|warm| warmth(self.all[region as usize].row()) < warm)
     }
 
@@ -552,7 +595,7 @@ impl Regions {
         Some(self.split_off(i, 0.0, real / 2))
     }
 
-    fn split_herds(&mut self) {
+    pub(super) fn split_herds(&mut self) {
         for i in 0..self.herds.len() {
             let Herd { kind, size, here, .. } = self.herds[i];
             // Those that are real count too, but only the others leave here: see `split_real` for them.
