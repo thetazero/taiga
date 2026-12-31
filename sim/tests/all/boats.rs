@@ -617,8 +617,9 @@ fn rats_swim_to_food_in_a_moored_boat_and_leave_the_shore_whole() {
     let mut rat = Animal::at(Kind::Rat, middle.as_vec3() + Vec3::new(3.5, 0.0, 5.5));
     rat.food = 1.0;
     sim.animals.all.push(rat);
-    // Once it stands there, it gets hungry.
+    // Once it stands there, it gets hungry, and nothing grows there that it could eat instead.
     wait(&mut sim, 0.5);
+    cells(1..=16, 0..2).into_iter().for_each(|p| sim.world.set(p, Block::Air));
     sim.animals.all[0].food = 0.3;
     let left = |sim: &Sim| match &sim.boats[0].sections[2].room[0] {
         Some(Fitting::Crate(loaded)) => loaded.stored.as_ref().map_or(0, |s| s.pile.count()),
