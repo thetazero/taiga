@@ -82,7 +82,8 @@ impl Spot {
     }
 
     fn of_numbers(all: [f32; NUMBERS]) -> Self {
-        let water = |i: usize| (Water { top: all[i], bottom: all[i + 1], ice: all[i + 2], warm: 0.0 }, all[i + 3]);
+        let water =
+            |i: usize| (Water { top: all[i], bottom: all[i + 1], ice: all[i + 2], ..Water::default() }, all[i + 3]);
         Self { snow: [all[0], all[1], all[2], all[3]], waters: [water(4), water(8), water(12)] }
     }
 }

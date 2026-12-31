@@ -312,14 +312,15 @@ impl World {
                 Some((p, got[water], got[water + 1] / mass_below(depth)))
             })
             .collect();
-        if waters.is_empty() {
-            return;
-        }
-        let Some(kept) = self.waters.get_mut(&pos) else { return };
         for (p, top, below) in waters {
-            if let Some(water) = kept.get_mut(nth_column(p.x, p.z)) {
-                water.soak(top);
-                water.bottom += below;
+            let Some(water) = self.water_at(p) else { continue };
+            let was = water.ice;
+            water.soak(top);
+            water.bottom += below;
+            let ice = water.ice;
+            if ice != was {
+                let ice = self.trade_ice(p, was, ice);
+                self.water_at(p).expect("it was just there").ice = ice;
             }
         }
     }

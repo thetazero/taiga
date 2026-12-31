@@ -845,7 +845,7 @@ impl Sim {
             if self.world.at(p) == Some(Block::Water) {
                 // Only what's on top freezes.
                 if !self.world.at(p + IVec3::Y).is_some_and(Block::is_water) {
-                    self.world.float_ice(p, 8);
+                    self.world.freeze_over(p);
                 }
             } else if sides.iter().any(holds) {
                 self.world.set(p, Block::IceBlock);

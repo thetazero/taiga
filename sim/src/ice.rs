@@ -178,7 +178,10 @@ impl World {
     pub(crate) fn open_ice(&mut self, p: IVec3) {
         if let Some(waters) = self.waters.get_mut(&ChunkPos::of_block(p.x, p.z)).filter(|w| !w.is_empty()) {
             let water = &mut waters[nth_column(p.x, p.z)];
-            *water = Water { top: 0.0, ice: 0.0, ..*water };
+            let was = water.ice;
+            *water = Water { top: 0.0, ice: 0.0, sunk: 0.0, ..*water };
+            // It melts there.
+            self.trade_ice(p, was, 0.0);
         }
         self.freeze(p, Block::Water);
         let mut below = p - IVec3::Y;
@@ -221,15 +224,18 @@ impl World {
     }
 
     /// Take a block of ice off water, or what there is of one. If there's more, that floats up. Returns how many layers
-    /// it is.
+    /// it is. The water that froze to it is gone from there.
     pub fn mine_ice(&mut self, p: IVec3) -> u8 {
         let Some(&mut water) = self.water_at(p) else {
+            self.take_ice(p, 8, 0.0);
             self.break_ice(p);
             return 8;
         };
         // Not by how patchy it looks, or else putting it back and mining it again would make more.
         let layers = (water.ice * 8.0).round().clamp(1.0, 8.0) as u8;
+        self.take_ice(p, layers, (water.ice - 1.0).max(0.0));
         if water.ice <= 1.0 {
+            self.water_at(p).expect("it was just there").ice = 0.0;
             self.break_ice(p);
             return layers;
         }
@@ -267,7 +273,19 @@ impl World {
         let Some(water) = self.water_at(to) else { return };
         *water = Water { top: 0.0, ice: water.ice + f32::from(layers) / 8.0, ..*water };
         let water = *water;
+        self.add_ice(to, f32::from(layers) / 8.0);
         self.show_ice(to, water);
+    }
+
+    /// Freeze as much of the water that this is the top of as there is, up to a block.
+    pub(crate) fn freeze_over(&mut self, p: IVec3) {
+        let was = self.water_in(p);
+        let water = Water { top: 0.0, ice: self.trade_ice(p, was.ice, was.ice + 1.0), ..was };
+        self.waters.or_default(ChunkPos::of_block(p.x, p.z)).resize((SIZE * SIZE) as usize, Water::default());
+        if let Some(there) = self.water_at(p) {
+            *there = water;
+        }
+        self.show_ice(p, water);
     }
 }
 
