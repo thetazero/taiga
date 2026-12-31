@@ -134,9 +134,9 @@ impl Inventory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::damage::Victim;
     use crate::hands::HIT_INTERVAL;
     use crate::players::Motion;
+    use crate::senses::Who;
     use crate::{Block, Metal, Point, made};
 
     const HOLDS: Input = Input { use_held: true, ..REST };
@@ -172,7 +172,7 @@ mod tests {
     fn hurts(sim: &mut Sim, from: Vec3) -> f32 {
         let was = sim.entities.me.player.health;
         let from = Some(sim.entities.me.player.pos + Vec3::Y + from);
-        sim.harm(Victim::Player(sim.entities.me.id), Harm::accident(Damage::Physical, 10.0, crate::vitals::FELL, from));
+        sim.harm(Who::Player(sim.entities.me.id), Harm::accident(Damage::Physical, 10.0, crate::vitals::FELL, from));
         was - sim.entities.me.player.health
     }
 
@@ -288,9 +288,9 @@ mod tests {
         let mut sim = holding(None, Some(Item::Shield));
         hold(&mut sim, &HOLDS, 1.0);
         let mut moose = crate::Animal::at(crate::animals::Kind::Moose, sim.entities.me.player.pos + Vec3::X * 2.0);
-        moose.tag = 7;
+        moose.id = 7;
         sim.entities.me.player.look_at(moose.middle());
-        sim.entities.animals = vec![moose];
+        sim.entities.animals = vec![moose].into();
         for _ in 0..3 {
             hold(&mut sim, &Input { dig: true, ..HOLDS }, 2.0 * TICK);
             assert!(sim.entities.me.hands.arm.hits());
@@ -323,9 +323,9 @@ mod tests {
         let names = |shield: Option<Item>| {
             let mut sim = holding(None, shield);
             let mut wolf = crate::Animal::at(crate::animals::Kind::Wolf, sim.entities.me.player.pos + Vec3::X * 2.0);
-            (wolf.tag, wolf.life.tame) = (7, true);
+            (wolf.id, wolf.life.tame) = (7, true);
             sim.entities.me.player.look_at(wolf.middle());
-            sim.entities.animals = vec![wolf];
+            sim.entities.animals = vec![wolf].into();
             sim.to_name().is_some()
         };
         assert_eq!([None, Some(Item::Shield)].map(names), [true, false]);

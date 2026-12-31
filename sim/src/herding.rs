@@ -292,7 +292,7 @@ impl Sim {
     /// herd of their own from now on, which lives where it is and decides for itself. Returns whether any others go on.
     fn part_from_stuck(&mut self, tag: u32) -> bool {
         let its = self.entities.animals.iter().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
-        let (tags, all): (Vec<_>, Vec<_>) = its.clone().map(|a| (a.tag, a.pos)).unzip();
+        let (tags, all): (Vec<_>, Vec<_>) = its.clone().map(|a| (a.id, a.pos)).unzip();
         let Some(gait) = its.map(|a| Animal::at(a.kind, a.pos).gait()).next() else { return true };
         let (is_stuck, looked) = self.world.are_shut_in(&gait, &all);
         self.animals.looks.set(self.animals.looks.get() + looked);
@@ -302,12 +302,12 @@ impl Sim {
             .entities
             .animals
             .iter()
-            .any(|a| a.keeps_to_herd() && a.herd == Some(tag) && !stuck.contains_key(&a.tag));
+            .any(|a| a.keeps_to_herd() && a.herd == Some(tag) && !stuck.contains_key(&a.id));
         let Some(middle) = Point::middle_of(stuck.values().copied()) else { return true };
         let Some(regions) = self.populations.regions_mut() else { return true };
         let Some(new) = regions.settle(tag, stuck.len() as u32, goes_on, middle.xz()) else { return true };
         let its = self.entities.animals.iter_mut().filter(|a| a.keeps_to_herd() && a.herd == Some(tag));
-        its.filter(|a| stuck.contains_key(&a.tag)).for_each(|a| a.herd = Some(new));
+        its.filter(|a| stuck.contains_key(&a.id)).for_each(|a| a.herd = Some(new));
         self.around.animals.settled.insert(new, self.around.ticks);
         goes_on
     }
@@ -655,7 +655,7 @@ mod tests {
             while !sim.world.is_settled() {
                 sim.stream();
             }
-            (1..).zip(&mut sim.entities.animals).for_each(|(i, a)| a.tag = i);
+            (1..).zip(&mut sim.entities.animals).for_each(|(i, a)| a.id = i);
             for i in 0..stuck {
                 let foot = sim.entities.animals[i].pos.floor().as_ivec3();
                 (0..12).for_each(|y| sim.world.set(foot + IVec3::Y * y, Block::Stone));
@@ -688,7 +688,7 @@ mod tests {
             sim.entities.animals[0].herd = Some(tag);
             sim.entities.animals[0].life.id = 1;
             let deer = sim.entities.animals[0].clone();
-            sim.entities.animals = vec![deer; count];
+            sim.entities.animals = vec![deer; count].into();
             // The last is a young one, of the first.
             sim.entities.animals[1..].iter_mut().for_each(|a| a.life.id = 0);
             let young = &mut sim.entities.animals[count - 1];

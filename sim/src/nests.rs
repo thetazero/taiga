@@ -816,7 +816,7 @@ impl Sim {
         let is_mothers = |n: &&Nest| n.mother > 0 && n.mother == chick.life.mother;
         let nest = nests.iter().find(|n| n.pos.distance(chick.pos) < 0.1).or_else(|| nests.iter().find(is_mothers))?;
         let p = nest.place.filter(|p| self.world.is(*p, Block::holds_eggs))?;
-        let there = self.entities.animals.iter().filter(|a| a.is_chick() && a.pos.distance(middle(p)) < IN).count();
+        let there = self.entities.animals.near(middle(p), IN).filter(|a| a.is_chick()).count();
         let aside = Vec2::from_angle(there as f32 * 2.1) * 0.13;
         Some(middle(p) + Vec3::new(aside.x, 0.0, aside.y))
     }

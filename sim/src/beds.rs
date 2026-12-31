@@ -103,7 +103,7 @@ impl Sim {
 
     /// Tame animals without a bed look for one, and forget those that are gone.
     pub(crate) fn claim_beds(&mut self) {
-        let due = |a: &Animal| self.ticks.wrapping_add(a.tag).is_multiple_of(LOOKS) && (a.life.tame || a.bed.is_some());
+        let due = |a: &Animal| self.ticks.wrapping_add(a.id).is_multiple_of(LOOKS) && (a.life.tame || a.bed.is_some());
         let due: Vec<_> = (0..self.entities.animals.len()).filter(|&i| due(&self.entities.animals[i])).collect();
         for i in due {
             let animal = &self.entities.animals[i];
@@ -263,7 +263,9 @@ mod tests {
         let [near, far, large] = [2, 5, -4].map(|x| p + IVec3::X * x);
         sim.world.set(near, Block::SmallBed);
         put_large(&mut sim, large);
-        sim.entities.animals = vec![tame(Kind::Goose, p), tame(Kind::Goose, p), tame(Kind::Deer, p)];
+        sim.entities.animals = vec![tame(Kind::Goose, p), tame(Kind::Goose, p), tame(Kind::Deer, p)].into();
+        // The first looks first.
+        sim.ticks = LOOKS - 2;
         assert_eq!(claimed(&mut sim), [Some(near), None, Some(large)]);
         assert_eq!([0, 1, 2].map(|i| sim.entities.animals[i].wants_bed()), [false, true, false]);
         sim.world.set(far, Block::SmallBed);
@@ -283,7 +285,7 @@ mod tests {
     fn wild_ones_claim_none() {
         let (mut sim, p) = bare(NOON);
         sim.world.set(p + IVec3::X, Block::SmallBed);
-        sim.entities.animals = vec![Animal::at(Kind::Goose, paths::center(p))];
+        sim.entities.animals = vec![Animal::at(Kind::Goose, paths::center(p))].into();
         assert_eq!(claimed(&mut sim), [None]);
     }
 
@@ -295,7 +297,7 @@ mod tests {
         for d in (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z))).filter(|d| *d != IVec3::ZERO) {
             (0..3).for_each(|y| sim.world.set(bed + d + IVec3::Y * y, Block::Planks));
         }
-        sim.entities.animals = vec![tame(Kind::Goose, p)];
+        sim.entities.animals = vec![tame(Kind::Goose, p)].into();
         assert_eq!(claimed(&mut sim), [None]);
         (0..3).for_each(|y| sim.world.set(bed + IVec3::new(-1, y, 0), Block::Air));
         assert_eq!(claimed(&mut sim), [Some(bed)]);
@@ -323,7 +325,7 @@ mod tests {
         (goose.bed, goose.life.id) = (Some(p), 1);
         let nest = Nest::new(Kind::Goose, 1, paths::center(p).xz());
         sim.animals.ecology.nests = vec![Nest { place: Some(p), built: true, eggs: vec![Egg::tame(None); 2], ..nest }];
-        sim.entities.animals = vec![goose];
+        sim.entities.animals = vec![goose].into();
         sim.ticks = 0;
         sim.tick_nests();
         (sim, p)
@@ -337,7 +339,7 @@ mod tests {
         let mut goose = sim.entities.animals[0].clone();
         sim.turn().tick_tame_goose(&mut goose, &[]);
         assert!(goose.asleep && goose.in_nest);
-        sim.entities.animals = vec![goose];
+        sim.entities.animals = vec![goose].into();
         sim.ticks = 0;
         sim.tick_nests();
         assert!(sim.animals.ecology.nests[0].is_warm(sim.time));
@@ -378,7 +380,7 @@ mod tests {
         put_large(&mut sim, its);
         let mut deer = tame(Kind::Deer, p);
         (deer.life.id, deer.life.rested) = (1, Kind::Deer.species().young.every);
-        sim.entities.animals = vec![deer];
+        sim.entities.animals = vec![deer].into();
         assert_eq!(born(&mut sim, Expected::Of(1)), [], "she'll have that one herself");
         sim.entities.animals[0].bed = Some(its);
         assert_eq!(born(&mut sim, Expected::Of(1)), []);
@@ -398,7 +400,7 @@ mod tests {
         sim.world.set(its, Block::SmallBed);
         let mut hare = tame(Kind::Hare, p);
         (hare.life.id, hare.life.rested) = (1, Kind::Hare.species().young.every);
-        sim.entities.animals = vec![hare];
+        sim.entities.animals = vec![hare].into();
         assert_eq!(claimed(&mut sim), [Some(its)]);
         assert_eq!(born(&mut sim, Expected::Of(1)), []);
         sim.world.set(near, Block::SmallBed2);

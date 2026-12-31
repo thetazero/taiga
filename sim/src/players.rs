@@ -1127,7 +1127,7 @@ mod tests {
         assert_eq!(sim.victim_in_reach(), None);
         for p in bed {
             sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.4, 0.5));
-            assert_eq!(sim.victim_in_reach(), Some(crate::damage::Victim::Player(FRIEND)), "{p}");
+            assert_eq!(sim.victim_in_reach(), Some(crate::senses::Who::Player(FRIEND)), "{p}");
         }
         let shown: Vec<_> = sim.hitboxes(1.0).into_iter().map(|h| h.at).collect();
         let at = |p: IVec3| Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
@@ -1524,7 +1524,7 @@ mod tests {
         let mut sim = two(3.0);
         let at = friend(&mut sim, |sim| sim.entities.me.player.pos);
         let car = |kind| crate::Sled { kind, ..crate::Sled::at(at, 0.0) };
-        sim.entities.sleds = vec![car(crate::sleds::SledKind::EngineCar), car(crate::sleds::SledKind::Sled)];
+        sim.entities.sleds = vec![car(crate::sleds::SledKind::EngineCar), car(crate::sleds::SledKind::Sled)].into();
         (sim.entities.sleds[0].rider, sim.entities.sleds[1].ropes) = (Some(FRIEND), vec![Puller::Player(FRIEND)]);
         friend(&mut sim, |sim| {
             (sim.entities.me.player.seated, sim.entities.me.player.aboard) = (true, true);

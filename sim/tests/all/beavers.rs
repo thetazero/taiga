@@ -118,14 +118,14 @@ fn lodge(day: f64, far: f32) -> (Sim, usize) {
     let (x, z) = (l.middle.x - l.out.x * far as i32, l.middle.z - l.out.z * far as i32);
     let at = (l.middle + l.out * 6).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     sim.entities.me.player.pos = sim.world.prepare(x, z);
-    sim.entities.animals = vec![Animal::at(Kind::Beaver, at)];
+    sim.entities.animals = vec![Animal::at(Kind::Beaver, at)].into();
     while !sim.world.is_settled() {
         tick(&mut sim);
     }
     // They're looked at every half a second.
     (0..30).for_each(|_| tick(&mut sim));
     sim.time = day * DAY;
-    sim.entities.animals = vec![Animal::at(Kind::Beaver, at)];
+    sim.entities.animals = vec![Animal::at(Kind::Beaver, at)].into();
     (sim, 0)
 }
 

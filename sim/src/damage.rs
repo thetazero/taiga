@@ -1,4 +1,4 @@
-//! Whatever hurts someone, whoever they are: weapons, teeth, falling blocks, fire and so on find a `Victim`, and do it
+//! Whatever hurts someone, whoever they are: weapons, teeth, falling blocks, fire and so on find who's there, and do it
 //! `Harm`. None of them has a rule of its own for whom it can hurt. Only cold and hunger work differently for each kind.
 
 use crate::animals::{
@@ -9,7 +9,7 @@ use crate::cave_life::KILLED_BY_BEETLE;
 use crate::chat::{animal_died, called, with_killer};
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::players::PlayerId;
-use crate::senses::{Creature, Who};
+use crate::senses::Who;
 use crate::sound::Sound;
 use crate::spiders::KILLED_BY_SPIDER;
 use crate::stats::{PLAYER, Stat};
@@ -22,27 +22,6 @@ use glam::Vec3;
 pub(crate) const ANOTHER_PLAYER: &str = "Another player";
 pub(crate) const KILLED_BY_PLAYER: &str = "Another player killed you.";
 pub(crate) const KILLED_BY_OWN: &str = "You died of your own weapon.";
-
-/// Someone who's alive, and can be hurt.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Victim {
-    /// Which of `entities.animals` it is.
-    Animal(usize),
-    Player(PlayerId),
-}
-
-impl Victim {
-    pub(crate) fn of(creature: &Creature) -> Self {
-        match creature.who {
-            Who::Player(id) => Self::Player(id),
-            Who::Animal(_) => Self::Animal(creature.index.expect("it's an animal")),
-        }
-    }
-
-    pub(crate) fn as_animal(self) -> Option<usize> {
-        if let Self::Animal(i) = self { Some(i) } else { None }
-    }
-}
 
 /// Who or what hurts someone.
 #[derive(Clone)]
@@ -169,15 +148,15 @@ impl Sim {
         from: Point,
         direction: Vec3,
         ago: u32,
-        spared: impl Fn(Victim) -> bool,
-    ) -> Option<(Victim, f32)> {
-        let animals = self.entities.animals.iter().enumerate().filter(|(_, a)| !a.is_dead());
+        spared: impl Fn(Who) -> bool,
+    ) -> Option<(Who, f32)> {
+        let animals = self.entities.living();
         // Rather than put them back to where they were, it comes from as far off.
-        let from = |who: Victim| from + self.moved_since(who, ago);
-        let animals = animals.map(|(i, a)| (Victim::Animal(i), a));
-        let animals = animals.filter_map(|(who, a)| Some((who, a.hit(from(who), direction)?)));
-        let players = self.those_up().map(|p| (Victim::Player(p.id), p));
-        let players = players.filter_map(|(who, p)| Some((who, p.hit(from(who), direction)?)));
+        let animals = animals.map(|a| (Who::Animal(a.id), a));
+        let animals = animals.filter_map(|(who, a)| Some((who, a.hit(from + self.moved_since(a, ago), direction)?)));
+        let players = self.those_up().map(|p| (Who::Player(p.id), p));
+        let players =
+            players.filter_map(|(who, p)| Some((who, p.hit(from + self.player_moved_since(&p, ago), direction)?)));
         animals.chain(players).filter(|(who, _)| !spared(*who)).min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
@@ -188,8 +167,8 @@ impl Sim {
         from: Point,
         to: Point,
         ago: u32,
-        spared: impl Fn(&Self, Victim) -> bool,
-    ) -> Option<(Victim, f32)> {
+        spared: impl Fn(&Self, Who) -> bool,
+    ) -> Option<(Who, f32)> {
         let goose = self.around.animals.single_out(from, to, ago);
         self.entities.animals.extend(goose);
         let direction = (to - from).normalize_or_zero();
@@ -197,49 +176,51 @@ impl Sim {
     }
 
     /// Whom the player would hit, if they can reach them.
-    pub fn victim_in_reach(&self) -> Option<Victim> {
+    pub fn victim_in_reach(&self) -> Option<Who> {
         self.victim_seen(0)
     }
 
     /// The same by where everyone was so many ticks ago.
-    pub(crate) fn victim_seen(&self, ago: u32) -> Option<Victim> {
+    pub(crate) fn victim_seen(&self, ago: u32) -> Option<Who> {
         let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         // They'd often look down on what they ride.
-        let spared = [Some(Victim::Player(self.entities.me.id)), self.mount().map(Victim::Animal)];
+        let spared =
+            [Some(Who::Player(self.entities.me.id)), self.mount().map(|i| Who::Animal(self.entities.animals[i].id))];
         let (who, distance) = self.first_hit(eye, direction, ago, |who| spared.contains(&Some(who)))?;
         (distance <= self.weapon_reach() && is_clear(&self.world, eye, eye + direction * distance)).then_some(who)
     }
 
     /// The same if it's an animal: where it is in `entities.animals`.
     pub fn animal_in_reach(&self) -> Option<usize> {
-        self.victim_in_reach()?.as_animal()
+        self.entities.animals.position(self.victim_in_reach()?.as_animal()?)
     }
 
     /// Hurt someone, if they're still alive.
-    pub(crate) fn harm(&mut self, victim: Victim, harm: Harm) {
+    pub(crate) fn harm(&mut self, victim: Who, harm: Harm) {
         self.turn().hit(None, victim, &harm);
     }
 }
 
 impl Turn<'_> {
     /// Hurt someone, if they're still alive. What that does to them is up to them.
-    pub(crate) fn harm(&mut self, victim: Victim, harm: Harm) {
+    pub(crate) fn harm(&mut self, victim: Who, harm: Harm) {
         self.hit(None, victim, &harm);
     }
 
     /// The same for what an animal does in its own turn.
-    pub(crate) fn strike(&mut self, biter: &mut Animal, victim: Victim, harm: Harm) {
+    pub(crate) fn strike(&mut self, biter: &mut Animal, victim: Who, harm: Harm) {
         self.hit(Some(biter), victim, &harm);
     }
 
-    fn hit(&mut self, biter: Option<&mut Animal>, victim: Victim, harm: &Harm) {
+    fn hit(&mut self, biter: Option<&mut Animal>, victim: Who, harm: &Harm) {
         let i = match victim {
-            Victim::Animal(i) => i,
-            Victim::Player(id) => {
+            Who::Animal(id) => self.entities.animals.position(id),
+            Who::Player(id) => {
                 self.as_player(id, |turn| turn.harm_player(harm));
                 return;
             }
         };
+        let Some(i) = i else { return };
         let is_later = self.entities.animals.is_later(i);
         let Some(animal) = self.entities.animals.get_mut(i).filter(|a| !a.is_dead()) else { return };
         let before = animal.fear;
@@ -354,7 +335,7 @@ impl Turn<'_> {
             self.around.wound(self.entities.me, animal, &Harm::accident(Damage::Pure, fell, FELL, None));
         }
         // Going over what's around each of them takes long, so that's only once a second.
-        if !self.ticks.wrapping_add(animal.tag()).is_multiple_of(TICK_RATE as u32) || !self.is_home_loaded(animal) {
+        if !self.ticks.wrapping_add(animal.id).is_multiple_of(TICK_RATE as u32) || !self.is_home_loaded(animal) {
             return;
         }
         let fire = self.world.fire_at(&animal.body());
@@ -434,7 +415,7 @@ mod tests {
         let at = sim.world.prepare(0, 0);
         let mut deer = Animal::at(Kind::Deer, at);
         (deer.life.tame, deer.asleep) = (tame, true);
-        sim.entities.animals = vec![deer];
+        sim.entities.animals = vec![deer].into();
         if !name.is_empty() {
             sim.give_name(0, name);
         }
@@ -479,7 +460,7 @@ mod tests {
         // It stays there.
         (deer.asleep, deer.life.tame) = (true, true);
         let whole = deer.health;
-        sim.entities.animals = vec![deer];
+        sim.entities.animals = vec![deer].into();
         (sim.entities.me.player.pos, sim.entities.me.player.previous_pos, sim.entities.me.player.velocity) =
             (at, at, Vec3::ZERO);
         let mut least = whole;
@@ -543,9 +524,9 @@ mod tests {
             if fights {
                 dragon.anger_at(Who::Player(sim.entities.me.id), sim.entities.me.player.pos, 5.0);
             }
-            sim.entities.animals = vec![deer];
+            sim.entities.animals = vec![deer].into();
             (sim.entities.me.player.velocity, sim.entities.animals[0].velocity) = (Vec3::ZERO, Vec3::ZERO);
-            for victim in [Victim::Animal(0), Victim::Player(sim.entities.me.id)] {
+            for victim in [Who::Animal(sim.entities.animals[0].id), Who::Player(sim.entities.me.id)] {
                 sim.harm(victim, Harm::bite(Biter::of(&dragon, 1.0), Vec3::X * 4.0));
             }
             [sim.entities.animals[0].velocity.x, sim.entities.me.player.velocity.x]
@@ -564,7 +545,7 @@ mod tests {
         (hare.asleep, hare.home) = (true, Some(hare.pos.floor().as_ivec3()));
         let deer = Animal::at(Kind::Deer, sim.entities.me.player.pos + Vec3::X * 3.0);
         let cell = deer.middle().floor().as_ivec3();
-        sim.entities.animals = vec![deer, hare];
+        sim.entities.animals = vec![deer, hare].into();
         // Who lost health in a while: the player, the deer, and the hare, which is in its burrow.
         let stings = |sim: &mut Sim| {
             sim.entities.me.player.health = 100.0;

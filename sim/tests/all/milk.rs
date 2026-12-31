@@ -25,7 +25,7 @@ fn with_deer() -> (Sim, IVec3) {
     (mother.food, mother.life) = (0.9, Life { id: 900_000, tame: true, ..Life::default() });
     let mut fawn = Animal::at(Kind::Deer, sim.entities.me.player.pos - Point::from(Vec3::Z * 5.0));
     (fawn.food, fawn.life) = (0.9, Life { age: 1.0, mother: 900_000, tame: true, ..Life::default() });
-    sim.entities.animals = vec![mother, fawn];
+    sim.entities.animals = vec![mother, fawn].into();
     (sim, feet)
 }
 

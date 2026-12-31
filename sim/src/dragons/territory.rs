@@ -185,7 +185,7 @@ pub(super) fn meet_real(real: &mut [Animal], random: &mut Random) {
         let (others, rest) = dragons.split_at_mut(i);
         let one = &mut *rest[0];
         for other in others {
-            let whom = |d: &Animal| Who::Animal(d.tag);
+            let whom = |d: &Animal| Who::Animal(d.id);
             let fights = |a: &Animal, b: &Animal| a.foe.is_some_and(|f| f.who == whom(b));
             if !fights(one, other) && !fights(other, one) && meet(one, other, random) {
                 one.anger_at(whom(other), other.pos, ANGRY);

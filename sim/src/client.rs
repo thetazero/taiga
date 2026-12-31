@@ -1799,7 +1799,7 @@ mod tests {
         let mut deer = crate::Animal::at(crate::animals::Kind::Deer, start);
         // It goes nowhere by itself.
         (deer.asleep, deer.life.tame) = (true, true);
-        party.server.sim.entities.animals = vec![deer];
+        party.server.sim.entities.animals = vec![deer].into();
         party.server.sim.as_player(PlayerId(1), |sim| {
             sim.entities.me.inventory = Inventory::default();
             sim.entities.me.inventory.add(Item::Spear, 1);
@@ -1869,7 +1869,7 @@ mod tests {
             let mut deer = crate::Animal::at(crate::animals::Kind::Deer, party.pos(who) + Vec3::NEG_Z * 1.8);
             let (whole, at) = (deer.health, deer.pos);
             (deer.asleep, deer.life.tame) = (true, true);
-            party.server.sim.entities.animals = vec![deer];
+            party.server.sim.entities.animals = vec![deer].into();
             party.play(0.5);
             // 30 ticks a second.
             party.takes = 1.0 / 30.0;

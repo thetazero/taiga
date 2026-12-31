@@ -1,9 +1,22 @@
 //! One of many, apart from the others, so that both can change at once.
 
+use crate::Entity;
+use std::ops::DerefMut;
+
 /// All of a list but one, which someone else has. They're still known by which of all they are.
 pub struct Apart<'a, T> {
     before: &'a mut [T],
     after: &'a mut [T],
+}
+
+impl<T: DerefMut<Target = Entity>> Apart<'_, T> {
+    /// Where one is among all, if it's not the one that's missing.
+    pub fn position(&self, id: u32) -> Option<usize> {
+        let missing = self.before.len();
+        let i = self.iter().position(|one| one.id == id)?;
+        // `after` begins past that one.
+        Some(if i < missing { i } else { i + 1 })
+    }
 }
 
 impl<'a, T> Apart<'a, T> {

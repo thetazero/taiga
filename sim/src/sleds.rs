@@ -1134,7 +1134,7 @@ impl Sim {
         match part {
             SledPart::Crate(n) if self.entities.sleds[i].crates[n].as_ref().is_some_and(|l| l.chest.is_some()) => {
                 if pressed {
-                    self.entities.me.open_chest = Some(OpenChest::On(i, n));
+                    self.entities.me.open_chest = Some(OpenChest::On(self.entities.sleds[i].id, n));
                     self.around.block_noise(Sound::Place, Block::Chest, self.entities.sleds[i].cell());
                 }
             }
@@ -1174,14 +1174,6 @@ impl Sim {
             SledPart::Frame if !sled.is_empty() => return false,
             SledPart::Frame => {
                 let item = self.entities.sleds.remove(i).item();
-                // They're known by which they are.
-                self.each(|sim| {
-                    if let Some(OpenChest::On(on, _)) = &mut sim.entities.me.open_chest
-                        && *on > i
-                    {
-                        *on -= 1;
-                    }
-                });
                 self.turn().drop_item(item, one, from);
             }
             SledPart::Seat => {
@@ -1334,7 +1326,7 @@ mod tests {
             sim.world.set(p + IVec3::new(x, -1, z), Block::PackedSnow);
         }
         let at = p.as_vec3() + Vec3::new(0.5, GAP, 0.1);
-        sim.entities.sleds = vec![Sled { kind: SledKind::BigSled, seat: true, ..Sled::at(at, 0.0) }];
+        sim.entities.sleds = vec![Sled { kind: SledKind::BigSled, seat: true, ..Sled::at(at, 0.0) }].into();
         let roof = p + IVec3::Y;
         sim.world.set(roof, Block::Stone);
         assert!(sim.entities.sleds[0].has_room_for_driver(&sim.world), "it's only over the middle");

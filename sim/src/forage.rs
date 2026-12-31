@@ -740,7 +740,7 @@ mod tests {
             let goes = sim.turn().find_meal(&mut bear);
             assert_eq!(goes, left.map(|_| (p, Meal::Cones)), "{up} up");
             let Some(left) = left else { continue };
-            sim.entities.animals = vec![bear];
+            sim.entities.animals = vec![bear].into();
             let eats = (0..1200).any(|_| {
                 sim.entities.me.player.pos = Point::from(center(top) + Vec3::X * 60.0);
                 sim.tick(&Input::default());
@@ -1023,7 +1023,7 @@ mod tests {
             sim.world.forage.trees.clear();
             let mut deer = Animal::at(Kind::Deer, center(foot + IVec3::Y * deep));
             deer.food = 0.5;
-            sim.entities.animals = vec![deer];
+            sim.entities.animals = vec![deer].into();
             (0..60 * 30).find(|_| {
                 sim.heal();
                 sim.tick(&Input::default());

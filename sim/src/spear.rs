@@ -3,9 +3,10 @@
 use crate::blows::{Blow, What};
 use crate::body::GAP;
 use crate::bow::arrow_damage;
-use crate::damage::{Harm, Victim};
+use crate::damage::Harm;
 use crate::food::Batch;
 use crate::item::Item;
+use crate::senses::Who;
 use crate::{Drop, Material, Sim, Sound, TICK, hindsight};
 use glam::Vec3;
 
@@ -99,7 +100,7 @@ impl Sim {
     }
 
     /// The same, but hurt nobody. Returns whom it hits, and which way it flew.
-    pub(crate) fn fly_on(&mut self, drop: &mut Drop, ago: u32) -> Option<(Victim, Vec3)> {
+    pub(crate) fn fly_on(&mut self, drop: &mut Drop, ago: u32) -> Option<(Who, Vec3)> {
         drop.hold_still();
         let cell = drop.cell();
         // Where it isn't loaded yet, it waits.
@@ -124,8 +125,8 @@ impl Sim {
             // It starts out inside of whoever let it go.
             let thrower = drop.thrown_by.filter(|_| drop.age < LEAVES);
             // They're right over what they ride.
-            let mount = thrower.and_then(|id| self.mount_of(id)).map(Victim::Animal);
-            let spared = [thrower.map(Victim::Player), mount];
+            let mount = thrower.and_then(|id| self.mount_of(id)).map(|i| Who::Animal(self.entities.animals[i].id));
+            let spared = [thrower.map(Who::Player), mount];
             if let Some((victim, _)) = self.hit_between(from, to, ago, |_, who| spared.contains(&Some(who))) {
                 return Some((victim, direction));
             }

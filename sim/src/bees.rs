@@ -14,7 +14,7 @@ use crate::chunk::ChunkPos;
 use crate::chunk::SIZE;
 use crate::chunk::chunks_from;
 use crate::climate::{self, Season, WINTER, withers};
-use crate::damage::{Damage, Harm, Victim};
+use crate::damage::{Damage, Harm};
 use crate::fires::Fire;
 use crate::flowers::{self, bloom};
 use crate::food::Batch;
@@ -27,6 +27,7 @@ use crate::noise::{hash01, place_hash01};
 use crate::paths::center;
 use crate::places::same;
 use crate::ranks::Sorts;
+use crate::senses::Who;
 use crate::torus::{near, off};
 use crate::{Block, DAY, Item, Point, Setting, Sim, Sound, TICK, Turn, Weather, World};
 use glam::{IVec3, Vec3};
@@ -352,13 +353,13 @@ impl Sim {
 
     /// Whom angry bees go for, and where that is: the closest that nothing solid is in the way to. They don't get into burrows
     /// and lodges, and don't follow anyone under water.
-    fn closest_to_bees(&self, hive: Point) -> Option<(Victim, Point)> {
-        let animals = self.entities.animals.iter().enumerate().filter(|(_, a)| !a.is_dead() && !a.is_underground());
-        let animals = animals.map(|(i, a)| (Victim::Animal(i), a.middle(), a.middle()));
+    fn closest_to_bees(&self, hive: Point) -> Option<(Who, Point)> {
+        let animals = self.entities.animals.iter().filter(|a| !a.is_dead() && !a.is_underground());
+        let animals = animals.map(|a| (Who::Animal(a.id), a.middle(), a.middle()));
         let players = self.those_up().map(|p| {
             // In bed, that's right over them, as the bed fills its cell.
             let at = p.body().pos + Vec3::Y;
-            (Victim::Player(p.id), at, if p.sleep.is_some() { at } else { p.player.eye(1.0) })
+            (Who::Player(p.id), at, if p.sleep.is_some() { at } else { p.player.eye(1.0) })
         });
         let in_reach = animals
             .chain(players)

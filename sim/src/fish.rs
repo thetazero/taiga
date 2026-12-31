@@ -78,7 +78,7 @@ enum FishDoes {
     GoesDeeper(Vec3),
     Sleeps,
     /// Which one, and where it is.
-    Hunts(usize, Point),
+    Hunts(u32, Point),
     SwimsOn,
 }
 
@@ -289,7 +289,7 @@ impl Turn<'_> {
         others: &[Creature],
         hunters: &[Creature],
         prey: &[Creature],
-    ) -> Option<usize> {
+    ) -> Option<u32> {
         let world = &self.world;
         let middle = fish.pos + Vec3::Y * fish.size().1 / 2.0;
         let Some(block) = world.at(middle.floor().as_ivec3()) else {
@@ -474,7 +474,7 @@ impl Setting {
             fish.until_turn = random.between(0.5, 1.5);
         } else if fish.until_turn <= 0.0 {
             let distance = |p: &Point| p.distance(fish.pos);
-            let is_like_it = |c: &&Creature| c.kind == Some(fish.kind) && c.who != Who::Animal(fish.tag);
+            let is_like_it = |c: &&Creature| c.kind == Some(fish.kind) && c.who != Who::Animal(fish.id);
             let school = others.iter().filter(|c| is_like_it(c) && fish.kind != Kind::Pike).map(|c| c.pos);
             let near = school.filter(|p| (CLOSE..SCHOOL).contains(&distance(p)));
             let nearest = near.min_by(|a, b| distance(a).total_cmp(&distance(b)));
@@ -517,7 +517,7 @@ mod tests {
         }
         let mut fish = Animal::at(Kind::Perch, middle.as_vec3() + 0.5);
         (fish.fear, fish.flees_from) = (2.0, middle.as_vec3().into());
-        sim.entities.animals = vec![fish];
+        sim.entities.animals = vec![fish].into();
         let (mut decided, mut stood) = (0, 0);
         for _ in 0..60 {
             sim.ticks += 1;
@@ -641,7 +641,7 @@ mod tests {
         let fish = Animal::at(Kind::Perch, p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
         assert!(sim.world.is_in_water(fish.pos + Vec3::Y * fish.size().1 / 2.0));
         let health = fish.health;
-        sim.entities.animals = vec![fish];
+        sim.entities.animals = vec![fish].into();
         for _ in 0..60 {
             sim.ticks += 1;
             sim.tick_animals();

@@ -7,14 +7,14 @@
 
 use crate::animals::{Animal, Biter, Kind, is_clear};
 use crate::body::{Body, cells_between};
-use crate::damage::{Harm, Victim};
+use crate::damage::Harm;
 use crate::digging::Dug;
 use crate::dragons::{Bolt, Thrown, throw};
 use crate::hash::HashMap;
 use crate::heat::SIDES;
 use crate::noise::Random;
 use crate::places::PlaceSet;
-use crate::senses::{Creature, Foe};
+use crate::senses::{Creature, Foe, Who};
 use crate::sound::Material;
 use crate::torus::near;
 use crate::young::Life;
@@ -294,7 +294,7 @@ impl Turn<'_> {
         players: &[Creature],
         prey: &[Creature],
         crowd: &PlaceSet<IVec3>,
-    ) -> Option<usize> {
+    ) -> Option<u32> {
         spider.hold_still();
         let was_hit = spider.since_hit == 0.0;
         spider.since_hit += TICK;
@@ -337,7 +337,7 @@ impl Turn<'_> {
     }
 
     /// Wait for what comes by, if it's hungry, and go and bite it. Returns which animal it bit, if it did.
-    fn lurk(&mut self, spider: &mut Animal, home: IVec3, prey: &[Creature], crowd: &PlaceSet<IVec3>) -> Option<usize> {
+    fn lurk(&mut self, spider: &mut Animal, home: IVec3, prey: &[Creature], crowd: &PlaceSet<IVec3>) -> Option<u32> {
         spider.foe = spider.foe.map(|f| Foe { left: f.left - TICK, ..f }).filter(|f| f.left > 0.0);
         let hungry = spider.would_hunt(self.time);
         let quarry = spider.nearest(prey, |c| {
@@ -356,7 +356,7 @@ impl Turn<'_> {
             if bites {
                 spider.until_attack = BITES;
             }
-            return quarry.index.filter(|_| bites);
+            return quarry.who.as_animal().filter(|_| bites);
         }
         let to = near(quarry.seen_at.floor().as_ivec3(), here);
         if spider.crawl.until_look <= 0.0 {
@@ -417,7 +417,7 @@ impl Turn<'_> {
         if from.distance(nearest) < REACH && is_clear(&self.world, from, nearest) {
             if spider.until_attack <= 0.0 {
                 spider.until_attack = BITES;
-                self.harm(Victim::Player(id), Harm::bite(Biter::of(spider, BITE), Vec3::ZERO));
+                self.harm(Who::Player(id), Harm::bite(Biter::of(spider, BITE), Vec3::ZERO));
             }
             return true;
         }
@@ -627,7 +627,7 @@ mod tests {
             sim.world.set(at, Block::Web);
         }
         let prey = Animal::at(kind, at.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
-        sim.entities.animals = vec![spider, prey];
+        sim.entities.animals = vec![spider, prey].into();
         (0..15 * 60).any(|_| {
             (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
             sim.tick(&Input::default());

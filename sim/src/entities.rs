@@ -1,19 +1,19 @@
 //! All that moves in a world, apart from what's around it.
 
 use crate::dragons::Bolt;
-use crate::{Animal, Boat, Drop, FallingBlock, Person, Players, Sled};
+use crate::{Animal, Boat, Drop, FallingBlock, List, Person, Players, Sled};
 use glam::IVec3;
 
 /// All that moves.
 pub struct Entities {
     /// The players, read as the one whose turn it is.
     pub me: Players,
-    pub animals: Vec<Animal>,
+    pub animals: List<Animal>,
     /// Those that aren't in there for most of the ticks while everyone sleeps: see `doze`.
     pub(crate) aside: Vec<Animal>,
     /// Ice that dragons threw, while it flies.
     pub bolts: Vec<Bolt>,
-    pub sleds: Vec<Sled>,
+    pub sleds: List<Sled>,
     pub boats: Vec<Boat>,
     /// Items lying in the world.
     pub drops: Vec<Drop>,
@@ -25,9 +25,9 @@ impl Entities {
     pub(crate) fn only(me: Person) -> Self {
         Self {
             me: Players::only(me),
-            animals: Vec::new(),
+            animals: List::default(),
             aside: Vec::new(),
-            sleds: Vec::new(),
+            sleds: List::default(),
             boats: Vec::new(),
             drops: Vec::new(),
             falling_blocks: Vec::new(),

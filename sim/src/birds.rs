@@ -872,7 +872,7 @@ mod tests {
 
     #[test]
     fn jays_scream_at_danger_and_get_used_to_players() {
-        let near = [Creature::animal(0, &Animal::at(Kind::Deer, Vec3::X * 8.0))];
+        let near = [Creature::animal(&Animal::at(Kind::Deer, Vec3::X * 8.0))];
         // How often within 20 seconds.
         let screams = |[hunters, players, sitting]: [&[Creature]; 3]| {
             let (mut jay, mut voices) = (Animal::at(Kind::Jay, Vec3::ZERO), Random(1));
@@ -888,7 +888,7 @@ mod tests {
         let near = |kind, tame| {
             let mut animal = Animal::at(kind, Vec3::X * 8.0);
             animal.life.tame = tame;
-            Creature::animal(0, &animal)
+            Creature::animal(&animal)
         };
         let [tame, wild] = [true, false].map(|tame| near(Kind::Wolf, tame));
         let owl = near(Kind::Owl, false);
@@ -918,7 +918,7 @@ mod tests {
         sim.entities.me.player.pos.x -= 40.0;
         let mut grouse = Animal::at(Kind::Grouse, at + Vec3::Y * GAP);
         (grouse.food, grouse.until_flight) = (0.3, 10.0);
-        sim.entities.animals = vec![grouse];
+        sim.entities.animals = vec![grouse].into();
         let mut decided = 0;
         for _ in 0..2 * crate::TICK_RATE as u32 {
             sim.ticks += 1;
@@ -992,7 +992,7 @@ mod tests {
         sim.entities.me.player.pos = sim.world.prepare(0, 0);
         let mut robin = Animal::at(Kind::Robin, sim.world.place_to_stand(Vec3::new(4.5, 0.0, 4.5).into()).unwrap());
         robin.until_flight = 0.0;
-        sim.entities.animals = vec![robin];
+        sim.entities.animals = vec![robin].into();
         sim
     }
 

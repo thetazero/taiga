@@ -148,7 +148,7 @@ mod tests {
             let mut wolf = Animal::at(Kind::Wolf, sim.entities.me.player.pos + Vec3::X * far);
             (wolf.food, wolf.life.hearts, wolf.life.tame) = (0.95, hearts, tame);
             sim.animals.spawning = false;
-            sim.entities.animals = vec![wolf];
+            sim.entities.animals = vec![wolf].into();
             (0..4).for_each(|_| sim.tick_animals());
             assert_eq!(sim.entities.animals[0].foe.is_some(), charges, "{hearts} hearts, tame: {tame}, {far} off");
         }
@@ -156,12 +156,16 @@ mod tests {
 
     #[test]
     fn a_hit_empties_its_hearts() {
-        use crate::damage::{Harm, Victim};
+        use crate::damage::Harm;
+        use crate::senses::Who;
         let mut sim = made::sim(1, 1);
         let mut moose = Animal::at(Kind::Moose, sim.entities.me.player.pos);
         moose.life.hearts = 3.0;
-        sim.entities.animals = vec![moose];
-        sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X));
+        sim.entities.animals = vec![moose].into();
+        sim.harm(
+            Who::Animal(sim.entities.animals[0].id),
+            Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X),
+        );
         let life = sim.entities.animals[0].life;
         assert_eq!((life.hearts, life.is_kept()), (0.0, false));
     }

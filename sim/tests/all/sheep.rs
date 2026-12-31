@@ -18,7 +18,7 @@ fn a_sheep_is_fed_shorn_again_and_again_and_its_wool_is_worn() {
     (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, -0.45);
     let mut sheep = Animal::at(Kind::Sheep, sim.entities.me.player.pos - Point::from(Vec3::Z * 1.8));
     sheep.food = 0.6;
-    sim.entities.animals = vec![sheep];
+    sim.entities.animals = vec![sheep].into();
 
     // A wild one isn't shorn.
     sim.entities.me.inventory.add(Item::Shears, 1);

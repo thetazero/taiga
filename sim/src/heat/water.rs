@@ -886,7 +886,7 @@ mod tests {
         let top = p.y as f32 + crate::water::FULL;
         let mut sled = crate::Sled::at(p.as_vec3() + Vec3::new(0.5, crate::water::FULL + crate::body::GAP, 0.5), 0.0);
         sled.ropes = vec![Puller::Player(sim.entities.me.id)];
-        sim.entities.sleds = vec![sled];
+        sim.entities.sleds = vec![sled].into();
         // Out of the way, and near enough to keep the rope.
         sim.entities.me.player.pos = (p.as_vec3() + Vec3::new(0.5, 1.0, -1.5)).into();
         let step = |sim: &mut crate::Sim| {

@@ -850,7 +850,7 @@ impl Sim {
         let weather = self.weather();
         // Those that leave a cave are gone at once if no player would see them go.
         let leaves = |a: &&Animal| a.kind.lives_in_caves() && a.bound.is_some() && !self.would_see(a.middle());
-        let slip_off: HashSet<_> = self.entities.animals.iter().filter(leaves).map(|a| a.tag).collect();
+        let slip_off: HashSet<_> = self.entities.animals.iter().filter(leaves).map(|a| a.id).collect();
         let tries_again = self.is_due(Job::TurnUp);
         let Populations { regions, changed, waiting, untried, loading, .. } = &mut self.around.populations;
         let changed = std::mem::take(changed);
@@ -892,11 +892,11 @@ impl Sim {
         // Nobody sees it when those that doze do that, so they're there at once, if they're up. Others still come meanwhile.
         let is_up = |a: &Animal| !stays_in(a.kind, time, weather.outdoors(a.pos.with_y(WATER_LEVEL as f32)));
         let is_off = |a: &Animal| a.dozes && a.bound.is_some_and(|to| !chunks.is_loaded(&chunk_of(to))) && is_up(a);
-        let leaves = |a: &Animal| takes_off(a) || goes_on(a) || is_off(a) || slip_off.contains(&a.tag);
+        let leaves = |a: &Animal| takes_off(a) || goes_on(a) || is_off(a) || slip_off.contains(&a.id);
         let is_gone = |a: &mut Animal| is_wild(a) && (!is_here(a.chunk()) || leaves(a));
         let eggs_left = clear_nests(&self.entities.animals, &mut self.around.animals.ecology, is_here);
         let tally = &mut self.around.animals.ecology.tally;
-        let gone = self.entities.animals.extract_if(.., is_gone);
+        let gone = self.entities.animals.extract_if(is_gone);
         let why = |a: &Animal| if is_here(a.chunk()) { Why::Left } else { Why::Unloaded };
         let gone: Vec<_> = gone.inspect(|a| tally.note(a.kind, why(a))).collect();
         eggs_left.into_iter().for_each(|head| regions.leave(head));
@@ -1926,7 +1926,7 @@ mod tests {
         };
         let mut animal = Animal::at(kind, start);
         animal.bound = Some(middle_of(chunk_of(ahead(&sim, off))));
-        sim.entities.animals = vec![animal];
+        sim.entities.animals = vec![animal].into();
         let mut last = start;
         for _ in 0..240 * crate::TICK_RATE as u32 {
             sim.heal();
@@ -1965,7 +1965,7 @@ mod tests {
         let left = |sim: &Sim| sim.populations.left(at.xz(), Kind::Chaffinch);
         let mut hungry = Animal::at(Kind::Chaffinch, at);
         hungry.food = 0.5;
-        sim.entities.animals = vec![hungry; 50];
+        sim.entities.animals = vec![hungry; 50].into();
         sim.tick_populations();
         let before = left(&sim);
         sim.time += crate::ecology::STEP;
@@ -2439,7 +2439,7 @@ mod tests {
         for s in 0..=(f64::from(days) * DAY) as u32 {
             for a in sim.entities.animals.iter().filter(is_deer) {
                 *did.entry(a.doing.map_or("Nothing".into(), |d| format!("{d:?}"))).or_default() += 1;
-                let more = a.food - were.insert(a.tag, a.food).unwrap_or(a.food);
+                let more = a.food - were.insert(a.id, a.food).unwrap_or(a.food);
                 (ate, used) = (ate + more.max(0.0), used - more.min(0.0));
             }
             if s % (DAY / 8.0) as u32 == 0 {

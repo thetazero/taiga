@@ -3,9 +3,10 @@
 use crate::body::Body;
 use crate::chunk::chunks_from;
 use crate::chunk::{ChunkPos, HEIGHT};
-use crate::damage::{Damage, Harm, Victim};
+use crate::damage::{Damage, Harm};
 use crate::food::Batch;
 use crate::item::Item;
+use crate::senses::Who;
 use crate::torus::off;
 use crate::vitals::CRUSHED;
 use crate::{Block, Entity, Point, Sim, Sound, TICK, World, is_entity};
@@ -181,7 +182,7 @@ impl Sim {
         let narrow = |body: Body| Body { width: body.width.min(0.9), ..body };
         let players = self.those_up().map(|p| {
             let bodies: Vec<_> = p.bodies().map(narrow).collect();
-            (Victim::Player(p.id), bodies, p.body().pos - p.was_at())
+            (Who::Player(p.id), bodies, p.body().pos - p.was_at())
         });
         let players: Vec<_> = players.collect();
         let world = &self.around.world;
@@ -190,10 +191,10 @@ impl Sim {
             falling.fall(TICK, MAX_SPEED);
             falling.pos.y += falling.velocity.y * TICK;
             let hurts = hurts(falling.block, -falling.velocity.y);
-            let animals = self.entities.animals.iter().enumerate().filter(|(_, a)| !a.is_dead());
-            let animals = animals.filter(|(_, a)| falling.hits(&[a.body()], a.moved()));
+            let animals = self.entities.animals.iter().filter(|a| !a.is_dead());
+            let animals = animals.filter(|a| falling.hits(&[a.body()], a.moved()));
             let players = players.iter().filter(|(_, bodies, moved)| falling.hits(bodies, *moved));
-            let those = animals.map(|(i, _)| Victim::Animal(i)).chain(players.map(|(who, ..)| *who));
+            let those = animals.map(|a| Who::Animal(a.id)).chain(players.map(|(who, ..)| *who));
             hit.extend(those.map(|who| (who, hurts, falling.middle())));
         }
         let holds = |f: &mut FallingBlock| {
@@ -203,8 +204,8 @@ impl Sim {
         let landed: Vec<_> = self.entities.falling_blocks.extract_if(.., holds).collect();
         for (who, hurts, at) in hit {
             let through = match who {
-                Victim::Player(id) => self.someone(id).map_or(1.0, |p| p.inventory.lets_falling_through()),
-                Victim::Animal(_) => 1.0,
+                Who::Player(id) => self.someone(id).map_or(1.0, |p| p.inventory.lets_falling_through()),
+                Who::Animal(_) => 1.0,
             };
             self.harm(who, Harm::accident(Damage::Physical, hurts * through, CRUSHED, Some(at)));
         }

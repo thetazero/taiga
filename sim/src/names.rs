@@ -4,7 +4,7 @@ use crate::character::checked_name;
 use crate::{Animal, Sim};
 
 impl Sim {
-    /// The tame animal that's looked at, by its `tag`, if the button that uses things would name it: when what's in hand
+    /// The tame animal that's looked at, by its `id`, if the button that uses things would name it: when what's in hand
     /// is of no use to it or anything else, and there's no sled to tie to it or to take from it.
     pub fn to_name(&self) -> Option<u32> {
         let is_free = self.is_up()
@@ -13,17 +13,17 @@ impl Sim {
             && !self.entities.me.hands.takes_aim();
         let does_else = || self.click_on_animal().is_some() || self.uses_held() || self.clicks_shield();
         let animal = &self.entities.animals[self.animal_in_reach().filter(|_| is_free)?];
-        (self.can_be_named(animal) && !does_else()).then_some(animal.tag)
+        (self.can_be_named(animal) && !does_else()).then_some(animal.id)
     }
 
-    /// Whether the animal with this `tag` is still there to be named.
-    pub fn is_nameable(&self, tag: u32) -> bool {
-        self.entities.animals.iter().any(|a| a.tag == tag && self.can_be_named(a))
+    /// Whether the animal with this `id` is still there to be named.
+    pub fn is_nameable(&self, id: u32) -> bool {
+        self.entities.animals.iter().any(|a| a.id == id && self.can_be_named(a))
     }
 
     fn can_be_named(&self, animal: &Animal) -> bool {
         // Those that can't be told apart yet are only just there.
-        animal.life.tame && !animal.is_dead() && animal.tag != 0
+        animal.life.tame && !animal.is_dead() && animal.id != 0
     }
 
     /// What an animal is called, if it's anything.
@@ -31,16 +31,15 @@ impl Sim {
         self.names.get(&animal.life.id).filter(|_| self.can_be_named(animal)).map(String::as_str)
     }
 
-    /// Call the animal with this `tag` that from now on, or nothing.
-    pub(crate) fn name_animal(&mut self, tag: u32, name: &str) {
-        if let Some(i) = self.entities.animals.iter().position(|a| a.tag == tag && self.can_be_named(a)) {
+    /// Call the animal with this `id` that from now on, or nothing.
+    pub(crate) fn name_animal(&mut self, id: u32, name: &str) {
+        if let Some(i) = self.entities.animals.iter().position(|a| a.id == id && self.can_be_named(a)) {
             self.give_name(i, name);
         }
     }
 
     /// The same for one of `entities.animals`, whether it's tame or not.
     pub fn give_name(&mut self, i: usize, name: &str) {
-        self.tagged(i);
         let id = self.around.animals.ecology.name(&mut self.entities.animals[i].life);
         match checked_name(name) {
             name if name.is_empty() => self.names.remove(&id),
@@ -63,8 +62,8 @@ mod tests {
         (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, -0.4);
         let ahead = sim.entities.me.player.look_direction().with_y(0.0).normalize();
         let mut animal = Animal::at(kind, sim.entities.me.player.pos + ahead * 1.5);
-        (animal.life.tame, animal.tag) = (true, 7);
-        sim.entities.animals = vec![animal];
+        (animal.life.tame, animal.id) = (true, 7);
+        sim.entities.animals = vec![animal].into();
         sim
     }
 
@@ -127,8 +126,7 @@ mod tests {
         let mut sim = before(Kind::Deer);
         sim.act(&Action::NameAnimal(7, "Rudolf".into()));
         let save = sim.save().reread().unwrap();
-        let mut again = Sim::load_on(&save, 1, Some(made::land(1))).unwrap();
-        again.tagged(0);
+        let again = Sim::load_on(&save, 1, Some(made::land(1))).unwrap();
         assert_eq!(called(&again), Some("Rudolf"));
     }
 }

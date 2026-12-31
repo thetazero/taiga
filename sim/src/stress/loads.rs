@@ -422,7 +422,7 @@ mod tests {
     fn all_on(block: Block, animals: Vec<Animal>) -> Sim {
         let mut sim = made::sim(1, 2);
         sim.world = world_with(&[([0, 0, 0], block)]);
-        sim.entities.animals = animals;
+        sim.entities.animals = animals.into();
         sim
     }
 
@@ -478,7 +478,7 @@ mod tests {
             sim.world = world_with(&column);
             let bear = Animal::at(Kind::Bear, BASE.as_vec3() + Vec3::new(0.9, up, 0.5));
             assert_eq!(parts(&sim.world, &bear).len(), 1, "it's on {blocks:?}");
-            sim.entities.animals = vec![bear];
+            sim.entities.animals = vec![bear].into();
             // The player is down on the ground.
             assert_eq!(sim.loads_that_strain().len(), usize::from(strains), "{blocks:?}");
         }

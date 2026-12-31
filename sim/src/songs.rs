@@ -102,7 +102,7 @@ pub(crate) struct Sung {
     song: Song,
     at: Point,
     /// Of who sings it.
-    tag: u32,
+    id: u32,
     /// Seconds until it's over.
     left: f32,
     /// Whether the others have yet to hear it.
@@ -258,7 +258,7 @@ impl Setting {
         let (length, heat) = (song.kind.sings_for(), bird.singer.heat);
         let pause = PAUSE / urge * (1.0 - 0.6 * heat);
         bird.until_voice = length + pause * self.animals.voices.between(PAUSES.0, PAUSES.1);
-        self.animals.sung.push(Sung { song, at: bird.pos, tag: bird.tag, left: length, new: true });
+        self.animals.sung.push(Sung { song, at: bird.pos, id: bird.id, left: length, new: true });
         self.make_noise(Sound::Song(song), bird.pos + Vec3::Y * 0.3);
     }
 
@@ -284,7 +284,7 @@ impl Setting {
         singer.scolded = (singer.scolded - since / USED_TO).max(0.0);
         singer.heat = (singer.heat - since / CALMS).max(0.0);
         // Each at another time, or as soon as it decides after that.
-        let looks = self.ticks.wrapping_add(bird.tag) % LOOKS <= went_on;
+        let looks = self.ticks.wrapping_add(bird.id) % LOOKS <= went_on;
         if !looks || bird.asleep || bird.flight.is_some() {
             return;
         }
@@ -359,14 +359,9 @@ impl Setting {
     fn hear_song(&mut self, all: &mut [Animal], sung: &Sung) {
         let far = |a: &Animal| a.pos.distance(sung.at);
         let hears = |a: &&mut Animal| {
-            a.kind == sung.song.kind
-                && a.tag != sung.tag
-                && far(a) < HEARS
-                && !a.is_dead()
-                && !a.asleep
-                && !a.is_young()
+            a.kind == sung.song.kind && a.id != sung.id && far(a) < HEARS && !a.is_dead() && !a.asleep && !a.is_young()
         };
-        let food = all.iter().find(|a| a.tag == sung.tag).map_or(0.0, |a| a.food);
+        let food = all.iter().find(|a| a.id == sung.id).map_or(0.0, |a| a.food);
         let Some(bird) = all.iter_mut().filter(hears).min_by(|a, b| far(a).total_cmp(&far(b))) else { return };
         let close = far(bird) < TOO_CLOSE;
         // One that wouldn't sing now hardly answers either.
@@ -463,7 +458,7 @@ mod tests {
             .unwrap();
         for (i, food) in [0.9, 0.8].into_iter().enumerate() {
             let mut bird = Animal::at(Kind::Robin, top);
-            (bird.food, bird.tag) = (food, 1000 + i as u32);
+            (bird.food, bird.id) = (food, 1000 + i as u32);
             sim.entities.animals.push(bird);
         }
         let mut hottest = 0;

@@ -771,7 +771,7 @@ mod tests {
         // At noon in summer.
         sim.time = 2.5 * DAY;
         squirrel.food = 0.5;
-        sim.entities.animals = vec![squirrel];
+        sim.entities.animals = vec![squirrel].into();
         let trunk = paths::center(tree.foot());
         let eats = (0..(60.0 / TICK) as u32).any(|_| {
             sim.entities.me.player.pos = trunk + Vec3::X * 40.0;
@@ -939,7 +939,7 @@ mod tests {
         sim.time = (0..(YEAR / DAY) as i32).map(|day| noon(&day)).find(|t| season(*t) == Season::Autumn).unwrap();
         let trunk = paths::center(tree.foot());
         (squirrel.food, squirrel.until_errand, squirrel.until_voice) = (0.95, 1e6, 30.0);
-        sim.entities.animals = vec![squirrel];
+        sim.entities.animals = vec![squirrel].into();
         // Someone walks up to it, first from one side and then from the other.
         let walks = Input { walk: glam::Vec2::Y, ..Input::default() };
         let mut scolded = false;

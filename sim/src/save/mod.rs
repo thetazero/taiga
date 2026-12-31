@@ -337,7 +337,7 @@ fn life(life: young::Life) -> Life {
 fn animals(all: &[Animal], names: &BTreeMap<u32, String>) -> Vec<SavedAnimal> {
     let left: Vec<_> = all.iter().filter(|a| !a.eaten).collect();
     let kill = |kill: Kill| {
-        let animal = left.iter().position(|a| a.tag == kill.tag && a.is_dead())? as u32;
+        let animal = left.iter().position(|a| a.id == kill.id && a.is_dead())? as u32;
         Some(SavedKill { animal, grip: kill.grip.name().into() })
     };
     let saved = left.iter().map(|a| SavedAnimal {
@@ -797,7 +797,7 @@ impl Sim {
             let (Some(place), Some(saved)) = (place, &a.kill) else { continue };
             let Some(grip) = known(Grip::named(&saved.grip), &saved.grip, unclear) else { continue };
             let Some(killed) = places.get(saved.animal as usize).copied().flatten() else { continue };
-            let kill = Kill { grip, ..Kill::of(self.tagged(killed)) };
+            let kill = Kill { grip, ..Kill::of(&self.entities.animals[killed]) };
             self.entities.animals[place].kill = Some(kill);
         }
         for r in &state.roamers {
@@ -1346,14 +1346,14 @@ mod tests {
         let mut sim = Sim::empty(World::on_land(made::land(1), 1), Player::at(Vec3::new(8.0, 200.0, 8.0)));
         let at = Vec3::new(8.0, 220.0, 8.0);
         let mut eaten = Animal::at(Kind::Hare, at);
-        (eaten.health, eaten.eaten, eaten.tag) = (0.0, true, 1);
+        (eaten.health, eaten.eaten, eaten.id) = (0.0, true, 1);
         let mut deer = Animal::at(Kind::Deer, at);
-        (deer.health, deer.tag) = (0.0, 2);
+        (deer.health, deer.id) = (0.0, 2);
         let mut dragon = Animal::at(Kind::IceDragon, at);
-        (dragon.life, dragon.tag) = (young::Life::aged(100.0), 3);
+        (dragon.life, dragon.id) = (young::Life::aged(100.0), 3);
         for grip in [Grip::Lies, Grip::Held, Grip::Eaten] {
             dragon.kill = Some(Kill { grip, ..Kill::of(&deer) });
-            sim.entities.animals = vec![eaten.clone(), dragon.clone(), deer.clone()];
+            sim.entities.animals = vec![eaten.clone(), dragon.clone(), deer.clone()].into();
             let mut save = sim.save().reread().unwrap();
             // What's no longer in the game doesn't mix them up.
             save.state.animals.insert(0, SavedAnimal { kind: "no such animal".into(), ..SavedAnimal::default() });
@@ -1362,7 +1362,7 @@ mod tests {
             let mut all = std::mem::take(&mut again.entities.animals);
             again.tend_kills(&mut all);
             let [dragon, deer] = &all[..] else { panic!("{} animals", all.len()) };
-            assert!(dragon.has_in_grip(grip) && dragon.kill.unwrap().tag == deer.tag, "{grip:?}");
+            assert!(dragon.has_in_grip(grip) && dragon.kill.unwrap().id == deer.id, "{grip:?}");
         }
     }
 
@@ -1387,7 +1387,7 @@ mod tests {
         let mut dragon = Animal::at(Kind::IceDragon, Vec3::new(3000.0, 0.0, -7000.0));
         let stays = Lair { at: IVec3::new(4000, 5, -7000), age: 0.0 };
         dragon.lair = Some(stays);
-        sim.entities.animals = vec![Animal::at(Kind::IceDragon, stays.middle())];
+        sim.entities.animals = vec![Animal::at(Kind::IceDragon, stays.middle())].into();
         sim.animals.ecology.dragons = vec![dragon];
         let mut save = sim.save();
         let lair = Lair { at: IVec3::new(1000, 150, -8000), age: 90.0 };
@@ -1413,13 +1413,13 @@ mod tests {
     fn a_dragon_flies_on_home_with_its_kill() {
         let mut sim = Sim::empty(World::on_land(made::land(1), 1), Player::at(Vec3::new(8.0, 200.0, 8.0)));
         let mut deer = Animal::at(Kind::Deer, Vec3::new(8.0, 220.0, 8.0));
-        (deer.health, deer.tag) = (0.0, 1);
+        (deer.health, deer.id) = (0.0, 1);
         let mut dragon = Animal::at(Kind::IceDragon, deer.pos);
         // It's so hungry that it would hunt, if it had nothing.
-        (dragon.life, dragon.food, dragon.tag) = (young::Life::aged(100.0), 0.3, 2);
+        (dragon.life, dragon.food, dragon.id) = (young::Life::aged(100.0), 0.3, 2);
         dragon.health = dragon.life.health(dragon.kind);
         dragon.kill = Some(Kill { grip: Grip::Held, ..Kill::of(&deer) });
-        sim.entities.animals = vec![dragon, deer];
+        sim.entities.animals = vec![dragon, deer].into();
         let mut sim = Sim::load_on(&sim.save().reread().unwrap(), 1, Some(made::land(1))).unwrap();
         sim.animals.spawning = false;
         let home = crate::lairs::Lair { at: IVec3::new(60, 220, 8), age: 0.0 };
@@ -1439,7 +1439,7 @@ mod tests {
         wild.herd = Some(3);
         let mut tame = wild.clone();
         tame.life.tame = true;
-        sim.entities.animals = vec![wild, tame];
+        sim.entities.animals = vec![wild, tame].into();
         let again = made::load(&sim.save(), 1).unwrap();
         assert_eq!(again.entities.animals.iter().map(|a| a.herd).collect::<Vec<_>>(), [Some(3), None]);
     }

@@ -189,9 +189,9 @@ impl Roll {
         let passed = ticks.wrapping_sub(std::mem::replace(&mut self.ticks, ticks));
         let (now, mut out) = (self.times, Out::default());
         let mut order = Vec::with_capacity(all.len());
-        for (i, animal) in all.iter().enumerate().filter(|(_, a)| a.tag != 0) {
-            let guess = self.order.get(i).copied().filter(|&at| self.slots[at].tag == animal.tag);
-            let Some(at) = guess.or_else(|| self.places.get(&animal.tag).copied()) else {
+        for (i, animal) in all.iter().enumerate().filter(|(_, a)| a.id != 0) {
+            let guess = self.order.get(i).copied().filter(|&at| self.slots[at].tag == animal.id);
+            let Some(at) = guess.or_else(|| self.places.get(&animal.id).copied()) else {
                 order.resize(i, 0);
                 order.push(self.add(animal));
                 continue;
@@ -242,7 +242,7 @@ impl Roll {
     fn add(&mut self, animal: &Animal) -> usize {
         let is = Believed::new(animal.row());
         let slot = Slot {
-            tag: animal.tag,
+            tag: animal.id,
             pos: animal.pos,
             undergoes: undergoes(animal),
             skipped: animal.skipped,
@@ -259,7 +259,7 @@ impl Roll {
             Some(free) => *free = slot,
             None => self.slots.push(slot),
         }
-        self.places.insert(animal.tag, at);
+        self.places.insert(animal.id, at);
         at
     }
 }
@@ -506,7 +506,7 @@ mod tests {
 
     fn animal(tag: u32, x: f32) -> Animal {
         let mut animal = Animal::at(Kind::Deer, Vec3::X * x);
-        animal.tag = tag;
+        animal.id = tag;
         animal
     }
 

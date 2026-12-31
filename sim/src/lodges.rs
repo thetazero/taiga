@@ -1615,7 +1615,7 @@ mod tests {
         let mut sim = begun();
         let by = sim.entities.animals[0].pos.xz();
         assert!(sim.those_around().distance(by) < 1.0);
-        sim.entities.aside = std::mem::take(&mut sim.entities.animals);
+        sim.entities.aside = sim.entities.animals.split_off(0);
         assert!(sim.those_around().distance(by) < 1.0);
     }
 
@@ -1632,7 +1632,7 @@ mod tests {
         let mut sim = begun();
         beavers(&mut sim, 2);
         let by = sim.entities.animals[1].pos.xz();
-        sim.entities.animals.iter_mut().zip(1..).for_each(|(a, tag)| a.tag = tag);
+        sim.entities.animals.iter_mut().zip(1..).for_each(|(a, tag)| a.id = tag);
         for _ in 0..100 {
             let (beaver, mut turn) = sim.turn_of(0);
             beaver.carries = Some(Block::BirchLog);
@@ -1823,7 +1823,7 @@ mod tests {
         sim.animals.spawning = false;
         let mut beaver = Animal::at(Kind::Beaver, sim.entities.me.player.pos + Vec3::X * 5.0);
         (beaver.carries, beaver.health) = (Some(Block::BirchLog), 0.0);
-        sim.entities.animals = vec![beaver];
+        sim.entities.animals = vec![beaver].into();
         sim.tick(&crate::Input::default());
         assert_eq!(sim.entities.animals[0].carries, None);
         assert!(sim.entities.drops.iter().any(|d| d.item == Item::Block(Block::BirchLog) && d.batch.count == 1));

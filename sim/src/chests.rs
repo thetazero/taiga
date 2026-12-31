@@ -19,8 +19,8 @@ const LOOT: u32 = 0x1007;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum OpenChest {
     At(IVec3),
-    /// On which sled, and which of what's on that.
-    On(usize, usize),
+    /// The `id` of the sled that it's on, and which of what's on that.
+    On(u32, usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -105,7 +105,7 @@ impl Sim {
     pub(crate) fn look_in(&self, open: OpenChest) -> Option<&Chest> {
         match open {
             OpenChest::At(p) => self.chests.get(&p),
-            OpenChest::On(i, n) => self.entities.sleds.get(i)?.crates.get(n)?.as_ref()?.chest.as_deref(),
+            OpenChest::On(id, n) => self.entities.sleds.by_id(id)?.crates.get(n)?.as_ref()?.chest.as_deref(),
         }
     }
 
@@ -113,14 +113,14 @@ impl Sim {
     pub fn open_chest_block(&self) -> Option<Block> {
         match self.entities.me.open_chest? {
             OpenChest::At(p) => self.world.at(p),
-            OpenChest::On(i, n) => Some(self.entities.sleds.get(i)?.crates.get(n)?.as_ref()?.block()),
+            OpenChest::On(id, n) => Some(self.entities.sleds.by_id(id)?.crates.get(n)?.as_ref()?.block()),
         }
     }
 
     /// The same, if it's on a sled.
     pub(crate) fn chest_on(&mut self, open: OpenChest) -> Option<&mut Chest> {
-        let OpenChest::On(i, n) = open else { return None };
-        self.entities.sleds.get_mut(i)?.crates.get_mut(n)?.as_mut()?.chest.as_deref_mut()
+        let OpenChest::On(id, n) = open else { return None };
+        self.entities.sleds.by_id_mut(id)?.crates.get_mut(n)?.as_mut()?.chest.as_deref_mut()
     }
 }
 
@@ -154,8 +154,9 @@ impl Sim {
             Some(OpenChest::At(p)) => {
                 self.world.at(p).is_some_and(|b| b.is_chest()).then(|| Point::from(p.as_vec3() + 0.5))
             }
-            Some(open @ OpenChest::On(i, n)) => {
-                self.look_in(open).map(|_| self.entities.sleds[i].crate_place(n) + Vec3::Y * 0.5)
+            Some(open @ OpenChest::On(id, n)) => {
+                let sled = self.entities.sleds.by_id(id).filter(|_| self.look_in(open).is_some());
+                sled.map(|sled| sled.crate_place(n) + Vec3::Y * 0.5)
             }
         };
         let is_near = at.is_some_and(|at| self.entities.me.player.eye(1.0).distance(at) < CLOSES);

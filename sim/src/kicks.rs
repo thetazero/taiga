@@ -3,7 +3,7 @@
 //! or it's in harness, it goes where it's led, but still kicks. Shot from afar, it just runs, as calves always do.
 
 use crate::animals::{Animal, Biter, Kind, bites_through};
-use crate::damage::{By, Harm, Victim};
+use crate::damage::{By, Harm};
 use crate::dragons::{Attack, Strike, damage, reach};
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
@@ -92,7 +92,7 @@ impl Turn<'_> {
         if foe.kind != Some(Kind::Wolf) {
             moose.foe = None;
         }
-        self.strike(moose, Victim::of(foe), kick);
+        self.strike(moose, foe.who, kick);
         true
     }
 
@@ -131,6 +131,7 @@ impl Turn<'_> {
 mod tests {
     use super::*;
     use crate::Sim;
+    use crate::senses::Who;
     use crate::{Input, made};
 
     /// A moose on flat ground, calm and awake, with the player this far from it.
@@ -139,28 +140,31 @@ mod tests {
         (sim.animals.spawning, sim.time) = (false, 1.5 * crate::DAY);
         let at = sim.world.prepare(0, 0);
         sim.entities.me.player.pos = at + Vec3::X * far;
-        sim.entities.animals = vec![Animal::at(Kind::Moose, at)];
+        sim.entities.animals = vec![Animal::at(Kind::Moose, at)].into();
         sim
     }
 
     fn hit(sim: &mut Sim) {
-        sim.harm(Victim::Animal(0), Harm::weapon(5.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::NEG_X));
+        sim.harm(
+            Who::Animal(sim.entities.animals[0].id),
+            Harm::weapon(5.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::NEG_X),
+        );
     }
 
     fn bitten_by(sim: &mut Sim, kind: Kind, at: Vec3) {
         let mut hunter = Animal::at(kind, sim.entities.animals[0].pos + at);
-        hunter.tag = 77;
-        sim.harm(Victim::Animal(0), Harm::bite(Biter::of(&hunter, 5.0), Vec3::ZERO));
+        hunter.id = 77;
+        sim.harm(Who::Animal(sim.entities.animals[0].id), Harm::bite(Biter::of(&hunter, 5.0), Vec3::ZERO));
         sim.entities.animals.push(hunter);
     }
 
     /// Whom it kicks right now, of the player and the animals beside it.
-    fn kicks(sim: &mut Sim) -> Option<Victim> {
+    fn kicks(sim: &mut Sim) -> Option<Who> {
         let mut others: Vec<_> = sim.those_up().map(Creature::player).collect();
-        others.extend(sim.entities.animals.iter().enumerate().skip(1).map(|(i, a)| Creature::animal(i, a)));
+        others.extend(sim.entities.animals.iter().skip(1).map(Creature::animal));
         let (moose, mut turn) = sim.turn_of(0);
         let foe = turn.to_kick(moose, &others)?;
-        turn.kick(moose, &foe).then(|| Victim::of(&foe))
+        turn.kick(moose, &foe).then(|| foe.who)
     }
 
     #[test]
@@ -177,7 +181,7 @@ mod tests {
             sim.entities.animals[0].life.tame = tame;
             assert_eq!(kicks(&mut sim), None, "nobody hurt it");
             hit(&mut sim);
-            assert_eq!(kicks(&mut sim), Some(Victim::Player(sim.entities.me.id)));
+            assert_eq!(kicks(&mut sim), Some(Who::Player(sim.entities.me.id)));
             assert!(sim.entities.animals[0].foe.is_none() && sim.entities.animals[0].fear > 0.0, "it runs on");
             assert_eq!(sim.entities.animals[0].life.tame, tame);
         }
@@ -202,7 +206,7 @@ mod tests {
         for (kind, stays) in [(Kind::Wolf, true), (Kind::Bear, false)] {
             let mut sim = beside(30.0);
             bitten_by(&mut sim, kind, Vec3::X * 1.2);
-            assert_eq!(kicks(&mut sim), Some(Victim::Animal(1)), "{kind:?}");
+            assert_eq!(kicks(&mut sim), Some(Who::Animal(sim.entities.animals[1].id)), "{kind:?}");
             assert_eq!(kicks(&mut sim), None, "not twice at once");
             assert_eq!(sim.entities.animals[0].foe.is_some(), stays, "{kind:?}");
             sim.entities.animals[0].until_attack = 0.0;
@@ -234,7 +238,7 @@ mod tests {
             let at = sim.entities.animals[0].pos;
             sim.entities.animals[1].pos = at + Vec3::X * far;
             sim.entities.animals.push(Animal::at(Kind::Wolf, at + Vec3::Z * 1.2));
-            assert_eq!(kicks(&mut sim), Some(Victim::Animal(2)), "{far}");
+            assert_eq!(kicks(&mut sim), Some(Who::Animal(sim.entities.animals[2].id)), "{far}");
         }
     }
 
@@ -246,7 +250,7 @@ mod tests {
         sim.entities.animals.push(Animal::at(Kind::Wolf, at + Vec3::Z * 1.3));
         let wall = (at + Vec3::Z).floor().as_ivec3();
         (0..3).for_each(|y| sim.world.set(wall + glam::IVec3::Y * y, crate::Block::Stone));
-        assert_eq!(kicks(&mut sim), Some(Victim::Animal(1)));
+        assert_eq!(kicks(&mut sim), Some(Who::Animal(sim.entities.animals[1].id)));
     }
 
     #[test]
@@ -282,7 +286,7 @@ mod tests {
         bitten_by(&mut sim, Kind::Wolf, Vec3::X * 1.2);
         sim.entities.animals[1].fear = 1.3;
         let kick = Harm::bite(Biter::of(&sim.entities.animals[0], damage(Strike::Kick, 1.0)), Vec3::ZERO);
-        sim.harm(Victim::Animal(1), kick);
+        sim.harm(Who::Animal(sim.entities.animals[1].id), kick);
         assert_eq!(sim.entities.animals[1].fear, 1.3);
     }
 
@@ -292,7 +296,7 @@ mod tests {
         bitten_by(&mut sim, Kind::Wolf, Vec3::X * 1.2);
         let at = sim.entities.animals[0].pos;
         let burn = Harm::accident(crate::damage::Damage::Pure, 1.0, crate::vitals::BURNED, Some(at));
-        sim.harm(Victim::Animal(0), burn);
+        sim.harm(Who::Animal(sim.entities.animals[0].id), burn);
         assert!(kicks(&mut sim).is_none() && sim.entities.animals[0].fear > 0.0);
     }
 
@@ -314,7 +318,7 @@ mod tests {
         let mut sim = beside(30.0);
         bitten_by(&mut sim, Kind::Wolf, Vec3::X * 1.2);
         let kick = Harm::bite(Biter::of(&sim.entities.animals[0], damage(Strike::Kick, 1.0)), Vec3::ZERO);
-        sim.harm(Victim::Animal(1), kick);
+        sim.harm(Who::Animal(sim.entities.animals[1].id), kick);
         // The other is the moose's own.
         (0..90).for_each(|_| sim.tick(&Input::default()));
         let [moose, wolf] = &sim.entities.animals[..] else { panic!() };

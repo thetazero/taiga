@@ -42,8 +42,8 @@ impl Entities {
 
     /// Take out those that doze.
     fn put_aside(&mut self) {
-        let awake = self.animals.split_off(self.animals.partition_point(|a| a.dozes));
-        self.aside = std::mem::replace(&mut self.animals, awake);
+        self.aside = self.animals.split_off(self.animals.partition_point(|a| a.dozes));
+        self.animals.swap_all(&mut self.aside);
     }
 
     /// Whether some are missing in `animals` right now.
@@ -76,8 +76,8 @@ impl Sim {
     pub(crate) fn bring_back(&mut self) {
         let Entities { animals, aside, .. } = &mut self.entities;
         if !aside.is_empty() {
-            aside.append(animals);
-            std::mem::swap(animals, aside);
+            animals.swap_all(aside);
+            animals.extend(aside.drain(..));
         }
     }
 }
@@ -134,12 +134,12 @@ mod tests {
         }
         let mut dozed = Vec::new();
         for _ in 0..TICK_RATE as u32 {
-            let before: Vec<_> = sim.entities.animals.iter().filter(|a| a.dozes).map(|a| (a.tag, a.pos)).collect();
+            let before: Vec<_> = sim.entities.animals.iter().filter(|a| a.dozes).map(|a| (a.id, a.pos)).collect();
             sim.heal();
             sim.pass();
             assert!(sim.all_sleep() && sim.entities.animals.len() == 2 && !sim.entities.are_aside());
             for (tag, pos) in &before {
-                assert!(sim.entities.animals.iter().any(|a| a.tag == *tag && a.pos == *pos));
+                assert!(sim.entities.animals.iter().any(|a| a.id == *tag && a.pos == *pos));
             }
             dozed.push(before.len());
         }

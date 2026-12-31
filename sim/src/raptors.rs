@@ -65,18 +65,18 @@ impl World {
 
 impl Turn<'_> {
     /// The nearest prey that a bird of prey notices and gets straight at, unless a player is close to it.
-    fn quarry(&self, bird: &mut Animal, prey: &[Creature]) -> Option<(usize, Point)> {
+    fn quarry(&self, bird: &mut Animal, prey: &[Creature]) -> Option<(u32, Point)> {
         let from = bird.middle();
         let players = self.entities.me.positions_up();
         let is_shunned = |at: Point| players.iter().any(|p| p.distance(at) <= SHUNS_PLAYER);
         let game: Vec<_> = prey.iter().filter(|p| bird.has_room_for(p) && !is_shunned(p.seen_at)).collect();
         // Or it would wait for what's behind a wall or under the ground.
         let nearest = bird.picks(game.into_iter(), HUNTS, |p| self.world.is_open(from, p.seen_at, (0.0, 0.0)))?;
-        Some((nearest.index?, nearest.seen_at))
+        Some((nearest.who.as_animal()?, nearest.seen_at))
     }
 
     /// Returns which prey it struck, if it did.
-    pub(crate) fn tick_raptor(&mut self, bird: &mut Animal, feared: &[Creature], prey: &[Creature]) -> Option<usize> {
+    pub(crate) fn tick_raptor(&mut self, bird: &mut Animal, feared: &[Creature], prey: &[Creature]) -> Option<u32> {
         bird.until_meal -= bird.since_it_decided();
         // The young are fed by their mother.
         let hungry = bird.would_hunt(self.time) && !bird.is_young();

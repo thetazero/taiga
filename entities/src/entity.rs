@@ -8,6 +8,8 @@ use taiga_matter::Point;
 /// See `is_entity`.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Entity {
+    /// What others know it by, once it isn't 0: see `List`.
+    pub id: u32,
     /// The middle of its bottom.
     pub pos: Point,
     /// Where it was a tick ago, for drawing in between.
@@ -31,7 +33,7 @@ impl Entity {
     /// One that stands still, and can't be hurt.
     pub fn at(pos: impl Into<Point>) -> Self {
         let pos = pos.into();
-        Self { pos, previous_pos: pos, velocity: Vec3::ZERO, yaw: 0.0, on_ground: false, health: f32::INFINITY }
+        Self { id: 0, pos, previous_pos: pos, velocity: Vec3::ZERO, yaw: 0.0, on_ground: false, health: f32::INFINITY }
     }
 
     pub fn is_dead(&self) -> bool {

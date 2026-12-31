@@ -848,7 +848,7 @@ fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
         };
         let ways = (0..16).map(|i| glam::Vec2::from_angle(i as f32 * std::f32::consts::TAU / 16.0));
         let eye = ways.map(|way| at + glam::Vec3::new(way.x * 1.5, 0.9, way.y * 1.5)).find(sees)?;
-        let birds = sim.entities.animals.iter().filter(|a| a.in_nest && a.pos.distance(at) < 1.0).count();
+        let birds = sim.entities.animals.near(at.into(), 1.0).filter(|a| a.in_nest).count();
         Some(((birds, eggs), eye, (at - eye).normalize()))
     });
     views.max_by_key(|v| v.0).map(|v| (v.1, v.2))

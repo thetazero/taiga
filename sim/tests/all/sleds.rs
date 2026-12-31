@@ -244,7 +244,7 @@ fn loaded_ones_sink_and_come_up_when_emptied() {
     let just_crates = std::array::from_fn(|i| (i < 4).then(Loaded::default));
     let one_full = std::array::from_fn(|i| full[0].clone().filter(|_| i == 0));
     sim.entities.sleds =
-        vec![sled(-6.5, Default::default()), sled(-2.5, just_crates), sled(2.5, one_full), sled(6.5, full)];
+        vec![sled(-6.5, Default::default()), sled(-2.5, just_crates), sled(2.5, one_full), sled(6.5, full)].into();
     walk(&mut sim, Vec2::ZERO, 6.0);
     let depth = |sim: &Sim, i: usize| middle.y as f32 - sim.entities.sleds[i].pos.y;
     for i in 0..4 {
@@ -260,7 +260,7 @@ fn loaded_ones_sink_and_come_up_when_emptied() {
 fn harness(sim: &mut Sim) {
     let mut deer = Animal::at(Kind::Deer, sim.entities.sleds[0].pos + Vec3::X * 2.0);
     (deer.life.tame, deer.food) = (true, 1.0);
-    sim.entities.animals = vec![deer];
+    sim.entities.animals = vec![deer].into();
     sim.entities.me.inventory.add(Item::Stick, 1);
     hold_slot(sim, Some(Item::Stick));
     press_deer(sim);

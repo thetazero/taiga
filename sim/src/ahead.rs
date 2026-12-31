@@ -2,7 +2,7 @@
 //! arrows that fly, whom they hit, and how that sounds. It's gone once the server tells of the same.
 
 use crate::blows::{Blow, What};
-use crate::damage::Victim;
+use crate::senses::Who;
 use crate::{Drop, Noise, Sim, Sound, TICK, shields};
 use glam::Vec3;
 
@@ -12,9 +12,9 @@ const SOUNDS: f32 = 1.5;
 /// How far from where it was heard the server may have a sound, in blocks: whoever made it may have moved.
 const ASIDE: f32 = 6.0;
 
-/// An animal that was hit, by its tag.
+/// An animal that was hit, by its `id`.
 struct Struck {
-    tag: u32,
+    id: u32,
     since: f32,
 }
 
@@ -53,14 +53,14 @@ impl Ahead {
     }
 
     /// Someone was hit, by what flew this way if it did. Returns how that sounds.
-    fn strike(&mut self, sim: &Sim, victim: Victim, flew: Option<Vec3>) -> Option<Noise> {
+    fn strike(&mut self, sim: &Sim, victim: Who, flew: Option<Vec3>) -> Option<Noise> {
         let at = match victim {
-            Victim::Animal(i) => {
-                let animal = &sim.entities.animals[i];
-                self.struck.push(Struck { tag: animal.tag(), since: 0.0 });
+            Who::Animal(id) => {
+                let animal = sim.entities.animals.by_id(id)?;
+                self.struck.push(Struck { id: animal.id, since: 0.0 });
                 animal.middle()
             }
-            Victim::Player(id) => {
+            Who::Player(id) => {
                 let who = sim.someone(id)?;
                 let feet = who.player.pos;
                 let from = flew.map_or_else(|| sim.entities.me.player.pos - feet, |way| -way);
@@ -111,7 +111,7 @@ impl Ahead {
         }
         sim.noises.extend(mine);
         for struck in &self.struck {
-            let is_it = |a: &&mut crate::Animal| a.tag() == struck.tag && struck.tag != 0;
+            let is_it = |a: &&mut crate::Animal| a.id == struck.id && struck.id != 0;
             // As the server has it, it would have been later, and it would flash again.
             sim.entities.animals.iter_mut().filter(is_it).for_each(|a| a.since_hit = struck.since);
         }
@@ -160,7 +160,7 @@ mod tests {
             sim.join(hitter);
             sim.as_player(hitter, |sim| {
                 sim.entities.me.player.pos = sim.someone(who).expect("they're here").player.pos + Vec3::X;
-                Ahead::default().strike(sim, Victim::Player(who), None).map(|noise| noise.sound)
+                Ahead::default().strike(sim, Who::Player(who), None).map(|noise| noise.sound)
             })
             .flatten()
         };

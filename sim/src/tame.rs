@@ -507,7 +507,7 @@ impl Setting {
 mod tests {
     use super::*;
     use crate::birds::Alarm;
-    use crate::damage::{Harm, Victim};
+    use crate::damage::Harm;
     use crate::ecology::Newborn;
     use crate::food::{Batch, Stored};
     use crate::made;
@@ -545,7 +545,7 @@ mod tests {
                     }
                 }
             }
-            sim.entities.animals = vec![wolf, sheep];
+            sim.entities.animals = vec![wolf, sheep].into();
             let eats = !bites && food < GOES_BACK;
             for _ in 0..if eats { 60 * TICK_RATE as u32 } else { 30 } {
                 sim.tick_animals();
@@ -569,7 +569,7 @@ mod tests {
             (wolf.life.tame, wolf.food) = (true, 0.1);
             let mut sheep = Animal::at(Kind::Sheep, wolf.pos + Vec3::Z * 5.0);
             sheep.life.tame = tame;
-            sim.entities.animals = vec![wolf, sheep];
+            sim.entities.animals = vec![wolf, sheep].into();
             for _ in 0..30 {
                 sim.tick_animals();
                 sim.ticks += 1;
@@ -639,7 +639,7 @@ mod tests {
             sim.animals.spawning = false;
             sim.time = 2.0 * crate::DAY;
             (animal.asleep, animal.on_ground) = (true, true);
-            sim.entities.animals = vec![animal];
+            sim.entities.animals = vec![animal].into();
             sim.entities.me.inventory.add(Item::Fiber, 60);
             for tick in 0..TICK_RATE as u32 {
                 let food = sim.entities.animals[0].food;
@@ -658,7 +658,7 @@ mod tests {
     fn one_that_is_fed_leaves_its_herd() {
         let (mut sim, mut deer) = with(Kind::Deer, 0.5);
         (deer.life.tame, deer.herd) = (false, Some(3));
-        sim.entities.animals = vec![deer.clone(), deer];
+        sim.entities.animals = vec![deer.clone(), deer].into();
         sim.entities.me.inventory.add(Item::Fiber, 60);
         (0..60).for_each(|_| sim.feed(0, Item::Fiber, true));
         let [fed, wild] = &mut sim.entities.animals[..] else { panic!("there are two") };
@@ -671,7 +671,7 @@ mod tests {
         // So does the tame one.
         let mut wolf = Animal::at(Kind::Wolf, fed.pos + Vec3::X * 3.0);
         wolf.velocity = Vec3::X * 5.0;
-        assert!(fed.hears_any(&[Creature::animal(2, &wolf)]).is_some());
+        assert!(fed.hears_any(&[Creature::animal(&wolf)]).is_some());
     }
 
     #[test]
@@ -695,8 +695,11 @@ mod tests {
         sim.entities.sleds.push(crate::Sled::at(moose.pos, 0.0));
         sim.entities.sleds[0].ropes = vec![Puller::Animal(1)];
         let (life, health) = (moose.life, moose.health);
-        sim.entities.animals = vec![moose];
-        sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X));
+        sim.entities.animals = vec![moose].into();
+        sim.harm(
+            Who::Animal(sim.entities.animals[0].id),
+            Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X),
+        );
         sim.tick_sleds();
         let moose = &sim.entities.animals[0];
         assert!(moose.health < health && moose.fear > 0.0);
@@ -708,8 +711,11 @@ mod tests {
         let (mut sim, mut wolf) = with(Kind::Wolf, 0.9);
         sim.animals.spawning = false;
         wolf.pos += Vec3::X * 1.5;
-        sim.entities.animals = vec![wolf];
-        sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X));
+        sim.entities.animals = vec![wolf].into();
+        sim.harm(
+            Who::Animal(sim.entities.animals[0].id),
+            Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X),
+        );
         let health = sim.entities.me.player.health;
         for _ in 0..2 * TICK_RATE as u32 {
             sim.tick_animals();
@@ -777,7 +783,7 @@ mod tests {
     fn it_belongs_to_who_tamed_it_whoever_feeds_it_then() {
         let (mut sim, mut deer) = with(Kind::Deer, 0.5);
         deer.life.tame = false;
-        sim.entities.animals = vec![deer];
+        sim.entities.animals = vec![deer].into();
         sim.entities.me.inventory.add(Item::Fiber, 60);
         sim.entities.me.id = PlayerId(4);
         while !sim.entities.animals[0].life.tame {
@@ -850,7 +856,7 @@ mod tests {
         goose.pos.x += 5.0;
         let life = Life { age: 0.0, id: 0, mother: goose.life.id, ..goose.life };
         let chick = Newborn { kind: goose.kind, pos: goose.pos.xz(), life, bed: None };
-        sim.entities.animals = vec![goose];
+        sim.entities.animals = vec![goose].into();
         sim.bear(&chick);
         let chick = &sim.entities.animals[1];
         assert!(chick.life.tame && chick.is_chick() && chick.pos.floor().as_ivec3() == p, "{}", chick.pos);
@@ -872,7 +878,7 @@ mod tests {
     fn a_hare_leaves_its_burrow_for_good_once_it_is_tamed() {
         let (mut sim, mut hare) = with(Kind::Hare, 0.5);
         (hare.life.tame, hare.home) = (false, Some(hare.pos.floor().as_ivec3()));
-        sim.entities.animals = vec![hare];
+        sim.entities.animals = vec![hare].into();
         sim.entities.me.inventory.add(Item::Fiber, 60);
         (0..60).for_each(|_| sim.feed(0, Item::Fiber, true));
         let hare = &sim.entities.animals[0];
@@ -955,7 +961,7 @@ mod tests {
         sim.world.stream(&[here]);
         goose.pos += Vec3::X * 100.0;
         assert!(!sim.is_home_loaded(&goose));
-        sim.entities.animals = vec![goose.clone()];
+        sim.entities.animals = vec![goose.clone()].into();
         sim.keep_loaded();
         for _ in 0..1000 {
             sim.world.stream(&[here]);

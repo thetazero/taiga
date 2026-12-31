@@ -278,7 +278,7 @@ impl Turn<'_> {
     }
 
     /// It grazes on fungi, and minds nobody until it's hurt. Returns which animal it bit, if it did.
-    pub(crate) fn tick_beetle(&mut self, beetle: &mut Animal, others: &[Creature]) -> Option<usize> {
+    pub(crate) fn tick_beetle(&mut self, beetle: &mut Animal, others: &[Creature]) -> Option<u32> {
         beetle.fear -= TICK;
         let foe = self.watch_foe(beetle, others);
         if beetle.foe.is_some() {
@@ -299,7 +299,7 @@ impl Turn<'_> {
         salamander: &mut Animal,
         threats: &[Creature],
         prey: &[Creature],
-    ) -> Option<usize> {
+    ) -> Option<u32> {
         salamander.until_attack -= TICK;
         let is_calm = salamander.fear <= 0.0 && salamander.hears_any(threats).is_none();
         if is_calm && !salamander.is_young() && salamander.would_hunt(self.time) {
@@ -360,7 +360,8 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::body::cells_between;
-    use crate::damage::{Harm, Victim};
+    use crate::damage::Harm;
+    use crate::senses::Who;
     use crate::{DAY, Input, made};
 
     /// An empty hall in stone, 4 high, with the player in one corner of it. Returns the middle of its floor.
@@ -461,7 +462,7 @@ mod tests {
     fn for_each(sim: &mut Sim, at: Point, check: impl Fn(&mut Sim, Kind)) {
         let time = sim.time;
         for kind in Kind::IN_CAVES {
-            (sim.entities.animals, sim.time) = (vec![Animal::at(kind, at)], time);
+            (sim.entities.animals, sim.time) = ([Animal::at(kind, at)].into(), time);
             check(sim, kind);
         }
     }
@@ -493,7 +494,7 @@ mod tests {
         let mut young = Animal::at(Kind::Beetle, outside);
         young.life = crate::young::Life { age: 0.1, ..Default::default() };
         assert!(young.is_young());
-        (sim.entities.animals, sim.time) = (vec![young], 0.5 * DAY);
+        (sim.entities.animals, sim.time) = ([young].into(), 0.5 * DAY);
         assert!(alone(&mut sim, 60.0, |sim| sim.world.is_in_a_hole(cell_of(&sim.entities.animals[0]))));
     }
 
@@ -533,7 +534,10 @@ mod tests {
         assert!(
             !until(&mut sim, 5.0, |sim| sim.entities.me.player.health < 100.0 || sim.entities.animals[0].foe.is_some())
         );
-        sim.harm(Victim::Animal(0), Harm::weapon(5.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X));
+        sim.harm(
+            Who::Animal(sim.entities.animals[0].id),
+            Harm::weapon(5.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X),
+        );
         assert!(until(&mut sim, 10.0, |sim| sim.entities.me.player.health < 100.0));
     }
 

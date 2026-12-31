@@ -57,7 +57,7 @@ impl Grip {
 pub struct Kill {
     pub grip: Grip,
     /// Which animal it is.
-    pub(crate) tag: u32,
+    pub(crate) id: u32,
     /// Where its middle is.
     pub(crate) at: Point,
     /// For how many seconds it has been after it, or ate.
@@ -66,12 +66,12 @@ pub struct Kill {
 
 impl Kill {
     pub(crate) fn of(prey: &Animal) -> Self {
-        Self { grip: Grip::Lies, tag: prey.tag, at: prey.middle(), time: 0.0 }
+        Self { grip: Grip::Lies, id: prey.id, at: prey.middle(), time: 0.0 }
     }
 
     /// As it's told to clients: only what's seen.
     pub fn seen(grip: Grip) -> Self {
-        Self { grip, tag: 0, at: Point::from(Vec3::ZERO), time: 0.0 }
+        Self { grip, id: 0, at: Point::from(Vec3::ZERO), time: 0.0 }
     }
 
     fn now(&mut self, grip: Grip) {
@@ -152,7 +152,7 @@ impl Setting {
     pub(crate) fn tend_kills(&mut self, all: &mut [Animal]) {
         for i in 0..all.len() {
             let Some(mut kill) = all[i].kill else { continue };
-            let carcass = all.iter().position(|a| a.tag == kill.tag && a.is_dead() && !a.eaten);
+            let carcass = all.iter().position(|a| a.id == kill.id && a.is_dead() && !a.eaten);
             let Some(j) = carcass.filter(|_| !all[i].is_dead()) else {
                 // Someone else took it, or it's dead itself.
                 all[i].kill = None;
@@ -233,9 +233,9 @@ mod tests {
         crate::made::settle(&mut sim);
         let home = sim.entities.me.player.pos;
         let mut dragon = Animal::at(Kind::IceDragon, home);
-        (dragon.life, dragon.food, dragon.tag) = (Life::aged(100.0), 0.5, 1);
+        (dragon.life, dragon.food, dragon.id) = (Life::aged(100.0), 0.5, 1);
         let mut deer = Animal::at(Kind::Deer, home + Vec3::X * 20.0);
-        (deer.health, deer.tag) = (0.0, 2);
+        (deer.health, deer.id) = (0.0, 2);
         dragon.kill = Some(Kill::of(&deer));
         let lair = Lair { at: home.floor().as_ivec3(), age: 0.0 };
         let mut all = [dragon, deer];
@@ -265,11 +265,11 @@ mod tests {
     fn its_young_get_some() {
         let mut sim = Sim::empty(World::new(1, 2), Player::at(Vec3::ZERO));
         let mut mother = Animal::at(Kind::IceDragon, Vec3::ZERO);
-        (mother.life, mother.food, mother.tag) = (Life { id: 1, ..Life::aged(50.0) }, 0.9, 1);
+        (mother.life, mother.food, mother.id) = (Life { id: 1, ..Life::aged(50.0) }, 0.9, 1);
         let mut young = Animal::at(Kind::IceDragon, Vec3::X * 5.0);
-        (young.life, young.food, young.tag) = (Life { age: 1.0, mother: 1, ..Life::default() }, 0.3, 2);
+        (young.life, young.food, young.id) = (Life { age: 1.0, mother: 1, ..Life::default() }, 0.3, 2);
         let mut deer = Animal::at(Kind::Deer, Vec3::ZERO);
-        (deer.health, deer.cut, deer.tag) = (0.0, 0.9999, 3);
+        (deer.health, deer.cut, deer.id) = (0.0, 0.9999, 3);
         mother.kill = Some(Kill { grip: Grip::Eaten, ..Kill::of(&deer) });
         let mut all = [mother, young, deer];
         sim.tend_kills(&mut all);

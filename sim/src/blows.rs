@@ -1,11 +1,11 @@
 //! How players hit, throw and shoot. A player's own computer moves their arm and says what they do with it, or it would all
 //! come late, and miss. The server does the same as soon as it hears of it, to what they saw then: see `hindsight`.
 
-use crate::damage::Victim;
 use crate::hands::HIT_INTERVAL;
 use crate::item::Item;
 use crate::limits::Doing;
 use crate::players::Motion;
+use crate::senses::Who;
 use crate::shields::Guard;
 use crate::{Input, Sim, TICK, hindsight};
 use serde::{Deserialize, Serialize};
@@ -139,7 +139,7 @@ pub(crate) struct Moved {
     /// Whether to dig, or hit.
     pub digs: bool,
     /// Who's in reach of that.
-    pub victim: Option<Victim>,
+    pub victim: Option<Who>,
     pub blow: Option<Blow>,
 }
 
@@ -276,9 +276,9 @@ mod tests {
             sim.entities.me.inventory = crate::Inventory::default();
             sim.entities.me.inventory.add(Item::Spear, 1);
             let mut deer = Animal::at(Kind::Deer, sim.entities.me.player.pos + glam::Vec3::X * 2.0);
-            deer.tag = 7;
+            deer.id = 7;
             sim.entities.me.player.look_at(deer.middle());
-            sim.entities.animals = vec![deer];
+            sim.entities.animals = vec![deer].into();
             let blow =
                 Blow { what: What::Strike, yaw: sim.entities.me.player.yaw, pitch: sim.entities.me.player.pitch };
             let (went, moves) = (Motion::of(&sim.entities.me.player), sim.entities.me.moves);

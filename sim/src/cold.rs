@@ -111,7 +111,7 @@ impl Animal {
 impl Setting {
     /// An animal near players gets weaker where it's too cold for it.
     pub(crate) fn chill_animal(&self, animal: &mut Animal) {
-        let is_due = self.ticks.wrapping_add(animal.tag).is_multiple_of(TICK_RATE as u32);
+        let is_due = self.ticks.wrapping_add(animal.id).is_multiple_of(TICK_RATE as u32);
         // What isn't loaded yet may be a warm room.
         if !is_due || animal.is_dead() || !self.is_home_loaded(animal) {
             return;

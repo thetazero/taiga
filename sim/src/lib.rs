@@ -218,6 +218,7 @@ pub use taiga_chunks::{
 pub(crate) use taiga_chunks::{by_chunk, terrain, wire};
 
 // How everything that moves bumps into blocks.
+pub use taiga_entities::List;
 pub(crate) use taiga_entities::{Apart, body, falling};
 pub use taiga_entities::{Entity, is_entity};
 pub(crate) use turn::Turn;
@@ -808,7 +809,7 @@ impl Sim {
         let animals = self.entities.animals.iter().filter(|a| a.health > 0.0).map(move |a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = burrows.contains(&pos);
-            let is_turn = a.tag.wrapping_add(self.ticks / Job::Heat.ticks()).is_multiple_of(ROOM_TURNS);
+            let is_turn = a.id.wrapping_add(self.ticks / Job::Heat.ticks()).is_multiple_of(ROOM_TURNS);
             Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow, waits: !is_turn }
         });
         let colds = self.entities.animals.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));

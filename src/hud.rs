@@ -67,7 +67,7 @@ impl Naming {
     /// Of the animal that's looked at, if the button would name it. It starts with what that's called now.
     pub fn of(sim: &Sim) -> Option<Self> {
         let tag = sim.to_name()?;
-        let animal = sim.entities.animals.iter().find(|a| a.tag() == tag)?;
+        let animal = sim.entities.animals.iter().find(|a| a.id == tag)?;
         Some(Self { animal: tag, name: sim.name_of(animal).unwrap_or_default().into() })
     }
 

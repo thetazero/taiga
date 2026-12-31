@@ -77,9 +77,8 @@ impl Sim {
 
     /// What someone rides, as those who hunt them see it.
     pub(crate) fn mount_seen(&self, who: PlayerId) -> Option<Mount> {
-        let index = self.mount_of(who)?;
-        let animal = &self.entities.animals[index];
-        Some(Mount { index, pos: animal.pos, middle: animal.middle() })
+        let animal = &self.entities.animals[self.mount_of(who)?];
+        Some(Mount { id: animal.id, pos: animal.pos, middle: animal.middle() })
     }
 
     /// Whether someone rides an animal.
@@ -240,7 +239,7 @@ impl Turn<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::damage::{Damage, Harm, Victim};
+    use crate::damage::{Damage, Harm};
     use crate::made;
     use crate::player::RUN_SPEED;
     use crate::senses::Who;
@@ -254,7 +253,7 @@ mod tests {
         let mut sim = made::sim(1, 3);
         let mut moose = Animal::at(Kind::Moose, sim.entities.me.player.pos + Vec3::NEG_Z * 2.0);
         (moose.life.tame, moose.life.id, moose.food) = (true, 77, 1.0);
-        sim.entities.animals = vec![moose];
+        sim.entities.animals = vec![moose].into();
         sim.entities.me.player.look_at(sim.entities.animals[0].middle());
         sim
     }
@@ -502,7 +501,10 @@ mod tests {
         let moose = &sim.entities.animals[0];
         assert!(moose.previous_pos.distance(moose.pos) < 0.001 && sim.entities.me.player.rides.is_some());
         // It dies meanwhile.
-        sim.harm(Victim::Animal(0), Harm::accident(Damage::Pure, 1000.0, crate::vitals::FELL, None));
+        sim.harm(
+            Who::Animal(sim.entities.animals[0].id),
+            Harm::accident(Damage::Pure, 1000.0, crate::vitals::FELL, None),
+        );
         (0..3).for_each(|_| sim.tick(&Input::default()));
         assert_eq!((sim.entities.me.player.rides, sim.entities.me.player.seated), (None, false));
     }
@@ -656,7 +658,10 @@ mod tests {
     #[test]
     fn one_that_dies_drops_its_saddle_and_its_rider() {
         let mut sim = riding();
-        sim.harm(Victim::Animal(0), Harm::accident(Damage::Pure, 1000.0, crate::vitals::FELL, None));
+        sim.harm(
+            Who::Animal(sim.entities.animals[0].id),
+            Harm::accident(Damage::Pure, 1000.0, crate::vitals::FELL, None),
+        );
         (0..3).for_each(|_| sim.tick(&Input::default()));
         assert_eq!((sim.entities.me.player.rides, sim.entities.me.player.seated), (None, false));
         assert_eq!(sim.entities.drops.iter().filter(|d| d.item == Item::Saddle).count(), 1);

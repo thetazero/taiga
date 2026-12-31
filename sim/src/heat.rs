@@ -703,8 +703,8 @@ mod tests {
             let (mut sim, middle) = closed();
             let at = |x: i32| crate::Point::from((middle + IVec3::X * x).as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5));
             let mut deer = crate::animals::Animal::at(crate::animals::Kind::Deer, at(0));
-            deer.tag = 7;
-            sim.entities.animals = vec![deer];
+            deer.id = 7;
+            sim.entities.animals = vec![deer].into();
             for i in 0..1200 {
                 sim.ticks += Job::Heat.ticks();
                 let deer = &mut sim.entities.animals[0];

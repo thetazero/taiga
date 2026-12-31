@@ -185,7 +185,7 @@ fn animals_run_from_it_and_do_not_fight_it() {
     // Even those that are hungry.
     for (kind, z) in [(Kind::Deer, -6), (Kind::Wolf, 0), (Kind::Bear, 6)] {
         let (at, walker) = (feet + IVec3::new(-8, 0, z), feet + IVec3::new(-4, 0, z));
-        sim.entities.animals = vec![Animal::at(kind, middle(at)), Animal::at(Kind::FrostWalker, middle(walker))];
+        sim.entities.animals = vec![Animal::at(kind, middle(at)), Animal::at(Kind::FrostWalker, middle(walker))].into();
         sim.entities.animals[0].food = 0.3;
         let far = |sim: &Sim| sim.entities.animals[0].pos.distance(sim.entities.animals[1].pos);
         run(&mut sim, 2.0);
