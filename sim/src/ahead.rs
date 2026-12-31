@@ -22,7 +22,7 @@ struct Struck {
 pub(crate) struct Ahead {
     /// What flies, and the number of the action that it's from.
     flying: Vec<(u64, Drop)>,
-    /// How many of those are in `Sim::drops`, at the end.
+    /// How many of those are in `Entities::drops`, at the end.
     shown: usize,
     struck: Vec<Struck>,
     /// What's to be heard next.

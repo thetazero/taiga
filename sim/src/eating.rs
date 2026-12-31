@@ -43,7 +43,7 @@ impl Mouthful {
 /// Where a piece of food is that rats steal, or that's there for tame animals.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Larder {
-    /// Which of `Sim::drops`.
+    /// Which of `Entities::drops`.
     Lying(usize),
     /// Also a chest on a sled.
     Stored(Holder),
