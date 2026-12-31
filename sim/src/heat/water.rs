@@ -564,6 +564,38 @@ mod tests {
     }
 
     #[test]
+    fn thin_ice_that_a_fence_is_put_into_is_water_again() {
+        let (mut sim, p) = pit();
+        freeze_to(&mut sim, 0.1);
+        flow(&mut sim);
+        let (before, _) = held(&sim, p);
+        [p, p + IVec3::X].iter().for_each(|&p| sim.world.set(p, Block::Fence));
+        flow(&mut sim);
+        let (all, frozen) = held(&sim, p);
+        assert!((all - before).abs() < 0.01 && frozen == 0.0, "{all}, {frozen}");
+    }
+
+    #[test]
+    fn what_a_dragon_freezes_is_out_of_the_water_on_top_or_under_a_dock() {
+        let (mut sim, p) = pit();
+        let (before, _) = held(&sim, p);
+        freeze_to(&mut sim, 0.25);
+        flow(&mut sim);
+        // From under the ice that's there.
+        sim.world.freeze_over(p - IVec3::Y);
+        assert_eq!((sim.world.water_in(p).ice, sim.world.at(p)), (1.25, Some(Block::ThickIce)));
+        flow(&mut sim);
+        assert!((held(&sim, p).0 - before).abs() < 0.01);
+        let (mut sim, p) = pit();
+        sim.world.set(p + IVec3::Y, Block::Planks);
+        sim.world.freeze_over(p);
+        assert_eq!((sim.world.at(p), sim.world.water_in(p).ice), (Some(Block::IceBlock), 0.0));
+        flow(&mut sim);
+        let (after, _) = held(&sim, p - IVec3::Y);
+        assert!((before - after - crate::water::FULL).abs() < 0.1, "{before}, {after}");
+    }
+
+    #[test]
     fn a_pit_is_empty_once_all_of_it_was_mined_as_ice() {
         let (mut sim, p) = pit();
         let (before, _) = held(&sim, p);

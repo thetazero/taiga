@@ -744,7 +744,11 @@ impl World {
                 && self.ice_in(p - IVec3::Y).is_none()
                 && let Some(water) = self.water_at(p)
             {
-                water.ice = 0.0;
+                let was = std::mem::replace(water, Water { ice: 0.0, ..*water });
+                // Otherwise its pool is made again.
+                if after.holds_water() {
+                    self.trade_ice(p, was, 0.0);
+                }
             }
         }
         if poured && !self.flow.near.contains(&ChunkPos::of_block(p.x, p.z)) {
@@ -810,7 +814,7 @@ impl World {
     }
 
     /// Have the water of a cell gone, frozen or not, or it'd come back there.
-    fn take_from_pool(&mut self, p: IVec3) {
+    pub(crate) fn take_from_pool(&mut self, p: IVec3) {
         if self.is_wet_at(p) {
             self.flow.dried.entry(IVec2::new(p.x, p.z)).or_default().push(p.y);
             self.flow.touched.push((p, false));

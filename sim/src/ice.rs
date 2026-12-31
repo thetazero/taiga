@@ -280,8 +280,14 @@ impl World {
         self.show_ice(to, water);
     }
 
-    /// Freeze as much of the water that this is the top of as there is, up to a block.
+    /// Freeze up to a block more of the water in a column, as much as there is. Under something, it's the cell itself that
+    /// freezes.
     pub(crate) fn freeze_over(&mut self, p: IVec3) {
+        let (p, is_open) = self.floats_to(p);
+        if !is_open {
+            self.take_from_pool(p);
+            return self.set(p, Block::IceBlock);
+        }
         let was = self.water_in(p);
         let water = Water { top: 0.0, ice: self.trade_ice(p, was, was.ice + 1.0), ..was };
         self.waters.or_default(ChunkPos::of_block(p.x, p.z)).resize((SIZE * SIZE) as usize, Water::default());
