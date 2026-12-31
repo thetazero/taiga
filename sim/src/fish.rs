@@ -4,7 +4,6 @@
 use crate::animals::{Animal, GoesOn, Kind, PREY_REACH, is_clear};
 use crate::body::{cells_between, columns_between};
 use crate::ecology::would_hunt;
-use crate::falling::GRAVITY;
 use crate::heading::{self, ahead};
 use crate::noise::Random;
 use crate::paths::Aim;
@@ -253,7 +252,7 @@ impl Animal {
             self.entity.velocity += (wanted - self.entity.velocity) * eases(12.0);
         } else {
             self.airborne += TICK;
-            self.velocity.y -= GRAVITY * TICK;
+            self.fall(TICK, 50.0);
         }
         let mut blocked = false;
         for axis in [1, 0, 2] {
