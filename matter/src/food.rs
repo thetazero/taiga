@@ -494,8 +494,7 @@ impl Stored {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Berry;
-    use crate::{Meat, Piece};
+    use crate::{Berry, Meat, Piece};
 
     /// On a rack under a roof, where it freezes.
     const HUNG: Around =
