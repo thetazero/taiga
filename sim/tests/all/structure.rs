@@ -5,8 +5,8 @@ use taiga_sim::{Animal, Block, FallingBlock, Input, Item, Point, Sim};
 
 fn run(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
-        sim.vitals.warmth = 100.0;
-        sim.vitals.food = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
+        sim.entities.me.vitals.food = 100.0;
         sim.tick(&Input::default());
     }
 }
@@ -15,13 +15,13 @@ fn run(sim: &mut Sim, seconds: u32) {
 fn flat(ground: Block) -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
-    let middle = sim.player.pos.floor().as_ivec3();
+    let middle = sim.entities.me.player.pos.floor().as_ivec3();
     // Whole ones, rather than leave halves at the edge.
     sim.clear_trees(middle.x, middle.z, 30);
     common::level(&mut sim, middle, 24, -12..30, ground);
     settle(&mut sim);
     // Out of the way.
-    sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(20.5, 0.1, 20.5));
+    sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::new(20.5, 0.1, 20.5));
     run(&mut sim, 2);
     (sim, middle)
 }
@@ -122,23 +122,23 @@ fn what_nothing_holds_falls_at_once() {
 #[test]
 fn falling_blocks_hurt() {
     let (mut sim, middle) = flat(Block::Dirt);
-    sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
+    sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
     run(&mut sim, 1);
     sim.world.set(middle + IVec3::Y * 8, Block::Stone);
     run(&mut sim, 3);
-    assert!((90.0..99.0).contains(&sim.player.health), "once: {}", sim.player.health);
-    assert!(!sim.player.is_stuck(&sim.world));
-    sim.player.health = 1.0;
+    assert!((90.0..99.0).contains(&sim.entities.me.player.health), "once: {}", sim.entities.me.player.health);
+    assert!(!sim.entities.me.player.is_stuck(&sim.world));
+    sim.entities.me.player.health = 1.0;
     sim.world.set(middle + IVec3::Y * 8, Block::Stone);
     run(&mut sim, 3);
-    assert_eq!(sim.death, Some("You were crushed."));
+    assert_eq!(sim.entities.me.death, Some("You were crushed."));
 }
 
 #[test]
 fn trees_fall_when_dug_out() {
     let mut sim = common::new(4);
     settle(&mut sim);
-    let near = sim.player.pos.floor().as_ivec3();
+    let near = sim.entities.me.player.pos.floor().as_ivec3();
     let mut trunks = (-40..40).flat_map(|x| (-40..40).map(move |z| (x, z))).filter_map(|(x, z)| {
         let p = (near.y - 8..near.y + 8).map(|y| IVec3::new(near.x + x, y, near.z + z));
         p.into_iter().find(|&p| {
@@ -165,10 +165,10 @@ fn trees_fall_when_dug_out() {
 fn what_is_about_to_be_placed_is_what_is_placed() {
     for block in [Block::Planks, Block::Stairs, Block::Door, Block::Bed] {
         let (mut sim, middle) = flat(Block::Dirt);
-        sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
-        sim.player.pitch = -0.7;
-        sim.inventory = Default::default();
-        sim.inventory.add(Item::Block(block), 1);
+        sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
+        sim.entities.me.player.pitch = -0.7;
+        sim.entities.me.inventory = Default::default();
+        sim.entities.me.inventory.add(Item::Block(block), 1);
         let placing = sim.placing();
         assert!(!placing.is_empty(), "{block:?}");
         sim.tick(&Input { use_held: true, ..Default::default() });
@@ -229,7 +229,7 @@ fn falling_blocks_hurt_animals() {
 fn animals_do_not_blame_the_player_for_what_falls_on_them() {
     for kind in [Kind::Bear, Kind::Wolf] {
         let (mut sim, middle) = flat(Block::Dirt);
-        sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.1, 18.5));
+        sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.1, 18.5));
         sim.animals.all.push(Animal::at(kind, middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
         sim.animals.all[0].food = 1.0;
         let walls = [(-1, 0), (1, 0), (0, -1), (0, 1)].map(|(x, z)| middle + IVec3::new(x, 0, z));
@@ -246,6 +246,6 @@ fn animals_do_not_blame_the_player_for_what_falls_on_them() {
         // Now it could get at them.
         walls.iter().for_each(|&p| sim.world.set(p, Block::Air));
         run(&mut sim, 15);
-        assert_eq!(sim.player.health, 100.0, "{kind:?}");
+        assert_eq!(sim.entities.me.player.health, 100.0, "{kind:?}");
     }
 }

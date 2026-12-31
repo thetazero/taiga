@@ -5,7 +5,7 @@ use crate::food::Batch;
 use crate::item::Item;
 use crate::noise::hash01;
 use crate::player::HEIGHT;
-use crate::players::PlayerId;
+use crate::players::{Person, PlayerId};
 use crate::water::FULL;
 use crate::{Block, Entity, ON_CURSOR, Player, Point, Sim, TICK, World, is_entity};
 use glam::{IVec3, Vec3};
@@ -214,9 +214,9 @@ impl Sim {
 
     /// Drop all that the player carries where they are.
     pub(crate) fn drop_inventory(&mut self) {
-        let mut carried = std::mem::take(&mut self.inventory);
+        let mut carried = std::mem::take(&mut self.entities.me.inventory);
         carried.douse_torches();
-        let from = self.player.pos + Vec3::Y * 0.5;
+        let from = self.entities.me.player.pos + Vec3::Y * 0.5;
         for (item, batch) in carried.take_spilled() {
             self.drop_item(item, batch, from);
         }
@@ -237,17 +237,17 @@ impl Sim {
 
     /// Throw one of what's in hand, or all that's in that slot, to where it isn't picked up again right away.
     pub fn throw(&mut self, all: bool) {
-        self.throw_from(self.inventory.selected(), all);
+        self.throw_from(self.entities.me.inventory.selected(), all);
     }
 
     /// The same, from any slot.
     pub fn throw_from(&mut self, slot: usize, all: bool) {
-        if !self.is_up() || self.sleep.is_some() {
+        if !self.is_up() || self.entities.me.sleep.is_some() {
             return;
         }
         let first = self.drops.len();
-        self.drop_slot(slot, if all { u32::MAX } else { 1 }, self.player.eye(1.0) + Vec3::NEG_Y * 0.3);
-        let velocity = self.player.look_direction() * THROWN + Vec3::Y * 2.0;
+        self.drop_slot(slot, if all { u32::MAX } else { 1 }, self.entities.me.player.eye(1.0) + Vec3::NEG_Y * 0.3);
+        let velocity = self.entities.me.player.look_direction() * THROWN + Vec3::Y * 2.0;
         for drop in &mut self.drops[first..] {
             drop.velocity += velocity;
             drop.age = -STAYS;
@@ -257,7 +257,7 @@ impl Sim {
     /// Have as much as that of what's in a slot come out of a point in the world.
     fn drop_slot(&mut self, slot: usize, most: u32, from: impl Into<Point>) {
         let from = from.into();
-        let Some((item, batches, worn)) = self.inventory.take_from(slot, most) else { return };
+        let Some((item, batches, worn)) = self.entities.me.inventory.take_from(slot, most) else { return };
         // It goes out.
         let item = item.put_out();
         for batch in batches {
@@ -267,8 +267,8 @@ impl Sim {
 
     /// Put what the cursor holds back in the inventory, as it's closed. If there's no room, it's dropped.
     pub fn clear_cursor(&mut self) {
-        self.inventory.clear_cursor();
-        self.drop_slot(ON_CURSOR, u32::MAX, self.player.pos + Vec3::Y * 0.5);
+        self.entities.me.inventory.clear_cursor();
+        self.drop_slot(ON_CURSOR, u32::MAX, self.entities.me.player.pos + Vec3::Y * 0.5);
     }
 
     /// Have items come out of a point in the world, of tools and torches that may have been used. Of several, one has.
@@ -295,8 +295,8 @@ impl Sim {
 
     pub(crate) fn tick_drops(&mut self) {
         self.each(|sim| {
-            for (item, batch) in sim.inventory.take_spilled() {
-                sim.drop_item(item, batch, sim.player.pos + Vec3::Y * 0.5);
+            for (item, batch) in sim.entities.me.inventory.take_spilled() {
+                sim.drop_item(item, batch, sim.entities.me.player.pos + Vec3::Y * 0.5);
             }
         });
         self.tick_flying();
@@ -309,7 +309,7 @@ impl Sim {
         self.heap_up();
         self.drops.retain(|drop| drop.age < LASTS);
         self.each_up(|sim| {
-            let (player, inventory) = (&sim.player, &mut sim.inventory);
+            let Person { player, inventory, .. } = &mut *sim.entities.me;
             sim.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));
         });
     }

@@ -83,7 +83,7 @@ pub fn paint(
     if !screen.is_in_world() {
         return ui.out;
     }
-    let eye = sim.player.eye(1.0);
+    let eye = sim.entities.me.player.eye(1.0);
     if debug.chunks {
         for (ends, color) in borders(eye.raw()) {
             hud::edge(&mut ui, ends[0], ends[1], color, view_proj);
@@ -109,7 +109,7 @@ pub fn paint(
 }
 
 fn lines(sim: &Sim, debug: Debug, card: &str) -> [String; 6] {
-    let player = &sim.player;
+    let player = &sim.entities.me.player;
     let at = player.pos.raw();
     let looked_at = sim.looked_at(LOOKS).and_then(|p| Some((p, sim.world.at(p)?)));
     [

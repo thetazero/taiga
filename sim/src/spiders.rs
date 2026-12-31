@@ -601,7 +601,7 @@ mod tests {
         sim.animals.spawning = false;
         (sim.collapses, sim.flows) = (false, false);
         made::settle(&mut sim);
-        let middle = sim.player.pos.floor().as_ivec3().with_y(20);
+        let middle = sim.entities.me.player.pos.floor().as_ivec3().with_y(20);
         for p in cells_between(middle - reach - 3, middle + reach + 3) {
             let off = p - middle;
             let is_open = off.x.abs() <= reach && off.z.abs() <= reach && (0..5).contains(&off.y);
@@ -613,7 +613,7 @@ mod tests {
     /// Whether a spider on the floor, this well fed, eats something that's 4 blocks away within some seconds.
     fn eats(kind: Kind, food: f32, web: bool) -> bool {
         let (mut sim, middle) = hollow(5);
-        sim.player.pos = Point::from(middle.as_vec3() + Vec3::Y * 30.0);
+        sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::Y * 30.0);
         let mut spider = put_at(&sim.world, middle, Vec3::Y, Life::default());
         spider.food = food;
         let at = middle + IVec3::X * 4;
@@ -623,7 +623,7 @@ mod tests {
         let prey = Animal::at(kind, at.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
         sim.animals.all = vec![spider, prey];
         (0..15 * 60).any(|_| {
-            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+            (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
             sim.tick(&Input::default());
             let spider = &sim.animals.all[0];
             assert!(!spider.is_roused(), "its own meal roused it");
@@ -681,12 +681,12 @@ mod tests {
     fn webs_hold_whoever_walks_or_jumps() {
         let (mut sim, middle) = hollow(5);
         let goes = |sim: &mut Sim| {
-            sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
-            sim.player.velocity = Vec3::ZERO;
-            let from = sim.player.pos;
+            sim.entities.me.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
+            sim.entities.me.player.velocity = Vec3::ZERO;
+            let from = sim.entities.me.player.pos;
             let input = Input { walk: glam::Vec2::Y, jump: true, ..Default::default() };
-            (0..30).for_each(|_| sim.player.tick(&sim.world, &input));
-            sim.player.pos.distance(from)
+            (0..30).for_each(|_| sim.entities.me.player.tick(&sim.world, &input));
+            sim.entities.me.player.pos.distance(from)
         };
         assert!(goes(&mut sim) > 1.5);
         sim.weave([middle, middle + IVec3::Y]);

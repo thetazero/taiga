@@ -1192,7 +1192,7 @@ mod tests {
             }
         }
         // Not so close to the player that it's spared.
-        sim.player.pos = (middle + IVec3::new(-12, 0, -12)).as_vec3().into();
+        sim.entities.me.player.pos = (middle + IVec3::new(-12, 0, -12)).as_vec3().into();
         let way = sim.world.plan_burrow(Kind::Hare, middle, IVec3::X).unwrap();
         sim.animals.burrows.push(Burrow { residents: 1, ..Burrow::new(Kind::Hare, way.clone()) });
         for p in way.windows(2).flat_map(|w| passage(Kind::Hare, w[0], w[1])) {

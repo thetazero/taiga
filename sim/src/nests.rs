@@ -885,15 +885,15 @@ mod tests {
     fn a_nest_that_is_picked_gives_the_eggs_of_its_bird() {
         let mut sim = made::sim(1, 1);
         sim.world.prepare(0, 0);
-        sim.player.pitch = -1.5;
+        sim.entities.me.player.pitch = -1.5;
         let p = sim.target().unwrap().pos;
         sim.world.set(p, Kind::Eagle.nest_with(3));
         let mut nest = Nest::new(Kind::Eagle, 1, Flat::default());
         nest.place = Some(p);
         sim.animals.ecology.nests = vec![nest];
-        [EggOf::Grouse, EggOf::Eagle].into_iter().for_each(|egg| _ = sim.inventory.add(Item::Egg(egg), 1));
+        [EggOf::Grouse, EggOf::Eagle].into_iter().for_each(|egg| _ = sim.entities.me.inventory.add(Item::Egg(egg), 1));
         sim.pick_block();
-        assert_eq!(sim.inventory.held(), Some(Item::Egg(EggOf::Eagle)));
+        assert_eq!(sim.entities.me.inventory.held(), Some(Item::Egg(EggOf::Eagle)));
     }
 
     #[test]
@@ -973,7 +973,7 @@ mod tests {
     #[test]
     fn eggs_from_older_worlds_without_a_place_are_gone_if_there_is_none_once_all_of_the_land_is_there() {
         let mut sim = made::sim(1, 2);
-        let at = sim.player.pos.xz();
+        let at = sim.entities.me.player.pos.xz();
         let mut dead = Egg::default();
         dead.pass(false, DIES);
         // Nothing is there to hide beside.
@@ -991,7 +991,7 @@ mod tests {
     fn a_nest_whose_place_is_covered_before_it_is_built_moves_if_it_can_or_its_eggs_are_gone() {
         let mut sim = made::sim(1, 2);
         sim.world.caught_up.extend(sim.world.chunks.loaded().copied());
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 3;
+        let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 3;
         sim.world.set(p, Block::of_snow(8));
         let unbuilt = || Nest { eggs: vec![Egg::default()], ..Nest::at(Kind::Grouse, 1, p) };
         let taken = |sim: &Sim| sim.animals.ecology.tally.count(Kind::Grouse, Why::Taken);
@@ -1020,7 +1020,7 @@ mod tests {
     fn only_one_nest_looks_for_a_place_at_a_time_and_two_never_get_the_same() {
         let mut sim = made::sim(1, 2);
         sim.world.caught_up.extend(sim.world.chunks.loaded().copied());
-        let at = sim.player.pos.floor().as_ivec3() + IVec3::X * 4;
+        let at = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 4;
         sim.world.set(at, Block::Shrub);
         let nest = |mother| Nest { eggs: vec![Egg::default()], ..Nest::new(Kind::Grouse, mother, middle(at).xz()) };
         sim.animals.ecology.nests = vec![nest(1), nest(2)];
@@ -1057,7 +1057,7 @@ mod tests {
     #[test]
     fn birds_that_doze_keep_their_eggs_warm_wherever_they_are() {
         let mut sim = made::sim(1, 2);
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 5;
+        let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 5;
         let nest = Nest { place: Some(p), eggs: vec![Egg::default()], ..Nest::new(Kind::Goose, 1, middle(p).xz()) };
         // Too cold without a bird.
         sim.time = 0.0;
@@ -1082,7 +1082,8 @@ mod tests {
         let fits = |x: i32, z: i32| {
             let place = sim.world.nest_site(site, x, z).filter(|_| sim.world.is_snowed(ChunkPos::of_block(x, z)));
             place.map(middle).is_some_and(|p| {
-                others.iter().all(|o| middle(*o).distance(p) > APART) && sim.player.pos.distance(p) > SHUNS_PLAYER
+                others.iter().all(|o| middle(*o).distance(p) > APART)
+                    && sim.entities.me.player.pos.distance(p) > SHUNS_PLAYER
             })
         };
         if site == Site::Treetop {
@@ -1112,7 +1113,7 @@ mod tests {
         }
         sim.animals.all.clear();
         sim.animals.ecology.nests.clear();
-        let (home, far) = (sim.player.pos.xz(), (radius - 2) * SIZE);
+        let (home, far) = (sim.entities.me.player.pos.xz(), (radius - 2) * SIZE);
         let along = || (-far..=far).step_by(10);
         let spots = along().flat_map(|x| along().map(move |z| Vec2::new(x as f32, z as f32)));
         let spots: Vec<Flat> = spots.map(|way| home + way).collect();

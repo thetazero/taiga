@@ -632,7 +632,7 @@ mod tests {
         let mut sim = made::sim(1, 3);
         sim.animals.spawning = false;
         made::settle(&mut sim);
-        let trees = sim.world.climbable(sim.player.pos, 40);
+        let trees = sim.world.climbable(sim.entities.me.player.pos, 40);
         let has_room = |t: &&Tree| t.species.bears_cones() && t.trunk().count() > 7 && sim.world.new_hoard(t).is_some();
         let has_room = |t: &&Tree| has_room(t) && sim.world.way_to_cones(t).is_some();
         let tree = *trees.iter().find(has_room).unwrap();
@@ -763,7 +763,7 @@ mod tests {
         sim.animals.all = vec![squirrel];
         let trunk = paths::center(tree.foot());
         let eats = (0..(60.0 / TICK) as u32).any(|_| {
-            sim.player.pos = trunk + Vec3::X * 40.0;
+            sim.entities.me.player.pos = trunk + Vec3::X * 40.0;
             sim.tick(&Input::default());
             sim.animals.all[0].food > 0.5
         });
@@ -934,7 +934,7 @@ mod tests {
         let mut scolded = false;
         for from in [Vec3::X, Vec3::NEG_X] {
             for _ in 0..(6.0 / TICK) as u32 {
-                (sim.player.pos, sim.player.velocity) = (trunk + from * 4.0, Vec3::ZERO);
+                (sim.entities.me.player.pos, sim.entities.me.player.velocity) = (trunk + from * 4.0, Vec3::ZERO);
                 sim.tick(&walks);
                 scolded |= sim.audible().any(|n| n.sound == Sound::Chatter);
             }
@@ -947,7 +947,7 @@ mod tests {
         // They leave, and it takes a cone down with it.
         let mut carried = false;
         let hoarded = (0..(60.0 / TICK) as u32).any(|_| {
-            sim.player.pos = trunk + Vec3::X * 40.0;
+            sim.entities.me.player.pos = trunk + Vec3::X * 40.0;
             sim.tick(&Input::default());
             carried |= sim.animals.all[0].carries.is_some();
             !sim.world.hoards_near(trunk, |_| true).is_empty()

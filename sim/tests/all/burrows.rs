@@ -25,9 +25,9 @@ fn wait(sim: &mut Sim, seconds: u32) {
 
 /// Add an animal on the ground, where it doesn't hear the player.
 fn add(sim: &mut Sim, kind: Kind) {
-    let (x, z) = (sim.player.pos.x + 14.0, sim.player.pos.z);
+    let (x, z) = (sim.entities.me.player.pos.x + 14.0, sim.entities.me.player.pos.z);
     let y = sim.world.land.ground(x.floor() as i32, z.floor() as i32);
-    sim.animals.all.push(Animal::at(kind, (sim.player.pos + Vec3::X * 14.0).with_y(y as f32 + 1.5)));
+    sim.animals.all.push(Animal::at(kind, (sim.entities.me.player.pos + Vec3::X * 14.0).with_y(y as f32 + 1.5)));
 }
 
 fn burrow(sim: &Sim) -> &Burrow {
@@ -95,11 +95,11 @@ fn a_family_shares_its_burrow() {
 #[test]
 fn empty_burrows_go_away_and_holes_of_the_player_stay() {
     let mut sim = new(NOON);
-    let feet = sim.player.pos.floor().as_ivec3() + IVec3::new(-12, 0, 0);
+    let feet = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(-12, 0, 0);
     let y = sim.world.land.ground(feet.x, feet.z);
     let hole = feet.with_y(y);
     sim.world.set(hole, Block::Air);
-    let near = sim.player.pos + Vec3::X * 14.0;
+    let near = sim.entities.me.player.pos + Vec3::X * 14.0;
     sim.settle(Kind::Hare, near).unwrap();
     let way = burrow(&sim).way.clone();
     for _ in 0..40 {
@@ -148,7 +148,7 @@ fn bears_dig_a_den_only_for_the_winter() {
     sim.animals.all[0].hibernating = false;
     sim.time = NOON;
     // Or it would stay and growl at the player.
-    sim.player.pos.x -= 10.0;
+    sim.entities.me.player.pos.x -= 10.0;
     wait(&mut sim, 60);
     assert!(sim.animals.all[0].pos.y > bed.y as f32 + 0.9, "it's still in there");
 }
@@ -163,7 +163,7 @@ fn stored(at: IVec3, item: Item) -> Crate {
 fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
     for (floor, gets_in) in [(Block::Dirt, true), (Block::Planks, false), (Block::Stone, false)] {
         let mut sim = new(NIGHT);
-        let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
+        let middle = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
         // So far that the rat finds nothing nearer that grows.
         for (x, z) in (-9..=15).flat_map(|x: i32| (-9..=9).map(move |z: i32| (x, z))) {
             // Up to over the trees, or what's left of them falls on the rat.
@@ -204,7 +204,7 @@ fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
         (Item::Hide, 0.45, false),
     ] {
         let mut sim = new(NIGHT);
-        let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
+        let middle = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
         for (x, z) in (-9..=9).flat_map(|x: i32| (-9..=9).map(move |z: i32| (x, z))) {
             // Up to over the trees, or what's left of them falls on the rat.
             for y in -4..40 {
@@ -235,7 +235,7 @@ fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
 fn rats_go_in_by_the_door_rather_than_dig() {
     for has_door in [true, false] {
         let mut sim = new(NIGHT);
-        let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
+        let middle = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
         // So far that the rat finds nothing nearer that grows.
         let ground = (-9..=16).flat_map(|x: i32| (-9..=9).map(move |z: i32| middle + IVec3::new(x, -1, z)));
         let ground: Vec<_> = ground.collect();

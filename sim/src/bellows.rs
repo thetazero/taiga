@@ -63,8 +63,8 @@ impl Sim {
     pub(crate) fn pump(&mut self, bellows: IVec3) {
         // They only start to settle once the next stroke is late.
         self.blow(Blow::new(bellows, 1.0, SETTLES + STROKE + TICK));
-        self.hands.until_next_use = STROKE;
-        self.hands.swing = Some(0.0);
+        self.entities.me.hands.until_next_use = STROKE;
+        self.entities.me.hands.swing = Some(0.0);
         self.make_noise(Sound::Pump, bellows.as_vec3() + 0.5);
     }
 

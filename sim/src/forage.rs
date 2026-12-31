@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn grass_is_found_with_or_without_snow_on_it() {
         let mut sim = settled();
-        let pos = ChunkPos::containing(sim.player.pos);
+        let pos = ChunkPos::containing(sim.entities.me.player.pos);
         let grass = |sim: &Sim| {
             let plants = plants_in(1, pos, sim.world.chunk(pos).unwrap());
             plants.into_iter().filter(|g| g.block.is_tall_grass()).map(|g| g.p).collect::<Vec<_>>()
@@ -741,7 +741,7 @@ mod tests {
             let Some(left) = left else { continue };
             sim.animals.all = vec![bear];
             let eats = (0..1200).any(|_| {
-                sim.player.pos = Point::from(center(top) + Vec3::X * 60.0);
+                sim.entities.me.player.pos = Point::from(center(top) + Vec3::X * 60.0);
                 sim.tick(&Input::default());
                 sim.world.at(p) == Some(left)
             });
@@ -1074,7 +1074,7 @@ mod tests {
                 (0..2).for_each(|_| all.iter().for_each(|&p| sim.world.lose_growth(p, false)));
             }
             // By a birch, where there's nothing in its way.
-            let distance = |g: &Growth| (g.p.as_vec3() - sim.player.pos).with_y(0.0).length();
+            let distance = |g: &Growth| (g.p.as_vec3() - sim.entities.me.player.pos).with_y(0.0).length();
             let birches = sim.world.forage.trees.values().flatten().filter(|g| g.block == Block::ThinBirchLog);
             let birches = birches.filter(|g| distance(g) > 16.0);
             let tree = birches.min_by(|a, b| distance(a).total_cmp(&distance(b))).expect("there are some").p;
@@ -1083,7 +1083,7 @@ mod tests {
             sim.animals.all.push(deer);
             let stripped = |sim: &Sim| sim.world.forage.stripped.iter().map(|(_, all)| all.len()).sum::<usize>();
             for _ in 0..60 * 60 {
-                (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+                (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
                 sim.tick(&Input::default());
             }
             assert!(sim.animals.all[0].food > 0.2);

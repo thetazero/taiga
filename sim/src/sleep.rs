@@ -54,17 +54,17 @@ impl Sim {
 
     /// Where the player's eyes are, `t` (0 to 1) of the way from the last tick to this one.
     pub fn eye(&self, t: f32) -> Point {
-        match &self.sleep {
+        match &self.entities.me.sleep {
             Some(sleep) => sleep_eye(sleep.head).into(),
-            None => self.player.eye(t),
+            None => self.entities.me.player.eye(t),
         }
     }
 
     /// Which way they look, `t` (0 to 1) of the way from the last tick to this one: in bed, up past its foot.
     pub fn look_direction(&self, t: f32) -> Vec3 {
-        match &self.sleep {
+        match &self.entities.me.sleep {
             Some(sleep) => (Vec3::Y * 0.15 - sleep.way.as_vec3()).normalize(),
-            None => self.player.looks_to(t),
+            None => self.entities.me.player.looks_to(t),
         }
     }
 
@@ -74,7 +74,7 @@ impl Sim {
             |p: IVec3, bed: Block| self.world.buried(p) <= BURIED && !self.world.is_flooded(p, bed.standing_height());
         let is_bed = |p: IVec3| self.world.at(p).is_some_and(|b| b.bed().is_some() && is_free(p, b));
         let foot = self.world.bed_at(head);
-        let freezing = self.vitals.warmth < TOO_COLD && self.warming() < 0.0;
+        let freezing = self.entities.me.vitals.warmth < TOO_COLD && self.warming() < 0.0;
         self.is_night() && is_bed(head) && foot.is_some_and(is_bed) && !freezing
     }
 
@@ -84,27 +84,29 @@ impl Sim {
         let head = if bed.is_head { pos } else { pos + bed.to_other };
         let is_taken = self.others().any(|p| p.sleep.is_some_and(|sleep| same(sleep.head, head)));
         if self.can_sleep(head) && !is_taken {
-            self.bed = Some(head);
-            self.sleep = Some(Sleep { head, way: bed.way, time: 0.0, restless: true, health: self.player.health });
+            self.entities.me.bed = Some(head);
+            self.entities.me.sleep =
+                Some(Sleep { head, way: bed.way, time: 0.0, restless: true, health: self.entities.me.player.health });
         }
     }
 
     /// Whoever's asleep as a tick begins goes nowhere in it.
     pub(crate) fn rest(&mut self) {
-        let Some(sleep) = &mut self.sleep else { return };
+        let Some(sleep) = &mut self.entities.me.sleep else { return };
         sleep.time += TICK;
-        self.doing = Input::default();
+        self.entities.me.doing = Input::default();
     }
 
     /// Whether the player does nothing in a step because they're asleep. Trying to do anything wakes them.
     pub(crate) fn sleeps_on(&mut self, input: &Input) -> bool {
-        let Some(sleep) = &mut self.sleep else { return false };
+        let me = &mut *self.entities.me;
+        let Some(sleep) = &mut me.sleep else { return false };
         // So that a click to get up doesn't go right back to bed, and a later one works.
-        self.hands.use_held = input.use_held;
-        self.hands.arm.guard.put_down(input.use_held);
+        me.hands.use_held = input.use_held;
+        me.hands.arm.guard.put_down(input.use_held);
         let moves = input.walk != Vec2::ZERO || input.jump || input.dig || input.use_held;
         if moves && !sleep.restless {
-            self.sleep = None;
+            me.sleep = None;
             return false;
         }
         sleep.restless &= moves;
@@ -113,11 +115,12 @@ impl Sim {
 
     /// Wake up in the morning, or when something's wrong.
     pub(crate) fn wake(&mut self) {
-        let Some(sleep) = &mut self.sleep else { return };
-        let hurt = self.player.health < std::mem::replace(&mut sleep.health, self.player.health);
+        let health = self.entities.me.player.health;
+        let Some(sleep) = &mut self.entities.me.sleep else { return };
+        let hurt = health < std::mem::replace(&mut sleep.health, health);
         let head = sleep.head;
-        if hurt || self.death.is_some() || self.won || !self.can_sleep(head) {
-            self.sleep = None;
+        if hurt || self.entities.me.death.is_some() || self.entities.me.won || !self.can_sleep(head) {
+            self.entities.me.sleep = None;
         }
     }
 
@@ -134,7 +137,7 @@ impl Sim {
 
     /// A bed here, its foot first, with its head away from the player, if there's room.
     pub(crate) fn placed_bed(&self, foot: IVec3) -> Vec<(IVec3, Block)> {
-        let way = self.player.way();
+        let way = self.entities.me.player.way();
         let head = foot + way;
         let fits = [foot, head].into_iter().all(|p| {
             let someone = self.someone_overlaps(p) || self.animals.overlap(p);
@@ -145,7 +148,7 @@ impl Sim {
 
     /// The head of the bed that the player last slept in, while it's there.
     pub fn bed(&self) -> Option<IVec3> {
-        self.bed
+        self.entities.me.bed
     }
 
     /// Those whose bed was destroyed have none any more, whether they're here or not.
@@ -157,7 +160,7 @@ impl Sim {
 
     /// The same for beds that already weren't there when the world was saved.
     pub(crate) fn lose_missing_beds(&mut self) {
-        let of_all = self.others.iter().chain(&self.away).map(|p| p.bed).chain([self.bed]);
+        let of_all = self.entities.me.all().chain(&self.away).map(|p| p.bed);
         let is_there = |p: &IVec3| {
             let chunk = self.world.known_chunk(ChunkPos::of_block(p.x, p.z));
             chunk.is_some_and(|c| is_bed_head(c.at(*p)))
@@ -167,7 +170,7 @@ impl Sim {
     }
 
     fn keep_beds(&mut self, stays: impl Fn(IVec3) -> bool) {
-        let all = self.others.iter_mut().chain(&mut self.away).map(|p| &mut p.bed).chain([&mut self.bed]);
+        let all = self.entities.me.all_mut().chain(&mut self.away).map(|p| &mut p.bed);
         all.for_each(|bed| *bed = bed.filter(|p| stays(*p)));
     }
 
@@ -215,7 +218,7 @@ mod tests {
         while !sim.is_night() {
             sim.time += DAY / 240.0;
         }
-        let foot = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
+        let foot = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Y * 20;
         let head = foot - IVec3::Z;
         sim.world.set(foot, Block::Bed);
         sim.world.set(head, Block::BedHead);
@@ -230,21 +233,21 @@ mod tests {
         while !sim.is_night() {
             sim.time += DAY / 240.0;
         }
-        let foot = sim.player.pos.floor().as_ivec3() - IVec3::Z * 2;
+        let foot = sim.entities.me.player.pos.floor().as_ivec3() - IVec3::Z * 2;
         sim.world.set(foot, Block::Bed);
         sim.world.set(foot - IVec3::Z, Block::BedHead);
-        sim.player.look_at(foot.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
+        sim.entities.me.player.look_at(foot.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
         let click = Input { use_held: true, ..Input::default() };
         for steps in [&[click][..], &[Input::default(), click], &[Input::default(), click, click]] {
             sim.tick(&Input::default());
             sim.tick(&click);
-            assert!(sim.sleep.is_some());
+            assert!(sim.entities.me.sleep.is_some());
             sim.tick(&Input::default());
-            sim.steps = steps.iter().map(|&input| crate::players::Step::here(input)).collect();
+            sim.entities.me.steps = steps.iter().map(|&input| crate::players::Step::here(input)).collect();
             // As much time passed as they took.
-            sim.hands.limits.wait(TICK * steps.len() as f32);
+            sim.entities.me.hands.limits.wait(TICK * steps.len() as f32);
             sim.pass();
-            assert!(sim.sleep.is_none(), "after {} steps", steps.len());
+            assert!(sim.entities.me.sleep.is_none(), "after {} steps", steps.len());
         }
     }
 
@@ -267,7 +270,7 @@ mod tests {
         while !sim.is_night() {
             sim.time += DAY / 2400.0;
         }
-        let foot = sim.player.pos.floor().as_ivec3();
+        let foot = sim.entities.me.player.pos.floor().as_ivec3();
         sim.world.set(foot, Block::Bed);
         sim.world.set(foot - IVec3::Z, Block::BedHead);
         // What was skipped is caught up with.
@@ -290,7 +293,7 @@ mod tests {
         let mut took = Vec::new();
         while sim.is_night() && sim.time - from < hours * DAY / 24.0 {
             sim.heal();
-            if sim.sleep.is_none() {
+            if sim.entities.me.sleep.is_none() {
                 sim.go_to_sleep(foot);
             }
             assert!(sim.all_sleep());
@@ -336,17 +339,17 @@ mod tests {
         let holds = Input { use_held: true, ..Input::default() };
         for is_client in [true, false] {
             let mut sim = crate::made::sim(1, 1);
-            sim.inventory = crate::Inventory::default();
-            sim.inventory.add(crate::Item::Shield, 1);
-            sim.player.look_along(glam::Vec3::Y);
+            sim.entities.me.inventory = crate::Inventory::default();
+            sim.entities.me.inventory.add(crate::Item::Shield, 1);
+            sim.entities.me.player.look_along(glam::Vec3::Y);
             let (head, way) = (IVec3::ZERO, IVec3::X);
-            sim.sleep = Some(Sleep { head, way, time: 1.0, restless: false, health: 100.0 });
+            sim.entities.me.sleep = Some(Sleep { head, way, time: 1.0, restless: false, health: 100.0 });
             if is_client {
                 sim.arm_now(&holds);
             } else {
                 assert!(!sim.sleeps_on(&holds));
             }
-            sim.sleep = None;
+            sim.entities.me.sleep = None;
             (0..30).for_each(|_| sim.use_hands(&holds));
             assert!(!sim.is_guarding());
             // Until it's pressed again.

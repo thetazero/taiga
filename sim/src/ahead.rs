@@ -34,7 +34,7 @@ pub(crate) struct Ahead {
 impl Ahead {
     /// The player does this, which is the action with this number.
     pub fn deal(&mut self, sim: &mut Sim, blow: &Blow, number: u64) {
-        let eye = sim.player.eye(1.0);
+        let eye = sim.entities.me.player.eye(1.0);
         match blow.what {
             What::Strike => {
                 if let Some(victim) = sim.victim_in_reach() {
@@ -63,7 +63,7 @@ impl Ahead {
             Victim::Player(id) => {
                 let who = sim.someone(id)?;
                 let feet = who.player.pos;
-                let from = flew.map_or_else(|| sim.player.pos - feet, |way| -way);
+                let from = flew.map_or_else(|| sim.entities.me.player.pos - feet, |way| -way);
                 if shields::stops(&who, from) {
                     return Some(Noise::new(shields::BLOCKED, feet + Vec3::Y, 1.0));
                 }
@@ -129,7 +129,7 @@ mod tests {
     fn what_was_heard_already_is_not_heard_again() {
         let mut sim = made::sim(1, 1);
         let mut ahead = Ahead::default();
-        let at = sim.player.pos;
+        let at = sim.entities.me.player.pos;
         let noise = |sound: Sound, at| Noise::new(sound, at, 1.0);
         ahead.noises.push(noise(Sound::Strike, at));
         sim.noises.clear();
@@ -150,16 +150,19 @@ mod tests {
         let sounds = |looks_at_them: bool| {
             let mut sim = made::sim(1, 1);
             let input = crate::Input { use_held: true, ..Default::default() };
-            sim.inventory = crate::Inventory::default();
-            sim.inventory.add(crate::Item::Shield, 1);
-            sim.player.look_along(if looks_at_them { Vec3::X } else { Vec3::NEG_X });
+            sim.entities.me.inventory = crate::Inventory::default();
+            sim.entities.me.inventory.add(crate::Item::Shield, 1);
+            sim.entities.me.player.look_along(if looks_at_them { Vec3::X } else { Vec3::NEG_X });
             (0..30).for_each(|_| sim.use_hands(&input));
             // Then it's the turn of someone who hits them.
-            let who = sim.id;
-            let mut hitter = crate::players::Person::new(crate::PlayerId(5), sim.player.pos + Vec3::X);
-            sim.trade(&mut hitter);
-            sim.others.push(hitter);
-            Ahead::default().strike(&sim, Victim::Player(who), None).map(|noise| noise.sound)
+            let who = sim.entities.me.id;
+            let hitter = crate::PlayerId(5);
+            sim.join(hitter);
+            sim.as_player(hitter, |sim| {
+                sim.entities.me.player.pos = sim.someone(who).expect("they're here").player.pos + Vec3::X;
+                Ahead::default().strike(sim, Victim::Player(who), None).map(|noise| noise.sound)
+            })
+            .flatten()
         };
         assert_eq!([true, false].map(sounds), [Some(shields::BLOCKED), Some(Sound::Strike)]);
     }

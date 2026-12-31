@@ -201,9 +201,9 @@ impl Sim {
 
     /// The same by where everyone was so many ticks ago.
     pub(crate) fn victim_seen(&self, ago: u32) -> Option<Victim> {
-        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+        let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         // They'd often look down on what they ride.
-        let spared = [Some(Victim::Player(self.id)), self.mount().map(Victim::Animal)];
+        let spared = [Some(Victim::Player(self.entities.me.id)), self.mount().map(Victim::Animal)];
         let (who, distance) = self.first_hit(eye, direction, ago, |who| spared.contains(&Some(who)))?;
         (distance <= self.weapon_reach() && is_clear(&self.world, eye, eye + direction * distance)).then_some(who)
     }
@@ -233,29 +233,29 @@ impl Sim {
     }
 
     fn harm_player(&mut self, harm: &Harm) {
-        if self.player.is_dead() {
+        if self.entities.me.player.is_dead() {
             return;
         }
         // It still shoves them.
         if self.block(harm) {
-            self.player.velocity += harm.push;
+            self.entities.me.player.velocity += harm.push;
             return;
         }
-        self.damage_player(harm.damage, harm.amount, harm.by.death(Some(self.id)));
+        self.damage_player(harm.damage, harm.amount, harm.by.death(Some(self.entities.me.id)));
         if let By::Player(id) = harm.by
-            && id != self.id
+            && id != self.entities.me.id
         {
-            self.killer = self.someone(id).map(|p| called(p.character).into());
-            if self.player.is_dead() {
-                self.as_player(id, |sim| sim.stats.add_of(Stat::Killed, PLAYER, 1.0));
+            self.entities.me.killer = self.someone(id).map(|p| called(p.character).into());
+            if self.entities.me.player.is_dead() {
+                self.as_player(id, |sim| sim.entities.me.stats.add_of(Stat::Killed, PLAYER, 1.0));
             }
         }
-        self.player.velocity += harm.push;
+        self.entities.me.player.velocity += harm.push;
         let sound = match &harm.by {
             By::Animal(biter) => biter.sound(),
             _ => Sound::Strike,
         };
-        self.make_noise(sound, self.player.pos + Vec3::Y);
+        self.make_noise(sound, self.entities.me.player.pos + Vec3::Y);
     }
 
     /// Hurt an animal that's alive.
@@ -268,7 +268,7 @@ impl Sim {
         }
         if animal.is_dead() {
             if let By::Player(id) = harm.by {
-                self.as_player(id, |sim| sim.stats.add_of(Stat::Killed, animal.kind.name(), 1.0));
+                self.as_player(id, |sim| sim.entities.me.stats.add_of(Stat::Killed, animal.kind.name(), 1.0));
             }
             let killer = match harm.by {
                 By::Player(id) => self.someone(id).map(|p| called(p.character).into()),
@@ -336,24 +336,24 @@ impl Sim {
 
     /// What the player is told that they died of, if they're dead.
     pub fn died_of(&self) -> Option<String> {
-        Some(with_killer(self.death?, self.killer.as_deref()))
+        Some(with_killer(self.entities.me.death?, self.entities.me.killer.as_deref()))
     }
 
     /// Take some of the player's health, before armor. If that's too much for them, `by` is what they died of. Nothing
     /// else may take any.
     pub(crate) fn damage_player(&mut self, damage: Damage, amount: f32, by: &'static str) {
         // They died of something else already.
-        if self.player.is_dead() {
+        if self.entities.me.player.is_dead() {
             return;
         }
-        let (hurts, broke) = damage.get_through(amount, &mut self.inventory);
+        let (hurts, broke) = damage.get_through(amount, &mut self.entities.me.inventory);
         if broke {
-            self.make_noise(Sound::Snap, self.player.pos + glam::Vec3::Y);
+            self.make_noise(Sound::Snap, self.entities.me.player.pos + glam::Vec3::Y);
         }
-        self.player.health = (self.player.health - hurts).max(0.0);
-        (self.hurt_by, self.killer) = (by, None);
+        self.entities.me.player.health = (self.entities.me.player.health - hurts).max(0.0);
+        (self.entities.me.hurt_by, self.entities.me.killer) = (by, None);
         if is_felt(by) {
-            self.since_hurt = 0.0;
+            self.entities.me.since_hurt = 0.0;
         }
     }
 }
@@ -417,7 +417,7 @@ mod tests {
         // As in `ecology`.
         let starves = |_: &mut Sim, deer: &mut Animal| (deer.food, deer.health) = (0.0, 0.0);
         let player = |sim: &mut Sim, deer: &mut Animal| {
-            sim.wound(deer, &Harm::weapon(1000.0, sim.id, deer.pos, Vec3::X));
+            sim.wound(deer, &Harm::weapon(1000.0, sim.entities.me.id, deer.pos, Vec3::X));
         };
         assert_eq!(told(true, "", bear), ["A bear killed a tame deer."]);
         assert_eq!(told(true, "Bella", falls), ["Bella fell to their death."]);
@@ -438,13 +438,14 @@ mod tests {
         (deer.asleep, deer.life.tame) = (true, true);
         let whole = deer.health;
         sim.animals.all = vec![deer];
-        (sim.player.pos, sim.player.previous_pos, sim.player.velocity) = (at, at, Vec3::ZERO);
+        (sim.entities.me.player.pos, sim.entities.me.player.previous_pos, sim.entities.me.player.velocity) =
+            (at, at, Vec3::ZERO);
         let mut least = whole;
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input::default());
             least = sim.animals.all.first().map_or(0.0, |a| least.min(a.health));
         }
-        [whole - least, 100.0 - sim.player.health]
+        [whole - least, 100.0 - sim.entities.me.player.health]
     }
 
     #[test]
@@ -495,17 +496,17 @@ mod tests {
     fn blows_shove_in_a_fight_but_not_in_a_hunt_whoever_it_is() {
         let shoves = |fights: bool| {
             let mut sim = made::sim(1, 1);
-            let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::NEG_X);
-            let deer = Animal::at(Kind::Deer, sim.player.pos);
+            let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos + Vec3::NEG_X);
+            let deer = Animal::at(Kind::Deer, sim.entities.me.player.pos);
             if fights {
-                dragon.anger_at(Who::Player(sim.id), sim.player.pos, 5.0);
+                dragon.anger_at(Who::Player(sim.entities.me.id), sim.entities.me.player.pos, 5.0);
             }
             sim.animals.all = vec![deer];
-            (sim.player.velocity, sim.animals.all[0].velocity) = (Vec3::ZERO, Vec3::ZERO);
-            for victim in [Victim::Animal(0), Victim::Player(sim.id)] {
+            (sim.entities.me.player.velocity, sim.animals.all[0].velocity) = (Vec3::ZERO, Vec3::ZERO);
+            for victim in [Victim::Animal(0), Victim::Player(sim.entities.me.id)] {
                 sim.harm(victim, Harm::bite(Biter::of(&dragon, 1.0), Vec3::X * 4.0));
             }
-            [sim.animals.all[0].velocity.x, sim.player.velocity.x]
+            [sim.animals.all[0].velocity.x, sim.entities.me.player.velocity.x]
         };
         assert_eq!([shoves(true), shoves(false)], [[4.0; 2], [0.0; 2]]);
     }
@@ -514,22 +515,22 @@ mod tests {
     fn bees_sting_the_closest_that_nothing_is_in_the_way_to() {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
-        let mut hive = Hive::built(sim.player.pos.floor().as_ivec3() + IVec3::new(5, 2, 3));
+        let mut hive = Hive::built(sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(5, 2, 3));
         hive.angry = 5.0;
         sim.hives = vec![hive];
-        let mut hare = Animal::at(Kind::Hare, sim.player.pos + Vec3::X);
+        let mut hare = Animal::at(Kind::Hare, sim.entities.me.player.pos + Vec3::X);
         (hare.asleep, hare.home) = (true, Some(hare.pos.floor().as_ivec3()));
-        let deer = Animal::at(Kind::Deer, sim.player.pos + Vec3::X * 3.0);
+        let deer = Animal::at(Kind::Deer, sim.entities.me.player.pos + Vec3::X * 3.0);
         let cell = deer.middle().floor().as_ivec3();
         sim.animals.all = vec![deer, hare];
         // Who lost health in a while: the player, the deer, and the hare, which is in its burrow.
         let stings = |sim: &mut Sim| {
-            sim.player.health = 100.0;
+            sim.entities.me.player.health = 100.0;
             sim.animals.all[0].health = Kind::Deer.health();
             sim.hives[0].angry = 5.0;
             (0..90).for_each(|_| sim.tick_bees());
             let [deer, hare] = [0, 1].map(|i| &sim.animals.all[i]).map(|a| a.health < a.kind.health());
-            [sim.player.health < 100.0, deer, hare]
+            [sim.entities.me.player.health < 100.0, deer, hare]
         };
         assert_eq!(stings(&mut sim), [false, true, false], "the deer is closer");
         // With leaves all around it, and then walls.

@@ -1830,14 +1830,14 @@ mod tests {
     #[test]
     fn a_wild_beaver_at_work_shuns_players() {
         let sim = made::sim(1, 1);
-        let mut beaver = Animal::at(Kind::Beaver, sim.player.pos);
-        let here = PlaceSet::from_iter([sim.player.pos.floor().as_ivec3()]);
+        let mut beaver = Animal::at(Kind::Beaver, sim.entities.me.player.pos);
+        let here = PlaceSet::from_iter([sim.entities.me.player.pos.floor().as_ivec3()]);
         let shuns = |beaver: &Animal, aim| !sim.shunned_by(beaver, aim, &here).is_empty();
         assert!(shuns(&beaver, Aim::Tree) && !shuns(&beaver, Aim::Meal));
         assert!(!shuns(&beaver, Aim::Home), "it still gets home");
         assert_eq!(sim.shunned_by(&beaver, Aim::Home, &PlaceSet::default()).len(), 1);
         let far_at = |away: f32| {
-            let beaver = Animal::at(Kind::Beaver, sim.player.pos + Vec3::X * away);
+            let beaver = Animal::at(Kind::Beaver, sim.entities.me.player.pos + Vec3::X * away);
             sim.shunned_by(&beaver, Aim::Tree, &here)[0].1
         };
         assert!(far_at(5.0) < 5.0 && far_at(20.0) == Kind::Beaver.keeps_off(), "it can always leave");

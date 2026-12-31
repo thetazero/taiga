@@ -110,7 +110,7 @@ mod tests {
 
     /// The cones that hang in the chunks around the player, and their spots.
     fn around_player(sim: &Sim) -> (Vec<IVec3>, Vec<IVec3>) {
-        let chunks = ChunkPos::containing(sim.player.pos).within(1);
+        let chunks = ChunkPos::containing(sim.entities.me.player.pos).within(1);
         let world = &sim.world;
         let spots = chunks.iter().flat_map(|pos| world.cone_spots(*pos, world.chunk(*pos).unwrap())).collect();
         let cells = chunks.iter().flat_map(|pos| pos.columns()).flat_map(|(x, z)| (0..HEIGHT).map(move |y| (x, y, z)));

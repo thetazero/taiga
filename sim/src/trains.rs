@@ -623,10 +623,10 @@ impl Sim {
     pub(crate) fn fit_motor(&mut self, car: usize) -> bool {
         let engine = Item::Block(ENGINE.block());
         let sled = &self.sleds[car];
-        if !sled.kind.is_engine() || sled.motor.is_some() || self.inventory.held() != Some(engine) {
+        if !sled.kind.is_engine() || sled.motor.is_some() || self.entities.me.inventory.held() != Some(engine) {
             return false;
         }
-        if self.inventory.take(engine, 1) {
+        if self.entities.me.inventory.take(engine, 1) {
             self.sleds[car].motor = Some(Motor::default());
             self.block_noise(Sound::Place, ENGINE.block(), self.sleds[car].cell());
         }
@@ -637,11 +637,11 @@ impl Sim {
     pub(crate) fn stoke_motor(&mut self, car: usize) -> bool {
         let Some(motor) = self.sleds[car].motor else { return false };
         let in_hand = |slot: usize| {
-            let (item, _) = self.inventory.slots()[slot]?;
+            let (item, _) = self.entities.me.inventory.slots()[slot]?;
             Some((item, item.engine_fuel()?))
         };
         let Some((item, fuel)) = self.hand_slots().into_iter().find_map(in_hand) else { return false };
-        if motor.fuel + fuel <= ENGINE.holds() && self.inventory.take(item, 1) {
+        if motor.fuel + fuel <= ENGINE.holds() && self.entities.me.inventory.take(item, 1) {
             self.sleds[car].motor = Some(Motor { fuel: motor.fuel + fuel, ..motor });
             self.block_noise(Sound::Place, Block::Campfire, self.sleds[car].cell());
         }
@@ -778,7 +778,7 @@ mod tests {
     fn engines_go_out_in_water_and_wait_where_it_is_not_loaded() {
         let mut sim = crate::made::sim(1, 1);
         sim.tick(&crate::Input::default());
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::Y * 3;
+        let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Y * 3;
         sim.world.set(p, Block::Water);
         sim.sleds = [0.0, 4.0, 500.0].map(|x| engine_car(p.as_vec3() + Vec3::new(x + 0.5, 0.0, 0.5))).into();
         sim.tick_motors();

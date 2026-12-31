@@ -93,7 +93,7 @@ impl World {
 impl Sim {
     /// A large bed here, with its other half away from the player, if there's room.
     pub(crate) fn placed_large_bed(&self, p: IVec3) -> Vec<(IVec3, Block)> {
-        let way = self.player.way();
+        let way = self.entities.me.player.way();
         let fits = |p: &IVec3| {
             self.world.at(*p).is_some_and(Block::has_room) && self.world.at(p - IVec3::Y).is_some_and(Block::is_level)
         };

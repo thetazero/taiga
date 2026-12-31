@@ -20,7 +20,7 @@ fn shore_with(is_dirt: impl Fn(i32, i32) -> bool) -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let middle = sim.player.pos.floor().as_ivec3();
+    let middle = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-14i32..=14).flat_map(|x| (-34..=16).map(move |z| (x, z))) {
         for y in -5..12 {
             let is_pool = x.abs() <= 12 && (-32..=0).contains(&z);
@@ -34,14 +34,14 @@ fn shore_with(is_dirt: impl Fn(i32, i32) -> bool) -> (Sim, IVec3) {
             sim.world.set(middle + IVec3::new(x, y, z), block);
         }
     }
-    sim.player = Player::at(middle.as_vec3() + Vec3::new(0.5, 0.0, 8.5));
+    sim.entities.me.player = Player::at(middle.as_vec3() + Vec3::new(0.5, 0.0, 8.5));
     run(&mut sim, Input::default(), 0.5);
     (sim, middle)
 }
 
 fn run(sim: &mut Sim, input: Input, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        sim.vitals.warmth = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
         sim.tick(&input);
     }
 }
@@ -59,9 +59,9 @@ fn look_at_section(sim: &mut Sim, i: usize) {
     let boat = &sim.boats[0];
     let at = boat.place(Vec3::new(0.0, 0.05, boat.along(i)));
     let beside = boat.place(Vec3::new(2.5, 0.0, boat.along(i)));
-    sim.player.pos = beside.with_y(sim.player.pos.y);
-    sim.player.previous_pos = sim.player.pos;
-    sim.player.look_at(at);
+    sim.entities.me.player.pos = beside.with_y(sim.entities.me.player.pos.y);
+    sim.entities.me.player.previous_pos = sim.entities.me.player.pos;
+    sim.entities.me.player.look_at(at);
 }
 
 fn use_on(sim: &mut Sim, i: usize, item: Item) {
@@ -94,7 +94,7 @@ fn afloat(widths: &[usize], hull: Hull) -> Sim {
     let seat = widths.len() - 2;
     boat.sections[seat].room[0] = Some(Fitting::Seat);
     boat.rowers = vec![(UNNAMED, (seat, 0))];
-    sim.player.seated = true;
+    sim.entities.me.player.seated = true;
     sim.boats.push(boat);
     wait(&mut sim, 2.0);
     sim
@@ -104,9 +104,9 @@ fn full_crate() -> Option<Fitting> {
     let (mut sim, middle) = shore();
     let p = middle + IVec3::new(0, 0, 6);
     sim.world.set(p, Block::Crate);
-    sim.inventory.add(LOG, 1000);
+    sim.entities.me.inventory.add(LOG, 1000);
     hold_slot(&mut sim, Some(LOG));
-    sim.player.look_at(p.as_vec3() + 0.5);
+    sim.entities.me.player.look_at(p.as_vec3() + 0.5);
     click(&mut sim);
     Some(Fitting::Crate(Loaded { stored: sim.crates.remove(&p), chest: None, ..Default::default() }))
 }
@@ -115,12 +115,12 @@ fn full_crate() -> Option<Fitting> {
 fn boats_are_built_and_taken_apart_piece_by_piece() {
     let (mut sim, middle) = shore();
     for item in [Item::Keel, Item::Ribs, Item::HidePanel, Item::WoodPanel, Item::Seat, CRATE] {
-        sim.inventory.add(item, 50);
+        sim.entities.me.inventory.add(item, 50);
     }
     // A line along x, on the shore.
     hold_slot(&mut sim, Some(Item::Keel));
     for x in -2..=2 {
-        sim.player.look_at(middle.as_vec3() + Vec3::new(x as f32 + 0.5, 0.0, 5.5));
+        sim.entities.me.player.look_at(middle.as_vec3() + Vec3::new(x as f32 + 0.5, 0.0, 5.5));
         click(&mut sim);
     }
     assert_eq!((sim.boats.len(), sim.boats[0].len()), (1, 5));
@@ -144,15 +144,18 @@ fn boats_are_built_and_taken_apart_piece_by_piece() {
         use_on(&mut sim, i, if i == 2 { Item::WoodPanel } else { Item::HidePanel });
     }
     assert!(sim.boats[0].is_whole());
-    assert_eq!((sim.inventory.count(Item::WoodPanel), sim.inventory.count(Item::HidePanel)), (47, 44));
+    assert_eq!(
+        (sim.entities.me.inventory.count(Item::WoodPanel), sim.entities.me.inventory.count(Item::HidePanel)),
+        (47, 44)
+    );
     for _ in 0..3 {
         use_on(&mut sim, 2, CRATE);
     }
     use_on(&mut sim, 1, Item::Seat);
     use_on(&mut sim, 0, Item::Seat);
     assert!(sim.boats[0].sections[2].room[..3].iter().all(Option::is_some), "as much room as it's wide");
-    assert_eq!(sim.inventory.count(CRATE), 47);
-    assert_eq!(sim.inventory.count(Item::Seat), 49, "none at the ends");
+    assert_eq!(sim.entities.me.inventory.count(CRATE), 47);
+    assert_eq!(sim.entities.me.inventory.count(Item::Seat), 49, "none at the ends");
 
     // A hull comes off, then a rib.
     take_off(&mut sim, 3);
@@ -163,8 +166,8 @@ fn boats_are_built_and_taken_apart_piece_by_piece() {
     use_on(&mut sim, 3, Item::Ribs);
     assert_eq!(widths(&sim), [1, 2, 3, 2, 1]);
     // One panel isn't enough.
-    let panels = sim.inventory.count(Item::WoodPanel);
-    sim.inventory.take(Item::WoodPanel, panels - 1);
+    let panels = sim.entities.me.inventory.count(Item::WoodPanel);
+    sim.entities.me.inventory.take(Item::WoodPanel, panels - 1);
     use_on(&mut sim, 3, Item::WoodPanel);
     assert_eq!(sim.boats[0].sections[3].hull, None);
     assert_eq!(sim.boat_lacks().as_deref(), Some("needs 2 wood panels"));
@@ -185,13 +188,13 @@ fn boats_are_built_and_taken_apart_piece_by_piece() {
 /// Lay pieces of keel on the shore, in a line along x, in this order.
 fn lay(order: &[i32]) -> (Sim, IVec3) {
     let (mut sim, middle) = shore();
-    sim.inventory.add(Item::Keel, 20);
-    sim.inventory.add(Item::Ribs, 50);
+    sim.entities.me.inventory.add(Item::Keel, 20);
+    sim.entities.me.inventory.add(Item::Ribs, 50);
     hold_slot(&mut sim, Some(Item::Keel));
     for &x in order {
-        sim.player.pos.x = (middle.x as f32 + x as f32 + 0.5).into();
-        sim.player.previous_pos = sim.player.pos;
-        sim.player.look_at(middle.as_vec3() + Vec3::new(x as f32 + 0.5, 0.0, 5.5));
+        sim.entities.me.player.pos.x = (middle.x as f32 + x as f32 + 0.5).into();
+        sim.entities.me.player.previous_pos = sim.entities.me.player.pos;
+        sim.entities.me.player.look_at(middle.as_vec3() + Vec3::new(x as f32 + 0.5, 0.0, 5.5));
         click(&mut sim);
     }
     (sim, middle)
@@ -211,11 +214,11 @@ fn keels_in_a_row_are_one_boat_in_whatever_order_they_are_laid() {
         let (mut sim, middle) = lay(&order);
         // A keel is thin, so the ground beside it can be pointed at. No other is laid there.
         let last = order[order.len() - 1] as f32;
-        sim.player.look_at(middle.as_vec3() + Vec3::new(last + 0.5, 0.0, 5.9));
+        sim.entities.me.player.look_at(middle.as_vec3() + Vec3::new(last + 0.5, 0.0, 5.9));
         click(&mut sim);
         let lens: Vec<_> = sim.boats.iter().map(Boat::len).collect();
         assert_eq!(lens, [8], "{order:?}");
-        assert_eq!(sim.inventory.count(Item::Keel), 12);
+        assert_eq!(sim.entities.me.inventory.count(Item::Keel), 12);
         let off = sim.boats[0].pos - middle.as_vec3().into() - Vec3::new(0.0, 0.0, 5.5);
         assert!(off.with_y(0.0).length() < 0.01, "{order:?}: {off}");
         for i in (0..8).chain(1..7) {
@@ -229,7 +232,7 @@ fn keels_in_a_row_are_one_boat_in_whatever_order_they_are_laid() {
 #[test]
 fn joined_frames_keep_what_is_on_them() {
     let (mut sim, middle) = shore();
-    sim.inventory.add(Item::Keel, 20);
+    sim.entities.me.inventory.add(Item::Keel, 20);
     // Their bows are away from each other, with room for one piece between their sterns.
     for (x, turns, widths) in [(-2.0, 3.0, [1, 2, 1]), (2.0, 1.0, [1, 3, 1])] {
         let mut boat = built(&widths, Hull::Wood, middle.as_vec3() + Vec3::new(x + 0.5, 0.01, 5.5));
@@ -248,7 +251,7 @@ fn joined_frames_keep_what_is_on_them() {
     let before = seats(&sim);
     assert_eq!(before.len(), 2);
     hold_slot(&mut sim, Some(Item::Keel));
-    sim.player.look_at(middle.as_vec3() + Vec3::new(0.5, 0.0, 5.5));
+    sim.entities.me.player.look_at(middle.as_vec3() + Vec3::new(0.5, 0.0, 5.5));
     click(&mut sim);
     assert_eq!(sim.boats.len(), 1);
     assert_eq!(sim.boats[0].sections.iter().map(|s| s.width).collect::<Vec<_>>(), [1, 2, 1, 0, 1, 3, 1]);
@@ -258,17 +261,17 @@ fn joined_frames_keep_what_is_on_them() {
     }
     // They can be sat in, whatever is in hand.
     let seat = seats(&sim)[0];
-    let stood = seat.with_y(sim.player.pos.y) + Vec3::Z * 1.8;
+    let stood = seat.with_y(sim.entities.me.player.pos.y) + Vec3::Z * 1.8;
     for item in [Item::Pick, Item::Shovel, Item::Hatchet] {
-        sim.inventory.add(item, 1);
+        sim.entities.me.inventory.add(item, 1);
         hold_slot(&mut sim, Some(item));
-        sim.player.pos = stood;
-        sim.player.look_at(seat + Vec3::Y * 0.2);
+        sim.entities.me.player.pos = stood;
+        sim.entities.me.player.look_at(seat + Vec3::Y * 0.2);
         click(&mut sim);
-        assert!(sim.player.seated, "{item:?}");
+        assert!(sim.entities.me.player.seated, "{item:?}");
         sim.act(&Action::GetOut);
         run(&mut sim, Input::default(), 0.02);
-        assert!(!sim.player.seated);
+        assert!(!sim.entities.me.player.seated);
     }
 }
 
@@ -280,7 +283,7 @@ fn boats_are_saved() {
     let loaded = common::load(&sim.save(), 4).unwrap();
     let (a, b) = (&sim.boats[0], &loaded.boats[0]);
     assert_eq!((&a.sections, a.pos, a.yaw, &a.rowers), (&b.sections, b.pos, b.yaw, &b.rowers));
-    assert!(loaded.player.seated);
+    assert!(loaded.entities.me.player.seated);
 }
 
 #[test]
@@ -296,20 +299,20 @@ fn they_steer_and_stay_in_the_water_unless_ice_holds_them() {
     assert_eq!(sim.boats[0].pos, start);
     wet.iter().for_each(|&p| sim.world.set(p, Block::Water));
     wait(&mut sim, 1.0);
-    let yaw = sim.player.yaw - sim.boats[0].yaw;
+    let yaw = sim.entities.me.player.yaw - sim.boats[0].yaw;
     row(&mut sim, Vec2::X, 1.5);
     assert!(sim.boats[0].yaw > 0.4 && sim.boats[0].yaw < 3.0, "{}", sim.boats[0].yaw);
-    assert!((sim.player.yaw - yaw - sim.boats[0].yaw).cos() > 0.995, "they turn with it");
+    assert!((sim.entities.me.player.yaw - yaw - sim.boats[0].yaw).cos() > 0.995, "they turn with it");
     row(&mut sim, Vec2::Y, 15.0);
     let boat = &sim.boats[0];
     assert_eq!(boat.water, 0.0);
-    assert!(!sim.heat.here.in_water, "they aren't wet");
+    assert!(!sim.entities.me.here.in_water, "they aren't wet");
     // Out again.
     sim.act(&Action::GetOut);
     run(&mut sim, Input::default(), 0.1);
-    assert!(!sim.player.seated && sim.boats[0].rowers.is_empty());
+    assert!(!sim.entities.me.player.seated && sim.boats[0].rowers.is_empty());
     wait(&mut sim, 0.5);
-    assert!(!sim.player.is_stuck(&sim.world));
+    assert!(!sim.entities.me.player.is_stuck(&sim.world));
 }
 
 #[test]
@@ -322,13 +325,13 @@ fn heavy_ones_sit_lower_and_sink_without_losing_anything() {
     let loaded = sim.boats[0].pos.y;
     assert!(loaded < empty - 0.05, "{loaded} and {empty}, {logs}");
     wait(&mut sim, 30.0);
-    assert!(sim.boats[0].water == 0.0 && sim.player.seated);
-    sim.inventory.add(LOG, 200);
+    assert!(sim.boats[0].water == 0.0 && sim.entities.me.player.seated);
+    sim.entities.me.inventory.add(LOG, 200);
     wait(&mut sim, 30.0);
-    assert!(!sim.player.seated && sim.boats[0].water >= 1.0);
+    assert!(!sim.entities.me.player.seated && sim.boats[0].water >= 1.0);
     assert!(sim.boats[0].pos.y < loaded - 1.0, "it sank");
     let lying: u32 = sim.drops.iter().filter(|d| d.item == LOG).map(|d| d.batch.count).sum();
-    assert!(lying + sim.inventory.count(LOG) > 200 + 5, "{lying}");
+    assert!(lying + sim.entities.me.inventory.count(LOG) > 200 + 5, "{lying}");
 }
 
 #[test]
@@ -362,18 +365,18 @@ fn they_lean_to_where_the_player_stands_but_dont_tip() {
     // How far they lean with the player this far to the right, carrying so many logs, maybe with a crate there too.
     let stand = |widths: &[usize], x: f32, logs: u32, crates: bool| {
         let mut sim = afloat(widths, Hull::Wood);
-        sim.inventory.add(LOG, logs);
+        sim.entities.me.inventory.add(LOG, logs);
         if crates {
             sim.boats[0].sections[1].room[1] = full_crate();
         }
         // Jumping up could put them on the shore.
         sim.boats[0].rowers.clear();
-        sim.player.seated = false;
-        sim.player.pos = sim.boats[0].place(Vec3::new(x, 0.3, 0.0));
-        sim.player.velocity = Vec3::ZERO;
+        sim.entities.me.player.seated = false;
+        sim.entities.me.player.pos = sim.boats[0].place(Vec3::new(x, 0.3, 0.0));
+        sim.entities.me.player.velocity = Vec3::ZERO;
         wait(&mut sim, 3.0);
         assert!(
-            sim.player.on_ground && !sim.heat.here.in_water && sim.boats[0].water == 0.0,
+            sim.entities.me.player.on_ground && !sim.entities.me.here.in_water && sim.boats[0].water == 0.0,
             "{widths:?}, {x}, {logs}"
         );
         sim.boats[0].lean.x
@@ -395,9 +398,9 @@ fn they_are_pushed_into_the_water_and_dragged_out() {
     sim.boats.push(built(&[1; 4], Hull::Hide, middle.as_vec3() + Vec3::new(0.5, 0.01, 5.0)));
     wait(&mut sim, 0.5);
     let pushed = |sim: &mut Sim| {
-        sim.player.pos = sim.boats[0].pos + Vec3::new(0.0, 0.0, 2.6);
-        sim.player.velocity = Vec3::ZERO;
-        (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+        sim.entities.me.player.pos = sim.boats[0].pos + Vec3::new(0.0, 0.0, 2.6);
+        sim.entities.me.player.velocity = Vec3::ZERO;
+        (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, 0.0);
         let start = sim.boats[0].pos.z;
         row(sim, Vec2::Y, 2.0);
         start - sim.boats[0].pos.z
@@ -411,12 +414,12 @@ fn they_are_pushed_into_the_water_and_dragged_out() {
     // By its stern, back up.
     hold_slot(&mut sim, None);
     let pos = middle.as_vec3() + Vec3::new(0.5, 0.01, 1.8);
-    (sim.player.pos, sim.player.previous_pos) = (pos.into(), pos.into());
+    (sim.entities.me.player.pos, sim.entities.me.player.previous_pos) = (pos.into(), pos.into());
     let stern = sim.boats[0].place(Vec3::new(0.0, 0.05, sim.boats[0].along(3)));
-    sim.player.look_at(stern);
+    sim.entities.me.player.look_at(stern);
     click(&mut sim);
     assert!(sim.boats[0].dragged.is_some());
-    sim.player.yaw = std::f32::consts::PI;
+    sim.entities.me.player.yaw = std::f32::consts::PI;
     row(&mut sim, Vec2::Y, 2.0);
     assert!(sim.boats[0].pos.z - start.z > 0.5);
 }
@@ -426,14 +429,16 @@ fn drag(sim: &mut Sim, end: f32, seconds: f32) {
     let boat = &sim.boats[0];
     let half = boat.len() as f32 / 2.0;
     // On land, which is level.
-    let pos = (boat.pos + Vec3::Z * end * (half + 1.2)).with_y(sim.player.pos.y);
+    let pos = (boat.pos + Vec3::Z * end * (half + 1.2)).with_y(sim.entities.me.player.pos.y);
     let at = boat.place(Vec3::new(0.0, 0.05, end * (half - 0.5)));
-    (sim.player.pos, sim.player.previous_pos, sim.player.velocity) = (pos, pos, Vec3::ZERO);
+    (sim.entities.me.player.pos, sim.entities.me.player.previous_pos, sim.entities.me.player.velocity) =
+        (pos, pos, Vec3::ZERO);
     sim.tick(&Input::default());
-    sim.player.look_at(at);
+    sim.entities.me.player.look_at(at);
     click(sim);
     assert!(sim.boats[0].dragged.is_some());
-    (sim.player.yaw, sim.player.pitch) = (if end < 0.0 { 0.0 } else { std::f32::consts::PI }, 0.0);
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) =
+        (if end < 0.0 { 0.0 } else { std::f32::consts::PI }, 0.0);
     row(sim, Vec2::Y, seconds);
 }
 
@@ -481,7 +486,7 @@ fn loose_ones_stay_put_on_still_water() {
 
 /// How high the player is over the boat's bottom.
 fn height(sim: &Sim) -> f32 {
-    sim.player.pos.y - sim.boats[0].pos.y
+    sim.entities.me.player.pos.y - sim.boats[0].pos.y
 }
 
 #[test]
@@ -493,10 +498,11 @@ fn the_player_stands_in_them() {
     run(&mut sim, Input::default(), 0.02);
     wait(&mut sim, 0.5);
     // Where they stand in it, however it turns in the current.
-    let stands = |sim: &Sim| Vec2::from_angle(-sim.boats[0].yaw).rotate((sim.player.pos - sim.boats[0].pos).xz());
+    let stands =
+        |sim: &Sim| Vec2::from_angle(-sim.boats[0].yaw).rotate((sim.entities.me.player.pos - sim.boats[0].pos).xz());
     let (start, stood) = (sim.boats[0].pos, stands(&sim));
     wait(&mut sim, 2.0);
-    assert!(!sim.player.seated && !sim.heat.here.in_water && sim.player.on_ground);
+    assert!(!sim.entities.me.player.seated && !sim.entities.me.here.in_water && sim.entities.me.player.on_ground);
     assert!((0.05..0.5).contains(&height(&sim)), "{}", height(&sim));
     // It takes them along.
     assert!(sim.boats[0].pos.distance(start) > 0.5, "from {start} to {}", sim.boats[0].pos);
@@ -506,19 +512,19 @@ fn the_player_stands_in_them() {
     run(&mut sim, Input { jump: true, ..Default::default() }, 0.05);
     assert!(height(&sim) > 0.3);
     wait(&mut sim, 1.5);
-    assert!(sim.player.on_ground && !sim.heat.here.in_water);
+    assert!(sim.entities.me.player.on_ground && !sim.entities.me.here.in_water);
     // They walk off its side, and climb back in.
-    sim.player.yaw = std::f32::consts::FRAC_PI_2;
+    sim.entities.me.player.yaw = std::f32::consts::FRAC_PI_2;
     row(&mut sim, Vec2::Y, 0.7);
-    assert!(sim.heat.here.in_water);
-    let water = sim.temperature((sim.player.pos + Vec3::Y * 0.4).floor().as_ivec3());
+    assert!(sim.entities.me.here.in_water);
+    let water = sim.temperature((sim.entities.me.player.pos + Vec3::Y * 0.4).floor().as_ivec3());
     assert!((sim.felt() - water).abs() < 0.1 && water >= 0.0, "{} {water}", sim.felt());
     assert_eq!(sim.warming(), vitals::warming_in_water(sim.felt()));
-    sim.player.yaw = -std::f32::consts::FRAC_PI_2;
+    sim.entities.me.player.yaw = -std::f32::consts::FRAC_PI_2;
     let climbs = Input { walk: Vec2::Y, jump: true, ..Default::default() };
     let gets_in = (0..240).any(|_| {
         sim.tick(&climbs);
-        sim.player.on_ground && !sim.heat.here.in_water
+        sim.entities.me.player.on_ground && !sim.entities.me.here.in_water
     });
     assert!(gets_in && height(&sim) > 0.05);
     // They don't stay wet.
@@ -539,20 +545,20 @@ fn they_come_out_of_deep_snow_and_the_player_gets_into_them_on_land() {
         assert!(over.contains(&y), "{snow:?}: {y}");
     }
     // From above.
-    sim.player.pos = sim.boats[0].pos + Vec3::new(0.0, 2.0, 0.5);
+    sim.entities.me.player.pos = sim.boats[0].pos + Vec3::new(0.0, 2.0, 0.5);
     wait(&mut sim, 1.0);
-    assert!(sim.player.on_ground && (0.09..0.2).contains(&height(&sim)), "{}", height(&sim));
+    assert!(sim.entities.me.player.on_ground && (0.09..0.2).contains(&height(&sim)), "{}", height(&sim));
     // Out, and it stays there.
     let start = sim.boats[0].pos;
-    sim.player.yaw = std::f32::consts::FRAC_PI_2;
+    sim.entities.me.player.yaw = std::f32::consts::FRAC_PI_2;
     row(&mut sim, Vec2::Y, 0.5);
     assert!(height(&sim) < 0.05 && sim.boats[0].pos.distance(start) < 0.05);
     // And jumping at it.
-    sim.player.yaw = -std::f32::consts::FRAC_PI_2;
-    sim.player.velocity = Vec3::ZERO;
+    sim.entities.me.player.yaw = -std::f32::consts::FRAC_PI_2;
+    sim.entities.me.player.velocity = Vec3::ZERO;
     let gets_in = (0..60).any(|_| {
         sim.tick(&Input { walk: Vec2::Y, jump: true, ..Default::default() });
-        sim.player.on_ground && height(&sim) > 0.09
+        sim.entities.me.player.on_ground && height(&sim) > 0.09
     });
     assert!(gets_in);
     // Unfinished, there's nothing to stand on where there's no hull.
@@ -569,13 +575,13 @@ fn boats_that_carry_the_player_along_make_no_steps() {
     // Up, as it still moves.
     sim.act(&Action::GetOut);
     run(&mut sim, Input::default(), 0.02);
-    let (from, mut steps) = (sim.player.pos, 0);
+    let (from, mut steps) = (sim.entities.me.player.pos, 0);
     for _ in 0..90 {
         sim.tick(&Input::default());
         steps += sim.noises.iter().filter(|n| matches!(n.sound, Sound::Step(_))).count();
     }
-    let drifted = sim.player.pos.distance(from);
-    assert!(!sim.player.seated && drifted > 2.0, "{drifted}");
+    let drifted = sim.entities.me.player.pos.distance(from);
+    assert!(!sim.entities.me.player.seated && drifted > 2.0, "{drifted}");
     assert_eq!(steps, 0);
     // But walking in it does.
     let mut walked = 0;
@@ -591,9 +597,9 @@ fn crate_of_grain() -> Option<Fitting> {
     let (mut sim, middle) = shore();
     let p = middle + IVec3::new(0, 0, 6);
     sim.world.set(p, Block::Crate);
-    sim.inventory.add(Item::Grain, 5);
+    sim.entities.me.inventory.add(Item::Grain, 5);
     hold_slot(&mut sim, Some(Item::Grain));
-    sim.player.look_at(p.as_vec3() + 0.5);
+    sim.entities.me.player.look_at(p.as_vec3() + 0.5);
     click(&mut sim);
     Some(Fitting::Crate(Loaded { stored: sim.crates.remove(&p), chest: None, ..Default::default() }))
 }
@@ -610,7 +616,7 @@ fn rats_swim_to_food_in_a_moored_boat_and_leave_the_shore_whole() {
         columns.flat_map(|(x, z)| y.clone().map(move |y| middle + IVec3::new(x, y, z))).collect()
     };
     let ground = [cells(1..=16, -5..0), cells(-9..=0, -5..-1)].concat();
-    sim.player = Player::at(middle.as_vec3() + Vec3::new(-11.0, 0.0, 15.0));
+    sim.entities.me.player = Player::at(middle.as_vec3() + Vec3::new(-11.0, 0.0, 15.0));
     let mut boat = built(&[1; 5], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, -0.3, -2.0));
     boat.sections[2].room[0].clone_from(&grain);
     sim.boats.push(boat);
@@ -652,6 +658,6 @@ fn a_boat_over_another_doesnt_let_them_fall_through_it() {
     sim.collapses = false;
     sim.boats.push(built(&[1; 5], Hull::Wood, over.raw()));
     wait(&mut sim, 1.0);
-    assert!(sim.player.on_ground && !sim.heat.here.in_water);
+    assert!(sim.entities.me.player.on_ground && !sim.entities.me.here.in_water);
     assert!((0.05..0.5).contains(&height(&sim)), "{}", height(&sim));
 }

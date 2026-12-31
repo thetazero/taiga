@@ -29,7 +29,7 @@ fn shore() -> (Sim, IVec3) {
             at(&sim, p - IVec3::X).is_water()
         }
     });
-    sim.player.pos = sim.world.prepare(p.x, p.z);
+    sim.entities.me.player.pos = sim.world.prepare(p.x, p.z);
     assert_eq!(at(&sim, p - IVec3::X), Block::Water);
     (sim, p)
 }
@@ -147,7 +147,7 @@ fn water_goes_on_into_chunks_as_they_load() {
     assert_eq!(sim.world.at(p - IVec3::X), None);
     sim.world.set(p, Block::Air);
     assert_eq!(at(&sim, p), Block::Air);
-    sim.player.pos = sim.world.prepare(p.x, p.z);
+    sim.entities.me.player.pos = sim.world.prepare(p.x, p.z);
     flow(&mut sim);
     assert_eq!(at(&sim, p), Block::Water);
 }

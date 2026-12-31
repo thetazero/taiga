@@ -107,7 +107,7 @@ impl Listener {
     fn listen(&mut self, sim: &Sim, library: &Library, waters: &Waters, mut change: impl FnMut(Message)) -> Vec<Heard> {
         self.playing.iter_mut().for_each(|playing| playing.left -= 1);
         self.playing.retain(|playing| playing.left > 0);
-        let ears = sim.player.eye(1.0);
+        let ears = sim.entities.me.player.eye(1.0);
         let is_of_use = self.next.is_near(ears);
         let (hearing, is_new) = match self.hearing.take().filter(|old| is_of_use && old.is_near(ears)) {
             Some(_) if self.next.go_on(&sim.world, HEARING_TICKS as usize) => {
@@ -135,12 +135,12 @@ impl Listener {
 
     /// What's heard all the time, from where the player is now.
     fn scene(&self, sim: &Sim, volume: f32) -> Scene {
-        Scene { ears: sim.player.eye(1.0).raw(), yaw: sim.player.yaw, volume, ..self.scene }
+        Scene { ears: sim.entities.me.player.eye(1.0).raw(), yaw: sim.entities.me.player.yaw, volume, ..self.scene }
     }
 
     /// What made a sound in the last tick and is close enough.
     fn noises(&mut self, sim: &Sim, library: &Library, hearing: &Hearing) -> Vec<Heard> {
-        let ears = sim.player.eye(1.0);
+        let ears = sim.entities.me.player.eye(1.0);
         let mut all = Vec::new();
         for noise in &sim.noises {
             let (gain, reach) = loudness(noise.sound);
@@ -174,7 +174,7 @@ impl Listener {
 
 /// How something's heard. If it can't be now, it may be later, as when a door opens.
 fn way(sim: &Sim, hearing: &Hearing, at: Point, reach: f32) -> Way {
-    let nothing = Way { left: [0.0; 2], ..Way::straight(at.near(sim.player.eye(1.0))) };
+    let nothing = Way { left: [0.0; 2], ..Way::straight(at.near(sim.entities.me.player.eye(1.0))) };
     hearing.way(&sim.world, at, reach).unwrap_or(nothing)
 }
 
@@ -259,7 +259,8 @@ impl Audio {
 
     pub fn learn(&mut self, answer: &Answer, sim: &Sim) {
         if let Answer::RunningWater(all) = answer {
-            self.waters = all.iter().copied().filter(|w| distance(w.0, sim.player.eye(1.0)) < WATER_REACH).collect();
+            self.waters =
+                all.iter().copied().filter(|w| distance(w.0, sim.entities.me.player.eye(1.0)) < WATER_REACH).collect();
         }
     }
 
@@ -328,15 +329,15 @@ fn nearest<const N: usize>(
 }
 
 fn scene(sim: &Sim, hearing: &Hearing, waters: &Waters) -> Scene {
-    let ears = sim.player.eye(1.0);
+    let ears = sim.entities.me.player.eye(1.0);
     // A fire that's blown on roars and crackles faster.
     let fires = sim.fires.keys().map(|&p| (p, sim.flames(p) * (1.0 + 1.5 * sim.blown(p))));
     let fires = fires.filter(|f| distance(f.0, ears) < FIRE_REACH && f.1 > 0.0);
     let fires = fires.map(|(p, loud)| (p, loud, loud.max(1.0).powf(0.3))).collect();
     let waters = waters.iter().map(|&(p, loud)| (p, loud, 1.0)).collect();
     let way = |reach| move |at| hearing.way(&sim.world, at, reach);
-    let weather = sim.weather().at(sim.player.pos);
-    let (sin, cos) = sim.player.yaw.sin_cos();
+    let weather = sim.weather().at(sim.entities.me.player.pos);
+    let (sin, cos) = sim.entities.me.player.yaw.sin_cos();
     let right = Vec3::new(cos, 0.0, sin) * GUST_APART;
     Scene {
         wind: weather.wind,
@@ -541,7 +542,7 @@ fn calmly(sim: &mut Sim) {
 /// Have the land around the player load, and make it storm there, with wind about this strong, for as long as it's listened
 /// to.
 fn stormy(sim: &mut Sim, wind: Range<f32>) {
-    let here = sim.player.pos;
+    let here = sim.entities.me.player.pos;
     let mut times = (0..).map(|i| climate::WINTER + f64::from(i) * 20.0).take_while(|&t| t < climate::SPRING);
     let blows = |t: f64| wind.contains(&taiga_sim::Weather::new(sim.world.seed(), t).at(here).wind);
     sim.time = times.find(|&t| [0.0, 30.0, 60.0].iter().all(|s| blows(t + s))).expect("there are such storms");
@@ -555,7 +556,7 @@ fn stormy(sim: &mut Sim, wind: Range<f32>) {
 /// Build a house of planks with an open door to the west, a fire, and a hole in the roof for its smoke. Returns the middle of
 /// its floor.
 fn house(sim: &mut Sim) -> IVec3 {
-    let floor = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+    let floor = sim.entities.me.player.pos.floor().as_ivec3() - IVec3::Y;
     for (x, y, z) in (0..6 * 5 * 6).map(|i| (i / 30, i / 6 % 5, i % 6)) {
         let is_inside = (1..5).contains(&x) && (1..4).contains(&y) && (1..5).contains(&z);
         sim.world.set(floor + IVec3::new(x - 2, y, z - 2), if is_inside { Block::Air } else { Block::Planks });
@@ -587,9 +588,9 @@ fn storm(library: &Library, wind: Range<f32>, indoors: bool) -> Vec<[f32; 2]> {
     let floor = house(&mut sim);
     if indoors {
         set_door(&mut sim, floor, [Block::Door, Block::DoorTop]);
-        sim.player.pos = standing(floor + IVec3::Y).into();
+        sim.entities.me.player.pos = standing(floor + IVec3::Y).into();
     } else {
-        sim.player.pos = sim.world.prepare(floor.x - 9, floor.z + 3);
+        sim.entities.me.player.pos = sim.world.prepare(floor.x - 9, floor.z + 3);
     }
     record(library, &mut sim, 5.0, STORM, |sim, _| calmly(sim))
 }
@@ -607,11 +608,11 @@ fn walk_on(sim: &mut Sim, way: &[IVec3], blocks: f32) {
         standing(way[i]).lerp(standing(way[(i + 1).min(way.len() - 1)]), along.fract())
     };
     let (feet, ahead) = (at(blocks), at(blocks + 3.0) - at(blocks));
-    sim.player.pos = feet.into();
-    sim.player.velocity = Vec3::ZERO;
+    sim.entities.me.player.pos = feet.into();
+    sim.entities.me.player.velocity = Vec3::ZERO;
     if ahead.length() > 0.5 {
-        let turn = (ahead.x.atan2(-ahead.z) - sim.player.yaw).sin();
-        sim.player.yaw += turn * 0.05;
+        let turn = (ahead.x.atan2(-ahead.z) - sim.entities.me.player.yaw).sin();
+        sim.entities.me.player.yaw += turn * 0.05;
     }
     let steps = |blocks: f32| (blocks.clamp(0.0, (way.len() - 1) as f32) / STEPS) as i32;
     if steps(blocks) > steps(blocks - WALKS * TICK) {
@@ -658,7 +659,7 @@ fn walk_into_cave(library: &Library, in_hall: bool) -> Vec<[f32; 2]> {
     let nearest = systems.iter().filter_map(|s| Some((s.mouth, hall(s)?)));
     let (mouth, hall) = nearest.min_by_key(|(mouth, hall)| off(*hall, *mouth).length_squared()).expect("there's one");
     let mut sim = Sim::new(SEED, 8);
-    sim.player.pos = sim.world.prepare(mouth.x, mouth.z);
+    sim.entities.me.player.pos = sim.world.prepare(mouth.x, mouth.z);
     stormy(&mut sim, 1.8..9.0);
     let mut way = way_down(&sim, mouth, hall);
     println!("{} blocks from {mouth} down to {hall}", way.len());
@@ -674,7 +675,7 @@ fn walk_into_cave(library: &Library, in_hall: bool) -> Vec<[f32; 2]> {
         walk_on(sim, &way, (tick as f32 * TICK - 5.0) * WALKS);
         let there = tick - second(5.0 + walk);
         if [2.0, 2.6, 3.2, 3.8].map(second).contains(&there) {
-            noise(sim, Sound::Dig(Material::Stone), sim.player.pos + Vec3::new(1.0, 1.0, 0.5));
+            noise(sim, Sound::Dig(Material::Stone), sim.entities.me.player.pos + Vec3::new(1.0, 1.0, 0.5));
         }
         if there == second(8.0) {
             noise(sim, Sound::BearGrowl, bear);
@@ -723,8 +724,8 @@ fn record(
     let mut frames = Vec::new();
     for tick in -(before / TICK) as i32..(seconds / TICK) as i32 {
         go_on(sim, tick);
-        let mut waters = sim.world.running_water(sim.player.pos);
-        waters.retain(|w| distance(w.0, sim.player.eye(1.0)) < WATER_REACH);
+        let mut waters = sim.world.running_water(sim.entities.me.player.pos);
+        waters.retain(|w| distance(w.0, sim.entities.me.player.eye(1.0)) < WATER_REACH);
         let start = Instant::now();
         let all = listener.listen(sim, library, &waters, |change| mixer.tell(change));
         took.push(start.elapsed());
@@ -756,7 +757,7 @@ const WOODS: f32 = 60.0;
 fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]> {
     let mut sim = Sim::new(SEED, 5);
     sim.time = time;
-    sim.player.pos = sim.world.prepare(0, 0);
+    sim.entities.me.player.pos = sim.world.prepare(0, 0);
     let go_on = |sim: &mut Sim, input: &Input| {
         sim.heal();
         sim.tick(input);
@@ -775,7 +776,7 @@ fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]>
     let birds: Vec<_> = sim.animals.all.iter().filter(|a| a.kind == kind).map(|a| a.pos.xz()).collect();
     let near = |p: &Flat| birds.iter().filter(|b| b.distance(*p) < 60.0).count();
     if let Some(there) = birds.iter().copied().max_by_key(near) {
-        sim.player.pos = sim.world.prepare(there.x.floor() as i32, there.z.floor() as i32);
+        sim.entities.me.player.pos = sim.world.prepare(there.x.floor() as i32, there.z.floor() as i32);
     }
     sim.time = time;
     settle(&mut sim);
@@ -843,9 +844,9 @@ mod tests {
         let mut sim = taiga_sim::made::sim(1, 2);
         let (mut listener, library) = (Listener::new(), Library::silent());
         for by in [0.0, 1.0, 20.0] {
-            sim.player.pos += Vec3::X * by;
+            sim.entities.me.player.pos += Vec3::X * by;
             listener.listen(&sim, &library, &Waters::new(), |_| {});
-            assert!(listener.hearing.as_ref().is_some_and(|h| h.is_near(sim.player.eye(1.0))), "{by}");
+            assert!(listener.hearing.as_ref().is_some_and(|h| h.is_near(sim.entities.me.player.eye(1.0))), "{by}");
         }
     }
 
@@ -859,7 +860,7 @@ mod tests {
         // It asks for running water now and then, and hears what it's told of.
         assert_eq!(audio.ask(), Some(Question::RunningWater));
         assert_eq!(audio.ask(), None);
-        let near = sim.player.pos.floor().as_ivec3();
+        let near = sim.entities.me.player.pos.floor().as_ivec3();
         let answer = Answer::RunningWater(vec![(near + IVec3::X * 9, 0.2), (near, 0.5)]);
         audio.learn(&answer, &sim);
         assert_eq!(audio.waters, [(near + IVec3::X * 9, 0.2), (near, 0.5)]);

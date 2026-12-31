@@ -22,7 +22,7 @@ fn woods(time: f64, birds: &[(Kind, f32)]) -> Sim {
 
 /// Put birds on the trees that are the closest to being so far away.
 fn perch(sim: &mut Sim, birds: &[(Kind, f32)]) {
-    let here = sim.player.pos.floor().as_ivec3();
+    let here = sim.entities.me.player.pos.floor().as_ivec3();
     let columns = (0..61 * 61).map(|i| here + IVec3::new(i % 61 - 30, 0, i / 61 - 30));
     let top = |p: IVec3| {
         let y = (p.y + 5..p.y + 40).rev().find(|y| sim.world.at(p.with_y(*y)).is_some_and(Block::is_leaves))?;
@@ -31,7 +31,7 @@ fn perch(sim: &mut Sim, birds: &[(Kind, f32)]) {
     let mut tops: Vec<_> = columns.filter_map(top).collect();
     sim.animals.all.clear();
     for &(kind, distance) in birds {
-        let off = |t: &Vec3| (sim.player.pos.distance(*t) - distance).abs();
+        let off = |t: &Vec3| (sim.entities.me.player.pos.distance(*t) - distance).abs();
         let i = (0..tops.len()).min_by(|&a, &b| off(&tops[a]).total_cmp(&off(&tops[b]))).unwrap();
         let at = tops[i];
         tops.retain(|t| t.distance(at) > 3.0);
@@ -45,7 +45,7 @@ fn perch(sim: &mut Sim, birds: &[(Kind, f32)]) {
 fn listen(sim: &mut Sim, seconds: u32, input: &Input) -> Vec<(f32, Point, Sound)> {
     let (mut heard, time) = (Vec::new(), sim.time);
     for tick in 0..seconds * TICK_RATE as u32 {
-        (sim.vitals, sim.time) = (Default::default(), time);
+        (sim.entities.me.vitals, sim.time) = (Default::default(), time);
         sim.tick(input);
         let is_theirs = |s: Sound| matches!(s, Sound::Song(_) | Sound::Scold(..) | Sound::Seet);
         let theirs = sim.noises.iter().filter(|n| is_theirs(n.sound));
@@ -98,15 +98,15 @@ fn they_fall_silent_and_scold_whoever_runs_under_them() {
     let mut sim = woods(spring(7.0), &EACH.map(|(kind, _)| (kind, 8.0)));
     // Where it stands still, they go on.
     assert!(songs(&listen(&mut sim, 60, &Input::default())).len() > 5);
-    let feet = sim.player.pos;
+    let feet = sim.entities.me.player.pos;
     perch(&mut sim, &EACH.map(|(kind, _)| (kind, 8.0)));
     let mut heard = Vec::new();
     for i in 0..30 {
         // Back and forth.
-        sim.player.look(std::f32::consts::PI, 0.0);
+        sim.entities.me.player.look(std::f32::consts::PI, 0.0);
         heard.extend(listen(&mut sim, 1, &Input { walk: Vec2::Y, run: true, ..Default::default() }));
         if i % 5 == 4 {
-            sim.player.pos = feet;
+            sim.entities.me.player.pos = feet;
         }
     }
     let near = |at: Point| at.distance(feet) < 14.0;

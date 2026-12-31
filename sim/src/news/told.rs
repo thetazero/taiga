@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn water_is_seen_to_flow_elsewhere_too() {
         let mut sim = made::sim(1, 3);
-        let high = sim.player.pos.floor().as_ivec3() + IVec3::new(4, 3, 0);
+        let high = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(4, 3, 0);
         let (mut to, mut from) = <(NewsKnown, NewsKnown)>::default();
         let mut teller = Teller::default();
         let mut most = 0;
@@ -479,7 +479,7 @@ mod tests {
         sim.world.see_far(4);
         sim.finish_far_view();
         // More than what's loaded, and it isn't there yet.
-        let far = ChunkPos::containing(sim.player.pos).within(4);
+        let far = ChunkPos::containing(sim.entities.me.player.pos).within(4);
         let far = || far.iter().filter(|pos| !sim.world.chunks.is_loaded(pos)).flat_map(|pos| pos.columns());
         assert!(far().count() > 0);
         let (mut to, mut from) = <(NewsKnown, NewsKnown)>::default();

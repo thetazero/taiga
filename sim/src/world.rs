@@ -689,7 +689,7 @@ mod tests {
     #[test]
     fn new_players_start_on_the_ground_at_the_start() {
         let sim = made::sim(1, 2);
-        let below = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+        let below = sim.entities.me.player.pos.floor().as_ivec3() - IVec3::Y;
         assert_eq!(below.xz(), START);
         assert_eq!(below.y, sim.world.land.ground(START.x, START.y));
     }

@@ -123,12 +123,12 @@ mod tests {
         while !sim.is_night() {
             sim.time += DAY / 24.0;
         }
-        let foot = sim.player.pos.floor().as_ivec3() + IVec3::Z * 2;
+        let foot = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Z * 2;
         sim.world.set(foot, Block::Bed);
         sim.world.set(foot - IVec3::Z, Block::BedHead);
         sim.go_to_sleep(foot);
         for away in [6.0, 45.0] {
-            let at = sim.world.place_to_stand(sim.player.pos + Vec3::X * away).unwrap();
+            let at = sim.world.place_to_stand(sim.entities.me.player.pos + Vec3::X * away).unwrap();
             sim.animals.all.push(Animal::at(Kind::Hare, at));
         }
         let mut dozed = Vec::new();
@@ -143,7 +143,7 @@ mod tests {
             dozed.push(before.len());
         }
         assert_eq!(dozed.last(), Some(&1));
-        sim.sleep = None;
+        sim.entities.me.sleep = None;
         sim.pass();
         assert!(sim.animals.all.iter().all(|a| !a.dozes));
     }

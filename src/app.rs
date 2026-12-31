@@ -118,7 +118,11 @@ pub fn try_out(options: trial::Options, settings: Settings) {
     let is_done = app.trial.as_ref().is_some_and(Trial::is_done);
     app.trial.iter().for_each(Trial::report);
     if !is_done {
-        let why = if app.client.death.is_some() { "the player died" } else { "it couldn't join, or didn't stay there" };
+        let why = if app.client.entities.me.death.is_some() {
+            "the player died"
+        } else {
+            "it couldn't join, or didn't stay there"
+        };
         say!("it ended early: {why}");
         std::process::exit(1);
     }
@@ -854,8 +858,8 @@ impl App {
             Some(Err(TryRecvError::Disconnected)) => self.fail_to_join(None),
         }
         if self.is_playing && self.client.is_lost() {
-            let died = self.client.died_of().filter(|_| self.client.out_for > 0);
-            let back = Instant::now() + Duration::from_secs(self.client.out_for.into());
+            let died = self.client.died_of().filter(|_| self.client.entities.me.out_for > 0);
+            let back = Instant::now() + Duration::from_secs(self.client.entities.me.out_for.into());
             let _ = self.client.leave();
             self.stop_playing(died.is_none().then(|| "The connection to that world was lost".into()));
             if let (hud::Screen::Menu(menu), Some(death)) = (&mut self.mode, died) {
@@ -947,13 +951,13 @@ impl App {
     fn open_inventory(&mut self) {
         let cursor = self.let_go();
         let book = std::mem::take(&mut self.book);
-        let chest = self.client.open_chest.is_some();
+        let chest = self.client.entities.me.open_chest.is_some();
         self.set_mode(hud::Screen::Inventory(hud::Open { book, cursor, chest, ..Default::default() }));
     }
 
     fn open_map(&mut self) {
         let cursor = self.let_go();
-        self.set_mode(hud::Screen::Map(Map::new(self.client.player.pos.raw(), cursor, self.settings)));
+        self.set_mode(hud::Screen::Map(Map::new(self.client.entities.me.player.pos.raw(), cursor, self.settings)));
     }
 
     /// See what the player has done.
@@ -999,7 +1003,9 @@ impl App {
 
     /// Type a command, if the key that was pressed is for that. Returns whether it is.
     fn open_command(&mut self, event: &KeyEvent) -> bool {
-        let is_up = self.client.death.is_none() && !self.client.won && self.client.sleep.is_none();
+        let is_up = self.client.entities.me.death.is_none()
+            && !self.client.entities.me.won
+            && self.client.entities.me.sleep.is_none();
         let opens = event.state.is_pressed()
             && event.text.as_deref() == Some("/")
             && matches!(self.mode, hud::Screen::Playing)
@@ -1064,7 +1070,7 @@ impl App {
 
     fn layout(&self) -> Option<hud::Layout> {
         let layout = self.screen.as_ref().map(|s| hud::Layout::new((s.config.width, s.config.height)))?;
-        Some(hud::Layout { chest: self.client.open_chest.is_some(), ..layout })
+        Some(hud::Layout { chest: self.client.entities.me.open_chest.is_some(), ..layout })
     }
 
     /// Save what's being played, if anything is. That goes on in the background.
@@ -1115,7 +1121,7 @@ impl App {
                 // There's another world under the cursor now.
                 self.point();
             }
-            hud::Screen::Playing if self.client.player.is_spectating() => {
+            hud::Screen::Playing if self.client.entities.me.player.is_spectating() => {
                 self.flies = (self.flies * FASTER.powi(-by)).clamp(SLOWEST_FLIGHT, FASTEST_FLIGHT);
             }
             hud::Screen::Playing => self.client.act(Action::Move(Move::Scroll(by))),
@@ -1252,7 +1258,7 @@ impl App {
             step.into_iter().for_each(|step| self.client.act(Action::Move(step)));
             return;
         }
-        let was_empty = self.client.inventory.on_cursor().is_none();
+        let was_empty = self.client.entities.me.inventory.on_cursor().is_none();
         let step = open.clicks.press(&self.client.inventory_and_chest(), button, slot, shift, Instant::now());
         step.into_iter().for_each(|step| self.client.act(Action::Move(step)));
         if was_empty
@@ -1297,14 +1303,14 @@ impl App {
     /// The slot that's pointed at in the open inventory, if the cursor holds nothing.
     fn pointed_at(&self) -> Option<usize> {
         let hud::Screen::Inventory(open) = &self.mode else { return None };
-        self.layout()?.slot_at(open.cursor).filter(|_| self.client.inventory.on_cursor().is_none())
+        self.layout()?.slot_at(open.cursor).filter(|_| self.client.entities.me.inventory.on_cursor().is_none())
     }
 
     /// One of the keys 1 to 0: take that in hand, or exchange what's pointed at in the inventory with it.
     fn digit(&mut self, i: usize) {
         if let Some(from) = self.pointed_at() {
             self.client.act(Action::Move(Move::Swap(from, i)));
-        } else if self.client.inventory.on_cursor().is_none() {
+        } else if self.client.entities.me.inventory.on_cursor().is_none() {
             self.client.act(Action::Move(Move::Select(i)));
         }
     }
@@ -1387,7 +1393,7 @@ impl App {
     fn input(&self) -> Input {
         // Who sits only taps it, to get out.
         let crouch = self.presses.holds(Hold::Crouch)
-            && !self.client.player.seated
+            && !self.client.entities.me.player.seated
             && !matches!(self.mode, hud::Screen::Menu(_));
         if !matches!(self.mode, hud::Screen::Playing) {
             return Input { crouch, ..Default::default() };
@@ -1404,7 +1410,7 @@ impl App {
             crouch,
             dig: holds(Hold::Dig),
             use_held: holds(Hold::Use),
-            flies: if self.client.player.is_spectating() { self.flies } else { 0.0 },
+            flies: if self.client.entities.me.player.is_spectating() { self.flies } else { 0.0 },
         }
     }
 
@@ -1433,7 +1439,7 @@ impl App {
             | hud::Screen::Writing(_)
             | hud::Screen::Command(_) => true,
             // Enter is to go on then. Who's out can only wait, and talk meanwhile.
-            hud::Screen::Chat(_) => self.client.out_for == 0,
+            hud::Screen::Chat(_) => self.client.entities.me.out_for == 0,
             _ => false,
         };
         let is_gone = match &self.mode {
@@ -1441,7 +1447,7 @@ impl App {
             hud::Screen::Writing(writing) => !self.client.is_writable(writing.at),
             _ => false,
         };
-        if ((self.client.death.is_some() || self.client.won) && is_open) || is_gone {
+        if ((self.client.entities.me.death.is_some() || self.client.entities.me.won) && is_open) || is_gone {
             self.play();
         }
         let now = Instant::now();
@@ -1486,8 +1492,8 @@ impl App {
         self.mode = mode;
         // The player opened a chest, or it's gone.
         match &self.mode {
-            hud::Screen::Playing if self.client.open_chest.is_some() => self.open_inventory(),
-            hud::Screen::Inventory(open) if open.chest && self.client.open_chest.is_none() => self.play(),
+            hud::Screen::Playing if self.client.entities.me.open_chest.is_some() => self.open_inventory(),
+            hud::Screen::Inventory(open) if open.chest && self.client.entities.me.open_chest.is_none() => self.play(),
             _ => {}
         }
         // With others, or on a server, the world goes on behind the menu.
@@ -1507,7 +1513,7 @@ impl App {
         self.watch_saving();
         let layout = self.layout();
         if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
-            open.book.update(&self.client.inventory, &layout, open.cursor);
+            open.book.update(&self.client.entities.me.inventory, &layout, open.cursor);
         }
         let lists_players = self.lists_players();
         self.lap(Some(Part::Rest));
@@ -1585,9 +1591,11 @@ impl App {
                 self.act(action, event_loop);
             }
         }
-        let is_out = self.client.out_for > 0;
-        let spectates = self.client.player.is_spectating();
-        let can_open = self.client.death.is_none() && !self.client.won && self.client.sleep.is_none();
+        let is_out = self.client.entities.me.out_for > 0;
+        let spectates = self.client.entities.me.player.is_spectating();
+        let can_open = self.client.entities.me.death.is_none()
+            && !self.client.entities.me.won
+            && self.client.entities.me.sleep.is_none();
         match what {
             Once::FullScreen => {
                 if let Some(Screen { window, .. }) = &self.screen {
@@ -1605,8 +1613,8 @@ impl App {
             // They're out: there's nothing to do but wait, and talk.
             Once::GoOn if is_out => self.open_chat(),
             _ if is_out => {}
-            Once::GoOn if self.client.death.is_some() => self.client.act(Action::Respawn),
-            Once::GoOn if self.client.won => self.client.act(Action::CarryOn),
+            Once::GoOn if self.client.entities.me.death.is_some() => self.client.act(Action::Respawn),
+            Once::GoOn if self.client.entities.me.won => self.client.act(Action::CarryOn),
             Once::GoOn => self.open_chat(),
             Once::See(sight) => self.toggle_sight(sight),
             Once::TurnView => {
@@ -1703,7 +1711,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 self.frame();
-                let gave_up = !self.is_playing && self.joining.is_none() || self.client.death.is_some();
+                let gave_up = !self.is_playing && self.joining.is_none() || self.client.entities.me.death.is_some();
                 if self.trial.as_ref().is_some_and(|trial| trial.is_done() || gave_up) {
                     event_loop.exit();
                 }
@@ -1726,8 +1734,8 @@ impl ApplicationHandler for App {
         if let DeviceEvent::MouseMotion { delta: (x, y) } = event
             && self.mouse_captured
             && matches!(self.mode, hud::Screen::Playing)
-            && self.client.death.is_none()
-            && self.client.sleep.is_none()
+            && self.client.entities.me.death.is_none()
+            && self.client.entities.me.sleep.is_none()
         {
             let turn = MOUSE_SENSITIVITY * self.settings.mouse();
             self.client.act(Action::Look { right: x as f32 * turn, up: -y as f32 * turn });
@@ -1941,7 +1949,7 @@ mod tests {
         assert!(menu.address == address && menu.type_in("Ada"));
         app.join_from_menu();
         pass_until(&mut app, is_played);
-        assert_eq!(app.client.character.name, "Ada");
+        assert_eq!(app.client.entities.me.character.name, "Ada");
         std::fs::remove_dir_all(app.identity.file.parent().unwrap()).unwrap();
         drop(app);
         host.stopper()();

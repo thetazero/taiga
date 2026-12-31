@@ -43,14 +43,14 @@ fn later(sim: &Sim, years: f64) -> Sim {
 }
 
 fn ground(sim: &Sim, dx: i32, dz: i32) -> IVec3 {
-    let p = sim.player.pos.floor().as_ivec3();
+    let p = sim.entities.me.player.pos.floor().as_ivec3();
     IVec3::new(p.x + dx, sim.world.land.ground(p.x + dx, p.z + dz), p.z + dz)
 }
 
 /// Saplings that were planted in the open.
 fn planted() -> (Sim, Vec<(Block, IVec3)>) {
     let mut sim = start();
-    let p = sim.player.pos.floor().as_ivec3();
+    let p = sim.entities.me.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 16);
     let places = [(-8, -8), (8, -8), (8, 0), (8, 8)].map(|(x, z)| ground(&sim, x, z));
     let all: Vec<_> = SAPLINGS.into_iter().zip(places).collect();
@@ -104,7 +104,7 @@ fn a_clearing_grows_back() {
             flat && trees.count() > 45
         })
         .unwrap();
-    sim.player = taiga_sim::Player::at(sim.world.prepare(x, z));
+    sim.entities.me.player = taiga_sim::Player::at(sim.world.prepare(x, z));
     settle(&mut sim);
     let logs = |sim: &Sim| {
         let columns = (-8..=8).flat_map(|dx| (-8..=8).map(move |dz| (x + dx, z + dz)));
@@ -140,7 +140,7 @@ fn woods_hold_themselves_in_check() {
     let count = |sim: &Sim| sim.save().chunks.values().map(|chunk| chunk.growing.len()).sum::<usize>();
     let sim = start();
     // As if they had been seen when the world was new.
-    let chunks = taiga_sim::ChunkPos::containing(sim.player.pos).within(5);
+    let chunks = taiga_sim::ChunkPos::containing(sim.entities.me.player.pos).within(5);
     let mut sim = common::load(&sim.save(), RADIUS).unwrap();
     sim.time += 3.0 * YEAR;
     let mut save = sim.save();
@@ -156,7 +156,7 @@ fn woods_hold_themselves_in_check() {
 
 /// The leaves around the player.
 fn crowns(sim: &Sim) -> Vec<(IVec3, Block)> {
-    let p = sim.player.pos.floor().as_ivec3();
+    let p = sim.entities.me.player.pos.floor().as_ivec3();
     let columns = (-16..=16).flat_map(|x| (-16..=16).map(move |z| (p.x + x, p.z + z)));
     let cells = columns.flat_map(|(x, z)| (0..160).map(move |y| IVec3::new(x, y, z)));
     cells.filter_map(|p| Some((p, sim.world.at(p).filter(|b| b.is_leaves())?))).collect()
@@ -166,7 +166,7 @@ fn crowns(sim: &Sim) -> Vec<(IVec3, Block)> {
 #[test]
 fn lost_leaves_grow_back_while_the_soil_is_warm() {
     let mut sim = start();
-    let p = sim.player.pos.floor().as_ivec3();
+    let p = sim.entities.me.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 12);
     let places = [(-6, -6), (6, -6), (6, 6), (-6, 6)].map(|(x, z)| ground(&sim, x, z));
     for (sapling, ground) in SAPLINGS.into_iter().zip(places) {
@@ -223,28 +223,28 @@ fn lost_leaves_grow_back_while_the_soil_is_warm() {
 #[test]
 fn saplings_are_pulled_up_and_planted() {
     let mut sim = start();
-    let p = sim.player.pos.floor().as_ivec3();
+    let p = sim.entities.me.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 10);
     common::level(&mut sim, p, 3, -3..5, Block::Dirt);
     sim.world.set(p + IVec3::new(0, -1, 2), Block::Planks);
-    sim.inventory = Default::default();
-    sim.inventory.add(Item::Block(Block::PineSapling), 1);
+    sim.entities.me.inventory = Default::default();
+    sim.entities.me.inventory.add(Item::Block(Block::PineSapling), 1);
     tick(&mut sim, 30, &Input::default());
     let look = |sim: &mut Sim, at: Vec3, input: Input| {
-        sim.player.look_at(at);
+        sim.entities.me.player.look_at(at);
         tick(sim, 10, &input);
         tick(sim, 2, &Input::default());
     };
     let press = Input { use_held: true, ..Default::default() };
     // Not on planks.
     look(&mut sim, p.as_vec3() + Vec3::new(0.5, 0.0, 2.5), press);
-    assert_eq!(sim.inventory.count(Item::Block(Block::PineSapling)), 1);
+    assert_eq!(sim.entities.me.inventory.count(Item::Block(Block::PineSapling)), 1);
     let foot = p - IVec3::Z * 2;
     look(&mut sim, foot.as_vec3() + Vec3::new(0.5, 0.0, 0.5), press);
     assert_eq!(sim.world.at(foot), Some(Block::PineSapling));
     assert_eq!(sim.stage_at(foot.x, foot.z), Some(Stage::Sapling));
     look(&mut sim, foot.as_vec3() + Vec3::new(0.5, 0.4, 0.5), press);
-    assert_eq!(sim.inventory.count(Item::Block(Block::PineSapling)), 1);
+    assert_eq!(sim.entities.me.inventory.count(Item::Block(Block::PineSapling)), 1);
     assert_eq!(sim.world.at(foot), Some(Block::Air));
     // And that's the end of it.
     let sim = later(&sim, 2.0);
@@ -254,26 +254,26 @@ fn saplings_are_pulled_up_and_planted() {
 #[test]
 fn trees_that_grew_can_be_felled_and_grow_again() {
     let mut sim = start();
-    let p = sim.player.pos.floor().as_ivec3();
+    let p = sim.entities.me.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 16);
     let g = ground(&sim, 6, 0);
     for (sapling, stage) in SAPLINGS.into_iter().flat_map(|s| [(s, Stage::Young), (s, Stage::Full)]) {
-        sim.player.pos = (g + IVec3::new(-8, 1, 0)).as_vec3().into();
+        sim.entities.me.player.pos = (g + IVec3::new(-8, 1, 0)).as_vec3().into();
         sim.drops.clear();
         tick(&mut sim, 1, &Input::default());
         assert!(sim.grow_at(g, sapling, stage), "{sapling:?} {stage:?}");
         let log = sim.world.at(g + IVec3::Y).unwrap();
         assert!(log.is_log() && (stage == Stage::Full || log.is_thin_log()), "{log:?}");
-        sim.inventory = Default::default();
-        sim.inventory.add(Item::Hatchet, 1);
-        sim.player.pos = Point::from(g.as_vec3() + Vec3::new(-1.5, 1.0, 0.5));
+        sim.entities.me.inventory = Default::default();
+        sim.entities.me.inventory.add(Item::Hatchet, 1);
+        sim.entities.me.player.pos = Point::from(g.as_vec3() + Vec3::new(-1.5, 1.0, 0.5));
         let y = sim.world.land.ground(g.x - 2, g.z) as f32 + 1.0;
-        sim.player.pos.y = y;
-        let to = (g.as_vec3() + Vec3::new(0.5, 2.5, 0.5) - sim.player.eye(1.0)).normalize();
+        sim.entities.me.player.pos.y = y;
+        let to = (g.as_vec3() + Vec3::new(0.5, 2.5, 0.5) - sim.entities.me.player.eye(1.0)).normalize();
         // Through any branches.
         for i in 0..1500 {
-            sim.player.pos = Vec3::new(g.x as f32 - 1.5, y, g.z as f32 + 0.5).into();
-            (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
+            sim.entities.me.player.pos = Vec3::new(g.x as f32 - 1.5, y, g.z as f32 + 0.5).into();
+            (sim.entities.me.player.pitch, sim.entities.me.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
             tick(&mut sim, 1, &Input { dig: true, walk: Vec2::ZERO, ..Default::default() });
             if sim.falling_blocks.iter().any(|f| f.block.is_log()) {
                 break;
@@ -286,14 +286,14 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
         sim.world.set(g + IVec3::Y, Block::Air);
         sim.world.set(g + IVec3::Y * 2, Block::Air);
         let count = sim.drops.iter().filter(|d| d.item == Item::Block(log)).map(|d| d.batch.count).sum::<u32>();
-        assert!(count + sim.inventory.count(Item::Block(log)) >= 2, "{sapling:?} {stage:?}");
+        assert!(count + sim.entities.me.inventory.count(Item::Block(log)) >= 2, "{sapling:?} {stage:?}");
     }
 }
 
 #[test]
 fn grown_trees_are_seen_from_afar() {
     let mut sim = start();
-    let p = sim.player.pos.floor().as_ivec3();
+    let p = sim.entities.me.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 16);
     let g = ground(&sim, 8, 8);
     let cell = |v: i32| v.div_euclid(generate::TREE_CELL);

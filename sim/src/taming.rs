@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn with_each_heart_it_lets_players_closer() {
         let sim = made::sim(1, 1);
-        let mut moose = Animal::at(Kind::Moose, sim.player.pos);
+        let mut moose = Animal::at(Kind::Moose, sim.entities.me.player.pos);
         let player = Creature::player(sim.everyone().next().unwrap());
         let mut lets = |hearts: u8| {
             moose.life.hearts = hearts.into();
@@ -145,7 +145,7 @@ mod tests {
         {
             let mut sim = made::sim(1, 1);
             sim.time = 1.5 * crate::DAY;
-            let mut wolf = Animal::at(Kind::Wolf, sim.player.pos + Vec3::X * far);
+            let mut wolf = Animal::at(Kind::Wolf, sim.entities.me.player.pos + Vec3::X * far);
             (wolf.food, wolf.life.hearts, wolf.life.tame) = (0.95, hearts, tame);
             sim.animals.spawning = false;
             sim.animals.all = vec![wolf];
@@ -158,10 +158,10 @@ mod tests {
     fn a_hit_empties_its_hearts() {
         use crate::damage::{Harm, Victim};
         let mut sim = made::sim(1, 1);
-        let mut moose = Animal::at(Kind::Moose, sim.player.pos);
+        let mut moose = Animal::at(Kind::Moose, sim.entities.me.player.pos);
         moose.life.hearts = 3.0;
         sim.animals.all = vec![moose];
-        sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.id, sim.player.pos, Vec3::X));
+        sim.harm(Victim::Animal(0), Harm::weapon(0.1, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X));
         let life = sim.animals.all[0].life;
         assert_eq!((life.hearts, life.is_kept()), (0.0, false));
     }

@@ -37,7 +37,7 @@ fn flat(hour: f64, away: bool) -> (Sim, Point) {
     sim.animals.spawning = false;
     sim.collapses = false;
     sim.time = hour / 24.0 * DAY;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-20..=20).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
         for y in -4..30 {
             let block = if y < 0 { Block::Stone } else { Block::Air };
@@ -47,7 +47,7 @@ fn flat(hour: f64, away: bool) -> (Sim, Point) {
     if away {
         (0..24).for_each(|y| sim.world.set(feet + IVec3::Y * y, Block::Stone));
     }
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, if away { 24.001 } else { 0.001 }, 0.5));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, if away { 24.001 } else { 0.001 }, 0.5));
     (sim, Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5)))
 }
 
@@ -59,7 +59,7 @@ fn add(sim: &mut Sim, kind: Kind, pos: Point, life: Life) {
 
 fn wait(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+        (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
         sim.tick(&Input::default());
     }
 }
@@ -91,7 +91,7 @@ fn the_young_of_wolves_and_bears_do_not_attack() {
         add(&mut sim, kind, middle + Vec3::X * 3.0, YOUNG);
         sim.animals.all[0].food = 0.3;
         wait(&mut sim, 20.0);
-        assert_eq!(sim.player.health, 100.0, "{kind:?}");
+        assert_eq!(sim.entities.me.player.health, 100.0, "{kind:?}");
     }
 }
 

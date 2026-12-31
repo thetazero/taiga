@@ -384,7 +384,7 @@ pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex
     for who in seen_with(sim, view.shows_player).filter(|p| p.player.pos.distance(view.eye) < SEEN) {
         paint_one(&mut out, sim, lights, &who, false, t);
     }
-    if let Some(me) = sim.someone(sim.id).filter(|me| me.sleep.is_some() && !me.is_dead) {
+    if let Some(me) = sim.someone(sim.entities.me.id).filter(|me| me.sleep.is_some() && !me.is_dead) {
         paint_one(&mut out, sim, lights, &me, true, t);
     }
     out
@@ -505,7 +505,8 @@ fn lanterns(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, f32)> {
 /// The player's own are first, if they're `playing`, and always at their own eyes, so that they light as much however they're
 /// seen.
 pub fn torches(sim: &Sim, eye: Point, playing: bool, t: f32) -> [Vec4; TORCHES] {
-    let own = [sim.held_flame(), -sim.inventory.pale_light()].map(|bright| (sim.eye(t) - eye).extend(bright));
+    let own =
+        [sim.held_flame(), -sim.entities.me.inventory.pale_light()].map(|bright| (sim.eye(t) - eye).extend(bright));
     let flames = torch_tips(sim, false, t).map(|(tip, kind, high)| (tip - eye).extend(high * kind.brightness()));
     let mut others: Vec<_> = flames.chain(lanterns(sim, t).map(|(at, bright)| (at - eye).extend(-bright))).collect();
     others.sort_by(|a, b| a.truncate().length().total_cmp(&b.truncate().length()));

@@ -16,7 +16,7 @@ fn shore() -> (Sim, Point) {
     let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.time = 12.0 / 24.0 * DAY;
-    sim.player.pos = sim.world.prepare(x - 25, z);
+    sim.entities.me.player.pos = sim.world.prepare(x - 25, z);
     common::settle(&mut sim);
     let feet = sim.world.prepare(x, z);
     sim.animals.all.clear();
@@ -37,7 +37,7 @@ fn take_pile(sim: &mut Sim) {
 }
 
 fn tick(sim: &mut Sim) {
-    (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+    (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
     sim.tick(&Input::default());
 }
 
@@ -71,8 +71,8 @@ fn beavers_flee_into_the_water() {
     let (mut sim, feet) = shore();
     // It's been on land for a bit.
     (0..70).for_each(|_| tick(&mut sim));
-    sim.player.pos = Point::from(feet - Point::from(Vec3::X * 2.5));
-    sim.player.pos.y += 0.5;
+    sim.entities.me.player.pos = Point::from(feet - Point::from(Vec3::X * 2.5));
+    sim.entities.me.player.pos.y += 0.5;
     let mut plops = 0;
     for _ in 0..8 * 60 {
         tick(&mut sim);
@@ -112,12 +112,12 @@ fn lodge(day: f64, far: f32) -> (Sim, usize) {
     sim.time = day * DAY;
     let near = common::lake() + IVec3::new(made::LAKE as i32 - 20, 0, -40);
     // It doesn't turn up right by the player.
-    sim.player.pos = Point::from(IVec3::new(near.x + 60, 90, near.z).as_vec3());
+    sim.entities.me.player.pos = Point::from(IVec3::new(near.x + 60, 90, near.z).as_vec3());
     made::lodge(&mut sim, near.xz(), 1);
     let l = &sim.animals.ecology.lodges.all[0];
     let (x, z) = (l.middle.x - l.out.x * far as i32, l.middle.z - l.out.z * far as i32);
     let at = (l.middle + l.out * 6).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-    sim.player.pos = sim.world.prepare(x, z);
+    sim.entities.me.player.pos = sim.world.prepare(x, z);
     sim.animals.all = vec![Animal::at(Kind::Beaver, at)];
     while !sim.world.is_settled() {
         tick(&mut sim);

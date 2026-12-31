@@ -474,7 +474,7 @@ mod tests {
         sim.animals.spawning = false;
         sim.animals.all.clear();
         for i in 0..5 {
-            let at = sim.player.pos + Vec3::new(20.0, 0.0, (i as f32 - 2.0) * apart);
+            let at = sim.entities.me.player.pos + Vec3::new(20.0, 0.0, (i as f32 - 2.0) * apart);
             let pos = sim.world.place_to_stand(at).expect("it's a field");
             let mut deer = Animal::at(Kind::Deer, pos);
             (deer.herd, deer.food) = (Some(3), 1.0);
@@ -505,7 +505,7 @@ mod tests {
     fn what_one_notices_scares_only_its_herd() {
         let mut sim = herd(3.0);
         sim.animals.all[4].herd = None;
-        let alarm = sim.animals.all[0].warns(sim.player.pos).unwrap();
+        let alarm = sim.animals.all[0].warns(sim.entities.me.player.pos).unwrap();
         let world = &sim.world;
         sim.animals.all.iter_mut().for_each(|a| a.hear_alarm(world, &alarm));
         let scared: Vec<_> = sim.animals.all.iter().map(|a| a.fear > 0.0).collect();
@@ -549,13 +549,13 @@ mod tests {
     fn walk(mut sim: Sim, east: f32, seconds: f32) -> (Sim, u32) {
         sim.animals.spawning = true;
         let mut regions = GOOD_LAND.clone();
-        let to = sim.player.pos + Vec3::X * east;
+        let to = sim.entities.me.player.pos + Vec3::X * east;
         let to = ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32);
         let tag = regions.add_real_herd(Kind::Deer, to, 5);
         sim.animals.all.iter_mut().for_each(|a| a.herd = Some(tag));
         sim.populations.set(regions, &sim.world.chunks);
         // Nobody's there to run from.
-        sim.player.pos.x -= 25.0;
+        sim.entities.me.player.pos.x -= 25.0;
         for _ in 0..(seconds * crate::TICK_RATE) as u32 {
             sim.tick(&Input::default());
             if sim.animals.herds.get(&tag).is_none_or(|herd| herd.arrived) {
@@ -587,7 +587,7 @@ mod tests {
         while !sim.world.is_settled() {
             sim.stream();
         }
-        let foot = sim.player.pos.floor().as_ivec3() + IVec3::new(8, 0, 0);
+        let foot = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(8, 0, 0);
         // It's at the end of a gorge, which is only open far behind it.
         let ends = (-14..=14).map(|z| (0, z));
         // Not up to where the land that's loaded ends, or it leaves that on its way out.
@@ -669,7 +669,10 @@ mod tests {
         let split = |count: usize| {
             let mut sim = herd(3.0);
             let mut regions = GOOD_LAND.clone();
-            let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+            let here = ChunkPos::of_block(
+                sim.entities.me.player.pos.x.floor() as i32,
+                sim.entities.me.player.pos.z.floor() as i32,
+            );
             let tag = regions.add_real_herd(Kind::Deer, here, count as u32);
             sim.populations.set(regions, &sim.world.chunks);
             sim.animals.all[0].herd = Some(tag);

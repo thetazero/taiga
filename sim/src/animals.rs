@@ -3338,25 +3338,33 @@ impl Sim {
 
     /// How far the player can hit, in blocks.
     pub(crate) fn weapon_reach(&self) -> f32 {
-        hit_with(self.inventory.weapon()).1
+        hit_with(self.entities.me.inventory.weapon()).1
     }
 
     /// Hit someone.
     pub(crate) fn strike(&mut self, victim: Victim) {
-        let weapon = self.inventory.weapon();
+        let weapon = self.entities.me.inventory.weapon();
         let (mut damage, _) = hit_with(weapon);
-        let second = self.inventory.second_knife();
+        let second = self.entities.me.inventory.second_knife();
         if let Some(weapon) = weapon {
             self.wear_tool(weapon, 1);
         }
         if let Some(knife) = second {
             damage += second_hurts(knife);
             // What's worn is the one in the main hand, if they're the same.
-            self.inventory.swap_hands();
+            self.entities.me.inventory.swap_hands();
             self.wear_tool(knife, 1);
-            self.inventory.swap_hands();
+            self.entities.me.inventory.swap_hands();
         }
-        self.harm(victim, Harm::weapon(damage, self.id, self.player.pos, self.player.look_direction()));
+        self.harm(
+            victim,
+            Harm::weapon(
+                damage,
+                self.entities.me.id,
+                self.entities.me.player.pos,
+                self.entities.me.player.look_direction(),
+            ),
+        );
     }
 
     /// As it's hurt.
@@ -3578,7 +3586,7 @@ mod tests {
     #[test]
     fn a_hare_that_drops_off_something_does_not_leap_for_joy() {
         let sim = made::sim(1, 1);
-        let mut hare = Animal::at(Kind::Hare, sim.player.pos);
+        let mut hare = Animal::at(Kind::Hare, sim.entities.me.player.pos);
         hare.on_ground = true;
         hare.jump_for_joy(&sim.world);
         let mut leaps = 0;
@@ -3617,7 +3625,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 1);
         // In winter.
         sim.time = 10.0 * crate::DAY;
-        let mut bear = Animal::at(Kind::Bear, sim.player.pos);
+        let mut bear = Animal::at(Kind::Bear, sim.entities.me.player.pos);
         (bear.food, bear.asleep) = (0.9, true);
         let skips = (0..LISTENS).filter(|tick| {
             sim.ticks = *tick;
@@ -3640,20 +3648,20 @@ mod tests {
         let mut wolf = Animal::at(Kind::Wolf, paths::center(foot));
         wolf.pos.y += 2.0 - wolf.floats_deep();
         let hurts = |sim: &mut Sim| {
-            sim.player.pos = paths::center(there) + Vec3::Y * 2.0;
-            sim.player.health = 100.0;
-            assert!(sim.bite(&wolf, sim.id));
-            100.0 - sim.player.health
+            sim.entities.me.player.pos = paths::center(there) + Vec3::Y * 2.0;
+            sim.entities.me.player.health = 100.0;
+            assert!(sim.bite(&wolf, sim.entities.me.id));
+            100.0 - sim.entities.me.player.health
         };
         let bare = hurts(&mut sim);
-        sim.inventory.add(Item::Armor(Metal::Copper), 1);
-        sim.inventory.send_across(0);
+        sim.entities.me.inventory.add(Item::Armor(Metal::Copper), 1);
+        sim.entities.me.inventory.send_across(0);
         let armored = hurts(&mut sim);
         assert!((bare / armored - 1.44).abs() < 0.01, "{bare} {armored}");
-        assert!(sim.inventory.condition_in(crate::ARMOR) < Some(1.0));
+        assert!(sim.entities.me.inventory.condition_in(crate::ARMOR) < Some(1.0));
         for block in [Block::PackedSnow, Block::Planks] {
             sim.world.set(there + IVec3::Y, block);
-            assert!(!sim.bite(&wolf, sim.id), "{block:?}");
+            assert!(!sim.bite(&wolf, sim.entities.me.id), "{block:?}");
         }
     }
 
@@ -3751,7 +3759,7 @@ mod tests {
         let of_stone = [Block::StoneChest, Block::StoneCrate].map(|block| (block, false));
         for (block, eats) in of_wood.into_iter().chain(of_stone) {
             let mut sim = made::sim(1, 1);
-            let mut rat = Animal::at(Kind::Rat, sim.player.pos);
+            let mut rat = Animal::at(Kind::Rat, sim.entities.me.player.pos);
             rat.food = 0.1;
             let p = rat.pos.floor().as_ivec3() + IVec3::X;
             sim.world.set(p, block);
@@ -3782,7 +3790,7 @@ mod tests {
     /// A garden on a field of dirt with a fence around it, and the cell in its middle.
     fn garden() -> (Sim, IVec3) {
         let mut sim = made::sim(1, 1);
-        let middle = sim.player.pos.floor().as_ivec3();
+        let middle = sim.entities.me.player.pos.floor().as_ivec3();
         fence_in(&mut sim, middle);
         (sim, middle)
     }
@@ -3815,7 +3823,7 @@ mod tests {
         while !sim.world.is_settled() {
             sim.stream();
         }
-        let here = sim.player.pos.floor().as_ivec3();
+        let here = sim.entities.me.player.pos.floor().as_ivec3();
         let is_loaded = |x: &i32| sim.world.is_loaded_at((here + IVec3::X * *x).xz());
         let last = (0..).take_while(is_loaded).last().unwrap();
         let middle = here + IVec3::X * last;
@@ -3902,7 +3910,7 @@ mod tests {
             sim.animals.spawning = false;
             // They're up at night, and it isn't hungry.
             sim.time = (sim.time / DAY).floor() * DAY + 22.0 / 24.0 * DAY;
-            sim.player.pos += Vec3::Y * 40.0;
+            sim.entities.me.player.pos += Vec3::Y * 40.0;
             sim.goes_on = true;
             let rat = Animal::at(Kind::Rat, paths::center(middle));
             sim.animals.all = vec![Animal { food: 1.0, ..rat }];
@@ -3928,7 +3936,7 @@ mod tests {
                     sim.heal();
                     // Nothing caves in near a player, so it has to try again once they leave.
                     let up = if tick < 60 * 15 { 0.0 } else { 40.0 };
-                    sim.player.pos = Point::from(hole) + Vec3::Y * up;
+                    sim.entities.me.player.pos = Point::from(hole) + Vec3::Y * up;
                     sim.tick(&Input::default());
                     is_whole(&sim)
                 });
@@ -3941,7 +3949,7 @@ mod tests {
     #[test]
     fn a_rat_leaves_food_alone_for_a_while_that_it_does_not_get_to_but_not_other_food() {
         let mut sim = made::sim(1, 1);
-        let mut rat = Animal::at(Kind::Rat, sim.player.pos);
+        let mut rat = Animal::at(Kind::Rat, sim.entities.me.player.pos);
         let p = rat.pos.floor().as_ivec3() + IVec3::X * 5;
         for (x, y, z) in (-1..=1).flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| (x, y, z)))) {
             sim.world.set(p + IVec3::new(x, y, z), Block::Stone);
@@ -3967,7 +3975,7 @@ mod tests {
         (0..=1).for_each(|y| sim.world.set(p + IVec3::new(-1, y, 0), Block::Air));
         assert!(raids(&mut sim, &mut rat, 2 * paths::LOOKS).0);
 
-        let mut rat = Animal::at(Kind::Rat, sim.player.pos);
+        let mut rat = Animal::at(Kind::Rat, sim.entities.me.player.pos);
         (0..=1).for_each(|y| sim.world.set(p + IVec3::new(-1, y, 0), Block::Stone));
         assert!(!raids(&mut sim, &mut rat, 1).0);
         sim.drop_item(Item::Turnip, crate::food::Batch { rot: 0.0, count: 1 }, rat.pos + Vec3::NEG_X * 3.0);
@@ -3977,7 +3985,7 @@ mod tests {
     #[test]
     fn what_is_in_a_chest_is_left_when_it_is_broken() {
         let mut sim = made::sim(1, 2);
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::new(4, 0, 0);
+        let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(4, 0, 0);
         sim.world.set(p, Block::Chest);
         let mut chest = crate::Chest::default();
         chest.items.add(Item::Rock, 7);
@@ -4028,7 +4036,7 @@ mod tests {
         let mut sim = made::sim(1, 3);
         (sim.animals.spawning, sim.time) = (false, DAY / 2.0);
         made::settle(&mut sim);
-        let near = sim.player.pos + Vec3::X * 20.0;
+        let near = sim.entities.me.player.pos + Vec3::X * 20.0;
         let (home, bed) = sim.settle(Kind::Hare, near).expect("there's room");
         let mut hare = Animal { food: 1.0, home: Some(home), ..Animal::at(Kind::Hare, paths::center(home)) };
         let gait = hare.gait();
@@ -4048,7 +4056,7 @@ mod tests {
     #[test]
     fn mothers_that_hunt_know_how_much_room_their_young_have() {
         let mut sim = made::sim(1, 1);
-        let new = |food: f32, life: Life| Animal { food, life, ..Animal::at(Kind::Eagle, sim.player.pos) };
+        let new = |food: f32, life: Life| Animal { food, life, ..Animal::at(Kind::Eagle, sim.entities.me.player.pos) };
         let young = |food: f32| new(food, Life { id: 0, ..Life::born(5, false, None) });
         sim.animals.all = vec![new(0.4, Life { id: 5, ..Life::default() }), young(0.4), young(0.7)];
         let room = sim.look_around().young_room;
@@ -4063,7 +4071,7 @@ mod tests {
         // One that isn't bold.
         let is_shy = |n: &u32| !standoff::attacks(false, Random(*n).next());
         sim.animals.random = Random((0..).find(is_shy).expect("most are"));
-        let at = sim.world.place_to_stand(sim.player.pos + Vec3::X * 9.0).expect("there's room");
+        let at = sim.world.place_to_stand(sim.entities.me.player.pos + Vec3::X * 9.0).expect("there's room");
         let close = Creature::player(sim.those_up().next().expect("there's a player"));
         let warns = |food| {
             let mut bear = Animal { food, ..Animal::at(Kind::Bear, at) };
@@ -4075,8 +4083,8 @@ mod tests {
         sim.animals.all.push(Animal { food: 0.9, ..Animal::at(Kind::Bear, at) });
         let mut far_after = |seconds: u32| {
             (0..seconds * 60).for_each(|_| sim.tick(&Input::default()));
-            assert_eq!(sim.player.health, 100.0);
-            sim.animals.all[0].pos.distance(sim.player.pos)
+            assert_eq!(sim.entities.me.player.health, 100.0);
+            sim.animals.all[0].pos.distance(sim.entities.me.player.pos)
         };
         let (warns, leaves) = (far_after(8), far_after(7));
         assert!(warns < BEAR_WARNS && leaves > BEAR_WARNS + 5.0, "{warns} {leaves}");
@@ -4086,7 +4094,7 @@ mod tests {
     fn hungry_wolves_and_bears_hunt_players_that_they_notice_at_any_time_of_year() {
         let mut sim = made::sim(1, 3);
         made::settle(&mut sim);
-        let at = sim.world.place_to_stand(sim.player.pos + Vec3::X * 12.5).expect("there's room");
+        let at = sim.world.place_to_stand(sim.entities.me.player.pos + Vec3::X * 12.5).expect("there's room");
         let player = Creature::player(sim.those_up().next().expect("there's a player"));
         let mut hunts = |kind: Kind, food: f32, tame: bool, noise: f32| {
             let mut animal = Animal { food, ..Animal::at(kind, at) };
@@ -4144,8 +4152,8 @@ mod tests {
         for kind in [Kind::Wolf, Kind::Bear] {
             let (mut sim, top) = at_noon();
             let middle = paths::center(top);
-            sim.player.pos = middle + Vec3::X * 5.0;
-            let feet = sim.player.pos.floor().as_ivec3();
+            sim.entities.me.player.pos = middle + Vec3::X * 5.0;
+            let feet = sim.entities.me.player.pos.floor().as_ivec3();
             wall_in(&mut sim, feet);
             let deer = Animal::at(Kind::Deer, middle + Vec3::NEG_X * 7.0);
             let at = deer.pos;
@@ -4167,8 +4175,8 @@ mod tests {
         for kind in [Kind::Wolf, Kind::Bear] {
             let (mut sim, top) = at_noon();
             let middle = paths::center(top);
-            sim.player.pos = middle + Vec3::X * 3.0;
-            let feet = sim.player.pos.floor().as_ivec3();
+            sim.entities.me.player.pos = middle + Vec3::X * 3.0;
+            let feet = sim.entities.me.player.pos.floor().as_ivec3();
             wall_in(&mut sim, feet);
             let inside = Creature::player(sim.those_up().next().expect("there's a player"));
             let off = Vec3::NEG_X * 9.0;
@@ -4186,7 +4194,7 @@ mod tests {
         for kind in [Kind::Wolf, Kind::Bear] {
             let (mut sim, top) = at_noon();
             let middle = paths::center(top);
-            sim.player.pos = middle + Vec3::X * 9.0;
+            sim.entities.me.player.pos = middle + Vec3::X * 9.0;
             let player = Creature::player(sim.those_up().next().expect("there's a player"));
             let deer = |x: f32| Creature::animal(0, &Animal { tag: 1, ..Animal::at(Kind::Deer, middle + Vec3::X * x) });
             let new = || {
@@ -4230,7 +4238,7 @@ mod tests {
         let mut sim = made::sim(1, 3);
         (sim.animals.spawning, sim.time) = (false, DAY * 23.5 / 24.0);
         made::settle(&mut sim);
-        let near = sim.player.pos + Vec3::X * 20.0;
+        let near = sim.entities.me.player.pos + Vec3::X * 20.0;
         let (home, bed) = sim.settle(Kind::Hare, near).expect("there's room");
         sim.animals.all.push(Animal { food: 1.0, asleep: true, home: Some(home), ..Animal::at(Kind::Hare, bed) });
         let mut loaded = made::load(&sim.save(), 3).unwrap();
@@ -4244,9 +4252,9 @@ mod tests {
     fn a_new_block_is_dug_from_the_start() {
         let mut sim = made::sim(1, 2);
         sim.animals.spawning = false;
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::new(3, 2, 0);
+        let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(3, 2, 0);
         sim.world.set(p, Block::Dirt);
-        sim.dig_through(&mut Animal::at(Kind::Wolf, sim.player.pos), p);
+        sim.dig_through(&mut Animal::at(Kind::Wolf, sim.entities.me.player.pos), p);
         sim.tick(&Input::default());
         assert!(sim.animals.dug.contains_key(&p));
         sim.world.set(p, Block::Air);
@@ -4409,7 +4417,7 @@ mod tests {
         (deer.food, deer.fear, deer.flees_from) = (1.0, 2.0, paths::center(top) + Vec3::X);
         sim.animals.all = vec![deer];
         // Nobody else is there to run from.
-        sim.player.pos.x -= 40.0;
+        sim.entities.me.player.pos.x -= 40.0;
         let all = 1.5 * crate::TICK_RATE;
         let (mut decided, mut stood) = (0, 0);
         for _ in 0..all as u32 {
@@ -4430,7 +4438,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 1);
         (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
         let middle = paths::center(sim.world.prepare(0, 0).floor().as_ivec3());
-        sim.player.pos.x -= 40.0;
+        sim.entities.me.player.pos.x -= 40.0;
         let hare = |x: f32| Animal::at(Kind::Hare, middle + Vec3::X * x);
         sim.animals.all = vec![hare(0.0), hare(3.0)];
         let mut tick = |change: fn(&mut Vec<Animal>, Animal)| {
@@ -4471,7 +4479,7 @@ mod tests {
     fn a_wolf_that_wakes_up_to_hunt_decides_less_often_too() {
         let (mut sim, top) = at_noon();
         let middle = paths::center(top);
-        sim.player.pos.x -= 40.0;
+        sim.entities.me.player.pos.x -= 40.0;
         let mut wolf = Animal::at(Kind::Wolf, middle);
         (wolf.food, wolf.asleep, wolf.is_idle) = (0.1, true, true);
         sim.animals.all = vec![wolf, Animal::at(Kind::Hare, middle + Vec3::X * 4.0)];

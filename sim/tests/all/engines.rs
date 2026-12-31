@@ -11,23 +11,23 @@ fn an_engine_is_made_fed_and_turns_an_axle_until_it_is_taken_down() {
     let mut sim = common::new(2);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let floor = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
+    let floor = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Y * 20;
     for (x, z) in (-4..=4).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
         (0..5).for_each(|y| sim.world.set(floor + IVec3::new(x, y, z), Block::Air));
         sim.world.set(floor + IVec3::new(x, -1, z), Block::Planks);
     }
-    sim.player = Player::at(floor.as_vec3() + Vec3::new(0.5, 0.0, -2.0));
+    sim.entities.me.player = Player::at(floor.as_vec3() + Vec3::new(0.5, 0.0, -2.0));
     let click = |sim: &mut taiga_sim::Sim, item: Item, at: Vec3| {
-        assert!(sim.inventory.take_in_hand(item));
-        sim.player.look_at(floor.as_vec3() + at);
+        assert!(sim.entities.me.inventory.take_in_hand(item));
+        sim.entities.me.player.look_at(floor.as_vec3() + at);
         sim.tick(&Input { use_held: true, ..Default::default() });
         sim.tick(&Input::default());
     };
     let engine = Item::Block(Block::LargeEngine);
-    sim.inventory.add(Item::named("steel ingot").unwrap(), 24);
-    sim.inventory.add(Item::Block(Block::Axle), 1);
-    sim.inventory.add(Item::Coal, 2);
-    assert!(sim.inventory.craft(taiga_sim::RECIPES.iter().find(|r| r.makes.0 == engine).unwrap()));
+    sim.entities.me.inventory.add(Item::named("steel ingot").unwrap(), 24);
+    sim.entities.me.inventory.add(Item::Block(Block::Axle), 1);
+    sim.entities.me.inventory.add(Item::Coal, 2);
+    assert!(sim.entities.me.inventory.craft(taiga_sim::RECIPES.iter().find(|r| r.makes.0 == engine).unwrap()));
 
     // There's no room for all of it yet. It faces away from the player, along z, so the rest of it goes along x.
     let on_floor = Vec3::new(0.5, 0.0, 0.5);
@@ -49,7 +49,7 @@ fn an_engine_is_made_fed_and_turns_an_axle_until_it_is_taken_down() {
     assert_eq!(speed(&sim), 0.0);
     // Into any block of it.
     click(&mut sim, Item::Coal, Vec3::new(1.2, 0.5, 0.0));
-    assert_eq!(sim.inventory.count(Item::Coal), 1);
+    assert_eq!(sim.entities.me.inventory.count(Item::Coal), 1);
     wait(&mut sim);
     assert!(speed(&sim) > 1.0, "{}", speed(&sim));
 
@@ -59,7 +59,9 @@ fn an_engine_is_made_fed_and_turns_an_axle_until_it_is_taken_down() {
     wait(&mut saved);
     assert!(speed(&saved) > 1.0, "{}", speed(&saved));
 
-    let hits = |sim: &taiga_sim::Sim| sim.drops.iter().any(|d| d.item == engine) || sim.inventory.count(engine) > 0;
+    let hits = |sim: &taiga_sim::Sim| {
+        sim.drops.iter().any(|d| d.item == engine) || sim.entities.me.inventory.count(engine) > 0
+    };
     for _ in 0..60 * 5 {
         sim.tick(&Input { dig: true, ..Default::default() });
         if hits(&sim) {
@@ -80,7 +82,7 @@ fn an_engine_heats_a_room_and_fills_it_with_smoke() {
     let mut sim = common::new(2);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let floor = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
+    let floor = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Y * 20;
     for (x, z) in (-3..=3).flat_map(|x: i32| (-3..=3).map(move |z: i32| (x, z))) {
         for y in -1..=4 {
             let is_wall = x.abs() == 3 || z.abs() == 3 || y == -1 || y == 4;
@@ -89,7 +91,7 @@ fn an_engine_heats_a_room_and_fills_it_with_smoke() {
     }
     let wait = |sim: &mut taiga_sim::Sim| (0..60 * 20).for_each(|_| sim.tick(&Input::default()));
     let head = floor + IVec3::new(0, 1, -1);
-    sim.player = Player::at((head - IVec3::Y).as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    sim.entities.me.player = Player::at((head - IVec3::Y).as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     sim.put_engine(floor, EngineSize::Medium, Engine::new(IVec3::Z, 0.0));
     wait(&mut sim);
     let room = |sim: &taiga_sim::Sim| {

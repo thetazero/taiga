@@ -37,7 +37,7 @@ pub fn shallows() -> IVec3 {
     let shore = |i: i32| lake() - IVec3::X * (made::LAKE as i32 - 8) + IVec3::X * made::LAKES * i;
     let ice = |p: IVec3, day: f64| {
         let mut sim = new(1);
-        (sim.time, sim.player.pos) = (day * DAY, (p.as_vec3() + Vec3::Y).into());
+        (sim.time, sim.entities.me.player.pos) = (day * DAY, (p.as_vec3() + Vec3::Y).into());
         let mut sim = load(&sim.save(), 1).expect("it was just saved");
         sim.world.prepare(p.x, p.z);
         sim.world.at(p)
@@ -69,13 +69,14 @@ pub fn click(sim: &mut Sim) {
 
 /// Have the player take something they carry in their hand.
 pub fn hold(sim: &mut Sim, item: Item) {
-    assert!(sim.inventory.take_in_hand(item), "there's no {item:?}");
+    assert!(sim.entities.me.inventory.take_in_hand(item), "there's no {item:?}");
 }
 
 /// Have them hold what's in the first slot with an item, or nothing.
 pub fn hold_slot(sim: &mut Sim, item: Option<Item>) {
-    let slot = sim.inventory.slots().iter().position(|s| s.map(|s| s.0) == item).expect("there's such a slot");
-    sim.inventory.select(slot);
+    let slot =
+        sim.entities.me.inventory.slots().iter().position(|s| s.map(|s| s.0) == item).expect("there's such a slot");
+    sim.entities.me.inventory.select(slot);
 }
 
 /// When a year starts whose first night is clear, with the evening before it and the morning after.
@@ -83,7 +84,7 @@ pub fn clear_year(sim: &Sim) -> f64 {
     let clear = |start: f64| {
         (18..34).all(|h| {
             let weather = Weather::new(sim.world.seed(), start + f64::from(h) / 24.0 * DAY);
-            weather.at(sim.player.pos).clouds == 0.0
+            weather.at(sim.entities.me.player.pos).clouds == 0.0
         })
     };
     (0..100).map(|year| f64::from(year) * YEAR).find(|&start| clear(start)).expect("some night is clear")
@@ -92,31 +93,32 @@ pub fn clear_year(sim: &Sim) -> f64 {
 /// Fetch everything that lies around.
 pub fn fetch(sim: &mut Sim) {
     for drop in std::mem::take(&mut sim.drops) {
-        sim.inventory.add(drop.item, drop.batch.count);
+        sim.entities.me.inventory.add(drop.item, drop.batch.count);
     }
 }
 
 /// Have the player finish cutting up every carcass, and take what's there then.
 pub fn butcher(sim: &mut Sim) {
-    let (before, slot) = ((sim.player.yaw, sim.player.pitch), sim.inventory.selected());
-    let empty = sim.inventory.slots().iter().position(Option::is_none).expect("a hand is free");
+    let (before, slot) =
+        ((sim.entities.me.player.yaw, sim.entities.me.player.pitch), sim.entities.me.inventory.selected());
+    let empty = sim.entities.me.inventory.slots().iter().position(Option::is_none).expect("a hand is free");
     while let Some(carcass) = sim.animals.all.iter_mut().find(|a| a.is_dead()) {
-        carcass.pos = sim.player.pos + Vec3::NEG_Z * 1.5;
+        carcass.pos = sim.entities.me.player.pos + Vec3::NEG_Z * 1.5;
         carcass.cut = 1.0;
-        (sim.player.yaw, sim.player.pitch) = (0.0, -0.8);
-        sim.inventory.select(empty);
+        (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, -0.8);
+        sim.entities.me.inventory.select(empty);
         let left = sim.animals.all.len();
         sim.tick(&Input { dig: true, ..Default::default() });
         assert!(sim.animals.all.len() < left, "it's out of reach");
     }
-    (sim.player.yaw, sim.player.pitch) = before;
-    sim.inventory.select(slot);
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = before;
+    sim.entities.me.inventory.select(slot);
     fetch(sim);
 }
 
 /// The worst storm of a winter, at its worst.
 pub fn worst_storm(sim: &taiga_sim::Sim) -> f64 {
-    let at = |time: f64| taiga_sim::Weather::new(sim.world.seed(), time).at(sim.player.pos).temperature;
+    let at = |time: f64| taiga_sim::Weather::new(sim.world.seed(), time).at(sim.entities.me.player.pos).temperature;
     let times = (0..((taiga_sim::climate::SPRING - taiga_sim::climate::WINTER) / 10.0) as u32)
         .map(|i| taiga_sim::climate::WINTER + f64::from(i) * 10.0);
     times.min_by(|a, b| at(*a).total_cmp(&at(*b))).unwrap()

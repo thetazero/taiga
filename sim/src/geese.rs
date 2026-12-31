@@ -709,7 +709,7 @@ mod tests {
     fn scared_in(block: Block, high: i32) -> (Sim, Animal) {
         let mut sim = crate::made::sim(1, 1);
         sim.collapses = false;
-        let p = sim.player.pos.floor().as_ivec3();
+        let p = sim.entities.me.player.pos.floor().as_ivec3();
         for off in (-1..=1).flat_map(|x| (-1..=1).flat_map(move |z| (0..high).map(move |y| IVec3::new(x, y, z)))) {
             sim.world.set(p + off, block);
         }
@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn one_that_can_not_get_nearer_does_not_look_again_at_once() {
         let sim = crate::made::sim(1, 1);
-        let mut goose = Animal::at(Kind::Goose, sim.player.pos);
+        let mut goose = Animal::at(Kind::Goose, sim.entities.me.player.pos);
         let place = goose.pos.xz() + Vec2::X * 9.0;
         goose.swim_to_place(&sim.world, 100, place);
         let until = goose.looked[Aim::Flock as usize];
@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn one_looks_again_if_something_is_in_its_way_but_not_in_the_air() {
         let sim = crate::made::sim(1, 1);
-        let mut goose = Animal::at(Kind::Goose, sim.player.pos);
+        let mut goose = Animal::at(Kind::Goose, sim.entities.me.player.pos);
         let place = goose.pos.xz() + Vec2::X * 9.0;
         let looks = |goose: &mut Animal, ticks| {
             let looked = goose.looked[Aim::Flock as usize];
@@ -812,7 +812,7 @@ mod tests {
     #[test]
     fn one_that_waits_to_look_does_not_go_on_fleeing() {
         let sim = crate::made::sim(1, 1);
-        let mut goose = Animal::at(Kind::Goose, sim.player.pos);
+        let mut goose = Animal::at(Kind::Goose, sim.entities.me.player.pos);
         let place = goose.pos.xz() + Vec2::X * 9.0;
         goose.swim_to_place(&sim.world, 100, place);
         goose.route.as_mut().unwrap().aim = Aim::Away;
@@ -875,7 +875,7 @@ mod tests {
     #[test]
     fn geese_that_fly_in_do_not_all_lay_at_once() {
         let mut sim = crate::made::sim(1, 1);
-        sim.add_flock(sim.player.pos + Vec3::Y * 30.0, 20, false, None);
+        sim.add_flock(sim.entities.me.player.pos + Vec3::Y * 30.0, 20, false, None);
         let every = Kind::Goose.species().young.every;
         let soon = sim.animals.flocks[0].geese.iter().filter(|g| g.life.rested > every / 2.0).count();
         assert!((4..=16).contains(&soon), "{soon}");
@@ -910,14 +910,17 @@ mod tests {
         let mut sim = crate::made::sim(1, 2);
         sim.time = 9.5 * DAY;
         let mut regions = GOOD_LAND.clone();
-        let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+        let here = ChunkPos::of_block(
+            sim.entities.me.player.pos.x.floor() as i32,
+            sim.entities.me.player.pos.z.floor() as i32,
+        );
         let tag = regions.add_real_herd(Kind::Goose, ChunkPos::new(here.x, here.z + south), 3);
         sim.populations.set(regions, &sim.world.chunks);
-        let mut of_herd = Animal::at(Kind::Goose, sim.player.pos);
+        let mut of_herd = Animal::at(Kind::Goose, sim.entities.me.player.pos);
         of_herd.herd = Some(tag);
         let mut tame = of_herd.clone();
         tame.life.tame = true;
-        sim.animals.all = vec![of_herd.clone(), of_herd, tame, Animal::at(Kind::Robin, sim.player.pos)];
+        sim.animals.all = vec![of_herd.clone(), of_herd, tame, Animal::at(Kind::Robin, sim.entities.me.player.pos)];
         gathered(&mut sim);
         sim.send_off();
         assert!(sim.animals.flocks.iter().all(|f| f.lives_here && f.heading.y > 0.9));
@@ -936,18 +939,21 @@ mod tests {
         let mut sim = crate::made::sim(1, 2);
         sim.time = 9.5 * DAY;
         let mut regions = GOOD_LAND.clone();
-        let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+        let here = ChunkPos::of_block(
+            sim.entities.me.player.pos.x.floor() as i32,
+            sim.entities.me.player.pos.z.floor() as i32,
+        );
         let tag = regions.add_real_herd(Kind::Goose, ChunkPos::new(here.x, here.z + 100), 5);
         sim.populations.set(regions, &sim.world.chunks);
         let goose = |id: u32, herd: Option<u32>| {
-            let mut goose = Animal::at(Kind::Goose, sim.player.pos);
+            let mut goose = Animal::at(Kind::Goose, sim.entities.me.player.pos);
             (goose.life.id, goose.herd) = (id, herd);
             goose
         };
         let mut chick = goose(0, Some(tag));
         (chick.life.age, chick.life.mother) = (0.0, 1);
         sim.animals.all = vec![goose(1, Some(tag)), chick, goose(2, Some(tag)), goose(3, Some(tag)), goose(4, None)];
-        let nest = Nest { eggs: vec![Egg::default()], ..Nest::new(Kind::Goose, 2, sim.player.pos.xz()) };
+        let nest = Nest { eggs: vec![Egg::default()], ..Nest::new(Kind::Goose, 2, sim.entities.me.player.pos.xz()) };
         sim.animals.ecology.nests = vec![nest];
         gathered(&mut sim);
         sim.send_off();
@@ -959,12 +965,15 @@ mod tests {
     fn a_herd_flies_in_from_where_it_was_and_lands_above_ground() {
         for north in [-1] {
             let mut sim = crate::made::sim(1, 2);
-            let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+            let here = ChunkPos::of_block(
+                sim.entities.me.player.pos.x.floor() as i32,
+                sim.entities.me.player.pos.z.floor() as i32,
+            );
             let mut regions = GOOD_LAND.clone();
             let tag = regions.add_real_herd(Kind::Goose, here, 0);
             regions.herd_came_from(ChunkPos::new(here.x, here.z + 60 * north));
             sim.populations.set(regions, &sim.world.chunks);
-            sim.welcome_geese(&[Head::number(Kind::Goose, sim.player.pos.xz(), Some(tag), 1.0)]);
+            sim.welcome_geese(&[Head::number(Kind::Goose, sim.entities.me.player.pos.xz(), Some(tag), 1.0)]);
             let flock = &sim.animals.flocks[0];
             let goal = flock.goal.unwrap();
             assert!(flock.heading.y * (north as f32) < -0.7, "{north}: {}", flock.heading);
@@ -986,11 +995,14 @@ mod tests {
     #[test]
     fn flocks_of_a_big_herd_land_apart() {
         let mut sim = crate::made::sim(1, 2);
-        let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+        let here = ChunkPos::of_block(
+            sim.entities.me.player.pos.x.floor() as i32,
+            sim.entities.me.player.pos.z.floor() as i32,
+        );
         let mut regions = GOOD_LAND.clone();
         let tag = regions.add_real_herd(Kind::Goose, here, 0);
         sim.populations.set(regions, &sim.world.chunks);
-        let head = Head::number(Kind::Goose, sim.player.pos.xz(), Some(tag), 1.0);
+        let head = Head::number(Kind::Goose, sim.entities.me.player.pos.xz(), Some(tag), 1.0);
         (0..8).for_each(|_| sim.welcome_geese(std::slice::from_ref(&head)));
         let goals: Vec<Point> = sim.animals.flocks.iter().filter_map(|f| f.goal).collect();
         let far = goals.iter().map(|g| g.distance(goals[0])).fold(0.0, f32::max);
@@ -1000,7 +1012,7 @@ mod tests {
     #[test]
     fn a_flock_that_was_all_shot_is_gone() {
         let mut sim = crate::made::sim(1, 1);
-        sim.add_flock(sim.player.pos, 1, true, None);
+        sim.add_flock(sim.entities.me.player.pos, 1, true, None);
         sim.animals.flocks[0].geese.clear();
         sim.tick_flocks();
         assert!(sim.animals.flocks.is_empty() && sim.noises.is_empty());

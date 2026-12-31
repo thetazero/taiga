@@ -491,7 +491,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             println!("the origin is {x},{y},{z}");
         }
         Command::OriginAtPlayer => {
-            *origin = sim.player.pos.floor().as_ivec3();
+            *origin = sim.entities.me.player.pos.floor().as_ivec3();
             println!("the origin is {},{},{}", origin.x, origin.y, origin.z);
         }
         Command::Fill(area, block) => area.at(o).cells().for_each(|p| put(sim, p, block)),
@@ -543,21 +543,30 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
             let pos = o.as_vec3() + at;
             let cell = pos.floor().as_ivec3();
             sim.world.prepare(cell.x, cell.z);
-            let (yaw, pitch) =
-                look.map_or((sim.player.yaw, sim.player.pitch), |(yaw, pitch)| (yaw.to_radians(), pitch.to_radians()));
-            let health = sim.player.health;
-            sim.player = Player::at(pos);
-            sim.player.health = health;
-            (sim.player.yaw, sim.player.pitch) = (yaw, pitch);
+            let (yaw, pitch) = look
+                .map_or((sim.entities.me.player.yaw, sim.entities.me.player.pitch), |(yaw, pitch)| {
+                    (yaw.to_radians(), pitch.to_radians())
+                });
+            let health = sim.entities.me.player.health;
+            sim.entities.me.player = Player::at(pos);
+            sim.entities.me.player.health = health;
+            (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (yaw, pitch);
         }
-        Command::Give(count, item) => add(&mut sim.inventory, item, count)?,
+        Command::Give(count, item) => add(&mut sim.entities.me.inventory, item, count)?,
         Command::Wear(item) => {
             let slot = taiga_sim::worn_in(item).ok_or_else(|| format!("{} can't be worn", item.name()))?;
-            add(&mut sim.inventory, item, 1)?;
-            let from = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).expect("it was added");
-            sim.inventory.swap(from, slot);
+            add(&mut sim.entities.me.inventory, item, 1)?;
+            let from = sim
+                .entities
+                .me
+                .inventory
+                .slots()
+                .iter()
+                .position(|s| s.is_some_and(|s| s.0 == item))
+                .expect("it was added");
+            sim.entities.me.inventory.swap(from, slot);
         }
-        Command::Empty => sim.inventory = Inventory::default(),
+        Command::Empty => sim.entities.me.inventory = Inventory::default(),
         Command::Heal => sim.heal(),
         // Only ever ahead.
         Command::Hour(hour) => sim.time += DAY * (hour / 24.0 - sim.time / DAY).rem_euclid(1.0),
@@ -569,7 +578,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, me: Option<Me>, command: Command) -> R
         Command::Who => {
             let (year, day) = year_and_day(sim.day());
             println!("seed {}, year {year}, day {day}, {:.1} o'clock", sim.world.seed(), sim.hour());
-            tell_player(sim.id, sim.player.pos, &sim.inventory);
+            tell_player(sim.entities.me.id, sim.entities.me.player.pos, &sim.entities.me.inventory);
         }
         Command::Players => sim.known().for_each(|(id, pos, inventory)| tell_player(id, pos, inventory)),
         Command::Export(area, file) => export(sim, area.at(o), &file)?,
@@ -657,8 +666,8 @@ fn claimed(from: &mut Sim, me: Option<Me>, id: PlayerId) -> PlayerId {
 
 /// Whoever is in a new world has no id yet. They're the one who plays, or they'd be gone once someone joins.
 fn name_player(sim: &mut Sim, player: PlayerId) {
-    if sim.id == taiga_sim::UNNAMED && sim.known().all(|(id, ..)| id != player) {
-        sim.id = player;
+    if sim.entities.me.id == taiga_sim::UNNAMED && sim.known().all(|(id, ..)| id != player) {
+        sim.entities.me.id = player;
     }
 }
 
@@ -759,12 +768,12 @@ mod tests {
     #[test]
     fn whoever_is_in_an_old_save_is_the_one_who_plays() {
         let mut sim = taiga_sim::made::sim(1, 1);
-        sim.inventory.add(Item::Hatchet, 1);
+        sim.entities.me.inventory.add(Item::Hatchet, 1);
         name_player(&mut sim, PlayerId(5));
         sim.start_as(PlayerId(5));
-        assert_eq!((sim.id, sim.inventory.count(Item::Hatchet)), (PlayerId(5), 1));
+        assert_eq!((sim.entities.me.id, sim.entities.me.inventory.count(Item::Hatchet)), (PlayerId(5), 1));
         name_player(&mut sim, PlayerId(6));
-        assert_eq!(sim.id, PlayerId(5), "they have a name");
+        assert_eq!(sim.entities.me.id, PlayerId(5), "they have a name");
     }
 
     #[test]
@@ -774,7 +783,7 @@ mod tests {
         from.start_as(me.was);
         // Either by their ID, or by the number they had.
         assert_eq!([me.id, me.was].map(|asked| claimed(&mut from, Some(me), asked)), [me.id; 2]);
-        assert_eq!(from.id, me.id);
+        assert_eq!(from.entities.me.id, me.id);
         // Someone else is who they are.
         assert_eq!(claimed(&mut from, Some(me), PlayerId(8)), PlayerId(8));
     }

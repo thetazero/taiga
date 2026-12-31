@@ -228,7 +228,7 @@ mod tests {
     fn it_carries_what_it_killed_home_and_eats_it_there() {
         let mut sim = crate::made::sim(1, 2);
         crate::made::settle(&mut sim);
-        let home = sim.player.pos;
+        let home = sim.entities.me.player.pos;
         let mut dragon = Animal::at(Kind::IceDragon, home);
         (dragon.life, dragon.food, dragon.tag) = (Life::aged(100.0), 0.5, 1);
         let mut deer = Animal::at(Kind::Deer, home + Vec3::X * 20.0);

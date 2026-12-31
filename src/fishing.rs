@@ -43,7 +43,7 @@ fn paint_float(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
 /// The player's line, if it's out, as seen from their own eyes, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, view: &Viewpoint, t: f32) -> Vec<Vertex> {
     let from = || hand::in_world(sim, view.eye, hand::rod_tip(sim, t), view.wider, t);
-    let line = sim.line.as_ref().filter(|_| sim.death.is_none());
+    let line = sim.entities.me.line.as_ref().filter(|_| sim.entities.me.death.is_none());
     line.map(|line| paint_line(sim, lights, line, from(), t)).unwrap_or_default()
 }
 

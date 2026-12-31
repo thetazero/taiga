@@ -1096,7 +1096,7 @@ mod tests {
     fn one_is_there_only_while_a_player_could_see_it() {
         let mut sim = crate::made::sim(1, 3);
         sim.animals.spawning = true;
-        let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::X * 20.0);
+        let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos + Vec3::X * 20.0);
         (dragon.food, dragon.life) = (1.0, Life::aged(LIVES / 2.0));
         // It stays at home, as it's fed.
         dragon.lair = Some(Lair { at: dragon.pos.floor().as_ivec3(), age: 0.0 });
@@ -1118,7 +1118,7 @@ mod tests {
         let sim = crate::made::sim(1, 1);
         let players: Vec<_> = sim.everyone().map(Creature::player).collect();
         let hunts = |food: f32| {
-            let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::Y * 6.0);
+            let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos + Vec3::Y * 6.0);
             (dragon.food, dragon.unsated, dragon.life) = (food, true, Life::aged(100.0));
             sim.game_of(&mut dragon, &players, &[]).is_some()
         };
@@ -1130,11 +1130,11 @@ mod tests {
         let mut sim = crate::made::sim(1, 1);
         // Or it's too warm to hunt.
         sim.time = crate::climate::WINTER + 4.5 * DAY;
-        let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::Y * 6.0);
+        let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos + Vec3::Y * 6.0);
         (dragon.food, dragon.life) = (0.4, Life::aged(100.0));
         let deer = Animal::at(Kind::Deer, dragon.pos + Vec3::X * 20.0);
         let mut stays = |kill| {
-            (dragon.kill, dragon.hunts_at) = (kill, Some(sim.player.pos.xz()));
+            (dragon.kill, dragon.hunts_at) = (kill, Some(sim.entities.me.player.pos.xz()));
             sim.tick_dragon(&mut dragon, &[], &[], &[]);
             dragon.hunts_at.is_some()
         };
@@ -1149,7 +1149,7 @@ mod tests {
         // Or they'd kill the player.
         sim.rules.cheats = true;
         sim.act(&crate::Action::Spectate);
-        let here = sim.player.pos;
+        let here = sim.entities.me.player.pos;
         let [nest, home, free] =
             [20.0, 1500.0, 6000.0].map(|x| Lair { at: (here + Vec3::X * x).floor().as_ivec3(), age: 0.0 });
         sim.world.land.have_lairs(vec![nest, home, free]);
@@ -1181,8 +1181,8 @@ mod tests {
 
     /// A dragon that's awake at its nest, which is `off` blocks away from it.
     fn at_nest(sim: &Sim, off: f32) -> Animal {
-        let at = sim.player.pos.floor().as_ivec3();
-        let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos);
+        let at = sim.entities.me.player.pos.floor().as_ivec3();
+        let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos);
         (dragon.tag, dragon.food, dragon.life) = (1, 1.0, Life::aged(100.0));
         dragon.health = dragon.life.health(dragon.kind);
         dragon.lair = Some(Lair { at: at + IVec3::X * off as i32, age: 0.0 });
@@ -1236,7 +1236,7 @@ mod tests {
         (dragon.life, dragon.lair) = (Life::aged(100.0), Some(slope));
         sim.animals.ecology.dragons = vec![dragon];
         sim.animals.ecology.has_dragons = true;
-        sim.player.pos = Point::from(Vec3::new(top.x as f32, 210.0, top.y as f32));
+        sim.entities.me.player.pos = Point::from(Vec3::new(top.x as f32, 210.0, top.y as f32));
         while sim.world.land.lairs()[..] == [slope] || !sim.world.is_settled() {
             sim.stream();
         }
@@ -1348,9 +1348,9 @@ mod tests {
     #[test]
     fn it_lies_on_top_of_the_ground_however_high_that_turns_out_to_be() {
         let sim = crate::made::sim(1, 1);
-        let at = sim.player.pos.floor().as_ivec3();
+        let at = sim.entities.me.player.pos.floor().as_ivec3();
         let top = sim.world.land.bare_ground(at.x, at.z) + 1;
-        let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos);
+        let mut dragon = Animal::at(Kind::IceDragon, sim.entities.me.player.pos);
         for (y, is) in [(top - 9, top), (top + 9, top + 9)] {
             dragon.lair = Some(Lair { at: at.with_y(y), age: 0.0 });
             assert_eq!((sim.lair_of(&mut dragon).at.y, dragon.lair.unwrap().at.y), (is, is));

@@ -7,7 +7,10 @@ impl Sim {
     /// The tame animal that's looked at, by its `tag`, if the button that uses things would name it: when what's in hand
     /// is of no use to it or anything else, and there's no sled to tie to it or to take from it.
     pub fn to_name(&self) -> Option<u32> {
-        let is_free = self.is_up() && self.sleep.is_none() && self.line.is_none() && !self.hands.takes_aim();
+        let is_free = self.is_up()
+            && self.entities.me.sleep.is_none()
+            && self.entities.me.line.is_none()
+            && !self.entities.me.hands.takes_aim();
         let does_else = || self.click_on_animal().is_some() || self.uses_held() || self.clicks_shield();
         let animal = &self.animals.all[self.animal_in_reach().filter(|_| is_free)?];
         (self.can_be_named(animal) && !does_else()).then_some(animal.tag)
@@ -57,9 +60,9 @@ mod tests {
     /// Someone who looks at a tame animal.
     fn before(kind: Kind) -> Sim {
         let mut sim = made::sim(1, 1);
-        (sim.player.yaw, sim.player.pitch) = (0.0, -0.4);
-        let ahead = sim.player.look_direction().with_y(0.0).normalize();
-        let mut animal = Animal::at(kind, sim.player.pos + ahead * 1.5);
+        (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, -0.4);
+        let ahead = sim.entities.me.player.look_direction().with_y(0.0).normalize();
+        let mut animal = Animal::at(kind, sim.entities.me.player.pos + ahead * 1.5);
         (animal.life.tame, animal.tag) = (true, 7);
         sim.animals.all = vec![animal];
         sim
@@ -85,8 +88,8 @@ mod tests {
     fn what_the_button_did_before_comes_first() {
         let with = |kind, item| {
             let mut sim = before(kind);
-            sim.inventory.add(item, 1);
-            assert_eq!(sim.inventory.held(), Some(item));
+            sim.entities.me.inventory.add(item, 1);
+            assert_eq!(sim.entities.me.inventory.held(), Some(item));
             sim.to_name().is_some()
         };
         assert!(!with(Kind::Deer, Item::Fiber) && !with(Kind::Goose, Item::Grain), "it's fed");
@@ -96,15 +99,15 @@ mod tests {
 
         // Also with nothing behind it to place them on.
         let mut sim = before(Kind::Deer);
-        sim.player.pitch = 0.0;
-        sim.animals.all[0].pos.y = sim.player.pos.y + 0.5;
+        sim.entities.me.player.pitch = 0.0;
+        sim.animals.all[0].pos.y = sim.entities.me.player.pos.y + 0.5;
         assert!(sim.target().is_none() && sim.to_name().is_some());
-        sim.inventory.add(Item::Block(Block::Planks), 1);
+        sim.entities.me.inventory.add(Item::Block(Block::Planks), 1);
         assert_eq!(sim.to_name(), None);
 
         let mut sim = before(Kind::Deer);
-        sim.sleds.push(Sled::at(sim.player.pos + Vec3::NEG_X * 3.0, 0.0));
-        for (id, puller) in [(0, Puller::Player(sim.id)), (3, Puller::Animal(3))] {
+        sim.sleds.push(Sled::at(sim.entities.me.player.pos + Vec3::NEG_X * 3.0, 0.0));
+        for (id, puller) in [(0, Puller::Player(sim.entities.me.id)), (3, Puller::Animal(3))] {
             (sim.animals.all[0].life.id, sim.sleds[0].ropes) = (id, vec![puller]);
             assert_eq!(sim.to_name(), None, "it's tied to the sled, or untied");
         }

@@ -9,11 +9,11 @@ fn on_ground() -> (Sim, IVec3) {
     let mut sim = common::new(2);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, y, z) in (-4..=4).flat_map(|x| (-4..=6).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
         sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
     }
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     (sim, feet)
 }
 
@@ -26,7 +26,7 @@ fn dig_out_under(on_top: Block) -> (Sim, IVec3) {
     if on_top.fire() > 0.0 {
         sim.fires.insert(p + IVec3::Y, 500.0);
     }
-    sim.player.look_at(p.as_vec3() + 0.5);
+    sim.entities.me.player.look_at(p.as_vec3() + 0.5);
     assert_eq!(sim.target().map(|t| t.pos), Some(p));
     for _ in 0..600 {
         if sim.world.at(p) != Some(Block::Dirt) {
@@ -76,8 +76,8 @@ fn a_torch_is_put_in_place_of_tall_grass() {
         sim.world.set(p - IVec3::Y, Block::Grass);
         sim.world.set(p, Block::TallGrass5);
         sim.world.set(p + IVec3::Y, Block::TallGrassTop5);
-        sim.inventory.add(TORCH, 1);
-        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, up, 0.5));
+        sim.entities.me.inventory.add(TORCH, 1);
+        sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, up, 0.5));
         sim.tick(&Input { use_held: true, ..Default::default() });
         assert!(sim.world.at(p).is_some_and(|b| b.torch().is_some()), "{up}: {:?}", sim.world.at(p));
         assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Air));
@@ -89,12 +89,12 @@ fn nothing_is_taken_out_of_a_crate_without_room_for_it() {
     let (mut sim, feet) = on_ground();
     let p = feet - IVec3::Z * 2;
     sim.world.set(p, Block::Crate);
-    sim.player.look_at(p.as_vec3() + 0.5);
-    sim.inventory.add(Item::Stick, 100);
+    sim.entities.me.player.look_at(p.as_vec3() + 0.5);
+    sim.entities.me.inventory.add(Item::Stick, 100);
     sim.tick(&Input { use_held: true, ..Default::default() });
     sim.tick(&Input::default());
     assert_eq!(sim.crates[&p].pile.count(), 100);
-    sim.inventory.add(Item::Hatchet, SLOTS as u32);
+    sim.entities.me.inventory.add(Item::Hatchet, SLOTS as u32);
     for _ in 0..120 {
         sim.tick(&Input { use_held: true, ..Default::default() });
     }
@@ -105,23 +105,23 @@ fn nothing_is_taken_out_of_a_crate_without_room_for_it() {
 fn rugs_are_laid_on_floors_of_fur_and_come_off_with_them() {
     let rug = Item::Block(Block::Rug);
     let (mut sim, feet) = on_ground();
-    sim.inventory.add(Item::Fur, 1);
+    sim.entities.me.inventory.add(Item::Fur, 1);
     let recipe = taiga_sim::RECIPES.iter().find(|r| r.makes.0 == rug).unwrap();
-    assert!(sim.inventory.craft(recipe));
+    assert!(sim.entities.me.inventory.craft(recipe));
     common::hold(&mut sim, rug);
     let at = feet - IVec3::Z * 2;
     sim.world.set(at - IVec3::Y, Block::Planks);
-    sim.player.look_at(at.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    sim.entities.me.player.look_at(at.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     common::click(&mut sim);
-    assert_eq!((sim.world.at(at), sim.inventory.count(rug)), (Some(Block::Rug), 1));
+    assert_eq!((sim.world.at(at), sim.entities.me.inventory.count(rug)), (Some(Block::Rug), 1));
 
     // Not on half a block, which it would float over.
     let slab = feet + IVec3::new(2, 0, -1);
     sim.world.set(slab, Block::Slab);
-    sim.player.look_at(slab.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
+    sim.entities.me.player.look_at(slab.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
     common::click(&mut sim);
-    assert_eq!((sim.world.at(slab + IVec3::Y), sim.inventory.count(rug)), (Some(Block::Air), 1));
+    assert_eq!((sim.world.at(slab + IVec3::Y), sim.entities.me.inventory.count(rug)), (Some(Block::Air), 1));
 
     let (sim, at) = dig_out_under(Block::Rug);
-    assert_eq!((sim.world.at(at), lying(&sim, rug) + sim.inventory.count(rug)), (Some(Block::Air), 1));
+    assert_eq!((sim.world.at(at), lying(&sim, rug) + sim.entities.me.inventory.count(rug)), (Some(Block::Air), 1));
 }

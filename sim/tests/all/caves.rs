@@ -18,8 +18,8 @@ fn at_cave(time: f64, cave: &Cave) -> Sim {
     sim = common::load(&sim.save(), 4).expect("it was just saved");
     sim.animals.spawning = false;
     loop {
-        sim.player.pos = Point::from(cave.mouth.as_vec3() + Vec3::new(0.5, 3.0, 0.5));
-        sim.vitals.warmth = 100.0;
+        sim.entities.me.player.pos = Point::from(cave.mouth.as_vec3() + Vec3::new(0.5, 3.0, 0.5));
+        sim.entities.me.vitals.warmth = 100.0;
         sim.tick(&Input::default());
         if sim.world.is_settled() {
             return sim;
@@ -73,8 +73,8 @@ fn bears_hibernate_in_caves() {
         };
         for _ in 0..60 * 90 {
             // Away from it, but near enough for it to be loaded.
-            sim.player.pos = Point::from(mouth + Vec3::Y * 40.0);
-            sim.vitals.warmth = 100.0;
+            sim.entities.me.player.pos = Point::from(mouth + Vec3::Y * 40.0);
+            sim.entities.me.vitals.warmth = 100.0;
             sim.tick(&Input::default());
             if bed.is_some() || sim.animals.all[0].asleep {
                 break;
@@ -91,8 +91,8 @@ fn bears_hibernate_in_caves() {
             sim.animals.all[0].hibernating = false;
             sim.time = SPRING + 0.5 * DAY;
             for _ in 0..60 * 60 {
-                sim.player.pos = Point::from(mouth + Vec3::Y * 40.0);
-                sim.vitals.warmth = 100.0;
+                sim.entities.me.player.pos = Point::from(mouth + Vec3::Y * 40.0);
+                sim.entities.me.vitals.warmth = 100.0;
                 sim.tick(&Input::default());
             }
             let p = near(sim.animals.all[0].pos.floor().as_ivec3(), cave.mouth);

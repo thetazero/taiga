@@ -41,7 +41,7 @@ pub(crate) fn grow(all: &mut [&mut Animal], days: f32) {
 impl Sim {
     /// The animal that's looked at, if it's one to shear and shears are in hand.
     pub(crate) fn to_shear(&self) -> Option<usize> {
-        self.inventory.held().filter(|item| *item == Item::Shears)?;
+        self.entities.me.inventory.held().filter(|item| *item == Item::Shears)?;
         self.animal_in_reach().filter(|&i| self.animals.all[i].is_sheared())
     }
 
@@ -53,9 +53,9 @@ impl Sim {
             return;
         }
         animal.life.shorn = 1.0;
-        self.inventory.add(Item::Wool, wool);
+        self.entities.me.inventory.add(Item::Wool, wool);
         self.wear_tool(Item::Shears, 1);
-        self.hands.swing = Some(0.0);
+        self.entities.me.hands.swing = Some(0.0);
         self.make_noise(Sound::PickUp(Material::Leaves), at);
     }
 }

@@ -694,7 +694,10 @@ mod tests {
     #[test]
     fn a_tree_that_is_taken_away_has_no_leaves_to_grow_back() {
         let mut sim = crate::made::sim(1, 2);
-        let pos = ChunkPos::of_block(sim.player.pos.floor().as_ivec3().x, sim.player.pos.floor().as_ivec3().z);
+        let pos = ChunkPos::of_block(
+            sim.entities.me.player.pos.floor().as_ivec3().x,
+            sim.entities.me.player.pos.floor().as_ivec3().z,
+        );
         let is_leafy = |t: &Tree| t.species.leaves().is_some() && t.height > 5;
         let trees: Vec<_> = pos.within(1).into_iter().flat_map(|pos| sim.world.trees_in_chunk(pos)).collect();
         let tree = trees.into_iter().find(is_leafy).expect("there are trees");

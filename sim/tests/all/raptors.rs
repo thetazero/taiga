@@ -15,12 +15,12 @@ fn clearing(time: f64) -> (Sim, IVec3) {
     sim.time = time;
     common::settle(&mut sim);
     sim.time = time;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     common::level(&mut sim, feet, 16, -2..30, Block::Stone);
     for y in 0..8 {
         sim.world.set(feet + IVec3::new(0, y, 0), Block::SpruceLog);
     }
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(15.5, 0.001, 15.5));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(15.5, 0.001, 15.5));
     (sim, feet)
 }
 
@@ -33,7 +33,7 @@ fn add(sim: &mut Sim, kind: Kind, feet: IVec3, at: [i32; 3], food: f32) {
 fn wait(sim: &mut Sim, seconds: u32) -> Vec<Sound> {
     let mut heard = Vec::new();
     for _ in 0..seconds * 60 {
-        (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+        (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
         sim.tick(&Input::default());
         heard.extend(sim.noises.drain(..).map(|n| n.sound));
     }
@@ -128,7 +128,7 @@ fn owls_sit_in_old_trees() {
     sim.animals.spawning = false;
     sim.time = NIGHT;
     common::settle(&mut sim);
-    let start = sim.player.pos.floor().as_ivec3();
+    let start = sim.entities.me.player.pos.floor().as_ivec3();
     let up = sim.world.land.ground(start.x + 12, start.z + 12) + 1 - start.y;
     add(&mut sim, Kind::Owl, start, [12, up, 12], 0.95);
     let mut sat = 0;
@@ -142,7 +142,7 @@ fn owls_sit_in_old_trees() {
         }
     }
     assert!(sat > 30, "{sat}");
-    assert!(sim.animals.all[0].pos.xz().distance(sim.player.pos.xz()) < 80.0);
+    assert!(sim.animals.all[0].pos.xz().distance(sim.entities.me.player.pos.xz()) < 80.0);
 }
 
 #[test]

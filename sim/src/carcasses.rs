@@ -72,7 +72,7 @@ impl Animal {
 impl Sim {
     /// The carcass that the player looks at, if they can reach it: where it is in `animals.all`.
     pub fn carcass_in_reach(&self) -> Option<usize> {
-        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+        let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         let dead = self.animals.all.iter().enumerate().filter(|(_, a)| a.is_dead() && !a.eaten);
         let hits = dead.filter_map(|(i, a)| Some((i, a.lying(&self.world).hit(eye, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
@@ -81,7 +81,7 @@ impl Sim {
 
     /// Go on cutting up a carcass for a tick. `slices` is whether a stroke begins, which is heard, and wears a knife.
     pub(crate) fn cut_up(&mut self, i: usize, slices: bool) {
-        let held = self.inventory.held();
+        let held = self.entities.me.inventory.held();
         let animal = &mut self.animals.all[i];
         animal.cut += TICK / cut_time(animal.life.health(animal.kind), held);
         let (is_done, at) = (animal.cut >= 1.0, animal.pos.with_y(animal.lying(&self.world).pos.y));

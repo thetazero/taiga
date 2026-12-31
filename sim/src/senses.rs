@@ -324,12 +324,12 @@ mod tests {
     #[test]
     fn all_prey_lets_those_nearer_who_crouch() {
         let mut sim = made::sim(1, 1);
-        sim.doing = Input { walk: Vec2::Y, ..Input::default() };
+        sim.entities.me.doing = Input { walk: Vec2::Y, ..Input::default() };
         for kind in [Kind::Deer, Kind::Hare, Kind::Goose, Kind::Grouse] {
-            let mut animal = Animal::at(kind, sim.player.pos);
+            let mut animal = Animal::at(kind, sim.entities.me.player.pos);
             animal.pos.x += WALK_NOISE * kind.wary() * 0.75;
             let mut is_heard = |crouched| {
-                sim.player.crouched = crouched;
+                sim.entities.me.player.crouched = crouched;
                 let players: Vec<_> = sim.everyone().map(Creature::player).collect();
                 animal.hears_any(&players).is_some()
             };

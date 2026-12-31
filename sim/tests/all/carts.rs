@@ -13,27 +13,27 @@ fn flat() -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let middle = sim.player.pos.floor().as_ivec3();
+    let middle = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-12..=12).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
         for y in -2..8 {
             sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
         }
     }
-    sim.player = Player::at(middle.as_vec3() + Vec3::new(0.5, 0.0, 10.5));
+    sim.entities.me.player = Player::at(middle.as_vec3() + Vec3::new(0.5, 0.0, 10.5));
     walk(&mut sim, Vec2::ZERO, 0.5);
     (sim, middle + IVec3::Z * 9)
 }
 
 fn walk(sim: &mut Sim, walk: Vec2, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        sim.vitals.warmth = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
         sim.tick(&Input { walk, ..Default::default() });
     }
 }
 
 /// Use what's in hand at a point.
 fn use_at(sim: &mut Sim, p: Vec3) {
-    sim.player.look_at(p);
+    sim.entities.me.player.look_at(p);
     sim.tick(&Input { use_held: true, ..Default::default() });
     sim.tick(&Input::default());
 }
@@ -67,14 +67,14 @@ fn put_cart(sim: &mut Sim, on: IVec3, full: bool) {
 fn carts_are_made_loaded_pushed_and_saved() {
     let (mut sim, first) = flat();
     for (item, count) in [("spruce planks", 9), ("stick", 8), ("copper ingot", 2)] {
-        sim.inventory.add(Item::named(item).unwrap(), count);
+        sim.entities.me.inventory.add(Item::named(item).unwrap(), count);
     }
-    sim.inventory.add(Item::Block(Block::Planks), 1);
+    sim.entities.me.inventory.add(Item::Block(Block::Planks), 1);
     for (makes, times) in [(RAILS, 2), (Item::Cart, 1)] {
         let recipe = taiga_sim::RECIPES.iter().find(|r| r.makes.0 == makes).unwrap();
-        (0..times).for_each(|_| assert!(sim.inventory.craft(recipe), "{makes:?}"));
+        (0..times).for_each(|_| assert!(sim.entities.me.inventory.craft(recipe), "{makes:?}"));
     }
-    assert_eq!(sim.inventory.count(RAILS), 8);
+    assert_eq!(sim.entities.me.inventory.count(RAILS), 8);
 
     // Lay them one after another, away from the player.
     hold(&mut sim, RAILS);
@@ -86,23 +86,23 @@ fn carts_are_made_loaded_pushed_and_saved() {
     lay(&mut sim, first, 25, Block::Rails);
     hold(&mut sim, Item::Cart);
     use_at(&mut sim, (first - IVec3::Z).as_vec3() + Vec3::new(0.5, 0.1, 0.5));
-    assert_eq!((sim.sleds.len(), sim.inventory.count(Item::Cart)), (1, 0));
+    assert_eq!((sim.sleds.len(), sim.entities.me.inventory.count(Item::Cart)), (1, 0));
     let on_rails = sim.sleds[0].pos.y;
     assert!(on_rails > first.y as f32 + 0.1);
 
-    sim.inventory.add(Item::Block(Block::Crate), 1);
+    sim.entities.me.inventory.add(Item::Block(Block::Crate), 1);
     hold(&mut sim, Item::Block(Block::Crate));
     let deck = |sim: &Sim| sim.sleds[0].pos + Vec3::Y * 0.34;
     let at = deck(&sim);
     use_at(&mut sim, at.raw());
-    sim.inventory.add(LOG, 6);
+    sim.entities.me.inventory.add(LOG, 6);
     hold(&mut sim, LOG);
     let at = sim.sleds[0].pos + sim.sleds[0].turned(1.0) * sim.sleds[0].crate_at(0) + Vec3::Y * 0.4;
     use_at(&mut sim, at.raw());
-    assert_eq!(sim.inventory.count(LOG), 0);
+    assert_eq!(sim.entities.me.inventory.count(LOG), 0);
 
     let start = sim.sleds[0].pos;
-    (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, 0.0);
     walk(&mut sim, Vec2::Y, 1.5);
     let pushed = sim.sleds[0].pos;
     assert!(start.z - pushed.z > 3.0 && (pushed - start).with_z(0.0).length() < 0.01, "{start} to {pushed}");
@@ -129,7 +129,7 @@ fn pushed(rails: bool, snow: u8) -> f32 {
         assert_eq!(sim.world.buried(at), snow);
     }
     put_cart(&mut sim, first - IVec3::Z, true);
-    sim.player.yaw = 0.0;
+    sim.entities.me.player.yaw = 0.0;
     walk(&mut sim, Vec2::Y, 3.0);
     -(sim.sleds[0].pos.z - first.z) - 0.5
 }
@@ -151,7 +151,7 @@ fn carts_push_each_other() {
     }
     let end = first.z - 11;
     let left = |sim: &Sim| sim.sleds[2].pos.z - end;
-    sim.player.yaw = 0.0;
+    sim.entities.me.player.yaw = 0.0;
     for _ in 0..100 {
         walk(&mut sim, Vec2::Y, 0.1);
         let gaps: Vec<_> = sim.sleds.windows(2).map(|w| w[0].pos.distance(w[1].pos)).collect();
@@ -179,7 +179,7 @@ fn carts_roll_down_and_around() {
     for x in 1..9 {
         sim.world.set(down + IVec3::new(x, -1, -3), Block::RailsX);
     }
-    sim.player.pos.x += 4.0;
+    sim.entities.me.player.pos.x += 4.0;
     put_cart(&mut sim, down - IVec3::new(0, 0, 1), false);
     sim.sleds[0].pos = (down.as_vec3() + Vec3::new(0.5, 0.0, -0.3)).into();
     walk(&mut sim, Vec2::ZERO, 2.0);
@@ -194,12 +194,12 @@ fn carts_roll_down_and_around() {
 fn rails_fall_off_what_is_dug_away_and_break_under_what_is_too_heavy() {
     let (mut sim, first) = flat();
     lay(&mut sim, first, 2, Block::Rails);
-    sim.inventory.add(Item::Shovel, 1);
+    sim.entities.me.inventory.add(Item::Shovel, 1);
     hold(&mut sim, Item::Shovel);
     // From the side of it.
     sim.world.set(first + IVec3::new(0, -1, 1), Block::Air);
-    sim.player.pos.z += 1.2;
-    sim.player.look_at(first.as_vec3() + Vec3::new(0.5, -0.4, 1.0));
+    sim.entities.me.player.pos.z += 1.2;
+    sim.entities.me.player.look_at(first.as_vec3() + Vec3::new(0.5, -0.4, 1.0));
     for _ in 0..60 {
         sim.tick(&Input { dig: true, ..Default::default() });
         if sim.world.at(first - IVec3::Y) == Some(Block::Air) {
@@ -210,7 +210,7 @@ fn rails_fall_off_what_is_dug_away_and_break_under_what_is_too_heavy() {
     assert_eq!(left, [Some(Block::Air); 2]);
     let dropped = |sim: &Sim| {
         let lying: u32 = sim.drops.iter().filter(|d| d.item == RAILS).map(|d| d.batch.count).sum();
-        lying + sim.inventory.count(RAILS)
+        lying + sim.entities.me.inventory.count(RAILS)
     };
     assert_eq!(dropped(&sim), 1);
 
@@ -246,7 +246,7 @@ fn players_ride_in_carts() {
     let rider = |sim: &Sim| sim.sleds[0].rider;
 
     // Who crouches takes its rope, and lets go of it.
-    sim.player.look_at(frame);
+    sim.entities.me.player.look_at(frame);
     for holds in [true, false] {
         sim.tick(&Input { use_held: true, crouch: true, ..Default::default() });
         sim.tick(&Input { crouch: true, ..Default::default() });
@@ -254,21 +254,21 @@ fn players_ride_in_carts() {
     }
     walk(&mut sim, Vec2::ZERO, 0.3);
     use_at(&mut sim, frame);
-    assert!(sim.player.seated && rider(&sim).is_some() && sim.sleds[0].ropes.is_empty());
-    assert!((sim.player.pos - sim.sleds[0].pos).length() < 0.5);
+    assert!(sim.entities.me.player.seated && rider(&sim).is_some() && sim.sleds[0].ropes.is_empty());
+    assert!((sim.entities.me.player.pos - sim.sleds[0].pos).length() < 0.5);
     let saved = common::load(&sim.save(), 4).unwrap();
-    assert!(saved.player.seated && saved.sleds[0].rider == Some(saved.id));
+    assert!(saved.entities.me.player.seated && saved.sleds[0].rider == Some(saved.entities.me.id));
     // Nobody takes it apart under them.
-    sim.player.look_at(frame);
+    sim.entities.me.player.look_at(frame);
     (0..60).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
     assert_eq!(sim.sleds.len(), 1);
 
     // Straight on, and around the bend, which turns them too.
-    (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, 0.0);
     walk(&mut sim, Vec2::Y, 4.0);
     let at = sim.sleds[0].pos - Point::from(bend.as_vec3());
     assert!(at.x > 1.5 && (at.z - 0.5).abs() < 0.01, "{at}");
-    assert!((sim.player.yaw - std::f32::consts::FRAC_PI_2).abs() < 0.1, "{}", sim.player.yaw);
+    assert!((sim.entities.me.player.yaw - std::f32::consts::FRAC_PI_2).abs() < 0.1, "{}", sim.entities.me.player.yaw);
 
     // The other way at the junction, looking there. There's a low roof after it.
     sim.world.set(junction + IVec3::new(5, 1, 0), Block::Stone);
@@ -276,15 +276,15 @@ fn players_ride_in_carts() {
     walk(&mut sim, Vec2::ZERO, 3.0);
     (sim.sleds[0].pos, sim.sleds[0].yaw) = (start, 0.0);
     walk(&mut sim, Vec2::ZERO, 0.1);
-    sim.player.yaw = 0.9;
+    sim.entities.me.player.yaw = 0.9;
     walk(&mut sim, Vec2::Y, 4.0);
     let at = sim.sleds[0].pos - Point::from(junction.as_vec3());
     assert!((at.z - 0.5).abs() < 0.01 && (4.4..4.8).contains(&at.x), "{at}");
 
     sim.act(&Action::GetOut);
     walk(&mut sim, Vec2::ZERO, 0.5);
-    assert!(!sim.player.seated && rider(&sim).is_none() && !sim.player.is_stuck(&sim.world));
+    assert!(!sim.entities.me.player.seated && rider(&sim).is_none() && !sim.entities.me.player.is_stuck(&sim.world));
     // Next to it, and not on the rails.
-    let to = sim.player.pos - sim.sleds[0].pos;
+    let to = sim.entities.me.player.pos - sim.sleds[0].pos;
     assert!((0.8..2.0).contains(&to.with_y(0.0).length()) && to.z.abs() > 0.8, "{to}");
 }

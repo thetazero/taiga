@@ -39,22 +39,25 @@ fn the_hotbar_is_what_can_be_held() {
 #[test]
 fn saving_keeps_slots_and_wear() {
     let mut sim = common::new(1);
-    sim.inventory.add(Item::Stick, 3);
-    sim.inventory.add(CLAY, 200);
-    sim.inventory.swap(0, 25);
-    sim.inventory.swap(1, 9);
-    sim.inventory.select(9);
-    sim.inventory.add(Item::Shovel, 2);
-    sim.inventory.set_worn_in(1, 50);
+    sim.entities.me.inventory.add(Item::Stick, 3);
+    sim.entities.me.inventory.add(CLAY, 200);
+    sim.entities.me.inventory.swap(0, 25);
+    sim.entities.me.inventory.swap(1, 9);
+    sim.entities.me.inventory.select(9);
+    sim.entities.me.inventory.add(Item::Shovel, 2);
+    sim.entities.me.inventory.set_worn_in(1, 50);
     let save = sim.save();
-    let loaded = common::load(&save, 1).unwrap().inventory;
-    assert_eq!(loaded.slots(), sim.inventory.slots());
+    let loaded = common::load(&save, 1).unwrap().entities.me.inventory.clone();
+    assert_eq!(loaded.slots(), sim.entities.me.inventory.slots());
     assert_eq!(loaded.held(), Some(CLAY));
     assert_eq!([0, 1].map(|i| loaded.condition_in(i)), [Some(1.0), Some(0.5)]);
     // One thrown is the one in hand, even if all are meant.
-    sim.inventory.select(1);
+    sim.entities.me.inventory.select(1);
     sim.throw(true);
-    assert_eq!((sim.inventory.count(Item::Shovel), sim.inventory.held(), sim.drops.len()), (1, None, 1));
+    assert_eq!(
+        (sim.entities.me.inventory.count(Item::Shovel), sim.entities.me.inventory.held(), sim.drops.len()),
+        (1, None, 1)
+    );
 }
 
 #[test]
@@ -103,31 +106,37 @@ fn tools_do_not_stack() {
 #[test]
 fn what_the_cursor_holds_is_never_lost() {
     let mut sim = common::new(1);
-    sim.inventory.add(Item::Stick, 5);
-    sim.inventory.add(BERRIES, 4);
-    sim.inventory.lift(0, true);
-    assert_eq!((sim.inventory.on_cursor(), sim.inventory.count(Item::Stick)), (Some((Item::Stick, 3)), 5));
+    sim.entities.me.inventory.add(Item::Stick, 5);
+    sim.entities.me.inventory.add(BERRIES, 4);
+    sim.entities.me.inventory.lift(0, true);
+    assert_eq!(
+        (sim.entities.me.inventory.on_cursor(), sim.entities.me.inventory.count(Item::Stick)),
+        (Some((Item::Stick, 3)), 5)
+    );
     // Split stacks are saved, and what's on the cursor goes back.
-    sim.inventory.put_down(20, true);
-    let loaded = common::load(&sim.save(), 1).unwrap().inventory;
+    sim.entities.me.inventory.put_down(20, true);
+    let loaded = common::load(&sim.save(), 1).unwrap().entities.me.inventory.clone();
     assert_eq!((loaded.slots()[0], loaded.slots()[20]), (Some((Item::Stick, 4)), Some((Item::Stick, 1))));
     assert_eq!((loaded.on_cursor(), loaded.count(BERRIES)), (None, 4));
     sim.clear_cursor();
-    assert_eq!((sim.inventory.on_cursor(), sim.inventory.slots()[0]), (None, Some((Item::Stick, 4))));
+    assert_eq!(
+        (sim.entities.me.inventory.on_cursor(), sim.entities.me.inventory.slots()[0]),
+        (None, Some((Item::Stick, 4)))
+    );
 
     // With no room, it's dropped, as worn as it was.
-    sim.inventory.select(2);
-    sim.inventory.add(Item::Shovel, 1);
-    sim.inventory.wear(Item::Shovel, 50);
-    sim.inventory.lift(2, false);
-    sim.inventory.add(Item::Shovel, SLOTS as u32 - 3);
+    sim.entities.me.inventory.select(2);
+    sim.entities.me.inventory.add(Item::Shovel, 1);
+    sim.entities.me.inventory.wear(Item::Shovel, 50);
+    sim.entities.me.inventory.lift(2, false);
+    sim.entities.me.inventory.add(Item::Shovel, SLOTS as u32 - 3);
     sim.clear_cursor();
-    assert_eq!((sim.inventory.on_cursor(), sim.drops.len()), (None, 1));
-    assert!(sim.inventory.take(Item::Shovel, SLOTS as u32 - 3));
+    assert_eq!((sim.entities.me.inventory.on_cursor(), sim.drops.len()), (None, 1));
+    assert!(sim.entities.me.inventory.take(Item::Shovel, SLOTS as u32 - 3));
     for _ in 0..60 {
         sim.tick(&taiga_sim::Input::default());
     }
-    assert_eq!(sim.inventory.condition(Item::Shovel), Some(0.5));
+    assert_eq!(sim.entities.me.inventory.condition(Item::Shovel), Some(0.5));
 }
 
 #[test]
@@ -182,27 +191,27 @@ fn many_are_made_at_once() {
 #[test]
 fn what_is_looked_at_is_taken_in_hand() {
     let mut sim = common::new(2);
-    sim.player.pitch = -1.5;
+    sim.entities.me.player.pitch = -1.5;
     let pos = sim.target().unwrap().pos;
     let planks = Item::Block(Block::Planks);
     sim.world.set(pos, Block::Planks);
     let pos = sim.target().unwrap().pos;
     sim.world.set(pos, Block::Planks);
-    sim.inventory.add(Item::Stick, 1);
+    sim.entities.me.inventory.add(Item::Stick, 1);
     // There are none.
     sim.pick_block();
-    assert_eq!(sim.inventory.held(), Some(Item::Stick));
-    sim.inventory.add(planks, 3);
-    sim.inventory.swap(1, 25);
+    assert_eq!(sim.entities.me.inventory.held(), Some(Item::Stick));
+    sim.entities.me.inventory.add(planks, 3);
+    sim.entities.me.inventory.swap(1, 25);
     sim.pick_block();
-    assert_eq!((sim.inventory.held(), sim.inventory.selected()), (Some(planks), 1));
-    assert_eq!(sim.inventory.slots()[0], Some((Item::Stick, 1)));
+    assert_eq!((sim.entities.me.inventory.held(), sim.entities.me.inventory.selected()), (Some(planks), 1));
+    assert_eq!(sim.entities.me.inventory.slots()[0], Some((Item::Stick, 1)));
     // From a full hotbar, it trades places.
-    sim.inventory.swap(1, 25);
-    sim.inventory.add(Item::Hatchet, HOTBAR as u32 - 1);
-    sim.inventory.select(3);
+    sim.entities.me.inventory.swap(1, 25);
+    sim.entities.me.inventory.add(Item::Hatchet, HOTBAR as u32 - 1);
+    sim.entities.me.inventory.select(3);
     sim.pick_block();
-    assert_eq!((sim.inventory.held(), sim.inventory.selected()), (Some(planks), 3));
+    assert_eq!((sim.entities.me.inventory.held(), sim.entities.me.inventory.selected()), (Some(planks), 3));
 }
 
 /// Logs of different trees count together, as do their planks, and thick ones are no thin ones.

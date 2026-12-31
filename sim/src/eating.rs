@@ -246,8 +246,8 @@ mod tests {
             assert_eq!(twice(|| sim.eat_piece(larder, true)), Mouthful(item.feeds()), "{larder:?}");
         }
         assert_eq!([Larder::Chest(p), Larder::Table(p)].map(|l| sim.eat_piece(l, true)), [Mouthful::NOTHING; 2]);
-        sim.inventory.add(item, 1);
-        assert_eq!(twice(|| eat_from_hand(&mut sim.inventory, item)), Mouthful(item.feeds()));
+        sim.entities.me.inventory.add(item, 1);
+        assert_eq!(twice(|| eat_from_hand(&mut sim.entities.me.inventory, item)), Mouthful(item.feeds()));
     }
 
     #[test]

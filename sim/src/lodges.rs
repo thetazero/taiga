@@ -1563,10 +1563,10 @@ mod tests {
         let middle = lodges(&mut sim)[0].middle;
         let planks = middle + IVec3::Y * 2;
         sim.world.set(planks, Block::Planks);
-        sim.player.pos = Point::from(middle.as_vec3() + 0.5);
+        sim.entities.me.player.pos = Point::from(middle.as_vec3() + 0.5);
         assert!((0..100).any(|_| !bring_log(&mut sim)), "it keeps its log if somebody is there");
         assert!(built(&sim) > 0 && lodges(&mut sim)[0].unfinished);
-        sim.player.pos += Vec3::X * 20.0;
+        sim.entities.me.player.pos += Vec3::X * 20.0;
         while lodges(&mut sim)[0].unfinished {
             assert!(bring_log(&mut sim));
         }
@@ -1800,7 +1800,7 @@ mod tests {
     fn a_killed_beaver_drops_its_log() {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
-        let mut beaver = Animal::at(Kind::Beaver, sim.player.pos + Vec3::X * 5.0);
+        let mut beaver = Animal::at(Kind::Beaver, sim.entities.me.player.pos + Vec3::X * 5.0);
         (beaver.carries, beaver.health) = (Some(Block::BirchLog), 0.0);
         sim.animals.all = vec![beaver];
         sim.tick(&crate::Input::default());
@@ -2025,7 +2025,7 @@ mod tests {
     fn lodges_do_not_turn_up_right_by_a_player() {
         let mut sim = lake(1.5, 1);
         let first = lodges(&mut sim).pop().unwrap();
-        sim.player.pos = first.xz().with_y(66.0);
+        sim.entities.me.player.pos = first.xz().with_y(66.0);
         sim.animals.ecology.lodges.squares.clear();
         settle(&mut sim);
         assert!(lodges(&mut sim).iter().all(|l| l.xz().distance(first.xz()) >= TURNS_UP));
@@ -2035,7 +2035,7 @@ mod tests {
     fn a_tree_that_became_a_giant_is_not_felled() {
         for (stage, falls) in [(crate::saplings::Stage::Full, 1), (crate::saplings::Stage::Giant, 0)] {
             let mut sim = made::sim(1, 2);
-            let p = sim.player.pos.floor().as_ivec3();
+            let p = sim.entities.me.player.pos.floor().as_ivec3();
             let ground = p.with_y(sim.world.ground(p.x, p.z).unwrap());
             sim.clear_trees(p.x, p.z, 20);
             assert!(sim.grow_at(ground, Block::LarchSapling, stage));

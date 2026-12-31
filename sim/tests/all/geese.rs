@@ -13,7 +13,7 @@ fn pond() -> (Sim, Point) {
     let mut sim = common::new(5);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let middle = sim.player.pos.floor().as_ivec3();
+    let middle = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-38i32..=38).flat_map(|x| (-38i32..=38).map(move |z| (x, z))) {
         let is_wet = x.abs().max(z.abs()) <= 30;
         for y in -5..24 {
@@ -26,7 +26,7 @@ fn pond() -> (Sim, Point) {
         }
     }
     let middle = middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-    sim.player = Player::at(middle - Vec3::X * SHORE);
+    sim.entities.me.player = Player::at(middle - Vec3::X * SHORE);
     sim.time = NOON;
     tick(&mut sim, 30);
     (sim, middle.into())
@@ -76,9 +76,9 @@ fn geese_fly_from_the_player_to_other_water() {
     add(&mut sim, middle.xz());
     tick(&mut sim, 1);
     let start = sim.animals.all[0].pos;
-    sim.player.pos = start + Vec3::X * 2.0;
+    sim.entities.me.player.pos = start + Vec3::X * 2.0;
     tick(&mut sim, 1);
-    sim.player = Player::at(middle - Point::from(Vec3::X * SHORE));
+    sim.entities.me.player = Player::at(middle - Point::from(Vec3::X * SHORE));
     let landed = (0..12 * 60).any(|_| {
         tick(&mut sim, 1);
         let goose = &sim.animals.all[0];
@@ -95,9 +95,9 @@ fn a_flock_bursts_up_and_lands_together() {
     }
     tick(&mut sim, 1);
     let from = sim.animals.all[0].pos;
-    sim.player.pos = from + Vec3::X * 2.0;
+    sim.entities.me.player.pos = from + Vec3::X * 2.0;
     tick(&mut sim, 1);
-    sim.player = Player::at(middle - Point::from(Vec3::X * SHORE));
+    sim.entities.me.player = Player::at(middle - Point::from(Vec3::X * SHORE));
     // They're up from the next tick on.
     tick(&mut sim, 1);
     assert_eq!(geese(&sim).filter(|a| a.airborne > 0.0).count(), 6);

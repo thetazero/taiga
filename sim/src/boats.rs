@@ -7,7 +7,7 @@ use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::jobs::Job;
 use crate::metal::Tool;
-use crate::players::PlayerId;
+use crate::players::{Person, PlayerId};
 use crate::shape::Part;
 use crate::sleds::{CRATE_SIZE, Loaded};
 use crate::water::FULL;
@@ -996,14 +996,14 @@ impl Sim {
     /// Keep the player from falling through a boat that they're over, or let them get up into it. Call it after they
     /// moved.
     pub(crate) fn step_into_boat(&mut self) {
-        let was_aboard = std::mem::take(&mut self.player.aboard);
-        let player = &mut self.player;
+        let was_aboard = std::mem::take(&mut self.entities.me.player.aboard);
+        let Person { player, doing, .. } = &mut *self.entities.me;
         let swims = !was_aboard && player.in_water(&self.world);
         let reach = match () {
             // Onto a crate.
             _ if was_aboard => CRATE_SIZE + 0.1,
             _ if !swims => STEP,
-            _ if self.doing.jump => CLIMBS_IN,
+            _ if doing.jump => CLIMBS_IN,
             _ => 0.0,
         };
         // Not one that's far over them.
@@ -1030,8 +1030,9 @@ impl Sim {
 
     pub(crate) fn tick_boats(&mut self) {
         self.each_up(|sim| {
-            let leaves = sim.sleep.is_some() || sim.rides_into_water() || sim.lost_chair() || sim.lost_mount();
-            if leaves && sim.player.seated {
+            let leaves =
+                sim.entities.me.sleep.is_some() || sim.rides_into_water() || sim.lost_chair() || sim.lost_mount();
+            if leaves && sim.entities.me.player.seated {
                 sim.leave_seat();
             }
         });
@@ -1064,7 +1065,12 @@ impl Sim {
             let (is_free, torn) = boat.tick(&self.world, &input);
             if is_free {
                 self.each_up(|sim| {
-                    sim.player.pull += sim.boats[i].drag(&sim.world, sim.id, &sim.player, sim.doing.jump);
+                    sim.entities.me.player.pull += sim.boats[i].drag(
+                        &sim.world,
+                        sim.entities.me.id,
+                        &sim.entities.me.player,
+                        sim.entities.me.doing.jump,
+                    );
                 });
             }
             let boat = &mut self.boats[i];
@@ -1082,7 +1088,7 @@ impl Sim {
                 self.as_player(id, |sim| sim.be_taken_along(i, stood));
             }
             for (id, _) in self.boats[i].rowers.clone() {
-                self.as_player(id, |sim| sim.player.turn_along(turned));
+                self.as_player(id, |sim| sim.entities.me.player.turn_along(turned));
             }
             if torn {
                 self.make_noise(Sound::Break(Material::Leaves), at);
@@ -1101,12 +1107,12 @@ impl Sim {
     fn be_taken_along(&mut self, i: usize, stood: Vec3) {
         let boat = &self.boats[i];
         let to = boat.pos + Vec3::Y * boat.lift + Quat::from_rotation_y(-boat.yaw) * stood;
-        let (by, turned) = (to - self.player.pos, angle(boat.yaw - boat.previous_yaw));
+        let (by, turned) = (to - self.entities.me.player.pos, angle(boat.yaw - boat.previous_yaw));
         for axis in [1, 0, 2] {
-            let free = self.player.free_distance(&self.world, axis, by[axis]);
-            self.player.pos.go(axis, free);
+            let free = self.entities.me.player.free_distance(&self.world, axis, by[axis]);
+            self.entities.me.player.pos.go(axis, free);
         }
-        self.player.turn_along(turned);
+        self.entities.me.player.turn_along(turned);
     }
 
     /// Or it would be seen in boats that lie on it.
@@ -1131,22 +1137,23 @@ impl Sim {
 
     /// Be where the seat is, if they're in one, or in a cart or a chair, or on an animal.
     fn sit(&mut self) {
-        let seat = self.boats.iter().find_map(|b| b.seat_of(self.id).map(|(s, n)| b.place(b.room_at(s, n))));
+        let seat =
+            self.boats.iter().find_map(|b| b.seat_of(self.entities.me.id).map(|(s, n)| b.place(b.room_at(s, n))));
         let in_cart = self.cart_seat();
         let seat = seat.or(in_cart).or_else(|| self.chair_seat()).or_else(|| self.saddle_seat());
         if self.lost_mount() {
-            self.player.rides = None;
+            self.entities.me.player.rides = None;
         }
         // Their chair may not be loaded yet.
-        self.player.seated = seat.is_some() || self.player.chair.is_some();
+        self.entities.me.player.seated = seat.is_some() || self.entities.me.player.chair.is_some();
         if let Some(seat) = seat {
-            self.player.pos = seat;
-            self.player.velocity = Vec3::ZERO;
-            self.player.rise += (SITS - self.player.rise) * eases(14.0);
-            self.player.on_ground = false;
+            self.entities.me.player.pos = seat;
+            self.entities.me.player.velocity = Vec3::ZERO;
+            self.entities.me.player.rise += (SITS - self.entities.me.player.rise) * eases(14.0);
+            self.entities.me.player.on_ground = false;
             // Those come down hard.
-            if in_cart.is_none() && self.player.rides.is_none() {
-                self.player.fell = 0.0;
+            if in_cart.is_none() && self.entities.me.player.rides.is_none() {
+                self.entities.me.player.fell = 0.0;
             }
         }
     }
@@ -1173,12 +1180,13 @@ impl Sim {
 
     /// Sit in nothing anymore, wherever that leaves the player.
     pub(crate) fn give_up_seat(&mut self) {
-        let id = self.id;
+        let id = self.entities.me.id;
         self.boats.iter_mut().for_each(|boat| boat.rowers.retain(|r| r.0 != id));
         for sled in self.sleds.iter_mut().filter(|sled| sled.rider == Some(id)) {
             (sled.rider, sled.bears) = (None, 0.0);
         }
-        (self.player.seated, self.player.chair, self.player.rides) = (false, None, None);
+        (self.entities.me.player.seated, self.entities.me.player.chair, self.entities.me.player.rides) =
+            (false, None, None);
     }
 
     /// Where the player could stand around a point, on what's solid, and not in water.
@@ -1204,7 +1212,7 @@ impl Sim {
         if self.leave_cart() || self.leave_chair() || self.dismount() {
             return;
         }
-        let id = self.id;
+        let id = self.entities.me.id;
         let found = self.boats.iter().enumerate().find_map(|(i, b)| Some((i, b.seat_of(id)?)));
         self.give_up_seat();
         let Some((i, (s, n))) = found else { return };
@@ -1223,11 +1231,11 @@ impl Sim {
         let wet = wet.into_iter().find(is_free);
         let above = (0..3).map(|y| seat + Vec3::Y * y as f32).find(is_free);
         let stands = boat.deck(seat).map(|y| seat.with_y(y)).filter(is_free).filter(|_| dry.is_none());
-        self.player.aboard = stands.is_some();
+        self.entities.me.player.aboard = stands.is_some();
         if let Some(to) = dry.or(stands).or(wet).or(above) {
-            self.player.pos = to + Vec3::Y * GAP;
+            self.entities.me.player.pos = to + Vec3::Y * GAP;
         }
-        self.player.velocity = Vec3::ZERO;
+        self.entities.me.player.velocity = Vec3::ZERO;
     }
 
     /// The boat that the player is looking at, and what of it.
@@ -1237,13 +1245,14 @@ impl Sim {
 
     /// The same, if it's what would be dug. Ice and snow are dug from under it.
     pub(crate) fn boat_to_dig(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
-        let digs_through = matches!(self.inventory.held().and_then(Item::tool), Some(Tool::Pick | Tool::Shovel));
+        let digs_through =
+            matches!(self.entities.me.inventory.held().and_then(Item::tool), Some(Tool::Pick | Tool::Shovel));
         self.boat_before(target, reach).filter(|_| !digs_through)
     }
 
     /// Which boat is in front of what's behind it, if it's in reach.
     fn boat_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
-        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+        let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         let hits = self.boats.iter().enumerate().filter_map(|(i, b)| Some((i, b.hit(eye, direction)?)));
         self.nearest_before(hits, target, reach)
     }
@@ -1268,7 +1277,7 @@ impl Sim {
 
     /// Lay a piece of keel where the player looks: at the end of one that's there, or else a new one.
     pub(crate) fn lay_keel(&mut self, target: Target) {
-        if self.inventory.count(Item::Keel) == 0 {
+        if self.entities.me.inventory.count(Item::Keel) == 0 {
             return;
         }
         let replaces = self.world.at(target.pos).is_some_and(Block::is_junk);
@@ -1287,7 +1296,7 @@ impl Sim {
                 let end = [true, false].into_iter().find(|&at_bow| is_near(boat.next(at_bow)));
                 if let Some(at_bow) = end {
                     if self.lengthen_boat(i, at_bow) {
-                        self.inventory.take(Item::Keel, 1);
+                        self.entities.me.inventory.take(Item::Keel, 1);
                         self.lay_over(cell);
                     } else {
                         self.boats[i].yaw = yaw;
@@ -1301,11 +1310,11 @@ impl Sim {
         if self.boats.iter().any(|b| b.has_section_at(at.into())) {
             return;
         }
-        let way = self.player.way();
+        let way = self.entities.me.player.way();
         let mut boat = Boat::at(at, heading::yaw(way.as_vec3()).rem_euclid(TAU));
         boat.sections.push(Section::default());
         boat.rise_out(&self.world);
-        if !boat.is_stuck(&self.world) && self.inventory.take(Item::Keel, 1) {
+        if !boat.is_stuck(&self.world) && self.entities.me.inventory.take(Item::Keel, 1) {
             self.lay_over(cell);
             self.boats.push(boat);
         }
@@ -1313,7 +1322,7 @@ impl Sim {
 
     /// A keel was laid in this cell, in place of any junk.
     fn lay_over(&mut self, cell: IVec3) {
-        self.stats.add_of(Stat::Placed, Item::Keel.name(), 1.0);
+        self.entities.me.stats.add_of(Stat::Placed, Item::Keel.name(), 1.0);
         self.block_noise(Sound::Place, Block::Planks, cell);
         if self.world.at(cell).is_some_and(Block::is_junk) {
             self.world.set(cell, Block::Air);
@@ -1323,7 +1332,7 @@ impl Sim {
     /// Add what's in hand to a boat, or use what's in it, or else take hold of it or let go.
     pub(crate) fn use_boat(&mut self, i: usize, part: BoatPart, pressed: bool) {
         let s = part.section();
-        let held = self.inventory.held();
+        let held = self.entities.me.inventory.held();
         if !pressed || held.is_some_and(|item| self.add_to_boat(i, part, item)) {
             // More is taken out of a crate as long as the button is held.
             if let BoatPart::Fitting(s, n) = part
@@ -1342,22 +1351,22 @@ impl Sim {
             if self.boats[i].water < 1.0 {
                 self.let_go();
                 self.give_up_seat();
-                self.boats[i].rowers.push((self.id, (s, n)));
+                self.boats[i].rowers.push((self.entities.me.id, (s, n)));
                 self.boats[i].dragged = None;
-                self.player.seated = true;
+                self.entities.me.player.seated = true;
                 // They looked down at the seat.
-                (self.player.yaw, self.player.pitch) = (self.boats[i].yaw, 0.0);
+                (self.entities.me.player.yaw, self.entities.me.player.pitch) = (self.boats[i].yaw, 0.0);
             }
             return;
         }
-        if self.player.seated || !self.boats[i].is_whole() {
+        if self.entities.me.player.seated || !self.boats[i].is_whole() {
             return;
         }
-        let drops = self.boats[i].dragged.is_some_and(|d| d.0 == self.id);
+        let drops = self.boats[i].dragged.is_some_and(|d| d.0 == self.entities.me.id);
         let by = if s * 2 < self.boats[i].len() { Dragged::ByBow } else { Dragged::ByStern };
         self.let_go();
         if !drops {
-            self.boats[i].dragged = Some((self.id, by));
+            self.boats[i].dragged = Some((self.entities.me.id, by));
         }
     }
 
@@ -1367,8 +1376,8 @@ impl Sim {
         if item == Item::Keel {
             let at = self.boats[i].room_cell((s, 0));
             if self.lengthen_boat(i, s * 2 < self.boats[i].len()) {
-                self.inventory.take(item, 1);
-                self.stats.add_of(Stat::Placed, item.name(), 1.0);
+                self.entities.me.inventory.take(item, 1);
+                self.entities.me.stats.add_of(Stat::Placed, item.name(), 1.0);
                 self.block_noise(Sound::Place, Block::Planks, at);
             }
             return true;
@@ -1379,7 +1388,7 @@ impl Sim {
         let added = match item {
             Item::Ribs => {
                 let wider = boat.wider(s).filter(|_| bare);
-                let wider = wider.filter(|w| self.inventory.take(item, (w - width) as u32));
+                let wider = wider.filter(|w| self.entities.me.inventory.take(item, (w - width) as u32));
                 boat.sections[s].width = wider.unwrap_or(width);
                 wider.is_some()
             }
@@ -1387,7 +1396,7 @@ impl Sim {
                 // A patch is enough for a tear.
                 let patches = section.hull == Some(Hull::Torn) && item == Item::HidePanel;
                 let needed = if patches { 1 } else { width as u32 };
-                let added = (patches || bare) && width > 0 && self.inventory.take(item, needed);
+                let added = (patches || bare) && width > 0 && self.entities.me.inventory.take(item, needed);
                 if added {
                     boat.sections[s].hull = Some(if item == Item::WoodPanel { Hull::Wood } else { Hull::Hide });
                 }
@@ -1402,7 +1411,7 @@ impl Sim {
                 let room = pointed.filter(|p| free.contains(p)).or(free.first().copied());
                 // An empty crate can also be put in one that's there.
                 let Some((s, n)) = room else { return !matches!(part, BoatPart::Fitting(..)) };
-                let added = self.inventory.take(item, 1);
+                let added = self.entities.me.inventory.take(item, 1);
                 if added {
                     boat.sections[s].room[n] = Some(fitting);
                 }
@@ -1420,7 +1429,7 @@ impl Sim {
 
     /// Why what's in hand can't be added to the boat that the player looks at, if it's a part of one.
     pub fn boat_lacks(&self) -> Option<String> {
-        let item = self.inventory.held()?;
+        let item = self.entities.me.inventory.held()?;
         let (i, part) = self.boat_in_reach()?;
         let (boat, s) = (&self.boats[i], part.section());
         let section = &boat.sections[s];
@@ -1437,7 +1446,8 @@ impl Sim {
             _ => return None,
         };
         let plural = if needed > 1 && item != Item::Ribs { "s" } else { "" };
-        (self.inventory.count(item) < needed as u32).then(|| format!("needs {needed} {}{plural}", item.name()))
+        (self.entities.me.inventory.count(item) < needed as u32)
+            .then(|| format!("needs {needed} {}{plural}", item.name()))
     }
 
     /// How long it takes to take off what's pointed at, in seconds.
@@ -1608,7 +1618,7 @@ mod tests {
         for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
             sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
         }
-        sim.inventory.add(Item::Keel, 2);
+        sim.entities.me.inventory.add(Item::Keel, 2);
         for (block, laid) in [(Block::CopperNugget, false), (Block::LooseDirt, true)] {
             sim.world.set(p, block);
             // At it, and at the ground under it.

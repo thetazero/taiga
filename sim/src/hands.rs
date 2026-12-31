@@ -13,7 +13,7 @@ use crate::limits::{Doing, Limits, reaches};
 use crate::litter::Litter;
 use crate::metal::Tool;
 use crate::places::same;
-use crate::players::Motion;
+use crate::players::{Motion, Person};
 use crate::shape::Part;
 use crate::sleds::{SledKind, SledPart};
 use crate::sound::Material;
@@ -426,7 +426,7 @@ impl Sim {
         reach: f32,
     ) -> Option<(usize, T)> {
         let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
-        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+        let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         let block = target.and_then(|t| {
             let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));
             hits.min_by(f32::total_cmp)
@@ -437,7 +437,7 @@ impl Sim {
     /// The cell of the block the player is looking at, however far up to this, unless an animal, a sled or a boat is in
     /// front of it.
     pub fn looked_at(&self, reach: f32) -> Option<IVec3> {
-        let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
+        let (eye, dir) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         let in_water = self.world.has_water(eye.floor().as_ivec3());
         let target = self.look(reach, !in_water)?;
         let pos = target.pos;
@@ -450,7 +450,7 @@ impl Sim {
 
     /// What the player is looking at. `water` is whether that can be water, rather than what's in it.
     fn look(&self, reach: f32, water: bool) -> Option<Target> {
-        let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
+        let (eye, dir) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         for Step { mut front, pos, .. } in march(eye, dir, reach) {
             let block = self.world.at(pos)?;
             if water && self.is_water_hit(pos, block, eye, dir, reach) {
@@ -507,7 +507,7 @@ impl Sim {
 
     /// Take in hand what the block that's looked at is made with, or what it gives, if the player has any.
     pub fn pick_block(&mut self) {
-        if !self.is_up() || self.sleep.is_some() {
+        if !self.is_up() || self.entities.me.sleep.is_some() {
             return;
         }
         let Some((pos, block)) = self.target().and_then(|t| Some((t.pos, self.world.at(t.pos)?))) else { return };
@@ -518,128 +518,132 @@ impl Sim {
         };
         // Of what it may give, too: that's not the same everywhere.
         let gives = self.with_its_eggs(pos, block, drops(block, pos, self.ticks)).into_iter().map(|d| d.0);
-        let _ = same.into_iter().chain(gives).any(|item| self.inventory.take_in_hand(item));
+        let _ = same.into_iter().chain(gives).any(|item| self.entities.me.inventory.take_in_hand(item));
     }
 
     /// Go on eating, for as long as the button is held and it's in hand.
     fn eat(&mut self, input: &Input) {
-        let off_hand = self.hands.eats_from_off_hand;
-        let in_hand = if off_hand { self.inventory.off_hand() } else { self.inventory.held() };
+        let off_hand = self.entities.me.hands.eats_from_off_hand;
+        let in_hand = if off_hand { self.entities.me.inventory.off_hand() } else { self.entities.me.inventory.held() };
         let in_hand = in_hand.filter(|_| input.use_held && !input.dig);
-        if let Some(sound) =
-            self.hands.eat(in_hand, &mut self.inventory, &mut self.player.health, &mut self.vitals, &mut self.stats)
-        {
-            self.make_noise(sound, self.player.eye(1.0));
+        let Person { hands, inventory, player, vitals, stats, .. } = &mut *self.entities.me;
+        if let Some(sound) = hands.eat(in_hand, inventory, &mut player.health, vitals, stats) {
+            self.make_noise(sound, self.entities.me.player.eye(1.0));
         }
         let chewed = CHEW_FROM + CHEW_TIME * CHEWS;
-        let raises = self.hands.eating.is_some_and(|(_, time)| time < chewed);
+        let raises = self.entities.me.hands.eating.is_some_and(|(_, time)| time < chewed);
         let by = if raises { TICK / TO_MOUTH } else { -TICK / FROM_MOUTH };
-        let was = self.hands.at_mouth[1];
-        self.hands.at_mouth = [was, (was + by).clamp(0.0, 1.0)];
+        let was = self.entities.me.hands.at_mouth[1];
+        self.entities.me.hands.at_mouth = [was, (was + by).clamp(0.0, 1.0)];
     }
 
     #[cfg(test)]
     pub(crate) fn use_hands(&mut self, input: &Input) {
-        self.use_hands_as(input, &Did::default(), Motion::of(&self.player), 0);
+        self.use_hands_as(input, &Did::default(), Motion::of(&self.entities.me.player), 0);
     }
 
     /// What the player's hands do in a step. Their client may have said some of it, which they did from there. What they saw
     /// then was so many ticks ago.
     pub(crate) fn use_hands_as(&mut self, input: &Input, did: &Did, from: Motion, ago: u32) {
         self.eat(input);
-        self.hands.swing = go_on(self.hands.swing);
+        self.entities.me.hands.swing = go_on(self.entities.me.hands.swing);
         // Both are busy.
-        if self.player.is_on_face() {
-            (self.hands.arm.dig_held, self.hands.use_held) = (input.dig, input.use_held);
-            self.hands.stop_digging();
-            self.hands.needs = None;
-            self.hands.arm.keep_swinging(false);
-            self.hands.arm.guard.put_down(input.use_held);
+        if self.entities.me.player.is_on_face() {
+            (self.entities.me.hands.arm.dig_held, self.entities.me.hands.use_held) = (input.dig, input.use_held);
+            self.entities.me.hands.stop_digging();
+            self.entities.me.hands.needs = None;
+            self.entities.me.hands.arm.keep_swinging(false);
+            self.entities.me.hands.arm.guard.put_down(input.use_held);
             return;
         }
         // Or it would keep them from hitting with what they hold by now.
-        if self.inventory.held() != Some(Item::FishingRod) {
+        if self.entities.me.inventory.held() != Some(Item::FishingRod) {
             self.take_in_line();
         }
         // Any click pulls out a fishing line, and does nothing else.
-        if self.line.is_some() {
-            let pressed = (input.dig && !self.hands.arm.dig_held) || (input.use_held && !self.hands.use_held);
-            (self.hands.arm.dig_held, self.hands.use_held) = (input.dig, input.use_held);
-            self.hands.stop_digging();
-            self.hands.needs = None;
-            self.hands.arm.keep_swinging(false);
-            self.hands.arm.guard.put_down(input.use_held);
+        if self.entities.me.line.is_some() {
+            let pressed = (input.dig && !self.entities.me.hands.arm.dig_held)
+                || (input.use_held && !self.entities.me.hands.use_held);
+            (self.entities.me.hands.arm.dig_held, self.entities.me.hands.use_held) = (input.dig, input.use_held);
+            self.entities.me.hands.stop_digging();
+            self.entities.me.hands.needs = None;
+            self.entities.me.hands.arm.keep_swinging(false);
+            self.entities.me.hands.arm.guard.put_down(input.use_held);
             if pressed {
                 self.pull_line();
             }
             return;
         }
         let target = self.target();
-        self.hands.until_dig_sound -= TICK;
-        let Moved { aims, digs: dig, victim, blow } = self.move_arm(input, self.told_uses.then_some(did.guards));
-        self.hands.lifted &= input.dig;
+        self.entities.me.hands.until_dig_sound -= TICK;
+        let Moved { aims, digs: dig, victim, blow } =
+            self.move_arm(input, self.entities.me.told_uses.then_some(did.guards));
+        self.entities.me.hands.lifted &= input.dig;
         // What the player's client says goes, as that's what they saw.
-        if !self.told_uses {
+        if !self.entities.me.told_uses {
             blow.iter().for_each(|blow| self.deal(blow, 0));
         } else if let Some(blow) = &did.blow {
             self.deal_told(blow, from, ago);
         }
-        self.hands.needs = None;
+        self.entities.me.hands.needs = None;
         let digs = dig && !aims;
         match target {
-            _ if victim.is_some() || self.hands.lifted => self.hands.stop_digging(),
+            _ if victim.is_some() || self.entities.me.hands.lifted => self.entities.me.hands.stop_digging(),
             _ if let Some(i) = self.carcass_in_reach().filter(|_| digs) => {
-                self.hands.stop_digging();
-                let slices = self.hands.until_dig_sound <= 0.0;
+                self.entities.me.hands.stop_digging();
+                let slices = self.entities.me.hands.until_dig_sound <= 0.0;
                 if slices {
-                    self.hands.until_dig_sound = DIG_SOUND;
+                    self.entities.me.hands.until_dig_sound = DIG_SOUND;
                 }
                 self.cut_up(i, slices);
             }
             _ if let Some((i, part)) = self.sled_in_reach().filter(|_| digs) => {
-                if self.hands.gets_off(self.unloading_time(i, part)) {
-                    self.hands.lifted = self.unload(i, part);
+                let takes = self.unloading_time(i, part);
+                if self.entities.me.hands.gets_off(takes) {
+                    self.entities.me.hands.lifted = self.unload(i, part);
                 }
             }
             _ if let Some((i, part)) = self.boat_to_dig(self.target_block(), REACH).filter(|_| digs) => {
-                if self.hands.gets_off(self.dismantling_time(i, part)) {
-                    self.hands.lifted = self.dismantle(i, part);
+                let takes = self.dismantling_time(i, part);
+                if self.entities.me.hands.gets_off(takes) {
+                    self.entities.me.hands.lifted = self.dismantle(i, part);
                 }
             }
             Some(Target { pos, .. }) if dig && self.sticks_out(pos) => {
-                self.hands.stop_digging();
+                self.entities.me.hands.stop_digging();
                 self.pick_up(pos);
             }
             Some(Target { pos, .. }) if digs => {
-                let is_told = self.told_uses && self.is_dug_ahead(pos);
+                let is_told = self.entities.me.told_uses && self.is_dug_ahead(pos);
                 let since = self.noises.len();
                 if self.dig(pos) && !is_told {
                     self.finish_digging(pos);
                 }
                 self.are_foretold(since, is_told);
             }
-            _ => self.hands.stop_digging(),
+            _ => self.entities.me.hands.stop_digging(),
         }
         if let Some(pos) = did.dug {
             self.dig_as_told(pos, from);
         }
 
         if input.use_held {
-            self.hands.needs = self.lacks_fuel(target).or(self.hands.needs);
+            self.entities.me.hands.needs = self.lacks_fuel(target).or(self.entities.me.hands.needs);
         }
-        let pressed = input.use_held && !self.hands.use_held;
-        self.hands.use_held = input.use_held;
-        self.hands.pressed_to_eat &= input.use_held && !pressed;
-        self.hands.picking &= input.use_held && !pressed;
-        self.hands.feeding &= input.use_held && !pressed;
-        self.hands.until_next_use -= TICK;
+        let pressed = input.use_held && !self.entities.me.hands.use_held;
+        self.entities.me.hands.use_held = input.use_held;
+        self.entities.me.hands.pressed_to_eat &= input.use_held && !pressed;
+        self.entities.me.hands.picking &= input.use_held && !pressed;
+        self.entities.me.hands.feeding &= input.use_held && !pressed;
+        self.entities.me.hands.until_next_use -= TICK;
         if did.used.is_some_and(|used| self.use_as_told(used, from)) {
-            self.hands.until_next_use = PLACE_INTERVAL;
+            self.entities.me.hands.until_next_use = PLACE_INTERVAL;
             return;
         }
-        let again = input.use_held && self.hands.until_next_use <= 0.0 && !self.hands.pressed_to_eat;
-        if (pressed || again) && !self.hands.arm.guard.holds() {
-            self.hands.until_next_use = PLACE_INTERVAL;
+        let again =
+            input.use_held && self.entities.me.hands.until_next_use <= 0.0 && !self.entities.me.hands.pressed_to_eat;
+        if (pressed || again) && !self.entities.me.hands.arm.guard.holds() {
+            self.entities.me.hands.until_next_use = PLACE_INTERVAL;
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
         }
@@ -648,32 +652,33 @@ impl Sim {
     /// Do something as if the player stood there and looked that way: their yaw and pitch. Then they're back, unless that moved
     /// them.
     pub(crate) fn standing<T>(&mut self, from: Motion, way: (f32, f32), what: impl FnOnce(&mut Self) -> T) -> T {
-        let (now, yaw, pitch) = (Motion::of(&self.player), self.player.yaw, self.player.pitch);
-        from.give(&mut self.player);
-        (self.player.yaw, self.player.pitch) = way;
+        let (now, yaw, pitch) =
+            (Motion::of(&self.entities.me.player), self.entities.me.player.yaw, self.entities.me.player.pitch);
+        from.give(&mut self.entities.me.player);
+        (self.entities.me.player.yaw, self.entities.me.player.pitch) = way;
         let done = what(self);
-        if Motion::of(&self.player) == from {
-            now.give(&mut self.player);
+        if Motion::of(&self.entities.me.player) == from {
+            now.give(&mut self.entities.me.player);
         }
-        if (self.player.yaw, self.player.pitch) == way {
-            (self.player.yaw, self.player.pitch) = (yaw, pitch);
+        if (self.entities.me.player.yaw, self.entities.me.player.pitch) == way {
+            (self.entities.me.player.yaw, self.entities.me.player.pitch) = (yaw, pitch);
         }
         done
     }
 
     /// The player's client makes the noises since there were this many of them by itself.
     fn are_foretold(&mut self, since: usize, is_told: bool) {
-        let id = is_told.then_some(self.id);
+        let id = is_told.then_some(self.entities.me.id);
         self.noises[since..].iter_mut().for_each(|noise| noise.foretold = noise.foretold.or(id));
     }
 
     /// The player dug that out, as their client says.
     fn dig_as_told(&mut self, pos: IVec3, from: Motion) {
-        let time = self.world.outermost(pos).map(|dug| time_with(dug, self.inventory.held()).0);
-        let way = (self.player.yaw, self.player.pitch);
-        let may = reaches(self.standing(from, way, |sim| sim.player.eye(1.0)), pos)
+        let time = self.world.outermost(pos).map(|dug| time_with(dug, self.entities.me.inventory.held()).0);
+        let way = (self.entities.me.player.yaw, self.entities.me.player.pitch);
+        let may = reaches(self.standing(from, way, |sim| sim.entities.me.player.eye(1.0)), pos)
             && self.is_dug_ahead(pos)
-            && time.is_some_and(|time| self.hands.limits.allow(Doing::Dig, time));
+            && time.is_some_and(|time| self.entities.me.hands.limits.allow(Doing::Dig, time));
         if may {
             let since = self.noises.len();
             self.finish_digging(pos);
@@ -692,17 +697,17 @@ impl Sim {
             if !is_told {
                 return false;
             }
-            let eye = sim.player.eye(1.0);
+            let eye = sim.entities.me.player.eye(1.0);
             let takes = if used.pressed { 2.0 * TICK } else { PLACE_INTERVAL };
             if reaches(eye, used.target.pos)
                 && reaches(eye, used.target.front)
-                && sim.hands.limits.allow(Doing::Click, takes)
+                && sim.entities.me.hands.limits.allow(Doing::Click, takes)
             {
                 let since = sim.noises.len();
                 let is_silent = sim.floats_up(&used);
-                sim.told_uses = false;
+                sim.entities.me.told_uses = false;
                 sim.use_held(Some(used.target), used.pressed);
-                sim.told_uses = true;
+                sim.entities.me.told_uses = true;
                 sim.are_foretold(since, !is_silent);
             }
             true
@@ -728,29 +733,29 @@ impl Sim {
         }
         button.until_next = PLACE_INTERVAL;
         // A click that wakes them does nothing else.
-        button.is_taken |= self.sleep.is_some() || !self.is_up();
+        button.is_taken |= self.entities.me.sleep.is_some() || !self.is_up();
         let target = self.target();
         let click = self.click(target, pressed).filter(|_| !button.is_taken);
         let places = matches!(click, Some(Click::Place(..)));
         button.is_taken |= pressed && !places && self.can_use_something();
         click.filter(|click| places || (pressed && click.is_done_ahead()))?;
-        Some(Use { target: target?, pressed, yaw: self.player.yaw, pitch: self.player.pitch })
+        Some(Use { target: target?, pressed, yaw: self.entities.me.player.yaw, pitch: self.entities.me.player.pitch })
     }
 
     /// For a client, after each step: whether the player is through with digging something out now, and where. The rest of what
     /// that button does is for the server.
     pub(crate) fn digs_now(&mut self, moved: Option<&Moved>) -> Option<IVec3> {
-        self.hands.until_dig_sound -= TICK;
-        self.hands.digs_there = false;
+        self.entities.me.hands.until_dig_sound -= TICK;
+        self.entities.me.hands.digs_there = false;
         let digs = moved.is_some_and(|moved| moved.digs && !moved.aims && moved.victim.is_none());
-        if !digs || self.hands.lifted {
-            self.hands.stop_digging();
+        if !digs || self.entities.me.hands.lifted {
+            self.entities.me.hands.stop_digging();
             return None;
         }
         let is_other = self.carcass_in_reach().is_some() || self.sled_in_reach().is_some();
         let target = self.target().filter(|t| !is_other && !self.sticks_out(t.pos) && self.is_dug_ahead(t.pos));
         let Some(Target { pos, .. }) = target else {
-            self.hands.digs_there = true;
+            self.entities.me.hands.digs_there = true;
             return None;
         };
         self.dig(pos).then_some(pos)
@@ -777,7 +782,7 @@ impl Sim {
     /// Whether the button would do something, even without anything in hand.
     fn can_use_something(&self) -> bool {
         self.target().is_some()
-            || self.line.is_some()
+            || self.entities.me.line.is_some()
             || self.animal_in_reach().is_some()
             || self.sled_in_reach().is_some()
             || self.boat_in_reach().is_some()
@@ -806,7 +811,9 @@ impl Sim {
     /// that's in reach, if it's out and there's nothing in hand to light it with.
     fn lacks_fuel(&self, target: Option<Target>) -> Option<Item> {
         let holds = |burns: fn(Item) -> bool| {
-            self.hand_slots().into_iter().any(|slot| self.inventory.slots()[slot].is_some_and(|(item, _)| burns(item)))
+            self.hand_slots()
+                .into_iter()
+                .any(|slot| self.entities.me.inventory.slots()[slot].is_some_and(|(item, _)| burns(item)))
         };
         let engine = target.and_then(|t| self.engine_at(t.pos)).and_then(|(at, _)| self.engines.get(&at));
         let motor = self.sled_in_reach().and_then(|(i, part)| self.sleds[i].motor.filter(|_| part == SledPart::Motor));
@@ -828,18 +835,18 @@ impl Sim {
     /// Whether there's a single rock or stick here, and another in hand to put there, rather than picking it up.
     fn adds_to(&self, pos: IVec3) -> bool {
         let lone = self.world.at(pos).and_then(Block::lone);
-        lone.is_some() && self.inventory.held() == lone && self.sticks_out(pos)
+        lone.is_some() && self.entities.me.inventory.held() == lone && self.sticks_out(pos)
     }
 
     /// Take rocks or sticks off the ground, unless there's no room for them.
     fn pick_up(&mut self, pos: IVec3) {
         let Some(block) = self.world.at(pos) else { return };
-        if !drops(block, pos, self.ticks).iter().all(|&(item, _)| self.inventory.has_room_for(item)) {
+        if !drops(block, pos, self.ticks).iter().all(|&(item, _)| self.entities.me.inventory.has_room_for(item)) {
             return;
         }
         self.block_noise(Sound::PickUp, block, pos);
         for (item, batch) in self.gather(pos, block) {
-            self.inventory.add_food(item, batch);
+            self.entities.me.inventory.add_food(item, batch);
         }
     }
 
@@ -847,27 +854,27 @@ impl Sim {
     fn dig(&mut self, pos: IVec3) -> bool {
         // What's buried has to be dug out first.
         let Some(dug) = self.world.outermost(pos) else { return false };
-        let (time, helps) = time_with(dug, self.inventory.held());
-        let with = self.inventory.held().filter(|_| helps);
+        let (time, helps) = time_with(dug, self.entities.me.inventory.held());
+        let with = self.entities.me.inventory.held().filter(|_| helps);
         // Changing tools starts over, or else the last blow with another would save the wear.
-        if !self.hands.digging.is_some_and(|p| same(p, pos)) || self.hands.with != with {
-            (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
-            self.hands.with = with;
+        if !self.entities.me.hands.digging.is_some_and(|p| same(p, pos)) || self.entities.me.hands.with != with {
+            (self.entities.me.hands.digging, self.entities.me.hands.progress) = (Some(pos), 0.0);
+            self.entities.me.hands.with = with;
         }
         let stays = self.is_molten(pos);
         let time = if stays { f32::INFINITY } else { time };
         if time.is_infinite() && !stays {
-            self.hands.needs = dig_time(dug).1.and_then(|t| t.0.of_stone());
+            self.entities.me.hands.needs = dig_time(dug).1.and_then(|t| t.0.of_stone());
         }
         // What's about to break, or does at once, only breaks.
-        let left = time * (1.0 - self.hands.progress);
-        if left > BREAK_SOUND + TICK && self.hands.until_dig_sound <= 0.0 {
-            self.hands.until_dig_sound = DIG_SOUND;
+        let left = time * (1.0 - self.entities.me.hands.progress);
+        if left > BREAK_SOUND + TICK && self.entities.me.hands.until_dig_sound <= 0.0 {
+            self.entities.me.hands.until_dig_sound = DIG_SOUND;
             self.block_noise(Sound::Dig, dug, pos);
         }
         // It stays there until the player's client says that it's done.
-        self.hands.progress = (self.hands.progress + TICK / time).min(1.0);
-        self.hands.progress >= 1.0
+        self.entities.me.hands.progress = (self.entities.me.hands.progress + TICK / time).min(1.0);
+        self.entities.me.hands.progress >= 1.0
     }
 
     /// Whether something can't be dug out yet: metal doesn't come out of a cast before it has set.
@@ -877,12 +884,12 @@ impl Sim {
 
     /// Be through with digging what's in a cell.
     fn finish_digging(&mut self, pos: IVec3) {
-        self.hands.stop_digging();
+        self.entities.me.hands.stop_digging();
         let Some(dug) = self.world.outermost(pos) else { return };
         if self.is_molten(pos) {
             return;
         }
-        let tool = self.inventory.held().filter(|&held| time_with(dug, Some(held)).1 && wears_tools(dug));
+        let tool = self.entities.me.inventory.held().filter(|&held| time_with(dug, Some(held)).1 && wears_tools(dug));
         self.sound_broken(dug, pos);
         self.count_dug(dug, pos);
         self.dig_out(pos);
@@ -895,20 +902,20 @@ impl Sim {
     pub(crate) fn count_dug(&mut self, dug: Block, pos: IVec3) {
         let dug = self.engine_at(pos).map_or(dug, |(_, size)| size.block());
         if dug.once_picked().is_none() {
-            self.stats.add_of(Stat::Dug, dug.counted_as().name(), 1.0);
+            self.entities.me.stats.add_of(Stat::Dug, dug.counted_as().name(), 1.0);
         }
         // Not if it was only snow on it.
         if self.world.buried(pos) == 0
             && let Some(stored) = self.crates.get(&pos)
         {
-            self.stats.add_of(Stat::Smelted, stored.item.name(), stored.smelted.into());
+            self.entities.me.stats.add_of(Stat::Smelted, stored.item.name(), stored.smelted.into());
         }
     }
 
     /// Unless it would be a rattle, as when shoveling layers of snow.
     fn sound_broken(&mut self, block: Block, pos: IVec3) {
-        if self.hands.until_dig_sound <= DIG_SOUND - BREAK_SOUND {
-            self.hands.until_dig_sound = DIG_SOUND;
+        if self.entities.me.hands.until_dig_sound <= DIG_SOUND - BREAK_SOUND {
+            self.entities.me.hands.until_dig_sound = DIG_SOUND;
             self.block_noise(Sound::Break, block, pos);
         }
     }
@@ -1019,10 +1026,10 @@ impl Sim {
     /// The first of these that there is comes first.
     fn click(&self, target: Option<Target>, pressed: bool) -> Option<Click> {
         // Any click only pulls that out, and only holds on to a face. See `use_hands`.
-        if self.is_fishing() || self.player.is_on_face() {
+        if self.is_fishing() || self.entities.me.player.is_on_face() {
             return None;
         }
-        if self.hands.arm.guard.holds() && !pressed {
+        if self.entities.me.hands.arm.guard.holds() && !pressed {
             return Some(Click::Guard);
         }
         self.click_on_animal()
@@ -1030,20 +1037,20 @@ impl Sim {
             .or_else(|| self.sled_in_reach().map(|(i, part)| Click::UseSled(i, part)))
             .or_else(|| self.boat_in_reach().map(|(i, part)| Click::UseBoat(i, part)))
             // Before what's seen through the water.
-            .or_else(|| self.click_at_water(self.inventory.held()?))
+            .or_else(|| self.click_at_water(self.entities.me.inventory.held()?))
             .or_else(|| self.click_on_block(target?.pos, pressed))
             .or_else(|| self.eats_from_other_hand().map(Click::Eat))
             .or_else(|| self.click_with_held(target, pressed))
             // What's in the other hand is used if what's in this one is of no use by itself, as most tools are.
             .or_else(|| self.click_to_peel(target, pressed))
-            .or_else(|| self.click_with(self.inventory.off_hand()?, target, pressed))
+            .or_else(|| self.click_with(self.entities.me.inventory.off_hand()?, target, pressed))
     }
 
     /// What's eaten out of the other hand, though there's something to eat in this one, as only that is of use now: a potion for
     /// someone who's hurt but full, or food for someone who's hungry but well.
     fn eats_from_other_hand(&self) -> Option<Item> {
-        let (held, other) = (self.inventory.held()?, self.inventory.off_hand()?);
-        let of_use = |item: Item| self.vitals.have_use_for(self.player.health, item);
+        let (held, other) = (self.entities.me.inventory.held()?, self.entities.me.inventory.off_hand()?);
+        let of_use = |item: Item| self.entities.me.vitals.have_use_for(self.entities.me.player.health, item);
         (held.is_eaten() && !of_use(held) && other.is_eaten() && of_use(other)).then_some(other)
     }
 
@@ -1065,13 +1072,14 @@ impl Sim {
         let block = self.world.at(pos)?;
         // What's buried has to be dug out first.
         let in_sight = self.world.buried(pos) < 8;
-        let held = self.inventory.held();
+        let held = self.entities.me.inventory.held();
         let covers = held == Some(Item::Block(Block::Snow1));
         // An axle or a wheel is put against bellows, rather than pumping them.
         let turns = matches!(held, Some(Item::Block(held)) if held.turner().is_some());
-        let tends =
-            |slot: usize| Some(Click::Tend(slot, pos, block, block.tended_with(self.inventory.slots()[slot]?.0)?));
-        let picks = (pressed || self.hands.picking) && in_sight && !self.adds_to(pos);
+        let tends = |slot: usize| {
+            Some(Click::Tend(slot, pos, block, block.tended_with(self.entities.me.inventory.slots()[slot]?.0)?))
+        };
+        let picks = (pressed || self.entities.me.hands.picking) && in_sight && !self.adds_to(pos);
         Some(match block {
             _ if let Some(to) = block.toggled().filter(|_| in_sight) => Click::Toggle(pos, block, to),
             Block::Bellows if !turns => Click::Pump(pos),
@@ -1099,7 +1107,7 @@ impl Sim {
 
     /// What the button does with what's in the main hand by itself.
     fn click_with_held(&self, target: Option<Target>, pressed: bool) -> Option<Click> {
-        match self.inventory.held()? {
+        match self.entities.me.inventory.held()? {
             Item::FishingRod => Some(Click::Cast),
             held => self.click_with(held, target, pressed),
         }
@@ -1133,7 +1141,7 @@ impl Sim {
             _ => {
                 let (block, target) = (item.places()?, target?);
                 // Or else it would be planted again right after it's pulled up. Nor is it a row of torches.
-                let is_new = self.hands.picking || self.hands.roasted == Some(item);
+                let is_new = self.entities.me.hands.picking || self.entities.me.hands.roasted == Some(item);
                 let goes_on = !(block.is_put_singly() || block.torch().is_some() || is_new);
                 if pressed || goes_on { Click::Place(block, target) } else { Click::Wait }
             }
@@ -1143,7 +1151,7 @@ impl Sim {
     /// Whether the button peels a birch, or did since it was pressed.
     fn click_to_peel(&self, target: Option<Target>, pressed: bool) -> Option<Click> {
         if !pressed {
-            return self.hands.peeled.then_some(Click::Wait);
+            return self.entities.me.hands.peeled.then_some(Click::Wait);
         }
         target.filter(|t| self.world.bark_at(t.pos).is_some()).map(|t| Click::Peel(t.pos))
     }
@@ -1152,8 +1160,8 @@ impl Sim {
     fn use_held(&mut self, target: Option<Target>, pressed: bool) {
         let click = self.click(target, pressed);
         if pressed {
-            self.hands.peeled = matches!(click, Some(Click::Peel(_)));
-            self.hands.roasted = None;
+            self.entities.me.hands.peeled = matches!(click, Some(Click::Peel(_)));
+            self.entities.me.hands.roasted = None;
         }
         let Some(click) = click else { return };
         match click {
@@ -1163,35 +1171,39 @@ impl Sim {
             Click::UseBoat(i, part) => self.use_boat(i, part, pressed),
             Click::MakeDough => self.make_dough(None),
             Click::FillPot => {
-                if self.inventory.take(Item::Block(Block::Pot), 1) {
-                    self.inventory.add(Item::Block(Block::PotOfWater), 1);
-                    self.make_noise(Sound::Place(Material::Water), self.player.eye(1.0));
+                if self.entities.me.inventory.take(Item::Block(Block::Pot), 1) {
+                    self.entities.me.inventory.add(Item::Block(Block::PotOfWater), 1);
+                    self.make_noise(Sound::Place(Material::Water), self.entities.me.player.eye(1.0));
                 }
             }
             Click::Pump(pos) => self.pump(pos),
             Click::UseStored(pos, block) => self.use_stored(Holder::Block(pos), block, pos, pressed),
             Click::Tend(slot, pos, block, how) => self.tend(slot, pos, block, how, pressed),
             Click::PickUp(pos) => {
-                self.hands.picking = true;
+                self.entities.me.hands.picking = true;
                 self.pick_up(pos);
             }
             Click::Pick(pos, block) => {
-                self.hands.picking = true;
+                self.entities.me.hands.picking = true;
                 self.block_noise(Sound::Break, block, pos);
                 // Picked by hand, so that's where it goes.
                 for (item, batch) in self.gather(pos, block) {
-                    self.inventory.add_food(item, batch);
+                    self.entities.me.inventory.add_food(item, batch);
                 }
             }
             Click::Salt => {
-                if self.inventory.salt_food() {
-                    self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());
+                if self.entities.me.inventory.salt_food() {
+                    self.block_noise(
+                        Sound::Place,
+                        Block::RockSalt,
+                        self.entities.me.player.eye(1.0).floor().as_ivec3(),
+                    );
                 }
             }
             Click::Till(hoe, pos) => {
                 if let Some((ground, is_frozen)) = self.to_till(pos) {
-                    self.hands.swing = Some(0.0);
-                    self.hands.until_next_use = PLACE_INTERVAL / hoe.speed();
+                    self.entities.me.hands.swing = Some(0.0);
+                    self.entities.me.hands.until_next_use = PLACE_INTERVAL / hoe.speed();
                     if is_frozen {
                         // It's as hard as rock.
                         self.block_noise(Sound::Dig, Block::Stone, ground);
@@ -1204,19 +1216,19 @@ impl Sim {
             }
             Click::Sow(seed, pos, sown) => {
                 if self.sow(pos, sown) {
-                    self.inventory.take(seed, 1);
+                    self.entities.me.inventory.take(seed, 1);
                     self.block_noise(Sound::Place, Block::Soil, pos);
                 }
             }
             Click::Fertilize(pos) => {
                 if self.fertilize(pos) {
-                    self.inventory.take(Item::Bone, 1);
+                    self.entities.me.inventory.take(Item::Bone, 1);
                     self.block_noise(Sound::Place, Block::Soil, pos);
                 }
             }
             Click::Place(block, target) => {
                 // Or else the player's client says when, and where.
-                if !self.told_uses {
+                if !self.entities.me.told_uses {
                     self.place(block, target);
                 }
             }
@@ -1224,13 +1236,13 @@ impl Sim {
             _ if !pressed => {}
             Click::Toggle(pos, block, to) => {
                 // The same goes for that.
-                if !self.told_uses {
+                if !self.entities.me.told_uses {
                     self.toggle(pos, block, to);
                 }
             }
             Click::OpenChest(pos, block) => {
                 self.unseal(pos);
-                self.open_chest = Some(OpenChest::At(pos));
+                self.entities.me.open_chest = Some(OpenChest::At(pos));
                 self.block_noise(Sound::Place, block, pos);
             }
             Click::UseTable(pos) => self.use_table(pos),
@@ -1242,8 +1254,8 @@ impl Sim {
                 self.block_noise(Sound::PickUp, block, pos);
                 let egg = self.egg_in(pos, block).unwrap_or(Item::Egg(EggOf::Goose));
                 let (eggs, feathers) = self.take_eggs(pos);
-                self.inventory.add(egg, eggs);
-                self.inventory.add(Item::Feather, feathers);
+                self.entities.me.inventory.add(egg, eggs);
+                self.entities.me.inventory.add(Item::Feather, feathers);
             }
             Click::TakeComb(pos, block) => {
                 // The hive stays.
@@ -1254,30 +1266,31 @@ impl Sim {
                 if combs > 0 {
                     self.block_noise(Sound::PickUp, block, pos);
                     for (item, count) in out_of_combs(combs) {
-                        self.inventory.add(item, count);
+                        self.entities.me.inventory.add(item, count);
                     }
                 }
             }
             Click::Cast => self.cast(),
             Click::Eat(item) => {
                 // It takes a click, as it may only just have been roasted or picked.
-                if self.vitals.have_use_for(self.player.health, item) {
-                    self.hands.eating = Some((item, 0.0));
-                    self.hands.pressed_to_eat = true;
-                    self.hands.eats_from_off_hand = self.inventory.held() != Some(item);
+                if self.entities.me.vitals.have_use_for(self.entities.me.player.health, item) {
+                    self.entities.me.hands.eating = Some((item, 0.0));
+                    self.entities.me.hands.pressed_to_eat = true;
+                    self.entities.me.hands.eats_from_off_hand = self.entities.me.inventory.held() != Some(item);
                 }
             }
             Click::ThrowAway(item) => {
-                self.inventory.take(item, self.inventory.count(item));
+                let all = self.entities.me.inventory.count(item);
+                self.entities.me.inventory.take(item, all);
             }
             Click::PutOn(item) => {
-                self.inventory.put_on(item);
+                self.entities.me.inventory.put_on(item);
             }
             Click::PlaceSled(target, kind) => self.place_sled(target, kind),
             Click::LayKeel(target) => self.lay_keel(target),
             Click::Peel(pos) => {
                 self.peel(pos);
-                self.hands.swing = Some(0.0);
+                self.entities.me.hands.swing = Some(0.0);
             }
             // The arm does that: see `move_shield`.
             Click::Guard | Click::Wait => {}
@@ -1287,7 +1300,7 @@ impl Sim {
     /// Whether water is in reach, in front of anything else.
     fn looks_at_water(&self) -> bool {
         let is_water = |t: Target| {
-            let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
+            let (eye, dir) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
             self.world.at(t.pos).is_some_and(|block| self.is_water_hit(t.pos, block, eye, dir, REACH))
         };
         self.look(REACH, true).is_some_and(is_water)
@@ -1295,30 +1308,30 @@ impl Sim {
 
     /// Make dough of flour and water: of snow that's melted, if that's given.
     fn make_dough(&mut self, snow: Option<Item>) {
-        let has_snow = snow.is_none_or(|snow| self.inventory.count(snow) > 0);
-        if has_snow && self.inventory.take(Item::Flour, FLOUR_PER_DOUGH) {
+        let has_snow = snow.is_none_or(|snow| self.entities.me.inventory.count(snow) > 0);
+        if has_snow && self.entities.me.inventory.take(Item::Flour, FLOUR_PER_DOUGH) {
             if let Some(snow) = snow {
-                self.inventory.take(snow, 1);
+                self.entities.me.inventory.take(snow, 1);
             }
-            self.inventory.add(Item::Dough, 1);
-            self.make_noise(Sound::Place(Material::Water), self.player.eye(1.0));
+            self.entities.me.inventory.add(Item::Dough, 1);
+            self.make_noise(Sound::Place(Material::Water), self.entities.me.player.eye(1.0));
         }
     }
 
     /// Do this with what's in a slot, and the block that's looked at.
     fn tend(&mut self, slot: usize, pos: IVec3, block: Block, how: Tending, pressed: bool) {
-        let Some((item, _)) = self.inventory.slots()[slot] else { return };
+        let Some((item, _)) = self.entities.me.inventory.slots()[slot] else { return };
         match how {
-            Tending::Roast(_) if self.hands.roasted == Some(item) => {}
+            Tending::Roast(_) if self.entities.me.hands.roasted == Some(item) => {}
             Tending::Roast(roast) => {
-                self.inventory.roast(item, roast);
-                self.hands.roasted = Some(roast);
+                self.entities.me.inventory.roast(item, roast);
+                self.entities.me.hands.roasted = Some(roast);
             }
             Tending::Grind => {
-                if self.world.mill_is_clear(pos) && self.inventory.take(item, 1) {
-                    self.inventory.add(Item::Flour, 1);
-                    self.hands.until_next_use = GRIND_INTERVAL;
-                    self.hands.swing = Some(0.0);
+                if self.world.mill_is_clear(pos) && self.entities.me.inventory.take(item, 1) {
+                    self.entities.me.inventory.add(Item::Flour, 1);
+                    self.entities.me.hands.until_next_use = GRIND_INTERVAL;
+                    self.entities.me.hands.swing = Some(0.0);
                     self.block_noise(Sound::Dig, block, pos);
                 }
             }
@@ -1331,14 +1344,14 @@ impl Sim {
             Tending::MakeDough => self.make_dough(Some(Item::Block(Block::Snow1))),
             _ if !pressed => {}
             Tending::FillPot => {
-                if self.inventory.take(item, 1) {
+                if self.entities.me.inventory.take(item, 1) {
                     self.world.set(pos, Block::PotOfWater);
                     self.block_noise(Sound::Place, Block::Snow1, pos);
                 }
             }
             Tending::Fuel(fuel) => {
                 let left = self.fires.get(&pos).map_or(0.0, |left| left.max(0.0));
-                if left + fuel <= MAX_FUEL && self.inventory.take(item, 1) {
+                if left + fuel <= MAX_FUEL && self.entities.me.inventory.take(item, 1) {
                     self.fires.insert(pos, left + fuel);
                     let block = Block::of_fire(left + fuel);
                     self.world.set(pos, block);
@@ -1347,7 +1360,8 @@ impl Sim {
             }
             Tending::Light | Tending::LightBlock => {
                 let in_hand = how == Tending::Light;
-                let is_lit = if in_hand { self.inventory.light_torch(slot) } else { self.set_lit(pos, true) };
+                let is_lit =
+                    if in_hand { self.entities.me.inventory.light_torch(slot) } else { self.set_lit(pos, true) };
                 if is_lit {
                     self.block_noise(Sound::Place, Block::Torch, pos);
                 }
@@ -1358,16 +1372,16 @@ impl Sim {
     /// Put what's in hand in a crate or on a rack, or else take some: more as long as the button is held.
     pub(crate) fn use_stored(&mut self, holder: Holder, block: Block, p: IVec3, pressed: bool) {
         if pressed {
-            self.hands.taking_from = None;
+            self.entities.me.hands.taking_from = None;
             if self.store(holder) {
                 return self.block_noise(Sound::Place, block, p);
             }
             // What's taken may end up in hand, and shouldn't go back in.
-            self.hands.taking_from = Some(holder);
-            self.hands.until_next_use = TAKE_MORE;
+            self.entities.me.hands.taking_from = Some(holder);
+            self.entities.me.hands.until_next_use = TAKE_MORE;
         }
         let part = if pressed { 0 } else { self.count_in(holder) / ARMFUL };
-        if self.hands.taking_from == Some(holder) && self.take_stored(holder, HANDFUL.max(part)) {
+        if self.entities.me.hands.taking_from == Some(holder) && self.take_stored(holder, HANDFUL.max(part)) {
             self.block_noise(Sound::Place, block, p);
         }
     }
@@ -1393,11 +1407,11 @@ impl Sim {
     /// Place a block that's in hand, if there's room.
     pub(crate) fn place(&mut self, block: Block, target: Target) {
         let way = self.engine_way(self.place_at(target));
-        let had = self.inventory.count(block.placed_from());
+        let had = self.entities.me.inventory.count(block.placed_from());
         let Some((pos, placed)) = self.put(block, target) else { return };
         // Of ice, that's as much as there was room for.
-        let count = had.saturating_sub(self.inventory.count(block.placed_from()));
-        self.stats.add_of(Stat::Placed, block.counted_as().name(), count.into());
+        let count = had.saturating_sub(self.entities.me.inventory.count(block.placed_from()));
+        self.entities.me.stats.add_of(Stat::Placed, block.counted_as().name(), count.into());
         if block.engine().is_some() {
             self.engines.insert(pos, Engine::new(way, 0.0));
         }
@@ -1420,7 +1434,7 @@ impl Sim {
         }
         let blocks = self.placed(block, target);
         let first = *blocks.first()?;
-        if !self.inventory.take(block.placed_from(), 1) {
+        if !self.entities.me.inventory.take(block.placed_from(), 1) {
             return None;
         }
         for (p, block) in blocks {
@@ -1433,7 +1447,7 @@ impl Sim {
     /// Where ice would be put, and the block there would be: as much as there's room for, or as there is. In water, it
     /// floats up from there.
     fn placed_ice(&self, target: Target) -> Option<(IVec3, Block)> {
-        let has = self.inventory.count(ICE).min(8) as u8;
+        let has = self.entities.me.inventory.count(ICE).min(8) as u8;
         let Target { pos, front } = self.place_at(target);
         let layers = |p: IVec3| self.world.at(p).filter(|b| b.is_low_ice()).and_then(Block::ice_layers);
         if let Some((p, lying)) = [pos, front].into_iter().find_map(|p| Some((p, layers(p)?))) {
@@ -1453,7 +1467,7 @@ impl Sim {
         let before = self.world.at(p).unwrap_or_default();
         let layers = block.ice_layers().unwrap_or(0);
         let added = layers - before.ice_layers().unwrap_or(0);
-        if added == 0 || !self.inventory.take(ICE, added.into()) {
+        if added == 0 || !self.entities.me.inventory.take(ICE, added.into()) {
             return None;
         }
         if before.is_water() {
@@ -1517,16 +1531,16 @@ impl Sim {
         // Logs point away from what they're placed against, and stand on what they replace.
         let block = match block {
             // They go up away from the player.
-            _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
+            _ if block.is_stairs() => block.put_as(Stairs { way: self.entities.me.player.way(), upside_down: top }),
             // It faces the player.
-            _ if block.is_chair() || block.forge_door().is_some() => block.put_to(self.player.way()),
+            _ if block.is_chair() || block.forge_door().is_some() => block.put_to(self.entities.me.player.way()),
             // Against the wall that's looked at, or else across from the player.
             _ if block.trapdoor().is_some() || block.shelf().is_some() => {
                 let on = target.pos - target.front;
-                let on = if replaces || on.y != 0 || on == IVec3::ZERO { self.player.way() } else { on };
+                let on = if replaces || on.y != 0 || on == IVec3::ZERO { self.entities.me.player.way() } else { on };
                 block.put_to(on)
             }
-            _ if block.rails().is_some() => block.rails_along(self.player.way()),
+            _ if block.rails().is_some() => block.rails_along(self.entities.me.player.way()),
             // Axles go on from the side of what they're placed against, or else away from the player.
             _ if block.turner().is_some() => block.turned(self.engine_way(target)),
             _ if top => block.other_slab(),
@@ -1575,7 +1589,7 @@ impl Sim {
     fn engine_way(&self, target: Target) -> IVec3 {
         let out = target.front - target.pos;
         let replaces = self.world.at(target.pos).is_some_and(Block::is_junk);
-        if replaces || out.y != 0 || out == IVec3::ZERO { self.player.way() } else { out }
+        if replaces || out.y != 0 || out == IVec3::ZERO { self.entities.me.player.way() } else { out }
     }
 
     /// Whether a slab put there goes in the upper half of its cell, and stairs are upside down: under something, or against the upper half of it.
@@ -1584,7 +1598,7 @@ impl Sim {
         if up != 0 {
             return up < 0;
         }
-        let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
+        let (eye, dir) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         let hits = self.world.aimed_at(target.pos).into_iter().filter_map(|part| part.hit(eye, dir));
         let nearest = hits.map(|hit| hit.0).reduce(f32::min);
         nearest.is_some_and(|at| eye.y + dir.y * at > target.pos.y as f32 + 0.5)
@@ -1659,7 +1673,7 @@ impl Sim {
                 && (on_step || self.world.is_firm(ground) || self.world.buried(ground) == 8)
         });
         if let Some(p) = around {
-            if !self.inventory.take(Item::Block(Block::Snow1), 1) {
+            if !self.entities.me.inventory.take(Item::Block(Block::Snow1), 1) {
                 return None;
             }
             self.world.bury(p, self.world.buried(p) + 1);
@@ -1676,7 +1690,8 @@ impl Sim {
             None => return None,
         };
         let in_the_way = self.someone_overlaps_under(pos, pos.y as f32 + block.standing_height());
-        if !(0..HEIGHT).contains(&pos.y) || in_the_way || !self.inventory.take(Item::Block(Block::Snow1), 1) {
+        if !(0..HEIGHT).contains(&pos.y) || in_the_way || !self.entities.me.inventory.take(Item::Block(Block::Snow1), 1)
+        {
             return None;
         }
         self.world.set(pos, block);
@@ -1722,25 +1737,25 @@ mod tests {
     #[test]
     fn nobody_can_be_told_to_look_nowhere() {
         let mut sim = crate::made::sim(1, 1);
-        let pos = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+        let pos = sim.entities.me.player.pos.floor().as_ivec3() - IVec3::Y;
         let target = Target { pos, front: pos + IVec3::Y };
-        let from = Motion::of(&sim.player);
+        let from = Motion::of(&sim.entities.me.player);
         assert!(!sim.use_as_told(Use { target, pressed: true, yaw: f32::NAN, pitch: 0.0 }, from));
-        assert!(sim.player.yaw.is_finite());
+        assert!(sim.entities.me.player.yaw.is_finite());
     }
 
     #[test]
     fn water_around_a_block_is_seen_past_it_and_not_from_within() {
         let mut sim = crate::made::sim(1, 1);
-        let eye = sim.player.eye(1.0).floor().as_ivec3();
-        (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
-        let ahead = sim.player.look_direction().round().as_ivec3();
+        let eye = sim.entities.me.player.eye(1.0).floor().as_ivec3();
+        (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, 0.0);
+        let ahead = sim.entities.me.player.look_direction().round().as_ivec3();
         for y in -1..=1 {
             (0..4).for_each(|far| sim.world.set(eye + ahead * far + IVec3::Y * y, Block::Air));
         }
         sim.world.set(eye + ahead * 3, Block::Stone);
         // It's under or over where they look.
-        let slab = if sim.player.eye(1.0).y.fract() > 0.5 { Block::Slab } else { Block::TopSlab };
+        let slab = if sim.entities.me.player.eye(1.0).y.fract() > 0.5 { Block::Slab } else { Block::TopSlab };
         sim.world.set_soaked(eye + ahead * 2, slab, Some(14));
         assert!(sim.looks_at_water());
         assert_eq!(sim.looked_at(9.0), Some(eye + ahead * 2));
@@ -1751,12 +1766,12 @@ mod tests {
     #[test]
     fn ice_around_a_block_stops_a_look_and_keeps_its_snow_without_the_block() {
         let mut sim = crate::made::sim(1, 1);
-        let p = sim.player.eye(1.0).floor().as_ivec3() - IVec3::Y * 2;
+        let p = sim.entities.me.player.eye(1.0).floor().as_ivec3() - IVec3::Y * 2;
         (0..=2).for_each(|up| sim.world.set(p + IVec3::Y * up, Block::Air));
         sim.world.set(p - IVec3::Y, Block::Stone);
         sim.world.set_soaked(p, Block::Fence, Some(14));
         // Past the post.
-        sim.player.look_at(p.as_vec3() + Vec3::new(0.1, 0.3, 0.1));
+        sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.1, 0.3, 0.1));
         sim.world.freeze(p, Block::Ice);
         assert_eq!(sim.look(9.0, false).map(|t| t.pos), Some(p));
         sim.world.pile(p, 3);
@@ -1767,10 +1782,10 @@ mod tests {
     /// A slab that's looked at from above, under as much water as that.
     fn over_slab(fill: u8) -> bool {
         let mut sim = crate::made::sim(1, 1);
-        let p = sim.player.eye(1.0).floor().as_ivec3() - IVec3::Y * 2;
+        let p = sim.entities.me.player.eye(1.0).floor().as_ivec3() - IVec3::Y * 2;
         (0..=2).for_each(|up| sim.world.set(p + IVec3::Y * up, Block::Air));
         sim.world.set_soaked(p, Block::Slab, Some(fill));
-        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
+        sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
         assert_eq!(sim.target().map(|t| t.pos), Some(p));
         sim.looks_at_water()
     }
@@ -1823,19 +1838,23 @@ mod tests {
     #[test]
     fn a_pot_in_hand_is_filled_at_water_and_not_put_down_by_the_same_click() {
         let mut sim = crate::made::sim(1, 1);
-        let p = sim.player.eye(1.0).floor().as_ivec3() - IVec3::Y * 2;
+        let p = sim.entities.me.player.eye(1.0).floor().as_ivec3() - IVec3::Y * 2;
         (1..=2).for_each(|up| sim.world.set(p + IVec3::Y * up, Block::Air));
         sim.world.set(p, Block::Water);
-        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
+        sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
         let [pot, full] = [Block::Pot, Block::PotOfWater].map(Item::Block);
         // Also if there's something of use in the water.
         for under in [Block::Stone, Block::Crate] {
             sim.world.set(p - IVec3::Y, under);
-            sim.inventory = Inventory::default();
-            sim.inventory.add(pot, 1);
+            sim.entities.me.inventory = Inventory::default();
+            sim.entities.me.inventory.add(pot, 1);
             for pressed in [true, false] {
                 sim.use_held(sim.target(), pressed);
-                assert_eq!([pot, full].map(|item| sim.inventory.count(item)), [0, 1], "{under:?} {pressed}");
+                assert_eq!(
+                    [pot, full].map(|item| sim.entities.me.inventory.count(item)),
+                    [0, 1],
+                    "{under:?} {pressed}"
+                );
             }
         }
     }
@@ -1844,12 +1863,12 @@ mod tests {
     fn snow_fills_a_pot_that_was_put_down_and_digging_that_pours_it_out() {
         let mut sim = looking_at(Block::Pot);
         let [snow, pot] = [Block::Snow1, Block::Pot].map(Item::Block);
-        sim.inventory = Inventory::default();
-        sim.inventory.add(snow, 2);
+        sim.entities.me.inventory = Inventory::default();
+        sim.entities.me.inventory.add(snow, 2);
         let at = sim.target().unwrap().pos;
         for _ in 0..2 {
             sim.use_held(sim.target(), true);
-            assert_eq!((sim.world.at(at), sim.inventory.count(snow)), (Some(Block::PotOfWater), 1));
+            assert_eq!((sim.world.at(at), sim.entities.me.inventory.count(snow)), (Some(Block::PotOfWater), 1));
         }
         assert_eq!(drops(Block::PotOfWater, at, 0), [(pot, 1)]);
     }
@@ -1858,11 +1877,11 @@ mod tests {
     fn stone_bricks_only_crack_with_another_press() {
         let mut sim = looking_at(Block::LitCampfire);
         let [stone, bricks, cracked] = [Block::Stone, Block::StoneBricks, Block::CrackedStoneBricks].map(Item::Block);
-        sim.inventory = Inventory::default();
-        sim.inventory.add(stone, 1);
+        sim.entities.me.inventory = Inventory::default();
+        sim.entities.me.inventory.add(stone, 1);
         for (pressed, made) in [(true, bricks), (false, bricks), (true, cracked), (false, cracked)] {
             sim.use_held(sim.target(), pressed);
-            assert_eq!(sim.inventory.held(), Some(made), "pressed: {pressed}");
+            assert_eq!(sim.entities.me.inventory.held(), Some(made), "pressed: {pressed}");
         }
     }
 
@@ -1888,15 +1907,15 @@ mod tests {
     fn a_potion_heals_once_it_is_drunk_and_only_who_is_hurt() {
         let potion = Item::WeakPotion;
         let mut sim = crate::made::sim(1, 1);
-        sim.inventory = Inventory::default();
-        sim.inventory.add(potion, 3);
+        sim.entities.me.inventory = Inventory::default();
+        sim.entities.me.inventory.add(potion, 3);
         let hold = |sim: &mut Sim, health: f32, seconds: f32| {
-            sim.player.health = health;
-            sim.hands.hold_still();
+            sim.entities.me.player.health = health;
+            sim.entities.me.hands.hold_still();
             sim.use_held(None, true);
             let input = Input { use_held: true, ..Input::default() };
             (0..(seconds / TICK) as u32).for_each(|_| sim.eat(&input));
-            (sim.player.health, sim.inventory.count(potion))
+            (sim.entities.me.player.health, sim.entities.me.inventory.count(potion))
         };
         assert_eq!(hold(&mut sim, 100.0, 1.5), (100.0, 3), "it's not wasted");
         assert_eq!(hold(&mut sim, 40.0, 0.8), (40.0, 3), "it isn't instant");
@@ -1911,12 +1930,12 @@ mod tests {
         let (potion, turnip) = (Item::WeakPotion, Item::Turnip);
         let mut sim = crate::made::sim(1, 1);
         for (held, other) in [(potion, turnip), (turnip, potion)] {
-            sim.inventory = Inventory::default();
-            sim.inventory.add(other, 1);
-            sim.inventory.swap_hands();
-            sim.inventory.add(held, 1);
+            sim.entities.me.inventory = Inventory::default();
+            sim.entities.me.inventory.add(other, 1);
+            sim.entities.me.inventory.swap_hands();
+            sim.entities.me.inventory.add(held, 1);
             for (health, food, eaten) in [(20.0, 100.0, potion), (100.0, 20.0, turnip), (20.0, 20.0, held)] {
-                (sim.player.health, sim.vitals.food) = (health, food);
+                (sim.entities.me.player.health, sim.entities.me.vitals.food) = (health, food);
                 assert_eq!(sim.click(None, true), Some(Click::Eat(eaten)), "{held:?} {health} {food}");
             }
         }
@@ -1928,7 +1947,7 @@ mod tests {
 
         let mut sim = crate::made::sim(1, 2);
         sim.animals.spawning = false;
-        let feet = sim.player.pos.floor().as_ivec3();
+        let feet = sim.entities.me.player.pos.floor().as_ivec3();
         for (x, y, z) in (-4..=4).flat_map(|x| (-1..4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
         }
@@ -1941,11 +1960,14 @@ mod tests {
         for item in
             [Block::Planks, Block::Door, Block::Bed, Block::Campfire].map(Item::Block).into_iter().chain([TORCH])
         {
-            sim.inventory.add(item, 1);
+            sim.entities.me.inventory.add(item, 1);
             let Item::Block(block) = item else { unreachable!() };
             for aim in aims {
                 assert_eq!(sim.put(block, aim), None, "{item:?} at {aim:?}");
-                assert_eq!((sim.world.at(bush), sim.inventory.count(item)), (Some(Block::BlueberryBush), 1));
+                assert_eq!(
+                    (sim.world.at(bush), sim.entities.me.inventory.count(item)),
+                    (Some(Block::BlueberryBush), 1)
+                );
             }
         }
         // What's deep in snow can be built on.
@@ -1954,7 +1976,7 @@ mod tests {
         assert_eq!(sim.world.at(bush), Some(Block::BlueberryBush));
         // And shrubs are built over.
         sim.world.set(bush, Block::Shrub);
-        sim.inventory.add(Item::Block(Block::Planks), 1);
+        sim.entities.me.inventory.add(Item::Block(Block::Planks), 1);
         assert_eq!(sim.put(Block::Planks, aims[0]), Some((bush, Block::Planks)));
     }
 
@@ -2019,7 +2041,7 @@ mod tests {
     fn a_full_chest_or_crate_breaks_and_drops_what_is_in_it() {
         for block in [Block::Chest, Block::Crate, Block::StoneChest, Block::StoneCrate] {
             let mut sim = crate::made::sim(1, 1);
-            let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 0, -2);
+            let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(0, 0, -2);
             sim.world.set(p, block);
             if block.is_chest() {
                 let mut chest = crate::Chest::default();
@@ -2045,11 +2067,11 @@ mod tests {
         let mut sim = crate::made::sim(1, 1);
         sim.collapses = false;
         let pick = Item::Tool(crate::Tool::Pick, crate::Metal::Steel);
-        sim.inventory.add(pick, 1);
-        sim.inventory.add(Item::Block(Block::MediumEngine), 1);
+        sim.entities.me.inventory.add(pick, 1);
+        sim.entities.me.inventory.add(Item::Block(Block::MediumEngine), 1);
         sim.tick(&Input::default());
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 1, -2);
-        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
+        let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(0, 1, -2);
+        sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
         sim.world.set(p, Block::Cast);
         for (temperature, stays) in [(5000.0, true), (0.0, false)] {
             let mut stored = crate::food::Stored::new(Item::Ingot(crate::Metal::Copper));
@@ -2067,30 +2089,30 @@ mod tests {
         let engine = crate::engines::Engine::new(IVec3::X, 0.0);
         let rest = crate::block::EngineSize::Medium.rest(engine.way).next().unwrap();
         sim.put_engine(p - rest, crate::block::EngineSize::Medium, engine);
-        assert_eq!((sim.world.at(p), sim.inventory.held()), (Some(Block::EnginePart), Some(pick)));
+        assert_eq!((sim.world.at(p), sim.entities.me.inventory.held()), (Some(Block::EnginePart), Some(pick)));
         sim.pick_block();
-        assert_eq!(sim.inventory.held(), Some(Item::Block(Block::MediumEngine)));
+        assert_eq!(sim.entities.me.inventory.held(), Some(Item::Block(Block::MediumEngine)));
     }
 
     /// What the button does with the block that someone looks at, with these in hand.
     fn click_at(block: Block, held: Item, off_hand: Option<Item>, pressed: bool) -> Option<Click> {
         let mut sim = looking_at(block);
         if let Some(item) = off_hand {
-            sim.inventory.add(item, 1);
-            sim.inventory.swap_hands();
+            sim.entities.me.inventory.add(item, 1);
+            sim.entities.me.inventory.swap_hands();
         }
-        sim.inventory.add(held, 1);
-        assert_eq!((sim.inventory.held(), sim.inventory.off_hand()), (Some(held), off_hand));
+        sim.entities.me.inventory.add(held, 1);
+        assert_eq!((sim.entities.me.inventory.held(), sim.entities.me.inventory.off_hand()), (Some(held), off_hand));
         sim.click(sim.target(), pressed)
     }
 
     fn looking_at(block: Block) -> Sim {
         let mut sim = crate::made::sim(1, 1);
         sim.animals.spawning = false;
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 1, -2);
+        let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(0, 1, -2);
         sim.world.set(p, block);
         // Low enough for what doesn't fill its cell, like a campfire.
-        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.25, 0.5));
+        sim.entities.me.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.25, 0.5));
         assert_eq!(sim.target().map(|t| t.pos), Some(p));
         sim
     }
@@ -2118,18 +2140,18 @@ mod tests {
         let mut sim = looking_at(Block::Stone);
         let on = sim.target().unwrap().pos;
         let top = Target { pos: on, front: on + IVec3::Y };
-        sim.inventory.add(copper, u32::from(MOST_INGOTS) + 2);
-        sim.inventory.add(iron, 1);
+        sim.entities.me.inventory.add(copper, u32::from(MOST_INGOTS) + 2);
+        sim.entities.me.inventory.add(iron, 1);
         let one = copper.places().unwrap();
         sim.place(one, top);
         assert_eq!(sim.world.at(top.front), Some(one));
         let stack = Target { pos: top.front, front: top.front + IVec3::Y };
         sim.place(iron.places().unwrap(), stack);
-        assert_eq!((sim.world.at(top.front), sim.inventory.count(iron)), (Some(one), 1));
+        assert_eq!((sim.world.at(top.front), sim.entities.me.inventory.count(iron)), (Some(one), 1));
         (0..=MOST_INGOTS).for_each(|_| sim.place(one, stack));
         assert_eq!(sim.world.at(top.front), Block::of_ingots(Metal::Copper, MOST_INGOTS));
         assert_eq!(
-            (sim.world.at(stack.front), sim.inventory.count(copper)),
+            (sim.world.at(stack.front), sim.entities.me.inventory.count(copper)),
             (Block::of_ingots(Metal::Copper, 2), 0),
             "on top of a full one"
         );
@@ -2138,9 +2160,9 @@ mod tests {
     #[test]
     fn the_click_after_peeling_a_birch_places_again() {
         let mut sim = looking_at(Block::Stone);
-        sim.inventory.add(Item::Block(Block::Planks), 1);
-        sim.inventory.swap_hands();
-        sim.hands.peeled = true;
+        sim.entities.me.inventory.add(Item::Block(Block::Planks), 1);
+        sim.entities.me.inventory.swap_hands();
+        sim.entities.me.hands.peeled = true;
         assert_eq!(sim.to_place(sim.target(), false), None, "it's still held");
         assert!(sim.to_place(sim.target(), true).is_some());
     }

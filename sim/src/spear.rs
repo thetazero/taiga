@@ -48,14 +48,14 @@ impl Sim {
 
     /// Take the spear that's about to fly.
     fn take_spear(&mut self, item: Item) -> Option<Drop> {
-        let worn = self.inventory.take_used(item)?;
-        let eye = self.player.eye(1.0);
+        let worn = self.entities.me.inventory.take_used(item)?;
+        let eye = self.entities.me.player.eye(1.0);
         let mut spear = Drop::at(item, Batch { rot: 0.0, count: 1 }, eye);
         spear.worn = worn;
-        spear.velocity = self.player.look_direction() * SPEED;
-        spear.points = Some(self.player.look_direction());
+        spear.velocity = self.entities.me.player.look_direction() * SPEED;
+        spear.points = Some(self.entities.me.player.look_direction());
         spear.flying = true;
-        spear.thrown_by = Some(self.id);
+        spear.thrown_by = Some(self.entities.me.id);
         Some(spear)
     }
 
@@ -84,7 +84,7 @@ impl Sim {
         let is_arrow = drop.item == Item::Arrow;
         let damage = if is_arrow { arrow_damage(drop.velocity) } else { DAMAGE * drop.item.sharpness() };
         // Whoever let it go may have left by now.
-        let by = drop.thrown_by.unwrap_or(self.id);
+        let by = drop.thrown_by.unwrap_or(self.entities.me.id);
         let at = self.someone(by).map_or(drop.pos, |p| p.player.pos);
         self.harm(victim, Harm::weapon(damage, by, at, direction).flying(direction));
         drop.bounce_off(direction);

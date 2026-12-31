@@ -687,12 +687,12 @@ pub(crate) struct Server {
 impl Server {
     /// `news` is for the client here.
     pub fn of(sim: Sim, saver: Option<Saver>, news: Sender<News>) -> Self {
-        Self { connections: vec![Connection::new(HERE, sim.id, news)], ..Self::empty(sim, saver) }
+        Self { connections: vec![Connection::new(HERE, sim.entities.me.id, news)], ..Self::empty(sim, saver) }
     }
 
     /// One without a client here.
     pub fn apart(mut sim: Sim, saver: Option<Saver>) -> Self {
-        sim.part(sim.id);
+        sim.part(sim.entities.me.id);
         sim.goes_on = true;
         Self::empty(sim, saver)
     }
@@ -806,7 +806,7 @@ impl Server {
             let lost = self.next.saturating_sub(late).as_secs_f32();
             // Before the tick, which takes the steps that came meanwhile.
             for connection in &mut self.connections {
-                self.sim.as_player(connection.player, |sim| sim.hands.limits.wait(lost));
+                self.sim.as_player(connection.player, |sim| sim.entities.me.hands.limits.wait(lost));
                 if connection.client != HERE {
                     connection.lose(lost);
                 }
@@ -864,8 +864,8 @@ impl Server {
                 // Until they have all that's around them, even if it's loaded here.
                 let death = self.sim.as_player(player, |sim| {
                     sim.come_back();
-                    sim.arriving = true;
-                    sim.death
+                    sim.entities.me.arriving = true;
+                    sim.entities.me.death
                 });
                 if self.connections.is_empty() {
                     self.sim.world.chunks.wait_from_now();
@@ -925,7 +925,7 @@ impl Server {
         let (has_come, death) = (self.connections[i].has_come, self.connections[i].death);
         let player = self.take_out(i);
         // Who has to go because of that is gone before the next tick would say it.
-        let died_of = self.sim.as_player(player, |sim| Some((sim.death?, sim.killer.clone())));
+        let died_of = self.sim.as_player(player, |sim| Some((sim.entities.me.death?, sim.entities.me.killer.clone())));
         if let Some((of, killer)) = died_of.flatten().filter(|_| death.is_none() && has_come) {
             self.say(Said::Event(died(&name_of(&self.sim, player), of, killer.as_deref())));
         }
@@ -1015,7 +1015,7 @@ impl Server {
         for connection in &mut self.connections {
             let death = self.sim.as_player(connection.player, |sim| {
                 // Before they start again.
-                let death = sim.death.map(|death| (death, sim.killer.clone()));
+                let death = sim.entities.me.death.map(|death| (death, sim.entities.me.killer.clone()));
                 connection.take_steps(sim);
                 death
             });
@@ -1097,10 +1097,10 @@ impl Server {
             sim.count_down();
             if connection.loading && !connection.lacks(sim) {
                 sim.touch_down();
-                connection.loading = sim.arriving;
+                connection.loading = sim.entities.me.arriving;
             }
             // Who dies in a hardcore world has to go, unless it's run by their game. They hear what of first.
-            let is_out = sim.out_for > 0 && connection.client != HERE && !connection.loading;
+            let is_out = sim.entities.me.out_for > 0 && connection.client != HERE && !connection.loading;
             connection.tell(sim, noises, roll, rate) && !is_out
         });
         if is_there != Some(true) {

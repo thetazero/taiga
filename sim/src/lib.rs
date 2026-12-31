@@ -44,6 +44,7 @@ mod drops;
 mod eating;
 pub mod ecology;
 pub mod engines;
+pub mod entities;
 pub mod faces;
 mod feeding;
 pub mod fires;
@@ -171,6 +172,7 @@ pub use chests::{CHEST_SLOTS, Chest, OpenChest};
 pub use client::{Client, Wait};
 pub use crops::Crop;
 pub use drops::Drop;
+pub use entities::Entities;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
@@ -188,7 +190,7 @@ pub const FAR_VIEW: i32 = 2048;
 pub use nearby::{Lookout, Nearby};
 pub use net::{Guard, LONGEST_PASSWORD, NOT_LISTED, PORT, Refusal, fits_password};
 pub use opening::{Crowd as Waiting, Opening, countdown};
-pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED, Whereabouts};
+pub use players::{Crowd, Person, PlayerId, Players, Someone, UNNAMED, Whereabouts};
 pub use rules::Rules;
 pub use saplings::Stage;
 pub use save::{Save, Schematic, Snapshot};
@@ -234,9 +236,9 @@ use crate::hash::HashSet;
 use crate::jobs::Job;
 use crate::places::{PlaceSet, Places};
 use crate::populations::Populations;
-use glam::{IVec2, IVec3};
+use glam::{IVec2, IVec3, Vec3};
 use heat::Warm;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Simulation steps per second.
@@ -259,33 +261,20 @@ const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 /// What's somewhere in the world, like fires and crates, has to come along with schematics, in `schematic.rs`.
 pub struct Sim {
     pub world: World,
-    /// Whose turn it is. What's their own is here: see `players`.
-    pub id: PlayerId,
-    pub character: Character,
+    /// All that moves.
+    pub entities: Entities,
     /// Whether nobody's here, so that it's only the turn of who left last. No time may go by then.
     is_empty: bool,
     /// Whether time goes by even if the only one here is dead, as on a separate server.
     pub(crate) goes_on: bool,
     pub rules: Rules,
-    /// Everyone else who's here.
-    pub(crate) others: Vec<Person>,
     /// Those who were here before, and may come back.
     pub(crate) away: Vec<Person>,
-    pub player: Player,
     /// Seconds since midnight before the first day.
     pub time: f64,
-    pub vitals: Vitals,
-    /// Seconds since the player was last hurt by anything but cold and hunger.
-    pub since_hurt: f32,
-    /// What they die of if that was too much.
-    pub(crate) hurt_by: &'static str,
-    /// What the other player is called who hurt them then, if one did.
-    pub(crate) killer: Option<String>,
-    pub inventory: Inventory,
     pub heat: Heat,
     /// The same with nothing left out, while that's checked against it.
     pub(crate) full_heat: Option<Box<Heat>>,
-    pub hands: Hands,
     pub animals: Animals,
     /// What players call tame ones, by their `Life::id`.
     pub(crate) names: BTreeMap<u32, String>,
@@ -316,15 +305,11 @@ pub struct Sim {
     pub tables: Places<IVec3, tables::Laid>,
     /// What's written on the signs that aren't empty.
     pub signs: Places<IVec3, String>,
-    /// The one that the player has open. It's closed if they can't reach it anymore.
-    pub open_chest: Option<OpenChest>,
     pub sleds: Vec<Sled>,
     /// Nests of bees.
     pub hives: Vec<bees::Hive>,
     /// Where those have been looked for.
     searched: HashSet<ChunkPos>,
-    /// The line of the fishing rod, while it's cast.
-    pub line: Option<Line>,
     pub boats: Vec<Boat>,
     /// Items lying in the world.
     pub drops: Vec<Drop>,
@@ -338,63 +323,20 @@ pub struct Sim {
     pub flows: bool,
     /// Weather to have instead of what there would be.
     pub forced_weather: Option<Forced>,
-    /// How many winters the player got through.
-    pub winters: u32,
-    /// Whether they only just did. They do nothing until they `carry_on`, and if they're alone, time stands still.
-    pub won: bool,
-    /// What the player died of, if they're dead.
-    pub death: Option<&'static str>,
-    /// When that was, in real seconds since 1970.
-    pub(crate) died_at: Option<f64>,
-    /// How many more real seconds they can't start again for, as of when that was last looked at.
-    pub out_for: u32,
     /// What made a sound in the last tick.
     pub noises: Vec<Noise>,
     /// What made one in the tick before, after the animals had listened.
     late_noises: Vec<Noise>,
     /// How many of `noises` they've heard.
     heard: usize,
-    /// How far the player has walked since their last step.
-    stride: f32,
-    /// Set while the player is asleep.
-    pub sleep: Option<Sleep>,
-    /// The head of the bed the player last placed or used.
-    bed: Option<IVec3>,
-    /// What the player marked on the map.
-    pub waypoints: Vec<Waypoint>,
     /// How many of those can be public, for each player.
     pub most_public: u32,
     /// The public ones of others. Only a client has them here.
     pub theirs: Vec<Theirs>,
-    /// Where the player died, along x and z.
-    pub deaths: Vec<IVec2>,
-    /// How often they did. They can take those off the map, but this stays.
-    pub times_died: u32,
-    /// What else they did in this world, all counted up.
-    pub stats: Stats,
-    /// How far they got along x and z since they last started from somewhere.
-    pub(crate) treks: [stats::Trek; 2],
-    /// What the advancements that they have are called.
-    pub earned: BTreeSet<String>,
     /// All that there are here.
     pub advancements: Advancements,
-    /// What the player did since the last tick, what they did in the last of those steps, and what that all comes to for
-    /// this tick.
-    steps: Vec<players::Step>,
-    held: Input,
-    doing: Input,
     /// Where everyone was in the last ticks.
     past: hindsight::Hindsight,
-    /// Whether the player's client says what they place, dig and hit, so it's not for the server to find out.
-    told_uses: bool,
-    /// How fast they fell before this tick.
-    falling: f32,
-    /// How often they were moved by anything but their own steps.
-    moves: u64,
-    /// Where those took them, and how fast they were then.
-    left_at: Option<(Point, glam::Vec3)>,
-    /// Whether the player's client is still being told what's around them. Until it's done, nothing happens to them.
-    arriving: bool,
     /// What the wind moves.
     moved: wind::Moved,
     /// See `drifted`.
@@ -434,7 +376,7 @@ impl Sim {
 
     /// Load where the player is right now: for tools and tests, and whoever starts again after dying. Others wait for it.
     pub(crate) fn prepare_here(&mut self) {
-        let p = self.player.pos.floor().as_ivec3();
+        let p = self.entities.me.player.pos.floor().as_ivec3();
         self.world.prepare(p.x, p.z);
         self.stand_here();
     }
@@ -457,62 +399,17 @@ impl Sim {
     fn empty(world: World, player: Player) -> Self {
         let animals = Animals::new(world.land.clone());
         let populations = Populations::new(world.land.clone());
-        // What's a player's own is as for anyone who's new.
-        let Person {
-            id,
-            character,
-            vitals,
-            since_hurt,
-            hurt_by,
-            killer,
-            inventory,
-            hands,
-            open_chest,
-            line,
-            winters,
-            won,
-            death,
-            died_at,
-            out_for,
-            stride,
-            sleep,
-            bed,
-            waypoints,
-            deaths,
-            times_died,
-            stats,
-            treks,
-            earned,
-            steps,
-            told_uses,
-            held,
-            doing,
-            falling,
-            moves,
-            left_at,
-            arriving,
-            player: _,
-            here: _,
-        } = Person::new(UNNAMED, player.pos);
+        let me = Person { player, ..Person::new(UNNAMED, Vec3::ZERO) };
         Self {
             world,
-            id,
-            character,
+            entities: Entities { me: Players::only(me) },
             is_empty: false,
             goes_on: false,
             rules: Rules::default(),
-            others: Vec::new(),
             away: Vec::new(),
-            player,
             time: MORNING,
-            vitals,
-            since_hurt,
-            hurt_by,
-            killer,
-            inventory,
             heat: Heat::default(),
             full_heat: None,
-            hands,
             animals,
             names: BTreeMap::new(),
             to_say: Vec::new(),
@@ -528,11 +425,9 @@ impl Sim {
             chests: Places::default(),
             tables: Places::default(),
             signs: Places::default(),
-            open_chest,
             sleds: Vec::new(),
             hives: Vec::new(),
             searched: HashSet::default(),
-            line,
             boats: Vec::new(),
             drops: Vec::new(),
             falling_blocks: Vec::new(),
@@ -540,35 +435,13 @@ impl Sim {
             collapses: true,
             flows: true,
             forced_weather: None,
-            winters,
-            won,
-            death,
-            died_at,
-            out_for,
             noises: Vec::new(),
             late_noises: Vec::new(),
             heard: 0,
-            stride,
-            sleep,
-            bed,
-            waypoints,
             most_public: MOST_PUBLIC,
             theirs: Vec::new(),
-            deaths,
-            times_died,
-            stats,
-            treks,
-            earned,
             advancements: Advancements::default(),
-            steps,
             past: hindsight::Hindsight::default(),
-            told_uses,
-            held,
-            doing,
-            falling,
-            moves,
-            left_at,
-            arriving,
             moved: wind::Moved::default(),
             drifted: wind::Drifted::default(),
             shafts: Vec::new(),
@@ -589,7 +462,7 @@ impl Sim {
 
     /// Advance by one `TICK`, in which the player does this.
     pub fn tick(&mut self, input: &Input) {
-        self.steps = vec![players::Step::here(*input)];
+        self.entities.me.steps = vec![players::Step::here(*input)];
         self.pass();
     }
 
@@ -601,14 +474,14 @@ impl Sim {
         (self.noises, self.heard) = (Vec::new(), 0);
         self.each(Self::tick_chest);
         self.each(Self::add_up_input);
-        if self.is_alone() && !self.is_up() && !self.goes_on && !self.player.is_spectating() {
+        if self.is_alone() && !self.is_up() && !self.goes_on && !self.entities.me.player.is_spectating() {
             self.hold_still();
             self.stream();
             return;
         }
         self.each(|sim| match sim.is_up() {
             true => sim.rest(),
-            false if sim.player.is_spectating() => {}
+            false if sim.entities.me.player.is_spectating() => {}
             false => sim.lie_still(),
         });
         self.let_doze();
@@ -624,18 +497,19 @@ impl Sim {
         self.world.settle_snow();
         lap.end(&metrics::WEATHER);
         self.each_up(|sim| {
-            sim.falling = if sim.player.on_ground { 0.0 } else { -sim.player.velocity.y };
+            sim.entities.me.falling =
+                if sim.entities.me.player.on_ground { 0.0 } else { -sim.entities.me.player.velocity.y };
             sim.take_steps();
         });
         self.each(|sim| {
-            if sim.player.is_spectating() {
+            if sim.entities.me.player.is_spectating() {
                 sim.take_steps();
             }
         });
         self.each_up(Self::step_into_boat);
         self.tick_sleds();
         self.tick_boats();
-        self.each(|sim| sim.since_hurt += TICK);
+        self.each(|sim| sim.entities.me.since_hurt += TICK);
         self.fall_through_ice();
         let loads = self.loads_that_strain();
         self.strain_rails(&loads);
@@ -696,9 +570,9 @@ impl Sim {
         let spring = season == Season::Winter && self.season() == Season::Spring;
         self.each_up(|sim| {
             sim.live(wears);
-            if sim.death.is_none() && spring {
-                sim.winters += 1;
-                sim.won = true;
+            if sim.entities.me.death.is_none() && spring {
+                sim.entities.me.winters += 1;
+                sim.entities.me.won = true;
             }
             sim.wake();
         });
@@ -717,85 +591,89 @@ impl Sim {
 
     /// What the world does to the player. `wears` is whether clothes wear now, if they're of use.
     fn live(&mut self, wears: bool) {
-        self.heat.here.in_water = self.player.in_water(&self.world);
-        if self.heat.here.in_water {
-            self.heat.here.water = self.temperature(self.player.waist());
+        self.entities.me.here.in_water = self.entities.me.player.in_water(&self.world);
+        if self.entities.me.here.in_water {
+            self.entities.me.here.water = self.temperature(self.entities.me.player.waist());
         }
-        self.heat.here.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
-        let smoke = self.world.chokes(self.player.head());
-        let burning = self.player.in_fire(&self.world);
+        self.entities.me.here.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
+        let smoke = self.world.chokes(self.entities.me.player.head());
+        let burning = self.entities.me.player.in_fire(&self.world);
         // Those in a bed or a boat are where that has them.
-        let smothered = self.walks() && self.player.is_smothered(&self.world);
+        let smothered = self.walks() && self.entities.me.player.is_smothered(&self.world);
         // They last as long as they're of use.
         if wears && self.felt() < vitals::COMFORTABLE {
-            let tore = self.inventory.wear_clothes();
+            let tore = self.entities.me.inventory.wear_clothes();
             if tore {
-                self.make_noise(Sound::Tear, self.player.pos + glam::Vec3::Y);
+                self.make_noise(Sound::Tear, self.entities.me.player.pos + glam::Vec3::Y);
             }
         }
         if wears {
             self.wear_skis();
         }
-        let exertion = match self.doing.walk {
+        let exertion = match self.entities.me.doing.walk {
             glam::Vec2::ZERO => 0.0,
             _ if self.is_carried() => 0.0,
-            _ => load::effort(self.player.load + self.player.pull) + if self.is_running() { 0.8 } else { 0.0 },
+            _ => {
+                load::effort(self.entities.me.player.load + self.entities.me.player.pull)
+                    + if self.is_running() { 0.8 } else { 0.0 }
+            }
         };
-        if !self.player.is_dead() {
+        if !self.entities.me.player.is_dead() {
             let warming = self.warming();
-            for (hurts, by) in self.vitals.tick(&mut self.player.health, warming, burning, smoke, smothered, exertion) {
+            let Person { player, vitals, .. } = &mut *self.entities.me;
+            for (hurts, by) in vitals.tick(&mut player.health, warming, burning, smoke, smothered, exertion) {
                 self.damage_player(Damage::Pure, hurts, by);
             }
         }
-        self.death = self.player.is_dead().then_some(self.hurt_by);
-        if self.death.is_some() {
-            let p = self.player.pos.floor().as_ivec3();
-            self.deaths.push(IVec2::new(p.x, p.z));
-            self.times_died += 1;
-            self.died_at = Some(hardcore::now());
+        self.entities.me.death = self.entities.me.player.is_dead().then_some(self.entities.me.hurt_by);
+        if self.entities.me.death.is_some() {
+            let p = self.entities.me.player.pos.floor().as_ivec3();
+            self.entities.me.deaths.push(IVec2::new(p.x, p.z));
+            self.entities.me.times_died += 1;
+            self.entities.me.died_at = Some(hardcore::now());
             // Others go on without them, and may want their seat, or what they pulled.
             self.take_in_line();
             self.let_go();
             self.give_up_seat();
-            self.player.aboard = false;
+            self.entities.me.player.aboard = false;
             self.drop_inventory();
         }
     }
 
     /// Whether the player sits in or on what goes without any work of theirs, like a train.
     fn is_carried(&self) -> bool {
-        self.player.rides.is_some()
-            || self.sleds.iter().any(|sled| sled.rider == Some(self.id) && !sled.kind.is_pushed_by_rider())
+        self.entities.me.player.rides.is_some()
+            || self.sleds.iter().any(|sled| sled.rider == Some(self.entities.me.id) && !sled.kind.is_pushed_by_rider())
     }
 
     /// Whether the player does run, and not only hold the key: nobody swims, climbs or rides a cart any faster for that, and a
     /// moose does the running itself. They
     /// do paddle harder.
     fn is_running(&self) -> bool {
-        self.player.runs(&self.doing)
-            && !self.heat.here.in_water
-            && !self.player.hangs(&self.world)
-            && self.player.rides.is_none()
-            && !self.sleds.iter().any(|sled| sled.rider == Some(self.id))
+        self.entities.me.player.runs(&self.entities.me.doing)
+            && !self.entities.me.here.in_water
+            && !self.entities.me.player.hangs(&self.world)
+            && self.entities.me.player.rides.is_none()
+            && !self.sleds.iter().any(|sled| sled.rider == Some(self.entities.me.id))
     }
 
     /// Have the player be as slow, and stay as high up on snow, as what they carry and wear makes them.
     pub(crate) fn notice_carried(&mut self) {
-        self.player.load = self.inventory.load();
-        self.player.skis = self.inventory.wears(Item::Skis);
-        self.player.picks = self.inventory.climbing_picks().map(faces::speed);
-        self.player.guards = self.is_guarding();
+        self.entities.me.player.load = self.entities.me.inventory.load();
+        self.entities.me.player.skis = self.entities.me.inventory.wears(Item::Skis);
+        self.entities.me.player.picks = self.entities.me.inventory.climbing_picks().map(faces::speed);
+        self.entities.me.player.guards = self.is_guarding();
     }
 
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.
     pub(crate) fn walk(&mut self, input: &Input) {
         self.notice_carried();
-        self.player.tick(&self.world, input);
+        self.entities.me.player.tick(&self.world, input);
     }
 
     /// After getting through a winter: keep playing.
     pub fn carry_on(&mut self) {
-        self.won = false;
+        self.entities.me.won = false;
     }
 
     pub fn season(&self) -> Season {
@@ -809,30 +687,30 @@ impl Sim {
     /// How fast the player warms up, per second. Less than 0 is getting colder.
     pub fn warming(&self) -> f32 {
         let felt = self.felt();
-        if self.heat.here.in_water {
+        if self.entities.me.here.in_water {
             vitals::warming_in_water(felt)
         } else {
-            vitals::warming(felt, self.inventory.heat_lost())
+            vitals::warming(felt, self.entities.me.inventory.heat_lost())
         }
     }
 
     /// How hard it's storming where the player is, 0 to 1.
     pub fn storm(&self) -> f32 {
-        self.weather().at(self.player.pos).storm
+        self.weather().at(self.entities.me.player.pos).storm
     }
 
     /// How much worse than the mildest storms it is there, 0 to 1.
     pub fn severity(&self) -> f32 {
-        self.weather().at(self.player.pos).severity
+        self.weather().at(self.entities.me.player.pos).severity
     }
 
     /// What someone does who died, or looks at the end of the winter, while the world goes on without them.
     fn lie_still(&mut self) {
         self.do_steps();
-        (self.player.previous_pos, self.player.turned) = (self.player.pos, 0.0);
-        self.player.previous_rise = self.player.rise;
-        self.hands.hold_still();
-        self.line.iter_mut().for_each(|line| line.hold_still());
+        (self.entities.me.player.previous_pos, self.entities.me.player.turned) = (self.entities.me.player.pos, 0.0);
+        self.entities.me.player.previous_rise = self.entities.me.player.rise;
+        self.entities.me.hands.hold_still();
+        self.entities.me.line.iter_mut().for_each(|line| line.hold_still());
     }
 
     /// For drawing while time stands still.
@@ -850,17 +728,17 @@ impl Sim {
 
     /// How hard it's snowing where the player is, 0 to 1.
     pub fn snowfall(&self) -> f32 {
-        self.weather().at(self.player.pos).snowfall
+        self.weather().at(self.entities.me.player.pos).snowfall
     }
 
     /// How hard it's raining where the player is, 0 to 1, even if it doesn't reach them.
     pub fn rain(&self) -> f32 {
-        self.weather().at(self.player.pos).rain
+        self.weather().at(self.entities.me.player.pos).rain
     }
 
     /// Whether something over the player's head keeps rain off them. Trees do too.
     pub fn is_under_roof(&self) -> bool {
-        self.is_covered(self.player.head())
+        self.is_covered(self.entities.me.player.head())
     }
 
     /// Whether something over a cell keeps rain out of it.
@@ -870,11 +748,11 @@ impl Sim {
 
     /// Hurt the player if they just landed too hard.
     fn land(&mut self) {
-        let damage = vitals::fall_damage(self.player.fell);
+        let damage = vitals::fall_damage(self.entities.me.player.fell);
         if damage > 0.0 {
             self.damage_player(Damage::Pure, damage, vitals::FELL);
         }
-        let damage = vitals::crash_damage(self.player.crashed);
+        let damage = vitals::crash_damage(self.entities.me.player.crashed);
         if damage > 0.0 {
             self.damage_player(Damage::Physical, damage, vitals::CRASHED);
         }
@@ -924,8 +802,8 @@ impl Sim {
 
     /// Have the player be as well as anyone can be.
     pub fn heal(&mut self) {
-        self.vitals = Vitals::default();
-        self.player.health = vitals::MOST;
+        self.entities.me.vitals = Vitals::default();
+        self.entities.me.player.health = vitals::MOST;
     }
 
     /// After dying: start again in the same world, at the same time, by the bed if there is one.
@@ -934,23 +812,24 @@ impl Sim {
         // In older saves, the dead still have their things.
         self.drop_inventory();
         if let Some(pos) = self.by_bed() {
-            self.player = Player::at(pos);
+            self.entities.me.player = Player::at(pos);
         } else {
-            self.player = Player::at(self.world.start_point());
+            self.entities.me.player = Player::at(self.world.start_point());
             self.prepare_here();
         }
-        self.vitals = Vitals::default();
-        self.since_hurt = f32::MAX;
+        self.entities.me.vitals = Vitals::default();
+        self.entities.me.since_hurt = f32::MAX;
         // As much time passed here as before.
-        let limits = std::mem::take(&mut self.hands.limits);
-        self.hands = Hands::default();
-        self.hands.limits = limits;
+        let limits = std::mem::take(&mut self.entities.me.hands.limits);
+        self.entities.me.hands = Hands::default();
+        self.entities.me.hands.limits = limits;
         self.let_go();
         self.give_up_seat();
-        (self.death, self.killer, self.died_at, self.out_for) = (None, None, None, 0);
+        (self.entities.me.death, self.entities.me.killer, self.entities.me.died_at, self.entities.me.out_for) =
+            (None, None, None, 0);
         // They were put there, and didn't go.
-        self.treks = Default::default();
-        self.sleep = None;
+        self.entities.me.treks = Default::default();
+        self.entities.me.sleep = None;
     }
 }
 
@@ -961,14 +840,14 @@ mod tests {
     #[test]
     fn only_those_whom_it_makes_faster_run() {
         let mut sim = made::sim(1, 1);
-        sim.player.on_ground = true;
-        sim.doing = Input { walk: glam::Vec2::Y, run: true, ..Input::default() };
+        sim.entities.me.player.on_ground = true;
+        sim.entities.me.doing = Input { walk: glam::Vec2::Y, run: true, ..Input::default() };
         assert!(sim.is_running());
-        sim.heat.here.in_water = true;
+        sim.entities.me.here.in_water = true;
         assert!(!sim.is_running());
-        sim.heat.here.in_water = false;
-        let mut cart = Sled::at(sim.player.pos, 0.0);
-        cart.rider = Some(sim.id);
+        sim.entities.me.here.in_water = false;
+        let mut cart = Sled::at(sim.entities.me.player.pos, 0.0);
+        cart.rider = Some(sim.entities.me.id);
         sim.sleds.push(cart);
         assert!(!sim.is_running());
     }
@@ -978,7 +857,7 @@ mod tests {
         use sleds::SledKind::{Cart, EngineCar, TrainCar};
         let mut sim = made::sim(1, 1);
         assert!(!sim.is_carried());
-        sim.sleds.push(Sled { rider: Some(sim.id), ..Sled::at(sim.player.pos, 0.0) });
+        sim.sleds.push(Sled { rider: Some(sim.entities.me.id), ..Sled::at(sim.entities.me.player.pos, 0.0) });
         let carried = [Cart, EngineCar, TrainCar].map(|kind| {
             sim.sleds[0].kind = kind;
             sim.is_carried()

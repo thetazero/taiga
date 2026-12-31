@@ -907,7 +907,7 @@ mod tests {
         (sim.animals.spawning, sim.time) = (false, 1.5 * crate::DAY);
         let at = sim.world.prepare(0, 0);
         // Nobody else is there to fly from.
-        sim.player.pos.x -= 40.0;
+        sim.entities.me.player.pos.x -= 40.0;
         let mut grouse = Animal::at(Kind::Grouse, at + Vec3::Y * GAP);
         (grouse.food, grouse.until_flight) = (0.3, 10.0);
         sim.animals.all = vec![grouse];
@@ -981,7 +981,7 @@ mod tests {
         sim.animals.spawning = false;
         sim.time = 20.5 * crate::DAY;
         sim.clear_trees(0, 0, reach);
-        sim.player.pos = sim.world.prepare(0, 0);
+        sim.entities.me.player.pos = sim.world.prepare(0, 0);
         let mut robin = Animal::at(Kind::Robin, sim.world.place_to_stand(Vec3::new(4.5, 0.0, 4.5).into()).unwrap());
         robin.until_flight = 0.0;
         sim.animals.all = vec![robin];

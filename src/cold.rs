@@ -30,7 +30,7 @@ pub struct Cold {
 impl Cold {
     /// `t` (0 to 1) of the way from the last tick to this one.
     pub fn of_player(sim: &Sim, t: f32) -> Self {
-        Self::new(sim.vitals.warmth, sim.warming(), sim.time + f64::from(t * TICK))
+        Self::new(sim.entities.me.vitals.warmth, sim.warming(), sim.time + f64::from(t * TICK))
     }
 
     fn new(warmth: f32, rate: f32, time: f64) -> Self {

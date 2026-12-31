@@ -248,17 +248,17 @@ impl Guest {
     fn travel(&mut self, seconds: usize) {
         for _ in 0..seconds * 4 {
             self.sim().as_player(GUEST, |sim| {
-                let to = sim.player.pos + Vec3::X * 7.0 / 4.0;
+                let to = sim.entities.me.player.pos + Vec3::X * 7.0 / 4.0;
                 let y = sim.world.prepare(to.x.floor() as i32, to.z.floor() as i32).y;
-                sim.player.pos = to.with_y(y + 0.01);
-                sim.player.hold_still();
+                sim.entities.me.player.pos = to.with_y(y + 0.01);
+                sim.entities.me.player.hold_still();
             });
             self.play(0.25);
         }
     }
 
     fn around(&mut self) -> IVec3 {
-        self.sim().player.pos.floor().as_ivec3()
+        self.sim().entities.me.player.pos.floor().as_ivec3()
     }
 
     /// The highest that isn't air near the host.
@@ -283,7 +283,7 @@ fn winter(snows: bool) -> f64 {
     let sim = Sim::new(1, 1);
     let mut time = climate::WINTER;
     loop {
-        let here = climate::Weather::new(1, time).at(sim.player.pos);
+        let here = climate::Weather::new(1, time).at(sim.entities.me.player.pos);
         if if snows { here.snowfall > 0.8 } else { here.snowfall == 0.0 && !climate::is_night(time) } {
             return time;
         }
@@ -376,7 +376,7 @@ fn bandwidth_of_busy_places() {
 
 /// When a night starts in which it snows hard.
 fn snowy_night() -> f64 {
-    let at = Sim::new(1, 1).player.pos;
+    let at = Sim::new(1, 1).entities.me.player.pos;
     let falls = |time: f64| climate::Weather::new(1, time).at(at).snowfall;
     let snow = |from: f64| (0..60).map(|i| falls(from + f64::from(i) * 10.0)).sum::<f32>() / 60.0;
     let mut time = climate::WINTER;
@@ -402,7 +402,7 @@ fn bandwidth_of_waking_up() {
         for id in [HOST, GUEST] {
             guest.sim().as_player(id, |sim| {
                 // Each has a hut of their own, or they'd be snowed in.
-                let foot = sim.player.pos.floor().as_ivec3() + IVec3::new(id.0 as i32 * 4, 0, 3);
+                let foot = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::new(id.0 as i32 * 4, 0, 3);
                 let range = |from: i32, to: i32| from..=to;
                 for (x, y, z) in
                     range(-1, 1).flat_map(|x| range(0, 2).flat_map(move |y| range(-1, 2).map(move |z| (x, y, z))))
@@ -415,7 +415,7 @@ fn bandwidth_of_waking_up() {
                 }
                 sim.heal();
                 sim.go_to_sleep(foot);
-                assert!(sim.sleep.is_some());
+                assert!(sim.entities.me.sleep.is_some());
             });
         }
         // So that nothing wakes them before the morning.
@@ -424,7 +424,11 @@ fn bandwidth_of_waking_up() {
             guest.tick();
         }
         let (woke, hour) = (guest.ticks, guest.server.sim.hour());
-        assert!(woke > 10 * RATE && !guest.server.sim.is_night(), "they woke up at {hour}, {:?}", guest.sim().vitals);
+        assert!(
+            woke > 10 * RATE && !guest.server.sim.is_night(),
+            "they woke up at {hour}, {:?}",
+            guest.sim().entities.me.vitals
+        );
         let asleep = guest.ticks;
         // Once their own game knows that they're awake, which it does after all that was sent before.
         let late = |guest: &Guest| !guest.client.walks() || guest.client.time < guest.server.sim.time - 1.0;

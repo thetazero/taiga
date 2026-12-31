@@ -7,7 +7,7 @@ use taiga_sim::{Animal, Block, ChunkPos, DAY, Input, Sim, Weather};
 
 /// When it's about this cold where the player starts, and for a while after.
 fn when(sim: &Sim, temperature: f32) -> f64 {
-    let at = sim.player.pos;
+    let at = sim.entities.me.player.pos;
     let outdoors = |t: f64| Weather::new(sim.world.seed(), t).outdoors(at);
     let off = |t: f64| {
         let during = (0..5).map(|i| (outdoors(t + f64::from(i) * 15.0) - temperature).abs());
@@ -25,12 +25,12 @@ fn flat(temperature: f32) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     (sim.collapses, sim.flows) = (false, false);
     loop {
-        sim.world.stream(&[ChunkPos::containing(sim.player.pos)]);
+        sim.world.stream(&[ChunkPos::containing(sim.entities.me.player.pos)]);
         if sim.world.is_settled() {
             break;
         }
     }
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     // No tree grows on that.
     common::level(&mut sim, feet, 22, -1..12, Block::Stone);
     (sim, feet)
@@ -153,7 +153,7 @@ fn a_fire_indoors_draws_it_up_to_the_wall() {
     house(&mut sim, feet);
     sim.world.set(feet, Block::LitCampfire);
     sim.fires.insert(feet, 500.0);
-    sim.player.pos -= Vec3::X * 1.5;
+    sim.entities.me.player.pos -= Vec3::X * 1.5;
     add(&mut sim, feet + IVec3::X * 15);
     run(&mut sim, 8.0);
     assert_eq!(sim.animals.all[0].formed(), 1.0);

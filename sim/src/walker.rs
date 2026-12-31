@@ -176,15 +176,15 @@ impl Sim {
     /// Maybe one appears, somewhere around the player.
     fn raise_walker(&mut self) {
         let weather = self.weather();
-        let random = |i: i32| hash01(self.world.seed() ^ 0xF057 ^ self.id.0 as u32, self.time as i32, i);
+        let random = |i: i32| hash01(self.world.seed() ^ 0xF057 ^ self.entities.me.id.0 as u32, self.time as i32, i);
         let walkers = self.animals.living().filter(|a| a.kind == Kind::FrostWalker);
-        let nearby = walkers.filter(|w| w.pos.distance(self.player.pos) < NEARBY).count();
-        if random(0) >= appear(weather.outdoors(self.player.pos), nearby) {
+        let nearby = walkers.filter(|w| w.pos.distance(self.entities.me.player.pos) < NEARBY).count();
+        if random(0) >= appear(weather.outdoors(self.entities.me.player.pos), nearby) {
             return;
         }
         let place = (0..TRIES).find_map(|i| {
             let way = glam::Vec2::from_angle(random(1 + 2 * i) * std::f32::consts::TAU);
-            let at = self.player.pos.xz() + way * (AWAY[0] + (AWAY[1] - AWAY[0]) * random(2 + 2 * i));
+            let at = self.entities.me.player.pos.xz() + way * (AWAY[0] + (AWAY[1] - AWAY[0]) * random(2 + 2 * i));
             let place = self.open_snow(at.x.floor() as i32, at.z.floor() as i32)?;
             let is_cold = weather.outdoors(place) < APPEARS;
             (is_cold && self.warmth_for_walker(Animal::risen(place).middle()) < MELTS - WARY).then_some(place)
@@ -229,7 +229,7 @@ mod tests {
         let mut sim = made::sim(1, 4);
         // Every second that it's that cold, in a few winters.
         let times = |sim: &Sim, cold: std::ops::Range<f32>| {
-            let (seed, at) = (sim.world.seed(), sim.player.pos);
+            let (seed, at) = (sim.world.seed(), sim.entities.me.player.pos);
             let seconds = (0..(4.0 * YEAR) as i32).map(f64::from);
             seconds.filter(move |t| cold.contains(&Weather::new(seed, *t).outdoors(at)))
         };
@@ -259,7 +259,7 @@ mod tests {
     fn it_gets_close_to_a_fire_but_not_as_close_to_a_bigger_one() {
         let mut sim = made::sim(1, 1);
         sim.animals.spawning = false;
-        let (seed, at) = (sim.world.seed(), sim.player.pos);
+        let (seed, at) = (sim.world.seed(), sim.entities.me.player.pos);
         let cold = |t: &f64| (-52.0..-48.0).contains(&Weather::new(seed, *t).outdoors(at));
         sim.time = (0..(4.0 * YEAR) as i32).map(f64::from).find(cold).expect("it's that cold at some time");
         let fire = IVec3::new(0, made::GROUND + 1, 0);

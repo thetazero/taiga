@@ -361,13 +361,13 @@ mod tests {
         sim.animals.spawning = false;
         (sim.collapses, sim.flows, sim.time) = (false, false, DAY / 2.0);
         made::settle(&mut sim);
-        let middle = sim.player.pos.floor().as_ivec3().with_y(20);
+        let middle = sim.entities.me.player.pos.floor().as_ivec3().with_y(20);
         for p in cells_between(middle - reach - 3, middle + reach + 3) {
             let off = p - middle;
             let is_open = off.x.abs() <= reach && off.z.abs() <= reach && (0..4).contains(&off.y);
             sim.world.set(p, if is_open { Block::Air } else { Block::Stone });
         }
-        sim.player.pos = center(middle - IVec3::new(reach, 0, reach));
+        sim.entities.me.player.pos = center(middle - IVec3::new(reach, 0, reach));
         (sim, middle)
     }
 
@@ -377,7 +377,7 @@ mod tests {
 
     fn until(sim: &mut Sim, seconds: f32, mut done: impl FnMut(&mut Sim) -> bool) -> bool {
         (0..(seconds / TICK) as u32).any(|_| {
-            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+            (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
             sim.tick(&Input::default());
             done(sim)
         })
@@ -395,14 +395,14 @@ mod tests {
         assert!(there.y > middle.y as f32 + 3.0);
         // By day, nothing but someone near makes it leave.
         assert!(!until(&mut sim, 3.0, |sim| sim.animals.all[0].flight.is_some()));
-        sim.player.pos = there.with_y(middle.y as f32 + 0.001);
+        sim.entities.me.player.pos = there.with_y(middle.y as f32 + 0.001);
         let runs = Input { walk: glam::Vec2::Y, run: true, ..Input::default() };
         let leaves = (0..60).any(|_| {
             sim.tick(&runs);
             sim.animals.all[0].flight.is_some()
         });
         assert!(leaves, "it sleeps on");
-        sim.player.pos = center(middle - IVec3::new(9, 0, 9));
+        sim.entities.me.player.pos = center(middle - IVec3::new(9, 0, 9));
         assert!(until(&mut sim, 20.0, hangs));
         assert!(sim.animals.all[0].pos.distance(there) > 2.0);
     }
@@ -435,14 +435,14 @@ mod tests {
         // On a day without clouds.
         let mut clear = |day: &i32| {
             sim.time = (f64::from(*day) + hour / 24.0) * DAY;
-            sim.weather().at(sim.player.pos).sunshine > 0.9
+            sim.weather().at(sim.entities.me.player.pos).sunshine > 0.9
         };
         assert!((15..40).any(|day| clear(&day)));
         let mouth = made::cave().mouth;
         sim.world.prepare(mouth.x, mouth.z);
-        sim.player.pos = center(mouth + IVec3::new(8, 40, 0));
+        sim.entities.me.player.pos = center(mouth + IVec3::new(8, 40, 0));
         while !sim.world.is_settled() {
-            sim.player.pos = center(mouth + IVec3::new(8, 40, 0));
+            sim.entities.me.player.pos = center(mouth + IVec3::new(8, 40, 0));
             sim.tick(&Input::default());
         }
         let outside = sim.world.place_to_stand(center(mouth + IVec3::X * 8)).unwrap();
@@ -460,9 +460,9 @@ mod tests {
 
     /// Let that go on for some seconds without anybody near.
     fn alone(sim: &mut Sim, seconds: f32, mut done: impl FnMut(&Sim) -> bool) -> bool {
-        let high = sim.player.pos;
+        let high = sim.entities.me.player.pos;
         until(sim, seconds, |sim| {
-            (sim.player.pos, sim.player.velocity) = (high, Vec3::ZERO);
+            (sim.entities.me.player.pos, sim.entities.me.player.velocity) = (high, Vec3::ZERO);
             done(sim)
         })
     }
@@ -520,11 +520,11 @@ mod tests {
     #[test]
     fn beetles_only_fight_those_that_hurt_them() {
         let (mut sim, middle) = hall(4);
-        sim.player.pos = center(middle - IVec3::X);
+        sim.entities.me.player.pos = center(middle - IVec3::X);
         sim.animals.all.push(Animal::at(Kind::Beetle, center(middle + IVec3::X)));
-        assert!(!until(&mut sim, 5.0, |sim| sim.player.health < 100.0 || sim.animals.all[0].foe.is_some()));
-        sim.harm(Victim::Animal(0), Harm::weapon(5.0, sim.id, sim.player.pos, Vec3::X));
-        assert!(until(&mut sim, 10.0, |sim| sim.player.health < 100.0));
+        assert!(!until(&mut sim, 5.0, |sim| sim.entities.me.player.health < 100.0 || sim.animals.all[0].foe.is_some()));
+        sim.harm(Victim::Animal(0), Harm::weapon(5.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::X));
+        assert!(until(&mut sim, 10.0, |sim| sim.entities.me.player.health < 100.0));
     }
 
     #[test]
@@ -536,7 +536,7 @@ mod tests {
             sim.animals.all.push(animal);
         }
         // Out of the way.
-        sim.player.pos = center(middle + IVec3::Y * 40);
+        sim.entities.me.player.pos = center(middle + IVec3::Y * 40);
         let mut fought = false;
         let fed = until(&mut sim, 90.0, |sim| {
             let salamander = sim.animals.all.iter().find(|a| a.kind == Kind::Salamander).unwrap();
@@ -553,9 +553,9 @@ mod tests {
         let at =
             made::cave().floors(1, made::HILL.x - 64, made::HILL.y - 64, 128).find(|f| f.fungi).expect("some grow").at;
         sim.world.prepare(at.x, at.z);
-        sim.player.pos = center(at + IVec3::Y * 30);
+        sim.entities.me.player.pos = center(at + IVec3::Y * 30);
         while !sim.world.is_settled() {
-            sim.player.pos = center(at + IVec3::Y * 30);
+            sim.entities.me.player.pos = center(at + IVec3::Y * 30);
             sim.tick(&Input::default());
         }
         // Others may have eaten it before the land was loaded.

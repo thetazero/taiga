@@ -296,10 +296,10 @@ impl Sim {
 
     /// Use a tool or weapon, which may be the last time.
     pub(crate) fn wear_tool(&mut self, tool: Item, uses: u32) {
-        let before = self.inventory.count(tool);
-        self.inventory.wear(tool, uses);
-        if self.inventory.count(tool) < before {
-            self.make_noise(Sound::Snap, self.player.eye(1.0));
+        let before = self.entities.me.inventory.count(tool);
+        self.entities.me.inventory.wear(tool, uses);
+        if self.entities.me.inventory.count(tool) < before {
+            self.make_noise(Sound::Snap, self.entities.me.player.eye(1.0));
         }
     }
 
@@ -311,33 +311,37 @@ impl Sim {
 
     /// After the player has moved.
     pub(crate) fn hear_steps(&mut self) {
-        let (falling, running) = (self.falling, self.player.runs(&self.doing));
-        if self.player.seated {
+        let (falling, running) = (self.entities.me.falling, self.entities.me.player.runs(&self.entities.me.doing));
+        if self.entities.me.player.seated {
             return;
         }
-        let at = self.player.pos;
-        let was_in_water = self.heat.here.in_water;
-        let in_water = self.player.in_water(&self.world);
+        let at = self.entities.me.player.pos;
+        let was_in_water = self.entities.me.here.in_water;
+        let in_water = self.entities.me.player.in_water(&self.world);
         if in_water && !was_in_water && falling > HEARD_FALL {
             self.make_noise(Sound::Break(Material::Water), at);
         }
         // Its rungs are heard like steps, and so are picks.
-        let climbing = self.player.hangs(&self.world);
-        if !self.player.on_ground && !in_water && !climbing {
+        let climbing = self.entities.me.player.hangs(&self.world);
+        if !self.entities.me.player.on_ground && !in_water && !climbing {
             return;
         }
-        let face = self.player.face(&self.world).filter(|_| climbing && self.player.is_on_face());
-        let rock = face.and_then(|on| Material::of(self.world.at(self.player.held_face(&self.world, on)?)?));
-        let aboard = rock.or_else(|| (self.player.aboard || climbing).then_some(Material::Wood));
-        let Some(material) = aboard.or_else(|| Material::under(&self.world, &self.player.body())) else { return };
+        let face =
+            self.entities.me.player.face(&self.world).filter(|_| climbing && self.entities.me.player.is_on_face());
+        let rock =
+            face.and_then(|on| Material::of(self.world.at(self.entities.me.player.held_face(&self.world, on)?)?));
+        let aboard = rock.or_else(|| (self.entities.me.player.aboard || climbing).then_some(Material::Wood));
+        let Some(material) = aboard.or_else(|| Material::under(&self.world, &self.entities.me.player.body())) else {
+            return;
+        };
         if falling > HEARD_FALL && !in_water && !climbing {
-            self.stride = 0.0;
+            self.entities.me.stride = 0.0;
             return self.make_noise(Sound::Land(material), at);
         }
         // Not how far a boat took them.
-        let moved = match self.player.aboard {
-            true => self.player.velocity * TICK,
-            false => at - self.player.previous_pos,
+        let moved = match self.entities.me.player.aboard {
+            true => self.entities.me.player.velocity * TICK,
+            false => at - self.entities.me.player.previous_pos,
         };
         let moved = if rock.is_some() {
             moved.length()
@@ -348,18 +352,18 @@ impl Sim {
         };
         // Standing still, the next step starts anew, half of the way along.
         if moved < 0.3 * TICK {
-            self.stride = 0.5 * STRIDE;
+            self.entities.me.stride = 0.5 * STRIDE;
             return;
         }
-        self.stride += moved;
+        self.entities.me.stride += moved;
         let stride = match running {
             // They swish.
-            _ if self.player.is_gliding(&self.world) => SKI_STRIDE,
+            _ if self.entities.me.player.is_gliding(&self.world) => SKI_STRIDE,
             true => RUN_STRIDE,
             false => STRIDE,
         };
-        if self.stride >= stride {
-            self.stride = 0.0;
+        if self.entities.me.stride >= stride {
+            self.entities.me.stride = 0.0;
             self.make_noise(Sound::Step(material), at);
         }
     }

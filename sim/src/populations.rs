@@ -712,7 +712,7 @@ impl Sim {
     /// Put a few animals around the player right now, for a view of a world that nobody plays. The rest of it has none.
     pub(crate) fn put_some_in_view(&mut self) {
         self.prepare_here();
-        let middle = self.player.pos.xz();
+        let middle = self.entities.me.player.pos.xz();
         for kind in IN_VIEW.iter().flat_map(|&(kind, count)| std::iter::repeat_n(kind, count)) {
             let place = (0..SPOTS).find_map(|_| {
                 let random = &mut self.animals.random;
@@ -1078,7 +1078,7 @@ mod tests {
 
     /// Let the land around a place load, and what's far from it unload.
     fn go(sim: &mut Sim, x: f32) {
-        sim.player.pos.x = x.into();
+        sim.entities.me.player.pos.x = x.into();
         for _ in 0..3 {
             sim.stream();
             while !sim.world.is_settled() {
@@ -1101,12 +1101,12 @@ mod tests {
     fn only_one_that_walks_turns_up_in_a_tick_and_the_rest_soon_after() {
         let mut sim = crate::made::sim(1, 1);
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        let x = sim.player.pos.x.raw();
+        let x = sim.entities.me.player.pos.x.raw();
         go(&mut sim, x);
         sim.animals.all.clear();
         sim.populations.waiting.clear();
-        sim.player.pos.x += 1000.0;
-        let at = Point::from(glam::Vec3::new(x, 0.0, sim.player.pos.z.raw())).xz();
+        sim.entities.me.player.pos.x += 1000.0;
+        let at = Point::from(glam::Vec3::new(x, 0.0, sim.entities.me.player.pos.z.raw())).xz();
         sim.populations.let_come(Kind::Hare, at, 3);
         sim.populations.let_come(Kind::Jay, at, 2);
         sim.ticks = 24;
@@ -1124,8 +1124,8 @@ mod tests {
     fn young_turn_up_beside_their_mother_and_chicks_on_the_ground() {
         let mut sim = crate::made::sim(1, 1);
         sim.animals.all.clear();
-        let at = sim.player.pos.xz();
-        sim.player.pos.x += 1000.0;
+        let at = sim.entities.me.player.pos.xz();
+        sim.entities.me.player.pos.x += 1000.0;
         let young = Body { life: crate::young::Life::aged(0.1), food: 0.5, hibernating: false };
         // A jay may fly off to a tree near there.
         for kind in [Kind::Deer, Kind::Wolf, Kind::Jay] {
@@ -1149,9 +1149,9 @@ mod tests {
     fn chicks_turn_up_in_a_nest_or_stay_a_number_where_there_is_no_place_for_one() {
         let mut sim = crate::made::sim(1, 2);
         sim.animals.all.clear();
-        let ground = sim.player.pos.floor().as_ivec3();
-        let at = sim.player.pos.xz();
-        sim.player.pos.x += 1000.0;
+        let ground = sim.entities.me.player.pos.floor().as_ivec3();
+        let at = sim.entities.me.player.pos.xz();
+        sim.entities.me.player.pos.x += 1000.0;
         let kind = Kind::Grouse;
         let young = Body { life: Life { age: 0.5, ..Life::default() }, food: 0.8, hibernating: false };
         let usual = Body::usual(kind, &mut crate::noise::Random(1));
@@ -1174,7 +1174,7 @@ mod tests {
 
         // It's hers, but in sight.
         let id = mother.life.id;
-        sim.player.pos = Point::from(p.as_vec3() + 3.0);
+        sim.entities.me.player.pos = Point::from(p.as_vec3() + 3.0);
         assert_eq!(sim.nest_for_chick(kind, id, at), None);
         assert_eq!((sim.animals.ecology.nests.len(), sim.animals.ecology.nests[0].place), (1, Some(p)));
     }
@@ -1185,8 +1185,8 @@ mod tests {
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
         // Those that are asleep would go on in the morning.
         sim.time = 20.95 * DAY;
-        let away = sim.player.pos.xz() + glam::Vec2::X * 300.0;
-        let mut birds = [(); 3].map(|_| Animal::at(Kind::Robin, sim.player.pos));
+        let away = sim.entities.me.player.pos.xz() + glam::Vec2::X * 300.0;
+        let mut birds = [(); 3].map(|_| Animal::at(Kind::Robin, sim.entities.me.player.pos));
         birds.iter_mut().zip([1, 2, 0]).for_each(|(bird, id)| (bird.life.id, bird.bound) = (id, Some(away)));
         birds[2].life = Life::born(1, false, None);
         sim.animals.all = birds.into();
@@ -1226,10 +1226,10 @@ mod tests {
             let mut sim = crate::made::sim(1, 1);
             sim.time = 1.5 * DAY;
             sim.populations.set(regions.clone(), &sim.world.chunks);
-            let x = sim.player.pos.x.raw();
+            let x = sim.entities.me.player.pos.x.raw();
             go(&mut sim, x);
             // Some of a herd are real.
-            let mut deer = Animal::at(Kind::Deer, sim.player.pos);
+            let mut deer = Animal::at(Kind::Deer, sim.entities.me.player.pos);
             deer.herd = regions.herds.iter().find(|h| Some(h.kind) == number(Kind::Deer)).map(|h| h.tag);
             sim.animals.all.extend([deer.clone(), deer]);
             // None turn up in this one, which would be by chance.
@@ -1262,7 +1262,7 @@ mod tests {
         }
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
         sim.tick_numbers();
-        let bed = sim.player.pos.floor().as_ivec3() + IVec3::Z * 2;
+        let bed = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Z * 2;
         sim.world.set(bed, Block::Bed);
         sim.world.set(bed - IVec3::Z, Block::BedHead);
         sim.go_to_sleep(bed);
@@ -1284,8 +1284,8 @@ mod tests {
     fn loading_a_world_doesnt_double_its_animals() {
         let mut regions = GOOD_LAND.clone();
         let mut sim = Sim::new(1, 2);
-        sim.player.pos.x = 8.0.into();
-        let here = chunk_of(sim.player.pos.xz());
+        sim.entities.me.player.pos.x = 8.0.into();
+        let here = chunk_of(sim.entities.me.player.pos.xz());
         regions.at(here, false).unwrap().set_count(number(Kind::Hare).unwrap(), 400.0);
         let set = |sim: &mut Sim| {
             sim.populations.set(regions.clone(), &sim.world.chunks);
@@ -1301,7 +1301,7 @@ mod tests {
     fn a_world_from_when_there_were_twice_as_many_animals_loses_half_of_them_once() {
         let mut sim = Sim::new(1, 2);
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        let at = sim.player.pos;
+        let at = sim.entities.me.player.pos;
         let tame = |mut animal: Animal| {
             animal.life.tame = true;
             animal
@@ -1326,7 +1326,7 @@ mod tests {
     fn a_world_from_when_there_were_twice_as_many_hares_loses_half_of_those_once_and_no_wolves() {
         let mut sim = Sim::new(1, 2);
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        let at = sim.player.pos;
+        let at = sim.entities.me.player.pos;
         let of = |kind: Kind, count: usize| std::iter::repeat_with(move || Animal::at(kind, at)).take(count);
         sim.animals.all = of(Kind::Hare, 6).chain(of(Kind::Wolf, 4)).chain(of(Kind::Deer, 4)).collect();
         let mut save = sim.save();
@@ -1353,9 +1353,9 @@ mod tests {
         regions.all.iter_mut().for_each(|r| r.set_count(number(Kind::Perch).unwrap(), 0.0));
         sim.populations.set(regions, &sim.world.chunks);
         // A ditch through a few chunks around the player, but in one square.
-        let (start, y) = (chunk_of(sim.player.pos.xz()), crate::made::GROUND);
+        let (start, y) = (chunk_of(sim.entities.me.player.pos.xz()), crate::made::GROUND);
         let at = |x: i32| IVec3::new(start.x * SIZE + x, y, start.z * SIZE + 8);
-        let x = sim.player.pos.x.raw();
+        let x = sim.entities.me.player.pos.x.raw();
         go(&mut sim, x);
         let fill = |sim: &mut Sim, xs: std::ops::Range<i32>, block: Block| {
             let columns = xs.flat_map(|x| (0..3).map(move |up| at(x) - IVec3::Y * up));
@@ -1404,9 +1404,9 @@ mod tests {
     fn a_tool_brings_salmon_through_a_canal_that_was_just_dug() {
         let mut sim = crate::made::sim(1, 3);
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        let x = sim.player.pos.x.raw();
+        let x = sim.entities.me.player.pos.x.raw();
         go(&mut sim, x);
-        let (start, y) = (chunk_of(sim.player.pos.xz()), crate::made::GROUND);
+        let (start, y) = (chunk_of(sim.entities.me.player.pos.xz()), crate::made::GROUND);
         let at = |x: i32| IVec3::new(start.x * SIZE + x, y, start.z * SIZE + 8);
         let dig = |sim: &mut Sim, xs: std::ops::Range<i32>| {
             let all = xs.flat_map(|x| (0..3).map(move |up| at(x) - IVec3::Y * up));
@@ -1467,7 +1467,7 @@ mod tests {
     fn a_tool_that_changed_the_land_keeps_a_herd_that_is_all_real() {
         let mut sim = crate::made::sim(1, 3);
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        let pos = sim.player.pos;
+        let pos = sim.entities.me.player.pos;
         go(&mut sim, pos.x.raw());
         // As right after a world is opened, nobody has counted them yet.
         let tag = sim.populations.regions_mut().unwrap().add_real_herd(Kind::Deer, chunk_of(pos.xz()), 0);
@@ -1513,7 +1513,7 @@ mod tests {
     #[test]
     fn what_changed_is_looked_at_after_reopening_if_there_was_no_time_before() {
         let mut sim = crate::made::sim(1, 3);
-        let far = ChunkPos::containing(sim.player.pos).x + 20;
+        let far = ChunkPos::containing(sim.entities.me.player.pos).x + 20;
         let far = ChunkPos::new(far, 3);
         sim.world.make_chunk(far);
         // It's in memory, but not loaded, and there are no regions yet, as in a tool that only edits.
@@ -1539,18 +1539,18 @@ mod tests {
         let mut sim = crate::made::sim(1, 3);
         sim.time = 20.5 * DAY;
         sim.populations.set(regions, &sim.world.chunks);
-        let here = chunk_of(sim.player.pos.xz());
+        let here = chunk_of(sim.entities.me.player.pos.xz());
         let jays = number(Kind::Jay).unwrap();
         sim.populations.regions_mut().unwrap().at(here, false).unwrap().set_count(jays, 3000.0);
         let all = |sim: &Sim| all_make(sim, Kind::Jay);
         let eggs = |sim: &Sim| sim.animals.ecology.nests.iter().map(Nest::birds).sum::<usize>();
-        let x = sim.player.pos.x.raw();
+        let x = sim.entities.me.player.pos.x.raw();
         go(&mut sim, x);
         assert!(eggs(&sim) == 0 && count(&sim, Kind::Jay).1 > 0, "none are laid yet");
         assert!((all(&sim) - 3000.0).abs() < 0.01, "{}", all(&sim));
 
         // One hatches, one is from a tame goose, and another died.
-        let nest = |kind, eggs| Nest { eggs, ..Nest::new(kind, 0, sim.player.pos.xz()) };
+        let nest = |kind, eggs| Nest { eggs, ..Nest::new(kind, 0, sim.entities.me.player.pos.xz()) };
         let mut dead = Egg::warmed(0.0);
         dead.pass(false, DAY);
         let nests = [nest(Kind::Goose, vec![Egg::tame(None)]), nest(Kind::Jay, vec![dead])];
@@ -1560,7 +1560,7 @@ mod tests {
         hatching.eggs.pop();
         let new = Newborn {
             kind: Kind::Jay,
-            pos: sim.player.pos.xz(),
+            pos: sim.entities.me.player.pos.xz(),
             life: Life { age: 0.0, ..Life::default() },
             bed: None,
         };
@@ -1581,7 +1581,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 3);
         sim.time = 12.5 * DAY;
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        let (here, x) = (chunk_of(sim.player.pos.xz()), sim.player.pos.x.raw());
+        let (here, x) = (chunk_of(sim.entities.me.player.pos.xz()), sim.entities.me.player.pos.x.raw());
         let kinds = [Kind::Bear, Kind::Chipmunk];
         let regions = sim.populations.regions_mut().unwrap();
         kinds.iter().for_each(|k| regions.at(here, false).unwrap().set_count(number(*k).unwrap(), 400.0));
@@ -1616,9 +1616,9 @@ mod tests {
         let mut sim = crate::made::sim(1, 3);
         sim.time = 20.5 * DAY;
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        let x = sim.player.pos.x.raw();
+        let x = sim.entities.me.player.pos.x.raw();
         go(&mut sim, x);
-        let here = chunk_of(sim.player.pos.xz());
+        let here = chunk_of(sim.entities.me.player.pos.xz());
         let has = |sim: &Sim| sim.populations.regions().unwrap().food_at(here, Food::Grass);
         sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
         // The numbers know what the land bears after that.
@@ -1653,8 +1653,8 @@ mod tests {
         sim.time = 14.5 * DAY;
         sim.animals.spawning = false;
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        let x = sim.player.pos.x.raw();
-        let here = chunk_of(sim.player.pos.xz());
+        let x = sim.entities.me.player.pos.x.raw();
+        let here = chunk_of(sim.entities.me.player.pos.xz());
         let there = ChunkPos::of_block((x + 2000.0) as i32, 0);
         let comes = |sim: &mut Sim, x: f32| {
             go(sim, x);
@@ -1712,8 +1712,8 @@ mod tests {
     fn honey_is_only_missing_from_a_nest_and_the_numbers_if_someone_ate_it() {
         let mut sim = crate::made::sim(1, 3);
         sim.time = 1.5 * DAY;
-        let x = sim.player.pos.x.raw();
-        let here = chunk_of(sim.player.pos.xz());
+        let x = sim.entities.me.player.pos.x.raw();
+        let here = chunk_of(sim.entities.me.player.pos.xz());
         let mut regions = GOOD_LAND.clone();
         regions.at(here, false).unwrap().set_count(number(Kind::Bear).unwrap(), 5000.0);
         sim.populations.set(regions, &sim.world.chunks);
@@ -1773,7 +1773,7 @@ mod tests {
         let kind = number(Kind::Goose).unwrap();
         let before = regions.count(kind);
         sim.populations.restore(Some(regions.saved()));
-        let goose = Animal::at(Kind::Goose, sim.player.pos);
+        let goose = Animal::at(Kind::Goose, sim.entities.me.player.pos);
         // One is gone already, and one still flies.
         sim.populations.leave(&goose);
         sim.add_flock(goose.pos, 1, true, None);
@@ -1789,8 +1789,8 @@ mod tests {
     fn birds_that_are_in_a_region_in_winter_are_there_once_it_loads() {
         let mut sim = Sim::new(1, 2);
         sim.time = 12.5 * DAY;
-        sim.player.pos.x = 8.0.into();
-        let here = chunk_of(sim.player.pos.xz());
+        sim.entities.me.player.pos.x = 8.0.into();
+        let here = chunk_of(sim.entities.me.player.pos.xz());
         let mut regions = GOOD_LAND.clone();
         regions.at(here, false).unwrap().set_count(number(Kind::Robin).unwrap(), 4000.0);
         let tag = regions.add_real_herd(Kind::Goose, here, 0);
@@ -1807,9 +1807,9 @@ mod tests {
         let mut sim = crate::made::sim(1, 3);
         sim.time = 20.5 * DAY;
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        let x = sim.player.pos.x.raw();
+        let x = sim.entities.me.player.pos.x.raw();
         go(&mut sim, x);
-        let here = chunk_of(sim.player.pos.xz());
+        let here = chunk_of(sim.entities.me.player.pos.xz());
         let regions = sim.populations.regions_mut().unwrap();
         let tag = regions.add_real_herd(Kind::Goose, here, 0);
         regions.herds.last_mut().unwrap().size = 20.0;
@@ -1826,9 +1826,9 @@ mod tests {
     fn a_dark_hole_that_a_player_dug_is_a_cave_with_animals_that_come_to_it() {
         let mut sim = crate::made::sim(1, 3);
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        let x = sim.player.pos.x.raw();
+        let x = sim.entities.me.player.pos.x.raw();
         go(&mut sim, x);
-        let middle = sim.player.pos.floor().as_ivec3().with_y(20);
+        let middle = sim.entities.me.player.pos.floor().as_ivec3().with_y(20);
         let at = Point::from(middle.as_vec3()).xz();
         let is_cave = |sim: &Sim| sim.populations.regions().unwrap().left_at(at, Food::Gnats).is_some();
         let looks = |sim: &mut Sim, is_there: bool| {
@@ -1880,10 +1880,10 @@ mod tests {
     fn those_that_doze_get_to_land_elsewhere_at_once() {
         let regions = GOOD_LAND.clone();
         let mut sim = Sim::new(1, 2);
-        sim.player.pos.x = 8.0.into();
+        sim.entities.me.player.pos.x = 8.0.into();
         sim.populations.set(regions, &sim.world.chunks);
         go(&mut sim, 8.0);
-        let here = sim.player.pos;
+        let here = sim.entities.me.player.pos;
         // Not while they sleep.
         let day = std::mem::replace(&mut sim.time, 1.0 / 24.0 * DAY);
         let mut asleep = Animal::at(Kind::Hare, here);
@@ -1910,10 +1910,10 @@ mod tests {
         let mut sim = crate::made::sim(1, 3);
         sim.time = 20.5 * DAY;
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        sim.player.pos.z = from.z;
+        sim.entities.me.player.pos.z = from.z;
         go(&mut sim, from.x.raw());
         // The last chunk to the east.
-        let ahead = |sim: &Sim, far: i32| (sim.player.pos + glam::Vec3::X * far as f32).xz();
+        let ahead = |sim: &Sim, far: i32| (sim.entities.me.player.pos + glam::Vec3::X * far as f32).xz();
         let off = (0..200).find(|far| !sim.world.chunks.is_loaded(&chunk_of(ahead(&sim, *far)))).unwrap();
         let start = ahead(&sim, off - 15);
         let start = match kind.swims() {
@@ -1956,7 +1956,7 @@ mod tests {
     fn real_animals_use_up_food_that_isnt_really_there() {
         let mut sim = crate::made::sim(1, 2);
         sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
-        let (at, regions) = (sim.player.pos, sim.populations.regions_mut().unwrap());
+        let (at, regions) = (sim.entities.me.player.pos, sim.populations.regions_mut().unwrap());
         chunk_of(at.xz()).within(1).into_iter().for_each(|pos| _ = regions.load(pos, |_| false));
         let left = |sim: &Sim| sim.populations.left(at.xz(), Kind::Chaffinch);
         let mut hungry = Animal::at(Kind::Chaffinch, at);
@@ -2031,14 +2031,14 @@ mod tests {
         let mut sim = crate::made::sim(1, 3);
         sim.time = 20.5 * DAY;
         sim.populations.set(regions, &sim.world.chunks);
-        let here = chunk_of(sim.player.pos.xz());
+        let here = chunk_of(sim.entities.me.player.pos.xz());
         // Far too many hares and wolves for what grows there, and enough jays that some lay.
         let all = [(Kind::Jay, 2000.0), (Kind::Hare, 3000.0), (Kind::Wolf, 3000.0)];
         for (kind, count) in all {
             let region = sim.populations.regions_mut().unwrap().at(here, false).unwrap();
             region.set_count(number(kind).unwrap(), count);
         }
-        let x = sim.player.pos.x.raw();
+        let x = sim.entities.me.player.pos.x.raw();
         go(&mut sim, x);
         sim.animals.all.iter_mut().find(|a| a.kind == Kind::Jay).unwrap().life.age = 1e6;
         // They leave while there's a living egg: later, all may have spoiled.
@@ -2080,7 +2080,7 @@ mod tests {
         let mut sim = Sim::new(number_of("SEED", 1.0) as u32, number_of("RADIUS", 10.0) as i32);
         sim.time = number_of("FROM", 22.0) * DAY;
         sim.populations.set(Regions::new(&sim.world.land), &sim.world.chunks);
-        let x = sim.player.pos.x.raw();
+        let x = sim.entities.me.player.pos.x.raw();
         go(&mut sim, x);
         let (days, start) = (number_of("DAYS", 2.0), std::time::Instant::now());
         for _ in 0..(days * DAY * f64::from(crate::TICK_RATE)) as u32 {
@@ -2146,21 +2146,22 @@ mod tests {
         sim.populations.set(regions, &sim.world.chunks);
         if number_of("CAVE", 0.0) > 0.0 {
             let beetles = number(Kind::Beetle).unwrap();
-            let here = chunk_of(sim.player.pos.xz());
+            let here = chunk_of(sim.entities.me.player.pos.xz());
             let caves = (0..100).flat_map(|far| here.within(far));
             let cave = caves.into_iter().find(|pos| nobody.would_be_in(beetles, std::iter::once(*pos)) > 1.0);
             let ChunkPos { x, z } = cave.expect("there's a cave");
             println!("a cave in chunk {x} {z}");
-            (sim.player.pos.x, sim.player.pos.z) = (((x * SIZE) as f32).into(), ((z * SIZE) as f32).into());
+            (sim.entities.me.player.pos.x, sim.entities.me.player.pos.z) =
+                (((x * SIZE) as f32).into(), ((z * SIZE) as f32).into());
         }
         if let Ok(name) = std::env::var("HERD") {
             let its = nobody.herds.iter().filter(|h| KINDS[h.kind].name == name);
-            let start = sim.player.pos.xz();
+            let start = sim.entities.me.player.pos.xz();
             let spots = its.filter_map(|h| Some((h.size, nobody.herd_spot(h.tag)?)));
             let near = spots.min_by(|a, b| a.1.distance(start).total_cmp(&b.1.distance(start)));
             let (size, at) = near.expect("there's a herd of them");
             println!("{size} {name} at {at:?}");
-            (sim.player.pos.x, sim.player.pos.z) = (at.x, at.z);
+            (sim.entities.me.player.pos.x, sim.entities.me.player.pos.z) = (at.x, at.z);
         }
         if let Some(row) = env("ROW") {
             let z = row.parse::<i32>().unwrap() * crate::regions::SIDE;
@@ -2168,16 +2169,17 @@ mod tests {
             let most = |x: &i32| nobody.would_be_in(hares, ChunkPos::new(*x, z).within(radius).into_iter());
             let x = (0..CHUNKS).step_by(16).max_by(|a, b| most(a).total_cmp(&most(b))).unwrap();
             println!("chunk {x} {z}, {:.0} hares", most(&x));
-            (sim.player.pos.x, sim.player.pos.z) = (((x * SIZE) as f32).into(), ((z * SIZE) as f32).into());
+            (sim.entities.me.player.pos.x, sim.entities.me.player.pos.z) =
+                (((x * SIZE) as f32).into(), ((z * SIZE) as f32).into());
         }
-        let x = sim.player.pos.x.raw();
+        let x = sim.entities.me.player.pos.x.raw();
         go(&mut sim, x);
         let hunters: Vec<_> = Kind::ALL.into_iter().filter(|k| is_number(*k) && k.species().hunts.is_some()).collect();
         for kind in hunters.iter().flat_map(|k| std::iter::repeat_n(*k, number_of("HUNTERS", 0.0) as usize)) {
             let place = (0..1000).find_map(|_| {
                 let random = &mut sim.animals.random;
                 let way = Vec2::from_angle(random.between(0.0, std::f32::consts::TAU));
-                let at = sim.player.pos.xz() + way * random.between(30.0, 130.0);
+                let at = sim.entities.me.player.pos.xz() + way * random.between(30.0, 130.0);
                 let new = newcomer(kind, &Body::pick(kind, &Place::usual(sim.time), random), at);
                 sim.give_place(&new, at)
             });
@@ -2348,7 +2350,7 @@ mod tests {
         sim.time = number_of("FROM", 20.0) * DAY;
         let mut nobody = Regions::new(&sim.world.land);
         sim.populations.set(nobody.clone(), &sim.world.chunks);
-        let home = sim.player.pos.x.raw();
+        let home = sim.entities.me.player.pos.x.raw();
         go(&mut sim, home);
         let kinds = Kind::ALL.into_iter().filter(|k| is_number(*k) && k.nests().is_some());
         let kinds: Vec<_> = kinds.collect();
@@ -2414,16 +2416,16 @@ mod tests {
         }
         sim.goes_on = true;
         let regions = Regions::new(&sim.world.land);
-        let start = sim.player.pos.xz();
+        let start = sim.entities.me.player.pos.xz();
         let deer = regions.herds.iter().filter(|h| h.kind == number(Kind::Deer).unwrap());
         let far = |tag: u32| regions.herd_spot(tag).unwrap().distance(start);
         let tag = deer.map(|h| h.tag).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap();
         let at = regions.herd_spot(tag).unwrap();
         sim.populations.set(regions, &sim.world.chunks);
         let go_by = |sim: &mut Sim, at: Flat| {
-            (sim.player.pos.x, sim.player.pos.z) = ((at.x.raw() - 90.0).into(), at.z);
-            let x = sim.player.pos.x.raw();
-            sim.player.pos.y = sim.world.land.ground(x as i32, at.z.raw() as i32) as f32 + 1.0;
+            (sim.entities.me.player.pos.x, sim.entities.me.player.pos.z) = ((at.x.raw() - 90.0).into(), at.z);
+            let x = sim.entities.me.player.pos.x.raw();
+            sim.entities.me.player.pos.y = sim.world.land.ground(x as i32, at.z.raw() as i32) as f32 + 1.0;
             go(sim, x);
         };
         go_by(&mut sim, at);
@@ -2463,7 +2465,7 @@ mod tests {
             if env("FOLLOW").is_some() && s % 10 == 0 {
                 let its = sim.animals.all.iter().filter(|a| a.herd == Some(tag) && !a.is_dead()).map(|a| a.pos);
                 let to = Point::middle_of(its).map(|p| p.xz()).or(sim.populations.regions().unwrap().herd_spot(tag));
-                if let Some(to) = to.filter(|to| to.distance(sim.player.pos.xz()) > 120.0) {
+                if let Some(to) = to.filter(|to| to.distance(sim.entities.me.player.pos.xz()) > 120.0) {
                     go_by(&mut sim, to);
                 }
             }

@@ -454,9 +454,11 @@ mod tests {
         sim.animals.spawning = false;
         crate::made::settle(&mut sim);
         sim.time = (23.0 + 7.0 / 24.0) * DAY;
-        let near = sim.player.pos.xz();
+        let near = sim.entities.me.player.pos.xz();
         let mut columns = (0..1600).map(|i| near + Vec2::new((i % 40) as f32 - 20.0, (i / 40) as f32 - 20.0));
-        let top = columns.find_map(|at| sim.world.treetop(at).filter(|t| t.distance(sim.player.pos) > 12.0)).unwrap();
+        let top = columns
+            .find_map(|at| sim.world.treetop(at).filter(|t| t.distance(sim.entities.me.player.pos) > 12.0))
+            .unwrap();
         for (i, food) in [0.9, 0.8].into_iter().enumerate() {
             let mut bird = Animal::at(Kind::Robin, top);
             (bird.food, bird.tag) = (food, 1000 + i as u32);

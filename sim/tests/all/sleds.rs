@@ -17,7 +17,7 @@ fn flat(snow: Option<Block>) -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let middle = sim.player.pos.floor().as_ivec3();
+    let middle = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-12..=12).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
         for y in -4..12 {
             let block = match y {
@@ -28,18 +28,18 @@ fn flat(snow: Option<Block>) -> (Sim, IVec3) {
             sim.world.set(middle + IVec3::new(x, y, z), block);
         }
     }
-    sim.player = Player::at(middle.as_vec3() + Vec3::new(0.5, 1.0, 8.5));
+    sim.entities.me.player = Player::at(middle.as_vec3() + Vec3::new(0.5, 1.0, 8.5));
     walk(&mut sim, Vec2::ZERO, 1.0);
     (sim, middle)
 }
 
 fn walk(sim: &mut Sim, walk: Vec2, seconds: f32) -> f32 {
-    let start = sim.player.pos;
+    let start = sim.entities.me.player.pos;
     for _ in 0..(seconds * 60.0) as u32 {
-        sim.vitals.warmth = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
         sim.tick(&Input { walk, ..Default::default() });
     }
-    (sim.player.pos - start).with_y(0.0).length()
+    (sim.entities.me.player.pos - start).with_y(0.0).length()
 }
 
 fn dig(sim: &mut Sim, ticks: u32) {
@@ -51,38 +51,38 @@ fn dig(sim: &mut Sim, ticks: u32) {
 
 /// Put a sled two blocks ahead.
 fn place(sim: &mut Sim) {
-    sim.inventory.add(Item::Sled, 1);
+    sim.entities.me.inventory.add(Item::Sled, 1);
     hold_slot(sim, Some(Item::Sled));
-    let ahead = sim.player.pos + Vec3::new(0.0, -0.2, -2.0);
-    sim.player.look_at(ahead);
+    let ahead = sim.entities.me.player.pos + Vec3::new(0.0, -0.2, -2.0);
+    sim.entities.me.player.look_at(ahead);
     click(sim);
     walk(sim, Vec2::ZERO, 0.5);
-    assert_eq!((sim.sleds.len(), sim.inventory.count(Item::Sled)), (1, 0));
+    assert_eq!((sim.sleds.len(), sim.entities.me.inventory.count(Item::Sled)), (1, 0));
 }
 
 fn look_at_frame(sim: &mut Sim) {
     let p = sim.sleds[0].drawn(1.0).0 + Vec3::Y * 0.15;
-    sim.player.look_at(p);
+    sim.entities.me.player.look_at(p);
 }
 
 /// Put crates on it and fill them with logs. Returns how many logs that takes.
 fn load(sim: &mut Sim) -> u32 {
-    sim.inventory.add(CRATE, CRATES as u32);
-    sim.inventory.add(LOG, 1000);
+    sim.entities.me.inventory.add(CRATE, CRATES as u32);
+    sim.entities.me.inventory.add(LOG, 1000);
     for _ in 0..CRATES {
         hold_slot(sim, Some(CRATE));
         look_at_frame(sim);
         click(sim);
     }
-    assert_eq!(sim.inventory.count(CRATE), 0);
+    assert_eq!(sim.entities.me.inventory.count(CRATE), 0);
     hold_slot(sim, Some(LOG));
     for i in 0..CRATES {
         let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * sim.sleds[0].crate_at(i);
-        sim.player.look_at(at + Vec3::Y * 0.6);
+        sim.entities.me.player.look_at(at + Vec3::Y * 0.6);
         click(sim);
     }
-    let left = sim.inventory.count(LOG);
-    sim.inventory.take(LOG, left);
+    let left = sim.entities.me.inventory.count(LOG);
+    sim.entities.me.inventory.take(LOG, left);
     1000 - left
 }
 
@@ -90,7 +90,7 @@ fn take_rope(sim: &mut Sim) {
     // Where the frame sticks out at the side.
     let side = taiga_sim::Sled::turn(sim.sleds[0].yaw) * Vec3::new(0.0, 0.2, 0.71);
     let at = sim.sleds[0].drawn(1.0).0 + side;
-    sim.player.look_at(at);
+    sim.entities.me.player.look_at(at);
     click(sim);
 }
 
@@ -98,15 +98,15 @@ fn take_rope(sim: &mut Sim) {
 fn a_full_crate_breaks_as_it_is_taken_off() {
     let (mut sim, _) = flat(Some(Block::of_snow(2)));
     place(&mut sim);
-    sim.inventory.add(CRATE, 1);
+    sim.entities.me.inventory.add(CRATE, 1);
     hold_slot(&mut sim, Some(CRATE));
     look_at_frame(&mut sim);
     click(&mut sim);
     let i = sim.sleds[0].crates.iter().position(Option::is_some).expect("there's one");
     let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * sim.sleds[0].crate_at(i);
-    sim.inventory.add(LOG, 9);
+    sim.entities.me.inventory.add(LOG, 9);
     hold_slot(&mut sim, Some(LOG));
-    sim.player.look_at(at + Vec3::Y * 0.6);
+    sim.entities.me.player.look_at(at + Vec3::Y * 0.6);
     click(&mut sim);
     let on_sled = |sim: &Sim| sim.sleds[0].crates.iter().flatten().filter_map(|l| l.stored.clone()).collect::<Vec<_>>();
     assert_eq!(on_sled(&sim)[0].pile.count(), 9);
@@ -122,10 +122,10 @@ fn a_full_crate_breaks_as_it_is_taken_off() {
     dig(&mut sim, 120);
     assert_eq!(sim.sleds.len(), 1);
     let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * sim.sleds[0].crate_at(i);
-    sim.player.look_at(at + Vec3::Y * 0.5);
+    sim.entities.me.player.look_at(at + Vec3::Y * 0.5);
     dig(&mut sim, 60);
     let had = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
-    assert_eq!([LOG, CRATE].map(|item| had(item) + sim.inventory.count(item)), [9, 1]);
+    assert_eq!([LOG, CRATE].map(|item| had(item) + sim.entities.me.inventory.count(item)), [9, 1]);
     assert!(sim.crates.is_empty() && sim.sleds[0].crates.iter().all(Option::is_none));
 
     look_at_frame(&mut sim);
@@ -133,7 +133,7 @@ fn a_full_crate_breaks_as_it_is_taken_off() {
     walk(&mut sim, Vec2::ZERO, 1.0);
     assert!(sim.sleds.is_empty());
     let dropped = sim.drops.iter().filter(|d| d.item == Item::Sled).count() as u32;
-    assert_eq!(dropped + sim.inventory.count(Item::Sled), 1);
+    assert_eq!(dropped + sim.entities.me.inventory.count(Item::Sled), 1);
 }
 
 #[test]
@@ -151,9 +151,9 @@ fn sleds_stay_where_they_are_left_and_get_up_hills() {
     assert!((sim.sleds[0].pos - start).with_y(0.0).length() < 0.01);
     take_rope(&mut sim);
     // Around it, up the step.
-    (sim.player.yaw, sim.player.pitch) = (0.6, 0.0);
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.6, 0.0);
     for _ in 0..240 {
-        sim.vitals.warmth = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
         sim.tick(&Input { walk: Vec2::Y, jump: true, ..Default::default() });
     }
     let sled = &sim.sleds[0];
@@ -253,7 +253,7 @@ fn harness(sim: &mut Sim) {
     let mut deer = Animal::at(Kind::Deer, sim.sleds[0].pos + Vec3::X * 2.0);
     (deer.life.tame, deer.food) = (true, 1.0);
     sim.animals.all = vec![deer];
-    sim.inventory.add(Item::Stick, 1);
+    sim.entities.me.inventory.add(Item::Stick, 1);
     hold_slot(sim, Some(Item::Stick));
     press_deer(sim);
     assert!(matches!(sim.sleds[0].ropes[..], [Puller::Animal(_)]), "{:?}", sim.sleds[0].ropes);
@@ -261,8 +261,8 @@ fn harness(sim: &mut Sim) {
 
 fn press_deer(sim: &mut Sim) {
     let deer = sim.animals.all[0].pos;
-    sim.player.pos = deer + Vec3::Z * 1.8;
-    sim.player.look_at(deer + Vec3::Y * 0.9);
+    sim.entities.me.player.pos = deer + Vec3::Z * 1.8;
+    sim.entities.me.player.look_at(deer + Vec3::Y * 0.9);
     click(sim);
 }
 
@@ -276,10 +276,10 @@ fn a_deer_waits_with_its_sled_until_the_rope_is_taken_back() {
     walk(&mut sim, Vec2::ZERO, 10.0);
     assert!(sim.sleds[0].pos.distance(before) < 0.5);
     // It trots to who holds out something to eat, with the sled, and faster than without one.
-    sim.inventory.add(Item::Fiber, 1);
+    sim.entities.me.inventory.add(Item::Fiber, 1);
     hold_slot(&mut sim, Some(Item::Fiber));
     let start = sim.animals.all[0].pos;
-    sim.player.pos = start + Vec3::Z * -13.0;
+    sim.entities.me.player.pos = start + Vec3::Z * -13.0;
     walk(&mut sim, Vec2::ZERO, 2.0);
     let far = [(sim.animals.all[0].pos, start), (sim.sleds[0].pos, before)].map(|(to, from)| to.distance(from));
     assert!(far[0] > 7.0 && far[1] > 6.0, "{far:?}");
@@ -304,10 +304,10 @@ fn deer_are_milked_in_harness() {
     take_rope(&mut sim);
     harness(&mut sim);
     sim.animals.all[0].life.milk = 1.0;
-    sim.inventory.add(Item::Block(Block::Pot), 1);
+    sim.entities.me.inventory.add(Item::Block(Block::Pot), 1);
     hold_slot(&mut sim, Some(Item::Block(Block::Pot)));
     press_deer(&mut sim);
-    assert!(sim.inventory.slots().iter().flatten().any(|s| s.0 == Item::Milk(Vessel::Pot)));
+    assert!(sim.entities.me.inventory.slots().iter().flatten().any(|s| s.0 == Item::Milk(Vessel::Pot)));
     assert!(matches!(sim.sleds[0].ropes[..], [Puller::Animal(_)]));
 }
 
@@ -317,16 +317,16 @@ fn someone_drives_a_team_from_a_seat() {
     place(&mut sim);
     sim.sleds[0].kind = SledKind::BigSled;
     // A seat takes the front row, and crates the rest.
-    sim.inventory.add(Item::Seat, 2);
+    sim.entities.me.inventory.add(Item::Seat, 2);
     for _ in 0..2 {
         hold_slot(&mut sim, Some(Item::Seat));
         look_at_frame(&mut sim);
         click(&mut sim);
     }
-    assert!(sim.sleds[0].seat && sim.inventory.count(Item::Seat) == 1, "only one fits");
-    sim.inventory.take(Item::Seat, 1);
+    assert!(sim.sleds[0].seat && sim.entities.me.inventory.count(Item::Seat) == 1, "only one fits");
+    sim.entities.me.inventory.take(Item::Seat, 1);
     sim.sleds[0].ropes.clear();
-    sim.inventory.add(CRATE, 8);
+    sim.entities.me.inventory.add(CRATE, 8);
     for _ in 0..8 {
         hold_slot(&mut sim, Some(CRATE));
         look_at_frame(&mut sim);
@@ -334,8 +334,8 @@ fn someone_drives_a_team_from_a_seat() {
     }
     let taken: Vec<_> = sim.sleds[0].crates.iter().map(Option::is_some).collect();
     assert_eq!(taken, [false, false, true, true, true, true, true, true]);
-    let left = sim.inventory.count(CRATE);
-    sim.inventory.take(CRATE, left);
+    let left = sim.entities.me.inventory.count(CRATE);
+    sim.entities.me.inventory.take(CRATE, left);
 
     // Each animal is tied on with a rope of its own.
     sim.sleds[0].ropes.clear();
@@ -344,29 +344,29 @@ fn someone_drives_a_team_from_a_seat() {
     for (i, kind) in [Kind::Deer, Kind::Hare].into_iter().enumerate() {
         let one = sim.add_tame(kind, front + Vec3::X * (i as f32 * 2.0 - 1.0), false);
         sim.animals.all.swap(0, one);
-        sim.sleds[0].ropes.push(Puller::Player(sim.id));
+        sim.sleds[0].ropes.push(Puller::Player(sim.entities.me.id));
         let at = sim.animals.all[0].pos;
-        sim.player.pos = at + Vec3::NEG_Z * 1.6;
-        sim.player.look_at(at + Vec3::Y * 0.3 * sim.animals.all[0].size().1);
+        sim.entities.me.player.pos = at + Vec3::NEG_Z * 1.6;
+        sim.entities.me.player.look_at(at + Vec3::Y * 0.3 * sim.animals.all[0].size().1);
         click(&mut sim);
     }
     assert!(matches!(sim.sleds[0].ropes[..], [Puller::Animal(a), Puller::Animal(b)] if a != b));
 
     let seat = sim.sleds[0].drawn(1.0).0 + sim.sleds[0].seat_at() + Vec3::Y * 0.2;
-    sim.player.pos = sim.sleds[0].pos + Vec3::new(1.6, 0.0, -0.9);
-    sim.player.look_at(seat);
+    sim.entities.me.player.pos = sim.sleds[0].pos + Vec3::new(1.6, 0.0, -0.9);
+    sim.entities.me.player.look_at(seat);
     click(&mut sim);
-    assert_eq!(sim.sleds[0].rider, Some(sim.id));
+    assert_eq!(sim.sleds[0].rider, Some(sim.entities.me.id));
 
     // All of it is saved.
     let mut sim = common::load(&sim.save().reread().unwrap(), 4).unwrap();
-    assert!(sim.player.seated && sim.sleds[0].seat && sim.sleds[0].rider == Some(sim.id));
+    assert!(sim.entities.me.player.seated && sim.sleds[0].seat && sim.sleds[0].rider == Some(sim.entities.me.id));
     assert_eq!((sim.sleds[0].kind, sim.sleds[0].ropes.len()), (SledKind::BigSled, 2));
     let start = sim.sleds[0].pos;
-    sim.player.yaw = 0.0;
+    sim.entities.me.player.yaw = 0.0;
     walk(&mut sim, Vec2::Y, 2.0);
     assert!(sim.sleds[0].pos.z - start.z < -1.5, "{} from {start}", sim.sleds[0].pos);
     sim.act(&Action::GetOut);
     walk(&mut sim, Vec2::ZERO, 0.1);
-    assert!(!sim.player.seated && sim.sleds[0].rider.is_none());
+    assert!(!sim.entities.me.player.seated && sim.sleds[0].rider.is_none());
 }

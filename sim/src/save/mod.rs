@@ -377,8 +377,8 @@ impl Sim {
             drops.extend(inventory.spilled().iter().map(|&(item, b)| dropped(item, b, guest.pos)));
             guest
         };
-        let me = saved(&self.as_person());
-        let mut guests: Vec<_> = self.others.iter().chain(&self.away).map(saved).collect();
+        let me = saved(&self.entities.me);
+        let mut guests: Vec<_> = self.entities.me.others().chain(&self.away).map(saved).collect();
         guests.sort_by_key(|g| g.id);
         drops.extend(self.drops.iter().map(|d| Dropped {
             age: d.age.max(0.0),
@@ -414,8 +414,8 @@ impl Sim {
             cheats: self.rules.cheats,
             advancements: self.rules.advancements,
             time: self.time,
-            chair: self.player.chair,
-            rides: self.player.rides,
+            chair: self.entities.me.player.chair,
+            rides: self.entities.me.player.rides,
             start: Some(world.start),
             ecology_time: ecology.time,
             fires: self.fires.iter().map(|(&at, &fuel)| Fire { at, fuel }).collect(),
@@ -464,15 +464,15 @@ impl Sim {
                     fuel: s.motor.map(|motor| motor.fuel),
                     rolling: s.rolling,
                     // Others come back later, with nothing in their hands.
-                    pulled: s.is_pulled_by(Puller::Player(self.id)),
+                    pulled: s.is_pulled_by(Puller::Player(self.entities.me.id)),
                     puller: 0,
                     team: s.team().collect(),
                     seat: s.seat,
-                    ridden: s.rider == Some(self.id),
+                    ridden: s.rider == Some(self.entities.me.id),
                     crates: s.crates.iter().map(|c| c.as_ref().map(loaded)).collect(),
                 })
                 .collect(),
-            boats: self.boats.iter().map(|b| boat(b, self.id)).collect(),
+            boats: self.boats.iter().map(|b| boat(b, self.entities.me.id)).collect(),
             drops,
             heat: (self.heat.saved(&self.world.chunks.heated))
                 .map(|(section, t, extra)| Heat { section, temperatures: t.to_vec(), extra })
@@ -647,7 +647,7 @@ impl Sim {
         self.world.broken.clear();
         self.world.beds_gone.clear();
         self.lose_missing_beds();
-        self.arriving = true;
+        self.entities.me.arriving = true;
         self.world.chunks.pack(usize::MAX);
     }
 
@@ -664,9 +664,9 @@ impl Sim {
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
         self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore, advancements: state.advancements };
         self.time = state.time;
-        self.trade(&mut unguest(&state.me(), unclear));
-        (self.player.chair, self.player.rides) = (state.chair, state.rides);
-        self.player.seated = state.chair.is_some() || state.rides.is_some();
+        *self.entities.me = unguest(&state.me(), unclear);
+        (self.entities.me.player.chair, self.entities.me.player.rides) = (state.chair, state.rides);
+        self.entities.me.player.seated = state.chair.is_some() || state.rides.is_some();
         self.world.start = state.start.unwrap_or(START);
         self.away = state.guests.iter().map(|g| unguest(g, unclear)).collect();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
@@ -701,7 +701,7 @@ impl Sim {
         self.signs.extend(state.signs.iter().map(|s| (s.at, s.text.clone())));
         for s in &state.sleds {
             let team = s.team.iter().copied().chain((s.puller > 0).then_some(s.puller)).map(Puller::Animal);
-            let ropes = team.chain(s.pulled.then_some(Puller::Player(self.id))).collect();
+            let ropes = team.chain(s.pulled.then_some(Puller::Player(self.entities.me.id))).collect();
             let kind = sled_kind(s, unclear);
             let links = [s.coupled.0, s.coupled.1].map(|is| if is { Link::Coupled } else { Link::Open });
             let mut sled = crate::Sled {
@@ -716,13 +716,13 @@ impl Sim {
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
             }
-            sled.rider = (s.ridden && (kind.has_wheels() || sled.seat)).then_some(self.id);
-            self.player.seated |= sled.rider.is_some();
+            sled.rider = (s.ridden && (kind.has_wheels() || sled.seat)).then_some(self.entities.me.id);
+            self.entities.me.player.seated |= sled.rider.is_some();
             self.sleds.push(sled);
         }
         for b in &state.boats {
-            let boat = unboat(b, self.id, unclear);
-            self.player.seated |= !boat.rowers.is_empty();
+            let boat = unboat(b, self.entities.me.id, unclear);
+            self.entities.me.player.seated |= !boat.rowers.is_empty();
             self.boats.push(boat);
         }
         for d in &state.drops {
@@ -1432,7 +1432,7 @@ mod tests {
     #[test]
     fn only_wild_ones_are_still_in_their_herd() {
         let mut sim = made::sim(1, 1);
-        let mut wild = Animal::at(Kind::Deer, sim.player.pos);
+        let mut wild = Animal::at(Kind::Deer, sim.entities.me.player.pos);
         wild.herd = Some(3);
         let mut tame = wild.clone();
         tame.life.tame = true;
@@ -1444,7 +1444,7 @@ mod tests {
     #[test]
     fn things_stay_on_tables() {
         let mut sim = made::sim(1, 1);
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
+        let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::Y * 20;
         sim.world.set(p, Block::LarchTable);
         let rotten = food::Batch { rot: 0.5, count: 1 };
         assert!(sim.lay_on_table(p, 1, crate::LIT_CANDLE, food::Batch { rot: 0.0, count: 1 }, 100));
@@ -1521,7 +1521,7 @@ mod tests {
         let save = Save { state, chunks: [((0, 0), chunk)].into(), ..Save::default() };
         let (mut sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1)), None).unwrap();
         assert_eq!(unclear, ["no such item", "no such animal", "stine"]);
-        assert_eq!(sim.inventory.count(Item::Hatchet), 1);
+        assert_eq!(sim.entities.me.inventory.count(Item::Hatchet), 1);
         sim.world.prepare(at.x, at.z);
         assert_eq!([at, at + IVec3::Y].map(|p| sim.world.at(p)), [Some(Block::Air), Some(Block::Planks)]);
 

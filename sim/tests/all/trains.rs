@@ -18,20 +18,20 @@ fn flat() -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
-    let middle = sim.player.pos.floor().as_ivec3();
+    let middle = sim.entities.me.player.pos.floor().as_ivec3();
     for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
         for y in -2..8 {
             sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
         }
     }
-    sim.player = Player::at(middle.as_vec3() + Vec3::new(3.5, 0.0, 10.5));
+    sim.entities.me.player = Player::at(middle.as_vec3() + Vec3::new(3.5, 0.0, 10.5));
     pass(&mut sim, Vec2::ZERO, 0.5);
     (sim, middle)
 }
 
 fn pass(sim: &mut Sim, walk: Vec2, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
-        sim.vitals.warmth = 100.0;
+        sim.entities.me.vitals.warmth = 100.0;
         sim.tick(&Input { walk, ..Default::default() });
     }
 }
@@ -39,14 +39,14 @@ fn pass(sim: &mut Sim, walk: Vec2, seconds: f32) {
 /// Click on a point with something in hand, or nothing.
 fn click(sim: &mut Sim, item: Option<Item>, at: Vec3) {
     if let Some(item) = item {
-        sim.inventory.add(item, 1);
-        assert!(sim.inventory.take_in_hand(item), "there's no {item:?}");
+        sim.entities.me.inventory.add(item, 1);
+        assert!(sim.entities.me.inventory.take_in_hand(item), "there's no {item:?}");
     } else {
-        let empty = (0..9).find(|&slot| sim.inventory.slots()[slot].is_none()).unwrap();
-        sim.inventory.select(empty);
+        let empty = (0..9).find(|&slot| sim.entities.me.inventory.slots()[slot].is_none()).unwrap();
+        sim.entities.me.inventory.select(empty);
     }
-    let to = (at - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    let to = (at - sim.entities.me.player.eye(1.0)).normalize();
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
     sim.tick(&Input { use_held: true, ..Default::default() });
     sim.tick(&Input::default());
 }
@@ -81,8 +81,9 @@ fn put_train(sim: &mut Sim, at: IVec3, cars: usize) {
 
 /// Have the player drive, looking ahead.
 fn board(sim: &mut Sim) {
-    sim.sleds[0].rider = Some(sim.id);
-    (sim.player.seated, sim.player.yaw, sim.player.pitch) = (true, sim.sleds[0].yaw, 0.0);
+    sim.sleds[0].rider = Some(sim.entities.me.id);
+    (sim.entities.me.player.seated, sim.entities.me.player.yaw, sim.entities.me.player.pitch) =
+        (true, sim.sleds[0].yaw, 0.0);
 }
 
 fn is_coupled(sim: &Sim) -> bool {
@@ -95,7 +96,7 @@ fn trains_are_put_together_driven_and_taken_apart() {
     let (mut sim, middle) = flat();
     lay(&mut sim, middle + IVec3::Z * 14, 36);
     let on = |z: f32| middle.as_vec3() + Vec3::new(0.5, 0.1, z);
-    sim.player.pos = (middle.as_vec3() + Vec3::new(2.5, 0.0, 9.0)).into();
+    sim.entities.me.player.pos = (middle.as_vec3() + Vec3::new(2.5, 0.0, 9.0)).into();
     click(&mut sim, Some(Item::EngineCar), on(6.5));
     click(&mut sim, Some(Item::TrainCar), on(11.5));
     assert_eq!(sim.sleds.iter().map(|s| s.kind).collect::<Vec<_>>(), [SledKind::EngineCar, SledKind::TrainCar]);
@@ -105,14 +106,14 @@ fn trains_are_put_together_driven_and_taken_apart() {
     // Without an engine, it goes nowhere.
     let at = floor(&sim, 0);
     click(&mut sim, None, at);
-    assert_eq!(sim.sleds[0].rider, Some(sim.id));
-    (sim.player.yaw, sim.player.pitch) = (sim.sleds[0].yaw, 0.0);
+    assert_eq!(sim.sleds[0].rider, Some(sim.entities.me.id));
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (sim.sleds[0].yaw, 0.0);
     let start = sim.sleds[0].pos;
     pass(&mut sim, Vec2::Y, 1.0);
     assert!(sim.sleds[0].pos.distance(start) < 0.01);
     sim.act(&Action::GetOut);
     sim.tick(&Input::default());
-    sim.player.pos = (middle.as_vec3() + Vec3::new(2.5, 0.0, 9.0)).into();
+    sim.entities.me.player.pos = (middle.as_vec3() + Vec3::new(2.5, 0.0, 9.0)).into();
     pass(&mut sim, Vec2::ZERO, 0.3);
 
     click(&mut sim, Some(ENGINE), at);
@@ -129,12 +130,12 @@ fn trains_are_put_together_driven_and_taken_apart() {
     // What's in the chest weighs on it too.
     let chest = sim.sleds[1].pos + sim.sleds[1].turned(1.0) * sim.sleds[1].crate_at(1) + Vec3::Y * 0.3;
     click(&mut sim, None, chest.raw());
-    assert!(sim.open_chest.is_some());
-    sim.inventory.add(Item::Rock, 5);
-    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == Item::Rock)).unwrap();
-    sim.with_chest(|sim| sim.inventory.send_across(slot));
+    assert!(sim.entities.me.open_chest.is_some());
+    sim.entities.me.inventory.add(Item::Rock, 5);
+    let slot = sim.entities.me.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == Item::Rock)).unwrap();
+    sim.with_chest(|sim| sim.entities.me.inventory.send_across(slot));
     assert!((sim.sleds[1].weight() - before - on_it[0] - on_it[1] - 5.0 * Item::Rock.weight()).abs() < 0.001);
-    sim.open_chest = None;
+    sim.entities.me.open_chest = None;
 
     // They couple as the engine car backs into the other.
     board(&mut sim);
@@ -163,7 +164,7 @@ fn trains_are_put_together_driven_and_taken_apart() {
     pass(&mut sim, Vec2::ZERO, 2.0);
     let (a, b) = (sim.sleds[0].pos, sim.sleds[1].pos);
     let link = a.lerp(b, 0.5);
-    sim.player.pos = link + Vec3::new(2.0, -0.1, 0.0);
+    sim.entities.me.player.pos = link + Vec3::new(2.0, -0.1, 0.0);
     pass(&mut sim, Vec2::ZERO, 0.2);
     for coupled in [false, true, false] {
         click(&mut sim, None, (link + Vec3::Y * 0.3).raw());
@@ -197,8 +198,8 @@ fn trains_stay_together_wherever_rails_go() {
     board(&mut sim);
     let ended = |sim: &Sim| sim.sleds[0].pos.x - middle.x > 14.1;
     for _ in 0..1200 {
-        sim.vitals.warmth = 100.0;
-        sim.player.pitch = 0.0;
+        sim.entities.me.vitals.warmth = 100.0;
+        sim.entities.me.player.pitch = 0.0;
         sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
         for pair in sim.sleds.windows(2) {
             // It's shorter straight across the bend.

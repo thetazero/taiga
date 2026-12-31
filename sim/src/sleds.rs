@@ -895,7 +895,7 @@ impl Sim {
     }
 
     pub(crate) fn tick_sleds(&mut self) {
-        self.each(|sim| sim.player.turned = 0.0);
+        self.each(|sim| sim.entities.me.player.turned = 0.0);
         let wanted = self.seat_riders();
         self.tend_links();
         let trains = self.trains();
@@ -915,19 +915,20 @@ impl Sim {
             landed.extend(sled.rider.map(|id| (id, fell)));
         }
         for (id, fell) in landed {
-            self.as_player(id, |sim| sim.player.fell = fell);
+            self.as_player(id, |sim| sim.entities.me.player.fell = fell);
         }
         let strengths: Vec<_> = self.sleds.iter().map(|sled| self.team_strength(sled)).collect();
         self.each_up(|sim| {
             let mut pull = 0.0;
             for i in 0..sim.sleds.len() {
                 let from = sim.sleds[i].pos;
-                let hauls = sim.sleds[i].is_pulled_by(Puller::Player(sim.id));
+                let hauls = sim.sleds[i].is_pulled_by(Puller::Player(sim.entities.me.id));
                 let share = if hauls { PLAYER_PULLS / strengths[i] } else { 1.0 };
-                pull += share * sim.sleds[i].be_moved(&sim.world, sim.id, &sim.player, weights[i]);
+                pull +=
+                    share * sim.sleds[i].be_moved(&sim.world, sim.entities.me.id, &sim.entities.me.player, weights[i]);
                 sim.take_along(&trains, i, from);
             }
-            sim.player.pull = pull;
+            sim.entities.me.player.pull = pull;
         });
         self.animals.all.iter_mut().for_each(|animal| animal.pull = None);
         for (i, weight) in weights.iter().enumerate() {
@@ -959,7 +960,7 @@ impl Sim {
         // Whoever drives a team steers by where they look, so that isn't turned with it.
         let turned = |s: &Sled| Some((s.rider.filter(|_| s.kind.has_wheels())?, angle(s.yaw - s.previous_yaw)));
         for (id, turned) in self.sleds.iter().filter_map(turned).collect::<Vec<_>>() {
-            self.as_player(id, |sim| sim.player.turn_along(turned));
+            self.as_player(id, |sim| sim.entities.me.player.turn_along(turned));
         }
     }
 
@@ -991,7 +992,7 @@ impl Sim {
             sled.has_headroom(&self.world, sled.pos)
         } else {
             // It's higher with someone on it, and would rise out of a low roof, through it.
-            let ridden = Sled { rider: Some(self.id), ..sled.clone() };
+            let ridden = Sled { rider: Some(self.entities.me.id), ..sled.clone() };
             sled.has_room_for_driver(&self.world) && ridden.body().touched(&self.world.chunks).is_empty()
         };
         if !has_room || sled.is_wet(&self.world) {
@@ -1000,30 +1001,32 @@ impl Sim {
         self.let_go();
         self.give_up_seat();
         let sled = &mut self.sleds[i];
-        if sled.kind.is_pushed_by_rider() && angle(self.player.yaw - sled.yaw).abs() > std::f32::consts::FRAC_PI_2 {
+        if sled.kind.is_pushed_by_rider()
+            && angle(self.entities.me.player.yaw - sled.yaw).abs() > std::f32::consts::FRAC_PI_2
+        {
             // Both of its ends look the same.
             sled.yaw = (sled.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
             sled.pitch = -sled.pitch;
             sled.hold_still();
         }
-        sled.rider = Some(self.id);
-        self.player.seated = true;
-        (self.player.yaw, self.player.pitch) = (sled.yaw, 0.0);
+        sled.rider = Some(self.entities.me.id);
+        self.entities.me.player.seated = true;
+        (self.entities.me.player.yaw, self.entities.me.player.pitch) = (sled.yaw, 0.0);
     }
 
     /// Where the player sits, if it's in a cart.
     pub(crate) fn cart_seat(&self) -> Option<Point> {
-        self.sleds.iter().find(|s| s.rider == Some(self.id)).map(Sled::seat)
+        self.sleds.iter().find(|s| s.rider == Some(self.entities.me.id)).map(Sled::seat)
     }
 
     /// Whether the player sits in a cart that went into water.
     pub(crate) fn rides_into_water(&self) -> bool {
-        self.sleds.iter().any(|s| s.rider == Some(self.id) && s.is_wet(&self.world))
+        self.sleds.iter().any(|s| s.rider == Some(self.entities.me.id) && s.is_wet(&self.world))
     }
 
     /// Get out of a cart, next to it if there's room, rather than in its way. Returns whether they were in one.
     pub(crate) fn leave_cart(&mut self) -> bool {
-        let Some(i) = self.sleds.iter().position(|s| s.rider == Some(self.id)) else { return false };
+        let Some(i) = self.sleds.iter().position(|s| s.rider == Some(self.entities.me.id)) else { return false };
         self.give_up_seat();
         let sled = &self.sleds[i];
         let along = Sled::turn(sled.yaw) * Vec3::NEG_Z;
@@ -1038,15 +1041,15 @@ impl Sim {
         let above = above.filter(|p| !Player::at(*p).is_stuck(&self.world));
         let to = near.or_else(beside).or_else(|| above.into_iter().next());
         if let Some(to) = to {
-            self.player.pos = to + Vec3::Y * GAP;
+            self.entities.me.player.pos = to + Vec3::Y * GAP;
         }
-        self.player.velocity = Vec3::ZERO;
+        self.entities.me.player.velocity = Vec3::ZERO;
         true
     }
 
     /// Which sled is in front of what's behind it, if it's in reach.
     pub(crate) fn sled_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, SledPart)> {
-        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+        let (eye, direction) = (self.entities.me.player.eye(1.0), self.entities.me.player.look_direction());
         let near = self.sleds.iter().enumerate().filter(|(_, s)| s.pos.distance(eye) < reach + 3.0);
         let hits = near.filter_map(|(i, s)| Some((i, s.hit(eye, direction, [0, 1].map(|end| self.can_link(i, end)))?)));
         self.nearest_before(hits, target, reach)
@@ -1055,7 +1058,7 @@ impl Sim {
     /// Put a sled where the player looks, or a cart, if there's room.
     pub(crate) fn place_sled(&mut self, target: Target, kind: SledKind) {
         let at = |p: IVec3| p.as_vec3() + Vec3::new(0.5, GAP, 0.5);
-        let mut sled = Sled { kind, ..Sled::at(at(target.front), self.player.yaw) };
+        let mut sled = Sled { kind, ..Sled::at(at(target.front), self.entities.me.player.yaw) };
         let rails = self.world.on_rails(at(target.pos).into()).filter(|_| kind.has_wheels());
         let is_free = if let Some(rails) = rails {
             sled.pos = rails.pos();
@@ -1080,9 +1083,9 @@ impl Sim {
             sled.bodies().all(|body| body.touched(&self.world.chunks).is_empty())
                 && !self.someone_overlaps(target.front)
         };
-        if is_free && self.inventory.take(sled.item(), 1) {
+        if is_free && self.entities.me.inventory.take(sled.item(), 1) {
             self.block_noise(Sound::Place, Block::Planks, sled.cell());
-            self.stats.add_of(Stat::Placed, sled.item().name(), 1.0);
+            self.entities.me.stats.add_of(Stat::Placed, sled.item().name(), 1.0);
             self.sleds.push(sled);
         }
     }
@@ -1096,20 +1099,20 @@ impl Sim {
             }
             return;
         }
-        let held = self.inventory.held();
+        let held = self.entities.me.inventory.held();
         let put = held.and_then(|item| if let Item::Block(block) = item { Loaded::of(block) } else { None });
         if pressed
             && let (Some(item), Some(loaded)) = (held, put)
             && let Some(free) = self.sleds[i].room()
         {
-            if self.inventory.take(item, 1) {
+            if self.entities.me.inventory.take(item, 1) {
                 self.block_noise(Sound::Place, loaded.block(), self.sleds[i].cell());
                 self.sleds[i].crates[free] = Some(loaded);
             }
             return;
         }
         if pressed && held == Some(Item::Seat) && self.sleds[i].has_room_for_seat() {
-            if self.inventory.take(Item::Seat, 1) {
+            if self.entities.me.inventory.take(Item::Seat, 1) {
                 self.block_noise(Sound::Place, Block::Planks, self.sleds[i].cell());
                 self.sleds[i].seat = true;
             }
@@ -1121,7 +1124,7 @@ impl Sim {
         match part {
             SledPart::Crate(n) if self.sleds[i].crates[n].as_ref().is_some_and(|l| l.chest.is_some()) => {
                 if pressed {
-                    self.open_chest = Some(OpenChest::On(i, n));
+                    self.entities.me.open_chest = Some(OpenChest::On(i, n));
                     self.block_noise(Sound::Place, Block::Chest, self.sleds[i].cell());
                 }
             }
@@ -1129,15 +1132,15 @@ impl Sim {
             SledPart::Seat if pressed && self.sleds[i].rider.is_none() => self.get_in_cart(i),
             SledPart::Frame | SledPart::Motor if pressed => {
                 let sled = &self.sleds[i];
-                let me = Puller::Player(self.id);
+                let me = Puller::Player(self.entities.me.id);
                 let drops = sled.is_pulled_by(me);
                 // Who crouches takes the rope of an empty cart.
                 let has_seat = sled.is_empty() || (sled.kind.is_engine() && sled.rider.is_none());
-                if sled.kind.has_wheels() && has_seat && !drops && !self.doing.crouch {
+                if sled.kind.has_wheels() && has_seat && !drops && !self.entities.me.doing.crouch {
                     return self.get_in_cart(i);
                 }
                 // Not from where they sit in one, or from up on an animal.
-                if self.cart_seat().is_some() || self.player.rides.is_some() {
+                if self.cart_seat().is_some() || self.entities.me.player.rides.is_some() {
                     return;
                 }
                 self.let_go();
@@ -1161,7 +1164,7 @@ impl Sim {
                 let item = self.sleds.remove(i).item();
                 // They're known by which they are.
                 self.each(|sim| {
-                    if let Some(OpenChest::On(on, _)) = &mut sim.open_chest
+                    if let Some(OpenChest::On(on, _)) = &mut sim.entities.me.open_chest
                         && *on > i
                     {
                         *on -= 1;
@@ -1291,8 +1294,9 @@ mod tests {
             sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
             sim.world.set(p + IVec3::new(x, 0, z), Block::of_snow(if z < 0 { 3 } else { 1 }));
         }
-        (sim.player.pos, sim.player.yaw) = (Point::from(p.as_vec3() + Vec3::new(3.5, 1.0, 3.5)), 0.0);
-        sim.inventory.add(Item::BigSled, 1);
+        (sim.entities.me.player.pos, sim.entities.me.player.yaw) =
+            (Point::from(p.as_vec3() + Vec3::new(3.5, 1.0, 3.5)), 0.0);
+        sim.entities.me.inventory.add(Item::BigSled, 1);
         sim.place_sled(Target { pos: p - IVec3::Y, front: p }, SledKind::BigSled);
         assert_eq!(sim.sleds.len(), 1);
     }
@@ -1326,7 +1330,7 @@ mod tests {
         assert_eq!(sim.sleds[0].rider, None);
         sim.world.set(roof, Block::Air);
         sim.get_in_cart(0);
-        assert_eq!(sim.sleds[0].rider, Some(sim.id));
+        assert_eq!(sim.sleds[0].rider, Some(sim.entities.me.id));
     }
 
     #[test]

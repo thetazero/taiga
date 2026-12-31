@@ -712,7 +712,7 @@ mod tests {
         let mut sim = crate::made::sim(1, 1);
         (sim.time, sim.forced_weather) = (1.5 * DAY, crate::Forced::named("clear"));
         for (flowers, moves) in [(ENOUGH - 1.0, false), (ENOUGH, true)] {
-            let mut hive = Hive { flowers, ..Hive::built(sim.player.pos.floor().as_ivec3()) };
+            let mut hive = Hive { flowers, ..Hive::built(sim.entities.me.player.pos.floor().as_ivec3()) };
             // For so long that they surely would.
             sim.move_in(&mut hive, &sim.weather(), 2.0 * MOVE_IN);
             assert_eq!(hive.bees, moves, "{flowers}");
@@ -747,7 +747,7 @@ mod tests {
         let mut sim = made::sim(1, 1);
         // A day in summer without rain.
         (sim.time, sim.forced_weather) = (1.5 * DAY, crate::Forced::named("clear"));
-        let far = sim.player.pos.floor().as_ivec3() + IVec3::X * 2000;
+        let far = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 2000;
         sim.hives = vec![Hive { flowers: 0.0, ..Hive::new(far, IVec3::X, 5.0) }];
         (0..2).for_each(|_| sim.live_bees(60.0));
         assert!(sim.hives[0].honey > 5.0, "{}", sim.hives[0].honey);
@@ -798,7 +798,7 @@ mod tests {
         let (mut real, mut guess, mut chunks) = (0, 0.0, 0);
         for _ in 0..80 {
             let [x, z] = [0, 1].map(|_| random.next() * crate::torus::AROUND as f32);
-            (sim.player.pos.x, sim.player.pos.z) = (x.into(), z.into());
+            (sim.entities.me.player.pos.x, sim.entities.me.player.pos.z) = (x.into(), z.into());
             for _ in 0..3 {
                 sim.stream();
                 while !sim.world.is_settled() {
@@ -808,7 +808,7 @@ mod tests {
             }
             sim.hives.clear();
             while sim.find_hives() {}
-            let corner = ChunkPos::containing(sim.player.pos);
+            let corner = ChunkPos::containing(sim.entities.me.player.pos);
             let its: Vec<_> = (0..WIDE).flat_map(|x| (0..WIDE).map(move |z| (x - WIDE / 2, z - WIDE / 2))).collect();
             let its: Vec<_> = its.into_iter().map(|(x, z)| ChunkPos::new(corner.x + x, corner.z + z)).collect();
             real += sim.hives.iter().filter(|h| its.contains(&h.chunk())).count();

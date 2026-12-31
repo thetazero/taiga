@@ -57,16 +57,16 @@ impl Chest {
 impl Sim {
     /// Do something with the inventory, and with what's in the open chest, if one is.
     pub fn with_chest<T>(&mut self, act: impl FnOnce(&mut Sim) -> T) -> T {
-        let Some(open) = self.open_chest else { return act(self) };
+        let Some(open) = self.entities.me.open_chest else { return act(self) };
         let Chest { mut items, room } = match open {
             OpenChest::At(p) => self.chests.remove(&p),
             OpenChest::On(..) => self.chest_on(open).map(std::mem::take),
         }
         .unwrap_or_default();
         items.holds = self.holds(open);
-        self.inventory.chest = Some(Box::new(items));
+        self.entities.me.inventory.chest = Some(Box::new(items));
         let result = act(self);
-        if let Some(items) = self.inventory.chest.take() {
+        if let Some(items) = self.entities.me.inventory.chest.take() {
             let chest = Chest { items: *items, room };
             match open {
                 OpenChest::At(p) => self.put_chest(p, chest),
@@ -82,8 +82,8 @@ impl Sim {
 
     /// A copy of the inventory, with what's in the open chest.
     pub fn inventory_and_chest(&self) -> Inventory {
-        let mut inventory = self.inventory.clone();
-        inventory.chest = self.open_chest.map(|open| {
+        let mut inventory = self.entities.me.inventory.clone();
+        inventory.chest = self.entities.me.open_chest.map(|open| {
             let chest = self.look_in(open);
             let mut items = chest.map_or_else(Inventory::of_chest, |chest| chest.items.clone());
             items.holds = self.holds(open);
@@ -111,7 +111,7 @@ impl Sim {
 
     /// Which kind of chest is open.
     pub fn open_chest_block(&self) -> Option<Block> {
-        match self.open_chest? {
+        match self.entities.me.open_chest? {
             OpenChest::At(p) => self.world.at(p),
             OpenChest::On(i, n) => Some(self.sleds.get(i)?.crates.get(n)?.as_ref()?.block()),
         }
@@ -145,7 +145,7 @@ impl Sim {
 
     /// Close the open chest, if it's gone or out of reach.
     pub(crate) fn tick_chest(&mut self) {
-        let at = match self.open_chest {
+        let at = match self.entities.me.open_chest {
             None => return,
             Some(OpenChest::At(p)) => {
                 self.world.at(p).is_some_and(|b| b.is_chest()).then(|| Point::from(p.as_vec3() + 0.5))
@@ -154,9 +154,9 @@ impl Sim {
                 self.look_in(open).map(|_| self.sleds[i].crate_place(n) + Vec3::Y * 0.5)
             }
         };
-        let is_near = at.is_some_and(|at| self.player.eye(1.0).distance(at) < CLOSES);
-        if !is_near || self.death.is_some() || self.won {
-            self.open_chest = None;
+        let is_near = at.is_some_and(|at| self.entities.me.player.eye(1.0).distance(at) < CLOSES);
+        if !is_near || self.entities.me.death.is_some() || self.entities.me.won {
+            self.entities.me.open_chest = None;
         }
     }
 

@@ -78,7 +78,7 @@ mod tests {
     #[test]
     fn it_is_known_where_an_animal_was_but_not_from_too_long_ago() {
         let mut sim = made::sim(1, 1);
-        let mut deer = Animal::at(Kind::Deer, sim.player.pos);
+        let mut deer = Animal::at(Kind::Deer, sim.entities.me.player.pos);
         deer.tag = 7;
         sim.animals.all = vec![deer];
         for _ in 0..3 * MOST {
@@ -93,19 +93,19 @@ mod tests {
     #[test]
     fn who_starts_again_is_not_hit_where_they_lay() {
         let mut sim = made::sim(1, 1);
-        let lay = sim.player.pos;
-        sim.death = Some(crate::vitals::FROZE);
+        let lay = sim.entities.me.player.pos;
+        sim.entities.me.death = Some(crate::vitals::FROZE);
         (0..20).for_each(|_| sim.remember());
-        sim.death = None;
-        sim.player.pos = lay + Vec3::X * 30.0;
-        assert_eq!(sim.moved_since(Victim::Player(sim.id), 10), Vec3::ZERO);
+        sim.entities.me.death = None;
+        sim.entities.me.player.pos = lay + Vec3::X * 30.0;
+        assert_eq!(sim.moved_since(Victim::Player(sim.entities.me.id), 10), Vec3::ZERO);
     }
 
     #[test]
     fn a_goose_that_flies_by_is_hit_where_it_was_seen() {
         let mut sim = made::sim(1, 1);
         (0..20).for_each(|_| sim.remember());
-        let seen = sim.player.pos + Vec3::Y * 30.0;
+        let seen = sim.entities.me.player.pos + Vec3::Y * 30.0;
         let mut goose = Animal::at(Kind::Goose, seen);
         goose.velocity = Vec3::X * 12.0;
         let flown = flown_since(goose.velocity, 15);
@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn who_was_in_reach_of_what_a_player_saw_is_hit() {
         let mut sim = made::sim(1, 1);
-        let start = sim.player.pos + Vec3::X * 2.0;
+        let start = sim.entities.me.player.pos + Vec3::X * 2.0;
         let mut deer = Animal::at(Kind::Deer, start);
         deer.tag = 7;
         sim.animals.all = vec![deer];
@@ -127,7 +127,7 @@ mod tests {
             sim.remember();
             sim.animals.all[0].pos += Vec3::Z * 0.2;
         }
-        sim.player.look_at(start + Vec3::Y);
+        sim.entities.me.player.look_at(start + Vec3::Y);
         assert_eq!([0, MOST].map(|ago| sim.victim_seen(ago)), [None, Some(Victim::Animal(0))]);
     }
 }

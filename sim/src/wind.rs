@@ -236,7 +236,7 @@ impl Sim {
     }
 
     fn drifted_after(&self, seconds: f64) -> Drifted {
-        let at = self.player.pos.raw();
+        let at = self.entities.me.player.pos.raw();
         let goes = self.weather().at(at).goes();
         Drifted {
             air: self.drifted.air + goes.as_dvec2() * seconds,

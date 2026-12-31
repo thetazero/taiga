@@ -227,7 +227,7 @@ impl Camera {
         let medium = Medium::at(&sim.world, eye);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
-        let here = weather.at(climate::under_clouds(sim.player.pos.raw()));
+        let here = weather.at(climate::under_clouds(sim.entities.me.player.pos.raw()));
         // Over the clouds, it's always clear.
         let under = sky::under_clouds(eye.y);
         let clouds = here.clouds * under;
@@ -697,7 +697,7 @@ impl Renderer {
 
     /// Catch up with the world, so many seconds after the last time: which chunks there are to draw. Doesn't block.
     pub fn update(&mut self, sim: &Sim, passed: f32) {
-        let (world, player) = (&sim.world, &sim.player);
+        let (world, player) = (&sim.world, &sim.entities.me.player);
         self.here = going_on(self.here, player.pos);
         let here = ChunkPos::containing(self.here);
         // Others are loaded for what's in them, not to be seen.
@@ -836,12 +836,12 @@ impl Renderer {
             outdated && sim.world.at(b.pos).is_some_and(|block| block != b.block)
         });
         let dug = sim.everyone().filter_map(|someone| Breaking::by(&someone, &sim.world)).collect();
-        self.breaking = shown_breaking(broken, dug, sim.player.pos.floor().as_ivec3());
+        self.breaking = shown_breaking(broken, dug, sim.entities.me.player.pos.floor().as_ivec3());
     }
 
     /// Draw the land that the map will show when it's opened here, unless that's done already. Doesn't block.
     pub fn prepare_map(&mut self, sim: &Sim) {
-        let map = map::Map::new(sim.player.pos.raw(), glam::Vec2::ZERO, self.settings);
+        let map = map::Map::new(sim.entities.me.player.pos.raw(), glam::Vec2::ZERO, self.settings);
         self.draw_land(map.scope(&hud::Layout::new(self.size)), sim, false);
     }
 

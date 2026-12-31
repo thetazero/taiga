@@ -283,12 +283,12 @@ mod tests {
     fn torches_scare_and_only_tallow_smokes_but_not_enough_for_racks_and_bees() {
         for kind in TorchKind::ALL {
             let mut sim = made::sim(1, 1);
-            sim.inventory.add(kind.item(true), 1);
+            sim.entities.me.inventory.add(kind.item(true), 1);
             let fire = sim.all_fires().next().expect("it's in hand");
             assert!(fire.what == Burns::Held(kind) && fire.heat > 0.0, "{kind:?}");
             assert_eq!((fire.scares(), fire.smoke > 0.0), (kind == TorchKind::Torch, kind == TorchKind::Tallow));
             assert_eq!(fire.smoke_to(fire.pos + IVec3::Y), None);
-            sim.inventory.douse_torches();
+            sim.entities.me.inventory.douse_torches();
             assert_eq!(sim.all_fires().count(), 0);
             sim.animals.all = [Kind::Deer, Kind::Perch].map(|kind| Animal::at(kind, AT.as_vec3())).into();
             let warm: Vec<_> = sim.warm().map(|warm| warm.heat).collect();

@@ -55,9 +55,9 @@ fn fly(path: &Path, from: i32, over: &str) {
         let at = Instant::now();
         // High up, so that nothing is in the way.
         let x = from as f32 + tick as f32 * SPEED / TICK_RATE;
-        sim.player.pos = Point::from(glam::Vec3::new(x, 400.0, 0.0));
-        sim.player.previous_pos = sim.player.pos;
-        sim.player.velocity = glam::Vec3::ZERO;
+        sim.entities.me.player.pos = Point::from(glam::Vec3::new(x, 400.0, 0.0));
+        sim.entities.me.player.previous_pos = sim.entities.me.player.pos;
+        sim.entities.me.player.velocity = glam::Vec3::ZERO;
         sim.tick(&Input::default());
         took.push(at.elapsed());
         std::thread::sleep(Duration::from_secs_f32(1.0 / TICK_RATE).saturating_sub(at.elapsed()));

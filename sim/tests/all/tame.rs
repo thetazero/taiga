@@ -20,12 +20,12 @@ fn with(kind: Kind, time: f64, away: f32) -> (Sim, IVec3) {
     let mut sim = load(&sim.save(), 3).unwrap();
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     sim.animals.all.clear();
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     common::level(&mut sim, feet, 14, -4..12, Block::Stone);
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
-    let pos = sim.player.pos - Point::from(Vec3::Z * away);
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
+    let pos = sim.entities.me.player.pos - Point::from(Vec3::Z * away);
     sim.animals.all.push(Animal::at(kind, pos));
-    (sim.player.yaw, sim.player.pitch) = (0.0, -0.35);
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, -0.35);
     (sim, feet)
 }
 
@@ -71,8 +71,9 @@ fn feed(sim: &mut Sim, seconds: u32) {
         if animal.life.tame {
             break;
         }
-        let to = animal.pos + Vec3::Y * (animal.kind.size().1 / 2.0) - (sim.player.pos + Vec3::Y * EYE_HEIGHT);
-        (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.atan2(to.xz().length()));
+        let to =
+            animal.pos + Vec3::Y * (animal.kind.size().1 / 2.0) - (sim.entities.me.player.pos + Vec3::Y * EYE_HEIGHT);
+        (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (to.x.atan2(-to.z), to.y.atan2(to.xz().length()));
         sim.tick(&Input { use_held: true, ..Input::default() });
     }
 }
@@ -87,22 +88,26 @@ fn one_that_is_fed_enough_is_tame() {
     ] {
         let (mut sim, feet) = with(kind, NOON, 2.0);
         pen(&mut sim, feet, Block::Planks);
-        sim.inventory.add(item, 50);
-        (sim.vitals.food, sim.animals.all[0].food) = (50.0, 0.5);
+        sim.entities.me.inventory.add(item, 50);
+        (sim.entities.me.vitals.food, sim.animals.all[0].food) = (50.0, 0.5);
         feed(&mut sim, 10);
         assert!(sim.animals.all[0].life.tame, "{kind:?}");
-        let left = sim.inventory.count(item);
+        let left = sim.entities.me.inventory.count(item);
         assert!((30..50).contains(&left), "{left}");
-        assert!(sim.animals.all[0].food > 0.5 && sim.vitals.food <= 50.0);
+        assert!(sim.animals.all[0].food > 0.5 && sim.entities.me.vitals.food <= 50.0);
         // It stays, also by someone who holds out nothing, and comes along with whoever does.
-        sim.inventory.take(item, left);
+        sim.entities.me.inventory.take(item, left);
         wait(&mut sim, 3.0);
-        assert!(sim.animals.all[0].pos.distance(sim.player.pos) < 7.0, "{kind:?}");
+        assert!(sim.animals.all[0].pos.distance(sim.entities.me.player.pos) < 7.0, "{kind:?}");
         pen(&mut sim, feet, Block::Air);
-        sim.inventory.add(item, 1);
-        sim.player.pos += Vec3::Z * 8.0;
+        sim.entities.me.inventory.add(item, 1);
+        sim.entities.me.player.pos += Vec3::Z * 8.0;
         wait(&mut sim, 8.0);
-        assert!(sim.animals.all[0].pos.distance(sim.player.pos) < 3.5, "{kind:?} {}", sim.animals.all[0].pos);
+        assert!(
+            sim.animals.all[0].pos.distance(sim.entities.me.player.pos) < 3.5,
+            "{kind:?} {}",
+            sim.animals.all[0].pos
+        );
     }
 }
 
@@ -110,37 +115,39 @@ fn one_that_is_fed_enough_is_tame() {
 fn a_wolf_bites_who_feeds_it_until_it_is_tame_and_then_never_hunts_players() {
     let (mut sim, feet) = with(Kind::Wolf, NOON, 2.0);
     pen(&mut sim, feet, Block::Planks);
-    sim.inventory.add(MEAT, 30);
+    sim.entities.me.inventory.add(MEAT, 30);
     sim.animals.all[0].food = 0.5;
     let mut hurt = false;
     for _ in 0..15 {
         feed(&mut sim, 1);
         // Once it no longer charges from there, it backs off, and they go after it.
         let wolf = sim.animals.all[0].pos;
-        let to = wolf + (sim.player.pos - wolf).with_y(0.0).normalize() * 2.0;
+        let to = wolf + (sim.entities.me.player.pos - wolf).with_y(0.0).normalize() * 2.0;
         // Not into the walls of the pen, where they'd suffocate.
         let middle = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        sim.player.pos = middle + (to - middle).clamp(Vec3::new(-1.1, -9.0, -3.1), Vec3::new(1.1, 9.0, 0.1));
-        hurt |= sim.player.health < 100.0;
-        sim.player.health = 100.0;
+        sim.entities.me.player.pos =
+            middle + (to - middle).clamp(Vec3::new(-1.1, -9.0, -3.1), Vec3::new(1.1, 9.0, 0.1));
+        hurt |= sim.entities.me.player.health < 100.0;
+        sim.entities.me.player.health = 100.0;
     }
     let wolf = &sim.animals.all[0];
     assert!(hurt && wolf.life.tame, "hurt: {hurt}, {} hearts", wolf.life.hearts);
     // Also hungry and at night.
-    sim.inventory.take(MEAT, sim.inventory.count(MEAT));
+    let meat = sim.entities.me.inventory.count(MEAT);
+    sim.entities.me.inventory.take(MEAT, meat);
     sim.time = 1.98 * DAY;
     sim.animals.all[0].food = 0.3;
     for _ in 0..10 * 60 {
         sim.tick(&Input::default());
-        assert_eq!(sim.player.health, 100.0);
+        assert_eq!(sim.entities.me.player.health, 100.0);
     }
     // It comes to who holds out meat, and eats what's in a crate.
     pen(&mut sim, feet, Block::Air);
-    sim.inventory.add(MEAT, 1);
-    sim.player.pos += Vec3::Z * 8.0;
+    sim.entities.me.inventory.add(MEAT, 1);
+    sim.entities.me.player.pos += Vec3::Z * 8.0;
     wait(&mut sim, 8.0);
-    assert!(sim.animals.all[0].pos.distance(sim.player.pos) < 3.5, "{}", sim.animals.all[0].pos);
-    sim.inventory.take(MEAT, 1);
+    assert!(sim.animals.all[0].pos.distance(sim.entities.me.player.pos) < 3.5, "{}", sim.animals.all[0].pos);
+    sim.entities.me.inventory.take(MEAT, 1);
     let mut stored = Stored::new(MEAT);
     stored.pile.add(Batch { rot: 0.0, count: 60 });
     let crate_at = feet + IVec3::new(2, 0, 6);
@@ -153,7 +160,7 @@ fn a_wolf_bites_who_feeds_it_until_it_is_tame_and_then_never_hunts_players() {
 #[test]
 fn a_moose_with_one_heart_is_still_there_after_the_player_was_away_and_after_loading() {
     let (mut sim, feet) = with(Kind::Moose, NOON, 2.0);
-    sim.inventory.add(Item::Fiber, 64);
+    sim.entities.me.inventory.add(Item::Fiber, 64);
     sim.animals.all[0].food = 0.5;
     pen(&mut sim, feet, Block::Planks);
     feed(&mut sim, 20);
@@ -165,8 +172,8 @@ fn a_moose_with_one_heart_is_still_there_after_the_player_was_away_and_after_loa
         sim.animals.all.iter().any(|a| is_it(a) && a.pos.distance(feet.as_vec3()) < 7.0)
     };
     assert!(is_there(&sim));
-    sim.player.pos += Vec3::new(200.0, 0.0, 0.0);
-    sim.world.prepare(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+    sim.entities.me.player.pos += Vec3::new(200.0, 0.0, 0.0);
+    sim.world.prepare(sim.entities.me.player.pos.x.floor() as i32, sim.entities.me.player.pos.z.floor() as i32);
     wait(&mut sim, 40.0);
     assert!(is_there(&sim));
     let sim = load(&sim.save().reread().unwrap(), 3).unwrap();
@@ -176,12 +183,12 @@ fn a_moose_with_one_heart_is_still_there_after_the_player_was_away_and_after_loa
 #[test]
 fn it_gets_more_for_as_long_as_the_button_is_held() {
     let (mut sim, _) = with(Kind::Deer, NOON, 2.0);
-    sim.inventory.add(Item::Fiber, 50);
+    sim.entities.me.inventory.add(Item::Fiber, 50);
     sim.animals.all[0].food = 0.5;
     for _ in 0..60 {
         sim.tick(&Input { use_held: true, ..Input::default() });
     }
-    assert!(sim.inventory.count(Item::Fiber) < 48);
+    assert!(sim.entities.me.inventory.count(Item::Fiber) < 48);
 }
 
 #[test]
@@ -196,8 +203,8 @@ fn tame_ones_are_still_there_after_the_player_was_away_and_after_loading() {
         let home = tame.next().is_some_and(|a| a.pos.distance(feet.as_vec3()) < 4.0 && a.life.age >= 50.0);
         home && tame.next().is_none()
     };
-    sim.player.pos += Vec3::new(200.0, 0.0, 0.0);
-    sim.world.prepare(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+    sim.entities.me.player.pos += Vec3::new(200.0, 0.0, 0.0);
+    sim.world.prepare(sim.entities.me.player.pos.x.floor() as i32, sim.entities.me.player.pos.z.floor() as i32);
     wait(&mut sim, 60.0);
     assert!(is_home(&sim));
     let mut sim = load(&sim.save().reread().unwrap(), 3).unwrap();
@@ -218,7 +225,7 @@ fn a_goose_goes_in_to_its_fodder_and_out_again_through_a_flap() {
     sim.world.set(feet - IVec3::Z * 2, Block::PineFlap);
     tame(&mut sim.animals.all[0]);
     sim.animals.all[0].food = 0.4;
-    sim.player.pos += Vec3::Z * 10.0;
+    sim.entities.me.player.pos += Vec3::Z * 10.0;
     let is_in = |sim: &Sim| {
         let to = (sim.animals.all[0].pos.floor().as_ivec3() - feet).abs();
         to.x < 2 && to.z < 2
@@ -266,7 +273,7 @@ fn winters(
         sim.animals.all[i].life.rested = kind.species().young.every;
     }
     sim.animals.spawning = true;
-    sim.player.pos += Vec3::new(0.0, 0.0, 10.0);
+    sim.entities.me.player.pos += Vec3::new(0.0, 0.0, 10.0);
     for _ in 0..(days * DAY) as u32 / 4 {
         if is_done(&sim, feet) {
             break;
@@ -291,12 +298,12 @@ fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
     let (nest, eggs) = nest(&sim, feet).expect("there's an egg");
     // From right above it, which is in the shed.
     let mut sim = load(&sim.save().reread().unwrap(), 3).unwrap();
-    sim.player = Player::at(nest.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
-    sim.player.pitch = -1.55;
+    sim.entities.me.player = Player::at(nest.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
+    sim.entities.me.player.pitch = -1.55;
     wait(&mut sim, 1.0);
     sim.tick(&Input { use_held: true, ..Input::default() });
     assert_eq!(sim.world.at(nest), Some(Block::Nest));
-    assert_eq!([Item::Egg(EggOf::Goose), Item::Feather].map(|item| sim.inventory.count(item)), [eggs; 2]);
+    assert_eq!([Item::Egg(EggOf::Goose), Item::Feather].map(|item| sim.entities.me.inventory.count(item)), [eggs; 2]);
 }
 
 #[test]
@@ -334,7 +341,7 @@ fn a_tame_goose_sits_on_eggs_that_nobody_takes_until_they_hatch() {
     (nest.place, nest.built, nest.eggs) = (Some(place), true, vec![egg; 2]);
     sim.animals.ecology.nests = vec![nest];
     sim.animals.spawning = true;
-    sim.player.pos += Vec3::Z * 10.0;
+    sim.entities.me.player.pos += Vec3::Z * 10.0;
     let chicks =
         |sim: &Sim| sim.animals.all.iter().filter(|a| a.is_chick() && a.life.tame).cloned().collect::<Vec<_>>();
     let hatched = (0..400).any(|_| {
@@ -357,7 +364,7 @@ fn they_come_home_to_their_beds_at_night() {
     sim.world.set(small, Block::SmallBed);
     sim.world.set(large, Block::LargeBedEast);
     sim.world.set(large + IVec3::X, Block::LargeBedWest);
-    sim.animals.all.push(Animal::at(Kind::Deer, sim.player.pos));
+    sim.animals.all.push(Animal::at(Kind::Deer, sim.entities.me.player.pos));
     sim.animals.all.iter_mut().for_each(tame);
     wait(&mut sim, 3.0);
     assert!(sim.animals.all.iter().all(|a| !a.wants_bed() && !a.asleep));
@@ -386,7 +393,7 @@ fn sleeps_in_a_storm(ground: Block, in_bed: bool) -> bool {
     let bed = feet + IVec3::X * 2;
     sim.world.set(bed, Block::SmallBed);
     tame(&mut sim.animals.all[0]);
-    sim.player.pos += Vec3::Z * 12.0;
+    sim.entities.me.player.pos += Vec3::Z * 12.0;
     (0..120).any(|_| {
         wait(&mut sim, 1.0);
         sim.time = storm;

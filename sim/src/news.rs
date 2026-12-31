@@ -38,7 +38,7 @@ use crate::wind::Door;
 use crate::wire::{In, Out};
 use crate::{
     Animal, Block, Boat, Character, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, OpenChest,
-    Player, Point, Rules, Sim, Sled, Sleep, Theirs, Vitals, Waypoint, World, food, tables, torches, water,
+    Person, Player, Point, Rules, Sim, Sled, Sleep, Theirs, Vitals, Waypoint, World, food, tables, torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -68,12 +68,12 @@ impl<T: Clone + PartialEq> Told<T> {
     }
 }
 
-/// What a client is told of `Sim` as it is, under the same name.
+/// What a client is told of `Sim` as it is, and where that's kept.
 macro_rules! same {
-    ($($(#[$about:meta])* $field:ident: $kind:ty,)*) => {
+    ($($field:ident: $kind:ty = $($at:ident).+,)*) => {
         #[derive(Default)]
         struct Same {
-            $($(#[$about])* $field: New<$kind>,)*
+            $($field: New<$kind>,)*
         }
 
         #[derive(Default)]
@@ -89,14 +89,14 @@ macro_rules! same {
 
         impl SameTold {
             fn news(&mut self, sim: &Sim) -> Same {
-                Same { $($field: self.$field.news(&sim.$field),)* }
+                Same { $($field: self.$field.news(&sim.$($at).+),)* }
             }
         }
 
         impl Same {
             fn learn(self, sim: &mut Sim) {
                 $(if let Some((now,)) = self.$field {
-                    sim.$field = now;
+                    sim.$($at).+ = now;
                 })*
             }
 
@@ -124,44 +124,44 @@ macro_rules! same {
 }
 
 same! {
-    time: f64,
-    id: PlayerId,
-    character: Character,
-    moves: u64,
-    player: Player,
-    vitals: Vitals,
-    since_hurt: f32,
-    inventory: Inventory,
-    hands: Hands,
-    fires: Places<IVec3, f32>,
-    blown: Places<IVec3, Vec<crate::bellows::Blow>>,
-    torches: Places<IVec3, torches::Placed>,
-    crates: Places<IVec3, food::Stored>,
-    pots: Places<IVec3, f32>,
-    tables: Places<IVec3, tables::Laid>,
-    signs: Places<IVec3, String>,
-    open_chest: Option<OpenChest>,
-    sleds: Vec<Sled>,
-    bolts: Vec<Bolt>,
-    hives: Vec<Hive>,
-    line: Option<Line>,
-    boats: Vec<Boat>,
-    drops: Vec<Drop>,
-    falling_blocks: Vec<FallingBlock>,
-    creaks: Vec<Creak>,
-    shafts: Vec<Shaft>,
-    engines: Places<IVec3, Engine>,
-    names: BTreeMap<u32, String>,
-    winters: u32,
-    won: bool,
-    out_for: u32,
-    rules: Rules,
-    sleep: Option<Sleep>,
-    waypoints: Vec<Waypoint>,
-    most_public: u32,
-    deaths: Vec<IVec2>,
-    times_died: u32,
-    killer: Option<String>,
+    time: f64 = time,
+    id: PlayerId = entities.me.id,
+    character: Character = entities.me.character,
+    moves: u64 = entities.me.moves,
+    player: Player = entities.me.player,
+    vitals: Vitals = entities.me.vitals,
+    since_hurt: f32 = entities.me.since_hurt,
+    inventory: Inventory = entities.me.inventory,
+    hands: Hands = entities.me.hands,
+    fires: Places<IVec3, f32> = fires,
+    blown: Places<IVec3, Vec<crate::bellows::Blow>> = blown,
+    torches: Places<IVec3, torches::Placed> = torches,
+    crates: Places<IVec3, food::Stored> = crates,
+    pots: Places<IVec3, f32> = pots,
+    tables: Places<IVec3, tables::Laid> = tables,
+    signs: Places<IVec3, String> = signs,
+    open_chest: Option<OpenChest> = entities.me.open_chest,
+    sleds: Vec<Sled> = sleds,
+    bolts: Vec<Bolt> = bolts,
+    hives: Vec<Hive> = hives,
+    line: Option<Line> = entities.me.line,
+    boats: Vec<Boat> = boats,
+    drops: Vec<Drop> = drops,
+    falling_blocks: Vec<FallingBlock> = falling_blocks,
+    creaks: Vec<Creak> = creaks,
+    shafts: Vec<Shaft> = shafts,
+    engines: Places<IVec3, Engine> = engines,
+    names: BTreeMap<u32, String> = names,
+    winters: u32 = entities.me.winters,
+    won: bool = entities.me.won,
+    out_for: u32 = entities.me.out_for,
+    rules: Rules = rules,
+    sleep: Option<Sleep> = entities.me.sleep,
+    waypoints: Vec<Waypoint> = entities.me.waypoints,
+    most_public: u32 = most_public,
+    deaths: Vec<IVec2> = entities.me.deaths,
+    times_died: u32 = entities.me.times_died,
+    killer: Option<String> = entities.me.killer,
 }
 
 /// A field of `Sim` that's new has to be told of too, unless clients needn't know it. Then it goes to the latter here.
@@ -169,25 +169,16 @@ const _: fn(Sim) = |sim| {
     let Sim {
         // Told in their own ways.
         world: _,
+        entities: _,
         heat: _,
         full_heat: _,
         animals: _,
         noises: _,
         chests: _,
-        others: _,
         theirs: _,
         moved: _,
-        death: _,
         // As they are.
         time: _,
-        id: _,
-        character: _,
-        moves: _,
-        player: _,
-        vitals: _,
-        since_hurt: _,
-        inventory: _,
-        hands: _,
         fires: _,
         blown: _,
         torches: _,
@@ -195,11 +186,9 @@ const _: fn(Sim) = |sim| {
         pots: _,
         tables: _,
         signs: _,
-        open_chest: _,
         sleds: _,
         bolts: _,
         hives: _,
-        line: _,
         boats: _,
         drops: _,
         falling_blocks: _,
@@ -207,16 +196,8 @@ const _: fn(Sim) = |sim| {
         shafts: _,
         engines: _,
         names: _,
-        winters: _,
-        won: _,
-        out_for: _,
         rules: _,
-        sleep: _,
-        waypoints: _,
         most_public: _,
-        deaths: _,
-        times_died: _,
-        killer: _,
         // Not at all.
         crops: _,
         embers: _,
@@ -224,21 +205,10 @@ const _: fn(Sim) = |sim| {
         away: _,
         is_empty: _,
         goes_on: _,
-        died_at: _,
-        hurt_by: _,
-        steps: _,
         past: _,
-        told_uses: _,
-        held: _,
-        doing: _,
-        falling: _,
-        left_at: _,
-        arriving: _,
         collapses: _,
         flows: _,
         forced_weather: _,
-        stride: _,
-        bed: _,
         ticks: _,
         late_noises: _,
         heard: _,
@@ -248,11 +218,51 @@ const _: fn(Sim) = |sim| {
         // The server says these to everyone.
         to_say: _,
         // See `Question::Stats`.
+        advancements: _,
+    } = sim;
+};
+
+/// The same for what's a player's own.
+const _: fn(Person) = |person| {
+    let Person {
+        // Told in their own ways.
+        here: _,
+        death: _,
+        // As they are.
+        id: _,
+        character: _,
+        moves: _,
+        player: _,
+        vitals: _,
+        since_hurt: _,
+        inventory: _,
+        hands: _,
+        open_chest: _,
+        line: _,
+        winters: _,
+        won: _,
+        out_for: _,
+        sleep: _,
+        waypoints: _,
+        deaths: _,
+        times_died: _,
+        killer: _,
+        // Not at all.
+        died_at: _,
+        hurt_by: _,
+        steps: _,
+        told_uses: _,
+        held: _,
+        doing: _,
+        falling: _,
+        left_at: _,
+        arriving: _,
+        stride: _,
+        bed: _,
         stats: _,
         earned: _,
-        advancements: _,
         treks: _,
-    } = sim;
+    } = person;
 };
 
 /// All that's drawn of a chunk, shared with the server if that's in the same place.
@@ -361,7 +371,7 @@ impl Sim {
                 Answer::StressOfPlacing(blocks, stress)
             }
             Question::Surfaces => {
-                let here = self.player.pos.floor().as_ivec3();
+                let here = self.entities.me.player.pos.floor().as_ivec3();
                 let is_seen =
                     |at: IVec2| wrap(at.x - here.x).abs().max(wrap(at.y - here.z).abs()) <= water::SHOWN as i32 / 2;
                 Answer::Surfaces(self.world.surfaces_in(is_seen).collect())
@@ -370,7 +380,7 @@ impl Sim {
                 // Snow may lie on the ice.
                 Answer::Flowing((0..3).find_map(|down| self.world.flowing(p - IVec3::Y * down)))
             }
-            Question::RunningWater => Answer::RunningWater(self.world.running_water(self.player.pos)),
+            Question::RunningWater => Answer::RunningWater(self.world.running_water(self.entities.me.player.pos)),
             Question::Bed => Answer::Bed(self.bed()),
             Question::DragonNests => Answer::DragonNests(self.dragon_nests_on_map()),
             Question::Stats => Answer::Stats(self.feats()),
@@ -470,7 +480,7 @@ impl Teller {
     /// How many chunks around the player the client has, and how many there are to be. With those, and how much snow and
     /// ice there is all over the world, it has all that it needs.
     pub fn loaded(&self, sim: &Sim) -> (usize, usize) {
-        let center = ChunkPos::containing(sim.player.pos);
+        let center = ChunkPos::containing(sim.entities.me.player.pos);
         let needed = center.within(sim.world.load_radius());
         (needed.iter().filter(|pos| self.chunks.contains_key(pos)).count(), needed.len())
     }
@@ -496,19 +506,19 @@ impl Teller {
     /// The same, with what's known of the animals elsewhere, if the client is.
     pub(crate) fn tell_with(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize, roll: Option<&Roll>) -> News {
         // Those on sleds are told of with them.
-        let chest = sim.open_chest.and_then(|open| match open {
+        let chest = sim.entities.me.open_chest.and_then(|open| match open {
             OpenChest::At(p) => Some((p, sim.chests.get(&p)?.clone())),
             OpenChest::On(..) => None,
         });
         // None are loaded before the world has run.
         let is_first = sim.world.chunks.centers().is_empty();
-        let centers = if is_first { Vec::new() } else { vec![ChunkPos::containing(sim.player.pos)] };
+        let centers = if is_first { Vec::new() } else { vec![ChunkPos::containing(sim.entities.me.player.pos)] };
         let near = (sim.world.load_radius() + 2).pow(2);
         let is_near = |pos: ChunkPos| is_first || chunks_from(&centers, pos) <= near;
         let is_seen = |p: Point| is_near(ChunkPos::containing(p));
         let (chunks, unloaded, changes) = self.tell_chunks(&sim.world, &centers, is_near, most);
         // That comes with how it was made, as it's mostly still the same.
-        let here = ChunkPos::containing(sim.player.pos);
+        let here = ChunkPos::containing(sim.entities.me.player.pos);
         let land = sim.world.land.news(
             &mut self.land,
             chunks.iter().map(|chunk| chunk.pos),
@@ -525,11 +535,11 @@ impl Teller {
             loading: None,
             ticks_per_second: None,
             same: self.same.news(sim),
-            death: self.death.news(&sim.death),
+            death: self.death.news(&sim.entities.me.death),
             chest: self.chest.news(&chest),
             rooms: self.rooms.news(&sim.world.chunks.heated.rooms),
-            here: self.here.news(&sim.heat.here),
-            current: sim.player.current(&sim.world),
+            here: self.here.news(&sim.entities.me.here),
+            current: sim.entities.me.player.current(&sim.world),
             aurora: climate::aurora(sim.world.seed(), sim.time),
             animals: match roll {
                 Some(roll) => Shown::New(self.roll.news(roll, here, is_seen)),
@@ -545,8 +555,8 @@ impl Teller {
             unloaded,
             changes,
             land,
-            skies: self.skies.news(&sim.world.skies, sim.time, sim.player.pos),
-            cover: self.cover.news(&sim.world.cover, sim.player.pos, most),
+            skies: self.skies.news(&sim.world.skies, sim.time, sim.entities.me.player.pos),
+            cover: self.cover.news(&sim.world.cover, sim.entities.me.player.pos, most),
         }
     }
 
@@ -682,13 +692,13 @@ impl News {
         }
         seen.world.chunks.tell_centers(self.centers);
         seen.tell_of_chunks();
-        seen.others = self.others.into_iter().map(Look::person).collect();
+        seen.entities.me.set_others(self.others.into_iter().map(Look::person));
         if let Some((theirs,)) = self.theirs {
             seen.theirs = theirs;
         }
         let before = seen.time;
         self.same.learn(seen);
-        seen.death = self.death.map_or(seen.death, |new| new.0);
+        seen.entities.me.death = self.death.map_or(seen.entities.me.death, |new| new.0);
         seen.world.time = seen.time;
         seen.world.skies.learn(self.skies, seen.time);
         seen.world.cover.learn(self.cover);
@@ -700,7 +710,9 @@ impl News {
         if let Some(rooms) = self.rooms {
             seen.world.chunks.heated.rooms = rooms.0;
         }
-        seen.heat.learn(self.here.map(|new| new.0));
+        if let Some((here,)) = self.here {
+            seen.entities.me.here = here;
+        }
         (seen.world.told_current, seen.world.told_aurora) = (self.current, self.aurora);
         (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals.all(), self.flocks, self.noises);
         seen.moved.learn(self.swung);
@@ -713,7 +725,7 @@ impl Sim {
         let land = Arc::new(Land::told());
         let mut sim = Self::empty(World::seen(land, load_radius), Player::at(glam::Vec3::ZERO));
         // Not where the server has them, whatever it says.
-        sim.moves = u64::MAX;
+        sim.entities.me.moves = u64::MAX;
         sim
     }
 }

@@ -137,13 +137,13 @@ mod tests {
         let mut sim = made::sim(1, 1);
         (sim.animals.spawning, sim.time) = (false, 1.5 * crate::DAY);
         let at = sim.world.prepare(0, 0);
-        sim.player.pos = at + Vec3::X * far;
+        sim.entities.me.player.pos = at + Vec3::X * far;
         sim.animals.all = vec![Animal::at(Kind::Moose, at)];
         sim
     }
 
     fn hit(sim: &mut Sim) {
-        sim.harm(Victim::Animal(0), Harm::weapon(5.0, sim.id, sim.player.pos, Vec3::NEG_X));
+        sim.harm(Victim::Animal(0), Harm::weapon(5.0, sim.entities.me.id, sim.entities.me.player.pos, Vec3::NEG_X));
     }
 
     fn bitten_by(sim: &mut Sim, kind: Kind, at: Vec3) {
@@ -178,7 +178,7 @@ mod tests {
             sim.animals.all[0].life.tame = tame;
             assert_eq!(kicks(&mut sim), None, "nobody hurt it");
             hit(&mut sim);
-            assert_eq!(kicks(&mut sim), Some(Victim::Player(sim.id)));
+            assert_eq!(kicks(&mut sim), Some(Victim::Player(sim.entities.me.id)));
             assert!(sim.animals.all[0].foe.is_none() && sim.animals.all[0].fear > 0.0, "it runs on");
             assert_eq!(sim.animals.all[0].life.tame, tame);
         }
@@ -215,7 +215,7 @@ mod tests {
     fn it_kicks_with_the_same_leg_until_it_is_done_also_as_it_turns_away() {
         for (behind, sign) in [(false, -1.0), (true, 1.0)] {
             let mut sim = beside(1.2);
-            let to = sim.player.pos - sim.animals.all[0].pos;
+            let to = sim.entities.me.player.pos - sim.animals.all[0].pos;
             sim.animals.all[0].yaw = crate::heading::yaw(if behind { -to } else { to });
             hit(&mut sim);
             assert!(kicks(&mut sim).is_some());
@@ -258,7 +258,7 @@ mod tests {
         hit(&mut sim);
         assert!((0..120).any(|_| {
             sim.tick(&Input::default());
-            sim.player.health < 90.0
+            sim.entities.me.player.health < 90.0
         }));
     }
 
@@ -303,9 +303,9 @@ mod tests {
         hit(&mut sim);
         let kicked = (0..100).any(|_| {
             // About as fast as someone walks.
-            sim.player.pos.x += 4.5 * TICK;
+            sim.entities.me.player.pos.x += 4.5 * TICK;
             sim.tick(&Input::default());
-            sim.player.health < 90.0
+            sim.entities.me.player.health < 90.0
         });
         assert!(kicked);
     }
@@ -326,14 +326,17 @@ mod tests {
     fn it_goes_up_to_who_hit_it_with_a_spear_kicks_them_and_runs() {
         let mut sim = beside(3.5);
         hit(&mut sim);
-        let from = sim.player.pos;
+        let from = sim.entities.me.player.pos;
         let kicked = (0..60).any(|_| {
             sim.tick(&Input::default());
-            sim.player.health < 90.0
+            sim.entities.me.player.health < 90.0
         });
-        assert!(kicked && sim.player.pos.distance(from) < 3.0);
-        let health = sim.player.health;
+        assert!(kicked && sim.entities.me.player.pos.distance(from) < 3.0);
+        let health = sim.entities.me.player.health;
         (0..90).for_each(|_| sim.tick(&Input::default()));
-        assert!(sim.animals.all[0].pos.distance(sim.player.pos) > 6.0 && sim.player.health > health - 1.0);
+        assert!(
+            sim.animals.all[0].pos.distance(sim.entities.me.player.pos) > 6.0
+                && sim.entities.me.player.health > health - 1.0
+        );
     }
 }

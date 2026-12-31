@@ -118,7 +118,7 @@ impl Sim {
         self.spoil_chests(dt);
         self.each(|sim| {
             let air = sim.air();
-            sim.inventory.spoil(air, dt);
+            sim.entities.me.inventory.spoil(air, dt);
         });
         // In older worlds, wood was charred in pots.
         let is_pot = |&&p: &&IVec3| self.world.at(p) == Some(Block::Pot);
@@ -253,7 +253,7 @@ impl Sim {
         let mut stored = self.take_all(holder);
         let weight = |stored: &Option<Stored>| stored.as_ref().map_or(0.0, Stored::weight);
         let before = weight(&stored);
-        let is_for_it = self.inventory.store(&mut stored, block, is_driven);
+        let is_for_it = self.entities.me.inventory.store(&mut stored, block, is_driven);
         if let Holder::Block(p) = holder
             && let Some(water) = self.pots.get_mut(&p)
         {
@@ -323,7 +323,10 @@ impl Sim {
     /// Take this much out of a crate, a cast, a retort or a mill, or off a rack, and all that's gone bad, but nothing molten.
     /// Tools are taken one by one. Returns whether there was any, and room for it.
     pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
-        if !self.stored_in(holder).is_some_and(|s| s.molten().is_none() && self.inventory.has_room_for(s.item)) {
+        if !self
+            .stored_in(holder)
+            .is_some_and(|s| s.molten().is_none() && self.entities.me.inventory.has_room_for(s.item))
+        {
             return false;
         }
         let Some(mut stored) = self.take_all(holder) else { return false };
@@ -333,12 +336,12 @@ impl Sim {
         let (item, worn) = (stored.item, stored.take_wear());
         let smelted = stored.smelted.min(taken.iter().map(|batch| batch.count).sum());
         stored.smelted -= smelted;
-        self.stats.add_of(Stat::Smelted, item.name(), smelted.into());
+        self.entities.me.stats.add_of(Stat::Smelted, item.name(), smelted.into());
         self.put_stored(holder, stored);
         for batch in taken {
             let becomes = if item.keeps().is_some() && batch.rot >= 1.0 { item.gone_bad() } else { item };
-            if !self.inventory.pick_up(becomes, batch, worn) {
-                self.drop_worn(item, batch, worn, self.player.pos + Vec3::Y * 0.5);
+            if !self.entities.me.inventory.pick_up(becomes, batch, worn) {
+                self.drop_worn(item, batch, worn, self.entities.me.player.pos + Vec3::Y * 0.5);
             }
         }
         true
@@ -414,7 +417,7 @@ mod tests {
             let in_cast = in_cast.expect("they're in it");
             assert_eq!((in_cast.item, in_cast.pile.count(), in_cast.charcoal), (ore, 3, 4));
             let mut sim = crate::made::sim(1, 1);
-            let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+            let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 2;
             sim.world.set(p, Block::Cast);
             sim.crates.insert(p, in_cast);
             assert_eq!(crate::made::load(&sim.save(), 1).expect("it loads").crates[&p], sim.crates[&p]);
@@ -424,12 +427,12 @@ mod tests {
     #[test]
     fn charcoal_that_was_not_needed_is_left_once_the_ingots_are_out() {
         let mut sim = crate::made::sim(1, 1);
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+        let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 2;
         let mut iron = Stored { charcoal: 2, ..Stored::new(Item::Ingot(Metal::Iron)) };
         iron.add(Batch { rot: 0.0, count: 3 });
         sim.crates.insert(p, iron);
         assert!(sim.take_stored(Holder::Block(p), 3));
-        assert_eq!(sim.inventory.count(Item::Ingot(Metal::Iron)), 3);
+        assert_eq!(sim.entities.me.inventory.count(Item::Ingot(Metal::Iron)), 3);
         assert_eq!((sim.crates[&p].item, sim.crates[&p].pile.count()), (Item::Charcoal, 2));
     }
 
@@ -453,21 +456,21 @@ mod tests {
         sim.world.set(over_fire - IVec3::Y, Block::LitCampfire);
         sim.fires.insert(over_fire - IVec3::Y, 900.0);
         let [raw, boiled] = [Noodles::Raw, Noodles::Boiled].map(|noodles| Item::Noodles(EggOf::Goose, noodles));
-        sim.inventory = Inventory::default();
-        sim.inventory.add(raw, 2 * POT_HOLDS + 1);
+        sim.entities.me.inventory = Inventory::default();
+        sim.entities.me.inventory.add(raw, 2 * POT_HOLDS + 1);
         for p in [over_fire, elsewhere] {
             sim.world.set(p, Block::PotOfWater);
             assert!(sim.store(Holder::Block(p)));
         }
-        assert_eq!(sim.inventory.count(raw), 1);
+        assert_eq!(sim.entities.me.inventory.count(raw), 1);
         sim.spoil_food(1.0);
         assert_eq!(sim.crates[&over_fire].item, raw, "it isn't hot yet");
         (0..180).for_each(|_| sim.spoil_food(1.0));
         assert_eq!([over_fire, elsewhere].map(|p| sim.crates[&p].item), [boiled, raw]);
         // More of it is cold.
         assert!(sim.take_stored(Holder::Block(over_fire), POT_HOLDS));
-        assert!(sim.inventory.count(boiled) == POT_HOLDS && sim.pots[&over_fire] == BOILS);
-        sim.inventory.take_in_hand(raw);
+        assert!(sim.entities.me.inventory.count(boiled) == POT_HOLDS && sim.pots[&over_fire] == BOILS);
+        sim.entities.me.inventory.take_in_hand(raw);
         assert!(sim.store(Holder::Block(over_fire)) && sim.pots[&over_fire] < BOILS);
         // It cools down once the fire is gone.
         sim.fires.clear();
@@ -487,7 +490,7 @@ mod tests {
         let rotten = |day: f64| {
             let mut sim = crate::made::sim(1, 1);
             sim.time = day * DAY;
-            let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+            let p = sim.entities.me.player.pos.floor().as_ivec3() + IVec3::X * 2;
             sim.world.set(p, Block::Crate);
             let mut meat = Stored::new(RAW);
             meat.add(Batch { rot: 0.0, count: 4 });

@@ -20,7 +20,7 @@ pub fn lake(time: f64) -> (Sim, IVec3) {
     sim.world.prepare(x, z);
     let feet = IVec3::new(x, WATER_LEVEL + 1, z);
     sim.world.set(feet - IVec3::Y, Block::Stone);
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     common::settle(&mut sim);
     (sim, feet)
 }
@@ -40,7 +40,7 @@ pub fn wait(sim: &mut Sim, seconds: u32) {
 }
 
 fn wait_a_tick(sim: &mut Sim) {
-    (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+    (sim.entities.me.vitals.food, sim.entities.me.vitals.warmth) = (100.0, 100.0);
     sim.tick(&Input::default());
 }
 
@@ -73,15 +73,15 @@ fn fish_can_be_speared_and_eaten() {
         [(Kind::Perch, (Piece::Medium, 1)), (Kind::Salmon, (Piece::Medium, 8)), (Kind::Pike, (Piece::Large, 1))]
     {
         let (mut sim, feet) = lake(DAYTIME);
-        sim.inventory.add(Item::Spear, 1);
+        sim.entities.me.inventory.add(Item::Spear, 1);
         add_kind(&mut sim, kind, feet, [0.0, -0.8, -2.0]);
         let fish = sim.animals.all[0].pos + Vec3::Y * 0.2;
-        let to = fish - sim.player.eye(1.0);
-        sim.player.look(0.0, (to.y / to.length()).asin());
+        let to = fish - sim.entities.me.player.eye(1.0);
+        sim.entities.me.player.look(0.0, (to.y / to.length()).asin());
         sim.tick(&Input { dig: true, ..Default::default() });
         wait(&mut sim, 4);
         butcher(&mut sim);
-        assert_eq!(sim.inventory.count(raw_fish(meat.0)), meat.1, "{kind:?}");
+        assert_eq!(sim.entities.me.inventory.count(raw_fish(meat.0)), meat.1, "{kind:?}");
     }
 }
 
@@ -142,7 +142,7 @@ fn leaping(frozen: bool) -> (f32, Sim) {
     if !frozen {
         sim.world.set(feet - IVec3::Y, Block::Water);
     }
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(-15.5, 3.001, -15.5));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(-15.5, 3.001, -15.5));
     for i in 0..6 {
         add_kind(&mut sim, Kind::Salmon, feet, [i as f32 - 3.0, -3.0, 8.0]);
     }
@@ -175,9 +175,9 @@ fn salmon_stay_under_ice() {
 fn fish_flee_from_swimmers() {
     let (mut sim, feet) = lake(DAYTIME);
     add(&mut sim, feet, [0.0, -2.0, -1.0]);
-    sim.player.pos.x += 1.5;
+    sim.entities.me.player.pos.x += 1.5;
     wait(&mut sim, 5);
-    assert!(sim.animals.all[0].pos.distance(sim.player.pos) > 2.0);
+    assert!(sim.animals.all[0].pos.distance(sim.entities.me.player.pos) > 2.0);
 }
 
 #[test]
@@ -224,8 +224,8 @@ fn throw_in(pitch: f32, depth: Option<i32>) -> (Sim, IVec3) {
             sim.world.set(feet + IVec3::new(x, -1 - depth, z), Block::Stone);
         }
     }
-    sim.inventory.add(Item::Spear, 1);
-    sim.player.look(0.0, pitch);
+    sim.entities.me.inventory.add(Item::Spear, 1);
+    sim.entities.me.player.look(0.0, pitch);
     for _ in 0..30 {
         sim.tick(&Input { dig: true, ..Default::default() });
     }
@@ -248,9 +248,9 @@ fn spears_sink_and_stand_in_the_bottom() {
         wait(&mut sim, 5);
         assert_eq!(sim.drops[0].pos, at);
         // Whoever gets there has it back.
-        sim.player.pos = at;
+        sim.entities.me.player.pos = at;
         sim.tick(&Input::default());
-        assert!(sim.drops.is_empty() && sim.inventory.count(Item::Spear) == 1);
+        assert!(sim.drops.is_empty() && sim.entities.me.inventory.count(Item::Spear) == 1);
     }
 }
 
@@ -258,7 +258,7 @@ fn spears_sink_and_stand_in_the_bottom() {
 fn dropped_spears_sink_but_other_things_float() {
     let (mut sim, feet) = lake(DAYTIME);
     for item in [Item::Spear, Item::Stick] {
-        sim.inventory.add(item, 1);
+        sim.entities.me.inventory.add(item, 1);
         sim.throw(true);
         wait(&mut sim, 1);
     }
@@ -271,9 +271,9 @@ fn dropped_spears_sink_but_other_things_float() {
 #[test]
 fn arrows_float() {
     let (mut sim, feet) = lake(DAYTIME);
-    sim.inventory.add(Item::Bow, 1);
-    sim.inventory.add(Item::Arrow, 1);
-    sim.player.look(0.0, -0.6);
+    sim.entities.me.inventory.add(Item::Bow, 1);
+    sim.entities.me.inventory.add(Item::Arrow, 1);
+    sim.entities.me.player.look(0.0, -0.6);
     for _ in 0..80 {
         sim.tick(&Input { dig: true, ..Default::default() });
     }

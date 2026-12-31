@@ -12,33 +12,33 @@ fn a_sheep_is_fed_shorn_again_and_again_and_its_wool_is_worn() {
     sim.time = 1.5 * DAY;
     let mut sim = load(&sim.save(), 3).unwrap();
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     common::level(&mut sim, feet, 6, -4..12, Block::Stone);
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
-    (sim.player.yaw, sim.player.pitch) = (0.0, -0.45);
-    let mut sheep = Animal::at(Kind::Sheep, sim.player.pos - Point::from(Vec3::Z * 1.8));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, -0.45);
+    let mut sheep = Animal::at(Kind::Sheep, sim.entities.me.player.pos - Point::from(Vec3::Z * 1.8));
     sheep.food = 0.6;
     sim.animals.all = vec![sheep];
 
     // A wild one isn't shorn.
-    sim.inventory.add(Item::Shears, 1);
+    sim.entities.me.inventory.add(Item::Shears, 1);
     click(&mut sim);
-    assert_eq!(sim.inventory.count(Item::Wool), 0);
-    sim.inventory.add(Item::Fiber, 15);
-    sim.inventory.select(1);
+    assert_eq!(sim.entities.me.inventory.count(Item::Wool), 0);
+    sim.entities.me.inventory.add(Item::Fiber, 15);
+    sim.entities.me.inventory.select(1);
     (0..15).for_each(|_| click(&mut sim));
     assert!(sim.animals.all[0].life.tame);
-    sim.inventory.select(2);
+    sim.entities.me.inventory.select(2);
     assert!(sim.to_name().is_some());
 
-    sim.inventory.select(0);
+    sim.entities.me.inventory.select(0);
     let mut wool = Vec::new();
     for _ in 0..3 {
         click(&mut sim);
         // There's nothing left to shear.
         click(&mut sim);
         assert_eq!(sim.to_name(), None, "shears don't name it, whether it has wool or not");
-        wool.push(sim.inventory.count(Item::Wool));
+        wool.push(sim.entities.me.inventory.count(Item::Wool));
         assert_eq!(sim.animals.all[0].life.shorn, 1.0);
         let loaded = load(&sim.save().reread().unwrap(), 3).unwrap();
         assert_eq!(loaded.animals.all[0].life.shorn, 1.0, "it's saved");
@@ -47,9 +47,9 @@ fn a_sheep_is_fed_shorn_again_and_again_and_its_wool_is_worn() {
     }
     assert_eq!(wool, [3, 6, 9]);
     for item in WOOL_CLOTHES {
-        assert!(sim.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == item).unwrap()));
+        assert!(sim.entities.me.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == item).unwrap()));
     }
-    assert_eq!(sim.inventory.count(Item::Wool), 2);
+    assert_eq!(sim.entities.me.inventory.count(Item::Wool), 2);
 }
 
 #[test]

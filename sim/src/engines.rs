@@ -86,7 +86,7 @@ impl Sim {
         let Some(fuel) = item.engine_fuel() else { return false };
         let Some((at, size)) = self.engine_at(p) else { return false };
         let Some(engine) = self.engines.get_mut(&at) else { return false };
-        if engine.fuel + fuel > size.holds() || !self.inventory.take(item, 1) {
+        if engine.fuel + fuel > size.holds() || !self.entities.me.inventory.take(item, 1) {
             return false;
         }
         engine.fuel += fuel;

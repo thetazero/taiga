@@ -135,12 +135,14 @@ impl Sim {
             let is_more = |p: IVec3| self.world.at(p).and_then(Block::ladder) == Some(on);
             let end = |way: IVec3| {
                 let next = (1..).map(|i| from + way * i).find(|&p| !is_more(p))?;
-                let near = self.player.eye(1.0).distance(next.as_vec3() + 0.5) <= REACH;
+                let near = self.entities.me.player.eye(1.0).distance(next.as_vec3() + 0.5) <= REACH;
                 (near && room(next) && holds(next, on)).then(|| (next, held.put_to(on)))
             };
             return end(IVec3::Y).or_else(|| end(IVec3::NEG_Y));
         }
-        let on = [target.pos - pos, self.player.way()].into_iter().find(|&on| WAYS.contains(&on) && holds(pos, on))?;
+        let on = [target.pos - pos, self.entities.me.player.way()]
+            .into_iter()
+            .find(|&on| WAYS.contains(&on) && holds(pos, on))?;
         room(pos).then(|| (pos, held.put_to(on)))
     }
 

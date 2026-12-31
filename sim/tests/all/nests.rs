@@ -44,7 +44,7 @@ fn at_nest(kind: Kind, eggs: usize) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.animals.all.clear();
     common::settle(&mut sim);
-    let near = sim.player.pos.xz() + Vec2::new(30.0, 0.0);
+    let near = sim.entities.me.player.pos.xz() + Vec2::new(30.0, 0.0);
     sim.animals.ecology.nests = vec![nest(kind, near, eggs)];
     for _ in 0..60 {
         wait(&mut sim, 1);
@@ -58,9 +58,9 @@ fn at_nest(kind: Kind, eggs: usize) -> (Sim, IVec3) {
 /// The player stands by a nest on the ground and looks at it.
 fn look_at(sim: &mut Sim, p: IVec3) {
     let at = p.as_vec3() + Vec3::new(0.5, 0.1, 0.5);
-    sim.player.pos = Point::from(at + Vec3::new(0.0, 0.4, 1.0));
-    sim.player.previous_pos = sim.player.pos;
-    sim.player.look_at(at);
+    sim.entities.me.player.pos = Point::from(at + Vec3::new(0.0, 0.4, 1.0));
+    sim.entities.me.player.previous_pos = sim.entities.me.player.pos;
+    sim.entities.me.player.look_at(at);
 }
 
 #[test]
@@ -81,18 +81,18 @@ fn eggs_are_taken_and_eaten() {
     let (mut sim, p) = at_nest(Kind::Grouse, 3);
     look_at(&mut sim, p);
     sim.tick(&Input { use_held: true, ..Default::default() });
-    assert_eq!(sim.inventory.count(Item::Egg(EggOf::Grouse)), 3);
+    assert_eq!(sim.entities.me.inventory.count(Item::Egg(EggOf::Grouse)), 3);
     assert_eq!(sim.world.at(p), Some(Block::Nest));
     assert!(sim.animals.ecology.nests[0].eggs.is_empty());
     sim.tick(&Input::default());
-    sim.vitals.food = 50.0;
-    sim.player.look(0.0, 3.0);
+    sim.entities.me.vitals.food = 50.0;
+    sim.entities.me.player.look(0.0, 3.0);
     for _ in 0..70 {
         sim.tick(&Input { use_held: true, ..Default::default() });
     }
     // They're small, so that several are eaten at once.
-    assert!(sim.inventory.count(Item::Egg(EggOf::Grouse)) < 3);
-    assert!(sim.vitals.food > 50.0);
+    assert!(sim.entities.me.inventory.count(Item::Egg(EggOf::Grouse)) < 3);
+    assert!(sim.entities.me.vitals.food > 50.0);
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
 #[test]
 fn a_bird_comes_back_to_its_eggs() {
     let (mut sim, p) = at_nest(Kind::Jay, 2);
-    let far = sim.player.pos + Vec3::new(45.0, 0.0, 5.0);
+    let far = sim.entities.me.player.pos + Vec3::new(45.0, 0.0, 5.0);
     let pos = sim.world.prepare(far.x.floor() as i32, far.z.floor() as i32);
     let mut mother = Animal::at(Kind::Jay, pos);
     mother.life = MOTHER;

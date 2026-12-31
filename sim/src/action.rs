@@ -135,10 +135,10 @@ impl Sim {
 
     /// The same, for whoever saw the world as it was so many ticks ago.
     pub(crate) fn act_seeing(&mut self, action: &Action, ago: u32) {
-        let way = (self.player.yaw, self.player.pitch);
+        let way = (self.entities.me.player.yaw, self.entities.me.player.pitch);
         // Those steps are yet to be taken, and this comes after them.
         if !matches!(action, Action::Step { .. } | Action::Look { .. })
-            && let Some(step) = self.steps.last_mut()
+            && let Some(step) = self.entities.me.steps.last_mut()
         {
             return step.then.push(Later { action: action.clone(), way, ago });
         }
@@ -149,41 +149,41 @@ impl Sim {
             Action::ThrowFrom { slot, all } => {
                 if slot < CHEST_FROM {
                     self.throw_from(slot, all);
-                } else if slot < CHEST_FROM + CHEST_SLOTS && self.open_chest.is_some() {
+                } else if slot < CHEST_FROM + CHEST_SLOTS && self.entities.me.open_chest.is_some() {
                     self.with_chest(|sim| sim.throw_from(slot, all));
                 }
             }
             Action::NameAnimal(tag, ref name) => self.name_animal(tag, name),
-            Action::GetOut if self.is_up() && self.player.seated => self.leave_seat(),
+            Action::GetOut if self.is_up() && self.entities.me.player.seated => self.leave_seat(),
             Action::PickBlock => self.pick_block(),
             Action::CloseInventory => {
                 self.clear_cursor();
-                self.open_chest = None;
+                self.entities.me.open_chest = None;
             }
             Action::Respawn => {
                 self.count_down();
                 // They may have asked twice.
-                if self.death.is_some() && self.out_for == 0 {
+                if self.entities.me.death.is_some() && self.entities.me.out_for == 0 {
                     self.respawn();
                 }
             }
             Action::CarryOn => self.carry_on(),
             Action::Conjure(ref name) if self.rules.cheats => self.conjure(name),
             Action::Spectate => {
-                let body = self.player.body;
+                let body = self.entities.me.player.body;
                 self.foresee(action);
                 if let Some(body) = body {
                     // It's likely far from what's loaded.
                     self.world.prepare(body.x.floor() as i32, body.z.floor() as i32);
-                } else if self.player.is_spectating() {
+                } else if self.entities.me.player.is_spectating() {
                     self.let_go();
                     self.take_in_line();
-                    self.hands.lower();
+                    self.entities.me.hands.lower();
                 }
             }
             // For the next tick.
             Action::Step { input, went, moves, did } if input.walk.is_finite() => {
-                self.steps.push(Step { input, went: Some((went, moves)), way, did, ago, then: Vec::new() });
+                self.entities.me.steps.push(Step { input, went: Some((went, moves)), way, did, ago, then: Vec::new() });
             }
             Action::Step { .. } => {}
             _ => self.foresee(action),
@@ -192,8 +192,8 @@ impl Sim {
 
     /// Whether only the player's own steps move them. A boat or a cart also does.
     pub(crate) fn walks(&self) -> bool {
-        let is_moved = self.player.seated || self.player.aboard;
-        !is_moved && self.sleep.is_none() && self.death.is_none() && !self.won
+        let is_moved = self.entities.me.player.seated || self.entities.me.player.aboard;
+        !is_moved && self.entities.me.sleep.is_none() && self.entities.me.death.is_none() && !self.entities.me.won
     }
 
     /// Do as much of it as only changes what's the player's own, and is the same wherever it's done. The rest waits for
@@ -201,32 +201,34 @@ impl Sim {
     pub(crate) fn foresee(&mut self, action: &Action) {
         match *action {
             Action::Step { ref input, .. } if self.walks() => self.walk(input),
-            Action::Look { right, up } => self.player.look(right, up),
-            Action::LowerHands => self.hands.lower(),
-            Action::Spectate if self.rules.cheats && self.walks() => self.player.spectate(),
-            Action::Move(ref step) if step.is_possible(self.open_chest.is_some()) => {
+            Action::Look { right, up } => self.entities.me.player.look(right, up),
+            Action::LowerHands => self.entities.me.hands.lower(),
+            Action::Spectate if self.rules.cheats && self.walks() => self.entities.me.player.spectate(),
+            Action::Move(ref step) if step.is_possible(self.entities.me.open_chest.is_some()) => {
                 self.with_chest(|sim| {
-                    if let Some((item, count)) = step.make(&mut sim.inventory) {
-                        sim.stats.add_of(Stat::Crafted, item.name(), count.into());
+                    if let Some((item, count)) = step.make(&mut sim.entities.me.inventory) {
+                        sim.entities.me.stats.add_of(Stat::Crafted, item.name(), count.into());
                     }
                 });
             }
             Action::CloseInventory => {
-                self.inventory.clear_cursor();
-                self.open_chest = None;
+                self.entities.me.inventory.clear_cursor();
+                self.entities.me.open_chest = None;
             }
             Action::Write(p, ref text) => self.write_sign(p, text),
-            Action::Become(ref character) => self.character = character.checked(),
+            Action::Become(ref character) => self.entities.me.character = character.checked(),
             Action::AddWaypoint(ref waypoint) => self.add_waypoint(waypoint),
             Action::SetPublic(i, public) => self.set_public(i, public),
-            Action::SetSign(i, sign) => self.waypoints.get_mut(i).into_iter().for_each(|w| w.sign = sign),
-            Action::Rename(i, ref name) => self.waypoints.get_mut(i).into_iter().for_each(|w| w.rename(name)),
-            Action::RemoveWaypoint(i) if i < self.waypoints.len() => {
-                self.waypoints.remove(i);
+            Action::SetSign(i, sign) => self.entities.me.waypoints.get_mut(i).into_iter().for_each(|w| w.sign = sign),
+            Action::Rename(i, ref name) => {
+                self.entities.me.waypoints.get_mut(i).into_iter().for_each(|w| w.rename(name))
+            }
+            Action::RemoveWaypoint(i) if i < self.entities.me.waypoints.len() => {
+                self.entities.me.waypoints.remove(i);
             }
             Action::RemoveDeath(at) => {
-                if let Some(i) = self.deaths.iter().rposition(|d| same(*d, at)) {
-                    self.deaths.remove(i);
+                if let Some(i) = self.entities.me.deaths.iter().rposition(|d| same(*d, at)) {
+                    self.entities.me.deaths.remove(i);
                 }
             }
             _ => {}

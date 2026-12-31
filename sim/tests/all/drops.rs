@@ -13,16 +13,16 @@ fn flat() -> (Sim, IVec3) {
     let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.time = DAY / 2.0;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.entities.me.player.pos.floor().as_ivec3();
     common::level(&mut sim, feet, 8, -3..12, Block::Dirt);
-    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
+    sim.entities.me.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
     run(&mut sim, 10, Input::default());
     (sim, feet)
 }
 
 fn run(sim: &mut Sim, ticks: u32, input: Input) {
     for _ in 0..ticks {
-        (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
+        (sim.entities.me.vitals.warmth, sim.entities.me.vitals.food) = (100.0, 100.0);
         sim.tick(&input);
     }
 }
@@ -31,7 +31,7 @@ fn run(sim: &mut Sim, ticks: u32, input: Input) {
 fn break_planks(sim: &mut Sim, feet: IVec3) -> IVec3 {
     let p = feet + IVec3::new(0, 1, -3);
     sim.world.set(p, Block::Planks);
-    (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+    (sim.entities.me.player.yaw, sim.entities.me.player.pitch) = (0.0, 0.0);
     for _ in 0..90 {
         let dig = sim.world.at(p) == Some(Block::Planks);
         run(sim, 1, Input { dig, ..Default::default() });
@@ -43,12 +43,12 @@ fn break_planks(sim: &mut Sim, feet: IVec3) -> IVec3 {
 fn what_is_broken_falls_and_is_picked_up() {
     let (mut sim, feet) = flat();
     let p = break_planks(&mut sim, feet);
-    assert_eq!((sim.drops.len(), sim.inventory.count(PLANKS)), (1, 0));
+    assert_eq!((sim.drops.len(), sim.entities.me.inventory.count(PLANKS)), (1, 0));
     let drop = &sim.drops[0];
     assert!((drop.pos.y - feet.y as f32).abs() < 0.01, "on the ground: {}", drop.pos);
     assert!((drop.pos - p.as_vec3().into() - 0.5).with_y(0.0).length() < 1.0);
     run(&mut sim, 30, Input { walk: Vec2::Y, ..Default::default() });
-    assert_eq!((sim.drops.len(), sim.inventory.count(PLANKS)), (0, 1));
+    assert_eq!((sim.drops.len(), sim.entities.me.inventory.count(PLANKS)), (0, 1));
 }
 
 #[test]
@@ -130,26 +130,26 @@ fn food_goes_bad_where_it_lies() {
 #[test]
 fn what_you_carried_drops_where_you_died() {
     let (mut sim, _) = flat();
-    let died = sim.player.pos;
+    let died = sim.entities.me.player.pos;
     // A bed to respawn by, out of reach.
     let bed = died.floor().as_ivec3() + IVec3::new(6, 0, 6);
     sim.world.set(bed, Block::BedSouth);
     sim.world.set(bed + IVec3::Z, Block::BedHeadSouth);
-    sim.inventory.add(PLANKS, 70);
-    sim.inventory.add(RAW_MEAT, 3);
-    sim.inventory.add(Item::Hatchet, 2);
-    sim.inventory.wear(Item::Hatchet, 20);
-    sim.player.health = 0.0;
+    sim.entities.me.inventory.add(PLANKS, 70);
+    sim.entities.me.inventory.add(RAW_MEAT, 3);
+    sim.entities.me.inventory.add(Item::Hatchet, 2);
+    sim.entities.me.inventory.wear(Item::Hatchet, 20);
+    sim.entities.me.player.health = 0.0;
     sim.tick(&Input::default());
-    assert!(sim.death.is_some());
+    assert!(sim.entities.me.death.is_some());
     // It works from the death screen of a save, too.
     let mut save = sim.save();
     save.state.bed = Some(bed + IVec3::Z);
     let mut sim = common::load(&save, 3).unwrap();
     sim.animals.spawning = false;
     sim.respawn();
-    assert!(sim.player.pos.distance(died) > 3.0, "{} to {}", died, sim.player.pos);
-    assert!(sim.inventory.slots().iter().all(Option::is_none));
+    assert!(sim.entities.me.player.pos.distance(died) > 3.0, "{} to {}", died, sim.entities.me.player.pos);
+    assert!(sim.entities.me.inventory.slots().iter().all(Option::is_none));
     run(&mut sim, 120, Input::default());
     assert_eq!(sim.drops.len(), 4);
     for drop in &sim.drops {
@@ -158,14 +158,14 @@ fn what_you_carried_drops_where_you_died() {
     let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     // Each tool keeps its own wear.
-    sim.inventory.add(Item::Hatchet, 1);
-    sim.inventory.wear(Item::Hatchet, 25);
-    sim.player.pos = died;
+    sim.entities.me.inventory.add(Item::Hatchet, 1);
+    sim.entities.me.inventory.wear(Item::Hatchet, 25);
+    sim.entities.me.player.pos = died;
     run(&mut sim, 60, Input::default());
     assert!(sim.drops.is_empty());
-    assert_eq!([PLANKS, RAW_MEAT, Item::Hatchet].map(|i| sim.inventory.count(i)), [70, 3, 3]);
+    assert_eq!([PLANKS, RAW_MEAT, Item::Hatchet].map(|i| sim.entities.me.inventory.count(i)), [70, 3, 3]);
     let mut left: Vec<_> =
-        (0..SLOTS).filter_map(|i| sim.inventory.condition_in(i)).map(|c| (c * 45.0).round()).collect();
+        (0..SLOTS).filter_map(|i| sim.entities.me.inventory.condition_in(i)).map(|c| (c * 45.0).round()).collect();
     left.sort_by(f32::total_cmp);
     assert_eq!(left, [20.0, 25.0, 45.0]);
 }
@@ -188,7 +188,7 @@ fn items_are_gone_after_five_minutes() {
 fn items_wait_where_the_player_is_not() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);
-    let far = sim.player.pos + Vec3::X * 2000.0;
+    let far = sim.entities.me.player.pos + Vec3::X * 2000.0;
     sim.drops[0].pos = far;
     run(&mut sim, 310 * 60, Input::default());
     assert!(sim.drops.iter().any(|d| d.item == PLANKS));

@@ -84,7 +84,7 @@ fn seen_by_all(waypoints: &[Waypoint], most: u32) -> impl Iterator<Item = &Waypo
 
 impl Sim {
     pub fn public_waypoints(&self) -> usize {
-        self.waypoints.iter().filter(|w| w.public).count()
+        self.entities.me.waypoints.iter().filter(|w| w.public).count()
     }
 
     pub fn can_have_more_public(&self) -> bool {
@@ -94,18 +94,18 @@ impl Sim {
     pub(crate) fn add_waypoint(&mut self, waypoint: &Waypoint) {
         let mut added = Waypoint { name: String::new(), public: false, ..*waypoint };
         added.rename(&waypoint.name);
-        self.waypoints.push(added);
+        self.entities.me.waypoints.push(added);
     }
 
     pub(crate) fn set_public(&mut self, i: usize, public: bool) {
         if !public || self.can_have_more_public() {
-            self.waypoints.get_mut(i).into_iter().for_each(|w| w.public = public);
+            self.entities.me.waypoints.get_mut(i).into_iter().for_each(|w| w.public = public);
         }
     }
 
     /// Those of everyone else that the player sees, with who placed them, also if they aren't here now.
     pub(crate) fn waypoints_of_others<'a>(&'a self) -> Vec<(&'a str, &'a Waypoint)> {
-        let mut all: Vec<_> = self.others.iter().chain(&self.away).filter(|p| !p.waypoints.is_empty()).collect();
+        let mut all: Vec<_> = self.entities.me.others().chain(&self.away).filter(|p| !p.waypoints.is_empty()).collect();
         // They come and go.
         all.sort_unstable_by_key(|p| p.id.0);
         let most = self.most_public;
@@ -141,7 +141,7 @@ mod tests {
     fn others_see_who_placed_a_public_one_also_without_a_name() {
         let mut sim = crate::made::sim(1, 1);
         for (id, name) in [(7, "Ida"), (8, "")] {
-            let mut person = Person::new(crate::PlayerId(id), sim.player.pos);
+            let mut person = Person::new(crate::PlayerId(id), sim.entities.me.player.pos);
             person.character.name = name.into();
             let public = Waypoint { public: true, ..Waypoint::new(IVec2::ZERO) };
             person.waypoints = vec![public, Waypoint::new(IVec2::ONE)];
@@ -162,7 +162,7 @@ mod tests {
         // They all start as private.
         (0..4).for_each(|x| sim.add_waypoint(&Waypoint { public: true, ..Waypoint::new(IVec2::new(x, 0)) }));
         assert_eq!(sim.public_waypoints(), 0);
-        let public = |sim: &Sim| sim.waypoints.iter().map(|w| w.public).collect::<Vec<_>>();
+        let public = |sim: &Sim| sim.entities.me.waypoints.iter().map(|w| w.public).collect::<Vec<_>>();
         (0..4).for_each(|i| sim.set_public(i, true));
         assert_eq!(public(&sim), [true, true, false, false]);
         sim.set_public(0, false);
@@ -170,7 +170,7 @@ mod tests {
         sim.set_public(9, true);
         assert_eq!(public(&sim), [false, true, false, true]);
         // A server can have fewer from then on.
-        assert_eq!(seen_by_all(&sim.waypoints, 1).map(|w| w.at.x).collect::<Vec<_>>(), [1]);
-        assert_eq!(seen_by_all(&sim.waypoints, 0).count(), 0);
+        assert_eq!(seen_by_all(&sim.entities.me.waypoints, 1).map(|w| w.at.x).collect::<Vec<_>>(), [1]);
+        assert_eq!(seen_by_all(&sim.entities.me.waypoints, 0).count(), 0);
     }
 }

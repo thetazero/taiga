@@ -99,14 +99,14 @@ impl Player {
 impl Sim {
     /// Wear the picks that the player climbs with, by how far they got in this tick.
     pub(crate) fn wear_picks(&mut self) {
-        if !self.player.is_on_face() || self.inventory.climbing_picks().is_none() {
+        if !self.entities.me.player.is_on_face() || self.entities.me.inventory.climbing_picks().is_none() {
             return;
         }
-        let further = self.player.pos.distance(self.player.previous_pos);
-        let (uses, climbed) = uses(self.player.climbed, further);
-        self.player.climbed = climbed;
-        if uses > 0 && self.inventory.wear_both_hands(uses) {
-            self.make_noise(Sound::Snap, self.player.eye(1.0));
+        let further = self.entities.me.player.pos.distance(self.entities.me.player.previous_pos);
+        let (uses, climbed) = uses(self.entities.me.player.climbed, further);
+        self.entities.me.player.climbed = climbed;
+        if uses > 0 && self.entities.me.inventory.wear_both_hands(uses) {
+            self.make_noise(Sound::Snap, self.entities.me.player.eye(1.0));
         }
     }
 }
