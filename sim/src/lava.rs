@@ -154,7 +154,10 @@ mod tests {
         let (mut sim, middle) = pool();
         let world = &mut sim.world;
         let corner = middle + IVec3::X * 3;
-        (1..=3).for_each(|y| world.set(corner + IVec3::Y * y, Block::Basalt));
+        // It can't slide any other way.
+        for (side, high) in [(IVec3::ZERO, 3), (IVec3::X, 7), (IVec3::Z, 7), (IVec3::NEG_Z, 7)] {
+            (1..=high).for_each(|y| world.set(corner + side + IVec3::Y * y, Block::Basalt));
+        }
         let top = corner + IVec3::Y * 3;
         let mut slopes = Slopes::default();
         slopes.fall(world, top, 40);
